@@ -262,10 +262,10 @@ private:
     T      duration_{T{0}};  ///< [s] The sweep's duration T
     T      rate_{T{0}};      ///< Linear: 2πf₀ [rad/s]; log: 2πf₀/β [rad]
     T      curve_{T{0}};     ///< Linear: πk [rad/s²]; log: β [1/s]
-    T      Ts_{T{0}};
-    size_t k_{0};       ///< Samples emitted by step()
-    bool   log_{false}; ///< The log sweep's form, rate·(e^{curve·t} − 1)
-    bool   valid_{false};
+    T      Ts_{T{0}};        ///< [s] The period of step()
+    size_t k_{0};            ///< Samples emitted by step()
+    bool   log_{false};      ///< The log sweep's form, rate·(e^{curve·t} − 1)
+    bool   valid_{false};    ///< Built from a successful design
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

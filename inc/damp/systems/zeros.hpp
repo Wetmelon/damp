@@ -55,17 +55,18 @@ namespace damp {
  */
 template<size_t NX, typename T = double>
 struct [[nodiscard]] TransmissionZerosResult {
-    damp::array<damp::complex<T>, NX> zeros{};                                     ///< Finite zeros, the first n_zeros entries
-    size_t                            n_zeros{0};                                  ///< Number of finite zeros
-    bool                              success{false};                              ///< status == DesignStatus::ok
-    design::DesignStatus              status{design::DesignStatus::not_converged}; ///< ok, bad_weights (a non-finite entry), or not_converged (QZ)
+    damp::array<damp::complex<T>, NX> zeros{};    ///< Finite zeros, the first n_zeros entries
+    size_t                            n_zeros{0}; ///< Number of finite zeros
+
+    bool                 success{false};                              ///< status == DesignStatus::ok
+    design::DesignStatus status{design::DesignStatus::not_converged}; ///< ok, non_finite_model (a non-finite entry), or not_converged (QZ)
 
     /** @brief True when the zeros were found (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief The same zeros in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr TransmissionZerosResult<NX, U> as() const {
+    constexpr TransmissionZerosResult<NX, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -357,10 +358,55 @@ constexpr void transpose_system(SystemPencil<K, T>& P) {
     P.p = m;
 }
 
+/**
+ * @brief Reduces @p P to a model with the same finite zeros whose D is square and of full rank: D of
+ *        full row rank, then the same on the dual while D is wide
+ * @return false if D is not square after 2K + 2 rounds
+ */
+template<size_t K, typename T>
+[[nodiscard]] constexpr bool reduce_to_square_feedthrough(SystemPencil<K, T>& P, T tol) {
+    for (size_t round = 0; round < (2 * K) + 2; ++round) {
+        reduce_to_full_row_rank_feedthrough(P, tol);
+        if (P.p == P.m) {
+            break;
+        }
+        transpose_system(P); // D is wide: reduce the dual
+    }
+    return P.p == P.m;
+}
+
+/** @brief The square regular pencil A − λE whose generalized eigenvalues are a model's finite zeros. */
+template<size_t NX, typename T>
+struct RegularPencil {
+    Matrix<NX, NX, T> A{}; ///< A_f, on the first n states
+    Matrix<NX, NX, T> E{}; ///< E_f, on the first n states
+};
+
+/** @brief The regular pencil A_f − λE_f of @p P, its D square and of full rank, by compressing [C D] onto D. */
+template<size_t NX, size_t K, typename T>
+[[nodiscard]] constexpr RegularPencil<NX, T> regular_pencil(SystemPencil<K, T>& P) {
+    //! Compress [C D] onto its last p columns: [C D]·V = [0 D̃], D̃ square and of full rank.
+    Matrix<K, K, T> E{};
+    for (size_t i = 0; i < P.n; ++i) {
+        E(i, i) = T{1};
+    }
+    compress_into_trailing_columns(P, P.n, P.n + P.p, P.n + P.m, P.p, T{0}, [&](const IndexReflector<K, T>& h) {
+        reflect_pencil_cols(E, h, P.n);
+    });
+    RegularPencil<NX, T> out{};
+    for (size_t i = 0; i < P.n; ++i) {
+        for (size_t j = 0; j < P.n; ++j) {
+            out.A(i, j) = P.S(i, j);
+            out.E(i, j) = E(i, j);
+        }
+    }
+    return out;
+}
+
 } // namespace detail
 
 /**
- * @brief The finite invariant zeros of a state-space model with any number of inputs and outputs
+ * @brief Finds the finite invariant zeros of a state-space model with any number of inputs and outputs.
  *
  * The zeros of the system matrix P(λ) = [A − λI, B; C, D]: the finite λ at which it loses rank
  * below its normal rank. For a minimal realization these are the transmission zeros. A
@@ -411,35 +457,13 @@ constexpr TransmissionZerosResult<NX, T> transmission_zeros(const StateSpace<NX,
         constexpr size_t K = NX + ((NU > NY) ? NU : NY);
         auto             P = detail::scaled_system_pencil<K>(sys);
         const T          tol = static_cast<T>((NX + NY) * (NX + NU)) * eps<T>() * P.S.norm();
-        for (size_t round = 0; round < (2 * K) + 2; ++round) {
-            detail::reduce_to_full_row_rank_feedthrough(P, tol);
-            if (P.p == P.m) {
-                break;
-            }
-            detail::transpose_system(P); // D is wide: reduce the dual
-        }
-        if (P.p != P.m) {
+        if (!detail::reduce_to_square_feedthrough(P, tol)) {
             return detail::refused<Result>(design::DesignStatus::not_converged);
         }
-        //! Compress [C D] onto its last p columns: [C D]·V = [0 D̃], D̃ square and of full rank.
-        Matrix<K, K, T> E{};
-        for (size_t i = 0; i < P.n; ++i) {
-            E(i, i) = T{1};
-        }
-        detail::compress_into_trailing_columns(P, P.n, P.n + P.p, P.n + P.m, P.p, T{0}, [&](const detail::IndexReflector<K, T>& h) {
-            detail::reflect_pencil_cols(E, h, P.n);
-        });
-        Matrix<NX, NX, T> Af{};
-        Matrix<NX, NX, T> Ef{};
-        for (size_t i = 0; i < P.n; ++i) {
-            for (size_t j = 0; j < P.n; ++j) {
-                Af(i, j) = P.S(i, j);
-                Ef(i, j) = E(i, j);
-            }
-        }
+        auto                              regular = detail::regular_pencil<NX>(P);
         damp::array<damp::complex<T>, NX> lambda{};
         damp::array<bool, NX>             finite{};
-        if (!mat::detail::pencil_eigenvalues(Af, Ef, P.n, lambda, finite)) {
+        if (!mat::detail::pencil_eigenvalues(regular.A, regular.E, P.n, lambda, finite)) {
             return detail::refused<Result>(design::DesignStatus::not_converged);
         }
         for (size_t i = 0; i < P.n; ++i) {

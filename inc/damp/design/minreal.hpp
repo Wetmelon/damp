@@ -304,6 +304,70 @@ constexpr Matrix<NY, N, T> restrict_C(
     return out;
 }
 
+/** @brief A realization without states: the feedthrough D and H of @p sys alone, every state removed. */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+constexpr MinimalRealizationResult<NX, NU, NY, T, NW, NV> feedthrough_only(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+    MinimalRealizationResult<NX, NU, NY, T, NW, NV> out{.system = StateSpace<NX, NU, NY, T, NW, NV>{.D = sys.D, .H = sys.H, .Ts = sys.Ts}, .eliminated = NX};
+    return set_status(out, DesignStatus::ok);
+}
+
+/**
+ * @brief The observable subspace of the controllable part of @p bal, whose basis is the leading
+ *        @p n columns of @p Uc
+ *
+ * (A_c, C_c) = (U_cᵀ·A·U_c, C·U_c) in the leading n coordinates; the dual staircase on
+ * (A_cᵀ, C_cᵀ) stays inside them because the padding is zero.
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr auto observable_part(const StateSpace<NX, NU, NY, T, NW, NV>& bal, const Matrix<NX, NX, T>& Uc, size_t n, T tol) {
+    const Matrix<NX, NX, T> Ac_pad = restrict_A(bal.A, Uc, n);
+    const Matrix<NY, NX, T> Cc_pad = restrict_C(bal.C, Uc, n);
+    return stability::detail::controllable_subspace(Matrix<NX, NX, T>(Ac_pad.transpose()), Matrix<NX, NY, T>(Cc_pad.transpose()), tol);
+}
+
+/**
+ * @brief The model @p sys reduced to @p n states: the balanced model @p bal projected on the
+ *        leading @p n columns of @p Tbasis, A_r = Tᵀ·A·T, B_r = Tᵀ·B, C_r = C·T, and G_r = Tᵀ·G,
+ *        with the feedthrough of @p sys
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+constexpr MinimalRealizationResult<NX, NU, NY, T, NW, NV> projected_realization(
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
+    const StateSpace<NX, NU, NY, T, NW, NV>& bal,
+    const Matrix<NX, NX, T>&                 Tbasis,
+    size_t                                   n
+) {
+    MinimalRealizationResult<NX, NU, NY, T, NW, NV> out{
+        .system = StateSpace<NX, NU, NY, T, NW, NV>{
+            .A = restrict_A(bal.A, Tbasis, n),
+            .B = mul_basis_cols_t(Tbasis, n, bal.B),
+            .C = restrict_C(bal.C, Tbasis, n),
+            .D = sys.D,
+            .H = sys.H,
+            .Ts = sys.Ts,
+        },
+        .order = n,
+        .eliminated = NX - n,
+    };
+    if constexpr (NW > 0) {
+        out.system.G = mul_basis_cols_t(Tbasis, n, bal.G);
+    }
+    return set_status(out, DesignStatus::ok);
+}
+
+/** @brief The largest magnitude among the zeros and the poles of @p sys: R, the model's scale. */
+template<size_t Nz, size_t Np, typename T>
+[[nodiscard]] constexpr T largest_root(const ZPK<Nz, Np, T>& sys) {
+    T largest = T{0};
+    for (size_t i = 0; i < Nz; ++i) {
+        largest = damp::max(largest, damp::abs(sys.zeros[i]));
+    }
+    for (size_t j = 0; j < Np; ++j) {
+        largest = damp::max(largest, damp::abs(sys.poles[j]));
+    }
+    return largest;
+}
+
 } // namespace detail
 
 /**
@@ -396,19 +460,11 @@ minreal(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T tol = damp::sqrt(eps<T>(
     const Matrix<NX, NX, T>& Uc = cs.basis; // leading nc columns: orthonormal basis
 
     if (nc == 0) {
-        // No controllable dynamics: I/O is pure feedthrough.
-        Result out{.system = StateSpace<NX, NU, NY, T, NW, NV>{.D = sys.D, .H = sys.H, .Ts = sys.Ts}, .eliminated = NX};
-        return detail::set_status(out, DesignStatus::ok);
+        return detail::feedthrough_only(sys); // no controllable dynamics: I/O is pure feedthrough
     }
 
     // --- Observable subspace of the controllable subsystem ------------------
-    // (Ac, Cc) = (Ucᵀ A Uc, C Uc) in the leading nc coordinates; the dual staircase on
-    // (Acᵀ, Ccᵀ) stays inside them because the padding is zero.
-    const Matrix<NX, NX, T> Ac_pad = detail::restrict_A(bal.A, Uc, nc);
-    const Matrix<NY, NX, T> Cc_pad = detail::restrict_C(bal.C, Uc, nc);
-    const auto              os = stability::detail::controllable_subspace(
-        Matrix<NX, NX, T>(Ac_pad.transpose()), Matrix<NX, NY, T>(Cc_pad.transpose()), tol
-    );
+    const auto os = detail::observable_part(bal, Uc, nc, tol);
     if (!os.converged) {
         return detail::refused<Result>(DesignStatus::not_converged);
     }
@@ -416,8 +472,7 @@ minreal(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T tol = damp::sqrt(eps<T>(
     const Matrix<NX, NX, T>& Vo = os.basis;
 
     if (no == 0) {
-        Result out{.system = StateSpace<NX, NU, NY, T, NW, NV>{.D = sys.D, .H = sys.H, .Ts = sys.Ts}, .eliminated = NX};
-        return detail::set_status(out, DesignStatus::ok);
+        return detail::feedthrough_only(sys);
     }
 
     // Already minimal: return the original realization unchanged (identity basis).

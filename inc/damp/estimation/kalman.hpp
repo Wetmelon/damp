@@ -872,6 +872,18 @@ consteval bool check_noise_size() {
     return sized;
 }
 
+/** @brief The KalmanNoise among @p Opts, checked against the size the plant needs, in the plant's scalar. */
+template<size_t NX, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
+[[nodiscard]] constexpr plant_noise<NX, NY, T, NW, NV> noise_of(const Opts&... opts) {
+    using Noise = option_t<kind::KalmanNoise, plant_noise<NX, NY, T, NW, NV>, Opts...>;
+    if constexpr (check_noise_size<NX, NY, T, NW, NV, Noise>()) {
+        return damp::as<T>(the<kind::KalmanNoise>(opts...));
+    } else {
+        (static_cast<void>(opts), ...);
+        return plant_noise<NX, NY, T, NW, NV>{.Q = {}, .R = {}}; // the message says why: nothing further
+    }
+}
+
 /** @brief The kinds design::kalman's and design::mhe's noise takes: a KalmanNoise, by its type. */
 using kalman_spec = spec_set<kind::KalmanNoise>;
 

@@ -529,9 +529,9 @@ struct pid_model<Ultimate<U>> : pid_model<void> {
 /** @brief A SISO StateSpace of NX states. */
 template<size_t NX, typename U, size_t NW, size_t NV>
 struct pid_model<StateSpace<NX, 1, 1, U, NW, NV>> : pid_model<void> {
-    static constexpr bool   plant = true;    ///< A plant
-    static constexpr size_t order = NX;      ///< Its states
-    static constexpr bool   all_pole = true; ///< Checked at run time (all_pole_tf)
+    static constexpr bool   plant = true;    ///< A continuous StateSpace or TransferFunction
+    static constexpr size_t order = NX;      ///< A plant's order: its states
+    static constexpr bool   all_pole = true; ///< A plant whose form has no zero: checked at run time (all_pole_tf)
 };
 
 /** @brief A discrete plant, whose period is the law's: the model of design::pid's form without Ts. */
@@ -608,7 +608,8 @@ consteval bool pid_rule_fits() {
     if constexpr (M::sampled && !is_loop_shape<Rule> && !is_poles<Rule>) {
         static_assert(
             !damp::is_same_v<Rule, Rule>,
-            "Without Ts the plant is discrete, and a PID on it is tuned by LoopShape{...} or, with one state, Poles{...}: pid(plant, rule, opts...). The other rules take a continuous model and Ts."
+            "Without Ts the plant is discrete, and a PID on it is tuned by LoopShape{...} or, with one state, Poles{...}: pid(plant, rule, opts...). "
+            "The other rules take a continuous model and Ts."
         );
         return false;
     } else if constexpr (is_simc<Rule>) {
@@ -625,7 +626,8 @@ consteval bool pid_rule_fits() {
         constexpr bool ok = M::plant && M::all_pole && (M::order == 1 || M::order == 2);
         static_assert(
             ok,
-            "PolePlacement places the poles of a first- or second-order all-pole plant: a StateSpace of one or two states, or TransferFunction{.num = {b0}, .den = {a1, a0}} or {.num = {b0}, .den = {a2, a1, a0}}."
+            "PolePlacement places the poles of a first- or second-order all-pole plant: "
+            "a StateSpace of one or two states, or TransferFunction{.num = {b0}, .den = {a1, a0}} or {.num = {b0}, .den = {a2, a1, a0}}."
         );
         return ok;
     } else if constexpr (is_poles<Rule>) {

@@ -50,7 +50,7 @@ template<size_t N, typename T>
     using C = damp::complex<T>;
     ComplexSchur<N, T> out{};
     const auto         rs = mat::detail::real_schur(A);
-    if (!rs.converged) {
+    if (!rs.success) {
         return out;
     }
     out.e = rs.e;

@@ -196,14 +196,14 @@ concept RecursiveEstimator = ReportsValidity<E> && ReportsUpdateStatus<E> && Res
  *
  * This is the state-management surface, not the full law. control() and step() take different
  * references per design (none for a regulator, y_ref for tracking / integral / MPC), so they are
- * FeedbackLaw. NM is the measurement: y with a filter, x without one.
+ * FeedbackLaw. NIn is the measurement: y with a filter, x without one.
  *
  * Discrete-time index: m is the reading at sample k. predict() uses the input the plant
  * held over [k−1, k). The low-latency order update → control → write → back_calculate →
  * predict is the same cycle with the time update at the end of the ISR.
  */
-template<typename C, size_t NU, size_t NM, typename T>
-concept FeedbackRuntime = requires(C c, const ColVec<NM, T>& m, const ColVec<NU, T>& u) {
+template<typename C, size_t NU, size_t NIn, typename T>
+concept FeedbackRuntime = requires(C c, const ColVec<NIn, T>& m, const ColVec<NU, T>& u) {
     c.update(m);
     c.predict();
     c.back_calculate(u);
@@ -218,8 +218,8 @@ concept FeedbackRuntime = requires(C c, const ColVec<NM, T>& m, const ColVec<NU,
  * (LQR/LQG/MPC with no tracked outputs or disturbance model) is FeedbackRuntime only: control(),
  * step(m), track(u, m).
  */
-template<typename C, size_t NU, size_t NR, size_t NM, typename T>
-concept FeedbackLaw = FeedbackRuntime<C, NU, NM, T> && requires(C c, const ColVec<NU, T>& u, const ColVec<NR, T>& y_ref, const ColVec<NM, T>& m) {
+template<typename C, size_t NU, size_t NR, size_t NIn, typename T>
+concept FeedbackLaw = FeedbackRuntime<C, NU, NIn, T> && requires(C c, const ColVec<NU, T>& u, const ColVec<NR, T>& y_ref, const ColVec<NIn, T>& m) {
     requires damp::is_same_v<decltype(c.control(y_ref)), damp::conditional_t<NU == 1, T, ColVec<NU, T>>>; // the command: a number with one input
     requires damp::is_same_v<decltype(c.step(y_ref, m)), damp::conditional_t<NU == 1, T, ColVec<NU, T>>>;
     c.track(u, y_ref, m);
@@ -265,109 +265,12 @@ concept SignalSource = damp::is_floating_point_v<T> && requires(S s) {
  * valid() is the physical-plausibility acceptance check; confidence() a
  * monotone excitation/convergence indicator in [0, 1] for adaptation gating.
  */
-template<typename E, size_t NPARAM, typename T>
+template<typename E, size_t NP, typename T>
 concept ParameterEstimator = damp::is_floating_point_v<T> && requires(E e) {
-    { e.parameters() } -> damp::convertible_to<ColVec<NPARAM, T>>;
+    { e.parameters() } -> damp::convertible_to<ColVec<NP, T>>;
     { e.valid() } -> damp::convertible_to<bool>;
     { e.confidence() } -> damp::convertible_to<T>;
     e.reset();
-};
-
-/**
- * @brief Continuous-time nonlinear dynamics ẋ = f(x, u): a callable returning ẋ as a ColVec<NX, T>.
- *
- * A lambda, a function, or a struct with operator(). The same object is the model of
- * design::linearize (A and B at an operating point), of ExtendedKalmanFilter and
- * UnscentedKalmanFilter (each holds it, reads NX and NU from its call operator, and integrates
- * it over its sample time with one RK4 step) and the
- * plant of the continuous sim::simulate* functions. Time does not enter: a time-varying
- * model carries t as a state or captures it.
- *
- * A model may also provide its Jacobians through a member jacobian(x, u) returning
- * DynamicsJacobian {A = ∂f/∂x, B = ∂f/∂u} (AnalyticDynamics). Every consumer uses them when
- * present and central differences otherwise.
- *
- * @code
- * // Damped pendulum about the upright, θ from vertical: θ̈ = (g/l)·sin θ − c·θ̇ + b·u
- * struct Pendulum {
- *     double g_over_l = 9.81, c = 0.5, b = 1.0;
- *     ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& u) const {
- *         return {x[1], (g_over_l * damp::sin(x[0])) - (c * x[1]) + (b * u[0])};
- *     }
- *     DynamicsJacobian<2, 1> jacobian(const ColVec<2>& x, const ColVec<1>&) const { // optional
- *         return {.A = {{0.0, 1.0}, {g_over_l * damp::cos(x[0]), -c}}, .B = {{0.0}, {b}}};
- *     }
- * };
- * static_assert(AnalyticDynamics<Pendulum, 2, 1, double>);
- * @endcode
- */
-template<typename F, size_t NX, size_t NU, typename T>
-concept Dynamics = requires(const F& f, const ColVec<NX, T>& x, const ColVec<NU, T>& u) {
-    { f(x, u) } -> damp::convertible_to<ColVec<NX, T>>;
-};
-
-/**
- * @brief Nonlinear measurement y = h(x, u): a callable returning y as a ColVec<NY, T>.
- *
- * The sensor model of design::linearize (C and D) and of the EKF and UKF measurement updates.
- * A model may provide its Jacobians through a member jacobian(x, u) returning
- * MeasurementJacobian {C = ∂h/∂x, D = ∂h/∂u} (AnalyticMeasurement); otherwise the consumers
- * take central differences.
- */
-template<typename H, size_t NX, size_t NU, size_t NY, typename T>
-concept Measurement = requires(const H& h, const ColVec<NX, T>& x, const ColVec<NU, T>& u) {
-    { h(x, u) } -> damp::convertible_to<ColVec<NY, T>>;
-};
-
-/** @brief Analytic Jacobians of a Dynamics model at (x, u), returned by its jacobian(x, u). */
-template<size_t NX, size_t NU, typename T = double>
-struct DynamicsJacobian {
-    Matrix<NX, NX, T> A{}; ///< ∂f/∂x
-    Matrix<NX, NU, T> B{}; ///< ∂f/∂u
-};
-
-/** @brief Analytic Jacobians of a Measurement model at (x, u), returned by its jacobian(x, u). */
-template<size_t NX, size_t NU, size_t NY, typename T = double>
-struct MeasurementJacobian {
-    Matrix<NY, NX, T> C{}; ///< ∂h/∂x
-    Matrix<NY, NU, T> D{}; ///< ∂h/∂u
-};
-
-/**
- * @brief Dynamics that provide their own Jacobians: f.jacobian(x, u) → DynamicsJacobian.
- *
- * A model whose jacobian(x, u) returns anything else is a compile error in the consumers,
- * not a silent fall-back to central differences.
- */
-template<typename F, size_t NX, size_t NU, typename T>
-concept AnalyticDynamics = Dynamics<F, NX, NU, T> && requires(const F& f, const ColVec<NX, T>& x, const ColVec<NU, T>& u) {
-    { f.jacobian(x, u) } -> damp::convertible_to<DynamicsJacobian<NX, NU, T>>;
-};
-
-namespace detail {
-
-/** @brief An R × C PatternMatrix of scalar T: what PatternMeasurement's jacobian(x, u) returns. */
-template<typename M, size_t R, size_t C, typename T>
-concept pattern_matrix_of = is_pattern_matrix<M> && damp::is_same_v<typename M::Scalar, T> && (M::NR == R) && (M::NC == C);
-
-} // namespace detail
-
-/**
- * @brief A Measurement whose jacobian(x, u) returns C = ∂h/∂x as an NY × NX PatternMatrix: zeros
- *        and ones known at compile time, the other entries computed at (x, u)
- *
- * The EKF's update then has no term for a zero and no multiply for a one. A consumer that needs
- * D = ∂h/∂u (design::linearize) takes it by central differences.
- */
-template<typename H, size_t NX, size_t NU, size_t NY, typename T>
-concept PatternMeasurement = Measurement<H, NX, NU, NY, T> && requires(const H& h, const ColVec<NX, T>& x, const ColVec<NU, T>& u) {
-    requires detail::pattern_matrix_of<damp::remove_cvref_t<decltype(h.jacobian(x, u))>, NY, NX, T>;
-};
-
-/** @brief A Measurement that provides its own Jacobians: h.jacobian(x, u) → MeasurementJacobian. */
-template<typename H, size_t NX, size_t NU, size_t NY, typename T>
-concept AnalyticMeasurement = Measurement<H, NX, NU, NY, T> && requires(const H& h, const ColVec<NX, T>& x, const ColVec<NU, T>& u) {
-    { h.jacobian(x, u) } -> damp::convertible_to<MeasurementJacobian<NX, NU, NY, T>>;
 };
 
 } // namespace damp

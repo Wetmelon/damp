@@ -240,8 +240,42 @@ template<size_t NI, size_t NS, size_t NZ, size_t NY, typename T>
 struct OffsetFreeShare {
     damp::array<size_t, NI> integrated{};             ///< The entry of y_ref integrator i reads: the tracked output it is on
     Matrix<NS, NY, T>       corrected{};              ///< The outputs the target holds under d̂, as a map of y (NS = 0: every tracked one)
-    DesignStatus            status{DesignStatus::ok}; ///< bad_output_lists where a list is out of range or has an output twice, or the lists do not share the tracked outputs out
+    DesignStatus            status{DesignStatus::ok}; ///< bad_index_lists where a list is out of range or has an output twice, or the lists do not share the tracked outputs out
 };
+
+/**
+ * @brief Places the outputs @p option lists among the @p tracked ones, entry i on tracked output z
+ *        through @p place(i, z), every tracked one in order where it lists none. @p taken marks the
+ *        tracked outputs an option already placed; @p status becomes bad_index_lists where a listed
+ *        output is out of range, listed twice, not tracked, or the other option's, and nothing after
+ *        it is placed.
+ */
+template<size_t NY, typename Option, typename Tracked, size_t NZ, typename Place>
+constexpr void share_outputs(const Option& option, const Tracked& tracked, damp::array<bool, NZ>& taken, DesignStatus& status, const Place& place) {
+    if constexpr (outputs_listed<Option> > 0) {
+        const auto rows = selected_outputs<NY>(listed_outputs(option));
+        if (!rows) {
+            status = DesignStatus::bad_index_lists; // out of range or listed twice, as a TrackedOutputs'
+            return;
+        }
+        for (size_t i = 0; i < rows->size(); ++i) {
+            size_t z = 0;
+            while (z < NZ && tracked[z] != (*rows)[i]) {
+                ++z;
+            }
+            if (z == NZ || taken[z]) {
+                status = DesignStatus::bad_index_lists; // not tracked, or the other option's
+                return;
+            }
+            taken[z] = true;
+            place(i, z);
+        }
+    } else {
+        for (size_t z = 0; z < NZ; ++z) {
+            place(z, z);
+        }
+    }
+}
 
 /**
  * @brief How an IntegralAction @p action and a disturbance model @p model (Absent: none) share the
@@ -264,45 +298,20 @@ template<size_t NY, typename T, typename Aim, typename Action, typename Model>
             return out; // the target refuses its own list
         }
         damp::array<bool, NZ> taken{};
-        const auto            share = [&](const auto& option, const auto& place) {
-            if constexpr (outputs_listed<damp::remove_cvref_t<decltype(option)>> > 0) {
-                const auto rows = selected_outputs<NY>(listed_outputs(option));
-                if (!rows) {
-                    out.status = DesignStatus::bad_output_lists; // out of range or listed twice, as a TrackedOutputs'
-                    return;
-                }
-                for (size_t i = 0; i < rows->size(); ++i) {
-                    size_t z = 0;
-                    while (z < NZ && (*tracked)[z] != (*rows)[i]) {
-                        ++z;
-                    }
-                    if (z == NZ || taken[z]) {
-                        out.status = DesignStatus::bad_output_lists; // not tracked, or the other option's
-                        return;
-                    }
-                    taken[z] = true;
-                    place(i, z);
-                }
-            } else {
-                for (size_t z = 0; z < NZ; ++z) {
-                    place(z, z);
-                }
-            }
-        };
         if constexpr (NI > 0) {
-            share(action, [&](size_t i, size_t z) {
+            share_outputs<NY>(action, *tracked, taken, out.status, [&](size_t i, size_t z) {
                 out.integrated[i] = z;
                 if constexpr (NS > 0) {
                     out.corrected(i, (*tracked)[z]) = T{1};
                 }
                 if (NI == NZ && i != z) {
-                    out.status = DesignStatus::bad_output_lists; // every tracked output in another order: the integrators read y_ref as it is
+                    out.status = DesignStatus::bad_index_lists; // every tracked output in another order: the integrators read y_ref as it is
                 }
             });
         }
         if constexpr (ND > 0) {
             if (out.status == DesignStatus::ok) {
-                share(model, [&](size_t i, size_t z) {
+                share_outputs<NY>(model, *tracked, taken, out.status, [&](size_t i, size_t z) {
                     if constexpr (NS > 0) {
                         out.corrected(NI + i, (*tracked)[z]) = T{1};
                     } else {
@@ -351,19 +360,19 @@ using steady_state_target_kinds = option_set<
  *        design: check_held_outputs refuses it at compile time.
  */
 template<size_t NXE, size_t NU, size_t NZ, size_t ND, typename T>
-[[nodiscard]] constexpr SteadyStateTargetResult<NXE, NU, ND, NZ, T> target_solve(const Matrix<NXE + NZ, NXE + NU, T>& M, const Matrix<NXE, ND, T>& Bd, const Matrix<NZ, ND, T>& Cdz) {
+constexpr SteadyStateTargetResult<NXE, NU, ND, NZ, T> target_solve(const Matrix<NXE + NZ, NXE + NU, T>& M, const Matrix<NXE, ND, T>& Bd, const Matrix<NZ, ND, T>& Cdz) {
     using Result = SteadyStateTargetResult<NXE, NU, ND, NZ, T>;
     //! d enters the state update through B_d and the controlled outputs through their C_d rows:
     //! z = C_z x + D_z u + C_{d,z} d is held at y_ref.
     Matrix<NXE + NZ, ND, T> rhs_d{};
-    rhs_d.template block<NXE, ND>(0, 0) = -Bd;
+    mat::block<NXE, ND>(rhs_d, 0, 0) = -Bd;
     for (size_t i = 0; i < NZ; ++i) {
         for (size_t j = 0; j < ND; ++j) {
             rhs_d(NXE + i, j) = -Cdz(i, j);
         }
     }
     Matrix<NXE + NZ, NZ, T> rhs_r{};
-    rhs_r.template block<NZ, NZ>(NXE, 0) = Matrix<NZ, NZ, T>::identity();
+    mat::block<NZ, NZ>(rhs_r, NXE, 0) = Matrix<NZ, NZ, T>::identity();
     Result out{};
     if constexpr (NZ == NU) {
         const auto td = mat::solve(M, rhs_d);
@@ -397,17 +406,17 @@ template<size_t NXE, size_t NU, size_t NZ, size_t ND, typename T>
 
 /** @brief [A − I, B; C_z, D_z] of a model, C_z and D_z its outputs @p Cz, @p Dz held at y_ref. */
 template<size_t NXE, size_t NU, size_t NZ, typename T>
-[[nodiscard]] constexpr Matrix<NXE + NZ, NXE + NU, T> target_system(
+constexpr Matrix<NXE + NZ, NXE + NU, T> target_system(
     const Matrix<NXE, NXE, T>& A,
     const Matrix<NXE, NU, T>&  B,
     const Matrix<NZ, NXE, T>&  Cz,
     const Matrix<NZ, NU, T>&   Dz
 ) {
     Matrix<NXE + NZ, NXE + NU, T> M{};
-    M.template block<NXE, NXE>(0, 0) = A - Matrix<NXE, NXE, T>::identity();
-    M.template block<NXE, NU>(0, NXE) = B;
-    M.template block<NZ, NXE>(NXE, 0) = Cz;
-    M.template block<NZ, NU>(NXE, NXE) = Dz;
+    mat::block<NXE, NXE>(M, 0, 0) = A - Matrix<NXE, NXE, T>::identity();
+    mat::block<NXE, NU>(M, 0, NXE) = B;
+    mat::block<NZ, NXE>(M, NXE, 0) = Cz;
+    mat::block<NZ, NU>(M, NXE, NXE) = Dz;
     return M;
 }
 
@@ -466,11 +475,13 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     Result out = target_solve<NXE, NU>(target_system(m.law.A, m.law.B, Cz, Dz), side_by_side(ch.Bd, measured), Cdz);
     if constexpr (NS > 0 && ND > 0) {
         if (out.success) {
-            const auto under_d = target_solve<NXE, NU>(target_system(m.law.A, m.law.B, Matrix<NS, NXE, T>(corrected * m.law.C), Matrix<NS, NU, T>(corrected * m.law.D)), ch.Bd, Matrix<NS, ND, T>(corrected * ch.Cd));
+            const auto under_d = target_solve<NXE, NU>(
+                target_system(m.law.A, m.law.B, Matrix<NS, NXE, T>(corrected * m.law.C), Matrix<NS, NU, T>(corrected * m.law.D)), ch.Bd, Matrix<NS, ND, T>(corrected * ch.Cd)
+            );
             if (!under_d.success) {
                 return refused<Result>(under_d.status);
             }
-            out.target_d.template block<NXE + NU, ND>(0, 0) = under_d.target_d;
+            mat::block<NXE + NU, ND>(out.target_d, 0, 0) = under_d.target_d;
         }
     }
     return out;
@@ -527,12 +538,12 @@ constexpr Matrix<target_outputs<Spec, NY>, NY, T> held_selector(const Spec& spec
  *        @p NID input delay states per input.
  */
 template<size_t NID, size_t NXE, size_t NU, size_t ND, size_t NZ, typename T, size_t NX, size_t NY>
-[[nodiscard]] constexpr SteadyStateTargetResult<NXE, NU, ND, NZ, T, true> target_at_point(
+constexpr SteadyStateTargetResult<NXE, NU, ND, NZ, T, TargetParts::point> target_at_point(
     const SteadyStateTargetResult<NXE, NU, ND, NZ, T>& res,
     const Matrix<NZ, NY, T>&                           map,
     const OperatingPoint<NX, NU, NY, T>&               point
 ) {
-    SteadyStateTargetResult<NXE, NU, ND, NZ, T, true> out{res.target_d, res.target_y_ref, res.success, res.status};
+    SteadyStateTargetResult<NXE, NU, ND, NZ, T, TargetParts::point> out{res.target_d, res.target_y_ref, res.success, res.status};
     out.offset = target_offset<NID>(res.target_y_ref, map, point);
     if constexpr (NZ > 0 && ND > 0) {
         out.reference = ColVec<NZ, T>(map * point.y);
@@ -659,7 +670,7 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
     static_cast<void>(check_point<P, Opts...>());
     const auto point = point_of(plant, opts...);
     if constexpr (has_point<decltype(point)>) {
-        using Out = SteadyStateTargetResult<NXE, NU, ND, NZ, T, true>;
+        using Out = SteadyStateTargetResult<NXE, NU, ND, NZ, T, TargetParts::point>;
         const auto map = [&] {
             if constexpr (NZ > 0) {
                 return held_selector<plant_outputs<P>, T>(target_aim(opts...));

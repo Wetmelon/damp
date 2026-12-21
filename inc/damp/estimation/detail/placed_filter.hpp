@@ -270,6 +270,59 @@ template<Domain D, size_t ND, size_t NX, size_t NU, size_t NY, typename T, size_
     return out;
 }
 
+/** @brief The index in the model of state @p c of the core [x; late readings; d]: the core skips the @p NVS input delay states after the plant's @p NX. */
+template<size_t NX, size_t NVS>
+[[nodiscard]] constexpr size_t core_state(size_t c) {
+    return (c < NX) ? c : (c + NVS);
+}
+
+/**
+ * @brief G_v = Σ_{j<N} Sʲ·A_vc on the model @p A whose @p NVS input delay states follow the plant's @p NX:
+ *        v' = v − G_v·c takes the core c out of the delay states (placed_filter_design), S the shift
+ *        among them, nilpotent of order @p N, and A_vc their rows on the core, zero but on d's columns
+ */
+template<size_t NX, size_t NVS, size_t NC, size_t N, size_t NK, typename T>
+[[nodiscard]] constexpr Matrix<NVS, NC, T> input_shift_gain(const Matrix<NK, NK, T>& A) {
+    Matrix<NVS, NC, T> Gv{};
+    if constexpr (NVS > 0) {
+        Matrix<NVS, NVS, T> S{};
+        Matrix<NVS, NC, T>  term{};
+        for (size_t i = 0; i < NVS; ++i) {
+            for (size_t j = 0; j < NVS; ++j) {
+                S(i, j) = A(NX + i, NX + j);
+            }
+            for (size_t c = 0; c < NC; ++c) {
+                term(i, c) = A(NX + i, core_state<NX, NVS>(c)); // zero but on d's columns: the shift reads only u and d
+            }
+        }
+        Gv = term;
+        for (size_t j = 1; j < N; ++j) {
+            term = S * term;
+            Gv = Gv + term; // Σ Sʲ·A_vc: S is nilpotent of order N
+        }
+    }
+    return Gv;
+}
+
+/**
+ * @brief The rows of @p X (@p row(r) for row r) on the core c, with the input delay states folded
+ *        in through v = v' + G_v·c: X_c = X_cc + X_cv·G_v, the core's A or C (placed_filter_design)
+ */
+template<size_t NR, size_t NX, size_t NVS, size_t NC, size_t NXR, size_t NK, typename T, typename Row>
+[[nodiscard]] constexpr Matrix<NR, NC, T> on_core(const Matrix<NXR, NK, T>& X, const Matrix<NVS, NC, T>& Gv, Row row) {
+    Matrix<NR, NC, T> out{};
+    for (size_t r = 0; r < NR; ++r) {
+        for (size_t c = 0; c < NC; ++c) {
+            T a = X(row(r), core_state<NX, NVS>(c));
+            for (size_t i = 0; i < NVS; ++i) {
+                a += X(row(r), NX + i) * Gv(i, c);
+            }
+            out(r, c) = a;
+        }
+    }
+    return out;
+}
+
 /**
  * @brief The filter at @p placed on the model of @p sys with @p spec and `delay`: the
  *        FixedGainObserver the Kalman design would run, its innovation gain M placed.
@@ -317,55 +370,21 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     constexpr size_t NC = NXK - NVS; // the core the gain is placed on: the plant, the late readings, d
     static_assert(NP == NX + ND, "The poles listed are the plant's and the disturbance's.");
     const auto m = placed_filter_model<D, ND>(sys, Ts, spec, delay, model, channels);
-    using Filter = ObserverResult<NXK, NU, NY, T, placed_noise_inputs<D, ND, NX, NU, NY, NW, Delay>, NV, ND, kind::ObserverPoles>;
+    using Filter = ObserverResult<
+        ObserverShape{.nx = NXK, .nu = NU, .ny = NY, .nw = placed_noise_inputs<D, ND, NX, NU, NY, NW, Delay>, .nv = NV, .nd = ND}, T, kind::ObserverPoles>;
     if (!finite_poles(placed.poles)) {
         return refused<Filter>(DesignStatus::invalid_parameter);
     }
     if (m.status != DesignStatus::ok) {
         return refused<Filter>(m.status);
     }
-    const auto&        A = m.law.A;
-    const auto&        C = m.law.C;
-    const auto         full = [](size_t c) { return (c < NX) ? c : (c + NVS); }; // a core state's index in the model
-    Matrix<NVS, NC, T> Gv{};                                                     // v' = v − Gv·c, nonzero on d's columns alone
-    if constexpr (NVS > 0) {
-        Matrix<NVS, NVS, T> S{};
-        Matrix<NVS, NC, T>  term{};
-        for (size_t i = 0; i < NVS; ++i) {
-            for (size_t j = 0; j < NVS; ++j) {
-                S(i, j) = A(NX + i, NX + j);
-            }
-            for (size_t c = 0; c < NC; ++c) {
-                term(i, c) = A(NX + i, full(c)); // zero but on d's columns: the shift reads only u and d
-            }
-        }
-        Gv = term;
-        for (size_t j = 1; j < input_delay_states<Delay>; ++j) {
-            term = S * term;
-            Gv = Gv + term; // Σ Sʲ·A_vc: S is nilpotent of order N
-        }
-    }
-    Matrix<NC, NC, T> Ac{};
-    Matrix<NY, NC, T> Cc{};
-    for (size_t r = 0; r < NC; ++r) {
-        for (size_t c = 0; c < NC; ++c) {
-            T a = A(full(r), full(c));
-            for (size_t i = 0; i < NVS; ++i) {
-                a += A(full(r), NX + i) * Gv(i, c);
-            }
-            Ac(r, c) = a;
-        }
-    }
-    for (size_t y = 0; y < NY; ++y) {
-        for (size_t c = 0; c < NC; ++c) {
-            T v = C(y, full(c));
-            for (size_t i = 0; i < NVS; ++i) {
-                v += C(y, NX + i) * Gv(i, c);
-            }
-            Cc(y, c) = v;
-        }
-    }
-    const auto placed_core = place_filter_gain(Ac, Cc, with_deadbeat<NWS, D>(placed, Ts));
+    const auto&              A = m.law.A;
+    const auto&              C = m.law.C;
+    const auto               full = [](size_t c) { return core_state<NX, NVS>(c); };           // a core state's index in the model
+    const Matrix<NVS, NC, T> Gv = input_shift_gain<NX, NVS, NC, input_delay_states<Delay>>(A); // v' = v − Gv·c, nonzero on d's columns alone
+    const Matrix<NC, NC, T>  Ac = on_core<NC, NX, NVS>(A, Gv, full);
+    const Matrix<NY, NC, T>  Cc = on_core<NY, NX, NVS>(C, Gv, [](size_t y) { return y; });
+    const auto               placed_core = place_filter_gain(Ac, Cc, with_deadbeat<NWS, D>(placed, Ts));
     if (!placed_core.success) {
         return refused<Filter>(placed_core.status);
     }
@@ -416,13 +435,16 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     static_assert(ND <= NY, "Estimating ND disturbances needs at least ND independent readings (ND <= NY).");
     constexpr size_t NXK = filter_states<NX, NU, NY, ND, Delay>;
     static_assert(NXG == NXK, "The given gain is sized to the filter's model.");
-    using Filter = ObserverResult<NXK, NU, NY, T, placed_noise_inputs<D, ND, NX, NU, NY, NW, Delay>, NV, ND, kind::ObserverGain>;
+    using Filter = ObserverResult<
+        ObserverShape{.nx = NXK, .nu = NU, .ny = NY, .nw = placed_noise_inputs<D, ND, NX, NU, NY, NW, Delay>, .nv = NV, .nd = ND}, T, kind::ObserverGain>;
     const auto m = placed_filter_model<D, ND>(sys, Ts, spec, delay, model, channels);
     if (m.status != DesignStatus::ok) {
         return refused<Filter>(m.status);
     }
     const auto& A = m.law.A;
-    const auto  checked = given_gain_on(Matrix<NXK, NXK, T>(A.transpose()), Matrix<NXK, NY, T>(Matrix<NY, NXK, T>(m.law.C * A).transpose()), Matrix<NY, NXK, T>(M.transpose()), m.law.Ts);
+    const auto  checked = given_gain_on(
+        Matrix<NXK, NXK, T>(A.transpose()), Matrix<NXK, NY, T>(Matrix<NY, NXK, T>(m.law.C * A).transpose()), Matrix<NY, NXK, T>(M.transpose()), m.law.Ts
+    );
     if (!checked.success) {
         return refused<Filter>(checked.status);
     }

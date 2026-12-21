@@ -196,14 +196,14 @@ public:
     }
 
 private:
-    /** @brief Internal time k·Ts (a sample count, not a running sum of Ts). */
+    /** @brief Returns the internal time k·Ts (a sample count, not a running sum of Ts). */
     [[nodiscard]] constexpr T elapsed() const { return static_cast<T>(k_) * Ts_; }
 
-    design::StepTrainConfig<T> config_{};
-    T                          inv_hold_{T{0}}; ///< 1/hold_s, formed at construction
-    T                          Ts_{T{0}};
-    size_t                     k_{0}; ///< Samples emitted by step()
-    bool                       valid_{false};
+    design::StepTrainSpec<T> spec_{};         ///< The level, the hold, and the cycles
+    T                        inv_hold_{T{0}}; ///< 1/hold, formed at construction
+    T                        Ts_{T{0}};       ///< [s] The period of step()
+    size_t                   k_{0};           ///< Samples emitted by step()
+    bool                     valid_{false};   ///< Built from a successful design
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

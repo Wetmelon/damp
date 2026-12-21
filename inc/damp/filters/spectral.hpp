@@ -165,26 +165,26 @@ public:
         imag_ = T{0};
     }
 
-    /** @brief Samples per block, N; 0 for an inert detector. */
+    /** @brief Returns the samples per block, N, or 0 for an inert detector. */
     [[nodiscard]] constexpr size_t block_size() const { return n_; }
 
 private:
-    T      lambda_{T{0}};  ///< −4 sin²(ω/2) near DC, 4 cos²(ω/2) near Nyquist
-    bool   near_dc_{true}; ///< cos ω ≥ 0
-    T      cos_{T{1}};
-    T      sin_{T{0}};
+    T      lambda_{T{0}};    ///< −4 sin²(ω/2) near DC, 4 cos²(ω/2) near Nyquist
+    bool   near_dc_{true};   ///< cos ω ≥ 0
+    T      cos_{T{1}};       ///< cos ω
+    T      sin_{T{0}};       ///< sin ω
     T      rot_cos_{T{1}};   ///< cos(ω(N−1)): end-of-block phase rotation
     T      rot_sin_{T{0}};   ///< sin(ω(N−1))
     T      amp_scale_{T{1}}; ///< 2/N (1/N for the DC bin); 0 when inert
-    size_t n_{1};
+    size_t n_{1};            ///< N, the samples per block; 0 for an inert detector
 
-    T      s_{T{0}}; ///< s[n]
-    T      d_{T{0}}; ///< s[n] − s[n−1] near DC, s[n] + s[n−1] near Nyquist
-    size_t count_{0};
+    T      s_{T{0}};  ///< s[n]
+    T      d_{T{0}};  ///< s[n] − s[n−1] near DC, s[n] + s[n−1] near Nyquist
+    size_t count_{0}; ///< The samples taken in the block in progress
 
-    T    real_{T{0}};
-    T    imag_{T{0}};
-    bool complete_{false};
+    T    real_{T{0}};      ///< Re X(ω) over the last complete block
+    T    imag_{T{0}};      ///< Im X(ω) over the last complete block
+    bool complete_{false}; ///< The last push() completed a block
 };
 
 /**

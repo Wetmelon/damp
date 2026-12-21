@@ -80,7 +80,7 @@ struct ColVec : public detail::VectorEntries<Matrix<N, 1, T>, T, damp::make_inde
     // `ColVec<3> p = x.block<3, 1>(0, 0);` reads like the matrix expression; any
     // other element type converts explicitly.
     template<MatrixLike V>
-        requires(V::rows() == N && V::cols() == 1 && !damp::is_base_of_v<Matrix<N, 1, T>, V>)
+        requires(V::rows() == N && V::cols() == 1 && !detail::owning_matrix<V, T>)
     explicit(!damp::is_same_v<typename V::value_type, T>) constexpr ColVec(const V& view) : Base(detail::Passthrough{}, view) {}
 
     template<typename U>

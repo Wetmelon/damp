@@ -313,29 +313,20 @@ constexpr BodeResult<T> bode(
     result.points.reserve(omega.size());
 
     for (const auto& w : omega) {
-        Cplx s_or_z{T{0}, w};
-        if (sys.is_discrete()) {
-            const auto [s, c] = damp::sincos(w * sys.Ts);
-            s_or_z = Cplx{c, s};
-        }
-        const auto G_frf = eval_frf(sys, s_or_z);
-        if (!G_frf) {
+        const Cplx s_or_z = detail::frf_s_or_z(sys, w);
+        const auto G_opt = eval_frf(sys, s_or_z);
+        if (!G_opt) {
             continue; // pole on the evaluation contour — skip honestly
         }
-        const Cplx G = (*G_frf)(0, 0);
-        const T    mag = damp::abs(G);
-        const T    phase_rad = damp::arg(G);
-        const T    mag_db = mag > T{0} ? T{20} * damp::log10(mag) : T{-300};
-        const T    phase_deg = phase_rad * T{180} / damp::numbers::pi_v<T>;
-        result.points.push_back({w, mag, mag_db, phase_deg});
+        result.points.push_back(detail::frequency_point(w, (*G_opt)(0, 0)));
     }
     return result;
 }
 
 /**
- * @brief Compute Bode plot data for a SISO transfer function
+ * @brief Computes the Bode data of a continuous SISO transfer function given by its coefficients.
  *
- * Evaluates H(jω) = num(jω)/den(jω) over a vector of frequencies.
+ * Evaluates @f$ H(j\omega) = \mathrm{num}(j\omega) / \mathrm{den}(j\omega) @f$ over the grid.
  * Samples where den(jω) vanishes to round-off relative to Σ|den_i|·|ω|^i
  * (jω-axis poles) are omitted — same honest skip policy as the state-space overload.
  *
@@ -526,17 +517,45 @@ template<size_t NX, size_t NW, size_t NV, typename T>
     return summarize_loop_response(loop_response(loop, omega));
 }
 
+namespace detail {
+
 /**
- * @brief Compute Nyquist data for a SISO state-space system
+ * @brief n / d, or nullopt when d is zero or the quotient is not finite
  *
- * Continuous-time systems use s = jω.
- * Discrete-time systems use z = e^{jωTs}.
- * Contour poles (@ref eval_frf fails) are omitted — same skip policy as bode().
+ * A zero divisor on the grid is a pole of the quotient on the contour: the sample is skipped, as
+ * eval_frf() skips a pole of the model. damp::isfinite is a bit-pattern test, so the check holds
+ * under -ffast-math.
+ */
+template<typename T>
+[[nodiscard]] constexpr damp::optional<damp::complex<T>> frf_divide(const damp::complex<T>& n, const damp::complex<T>& d) {
+    if (d.real() == T{0} && d.imag() == T{0}) {
+        return damp::nullopt;
+    }
+    const damp::complex<T> q = n / d;
+    if (!damp::isfinite(q.real()) || !damp::isfinite(q.imag())) {
+        return damp::nullopt;
+    }
+    return q;
+}
+
+/** @brief The point of a Nyquist curve at @p omega of the loop's value @p L, with its distance to −1. */
+template<typename T>
+[[nodiscard]] constexpr NyquistPoint<T> nyquist_point(T omega, const damp::complex<T>& L) {
+    return {omega, L, L.real(), L.imag(), damp::abs(damp::complex<T>{T{1}, T{0}} + L)};
+}
+
+} // namespace detail
+
+/**
+ * @brief Computes the Nyquist curve of a SISO state-space loop over a grid.
+ *
+ * A continuous model is evaluated at @f$ s = j\omega @f$, a discrete one at
+ * @f$ z = e^{j\omega T_s} @f$. A frequency on a pole is skipped, as by bode().
  *
  * @note Compare with MATLAB®'s nyquist(sys, w) (data portion).
  */
 template<size_t NX, size_t NW, size_t NV, typename T>
-[[nodiscard]] constexpr NyquistResult<T> nyquist(
+constexpr NyquistResult<T> nyquist(
     const StateSpace<NX, 1, 1, T, NW, NV>& sys,
     const std::vector<T>&                  omega
 ) {
@@ -548,37 +567,25 @@ template<size_t NX, size_t NW, size_t NV, typename T>
     result.points.reserve(omega.size());
 
     for (const auto& w : omega) {
-        Cplx s_or_z{T{0}, w};
-        if (sys.is_discrete()) {
-            const auto [s, c] = damp::sincos(w * sys.Ts);
-            s_or_z = Cplx{c, s};
-        }
-        const auto G_frf_opt = eval_frf(sys, s_or_z);
-        if (!G_frf_opt) {
+        const Cplx s_or_z = detail::frf_s_or_z(sys, w);
+        const auto G_opt = eval_frf(sys, s_or_z);
+        if (!G_opt) {
             continue; // pole on contour — skip
         }
-        const Cplx      G = (*G_frf_opt)(0, 0);
-        const T         dist = damp::abs(Cplx{T{1}, T{0}} + G);
-        NyquistPoint<T> point{};
-        point.omega = w;
-        point.value = G;
-        point.real = G.real();
-        point.imag = G.imag();
-        point.distance_to_minus_one = dist;
-        result.points.push_back(point);
+        result.points.push_back(detail::nyquist_point(w, (*G_opt)(0, 0)));
     }
 
     return result;
 }
 
 /**
- * @brief Compute Nyquist data for a SISO transfer function
+ * @brief Computes the Nyquist curve of a continuous SISO transfer function over a grid.
  *
- * Realizes @p tf then delegates to the state-space path. Returns an empty
- * result if companion realization fails (zero leading denominator coefficient).
+ * Realizes @p tf in companion form and takes the state-space path. Returns an empty result where
+ * the leading coefficient of the denominator is zero.
  */
 template<size_t Nnum, size_t Nden, typename T>
-[[nodiscard]] constexpr NyquistResult<T> nyquist(
+constexpr NyquistResult<T> nyquist(
     const TransferFunction<Nnum, Nden, T>& tf,
     const std::vector<T>&                  omega
 ) {
@@ -640,61 +647,35 @@ template<size_t NX, size_t NW, size_t NV, typename T>
     result.nyquist.points.reserve(omega.size());
 
     for (const auto& w : omega) {
-        Cplx s_or_z{T{0}, w};
-        if (loop.is_discrete()) {
-            const auto [s, c] = damp::sincos(w * loop.Ts);
-            s_or_z = Cplx{c, s};
-        }
+        const Cplx s_or_z = detail::frf_s_or_z(loop, w);
 
-        const auto L_frf_opt = eval_frf(loop, s_or_z);
-        if (!L_frf_opt) {
+        const auto L_opt = eval_frf(loop, s_or_z);
+        if (!L_opt) {
             continue; // pole on contour — skip
         }
-        const Cplx L = (*L_frf_opt)(0, 0);
+        const Cplx L = (*L_opt)(0, 0);
         const Cplx one{T{1}, T{0}};
         const auto S_opt = detail::frf_divide(one, one + L);
         const auto T_opt = detail::frf_divide(L, one + L);
         if (!S_opt || !T_opt) {
             continue; // closed-loop pole on the contour — skip
         }
-        const Cplx S = *S_opt;
-        const Cplx Tresp = *T_opt;
-
-        const T L_mag = damp::abs(L);
-        const T L_mag_db = L_mag > T{0} ? T{20} * damp::log10(L_mag) : T{-300};
-        const T L_phase = damp::arg(L) * T{180} / damp::numbers::pi_v<T>;
-        result.open_loop.points.push_back({w, L_mag, L_mag_db, L_phase});
-
-        const T S_mag = damp::abs(S);
-        const T S_mag_db = S_mag > T{0} ? T{20} * damp::log10(S_mag) : T{-300};
-        const T S_phase = damp::arg(S) * T{180} / damp::numbers::pi_v<T>;
-        result.sensitivity.points.push_back({w, S_mag, S_mag_db, S_phase});
-
-        const T T_mag = damp::abs(Tresp);
-        const T T_mag_db = T_mag > T{0} ? T{20} * damp::log10(T_mag) : T{-300};
-        const T T_phase = damp::arg(Tresp) * T{180} / damp::numbers::pi_v<T>;
-        result.complementary_sensitivity.points.push_back({w, T_mag, T_mag_db, T_phase});
-
-        const T         dist = damp::abs(one + L);
-        NyquistPoint<T> point{};
-        point.omega = w;
-        point.value = L;
-        point.real = L.real();
-        point.imag = L.imag();
-        point.distance_to_minus_one = dist;
-        result.nyquist.points.push_back(point);
+        result.open_loop.points.push_back(detail::frequency_point(w, L));
+        result.sensitivity.points.push_back(detail::frequency_point(w, *S_opt));
+        result.complementary_sensitivity.points.push_back(detail::frequency_point(w, *T_opt));
+        result.nyquist.points.push_back(detail::nyquist_point(w, L));
     }
 
     return result;
 }
 
 /**
- * @brief Compute open-loop L, sensitivity S, complementary sensitivity T, and Nyquist data for a transfer function
+ * @brief Computes a continuous SISO transfer function loop's L, S, T, and Nyquist curve.
  *
- * Returns an empty package if companion realization fails.
+ * Returns an empty result where the leading coefficient of the denominator is zero.
  */
 template<size_t Nnum, size_t Nden, typename T>
-[[nodiscard]] constexpr LoopResponseResult<T> loop_response(
+constexpr LoopResponseResult<T> loop_response(
     const TransferFunction<Nnum, Nden, T>& loop,
     const std::vector<T>&                  omega
 ) {
@@ -897,13 +878,13 @@ constexpr SigmaResult<(NY < NU ? NY : NU), T> sigma(
         if constexpr (NY == 1 && NU == 1) {
             const T s0 = damp::abs(G(0, 0));
             pt.sigma[0] = s0;
-            pt.sigma_db[0] = s0 > T{0} ? T{20} * damp::log10(s0) : T{-300};
+            pt.sigma_db[0] = detail::magnitude_db(s0);
         } else {
             const auto svd_res = mat::singular_values(G);
             for (size_t k = 0; k < NS; ++k) {
                 const T sk = svd_res.singular_values[k];
                 pt.sigma[k] = sk;
-                pt.sigma_db[k] = sk > T{0} ? T{20} * damp::log10(sk) : T{-300};
+                pt.sigma_db[k] = detail::magnitude_db(sk);
             }
         }
 
@@ -1131,26 +1112,20 @@ template<size_t NX, size_t NW, size_t NV, typename T>
     result.points.reserve(omega.size());
 
     for (const auto& w : omega) {
-        const Cplx s_or_z = frf_s_or_z(impedance_sys, w);
+        const Cplx s_or_z = detail::frf_s_or_z(impedance_sys, w);
         auto       G_opt = eval_frf(impedance_sys, s_or_z);
         if (!G_opt) {
             continue;
         }
-        auto G = *G_opt;
-        Cplx Z = G(0, 0);
-
-        T mag = damp::abs(Z);
-        T phase_rad = damp::arg(Z);
-        T mag_db = mag > T{0} ? T{20} * damp::log10(mag) : T{-300};
-        T phase_deg = phase_rad * T{180} / damp::numbers::pi_v<T>;
-
-        result.points.push_back({w, Z, mag, mag_db, phase_deg});
+        const Cplx              Z = (*G_opt)(0, 0);
+        const FrequencyPoint<T> p = detail::frequency_point(w, Z);
+        result.points.push_back({w, Z, p.magnitude, p.magnitude_db, p.phase_deg});
     }
     return result;
 }
 
 /**
- * @brief Middlebrook stability analysis of a cascaded source and load from their impedances
+ * @brief Tests a source and a load for stability together by Middlebrook's criterion, from their impedances.
  *
  * Evaluates the minor loop gain T_m = Z_s / Z_L. Z_s and Z_L come from measurement, from
  * impedance() of an impedance model (V/I), or from impedance_from_admittance() of an
@@ -1190,12 +1165,7 @@ constexpr MiddlebrookResult<T> middlebrook(
         if (!Tm_opt) {
             continue;
         }
-        const auto Tm = *Tm_opt;
-        T          tm_mag = damp::abs(Tm);
-        T          tm_phase = damp::arg(Tm) * T{180} / damp::numbers::pi_v<T>;
-        T          tm_db = tm_mag > T{0} ? T{20} * damp::log10(tm_mag) : T{-300};
-
-        result.minor_loop_gain.points.push_back({zs.omega, tm_mag, tm_db, tm_phase});
+        result.minor_loop_gain.points.push_back(detail::frequency_point(zs.omega, *Tm_opt));
     }
 
     return result;

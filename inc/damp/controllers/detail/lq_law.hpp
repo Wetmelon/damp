@@ -215,6 +215,8 @@ struct LqMatrices {
             return Matrix<0, 1, T>{};
         }
     }(); ///< y_ref at the operating point, where the target anchors a filter (SteadyStateTargetResult::reference; empty otherwise)
+
+    // the limits
     static constexpr auto kDemand = design.limits.demand;                        ///< The limit on what the outer terms ask of a state (off without one)
     static constexpr auto kDemandGains = demand_gains<Design::NXL>(kK, kDemand); ///< What the demand limit takes of K, per input: k_s and 1/k_s (0 where off, or where an input does not act)
     static constexpr auto kDemandBox = [] {
@@ -224,16 +226,21 @@ struct LqMatrices {
             return kDemand.lim;
         }
     }(); ///< The demand limit's box as the tick clamps into it: its ends, absolute, less the operating point's x on its state about one
-    static constexpr bool kActuatorLimited = bounds_anything(design.limits.actuator); ///< The design bounds u: an ActuatorLimits that bounds something
+    static constexpr auto kActuatorBox = design.limits.actuator;            ///< The box on u (unbounded without an ActuatorLimits)
+    static constexpr auto kIntegralBox = design.limits.integral;            ///< The box on the integrators (unbounded without an IntegralAction's limits)
+    static constexpr auto kDisturbanceBox = design.limits.disturbance;      ///< The box on d̂ (unbounded without a DisturbanceLimits)
+    static constexpr bool kActuatorLimited = bounds_anything(kActuatorBox); ///< The design bounds u: an ActuatorLimits that bounds something
     static constexpr bool kIntegralLimited = [] {
         if constexpr (Design::kIntegral) {
-            return bounds_anything(design.limits.integral);
+            return bounds_anything(kIntegralBox);
         } else {
             return false;
         }
     }(); ///< The design bounds its integrators: an IntegralAction with limits that bound something
-    static constexpr bool kDisturbanceLimited = bounds_anything(design.limits.disturbance); ///< The design bounds d̂: a DisturbanceLimits that bounds something
-    static constexpr T    kIntegratorStep = [] {
+    static constexpr bool kDisturbanceLimited = bounds_anything(kDisturbanceBox); ///< The design bounds d̂: a DisturbanceLimits that bounds something
+
+    // the scalars
+    static constexpr T kIntegratorStep = [] {
         if constexpr (Design::kIntegral) {
             return static_cast<T>(design.integral.step);
         } else {
@@ -248,14 +255,16 @@ struct LqMatrices {
         }
     }(); ///< [s] The integrators' tracking time, IntegralAction::tracking_time (0 without integrators)
     static constexpr T    kTrackingShare = tracking_share(kIntegratorStep, kTrackingTime); ///< The share of a clamp's excess back-calculation takes back per tick, min(Ts/T_t, 1) (0: conditional integration)
-    static constexpr auto kMove = move_box(design.limits.actuator_rate, design.Ts);        ///< The box on one tick's move at T_s (empty without an ActuatorRateLimits)
+    static constexpr auto kRate = RateLimit(design.limits.actuator_rate, design.Ts);       ///< The move limit: its rate box per second and its box on one tick's move at T_s (empty without an ActuatorRateLimits)
     static constexpr T    kFadeDecay = [] {
         if constexpr (Design::kHandover) {
-            return damp::exp(-design.Ts / design.fade_time);
+            return detail::fade_decay(design.Ts, design.fade_time);
         } else {
             return T{0};
         }
     }(); ///< The handover fade's factor per tick, exp(−Ts/fade_time) (0 without a Handover)
+
+    // the operating point
     static constexpr auto kPointX = [] {
         if constexpr (Design::kPoint && !Design::kEstimated) {
             return Matrix<Design::kStates, 1, T>(design.operating_point.x);
@@ -270,6 +279,12 @@ struct LqMatrices {
             return Matrix<0, 1, T>{};
         }
     }(); ///< The operating point's u
+
+    /**
+     * @brief The reference at the point (point_reference): what a law takes off y_ref, the
+     *        integrators' on the measured state or a target's (none with a disturbance model, whose
+     *        target holds it for its anchor: kTargetReference).
+     */
     static constexpr auto kPointR = [] {
         if constexpr (Design::kPointReference && Design::kIntegral && !Design::kEstimated) {
             const auto map = [] {
@@ -281,14 +296,19 @@ struct LqMatrices {
             }();
             return Matrix<decltype(map)::rows(), 1, T>(point_reference<Design::kInputDelays>(map, design.operating_point, design.integral.Ci_x, design.integral.Ci_u));
         } else if constexpr (Design::kPointReference && !Design::kIntegral && Design::ND == 0) {
-            return Matrix<Design::kReferences, 1, T>(point_reference<Design::kInputDelays>(design.reference_map, design.operating_point, Matrix<0, Design::NXL, T>{}, Matrix<0, Design::kInputs, T>{}));
+            return Matrix<Design::kReferences, 1, T>(
+                point_reference<Design::kInputDelays>(design.reference_map, design.operating_point, Matrix<0, Design::NXL, T>{}, Matrix<0, Design::kInputs, T>{})
+            );
         } else {
             return Matrix<0, 1, T>{};
         }
-    }(); ///< The reference at the point (point_reference): what a law takes off y_ref, the integrators' on the measured state or a target's (none with a disturbance model, whose target holds it for its anchor: kTargetReference)
+    }();
+
     static constexpr auto kPointZ = [] {
         if constexpr (Design::kPointReference && Design::kIntegral) {
-            return Matrix<Design::kReferences, 1, T>(point_reference<Design::kInputDelays>(design.reference_map, design.operating_point, Matrix<0, Design::NXL, T>{}, Matrix<0, Design::kInputs, T>{}));
+            return Matrix<Design::kReferences, 1, T>(
+                point_reference<Design::kInputDelays>(design.reference_map, design.operating_point, Matrix<0, Design::NXL, T>{}, Matrix<0, Design::kInputs, T>{})
+            );
         } else {
             return Matrix<0, 1, T>{};
         }

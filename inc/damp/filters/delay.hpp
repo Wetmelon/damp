@@ -142,18 +142,18 @@ public:
      */
     constexpr T step(T input) {
         // Store current input
-        buffer_[write_idx_] = input;
+        buffer_[write_] = input;
 
         // The sample delay_samples_ ticks back, then the next slot: a compare and a wrap each, no division
-        const T output = buffer_[detail::ring_back(write_idx_, delay_samples_, MaxDelay - 1)];
-        write_idx_ = detail::ring_next(write_idx_, MaxDelay - 1);
+        const T output = buffer_[detail::ring_back(write_, delay_samples_, MaxDelay - 1)];
+        write_ = detail::ring_next(write_, MaxDelay - 1);
         return output;
     }
 
     /** @brief Clears the samples held and keeps the delay. */
     constexpr void reset() {
         buffer_ = {};
-        write_idx_ = 0;
+        write_ = 0;
     }
 
     /** @brief Returns the delay in force, in samples. */

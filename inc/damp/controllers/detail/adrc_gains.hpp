@@ -59,20 +59,30 @@ template<size_t NX, typename T, SisoShape Shape = SisoShape{}>
 struct ADRCGainSet {
     static constexpr SisoShape siso = Shape; ///< The command's limits held, and whether the design was checked
 
-    T                                                                   wc{T{0}};     ///< [rad/s] Controller bandwidth ω_c
-    T                                                                   wo{T{0}};     ///< [rad/s] Observer bandwidth ω_o
-    T                                                                   b0{T{0}};     ///< Plant gain b₀
-    T                                                                   inv_b0{T{0}}; ///< 1/b₀, which the tick scales the control law by, formed where b₀ is set
-    T                                                                   Kp{T{0}};     ///< Proportional gain (ω_c or ω_c²)
-    [[no_unique_address]] maybe<(NX == 2), T, OffSlot::adrc_derivative> Kd{};         ///< Derivative gain 2ω_c: none on a first-order law, whose K_d is 0
-    T                                                                   Ts{T{0}};     ///< [s] The tick's period, which set_gains designs at
+    T wc{T{0}};     ///< [rad/s] Controller bandwidth ω_c
+    T wo{T{0}};     ///< [rad/s] Observer bandwidth ω_o
+    T b0{T{0}};     ///< Plant gain b₀
+    T inv_b0{T{0}}; ///< 1/b₀, which the tick scales the control law by, formed where b₀ is set
+    T Kp{T{0}};     ///< Proportional gain (ω_c or ω_c²)
+
+    /** @brief Derivative gain 2ω_c: none on a first-order law, whose K_d is 0. */
+    [[no_unique_address]] maybe<(NX == 2), T, AdrcSlot::adrc_derivative> Kd{};
+
+    T Ts{T{0}}; ///< [s] The tick's period, which set_gains designs at
 };
 
 /** @brief The gain set of a design @p r (an ADRCResult, or another law's set), in the scalar @p T; its 1/b₀ is 0 where the law cannot divide by b₀ (adrc_inverse_gain). */
 template<size_t NX, typename T, SisoShape Shape = SisoShape{}, typename G, typename R>
 [[nodiscard]] constexpr ADRCGainSet<NX, T, Shape> adrc_gain_set(const G& gains, const R& r) {
     const T                   b0 = static_cast<T>(gains.b0);
-    ADRCGainSet<NX, T, Shape> set{.wc = static_cast<T>(gains.wc), .wo = static_cast<T>(gains.wo), .b0 = b0, .inv_b0 = adrc_inverse_gain(b0).value_or(T{0}), .Kp = static_cast<T>(r.Kp), .Ts = static_cast<T>(r.Ts)};
+    ADRCGainSet<NX, T, Shape> set{
+        .wc = static_cast<T>(gains.wc),
+        .wo = static_cast<T>(gains.wo),
+        .b0 = b0,
+        .inv_b0 = adrc_inverse_gain(b0).value_or(T{0}),
+        .Kp = static_cast<T>(r.Kp),
+        .Ts = static_cast<T>(r.Ts),
+    };
     if constexpr (NX == 2) {
         set.Kd = static_cast<T>(r.Kd);
     }

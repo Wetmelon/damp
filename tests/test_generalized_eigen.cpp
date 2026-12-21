@@ -305,7 +305,7 @@ TEST_SUITE("Generalized Schur form") {
                 inside += (ev.values[i].abs() < T(1)) ? 1u : 0u;
             }
             auto f = mat::detail::generalized_schur(A, Bs);
-            REQUIRE(f.converged);
+            REQUIRE(f.success);
             check_form(f, A, B);
             CHECK(mat::detail::order_inside_unit_circle(f) == inside);
             check_form(f, A, B);

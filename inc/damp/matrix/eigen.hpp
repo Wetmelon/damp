@@ -71,8 +71,8 @@ namespace detail {
  */
 template<typename T>
 struct GebalStep {
-    int  exp{0};
-    bool apply{false};
+    int  exp{0};       ///< log2 F: the column is multiplied by F and the row by 1/F
+    bool apply{false}; ///< Whether to take it: it shrinks c + r to below 0.95 of its value
 };
 
 template<typename T>
@@ -1052,13 +1052,25 @@ template<typename T, size_t N>
  */
 template<size_t N, typename T>
 struct RealSchur {
-    Matrix<N, N, T>     T_form{};         ///< Standardized real Schur form, quasi upper triangular
-    Matrix<N, N, T>     Z{};              ///< Orthogonal Schur vectors of D⁻¹AD
-    damp::array<int, N> e{};              ///< log2 of the balancing D
-    damp::array<T, N>   wr{};             ///< Real parts of the eigenvalues, in T's diagonal order
-    damp::array<T, N>   wi{};             ///< Imaginary parts, positive first within a pair
-    bool                converged{false}; ///< Finite A, every eigenvalue deflated, finite T
+    Matrix<N, N, T>     T_form{};       ///< Standardized real Schur form, quasi upper triangular
+    Matrix<N, N, T>     Z{};            ///< Orthogonal Schur vectors of D⁻¹AD
+    damp::array<int, N> e{};            ///< log2 of the balancing D
+    damp::array<T, N>   wr{};           ///< Real parts of the eigenvalues, in T's diagonal order
+    damp::array<T, N>   wi{};           ///< Imaginary parts, positive first within a pair
+    bool                success{false}; ///< Finite A, every eigenvalue deflated, finite T
 };
+
+/** @brief V = D·Z, D = diag(2^e): a balanced Schur form's coordinates to the matrix's, column j the image of the j-th Schur vector (exact: D is powers of two). */
+template<size_t N, typename T>
+[[nodiscard]] constexpr Matrix<N, N, T> balanced_basis(const Matrix<N, N, T>& Z, const damp::array<int, N>& e) {
+    Matrix<N, N, T> out{};
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            out(i, j) = scale_by_pow2(Z(i, j), e[i]);
+        }
+    }
+    return out;
+}
 
 /**
  * @brief Balance (permute_and_scale), reduce (schur_reduce), and map back, for every real Schur caller.
@@ -1094,9 +1106,9 @@ template<size_t N, typename T>
             out.Z(bal.perm[i], j) = Zb(i, j);
         }
     }
-    out.converged = ok && mat::all_of(H, [](T v) { return damp::isfinite(v); });
+    out.success = ok && mat::all_of(H, [](T v) { return damp::isfinite(v); });
     for (size_t i = 0; i < N; ++i) {
-        out.converged = out.converged && damp::isfinite(out.wr[i]) && damp::isfinite(out.wi[i]);
+        out.success = out.success && damp::isfinite(out.wr[i]) && damp::isfinite(out.wi[i]);
     }
     return out;
 }
@@ -1403,7 +1415,7 @@ template<size_t N, typename T = double>
         // N == 2 deflates immediately through the stable 2×2 branch of
         // francis_qr (its bulge chase is compiled only for N ≥ 3).
         const auto rs = detail::real_schur(A);
-        result.success = rs.converged;
+        result.success = rs.success;
 
         for (size_t i = 0; i < N; ++i) {
             result.values[i] = Cplx{rs.wr[i], rs.wi[i]};

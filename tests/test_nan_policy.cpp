@@ -196,14 +196,14 @@ TEST_SUITE("NaN/Inf policy") {
     TEST_CASE("MPC from a failed design holds its input instead of dividing by zero scales") {
         const auto refused = design::mpc<10, 3>(StateSpace<2, 1, 1, float>{}, design::MPCCost{}, design::TrackedOutputs{}); // a continuous plant: refused
         REQUIRE_FALSE(refused.success);
-        MPC<2, 1, 1, 10, 3, 0, float> mpc{refused};
+        MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 3, .nz = 1}, float> mpc{refused};
         CHECK_FALSE(mpc.valid());
         for (const float r : kEdges) {
             const auto u = mpc.step(ColVec<1, float>{r}, ColVec<2, float>{r, -r});
             CHECK(all_finite(u));
             CHECK(u == 0.0f);
         }
-        using OffsetFree = MPC<2, 1, 1, 10, 3, 0, float, WarmStartActiveSetSolver, 0, 0, 0, 0, 1, 0, FixedGainObserver<3, 1, 1, float, 1>>;
+        using OffsetFree = MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 3, .nz = 1, .nd = 1}, float, FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, float>>;
         const auto failed = design::mpc<10, 3>(StateSpace<2, 1, 1, float, 2, 1>{}, design::MPCCost{}, design::KalmanNoise<2, 1, float>{.Q = Matrix<2, 2, float>::identity(), .R = 1.0f}, design::InputDisturbance{.walk = 1.0f}); // a continuous plant: refused
         REQUIRE_FALSE(failed.success);
         OffsetFree loaded{failed};

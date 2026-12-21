@@ -224,7 +224,10 @@ consteval void check_esc_options() {
         check_siso_options<esc_options, Opts...>(); // the rest, once a move limit is refused with its own message
     }
     if constexpr (option_count<kind::OperatingPointLimits, Opts...> > 0) {
-        static_assert(option_t<kind::OperatingPointLimits, void, Opts...>::inputs == 1, "An extremum-seeking law has one operating point: OperatingPointLimits{.lower = {lo}, .upper = {hi}}, one entry at each end.");
+        static_assert(
+            option_t<kind::OperatingPointLimits, void, Opts...>::inputs == 1,
+            "An extremum-seeking law has one operating point: OperatingPointLimits{.lower = {lo}, .upper = {hi}}, one entry at each end."
+        );
     }
 }
 } // namespace detail
@@ -430,22 +433,49 @@ constexpr ESCResult<T> esc_mppt(const ESCSpec<T>& spec, T Ts, const Opts&... opt
  */
 template<typename T = float, typename Gains = void>
 class ExtremumSeekingController {
-    using Store = detail::gain_store_t<Gains, detail::ESCGainSet<T>>;                                                         ///< The gains' storage
-    using GainSet = Store::Set;                                                                                               ///< The set it holds: its type says which terms
-    static constexpr bool                 kHeld = !Store::constant;                                                           ///< The gains are members: set_gains changes them
-    static constexpr detail::ESCStructure kS = GainSet::structure;                                                            ///< The limits and the low-pass held: all on the runtime, the design's on its Law and ::Tunable
-    using Fixed = detail::fixed_limits_t<Store>;                                                                              ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
-    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                                         ///< The limits are members: set_limits changes them
-    static constexpr bool kActuatorLimit = kS.siso.actuator;                                                                  ///< The actuator limit is held: the runtime's, or a design's ActuatorLimits
-    static constexpr bool kOperatingLimit = kS.operating_point;                                                               ///< û's limit is held: the runtime's, or a design's OperatingPointLimits
-    using ActuatorLimit = detail::maybe<kActuatorLimit && kLimitsHeld, Bounds<1, T>, detail::OffSlot::siso_actuator>;         ///< The actuator limit, where held as a member
-    using OperatingLimit = detail::maybe<kOperatingLimit && kLimitsHeld, Bounds<1, T>, detail::OffSlot::esc_operating_limit>; ///< û's limit, where held as a member
-    using LowPassState = detail::maybe<kS.low_pass, T, detail::OffSlot::esc_low_pass_state>;                                  ///< The gradient low-pass's state, where the structure holds the low-pass
+    using Store = detail::gain_store_t<Gains, detail::ESCGainSet<T>>; ///< The gains' storage
+    using GainSet = Store::Set;                                       ///< The set it holds: its type says which terms
+    using Fixed = detail::fixed_limits_t<Store>;                      ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
+
+    static constexpr bool                 kHeld = !Store::constant;                   ///< The gains are members: set_gains changes them
+    static constexpr detail::ESCStructure kS = GainSet::structure;                    ///< The limits and the low-pass held: all on the runtime, the design's on its Law and ::Tunable
+    static constexpr bool                 kLimitsHeld = damp::is_same_v<Fixed, void>; ///< The limits are members: set_limits changes them
+    static constexpr bool                 kActuatorLimit = kS.siso.actuator;          ///< The actuator limit is held: the runtime's, or a design's ActuatorLimits
+    static constexpr bool                 kOperatingLimit = kS.operating_point;       ///< û's limit is held: the runtime's, or a design's OperatingPointLimits
+
+    /** @brief The actuator limit, where held as a member. */
+    using ActuatorLimit = detail::maybe<kActuatorLimit && kLimitsHeld, Bounds<1, T>, detail::SisoSlot::siso_actuator>;
+
+    /** @brief û's limit, where held as a member. */
+    using OperatingLimit = detail::maybe<kOperatingLimit && kLimitsHeld, Bounds<1, T>, detail::EscSlot::esc_operating_limit>;
+
+    using LowPassState = detail::maybe<kS.low_pass, T, detail::EscSlot::esc_low_pass_state>; ///< The gradient low-pass's state, where the structure holds the low-pass
 
     template<typename, typename>
     friend class ExtremumSeekingController; // cross-precision converting ctor
 
+    // ---- members ------------------------------------------------------------------------
+
+    [[no_unique_address]] Store          k_{};            ///< The gains, T_s and the rotation, filter coefficients, and ±k·T_s at it: members, or no storage on a constexpr design's Law<kRes, T>
+    [[no_unique_address]] ActuatorLimit  actuator_lim_{}; ///< The actuator limits in force: none where a `constexpr` design leaves them out or they are the type's
+    [[no_unique_address]] OperatingLimit op_lim_{};       ///< The operating point's limits in force: none where a `constexpr` design leaves them out or they are the type's
+
+    T                                  uhat_{T{0}};     ///< Converged operating point estimate û (the optimizer's answer)
+    T                                  u_cmd_{T{0}};    ///< The input the last step() returned, or the one track() recorded
+    T                                  dither_s_{T{0}}; ///< sin φ of the current dither phase
+    T                                  dither_c_{T{1}}; ///< cos φ
+    T                                  hp_state_{T{0}}; ///< The high-pass's estimate of the objective's level
+    [[no_unique_address]] LowPassState grad_state_{};   ///< The low-pass's state: none where the structure holds no low-pass
+    T                                  gradient_{T{0}}; ///< Most recent (filtered) gradient estimate
+
+    /** @brief False when built from a design it refuses (step() holds û); always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false};
+
+    bool primed_{false}; ///< Whether hp_state_ has been seeded to the first objective
+
 public:
+    // ---- constructors -------------------------------------------------------------------
+
     /** @brief Constructs a law with no design: `valid()` is false and `step()` holds û at 0, until a design is assigned. */
     constexpr ExtremumSeekingController() = default;
 
@@ -598,8 +628,72 @@ public:
         }
     }
 
+    // ---- limits -------------------------------------------------------------------------
+
+    /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
+    [[nodiscard]] constexpr design::ESCLimits<T> limits() const { return {.actuator = actuator_limits(), .operating_point = operating_limits()}; }
+
+    /**
+     * @brief Changes the limits, from the next tick on.
+     *
+     * û moves inside them at once. Refused (false, nothing changed) for an end that is NaN or ±Inf,
+     * or a lower end above its upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its
+     * design left unbounded, which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of
+     * the type, has no `set_limits`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     */
+    [[nodiscard]] constexpr bool set_limits(const design::ESCLimits<T>& lim)
+        requires kLimitsHeld
+    {
+        if (!admits(lim)) {
+            return false;
+        }
+        if constexpr (kActuatorLimit) {
+            actuator_lim_ = Bounds<1, T>(lim.actuator);
+        }
+        if constexpr (kOperatingLimit) {
+            op_lim_ = Bounds<1, T>(lim.operating_point);
+        }
+        uhat_ = within(uhat_);
+        return true;
+    }
+
+    // ---- state --------------------------------------------------------------------------
+
     /** @brief Returns the input of the last `step()`, or the one the last `track()` recorded. Before the first `step` it is `input()`. */
     [[nodiscard]] constexpr T last_command() const { return u_cmd_; }
+
+    /** @brief Returns the operating point û, the estimate of the extremum's input, without the dither. */
+    [[nodiscard]] constexpr T operating_point() const { return uhat_; }
+
+    /** @brief Returns the gradient estimate the last `step` integrated, after the low-pass. */
+    [[nodiscard]] constexpr T gradient() const { return gradient_; }
+
+    /**
+     * @brief Returns whether the law has a design it runs.
+     *
+     * False when default-constructed, and when built from a design it refuses: `step()` then holds
+     * û. `set_gains` alone does not make it valid, since the sample period comes from a design.
+     */
+    [[nodiscard]] constexpr bool valid() const { return valid_; }
+
+    /** @brief Returns û to û₀, inside the limits in force, and clears the dither's phase and the filters. */
+    constexpr void reset() {
+        uhat_ = within(k_->u_init);
+        dither_s_ = T{0};
+        dither_c_ = T{1};
+        hp_state_ = T{0};
+        if constexpr (kS.low_pass) {
+            grad_state_ = T{0};
+        }
+        gradient_ = T{0};
+        primed_ = false;
+        u_cmd_ = input();
+    }
+
+    // ---- gains --------------------------------------------------------------------------
 
     /**
      * @brief Returns the gains in force: the design's, or the last ones `set_gains` took.
@@ -644,68 +738,74 @@ public:
         return take(g, k_->direction, k_->demod_phase, k_->u_init, k_->Ts);
     }
 
-    /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
-    [[nodiscard]] constexpr design::ESCLimits<T> limits() const { return {.actuator = actuator_limits(), .operating_point = operating_limits()}; }
-
-    /**
-     * @brief Changes the limits, from the next tick on.
-     *
-     * û moves inside them at once. Refused (false, nothing changed) for an end that is NaN or ±Inf,
-     * or a lower end above its upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its
-     * design left unbounded, which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of
-     * the type, has no `set_limits`.
-     *
-     * @note One context owns a law: call this between ticks, from the context that runs them
-     *       (docs/guide.md, "Who owns a law").
-     */
-    [[nodiscard]] constexpr bool set_limits(const design::ESCLimits<T>& lim)
-        requires kLimitsHeld
-    {
-        if (!admits(lim)) {
-            return false;
-        }
-        if constexpr (kActuatorLimit) {
-            actuator_lim_ = Bounds<1, T>(lim.actuator);
-        }
-        if constexpr (kOperatingLimit) {
-            op_lim_ = Bounds<1, T>(lim.operating_point);
-        }
-        uhat_ = within(uhat_);
-        return true;
-    }
-
-    /** @brief Returns the operating point û, the estimate of the extremum's input, without the dither. */
-    [[nodiscard]] constexpr T operating_point() const { return uhat_; }
-
-    /** @brief Returns the gradient estimate the last `step` integrated, after the low-pass. */
-    [[nodiscard]] constexpr T gradient() const { return gradient_; }
-
     /** @brief Returns the sample period Ts [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
-    /**
-     * @brief Returns whether the law has a design it runs.
-     *
-     * False when default-constructed, and when built from a design it refuses: `step()` then holds
-     * û. `set_gains` alone does not make it valid, since the sample period comes from a design.
-     */
-    [[nodiscard]] constexpr bool valid() const { return valid_; }
+private:
+    // ---- installing a design ------------------------------------------------------------
 
-    /** @brief Returns û to û₀, inside the limits in force, and clears the dither's phase and the filters. */
-    constexpr void reset() {
-        uhat_ = within(k_->u_init);
-        dither_s_ = T{0};
-        dither_c_ = T{1};
-        hp_state_ = T{0};
-        if constexpr (kS.low_pass) {
-            grad_state_ = T{0};
-        }
-        gradient_ = T{0};
-        primed_ = false;
-        u_cmd_ = input();
+    /** @brief Whether the limits @p lim fit the law: both boxes, and none bounding something where its structure leaves it out (a `constexpr` design's Law). */
+    [[nodiscard]] static constexpr bool admits(const design::ESCLimits<T>& lim) {
+        return lim.valid() && (kActuatorLimit || !detail::bounds_anything(lim.actuator)) && (kOperatingLimit || !detail::bounds_anything(lim.operating_point));
     }
 
-private:
+    /**
+     * @brief Store the gains @p g with the design's @p direction, @p demod_phase, and @p u_init at
+     *        the period @p Ts when they are in their domain; nothing changed otherwise. On a
+     *        `constexpr` design's Law<kRes, T>, whose gains are the type's, whether they are.
+     */
+    [[nodiscard]] constexpr bool take(const design::ESCGains<T>& g, T direction, T demod_phase, T u_init, T Ts) {
+        if constexpr (kHeld) {
+            const auto set = detail::esc_gain_set<kS>(g, direction, demod_phase, u_init, Ts);
+            if (!set) {
+                return false;
+            }
+            k_.set = *set;
+            return true;
+        } else {
+            static_cast<void>(g);
+            static_cast<void>(direction);
+            static_cast<void>(demod_phase);
+            static_cast<void>(u_init);
+            static_cast<void>(Ts);
+            return Store::ok; // checked once, when the type was formed: no trigonometry at start-up
+        }
+    }
+
+    // ---- the tick -----------------------------------------------------------------------
+
+    /** @brief [rad/s] The gradient low-pass's corner: 0 where the structure holds none. */
+    [[nodiscard]] constexpr T low_pass_corner() const {
+        if constexpr (kS.low_pass) {
+            return k_->lp.omega;
+        } else {
+            return T{0};
+        }
+    }
+
+    /** @brief The gradient low-pass's state: the gradient itself where the structure holds no low-pass. */
+    [[nodiscard]] constexpr T low_pass_state() const {
+        if constexpr (kS.low_pass) {
+            return grad_state_;
+        } else {
+            return gradient_;
+        }
+    }
+
+    // The dither phase φ advances by a fixed ωTs each tick, so it is carried as a unit phasor
+    // (sin φ, cos φ) rotated by cos/sin(ωTs), computed when the gains are set: the tick path needs
+    // no trig and no fmod. φ ← φ + ωTs, then |phasor| is pulled back to 1 with one Newton step of
+    // 1/√(s² + c²) (no sqrt; holds the norm at 1 to roundoff indefinitely).
+    constexpr void advance_dither() {
+        const T s = (dither_s_ * k_->rot_c) + (dither_c_ * k_->rot_s);
+        const T c = (dither_c_ * k_->rot_c) - (dither_s_ * k_->rot_s);
+        const T k = (T{3} - ((s * s) + (c * c))) * static_cast<T>(0.5);
+        dither_s_ = s * k;
+        dither_c_ = c * k;
+    }
+
+    // ---- the limits it holds ------------------------------------------------------------
+
     /** @brief @p x inside the operating point's limits and the actuator limits, where held: the actuator limits win where the two do not meet. */
     [[nodiscard]] constexpr T within(T x) const {
         if constexpr (kOperatingLimit) {
@@ -745,78 +845,6 @@ private:
             return Fixed::operating_point;
         }
     }
-
-    /** @brief [rad/s] The gradient low-pass's corner: 0 where the structure holds none. */
-    [[nodiscard]] constexpr T low_pass_corner() const {
-        if constexpr (kS.low_pass) {
-            return k_->lp.omega;
-        } else {
-            return T{0};
-        }
-    }
-
-    /** @brief The gradient low-pass's state: the gradient itself where the structure holds no low-pass. */
-    [[nodiscard]] constexpr T low_pass_state() const {
-        if constexpr (kS.low_pass) {
-            return grad_state_;
-        } else {
-            return gradient_;
-        }
-    }
-
-    /** @brief Whether the limits @p lim fit the law: both boxes, and none bounding something where its structure leaves it out (a `constexpr` design's Law). */
-    [[nodiscard]] static constexpr bool admits(const design::ESCLimits<T>& lim) {
-        return lim.valid() && (kActuatorLimit || !detail::bounds_anything(lim.actuator)) && (kOperatingLimit || !detail::bounds_anything(lim.operating_point));
-    }
-
-    /**
-     * @brief Store the gains @p g with the design's @p direction, @p demod_phase, and @p u_init at
-     *        the period @p Ts when they are in their domain; nothing changed otherwise. On a
-     *        `constexpr` design's Law<kRes, T>, whose gains are the type's, whether they are.
-     */
-    [[nodiscard]] constexpr bool take(const design::ESCGains<T>& g, T direction, T demod_phase, T u_init, T Ts) {
-        if constexpr (kHeld) {
-            const auto set = detail::esc_gain_set<kS>(g, direction, demod_phase, u_init, Ts);
-            if (!set) {
-                return false;
-            }
-            k_.set = *set;
-            return true;
-        } else {
-            static_cast<void>(g);
-            static_cast<void>(direction);
-            static_cast<void>(demod_phase);
-            static_cast<void>(u_init);
-            static_cast<void>(Ts);
-            return Store::ok; // checked once, when the type was formed: no trigonometry at start-up
-        }
-    }
-
-    // The dither phase φ advances by a fixed ωTs each tick, so it is carried as a unit phasor
-    // (sin φ, cos φ) rotated by cos/sin(ωTs), computed when the gains are set: the tick path needs
-    // no trig and no fmod. φ ← φ + ωTs, then |phasor| is pulled back to 1 with one Newton step of
-    // 1/√(s² + c²) (no sqrt; holds the norm at 1 to roundoff indefinitely).
-    constexpr void advance_dither() {
-        const T s = (dither_s_ * k_->rot_c) + (dither_c_ * k_->rot_s);
-        const T c = (dither_c_ * k_->rot_c) - (dither_s_ * k_->rot_s);
-        const T k = (T{3} - ((s * s) + (c * c))) * static_cast<T>(0.5);
-        dither_s_ = s * k;
-        dither_c_ = c * k;
-    }
-
-    [[no_unique_address]] Store          k_{};            ///< The gains, T_s and the rotation, filter coefficients, and ±k·T_s at it: members, or no storage on a constexpr design's Law<kRes, T>
-    [[no_unique_address]] ActuatorLimit  actuator_lim_{}; ///< The actuator limits in force: none where a `constexpr` design leaves them out or they are the type's
-    [[no_unique_address]] OperatingLimit op_lim_{};       ///< The operating point's limits in force: none where a `constexpr` design leaves them out or they are the type's
-
-    T                                                             uhat_{T{0}};     ///< Converged operating point estimate û (the optimizer's answer)
-    T                                                             u_cmd_{T{0}};    ///< The input the last step() returned, or the one track() recorded
-    T                                                             dither_s_{T{0}}; ///< sin φ of the current dither phase
-    T                                                             dither_c_{T{1}}; ///< cos φ
-    T                                                             hp_state_{T{0}}; ///< The high-pass's estimate of the objective's level
-    [[no_unique_address]] LowPassState                            grad_state_{};   ///< The low-pass's state: none where the structure holds no low-pass
-    T                                                             gradient_{T{0}}; ///< Most recent (filtered) gradient estimate
-    [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false};   ///< False when built from a design it refuses (step() holds û); always true, in no storage, on a `constexpr` design's Law and ::Tunable
-    bool                                                          primed_{false};  ///< Whether hp_state_ has been seeded to the first objective
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

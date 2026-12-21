@@ -384,7 +384,7 @@ TEST_CASE("MHE takes its QP budget as QPIterations, in any order with the limits
     constexpr StateSpace<1, 1, 1, double, 1, 1> tank{.A = {{0.90}}, .B = {{0.10}}, .C = {{1.0}}, .Ts = 0.1};
     const auto                                  plain = design::mhe<8>(tank, design::KalmanNoise{.Q = 1e-4, .R = 2.5e-3});
     REQUIRE(plain.success);
-    CHECK(plain.max_qp_iterations == 10 * 9); // 10·(NZ + NI): 9 window states, no rows
+    CHECK(plain.max_qp_iterations == 10 * 9); // 10·(NZ1 + NI): 9 window states, no rows
     const auto bounded = design::mhe<8>(tank, design::KalmanNoise{.Q = 1e-4, .R = 2.5e-3}, kHardLevel);
     REQUIRE(bounded.success);
     CHECK(bounded.max_qp_iterations == 10 * (10 + 19)); // the 9 window states and ε; 18 box rows and ε ≥ 0
@@ -644,9 +644,9 @@ TEST_CASE("A StateLimits bounds only the states it lists, and the QP carries row
     using One = decltype(one);
     using Every = decltype(every);
     using Free = decltype(free);
-    static_assert(One::NV == 14 && One::NZ == 15 && One::NIB == 7 && One::NI == 8);           // 7 window states of 2; ε; the speed's row at each, then ε ≥ 0
-    static_assert(Every::NV == 14 && Every::NZ == 15 && Every::NIB == 14 && Every::NI == 15); // twice the box rows
-    static_assert(Free::NZ == 14 && Free::NI == 0);                                           // no rows, no slack
+    static_assert(One::NV == 14 && One::NZ1 == 15 && One::NIB == 7 && One::NI == 8);           // 7 window states of 2; ε; the speed's row at each, then ε ≥ 0
+    static_assert(Every::NV == 14 && Every::NZ1 == 15 && Every::NIB == 14 && Every::NI == 15); // twice the box rows
+    static_assert(Free::NZ1 == 14 && Free::NI == 0);                                           // no rows, no slack
 
     MHE          est_one{one};
     MHE          est_every{every};

@@ -1159,7 +1159,7 @@ public:
      * Call it in the same tick as `step()`, after the stage that clamps. The clamp cut off
      * `u_sat − (u + u_ff)`, with u the command `step()` returned. The integral gives back what the
      * last tick added, up to that excess. With a tracking time it unwinds by
-     * `min(h/tracking_time, 1)` of the excess instead, with h the period of that tick. The next
+     * `min(dt/tracking_time, 1)` of the excess instead, with dt the period of that tick. The next
      * move is from `u_sat − u_ff`. A P or a PD has nothing to wind up, and records only that.
      *
      * @param u_sat The input the plant received
@@ -1295,7 +1295,7 @@ public:
         g.b = detail::pid_weight_value<kS.b, T>(k_->b);
         if constexpr (kI) {
             g.Ki = k_->i.Ki;
-            if constexpr (kS.tracking) {
+            if constexpr (kTracking) {
                 g.tracking_time = k_->i.track.tt;
             }
         }
@@ -1453,7 +1453,7 @@ private:
      *        copy the design's limits
      */
     [[nodiscard]] static constexpr Integral integral_within(const Bounds<1, T>& lim) {
-        if constexpr (kIntegralLimit && kLimitsHeld) {
+        if constexpr (kIntegralLimitHeld) {
             return Integral{.lim = lim};
         } else {
             static_cast<void>(lim);
@@ -1471,19 +1471,21 @@ private:
         return integral && Command::admits(lim.actuator, lim.actuator_rate);
     }
 
-    /** @brief Keep @p h as the last tick's period, where back-calculation charges it. */
-    constexpr void set_period(T h) {
-        if constexpr (kI && kS.tracking) {
-            h_ = h;
+    // ---- the tick -----------------------------------------------------------------------
+
+    /** @brief Keep @p dt as the last tick's period, where back-calculation charges it. */
+    constexpr void set_period(T dt) {
+        if constexpr (kTracking) {
+            dt_ = dt;
         } else {
-            static_cast<void>(h);
+            static_cast<void>(dt);
         }
     }
 
     /** @brief [s] The last tick's period: 0 where nothing charges it. */
     [[nodiscard]] constexpr T period() const {
-        if constexpr (kI && kS.tracking) {
-            return h_;
+        if constexpr (kTracking) {
+            return dt_;
         } else {
             return T{0};
         }
@@ -1503,12 +1505,12 @@ private:
         T b{T{0}}; ///< K_d/(dt + T_f): the gain on Δ(c·r − y)
     };
 
-    /** @brief The integral's increment per unit error over `h`: the stored Kᵢ·T_s at the fixed rate, Kᵢ·h at a measured one, 0 without an integral. */
-    [[nodiscard]] constexpr T ki_per(T h, bool fixed) const {
+    /** @brief The integral's increment per unit error over `dt`: the stored Kᵢ·T_s at the fixed rate, Kᵢ·dt at a measured one, 0 without an integral. */
+    [[nodiscard]] constexpr T ki_per(T dt, bool fixed) const {
         if constexpr (kI) {
-            return fixed ? k_->i.ki_ts : k_->i.Ki * h;
+            return fixed ? k_->i.ki_ts : k_->i.Ki * dt;
         } else {
-            static_cast<void>(h);
+            static_cast<void>(dt);
             static_cast<void>(fixed);
             return T{0};
         }
@@ -1574,25 +1576,34 @@ private:
     }
 
     /**
-     * @brief One tick over a period `h`: integral increment @p ki_h per unit error, derivative
-     *        coefficients @p k, the move's box the one formed at T_s when @p Fixed, else formed at h
+     * @brief One tick over a period `dt`: integral increment @p ki_dt per unit error, derivative
+     *        coefficients @p k, the move's box the one formed at T_s at the fixed rate (@p Rate),
+     *        else formed at dt
      */
-    template<bool Fixed>
-    [[nodiscard]] constexpr T tick(T r, T y, T ki_h, Derivative k, T h) {
-        T u_unsat = proportional(r, y);
+    template<detail::TickRate Rate>
+    [[nodiscard]] constexpr T tick(T r, T y, T ki_dt, Derivative k, T dt) {
+        const Reading at = about(r, y);
+        T             u_unsat = proportional(at.r, at.y);
         if constexpr (kD) {
-            differentiate(r, y, k);
+            differentiate(at.r, at.y, k);
             u_unsat = u_unsat + d_.value;
         }
         if constexpr (kI) {
             i_.base = i_.value;
-            i_.value = i_.clamp(i_.value + (ki_h * (r - y)));
+            i_.value = i_.clamp(i_.value + (ki_dt * (at.r - at.y)));
             u_unsat = u_unsat + i_.value;
         }
-        static_cast<void>(ki_h);
+        if constexpr (kPoint) {
+            u_unsat = u_unsat + k_->point.u; // the terms, then u_op: a sum with the point, no cancellation
+        }
+        if constexpr (kHO) {
+            u_unsat = u_unsat + fade_.carried(u_unsat, fade_factor<Rate>(dt)); // a feedforward to the integral, not saturation
+        }
+        static_cast<void>(ki_dt);
         static_cast<void>(k);
-        const Clamped<T> u = Fixed ? cmd_.emit_with_side(u_unsat) : cmd_.emit_with_side(u_unsat, h); // the move's box over the period h, then the input's
-        set_period(h);
+        // the move's box over the period dt, then the input's
+        const Clamped<T> u = (Rate == detail::TickRate::fixed) ? cmd_.emit_with_side(u_unsat) : cmd_.emit_with_side(u_unsat, dt);
+        set_period(dt);
         if constexpr (kI) {
             wind_back(u.side, u.value - u_unsat);
         }

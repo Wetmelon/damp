@@ -846,64 +846,83 @@ template<typename T>
     return damp::complex<T>{(-sigma * one_minus_exp_neg_over_x(-sigma)) + (T{2} * e * half * half), -(e * damp::sin(s.imag() * Ts))};
 }
 
+/** @brief The elementary symmetric functions of a few complex numbers: their sum, the sum of their products in pairs, and their product. */
+template<typename T>
+struct ElementarySymmetric {
+    damp::complex<T> sum{};         ///< e₁
+    damp::complex<T> pairs{};       ///< e₂
+    damp::complex<T> product{T{1}}; ///< e_n: e₂ again for two numbers, e₃ for three
+};
+
+/** @brief The elementary symmetric functions of @p x (ElementarySymmetric). */
+template<size_t N, typename T>
+[[nodiscard]] constexpr ElementarySymmetric<T> elementary_symmetric(const damp::array<damp::complex<T>, N>& x) {
+    ElementarySymmetric<T> e{};
+    for (size_t i = 0; i < N; ++i) {
+        e.sum += x[i];
+        e.product *= x[i];
+        for (size_t j = i + 1; j < N; ++j) {
+            e.pairs += x[i] * x[j];
+        }
+    }
+    return e;
+}
+
+/** @brief s-plane poles mapped to z = e^{s·Ts}, and the sum of their magnitudes, which scales the conjugate check. */
+template<size_t NP, typename T>
+struct SampledPoles {
+    damp::array<damp::complex<T>, NP> z{};             ///< The poles in the z-plane
+    T                                 magnitude{T{0}}; ///< Σ|zᵢ|
+};
+
+/** @brief @p poles at e^{s·Ts} (SampledPoles), or nullopt for one that is not finite or has Re(s) ≥ 0. */
+template<size_t NP, typename T>
+[[nodiscard]] constexpr damp::optional<SampledPoles<NP, T>> sampled_poles(const damp::array<damp::complex<T>, NP>& poles, T Ts) {
+    SampledPoles<NP, T> out{};
+    for (size_t i = 0; i < NP; ++i) {
+        // Re(s) < 0: the loop is stable, and a z-plane value in [0, 1] read as s is refused.
+        if (!damp::isfinite(poles[i].real()) || !damp::isfinite(poles[i].imag()) || !(poles[i].real() < T{0})) {
+            return damp::nullopt;
+        }
+        const T er = damp::exp(poles[i].real() * Ts);
+        const auto [sn, cs] = damp::sincos(poles[i].imag() * Ts);
+        out.z[i] = damp::complex<T>{er * cs, er * sn};
+        out.magnitude += er;
+    }
+    return out;
+}
+
 /** @brief sampled_placement's gains on the sampled plant G(z) = b/(z − a) itself, given as 1 − a and b. */
 template<size_t NP, typename T>
     requires(NP == 2 || NP == 3)
 [[nodiscard]] constexpr PIDTuning<T> place_sampled(T one_minus_a, T b, const damp::array<damp::complex<T>, NP>& poles, T Ts) {
-    using Cplx = damp::complex<T>;
-    damp::array<Cplx, NP> z{};
-    T                     zmag = T{0};
-    for (size_t i = 0; i < NP; ++i) {
-        // Re(s) < 0: the loop is stable, and a z-plane value in [0, 1] read as s is refused.
-        if (!damp::isfinite(poles[i].real()) || !damp::isfinite(poles[i].imag()) || !(poles[i].real() < T{0})) {
-            return pid_invalid<T>();
-        }
-        const T er = damp::exp(poles[i].real() * Ts);
-        const auto [sn, cs] = damp::sincos(poles[i].imag() * Ts);
-        z[i] = Cplx{er * cs, er * sn};
-        zmag += er;
+    const auto sampled = sampled_poles(poles, Ts);
+    if (!sampled) {
+        return pid_invalid<T>();
     }
-    Cplx sigma{};
-    Cplx rho{};
-    Cplx prod{T{1}};
-    for (size_t i = 0; i < NP; ++i) {
-        sigma += z[i];
-        prod *= z[i];
-        for (size_t j = i + 1; j < NP; ++j) {
-            rho += z[i] * z[j];
-        }
-    }
-    const T scale = damp::max(T{1}, zmag);
-    const T tol = T{64} * static_cast<T>(NP) * eps<T>() * scale * scale * scale;
-    if (damp::abs(sigma.imag()) > tol || damp::abs(rho.imag()) > tol || damp::abs(prod.imag()) > tol) {
+    const ElementarySymmetric<T> zs = elementary_symmetric(sampled->z); // σ, ρ, π
+    const T                      scale = damp::max(T{1}, sampled->magnitude);
+    const T                      tol = T{64} * static_cast<T>(NP) * eps<T>() * scale * scale * scale;
+    if (damp::abs(zs.sum.imag()) > tol || damp::abs(zs.pairs.imag()) > tol || damp::abs(zs.product.imag()) > tol) {
         return pid_invalid<T>(); // a complex pole without its conjugate
     }
     if (!damp::isfinite(b) || !damp::isfinite(one_minus_a) || b == T{0}) {
         return refused<PIDTuning<T>>(DesignStatus::singular);
     }
     //! w = 1 − z and 1 − a, formed without the cancellation near 1, and the symmetric functions of w.
-    Cplx                  e1{};
-    Cplx                  e2{};
-    Cplx                  e3{T{1}};
-    damp::array<Cplx, NP> w{};
+    damp::array<damp::complex<T>, NP> w{};
     for (size_t i = 0; i < NP; ++i) {
         w[i] = one_minus_z(poles[i], Ts);
     }
-    for (size_t i = 0; i < NP; ++i) {
-        e1 += w[i];
-        e3 *= w[i];
-        for (size_t j = i + 1; j < NP; ++j) {
-            e2 += w[i] * w[j];
-        }
-    }
+    const ElementarySymmetric<T> ws = elementary_symmetric(w); // e₁, e₂, e₃
     if constexpr (NP == 2) {
-        const T Kp = ((e1.real() - e2.real()) - one_minus_a) / b; // b Kp = a − π
-        const T Ki = e2.real() / (b * Ts);                        // b Ki Ts = 1 + a − σ − b Kp = (1 − z₁)(1 − z₂)
+        const T Kp = ((ws.sum.real() - ws.pairs.real()) - one_minus_a) / b; // b Kp = a − π
+        const T Ki = ws.pairs.real() / (b * Ts);                            // b Ki Ts = 1 + a − σ − b Kp = (1 − z₁)(1 − z₂)
         return tuned(PIDGains<T>{.Kp = Kp, .Ki = Ki});
     } else {
-        const T Kd = -(prod.real() * Ts) / b;                              // b Kd/Ts = −π
-        const T Kp = ((e2.real() - (T{2} * e3.real())) - one_minus_a) / b; // b Kp = a − ρ + 2π
-        const T Ki = e3.real() / (b * Ts);                                 // b Ki Ts = 1 − σ + ρ − π = (1 − z₁)(1 − z₂)(1 − z₃)
+        const T Kd = -(zs.product.real() * Ts) / b;                                      // b Kd/Ts = −π
+        const T Kp = ((ws.pairs.real() - (T{2} * ws.product.real())) - one_minus_a) / b; // b Kp = a − ρ + 2π
+        const T Ki = ws.product.real() / (b * Ts);                                       // b Ki Ts = 1 − σ + ρ − π = (1 − z₁)(1 − z₂)(1 − z₃)
         return tuned(PIDGains<T>{.Kp = Kp, .Ki = Ki, .Kd = Kd});
     }
 }

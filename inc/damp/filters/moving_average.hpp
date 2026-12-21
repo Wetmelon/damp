@@ -93,10 +93,10 @@ public:
 
     /** @brief Adds one sample to the window and returns the average. */
     constexpr T step(T x) {
-        const T old = buffer_[idx_];
-        buffer_[idx_] = x;
-        idx_ = detail::ring_next(idx_, n_ - 1);
-        if (idx_ == 0) {
+        const T old = buffer_[write_];
+        buffer_[write_] = x;
+        write_ = detail::ring_next(write_, n_ - 1);
+        if (write_ == 0) {
             // Exact resum once per full window bounds float round-off drift to a
             // single window. Plain sum (stable under -ffast-math);
             // O(N) here is amortized O(1) and the WCET is O(N) either way.
@@ -115,7 +115,7 @@ public:
     constexpr void reset() {
         buffer_ = {};
         sum_ = T{0};
-        idx_ = 0;
+        write_ = 0;
     }
 
     /** @brief Returns the length of the window, in samples. */
@@ -126,6 +126,6 @@ private:
     T                    sum_{T{0}};
     T                    inv_n_{T{1} / static_cast<T>(MaxN)}; ///< 1/N, formed when the window is set
     size_t               n_{MaxN};                            ///< active window length
-    size_t               idx_{0};
+    size_t               write_{0};
 };
 } // namespace damp

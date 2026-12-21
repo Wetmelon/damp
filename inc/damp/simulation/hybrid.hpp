@@ -61,33 +61,34 @@ enum class LogPolicy : std::uint8_t {
 };
 
 /**
- * @brief Configuration for event-driven hybrid / multi-rate style runs
+ * @brief Sets what a piecewise-LTI run records and how many events it takes at most.
  */
 template<typename T = double>
 struct EventSimConfig {
     LogPolicy   log = LogPolicy::EventsOnly; ///< Sampling density
-    T           h_fine = T{0};               ///< Used when log == FixedStride; must be > 0
+    T           h_fine = T{0};               ///< [s] The spacing of the samples inside an interval, with FixedStride; > 0
     std::size_t max_events = 1'000'000;      ///< Stop (success false) after this many events
 };
 
 /**
- * @brief Result of a piecewise-LTI hybrid simulation
- *
- * Same shape as @ref SimulationResult plus the active mode index at each sample.
+ * @brief Holds a piecewise-LTI run: a SimulationResult's times, states, outputs, and inputs, and the mode at each sample.
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double>
 struct [[nodiscard]] HybridSimulationResult {
-    std::vector<T>             t{};            ///< Sample times
-    std::vector<ColVec<NX, T>> x{};            ///< State at each sample
-    std::vector<ColVec<NY, T>> y{};            ///< Output at each sample
-    std::vector<ColVec<NU, T>> u{};            ///< Held input at each sample
-    std::vector<std::uint32_t> mode{};         ///< Active mode at each sample
-    bool                       success{true};  ///< false when the run stopped before tf: max_events, an invalid mode or span, a non-finite mode, a mode whose cached ZOH map fails, or a non-advancing schedule
-    std::size_t                event_count{0}; ///< Events applied
+    std::vector<T>             t{};    ///< Sample times
+    std::vector<ColVec<NX, T>> x{};    ///< State at each sample
+    std::vector<ColVec<NY, T>> y{};    ///< Output at each sample
+    std::vector<ColVec<NU, T>> u{};    ///< Held input at each sample
+    std::vector<std::size_t>   mode{}; ///< Active mode at each sample
+
+    /** @brief false when the run stopped before tf: max_events, an invalid mode or span, a non-finite mode, a mode whose cached ZOH map fails, or a non-advancing schedule. */
+    bool success{true};
+
+    std::size_t event_count{0}; ///< Events applied
 };
 
 /**
- * @brief Plant: NModes continuous LTI pieces (same state/input/output dimensions)
+ * @brief Holds a switched plant's modes, each a continuous LTI model of the same sizes.
  */
 template<size_t NModes, size_t NX, size_t NU, size_t NY, typename T = double>
 struct PiecewiseLTI {
@@ -149,10 +150,84 @@ ColVec<NX, T> exact_step(
     return exact.evolve(A, B, x, u, h).x; // finite modes (checked on entry): the exponential succeeds
 }
 
+/**
+ * @brief Whether a piecewise-LTI run can start: a finite span forward, a first mode in the table, and every mode's A and B
+ *        finite, since a mode that is not would fail its exponential
+ */
+template<size_t NModes, size_t NX, size_t NU, size_t NY, typename T>
+[[nodiscard]] bool piecewise_run_valid(const PiecewiseLTI<NModes, NX, NU, NY, T>& plant, std::size_t mode0, const damp::pair<T, T>& t_span) {
+    const auto finite = [](T v) { return damp::isfinite(v); };
+    bool       finite_modes = true;
+    for (const auto& m : plant.modes) {
+        finite_modes = finite_modes && mat::all_of(m.A, finite) && mat::all_of(m.B, finite);
+    }
+    return damp::isfinite(t_span.first) && damp::isfinite(t_span.second) && (t_span.second > t_span.first) && mode0 < NModes && finite_modes;
+}
+
+/**
+ * @brief Advances @p x over the interval from @p t to @p t_next in the mode @p sys, the input @p u held, recording every
+ *        h_fine inside it under LogPolicy::FixedStride; false where the fine steps' ZOH map fails
+ */
+template<size_t NX, size_t NU, size_t NY, typename T>
+[[nodiscard]] bool advance_interval(
+    HybridSimulationResult<NX, NU, NY, T>& tr,
+    const StateSpace<NX, NU, NY, T>&       sys,
+    std::size_t                            mode,
+    ColVec<NX, T>&                         x,
+    const ColVec<NU, T>&                   u,
+    T                                      t,
+    T                                      t_next,
+    const EventSimConfig<T>&               config
+) {
+    const Exact<NX, T> exact{};
+    if (config.log != LogPolicy::FixedStride || !damp::finite_positive(config.h_fine)) {
+        x = exact_step(exact, sys.A, sys.B, x, u, t_next - t);
+        return true;
+    }
+    // Fine samples at t + k·h_fine (no running-sum drift). Full fine steps
+    // share one CachedZoh; a shorter final remainder uses Exact.
+    const auto zoh = CachedZoh<NX, NU, T>::from(sys.A, sys.B, config.h_fine);
+    if (!zoh.success) {
+        return false; // the exponential failed (e^{A h} past the range of T): the maps would hold the state
+    }
+    const std::size_t n_fine = step_count(t, t_next, config.h_fine);
+    T                 t_cursor = t;
+    for (std::size_t k = 1; k <= n_fine; ++k) {
+        const T t_k = grid_time(t, t_next, config.h_fine, k, n_fine);
+        const T h = t_k - t_cursor;
+        x = (k < n_fine || h == config.h_fine) ? zoh.step(x, u) : exact_step(exact, sys.A, sys.B, x, u, h);
+        t_cursor = t_k;
+        if (k < n_fine) {
+            push_sample(tr, t_cursor, x, output_of(sys, x, u), u, mode);
+        }
+    }
+    return true;
+}
+
+/** @brief Records the sample after an event at @p t (same t, new discrete state): replaces the last one, if at t, else appends one. */
+template<size_t NX, size_t NU, size_t NY, typename T>
+void record_after_event(
+    HybridSimulationResult<NX, NU, NY, T>& tr,
+    T                                      t,
+    const ColVec<NX, T>&                   x,
+    const ColVec<NY, T>&                   y,
+    const ColVec<NU, T>&                   u,
+    std::size_t                            mode
+) {
+    if (!tr.t.empty() && tr.t.back() == t) {
+        tr.x.back() = x;
+        tr.y.back() = y;
+        tr.u.back() = u;
+        tr.mode.back() = mode;
+    } else {
+        push_sample(tr, t, x, y, u, mode);
+    }
+}
+
 } // namespace detail
 
 /**
- * @brief Simulate a piecewise-LTI plant with Exact integration between events
+ * @brief Simulates a piecewise-LTI plant, advanced exactly from one event to the next, the input held between them.
  *
  * @tparam NModes  Number of LTI modes
  * @tparam NX,NU,NY Dimensions
@@ -193,20 +268,12 @@ HybridSimulationResult<NX, NU, NY, T> simulate_piecewise_lti(
     EventSimConfig<T>                          config = {}
 ) {
     HybridSimulationResult<NX, NU, NY, T> tr{};
-    const auto                            finite = [](T v) { return damp::isfinite(v); };
-    bool                                  finite_modes = true;
-    for (const auto& m : plant.modes) {
-        finite_modes = finite_modes && mat::all_of(m.A, finite) && mat::all_of(m.B, finite);
-    }
-    if (!damp::isfinite(t_span.first) || !damp::isfinite(t_span.second) || !(t_span.second > t_span.first) || mode0 >= NModes
-        || !finite_modes) {
-        tr.success = false; // a non-finite mode would fail its exponential
+    if (!detail::piecewise_run_valid(plant, mode0, t_span)) {
+        tr.success = false;
         return tr;
     }
-
-    const Exact<NX, T> exact{};
-    const T            t0 = t_span.first;
-    const T            tf = t_span.second;
+    const T t0 = t_span.first;
+    const T tf = t_span.second;
 
     std::size_t   mode = mode0;
     ColVec<NX, T> x = x0;
@@ -234,39 +301,14 @@ HybridSimulationResult<NX, NU, NY, T> simulate_piecewise_lti(
             break;
         }
 
-        const auto& sys = plant.modes[mode];
-        const T     h_seg = t_next - t;
-
-        if (config.log == LogPolicy::FixedStride && damp::finite_positive(config.h_fine)) {
-            // Fine samples at t + k·h_fine (no running-sum drift). Full fine steps
-            // share one CachedZoh; a shorter final remainder uses Exact.
-            const auto zoh = CachedZoh<NX, NU, T>::from(sys.A, sys.B, config.h_fine);
-            if (!zoh.success) {
-                tr.success = false; // the exponential failed (e^{A h} past the range of T): the maps would hold the state
-                break;
-            }
-            const std::size_t n_fine = detail::step_count(t, t_next, config.h_fine);
-            T                 t_cursor = t;
-            for (std::size_t k = 1; k <= n_fine; ++k) {
-                const T t_k = detail::grid_time(t, t_next, config.h_fine, k, n_fine);
-                const T h = t_k - t_cursor;
-                x = (k < n_fine || h == config.h_fine) ? zoh.step(x, u)
-                                                       : detail::exact_step(exact, sys.A, sys.B, x, u, h);
-                t_cursor = t_k;
-                if (k < n_fine) {
-                    detail::push_sample(
-                        tr, t_cursor, x, detail::output_of(sys, x, u), u, static_cast<std::uint32_t>(mode)
-                    );
-                }
-            }
-            t = t_next;
-        } else {
-            x = detail::exact_step(exact, sys.A, sys.B, x, u, h_seg);
-            t = t_next;
+        if (!detail::advance_interval(tr, plant.modes[mode], mode, x, u, t, t_next, config)) {
+            tr.success = false;
+            break;
         }
+        t = t_next;
 
         const ColVec<NY, T> y = detail::output_of(plant.modes[mode], x, u);
-        detail::push_sample(tr, t, x, y, u, static_cast<std::uint32_t>(mode));
+        detail::push_sample(tr, t, x, y, u, mode);
 
         if (t >= tf) {
             break;
@@ -285,15 +327,7 @@ HybridSimulationResult<NX, NU, NY, T> simulate_piecewise_lti(
         tr.event_count = events;
 
         // Re-log after projection / mode change (same t, new discrete state)
-        const ColVec<NY, T> y2 = detail::output_of(plant.modes[mode], x, u);
-        if (!tr.t.empty() && tr.t.back() == t) {
-            tr.x.back() = x;
-            tr.y.back() = y2;
-            tr.u.back() = u;
-            tr.mode.back() = static_cast<std::uint32_t>(mode);
-        } else {
-            detail::push_sample(tr, t, x, y2, u, static_cast<std::uint32_t>(mode));
-        }
+        detail::record_after_event(tr, t, x, detail::output_of(plant.modes[mode], x, u), u, mode);
     }
 
     return tr;

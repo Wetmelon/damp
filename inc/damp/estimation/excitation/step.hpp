@@ -247,25 +247,25 @@ private:
         if (finished_) {
             return;
         }
-        if (config_.settle_rate_tol > T{0}) {
-            if (time() >= config_.max_hold_s) {
+        if (spec_.settle_rate_tol > T{0}) {
+            if (time() >= spec_.max_hold) {
                 finished_ = true;
             }
-        } else if (time() >= config_.min_hold_s) {
+        } else if (time() >= spec_.min_hold) {
             finished_ = true;
             settled_ok_ = true; // timed step: treat as nominal completion
         }
     }
 
-    design::StepConfig<T> config_{};
-    T                     Ts_{T{0}};
-    size_t                k_{0};        ///< Samples emitted by step()
-    size_t                settle_k_{0}; ///< Consecutive quiet samples observed
-    T                     y_prev_{T{0}};
-    bool                  have_y_prev_{false};
-    bool                  valid_{false};
-    bool                  finished_{false};
-    bool                  settled_ok_{false};
+    design::StepSpec<T> spec_{};             ///< The level, the holds, and the settling test
+    T                   Ts_{T{0}};           ///< [s] The period of step(y)
+    size_t              k_{0};               ///< Samples emitted by step()
+    size_t              settle_k_{0};        ///< Consecutive quiet samples observed
+    T                   y_prev_{T{0}};       ///< The last output, for dy/dt
+    bool                have_y_prev_{false}; ///< y_prev_ holds an output
+    bool                valid_{false};       ///< Built from a successful design
+    bool                finished_{false};    ///< The step is over
+    bool                settled_ok_{false};  ///< It ended settled, or timed, not at max_hold
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

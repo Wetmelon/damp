@@ -23,6 +23,7 @@
  * - norms.hpp — dcgain, H2 / H∞
  * - poles.hpp — poles, damping, pzmap, rlocus
  * - run_metrics.hpp — step_info, response_info, error_info, and command_info on a simulation's run
+ * - sensitivity.hpp — the gang of four and the gang of seven, a loop's closed-loop maps
  * - time_response.hpp — step / impulse / lsim / step_info / response_info
  *
  * Controllability / observability rank tests live in damp/design/stability.hpp

@@ -158,24 +158,28 @@ public:
         if (!valid_ || done()) {
             return T{0};
         }
-        const T out = (count_ < width_) ? amplitude_ : T{0};
-        ++count_;
+        const T out = (k_ < width_) ? amplitude_ : T{0};
+        ++k_;
         return out;
     }
 
-    /** @brief True once the pulse is over, and for a failed design. */
+    /** @brief Returns true once the pulse is over, and for a failed design. */
     [[nodiscard]] constexpr bool done() const {
-        return !valid_ || count_ >= width_;
+        return !valid_ || k_ >= width_;
     }
 
     /** @brief Restarts the impulse from its first sample. */
-    constexpr void reset() { count_ = 0; }
+    constexpr void reset() { k_ = 0; }
 
 private:
-    T      amplitude_{T{0}};
-    size_t width_{1};
-    size_t count_{0};
-    bool   valid_{false};
+    T      amplitude_{T{0}}; ///< The pulse's height
+    size_t width_{1};        ///< The pulse's width in samples
+    size_t k_{0};            ///< Samples emitted by step()
+    bool   valid_{false};    ///< Built from a successful design
 };
+
+/** @brief Deduce the runtime from its design, keeping the result's scalar. */
+template<typename T>
+Impulse(const design::ImpulseResult<T>&) -> Impulse<T>;
 
 } // namespace damp

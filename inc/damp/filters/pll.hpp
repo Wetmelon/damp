@@ -179,20 +179,21 @@ PositiveSequence(T, bool) -> PositiveSequence<detail::literal_scalar_t<T>>;
  */
 template<typename T = double, template<typename> class Input = ThreePhase>
 struct [[nodiscard]] PLLResult {
-    PLLSpec<T>         gains{};                                 ///< Nominal frequency f, natural frequency ωn, and damping ζ
-    T                  Ts{};                                    ///< Design sample period [s]
-    FrequencyLimits<T> limits{};                                ///< Band the frequency is clamped into [Hz], as given
-    PIDResult<T>       loop_filter{};                           ///< PI loop filter: Kp, Kᵢ, its tracking time Kp/Kᵢ, and its limits on Δf [Hz], the band less the nominal frequency
-    Input<T>           input{};                                 ///< What it locks to, with its front end's settings
-    bool               success{false};                          ///< True when status == DesignStatus::ok
-    DesignStatus       status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
+    PLLSpec<T>         gains{};       ///< Nominal frequency f, natural frequency ωn, and damping ζ
+    T                  Ts{};          ///< Design sample period [s]
+    FrequencyLimits<T> limits{};      ///< Band the frequency is clamped into [Hz], as given
+    PIDResult<T>       loop_filter{}; ///< PI loop filter: Kp, Kᵢ, its tracking time Kp/Kᵢ, and its limits on Δf [Hz], the band less the nominal frequency
+    Input<T>           input{};       ///< What it locks to, with its front end's settings
+
+    bool         success{false};                          ///< True when status == DesignStatus::ok
+    DesignStatus status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr PLLResult<U, Input> as() const {
+    constexpr PLLResult<U, Input> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -435,30 +436,51 @@ protected:
     using Store = gain_store_t<Gains, PLLGainSet<T, Input>>; ///< Where the spec, the band, and the input's settings live: members, or a `constexpr` design's constants
     static constexpr bool kHeld = !Store::constant;          ///< They are members: set_gains and set_limits change them
 
+private:
+    using LoopFilter = Store::template sub<0, PIController<T>>; ///< The PI, on the PLL's spelling
+
+protected:
+    // ---- members ------------------------------------------------------------------------
+
+    [[no_unique_address]] Store k_{};         ///< f, ω_n, ζ, the band, and the input's settings: members, or no storage on a `constexpr` design's Law<kRes, T>
+    TurnPhase<T>                phase_{};     ///< θ̂ of the last sample taken
+    T                           frequency_{}; ///< [Hz] f̂
+
+private:
+    LoopFilter   loop_{};                        ///< The PI: its fixed-rate tick at the design's Ts, its tick over a measured one
+    UpdateStatus last_status_{UpdateStatus::ok}; ///< What the last step did with its sample
+
+    /** @brief Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] Validity<Store::Set::checked> valid_{false};
+
 public:
+    // ---- constructors -------------------------------------------------------------------
+
     constexpr PLLLoop() = default;
 
     /** @brief From its design, at its nominal frequency clamped into the band, as reset() starts it. */
     constexpr explicit PLLLoop(const design::PLLResult<T, Input>& design)
         : loop_(design.loop_filter),
-          valid_(design_runs(design.success, design.status) && pll_offset_box(design.gains, design.limits, design.input, design.Ts).has_value()) { // not one this scalar cannot hold
+          // not one this scalar cannot hold
+          valid_(design_runs(design.success, design.status) && pll_offset_box(design.gains, design.limits, design.input, design.Ts).has_value()) {
         if constexpr (kHeld) {
             k_.set = {.gains = design.gains, .limits = design.limits, .input = design.input};
         }
         frequency_ = start_frequency();
     }
 
-    /** @brief The nominal frequency f [Hz], and the phase loop's natural frequency ω_n [rad/s] and damping ζ in force. */
+    // ---- gains --------------------------------------------------------------------------
+
+    /** @brief Returns the nominal frequency f [Hz], and the phase loop's natural frequency ωn [rad/s] and damping ζ in force. */
     [[nodiscard]] constexpr design::PLLSpec<T> gains() const { return k_->gains; }
 
     /**
-     * @brief Retunes the PLL: the loop filter's Kp, Kᵢ, and tracking time from @p spec
+     * @brief Retunes the phase loop from a new spec, which sets the loop filter's Kp, Kᵢ, and tracking time.
      *
      * The phase, the frequency it tracks, and the band are kept. A new nominal frequency is the one the next
      * reset() starts from and an integrator_leak bleeds toward.
-     * @return false, nothing changed, on a PLL that is not valid() or for a spec design::pll would
-     *         refuse in this band
-     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * @return True when it is set. False, with nothing changed, on a PLL that is not valid() or for a spec
+     *         design::pll would refuse in this band.
      */
     [[nodiscard]] constexpr bool set_gains(const design::PLLSpec<T>& spec)
         requires kHeld
@@ -490,14 +512,21 @@ public:
         return design.Ts == sample_time() && take(design.gains, k_->limits, design.input);
     }
 
-    /** @brief The band the frequency is clamped into [Hz], as given: its upper end is held to what the front end runs at besides. */
+    /** @brief Returns what it locks to, with its front end's settings in force. */
+    [[nodiscard]] constexpr Input<T> input() const { return k_->input; }
+
+    /** @brief Returns the period the design was made for [s], which step(…) without a Ts ticks at. */
+    [[nodiscard]] constexpr T sample_time() const { return loop_.sample_time(); }
+
+    // ---- limits -------------------------------------------------------------------------
+
+    /** @brief Returns the band the frequency is clamped into [Hz], as given: its upper end is also held to what the front end runs at. */
     [[nodiscard]] constexpr design::FrequencyLimits<T> limits() const { return k_->limits; }
 
     /**
-     * @brief Moves the band; the frequency is clamped into it at once
-     * @return false, nothing changed, on a PLL that is not valid(), for a band that is not one, or one
-     *         that leaves the nominal frequency above it
-     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * @brief Moves the band the frequency is clamped into, at once.
+     * @return True when it is moved. False, with nothing changed, on a PLL that is not valid(), for a band
+     *         that is not one, or for one that leaves the nominal frequency above it.
      */
     [[nodiscard]] constexpr bool set_limits(const design::FrequencyLimits<T>& lim)
         requires kHeld
@@ -618,10 +647,6 @@ private:
         frequency_ = damp::clamp(frequency_, spec.frequency + box->lower(0), spec.frequency + box->upper(0));
         return true;
     }
-
-    LoopFilter                                          loop_{};                        ///< The PI: its fixed-rate tick at the design's Ts, its tick over a measured one
-    UpdateStatus                                        last_status_{UpdateStatus::ok}; ///< What the last step did with its sample
-    [[no_unique_address]] Validity<Store::Set::checked> valid_{false};                  ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 };
 
 } // namespace detail

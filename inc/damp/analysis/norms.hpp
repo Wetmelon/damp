@@ -201,6 +201,61 @@ template<size_t NX, size_t NU, size_t NY, typename T>
     return true;
 }
 
+/** @brief The start of the peak search: the largest σ̄ at DC, at the seeds, and as ω → ∞ (@p sigma_infinity). */
+template<size_t NX, typename T, typename SigmaAt>
+[[nodiscard]] constexpr HinfPeak<T> hinf_lower_bound(const damp::array<T, NX>& seeds, const SigmaAt& sigma_at, T sigma_infinity) {
+    HinfPeak<T> peak{.gain = sigma_at(T{0})};
+    for (size_t i = 0; i < NX; ++i) {
+        const T s = sigma_at(seeds[i]);
+        if (s > peak.gain) {
+            peak.gain = s;
+            peak.omega = seeds[i];
+        }
+    }
+    if (sigma_infinity > peak.gain) {
+        peak.gain = sigma_infinity;
+        peak.at_infinity = true;
+    }
+    return peak;
+}
+
+/**
+ * @brief The frequencies of the eigenvalues @p values within @p axis_tol of the imaginary axis, one per conjugate pair,
+ *        sorted ascending into @p crossing; returns their count.
+ */
+template<size_t N, typename T, typename Values>
+[[nodiscard]] constexpr size_t axis_crossings(const Values& values, T axis_tol, damp::array<T, N>& crossing) {
+    size_t count = 0;
+    for (size_t i = 0; i < N; ++i) {
+        const auto& lambda = values[i];
+        if (lambda.imag() < T{0} || damp::abs(lambda.real()) > axis_tol) {
+            continue;
+        }
+        size_t k = count++;
+        for (; k > 0 && crossing[k - 1] > lambda.imag(); --k) {
+            crossing[k] = crossing[k - 1];
+        }
+        crossing[k] = lambda.imag();
+    }
+    return count;
+}
+
+/** @brief The largest σ̄ at the midpoints of neighbouring crossings, or at the one crossing, and where it is. */
+template<size_t N, typename T, typename SigmaAt>
+[[nodiscard]] constexpr HinfPeak<T> best_midpoint(const damp::array<T, N>& crossing, size_t count, const SigmaAt& sigma_at) {
+    HinfPeak<T>  best{};
+    const size_t n_mid = (count > 1) ? count - 1 : 1;
+    for (size_t k = 0; k < n_mid; ++k) {
+        const T w = (count > 1) ? (crossing[k] + crossing[k + 1]) / T{2} : crossing[0];
+        const T s = sigma_at(w);
+        if (s > best.gain) {
+            best.gain = s;
+            best.omega = w;
+        }
+    }
+    return best;
+}
+
 /**
  * @brief Bruinsma–Steinbuch peak search on a stable continuous realization (A, B, C, D)
  *
@@ -229,18 +284,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename SigmaAt>
     T                         tol
 ) {
     constexpr size_t max_iterations = 30;
-    HinfPeak<T>      peak{.gain = sigma_at(T{0})};
-    for (size_t i = 0; i < NX; ++i) {
-        const T s = sigma_at(seeds[i]);
-        if (s > peak.gain) {
-            peak.gain = s;
-            peak.omega = seeds[i];
-        }
-    }
-    if (sigma_infinity > peak.gain) {
-        peak.gain = sigma_infinity;
-        peak.at_infinity = true;
-    }
+    HinfPeak<T>      peak = hinf_lower_bound(seeds, sigma_at, sigma_infinity);
     if (!(peak.gain > T{0})) {
         peak.converged = zero_markov_parameters(A, B, C); // zero at every seed: G ≡ 0, or no start
         return peak;
@@ -257,43 +301,19 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename SigmaAt>
             return peak;
         }
 
-        //! Crossing frequencies, one per conjugate pair, sorted ascending.
-        const T                axis_tol = damp::sqrt(eps<T>()) * mat::one_norm(*H);
         damp::array<T, 2 * NX> crossing{};
-        size_t                 count = 0;
-        for (size_t i = 0; i < 2 * NX; ++i) {
-            const auto& lambda = eig.values[i];
-            if (lambda.imag() < T{0} || damp::abs(lambda.real()) > axis_tol) {
-                continue;
-            }
-            size_t k = count++;
-            for (; k > 0 && crossing[k - 1] > lambda.imag(); --k) {
-                crossing[k] = crossing[k - 1];
-            }
-            crossing[k] = lambda.imag();
-        }
+        const size_t           count = axis_crossings(eig.values, damp::sqrt(eps<T>()) * mat::one_norm(*H), crossing);
         if (count == 0) {
             peak.converged = true;
             return peak;
         }
-
-        T            best = T{0};
-        T            best_omega = T{0};
-        const size_t n_mid = (count > 1) ? count - 1 : 1;
-        for (size_t k = 0; k < n_mid; ++k) {
-            const T w = (count > 1) ? (crossing[k] + crossing[k + 1]) / T{2} : crossing[0];
-            const T s = sigma_at(w);
-            if (s > best) {
-                best = s;
-                best_omega = w;
-            }
-        }
-        if (best > peak.gain) {
-            peak.gain = best;
-            peak.omega = best_omega;
+        const HinfPeak<T> best = best_midpoint(crossing, count, sigma_at);
+        if (best.gain > peak.gain) {
+            peak.gain = best.gain;
+            peak.omega = best.omega;
             peak.at_infinity = false;
         }
-        if (!(best > gamma)) {
+        if (!(best.gain > gamma)) {
             peak.converged = true;
             return peak;
         }
@@ -301,10 +321,64 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename SigmaAt>
     return peak;
 }
 
+/** @brief norm_hinf of a stable continuous model with the eigenvalues @p eig, σ̄ on the boundary from @p sigma_at_s. */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Eig, typename SigmaAtS>
+[[nodiscard]] constexpr HinfNormResult<T> hinf_continuous(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Eig& eig, const SigmaAtS& sigma_at_s, T tol) {
+    using Cplx = damp::complex<T>;
+    damp::array<T, NX> seeds{};
+    for (size_t i = 0; i < NX; ++i) {
+        seeds[i] = eig.values[i].abs();
+    }
+    const auto peak = hinf_peak(
+        sys.A, sys.B, sys.C, sys.D, seeds, [&](T w) { return sigma_at_s(Cplx{T{0}, w}); }, largest_singular_value(sys.D), tol
+    );
+    return {.gain = peak.gain, .frequency = peak.at_infinity ? std::numeric_limits<T>::max() : peak.omega, .success = peak.converged};
+}
+
+/**
+ * @brief norm_hinf of a stable discrete model with the eigenvalues @p eig, σ̄ on the boundary from @p sigma_at_s, by the
+ *        bilinear map to the continuous model with the same values on the boundary
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Eig, typename SigmaAtS>
+[[nodiscard]] constexpr HinfNormResult<T> hinf_discrete(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Eig& eig, const SigmaAtS& sigma_at_s, T tol) {
+    using Cplx = damp::complex<T>;
+    //! Bilinear map to the continuous equivalent, by solves with A + I.
+    const Matrix<NX, NX, T> I = Matrix<NX, NX, T>::identity();
+    const Matrix<NX, NX, T> ApI = sys.A + I;
+    const auto              Ac = mat::solve(ApI, Matrix<NX, NX, T>(sys.A - I));
+    const auto              X = mat::solve(ApI, sys.B);
+    const auto              Yt = mat::solve(Matrix<NX, NX, T>(ApI.transpose()), Matrix<NX, NY, T>(sys.C.transpose()));
+    if (!Ac || !X || !Yt) {
+        return {};
+    }
+    const T                 root2 = damp::sqrt(T{2});
+    const Matrix<NX, NU, T> Bc = (*X) * root2;
+    const Matrix<NY, NX, T> Cc = Yt->transpose() * root2;
+    const Matrix<NY, NU, T> Dc = sys.D - (sys.C * (*X));
+    damp::array<T, NX>      seeds{};
+    const Cplx              one{T{1}, T{0}};
+    for (size_t i = 0; i < NX; ++i) {
+        seeds[i] = ((eig.values[i] - one) / (eig.values[i] + one)).abs(); // |s| of the mapped pole
+    }
+    const auto theta_of = [](T w) { return T{2} * damp::atan(w); };
+    const auto peak = hinf_peak(
+        *Ac, Bc, Cc, Dc, seeds,
+        [&](T w) {
+        const auto [s, c] = damp::sincos(theta_of(w));
+        return sigma_at_s(Cplx{c, s});
+    },
+        sigma_at_s(Cplx{T{-1}, T{0}}), tol
+    );
+    return {.gain = peak.gain, .frequency = (peak.at_infinity ? damp::numbers::pi_v<T> : theta_of(peak.omega)) / sys.Ts, .success = peak.converged};
+}
+
 } // namespace detail
 
 /**
- * @brief H∞ norm of a stable state-space system, sup σ̄(G) over the imaginary axis or the unit circle, and its frequency
+ * @brief Computes the H∞ norm of a stable state-space model, the peak of its largest singular value over frequency, and where it peaks.
+ *
+ * On a sensitivity S it is the peak sensitivity Ms, the distance to instability that the
+ * classical margins only bound; on a MIMO model it is the worst gain over every direction.
  *
  * Computed to a relative tolerance by the Bruinsma–Steinbuch algorithm: a lower bound
  * @f$ \gamma_{lb} @f$ from DC, ω → ∞, and the pole magnitudes, then the imaginary-axis
@@ -369,53 +443,7 @@ constexpr HinfNormResult<T> norm_hinf(
             const auto G = eval_frf(sys, s_or_z);
             return G ? detail::largest_singular_value(*G) : T{0}; // nullopt only on a pole, which a stable A keeps off the boundary
         };
-
-        if (!discrete) {
-            damp::array<T, NX> seeds{};
-            for (size_t i = 0; i < NX; ++i) {
-                seeds[i] = eig.values[i].abs();
-            }
-            const auto peak = detail::hinf_peak(
-                sys.A, sys.B, sys.C, sys.D, seeds, [&](T w) { return sigma_at_s(Cplx{T{0}, w}); },
-                detail::largest_singular_value(sys.D), tol
-            );
-            out.gain = peak.gain;
-            out.frequency = peak.at_infinity ? std::numeric_limits<T>::max() : peak.omega;
-            out.success = peak.converged;
-            return out;
-        }
-
-        //! Bilinear map to the continuous equivalent, by solves with A + I.
-        const Matrix<NX, NX, T> I = Matrix<NX, NX, T>::identity();
-        const Matrix<NX, NX, T> ApI = sys.A + I;
-        const auto              Ac = mat::solve(ApI, Matrix<NX, NX, T>(sys.A - I));
-        const auto              X = mat::solve(ApI, sys.B);
-        const auto              Yt = mat::solve(Matrix<NX, NX, T>(ApI.transpose()), Matrix<NX, NY, T>(sys.C.transpose()));
-        if (!Ac || !X || !Yt) {
-            return out;
-        }
-        const T                 root2 = damp::sqrt(T{2});
-        const Matrix<NX, NU, T> Bc = (*X) * root2;
-        const Matrix<NY, NX, T> Cc = Yt->transpose() * root2;
-        const Matrix<NY, NU, T> Dc = sys.D - (sys.C * (*X));
-        damp::array<T, NX>      seeds{};
-        const Cplx              one{T{1}, T{0}};
-        for (size_t i = 0; i < NX; ++i) {
-            seeds[i] = ((eig.values[i] - one) / (eig.values[i] + one)).abs(); // |s| of the mapped pole
-        }
-        const auto theta_of = [](T w) { return T{2} * damp::atan(w); };
-        const auto peak = detail::hinf_peak(
-            *Ac, Bc, Cc, Dc, seeds,
-            [&](T w) {
-            const auto [s, c] = damp::sincos(theta_of(w));
-            return sigma_at_s(Cplx{c, s});
-        },
-            sigma_at_s(Cplx{T{-1}, T{0}}), tol
-        );
-        out.gain = peak.gain;
-        out.frequency = (peak.at_infinity ? damp::numbers::pi_v<T> : theta_of(peak.omega)) / sys.Ts;
-        out.success = peak.converged;
-        return out;
+        return discrete ? detail::hinf_discrete(sys, eig, sigma_at_s, tol) : detail::hinf_continuous(sys, eig, sigma_at_s, tol);
     }
 }
 

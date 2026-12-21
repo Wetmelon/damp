@@ -397,24 +397,27 @@ struct RLSState {
 namespace detail {
 
 /** @brief An RLS's gains, limits, and θ₀: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
-template<size_t NP, typename T, bool Limited = true, bool Checked = false>
+template<size_t NP, typename T, EstimateParts Parts = EstimateParts::box, Checked C = Checked::at_run_time>
 struct RLSGainSet {
-    using scalar = scalar_type_t<T>;         ///< The real scalar of T
-    static constexpr bool limited = Limited; ///< The box on θ is held
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+    using scalar_type = scalar_type_t<T>;         ///< The real scalar of T
+    static constexpr EstimateParts parts = Parts; ///< What it holds beyond its gains: the box on θ, or none
+    static constexpr Checked       checked = C;   ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
-    design::RLSGains<scalar>                                  gains{};               ///< The memory τ and prior p₀
-    scalar                                                    lambda{scalar{1}};     ///< λ = e^{−Ts/τ}
-    scalar                                                    inv_lambda{scalar{1}}; ///< 1/λ, which each update scales P by
-    scalar                                                    Ts{0};                 ///< [s] The design's period, for set_gains
-    [[no_unique_address]] estimate_box_t<NP, scalar, Limited> limits{};              ///< The box θ is projected into: none where a `constexpr` design has no ParameterLimits
-    ColVec<NP, T>                                             theta0{};              ///< The design's θ₀, for reset()
+    design::RLSGains<scalar_type> gains{};                    ///< The memory τ and prior p₀
+    scalar_type                   lambda{scalar_type{1}};     ///< λ = exp(−Ts/τ)
+    scalar_type                   inv_lambda{scalar_type{1}}; ///< 1/λ, which each update scales P by
+    scalar_type                   Ts{0};                      ///< [s] The design's period, for set_gains
+
+    /** @brief The box θ is projected into: none where a `constexpr` design has no ParameterLimits. */
+    [[no_unique_address]] estimate_box_t<NP, scalar_type, Parts> limits{};
+
+    ColVec<NP, T> theta0{}; ///< The design's θ₀, for reset()
 };
 
-/** @brief The gain set of an RLS's design @p r, with the box @p Limited holds. */
-template<bool Limited = true, bool Checked = false, size_t NP, typename T>
-[[nodiscard]] constexpr RLSGainSet<NP, T, Limited, Checked> rls_gain_set(const design::RLSResult<NP, T>& r) {
-    RLSGainSet<NP, T, Limited, Checked> set{.gains = r.gains, .lambda = r.lambda, .inv_lambda = inverse_forgetting_factor(r.lambda), .Ts = r.Ts, .theta0 = r.theta0};
+/** @brief The gain set of an RLS's design @p r, with the box where @p Parts holds it. */
+template<EstimateParts Parts = EstimateParts::box, Checked C = Checked::at_run_time, size_t NP, typename T>
+[[nodiscard]] constexpr RLSGainSet<NP, T, Parts, C> rls_gain_set(const design::RLSResult<NP, T>& r) {
+    RLSGainSet<NP, T, Parts, C> set{.gains = r.gains, .lambda = r.lambda, .inv_lambda = inverse_forgetting_factor(r.lambda), .Ts = r.Ts, .theta0 = r.theta0};
     static_cast<void>(take_estimate_box(set.limits, r.limits.parameters)); // a design's box is one
     return set;
 }
@@ -663,10 +666,15 @@ private:
     /** @brief Keep an update's outcome for last_status(). */
     constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
-    [[no_unique_address]] Store                                 k_{};                           ///< τ, p₀, λ, and 1/λ, the design's period, the box on θ and θ₀: members, or no storage on a `constexpr` design's Law<kRes, T>
-    RLSState<NP, T>                                             state_{};                       ///< θ, P, and the last update's
-    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};                  ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
-    UpdateStatus                                                last_status_{UpdateStatus::ok}; ///< What the last update did
+    /** @brief τ, p₀, λ, and 1/λ, the design's period, the box on θ, and θ₀: members, or no storage on a `constexpr` design's Law<kRes, T>. */
+    [[no_unique_address]] Store k_{};
+
+    RLSState<NP, T> state_{}; ///< θ, P, and the last update's
+
+    /** @brief Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};
+
+    UpdateStatus last_status_{UpdateStatus::ok}; ///< What the last update did
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

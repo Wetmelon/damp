@@ -344,7 +344,35 @@ class STSMCController {
     template<typename, typename>
     friend class STSMCController; // cross-precision converting ctor
 
+    friend struct detail::Access; // the hooks Cascade and the composites read
+
+    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorLimits. */
+    static constexpr bool holds_actuator_limit = Command::holds_actuator;
+
+    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
+    static constexpr bool holds_move_limit = Command::holds_actuator_rate;
+
+    // ---- members ------------------------------------------------------------------------
+
+    [[no_unique_address]] Store k_{}; ///< The gains, T_s, and 1/T_s: members, or no storage on a constexpr design's Law<kRes, T>
+
+    /**
+     * @brief The command's limits and its move's (those held), which the integral state holds against,
+     *        the command the last tick returned or track recorded, and the next move's base
+     */
+    Command cmd_{};
+
+    T    v_{T{0}};      ///< The integral state v
+    T    v_base_{T{0}}; ///< v before the last tick added to it: what a clamp holds it back toward (the step is v − base)
+    T    e_prev_{T{0}}; ///< Previous error, for the (r, y) form's backward difference
+    bool first_{true};  ///< Seed e_prev_ on the first (r, y) tick
+
+    /** @brief From the design's success flag; gates both entry points; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false};
+
 public:
+    // ---- constructors -------------------------------------------------------------------
+
     /** @brief Constructs a law with no design: `valid()` is false and both ticks return 0, until a design is assigned. */
     constexpr STSMCController() = default;
 
@@ -497,10 +525,34 @@ public:
         cmd_.applied(u_sat, u_ff);
     }
 
+    // ---- limits -------------------------------------------------------------------------
+
+    /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
+    [[nodiscard]] constexpr design::STSMCLimits<T> limits() const { return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
+
+    /**
+     * @brief Changes the limits, from the next tick on.
+     *
+     * Refused (false, nothing changed) for an end that is NaN or ±Inf, or a lower end above its
+     * upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its design left unbounded,
+     * which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of the type, has no
+     * `set_limits`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     */
+    [[nodiscard]] constexpr bool set_limits(const design::STSMCLimits<T>& lim)
+        requires kLimitsHeld
+    {
+        return cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts);
+    }
+
+    // ---- state --------------------------------------------------------------------------
+
     /** @brief Returns the command of the last tick, or the input the last `track` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
-    /** @brief Returns the integral state v, which settles at minus the disturbance d. */
+    /** @brief Returns the integral state v, in the command's units, which settles at −d/b₀: the command that cancels the disturbance d. */
     [[nodiscard]] constexpr T integral_state() const { return v_; }
 
     /**
@@ -521,9 +573,11 @@ public:
         first_ = true;
     }
 
+    // ---- gains --------------------------------------------------------------------------
+
     /** @brief Returns the gains in force: the design's, or the last ones `set_gains` took. */
     [[nodiscard]] constexpr design::STSMCGains<T> gains() const {
-        design::STSMCGains<T> g{k_->k1, k_->k2, k_->lambda, T{0}, T{0}};
+        design::STSMCGains<T> g{.k1 = k_->k1, .k2 = k_->k2, .b0 = k_->b0, .lambda = k_->lambda};
         if constexpr (kLinear) {
             g.k_lin = k_->k_lin;
         }
@@ -551,42 +605,15 @@ public:
         return take(g, k_->Ts);
     }
 
-    /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
-    [[nodiscard]] constexpr design::STSMCLimits<T> limits() const { return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
-
-    /**
-     * @brief Changes the limits, from the next tick on.
-     *
-     * Refused (false, nothing changed) for an end that is NaN or ±Inf, or a lower end above its
-     * upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its design left unbounded,
-     * which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of the type, has no
-     * `set_limits`.
-     *
-     * @note One context owns a law: call this between ticks, from the context that runs them
-     *       (docs/guide.md, "Who owns a law").
-     */
-    [[nodiscard]] constexpr bool set_limits(const design::STSMCLimits<T>& lim)
-        requires kLimitsHeld
-    {
-        return cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts);
-    }
-
-    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorLimits. */
-    static constexpr bool holds_actuator_limit = Command::holds_actuator;
-
-    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
-    static constexpr bool holds_move_limit = Command::holds_actuator_rate;
-
-    /** @brief Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none. */
-    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
-
     /** @brief Returns the sample period Ts [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
 private:
+    // ---- installing a design ------------------------------------------------------------
+
     /** @brief Store @p g at the period @p Ts when it is in its domain; on a constexpr design's Law<kRes, T>, whose gains are the type's, only check it. */
     [[nodiscard]] constexpr bool take(const design::STSMCGains<T>& g, T Ts) {
-        const auto set = detail::stsmc_gain_set<kLinear, kSmoothed, GainSet::siso>(g.k1, g.k2, g.lambda, g.k_lin, g.phi, Ts);
+        const auto set = detail::stsmc_gain_set<GainSet::parts, GainSet::siso>(g.k1, g.k2, g.b0, g.lambda, g.k_lin, g.phi, Ts);
         if (!set) {
             return false;
         }
@@ -595,6 +622,8 @@ private:
         }
         return true;
     }
+
+    // ---- the tick -----------------------------------------------------------------------
 
     /** @brief φ₁ = |s|^½·sign(s) + k_lin·s, the term k₁ multiplies; |s|^½·sign(s) alone on a law designed with the classic algorithm. */
     [[nodiscard]] constexpr T proportional(T s, T sign_s, T sqrt_s) const {
@@ -632,13 +661,10 @@ private:
         return -((k_->lambda * e) + de);
     }
 
-    [[no_unique_address]] Store                                   k_{};          ///< The gains, T_s, and 1/T_s: members, or no storage on a constexpr design's Law<kRes, T>
-    Command                                                       cmd_{};        ///< The command's limits and its move's (those held), which the integral state holds against, the command the last tick returned or track recorded, and the next move's base
-    T                                                             v_{T{0}};      ///< The integral state v
-    T                                                             v_base_{T{0}}; ///< v before the last tick added to it: what a clamp holds it back toward (the step is v − base)
-    T                                                             e_prev_{T{0}}; ///< Previous error, for the (r, y) form's backward difference
-    bool                                                          first_{true};  ///< Seed e_prev_ on the first (r, y) tick
-    [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< From the design's success flag; gates both entry points; always true, in no storage, on a `constexpr` design's Law and ::Tunable
+    // ---- the limits it holds ------------------------------------------------------------
+
+    /** @brief Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none. */
+    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
@@ -660,8 +686,9 @@ struct law_family<design::STSMCResult<U>> : gain_set_family {
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        constexpr auto d = Res.template as<T>();
-        return stsmc_gain_set<(Res.gains.k_lin != U{0}), (Res.gains.phi != U{0}), siso_shape_of(Res.limits)>(d.gains.k1, d.gains.k2, d.gains.lambda, d.gains.k_lin, d.gains.phi, d.Ts);
+        constexpr auto     d = damp::as<T>(Res);
+        constexpr SmcParts kParts = part_if(Res.gains.k_lin != U{0}, SmcParts::linear) | part_if(Res.gains.phi != U{0}, SmcParts::layer);
+        return stsmc_gain_set<kParts, siso_shape_of(Res.limits)>(d.gains.k1, d.gains.k2, d.gains.b0, d.gains.lambda, d.gains.k_lin, d.gains.phi, d.Ts);
     }
 };
 

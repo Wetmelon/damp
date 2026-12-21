@@ -648,9 +648,11 @@ template<typename Sides, size_t NV, size_t KMAX, typename T, typename Row>
  * row costs one product per entry of A, and a side never costs more than its two passes.
  */
 template<typename Sides, size_t NV, typename T>
-[[nodiscard]] constexpr ViolatedSide<T> most_violated(const Sides& sides, const ColVec<Sides::NI, T>& weight, const damp::array<bool, Sides::NS>& in_active, const ColVec<NV, T>& x, T x_max) {
+[[nodiscard]] constexpr ViolatedSide<T> most_violated(
+    const Sides& sides, const ColVec<Sides::NI, T>& weight, const damp::array<bool, Sides::NS>& in_active, const ColVec<NV, T>& x, T x_max
+) {
     constexpr size_t last = Sides::last;
-    constexpr T      skip = design::unbounded_bound<T>() / T{4};
+    constexpr T      skip = unbounded_bound<T>() / T{4};
     constexpr T      slack_tol = static_cast<T>(NV + 1) * T{64} * eps<T>();
     ViolatedSide<T>  out{.side = Sides::NS};
     for (size_t i = 0; i < Sides::NI; ++i) {

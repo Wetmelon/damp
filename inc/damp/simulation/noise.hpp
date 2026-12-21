@@ -90,13 +90,13 @@ public:
     }
 
 private:
-    std::uint64_t state_{0};
-    double        spare_{0.0}; // the second of a Box–Muller pair
-    bool          have_spare_{false};
+    std::uint64_t state_{0};          ///< The generator's state, which each draw advances
+    double        spare_{0.0};        ///< The second of a Box–Muller pair
+    bool          have_spare_{false}; ///< spare_ is one not yet drawn
 };
 
 /**
- * @brief An output map whose readings carry Gaussian noise: what @ref noisy returns
+ * @brief Reads an output map with Gaussian noise on each reading; `noisy` returns one.
  *
  * @tparam Output The output map, y = g(x) (or g(x, u))
  * @tparam S      The noise's standard deviation: a scalar, the same on every reading, or a ColVec, one per reading

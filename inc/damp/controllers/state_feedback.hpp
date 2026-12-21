@@ -332,7 +332,8 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
     constexpr bool kSpecTwice = (GainSpec<Opts> || ...);
     static_assert(
         !kSpecTwice,
-        "The spec given twice: LQRCost{...}, Poles{...} or Gain{.K = ...} is the one argument after the plant (and Ts), state_feedback(plant, [Ts,] spec, opts...), never an option."
+        "The spec given twice: LQRCost{...}, BrysonWeights{...}, Poles{...} or Gain{.K = ...} is the one argument after the plant (and Ts), "
+        "state_feedback(plant, [Ts,] spec, opts...), never an option."
     );
     if constexpr (!kSpecTwice) {
         state_feedback_options::check<Opts...>(); // the rest, once the spec is refused with its own message: one filter
@@ -340,7 +341,9 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
     constexpr bool   kFilter = (FilterSpec<Opts> || ...);
     constexpr bool   kApart = state_feedback_options::apart<Opts...>;        // one filter: the option set's check says which two
     constexpr bool   kKalman = option_count<kind::KalmanNoise, Opts...> > 0; // a Kalman filter reads a disturbance model's walk
-    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_filtered<kFilter, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, kKalman, Opts...>() && check_point<P, Opts...>() && check_integrated<NY, Opts...>();
+    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_filtered<kFilter ? LawFilter::held : LawFilter::none, Opts...>()
+                               && check_disturbance<NX, NU, NY, T, NW, NV, kKalman ? Walk::read : Walk::unread, Opts...>() && check_point<P, Opts...>()
+                               && check_integrated<NY, Opts...>();
     constexpr bool   kOptionsFit = kModelFits && kApart;
     constexpr size_t NI = integrator_count<Opts...>();
     using FilterOption = option_t<kind::ObserverGain, option_t<kind::ObserverPoles, Unset, Opts...>, Opts...>;

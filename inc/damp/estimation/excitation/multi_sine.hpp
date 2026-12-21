@@ -335,15 +335,15 @@ public:
     /** @brief Restarts every tone from its phase at time 0. */
     constexpr void reset() {
         for (size_t i = 0; i < NTones; ++i) {
-            phase_[i] = damp::wrap_pi(config_.tones[i].phase_rad);
+            phase_[i] = damp::wrap_pi(spec_.tones[i].phase_rad);
         }
     }
 
 private:
-    design::MultiSineConfig<NTones, T> config_{};
-    damp::array<T, NTones>             phase_{}; ///< Tone phases at the next step() [rad]
-    damp::array<T, NTones>             step_{};  ///< Phase advance per step(), 2π·f·Ts wrapped [rad]
-    bool                               valid_{false};
+    design::MultiSineSpec<NTones, T> spec_{};       ///< The tones
+    damp::array<T, NTones>           phase_{};      ///< Tone phases at the next step() [rad]
+    damp::array<T, NTones>           step_{};       ///< Phase advance per step(), 2π·f·Ts wrapped [rad]
+    bool                             valid_{false}; ///< Built from a successful design
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

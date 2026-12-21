@@ -39,7 +39,7 @@ namespace design {
  * filter objects live in the sibling filter headers in this folder.
  */
 
-// ---- What the designs take ---------------------------------------------------
+// ---- What the designs take --------------------------------------------------------------
 
 /**
  * @struct CutoffSpec
@@ -153,7 +153,7 @@ template<typename T = double>
     requires damp::is_arithmetic_v<T>
 EqualizerSpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>, damp::type_identity_t<detail::literal_scalar_t<T>>) -> EqualizerSpec<detail::literal_scalar_t<T>>;
 
-// ---- Coefficients from a model ---------------------------------------------
+// ---- Coefficients from a model ----------------------------------------------------------
 
 namespace detail {
 
@@ -368,7 +368,7 @@ constexpr BiquadResult<T> to_coeffs(const TransferFunction<3, 3, T>& tf, T Ts) {
     return to_coeffs(*sys_d);
 }
 
-// ---- Shared helpers --------------------------------------------------------
+// ---- Shared helpers ---------------------------------------------------------------------
 
 namespace detail {
 /**
@@ -485,10 +485,15 @@ constexpr BiquadResult<T> bilinear_section(const BilinearPolynomial<T>& num, con
     const T ends = assoc_barrier(b0 + b2);
     const T b1 = (num.low < num.high) ? (T{4} * num.low * inv) - ends : ends - (T{4} * num.high * inv);
 
+    const T b_dc = T{4} * num.low * inv; // the numerator at z = 1, which b0 + b1 + b2 holds only to ε (#528)
+
     const auto held = section_margins(a1, a2);
-    const bool finite = damp::isfinite(b0) && damp::isfinite(b1) && damp::isfinite(b2) && damp::isfinite(a1) && damp::isfinite(a2) && damp::isfinite(exact.dc) && damp::isfinite(exact.nyquist);
+    const bool finite = damp::isfinite(b0) && damp::isfinite(b1) && damp::isfinite(b2) && damp::isfinite(a1) && damp::isfinite(a2)
+                     && damp::isfinite(b_dc) && damp::isfinite(exact.dc) && damp::isfinite(exact.nyquist);
     const bool kept = within_half(exact.dc, held.dc) && within_half(exact.nyquist, held.nyquist) && within_half(exact.loss, held.loss);
-    return (finite && kept) ? BiquadResult<T>{.b0 = b0, .b1 = b1, .b2 = b2, .a1 = a1, .a2 = a2, .Ts = Ts} : refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
+    return (finite && kept)
+             ? BiquadResult<T>{.b0 = b0, .b1 = b1, .b2 = b2, .a1 = a1, .a2 = a2, .b_dc = b_dc, .a_dc = exact.dc, .one_minus_a2 = exact.loss, .Ts = Ts}
+             : refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
 }
 
 /** @brief The cookbook's A = 10^(gain/40) of an equalizer's gain [dB]: nullopt for a gain that is not finite, or past what A holds in T (pow saturates at T's largest value, or gives 0). */
@@ -868,7 +873,7 @@ constexpr BiquadResult<T> highpass_2nd(const SecondOrderSpec<T>& spec, T Ts) {
     return detail::bilinear_section({.high = h.high}, {.low = h.low, .mid = h.mid / Q, .high = h.high}, Ts);
 }
 
-// ---- Band-pass -------------------------------------------------------------
+// ---- Band-pass --------------------------------------------------------------------------
 
 /**
  * @brief Designs the continuous second-order band-pass, for an analysis in s.
@@ -1041,7 +1046,7 @@ constexpr BiquadResult<T> notch(const ResonanceSpec<T>& spec, T Ts) {
     return detail::bilinear_section({.low = h.low, .high = h.high}, {.low = h.low, .mid = *alpha, .high = h.high}, Ts);
 }
 
-// ---- All-pass --------------------------------------------------------------
+// ---- All-pass ---------------------------------------------------------------------------
 
 /**
  * @brief Designs the continuous second-order all-pass, for an analysis in s.

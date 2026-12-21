@@ -111,7 +111,23 @@ struct EncoderGateConfig {
  */
 template<typename T = float>
 class EncoderGate {
+    static constexpr T max_time = static_cast<T>(1e6); ///< [s] time accumulators saturate here (finite window)
+
+    // ---- members ------------------------------------------------------------------------
+
+    EncoderGateConfig<T> cfg_{};            ///< The jump check's tolerance and acceleration, the readings a Resync confirms, and the stale time
+    SplitReal<T>         last_{};           ///< [counts] last accepted reading
+    SplitReal<T>         cand_{};           ///< [counts] latest reading of the candidate track
+    T                    since_{T{0}};      ///< [s] since the last accepted reading
+    T                    cand_since_{T{0}}; ///< [s] since the latest candidate reading
+    T                    interval_{T{0}};   ///< [s] between the last two accepted readings
+    uint16_t             candidates_{0};    ///< length of the candidate track
+    bool                 locked_{false};    ///< a position is confirmed
+    bool                 stale_{false};     ///< no reading accepted for stale_time
+
 public:
+    // ---- constructors -------------------------------------------------------------------
+
     /** @brief Constructs a gate with the default configuration, whose jump check is off. */
     constexpr EncoderGate() noexcept = default;
     /** @brief Constructs an unlocked gate from its configuration. */
@@ -124,6 +140,8 @@ public:
             cfg_.stale_time = T{0};
         }
     }
+
+    // ---- the tick -----------------------------------------------------------------------
 
     /**
      * @brief Judges a reading against a speed estimate you give, without a tracker.
@@ -182,6 +200,8 @@ public:
         return v;
     }
 
+    // ---- state --------------------------------------------------------------------------
+
     /** @brief Returns true when a position is confirmed and readings are being accepted. */
     [[nodiscard]] constexpr bool locked() const { return locked_; }
     /** @brief Returns the stale fault: no reading was accepted for `stale_time`. It clears at the next Resync. */
@@ -204,7 +224,7 @@ public:
     }
 
 private:
-    static constexpr T max_time = static_cast<T>(1e6); ///< [s] time accumulators saturate here (finite window)
+    // ---- the tick -----------------------------------------------------------------------
 
     [[nodiscard]] static constexpr T saturated(T t) { return (t < max_time) ? t : max_time; }
 
@@ -234,16 +254,6 @@ private:
         stale_ = false;
         return EncoderVerdict::Resync;
     }
-
-    EncoderGateConfig<T> cfg_{};
-    SplitReal<T>         last_{};           ///< [counts] last accepted reading
-    SplitReal<T>         cand_{};           ///< [counts] latest reading of the candidate track
-    T                    since_{T{0}};      ///< [s] since the last accepted reading
-    T                    cand_since_{T{0}}; ///< [s] since the latest candidate reading
-    T                    interval_{T{0}};   ///< [s] between the last two accepted readings
-    uint16_t             candidates_{0};    ///< length of the candidate track
-    bool                 locked_{false};    ///< a position is confirmed
-    bool                 stale_{false};     ///< no reading accepted for stale_time
 };
 
 } // namespace damp

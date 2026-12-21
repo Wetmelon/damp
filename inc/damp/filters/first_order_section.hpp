@@ -314,7 +314,23 @@ class FirstOrderSection {
     using Store = detail::gain_store_t<Gains, detail::FirstOrderSet<T>>; ///< The coefficients' storage
     static constexpr bool kHeld = !Store::constant;                      ///< They are members: set_gains changes them
 
+    static constexpr bool kB0 = detail::section_holds<Store, T>(&Store::Set::b0);    ///< b₀ is a term
+    static constexpr bool kBdc = detail::section_holds<Store, T>(&Store::Set::b_dc); ///< β is
+
+    // ---- members ------------------------------------------------------------------------
+
+    [[no_unique_address]] Store k_{}; ///< The coefficients: members, or no storage on a `constexpr` design's Law<kRes, T>
+
+    T x1_{T{0}}; ///< x[n−1]
+    T y1_{T{0}}; ///< y[n−1]
+    T e1_{T{0}}; ///< What y[n−1] lost of its increment when it was rounded, carried into the next one
+
+    /** @brief It runs a design; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};
+
 public:
+    // ---- constructors -------------------------------------------------------------------
+
     /** @brief Constructs a filter with no design: it outputs 0 and is not valid() until set_gains installs one. */
     constexpr FirstOrderSection() = default;
 
@@ -338,6 +354,30 @@ public:
             static_cast<void>(detail::design_runs(c.success, c.status));
         }
     }
+
+    // ---- the tick -----------------------------------------------------------------------
+
+    /** @brief Filters one sample and returns the output. */
+    constexpr T step(T x) {
+        const T d = rise(x1_, x - x1_) - (k_->a_dc * y1_) + e1_;
+        const T y = detail::assoc_barrier(y1_ + d);
+        e1_ = d - detail::assoc_barrier(y - y1_); // what y lost of d, fenced: -ffast-math would make it 0
+        x1_ = x;
+        y1_ = y;
+        return y;
+    }
+
+    /** @brief Clears the delay line and keeps the coefficients. */
+    constexpr void reset() {
+        x1_ = T{0};
+        y1_ = T{0};
+        e1_ = T{0};
+    }
+
+    /** @brief Returns the last output, y[n−1] of the delay line. */
+    [[nodiscard]] constexpr T last_output() const { return y1_; }
+
+    // ---- gains --------------------------------------------------------------------------
 
     /** @brief Returns true when the filter runs a design, false when default-constructed or built from a design it refused. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
@@ -375,26 +415,13 @@ public:
         return set.has_value();
     }
 
-    /** @brief Filters one sample and returns the output. */
-    constexpr T step(T x) {
-        const T y = (k_->b0 * x) + (k_->b1 * x1_) - (k_->a1 * y1_);
-        x1_ = x;
-        y1_ = y;
-        return y;
-    }
-
-    /** @brief Clears the delay line and keeps the coefficients. */
-    constexpr void reset() {
-        x1_ = T{0};
-        y1_ = T{0};
-    }
-
 private:
-    [[no_unique_address]] Store k_{}; ///< The coefficients: members, or no storage on a `constexpr` design's Law<kRes, T>
+    // ---- the tick -----------------------------------------------------------------------
 
-    T x1_{T{0}}, y1_{T{0}};
-
-    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false}; ///< It runs a design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
+    /** @brief β·x[n−1] + b₀·Δx[n] (detail::section_rise). */
+    [[nodiscard]] constexpr T rise(T x1, T dx) const {
+        return detail::section_rise<detail::part_if(kBdc, detail::SectionTerms::b_dc) | detail::part_if(kB0, detail::SectionTerms::b0)>(k_->b_dc, k_->b0, x1, dx);
+    }
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

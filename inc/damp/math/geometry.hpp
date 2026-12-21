@@ -491,7 +491,9 @@ struct Quaternion : public Matrix<4, 1, T> {
         return Quaternion{w() * inv_n2, -x() * inv_n2, -y() * inv_n2, -z() * inv_n2};
     }
 
-    /** @brief Hamilton product. */
+    // ---- products -----------------------------------------------------------------------
+
+    /** @brief Composes two rotations by the Hamilton product q ⊗ p: @p rhs first, then this one. */
     [[nodiscard]] constexpr Quaternion operator*(const Quaternion& rhs) const {
         return Quaternion{
             (w() * rhs.w()) - (x() * rhs.x()) - (y() * rhs.y()) - (z() * rhs.z()),

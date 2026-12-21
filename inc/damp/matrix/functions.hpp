@@ -253,8 +253,8 @@ enum class ExpmTriangle { none,
                           diagonal };
 
 struct ExpmScale {
-    int    degree{0};
-    size_t s{0};
+    int    degree{0}; ///< Degree m of the Padé approximant: 3, 5, 7, 9, or 13
+    size_t s{0};      ///< Squarings: the approximant is of A/2ˢ
 };
 
 template<typename T>
@@ -268,8 +268,8 @@ template<typename T>
     return -static_cast<T>(damp::numeric_limits<T>::digits);
 }
 
-// log2(c_m) for the coefficients in Higham 2005, (2.2) and (2.6). The 2009
-// algorithm's ell() bound divides by these.
+// log2(c_m) for the coefficients in Higham 2005, (2.2) and (2.6). expm_ell, the 2009
+// algorithm's ℓ bound, divides by these.
 template<typename T>
 [[nodiscard]] constexpr T expm_log2_coeff(int m) {
     if (m == 3) {
@@ -391,10 +391,10 @@ template<typename T>
 // ||A^k||_1^{1/k}, with A scaled to unit 1-norm before the power.
 template<typename T, size_t N>
 struct ExpmRoots {
-    scalar_type_t<T> d4{};
-    scalar_type_t<T> d6{};
-    scalar_type_t<T> d8{};
-    scalar_type_t<T> d10{};
+    scalar_type_t<T> d4{};  ///< ‖A⁴‖₁^(1/4)
+    scalar_type_t<T> d6{};  ///< ‖A⁶‖₁^(1/6)
+    scalar_type_t<T> d8{};  ///< ‖A⁸‖₁^(1/8)
+    scalar_type_t<T> d10{}; ///< ‖A¹⁰‖₁^(1/10)
 };
 
 template<typename T, size_t N>
@@ -865,7 +865,7 @@ template<typename T, size_t N>
         // Balance first (a permutation and a diagonal similarity by powers of two, exact):
         // √A = D·√(D⁻¹AD)·D⁻¹, so the accuracy does not depend on the units of each state.
         const auto rs = real_schur(A);
-        if (!rs.converged) {
+        if (!rs.success) {
             return damp::nullopt;
         }
         const auto&                           e = rs.e;
@@ -1053,7 +1053,7 @@ template<typename T, size_t N>
     if constexpr (schur) {
         if (infinity_norm(A_scaled - I) > T{0.5}) {
             const auto rs = detail::real_schur(A); // its own balance: a permutation, then the scaling
-            if (!rs.converged) {
+            if (!rs.success) {
                 return damp::nullopt;
             }
             A_scaled = rs.T_form;

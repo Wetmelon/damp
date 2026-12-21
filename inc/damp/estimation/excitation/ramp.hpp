@@ -198,18 +198,18 @@ public:
         k_ = 0;
     }
 
-    /** @brief The time the command takes to reach the target [s], |target| / rate; 0 for a failed design. */
+    /** @brief Returns the time the command takes to reach the target [s], |target| / rate; 0 for a failed design. */
     [[nodiscard]] constexpr T ramp_duration() const { return ramp_s_; }
 
 private:
-    /** @brief Internal time k·Ts (a sample count, not a running sum of Ts). */
+    /** @brief Returns the internal time k·Ts (a sample count, not a running sum of Ts). */
     [[nodiscard]] constexpr T elapsed() const { return static_cast<T>(k_) * Ts_; }
 
-    design::RampConfig<T> config_{};
-    T                     ramp_s_{T{0}}; ///< [s] |target|/rate, formed at construction (0 for a failed design)
-    T                     Ts_{T{0}};
-    size_t                k_{0}; ///< Samples emitted by step()
-    bool                  valid_{false};
+    design::RampSpec<T> spec_{};       ///< The target, the rate, and the hold
+    T                   ramp_s_{T{0}}; ///< [s] |target|/rate, formed at construction (0 for a failed design)
+    T                   Ts_{T{0}};     ///< [s] The period of step()
+    size_t              k_{0};         ///< Samples emitted by step()
+    bool                valid_{false}; ///< Built from a successful design
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

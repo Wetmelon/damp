@@ -173,13 +173,13 @@ public:
      * @param invert   True to reverse the sign of the output.
      */
     constexpr AxisInput(const AffineCal<T>& cal, T deadzone = T{0}, T expo_k = T{0}, T scale = T{1}, bool invert = false)
-        : cal_(cal), deadzone_(deadzone), expo_(expo_k), scale_(scale), invert_(invert) {}
+        : cal_(cal), deadzone_(deadzone), expo_k_(expo_k), scale_(scale), invert_(invert) {}
 
     /** @brief Runs the raw reading through the chain and returns the command, value(). */
     constexpr T step(T raw) {
         T x = damp::clamp(cal_.apply(raw), T{-1}, T{1}); // normalize, guard cal overshoot
         x = scaled_deadband(x, deadzone_);
-        x = expo(x, expo_);
+        x = expo(x, expo_k_);
         if (invert_) {
             x = -x;
         }
@@ -191,17 +191,17 @@ public:
     [[nodiscard]] constexpr T value() const { return value_; }
 
     /** @brief Sets the center dead zone, a fraction from 0 up to but not including 1. */
-    constexpr void set_deadzone(T dz) { deadzone_ = dz; }
+    constexpr void set_deadzone(T deadzone) { deadzone_ = deadzone; }
     /** @brief Sets the expo factor, in `[0, 1]`. */
-    constexpr void set_expo(T k) { expo_ = k; }
+    constexpr void set_expo(T expo_k) { expo_k_ = expo_k; }
     /** @brief Sets the output scale. */
-    constexpr void set_scale(T s) { scale_ = s; }
+    constexpr void set_scale(T scale) { scale_ = scale; }
     /** @brief Sets whether the output sign is reversed. */
-    constexpr void set_invert(bool inv) { invert_ = inv; }
+    constexpr void set_invert(bool invert) { invert_ = invert; }
     /** @brief Returns the center dead zone. */
     [[nodiscard]] constexpr T deadzone() const { return deadzone_; }
     /** @brief Returns the expo factor. */
-    [[nodiscard]] constexpr T expo_k() const { return expo_; }
+    [[nodiscard]] constexpr T expo_k() const { return expo_k_; }
     /** @brief Returns the output scale. */
     [[nodiscard]] constexpr T scale() const { return scale_; }
     /** @brief Returns true if the output sign is reversed. */
@@ -210,7 +210,7 @@ public:
 private:
     AffineCal<T> cal_{};
     T            deadzone_{T{0}};
-    T            expo_{T{0}};
+    T            expo_k_{T{0}};
     T            scale_{T{1}};
     bool         invert_{false};
     T            value_{T{0}};

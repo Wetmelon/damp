@@ -202,29 +202,7 @@ public:
             x = step_result.x;
             result.t.push_back(t);
             result.x.push_back(x);
-
-            // Step callback
-            if (on_step_) {
-                on_step_(t, x);
-            }
-
-            // Event detection
-            if (event_detector_) {
-                auto [triggered, new_state, stop] = event_detector_(t, x);
-                if (triggered) {
-                    x = new_state;
-                    result.x.back() = x;
-                    if constexpr (requires { integrator_.reset(); }) {
-                        integrator_.reset(); // the history before the jump in x is not the past of the new state
-                    }
-                }
-                if (stop) {
-                    break;
-                }
-            }
-
-            // Stop condition
-            if (stop_condition_ && stop_condition_(t, x)) {
+            if (after_step(t, x, result)) {
                 break;
             }
         }
@@ -232,43 +210,72 @@ public:
         return result;
     }
 
-    /** @brief Set callback invoked after each accepted step */
+    /** @brief Sets the callback run after each step. */
     template<typename Callback>
     void set_on_step(Callback&& cb) {
         on_step_ = damp::forward<Callback>(cb);
     }
 
-    /** @brief Set condition to stop simulation early: returns true to stop */
+    /** @brief Sets the condition that stops the solve early, when it returns true. */
     template<typename Condition>
     void set_stop_condition(Condition&& cond) {
         stop_condition_ = damp::forward<Condition>(cond);
     }
 
     /**
-     * @brief Set event detector
+     * @brief Sets the event detector, which may replace the state or stop the solve.
      *
-     * Callable returning a struct/tuple of (bool triggered, ColVec<NX,T> new_state, bool stop).
-     * If triggered, state is replaced. If stop, simulation ends.
+     * The callable returns a struct or a tuple of `(bool triggered, ColVec<NX, T> new_state, bool stop)`.
+     * When triggered, the state is replaced; on stop, the solve ends.
      */
     template<typename Detector>
     void set_event_detector(Detector&& det) {
         event_detector_ = damp::forward<Detector>(det);
     }
 
-    /** @brief Set the step size h */
+    /** @brief Sets the step h. */
     void set_step_size(T h) { h_ = h; }
-    /** @brief The step size h */
+    /** @brief Returns the step h. */
     [[nodiscard]] T step_size() const { return h_; }
 
 private:
-    mutable IntegratorType integrator_;
-    T                      h_;
+    /**
+     * @brief Runs the callbacks after a step to (t, x): the step callback, the event detector, which may replace x (and the
+     *        state last recorded) and restarts a multistep method then, and the stop condition; true where the solve stops
+     */
+    bool after_step(T t, ColVec<NX, T>& x, SolveResult<NX, T>& result) const {
+        if (on_step_) {
+            on_step_(t, x);
+        }
+        if (event_detector_) {
+            auto [triggered, new_state, stop] = event_detector_(t, x);
+            if (triggered) {
+                x = new_state;
+                result.x.back() = x;
+                if constexpr (requires { integrator_.reset(); }) {
+                    integrator_.reset(); // the history before the jump in x is not the past of the new state
+                }
+            }
+            if (stop) {
+                return true;
+            }
+        }
+        return stop_condition_ && stop_condition_(t, x);
+    }
 
-    std::function<void(T, const ColVec<NX, T>&)>                                   on_step_;
-    std::function<bool(T, const ColVec<NX, T>&)>                                   stop_condition_;
+    mutable IntegratorType integrator_; ///< The method, mutable for a multistep one's history
+    T                      h_;          ///< [s] The step
+
+    /** @brief The callback run after each step. */
+    std::function<void(T, const ColVec<NX, T>&)> on_step_;
+
+    /** @brief The condition that ends the solve where true. */
+    std::function<bool(T, const ColVec<NX, T>&)> stop_condition_;
+
+    /** @brief The event detector, which returns (triggered, new state, stop). */
     std::function<damp::tuple<bool, ColVec<NX, T>, bool>(T, const ColVec<NX, T>&)> event_detector_;
 };
-/** @brief CTAD deduction guides for FixedStepSolver */
+/** @brief Deduces a FixedStepSolver's size and scalar from its integrator. */
 template<template<size_t, typename> class Int, size_t NX, typename T>
 FixedStepSolver(Int<NX, T>, T) -> FixedStepSolver<NX, T, Int<NX, T>>;
 
@@ -410,29 +417,46 @@ struct AdaptiveOptions {
 template<size_t NX, typename T, typename IntegratorType>
     requires AdaptiveStepIntegrator<IntegratorType, NX, T>
 class AdaptiveStepSolver {
+private:
+    static constexpr bool fsal = detail::FsalPair<IntegratorType, NX, T>;
+
+    /** @brief The earliest zero crossing over a step, where one was found. */
+    struct [[nodiscard]] CrossingResult {
+        bool          found = false; ///< A function changed sign over the step
+        T             time = T(0);   ///< [s] The first bisection point past the change
+        ColVec<NX, T> x{};           ///< The state there
+    };
+
+    // ---- members ------------------------------------------------------------------------
+
+    mutable IntegratorType integrator_; ///< The method, with an error estimate of its own
+    AdaptiveOptions<NX, T> opts_;       ///< The tolerances and step limits
+
+    /** @brief The callback run after each accepted step. */
+    std::function<void(T, const ColVec<NX, T>&)> on_step_;
+
+    /** @brief The condition that ends the solve where true. */
+    std::function<bool(T, const ColVec<NX, T>&)> stop_condition_;
+
+    /** @brief The event detector, which returns (triggered, new state, stop). */
+    std::function<damp::tuple<bool, ColVec<NX, T>, bool>(T, const ColVec<NX, T>&)> event_detector_;
+
+    /** @brief The functions whose sign changes end a step. */
+    std::vector<std::function<T(T, const ColVec<NX, T>&)>> zero_crossings_;
+
 public:
+    // ---- constructors -------------------------------------------------------------------
+
     /**
-     * @brief Construct with SciPy-style options (preferred)
+     * @brief Constructs the solver on @p integrator with SciPy's options, or the ones given.
      */
     explicit AdaptiveStepSolver(IntegratorType integrator, AdaptiveOptions<NX, T> opts = {})
         : integrator_(damp::move(integrator)), opts_(opts) {}
 
-    /**
-     * @brief Whether the options can drive a solve: tolerances, first and min step finite and ≥ 0, max
-     *        step, safety and the step factors finite and > 0. solve() fails on any other.
-     */
-    [[nodiscard]] constexpr bool options_valid() const {
-        for (size_t i = 0; i < NX; ++i) {
-            if (!damp::finite_non_negative(opts_.atol[i]) || !damp::finite_non_negative(opts_.rtol[i])) {
-                return false;
-            }
-        }
-        return damp::finite_non_negative(opts_.first_step) && damp::finite_non_negative(opts_.min_step) && damp::finite_positive(opts_.max_step)
-            && damp::finite_positive(opts_.safety) && damp::finite_positive(opts_.min_factor) && damp::finite_positive(opts_.max_factor);
-    }
+    // ---- the solve ----------------------------------------------------------------------
 
     /**
-     * @brief Solve dx/dt = f(t, x) over [t0, tf] with adaptive stepping
+     * @brief Solves dx/dt = f(t, x) over [t0, tf] with an adaptive step.
      *
      * @param f      Right-hand side callable: f(t, x) -> ColVec<NX,T>
      * @param x0     Initial state
@@ -584,49 +608,63 @@ public:
         return result;
     }
 
-    /** @brief Add a zero-crossing function to monitor */
+    // ---- zero crossings, callbacks, and events ------------------------------------------
+
+    /** @brief Adds a function whose zero crossings end a step, located by bisection. */
     template<typename ZCF>
     void add_zero_crossing(ZCF&& zcf) {
         zero_crossings_.push_back(damp::forward<ZCF>(zcf));
     }
 
-    /** @brief Set callback invoked after each accepted step */
+    /** @brief Sets the callback run after each accepted step. */
     template<typename Callback>
     void set_on_step(Callback&& cb) {
         on_step_ = damp::forward<Callback>(cb);
     }
 
-    /** @brief Set condition to stop simulation early: returns true to stop */
+    /** @brief Sets the condition that stops the solve early, when it returns true. */
     template<typename Condition>
     void set_stop_condition(Condition&& cond) {
         stop_condition_ = damp::forward<Condition>(cond);
     }
 
-    /** @brief Set event detector: (bool triggered, ColVec<NX,T> new_state, bool stop), as FixedStepSolver's */
+    /** @brief Sets the event detector, which returns (triggered, new state, stop), as FixedStepSolver's does. */
     template<typename Detector>
     void set_event_detector(Detector&& det) {
         event_detector_ = damp::forward<Detector>(det);
     }
 
-    /** @brief Replace the options (tolerances, step limits, nfev cap) */
+    // ---- options ------------------------------------------------------------------------
+
+    /**
+     * @brief Returns whether the options can drive a solve: tolerances, first and min step finite and ≥ 0, and max step, safety, and the step factors finite and > 0.
+     *
+     * solve() fails on any other.
+     */
+    [[nodiscard]] constexpr bool options_valid() const {
+        for (size_t i = 0; i < NX; ++i) {
+            if (!damp::finite_non_negative(opts_.atol[i]) || !damp::finite_non_negative(opts_.rtol[i])) {
+                return false;
+            }
+        }
+        return damp::finite_non_negative(opts_.first_step) && damp::finite_non_negative(opts_.min_step) && damp::finite_positive(opts_.max_step)
+            && damp::finite_positive(opts_.safety) && damp::finite_positive(opts_.min_factor) && damp::finite_positive(opts_.max_factor);
+    }
+
+    /** @brief Replaces the options: the tolerances, the step limits, and the cap on evaluations. */
     void set_options(AdaptiveOptions<NX, T> opts) { opts_ = opts; }
-    /** @brief The current options */
+    /** @brief Returns the options. */
     [[nodiscard]] AdaptiveOptions<NX, T> options() const { return opts_; }
 
-
 private:
-    struct [[nodiscard]] CrossingResult {
-        bool          found = false;
-        T             time = T(0);
-        ColVec<NX, T> x{};
-    };
+    // ---- step control -------------------------------------------------------------------
 
-    /** @brief Hairer §II.4 / SciPy select_initial_step — order-aware h0 from f(t0,y0). */
+    /** @brief Hairer §II.4 / SciPy select_initial_step — order-aware h0 from f(t0,x0). */
     template<typename F>
     [[nodiscard]] static T select_initial_step(
         const F&                     f,
         T                            t0,
-        const ColVec<NX, T>&         y0,
+        const ColVec<NX, T>&         x0,
         const ColVec<NX, T>&         f0,
         int                          order,
         const ErrorTolerance<NX, T>& atol,
@@ -641,11 +679,11 @@ private:
         T d0_sq = T{0};
         T d1_sq = T{0};
         for (size_t i = 0; i < NX; ++i) {
-            const T scale = atol[i] + damp::abs(y0[i]) * rtol[i];
+            const T scale = atol[i] + damp::abs(x0[i]) * rtol[i];
             const T denom = (scale > T{0}) ? scale : std::numeric_limits<T>::min();
-            const T ys = y0[i] / denom;
+            const T xs = x0[i] / denom;
             const T fs = f0[i] / denom;
-            d0_sq += ys * ys;
+            d0_sq += xs * xs;
             d1_sq += fs * fs;
         }
         const T d0 = damp::sqrt(d0_sq / T{NX});
@@ -657,12 +695,12 @@ private:
             return damp::min(span, h_max);
         }
 
-        const ColVec<NX, T> y1 = y0 + h0 * f0;
-        const ColVec<NX, T> f1 = f(t0 + h0, y1);
+        const ColVec<NX, T> x1 = x0 + h0 * f0;
+        const ColVec<NX, T> f1 = f(t0 + h0, x1);
 
         T d2_sq = T{0};
         for (size_t i = 0; i < NX; ++i) {
-            const T scale = atol[i] + damp::abs(y0[i]) * rtol[i];
+            const T scale = atol[i] + damp::abs(x0[i]) * rtol[i];
             const T denom = (scale > T{0}) ? scale : std::numeric_limits<T>::min();
             const T dfs = (f1[i] - f0[i]) / denom;
             d2_sq += dfs * dfs;
@@ -708,7 +746,7 @@ private:
     }
 
     /**
-     * @brief SciPy-style weighted RMS: rms(err_i / (atol_i + rtol_i * max(|y_i|, |ynew_i|)))
+     * @brief SciPy-style weighted RMS: rms(err_i / (atol_i + rtol_i * max(|x_i|, |x_new_i|)))
      * Scale is floored away from zero so atol=rtol=0 with a zero state cannot 0/0 → NaN.
      */
     [[nodiscard]] static constexpr T weighted_rms_error(

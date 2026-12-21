@@ -58,8 +58,8 @@ public:
 
     /** @brief Adds one sample to the window and returns the median. */
     constexpr T step(T x) {
-        buffer_[idx_] = x;
-        idx_ = detail::ring_next(idx_, n_ - 1);
+        buffer_[write_] = x;
+        write_ = detail::ring_next(write_, n_ - 1);
         if (count_ < n_) {
             ++count_;
         }
@@ -89,7 +89,7 @@ public:
     /** @brief Clears the samples held and keeps the length of the window. */
     constexpr void reset() {
         buffer_ = {};
-        idx_ = 0;
+        write_ = 0;
         count_ = 0;
     }
 
@@ -99,7 +99,7 @@ public:
 private:
     damp::array<T, MaxN> buffer_{};
     size_t               n_{MaxN};  ///< active window length
-    size_t               idx_{0};   ///< ring write position
+    size_t               write_{0}; ///< ring write position
     size_t               count_{0}; ///< samples seen so far (≤ n_)
 };
 } // namespace damp

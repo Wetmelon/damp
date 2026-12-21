@@ -339,35 +339,39 @@ template<typename R>
 struct lq_design_of {};
 
 /** @brief Those of design::state_feedback's result. */
-template<size_t NX_, size_t NU_, typename U, size_t NI_, size_t NY_, typename Observer, size_t NZ_, size_t NID_, size_t NM_, size_t NDU_, bool HO_, size_t NYP_>
-struct lq_design_of<design::StateFeedbackResult<NX_, NU_, U, NI_, NY_, Observer, NZ_, NID_, NM_, NDU_, HO_, NYP_>> {
-    using Scalar = U;                                                                                                                  ///< The design's scalar
-    using Est = runtime_estimator_t<Observer, U>;                                                                                      ///< The filter its law runs, NoEstimator for none
-    static constexpr size_t NX = NX_;                                                                                                  ///< Plant states
-    static constexpr size_t NU = NU_;                                                                                                  ///< Inputs
-    static constexpr size_t NI = NI_;                                                                                                  ///< Integrators
-    static constexpr size_t NY = NY_;                                                                                                  ///< Outputs
-    static constexpr size_t NZ = NZ_;                                                                                                  ///< Outputs the target holds at y_ref
-    static constexpr size_t NID = NID_;                                                                                                ///< Input delay states per input
-    static constexpr size_t NM = NM_;                                                                                                  ///< Measured-disturbance inputs
-    static constexpr size_t NDU = NDU_;                                                                                                ///< Inputs with a move limit
-    static constexpr bool   HO = HO_;                                                                                                  ///< A handover fade
-    static constexpr size_t NYP = NYP_;                                                                                                ///< The operating point's outputs (0: none)
-    static constexpr size_t NXL = NX_ + (NID_ * NU_);                                                                                  ///< The law's model: the plant, then its input delay states
-    static constexpr LQKind kind = !runs_filter<Est> ? (NI_ > 0 ? LQKind::lqi : LQKind::lqr) : (NI_ > 0 ? LQKind::lqgi : LQKind::lqg); ///< The alias that runs it
+template<LqShape S, typename U, typename Observer>
+struct lq_design_of<design::StateFeedbackResult<S, U, Observer>> {
+    using Scalar = U;                             ///< The design's scalar
+    using Est = runtime_estimator_t<Observer, U>; ///< The filter its law runs, NoEstimator for none
+
+    static constexpr LqShape shape = S; ///< Its sizes and parts
+
+    /** @brief The alias that runs it. */
+    static constexpr LQKind kind = !runs_filter<Est> ? (S.ni > 0 ? LQKind::lqi : LQKind::lqr) : (S.ni > 0 ? LQKind::lqgi : LQKind::lqg);
 };
 
 /** @brief The refusal of a design @p R of another kind by the alias of `Kind`: its message names the options that make a design that kind. */
 template<typename R, LQKind Kind>
 consteval bool refuse_lq_kind() {
     if constexpr (Kind == LQKind::lqr) {
-        static_assert(sizeof(R) == 0, "LQR law{res}: res is not an LQR's design, which has no filter, IntegralAction or disturbance model among design::state_feedback's options. Name its kind, LQI (an IntegralAction), LQG (a KalmanNoise, ObserverPoles or ObserverGain, with or without a disturbance model) or LQGI (an IntegralAction and a filter), or deploy it as StateFeedback law{res}, which runs every kind.");
+        static_assert(sizeof(R) == 0,
+                      "LQR law{res}: res is not an LQR's design, which has no filter, IntegralAction or disturbance model among design::state_feedback's "
+                      "options. Name its kind, LQI (an IntegralAction), LQG (a KalmanNoise, ObserverPoles or ObserverGain, with or without a disturbance "
+                      "model) or LQGI (an IntegralAction and a filter), or deploy it as StateFeedback law{res}, which runs every kind.");
     } else if constexpr (Kind == LQKind::lqi) {
-        static_assert(sizeof(R) == 0, "LQI law{res}: res is not an LQI's design, which has an IntegralAction{.Q = ...} and no filter among design::state_feedback's options. Give it those, or deploy it as StateFeedback law{res}, which runs every kind (LQGI: an IntegralAction and a filter).");
+        static_assert(sizeof(R) == 0,
+                      "LQI law{res}: res is not an LQI's design, which has an IntegralAction{.Q = ...} and no filter among design::state_feedback's "
+                      "options. Give it those, or deploy it as StateFeedback law{res}, which runs every kind (LQGI: an IntegralAction and a filter).");
     } else if constexpr (Kind == LQKind::lqg) {
-        static_assert(sizeof(R) == 0, "LQG law{res}: res is not an LQG's design, which has a filter among design::state_feedback's options, a KalmanNoise, ObserverPoles or an ObserverGain, with or without a disturbance model, and no IntegralAction (LQGI). Give it a filter, or deploy it as StateFeedback law{res}, which runs every kind.");
+        static_assert(sizeof(R) == 0,
+                      "LQG law{res}: res is not an LQG's design, which has a filter among design::state_feedback's options, a KalmanNoise, ObserverPoles "
+                      "or an ObserverGain, with or without a disturbance model, and no IntegralAction (LQGI). Give it a filter, or deploy it as "
+                      "StateFeedback law{res}, which runs every kind.");
     } else if constexpr (Kind == LQKind::lqgi) {
-        static_assert(sizeof(R) == 0, "LQGI law{res}: res is not an LQGI's design, which has an IntegralAction{.Q = ...} and a filter, a KalmanNoise, ObserverPoles or an ObserverGain, among design::state_feedback's options. Give it both, or deploy it as StateFeedback law{res}, which runs every kind.");
+        static_assert(sizeof(R) == 0,
+                      "LQGI law{res}: res is not an LQGI's design, which has an IntegralAction{.Q = ...} and a filter, a KalmanNoise, ObserverPoles or "
+                      "an ObserverGain, among design::state_feedback's options. Give it both, or deploy it as StateFeedback law{res}, which runs every "
+                      "kind.");
     }
     return true;
 }
@@ -440,18 +444,34 @@ template<LQKind Kind>
 
 /** @brief LQR law{res} of a design of another kind: refused, naming the options of each kind. */
 template<detail::lq_design_not_of<detail::LQKind::lqr> R>
-StateFeedback(const R&) -> StateFeedback<detail::lq_design_of<R>::NX, detail::lq_design_of<R>::NU, typename detail::lq_design_of<R>::Scalar, 0, detail::lq_design_of<R>::NY, NoEstimator, 0, detail::LQKindRefused<R, detail::LQKind::lqr>, detail::lq_design_of<R>::NID, detail::lq_design_of<R>::NM, detail::lq_design_of<R>::NDU, detail::lq_design_of<R>::HO, detail::lq_design_of<R>::NYP>;
+StateFeedback(const R&) -> StateFeedback<
+    detail::refused_lq_shape<detail::LQKind::lqr>(detail::lq_design_of<R>::shape),
+    NoEstimator,
+    typename detail::lq_design_of<R>::Scalar,
+    detail::LQKindRefused<R, detail::LQKind::lqr>>;
 
 /** @brief LQI law{res} of a design of another kind: refused, naming IntegralAction. */
 template<detail::lq_design_not_of<detail::LQKind::lqi> R>
-StateFeedback(const R&) -> StateFeedback<detail::lq_design_of<R>::NX, detail::lq_design_of<R>::NU, typename detail::lq_design_of<R>::Scalar, detail::refused_lq_integrators<R>, detail::lq_design_of<R>::NY, NoEstimator, detail::refused_lq_integrators<R>, detail::LQKindRefused<R, detail::LQKind::lqi>, detail::lq_design_of<R>::NID, detail::lq_design_of<R>::NM, detail::lq_design_of<R>::NDU, detail::lq_design_of<R>::HO, detail::lq_design_of<R>::NYP>;
+StateFeedback(const R&) -> StateFeedback<
+    detail::refused_lq_shape<detail::LQKind::lqi>(detail::lq_design_of<R>::shape),
+    NoEstimator,
+    typename detail::lq_design_of<R>::Scalar,
+    detail::LQKindRefused<R, detail::LQKind::lqi>>;
 
 /** @brief LQG law{res} of a design of another kind: refused, naming the filter's options. */
 template<detail::lq_design_not_of<detail::LQKind::lqg> R>
-StateFeedback(const R&) -> StateFeedback<detail::lq_design_of<R>::NX, detail::lq_design_of<R>::NU, typename detail::lq_design_of<R>::Scalar, 0, detail::lq_design_of<R>::NY, detail::refused_lq_filter<R>, 0, detail::LQKindRefused<R, detail::LQKind::lqg>, detail::lq_design_of<R>::NID, detail::lq_design_of<R>::NM, detail::lq_design_of<R>::NDU, detail::lq_design_of<R>::HO, detail::lq_design_of<R>::NYP>;
+StateFeedback(const R&) -> StateFeedback<
+    detail::refused_lq_shape<detail::LQKind::lqg>(detail::lq_design_of<R>::shape),
+    detail::refused_lq_filter<detail::lq_design_of<R>::shape, typename detail::lq_design_of<R>::Scalar>,
+    typename detail::lq_design_of<R>::Scalar,
+    detail::LQKindRefused<R, detail::LQKind::lqg>>;
 
 /** @brief LQGI law{res} of a design of another kind: refused, naming IntegralAction and the filter's options. */
 template<detail::lq_design_not_of<detail::LQKind::lqgi> R>
-StateFeedback(const R&) -> StateFeedback<detail::lq_design_of<R>::NX, detail::lq_design_of<R>::NU, typename detail::lq_design_of<R>::Scalar, detail::refused_lq_integrators<R>, detail::lq_design_of<R>::NY, detail::refused_lq_filter<R>, detail::refused_lq_integrators<R>, detail::LQKindRefused<R, detail::LQKind::lqgi>, detail::lq_design_of<R>::NID, detail::lq_design_of<R>::NM, detail::lq_design_of<R>::NDU, detail::lq_design_of<R>::HO, detail::lq_design_of<R>::NYP>;
+StateFeedback(const R&) -> StateFeedback<
+    detail::refused_lq_shape<detail::LQKind::lqgi>(detail::lq_design_of<R>::shape),
+    detail::refused_lq_filter<detail::lq_design_of<R>::shape, typename detail::lq_design_of<R>::Scalar>,
+    typename detail::lq_design_of<R>::Scalar,
+    detail::LQKindRefused<R, detail::LQKind::lqgi>>;
 
 } // namespace damp

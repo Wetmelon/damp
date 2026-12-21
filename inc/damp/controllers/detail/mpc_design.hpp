@@ -447,18 +447,13 @@ constexpr void mpc_terminal_rows(
     }
 }
 
-template<size_t NP, size_t NC, size_t ND, size_t NT_max, size_t NX, size_t NU, size_t NY, typename T, size_t NXC, size_t NYC, size_t NDU>
-constexpr void mpc_stack_terminal_rows(
-    MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU>& art,
-    const Matrix<NX + NU, NX + NU + ND, T>&                         Phi_z,
-    const Matrix<NX + NU, NC * NU, T>&                              Gamma_z
-) {
-    constexpr size_t NZ = NC * NU;
-    constexpr size_t NXA = NX + NU + ND;
-    using R = MpcRows<NU, NP, NC, NYC, NXC, NDU>;
+template<MpcShape S, typename T, size_t NZD, size_t NXA, size_t NMOVES>
+constexpr void mpc_stack_terminal_rows(MPCArtifacts<S, T>& art, const Matrix<NZD, NXA, T>& Phi_z, const Matrix<NZD, NMOVES, T>& Gamma_z) {
+    constexpr size_t NT_max = S.nt_max;
+    using R = MpcRows<S>;
     if constexpr (NT_max > 0) {
-        art.A_con.A.template block<NT_max, NZ>(R::terminal, 0) = art.G_terminal * Gamma_z;
-        art.B_map.template block<NT_max, NXA>(R::terminal - R::y, 0) = -(art.G_terminal * Phi_z);
+        mat::block<NT_max, NMOVES>(art.A_con.A, R::terminal, 0) = art.G_terminal * Gamma_z;
+        mat::block<NT_max, NXA>(art.B_map, R::terminal - R::y, 0) = -(art.G_terminal * Phi_z);
         for (size_t i = 0; i < NT_max; ++i) {
             art.b_bound.upper(R::terminal + i) = (i < art.n_terminal) ? art.h_terminal(i) : unbounded_bound<T>();
         }
@@ -549,6 +544,80 @@ template<size_t NXP, size_t NU, size_t NY, size_t ND, typename T>
     return mat::detail::symmetric_product(Matrix<NS, NW, T>(P.transpose()), Matrix<NW, NS, T>(Wp * P));
 }
 
+/** @brief The stretches of a period over which every input of a late-arriving plant holds one value: edge[0 … cuts], 0, each switch once in time order, then Ts. */
+template<size_t NU, typename T>
+struct MpcStretches {
+    damp::array<T, NU + 2> edge{};  ///< The stretches' ends, the first cuts + 1 used
+    size_t                 cuts{1}; ///< The stretches
+};
+
+/** @brief The stretches of @p plant's period: cut at each input's switch τ_j inside it. */
+template<size_t NXP, size_t NU, size_t NY, size_t ND, typename T>
+[[nodiscard]] constexpr MpcStretches<NU, T> mpc_input_switches(const MpcContinuousCost<NXP, NU, NY, ND, T>& plant) {
+    MpcStretches<NU, T> s{};
+    for (size_t j = 0; j < NU; ++j) {
+        const T tau = plant.inputs[j].fraction;
+        bool    seen = !(tau > T{0});
+        for (size_t c = 1; c < s.cuts; ++c) {
+            seen = seen || (s.edge[c] == tau);
+        }
+        if (!seen) {
+            size_t c = s.cuts++;
+            for (; c > 1 && s.edge[c - 1] > tau; --c) {
+                s.edge[c] = s.edge[c - 1];
+            }
+            s.edge[c] = tau;
+        }
+    }
+    s.edge[s.cuts] = plant.Ts;
+    return s;
+}
+
+/** @brief The motion and the output cost of w = [p; v] while the input v is held, p = [x; d; r′] with d and r′ constant. */
+template<size_t NXP, size_t NU, size_t NY, size_t ND, typename T>
+struct MpcHeldInputCost {
+    static constexpr size_t NW = NXP + ND + NY + NU;
+
+    Matrix<NW, NW, T> flow{};   ///< d/dt [p; v] = [Ap·p + Bp·v; 0]
+    Matrix<NW, NW, T> weight{}; ///< eᵀ·Qy·e on [p; v], e = S_y⁻¹·(C·x + D·v) − r′
+};
+
+/** @brief The held-input motion and cost of @p plant, for Van Loan over each stretch of mpc_delayed_period_cost. */
+template<size_t NXP, size_t NU, size_t NY, size_t ND, typename T>
+[[nodiscard]] constexpr MpcHeldInputCost<NXP, NU, NY, ND, T> mpc_held_input_cost(
+    const MpcContinuousCost<NXP, NU, NY, ND, T>& plant,
+    const Matrix<NY, NY, T>&                     Qy,
+    const ColVec<NY, T>&                         scale_y
+) {
+    constexpr size_t    NPS = NXP + ND + NY; // p = [x; d; r′], d and r′ held
+    Matrix<NPS, NPS, T> Ap{};
+    mat::block<NXP, NXP>(Ap, 0, 0) = plant.A;
+    mat::block<NXP, ND>(Ap, 0, NXP) = plant.Bd;
+    Matrix<NPS, NU, T> Bp{};
+    mat::block<NXP, NU>(Bp, 0, 0) = plant.B;
+    Matrix<NY, NPS, T> E{};
+    Matrix<NY, NU, T>  Ds{};
+    for (size_t i = 0; i < NY; ++i) {
+        for (size_t j = 0; j < NXP; ++j) {
+            E(i, j) = plant.C(i, j) / scale_y(i);
+        }
+        E(i, NXP + ND + i) = T{-1};
+        for (size_t j = 0; j < NU; ++j) {
+            Ds(i, j) = plant.D(i, j) / scale_y(i);
+        }
+    }
+    const Matrix<NPS, NY, T>             EtQ = E.transpose() * Qy;
+    const Matrix<NPS, NU, T>             Np = EtQ * Ds;
+    MpcHeldInputCost<NXP, NU, NY, ND, T> out{};
+    mat::block<NPS, NPS>(out.flow, 0, 0) = Ap;
+    mat::block<NPS, NU>(out.flow, 0, NPS) = Bp;
+    mat::block<NPS, NPS>(out.weight, 0, 0) = EtQ * E;
+    mat::block<NPS, NU>(out.weight, 0, NPS) = Np;
+    mat::block<NU, NPS>(out.weight, NPS, 0) = Np.transpose();
+    mat::block<NU, NU>(out.weight, NPS, NPS) = Ds.transpose() * (Qy * Ds);
+    return out;
+}
+
 /**
  * @brief mpc_period_cost on a plant whose input arrives late: the output cost of one period as a
  *        quadratic form on s = [z; u′; d; r′], z = [x; v(k−1); …; v(k−N)] the delayed model's state
@@ -567,54 +636,16 @@ template<size_t NX, size_t NXP, size_t NU, size_t NY, size_t ND, typename T>
     const ColVec<NU, T>&                         scale_u,
     const ColVec<NY, T>&                         scale_y
 ) {
-    constexpr size_t    NPS = NXP + ND + NY;    // p = [x; d; r′], d and r′ held
-    constexpr size_t    NW = NPS + NU;          // w = [p; v], v the input the plant holds
-    constexpr size_t    NS = NX + NU + ND + NY; // s = [z; u′; d; r′]
-    Matrix<NPS, NPS, T> Ap{};
-    Ap.template block<NXP, NXP>(0, 0) = plant.A;
-    Ap.template block<NXP, ND>(0, NXP) = plant.Bd;
-    Matrix<NPS, NU, T> Bp{};
-    Bp.template block<NXP, NU>(0, 0) = plant.B;
-    Matrix<NY, NPS, T> E{};
-    Matrix<NY, NU, T>  Ds{};
-    for (size_t i = 0; i < NY; ++i) {
-        for (size_t j = 0; j < NXP; ++j) {
-            E(i, j) = plant.C(i, j) / scale_y(i);
-        }
-        E(i, NXP + ND + i) = T{-1};
-        for (size_t j = 0; j < NU; ++j) {
-            Ds(i, j) = plant.D(i, j) / scale_y(i);
-        }
-    }
-    const Matrix<NPS, NY, T> EtQ = E.transpose() * Qy;
-    const Matrix<NPS, NU, T> Np = EtQ * Ds;
-    Matrix<NW, NW, T>        flow{}; // d/dt [p; v] = [Ap·p + Bp·v; 0]
-    flow.template block<NPS, NPS>(0, 0) = Ap;
-    flow.template block<NPS, NU>(0, NPS) = Bp;
-    Matrix<NW, NW, T> weight{}; // eᵀ·Qy·e on [p; v]
-    weight.template block<NPS, NPS>(0, 0) = EtQ * E;
-    weight.template block<NPS, NU>(0, NPS) = Np;
-    weight.template block<NU, NPS>(NPS, 0) = Np.transpose();
-    weight.template block<NU, NU>(NPS, NPS) = Ds.transpose() * (Qy * Ds);
+    constexpr size_t NPS = NXP + ND + NY;    // p = [x; d; r′], d and r′ held
+    constexpr size_t NW = NPS + NU;          // w = [p; v], v the input the plant holds
+    constexpr size_t NS = NX + NU + ND + NY; // s = [z; u′; d; r′]
+    const auto       held = mpc_held_input_cost(plant, Qy, scale_y);
+    const auto&      flow = held.flow;
+    const auto&      weight = held.weight;
 
-    //! The stretches: 0, each switch once in time order, then Ts.
-    damp::array<T, NU + 2> edge{};
-    size_t                 cuts = 1;
-    for (size_t j = 0; j < NU; ++j) {
-        const T tau = plant.inputs[j].fraction;
-        bool    seen = !(tau > T{0});
-        for (size_t c = 1; c < cuts; ++c) {
-            seen = seen || (edge[c] == tau);
-        }
-        if (!seen) {
-            size_t c = cuts++;
-            for (; c > 1 && edge[c - 1] > tau; --c) {
-                edge[c] = edge[c - 1];
-            }
-            edge[c] = tau;
-        }
-    }
-    edge[cuts] = plant.Ts;
+    const auto   stretches = mpc_input_switches(plant);
+    const auto&  edge = stretches.edge;
+    const size_t cuts = stretches.cuts;
 
     //! p at the period's start as a map of s: the plant's states of z, d and r′
     Matrix<NPS, NS, T> start{};
@@ -728,26 +759,26 @@ template<MpcShape S, typename T, size_t NXP, size_t NX, size_t ND, size_t NXA, s
     if (!W_opt || !W_last_opt) {
         return false;
     }
-    const auto&         W = *W_opt;
-    const auto&         W_last = *W_last_opt;
-    Matrix<NXA, NXA, T> Tx = Matrix<NXA, NXA, T>::identity(); // x̃_k = Tx·x̃₀ + TZ·Z
-    Matrix<NXA, NZ, T>  TZ{};
+    const auto&            W = *W_opt;
+    const auto&            W_last = *W_last_opt;
+    Matrix<NXA, NXA, T>    Tx = Matrix<NXA, NXA, T>::identity(); // x̃_k = Tx·x̃₀ + TZ·Z
+    Matrix<NXA, NMOVES, T> TZ{};
     for (size_t k = 0; k < NP; ++k) {
         const Matrix<NXA, NXA, T> Tx1 = Aa * Tx;
-        Matrix<NXA, NZ, T>        TZ1 = Aa * TZ;
+        Matrix<NXA, NMOVES, T>    TZ1 = Aa * TZ;
         if (k < NC) {
-            TZ1.template block<NXA, NU>(0, k * NU) = TZ1.template block<NXA, NU>(0, k * NU).to_matrix() + Ba;
+            mat::block<NXA, NU>(TZ1, 0, k * NU) += Ba;
         }
         //! q_k = Mq·x̃₀ + MZ·Z: the state and disturbance rows of x̃_k, the input rows of x̃_{k+1}
-        Matrix<NXA, NXA, T> Mq = Tx;
-        Matrix<NXA, NZ, T>  MZ = TZ;
-        Mq.template block<NU, NXA>(NX, 0) = Tx1.template block<NU, NXA>(NX, 0);
-        MZ.template block<NU, NZ>(NX, 0) = TZ1.template block<NU, NZ>(NX, 0);
-        const auto&              Wk = (k == NP - 1) ? W_last : W;
-        const Matrix<NZ, NXA, T> MZtW = MZ.transpose() * Wk.template block<NXA, NXA>(0, 0).to_matrix();
+        Matrix<NXA, NXA, T>    Mq = Tx;
+        Matrix<NXA, NMOVES, T> MZ = TZ;
+        mat::block<NU, NXA>(Mq, NX, 0) = mat::block<NU, NXA>(Tx1, NX, 0);
+        mat::block<NU, NMOVES>(MZ, NX, 0) = mat::block<NU, NMOVES>(TZ1, NX, 0);
+        const auto&                  Wk = (k == NP - 1) ? W_last : W;
+        const Matrix<NMOVES, NXA, T> MZtW = MZ.transpose() * mat::block<NXA, NXA>(Wk, 0, 0);
         Hm = Hm + (MZtW * MZ);
         Fx = Fx + (MZtW * Mq);
-        art.F_r.template block<NZ, NY>(0, k * NY) = (MZ.transpose() * Wk.template block<NXA, NY>(0, NXA).to_matrix()) * T{-2};
+        mat::block<NMOVES, NY>(art.F_r, 0, k * NY) = (MZ.transpose() * mat::block<NXA, NY>(Wk, 0, NXA)) * T{-2};
         Tx = Tx1;
         TZ = TZ1;
     }
@@ -883,60 +914,60 @@ constexpr DesignStatus mpc_unconstrained_loop(
     return given_gain_on(m.A, m.B, *K, art.Ts).status;
 }
 
-template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NXP, size_t NYC, size_t NXC, size_t NDU>
-[[nodiscard]] constexpr MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU> mpc_impl(
-    const StateSpace<NX, NU, NY, T, NW, NV>&      sys,
-    const Matrix<NX, ND, T>&                      Bd,
-    const Matrix<NY, ND, T>&                      Cd,
-    const MPCStageCost<NU, NY, T>&                cost,
-    const MPCConstraintSet<NU, NXC, NYC, T, NDU>& constraints,
-    const MPCTerminalChoice<NY, T>&               terminal_option,
-    const damp::optional<size_t>&                 budget,
-    const MpcContinuousCost<NXP, NU, NY, ND, T>&  plant
+/**
+ * @brief Why design::mpc refuses its data before any synthesis, or ok: a sample time that is not
+ *        finite and positive, a feedthrough on an output the QP weighs or bounds, weights or
+ *        softness it does not accept, limits that are not boxes or list a signal twice, or a QP
+ *        budget of no iteration
+ */
+template<MpcShape S, size_t NX, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr DesignStatus mpc_data_status(
+    const StateSpace<NX, S.nu, S.ny, T, NW, NV>&          sys,
+    const MPCStageCost<S.nu, S.ny, T>&                    cost,
+    const Matrix<S.ny, S.ny, T>&                          Qy_last,
+    const MPCConstraintSet<S.nu, S.nxc, S.nyc, T, S.ndu>& constraints,
+    size_t                                                max_qp_iterations
 ) {
-    static_assert(NP >= 1, "Prediction horizon must be at least one step.");
-    static_assert(NC >= 1 && NC <= NP, "Control horizon must satisfy 1 <= NC <= NP.");
-
-    constexpr size_t NXA = NX + NU + ND;
-    constexpr size_t NZ = NC * NU;
-    constexpr size_t NXS = NP * NXC;
-
-    using Art = MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU>;
-    Art art{};
-    art.constraints = constraints;
-    art.C = sys.C;
-    art.Cd = Cd;
-    art.Ts = sys.Ts;
-    art.terminal = terminal_option.kind;
-    art.max_qp_iterations = budget.value_or(10 * (Art::NZ1 + (2 * Art::NI_box) + NT_max + Art::NS)); // the moves and the slack, then each limit's two sides, the terminal rows and ε ≥ 0
-    for (size_t i = 0; i < NT_max; ++i) {
-        art.h_terminal(i) = unbounded_bound<T>();
-    }
-
+    constexpr size_t NU = S.nu;
+    constexpr size_t NY = S.ny;
     if (!(sys.Ts > T{0}) || !damp::isfinite(sys.Ts)) {
-        return set_status(art, DesignStatus::invalid_sample_time);
+        return DesignStatus::invalid_sample_time;
     }
     for (size_t r = 0; r < NY; ++r) {
         for (size_t c = 0; c < NU; ++c) {
-            if ((!damp::isfinite(sys.D(r, c)) || sys.D(r, c) != T{0}) && mpc_output_used(cost, terminal_option.Qy, constraints, r)) {
-                return set_status(art, DesignStatus::bad_weights); // the prediction is y = C·x: no feedthrough (a NaN one either) on an output the QP weighs or bounds
+            if ((!damp::isfinite(sys.D(r, c)) || sys.D(r, c) != T{0}) && mpc_output_used(cost, Qy_last, constraints, r)) {
+                return DesignStatus::bad_weights; // the prediction is y = C·x: no feedthrough (a NaN one either) on an output the QP weighs or bounds
             }
         }
     }
-    if (!mpc_weights_valid(cost, terminal_option.Qy, constraints)) {
-        return set_status(art, DesignStatus::bad_weights); // as design::state_feedback: indefinite, asymmetric or non-finite
+    if (!mpc_weights_valid(cost, Qy_last, constraints)) {
+        return DesignStatus::bad_weights; // as design::state_feedback: indefinite, asymmetric or non-finite
     }
     const auto& lim = constraints.limits;
     if (!lim.actuator.valid() || !lim.actuator_rate.valid()) {
-        return set_status(art, DesignStatus::invalid_parameter); // as set_limits: a NaN, infinite or inverted limit
+        return DesignStatus::invalid_parameter; // as set_limits: a NaN, infinite or inverted limit
     }
-    if (!mpc_signal_bounds_valid<NX, NY>(constraints)) {
-        return set_status(art, DesignStatus::invalid_parameter); // an index past the model's or listed twice, or a bad box
+    if (const DesignStatus bounds = mpc_signal_bounds_status<NX, NY>(constraints); bounds != DesignStatus::ok) {
+        return bounds;
     }
-    if (art.max_qp_iterations == 0) {
-        return set_status(art, DesignStatus::invalid_parameter); // QPIterations{0}: not one active-set step
+    if (max_qp_iterations == 0) {
+        return DesignStatus::invalid_parameter; // QPIterations{0}: not one active-set step
     }
+    return DesignStatus::ok;
+}
 
+/**
+ * @brief Sets the QP's scales from the limits (scale_from_range): each input's, each listed
+ *        output's (1 on an output no OutputLimits lists), each bounded state's, and the slack's from
+ *        the softest row
+ */
+template<MpcShape S, typename T>
+constexpr void mpc_set_scales(MPCArtifacts<S, T>& art, const MPCConstraintSet<S.nu, S.nxc, S.nyc, T, S.ndu>& constraints) {
+    constexpr size_t NU = S.nu;
+    constexpr size_t NY = S.ny;
+    constexpr size_t NYC = S.nyc;
+    constexpr size_t NXC = S.nxc;
+    const auto&      lim = constraints.limits;
     for (size_t j = 0; j < NU; ++j) {
         art.scale_u(j) = detail::scale_from_range(lim.actuator.lower(j), lim.actuator.upper(j));
     }
@@ -954,126 +985,227 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
         scale_listed(k) = art.scale_y(constraints.y_outputs[k]);
     }
     art.scale_slack = slack_scale(damp::max(softest_row(constraints.y_softness, scale_listed), softest_row(constraints.x_softness, art.scale_x)));
+}
 
-    //! The cost is the physical signals'; the QP's are scaled, so its weights are the cost's
-    //! carried onto them: the scaling conditions the QP and leaves its minimizer where it was (#255).
-    const MPCStageCost<NU, NY, T> weights{
-        .Qy = on_scaled_signal(cost.Qy, art.scale_y),
-        .Rdu = on_scaled_signal(cost.Rdu, art.scale_u),
-        .Ru = on_scaled_signal(cost.Ru, art.scale_u),
-        .slack_weight = cost.slack_weight * art.scale_slack * art.scale_slack,
-    };
-    MPCTerminalChoice<NY, T> terminal = terminal_option;
-    terminal.Qy = on_scaled_signal(terminal_option.Qy, art.scale_y);
+/** @brief The law's model on the QP's scaled signals, and the augmented model on x̃ = [x; u′_prev; d] it predicts on. */
+template<size_t NX, size_t NU, size_t NY, size_t ND, typename T>
+struct MpcScaledModel {
+    static constexpr size_t NXA = NX + NU + ND;
 
-    Matrix<NX, NU, T> Bs{};
+    Matrix<NX, NU, T>   Bs{}; ///< B′ = B·S_u, the input in the QP's units
+    Matrix<NY, NX, T>   Cs{}; ///< C′ = S_y⁻¹·C, the outputs in the QP's units
+    Matrix<NXA, NXA, T> Aa{}; ///< [A B′ B_d; 0 I 0; 0 0 I]
+    Matrix<NXA, NU, T>  Ba{}; ///< [B′; I; 0]: a move Δu′ adds to x and to the input held
+    Matrix<NY, NXA, T>  Ca{}; ///< [C′ 0 S_y⁻¹·C_d]: the outputs carry the estimated output bias, so the output limits see it
+};
+
+/** @brief The model design::mpc predicts on, from the law's model (A, B, C), its disturbance channels, and the QP's scales. */
+template<size_t NX, size_t NU, size_t NY, size_t ND, typename T>
+[[nodiscard]] constexpr MpcScaledModel<NX, NU, NY, ND, T> mpc_scaled_model(
+    const Matrix<NX, NX, T>& A,
+    const Matrix<NX, NU, T>& B,
+    const Matrix<NY, NX, T>& C,
+    const Matrix<NX, ND, T>& Bd,
+    const Matrix<NY, ND, T>& Cd,
+    const ColVec<NU, T>&     scale_u,
+    const ColVec<NY, T>&     scale_y
+) {
+    MpcScaledModel<NX, NU, NY, ND, T> m{};
     for (size_t i = 0; i < NX; ++i) {
         for (size_t j = 0; j < NU; ++j) {
-            Bs(i, j) = sys.B(i, j) * art.scale_u(j);
+            m.Bs(i, j) = B(i, j) * scale_u(j);
         }
     }
-    Matrix<NY, NX, T> Cs{};
     for (size_t i = 0; i < NY; ++i) {
         for (size_t j = 0; j < NX; ++j) {
-            Cs(i, j) = sys.C(i, j) / art.scale_y(i);
+            m.Cs(i, j) = C(i, j) / scale_y(i);
         }
     }
-
-    Matrix<NXA, NXA, T> Aa{};
-    Aa.template block<NX, NX>(0, 0) = sys.A;
-    Aa.template block<NX, NU>(0, NX) = Bs;
-    Aa.template block<NU, NU>(NX, NX) = Matrix<NU, NU, T>::identity();
+    mat::block<NX, NX>(m.Aa, 0, 0) = A;
+    mat::block<NX, NU>(m.Aa, 0, NX) = m.Bs;
+    mat::block<NU, NU>(m.Aa, NX, NX) = Matrix<NU, NU, T>::identity();
     if constexpr (ND > 0) {
-        Aa.template block<NX, ND>(0, NX + NU) = Bd;
-        Aa.template block<ND, ND>(NX + NU, NX + NU) = Matrix<ND, ND, T>::identity();
+        mat::block<NX, ND>(m.Aa, 0, NX + NU) = Bd;
+        mat::block<ND, ND>(m.Aa, NX + NU, NX + NU) = Matrix<ND, ND, T>::identity();
     }
-    Matrix<NXA, NU, T> Ba{};
-    Ba.template block<NX, NU>(0, 0) = Bs;
-    Ba.template block<NU, NU>(NX, 0) = Matrix<NU, NU, T>::identity();
-    Matrix<NY, NXA, T> Ca{};
-    Ca.template block<NY, NX>(0, 0) = Cs;
+    mat::block<NX, NU>(m.Ba, 0, 0) = m.Bs;
+    mat::block<NU, NU>(m.Ba, NX, 0) = Matrix<NU, NU, T>::identity();
+    mat::block<NY, NX>(m.Ca, 0, 0) = m.Cs;
     if constexpr (ND > 0) {
         for (size_t i = 0; i < NY; ++i) { // the outputs carry an estimated output bias, so the output limits see it
             for (size_t j = 0; j < ND; ++j) {
-                Ca(i, NX + NU + j) = Cd(i, j) / art.scale_y(i);
+                m.Ca(i, NX + NU + j) = Cd(i, j) / scale_y(i);
             }
         }
     }
+    return m;
+}
 
-    const auto pred = mpc_predictions<NP, NC, NXA, NX, NU, NY, T>(Aa, Ba, Ca);
-    //! A terminal cost weights the state at NP, delay states included, so it sees past the horizon.
-    const bool dare_on = terminal.kind != MPCTerminal::weight;
-    if (!dare_on && !mpc_first_moves_reach_outputs<NP>(Aa, Ba, Ca, weights.Ru)) {
-        return set_status(art, DesignStatus::invalid_parameter);
-    }
+/**
+ * @brief The cost's weights carried onto the QP's scaled signals: the cost is the physical signals',
+ *        so the scaling conditions the QP and leaves its minimizer where it was (#255)
+ */
+template<size_t NU, size_t NY, typename T>
+[[nodiscard]] constexpr MPCStageCost<NU, NY, T> mpc_scaled_weights(
+    const MPCStageCost<NU, NY, T>& cost,
+    const ColVec<NU, T>&           scale_u,
+    const ColVec<NY, T>&           scale_y,
+    T                              scale_slack
+) {
+    return MPCStageCost<NU, NY, T>{
+        .Qy = on_scaled_signal(cost.Qy, scale_y),
+        .Rdu = on_scaled_signal(cost.Rdu, scale_u),
+        .Ru = on_scaled_signal(cost.Ru, scale_u),
+        .slack_weight = cost.slack_weight * scale_slack * scale_slack,
+    };
+}
 
-    //! On a continuous plant the move and input weights are per second: R_Δu on the rate Δu/Ts, R_u over the period
-    const Matrix<NU, NU, T> Rdu = plant.on ? Matrix<NU, NU, T>(weights.Rdu * (T{1} / plant.Ts)) : weights.Rdu;
-    const Matrix<NU, NU, T> Ru = plant.on ? Matrix<NU, NU, T>(weights.Ru * plant.Ts) : weights.Ru;
-    Matrix<NZ, NZ, T>       Hm{};
-    Matrix<NZ, NXA, T>      Fx{};
-    //! A continuous plant's period cost on Qy: every period's output cost, and the DARE's stage cost, from one Van Loan pass
-    const auto W = plant.on ? mpc_model_period_cost<NX>(plant, weights.Qy, art.scale_u, art.scale_y) : damp::nullopt;
-    if (!mpc_output_cost(art, pred, Aa, Ba, weights, plant, terminal, W, Hm, Fx)) {
-        return set_status(art, DesignStatus::bad_weights); // the plant was sampled: a non-finite weight
-    }
+/**
+ * @brief Adds the input weights to ½·the Hessian @p Hm and ½·the state gradient map @p Fx of the
+ *        output cost, and writes the QP's H, F_x, and F_ut from them
+ *
+ * R_Δu weighs each move. R_u weighs the input each move leaves, the sum of the moves before it, so
+ * the input of move i is weighed at moves i … NC − 1, and its gradient reads u′_prev and the input
+ * target of each move. The slack's weight closes H.
+ */
+template<MpcShape S, typename T, size_t NXA, size_t NMOVES>
+constexpr void mpc_input_cost(
+    MPCArtifacts<S, T>&          art,
+    Matrix<NMOVES, NMOVES, T>&   Hm,
+    Matrix<NMOVES, NXA, T>&      Fx,
+    const Matrix<S.nu, S.nu, T>& Rdu,
+    const Matrix<S.nu, S.nu, T>& Ru,
+    T                            slack_weight
+) {
+    using Art = MPCArtifacts<S, T>;
+    constexpr size_t NX = Art::NXL;
+    constexpr size_t NU = S.nu;
+    constexpr size_t NC = S.nc;
     for (size_t i = 0; i < NC; ++i) {
         for (size_t j = 0; j < NC; ++j) {
             const size_t m = (i > j) ? i : j;
-            Hm.template block<NU, NU>(i * NU, j * NU) += static_cast<T>(NC - m) * Ru;
+            mat::block<NU, NU>(Hm, i * NU, j * NU) += static_cast<T>(NC - m) * Ru;
         }
-        Hm.template block<NU, NU>(i * NU, i * NU) += Rdu;
+        mat::block<NU, NU>(Hm, i * NU, i * NU) += Rdu;
     }
-    art.H.template block<NZ, NZ>(0, 0) = T{2} * Hm;
+    mat::block<NMOVES, NMOVES>(art.H, 0, 0) = T{2} * Hm;
     if constexpr (Art::NS > 0) {
-        art.H(NZ, NZ) = T{2} * weights.slack_weight;
+        art.H(NMOVES, NMOVES) = T{2} * slack_weight;
     }
 
     for (size_t i = 0; i < NC; ++i) {
-        Fx.template block<NU, NU>(i * NU, NX) += static_cast<T>(NC - i) * Ru;
+        mat::block<NU, NU>(Fx, i * NU, NX) += static_cast<T>(NC - i) * Ru;
         for (size_t j = i; j < NC; ++j) {
-            art.F_ut.template block<NU, NU>(i * NU, j * NU) = T{2} * Ru;
+            mat::block<NU, NU>(art.F_ut, i * NU, j * NU) = T{2} * Ru;
         }
     }
     art.F_x = T{2} * Fx;
+}
 
-    //! z_N = [x_N − x_t; u′_{N−1} − u′_t] = Φ_z·x̃ + Γ_z·Z: the input rows select u′_prev and sum the moves.
-    Matrix<NX + NU, NXA, T> Phi_z{};
-    Matrix<NX + NU, NZ, T>  Gamma_z{};
-    Phi_z.template block<NX, NXA>(0, 0) = pred.Phi_x;
-    Phi_z.template block<NU, NU>(NX, NX) = Matrix<NU, NU, T>::identity();
-    Gamma_z.template block<NX, NZ>(0, 0) = pred.Gamma_x;
-    for (size_t j = 0; j < NC; ++j) {
-        Gamma_z.template block<NU, NU>(NX, j * NU) = Matrix<NU, NU, T>::identity();
-    }
-    //! The stage cost on z: the terminal cost's, on Qy, or what the plain cost's weights see on any step, for its certificate
+/**
+ * @brief The stage cost on z, for the terminal DARE and the loop's certificate, with R_Δu and R_u
+ *        (mpc_move_cost): on Qy with the DARE cost (a continuous plant's from @p W, the output
+ *        cost's period cost), or what the plain cost's weights see on any step, Qy plus the
+ *        TerminalCost's; empty where a weight sampled non-finite
+ */
+template<size_t NX, size_t NXP, size_t NU, size_t NY, size_t ND, typename T, size_t NS>
+[[nodiscard]] constexpr damp::optional<MpcMoveCost<NX, NU, T>> mpc_stage_move_cost(
+    const MpcContinuousCost<NXP, NU, NY, ND, T>& plant,
+    const MPCStageCost<NU, NY, T>&               weights,
+    const MPCTerminalChoice<NY, T>&              terminal,
+    const damp::optional<Matrix<NS, NS, T>>&     W,
+    const Matrix<NY, NX, T>&                     Cs,
+    const ColVec<NU, T>&                         scale_u,
+    const ColVec<NY, T>&                         scale_y,
+    const Matrix<NU, NU, T>&                     Rdu,
+    const Matrix<NU, NU, T>&                     Ru
+) {
+    const bool              dare_on = terminal.kind != MPCTerminal::weight;
     const Matrix<NY, NY, T> Qy_stage = dare_on ? weights.Qy : Matrix<NY, NY, T>(weights.Qy + terminal.Qy);
-    const auto              W_sum = (plant.on && !dare_on) ? mpc_model_period_cost<NX>(plant, Qy_stage, art.scale_u, art.scale_y) : damp::nullopt;
+    const auto              W_sum = (plant.on && !dare_on) ? mpc_model_period_cost<NX>(plant, Qy_stage, scale_u, scale_y) : damp::nullopt;
     const auto&             W_stage = dare_on ? W : W_sum; // on Qy itself: the output cost's
     if (plant.on && !W_stage) {
-        return set_status(art, DesignStatus::bad_weights); // a non-finite weight
+        return damp::nullopt; // a non-finite weight
     }
     const auto stage = plant.on ? mpc_stage_of<NX, NU>(*W_stage) : MpcStageCost<NX, NU, T>{.Q_x = Cs.transpose() * (Qy_stage * Cs)};
-    const auto move_cost = mpc_move_cost(stage, Rdu, Ru);
-    if (dare_on) {
-        const auto st = mpc_dare_lqr(sys.A, Bs, move_cost, Rdu, Ru, art.P, art.K_terminal);
-        if (st != DesignStatus::ok) {
-            return set_status(art, st);
-        }
-        const auto HP = Gamma_z.transpose() * (art.P * Gamma_z);
-        const auto FP = Gamma_z.transpose() * (art.P * Phi_z);
-        art.H.template block<NZ, NZ>(0, 0) = art.H.template block<NZ, NZ>(0, 0).to_matrix() + (T{2} * HP);
-        art.F_x = art.F_x + (T{2} * FP);
-    }
+    return mpc_move_cost(stage, Rdu, Ru);
+}
 
-    using R = MpcRows<NU, NP, NC, NYC, NXC, NDU>;
+/** @brief The state the terminal ingredients read, z_N = [x_N − x_t; u′_{N−1} − u′_t] = Φ_z·x̃ + Γ_z·Z. */
+template<size_t NX, size_t NU, size_t NXA, size_t NMOVES, typename T>
+struct MpcTerminalMap {
+    Matrix<NX + NU, NXA, T>    Phi_z{};   ///< Its map of x̃
+    Matrix<NX + NU, NMOVES, T> Gamma_z{}; ///< Its map of the moves Z
+};
+
+/** @brief z_N from the predictions: the state rows of x̃_N, and input rows that select u′_prev and sum the moves. */
+template<size_t NP, size_t NC, size_t NXA, size_t NX, size_t NU, size_t NY, typename T>
+[[nodiscard]] constexpr MpcTerminalMap<NX, NU, NXA, NC * NU, T> mpc_terminal_map(const MpcPred<NP, NC, NXA, NX, NU, NY, T>& pred) {
+    MpcTerminalMap<NX, NU, NXA, NC * NU, T> map{};
+    mat::block<NX, NXA>(map.Phi_z, 0, 0) = pred.Phi_x;
+    mat::block<NU, NU>(map.Phi_z, NX, NX) = Matrix<NU, NU, T>::identity();
+    mat::block<NX, NC * NU>(map.Gamma_z, 0, 0) = pred.Gamma_x;
+    for (size_t j = 0; j < NC; ++j) {
+        mat::block<NU, NU>(map.Gamma_z, NX, j * NU) = Matrix<NU, NU, T>::identity();
+    }
+    return map;
+}
+
+/**
+ * @brief The DARE terminal cost: the cost-to-go P of the stage cost @p move_cost and its LQR
+ *        K_terminal (mpc_dare_lqr), and P's term on z_N added to the QP's H and F_x
+ */
+template<MpcShape S, typename T, size_t NX, size_t NXA, size_t NMOVES>
+constexpr DesignStatus mpc_dare_terminal(
+    MPCArtifacts<S, T>&                             art,
+    const Matrix<NX, NX, T>&                        A,
+    const Matrix<NX, S.nu, T>&                      Bs,
+    const MpcMoveCost<NX, S.nu, T>&                 move_cost,
+    const Matrix<S.nu, S.nu, T>&                    Rdu,
+    const Matrix<S.nu, S.nu, T>&                    Ru,
+    const MpcTerminalMap<NX, S.nu, NXA, NMOVES, T>& map
+) {
+    const auto st = mpc_dare_lqr(A, Bs, move_cost, Rdu, Ru, art.P, art.K_terminal);
+    if (st != DesignStatus::ok) {
+        return st;
+    }
+    const auto HP = map.Gamma_z.transpose() * (art.P * map.Gamma_z);
+    const auto FP = map.Gamma_z.transpose() * (art.P * map.Phi_z);
+    mat::block<NMOVES, NMOVES>(art.H, 0, 0) += T{2} * HP;
+    art.F_x = art.F_x + (T{2} * FP);
+    return DesignStatus::ok;
+}
+
+/**
+ * @brief Writes the QP's constraint rows: Δu and u over the control horizon, the bounded outputs and
+ *        states over the prediction horizon with their softness on the slack, and their bounds
+ *        (mpc_box_bounds)
+ */
+template<MpcShape S, typename T, size_t NX, size_t NXA>
+constexpr void mpc_constraint_rows(
+    MPCArtifacts<S, T>&                                   art,
+    const MpcPred<S.np, S.nc, NXA, NX, S.nu, S.ny, T>&    pred,
+    const Matrix<NXA, NXA, T>&                            Aa,
+    const Matrix<NXA, S.nu, T>&                           Ba,
+    const MPCConstraintSet<S.nu, S.nxc, S.nyc, T, S.ndu>& constraints
+) {
+    constexpr size_t NU = S.nu;
+    constexpr size_t NY = S.ny;
+    constexpr size_t NP = S.np;
+    constexpr size_t NC = S.nc;
+    constexpr size_t NDU = S.ndu;
+    constexpr size_t NYC = S.nyc;
+    constexpr size_t NXC = S.nxc;
+    constexpr size_t NMOVES = NC * NU;
+    constexpr size_t NXS = NP * NXC;
+    using R = MpcRows<S>;
     const auto I_u = Matrix<NU, NU, T>::identity();
     for (size_t i = 0; i < NC; ++i) {
         if constexpr (NDU > 0) {
-            art.A_con.A.template block<NU, NU>(R::du + (i * NU), i * NU) = I_u;
+            mat::block<NU, NU>(art.A_con.A, R::du + (i * NU), i * NU) = I_u;
         }
         for (size_t j = 0; j <= i; ++j) {
-            art.A_con.A.template block<NU, NU>(R::u + (i * NU), j * NU) = I_u;
+            mat::block<NU, NU>(art.A_con.A, R::u + (i * NU), j * NU) = I_u;
         }
     }
     //! The bounded outputs over the horizon: their rows of the output prediction, step by step.
@@ -1081,14 +1213,14 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
         for (size_t j = 0; j < NYC; ++j) {
             const size_t row = (kb * NYC) + j;
             const size_t from = (kb * NY) + constraints.y_outputs[j];
-            for (size_t c = 0; c < NZ; ++c) {
+            for (size_t c = 0; c < NMOVES; ++c) {
                 art.A_con.A(R::y + row, c) = pred.Gamma(from, c);
             }
             for (size_t c = 0; c < NXA; ++c) {
                 art.B_map(row, c) = -pred.Phi(from, c);
             }
             const T unit = art.scale_slack / art.scale_y(constraints.y_outputs[j]); // y ≤ upper + V·ε, scaled
-            art.A_con.A(R::y + row, NZ) = -constraints.y_softness.upper(j) * unit;
+            art.A_con.A(R::y + row, NMOVES) = -constraints.y_softness.upper(j) * unit;
             art.A_con.lower_offset(R::y + row) = -(constraints.y_softness.upper(j) + constraints.y_softness.lower(j)) * unit;
         }
     }
@@ -1099,67 +1231,191 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
             Sx(i, constraints.x_states[i]) = T{1} / art.scale_x(i);
         }
         const auto xpred = mpc_predictions<NP, NC, NXA, NX, NU, NXC, T>(Aa, Ba, Sx);
-        art.A_con.A.template block<NXS, NZ>(R::x, 0) = xpred.Gamma;
-        art.B_map.template block<NXS, NXA>(R::x - R::y, 0) = -xpred.Phi;
+        mat::block<NXS, NMOVES>(art.A_con.A, R::x, 0) = xpred.Gamma;
+        mat::block<NXS, NXA>(art.B_map, R::x - R::y, 0) = -xpred.Phi;
         for (size_t kb = 0; kb < NP; ++kb) {
             for (size_t j = 0; j < NXC; ++j) {
                 const T unit = art.scale_slack / art.scale_x(j);
-                art.A_con.A(R::x + (kb * NXC) + j, NZ) = -constraints.x_softness.upper(j) * unit;
+                art.A_con.A(R::x + (kb * NXC) + j, NMOVES) = -constraints.x_softness.upper(j) * unit;
                 art.A_con.lower_offset(R::x + (kb * NXC) + j) = -(constraints.x_softness.upper(j) + constraints.x_softness.lower(j)) * unit;
             }
         }
     }
-    detail::mpc_box_bounds(art, lim);
+    detail::mpc_box_bounds(art, constraints.limits);
+}
 
-    if constexpr (NT_max > 0) {
-        if (terminal.kind == MPCTerminal::invariant_set) {
-            if (!damp::finite_positive(terminal.target_margin) || !(terminal.target_margin < T{1})) {
-                return set_status(art, DesignStatus::invalid_parameter);
-            }
-            //! The set of w = [z; q] under w⁺ = blkdiag(A_z − B_z·K, I)·w: valid for every target
-            //! q = [y_t; u_t] in the tightened boxes, the target entering each row's offset.
-            constexpr size_t  NZD = NX + NU;
-            constexpr size_t  NA = NZD + NY + NU;
-            constexpr size_t  NG = (4 * NYC) + (4 * NU) + (2 * NDU);
-            const auto        tm = mpc_terminal_model(sys.A, Bs);
-            Matrix<NA, NA, T> A_w{};
-            A_w.template block<NZD, NZD>(0, 0) = tm.A - (tm.B * art.K_terminal);
-            A_w.template block<NY + NU, NY + NU>(NZD, NZD) = Matrix<NY + NU, NY + NU, T>::identity();
-            Matrix<NG, NA, T> G0{};
-            ColVec<NG, T>     h0{};
-            mpc_terminal_rows<NX, NU, NY, T>(sys.C, art.K_terminal, art.scale_u, art.scale_y, constraints, terminal.target_margin, art.Ts, G0, h0);
-            const auto inv = maximal_invariant_set<NT_max>(A_w, G0, h0);
-            if (!inv.success) {
-                return set_status(art, inv.status);
-            }
-            //! Keep the rows that constrain z; the rest bound the target alone (a design assumption).
-            size_t kept = 0;
-            for (size_t r = 0; r < inv.n_rows; ++r) {
-                T zsum{0};
-                for (size_t j = 0; j < NZD; ++j) {
-                    zsum += damp::abs(inv.G(r, j));
-                }
-                if (!(zsum > T{0})) {
-                    continue;
-                }
-                for (size_t j = 0; j < NZD; ++j) {
-                    art.G_terminal(kept, j) = inv.G(r, j);
-                }
-                for (size_t j = 0; j < NY + NU; ++j) {
-                    art.G_terminal_target(kept, j) = inv.G(r, NZD + j);
-                }
-                art.h_terminal(kept) = inv.h(r);
-                ++kept;
-            }
-            art.n_terminal = kept;
+/** @brief Keeps the rows of the invariant set @p inv that constrain z as the QP's terminal rows; the rest bound the target alone (a design assumption). */
+template<MpcShape S, typename T, typename Set>
+constexpr void mpc_keep_terminal_rows(MPCArtifacts<S, T>& art, const Set& inv) {
+    constexpr size_t NU = S.nu;
+    constexpr size_t NY = S.ny;
+    constexpr size_t NZD = MPCArtifacts<S, T>::NXL + NU;
+    size_t           kept = 0;
+    for (size_t r = 0; r < inv.n_rows; ++r) {
+        T zsum{0};
+        for (size_t j = 0; j < NZD; ++j) {
+            zsum += damp::abs(inv.G(r, j));
+        }
+        if (!(zsum > T{0})) {
+            continue;
+        }
+        for (size_t j = 0; j < NZD; ++j) {
+            art.G_terminal(kept, j) = inv.G(r, j);
+        }
+        for (size_t j = 0; j < NY + NU; ++j) {
+            art.G_terminal_target(kept, j) = inv.G(r, NZD + j);
+        }
+        art.h_terminal(kept) = inv.h(r);
+        ++kept;
+    }
+    art.n_terminal = kept;
+}
+
+/**
+ * @brief The terminal set of an InvariantSet: the maximal invariant set of w = [z; q] under
+ *        w⁺ = blkdiag(A_z − B_z·K, I)·w, valid for every target q = [y_t; u_t] in the tightened
+ *        boxes, the target entering each row's offset; its rows on z become the QP's terminal rows
+ */
+template<MpcShape S, typename T, size_t NX>
+constexpr DesignStatus mpc_invariant_terminal(
+    MPCArtifacts<S, T>&                                   art,
+    const Matrix<NX, NX, T>&                              A,
+    const Matrix<NX, S.nu, T>&                            Bs,
+    const Matrix<S.ny, NX, T>&                            C,
+    const MPCConstraintSet<S.nu, S.nxc, S.nyc, T, S.ndu>& constraints,
+    T                                                     target_margin
+) {
+    if (!damp::finite_positive(target_margin) || !(target_margin < T{1})) {
+        return DesignStatus::invalid_parameter;
+    }
+    constexpr size_t  NU = S.nu;
+    constexpr size_t  NY = S.ny;
+    constexpr size_t  NYC = S.nyc;
+    constexpr size_t  NDU = S.ndu;
+    constexpr size_t  NT_max = S.nt_max;
+    constexpr size_t  NZD = NX + NU;
+    constexpr size_t  NA = NZD + NY + NU;
+    constexpr size_t  NG = (4 * NYC) + (4 * NU) + (2 * NDU);
+    const auto        tm = mpc_terminal_model(A, Bs);
+    Matrix<NA, NA, T> A_w{};
+    mat::block<NZD, NZD>(A_w, 0, 0) = tm.A - (tm.B * art.K_terminal);
+    mat::block<NY + NU, NY + NU>(A_w, NZD, NZD) = Matrix<NY + NU, NY + NU, T>::identity();
+    Matrix<NG, NA, T> G0{};
+    ColVec<NG, T>     h0{};
+    mpc_terminal_rows<S>(C, art.K_terminal, art.scale_u, art.scale_y, constraints, target_margin, art.Ts, G0, h0);
+    const auto inv = maximal_invariant_set<NT_max>(A_w, G0, h0);
+    if (!inv.success) {
+        return inv.status;
+    }
+    mpc_keep_terminal_rows(art, inv);
+    return DesignStatus::ok;
+}
+
+/**
+ * @brief design::mpc's QP on a discrete model of the law: its scales, the condensed cost and rows
+ *        on the scaled signals, the terminal ingredient, and the certificate of the loop it closes
+ *        while no limit is active
+ *
+ * On a continuous plant (@p plant on) the cost integrates each period, and the move and input
+ * weights are per second. @p Bd and @p Cd are the disturbance channels (ND: the estimated, then the
+ * measured ones). The steps refuse in order: the data (mpc_data_status), a first move no output
+ * sees, a weight the sampling makes non-finite, the terminal DARE, the terminal set, and the loop
+ * (mpc_unconstrained_loop).
+ */
+template<MpcShape S, size_t NX, typename T, size_t NW, size_t NV, size_t ND, size_t NXP>
+constexpr MPCArtifacts<S, T> mpc_impl(
+    const StateSpace<NX, S.nu, S.ny, T, NW, NV>&          sys,
+    const Matrix<NX, ND, T>&                              Bd,
+    const Matrix<S.ny, ND, T>&                            Cd,
+    const MPCStageCost<S.nu, S.ny, T>&                    cost,
+    const MPCConstraintSet<S.nu, S.nxc, S.nyc, T, S.ndu>& constraints,
+    const MPCTerminalChoice<S.ny, T>&                     terminal_option,
+    const damp::optional<size_t>&                         budget,
+    const MpcContinuousCost<NXP, S.nu, S.ny, ND, T>&      plant
+) {
+    constexpr size_t NP = S.np;
+    constexpr size_t NC = S.nc;
+    constexpr size_t NU = S.nu;
+    constexpr size_t NY = S.ny;
+    constexpr size_t NT_max = S.nt_max;
+    static_assert(NP >= 1, "Prediction horizon must be at least one step.");
+    static_assert(NC >= 1 && NC <= NP, "Control horizon must satisfy 1 <= NC <= NP.");
+    static_assert(NX == S.nxl() && ND == S.ndm(), "The QP's model is the law's, its disturbance channels [d̂; d].");
+
+    constexpr size_t NXA = NX + NU + ND;
+    constexpr size_t NMOVES = NC * NU;
+
+    using Art = MPCArtifacts<S, T>;
+    Art art{};
+    art.constraints = constraints;
+    art.C = sys.C;
+    art.Cd = Cd;
+    art.Ts = sys.Ts;
+    art.terminal = terminal_option.kind;
+    // the moves and the slack, then each limit's two sides, the terminal rows and ε ≥ 0
+    art.max_qp_iterations = budget.value_or(10 * (Art::NZ1 + (2 * Art::NI_box) + NT_max + Art::NS));
+    for (size_t i = 0; i < NT_max; ++i) {
+        art.h_terminal(i) = unbounded_bound<T>();
+    }
+    if (const DesignStatus data = mpc_data_status<S>(sys, cost, terminal_option.Qy, constraints, art.max_qp_iterations); data != DesignStatus::ok) {
+        return set_status(art, data);
+    }
+    mpc_set_scales(art, constraints);
+
+    const MPCStageCost<NU, NY, T> weights = mpc_scaled_weights(cost, art.scale_u, art.scale_y, art.scale_slack);
+    MPCTerminalChoice<NY, T>      terminal = terminal_option;
+    terminal.Qy = on_scaled_signal(terminal_option.Qy, art.scale_y);
+
+    const auto  model = mpc_scaled_model(sys.A, sys.B, sys.C, Bd, Cd, art.scale_u, art.scale_y);
+    const auto& Bs = model.Bs;
+    const auto& Aa = model.Aa;
+    const auto& Ba = model.Ba;
+    const auto& Ca = model.Ca;
+
+    const auto pred = mpc_predictions<NP, NC, NXA, NX, NU, NY, T>(Aa, Ba, Ca);
+    //! A terminal cost weights the state at NP, delay states included, so it sees past the horizon.
+    const bool dare_on = terminal.kind != MPCTerminal::weight;
+    if (!dare_on && !mpc_first_moves_reach_outputs<NP>(Aa, Ba, Ca, weights.Ru)) {
+        return set_status(art, DesignStatus::invalid_parameter);
+    }
+
+    //! On a continuous plant the move and input weights are per second: R_Δu on the rate Δu/Ts, R_u over the period
+    const Matrix<NU, NU, T>   Rdu = plant.on ? Matrix<NU, NU, T>(weights.Rdu * (T{1} / plant.Ts)) : weights.Rdu;
+    const Matrix<NU, NU, T>   Ru = plant.on ? Matrix<NU, NU, T>(weights.Ru * plant.Ts) : weights.Ru;
+    Matrix<NMOVES, NMOVES, T> Hm{};
+    Matrix<NMOVES, NXA, T>    Fx{};
+    //! A continuous plant's period cost on Qy: every period's output cost, and the DARE's stage cost, from one Van Loan pass
+    const auto W = plant.on ? mpc_model_period_cost<NX>(plant, weights.Qy, art.scale_u, art.scale_y) : damp::nullopt;
+    if (!mpc_output_cost(art, pred, Aa, Ba, weights, plant, terminal, W, Hm, Fx)) {
+        return set_status(art, DesignStatus::bad_weights); // the plant was sampled: a non-finite weight
+    }
+    mpc_input_cost(art, Hm, Fx, Rdu, Ru, weights.slack_weight);
+
+    const auto map = mpc_terminal_map(pred);
+    const auto move_cost = mpc_stage_move_cost<NX>(plant, weights, terminal, W, model.Cs, art.scale_u, art.scale_y, Rdu, Ru);
+    if (!move_cost) {
+        return set_status(art, DesignStatus::bad_weights); // a non-finite weight
+    }
+    if (dare_on) {
+        if (const DesignStatus st = mpc_dare_terminal(art, sys.A, Bs, *move_cost, Rdu, Ru, map); st != DesignStatus::ok) {
+            return set_status(art, st);
         }
     }
-    mpc_stack_terminal_rows(art, Phi_z, Gamma_z);
+
+    mpc_constraint_rows(art, pred, Aa, Ba, constraints);
+    if constexpr (NT_max > 0) {
+        if (terminal.kind == MPCTerminal::invariant_set) {
+            if (const DesignStatus st = mpc_invariant_terminal(art, sys.A, Bs, sys.C, constraints, terminal.target_margin); st != DesignStatus::ok) {
+                return set_status(art, st);
+            }
+        }
+    }
+    mpc_stack_terminal_rows(art, map.Phi_z, map.Gamma_z);
     if constexpr (Art::NS > 0) {
-        art.A_con.A(Art::NI, NZ) = T{-1}; // −ε ≤ 0
+        art.A_con.A(Art::NI, NMOVES) = T{-1}; // −ε ≤ 0
         art.b_bound.upper(Art::NI) = T{0};
     }
-    return set_status(art, mpc_unconstrained_loop(art, sys.A, Bs, move_cost, !dare_on));
+    return set_status(art, mpc_unconstrained_loop(art, sys.A, Bs, *move_cost, !dare_on));
 }
 
 /**
@@ -1185,8 +1441,9 @@ template<typename Result, size_t ND, typename T>
  *        Handover is an LQ law's: check_mpc_options refuses it with its own message.
  */
 using mpc_options = option_set<
-    kind::ActuatorLimits, kind::ActuatorRateLimits, one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>, kind::TrackedOutputs, kind::Disturbance, kind::MeasuredDisturbance,
-    kind::OutputLimits, kind::StateLimits, kind::DisturbanceLimits, kind::Terminal, kind::QPIterations, kind::InputDelay, kind::OutputDelay, kind::OperatingPoint>;
+    kind::ActuatorLimits, kind::ActuatorRateLimits, one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>, kind::TrackedOutputs, kind::Disturbance,
+    kind::MeasuredDisturbance, kind::OutputLimits, kind::StateLimits, kind::DisturbanceLimits, kind::Terminal, kind::QPIterations, kind::InputDelay, kind::OutputDelay,
+    kind::OperatingPoint, kind::InitialEstimate>;
 
 /**
  * @brief The compile-time check of a design::mpc<NP, NC> call's trailing options on a plant with
@@ -1317,12 +1574,12 @@ template<size_t NXL, size_t NID, size_t NU, size_t NXC, size_t NYC, typename T, 
  *        y_ref's map @p held), the point and y_ref's map recorded; refused with invalid_parameter for a
  *        point that is not finite. @p out itself without a point.
  */
-template<size_t NID, typename Result, typename Point, size_t NH, size_t NY, typename T, typename Limits>
-constexpr void place_at_point(Result& out, const Point& point, const Matrix<NH, NY, T>& held, const Limits& limits) {
+template<size_t NID, typename Result, typename Point, size_t NZ, size_t NY, typename T, typename Limits>
+constexpr void place_at_point(Result& out, const Point& point, const Matrix<NZ, NY, T>& held, const Limits& limits) {
     if constexpr (has_point<Point>) {
         out.mpc.constraints.limits = limits; // absolute, as the runtime reads and sets them
         out.operating_point = point;
-        if constexpr (NH > 0) {
+        if constexpr (NZ > 0) {
             out.reference_map = held;
         }
         if (out.success && !point_finite(point)) {
@@ -1348,8 +1605,8 @@ constexpr Matrix<reference_outputs<Aim, NY>, NY, T> held_map_of(const Aim& aim) 
 }
 
 /** @brief A target design @p target about @p point (target_at_point, y_ref's map @p held), itself without one. */
-template<size_t NID, typename Target, typename Point, size_t NH, size_t NY, typename T>
-[[nodiscard]] constexpr auto target_at(const Target& target, const Point& point, const Matrix<NH, NY, T>& held) {
+template<size_t NID, typename Target, typename Point, size_t NZ, size_t NY, typename T>
+[[nodiscard]] constexpr auto target_at(const Target& target, const Point& point, const Matrix<NZ, NY, T>& held) {
     if constexpr (has_point<Point>) {
         return target_at_point<NID>(target, held, point);
     } else {
@@ -1418,14 +1675,16 @@ template<
     //! d on the plant's states, ZOH'd with a continuous one; none on the delay states
     const auto Bd = measured_channel<D>(sys, Ts, measured, delay);
     if (!Bd) {
-        return refused<Result>(DesignStatus::bad_weights); // a non-finite B_d
+        return refused<Result>(DesignStatus::non_finite_model); // a non-finite B_d
     }
     Result     out{};
     const auto cost = mpc_continuous_cost<D>(sys, measured.Bd, Ts, input_delays_of<NU>(delay, Ts));
     const auto map = held_map_of<NY, T>(held);
-    out.mpc = mpc_impl<NP, NC, NM, NT_max>(m.law, *Bd, Matrix<NY, NM, T>{}, weights, constraints_about<NXL, NID>(constraints, point), terminal, budget, cost); // about a point, on the deviations
-    out.target = target_at<NID>(held_target<D>(sys, Ts, held, delay, *Bd, &m), point, map);                                                                    // on the QP's model, sampled once
-    out = set_status(out, first_failure(out.mpc.status, out.target.status, in_output_order<NY>(held) ? DesignStatus::ok : DesignStatus::bad_output_lists));
+    // about a point, on the deviations
+    out.mpc = mpc_impl<S>(m.law, *Bd, Matrix<NY, NM, T>{}, weights, constraints_about<NXL, NID>(constraints, point), terminal, budget, cost);
+    // on the QP's model, sampled once
+    out.target = target_at<NID>(held_target<D>(sys, Ts, held, delay, *Bd, &m), point, map);
+    out = set_status(out, first_failure(out.mpc.status, out.target.status, in_output_order<NY>(held) ? DesignStatus::ok : DesignStatus::bad_index_lists));
     place_at_point<NID>(out, point, map, constraints.limits);
     return with_mpc_limits(out, Bounds<0, T>{});
 }
@@ -1545,7 +1804,8 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
 [[nodiscard]] constexpr auto mpc_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const MPCStageCost<NU, NY, T>& weights, const Point& point, const Opts&... opts) {
     constexpr bool kEstimated = mpc_estimated<Opts...>;
     constexpr bool kKalman = option_count<kind::KalmanNoise, Opts...> > 0; // a Kalman filter reads a disturbance model's walk
-    constexpr bool kModelFits = check_delays<D, Opts...>() && check_filtered<kEstimated, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, kKalman, Opts...>();
+    constexpr bool kModelFits = check_delays<D, Opts...>() && check_filtered<kEstimated ? LawFilter::held : LawFilter::none, Opts...>()
+                             && check_disturbance<NX, NU, NY, T, NW, NV, kKalman ? Walk::read : Walk::unread, Opts...>();
     using FilterOption = option_t<kind::ObserverGain, option_t<kind::ObserverPoles, Unset, Opts...>, Opts...>;
     constexpr bool   kFilterCount = filter_spec_sized<FilterOption, NX, NU, NY, NW, Opts...>; // ObserverPoles' count, an ObserverGain's size
     constexpr size_t NT_max = terminal_rows<Opts...>;

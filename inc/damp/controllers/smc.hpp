@@ -289,7 +289,27 @@ class SMCController {
     template<typename, typename>
     friend class SMCController; // cross-precision converting ctor
 
+    friend struct detail::Access; // the hooks Cascade and the composites read
+
+    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorLimits. */
+    static constexpr bool holds_actuator_limit = Command::holds_actuator;
+
+    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
+    static constexpr bool holds_move_limit = Command::holds_actuator_rate;
+
+    // ---- members ------------------------------------------------------------------------
+
+    [[no_unique_address]] Store k_{};         ///< The gains, T_s, and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
+    Command                     cmd_{};       ///< The command's limits and its move's (those held), the command the last step() returned or track() recorded, and the next move's base
+    T                           e_prev_{};    ///< Previous error, for the backward-difference rate ė
+    bool                        first_{true}; ///< Seed e_prev_ on the first tick (no derivative kick)
+
+    /** @brief From the design's success flag; gates step(); always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false};
+
 public:
+    // ---- constructors -------------------------------------------------------------------
+
     /** @brief Constructs a law with no design: `valid()` is false and `step()` returns 0, until a design is assigned. */
     constexpr SMCController() = default;
 
@@ -386,6 +406,30 @@ public:
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) { cmd_.applied(u_sat, u_ff); }
 
+    // ---- limits -------------------------------------------------------------------------
+
+    /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
+    [[nodiscard]] constexpr design::SMCLimits<T> limits() const { return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
+
+    /**
+     * @brief Changes the limits, from the next tick on.
+     *
+     * Refused (false, nothing changed) for an end that is NaN or ±Inf, or a lower end above its
+     * upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its design left unbounded,
+     * which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of the type, has no
+     * `set_limits`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     */
+    [[nodiscard]] constexpr bool set_limits(const design::SMCLimits<T>& lim)
+        requires kLimitsHeld
+    {
+        return cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts);
+    }
+
+    // ---- state --------------------------------------------------------------------------
+
     /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
@@ -404,6 +448,8 @@ public:
         cmd_.reset();
         first_ = true;
     }
+
+    // ---- gains --------------------------------------------------------------------------
 
     /** @brief Returns the gains in force: the design's, or the last ones `set_gains` took. */
     [[nodiscard]] constexpr design::SMCGains<T> gains() const {
@@ -432,42 +478,15 @@ public:
         return take(g, k_->Ts);
     }
 
-    /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
-    [[nodiscard]] constexpr design::SMCLimits<T> limits() const { return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
-
-    /**
-     * @brief Changes the limits, from the next tick on.
-     *
-     * Refused (false, nothing changed) for an end that is NaN or ±Inf, or a lower end above its
-     * upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its design left unbounded,
-     * which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of the type, has no
-     * `set_limits`.
-     *
-     * @note One context owns a law: call this between ticks, from the context that runs them
-     *       (docs/guide.md, "Who owns a law").
-     */
-    [[nodiscard]] constexpr bool set_limits(const design::SMCLimits<T>& lim)
-        requires kLimitsHeld
-    {
-        return cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts);
-    }
-
-    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorLimits. */
-    static constexpr bool holds_actuator_limit = Command::holds_actuator;
-
-    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
-    static constexpr bool holds_move_limit = Command::holds_actuator_rate;
-
-    /** @brief Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none. */
-    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
-
     /** @brief Returns the sample period Ts [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
 private:
+    // ---- installing a design ------------------------------------------------------------
+
     /** @brief Store @p g at the period @p Ts when it is in its domain; on a constexpr design's Law<kRes, T>, whose gains are the type's, only check it. */
     [[nodiscard]] constexpr bool take(const design::SMCGains<T>& g, T Ts) {
-        const auto set = detail::smc_gain_set<kLayer, GainSet::siso>(g.lambda, g.k, g.b0, g.phi, Ts);
+        const auto set = detail::smc_gain_set<GainSet::parts, GainSet::siso>(g.lambda, g.k, g.b0, g.phi, Ts);
         if (!set) {
             return false;
         }
@@ -476,6 +495,8 @@ private:
         }
         return true;
     }
+
+    // ---- the tick -----------------------------------------------------------------------
 
     /** @brief The backward difference of the error @p e, 0 on the first tick; keeps @p e for the next. */
     [[nodiscard]] constexpr T rate(T e) {
@@ -488,11 +509,10 @@ private:
         return de;
     }
 
-    [[no_unique_address]] Store                                   k_{};          ///< The gains, T_s, and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
-    Command                                                       cmd_{};        ///< The command's limits and its move's (those held), the command the last step() returned or track() recorded, and the next move's base
-    T                                                             e_prev_{};     ///< Previous error, for the backward-difference rate ė
-    bool                                                          first_{true};  ///< Seed e_prev_ on the first tick (no derivative kick)
-    [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< From the design's success flag; gates step(); always true, in no storage, on a `constexpr` design's Law and ::Tunable
+    // ---- the limits it holds ------------------------------------------------------------
+
+    /** @brief Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none. */
+    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

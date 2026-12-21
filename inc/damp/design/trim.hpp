@@ -56,8 +56,8 @@ struct FixedStates {
 /** @brief No state fixed: no list. */
 template<>
 struct FixedStates<0> {
-    static constexpr size_t listed = 0;    ///< States listed
-    using option_kind = kind::FixedStates; ///< Its kind of design option
+    static constexpr size_t listed = 0;    ///< Number of fixed state indices
+    using option_kind = kind::FixedStates; ///< Design option kind
 };
 
 /** @brief FixedStates{0, 2}: N from the indices, as TrackedOutputs{…} takes its count. */
@@ -89,8 +89,8 @@ struct FixedInputs {
 /** @brief No input fixed: no list. */
 template<>
 struct FixedInputs<0> {
-    static constexpr size_t listed = 0;    ///< Inputs listed
-    using option_kind = kind::FixedInputs; ///< Its kind of design option
+    static constexpr size_t listed = 0;    ///< Number of fixed input indices
+    using option_kind = kind::FixedInputs; ///< Design option kind
 };
 
 /** @brief FixedInputs{0}: N from the indices. */
@@ -196,15 +196,20 @@ template<size_t N, size_t M>
 /** @brief The known values and the structure of a trim: the guess, the targets, what is held, and which outputs are tracked. */
 template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T>
 struct TrimProblem {
-    ColVec<NX, T>                          x{};         ///< The state: the fixed entries' values, the free ones' guess
-    ColVec<NU, T>                          u{};         ///< The input: the fixed entries' values, the free ones' guess
-    ColVec<NX, T>                          xdot{};      ///< The ẋ solved for
-    ColVec<NY, T>                          y{};         ///< The outputs' targets
-    damp::array<bool, NX>                  fixed_x{};   ///< The states held
-    damp::array<bool, NU>                  fixed_u{};   ///< The inputs held
-    damp::array<size_t, (NZ > 0 ? NZ : 1)> tracked{};   ///< The outputs held at y, NZ of them
-    T                                      epsilon{};   ///< The central-difference step
-    ColVec<NX + NZ, T>                     tolerance{}; ///< What each equation's residual may be at a point certified, past its rounding: a RestTolerance's drift, then its output of each output held (0 without one)
+    ColVec<NX, T>                          x{};       ///< The state: the fixed entries' values, the free ones' guess
+    ColVec<NU, T>                          u{};       ///< The input: the fixed entries' values, the free ones' guess
+    ColVec<NX, T>                          xdot{};    ///< The ẋ solved for
+    ColVec<NY, T>                          y{};       ///< The outputs' targets
+    damp::array<bool, NX>                  fixed_x{}; ///< The states held
+    damp::array<bool, NU>                  fixed_u{}; ///< The inputs held
+    damp::array<size_t, (NZ > 0 ? NZ : 1)> tracked{}; ///< The outputs held at y, NZ of them
+    T                                      epsilon{}; ///< The central-difference step
+
+    /**
+     * @brief What each equation's residual may be at a point certified, past its rounding: a
+     *        RestTolerance's drift, then its output of each output held (0 without one).
+     */
+    ColVec<NX + NZ, T> tolerance{};
 };
 
 /**
@@ -372,7 +377,13 @@ template<size_t NE, typename T>
  * @see "Matrix Computations" (Golub & Van Loan, 2013), §6.2.3 (equality constraints by the null space)
  */
 template<size_t NE, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<NE, 1, T>> lm_step(const HeldRows<NE, T>& h, const ColVec<NE, T>& Wr, const ColVec<NE, T>& D, T mu, const damp::array<bool, NE>& held) {
+[[nodiscard]] constexpr damp::optional<Matrix<NE, 1, T>> lm_step(
+    const HeldRows<NE, T>&       h,
+    const ColVec<NE, T>&         Wr,
+    const ColVec<NE, T>&         D,
+    T                            mu,
+    const damp::array<bool, NE>& held
+) {
     Matrix<2 * NE, NE, T> M{};
     Matrix<2 * NE, 1, T>  b{};
     size_t                at = 0; // the entry of z the next held equation takes
@@ -579,13 +590,76 @@ consteval int trim_refusal() {
     }
 }
 
+/**
+ * @brief A trim's problem as its options give it: the OperatingPoint's guess and targets, ẋ's
+ *        target (StateDerivative), and the Jacobian's step; trim_sized sets the lists and the tolerance
+ */
+template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T, typename... Opts>
+[[nodiscard]] constexpr TrimProblem<NX, NU, NY, NZ, T> trim_problem(const Opts&... opts) {
+    using Point = option_t<kind::OperatingPoint, OperatingPoint<>, Opts...>;
+    const Point                    point = option<kind::OperatingPoint>(OperatingPoint<>{}, opts...);
+    TrimProblem<NX, NU, NY, NZ, T> problem{
+        .x = entries_or_zeros<NX, T>(point.x),
+        .u = entries_or_zeros<NU, T>(point.u),
+        .y = entries_or_zeros<NY, T>(point.y),
+        .epsilon = jacobian_step_of<T>(opts...),
+    };
+    if constexpr (option_count<kind::StateDerivative, Opts...> > 0) {
+        const auto xdot = the<kind::StateDerivative>(opts...);
+        for (size_t i = 0; i < NX; ++i) {
+            problem.xdot[i] = static_cast<T>(xdot.values[i]);
+        }
+    }
+    return problem;
+}
+
+/**
+ * @brief Marks on @p problem the states and the inputs a trim holds, its FixedStates and FixedInputs
+ * @return false where either lists an index past its field, or one twice
+ */
+template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T, typename... Opts>
+[[nodiscard]] constexpr bool mark_fixed(TrimProblem<NX, NU, NY, NZ, T>& problem, const Opts&... opts) {
+    bool lists = true;
+    if constexpr (listed_by<kind::FixedStates, Opts...> > 0) {
+        lists = mark_listed(problem.fixed_x, the<kind::FixedStates>(opts...).states);
+    }
+    if constexpr (listed_by<kind::FixedInputs, Opts...> > 0) {
+        lists = mark_listed(problem.fixed_u, the<kind::FixedInputs>(opts...).inputs) && lists;
+    }
+    return lists;
+}
+
+/**
+ * @brief Sets on @p problem the outputs a trim holds at their targets: its TrackedOutputs, or the
+ *        first NZ outputs without one
+ * @return false where TrackedOutputs lists an index past the outputs, or one twice
+ */
+template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T, typename... Opts>
+[[nodiscard]] constexpr bool mark_tracked(TrimProblem<NX, NU, NY, NZ, T>& problem, const Opts&... opts) {
+    if constexpr (NZ > 0 && option_count<kind::TrackedOutputs, Opts...> > 0 && tracked_listed<option_t<kind::TrackedOutputs, void, Opts...>> > 0) {
+        const auto            held = the<kind::TrackedOutputs>(opts...);
+        damp::array<bool, NY> seen{};
+        if (!mark_listed(seen, held.outputs)) {
+            return false;
+        }
+        for (size_t k = 0; k < NZ; ++k) {
+            problem.tracked[k] = held.outputs[k];
+        }
+    } else {
+        for (size_t k = 0; k < NZ; ++k) {
+            problem.tracked[k] = k;
+        }
+    }
+    return true;
+}
+
 /** @brief trim at known sizes: the counts checked at compile time, the lists, and the values at run time, then the solve. */
-template<size_t NX, size_t NU, typename T, bool kMeasured, typename F, typename H, typename... Opts>
+template<size_t NX, size_t NU, typename T, ModelOutput Output, typename F, typename H, typename... Opts>
 [[nodiscard]] constexpr auto trim_sized(const F& dynamics, const H& output, const Opts&... opts) {
     using Point = option_t<kind::OperatingPoint, OperatingPoint<>, Opts...>;
-    constexpr size_t NY = trim_outputs<kMeasured, H, NX, NU, T>();
+    constexpr size_t NY = trim_outputs<Output, H, NX, NU, T>();
     constexpr size_t NZ = trim_tracked<NY, Point, Opts...>();
-    constexpr int    kRefusal = trim_refusal<NX, NU, NY, NZ, kMeasured, Point, Opts...>();
+    constexpr int    kRefusal = trim_refusal<NX, NU, NY, NZ, Output, Point, Opts...>();
     static_assert(kRefusal != 1, "Outputs held at targets need the measurement: design::trim(f, h, OperatingPoint{..., .y = {...}}, ...).");
     static_assert(kRefusal != 2, "The OperatingPoint's .y has another size than the measurement's outputs: one target per output, the ones not held unread.");
     static_assert(kRefusal != 3, "StateDerivative gives ẋ, one entry per state: StateDerivative{0.0, 1.5, ...}.");
@@ -600,47 +674,18 @@ template<size_t NX, size_t NU, typename T, bool kMeasured, typename F, typename 
     if constexpr (kRefusal != 0 || !tolerance_fits<Tolerance, NX, NY>()) { // the tolerance's sizes refused as linearize refuses them
         return Result{};
     } else {
-        const Point                    point = option<kind::OperatingPoint>(OperatingPoint<>{}, opts...);
         const RestTolerance<NX, NY, T> tolerance = rest_tolerance_of<NX, NY, T>(opts...);
-        TrimProblem<NX, NU, NY, NZ, T> problem{
-            .x = entries_or_zeros<NX, T>(point.x),
-            .u = entries_or_zeros<NU, T>(point.u),
-            .y = entries_or_zeros<NY, T>(point.y),
-            .epsilon = jacobian_step_of<T>(opts...),
-        };
-        if constexpr (option_count<kind::StateDerivative, Opts...> > 0) {
-            const auto xdot = the<kind::StateDerivative>(opts...);
-            for (size_t i = 0; i < NX; ++i) {
-                problem.xdot[i] = static_cast<T>(xdot.values[i]);
-            }
-        }
-        bool lists = true;
-        if constexpr (listed_by<kind::FixedStates, Opts...> > 0) {
-            lists = mark_listed(problem.fixed_x, the<kind::FixedStates>(opts...).states);
-        }
-        if constexpr (listed_by<kind::FixedInputs, Opts...> > 0) {
-            lists = mark_listed(problem.fixed_u, the<kind::FixedInputs>(opts...).inputs) && lists;
-        }
-        if constexpr (NZ > 0 && option_count<kind::TrackedOutputs, Opts...> > 0 && tracked_listed<option_t<kind::TrackedOutputs, void, Opts...>> > 0) {
-            const auto            held = the<kind::TrackedOutputs>(opts...);
-            damp::array<bool, NY> seen{};
-            if (!mark_listed(seen, held.outputs)) {
-                return refused<Result>(DesignStatus::bad_output_lists);
-            }
-            for (size_t k = 0; k < NZ; ++k) {
-                problem.tracked[k] = held.outputs[k];
-            }
-        } else {
-            for (size_t k = 0; k < NZ; ++k) {
-                problem.tracked[k] = k;
-            }
+        TrimProblem<NX, NU, NY, NZ, T> problem = trim_problem<NX, NU, NY, NZ, T>(opts...);
+        const bool                     lists = mark_fixed(problem, opts...);
+        if (!mark_tracked(problem, opts...)) {
+            return refused<Result>(DesignStatus::bad_index_lists);
         }
         if (!damp::finite_positive(problem.epsilon) || !tolerance_valid(tolerance)) {
             return refused<Result>(DesignStatus::invalid_parameter);
         }
         const auto finite = [](T v) { return damp::isfinite(v); };
         if (!lists) {
-            return refused<Result>(DesignStatus::bad_weights); // an index past its field, or listed twice
+            return refused<Result>(DesignStatus::bad_index_lists); // an index past its field, or listed twice
         }
         for (size_t i = 0; i < NX; ++i) {
             problem.tolerance[i] = tolerance.drift[i];

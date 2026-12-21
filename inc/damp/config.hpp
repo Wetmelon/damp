@@ -52,5 +52,7 @@
 #if __has_include("damp_profile.hpp")
 #include "damp_profile.hpp" // IWYU pragma: keep
 #elif defined(DAMP_BACKEND_ETL) || defined(DAMP_MATH_BACKEND_DAMP) || defined(DAMP_MATH_BACKEND_FREESTANDING) || defined(DAMP_MATH_BACKEND_HEADER)
-#warning "A Damp backend macro is set but damp_profile.hpp is not on the include path. Every file in the program must agree on the backend: set it in a damp_profile.hpp rather than with -D."
+#warning \
+    "A Damp backend macro is set but damp_profile.hpp is not on the include path. " \
+    "Every file in the program must agree on the backend: set it in a damp_profile.hpp rather than with -D."
 #endif

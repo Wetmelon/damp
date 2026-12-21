@@ -179,33 +179,56 @@ using fixed_limits_t = fixed_limits<Gains>::type;
  * what actuator_rate() reads back; an unbounded end (∓max(), the default) is never passed, so no sum
  * with it is formed.
  *
- * Its storage is the boxes @p S holds and the last command: the actuator box; the rate box per second,
- * its move at T_s and the base of the next move. A box @p S leaves out is no member and no clamp,
+ * Its storage is the boxes @p Shape holds and the last command: the actuator box; the rate box per second,
+ * its move at T_s and the base of the next move. A box @p Shape leaves out is no member and no clamp,
  * reads back unbounded, and set() refuses one that bounds something. The runtime holds both, and a
  * law without a move limit there runs the same clamp with the move box unbounded: comparisons that
  * never pass. With @p Fixed (a `constexpr` design's Law, ConstantSisoLimits) the boxes are
  * constants of the type: no RAM for them, and no set().
  *
  * @tparam T     Scalar
- * @tparam S     The limits held (SisoShape): both on the runtime, a `constexpr` design's on its Law
+ * @tparam Shape The limits held (SisoShape): both on the runtime, a `constexpr` design's on its Law
  * @tparam Fixed void, the limits members; or the constants of the type they are (ConstantSisoLimits)
  */
-template<typename T, SisoShape S = SisoShape{}, typename Fixed = void>
+template<typename T, SisoShape Shape = SisoShape{}, typename Fixed = void>
 class SisoCommand {
     template<typename, SisoShape, typename>
     friend class SisoCommand;
 
-    static constexpr bool kFixed = !damp::is_same_v<Fixed, void>; ///< The limits are constants of the type
+    static constexpr bool kFixed = !damp::is_same_v<Fixed, void>;       ///< The limits are constants of the type
+    static constexpr bool kActuatorMember = Shape.actuator && !kFixed;  ///< The box on u is a member
+    static constexpr bool kRateMember = Shape.actuator_rate && !kFixed; ///< The box on u's rate and its move are members
+
+    using Actuator = maybe<kActuatorMember, Bounds<1, T>, SisoSlot::siso_actuator>; ///< The box on u, where held as a member
+    using Rate = maybe<kRateMember, MoveLimit<1, T>, SisoSlot::siso_actuator_rate>; ///< The box on its rate and move, where held as a member
+    using Base = maybe<Shape.actuator_rate, T, SisoSlot::siso_move_base>;           ///< The base of the next move, where a move limit is held
 
 public:
-    static constexpr bool holds_actuator = S.actuator;           ///< The box on u is held
-    static constexpr bool holds_actuator_rate = S.actuator_rate; ///< The box on u's rate is held
+    static constexpr bool holds_actuator = Shape.actuator;           ///< The box on u is held
+    static constexpr bool holds_actuator_rate = Shape.actuator_rate; ///< The box on u's rate is held
+
+private:
+    // ---- members ------------------------------------------------------------------------
+
+    [[no_unique_address]] Actuator actuator_{}; ///< The limits on u (ActuatorLimits; default unbounded): none where Shape leaves them out or they are the type's
+
+    /**
+     * @brief The limits on u's rate per second (ActuatorRateLimits; default unbounded) and on one
+     *        tick's move at T_s: none where Shape leaves them out or they are the type's
+     */
+    [[no_unique_address]] Rate rate_{};
+
+    T                          last_{}; ///< The last command emitted, or the u the last hand_over recorded
+    [[no_unique_address]] Base base_{}; ///< u_prev: the base of the next move, where a move limit is held
+
+public:
+    // ---- constructors -------------------------------------------------------------------
 
     constexpr SisoCommand() = default;
 
     /**
      * @brief The limits @p actuator on u and @p actuator_rate on its move, per second, over the law's
-     *        period @p Ts [s], nothing emitted yet; a box @p S leaves out is not kept (admits says
+     *        period @p Ts [s], nothing emitted yet; a box @p Shape leaves out is not kept (admits says
      *        whether it bounds nothing), and with @p Fixed none is: they are the type's
      */
     constexpr SisoCommand(const Bounds<1, T>& actuator, const Bounds<1, T>& actuator_rate, T Ts) : actuator_(held_actuator(actuator)), rate_(held_rate(actuator_rate, Ts)) {}
@@ -214,16 +237,18 @@ public:
      * @brief The same command in another scalar, at its law's period @p Ts in it: the limits (an
      *        unbounded end stays one), the move box formed again at @p Ts, the last command and the base
      */
-    template<typename U, SisoShape R, typename F>
-    constexpr SisoCommand(const SisoCommand<U, R, F>& o, T Ts)
-        : actuator_(held_actuator(o.actuator().template as<T>())),
-          rate_(held_rate(o.actuator_rate().template as<T>(), Ts)),
+    template<typename U, SisoShape OtherShape, typename OtherFixed>
+    constexpr SisoCommand(const SisoCommand<U, OtherShape, OtherFixed>& o, T Ts)
+        : actuator_(held_actuator(damp::as<T>(o.actuator()))),
+          rate_(held_rate(damp::as<T>(o.actuator_rate()), Ts)),
           last_(static_cast<T>(o.last())),
           base_(held_base(static_cast<T>(o.base()))) {}
 
+    // ---- limits -------------------------------------------------------------------------
+
     /** @brief The limits on u (unbounded where none is held). */
     [[nodiscard]] constexpr Bounds<1, T> actuator() const {
-        if constexpr (!S.actuator) {
+        if constexpr (!Shape.actuator) {
             return Bounds<1, T>{};
         } else if constexpr (kFixed) {
             return Fixed::actuator;
@@ -234,7 +259,7 @@ public:
 
     /** @brief The limits on u's rate, in u's units per second (unbounded where none is held). */
     [[nodiscard]] constexpr Bounds<1, T> actuator_rate() const {
-        if constexpr (!S.actuator_rate) {
+        if constexpr (!Shape.actuator_rate) {
             return Bounds<1, T>{};
         } else if constexpr (kFixed) {
             return Fixed::actuator_rate;
@@ -245,7 +270,7 @@ public:
 
     /** @brief The limits on one tick's move at the law's period: actuator_rate()·T_s (unbounded where none is held). */
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const {
-        if constexpr (!S.actuator_rate) {
+        if constexpr (!Shape.actuator_rate) {
             return Bounds<1, T>{};
         } else if constexpr (kFixed) {
             return Fixed::actuator_move;
@@ -254,30 +279,18 @@ public:
         }
     }
 
-    /** @brief The last command emitted, or the u the last hand_over recorded. */
-    [[nodiscard]] constexpr T last() const { return last_; }
-
-    /** @brief u_prev: the base of the next move, the law's share of the input applied last tick (the last command where no move limit is held). */
-    [[nodiscard]] constexpr T base() const {
-        if constexpr (S.actuator_rate) {
-            return base_;
-        } else {
-            return last_;
-        }
-    }
-
     /** @brief Both limits are boxes: every end finite (∓max() for none), no lower end above its upper one. */
     [[nodiscard]] constexpr bool valid() const { return actuator().valid() && actuator_rate().valid(); }
 
-    /** @brief Whether the boxes @p actuator and @p actuator_rate fit the limits held: each a box, and none bounding something where @p S leaves it out. */
+    /** @brief Whether the boxes @p actuator and @p actuator_rate fit the limits held: each a box, and none bounding something where @p Shape leaves it out. */
     [[nodiscard]] static constexpr bool admits(const Bounds<1, T>& actuator, const Bounds<1, T>& actuator_rate) {
-        return actuator.valid() && actuator_rate.valid() && (S.actuator || !bounds_anything(actuator)) && (S.actuator_rate || !bounds_anything(actuator_rate));
+        return actuator.valid() && actuator_rate.valid() && (Shape.actuator || !bounds_anything(actuator)) && (Shape.actuator_rate || !bounds_anything(actuator_rate));
     }
 
     /**
      * @brief The limits @p actuator and @p actuator_rate, the move box formed at the law's period @p Ts,
      *        both or neither: refused (false, nothing changed) when either is not a box
-     *        (Bounds::valid), or bounds something where the structure @p S leaves it out. Absent
+     *        (Bounds::valid), or bounds something where the structure @p Shape leaves it out. Absent
      *        where the limits are constants of the type (@p Fixed).
      */
     [[nodiscard]] constexpr bool set(const Bounds<1, T>& actuator, const Bounds<1, T>& actuator_rate, T Ts)
@@ -293,9 +306,11 @@ public:
         return true;
     }
 
+    // ---- the command --------------------------------------------------------------------
+
     /** @brief @p u clamped into the actuator box alone: what a track hands over from, the move's base being u itself. */
     [[nodiscard]] constexpr T saturate(T u) const {
-        if constexpr (S.actuator) {
+        if constexpr (Shape.actuator) {
             return actuator().saturate(u);
         } else {
             return u;
@@ -308,7 +323,7 @@ public:
      *        wins where the two do not meet; recorded as the last command and the next base
      */
     [[nodiscard]] constexpr T emit(T u) {
-        if constexpr (S.actuator_rate) {
+        if constexpr (Shape.actuator_rate) {
             const Bounds<1, T> m = actuator_move();
             return record(moved(u, m.lower(0), m.upper(0)));
         } else {
@@ -316,13 +331,13 @@ public:
         }
     }
 
-    /** @brief The command over a measured period @p h [s]: as emit(u), the move's box actuator_rate·h formed for it. */
-    [[nodiscard]] constexpr T emit(T u, T h) {
-        if constexpr (S.actuator_rate) {
+    /** @brief The command over a measured period @p dt [s]: as emit(u), the move's box actuator_rate·dt formed for it. */
+    [[nodiscard]] constexpr T emit(T u, T dt) {
+        if constexpr (Shape.actuator_rate) {
             const Bounds<1, T> r = actuator_rate();
-            return record(moved(u, move_bound(r.lower(0), h), move_bound(r.upper(0), h)));
+            return record(moved(u, move_bound(r.lower(0), dt), move_bound(r.upper(0), dt)));
         } else {
-            static_cast<void>(h);
+            static_cast<void>(dt);
             return record(u);
         }
     }
@@ -335,8 +350,22 @@ public:
      */
     [[nodiscard]] constexpr Clamped<T> emit_with_side(T u) { return with_side(emit(u), u); }
 
-    /** @brief emit(@p u, @p h) and the side its clamps cut it from, as emit_with_side(@p u). */
-    [[nodiscard]] constexpr Clamped<T> emit_with_side(T u, T h) { return with_side(emit(u, h), u); }
+    /** @brief emit(@p u, @p dt) and the side its clamps cut it from, as emit_with_side(@p u). */
+    [[nodiscard]] constexpr Clamped<T> emit_with_side(T u, T dt) { return with_side(emit(u, dt), u); }
+
+    // ---- the record ---------------------------------------------------------------------
+
+    /** @brief The last command emitted, or the u the last hand_over recorded. */
+    [[nodiscard]] constexpr T last() const { return last_; }
+
+    /** @brief u_prev: the base of the next move, the law's share of the input applied last tick (the last command where no move limit is held). */
+    [[nodiscard]] constexpr T base() const {
+        if constexpr (Shape.actuator_rate) {
+            return base_;
+        } else {
+            return last_;
+        }
+    }
 
     /**
      * @brief The side a clamp after the law cut its last command from: @p u_sat against that
@@ -347,7 +376,7 @@ public:
 
     /** @brief A clamp after the law: @p u_sat went out, @p u_ff of it added outside the law, so the next move is from u_sat − u_ff. */
     constexpr void applied(T u_sat, T u_ff) {
-        if constexpr (S.actuator_rate) {
+        if constexpr (Shape.actuator_rate) {
             base_ = u_sat - u_ff;
         } else {
             static_cast<void>(u_sat);
@@ -358,7 +387,7 @@ public:
     /** @brief Another source applied @p u (a track): the last command, and the base of the first move after it. */
     constexpr void hand_over(T u) {
         last_ = u;
-        if constexpr (S.actuator_rate) {
+        if constexpr (Shape.actuator_rate) {
             base_ = u;
         }
     }
@@ -366,19 +395,17 @@ public:
     /** @brief Nothing emitted: the last command and the base 0. The limits stay. */
     constexpr void reset() {
         last_ = T{0};
-        if constexpr (S.actuator_rate) {
+        if constexpr (Shape.actuator_rate) {
             base_ = T{0};
         }
     }
 
 private:
-    using Actuator = maybe<S.actuator && !kFixed, Bounds<1, T>, OffSlot::siso_actuator>;          ///< The box on u, where held as a member
-    using Rate = maybe<S.actuator_rate && !kFixed, MoveLimit<1, T>, OffSlot::siso_actuator_rate>; ///< The box on its rate and move, where held as a member
-    using Base = maybe<S.actuator_rate, T, OffSlot::siso_move_base>;                              ///< The base of the next move, where a move limit is held
+    // ---- the limits held ----------------------------------------------------------------
 
-    /** @brief The box @p actuator as held: itself, or nothing where @p S leaves it out or it is a constant of the type. */
+    /** @brief The box @p actuator as held: itself, or nothing where @p Shape leaves it out or it is a constant of the type. */
     [[nodiscard]] static constexpr Actuator held_actuator(const Bounds<1, T>& actuator) {
-        if constexpr (S.actuator && !kFixed) {
+        if constexpr (kActuatorMember) {
             return actuator;
         } else {
             static_cast<void>(actuator);
@@ -386,9 +413,9 @@ private:
         }
     }
 
-    /** @brief The rate box @p actuator_rate per second and its move at @p Ts as held, or nothing where @p S leaves them out or they are constants of the type. */
+    /** @brief The rate box @p actuator_rate per second and its move at @p Ts as held, or nothing where @p Shape leaves them out or they are constants of the type. */
     [[nodiscard]] static constexpr Rate held_rate(const Bounds<1, T>& actuator_rate, T Ts) {
-        if constexpr (S.actuator_rate && !kFixed) {
+        if constexpr (kRateMember) {
             return MoveLimit<1, T>(actuator_rate, Ts);
         } else {
             static_cast<void>(actuator_rate);
@@ -397,17 +424,19 @@ private:
         }
     }
 
+    /** @brief The base @p u as held, or nothing where no move limit is held. */
+    [[nodiscard]] static constexpr Base held_base(T u) { return held_or_off<Base>(u); }
+
+    // ---- the clamp ----------------------------------------------------------------------
+
     /** @brief @p out, what clamps made of @p asked, and the side they cut it from (damp::clamp_side). */
     [[nodiscard]] static constexpr Clamped<T> with_side(T out, T asked) {
         return {out, damp::clamp_side(out, asked)};
     }
 
-    /** @brief The base @p u as held, or nothing where no move limit is held. */
-    [[nodiscard]] static constexpr Base held_base(T u) { return held_or_off<Base>(u); }
-
     /** @brief @p u with its move from u_prev clamped into [@p down, @p up] (an end never passed where it is unbounded). */
     [[nodiscard]] constexpr T moved(T u, T down, T up) const
-        requires(S.actuator_rate)
+        requires(Shape.actuator_rate)
     {
         T       out = u;
         const T move = u - base_; // an unbounded end is never passed, so no sum with ±max() is formed
@@ -423,16 +452,11 @@ private:
     [[nodiscard]] constexpr T record(T u) {
         const T out = saturate(u);
         last_ = out;
-        if constexpr (S.actuator_rate) {
+        if constexpr (Shape.actuator_rate) {
             base_ = out;
         }
         return out;
     }
-
-    [[no_unique_address]] Actuator actuator_{}; ///< The limits on u (ActuatorLimits; default unbounded): none where S leaves them out or they are the type's
-    [[no_unique_address]] Rate     rate_{};     ///< The limits on u's rate per second (ActuatorRateLimits; default unbounded) and on one tick's move at T_s: none where S leaves them out or they are the type's
-    T                              last_{};     ///< The last command emitted, or the u the last hand_over recorded
-    [[no_unique_address]] Base     base_{};     ///< u_prev: the base of the next move, where a move limit is held
 };
 
 } // namespace detail

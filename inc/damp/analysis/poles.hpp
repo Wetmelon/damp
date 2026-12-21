@@ -270,12 +270,35 @@ template<typename T>
     return ordered;
 }
 
+/**
+ * @brief The closed-loop A of the SISO plant @p sys under u = −k y, A − k/(1 + kD)·B C, or nullopt where 1 + kD is lost to
+ *        round-off: a closed-loop pole at infinity, from the direct feedthrough
+ */
+template<size_t NX, size_t NW, size_t NV, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> closed_loop_a(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T k) {
+    const T d = sys.D(0, 0);
+    // 1 + k·D is dimensionless: "zero" means lost to round-off in that sum.
+    const T den = T{1} + k * d;
+    if (!(damp::abs(den) > T{4} * eps<T>() * (T{1} + damp::abs(k * d)))) {
+        return damp::nullopt;
+    }
+    const T scale = k / den;
+    // A_cl = A - scale * B * C  (outer product B C is NX×NX)
+    Matrix<NX, NX, T> A_cl = sys.A;
+    for (size_t i = 0; i < NX; ++i) {
+        for (size_t j = 0; j < NX; ++j) {
+            A_cl(i, j) = A_cl(i, j) - scale * sys.B(i, 0) * sys.C(0, j);
+        }
+    }
+    return A_cl;
+}
+
 } // namespace detail
 
 /**
- * @brief Root locus of a SISO state-space plant over an explicit gain grid
+ * @brief Computes the root locus of a SISO state-space plant: its closed-loop poles at each gain of a grid.
  *
- * Samples closed-loop poles of unity negative feedback @f$ u = -k y @f$ at each
+ * Samples the closed-loop poles of the negative feedback @f$ u = -k y @f$ at each
  * gain in @p gains. Points where @f$ |1 + k D| @f$ is near zero (infinite
  * closed-loop pole from direct feedthrough) are skipped.
  *
@@ -306,34 +329,17 @@ RootLocusResult<T> rlocus(
         }
     }
 
-    const T d = sys.D(0, 0);
-
     std::vector<damp::complex<T>> prev;
     for (const T k : gains) {
-        // 1 + k·D is dimensionless: "zero" means lost to round-off in that sum.
-        const T den = T{1} + k * d;
-        if (!(damp::abs(den) > T{4} * eps<T>() * (T{1} + damp::abs(k * d)))) {
+        const auto A_cl = detail::closed_loop_a(sys, k);
+        if (!A_cl) {
             continue; // direct-feedthrough singularity
         }
-        const T scale = k / den;
-        // A_cl = A - scale * B * C  (outer product B C is NX×NX)
-        Matrix<NX, NX, T> A_cl = sys.A;
-        for (size_t i = 0; i < NX; ++i) {
-            for (size_t j = 0; j < NX; ++j) {
-                A_cl(i, j) = A_cl(i, j) - scale * sys.B(i, 0) * sys.C(0, j);
-            }
-        }
-
-        const auto eig = mat::compute_eigenvalues(A_cl);
-        if (!eig.success) {
+        const auto p = poles(*A_cl);
+        if (!p) {
             continue;
         }
-
-        std::vector<damp::complex<T>> poles_k;
-        poles_k.reserve(NX);
-        for (size_t i = 0; i < NX; ++i) {
-            poles_k.push_back(eig.values[i]);
-        }
+        std::vector<damp::complex<T>> poles_k(p->begin(), p->end());
         if (!prev.empty()) {
             poles_k = detail::match_pole_order(prev, damp::move(poles_k));
         }

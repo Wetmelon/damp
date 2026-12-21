@@ -120,9 +120,15 @@ template<size_t NB, typename T = double>
 struct ObserverJordanPoles {
     using option_kind = kind::ObserverPoles; ///< Design option kind
 
-    JordanBlock<T>  blocks[NB]{};                          ///< The Jordan blocks; their sizes add up to the number of error poles placed
-    JordanObjective objective{JordanObjective::Separated}; ///< What the freedom of several readings is spent on: Separated (the default, as ObserverPoles places), or a search for the lowest ConditionNumber or DepartureFromNormality
-    T               objective_weight{1};                   ///< Weight of a searched objective, in [0, 1]; the rest weights the predictor gain's size ‖L‖² (1, the default, leaves the gain's size free)
+    JordanBlock<T> blocks[NB]{}; ///< The Jordan blocks; their sizes add up to the number of error poles placed
+
+    /**
+     * @brief What the freedom of several readings is spent on: Separated (the default, as ObserverPoles
+     *        places), or a search for the lowest ConditionNumber or DepartureFromNormality.
+     */
+    JordanObjective objective{JordanObjective::Separated};
+
+    T objective_weight{1}; ///< Weight of a searched objective, in [0, 1]; the rest weights the predictor gain's size ‖L‖² (1, the default, leaves the gain's size free)
 };
 
 /** @brief ObserverJordanPoles{.blocks = {…}, …}: the count and the scalar from the blocks. */
@@ -187,7 +193,11 @@ struct ObserverGain {
     static constexpr size_t readings = NY;  ///< The columns of M: the readings
     static_assert(damp::is_floating_point_v<T>, "An ObserverGain's M is a Matrix of floating-point entries, or one floating-point number.");
 
-    Matrix<NX, NY, T> M{}; ///< The innovation gain of the current form (MATLAB®'s Mx), one row per state of the filter's model and one column per reading: x̂ ← x̂ + M(y − C·x̂ − D·u)
+    /**
+     * @brief The innovation gain of the current form (MATLAB®'s Mx), one row per state of the filter's
+     *        model and one column per reading: x̂ ← x̂ + M(y − C·x̂ − D·u).
+     */
+    Matrix<NX, NY, T> M{};
 };
 
 /** @brief ObserverGain{.M = M}: the size and the scalar from M. */

@@ -210,17 +210,89 @@ struct UnscentedParams {
  * @note Compare with MATLAB®'s unscentedKalmanFilter, whose state transition is discrete and whose
  *       ProcessNoise is a covariance per step. Here the model is continuous and the noise a density.
  *
- * @tparam Model The model ẋ = f(x, u): a struct with a call operator, or a lambda's type.
+ * @tparam Model The model ẋ = f(x, u), or xₖ₊₁ = f(xₖ, uₖ) with a sample_time(): a struct with a call
+ *               operator, or a lambda's type.
  * @tparam T     Scalar type (default: the model's).
  */
 template<typename Model, typename T = detail::model_shape<Model>::scalar>
     requires detail::shaped_model<Model> && Dynamics<Model, detail::model_shape<Model>::states, detail::model_shape<Model>::inputs, T>
 struct UnscentedKalmanFilter {
-    static constexpr size_t NX = detail::model_shape<Model>::states; ///< States
-    static constexpr size_t NU = detail::model_shape<Model>::inputs; ///< Inputs
-    static constexpr size_t NSP = (2 * NX) + 1;                      ///< Number of sigma points (not NSIG, a signal.h macro)
+    static constexpr size_t NX = detail::model_shape<Model>::states;        ///< States
+    static constexpr size_t NU = detail::model_shape<Model>::inputs;        ///< Inputs
+    static constexpr size_t NSP = (2 * NX) + 1;                             ///< Number of sigma points (not NSIG, a signal.h macro)
+    static constexpr bool   discrete = detail::declares_sample_time<Model>; ///< Whether the model is a step xₖ₊₁ = f(xₖ, uₖ) (DiscreteDynamics)
 
-    using Noise = design::KalmanNoise<NX, 0, T>; ///< The process noise: a density on ẋ, NX × NX; no measurement (each reading brings its R)
+    using Noise = design::KalmanNoise<NX, 0, T>; ///< The process noise, NX × NX: a density on ẋ, or a covariance per step on a discrete model; no measurement (each reading brings its R)
+
+    /** @brief Holds the sigma points' spread and the centre's weight that `predict` and `update` use, from the params(). */
+    struct [[nodiscard]] Weights {
+        T    gamma{T{1}};      ///< γ = √(n + λ): the points lie at x̂ ± γ·sⱼ, sⱼ the covariance factor's columns
+        T    center{T{0}};     ///< The weight of the centre's second-difference term: β − α², or W₀ᶜ when about_mean
+        bool about_mean{true}; ///< Whether the second differences are taken about the transform's mean, not the centre's image
+    };
+
+private:
+    /** @brief The sigma points' images through g, as the first and second differences both updates read. */
+    template<size_t N>
+    struct Images {
+        ColVec<N, T>     center{}; ///< g(x̂), the centre point's image
+        ColVec<N, T>     offset{}; ///< m = ḡ − g(x̂): the transform's mean less the centre's image
+        Matrix<N, NX, T> first{};  ///< D: (g(x̂ + γs_j) − g(x̂ − γs_j))/(2γ) in column j
+        Matrix<N, NX, T> second{}; ///< E: (g(x̂ + γs_j) + g(x̂ − γs_j) − 2g(x̂))/(2γ), less m/γ when taken about the mean
+        ColVec<N, T>     reach{};  ///< The size of the terms each row of D is a difference of
+
+        constexpr Images() = default;
+        /** @brief What spread() writes whole, unfilled; reach, which it sums into, zero. */
+        constexpr explicit Images(const detail::Unfilled& tag) : center{tag}, offset{tag}, first{tag}, second{tag} {}
+    };
+
+    /** @brief No residual: spread() takes the images' differences by subtraction. */
+    struct Subtract {
+        constexpr Subtract() = default;
+        /** @brief Built as ResidualOf is, from the reading's function, which it does not read. */
+        template<typename H>
+        constexpr explicit Subtract(const H& /*h*/) {}
+    };
+
+    /** @brief The differences of the images of a reading's sigma points: h's residual(a, b) where it has one (ResidualMeasurement), else Subtract. */
+    template<typename H>
+    struct ResidualOf {
+        const H& h; ///< The reading's function
+
+        template<size_t N>
+        [[nodiscard]] constexpr ColVec<N, T> operator()(const ColVec<N, T>& a, const ColVec<N, T>& b) const {
+            return h.residual(a, b);
+        }
+    };
+
+    // ---- members ------------------------------------------------------------------------
+
+    Model                    model_{};                       ///< Dynamics ẋ = f(x, u), or xₖ₊₁ = f(xₖ, uₖ)
+    ColVec<NX, T>            x_{};                           ///< Estimate
+    Matrix<NX, NX, T>        S_{};                           ///< Lower-triangular factor of the estimate covariance, P = S Sᵀ
+    Matrix<NX, NX, T>        Qc_{};                          ///< Process-noise density on ẋ, or covariance per step on a discrete model
+    Matrix<NX, NX, T>        Gamma_{};                       ///< Γ, Γ Γᵀ = Q_c·Ts/2, or Q_d on a discrete model, lower triangular, factored once
+    T                        Ts_{};                          ///< Sample time [s]
+    UnscentedParams<T>       p_{};                           ///< Unscented transform tuning
+    ColVec<NU, T>            u_{};                           ///< The input the last predict held, for the readings' h
+    UpdateStatus             last_status_{UpdateStatus::ok}; ///< What the last measurement update did
+    detail::InnovationFit<T> fit_{};                         ///< The NIS and the spread of the last reading taken or rejected
+    bool                     model_valid_{false};            ///< A Ts finite and positive and a density that factors
+    bool                     covariance_valid_{true};        ///< P₀ factored, and every predict since carried
+    ColVec<NX, T>            x0_{};                          ///< The estimate it was constructed with, which reset() returns to
+    Matrix<NX, NX, T>        S0_{};                          ///< The factor of the covariance it was constructed with, S₀ S₀ᵀ = P₀, which reset() returns to
+    bool                     start_valid_{true};             ///< P₀ factored at construction: what valid() returns to on reset()
+
+    // the scaled transform's constants, which compute_weights() takes from p_
+    T    gamma_{T{1}};            ///< γ = √(n + λ): the sigma points' spread along each column of S
+    T    inv_gamma_{T{1}};        ///< 1/γ
+    T    half_inv_gamma_{T{0.5}}; ///< 1/(2γ), the differences' scale
+    T    center_weight_{T{0}};    ///< The weight of the centre's term m mᵀ: β − α², or W₀ᶜ about the mean
+    T    center_root_{T{0}};      ///< √|center_weight_|
+    bool about_mean_{true};       ///< The second differences taken about the mean (β < α² or no prior term)
+
+public:
+    // ---- constructors -------------------------------------------------------------------
 
     /** @brief Constructs a filter with no model, which is not `valid()` until it is assigned one. */
     constexpr UnscentedKalmanFilter() { compute_weights(); }
@@ -718,64 +790,18 @@ private:
         for (size_t i = 0; i < N; ++i) {
             E(i, NX) = added * m[i];
         }
-        detail::triangularize<false>(W, E);
+        detail::triangularize<detail::FactorShape::dense>(W, E);
         return (center_weight_ >= T{0}) || detail::cholesky_downdate(W, ColVec<N, T>(m * root));
     }
-
-    /**
-     * @brief The scaled transform's constants: γ = √(n + λ) and the centre's term, about g(x̂) with
-     *        the weight β − α² when it is ≥ 0, else about the mean with the weight W₀ᶜ; and what a
-     *        tick reads of them, 1/γ, 1/(2γ), and √|w|, taken here once
-     *
-     * A non-finite α, β, or κ (or one whose λ or prior term is not finite) has no transform to
-     * scale: the plain unscented transform, λ = 0 and no prior term. An n + λ = α²(n + κ) that is
-     * not positive (α = 0, κ ≤ −n) falls back to λ = 0 as well.
-     */
-    constexpr void compute_weights() {
-        const T    n = static_cast<T>(NX);
-        T          lambda = (p_.alpha * p_.alpha * (n + p_.kappa)) - n;
-        T          prior = (T{1} - (p_.alpha * p_.alpha)) + p_.beta; // W₀ᶜ − W₀ᵐ
-        const bool tuned = damp::isfinite(p_.alpha) && damp::isfinite(p_.beta) && damp::isfinite(p_.kappa) && damp::isfinite(lambda) && damp::isfinite(prior);
-        if (!tuned) {
-            lambda = T{0};
-            prior = T{0};
-        }
-        if (!damp::finite_positive(n + lambda)) {
-            lambda = T{0};
-        }
-        const T denom = n + lambda;
-        gamma_ = damp::sqrt(denom);
-        inv_gamma_ = T{1} / gamma_;
-        half_inv_gamma_ = T{1} / (T{2} * gamma_);
-        about_mean_ = !((prior - T{1}) >= T{0});
-        center_weight_ = about_mean_ ? ((lambda / denom) + prior) : (prior - T{1});
-        center_root_ = damp::sqrt(damp::abs(center_weight_));
-    }
-
-    Model              model_{};                       ///< Continuous dynamics ẋ = f(x, u)
-    ColVec<NX, T>      x_{};                           ///< Estimate
-    Matrix<NX, NX, T>  S_{};                           ///< Lower-triangular factor of the estimate covariance, P = S Sᵀ
-    Matrix<NX, NX, T>  Qc_{};                          ///< Process-noise density on ẋ
-    Matrix<NX, NX, T>  Gamma_{};                       ///< Γ, Γ Γᵀ = Q_c·Ts/2, lower triangular, factored once
-    T                  Ts_{};                          ///< Sample time [s]
-    UnscentedParams<T> p_{};                           ///< Unscented transform tuning
-    ColVec<NU, T>      u_{};                           ///< The input the last predict held, for the readings' h
-    UpdateStatus       last_status_{UpdateStatus::ok}; ///< What the last measurement update did
-    bool               model_valid_{false};            ///< A Ts finite and positive and a density that factors
-    bool               covariance_valid_{true};        ///< P₀ factored, and every predict since carried
-
-    T    gamma_{T{1}};            ///< γ = √(n + λ): the sigma points' spread along each column of S
-    T    inv_gamma_{T{1}};        ///< 1/γ
-    T    half_inv_gamma_{T{0.5}}; ///< 1/(2γ), the differences' scale
-    T    center_weight_{T{0}};    ///< The weight of the centre's term m mᵀ: β − α², or W₀ᶜ about the mean
-    T    center_root_{T{0}};      ///< √|center_weight_|
-    bool about_mean_{true};       ///< The second differences taken about the mean (β < α² or no prior term)
 };
 
 /** @brief Deduce the filter from its model, a struct or a captureless lambda: `UnscentedKalmanFilter ukf{f, kTs, {.Q = Qc}}`. */
 template<typename Model>
-UnscentedKalmanFilter(const Model&, typename detail::model_shape<Model>::scalar, const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&)
-    -> UnscentedKalmanFilter<Model>;
+UnscentedKalmanFilter(
+    const Model&,
+    typename detail::model_shape<Model>::scalar,
+    const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&
+) -> UnscentedKalmanFilter<Model>;
 
 /** @brief Deduce the filter from its model, with the initial estimate: `UnscentedKalmanFilter ukf{f, kTs, {.Q = Qc}, x0}`. */
 template<typename Model>

@@ -40,9 +40,10 @@ namespace design {
  */
 template<typename T = float>
 struct [[nodiscard]] ThermistorResult {
-    T    a{};            ///< Steinhart-Hart a.
-    T    b{};            ///< Steinhart-Hart b.
-    T    c{};            ///< Steinhart-Hart c (0 for a Beta-model fit).
+    T a{}; ///< Steinhart-Hart a.
+    T b{}; ///< Steinhart-Hart b.
+    T c{}; ///< Steinhart-Hart c (0 for a Beta-model fit).
+
     bool success{false}; ///< True if the inputs were finite and physical and the fit was not singular.
 
     /** @brief Returns true if the fit succeeded. */

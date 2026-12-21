@@ -414,17 +414,62 @@ struct RelayAutotuneOutput {
  */
 template<typename T = float>
 class RelayAutotuner {
+    // ---- members ------------------------------------------------------------------------
+
+    design::RelayTestSpec<T> relay_{};             ///< d⁺, ε, and d⁻
+    T                        setpoint_{T{0}};      ///< r
+    T                        bias_{T{0}};          ///< u_bias
+    design::LimitCycle<T>    cycle_{};             ///< Half-periods discarded and measured, and the spread
+    T                        timeout_{T{30}};      ///< [s] The experiment fails past this
+    design::RelayLimits<T>   limits_{};            ///< The command's box
+    T                        Ts_{T{0}};            ///< [s] The tick's period
+    bool                     valid_design_{false}; ///< Built from a successful design
+
+    // the test's progress
+    RelayAutotuneStatus status_{RelayAutotuneStatus::Idle};
+    T                   elapsed_{T{0}};
+    T                   time_since_last_crossing_{T{0}};
+    T                   relay_sign_{T{1}};
+
+    // the half-periods counted: discarded, then measured
+    size_t warmup_count_{0};
+    size_t measure_count_{0};
+
+    // the half-periods measured, and the shortest and longest full periods
+    T period_sum_{T{0}};
+    T period_min_{damp::numeric_limits<T>::max()};
+    T period_max_{T{0}};
+    T previous_half_{T{0}};
+
+    // the output's extremes: over the window, and over the half-period under way
+    T peak_pos_{-damp::numeric_limits<T>::max()};
+    T peak_neg_{damp::numeric_limits<T>::max()};
+    T cycle_peak_pos_{-damp::numeric_limits<T>::max()};
+    T cycle_peak_neg_{damp::numeric_limits<T>::max()};
+
+    // the sums of the command's and the output's deviations over the window, for Kₛ
+    T      sum_u_{T{0}};
+    T      sum_y_{T{0}};
+    size_t n_avg_{0};
+
+    // the results
+    T Ku_{T{0}};
+    T Tu_{T{0}};
+    T Ks_{T{0}};
+
 public:
-    /** @brief A tuner with no design to run, to assign one to before its first step(). */
+    // ---- constructors -------------------------------------------------------------------
+
+    /** @brief Constructs a tuner with no design to run, to assign one to before its first step(). */
     constexpr RelayAutotuner() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the tuner from a design in another scalar, converted with `.as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr RelayAutotuner(const design::RelayTestResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : RelayAutotuner(result.template as<T>()) {}
+        : RelayAutotuner(damp::as<T>(result)) {}
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time status() is Failed. */
+    /** @brief Constructs the tuner from its design: a failed one does not compile when constant-evaluated, and at run time status() is Failed. */
     constexpr RelayAutotuner(const design::RelayTestResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : relay_(design.relay),
           setpoint_(design.operating_point.y[0]),
@@ -440,29 +485,7 @@ public:
         }
     }
 
-    /** @brief Starts the test again, all its data discarded; the status is Idle, or Failed on a failed design. */
-    constexpr void reset() {
-        status_ = valid_design_ ? RelayAutotuneStatus::Idle : RelayAutotuneStatus::Failed;
-        elapsed_ = T{0};
-        time_since_last_crossing_ = T{0};
-        relay_sign_ = T{1};
-        warmup_count_ = 0;
-        measure_count_ = 0;
-        period_sum_ = T{0};
-        period_min_ = damp::numeric_limits<T>::max();
-        period_max_ = T{0};
-        previous_half_ = T{0};
-        peak_pos_ = -damp::numeric_limits<T>::max();
-        peak_neg_ = damp::numeric_limits<T>::max();
-        cycle_peak_pos_ = -damp::numeric_limits<T>::max();
-        cycle_peak_neg_ = damp::numeric_limits<T>::max();
-        sum_u_ = T{0};
-        sum_y_ = T{0};
-        n_avg_ = 0;
-        Ku_ = T{0};
-        Tu_ = T{0};
-        Ks_ = T{0};
-    }
+    // ---- the tick -----------------------------------------------------------------------
 
     /**
      * @brief Advances the test one sample, and returns the command to apply with the status and the results.
@@ -534,14 +557,42 @@ public:
         };
     }
 
-    /** @brief The box the command is clamped into. */
+    // ---- state --------------------------------------------------------------------------
+
+    /** @brief Starts the test again, all its data discarded; the status is Idle, or Failed on a failed design. */
+    constexpr void reset() {
+        status_ = valid_design_ ? RelayAutotuneStatus::Idle : RelayAutotuneStatus::Failed;
+        elapsed_ = T{0};
+        time_since_last_crossing_ = T{0};
+        relay_sign_ = T{1};
+        warmup_count_ = 0;
+        measure_count_ = 0;
+        period_sum_ = T{0};
+        period_min_ = damp::numeric_limits<T>::max();
+        period_max_ = T{0};
+        previous_half_ = T{0};
+        peak_pos_ = -damp::numeric_limits<T>::max();
+        peak_neg_ = damp::numeric_limits<T>::max();
+        cycle_peak_pos_ = -damp::numeric_limits<T>::max();
+        cycle_peak_neg_ = damp::numeric_limits<T>::max();
+        sum_u_ = T{0};
+        sum_y_ = T{0};
+        n_avg_ = 0;
+        Ku_ = T{0};
+        Tu_ = T{0};
+        Ks_ = T{0};
+    }
+
+    // ---- limits -------------------------------------------------------------------------
+
+    /** @brief Returns the box the command is clamped into. */
     [[nodiscard]] constexpr design::RelayLimits<T> limits() const { return limits_; }
 
     /**
-     * @brief Moves the box the command is clamped into, from the next step
+     * @brief Moves the box the command is clamped into, from the next step.
      * @return false, nothing changed, for a box that is not one or that clips a relay level, which would no
-     *         longer be the d that Kᵤ is computed from
-     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     *         longer be the d that Kᵤ is computed from.
+     * @note One context owns the test: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::RelayLimits<T>& lim) {
         if (!detail::relay_levels_fit(relay_, bias_, lim.actuator)) {
@@ -551,19 +602,24 @@ public:
         return true;
     }
 
-    /** @brief The state of the test. */
-    [[nodiscard]] constexpr RelayAutotuneStatus status() const { return status_; }
-    /** @brief The ultimate gain Kᵤ [units of u per unit of y]; valid once Done. */
+    // ---- status and results -------------------------------------------------------------
+
+    /** @brief Returns the state of the test: `Idle`, `Warmup`, `Measuring`, `Done`, or `Failed`. */
+    constexpr RelayAutotuneStatus status() const { return status_; }
+    /** @brief Returns the ultimate gain Kᵤ [units of u per unit of y]; valid once Done. */
     [[nodiscard]] constexpr T Ku() const { return Ku_; }
-    /** @brief The ultimate period Tᵤ [s]; valid once Done. */
+    /** @brief Returns the ultimate period Tᵤ [s]; valid once Done. */
     [[nodiscard]] constexpr T Tu() const { return Tu_; }
-    /** @brief The static gain Kₛ [units of y per unit of u], of use with an asymmetric relay only; valid once Done. */
+    /** @brief Returns the static gain Kₛ [units of y per unit of u], of use with an asymmetric relay only; valid once Done. */
     [[nodiscard]] constexpr T Ks() const { return Ks_; }
 
 private:
+    // ---- the tick helpers ---------------------------------------------------------------
+
+    /** @brief @p u clamped into the command's box. */
     constexpr T saturate(T u) const { return limits_.actuator.saturate(u); }
 
-    /** @brief Signed half-amplitude for the current relay_sign_ (+ → d⁺, − → −d⁻). */
+    /** @brief Returns the signed half-amplitude for the current relay_sign_ (+ → d⁺, − → −d⁻). */
     [[nodiscard]] constexpr T relay_half_amplitude() const {
         if (relay_sign_ >= T{0}) {
             return relay_.d_pos();
@@ -571,11 +627,12 @@ private:
         return -relay_.d_neg();
     }
 
-    /** @brief Effective d for describing-function Ku (geometric mean of half-amplitudes). */
+    /** @brief Returns the effective d for describing-function Ku (geometric mean of half-amplitudes). */
     [[nodiscard]] constexpr T effective_d() const {
         return damp::sqrt(relay_.d_pos() * relay_.d_neg());
     }
 
+    /** @brief Counts a half-period that ended at the output @p y: a warm-up one, or a measured one, which may complete the window or restart it. */
     constexpr void on_half_period_complete(T half_period, T y) {
         if (status_ == RelayAutotuneStatus::Warmup) {
             ++warmup_count_;
@@ -629,6 +686,7 @@ private:
         }
     }
 
+    /** @brief Starts a measuring window at the output @p y, its sums and extremes cleared. */
     constexpr void begin_measuring(T y) {
         status_ = RelayAutotuneStatus::Measuring;
         measure_count_ = 0;
@@ -645,6 +703,7 @@ private:
         n_avg_ = 0;
     }
 
+    /** @brief Tᵤ, Kᵤ, and Kₛ from a settled window whose mean half-period is @p half_period_mean: Done, or Failed when the amplitude is within the hysteresis. */
     constexpr void finalize(T half_period_mean) {
         Tu_ = T{2} * half_period_mean;
         const T a = (peak_pos_ - peak_neg_) / T{2};
@@ -671,41 +730,6 @@ private:
         }
         status_ = RelayAutotuneStatus::Done;
     }
-
-    design::RelayTestSpec<T> relay_{};             ///< d⁺, ε, and d⁻
-    T                        setpoint_{T{0}};      ///< r
-    T                        bias_{T{0}};          ///< u_bias
-    design::LimitCycle<T>    cycle_{};             ///< Half-periods discarded and measured, and the spread
-    T                        timeout_{T{30}};      ///< [s] The experiment fails past this
-    design::RelayLimits<T>   limits_{};            ///< The command's box
-    T                        Ts_{T{0}};            ///< [s] The tick's period
-    bool                     valid_design_{false}; ///< Built from a successful design
-
-    RelayAutotuneStatus status_{RelayAutotuneStatus::Idle};
-    T                   elapsed_{T{0}};
-    T                   time_since_last_crossing_{T{0}};
-    T                   relay_sign_{T{1}};
-
-    size_t warmup_count_{0};
-    size_t measure_count_{0};
-
-    T period_sum_{T{0}};
-    T period_min_{damp::numeric_limits<T>::max()};
-    T period_max_{T{0}};
-    T previous_half_{T{0}};
-
-    T peak_pos_{-damp::numeric_limits<T>::max()};
-    T peak_neg_{damp::numeric_limits<T>::max()};
-    T cycle_peak_pos_{-damp::numeric_limits<T>::max()};
-    T cycle_peak_neg_{damp::numeric_limits<T>::max()};
-
-    T      sum_u_{T{0}};
-    T      sum_y_{T{0}};
-    size_t n_avg_{0};
-
-    T Ku_{T{0}};
-    T Tu_{T{0}};
-    T Ks_{T{0}};
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

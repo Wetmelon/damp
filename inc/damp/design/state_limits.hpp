@@ -109,10 +109,15 @@ struct StateLimits {
     static_assert(NXC > 0, "StateLimits lists the states it bounds: .states = {i, ...}, at least one.");
 
     // An array, so bare braces give NXC.
-    size_t           states[NXC]{};                                                        ///< Zero-based indices of the model states it bounds, each once
-    ColVec<NXC, T>   lower = Matrix<NXC, 1, T>::constant(-damp::numeric_limits<T>::max()); ///< Lower bound per listed state [units of x], relaxed by softness.lower (default: unbounded)
-    ColVec<NXC, T>   upper = Matrix<NXC, 1, T>::constant(damp::numeric_limits<T>::max());  ///< Upper bound per listed state [units of x], relaxed by softness.upper (default: unbounded)
-    Softness<NXC, T> softness{};                                                           ///< Softness per end [units of x], finite and ≥ 0, sized near upper − lower (0 = hard; default 1)
+    size_t states[NXC]{}; ///< Zero-based indices of the model states it bounds, each once
+
+    /** @brief Lower bound per listed state [units of x], relaxed by softness.lower (default: unbounded). */
+    ColVec<NXC, T> lower = Matrix<NXC, 1, T>::constant(-damp::numeric_limits<T>::max());
+
+    /** @brief Upper bound per listed state [units of x], relaxed by softness.upper (default: unbounded). */
+    ColVec<NXC, T> upper = Matrix<NXC, 1, T>::constant(damp::numeric_limits<T>::max());
+
+    Softness<NXC, T> softness{}; ///< Softness per end [units of x], finite and ≥ 0, sized near upper − lower (0 = hard; default 1)
 };
 
 } // namespace damp::design

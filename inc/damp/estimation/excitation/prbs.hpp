@@ -332,16 +332,16 @@ private:
     }
 
     [[nodiscard]] constexpr T output_from_state(uint32_t state) const {
-        return ((state & uint32_t{1u}) != 0u) ? config_.amplitude : -config_.amplitude;
+        return ((state & uint32_t{1u}) != 0u) ? spec_.amplitude : -spec_.amplitude;
     }
 
-    design::PRBSConfig<T> config_{};
-    T                     inv_clock_{inverse_clock(design::PRBSConfig<T>{})}; ///< 1/clock_period_s, formed at construction
-    T                     Ts_{T{0}};
-    T                     elapsed_chip_time_{T{0}};
-    size_t                chips_generated_{0};
-    uint32_t              state_{1u};
-    bool                  valid_{false};
+    design::PRBSSpec<T> spec_{};                                          ///< The level, the register, and the chip's period
+    T                   inv_clock_{inverse_clock(design::PRBSSpec<T>{})}; ///< 1/clock_period, formed at construction
+    T                   Ts_{T{0}};                                        ///< [s] The period of step()
+    T                   elapsed_chip_time_{T{0}};                         ///< [s] Time into the chip under way
+    size_t              chips_generated_{0};                              ///< Chips emitted
+    uint32_t            state_{1u};                                       ///< The shift register
+    bool                valid_{false};                                    ///< Built from a successful design
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

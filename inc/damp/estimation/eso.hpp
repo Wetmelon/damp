@@ -57,14 +57,22 @@ namespace design {
  * @brief Tunes an extended-state observer by its bandwidth ωo and the plant's gain b₀.
  *
  * It is the input of `design::eso`, as in `design::eso<2>({.wo = 40.0, .b0 = 20.0}, Ts)`, and the
- * observer half of the gains `design::adrc` takes (ADRCGains).
+ * observer half of the gains `design::adrc` takes (ADRCGains). On a plant,
+ * `design::eso(plant, Ts, ESOGains{.wo = 40.0})`, the order and a `b0` left at 0 are the plant's.
  *
  * @tparam T Scalar type (deduced from wo when the type is named)
  */
 template<typename T = double>
 struct ESOGains {
-    T                        wo{}; ///< Observer bandwidth ωo [rad/s], > 0: every observer pole is at −ωo
-    damp::type_identity_t<T> b0{}; ///< Plant high-frequency gain b₀ in y⁽ⁿ⁾ = f + b₀u, finite (< 0 for a reverse-acting plant; 0 for a plain differentiator)
+    using option_kind = kind::ESOGains; ///< The spec of design::eso on a plant, the argument after the plant and Ts, never an option
+
+    T wo{}; ///< Observer bandwidth ωo [rad/s], > 0: every observer pole is at −ωo
+
+    /**
+     * @brief Plant high-frequency gain b₀ in y⁽ⁿ⁾ = f + b₀u, finite (< 0 for a reverse-acting plant; 0 for a
+     *        plain differentiator); on a plant, left at 0 it is the plant's.
+     */
+    damp::type_identity_t<T> b0{};
 };
 
 /**
@@ -562,31 +570,22 @@ class ESO {
     template<size_t, typename, typename>
     friend class ESO;
 
-    [[no_unique_address]] Store::Phi                       Phi_{};                         ///< ZOH state map
-    [[no_unique_address]] Store::Gamma                     Gamma_{};                       ///< ZOH input map
-    [[no_unique_address]] Store::L                         L_{};                           ///< Current-estimator gain
-    ColVec<NX + 1, T>                                      z_{};                           ///< ESO state: [ŷ, ŷ̇, …, f̂]
-    ColVec<1, T>                                           innov_{};                       ///< The last innovation y − ŷ the update took
-    T                                                      u_prev_{T{0}};                  ///< Last applied command (post-saturation)
-    UpdateStatus                                           last_status_{UpdateStatus::ok}; ///< What the last measurement update did
-    [[no_unique_address]] detail::Validity<Store::checked> valid_{Store::constant};        ///< A successful discrete (Ts > 0) design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
+    // ---- members ------------------------------------------------------------------------
 
-    /** @brief Whether every map of @p result has a place in the stores: finite, and on a masked store zero off its mask. */
-    [[nodiscard]] static constexpr bool admits(const design::ESOResult<NX, T>& result) {
-        return detail::store_admits<typename Store::Phi>(result.Phi) && detail::store_admits<typename Store::Gamma>(Matrix<NX + 1, 1, T>(result.Gamma))
-            && detail::store_admits<typename Store::L>(Matrix<NX + 1, 1, T>(result.L));
-    }
+    [[no_unique_address]] Store::Phi   Phi_{};                         ///< ZOH state map
+    [[no_unique_address]] Store::Gamma Gamma_{};                       ///< ZOH input map
+    [[no_unique_address]] Store::L     L_{};                           ///< Current-estimator gain
+    ColVec<NX + 1, T>                  z_{};                           ///< ESO state: [ŷ, ŷ̇, …, f̂]
+    ColVec<1, T>                       innov_{};                       ///< The last innovation y − ŷ the update took
+    T                                  u_prev_{T{0}};                  ///< Last applied command (post-saturation)
+    UpdateStatus                       last_status_{UpdateStatus::ok}; ///< What the last measurement update did
 
-    /** @brief @p result's maps into the stores, which admits() has checked they fit. */
-    constexpr void install(const design::ESOResult<NX, T>& result)
-        requires(!Store::constant)
-    {
-        Phi_ = typename Store::Phi(result.Phi);
-        Gamma_ = typename Store::Gamma(Matrix<NX + 1, 1, T>(result.Gamma));
-        L_ = typename Store::L(Matrix<NX + 1, 1, T>(result.L));
-    }
+    /** @brief A successful discrete (Ts > 0) design; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<Store::checked> valid_{Store::constant};
 
 public:
+    // ---- constructors -------------------------------------------------------------------
+
     /** @brief Constructs an observer with no design, which is not `valid()` until it is assigned one; a `Law<kRes, T>` is valid. */
     constexpr ESO() = default;
 
@@ -605,7 +604,8 @@ public:
     constexpr ESO(const design::ESOResult<NX, T>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : valid_(result.success && damp::finite_positive(result.Ts)) {
         if ((!result.success || !damp::finite_positive(result.Ts)) && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(result.success ? design::DesignStatus::invalid_sample_time : result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+            // constant-evaluated (constinit / constexpr): a failed design does not compile
+            detail::refuse_failed_design(result.success ? design::DesignStatus::invalid_sample_time : result.status);
         }
         if constexpr (!Store::constant) {
             if (valid_ && detail::design_runs(admits(result), design::DesignStatus::invalid_parameter)) { // every map finite, with a place in the store
@@ -674,36 +674,6 @@ public:
         });
     }
 
-    /** @brief Returns whether the last update took its reading (`ok`) or refused it (`refused`). */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
-
-    /** @brief Returns the innovation y − ŷ of the last reading that was taken, 0 before the first. */
-    [[nodiscard]] constexpr const ColVec<1, T>& innovation() const { return innov_; }
-
-    /**
-     * @brief Installs another design of the same order, in any scalar, such as one with another bandwidth.
-     *
-     * The estimate and the last input stay. The design's maps are over its own sample time, so from then on the
-     * observer runs at that one. `Law<kRes, T>` has no `set_gains`, since its maps are constants of the type.
-     *
-     * @param result The design, from `design::eso`.
-     * @return True when it is in force. False, with nothing changed, for a failed design, an entry that is not
-     *         finite, and, on a `constexpr` design's `::Tunable`, for a nonzero where its design has an exact 0:
-     *         a b₀ other than 0 where that design's is 0.
-     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
-     */
-    template<typename U>
-        requires(!Store::constant)
-    [[nodiscard]] constexpr bool set_gains(const design::ESOResult<NX, U>& result) {
-        const auto r = result.template as<T>();
-        if (!r.success || !damp::finite_positive(r.Ts) || !admits(r)) {
-            return false;
-        }
-        install(r);
-        valid_ = true;
-        return true;
-    }
-
     /**
      * @brief Runs one tick: predicts with the input `u`, then corrects with the reading `y`.
      *
@@ -731,6 +701,14 @@ public:
      * @param u_ff  Not used: it is here so that the signature is that of the laws.
      */
     constexpr void back_calculate(T u_sat, [[maybe_unused]] T u_ff = T{0}) { u_prev_ = u_sat; }
+
+    // ---- state --------------------------------------------------------------------------
+
+    /** @brief Returns whether the last update took its reading (`ok`) or refused it (`refused`). */
+    constexpr UpdateStatus last_status() const { return last_status_; }
+
+    /** @brief Returns the innovation y − ŷ of the last reading that was taken, 0 before the first. */
+    [[nodiscard]] constexpr const ColVec<1, T>& innovation() const { return innov_; }
 
     /** @brief Returns true when the observer was built from a successful design. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
@@ -760,6 +738,50 @@ public:
         innov_ = ColVec<1, T>{};
         u_prev_ = T{0};
         last_status_ = UpdateStatus::ok;
+    }
+
+    // ---- gains --------------------------------------------------------------------------
+
+    /**
+     * @brief Installs another design of the same order, in any scalar, such as one with another bandwidth.
+     *
+     * The estimate and the last input stay. The design's maps are over its own sample time, so from then on the
+     * observer runs at that one. `Law<kRes, T>` has no `set_gains`, since its maps are constants of the type.
+     *
+     * @param result The design, from `design::eso`.
+     * @return True when it is in force. False, with nothing changed, for a failed design, an entry that is not
+     *         finite, and, on a `constexpr` design's `::Tunable`, for a nonzero where its design has an exact 0:
+     *         a b₀ other than 0 where that design's is 0.
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    template<typename U>
+        requires(!Store::constant)
+    [[nodiscard]] constexpr bool set_gains(const design::ESOResult<NX, U>& result) {
+        const auto r = damp::as<T>(result);
+        if (!r.success || !damp::finite_positive(r.Ts) || !admits(r)) {
+            return false;
+        }
+        install(r);
+        valid_ = true;
+        return true;
+    }
+
+private:
+    // ---- construction -------------------------------------------------------------------
+
+    /** @brief Whether every map of @p result has a place in the stores: finite, and on a masked store zero off its mask. */
+    [[nodiscard]] static constexpr bool admits(const design::ESOResult<NX, T>& result) {
+        return detail::store_admits<typename Store::Phi>(result.Phi) && detail::store_admits<typename Store::Gamma>(Matrix<NX + 1, 1, T>(result.Gamma))
+            && detail::store_admits<typename Store::L>(Matrix<NX + 1, 1, T>(result.L));
+    }
+
+    /** @brief @p result's maps into the stores, which admits() has checked they fit. */
+    constexpr void install(const design::ESOResult<NX, T>& result)
+        requires(!Store::constant)
+    {
+        Phi_ = typename Store::Phi(result.Phi);
+        Gamma_ = typename Store::Gamma(Matrix<NX + 1, 1, T>(result.Gamma));
+        L_ = typename Store::L(Matrix<NX + 1, 1, T>(result.L));
     }
 };
 

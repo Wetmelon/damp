@@ -127,16 +127,17 @@ constexpr StateScaling<NX, NU, NY, T, NW, NV> balance_states(const StateSpace<NX
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
 struct [[nodiscard]] StateTransformResult {
-    StateSpace<NX, NU, NY, T, NW, NV> sys{};                                       ///< The model in the new coordinates
-    Matrix<NX, NX, T>                 transform{};                                 ///< z = transform·x (MATLAB®'s T)
-    bool                              success{false};                              ///< status == DesignStatus::ok
-    design::DesignStatus              status{design::DesignStatus::not_converged}; ///< ok, or why there is no such form
+    StateSpace<NX, NU, NY, T, NW, NV> sys{};       ///< The model in the new coordinates
+    Matrix<NX, NX, T>                 transform{}; ///< z = transform·x (MATLAB®'s T)
+
+    bool                 success{false};                              ///< status == DesignStatus::ok
+    design::DesignStatus status{design::DesignStatus::not_converged}; ///< ok, or why there is no such form
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     template<typename U>
-    [[nodiscard]] constexpr StateTransformResult<NX, NU, NY, U, NW, NV> as() const {
+    constexpr StateTransformResult<NX, NU, NY, U, NW, NV> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -256,10 +257,37 @@ template<size_t N, typename T>
     return true;
 }
 
+/**
+ * @brief The modal A of the Schur form's diagonal blocks, each pair [m b; c m] brought to
+ *        [σ ω; −ω σ] by scaling column k+1 of @p X by ω/b
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr Matrix<N, N, T> modal_blocks(const Matrix<N, N, T>& S, const SchurBlocks<N>& blocks, Matrix<N, N, T>& X) {
+    Matrix<N, N, T> Am{};
+    for (size_t k = 0; k < blocks.count; ++k) {
+        const size_t i = blocks.start[k];
+        if (blocks.size[k] == 1) {
+            Am(i, i) = S(i, i);
+            continue;
+        }
+        const T b = S(i, i + 1);
+        const T w = mat::detail::sqrt_abs_product(b, S(i + 1, i));
+        const T sigma = static_cast<T>(0.5) * (S(i, i) + S(i + 1, i + 1));
+        for (size_t r = 0; r < N; ++r) {
+            X(r, i + 1) = X(r, i + 1) * (w / b);
+        }
+        Am(i, i) = sigma;
+        Am(i, i + 1) = w;
+        Am(i + 1, i) = -w;
+        Am(i + 1, i + 1) = sigma;
+    }
+    return Am;
+}
+
 } // namespace detail
 
 /**
- * @brief Real modal canonical form: A block diagonal, one block per mode
+ * @brief Transforms a model to its real modal form: A block diagonal, one block per mode.
  *
  * A real eigenvalue λ is a 1 × 1 block; a complex pair σ ± jω is the 2 × 2 block
  * @f$ \left[\begin{smallmatrix} \sigma & \omega \\ -\omega & \sigma \end{smallmatrix}\right] @f$,
@@ -307,31 +335,8 @@ constexpr StateTransformResult<NX, NU, NY, T, NW, NV> modal_form(const StateSpac
     }
 
     //! X = D·Z·V·W, W scaling each pair [m b; c m] to [σ ω; −ω σ] (column k+1 times ω/b).
-    Matrix<NX, NX, T> DZ{};
-    for (size_t i = 0; i < NX; ++i) {
-        for (size_t j = 0; j < NX; ++j) {
-            DZ(i, j) = mat::detail::scale_by_pow2(Z(i, j), e[i]);
-        }
-    }
-    Matrix<NX, NX, T> X = DZ * V;
-    Matrix<NX, NX, T> Am{};
-    for (size_t k = 0; k < blocks.count; ++k) {
-        const size_t i = blocks.start[k];
-        if (blocks.size[k] == 1) {
-            Am(i, i) = S(i, i);
-            continue;
-        }
-        const T b = S(i, i + 1);
-        const T w = mat::detail::sqrt_abs_product(b, S(i + 1, i));
-        const T sigma = static_cast<T>(0.5) * (S(i, i) + S(i + 1, i + 1));
-        for (size_t r = 0; r < NX; ++r) {
-            X(r, i + 1) = X(r, i + 1) * (w / b);
-        }
-        Am(i, i) = sigma;
-        Am(i, i + 1) = w;
-        Am(i + 1, i) = -w;
-        Am(i + 1, i + 1) = sigma;
-    }
+    Matrix<NX, NX, T>       X = mat::detail::balanced_basis(Z, e) * V;
+    const Matrix<NX, NX, T> Am = detail::modal_blocks(S, blocks, X);
 
     //! Certify A·X = X·A_modal against the data's scale.
     const Matrix<NX, NX, T> residual = (sys.A * X) - (X * Am);
@@ -657,17 +662,18 @@ constexpr StateTransformResult<NX, 1, 1, T, NW, NV> companion_form(const StateSp
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
 struct [[nodiscard]] StaircaseFormResult {
-    StateSpace<NX, NU, NY, T, NW, NV> sys{};                                       ///< The model in staircase coordinates
-    Matrix<NX, NX, T>                 transform{};                                 ///< z = transform·x, orthogonal
-    size_t                            rank{0};                                     ///< Controllable (observable) states: the last rank states of z
-    bool                              success{false};                              ///< status == DesignStatus::ok
-    design::DesignStatus              status{design::DesignStatus::not_converged}; ///< ok, or why the staircase failed
+    StateSpace<NX, NU, NY, T, NW, NV> sys{};       ///< The model in staircase coordinates
+    Matrix<NX, NX, T>                 transform{}; ///< z = transform·x, orthogonal
+    size_t                            rank{0};     ///< Controllable (observable) states: the last rank states of z
+
+    bool                 success{false};                              ///< status == DesignStatus::ok
+    design::DesignStatus status{design::DesignStatus::not_converged}; ///< ok, or why the staircase failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     template<typename U>
-    [[nodiscard]] constexpr StaircaseFormResult<NX, NU, NY, U, NW, NV> as() const {
+    constexpr StaircaseFormResult<NX, NU, NY, U, NW, NV> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -702,6 +708,38 @@ constexpr void reflect_cols(Matrix<R, C, T>& M, const ColVec<C, T>& v, size_t s,
     }
 }
 
+/** @brief Applies H = I − β·v·vᵀ on states [s, NX) to the whole model as a similarity: A ← H·A·H, B ← H·B, G ← H·G, C ← C·H, Q ← Q·H. */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+constexpr void reflect_model(StateSpace<NX, NU, NY, T, NW, NV>& m, Matrix<NX, NX, T>& Q, const ColVec<NX, T>& v, size_t s, T beta) {
+    reflect_rows(m.A, v, s, beta);
+    reflect_cols(m.A, v, s, beta);
+    reflect_rows(m.B, v, s, beta);
+    reflect_rows(m.G, v, s, beta);
+    reflect_cols(m.C, v, s, beta);
+    reflect_cols(Q, v, s, beta);
+}
+
+/** @brief A staircase step's pivot column and its norm. */
+template<typename T>
+struct StaircasePivot {
+    size_t column{0}; ///< The column of the source block, or its width when every column is zero
+    T      norm{0};   ///< The column's norm over the unreached rows
+};
+
+/** @brief The unused column of the source block @p src with the largest norm over rows [s, NX). */
+template<size_t NX, typename T, size_t NS, typename Src>
+[[nodiscard]] constexpr StaircasePivot<T> staircase_pivot(const Src& src, const damp::array<bool, NS>& used, size_t width, size_t s) {
+    StaircasePivot<T> out{.column = width};
+    for (size_t c = 0; c < width; ++c) {
+        const T nc = used[c] ? T{0} : detail::scaled_norm2<T>(NX - s, [&](size_t k) { return damp::abs(src(s + k, c)); });
+        if (nc > out.norm) {
+            out.norm = nc;
+            out.column = c;
+        }
+    }
+    return out;
+}
+
 /**
  * @brief Controllability staircase in place, controllable states first; returns their count
  *
@@ -727,15 +765,9 @@ constexpr size_t controllable_staircase(StateSpace<NX, NU, NY, T, NW, NV>& m, Ma
         size_t                r = 0;
         while (p0 + r < NX && r < width) {
             const size_t s = p0 + r;
-            size_t       best = width;
-            T            best_norm{0};
-            for (size_t c = 0; c < width; ++c) {
-                const T nc = used[c] ? T{0} : detail::scaled_norm2<T>(NX - s, [&](size_t k) { return damp::abs(src(s + k, c)); });
-                if (nc > best_norm) {
-                    best_norm = nc;
-                    best = c;
-                }
-            }
+            const auto   pivot = staircase_pivot<NX, T>(src, used, width, s);
+            const size_t best = pivot.column;
+            const T      best_norm = pivot.norm;
             if (best == width || !(best_norm > tol)) {
                 break;
             }
@@ -748,12 +780,7 @@ constexpr size_t controllable_staircase(StateSpace<NX, NU, NY, T, NW, NV>& m, Ma
                 v[k] = src(k, best);
             }
             const T beta = T{1} / (best_norm * (best_norm + damp::abs(x0))); // 2 / vᵀv
-            reflect_rows(m.A, v, s, beta);
-            reflect_cols(m.A, v, s, beta);
-            reflect_rows(m.B, v, s, beta);
-            reflect_rows(m.G, v, s, beta);
-            reflect_cols(m.C, v, s, beta);
-            reflect_cols(Q, v, s, beta);
+            reflect_model(m, Q, v, s, beta);
             for (size_t k = s + 1; k < NX; ++k) {
                 src(k, best) = T{0};
             }

@@ -983,9 +983,18 @@ template<size_t NI, size_t NY, typename T>
 }
 
 /** @brief MATLAB®'s bare gain [K, S, e] of design::state_feedback's `res`: no sample time, the gain @p discrete or not (lqgreg takes the filter's Ts). */
-template<size_t NX, size_t NU, typename T, size_t NY>
-[[nodiscard]] constexpr design::LQRResult<NX, NU, T> bare_gain(const design::StateFeedbackResult<NX, NU, T, 0, NY>& res, bool discrete) {
-    return design::LQRResult<NX, NU, T>{.K = res.K, .S = res.S, .e = res.e, .success = res.success, .status = res.status, .Ts = T{0}, .discrete = discrete, .limits = res.limits};
+template<LqShape S, typename T>
+    requires(S == LqShape{.nx = S.nx, .nu = S.nu, .ny = S.ny})
+constexpr design::LQRResult<S.nx, S.nu, T> bare_gain(const design::StateFeedbackResult<S, T>& res, bool discrete) {
+    return design::LQRResult<S.nx, S.nu, T>{
+        .K = res.K,
+        .S = res.S,
+        .e = res.e,
+        .success = res.success,
+        .status = res.status,
+        .discrete = discrete,
+        .limits = res.limits
+    };
 }
 
 /**
@@ -1108,14 +1117,15 @@ constexpr design::LQRResult<NX, NU, T> lqr(
  * @note Compare with MATLAB®'s [K,S,e] = dlqr(A, B, Q, R, N).
  */
 template<size_t NX, size_t NU, typename T = double>
-[[nodiscard]] constexpr design::LQRResult<NX, NU, T> dlqr(
+constexpr design::LQRResult<NX, NU, T> dlqr(
     const Matrix<NX, NX, T>& A,
     const Matrix<NX, NU, T>& B,
     const Matrix<NX, NX, T>& Q,
     const Matrix<NU, NU, T>& R,
     const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{}
 ) {
-    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, 1, T>{.A = A, .B = B, .Ts = T{1}}, design::LQRCost{Q, R, N}), true); // a carrier Ts, as dlqe's: the DARE does not read it
+    // a carrier Ts, as dlqe's: the DARE does not read it
+    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, 1, T>{.A = A, .B = B, .Ts = T{1}}, design::LQRCost{Q, R, N}), true);
 }
 
 /**
@@ -1504,21 +1514,22 @@ template<typename T>
     damp::type_identity_t<T> yinit = T{0},
     damp::type_identity_t<T> threshold = static_cast<T>(0.02)
 ) {
-    std::vector<T> change;
-    change.reserve(y.size());
+    std::vector<T> from_init;
+    from_init.reserve(y.size());
     for (const T yk : y) {
-        change.push_back(yk - yinit);
+        from_init.push_back(yk - yinit);
     }
-    const T               span = yfinal - yinit;
-    analysis::StepInfo<T> info = analysis::detail::step_info_from(change, t, T{0}, span, {.fraction = threshold});
+    const T               change = yfinal - yinit;
+    analysis::StepInfo<T> info = analysis::detail::step_info_from(from_init, t, T{0}, change, {.fraction = threshold});
     if (info.settling_max == damp::numeric_limits<T>::max()) {
         return info; // diverged: no measure of it passes a limit
     }
     info.settling_min = yfinal;
     info.settling_max = yfinal;
-    bool risen = false;
-    for (std::size_t k = 0; k < change.size() && info.risen; ++k) {
-        const bool first = !risen && ((span >= T{0}) ? change[k] >= static_cast<T>(0.9) * span : change[k] <= static_cast<T>(0.9) * span);
+    const bool rising = change >= T{0};
+    bool       risen = false;
+    for (std::size_t k = 0; k < from_init.size() && info.risen; ++k) {
+        const bool first = !risen && (rising ? from_init[k] >= static_cast<T>(0.9) * change : from_init[k] <= static_cast<T>(0.9) * change);
         risen = risen || first;
         if (risen) {
             info.settling_min = first ? y[k] : damp::min(info.settling_min, y[k]);

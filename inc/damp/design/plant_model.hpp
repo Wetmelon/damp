@@ -176,7 +176,11 @@ template<typename P, typename... Opts>
 consteval bool check_point() {
     constexpr bool kOption = option_count<kind::OperatingPoint, Opts...> > 0;
     constexpr bool kOnce = detail::is_state_space_v<P> || !kOption;
-    static_assert(kOnce, "A linearization's operating point is linearize's option, where its Jacobians are: give it there, design::fn(design::linearize(f, h, OperatingPoint{...}), kTs, ...), with no OperatingPoint option beside the plant.");
+    static_assert(
+        kOnce,
+        "A linearization's operating point is linearize's option, where its Jacobians are: give it there, "
+        "design::fn(design::linearize(f, h, OperatingPoint{...}), kTs, ...), with no OperatingPoint option beside the plant."
+    );
     if constexpr (kOnce && kOption) {
         using Given = option_t<kind::OperatingPoint, void, Opts...>;
         constexpr bool kSized = (Given::states == 0 || Given::states == plant_states<P>) && (Given::inputs == 0 || Given::inputs == plant_inputs<P>)

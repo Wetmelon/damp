@@ -382,6 +382,41 @@ template<typename T>
     return k;
 }
 
+/**
+ * @brief The settling time of @p y about @p y_final: the time after the last sample outside the band of half-width @p width,
+ *        or the first sample's where none is
+ */
+template<typename T>
+[[nodiscard]] T settling_time(const std::vector<T>& y, const std::vector<T>& t, T y_final, T width) {
+    T settled = t.front();
+    for (size_t k = 0; k < y.size(); ++k) {
+        if (damp::abs(y[k] - y_final) > width) {
+            settled = (k + 1 < t.size()) ? t[k + 1] : t[k];
+        }
+    }
+    return settled;
+}
+
+/** @brief The extremes of @p y once it first enters the band of half-width @p width about @p y_final, {min, max}: y_final where it never does. */
+template<typename T>
+[[nodiscard]] damp::pair<T, T> settling_extremes(const std::vector<T>& y, T y_final, T width) {
+    T    lowest = y_final;
+    T    highest = y_final;
+    bool entered = false;
+    for (size_t k = 0; k < y.size(); ++k) {
+        if (!entered && damp::abs(y[k] - y_final) <= width) {
+            entered = true;
+            lowest = y[k];
+            highest = y[k];
+        }
+        if (entered) {
+            lowest = damp::min(lowest, y[k]);
+            highest = damp::max(highest, y[k]);
+        }
+    }
+    return {lowest, highest};
+}
+
 } // namespace detail
 
 /** @brief The band a response settles into, about its final value, in the measures that take one: `{.fraction = 0.05}`. */
@@ -418,6 +453,26 @@ template<typename T>
     return {.settling_time = end, .settling_min = -worst, .settling_max = worst, .overshoot = worst, .undershoot = worst, .peak = worst, .peak_time = at};
 }
 
+/** @brief The time a step response takes from 10 % to 90 % of its @p change from @p y0, or nullopt where it never reaches 90 %. */
+template<typename T>
+[[nodiscard]] damp::optional<T> rise_time(const std::vector<T>& y, const std::vector<T>& t, T y0, T change) {
+    const bool rising = change >= T(0);
+    const T    lo = y0 + T(0.1) * change;
+    const T    hi = y0 + T(0.9) * change;
+    T          t_lo = t.front();
+    bool       got_lo = false;
+    for (size_t k = 0; k < y.size(); ++k) {
+        if (!got_lo && (rising ? (y[k] >= lo) : (y[k] <= lo))) {
+            t_lo = t[k];
+            got_lo = true;
+        }
+        if (rising ? (y[k] >= hi) : (y[k] <= hi)) {
+            return t[k] - t_lo;
+        }
+    }
+    return damp::nullopt;
+}
+
 /** @brief step_info with the change measured from @p y0: y(0) for analysis::step_info, yinit for matlab::stepinfo. */
 template<typename T>
 [[nodiscard]] StepInfo<T> step_info_from(const std::vector<T>& y, const std::vector<T>& t, T y0, T y_final, const SettlingBand<T>& band) {
@@ -428,55 +483,19 @@ template<typename T>
     if (const std::size_t bad = detail::first_not_finite(y); bad < y.size()) {
         return detail::diverged_step(t.back(), t[bad]);
     }
-    const T span = y_final - y0;
-    const T aspan = damp::abs(span);
+    const T    change = y_final - y0;
+    const T    abs_change = damp::abs(change);
+    const bool rising = change >= T(0);
 
-    // Rise time: first crossing of 10% then 90% of the total change.
-    const T lo = y0 + T(0.1) * span;
-    const T hi = y0 + T(0.9) * span;
-    T       t_lo = t.front();
-    T       t_hi = t.front();
-    bool    got_lo = false;
-    bool    got_hi = false;
-    for (size_t k = 0; k < y.size(); ++k) {
-        const bool reach_lo = (span >= T(0)) ? (y[k] >= lo) : (y[k] <= lo);
-        const bool reach_hi = (span >= T(0)) ? (y[k] >= hi) : (y[k] <= hi);
-        if (!got_lo && reach_lo) {
-            t_lo = t[k];
-            got_lo = true;
-        }
-        if (!got_hi && reach_hi) {
-            t_hi = t[k];
-            got_hi = true;
-            break;
-        }
-    }
-    info.risen = got_hi;
-    info.rise_time = got_hi ? (t_hi - t_lo) : T(0);
+    const damp::optional<T> rise = detail::rise_time(y, t, y0, change);
+    info.risen = rise.has_value();
+    info.rise_time = rise ? *rise : T(0);
 
-    // Settling time: last instant the response is outside the settling band.
-    const T width = band.fraction * aspan;
-    info.settling_time = t.front();
-    for (size_t k = 0; k < y.size(); ++k) {
-        if (damp::abs(y[k] - y_final) > width) {
-            info.settling_time = (k + 1 < t.size()) ? t[k + 1] : t[k];
-        }
-    }
-    // settling_min/max: extremes after first entering the band.
-    info.settling_min = y_final;
-    info.settling_max = y_final;
-    bool entered = false;
-    for (size_t k = 0; k < y.size(); ++k) {
-        if (!entered && damp::abs(y[k] - y_final) <= width) {
-            entered = true;
-            info.settling_min = y[k];
-            info.settling_max = y[k];
-        }
-        if (entered) {
-            info.settling_min = damp::min(info.settling_min, y[k]);
-            info.settling_max = damp::max(info.settling_max, y[k]);
-        }
-    }
+    const T    width = band.fraction * abs_change;
+    const auto extremes = detail::settling_extremes(y, y_final, width);
+    info.settling_time = detail::settling_time(y, t, y_final, width);
+    info.settling_min = extremes.first;
+    info.settling_max = extremes.second;
 
     // Peak (absolute), overshoot, undershoot.
     info.peak = damp::abs(y.front());
@@ -491,11 +510,11 @@ template<typename T>
         ymax = damp::max(ymax, y[k]);
         ymin = damp::min(ymin, y[k]);
     }
-    if (aspan > T(0)) {
-        const T over = (span >= T(0)) ? (ymax - y_final) : (y_final - ymin);
-        const T under = (span >= T(0)) ? (y0 - ymin) : (ymax - y0);
-        info.overshoot = damp::max(T(0), over / aspan * T(100));
-        info.undershoot = damp::max(T(0), under / aspan * T(100));
+    if (abs_change > T(0)) {
+        const T over = rising ? (ymax - y_final) : (y_final - ymin);
+        const T under = rising ? (y0 - ymin) : (ymax - y0);
+        info.overshoot = damp::max(T(0), over / abs_change * T(100));
+        info.undershoot = damp::max(T(0), under / abs_change * T(100));
     }
     return info;
 }
@@ -615,7 +634,6 @@ template<typename T = double>
     info.max = y.front();
     info.min_time = t.front();
     info.max_time = t.front();
-    info.settling_time = t.front();
     for (size_t k = 0; k < y.size(); ++k) {
         if (y[k] < info.min) {
             info.min = y[k];
@@ -625,25 +643,11 @@ template<typename T = double>
             info.max = y[k];
             info.max_time = t[k];
         }
-        if (damp::abs(y[k] - y_final) > width) {
-            info.settling_time = (k + 1 < t.size()) ? t[k + 1] : t[k];
-        }
     }
-
-    info.settling_min = y_final;
-    info.settling_max = y_final;
-    bool entered = false;
-    for (size_t k = 0; k < y.size(); ++k) {
-        if (!entered && damp::abs(y[k] - y_final) <= width) {
-            entered = true;
-            info.settling_min = y[k];
-            info.settling_max = y[k];
-        }
-        if (entered) {
-            info.settling_min = damp::min(info.settling_min, y[k]);
-            info.settling_max = damp::max(info.settling_max, y[k]);
-        }
-    }
+    const auto extremes = detail::settling_extremes(y, y_final, width);
+    info.settling_time = detail::settling_time(y, t, y_final, width);
+    info.settling_min = extremes.first;
+    info.settling_max = extremes.second;
     return info;
 }
 

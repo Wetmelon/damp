@@ -79,20 +79,21 @@ struct ExactDifferentiatorSpec {
     }
 };
 
-/** @brief Design result for an exact differentiator: its spec, its period, and whether and why it failed. RobustExactDifferentiator runs it. */
+/** @brief Design result for an exact differentiator: its spec, its period, and whether and why it failed. ExactDifferentiator runs it. */
 template<typename T = double>
 struct [[nodiscard]] ExactDifferentiatorResult {
-    ExactDifferentiatorSpec<T> gains{};                                 ///< Second-derivative bound L and gains λ₀, λ₁
-    T                          Ts{};                                    ///< Sample period [s]
-    bool                       success{false};                          ///< True when status == DesignStatus::ok
-    DesignStatus               status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
+    ExactDifferentiatorSpec<T> gains{}; ///< Second-derivative bound L and gains λ₀, λ₁
+    T                          Ts{};    ///< Sample period [s]
+
+    bool         success{false};                          ///< True when status == DesignStatus::ok
+    DesignStatus status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ExactDifferentiatorResult<U> as() const {
+    constexpr ExactDifferentiatorResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -332,27 +333,29 @@ public:
     }
 
 private:
-    [[no_unique_address]] Store                                 k_{};                           ///< L, λ₀, λ₁, the period, and their products: members, or no storage on a `constexpr` design's Law<kRes, T>
-    T                                                           z0_{T{0}};                      ///< The signal's estimate
-    T                                                           z1_{T{0}};                      ///< Its derivative's
-    UpdateStatus                                                last_status_{UpdateStatus::ok}; ///< What the last step did with its sample
-    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};                  ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
+    [[no_unique_address]] Store k_{};                           ///< L, λ₀, λ₁, the period, and their products: members, or no storage on a `constexpr` design's Law<kRes, T>
+    T                           z0_{T{0}};                      ///< The signal's estimate
+    T                           z1_{T{0}};                      ///< Its derivative's
+    UpdateStatus                last_status_{UpdateStatus::ok}; ///< What the last step did with its sample
+
+    /** @brief Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
 template<typename T>
-RobustExactDifferentiator(const design::ExactDifferentiatorResult<T>&) -> RobustExactDifferentiator<T>;
+ExactDifferentiator(const design::ExactDifferentiatorResult<T>&) -> ExactDifferentiator<T>;
 
 namespace detail {
 
-/** @brief design::exact_differentiator's deploys as RobustExactDifferentiator; ::Tunable's set_gains retunes it, its estimates kept. */
+/** @brief design::exact_differentiator's deploys as ExactDifferentiator; ::Tunable's set_gains retunes it, its estimates kept. */
 template<typename U>
 struct law_family<design::ExactDifferentiatorResult<U>> : gain_set_family {
     template<const auto& Res, typename T, typename Gains>
-    using runtime = RobustExactDifferentiator<T, Gains>; ///< The runtime on a gain store
+    using runtime = ExactDifferentiator<T, Gains>; ///< The runtime on a gain store
     /** @brief The design's set. */
     template<const auto& Res, typename T>
-    [[nodiscard]] static constexpr auto gain_set() { return differentiator_set<true>(Res.gains.template as<T>(), static_cast<T>(Res.Ts)); }
+    [[nodiscard]] static constexpr auto gain_set() { return differentiator_set<Checked::where_declared>(damp::as<T>(Res.gains), static_cast<T>(Res.Ts)); }
 };
 
 } // namespace detail

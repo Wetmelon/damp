@@ -27,8 +27,8 @@ namespace damp {
  * provided for each scalar type used at runtime. Selection is driven by the
  * profile macros read through damp/config.hpp (set in your damp_profile.hpp):
  *
- *   - default                       → std_fallback.hpp (the std:: backend)
- *   - DAMP_MATH_BACKEND_DAMP          → damp_backend.hpp (fast float math/trig.hpp)
+ *   - default                        → std_fallback.hpp (the std:: backend)
+ *   - DAMP_MATH_BACKEND_DAMP         → damp_backend.hpp (trig.hpp's fast float and double kernels)
  *   - DAMP_MATH_BACKEND_FREESTANDING → series_backend.hpp (constexpr series, no \<cmath\>)
  *   - DAMP_MATH_BACKEND_HEADER "h"   → include "h", which defines MathBackend\<T\>
  *     ("damp/math/c29_backend.hpp" is Damp's own, for TI's C29)

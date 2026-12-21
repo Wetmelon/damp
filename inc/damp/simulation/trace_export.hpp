@@ -40,8 +40,8 @@ namespace detail {
 /** @brief One column of a trace. */
 template<typename T>
 struct Column {
-    std::string    name{};
-    std::vector<T> value{};
+    std::string    name{};  ///< The column's header
+    std::vector<T> value{}; ///< Its value at each row
 };
 
 /**

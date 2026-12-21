@@ -141,15 +141,18 @@ public:
         return *this;
     }
 
-    [[nodiscard]] constexpr T*       data() { return data_ptr + offset; }
+    /** @brief Returns a pointer to the block's first entry; its rows are ParentCols apart. */
+    [[nodiscard]] constexpr T* data() { return data_ptr + offset; }
+    /** @brief Returns a pointer to the block's first entry, read-only; its rows are ParentCols apart. */
     [[nodiscard]] constexpr const T* data() const { return data_ptr + offset; }
 
-    /** @brief First element of this rectangle. */
+    /** @brief Returns a pointer to the block's first entry in the matrix's storage, where the span an alias check reads starts. */
     [[nodiscard]] constexpr const value_type* storage_first() const { return data_ptr + offset; }
 
     /**
-     * @brief Last element of this rectangle (inclusive). The span includes gaps when
-     * Cols < ParentCols.
+     * @brief Returns a pointer to the block's last entry in the matrix's storage (inclusive).
+     *
+     * The span from storage_first() includes the gaps between the block's rows when Cols < ParentCols.
      */
     [[nodiscard]] constexpr const value_type* storage_last() const {
         if constexpr (Rows == 0 || Cols == 0) {
@@ -157,7 +160,8 @@ public:
         }
         return data_ptr + offset + ((Rows - 1) * ParentCols) + (Cols - 1);
     }
-    /** @brief True when @p other may read this block's storage (conservative span test). */
+
+    /** @brief Returns whether @p other may read the block's storage, by a conservative test of the span. */
     template<typename M>
     [[nodiscard]] constexpr bool aliases(const M& other) const {
         if constexpr (Rows == 0 || Cols == 0) {

@@ -272,6 +272,8 @@ public:
         }
     }
 
+    // ---- limits -------------------------------------------------------------------------
+
     /** @brief Returns the inner law's limits, which are the cascade's: its command is the inner law's. */
     [[nodiscard]] constexpr auto limits() const
         requires ReadsLimits<Inner>
@@ -315,10 +317,13 @@ public:
         u_cmd_ = T{0};
         applied_ = T{0};
         cut_ = false;
+        tick_ = 0;
     }
 
     /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return u_cmd_; }
+
+    // ---- the laws -----------------------------------------------------------------------
 
     /** @brief Returns the outer law, to retune it or to read its state. */
     [[nodiscard]] constexpr Outer&       outer() { return outer_; }
@@ -454,13 +459,27 @@ struct SwitchedLimits {
 template<typename Normal, typename Experiment, typename Backup, typename T = float>
     requires SisoController<Normal, T> && SisoController<Experiment, T> && SisoController<Backup, T>
 class SwitchedController {
+    // ---- members ------------------------------------------------------------------------
+
+    Normal     normal_{};                 ///< The normal law
+    Experiment experiment_{};             ///< The experiment, for commissioning or autotuning
+    Backup     backup_{};                 ///< The backup law
+    SwitchMode mode_{SwitchMode::Normal}; ///< The law that drives the plant
+    T          last_u_{T{0}};             ///< The command the last step() returned, inject's, or the input track() recorded
+    T          applied_{T{0}};            ///< What the plant last received from the switch: a law switched in starts from it
+    bool       handover_{false};          ///< A law was switched in and has not ticked yet
+
 public:
+    // ---- constructors -------------------------------------------------------------------
+
     /** @brief Constructs a switch of three default-constructed laws, the normal one active. */
     constexpr SwitchedController() = default;
 
     /** @brief Switches between the laws @p n, @p e, and @p b, with the normal one active. */
     constexpr SwitchedController(const Normal& n, const Experiment& e, const Backup& b)
         : normal_(n), experiment_(e), backup_(b) {}
+
+    // ---- the mode -----------------------------------------------------------------------
 
     /** @brief Returns which law is active. */
     [[nodiscard]] constexpr SwitchMode mode() const { return mode_; }
@@ -481,6 +500,8 @@ public:
         on_active([](auto& law) { law.reset(); });
         handover_ = true;
     }
+
+    // ---- the tick -----------------------------------------------------------------------
 
     /**
      * @brief Runs one tick of the active law and returns its command.
@@ -554,8 +575,7 @@ public:
         }
     }
 
-    /** @brief Returns the command of the last `step()`, the one the last `inject()` set, or the input the last `track()` recorded. */
-    [[nodiscard]] constexpr T last_command() const { return last_u_; }
+    // ---- limits -------------------------------------------------------------------------
 
     /** @brief Returns the active law's limits on the command and on its move, unbounded for a law without them. */
     [[nodiscard]] constexpr SwitchedLimits<T> limits() const {
@@ -610,6 +630,11 @@ public:
         return true;
     }
 
+    // ---- state --------------------------------------------------------------------------
+
+    /** @brief Returns the command of the last `step()`, the one the last `inject()` set, or the input the last `track()` recorded. */
+    [[nodiscard]] constexpr T last_command() const { return last_u_; }
+
     /** @brief Returns whether all three laws run: each one's `valid()`, with a law that has none counted as running. */
     [[nodiscard]] constexpr bool valid() const { return detail::runs(normal_) && detail::runs(experiment_) && detail::runs(backup_); }
 
@@ -623,6 +648,8 @@ public:
         handover_ = false;
     }
 
+    // ---- the laws -----------------------------------------------------------------------
+
     // Documented in the class's Member table: a comment between these lines would break their alignment.
     [[nodiscard]] constexpr Normal&           normal() { return normal_; }
     [[nodiscard]] constexpr const Normal&     normal() const { return normal_; }
@@ -632,6 +659,8 @@ public:
     [[nodiscard]] constexpr const Backup&     backup() const { return backup_; }
 
 private:
+    // ---- the active law -----------------------------------------------------------------
+
     /** @brief Call @p f on the law of the active mode. */
     template<typename F>
     constexpr void on_active(F&& f) {
@@ -665,14 +694,6 @@ private:
                 break;
         }
     }
-
-    Normal     normal_{};
-    Experiment experiment_{};
-    Backup     backup_{};
-    SwitchMode mode_{SwitchMode::Normal};
-    T          last_u_{T{0}};    ///< The command the last step() returned, inject's, or the input track() recorded
-    T          applied_{T{0}};   ///< What the plant last received from the switch: a law switched in starts from it
-    bool       handover_{false}; ///< A law was switched in and has not ticked yet
 };
 
 } // namespace damp

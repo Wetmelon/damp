@@ -18,20 +18,25 @@
 namespace damp {
 
 /**
- * @brief Diagonal view of a square matrix
+ * @brief Reads and writes the diagonal of a square matrix in place, made by `A.diagonal()`.
  * @ingroup linear_algebra
  *
- * Provides non-owning access to the diagonal elements of a matrix.
+ * `d(i)` is entry (i, i). Assign a column of N entries to set the whole diagonal,
+ * `P.diagonal() = ColVec{1.0, 2.0, 3.0}`, and copy it out with `to_vector()`. As a matrix it
+ * reads as the diagonal matrix, 0 off the diagonal. It must not outlive its matrix.
  *
- * @tparam N Matrix dimension
- * @tparam T Element type
+ * @tparam N Size of the square matrix
+ * @tparam T Scalar, `const` for a read-only view
  */
 template<size_t N, typename T>
 struct Diagonal {
 private:
-    using Parent = damp::conditional_t<damp::is_const_v<T>, const Matrix<N, N, damp::remove_const_t<T>>, Matrix<N, N, damp::remove_const_t<T>>>; ///< const T: a read-only view
-    Parent*               mat_ptr{};
-    static constexpr bool is_const = damp::is_const_v<T>;
+    static constexpr bool is_const = damp::is_const_v<T>; ///< Whether the view is read-only (a const T)
+
+    /** @brief The matrix it views, const for a read-only view. */
+    using Parent = damp::conditional_t<is_const, const Matrix<N, N, damp::remove_const_t<T>>, Matrix<N, N, damp::remove_const_t<T>>>;
+
+    Parent* mat_ptr{}; ///< The matrix it views
 
 public:
     using value_type = damp::remove_const_t<T>;
@@ -193,18 +198,22 @@ public:
 };
 
 /**
- * @brief Non-owning row view of a matrix
+ * @brief Reads and writes one row of a matrix in place, made by `A.row(i)`.
  *
- * Lightweight slice: pointer to parent + row index. Contiguous in row-major
- * storage. @c MatrixLike (1 × Cols).
+ * `r(j)` and `r[j]` are entry j of the row. Assign a row or a column of Cols entries to write
+ * it, `A.row(2) = RowVec{0.0, 0.0, 5.0}`, and copy it out with `to_vector()`. As a matrix it is
+ * 1 × Cols. It must not outlive its matrix.
  */
 template<size_t Rows, size_t Cols, typename T>
 struct RowView {
 private:
-    using Parent = damp::conditional_t<damp::is_const_v<T>, const Matrix<Rows, Cols, damp::remove_const_t<T>>, Matrix<Rows, Cols, damp::remove_const_t<T>>>; ///< const T: a read-only view
-    Parent*               mat_ptr{};
-    size_t                row_index{};
-    static constexpr bool is_const = damp::is_const_v<T>;
+    static constexpr bool is_const = damp::is_const_v<T>; ///< Whether the view is read-only (a const T)
+
+    /** @brief The matrix it views, const for a read-only view. */
+    using Parent = damp::conditional_t<is_const, const Matrix<Rows, Cols, damp::remove_const_t<T>>, Matrix<Rows, Cols, damp::remove_const_t<T>>>;
+
+    Parent* mat_ptr{};   ///< The matrix it views
+    size_t  row_index{}; ///< The row, from 0
 
 public:
     using value_type = damp::remove_const_t<T>;
@@ -322,18 +331,22 @@ public:
 };
 
 /**
- * @brief Non-owning column view of a matrix
+ * @brief Reads and writes one column of a matrix in place, made by `A.col(j)`.
  *
- * Lightweight slice: pointer to parent + column index. Strided in row-major
- * storage (strided / non-contiguous). @c MatrixLike (Rows × 1).
+ * `c(i)` and `c[i]` are entry i of the column. Assign a column or a row of Rows entries to write
+ * it, `A.col(0) = ColVec{1.0, 2.0}`, and copy it out with `to_vector()`. As a matrix it is
+ * Rows × 1. Its entries are a row apart in the matrix's storage. It must not outlive its matrix.
  */
 template<size_t Rows, size_t Cols, typename T>
 struct ColView {
 private:
-    using Parent = damp::conditional_t<damp::is_const_v<T>, const Matrix<Rows, Cols, damp::remove_const_t<T>>, Matrix<Rows, Cols, damp::remove_const_t<T>>>; ///< const T: a read-only view
-    Parent*               mat_ptr{};
-    size_t                col_index{};
-    static constexpr bool is_const = damp::is_const_v<T>;
+    static constexpr bool is_const = damp::is_const_v<T>; ///< Whether the view is read-only (a const T)
+
+    /** @brief The matrix it views, const for a read-only view. */
+    using Parent = damp::conditional_t<is_const, const Matrix<Rows, Cols, damp::remove_const_t<T>>, Matrix<Rows, Cols, damp::remove_const_t<T>>>;
+
+    Parent* mat_ptr{};   ///< The matrix it views
+    size_t  col_index{}; ///< The column, from 0
 
 public:
     using value_type = damp::remove_const_t<T>;

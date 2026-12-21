@@ -172,7 +172,7 @@ TEST_CASE("ActuatorLimits and ActuatorRateLimits are the QP and the commands MPC
     CHECK(a.F_x(0, 0) == doctest::Approx(3.8500000000000005).epsilon(1e-12));
     CHECK(a.F_x(0, 1) == doctest::Approx(3.0250000000000004).epsilon(1e-12));
     CHECK(a.F_x(0, 2) == doctest::Approx(1.2666500000000005).epsilon(1e-12));
-    //! The first rows of Δu (0) and of u (NZ = 4), each both limits, on the input's scale, its range 1.
+    //! The first rows of Δu (0) and of u (NMOVES = 4), each both limits, on the input's scale, its range 1.
     CHECK(a.scale_u(0) == 1.0);
     CHECK(a.b_bound.upper(0) == doctest::Approx(0.2).epsilon(1e-15));
     CHECK(a.b_bound.lower(0) == doctest::Approx(-0.2).epsilon(1e-15));
@@ -1093,7 +1093,7 @@ TEST_CASE("ActuatorRateLimits: the QP has its 2·NC·NU rows on Δu only with on
         REQUIRE(with.success);
         using A = std::remove_cvref_t<decltype(without.mpc)>;
         using B = std::remove_cvref_t<decltype(with.mpc)>;
-        static_assert(A::NZR == 0 && B::NZR == A::NZ && B::NI == A::NI + A::NZ);
+        static_assert(A::NZR == 0 && B::NZR == A::NMOVES && B::NI == A::NI + A::NMOVES);
         static_assert(decltype(make(without))::NI1 == A::NI1 && decltype(make(with))::NI1 == B::NI1);
         //! The same formulas in two instantiations: they may round apart under -ffast-math, by a few ulps.
         CHECK((without.mpc.H - with.mpc.H).norm() <= 1e-13 * with.mpc.H.norm());

@@ -295,7 +295,8 @@ template<size_t NX, typename T>
  */
 template<size_t N, typename T>
 struct PlacedPoles {
-    static constexpr size_t          listed = N;                            ///< The poles it lists
+    static constexpr size_t listed = N; ///< The poles it lists
+
     damp::array<damp::complex<T>, N> poles{};                               ///< The poles listed, in the time domain of the plant
     damp::array<size_t, N>           chain{};                               ///< The Jordan chain each pole belongs to, numbered from 1; 0: the design chooses the least defective structure of that pole
     JordanObjective                  objective{JordanObjective::Separated}; ///< What the free part of the eigenvectors is spent on
@@ -437,6 +438,10 @@ template<typename E, size_t NX, size_t NU, typename T>
  */
 template<size_t NX, size_t NU, typename E>
 struct Eigenstructure {
+    static constexpr size_t kParts = damp::is_floating_point_v<E> ? 1 : 2; ///< A parameter entry's real numbers
+    static constexpr size_t kMaxFlat = kParts * NU * NX;                   ///< The most real numbers the parameters are
+    using Flat = damp::array<scalar_type_t<E>, kMaxFlat>;                  ///< The parameters as real numbers, kParts·NU a vector
+
     damp::array<Eigenspace<NX, NU, E>, NX> space{};    ///< One per distinct pole
     size_t                                 spaces{0};  ///< How many
     damp::array<size_t, NX>                of{};       ///< Vector p's Eigenspace
@@ -447,10 +452,6 @@ struct Eigenstructure {
     size_t                                 vectors{0}; ///< How many vectors
     size_t                                 columns{0}; ///< Columns of V they fill
     damp::array<size_t, NU>                degrees{};  ///< Degrees of the loop's invariant polynomials, the largest first: the i-th takes the i-th longest chain of every pole
-
-    static constexpr size_t kParts = damp::is_floating_point_v<E> ? 1 : 2; ///< A parameter entry's real numbers
-    static constexpr size_t kMaxFlat = kParts * NU * NX;                   ///< The most real numbers the parameters are
-    using Flat = damp::array<scalar_type_t<E>, kMaxFlat>;                  ///< The parameters as real numbers, kParts·NU a vector
 
     /** @brief The parameters a search moves, as real numbers. */
     [[nodiscard]] constexpr Flat flat() const {
@@ -711,7 +712,10 @@ template<size_t NU, size_t NX, typename T>
         }
         if (pair) {
             at.pair = true;
-            if (!gather(damp::conj(at.lambda), conjugate) || conjugate.multiplicity != at.multiplicity || conjugate.chains != at.chains || !same_block_orders(at.orders, conjugate.orders, at.chains)) {
+            if (
+                !gather(damp::conj(at.lambda), conjugate) || conjugate.multiplicity != at.multiplicity || conjugate.chains != at.chains
+                || !same_block_orders(at.orders, conjugate.orders, at.chains)
+            ) {
                 return damp::nullopt; // a real K mirrors the structure at λ onto λ̄
             }
         }
@@ -1574,7 +1578,14 @@ template<typename E, size_t NX, size_t NU, typename T>
         return damp::nullopt;
     }
     if (request.objective != JordanObjective::Separated) {
-        SearchedObjective<NX, NU, E> objective{.A = A.template as<E>(), .B = B.template as<E>(), .weight = request.objective_weight, .condition = request.objective == JordanObjective::ConditionNumber};
+        SearchedObjective<NX, NU, E> objective{
+            .A = damp::as<E>(plant_A),
+            .B = damp::as<E>(plant_B),
+            .states = units.states,
+            .inputs = units.inputs,
+            .weight = request.objective_weight,
+            .condition = request.objective == JordanObjective::ConditionNumber
+        };
         for (size_t i = 0; i < NX; ++i) {
             const T m = damp::abs(request.poles[i]);
             objective.lambda2 += m * m;

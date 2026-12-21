@@ -176,7 +176,8 @@ concept takes_design = damp::is_same_v<P, NoPart> || requires(P& law, const D& d
  *        the design has one
  */
 template<typename P, typename D, typename T>
-concept takes_design_gains = requires(P& law, const D& design) { law.set_gains(design.template as<T>().gains); } && (!requires(const D& design) { design.Ts; } || requires(const P& law) { law.sample_time(); });
+concept takes_design_gains = requires(P& law, const D& design) { law.set_gains(design.template as<T>().gains); }
+                          && (!requires(const D& design) { design.Ts; } || requires(const P& law) { law.sample_time(); });
 
 /** @brief A part a redesign of type @p D retunes. */
 template<typename P, typename D, typename T>

@@ -250,27 +250,29 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *
  * @return nullopt where the loop has no such steady state (a pole at 1)
  */
-template<size_t NXF, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NK, size_t NI>
-[[nodiscard]] constexpr damp::optional<Matrix<NXF + NU, NI, T>> integrators_steady_state(const StateSpace<NXF, NU, NY, T, NW, NV>& model, const Matrix<NU, NK, T>& K, const Matrix<NI, NY, T>& Ci) {
+template<size_t NXE, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NK, size_t NI>
+[[nodiscard]] constexpr damp::optional<Matrix<NXE + NU, NI, T>> integrators_steady_state(
+    const StateSpace<NXE, NU, NY, T, NW, NV>& model, const Matrix<NU, NK, T>& K, const Matrix<NI, NY, T>& Ci
+) {
     constexpr size_t   NXL = NK - NI;
-    Matrix<NU, NXF, T> Kx{};
-    Kx.template block<NU, NXL>(0, 0) = K.template block<NU, NXL>(0, 0);
-    const Matrix<NU, NI, T>   Ki = K.template block<NU, NI>(0, NXL);
-    const Matrix<NXF, NXF, T> Ac = model.A - (model.B * Kx);
-    const Matrix<NI, NXF, T>  Cc = Ci * Matrix<NY, NXF, T>(model.C - (model.D * Kx));
-    const Matrix<NXF, NI, T>  Bi = -(model.B * Ki);
+    Matrix<NU, NXE, T> Kx{};
+    mat::block<NU, NXL>(Kx, 0, 0) = mat::block<NU, NXL>(K, 0, 0);
+    const Matrix<NU, NI, T>   Ki = mat::block<NU, NI>(K, 0, NXL);
+    const Matrix<NXE, NXE, T> Ac = model.A - (model.B * Kx);
+    const Matrix<NI, NXE, T>  Cc = Ci * Matrix<NY, NXE, T>(model.C - (model.D * Kx));
+    const Matrix<NXE, NI, T>  Bi = -(model.B * Ki);
     const Matrix<NI, NI, T>   Di = -(Ci * Matrix<NY, NI, T>(model.D * Ki));
-    Matrix<NXF + NI, NI, T>   rhs{};
-    rhs.template block<NI, NI>(NXF, 0) = Matrix<NI, NI, T>::identity();
+    Matrix<NXE + NI, NI, T>   rhs{};
+    mat::block<NI, NI>(rhs, NXE, 0) = Matrix<NI, NI, T>::identity();
     const auto z = mat::solve(target_system(Ac, Bi, Cc, Di), rhs);
     if (!z) {
         return damp::nullopt;
     }
-    const Matrix<NXF, NI, T> x = z.value().template block<NXF, NI>(0, 0);
-    const Matrix<NI, NI, T>  xi = z.value().template block<NI, NI>(NXF, 0);
-    Matrix<NXF + NU, NI, T>  out{};
-    out.template block<NXF, NI>(0, 0) = x;
-    out.template block<NU, NI>(NXF, 0) = -((Kx * x) + (Ki * xi));
+    const Matrix<NXE, NI, T> x = mat::block<NXE, NI>(z.value(), 0, 0);
+    const Matrix<NI, NI, T>  xi = mat::block<NI, NI>(z.value(), NXE, 0);
+    Matrix<NXE + NU, NI, T>  out{};
+    mat::block<NXE, NI>(out, 0, 0) = x;
+    mat::block<NU, NI>(out, NXE, 0) = -((Kx * x) + (Ki * xi));
     return out;
 }
 
@@ -288,16 +290,16 @@ template<size_t NXF, size_t NU, size_t NY, typename T, size_t NW, size_t NV, siz
  * @return Refused with DesignStatus::invalid_parameter for a weight that is not finite, and with
  *         singular for a loop the integrators bring to no steady state
  */
-template<size_t NXF, size_t NU, size_t ND, size_t NZ, typename T, size_t NY, size_t NW, size_t NV, size_t NK, size_t NI>
-[[nodiscard]] constexpr SteadyStateTargetResult<NXF, NU, ND, NZ, T> integrators_share(
-    SteadyStateTargetResult<NXF, NU, ND, NZ, T> target,
+template<size_t NXE, size_t NU, size_t ND, size_t NZ, typename T, size_t NY, size_t NW, size_t NV, size_t NK, size_t NI>
+constexpr SteadyStateTargetResult<NXE, NU, ND, NZ, T> integrators_share(
+    SteadyStateTargetResult<NXE, NU, ND, NZ, T> target,
     const damp::array<size_t, NI>&              integrated,
     T                                           weight,
-    const StateSpace<NXF, NU, NY, T, NW, NV>&   model,
+    const StateSpace<NXE, NU, NY, T, NW, NV>&   model,
     const Matrix<NU, NK, T>&                    K,
     const Matrix<NI, NY, T>&                    Ci
 ) {
-    using Result = SteadyStateTargetResult<NXF, NU, ND, NZ, T>;
+    using Result = SteadyStateTargetResult<NXE, NU, ND, NZ, T>;
     if (!target.success) {
         return target;
     }
@@ -312,7 +314,7 @@ template<size_t NXF, size_t NU, size_t ND, size_t NZ, typename T, size_t NY, siz
             return refused<Result>(DesignStatus::singular);
         }
         for (size_t i = 0; i < NI; ++i) {
-            for (size_t k = 0; k < NXF + NU; ++k) {
+            for (size_t k = 0; k < NXE + NU; ++k) {
                 target.target_y_ref(k, integrated[i]) -= (T{1} - weight) * (*alone)(k, i);
             }
         }
@@ -364,8 +366,76 @@ template<typename Result, LqShape L, typename T, typename Fade, size_t NY = 0>
         } else {
             return refused<Result>(DesignStatus::not_converged); // no SVD of the gain
         }
+        if (pairing.paired) {
+            if (const auto map = paired_map(law.K, pairing.paired_inputs)) {
+                law.integral.paired = *map; // both anti-windups take each input's excess off its own integrator
+            } else {
+                return refused<Result>(DesignStatus::bad_index_lists); // an input out of range or twice, or one its integrator does not move
+            }
+        }
     }
     return law;
+}
+
+/**
+ * @brief designed()'s filter: @p filter's design on the sampled model @p m, the measured
+ *        disturbance's channel @p Bm a known input after u, about @p point where the design takes
+ *        one, starting at @p start (NoEstimator where @p filter is Unset: a measured state).
+ */
+template<Domain D, typename Sys, typename T, typename Filter, typename Spec, typename Delay, typename Model, typename Channel, typename Point, typename Start>
+[[nodiscard]] constexpr auto designed_filter(
+    const Sys& sys, T Ts, const Filter& filter, const Spec& spec, const Delay& delay, const Model& m, const Channel& Bm, const Point& point, const Start& start
+) {
+    if constexpr (!is_unset<Filter>) {
+        const auto f = with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &m), Bm); // d a known input after u
+        if constexpr (has_point<Point>) {
+            return with_start(with_operating_point<input_delay_states<Delay>>(f, point), start); // its readings and inputs absolute, about the point
+        } else {
+            return with_start(f, start);
+        }
+    } else {
+        static_cast<void>(sys);
+        static_cast<void>(Ts);
+        static_cast<void>(filter);
+        static_cast<void>(spec);
+        static_cast<void>(delay);
+        static_cast<void>(m);
+        static_cast<void>(Bm);
+        static_cast<void>(point);
+        static_cast<void>(start);
+        return NoEstimator{};
+    }
+}
+
+/**
+ * @brief designed()'s target, about no point: the steady state for @p spec's held outputs on the
+ *        sampled model @p m, under the measured disturbance's channel @p Bm (NM > 0), its integrated
+ *        entries @p share.integrated taken over by the integrators (integrators_share) where the law
+ *        @p K designed (@p designed).
+ */
+template<
+    Domain D, size_t NM, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, typename Spec, typename Delay, typename Model, typename Channel,
+    typename Share, size_t NK>
+[[nodiscard]] constexpr auto designed_target(
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Spec& spec, const Delay& delay, const Model& m, const Channel& Bm, const Share& share,
+    const Integrators<NI, NY, T>& integ, bool designed, const Matrix<NU, NK, T>& K
+) {
+    const auto whole = [&] {
+        if constexpr (NM == 0) {
+            static_cast<void>(Bm);
+            return target_design<D>(sys, Ts, spec, delay, Matrix<NX + delay_states<Delay, NU, NY>, 0, T>{}, &m, share.corrected);
+        } else {
+            return measured_target<D>(sys, Ts, spec, Bm, delay, m, share.corrected);
+        }
+    }();
+    if constexpr (NI > 0) {
+        return designed ? integrators_share(whole, share.integrated, integ.reference_weight, m.law, K, integ.Ci) : whole;
+    } else {
+        static_cast<void>(integ);
+        static_cast<void>(designed);
+        static_cast<void>(K);
+        return whole;
+    }
 }
 
 /**
@@ -457,20 +527,7 @@ template<
         out.integrated_entries = share.integrated;
     }
     if constexpr (kTarget) {
-        const auto target = [&] {
-            const auto whole = [&] {
-                if constexpr (NM == 0) {
-                    return target_design<D>(sys, Ts, spec, delay, Matrix<NX + delay_states<Delay, NU, NY>, 0, T>{}, &m, share.corrected);
-                } else {
-                    return measured_target<D>(sys, Ts, spec, Bm, delay, m, share.corrected);
-                }
-            }();
-            if constexpr (NI > 0) {
-                return out.success ? integrators_share(whole, share.integrated, integ.reference_weight, m.law, out.K, integ.Ci) : whole;
-            } else {
-                return whole;
-            }
-        }();
+        const auto target = designed_target<D, NM>(sys, Ts, spec, delay, m, Bm, share, integ, out.success, out.K);
         if constexpr (has_point<Point>) {
             out.target = target_at_point<input_delay_states<Delay>>(target, held, point); // absolute about the point, as design::detail::steady_state_target's
         } else {

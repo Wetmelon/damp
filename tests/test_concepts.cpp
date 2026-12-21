@@ -112,7 +112,7 @@ concept ControlsWith = requires(C c, const A&... a) { c.control(a...); };
 template<typename C, typename... A>
 concept StepsWith = requires(C c, const A&... a) { c.step(a...); };
 
-using MpcMdLaw = MPC<2, 1, 1, 10, 4, 1, double>; // design::mpc with design::MeasuredDisturbance, one channel
+using MpcMdLaw = MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nz = 1, .nm = 1}, double>; // design::mpc with design::MeasuredDisturbance, one channel
 
 using X2 = ColVec<2, double>; // x, x_ref
 using V1 = ColVec<1, double>; // u_ref, y, r, d

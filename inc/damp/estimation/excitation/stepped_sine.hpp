@@ -297,12 +297,13 @@ private:
         finished_ = false;
     }
 
-    design::SteppedSineConfig<NFreq, T> config_{};
-    T                                   Ts_{T{0}};
-    size_t                              k_{0}; ///< Samples emitted at the active frequency
-    size_t                              index_{0};
-    bool                                valid_{false};
-    bool                                finished_{false};
+    design::SteppedSineSpec<NFreq, T> spec_{};          ///< The frequencies, the amplitude, and the periods run at each
+    damp::array<size_t, NFreq>        samples_{};       ///< Samples run at each frequency
+    T                                 Ts_{T{0}};        ///< [s] The period of step()
+    size_t                            k_{0};            ///< Samples emitted at the active frequency
+    size_t                            index_{0};        ///< The frequency running
+    bool                              valid_{false};    ///< Built from a successful design
+    bool                              finished_{false}; ///< Every frequency has run
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

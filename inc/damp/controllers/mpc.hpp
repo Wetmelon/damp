@@ -636,6 +636,55 @@ template<typename T>
     return s;
 }
 
+namespace detail {
+
+/**
+ * @brief Which of the poles @p values form an integrator cluster, @p rel = ε·‖A‖ the roundoff of
+ *        computing them
+ *
+ * An m-fold defective unit eigenvalue (an integrator chain) is computed only to O(rel^(1/m)): a
+ * triple integrator's poles land 1e-6 off 1 in double, and reading them as a slow stable pole
+ * suggests an absurd NP. Their mean is accurate, so the m poles nearest 1 form an integrator cluster
+ * when they lie within 4·NX·rel^(1/m) of 1 and their mean within 4·NX·√rel; the largest such m is
+ * the cluster.
+ */
+template<size_t NX, typename T>
+[[nodiscard]] constexpr damp::array<bool, NX> integrator_poles(const damp::array<damp::complex<T>, NX>& values, T rel) {
+    damp::array<size_t, NX> order{};
+    damp::array<T, NX>      dist{};
+    for (size_t i = 0; i < NX; ++i) {
+        order[i] = i;
+        dist[i] = damp::abs(values[i] - T{1});
+    }
+    for (size_t i = 1; i < NX; ++i) {
+        for (size_t j = i; j > 0 && dist[order[j]] < dist[order[j - 1]]; --j) {
+            damp::swap(order[j], order[j - 1]);
+        }
+    }
+    size_t cluster = 0;
+    if (rel > T{0}) {
+        const T band_scale = T{4} * static_cast<T>(NX);
+        for (size_t m = NX; m > 0 && cluster == 0; --m) {
+            damp::complex<T> mean{};
+            for (size_t k = 0; k < m; ++k) {
+                mean += values[order[k]];
+            }
+            mean = mean / static_cast<T>(m);
+            const T spread = band_scale * damp::exp(damp::log(rel) / static_cast<T>(m));
+            if (dist[order[m - 1]] <= spread && damp::abs(mean - T{1}) <= band_scale * damp::sqrt(rel)) {
+                cluster = m;
+            }
+        }
+    }
+    damp::array<bool, NX> integrator{};
+    for (size_t k = 0; k < cluster; ++k) {
+        integrator[order[k]] = true;
+    }
+    return integrator;
+}
+
+} // namespace detail
+
 /**
  * @brief Suggests an MPC's horizons from the slowest stable time constant of a discrete plant.
  *
@@ -670,42 +719,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     }
 
     const auto eig = mat::compute_eigenvalues(sys.A);
-    //! An m-fold defective unit eigenvalue (an integrator chain) is computed only to
-    //! O((eps·‖A‖)^(1/m)): a triple integrator's poles land 1e-6 off 1 in double, and reading
-    //! them as a slow stable pole suggests an absurd NP. Their mean is accurate, so the m poles
-    //! nearest 1 form an integrator cluster when they lie within 4·NX·(eps·‖A‖)^(1/m) of 1 and
-    //! their mean within 4·NX·√(eps·‖A‖); the largest such m is skipped.
-    const T                 rel = eps<T>() * sys.A.norm();
-    damp::array<size_t, NX> order{};
-    damp::array<T, NX>      dist{};
-    for (size_t i = 0; i < NX; ++i) {
-        order[i] = i;
-        dist[i] = damp::abs(eig.values[i] - T{1});
-    }
-    for (size_t i = 1; i < NX; ++i) {
-        for (size_t j = i; j > 0 && dist[order[j]] < dist[order[j - 1]]; --j) {
-            damp::swap(order[j], order[j - 1]);
-        }
-    }
-    size_t cluster = 0;
-    if (rel > T{0}) {
-        const T band_scale = T{4} * static_cast<T>(NX);
-        for (size_t m = NX; m > 0 && cluster == 0; --m) {
-            damp::complex<T> mean{};
-            for (size_t k = 0; k < m; ++k) {
-                mean += eig.values[order[k]];
-            }
-            mean = mean / static_cast<T>(m);
-            const T spread = band_scale * damp::exp(damp::log(rel) / static_cast<T>(m));
-            if (dist[order[m - 1]] <= spread && damp::abs(mean - T{1}) <= band_scale * damp::sqrt(rel)) {
-                cluster = m;
-            }
-        }
-    }
-    damp::array<bool, NX> integrator{};
-    for (size_t k = 0; k < cluster; ++k) {
-        integrator[order[k]] = true;
-    }
+    const auto integrator = detail::integrator_poles(eig.values, eps<T>() * sys.A.norm());
 
     T tau_max = T{0};
     for (size_t i = 0; i < NX; ++i) {
@@ -899,7 +913,9 @@ public:
      */
     template<typename Observer>
         requires(detail::mpc_estimator_traits<Estimator>::template built_from<Observer>)
-    constexpr explicit MPC(const design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult, NID, NH, (OP ? NY : 0)>& result, const Solver& solver = Solver{}) : Core(result, solver) {}
+    constexpr explicit MPC(
+        const design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult>& result, const Solver& solver = Solver{}
+    ) : Core(result, solver) {}
 
     /** @brief Takes the measurement @p m: the plant's state, or its outputs with an estimator. */
     constexpr void update(const ColVec<NYM, T>& m) { Core::update(m); }

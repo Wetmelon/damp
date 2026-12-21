@@ -157,16 +157,39 @@ namespace damp {
  * @see "Solving Ordinary Differential Equations II" (Hairer & Wanner, 1996), §IV.2 (RK4 stability function)
  * @see "Fast triangular formulation of the square root filter" (Carlson, 1973), AIAA Journal 11(9)
  *
- * @tparam Model The model ẋ = f(x, u): a struct with a call operator, or a lambda's type.
+ * @tparam Model The model ẋ = f(x, u), or xₖ₊₁ = f(xₖ, uₖ) with a sample_time(): a struct with a call
+ *               operator, or a lambda's type.
  * @tparam T     Scalar type (default: the model's).
  */
 template<typename Model, typename T = detail::model_shape<Model>::scalar>
     requires detail::shaped_model<Model> && Dynamics<Model, detail::model_shape<Model>::states, detail::model_shape<Model>::inputs, T>
 struct ExtendedKalmanFilter {
-    static constexpr size_t NX = detail::model_shape<Model>::states; ///< States
-    static constexpr size_t NU = detail::model_shape<Model>::inputs; ///< Inputs
+    static constexpr size_t NX = detail::model_shape<Model>::states;        ///< States
+    static constexpr size_t NU = detail::model_shape<Model>::inputs;        ///< Inputs
+    static constexpr bool   discrete = detail::declares_sample_time<Model>; ///< Whether the model is a step xₖ₊₁ = f(xₖ, uₖ) (DiscreteDynamics)
 
-    using Noise = design::KalmanNoise<NX, 0, T>; ///< The process noise: a density on ẋ, NX × NX; no measurement (each reading brings its R)
+    using Noise = design::KalmanNoise<NX, 0, T>; ///< The process noise, NX × NX: a density on ẋ, or a covariance per step on a discrete model; no measurement (each reading brings its R)
+
+private:
+    // ---- members ------------------------------------------------------------------------
+
+    Model                    model_{};                       ///< Dynamics ẋ = f(x, u), or xₖ₊₁ = f(xₖ, uₖ)
+    ColVec<NX, T>            x_{};                           ///< Estimate
+    Matrix<NX, NX, T>        S_{};                           ///< Lower-triangular factor of the estimate covariance, P = S Sᵀ
+    Matrix<NX, NX, T>        Qc_{};                          ///< Process-noise density on ẋ, or covariance per step on a discrete model
+    Matrix<NX, NX, T>        Gamma_{};                       ///< Γ, Γ Γᵀ = Q_c·Ts/2, or Q_d on a discrete model, lower triangular, factored once
+    T                        Ts_{};                          ///< Sample time [s]
+    UpdateStatus             last_status_{UpdateStatus::ok}; ///< What the last measurement update did
+    detail::InnovationFit<T> fit_{};                         ///< The NIS and the spread of the last reading taken or rejected
+    ColVec<NU, T>            u_{};                           ///< The input the last predict held, for the readings' h
+    bool                     model_valid_{false};            ///< A Ts finite and positive and a density that factors
+    bool                     covariance_valid_{true};        ///< P₀ factored, at construction or the last reset(x0, P0), and every predict since carried
+    ColVec<NX, T>            x0_{};                          ///< The estimate it was constructed with, which reset() returns to
+    Matrix<NX, NX, T>        S0_{};                          ///< The factor of the covariance it was constructed with, S₀ S₀ᵀ = P₀, which reset() returns to
+    bool                     start_valid_{true};             ///< P₀ factored at construction: what valid() returns to on reset()
+
+public:
+    // ---- constructors -------------------------------------------------------------------
 
     /** @brief Constructs a filter with no model, which is not `valid()` until it is assigned one. */
     constexpr ExtendedKalmanFilter() = default;
@@ -356,17 +379,25 @@ struct ExtendedKalmanFilter {
      */
     constexpr void set_state(const ColVec<NX, T>& x_new) { x_ = x_new; }
 
-    /** @brief Forgets the last input and the last status, with the estimate and its covariance kept. */
+    /**
+     * @brief Restarts the filter from the estimate and the covariance it was constructed with, and forgets the
+     *        last input, the last status, and the last reading's NIS.
+     *
+     * The filter holds that start, x₀ and the factor of P₀, NX + NX² scalars, so the restart factors nothing.
+     * A filter whose P₀ did not factor is not `valid()` again after it. `reset(x0, P0)` restarts it elsewhere.
+     */
     constexpr void reset() {
-        u_ = ColVec<NU, T>{};
-        last_status_ = UpdateStatus::ok;
+        x_ = x0_;
+        S_ = Matrix<NX, NX, T>(S0_); // a temporary: a copy into a constinit member is not a constant expression
+        covariance_valid_ = start_valid_;
+        forget();
     }
 
     /**
      * @brief Restarts the filter from an estimate and its covariance, with the model and the noise kept.
      *
-     * The last input and the last status are forgotten. A covariance that is not positive semidefinite and
-     * finite does not compile when constant-evaluated. At run time the covariance becomes the identity, and
+     * The last input and the last status are forgotten, and the start that `reset()` returns to is kept. A
+     * covariance that is not positive semidefinite and finite does not compile when constant-evaluated. At run time the covariance becomes the identity, and
      * `valid()` is false until a reset with a good one.
      *
      * @param x0 The estimate.

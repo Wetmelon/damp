@@ -125,15 +125,25 @@ template<size_t NZ = 0, size_t NDW = 0, typename T = double>
 struct InputDisturbance {
     using option_kind = kind::Disturbance; ///< Design option kind
     // An array, so bare braces give NZ.
-    size_t              outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once (left out: every tracked output)
-    Matrix<NDW, NDW, T> walk{};        ///< Random walk q of d (ND × ND, positive definite): (units of u)²/s on a continuous plant, per step on a discrete one. A Kalman filter's design does not compile without it
+    size_t outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once (left out: every tracked output)
+
+    /**
+     * @brief Random walk q of d (ND × ND, positive definite): (units of u)²/s on a continuous plant, per
+     *        step on a discrete one. A Kalman filter's design does not compile without it.
+     */
+    Matrix<NDW, NDW, T> walk{};
 };
 
 /** @brief Input disturbance holding all tracked outputs offset-free (no explicit output list). */
 template<size_t NDW, typename T>
 struct InputDisturbance<0, NDW, T> {
     using option_kind = kind::Disturbance; ///< Design option kind
-    Matrix<NDW, NDW, T> walk{};            ///< Random walk q of d (ND × ND, positive definite): (units of u)²/s on a continuous plant, per step on a discrete one. A Kalman filter's design does not compile without it
+
+    /**
+     * @brief Random walk q of d (ND × ND, positive definite): (units of u)²/s on a continuous plant, per
+     *        step on a discrete one. A Kalman filter's design does not compile without it.
+     */
+    Matrix<NDW, NDW, T> walk{};
 };
 
 /** @brief InputDisturbance{0, 2}: NZ from the indices, as TrackedOutputs{0, 2}. */
@@ -181,15 +191,25 @@ template<size_t NZ = 0, size_t NDW = 0, typename T = double>
 struct OutputDisturbance {
     using option_kind = kind::Disturbance; ///< Design option kind
     // An array, so bare braces give NZ.
-    size_t              outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once (left out: every tracked output)
-    Matrix<NDW, NDW, T> walk{};        ///< Random walk q of d (ND × ND, positive definite): (units of y)²/s on a continuous plant, per step on a discrete one. A Kalman filter's design does not compile without it
+    size_t outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once (left out: every tracked output)
+
+    /**
+     * @brief Random walk q of d (ND × ND, positive definite): (units of y)²/s on a continuous plant, per
+     *        step on a discrete one. A Kalman filter's design does not compile without it.
+     */
+    Matrix<NDW, NDW, T> walk{};
 };
 
 /** @brief Output disturbance holding all tracked outputs offset-free (no explicit output list). */
 template<size_t NDW, typename T>
 struct OutputDisturbance<0, NDW, T> {
     using option_kind = kind::Disturbance; ///< Design option kind
-    Matrix<NDW, NDW, T> walk{};            ///< Random walk q of d (ND × ND, positive definite): (units of y)²/s on a continuous plant, per step on a discrete one. A Kalman filter's design does not compile without it
+
+    /**
+     * @brief Random walk q of d (ND × ND, positive definite): (units of y)²/s on a continuous plant, per
+     *        step on a discrete one. A Kalman filter's design does not compile without it.
+     */
+    Matrix<NDW, NDW, T> walk{};
 };
 
 /** @brief OutputDisturbance{0, 2}: NZ from the indices, as TrackedOutputs{0, 2}. */
@@ -235,15 +255,25 @@ template<size_t NZ = 0, size_t NDW = 0, typename T = double>
 struct PlantDisturbance {
     using option_kind = kind::Disturbance; ///< Design option kind
     // An array, so bare braces give NZ.
-    size_t              outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once (left out: every tracked output)
-    Matrix<NDW, NDW, T> walk{};        ///< Random walk q of d (ND × ND, positive definite): (units of d)²/s on a continuous plant, per step on a discrete one. A Kalman filter's design does not compile without it
+    size_t outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once (left out: every tracked output)
+
+    /**
+     * @brief Random walk q of d (ND × ND, positive definite): (units of d)²/s on a continuous plant, per
+     *        step on a discrete one. A Kalman filter's design does not compile without it.
+     */
+    Matrix<NDW, NDW, T> walk{};
 };
 
 /** @brief Plant disturbance holding all tracked outputs offset-free (no explicit output list). */
 template<size_t NDW, typename T>
 struct PlantDisturbance<0, NDW, T> {
     using option_kind = kind::Disturbance; ///< Design option kind
-    Matrix<NDW, NDW, T> walk{};            ///< Random walk q of d (ND × ND, positive definite): (units of d)²/s on a continuous plant, per step on a discrete one. A Kalman filter's design does not compile without it
+
+    /**
+     * @brief Random walk q of d (ND × ND, positive definite): (units of d)²/s on a continuous plant, per
+     *        step on a discrete one. A Kalman filter's design does not compile without it.
+     */
+    Matrix<NDW, NDW, T> walk{};
 };
 
 /** @brief PlantDisturbance{0, 2}: NZ from the indices, as TrackedOutputs{0, 2}. */
@@ -307,8 +337,13 @@ struct CustomDisturbance {
     Matrix<NX, ND, T>       Bd{};          ///< B_d (NX × ND): how d enters the plant's state update, in the plant's time domain
     Matrix<NY, ND, T>       Cd{};          ///< C_d (NY × ND): how d enters the readings directly (left out: zero)
     // An array, so bare braces give NZ.
-    size_t              outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once (left out: every tracked output)
-    Matrix<NDW, NDW, T> walk{};        ///< Random walk q of d (ND × ND, positive definite): (units of d)²/s on a continuous plant, per step on a discrete one. A Kalman filter's design does not compile without it
+    size_t outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once (left out: every tracked output)
+
+    /**
+     * @brief Random walk q of d (ND × ND, positive definite): (units of d)²/s on a continuous plant, per
+     *        step on a discrete one. A Kalman filter's design does not compile without it.
+     */
+    Matrix<NDW, NDW, T> walk{};
 };
 
 /** @brief Custom disturbance holding all tracked outputs offset-free (no explicit output list). */
@@ -319,7 +354,12 @@ struct CustomDisturbance<NX, NY, ND, 0, T, NDW> {
     static constexpr size_t nd = ND;       ///< Disturbance state count
     Matrix<NX, ND, T>       Bd{};          ///< B_d (NX × ND): how d enters the plant's state update, in the plant's time domain
     Matrix<NY, ND, T>       Cd{};          ///< C_d (NY × ND): how d enters the readings directly (left out: zero)
-    Matrix<NDW, NDW, T>     walk{};        ///< Random walk q of d (ND × ND, positive definite): (units of d)²/s on a continuous plant, per step on a discrete one. A Kalman filter's design does not compile without it
+
+    /**
+     * @brief Random walk q of d (ND × ND, positive definite): (units of d)²/s on a continuous plant, per
+     *        step on a discrete one. A Kalman filter's design does not compile without it.
+     */
+    Matrix<NDW, NDW, T> walk{};
 };
 
 // Sizes from the fields, in order: B_d, then C_d, the outputs, and the walk, each or none. B_d gives

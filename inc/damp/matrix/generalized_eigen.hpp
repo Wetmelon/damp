@@ -671,7 +671,7 @@ struct GeneralizedSchur {
     Matrix<N, N, T> P{};              ///< QᵀBZ/2^b, its largest entry of order one
     Matrix<N, N, T> Z{};              ///< Right Schur vectors, orthogonal
     int             exponent{0};      ///< a − b: an eigenvalue of the pencil is 2^(a−b)·sᵢᵢ/pᵢᵢ
-    bool            converged{false}; ///< Every eigenvalue deflated within the budget, from finite input
+    bool            success{false}; ///< Every eigenvalue deflated within the budget, from finite input
 };
 
 /**
@@ -691,7 +691,7 @@ template<size_t N, typename T>
     out.exponent = e_a - e_b;
     damp::array<damp::complex<T>, N> lambda{};
     damp::array<bool, N>             finite{};
-    out.converged = qz_eigenvalues(out.S, out.P, N, lambda, finite, &out.Z);
+    out.success = qz_eigenvalues(out.S, out.P, N, lambda, finite, &out.Z);
     return out;
 }
 

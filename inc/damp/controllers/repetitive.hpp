@@ -521,6 +521,8 @@ public:
         }
     }
 
+    // ---- the tick -----------------------------------------------------------------------
+
     /**
      * @brief Runs one tick on the tracking error and returns the correction to add to the base
      *        controller's command.
@@ -675,8 +677,26 @@ public:
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
 private:
-    template<size_t, typename, size_t, typename>
-    friend class RepetitiveController; // cross-precision converting ctor
+    // ---- installing a design ------------------------------------------------------------
+
+    /** @brief The tuning's storage for @p gains at @p Ts: the member, or nothing on a constexpr design's Law<kRes, T>. */
+    [[nodiscard]] static constexpr Store stored(const design::RepetitiveGains<T, MaxQHalf>& gains, scalar Ts) {
+        if constexpr (kHeld) {
+            Store k{};
+            k.set.gains = gains;
+            k.set.Ts = Ts;
+            return k;
+        } else {
+            static_cast<void>(gains);
+            static_cast<void>(Ts);
+            return Store{};
+        }
+    }
+
+    /** @brief Whether @p g runs on this buffer: a tuning that runs, its period and filter within MaxPeriod. */
+    [[nodiscard]] static constexpr bool fits(const design::RepetitiveGains<T, MaxQHalf>& g) { return g.valid() && g.period + g.q_half <= MaxPeriod; }
+
+    // ---- the tick -----------------------------------------------------------------------
 
     /**
      * @brief Q·w[k−d] = q₀·w[k−d] + Σᵢ qᵢ·(w[k−d−i] + w[k−d+i]), the zero-phase FIR on the memory d samples back

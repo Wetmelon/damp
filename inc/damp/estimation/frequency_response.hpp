@@ -698,68 +698,91 @@ constexpr void sort_by_gain_asc(damp::array<ResonantMode<T>, N>& c, size_t n) {
     }
 }
 
+/**
+ * @brief Whether point @p i, between two usable neighbours, is a peak (or a valley) whose gain and prominence
+ *        pass @p spec
+ */
+template<size_t NFreq, typename T>
+[[nodiscard]] constexpr bool is_extremum(
+    const damp::array<FrfPoint<T>, NFreq>& table,
+    size_t                                 i,
+    const ModeExtractorSpec<T>&            spec,
+    FrfFeatureKind                         kind
+) {
+    const auto& p = table[i];
+    const auto& pl = table[i - 1];
+    const auto& pr = table[i + 1];
+    if (kind == FrfFeatureKind::Peak) {
+        if (p.magnitude < spec.min_peak_gain) {
+            return false;
+        }
+        if (!(p.magnitude > pl.magnitude && p.magnitude >= pr.magnitude)) {
+            return false;
+        }
+        return !((p.magnitude - pl.magnitude) < spec.min_prominence || (p.magnitude - pr.magnitude) < spec.min_prominence);
+    }
+    if (spec.max_valley_gain > T{0} && p.magnitude > spec.max_valley_gain) {
+        return false;
+    }
+    if (!(p.magnitude < pl.magnitude && p.magnitude <= pr.magnitude)) {
+        return false;
+    }
+    return !((pl.magnitude - p.magnitude) < spec.min_prominence || (pr.magnitude - p.magnitude) < spec.min_prominence);
+}
+
+/**
+ * @brief The frequency where |G| crosses @p level between the neighbours @p a and @p b, interpolated
+ *        linearly, or none: rising from a to b when @p rising, falling otherwise
+ */
+template<typename T>
+[[nodiscard]] constexpr damp::optional<T> level_crossing(const FrfPoint<T>& a, const FrfPoint<T>& b, T level, bool rising) {
+    const bool cross = rising ? (a.magnitude <= level && b.magnitude >= level) : (a.magnitude >= level && b.magnitude <= level);
+    if (!cross) {
+        return damp::nullopt;
+    }
+    const T denom = b.magnitude - a.magnitude;
+    const T t = (denom != T{0}) ? ((level - a.magnitude) / denom) : T{0};
+    return damp::optional<T>{a.freq_hz + t * (b.freq_hz - a.freq_hz)};
+}
+
 /** @brief Half-power (peaks) or double-power (valleys) bandwidth → ζ. */
 template<size_t NFreq, typename T>
 [[nodiscard]] constexpr ResonantMode<T> finish_extremum(
     const damp::array<FrfPoint<T>, NFreq>& table,
     size_t                                 i,
     FrfFeatureKind                         kind,
-    const ModeExtractorConfig<T>&          cfg
+    const ModeExtractorSpec<T>&            spec
 ) {
     ResonantMode<T> mode{};
     const auto&     p = table[i];
     mode.kind = kind;
     mode.frequency_hz = p.freq_hz;
     mode.omega_n = T{2} * damp::numbers::pi_v<T> * p.freq_hz;
-    mode.peak_gain = p.magnitude;
+    mode.gain = p.magnitude;
 
     // Peaks: −3 dB level = mag/√2. Valleys: +3 dB level = mag·√2.
-    const T level = (kind == FrfFeatureKind::Peak)
-                      ? (p.magnitude * (T{1} / damp::numbers::sqrt2_v<T>))
-                      : (p.magnitude * damp::numbers::sqrt2_v<T>);
+    const bool peak = (kind == FrfFeatureKind::Peak);
+    const T    level = peak ? (p.magnitude * (T{1} / damp::numbers::sqrt2_v<T>)) : (p.magnitude * damp::numbers::sqrt2_v<T>);
 
-    bool found_lo = false;
-    T    f_lo = p.freq_hz;
-    for (size_t j = i; j > 0; --j) {
-        const auto& a = table[j - 1];
-        const auto& b = table[j];
-        if (!a.valid || !b.valid) {
+    // The level's crossings nearest the extremum, below it and above it: |G| rises through the level below a
+    // peak and falls through it above, and the reverse about a valley.
+    damp::optional<T> f_lo{};
+    for (size_t j = i; j > 0 && !f_lo; --j) {
+        if (!table[j - 1].valid || !table[j].valid) {
             break;
         }
-        const bool cross = (kind == FrfFeatureKind::Peak)
-                             ? (a.magnitude <= level && b.magnitude >= level)
-                             : (a.magnitude >= level && b.magnitude <= level);
-        if (cross) {
-            const T denom = b.magnitude - a.magnitude;
-            const T t = (denom != T{0}) ? ((level - a.magnitude) / denom) : T{0};
-            f_lo = a.freq_hz + t * (b.freq_hz - a.freq_hz);
-            found_lo = true;
+        f_lo = level_crossing(table[j - 1], table[j], level, peak);
+    }
+    damp::optional<T> f_hi{};
+    for (size_t j = i; j + 1 < NFreq && !f_hi; ++j) {
+        if (!table[j].valid || !table[j + 1].valid) {
             break;
         }
+        f_hi = level_crossing(table[j], table[j + 1], level, !peak);
     }
 
-    bool found_hi = false;
-    T    f_hi = p.freq_hz;
-    for (size_t j = i; j + 1 < NFreq; ++j) {
-        const auto& a = table[j];
-        const auto& b = table[j + 1];
-        if (!a.valid || !b.valid) {
-            break;
-        }
-        const bool cross = (kind == FrfFeatureKind::Peak)
-                             ? (a.magnitude >= level && b.magnitude <= level)
-                             : (a.magnitude <= level && b.magnitude >= level);
-        if (cross) {
-            const T denom = b.magnitude - a.magnitude;
-            const T t = (denom != T{0}) ? ((level - a.magnitude) / denom) : T{0};
-            f_hi = a.freq_hz + t * (b.freq_hz - a.freq_hz);
-            found_hi = true;
-            break;
-        }
-    }
-
-    if (found_lo && found_hi && f_hi > f_lo) {
-        mode.zeta = (f_hi - f_lo) / (T{2} * p.freq_hz);
+    if (f_lo && f_hi && *f_hi > *f_lo) {
+        mode.zeta = (*f_hi - *f_lo) / (T{2} * p.freq_hz);
         if (mode.zeta < T{0}) {
             mode.zeta = T{0};
         }

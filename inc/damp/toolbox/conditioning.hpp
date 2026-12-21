@@ -413,31 +413,31 @@ public:
      * @param hysteresis Re-classification margin (≥ 0; 0 = none).
      */
     constexpr explicit RangeMonitor(const SignalRange<T>& range, T hysteresis = T{0})
-        : range_(range), hyst_(hysteresis) {}
+        : range_(range), hysteresis_(hysteresis) {}
 
     /** @brief Classifies one sample, applying the hysteresis around the previous status, and returns it. */
     constexpr SignalStatus operator()(T x) {
-        // Bias the current band's edges outward by hyst_ so leaving it costs an
+        // Bias the current band's edges outward by hysteresis_ so leaving it costs an
         // extra margin; entering bands keep their nominal edges.
         SignalRange<T> r = range_;
         switch (status_) {
             case SignalStatus::Valid:
-                r.valid.lower(0) -= hyst_;
-                r.valid.upper(0) += hyst_;
+                r.valid.lower(0) -= hysteresis_;
+                r.valid.upper(0) += hysteresis_;
                 break;
             case SignalStatus::UnderRange:
-                r.fault.lower(0) -= hyst_;
-                r.valid.lower(0) += hyst_;
+                r.fault.lower(0) -= hysteresis_;
+                r.valid.lower(0) += hysteresis_;
                 break;
             case SignalStatus::OverRange:
-                r.valid.upper(0) -= hyst_;
-                r.fault.upper(0) += hyst_;
+                r.valid.upper(0) -= hysteresis_;
+                r.fault.upper(0) += hysteresis_;
                 break;
             case SignalStatus::FaultLow:
-                r.fault.lower(0) += hyst_;
+                r.fault.lower(0) += hysteresis_;
                 break;
             case SignalStatus::FaultHigh:
-                r.fault.upper(0) -= hyst_;
+                r.fault.upper(0) -= hysteresis_;
                 break;
         }
         status_ = classify_range(x, r);

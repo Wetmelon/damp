@@ -798,25 +798,45 @@ struct DOBGainSet {
  *               and `set_limits` change. `Law<kRes, T>` names the type that holds them as constants.
  */
 template<typename T = float, typename Gains = void>
-class DOB {
-    using Store = detail::gain_store_t<Gains, detail::DOBGainSet<T>>; ///< The gains' and limits' storage
-    static constexpr bool kHeld = !Store::constant;                   ///< They are members: set_gains and set_limits change them
+class InnovationDOB {
+    using Store = detail::gain_store_t<Gains, detail::InnovationDOBGainSet<T>>; ///< The gains' and limits' storage
+    static constexpr bool kHeld = !Store::constant;                             ///< They are members: set_gains and set_limits change them
 
 public:
     using scalar_type = T; ///< The scalar
 
+private:
+    // ---- members ------------------------------------------------------------------------
+
+    /**
+     * @brief The gains, their per-sample rates, the design's period, the deadband, and the box on d̂:
+     *        members, or no storage on a `constexpr` design's Law<kRes, T>.
+     */
+    [[no_unique_address]] Store k_{};
+
+    T d_hat_{0};      ///< d̂
+    T innovation_{0}; ///< The last innovation, after the deadband
+
+    /** @brief Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};
+
+    UpdateStatus last_status_{UpdateStatus::ok}; ///< What the last update did
+
+public:
+    // ---- constructors -------------------------------------------------------------------
+
     /** @brief Constructs an observer with no design, which is not `valid()` until it is assigned one. */
-    constexpr DOB() = default;
+    constexpr InnovationDOB() = default;
 
     /** @brief Constructs the observer from a design in another scalar. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
-    constexpr DOB(const design::DOBResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : DOB(result.template as<T>()) {}
+    constexpr InnovationDOB(const design::InnovationDOBResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : InnovationDOB(damp::as<T>(result)) {}
 
     /** @brief Constructs the observer from its design, at an estimate of 0. */
-    constexpr DOB(const design::DOBResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(detail::design_runs(design.success, design.status, detail::dob_rates(design.gains, design.Ts).has_value())) {
+    constexpr InnovationDOB(const design::InnovationDOBResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
+        : valid_(detail::design_runs(design.success, design.status, detail::innovation_dob_rates(design.gains, design.Ts).has_value())) {
         if constexpr (kHeld) {
             k_.set.gains = design.gains;
             k_.set.weight = design.innovation_weight;
@@ -826,6 +846,8 @@ public:
             static_cast<void>(detail::take_estimate_box(k_.set.limits, design.limits.disturbance)); // a design's box is one
         }
     }
+
+    // ---- the tick -----------------------------------------------------------------------
 
     /**
      * @brief Moves the estimate by a share of the innovation, then clamps it into its box.
@@ -845,38 +867,75 @@ public:
         if (damp::abs(innovation) < k_->deadband) {
             innovation = T{0};
         }
-        state_.disturbance_hat = detail::clamp_estimate(k_->limits, ColVec<1, T>{((T{1} - k_->leak) * state_.disturbance_hat) + (k_->weight * innovation)})(0);
-        state_.innovation = innovation;
-        state_.initialized = true;
+        d_hat_ = detail::clamp_estimate(k_->limits, ColVec<1, T>{((T{1} - k_->leak) * d_hat_) + (k_->weight * innovation)})(0);
+        innovation_ = innovation;
         record(true);
     }
 
     /** @brief Returns the command less the estimate of the disturbance. */
-    [[nodiscard]] constexpr T compensate(const T& u_nominal) const { return u_nominal - state_.disturbance_hat; }
+    [[nodiscard]] constexpr T compensate(const T& u_nominal) const { return u_nominal - d_hat_; }
+
+    // ---- limits -------------------------------------------------------------------------
+
+    /** @brief Returns the box that the estimate is clamped into. */
+    [[nodiscard]] constexpr design::DOBLimits<T> limits() const { return {.disturbance = detail::estimate_box<1, T>(k_->limits)}; }
+
+    /**
+     * @brief Changes the box that the estimate is clamped into, and clamps the estimate into it at once.
+     *
+     * @param lim The new box, a DOBLimits.
+     * @return True when it is in force. False, with nothing changed, for an end that is NaN or ±Inf or a lower
+     *         end above its upper one, and, on a `constexpr` design's `::Tunable`, for a limit that its design
+     *         left out.
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    [[nodiscard]] constexpr bool set_limits(const design::DOBLimits<T>& lim)
+        requires kHeld
+    {
+        if (!detail::take_estimate_box(k_.set.limits, lim.disturbance)) {
+            return false;
+        }
+        d_hat_ = detail::clamp_estimate(k_->limits, ColVec<1, T>{d_hat_})(0);
+        return true;
+    }
+
+    // ---- state --------------------------------------------------------------------------
 
     /** @brief Sets the estimate and the innovation to 0, and forgets the last status. */
     constexpr void reset() {
-        state_ = DOBState<T>{};
+        d_hat_ = T{0};
+        innovation_ = T{0};
         last_status_ = UpdateStatus::ok;
     }
 
+    /** @brief Returns the estimate of the disturbance, d̂, in the innovation's units. */
+    [[nodiscard]] constexpr T disturbance_estimate() const { return d_hat_; }
+    /** @brief Returns the last update's innovation y − ŷ, 0 inside the deadband (0 before any update). */
+    [[nodiscard]] constexpr T innovation() const { return innovation_; }
+    /** @brief Returns true when the observer was built from a successful design. */
+    [[nodiscard]] constexpr bool valid() const { return valid_; }
+    /** @brief Returns whether the last update was taken (`ok`) or refused, with the estimate unchanged (`refused`). */
+    constexpr UpdateStatus last_status() const { return last_status_; }
+
+    // ---- gains --------------------------------------------------------------------------
+
     /** @brief Returns the bandwidth and the leak time in force. */
-    [[nodiscard]] constexpr design::DOBSpec<T> gains() const { return k_->gains; }
+    [[nodiscard]] constexpr design::InnovationDOBSpec<T> gains() const { return k_->gains; }
 
     /**
      * @brief Changes the bandwidth and the leak time, with the estimate kept.
      *
      * The share of the innovation and the leak per update are computed again at the design's Ts.
      *
-     * @param g The new tuning, a DOBSpec.
+     * @param g The new tuning, a InnovationDOBSpec.
      * @return True when it is in force. False, with nothing changed, on an observer that is not valid() or for a
-     *         tuning that `design::dob` would refuse.
+     *         tuning that `design::innovation_dob` would refuse.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_gains(const design::DOBSpec<T>& g)
+    [[nodiscard]] constexpr bool set_gains(const design::InnovationDOBSpec<T>& g)
         requires kHeld
     {
-        const auto rates = detail::dob_rates(g, k_->Ts);
+        const auto rates = detail::innovation_dob_rates(g, k_->Ts);
         if (!valid_ || !rates) {
             return false;
         }
@@ -905,28 +964,6 @@ public:
             return false;
         }
         k_.set.deadband = design.deadband;
-        return true;
-    }
-
-    /** @brief Returns the box that the estimate is clamped into. */
-    [[nodiscard]] constexpr design::DOBLimits<T> limits() const { return {.disturbance = detail::estimate_box<1, T>(k_->limits)}; }
-
-    /**
-     * @brief Changes the box that the estimate is clamped into, and clamps the estimate into it at once.
-     *
-     * @param lim The new box, a DOBLimits.
-     * @return True when it is in force. False, with nothing changed, for an end that is NaN or ±Inf or a lower
-     *         end above its upper one, and, on a `constexpr` design's `::Tunable`, for a limit that its design
-     *         left out.
-     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
-     */
-    [[nodiscard]] constexpr bool set_limits(const design::DOBLimits<T>& lim)
-        requires kHeld
-    {
-        if (!detail::take_estimate_box(k_.set.limits, lim.disturbance)) {
-            return false;
-        }
-        state_.disturbance_hat = detail::clamp_estimate(k_->limits, ColVec<1, T>{state_.disturbance_hat})(0);
         return true;
     }
 
@@ -1002,21 +1039,39 @@ InnovationDOB(const design::InnovationDOBResult<T>&) -> InnovationDOB<T>;
  *               constants.
  */
 template<size_t NBn, size_t NAn, size_t NQn, size_t NQd, typename T = float, typename Gains = void>
-class ClassicalDOB {
-    using Store = detail::gain_store_t<Gains, detail::ClassicalDOBGainSet<NBn, NAn, T>>; ///< The coefficients' and limits' storage
-    static constexpr bool kHeld = !Store::constant;                                      ///< They are members: set_gains and set_limits change them
+class DOB {
+    using Store = detail::gain_store_t<Gains, detail::DOBGainSet<NBn, NAn, T>>; ///< The coefficients' and limits' storage
+    static constexpr bool kHeld = !Store::constant;                             ///< They are members: set_gains and set_limits change them
+
+    static constexpr size_t NQ = NQd - 1; ///< Q's first-order sections
 
 public:
-    using result_type = design::ClassicalDOBResult<NBn, NAn, NQn, NQd, T>; ///< The design it runs
+    using result_type = design::DOBResult<NBn, NAn, NQn, NQd, T>; ///< The design it runs
+
+private:
+    // ---- members ------------------------------------------------------------------------
+
+    [[no_unique_address]] Store k_{};                           ///< Pₙ⁻¹'s coefficients, Q's step, and the box on d̂: members, or no storage on a `constexpr` design's Law<kRes, T>
+    detail::IirDF2<NAn, NBn, T> inverse_{};                     ///< Pₙ⁻¹'s delay states
+    damp::array<T, NQ>          q_{};                           ///< Each of Q's sections' state, the last one d̂ before its clamp
+    T                           d_hat_{T{0}};                   ///< d̂
+    T                           u_prev_{T{0}};                  ///< The command the plant received last tick
+    UpdateStatus                last_status_{UpdateStatus::ok}; ///< What the last step did with its measurement
+
+    /** @brief Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};
+
+public:
+    // ---- constructors -------------------------------------------------------------------
 
     /** @brief Constructs an observer with no design, which is not `valid()` until it is assigned one. */
-    constexpr ClassicalDOB() = default;
+    constexpr DOB() = default;
 
     /** @brief Constructs the observer from a design in another scalar. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
-    constexpr ClassicalDOB(const design::ClassicalDOBResult<NBn, NAn, NQn, NQd, U>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : ClassicalDOB(design.template as<T>()) {}
+    constexpr DOB(const design::DOBResult<NBn, NAn, NQn, NQd, U>& design) // NOLINT(google-explicit-constructor): assign-from-design
+        : DOB(damp::as<T>(design)) {}
 
     /**
      * @brief Constructs the observer from its design, at an estimate of 0.
@@ -1038,61 +1093,7 @@ public:
         }
     }
 
-    /** @brief Returns the corner of the Q filter in force. */
-    [[nodiscard]] constexpr design::ClassicalDOBSpec<T> gains() const { return k_->gains; }
-
-    /** @brief Returns the period the design was made for [s]. */
-    [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
-
-    /**
-     * @brief Changes the corner of the Q filter, with the nominal plant, the filters' states, and the box on the
-     *        estimate kept.
-     *
-     * @param spec The new corner, a ClassicalDOBSpec.
-     * @return True when it is in force. False, with nothing changed, on an observer that is not valid() or for a
-     *         corner that `design::classical_dob` would refuse.
-     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
-     */
-    [[nodiscard]] constexpr bool set_gains(const design::ClassicalDOBSpec<T>& spec)
-        requires kHeld
-    {
-        const auto step = detail::classical_dob_step(spec, k_->Ts);
-        if (!valid_ || !step) {
-            return false;
-        }
-        k_.set.gains = spec;
-        k_.set.q_step = *step;
-        return true;
-    }
-
-    /**
-     * @brief Installs another design of the same sizes, in any scalar: another Q filter or nominal plant.
-     *
-     * The box on the estimate and the filters' states stay, so a large change of the plant moves the estimate
-     * for as long as Q takes to settle. On an observer that is not valid() it starts the observer, as the
-     * constructor does.
-     *
-     * @param result The design, at the same Ts.
-     * @return True when it is in force. False, with nothing changed, for a failed design, one for another
-     *         `sample_time()`, or one whose plant inverse cannot be held in this scalar.
-     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
-     */
-    template<typename U>
-        requires kHeld
-    [[nodiscard]] constexpr bool set_gains(const design::ClassicalDOBResult<NBn, NAn, NQn, NQd, U>& result) {
-        const auto design = result.template as<T>();
-        if (!design.success || (valid_ && design.Ts != sample_time())) {
-            return false;
-        }
-        if (!valid_) {
-            const ClassicalDOB started{design};
-            if (started.valid()) {
-                *this = started;
-            }
-            return valid_;
-        }
-        return take(design);
-    }
+    // ---- the tick -----------------------------------------------------------------------
 
     /**
      * @brief Runs one tick: estimates the disturbance from the reading, and returns the command to apply.
@@ -1139,8 +1140,7 @@ public:
         }
     }
 
-    /** @brief Returns the estimate of the disturbance, clamped into its box. */
-    [[nodiscard]] constexpr T disturbance() const { return d_hat_; }
+    // ---- limits -------------------------------------------------------------------------
 
     /** @brief Returns the box that the estimate is clamped into. */
     [[nodiscard]] constexpr design::DOBLimits<T> limits() const { return {.disturbance = detail::estimate_box<1, T>(k_->limits)}; }
@@ -1165,10 +1165,16 @@ public:
         d_hat_ = detail::clamp_estimate(k_->limits, ColVec<1, T>{d_hat_})(0);
         return true;
     }
+
+    // ---- state --------------------------------------------------------------------------
+
+    /** @brief Returns the estimate of the disturbance, clamped into its box. */
+    [[nodiscard]] constexpr T disturbance_estimate() const { return d_hat_; }
+
     /** @brief Returns true when the observer was built from a successful design. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
     /** @brief Returns whether the last step took its reading (`ok`) or refused it (`refused`). */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
     /** @brief Clears the filters, the estimate, the last input, and the last status. */
     constexpr void reset() {
@@ -1179,7 +1185,67 @@ public:
         last_status_ = UpdateStatus::ok;
     }
 
+    // ---- gains --------------------------------------------------------------------------
+
+    /** @brief Returns the corner of the Q filter in force. */
+    [[nodiscard]] constexpr design::DOBSpec<T> gains() const { return k_->gains; }
+
+    /** @brief Returns the period the design was made for [s]. */
+    [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
+
+    /**
+     * @brief Changes the corner of the Q filter, with the nominal plant, the filters' states, and the box on the
+     *        estimate kept.
+     *
+     * @param spec The new corner, a DOBSpec.
+     * @return True when it is in force. False, with nothing changed, on an observer that is not valid() or for a
+     *         corner that `design::dob` would refuse.
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    [[nodiscard]] constexpr bool set_gains(const design::DOBSpec<T>& spec)
+        requires kHeld
+    {
+        const auto step = detail::dob_step(spec, k_->Ts);
+        if (!valid_ || !step) {
+            return false;
+        }
+        k_.set.gains = spec;
+        k_.set.q_step = *step;
+        return true;
+    }
+
+    /**
+     * @brief Installs another design of the same sizes, in any scalar: another Q filter or nominal plant.
+     *
+     * The box on the estimate and the filters' states stay, so a large change of the plant moves the estimate
+     * for as long as Q takes to settle. On an observer that is not valid() it starts the observer, as the
+     * constructor does.
+     *
+     * @param result The design, at the same Ts.
+     * @return True when it is in force. False, with nothing changed, for a failed design, one for another
+     *         `sample_time()`, or one whose plant inverse cannot be held in this scalar.
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    template<typename U>
+        requires kHeld
+    [[nodiscard]] constexpr bool set_gains(const design::DOBResult<NBn, NAn, NQn, NQd, U>& result) {
+        const auto design = damp::as<T>(result);
+        if (!design.success || (valid_ && design.Ts != sample_time())) {
+            return false;
+        }
+        if (!valid_) {
+            const DOB started{design};
+            if (started.valid()) {
+                *this = started;
+            }
+            return valid_;
+        }
+        return take(design);
+    }
+
 private:
+    // ---- construction -------------------------------------------------------------------
+
     /** @brief Store the filters of @p design: false, nothing changed, where its Pₙ⁻¹ has no monic form in T. */
     [[nodiscard]] constexpr bool take(const result_type& design) {
         const auto inverse = detail::MonicIir<NAn, NBn, T>::of(design.pn_den, design.pn_num);

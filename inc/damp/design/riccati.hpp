@@ -47,9 +47,11 @@ using mat::detail::schur_subdiagonal;
 /** @brief A Riccati solution and why it failed: X is meaningful only when status is ok. */
 template<size_t NX, typename T>
 struct [[nodiscard]] RiccatiSolution {
-    Matrix<NX, NX, T>                 X{};                                         ///< Stabilizing solution (status ok)
-    damp::array<damp::complex<T>, NX> e{};                                         ///< Closed-loop poles eig(A − BK) the certificate read (status ok)
-    design::DesignStatus              status{design::DesignStatus::not_converged}; ///< ok, or the cause class of the failure
+    Matrix<NX, NX, T>                 X{}; ///< Stabilizing solution (status ok)
+    damp::array<damp::complex<T>, NX> e{}; ///< Closed-loop poles eig(A − BK) the certificate read (status ok)
+
+    /** @brief ok, or the cause class of the failure. */
+    design::DesignStatus status{design::DesignStatus::not_converged};
 };
 
 /** @brief The residual of a Riccati equation at X, the gain, and closed loop it implies, and its relative size. */

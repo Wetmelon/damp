@@ -214,13 +214,13 @@ double block_at(const Block& c, const ColVec<1>& u_prev, const ColVec<NW>& w, co
  */
 template<typename Art>
 double hessian_condition(const Art& a) {
-    constexpr size_t     NZ = Art::NZ;
-    const Matrix<NZ, NZ> Hz = a.H.template block<NZ, NZ>(0, 0).to_matrix();
-    const auto           eig = mat::compute_eigenvalues(Hz);
+    constexpr size_t             NMOVES = Art::NMOVES;
+    const Matrix<NMOVES, NMOVES> Hz = mat::block<NMOVES, NMOVES>(a.H, 0, 0);
+    const auto                   eig = mat::compute_eigenvalues(Hz);
     REQUIRE(eig.success);
     double lo = eig.values[0].real();
     double hi = lo;
-    for (size_t i = 1; i < NZ; ++i) {
+    for (size_t i = 1; i < NMOVES; ++i) {
         lo = std::fmin(lo, eig.values[i].real());
         hi = std::fmax(hi, eig.values[i].real());
     }
@@ -291,19 +291,19 @@ damp::array<damp::complex<double>, N> poles_of(const Matrix<N, N>& A) {
  * Exact only where the target's pull cancels: a TerminalCost and no Ru.
  */
 template<typename Art>
-StateSpace<1, 1 + Art::nd + Art::nx, 1> absolute_block(const Art& a) {
-    constexpr size_t     NZ = Art::NZ;
-    constexpr size_t     NX = Art::nx;
-    constexpr size_t     ND = Art::nd;
-    const Matrix<NZ, NZ> Hz = a.H.template block<NZ, NZ>(0, 0).to_matrix();
-    const auto           Gx = mat::cholesky_solve(Hz, a.F_x);
-    const auto           Gr = mat::cholesky_solve(Hz, a.F_r);
+StateSpace<1, 1 + Art::NDM + Art::NXL, 1> absolute_block(const Art& a) {
+    constexpr size_t             NMOVES = Art::NMOVES;
+    constexpr size_t             NX = Art::NXL;
+    constexpr size_t             ND = Art::NDM;
+    const Matrix<NMOVES, NMOVES> Hz = mat::block<NMOVES, NMOVES>(a.H, 0, 0);
+    const auto                   Gx = mat::cholesky_solve(Hz, a.F_x);
+    const auto                   Gr = mat::cholesky_solve(Hz, a.F_r);
     REQUIRE(Gx.has_value());
     REQUIRE(Gr.has_value());
     const double                  su = a.scale_u(0);
     StateSpace<1, 1 + ND + NX, 1> out{.Ts = a.Ts};
     double                        held = 0.0;
-    for (size_t kb = 0; kb < Art::np; ++kb) {
+    for (size_t kb = 0; kb < Art::shape.np; ++kb) {
         held += (*Gr)(0, kb);
     }
     out.B(0, 0) = (su * held) / a.scale_y(0);

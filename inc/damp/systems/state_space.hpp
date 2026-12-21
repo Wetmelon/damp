@@ -213,23 +213,31 @@ StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], con
 
 /** @brief Sizes from the braces (A, B, C), the noise inputs from the named G and H. */
 template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC, size_t NW, size_t NV>
-StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], Matrix<NX, NW, detail::literal_scalar_t<SA>>, Matrix<NY, NV, detail::literal_scalar_t<SA>>)
-    -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>, NW, NV>;
+StateSpace(
+    const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX],
+    Matrix<NX, NW, detail::literal_scalar_t<SA>>, Matrix<NY, NV, detail::literal_scalar_t<SA>>
+) -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>, NW, NV>;
 
 /** @brief Sizes from the braces (A, B, C, D), the noise inputs from the named G and H. */
 template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC, typename SD, size_t NW, size_t NV>
-StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], const SD (&)[NY][NU], Matrix<NX, NW, detail::literal_scalar_t<SA>>, Matrix<NY, NV, detail::literal_scalar_t<SA>>)
-    -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>, NW, NV>;
+StateSpace(
+    const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], const SD (&)[NY][NU],
+    Matrix<NX, NW, detail::literal_scalar_t<SA>>, Matrix<NY, NV, detail::literal_scalar_t<SA>>
+) -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>, NW, NV>;
 
 /** @brief Sizes from the braces (A, B, C), the noise inputs from the named G and H, and Ts. */
 template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC, size_t NW, size_t NV>
-StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], Matrix<NX, NW, detail::literal_scalar_t<SA>>, Matrix<NY, NV, detail::literal_scalar_t<SA>>, detail::literal_scalar_t<SA>)
-    -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>, NW, NV>;
+StateSpace(
+    const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX],
+    Matrix<NX, NW, detail::literal_scalar_t<SA>>, Matrix<NY, NV, detail::literal_scalar_t<SA>>, detail::literal_scalar_t<SA>
+) -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>, NW, NV>;
 
 /** @brief Sizes from the braces (A, B, C, D), the noise inputs from the named G and H, and Ts. */
 template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC, typename SD, size_t NW, size_t NV>
-StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], const SD (&)[NY][NU], Matrix<NX, NW, detail::literal_scalar_t<SA>>, Matrix<NY, NV, detail::literal_scalar_t<SA>>, detail::literal_scalar_t<SA>)
-    -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>, NW, NV>;
+StateSpace(
+    const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], const SD (&)[NY][NU],
+    Matrix<NX, NW, detail::literal_scalar_t<SA>>, Matrix<NY, NV, detail::literal_scalar_t<SA>>, detail::literal_scalar_t<SA>
+) -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>, NW, NV>;
 
 // From matrices already sized: `StateSpace{.A = A, .B = B, .C = C}`. A user-declared guide
 // switches off the implicit aggregate deduction, so these restate it for the member lists in use;
@@ -775,8 +783,25 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     return out;
 }
 
+namespace detail {
+
+/** @brief Each output's gain k, the feeds that read it summed, or nullopt where a feed reads no output. */
+template<size_t NY, typename T, size_t NF>
+[[nodiscard]] constexpr damp::optional<damp::array<T, NY>> feed_gains(const damp::array<SsFeed<T>, NF>& feeds) {
+    damp::array<T, NY> k{};
+    for (size_t f = 0; f < NF; ++f) {
+        if (feeds[f].iy >= NY) {
+            return damp::nullopt;
+        }
+        k[feeds[f].iy] += feeds[f].k;
+    }
+    return k;
+}
+
+} // namespace detail
+
 /**
- * @brief Fold plant outputs into one input: v = g u + Σ kᵢ yᵢ
+ * @brief Folds plant outputs into one input, v = g·u + Σ kᵢ·yᵢ.
  *
  * Example: a summer on a controlled-source command
  * (@f$ v_{\mathrm{sw}} = u + V_{\mathrm{out}} @f$). Returns NU=1, same NY.
@@ -795,16 +820,12 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
     T                                        path_gain,
     const damp::array<SsFeed<T>, NF>&        feeds
 ) {
-    if (iu >= NU) {
+    const auto gains = detail::feed_gains<NY>(feeds);
+    if (iu >= NU || !gains) {
         return damp::nullopt;
     }
-    damp::array<T, NY> kvec{};
-    for (size_t f = 0; f < NF; ++f) {
-        if (feeds[f].iy >= NY) {
-            return damp::nullopt;
-        }
-        kvec[feeds[f].iy] += feeds[f].k;
-    }
+    const damp::array<T, NY>& kvec = *gains;
+
     T den = T{1};
     T den_scale = T{1};
     for (size_t i = 0; i < NY; ++i) {
@@ -929,5 +950,21 @@ template<size_t NX, typename T, size_t NW, size_t NV>
     out.H = G_out.H - (G_loop.H * (Dout * inv * k));
     return out;
 }
+
+namespace detail {
+
+/** @brief Whether every entry of @p sys is finite: A, B, C, D, G, and H. */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr bool finite_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+    const auto finite = [](T v) { return damp::isfinite(v); };
+    return mat::all_of(sys.A, finite) && mat::all_of(sys.B, finite) && mat::all_of(sys.C, finite) && mat::all_of(sys.D, finite)
+        && mat::all_of(sys.G, finite) && mat::all_of(sys.H, finite);
+}
+
+} // namespace detail
+
+namespace design::detail {
+using ::damp::detail::finite_model;
+} // namespace design::detail
 
 } // namespace damp

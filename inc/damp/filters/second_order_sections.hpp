@@ -35,10 +35,11 @@ struct SectionRoots {
 /** @brief Up to M finite roots of a polynomial and its first nonzero coefficient. */
 template<size_t M, typename T>
 struct FiniteRoots {
-    damp::array<damp::complex<T>, M> roots{};       ///< roots[0 .. count)
-    size_t                           count{0};      ///< The degree once the leading zeros are dropped
-    T                                lead{0};       ///< First nonzero coefficient; 0 for the zero polynomial
-    bool                             success{true}; ///< The eigenvalue solve converged
+    damp::array<damp::complex<T>, M> roots{};  ///< roots[0 .. count)
+    size_t                           count{0}; ///< The degree once the leading zeros are dropped
+    T                                lead{0};  ///< First nonzero coefficient; 0 for the zero polynomial
+
+    bool success{true}; ///< The eigenvalue solve converged
 };
 
 /**
@@ -74,10 +75,43 @@ template<size_t N, typename T>
 /** @brief Roots grouped into sections' worth: conjugate pairs, then reals two by two. */
 template<size_t M, typename T>
 struct RootGroups {
-    damp::array<SectionRoots<T>, M> g{};           ///< g[0 .. count)
-    size_t                          count{0};      ///< Number of groups
-    bool                            success{true}; ///< Every complex root found its conjugate
+    damp::array<SectionRoots<T>, M> g{};      ///< g[0 .. count)
+    size_t                          count{0}; ///< Number of groups
+
+    bool success{true}; ///< Every complex root found its conjugate
 };
+
+/** @brief The unused root of r[0 .. n) in the lower half plane closest to the conjugate of r[i], or M if there is none. */
+template<size_t M, typename T>
+[[nodiscard]] constexpr size_t nearest_conjugate(const damp::array<damp::complex<T>, M>& r, size_t n, const damp::array<bool, M>& used, size_t i) {
+    size_t best = M;
+    T      best_d{0};
+    for (size_t j = 0; j < n; ++j) {
+        if (used[j] || !(r[j].imag() < T{0})) {
+            continue;
+        }
+        const T d = damp::abs(r[j] - damp::conj(r[i]));
+        if (best == M || d < best_d) {
+            best = j;
+            best_d = d;
+        }
+    }
+    return best;
+}
+
+/** @brief Sorts v[0 .. n) by absolute value, largest first (an insertion sort: equal values keep their order). */
+template<size_t M, typename T>
+constexpr void sort_by_magnitude(damp::array<T, M>& v, size_t n) {
+    for (size_t i = 1; i < n; ++i) {
+        const T x = v[i];
+        size_t  j = i;
+        while (j > 0 && damp::abs(v[j - 1]) < damp::abs(x)) {
+            v[j] = v[j - 1];
+            --j;
+        }
+        v[j] = x;
+    }
+}
 
 /**
  * @brief Group @p n roots as zp2sos does: each complex root with its conjugate, and the real roots
@@ -102,18 +136,7 @@ template<size_t M, typename T>
         if (used[i] || r[i].imag() < T{0}) {
             continue;
         }
-        size_t best = M;
-        T      best_d{0};
-        for (size_t j = 0; j < n; ++j) {
-            if (used[j] || !(r[j].imag() < T{0})) {
-                continue;
-            }
-            const T d = damp::abs(r[j] - damp::conj(r[i]));
-            if (best == M || d < best_d) {
-                best = j;
-                best_d = d;
-            }
-        }
+        const size_t best = nearest_conjugate(r, n, used, i);
         if (best == M) {
             out.success = false;
             return out;
@@ -130,16 +153,8 @@ template<size_t M, typename T>
             return out;
         }
     }
-    if constexpr (M >= 2) {               // one root has nothing to sort or pair
-        for (size_t i = 1; i < nr; ++i) { // by |r|, largest first
-            const T v = reals[i];
-            size_t  j = i;
-            while (j > 0 && damp::abs(reals[j - 1]) < damp::abs(v)) {
-                reals[j] = reals[j - 1];
-                --j;
-            }
-            reals[j] = v;
-        }
+    if constexpr (M >= 2) { // one root has nothing to sort or pair
+        sort_by_magnitude(reals, nr);
         for (size_t i = 0; i + 1 < nr; i += 2) {
             out.g[out.count++] = SectionRoots<T>{{damp::complex<T>{reals[i], T{0}}, damp::complex<T>{reals[i + 1], T{0}}}, 2};
         }
@@ -207,6 +222,63 @@ constexpr BiquadResult<T> section_of(const SectionRoots<T>& poles, const Section
     return BiquadResult<T>{.b0 = b[0], .b1 = b[1], .b2 = b[2], .a1 = a[1], .a2 = a[2], .Ts = Ts};
 }
 
+/** @brief The indices of the groups g[0 .. n), closest to the unit circle first (an insertion sort: ties keep their order). */
+template<size_t M, typename T>
+[[nodiscard]] constexpr damp::array<size_t, M> circle_order(const RootGroups<M, T>& groups, size_t n) {
+    damp::array<size_t, M> order{};
+    if constexpr (M > 1) { // one group has nothing to sort
+        for (size_t i = 0; i < n; ++i) {
+            size_t j = i;
+            while (j > 0 && circle_distance(groups.g[i]) < circle_distance(groups.g[order[j - 1]])) {
+                order[j] = order[j - 1];
+                --j;
+            }
+            order[j] = i;
+        }
+    }
+    return order;
+}
+
+/** @brief How many of the groups g[0 .. n) are pairs. */
+template<size_t M, typename T>
+[[nodiscard]] constexpr size_t pair_count(const RootGroups<M, T>& groups, size_t n) {
+    size_t pairs = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (groups.g[i].n == 2) {
+            ++pairs;
+        }
+    }
+    return pairs;
+}
+
+/**
+ * @brief The zero group not yet taken closest to the pole group @p p, with no more roots than it (a
+ *        pair where @p needs_pair), or MZ if there is none
+ */
+template<size_t MZ, typename T>
+[[nodiscard]] constexpr size_t nearest_zeros(
+    const RootGroups<MZ, T>&     zeros,
+    size_t                       n,
+    const damp::array<bool, MZ>& taken,
+    const SectionRoots<T>&       p,
+    bool                         needs_pair
+) {
+    size_t best = MZ;
+    T      best_d{0};
+    for (size_t j = 0; j < n; ++j) {
+        const auto& q = zeros.g[j];
+        if (taken[j] || q.n > p.n || (needs_pair && q.n != 2)) {
+            continue;
+        }
+        const T d = group_distance(q, p);
+        if (best == MZ || d < best_d) {
+            best = j;
+            best_d = d;
+        }
+    }
+    return best;
+}
+
 /**
  * @brief Pair zeros with poles and order the sections as zp2sos does by default ('up', scale 'none').
  *
@@ -235,49 +307,16 @@ constexpr SecondOrderSectionsResult<NS, T> sections_from_roots(
     const size_t n_zg = (zg.count < MZ) ? zg.count : MZ;
     const size_t n_pg = (pg.count < MP) ? pg.count : MP;
 
-    damp::array<size_t, MP> order{}; // pole groups, closest to the unit circle first
-    if constexpr (MP > 1) {          // one group has nothing to sort
-        for (size_t i = 0; i < n_pg; ++i) {
-            size_t j = i;
-            while (j > 0 && circle_distance(pg.g[i]) < circle_distance(pg.g[order[j - 1]])) {
-                order[j] = order[j - 1];
-                --j;
-            }
-            order[j] = i;
-        }
-    }
-
-    size_t z_pairs = 0; // zero pairs and pole pairs not yet placed: a zero pair needs a pole pair
-    size_t p_pairs = 0;
-    for (size_t i = 0; i < n_zg; ++i) {
-        if (zg.g[i].n == 2) {
-            ++z_pairs;
-        }
-    }
-    for (size_t i = 0; i < n_pg; ++i) {
-        if (pg.g[i].n == 2) {
-            ++p_pairs;
-        }
-    }
+    const auto order = circle_order(pg, n_pg); // pole groups, closest to the unit circle first
+    size_t     z_pairs = pair_count(zg, n_zg); // zero pairs and pole pairs not yet placed: a zero pair needs a pole pair
+    size_t     p_pairs = pair_count(pg, n_pg);
 
     Result                out{.Ts = Ts};
     damp::array<bool, MZ> taken{};
     for (size_t k = 0; k < n_pg; ++k) {
-        const auto& p = pg.g[order[k]];
-        const bool  needs_pair = (p.n == 2) && (z_pairs > 0) && (z_pairs >= p_pairs);
-        size_t      best = MZ;
-        T           best_d{0};
-        for (size_t j = 0; j < n_zg; ++j) {
-            const auto& q = zg.g[j];
-            if (taken[j] || q.n > p.n || (needs_pair && q.n != 2)) {
-                continue;
-            }
-            const T d = group_distance(q, p);
-            if (best == MZ || d < best_d) {
-                best = j;
-                best_d = d;
-            }
-        }
+        const auto&     p = pg.g[order[k]];
+        const bool      needs_pair = (p.n == 2) && (z_pairs > 0) && (z_pairs >= p_pairs);
+        const size_t    best = nearest_zeros(zg, n_zg, taken, p, needs_pair);
         SectionRoots<T> q{};
         if (best != MZ) {
             taken[best] = true;

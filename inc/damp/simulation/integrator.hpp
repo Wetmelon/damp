@@ -509,8 +509,8 @@ struct BDF2 {
     }
 
 private:
-    mutable ColVec<NX, T> x_prev{};         // Previous state (for multistep)
-    mutable bool          first_step{true}; // Track if this is the first step
+    mutable ColVec<NX, T> x_prev{};         ///< The state a step before, x_{n−1}
+    mutable bool          first_step{true}; ///< No x_{n−1} yet: the next step is Backward Euler's
 };
 
 /**

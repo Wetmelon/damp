@@ -99,11 +99,12 @@ struct FirBandSpec {
  */
 template<size_t MaxTaps, typename T = double>
 struct [[nodiscard]] FirResult {
-    damp::array<T, MaxTaps> b{};                                 ///< The taps: b[k] multiplies x[n−k], and only the first n_taps are used
-    size_t                  n_taps{0};                           ///< The number of taps in use, 1 to MaxTaps
-    T                       Ts{};                                ///< [s] The sample time, > 0
-    bool                    success{false};                      ///< status == DesignStatus::ok
-    DesignStatus            status{DesignStatus::not_converged}; ///< ok, or why the design failed
+    damp::array<T, MaxTaps> b{};       ///< The taps: b[k] multiplies x[n−k], and only the first n_taps are used
+    size_t                  n_taps{0}; ///< The number of taps in use, 1 to MaxTaps
+    T                       Ts{};      ///< [s] The sample time, > 0
+
+    bool         success{false};                      ///< status == DesignStatus::ok
+    DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -251,6 +252,19 @@ template<typename T>
 }
 
 /**
+ * @brief Inverts the spectrum of a low-pass b[0…N−1], N odd: h_hp = δ[n−α] − h_lp, α = (N−1)/2, a
+ *        high-pass with an exact DC zero when sum(h_lp) = 1
+ */
+template<size_t MaxTaps, typename T>
+constexpr void spectral_inversion(damp::array<T, MaxTaps>& b, size_t N) {
+    const size_t alpha_i = (N - 1) / 2;
+    for (size_t n = 0; n < N; ++n) {
+        b[n] = -b[n];
+    }
+    b[alpha_i] += T{1};
+}
+
+/**
  * @brief The window design at a cutoff @p fc in cycles per sample, on (0, 0.5) (Nyquist 0.5): the one
  *        implementation behind design::fir and matlab::fir1
  *
@@ -298,12 +312,7 @@ constexpr FirResult<MaxTaps, T> fir_cycles(size_t n_taps, T fc, FirType type, Fi
     }
 
     if (type == FirType::Highpass) {
-        // Spectral inversion: h_hp = δ[n−α] − h_lp  → exact DC zero when sum(h_lp)=1
-        const size_t alpha_i = (N - 1) / 2;
-        for (size_t n = 0; n < N; ++n) {
-            result.b[n] = -result.b[n];
-        }
-        result.b[alpha_i] += T{1};
+        spectral_inversion(result.b, N);
 
         // Unit gain at Nyquist (preserves the DC null)
         const T g = fir_passband_gain<MaxTaps, T>(result.b, N, static_cast<T>(0.5));
@@ -645,10 +654,12 @@ public:
     }
 
 private:
-    damp::array<T, MaxTaps>                                     x_{};          ///< The delay line, a ring
-    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false}; ///< It runs a design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
-    size_t                                                      write_{0};     ///< Its next slot
-    [[no_unique_address]] Store                                 k_{};          ///< The taps: members, or no storage on a `constexpr` design's Law<kRes, T>
+    damp::array<T, MaxTaps> x_{}; ///< The delay line, a ring
+
+    /** @brief It runs a design; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};
+    size_t                                                      write_{0}; ///< Its next slot
+    [[no_unique_address]] Store                                 k_{};      ///< The taps: members, or no storage on a `constexpr` design's Law<kRes, T>
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
@@ -660,11 +671,13 @@ namespace design {
 /**
  * @struct NlmsSpec
  * @brief Sets the length and the adaptation rate of an NlmsFilter.
+ *
+ * A larger step size μ adapts faster and follows more noise, and 0 holds the weights.
  */
 template<typename T = double>
 struct NlmsSpec {
     size_t                   taps{0};                        ///< The number of weights, 1 to MaxTaps
-    T                        step_size{static_cast<T>(0.5)}; ///< The step size μ, ≥ 0 and below 2 for stability, which set_gains does not check. A larger one adapts faster and follows more noise, and 0 holds the weights; left out, 0.5
+    T                        step_size{static_cast<T>(0.5)}; ///< The step size μ, ≥ 0 and below 2 for stability, which set_gains does not check; left out, 0.5
     damp::type_identity_t<T> regularization{};               ///< ε, ≥ 0, in the input's units squared. It limits the step on a small input; left out, 0
 };
 

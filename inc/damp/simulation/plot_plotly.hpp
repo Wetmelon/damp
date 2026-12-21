@@ -141,6 +141,49 @@ namespace plot {
     return dir; // not under plots/ — keep assets next to the HTML
 }
 
+namespace detail {
+
+/**
+ * @brief Writes plotly.min.js once to @p js_path, the plots tree's shared copy, through a short-lived sibling HTML
+ *
+ * plotlypp always writes js/ next to the HTML: where the seed lived under a subfolder (plots/power/), its js/ moves up.
+ */
+inline void seed_shared_js(const plotlypp::Figure& fig, const std::filesystem::path& plots_root, const std::filesystem::path& html_dir, const std::filesystem::path& js_path) {
+    namespace fs = std::filesystem;
+    fs::create_directories(plots_root / "js");
+    const fs::path seed = plots_root / "_wet_plotly_js_seed.html";
+    fig.writeHtml(seed, true);
+    std::error_code ec;
+    fs::remove(seed, ec);
+    // plotlypp may have written plots/js/plotly.min.js already when seed was
+    // at plots/_seed.html; if seed lived under plots/power/, move js up.
+    const fs::path local_js = html_dir / "js" / "plotly.min.js";
+    if (!fs::exists(js_path) && fs::exists(local_js)) {
+        fs::create_directories(js_path.parent_path());
+        fs::rename(local_js, js_path, ec);
+        fs::remove(html_dir / "js", ec);
+    }
+}
+
+/** @brief Points the script src of @p html, written in @p html_dir, at the shared js (e.g. ../js/plotly.min.js from plots/power/). */
+inline void point_at_shared_js(std::string& html, const std::filesystem::path& js_path, const std::filesystem::path& html_dir) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path        rel = fs::relative(js_path, html_dir, ec);
+    if (ec || rel.empty()) {
+        rel = fs::path{"js"} / "plotly.min.js";
+    }
+    std::string       rel_s = rel.generic_string();
+    const std::string old_src = "js/plotly.min.js";
+    for (std::size_t p = 0; (p = html.find(old_src, p)) != std::string::npos;) {
+        // only replace path-like occurrences (src="js/plotly.min.js")
+        html.replace(p, old_src.size(), rel_s);
+        p += rel_s.size();
+    }
+}
+
+} // namespace detail
+
 /**
  * @brief Write a plotlypp figure to HTML with damp's shell (prefer over writeHtml)
  *
@@ -165,19 +208,7 @@ inline void write_html(
     // plotlypp always writes js/ next to the HTML. Seed the shared plots/js once
     // via a short-lived sibling HTML, then write the real figure without JS.
     if (need_shared_js) {
-        fs::create_directories(plots_root / "js");
-        const fs::path seed = plots_root / "_wet_plotly_js_seed.html";
-        fig.writeHtml(seed, true);
-        std::error_code ec;
-        fs::remove(seed, ec);
-        // plotlypp may have written plots/js/plotly.min.js already when seed was
-        // at plots/_seed.html; if seed lived under plots/power/, move js up.
-        const fs::path local_js = html_dir / "js" / "plotly.min.js";
-        if (!fs::exists(js_path) && fs::exists(local_js)) {
-            fs::create_directories(js_path.parent_path());
-            fs::rename(local_js, js_path, ec);
-            fs::remove(html_dir / "js", ec);
-        }
+        detail::seed_shared_js(fig, plots_root, html_dir, js_path);
     }
 
     fig.writeHtml(path, false);
@@ -190,20 +221,8 @@ inline void write_html(
     std::string html = std::move(oss).str();
     in.close();
 
-    // Point script src at the shared js (e.g. ../js/plotly.min.js from plots/power/)
     if (include_js_resources) {
-        std::error_code ec;
-        fs::path        rel = fs::relative(js_path, html_dir, ec);
-        if (ec || rel.empty()) {
-            rel = fs::path{"js"} / "plotly.min.js";
-        }
-        std::string       rel_s = rel.generic_string();
-        const std::string old_src = "js/plotly.min.js";
-        for (std::size_t p = 0; (p = html.find(old_src, p)) != std::string::npos;) {
-            // only replace path-like occurrences (src="js/plotly.min.js")
-            html.replace(p, old_src.size(), rel_s);
-            p += rel_s.size();
-        }
+        detail::point_at_shared_js(html, js_path, html_dir);
     }
 
     html = apply_wet_plotly_shell(std::move(html));
@@ -410,8 +429,8 @@ public:
     }
 
 private:
-    plotlypp::Figure             fig_{};
-    std::vector<SimulationPanel> panels_{};
+    plotlypp::Figure             fig_{};    ///< The figure the lines are drawn on
+    std::vector<SimulationPanel> panels_{}; ///< Its rows, from the top
 };
 
 /** @brief The plant received on input @p i something other than the command of the tick before: the run has an InputDelay. */
@@ -502,7 +521,10 @@ template<size_t NX, size_t NU, size_t NY, typename T>
     for (const auto& run : runs) {
         for (std::size_t i = 0; i < NU; ++i) {
             if (detail::command_differs(run.value, i)) {
-                fig.line(inputs, to_double_vector(run.value.t_tick), extract_channel(run.value.command, i), named(sim::detail::signal_name(opts.names.u, "u", i) + " (command)", run.name), true, true);
+                fig.line(
+                    inputs, to_double_vector(run.value.t_tick), extract_channel(run.value.command, i),
+                    named(sim::detail::signal_name(opts.names.u, "u", i) + " (command)", run.name), true, true
+                );
             }
         }
     }
@@ -948,7 +970,12 @@ plotlypp::Figure bodemag(const analysis::BodeResult<T>& bode, const std::string&
     }
     return Figure()
         .addTrace(Scatter().x(omega).y(mag_db).mode({Scatter::Mode::Lines}).name("Magnitude"))
-        .setLayout(Layout().title([&](auto& tt) { tt.text(title); }).xaxis(Layout::Xaxis().title([](auto& tt) { tt.text("Frequency (rad/s)"); }).type(Layout::Xaxis::Type::Log)).yaxis(Layout::Yaxis().title([](auto& tt) { tt.text("Magnitude (dB)"); })));
+        .setLayout(
+            Layout()
+                .title([&](auto& tt) { tt.text(title); })
+                .xaxis(Layout::Xaxis().title([](auto& tt) { tt.text("Frequency (rad/s)"); }).type(Layout::Xaxis::Type::Log))
+                .yaxis(Layout::Yaxis().title([](auto& tt) { tt.text("Magnitude (dB)"); }))
+        );
 }
 
 /**
@@ -973,8 +1000,20 @@ plotlypp::Figure nyquistplot(const analysis::NyquistResult<T>& nyq, const std::s
     }
     Figure fig;
     fig.addTrace(Scatter().x(re).y(im).mode({Scatter::Mode::Lines}).name("L(jw)"));
-    fig.addTrace(Scatter().x(std::vector<double>{-1.0}).y(std::vector<double>{0.0}).mode({Scatter::Mode::Markers}).name("-1").marker([](auto& m) { m.symbol(Scatter::Marker::Symbol::X).size(10.0); }));
-    fig.setLayout(Layout().title([&](auto& tt) { tt.text(title); }).xaxis(Layout::Xaxis().title([](auto& tt) { tt.text("Real"); })).yaxis(Layout::Yaxis().title([](auto& tt) { tt.text("Imag"); })));
+    fig.addTrace(
+        Scatter()
+            .x(std::vector<double>{-1.0})
+            .y(std::vector<double>{0.0})
+            .mode({Scatter::Mode::Markers})
+            .name("-1")
+            .marker([](auto& m) { m.symbol(Scatter::Marker::Symbol::X).size(10.0); })
+    );
+    fig.setLayout(
+        Layout()
+            .title([&](auto& tt) { tt.text(title); })
+            .xaxis(Layout::Xaxis().title([](auto& tt) { tt.text("Real"); }))
+            .yaxis(Layout::Yaxis().title([](auto& tt) { tt.text("Imag"); }))
+    );
     return fig;
 }
 
@@ -994,7 +1033,12 @@ plotlypp::Figure pzplot(const analysis::PoleZeroMap<T>& pz, const std::string& t
     Figure fig;
     fig.addTrace(detail::complex_scatter(pz.poles, "poles", Scatter::Marker::Symbol::X));
     fig.addTrace(detail::complex_scatter(pz.zeros, "zeros", Scatter::Marker::Symbol::CircleOpen));
-    fig.setLayout(Layout().title([&](auto& tt) { tt.text(title); }).xaxis(Layout::Xaxis().title([](auto& tt) { tt.text("Real"); })).yaxis(Layout::Yaxis().title([](auto& tt) { tt.text("Imag"); })));
+    fig.setLayout(
+        Layout()
+            .title([&](auto& tt) { tt.text(title); })
+            .xaxis(Layout::Xaxis().title([](auto& tt) { tt.text("Real"); }))
+            .yaxis(Layout::Yaxis().title([](auto& tt) { tt.text("Imag"); }))
+    );
     return fig;
 }
 

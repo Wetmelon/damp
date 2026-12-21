@@ -92,95 +92,84 @@ struct mpc_estimator_traits<FixedGainObserver<S, T, StoreKind>> {
 
     /** @brief The design results it is built from: design::observer's, of its sizes and scalar, about a point where the filter runs about one. */
     template<typename Design>
-    static constexpr bool built_from = is_filter_design<Design, NXK, NU, NY, T, ND, Store::point>;
+    static constexpr bool built_from = is_filter_design<Design, S, T, part_if(Store::point, Holds::point)>;
 };
 
 /** @brief No measured state: the estimator holds the state. */
 struct NoMeasuredState {};
 
 /** @brief An MPC's QP without rows: the first move's gain, and the last tick's gradient for last_cost(). */
-template<size_t NU, size_t NZ, typename T>
+template<size_t NU, size_t NMOVES, typename T>
 struct FreeMove {
-    Matrix<NU, NZ, T> gain{}; ///< Δu per unit gradient
-    ColVec<NZ, T>     f{};    ///< The last gradient
+    Matrix<NU, NMOVES, T> gain{}; ///< Δu per unit gradient
+    ColVec<NMOVES, T>     f{};    ///< The last gradient
 };
 
 /**
  * @brief Runtime constrained MPC controller (fixed per-tick iteration budget)
  *
  * Each tick solves the condensed QP from design::mpc() at the state the command will meet and
- * applies the first move: u = u_prev + Δu₀. The applied command is always clamped to the u box,
- * and with an ActuatorRateLimits to the Δu box, its rate times T_s, whenever the held input lies inside the u box, so even
- * a budget-exhausted or failed solve never emits an out-of-range actuator command (the QP's
- * intermediate iterates are dual, not primal, feasible). The held input is 0 after construction and
- * reset(), so the first move is from 0 unless back_calculate recorded another.
+ * applies the first move: u = u_prev + Δu₀. The applied command is always clamped to the u box, and
+ * with an ActuatorRateLimits to the Δu box, its rate times T_s, whenever the held input lies inside
+ * the u box, so even a budget-exhausted or failed solve never emits an out-of-range actuator command
+ * (the QP's intermediate iterates are dual, not primal, feasible). The held input is 0 after
+ * construction and reset(), so the first move is from 0 unless back_calculate recorded another.
  *
- * A solve that does not converge. last_qp_status() is the only report of it: the tick returns a
- * command either way. A MaxIterations, Degenerate or Infeasible iterate is applied when the outputs
- * are soft (the default). It is the active set's minimizer over the limits it had taken in when it
- * stopped: the plan of a QP with the others left out, whose first move the boxes then clamp. With
- * every output and state row soft the QP always has a solution, so there Infeasible is single
- * precision's, of a row that hardly reaches the slack (design::OutputLimits).
- * Holding the input instead is the worse fallback on a loop that has to move. On a double
- * integrator brought back from outside its soft limits (NP = 30, NC = 10) with a budget of 12
- * iterations where a tick needs up to 17, the applied iterates settle the loop at 1.4 times the
- * converged Σy², and holding leaves the input where the last solved tick put it: the output
- * runs away. If any output or state softness is 0 or a terminal set is present, the iterate is applied only
- * when it is primal feasible; otherwise the tick holds the last applied input.
- * Holding the input does not make the predicted outputs or a terminal set feasible, and
- * a hard limit the plan rides at full input can read Infeasible in single precision, the
- * rounded state lying past what the input can still reach (2 of 300 ticks braking onto a hard
- * ceiling).
+ * A solve may stop before it converges, and last_qp_status() is the only report of it: the tick
+ * returns a command either way. A MaxIterations, Degenerate or Infeasible iterate is applied when the
+ * outputs are soft (the default). It is the active set's minimizer over the limits it had taken in
+ * when it stopped: the plan of a QP with the others left out, whose first move the boxes then clamp.
+ * With every output and state row soft the QP always has a solution, so there Infeasible is single
+ * precision's, of a row that hardly reaches the slack (design::OutputLimits). Holding the input
+ * instead is the worse fallback on a loop that has to move. On a double integrator brought back from
+ * outside its soft limits (NP = 30, NC = 10) with a budget of 12 iterations where a tick needs up to
+ * 17, the applied iterates settle the loop at 1.4 times the converged Σy², and holding leaves the
+ * input where the last solved tick put it: the output runs away. If any output or state softness is
+ * 0 or a terminal set is present, the iterate is applied only when it is primal feasible; otherwise
+ * the tick holds the last applied input. Holding the input does not make the predicted outputs or a
+ * terminal set feasible, and a hard limit the plan rides at full input can read Infeasible in single
+ * precision, the rounded state lying past what the input can still reach (2 of 300 ticks braking
+ * onto a hard ceiling).
  *
- * The soft-constraint
- * slack actually used is reported by last_slack(). @p y_ref is the reference for the outputs the
- * target holds (held, or a Preview): the cost is ‖y − y_r‖²_Qy on every output, y_r the target's
- * output for y_ref when the target holds fewer than all of them, plus move and input-target terms.
- * The input target is the target's input for y_ref at each move, unless set_input_target set one. A
- * planned trajectory (x_ref, u_ref) adds to the target, as on the LQ laws: the feedforward forms
- * of control and step (see the file comment).
+ * The soft-constraint slack actually used is reported by last_slack(). @p y_ref is the reference for
+ * the outputs the target holds (held, or a Preview): the cost is ‖y − y_r‖²_Qy on every output, y_r
+ * the target's output for y_ref when the target holds fewer than all of them, plus move and
+ * input-target terms. The input target is the target's input for y_ref at each move, unless
+ * set_input_target set one. A planned trajectory (x_ref, u_ref) adds to the target, as on the LQ
+ * laws: the feedforward forms of control and step (see mpc.hpp's file comment).
  *
- * One tick is @ref step(): @ref predict holds the input the plant received over [k−1, k)
- * (the base of the next Δu) and runs the estimator's time update, @ref update takes the
- * measurement m_k, and @ref control solves for u_k. The three are public, for the low-latency
- * order update → control → write the output → back_calculate → predict (the trailing predict is
- * the next sample's time update). When a downstream stage can
- * clamp or override the command, @ref back_calculate records the input that went out, so the
- * next move and the estimator start from it; without it predict holds the last command.
+ * One tick is @ref step(): @ref predict holds the input the plant received over [k−1, k) (the base of
+ * the next Δu) and runs the estimator's time update, @ref update takes the measurement m_k, and
+ * @ref control solves for u_k. The three are public, for the low-latency order update → control →
+ * write the output → back_calculate → predict (the trailing predict is the next sample's time
+ * update). When a downstream stage can clamp or override the command, @ref back_calculate records
+ * the input that went out, so the next move and the estimator start from it; without it predict
+ * holds the last command.
  *
  * - No estimator (Estimator = NoEstimator): the measurement is the plant state x; the outputs
  *   are C·x.
- * - FixedGainObserver (the filter's fixed gain, design::observer's): the measurement is the plant's outputs; the
- *   observer reconstructs the state.
- *   With a disturbance model the estimator holds deviations from the steady-state target,
- *   re-anchored each tick on the reference now (SteadyStateTarget), and the law is offset-free.
- *   update clamps d̂ into MPCLimits::disturbance (unbounded by default), so a load past it (a wall the
- *   plant is held against) does not wind d̂ and the target up.
- *   Without one the QP is posed about the target of the reference without a disturbance.
- *   A measured disturbance is the filter's known input after u: control records it and the next
- *   predict holds it over the period with the input, and the target and the QP's channels are
- *   [d̂; d], so d̂ estimates only what d does not account for.
+ * - FixedGainObserver (the filter's fixed gain, design::observer's): the measurement is the plant's
+ *   outputs; the observer reconstructs the state. With a disturbance model the estimator holds
+ *   deviations from the steady-state target, re-anchored each tick on the reference now
+ *   (SteadyStateTarget), and the law is offset-free. update clamps d̂ into MPCLimits::disturbance
+ *   (unbounded by default), so a load past it (a wall the plant is held against) does not wind d̂
+ *   and the target up. Without one the QP is posed about the target of the reference without a
+ *   disturbance. A measured disturbance is the filter's known input after u: control records it and
+ *   the next predict holds it over the period with the input, and the target and the QP's channels
+ *   are [d̂; d], so d̂ estimates only what d does not account for.
  *
- * @tparam NX        Plant states
- * @tparam NY        Outputs: the QP's weights and predictions, every row of the plant's C
- * @tparam ND        Measured-disturbance inputs (0: none); through a filter, its inputs after u
- * @tparam Solver    QP solver policy, named without a size (WarmStartActiveSetSolver): sized here on
- *                   the design's QP (detail::TickSolver)
- * @tparam NT_max    Terminal-set rows: the room of the design's InvariantSet<NT_max> (0: none)
+ * @tparam S         The sizes and parts (MpcShape): its NZ outputs the target holds at y_ref, listed by
+ *                   a TrackedOutputs or the disturbance model (NY: every output, y_ref the QP's
+ *                   reference on each; 0: a regulator, no y_ref, the QP about the steady state under d,
+ *                   x = 0 and u = 0 without one, with no map of y_ref stored), its NUC inputs with
+ *                   limits (NU, or 0 on a `constexpr` design's Law<kRes, T> and ::Tunable without an
+ *                   ActuatorLimits, which hold no u rows and no clamp on u), and Holds::point about an
+ *                   operating point (Holds::none: no point, and no storage)
+ * @tparam T         Scalar type
  * @tparam Estimator FixedGainObserver, or NoEstimator for the measured state; it holds the
  *                   disturbance when there is one
- * @tparam NXC       States with bounds (the design's StateLimits; 0: none)
- * @tparam NYC       Outputs with bounds (the design's OutputLimits; 0: none)
- * @tparam NID       Delay states per input of an InputDelay (0: none): the law holds them on a
- *                   measured state, the filter carries them
- * @tparam NH        Outputs the target holds at y_ref, listed by a TrackedOutputs or the disturbance
- *                   model; NY: every output, y_ref the QP's reference on each; 0: a regulator, no y_ref,
- *                   the QP about the steady state under d (x = 0, u = 0 without one), with no
- *                   map of y_ref stored
- * @tparam NDU       Inputs with move limits (the design's ActuatorRateLimits: NU; 0: none, no Δu rows)
- * @tparam NUC       Inputs with limits: NU, or 0 on a `constexpr` design's Law<kRes, T> and
- *                   ::Tunable without an ActuatorLimits, which hold no u rows and no clamp on u
- * @tparam OP        Whether the design runs about an operating point (false: none, and no storage)
+ * @tparam Solver    QP solver policy, named without a size (WarmStartActiveSetSolver): sized here on
+ *                   the design's QP (detail::TickSolver)
  *
  * About an operating point the QP works in deviations from it, as design::mpc built it, and every
  * boundary is absolute: the measured state, the filter's readings and estimate, y_ref and a Preview,
@@ -318,24 +307,13 @@ public:
     };
 
     /** @brief What the ticks take, the forms of detail::TickForms: y_ref a Reference or what converts to one (held), or a Preview. */
-    using TickShape = detail::TickShape<T, NU, NXP, ND, NYM, (NH > 0), Reference, Preview>;
-
-    /** @brief The reference @p y_ref as a tick runs on it: the Preview itself, or the held value (a ColVec<NREF>). */
-    template<typename R>
-    [[nodiscard]] static constexpr decltype(auto) reference_of(const R& y_ref) {
-        if constexpr (damp::is_same_v<R, Preview>) {
-            return (y_ref);
-        } else {
-            return ColVec<NREF, T>(Reference(y_ref).value);
-        }
-    }
+    using TickShape = detail::TickShape<T, NU, NX, NM, NYM, detail::part_if(NZ > 0, detail::TickParts::reference), Reference, Preview>;
 
     /**
      * @brief An input target over the control horizon, weighted by Ru in place of the target's
      *        input: held (a ColVec<NU>, one value per input in braces, or the scalar of a single
      *        input) or per move (an InputPreview, MATLAB's mv.target with preview).
      */
-
     struct InputTarget {
         InputPreview u{}; ///< The target at moves 0 … NC − 1
 
@@ -532,7 +510,7 @@ public:
      *        target for `y_ref`: feedforward, as the LQ laws' control(y_ref, x_ref, u_ref).
      *
      * The QP is posed about (x_t + x_ref, u_t + u_ref), each delay state at u_ref (on a filter,
-     * the late readings' at 0, as the LQ laws pad them). A regulator (NH = 0) takes the trajectory
+     * the late readings' at 0, as the LQ laws pad them). A regulator (NZ = 0) takes the trajectory
      * absolute, as the LQ laws do without y_ref: about an operating point the QP is posed about
      * (x_ref, u_ref) themselves, under a measured d with the steady state's move under it added
      * (SteadyStateTarget::shift); without a point that is the same. The plan measures the state from that
@@ -591,12 +569,12 @@ public:
     /**
      * @brief One tick: predict(), update(y), then the move.
      * @param y_ref Reference on the outputs the target holds: held (ColVec<NREF>), or a Preview
-     * @param d Measured disturbance, held over the horizon (ND > 0; nothing otherwise)
+     * @param d Measured disturbance, held over the horizon (NM > 0; nothing otherwise)
      * @param y The measurement: the plant's outputs with an estimator, the state without
      * @return Input command u (clamped to the configured u and Δu boxes)
      */
     template<typename Ref>
-    [[nodiscard]] constexpr ColVec<NU, T> step(const Ref& y_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
+    constexpr ColVec<NU, T> step(const Ref& y_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& y) {
         predict();
         update(y);
         return control(y_ref, d);
@@ -834,19 +812,25 @@ public:
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<size_t GX, size_t GU, size_t GY, typename U>
-        requires(OP && (!estimated || requires(Estimator& e, const design::OperatingPoint<NXP, NU, NY, T>& p) { e.set_operating_point(p); }))
+        requires(kPoint && (!estimated || requires(Estimator& e, const design::OperatingPoint<NX, NU, NY, T>& p) { e.set_operating_point(p); }))
     [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
-        static_assert((GX == 0 || GX == NXP) && (GU == 0 || GU == NU) && (GY == 0 || GY == NY), "The point is the plant's: .x one entry per state, .u one per input, .y one per output.");
-        static_assert(GY == NY || !kPointOutput, "This law reads the point's y (its filter's readings, y_ref in y's units, or its output limits): give .y, as linearize's point holds it.");
-        design::OperatingPoint<NXP, NU, NY, T> p{};
+        static_assert(
+            (GX == 0 || GX == NX) && (GU == 0 || GU == NU) && (GY == 0 || GY == NY),
+            "The point is the plant's: .x one entry per state, .u one per input, .y one per output."
+        );
+        static_assert(
+            GY == NY || !kPointOutput,
+            "This law reads the point's y (its filter's readings, y_ref in y's units, or its output limits): give .y, as linearize's point holds it."
+        );
+        design::OperatingPoint<NX, NU, NY, T> p{};
         if constexpr (GX > 0) {
-            p.x = op.x.template as<T>();
+            p.x = damp::as<T>(op.x);
         }
         if constexpr (GU > 0) {
-            p.u = op.u.template as<T>();
+            p.u = damp::as<T>(op.u);
         }
         if constexpr (GY == NY) {
-            p.y = op.y.template as<T>();
+            p.y = damp::as<T>(op.y);
         }
         if (!detail::point_finite(p) || art.terminal == detail::MPCTerminal::invariant_set) {
             return false;
@@ -911,9 +895,9 @@ private:
         return out;
     }
 
-    /** @brief The reciprocals of the output scales of the QP @p a, where a reference is scaled (NH > 0). */
+    /** @brief The reciprocals of the output scales of the QP @p a, where a reference is scaled (NZ > 0). */
     [[nodiscard]] static constexpr InvScaleY output_reciprocals(const Artifacts& a) {
-        if constexpr (NH > 0) {
+        if constexpr (NZ > 0) {
             return reciprocals(a.scale_y);
         } else {
             static_cast<void>(a);
@@ -1427,16 +1411,16 @@ private:
      * y_ref, which would pull against the target's input.
      */
     template<typename Ref>
-    [[nodiscard]] constexpr ColVec<NZ, T> gradient(const Ref& y_ref, const ColVec<NXA, T>& xa_dev, const ColVec<NU, T>& u_t) {
-        constexpr bool kHeld = !damp::is_same_v<Ref, Preview>;
-        ColVec<NZ, T>  f_z = art.F_x * xa_dev;
-        if constexpr (!kHeld && NH > 0) {
+    constexpr ColVec<NMOVES, T> gradient(const Ref& y_ref, const ColVec<NXA, T>& xa_dev, const ColVec<NU, T>& u_t) {
+        constexpr bool    kHeld = !damp::is_same_v<Ref, Preview>;
+        ColVec<NMOVES, T> f_z = art.F_x * xa_dev;
+        if constexpr (!kHeld && NZ > 0) {
             ColVec<NYS, T> r_dev{detail::unfilled};
             for (size_t kb = 0; kb < NP; ++kb) {
                 //! The target's output for y_ref[kb]: y_t moved by C·Nₓ·(y_ref[kb] − y_ref[0]), the held outputs at y_ref[kb]'s move (every one: that move itself), the others where it puts them
                 const auto dy = [&] {
                     const ColVec<NREF, T> move = y_ref[kb] - y_ref[0];
-                    if constexpr (NH == NY) {
+                    if constexpr (NZ == NY) {
                         return move;
                     } else {
                         return ColVec<NY, T>(y_r_ * move);
@@ -1457,7 +1441,7 @@ private:
             }
             return f_z;
         }
-        ColVec<NZ, T> ut_dev{detail::unfilled};
+        ColVec<NMOVES, T> ut_dev{detail::unfilled};
         for (size_t jm = 0; jm < NC; ++jm) {
             for (size_t j = 0; j < NU; ++j) {
                 if (follow_target_) {
@@ -1470,11 +1454,12 @@ private:
                     u_target_[jm](j) = point_plus_u(u_t(j) + du, j);
                     ut_dev((jm * NU) + j) = du * inv_scale_u_(j);
                 } else {
-                    ut_dev((jm * NU) + j) = (less_point_u(u_target_[jm](j), j) - u_t(j)) * inv_scale_u_(j); // the input target set, absolute: about the point, formed before u_t meets it
+                    // the input target set, absolute: about the point, formed before u_t meets it
+                    ut_dev((jm * NU) + j) = (less_point_u(u_target_[jm](j), j) - u_t(j)) * inv_scale_u_(j);
                 }
             }
         }
-        return ColVec<NZ, T>(f_z - (art.F_ut * ut_dev));
+        return ColVec<NMOVES, T>(f_z - (art.F_ut * ut_dev));
     }
 
     /**

@@ -123,7 +123,7 @@ using ::damp::detail::MPCTerminal;
  * of the cost. The last step is weighted by the terminal option: the cost-to-go of this stage cost
  * by default, or a weight of its own (`TerminalCost`).
  *
- * `Ru` pulls each input toward `u_t`, the steady input that holds the reference under the estimated
+ * `Ru` pulls each input toward `u_t`, the target's input, the steady input that holds the reference under the estimated
  * or measured disturbance. It damps the input and leaves no offset. At run time,
  * `set_input_target()` replaces `u_t` with an input target of your own, and `clear_input_target()`
  * returns to `u_t`.
@@ -139,10 +139,10 @@ template<typename TQy = detail::Unset, typename TRdu = detail::Unset, typename T
 struct MPCCost {
     using option_kind = kind::MPCCost; ///< Design spec kind for design::mpc
 
-    TQy  Qy{};                                ///< Output-error weight (NY × NY, or scalar for 1 output): per step on discrete plants, per second on continuous plants (default: identity)
-    TRdu Rdu{};                               ///< Move weight on Δu (NU × NU, or scalar for 1 input): per step on discrete plants, or on rate Δu/Ts per second on continuous plants (default: identity)
-    TRu  Ru{};                                ///< Weight on the input's deviation u − u_t from the target's input or the runtime's input target (NU × NU, or scalar for 1 input): per step on discrete plants, per second on continuous plants (default: 0)
-    T    slack_weight{static_cast<T>(1.0e5)}; ///< Penalty ρ on squared soft-constraint slack: a violation v [signal units] with softness V incurs cost ρ·(v/V)²; finite and > 0, not rescaled by Ts (default 10⁵)
+    TQy  Qy{};                                ///< Output-error weight, NY × NY or a scalar for one output: per step, per second on a continuous plant (default: identity)
+    TRdu Rdu{};                               ///< Move weight on Δu, NU × NU or a scalar for one input: per step, on the rate Δu/Ts per second on a continuous plant (default: identity)
+    TRu  Ru{};                                ///< Weight on u − u_t, the input's deviation from its target, NU × NU or a scalar: per step, per second on a continuous plant (default: 0)
+    T    slack_weight{static_cast<T>(1.0e5)}; ///< Penalty ρ on the squared slack: a violation v with softness V costs ρ·(v/V)²; finite and > 0, not scaled by Ts (default 10⁵)
 
     /**
      * @brief Refuses a conversion to an MPCCost of other weight types, which only clang's deduction
@@ -647,18 +647,20 @@ using ::damp::detail::MpcRows;
  * H_z⁻¹ the first move reads: H being symmetric, K = (H_z⁻¹·E)ᵀ·F_x with E the first NU columns
  * of I. The slack's row of H is decoupled, a positive ρ_ε, so this is the whole Hessian's test.
  */
-template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typename T, size_t NT_max, size_t NXC, size_t NYC, size_t NDU, size_t NUC>
-[[nodiscard]] constexpr damp::optional<Matrix<NU, NX + NU, T>> mpc_first_move_gain(const MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU, NUC>& art) {
-    constexpr size_t  NZ = NC * NU;
-    Matrix<NZ, NU, T> E{};
+template<MpcShape S, typename T>
+[[nodiscard]] constexpr auto mpc_first_move_gain(const MPCArtifacts<S, T>& art) -> damp::optional<Matrix<S.nu, MPCArtifacts<S, T>::NXL + S.nu, T>> {
+    constexpr size_t      NXL = MPCArtifacts<S, T>::NXL;
+    constexpr size_t      NU = S.nu;
+    constexpr size_t      NMOVES = MPCArtifacts<S, T>::NMOVES;
+    Matrix<NMOVES, NU, T> E{};
     for (size_t j = 0; j < NU; ++j) {
         E(j, j) = T{1};
     }
-    const auto first = mat::cholesky_solve(Matrix<NZ, NZ, T>(art.H.template block<NZ, NZ>(0, 0).to_matrix()), E);
+    const auto first = mat::cholesky_solve(Matrix<NMOVES, NMOVES, T>(mat::block<NMOVES, NMOVES>(art.H, 0, 0)), E);
     if (!first) {
         return damp::nullopt;
     }
-    return Matrix<NU, NX + NU, T>(first->transpose() * Matrix<NZ, NX + NU, T>(art.F_x.template block<NZ, NX + NU>(0, 0).to_matrix()));
+    return Matrix<NU, NXL + NU, T>(first->transpose() * Matrix<NMOVES, NXL + NU, T>(mat::block<NMOVES, NXL + NU>(art.F_x, 0, 0)));
 }
 
 } // namespace detail
@@ -728,16 +730,17 @@ struct [[nodiscard]] MPCResult {
     template<typename U>
     [[nodiscard]] constexpr auto as() const {
         static_assert(detail::member_count<MPCResult> == 8, "MPCResult: a member added here needs a line in as<U>()");
-        const auto                                                                                                                       law = mpc.template as<U>();
-        const DesignStatus                                                                                                               st = (status == DesignStatus::ok) ? law.status : status;
-        MPCResult<typename Law::template as_t<U>, typename Estimator::template as_t<U>, typename Target::template as_t<U>, NID, NH, NYP> out{
-            law, observer.template as<U>(), target.template as<U>(), limits.template as<U>(), st == DesignStatus::ok, st
+        const auto         law = damp::as<U>(mpc);
+        const DesignStatus st = (status == DesignStatus::ok) ? law.status : status;
+
+        MPCResult<typename Law::template as_t<U>, typename Estimator::template as_t<U>, typename Target::template as_t<U>> out{
+            law, damp::as<U>(observer), damp::as<U>(target), damp::as<U>(limits), st == DesignStatus::ok, st
         };
         if constexpr (kPoint) {
-            out.operating_point = operating_point.template as<U>();
+            out.operating_point = damp::as<U>(operating_point);
         }
-        if constexpr (kPoint && NH > 0) {
-            out.reference_map = reference_map.template as<U>();
+        if constexpr (kPoint && NZ > 0) {
+            out.reference_map = damp::as<U>(reference_map);
         }
         return out;
     }
@@ -763,7 +766,7 @@ struct [[nodiscard]] MPCResult {
      * its maps carry their pull toward it: the block is the runtime's law for every terminal option,
      * with or without Ru, and closed around the plant its DC gain holds the target's outputs at y_ref.
      *
-     * The inputs are the tick's, in its order: y_ref on the NH outputs the target holds (none for a
+     * The inputs are the tick's, in its order: y_ref on the NZ outputs the target holds (none for a
      * regulator), d the disturbance channels [d̂; d], the estimate of a disturbance model's states
      * (the disturbance_estimate() of an MPC with a disturbance model) then a MeasuredDisturbance's
      * inputs (none without either), and x the state of the law's model the QP is solved from: the
@@ -812,16 +815,16 @@ struct [[nodiscard]] MPCResult {
         //! −K_x·(x − x_t) − K_u·(u_prev − u_t): the target's maps under K_x and K_u are the gains of what moves it.
         const auto pulled = [&](const auto& map) {
             constexpr size_t NM = damp::remove_cvref_t<decltype(map)>::cols();
-            return Matrix<NU, NM, T>((Kx * map.template block<NXL, NM>(0, 0).to_matrix()) + (Ku * map.template block<NU, NM>(NXT, 0).to_matrix()));
+            return Matrix<NU, NM, T>((Kx * mat::block<NXL, NM>(map, 0, 0)) + (Ku * mat::block<NU, NM>(map, NXT, 0)));
         };
         out.A = Matrix<NU, NU, T>::identity() - Ku;
-        if constexpr (NH > 0) {
-            out.B.template block<NU, NH>(0, 0) = pulled(target.target_y_ref);
+        if constexpr (NZ > 0) {
+            mat::block<NU, NZ>(out.B, 0, 0) = pulled(target.target_y_ref);
         }
-        if constexpr (NDQ > 0) {
-            out.B.template block<NU, NDQ>(0, NH) = pulled(target.target_d);
+        if constexpr (NDM > 0) {
+            mat::block<NU, NDM>(out.B, 0, NZ) = pulled(target.target_d);
         }
-        out.B.template block<NU, NXL>(0, NH + NDQ) = -Kx;
+        mat::block<NU, NXL>(out.B, 0, NZ + NDM) = -Kx;
         out.C = out.A;
         out.D = out.B;
         return out;
@@ -837,23 +840,23 @@ struct [[nodiscard]] MPCResult {
      * runs the filter as the tick does (predict with the last command, update, then the law): its state
      * is x̂(k|k) − M·y on the filter's model, then u_prev. A failed design is the zero system.
      *
-     * @return StateSpace with NH references then what the law reads as inputs, and NU outputs (u)
+     * @return StateSpace with NZ references then what the law reads as inputs, and NU outputs (u)
      */
     [[nodiscard]] constexpr auto to_state_space() const {
-        constexpr size_t  NXL = Law::nx;
-        constexpr size_t  NU = Law::nu;
+        constexpr size_t  NXL = Law::NXL;
+        constexpr size_t  NU = shape.nu;
         const auto        law = unconstrained_law();
-        Matrix<NU, NH, T> F{};
-        if constexpr (NH > 0) {
-            F = law.B.template block<NU, NH>(0, 0).to_matrix();
+        Matrix<NU, NZ, T> F{};
+        if constexpr (NZ > 0) {
+            F = mat::block<NU, NZ>(law.B, 0, 0);
         }
-        const Matrix<NU, NXL, T> Gx = law.B.template block<NU, NXL>(0, NH + Law::nd).to_matrix();
+        const Matrix<NU, NXL, T> Gx = mat::block<NU, NXL>(law.B, 0, NZ + Law::NDM);
         if constexpr (!kEstimated) {
-            StateSpace<NU, NH + NXL, NU, T> out{.A = law.A, .C = law.C, .Ts = law.Ts};
-            if constexpr (NH > 0) {
-                out.B.template block<NU, NH>(0, 0) = F;
+            StateSpace<NU, NZ + NXL, NU, T> out{.A = law.A, .C = law.C, .Ts = law.Ts};
+            if constexpr (NZ > 0) {
+                mat::block<NU, NZ>(out.B, 0, 0) = F;
             }
-            out.B.template block<NU, NXL>(0, NH) = Gx;
+            mat::block<NU, NXL>(out.B, 0, NZ) = Gx;
             out.D = out.B;
             return out;
         } else {

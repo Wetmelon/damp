@@ -346,12 +346,14 @@ struct QuadratureGenerator {
     }
 
 private:
-    ColVec<2, T>                                                   x_{};      ///< [quadrature, band-pass]
-    [[no_unique_address]] maybe<Washout, T, OffSlot::sogi_washout> offset_{}; ///< The quadrature's DC offset, as the washout tracks it
+    ColVec<2, T> x_{}; ///< [quadrature, band-pass]
+
+    /** @brief The quadrature's DC offset, as the washout tracks it. */
+    [[no_unique_address]] maybe<W == Washout::held, T, SogiSlot::sogi_washout> offset_{};
 };
 
 /** @brief What SOGI and MSTOGI share: a quadrature generator whose frequency, gain, and period are given each tick. */
-template<typename T, bool Washout>
+template<typename T, Washout W>
 class LiveQuadratureGenerator {
 public:
     /**
@@ -507,18 +509,19 @@ struct FrequencyLimits {
 /** @brief Design result for a SOGI-FLL: its spec, its period, its frequency limits, and whether and why it failed. SOGIFLL runs it. */
 template<typename T = double>
 struct [[nodiscard]] SOGIFLLResult {
-    SOGIFLLSpec<T>     gains{};                                 ///< Starting frequency and both loops' gains
-    T                  Ts{};                                    ///< Sample period [s]
-    FrequencyLimits<T> limits{};                                ///< Band the frequency is clamped into [Hz], as given
-    bool               success{false};                          ///< True when status == DesignStatus::ok
-    DesignStatus       status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
+    SOGIFLLSpec<T>     gains{};  ///< Starting frequency and both loops' gains
+    T                  Ts{};     ///< Sample period [s]
+    FrequencyLimits<T> limits{}; ///< Band the frequency is clamped into [Hz], as given
+
+    bool         success{false};                          ///< True when status == DesignStatus::ok
+    DesignStatus status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr SOGIFLLResult<U> as() const {
+    constexpr SOGIFLLResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -698,17 +701,29 @@ class SOGIFLL {
     using Store = detail::gain_store_t<Gains, detail::SOGIFLLSet<T>>; ///< The gains' and the band's storage
     static constexpr bool kHeld = !Store::constant;                   ///< They are members: set_gains and set_limits change them
 
+    // ---- members ------------------------------------------------------------------------
+
+    [[no_unique_address]] Store k_{};                           ///< The gains, the band, and the period: members, or no storage on a `constexpr` design's Law<kRes, T>
+    T                           frequency_{T{0}};               ///< [Hz] f̂
+    ColVec<2, T>                x_{};                           ///< [quadrature qv′; in-phase v′]
+    UpdateStatus                last_status_{UpdateStatus::ok}; ///< What the last step did with its sample
+
+    /** @brief Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};
+
 public:
-    /** @brief A tracker with no design to run: not valid() until it is assigned one. */
+    // ---- constructors -------------------------------------------------------------------
+
+    /** @brief Constructs a tracker with no design to run: it is not valid() until it is assigned one. */
     constexpr SOGIFLL() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the tracker from a design in another scalar, converted with `as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr SOGIFLL(const design::SOGIFLLResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : SOGIFLL(result.template as<T>()) {}
+        : SOGIFLL(damp::as<T>(result)) {}
 
-    /** @brief From its design, at its starting frequency clamped into the band. A failed design does not compile when constant-evaluated. */
+    /** @brief Constructs the tracker from its design, at its starting frequency clamped into the band. A failed design does not compile when constant-evaluated. */
     constexpr SOGIFLL(const design::SOGIFLLResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : valid_(detail::design_runs(design.success, design.status)) {
         if constexpr (kHeld) {
@@ -721,20 +736,68 @@ public:
         reset(design.gains.frequency);
     }
 
-    /** @brief The starting frequency and both loops' gains in force. */
+    // ---- the tick -----------------------------------------------------------------------
+
+    /**
+     * @brief Advances the resonator and the frequency one sample, and returns the locked frequency f̂ [Hz].
+     *
+     * A sample that is not finite, or any on a tracker that is not valid(), is refused (last_status()) and
+     * nothing changes.
+     *
+     * @param in Input sample.
+     */
+    constexpr T step(T in) {
+        if (!valid_ || !damp::isfinite(in)) {
+            last_status_ = UpdateStatus::refused; // the resonator and f̂ hold: no NaN enters
+            return frequency_;
+        }
+        last_status_ = UpdateStatus::ok;
+        const auto turn = detail::ResonatorTurn<T>::of(frequency_, k_->Ts);
+
+        // The errors, the resonator step, and the FLL read one stored x (detail::correct_estimate).
+        detail::correct_estimate(x_, [this, in, turn](ColVec<2, T>& x) {
+            const T quadrature = x(0); // qv′
+            const T bandpass = x(1);   // in-phase v′
+            const T err = in - bandpass;
+            turn.advance(x, err * k_->gains.gain); // the exact discrete resonator, as SOGI's
+
+            // Amplitude-normalized FLL: ω̇ = −Γ·ω·(ε·qv′)/(v′²+qv′²). The ratio is
+            // scale-free; skip only the exact-zero state (no signal yet, 0/0).
+            const T amp_sq = (bandpass * bandpass) + (quadrature * quadrature);
+            if (amp_sq > T{0}) {
+                const T eps_f = err * quadrature;
+                frequency_ -= k_->Ts * k_->gains.fll_gain * frequency_ * eps_f / amp_sq; // ω̇ over 2π
+                frequency_ = into_band(frequency_);
+            }
+        });
+        return frequency_;
+    }
+
+    /** @brief Clears the resonator and the last status, and restarts at the design's frequency. */
+    constexpr void reset() { reset(k_->gains.frequency); }
+
+    /** @brief Clears the resonator and the last status, and restarts at @p frequency [Hz], clamped into the band. */
+    constexpr void reset(T frequency) {
+        x_ = ColVec<2, T>{};
+        last_status_ = UpdateStatus::ok;
+        frequency_ = valid_ ? into_band(frequency) : frequency;
+    }
+
+    // ---- gains --------------------------------------------------------------------------
+
+    /** @brief Returns the starting frequency and both loops' gains in force. */
     [[nodiscard]] constexpr design::SOGIFLLSpec<T> gains() const { return k_->gains; }
 
-    /** @brief [s] The period the design was made for. */
+    /** @brief Returns the period the design was made for [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
     /**
      * @brief Retunes both loops, the resonator and f̂ kept.
      *
-     * The band's upper end moves with the stability bound of the new gain k, and f̂ is clamped into the
+     * The band's upper end moves with the stability bound of the new gain α, and f̂ is clamped into the
      * band. A new starting frequency is the one the next reset() starts from.
-     * @return false, nothing changed, on a tracker that is not valid() or for a spec design::sogi_fll
-     *         would refuse
-     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * @return True when it is set. False, with nothing changed, on a tracker that is not valid() or for a
+     *         spec design::sogi_fll would refuse.
      */
     [[nodiscard]] constexpr bool set_gains(const design::SOGIFLLSpec<T>& spec)
         requires kHeld
@@ -849,12 +912,6 @@ private:
         frequency_ = into_band(frequency_);
         return true;
     }
-
-    [[no_unique_address]] Store                                 k_{};                           ///< The gains, the band, and the period: members, or no storage on a `constexpr` design's Law<kRes, T>
-    T                                                           frequency_{T{0}};               ///< [Hz] f̂
-    ColVec<2, T>                                                x_{};                           ///< [quadrature qv′; in-phase v′]
-    UpdateStatus                                                last_status_{UpdateStatus::ok}; ///< What the last step did with its sample
-    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};                  ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

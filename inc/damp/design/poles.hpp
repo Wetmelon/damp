@@ -64,7 +64,10 @@ template<size_t N, typename T = double>
 struct Poles {
     using option_kind = kind::GainSpec; ///< Design spec kind
     static constexpr size_t listed = N; ///< Number of listed poles
-    static_assert(damp::is_floating_point_v<T>, "A pole is a floating-point number or a damp::complex of one: Poles{-5.0, -5.0}, Poles{damp::complex{-1.0, 2.0}, damp::complex{-1.0, -2.0}}.");
+    static_assert(
+        damp::is_floating_point_v<T>,
+        "A pole is a floating-point number or a damp::complex of one: Poles{-5.0, -5.0}, Poles{damp::complex{-1.0, 2.0}, damp::complex{-1.0, -2.0}}."
+    );
 
     damp::complex<T> poles[N]{}; ///< Target closed-loop poles (adjacent conjugate pairs): s-plane [rad/s] on sampled overloads, z-plane on discrete plants
 };
@@ -87,7 +90,10 @@ Poles(P, Rest...) -> Poles<1 + sizeof...(Rest), typename detail::pole_scalar<P>:
  */
 template<typename T = double>
 struct JordanBlock {
-    static_assert(damp::is_floating_point_v<T>, "A block's eigenvalue is a floating-point number or a damp::complex of one: JordanBlock{-5.0, 2}, JordanBlock{damp::complex{-1.0, 2.0}}.");
+    static_assert(
+        damp::is_floating_point_v<T>,
+        "A block's eigenvalue is a floating-point number or a damp::complex of one: JordanBlock{-5.0, 2}, JordanBlock{damp::complex{-1.0, 2.0}}."
+    );
 
     damp::complex<T> eigenvalue{}; ///< Target pole: s-plane [rad/s] on sampled overloads, z-plane on discrete plants
     size_t           size{1};      ///< Length of the Jordan chain (number of poles in this block)
@@ -152,9 +158,19 @@ template<size_t NB, typename T = double>
 struct JordanPoles {
     using option_kind = kind::GainSpec; ///< Design spec kind
 
-    JordanBlock<T>  blocks[NB]{};                          ///< Jordan blocks whose sizes sum to the placed pole count
-    JordanObjective objective{JordanObjective::Separated}; ///< What the free eigenvectors of several inputs are spent on: Separated (default, as Poles), or a search for the lowest ConditionNumber or DepartureFromNormality
-    T               objective_weight{1};                   ///< Weight w of the searched objective against (1 − w)·‖K‖², in [0, 1]: at 1 (default) the gain's size is not penalized, at 0 only the gain's size counts
+    JordanBlock<T> blocks[NB]{}; ///< Jordan blocks whose sizes sum to the placed pole count
+
+    /**
+     * @brief What the free eigenvectors of several inputs are spent on: Separated (default, as
+     *        Poles), or a search for the lowest ConditionNumber or DepartureFromNormality.
+     */
+    JordanObjective objective{JordanObjective::Separated};
+
+    /**
+     * @brief Weight w of the searched objective against (1 − w)·‖K‖², in [0, 1]: at 1 (default) the
+     *        gain's size is not penalized, at 0 only the gain's size counts.
+     */
+    T objective_weight{1};
 };
 
 /** @brief JordanPoles{.blocks = {…}, …}: the count and the scalar from the blocks. */

@@ -120,8 +120,13 @@ struct RestTolerance {
     static constexpr size_t states = NX;  ///< Number of state drift tolerances (0 if omitted)
     static constexpr size_t outputs = NY; ///< Number of output tolerances (0 if omitted)
 
-    ColVec<NX, T> drift{};  ///< Largest |ẋᵢ| accepted as rest, per state, in x's units per second, finite and ≥ 0 (left out, 0: the rounding bound alone)
-    ColVec<NY, T> output{}; ///< Largest |yᵢ| accepted as 0 at the origin, and |yᵢ − targetᵢ| accepted by a trim, per output, in y's units, finite and ≥ 0 (left out, 0: the rounding bound alone)
+    ColVec<NX, T> drift{}; ///< Largest |ẋᵢ| accepted as rest, per state, in x's units per second, finite and ≥ 0 (left out, 0: the rounding bound alone)
+
+    /**
+     * @brief Largest |yᵢ| accepted as 0 at the origin, and |yᵢ − targetᵢ| accepted by a trim, per
+     *        output, in y's units, finite and ≥ 0 (left out, 0: the rounding bound alone).
+     */
+    ColVec<NY, T> output{};
 
     /** @brief The same tolerances in the scalar @p U. */
     template<typename U>
@@ -217,7 +222,8 @@ struct ModelSizes {
         constexpr bool kKnown = states > 0 && inputs > 0;
         static_assert(
             kKnown,
-            "The model's operator() is a template or overloaded, so its parameter types do not say how many states and inputs it has: give the point, OperatingPoint{.x = {...}, .u = {...}}, which also says where."
+            "The model's operator() is a template or overloaded, so its parameter types do not say how many states and inputs it has: give the point, "
+            "OperatingPoint{.x = {...}, .u = {...}}, which also says where."
         );
         if constexpr (kKnown) {
             constexpr size_t kX = model_count<F, 0>();
@@ -369,31 +375,31 @@ template<size_t NX, size_t NY, typename T, typename... Opts>
  * about it subtracts that offset.
  *
  * The result keeps the `RestTolerance` given to `linearize`, and `at_rest()` and `reads_zero()`
- * read it, so every design on the result makes the same decision. `OP` is part of the type: hold a
+ * read it, so every design on the result makes the same decision. `Parts` is part of the type: hold a
  * result with `auto` or `constexpr auto`, and give a function that takes either kind a template
- * parameter for `OP`.
+ * parameter for it, `damp::Holds Parts`.
  *
  * @tparam NX Plant state count
  * @tparam NU Plant input count
  * @tparam NY Measurement output count
  * @tparam T  Scalar type
- * @tparam OP Whether an `OperatingPoint` was given (false: the origin, about no point)
+ * @tparam Parts What a design on it holds (damp::Holds): `Holds::point` where an `OperatingPoint` was given (`Holds::none`: the origin, about no point)
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, bool OP = false>
+template<size_t NX, size_t NU, size_t NY, typename T = double, Holds Parts = Holds::none>
 struct [[nodiscard]] LinearizationResult {
-    static constexpr bool about_point = OP; ///< Whether a design on it runs about its point: true where linearize was given an OperatingPoint
-    Matrix<NX, NX, T>     A{};              ///< State Jacobian A = ∂f/∂x
-    Matrix<NX, NU, T>     B{};              ///< Input Jacobian B = ∂f/∂u
-    Matrix<NY, NX, T>     C{};              ///< Output Jacobian C = ∂h/∂x
-    Matrix<NY, NU, T>     D{};              ///< Feedthrough Jacobian D = ∂h/∂u
+    static constexpr bool about_point = detail::has(Parts, Holds::point); ///< Whether a design on it runs about its point: true where linearize was given an OperatingPoint
+    using Tolerance = RestTolerance<NX, NY, T>;                           ///< Stored RestTolerance type
+
+    Matrix<NX, NX, T> A{}; ///< State Jacobian A = ∂f/∂x
+    Matrix<NX, NU, T> B{}; ///< Input Jacobian B = ∂f/∂u
+    Matrix<NY, NX, T> C{}; ///< Output Jacobian C = ∂h/∂x
+    Matrix<NY, NU, T> D{}; ///< Feedthrough Jacobian D = ∂h/∂u
 
     OperatingPoint<NX, NU, NY, T> operating_point{}; ///< The point: x, u, and y = h(x, u) there (the origin, without an OperatingPoint)
 
     ColVec<NX, T> drift{}; ///< ẋ = f(x, u) at the point, in x's units per second: 0 at an equilibrium, and what the linear model leaves out anywhere else
 
     T epsilon{}; ///< Relative central-difference step (hᵢ = ε·max(|pᵢ|, 1)); unused for Jacobians the model supplies
-
-    using Tolerance = RestTolerance<NX, NY, T>; ///< Stored RestTolerance type
 
     Tolerance rest_tolerance{}; ///< The RestTolerance linearize was given, read by at_rest() and reads_zero() (a field left out is 0: the rounding bound alone)
 

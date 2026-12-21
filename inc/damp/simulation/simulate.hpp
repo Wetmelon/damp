@@ -105,7 +105,11 @@ template<size_t NX, size_t NU, typename T, typename Plant>
     };
 }
 
-/** @brief The entries of what @p F returns when called with `Args`: the rows of its column, 1 for a scalar. The simulate functions read NY off the output map and NU off the controller this way. */
+/**
+ * @brief The entries of what @p F returns when called with `Args`: the rows of its column, 1 for a scalar.
+ *
+ * The simulate functions read NY off the output map and NU off the controller this way.
+ */
 template<typename F, typename... Args>
 consteval size_t result_rows() {
     using Y = std::remove_cvref_t<std::invoke_result_t<F&, const Args&...>>;
@@ -376,11 +380,16 @@ siso_ref(C& c, T r, T Ts) {
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double>
 struct [[nodiscard]] SimulationResult {
-    std::vector<T>             t;             ///< Time points
-    std::vector<ColVec<NX, T>> x;             ///< State history
-    std::vector<ColVec<NY, T>> y;             ///< Output history
-    std::vector<ColVec<NU, T>> u;             ///< Control input history: the input the plant received, after any InputDelay
-    bool                       success{true}; ///< false when the run stopped before tf: a failed solve (nfev cap, min step, an implicit stage that did not converge) or invalid input (a period ≤ 0, an empty span, an option out of its range)
+    std::vector<T>             t; ///< Time points
+    std::vector<ColVec<NX, T>> x; ///< State history
+    std::vector<ColVec<NY, T>> y; ///< Output history
+    std::vector<ColVec<NU, T>> u; ///< Control input history: the input the plant received, after any InputDelay
+
+    /**
+     * @brief false when the run stopped before tf: a failed solve (nfev cap, min step, an implicit stage that did not converge) or
+     *        invalid input (a period ≤ 0, an empty span, an option out of its range).
+     */
+    bool success{true};
 
     // At each tick of a sampled simulation, whatever its log stride; empty in the others
     std::vector<T>             t_tick{};  ///< [s] When each tick read the plant

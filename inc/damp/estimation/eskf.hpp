@@ -58,7 +58,7 @@ constexpr Matrix<3, 3, T> skew_sym(const Vec3<T>& v) {
 template<typename T>
 [[nodiscard]] constexpr Quaternion<T> exp_delta_theta(const Vec3<T>& dth) {
     const T n = dth.norm();
-    if (!(n > T{0})) {
+    if (!damp::finite_positive(n)) {
         return Quaternion<T>::identity();
     }
     return Quaternion<T>::from_axis_angle(dth, n, T{0}).value_or(Quaternion<T>::identity());
@@ -150,8 +150,13 @@ template<typename T, DensityField F>
  */
 template<typename T = double>
 struct AttitudeNoise {
-    T gyro_density{};                              ///< White noise of the gyroscope, the datasheet's one-sided amplitude density [rad/s/√Hz], ≥ 0 (default 0)
-    T gyro_bias_walk{};                            ///< Random-walk coefficient K of the gyroscope's bias [rad/s/√s], ≥ 0 (default 0): the bias drifts by K·√t in t seconds, 1σ
+    /**
+     * @brief White noise of the gyroscope, the datasheet's rate noise density N, a one-sided amplitude density
+     *        [rad/s/√Hz], ≥ 0 (required): √2 times Kalibr's or the Allan deviation at 1 s
+     */
+    T gyro_density = detail::required_density<T, detail::DensityField::gyro>();
+
+    T gyro_bias_walk{};                            ///< Random-walk coefficient K of the gyroscope's bias [rad/s/√s], ≥ 0 (default 0, a bias that does not move)
     T accel_std{};                                 ///< Noise of one accelerometer reading, 1σ per axis [m/s²], > 0
     T mag_std{};                                   ///< Noise of one magnetometer reading, 1σ per axis, in the reading's units, > 0 (design::eskf_imu does not read it)
     T initial_attitude_std{static_cast<T>(0.1)};   ///< Initial error of the orientation, 1σ per axis [rad], ≥ 0 (default 0.1)
@@ -230,10 +235,10 @@ constexpr Matrix<6, 6, T> attitude_bias_density(T gyro_density, T gyro_bias_walk
  * update refused).
  */
 template<size_t NY, typename T>
-[[nodiscard]] constexpr ESKFResult<6, NY, T> eskf_attitude_design(const AttitudeNoise<T>& noise) {
+constexpr ESKFResult<6, NY, T> eskf_attitude_design(const AttitudeNoise<T>& noise) {
     using Result = ESKFResult<6, NY, T>;
-    const bool finite = nonneg_finite(noise.gyro_density) && nonneg_finite(noise.gyro_bias_walk) && nonneg_finite(noise.initial_attitude_std)
-                     && nonneg_finite(noise.initial_gyro_bias_std);
+    const bool finite = damp::finite_non_negative(noise.gyro_density) && damp::finite_non_negative(noise.gyro_bias_walk)
+                     && damp::finite_non_negative(noise.initial_attitude_std) && damp::finite_non_negative(noise.initial_gyro_bias_std);
     const bool readings = damp::finite_positive(noise.accel_std) && (NY != 6 || damp::finite_positive(noise.mag_std));
     if (!finite || !readings) {
         return refused<Result>(DesignStatus::bad_weights);
@@ -462,8 +467,25 @@ struct ErrorStateKalmanFilterConfig {
  */
 template<size_t NDX, typename T = float>
 struct ErrorStateKalmanFilter {
-    // Error state dimension typically: 3 (attitude) + 3 (gyro bias) + 3 (accel bias) = 9
-    // Nominal state (quaternion + biases) is tracked separately and not part of the KF
+private:
+    template<size_t, typename>
+    friend struct ErrorStateKalmanFilter;
+
+    template<size_t N, typename U>
+    friend constexpr void detail::refuse_update(ErrorStateKalmanFilter<N, U>& filter);
+
+    // ---- members ------------------------------------------------------------------------
+
+    Matrix<NDX, NDX, T> P_{};                           ///< Error covariance
+    Matrix<NDX, NDX, T> Qc_{};                          ///< Process-noise density on δẋ, its symmetric part
+    ColVec<NDX, T>      delta_x_{};                     ///< Error state δx
+    bool                q_is_diagonal_{true};           ///< Q_c has no off-diagonal entries: predict adds only its diagonal
+    UpdateStatus        last_status_{UpdateStatus::ok}; ///< What the last measurement update did
+    bool                noise_valid_{false};            ///< From a successful design, or a Q_c that is a covariance
+    bool                covariance_valid_{true};        ///< P₀, at construction or the last reset, a covariance
+
+public:
+    // ---- constructors -------------------------------------------------------------------
 
     /** @brief Constructs a filter with no noise to run on, which is not `valid()` until it is assigned one. */
     constexpr ErrorStateKalmanFilter() = default;
@@ -477,19 +499,19 @@ struct ErrorStateKalmanFilter {
      * @param config The density Qc and the covariance P0, the fields you set named.
      */
     constexpr explicit ErrorStateKalmanFilter(const ErrorStateKalmanFilterConfig<NDX, T>& config)
-        : P(config.P0),
-          Qc(symmetric_part(config.Qc)),
-          q_is_diagonal(is_diagonal(Qc)),
-          noise_valid_(detail::runnable_covariance(Qc)),
+        : P_(config.P0),
+          Qc_(symmetric_part(config.Qc)),
+          q_is_diagonal_(is_diagonal(Qc_)),
+          noise_valid_(detail::runnable_covariance(Qc_)),
           covariance_valid_(detail::runnable_covariance(config.P0)) {}
 
     /** @brief Constructs the same filter in another scalar, with its state, validity, and last status. */
     template<typename U>
     constexpr ErrorStateKalmanFilter(const ErrorStateKalmanFilter<NDX, U>& other) // NOLINT(google-explicit-constructor): a scalar conversion
-        : P(other.covariance().template as<T>()),
-          Qc(other.process_noise_density().template as<T>()),
-          delta_x(other.error_state().template as<T>()),
-          q_is_diagonal(is_diagonal(Qc)),
+        : P_(damp::as<T>(other.covariance())),
+          Qc_(damp::as<T>(other.process_noise_density())),
+          delta_x_(damp::as<T>(other.error_state())),
+          q_is_diagonal_(is_diagonal(Qc_)),
           last_status_(other.last_status()),
           noise_valid_(other.noise_valid_),
           covariance_valid_(other.covariance_valid_) {}
@@ -505,11 +527,13 @@ struct ErrorStateKalmanFilter {
      */
     template<typename U, size_t NY>
     constexpr ErrorStateKalmanFilter(const design::ESKFResult<NDX, NY, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : P(result.P0.template as<T>()),
-          Qc(symmetric_part(result.Qc.template as<T>())),
-          q_is_diagonal(is_diagonal(Qc)),
-          noise_valid_(detail::design_runs(result.success, result.status) && detail::runnable_covariance(Qc)),
-          covariance_valid_(detail::runnable_covariance(P)) {}
+        : P_(damp::as<T>(result.P0)),
+          Qc_(symmetric_part(damp::as<T>(result.Qc))),
+          q_is_diagonal_(is_diagonal(Qc_)),
+          noise_valid_(detail::design_runs(result.success, result.status) && detail::runnable_covariance(Qc_)),
+          covariance_valid_(detail::runnable_covariance(P_)) {}
+
+    // ---- the tick -----------------------------------------------------------------------
 
     /**
      * @brief Propagates the error state and its covariance over one step of `dt`.
@@ -595,9 +619,9 @@ struct ErrorStateKalmanFilter {
             return;
         }
         const T half = dt * T{0.5};
-        delta_x = F * delta_x;
+        delta_x_ = F * delta_x_;
         add_noise(half);
-        quadratic_form_in_place(F, P);
+        quadratic_form_in_place(F, P_);
         add_noise(half);
     }
 
@@ -626,7 +650,7 @@ struct ErrorStateKalmanFilter {
         // K = P Hᵀ S⁻¹ comes from S Kᵀ = H P by Cholesky, H P formed once for both, and P row by row from
         // (I − K H) P (detail::joseph_update): no I − K H and no triple product.
         Matrix<NDX, NY, T> K{detail::unfilled};
-        if (!detail::joseph_update(P, H, R, K)) { // fail closed if S = H P Hᵀ + R is not positive definite
+        if (!detail::joseph_update(P_, H, R, K)) { // fail closed if S = H P Hᵀ + R is not positive definite
             record(false);
             return;
         }
@@ -662,13 +686,28 @@ struct ErrorStateKalmanFilter {
         // the shorter P − K H P, which can lose symmetry and positive definiteness to rounding. Only the
         // entries of A P that the result reads are computed: its lower triangle and the columns H reads.
         Matrix<NDX, NY, T> K{detail::unfilled};
-        if (!detail::joseph_update(P, H, R, K)) {
+        if (!detail::joseph_update(P_, H, R, K)) {
             record(false);
             return;
         }
         correct(innovation, H, K);
         record(true);
     }
+
+    // ---- state --------------------------------------------------------------------------
+
+    /** @brief Returns the estimate of the error state, which is zero after `reset_error_state`. */
+    [[nodiscard]] constexpr const ColVec<NDX, T>& error_state() const { return delta_x_; }
+
+    /**
+     * @brief Overwrites the error state, before you add it to the nominal state.
+     *
+     * Use it to limit an orientation correction, so that a bad reading cannot turn the quaternion far, or to
+     * hold a bias that has reached its limit.
+     *
+     * @param dx_new The error state.
+     */
+    constexpr void set_error_state(const ColVec<NDX, T>& dx_new) { delta_x_ = dx_new; }
 
     /**
      * @brief Sets the error state to zero, after you have added it to the nominal state.
@@ -679,8 +718,8 @@ struct ErrorStateKalmanFilter {
      * @param G Jacobian of the reset (the identity by default).
      */
     constexpr void reset_error_state(const Matrix<NDX, NDX, T>& G = Matrix<NDX, NDX, T>::identity()) {
-        delta_x = ColVec<NDX, T>{};
-        P = quadratic_form(G, P);
+        delta_x_ = ColVec<NDX, T>{};
+        P_ = quadratic_form(G, P_);
     }
 
     /**
@@ -715,41 +754,36 @@ struct ErrorStateKalmanFilter {
      * @param P0  Its covariance.
      */
     constexpr void reset(const ColVec<NDX, T>& dx0, const Matrix<NDX, NDX, T>& P0) {
-        delta_x = dx0;
-        P = P0;
+        delta_x_ = dx0;
+        P_ = P0;
         covariance_valid_ = detail::runnable_covariance(P0);
         last_status_ = UpdateStatus::ok;
     }
 
+    // ---- covariance, noise, and status --------------------------------------------------
+
+    /** @brief Returns the covariance of the error state. */
+    [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& covariance() const { return P_; }
+    /** @brief Returns the process-noise density on the rate of the error state: the symmetric part of the one given. */
+    [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& process_noise_density() const { return Qc_; }
+    /**
+     * @brief Returns whether the last update took its reading (`ok`) or refused it (`refused`).
+     *
+     * A `predict` that is refused sets `refused` too, until the next update.
+     */
+    constexpr UpdateStatus last_status() const { return last_status_; }
+    /** @brief Returns true when the filter runs: its design succeeded, and its noise density and its last initial covariance are positive semidefinite. */
+    [[nodiscard]] constexpr bool valid() const { return noise_valid_ && covariance_valid_; }
+
 private:
-    template<size_t, typename>
-    friend struct ErrorStateKalmanFilter;
-
-    template<size_t N, typename U>
-    friend constexpr void detail::refuse_update(ErrorStateKalmanFilter<N, U>& filter);
-
-    Matrix<NDX, NDX, T> P{};                            ///< Error covariance
-    Matrix<NDX, NDX, T> Qc{};                           ///< Process-noise density on δẋ, its symmetric part
-    ColVec<NDX, T>      delta_x{};                      ///< Error state δx
-    bool                q_is_diagonal{true};            ///< Q_c has no off-diagonal entries: predict adds only its diagonal
-    UpdateStatus        last_status_{UpdateStatus::ok}; ///< What the last measurement update did
-    bool                noise_valid_{false};            ///< From a successful design, or a Q_c that is a covariance
-    bool                covariance_valid_{true};        ///< P₀, at construction or the last reset, a covariance
-
-    /** @brief δx ← F δx and P ← F (P + Q_d) Fᵀ + Q_d: @p half, the step's Q_d, before the transition and after, each exactly symmetric. */
-    constexpr void propagate(const Matrix<NDX, NDX, T>& F, const Matrix<NDX, NDX, T>& half) {
-        // After an inject δx = 0 and this is a no-op; a correction that has not
-        // been injected yet must still be carried through the error dynamics.
-        delta_x = F * delta_x;
-        P = quadratic_form(F, Matrix<NDX, NDX, T>(P + half)) + half;
-    }
+    // ---- construction -------------------------------------------------------------------
 
     /**
      * @brief ½(M + Mᵀ), the density a predict adds whatever its G: kept once, where Q_c is set, so
      *        no predict symmetrizes it and G = I and any other G add the same matrix. A symmetric
      *        M is returned as it is, to the bit.
      */
-    [[nodiscard]] static constexpr Matrix<NDX, NDX, T> symmetric_part(const Matrix<NDX, NDX, T>& m) {
+    static constexpr Matrix<NDX, NDX, T> symmetric_part(const Matrix<NDX, NDX, T>& m) {
         Matrix<NDX, NDX, T> s{detail::unfilled};
         for (size_t i = 0; i < NDX; ++i) {
             s(i, i) = m(i, i);
@@ -762,6 +796,7 @@ private:
         return s;
     }
 
+    /** @brief Whether @p m has no entry off its diagonal, so that add_noise adds the diagonal alone. */
     [[nodiscard]] static constexpr bool is_diagonal(const Matrix<NDX, NDX, T>& m) {
         for (size_t i = 0; i < NDX; ++i) {
             for (size_t j = 0; j < NDX; ++j) {
@@ -773,6 +808,16 @@ private:
         return true;
     }
 
+    // ---- the tick helpers ---------------------------------------------------------------
+
+    /** @brief δx ← F δx and P ← F (P + Q_d) Fᵀ + Q_d: @p half, the step's Q_d, before the transition and after, each exactly symmetric. */
+    constexpr void propagate(const Matrix<NDX, NDX, T>& F, const Matrix<NDX, NDX, T>& half) {
+        // After an inject δx = 0 and this is a no-op; a correction that has not
+        // been injected yet must still be carried through the error dynamics.
+        delta_x_ = F * delta_x_;
+        P_ = quadratic_form(F, Matrix<NDX, NDX, T>(P_ + half)) + half;
+    }
+
     /** @brief Keep an update's outcome for last_status(). */
     constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
@@ -782,7 +827,7 @@ private:
      */
     template<size_t NY, typename HMatrix>
     constexpr void correct(const ColVec<NY, T>& innovation, const HMatrix& H, const Matrix<NDX, NY, T>& K) {
-        detail::correct_estimate(delta_x, [innovation, &H, &K](ColVec<NDX, T>& dx) {
+        detail::correct_estimate(delta_x_, [innovation, &H, &K](ColVec<NDX, T>& dx) {
             const ColVec<NY, T> innov_bar = innovation - (H * dx);
             dx = dx + (K * innov_bar);
         });
@@ -797,16 +842,16 @@ private:
     /** @brief P ← P + Q_c·@p scale, exactly symmetric (Q_c is): the diagonal, then the pairs off it when Q_c has any. */
     constexpr void add_noise(T scale) {
         for (size_t i = 0; i < NDX; ++i) {
-            P(i, i) += Qc(i, i) * scale;
+            P_(i, i) += Qc_(i, i) * scale;
         }
-        if (q_is_diagonal) {
+        if (q_is_diagonal_) {
             return;
         }
         for (size_t i = 0; i < NDX; ++i) {
             for (size_t j = 0; j < i; ++j) {
-                const T q = Qc(i, j) * scale;
-                P(i, j) += q;
-                P(j, i) += q;
+                const T q = Qc_(i, j) * scale;
+                P_(i, j) += q;
+                P_(j, i) += q;
             }
         }
     }

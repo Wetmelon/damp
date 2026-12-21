@@ -115,17 +115,18 @@ struct [[nodiscard]] BiquadResult {
  */
 template<size_t NS, typename T = double>
 struct [[nodiscard]] SecondOrderSectionsResult {
-    damp::array<BiquadResult<T>, NS> sections{};                          ///< In cascade order, the gain in sections[0], each at Ts
-    T                                Ts{};                                ///< [s] The sample time, > 0
-    bool                             success{false};                      ///< status == DesignStatus::ok
-    DesignStatus                     status{DesignStatus::not_converged}; ///< ok, or why the design failed
+    damp::array<BiquadResult<T>, NS> sections{}; ///< In cascade order, the gain in sections[0], each at Ts
+    T                                Ts{};       ///< [s] The sample time, > 0
+
+    bool         success{false};                      ///< status == DesignStatus::ok
+    DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief The same sections in scalar U; refused where U loses the poles of one (BiquadResult::as). */
     template<typename U>
-    [[nodiscard]] constexpr SecondOrderSectionsResult<NS, U> as() const {
+    constexpr SecondOrderSectionsResult<NS, U> as() const {
         const SecondOrderSectionsResult<NS, U> out = detail::convert<T, U>(*this);
         for (const auto& section : out.sections) {
             if (success && !section.success) {
@@ -341,20 +342,43 @@ class Biquad {
     using Store = detail::gain_store_t<Gains, detail::BiquadSet<T>>; ///< The coefficients' storage
     static constexpr bool kHeld = !Store::constant;                  ///< They are members: set_gains changes them
 
-    static constexpr bool kB1 = detail::biquad_holds<Store, T>(&Store::Set::b1); ///< b₁ is a term
-    static constexpr bool kB2 = detail::biquad_holds<Store, T>(&Store::Set::b2); ///< b₂ is, and x[n−2] is kept
-    static constexpr bool kA1 = detail::biquad_holds<Store, T>(&Store::Set::a1); ///< a₁ is a term
-    static constexpr bool kA2 = detail::biquad_holds<Store, T>(&Store::Set::a2); ///< a₂ is, and y[n−2] is kept
+    static constexpr bool kB0 = detail::section_holds<Store, T>(&Store::Set::b0);    ///< b₀ is a term
+    static constexpr bool kB2 = detail::section_holds<Store, T>(&Store::Set::b2);    ///< b₂ is, and x[n−1] − x[n−2] is kept
+    static constexpr bool kBdc = detail::section_holds<Store, T>(&Store::Set::b_dc); ///< β is
+    static constexpr bool kAdc = detail::section_holds<Store, T>(&Store::Set::a_dc); ///< κ is
+
+    /** @brief The rounding of y is fed back: on a `constexpr` design's Law where a₂ is not 1, which a section on the circle is. */
+    static constexpr bool kFed = detail::section_holds<Store, T>(&Store::Set::one_minus_a2);
+
+    using HeldInput = detail::maybe<kB2, T, detail::BiquadSlot::biquad_input>;
+    using HeldStep = detail::maybe<kHeld, T, detail::BiquadSlot::biquad_increment>;
+
+    // ---- members ------------------------------------------------------------------------
+
+    [[no_unique_address]] Store k_{}; ///< The coefficients: members, or no storage on a `constexpr` design's Law<kRes, T>
+
+    T                               x1_{0}; ///< x[n−1]
+    [[no_unique_address]] HeldInput dx1_{}; ///< x[n−1] − x[n−2]: none on a `constexpr` design's Law whose b₂ is 0
+    T                               y1_{0}; ///< y[n−1]
+    T                               s1_{0}; ///< a₂·Δy[n−1] + e[n−1]: the last increment on a₂, and what y[n−1] lost of it, which the next increment takes back
+    [[no_unique_address]] HeldStep  dy1_{}; ///< y[n−1] − y[n−2], which set_gains moves s by: none on a `constexpr` design's Law
+
+    /** @brief It runs a design; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};
 
 public:
-    /** @brief Constructs a filter with no design: it returns its input and is not valid() until set_gains installs one. */
+    // ---- constructors -------------------------------------------------------------------
+
+    /** @brief Constructs a filter with no design: it outputs 0 and is not valid() until set_gains installs one. */
     constexpr Biquad() = default;
 
-    /** @brief Constructs the filter from a design in another scalar, converted with `.as<T>()`. */
+    /** @brief Constructs the filter from a design in another scalar: its sums at z = 1 are formed in that scalar and rounded once. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr Biquad(const design::BiquadResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : Biquad(result.template as<T>()) {}
+    {
+        construct(result);
+    }
 
     /**
      * @brief Constructs the filter from its design.
@@ -364,32 +388,82 @@ public:
      */
     constexpr Biquad(const design::BiquadResult<T>& c) // NOLINT(google-explicit-constructor): assign-from-design
     {
-        if constexpr (kHeld) {
-            if (!detail::design_runs(c.success, c.status, set_gains(c))) {
-                k_.set.b0 = T{0}; // a refused design outputs 0, not its input
-            }
-        } else {
-            static_cast<void>(detail::design_runs(c.success, c.status));
-        }
+        construct(c);
     }
 
-    /** @brief Constructs the filter from one in another scalar, its coefficients and its delay line converted. */
+    /**
+     * @brief Constructs the filter from one in another scalar, its coefficients and its delay line converted.
+     *
+     * From a `Law<kRes, T>`, which keeps no last output step, the first set_gains after it retunes from a delay
+     * line whose last step is 0: its output departs by about the change in 1 − a2 times that step, once.
+     */
     template<typename U, typename G>
         requires kHeld
     constexpr explicit Biquad(const Biquad<U, G>& o)
-        : x1_(static_cast<T>(o.x1_)), y1_(static_cast<T>(o.y1_)) {
+        : x1_(static_cast<T>(o.x1_)), y1_(static_cast<T>(o.y1_)), s1_(static_cast<T>(o.s1_)) {
         if constexpr (Biquad<U, G>::kB2) {
-            x2_ = static_cast<T>(o.x2_);
+            dx1_ = static_cast<T>(o.dx1_);
         }
-        if constexpr (Biquad<U, G>::kA2) {
-            y2_ = static_cast<T>(o.y2_);
+        if constexpr (Biquad<U, G>::kHeld) {
+            dy1_ = static_cast<T>(o.dy1_); // a Law keeps none, and from one a later set_gains moves s by no increment
         }
-        k_.set = {.b0 = static_cast<T>(o.k_->b0), .b1 = static_cast<T>(o.k_->b1), .b2 = static_cast<T>(o.k_->b2), .a1 = static_cast<T>(o.k_->a1), .a2 = static_cast<T>(o.k_->a2), .Ts = static_cast<T>(o.k_->Ts)};
+        k_.set = {
+            .b0 = static_cast<T>(o.k_->b0),
+            .b2 = static_cast<T>(o.k_->b2),
+            .b_dc = static_cast<T>(o.k_->b_dc),
+            .a_dc = static_cast<T>(o.k_->a_dc),
+            .one_minus_a2 = static_cast<T>(o.k_->one_minus_a2),
+            .Ts = static_cast<T>(o.k_->Ts)
+        };
         valid_ = detail::biquad_set<T>(o.gains()).has_value(); // not one whose coefficients overflow this scalar, or whose poles it loses
         if (o.valid() && !valid_) {
-            k_.set = {.b0 = T{0}, .Ts = k_.set.Ts}; // a refused design outputs 0
+            k_.set = {.Ts = k_.set.Ts}; // a refused design outputs 0
         }
     }
+
+    // ---- the tick -----------------------------------------------------------------------
+
+    /** @brief Filters one sample and returns the output. */
+    constexpr T step(T x) {
+        const T dx = x - x1_;
+        T       d = rise(x1_, dx);
+        if constexpr (kB2) {
+            d -= k_->b2 * dx1_;
+        }
+        d += s1_; // a₂·Δy[n−1] + e[n−1]
+        if constexpr (kAdc) {
+            d -= k_->a_dc * y1_;
+        }
+        if constexpr (kB2) {
+            dx1_ = dx;
+        }
+        x1_ = x;
+        if constexpr (kFed) {
+            const T y = detail::assoc_barrier(y1_ + d);
+            const T dy = detail::assoc_barrier(y - y1_); // fenced: -ffast-math would make it d, and e 0
+            s1_ = d - (k_->one_minus_a2 * dy);           // a₂·Δy[n] + e[n]
+            if constexpr (kHeld) {
+                dy1_ = dy;
+            }
+            y1_ = y;
+        } else {
+            y1_ = y1_ + d; // a₂ = 1, a pair on the circle: s = Δy + e = d, with no product
+            s1_ = d;
+        }
+        return y1_;
+    }
+
+    /** @brief Clears the delay line and keeps the coefficients. */
+    constexpr void reset() {
+        x1_ = y1_ = s1_ = T{0};
+        dx1_ = {};
+        dy1_ = {};
+    }
+
+    /** @brief Returns the last output, y[n−1] of the delay line. */
+    [[nodiscard]] constexpr T last_output() const { return y1_; }
+
+    // ---- gains --------------------------------------------------------------------------
 
     /** @brief Returns true when the filter runs a design, false when default-constructed or built from a design it refused. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
@@ -397,48 +471,29 @@ public:
     /**
      * @brief Returns the coefficients in force and their sample time, as set_gains takes them.
      *
+     * b1 and a1 are formed from the sums at z = 1 the filter holds, each within an ulp of the one installed.
      * Its `success` is false while the filter is not valid().
      */
-    [[nodiscard]] constexpr design::BiquadResult<T> gains() const {
-        design::BiquadResult<T> out{.b0 = k_->b0, .b1 = k_->b1, .b2 = k_->b2, .a1 = k_->a1, .a2 = k_->a2, .Ts = k_->Ts};
+    constexpr design::BiquadResult<T> gains() const {
+        const T                 b1 = detail::assoc_barrier(k_->b_dc - k_->b0) - k_->b2;
+        const T                 a2 = detail::assoc_barrier(T{1} - k_->one_minus_a2);
+        const T                 a1 = detail::assoc_barrier(k_->a_dc - T{1}) - a2;
+        design::BiquadResult<T> out{
+            .b0 = k_->b0,
+            .b1 = b1,
+            .b2 = k_->b2,
+            .a1 = a1,
+            .a2 = a2,
+            .b_dc = k_->b_dc,
+            .a_dc = k_->a_dc,
+            .one_minus_a2 = k_->one_minus_a2,
+            .Ts = k_->Ts
+        };
         return detail::set_status(out, valid_ ? design::DesignStatus::ok : design::DesignStatus::invalid_parameter);
     }
 
     /** @brief Returns the sample time its design was made for [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
-
-    /** @brief Filters one sample and returns the output. */
-    constexpr T step(T x) {
-        T y = k_->b0 * x;
-        if constexpr (kB1) {
-            y += k_->b1 * x1_;
-        }
-        if constexpr (kB2) {
-            y += k_->b2 * x2_;
-        }
-        if constexpr (kA1) {
-            y -= k_->a1 * y1_;
-        }
-        if constexpr (kA2) {
-            y -= k_->a2 * y2_;
-        }
-        if constexpr (kB2) {
-            x2_ = x1_;
-        }
-        x1_ = x;
-        if constexpr (kA2) {
-            y2_ = y1_;
-        }
-        y1_ = y;
-        return y;
-    }
-
-    /** @brief Clears the delay line and keeps the coefficients. */
-    constexpr void reset() {
-        x1_ = y1_ = T{0};
-        x2_ = {};
-        y2_ = {};
-    }
 
     /**
      * @brief Installs the coefficients of another design, in any scalar, and keeps the delay line.
@@ -590,30 +645,7 @@ public:
         requires kHeld
         : BiquadCascade(design::SecondOrderSectionsResult<NSections, T>{.sections = sections, .Ts = sections[0].Ts, .success = true, .status = design::DesignStatus::ok}) {}
 
-    /** @brief Returns true when every section runs a design, false when default-constructed or built from a design it refused. */
-    [[nodiscard]] constexpr bool valid() const {
-        if constexpr (kHeld) {
-            for (const auto& s : sections_) {
-                if (!s.valid()) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-    /**
-     * @brief Returns the sections in force and their sample time, as set_gains takes them.
-     *
-     * Its `success` is false while the cascade is not valid().
-     */
-    [[nodiscard]] constexpr design::SecondOrderSectionsResult<NSections, T> gains() const {
-        design::SecondOrderSectionsResult<NSections, T> out{.sections = section_gains(damp::make_index_sequence<NSections>{}), .Ts = sample_time()};
-        return detail::set_status(out, valid() ? design::DesignStatus::ok : design::DesignStatus::invalid_parameter);
-    }
-
-    /** @brief Returns the sample time its design was made for [s]. */
-    [[nodiscard]] constexpr T sample_time() const { return section_at<0>().sample_time(); }
+    // ---- the tick -----------------------------------------------------------------------
 
     /** @brief Filters one sample through every section and returns the output. */
     constexpr T step(T x) {
@@ -641,6 +673,51 @@ public:
         }
         return x;
     }
+
+    /**
+     * @brief Returns the last output, y[n−1] of the last section: what the last step(x) returned.
+     *
+     * A step(x, n_active) that skips the last section leaves it where it was.
+     */
+    [[nodiscard]] constexpr T last_output() const { return section<NSections - 1>().last_output(); }
+
+    /** @brief Clears every section's delay line and keeps the coefficients. */
+    constexpr void reset() {
+        if constexpr (kHeld) {
+            for (size_t i = 0; i < NSections; ++i) {
+                sections_[i].reset();
+            }
+        } else {
+            sections_ = Sections{};
+        }
+    }
+
+    // ---- gains --------------------------------------------------------------------------
+
+    /** @brief Returns true when every section runs a design, false when default-constructed or built from a design it refused. */
+    [[nodiscard]] constexpr bool valid() const {
+        if constexpr (kHeld) {
+            for (const auto& s : sections_) {
+                if (!s.valid()) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * @brief Returns the sections in force and their sample time, as set_gains takes them.
+     *
+     * Its `success` is false while the cascade is not valid().
+     */
+    constexpr design::SecondOrderSectionsResult<NSections, T> gains() const {
+        design::SecondOrderSectionsResult<NSections, T> out{.sections = section_gains(damp::make_index_sequence<NSections>{}), .Ts = sample_time()};
+        return detail::set_status(out, valid() ? design::DesignStatus::ok : design::DesignStatus::invalid_parameter);
+    }
+
+    /** @brief Returns the sample time its design was made for [s]. */
+    [[nodiscard]] constexpr T sample_time() const { return section<0>().sample_time(); }
 
     /**
      * @brief Installs the sections of another design with as many sections, in any scalar, and keeps each delay line.

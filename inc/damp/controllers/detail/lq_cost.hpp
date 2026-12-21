@@ -111,9 +111,38 @@ template<size_t NX, size_t NU, size_t NY, size_t NI, typename T>
 template<size_t NX, size_t NU, typename T, size_t NI>
 [[nodiscard]] constexpr LQRCost<NX + NI, NU, T> stacked_weights(const LQRCost<NX, NU, T>& w, const Matrix<NI, NI, T>& Qi) {
     LQRCost<NX + NI, NU, T> out{.R = w.R};
-    out.Q.template block<NX, NX>(0, 0) = w.Q;
-    out.Q.template block<NI, NI>(NX, NX) = Qi;
-    out.N.template block<NX, NU>(0, 0) = w.N;
+    mat::block<NX, NX>(out.Q, 0, 0) = w.Q;
+    mat::block<NI, NI>(out.Q, NX, NX) = Qi;
+    mat::block<NX, NU>(out.N, 0, 0) = w.N;
+    return out;
+}
+
+/** @brief The stretches of a period over which every input of a plant whose input arrives late holds one value. */
+template<size_t NU, typename T>
+struct DelayStretches {
+    damp::array<T, NU + 2> edge{};   ///< Their edges: 0, each switch once in time order, then Ts
+    size_t                 count{1}; ///< How many there are: one more than the switches
+};
+
+/** @brief delayed_cost's stretches of a period @p Ts whose @p inputs switch within it at their own fraction τ_j. */
+template<size_t NU, typename T>
+[[nodiscard]] constexpr DelayStretches<NU, T> delay_stretches(const damp::array<DelaySplit<T>, NU>& inputs, T Ts) {
+    DelayStretches<NU, T> out{};
+    for (size_t j = 0; j < NU; ++j) {
+        const T tau = inputs[j].fraction;
+        bool    seen = !(tau > T{0});
+        for (size_t c = 1; c < out.count; ++c) {
+            seen = seen || (out.edge[c] == tau);
+        }
+        if (!seen) {
+            size_t c = out.count++;
+            for (; c > 1 && out.edge[c - 1] > tau; --c) {
+                out.edge[c] = out.edge[c - 1];
+            }
+            out.edge[c] = tau;
+        }
+    }
+    out.edge[out.count] = Ts;
     return out;
 }
 
@@ -174,23 +203,7 @@ template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, size_t NW, size
     }
 
     //! The stretches: 0, each switch once in time order, then Ts.
-    damp::array<T, NU + 2> edge{};
-    size_t                 cuts = 1;
-    for (size_t j = 0; j < NU; ++j) {
-        const T tau = inputs[j].fraction;
-        bool    seen = !(tau > T{0});
-        for (size_t c = 1; c < cuts; ++c) {
-            seen = seen || (edge[c] == tau);
-        }
-        if (!seen) {
-            size_t c = cuts++;
-            for (; c > 1 && edge[c - 1] > tau; --c) {
-                edge[c] = edge[c - 1];
-            }
-            edge[c] = tau;
-        }
-    }
-    edge[cuts] = Ts;
+    const DelayStretches<NU, T> stretches = delay_stretches(inputs, Ts);
 
     //! [x; ξ] at the start of the period as a map of [z; ξ; u], and the error held over it, e = Ci·(C·z + D·u)
     Matrix<NE, NQ, T> start{};
@@ -204,11 +217,11 @@ template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, size_t NW, size
     const Matrix<NI, NU, T> CiD = Ci * model.D;
 
     Matrix<NQ, NQ, T> total{};
-    for (size_t s = 0; s < cuts; ++s) {
-        const T           a = edge[s];
-        const T           h = edge[s + 1] - a;
+    for (size_t s = 0; s < stretches.count; ++s) {
+        const T           a = stretches.edge[s];
+        const T           h = stretches.edge[s + 1] - a;
         Matrix<NA, NQ, T> M{}; // [x; ξ; v; e] at the stretch's start
-        M.template block<NE, NQ>(0, 0) = start;
+        mat::block<NE, NQ>(M, 0, 0) = start;
         for (size_t j = 0; j < NU; ++j) {
             const bool   before = inputs[j].fraction > T{0} && a < inputs[j].fraction;
             const size_t age = inputs[j].whole + (before ? 1 : 0);

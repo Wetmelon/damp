@@ -271,8 +271,13 @@ template<size_t ND, typename T, typename Given>
         static_cast<void>(given);
         return Bounds<ND, T>{};
     } else {
-        static_assert(ND > 0, "DisturbanceLimits bounds a disturbance model's estimate d̂: the design takes it with an InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance.");
-        static_assert(ND == 0 || Given::disturbances == ND, "DisturbanceLimits bounds each disturbance state: one entry per column of the disturbance model at each end given, .upper = {a, b} for two.");
+        static_assert(ND > 0,
+                      "DisturbanceLimits bounds a disturbance model's estimate d̂: the design takes it with an InputDisturbance, OutputDisturbance, PlantDisturbance "
+                      "or CustomDisturbance.");
+        static_assert(
+            ND == 0 || Given::disturbances == ND,
+            "DisturbanceLimits bounds each disturbance state: one entry per column of the disturbance model at each end given, .upper = {a, b} for two."
+        );
         if constexpr (ND > 0 && Given::disturbances == ND) {
             return box_of<T>(given.lower, given.upper);
         } else {

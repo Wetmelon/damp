@@ -31,19 +31,76 @@ namespace design {
  * Estimator designs solve the dual Riccati equation, so a dual that cannot be stabilized is
  * reported as `not_detectable`: (A, C) is what to change.
  */
-enum class DesignStatus : uint8_t {
-    ok = 0,              ///< This design's checks passed (not a robustness certificate)
-    not_stabilizable,    ///< (A, B) fails PBH, or the closed-loop poles fail this design's Hurwitz/Schur test
-    not_detectable,      ///< (A, C) cannot be detected (estimator designs, through the dual), or a disturbance model's augmented [x; d] cannot
-    not_converged,       ///< Iteration cap reached, the Schur form did not isolate the stable subspace, or the result overflowed the range of T (a discretization whose unstable mode grows past it within one period)
-    singular,            ///< Plant or numerics singular: rank-deficient B, R + BᵀSB, innovation covariance, a target with no unique steady state
-    bad_weights,         ///< Design inputs inconsistent: Q / R not symmetric, Q not PSD, R not PD, cross term not PSD, a mode on the stability boundary Q does not weight, Q_integral not PD with integral action, a state, input, or reference index out of range or listed twice, a model or noise entry that is not finite
-    not_placeable,       ///< Pole placement cannot assign the requested spectrum
-    invalid_sample_time, ///< Ts ≤ 0 or non-finite, Ts given for an already-discrete plant, or no design for this time domain. Ts = 0 is often plain braces in the Ts slot: fn(plant, {}, …) is the sampled form
-    invalid_parameter,   ///< A scalar design input outside its domain: a cutoff outside (0, Nyquist), a non-positive gain, time constant, damping, or bandwidth; a limit that is not a box
-    bad_output_lists,    ///< A list of outputs (TrackedOutputs, an .outputs) holds an index outside [0, NY) or one twice, an IntegralAction's or a disturbance model's .outputs lists an output a TrackedOutputs beside it does not, both list the same one, or an IntegralAction lists every tracked output in another order, or an MPC's TrackedOutputs lists every output in another order than the plant's
-    not_at_rest,         ///< The plant is a linearization whose point is not an equilibrium of its model, ẋ = f(x_op, u_op) ≠ 0 (LinearizationResult::drift): a law or a filter about it would hold a point the plant leaves. design::trim finds a point at rest
-    output_offset,       ///< The plant is a linearization about no point (no OperatingPoint, so at the origin) whose output there, h(0, 0), is not 0 (LinearizationResult::reads_zero): a law about no point reads y as it is and would take that offset for a deviation. OperatingPoint{} names the origin as the point, and its law subtracts it
+enum class [[nodiscard]] DesignStatus : uint8_t {
+    /** @brief This design's checks passed (not a robustness certificate). */
+    ok = 0,
+    /** @brief (A, B) fails PBH, or the closed-loop poles fail this design's Hurwitz/Schur test. */
+    not_stabilizable,
+    /**
+     * @brief (A, C) cannot be detected (estimator designs, through the dual), or a disturbance
+     *        model's augmented [x; d] cannot.
+     */
+    not_detectable,
+    /**
+     * @brief Iteration cap reached, the Schur form did not isolate the stable subspace, or the
+     *        result overflowed the range of T (a discretization whose unstable mode grows past it
+     *        within one period).
+     */
+    not_converged,
+    /**
+     * @brief Plant or numerics singular: rank-deficient B, R + BᵀSB, innovation covariance, a
+     *        target with no unique steady state.
+     */
+    singular,
+    /**
+     * @brief Design inputs inconsistent: Q / R not symmetric, Q not PSD, R not PD, cross term not
+     *        PSD, a mode on the stability boundary Q does not weight, Q_integral not PD with
+     *        integral action, a weight or noise entry that is not finite.
+     */
+    bad_weights,
+    /** @brief Pole placement cannot assign the requested spectrum. */
+    not_placeable,
+    /**
+     * @brief Ts ≤ 0 or non-finite, Ts given for an already-discrete plant, or no design for this
+     *        time domain. Ts = 0 is often plain braces in the Ts slot: fn(plant, {}, …) is the
+     *        sampled form.
+     */
+    invalid_sample_time,
+    /**
+     * @brief A scalar design input outside its domain: a cutoff outside (0, Nyquist), a
+     *        non-positive gain, time constant, damping, or bandwidth; a limit that is not a box.
+     */
+    invalid_parameter,
+    /**
+     * @brief A list of indices (TrackedOutputs, InnerOutputs, OuterOutputs, DrivenReferences,
+     *        FixedStates, FixedInputs, the .states or .outputs of a limit, an .outputs, an
+     *        IntegralAction's .paired_inputs) holds an index past what it indexes or one twice; an
+     *        IntegralAction's or a disturbance model's .outputs lists an output a TrackedOutputs
+     *        beside it does not, both list the same one, or an IntegralAction lists every tracked
+     *        output in another order; an MPC's TrackedOutputs lists every output in another order
+     *        than the plant's; an IntegralAction pairs an integrator with an input it does not
+     *        move.
+     */
+    bad_index_lists,
+    /**
+     * @brief The plant is a linearization whose point is not an equilibrium of its model,
+     *        ẋ = f(x_op, u_op) ≠ 0 (LinearizationResult::drift): a law or a filter about it would
+     *        hold a point the plant leaves. design::trim finds a point at rest.
+     */
+    not_at_rest,
+    /**
+     * @brief The plant is a linearization about no point (no OperatingPoint, so at the origin)
+     *        whose output there, h(0, 0), is not 0 (LinearizationResult::reads_zero): a law about
+     *        no point reads y as it is and would take that offset for a deviation. OperatingPoint{}
+     *        names the origin as the point, and its law subtracts it.
+     */
+    output_offset,
+    /**
+     * @brief An entry of the model is NaN or ±Inf: A, B, C, D, G, or H, a transfer function's
+     *        coefficient, a ZPK's root or gain, a disturbance model's B_d or C_d, a measured
+     *        disturbance's B_d, or a nonlinear model's f, h, or Jacobian at the point.
+     */
+    non_finite_model,
 };
 
 } // namespace design
@@ -120,7 +177,10 @@ inline void not_detectable() noexcept {
     refuse_failed_design();
 }
 
-/** @brief Refused: an iteration cap was reached, or the Schur form did not isolate the stable subspace. */
+/**
+ * @brief Refused: an iteration cap was reached, the Schur form did not isolate the stable subspace,
+ *        or the result overflowed the range of T.
+ */
 inline void not_converged() noexcept {
     refuse_failed_design();
 }

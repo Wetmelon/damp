@@ -152,6 +152,19 @@ class FOController {
 public:
     using DQ = DirectQuadrature<T>;
 
+private:
+    // ---- members ------------------------------------------------------------------------
+
+    DQ              Ldq_ = {};                   ///< [H] The dq inductances the feedforward reads
+    T               R_ = {};                     ///< [ohm] The phase resistance the plant inversion reads
+    T               lambda_ = {};                ///< [Wb] The flux of the back-EMF feedforward (PM λ or ACIM-referred λr)
+    bool            plant_inversion_ff_ = false; ///< R·i + L·Δi/Ts added to the feedforward (set_plant_inversion)
+    PIController<T> d_ = {};                     ///< The d axis's current PI, ticked at the measured Ts
+    PIController<T> q_ = {};                     ///< The q axis's current PI, the same
+
+public:
+    // ---- constructors -------------------------------------------------------------------
+
     constexpr FOController() noexcept = default;
 
     /**
@@ -170,97 +183,7 @@ public:
     constexpr FOController(DQ Ldq_in, T R_in, T lambda_in, const design::PIDResult<U>& d, const design::PIDResult<U>& q) noexcept
         : Ldq_(Ldq_in), R_(R_in), lambda_(lambda_in), d_(d), q_(q) {}
 
-    /**
-     * @brief Retune both axes from new designs, current_loop_pi on a re-identified L or R or at
-     *        another bandwidth: each PI takes its design's gains with set_gains, its integral and
-     *        limits kept. The feedforward's own L, R, and λ are set_model's.
-     *
-     * The gains are taken at each PI's own sample time. A failed design, or gains a PI refuses
-     * (PIController::set_gains), changes neither axis and returns false.
-     *
-     * @return true if both axes took their gains
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
-     */
-    template<typename U>
-    [[nodiscard]] constexpr bool set_gains(const design::PIDResult<U>& d, const design::PIDResult<U>& q) noexcept {
-        if (!d.success || !q.success) {
-            return false;
-        }
-        PIController<T> dn = d_; // both or neither
-        PIController<T> qn = q_;
-        if (!dn.set_gains(damp::as<T>(d.gains)) || !qn.set_gains(damp::as<T>(q.gains))) {
-            return false;
-        }
-        d_ = damp::move(dn);
-        q_ = damp::move(qn);
-        return true;
-    }
-
-    /**
-     * @brief Move both axes' PI limits (on the PI's command, its move, and its integral):
-     *        PIController::set_limits on each, both or neither
-     *
-     * @return false, nothing changed, when either PI refuses its limits
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
-     */
-    [[nodiscard]] constexpr bool set_limits(const design::PIDLimits<T>& d, const design::PIDLimits<T>& q) noexcept {
-        PIController<T> dn = d_; // both or neither
-        PIController<T> qn = q_;
-        if (!dn.set_limits(d) || !qn.set_limits(q)) {
-            return false;
-        }
-        d_ = damp::move(dn);
-        q_ = damp::move(qn);
-        return true;
-    }
-
-    /** @brief The d axis's current PI: its gains(), limits(), i_term(), and valid(). */
-    [[nodiscard]] constexpr const PIController<T>& d_axis() const { return d_; }
-
-    /** @brief The q axis's current PI, the same. */
-    [[nodiscard]] constexpr const PIController<T>& q_axis() const { return q_; }
-
-    /** @brief Add the plant inversion R·i + L·Δi/Ts to the decoupling feedforward, or stop (off by default; retune the PIs when it is on). */
-    constexpr void set_plant_inversion(bool on) { plant_inversion_ff_ = on; }
-
-    /**
-     * @brief The R–L–λ the feedforward reads, re-identified: the decoupling terms and the plant
-     *        inversion take them from the next step (the PIs are retuned with set_gains)
-     *
-     * @param Ldq    [H] dq inductances
-     * @param R      [ohm] phase resistance
-     * @param lambda [Wb] FF flux
-     * @return false, nothing changed, when a value is not finite
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
-     */
-    [[nodiscard]] constexpr bool set_model(DQ Ldq, T R, T lambda) noexcept {
-        if (!damp::isfinite(Ldq.d) || !damp::isfinite(Ldq.q) || !damp::isfinite(R) || !damp::isfinite(lambda)) {
-            return false;
-        }
-        Ldq_ = Ldq;
-        R_ = R;
-        lambda_ = lambda;
-        return true;
-    }
-
-    /**
-     * @brief In place of @ref step while another source drives the bridge
-     *
-     * Each PI tracks its share of the applied @p Vdq, the voltage less the feedforward the
-     * current controller would add, so the next step at these currents, speed, and Ts starts from
-     * @p Vdq (PIController::track).
-     */
-    constexpr void track(const DQ& Vdq, const DQ& Idq_ref, const DQ& Idq, const T omega_e, const T Ts) {
-        const DQ Vff = feedforward(Idq_ref, Idq, omega_e, Ts);
-        d_.track(Vdq.d - Vff.d, Idq_ref.d, Idq.d, Ts);
-        q_.track(Vdq.q - Vff.q, Idq_ref.q, Idq.q, Ts);
-    }
-
-    /** @brief Clear both dq integrators. */
-    constexpr void reset() {
-        d_.reset();
-        q_.reset();
-    }
+    // ---- the tick -----------------------------------------------------------------------
 
     /**
      * @brief One current-loop step → clamped dq voltage.
@@ -319,7 +242,107 @@ public:
         return cmd;
     }
 
+    /**
+     * @brief In place of @ref step while another source drives the bridge
+     *
+     * Each PI tracks its share of the applied @p Vdq, the voltage less the feedforward the
+     * current controller would add, so the next step at these currents, speed, and Ts starts from
+     * @p Vdq (PIController::track).
+     */
+    constexpr void track(const DQ& Vdq, const DQ& Idq_ref, const DQ& Idq, const T omega_e, const T Ts) {
+        const DQ Vff = feedforward(Idq_ref, Idq, omega_e, Ts);
+        d_.track(Vdq.d - Vff.d, Idq_ref.d, Idq.d, Ts);
+        q_.track(Vdq.q - Vff.q, Idq_ref.q, Idq.q, Ts);
+    }
+
+    /** @brief Clear both dq integrators. */
+    constexpr void reset() {
+        d_.reset();
+        q_.reset();
+    }
+
+    // ---- gains --------------------------------------------------------------------------
+
+    /**
+     * @brief Retune both axes from new designs, current_loop_pi on a re-identified L or R or at
+     *        another bandwidth: each PI takes its design's gains with set_gains, its integral and
+     *        limits kept. The feedforward's own L, R, and λ are set_model's.
+     *
+     * The gains are taken at each PI's own sample time. A failed design, or gains a PI refuses
+     * (PIController::set_gains), changes neither axis and returns false.
+     *
+     * @return true if both axes took their gains
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    template<typename U>
+    [[nodiscard]] constexpr bool set_gains(const design::PIDResult<U>& d, const design::PIDResult<U>& q) noexcept {
+        if (!d.success || !q.success) {
+            return false;
+        }
+        PIController<T> dn = d_; // both or neither
+        PIController<T> qn = q_;
+        if (!dn.set_gains(damp::as<T>(d.gains)) || !qn.set_gains(damp::as<T>(q.gains))) {
+            return false;
+        }
+        d_ = damp::move(dn);
+        q_ = damp::move(qn);
+        return true;
+    }
+
+    /** @brief The d axis's current PI: its gains(), limits(), i_term(), and valid(). */
+    [[nodiscard]] constexpr const PIController<T>& d_axis() const { return d_; }
+
+    /** @brief The q axis's current PI, the same. */
+    [[nodiscard]] constexpr const PIController<T>& q_axis() const { return q_; }
+
+    // ---- limits -------------------------------------------------------------------------
+
+    /**
+     * @brief Move both axes' PI limits (on the PI's command, its move, and its integral):
+     *        PIController::set_limits on each, both or neither
+     *
+     * @return false, nothing changed, when either PI refuses its limits
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    [[nodiscard]] constexpr bool set_limits(const design::PIDLimits<T>& d, const design::PIDLimits<T>& q) noexcept {
+        PIController<T> dn = d_; // both or neither
+        PIController<T> qn = q_;
+        if (!dn.set_limits(d) || !qn.set_limits(q)) {
+            return false;
+        }
+        d_ = damp::move(dn);
+        q_ = damp::move(qn);
+        return true;
+    }
+
+    // ---- the model ----------------------------------------------------------------------
+
+    /** @brief Add the plant inversion R·i + L·Δi/Ts to the decoupling feedforward, or stop (off by default; retune the PIs when it is on). */
+    constexpr void set_plant_inversion(bool on) { plant_inversion_ff_ = on; }
+
+    /**
+     * @brief The R–L–λ the feedforward reads, re-identified: the decoupling terms and the plant
+     *        inversion take them from the next step (the PIs are retuned with set_gains)
+     *
+     * @param Ldq    [H] dq inductances
+     * @param R      [ohm] phase resistance
+     * @param lambda [Wb] FF flux
+     * @return false, nothing changed, when a value is not finite
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    [[nodiscard]] constexpr bool set_model(DQ Ldq, T R, T lambda) noexcept {
+        if (!damp::isfinite(Ldq.d) || !damp::isfinite(Ldq.q) || !damp::isfinite(R) || !damp::isfinite(lambda)) {
+            return false;
+        }
+        Ldq_ = Ldq;
+        R_ = R;
+        lambda_ = lambda;
+        return true;
+    }
+
 private:
+    // ---- the tick -----------------------------------------------------------------------
+
     /** @brief The decoupling feedforward, and with the plant inversion R·i + L·Δi/Ts. */
     [[nodiscard]] constexpr DQ feedforward(const DQ& Idq_ref, const DQ& Idq, const T omega_e, const T Ts) const {
         DQ Vff = decoupling_feedforward(omega_e, Ldq_, lambda_, Idq_ref);
@@ -333,13 +356,6 @@ private:
         }
         return Vff;
     }
-
-    DQ              Ldq_ = {};                   ///< [H] The dq inductances the feedforward reads
-    T               R_ = {};                     ///< [ohm] The phase resistance the plant inversion reads
-    T               lambda_ = {};                ///< [Wb] The flux of the back-EMF feedforward (PM λ or ACIM-referred λr)
-    bool            plant_inversion_ff_ = false; ///< R·i + L·Δi/Ts added to the feedforward (set_plant_inversion)
-    PIController<T> d_ = {};                     ///< The d axis's current PI, ticked at the measured Ts
-    PIController<T> q_ = {};                     ///< The q axis's current PI, the same
 };
 
 } // namespace damp::motor

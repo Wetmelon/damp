@@ -250,10 +250,17 @@ template<typename P, typename R, size_t NZ>
 template<typename P, typename R, typename... Opts>
 consteval bool check_close_loop() {
     if constexpr (!requires(const R& r) { r.to_state_space(); r.success; r.status; } || !(siso_law_result<R> || state_law_result<R>)) {
-        static_assert(!damp::is_same_v<R, R>, "close_loop(plant, inner, opts...) takes a linear law's design as its inner: the result of design::pid, pr, lead_lag, adrc, smith_predictor, state_feedback or mpc, which has a to_state_space().");
+        static_assert(
+            !damp::is_same_v<R, R>,
+            "close_loop(plant, inner, opts...) takes a linear law's design as its inner: the result of design::pid, pr, lead_lag, adrc, smith_predictor, "
+            "state_feedback or mpc, which has a to_state_space()."
+        );
         return false;
     } else if constexpr (InnerLaw<R>::references == 0) {
-        static_assert(InnerLaw<R>::references > 0, "The inner law takes no reference for an outer command to drive: give its design an IntegralAction, a TrackedOutputs or a disturbance model.");
+        static_assert(
+            InnerLaw<R>::references > 0,
+            "The inner law takes no reference for an outer command to drive: give its design an IntegralAction, a TrackedOutputs, or a disturbance model."
+        );
         return false;
     } else {
         using Law = law_shape<R>;
@@ -261,26 +268,157 @@ consteval bool check_close_loop() {
         constexpr size_t NR = InnerLaw<R>::references;
         constexpr size_t NY = plant_outputs<P>;
         constexpr size_t NZ = Law::NU - NR;
-        constexpr size_t kTracked = listed_by<kind::TrackedOutputs, Opts...>;
+        constexpr size_t kInnerListed = listed_by<kind::InnerOutputs, Opts...>;
         constexpr bool   kReads = InnerLaw<R>::reads_state;
         constexpr bool   kInputs = Law::NY == plant_inputs<P>;
         constexpr bool   kState = !kReads || NZ == plant_states<P> + delay_states<Delay, plant_inputs<P>, NY>;
-        constexpr bool   kOutputs = kReads || NZ == ((kTracked > 0) ? kTracked : NY);
-        constexpr bool   kTrackedRead = !kReads || option_count<kind::TrackedOutputs, Opts...> == 0;
+        constexpr bool   kOutputs = kReads || NZ == ((kInnerListed > 0) ? kInnerListed : NY);
+        constexpr bool   kInnerRead = !kReads || option_count<kind::InnerOutputs, Opts...> == 0;
         constexpr bool   kFeeds = listed_by<kind::DrivenReferences, Opts...> <= NR;
-        constexpr bool   kMeasures = listed_by<kind::MeasuredOutputs, Opts...> <= NY;
+        constexpr bool   kOuterRead = listed_by<kind::OuterOutputs, Opts...> <= NY;
         constexpr bool   kPoints = !carries_point<P>() || law_has_point<R> || NR == Law::NY;
-        constexpr bool   kPlaced = places_point<P, R, NZ>();
+        constexpr bool   kHeld = !siso_law_result<R> || !law_has_point<R> || carries_point<P>();
+        constexpr bool   kPlaced = !kHeld || places_point<P, R, NZ>();
         static_assert(kInputs, "The inner law commands the plant's inputs: its design and the plant given to close_loop have the same number of them.");
-        static_assert(kState, "The inner law reads the state of its model: give close_loop the plant it was designed on and the same InputDelay, and no OutputDelay, which only a filter carries.");
-        static_assert(kOutputs, "The inner law reads fewer outputs than the plant has: name them with TrackedOutputs{i}, the plant outputs the inner loop holds at its r, one per reading.");
-        static_assert(kTrackedRead, "The inner law reads the plant's state, not its outputs: no TrackedOutputs on close_loop.");
+        static_assert(
+            kState,
+            "The inner law reads the state of its model: give close_loop the plant it was designed on and the same InputDelay, and no OutputDelay, which only a "
+            "filter carries."
+        );
+        static_assert(
+            kOutputs,
+            "The inner law reads another number of outputs than the plant has, or than InnerOutputs lists: name them with InnerOutputs{i, ...}, the plant "
+            "outputs the inner law reads, one per reading."
+        );
+        static_assert(kInnerRead, "The inner law reads the plant's state, not its outputs: no InnerOutputs on close_loop.");
         static_assert(kFeeds, "DrivenReferences lists more references than the inner law has.");
-        static_assert(kMeasures, "MeasuredOutputs lists more outputs than the plant has.");
+        static_assert(kOuterRead, "OuterOutputs lists more outputs than the plant has.");
         static_assert(kPoints, "The plant is linearized about a point and the inner law was designed about none: design the inner law on the same linearization.");
-        static_assert(kPlaced, "The inner law was designed about a point of another plant, in its states or its outputs: give close_loop the linearization of the whole plant, which carries its own point, or the plant the inner law was designed on.");
-        return kInputs && kState && kOutputs && kTrackedRead && kFeeds && kMeasures && kPoints && kPlaced;
+        static_assert(
+            kHeld,
+            "The inner law was designed about an operating point, its u_op and y_op, which holds none of the plant's states: give close_loop the linearization "
+            "of the plant about the same point, which carries them."
+        );
+        static_assert(
+            kPlaced,
+            "The inner law was designed about a point of another plant, in its states or its outputs: give close_loop the linearization of the whole plant, "
+            "which carries its own point, or the plant the inner law was designed on."
+        );
+        return kInputs && kState && kOutputs && kInnerRead && kFeeds && kOuterRead && kPoints && kHeld && kPlaced;
     }
+}
+
+/**
+ * @brief Sets @p out's references and outputs from close_loop's lists, each the option's or every
+ *        index without one (selected_outputs)
+ * @return the inner law's readings the same way, InnerOutputs' plant outputs or its model's states,
+ *         or nullopt where a list holds an index out of range or twice, @p out then unchanged
+ */
+template<typename P, typename R, size_t NX, size_t NF, size_t NM, typename T, typename Point, typename... Opts>
+[[nodiscard]] constexpr auto close_loop_lists(ClosedLoopModel<P, R, NX, NF, NM, T, Point>& out, const Opts&... opts) {
+    constexpr size_t               NR = InnerLaw<R>::references;
+    constexpr size_t               NY = plant_outputs<P>;
+    constexpr size_t               NZ = law_shape<R>::NU - NR;
+    constexpr size_t               kDriven = listed_by<kind::DrivenReferences, Opts...>;
+    constexpr size_t               kMeasured = listed_by<kind::OuterOutputs, Opts...>;
+    constexpr size_t               kRead = listed_by<kind::InnerOutputs, Opts...>;
+    damp::array<size_t, kDriven>   driven{};
+    damp::array<size_t, kMeasured> measured{};
+    damp::array<size_t, kRead>     read{};
+    if constexpr (kDriven > 0) {
+        copy_listed(driven, the<kind::DrivenReferences>(opts...).references);
+    }
+    if constexpr (kMeasured > 0) {
+        copy_listed(measured, the<kind::OuterOutputs>(opts...).outputs);
+    }
+    if constexpr (kRead > 0) {
+        copy_listed(read, the<kind::InnerOutputs>(opts...).outputs);
+    }
+    const auto references = selected_outputs<NR>(driven); // each the list, or every index without one
+    const auto outputs = selected_outputs<NY>(measured);
+    auto       reads = selected_outputs<(InnerLaw<R>::reads_state ? NZ : NY)>(read);
+    if (references && outputs && reads) {
+        out.references = *references;
+        out.outputs = *outputs;
+    } else {
+        reads.reset(); // a list refused: out takes none of them
+    }
+    return reads;
+}
+
+/**
+ * @brief The plant at the inner law's period @p Ts, its delays in it: sampled where it is
+ *        continuous, as given where it is discrete
+ * @return its SampledModel, whose status is invalid_sample_time where @p Ts is not finite and
+ *         positive or a discrete plant has another period, else sampled_model's
+ */
+template<typename P, typename T, typename... Opts>
+[[nodiscard]] constexpr auto plant_at_inner_period(const P& plant, T Ts, const Opts&... opts) {
+    constexpr size_t                             NU = plant_inputs<P>;
+    constexpr size_t                             NY = plant_outputs<P>;
+    const auto&                                  given = plant_of(plant);
+    const bool                                   discrete = given.Ts != T{0};
+    const StateSpace<plant_states<P>, NU, NY, T> quiet{.A = given.A, .B = given.B, .C = given.C, .D = given.D, .Ts = given.Ts};
+    if (!damp::finite_positive(Ts) || !damp::isfinite(given.Ts) || (discrete && !(damp::abs(given.Ts - Ts) <= T{8} * eps<T>() * Ts))) {
+        decltype(sampled_model(quiet, Ts, Domain::plant, delays_of(opts...))) out{};
+        out.status = DesignStatus::invalid_sample_time;
+        return out;
+    }
+    return sampled_model(quiet, Ts, discrete ? Domain::plant : Domain::sampled, delays_of(opts...));
+}
+
+/**
+ * @brief The closed inner loop at the outer period: the plant at the inner law's period, closed on
+ *        @p law, from the driven @p references to the @p outputs the outer law reads, its command
+ *        held over @p ticks inner ticks
+ *
+ * Refused with plant_at_inner_period's status, invalid_parameter where an output the inner law
+ * @p reads or the outer law reads has a feedthrough, not_stabilizable where the inner loop does not
+ * hold the modes its readings show (holds_what_it_reads), or resample's status.
+ */
+template<typename R, typename P, size_t NC, size_t NB, size_t NU, typename T, size_t NZ, size_t NF, size_t NM, typename... Opts>
+constexpr auto closed_inner_loop(
+    const P&                         plant,
+    const StateSpace<NC, NB, NU, T>& law,
+    const damp::array<size_t, NZ>&   reads,
+    const damp::array<size_t, NF>&   references,
+    const damp::array<size_t, NM>&   outputs,
+    size_t                           ticks,
+    const Opts&... opts
+) {
+    constexpr size_t NR = InnerLaw<R>::references;
+    constexpr size_t NY = plant_outputs<P>;
+    constexpr size_t NXS = plant_states<P> + delay_states<decltype(delays_of(opts...)), NU, NY>;
+    using Result = DiscretizationResult<NXS + NC, NF, NM, T>;
+    const auto sampled = plant_at_inner_period(plant, law.Ts, opts...);
+    if (sampled.status != DesignStatus::ok) {
+        return refused<Result>(sampled.status);
+    }
+    const auto& sys = sampled.law;
+
+    const Matrix<NM, NY, T> y_measured = *output_selector<NM, NY, T>(outputs);
+    Matrix<NZ, NXS, T>      S{};
+    Matrix<NZ, NU, T>       fed_through{};
+    if constexpr (InnerLaw<R>::reads_state) {
+        S = Matrix<NZ, NXS, T>::identity();
+    } else {
+        const Matrix<NZ, NY, T> y_read = *output_selector<NZ, NY, T>(reads);
+        S = y_read * sys.C;
+        fed_through = y_read * sys.D;
+    }
+    const auto zero = [](T v) { return v == T{0}; };
+    if (!mat::all_of(fed_through, zero) || !mat::all_of(Matrix<NM, NU, T>(y_measured * sys.D), zero)) {
+        return refused<Result>(DesignStatus::invalid_parameter);
+    }
+    if (!holds_what_it_reads<HiddenModes::left_to_outer, NR>(sys.A, sys.B, S, law)) {
+        return refused<Result>(DesignStatus::not_stabilizable);
+    }
+
+    //! The loop from every reference to the plant's states, then the channels the outer law uses.
+    const auto                            closed = closed_on<NR>(sys.A, sys.B, S, law);
+    const Matrix<NF, NR, T>               r_driven = *output_selector<NF, NR, T>(references);
+    const StateSpace<NXS + NC, NF, NM, T> loop{.A = closed.A, .B = closed.B * r_driven.transpose(), .C = y_measured * sys.C * closed.C, .Ts = law.Ts};
+    return resample(loop, static_cast<T>(ticks) * law.Ts);
 }
 
 /**
@@ -345,6 +483,40 @@ template<typename R, size_t NZ, size_t NX, size_t NU, size_t NY, typename T>
 }
 
 /**
+ * @brief Where an inner law about no point rests, its block @p law reading @p z: its states x_c and
+ *        r, from (I − A_c)·x_c = B_r·r + B_z·z and C_c·x_c + D_r·r + D_z·z = @p u_op (closed_point)
+ * @return [x_c; r], or nullopt where no r makes the law command u_op
+ */
+template<size_t NR, size_t NC, size_t NU, typename T, size_t NZ>
+[[nodiscard]] constexpr auto law_rest(const StateSpace<NC, NR + NZ, NU, T>& law, const ColVec<NZ, T>& z, const ColVec<NU, T>& u_op) {
+    static_assert(NR == NU, "check_close_loop refuses the rest.");
+    constexpr size_t    N = NC + NR;
+    Matrix<N, N, T>     lhs = Matrix<N, N, T>::identity();
+    Matrix<N, 1, T>     rhs{};
+    const ColVec<NC, T> xc = mat::block<NC, NZ>(law.B, 0, NR) * z;
+    const ColVec<NU, T> u = mat::block<NU, NZ>(law.D, 0, NR) * z;
+    for (size_t i = 0; i < NC; ++i) {
+        for (size_t j = 0; j < NC; ++j) {
+            lhs(i, j) -= law.A(i, j);
+        }
+        for (size_t j = 0; j < NR; ++j) {
+            lhs(i, NC + j) = -law.B(i, j);
+        }
+        rhs(i, 0) = xc(i);
+    }
+    for (size_t i = 0; i < NU; ++i) {
+        for (size_t j = 0; j < NC; ++j) {
+            lhs(NC + i, j) = law.C(i, j);
+        }
+        for (size_t j = 0; j < NR; ++j) {
+            lhs(NC + i, NC + j) = law.D(i, j);
+        }
+        rhs(NC + i, 0) = u_op(i) - u(i);
+    }
+    return mat::solve(lhs, rhs);
+}
+
+/**
  * @brief The point of the closed loop: the sampled plant's states at @p op, the inner law's, and r
  *
  * An inner law about the point has its block in deviations: its states rest at 0, and r at the value
@@ -380,27 +552,7 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
                 z(i) = op.y(reads[i]);
             }
         }
-        const ColVec<NC, T> xc = law.B.template block<NC, NZ>(0, NR).to_matrix() * z;
-        const ColVec<NU, T> u = law.D.template block<NU, NZ>(0, NR).to_matrix() * z;
-        for (size_t i = 0; i < NC; ++i) {
-            for (size_t j = 0; j < NC; ++j) {
-                lhs(i, j) -= law.A(i, j);
-            }
-            for (size_t j = 0; j < NR; ++j) {
-                lhs(i, NC + j) = -law.B(i, j);
-            }
-            rhs(i, 0) = xc(i);
-        }
-        for (size_t i = 0; i < NU; ++i) {
-            for (size_t j = 0; j < NC; ++j) {
-                lhs(NC + i, j) = law.C(i, j);
-            }
-            for (size_t j = 0; j < NR; ++j) {
-                lhs(NC + i, NC + j) = law.D(i, j);
-            }
-            rhs(NC + i, 0) = op.u(i) - u(i);
-        }
-        const auto rest = mat::solve(lhs, rhs);
+        const auto rest = law_rest<NR>(law, z, op.u);
         if (!rest) {
             return damp::nullopt;
         }
@@ -412,6 +564,38 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
         }
         return out;
     }
+}
+
+/**
+ * @brief Places the closed loop's point on @p out: the plant's or the inner law's (point_to_close),
+ *        where the inner law rests (rests_at), with its driven references and the outer law's outputs
+ * @return ok; invalid_parameter where the inner law was designed about another point; singular
+ *         where no reference makes the inner law command u_op (closed_point)
+ */
+template<size_t NID, size_t NXS, size_t NR, typename P, typename R, size_t NX, size_t NF, size_t NM, typename T, typename Point, size_t NC, size_t NB, size_t NU, size_t NZ>
+constexpr DesignStatus place_closed_point(
+    ClosedLoopModel<P, R, NX, NF, NM, T, Point>& out,
+    const P&                                     plant,
+    const R&                                     inner,
+    const StateSpace<NC, NB, NU, T>&             law,
+    const damp::array<size_t, NZ>&               reads
+) {
+    const auto op = point_to_close<P, T>(plant, inner, reads);
+    if (!rests_at(inner, op, plant_of(plant).C, reads)) {
+        return DesignStatus::invalid_parameter;
+    }
+    const auto point = closed_point<NID, NXS, NR>(op, inner, law, reads);
+    if (!point) {
+        return DesignStatus::singular;
+    }
+    out.operating_point.x = point->x;
+    for (size_t j = 0; j < NF; ++j) {
+        out.operating_point.u(j) = point->u(out.references[j]);
+    }
+    for (size_t i = 0; i < NM; ++i) {
+        out.operating_point.y(i) = point->y(out.outputs[i]);
+    }
+    return DesignStatus::ok;
 }
 
 } // namespace detail
@@ -491,115 +675,43 @@ template<PlantModel P, typename Inner, typename... Opts>
         return ClosedLoopModel<P, Inner, 1, 1, 1, detail::plant_scalar_t<P>, detail::NoPoint>{}; // the message says which: nothing further
     } else {
         using T = detail::plant_scalar_t<P>;
-        using Law = detail::InnerLaw<Inner>;
         using Delay = decltype(detail::delays_of(opts...));
         constexpr size_t NU = detail::plant_inputs<P>;
         constexpr size_t NY = detail::plant_outputs<P>;
         constexpr size_t NXS = detail::plant_states<P> + detail::delay_states<Delay, NU, NY>;
         constexpr size_t NC = detail::law_shape<Inner>::NX;
-        constexpr size_t NR = Law::references;
-        constexpr size_t NZ = detail::law_shape<Inner>::NU - NR;
+        constexpr size_t NR = detail::InnerLaw<Inner>::references;
         constexpr size_t kDriven = detail::listed_by<kind::DrivenReferences, Opts...>;
-        constexpr size_t kMeasured = detail::listed_by<kind::MeasuredOutputs, Opts...>;
-        constexpr size_t kTracked = detail::listed_by<kind::TrackedOutputs, Opts...>;
+        constexpr size_t kMeasured = detail::listed_by<kind::OuterOutputs, Opts...>;
         constexpr size_t NF = (kDriven > 0) ? kDriven : NR;
         constexpr size_t NM = (kMeasured > 0) ? kMeasured : NY;
         constexpr bool   kPoint = detail::carries_point<P>() || detail::law_has_point<Inner>;
         using Point = damp::conditional_t<kPoint, OperatingPoint<NXS + NC, NF, NM, T>, detail::NoPoint>;
 
         ClosedLoopModel<P, Inner, NXS + NC, NF, NM, T, Point> out{.plant = plant, .inner = inner};
-
         out.inner_ticks = detail::option<kind::InnerTicks>(InnerTicks{}, opts...).per_outer_tick;
-        damp::array<size_t, kDriven>   driven{};
-        damp::array<size_t, kMeasured> measured{};
-        damp::array<size_t, kTracked>  tracked{};
-        if constexpr (kDriven > 0) {
-            detail::copy_listed(driven, detail::the<kind::DrivenReferences>(opts...).references);
-        }
-        if constexpr (kMeasured > 0) {
-            detail::copy_listed(measured, detail::the<kind::MeasuredOutputs>(opts...).outputs);
-        }
-        if constexpr (kTracked > 0) {
-            detail::copy_listed(tracked, detail::the<kind::TrackedOutputs>(opts...).outputs);
-        }
-
         if (!inner.success) {
             return detail::set_status(out, inner.status);
         }
         if (const DesignStatus st = detail::model_status(plant); st != DesignStatus::ok) {
             return detail::set_status(out, st);
         }
-        const auto references = detail::selected_outputs<NR>(driven); // each the list, or every index without one
-        const auto outputs = detail::selected_outputs<NY>(measured);
-        const auto reads = detail::selected_outputs<(Law::reads_state ? NZ : NY)>(tracked);
-        if (!references) {
-            return detail::set_status(out, DesignStatus::bad_weights);
+        const auto reads = detail::close_loop_lists(out, opts...);
+        if (!reads) {
+            return detail::set_status(out, DesignStatus::bad_index_lists);
         }
-        if (!outputs || !reads) {
-            return detail::set_status(out, DesignStatus::bad_output_lists);
-        }
-        out.references = *references;
-        out.outputs = *outputs;
         if (out.inner_ticks == 0) {
             return detail::set_status(out, DesignStatus::invalid_parameter);
         }
 
-        //! The plant at the inner law's period, its delays in it.
-        const auto  law = inner.to_state_space().template as<T>();
-        const auto& given = detail::plant_of(plant);
-        const bool  discrete = given.Ts != T{0};
-        if (!damp::finite_positive(law.Ts) || !damp::isfinite(given.Ts) || (discrete && !(damp::abs(given.Ts - law.Ts) <= T{8} * eps<T>() * law.Ts))) {
-            return detail::set_status(out, DesignStatus::invalid_sample_time);
-        }
-        const StateSpace<detail::plant_states<P>, NU, NY, T> quiet{.A = given.A, .B = given.B, .C = given.C, .D = given.D, .Ts = given.Ts};
-
-        const auto sampled = detail::sampled_model(quiet, law.Ts, discrete ? detail::Domain::plant : detail::Domain::sampled, detail::delays_of(opts...));
-        if (sampled.status != DesignStatus::ok) {
-            return detail::set_status(out, sampled.status);
-        }
-        const auto& sys = sampled.law;
-
-        const Matrix<NM, NY, T> y_measured = *detail::output_selector<NM, NY, T>(*outputs);
-        Matrix<NZ, NXS, T>      S{};
-        Matrix<NZ, NU, T>       fed_through{};
-        if constexpr (Law::reads_state) {
-            S = Matrix<NZ, NXS, T>::identity();
-        } else {
-            const Matrix<NZ, NY, T> y_read = *detail::output_selector<NZ, NY, T>(*reads);
-            S = y_read * sys.C;
-            fed_through = y_read * sys.D;
-        }
-        const auto zero = [](T v) { return v == T{0}; };
-        if (!mat::all_of(fed_through, zero) || !mat::all_of(Matrix<NM, NU, T>(y_measured * sys.D), zero)) {
-            return detail::set_status(out, DesignStatus::invalid_parameter);
-        }
-        if (!detail::holds_what_it_reads<detail::HiddenModes::left_to_outer, NR>(sys.A, sys.B, S, law)) {
-            return detail::set_status(out, DesignStatus::not_stabilizable);
-        }
-
-        //! The loop from every reference to the plant's states, then the channels the outer law uses.
-        const auto                            closed = detail::closed_on<NR>(sys.A, sys.B, S, law);
-        const Matrix<NF, NR, T>               r_driven = *detail::output_selector<NF, NR, T>(*references);
-        const StateSpace<NXS + NC, NF, NM, T> loop{.A = closed.A, .B = closed.B * r_driven.transpose(), .C = y_measured * sys.C * closed.C, .Ts = law.Ts};
-        const auto                            slow = resample(loop, static_cast<T>(out.inner_ticks) * law.Ts);
+        const auto law = damp::as<T>(inner.to_state_space());
+        const auto slow = detail::closed_inner_loop<Inner>(plant, law, *reads, out.references, out.outputs, out.inner_ticks, opts...);
         if (!slow) {
             return detail::set_status(out, slow.status);
         }
         if constexpr (kPoint) {
-            const auto op = detail::point_to_close<P, T>(plant, inner, *reads);
-            if (!detail::rests_at(inner, op, quiet.C, *reads)) {
-                return detail::set_status(out, DesignStatus::invalid_parameter);
-            }
-            const auto point = detail::closed_point<detail::input_delay_states<Delay>, NXS, NR>(op, inner, law, *reads);
-            if (!point) {
-                return detail::set_status(out, DesignStatus::singular);
-            }
-            out.operating_point.x = point->x;
-            for (size_t j = 0; j < NF; ++j) {
-                out.operating_point.u(j) = point->u(out.references[j]);
-            }
-            for (size_t i = 0; i < NM; ++i) {
-                out.operating_point.y(i) = point->y(out.outputs[i]);
+            if (const DesignStatus st = detail::place_closed_point<detail::input_delay_states<Delay>, NXS, NR>(out, plant, inner, law, *reads); st != DesignStatus::ok) {
+                return detail::set_status(out, st);
             }
         }
         out.loop = *slow;

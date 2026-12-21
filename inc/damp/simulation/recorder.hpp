@@ -71,12 +71,12 @@ private:
         s.value.push_back(value);
     }
 
-    std::vector<Signal> signals_{};
-    double              now_{0.0};
+    std::vector<Signal> signals_{}; ///< The signals written so far
+    double              now_{0.0};  ///< [s] The time of the tick that writes now
 };
 
 /**
- * @brief The names of a run's states, outputs, and inputs, for a CSV's header and a figure's legend
+ * @brief Names a run's states, outputs, and inputs, for a CSV's header and a figure's legend.
  *
  * A name left out is the signal's letter and index: x0, y1, u0.
  */

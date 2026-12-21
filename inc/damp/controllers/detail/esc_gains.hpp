@@ -61,9 +61,11 @@ template<typename T>
  * set_gains refuses one other than 0.
  */
 struct ESCStructure {
-    SisoShape siso{.actuator = true, .actuator_rate = false, .checked = false}; ///< The ActuatorLimits' box on the applied input (no move limit), and whether the design was checked
-    bool      operating_point{true};                                            ///< The OperatingPointLimits' box on û
-    bool      low_pass{true};                                                   ///< The gradient's low-pass: left out at lp_omega = 0
+    /** @brief The ActuatorLimits' box on the applied input (no move limit), and whether the design was checked. */
+    SisoShape siso{.actuator = true, .actuator_rate = false, .checked = Checked::at_run_time};
+
+    bool operating_point{true}; ///< The OperatingPointLimits' box on û
+    bool low_pass{true};        ///< The gradient's low-pass: left out at lp_omega = 0
 };
 
 /** @brief The structure of the `constexpr` extremum-seeking design `r`: the limits it bounds, its low-pass where its corner is not 0, checked. */
@@ -80,7 +82,7 @@ template<typename Result>
 /**
  * @brief An ExtremumSeekingController's gains, its fixed sample period and what it ticks on at
  *        it: the members an ExtremumSeekingController holds, or the constants of a `constexpr`
- *        design's Law<kRes, T> (ConstantESCGains)
+ *        design's Law<kRes, T> (ConstantGainSet)
  *
  * The low-pass has storage only where the structure @p S holds it.
  */

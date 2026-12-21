@@ -140,7 +140,7 @@ void check_three(Tick tick) {
 
 /// Update, control, clamp, back_calculate, predict, against the design's own runtime.
 template<typename T, typename Law, typename Control>
-[[nodiscard]] T isr_tick(Law& law, int k, const ColVec<Law::Core::NM, T>& m, Control control) {
+[[nodiscard]] T isr_tick(Law& law, int k, const ColVec<Law::Core::NIn, T>& m, Control control) {
     law.update(m);
     const T requested = control(law);
     const T applied = std::clamp(requested, T{-5}, T{5});
@@ -292,7 +292,7 @@ TEST_SUITE("Law of a constexpr design") {
         static_assert(sizeof(Law<kLqgDelayed, float>) < sizeof(Law<kLqgDelayed, float>::Dense) / 2);
         static_assert(sizeof(Law<kLqr, float>) < sizeof(Law<kLqr, float>::Dense));
         static_assert(sizeof(Law<kLqgDistDelayed, float>) < sizeof(Law<kLqgDistDelayed, float>::Dense) / 2);
-        static_assert(std::is_empty_v<detail::ObserverStore<kLqg, float, 2, true>::Model>);
+        static_assert(std::is_empty_v<detail::ObserverStore<kLqg, float, detail::Storage::constants>::Model>);
 
         // ::Tunable holds the nonzeros: the delay state's zeros of A, B, C, M and K cost no room.
         static_assert(sizeof(Law<kLqgDelayed, float>) < sizeof(Law<kLqgDelayed, float>::Tunable));
@@ -301,7 +301,7 @@ TEST_SUITE("Law of a constexpr design") {
         static_assert(sizeof(Law<kLqr, float>::Tunable) <= sizeof(Law<kLqr, float>::Dense));
 
         // The delay state's row of A, and of M, is no code at all.
-        using Observer = detail::ObserverStore<kLqgDelayed, float, 3, true>;
+        using Observer = detail::ObserverStore<kLqgDelayed, float, detail::Storage::constants>;
         static_assert(detail::nonzero_columns<Observer::kA, 2>.n == 0);
         static_assert(detail::nonzero_columns<Observer::kM, 2>.n == 0);
         static_assert(detail::nonzero_columns<Observer::kC, 0>.n == 1);

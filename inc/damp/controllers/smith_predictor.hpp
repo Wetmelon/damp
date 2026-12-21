@@ -490,54 +490,42 @@ class SmithPredictor {
     using GainSet = Store::Set;                                         ///< The set it holds: its type says which terms
     static constexpr bool kHeld = !Store::constant;                     ///< The model is members
 
-    Primary                                                  primary_{};
-    damp::array<T, N + 1>                                    ring_{};          ///< The last N + 1 commands, the newest at head_
-    size_t                                                   head_{0};         ///< Slot of the newest command
-    [[no_unique_address]] Store                              k_{};             ///< The model's pole, gains, and whole samples of delay: members, or no storage on a constexpr design's Law<kRes, T>
-    T                                                        y_hat_{T{0}};     ///< ŷ: the delay-free model's output
-    T                                                        y_delayed_{T{0}}; ///< ŷ_d: the delayed model's output, what the measurement matches when the model is exact
-    T                                                        u_cmd_{T{0}};     ///< The command the last step() returned, or the input track() recorded
-    [[no_unique_address]] detail::Validity<GainSet::checked> valid_{false};    ///< Design succeeded, d ≤ N, the model finite, and b ≠ 0; always true, in no storage, on a `constexpr` design's Law and ::Tunable
+public:
+    static constexpr bool kPoint = requires(const Primary& p) { p.operating_point(); }; ///< The predictor works about its primary's operating point
 
-    /** @brief Push @p u as the newest command and step both models on it. */
-    constexpr void advance(T u) {
-        head_ = detail::ring_next(head_, N);
-        ring_[head_] = u;
-        y_hat_ = (k_->a * y_hat_) + (k_->b * u);
-        T delayed = (k_->a * y_delayed_) + (k_->b_fresh * ring_[detail::ring_back(head_, k_->delay_samples, N)]);
-        if constexpr (GainSet::stale) { // a delay of whole samples on a `constexpr` design's Law: no term
-            if (k_->delay_samples < N) {
-                delayed += k_->b_stale * ring_[detail::ring_back(head_, k_->delay_samples + 1, N)];
-            }
-        }
-        y_delayed_ = delayed;
-    }
+private:
+    friend struct detail::Access; // the hooks Cascade reads, and the model and the commands a converting constructor copies
 
-    /**
-     * @brief Store the model of pole @p a, gains @p b, @p b_fresh, @p b_stale, and @p d whole
-     *        periods when it runs in N delay states; on a `constexpr` design's Law<kRes, T>, whose model is
-     *        the type's, whether it does
-     */
-    [[nodiscard]] constexpr bool take(T a, T b, T b_fresh, T b_stale, size_t d) {
-        const auto set = detail::smith_gain_set<N, GainSet::checked, GainSet::stale>(a, b, b_fresh, b_stale, d);
-        if (!set) {
-            return false;
-        }
-        if constexpr (kHeld) {
-            k_.set = *set;
-        }
-        return true;
-    }
+    /** @brief Whether the predictor holds a limit on its command: its primary's (detail::holds_actuator_limit_v). */
+    static constexpr bool holds_actuator_limit = detail::holds_actuator_limit_v<Primary>;
+
+    /** @brief Whether the predictor holds a limit on its command's move: its primary's (detail::holds_move_limit_v). */
+    static constexpr bool holds_move_limit = detail::holds_move_limit_v<Primary>;
+
+    // ---- members ------------------------------------------------------------------------
+
+    Primary                     primary_{};       ///< The primary law, tuned on the delay-free model
+    damp::array<T, N + 1>       ring_{};          ///< The last N + 1 commands, the newest at head_, less u_op about a point
+    size_t                      head_{0};         ///< Slot of the newest command
+    [[no_unique_address]] Store k_{};             ///< The model's pole, gains, and whole samples of delay: members, or no storage on a constexpr design's Law<kRes, T>
+    T                           y_hat_{T{0}};     ///< ŷ: the delay-free model's output, less y_op about a point
+    T                           y_delayed_{T{0}}; ///< ŷ_d: the delayed model's output, what the measurement matches when the model is exact, less y_op about a point
+    T                           u_cmd_{T{0}};     ///< The command the last step() returned, or the input track() recorded
+
+    /** @brief Design succeeded, d ≤ N, the model finite, and b ≠ 0; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<GainSet::checked> valid_{false};
 
 public:
+    // ---- constructors -------------------------------------------------------------------
+
     /** @brief Constructs a law with no design: `valid()` is false and `step()` returns 0, until a design is assigned. */
     constexpr SmithPredictor() = default;
 
     /** @brief Runs a design in another scalar, converted to `T`. */
-    template<typename U, size_t M>
-        requires(!damp::is_same_v<U, T>) && (M <= N) && damp::constructible_from<Primary, const design::PIDResult<T>&>
-    constexpr SmithPredictor(const design::SmithPredictorResult<U, M>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : SmithPredictor(result.template as<T>()) {}
+    template<typename U, size_t M, Holds Parts>
+        requires(!damp::is_same_v<U, T>) && (M <= N) && damp::constructible_from<Primary, const design::PIDResult<T, Parts>&>
+    constexpr SmithPredictor(const design::SmithPredictorResult<U, M, Parts>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : SmithPredictor(damp::as<T>(result)) {}
 
     /**
      * @brief Runs a design of `design::smith_predictor`, its PID as the primary.
@@ -584,22 +572,30 @@ public:
      * @tparam PrimaryU  Source primary type, which @p Primary can be built from
      * @tparam G         Where the source's model lives
      */
-    // Through the public accessors: a constrained friend redeclares this class without its requires clause.
+    // Through detail::Access, which every specialization befriends: a constrained friend would redeclare this class without its requires clause.
     template<typename U, typename PrimaryU, typename G>
     constexpr explicit SmithPredictor(const SmithPredictor<N, U, PrimaryU, G>& other)
         requires(damp::constructible_from<Primary, const PrimaryU&> && kHeld)
         : primary_(other.primary()),
-          head_(other.ring_head()),
-          y_hat_(static_cast<T>(other.model_output())),
-          y_delayed_(static_cast<T>(other.delayed_model_output())),
+          head_(detail::Access::ring_head(other)),
+          y_hat_(static_cast<T>(detail::Access::model_states(other).y_hat)),
+          y_delayed_(static_cast<T>(detail::Access::model_states(other).y_delayed)),
           u_cmd_(static_cast<T>(other.last_command())) {
         for (size_t i = 0; i < N + 1; ++i) {
-            ring_[i] = static_cast<T>(other.commands_in_flight()[i]);
+            ring_[i] = static_cast<T>(detail::Access::commands_in_flight(other)[i]);
         }
-        const auto held = other.model_gains();
+        const auto held = detail::Access::model_gains(other);
         valid_ = other.valid()
-              && take(static_cast<T>(other.model_pole()), static_cast<T>(other.model_gain()), static_cast<T>(held.fresh), static_cast<T>(held.stale), other.delay_samples());
+              && take(
+                     static_cast<T>(detail::Access::model_pole(other)),
+                     static_cast<T>(detail::Access::model_gain(other)),
+                     static_cast<T>(held.fresh),
+                     static_cast<T>(held.stale),
+                     detail::Access::delay_samples(other)
+              );
     }
+
+    // ---- the tick -----------------------------------------------------------------------
 
     /**
      * @brief Runs one tick and returns the command.
@@ -687,6 +683,18 @@ public:
         return primary_.set_limits(lim);
     }
 
+    // ---- state --------------------------------------------------------------------------
+
+    /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
+    [[nodiscard]] constexpr T last_command() const { return u_cmd_; }
+
+    /** @brief Returns the primary's sample period [s], at which the predictor ticks. */
+    [[nodiscard]] constexpr T sample_time() const
+        requires requires(const Primary& p) { p.sample_time(); }
+    {
+        return primary_.sample_time();
+    }
+
     /** @brief Clears the primary, the commands in flight, and both models. */
     constexpr void reset() {
         primary_.reset();
@@ -705,10 +713,120 @@ public:
      * False when default-constructed, and when built from a failed design: `step()` then returns 0.
      */
     [[nodiscard]] constexpr bool valid() const { return valid_ && primary_.valid(); }
-    /** @brief Returns ŷ, the output of the model without the delay, which the next tick adds to y. */
-    [[nodiscard]] constexpr T model_output() const { return y_hat_; }
-    /** @brief Returns ŷ_d, the output of the model with the delay: the measurement itself where the model is exact. */
-    [[nodiscard]] constexpr T delayed_model_output() const { return y_delayed_; }
+    /** @brief Returns ŷ, the output of the model without the delay, in y's units (y_op at rest about a point). */
+    [[nodiscard]] constexpr T model_output() const { return to_point(y_hat_); }
+    /** @brief Returns ŷ_d, the output of the model with the delay, in y's units: the measurement itself where the model is exact. */
+    [[nodiscard]] constexpr T delayed_model_output() const { return to_point(y_delayed_); }
+
+    // ---- operating point ----------------------------------------------------------------
+
+    /** @brief Returns the operating point the predictor works about, its primary's: u_op and y_op. */
+    [[nodiscard]] constexpr auto operating_point() const
+        requires kPoint
+    {
+        return primary_.operating_point();
+    }
+
+    /**
+     * @brief Moves the predictor to another operating point, from the next tick on.
+     *
+     * @p op is the plant's point, which the primary takes (its `.u`, 0 when left out, and its `.y`).
+     * The models and the commands in flight stay where they are, from the point, as the primary's
+     * integral does. Refused (false, nothing changed) for an entry that is not finite. Absent on a
+     * `constexpr` design's `Law<kRes, T>`, whose point is a constant of the type.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     */
+    template<typename Point>
+        requires(kPoint && requires(Primary& p, const Point& op) { p.set_operating_point(op); })
+    [[nodiscard]] constexpr bool set_operating_point(const Point& op) {
+        return primary_.set_operating_point(op);
+    }
+    /** @brief Returns the primary controller, to retune it or to read its state. */
+    [[nodiscard]] constexpr Primary& primary() { return primary_; }
+    /** @brief Returns the primary controller, to retune it or to read its state. */
+    [[nodiscard]] constexpr const Primary& primary() const { return primary_; }
+
+private:
+    // ---- installing a design ------------------------------------------------------------
+
+    /**
+     * @brief Store the model of pole @p a, gains @p b, @p b_fresh, @p b_stale, and @p d whole
+     *        periods when it runs in N delay states; on a `constexpr` design's Law<kRes, T>, whose model is
+     *        the type's, whether it does
+     */
+    [[nodiscard]] constexpr bool take(T a, T b, T b_fresh, T b_stale, size_t d) {
+        const auto set = detail::smith_gain_set<N, GainSet::checked, GainSet::parts>(a, b, b_fresh, b_stale, d);
+        if (!set) {
+            return false;
+        }
+        if constexpr (kHeld) {
+            k_.set = *set;
+        }
+        return true;
+    }
+
+    // ---- the tick -----------------------------------------------------------------------
+
+    /** @brief The command @p u as the models take it: less u_op, formed once, about a point; as it is without one. */
+    [[nodiscard]] constexpr T from_point(T u) const {
+        if constexpr (kPoint) {
+            return detail::formed(u - static_cast<T>(primary_.operating_point().u(0)));
+        } else {
+            return u;
+        }
+    }
+
+    /** @brief The model's output @p v (ŷ or ŷ_d) as read out: plus y_op about a point, a sum with the point. */
+    [[nodiscard]] constexpr T to_point(T v) const {
+        if constexpr (kPoint) {
+            return static_cast<T>(primary_.operating_point().y(0)) + v;
+        } else {
+            return v;
+        }
+    }
+
+    /**
+     * @brief The reading the primary ticks on, @p y with the delay taken out, y + ŷ − ŷ_d
+     *
+     * About a point, ŷ − ŷ_d is a difference of deviations, added to the absolute y: a correction
+     * to the reading, which the primary then takes less y_op once, as it does a sensor's.
+     */
+    [[nodiscard]] constexpr T predicted(T y) const {
+        if constexpr (kPoint) {
+            return y + (y_hat_ - y_delayed_);
+        } else {
+            return y + y_hat_ - y_delayed_;
+        }
+    }
+
+    /** @brief Push @p u_abs as the newest command, less u_op about a point, and step both models on it. */
+    constexpr void advance(T u_abs) {
+        const T u = from_point(u_abs);
+        head_ = detail::ring_next(head_, N);
+        ring_[head_] = u;
+        y_hat_ = (k_->a * y_hat_) + (k_->b * u);
+        T delayed = (k_->a * y_delayed_) + (k_->b_fresh * ring_[detail::ring_back(head_, k_->delay_samples, N)]);
+        if constexpr (GainSet::stale) { // a delay of whole samples on a `constexpr` design's Law: no term
+            if (k_->delay_samples < N) {
+                delayed += k_->b_stale * ring_[detail::ring_back(head_, k_->delay_samples + 1, N)];
+            }
+        }
+        y_delayed_ = delayed;
+    }
+
+    // ---- the limits it holds ------------------------------------------------------------
+
+    /** @brief Returns the primary's limits on one tick's move, `limits().actuator_rate` times Ts. */
+    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const
+        requires detail::Access::has_actuator_move<Primary>
+    {
+        return detail::Access::actuator_move(primary_);
+    }
+
+    // ---- the model ----------------------------------------------------------------------
+
     /** @brief Returns the model's discrete pole a. */
     [[nodiscard]] constexpr T model_pole() const { return k_->a; }
     /** @brief Returns the gain of the model without the delay, b = K(1 − a). */

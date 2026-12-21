@@ -39,16 +39,27 @@ consteval void check_siso_options() {
     constexpr bool kIntegral = Options::template takes<kind::AntiWindup> && (option_count<kind::IntegralAction, Opts...> > 0);
     static_assert(
         !kIntegral,
-        "This law's memory is a term of its command, in u's units (a PID's I term, a PR's resonators): AntiWindup{.tracking_time = ..., .limits = {...}} sets how it meets a clamp. IntegralAction is an LQ design's."
+        "This law's memory is a term of its command, in u's units (a PID's I term, a PR's resonators): "
+        "AntiWindup{.tracking_time = ..., .limits = {...}} sets how it meets a clamp. IntegralAction is an LQ design's."
     );
-    if constexpr (!kIntegral) { // the rest, once that is refused with its own message
+    constexpr bool kPoint = !Options::template takes<kind::OperatingPoint> && (option_count<kind::OperatingPoint, Opts...> > 0);
+    static_assert(
+        !kPoint,
+        "This law is designed from its gains or a spec, not on a plant, so it has no plant's operating point to work about: "
+        "design::pid on the plant's StateSpace with the OperatingPoint, or on its linearization, takes one."
+    );
+    if constexpr (!kIntegral && !kPoint) { // the rest, once that is refused with its own message
         Options::template check<Opts...>();
     }
     if constexpr (option_count<kind::ActuatorLimits, Opts...> > 0) {
-        static_assert(option_t<kind::ActuatorLimits, void, Opts...>::inputs == 1, "This law has one input: ActuatorLimits{.lower = {lo}, .upper = {hi}}, one entry at each end.");
+        static_assert(
+            option_t<kind::ActuatorLimits, void, Opts...>::inputs == 1, "This law has one input: ActuatorLimits{.lower = {lo}, .upper = {hi}}, one entry at each end."
+        );
     }
     if constexpr (Options::template takes<kind::ActuatorRateLimits> && option_count<kind::ActuatorRateLimits, Opts...> > 0) {
-        static_assert(option_t<kind::ActuatorRateLimits, void, Opts...>::inputs == 1, "This law has one input: ActuatorRateLimits{.lower = {lo}, .upper = {hi}}, one entry at each end.");
+        static_assert(
+            option_t<kind::ActuatorRateLimits, void, Opts...>::inputs == 1, "This law has one input: ActuatorRateLimits{.lower = {lo}, .upper = {hi}}, one entry at each end."
+        );
     }
 }
 

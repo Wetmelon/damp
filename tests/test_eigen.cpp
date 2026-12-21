@@ -858,7 +858,7 @@ TEST_SUITE("compute_eigenvalues: eigenvalues a permutation isolates are exact") 
     TEST_CASE_TEMPLATE("an empty matrix has an empty spectrum", T, float, double) {
         // N − 1 wraps for N = 0: the balance and the reduction must not iterate on it.
         CHECK(compute_eigenvalues(Matrix<0, 0, T>{}).success);
-        CHECK(mat::detail::real_schur(Matrix<0, 0, T>{}).converged);
+        CHECK(mat::detail::real_schur(Matrix<0, 0, T>{}).success);
         damp::array<int, 0> e{};
         Matrix<0, 0, T>     M{};
         CHECK(mat::detail::gebal_log2_scale(M, e));
@@ -872,7 +872,7 @@ TEST_SUITE("compute_eigenvalues: eigenvalues a permutation isolates are exact") 
             {T(0), T(0), T(3), T(6)},
         };
         const auto rs = mat::detail::real_schur(A);
-        REQUIRE(rs.converged);
+        REQUIRE(rs.success);
         Matrix<4, 4, T> D{};
         Matrix<4, 4, T> Di{};
         for (size_t i = 0; i < 4; ++i) {

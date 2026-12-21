@@ -172,6 +172,15 @@ A runtime about a point works in deviations inside, and the user sees none of th
 - **Solve, don’t invert** — `mat::solve` / `cholesky_solve` / `lu_solve`.
 - Prefer ZOH (`discretize`) over a hand-rolled Euler step when an LTI model exists.
 - Braces always on `if`/`for`/`while`. ~One-screen functions (~50 lines).
+- A trailing `///<` is for a short declaration in a table of its kind, each group of related ones set apart by a blank line and aligned on its own: a declaration too long for its neighbours' table stands alone, its comment above it (`/** @brief … */`), so it pushes no other comment to the right.
+  - A `///<` says what the declaration is in one line, about 140 characters at most: more goes in a `@brief` above it, or in the type's body.
+  - A line of code past about 180 columns is broken, or names its inner type with an alias first.
+- A class reads in sections: its preamble (sizes, aliases, checks, nested types), its members in one block, its public functions grouped by what they serve, then its private helpers in the same order. A section or a group of functions opens with a banner, `// ---- name ` padded with `-` to 92 columns; a group of declarations inside one, such as a preamble's sizes, is named by a lowercase comment above it (`// the sizes`). A class that reads on a screen or two needs neither.
+- A quantity has one name across a family: the result, the runtime, its core, and its parts all call the measured-disturbance inputs `NM`, and no local name means something else there.
+- A constant that names a condition is used wherever the condition is tested (`kIntegral`, not `NI > 0` beside it).
+- A specialization that repeats its primary's fields repeats their comments too: keep them identical, or put the shared fields in one base.
+- No `bool` template parameter: `HeldObserver<…, true, false>` says nothing where it is read. What a store or a result holds beyond its base is one parameter of a parts enum, an enum class whose values are bits, marked with `detail::is_parts` and combined with `|`, `has()`, and `part_if()` (`detail/parts.hpp`, as `ObserverParts`); a choice between two behaviors is a two-valued enum class named for the choice. `make template-bool-check` fails on one, `detail::maybe` aside.
+- No `.template` on a call: in a template, write `mat::block<R, C>(m, r, c)`, `damp::as<U>(x)`, `mat::segment<N>(v, i)`, `mat::head<N>`, `mat::tail<N>`, `mat::reshape<R, C>`, `mat::at<R, C>`, and `mat::set_block<R, C>(m, b)` (`matrix/core.hpp`), always qualified: most types have a member `as`, which hides an unqualified one. The matrix types' own members and a `requires` probe keep the member call.
 - Templated literals: `T{1}` / `T{0.5}`; non-dyadic decimals
   `static_cast<T>(0.98)`.
 - A literal names no size: a `ColVec` is written flat, `ColVec{a, b}` and `ColVec{x}`, a `Matrix` by rows, `Matrix{{a}, {b}}`, and both deduce their size and scalar from the entries (integers give double).

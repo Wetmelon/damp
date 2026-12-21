@@ -317,7 +317,7 @@ struct LawPoint {
  *   command rests on the limit, and all of it on an input no clamp cut), or
  *   with a @ref tracking_time advances it and pulls it toward the value that asks for the input
  *   applied (back-calculation), and clamps xi into the integrators' limits;
- * - with a measured disturbance (NMD > 0): the target is the steady state under it too, x_t and
+ * - with a measured disturbance (NM > 0): the target is the steady state under it too, x_t and
  *   u_t moving with d (under [d̂; d] with a disturbance model, which then estimates only what d
  *   does not account for); a regulator takes the steady state under d that holds every output at 0. The control and step that take d record it, and a filter's next
  *   @ref predict holds it over the period with the input, as the plant does;
@@ -1045,17 +1045,23 @@ public:
     template<size_t GX, size_t GU, size_t GY, typename U>
         requires(kPoint && !Store::constant)
     [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
-        static_assert((GX == 0 || GX == NX) && (GU == 0 || GU == NU) && (GY == 0 || GY == NYP), "The point is the plant's: .x one entry per state, .u one per input, .y one per output.");
-        static_assert(GY == NYP || !(kEstimated || kPointReference), "This law reads the point's y (its filter's readings, or y_ref in y's units): give .y, as linearize's point holds it.");
+        static_assert(
+            (GX == 0 || GX == NX) && (GU == 0 || GU == NU) && (GY == 0 || GY == NYP),
+            "The point is the plant's: .x one entry per state, .u one per input, .y one per output."
+        );
+        static_assert(
+            GY == NYP || !(kEstimated || kPointReference),
+            "This law reads the point's y (its filter's readings, or y_ref in y's units): give .y, as linearize's point holds it."
+        );
         design::OperatingPoint<NX, NU, NYP, T> p{};
         if constexpr (GX > 0) {
-            p.x = op.x.template as<T>();
+            p.x = damp::as<T>(op.x);
         }
         if constexpr (GU > 0) {
-            p.u = op.u.template as<T>();
+            p.u = damp::as<T>(op.u);
         }
         if constexpr (GY > 0) {
-            p.y = op.y.template as<T>();
+            p.y = damp::as<T>(op.y);
         }
         if (!detail::point_finite(p)) {
             return false;

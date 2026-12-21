@@ -60,7 +60,7 @@ struct RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, damp::make_inde
     // Same-precision 1×N view (block, row view, …) copies implicitly too; any
     // other element type converts explicitly.
     template<MatrixLike V>
-        requires(V::rows() == 1 && V::cols() == N && !damp::is_base_of_v<Matrix<1, N, T>, V>)
+        requires(V::rows() == 1 && V::cols() == N && !detail::owning_matrix<V, T>)
     explicit(!damp::is_same_v<typename V::value_type, T>) constexpr RowVec(const V& view) : Base(detail::Passthrough{}, view) {}
 
     template<typename U>

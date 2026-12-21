@@ -30,7 +30,7 @@
  *
  * const auto omega = analysis::geomspace(1.0, 1000.0, 200);
  * const auto metrics = analysis::loop_metrics(loop, omega);
- * auto traj = fixed_solve\<RK4\>(f, x0, {0.0, 1.0}, 1e-3);
+ * auto traj = sim::fixed_solve\<sim::RK4\>(f, x0, {0.0, 1.0}, 1e-3);
  * @endcode
  *
  * @see control.hpp for the embeddable core

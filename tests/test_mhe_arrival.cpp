@@ -308,36 +308,36 @@ TEST_CASE("MHE's update and predict are step split for the low-latency tick, and
     }
 
     //! An estimator that is not valid changes nothing.
-    MHE<2, 1, 1, 8, double, 1, 2> none{};
+    MHE<MheShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8, .nid = 2, .nxc = 1}, double> none{};
     none.predict(ColVec<1>{1.0});
     none.update(ColVec<1>{1.0});
-    CHECK(none.last_qp_status() == design::QPStatus::Refused);
+    CHECK(none.last_qp_status() == QPStatus::Refused);
     CHECK(none.state() == ColVec<4>{});
 }
 
 TEST_CASE_TEMPLATE("The window's factor solves on its Hessian, whichever window state is the first with a sample (#494)", T, double, float) {
     //! A late reading (the last states' is still on its way) and a slack: every block the factor has.
-    const auto art = design::mhe<6>(kCart, kTs, kCartNoise, design::OutputDelay{0.05}, design::StateLimits{.states = {1}, .lower = {-0.2}, .upper = {0.2}}).template as<T>();
+    const auto art = damp::as<T>(design::mhe<6>(kCart, kTs, kCartNoise, design::OutputDelay{0.05}, design::StateLimits{.states = {1}, .lower = {-0.2}, .upper = {0.2}}));
     REQUIRE(art.success);
     using Art = decltype(art);
-    constexpr size_t N = Art::nxw;
+    constexpr size_t N = Art::NXW;
     const auto       Ma = Matrix<N, N, T>(static_cast<T>(0.1) * art.M_a); // an arrival weight that is not the design's
-    for (size_t first = 0; first <= Art::nh; ++first) {
+    for (size_t first = 0; first <= Art::shape.nh; ++first) {
         CAPTURE(first);
         const auto H = damp::detail::mhe_hessian(art, Ma, first);
-        CHECK(within_ulps(H, Matrix<Art::NZ, Art::NZ, T>(H.transpose()), T{16}));
+        CHECK(within_ulps(H, Matrix<Art::NZ1, Art::NZ1, T>(H.transpose()), T{16}));
         const auto start = damp::detail::factor_hessian(Matrix<N, N, T>(Ma + art.window.information[first]));
         REQUIRE(start);
-        const damp::detail::WindowSolve<N, Art::nh, Art::NZ, T> G{art.window, *start, first};
-        ColVec<Art::NZ, T>                                      rhs{};
-        for (size_t i = first * N; i < Art::NZ; ++i) {
+        const damp::detail::WindowSolve<N, Art::shape.nh, Art::NZ1, T> G{art.window, *start, first};
+        ColVec<Art::NZ1, T>                                            rhs{};
+        for (size_t i = first * N; i < Art::NZ1; ++i) {
             rhs(i) = static_cast<T>(noise(i));
         }
-        const ColVec<Art::NZ, T> x = G.backward(G.forward(rhs));
-        const ColVec<Art::NZ, T> left = H * x;
-        for (size_t i = 0; i < Art::NZ; ++i) { // each row's residual against its own terms
+        const ColVec<Art::NZ1, T> x = G.backward(G.forward(rhs));
+        const ColVec<Art::NZ1, T> left = H * x;
+        for (size_t i = 0; i < Art::NZ1; ++i) { // each row's residual against its own terms
             T size = damp::abs(rhs(i));
-            for (size_t c = 0; c < Art::NZ; ++c) {
+            for (size_t c = 0; c < Art::NZ1; ++c) {
                 size += damp::abs(H(i, c) * x(c));
             }
             CHECK(damp::abs(left(i) - rhs(i)) <= T{64} * eps<T>() * size);

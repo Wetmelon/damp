@@ -119,7 +119,7 @@ struct SmithModel {
     T            b{T{0}};                  ///< The delay-free model's gain on u_k: b_fresh + b_stale
     T            b_fresh{T{0}};            ///< The delayed model's gain on u_{k−d}, held from the switch
     T            b_stale{T{0}};            ///< Its gain on u_{k−d−1}, held until the switch (0 for whole samples)
-    size_t       whole{0};                 ///< d, the delay's whole periods
+    size_t       delay_samples{0};         ///< d, the delay's whole periods
     DesignStatus status{DesignStatus::ok}; ///< ok, invalid_sample_time or invalid_parameter
 };
 
@@ -142,7 +142,7 @@ template<typename T>
         m.status = DesignStatus::invalid_parameter;
         return m;
     }
-    m.whole = split->whole;
+    m.delay_samples = split->whole;
     m.a = damp::exp(-Ts / tau);
     const T held = damp::exp(-(Ts - split->fraction) / tau); // over the part of the period after the switch
     m.b_fresh = K * (T{1} - held);

@@ -635,23 +635,28 @@ class ComplementaryFilter;
  * a spherical interpolation of dt/(τ + dt), which is 1 − α, as ComplementaryFilter<T, T> blends. The yaw
  * is the gyroscope's alone.
  *
- * Conventions, shared by @ref MadgwickFilter and @ref MahonyFilter: `orientation()` is body to world
- * (`q.rotate(v_body)` is in the world frame, z up), the same as @ref ESKFOrientationFilter and
- * @ref InsState. `accel` is the specific force in the body frame, the accelerometer's output, as for
- * @ref ESKFOrientationFilter and @ref ImuSample: (0, 0, +g) at rest and level.
+ * Conventions, shared by @ref MadgwickFilter and `MahonyFilter`: `orientation()` is body to navigation
+ * frame (`q.rotate(v_body)` is in the navigation frame, NED unless the design's ReferenceFrame says ENU),
+ * the same as @ref ESKFOrientationFilter and @ref InsState. `accel` is the specific force in the body
+ * frame, the accelerometer's output, as for @ref ESKFOrientationFilter and `ImuSample`: (0, 0, −g) at
+ * rest and level in NED, (0, 0, +g) in ENU.
  *
  * @tparam T Scalar type (default: float)
  */
 template<typename T, typename Gains>
 class ComplementaryFilter<T, Quaternion<T>, Gains> {
-    using Store = detail::gain_store_t<Gains, detail::PlainGainSet<design::ComplementarySpec<T>>>; ///< The gains' storage
-    static constexpr bool kHeld = !Store::constant;                                                ///< The gains are members: set_gains changes them
+    /** @brief The gains' storage. */
+    using Store = detail::gain_store_t<Gains, detail::AttitudeGainSet<design::ComplementarySpec<T>>>;
 
-    [[no_unique_address]] Store                                 k_{}; ///< The gains: members, or no storage on a `constexpr` design's Law<kRes, T>
-    Quaternion<T>                                               q{Quaternion<T>::identity()};
-    bool                                                        seeded{false};
-    UpdateStatus                                                last_status_{UpdateStatus::ok};
-    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false}; ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
+    static constexpr bool kHeld = !Store::constant; ///< The gains are members: set_gains changes them
+
+    [[no_unique_address]] Store k_{};                           ///< The gains: members, or no storage on a `constexpr` design's Law<kRes, T>
+    Quaternion<T>               q_{Quaternion<T>::identity()};  ///< The orientation q̂, body to navigation frame
+    bool                        seeded_{false};                 ///< A reading has set the tilt since construction or reset: the first one is taken whole
+    UpdateStatus                last_status_{UpdateStatus::ok}; ///< What the last step did
+
+    /** @brief Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};
 
 public:
     /** @brief Constructs a filter with no design, which is not `valid()` until it is assigned one. */
@@ -782,12 +787,12 @@ public:
      * @return `ok` when the accelerometer's tilt was blended in. `refused` when the accelerometer's reading was 0 or
      *         not finite, so the gyroscope alone moved the estimate, or when the whole step was refused.
      */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
     /** @brief Returns the estimate to the identity; the next usable accelerometer reading sets the tilt. */
     constexpr void reset() {
-        q = Quaternion<T>::identity();
-        seeded = false;
+        q_ = Quaternion<T>::identity();
+        seeded_ = false;
         last_status_ = UpdateStatus::ok;
     }
 };
@@ -844,10 +849,10 @@ public:
         if (!runs) {
             return y_;
         }
-        if (!init_) {
+        if (!seeded_) {
             if (usable) {
                 y_ = measurement;
-                init_ = true;
+                seeded_ = true;
             }
             return y_;
         }
@@ -910,21 +915,23 @@ public:
      * @return `ok` when the measurement was blended in. `refused` when it was not finite, so the rate alone moved
      *         the estimate, or when the whole step was refused.
      */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
     /** @brief Returns the estimate to 0; the next finite measurement sets it. */
     constexpr void reset() {
         y_ = T{0};
-        init_ = false;
+        seeded_ = false;
         last_status_ = UpdateStatus::ok;
     }
 
 private:
-    [[no_unique_address]] Store                                 k_{}; ///< The gains: members, or no storage on a `constexpr` design's Law<kRes, T>
-    T                                                           y_{T{0}};
-    bool                                                        init_{false};
-    UpdateStatus                                                last_status_{UpdateStatus::ok};
-    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false}; ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
+    [[no_unique_address]] Store k_{};                           ///< The gains: members, or no storage on a `constexpr` design's Law<kRes, T>
+    T                           y_{T{0}};                       ///< The estimate
+    bool                        seeded_{false};                 ///< A reading has set the estimate since construction or reset: the first one is taken whole
+    UpdateStatus                last_status_{UpdateStatus::ok}; ///< What the last step did
+
+    /** @brief Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};
 };
 
 /** @brief Deduce the orientation filter from its design, keeping the result's scalar. */
@@ -1394,7 +1401,7 @@ public:
     [[nodiscard]] constexpr bool set_gains(const design::MahonyGains<T>& g)
         requires kHeld
     {
-        if (!valid_ || !damp::finite_positive(g.Kp) || !damp::finite_non_negative(g.Ki) || (!kIntegral && g.Ki != T{0})) {
+        if (!valid_ || !detail::mahony_gains_usable(g) || (!kIntegral && g.Ki != T{0})) {
             return false;
         }
         k_.set.gains = g;
@@ -1550,7 +1557,7 @@ template<typename T>
 [[nodiscard]] constexpr bool eskf_accel_gate_ok(const Vec3<T>& accel, const Vec3<T>& g_nav, T gate) {
     const T g_norm = g_nav.norm();
     const T a_norm = accel.norm();
-    if (!(a_norm > T{0}) || !damp::isfinite(a_norm) || !damp::finite_positive(g_norm)) {
+    if (!damp::finite_positive(a_norm) || !damp::finite_positive(g_norm)) {
         return false;
     }
     if (gate > T{0} && damp::abs(a_norm / g_norm - T{1}) > gate) {
@@ -1697,8 +1704,7 @@ template<typename T = float, size_t NY = 6>
     requires(NY == 3 || NY == 6)
 class ESKFOrientationFilter {
 public:
-    static constexpr size_t kNdx = 6; ///< Error states: the orientation's error, then the bias's
-    static constexpr size_t kNy = NY; ///< Readings per sample
+    static constexpr size_t NDX = 6; ///< Error states: the orientation's error, then the bias's
 
     /** @brief Constructs a filter with no design, which is not `valid()` until it is assigned one. */
     constexpr ESKFOrientationFilter() = default;
@@ -1806,7 +1812,7 @@ public:
      *
      * @param P The covariance of the orientation's error [rad], then of the bias's error [rad/s].
      */
-    constexpr void set_covariance(const Matrix<kNdx, kNdx, T>& P) {
+    constexpr void set_covariance(const Matrix<NDX, NDX, T>& P) {
         eskf_.reset(eskf_.error_state(), P);
         last_status_ = UpdateStatus::ok;
     }
@@ -1818,7 +1824,7 @@ public:
      * @return True when it is in force. False, with nothing changed, for a matrix that is not positive
      *         semidefinite and finite.
      */
-    [[nodiscard]] constexpr bool set_measurement_noise(const Matrix<kNy, kNy, T>& R) {
+    [[nodiscard]] constexpr bool set_measurement_noise(const Matrix<NY, NY, T>& R) {
         if (!detail::runnable_covariance(R)) {
             return false;
         }
@@ -1918,13 +1924,18 @@ private:
         requires(M == 3 || M == 6)
     friend class ESKFOrientationFilter;
 
-    ErrorStateKalmanFilter<kNdx, T> eskf_{};
-    Matrix<kNy, kNy, T>             R_{}; ///< Accel (and mag) measurement covariance
+    ErrorStateKalmanFilter<NDX, T> eskf_{}; ///< The error state δx = [δθ; δb_g] and its covariance
+    Matrix<NY, NY, T>              R_{};    ///< Accel (and mag) measurement covariance
 
-    Quaternion<T> q_nom_{Quaternion<T>::identity()};
-    Vec3<T>       b_g_nom_{};
-    T             accel_gate_{T{0}};
-    UpdateStatus  last_status_{UpdateStatus::ok}; ///< What the last step did: refused when not valid() or for a reading or dt that is not finite or a negative dt, else the error filter's last update
+    Quaternion<T> q_nom_{Quaternion<T>::identity()}; ///< The nominal orientation, body to navigation frame
+    Vec3<T>       b_g_nom_{};                        ///< The nominal gyroscope bias [rad/s]
+    T             accel_gate_{T{0}};                 ///< The accelerometer gate, a fraction of gravity (0: off)
+
+    /**
+     * @brief What the last step did: refused when not valid() or for a reading or dt that is not finite or a
+     *        negative dt, else the error filter's last update
+     */
+    UpdateStatus last_status_{UpdateStatus::ok};
 };
 
 template<typename T>

@@ -206,12 +206,13 @@ TwoRateSimulationResult<NX, NU, NY, NR, T> run_two_rate(
  * @param Ts_base      Base (fastest) discrete period [s]
  * @param x0           Initial plant state
  * @param t_span       Integration interval {t0, tf}
- * @param opts         simulate_sampled's options: design::InputDelay (on u), design::TickJitter (on the base ticks) and design::LogStride
+ * @param opts         simulate_sampled's options: design::InputDelay (on u), design::TickJitter (on the base ticks),
+ *                     design::LogStride, and design::OperatingPoint (the u held before the first command)
  */
 template<
     size_t NX, typename T, typename Plant, typename Output, typename Outer, typename Inner, typename Solver, size_t NY = detail::result_rows<Output, ColVec<NX, T>>(),
     size_t NR = detail::tick_rows<T, Outer, T, ColVec<NY, T>>, size_t NU = detail::tick_rows<T, Inner, T, ColVec<NR, T>, ColVec<NY, T>>, typename... Opts>
-[[nodiscard]] TwoRateSimulationResult<NX, NU, NY, NR, T> simulate_two_rate(
+TwoRateSimulationResult<NX, NU, NY, NR, T> simulate_two_rate(
     Plant&&                 plant,
     Output&&                output,
     Outer&&                 outer,

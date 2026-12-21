@@ -276,7 +276,7 @@ public:
      * @param u Input applied this tick
      */
     constexpr void update(T y, T u) {
-        if (!design_ok_ || !damp::isfinite(y) || !damp::isfinite(u)) {
+        if (!valid_ || !damp::isfinite(y) || !damp::isfinite(u)) {
             has_prev_ = false;
             record(false);
             return;
@@ -345,7 +345,7 @@ public:
     [[nodiscard]] constexpr bool valid() const {
         constexpr T edge = static_cast<T>(1e-6);
         const T     a = rls_.state().theta(0);
-        return design_ok_ && rls_.state().initialized && damp::isfinite(a) && a > edge && a < T{1} - edge;
+        return valid_ && rls_.state().initialized && damp::isfinite(a) && a > edge && a < T{1} - edge;
     }
 
     /**
@@ -429,13 +429,16 @@ private:
     /** @brief Keep an update's outcome for last_status(). */
     constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
-    [[no_unique_address]] Store                                 k_{};   ///< The confidence scale: a member, or no storage on a `constexpr` design's Law<kRes, T>
-    Estimator                                                   rls_{}; ///< The RLS on θ = (a, b)
-    T                                                           u_prev_{};
-    T                                                           y_prev_{};
-    bool                                                        has_prev_{false};
-    [[no_unique_address]] detail::Validity<Store::Set::checked> design_ok_{false};              ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
-    UpdateStatus                                                last_status_{UpdateStatus::ok}; ///< What the last update did
+    [[no_unique_address]] Store k_{};             ///< The confidence scale: a member, or no storage on a `constexpr` design's Law<kRes, T>
+    Estimator                   rls_{};           ///< The RLS on θ = (a, b)
+    T                           u_prev_{};        ///< The last pair's input, uₖ₋₁ in the next regressor
+    T                           y_prev_{};        ///< The last pair's output, yₖ₋₁ in the next regressor
+    bool                        has_prev_{false}; ///< u_prev_ and y_prev_ hold a finite pair: false at the start, after reset(), and after a pair dropped
+
+    /** @brief Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};
+
+    UpdateStatus last_status_{UpdateStatus::ok}; ///< What the last update did
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
@@ -765,12 +768,16 @@ public:
     }
 
 private:
-    [[no_unique_address]] Store                                 k_{};                           ///< The gains, their weights, and the design's period: members, or no storage on a `constexpr` design's Law<kRes, T>
-    T                                                           fast_{};                        ///< The recent average of |r|
-    T                                                           slow_{};                        ///< The baseline average of |r|
-    size_t                                                      samples_{0};                    ///< Samples taken, up to the warm-up
-    UpdateStatus                                                last_status_{UpdateStatus::ok}; ///< What the last update did
-    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};                  ///< Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
+    /** @brief The gains, their weights, and the design's period: members, or no storage on a `constexpr` design's Law<kRes, T>. */
+    [[no_unique_address]] Store k_{};
+
+    T            fast_{};                        ///< The recent average of |r|
+    T            slow_{};                        ///< The baseline average of |r|
+    size_t       samples_{0};                    ///< Samples taken, up to the warm-up
+    UpdateStatus last_status_{UpdateStatus::ok}; ///< What the last update did
+
+    /** @brief Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
@@ -828,12 +835,12 @@ public:
      * @param proposed        The set
      * @return The decision: `allow_update` is true to apply the set
      */
-    constexpr Decision evaluate(bool estimator_valid, T confidence, const ColVec<NPARAM, T>& proposed) {
+    constexpr Decision evaluate(bool estimator_valid, T confidence, const ColVec<NP, T>& proposed) {
         Decision decision{confidence, false};
         if (!estimator_valid || !damp::isfinite(confidence) || !damp::isfinite(min_confidence_) || confidence < min_confidence_) {
             return decision;
         }
-        for (size_t i = 0; i < NPARAM; ++i) {
+        for (size_t i = 0; i < NP; ++i) {
             const bool finite = damp::isfinite(proposed(i)) && damp::isfinite(max_step_(i));
             if (!finite || (has_accepted_ && damp::abs(proposed(i) - accepted_(i)) > max_step_(i))) {
                 return decision;
@@ -845,30 +852,30 @@ public:
         return decision;
     }
 
-    /** @brief The last set the gate allowed; zeros before the first. */
-    [[nodiscard]] constexpr const ColVec<NPARAM, T>& accepted_parameters() const { return accepted_; }
-    /** @brief True once the gate has allowed a set. */
+    /** @brief Returns the last set the gate allowed; zeros before the first. */
+    [[nodiscard]] constexpr const ColVec<NP, T>& accepted_parameters() const { return accepted_; }
+    /** @brief Returns true once the gate has allowed a set. */
     [[nodiscard]] constexpr bool has_accepted() const { return has_accepted_; }
 
     /** @brief Forgets the last set allowed: the next one is checked for its confidence alone. */
     constexpr void reset() {
-        accepted_ = ColVec<NPARAM, T>{};
+        accepted_ = ColVec<NP, T>{};
         has_accepted_ = false;
     }
 
 private:
-    static constexpr ColVec<NPARAM, T> unbounded_steps() {
-        ColVec<NPARAM, T> v{};
-        for (size_t i = 0; i < NPARAM; ++i) {
+    static constexpr ColVec<NP, T> unbounded_steps() {
+        ColVec<NP, T> v{};
+        for (size_t i = 0; i < NP; ++i) {
             v(i) = damp::numeric_limits<T>::max();
         }
         return v;
     }
 
-    T                 min_confidence_{T{0}};
-    ColVec<NPARAM, T> max_step_ = unbounded_steps();
-    ColVec<NPARAM, T> accepted_{};
-    bool              has_accepted_{false};
+    T             min_confidence_{T{0}};         ///< The least confidence a set needs
+    ColVec<NP, T> max_step_ = unbounded_steps(); ///< The largest change of each parameter from the last set allowed
+    ColVec<NP, T> accepted_{};                   ///< The last set allowed, which the next is compared with
+    bool          has_accepted_{false};          ///< A set has been allowed since construction or reset
 };
 
 namespace detail {

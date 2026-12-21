@@ -1248,31 +1248,17 @@ private:
         }
     }
 
-    /** @brief The anchor a = [x_a; d_a], read in place by a masked product in its two pieces: no buffer to build. */
-    struct AnchorPoint {
-        const Anchor* anchor{}; ///< The anchor
-
-        /** @brief Entry @p C of a. */
-        template<size_t C>
-        [[nodiscard]] constexpr T at() const {
-            if constexpr (C < NXE) {
-                return anchor->x(C);
-            } else {
-                return anchor->d(C - NXE);
-            }
-        }
-    };
-
     /**
      * @brief The innovation y − C x̂ − D u at @p xhat; with ND > 0 in deviations, the reading's from
      *        the anchor's first, y − C a − D u_a, a = [x_a; d_a] read in place, then less C x̂ + D (u − u_a):
      *        y and C a are the large terms, close, and their difference is formed before the small
      *        deviation's, as the deviation observer's precision asks. No D where the design's D is 0.
      */
-    [[nodiscard]] constexpr ColVec<NY, T> innovation_at(const ColVec<NX, T>& xhat, const ColVec<NY, T>& y, const ColVec<NU, T>& u) const {
+    constexpr ColVec<NY, T> innovation_at(const ColVec<NX, T>& xhat, const ColVec<NY, T>& y, const ColVec<NU, T>& u) const {
         ColVec<NY, T> innovation = y;
         if constexpr (Store::point) {
-            innovation = detail::formed(detail::minus_column(innovation, point_.y)); // the reading's deviation from the point, first: the two large terms, which fast-math would regroup with C·x̂
+            // the reading's deviation from the point, first: the two large terms, which fast-math would regroup with C·x̂
+            innovation = detail::formed(detail::minus_column(innovation, point_.y));
         }
         if constexpr (ND > 0) {
             innovation -= detail::store_times(sys_.C, AnchorPoint{&anchor_});

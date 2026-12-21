@@ -36,8 +36,8 @@ inline constexpr bool is_complex_v = is_complex<T>::value;
  * Multi-parameter maps use @c Lut* ; block structure uses views on a flat matrix.
  */
 template<typename T>
-struct is_matrix_element : damp::bool_constant<
-                               damp::is_same_v<damp::remove_const_t<T>, float> || damp::is_same_v<damp::remove_const_t<T>, double> || is_complex<damp::remove_const_t<T>>::value> {};
+struct is_matrix_element
+    : damp::bool_constant<damp::is_same_v<damp::remove_const_t<T>, float> || damp::is_same_v<damp::remove_const_t<T>, double> || is_complex<damp::remove_const_t<T>>::value> {};
 
 template<typename T>
 inline constexpr bool is_matrix_element_v = is_matrix_element<T>::value;

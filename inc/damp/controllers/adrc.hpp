@@ -511,31 +511,26 @@ class ADRCController {
     template<size_t, typename, typename>
     friend class ADRCController; // cross-precision converting ctor
 
-    /** @brief The runtime's observer of `result`: on its matrices, or the type's constants. */
-    [[nodiscard]] static constexpr Eso observer_of(const design::ADRCResult<NX, T>& result) {
-        if constexpr (!kHeld) {
-            static_cast<void>(result);
-            return Eso{};
-        } else {
-            return Eso{result.as_eso()};
-        }
-    }
+    friend struct detail::Access; // the hooks Cascade and the composites read
 
-    /** @brief The gains' storage for the gains @p g of a design or of another law's set @p r, or nothing on a constexpr design's Law<kRes, T>. */
-    template<typename G, typename R>
-    [[nodiscard]] static constexpr Store stored(const G& g, const R& r) {
-        if constexpr (kHeld) {
-            Store k{};
-            k.set = detail::adrc_gain_set<NX, T, GainSet::siso>(g, r);
-            return k;
-        } else {
-            static_cast<void>(g);
-            static_cast<void>(r);
-            return Store{};
-        }
-    }
+    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorLimits. */
+    static constexpr bool holds_actuator_limit = Command::holds_actuator;
+
+    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
+    static constexpr bool holds_move_limit = Command::holds_actuator_rate;
+
+    // ---- members ------------------------------------------------------------------------
+
+    [[no_unique_address]] Store k_{};   ///< ω_c, ω_o, b₀ and 1/b₀, K_p, K_d, and T_s: members, or no storage on a constexpr design's Law<kRes, T>
+    Command                     cmd_{}; ///< The command's limits and its move's (those held), the command the last step() returned or track() recorded, and the next move's base
+    Eso                         eso_{}; ///< Discrete ESO (Miklosovic–Radke–Gao current estimator)
+
+    /** @brief Built from a design it runs; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false};
 
 public:
+    // ---- constructors -------------------------------------------------------------------
+
     /** @brief Constructs a law with no design: `valid()` is false and `step()` returns 0, until a design is assigned. */
     constexpr ADRCController() = default;
 
@@ -556,9 +551,13 @@ public:
         : k_(stored(result.gains, result)),
           cmd_(result.limits.actuator, result.limits.actuator_rate, result.Ts),
           eso_(observer_of(result)),
-          valid_(result.success && damp::finite_positive(result.Ts) && detail::adrc_inverse_gain(result.gains.b0).has_value() && Command::admits(result.limits.actuator, result.limits.actuator_rate)) {
+          valid_(
+              result.success && damp::finite_positive(result.Ts) && detail::adrc_inverse_gain(result.gains.b0).has_value()
+              && Command::admits(result.limits.actuator, result.limits.actuator_rate)
+          ) {
         if ((!result.success || !damp::finite_positive(result.Ts)) && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(result.success ? design::DesignStatus::invalid_sample_time : result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+            // constant-evaluated (constinit / constexpr): a failed design does not compile
+            detail::refuse_failed_design(result.success ? design::DesignStatus::invalid_sample_time : result.status);
         }
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // b₀ zero, not finite, or subnormal, or a limit that is not a box
@@ -642,6 +641,30 @@ public:
         cmd_.applied(u_sat, u_ff);
     }
 
+    // ---- limits -------------------------------------------------------------------------
+
+    /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
+    [[nodiscard]] constexpr design::ADRCLimits<T> limits() const { return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
+
+    /**
+     * @brief Changes the limits, from the next tick on.
+     *
+     * Refused (false, nothing changed) for an end that is NaN or ±Inf, or a lower end above its
+     * upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its design left unbounded,
+     * which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of the type, has no
+     * `set_limits`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     */
+    [[nodiscard]] constexpr bool set_limits(const design::ADRCLimits<T>& lim)
+        requires kLimitsHeld
+    {
+        return cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts);
+    }
+
+    // ---- state --------------------------------------------------------------------------
+
     /**
      * @brief Returns whether the law has a design it runs.
      *
@@ -659,6 +682,28 @@ public:
 
     /** @brief Returns the input the next tick of the ESO takes as applied: the last command, or the one `back_calculate` recorded after it. */
     [[nodiscard]] constexpr T applied() const { return eso_.last_command(); }
+
+    /** @brief Clears the estimate, the input applied, and the last command. The next move is from 0. */
+    constexpr void reset() {
+        eso_.reset();
+        cmd_.reset();
+    }
+
+    /**
+     * @brief Starts the estimate from @p z0, with no input applied.
+     *
+     * Starting from the measured output, `[y0, 0, 0]`, avoids the kick of a first command on an
+     * estimate of 0. The next move is from 0.
+     *
+     * @param z0 The estimate to start from: the output, its rate (`NX = 2`), then the total
+     *           disturbance
+     */
+    constexpr void reset(const ColVec<NX + 1, T>& z0) {
+        eso_.reset(z0);
+        cmd_.reset();
+    }
+
+    // ---- gains --------------------------------------------------------------------------
 
     /** @brief Returns the gains in force: the design's, or the last ones `set_gains` took. */
     [[nodiscard]] constexpr design::ADRCGains<T> gains() const { return design::ADRCGains<T>{.wc = k_->wc, .wo = k_->wo, .b0 = k_->b0}; }
@@ -693,63 +738,40 @@ public:
         return true;
     }
 
-    /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
-    [[nodiscard]] constexpr design::ADRCLimits<T> limits() const { return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
-
-    /**
-     * @brief Changes the limits, from the next tick on.
-     *
-     * Refused (false, nothing changed) for an end that is NaN or ±Inf, or a lower end above its
-     * upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its design left unbounded,
-     * which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of the type, has no
-     * `set_limits`.
-     *
-     * @note One context owns a law: call this between ticks, from the context that runs them
-     *       (docs/guide.md, "Who owns a law").
-     */
-    [[nodiscard]] constexpr bool set_limits(const design::ADRCLimits<T>& lim)
-        requires kLimitsHeld
-    {
-        return cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts);
-    }
-
-    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorLimits. */
-    static constexpr bool holds_actuator_limit = Command::holds_actuator;
-
-    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
-    static constexpr bool holds_move_limit = Command::holds_actuator_rate;
-
-    /** @brief Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none. */
-    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
-
     /** @brief Returns the sample period Ts [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
-    /** @brief Clears the estimate, the input applied, and the last command. The next move is from 0. */
-    constexpr void reset() {
-        eso_.reset();
-        cmd_.reset();
-    }
-
-    /**
-     * @brief Starts the estimate from @p z0, with no input applied.
-     *
-     * Starting from the measured output, `[y0, 0, 0]`, avoids the kick of a first command on an
-     * estimate of 0. The next move is from 0.
-     *
-     * @param z0 The estimate to start from: the output, its rate (`NX = 2`), then the total
-     *           disturbance
-     */
-    constexpr void reset(const ColVec<NX + 1, T>& z0) {
-        eso_.reset(z0);
-        cmd_.reset();
-    }
-
 private:
-    [[no_unique_address]] Store                                   k_{};          ///< ω_c, ω_o, b₀ and 1/b₀, K_p, K_d, and T_s: members, or no storage on a constexpr design's Law<kRes, T>
-    Command                                                       cmd_{};        ///< The command's limits and its move's (those held), the command the last step() returned or track() recorded, and the next move's base
-    Eso                                                           eso_{};        ///< Discrete ESO (Miklosovic–Radke–Gao current estimator)
-    [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< Built from a design it runs; always true, in no storage, on a `constexpr` design's Law and ::Tunable
+    // ---- installing a design ------------------------------------------------------------
+
+    /** @brief The runtime's observer of `result`: on its matrices, or the type's constants. */
+    [[nodiscard]] static constexpr Eso observer_of(const design::ADRCResult<NX, T>& result) {
+        if constexpr (!kHeld) {
+            static_cast<void>(result);
+            return Eso{};
+        } else {
+            return Eso{result.as_eso()};
+        }
+    }
+
+    /** @brief The gains' storage for the gains @p g of a design or of another law's set @p r, or nothing on a constexpr design's Law<kRes, T>. */
+    template<typename G, typename R>
+    [[nodiscard]] static constexpr Store stored(const G& g, const R& r) {
+        if constexpr (kHeld) {
+            Store k{};
+            k.set = detail::adrc_gain_set<NX, T, GainSet::siso>(g, r);
+            return k;
+        } else {
+            static_cast<void>(g);
+            static_cast<void>(r);
+            return Store{};
+        }
+    }
+
+    // ---- the limits it holds ------------------------------------------------------------
+
+    /** @brief Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none. */
+    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

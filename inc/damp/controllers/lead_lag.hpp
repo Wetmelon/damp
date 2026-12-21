@@ -1206,16 +1206,54 @@ public:
         cmd_.applied(u_sat, u_ff);
     }
 
+    // ---- limits -------------------------------------------------------------------------
+
+    /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
+    [[nodiscard]] constexpr design::LeadLagLimits<T> limits() const { return design::LeadLagLimits<T>{.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
+
+    /**
+     * @brief Changes the limits, from the next tick on.
+     *
+     * Refused (false, nothing changed) for an end that is NaN or ±Inf, or a lower end above its
+     * upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its design left unbounded,
+     * which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of the type, has no
+     * `set_limits`.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     */
+    [[nodiscard]] constexpr bool set_limits(const design::LeadLagLimits<T>& lim)
+        requires kLimitsHeld
+    {
+        return cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts);
+    }
+
+    // ---- state --------------------------------------------------------------------------
+
+    /**
+     * @brief Returns whether the law has a design it runs.
+     *
+     * False when default-constructed, and when built from a design it refuses: `step()` then
+     * returns 0. `set_gains` alone does not make it valid, since the sample period comes from a
+     * design.
+     */
+    [[nodiscard]] constexpr bool valid() const { return valid_; }
+
     /** @brief Returns the output of the last `step()`, or the one the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
-    /** @brief Clears every section's memory and the last output, and keeps the gains and the limits. The next move is from 0. */
+    /** @brief Clears every section's memory, the last output, and a handover's mismatch, and keeps the gains and the limits. The next move is from 0. */
     constexpr void reset() {
         for (size_t i = 0; i < NS; ++i) {
             stages_[i].reset();
         }
         cmd_.reset();
+        if constexpr (kHO) {
+            fade_.clear();
+        }
     }
+
+    // ---- gains --------------------------------------------------------------------------
 
     /** @brief Returns each section's K, z, and p in force: the design's, or the last ones `set_gains` took. */
     [[nodiscard]] constexpr damp::array<design::LeadLagGains<T>, NS> gains() const {
@@ -1242,47 +1280,11 @@ public:
         return take(g, k_->Ts);
     }
 
-    /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
-    [[nodiscard]] constexpr design::LeadLagLimits<T> limits() const { return design::LeadLagLimits<T>{.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
-
-    /**
-     * @brief Changes the limits, from the next tick on.
-     *
-     * Refused (false, nothing changed) for an end that is NaN or ±Inf, or a lower end above its
-     * upper one. A `Law<kRes, T>::Tunable` also refuses to bound what its design left unbounded,
-     * which `::Dense` takes. A `Law<kRes, T>`, whose limits are constants of the type, has no
-     * `set_limits`.
-     *
-     * @note One context owns a law: call this between ticks, from the context that runs them
-     *       (docs/guide.md, "Who owns a law").
-     */
-    [[nodiscard]] constexpr bool set_limits(const design::LeadLagLimits<T>& lim)
-        requires kLimitsHeld
-    {
-        return cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts);
-    }
-
-    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorLimits. */
-    static constexpr bool holds_actuator_limit = Command::holds_actuator;
-
-    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
-    static constexpr bool holds_move_limit = Command::holds_actuator_rate;
-
-    /** @brief Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none. */
-    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
-
     /** @brief Returns the sample period Ts [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
 private:
-    /** @brief The sections before the last, one tick on `e`: the last section's input. */
-    [[nodiscard]] constexpr T into_last(T e) {
-        T v = e;
-        for (size_t i = 0; i + 1 < NS; ++i) {
-            v = stages_[i](v, k_->sections[i].k);
-        }
-        return v;
-    }
+    // ---- installing a design ------------------------------------------------------------
 
     /**
      * @brief Store @p g at the period @p Ts when every section is in its domain, keeping each
@@ -1307,15 +1309,26 @@ private:
         }
     }
 
-    damp::array<detail::LeadLagStage<T>, NS>                      stages_{};     ///< Each section's memory, in series
-    [[no_unique_address]] Store                                   k_{};          ///< Each section's K, z, p, T_s, and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
-    Command                                                       cmd_{};        ///< The output's limits and its move's (those held), the output step() returned or track() recorded, and the next move's base
-    [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< False when built from a design it refuses (step() returns 0); always true, in no storage, on a `constexpr` design's Law and ::Tunable
+    // ---- the tick -----------------------------------------------------------------------
+
+    /** @brief The sections before the last, one tick on `e`: the last section's input. */
+    [[nodiscard]] constexpr T into_last(T e) {
+        T v = e;
+        for (size_t i = 0; i + 1 < NS; ++i) {
+            v = stages_[i](v, k_->sections[i].k);
+        }
+        return v;
+    }
+
+    // ---- the limits it holds ------------------------------------------------------------
+
+    /** @brief Returns the limits on one tick's move, `limits().actuator_rate` times Ts: unbounded where the law holds none. */
+    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 };
 
-/** @brief Deduce the runtime from its design, keeping the result's scalar and sections. */
-template<typename T, size_t NS>
-LeadLagController(const design::LeadLagResult<T, NS>&) -> LeadLagController<T, NS>;
+/** @brief Deduce the runtime from its design, keeping the result's scalar, sections, and handover. */
+template<typename T, size_t NS, Holds Parts>
+LeadLagController(const design::LeadLagResult<T, NS, Parts>&) -> LeadLagController<T, NS, void, Parts>;
 
 namespace detail {
 

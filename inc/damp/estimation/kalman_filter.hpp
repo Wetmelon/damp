@@ -291,8 +291,23 @@ template<size_t NW, size_t NV, typename T = double>
 struct KalmanNoise {
     using option_kind = kind::KalmanNoise; ///< Design option kind
     // Left out, Q and R do not compile: detail::required_noise is their default member initializer.
-    Matrix<NW, NW, T> Q = detail::required_noise<Matrix<NW, NW, T>, detail::NoiseField::Q>(); ///< The covariance of the process noise w on the inputs of G, NW × NW, positive semidefinite (required). On a continuous plant it is a density in (units of w)²·s, which the design integrates over Ts: never multiply it by Ts (from a one-sided density N in units/√Hz, it is N²/2). On a discrete plant it is the covariance added per step.
-    Matrix<NV, NV, T> R = detail::required_noise<Matrix<NV, NV, T>, detail::NoiseField::R>(); ///< The covariance of the measurement noise v at each sample, NV × NV, positive semidefinite (required unless it has no entries). The diagonal holds each reading's variance σ² in (units of y)², not a density and never divided by Ts. The entries off it are the cross-covariances between readings, usually 0. It is the same on a continuous and a discrete plant.
+
+    /**
+     * @brief The covariance of the process noise w on the inputs of G, NW × NW, positive semidefinite
+     *        (required). On a continuous plant it is a density in (units of w)²·s, which the design
+     *        integrates over Ts: never multiply it by Ts (from a one-sided density N in units/√Hz, it
+     *        is N²/2). On a discrete plant it is the covariance added per step.
+     */
+    Matrix<NW, NW, T> Q = detail::required_noise<Matrix<NW, NW, T>, detail::NoiseField::Q>();
+
+    /**
+     * @brief The covariance of the measurement noise v at each sample, NV × NV, positive semidefinite
+     *        (required unless it has no entries). The diagonal holds each reading's variance σ² in
+     *        (units of y)², not a density and never divided by Ts. The entries off it are the
+     *        cross-covariances between readings, usually 0. It is the same on a continuous and a
+     *        discrete plant.
+     */
+    Matrix<NV, NV, T> R = detail::required_noise<Matrix<NV, NV, T>, detail::NoiseField::R>();
 
     /** @brief The noise in another scalar. */
     template<typename U>
@@ -429,62 +444,113 @@ struct ObserverLimits {
  * `design::state_feedback` or `design::mpc` design with a filter. Its type holds the kind of the gain
  * spec it was designed from, `Spec`: `kind::KalmanNoise` for the steady-state Kalman gain
  * (KalmanResult), `kind::ObserverPoles` for a gain placed at error poles, and `kind::ObserverGain` for a
- * gain given. Every kind holds the model, M, L, and e. The Kalman kind also holds Q, R, and P.
+ * gain given. Every kind holds the model, M, L, e, and the box a DisturbanceLimits gave d̂ (`limits`). The
+ * Kalman kind also holds Q, R, and P.
  *
  * Any kind runs on FixedGainObserver, with the constant gain M (`FixedGainObserver obs{res}` or
  * `Law<kRes, T>`). Only the Kalman kind runs on KalmanFilter (`Law<kRes, T>::Recursive`), which starts
  * from P and propagates it with Q and R. A gain placed or given has no noise, so its Q, R, and P are
  * empty and take no storage. Use `.as<float>()` to convert for embedded deployment.
  *
- * The sizes are the filter model's. NX counts the plant's states, its delay states, and the disturbance
- * states. NU counts the inputs: u, then a MeasuredDisturbance's known inputs.
+ * The sizes are the filter model's, its ObserverShape `S`: `S.nx` counts the plant's states, its delay
+ * states, and the disturbance states, and `S.nu` the inputs: u, then a MeasuredDisturbance's known inputs.
  *
  * A design about an operating point (a linearization as the plant, or an OperatingPoint option) holds it
  * as `operating_point`, on the filter's model before the disturbance: the plant's x, then the point's u
  * in each input delay state and its y in each late reading's. Its inputs are the point's u, then 0 for a
- * MeasuredDisturbance's. The type names the plant the point is of (@p OP, a detail::PointPlant: its
+ * MeasuredDisturbance's. The shape names the plant the point is of (`S.nxp`, `S.nup`, and `S.nidp`: its
  * states, its inputs, and its input delay states per input). So the runtime's `operating_point()` returns
  * the plant's point, its `set_operating_point` takes one and places it on the model, and a point of
  * another size does not compile. The runtime takes absolute readings and inputs and reports an absolute
  * estimate (FixedGainObserver).
  *
- * @tparam ND   Disturbance states, last in the filter's state (0: none)
+ * @tparam S    The filter's sizes, and the plant of the operating point it runs about (ObserverShape)
  * @tparam Spec The kind of the gain spec: `kind::KalmanNoise`, `kind::ObserverPoles`, or `kind::ObserverGain`
- * @tparam OP   The operating point the design runs about: `false` for none, else the plant it is of, a detail::PointPlant
+ * @tparam Init What the runtime starts from beyond 0 and P: an InitialEstimate's x̂₀, an InitialCovariance's P₀ (detail::FilterStart)
  *
  * @see "Optimal State Estimation" (Simon, 2006), §5.3
  * @see "Digital Control of Dynamic Systems" (Franklin, Powell & Workman, 1998), §8.2 (current estimator)
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0, size_t ND = 0, typename Spec = kind::KalmanNoise, auto OP = false>
+template<ObserverShape S, typename T = double, typename Spec = kind::KalmanNoise, detail::FilterStart Init = detail::FilterStart::none>
 struct [[nodiscard]] ObserverResult {
     static_assert(
         damp::is_same_v<Spec, kind::KalmanNoise> || damp::is_same_v<Spec, kind::ObserverPoles> || damp::is_same_v<Spec, kind::ObserverGain>,
         "A filter's gain spec is a KalmanNoise, ObserverPoles or an ObserverGain: Spec is its kind."
     );
-    static_assert(detail::point_parameter<OP>(), "A filter design's last parameter is the operating point it runs about: false for none, or the detail::PointPlant it is of, which design::observer and design::kalman deduce.");
-    static constexpr bool               kKalman = damp::is_same_v<Spec, kind::KalmanNoise>;                 ///< The steady-state Kalman gain: the noise and P are stored
-    static constexpr bool               kPoint = detail::about_point<OP>;                                   ///< The design runs about an operating point
-    static constexpr auto               kAbout = OP;                                                        ///< The point parameter itself, for a runtime's store: false, or the plant
-    static constexpr detail::PointPlant kPlant = detail::plant_about<OP>();                                 ///< The plant the point is of: its states, its inputs, and its input delay states per input (zeros without a point)
-    using ProcessNoise = detail::maybe<kKalman, Matrix<NW, NW, T>, detail::OffSlot::filter_process_noise>;  ///< Q, or none
-    using ReadingNoise = detail::maybe<kKalman, Matrix<NV, NV, T>, detail::OffSlot::filter_reading_noise>;  ///< R, or none
-    using Covariance = detail::maybe<kKalman, Matrix<NX, NX, T>, detail::OffSlot::filter_covariance>;       ///< P, or none
-    using Point = detail::maybe<kPoint, OperatingPoint<NX - ND, NU, NY, T>, detail::OffSlot::filter_point>; ///< The operating point, or none
+
+    // the shape's sizes, by the names the body reads
+    static constexpr size_t NX = S.nx; ///< The filter's states
+    static constexpr size_t NU = S.nu; ///< Inputs
+    static constexpr size_t NY = S.ny; ///< Readings
+    static constexpr size_t NW = S.nw; ///< Process-noise inputs
+    static constexpr size_t NV = S.nv; ///< Measurement-noise inputs
+    static constexpr size_t ND = S.nd; ///< Disturbance states
+
+    // what the design has
+    static constexpr ObserverShape       shape = S;                ///< The filter's sizes, and the plant of its point
+    static constexpr bool                kPoint = S.about_point(); ///< The design runs about an operating point
+    static constexpr detail::FilterStart kStart = Init;            ///< What the runtime starts from beyond 0 and P
+
+    /** @brief The steady-state Kalman gain: the noise and P are stored. */
+    static constexpr bool kKalman = damp::is_same_v<Spec, kind::KalmanNoise>;
+
+    /** @brief The plant the point is of: its states, its inputs, and its input delay states per input (zeros without a point). */
+    static constexpr detail::PointPlant kPlant = detail::point_plant(S);
+
+    // the fields' types: each empty where the design has no such field
+    /** @brief Q, or none. */
+    using ProcessNoise = detail::maybe<kKalman, Matrix<NW, NW, T>, detail::KalmanSlot::filter_process_noise>;
+
+    /** @brief R, or none. */
+    using ReadingNoise = detail::maybe<kKalman, Matrix<NV, NV, T>, detail::KalmanSlot::filter_reading_noise>;
+
+    /** @brief P, or none. */
+    using Covariance = detail::maybe<kKalman, Matrix<NX, NX, T>, detail::KalmanSlot::filter_covariance>;
+
+    /** @brief The operating point, or none. */
+    using Point = detail::maybe<kPoint, OperatingPoint<NX - ND, NU, NY, T>, detail::KalmanSlot::filter_point>;
+
+    /** @brief x̂₀ less the point, or none. */
+    using Start = detail::maybe<has(Init, detail::FilterStart::estimate), ColVec<NX, T>, detail::KalmanSlot::filter_start>;
+
+    /** @brief P₀, or none. */
+    using StartCovariance = detail::maybe<kKalman && has(Init, detail::FilterStart::covariance), Matrix<NX, NX, T>, detail::KalmanSlot::filter_start_cov>;
 
     /** @brief The design in another scalar: as<U>()'s type. */
     template<typename U>
-    using as_t = ObserverResult<NX, NU, NY, U, NW, NV, ND, Spec, OP>;
+    using as_t = ObserverResult<S, U, Spec, Init>;
 
-    StateSpace<NX, NU, NY, T, NW, NV>  sys{};                               ///< The filter's model: the plant's states, its delay states, then the ND disturbance states
-    [[no_unique_address]] ProcessNoise Q{};                                 ///< Per-step process noise covariance on G inputs (Kalman designs; empty otherwise)
-    [[no_unique_address]] ReadingNoise R{};                                 ///< Per-sample measurement noise covariance on H inputs (Kalman designs; empty otherwise)
-    Matrix<NX, NY, T>                  L{};                                 ///< Predictor gain A·M (MATLAB®'s L): x̂(k+1|k) = A·x̂(k|k−1) + B·u + L·(y − C·x̂(k|k−1) − D·u)
-    Matrix<NX, NY, T>                  M{};                                 ///< Innovation gain, the current form's (MATLAB®'s Mx, dlqe's M): x̂(k|k) = x̂(k|k−1) + M·(y − C·x̂(k|k−1) − D·u). A Kalman gain is P·Cᵀ·(C·P·Cᵀ + H·R·Hᵀ)⁻¹
-    [[no_unique_address]] Covariance   P{};                                 ///< Steady-state a priori error covariance P(k|k−1), the filter DARE's solution (MATLAB®'s P; Kalman designs; empty otherwise)
-    damp::array<damp::complex<T>, NX>  e{};                                 ///< Discrete z-plane error poles eig((I − M·C)·A) = eig(A − L·C) (zero on failure)
-    bool                               success{false};                      ///< True when status == DesignStatus::ok
-    DesignStatus                       status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
-    [[no_unique_address]] Point        operating_point{};                   ///< The operating point on the filter's model before the disturbance: x_op, then u_op in each input delay state, and y_op in each late reading's (empty without a point)
+    StateSpace<NX, NU, NY, T, NW, NV>  sys{}; ///< The filter's model: the plant's states, its delay states, then the ND disturbance states
+    [[no_unique_address]] ProcessNoise Q{};   ///< Per-step process noise covariance on G inputs (Kalman designs; empty otherwise)
+    [[no_unique_address]] ReadingNoise R{};   ///< Per-sample measurement noise covariance on H inputs (Kalman designs; empty otherwise)
+    Matrix<NX, NY, T>                  L{};   ///< Predictor gain A·M (MATLAB®'s L): x̂(k+1|k) = A·x̂(k|k−1) + B·u + L·(y − C·x̂(k|k−1) − D·u)
+
+    /**
+     * @brief Innovation gain, the current form's (MATLAB®'s Mx, dlqe's M): x̂(k|k) = x̂(k|k−1) + M·(y − C·x̂(k|k−1) − D·u).
+     *        A Kalman gain is P·Cᵀ·(C·P·Cᵀ + H·R·Hᵀ)⁻¹.
+     */
+    Matrix<NX, NY, T> M{};
+
+    [[no_unique_address]] Covariance  P{};                                 ///< Steady-state a priori error covariance P(k|k−1), the filter DARE's solution (MATLAB®'s P; Kalman designs; empty otherwise)
+    damp::array<damp::complex<T>, NX> e{};                                 ///< Discrete z-plane error poles eig((I − M·C)·A) = eig(A − L·C) (zero on failure)
+    bool                              success{false};                      ///< True when status == DesignStatus::ok
+    DesignStatus                      status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
+
+    /**
+     * @brief The operating point on the filter's model before the disturbance: x_op, then u_op in each input delay state, and
+     *        y_op in each late reading's (empty without a point).
+     */
+    [[no_unique_address]] Point operating_point{};
+
+    ObserverLimits<ND, T> limits{}; ///< The box the runtime clamps d̂ into after each update (from DisturbanceLimits; unbounded without one)
+
+    /**
+     * @brief The estimate the runtime starts from and reset() returns to, an InitialEstimate's, less the operating point's x on
+     *        the model before d: [x̂₀ − x_op; d̂₀] (empty without one: the runtime starts from 0, the point's x about one).
+     */
+    [[no_unique_address]] Start x0{};
+
+    [[no_unique_address]] StartCovariance P0{}; ///< The covariance the recursive KalmanFilter starts from and reset() returns to, an InitialCovariance's (empty without one: it starts from P)
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -565,7 +631,11 @@ struct HeldFilterPoint {
 template<typename Given, PointPlant Plant, size_t NY>
 consteval bool plant_point_fits() {
     constexpr bool kSized = (Given::states == 0 || Given::states == Plant.states) && (Given::inputs == 0 || Given::inputs == Plant.inputs);
-    static_assert(kSized, "The point is the plant's, the design::OperatingPoint the design took: .x one entry per plant state and .u one per plant input (either left out: 0). The filter places it on its own model.");
+    static_assert(
+        kSized,
+        "The point is the plant's, the design::OperatingPoint the design took: .x one entry per plant state and .u one per plant input "
+        "(either left out: 0). The filter places it on its own model."
+    );
     constexpr bool kRead = Given::outputs == NY;
     static_assert(kRead, "A filter reads the point's y, its readings' offset: give .y, one entry per output, as linearize's point holds it.");
     return kSized && kRead;
@@ -976,14 +1046,15 @@ public:
         const Matrix<NX, NX, T>&                 P0 = Matrix<NX, NX, T>::identity()
     )
         requires(!Store::constant)
-        : sys(model),
-          x(x0),
+        : sys_(model),
+          x_(x0),
           Q_(noise.Q),
           R_(noise.R),
           Gamma_(detail::process_noise_factor(model.G, noise.Q)),
           Lr_(detail::reading_noise_factor(quadratic_form(model.H, noise.R))),
           model_valid_(usable(true, design::DesignStatus::ok, model, noise.Q, noise.R)) {
         start_covariance(P0);
+        hold_start();
     }
 
     /**
@@ -1048,12 +1119,8 @@ public:
             return;
         }
         u_prev_ = u;
-        x = (sys.A * x) + (sys.B * deviation(u));
-        if constexpr (Store::constant) {
-            detail::sqrt_time_update<kTriangularNoise>(S_, sys.A, Store::kGamma);
-        } else {
-            detail::sqrt_time_update<kTriangularNoise>(S_, sys.A, Gamma_);
-        }
+        x_ = (sys_.A * x_) + (sys_.B * deviation(u));
+        detail::sqrt_time_update<kNoiseShape>(S_, sys_.A, Gamma_.value());
     }
 
     /**

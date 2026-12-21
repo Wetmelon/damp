@@ -182,17 +182,23 @@ public:
      *
      * @return Whether H factored (false: no factor is kept, and a solve reports why)
      */
-    [[nodiscard]] constexpr bool prepare(const Matrix<NV, NV, T>& H, const design::TwoSidedRows<NV, NI, T>& rows) {
+    [[nodiscard]] constexpr bool prepare(const Matrix<NV, NV, T>& H, const TwoSidedRows<NV, NI, T>& rows) {
         constexpr Bounds<NI, T> free{}; // what is cached reads no bound
         return prepare(H, detail::two_sided(rows, free));
     }
 
+    /** @brief Forgets the last active set, the factor of H, and the rows (call it when H or A changes). */
+    constexpr void reset() {
+        factored_ = false;
+        warm_.reset();
+    }
+
 private:
     /** @brief The solve on @p sides from the caches and the last solve's active set, which its own replaces. */
-    template<bool Two>
-    [[nodiscard]] constexpr design::ActiveSetResult<NV, KMAX, T> solve(const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const detail::QPSides<NV, NI, T, Two>& sides, size_t max_iterations) {
+    template<detail::Sided S>
+    constexpr ActiveSetResult<NV, KMAX, T> solve(const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const detail::QPSides<NV, NI, T, S>& sides, size_t max_iterations) {
         if (!prepare(H, sides)) {
-            design::ActiveSetResult<NV, KMAX, T> failed{};
+            ActiveSetResult<NV, KMAX, T> failed{};
             failed.status = detail::factor_failure(H);
             return failed;
         }
@@ -211,13 +217,6 @@ private:
         }
         warm_.prepare(sides);
         return factored_;
-    }
-
-public:
-    /** @brief Forgets the last active set, the factor of H, and the rows (call it when H or A changes). */
-    constexpr void reset() {
-        factored_ = false;
-        warm_.reset();
     }
 
 private:
@@ -369,46 +368,65 @@ struct AdmmSolver {
 template<typename S>
 template<size_t NV, size_t NI, typename T>
 class AdmmSolver<S>::On {
-    static_assert(damp::is_floating_point_v<T>, "AdmmSolver solves in a floating-point scalar."); // not a requires clause: clang 19 refuses one on a member template defined outside its class template
+    // not a requires clause: clang 19 refuses one on a member template defined outside its class template
+    static_assert(damp::is_floating_point_v<T>, "AdmmSolver solves in a floating-point scalar.");
+
+    // ---- members ------------------------------------------------------------------------
+
+    Matrix<NV, NV, T> L_{};   // Cholesky factor of H + σI + ρAᵀA
+    T                 rho_{}; // The ρ it was formed with
+    ColVec<NV, T>     x_{};   // warm-started primal iterate
+    ColVec<NI, T>     z_{};   // warm-started auxiliary iterate
+    ColVec<NI, T>     y_{};   // warm-started dual iterate
+    AdmmSettings<T>   settings_{};
+    bool              factored_{false};
 
 public:
+    // ---- constructors -------------------------------------------------------------------
+
     constexpr On() = default;
 
     /** @brief On the policy's settings, or on the defaults in T where it has none. */
     constexpr explicit On(const AdmmSolver& policy) {
         if constexpr (!damp::is_same_v<S, void>) {
-            static_assert(damp::is_same_v<S, T>, "AdmmSolver{settings}: the settings are in another scalar than the QP. Give them in the law's own, AdmmSolver{AdmmSettings<float>{...}} for a float law: their tolerances are its √ε.");
+            static_assert(
+                damp::is_same_v<S, T>,
+                "AdmmSolver{settings}: the settings are in another scalar than the QP. Give them in the law's own, "
+                "AdmmSolver{AdmmSettings<float>{...}} for a float law: their tolerances are its √ε."
+            );
             settings_ = policy.settings;
         } else {
             static_cast<void>(policy);
         }
     }
 
+    // ---- the solve ----------------------------------------------------------------------
+
     /** @brief Solves on rows aᵀx ≤ b from the last solution, and returns a multiplier per row (the policies' call shape). */
-    [[nodiscard]] constexpr design::QPResult<NV, NI, T> operator()(
+    constexpr QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
         const ColVec<NV, T>&     f,
         const Matrix<NI, NV, T>& A,
         const ColVec<NI, T>&     b,
         size_t                   max_iterations
     ) {
-        constexpr T big = design::unbounded_bound<T>();
+        constexpr T big = unbounded_bound<T>();
         constexpr T skip_threshold = big / T{4};
 
-        design::QPResult<NV, NI, T> result{};
+        QPResult<NV, NI, T> result{};
         if (!detail::all_finite(b) || !settings_finite()) {
             // A NaN bound is no sentinel, and -ffast-math would drop its row; a NaN tolerance
             // could pass the convergence test on the first iterate.
-            result.status = design::QPStatus::NonFinite;
+            result.status = QPStatus::NonFinite;
             return result;
         }
         if (!settings_in_range()) {
-            result.status = design::QPStatus::Refused; // an α of 2 or more diverges, and a ρ ≤ 0 weights no constraint
+            result.status = QPStatus::Refused; // an α of 2 or more diverges, and a ρ ≤ 0 weights no constraint
             return result;
         }
 
         if (!factored_) {
-            if (const design::QPStatus why = factor(H, A, settings_.rho); why != design::QPStatus::Success) {
+            if (const QPStatus why = factor(H, A, settings_.rho); why != QPStatus::Success) {
                 result.status = why; // NonFinite for a NaN or ±Inf in H or A
                 return result;
             }
@@ -550,8 +568,10 @@ public:
     }
 
 private:
+    // ---- the factor and ρ ---------------------------------------------------------------
+
     /** @brief The factor of K = H + σI + ρAᵀA at @p rho, which it then runs on; not Success, and nothing changed, where K has none. */
-    [[nodiscard]] constexpr design::QPStatus factor(const Matrix<NV, NV, T>& H, const Matrix<NI, NV, T>& A, T rho) {
+    constexpr QPStatus factor(const Matrix<NV, NV, T>& H, const Matrix<NI, NV, T>& A, T rho) {
         // Sentinel rows included: harmless regularization, and it keeps the factorization
         // independent of which bounds are active.
         Matrix<NV, NV, T> K = H;
@@ -585,17 +605,21 @@ private:
         }
     }
 
+    // ---- the settings -------------------------------------------------------------------
+
     /** @brief Every setting finite, read from its bits: ρ, σ, and α reach K, the tolerances every test. */
     [[nodiscard]] constexpr bool settings_finite() const {
         return damp::isfinite(settings_.rho) && damp::isfinite(settings_.sigma) && damp::isfinite(settings_.alpha)
             && damp::isfinite(settings_.eps_abs) && damp::isfinite(settings_.eps_rel) && damp::isfinite(settings_.eps_infeasible);
     }
 
-    /** @brief Every setting, finite, in the range AdmmSettings gives it: ρ, σ > 0 and 0 < α < 2, where the splitting converges, and no negative tolerance. */
+    /** @brief Every setting, finite, in the range AdmmSettings gives it: ρ, σ > 0 and 0 < α < 2, where the splitting converges, no negative tolerance, and ρ adapted every 1 or more iterations. */
     [[nodiscard]] constexpr bool settings_in_range() const {
         return settings_.rho > T{0} && settings_.sigma > T{0} && settings_.alpha > T{0} && settings_.alpha < T{2}
-            && settings_.eps_abs >= T{0} && settings_.eps_rel >= T{0} && settings_.eps_infeasible >= T{0};
+            && settings_.eps_abs >= T{0} && settings_.eps_rel >= T{0} && settings_.eps_infeasible >= T{0} && settings_.adapt_every >= 1;
     }
+
+    // ---- the certificates of infeasibility ----------------------------------------------
 
     /**
      * @brief Primal infeasibility certificate from δy (Banjac et al. 2019, (30) with Remark 5.3)
@@ -693,14 +717,6 @@ private:
         }
         return true;
     }
-
-    Matrix<NV, NV, T> L_{};   // Cholesky factor of H + σI + ρAᵀA
-    T                 rho_{}; // The ρ it was formed with
-    ColVec<NV, T>     x_{};   // warm-started primal iterate
-    ColVec<NI, T>     z_{};   // warm-started auxiliary iterate
-    ColVec<NI, T>     y_{};   // warm-started dual iterate
-    AdmmSettings<T>   settings_{};
-    bool              factored_{false};
 };
 
 /**
@@ -776,10 +792,12 @@ struct sized_solver<Policy, NV, N, T> {
  */
 template<typename Policy, size_t NV, size_t NI, typename T>
 class TickSolver {
-    using Rows = design::TwoSidedRows<NV, NI, T>;
+    using Rows = TwoSidedRows<NV, NI, T>;
 
     template<typename S>
-    static constexpr bool takes_two_sided = requires(S& s, const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const Rows& rows, const Bounds<NI, T>& b) { s.solve_active_set(H, f, rows, b, size_t{}); };
+    static constexpr bool takes_two_sided = requires(S& s, const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const Rows& rows, const Bounds<NI, T>& b) {
+        s.solve_active_set(H, f, rows, b, size_t{});
+    };
 
     using OnTwoSided = sized_solver<Policy, NV, NI, T>::type;
     static constexpr bool kTwoSided = takes_two_sided<OnTwoSided>;
