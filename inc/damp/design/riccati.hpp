@@ -1600,9 +1600,10 @@ struct [[nodiscard]] LQRResult {
     damp::array<damp::complex<T>, NX> e{};                                 ///< Closed-loop poles (eigenvalues of A − BK)
     bool                              success{false};                      ///< status == DesignStatus::ok
     DesignStatus                      status{DesignStatus::not_converged}; ///< ok, or why the design failed
-    T                                 Ts{0};                               ///< Sample time of the law [s]: the plant's (design::state_feedback); 0 when it has none (continuous, or matlab::dlqr on bare matrices)
-    bool                              discrete{false};                     ///< A discrete law (e in the z-plane): matlab::dlqr, or design::state_feedback on a discrete plant or with a Ts
-    StateFeedbackLimits<NX, NU, T>    limits{};                            ///< The limits the LQR starts with, its limits() (default unbounded, the demand limit off)
+    bool                              discrete{false};                     ///< A discrete gain (e in the z-plane): discrete_lqr's and matlab::dlqr's
+
+    /** @brief The limits of the design it came from, which matlab::lqgreg gives its law (default unbounded, the demand limit off). */
+    StateFeedbackLimits<LqShape{.nx = NX, .nu = NU}, T> limits{};
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }

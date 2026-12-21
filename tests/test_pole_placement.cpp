@@ -325,13 +325,13 @@ TEST_SUITE("pole_placement") {
         static_assert(res.success && gain.success);
 
         static constinit LQR law{res.as<float>()};
-        static_assert(std::is_same_v<decltype(law), LQR<2, 1, float>>);
-        LQR<2, 1, float> assigned = res; // assign-from-design
+        static_assert(std::is_same_v<decltype(law), LQR<LqShape{.nx = 2, .nu = 1}, float>>);
+        LQR<LqShape{.nx = 2, .nu = 1}, float> assigned = res; // assign-from-design
         CHECK(law.K(0, 0) == doctest::Approx(static_cast<float>(gain.K(0, 0))));
         CHECK(assigned.K(0, 1) == doctest::Approx(static_cast<float>(gain.K(0, 1))));
-        static_assert(!std::is_constructible_v<LQR<2, 1, float>, design::PlaceResult<2, 1>>); // the bare gain runs on no runtime
+        static_assert(!std::is_constructible_v<LQR<LqShape{.nx = 2, .nu = 1}, float>, design::PlaceResult<2, 1>>); // the bare gain runs on no runtime
 
-        const auto e = stability::closed_loop_poles(A, B, res.K);
+        const auto e = stability::closed_loop_poles(A, B, res.K).value();
         CHECK(std::min(e[0].real(), e[1].real()) == doctest::Approx(0.9).epsilon(1e-9));
     }
 

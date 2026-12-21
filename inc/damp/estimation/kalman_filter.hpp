@@ -525,8 +525,8 @@ struct [[nodiscard]] ObserverResult {
  * @brief The steady-state Kalman filter's design: ObserverResult of the Kalman kind, design::kalman's
  *        result (and design::observer's with a KalmanNoise)
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0, size_t ND = 0, auto OP = false>
-using KalmanResult = ObserverResult<NX, NU, NY, T, NW, NV, ND, kind::KalmanNoise, OP>;
+template<ObserverShape S, typename T = double, detail::FilterStart Init = detail::FilterStart::none>
+using KalmanResult = ObserverResult<S, T, kind::KalmanNoise, Init>;
 
 
 } // namespace design
@@ -573,60 +573,136 @@ consteval bool plant_point_fits() {
 
 /**
  * @brief Where a KalmanFilter keeps its model and noise: in the object, any value at run time, and
- *        with @p Point the operating point it runs about, members
+ *        where its shape runs about an operating point, the point, members
  *
- * @tparam Point The point parameter: `false` for a filter about none, else the PointPlant the
- *               point is of, as the design's type names it (design::ObserverResult)
+ * A store says only what the filter's shape and scalar do not: this one nothing. The filter reads
+ * the store `of<S, T>` on its own shape and scalar, as it reads every store (a `constexpr`
+ * design's ConstantKalman names itself there).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, auto Point = false>
 struct HeldKalman {
-    static constexpr bool       constant = false;             ///< The matrices are members
-    static constexpr bool       point = about_point<Point>;   ///< The filter runs about an operating point, held as members
-    static constexpr auto       about = Point;                ///< The point parameter itself
-    static constexpr PointPlant plant = plant_about<Point>(); ///< The plant the point is of (zeros without one)
-    template<size_t NXE>
-    using PointX = ColVec<NXE, T>;                                             ///< The point's x, on the model before d
-    using PointU = ColVec<NU, T>;                                              ///< The point's u
-    using PointY = ColVec<NY, T>;                                              ///< The point's y
-    using Model = StateSpace<NX, NU, NY, T, NW, NV>;                           ///< A, B, C, D, G, H, and Ts
-    using ProcessNoise = Matrix<NW, NW, T>;                                    ///< Q
-    using ReadingNoise = Matrix<NV, NV, T>;                                    ///< R of the model's own reading
-    using ProcessFactor = Matrix<NX, detail::noise_factor_columns<NX, NW>, T>; ///< Γ, Γ Γᵀ = G Q Gᵀ (detail::process_noise_factor)
-    using ReadingFactor = detail::ReadingNoiseFactor<NY, T>;                   ///< H R Hᵀ factored, and whether it is a covariance
+    /**
+     * @brief The store on the filter's shape and scalar
+     *
+     * @tparam S The filter's sizes, and the plant of the point it runs about, as the design's type names it (design::ObserverResult)
+     */
+    template<ObserverShape S, typename T>
+    struct of {
+        static constexpr size_t NX = S.nx; ///< The filter's states
+        static constexpr size_t NU = S.nu; ///< Inputs
+        static constexpr size_t NY = S.ny; ///< Readings
+        static constexpr size_t NW = S.nw; ///< Process-noise inputs
+        static constexpr size_t NV = S.nv; ///< Measurement-noise inputs
+
+        static constexpr bool       constant = false;        ///< The matrices are members
+        static constexpr bool       boxed = true;            ///< A box on d̂ is held, unbounded by default (set_limits)
+        static constexpr bool       point = S.about_point(); ///< The filter runs about an operating point, held as members
+        static constexpr PointPlant plant = point_plant(S);  ///< The plant the point is of (zeros without one)
+
+        using Model = StateSpace<NX, NU, NY, T, NW, NV>;                    ///< A, B, C, D, G, H, and Ts
+        using ProcessNoise = HeldValue<Matrix<NW, NW, T>>;                  ///< Q
+        using ReadingNoise = HeldValue<Matrix<NV, NV, T>>;                  ///< R of the model's own reading
+        using ReadingFactor = HeldValue<detail::ReadingNoiseFactor<NY, T>>; ///< H R Hᵀ factored, and whether it is a covariance
+
+        /** @brief Γ, Γ Γᵀ = G Q Gᵀ (detail::process_noise_factor). */
+        using ProcessFactor = HeldValue<Matrix<NX, detail::noise_factor_columns<NX, NW>, T>>;
+
+        template<size_t NXE>
+        using PointX = ColVec<NXE, T>; ///< The point's x, on the model before d
+        using PointU = ColVec<NU, T>;  ///< The point's u
+        using PointY = ColVec<NY, T>;  ///< The point's y
+
+        template<size_t N, typename U>
+        using DisturbanceBox = HeldValue<Bounds<N, U>>; ///< The box on d̂, a member set_limits moves
+
+        /** @brief The filter's model, which its model() returns. */
+        [[nodiscard]] static constexpr const Model& model_of(const Model& sys) { return sys; }
+
+        /** @brief The start reset() returns to, members: x̂₀ as stored, P₀'s factor, and whether P₀ factored. */
+        struct Start {
+            ColVec<NX, T>     x0{};            ///< x̂₀, as stored
+            Matrix<NX, NX, T> S0{};            ///< P₀'s factor (the identity where P₀ did not factor)
+            bool              valid{true};     ///< P₀ factored
+            bool              absolute{false}; ///< x̂₀ is an InitialEstimate's, which set_operating_point leaves where it is (else the point's, which moves with it)
+
+            /** @brief The estimate a filter holds at construction: 0, until a constructor sets it. */
+            [[nodiscard]] static constexpr ColVec<NX, T> estimate() { return {}; }
+
+            /** @brief The factor a filter holds at construction: zeros, until a constructor sets it. */
+            [[nodiscard]] static constexpr Matrix<NX, NX, T> factor() { return {}; }
+
+            /** @brief Holds the start a constructor just set, for reset(). */
+            constexpr void hold(const ColVec<NX, T>& x, const Matrix<NX, NX, T>& factor, bool factored) { *this = Start{x, factor, factored}; }
+        };
+    };
 };
+
+/** @brief The covariance a Kalman design's recursive filter starts from: its InitialCovariance's P₀, else its steady-state P. */
+template<typename R>
+[[nodiscard]] constexpr auto start_covariance_of(const R& result) {
+    if constexpr (has(R::kStart, FilterStart::covariance)) {
+        return result.P0;
+    } else {
+        return result.P;
+    }
+}
+
+/** @brief The estimate a filter design's runtime starts from, as it stores it: its InitialEstimate's x̂₀ less the point, else 0. */
+template<typename R>
+[[nodiscard]] constexpr auto start_estimate_of(const R& result) {
+    if constexpr (has(R::kStart, FilterStart::estimate)) {
+        return result.x0;
+    } else {
+        return ColVec<decltype(result.L)::rows(), damp::remove_cvref_t<decltype(result.sys.Ts)>>{};
+    }
+}
 
 /**
  * @brief A `constexpr` design::kalman's model and noise as constants of the type: the store of the
  *        KalmanFilter that Law<kRes, T>::Recursive names
  *
  * A, B, C, and D are the design's matrices on their patterns, their values constants of the type
- * (detail::ConstantMasked), so the products A x̂, B u, C x̂, and D u are masked by the design's zeros
+ * (ConstMatrix), so the products A x̂, B u, C x̂, and D u are masked by the design's zeros
  * (detail::sparse_mul): no term for an exact zero (a delay state's), under any floating-point
  * flags, and no multiply for an exact one. The square-root update takes the same A and C, so the
  * products A S and C S skip the same terms. The factors of G Q Gᵀ and H R Hᵀ are constants, and
- * the covariance starts at the design's steady state, factored in the design's own scalar.
+ * the covariance starts at the design's P₀ (its steady state without an InitialCovariance),
+ * factored in the design's own scalar; the estimate at its x̂₀. reset() returns to both constants.
  *
  * @tparam Res A design::kalman result with static storage, `constexpr`
  * @tparam T   The runtime scalar
  */
 template<const auto& Res, typename T>
 struct ConstantKalman {
-    static constexpr bool constant = true;                                                                                ///< The matrices are constants of the type
-    static constexpr auto design = Res.template as<T>();                                                                  ///< The design, in the runtime's scalar
-    static_assert(constant_design_runs<design.success, design.status, (design.sys.Ts > 0)>());                            // a failed or continuous design does not compile
-    static constexpr auto       kA = design.sys.A;                                                                        ///< A
-    static constexpr auto       kB = design.sys.B;                                                                        ///< B
-    static constexpr auto       kC = design.sys.C;                                                                        ///< C
-    static constexpr auto       kD = design.sys.D;                                                                        ///< D
-    static constexpr auto       kGamma = process_noise_factor(Res.sys.G, Res.Q).template as<T>();                         ///< Γ, Γ Γᵀ = G Q Gᵀ: the process noise on the state
-    static constexpr auto       kReadingFactor = reading_noise_factor(quadratic_form(Res.sys.H, Res.R)).template as<T>(); ///< H R Hᵀ factored, the noise of the model's own reading
-    static constexpr auto       model = design.sys;                                                                       ///< What model() reads
-    static constexpr auto       process_noise = design.Q;                                                                 ///< What process_noise_covariance() reads
-    static constexpr auto       reading_noise = design.R;                                                                 ///< What measurement_noise_covariance() reads
-    static constexpr auto       initial_factor = covariance_factor_or_identity(Res.P).template as<T>();                   ///< The factor at construction: of the design's steady-state P
-    static constexpr bool       point = damp::remove_cvref_t<decltype(design)>::kPoint;                                   ///< The design runs about an operating point
-    static constexpr auto       about = damp::remove_cvref_t<decltype(design)>::kAbout;                                   ///< The design's point parameter: false, or the plant the point is of
-    static constexpr PointPlant plant = damp::remove_cvref_t<decltype(design)>::kPlant;                                   ///< The plant the point is of (zeros without one)
+    /** @brief The store on the filter's shape and scalar: itself, since it names its design, whose shape and scalar the filter's are. */
+    template<ObserverShape, typename>
+    using of = ConstantKalman;
+
+    static constexpr bool constant = true;            ///< The matrices are constants of the type
+    static constexpr auto design = damp::as<T>(Res);  ///< The design, in the runtime's scalar
+    static_assert(constant_design_checked<design>()); // a failed or continuous design does not compile
+
+    static constexpr auto kA = design.sys.A; ///< A
+    static constexpr auto kB = design.sys.B; ///< B
+    static constexpr auto kC = design.sys.C; ///< C
+    static constexpr auto kD = design.sys.D; ///< D
+
+    /** @brief Γ, Γ Γᵀ = G Q Gᵀ: the process noise on the state. */
+    static constexpr auto kGamma = damp::as<T>(process_noise_factor(Res.sys.G, Res.Q));
+
+    /** @brief H R Hᵀ factored, the noise of the model's own reading. */
+    static constexpr auto kReadingFactor = damp::as<T>(reading_noise_factor(quadratic_form(Res.sys.H, Res.R)));
+
+    static constexpr auto model = design.sys;       ///< What model() reads
+    static constexpr auto process_noise = design.Q; ///< What process_noise_covariance() reads
+    static constexpr auto reading_noise = design.R; ///< What measurement_noise_covariance() reads
+
+    /** @brief The factor at construction and reset(): of the design's P₀, its steady-state P without an InitialCovariance. */
+    static constexpr auto initial_factor = damp::as<T>(covariance_factor_or_identity(start_covariance_of(Res)));
+
+    static constexpr auto       initial_estimate = damp::as<T>(start_estimate_of(Res)); ///< The estimate at construction and reset(), as stored: x̂₀ less the point, 0 without an InitialEstimate
+    static constexpr bool       boxed = bounds_anything(design.limits.disturbance);     ///< The design's DisturbanceLimits bounds d̂: a constant box, and a clamp
+    static constexpr bool       point = damp::remove_cvref_t<decltype(design)>::kPoint; ///< The design runs about an operating point
+    static constexpr PointPlant plant = damp::remove_cvref_t<decltype(design)>::kPlant; ///< The plant the point is of (zeros without one)
 
     /** @brief The operating point's columns: x on the model before d, u, and y (empty without a point). */
     static constexpr auto kPoint = [] {
@@ -1592,12 +1668,12 @@ KalmanFilter(const design::KalmanResult<S, T, Init>&) -> KalmanFilter<S, T, deta
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 KalmanFilter(const StateSpace<NX, NU, NY, T, NW, NV>&, const damp::type_identity_t<detail::plant_noise<NX, NY, T, NW, NV>>&)
-    -> KalmanFilter<NX, NU, NY, T, detail::noise_inputs<NX, NW>, detail::noise_inputs<NY, NV>>;
+    -> KalmanFilter<ObserverShape{.nx = NX, .nu = NU, .ny = NY, .nw = detail::noise_inputs<NX, NW>, .nv = detail::noise_inputs<NY, NV>}, T>;
 
 /** @brief Deduce the filter from its model, with the initial estimate: KalmanFilter kf{sys, {.Q = Q, .R = R}, x0}. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 KalmanFilter(const StateSpace<NX, NU, NY, T, NW, NV>&, const damp::type_identity_t<detail::plant_noise<NX, NY, T, NW, NV>>&, const damp::type_identity_t<ColVec<NX, T>>&)
-    -> KalmanFilter<NX, NU, NY, T, detail::noise_inputs<NX, NW>, detail::noise_inputs<NY, NV>>;
+    -> KalmanFilter<ObserverShape{.nx = NX, .nu = NU, .ny = NY, .nw = detail::noise_inputs<NX, NW>, .nv = detail::noise_inputs<NY, NV>}, T>;
 
 /** @brief Deduce the filter from its model, with the initial estimate and covariance: KalmanFilter kf{sys, {.Q = Q, .R = R}, x0, P0}. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
@@ -1606,6 +1682,6 @@ KalmanFilter(
     const damp::type_identity_t<detail::plant_noise<NX, NY, T, NW, NV>>&,
     const damp::type_identity_t<ColVec<NX, T>>&,
     const damp::type_identity_t<Matrix<NX, NX, T>>&
-) -> KalmanFilter<NX, NU, NY, T, detail::noise_inputs<NX, NW>, detail::noise_inputs<NY, NV>>;
+) -> KalmanFilter<ObserverShape{.nx = NX, .nu = NU, .ny = NY, .nw = detail::noise_inputs<NX, NW>, .nv = detail::noise_inputs<NY, NV>}, T>;
 
 } // namespace damp

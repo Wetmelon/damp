@@ -1416,31 +1416,33 @@ namespace detail {
 template<const auto& Res>
 [[nodiscard]] consteval size_t mhe_bounded_disturbances() {
     if constexpr (constant_design<Res>) {
-        return bounds_anything(Res.limits.disturbance) ? design_t<Res>::nd : 0;
+        return bounds_anything(Res.limits.disturbance) ? design_t<Res>::shape.nd : 0;
     } else {
-        return design_t<Res>::nd;
+        return design_t<Res>::shape.nd;
     }
 }
 
+/** @brief The shape of a design's Law: the design's, with rows on the disturbance states mhe_bounded_disturbances gives. */
+template<const auto& Res>
+inline constexpr MheShape mhe_law_shape = with_disturbance_rows(design_t<Res>::shape, mhe_bounded_disturbances<Res>());
+
 /**
- * @brief design::mhe deploys as MHE on every spelling: its QP data, its limits, and its operating
- *        point are members, which set_limits and set_operating_point rewrite
+ * @brief design::mhe deploys as MHE on every spelling: its QP data, its limits, its operating
+ *        point, and its start are members, which set_limits and set_operating_point rewrite
  *
  * Its one structure is its limit on d̂: a `constexpr` design with a disturbance model and no
  * DisturbanceLimits gives a Law with no rows on d̂, whose set_limits refuses to add one. ::Dense,
  * and the Law of a design made at start-up, hold them.
  */
-template<size_t NX, size_t NU, size_t NY, size_t NH, typename U, size_t NXC, size_t NID, size_t NOD, size_t NM, size_t ND, bool HID, bool OP>
-struct law_family<design::MHEResult<NX, NU, NY, NH, U, NXC, NID, NOD, NM, ND, HID, OP>> {
-    /** @brief The design's MHE with rows on @p NDC disturbance states. */
-    template<typename T, size_t NDC>
-    using with = MHE<NX, NU, NY, NH, T, NXC, NID, NOD, NM, ND, HID, WarmStartActiveSetSolver, OP, NDC>;
+template<MheShape S, typename U>
+    requires(S.ndc == S.nd)
+struct law_family<design::MHEResult<S, U>> {
     template<const auto& Res>
     static constexpr bool members = true; ///< Nothing of the design is folded
     template<const auto& Res, typename T>
-    using dense = with<T, ND>; ///< The runtime, every limit's rows held
+    using dense = MHE<S, T>; ///< The runtime, every limit's rows held
     template<const auto& Res, typename T>
-    using tunable = with<T, mhe_bounded_disturbances<Res>()>; ///< The runtime on the rows the design has
+    using tunable = MHE<mhe_law_shape<Res>, T>; ///< The runtime on the rows the design has
 };
 
 } // namespace detail

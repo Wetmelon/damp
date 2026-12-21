@@ -97,13 +97,14 @@
 #include "damp/controllers/adrc.hpp"                   // IWYU pragma: export
 #include "damp/controllers/composition.hpp"            // IWYU pragma: export
 #include "damp/controllers/esc.hpp"                    // IWYU pragma: export
-#include "damp/controllers/law.hpp"                    // IWYU pragma: export
 #include "damp/controllers/lead_lag.hpp"               // IWYU pragma: export
+#include "damp/controllers/lq_shape.hpp"               // IWYU pragma: export
 #include "damp/controllers/lqg.hpp"                    // IWYU pragma: export
 #include "damp/controllers/lqgi.hpp"                   // IWYU pragma: export
 #include "damp/controllers/lqi.hpp"                    // IWYU pragma: export
 #include "damp/controllers/lqr.hpp"                    // IWYU pragma: export
 #include "damp/controllers/mpc.hpp"                    // IWYU pragma: export
+#include "damp/controllers/mpc_shape.hpp"              // IWYU pragma: export
 #include "damp/controllers/pid.hpp"                    // IWYU pragma: export
 #include "damp/controllers/pr.hpp"                     // IWYU pragma: export
 #include "damp/controllers/repetitive.hpp"             // IWYU pragma: export
@@ -125,7 +126,10 @@
 #include "damp/estimation/ins_mechanization.hpp"     // IWYU pragma: export
 #include "damp/estimation/kalman.hpp"                // IWYU pragma: export
 #include "damp/estimation/mhe.hpp"                   // IWYU pragma: export
+#include "damp/estimation/mhe_shape.hpp"             // IWYU pragma: export
+#include "damp/estimation/navigation.hpp"            // IWYU pragma: export
 #include "damp/estimation/observer.hpp"              // IWYU pragma: export
+#include "damp/estimation/observer_shape.hpp"        // IWYU pragma: export
 #include "damp/estimation/rls.hpp"                   // IWYU pragma: export
 #include "damp/estimation/sensor_fusion.hpp"         // IWYU pragma: export
 #include "damp/estimation/state_variable_filter.hpp" // IWYU pragma: export

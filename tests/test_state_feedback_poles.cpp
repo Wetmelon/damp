@@ -372,7 +372,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
             REQUIRE(adrc_res.success);
             const auto sampled = design::state_feedback(chain, Ts, design::Poles{-wc}, design::ObserverPoles{-wo, -wo}, design::InputDisturbance{});
             REQUIRE(sampled.success);
-            static_assert(std::is_same_v<decltype(LQG{sampled}), LQG<1, 1, 1, double, FixedGainObserver<2, 1, 1, double, 1>, 1>>);
+            static_assert(std::is_same_v<decltype(LQG{sampled}), LQG<LqShape{.nx = 1, .nu = 1, .nz = 1, .nd = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1, .nd = 1}, double, detail::HeldObserver<detail::ObserverParts::none>>, double>>);
             //! The filter is the ESO: M on [y; d] is L on [y; f], d = f / b0.
             CHECK(sampled.observer.M(0, 0) == doctest::Approx(adrc_res.L(0)).epsilon(1e-12));
             CHECK(sampled.observer.M(1, 0) * b0 == doctest::Approx(adrc_res.L(1)).epsilon(1e-12));
@@ -450,10 +450,10 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
 
     TEST_CASE("Law<kRes, float>::Tunable of a constexpr placed design: the LQ runtime's commands, sizes unchanged") {
         static constinit Law<kPlacedDiscrete, float>::Tunable law;
-        LQR<2, 1, float>                                      held{kPlacedDiscrete.as<float>()};
+        LQR<LqShape{.nx = 2, .nu = 1}, float>                 held{kPlacedDiscrete.as<float>()};
         const ColVec                                          x{0.3f, -0.1f};
         CHECK(law.step(x) == doctest::Approx(held.step(x)).epsilon(1e-6));
-        static_assert(std::is_same_v<Law<kPlacedDiscrete, float>::Dense, LQR<2, 1, float>>);
+        static_assert(std::is_same_v<Law<kPlacedDiscrete, float>::Dense, LQR<LqShape{.nx = 2, .nu = 1}, float>>);
 
         static constinit Law<kPlacedObserver, float>::Tunable of;
         Law<kPlacedObserver, float>::Dense                    of_held{kPlacedObserver.as<float>()};

@@ -24,17 +24,19 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/lq_law.hpp" // IWYU pragma: export
 #include "damp/controllers/detail/state_feedback_core.hpp"
-#include "damp/controllers/law.hpp"                    // IWYU pragma: export
 #include "damp/controllers/state_feedback_runtime.hpp" // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp"   // IWYU pragma: export
+#include "damp/holds.hpp"                              // IWYU pragma: export (LQI<LqShape{…, .parts = Holds::handover}>)
+#include "damp/law.hpp"                                // IWYU pragma: export
 
 namespace damp {
 
 namespace design {
 
 /** @brief Names the result of an LQI design: the gain on [x; ξ], with the delay states of an input delay before ξ, and the integral action. */
-template<size_t NX, size_t NU, size_t NI, typename T = double, size_t NY = NX, size_t NID = 0>
-using LQIResult = StateFeedbackResult<NX, NU, T, NI, NY, NoEstimator, NI, NID>;
+template<LqShape S, typename T = double>
+    requires(S.ni > 0)
+using LQIResult = StateFeedbackResult<S, T, NoEstimator>;
 
 } // namespace design
 
@@ -74,24 +76,17 @@ using LQIResult = StateFeedbackResult<NX, NU, T, NI, NY, NoEstimator, NI, NID>;
  * command to u with fewer. ξ is then clamped into its own limits. A `design::Handover` fades what
  * the preload leaves.
  *
- * @note Compare with MATLAB®'s lqi.
+ * @note Compare with MATLAB®'s `lqi`.
  *
- * @tparam NX    Plant states
- * @tparam NU    Inputs
- * @tparam NI    Integrators (at least one)
+ * @tparam S     The sizes and parts (LqShape): states, inputs, outputs, held outputs, input delay
+ *               states, measured disturbances, move limits, the operating point's outputs, demand caps,
+ *               and a Handover's fade: at least one integrator (.ni), each on one of the .ny outputs the
+ *               integrators read through C, and y_ref of .nz entries, or of .ni with .nz 0
  * @tparam T     Scalar
- * @tparam NY    Measured outputs, the ones the integrators read through C
  * @tparam Store Where the matrices live (in the object by default)
- * @tparam NID   Input delay states per input the law holds (0: none)
- * @tparam NM    Measured-disturbance inputs (0: none)
- * @tparam NDU   Inputs with a move limit (an ActuatorRateLimits: NU; 0: none)
- * @tparam HO    Whether the law fades what the preload leaves after a track (a Handover; false:
- *               none)
- * @tparam NYP   The operating point's outputs, for a design about one (0: none)
- * @tparam NZ    Tracked outputs, y_ref's: NI, or more with integrators on some of them
  */
-template<size_t NX, size_t NU, size_t NI, typename T = float, size_t NY = NX, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false, size_t NYP = 0, size_t NZ = NI>
-    requires(NI > 0)
-using LQI = StateFeedback<NX, NU, T, NI, NY, NoEstimator, NZ, Store, NID, NM, NDU, HO, NYP>;
+template<LqShape S, typename T = float, typename Store = detail::held_gains_t<S.nc>>
+    requires(S.ni > 0)
+using LQI = StateFeedback<S, NoEstimator, T, Store>;
 
 } // namespace damp

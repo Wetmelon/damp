@@ -190,7 +190,7 @@ template<size_t NS>
 struct Truth {
     StateSpace<NS, 1, 1, double, 2, 1> m{};
     ColVec<NS>                         x{};
-    [[nodiscard]] ColVec<1>            y() const { return ColVec<1>(m.C * x); }
+    ColVec<1>                          y() const { return ColVec<1>(m.C * x); }
     void                               step(double u, double load = 0.0) { x = ColVec<NS>((m.A * x) + (m.B * ColVec<1>{u + load})); }
 };
 
@@ -428,7 +428,7 @@ TEST_SUITE("Delay per channel and on the measurement") {
             t.step(u_at(k));
         }
         CHECK(gap <= 1e-5 * scale);
-        static_assert(sizeof(Law<kLateKalman, float>::Tunable) < sizeof(FixedGainObserver<4, 1, 1, float>));
+        static_assert(sizeof(Law<kLateKalman, float>::Tunable) < sizeof(FixedGainObserver<ObserverShape{.nx = 4, .nu = 1, .ny = 1}, float>));
     }
 
     TEST_CASE("a float plant takes the delay in double and gives the double model to float precision") {

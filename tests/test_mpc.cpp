@@ -333,7 +333,7 @@ TEST_CASE("MPCResult::limits: the limits the law starts with, as every result ho
     const design::OutputLimits cap{.outputs = {0}, .upper = {1.5}};
     const auto                 art = design::mpc<20, 8>(double_integrator, move_weight(0.05), design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}}, cap, design::TrackedOutputs{});
     REQUIRE(art.success);
-    static_assert(std::is_same_v<decltype(art.limits), design::MPCLimits<1, 0, 1, double>>);
+    static_assert(std::is_same_v<decltype(art.limits), design::MPCLimits<MpcShape{.nu = 1, .nyc = 1}, double>>);
     CHECK(art.limits.actuator.upper(0) == 0.5);
     CHECK(art.limits.output.upper(0) == 1.5);
     CHECK(MPC{art}.limits().actuator.upper(0) == 0.5);
@@ -901,9 +901,9 @@ TEST_CASE("MPC through a filter without a disturbance: update(y) on the outputs,
     static_assert(kRes.success);
     MPC law{kRes};
     using Filtered = decltype(law);
-    static_assert(Filtered::NYM == 1 && Filtered::NDE == 0 && Filtered::NM == 0); // the reading, no disturbance state, nothing measured
+    static_assert(Filtered::NYM == 1 && Filtered::ND == 0 && Filtered::NM == 0); // the reading, no disturbance state, nothing measured
     static_assert(estimates_state<Filtered> && !estimates_disturbance<Filtered>);
-    static_assert(std::is_same_v<decltype(law.estimator), FixedGainObserver<2, 1, 1, double>>);
+    static_assert(std::is_same_v<decltype(law.estimator), FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>>);
     static_assert(std::is_same_v<decltype(law.limits().disturbance), Bounds<0>>);
     static_assert(std::is_same_v<Law<kRes, double>::Dense, Filtered>);
     static_assert(sizeof(Law<kRes, float>::Tunable) < sizeof(Law<kRes, float>::Dense)); // the filter's matrices are constants of the type
@@ -931,7 +931,7 @@ TEST_CASE("MPC through a filter with neither a TrackedOutputs nor a disturbance 
     MPC law{kRes};
     using Regulator = decltype(law);
     using V1 = ColVec<1>;
-    static_assert(Regulator::NYM == 1 && Regulator::NDE == 0 && estimates_state<Regulator>);
+    static_assert(Regulator::NYM == 1 && Regulator::ND == 0 && estimates_state<Regulator>);
     static_assert(controls_with<Regulator> && steps_with<Regulator, V1> && tracks_with<Regulator, V1, V1>); // control(), step(y), track(u, y)
     static_assert(!controls_with<Regulator, V1> && !steps_with<Regulator, V1, V1>);                         // no r
     static_assert(std::is_same_v<Law<kRes, double>::Dense, Regulator>);
@@ -1173,6 +1173,7 @@ TEST_CASE("Law<kRes, float>::Tunable of a constexpr MPC with an ActuatorRateLimi
     Law<kRated, float>::Tunable                  law{};
     MPC                                          held{kRated.as<float>()};
     static_assert(std::is_same_v<Law<kRated, float>::Dense, decltype(held)> && decltype(held)::NI1 == 2 * 4);
+    static_assert(std::is_same_v<runtime_t<decltype(kRated), float>, decltype(held)>); // the runtime of the result's type, no shape written out
     CHECK(at_start.limits().actuator_rate.upper(0) == 1.0f);
     ColVec<2, float> x{};
     float            prev = 0.0f;

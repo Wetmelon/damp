@@ -181,7 +181,7 @@
 #include "damp/controllers/detail/mpc_core.hpp"
 #include "damp/controllers/detail/mpc_design.hpp"
 #include "damp/controllers/detail/tick_forms.hpp"
-#include "damp/controllers/law.hpp"                  // IWYU pragma: export
+#include "damp/controllers/mpc_shape.hpp"            // IWYU pragma: export
 #include "damp/controllers/mpc_types.hpp"            // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp" // IWYU pragma: export
 #include "damp/design/actuator_limits.hpp"           // IWYU pragma: export
@@ -825,9 +825,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * | `control(…)`, `step(…)` | the command u; one whole tick, which takes the measurement m last | in the forms below |
  * | `control()`, `step(m)` | the regulator | no `y_ref` and no measured d |
  * | `control(x_ref, u_ref)`, `step(x_ref, u_ref, m)` | the regulator about a planned trajectory, absolute about an operating point | no `y_ref` and no measured d |
- * | `control(y_ref)`, `step(y_ref, m)` | the law holding `y_ref`, held or a `Preview` | outputs held at `y_ref` (`NH > 0`) |
+ * | `control(y_ref)`, `step(y_ref, m)` | the law holding `y_ref`, held or a `Preview` | outputs held at `y_ref` (`NZ > 0`) |
  * | `control(y_ref, x_ref, u_ref)`, `step(y_ref, x_ref, u_ref, m)` | the same about a planned trajectory, a difference from the target's steady state | outputs held at `y_ref` |
- * | `control([y_ref,] [x_ref, u_ref,] d)`, `step([y_ref,] [x_ref, u_ref,] d, m)` | each form under the measured disturbance d | a `MeasuredDisturbance` (`ND > 0`), in place of the forms without d |
+ * | `control([y_ref,] [x_ref, u_ref,] d)`, `step([y_ref,] [x_ref, u_ref,] d, m)` | each form under the measured disturbance d | a `MeasuredDisturbance` (`NM > 0`), in place of the forms without d |
  * | `track(u, …)` | in place of each `step` while another source drives the plant: its arguments, after the input applied u | beside each `step` |
  * | `predict()` | the time update with the input applied, which becomes the base of the next move | Always |
  * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff. The next move starts from it | Always |
@@ -842,75 +842,49 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * | `disturbance_estimate()` | the estimate d̂ of the disturbance | a disturbance model |
  * | `estimator` | the `FixedGainObserver` that estimates the state. Retune it with `estimator.set_gains(M)`, restart it with `estimator.reset(x0)` | an estimator; an empty `NoEstimator` otherwise |
  * | `qp_solver()` | the solver, with its warm start. `qp_solver().reset()` drops that | except on the `Law` of a design with no limits, which solves no QP |
- * | `last_qp_status()` | the status of the last solve (`design::QPStatus`) | Always |
+ * | `last_qp_status()` | how the last solve ended (`QPStatus`): `Success`; `MaxIterations`, the budget ran out; `Infeasible`; `Degenerate` or `NonFinite`, the numbers broke down; or `Refused`, a law with no design | Always |
  * | `last_iterations()` | the iterations of the last solve | Always |
  * | `last_cost()` | the QP's objective at the last solve | Always |
  * | `last_slack()` | how far the last solve relaxed the soft limits, 0 for not at all | Always |
- * | `reset()` | returns the input applied to 0, or to the operating point's u, and clears what the last solve reported. The estimate stays: restart it with `estimator.reset(x0)` | Always |
+ * | `reset()` | returns the input applied to 0, or to the operating point's u, clears what the last solve reported, and returns the estimate to its start: the design's InitialEstimate, else 0 or the operating point, d̂ to 0. `estimator.reset(x0)` restarts the estimate elsewhere | Always |
  * | `valid()` | whether the law has a design it runs | Always |
  *
- * @note Compare with MATLAB®'s mpcmove(mpcobj, xc, ym, r, v).
+ * @note Compare with MATLAB®'s `mpcmove(mpcobj, xc, ym, r, v)`.
  *
- * @tparam NX        States of the prediction model: the plant's, then NU per period of an
- *                   InputDelay
- * @tparam NU        Inputs
- * @tparam NY        Outputs the QP predicts and weights: every row of the plant's C
- * @tparam NP        Prediction horizon [steps]
- * @tparam NC        Control horizon [moves]
- * @tparam ND        Measured-disturbance inputs (0: none)
+ * @tparam S         The sizes and parts (MpcShape): the plant's states, inputs, and outputs, the
+ *                   horizons, the outputs held at y_ref, the disturbances, the input delay states,
+ *                   the limits' counts, the terminal set's room, and Holds::point about an operating
+ *                   point
  * @tparam T         Scalar type
- * @tparam Solver    QP solver, named without a size
- * @tparam NT_max    Rows held for the terminal set of an InvariantSet (0: none)
- * @tparam NXC       States with limits (a StateLimits; 0: none)
- * @tparam NYC       Outputs with limits (an OutputLimits; 0: none)
- * @tparam NID       Input delay states per input (0: none)
- * @tparam NH        Outputs held at y_ref (0: none, the regulator)
- * @tparam NDU       Inputs with a move limit (an ActuatorRateLimits: NU; 0: none)
  * @tparam Estimator The estimator: a FixedGainObserver, or NoEstimator on the measured state
- * @tparam OP        Whether the design runs about an operating point
- * @tparam NUC       Inputs with limits: NU, or 0 on the Law and the ::Tunable of a `constexpr`
- *                   design without an ActuatorLimits
+ * @tparam Solver    QP solver, named without a size
  */
-template<
-    size_t NX,
-    size_t NU,
-    size_t NY,
-    size_t NP,
-    size_t NC,
-    size_t ND = 0,
-    typename T = float,
-    typename Solver = WarmStartActiveSetSolver,
-    size_t NT_max = 0,
-    size_t NXC = 0,
-    size_t NYC = 0,
-    size_t NID = 0,
-    size_t NH = NY,
-    size_t NDU = 0,
-    typename Estimator = NoEstimator,
-    bool   OP = false,
-    size_t NUC = NU>
+template<MpcShape S, typename T = float, typename Estimator = NoEstimator, typename Solver = WarmStartActiveSetSolver>
 class MPC
-    : private detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU, OP, NUC>,
-      public detail::TickForms<
-          MPC<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, NXC, NYC, NID, NH, NDU, Estimator, OP, NUC>,
-          typename detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU, OP, NUC>::TickShape> {
-    using Core = detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU, OP, NUC>;
+    : private detail::MPCCore<S, T, Estimator, Solver>,
+      public detail::TickForms<MPC<S, T, Estimator, Solver>, typename detail::MPCCore<S, T, Estimator, Solver>::TickShape> {
+    using Core = detail::MPCCore<S, T, Estimator, Solver>;
     using Forms = detail::TickForms<MPC, typename Core::TickShape>; ///< The tick forms, shared with StateFeedback
 
     // detail::MPCCore's comment says how the QP is posed and how a design about a point is formed.
 
 public:
-    using Reference = Core::Reference;       ///< y_ref held over the horizon: a ColVec, one value per held output in braces, or a scalar for one; a tick takes a Preview of the NP steps in its place
+    /** @brief y_ref held over the horizon: a ColVec, one value per held output in braces, or a scalar for one; a tick takes a Preview of the NP steps in its place. */
+    using Reference = Core::Reference;
+
     using Preview = Core::Preview;           ///< The reference at steps 1 … NP
     using InputPreview = Core::InputPreview; ///< The input target per move
     using InputTarget = Core::InputTarget;   ///< The input target: held, braced, scalar, or per move
 
     static constexpr size_t NYM = Core::NYM; ///< The measurement m: the plant's state on the measured state, its outputs through a filter
-    static constexpr size_t NM = ND;         ///< Measured-disturbance inputs (0: none); through a filter, its inputs after u
-    static constexpr size_t NDE = Core::NDE; ///< Disturbance states the filter estimates (0: the measured state, or no disturbance model)
+    static constexpr size_t NM = Core::NM;   ///< Measured-disturbance inputs (0: none); through a filter, its inputs after u
+    static constexpr size_t ND = Core::ND;   ///< Disturbance states the filter estimates (0: the measured state, or no disturbance model)
     static constexpr size_t NZ1 = Core::NZ1; ///< QP decision size: the moves, then the slack of an OutputLimits or a StateLimits
     static constexpr size_t NI1 = Core::NI1; ///< QP constraint rows, two-sided
-    static_assert(NDE == 0 || NH > 0, "An MPC whose filter estimates a disturbance holds the outputs its disturbance model lists at y_ref, every output when it lists none: it takes y_ref.");
+    static_assert(
+        ND == 0 || S.nz > 0,
+        "An MPC whose filter estimates a disturbance holds the outputs its disturbance model lists at y_ref, every output when it lists none: it takes y_ref."
+    );
 
     /** @brief Constructs a law with no design: `valid()` is false until a design is assigned. */
     constexpr MPC() = default;
@@ -959,79 +933,52 @@ public:
 private:
     friend Forms;
 
-    // The widest tick, which every form of detail::TickForms forwards to: FF whether the call gave a
+    // The widest tick, which every form of detail::TickForms forwards to: Given whether the call gave a
     // trajectory. Without one the move is control(y_ref, d)'s, which forms no feedforward.
 
-    template<bool FF, typename R>
-    [[nodiscard]] constexpr ColVec<NU, T> tick_control(const R& y_ref, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d) {
-        if constexpr (FF) {
+    template<detail::Trajectory Given, typename R>
+    constexpr ColVec<S.nu, T> tick_control(const R& y_ref, const ColVec<S.nx, T>& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<NM, T>& d) {
+        if constexpr (Given == detail::Trajectory::given) {
             return Core::control(Core::reference_of(y_ref), x_ref, u_ref, d);
         } else {
             return Core::control(Core::reference_of(y_ref), d);
         }
     }
 
-    template<bool FF, typename R>
-    [[nodiscard]] constexpr ColVec<NU, T> tick_step(const R& y_ref, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& m) {
-        if constexpr (FF) {
+    template<detail::Trajectory Given, typename R>
+    constexpr ColVec<S.nu, T> tick_step(const R& y_ref, const ColVec<S.nx, T>& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& m) {
+        if constexpr (Given == detail::Trajectory::given) {
             return Core::step(Core::reference_of(y_ref), x_ref, u_ref, d, m);
         } else {
             return Core::step(Core::reference_of(y_ref), d, m);
         }
     }
 
-    template<bool FF, typename R>
-    constexpr void tick_track(const ColVec<NU, T>& u, const R& y_ref, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& m) {
+    template<detail::Trajectory Given, typename R>
+    constexpr void tick_track(
+        const ColVec<S.nu, T>& u, const R& y_ref, const ColVec<S.nx, T>& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& m
+    ) {
         Core::track(u, Core::reference_of(y_ref), x_ref, u_ref, d, m);
     }
 };
 
-namespace detail {
-
-/** @brief The measured-disturbance inputs of a design whose QP has @p NDQ disturbance channels: those its filter @p Kalman does not estimate, every one on the measured state. */
-template<typename Observer, size_t NDQ, typename T>
-inline constexpr size_t mpc_measured_disturbances = NDQ - mpc_estimator_traits<runtime_estimator_t<Observer, T>>::disturbances;
-
-} // namespace detail
-
 /**
- * @brief MPC law{res}: every size of design::mpc's result, its scalar, and its filter: on the
- *        measured state, or through its filter's FixedGainObserver (on [x; d] with a disturbance model);
- *        with a MeasuredDisturbance the QP and the target have NDQ = ND̂ + ND disturbance channels.
- *
- * The guide names the artifacts' sizes as its own parameters, where its law_family reads them
- * (MPCArtifacts::nx, …).
+ * @brief MPC law{res}: the shape of design::mpc's result, its scalar, and its filter: on the
+ *        measured state, or through its filter's FixedGainObserver (on [x; d] with a disturbance
+ *        model). The shape is the QP's (MPCArtifacts::shape), where its law_family reads it.
  */
-template<size_t NXM, size_t NU, size_t NY, size_t NP, size_t NC, size_t NDQ, typename T, size_t NT, size_t NXC, size_t NYC, size_t NDU, size_t NUC, typename Observer, typename Target, size_t NID, size_t NH, size_t NYP>
-MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT, NXC, NYC, NDU, NUC>, Observer, Target, NID, NH, NYP>&) -> MPC<
-    NXM,
-    NU,
-    NY,
-    NP,
-    NC,
-    detail::mpc_measured_disturbances<Observer, NDQ, T>,
-    T,
-    WarmStartActiveSetSolver,
-    NT,
-    NXC,
-    NYC,
-    NID,
-    NH,
-    NDU,
-    detail::runtime_estimator_t<Observer, T>,
-    (NYP > 0),
-    NUC>;
+template<MpcShape S, typename T, typename Observer, typename Target>
+MPC(const design::MPCResult<design::MPCArtifacts<S, T>, Observer, Target>&) -> MPC<S, T, detail::runtime_estimator_t<Observer, T>>;
 
 /** @brief MPC law{res, AdmmSolver{}}: as MPC law{res}, with that solver policy, which it sizes. */
-template<size_t NXM, size_t NU, size_t NY, size_t NP, size_t NC, size_t NDQ, typename T, size_t NT, size_t NXC, size_t NYC, size_t NDU, size_t NUC, typename Observer, typename Target, size_t NID, size_t NH, size_t NYP, typename Solver>
-MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT, NXC, NYC, NDU, NUC>, Observer, Target, NID, NH, NYP>&, const Solver&)
-    -> MPC<NXM, NU, NY, NP, NC, detail::mpc_measured_disturbances<Observer, NDQ, T>, T, Solver, NT, NXC, NYC, NID, NH, NDU, detail::runtime_estimator_t<Observer, T>, (NYP > 0), NUC>;
+template<MpcShape S, typename T, typename Observer, typename Target, typename Solver>
+MPC(const design::MPCResult<design::MPCArtifacts<S, T>, Observer, Target>&, const Solver&) -> MPC<S, T, detail::runtime_estimator_t<Observer, T>, Solver>;
 
 namespace detail {
 
-/** @brief The inputs a `constexpr` MPC design's Law holds limits on: every one, or none where its ActuatorLimits is left out or bounds nothing. */
+/** @brief The shape of a `constexpr` MPC design's Law: every input bounded, or none where its ActuatorLimits is left out or bounds nothing (no u rows). */
 template<const auto& Res>
-inline constexpr size_t mpc_bounded_inputs = bounds_anything(Res.limits.actuator) ? damp::remove_cvref_t<decltype(Res.mpc)>::nu : 0;
+inline constexpr MpcShape mpc_law_shape = with_bounded_inputs(Res.mpc.shape, bounds_anything(Res.limits.actuator) ? Res.mpc.shape.nu : 0);
 
 /**
  * @brief design::mpc deploys as MPC. Its QP data is dense, members that set_limits rewrites on every
@@ -1043,36 +990,20 @@ inline constexpr size_t mpc_bounded_inputs = bounds_anything(Res.limits.actuator
  * without a DisturbanceLimits has no box on d̂, and set_limits refuses to add either; ::Dense holds
  * both. On the measured state that is the one structure, so the ::Tunable is the Law.
  */
-template<typename Art, typename Observer, typename Target, size_t NID, size_t NH, size_t NYP>
-struct law_family<design::MPCResult<Art, Observer, Target, NID, NH, NYP>> {
-    /** @brief The design's MPC with the estimator @p Estimator and @p NUC inputs bounded. */
-    template<typename T, typename Estimator, size_t NUC = Art::nu>
-    using with = MPC<
-        Art::nx,
-        Art::nu,
-        Art::ny,
-        Art::np,
-        Art::nc,
-        mpc_measured_disturbances<Observer, Art::nd, T>,
-        T,
-        WarmStartActiveSetSolver,
-        Art::nt_max,
-        Art::nxc,
-        Art::nyc,
-        NID,
-        NH,
-        Art::ndu,
-        Estimator,
-        (NYP > 0),
-        NUC>;
+template<typename Art, typename Observer, typename Target>
+struct law_family<design::MPCResult<Art, Observer, Target>> {
     template<const auto& Res>
     static constexpr bool members = damp::is_same_v<Observer, NoEstimator> && constant_design<Res>; ///< No filter to fold
     template<const auto& Res, typename T>
-    using dense = with<T, runtime_estimator_t<Observer, T>>; ///< Its filter's matrices dense members, every limit's rows held
+    using dense = MPC<Art::shape, T, runtime_estimator_t<Observer, T>>; ///< Its filter's matrices dense members, every limit's rows held
+
+    /** @brief Its filter on the design's nonzeros, as members, and u rows only where the design bounds u. */
     template<const auto& Res, typename T>
-    using tunable = with<T, typename filter_on_design<Res, T, Observer, false>::type, mpc_bounded_inputs<Res>>; ///< Its filter on the design's nonzeros, as members, and u rows only where the design bounds u
+    using tunable = MPC<mpc_law_shape<Res>, T, typename filter_on_design<Res, T, Observer, Storage::members>::type>;
+
+    /** @brief The same, its filter's nonzeros constants of the type. */
     template<const auto& Res, typename T>
-    using constant = with<T, typename filter_on_design<Res, T, Observer, true>::type, mpc_bounded_inputs<Res>>; ///< The same, its filter's nonzeros constants of the type
+    using constant = MPC<mpc_law_shape<Res>, T, typename filter_on_design<Res, T, Observer, Storage::constants>::type>;
 };
 
 } // namespace detail

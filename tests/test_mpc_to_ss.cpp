@@ -127,10 +127,10 @@ StateSpace<NX + NU, NR + ND, NY + NU> closed(const Block& c, const Matrix<NX, NX
  * The block @p c closed through its filter @p obs around the plant x⁺ = A·x + B·u + E·w, y = C·x:
  * the state [x; ŝ; u_prev], ŝ = [x̂; d̂] the filter's estimate at the last tick (the current form
  * on its model, gain M), the inputs [r; w], the outputs [y; u]. The block reads x̂, the law's NXL
- * leading states of ŝ, and d̂, its last NDE. Each tick: ŝ = (I − M·C_f)(A_f·ŝ + B_f·u_prev) + M·y,
+ * leading states of ŝ, and d̂, its last ND. Each tick: ŝ = (I − M·C_f)(A_f·ŝ + B_f·u_prev) + M·y,
  * then u from [r; d̂; x̂].
  */
-template<size_t NR, size_t NXL, size_t NDE, typename Block, typename Observer, size_t NX, size_t NU, size_t NY, size_t NW>
+template<size_t NR, size_t NXL, size_t ND, typename Block, typename Observer, size_t NX, size_t NU, size_t NY, size_t NW>
 auto through_filter(const Block& c, const Observer& obs, const Matrix<NX, NX>& A, const Matrix<NX, NU>& B, const Matrix<NY, NX>& C, const Matrix<NX, NW>& E) {
     constexpr size_t     NF = std::remove_cvref_t<decltype(obs.M)>::rows();
     constexpr size_t     NS = NX + NF + NU;

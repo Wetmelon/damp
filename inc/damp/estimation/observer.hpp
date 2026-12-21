@@ -336,7 +336,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         static_cast<void>(filter);
         static_cast<void>(delay);
         static_cast<void>(measured);
-        return ObserverResult<NX, NU, NY, T, 0, 0, 0, spec_kind_t<Filter>>{}; // the message says why: nothing further
+        return ObserverResult<ObserverShape{.nx = NX, .nu = NU, .ny = NY, .nw = 0, .nv = 0}, T, spec_kind_t<Filter>>{}; // the message says why: nothing further
     } else {
         const auto kf = filter_design<D>(noise_model(sys), Ts, filter, option<kind::Disturbance>(detail::Absent{}, opts...), delay);
         return measured_filter<D>(kf, sys, Ts, measured, delay);
@@ -359,15 +359,15 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         static_cast<void>(Ts);
         static_cast<void>(spec);
         (static_cast<void>(opts), ...);
-        return KalmanResult<NX, NU, NY, T>{}; // the message says why: nothing further
+        return KalmanResult<ObserverShape{.nx = NX, .nu = NU, .ny = NY}, T>{}; // the message says why: nothing further
     } else if constexpr (OptionOf<Spec, kind::KalmanNoise>) {
         if constexpr (check_noise_size<NX, NY, T, NW, NV, Spec>()) {
-            return kalman_with<D>(sys, Ts, spec.template as<T>(), opts...);
+            return kalman_with<D>(sys, Ts, damp::as<T>(spec), opts...);
         } else {
             static_cast<void>(sys);
             static_cast<void>(Ts);
             (static_cast<void>(opts), ...);
-            return KalmanResult<NX, NU, NY, T>{}; // the message says why: nothing further
+            return KalmanResult<ObserverShape{.nx = NX, .nu = NU, .ny = NY}, T>{}; // the message says why: nothing further
         }
     } else if constexpr (!filter_spec_sized<Spec, NX, NU, NY, NW, Opts...>) {
         static_cast<void>(check_filter_spec_size<Spec, NX, NU, NY, NW, Opts...>());
@@ -375,7 +375,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         static_cast<void>(Ts);
         static_cast<void>(spec);
         (static_cast<void>(opts), ...);
-        return ObserverResult<NX, NU, NY, T, 0, 0, 0, typename Spec::option_kind>{}; // the message says why: nothing further
+        return ObserverResult<ObserverShape{.nx = NX, .nu = NU, .ny = NY, .nw = 0, .nv = 0}, T, typename Spec::option_kind>{}; // the message says why: nothing further
     } else {
         return observer_with<D>(sys, Ts, observer_spec_of<T, NX + disturbance_states_in<NX, NU, NY, NW, Opts...>>(spec), opts...);
     }

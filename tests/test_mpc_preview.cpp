@@ -44,6 +44,8 @@ auto plain_design(double ru = 0.0) {
     return art;
 }
 
+using PlainMpc = MPC<MpcShape{.nx = 1, .nu = 1, .ny = 1, .np = NP, .nc = NC, .nz = 1}, double>; // plain_design()'s law
+
 /// The setpoint profile: 100 until step kStep, then 80.
 constexpr int kStep = 60;
 double        setpoint_at(int k) {
@@ -63,11 +65,11 @@ damp::array<ColVec<1>, NP> held_preview(double r) {
 
 TEST_SUITE("MPC reference preview") {
     TEST_CASE("a held preview is the single-reference tick, to rounding") {
-        const auto                      art = plain_design();
-        MPC<1, 1, 1, NP, NC, 0, double> a{art};
-        MPC<1, 1, 1, NP, NC, 0, double> b{art};
-        double                          xa = 0.0;
-        double                          xb = 0.0;
+        const auto art = plain_design();
+        PlainMpc   a{art};
+        PlainMpc   b{art};
+        double     xa = 0.0;
+        double     xb = 0.0;
         for (int k = 0; k < 120; ++k) {
             const double r = setpoint_at(k);
             const double ua = a.step(ColVec<1>{r}, ColVec<1>{xa});
@@ -79,17 +81,17 @@ TEST_SUITE("MPC reference preview") {
     }
 
     TEST_CASE("a step known over the horizon is acted on before it happens") {
-        const auto                      art = plain_design();
-        MPC<1, 1, 1, NP, NC, 0, double> with{art};
-        MPC<1, 1, 1, NP, NC, 0, double> without{art};
-        double                          x_with = 0.0;
-        double                          x_without = 0.0;
-        double                          err_with = 0.0;
-        double                          err_without = 0.0;
-        double                          u_with_before = 0.0;    // the move two steps before the step, told
-        double                          u_without_before = 0.0; // and not told
+        const auto art = plain_design();
+        PlainMpc   with{art};
+        PlainMpc   without{art};
+        double     x_with = 0.0;
+        double     x_without = 0.0;
+        double     err_with = 0.0;
+        double     err_without = 0.0;
+        double     u_with_before = 0.0;    // the move two steps before the step, told
+        double     u_without_before = 0.0; // and not told
         for (int k = 0; k < 120; ++k) {
-            MPC<1, 1, 1, NP, NC, 0, double>::Preview ahead{};
+            PlainMpc::Preview ahead{};
             for (std::size_t j = 0; j < NP; ++j) {
                 ahead[j] = ColVec<1>{setpoint_at(k + 1 + static_cast<int>(j))}; // the next NP setpoints
             }
@@ -156,13 +158,13 @@ TEST_SUITE("MPC reference preview") {
     }
 
     TEST_CASE("per-move input targets: a constant preview equals the single target, and a ramp differs") {
-        const auto                      art = plain_design(0.5);
-        MPC<1, 1, 1, NP, NC, 0, double> one{art};
-        MPC<1, 1, 1, NP, NC, 0, double> same{art};
-        MPC<1, 1, 1, NP, NC, 0, double> ramp{art};
+        const auto art = plain_design(0.5);
+        PlainMpc   one{art};
+        PlainMpc   same{art};
+        PlainMpc   ramp{art};
         CHECK(one.set_input_target(ColVec{10.0}));
-        MPC<1, 1, 1, NP, NC, 0, double>::InputPreview flat{};
-        MPC<1, 1, 1, NP, NC, 0, double>::InputPreview rising{};
+        PlainMpc::InputPreview flat{};
+        PlainMpc::InputPreview rising{};
         for (std::size_t j = 0; j < NC; ++j) {
             flat[j] = ColVec{10.0};
             rising[j] = ColVec<1>{10.0 + (5.0 * static_cast<double>(j))};

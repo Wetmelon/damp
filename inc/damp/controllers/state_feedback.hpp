@@ -359,7 +359,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
         static_cast<void>(Ts);
         static_cast<void>(lq);
         (static_cast<void>(opts), ...);
-        return StateFeedbackResult<NX, NU, T>{}; // the message says which: nothing further
+        return StateFeedbackResult<LqShape{.nx = NX, .nu = NU}, T>{}; // the message says which: nothing further
     } else {
         auto out = state_feedback_counted<D>(sys, Ts, lq, gain_spec_of<T, NX + NI>(spec), point_of(plant, opts...), opts...);
         if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {

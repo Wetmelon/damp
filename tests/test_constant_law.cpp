@@ -654,7 +654,7 @@ TEST_SUITE("Law of a constexpr design") {
 
         SUBCASE("a design initialized at start-up names the filter with members") {
             static const auto kAtInit = design::kalman(kDelayed, design::KalmanNoise{.Q = kQn, .R = 1e-4});
-            static_assert(std::is_same_v<Law<kAtInit, double>::Recursive, KalmanFilter<3, 1, 1, double, 2, 1>>);
+            static_assert(std::is_same_v<Law<kAtInit, double>::Recursive, KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nw = 2}, double>>);
         }
     }
 

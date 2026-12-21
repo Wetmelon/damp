@@ -209,7 +209,7 @@ TEST_SUITE("design::observer: the placed filter") {
         static_assert(same_type<decltype(spelled), decltype(single)>);    // the plant's scalar
         CHECK((spelled.M - single.M).norm() <= 1e-10 * spelled.M.norm()); // -35.0f and -40.0f are exact, so the same poles
         const auto discrete = design::observer(kCartD, design::ObserverPoles{0.6, 0.65});
-        static_assert(same_type<decltype(discrete), design::ObserverResult<2, 1, 1, double, 2, 1, 0, design::kind::ObserverPoles>>);
+        static_assert(same_type<decltype(discrete), design::ObserverResult<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double, design::kind::ObserverPoles>>);
         CHECK(discrete.success);
 
         //! In a function template, at compile time.
@@ -281,7 +281,7 @@ TEST_SUITE("design::observer: the placed filter") {
 
         //! The observer predicts with [u; d], the d the plant held over the period: its error decays at the poles.
         FixedGainObserver obs{res};
-        static_assert(std::is_same_v<decltype(obs), FixedGainObserver<2, 2, 1, double, 0>>);
+        static_assert(std::is_same_v<decltype(obs), FixedGainObserver<ObserverShape{.nx = 2, .nu = 2, .ny = 1}, double>>);
         ColVec    x{0.2, -0.1};
         ColVec<2> held{};
         double    worst = 0.0;
@@ -301,8 +301,8 @@ TEST_SUITE("design::observer: the placed filter") {
     TEST_CASE("it deploys on FixedGainObserver and on Law<kRes, float>::Tunable of a constexpr design") {
         static_assert(kObserved.success);
         FixedGainObserver obs{kObserved};
-        static_assert(std::is_same_v<decltype(obs), FixedGainObserver<3, 1, 1, double, 1>>);
-        static_assert(std::is_same_v<Law<kObserved, float>::Dense, FixedGainObserver<3, 1, 1, float, 1>>);
+        static_assert(std::is_same_v<decltype(obs), FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, double>>);
+        static_assert(std::is_same_v<Law<kObserved, float>::Dense, FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, float>>);
 
         //! A load at the input the observer is not told of, the command taking most of it back so the state stays near 0.
         static constinit Law<kObserved, float>::Tunable law;
@@ -415,8 +415,8 @@ TEST_SUITE("design::observer: one call for every filter gain") {
         //! design to the rounding of the two evaluations).
         const auto kf = design::kalman(kCart, kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01});
         static_assert(same_type<decltype(kKalmanCart), decltype(kf)>);
-        static_assert(same_type<decltype(kf), design::KalmanResult<2, 1, 1, double, 2, 1>>);
-        static_assert(same_type<design::KalmanResult<2, 1, 1, double, 2, 1>, design::ObserverResult<2, 1, 1, double, 2, 1, 0, design::kind::KalmanNoise>>);
+        static_assert(same_type<decltype(kf), design::KalmanResult<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>>);
+        static_assert(same_type<design::KalmanResult<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>, design::ObserverResult<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double, design::kind::KalmanNoise>>);
         CHECK((kKalmanCart.M - kf.M).norm() <= 1e-12 * kf.M.norm());
         CHECK((kKalmanCart.P - kf.P).norm() <= 1e-12 * kf.P.norm());
         const auto named = design::observer(kCart, kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01});
@@ -449,7 +449,7 @@ TEST_SUITE("design::observer: one call for every filter gain") {
 
     TEST_CASE("a given gain: checked on the filter's model, its error poles the result's, refused when not finite or not stable") {
         static_assert(kGivenCart.success);
-        static_assert(same_type<decltype(kGivenCart), design::ObserverResult<2, 1, 1, double, 2, 1, 0, design::kind::ObserverGain>>);
+        static_assert(same_type<decltype(kGivenCart), design::ObserverResult<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double, design::kind::ObserverGain>>);
         CHECK(kGivenCart.M == kPlacedCart.M);
         CHECK(within_ulps(kGivenCart.L, kGivenCart.sys.A * kGivenCart.M)); // constant-evaluated, and A·M at run time: to rounding
         CHECK(same_poles(kGivenCart.e, kPlacedCart.e, 1e-12));
@@ -529,7 +529,7 @@ TEST_SUITE("design::observer: one call for every filter gain") {
         static_assert(sizeof(kPlacedCart) == sizeof(kGivenCart));
         //! The recursive filter of a Kalman design, on its constants; for the others a name that does
         //! not compile where it is used, and says why (detail::NoRecursiveFilter).
-        static_assert(std::is_same_v<Law<kKalmanCart, float>::Recursive, KalmanFilter<2, 1, 1, float, 2, 1, 0, damp::detail::ConstantKalman<kKalmanCart, float>>>);
+        static_assert(std::is_same_v<Law<kKalmanCart, float>::Recursive, KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float, damp::detail::ConstantKalman<kKalmanCart, float>>>);
         static_assert(std::is_same_v<Law<kPlacedCart, float>::Recursive, damp::detail::NoRecursiveFilter<kPlacedCart>>);
         static_assert(std::is_same_v<Law<kGivenCart, float>::Recursive, damp::detail::NoRecursiveFilter<kGivenCart>>);
         //! The same three spellings for every kind, the same estimate.
@@ -651,7 +651,7 @@ TEST_SUITE("design::observer: an encoder read at a fraction of the tick rate") {
         CHECK(worst <= 1e-6); // θ̂ follows θ between readings at any interval
 
         //! The filter on [x; d] reads them apart, as FixedGainObserver does: the plant's estimate, then d̂.
-        static_assert(std::is_same_v<decltype(KalmanFilter{kEncoderKalman}), KalmanFilter<3, 1, 1, double, 3, 1, 1>>);
+        static_assert(std::is_same_v<decltype(KalmanFilter{kEncoderKalman}), KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, double>>);
         static_assert(std::is_same_v<decltype(filter.state_estimate()), ColVec<2>> && std::is_same_v<decltype(filter.disturbance_estimate()), ColVec<1>>);
         CHECK(filter.state_estimate()[1] == filter.state()[1]);
         CHECK(filter.disturbance_estimate()[0] == filter.state()[2]);

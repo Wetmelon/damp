@@ -64,17 +64,67 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/masked_gains.hpp"
-#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
+#include "damp/detail/masked_gains.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/kalman_filter.hpp"   // design::ObserverResult, the designs the observer runs; KalmanFilter, Law<kRes, T>::Recursive
+#include "damp/estimation/observer_shape.hpp"  // IWYU pragma: export
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
+#include "damp/law.hpp"                        // IWYU pragma: export
 #include "damp/math/math.hpp"
+#include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/detail/point_plant.hpp"
 #include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/toolbox/bounds.hpp"
+
+namespace damp {
+namespace detail {
+
+/** @brief Which of the fixed-gain observer's optional members an Off stands in for (Off, maybe). */
+enum class ObserverSlot : uint8_t {
+    observer_input,          ///< FixedGainObserver's held input (a design whose D is 0)
+    observer_point,          ///< FixedGainObserver's operating point (a design about no point)
+    observer_box,            ///< FixedGainObserver's box on d̂ (no disturbance model, a law's observer, or a `constexpr` design that bounds none)
+    observer_box_about,      ///< FixedGainObserver's d̂ box less the anchor's d, which updates clamp into (no disturbance model, a law's observer, or no bound)
+    observer_whitener,       ///< FixedGainObserver's whitener of the innovation (a gain placed or given, or a law's observer)
+    observer_reading,        ///< FixedGainObserver's record of the reading nis() reads (as observer_whitener)
+    observer_rejected,       ///< FixedGainObserver's NIS of the reading a gate rejected (as observer_whitener)
+    observer_start,          ///< FixedGainObserver's x̂₀, which reset() returns to (a Law's, whose x̂₀ is a constant of the type)
+    observer_start_absolute, ///< FixedGainObserver's record that x̂₀ is an InitialEstimate's, which set_operating_point leaves in place (no point, or on constants)
+};
+
+/** @brief What a FixedGainObserver on members holds beyond its model, its gain, and its start: each part a bit (detail/parts.hpp). */
+enum class ObserverParts : uint8_t {
+    none = 0,           ///< The model, the gain, and the start alone
+    box = 1U << 0,      ///< Its own box on d̂, which it clamps into (a law's observer leaves the box to the law; moot without disturbance states)
+    whitener = 1U << 1, ///< The whitener of a Kalman design's innovation covariance, for nis() and an InnovationGate
+};
+
+/** @brief ObserverParts is a set of parts (detail/parts.hpp). */
+template<>
+inline constexpr bool is_parts<ObserverParts> = true;
+
+/** @brief The reading a FixedGainObserver's nis() reads: none since it was built or reset, the last one taken (its innovation()), or one a gate rejected (its NIS kept). */
+enum class WeighedReading : uint8_t {
+    none,     ///< No reading taken or rejected since the observer was built or reset: nis() and log_likelihood() are 0
+    taken,    ///< The last reading taken or rejected was taken: nis() whitens innovation()
+    rejected, ///< The last reading taken or rejected was rejected by a gate: nis() is the NIS it failed with
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::ObserverSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
 
 namespace damp {
 
@@ -82,35 +132,67 @@ namespace detail {
 
 /**
  * @brief Where a FixedGainObserver keeps its model and gain: in the object, dense, any value at run
- *        time (Law<kRes, T>::Dense's), and with @p Point the operating point it runs about, members
+ *        time (Law<kRes, T>::Dense's), and where its shape runs about an operating point, the point,
+ *        members
  *
- * @tparam Point The point parameter: `false` for an observer about none, else the PointPlant the
- *               point is of, as the design's type names it (design::ObserverResult)
+ * A store says only what the observer's shape and scalar do not: here, the parts it holds. The
+ * observer reads the store `of<S, T>` on its own shape and scalar, as it reads every store
+ * (a `constexpr` design's ObserverStore names itself there).
+ *
+ * @tparam Parts  What it holds beyond the model, the gain, and the start x̂₀, which a store on members always holds:
+ *                its own box on d̂, and a Kalman design's whitener (ObserverParts)
  */
-template<size_t NX, size_t NU, size_t NY, typename T, auto Point = false>
+template<ObserverParts Parts = ObserverParts::box>
 struct HeldObserver {
-    static constexpr bool       constant = false;             ///< The matrices are members
-    static constexpr bool       point = about_point<Point>;   ///< The observer runs about an operating point, held as members
-    static constexpr auto       about = Point;                ///< The point parameter itself
-    static constexpr PointPlant plant = plant_about<Point>(); ///< The plant the point is of (zeros without one)
-    static constexpr bool       checked = false;              ///< The design is checked at run time: valid() reports it
-    static constexpr bool       feedthrough = true;           ///< D is held, any value: the observer holds the input for it
-    static constexpr bool       disturbance_limited = true;   ///< A law on it holds a box on d̂, unbounded by default (set_limits)
-    using Model = StateSpace<NX, NU, NY, T>;                  ///< A, B, C, D, and Ts
-    using Gain = Matrix<NX, NY, T>;                           ///< M
-    template<size_t NXE>
-    using PointX = ColVec<NXE, T>; ///< The point's x, on the model before d
-    using PointU = ColVec<NU, T>;  ///< The point's u
-    using PointY = ColVec<NY, T>;  ///< The point's y
+    /**
+     * @brief The store on the observer's shape and scalar
+     *
+     * @tparam S The observer's sizes, and the plant of the point it runs about, as the design's type names it (design::ObserverResult)
+     */
+    template<ObserverShape S, typename T>
+    struct of {
+        static constexpr size_t NX = S.nx; ///< The observer's states
+        static constexpr size_t NU = S.nu; ///< Inputs
+        static constexpr size_t NY = S.ny; ///< Readings
+
+        static constexpr bool       constant = false;               ///< The matrices are members
+        static constexpr bool       point = S.about_point();        ///< The observer runs about an operating point, held as members
+        static constexpr PointPlant plant = point_plant(S);         ///< The plant the point is of (zeros without one)
+        static constexpr Checked    checked = Checked::at_run_time; ///< The design is checked at run time: valid() reports it
+        static constexpr bool       feedthrough = true;             ///< D is held, any value: the observer holds the input for it
+        static constexpr bool       disturbance_limited = true;     ///< A law on it holds a box on d̂, unbounded by default (set_limits)
+
+        // the parts
+        static constexpr ObserverParts parts = Parts;                                ///< What it holds beyond the model, the gain, and the start
+        static constexpr bool          boxed = has(Parts, ObserverParts::box);       ///< The observer holds a box on d̂, unbounded by default (set_limits), and clamps into it
+        static constexpr bool          fitted = has(Parts, ObserverParts::whitener); ///< The observer holds the whitener W, for nis() and an InnovationGate
+
+        using Model = StateSpace<NX, NU, NY, T>; ///< A, B, C, D, and Ts
+        using Gain = Matrix<NX, NY, T>;          ///< M
+        using Whitener = Matrix<NY, NY, T>;      ///< W
+
+        template<size_t NXE>
+        using PointX = ColVec<NXE, T>; ///< The point's x, on the model before d
+        using PointU = ColVec<NU, T>;  ///< The point's u
+        using PointY = ColVec<NY, T>;  ///< The point's y
+
+        template<size_t N, typename U>
+        using DisturbanceBox = HeldValue<Bounds<N, U>>; ///< The box on d̂, a member set_limits moves
+    };
 };
 
-/** @brief Whether @p R is a design whose model and gain a FixedGainObserver of these sizes runs, about the point parameter @p About (none, or a point of the same plant): none but an ObserverResult. */
-template<typename R, size_t NX, size_t NU, size_t NY, size_t ND, auto About>
+/** @brief What the FixedGainObserver of a design of the gain kind @p Spec holds on members: its own box, and a Kalman design's whitener. */
+template<typename Spec>
+inline constexpr ObserverParts design_observer_parts = ObserverParts::box | part_if(damp::is_same_v<Spec, design::kind::KalmanNoise>, ObserverParts::whitener);
+
+/** @brief Whether @p R is a design whose model and gain a FixedGainObserver of the shape @p S runs (none, or a point of the same plant): none but an ObserverResult. */
+template<typename R, ObserverShape S>
 inline constexpr bool observer_result_for = false;
 
-/** @brief design::observer's of its sizes, any kind, about a point of the observer's plant where it runs about one: its disturbance states, or any on an absolute observer (ND = 0). */
-template<size_t NX, size_t NU, size_t NY, size_t ND, auto About, typename U, size_t NW, size_t NV, size_t NDR, typename Spec, auto OP>
-inline constexpr bool observer_result_for<design::ObserverResult<NX, NU, NY, U, NW, NV, NDR, Spec, OP>, NX, NU, NY, ND, About> = (ND == 0 || NDR == ND) && same_about<OP, About>();
+/** @brief design::observer's of its sizes, any kind, about a point of the observer's plant where it runs about one: its disturbance states, or any on an absolute observer (nd = 0). */
+template<ObserverShape S, ObserverShape SR, typename U, typename Spec, FilterStart Init>
+inline constexpr bool observer_result_for<design::ObserverResult<SR, U, Spec, Init>, S> = SR.nx == S.nx && SR.nu == S.nu && SR.ny == S.ny
+                                                                                       && (S.nd == 0 || SR.nd == S.nd) && same_point(SR, S);
 
 } // namespace detail
 
@@ -1380,7 +1462,6 @@ struct ObserverMatrices {
         }
     }(); ///< A law on it holds a box on d̂: its design gave a DisturbanceLimits that bounds something
     static constexpr bool       point = damp::remove_cvref_t<decltype(filter)>::kPoint; ///< The design runs about an operating point
-    static constexpr auto       about = damp::remove_cvref_t<decltype(filter)>::kAbout; ///< The design's point parameter: false, or the plant the point is of
     static constexpr PointPlant plant = damp::remove_cvref_t<decltype(filter)>::kPlant; ///< The plant the point is of (zeros without one)
     static constexpr size_t     NX = decltype(kA)::rows();                              ///< States
     static constexpr size_t     NU = decltype(kB)::cols();                              ///< Inputs
@@ -1516,15 +1597,15 @@ struct ObserverStore : ObserverMatrices<Res, T> {
  *        from: its own, or that of the law that holds it, whose DisturbanceLimits bound its d̂. A
  *        law without a filter (NoEstimator) has that.
  */
-template<const auto& Res, typename T, typename Filter, bool Constant>
+template<const auto& Res, typename T, typename Filter, Storage Where>
 struct filter_on_design {
     using type = Filter; ///< No filter
 };
 
 /** @brief design::observer, any kind: the FixedGainObserver and its disturbance. */
-template<const auto& Res, typename T, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename Spec, auto OP, bool Constant>
-struct filter_on_design<Res, T, design::ObserverResult<NX, NU, NY, U, NW, NV, ND, Spec, OP>, Constant> {
-    using type = FixedGainObserver<NX, NU, NY, T, ND, ObserverStore<Res, T, NX - ND, Constant>>; ///< On the design's nonzeros
+template<const auto& Res, typename T, ObserverShape S, typename U, typename Spec, FilterStart Init, Storage Where>
+struct filter_on_design<Res, T, design::ObserverResult<S, U, Spec, Init>, Where> {
+    using type = FixedGainObserver<fixed_gain_shape(S), T, ObserverStore<Res, T, Where>>; ///< On the design's nonzeros
 };
 
 /**
@@ -1550,8 +1631,8 @@ struct recursive_filter_of {};
  *        missing. A test of whether a design has the recursive filter reads its kind
  *        (ObserverResult::kKalman), since the name is there for every kind.
  */
-template<const auto& Res, typename T, bool OnConstants, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename Spec, auto OP>
-struct recursive_filter_of<Res, T, OnConstants, design::ObserverResult<NX, NU, NY, U, NW, NV, ND, Spec, OP>> {
+template<const auto& Res, typename T, Storage Where, ObserverShape S, typename U, typename Spec, FilterStart Init>
+struct recursive_filter_of<Res, T, Where, design::ObserverResult<S, U, Spec, Init>> {
     /** @brief Refused where it is used: a gain placed or given has no noise to propagate. */
     using Recursive = NoRecursiveFilter<Res>;
 };
@@ -1565,10 +1646,10 @@ struct recursive_filter_of<Res, T, OnConstants, design::ObserverResult<NX, NU, N
  * Law<kRes, T> and Law<kRes, T>::Tunable alike, the model's products masked by the design's
  * zeros; its covariance is dense.
  */
-template<const auto& Res, typename T, bool OnConstants, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, auto OP>
-struct recursive_filter_of<Res, T, OnConstants, design::KalmanResult<NX, NU, NY, U, NW, NV, ND, OP>> {
-    /** @brief The recursive filter of the same design, about its operating point where it took one: P propagates every tick, from the design's steady state on constants. */
-    using Recursive = damp::conditional_t<OnConstants, KalmanFilter<NX, NU, NY, T, NW, NV, ND, ConstantKalman<Res, T>>, KalmanFilter<NX, NU, NY, T, NW, NV, ND, HeldKalman<NX, NU, NY, T, NW, NV, OP>>>;
+template<const auto& Res, typename T, Storage Where, ObserverShape S, typename U, FilterStart Init>
+struct recursive_filter_of<Res, T, Where, design::KalmanResult<S, U, Init>> {
+    /** @brief The recursive filter of the same design, about its operating point where it took one: P propagates every tick, from the design's P₀, a constant of the type on constants. */
+    using Recursive = damp::conditional_t<Where == Storage::constants, KalmanFilter<S, T, ConstantKalman<Res, T>>, KalmanFilter<S, T, HeldKalman>>;
 };
 
 /**
@@ -1578,30 +1659,34 @@ struct recursive_filter_of<Res, T, OnConstants, design::KalmanResult<NX, NU, NY,
  *        design's recursive filter (recursive_filter_of): the name is there for every kind, so a
  *        test of the kind reads `decltype(kRes)::kKalman`.
  */
-template<size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename Spec, auto OP>
-struct law_family<design::ObserverResult<NX, NU, NY, U, NW, NV, ND, Spec, OP>> {
+template<ObserverShape S, typename U, typename Spec, FilterStart Init>
+struct law_family<design::ObserverResult<S, U, Spec, Init>> {
+    /** @brief On dense members, with its box, and for a Kalman design its NIS. */
     template<const auto& Res, typename T>
-    using dense = FixedGainObserver<NX, NU, NY, T, ND, HeldObserver<NX, NU, NY, T, OP>>; ///< On dense members
+    using dense = FixedGainObserver<fixed_gain_shape(S), T, HeldObserver<design_observer_parts<Spec>>>;
+
     template<const auto& Res, typename T>
-    using tunable = filter_on_design<Res, T, design_t<Res>, false>::type; ///< On the design's nonzeros, as members
+    using tunable = filter_on_design<Res, T, design_t<Res>, Storage::members>::type; ///< On the design's nonzeros, as members
     template<const auto& Res, typename T>
-    using constant = filter_on_design<Res, T, design_t<Res>, true>::type; ///< On the design's nonzeros, as constants of the type
+    using constant = filter_on_design<Res, T, design_t<Res>, Storage::constants>::type; ///< On the design's nonzeros, as constants of the type
     template<const auto& Res, typename T>
-    using extras = recursive_filter_of<Res, T, constant_design<Res>>; ///< Recursive
+    using extras = recursive_filter_of<Res, T, constant_design<Res> ? Storage::constants : Storage::members>; ///< Recursive
 };
 
 } // namespace detail
 
 /** @brief Deduce the runtime from its design, any kind, keeping the result's scalar and disturbance states: FixedGainObserver obs{design::observer(sys, spec)}; */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec, auto OP>
-FixedGainObserver(const design::ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, OP>&) -> FixedGainObserver<NX, NU, NY, T, ND, detail::HeldObserver<NX, NU, NY, T, OP>>;
+template<ObserverShape S, typename T, typename Spec, detail::FilterStart Init>
+FixedGainObserver(const design::ObserverResult<S, T, Spec, Init>&)
+    -> FixedGainObserver<detail::fixed_gain_shape(S), T, detail::HeldObserver<detail::design_observer_parts<Spec>>>;
 
 /** @brief From the model and an innovation gain: FixedGainObserver obs{sys, M}; */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>&, const Matrix<NX, NY, T>&) -> FixedGainObserver<NX, NU, NY, T>;
+FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>&, const Matrix<NX, NY, T>&) -> FixedGainObserver<ObserverShape{.nx = NX, .nu = NU, .ny = NY}, T>;
 
-/** @brief From the model, an innovation gain and the initial estimate: FixedGainObserver obs{sys, M, x0}; */
+/** @brief From the model, an innovation gain, and the estimate it starts from and reset() returns to: FixedGainObserver obs{sys, M, x0}; */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>&, const Matrix<NX, NY, T>&, const ColVec<NX, T>&) -> FixedGainObserver<NX, NU, NY, T>;
+FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>&, const Matrix<NX, NY, T>&, const ColVec<NX, T>&) -> FixedGainObserver<ObserverShape{.nx = NX, .nu = NU, .ny = NY}, T>;
+
 
 } // namespace damp

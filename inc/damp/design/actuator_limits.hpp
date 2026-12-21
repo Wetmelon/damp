@@ -21,6 +21,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/lq_shape.hpp" // IWYU pragma: export (StateFeedbackLimits<LqShape{…}, T>)
 #include "damp/design/options.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
@@ -161,25 +162,33 @@ struct DisturbanceLimits {
  * not have is empty. Changing a limit leaves the gain, the filter, and the target as designed. To
  * change one, read the limits, edit them, and set them back, as on an MPC (`MPCLimits`):
  * `auto l = law.limits(); l.actuator.upper(0) = ...; law.set_limits(l);`. Set the demand limit with
- * `l.demand = design::DemandLimit{...}`, and turn it off with `l.demand = {}`.
+ * `l.demand = design::DemandLimit{...}` (`design::DemandLimits{...}` with as many caps where the
+ * design nested some), and turn it off with `l.demand = {}`.
  * `StateFeedbackResult::limits` holds the limits the law starts with.
  *
- * @tparam NX  Plant states (the demand limit's terms are these, then the integrators)
- * @tparam NI  Integrators (0 if none; `integral` is empty)
- * @tparam ND  Filter disturbance states (0 if none; `disturbance` is empty)
- * @tparam NDU Rate-limited inputs: NU with an `ActuatorRateLimits` among the design's options (0 if none; `actuator_rate` is empty)
+ * Its shape names the sizes of the limits alone, the rest of the law's shape left out: the
+ * `limits()` of an LQR on two states and one input is a
+ * `StateFeedbackLimits<LqShape{.nx = 2, .nu = 1}, float>` whatever it holds beyond them (a target,
+ * an operating point, a delay), as an MPC's are (`MPCLimits`).
+ *
+ * @tparam L The limits' sizes, an LqShape of which it reads `nx` (the plant's states, the demand
+ *           limit's terms, then the integrators), `nu` (the inputs), `ni` (the integrators; 0:
+ *           integral empty), `nd` (the filter's disturbance states; 0: disturbance empty), `ndu`
+ *           (`nu` with an ActuatorRateLimits; 0: actuator_rate empty), and `nc` (the demand limit's
+ *           caps: 1 for a DemandLimit or none, more for nested DemandLimits)
+ * @tparam T Scalar type
  */
-template<size_t NX, size_t NU, typename T = double, size_t NI = 0, size_t ND = 0, size_t NDU = 0>
+template<LqShape L, typename T = double>
 struct StateFeedbackLimits {
-    Bounds<NU, T>                   actuator{};      ///< Command bounds (from ActuatorLimits)
-    Bounds<NDU, T>                  actuator_rate{}; ///< Bounds on the command's rate, in u's units per second (from ActuatorRateLimits; NDU > 0)
-    Bounds<NI, T>                   integral{};      ///< Bounds on the integrators ξ (from IntegralAction::limits; NI > 0)
-    detail::DemandTerms<NX + NI, T> demand{};        ///< Limit on what the outer terms ask of one state (from DemandLimit; off by default)
-    Bounds<ND, T>                   disturbance{};   ///< Bounds on the disturbance estimate d̂, in d's units (from DisturbanceLimits; ND > 0)
+    Bounds<L.nu, T>                           actuator{};      ///< Command bounds (from ActuatorLimits)
+    Bounds<L.ndu, T>                          actuator_rate{}; ///< Bounds on the command's rate, in u's units per second (from ActuatorRateLimits; L.ndu > 0)
+    Bounds<L.ni, T>                           integral{};      ///< Bounds on the integrators ξ (from IntegralAction::limits; L.ni > 0)
+    detail::DemandTerms<L.nx + L.ni, T, L.nc> demand{};        ///< Limit on what the outer terms ask of one state (from DemandLimit or DemandLimits; off by default)
+    Bounds<L.nd, T>                           disturbance{};   ///< Bounds on the disturbance estimate d̂, in d's units (from DisturbanceLimits; L.nd > 0)
 
     /** @brief The limits in another scalar (an unbounded end stays one). */
     template<typename U>
-    [[nodiscard]] constexpr StateFeedbackLimits<NX, NU, U, NI, ND, NDU> as() const {
+    [[nodiscard]] constexpr StateFeedbackLimits<L, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };

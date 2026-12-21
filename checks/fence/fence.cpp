@@ -44,8 +44,8 @@ constexpr auto       kMhe = design::mhe<4>(
 
 extern "C" {
 
-void tick__observer(FixedGainObserver<4, 1, 1, float>& f, const ColVec<1, float>& y) { f.update(y); }
-void tick__kalman(KalmanFilter<4, 1, 1, float>& f, const ColVec<1, float>& y) { f.update(y); }
+void tick__observer(FixedGainObserver<ObserverShape{.nx = 4, .nu = 1, .ny = 1}, float>& f, const ColVec<1, float>& y) { f.update(y); }
+void tick__kalman(KalmanFilter<ObserverShape{.nx = 4, .nu = 1, .ny = 1}, float>& f, const ColVec<1, float>& y) { f.update(y); }
 void tick__ekf(ExtendedKalmanFilter<Pendulum, float>& f, const ColVec<1, float>& y, const Matrix<1, 1, float>& R) { f.update(Angle{}, y, R); }
 void tick__ukf(UnscentedKalmanFilter<Pendulum, float>& f, const ColVec<1, float>& y, const Matrix<1, 1, float>& R) { f.update(Angle{}, y, R); }
 void tick__eso(ESO<2, float>& f, const ColVec<1, float>& y) { f.update(y); }

@@ -75,12 +75,12 @@ struct estimator_traits {
 };
 
 /** @brief A FixedGainObserver's sizes. */
-template<size_t NXK, size_t NU, size_t NY, typename T, size_t ND_, typename Store>
-struct estimator_traits<FixedGainObserver<NXK, NU, NY, T, ND_, Store>> {
-    static constexpr bool   present = true;  ///< A filter runs
-    static constexpr size_t NXE = NXK - ND_; ///< Filter states before the disturbance
-    static constexpr size_t ND = ND_;        ///< Disturbance states
-    static constexpr size_t NUK = NU;        ///< Inputs it takes: u, then a measured disturbance's
+template<ObserverShape S, typename T, typename StoreKind>
+struct estimator_traits<FixedGainObserver<S, T, StoreKind>> {
+    static constexpr bool   present = true; ///< A filter runs
+    static constexpr size_t NXE = S.nxe();  ///< Filter states before the disturbance
+    static constexpr size_t ND = S.nd;      ///< Disturbance states
+    static constexpr size_t NUK = S.nu;     ///< Inputs it takes: u, then a measured disturbance's
 };
 
 /** @brief The runtime of a design's filter half: none for a measured state. */
@@ -106,9 +106,9 @@ struct held_estimator {
 };
 
 /** @brief A FixedGainObserver on any store: the one of its sizes on members. */
-template<size_t NXK, size_t NU, size_t NY, typename T, size_t ND, typename Store>
-struct held_estimator<FixedGainObserver<NXK, NU, NY, T, ND, Store>> {
-    using type = FixedGainObserver<NXK, NU, NY, T, ND, HeldObserver<NXK, NU, NY, T, Store::about>>; ///< The observer of these sizes, on members, about the same plant's point
+template<ObserverShape S, typename T, typename StoreKind>
+struct held_estimator<FixedGainObserver<S, T, StoreKind>> {
+    using type = FixedGainObserver<S, T, HeldObserver<part_if(S.nd == 0, ObserverParts::box)>>; ///< The observer of these sizes, on members, about the same plant's point, with the same start; the law holds the box on d̂
 };
 
 /** @brief The estimator @p E on members: what a design's filter half runs as (runtime_estimator_t), whatever store @p E is on. */
@@ -619,15 +619,15 @@ struct IntegralDesign {
 
 /**
  * @struct StateFeedbackResult
- * @brief A state-feedback design: the gain, and the parts the law's options add
+ * @brief Holds a state-feedback design: the gain, and the parts the law's options add.
  *
- * Its template arguments are the runtime's: StateFeedback deduces them from it, and so does the name of
- * its kind, LQR, LQI, LQG, or LQGI, which refuses another kind's. The
- * gain is on the law's state [x; xi]: the plant, then the integrators (NI > 0).
+ * Its shape (LqShape) and scalar are the runtime's: StateFeedback deduces them from it, and so does the
+ * name of its kind, LQR, LQI, LQG, or LQGI, which refuses another kind's. The gain is on the law's
+ * state [x; xi]: the plant, then the integrators (NI > 0).
  *
  * With an operating point (a linearization as the plant, or an OperatingPoint option) the gain,
- * the filter, and the target are the deviation model's, and the law works in absolute units: x, y
- *, and y_ref in, u out, x − x_op, y − y_op, and u_op + δu formed inside (StateFeedback).
+ * the filter, and the target are the deviation model's, and the law works in absolute units: x, y,
+ * and y_ref in, u out, x − x_op, y − y_op, and u_op + δu formed inside (StateFeedback).
  *
  * With a MeasuredDisturbance (NM > 0) the target is the steady state under it: target_d is [x_t; u_t]
  * per unit [d̂; d], the filter's disturbance then the measured one. A regulator's (NZ = 0) holds every
@@ -942,8 +942,8 @@ template<typename R>
 struct is_state_feedback_result : damp::false_type {};
 
 /** @brief A StateFeedbackResult. */
-template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, size_t NYP>
-struct is_state_feedback_result<design::StateFeedbackResult<NX, NU, T, NI, NY, Observer, NZ, NID, NM, NDU, HO, NYP>> : damp::true_type {};
+template<LqShape S, typename T, typename Observer>
+struct is_state_feedback_result<design::StateFeedbackResult<S, T, Observer>> : damp::true_type {};
 
 /**
  * @brief A StateFeedbackResult of any sizes: what StateFeedback's constructor takes, so a parameter

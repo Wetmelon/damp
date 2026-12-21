@@ -943,7 +943,7 @@ TEST_CASE("a finite double bound past float's range becomes float's sentinel in 
     CHECK(mpc_f.success);
     CHECK(mpc_f.mpc.b_bound.upper(0) == big);
     CHECK(mpc_f.mpc.b_bound.upper(1) == -big);
-    design::MPCArtifacts<2, 1, 1, 4, 2, 0, double, 2> terminal{};
+    design::MPCArtifacts<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 4, .nc = 2, .nt_max = 2}, double> terminal{};
     terminal.h_terminal = ColVec{wide, -wide};
     CHECK(terminal.as<float>().h_terminal == ColVec{big, -big});
 

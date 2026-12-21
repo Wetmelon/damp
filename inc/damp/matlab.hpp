@@ -1160,7 +1160,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  *       are on the result, with the predictor gain L = A M.
  */
 template<size_t NX, size_t NW, size_t NY, typename T = double>
-[[nodiscard]] constexpr design::KalmanResult<NX, 1, NY, T, NW, NY> dlqe(
+[[nodiscard]] constexpr design::KalmanResult<ObserverShape{.nx = NX, .nu = 1, .ny = NY, .nw = NW, .nv = NY}, T> dlqe(
     const Matrix<NX, NX, T>& A,
     const Matrix<NX, NW, T>& G,
     const Matrix<NY, NX, T>& C,
@@ -1324,12 +1324,12 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * @param reg  The regulator on the measured state: design::state_feedback's result, or dlqr's
  * @return The LQG design: deploy with `LQG law{res}`
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = NX, size_t NV = NY, typename Reg>
-    requires damp::is_same_v<Reg, design::StateFeedbackResult<NX, NU, T>> || damp::is_same_v<Reg, design::LQRResult<NX, NU, T>>
-[[nodiscard]] constexpr design::LQGResult<NX, NU, NY, T, NW, NV> lqgreg(const design::KalmanResult<NX, NU, NY, T, NW, NV>& kest, const Reg& reg) {
-    using Result = design::LQGResult<NX, NU, NY, T, NW, NV>;
-    Result out = design::detail::with_gain(Result{}, design::LQRResult<NX, NU, T>{.K = reg.K, .S = reg.S, .e = reg.e, .status = reg.status});
-    if (out.success && (!detail::discrete_gain(reg) || (reg.Ts != T{0} && reg.Ts != kest.sys.Ts))) {
+template<ObserverShape SK, typename T = double, typename Reg>
+    requires(SK.nd == 0 && !SK.about_point() && detail::lqg_regulator<Reg, SK, T>)
+[[nodiscard]] constexpr auto lqgreg(const design::KalmanResult<SK, T>& kest, const Reg& reg) {
+    using Result = design::LQGResult<LqShape{.nx = SK.nx, .nu = SK.nu, .ny = SK.ny}, T, SK.nw, SK.nv>;
+    Result out = design::detail::with_gain(Result{}, design::LQRResult<SK.nx, SK.nu, T>{.K = reg.K, .S = reg.S, .e = reg.e, .status = reg.status});
+    if (out.success && (!detail::discrete_gain(reg) || (detail::gain_sample_time<T>(reg) != T{0} && detail::gain_sample_time<T>(reg) != kest.sys.Ts))) {
         out = ::damp::detail::refused<Result>(design::DesignStatus::invalid_sample_time); // a continuous regulator, or the halves disagree on Ts
     }
     out = design::detail::with_limits(out, reg.limits, T{0}, design::detail::Unset{});
@@ -1353,11 +1353,12 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = NX, s
  * @param K    The regulator's gain on the plant's states, discrete: u = −K·x̂
  * @return The LQG design: deploy with `LQG law{res}`
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr design::LQGResult<NX, NU, NY, T, NW, NV> lqgreg(const design::KalmanResult<NX, NU, NY, T, NW, NV>& kest, const Matrix<NU, NX, T>& K) {
+template<ObserverShape SK, typename T>
+    requires(SK.nd == 0 && !SK.about_point())
+[[nodiscard]] constexpr auto lqgreg(const design::KalmanResult<SK, T>& kest, const Matrix<SK.nu, SK.nx, T>& K) {
     const auto                 given = design::detail::given_gain_on(kest.sys.A, kest.sys.B, K, kest.sys.Ts); // on the filter's model
     const design::DesignStatus status = kest.success ? given.status : kest.status;                            // a refused filter has no model to check it on
-    return lqgreg(kest, design::LQRResult<NX, NU, T>{.K = K, .e = given.e, .status = status, .discrete = true});
+    return lqgreg(kest, design::LQRResult<SK.nx, SK.nu, T>{.K = K, .e = given.e, .status = status, .discrete = true});
 }
 
 /**

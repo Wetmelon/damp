@@ -69,9 +69,11 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
   - `ObserverGain{.M}` is a gain given.
 - `mpc`'s spec is its cost, `MPCCost{.Qy, .Rdu, .Ru}`, each weight left out its default.
 - A spec takes its sizes and scalar from its fields, and the design converts the scalar to the plant's, as it converts an option's.
-- A filter's result is one template, `ObserverResult<…, Spec>`, with the spec's kind in its type.
+- A filter's result is one template, `ObserverResult<S, T, Spec, Init>`, its sizes one `ObserverShape`, the spec's kind in its type, and `Init` the start its options give (`InitialEstimate`, `InitialCovariance`).
   - `KalmanResult` is the Kalman kind.
   - It is the only kind with Q, R, and P, and with a `Law<kRes, T>::Recursive`.
+- An MPC's result is `MPCResult<Law, Estimator, Target>`: its QP `MPCArtifacts<S, T>` carries the law's sizes as one `MpcShape`, which `MPC<S, T, Estimator, Solver>` takes too, and its limits are an `MPCLimits` on the limits' sizes alone (`MpcShape{.nu = 1, .nyc = 1}`).
+- An MHE's result is `MHEResult<S, T>`, its sizes one `MheShape`, which `MHE<S, T, Solver>` takes too, and its limits are an `MHELimits` on the limits' sizes alone (`MheShape{.nxc = 1}`).
 - A design on a plant has two overloads, `fn(sys, …, opts...)` and `fn(plant, Ts, …, opts...)`.
 
 ### The trailing pack
@@ -440,7 +442,7 @@ Every law and estimator about a point is checked against the hand-offset design:
 - The estimate, the limits, and the memory stay where they are. A target's offset moves with the point.
 - A point with an entry that is not finite is refused: false, nothing changed.
 - A `constexpr` design's `Law` has no `set_operating_point`: its point is a constant of the type.
-- A filter's sizes are its model's, which holds more than the plant with a delay or a measured disturbance. So its type names the plant its point is of: the last parameter of `design::ObserverResult`, and of the dense stores `detail::HeldObserver` and `detail::HeldKalman`, is a `detail::PointPlant` for a design about a point and `false` for one about none.
+- A filter's sizes are its model's, which holds more than the plant with a delay or a measured disturbance. So its type names the plant its point is of: the `ObserverShape` of `design::ObserverResult` and of its runtimes holds the plant's states, inputs, and input delay states per input (`.nxp`, `.nup`, and `.nidp`), zeros for a design about none.
 - `FixedGainObserver::operating_point()` and `KalmanFilter::operating_point()` return the plant's point, as an MPC's, an MHE's, and an LQ law's through a filter do. A point whose `.x` or `.u` is another size than the plant's does not compile.
 - A law that holds a filter passes it the plant's point as it took it.
 - The model inverses' `set_operating_point` places the plant's point on their model as their design does: the type names the plant (`detail::InversePlant`, the last parameter of `design::StateFeedforwardResult` and `design::OutputInverseResult`), and an `OutputInverse` keeps the controlled outputs' indices to read y_op. They hold no memory about the point; `set_gains(res)` also installs a redesign's.

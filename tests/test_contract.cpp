@@ -360,7 +360,7 @@ concept CarriesStatus = requires(const R& r) {
 // ---------------------------------------------------------------------------------------------
 
 static_assert(RecursiveEstimator<KF, 2, 1, float> && UpdatesLinear<KF, 2, 1, float>);
-static_assert(damp::constructible_from<KF, design::KalmanResult<2, 1, 1, float, 2, 1>> && damp::constructible_from<KF, StateSpace<2, 1, 1, float, 2, 1>, design::KalmanNoise<2, 1, float>>);
+static_assert(damp::constructible_from<KF, design::KalmanResult<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>> && damp::constructible_from<KF, StateSpace<2, 1, 1, float, 2, 1>, design::KalmanNoise<2, 1, float>>);
 static_assert(RecursiveEstimator<EKF, 2, 1, float> && UpdatesThrough<EKF, CartPosition, 1, float>);
 static_assert(damp::constructible_from<EKF, Cart, float, design::KalmanNoise<2, 0, float>>); // the model, Ts and the noise as design::kalman reads it
 static_assert(RecursiveEstimator<UKF, 2, 1, float> && UpdatesThrough<UKF, CartPosition, 1, float>);
@@ -385,14 +385,14 @@ static_assert(ReportsValidity<Navigator> && ReportsUpdateStatus<Navigator> && da
 // the disturbance observers, each built from its design and saying whether it runs.
 // ---------------------------------------------------------------------------------------------
 
-static_assert(StateEstimator<MHE<1, 1, 1, 4, float>, 1, 1, 1, float> && ReportsValidity<MHE<1, 1, 1, 4, float>> && ReportsUpdateStatus<MHE<1, 1, 1, 4, float>>);
-static_assert(damp::constructible_from<MHE<1, 1, 1, 4, float>, design::MHEResult<1, 1, 1, 4, float>>);
-static_assert(StateEstimator<FixedGainObserver<2, 1, 1, float>, 2, 1, 1, float> && ReportsValidity<FixedGainObserver<2, 1, 1, float>>);
-static_assert(damp::constructible_from<FixedGainObserver<2, 1, 1, float>, design::KalmanResult<2, 1, 1, float>>);
+static_assert(StateEstimator<Mhe, 1, 1, 1, float> && ReportsValidity<Mhe> && ReportsUpdateStatus<Mhe>);
+static_assert(damp::constructible_from<Mhe, design::MHEResult<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4}, float>>);
+static_assert(StateEstimator<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>, 2, 1, 1, float> && ReportsValidity<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>>);
+static_assert(damp::constructible_from<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>, design::KalmanResult<ObserverShape{.nx = 2, .nu = 1, .ny = 1, .nw = 0, .nv = 0}, float>>);
 static_assert(StateEstimator<ESO<2, float>, 3, 1, 1, float> && ReportsValidity<ESO<2, float>> && damp::constructible_from<ESO<2, float>, design::ESOResult<2, float>>);
-static_assert(ReportsValidity<DOB<float>> && ReportsUpdateStatus<DOB<float>> && damp::constructible_from<DOB<float>, design::DOBResult<float>>);
-static_assert(ReportsValidity<ClassicalDOB<1, 2, 1, 2, float>> && ReportsUpdateStatus<ClassicalDOB<1, 2, 1, 2, float>>);
-static_assert(damp::constructible_from<ClassicalDOB<1, 2, 1, 2, float>, design::ClassicalDOBResult<1, 2, 1, 2, float>>);
+static_assert(ReportsValidity<InnovationDOB<float>> && ReportsUpdateStatus<InnovationDOB<float>> && damp::constructible_from<InnovationDOB<float>, design::InnovationDOBResult<float>>);
+static_assert(ReportsValidity<DOB<1, 2, 1, 2, float>> && ReportsUpdateStatus<DOB<1, 2, 1, 2, float>>);
+static_assert(damp::constructible_from<DOB<1, 2, 1, 2, float>, design::DOBResult<1, 2, 1, 2, float>>);
 static_assert(ReportsValidity<RLS<2, float>> && ReportsUpdateStatus<RLS<2, float>> && damp::constructible_from<RLS<2, float>, design::RLSResult<2, float>>);
 static_assert(ReportsValidity<EncoderTracker<float>> && ReportsUpdateStatus<EncoderTracker<float>> && damp::constructible_from<EncoderTracker<float>, design::EncoderTrackerResult<float>>);
 static_assert(ReportsValidity<StateVariableFilter<2, float>> && ReportsUpdateStatus<StateVariableFilter<2, float>>);
@@ -418,8 +418,8 @@ static_assert(requires(Navigator n, const Vec3<float>& p, const Matrix<3, 3, flo
 static_assert(requires(RLS<2, float> r, const ColVec<2, float>& phi) { // the model's output is a query, not a time update
     { r.output(phi) } -> std::same_as<float>;
 });
-static_assert(StepsTo<KF, const ColVec<2, float>&, C1, C1> && StepsTo<FixedGainObserver<2, 1, 1, float>, const ColVec<2, float>&, C1, C1>);
-static_assert(StepsTo<MHE<1, 1, 1, 4, float>, const ColVec<1, float>&, C1, C1> && StepsTo<ESO<2, float>, const ColVec<3, float>&, C1, C1>);
+static_assert(StepsTo<KF, const ColVec<2, float>&, C1, C1> && StepsTo<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>, const ColVec<2, float>&, C1, C1>);
+static_assert(StepsTo<Mhe, const ColVec<1, float>&, C1, C1> && StepsTo<ESO<2, float>, const ColVec<3, float>&, C1, C1>);
 static_assert(StepsTo<ComplementaryFilter<float>, const Quaternion<float>&, Vec3<float>, Vec3<float>, float> && StepsTo<ComplementaryFilter<float, float>, float, float, float, float>);
 static_assert(StepsTo<MadgwickFilter<float>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float>);
 static_assert(StepsTo<MahonyFilter<float>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float>);
@@ -466,13 +466,13 @@ static_assert(!damp::constructible_from<ComplementaryFilter<float>, float> && !d
 static_assert(!damp::constructible_from<MadgwickFilter<float>, float> && !damp::constructible_from<MahonyFilter<float>, float, float>);
 
 // The fixed-gain filters refuse a reading that is not finite, or any reading when not valid() (#187).
-static_assert(ReportsValidity<FixedGainObserver<2, 1, 1, float>> && ReportsUpdateStatus<FixedGainObserver<2, 1, 1, float>>);
+static_assert(ReportsValidity<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>> && ReportsUpdateStatus<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>>);
 static_assert(ReportsValidity<ESO<2, float>> && ReportsUpdateStatus<ESO<2, float>>);
 
 // Every estimator design carries success, its status and as<U>().
-static_assert(CarriesStatus<design::KalmanResult<2, 1, 1, double>> && CarriesStatus<design::MHEResult<1, 1, 1, 4, double>> && CarriesStatus<design::ESOResult<2, double>>);
+static_assert(CarriesStatus<design::KalmanResult<ObserverShape{.nx = 2, .nu = 1, .ny = 1, .nw = 0, .nv = 0}, double>> && CarriesStatus<design::MHEResult<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4}, double>> && CarriesStatus<design::ESOResult<2, double>>);
 static_assert(CarriesStatus<design::ESKFResult<6, 3, double>> && CarriesStatus<design::ESKFResult<kInsErrorDim, kInsMeasDim, double>>);
-static_assert(CarriesStatus<design::DOBResult<double>> && CarriesStatus<design::ClassicalDOBResult<1, 2, 1, 2, double>>);
+static_assert(CarriesStatus<design::InnovationDOBResult<double>> && CarriesStatus<design::DOBResult<1, 2, 1, 2, double>>);
 static_assert(CarriesStatus<design::RLSResult<2, double>> && CarriesStatus<design::StateVariableFilterResult<double>>);
 static_assert(CarriesStatus<design::ChirpResult<double>> && CarriesStatus<design::ImpulseResult<double>> && CarriesStatus<design::MultiSineResult<3, double>>);
 static_assert(CarriesStatus<design::PRBSResult<double>> && CarriesStatus<design::RampResult<double>> && CarriesStatus<design::StepResult<double>>);
@@ -1218,7 +1218,7 @@ concept ReportsLastUpdate = requires(const E& e) {
 
 } // namespace
 
-static_assert(ReportsLastUpdate<FixedGainObserver<2, 1, 1, float>> && ReportsLastUpdate<ESO<2, float>> && ReportsLastUpdate<KalmanFilter<2, 1, 1, float>>);
+static_assert(ReportsLastUpdate<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>> && ReportsLastUpdate<ESO<2, float>> && ReportsLastUpdate<KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>>);
 // The parameter estimators (#199): an RLS and the first-order estimator on it say what their last
 // update did, read and move their box with limits()/set_limits() and retune their memory with
 // gains()/set_gains(), and say whether they run.
@@ -1294,7 +1294,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(eso.innovation()[0] == T{0}); // reset clears it with the state
 
         // An observer that cannot run refuses every reading.
-        FixedGainObserver<2, 1, 1, T> inert{};
+        FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, T> inert{};
         CHECK_FALSE(inert.valid());
         inert.update(C1{T{1}});
         CHECK(inert.last_status() == UpdateStatus::refused);
@@ -1357,13 +1357,13 @@ TEST_SUITE("Runtime contract") {
 
 namespace {
 
-constinit PIDController<float>              idle_pid;
-constinit LQR<2, 1, float>                  idle_lqr;
-constinit Law<kLqgiSpring, float>::Dense    idle_lqgi;
-constinit Law<kMpcDistSpring, float>::Dense idle_mpc;
-constinit CascadePI                         idle_cascade;
-constinit Law<kSmith, float>::Dense         idle_smith;
-constinit Law<kChainNested, float>::Dense   idle_chain;
+constinit PIDController<float>                  idle_pid;
+constinit LQR<LqShape{.nx = 2, .nu = 1}, float> idle_lqr;
+constinit Law<kLqgiSpring, float>::Dense        idle_lqgi;
+constinit Law<kMpcDistSpring, float>::Dense     idle_mpc;
+constinit CascadePI                             idle_cascade;
+constinit Law<kSmith, float>::Dense             idle_smith;
+constinit Law<kChainNested, float>::Dense       idle_chain;
 
 /** @brief Whether a SISO law default-constructed, @p L, is not valid() and commands 0. */
 template<typename L, typename T>

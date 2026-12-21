@@ -68,17 +68,18 @@ static_assert(!SisoController<RelayAutotuner<double>, double>);            // an
 
 // --- FeedbackRuntime: lifecycle only (update, predict, back_calculate, reset) ---
 // The seven LQ and MPC runtimes on a two-state, one-input, one-output plant.
-using PlantFilter = FixedGainObserver<2, 1, 1, double>;                                                    // on [x]
-using LoadFilter = FixedGainObserver<3, 1, 1, double, 1>;                                                  // on [x; d], one disturbance state
-using LqrLaw = LQR<2, 1, double>;                                                                          // design::state_feedback
-using LqrTrackLaw = LQR<2, 1, double, 2, 1>;                                                               // design::state_feedback, one tracked output
-using LqiLaw = LQI<2, 1, 1, double, 1>;                                                                    // design::state_feedback with an IntegralAction, one integrated output
-using LqgLaw = LQG<2, 1, 1, double, PlantFilter>;                                                          // design::state_feedback with a KalmanNoise
-using LqgTrackLaw = LQG<2, 1, 1, double, PlantFilter, 1>;                                                  // design::state_feedback with a KalmanNoise, one tracked output
-using LqgiLaw = LQGI<2, 1, 1, 1, double, PlantFilter>;                                                     // design::state_feedback with a KalmanNoise and an IntegralAction
-using LqgLoadLaw = LQG<2, 1, 1, double, LoadFilter, 1>;                                                    // design::state_feedback with a KalmanNoise and a disturbance model, one controlled output
-using MpcLaw = MPC<2, 1, 1, 10, 4, 0, double>;                                                             // design::mpc with TrackedOutputs{}: NH defaults to every output
-using MpcLoadLaw = MPC<2, 1, 1, 10, 4, 0, double, WarmStartActiveSetSolver, 0, 0, 0, 0, 1, 0, LoadFilter>; // design::mpc with a KalmanNoise and a disturbance model
+using PlantFilter = FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>;          // on [x]
+using LoadFilter = FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, double>;  // on [x; d], one disturbance state
+using LqrLaw = LQR<LqShape{.nx = 2, .nu = 1}, double>;                                            // design::state_feedback
+using LqrTrackLaw = LQR<LqShape{.nx = 2, .nu = 1, .nz = 1}, double>;                              // design::state_feedback, one tracked output
+using LqiLaw = LQI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, double>;                 // design::state_feedback with an IntegralAction, one integrated output
+using LqgLaw = LQG<LqShape{.nx = 2, .nu = 1, .ny = 1}, PlantFilter, double>;                      // design::state_feedback with a KalmanNoise
+using LqgTrackLaw = LQG<LqShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1}, PlantFilter, double>;        // design::state_feedback with a KalmanNoise, one tracked output
+using LqgiLaw = LQGI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, PlantFilter, double>;  // design::state_feedback with a KalmanNoise and an IntegralAction
+using LqgLoadLaw = LQG<LqShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1, .nd = 1}, LoadFilter, double>; // design::state_feedback with a KalmanNoise and a disturbance model, one controlled output
+
+using MpcLaw = MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nz = 1}, double>;                          // design::mpc with TrackedOutputs{}: every output held
+using MpcLoadLaw = MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nz = 1, .nd = 1}, double, LoadFilter>; // design::mpc with a KalmanNoise and a disturbance model
 
 static_assert(FeedbackRuntime<LqrLaw, 1, 2, double>);     // m = x
 static_assert(FeedbackRuntime<LqiLaw, 1, 2, double>);     // m = x
@@ -157,10 +158,9 @@ static_assert(StepsWithEmptyD<MpcMdLaw> && ControlsWithEmptyD<MpcMdLaw>);
 static_assert(ControlsWith<MpcMdLaw, V1, V1> && StepsWith<MpcMdLaw, V1, V1, X2>); // control(r, d), step(r, d, x)
 static_assert(!ControlsWith<MpcMdLaw, V1> && !StepsWith<MpcMdLaw, V1, X2>);
 
-// An MPC with no TrackedOutputs is a regulator (NH = 0), as LQR is: no r, and no r form.
-using MpcSolver = WarmStartActiveSetSolver;
-using MpcRegulator = MPC<2, 1, 1, 10, 4, 0, double, MpcSolver, 0, 0, 0, 0, 0>;   // design::mpc
-using MpcMdRegulator = MPC<2, 1, 1, 10, 4, 1, double, MpcSolver, 0, 0, 0, 0, 0>; // design::mpc with a MeasuredDisturbance
+// An MPC with no TrackedOutputs is a regulator (NZ = 0), as LQR is: no r, and no r form.
+using MpcRegulator = MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4}, double>;            // design::mpc
+using MpcMdRegulator = MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nm = 1}, double>; // design::mpc with a MeasuredDisturbance
 static_assert(FeedbackRuntime<MpcRegulator, 1, 2, double> && !FeedbackLaw<MpcRegulator, 1, 1, 2, double>);
 static_assert(ControlsWith<MpcRegulator> && StepsWith<MpcRegulator, X2>);                             // control(), step(x)
 static_assert(ControlsWith<MpcRegulator, X2, V1> && StepsWith<MpcRegulator, X2, V1, X2>);             // control(x_ref, u_ref), step(x_ref, u_ref, x)
@@ -171,19 +171,19 @@ static_assert(ControlsWith<MpcMdRegulator, X2, V1, V1> && StepsWith<MpcMdRegulat
 static_assert(!ControlsWith<MpcMdRegulator> && !ControlsWith<MpcMdRegulator, V1, V1>);                // d always passed, and no r
 
 // --- StateEstimator: step(y, u) + state() ------------------------------------
-static_assert(StateEstimator<KalmanFilter<2, 1, 1, double, 2, 1>, 2, 1, 1, double>); // recursive
-static_assert(requires(const KalmanFilter<2, 1, 1, double, 2, 1>& f) {
+static_assert(StateEstimator<KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>, 2, 1, 1, double>); // recursive
+static_assert(requires(const KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>& f) {
     { f.valid() } -> damp::convertible_to<bool>; // and reports whether it runs, as every runtime does
 });
-static_assert(StateEstimator<FixedGainObserver<2, 1, 1, double>, 2, 1, 1, double>);    // fixed gain
-static_assert(StateEstimator<FixedGainObserver<3, 1, 1, double, 1>, 3, 1, 1, double>); // fixed gain, anchored
-static_assert(StateEstimator<MHE<1, 1, 1, 4, double>, 1, 1, 1, double>);
-static_assert(StateEstimator<MHE<1, 1, 1, 4, double, 1>, 1, 1, 1, double>);             // a StateLimits on one state
-static_assert(StateEstimator<MHE<1, 1, 1, 4, double, 0, 0, 0, 0, 1>, 2, 1, 1, double>); // offset-free: the estimate [x; d]
-static_assert(StateEstimator<ESO<1, double>, 2, 1, 1, double>);                         // 1st-order plant, z = [ŷ, f̂]
-static_assert(StateEstimator<ESO<2, double>, 3, 1, 1, double>);                         // 2nd-order plant, z = [ŷ, ẏ, f̂]
-struct ConstantVelocityModel {                                                          // ẋ = [v, 0]
-    [[nodiscard]] ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return ColVec<2>{x[1], 0.0}; }
+static_assert(StateEstimator<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>, 2, 1, 1, double>);          // fixed gain
+static_assert(StateEstimator<FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, double>, 3, 1, 1, double>); // fixed gain, anchored
+static_assert(StateEstimator<MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4}, double>, 1, 1, 1, double>);
+static_assert(StateEstimator<MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1}, double>, 1, 1, 1, double>); // a StateLimits on one state
+static_assert(StateEstimator<MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nd = 1}, double>, 2, 1, 1, double>);  // offset-free: the estimate [x; d]
+static_assert(StateEstimator<ESO<1, double>, 2, 1, 1, double>);                                                      // 1st-order plant, z = [ŷ, f̂]
+static_assert(StateEstimator<ESO<2, double>, 3, 1, 1, double>);                                                      // 2nd-order plant, z = [ŷ, ẏ, f̂]
+struct ConstantVelocityModel {                                                                                       // ẋ = [v, 0]
+    ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return ColVec<2>{x[1], 0.0}; }
 };
 static_assert(!StateEstimator<ExtendedKalmanFilter<ConstantVelocityModel, double>, 2, 1, 1, double>); // update(h, y, R): no step
 
@@ -234,8 +234,8 @@ TEST_CASE("fused step(y, u) equals the manual predict/update sequence") {
         const auto kd = design::kalman(sys, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01});
         REQUIRE(kd.success);
 
-        KalmanFilter<2, 1, 1, double, 2, 1> fused{kd};
-        KalmanFilter<2, 1, 1, double, 2, 1> manual{kd};
+        KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double> fused{kd};
+        KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double> manual{kd};
         CHECK(fused.valid());
         for (int k = 0; k < 30; ++k) {
             const ColVec<1> y{0.1 * k};
@@ -251,8 +251,8 @@ TEST_CASE("fused step(y, u) equals the manual predict/update sequence") {
     SUBCASE("FixedGainObserver") {
         const auto ld = design::observer(sys, design::ObserverPoles{0.5, 0.6});
         REQUIRE(ld.success);
-        FixedGainObserver<2, 1, 1, double> fused{ld};
-        FixedGainObserver<2, 1, 1, double> manual{ld};
+        FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double> fused{ld};
+        FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double> manual{ld};
         for (int k = 0; k < 30; ++k) {
             const ColVec<1> y{0.1 * k};
             const ColVec    u{0.5};
@@ -303,7 +303,7 @@ TEST_CASE("fused step(y, u) equals the manual predict/update sequence") {
         const auto bounded = design::mhe<4>(tank, design::KalmanNoise{.Q = 1e-4, .R = 1e-3}, design::StateLimits{.states = {0}, .upper = {0.35}, .softness = {.upper = {0.0}}});
         REQUIRE(bounded.success);
         MHE capped{bounded};
-        static_assert(damp::is_same_v<decltype(capped), MHE<1, 1, 1, 4, double, 1>>);
+        static_assert(damp::is_same_v<decltype(capped), MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1}, double>>);
         for (int k = 0; k < 20; ++k) {
             const ColVec<1> y{0.3 + (0.01 * k)};
             const auto      xf = capped.step(y, ColVec{0.1});

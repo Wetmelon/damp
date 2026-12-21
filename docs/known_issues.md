@@ -1,6 +1,6 @@
 # Known issues
 
-Compiler bugs, and compiler behavior, that change the results of code built with Damp. Each entry gives the compilers and flags, what goes wrong, what Damp does about it, and what your own code needs. Last checked 2026-11-08. For the scope limits of the library itself, see [known_limitations.md](known_limitations.md).
+Compiler bugs, and compiler behavior, that change the results of code built with Damp or stop it from building. Each entry gives the compilers and flags, what goes wrong, what Damp does about it, and what your own code needs. Last checked 2026-12-20. For the scope limits of the library itself, see [known_limitations.md](known_limitations.md).
 
 | Issue | Compilers | Damp | Your code |
 | --- | --- | --- | --- |
@@ -8,6 +8,7 @@ Compiler bugs, and compiler behavior, that change the results of code built with
 | AVX stack-alignment fault | MinGW GCC 14 to 16, AVX enabled | Exposed; this repo's build avoids it | Affected with `-march=native` |
 | Vectorizer wrong code | GCC 15.1 and 15.2, `-O3 -ffast-math` | Worked around | Possible |
 | Fused multiply-add and fast-math folds | Any FMA target | Written for it | Exact comparisons break |
+| Internal error on a computed alias argument | GCC 13.2 and 13.3 | Worked around | Possible with a shape in an alias |
 
 ## `pow(0, y)` folded to 0
 
@@ -67,3 +68,24 @@ On hardware with a fused multiply-add, GCC rounds `a·b + c` once instead of twi
 - A difference that cancels exactly in real arithmetic, such as `x·y − x·y`, can keep the rounding error of one product.
 - **Damp:** No decision waits for a cancellation to round to exactly 0, and the tests compare to a few ulps of the operands.
 - **Your code:** Compare to a tolerance scaled to the operands. Use `-ffp-contract=off` where you need bit-for-bit results across builds.
+
+## Internal error on a computed alias argument
+
+GCC 13 crashes (`internal compiler error: in lvalue_kind, at cp/tree.cc:223`) on an alias template whose argument computes something from a class-type template parameter, such as a conditional or a function call on it, when the alias is used with a value-dependent argument. A plain member read or arithmetic on a member does not crash.
+
+- **Compilers:** GCC 13.2 and 13.3. GCC 14.2 and clang 19 are unaffected. GCC 12 crashes on this and on the workaround, but Damp needs 13.3 anyway.
+- **Damp:** Worked around. The shape of an LQ law's filter is a variable template (`lq_filter_shape<S>`), which the aliases read, so no alias argument computes on a shape.
+- **Your code:** With GCC 13, compute the value in a variable template and pass that to the alias.
+- **Upstream:** Not reported yet.
+
+```cpp
+struct In { unsigned a{}, b{}; };
+struct Out { unsigned x{}; };
+template<Out O> struct Box {};
+template<In S> using Alias = Box<Out{S.b ? S.a : 0u}>; // GCC 13: internal compiler error
+// Works on GCC 13: template<In S> constexpr Out out_v = Out{S.b ? S.a : 0u};
+//                  template<In S> using Alias = Box<out_v<S>>;
+template<typename R> struct Traits { static constexpr In shape{1, 2}; };
+template<typename R> Alias<Traits<R>::shape> f(R);
+int main() {}
+```

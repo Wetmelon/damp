@@ -569,12 +569,13 @@ public:
      * limit that is not a box does not compile when constant-evaluated; at run time the first two
      * leave the law invalid.
      */
-    template<size_t NXR, size_t NUR, typename U, size_t NIR, size_t NYR, typename Observer, size_t NZR, size_t NIDR, size_t NMR, size_t NDR, bool HOR, size_t NYPR>
-    constexpr StateFeedbackCore(const design::StateFeedbackResult<NXR, NUR, U, NIR, NYR, Observer, NZR, NIDR, NMR, NDR, HOR, NYPR>& result) { // NOLINT
-        constexpr bool same = NXR == NX && NUR == NU && NIR == NI && NYR == NY && NZR == NZ && NIDR == NID && NMR == NMD && NDR == NDU && HOR == HO && NYPR == NYP
-                           && damp::is_same_v<detail::held_estimator_t<Est>, detail::runtime_estimator_t<Observer, T>>;
+    template<LqShape RS, typename U, typename Observer>
+    constexpr StateFeedbackCore(const design::StateFeedbackResult<RS, U, Observer>& result) { // NOLINT
+        constexpr bool same = RS == S && RS.nc == NC && damp::is_same_v<detail::held_estimator_t<Est>, detail::runtime_estimator_t<Observer, T>>;
         constexpr bool refused = requires { Store::lq_kind_refused; }; // an alias's law of a design of another kind: its store said so (LQKindRefused)
-        static_assert(same || refused, "This law is not the design's, in its sizes or its kind: let it deduce, StateFeedback law{res} or its kind's name (LQG law{res}), or Law<res, T> for a member.");
+        static_assert(same || refused,
+                      "This law is not the design's, in its sizes or its kind: let it deduce, StateFeedback law{res} or its kind's name (LQG law{res}), "
+                      "or Law<res, T> for a member.");
         if constexpr (refused) {
             static_assert(Store::refuse());
         } else if constexpr (same) {
@@ -984,8 +985,8 @@ public:
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U, typename Observer>
-        requires(!Store::constant && damp::is_same_v<detail::held_estimator_t<Est>, detail::runtime_estimator_t<Observer, T>>)
-    [[nodiscard]] constexpr bool set_gains(const design::StateFeedbackResult<NX, NU, U, NI, NY, Observer, NZ, NID, NMD, NDU, HO, NYP>& result) {
+        requires(!Store::constant && S.nc == NC && damp::is_same_v<detail::held_estimator_t<Est>, detail::runtime_estimator_t<Observer, T>>)
+    [[nodiscard]] constexpr bool set_gains(const design::StateFeedbackResult<S, U, Observer>& result) {
         if (!result.success || !damp::finite_positive(result.Ts) || !admits(result)) {
             return false;
         }

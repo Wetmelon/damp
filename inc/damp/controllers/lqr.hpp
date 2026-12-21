@@ -62,21 +62,16 @@ namespace damp {
  * law's own command, within the move limit about u. With a `design::Handover` that command is u,
  * and the difference from the law's own decays by `exp(−Ts/fade_time)` each tick.
  *
- * @note Compare with MATLAB®'s lqr / lqrd.
+ * @note Compare with MATLAB®'s `lqr` and `lqrd`.
  *
- * @tparam NX    Plant states
- * @tparam NU    Inputs
+ * @tparam S     The sizes and parts (LqShape): states, inputs, outputs, held outputs, input delay
+ *               states, measured disturbances, move limits, the operating point's outputs, demand caps,
+ *               and a Handover's fade, with no integrators
  * @tparam T     Scalar
- * @tparam NY    Measured outputs
- * @tparam NZ    Tracked outputs: the size of y_ref (0: none, the regulator)
  * @tparam Store Where the matrices live (in the object by default)
- * @tparam NID   Input delay states per input the law holds (0: none)
- * @tparam NM    Measured-disturbance inputs (0: none)
- * @tparam NDU   Inputs with a move limit (an ActuatorRateLimits: NU; 0: none)
- * @tparam HO    Whether the law fades the mismatch after a track (a Handover; false: none)
- * @tparam NYP   The operating point's outputs, for a design about one (0: none)
  */
-template<size_t NX, size_t NU, typename T = float, size_t NY = NX, size_t NZ = 0, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false, size_t NYP = 0>
-using LQR = StateFeedback<NX, NU, T, 0, NY, NoEstimator, NZ, Store, NID, NM, NDU, HO, NYP>;
+template<LqShape S, typename T = float, typename Store = detail::held_gains_t<S.nc>>
+    requires(S.ni == 0)
+using LQR = StateFeedback<S, NoEstimator, T, Store>;
 
 } // namespace damp

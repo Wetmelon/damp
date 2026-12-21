@@ -287,9 +287,9 @@ TEST_SUITE("LQI") {
     TEST_CASE("LQI deduces sizes and scalar from its design") {
         static constexpr auto res = design_lqi();
         static constinit auto law = LQI{res.as<float>()}; // sizes and scalar deduced from the result
-        static_assert(std::is_same_v<decltype(law), LQI<2, 1, 1, float, 1>>);
+        static_assert(std::is_same_v<decltype(law), LQI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, float>>);
         // A double design does not narrow to the float default.
-        static_assert(std::is_same_v<decltype(LQI{res}), LQI<2, 1, 1, double, 1>>);
+        static_assert(std::is_same_v<decltype(LQI{res}), LQI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, double>>);
         CHECK(law.K(0, 0) == doctest::Approx(static_cast<float>(res.K(0, 0))));
     }
 }

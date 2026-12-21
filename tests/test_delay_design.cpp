@@ -99,9 +99,9 @@ template<size_t N>
 struct Truth {
     StateSpace<N, 1, 1, double, 2, 1> m{};
     ColVec<N>                         x{};
-    [[nodiscard]] ColVec<1>           y() const { return ColVec<1>(m.C * x); }
+    ColVec<1>                         y() const { return ColVec<1>(m.C * x); }
     [[nodiscard]] double              position() const { return x[0]; }
-    [[nodiscard]] ColVec<2>           plant() const { return ColVec<2>{x[0], x[1]}; }
+    ColVec<2>                         plant() const { return ColVec<2>{x[0], x[1]}; }
     void                              step(double u, double load = 0.0) { x = m.A * x + m.B * ColVec<1>{u + load}; }
 };
 
@@ -220,9 +220,9 @@ void check_estimators(double theta) {
 
     const auto art = design::mhe<6>(model, design::KalmanNoise{.Q = Qn, .R = 1e-6});
     REQUIRE(art.success);
-    MHE<NS, 1, 1, 6, double> mhe{art};
-    Truth<NS>                t{truth, x0};
-    Tail                     e;
+    MHE<MheShape{.nx = NS, .nu = 1, .ny = 1, .nh = 6}, double> mhe{art};
+    Truth<NS>                                                  t{truth, x0};
+    Tail                                                       e;
     for (int k = 0; k < n; ++k) {
         const auto x_hat = mhe.step(t.y(), ColVec<1>{u_at(k - 1)});
         e.add(k, n, x_hat[1] - t.x[1]);
@@ -282,14 +282,14 @@ TEST_SUITE("Design on the delayed model") {
         REQUIRE(aware.success);
         CHECK(aware.is_stable());
 
-        constexpr int     n = 600;
-        Truth<3>          a{kTrue1, ColVec{1.0, 0.0, 0.0}};
-        Truth<3>          b = a;
-        LQR               ka{aware};
-        LQR<2, 1, double> kb{naive};
-        double            u_last = 0.0;
-        Tail              ta;
-        Tail              tb;
+        constexpr int                          n = 600;
+        Truth<3>                               a{kTrue1, ColVec{1.0, 0.0, 0.0}};
+        Truth<3>                               b = a;
+        LQR                                    ka{aware};
+        LQR<LqShape{.nx = 2, .nu = 1}, double> kb{naive};
+        double                                 u_last = 0.0;
+        Tail                                   ta;
+        Tail                                   tb;
         for (int k = 0; k < n; ++k) {
             const double u = ka.step(with_last_input(a.plant(), u_last));
             a.step(u);
@@ -310,13 +310,13 @@ TEST_SUITE("Design on the delayed model") {
         const Matrix Qn{{1e-6, 0.0}, {0.0, 1e-4}};
         const Matrix Rn{{1e-6}};
         for (const double theta : {0.4 * kTs, kTs}) {
-            const auto                         model = discretize(mass_spring(), kTs, design::InputDelay{theta}).value();
-            FixedGainObserver<3, 1, 1, double> aware{design::kalman(model, design::KalmanNoise{.Q = Qn, .R = Rn})};
-            FixedGainObserver<2, 1, 1, double> naive{design::kalman(kUndelayed, design::KalmanNoise{.Q = Qn, .R = Rn})};
-            Truth<3>                           t{test::delay_state_form<1>(mass_spring(), kTs, theta), ColVec{0.5, -0.2, 0.0}};
-            Tail                               ea;
-            Tail                               eb;
-            constexpr int                      n = 2000;
+            const auto                                                          model = discretize(mass_spring(), kTs, design::InputDelay{theta}).value();
+            FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, double> aware{design::kalman(model, design::KalmanNoise{.Q = Qn, .R = Rn})};
+            FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double> naive{design::kalman(kUndelayed, design::KalmanNoise{.Q = Qn, .R = Rn})};
+            Truth<3>                                                            t{test::delay_state_form<1>(mass_spring(), kTs, theta), ColVec{0.5, -0.2, 0.0}};
+            Tail                                                                ea;
+            Tail                                                                eb;
+            constexpr int                                                       n = 2000;
             for (int k = 0; k < n; ++k) {
                 const ColVec<1> y = t.y();
                 const ColVec<1> u{u_at(k)};
@@ -447,10 +447,10 @@ TEST_SUITE("Design on the delayed model") {
         const Matrix Qn{{1e-6, 0.0}, {0.0, 1e-4}};
         const auto   art = design::mhe<10>(kTrue2, design::KalmanNoise{.Q = Qn, .R = 1e-6}); // G leaves the delay states noise-free
         REQUIRE(art.success);
-        MHE<4, 1, 1, 10, double> mhe{art};
-        Truth<4>                 t{kTrue2};
-        Tail                     e;
-        constexpr int            n = 1200;
+        MHE<MheShape{.nx = 4, .nu = 1, .ny = 1, .nh = 10}, double> mhe{art};
+        Truth<4>                                                   t{kTrue2};
+        Tail                                                       e;
+        constexpr int                                              n = 1200;
         for (int k = 0; k < n; ++k) {
             const auto x_hat = mhe.step(t.y(), ColVec<1>{u_at(k - 1)});
             e.add(k, n, x_hat[1] - t.x[1]);
@@ -599,14 +599,14 @@ TEST_SUITE("Design on the delayed model") {
     TEST_CASE("a filter told the reading is late converges on the true state and its LQG regulates; the ones that take it as current lag") {
         // The true plant is the late-reading model itself (discretize is exact under ZOH): the
         // reading that arrives now was taken 1.4 periods ago.
-        const Matrix                       Qc{{1e-4, 0.0}, {0.0, 1e-2}};
-        const Matrix                       Rn{{1e-6}};
-        FixedGainObserver<4, 1, 1, double> aware{design::kalman(mass_spring(), kTs, design::KalmanNoise{.Q = Qc, .R = Rn}, design::OutputDelay<2>{1.4 * kTs})};
-        FixedGainObserver<2, 1, 1, double> naive{design::kalman(mass_spring(), kTs, design::KalmanNoise{.Q = Qc, .R = Rn})};
-        Truth<4>                           t{discretize(mass_spring(), kTs, design::OutputDelay<2>{1.4 * kTs}).value(), ColVec{0.5, -0.2, 0.0, 0.0}};
-        Tail                               ea;
-        Tail                               eb;
-        constexpr int                      n = 2000;
+        const Matrix                                                        Qc{{1e-4, 0.0}, {0.0, 1e-2}};
+        const Matrix                                                        Rn{{1e-6}};
+        FixedGainObserver<ObserverShape{.nx = 4, .nu = 1, .ny = 1}, double> aware{design::kalman(mass_spring(), kTs, design::KalmanNoise{.Q = Qc, .R = Rn}, design::OutputDelay<2>{1.4 * kTs})};
+        FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double> naive{design::kalman(mass_spring(), kTs, design::KalmanNoise{.Q = Qc, .R = Rn})};
+        Truth<4>                                                            t{discretize(mass_spring(), kTs, design::OutputDelay<2>{1.4 * kTs}).value(), ColVec{0.5, -0.2, 0.0, 0.0}};
+        Tail                                                                ea;
+        Tail                                                                eb;
+        constexpr int                                                       n = 2000;
         for (int k = 0; k < n; ++k) {
             const ColVec<1> y = t.y();
             const ColVec<1> u{u_at(k)};

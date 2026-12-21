@@ -20,20 +20,22 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/lq_law.hpp" // IWYU pragma: export
 #include "damp/controllers/detail/state_feedback_core.hpp"
-#include "damp/controllers/law.hpp"                    // IWYU pragma: export
 #include "damp/controllers/state_feedback_runtime.hpp" // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp"   // IWYU pragma: export
 #include "damp/design/disturbance.hpp"                 // IWYU pragma: export
 #include "damp/estimation/kalman.hpp"                  // IWYU pragma: export
 #include "damp/estimation/observer.hpp"                // IWYU pragma: export
+#include "damp/holds.hpp"                              // IWYU pragma: export (LQG<LqShape{…, .parts = Holds::handover}, …>)
+#include "damp/law.hpp"                                // IWYU pragma: export
 
 namespace damp {
 
 namespace design {
 
 /** @brief Names the result of an LQG design with a `KalmanNoise`: the gain and the steady-state Kalman filter. */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = NX, size_t NV = NY>
-using LQGResult = StateFeedbackResult<NX, NU, T, 0, NY, KalmanResult<NX, NU, NY, T, NW, NV, 0>, 0>;
+template<LqShape S, typename T = double, size_t NW = S.nxl(), size_t NV = S.ny>
+    requires(S.ni == 0)
+using LQGResult = StateFeedbackResult<S, T, KalmanResult<ObserverShape{.nx = S.nxl(), .nu = S.nu + S.nm, .ny = S.ny, .nw = NW, .nv = NV}, T>>;
 
 } // namespace design
 
@@ -76,25 +78,19 @@ using LQGResult = StateFeedbackResult<NX, NU, T, 0, NY, KalmanResult<NX, NU, NY,
  * the design took a `design::Handover`: that command is then u, and the difference from the law's
  * own decays by `exp(−Ts/fade_time)` each tick.
  *
- * @note Compare with MATLAB®'s lqg; with a disturbance model, lqg with an integrated-white-noise
- *       disturbance model (setoutdist / setindist).
+ * @note Compare with MATLAB®'s `lqg`; with a disturbance model, `lqg` with an integrated-white-noise
+ *       disturbance model (`setoutdist`, `setindist`).
  *
- * @tparam NX    Plant states
- * @tparam NU    Inputs
- * @tparam NY    Measured outputs
- * @tparam T     Scalar
+ * @tparam S     The sizes and parts (LqShape): states, inputs, outputs, held outputs, input delay
+ *               states, the filter's disturbance states (Est's), measured disturbances, move limits,
+ *               the operating point's outputs, demand caps, and a Handover's fade, with no integrators
  * @tparam Est   The estimator: a FixedGainObserver on the law's model, on [x; d] with a disturbance
  *               model
- * @tparam NZ    Outputs held at y_ref: the size of y_ref (0: none, the regulator)
+ * @tparam T     Scalar
  * @tparam Store Where the matrices live (in the object by default)
- * @tparam NID   Input delay states per input of the estimator's model (0: none)
- * @tparam NM    Measured-disturbance inputs (0: none)
- * @tparam NDU   Inputs with a move limit (an ActuatorRateLimits: NU; 0: none)
- * @tparam HO    Whether the law fades the mismatch after a track (a Handover; false: none)
- * @tparam NYP   The operating point's outputs, for a design about one (0: none)
  */
-template<size_t NX, size_t NU, size_t NY, typename T, typename Est, size_t NZ = 0, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false, size_t NYP = 0>
-    requires(detail::runs_filter<Est>)
-using LQG = StateFeedback<NX, NU, T, 0, NY, Est, NZ, Store, NID, NM, NDU, HO, NYP>;
+template<LqShape S, typename Est, typename T, typename Store = detail::held_gains_t<S.nc>>
+    requires(S.ni == 0 && detail::runs_filter<Est>)
+using LQG = StateFeedback<S, Est, T, Store>;
 
 } // namespace damp

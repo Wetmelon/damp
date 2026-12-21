@@ -63,8 +63,11 @@ inline constexpr auto kLawRes = design::mhe<4>(kTank, design::KalmanNoise{.Q = 1
  * gap from it decays as the filter's slowest pole, a disturbance's when it has one: those runs
  * take more ticks.
  */
-template<typename Est, size_t NX, size_t NU, size_t NY, size_t NW, size_t NV, size_t ND>
-double worst_gap(Est& est, KalmanFilter<NX, NU, NY, double, NW, NV, ND>& kf, const ColVec<NX>& x0 = ColVec<NX>{}, size_t ticks = 160) {
+template<typename Est, ObserverShape SK>
+double worst_gap(Est& est, KalmanFilter<SK, double>& kf, const ColVec<SK.nx>& x0 = ColVec<SK.nx>{}, size_t ticks = 160) {
+    constexpr size_t NX = SK.nx;
+    constexpr size_t NU = SK.nu;
+    constexpr size_t NY = SK.ny;
     using S = Est::Result::scalar;
     const auto sys = kf.model();
     ColVec<NX> x_true = x0;
@@ -136,7 +139,7 @@ TEST_CASE("example: tank-level estimator that cannot report a negative level") {
     tank_noise.Ts = tank.Ts;
     const auto kf_design = design::kalman(tank_noise, design::KalmanNoise{.Q = Q, .R = R});
     REQUIRE(kf_design.success);
-    KalmanFilter<1, 1, 1, double, 1, 1> kf{kf_design};
+    KalmanFilter<ObserverShape{.nx = 1, .nu = 1, .ny = 1}, double> kf{kf_design};
     kf.set_state(ColVec{0.5});
 
     // 5. Run: truth drains from 0.5 toward empty; each tick both estimators
@@ -190,7 +193,7 @@ TEST_CASE("unconstrained MHE matches the steady-state Kalman filter") {
 
     const auto kf_design = design::kalman(plant, design::KalmanNoise{.Q = Q, .R = R});
     REQUIRE(kf_design.success);
-    KalmanFilter<2, 1, 1, double, 2, 1> kf{kf_design};
+    KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double> kf{kf_design};
 
     ColVec x_true{0.2, -0.1};
     for (size_t k = 0; k < 60; ++k) {
@@ -334,7 +337,7 @@ TEST_CASE("MHE takes the noise through the plant's G and H, as design::kalman") 
     MHE        estimator{art};
     const auto kf_design = design::kalman(plant, noise);
     REQUIRE(kf_design.success);
-    KalmanFilter<2, 1, 1, double, 1, 1> kf{kf_design};
+    KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1, .nw = 1}, double> kf{kf_design};
 
     ColVec x_true{0.2, -0.1};
     double max_err = 0.0;
@@ -439,7 +442,7 @@ TEST_CASE("mhe is constexpr") {
     };
     constexpr auto art = design::mhe<3>(tank, design::KalmanNoise{.Q = 1e-4, .R = 2.5e-3});
     static_assert(art.success);
-    const MHE<1, 1, 1, 3, double> estimator = art; // assign-from-design
+    const MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 3}, double> estimator = art; // assign-from-design
     CHECK(estimator.valid());
 }
 
@@ -589,7 +592,7 @@ TEST_CASE("Unconstrained MHE endpoint equals the steady-state Kalman filter") {
     MHE        estimator{art};
     const auto kf_design = design::kalman(plant, design::KalmanNoise{.Q = Q, .R = R});
     REQUIRE(kf_design.success);
-    KalmanFilter<2, 1, 1, double, 2, 1> kf{kf_design};
+    KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double> kf{kf_design};
 
     ColVec x_true{0.2, -0.1};
     double max_err = 0.0;
@@ -802,10 +805,10 @@ TEST_CASE("mhe(plant, Ts, ...) is mhe(discretize(plant, Ts), ...) with the proce
     REQUIRE(unbounded.success);
     const auto kf_design = design::kalman(plant, Ts, design::KalmanNoise{.Q = Qc, .R = R});
     REQUIRE(kf_design.success);
-    MHE                                 estimator{unbounded};
-    KalmanFilter<2, 1, 1, double, 2, 1> kf{kf_design};
-    ColVec                              x_true{0.2, -0.1};
-    double                              max_err = 0.0;
+    MHE                                                            estimator{unbounded};
+    KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double> kf{kf_design};
+    ColVec                                                         x_true{0.2, -0.1};
+    double                                                         max_err = 0.0;
     for (size_t k = 0; k < 120; ++k) {
         const double u = 0.3 * damp::sin(0.7 * static_cast<double>(k));
         x_true = d->A * x_true + d->B * ColVec<1>{u};
@@ -886,17 +889,17 @@ TEST_CASE_TEMPLATE("MHE set_limits moves a bound at run time and refuses one tha
     CHECK(est.state()(0) < static_cast<T>(-0.04));
 
     //! A design without a StateLimits has no state limits to move.
-    MHE free{design::mhe<6>(kTank, design::KalmanNoise{.Q = 1e-4, .R = 2.5e-3}).template as<T>()};
-    static_assert(damp::is_same_v<typename decltype(free)::Limits, design::MHELimits<0, T>>);
+    MHE free{damp::as<T>(design::mhe<6>(kTank, design::KalmanNoise{.Q = 1e-4, .R = 2.5e-3}))};
+    static_assert(damp::is_same_v<typename decltype(free)::Limits, design::MHELimits<MheShape{}, T>>);
     CHECK(free.set_limits({}));
 }
 
 TEST_CASE("Law<kRes, T> of a constexpr design::mhe is its MHE, sized by the design") {
     using Res = damp::remove_cvref_t<decltype(kLawRes)>;
-    static_assert(Res::nx == 1 && Res::nu == 1 && Res::ny == 1 && Res::nh == 4 && Res::nxc == 1);
-    static_assert(Res::NV == 5 && Res::NZ == 6 && Res::NIB == 5 && Res::NI == 6);
-    static_assert(damp::is_same_v<Law<kLawRes, float>::Dense, MHE<1, 1, 1, 4, float, 1>>);
-    static_assert(damp::is_same_v<Law<kLawRes, double>::Dense, MHE<1, 1, 1, 4, double, 1>>);
+    static_assert(Res::shape == MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1});
+    static_assert(Res::NV == 5 && Res::NZ1 == 6 && Res::NIB == 5 && Res::NI == 6);
+    static_assert(damp::is_same_v<Law<kLawRes, float>::Dense, MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1}, float>>);
+    static_assert(damp::is_same_v<Law<kLawRes, double>::Dense, MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1}, double>>);
 
     static constinit MHE constant{kLawRes}; // a constexpr design runs constinit, sized by deduction
     Law<kLawRes, float>  law;

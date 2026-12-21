@@ -86,8 +86,11 @@ inline constexpr auto kOffsetFreeLawRes = design::mhe<4>(
  * gap from it decays as the filter's slowest pole, a disturbance's when it has one: those runs
  * take more ticks.
  */
-template<typename Est, size_t NX, size_t NU, size_t NY, size_t NW, size_t NV, size_t ND>
-double worst_gap(Est& est, KalmanFilter<NX, NU, NY, double, NW, NV, ND>& kf, const ColVec<NX>& x0 = ColVec<NX>{}, size_t ticks = 160) {
+template<typename Est, ObserverShape SK>
+double worst_gap(Est& est, KalmanFilter<SK, double>& kf, const ColVec<SK.nx>& x0 = ColVec<SK.nx>{}, size_t ticks = 160) {
+    constexpr size_t NX = SK.nx;
+    constexpr size_t NU = SK.nu;
+    constexpr size_t NY = SK.ny;
     using S = Est::Result::scalar;
     const auto sys = kf.model();
     ColVec<NX> x_true = x0;
@@ -122,14 +125,14 @@ TEST_CASE("mhe with an InputDelay is design::kalman's filter on the same delayed
     const auto                      art = design::mhe<12>(kCart, kTs, kCartNoise, late);
     REQUIRE(art.success);
     using Art = decltype(art);
-    static_assert(Art::nxe == 4 && Art::nxw == 2 && Art::nxd == 2 && Art::nuw == 3); // [x; v(k−1); v(k−2)], the window on x alone
-    static_assert(Art::NV == 2 * 13);                                                // the plant's window: the delay states are inputs, not unknowns
+    static_assert(Art::shape.nxk() == 4 && Art::NXW == 2 && Art::shape.nxd() == 2 && Art::NUW == 3); // [x; v(k−1); v(k−2)], the window on x alone
+    static_assert(Art::NV == 2 * 13);                                                                // the plant's window: the delay states are inputs, not unknowns
     const auto kf_design = design::kalman(kCart, kTs, kCartNoise, late);
     REQUIRE(kf_design.success);
 
     MHE          est{art};
     KalmanFilter kf{kf_design};
-    static_assert(damp::is_same_v<decltype(est), MHE<2, 1, 1, 12, double, 0, 2>>);
+    static_assert(damp::is_same_v<decltype(est), MHE<MheShape{.nx = 2, .nu = 1, .ny = 1, .nh = 12, .nid = 2}, double>>);
     CHECK(worst_gap(est, kf) < damp::sqrt(eps<double>())); // the scale of the window's δ = √ε·max Q: 6e-10
 
     //! The delay states are the inputs applied, as the filter's model shifts them.
@@ -160,7 +163,7 @@ TEST_CASE("mhe with an OutputDelay reads each reading at the window state it was
         constexpr design::OutputDelay<2> late{0.15};
         const auto                       art = design::mhe<12>(kCart, kTs, kCartNoise, late);
         REQUIRE(art.success);
-        static_assert(decltype(art)::nxe == 4 && decltype(art)::nxw == 3 && decltype(art)::nxd == 0); // [x; late; late], the window on [x; the first]
+        static_assert(decltype(art)::shape.nxk() == 4 && decltype(art)::NXW == 3 && decltype(art)::shape.nxd() == 0); // [x; late; late], the window on [x; the first]
         MHE          est{art};
         KalmanFilter kf{design::kalman(kCart, kTs, kCartNoise, late)};
         CHECK(worst_gap(est, kf) < damp::sqrt(eps<double>()));
@@ -221,7 +224,7 @@ TEST_CASE("mhe takes a MeasuredDisturbance as a known input after u, with or wit
     const auto art = design::mhe<12>(kCart, kTs, kCartNoise, design::InputDelay{0.04}, design::OutputDelay{0.05}, load);
     REQUIRE(art.success);
     using Art = decltype(art);
-    static_assert(Art::nxe == 4 && Art::nxw == 3 && Art::nxd == 1 && Art::nut == 2 && Art::nuw == 3);
+    static_assert(Art::shape.nxk() == 4 && Art::NXW == 3 && Art::shape.nxd() == 1 && Art::shape.nut() == 2 && Art::NUW == 3);
     MHE          est{art};
     KalmanFilter kf{design::kalman(kCart, kTs, kCartNoise, design::InputDelay{0.04}, design::OutputDelay{0.05}, load)};
     CHECK(worst_gap(est, kf) < damp::sqrt(eps<double>())); // 1.7e-9
@@ -246,13 +249,13 @@ TEST_CASE("A StateLimits on a delayed design bounds the plant's states at every 
     const auto                art = design::mhe<8>(kCart, kTs, kCartNoise, design::InputDelay<2>{0.15}, design::OutputDelay{0.05}, speed);
     REQUIRE(art.success);
     using Art = decltype(art);
-    static_assert(Art::nxe == 5 && Art::nxw == 3); // [x; v(k−1); v(k−2); late reading], the window on [x; late reading]
-    static_assert(Art::NIB == 9);                  // the speed's row at each of the 9 window states: none on a delay state
+    static_assert(Art::shape.nxk() == 5 && Art::NXW == 3); // [x; v(k−1); v(k−2); late reading], the window on [x; late reading]
+    static_assert(Art::NIB == 9);                          // the speed's row at each of the 9 window states: none on a delay state
 
     //! The model's indices 2 to 4 are delay states, which no StateLimits lists.
     for (const size_t index : {size_t{2}, size_t{4}}) {
         const design::StateLimits<1> on_delay{.states = {index}, .lower = {-0.05}};
-        CHECK(design::mhe<8>(kCart, kTs, kCartNoise, design::InputDelay<2>{0.15}, design::OutputDelay{0.05}, on_delay).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::mhe<8>(kCart, kTs, kCartNoise, design::InputDelay<2>{0.15}, design::OutputDelay{0.05}, on_delay).status == design::DesignStatus::bad_index_lists);
     }
 
     //! Twice the limit's speed, held by a constant force: the estimate's speed stays inside it.
@@ -603,9 +606,9 @@ TEST_CASE("A delayed MHE deploys in float: the input's delay states cost the win
 
 TEST_CASE("Law<kRes, T> of a constexpr design::mhe with a delay and a RecursiveArrival is its MHE") {
     using Res = damp::remove_cvref_t<decltype(kDelayedLawRes)>;
-    static_assert(Res::nxe == 2 && Res::nxw == 1 && Res::nxd == 1 && Res::nid == 1);
+    static_assert(Res::shape.nxk() == 2 && Res::NXW == 1 && Res::shape.nxd() == 1 && Res::shape.nid == 1);
     static_assert(kDelayedLawRes.success && kDelayedLawRes.recursive_arrival);
-    static_assert(damp::is_same_v<Law<kDelayedLawRes, float>::Dense, MHE<1, 1, 1, 4, float, 1, 1>>);
+    static_assert(damp::is_same_v<Law<kDelayedLawRes, float>::Dense, MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nid = 1, .nxc = 1}, float>>);
 
     Law<kDelayedLawRes, float> law;
     MHE                        plain{kDelayedLawRes.as<float>()};
@@ -627,8 +630,8 @@ TEST_CASE_TEMPLATE("An offset-free MHE is design::kalman's filter on [x; d] with
     const auto art = design::mhe<20>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2});
     REQUIRE(art.success);
     using Art = decltype(art);
-    static_assert(Art::nd == 1 && Art::nxe == 3 && Art::nxw == 3 && Art::holds_input_delay); // each window state [x; d], d last
-    static_assert(Art::NDB == 21 && Art::NI == Art::NDB && Art::NS == 0);                    // d̂'s rows, unbounded: no StateLimits, no slack
+    static_assert(Art::shape.nd == 1 && Art::shape.nxk() == 3 && Art::NXW == 3 && Art::shape.holds_input_delay()); // each window state [x; d], d last
+    static_assert(Art::NDB == 21 && Art::NI == Art::NDB && Art::NS == 0);                                          // d̂'s rows, unbounded: no StateLimits, no slack
     const auto kf_design = design::kalman(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2});
     REQUIRE(kf_design.success);
 
@@ -714,7 +717,7 @@ TEST_CASE("An offset-free MHE with delays and a measured disturbance is design::
         const auto art = design::mhe<16>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, design::InputDelay<2>{0.15});
         REQUIRE(art.success);
         using Art = decltype(art);
-        static_assert(!Art::holds_input_delay && Art::nxe == 5 && Art::nxw == 5 && Art::nxd == 0 && Art::nuw == 1);
+        static_assert(!Art::shape.holds_input_delay() && Art::shape.nxk() == 5 && Art::NXW == 5 && Art::shape.nxd() == 0 && Art::NUW == 1);
         MHE          est{art};
         KalmanFilter kf{design::kalman(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, design::InputDelay<2>{0.15})};
         CHECK(worst_gap(est, kf, ColVec<5>{0.1, 0.0, 0.0, 0.0, 0.4}, kSettle) < 10.0 * damp::sqrt(eps<double>())); // 8e-8: the delay states' shift weighted by 1/δ
@@ -727,7 +730,7 @@ TEST_CASE("An offset-free MHE with delays and a measured disturbance is design::
         const auto                      art = design::mhe<16>(kCart, kTs, kCartLoadNoise, load, design::InputDelay<2>{0.15});
         REQUIRE(art.success);
         using Art = decltype(art);
-        static_assert(Art::holds_input_delay && Art::nxe == 5 && Art::nxw == 3 && Art::nxd == 2);
+        static_assert(Art::shape.holds_input_delay() && Art::shape.nxk() == 5 && Art::NXW == 3 && Art::shape.nxd() == 2);
         MHE          est{art};
         KalmanFilter kf{design::kalman(kCart, kTs, kCartLoadNoise, load, design::InputDelay<2>{0.15})};
         CHECK(worst_gap(est, kf, ColVec<5>{0.1, 0.0, 0.0, 0.0, 0.4}, kSettle) < damp::sqrt(eps<double>())); // 5e-12
@@ -741,7 +744,7 @@ TEST_CASE("An offset-free MHE with delays and a measured disturbance is design::
         const auto                        art = design::mhe<16>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, design::OutputDelay{0.05}, measured);
         REQUIRE(art.success);
         using Art = decltype(art);
-        static_assert(Art::nxe == 4 && Art::nxw == 4 && Art::nut == 2); // [x; late reading; d], the input [u; d_measured]
+        static_assert(Art::shape.nxk() == 4 && Art::NXW == 4 && Art::shape.nut() == 2); // [x; late reading; d], the input [u; d_measured]
         MHE          est{art};
         KalmanFilter kf{design::kalman(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, design::OutputDelay{0.05}, measured)};
         CHECK(worst_gap(est, kf, ColVec<4>{0.1, 0.0, 0.0, 0.4}, kSettle) < damp::sqrt(eps<double>())); // 7e-12
@@ -751,7 +754,7 @@ TEST_CASE("An offset-free MHE with delays and a measured disturbance is design::
         const auto                      art = design::mhe<16>(kCart, kTs, kCartLoadNoise, load, design::InputDelay{0.04}, design::OutputDelay<2>{0.15});
         REQUIRE(art.success);
         using Art = decltype(art);
-        static_assert(Art::nxe == 6 && Art::nxw == 4 && Art::nxd == 1); // [x; v; two late readings; d], the window on [x; the first late reading; d]
+        static_assert(Art::shape.nxk() == 6 && Art::NXW == 4 && Art::shape.nxd() == 1); // [x; v; two late readings; d], the window on [x; the first late reading; d]
         MHE          est{art};
         KalmanFilter kf{design::kalman(kCart, kTs, kCartLoadNoise, load, design::InputDelay{0.04}, design::OutputDelay<2>{0.15})};
         CHECK(worst_gap(est, kf, ColVec<6>{0.1, 0.0, 0.0, 0.0, 0.0, 0.4}, kSettle) < damp::sqrt(eps<double>()));
@@ -818,8 +821,8 @@ TEST_CASE("A StateLimits lists the plant's states only, and MHELimits::disturban
 TEST_CASE("Law<kRes, T> of a constexpr offset-free design::mhe, with a delay and a RecursiveArrival, is its MHE") {
     using Res = damp::remove_cvref_t<decltype(kOffsetFreeLawRes)>;
     static_assert(kOffsetFreeLawRes.success && kOffsetFreeLawRes.recursive_arrival);
-    static_assert(Res::nd == 1 && Res::nxe == 3 && Res::nxw == 2 && Res::nxd == 1); // [x; v; d], v held
-    static_assert(damp::is_same_v<Law<kOffsetFreeLawRes, float>::Dense, MHE<1, 1, 1, 4, float, 1, 1, 0, 0, 1>>);
+    static_assert(Res::shape.nd == 1 && Res::shape.nxk() == 3 && Res::NXW == 2 && Res::shape.nxd() == 1); // [x; v; d], v held
+    static_assert(damp::is_same_v<Law<kOffsetFreeLawRes, float>::Dense, MHE<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nd = 1, .nid = 1, .nxc = 1}, float>>);
 
     static constinit MHE          constant{kOffsetFreeLawRes};
     Law<kOffsetFreeLawRes, float> law;

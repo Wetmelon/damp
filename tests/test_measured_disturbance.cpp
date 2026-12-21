@@ -348,12 +348,12 @@ TEST_SUITE("MeasuredDisturbance") {
     TEST_CASE("the measured forms are predict, update and control, and the filter takes [u; d] by hand") {
         const auto md = design::state_feedback(kNoisyLags, kWeights, kNoise, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{kLoadOnX2});
         REQUIRE(md.success);
-        LQG                                law{md};
-        LQG                                split{md};
-        FixedGainObserver<2, 2, 2, double> obs{md.observer};
-        ColVec                             x{0.2, -0.1};
-        double                             u_prev = 0.0;
-        double                             d_prev = 0.0;
+        LQG                                                                 law{md};
+        LQG                                                                 split{md};
+        FixedGainObserver<ObserverShape{.nx = 2, .nu = 2, .ny = 2}, double> obs{md.observer};
+        ColVec                                                              x{0.2, -0.1};
+        double                                                              u_prev = 0.0;
+        double                                                              d_prev = 0.0;
         for (size_t k = 0; k < 30; ++k) {
             const double    r = (k < 10) ? 0.0 : 0.5;
             const ColVec<1> d{0.3 * std::sin(0.3 * static_cast<double>(k))};
@@ -461,7 +461,7 @@ TEST_SUITE("MeasuredDisturbance") {
         const auto kf = design::kalman(kNoisyLags, kNoise, design::MeasuredDisturbance{kLoadOnX2});
         const auto plain = design::kalman(kNoisyLags, kNoise);
         REQUIRE(kf.success);
-        static_assert(std::is_same_v<decltype(kf), const design::KalmanResult<2, 2, 2, double, 2, 2, 0>>);
+        static_assert(std::is_same_v<decltype(kf), const design::KalmanResult<ObserverShape{.nx = 2, .nu = 2, .ny = 2}, double>>);
         CHECK(same_map(kf.M, plain.M));
         CHECK(same_map(kf.P, plain.P));
         CHECK(kf.sys.B(1, 1) == kLoadOnX2(1, 0));
@@ -518,13 +518,13 @@ TEST_SUITE("MeasuredDisturbance") {
         const auto mpc = design::mpc<10, 4>(*kLags, design::MPCCost{}, design::TrackedOutputs{{1}});
         const auto mpcm = design::mpc<10, 4>(*kLags, design::MPCCost{}, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{kLoadOnX2});
         const auto mpc_dist = design::mpc<10, 4>(kNoisyLags, design::MPCCost{}, kNoise, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}, .walk = kLoadWalk});
-        static_assert(std::is_same_v<decltype(lqr), const design::StateFeedbackResult<2, 1, double>>);
-        static_assert(std::is_same_v<decltype(LQR{lqr}), LQR<2, 1, double>>);
-        static_assert(std::is_same_v<decltype(LQG{lqg}), LQG<2, 1, 2, double, FixedGainObserver<2, 1, 2, double>>>); // no input column for d
-        static_assert(std::is_same_v<decltype(lqg_dist.observer), design::KalmanResult<3, 1, 2, double, 3, 2, 1>>);
-        static_assert(std::is_same_v<decltype(LQI{lqi}), LQI<2, 1, 1, double, 2>>);
-        static_assert(std::is_same_v<decltype(LQG{lqgt}), LQG<2, 1, 2, double, FixedGainObserver<2, 1, 2, double>, 1>>);
-        static_assert(std::is_same_v<decltype(LQGI{lqgi}), LQGI<2, 1, 2, 1, double, FixedGainObserver<2, 1, 2, double>>>);
+        static_assert(std::is_same_v<decltype(lqr), const design::StateFeedbackResult<LqShape{.nx = 2, .nu = 1}, double>>);
+        static_assert(std::is_same_v<decltype(LQR{lqr}), LQR<LqShape{.nx = 2, .nu = 1}, double>>);
+        static_assert(std::is_same_v<decltype(LQG{lqg}), LQG<LqShape{.nx = 2, .nu = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 2}, double>, double>>); // no input column for d
+        static_assert(std::is_same_v<decltype(lqg_dist.observer), design::KalmanResult<ObserverShape{.nx = 3, .nu = 1, .ny = 2, .nd = 1}, double>>);
+        static_assert(std::is_same_v<decltype(LQI{lqi}), LQI<LqShape{.nx = 2, .nu = 1, .ni = 1, .nz = 1}, double>>);
+        static_assert(std::is_same_v<decltype(LQG{lqgt}), LQG<LqShape{.nx = 2, .nu = 1, .nz = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 2}, double>, double>>);
+        static_assert(std::is_same_v<decltype(LQGI{lqgi}), LQGI<LqShape{.nx = 2, .nu = 1, .ni = 1, .nz = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 2}, double>, double>>);
         static_assert(decltype(MPC{mpc})::NM == 0 && decltype(MPC{mpcm})::NM == 1 && decltype(MPC{mpc_dist})::NM == 0);
         //! A measured d on a measured state adds the target's map of it and nothing to keep between ticks.
         const auto lqrm = design::state_feedback(*kLags, kWeights, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{kLoadOnX2});

@@ -389,24 +389,25 @@ template<typename Result, LqShape L, typename T, typename Fade, size_t NY = 0>
  *         then invalid_parameter for a point with an entry that is not finite
  */
 template<
-    Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, size_t NDU, typename Filter, typename OffsetFree, typename Track, size_t NM,
-    typename Delay, typename LawGain, typename Fade, typename DisturbanceBox, typename Point, typename Share>
+    Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, LqShape L, typename Filter, typename OffsetFree, typename Track, size_t NM,
+    typename Delay, typename LawGain, typename Fade, typename DisturbanceBox, typename Point, typename Share, typename Start>
 [[nodiscard]] constexpr auto designed(
-    const StateSpace<NX, NU, NY, T, NW, NV>&          sys,
-    T                                                 Ts,
-    const LQRCost<NX, NU, T>&                         w,
-    const Integrators<NI, NY, T>&                     integ,
-    const StateFeedbackLimits<NX, NU, T, NI, 0, NDU>& limits,
-    const Filter&                                     filter,
-    const OffsetFree&                                 offset_free,
-    const Track&                                      track,
-    const MeasuredDisturbance<NX, NM, T>&             measured,
-    const Delay&                                      delay,
-    const LawGain&                                    gain,
-    const Fade&                                       handover,
-    const DisturbanceBox&                             disturbance_limits,
-    const Point&                                      point,
-    const Share&                                      share
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
+    T                                        Ts,
+    const LQRCost<NX, NU, T>&                w,
+    const Integrators<NI, NY, T>&            integ,
+    const StateFeedbackLimits<L, T>&         limits,
+    const Filter&                            filter,
+    const OffsetFree&                        offset_free,
+    const Track&                             track,
+    const MeasuredDisturbance<NX, NM, T>&    measured,
+    const Delay&                             delay,
+    const LawGain&                           gain,
+    const Fade&                              handover,
+    const DisturbanceBox&                    disturbance_limits,
+    const Point&                             point,
+    const Share&                             share,
+    const Start&                             start
 ) {
     constexpr bool kEstimated = !is_unset<Filter>;
     constexpr bool kHeld = DisturbanceModel<OffsetFree> || OptionOf<Track, kind::TrackedOutputs>; // y_ref is the target's
@@ -414,24 +415,27 @@ template<
     const auto     spec = target_spec_of(offset_free, track);
     const auto     m = sampled_model(sys, Ts, D, delay);               // the law's, the filter's and the target's model, sampled once
     const auto     Bm = measured_channel<D>(sys, Ts, measured, delay); // d on the model, none on the input's delay states
-    const auto     estimator = [&] {
-        if constexpr (kEstimated) {
-            const auto f = with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &m), Bm); // d a known input after u
-            if constexpr (has_point<Point>) {
-                return with_operating_point<input_delay_states<Delay>>(f, point); // its readings and inputs absolute, about the point
-            } else {
-                return f;
-            }
-        } else {
-            static_cast<void>(filter);
-            return NoEstimator{};
-        }
-    }();
-    constexpr size_t NZ = kHeld ? target_outputs<damp::remove_cvref_t<decltype(spec)>, NY> : 0;
-    constexpr size_t NYL = (kEstimated || NI > 0) ? NY : NX; // what the law reads: y with a filter or integrators, else x
-    using Result = StateFeedbackResult<NX, NU, T, NI, NYL, damp::remove_cvref_t<decltype(estimator)>, NZ, input_delay_states<Delay>, NM, NDU, !is_unset<Fade>, point_outputs<Point>>;
+    const auto     estimator = designed_filter<D>(sys, Ts, filter, spec, delay, m, Bm, point, start);
+    using Estimator = damp::remove_cvref_t<decltype(estimator)>;
+    constexpr size_t  NZ = kHeld ? target_outputs<damp::remove_cvref_t<decltype(spec)>, NY> : 0;
+    constexpr size_t  NYL = (kEstimated || NI > 0) ? NY : NX; // what the law reads: y with a filter or integrators, else x
+    constexpr LqShape kShape{
+        .nx = NX,
+        .nu = NU,
+        .ni = NI,
+        .ny = NYL,
+        .nz = NZ,
+        .nid = input_delay_states<Delay>,
+        .nd = estimator_traits<runtime_estimator_t<Estimator, T>>::ND, // the filter's disturbance states
+        .nm = NM,
+        .ndu = L.ndu,
+        .nyp = point_outputs<Point>,
+        .nc = L.nc,
+        .parts = part_if(!is_unset<Fade>, Holds::handover),
+    };
+    using Result = StateFeedbackResult<kShape, T, Estimator>;
 
-    Result       out = with_limits(gain_design<Result, D>(sys, Ts, w, integ, delay, gain, m), limits, integ.tracking_time, handover);
+    Result       out = with_limits(gain_design<Result, D>(sys, Ts, w, integ, delay, gain, m), limits, integ.tracking_time, handover, integ);
     DesignStatus status = out.status;
     out.limits.disturbance = disturbance_limits_of<Result::ND, T>(disturbance_limits);
     if (status == DesignStatus::ok && !out.limits.disturbance.valid()) {

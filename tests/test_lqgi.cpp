@@ -240,9 +240,9 @@ TEST_SUITE("LQGI") {
     TEST_CASE("LQGI deduces sizes and scalar from its design") {
         static constexpr auto res = design::state_feedback(make_plant(), kW, design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1}, kIntegral);
         static constinit LQGI law{res.as<float>()}; // sizes and scalar deduced from the result
-        static_assert(std::is_same_v<decltype(law), LQGI<2, 1, 1, 1, float, FixedGainObserver<2, 1, 1, float>>>);
+        static_assert(std::is_same_v<decltype(law), LQGI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>, float>>);
         // A double design does not narrow to the float default.
-        static_assert(std::is_same_v<decltype(LQGI{res}), LQGI<2, 1, 1, 1, double, FixedGainObserver<2, 1, 1, double>>>);
+        static_assert(std::is_same_v<decltype(LQGI{res}), LQGI<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>, double>>);
         CHECK(law.K(0, 0) == doctest::Approx(static_cast<float>(res.K(0, 0))));
     }
 }

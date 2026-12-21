@@ -513,7 +513,7 @@ TEST_CASE("offset-free MPC: a load force sensed by an accelerometer, the load he
     const auto           art_input = design::mpc<40, 8>(plant.sys, load_weights(), drive_noise(), design::InputDisturbance{.outputs = {2}, .walk = 1.0});
     REQUIRE(art_load.success);
     REQUIRE(art_input.success);
-    static_assert(decltype(MPC{art_load})::NDE == 1);
+    static_assert(decltype(MPC{art_load})::ND == 1);
     static_assert(decltype(MPC{art_load})::NYM == 3);
 
     MPC          c_load{art_load};
@@ -720,14 +720,14 @@ TEST_SUITE("offset-free MPC error-state estimator") {
             design::ActuatorLimits<1>       c{.lower = {0.0}, .upper = {u_max}};
             return design::mpc<30, 4>(plant, w, c, design::MeasuredDisturbance{kHeater.B}, design::TrackedOutputs{});
         }
-        using Law = decltype(MPC{law_design(1.0).template as<T>()});
+        using Law = decltype(MPC{damp::as<T>(law_design(1.0))});
 
-        Law                           mpc;
-        FixedGainObserver<5, 1, 1, T> kf;
-        ColVec<1, T>                  u_prev{};
+        Law                                                            mpc;
+        FixedGainObserver<ObserverShape{.nx = 5, .nu = 1, .ny = 1}, T> kf;
+        ColVec<1, T>                                                   u_prev{};
         template<typename Art>
         AbsoluteReplica(const Art& a, double u_max)
-            : mpc(law_design(u_max).template as<T>()), kf(a.observer) {}
+            : mpc(damp::as<T>(law_design(u_max))), kf(a.observer) {}
         T tick(T r, T y) {
             kf.predict(u_prev);
             kf.update(ColVec<1, T>{y}, u_prev);
@@ -799,7 +799,7 @@ TEST_SUITE("offset-free MPC terminal") {
         CHECK(plain.mpc.terminal == design::detail::MPCTerminal::weight);
         CHECK(plain.mpc.P(0, 0) == 0.0);
         static_assert(decltype(MPC{art})::NYM == 1); // the measurement is the reading y, not the state: a filter reconstructs x
-        static_assert(decltype(MPC{art})::NDE == 1);
+        static_assert(decltype(MPC{art})::ND == 1);
     }
 
     TEST_CASE("DareCost fills a PD terminal Hessian") {
@@ -932,8 +932,8 @@ TEST_CASE("an MPC with a disturbance model reads a plant with no noise inputs as
 TEST_CASE("MPC runs a design with a disturbance model: its filter on [x; d], d̂ the load") {
     using OffsetFree = decltype(offset_free<10, 3>(move_weight(0.1)));
     using Filtered = decltype(design::mpc<10, 3>(double_integrator, move_weight(0.1), design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::TrackedOutputs{}));
-    static_assert(std::is_same_v<decltype(MPC{std::declval<const OffsetFree&>()}.estimator), FixedGainObserver<3, 1, 1, double, 1>>);
-    static_assert(std::is_same_v<decltype(MPC{std::declval<const Filtered&>()}.estimator), FixedGainObserver<2, 1, 1, double>>); // no disturbance model: the filter on x
+    static_assert(std::is_same_v<decltype(MPC{std::declval<const OffsetFree&>()}.estimator), FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, double, detail::HeldObserver<detail::ObserverParts::none>>>); // the law holds the box on d̂, not its filter
+    static_assert(std::is_same_v<decltype(MPC{std::declval<const Filtered&>()}.estimator), FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>>);                                                               // no disturbance model: the filter on x
 
     const auto art = offset_free<10, 3>(move_weight(0.1));
     REQUIRE(art.success);

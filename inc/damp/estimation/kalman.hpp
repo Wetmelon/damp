@@ -434,26 +434,49 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
     return kalman_plain(m.sys, m.noise);
 }
 
+/** @brief The filter's shape @p s with @p nd disturbance states, last among its states. */
+[[nodiscard]] constexpr ObserverShape with_disturbance(ObserverShape s, size_t nd) {
+    s.nd = nd;
+    return s;
+}
+
+/** @brief The filter's shape @p s with @p nm measured inputs after its own. */
+[[nodiscard]] constexpr ObserverShape with_inputs(ObserverShape s, size_t nm) {
+    s.nu += nm;
+    return s;
+}
+
 /** @brief A plain design result as the result of a design with options: its ND. */
-template<size_t ND, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr KalmanResult<NX, NU, NY, T, NW, NV, ND> with_disturbance_states(const KalmanResult<NX, NU, NY, T, NW, NV>& result) {
-    return KalmanResult<NX, NU, NY, T, NW, NV, ND>{result.sys, result.Q, result.R, result.L, result.M, result.P, result.e, result.success, result.status};
+template<size_t ND, ObserverShape S, typename T>
+[[nodiscard]] constexpr auto with_disturbance_states(const KalmanResult<S, T>& result) {
+    return KalmanResult<with_disturbance(S, ND), T>{result.sys, result.Q, result.R, result.L, result.M, result.P, result.e, result.success, result.status};
 }
 
 /** @brief A filter design with the channel @p Bm of NM > 0 measured inputs after u (with_measured_inputs): B and D widened, the gain kept. */
-template<size_t NXE, size_t NM, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec>
-[[nodiscard]] constexpr ObserverResult<NX, NU + NM, NY, T, NW, NV, ND, Spec> widened(
-    const ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec>& result,
-    const damp::optional<Matrix<NXE, NM, T>>&              Bm
-) {
-    ObserverResult<NX, NU + NM, NY, T, NW, NV, ND, Spec> out{.Q = result.Q, .R = result.R, .L = result.L, .M = result.M, .P = result.P, .e = result.e, .success = result.success, .status = result.status};
+template<size_t NXE, size_t NM, ObserverShape S, typename T, typename Spec>
+constexpr auto widened(const ObserverResult<S, T, Spec>& result, const damp::optional<Matrix<NXE, NM, T>>& Bm) {
+    constexpr size_t                            NX = S.nx;
+    constexpr size_t                            NU = S.nu;
+    constexpr size_t                            NY = S.ny;
+    constexpr size_t                            NW = S.nw;
+    constexpr size_t                            NV = S.nv;
+    ObserverResult<with_inputs(S, NM), T, Spec> out{
+        .Q = result.Q,
+        .R = result.R,
+        .L = result.L,
+        .M = result.M,
+        .P = result.P,
+        .e = result.e,
+        .success = result.success,
+        .status = result.status
+    };
     out.sys = StateSpace<NX, NU + NM, NY, T, NW, NV>{.A = result.sys.A, .C = result.sys.C, .G = result.sys.G, .H = result.sys.H, .Ts = result.sys.Ts};
-    out.sys.B.template block<NX, NU>(0, 0) = result.sys.B;
-    out.sys.D.template block<NY, NU>(0, 0) = result.sys.D;
+    mat::block<NX, NU>(out.sys.B, 0, 0) = result.sys.B;
+    mat::block<NY, NU>(out.sys.D, 0, 0) = result.sys.D;
     if (Bm) {
-        out.sys.B.template block<NXE, NM>(0, NU) = *Bm;
+        mat::block<NXE, NM>(out.sys.B, 0, NU) = *Bm;
     } else if (out.success) {
-        out = refused<decltype(out)>(DesignStatus::bad_weights); // a non-finite B_d
+        out = refused<decltype(out)>(DesignStatus::non_finite_model); // a non-finite B_d
     }
     return out;
 }
@@ -464,15 +487,12 @@ template<size_t NXE, size_t NM, size_t NX, size_t NU, size_t NY, typename T, siz
  *        the estimated disturbance (measured_channel; zero on d's rows, which do not move).
  *
  * The filter DARE reads neither B nor D, so M, L, and P are the design's without it: d is not
- * noise. A channel that is not finite (nullopt) refuses the design with DesignStatus::bad_weights.
+ * noise. A channel that is not finite (nullopt) refuses the design with DesignStatus::non_finite_model.
  * With none (NM = 0) the design is returned as it is.
  */
-template<size_t NXE, size_t NM, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec>
-[[nodiscard]] constexpr ObserverResult<NX, NU + NM, NY, T, NW, NV, ND, Spec> with_measured_inputs(
-    const ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec>& result,
-    const damp::optional<Matrix<NXE, NM, T>>&              Bm
-) {
-    static_assert(NXE + ND == NX, "The measured channel is on the filter's model before its disturbance states.");
+template<size_t NXE, size_t NM, ObserverShape S, typename T, typename Spec>
+constexpr auto with_measured_inputs(const ObserverResult<S, T, Spec>& result, const damp::optional<Matrix<NXE, NM, T>>& Bm) {
+    static_assert(NXE == S.nxe(), "The measured channel is on the filter's model before its disturbance states.");
     if constexpr (NM == 0) {
         static_cast<void>(Bm);
         return result;
@@ -486,21 +506,21 @@ template<size_t NXE, size_t NM, size_t NX, size_t NU, size_t NY, typename T, siz
  *        its model before the disturbance (@p NID input delay states per input): the same design,
  *        carrying it, its type naming the plant the point is of
  */
-template<size_t NID, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec, size_t NXP, size_t NUP>
-[[nodiscard]] constexpr ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, about_plant<true, NXP, NUP, NID>> with_operating_point(
-    const ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec>& result,
-    const OperatingPoint<NXP, NUP, NY, T>&                 point
+template<size_t NID, ObserverShape S, typename T, typename Spec, size_t NXP, size_t NUP>
+constexpr auto with_operating_point(
+    const ObserverResult<S, T, Spec>&        result,
+    const OperatingPoint<NXP, NUP, S.ny, T>& point
 ) {
-    ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, about_plant<true, NXP, NUP, NID>> out{
+    ObserverResult<observer_shape_about(S, PointPlant{.states = NXP, .inputs = NUP, .input_delays = NID}), T, Spec> out{
         .sys = result.sys,
         .L = result.L,
         .M = result.M,
         .e = result.e,
         .success = result.success,
         .status = result.status,
-        .operating_point = filter_point<NX - ND, NU, NID>(point),
+        .operating_point = filter_point<S.nxe(), S.nu, NID>(point),
     };
-    if constexpr (ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec>::kKalman) {
+    if constexpr (ObserverResult<S, T, Spec>::kKalman) {
         out.Q = result.Q;
         out.R = result.R;
         out.P = result.P;
@@ -818,13 +838,13 @@ consteval bool check_filter_options() {
 }
 
 /** @brief A filter design @p kf on @p sys with the measured disturbance @p measured as known inputs after u (with_measured_inputs); itself without one (NM = 0). */
-template<Domain D, size_t NXK, size_t NU, size_t NY, typename T, size_t NWK, size_t NVK, size_t ND, typename Spec, size_t NX, size_t NYP, size_t NW, size_t NV, size_t NM, typename Delay>
+template<Domain D, ObserverShape SK, typename T, typename Spec, size_t NX, size_t NU, size_t NYP, size_t NW, size_t NV, size_t NM, typename Delay>
 [[nodiscard]] constexpr auto measured_filter(
-    const ObserverResult<NXK, NU, NY, T, NWK, NVK, ND, Spec>& kf,
-    const StateSpace<NX, NU, NYP, T, NW, NV>&                 sys,
-    T                                                         Ts,
-    const MeasuredDisturbance<NX, NM, T>&                     measured,
-    const Delay&                                              delay
+    const ObserverResult<SK, T, Spec>&        kf,
+    const StateSpace<NX, NU, NYP, T, NW, NV>& sys,
+    T                                         Ts,
+    const MeasuredDisturbance<NX, NM, T>&     measured,
+    const Delay&                              delay
 ) {
     return with_measured_inputs(kf, measured_channel<D>(sys, Ts, measured, delay));
 }
@@ -884,7 +904,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         static_cast<void>(noise);
         static_cast<void>(delay);
         static_cast<void>(measured);
-        return KalmanResult<NX, NU, NY, T>{}; // the message says why: nothing further
+        return KalmanResult<ObserverShape{.nx = NX, .nu = NU, .ny = NY}, T>{}; // the message says why: nothing further
     } else if constexpr (DisturbanceModel<Disturbance>) {
         const auto kf = kalman_design<D>(noise_model(sys), Ts, noise, the<kind::Disturbance>(opts...), delay);
         return measured_filter<D>(kf, sys, Ts, measured, delay);
@@ -911,15 +931,15 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         static_cast<void>(Ts);
         static_cast<void>(noise);
         (static_cast<void>(opts), ...);
-        return KalmanResult<NX, NU, NY, T>{}; // the message says why: nothing further
+        return KalmanResult<ObserverShape{.nx = NX, .nu = NU, .ny = NY}, T>{}; // the message says why: nothing further
     } else if constexpr (!noise_spec_fits<NX, NY, T, NW, NV, Noise>()) {
         static_cast<void>(sys);
         static_cast<void>(Ts);
         static_cast<void>(noise);
         (static_cast<void>(opts), ...);
-        return KalmanResult<NX, NU, NY, T>{}; // the message says why: nothing further
+        return KalmanResult<ObserverShape{.nx = NX, .nu = NU, .ny = NY}, T>{}; // the message says why: nothing further
     } else {
-        return kalman_with<D>(sys, Ts, noise.template as<T>(), opts...);
+        return kalman_with<D>(sys, Ts, damp::as<T>(noise), opts...);
     }
 }
 

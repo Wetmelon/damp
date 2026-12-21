@@ -885,9 +885,9 @@ TEST_SUITE("NaN guards") {
             };
             auto placed = design::observer(sys, design::ObserverPoles{static_cast<T>(0.3), static_cast<T>(0.4)});
             REQUIRE(placed.success);
-            CHECK(FixedGainObserver<2, 1, 1, T>{placed}.valid());
+            CHECK(FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, T>{placed}.valid());
             placed.sys.Ts = bad;
-            CHECK_FALSE(FixedGainObserver<2, 1, 1, T>{placed}.valid());
+            CHECK_FALSE(FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, T>{placed}.valid());
 
             auto filtered = design::kalman(sys, design::KalmanNoise{.Q = Matrix<2, 2, T>::identity(), .R = static_cast<T>(0.01)});
             REQUIRE(filtered.success);

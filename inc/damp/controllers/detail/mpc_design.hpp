@@ -14,7 +14,7 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/law.hpp"
+#include "damp/controllers/mpc_shape.hpp"
 #include "damp/controllers/mpc_types.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/actuator_limits.hpp"
@@ -388,20 +388,25 @@ constexpr void mpc_push_box_row(
  * eigenvalue). The output rows are those of the bounded outputs (OutputLimits), in the order it
  * lists them.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NYC, size_t NXC, size_t NDU, size_t NA = NX + NU + NY + NU, size_t NG = (4 * NYC) + (4 * NU) + (2 * NDU)>
+template<MpcShape S, size_t NX, typename T, size_t NA, size_t NG>
 constexpr void mpc_terminal_rows(
-    const Matrix<NY, NX, T>&                      C,
-    const Matrix<NU, NX + NU, T>&                 K,
-    const ColVec<NU, T>&                          scale_u,
-    const ColVec<NY, T>&                          scale_y,
-    const MPCConstraintSet<NU, NXC, NYC, T, NDU>& c,
-    T                                             target_margin,
-    T                                             Ts,
-    Matrix<NG, NA, T>&                            G0,
-    ColVec<NG, T>&                                h0
+    const Matrix<S.ny, NX, T>&                            C,
+    const Matrix<S.nu, NX + S.nu, T>&                     K,
+    const ColVec<S.nu, T>&                                scale_u,
+    const ColVec<S.ny, T>&                                scale_y,
+    const MPCConstraintSet<S.nu, S.nxc, S.nyc, T, S.ndu>& c,
+    T                                                     target_margin,
+    T                                                     Ts,
+    Matrix<NG, NA, T>&                                    G0,
+    ColVec<NG, T>&                                        h0
 ) {
+    constexpr size_t NU = S.nu;
+    constexpr size_t NY = S.ny;
+    constexpr size_t NYC = S.nyc;
+    constexpr size_t NDU = S.ndu;
     constexpr size_t NZD = NX + NU;
-    const auto&      lim = c.limits;
+    static_assert(NA == NZD + NY + NU && NG == (4 * NYC) + (4 * NU) + (2 * NDU), "w = [z; y_t; u_t], and two rows on each side of every box");
+    const auto& lim = c.limits;
     h0 = filled_vector<NG>(unbounded_bound<T>());
     size_t     n = 0;
     const T    half = static_cast<T>(0.5) * target_margin;
@@ -687,28 +692,32 @@ template<size_t NX, size_t NU, size_t NS, typename T>
  *
  * @return false if a period's exponential fails (a non-finite weight)
  */
-template<size_t NP, size_t NC, size_t NXP, size_t NX, size_t NU, size_t NY, size_t ND, size_t NT_max, typename T, size_t NXC, size_t NYC, size_t NDU, size_t NXA = NX + NU + ND, size_t NZ = NC * NU>
+template<MpcShape S, typename T, size_t NXP, size_t NX, size_t ND, size_t NXA, size_t NMOVES>
 [[nodiscard]] constexpr bool mpc_output_cost(
-    MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU>& art,
-    const MpcPred<NP, NC, NXA, NX, NU, NY, T>&                      pred,
-    const Matrix<NXA, NXA, T>&                                      Aa,
-    const Matrix<NXA, NU, T>&                                       Ba,
-    const MPCStageCost<NU, NY, T>&                                  weights,
-    const MpcContinuousCost<NXP, NU, NY, ND, T>&                    plant,
-    const MPCTerminalChoice<NY, T>&                                 terminal,
-    const damp::optional<Matrix<NXA + NY, NXA + NY, T>>&            W_opt,
-    Matrix<NZ, NZ, T>&                                              Hm,
-    Matrix<NZ, NXA, T>&                                             Fx
+    MPCArtifacts<S, T>&                                      art,
+    const MpcPred<S.np, S.nc, NXA, NX, S.nu, S.ny, T>&       pred,
+    const Matrix<NXA, NXA, T>&                               Aa,
+    const Matrix<NXA, S.nu, T>&                              Ba,
+    const MPCStageCost<S.nu, S.ny, T>&                       weights,
+    const MpcContinuousCost<NXP, S.nu, S.ny, ND, T>&         plant,
+    const MPCTerminalChoice<S.ny, T>&                        terminal,
+    const damp::optional<Matrix<NXA + S.ny, NXA + S.ny, T>>& W_opt,
+    Matrix<NMOVES, NMOVES, T>&                               Hm,
+    Matrix<NMOVES, NXA, T>&                                  Fx
 ) {
-    const bool dare_on = terminal.kind != MPCTerminal::weight;
+    constexpr size_t NP = S.np;
+    constexpr size_t NC = S.nc;
+    constexpr size_t NU = S.nu;
+    constexpr size_t NY = S.ny;
+    const bool       dare_on = terminal.kind != MPCTerminal::weight;
     if (!plant.on) {
-        const Matrix<NY, NY, T> Q_last = dare_on ? Matrix<NY, NY, T>{} : terminal.Qy;
-        Matrix<NP * NY, NZ, T>  QG{};
-        Matrix<NP * NY, NXA, T> QPhi{};
+        const Matrix<NY, NY, T>    Q_last = dare_on ? Matrix<NY, NY, T>{} : terminal.Qy;
+        Matrix<NP * NY, NMOVES, T> QG{};
+        Matrix<NP * NY, NXA, T>    QPhi{};
         for (size_t kb = 0; kb < NP; ++kb) {
             const Matrix<NY, NY, T>& Qk = (kb == NP - 1) ? Q_last : weights.Qy;
-            QG.template block<NY, NZ>(kb * NY, 0) = Qk * pred.Gamma.template block<NY, NZ>(kb * NY, 0).to_matrix();
-            QPhi.template block<NY, NXA>(kb * NY, 0) = Qk * pred.Phi.template block<NY, NXA>(kb * NY, 0).to_matrix();
+            mat::block<NY, NMOVES>(QG, kb * NY, 0) = Qk * mat::block<NY, NMOVES>(pred.Gamma, kb * NY, 0);
+            mat::block<NY, NXA>(QPhi, kb * NY, 0) = Qk * mat::block<NY, NXA>(pred.Phi, kb * NY, 0);
         }
         Hm = pred.Gamma.transpose() * QG;
         Fx = pred.Gamma.transpose() * QPhi;
@@ -852,13 +861,13 @@ template<size_t NP, size_t NXA, size_t NU, size_t NY, typename T>
  * H_z is factored once, for K (mpc_first_move_gain); one that does not factor is refused
  * (singular).
  */
-template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typename T, size_t NT_max, size_t NXC, size_t NYC, size_t NDU>
-[[nodiscard]] constexpr DesignStatus mpc_unconstrained_loop(
-    const MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU>& art,
-    const Matrix<NX, NX, T>&                                              A,
-    const Matrix<NX, NU, T>&                                              Bs,
-    const MpcMoveCost<NX, NU, T>&                                         cost,
-    bool                                                                  plain
+template<MpcShape S, typename T, size_t NX>
+constexpr DesignStatus mpc_unconstrained_loop(
+    const MPCArtifacts<S, T>&       art,
+    const Matrix<NX, NX, T>&        A,
+    const Matrix<NX, S.nu, T>&      Bs,
+    const MpcMoveCost<NX, S.nu, T>& cost,
+    bool                            plain
 ) {
     const auto K = mpc_first_move_gain(art);
     if (!K) {
@@ -1382,11 +1391,26 @@ template<
     const Point&                                  point = Point{},
     const Delay&                                  delay = Delay{}
 ) {
-    constexpr size_t NXL = NX + (input_delay_states<Delay> * NU); // the plant, then the delay states
-    constexpr size_t NID = input_delay_states<Delay>;
-    using Law = MPCArtifacts<NXL, NU, NY, NP, NC, NM, T, NT_max, NXC, NYC, NDU>;
+    constexpr size_t   NXL = NX + (input_delay_states<Delay> * NU); // the plant, then the delay states
+    constexpr size_t   NID = input_delay_states<Delay>;
+    constexpr MpcShape S{
+        .nx = NX,
+        .nu = NU,
+        .ny = NY,
+        .np = NP,
+        .nc = NC,
+        .nz = reference_outputs<Held, NY>,
+        .nm = NM,
+        .nid = NID, // the runtime holds the delay states
+        .ndu = NDU,
+        .nyc = NYC,
+        .nxc = NXC,
+        .nt_max = NT_max,
+        .parts = part_if(point_outputs<Point> > 0, Holds::point),
+    };
+    using Law = MPCArtifacts<S, T>;
     using Target = decltype(target_at<NID>(damp::declval<held_target_t<Held, NX, NU, NY, NW, Delay, NM, T>>(), point, held_map_of<NY, T>(held)));
-    using Result = MPCResult<Law, NoEstimator, Target, NID, reference_outputs<Held, NY>, point_outputs<Point>>; // the runtime holds the delay states
+    using Result = MPCResult<Law, NoEstimator, Target>;
     const auto m = sampled_model(sys, Ts, D, delay);
     if (m.status != DesignStatus::ok) {
         return refused<Result>(m.status);
@@ -1469,28 +1493,44 @@ template<
     const auto map = held_map_of<NY, T>(aim);
     using Aim = damp::remove_cvref_t<decltype(aim)>;
     using Target = decltype(target_at<NID>(damp::declval<held_target_t<Aim, NX, NU, NY, NW, Delay, NM, T>>(), point, map));
-    using Law = MPCArtifacts<NXL, NU, NY, NP, NC, ND + NM, T, NT_max, NXC, NYC, NDU>;
-    using Result = MPCResult<Law, damp::remove_cvref_t<decltype(kf)>, Target, NID, reference_outputs<Aim, NY>, point_outputs<Point>>; // the filter carries the delay states
+    constexpr MpcShape S{
+        .nx = NX,
+        .nu = NU,
+        .ny = NY,
+        .np = NP,
+        .nc = NC,
+        .nz = reference_outputs<Aim, NY>,
+        .nd = ND,
+        .nm = NM,
+        .nid = NID, // the filter carries the delay states
+        .ndu = NDU,
+        .nyc = NYC,
+        .nxc = NXC,
+        .nt_max = NT_max,
+        .parts = part_if(point_outputs<Point> > 0, Holds::point),
+    };
+    using Law = MPCArtifacts<S, T>;
+    using Result = MPCResult<Law, damp::remove_cvref_t<decltype(kf)>, Target>;
     Result out{.observer = kf};
     if (m.status != DesignStatus::ok || !Bm) {
-        return set_status(out, first_failure(kf.status, m.status, Bm ? DesignStatus::ok : DesignStatus::bad_weights)); // a delay refused, a non-finite B_d
+        return set_status(out, first_failure(kf.status, m.status, Bm ? DesignStatus::ok : DesignStatus::non_finite_model)); // a delay refused, a non-finite B_d
     }
     //! The QP predicts and weighs every output of the law's model (and bounds the ones an OutputLimits lists), the estimate riding B_d and C_d, then the measured d riding its channel
     const auto         cost = mpc_continuous_cost<D>(sys, side_by_side(channels.Bd_c, measured.Bd), Ts, input_delays_of<NU>(in, Ts));
     const auto         about = constraints_about<NXL, NID>(constraints, point); // about a point, on the deviations
     Matrix<NXL, ND, T> Bd{};
     if constexpr (ND > 0) {
-        Bd = channels.Bd.template block<NXL, ND>(0, 0);
+        Bd = mat::block<NXL, ND>(channels.Bd, 0, 0);
     }
     if constexpr (NM == 0) {
-        out.mpc = mpc_impl<NP, NC, ND, NT_max>(m.law, Bd, channels.Cd, weights, about, terminal, budget, cost);
+        out.mpc = mpc_impl<S>(m.law, Bd, channels.Cd, weights, about, terminal, budget, cost);
     } else {
-        const Matrix<NXL, NM, T> Bm_law = Bm->template block<NXL, NM>(0, 0); // the law's model: before the late readings' delay states
-        out.mpc = mpc_impl<NP, NC, ND + NM, NT_max>(m.law, side_by_side(Bd, Bm_law), side_by_side(channels.Cd, Matrix<NY, NM, T>{}), weights, about, terminal, budget, cost);
+        const Matrix<NXL, NM, T> Bm_law = mat::block<NXL, NM>(*Bm, 0, 0); // the law's model: before the late readings' delay states
+        out.mpc = mpc_impl<S>(m.law, side_by_side(Bd, Bm_law), side_by_side(channels.Cd, Matrix<NY, NM, T>{}), weights, about, terminal, budget, cost);
     }
     //! On the filter's model: under d̂ with a disturbance model, and d; a late reading's delay states hold the steady output
     out.target = target_at<NID>(held_target<D>(sys, Ts, aim, delay, *Bm, &mf, share.corrected), point, map);
-    out = set_status(out, first_failure(kf.status, share.status, out.target.status, out.mpc.status, in_output_order<NY>(aim) ? DesignStatus::ok : DesignStatus::bad_output_lists));
+    out = set_status(out, first_failure(kf.status, share.status, out.target.status, out.mpc.status, in_output_order<NY>(aim) ? DesignStatus::ok : DesignStatus::bad_index_lists));
     place_at_point<NID>(out, point, map, constraints.limits);
     return with_mpc_limits(out, disturbance_limits_of<ND, T>(disturbance_limits));
 }

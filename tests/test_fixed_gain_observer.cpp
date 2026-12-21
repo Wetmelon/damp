@@ -199,7 +199,7 @@ TEST_SUITE("FixedGainObserver") {
         CHECK(e1 == doctest::Approx(0.4).epsilon(1e-9));
 
         static constinit FixedGainObserver observer{result.as<float>()}; // no plant passed again
-        static_assert(std::is_same_v<decltype(observer), FixedGainObserver<2, 1, 1, float>>);
+        static_assert(std::is_same_v<decltype(observer), FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>>);
         CHECK(observer.valid());
         CHECK(observer.gains()(1, 0) == doctest::Approx(static_cast<float>(result.M(1, 0)))); // the runtime holds M
         CHECK((sys.A * result.M - result.L).norm() < 1e-12);
@@ -247,7 +247,7 @@ TEST_SUITE("FixedGainObserver") {
         const auto result = design::observer(sys, design::ObserverPoles{0.2, 0.3});
         REQUIRE(result.success);
 
-        FixedGainObserver<2, 1, 1, double> observer(result);
+        FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double> observer(result);
         observer.reset(ColVec{0.0, 0.0});
 
         ColVec       x{1.0, -0.5}; // unknown true state
@@ -397,7 +397,7 @@ TEST_SUITE("FixedGainObserver") {
         REQUIRE(kf.success);
 
         FixedGainObserver obs{kf};
-        static_assert(std::is_same_v<decltype(obs), FixedGainObserver<2, 1, 1, double>>);
+        static_assert(std::is_same_v<decltype(obs), FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double, damp::detail::HeldObserver<damp::detail::ObserverParts::box | damp::detail::ObserverParts::whitener>>>); // a Kalman design's: its NIS
         CHECK((obs.gains() - kf.M).norm() == 0.0);
         const auto ev = compute_eigenvalues<2, double>(current_error(sys.A, sys.C, kf.M)).values;
         CHECK(ev[0].abs() < 1.0);
@@ -425,7 +425,7 @@ TEST_SUITE("FixedGainObserver") {
         //! the matrices: the same observer as the design's
         FixedGainObserver from_design{result};
         FixedGainObserver from_matrices{sys, result.M};
-        static_assert(std::is_same_v<decltype(from_matrices), FixedGainObserver<2, 1, 1, double>>);
+        static_assert(std::is_same_v<decltype(from_matrices), FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>>);
         CHECK(from_matrices.valid());
         for (int k = 0; k < 10; ++k) {
             const ColVec<1> y{0.1 * k};
@@ -438,7 +438,7 @@ TEST_SUITE("FixedGainObserver") {
         CHECK_FALSE(inert_m.valid());
 
         //! the same observer in another scalar
-        const FixedGainObserver<2, 1, 1, float> as_float{from_design};
+        const FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float> as_float{from_design};
         CHECK(as_float.state()(0) == doctest::Approx(static_cast<float>(from_design.state()(0))));
     }
 
@@ -464,7 +464,7 @@ TEST_SUITE("FixedGainObserver") {
         const auto       result = design::observer(sys, design::ObserverPoles{0.3, 0.4});
         REQUIRE(result.success);
 
-        FixedGainObserver<2, 1, 1, double> obs(result);
+        FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double> obs(result);
 
         obs.step(ColVec{1.0}, {});
         // Force a non-physical estimate, then clamp it.

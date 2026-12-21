@@ -47,6 +47,24 @@ enum class MPCTerminal : uint8_t {
     weight,        ///< TerminalCost: the plain cost, the last step's output weighted, nothing past it
 };
 
+/**
+ * @brief The sizes of the limits of an MPC of the shape @p S: its inputs, disturbance states, moves,
+ *        bounded outputs, and bounded states, the rest left out, so that the laws whose limits have
+ *        the same sizes (the Law and the ::Dense of one design) take the same MPCLimits.
+ */
+template<MpcShape S>
+inline constexpr MpcShape mpc_limits_shape = MpcShape{.nu = S.nu, .nd = S.nd, .ndu = S.ndu, .nyc = S.nyc, .nxc = S.nxc};
+
+/** @brief The shape @p s with @p nuc inputs bounded: an MPC's u rows on every input, or on none. */
+[[nodiscard]] constexpr MpcShape with_bounded_inputs(MpcShape s, size_t nuc) {
+    s.nuc = nuc;
+    return s;
+}
+
+/** @brief The shape @p S with @p NUC inputs bounded: 0 for the Law of a `constexpr` design without an ActuatorLimits, which holds no u rows. */
+template<MpcShape S, size_t NUC>
+inline constexpr MpcShape mpc_bounded_shape = with_bounded_inputs(S, NUC);
+
 } // namespace detail
 
 namespace design {
@@ -178,10 +196,15 @@ struct OutputLimits {
     static_assert(NYC > 0, "OutputLimits lists the outputs it bounds: .outputs = {i, ...}, at least one; leave it out for none.");
 
     // An array, so bare braces give NYC.
-    size_t           outputs[NYC]{};                                                       ///< Zero-based indices of the plant outputs it bounds (rows of C), each once
-    ColVec<NYC, T>   lower = Matrix<NYC, 1, T>::constant(-damp::numeric_limits<T>::max()); ///< Lower bound per listed output [units of y], relaxed by softness.lower (default: unbounded)
-    ColVec<NYC, T>   upper = Matrix<NYC, 1, T>::constant(damp::numeric_limits<T>::max());  ///< Upper bound per listed output [units of y], relaxed by softness.upper (default: unbounded)
-    Softness<NYC, T> softness{};                                                           ///< Softness per end [units of y], finite and ≥ 0, sized near upper − lower (0 = hard; default 1)
+    size_t outputs[NYC]{}; ///< Zero-based indices of the plant outputs it bounds (rows of C), each once
+
+    /** @brief Lower bound per listed output [units of y], relaxed by softness.lower (default: unbounded). */
+    ColVec<NYC, T> lower = Matrix<NYC, 1, T>::constant(-damp::numeric_limits<T>::max());
+
+    /** @brief Upper bound per listed output [units of y], relaxed by softness.upper (default: unbounded). */
+    ColVec<NYC, T> upper = Matrix<NYC, 1, T>::constant(damp::numeric_limits<T>::max());
+
+    Softness<NYC, T> softness{}; ///< Softness per end [units of y], finite and ≥ 0, sized near upper − lower (0 = hard; default 1)
 };
 
 /**
@@ -310,22 +333,28 @@ struct InvariantSet {
  * (StateFeedbackLimits, whose fields start and end the same way). output.lower(i) and
  * state.lower(i) are the bounds of the i-th output and state their option lists.
  *
- * @tparam NXC States with bounds (the design's StateLimits; 0: none, state empty)
- * @tparam NYC Outputs with bounds (the design's OutputLimits; 0: none, output empty)
- * @tparam ND  Disturbance states of the filter (0: none, disturbance empty; > 0 with a disturbance model)
- * @tparam NDU Inputs with a move limit: NU with an ActuatorRateLimits among the design's options (0: none, actuator_rate empty)
+ * Its shape names the sizes of the limits alone, the rest of the law's shape left out: the
+ * `limits()` of an MPC on one input with one bounded output is an
+ * `MPCLimits<MpcShape{.nu = 1, .nyc = 1}, float>` whatever its horizons, so the `Law` and the
+ * `::Dense` of one design take the same limits.
+ *
+ * @tparam L The limits' sizes, an MpcShape of which it reads `nu` (the inputs), `ndu` (with an
+ *           ActuatorRateLimits; 0: actuator_rate empty), `nyc` (the design's OutputLimits; 0: output
+ *           empty), `nxc` (its StateLimits; 0: state empty), and `nd` (the filter's disturbance
+ *           states; 0: disturbance empty)
+ * @tparam T Scalar type
  */
-template<size_t NU, size_t NXC = 0, size_t NYC = 0, typename T = double, size_t ND = 0, size_t NDU = 0>
+template<MpcShape L, typename T = double>
 struct MPCLimits {
-    Bounds<NU, T>  actuator{};      ///< Bounds on the command (ActuatorLimits)
-    Bounds<NDU, T> actuator_rate{}; ///< Bounds on u's rate, per second: Δu within them times Ts (ActuatorRateLimits; NDU > 0)
-    Bounds<NYC, T> output{};        ///< Bounds on the outputs the design's OutputLimits lists
-    Bounds<NXC, T> state{};         ///< Bounds on the states the design's StateLimits lists
-    Bounds<ND, T>  disturbance{};   ///< Limits on the disturbance estimate d̂, in d's units (ND > 0)
+    Bounds<L.nu, T>  actuator{};      ///< Bounds on the command (ActuatorLimits)
+    Bounds<L.ndu, T> actuator_rate{}; ///< Bounds on u's rate, per second: Δu within them times Ts (ActuatorRateLimits; L.ndu > 0)
+    Bounds<L.nyc, T> output{};        ///< Bounds on the outputs the design's OutputLimits lists
+    Bounds<L.nxc, T> state{};         ///< Bounds on the states the design's StateLimits lists
+    Bounds<L.nd, T>  disturbance{};   ///< Limits on the disturbance estimate d̂, in d's units (L.nd > 0)
 
     /** @brief The limits in another scalar (an unbounded end stays one). */
     template<typename U>
-    [[nodiscard]] constexpr MPCLimits<NU, NXC, NYC, U, ND, NDU> as() const {
+    [[nodiscard]] constexpr MPCLimits<L, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -333,18 +362,23 @@ struct MPCLimits {
 namespace detail {
 
 /**
- * @brief The constraints design::mpc's QP holds: its limits (MPCLimits, the disturbance's left
- *        to the runtime), the bounded outputs and states by index (NYC and NXC; 0: none) and the
- *        softness of their rows. The terminal ingredient and the QP budget are the design's
- *        arguments (MPCTerminalChoice, QPIterations), not limits.
+ * @brief The constraints design::mpc's QP holds: its limits (MPCLimits on its rows' sizes, the
+ *        disturbance's left to the runtime), the bounded outputs and states by index (NYC and NXC;
+ *        0: none) and the softness of their rows. The terminal ingredient and the QP budget are the
+ *        design's arguments (MPCTerminalChoice, QPIterations), not limits.
+ *
+ * Its sizes stay its own: the design forms it from the options before the law's shape is known, on
+ * the plant's NU inputs, and the QP holds it on the inputs with u rows (MpcShape::nuc).
  */
 template<size_t NU, size_t NXC = 0, size_t NYC = 0, typename T = double, size_t NDU = 0>
 struct MPCConstraintSet {
-    MPCLimits<NU, NXC, NYC, T, 0, NDU> limits{};     ///< The boxes on u, Δu, the bounded outputs, and the bounded states
-    damp::array<size_t, NYC>           y_outputs{};  ///< The bounded outputs (OutputLimits::outputs)
-    Softness<NYC, T>                   y_softness{}; ///< Of the limits.output rows
-    damp::array<size_t, NXC>           x_states{};   ///< The bounded states (StateLimits::states)
-    Softness<NXC, T>                   x_softness{}; ///< Of the limits.state rows
+    /** @brief The boxes on u, Δu, the bounded outputs, and the bounded states. */
+    MPCLimits<MpcShape{.nu = NU, .ndu = NDU, .nyc = NYC, .nxc = NXC}, T> limits{};
+
+    damp::array<size_t, NYC> y_outputs{};  ///< The bounded outputs (OutputLimits::outputs)
+    Softness<NYC, T>         y_softness{}; ///< Of the limits.output rows
+    damp::array<size_t, NXC> x_states{};   ///< The bounded states (StateLimits::states)
+    Softness<NXC, T>         x_softness{}; ///< Of the limits.state rows
 
     /** @brief The constraints in another scalar. */
     template<typename U>
@@ -369,73 +403,74 @@ struct MPCConstraintSet {
  * quantities. Use .as<float>() for embedded deployment (bound sentinels
  * convert safely).
  *
- * @tparam NX       States of the prediction model
- * @tparam NY       Outputs predicted and weighted by the QP (every row of plant C)
- * @tparam ND       Disturbance channels: the estimated disturbances, then the measured ones
- * @tparam NXC      States with bounds (the design's StateLimits; 0: none)
- * @tparam NYC      Outputs with bounds (the design's OutputLimits; 0: none)
- * @tparam NDU      Inputs with move bounds (the design's ActuatorRateLimits: NU; 0: none, no Δu rows)
- * @tparam NUC      Inputs with bounds (NU: a design's; 0: none, no u rows, what a `constexpr`
- *                  design without an ActuatorLimits deploys as Law<kRes, T> on)
+ * @tparam S The law's sizes and parts (MpcShape): the QP is on the law's model, `S.nxl()` states,
+ *           with `S.ndm()` disturbance channels (the estimated disturbances, then the measured ones),
+ *           u rows on `S.nuc` inputs (`S.nu`: a design's; 0: none, what a `constexpr` design without
+ *           an ActuatorLimits deploys as Law<kRes, T> on), and Δu rows on `S.ndu`
+ * @tparam T Scalar type
  */
-template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND = 0, typename T = double, size_t NT_max = 0, size_t NXC = 0, size_t NYC = 0, size_t NDU = 0, size_t NUC = NU>
+template<MpcShape S, typename T = double>
 struct [[nodiscard]] MPCArtifacts {
     /** @brief The artifacts in another scalar: as<U>()'s type. */
     template<typename U>
-    using as_t = MPCArtifacts<NX, NU, NY, NP, NC, ND, U, NT_max, NXC, NYC, NDU, NUC>;
+    using as_t = MPCArtifacts<S, U>;
 
-    static_assert(NUC == 0 || NUC == NU, "An ActuatorLimits bounds every input, an end left out unbounded: the plant's NU, or none.");
-    static_assert(NDU == 0 || NDU == NU, "A move limit bounds every input: an ActuatorRateLimits on the plant's NU.");
-    using scalar = T;                                        ///< The scalar of its matrices
-    static constexpr size_t nx = NX;                         ///< States of the prediction model
-    static constexpr size_t nu = NU;                         ///< Inputs
-    static constexpr size_t ny = NY;                         ///< Outputs predicted and weighted by the QP
-    static constexpr size_t np = NP;                         ///< Prediction horizon
-    static constexpr size_t nc = NC;                         ///< Control horizon
-    static constexpr size_t nd = ND;                         ///< Disturbance channels: the estimated ones, then the measured ones
-    static constexpr size_t nt_max = NT_max;                 ///< Terminal-set rows it has room for
-    static constexpr size_t nxc = NXC;                       ///< Bounded states
-    static constexpr size_t nyc = NYC;                       ///< Bounded outputs
-    static constexpr size_t ndu = NDU;                       ///< Inputs with a move limit
-    static constexpr size_t NXA = NX + NU + ND;              ///< Augmented state size [x; u'_prev; d]
-    static constexpr size_t NYS = NP * NY;                   ///< Stacked outputs over the prediction horizon (the reference)
-    static constexpr size_t NYCS = NP * NYC;                 ///< Stacked bounded outputs over the prediction horizon
-    static constexpr size_t NXS = NP * NXC;                  ///< Stacked bounded states over the prediction horizon
-    static constexpr size_t NZ = NC * NU;                    ///< Move-increment decision variables
-    static constexpr size_t NZR = NC * NDU;                  ///< Bounded moves over the control horizon (0 without an ActuatorRateLimits)
-    static constexpr size_t NZU = NC * NUC;                  ///< Bounded inputs over the control horizon
-    static constexpr size_t NS = (NYC + NXC > 0) ? 1 : 0;    ///< Slack ε of the soft rows: one with an OutputLimits or a StateLimits, none without
-    static constexpr size_t NZ1 = NZ + NS;                   ///< QP decision size (moves, then the slack ε)
-    static constexpr size_t NI_box = NZR + NZU + NYCS + NXS; ///< Two-sided rows before the terminal block: Δu (with an ActuatorRateLimits), u, the bounded y, x
-    static constexpr size_t NI = NI_box + NT_max;            ///< The limits' rows (+ terminal capacity)
-    static constexpr size_t NI1 = NI + NS;                   ///< QP constraint rows, each two-sided (+ ε ≥ 0 with the slack)
-    static constexpr size_t NIX = NYCS + NXS + NT_max;       ///< Rows whose bounds read the state through B_map: the bounded y and x, the terminal block
+    static_assert(S.nuc == 0 || S.nuc == S.nu, "An ActuatorLimits bounds every input, an end left out unbounded: the plant's NU, or none.");
+    static_assert(S.ndu == 0 || S.ndu == S.nu, "A move limit bounds every input: an ActuatorRateLimits on the plant's NU.");
 
-    Matrix<NZ1, NZ1, T>                             H{};                                      ///< QP Hessian (positive definite)
-    Matrix<NZ, NXA, T>                              F_x{};                                    ///< Gradient state map
-    Matrix<NZ, NYS, T>                              F_r{};                                    ///< Gradient reference map, one scaled reference per prediction step (preview)
-    Matrix<NZ, NZ, T>                               F_ut{};                                   ///< Gradient input-target map, one scaled target per move
-    TwoSidedRows<NZ1, NI1, T>                       A_con{};                                  ///< Constraint rows on [Z;ε], each limit one two-sided row with a softness per side
-    Bounds<NI1, T>                                  b_bound{};                                ///< Constant term of the rows' bounds (an unbounded end a sentinel)
-    Matrix<NIX, NXA, T>                             B_map{};                                  ///< State term of both bounds, B_map·x̃0, on the last NIX limit rows; the u rows' is −u'_prev and the Δu rows have none
-    Matrix<NY, NX, T>                               C{};                                      ///< Output map of the prediction model (the target's output)
-    Matrix<NY, ND, T>                               Cd{};                                     ///< Disturbance channels into the outputs (C_d,z; zero for measured disturbances)
-    ColVec<NU, T>                                   scale_u{};                                ///< Input scale factors
-    ColVec<NY, T>                                   scale_y{};                                ///< Output scale factors (1 on an output the OutputLimits does not list)
-    ColVec<NXC, T>                                  scale_x{};                                ///< Scale factors of the bounded states
-    T                                               scale_slack{1};                           ///< The slack's scale factor: ε is this times the QP's
-    detail::MPCConstraintSet<NUC, NXC, NYC, T, NDU> constraints{};                            ///< The limits in force: the design's, or the last set_limits (the runtime's clamp)
-    size_t                                          max_qp_iterations{};                      ///< Per-tick QP iteration budget
-    Matrix<NX + NU, NX + NU, T>                     P{};                                      ///< Terminal cost on z = [x − x_t; u′_prev − u′_t] (zero with a TerminalCost)
-    Matrix<NU, NX + NU, T>                          K_terminal{};                             ///< Terminal move law Δu′ = −K·z (zero with a TerminalCost)
-    Matrix<NT_max, NX + NU, T>                      G_terminal{};                             ///< Terminal-set rows on z; first n_terminal used
-    Matrix<NT_max, NY + NU, T>                      G_terminal_target{};                      ///< Their target terms: G·z + G_target·[y_t; u_t] ≤ h
-    ColVec<NT_max, T>                               h_terminal{};                             ///< Terminal-set offsets
-    size_t                                          n_terminal{0};                            ///< Live terminal-set rows
-    detail::MPCTerminal                             terminal{detail::MPCTerminal::dare_cost}; ///< The terminal option it was given (internal: the DARE cost, InvariantSet, or TerminalCost)
-    DesignStatus                                    status{DesignStatus::not_converged};      ///< ok, or why the design failed
-    bool                                            success{false};                           ///< status == DesignStatus::ok
-    T                                               Ts{0};                                    ///< Sample time of the law [s]
+    // the design's sizes, which its law_family reads
+    using scalar = T;                    ///< The scalar of its matrices
+    static constexpr MpcShape shape = S; ///< The law's sizes and parts
+
+    // the QP's sizes
+    static constexpr size_t NXL = S.nxl();                    ///< States of the prediction model: the plant's, then the input delay states
+    static constexpr size_t NDM = S.ndm();                    ///< Disturbance channels [d̂; d]: the estimated ones, then the measured ones
+    static constexpr size_t NXA = NXL + S.nu + NDM;           ///< Augmented state size [x; u'_prev; d]
+    static constexpr size_t NYS = S.np * S.ny;                ///< Stacked outputs over the prediction horizon (the reference)
+    static constexpr size_t NYCS = S.np * S.nyc;              ///< Stacked bounded outputs over the prediction horizon
+    static constexpr size_t NXS = S.np * S.nxc;               ///< Stacked bounded states over the prediction horizon
+    static constexpr size_t NMOVES = S.nc * S.nu;             ///< Move-increment decision variables
+    static constexpr size_t NZR = S.nc * S.ndu;               ///< Bounded moves over the control horizon (0 without an ActuatorRateLimits)
+    static constexpr size_t NZU = S.nc * S.nuc;               ///< Bounded inputs over the control horizon
+    static constexpr size_t NS = (S.nyc + S.nxc > 0) ? 1 : 0; ///< Slack ε of the soft rows: one with an OutputLimits or a StateLimits, none without
+    static constexpr size_t NZ1 = NMOVES + NS;                ///< QP decision size (moves, then the slack ε)
+    static constexpr size_t NI_box = NZR + NZU + NYCS + NXS;  ///< Two-sided rows before the terminal block: Δu (with an ActuatorRateLimits), u, the bounded y, x
+    static constexpr size_t NI = NI_box + S.nt_max;           ///< The limits' rows (+ terminal capacity)
+    static constexpr size_t NI1 = NI + NS;                    ///< QP constraint rows, each two-sided (+ ε ≥ 0 with the slack)
+    static constexpr size_t NIX = NYCS + NXS + S.nt_max;      ///< Rows whose bounds read the state through B_map: the bounded y and x, the terminal block
+
+    Matrix<NZ1, NZ1, T>       H{};       ///< QP Hessian (positive definite)
+    Matrix<NMOVES, NXA, T>    F_x{};     ///< Gradient state map
+    Matrix<NMOVES, NYS, T>    F_r{};     ///< Gradient reference map, one scaled reference per prediction step (preview)
+    Matrix<NMOVES, NMOVES, T> F_ut{};    ///< Gradient input-target map, one scaled target per move
+    TwoSidedRows<NZ1, NI1, T> A_con{};   ///< Constraint rows on [Z;ε], each limit one two-sided row with a softness per side
+    Bounds<NI1, T>            b_bound{}; ///< Constant term of the rows' bounds (an unbounded end a sentinel)
+    Matrix<NIX, NXA, T>       B_map{};   ///< State term of both bounds, B_map·x̃0, on the last NIX limit rows; the u rows' is −u'_prev and the Δu rows have none
+
+    Matrix<S.ny, NXL, T> C{};  ///< Output map of the prediction model (the target's output)
+    Matrix<S.ny, NDM, T> Cd{}; ///< Disturbance channels into the outputs (C_d,z; zero for measured disturbances)
+
+    ColVec<S.nu, T>  scale_u{};      ///< Input scale factors
+    ColVec<S.ny, T>  scale_y{};      ///< Output scale factors (1 on an output the OutputLimits does not list)
+    ColVec<S.nxc, T> scale_x{};      ///< Scale factors of the bounded states
+    T                scale_slack{1}; ///< The slack's scale factor: ε is this times the QP's
+
+    /** @brief The limits in force: the design's, or the last set_limits (the runtime's clamp). */
+    detail::MPCConstraintSet<S.nuc, S.nxc, S.nyc, T, S.ndu> constraints{};
+
+    size_t max_qp_iterations{}; ///< Per-tick QP iteration budget
+
+    Matrix<NXL + S.nu, NXL + S.nu, T> P{};                                      ///< Terminal cost on z = [x − x_t; u′_prev − u′_t] (zero with a TerminalCost)
+    Matrix<S.nu, NXL + S.nu, T>       K_terminal{};                             ///< Terminal move law Δu′ = −K·z (zero with a TerminalCost)
+    Matrix<S.nt_max, NXL + S.nu, T>   G_terminal{};                             ///< Terminal-set rows on z; first n_terminal used
+    Matrix<S.nt_max, S.ny + S.nu, T>  G_terminal_target{};                      ///< Their target terms: G·z + G_target·[y_t; u_t] ≤ h
+    ColVec<S.nt_max, T>               h_terminal{};                             ///< Terminal-set offsets
+    size_t                            n_terminal{0};                            ///< Live terminal-set rows
+    detail::MPCTerminal               terminal{detail::MPCTerminal::dare_cost}; ///< The terminal option it was given (internal: the DARE cost, InvariantSet, or TerminalCost)
+
+    DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the design failed
+    bool         success{false};                      ///< status == DesignStatus::ok
+    T            Ts{0};                               ///< Sample time of the law [s]
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -486,18 +521,18 @@ struct [[nodiscard]] MPCArtifacts {
 namespace detail {
 
 /**
- * @brief The first row of each block of the QP's box rows, two-sided: Δu (with an
- *        ActuatorRateLimits, NDU > 0; none without), then u over the control horizon, the bounded
- *        outputs and states over the prediction horizon. @p NUC is the inputs with u rows
+ * @brief The first row of each block of the QP's box rows of an MPC of the shape @p S, two-sided:
+ *        Δu (with an ActuatorRateLimits, S.ndu > 0; none without), then u over the control horizon
+ *        on the S.nuc inputs with u rows, the bounded outputs and states over the prediction horizon
  *        (MPCArtifacts).
  */
-template<size_t NUC, size_t NP, size_t NC, size_t NYC, size_t NXC, size_t NDU>
+template<MpcShape S>
 struct MpcRows {
-    static constexpr size_t du = 0;                    ///< Δu
-    static constexpr size_t u = NC * NDU;              ///< u
-    static constexpr size_t y = u + (NC * NUC);        ///< The bounded outputs: B_map's first row
-    static constexpr size_t x = y + (NP * NYC);        ///< The bounded states
-    static constexpr size_t terminal = x + (NP * NXC); ///< The terminal set's rows (NI_box)
+    static constexpr size_t du = 0;                        ///< Δu
+    static constexpr size_t u = S.nc * S.ndu;              ///< u
+    static constexpr size_t y = u + (S.nc * S.nuc);        ///< The bounded outputs: B_map's first row
+    static constexpr size_t x = y + (S.np * S.nyc);        ///< The bounded states
+    static constexpr size_t terminal = x + (S.np * S.nxc); ///< The terminal set's rows (NI_box)
 };
 
 /**
@@ -508,9 +543,17 @@ struct MpcRows {
  * Each distinct bound is scaled once, one division, and written to every row it bounds: a limit
  * on an input holds at each of the NC moves, one on an output or a state at each of the NP steps.
  */
-template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typename T, size_t NT_max, size_t NXC, size_t NYC, size_t NDU, size_t NUC, size_t NDE>
-constexpr void mpc_box_bounds(design::MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU, NUC>& art, const design::MPCLimits<NU, NXC, NYC, T, NDE, NDU>& lim) {
-    using R = MpcRows<NUC, NP, NC, NYC, NXC, NDU>;
+template<MpcShape S, typename T, MpcShape L>
+constexpr void mpc_box_bounds(design::MPCArtifacts<S, T>& art, const design::MPCLimits<L, T>& lim) {
+    static_assert(L.nu == S.nu && L.ndu == S.ndu && L.nyc == S.nyc && L.nxc == S.nxc, "The limits are the law's: a box on each input, move, bounded output, and bounded state.");
+    constexpr size_t NU = S.nu;
+    constexpr size_t NP = S.np;
+    constexpr size_t NC = S.nc;
+    constexpr size_t NUC = S.nuc;
+    constexpr size_t NDU = S.ndu;
+    constexpr size_t NYC = S.nyc;
+    constexpr size_t NXC = S.nxc;
+    using R = MpcRows<S>;
     for (size_t j = 0; j < NU; ++j) {
         const T su = art.scale_u(j);
         if constexpr (NDU > 0) {
@@ -557,16 +600,18 @@ constexpr void mpc_box_bounds(design::MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT
  *        as they are (a move and d have no point). An index past the model, which the design
  *        refuses, reads no point. design::mpc's QP bounds and the runtime's set_limits.
  */
-template<size_t NU, size_t NXC, size_t NYC, typename T, size_t ND, size_t NDU, size_t NXL, size_t NY>
-[[nodiscard]] constexpr design::MPCLimits<NU, NXC, NYC, T, ND, NDU> mpc_limits_about(
-    const design::MPCLimits<NU, NXC, NYC, T, ND, NDU>& lim,
-    const damp::array<size_t, NYC>&                    outputs,
-    const damp::array<size_t, NXC>&                    states,
-    const ColVec<NXL, T>&                              x_op,
-    const ColVec<NU, T>&                               u_op,
-    const ColVec<NY, T>&                               y_op
+template<MpcShape L, typename T, size_t NXL, size_t NY>
+[[nodiscard]] constexpr design::MPCLimits<L, T> mpc_limits_about(
+    const design::MPCLimits<L, T>&    lim,
+    const damp::array<size_t, L.nyc>& outputs,
+    const damp::array<size_t, L.nxc>& states,
+    const ColVec<NXL, T>&             x_op,
+    const ColVec<L.nu, T>&            u_op,
+    const ColVec<NY, T>&              y_op
 ) {
-    ColVec<NYC, T> y_listed{};
+    constexpr size_t NYC = L.nyc;
+    constexpr size_t NXC = L.nxc;
+    ColVec<NYC, T>   y_listed{};
     for (size_t k = 0; k < NYC; ++k) {
         y_listed(k) = (outputs[k] < NY) ? y_op(outputs[k]) : T{0};
     }
@@ -581,11 +626,12 @@ template<size_t NU, size_t NXC, size_t NYC, typename T, size_t ND, size_t NDU, s
 
 namespace design {
 
-/** @brief The QP's box rows under the designs' own detail: design::mpc writes them as the runtime's set_limits does. */
+/** @brief The QP's box rows and the limits' sizes under the designs' own detail: design::mpc writes the rows as the runtime's set_limits does. */
 namespace detail {
 
 using ::damp::detail::mpc_box_bounds;
 using ::damp::detail::mpc_limits_about;
+using ::damp::detail::mpc_limits_shape;
 using ::damp::detail::MpcRows;
 
 /**
@@ -632,37 +678,48 @@ template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typen
  * About an operating point (a linearization as the plant, or an `OperatingPoint` option), the QP,
  * the filter, and the target are the deviation model's, and the law works in absolute units. The
  * QP's rows are the limits less the point. `limits`, the target (through its offset), and the
- * filter's readings and estimate are absolute. `operating_point` holds the point, and
- * `reference_map` the map to the outputs `y_ref` covers, which the runtime's
- * `set_operating_point()` reads.
+ * filter's readings and estimate are absolute; the runtime reads the target's maps alone and takes
+ * the target's move from the point. `operating_point` holds the point, and `reference_map` the map
+ * to the outputs `y_ref` covers, which the runtime's `set_operating_point()` reads.
  *
- * @tparam Law       The QP on the law's model (MPCArtifacts)
+ * The law's sizes and parts are its QP's shape (`MPCArtifacts::shape`): the input delay states per
+ * input (`nid`, which the runtime holds on the measured state and a filter carries), the outputs held
+ * at y_ref (`nz`: those a TrackedOutputs or the disturbance model lists, every output when it lists
+ * none; 0: a regulator, which takes no y_ref), and whether it runs about an operating point.
+ *
+ * @tparam Law       The QP on the law's model (MPCArtifacts), with the law's shape
  * @tparam Estimator The filter's design (ObserverResult, of the filter option's kind), or NoEstimator on the measured state
  * @tparam Target    Steady-state target maps for the outputs held (SteadyStateTargetResult, on the filter's model, or the law's without one)
- * @tparam NID       Delay states per input of a plant whose input arrives late (NID·NU states after the plant's; 0: none). The runtime holds them on the measured state, a filter carries them
- * @tparam NH        Number of outputs held at y_ref: those a TrackedOutputs or the disturbance model lists, NY when it lists none (0: a regulator, which takes no y_ref)
- * @tparam NYP       Outputs of the operating point, the plant's NY (0: a design about none)
  */
-template<typename Law, typename Estimator, typename Target, size_t NID = 0, size_t NH = 0, size_t NYP = 0>
+template<typename Law, typename Estimator, typename Target>
 struct [[nodiscard]] MPCResult {
-    using T = Law::scalar;                                                                                             ///< Scalar type
-    static constexpr size_t ND = detail::estimator_traits<detail::runtime_estimator_t<Estimator, T>>::ND;              ///< Number of estimated disturbance states (0 if none)
-    static constexpr bool   kPoint = NYP > 0;                                                                          ///< True when designed around an operating point
-    static constexpr size_t NXP = Law::nx - (NID * Law::nu);                                                           ///< Number of plant states (excluding input-delay states)
-    static constexpr bool   kEstimated = detail::estimator_traits<detail::runtime_estimator_t<Estimator, T>>::present; ///< True when an observer estimates the state
-    static constexpr size_t kReferences = NH;                                                                          ///< Number of y_ref reference channels (0 for a regulator)
-    using Limits = MPCLimits<Law::nu, Law::nxc, Law::nyc, T, ND, Law::ndu>;                                            ///< Runtime limits struct type returned by limits()
-    using Point = detail::maybe<kPoint, OperatingPoint<NXP, Law::nu, NYP, T>, detail::OffSlot::mpc_point>;
-    using PointMap = detail::maybe<kPoint && (NH > 0), Matrix<NH, NYP, T>, detail::OffSlot::mpc_point_map>;
+    using T = Law::scalar;                        ///< Scalar type
+    static constexpr MpcShape shape = Law::shape; ///< The law's sizes and parts
+
+    /** @brief Number of estimated disturbance states (0 if none). */
+    static constexpr size_t ND = detail::estimator_traits<detail::runtime_estimator_t<Estimator, T>>::ND;
+
+    /** @brief True when an observer estimates the state. */
+    static constexpr bool kEstimated = detail::estimator_traits<detail::runtime_estimator_t<Estimator, T>>::present;
+
+    static_assert(ND == shape.nd, "The shape's nd is the filter's disturbance states.");
+
+    static constexpr bool   kPoint = shape.about_point(); ///< True when designed around an operating point
+    static constexpr size_t NZ = shape.nz;                ///< Outputs held at y_ref (0: a regulator)
+    static constexpr size_t kReferences = NZ;             ///< Number of y_ref reference channels (0 for a regulator)
+
+    using Limits = MPCLimits<detail::mpc_limits_shape<shape>, T>; ///< Runtime limits struct type returned by limits()
+    using Point = detail::maybe<kPoint, OperatingPoint<shape.nx, shape.nu, shape.ny, T>, detail::LqSlot::mpc_point>;
+    using PointMap = detail::maybe<kPoint && (NZ > 0), Matrix<NZ, shape.ny, T>, detail::LqSlot::mpc_point_map>;
 
     Law                             mpc{};                               ///< The condensed Δu QP on the law's model (MPCArtifacts), its rows built for the limits (less the operating point about one)
     [[no_unique_address]] Estimator observer{};                          ///< Observer design result (ObserverResult) matching the selected filter option, or empty NoEstimator for measured states
-    Target                          target{};                            ///< Steady-state target maps from y_ref and d to (x_t, u_t), absolute about an operating point through its offset (the runtime reads the maps alone and takes the target's move from the point)
+    Target                          target{};                            ///< Steady-state target maps from y_ref and d to (x_t, u_t), absolute about an operating point through its offset
     Limits                          limits{};                            ///< Initial runtime limits: actuator, actuator_rate, output, state, and disturbance in physical units (unbounded on a failed design)
     bool                            success{false};                      ///< True when status == DesignStatus::ok
     DesignStatus                    status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
-    [[no_unique_address]] Point     operating_point{};                   ///< Operating point around which the runtime operates in absolute units (present when NYP > 0)
-    [[no_unique_address]] PointMap  reference_map{};                     ///< Map from y to the outputs y_ref covers, which moves the target's offset with the operating point (present when NYP > 0 and NH > 0)
+    [[no_unique_address]] Point     operating_point{};                   ///< The plant's operating point, about which the runtime works in absolute units (on a design about an operating point)
+    [[no_unique_address]] PointMap  reference_map{};                     ///< Map from y to the outputs y_ref covers, which moves the target's offset with the point (about a point, with y_ref)
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -723,14 +780,14 @@ struct [[nodiscard]] MPCResult {
      * @note Compare with MATLAB®'s ss(mpcobj): the controller while no constraint is active, here
      *       without its estimator.
      *
-     * @return StateSpace with NU states (u_prev), NH + ND + NX inputs ([y_ref; d; x]: the held outputs'
+     * @return StateSpace with NU states (u_prev), NZ + ND + NX inputs ([y_ref; d; x]: the held outputs'
      *         references, the disturbance channels, the law's model), NU outputs (u)
      */
-    [[nodiscard]] constexpr StateSpace<Law::nu, NH + Law::nd + Law::nx, Law::nu, T> unconstrained_law() const {
-        constexpr size_t           NXL = Law::nx;
-        constexpr size_t           NU = Law::nu;
-        constexpr size_t           NDQ = Law::nd;
-        constexpr size_t           NIN = NH + NDQ + NXL;
+    [[nodiscard]] constexpr StateSpace<shape.nu, NZ + Law::NDM + Law::NXL, shape.nu, T> unconstrained_law() const {
+        constexpr size_t           NXL = Law::NXL;
+        constexpr size_t           NU = shape.nu;
+        constexpr size_t           NDM = Law::NDM;
+        constexpr size_t           NIN = NZ + NDM + NXL;
         constexpr size_t           NXT = damp::remove_cvref_t<decltype(target.target_d)>::rows() - NU; // the target's model: the law's, then a late reading's delay states
         StateSpace<NU, NIN, NU, T> out{.Ts = mpc.Ts};
         if (!success) {
@@ -822,14 +879,13 @@ namespace detail {
  *        input (design_for). A design whose u limits bound anything is refused
  *        (DesignStatus::invalid_parameter): the rows would leave with the limit.
  */
-template<
-    size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typename T, size_t NT_max, size_t NXC, size_t NYC, size_t NDU, typename Estimator, typename Target, size_t NID,
-    size_t NH, size_t NYP>
-struct WithoutUnboundedRows<design::MPCResult<design::MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU, NU>, Estimator, Target, NID, NH, NYP>> {
-    using Full = design::MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU, NU>;   ///< The design's QP
-    using Rowless = design::MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU, 0>; ///< The same without its u rows
-    using Design = design::MPCResult<Full, Estimator, Target, NID, NH, NYP>;                   ///< The design
-    using Result = design::MPCResult<Rowless, Estimator, Target, NID, NH, NYP>;                ///< The design without the u rows
+template<MpcShape S, typename T, typename Estimator, typename Target>
+    requires(S.nuc == S.nu)
+struct WithoutUnboundedRows<design::MPCResult<design::MPCArtifacts<S, T>, Estimator, Target>> {
+    using Full = design::MPCArtifacts<S, T>;                          ///< The design's QP
+    using Rowless = design::MPCArtifacts<mpc_bounded_shape<S, 0>, T>; ///< The same without its u rows
+    using Design = design::MPCResult<Full, Estimator, Target>;        ///< The design
+    using Result = design::MPCResult<Rowless, Estimator, Target>;     ///< The design without the u rows
 
     /** @brief The design @p res without its u rows. */
     [[nodiscard]] static constexpr Result of(const Design& res) {

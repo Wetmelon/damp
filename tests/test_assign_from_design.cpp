@@ -69,21 +69,21 @@ constexpr auto kObserver = design::observer(
     design::ObserverPoles{0.3, 0.4}
 );
 
-static constinit PIDController<float>               pid = kPid;
-static constinit ADRCController<2, float>           adrc = kAdrc;
-static constinit ESO<2, float>                      eso = kEso;
-static constinit SMCController<float>               smc = kSmc;
-static constinit STSMCController<float>             stsmc = kStsmc;
-static constinit SmithPredictor<8, float>           smith = kSmith;
-static constinit PRController<float>                pr = kPr;
-static constinit LeadLagController<float>           lead = kLead;
-static constinit ExtremumSeekingController<float>   esc = kEsc;
-static constinit RepetitiveController<64, float, 0> rep = kRep;
-static constinit LowPass<2, float>                  lowpass = kLowPass;
-static constinit Biquad<float>                      notch = kNotch;
-static constinit FirstOrderSection<float>           highpass = kHighPass;
-static constinit Chirp<float>                       chirp = kChirp;
-static constinit FixedGainObserver<2, 1, 1, float>  observer = kObserver;
+static constinit PIDController<float>                                               pid = kPid;
+static constinit ADRCController<2, float>                                           adrc = kAdrc;
+static constinit ESO<2, float>                                                      eso = kEso;
+static constinit SMCController<float>                                               smc = kSmc;
+static constinit STSMCController<float>                                             stsmc = kStsmc;
+static constinit SmithPredictor<8, float>                                           smith = kSmith;
+static constinit PRController<float>                                                pr = kPr;
+static constinit LeadLagController<float>                                           lead = kLead;
+static constinit ExtremumSeekingController<float>                                   esc = kEsc;
+static constinit RepetitiveController<64, float, 0>                                 rep = kRep;
+static constinit LowPass<2, float>                                                  lowpass = kLowPass;
+static constinit Biquad<float>                                                      notch = kNotch;
+static constinit FirstOrderSection<float>                                           highpass = kHighPass;
+static constinit Chirp<float>                                                       chirp = kChirp;
+static constinit FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float> observer = kObserver;
 
 } // namespace
 
@@ -134,7 +134,7 @@ TEST_SUITE("assign from design") {
         static_assert(std::is_same_v<decltype(lp), LowPass<2, double>>);
         static_assert(std::is_same_v<decltype(bq), Biquad<double>>);
         static_assert(std::is_same_v<decltype(hp), FirstOrderSection<double>>);
-        static_assert(std::is_same_v<decltype(ob), FixedGainObserver<2, 1, 1, double>>);
+        static_assert(std::is_same_v<decltype(ob), FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>>);
         CHECK(pd.gains().Kp == doctest::Approx(2.0));
     }
 

@@ -221,9 +221,9 @@ TEST_SUITE("NaN/Inf policy") {
         RepetitiveController<16, float>    rep{design::RepetitiveResult<float>{}};
         SmithPredictor<8, float>           smith{design::SmithPredictorResult<float>{}};
         PRController<float, 3>             harm{design::PRResult<float, 3>{}};
-        auto                               lqi = LQI{design::LQIResult<2, 1, 1, float, 1>{}};
-        auto                               lqgi = LQGI{design::LQGIResult<2, 1, 1, 1, float, 2, 1>{}};
-        auto                               lqg = LQG{design::LQGResult<2, 1, 1, float, 2, 1>{}};
+        auto                               lqi = LQI{design::LQIResult<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, float>{}};
+        auto                               lqgi = LQGI{design::LQGIResult<LqShape{.nx = 2, .nu = 1, .ni = 1, .ny = 1, .nz = 1}, float, 2, 1>{}};
+        auto                               lqg = LQG{design::LQGResult<LqShape{.nx = 2, .nu = 1, .ny = 1}, float, 2, 1>{}};
         for (const float r : kEdges) {
             for (const float y : kEdges) {
                 CHECK(damp::isfinite(pid.step(r, y)));

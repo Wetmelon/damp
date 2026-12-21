@@ -1,0 +1,71 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+/**
+ * @file mpc_shape.hpp
+ * @brief Names the sizes of an MPC and the parts it holds, as one value:
+ *        `MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nz = 1}, float>`.
+ *
+ * A design call fills the shape of its `design::MPCResult` from the plant, the horizons, and the
+ * options, and `MPC law{res}` and `Law<kRes, T>` deduce it. A type written out names each size it
+ * sets, and leaves out the rest:
+ * @code
+ * MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 15, .nc = 5, .nz = 1}, float> law{}; // assigned a design at start-up
+ * @endcode
+ * `runtime_t<decltype(res), float>` names the same runtime from a result's type, with no shape
+ * written out.
+ */
+
+#include "damp/backend.hpp"
+#include "damp/holds.hpp" // IWYU pragma: export (MpcShape{…, .parts = Holds::point})
+
+namespace damp {
+
+/**
+ * @brief Names the sizes of an MPC and what it holds beyond its QP: the shape of a
+ *        `design::MPCResult`, of its QP (`design::MPCArtifacts`), and of the `MPC` that runs it.
+ *
+ * Each field is named where it is written, and a field left out is the design's without the option
+ * that sets it: `MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nz = 1, .nyc = 1}, float>`
+ * is an MPC on two states over 10 steps and 4 moves that holds its output at y_ref and bounds it,
+ * on the measured state.
+ *
+ * The disturbances have one name each: `nd` the disturbance states a filter estimates, `nm` the
+ * inputs a MeasuredDisturbance measures, and `ndm()` the two together, the channels [d̂; d] of the QP
+ * and the target.
+ */
+struct MpcShape {
+    size_t nx{};               ///< Plant states
+    size_t nu{};               ///< Inputs
+    size_t ny{};               ///< Outputs the QP predicts and weights: every row of the plant's C
+    size_t np{};               ///< Prediction horizon [steps]
+    size_t nc{};               ///< Control horizon [moves], 1 ≤ nc ≤ np
+    size_t nz{0};              ///< Outputs held at y_ref (0: a regulator, which takes no y_ref)
+    size_t nd{0};              ///< Disturbance states the filter estimates, a disturbance model's (0: none)
+    size_t nm{0};              ///< Measured-disturbance inputs, a MeasuredDisturbance's (0: none)
+    size_t nid{0};             ///< Input delay states per input, nid·nu states after the plant's (0: none)
+    size_t nuc{nu};            ///< Inputs with limits held: nu, or 0 on the Law of a `constexpr` design without an ActuatorLimits
+    size_t ndu{0};             ///< Inputs with a move limit: nu with an ActuatorRateLimits (0: none)
+    size_t nyc{0};             ///< Outputs with limits, an OutputLimits' (0: none)
+    size_t nxc{0};             ///< States with limits, a StateLimits' (0: none)
+    size_t nt_max{0};          ///< Rows held for the terminal set, the room an `InvariantSet<N>` names (0: none)
+    Holds  parts{Holds::none}; ///< What the law holds beyond its QP: `Holds::point`, an operating point (an OperatingPoint, or a linearization as the plant)
+
+    /** @brief The law's model: the plant's states, then the input delay states. */
+    [[nodiscard]] constexpr size_t nxl() const { return nx + (nid * nu); }
+
+    /** @brief The disturbance channels [d̂; d] of the QP and the target: the nd estimated, then the nm measured. */
+    [[nodiscard]] constexpr size_t ndm() const { return nd + nm; }
+
+    /** @brief Whether the law runs about an operating point. */
+    [[nodiscard]] constexpr bool about_point() const { return detail::has(parts, Holds::point); }
+
+    /** @brief Whether two shapes are the same. */
+    [[nodiscard]] constexpr bool operator==(const MpcShape&) const = default;
+};
+
+} // namespace damp

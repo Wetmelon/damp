@@ -7,7 +7,7 @@
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/matrix/colvec.hpp"
 
-using KF = damp::KalmanFilter<2, 1, 1, float, 2, 1>;
+using KF = damp::KalmanFilter<damp::ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>;
 
 bool kf_update(KF& kf, const damp::ColVec<1, float>& y) {
     kf.update(y);

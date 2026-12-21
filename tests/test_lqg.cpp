@@ -339,9 +339,9 @@ TEST_SUITE("LQG") {
             design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1}
         );
         static constinit LQG law{res.as<float>()}; // sizes and scalar deduced from the result
-        static_assert(std::is_same_v<decltype(law), LQG<2, 1, 1, float, FixedGainObserver<2, 1, 1, float>>>);
+        static_assert(std::is_same_v<decltype(law), LQG<LqShape{.nx = 2, .nu = 1, .ny = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>, float>>);
         // A double design does not narrow to the float default.
-        static_assert(std::is_same_v<decltype(LQG{res}), LQG<2, 1, 1, double, FixedGainObserver<2, 1, 1, double>>>);
+        static_assert(std::is_same_v<decltype(LQG{res}), LQG<LqShape{.nx = 2, .nu = 1, .ny = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>, double>>);
         CHECK(law.K(0, 0) == doctest::Approx(static_cast<float>(res.K(0, 0))));
     }
 
@@ -355,7 +355,7 @@ TEST_SUITE("LQG") {
         );
         REQUIRE(res.success);
         LQG law{res};
-        static_assert(std::is_same_v<decltype(law), LQG<2, 1, 1, double, FixedGainObserver<2, 1, 1, double>, 1>>);
+        static_assert(std::is_same_v<decltype(law), LQG<LqShape{.nx = 2, .nu = 1, .ny = 1, .nz = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>, double>>);
         ColVec<2>    x{};
         const ColVec r{0.5};
         for (int k = 0; k < 600; ++k) {

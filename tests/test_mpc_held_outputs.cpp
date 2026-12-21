@@ -104,7 +104,7 @@ TEST_SUITE("MPC held outputs") {
         const design::KalmanNoise noise{.Q = Matrix<2, 2>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 1e-6};
         const auto                art = design::mpc<20, 5>(kNoisyLags, both_weighed(), noise, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}, .walk = 1e-2});
         REQUIRE(art.success);
-        static_assert(decltype(MPC{art})::NDE == 1);
+        static_assert(decltype(MPC{art})::ND == 1);
         static_assert(std::is_same_v<decltype(MPC{art})::Preview, damp::array<ColVec<1>, 20>>); // r on the one held output
 
         MPC          law{art};
@@ -327,7 +327,7 @@ TEST_SUITE("MPC held outputs") {
         static_assert(std::is_same_v<decltype(design::state_feedback(*kLags, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::IntegralAction{.Q = 1.0, .outputs = {1}}, d).target), detail::SteadyStateTargetResult<2, 1, 1, 1, double>>);
         static_assert(std::is_same_v<decltype(design::detail::steady_state_target(*kLags, design::TrackedOutputs{{1}}, d)), detail::SteadyStateTargetResult<2, 1, 1, 1, double>>);
         //! A regulator with no measured d has no target: every output read, nothing held.
-        static_assert(std::is_same_v<decltype(design::state_feedback(*kLags, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1.0})), design::StateFeedbackResult<2, 1, double>>);
+        static_assert(std::is_same_v<decltype(design::state_feedback(*kLags, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1.0})), design::StateFeedbackResult<LqShape{.nx = 2, .nu = 1}, double>>);
         static_assert(std::is_same_v<decltype(design::mpc<10, 4>(*kLags, both_weighed()).target), detail::SteadyStateTargetResult<2, 1, 0, 0, double>>);
     }
 

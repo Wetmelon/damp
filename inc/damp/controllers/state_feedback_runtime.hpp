@@ -314,16 +314,16 @@ concept runs_filter = estimator_traits<Est>::present;
  *        installs a redesign of the same shape, each refused (false, nothing changed) when it needs
  *        a nonzero where the design has an exact 0.
  */
-template<size_t NX, size_t NU, typename U, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, size_t NYP>
-struct law_family<design::StateFeedbackResult<NX, NU, U, NI, NY, Observer, NZ, NID, NM, NDU, HO, NYP>> {
+template<LqShape S, typename U, typename Observer>
+struct law_family<design::StateFeedbackResult<S, U, Observer>> {
     template<typename T, typename Est, typename Store>
-    using with = StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO, NYP>; ///< StateFeedback with the filter @p Est on the store @p Store
+    using with = StateFeedback<S, Est, T, Store>; ///< StateFeedback with the filter @p Est on the store @p Store
     template<const auto& Res, typename T>
-    using dense = with<T, runtime_estimator_t<Observer, T>, HeldGains>; ///< On dense members
+    using dense = with<T, runtime_estimator_t<Observer, T>, held_gains_t<S.nc>>; ///< On dense members
     template<const auto& Res, typename T>
-    using tunable = with<T, typename filter_on_design<Res, T, Observer, false>::type, LqStore<Res, T, false>>; ///< On the design's nonzeros, as members
+    using tunable = with<T, typename filter_on_design<Res, T, Observer, Storage::members>::type, LqStore<Res, T, Storage::members>>; ///< On the design's nonzeros, as members
     template<const auto& Res, typename T>
-    using constant = with<T, typename filter_on_design<Res, T, Observer, true>::type, LqStore<Res, T, true>>; ///< On the design's nonzeros, as constants of the type
+    using constant = with<T, typename filter_on_design<Res, T, Observer, Storage::constants>::type, LqStore<Res, T, Storage::constants>>; ///< On the design's nonzeros, as constants of the type
 };
 
 /** @brief The kinds of LQ design, each named by the alias of StateFeedback that runs it. */
@@ -395,13 +395,41 @@ struct LQKindRefused : HeldGains {
 template<typename R, LQKind Kind>
 concept lq_design_not_of = state_feedback_result<R> && (lq_design_of<R>::kind != Kind);
 
-/** @brief The filter of a refused design's law of the shape of LQG or LQGI: a filter on the law's model (LQR and LQI have none). */
-template<typename R, typename D = lq_design_of<R>>
-using refused_lq_filter = FixedGainObserver<D::NXL, D::NU + D::NM, D::NY, typename D::Scalar, 0, HeldObserver<D::NXL, D::NU + D::NM, D::NY, typename D::Scalar, about_plant<(D::NYP > 0), D::NX, D::NU, D::NID>>>;
+/**
+ * @brief The shape of the filter of an LQ law of the shape @p S: on the law's model and inputs, about
+ *        the plant's point where the law runs about one (each operand a prvalue: g++ 13 has an
+ *        internal error on S passed to a function, or on an lvalue and a literal in one conditional)
+ */
+template<LqShape S>
+inline constexpr ObserverShape lq_filter_shape = ObserverShape{
+    .nx = S.nxl(),
+    .nu = S.nu + S.nm,
+    .ny = S.ny,
+    .nxp = (S.nyp > 0) ? size_t{S.nx} : size_t{0},
+    .nup = (S.nyp > 0) ? size_t{S.nu} : size_t{0},
+    .nidp = (S.nyp > 0) ? size_t{S.nid} : size_t{0},
+};
 
-/** @brief The integrators of a refused design's law of the shape of LQI or LQGI: the design's, at least one. */
-template<typename R>
-inline constexpr size_t refused_lq_integrators = lq_design_of<R>::NI > 0 ? lq_design_of<R>::NI : 1;
+/** @brief The filter of a refused design's law of the shape of LQG or LQGI: a filter on the law's model (LQR and LQI have none). */
+template<LqShape S, typename U>
+using refused_lq_filter = FixedGainObserver<lq_filter_shape<S>, U>;
+
+/**
+ * @brief The shape of a refused design's law of the alias of @p Kind: the design's @p s, with no
+ *        integrators and no held outputs for LQR and LQG, and for LQI and LQGI the design's
+ *        integrators, at least one, each on a held output; with no disturbance states, as its
+ *        filter (refused_lq_filter) has none.
+ */
+template<LQKind Kind>
+[[nodiscard]] consteval LqShape refused_lq_shape(LqShape s) {
+    const bool   integral = Kind == LQKind::lqi || Kind == LQKind::lqgi;
+    const size_t ni = (s.ni > 0) ? s.ni : 1;
+    s.ni = integral ? ni : 0;
+    s.nz = integral ? ni : 0;
+    s.nd = 0;
+    s.nc = 1; // the refusal's store holds one cap (LQKindRefused)
+    return s;
+}
 
 } // namespace detail
 

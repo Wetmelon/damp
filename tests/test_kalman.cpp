@@ -62,7 +62,7 @@ TEST_CASE("KalmanFilter from KalmanResult + fused step()") {
     const auto result = design::kalman(sys, design::KalmanNoise{.Q = 0.1, .R = 0.25});
     REQUIRE(result.success);
 
-    KalmanFilter<1, 1, 1, double, 1, 1> kf{result};
+    KalmanFilter<ObserverShape{.nx = 1, .nu = 1, .ny = 1}, double> kf{result};
     CHECK(kf.covariance()(0, 0) == doctest::Approx(result.P(0, 0)));
     CHECK(kf.model().A(0, 0) == doctest::Approx(0.95));
 
@@ -565,7 +565,7 @@ TEST_CASE("KalmanFilter fuses a second sensor of another size: update(y, C, R) a
     sys.Ts = 1.0;
 
     KalmanFilter kf{sys, {.Q = Matrix<2, 2, double>::zeros(), .R = 1.0}};
-    static_assert(std::is_same_v<decltype(kf), KalmanFilter<2, 1, 1, double, 2, 1>>);
+    static_assert(std::is_same_v<decltype(kf), KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>>);
     kf.predict(ColVec{0.0});
 
     // A 2-axis reading of the full state, y = I x + v, R = diag(1, 3): S = diag(2, 4),
@@ -882,7 +882,7 @@ TEST_CASE("kalman(sys, Ts, noise): a continuous plant and a noise density, again
     CHECK(res.P(1, 1) == doctest::Approx(0.13784428598747336).epsilon(1e-9));
 
     //! It deploys like any Kalman design, in float: the fixed gain on FixedGainObserver.
-    constexpr FixedGainObserver<2, 1, 1, float> filt{res.as<float>()};
+    constexpr FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float> filt{res.as<float>()};
     CHECK(filt.gains()(0, 0) == doctest::Approx(0.15876599438771183).epsilon(1e-5));
 
     //! A float plant designs in float.
@@ -990,14 +990,14 @@ TEST_CASE("A plant with no noise inputs takes noise on every state and reading: 
 }
 
 TEST_CASE("KalmanFilter(model, noise) reads a plant with no G or H as the designs do: G = I, H = I") {
-    //! It deduced KalmanFilter<…, 0, 0> and its 0 × 0 noise: a filter with no process noise and
+    //! It deduced KalmanFilter<ObserverShape{…, .nw = 0, .nv = 0}> and its 0 × 0 noise: a filter with no process noise and
     //! readings without noise, which design::kalman on the same plant and noise is not.
     constexpr StateSpace                        bare{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
     constexpr StateSpace<2, 1, 1, double, 2, 1> full{.A = bare.A, .B = bare.B, .C = bare.C, .Ts = 0.1};
     constexpr design::KalmanNoise<2, 1>         noise{.Q = diag(1e-3, 1e-2), .R = 0.05};
     KalmanFilter                                from_bare{bare, {.Q = diag(1e-3, 1e-2), .R = 0.05}};
     KalmanFilter                                from_full{full, noise};
-    static_assert(std::is_same_v<decltype(from_bare), KalmanFilter<2, 1, 1, double, 2, 1>>);
+    static_assert(std::is_same_v<decltype(from_bare), KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double>>);
     REQUIRE(from_bare.valid());
     for (int k = 0; k < 400; ++k) {
         const ColVec<1> y{std::sin(0.05 * k)};
