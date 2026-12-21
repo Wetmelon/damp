@@ -18,7 +18,6 @@
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/detail/masked_gains.hpp"
-#include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/toolbox/bounds.hpp"
 

@@ -13,6 +13,7 @@
 
 #include "damp/analysis/analysis.hpp"
 #include "damp/backend.hpp"
+#include "damp/design/model_result.hpp"
 #include "damp/design/status.hpp"
 #include "damp/filters/filters.hpp"
 #include "damp/math/math.hpp"

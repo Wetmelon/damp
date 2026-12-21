@@ -110,7 +110,6 @@
 #include "damp/detail/law.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/detail/mhe_design.hpp"
-#include "damp/estimation/kalman.hpp"
 #include "damp/estimation/mhe_shape.hpp"       // IWYU pragma: export
 #include "damp/estimation/mhe_types.hpp"       // IWYU pragma: export
 #include "damp/estimation/sqrt_covariance.hpp" // IWYU pragma: export
@@ -118,8 +117,6 @@
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
-#include "damp/matrix/solve.hpp"
-#include "damp/systems/state_space.hpp"
 #include "damp/toolbox/bounds.hpp" // IWYU pragma: export
 
 namespace damp {

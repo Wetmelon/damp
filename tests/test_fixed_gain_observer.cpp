@@ -8,12 +8,16 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/disturbance.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/estimation/detail/placed_filter.hpp" // IWYU pragma: keep (design::detail::solvable_for_innovation_gain)
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/observer.hpp"
+#include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/eigen.hpp"
@@ -22,7 +26,9 @@
 #include "damp/matrix/matrix_traits.hpp"
 #include "damp/matrix/solve.hpp"
 #include "damp/systems/discretization.hpp"
+#include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"
+#include "damp/toolbox/bounds.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"

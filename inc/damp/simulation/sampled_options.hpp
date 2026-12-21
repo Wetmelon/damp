@@ -19,7 +19,6 @@
 #include <cstdint>
 
 #include "damp/design/options.hpp"
-#include "damp/systems/operating_point.hpp" // design::OperatingPoint
 
 namespace damp::design {
 

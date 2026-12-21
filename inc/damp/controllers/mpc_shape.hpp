@@ -21,6 +21,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/holds.hpp" // IWYU pragma: export (MpcShape{…, .parts = Holds::point})
 
 namespace damp {

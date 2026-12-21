@@ -64,6 +64,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/masked_gains.hpp"
@@ -74,7 +75,6 @@
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/law.hpp"                        // IWYU pragma: export
 #include "damp/math/math.hpp"
-#include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/detail/point_plant.hpp"
 #include "damp/systems/operating_point.hpp"

@@ -12,6 +12,8 @@
  * SIL: servo_cascade_sil.cpp (same laws).
  */
 
+#include <cstddef>
+
 #include "damp/control.hpp"
 #include "servo_cascade_controller.hpp"
 

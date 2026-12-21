@@ -7,7 +7,6 @@
 // for bit, and their refusals.
 
 #include <cstddef>
-#include <limits>
 #include <type_traits>
 
 #include "damp/backend.hpp"

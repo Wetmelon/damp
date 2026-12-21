@@ -17,6 +17,7 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/filters/first_order_section.hpp"
 #include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"

@@ -74,6 +74,7 @@
 #include "damp/math/math.hpp"
 #include "damp/math/split_real.hpp"
 #include "damp/math/transforms.hpp"
+#include "damp/math/turns.hpp"
 #include "damp/matlab.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/motor/modulation.hpp"

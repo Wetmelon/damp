@@ -21,7 +21,6 @@
  * and its feedforward: control([y_ref,] [x_ref, u_ref,] d), step([y_ref,] [x_ref, u_ref,] d, x).
  */
 
-#include "damp/backend.hpp"
 #include "damp/controllers/detail/lq_law.hpp" // IWYU pragma: export
 #include "damp/controllers/detail/state_feedback_core.hpp"
 #include "damp/controllers/state_feedback_runtime.hpp" // IWYU pragma: export

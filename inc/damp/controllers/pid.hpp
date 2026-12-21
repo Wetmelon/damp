@@ -19,11 +19,13 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/holds.hpp" // IWYU pragma: export (PIController<float, Holds::point>)
 #include "damp/law.hpp"   // IWYU pragma: export
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/matrix.hpp"
 #include "damp/systems/operating_point.hpp" // IWYU pragma: export (operating_point() returns one)
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"

@@ -39,7 +39,6 @@
 #include "damp/design/plant_model.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/tracked_outputs.hpp"
-#include "damp/detail/law.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
 #include "damp/matrix/svd.hpp"

@@ -12,7 +12,6 @@
  */
 // IWYU pragma: private
 
-#include "damp/backend.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp::detail {

@@ -73,11 +73,13 @@
 #include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
 #include "damp/controllers/detail/smith_model.hpp"
 #include "damp/controllers/pid.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/pid_design.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/filters/detail/ring.hpp"
 #include "damp/law.hpp" // IWYU pragma: export

@@ -12,9 +12,7 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/repetitive_gains.hpp"
 #include "damp/design/detail/binomial.hpp"
-#include "damp/math/math.hpp"
 
 namespace damp::design::detail {
 

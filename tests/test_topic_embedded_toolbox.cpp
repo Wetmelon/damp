@@ -7,6 +7,7 @@
 // between the markers, and the checks after them hold what its comments say.
 
 #include <cmath>
+#include <cstdint>
 
 #include "damp/control.hpp"
 #include "doctest.h"

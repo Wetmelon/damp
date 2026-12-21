@@ -53,13 +53,12 @@
 #include <cstddef>
 #include <iterator>
 #include <tuple>
-#include <type_traits>
 
 #include "damp/backend.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
-#include "damp/design/status.hpp"
+#include "damp/design/options.hpp"
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
@@ -72,6 +71,7 @@
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/discretization.hpp"
 #include "damp/systems/dynamics.hpp"
 #include "damp/systems/model_concepts.hpp"
 #include "damp/systems/operating_point.hpp"

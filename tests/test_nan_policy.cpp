@@ -25,7 +25,6 @@
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/disturbance.hpp"
-#include "damp/design/qp.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/sensor_fusion.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"

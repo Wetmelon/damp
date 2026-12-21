@@ -44,7 +44,6 @@
  * @see "Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems" (Groves, 2013)
  */
 
-#include "damp/backend.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/navigation.hpp" // IWYU pragma: export
 #include "damp/math/geometry.hpp"

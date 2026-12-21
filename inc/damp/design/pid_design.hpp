@@ -56,6 +56,7 @@
 #include "damp/design/plant_model.hpp"
 #include "damp/design/poles.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/systems/state_space.hpp"

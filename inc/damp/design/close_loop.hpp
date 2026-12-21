@@ -22,7 +22,6 @@
 #include "damp/design/plant_model.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
-#include "damp/detail/law.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"

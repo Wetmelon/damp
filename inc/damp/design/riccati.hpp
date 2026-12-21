@@ -45,6 +45,7 @@
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/lqr_cost.hpp" // IWYU pragma: export
 #include "damp/design/lyapunov.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"

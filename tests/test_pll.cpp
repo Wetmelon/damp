@@ -14,6 +14,7 @@
 #include "damp/filters/sogi.hpp"
 #include "damp/math/math.hpp"
 #include "damp/math/transforms.hpp"
+#include "damp/math/turns.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "nonfinite.hpp"
 #include "ulps.hpp"

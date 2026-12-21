@@ -92,6 +92,7 @@
 #include "damp/simulation/solver.hpp"      // detail::step_count / grid_time
 #include "damp/systems/discretization.hpp" // design::InputDelay
 #include "damp/systems/model_concepts.hpp"
+#include "damp/systems/operating_point.hpp" // design::OperatingPoint
 #include "damp/systems/state_space.hpp"
 
 namespace damp::sim {

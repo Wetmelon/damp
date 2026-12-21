@@ -34,6 +34,7 @@
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/tracked_outputs.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/observer.hpp"

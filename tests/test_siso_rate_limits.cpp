@@ -29,6 +29,7 @@
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/matrix/matrix_traits.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/toolbox/bounds.hpp"

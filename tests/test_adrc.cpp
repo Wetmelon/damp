@@ -17,8 +17,10 @@
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
+#include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
+#include "damp/systems/transfer_function.hpp"
 #include "damp/systems/zpk.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS

@@ -31,6 +31,7 @@
 #include "damp/law.hpp"
 #include "damp/math/split_real.hpp"
 #include "damp/math/transforms.hpp"
+#include "damp/math/turns.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/state_space.hpp"
 

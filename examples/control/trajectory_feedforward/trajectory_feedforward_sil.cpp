@@ -14,6 +14,8 @@
  * trajectory_feedforward_sketch.cpp + trajectory_feedforward_controller.hpp.
  */
 
+#include <cstddef>
+
 #include "damp/workbench.hpp"
 #include "fmt/base.h"
 #include "fmt/core.h"

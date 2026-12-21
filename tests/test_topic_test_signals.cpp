@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <complex>
+#include <cstddef>
 
 #include "damp/control.hpp"
 #include "doctest.h"

@@ -23,7 +23,6 @@
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/pid_design.hpp"
-#include "damp/design/qp.hpp"
 #include "damp/design/tracked_outputs.hpp"
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/eso.hpp"

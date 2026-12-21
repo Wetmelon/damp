@@ -39,6 +39,7 @@
 #include "damp/backend.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/detail/masked_gains.hpp"
+#include "damp/matrix/matrix.hpp"
 
 namespace damp {
 namespace detail {

@@ -13,6 +13,7 @@
 #include <cmath>
 #include <vector>
 
+#include "damp/backend.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/simulation/hybrid.hpp"

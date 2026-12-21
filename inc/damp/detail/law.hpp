@@ -17,6 +17,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
 #include "damp/matrix/colvec.hpp"
+#include "damp/matrix/matrix.hpp"
 
 namespace damp {
 namespace detail {

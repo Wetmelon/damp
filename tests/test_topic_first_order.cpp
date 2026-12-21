@@ -6,6 +6,7 @@
 // The example on the site's page of the topic "First order": tools/gen_site.py shows the lines between the
 // markers, and the checks after them hold what its comments say.
 
+#include <algorithm>
 #include <cmath>
 
 #include "damp/control.hpp"

@@ -35,6 +35,7 @@
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/pid_design.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/estimation/mhe.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"

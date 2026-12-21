@@ -55,7 +55,6 @@
 #include "damp/design/tracked_outputs.hpp" // IWYU pragma: export
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/observer.hpp" // IWYU pragma: export
-#include "damp/matrix/matrix.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/toolbox/bounds.hpp" // IWYU pragma: export
 

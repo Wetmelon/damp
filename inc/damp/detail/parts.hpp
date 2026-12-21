@@ -25,7 +25,6 @@
  * A choice between two behaviors is a two-valued enum class named for the choice instead.
  */
 
-#include "damp/backend.hpp"
 
 namespace damp {
 

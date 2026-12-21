@@ -16,9 +16,9 @@
 #include "damp/backend.hpp"
 #include "damp/design/fopdt.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
-#include "damp/detail/convert.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/matrix.hpp"
 #include "damp/systems/operating_point.hpp" // IWYU pragma: export
 
 namespace damp::design {

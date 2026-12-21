@@ -493,7 +493,7 @@ template<typename U, typename T, size_t N>
  *
  * In a template, where the type of `x` is dependent, the member call needs `.template`. Call it
  * qualified, `damp::as<U>(x)`: a type's member `as` hides an unqualified `as` inside it. The other
- * free forms of member templates (`damp::block`, `damp::segment`, …) are in matrix/core.hpp.
+ * free forms of member templates (`mat::block`, `mat::segment`, …) are in matrix/core.hpp.
  */
 template<typename U, typename X>
 [[nodiscard]] constexpr decltype(auto) as(const X& x)

@@ -61,7 +61,7 @@
 #include "damp/design/riccati.hpp"
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
-#include "damp/detail/law.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/estimation/kalman_filter.hpp"   // IWYU pragma: export
 #include "damp/estimation/sqrt_covariance.hpp" // innovation_whitener
 #include "damp/math/complex.hpp"
@@ -75,6 +75,7 @@
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"
+#include "damp/toolbox/bounds.hpp"
 
 namespace damp {
 

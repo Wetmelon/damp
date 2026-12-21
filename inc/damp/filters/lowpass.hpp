@@ -13,7 +13,6 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/design/status.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/filters/biquad.hpp" // IWYU pragma: export
 #include "damp/filters/first_order_section.hpp"

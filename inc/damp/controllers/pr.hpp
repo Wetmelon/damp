@@ -72,6 +72,7 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/holds.hpp" // IWYU pragma: export (PRController<float, 1, void, Holds::handover>)
 #include "damp/law.hpp"   // IWYU pragma: export
 #include "damp/math/math.hpp"

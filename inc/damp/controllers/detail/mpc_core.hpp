@@ -26,6 +26,7 @@
 #include "damp/design/qp_types.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman_filter.hpp"

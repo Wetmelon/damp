@@ -7,6 +7,7 @@
 // MHE about an operating point (#336): checked against the same design on deviations by hand.
 
 #include "damp/design/disturbance.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/state_limits.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/mhe.hpp"

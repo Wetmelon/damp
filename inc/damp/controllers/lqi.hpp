@@ -21,7 +21,6 @@
  * track(u, y_ref, x) takes step's place and preloads the integrators, so the first step starts from u.
  */
 
-#include "damp/backend.hpp"
 #include "damp/controllers/detail/lq_law.hpp" // IWYU pragma: export
 #include "damp/controllers/detail/state_feedback_core.hpp"
 #include "damp/controllers/state_feedback_runtime.hpp" // IWYU pragma: export

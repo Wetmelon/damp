@@ -15,7 +15,6 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"

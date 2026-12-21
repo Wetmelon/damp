@@ -13,6 +13,7 @@
  * (detail::law_family, detail/law_family.hpp) and exports this header.
  */
 
+#include "damp/backend.hpp"
 #include "damp/detail/law.hpp"        // IWYU pragma: export
 #include "damp/detail/law_family.hpp" // IWYU pragma: export
 

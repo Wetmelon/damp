@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "damp/backend.hpp"
+#include "damp/design/status.hpp"
 #include "damp/estimation/excitation.hpp"
 #include "damp/estimation/frequency_response.hpp"
 #include "damp/filters/spectral.hpp"

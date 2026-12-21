@@ -25,7 +25,6 @@
 #include "damp/law.hpp"   // IWYU pragma: export
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/core.hpp"
-#include "damp/systems/detail/point_plant.hpp"
 
 namespace damp {
 

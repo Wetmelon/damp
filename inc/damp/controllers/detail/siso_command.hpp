@@ -17,6 +17,7 @@
 #include "damp/concepts.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/law.hpp"
+#include "damp/matrix/matrix.hpp"
 #include "damp/toolbox/bounds.hpp"
 
 namespace damp {

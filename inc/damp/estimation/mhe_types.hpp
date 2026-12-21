@@ -21,13 +21,13 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
-#include "damp/estimation/kalman.hpp"
 #include "damp/estimation/mhe_shape.hpp"       // IWYU pragma: export
 #include "damp/estimation/sqrt_covariance.hpp" // IWYU pragma: export
 #include "damp/law.hpp"                        // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/block.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/operating_point.hpp"
 #include "damp/toolbox/bounds.hpp" // IWYU pragma: export
 
 namespace damp {

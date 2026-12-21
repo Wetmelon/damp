@@ -18,6 +18,7 @@
 #include "damp/math/math.hpp"
 #include "damp/matlab.hpp"
 #include "damp/matrix/core.hpp"
+#include "damp/systems/discretization.hpp"
 #include "damp/systems/realization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
