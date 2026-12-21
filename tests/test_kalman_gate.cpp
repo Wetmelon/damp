@@ -258,6 +258,12 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         nan_q(2, 2) = runtime_nan<T>();
         CHECK_FALSE(moved.set_process_noise(indefinite));
         CHECK_FALSE(moved.set_process_noise(nan_q));
+        Matrix<3, 3, T> lopsided = Q2; // above the diagonal, where the factorization does not read
+        lopsided(0, 1) = T{5};
+        Matrix<3, 3, T> nan_above = Q2;
+        nan_above(0, 2) = runtime_nan<T>();
+        CHECK_FALSE(moved.set_process_noise(lopsided));
+        CHECK_FALSE(moved.set_process_noise(nan_above));
         CHECK(same_bits(moved.process_noise_covariance(), Q2));
         moved.predict(ColVec<1, T>{T{1}});
         built.predict(ColVec<1, T>{T{1}});

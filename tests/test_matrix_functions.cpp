@@ -469,6 +469,21 @@ TEST_SUITE("Matrix Functions") {
         CHECK((*cube)(1, 1) == doctest::Approx(729.0F));
     }
 
+    TEST_CASE("sin and cos keep their digits on states in unlike units") {
+        //! ‖A‖ is 1e8 in these units and 1 in balanced ones: doubling back from the first lost 8 digits.
+        const Matrix A{{0.3, 1e8}, {-1e-8, 0.4}};
+        const Matrix Ab{{0.3, 1.0}, {-1.0, 0.4}};
+        const auto   got = mat::sincos(A);
+        const auto   want = mat::sincos(Ab);
+        const double unit[2] = {1e8, 1.0};
+        for (std::size_t i = 0; i < 2; ++i) {
+            for (std::size_t j = 0; j < 2; ++j) {
+                CHECK(got.sin(i, j) == doctest::Approx(want.sin(i, j) * unit[i] / unit[j]).epsilon(1e-13));
+                CHECK(got.cos(i, j) == doctest::Approx(want.cos(i, j) * unit[i] / unit[j]).epsilon(1e-13));
+            }
+        }
+    }
+
     TEST_CASE("sincos / sin / cos consistency") {
         Matrix A = {
             {0.3, 0.1, 0.0},

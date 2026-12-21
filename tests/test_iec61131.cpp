@@ -313,6 +313,18 @@ TEST_SUITE("IEC61131-3 Function Blocks") {
         CHECK(ctd.CV == 0);
     }
 
+    TEST_CASE("a signed counter below 0 is due (Q := CV <= 0)") {
+        CTD<int32_t> ctd;
+        ctd.PV = -3;
+        CHECK(ctd(false, true));
+        CHECK(ctd.CV == -3);
+        CTUD<int32_t> ctud;
+        ctud.PV = -3;
+        ctud(false, false, false, true); // LD
+        CHECK(ctud.CV == -3);
+        CHECK(ctud.QD);
+    }
+
     TEST_CASE("CTUD Counter") {
         CTUD<uint32_t> ctud;
         ctud.PV = 3;

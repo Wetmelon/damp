@@ -320,7 +320,7 @@ template<size_t M, typename T>
  */
 template<size_t N, typename T>
 [[nodiscard]] constexpr damp::array<int, N> balance_exponents(const Matrix<N, N, T>& A) {
-    Matrix<N, N, T> mag{};
+    Matrix<N, N, scalar_type_t<T>> mag{}; // a complex A by its magnitudes
     for (size_t i = 0; i < N; ++i) {
         for (size_t j = 0; j < N; ++j) {
             mag(i, j) = damp::abs(A(i, j));

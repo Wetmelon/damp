@@ -37,7 +37,8 @@ namespace damp::design {
  *
  * A tolerance of +∞ (`damp::numeric_limits<double>::infinity()`) means "don't care": its weight is
  * 0. Every other one must be finite and positive, else the design returns
- * `DesignStatus::bad_weights`. An input at +∞ leaves `R` singular, which a discrete or sampled
+ * `DesignStatus::bad_weights`. So does a `.y_max` with an `InputDelay` on a plant whose D is not 0: y then
+ * depends on the delayed input, which this cost on the state and the command cannot weigh. An input at +∞ leaves `R` singular, which a discrete or sampled
  * plant takes (cheap control on that input) and the gain alone of a continuous plant refuses with
  * `DesignStatus::bad_weights`. The design is the one of the `LQRCost` with those weights, bit for bit: the same
  * gain, the same poles, and the same runtime. It means the same on a continuous plant, its weights

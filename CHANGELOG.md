@@ -47,6 +47,10 @@ and [known limitations](docs/known_limitations.md)).
 - Moving a PID's operating point, or its setpoint weight `c`, gives no derivative kick with `c` other than 1.
 - The orientation `ComplementaryFilter` keeps its heading near ±90° of pitch, where it turned accelerometer noise into heading.
 - `norm_hinf` finds a resonance narrower than its Hamiltonian's eigenvalues resolve, and is no success where the scalar cannot evaluate the peak: in float a damping ratio of 1e-5 read a fraction of its peak as the norm.
+- `set_process_noise(Q)` refuses a Q that is not symmetric or has a NaN above its diagonal, as the filters' constructors do.
+- A PRBS whose `clock_period` is a whole number of samples no longer runs some chips one sample long.
+- `mat::sin`, `mat::cos`, and `mat::sincos` balance the matrix first, so states in unlike units keep their digits.
+- `plc::CTD` and `plc::CTUD` signal a count below 0 as due, as IEC 61131-3 has it.
 - `set_operating_point` on a filter (`FixedGainObserver`, `KalmanFilter`, `MHE`) or a law on one keeps the estimate where it was in float under fast-math, where it rounded it at the point's resolution, up to 2.4e-4 at a point of 4096.
 - An LQ law built from a design whose filter has a matrix entry that is not finite is not `valid()`, as its filter is not; it used to run on that filter.
 

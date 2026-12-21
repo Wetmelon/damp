@@ -258,6 +258,22 @@ TEST_SUITE("Excitation Runtime") {
         CHECK(std::abs(p.step(1e30)) == doctest::Approx(1.0));
     }
 
+    TEST_CASE_TEMPLATE("a PRBS chip of whole samples lasts that many, whatever the sum of the periods rounds to", T, float, double) {
+        for (const int per_chip : {3, 7, 10, 30, 100}) {
+            CAPTURE(per_chip);
+            const T    Ts = static_cast<T>(1e-3);
+            const auto design = design::prbs(design::PRBSSpec<T>{.amplitude = T{1}, .lfsr_order = 5, .clock_period = static_cast<T>(per_chip * 1e-3)}, Ts);
+            REQUIRE(design.success);
+            PRBS<T> p{design};
+            int     samples = 0;
+            while (!p.done() && samples < 10000) {
+                static_cast<void>(p.step());
+                ++samples;
+            }
+            CHECK(samples == 31 * per_chip);
+        }
+    }
+
     TEST_CASE("a PRBS with no design is done and gives 0, as the other signals are (#516)") {
         //! done() was false for ever, and step(t) gave the default configuration's level.
         PRBS<float> none{};

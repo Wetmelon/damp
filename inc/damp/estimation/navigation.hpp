@@ -150,7 +150,7 @@ template<typename T>
  * @param q         Orientation, body to navigation frame, as every attitude filter and InsState give it.
  * @param frame     Navigation frame of @p q (default: NED).
  * @param body_axis Direction in the body frame, of any length (default: +x, forward).
- * @return The heading [rad]. 0 for an axis that is vertical.
+ * @return The heading [rad]. An axis within rounding of vertical has none, and gives any angle.
  */
 template<typename T>
 [[nodiscard]] constexpr T heading(const Quaternion<T>& q, NavFrame frame = NavFrame::NED, const Vec3<T>& body_axis = Vec3<T>{T{1}, T{0}, T{0}}) {

@@ -342,7 +342,7 @@ public:
 /**
  * @brief Counts rising edges down from a preset and signals when the count reaches 0 (the CTD down-counter).
  *
- * LD loads CV with PV. The output Q is true while CV = 0, and CV stops at 0.
+ * LD loads CV with PV. The output Q is true while CV ≤ 0, and CV stops at 0.
  */
 template<typename T = uint32_t>
 class CTD {
@@ -365,7 +365,7 @@ public:
         } else if (cd_edge && CV > 0) {
             --CV; // floored at 0 (PVmin); no unsigned wrap
         }
-        Q = (CV == 0); // per IEC, Q := (CV <= 0) evaluated every invocation
+        Q = (CV <= 0); // per IEC, evaluated every invocation: a signed CV loaded with a PV below 0 is due too
         return Q;
     }
 
@@ -381,7 +381,7 @@ public:
  * @brief Counts rising edges up and down and signals at the preset and at 0 (the CTUD up-down counter).
  *
  * R sets CV to 0 and LD loads it with PV, R first. Simultaneous edges on CU and CD
- * cancel. QU is true while CV ≥ PV and QD while CV = 0.
+ * cancel. QU is true while CV ≥ PV and QD while CV ≤ 0.
  */
 template<typename T = uint32_t>
 class CTUD {
@@ -419,7 +419,7 @@ public:
         }
 
         QU = (CV >= PV); // per IEC, outputs are evaluated every invocation
-        QD = (CV == 0);
+        QD = (CV <= 0);
     }
 
     /** @brief Sets the count to 0 and clears the remembered inputs. */

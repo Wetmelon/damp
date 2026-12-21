@@ -499,13 +499,13 @@ inline constexpr bool noise_factor_is_triangular = (NW >= NX);
 
 /**
  * @brief process_noise_factor() into @p Gamma, for a setter: false, and Gamma unchanged, when G is
- *        not finite or Q is not positive semidefinite and finite. Q is factored once.
+ *        not finite or Q is not symmetric, positive semidefinite, and finite. Q is factored once.
  */
 template<size_t NX, size_t NW, typename T>
 [[nodiscard]] constexpr bool process_noise_factor(const Matrix<NX, NW, T>& G, const Matrix<NW, NW, T>& Q, Matrix<NX, noise_factor_columns<NX, NW>, T>& Gamma) {
     Matrix<NW, NW, T> Lq{};
     const bool        finite_G = mat::all_of(G, [](T v) { return damp::isfinite(v); });
-    if (!finite_G || !semidefinite_factor(Q, Lq)) {
+    if (!finite_G || !symmetric_finite(Q) || !semidefinite_factor(Q, Lq)) {
         return false;
     }
     Matrix<NX, NW, T> GL = G * Lq;

@@ -929,9 +929,9 @@ public:
      * | measured state | none | [y_ref; x] | u = F y_ref − Kx |
      * | measured state, integrators | ξ | [y_ref; x] | u |
      * | filter | x̂(k\|k) − M·y | [y_ref; y] | u |
-     * | filter, disturbance model | [x̂; d̂](k\|k) − M·y | [y_ref; y] | u |
+     * | filter, disturbance model | [x̂(k\|k); d̂(k\|k)] − M·y | [y_ref; y] | u |
      * | filter, integrators | [x̂(k\|k−1); ξ; u_prev] | [y_ref; y] | u |
-     * | filter, integrators, disturbance model | [x̂; d̂](k\|k−1), ξ, u_prev | [y_ref; y] | u |
+     * | filter, integrators, disturbance model | [x̂(k\|k−1); d̂(k\|k−1); ξ; u_prev] | [y_ref; y] | u |
      *
      * With input delay states, x is the law's model [x; v(k−1); …], the state of the delayed plant the
      * loop closes on. With late readings (an OutputDelay) x̂ is the filter's model, their delay states

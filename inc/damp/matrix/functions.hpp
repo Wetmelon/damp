@@ -1080,13 +1080,7 @@ template<typename T, size_t N>
     if (!mat::all_of(A, [](const T& v) { return detail::is_finite_entry(v); })) {
         return damp::nullopt;
     }
-    Matrix<N, N, scalar_type_t<T>> mag{};
-    for (size_t i = 0; i < N; ++i) {
-        for (size_t j = 0; j < N; ++j) {
-            mag(i, j) = damp::abs(A(i, j));
-        }
-    }
-    auto   e = detail::balance_exponents(mag);
+    auto   e = detail::balance_exponents(A);
     Matrix I = Matrix<N, N, T>::identity();
     Matrix A_scaled = detail::balanced(A, e);
     size_t s = 0;
@@ -1287,12 +1281,16 @@ struct TrigPair {
  * odd(2X) = 2·odd(X)·even(X), even(2X) = 2·even(X)² − I, identities shared by both pairs. A small
  * A takes s = 0 and its series, so sinh(A) ≈ A keeps its relative accuracy; the difference
  * (exp(A) − exp(−A))/2 cancels to eps/‖A‖. The odd part is skipped when @p with_odd is false.
+ * A is balanced first (exact, powers of two), so s, and the digits the doubling loses with it, does
+ * not depend on the units of each state.
  */
 template<typename T, size_t N>
 [[nodiscard]] constexpr TrigPair<T, N> trig_pair(const Matrix<N, N, T>& A, T sigma, bool with_odd) {
+    damp::array<int, N>   e = balance_exponents(A);
+    const Matrix<N, N, T> Ab = balanced(A, e);
     const Matrix<N, N, T> I = Matrix<N, N, T>::identity();
-    const size_t          s = trig_scale_exponent(A);
-    const Matrix<N, N, T> X = expm_div_pow2(A, s); // halve A itself: a scalar 2⁻ˢ is subnormal past s = 126 (float) and FTZ zeroes it
+    const size_t          s = trig_scale_exponent(Ab);
+    const Matrix<N, N, T> X = expm_div_pow2(Ab, s); // halve A itself: a scalar 2⁻ˢ is subnormal past s = 126 (float) and FTZ zeroes it
     const Matrix<N, N, T> X2 = X * X;
 
     TrigPair<T, N>  out{X, I};
@@ -1319,7 +1317,10 @@ template<typename T, size_t N>
         }
         out.even = (out.even * out.even * T{2}) - I;
     }
-    return out;
+    for (int& exponent : e) {
+        exponent = -exponent;
+    }
+    return {.odd = balanced(out.odd, e), .even = balanced(out.even, e)}; // f(A) = D·f(D⁻¹AD)·D⁻¹
 }
 
 /**

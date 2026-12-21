@@ -1379,6 +1379,9 @@ def check_links() -> None:
     for name, text in pages.items():
         for href in re.findall(r'href="([^"]+)"', text):
             href = html.unescape(href)
+            repo = re.match(re.escape(GITHUB) + r"/(?:blob|tree)/main/([^#]+)", href)
+            if repo and not (ROOT / repo.group(1)).exists():
+                warn(f"{name} links to {repo.group(1)}, which is no file of the repository")
             if re.match(r"^(https?:|mailto:|javascript:)", href) or href == "#" or href.startswith("vendor/") or href.endswith((".css", ".zip", ".tar.gz", ".js", ".svg", ".md", ".txt")):
                 continue
             path, _, frag = href.partition("#")

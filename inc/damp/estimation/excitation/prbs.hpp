@@ -280,7 +280,9 @@ public:
         const T out = output_from_state(state_);
         elapsed_chip_time_ += Ts_;
 
-        while (elapsed_chip_time_ >= spec_.clock_period && !done()) {
+        // a clock_period of whole samples is reached in rounding: a sum just short of it is not one more sample
+        const T due = spec_.clock_period - (Ts_ / T{64});
+        while (elapsed_chip_time_ >= due && !done()) {
             elapsed_chip_time_ -= spec_.clock_period;
             state_ = detail::prbs_advance(state_, spec_.lfsr_order);
             ++chips_generated_;

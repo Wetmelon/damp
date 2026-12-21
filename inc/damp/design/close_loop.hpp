@@ -697,7 +697,7 @@ constexpr DesignStatus place_closed_point(
  * delay more than the model.
  *
  * @note Compare with MATLAB®'s `d2d(feedback(G * C, 1), N * Ts)`.
- * @see Cascade, which runs a SISO outer law around a SISO inner one, both at one period
+ * @see Cascade, which runs a SISO outer law around a SISO inner one, at one period or on one tick in N
  */
 template<PlantModel P, typename Inner, typename... Opts>
 [[nodiscard]] constexpr auto close_loop(const P& plant, const Inner& inner, const Opts&... opts) {
