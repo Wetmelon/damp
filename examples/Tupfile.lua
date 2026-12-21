@@ -40,6 +40,7 @@ local product_dirs = {
     'control/grid_sync',
     'control/servo_cascade',
     'control/trajectory_feedforward',
+    'control/scheduled_speed',
     'estimation/eskf',
     'estimation/ins_navigator',
     'estimation/encoder_velocity',
