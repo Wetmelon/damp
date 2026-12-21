@@ -26,6 +26,7 @@
 #include "damp/design/qp_types.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
@@ -107,25 +108,62 @@ struct FreeMove {
 };
 
 /**
+ * @brief Where an explicit MPC's solver @p Solver holds its table: a member (HeldValue) for a
+ *        piecewise-affine law named as the solver (PiecewiseAffineLaw), or a constant of the type
+ *        for a `constexpr` design's Law, which names it TypeConstant<kTable>
+ */
+template<typename Solver>
+struct explicit_table_slot {
+    using type = HeldValue<Solver>; ///< A member
+    using Table = Solver;           ///< The table
+};
+
+/** @brief A `constexpr` design's table, a constant of the type. */
+template<const auto& V>
+struct explicit_table_slot<TypeConstant<V>> {
+    using type = TypeConstant<V>;                    ///< The type's
+    using Table = damp::remove_cvref_t<decltype(V)>; ///< The table
+};
+
+/**
  * @brief Whether @p Solver is a piecewise-affine law of NTH parameters (PiecewiseAffineLaw, design::explicit_mpc's),
- *        which an MPC evaluates at θ in place of solving its QP
+ *        held or a constant of the type, which an MPC evaluates at θ in place of solving its QP
  */
 template<typename Solver, size_t NTH, typename T>
-concept piecewise_affine_solver = requires(const Solver& s, const ColVec<NTH, T>& theta) {
-    requires Solver::parameters == NTH;
+concept piecewise_affine_solver = requires(const typename explicit_table_slot<Solver>::Table& s, const ColVec<NTH, T>& theta) {
+    requires explicit_table_slot<Solver>::Table::parameters == NTH;
     s.evaluate(theta);
 };
 
-/** @brief An explicit MPC's QP: its piecewise-affine law, which nothing prepares. */
-template<typename Law>
+/** @brief An explicit MPC's QP: its piecewise-affine law, a member or a constant of the type, which nothing prepares. */
+template<typename Solver>
 struct ExplicitMove {
-    Law solver{}; ///< The regions and their maps
+    using Slot = explicit_table_slot<Solver>::type; ///< Where the table is held
+
+    [[no_unique_address]] Slot table{}; ///< The regions and their maps
 
     constexpr ExplicitMove() = default;
 
-    /** @brief Holds @p law. */
-    constexpr explicit ExplicitMove(const Law& law) : solver(law) {}
+    /** @brief Holds @p law, or nothing where the table is the type's. */
+    constexpr explicit ExplicitMove(const Solver& law) {
+        if constexpr (Slot::constant) {
+            static_cast<void>(law);
+        } else {
+            table.set(law);
+        }
+    }
 };
+
+/** @brief The solver @p Solver of an explicit MPC's law from the design's table @p regions: in its room (PiecewiseAffineLaw::fitted), or none where the table is the type's. */
+template<typename Solver, typename Regions>
+[[nodiscard]] constexpr Solver explicit_policy(const Regions& regions) {
+    if constexpr (explicit_table_slot<Solver>::type::constant) {
+        static_cast<void>(regions);
+        return Solver{};
+    } else {
+        return Solver::fitted(regions);
+    }
+}
 
 /**
  * @brief Runtime constrained MPC controller (fixed per-tick iteration budget)
@@ -805,15 +843,21 @@ public:
 
     /** @brief The solver policy on this law's QP, sized (WarmStartActiveSetSolver::On by default), with its warm start and factor. A law without a limit solves no QP and has none. */
     [[nodiscard]] constexpr auto& qp_solver()
-        requires(!kFree)
+        requires(!kFree && !kExplicit)
     {
         return qp_.solver;
     }
     /** @brief The same, read only. */
     [[nodiscard]] constexpr const auto& qp_solver() const
-        requires(!kFree)
+        requires(!kFree && !kExplicit)
     {
         return qp_.solver;
+    }
+    /** @brief An explicit MPC's piecewise-affine law, read only: its regions, their maps, and its range, a constant of the type on a `constexpr` design's Law. */
+    [[nodiscard]] constexpr const auto& qp_solver() const
+        requires(kExplicit)
+    {
+        return qp_.table.value();
     }
 
     // ---- operating point ----------------------------------------------------------------
@@ -1241,8 +1285,8 @@ private:
         for (size_t jm = 0; jm < NC; ++jm) {
             u_target_[jm] = input_target_of(u_t);
         }
-        ColVec<Solver::parameters, T> theta{detail::unfilled};
-        const auto&                   u_prev = less_point_u(applied_.applied);
+        ColVec<NXL + NU + NDM + NREF, T> theta{detail::unfilled};
+        const auto&                      u_prev = less_point_u(applied_.applied);
         for (size_t i = 0; i < NXL; ++i) {
             theta(i) = x(i);
         }
@@ -1256,7 +1300,7 @@ private:
         for (size_t k = 0; k < NREF; ++k) {
             theta(NXL + NU + NDM + k) = r(k);
         }
-        const auto lookup = qp_.solver.evaluate(theta);
+        const auto lookup = qp_.table.value().evaluate(theta);
         last_qp_status_ = lookup.status;
         last_iterations_ = 0;
         last_cost_ = T{0};

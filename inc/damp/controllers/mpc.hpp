@@ -949,7 +949,7 @@ struct ExplicitMPCResult;
  * | `state_estimate()` | the estimate of the model's state, with the delay states of an `InputDelay` after the plant's | an estimator |
  * | `disturbance_estimate()` | the estimate d̂ of the disturbance | a disturbance model |
  * | `estimator` | the `FixedGainObserver` that estimates the state. Retune it with `estimator.set_gains(M)`, restart it with `estimator.reset(x0)` | an estimator; an empty `NoEstimator` otherwise |
- * | `qp_solver()` | the solver, with its warm start. `qp_solver().reset()` drops that | except on the `Law` of a design with no limits, which solves no QP |
+ * | `qp_solver()` | the solver, with its warm start. `qp_solver().reset()` drops that. An explicit MPC's is its `PiecewiseAffineLaw`, read only | except on the `Law` of a design with no limits, which solves no QP |
  * | `last_qp_status()` | how the last solve ended (`QPStatus`): `Success`; `MaxIterations`, the budget ran out; `Infeasible`; `Degenerate` or `NonFinite`, the numbers broke down; or `Refused`, a law with no design | Always |
  * | `last_iterations()` | the iterations of the last solve | Always |
  * | `last_cost()` | the QP's objective at the last solve | Always |
@@ -1016,12 +1016,13 @@ public:
      *        table in the QP solver's place, `MPC law{ex};`.
      *
      * A failed explicit design leaves the law invalid, and does not compile when it is
-     * constant-evaluated.
+     * constant-evaluated. A table that does not fit the law's room leaves it no region, and every
+     * tick holds its input (QPStatus::Refused).
      */
-    template<typename Observer>
-        requires(detail::mpc_estimator_traits<Estimator>::template built_from<Observer>)
-    constexpr explicit MPC(const design::ExplicitMPCResult<design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult>, Solver>& result)
-        : Core(with_regions_status(result), result.regions) {}
+    template<typename Observer, typename Regions>
+        requires(detail::mpc_estimator_traits<Estimator>::template built_from<Observer> && Core::kExplicit)
+    constexpr explicit MPC(const design::ExplicitMPCResult<design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult>, Regions>& result)
+        : Core(with_regions_status(result), detail::explicit_policy<Solver>(result.regions)) {}
 
     /** @brief Takes the measurement @p m: the plant's state, or its outputs with an estimator. */
     constexpr void update(const ColVec<NYM, T>& m) { Core::update(m); }
