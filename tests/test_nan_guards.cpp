@@ -782,7 +782,7 @@ TEST_SUITE("NaN guards") {
             FixedGainObserver observer{kalman};
             KalmanFilter      filter{kalman};
             ESO               disturbance{eso};
-            check(observer, bad, [](auto& o) { o.reset(ColVec<1, T>{}); }); // reset() alone keeps the estimate
+            check(observer, bad, [](auto& o) { o.reset(ColVec<1, T>{}); }); // reset(x0) to a start of the test's own, as the others
             check(filter, bad, [](auto& k) { k.reset(ColVec<1, T>{}, Matrix<1, 1, T>::identity()); });
             check(disturbance, bad, [](auto& z) { z.reset(); });
         }

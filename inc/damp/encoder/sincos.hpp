@@ -13,34 +13,38 @@
  * Resolvers, analog (1 Vpp) sin/cos encoders, and sin/cos linear scales all deliver
  * two quadrature channels @f$ (\sin\phi,\ \cos\phi) @f$ whose phase @f$ \phi @f$
  * is the position within one signal period (one turn of a 1-speed resolver, one line
- * of an encoder, one pitch of a scale). Decoding is two independent steps:
+ * of an encoder, one pitch of a scale). Decoding takes two steps:
+ * - the fine phase: `decode_sincos` trims the channels and takes
+ *   @f$\operatorname{atan2}@f$, which gives the fraction of a period and the signal's
+ *   amplitude, to detect a lost signal. It keeps no state.
+ * - the period count, which period the axis is in, kept exact as a `SplitReal`.
+ *   `combine_quadrature` merges a hardware quadrature counter (the comparator square
+ *   waves on a timer, 4 counts per period) with the fine phase, at any speed: the usual
+ *   choice for an encoder or a scale of many periods. A `PhaseUnwrapper` counts periods
+ *   from successive phases alone, while the axis moves less than half a period between
+ *   samples: right for a resolver, with one period per turn, and wrong for a 2048-line
+ *   encoder at speed.
  *
- * 1. Fine phase — @ref damp::decode_sincos trims the channels and takes
- *    @f$ \operatorname{atan2} @f$: the fraction of a period, plus the signal amplitude
- *    for loss-of-signal detection. Stateless.
- * 2. Period count — which period the axis is in, kept as a @ref damp::SplitReal "SplitReal":
- *    - @ref damp::combine_quadrature merges a hardware quadrature counter (the comparator
- *      square waves on a timer, 4 counts per period) with the fine phase. Works at any
- *      speed; the usual choice for multi-period encoders and scales.
- *    - @ref damp::PhaseUnwrapper (encoder/unwrap.hpp) counts periods from successive phases alone. Valid while the
- *      axis moves less than half a period between samples — fine for a resolver
- *      (one period per turn), not for a 2048-line encoder at speed.
+ * The result is a measurement. Pass it to an `EncoderTracker`, or a Kalman filter, for
+ * a smooth angle and speed between samples.
  *
- * The result is a measurement. Pass it to an EncoderTracker (or a Kalman filter)
- * for a smooth angle and speed between samples:
- *
+ * @par Example
  * @code
- * const auto s   = decode_sincos(adc_sin, adc_cos, cal);    // fine phase
- * const auto pos = combine_quadrature(timer_count, s.frac); // absolute, in periods
- * tracker.predict(dt);
- * tracker.update(pos, dt);
+ * // A 1-speed resolver, its carrier demodulated into two ADC readings, counted in turns
+ * constexpr SinCosCalibration<float> kTrim{.sin_gain = 1.02f, .sin_offset = 0.01f};
+ * PhaseUnwrapper<float>              turns;
+ * bool                               signal_lost = false;
+ *
+ * SplitReal<float> resolver_turns(float adc_sin, float adc_cos) { // each tick
+ *     const auto s = decode_sincos(adc_sin, adc_cos, kTrim);
+ *     signal_lost = s.amplitude < 0.5f; // about 1 on a good signal
+ *     return signal_lost ? turns.position() : turns.update(s.frac);
+ * }
  * @endcode
  *
- * A resolver's excitation carrier is assumed demodulated upstream (synchronous
- * rectification / S&H at the carrier peak), the usual RDC front end; sin/cos encoders
- * and scales are baseband already.
- *
- * `constexpr`, allocation-free, embeddable.
+ * A resolver's excitation carrier is demodulated before this header, by synchronous
+ * rectification or by sampling at the carrier's peak, as a resolver-to-digital
+ * converter's front end does. Sin/cos encoders and scales are at baseband already.
  *
  * @see Analog Devices AN-263 / the AD2S resolver-to-digital converter tracking loop.
  * @see Heidenhain, "Interfaces of HEIDENHAIN Encoders" — 1 Vpp sin/cos signals and
@@ -90,10 +94,18 @@ struct SinCosSample {
  * carrier of a resolver is demodulated before this function, for example by sampling at the carrier's peak.
  *
  * @code
- * const auto s   = decode_sincos(adc_sin, adc_cos, cal);    // the phase
- * const auto pos = combine_quadrature(timer_count, s.frac); // the absolute position, in periods
- * tracker.predict(dt);                                      // an EncoderTracker, for the speed
- * tracker.update(pos, dt);
+ * // A sin/cos encoder whose zero crossings clock a hardware counter, 4 counts a period, at 10 kHz
+ * constexpr double                   kTs = 1e-4; // [s]
+ * constexpr SinCosCalibration<float> kTrim{.cos_gain = 0.98f};
+ * static constinit EncoderTracker    tracker{design::encoder_tracker({.natural_frequency = 500.0}, kTs).as<float>()};
+ *
+ * float speed(float adc_sin, float adc_cos, int64_t timer_count) { // each tick, in periods a second
+ *     const auto s = decode_sincos(adc_sin, adc_cos, kTrim);        // the phase in the period
+ *     const auto pos = combine_quadrature(timer_count, s.frac);     // the absolute position, in periods
+ *     tracker.predict(static_cast<float>(kTs));
+ *     tracker.update(pos, static_cast<float>(kTs));
+ *     return tracker.omega();
+ * }
  * @endcode
  *
  * @param sin_raw Reading of the sine channel.

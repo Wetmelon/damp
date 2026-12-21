@@ -44,22 +44,22 @@
  *
  * The integer phase-lead m pre-applies the correction a few samples early to
  * offset plant transport lag. The design takes it as a time, the spec's lead in seconds, and
- * rounds it to whole samples, m = round(lead/Ts), reported as RepetitiveConfig::lead_samples.
+ * rounds it to whole samples, m = round(lead/Ts), reported as RepetitiveGains::lead_samples.
  *
- * @see S. Hara, Y. Yamamoto, T. Omata, M. Nakano, "Repetitive Control System: A
- *      New Type Servo System for Periodic Exogenous Signals," IEEE TAC 33(7),
- *      1988, https://doi.org/10.1109/9.1274
+ * @see "Repetitive control system: a new type servo system for periodic exogenous signals"
+ *      (Hara, Yamamoto, Omata & Nakano, 1988), IEEE Trans. Automatic Control 33(7),
+ *      doi:10.1109/9.1274
  */
 
 
 #include "damp/backend.hpp" // damp::array
 #include "damp/controllers/detail/repetitive_gains.hpp"
-#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/detail/repetitive_rules.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/filters/detail/ring.hpp"
+#include "damp/law.hpp"                        // IWYU pragma: export
 #include "damp/math/math.hpp"                  // damp::finite_positive
 #include "damp/matrix/matrix_traits.hpp"       // scalar_type_t
 #include "damp/systems/detail/delay_split.hpp" // nearest_samples
@@ -390,9 +390,10 @@ template<size_t M2, typename T, size_t M>
  *
  * @code
  * constexpr double kTs = 1e-4;
- * static constexpr auto kRep = design::repetitive({.w0 = 2.0 * pi * 50.0}, kTs); // 50 Hz at 10 kHz
+ * constexpr double kGrid = 2.0 * damp::numbers::pi_v<double> * 50.0; // 50 Hz [rad/s]
+ * static constexpr auto kRep = design::repetitive({.w0 = kGrid}, kTs); // at 10 kHz: N = 200
  * static constinit Law<kRep, float> rep;
- * // each tick:
+ * // each tick, beside base, the loop's own law (a PI, a PR):
  * const float base_u = base.step(r, y);
  * const float u = clamp(base_u + rep.step(r - y), lo, hi);
  * rep.back_calculate(u, base_u); // what the plant received, and the base's command

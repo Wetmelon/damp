@@ -56,14 +56,37 @@ namespace design {
  * @f]
  * a1 and a2 are the coefficients of the denominator, as in MATLAB®, and the recursion subtracts them.
  * Some filter libraries store the negated values: negate a1 and a2 for them.
+ *
+ * Beside the taps it carries three sums, which Biquad runs on: the numerator and the denominator at z = 1,
+ * b_dc = b0 + b1 + b2 and a_dc = 1 + a1 + a2, and 1 − a2, the poles' distance in radius from the unit circle
+ * (1 − r² for a pair). Far below the sample rate the taps are near 1 and 2, and hold these small sums only to
+ * ε. The designs form them without the taps' rounding, and `as<U>()` rounds each once, so the section keeps its
+ * gain at DC and its poles in float.
+ *
+ * Taps of your own need no sums: leave all three out, and the section forms them from the taps. It does the
+ * same where a sum disagrees with its taps by more than rounding, as after you change a tap of a design.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr design::BiquadResult<double> kMine{.b0 = 0.1, .b1 = 0.2, .b2 = 0.1, .a1 = -1.0, .a2 = 0.4, .Ts = kTs};
+ * static constinit Law<kMine, float> mine; // each tick: y = mine.step(x);
+ * @endcode
  */
 template<typename T = float>
 struct [[nodiscard]] BiquadResult {
-    T b0{0}, /**< Coefficient of x[n] */ b1{0}, /**< Coefficient of x[n−1] */ b2{0}, /**< Coefficient of x[n−2] */ a1{0}, /**< Coefficient of z⁻¹ in the denominator 1 + a1·z⁻¹ + a2·z⁻²: the tick subtracts a1·y[n−1] */ a2{0}; ///< Coefficient of z⁻² in the denominator: the tick subtracts a2·y[n−2]
+    T b0{0}; ///< Coefficient of x[n]
+    T b1{0}; ///< Coefficient of x[n−1]
+    T b2{0}; ///< Coefficient of x[n−2]
+    T a1{0}; ///< Coefficient of z⁻¹ in the denominator 1 + a1·z⁻¹ + a2·z⁻²: the recursion subtracts a1·y[n−1]
+    T a2{0}; ///< Coefficient of z⁻² in the denominator: the recursion subtracts a2·y[n−2]
+
+    T b_dc{detail::dc_numerator(b0, b1, b2)}; ///< b0 + b1 + b2, the numerator at z = 1: filled by the design, without the taps' rounding. Leave it out with taps of your own
+    T a_dc{detail::dc_denominator(a1, a2)};   ///< 1 + a1 + a2, the denominator at z = 1: filled by the design, without the taps' rounding. Leave it out with taps of your own
+    T one_minus_a2{T{1} - a2};                ///< 1 − a2: filled by the design, without a2's rounding. Leave it out with taps of your own
 
     T Ts{}; ///< [s] The sample time the coefficients are for, > 0
 
-    bool         success{true};            ///< status == DesignStatus::ok (a hand-built set is a valid design)
+    bool         success{true};            ///< status == DesignStatus::ok: true by default, so taps you fill in run as given
     DesignStatus status{DesignStatus::ok}; ///< ok, or why the design failed
 
     /** @brief True when the design succeeded (success). */
@@ -549,25 +572,33 @@ Biquad(const design::BiquadResult<T>&) -> Biquad<T>;
  *
  * Call `step(x)` once per sample period: each section filters the output of the one before it. A cascade is
  * more accurate than one difference equation for a filter above second order, because the rounding of its
- * coefficients moves the poles less. Design it with `design::lowpass_sections` or
- * `design::highpass_sections` (a Butterworth of any order), or with `design::second_order_sections` (any
- * transfer function in z).
+ * coefficients moves the poles less. Design it with `design::lowpass` or `design::highpass` (a Butterworth of
+ * any order; a cascade runs the low-pass's result as LowPass does, and can retune its sections one at a time),
+ * or with `design::second_order_sections` (any transfer function in z).
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto   kSmooth = design::lowpass_sections<4>({.cutoff = 100.0}, kTs); // 2 sections
+ * constexpr auto   kWashout = design::highpass<4>({.cutoff = 5.0}, kTs); // 2 sections
  *
- * static constinit Law<kSmooth, float> lpf; // the coefficients are constants of the type
- * float smooth = lpf.step(sample);          // once per sample
+ * static constinit Law<kWashout, float> hpf; // the coefficients are constants of the type
+ * float ac = hpf.step(sample);               // once per sample, on each reading
  *
- * static constinit BiquadCascade<2, float> tunable{kSmooth}; // the coefficients are members, which set_gains changes
+ * static constinit BiquadCascade<2, float> tunable{kWashout}; // the coefficients are members, which set_gains changes
+ * static constinit BiquadCascade<2, float> smooth{design::lowpass<4>({.cutoff = 100.0}, kTs)}; // set_section retunes one
  * @endcode
  *
- * The delay lines start at 0, as if the input had been 0 before the first sample. A design that failed does not compile where the filter is constant-evaluated, as above. At run time
- * the filter outputs 0 and valid() is false.
+ * The sections run in the order of the design's: `design::second_order_sections` puts the overall gain in the
+ * first section and runs the poles farthest from the unit circle first, and the Butterworth designs put their
+ * first-order section, for an odd order, first. Sections of your own, such as a notch and a low-pass, run in
+ * the order of the array given to the constructor, and each keeps its gain at DC in float as a Biquad does.
  *
- * `set_gains`, `set_section`, `section(i)`, and `step(x, n_active)` need the coefficients as members, so
- * `Law<kRes, T>` does not have them.
+ * `set_gains`, `set_section`, and `step(x, n_active)` need the coefficients as members: the runtime itself or
+ * `Law<kRes, T>::Tunable`. `Law<kRes, T>` holds them as constants of its type and has none of the three.
+ * `section<I>()` returns one section, on every spelling.
+ *
+ * The delay lines start at 0, as if the input had been 0 before the first sample. A design that failed does
+ * not compile where the filter is constant-evaluated, as above. At run time, and without a design, the filter
+ * outputs 0 and valid() is false.
  *
  * @note The tick does not test its input. A sample that is not finite stays in the delay line, and in
  *       every output, until reset(). Check the readings before the filter, with damp::isfinite.

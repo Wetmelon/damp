@@ -7,16 +7,15 @@
 
 /**
  * @file pll.hpp
- * @brief Phase-locked loops for grid and signal synchronization: design::pll → SinglePhasePLL,
- *        ThreePhasePLL, DSOGIPLL
+ * @brief Phase-locked loops for grid and signal synchronization: design::pll → ThreePhasePLL,
+ *        SinglePhasePLL, and DSOGIPLL.
  *
- * Every PLL takes the same design call, `design::pll({.frequency, .bandwidth, .damping}, Ts, opts...)`:
+ * Every PLL takes the same design call, `design::pll({.frequency, .natural_frequency, .damping}, Ts, opts...)`:
  * the loop filter's PI from the phase loop's natural frequency and damping, about the frequency it
  * starts at. An option names the input it locks to, and each input has its own runtime.
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/controllers/pid.hpp"
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/anti_windup.hpp"
@@ -43,9 +42,16 @@ namespace design {
  * @struct PLLSpec
  * @brief Sets a PLL's nominal frequency, and its phase loop's natural frequency and damping ratio.
  *
- * Pass it to `design::pll`: `design::pll({.frequency = 50.0, .bandwidth = 60.0}, kTs)`. Each PLL's
- * `gains()` and `set_gains()` read and retune it at run time. The input's frequency is in Hz. The
- * loop's `bandwidth`, its natural frequency, is in rad/s, as every closed loop's.
+ * Pass it to `design::pll`. Each PLL's `gains()` and `set_gains()` read and retune it at run time. The
+ * input's frequency is in Hz, and the loop's natural frequency ωn in rad/s, as every closed loop's. ωn is
+ * not the loop's −3 dB bandwidth, which is about 2.06·ωn at ζ = 0.707. The loop settles in about
+ * 4.6/(ζ·ωn): ωn = 2π·10 rad/s and ζ = 0.707 settle in about 0.1 s, a usual choice on a 50 or 60 Hz grid.
+ *
+ * @code
+ * constexpr double kTs = 1e-4;
+ * constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // ωn [rad/s]: settles in about 0.1 s
+ * constexpr auto   kPll = design::pll({.frequency = 50.0, .natural_frequency = kWn, .damping = 0.707}, kTs);
+ * @endcode
  *
  * The loop filter is a PI from the per-unit phase error
  * @f$e = \sin(\theta - \hat\theta) \approx \theta - \hat\theta@f$ to the frequency offset
@@ -115,6 +121,12 @@ struct ThreePhase {
  * An `integrator_leak` above 0 bleeds the loop filter's integral toward 0, so that a transient or a
  * biased phase error does not leave a lasting frequency offset. The leak costs lock accuracy: away
  * from the nominal frequency it leaves a steady phase error.
+ *
+ * @code
+ * constexpr double kTs = 1e-4;
+ * constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // ωn [rad/s]
+ * constexpr auto   kPll = design::pll({.frequency = 50.0, .natural_frequency = kWn}, kTs, design::SinglePhase{.integrator_leak = 0.5, .sogi_gain = 1.0});
+ * @endcode
  */
 template<typename T = double>
 struct SinglePhase {
@@ -147,6 +159,12 @@ SinglePhase(T, damp::type_identity_t<detail::literal_scalar_t<T>>) -> SinglePhas
  * `clarke_transform(v_abc)`. `sogi_gain` is the generators' damping gain: a lower one filters
  * harmonics harder and settles later. Set `reject_dc = true` when the components carry a DC offset,
  * a current sensor's for example. Each generator then takes the offset out of its quadrature.
+ *
+ * @code
+ * constexpr double kTs = 1e-4;
+ * constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // ωn [rad/s]
+ * constexpr auto   kPll = design::pll({.frequency = 50.0, .natural_frequency = kWn}, kTs, design::PositiveSequence{.reject_dc = true});
+ * @endcode
  */
 template<typename T = double>
 struct PositiveSequence {
@@ -321,19 +339,32 @@ struct pll_result<T, Input<U>> {
  * @brief Designs a phase-locked loop about a nominal frequency, its PI loop filter computed from the
  *        phase loop's natural frequency and damping ratio.
  *
- * Designs a phase-locked loop (PLL) for grid and signal synchronization. Its loop filter is a PI from
- * the per-unit phase error `sin(θ − θ̂)` to the frequency offset `Δf` about nominal, in Hz, and its
- * phase integrates `2π(f + Δf)`. The design computes that PI from the linearized phase loop's
- * natural frequency and damping ratio. Deploy the result as `Law<kRes, T>` or
- * `PLL pll{res.as<float>()}`. The input option selects the runtime: `ThreePhasePLL`,
- * `SinglePhasePLL`, or `DSOGIPLL`. Call `step(…)` to tick at the design's `Ts`, on the loop filter's
- * fixed-rate coefficients, or `step(…, Ts)` to tick over a period you measure each time.
+ * Designs a phase-locked loop (PLL), which locks onto the phase and the frequency of a sine, such as a
+ * grid's voltage. Give it the nominal frequency, and the natural frequency ωn and the damping ζ of its
+ * phase loop. An input option says what it locks to, and so which runtime runs it: `ThreePhasePLL` on
+ * balanced phases, the default, `SinglePhasePLL` with a `SinglePhase`, and `DSOGIPLL` with a
+ * `PositiveSequence`, on an unbalanced or distorted grid.
+ *
+ * The loop settles in about 4.6/(ζ·ωn) after a phase jump or a step in frequency. ωn = 2π·10 rad/s with
+ * ζ = 0.707 settles in about 0.1 s, a usual choice on a 50 or 60 Hz grid, and 2π·30 rad/s in about 35 ms.
+ * A slower loop passes over more of the grid's harmonics, and, on a `ThreePhase` input, over the ripple
+ * at twice the line frequency that an unbalance leaves. A faster one follows a phase jump sooner. The
+ * design is in continuous time, so keep ωn·Ts small.
+ *
+ * Deploy the result as `Law<kRes, T>`, or as `PLL pll{res.as<float>()}` to retune it at run time.
+ * `step(…)` ticks at the design's `Ts`, and `step(…, Ts)` over a period you measure each time. θ̂ is a
+ * `TurnPhase`, an angle held in turns on an integer count, which the Park transforms take as it is;
+ * `theta.to_radians()` reads it in [−π, π]. A step advances θ̂ at f̂ to its sample, corrects f̂ from the
+ * sample, and returns θ̂ of that sample, the angle that turns the sample's currents into the grid's
+ * frame. `phase()` reads it again, and `phase_after(dt)` gives the phase dt later, for a command
+ * applied then.
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr auto kPll = design::pll({.frequency = 50.0, .bandwidth = 2.0 * damp::numbers::pi_v<double> * 10.0, .damping = 0.707}, kTs);
+ * constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // ωn [rad/s]: settles in about 0.1 s
+ * constexpr auto   kPll = design::pll({.frequency = 50.0, .natural_frequency = kWn, .damping = 0.707}, kTs);
  * static constinit Law<kPll, float> pll; // a ThreePhasePLL on the design's constants
- * // each tick: pll.step(v_abc); theta = pll.phase();
+ * // each tick: const auto i_dq = clarke_park_transform(i_abc, pll.step(v_abc)); // the currents in this sample's frame
  * @endcode
  *
  * @param spec Nominal frequency [Hz], phase-loop natural frequency ωn [rad/s], and damping ratio ζ.
@@ -351,14 +382,17 @@ struct pll_result<T, Input<U>> {
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: `frequency`, `bandwidth`, or `damping` is not finite and positive;
+ * - `invalid_parameter`: `frequency`, `natural_frequency`, or `damping` is not finite and positive;
  *   `FrequencyLimits` has an end that is not finite, a lower end that is not positive, or nothing
  *   between its ends; the nominal frequency is above the upper end, or above what the front end runs
  *   at; a `SinglePhase` has an `integrator_leak` outside [0, 1/Ts]; or a `sogi_gain` is not finite
  *   and positive.
  *
  * @par Algorithm
- * For a small phase error, e ≈ θ − θ̂, the linearized phase loop is
+ * The loop filter is a PI from the per-unit phase error @f$e = \sin(\theta - \hat\theta)@f$ to the
+ * frequency's offset @f$\Delta f@f$ about nominal, in Hz, and the phase integrates
+ * @f$2\pi(f + \Delta f)@f$. For a small phase error, @f$e \approx \theta - \hat\theta@f$, the linearized
+ * phase loop is
  * @f[
  *   \frac{2\pi(K_p s + K_i)}{s^2 + 2\pi K_p s + 2\pi K_i}.
  * @f]
@@ -489,19 +523,18 @@ public:
     }
 
     /**
-     * @brief Installs another design for this input, in any scalar: its spec and its input's settings
+     * @brief Installs another design for this input, in any scalar: its spec and its input's settings.
      *
      * The phase, the frequency it tracks, and the band are kept. A PLL that is not valid() starts on the
      * design instead, its band included, as one built from it.
-     * @return false, nothing changed, for a failed design, one for another sample_time(), one whose
-     *         spec does not fit the band in force, one this scalar cannot hold, or, on a `constexpr`
-     *         design's ::Tunable, a reject_dc its design left out
-     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     * @return True when it is installed. False, with nothing changed, for a failed design, one for another
+     *         sample_time(), one whose spec does not fit the band in force, one this scalar cannot hold, or,
+     *         on a `constexpr` design's ::Tunable, a reject_dc its design left out.
      */
     template<typename U>
         requires kHeld
     [[nodiscard]] constexpr bool set_gains(const design::PLLResult<U, Input>& result) {
-        const auto design = result.template as<T>();
+        const auto design = damp::as<T>(result);
         if (!design.success || !pll_offset_box(design.gains, design.limits, design.input, design.Ts)) {
             return false;
         }
@@ -674,71 +707,74 @@ private:
  *
  * `gains()` and `set_gains(spec)` read and retune the phase loop, and `limits()` and `set_limits(lim)`
  * read and move the band the frequency is clamped into. The loop filter's integral holds against that
- * clamp.
+ * clamp. Call them between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
  *
- * @tparam T     Scalar type (float for embedded deployment)
+ * θ̂ is a `TurnPhase`, which `park_transform` takes as it is: `theta.to_radians()` reads it in radians, in
+ * [−π, π], and `sincos_turns(theta)` gives its sine and cosine.
+ *
+ * @tparam T     Scalar type, float or double.
  * @tparam Gains Where the gains live: void, the default, for members, or the constants of a
- *               `constexpr` design's Law<kRes, T>
+ *               `constexpr` design's Law<kRes, T>.
  *
  * @par Algorithm
  * A quadrature generator that rejects a DC offset, an `MSTOGI` at the estimated frequency, builds the pair
  * @f$(v', qv')@f$ from the input. The Park transform on the phase estimate projects it onto the
  * @f$q@f$ axis, @f$v_q = A\sin(\theta - \hat\theta)@f$. Divided by the detected amplitude, that is the
  * phase error, so the loop gains are per unit. The PI loop filter turns it into the frequency's offset
- * from nominal, and the phase integrates the frequency, wrapped into one turn.
+ * from nominal, and the phase integrates the frequency, in turns on an integer count that wraps at one turn.
  */
 template<typename T = float, typename Gains = void>
 class SinglePhasePLL : public detail::PLLLoop<T, design::SinglePhase, Gains> {
 public:
-    /** @brief A PLL with no design to run: not valid() until it is assigned one. */
+    /** @brief Constructs a PLL with no design to run: it is not valid() until it is assigned one. */
     constexpr SinglePhasePLL() = default;
 
-    /** @brief From a design with a SinglePhase, in any scalar, at its nominal frequency. A failed design does not compile when constant-evaluated. */
+    /** @brief Constructs the PLL from a design with a SinglePhase, in any scalar, at its nominal frequency. A failed design does not compile when constant-evaluated. */
     template<typename U>
     constexpr SinglePhasePLL(const design::PLLResult<U, design::SinglePhase>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : detail::PLLLoop<T, design::SinglePhase, Gains>(design.template as<T>()) {}
+        : detail::PLLLoop<T, design::SinglePhase, Gains>(damp::as<T>(design)) {}
 
     /**
-     * @brief Advances the PLL one sample at the design's Ts and returns the phase estimate θ̂ [rad].
+     * @brief Advances the PLL one sample at the design's Ts and returns the phase estimate θ̂ of that sample.
      *
      * A sample that is not finite is refused (last_status()): θ̂ advances at f̂ and nothing else moves. On a
      * PLL that is not valid() nothing changes.
      *
-     * @param input Input sample, in any unit
+     * @param input Input sample, in any unit.
      */
-    constexpr T step(T input) {
+    constexpr TurnPhase<T> step(T input) {
         const T Ts = this->sample_time();
         if (this->take_sample(damp::isfinite(input), Ts)) {
-            tick<true>(input, Ts);
+            tick<detail::TickRate::fixed>(input, Ts);
         }
         return this->phase_;
     }
 
     /**
-     * @brief Advances the PLL over a measured period and returns the phase estimate θ̂ [rad].
+     * @brief Advances the PLL over a measured period and returns the phase estimate θ̂ of that sample.
      *
      * A sample that is not finite is refused (last_status()): θ̂ advances at f̂ and nothing else moves.
      * Nothing changes for a period that is not finite or is negative, nor on a PLL that is not valid().
      *
-     * @param input Input sample, in any unit
-     * @param Ts    Time since the last sample [s]
+     * @param input Input sample, in any unit.
+     * @param Ts    Time since the last sample [s].
      */
-    constexpr T step(T input, const T Ts) {
+    constexpr TurnPhase<T> step(T input, const T Ts) {
         if (this->take_sample(damp::isfinite(input), Ts)) {
-            tick<false>(input, Ts);
+            tick<detail::TickRate::measured>(input, Ts);
         }
         return this->phase_;
     }
 
-    /** @brief Restarts at the nominal frequency, clamped into the band, with the phase at 0 and the front end, the loop filter, and the last status cleared. */
+    /** @brief Restarts at the nominal frequency, clamped into the band, with the phase at 0, which the first step advances from, and the front end, the loop filter, and the last status cleared. */
     constexpr void reset() {
         generator_ = {};
         this->restart();
     }
 
 private:
-    /** @brief One step over `Ts`: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
-    template<bool Fixed>
+    /** @brief One step over `Ts`: the loop filter's fixed-rate tick at the fixed rate (@p Rate, Ts its sample_time()), else its tick over Ts. */
+    template<detail::TickRate Rate>
     constexpr void tick(T input, T Ts) {
         // SOGI quadrature pair: for input A·cos θ, v′ → A·cos θ and qv′ → A·sin θ
         // (90° lag). Treat (v′, qv′) as a stationary αβ vector and Park it onto the
@@ -882,14 +918,13 @@ private:
  *   = \frac{1}{2}\begin{bmatrix} v_\alpha - q v_\beta \\ q v_\alpha + v_\beta \end{bmatrix}
  * @f]
  *
- * @param v  αβ vector
- * @param qv 90°-lagged quadrature of @p v (per-axis SOGI quadrature output)
- * @return Instantaneous positive-sequence αβ
+ * @param v  The vector αβ.
+ * @param qv Its quadrature, 90° behind, from a quadrature generator on each axis.
+ * @return The positive sequence αβ at this sample.
  *
- * @see https://en.wikipedia.org/wiki/Symmetrical_components
- * @see P. Rodríguez et al., "Decoupled double synchronous reference frame PLL for
- *      power converters control," IEEE Trans. Power Electron., vol. 22, no. 2,
- *      pp. 584-592, 2007. doi:10.1109/TPEL.2006.890000
+ * @see "Method of symmetrical co-ordinates applied to the solution of polyphase networks" (Fortescue, 1918)
+ * @see "Decoupled double synchronous reference frame PLL for power converters control" (P. Rodríguez et
+ *      al., 2007), IEEE Trans. Power Electron. 22(2), https://doi.org/10.1109/TPEL.2006.890000
  */
 template<typename T = float>
 [[nodiscard]] constexpr AlphaBeta<T> positive_sequence_ab(const AlphaBeta<T>& v, const AlphaBeta<T>& qv) {
@@ -897,10 +932,10 @@ template<typename T = float>
 }
 
 /**
- * @brief Computes the negative-sequence part of an unbalanced αβ signal from the signal and its quadrature
+ * @brief Computes the negative-sequence part of an unbalanced αβ signal from the signal and its quadrature.
  * @ingroup transforms
  *
- * Companion to positive_sequence_ab():
+ * It is the companion of positive_sequence_ab(), with @f$q@f$ the same 90° lag:
  * @f[
  *   \begin{bmatrix} v_\alpha^- \\ v_\beta^- \end{bmatrix}
  *   = \frac{1}{2}\begin{bmatrix} 1 & q \\ -q & 1 \end{bmatrix}
@@ -908,9 +943,9 @@ template<typename T = float>
  *   = \frac{1}{2}\begin{bmatrix} v_\alpha + q v_\beta \\ -q v_\alpha + v_\beta \end{bmatrix}
  * @f]
  *
- * @param v  αβ vector
- * @param qv 90°-lagged quadrature of @p v
- * @return Instantaneous negative-sequence αβ
+ * @param v  The vector αβ.
+ * @param qv Its quadrature, 90° behind.
+ * @return The negative sequence αβ at this sample.
  */
 template<typename T = float>
 [[nodiscard]] constexpr AlphaBeta<T> negative_sequence_ab(const AlphaBeta<T>& v, const AlphaBeta<T>& qv) {
@@ -943,11 +978,14 @@ template<typename T = float>
  *
  * `gains()` and `set_gains(spec)` read and retune the phase loop, and `limits()` and `set_limits(lim)`
  * read and move the band the frequency is clamped into. The loop filter's integral holds against that
- * clamp.
+ * clamp. Call them between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
  *
- * @tparam T     Scalar type (float for embedded deployment)
+ * θ̂ is a `TurnPhase`, which `park_transform` takes as it is: `theta.to_radians()` reads it in radians, in
+ * [−π, π], and `sincos_turns(theta)` gives its sine and cosine.
+ *
+ * @tparam T     Scalar type, float or double.
  * @tparam Gains Where the gains live: void, the default, for members, or the constants of a
- *               `constexpr` design's Law<kRes, T>
+ *               `constexpr` design's Law<kRes, T>.
  *
  * @par Algorithm
  * This is the dual-SOGI PLL. A quadrature generator on each axis, at the estimated frequency, gives
@@ -1001,21 +1039,21 @@ public:
      * @param v_ab Input vector αβ, `clarke_transform(v_abc)`, in any unit
      * @param Ts   Time since the last sample [s]
      */
-    constexpr T step(const AlphaBeta<T>& v_ab, const T Ts) {
+    constexpr TurnPhase<T> step(const AlphaBeta<T>& v_ab, const T Ts) {
         if (this->take_sample(damp::isfinite(v_ab.alpha) && damp::isfinite(v_ab.beta), Ts)) {
-            tick<false>(v_ab, Ts);
+            tick<detail::TickRate::measured>(v_ab, Ts);
         }
         return this->phase_;
     }
 
-    /** @brief The input's positive sequence αβ at the last sample taken. */
+    /** @brief Returns the input's positive sequence αβ at the last sample taken. */
     [[nodiscard]] constexpr AlphaBeta<T> positive_sequence() const { return positive_ab_; }
-    /** @brief The input's negative sequence αβ at the last sample taken, which measures its unbalance. */
+    /** @brief Returns the input's negative sequence αβ at the last sample taken, which measures its unbalance. */
     [[nodiscard]] constexpr AlphaBeta<T> negative_sequence() const { return negative_ab_; }
-    /** @brief The positive sequence in the frame of θ̂: at lock q is 0 and d is the sequence's magnitude. */
+    /** @brief Returns the positive sequence in the frame of θ̂: at lock q is 0 and d is the sequence's magnitude. */
     [[nodiscard]] constexpr DirectQuadrature<T> positive_dq() const { return positive_dq_; }
 
-    /** @brief Restarts at the nominal frequency, clamped into the band, with the phase at 0 and the front ends, the loop filter, and the last status cleared. */
+    /** @brief Restarts at the nominal frequency, clamped into the band, with the phase at 0, which the first step advances from, and the front ends, the loop filter, and the last status cleared. */
     constexpr void reset() {
         alpha_ = {};
         beta_ = {};
@@ -1130,15 +1168,17 @@ struct law_family<design::PLLResult<U, Input>> : gain_set_family {
  * | reset() | back to the nominal frequency and phase 0 |
  * | positive_sequence(), negative_sequence(), positive_dq() | on a DSOGIPLL: the two sequences αβ, and the positive one in the frame of θ̂ |
  *
- * @tparam T     Scalar type (float for embedded deployment)
- * @tparam Input design::ThreePhase, design::SinglePhase or design::PositiveSequence
+ * Retune and move the band between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+ *
+ * @tparam T     Scalar type, float or double.
+ * @tparam Input design::ThreePhase, design::SinglePhase, or design::PositiveSequence.
  */
 template<typename T = float, template<typename> class Input = design::ThreePhase>
 struct PLL : detail::pll_runtime<Input, T>::type {
-    /** @brief A PLL with no design to run: not valid() until it is assigned one. */
+    /** @brief Constructs a PLL with no design to run: it is not valid() until it is assigned one. */
     constexpr PLL() = default;
 
-    /** @brief From a design for this input, in any scalar. A failed design does not compile when constant-evaluated. */
+    /** @brief Constructs the PLL from a design for this input, in any scalar. A failed design does not compile when constant-evaluated. */
     template<typename U>
     constexpr PLL(const design::PLLResult<U, Input>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : detail::pll_runtime<Input, T>::type(result) {}

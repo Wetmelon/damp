@@ -7,15 +7,17 @@
 
 /**
  * @file sweep.hpp
- * @brief One SIL over many cases: the corners of a tolerance table, hardware variants, operating points
+ * @brief Runs one SIL over many cases: the corners of a tolerance table, hardware variants, or operating points.
  *
- * Host-only. A sweep is a list of named cases and a function that runs one and returns its
- * measures: @ref damp::sim::sweep runs them all, and @ref damp::sim::Sweep::worst names the case
- * with the largest of a measure, so a SIL fails on the worst corner by name.
+ * A sweep is a list of named cases and a function that runs one and returns its measures:
+ * `sim::sweep` runs them all, and `Sweep::worst` names the case with the largest of a measure, so
+ * a SIL fails on the worst corner by name.
  *
  * @code
+ * // run(m): a SIL of the loop on the motor m; check(ok, claim): prints FAIL: and the claim when ok is false
  * struct Motor { double K; double tau; };
- * const auto motors = sim::corners(nominal, {
+ * const Motor nominal{.K = 2.0, .tau = 0.5};
+ * const auto  motors = sim::corners(nominal, {
  *     sim::Tolerance{.name = "K", .field = &Motor::K, .lower = -0.2, .upper = 0.2},
  *     sim::Tolerance{.name = "tau", .field = &Motor::tau, .lower = -0.3, .upper = 0.1},
  * });
@@ -28,8 +30,8 @@
  * each. Variants whose designs differ are different types, one `Law<kRes, T>` each, so they are a
  * call per variant, and their results make the Sweep's cases (examples/control/pid).
  *
- * A run starts from a law of its own, constructed in it: one that keeps its memory from the last case
- * (reset() keeps a filter's estimate) makes the cases depend on their order.
+ * A run starts from a law of its own, constructed in it: one that keeps its memory, its run-time gains, or its
+ * limits from the last case makes the cases depend on their order.
  */
 
 #include <cstddef>
@@ -44,14 +46,14 @@
 
 namespace damp::sim {
 
-/** @brief A value with a name: a plant of a sweep, its measures, or a run on a figure. */
+/** @brief Holds a value with a name: a plant of a sweep, its measures, or a run on a figure. */
 template<typename P>
 struct Case {
     std::string name{};  ///< Its name
     P           value{}; ///< The value
 };
 
-/** @brief A parameter of a plant that varies about its nominal value, its ends relative to it. */
+/** @brief Varies a parameter of a plant about its nominal value, its ends relative to it. */
 template<typename P, typename T = double>
 struct Tolerance {
     std::string name{};    ///< The parameter's name, for the cases' names
@@ -87,10 +89,10 @@ template<typename P, typename T, std::size_t N, typename Change>
 } // namespace detail
 
 /**
- * @brief The 2ⁿ corner plants of a table of n tolerances: every parameter at one end or the other
+ * @brief Returns the 2ⁿ corner plants of a table of n tolerances, every parameter at one end or the other.
  *
  * Each is named after its changes, "K +20 %, tau -30 %". The nominal plant is not among them. A
- * closed loop's worst case need not be at a corner; @ref samples looks inside the box. More than 16
+ * closed loop's worst case need not be at a corner; `samples` looks inside the box. More than 16
  * tolerances, past 65 536 corners, do not compile: sample those.
  *
  * @param nominal    The nominal plant, a struct of parameters
@@ -109,7 +111,7 @@ template<typename P, typename T, std::size_t N>
 }
 
 /**
- * @brief Seeded samples of a table of tolerances: each parameter uniform between its ends, independent of the others
+ * @brief Returns seeded samples of a table of tolerances, each parameter uniform between its ends and independent of the others.
  *
  * @param nominal    The nominal plant, a struct of parameters
  * @param tolerances The parameters that vary, written in the call or a C array
@@ -128,13 +130,13 @@ template<typename P, typename T, std::size_t N>
     return out;
 }
 
-/** @brief The measures of each case of a sweep, named as the cases are. */
+/** @brief Holds the measures of each case of a sweep, named as the cases are. */
 template<typename M>
 struct [[nodiscard]] Sweep {
     std::vector<Case<M>> cases{}; ///< Each case's measures, in the order they ran
 
     /**
-     * @brief The case with the largest @p measure, one that is not finite counting as the largest
+     * @brief Returns the case with the largest @p measure, one that is not finite counting as the largest.
      * @param measure M → number, or a pointer to a member of M
      * @return The case, its name, and all its measures; nullopt from an empty sweep, so a SIL that checks it fails where nothing ran
      */
@@ -154,7 +156,7 @@ struct [[nodiscard]] Sweep {
 };
 
 /**
- * @brief Runs @p run on every case and keeps what it returns, named
+ * @brief Runs @p run on every case and keeps what it returns, named.
  *
  * @param cases The cases: corners, samples, or a list of your own
  * @param run   P → its measures: a StepInfo, a struct of your own, or the whole SimulationResult, whose

@@ -7,7 +7,7 @@
 
 /**
  * @file prbs.hpp
- * @brief Pseudo-random binary excitation: design::prbs and its generator PRBS
+ * @brief Generates a pseudo-random binary sequence (design::prbs and its generator PRBS).
  */
 
 
@@ -116,34 +116,34 @@ struct PRBSSpec {
         return true;
     }
 
-    /** @brief The same configuration in another scalar. */
+    /** @brief Returns the same spec in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr PRBSConfig<U> as() const {
+    [[nodiscard]] constexpr PRBSSpec<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
 
 /**
  * @struct PRBSResult
- * @brief Design result for a PRBS: its configuration, its length in chips, its period, and whether and
- *        why it failed. PRBS runs it.
+ * @brief Holds the design of a PRBS: its spec, its length in chips, its period, and whether and
+ *        why it failed.
  *
  * @tparam T Scalar type
  */
 template<typename T = double>
 struct [[nodiscard]] PRBSResult {
-    PRBSConfig<T> config{};                                ///< The configuration, as given
-    size_t        period_bits{0};                          ///< Length of the sequence in chips, 2ⁿ − 1; 0 for a failed design
-    bool          success{false};                          ///< True when status == DesignStatus::ok
-    T             Ts{0};                                   ///< Sample period of step() [s]
-    DesignStatus  status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
+    PRBSSpec<T>  spec{};                                  ///< The spec it runs
+    size_t       period_bits{0};                          ///< Length of the sequence in chips, 2ⁿ − 1; 0 for a failed design
+    bool         success{false};                          ///< True when status == DesignStatus::ok
+    T            Ts{0};                                   ///< Sample period of step() [s]
+    DesignStatus status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
-    /** @brief True when the design succeeded (success). */
+    /** @brief Returns true when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same design in another scalar. */
+    /** @brief Returns the same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr PRBSResult<U> as() const {
+    constexpr PRBSResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -153,27 +153,37 @@ struct [[nodiscard]] PRBSResult {
  *
  * Designs a pseudo-random binary sequence (PRBS), which switches a command between two opposite levels
  * in a fixed, repeatable pattern. Use it to excite a plant while you identify it, with a
- * `FirstOrderPlantEstimator` for example. Deploy the result as `PRBS excitation{res.as<float>()}`, and
- * call `step()` once per tick until `done()`.
+ * `FirstOrderPlantEstimator` for example. To measure a frequency response, excite the plant with a
+ * `design::stepped_sine` or a `design::multi_sine` instead, whose spec designs a
+ * `FrequencyResponseEstimator`. Deploy the result as `PRBS excitation{res.as<float>()}`, and call
+ * `step()` once per tick until `done()`.
  *
  * The sequence is of maximal length: an order `n` gives @f$2^n - 1@f$ chips before it repeats. The
- * level can change only every `clock_period_s`, one chip.
+ * level can change only every `clock_period`, one chip. The sequence is about 0: add it to the command
+ * that holds the plant at its operating point, `u = u_op + excitation.step()`.
+ *
+ * Choose the chip from the plant's time constant τ. The sequence's power falls by 3 dB at about
+ * 0.44/`clock_period` Hz, so a chip from τ/2 to τ excites the band the plant responds in, where a much
+ * shorter one spends its power above it. The longest run of one level is `n` chips: make it longer
+ * than the plant's rise time, so that the record holds its gain too. A higher order averages more
+ * noise over a longer test. `examples/estimation/fo_plant_inertia/` excites an axis with τ = 0.2 s
+ * through chips of 0.1 s at order 7.
  *
  * @code
  * constexpr double kTs = 1e-2;
- * constexpr auto kPrbs = design::prbs({.amplitude = 0.5, .lfsr_order = 7, .clock_period_s = 0.1}, kTs); // 127 chips, 12.7 s
+ * constexpr auto kPrbs = design::prbs({.amplitude = 0.5, .lfsr_order = 7, .clock_period = 0.1}, kTs); // 127 chips, 12.7 s
  * static constinit PRBS excitation{kPrbs.as<float>()}; // PRBS<float>
- * // each tick, until excitation.done(): u = excitation.step();
+ * // each tick, until excitation.done(): u = u_op + excitation.step();
  * @endcode
  *
- * @param config Level, order, chip period, and seed.
- * @param Ts     Sample period of `step()` [s], finite, positive, and at most `clock_period_s`.
- * @return Design result (@ref PRBSResult) holding the configuration, the length in chips, Ts, and the status.
+ * @param spec Level, order, chip period, and seed.
+ * @param Ts     Sample period of `step()` [s], finite, positive, and at most `clock_period`.
+ * @return Design result (@ref PRBSResult) holding the spec, the length in chips, Ts, and the status.
  *
  * @par Errors
- * - `invalid_sample_time`: `Ts` is not finite and positive, or is above `clock_period_s`, where
+ * - `invalid_sample_time`: `Ts` is not finite and positive, or is above `clock_period`, where
  *   `step()` would skip chips.
- * - `invalid_parameter`: `amplitude` or `clock_period_s` is not finite and positive, `lfsr_order` is
+ * - `invalid_parameter`: `amplitude` or `clock_period` is not finite and positive, `lfsr_order` is
  *   not from 2 to 16, or the `lfsr_order` low bits of `seed` are all 0.
  *
  * @par Algorithm
@@ -215,18 +225,18 @@ prbs(const PRBSSpec<T>& spec, T Ts) {
 template<typename T = float>
 class PRBS {
 public:
-    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
+    /** @brief Constructs a generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr PRBS() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the generator from a design in another scalar, converted with `.as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr PRBS(const design::PRBSResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : PRBS(result.template as<T>()) {}
+        : PRBS(damp::as<T>(result)) {}
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
+    /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
     constexpr PRBS(const design::PRBSResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : config_(design.config), inv_clock_(inverse_clock(design.config)), Ts_(design.Ts), valid_(design.success && damp::finite_positive(design.Ts)) {
+        : spec_(design.spec), inv_clock_(inverse_clock(design.spec)), Ts_(design.Ts), valid_(design.success && damp::finite_positive(design.Ts)) {
         if (!design.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }

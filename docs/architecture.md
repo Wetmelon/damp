@@ -1,9 +1,10 @@
 # Architecture
 
-How Damp's public API is shaped: the design calls, the ticks, the limits, the errors, delays, the noise, and the three spellings of a deployed law. [AGENTS.md](../AGENTS.md) holds the rules a change must keep, and this page is the context for them. Each design's own detail is in its header's Doxygen, indexed by [REFERENCE.md](../REFERENCE.md), and the option matrices are in [design_calls.md](design_calls.md).
+How Damp's public API is shaped: the design calls, the ticks, the limits, the errors, delays, the noise, and the three spellings of a deployed law. [AGENTS.md](../AGENTS.md) holds the rules a change must keep, and this page is the context for them. Each design's own detail is in its header's Doxygen, indexed by [REFERENCE.md](../REFERENCE.md), the option matrices are in [design_calls.md](design_calls.md), and the runtimes' internal layout (one shape value per family, and the parts a runtime composes) is in [design/runtime_shapes.md](design/runtime_shapes.md).
 
 - [Architecture](#architecture)
   - [Design to deploy](#design-to-deploy)
+    - [A design call, step by step](#a-design-call-step-by-step)
   - [Vocabulary](#vocabulary)
   - [Design calls](#design-calls)
     - [Positional arguments](#positional-arguments)
@@ -46,6 +47,46 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 - `damp::design::` holds the heavy synthesis, run at compile time or at start-up, never at the PWM rate.
 - A result carries `.as<U>()`, `success`, a `DesignStatus`, and an `explicit operator bool()`.
 - Plant builders and the host simulation are not this ladder.
+
+### A design call, step by step
+
+One `design::state_feedback(plant, kTs, spec, opts...)` call, from the call site to the tick. Every LQ design takes this path. The other families share the first three stages (the spec slot, the option checks, reading options by kind) and the last three (`Law`, `law_family`, the runtime). The stages outlined in red refuse a call at compile time.
+
+```mermaid
+flowchart TD
+    subgraph design["Design time: at compile time or start-up"]
+        call["design::state_feedback(plant, kTs, spec, opts...)"] --> slot["Spec slot<br/>state_feedback_spec_of · spec_set&lt;kind::GainSpec&gt;"]
+        slot --> checks["Option checks<br/>state_feedback_design_of · option_set::check"]
+        checks --> read["Options read by kind<br/>state_feedback_counted · option&lt;kind::X&gt;(fallback, opts...)"]
+        read --> model["Model, sampled once<br/>designed → sampled_model: ZOH and the delay states"]
+        model --> parts["Filter, gain, and target<br/>filter_design · gain_design · target_design"]
+        parts --> res["StateFeedbackResult&lt;Shape, T, Observer&gt;"]
+    end
+    subgraph deploy["On the target"]
+        law["Law&lt;kRes, T&gt; · ::Tunable · ::Dense<br/>runtime_t&lt;decltype(res), T&gt;"] --> family["law_family&lt;StateFeedbackResult&lt;…&gt;&gt;<br/>constant · tunable · dense"]
+        family --> runtime["StateFeedback&lt;S, Est, T, Store&gt;<br/>LQR · LQI · LQG · LQGI"]
+        runtime --> core["StateFeedbackCore&lt;S, Est, T, Store&gt;<br/>LqIntegrators · LqDemand · the handover fade"]
+        core --> tick["time_update · update · control_at → command → record"]
+    end
+    res --> law
+    classDef refuses stroke:#c81d12,stroke-width:2px
+    class slot,checks,law,runtime refuses
+```
+
+| Stage | Where | What it does | Refuses, or reports |
+| --- | --- | --- | --- |
+| The call | `design::state_feedback`, two overloads (`controllers/state_feedback.hpp`) | Without `Ts`, designs in the plant's own domain (`Domain::plant`); with `Ts`, samples a continuous plant (`Domain::sampled`). The spec defaults to `detail::Unspelled`. | |
+| Spec slot | `detail::state_feedback_spec_of`, `state_feedback_spec = spec_set<kind::GainSpec>` | Sizes an `LQRCost` to the plant (`lq_cost_size`), forms one from `BrysonWeights` (`bryson_cost`), or passes `Poles`, `JordanPoles`, or a `Gain` on as the gain spec. | An argument of no listed kind, bare braces included; a cost of the wrong size. |
+| Option checks | `detail::state_feedback_design_of`, `state_feedback_options = option_set<…>` | Checks the pack as a set, then against the model: `check_delays`, `check_filtered`, `check_disturbance`, `check_point`, `check_integrated`, `check_held_outputs`, `gain_spec_sized`, and `filter_spec_sized`. | A spec given again among the options, a number, a kind not listed (`refuse_option` names it), a kind given twice, two of a `one_of` group, a size that does not fit. A refused call returns an empty result after its `static_assert`, so a misuse prints one error. |
+| Options read by kind | `detail::state_feedback_counted` | Finds each option by its kind, `option<kind::X>(fallback, opts...)` and `the<kind::X>(opts...)`, so the pack's order does not matter. Counts `NI`, `NDU`, and `NC`, collects one `StateFeedbackLimits`, and turns an `IntegralAction` into `Integrators`. | `bad_index_lists` for an integrated output out of range or listed twice. |
+| Model | `detail::designed` → `sampled_model` (`design/detail/sampled_model.hpp`) | Samples the plant at `Ts` with a zero-order hold (`discretize`) and appends the delay states, once: the law, the filter, and the target use the same model. | `invalid_sample_time`; `not_converged` for a model that overflows within one period. |
+| Filter | `designed_filter` → `filter_design<D>` (`estimation/observer.hpp`), `with_measured_inputs`, `with_operating_point`, `with_start` | The Kalman gain (a continuous `KalmanNoise::Q` integrated over the period), the gain placed at `ObserverPoles`, or the `ObserverGain` given. `designed` then forms the `LqShape` from the counts and names `Result` before computing anything else. | The filter's status. |
+| Gain | `gain_design` → `law_design` (`discrete_lqr` → `solve_dare`, `design/riccati.hpp`), `delayed_law_design`, or `placed_or_given_law_design` (`controllers/detail/placed_design.hpp`); then `with_limits` | The LQ gain on the sampled model with the integrators; `continuous_lqr` for a continuous plant with no `Ts` and no integrators; or the gain placed or given. Installs the limits, the tracking time, and a `Handover`'s fade time. | The solver's status, `singular` for R + BᵀSB not positive definite, `invalid_parameter` for limits that are not a box. |
+| Target and point | `designed_target` → `target_design` (`design/detail/target_design.hpp`) or `measured_target`, `integrators_share`, `target_at_point` | The steady-state target for y_ref and d, the integrators' share of the feedforward, and the offset that makes the target absolute about a point. | The target's status, then `invalid_parameter` for a point that is not finite; `model_status` refuses a linearization not at rest (`not_at_rest`). |
+| Result | `StateFeedbackResult<Shape, T, Observer>` (`controllers/state_feedback_types.hpp`) | The design's outputs, then its parts (each empty where the options leave it out), then the runtime's starting limits, a `StateFeedbackLimits` on the limits' sizes alone (`LqShape{.nx = 2, .nu = 1}` for an LQR on two states). Its shape names the filter's disturbance states (`LqShape::nd`), which it checks against `Observer`'s. `.as<U>()` converts it member by member (`detail::convert`). | `status`, the first failure. |
+| `Law` | `law.hpp`, `detail::law_family` registered in `controllers/state_feedback_runtime.hpp` | `Law<kRes, T>` runs `StateFeedback` on `LqStore<Res, T, Storage::constants>`, `::Tunable` on `LqStore<Res, T, Storage::members>`, and `::Dense` on `held_gains_t<S.nc>`. | A failed or continuous `constexpr` design, where the `Law` is declared; a design made at start-up has no `Law` (`detail::StartUpLaw`) and deploys as `::Dense`. |
+| Runtime | `StateFeedback<S, Est, T, Store>`, its guides, and `detail::StateFeedbackCore` | Deduces everything from the result. The core holds the gain, the filter, the target, and the point, and composes its parts; `detail::TickForms` gives the tick forms. | `LQR`, `LQI`, `LQG`, and `LQGI` refuse another kind's design (`lq_design_of`); constructing from a failed design under constant evaluation (`refuse_failed_design`). |
+| Tick | `controllers/detail/state_feedback_core.hpp` | `time_update` (the integrators integrate, the filter predicts), `update(m)`, then `control_at`: the law u = u_a − K·z, the demand limit (`LqDemand::command`), the handover's mismatch, the move clamp, the actuator clamp, and the record of the input applied (`emit`). | `valid()`: a refused design commands 0. |
 
 ## Vocabulary
 
@@ -303,7 +344,7 @@ No design can check the kind of a number given to it.
 - `set_limits` refuses a limit that is not a box: it returns false and changes nothing.
 - On a `constexpr` design's `::Tunable`, it also refuses a limit its design left out.
   - That `::Tunable` holds no code and no RAM for the limit, and reads it back unbounded.
-  - `::Dense` takes any limit ([#221](https://github.com/Wetmelon/damp/issues/221)).
+  - `::Dense` takes any limit its limits struct holds ([#221](https://github.com/Wetmelon/damp/issues/221)). An LQ law's move limit and its number of demand caps are part of its shape (`LqShape::ndu`, `LqShape::nc`): its `::Dense` holds a move limit only where the design took an `ActuatorRateLimits`, and nested caps only where it took a `DemandLimits`.
 - A `constexpr` design's `Law` reads its limits and has no `set_limits`: they are constants of the type, as its gains are.
   - The concepts are `ReadsLimits` and `HoldsLimits`.
   - An MPC's `Law` keeps its QP data, and so its limits, in members.
@@ -510,6 +551,7 @@ A design made at start-up:
 - It has no structure and no constants.
 - Its `Law` is refused where it is constructed, with a message naming `::Dense` (`detail::StartUpLaw`).
 - It deploys as its runtime, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
+- A class member that holds a design made at run time names its type with `runtime_t<decltype(res), T>` (`law.hpp`): the result's `::Dense`, with no size spelled.
 - So `Law` is constant wherever it compiles.
 
 The masked product:

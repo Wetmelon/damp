@@ -176,28 +176,30 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 
 ### Estimators
 
-<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator parameter_drift_monitor dob classical_dob pll sogi_fll exact_differentiator encoder_tracker complementary relay_test -->
-| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` | `parameter_drift_monitor` | `dob` | `classical_dob` | `pll` | `sogi_fll` | `exact_differentiator` | `encoder_tracker` | `complementary` | `relay_test` |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `ActuatorLimits` |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
-| `DisturbanceLimits` |  |  | ✓ |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
-| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
-| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
-| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
-| `StateLimits` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
-| `QPIterations` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
-| `RecursiveArrival` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
-| `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
-| `InitialEstimate` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |
-| `InnovationDeadband` |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |
-| `ScalarEstimate` or `OrientationEstimate` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |
-| `FrequencyLimits` |  |  |  |  |  |  |  |  |  | ✓ | ✓ |  |  |  |  |
-| `SinglePhase`, `ThreePhase`, or `PositiveSequence` |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |
-| `InterpolatePosition` |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |
-| `OperatingPoint` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  | ✓ |
-| `LimitCycle` |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
-| `Timeout` |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator parameter_drift_monitor dob innovation_dob pll sogi_fll exact_differentiator encoder_tracker complementary madgwick mahony relay_test -->
+| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` | `parameter_drift_monitor` | `dob` | `innovation_dob` | `pll` | `sogi_fll` | `exact_differentiator` | `encoder_tracker` | `complementary` | `madgwick` | `mahony` | `relay_test` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `ActuatorLimits` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `DisturbanceLimits` | ✓ | ✓ | ✓ |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |  |  |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `StateLimits` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `QPIterations` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `RecursiveArrival` |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |
+| `InitialEstimate` | ✓ | ✓ | ✓ |  | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |  |  |
+| `InitialCovariance` | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `InnovationDeadband` |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |  |
+| `ScalarEstimate` or `OrientationEstimate` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |
+| `ReferenceFrame` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ | ✓ | ✓ |  |
+| `FrequencyLimits` |  |  |  |  |  |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |
+| `SinglePhase`, `ThreePhase`, or `PositiveSequence` |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |
+| `InterpolatePosition` |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |
+| `OperatingPoint` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `LimitCycle` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `Timeout` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
 <!-- /option-matrix -->
 
 - The gain spec is the argument after the plant, never an option: a noise for `observer`, `kalman`, and `mhe`, and error poles or an `ObserverGain` for `observer`.

@@ -7,8 +7,7 @@
 
 /**
  * @file norms.hpp
- * @brief DC gain and H2 / H∞ norms for state-space systems
- */
+ * @brief Computes the DC gain and the H2 and H∞ norms of a state-space model. */
 
 #include <cstddef>
 #include <limits>
@@ -31,10 +30,12 @@ namespace damp {
 namespace analysis {
 
 /**
- * @brief Compute DC gain of a continuous-time system
+ * @brief Computes the steady-state gain of a model, its response to a constant input.
  *
- * DC gain = C * (-A)^{-1} * B + D (for continuous-time systems)
- * DC gain = C * (I - A)^{-1} * B + D (for discrete-time systems)
+ * @f$ G(0) = C(-A)^{-1}B + D @f$ for a continuous model, and @f$ G(1) = C(I - A)^{-1}B + D @f$
+ * for a discrete one, each by a solve.
+ *
+ * @note Compare with MATLAB®'s dcgain(sys).
  *
  * @return DC gain matrix, or nullopt if A is singular at the evaluation point
  */
@@ -62,16 +63,15 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 }
 
 /**
- * @brief H2 norm of a state-space system.
+ * @brief Computes the H2 norm of a stable state-space model, the RMS of its output under white noise.
  *
  * @f$ \lVert G \rVert_2^2 = \mathrm{tr}(C W_c C^\top) @f$ (continuous) or
  * @f$ \mathrm{tr}(C W_c C^\top + D D^\top) @f$ (discrete), where @f$ W_c @f$ is the
  * controllability Gramian. The continuous H2 norm is finite only for a strictly
- * proper system (@f$ D = 0 @f$); a nonzero @f$ D @f$ makes it unbounded and this
- * returns damp::nullopt (the project builds under @c -ffinite-math-only, so we
- * signal "infinite" with nullopt rather than a @c +inf sentinel).
+ * proper model (@f$ D = 0 @f$): with a nonzero @f$ D @f$ it is unbounded, and this
+ * returns an empty optional, never a +Inf.
  *
- * @note Compare with MATLAB®'s @c norm(sys,2). Requires @f$ A @f$ stable.
+ * @note Compare with MATLAB®'s norm(sys, 2). Requires @f$ A @f$ stable.
  * @see norm_hinf(), stability::controllability_gramian().
  *
  * @return ‖G‖₂, or damp::nullopt if the Gramian solve fails or
@@ -117,7 +117,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 }
 
 /**
- * @brief H∞ norm of a stable system and the frequency of its peak
+ * @brief Holds the H∞ norm of a stable model, its peak gain over frequency, and the frequency of the peak.
  *
  * The true norm lies in [gain, (1 + 2·tol)·gain], and σ̄(G) equals @c gain at @c frequency.
  */

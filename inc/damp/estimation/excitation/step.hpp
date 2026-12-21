@@ -8,7 +8,7 @@
 
 /**
  * @file step.hpp
- * @brief Step excitation: design::step and its generator Step
+ * @brief Generates a step of a command, held for a set time or until the plant settles (design::step and its generator Step).
  */
 
 
@@ -156,18 +156,18 @@ step(const StepSpec<T>& spec, T Ts) {
 template<typename T = float>
 class Step {
 public:
-    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
+    /** @brief Constructs a generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr Step() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the generator from a design in another scalar, converted with `.as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr Step(const design::StepResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : Step(result.template as<T>()) {}
+        : Step(damp::as<T>(result)) {}
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
+    /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
     constexpr Step(const design::StepResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : config_(design.config), Ts_(design.Ts), valid_(design.success) {
+        : spec_(design.spec), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -221,12 +221,12 @@ public:
         update_done_from_time();
     }
 
-    /** @brief True once the step has ended, and for a failed design. */
+    /** @brief Returns true once the step has ended, and for a failed design. */
     [[nodiscard]] constexpr bool done() const {
         return !valid_ || finished_;
     }
 
-    /** @brief True when the output settled or a timed step ran its time; false before the end and when the step ended at `max_hold_s`. */
+    /** @brief Returns true when the output settled or a timed step ran its time; false before the end and when the step ended at `max_hold`. */
     [[nodiscard]] constexpr bool settled() const { return settled_ok_; }
 
     /** @brief Restarts the step from time 0, the settle detection cleared. */
@@ -239,7 +239,7 @@ public:
         y_prev_ = T{0};
     }
 
-    /** @brief The internal time in seconds, k·Ts after k samples (a count, not a running sum of Ts). */
+    /** @brief Returns the internal time in seconds, k·Ts after k samples (a count, not a running sum of Ts). */
     [[nodiscard]] constexpr T time() const { return static_cast<T>(k_) * Ts_; }
 
 private:

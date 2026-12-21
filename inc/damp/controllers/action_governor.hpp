@@ -182,40 +182,46 @@ constexpr CommandProjectionResult<NU, T> project_affine(
 /**
  * @brief Holds one linear inequality A u ≤ b on the command, from a control barrier function.
  *
+ * `cbf_relative_degree_1` and `cbf_relative_degree_2` form it on each tick. Give `A` and `b` to
+ * `ActionGovernor::filter` or to `project_affine`.
+ *
  * @tparam NU Number of inputs
  * @tparam T  Scalar type
- * @see design::cbf_relative_degree_1()
  */
 template<size_t NU, typename T = double>
 struct CBFConstraint {
-    Matrix<1, NU, T> A{}; ///< The row of the inequality, −L_g h (1 × NU)
-    ColVec<1, T>     b{}; ///< Its bound, L_f h + α·h
+    Matrix<1, NU, T> A{}; ///< The row of the inequality (1 × NU): −L_g h at relative degree one, −L_g L_f h at two
+    ColVec<1, T>     b{}; ///< Its bound: L_f h + α·h at relative degree one, L_f² h + (α₁ + α₂)·L_f h + α₁α₂·h at two
 };
 
 /**
  * @brief Builds the inequality on the command that keeps a system in its safe set.
  *
  * Builds the inequality on the command that keeps a system in its safe set, from a control barrier
- * function of relative degree one. For the system @f$ \dot x = f(x) + g(x) u @f$, the barrier
- * @f$ h(x) @f$ is a function you choose that is positive or zero exactly where the state is safe.
- * Relative degree one means that the command moves @f$ \dot h @f$ directly: @f$ L_g h @f$ is not zero.
+ * function (CBF) of relative degree one and its two Lie derivatives. For the system
+ * @f$ \dot x = f(x) + g(x) u @f$, the barrier @f$ h(x) @f$ is a function you choose that is positive
+ * or zero exactly where the state is safe. Relative degree one means that the command moves
+ * @f$ \dot h @f$ directly: @f$ L_g h @f$ is not zero.
  *
  * Evaluate h and its two Lie derivatives at the state on each tick, and give the row to an
- * `ActionGovernor` or to `design::project_affine`. Far inside the safe set the inequality leaves the
+ * `ActionGovernor` or to `project_affine`. Far inside the safe set the inequality leaves the
  * command free. Near its edge it limits how fast h may fall.
  *
  * @code
  * // ẋ = u, kept at x ≤ 1: h = 1 − x, so L_f h = 0 and L_g h = −1
- * const auto row = design::cbf_relative_degree_1(ColVec{-1.0}, 0.0, 1.0 - x, 2.0); // u ≤ 2·(1 − x)
- * const auto safe = governor.filter(ColVec{u_des}, row.A, row.b);                  // an ActionGovernor<1, 1, double>
+ * ActionGovernor<1, 1, double> governor; // one input, one row: the barrier's, given on each call
+ *
+ * // each tick, x read and u_des the law's command:
+ * const auto row = cbf_relative_degree_1(ColVec{-1.0}, 0.0, 1.0 - x, 2.0); // u ≤ 2·(1 − x)
+ * const auto safe = governor.filter(ColVec{u_des}, row.A, row.b);                  // safe.u(0) to the actuator
  * @endcode
  *
  * @param Lg_h   Derivative of h along the input, L_g h (NU): entry i is the gradient of h times column i of g(x).
  * @param Lf_h   Derivative of h along the drift, L_f h: the gradient of h times f(x) [units of h per second].
  * @param h      Value of the barrier h(x), ≥ 0 where the state is safe.
- * @param alpha  Rate α at which h may fall towards 0, relative to h [1/s], > 0 (default 1, not checked).
+ * @param alpha  Rate α at which h may fall towards 0, relative to h [1/s], > 0 (default 1). It is not checked: at 0, h may not fall at all.
  * @return The row (@ref CBFConstraint) as `A` (1 × NU) and `b`, the arguments of
- *         `design::project_affine`.
+ *         `project_affine`.
  *
  * @par Algorithm
  * The barrier condition

@@ -7,50 +7,55 @@
 
 /**
  * @file multirate.hpp
- * @brief Multi-rate closed-loop simulation harness
+ * @brief Simulates a closed loop whose laws tick at different rates.
  *
- * Host-only (`std::vector` result storage) — not embeddable.
+ * Firmware runs its loops at several rates: a current loop in an interrupt at kilohertz, a speed
+ * or a position loop in a task at a tenth or a hundredth of that. A SIL that runs them all at one
+ * rate misses what the rates do to each other: the outer loop's reference held between its ticks,
+ * and the plant the outer loop sees only on its own grid. Those are where most "works in the
+ * simulation, oscillates on the bench" gaps come from. `simulate_two_rate` runs an outer law that
+ * gives the inner one its reference, and `simulate_multirate` runs one step per base tick that
+ * schedules its own laws with `fires_at`.
  *
- * Real deployments are multi-rate: an ISR-level inner loop at kilohertz and
- * RTOS outer loops at hertz. A faithful SIL must reproduce the rate hierarchy
- * and its inter-rate effects — sample-and-hold across rate boundaries and the
- * one-sample transport delay an outer task sees on plant state. That is where
- * most "works in sim, oscillates on hardware" gaps come from.
- *
- * Model
- * -----
- * - @c Ts_base is the fastest discrete tick (base rate).
- * - Each discrete law fires every @c divisor base ticks (integer ≥ 1).
- * - The plant is continuous: a fine-step ODE solver advances it between base
- *   ticks with the held plant input (ZOH from the fastest law that drives @c u).
- * - All rate crossings are sample-and-hold: slower→faster and control→plant.
- * - The options are simulate_sampled's, after the time span: design::InputDelay on the plant's input,
- *   design::TickJitter on the base ticks and design::LogStride.
- *
- * Order at base tick @c k (time @c t = t0 + k·Ts_base):
- * 1. Sample plant output @c y = output(x).
- * 2. Run discrete laws that fire this tick (slow → fast for a cascade: outer
- *    updates the held reference, then inner updates the held plant input).
- * 3. Integrate the plant with held @c u over @c [t, t + Ts_base].
- *
- * Single-rate is the special case @c divisor = 1 for every law (and matches
- * simulate_sampled when the control law is the same).
- *
+ * @par Example
  * @code
- * // Two-rate cascade: outer every 10 base ticks, inner every tick
- * auto outer = [&](double, const ColVec<1>& y) {
- *     return ColVec<1>{outer_pi.step(r, y[0])};  // → i*
+ * // A DC motor, x = [i, ω] and u = V: a current loop every 100 µs under a speed loop every 1 ms
+ * constexpr double R = 1.0, L = 1e-3, Kt = 0.05, J = 1e-4;
+ * const auto motor = [](const ColVec<2>& x, const ColVec<1>& u) {
+ *     return ColVec{(u[0] - (R * x[0]) - (Kt * x[1])) / L, (Kt * x[0]) / J};
  * };
- * auto inner = [&](double, const ColVec<1>& r_i, const ColVec<1>& y) {
- *     return ColVec<1>{inner_pi.step(r_i[0], y[0])};  // → u
- * };
- * RK4<2> rk4;
- * FixedStepSolver plant_solver(rk4, 1e-5);
- * auto tr = simulate_two_rate(
- *     plant, output, outer, 10, inner, 1, plant_solver, 1e-4, x0, {0.0, 1.0});
+ * const auto read = [](const ColVec<2>& x) { return x; }; // the current and the speed, measured
+ * constexpr double kTs = 1e-4; // [s] the current loop's period, the base tick
+ * PIController<double> speed_pi{design::pid(design::Parallel{.Kp = 0.2, .Ki = 4.0}, 10 * kTs)};
+ * PIController<double> current_pi{design::pid(design::Parallel{.Kp = 1.0, .Ki = 1000.0}, kTs)};
+ * const auto speed = [&](double t, const ColVec<2>& y) { return speed_pi.step(100.0, y[1]); }; // → i* [A]
+ * const auto current = [&](double t, const ColVec<1>& i_ref, const ColVec<2>& y) { return current_pi.step(i_ref[0], y[0]); }; // → V
+ *
+ * // The speed loop every 10 base ticks, the current loop every tick
+ * const auto run = sim::simulate_two_rate(motor, read, speed, 10, current, 1, sim::FixedStepSolver(sim::RK4<2>{}, kTs / 10.0), kTs, ColVec{0.0, 0.0}, {0.0, 0.5});
+ * // run.y holds the current and the speed; run.r, the current the speed loop asked for, held between its ticks
  * @endcode
  *
- * @see simulate_sampled for the single-rate digital-control pattern
+ * @par The model
+ * - `Ts_base` is the period of the fastest law, the base tick.
+ * - Each law fires every `divisor` base ticks, an integer of 1 or more.
+ * - The plant is continuous: the solver advances it between base ticks with the input held, the
+ *   command of the law that drives it.
+ * - Every crossing between rates is a sample and hold: from a slower law to a faster one, and from
+ *   the laws to the plant.
+ * - The options are `simulate_sampled`'s, after the time span: `design::InputDelay` on the plant's
+ *   input, `design::TickJitter` on the base ticks, `design::LogStride`, and `design::OperatingPoint`.
+ *
+ * @par Each base tick
+ * At base tick k, at the time @f$ t = t_0 + k\,T_{s,base} @f$, in this order:
+ * - the plant's output is sampled, y = output(x);
+ * - the laws that fire on this tick run, the slowest first: in a cascade, the outer law updates
+ *   the held reference, then the inner law updates the held input;
+ * - the plant is integrated over the base period with the input held.
+ *
+ * With every divisor 1, a run is a single-rate one, the same as `simulate_sampled`'s with the same
+ * law.
+ *
  * @see "Digital Control of Dynamic Systems" (Franklin, Powell & Workman, 3rd ed.),
  *      multirate sampling chapter
  */
@@ -68,34 +73,32 @@
 namespace damp::sim {
 
 /**
- * @brief True when base tick @p tick is a firing instant for @p divisor
+ * @brief Returns whether a law that fires every @p divisor base ticks fires on base tick @p tick.
  *
- * Divisor 0 never fires (invalid schedule). Tick 0 fires for every positive
- * divisor so held signals are initialized on the first sample.
+ * Tick 0 fires for every divisor of 1 or more, so the held signals start on the first sample. A
+ * divisor of 0 never fires.
  */
 [[nodiscard]] constexpr bool fires_at(std::size_t tick, std::size_t divisor) noexcept {
     return divisor != 0 && (tick % divisor) == 0;
 }
 
 /**
- * @brief Result of a two-rate cascade simulation
+ * @brief Holds a two-rate run: a SimulationResult, its ticks the base ticks, and the outer law's reference at each sample.
  *
- * A SimulationResult, its ticks the base ticks, with the held outer reference @c r at each
- * logged sample (ZOH of the outer law between its firing instants).
+ * The reference `r` is the one the outer law gave at its last tick, held between its ticks.
  */
 template<size_t NX, size_t NU, size_t NY, size_t NR, typename T = double>
 struct [[nodiscard]] TwoRateSimulationResult : SimulationResult<NX, NU, NY, T> {
-    std::vector<ColVec<NR, T>> r{};                ///< Held outer → inner reference
-    std::size_t                base_tick_count{0}; ///< Base ticks executed
+    std::vector<ColVec<NR, T>> r{};                ///< The reference the outer law gives the inner one, held between its ticks
+    std::size_t                base_tick_count{0}; ///< The base ticks run
 };
 
 /**
- * @brief Multi-rate closed-loop simulation: one control step per base tick, which schedules its own laws
+ * @brief Simulates a continuous plant under one control step per base tick, which runs the laws that fire on it.
  *
- * At each base tick @c k the callable
- * @c u = control_step(k, t, y) runs once; @c u is held while @p fine_solver
- * integrates the continuous plant over the next @p Ts_base. Implement multi-rate
- * scheduling inside @p control_step with @ref fires_at (or free-form logic).
+ * At each base tick k, `u = control_step(k, t, y)` runs once, and u is held while @p fine_solver
+ * integrates the plant over the next @p Ts_base. The control step schedules its laws itself, with
+ * `fires_at(k, divisor)` or any logic of its own.
  *
  * @tparam Plant        (ColVec\<NX\> x, ColVec\<NU\> u) (a Dynamics) or (T t, ColVec\<NX\> x, ColVec\<NU\> u) → ColVec\<NX\>  (dx/dt)
  * @tparam Output       (ColVec\<NX\> x) → ColVec\<NY\>
@@ -181,17 +184,16 @@ TwoRateSimulationResult<NX, NU, NY, NR, T> run_two_rate(
 } // namespace detail
 
 /**
- * @brief Two-rate cascade: outer reference law + inner plant-input law
+ * @brief Simulates a cascade of two laws at two rates on a continuous plant: an outer law that gives the inner one its reference.
  *
- * Outer fires every @p outer_div base ticks and produces a held reference
- * @c r for the inner law. Inner fires every @p inner_div base ticks and
- * produces the held plant input @c u. Both laws see the plant sample at the
- * start of the base tick (same ADC/snapshot semantics as a shared sample
- * instant on hardware).
+ * The outer law fires every @p outer_div base ticks and gives the reference r, held for the inner
+ * law. The inner law fires every @p inner_div base ticks and gives the plant's input u, held. Both
+ * read the plant's sample at the start of the base tick, as two tasks that share one ADC sample on
+ * the target.
  *
- * Typical cascade: @p inner_div = 1 (ISR), @p outer_div ≫ 1 (RTOS task).
- * The outer task only observes plant state on its own firing grid — the
- * inter-sample evolution is invisible to it (transport delay / hold).
+ * In a typical cascade @p inner_div is 1 (an interrupt) and @p outer_div is much larger (a task).
+ * The outer law sees the plant only on its own grid: what happens between its ticks reaches it a
+ * tick late.
  *
  * @tparam Outer  (T t, ColVec\<NY\> y) → ColVec\<NR\> or, for one reference, a number
  * @tparam Inner  (T t, ColVec\<NR\> r, ColVec\<NY\> y) → ColVec\<NU\> or, for one input, a number; either law may take a Recorder& last
@@ -229,17 +231,17 @@ TwoRateSimulationResult<NX, NU, NY, NR, T> simulate_two_rate(
 }
 
 /**
- * @brief Two-rate cascade on a continuous LTI plant (A, B, C, D)
+ * @brief Simulates a cascade of two laws at two rates on a continuous LTI plant.
  *
- * Plant RHS is @c Ax + Bu. The laws sample y = Cx + D·u with the input held from the
- * previous base tick (zero before the first), as simulate_lti_siso; recorded samples use
- * the input held over their period, so every logged (y, u) pair satisfies y = Cx + Du.
+ * The plant is ẋ = A x + B u. The laws read y = C x + D u with the input held from the previous
+ * base tick (zero before the first), as `simulate_lti_siso` does, and each recorded sample uses
+ * the input held over its period, so every recorded pair of y and u satisfies y = C x + D u.
  * The other arguments and the options are simulate_two_rate's.
  */
 template<
     size_t NX, size_t NU, size_t NY, size_t NW, size_t NV, typename T, typename Outer, typename Inner, typename Solver,
     size_t NR = detail::tick_rows<T, Outer, T, ColVec<NY, T>>, typename... Opts>
-[[nodiscard]] TwoRateSimulationResult<NX, NU, NY, NR, T> simulate_two_rate_lti(
+TwoRateSimulationResult<NX, NU, NY, NR, T> simulate_two_rate_lti(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     Outer&&                                  outer,
     std::size_t                              outer_div,

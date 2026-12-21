@@ -10,10 +10,41 @@
  * @brief Decodes the A and B channels of an incremental encoder into a position, and takes the
  *        difference of two counter readings across a wrap.
  *
- * Speed from the counts is @ref damp::EncoderTracker. `constexpr`, allocation-free.
+ * These blocks turn an encoder's signals into a position, exact over any number of turns.
+ * Which one for which sensor:
+ * - an incremental (A/B) encoder on a hardware timer in encoder mode: read the timer each
+ *   tick, and `wrapped_delta` gives the counts moved across the timer's wrap; on two
+ *   GPIO pins: `QuadratureDecoder`;
+ * - a resolver, a sin/cos encoder, or a sin/cos scale: `decode_sincos` for the phase in
+ *   the period, then `combine_quadrature` with a hardware counter for the period, or a
+ *   `PhaseUnwrapper` without one;
+ * - a single-turn absolute encoder (a magnetic or an SPI one): `PhaseUnwrapper` counts
+ *   the turns;
+ * - readings that can be bad (a failed CRC, a glitch): `EncoderGate` drops them before
+ *   they reach a tracker;
+ * - a position with its scale, in turns, metres, or commutation angle: `AxisPosition`.
  *
- * @see encoder/unwrap.hpp to unwrap a single-turn absolute reading,
- *      encoder/tracker.hpp for a smooth speed from the counts.
+ * The result is a measurement. `EncoderTracker` turns it into a smooth position and a
+ * speed between readings. Every block is `constexpr` and allocation-free.
+ *
+ * @par Example
+ * @code
+ * // A 2000-line encoder on a 16-bit hardware timer, 8000 counts a turn, read every tick
+ * constexpr double                kTs = 1e-4; // [s]
+ * static constinit EncoderTracker tracker{design::encoder_tracker({.natural_frequency = 500.0}, kTs).as<float>()};
+ * uint16_t                        last_count = 0;
+ * int64_t                         counts = 0;
+ *
+ * float speed_rpm(uint16_t timer_count) { // each tick
+ *     counts += wrapped_delta(last_count, timer_count); // right across the timer's wrap
+ *     last_count = timer_count;
+ *     tracker.predict(static_cast<float>(kTs));
+ *     tracker.update(SplitReal<float>{counts, 0.0f}, static_cast<float>(kTs));
+ *     return tracker.omega() * 60.0f / 8000.0f; // counts/s → rpm
+ * }
+ * @endcode
+ *
+ * @see EncoderTracker, TurnPhase
  */
 
 

@@ -7,7 +7,7 @@
 
 /**
  * @file median.hpp
- * @brief Removes spikes with the median of a sliding window: MedianFilter
+ * @brief Removes spikes with the median of a sliding window: MedianFilter.
  */
 
 

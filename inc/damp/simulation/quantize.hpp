@@ -7,15 +7,12 @@
 
 /**
  * @file quantize.hpp
- * @brief Uniform ADC quantizer for host SIL measurements
+ * @brief Quantizes a SIL's readings as a uniform ADC does.
  *
- * Host-only SIL helper, reachable from @ref workbench.hpp (not @ref control.hpp).
- * A SIL reads the plant's continuous signals; a target reads ADC codes and scales
- * them back to engineering units. @ref damp::sim::quantize "quantize" gives the SIL
- * the second reading: the converter's resolution and rails.
- *
- * Sampling instant and hold belong to the harness: @c simulate_sampled and
- * @c simulate_multirate sample the plant at each tick and hold the command.
+ * A SIL reads the plant's continuous signals, where a target reads ADC codes and scales them back
+ * to engineering units. `quantize` gives the SIL the target's reading: the converter's resolution
+ * and its rails. The simulation samples the plant at each tick and holds the command; `quantize`
+ * goes in the tick, on its reading.
  */
 
 #include "damp/backend.hpp"
@@ -24,7 +21,7 @@
 namespace damp::sim {
 
 /**
- * @brief ADC reading of x: x rounded to the nearest multiple of lsb, then clamped to [lo, hi]
+ * @brief Returns the ADC reading of x: x rounded to the nearest multiple of lsb, then clamped to [lo, hi].
  *
  * @f[
  *   q(x) = \mathrm{clamp}\big(\mathrm{lsb}\cdot\mathrm{round}(x/\mathrm{lsb}),\ lo,\ hi\big)
@@ -39,7 +36,7 @@ namespace damp::sim {
  * @f$lo = -2^{N-1}\,\mathrm{lsb}@f$ and @f$hi = (2^{N-1}-1)\,\mathrm{lsb}@f$. Rails that are
  * multiples of lsb keep every reading on the code grid.
  *
- * Gain and offset errors are applied by the caller: @c quantize(g·x + o, lsb, lo, hi)
+ * Gain and offset errors are applied by the caller: `quantize(g * x + o, lsb, lo, hi)`
  * reads a channel with gain @c g and offset @c o, so the calibration the firmware
  * applies stays with the SIL.
  *
@@ -48,7 +45,8 @@ namespace damp::sim {
  * @code
  * // 12-bit phase-current sense, ±30 A full scale
  * constexpr double lsb = 60.0 / 4096.0; // 14.6 mA
- * const double     i_adc = sim::quantize(i_plant, lsb, -2048.0 * lsb, 2047.0 * lsb);
+ * const double     i_plant = 3.2;         // [A] the plant's current
+ * const double     i_adc = sim::quantize(i_plant, lsb, -2048.0 * lsb, 2047.0 * lsb); // 3.193 A, code 218
  * @endcode
  *
  * @tparam T  Floating-point scalar

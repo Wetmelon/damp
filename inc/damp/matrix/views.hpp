@@ -8,7 +8,18 @@
 
 /**
  * @file views.hpp
- * @brief Matrix view types (transpose, diagonal, triangles)
+ * @brief Views a matrix as its transpose, its diagonal, or a triangle, without a copy.
+ *
+ * The transpose view writes through: `A.t() = B` writes the transpose of B into A. The diagonal
+ * takes a column, `P.diagonal() = ColVec{1.0, 2.0, 3.0}`, and `to_vector()` copies it out. The
+ * triangles are read-only, and exist for `mat::solve(L, B)` and `mat::solve(U, B)`, which solve a
+ * triangular system by substitution, as a Cholesky or an LU factor gives one (Factorizations and
+ * linear solves):
+ *
+ * @code
+ * constexpr Matrix L{{2.0, 0.0}, {1.0, 3.0}};
+ * const auto       x = mat::solve(L.lower_triangle(), ColVec{2.0, 4.0}); // an optional: empty on a zero pivot
+ * @endcode
  */
 
 #include "damp/backend.hpp"
@@ -65,21 +76,22 @@ public:
         return *this;
     }
 
+    /** @brief Returns the number of rows, N. */
     [[nodiscard]] static constexpr size_t rows() { return N; }
+    /** @brief Returns the number of columns, N. */
     [[nodiscard]] static constexpr size_t cols() { return N; }
 
+    /** @brief Returns diagonal entry i, the matrix's (i, i), to read or write. */
     [[nodiscard]] constexpr auto& operator()(size_t i) {
         return mat_ptr->data()[(i * N) + i];
     }
 
+    /** @brief Returns diagonal entry i, the matrix's (i, i). */
     [[nodiscard]] constexpr const value_type& operator()(size_t i) const {
         return mat_ptr->data()[(i * N) + i];
     }
 
-    /**
-     * @brief Two-arg access for MatrixLike compliance; returns the element at (r,c)
-     * Off-diagonal elements return zero
-     */
+    /** @brief Not API: entry (r, c) of the diagonal matrix, 0 off the diagonal, so the view reads as a matrix. */
     [[nodiscard]] constexpr value_type operator()(size_t r, size_t c) const {
         if (r == c) {
             return static_cast<value_type>(mat_ptr->data()[(r * N) + r]);
@@ -94,9 +106,10 @@ public:
         }
         return mat_ptr->data() + ((N * N) - 1);
     }
+    /** @brief Returns the number of diagonal entries, N. */
     [[nodiscard]] static constexpr size_t size() { return N; }
-    // Convert to ColVec
-    [[nodiscard]] constexpr ColVec<N, damp::remove_const_t<T>> to_vector() const {
+    /** @brief Copies the diagonal into a `ColVec` of its own. */
+    constexpr ColVec<N, damp::remove_const_t<T>> to_vector() const {
         ColVec<N, damp::remove_const_t<T>> result;
         for (size_t i = 0; i < N; ++i) {
             result(i) = (*this)(i);
@@ -116,18 +129,20 @@ public:
 };
 
 /**
- * @brief Upper triangular view of a square matrix
+ * @brief Reads the upper triangle of a square matrix in place, made by `A.upper_triangle()`, for `mat::solve(U, B)`.
  * @ingroup linear_algebra
  *
- * Provides non-owning access to the upper triangular elements of a matrix.
+ * `u(i, j)` is the matrix's entry on and above the diagonal, and 0 below it. It is read-only:
+ * `mat::solve(U, B)` on it solves @f$U X = B@f$ by back substitution, with no copy and no
+ * factorization. It must not outlive its matrix.
  *
- * @tparam N Matrix dimension
- * @tparam T Element type
+ * @tparam N Size of the square matrix
+ * @tparam T Scalar
  */
 template<size_t N, typename T>
 struct UpperTriangle {
 private:
-    const Matrix<N, N, damp::remove_const_t<T>>* mat_ptr{};
+    const Matrix<N, N, damp::remove_const_t<T>>* mat_ptr{}; ///< The matrix it views
 
 public:
     using value_type = damp::remove_const_t<T>;
@@ -140,11 +155,14 @@ public:
     UpperTriangle& operator=(UpperTriangle&&) = delete;      ///< Read-only view: neither rebinds nor writes through
     constexpr ~UpperTriangle() = default;
 
+    /** @brief Returns entry (r, c) on or above the diagonal, and 0 below it. */
     [[nodiscard]] constexpr value_type operator()(size_t r, size_t c) const {
         return r <= c ? mat_ptr->data()[(r * N) + c] : value_type{0};
     }
 
+    /** @brief Returns the number of rows, N. */
     [[nodiscard]] static constexpr size_t rows() { return N; }
+    /** @brief Returns the number of columns, N. */
     [[nodiscard]] static constexpr size_t cols() { return N; }
 
     [[nodiscard]] constexpr const value_type* storage_first() const { return mat_ptr->data(); }
@@ -157,18 +175,20 @@ public:
 };
 
 /**
- * @brief Lower triangular view of a square matrix
+ * @brief Reads the lower triangle of a square matrix in place, made by `A.lower_triangle()`, for `mat::solve(L, B)`.
  * @ingroup linear_algebra
  *
- * Provides non-owning access to the lower triangular elements of a matrix.
+ * `l(i, j)` is the matrix's entry on and below the diagonal, and 0 above it. It is read-only:
+ * `mat::solve(L, B)` on it solves @f$L X = B@f$ by forward substitution, with no copy and no
+ * factorization. It must not outlive its matrix.
  *
- * @tparam N Matrix dimension
- * @tparam T Element type
+ * @tparam N Size of the square matrix
+ * @tparam T Scalar
  */
 template<size_t N, typename T>
 struct LowerTriangle {
 private:
-    const Matrix<N, N, damp::remove_const_t<T>>* mat_ptr{};
+    const Matrix<N, N, damp::remove_const_t<T>>* mat_ptr{}; ///< The matrix it views
 
 public:
     using value_type = damp::remove_const_t<T>;
@@ -181,11 +201,14 @@ public:
     LowerTriangle& operator=(LowerTriangle&&) = delete;      ///< Read-only view: neither rebinds nor writes through
     constexpr ~LowerTriangle() = default;
 
+    /** @brief Returns entry (r, c) on or below the diagonal, and 0 above it. */
     [[nodiscard]] constexpr value_type operator()(size_t r, size_t c) const {
         return r >= c ? mat_ptr->data()[(r * N) + c] : value_type{0};
     }
 
+    /** @brief Returns the number of rows, N. */
     [[nodiscard]] static constexpr size_t rows() { return N; }
+    /** @brief Returns the number of columns, N. */
     [[nodiscard]] static constexpr size_t cols() { return N; }
 
     [[nodiscard]] constexpr const value_type* storage_first() const { return mat_ptr->data(); }
@@ -241,26 +264,34 @@ public:
         return *this;
     }
 
+    /** @brief Returns entry c of the row, to read or write. */
     [[nodiscard]] constexpr auto& operator()(size_t c) {
         return mat_ptr->data()[(row_index * Cols) + c];
     }
 
+    /** @brief Returns entry c of the row. */
     [[nodiscard]] constexpr const value_type& operator()(size_t c) const {
         return mat_ptr->data()[(row_index * Cols) + c];
     }
 
+    /** @brief Returns entry c of the row, to read or write, as `r(c)` does. */
     [[nodiscard]] constexpr auto& operator[](size_t c) { return (*this)(c); }
+    /** @brief Returns entry c of the row, as `r(c)` does. */
     [[nodiscard]] constexpr auto& operator[](size_t c) const { return (*this)(c); }
 
+    /** @brief Not API: entry c, whatever the row index, so the view reads as a 1 × Cols matrix. */
     [[nodiscard]] constexpr auto& operator()(size_t /*r*/, size_t c) {
         return operator()(c);
     }
 
+    /** @brief Not API: entry c, whatever the row index, so the view reads as a 1 × Cols matrix. */
     [[nodiscard]] constexpr auto& operator()(size_t /*r*/, size_t c) const {
         return operator()(c);
     }
 
-    [[nodiscard]] constexpr auto*    data() { return mat_ptr->data() + (row_index * Cols); }
+    /** @brief Returns a pointer to the row's first entry; the row's entries are contiguous. */
+    [[nodiscard]] constexpr auto* data() { return mat_ptr->data() + (row_index * Cols); }
+    /** @brief Returns a pointer to the row's first entry, read-only. */
     [[nodiscard]] constexpr const T* data() const { return mat_ptr->data() + (row_index * Cols); }
 
     [[nodiscard]] constexpr const value_type* storage_first() const { return mat_ptr->data() + (row_index * Cols); }
@@ -270,12 +301,15 @@ public:
         }
         return storage_first() + (Cols - 1);
     }
+    /** @brief Returns the number of entries, Cols. */
     [[nodiscard]] static constexpr size_t size() { return Cols; }
+    /** @brief Returns the number of rows, 1. */
     [[nodiscard]] static constexpr size_t rows() { return 1; }
+    /** @brief Returns the number of columns, Cols. */
     [[nodiscard]] static constexpr size_t cols() { return Cols; }
 
-    /** @brief Owning @c RowVec copy of this row */
-    [[nodiscard]] constexpr RowVec<Cols, value_type> to_vector() const {
+    /** @brief Copies the row into a `RowVec` of its own. */
+    constexpr RowVec<Cols, value_type> to_vector() const {
         RowVec<Cols, value_type> result;
         for (size_t i = 0; i < Cols; ++i) {
             result(i) = (*this)(i);
@@ -292,16 +326,8 @@ public:
         return result;
     }
 
-    /** @brief Owning 1×Cols matrix copy */
-    [[nodiscard]] constexpr Matrix<1, Cols, value_type> to_matrix() const {
-        Matrix<1, Cols, value_type> result;
-        for (size_t i = 0; i < Cols; ++i) {
-            result(0, i) = (*this)(i);
-        }
-        return result;
-    }
 
-    /** @brief Assign from a 1×Cols row-shaped @c MatrixLike */
+    /** @brief Copies a row of Cols entries, a vector, a matrix, or a view, into this row. */
     template<MatrixLike M>
         requires(M::rows() == 1 && M::cols() == Cols && ConvertsExactly<typename M::value_type, value_type>)
     constexpr RowView& operator=(const M& vec) {
@@ -315,7 +341,7 @@ public:
         return *this;
     }
 
-    /** @brief Assign from a Cols×1 column-shaped @c MatrixLike (layout transfer into this row) */
+    /** @brief Copies a column of Cols entries into this row, as its transpose: `A.row(2) = A.col(0)`. */
     template<MatrixLike M>
         requires(M::rows() == Cols && M::cols() == 1 && !(M::rows() == 1 && M::cols() == Cols) && ConvertsExactly<typename M::value_type, value_type>)
     constexpr RowView& operator=(const M& col) {
@@ -374,27 +400,36 @@ public:
         return *this;
     }
 
+    /** @brief Returns entry r of the column, to read or write. */
     [[nodiscard]] constexpr auto& operator()(size_t r) {
         return mat_ptr->data()[(r * Cols) + col_index];
     }
 
+    /** @brief Returns entry r of the column. */
     [[nodiscard]] constexpr const value_type& operator()(size_t r) const {
         return mat_ptr->data()[(r * Cols) + col_index];
     }
 
+    /** @brief Returns entry r of the column, to read or write, as `c(r)` does. */
     [[nodiscard]] constexpr auto& operator[](size_t r) { return (*this)(r); }
+    /** @brief Returns entry r of the column, as `c(r)` does. */
     [[nodiscard]] constexpr auto& operator[](size_t r) const { return (*this)(r); }
 
+    /** @brief Not API: entry r, whatever the column index, so the view reads as a Rows × 1 matrix. */
     [[nodiscard]] constexpr auto& operator()(size_t r, size_t /*c*/) {
         return operator()(r);
     }
 
+    /** @brief Not API: entry r, whatever the column index, so the view reads as a Rows × 1 matrix. */
     [[nodiscard]] constexpr auto& operator()(size_t r, size_t /*c*/) const {
         return operator()(r);
     }
 
+    /** @brief Returns the number of entries, Rows. */
     [[nodiscard]] static constexpr size_t size() { return Rows; }
+    /** @brief Returns the number of rows, Rows. */
     [[nodiscard]] static constexpr size_t rows() { return Rows; }
+    /** @brief Returns the number of columns, 1. */
     [[nodiscard]] static constexpr size_t cols() { return 1; }
 
     [[nodiscard]] constexpr const value_type* storage_first() const { return mat_ptr->data() + col_index; }
@@ -414,16 +449,8 @@ public:
         return result;
     }
 
-    /** @brief Owning Rows×1 matrix copy */
-    [[nodiscard]] constexpr Matrix<Rows, 1, value_type> to_matrix() const {
-        Matrix<Rows, 1, value_type> result;
-        for (size_t i = 0; i < Rows; ++i) {
-            result(i, 0) = (*this)(i);
-        }
-        return result;
-    }
 
-    /** @brief Assign from a Rows×1 column-shaped @c MatrixLike */
+    /** @brief Copies a column of Rows entries, a vector, a matrix, or a view, into this column. */
     template<MatrixLike M>
         requires(M::rows() == Rows && M::cols() == 1 && ConvertsExactly<typename M::value_type, value_type>)
     constexpr ColView& operator=(const M& vec) {
@@ -437,7 +464,7 @@ public:
         return *this;
     }
 
-    /** @brief Assign from a 1×Rows row-shaped @c MatrixLike (layout transfer into this column) */
+    /** @brief Copies a row of Rows entries into this column, as its transpose: `A.col(2) = A.row(0)`. */
     template<MatrixLike M>
         requires(M::rows() == 1 && M::cols() == Rows && !(M::rows() == Rows && M::cols() == 1) && ConvertsExactly<typename M::value_type, value_type>)
     constexpr ColView& operator=(const M& row) {
@@ -453,23 +480,26 @@ public:
 };
 
 /**
- * @brief Non-owning transpose view of a matrix (zero-copy)
- * @ingroup linear_algebra
+ * @brief Reads and writes a matrix as its transpose, in place with no copy, made by `A.t()`.
  *
- * Provides non-owning access to matrix elements with swapped row/column
- * indices, effectively presenting an M×N matrix as N×M without copying.
- * Satisfies the MatrixLike concept for use with free operators.
+ * `t(i, j)` is the matrix's entry (j, i). It goes wherever a matrix is read, so `A.t() * B`
+ * multiplies by the transpose without forming it, and assigning to it, `A.t() = B`, writes the
+ * transpose of B into A. `Matrix At = A.t();` copies it out, as `A.transpose()` does. It must not outlive
+ * its matrix.
  *
- * @tparam Rows Rows of the *parent* matrix
- * @tparam Cols Cols of the *parent* matrix
- * @tparam T    Element type (const-qualified for const access)
+ * @tparam Rows Rows of the matrix it views, its number of columns
+ * @tparam Cols Columns of the matrix it views, its number of rows
+ * @tparam T    Scalar, `const` for a read-only view
  */
 template<size_t Rows, size_t Cols, typename T>
 struct TransposeView {
 private:
-    using Parent = damp::conditional_t<damp::is_const_v<T>, const Matrix<Rows, Cols, damp::remove_const_t<T>>, Matrix<Rows, Cols, damp::remove_const_t<T>>>; ///< const T: a read-only view
-    Parent*               mat_ptr{};
-    static constexpr bool is_const = damp::is_const_v<T>;
+    static constexpr bool is_const = damp::is_const_v<T>; ///< Whether the view is read-only (a const T)
+
+    /** @brief The matrix it views, const for a read-only view. */
+    using Parent = damp::conditional_t<is_const, const Matrix<Rows, Cols, damp::remove_const_t<T>>, Matrix<Rows, Cols, damp::remove_const_t<T>>>;
+
+    Parent* mat_ptr{}; ///< The matrix it views
 
 public:
     using value_type = damp::remove_const_t<T>;
@@ -496,29 +526,21 @@ public:
         return *this;
     }
 
-    /** @brief Transposed dimensions: parent Rows×Cols becomes Cols×Rows */
+    /** @brief Returns the number of rows, the viewed matrix's number of columns. */
     [[nodiscard]] static constexpr size_t rows() { return Cols; }
+    /** @brief Returns the number of columns, the viewed matrix's number of rows. */
     [[nodiscard]] static constexpr size_t cols() { return Rows; }
 
-    /** @brief Access element (r, c) of the transposed view → parent element (c, r) */
+    /** @brief Returns entry (r, c) of the transpose, the matrix's (c, r), to read or write. */
     [[nodiscard]] constexpr auto& operator()(size_t r, size_t c) {
         return mat_ptr->data()[(c * Cols) + r];
     }
 
+    /** @brief Returns entry (r, c) of the transpose, the matrix's (c, r). */
     [[nodiscard]] constexpr const value_type& operator()(size_t r, size_t c) const {
         return mat_ptr->data()[(c * Cols) + r];
     }
 
-    /** @brief Convert to owning transposed Matrix */
-    [[nodiscard]] constexpr Matrix<Cols, Rows, value_type> to_matrix() const {
-        Matrix<Cols, Rows, value_type> result;
-        for (size_t r = 0; r < Cols; ++r) {
-            for (size_t c = 0; c < Rows; ++c) {
-                result(r, c) = (*this)(r, c);
-            }
-        }
-        return result;
-    }
 
     [[nodiscard]] constexpr const value_type* storage_first() const { return mat_ptr->data(); }
     [[nodiscard]] constexpr const value_type* storage_last() const {
@@ -528,7 +550,7 @@ public:
         return mat_ptr->data() + ((Rows * Cols) - 1);
     }
 
-    /** @brief Assignment from any MatrixLike with transposed dimensions */
+    /** @brief Writes the transpose of a Cols × Rows matrix or view into the viewed matrix, also the matrix itself: `A.t() = A`. */
     template<MatrixLike M>
         requires(M::rows() == Cols && M::cols() == Rows && ConvertsExactly<typename M::value_type, value_type>)
     constexpr TransposeView& operator=(const M& mat) {

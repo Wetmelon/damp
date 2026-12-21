@@ -7,7 +7,7 @@
 
 /**
  * @file delay.hpp
- * @brief Delays a signal by a whole number of samples: Delay
+ * @brief Delays a signal by a whole number of samples: Delay.
  */
 
 
@@ -118,11 +118,11 @@ public:
     /**
      * @brief Sets the delay from a time, which must be a whole number of samples.
      *
-     * A delay within 16·eps·max(θ, Ts) of a whole number of samples is that number, as for the θ of an
+     * A delay within 16·eps·max(seconds, Ts) of a whole number of samples is that number, as for the θ of an
      * `InputDelay`: 0.003 s at 1 kHz is 3 samples. Any other delay is refused, never rounded. The samples held
      * stay.
      *
-     * @param seconds The delay θ [s].
+     * @param seconds The delay [s].
      * @param Ts      The sample time [s], finite and positive.
      * @return True when it is set. False, with nothing changed, for a delay that is not a whole number of
      *         samples, is negative, not finite or past MaxDelay − 1 samples, or for a Ts that is not finite

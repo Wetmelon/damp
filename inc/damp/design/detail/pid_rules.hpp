@@ -792,7 +792,7 @@ template<typename T>
  * finite; not_placeable if the placement needs K_p ≤ 0, K_d < 0 or Tf ≤ 0 (the plant is already
  * faster or more damped).
  *
- * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), PD on 1/s²
+ * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), PD on 1/s²
  */
 template<typename T>
 [[nodiscard]] constexpr PIDTuning<T> pole_placement_pid(const TransferFunction<1, 3, T>& plant, T omega, T zeta, T omega_i) {

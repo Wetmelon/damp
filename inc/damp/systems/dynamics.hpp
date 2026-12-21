@@ -7,18 +7,20 @@
 
 /**
  * @file dynamics.hpp
- * @brief Evaluating a Dynamics / Measurement model: its Jacobians and one RK4 step over a sample time
+ * @brief Marks a nonlinear model as discrete with `DiscreteModel`, and says how the filters and designs step and differentiate a continuous one.
  *
- * The shared machinery behind design::linearize, ExtendedKalmanFilter, and
- * UnscentedKalmanFilter; the model concepts are in concepts.hpp. A Jacobian comes from the
- * model's own jacobian(x, u) when it has one, else from central differences. The step over a
- * sample time is one classical RK4 step with the input held.
+ * A continuous `Dynamics` model is stepped over a sample time by one classical RK4 step with the
+ * input held, in the extended and unscented Kalman filters, and differentiated by `design::linearize`
+ * and the filters: with the model's own `jacobian(x, u)` where it has one, else by central
+ * differences. A model that is already discrete, xₖ₊₁ = f(xₖ, uₖ), such as an identified one or
+ * one you stepped yourself, goes in a `DiscreteModel` with its period, and the filters then step it
+ * as it is.
  */
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/model_concepts.hpp"
 
 namespace damp {
 namespace detail {

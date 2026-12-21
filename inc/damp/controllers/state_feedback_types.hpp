@@ -431,41 +431,76 @@ template<typename Terms, typename... Opts>
 } // namespace detail
 
 /**
- * @brief Adds integral action on y_ref − y, with its own cost, limits, and anti-windup.
+ * @brief Adds an integrator on each tracked output's error, with its own cost, limits, and
+ *        anti-windup.
  *
- * `IntegralAction` carries the cost on its integrators, so the design's `LQRCost` is the same with
- * or without it:
- * `state_feedback(plant, kTs, LQRCost{.Q = Q, .R = 1.0}, IntegralAction{.Q = 80.0})`. `.Q` is a
- * floating-point scalar for one integrator, or an `NI × NI` `Matrix` for `NI` of them. The fields
- * it sizes take braces.
+ * Makes the law an LQI, or an LQGI with a filter. An integrator on each tracked output takes out a
+ * constant load or model error, which a `TrackedOutputs` alone leaves as an offset (docs/guide.md,
+ * "LQR with TrackedOutputs, or LQI"). The option carries the cost on its integrators, so the
+ * design's `LQRCost` is the same with or without it.
  *
- * `.outputs` lists the integrated outputs by zero-based index, one integrator each:
- * `IntegralAction{.Q = 80.0, .outputs = {1}}` integrates output 1. Left out, every tracked output
- * is integrated, in order: those of a `TrackedOutputs` beside it, else every output of the plant. A
- * `.Q` whose size is not the number of integrated outputs does not compile.
+ * @code
+ * // A mass on a spring: x = [position, speed], u = force [N], y = position [m]
+ * constexpr double kTs = 0.01; // [s]
+ * constexpr StateSpace plant{
+ *     .A = Matrix{{0.0, 1.0}, {-1.0, -0.5}},
+ *     .B = Matrix{{0.0}, {1.0}},
+ *     .C = Matrix{{1.0, 0.0}},
+ * };
+ * // An integrator on the position: its cost, its limits [m·s], and back-calculation over 50 ms
+ * static constexpr auto kRes = design::state_feedback(
+ *     plant,
+ *     kTs,
+ *     design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1},
+ *     design::IntegralAction{.Q = 80.0, .limits = {.lower = {-0.5}, .upper = {0.5}}, .tracking_time = 0.05},
+ *     design::ActuatorLimits{.lower = {-1.2}, .upper = {1.2}}
+ * );
+ * static constinit Law<kRes, float> law; // each tick: u = law.step(y_ref, x);
+ * @endcode
  *
- * Inside a template, Clang (18 to 23 at least) deduces nothing from a `.Q` set to a literal or a
- * constant (llvm/llvm-project#114870). `IntegralAction{.Q = 80.0}` is then an `IntegralAction<>`,
- * and the design does not compile. Name the type there, `IntegralAction<double>{.Q = 80.0}` or
- * `IntegralAction<Matrix<2, 2>>{…}`, and with a list its length too:
- * `IntegralAction<double, double, 1>{.Q = 80.0, .outputs = {1}}`. Other options deduced from their
- * fields have the same limitation (docs/known_limitations.md).
- *
+ * @par Cost
  * `.Q` weights the Euler-integrated error @f$ \xi \approx \int e\,dt @f$, and means the same on a
- * continuous plant and on a discrete one. It is not a block of a generic augmented `Q`: `LQRCost`'s
+ * continuous plant and on a discrete one. It is a floating-point scalar for one integrator, or an
+ * `NI × NI` `Matrix` for `NI` of them. It is not a block of a generic augmented `Q`: `LQRCost`'s
  * `Q`, `R`, and `N` stay the plant's cost, and there is no cross term between `x` and `ξ`. The
  * closed loop still couples the two, so raising `.Q` speeds up the integral action and also moves
  * the regulator's poles. A `.Q` that is not positive definite is refused with
- * `DesignStatus::bad_weights`, and an output out of range or listed twice with
- * `DesignStatus::bad_output_lists`.
+ * `DesignStatus::bad_weights`.
  *
+ * `.integral_max` gives the same weight by Bryson's rule, as `BrysonWeights` does for the plant:
+ * the largest acceptable @f$ \xi @f$ of each integrator, in the error's units times seconds, and
+ * @f$ Q = \mathrm{diag}(1/\xi_{max}^2) @f$. It is a floating-point scalar for one integrator, or a
+ * `ColVec` for several: `IntegralAction{.integral_max = 0.004}`. The design is the one of that
+ * `.Q`, bit for bit. Give `.Q` or `.integral_max`: both does not compile. A tolerance that is not
+ * finite and positive, +∞ included, leaves its integrator unweighted, refused with
+ * `DesignStatus::bad_weights`.
+ *
+ * @par Outputs
+ * `.outputs` lists the integrated outputs by zero-based index, one integrator each:
+ * `IntegralAction{.Q = 80.0, .outputs = {1}}` integrates output 1. Left out, every tracked output
+ * is integrated, in order: those of a `TrackedOutputs` beside it, else every output of the plant. A
+ * `.Q` whose size is not the number of integrated outputs does not compile, and an output out of
+ * range or listed twice is refused with `DesignStatus::bad_index_lists`. The fields it sizes take
+ * braces.
+ *
+ * Beside a `TrackedOutputs`, the integrators are on every tracked output, in the order of `y_ref`,
+ * or on the ones `.outputs` lists. `TrackedOutputs{{0, 1}}, IntegralAction{.Q = 5.0, .outputs = {0}}`
+ * integrates output 0 and tracks output 1 in feedforward alone, where a load leaves an offset. With
+ * no `TrackedOutputs` and no disturbance model, `.outputs` is itself the list of tracked outputs.
+ *
+ * A disturbance model can take the offset off the other tracked outputs. It then lists its own
+ * outputs, none of them listed here. An output listed here that is not tracked, or that the model
+ * lists too, is refused with `DesignStatus::bad_index_lists`. So is a list of every tracked output
+ * in another order than that of `y_ref`, since integrator `i` then reads `y_ref(i)`.
+ *
+ * @par Limits and anti-windup
  * The integrators hold against the `ActuatorLimits` and the `ActuatorRateLimits` with no call to
- * `back_calculate()`. `.limits` bounds `ξ` itself, in the units of @f$ \int e\,dt @f$ (the error's
- * units times seconds). Integrator `i` moves input `j` by `−integral_gain()(j, i)·ξᵢ`. Limits that
- * are not a box (an end that is not finite, or a lower end above its upper one) are refused with
- * `DesignStatus::invalid_parameter`. At run time `set_limits()` moves them
- * (`StateFeedbackLimits::integral`). It refuses limits that are not a box by returning `false`,
- * with nothing changed.
+ * `back_calculate()` (docs/guide.md, "Limits and anti-windup"). `.limits` bounds `ξ` itself, in the
+ * units of @f$ \int e\,dt @f$ (the error's units times seconds). Integrator `i` moves input `j` by
+ * `−integral_gain()(j, i)·ξᵢ`. Limits that are not a box (an end that is not finite, or a lower end
+ * above its upper one) are refused with `DesignStatus::invalid_parameter`. At run time
+ * `set_limits()` moves them (`StateFeedbackLimits::integral`). It refuses limits that are not a box
+ * by returning `false`, with nothing changed.
  *
  * `.tracking_time` picks what the integrators do when a clamp cuts the command, as
  * `PIDGains::tracking_time` does. At 0, the default, it is conditional integration: the integrators
@@ -473,6 +508,61 @@ template<typename Terms, typename... Opts>
  * back-calculation: the integrators take their whole step, and are pulled toward the value that
  * would have asked for the input applied.
  *
+ * Which to use depends on what the integrators carry. Back-calculation recovers from a long clamp
+ * without the overshoot of conditional integration: on a cart-pole with its force limited, a step
+ * that overshot by 55% with conditional integration settles without overshoot at a tracking time of
+ * `Ts` to 0.2 s. But back-calculation also unwinds what the integrators carry against a constant
+ * load, and they integrate it back once the clamp lets go, which takes seconds with slow
+ * integrators. It takes back each excursion of noise that reaches the clamp too, from that side
+ * only: an LQI at 96% of its limit, with noise on its reading, settles with an offset about 13
+ * times that of conditional integration. Conditional integration keeps what the integrators carry,
+ * so it is the default, as it is on a PID.
+ *
+ * The tracking time is a member of the result. The runtime reads it with `law.tracking_time()` and
+ * takes a new one from the redesign that `set_gains(res)` installs. A negative or non-finite one is
+ * refused: the design returns `DesignStatus::invalid_parameter`, and `set_gains()` returns `false`
+ * with nothing changed. A gain whose @f$ (\partial u / \partial \xi)^{+} @f$ cannot be formed (its
+ * SVD does not converge) is refused with `DesignStatus::not_converged`, whatever the tracking time.
+ *
+ * @par Pairing inputs
+ * `.paired_inputs` pairs each integrator with one input, by zero-based index, each input at most
+ * once: `IntegralAction{.Q = Qi, .paired_inputs = {0, 1}}` pairs integrator 0 with input 0 and
+ * integrator 1 with input 1. A clamp on an input then holds its own integrator alone, as on a PID.
+ * An integrator whose input is free takes its whole step, so a free channel settles with no error
+ * while another input stays on its limit with its reference out of reach. The pairing is the usual
+ * loop pairing of decentralized control: pair each integrator with the input that moves its output
+ * most (the relative gain array, or the plant's own channels). Left out, the clamps go to every
+ * integrator through the pseudo-inverse (see Algorithm). An input out of range or listed twice, or
+ * one its integrator does not move, is refused with `DesignStatus::bad_index_lists`.
+ *
+ * @par Reference weight
+ * The law also tracks `y_ref` in feedforward: `u = u* − K·[x − x*; ξ]`, where `(x*, u*)` is the
+ * steady state that holds the integrated outputs at `.reference_weight` times `y_ref`. The
+ * integrators then carry the loads and what the model misses, not the reference. The feedforward is
+ * outside the loop, so the poles, the margins, and the rejection of a load are the same at any
+ * weight, and the outputs settle at `y_ref` at any weight. A step in `y_ref` steps the command at
+ * once by the weight times the feedforward gain. A weight below 1 softens that step and leaves the
+ * rest to the integrators, and 0 is MATLAB®'s `lqi`: the weight is a PID's setpoint weight `b`. The weight is folded into the target's map, so
+ * it adds no multiplication to the tick, and an exact 0 in a `constexpr` design costs its `Law` no
+ * code and no RAM. A weight that is not finite is refused with `DesignStatus::invalid_parameter`.
+ *
+ * Beside a `TrackedOutputs` with an output in feedforward alone, a `.reference_weight` below 1
+ * leaves out only the part of the feedforward that the integrators can supply, so that output also
+ * settles at `y_ref` at any weight. That part depends on the designed gain. With a weight other
+ * than 1, retune such a law with a redesign, `set_gains(res)`, since `set_gains(K)` alone leaves an
+ * offset on that output.
+ *
+ * @par Inside a template, with Clang
+ * Inside a template, Clang (18 to 23 at least) deduces nothing from a `.Q` set to a literal or a
+ * constant (llvm/llvm-project#114870). `IntegralAction{.Q = 80.0}` is then an `IntegralAction<>`,
+ * and the design does not compile. Declare the option outside the template and pass it in, which
+ * works with every field, `.outputs` and `.paired_inputs` included:
+ * `constexpr design::IntegralAction kIntegral{.Q = 80.0, .paired_inputs = {1}};`. A `.Q` that
+ * depends on the template's arguments deduces where it is. Without a list, naming the type of `.Q`
+ * works too: `IntegralAction<double>{.Q = 80.0}`. Other options deduced from their fields have the
+ * same limitation (docs/known_limitations.md).
+ *
+ * @par Algorithm
  * Conditional integration decides per input. The step of the integrators pushes the inputs by
  * @f$ (\partial u / \partial \xi)\, T_s e @f$. Where that push drives an input further past its
  * clamp, it is cut by the amount the command was already past it, down to nothing. A push away from

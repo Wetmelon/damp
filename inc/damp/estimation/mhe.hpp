@@ -280,8 +280,8 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  * @brief Designs a moving-horizon estimator for a continuous plant sampled at Ts, its window on the
  *        plant's ZOH model with its delays.
  *
- * The window is that of `design::mhe` on `discretize(plant, Ts)`, with an InputDelay, an OutputDelay
- *, or both, and it reads the noise as `design::kalman(plant, Ts, …)` does. The process noise Q is a
+ * The window is that of `design::mhe` on `discretize(plant, Ts)`, with an InputDelay, an OutputDelay,
+ * or both, and it reads the noise as `design::kalman(plant, Ts, …)` does. The process noise Q is a
  * power spectral density, the intensity of the white noise w in ẋ = Ax + Bu + Gw. The design
  * integrates it over the period (Van Loan, `discretize_process_noise`), so the same Q means the same
  * at any rate. The measurement noise R is the variance of one reading, never scaled by Ts. With no
@@ -356,15 +356,22 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  * Call `step(y, u)` once per sample, with the reading and the input applied over the period before it:
  *
  * @code
- * constexpr design::StateLimits level{.states = {0}, .lower = {0.0}};
- * constexpr auto kRes = design::mhe<8>(tank, design::KalmanNoise{.Q = Q, .R = R}, level);
+ * // A tank: its level h [m] falls by 5 %/s through the outlet and rises 0.1 m/s per unit of inflow u
+ * constexpr double     kTs = 0.1;
+ * constexpr StateSpace kTank{.A = Matrix{{-0.05}}, .B = Matrix{{0.1}}, .C = Matrix{{1.0}}};
+ * constexpr design::StateLimits level{.states = {0}, .lower = {0.0}}; // the level is never below 0
+ * constexpr auto kRes = design::mhe<8>(kTank, kTs, design::KalmanNoise{.Q = 1e-4, .R = 1e-4}, level);
  * static constinit MHE estimator{kRes.as<float>()}; // a failed design does not compile
- * // each tick:
- * const auto& x_hat = estimator.step(y, u_previous);
- * // or, for low latency:
- * estimator.update(y);
- * u = law.step(estimator.state());
- * estimator.predict(u);
+ *
+ * // Each tick, for low latency: the reading, a law on the estimate, then the prediction with its command
+ * float tick(float level_read, float level_ref) {
+ *     estimator.update(ColVec{level_read});
+ *     const float u = 2.0F * (level_ref - estimator.state()[0]);
+ *     estimator.predict(ColVec{u});
+ *     return u;
+ * }
+ * // Or both in one call, with the inflow applied over the last period:
+ * // const auto x_hat = estimator.step(ColVec{level_read}, ColVec{u_last});
  * @endcode
  *
  * `predict(u)` takes the input applied now, held over the coming period, and `update(y)` the reading at its

@@ -24,6 +24,10 @@ namespace design {
 /**
  * @struct DelaySpec
  * @brief Sets the time delay that a Padé approximation models.
+ *
+ * Pass it to `design::pade_delay_1st` and `design::pade_delay_2nd`, which model the delay as a transfer
+ * function in s, for analysis. To delay a signal in the firmware, use a `Delay`. For a delay in the plant
+ * that a law is designed for, give the law's design an `InputDelay` or an `OutputDelay`.
  */
 template<typename T = double>
 struct DelaySpec {

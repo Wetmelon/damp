@@ -20,10 +20,10 @@
  * #include "damp/design/model_reduction.hpp"
  * using namespace damp;
  *
- * constexpr StateSpace<2, 1, 1> sys{
- *     .A = Matrix{{-1.0, 0.0}, {0.0, -10.0}},
- *     .B = Matrix{{1.0}, {1.0}},
- *     .C = Matrix{{1.0, 0.1}},
+ * constexpr StateSpace sys{
+ *     .A = {{-1.0, 0.0}, {0.0, -10.0}},
+ *     .B = {{1.0}, {1.0}},
+ *     .C = {{1.0, 0.1}},
  * };
  * constexpr auto bal = design::balanced_realization(sys);
  * static_assert(bal.success);
@@ -667,8 +667,9 @@ constexpr BalancedReductionResult<NR, NU, NY, T, NW, NV> balanced_reduction(
  * singular value instead.
  *
  * @code
- * // x = [i, ω]: eliminate the electrical pole of a DC motor, keep the speed
- * constexpr auto kSpeed = design::eliminate_states<0>(motor);
+ * // A DC motor, x = [current, speed], u = voltage, y = speed: eliminate the fast electrical pole
+ * constexpr StateSpace motor{.A = {{-200.0, -2.0}, {50.0, -1.0}}, .B = {{100.0}, {0.0}}, .C = {{0.0, 1.0}}};
+ * constexpr auto       kSpeed = design::eliminate_states<0>(motor); // one state, the speed, same DC gain
  * static_assert(kSpeed.has_value());
  * @endcode
  *

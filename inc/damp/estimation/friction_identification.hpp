@@ -7,7 +7,7 @@
 
 /**
  * @file friction_identification.hpp
- * @brief Fits the Stribeck friction curve of an axis to steady-speed data (design::fit_friction)
+ * @brief Fits the Stribeck friction curve of an axis to steady-speed data (design::fit_friction).
  *
  * The data are arrays of fixed size, so the fit also runs on the target after a commissioning sweep, or
  * in a constant expression.
@@ -24,7 +24,7 @@
 namespace damp::design {
 
 /**
- * @brief Result of a friction fit: the curve's parameters, the offset in the data, the residual, and
+ * @brief Holds a friction fit: the curve's parameters, the offset in the data, the residual, and
  *        whether and why the fit failed.
  *
  * @tparam T Scalar type
@@ -42,12 +42,12 @@ struct [[nodiscard]] FrictionFitResult {
     bool         success{false};                          ///< True when status == DesignStatus::ok
     DesignStatus status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the fit failed
 
-    /** @brief True when the fit succeeded (success). */
+    /** @brief Returns true when the fit succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same fit in another scalar. */
+    /** @brief Returns the same fit in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr FrictionFitResult<U> as() const {
+    constexpr FrictionFitResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -246,16 +246,19 @@ template<typename T, size_t N>
  *
  * Fits the Stribeck friction curve of an axis to the forces that hold it at a set of steady speeds. Run
  * the axis at constant speeds in both directions, under a velocity loop, and record the steady force or
- * torque at each. The result is a `FrictionParams`: the Coulomb level @f$F_c@f$, the breakaway level
- * @f$F_s@f$, the Stribeck speed @f$v_s@f$, and the viscous coefficient @f$F_v@f$. Use it with
- * `stribeck_force`, for friction feedforward for example.
+ * torque at each. The result's `.params` is a `FrictionParams`: the Coulomb level @f$F_c@f$, the
+ * breakaway level @f$F_s@f$, the Stribeck speed @f$v_s@f$, and the viscous coefficient @f$F_v@f$. Use
+ * it with `stribeck_force`, for friction feedforward for example.
  *
  * @code
  * damp::array<double, 24> v{}; // speeds, in both directions
  * damp::array<double, 24> F{}; // the steady force at each
  * // after the sweep has filled both:
  * const auto fit = design::fit_friction(v, F);
- * if (fit.success) { const double F_ff = stribeck_force(fit.params, v_ref); }
+ * if (fit.success) {
+ *     const double v_ref = 0.1;                              // [m/s] the speed commanded
+ *     const double F_ff = stribeck_force(fit.params, v_ref); // its friction, fed forward
+ * }
  * @endcode
  *
  * `LuGre` also needs the presliding stiffness σ₀ and damping σ₁, which steady speeds do not show. They

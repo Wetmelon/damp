@@ -43,6 +43,23 @@ namespace damp::design {
  * as `{0, 1.5}`) need the count named, `ActuatorLimits<2>{...}`. A count other than the design's
  * inputs (1 on a SISO law) does not compile.
  *
+ * @code
+ * // A heater: the command, a duty cycle, stays in [0, 1]
+ * constexpr double kTs = 1.0; // [s]
+ * constexpr auto kHeat = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, kTs, design::SIMC{.tau_c = 4.0},
+ *                                    design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ * static constinit Law<kHeat, float>::Tunable heater; // ::Tunable holds its limits as members
+ *
+ * float heater_tick(float r, float y) {
+ *     return heater.step(r, y); // inside [0, 1], the integral held against the clamp
+ * }
+ * bool derate() { // at run time, a weaker supply: at most 80 %
+ *     auto lim = heater.limits();
+ *     lim.actuator.upper[0] = 0.8f;
+ *     return heater.set_limits(lim); // false, and nothing changed, for a box that is not one
+ * }
+ * @endcode
+ *
  * How a design applies the limits is on that design's page: an LQ law or a PID clamps its command,
  * and an MPC's QP constrains it. `set_limits()` changes them at run time
  * (`StateFeedbackLimits::actuator`, `MPCLimits::actuator`, `limits().actuator` of each SISO law,
@@ -68,7 +85,7 @@ struct ActuatorLimits {
 
 /**
  * @struct ActuatorRateLimits
- * @brief Bounds how fast the command moves, per input, in the input's units per second.
+ * @brief Bounds how fast the command moves, its slew rate, per input, in the input's units per second.
  *
  * The limit is a rate in continuous time, as the designs' weights and noise densities are and as a
  * `SlewLimiter`'s rates are: `ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}}` lets one input
@@ -76,6 +93,18 @@ struct ActuatorLimits {
  * @f$\Delta u = u_k - u_{k-1}@f$ to @f$[\text{lower}, \text{upper}] \cdot T_s@f$, or to the limits
  * times `dt` on a `PIDController::step(r, y, dt)`. At `Ts = 0.01 s` the example moves at most 0.2
  * per tick.
+ *
+ * @code
+ * // A heater whose duty cycle moves at most 0.05 per second either way, inside [0, 1]
+ * constexpr double kTs = 1.0; // [s]
+ * constexpr auto kHeat = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, kTs, design::SIMC{.tau_c = 4.0},
+ *                                    design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}},
+ *                                    design::ActuatorRateLimits{.lower = {-0.05}, .upper = {0.05}});
+ * static constinit Law<kHeat, float> heater;
+ * float heater_tick(float r, float y) {
+ *     return heater.step(r, y); // within 0.05 of the last command, and inside [0, 1]
+ * }
+ * @endcode
  *
  * The input count and the scalar come from the braces, as for `ActuatorLimits`. An end left out is
  * unbounded over any period. So is an end at or past `max()/4`, or one whose product with the

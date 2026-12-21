@@ -9,7 +9,7 @@
  * @file mpc_types.hpp
  * @brief The types of an MPC design: what it is given (MPCCost, OutputLimits, and the terminal
  *        options DareCost, TerminalCost, and InvariantSet), the limits its law takes at run time
- *        (MPCLimits), and what it hands its runtime (MPCArtifacts, MPCResult)
+ *        (MPCLimits), and what it hands its runtime (MPCArtifacts, MPCResult).
  *
  * The design is design::mpc and the runtime MPC (mpc.hpp), over detail/mpc_design.hpp and
  * detail/mpc_core.hpp. The QP's box rows, which the design writes and the runtime's set_limits
@@ -163,7 +163,8 @@ struct MPCCost {
 
 /**
  * @struct OutputLimits
- * @brief Bounds the listed plant outputs over the whole prediction horizon, soft by default.
+ * @brief Constrains the listed plant outputs over an MPC's whole horizon, as soft constraints by
+ *        default.
  *
  * `OutputLimits{.outputs = {1, 2}, .lower = {-0.4, -0.26}, .upper = {0.4, 0.26}}` bounds outputs 1
  * and 2 and leaves the others free. The indices are zero-based rows of `C`, as in a
@@ -275,7 +276,7 @@ TerminalCost(TQ) -> TerminalCost<TQ>;
 /**
  * @struct InvariantSet
  * @brief Ends an MPC's horizon with the DARE terminal cost, and keeps the last state in that cost's
- *        maximal invariant set with up to NT_max hard rows.
+ *        maximal invariant set with up to `NT_max` hard rows.
  *
  * It adds to `DareCost` the maximal positively invariant set of the terminal law `Δu′ = −K·z`, as
  * hard rows on the last state's `z`: `InvariantSet<64>{.target_margin = 0.05}`. The set is

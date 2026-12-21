@@ -7,7 +7,7 @@
 
 /**
  * @file friction.hpp
- * @brief Friction: the static Stribeck curve and the LuGre dynamic model.
+ * @brief Models friction: the static Stribeck curve and the dynamic LuGre model.
  *
  * Unit-agnostic: force and speed (N, m/s) for a linear axis, torque and speed (N·m,
  * rad/s, or turns/s) for a rotary one; keep the parameters in the same units.
@@ -89,7 +89,7 @@ template<typename T>
 
 } // namespace detail
 
-/** @brief Stribeck level g(v) = Fc + (Fs − Fc)·e^{−(v/vs)²}: the sliding friction magnitude at speed @p v. */
+/** @brief Returns the Stribeck level g(v) = Fc + (Fs − Fc)·exp(−(v/vs)²), the sliding friction's magnitude at speed @p v. */
 template<typename T>
 [[nodiscard]] constexpr T stribeck_level(const FrictionParams<T>& p, T v) {
     if (!damp::finite_positive(p.vs)) {
@@ -111,11 +111,12 @@ template<typename T>
 }
 
 /**
- * @brief Runs the LuGre friction model, which covers presliding and breakaway as well as steady sliding.
+ * @brief Runs a dynamic friction model, with presliding and breakaway as well as steady sliding.
  *
  * Its one state is the average deflection z of the contact's bristles. Before breakaway the contact acts
  * as a stiff spring. At a steady speed the friction is the Stribeck curve, `stribeck_force`. The force is
- * continuous through zero speed, with no smoothing. Call `step(v, dt)` once per tick with the sliding
+ * continuous through zero speed, with no smoothing. Its parameters are a `FrictionParams`, whose first
+ * four `design::fit_friction` finds from steady speeds. Call `step(v, dt)` once per tick with the sliding
  * speed: it returns the friction force, which opposes the motion. Use it as a plant model in a
  * simulation, or run it on the reference speed and add its force to the command as feedforward.
  *
@@ -133,6 +134,7 @@ template<typename T>
  * not.
  *
  * @code
+ * constexpr double kMass = 2.0; // [kg]
  * const LuGre friction{FrictionParams{.Fc = 0.5, .Fs = 0.7, .vs = 0.005, .sigma0 = 1e5, .sigma1 = 300.0}};
  * // a mass on the contact: x = [v, z], u = [push]
  * const auto axis = [friction](const ColVec<2>& x, const ColVec<1>& u) {

@@ -7,7 +7,7 @@
 
 /**
  * @file linspace.hpp
- * @brief Sample axes for host analysis: linspace, geomspace, arange
+ * @brief Builds sample axes for host analysis: linspace, geomspace, and arange.
  *
  * A logarithmic frequency grid takes endpoint values, geomspace(0.01, 100.0, n); matlab::logspace
  * takes decade exponents, as MATLAB®'s.
@@ -25,7 +25,7 @@ namespace damp {
 namespace analysis {
 
 /**
- * @brief @p num evenly spaced values from @p start to @p end inclusive
+ * @brief Returns @p num evenly spaced values from @p start to @p end, both included: a time grid.
  *
  * @p num = 1 returns {start}; @p num = 0 returns an empty vector.
  *
@@ -47,7 +47,7 @@ constexpr std::vector<T> linspace(T start, T end, size_t num) {
     return result;
 }
 
-/** @brief @c linspace(span.first, span.second, num) */
+/** @brief Returns @p num evenly spaced values over a span {start, end}, both ends included. */
 template<typename T = double>
     requires std::is_floating_point_v<T>
 constexpr std::vector<T> linspace(const damp::pair<T, T>& span, size_t num) {
@@ -55,7 +55,7 @@ constexpr std::vector<T> linspace(const damp::pair<T, T>& span, size_t num) {
 }
 
 /**
- * @brief Geometric sequence from @p start to @p end (endpoint values, not exponents)
+ * @brief Returns @p num values spaced evenly on a log scale from @p start to @p end, both included: a frequency grid.
  *
  * @f$ x_i = \mathrm{start}\cdot (\mathrm{end}/\mathrm{start})^{i/(n-1)} @f$ for
  * @p num ≥ 2. Both endpoints must be strictly positive or both strictly negative.
@@ -93,7 +93,7 @@ constexpr std::vector<T> geomspace(T start, T end, size_t num) {
     return result;
 }
 
-/** @brief @c geomspace(span.first, span.second, num) */
+/** @brief Returns @p num values spaced evenly on a log scale over a span {start, end}, both ends included. */
 template<typename T = double>
     requires std::is_floating_point_v<T>
 constexpr std::vector<T> geomspace(const damp::pair<T, T>& span, size_t num) {
@@ -101,7 +101,7 @@ constexpr std::vector<T> geomspace(const damp::pair<T, T>& span, size_t num) {
 }
 
 /**
- * @brief Half-open arithmetic range [start, stop) with step @p step
+ * @brief Returns the values from @p start up to @p stop, @p stop left out, @p step apart.
  *
  * Returns values @f$ \mathrm{start} + k\cdot\mathrm{step} @f$ for integer @f$ k \ge 0 @f$
  * while the result stays strictly before @p stop when @p step > 0 (strictly after
@@ -143,14 +143,14 @@ constexpr std::vector<T> arange(T start, T stop, T step) {
     return result;
 }
 
-/** @brief @c arange(start, stop, 1) */
+/** @brief Returns the values from @p start up to @p stop, @p stop left out, 1 apart. */
 template<typename T = double>
     requires std::is_floating_point_v<T>
 constexpr std::vector<T> arange(T start, T stop) {
     return arange(start, stop, T{1});
 }
 
-/** @brief @c arange(0, stop, 1) */
+/** @brief Returns the values from 0 up to @p stop, @p stop left out, 1 apart. */
 template<typename T = double>
     requires std::is_floating_point_v<T>
 constexpr std::vector<T> arange(T stop) {

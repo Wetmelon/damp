@@ -7,8 +7,7 @@
 
 /**
  * @file zeros.hpp
- * @brief Invariant zeros of a state-space model, any number of inputs and outputs:
- *        transmission_zeros (MATLAB®'s tzero)
+ * @brief Finds the invariant zeros of a state-space model with any number of inputs and outputs, `transmission_zeros` (MATLAB®'s tzero).
  *
  * The zeros are the finite λ at which the system matrix
  * @f[
@@ -21,11 +20,11 @@
  *
  * @code
  * // G(s) = [1/(s+1) 2/(s+2); 1/(s+3) 1/(s+4)]: det G(s)·∏(s+k) = −(s² + 5s + 2)
- * constexpr StateSpace<4, 2, 2> sys{
- *     .A = Matrix{{-1.0, 0.0, 0.0, 0.0}, {0.0, -2.0, 0.0, 0.0}, {0.0, 0.0, -3.0, 0.0}, {0.0, 0.0, 0.0, -4.0}},
- *     .B = Matrix{{1.0, 0.0}, {0.0, 1.0}, {1.0, 0.0}, {0.0, 1.0}},
- *     .C = Matrix{{1.0, 2.0, 0.0, 0.0}, {0.0, 0.0, 1.0, 1.0}},
- * };
+ * constexpr StateSpace sys{
+ *     .A = {{-1.0, 0.0, 0.0, 0.0}, {0.0, -2.0, 0.0, 0.0}, {0.0, 0.0, -3.0, 0.0}, {0.0, 0.0, 0.0, -4.0}},
+ *     .B = {{1.0, 0.0}, {0.0, 1.0}, {1.0, 0.0}, {0.0, 1.0}},
+ *     .C = {{1.0, 2.0, 0.0, 0.0}, {0.0, 0.0, 1.0, 1.0}},
+ * }; // StateSpace<4, 2, 2>
  * constexpr auto z = transmission_zeros(sys);
  * static_assert(z.success && z.n_zeros == 2); // z.zeros[0 .. 2) = (−5 ± √17)/2
  * @endcode
@@ -416,7 +415,7 @@ template<size_t NX, size_t K, typename T>
  *
  * The model is first scaled by powers of two (exact): states balanced as A is, time by the size
  * of A, inputs and outputs to unit size. Then the reduction of Emami-Naeini and Van Dooren: the
- * procedure reduce (detail::reduce_to_full_row_rank_feedthrough) leaves a model with the same
+ * procedure reduce leaves a model with the same
  * finite zeros whose D has full row rank, the same on the dual model leaves a square D of full
  * rank, and an orthogonal compression of the columns of [C D] onto D leaves the square regular
  * pencil A_f − λE_f, n_f ≤ NX, whose generalized eigenvalues (QZ) are the zeros. Each rank

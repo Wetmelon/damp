@@ -346,7 +346,8 @@ constexpr SecondOrderSectionsResult<NS, T> sections_from_roots(
 /**
  * @brief Factors a transfer function in z into sections, which BiquadCascade runs.
  *
- * Factors a discrete filter of any order into a cascade of second-order sections. A filter of order 3 or
+ * Factors a discrete filter of any order into second-order sections (SOS), which run it accurately in float.
+ * Use it for a filter you have as coefficients in z, from MATLAB®, SciPy, or a filter tool. A filter of order 3 or
  * more that runs as one difference equation loses accuracy as its poles crowd near z = 1, because the
  * rounding of the coefficients moves the poles by much more than the rounding itself. A cascade keeps
  * each pole pair in two coefficients of its own, which the rounding moves little.
@@ -358,8 +359,18 @@ constexpr SecondOrderSectionsResult<NS, T> sections_from_roots(
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto   kDelay = fractional_delay<5>(4.6e-3, kTs);                // an all-pass delay of 4.6 samples
- * constexpr auto   kLine = design::second_order_sections(*kDelay, kTs);      // 3 sections
+ *
+ * // [b, a] = ellip(4, 0.5, 40, 0.1) in MATLAB® or SciPy: an elliptic low-pass at 50 Hz, 40 dB down above it
+ * constexpr TransferFunction<5, 5> kEllip{
+ *     .num = {0.01196187489325914, -0.03146443376776552, 0.04266176992658215, -0.03146443376776552, 0.01196187489325914},
+ *     .den = {1.0, -3.5322204076143677, 4.786936473809313, -2.941562293596817, 0.6907195498426387},
+ * };
+ * constexpr auto kSos = design::second_order_sections(kEllip, kTs); // 2 sections
+ * static constinit Law<kSos, float> ellip;                           // each tick: y = ellip.step(x);
+ *
+ * // A fractional delay of 4.6 samples, an all-pass of order 5: 3 sections
+ * constexpr auto kDelay = fractional_delay<5>(4.6e-3, kTs);
+ * constexpr auto kLine = design::second_order_sections(*kDelay, kTs);
  * static constinit Law<kLine, float> line; // each tick: y = line.step(x);
  * @endcode
  *

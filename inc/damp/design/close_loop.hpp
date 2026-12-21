@@ -41,8 +41,13 @@ namespace damp::design {
  * outer command drives the `k`-th listed reference. The references you leave out stay yours to set,
  * and the model holds them where they are. Without this option, the outer command drives every
  * reference, in order. Listing more indices than the inner law has references does not compile. An
- * index that is out of range or listed twice is refused with `DesignStatus::bad_weights`. The count
- * is deduced from `DrivenReferences{0, 2}` or `DrivenReferences{.references = {0, 2}}`.
+ * index that is out of range or listed twice is refused with `DesignStatus::bad_index_lists`. The
+ * count is deduced from `DrivenReferences{0, 2}` or `DrivenReferences{.references = {0, 2}}`.
+ *
+ * It picks among the inner law's references, where `InnerOutputs` and `OuterOutputs` pick among the
+ * plant's outputs. An inner LQ law that holds a current and a flux at its references, with the
+ * outer loop commanding the current alone, takes `DrivenReferences{0}`: the flux reference stays
+ * where you set it. The cascade on the `design::close_loop` page shows the other options at work.
  *
  * @tparam N Number of driven inner references
  */
@@ -63,43 +68,103 @@ template<size_t N>
 DrivenReferences(size_t (&&)[N]) -> DrivenReferences<N>;
 
 /**
- * @brief Selects the plant outputs that the outer law reads, as in `MeasuredOutputs{1}`.
+ * @brief Selects the plant outputs that the inner law reads, as in `InnerOutputs{0}`.
+ *
+ * Lists zero-based indices of the plant's outputs, each once, one per reading of the inner law, in
+ * the order the law reads them. Name them when the inner law reads fewer outputs than the plant
+ * has: a PID on the current of a motor whose plant also gives its speed reads `InnerOutputs{0}`.
+ * Without this option, the inner law reads every output, in order. A law on the measured state
+ * reads the state and takes no `InnerOutputs`. Only `design::close_loop` takes it: which of its
+ * readings a law holds at its reference is its own design's `TrackedOutputs`.
+ * A list of another length than the inner law's readings does not compile. An index that is out of
+ * range or listed twice is refused with `DesignStatus::bad_index_lists`. The count is deduced from
+ * `InnerOutputs{0, 1}` or `InnerOutputs{.outputs = {0, 1}}`.
+ *
+ * @code
+ * // A DC motor: x = y = [current, speed], u = voltage
+ * constexpr StateSpace motor{
+ *     .A = Matrix{{-1000.0, -50.0}, {500.0, -0.1}},
+ *     .B = Matrix{{1000.0}, {0.0}},
+ *     .C = Matrix{{1.0, 0.0}, {0.0, 1.0}},
+ * };
+ * constexpr StateSpace winding{.A = Matrix{{-1000.0}}, .B = Matrix{{1000.0}}, .C = Matrix{{1.0}}};
+ * constexpr double kTs = 1e-4; // [s] the current loop's period
+ * static constexpr auto kCurrent = design::pid(winding, kTs, design::PolePlacement{.omega = 3000.0});
+ * // The current loop reads the current, the speed loop the speed, every 10th tick
+ * static constexpr auto kInner = design::close_loop(motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
+ * static constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
+ * static constinit Cascade<Law<kSpeed, float>, Law<kCurrent, float>> cascade{design::InnerTicks{10}};
+ * float current_tick(float w_ref, float w, float i) {
+ *     return cascade.step(w_ref, w, i); // the speed loop on every 10th call, the current loop on each
+ * }
+ * @endcode
+ *
+ * @tparam N Number of plant outputs the inner law reads
+ */
+template<size_t N>
+struct InnerOutputs {
+    static_assert(N >= 1, "InnerOutputs lists at least one plant output: InnerOutputs{0}.");
+    static constexpr size_t listed = N;     ///< Number of listed outputs
+    using option_kind = kind::InnerOutputs; ///< Design option kind
+    size_t outputs[N]{};                    ///< Indices of the plant's outputs, each once, in the order the inner law reads them
+};
+
+/** @brief InnerOutputs{0, 2}: deduces N from the index list. */
+template<typename I, typename... Rest>
+    requires(damp::is_integral_v<I> && (damp::is_integral_v<Rest> && ...))
+InnerOutputs(I, Rest...) -> InnerOutputs<1 + sizeof...(Rest)>;
+/** @brief InnerOutputs{{0, 2}} and InnerOutputs{.outputs = {0, 2}}: deduces N from braces. */
+template<size_t N>
+InnerOutputs(size_t (&&)[N]) -> InnerOutputs<N>;
+
+/**
+ * @brief Selects the plant outputs that the outer law reads, as in `OuterOutputs{1}`.
  *
  * Lists zero-based indices of the plant's outputs, each once. They become the outputs of the
  * closed-loop model, in the listed order. Without this option, the outer law reads every output.
+ * It is the outer loop's reading in a cascade, and only `design::close_loop` takes it: a filter's
+ * readings are the plant's `C`, and an input you measure but don't command is a
+ * `MeasuredDisturbance`.
  * Listing more indices than the plant has outputs does not compile. An index that is out of range
- * or listed twice is refused with `DesignStatus::bad_output_lists`. The count is deduced from
- * `MeasuredOutputs{1, 2}` or `MeasuredOutputs{.outputs = {1, 2}}`.
+ * or listed twice is refused with `DesignStatus::bad_index_lists`. The count is deduced from
+ * `OuterOutputs{1, 2}` or `OuterOutputs{.outputs = {1, 2}}`.
  *
- * @tparam N Number of measured plant outputs
+ * @code
+ * // A DC motor: x = y = [current, speed], u = voltage
+ * constexpr StateSpace motor{
+ *     .A = Matrix{{-1000.0, -50.0}, {500.0, -0.1}},
+ *     .B = Matrix{{1000.0}, {0.0}},
+ *     .C = Matrix{{1.0, 0.0}, {0.0, 1.0}},
+ * };
+ * constexpr StateSpace winding{.A = Matrix{{-1000.0}}, .B = Matrix{{1000.0}}, .C = Matrix{{1.0}}};
+ * constexpr double kTs = 1e-4; // [s] the current loop's period
+ * static constexpr auto kCurrent = design::pid(winding, kTs, design::PolePlacement{.omega = 3000.0});
+ * // The current loop reads the current, the speed loop the speed, every 10th tick
+ * static constexpr auto kInner = design::close_loop(motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
+ * static constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
+ * static constinit Cascade<Law<kSpeed, float>, Law<kCurrent, float>> cascade{design::InnerTicks{10}};
+ * float current_tick(float w_ref, float w, float i) {
+ *     return cascade.step(w_ref, w, i); // the speed loop on every 10th call, the current loop on each
+ * }
+ * @endcode
+ *
+ * @tparam N Number of plant outputs the outer law reads
  */
 template<size_t N>
-struct MeasuredOutputs {
-    static_assert(N >= 1, "MeasuredOutputs lists at least one plant output: MeasuredOutputs{0}.");
-    static constexpr size_t listed = N;        ///< Number of listed outputs
-    using option_kind = kind::MeasuredOutputs; ///< Design option kind
-    size_t outputs[N]{};                       ///< Indices of the plant's outputs, each once, in the outer law's order
+struct OuterOutputs {
+    static_assert(N >= 1, "OuterOutputs lists at least one plant output: OuterOutputs{0}.");
+    static constexpr size_t listed = N;     ///< Number of listed outputs
+    using option_kind = kind::OuterOutputs; ///< Design option kind
+    size_t outputs[N]{};                    ///< Indices of the plant's outputs, each once, in the outer law's order
 };
 
-/** @brief MeasuredOutputs{0, 2}: deduces N from the index list. */
+/** @brief OuterOutputs{0, 2}: deduces N from the index list. */
 template<typename I, typename... Rest>
     requires(damp::is_integral_v<I> && (damp::is_integral_v<Rest> && ...))
-MeasuredOutputs(I, Rest...) -> MeasuredOutputs<1 + sizeof...(Rest)>;
-/** @brief MeasuredOutputs{{0, 2}} and MeasuredOutputs{.outputs = {0, 2}}: deduces N from braces. */
+OuterOutputs(I, Rest...) -> OuterOutputs<1 + sizeof...(Rest)>;
+/** @brief OuterOutputs{{0, 2}} and OuterOutputs{.outputs = {0, 2}}: deduces N from braces. */
 template<size_t N>
-MeasuredOutputs(size_t (&&)[N]) -> MeasuredOutputs<N>;
-
-/**
- * @brief Sets the number of inner-loop ticks per outer-loop tick, as in `InnerTicks{10}`.
- *
- * This is a count, not a time. The closed-loop model is at that many inner periods, with the outer
- * command held over those inner ticks. The two loops do the same at run time, so the model is
- * exact. Without this option, the outer loop runs at the inner period.
- */
-struct InnerTicks {
-    using option_kind = kind::InnerTicks; ///< Design option kind
-    size_t per_outer_tick{1};             ///< Inner-loop ticks per outer-loop tick, at least 1 (default 1); 0 is refused with invalid_parameter
-};
+OuterOutputs(size_t (&&)[N]) -> OuterOutputs<N>;
 
 /**
  * @brief Holds a closed inner loop as the plant of an outer design: a discrete model from the
@@ -123,11 +188,13 @@ template<typename Plant, typename Inner, size_t NX, size_t NU, size_t NY, typena
 struct [[nodiscard]] ClosedLoopModel {
     static constexpr bool about_point = detail::has_point<Point>; ///< Whether a design on it runs about its point
 
-    Plant                     plant{};                             ///< The plant, as given. No outer design reads it: it is kept for design::cascade (#88), which reaches the innermost of three loops through it
-    Inner                     inner{};                             ///< The inner law's result, as given. No outer design reads it: it is kept for design::cascade (#88), which runs it under the outer law
+    // No outer design reads plant or inner: they are kept for design::cascade (#88), which reaches the
+    // innermost of three loops through the plant and runs the inner law under the outer one.
+    Plant                     plant{};                             ///< The plant, as given
+    Inner                     inner{};                             ///< The inner law's result, as given
     StateSpace<NX, NU, NY, T> loop{};                              ///< The closed inner loop at the outer period, in deviations from the point where there is one
     damp::array<size_t, NU>   references{};                        ///< Inner reference indices driven by the outer command (DrivenReferences)
-    damp::array<size_t, NY>   outputs{};                           ///< Plant output indices measured by the outer law (MeasuredOutputs)
+    damp::array<size_t, NY>   outputs{};                           ///< Plant output indices the outer law reads (OuterOutputs)
     size_t                    inner_ticks{1};                      ///< Inner-loop ticks per outer-loop tick (InnerTicks)
     Point                     operating_point{};                   ///< The point: the states (the inner law's at rest there), the driven references as .u and the measured outputs as .y
     bool                      success{false};                      ///< True when status == DesignStatus::ok
@@ -613,14 +680,27 @@ constexpr DesignStatus place_closed_point(
  * law, which is exact while no constraint is active.
  *
  * A single-loop inner law (PID, PR, lead-lag, ADRC, or Smith predictor) reads one output. On a plant
- * with several, name that output with `TrackedOutputs`. An inner design or a linearization that
- * failed is refused with its own status.
+ * with several, name that output with `InnerOutputs`. One designed about an operating point (a
+ * PID or a Smith predictor with an `OperatingPoint`) holds only its `u_op` and `y_op`, so its plant
+ * is the linearization about the same point, and the model carries it, with `y_op` as the
+ * reference's value there. An inner design or a linearization that failed is refused with its own
+ * status.
  *
  * @code
- * constexpr double kTs = 1e-4;
- * constexpr auto kCurrent = design::pid(winding, kTs, design::PolePlacement{.omega = 3000.0});
- * constexpr auto kInner = design::close_loop(motor, kCurrent, design::TrackedOutputs{0}, design::MeasuredOutputs{1}, design::InnerTicks{10}); // i_ref to speed, at 1 ms
- * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
+ * // A DC motor: x = y = [current, speed], u = voltage
+ * constexpr StateSpace motor{
+ *     .A = Matrix{{-1000.0, -50.0}, {500.0, -0.1}},
+ *     .B = Matrix{{1000.0}, {0.0}},
+ *     .C = Matrix{{1.0, 0.0}, {0.0, 1.0}},
+ * };
+ * // Its winding alone, the back-EMF left out: the current loop's model
+ * constexpr StateSpace winding{.A = Matrix{{-1000.0}}, .B = Matrix{{1000.0}}, .C = Matrix{{1.0}}};
+ *
+ * constexpr double kTs = 1e-4; // [s] the current loop's period
+ * static constexpr auto kCurrent = design::pid(winding, kTs, design::PolePlacement{.omega = 3000.0});
+ * // The current loop closed on the motor: from i_ref to the speed, at the speed loop's 1 ms
+ * static constexpr auto kInner = design::close_loop(motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
+ * static constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
  * @endcode
  *
  * @param plant Plant the inner law drives: a `StateSpace`, continuous or discrete at the inner law's period, or a linearization carrying its operating point.
@@ -664,6 +744,7 @@ constexpr DesignStatus place_closed_point(
  * delay more than the model.
  *
  * @note Compare with MATLAB®'s `d2d(feedback(G * C, 1), N * Ts)`.
+ * @see Cascade, which runs a SISO outer law around a SISO inner one, both at one period
  */
 template<PlantModel P, typename Inner, typename... Opts>
 [[nodiscard]] constexpr auto close_loop(const P& plant, const Inner& inner, const Opts&... opts) {

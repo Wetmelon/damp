@@ -56,10 +56,13 @@ namespace design {
 
 /**
  * @struct JacobianStep
- * @brief Sets the relative perturbation step for central-difference Jacobians in `design::linearize`
- *        and `design::trim`: hᵢ = ε·max(|pᵢ|, 1).
+ * @brief Sets the relative step of the central differences that `design::linearize` and
+ *        `design::trim` take for a Jacobian.
  *
- * Example: `JacobianStep{1e-6}`. Left out, ε is @f$\sqrt[3]{\varepsilon_{\text{mach}}}@f$ of the
+ * Each entry pᵢ of the point (a state or an input) is moved by hᵢ = ε·max(|pᵢ|, 1) either way, so
+ * the step is relative to an entry far from 0 and absolute near it. Example: `JacobianStep{1e-6}`,
+ * as in `design::linearize(pendulum, design::OperatingPoint{.x = {0.5, 0.0}}, design::JacobianStep{1e-6})`.
+ * Left out, ε is @f$\sqrt[3]{\varepsilon_{\text{mach}}}@f$ of the
  * design's scalar type, which balances the @f$O(h^2)@f$ truncation error of a central difference
  * against round-off. A Jacobian the model supplies (its `jacobian(x, u)`) takes no step. An ε that
  * is not finite and positive is refused with `DesignStatus::invalid_parameter`.
@@ -67,7 +70,7 @@ namespace design {
 template<typename T = double>
 struct JacobianStep {
     using option_kind = kind::JacobianStep;         ///< Design option kind
-    T epsilon = detail::default_jacobian_step<T>(); ///< Relative step ε applied to max(|pᵢ|, 1), finite and > 0
+    T epsilon = detail::default_jacobian_step<T>(); ///< Relative step ε applied to max(|pᵢ|, 1), finite and > 0 (default ∛ε of the scalar type, about 6e-6 in double)
 };
 
 /**
@@ -617,10 +620,26 @@ template<ModelOutput Output, typename F, typename H, typename... Opts>
  * `LinearizationResult` to a controller or observer design as its plant, which keeps its operating
  * point, or convert it to a plain `StateSpace` with `to_state_space()`.
  *
+ * A model is a lambda, a function, or a struct whose `operator()(x, u)` returns ẋ as a `ColVec`:
+ *
  * @code
- * constexpr auto upright = design::linearize(cart_pole, encoders);                          // at the origin
- * constexpr auto tilted = design::linearize(cart_pole, encoders, design::OperatingPoint{.x = {0.0, 0.0, 0.1, 0.0}, .u = {0.98}});
- * constexpr auto plant = upright.to_state_space();
+ * // A pendulum, θ from straight down: x = [θ, ω], u = torque [N·m]
+ * constexpr double kTs = 0.01;     // [s]
+ * constexpr double kGL = 9.81;     // [1/s²] g/ℓ
+ * constexpr double kDamping = 0.2; // [1/s]
+ * constexpr double kInertia = 0.5; // [kg·m²]
+ * constexpr auto   pendulum = [](const ColVec<2>& x, const ColVec<1>& u) {
+ *     return ColVec{x[1], (-kGL * damp::sin(x[0])) - (kDamping * x[1]) + (u[0] / kInertia)};
+ * };
+ *
+ * // At the origin, hanging still: about no point, y = x
+ * constexpr auto hanging = design::linearize(pendulum);
+ * constexpr auto poles = mat::compute_eigenvalues(hanging.to_state_space().A); // −0.1 ± 3.13j
+ *
+ * // Held at 0.5 rad by the torque that balances gravity there: a law about that point
+ * constexpr double kHold = kInertia * kGL * damp::sin(0.5); // I·(g/ℓ)·sin 0.5 [N·m]
+ * constexpr auto   tilted = design::linearize(pendulum, design::OperatingPoint{.x = {0.5, 0.0}, .u = {kHold}});
+ * constexpr auto   res = design::state_feedback(tilted, kTs, design::BrysonWeights{.x_max = {0.05, 0.5}, .u_max = {2.0}});
  * @endcode
  *
  * An `OperatingPoint` option gives the `x` and `u` to linearize at, and a field left out is 0. The

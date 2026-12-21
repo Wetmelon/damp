@@ -7,7 +7,7 @@
 
 /**
  * @file chirp.hpp
- * @brief Chirp excitation: design::chirp and its generator Chirp
+ * @brief Generates a sine swept from one frequency to another (design::chirp and its generator Chirp).
  */
 
 
@@ -66,32 +66,32 @@ struct ChirpSpec {
         return true;
     }
 
-    /** @brief The same configuration in another scalar. */
+    /** @brief Returns the same spec in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ChirpConfig<U> as() const {
+    [[nodiscard]] constexpr ChirpSpec<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
 
 /**
  * @struct ChirpResult
- * @brief Design result for a chirp: its configuration, its period, and whether and why it failed. Chirp runs it.
+ * @brief Holds the design of a chirp: its spec, its period, and whether and why it failed.
  *
  * @tparam T Scalar type
  */
 template<typename T = double>
 struct [[nodiscard]] ChirpResult {
-    ChirpConfig<T> config{};                                ///< The configuration, as given
-    bool           success{false};                          ///< True when status == DesignStatus::ok
-    T              Ts{0};                                   ///< Sample period of step() [s]; 0 is for step(t) alone
-    DesignStatus   status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
+    ChirpSpec<T> spec{};                                  ///< The spec it runs
+    bool         success{false};                          ///< True when status == DesignStatus::ok
+    T            Ts{0};                                   ///< Sample period of step() [s]; 0 is for step(t) alone
+    DesignStatus status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
-    /** @brief True when the design succeeded (success). */
+    /** @brief Returns true when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same design in another scalar. */
+    /** @brief Returns the same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ChirpResult<U> as() const {
+    constexpr ChirpResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -101,23 +101,28 @@ struct [[nodiscard]] ChirpResult {
  *
  * Designs a chirp, a sine whose frequency sweeps from one value to another over a set time. Use it to
  * excite a plant over a band of frequencies while you identify it, with a `FirstOrderPlantEstimator`
- * for example. The sweep is linear or logarithmic in time. Deploy the result as
+ * for example. To measure a frequency response, excite the plant with a `design::stepped_sine` or a
+ * `design::multi_sine` instead, whose spec designs a `FrequencyResponseEstimator`. The sweep is linear
+ * or logarithmic in time. Deploy the result as
  * `Chirp excitation{res.as<float>()}`, and call `step()` once per tick until `done()`.
+ *
+ * The signal is about 0: add it to the command that holds the plant at its operating point,
+ * `u = u_op + excitation.step()`, and keep the sum inside the actuator's limits.
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kChirp = design::chirp({.amplitude = 0.5, .f_start_hz = 1.0, .f_end_hz = 100.0, .duration_s = 10.0}, kTs);
+ * constexpr auto kChirp = design::chirp({.amplitude = 0.5, .f_start_hz = 1.0, .f_end_hz = 100.0, .duration = 10.0}, kTs);
  * static constinit Chirp excitation{kChirp.as<float>()}; // Chirp<float>
- * // each tick, until excitation.done(): u = excitation.step();
+ * // each tick, until excitation.done(): u = u_op + excitation.step();
  * @endcode
  *
- * @param config Amplitude, start and end frequencies, duration, and sweep law.
+ * @param spec Amplitude, start and end frequencies, duration, and sweep law.
  * @param Ts     Sample period of `step()` [s], finite and ≥ 0. At 0 (the default) `step()` does not advance: evaluate the signal with `step(t)`.
- * @return Design result (@ref ChirpResult) holding the configuration, Ts, and the status.
+ * @return Design result (@ref ChirpResult) holding the spec, Ts, and the status.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is negative or not finite.
- * - `invalid_parameter`: `amplitude` or `duration_s` is not finite and positive, or a frequency is
+ * - `invalid_parameter`: `amplitude` or `duration` is not finite and positive, or a frequency is
  *   negative or not finite, is 0 with `ChirpMode::Log`, or, when `Ts` is above 0, is not below the
  *   Nyquist frequency 1/(2·Ts).
  *
@@ -207,7 +212,7 @@ public:
         return out;
     }
 
-    /** @brief True when the sweep is over at the time @p t [s], t ≥ duration_s, and for a failed design. */
+    /** @brief Returns true when the sweep is over at the time @p t [s], t ≥ duration, and for a failed design. */
     [[nodiscard]] constexpr bool done(T t) const {
         if (!valid_) {
             return true;
@@ -215,7 +220,7 @@ public:
         return t >= duration_;
     }
 
-    /** @brief True when the sweep is over at the internal time, and for a failed design. */
+    /** @brief Returns true when the sweep is over at the internal time, and for a failed design. */
     [[nodiscard]] constexpr bool done() const {
         return done(time());
     }
@@ -225,14 +230,14 @@ public:
         k_ = 0;
     }
 
-    /** @brief The internal time in seconds, k·Ts after k samples (a count, not a running sum of Ts). */
+    /** @brief Returns the internal time in seconds, k·Ts after k samples (a count, not a running sum of Ts). */
     [[nodiscard]] constexpr T time() const {
         return static_cast<T>(k_) * Ts_;
     }
 
 private:
     /**
-     * @brief The phase's coefficients for @p config, formed once
+     * @brief Returns the phase's coefficients for @p spec, formed once
      *
      * Linear: φ(t) = 2π(f₀t + ½kt²), k = (f₁ − f₀)/T, held as t·(rate + curve·t) with rate = 2πf₀
      * and curve = πk. Log: f(t) = f₀e^{βt}, β = ln(f₁/f₀)/T, so φ(t) = 2πf₀(e^{βt} − 1)/β, held as

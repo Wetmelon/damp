@@ -33,7 +33,10 @@ namespace design {
  * with or without a filter.
  *
  * The law holds the listed outputs through the model's steady-state target, `x* = Nₓ·y_ref` and
- * `u* = Nᵤ·y_ref`. A model error or a constant disturbance leaves an offset. An `IntegralAction`
+ * `u* = Nᵤ·y_ref`, the reference input of a textbook state-space design: the law
+ * `u = u* − K·(x − x*)` is MATLAB® users' precompensator `Nbar = Nᵤ + K·Nₓ` on `y_ref`, formed
+ * from the model (`StateFeedbackResult::reference_gain()`). A model error or a constant
+ * disturbance leaves an offset. An `IntegralAction`
  * (LQI, LQGI) or a disturbance model (LQG, MPC) removes it, on every tracked output or on the ones
  * its own `.outputs` lists. In a design with both, each lists its own outputs and no output is in
  * both lists. An output that neither acts on is tracked in feedforward alone. An MPC's QP still
@@ -41,12 +44,31 @@ namespace design {
  *
  * A steady state holds at most one output per input. A list longer than the plant's inputs does not
  * compile, and neither does `TrackedOutputs{}` on a plant with more outputs than inputs. An index
- * out of range or listed twice is refused with `DesignStatus::bad_output_lists`.
+ * out of range or listed twice is refused with `DesignStatus::bad_index_lists`.
  *
  * `NZ` is deduced from the list, `TrackedOutputs{0, 2}` or `TrackedOutputs{{0, 2}}`.
  *
- * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), the reference
- *      input of state-space design (N_x, N_u)
+ * @code
+ * // A DC motor: x = [angle, speed], u = voltage, y = angle
+ * constexpr double kTs = 0.001; // [s]
+ * constexpr StateSpace motor{
+ *     .A = Matrix{{0.0, 1.0}, {0.0, -20.0}},
+ *     .B = Matrix{{0.0}, {200.0}},
+ *     .C = Matrix{{1.0, 0.0}},
+ * };
+ * // An LQR on the measured state that holds the angle at angle_ref, in feedforward alone
+ * static constexpr auto kLqr = design::state_feedback(motor, kTs, design::LQRCost{.Q = diag(100.0, 0.01), .R = 0.1},
+ *                                                     design::TrackedOutputs{0});
+ * static constinit Law<kLqr, float> law;
+ * float motor_tick(float angle_ref, const ColVec<2, float>& x) {
+ *     return law.step(angle_ref, x); // u* − K·(x − x*), with x* and u* from angle_ref
+ * }
+ * @endcode
+ *
+ * The guide compares the ways to hold `y_ref` (docs/guide.md, "LQR with TrackedOutputs, or LQI").
+ *
+ * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), the
+ *      reference input of state-space design (N_x, N_u)
  *
  * @tparam NZ Number of outputs held at y_ref (0: every measured output)
  */

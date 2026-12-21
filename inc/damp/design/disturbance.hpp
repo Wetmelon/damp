@@ -78,20 +78,42 @@ concept WalkLike = requires { walk_shape<W>::size; };
 } // namespace detail
 
 /**
- * @brief Models an unmeasured load or actuator bias on each input as a random-walk state added to
- *        u (B_d = B, C_d = D).
+ * @brief Models an unmeasured load or actuator bias on each input as a random walk added to u, for
+ *        offset-free tracking.
  *
  * The standard offset-free model for a load or an actuator bias, with one disturbance state per
- * plant input. A filter estimates `d` on `[x; d]`, and the law's target is the steady state under
- * `d̂`, so a constant load leaves no steady-state offset at the held outputs.
+ * plant input: `B_d = B` and `C_d = D`. A filter estimates `d` on `[x; d]`, and the law's target is
+ * the steady state under `d̂`, so a constant load leaves no steady-state offset at the held outputs.
+ *
+ * @code
+ * // A DC motor: x = [angle, speed], u = voltage, y = angle, under a load it does not measure
+ * constexpr double kTs = 0.001; // [s]
+ * constexpr StateSpace motor{
+ *     .A = Matrix{{0.0, 1.0}, {0.0, -20.0}},
+ *     .B = Matrix{{0.0}, {200.0}},
+ *     .C = Matrix{{1.0, 0.0}},
+ * };
+ * // The load, in volts, may drift about 1 V in 0.1 s: q = 1² / 0.1
+ * static constexpr auto kLqg = design::state_feedback(motor, kTs, design::LQRCost{.Q = diag(100.0, 0.01), .R = 0.1},
+ *                                                     design::KalmanNoise{.Q = diag(0.0, 10.0), .R = 1e-6},
+ *                                                     design::InputDisturbance{.walk = 10.0});
+ * static constinit Law<kLqg, float> law;
+ * float motor_tick(float angle_ref, float angle) {
+ *     return law.step(angle_ref, angle); // the angle held at angle_ref with no offset, the load learned in d̂
+ * }
+ * @endcode
  *
  * `design::state_feedback` and `design::mpc` take this option beside a filter (`KalmanNoise`,
  * `ObserverPoles`, or `ObserverGain`), which is what estimates `d`. Without one it does not compile.
+ * It is one of the four models of an unmeasured disturbance, of which a design takes at most one:
+ * `InputDisturbance` (a load on each input), `OutputDisturbance` (an offset on each reading),
+ * `PlantDisturbance` (the plant's own `G` and `H`), and `CustomDisturbance` (a `B_d` and a `C_d` of
+ * your own). `design::kalman`, `design::observer`, and `design::mhe` take it alone, to estimate `d`.
  *
  * Beside a `TrackedOutputs`, `outputs` lists which of its outputs `d̂` corrects: every one when it
  * is left out. Beside an `IntegralAction`, each option must list its own outputs, or the call does
  * not compile. An output that both list, or one that is not tracked, is refused with
- * `DesignStatus::bad_output_lists`. A tracked output that neither lists is held by feedforward
+ * `DesignStatus::bad_index_lists`. A tracked output that neither lists is held by feedforward
  * alone, where a load leaves an offset.
  *
  * List the outputs as `InputDisturbance{0, 2}` (or `InputDisturbance{{0, 2}}`).
@@ -161,12 +183,35 @@ template<size_t NZ, detail::WalkLike W>
 InputDisturbance(size_t (&&)[NZ], W) -> InputDisturbance<NZ, detail::walk_shape<W>::size, typename detail::walk_shape<W>::scalar>;
 
 /**
- * @brief Models an unmeasured additive offset on each measurement as a random-walk state added to
- *        y (B_d = 0, C_d = I).
+ * @brief Models an unmeasured offset on each reading as a random walk added to y, for offset-free
+ *        tracking of the readings.
  *
- * Adds one disturbance state per measured output. `design::state_feedback` and `design::mpc` take
- * this option beside a filter (`KalmanNoise`, `ObserverPoles`, or `ObserverGain`), which is what
- * estimates `d`. Without one it does not compile.
+ * Adds one disturbance state per measured output: `B_d = 0` and `C_d = I`. The law then holds each
+ * reading itself at `y_ref`, whatever constant offset the model misses. An offset of the sensor's
+ * own is not told from the plant's, so it moves the plant: use it where the reading is what must
+ * be held. On a plant that integrates (a position from a speed), an offset on that reading is not
+ * told from the state, and the design is refused with `DesignStatus::not_detectable`: model the
+ * load as an `InputDisturbance` there.
+ *
+ * @code
+ * // A tank's temperature, under a heat loss that the model leaves out
+ * constexpr double kTs = 0.1; // [s]
+ * constexpr StateSpace tank{.A = Matrix{{-0.01}}, .B = Matrix{{0.05}}, .C = Matrix{{1.0}}};
+ * static constexpr auto kLqg = design::state_feedback(tank, kTs, design::LQRCost{.Q = 1.0, .R = 0.1},
+ *                                                     design::KalmanNoise{.Q = 0.01, .R = 0.04},
+ *                                                     design::OutputDisturbance{.walk = 1e-4});
+ * static constinit Law<kLqg, float> law;
+ * float tank_tick(float temp_ref, float reading) {
+ *     return law.step(temp_ref, reading); // the reading held at temp_ref with no offset
+ * }
+ * @endcode
+ *
+ * `design::state_feedback` and `design::mpc` take this option beside a filter (`KalmanNoise`,
+ * `ObserverPoles`, or `ObserverGain`), which is what estimates `d`. Without one it does not compile.
+ * It is one of the four models of an unmeasured disturbance, of which a design takes at most one:
+ * `InputDisturbance` (a load on each input), `OutputDisturbance` (an offset on each reading),
+ * `PlantDisturbance` (the plant's own `G` and `H`), and `CustomDisturbance` (a `B_d` and a `C_d` of
+ * your own). `design::kalman`, `design::observer`, and `design::mhe` take it alone, to estimate `d`.
  *
  * `outputs` works as in `InputDisturbance`, alone and beside a `TrackedOutputs` or an
  * `IntegralAction`: list the outputs as `OutputDisturbance{0, 2}` (or
@@ -240,7 +285,12 @@ OutputDisturbance(size_t (&&)[NZ], W) -> OutputDisturbance<NZ, detail::walk_shap
  *
  * `design::state_feedback` and `design::mpc` take this option beside a filter (`KalmanNoise`,
  * `ObserverPoles`, or `ObserverGain`), which is what estimates `d`. Without one it does not compile.
- * `outputs` and `walk` follow the rules of `InputDisturbance`.
+ * `outputs` and `walk` follow the rules of `InputDisturbance`: for example,
+ * `PlantDisturbance{.walk = 0.5}` beside a `KalmanNoise`.
+ * It is one of the four models of an unmeasured disturbance, of which a design takes at most one:
+ * `InputDisturbance` (a load on each input), `OutputDisturbance` (an offset on each reading),
+ * `PlantDisturbance` (the plant's own `G` and `H`), and `CustomDisturbance` (a `B_d` and a `C_d` of
+ * your own). `design::kalman`, `design::observer`, and `design::mhe` take it alone, to estimate `d`.
  *
  * @tparam NZ  Number of outputs held offset-free in `outputs` (0 means all tracked outputs)
  * @tparam NDW Disturbance count for `walk` (one per column of G; 0 if omitted)
@@ -303,12 +353,16 @@ PlantDisturbance(size_t (&&)[NZ], W) -> PlantDisturbance<NZ, detail::walk_shape<
  * `ObserverPoles`, or `ObserverGain`), which is what estimates `d`. Without one it does not compile.
  * `outputs` works as in `InputDisturbance`, alone and beside a `TrackedOutputs` or an
  * `IntegralAction`.
+ * It is one of the four models of an unmeasured disturbance, of which a design takes at most one:
+ * `InputDisturbance` (a load on each input), `OutputDisturbance` (an offset on each reading),
+ * `PlantDisturbance` (the plant's own `G` and `H`), and `CustomDisturbance` (a `B_d` and a `C_d` of
+ * your own). `design::kalman`, `design::observer`, and `design::mhe` take it alone, to estimate `d`.
  *
  * The sizes come from the fields:
  * `CustomDisturbance{.Bd = Bd, .Cd = Cd, .outputs = {0}, .walk = q}`. With `Cd` left out, `d` does
  * not reach the measurements directly (@f$C_d = 0@f$). Sizes or a scalar type other than the
  * plant's do not compile. An entry of `Bd` or `Cd` that is not finite is refused with
- * `DesignStatus::bad_weights`.
+ * `DesignStatus::non_finite_model`.
  *
  * `walk` is the random walk of `d`, as in `InputDisturbance`. A scalar walk works in every form.
  * When the only field after `Bd` is a matrix, its shape decides what it is: a square `ND × ND`
@@ -400,8 +454,8 @@ template<size_t NX, size_t NY, size_t ND, size_t NZ, typename T, detail::WalkLik
 CustomDisturbance(Matrix<NX, ND, T>, Matrix<NY, ND, T>, size_t (&&)[NZ], W) -> CustomDisturbance<NX, NY, ND, NZ, T, detail::walk_shape<W>::size>;
 
 /**
- * @brief Feeds forward an input you measure but don't command, such as a load torque, a feed rate
- *,        or the ambient temperature, read each tick.
+ * @brief Feeds forward an input you measure but don't command, such as a load torque, a feed rate,
+ *        or the ambient temperature, read each tick.
  *
  * The law's target becomes the steady state under the measured disturbance `d` (`res.target`, whose
  * `target_d` maps `[d̂; d]`). An LQ law computes
@@ -430,10 +484,28 @@ CustomDisturbance(Matrix<NX, ND, T>, Matrix<NY, ND, T>, size_t (&&)[NZ], W) -> C
  * was taken. Unlike a disturbance model, `d` is read and not estimated, and it does not reach the
  * readings directly.
  *
+ * @code
+ * // A DC motor: x = [angle, speed], u = voltage, under a load torque a sensor reads, in volts
+ * constexpr double kTs = 0.001; // [s]
+ * constexpr StateSpace motor{
+ *     .A = Matrix{{0.0, 1.0}, {0.0, -20.0}},
+ *     .B = Matrix{{0.0}, {200.0}},
+ *     .C = Matrix{{1.0, 0.0}},
+ * };
+ * // The load enters as the voltage does, against it
+ * static constexpr auto kLqr = design::state_feedback(motor, kTs, design::LQRCost{.Q = diag(100.0, 0.01), .R = 0.1},
+ *                                                     design::TrackedOutputs{0},
+ *                                                     design::MeasuredDisturbance{.Bd = Matrix{{0.0}, {-200.0}}});
+ * static constinit Law<kLqr, float> law;
+ * float motor_tick(float angle_ref, float load, const ColVec<2, float>& x) {
+ *     return law.step(angle_ref, ColVec{load}, x); // the load read now, then the measured state
+ * }
+ * @endcode
+ *
  * `MeasuredDisturbance{Bd}` and `MeasuredDisturbance{.Bd = Bd}` take `NX`, `NM`, and the scalar type
  * from the matrix. A scalar is one state's and one input's: `MeasuredDisturbance{.Bd = 0.5}`. `Bd`
  * has one row per plant state, in the plant's scalar type; another size or type does not compile.
- * An entry that is not finite is refused with `DesignStatus::bad_weights`.
+ * An entry that is not finite is refused with `DesignStatus::non_finite_model`.
  *
  * @note Compare with MATLAB®'s measured-disturbance channels (`setmpcsignals`, `'MD'`).
  * @tparam NX Plant state count

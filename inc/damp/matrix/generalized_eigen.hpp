@@ -7,30 +7,40 @@
 
 /**
  * @file generalized_eigen.hpp
- * @brief Generalized eigenvalues of a real square pencil A − λB by the QZ algorithm
+ * @brief Computes the generalized eigenvalues of a real square pencil A − λB by the QZ algorithm.
  *
+ * The generalized eigenvalues are the λ with det(A − λB) = 0. They are the poles of a descriptor
+ * model E ẋ = A x, where E may be singular and E⁻¹A does not exist, and the eigenvalues of A when
+ * B = I. A singular B gives eigenvalues at infinity, generically one for each rank it loses: they
+ * are counted, not stored.
+ *
+ * @par Example
+ * @code
+ * constexpr Matrix A{{1.0, 2.0, 0.0}, {0.0, 3.0, 1.0}, {1.0, 0.0, 2.0}};
+ * constexpr Matrix B{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 0.0}};
+ * constexpr auto   ev = mat::generalized_eigenvalues(A, B);
+ * static_assert(ev.success && ev.n_finite == 2); // B has rank 2: one eigenvalue at infinity
+ * @endcode
+ *
+ * The pencil must be regular, det(A − λB) not zero for every λ. The QZ iteration runs a number of
+ * sweeps that depends on the data: call it in a design or an analysis, not on a tick.
+ *
+ * @par Algorithm
  * The pencil is reduced to Hessenberg–triangular form (A upper Hessenberg, B upper triangular)
  * by Householder reflections and plane rotations, then the implicit double-shift QZ iteration
  * drives A to quasi-triangular form while B stays triangular. Every transformation is
  * orthogonal, so the computed eigenvalues are exact for a pencil within a few ε of (A, B) in
- * norm. The arithmetic is real, as in mat::compute_eigenvalues: a complex conjugate pair comes
+ * norm. The arithmetic is real, as in `mat::compute_eigenvalues`: a complex conjugate pair comes
  * out of a 2×2 diagonal block as an exact conjugate pair.
  *
  * A zero (or negligible) diagonal entry of B is an infinite eigenvalue. It is chased to the
  * bottom of the active block by rotations and deflated there, so the finite eigenvalues are
  * computed from a pencil whose B part is safely nonsingular. A diagonal entry of B counts as
- * zero when it is at most n·ε·‖B‖_F: a perturbation of that size, which the backward error of
- * the reduction already allows, makes it exactly zero. The converse does not hold: rounding in
- * the reduction and the sweeps can leave the diagonal entry of an exactly singular B some ten
- * to a hundred times ε·‖B‖_F. That infinite eigenvalue then comes out finite, with |λ| of order
- * ‖A‖/(ε‖B‖) or more, as with LAPACK's xGGEV.
- *
- * @code
- * constexpr Matrix A{{1.0, 2.0, 0.0}, {0.0, 3.0, 1.0}, {1.0, 0.0, 2.0}};
- * constexpr Matrix B{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 0.0}};
- * constexpr auto         ev = mat::generalized_eigenvalues(A, B);
- * static_assert(ev.success && ev.n_finite == 2); // B has rank 2: one eigenvalue at infinity
- * @endcode
+ * zero when it is at most @f$ n \varepsilon \|B\|_F @f$: a perturbation of that size, which the
+ * backward error of the reduction already allows, makes it exactly zero. The converse does not
+ * hold: rounding in the reduction and the sweeps can leave the diagonal entry of an exactly
+ * singular B some ten to a hundred times @f$ \varepsilon \|B\|_F @f$. That infinite eigenvalue
+ * then comes out finite, with |λ| of order ‖A‖/(ε‖B‖) or more, as with LAPACK's xGGEV.
  *
  * @see "An Algorithm for Generalized Matrix Eigenvalue Problems" (Moler & Stewart, 1973), SIAM J.
  *      Numer. Anal. 10(2)
@@ -50,11 +60,12 @@ namespace damp {
 namespace mat {
 
 /**
- * @brief Generalized eigenvalues of A − λB: the finite ones, and how many there are
+ * @brief Holds the finite generalized eigenvalues of A − λB, and how many there are.
  *
- * The finite eigenvalues fill @c values[0..n_finite) in the order of their diagonal position in
- * the generalized Schur form, top first; the other N − n_finite eigenvalues are infinite (B
- * singular). A complex pair occupies two consecutive entries, positive imaginary part first.
+ * The finite eigenvalues are the first `n_finite` entries of `values`, in the order of their
+ * diagonal position in the generalized Schur form, top first; the entries past them are zero. The
+ * other N − `n_finite` eigenvalues are infinite (B singular). A complex pair occupies two
+ * consecutive entries, positive imaginary part first.
  *
  * @tparam N Pencil dimension
  * @tparam T Floating-point scalar type
@@ -65,12 +76,12 @@ struct [[nodiscard]] GeneralizedEigenResult {
     size_t                           n_finite{0};    ///< Number of finite eigenvalues; the other N − n_finite are infinite
     bool                             success{false}; ///< The pencil is finite and every eigenvalue deflated within the iteration budget
 
-    /** @brief True when the eigenvalues were found (success). */
+    /** @brief Returns `success`: whether the eigenvalues were found. */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same eigenvalues in the scalar @p U. */
+    /** @brief Converts the eigenvalues to the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr GeneralizedEigenResult<N, U> as() const {
+    constexpr GeneralizedEigenResult<N, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -876,22 +887,22 @@ constexpr size_t order_inside_unit_circle(GeneralizedSchur<N, T>& f) {
 } // namespace detail
 
 /**
- * @brief Generalized eigenvalues of the real pencil A − λB: the λ with det(A − λB) = 0
+ * @brief Computes the generalized eigenvalues of the real pencil A − λB, the λ with det(A − λB) = 0.
  *
- * Hessenberg–triangular reduction and the double-shift QZ iteration (see the file
- * description). The finite eigenvalues are returned with their count; the rest are infinite:
- * generically one for each rank B loses, though an infinite eigenvalue can come out as a
- * finite one of magnitude near ‖A‖/(ε‖B‖) (see the file description). With B = I they are the
- * eigenvalues of A. The pencil must be regular (det(A − λB) not identically zero): for a
- * singular pencil every λ makes A − λB singular, and the values returned are not determined
- * by it. A and B are each scaled by a power of two (exact), so any finite pencil whose
- * eigenvalues fit in T can be solved, whatever ‖A‖/‖B‖. No balancing is applied, so the
- * accuracy is relative to ‖A‖ and ‖B‖.
+ * The finite eigenvalues are returned with their count; the rest are infinite, generically one for
+ * each rank B loses. With B = I they are the eigenvalues of A. A diagonal entry of B's triangular
+ * form at most @f$ n \varepsilon \|B\|_F @f$ counts as zero and gives an infinite eigenvalue;
+ * rounding can leave that entry of an exactly singular B larger, and its eigenvalue then comes out
+ * finite, near ‖A‖/(ε‖B‖) or larger. Treat a finite eigenvalue of that size as infinite.
  *
- * @note Compare with MATLAB®'s eig(A, B) and its 'qz' algorithm (MATLAB® reports an infinite
- *       eigenvalue as Inf; here it is counted, not stored).
- * @warning QZ is iterative (data-dependent iteration count). Suitable for design-time
- *          analysis; avoid in hard-real-time loops where WCET matters.
+ * The pencil must be regular (det(A − λB) not identically zero): for a singular pencil every λ
+ * makes A − λB singular, and the values returned are not determined by it. A and B are each scaled
+ * by a power of two (exact), so any finite pencil whose eigenvalues fit in T can be solved,
+ * whatever ‖A‖/‖B‖. No balancing is applied, so the accuracy is relative to ‖A‖ and ‖B‖.
+ *
+ * @note Compare with MATLAB®'s eig(A, B), which runs the QZ algorithm of its qz(A, B) (MATLAB®
+ *       reports an infinite eigenvalue as Inf; here it is counted, not stored).
+ * @warning Iterative (data-dependent iteration count): design-time analysis, not a tick.
  * @see "An Algorithm for Generalized Matrix Eigenvalue Problems" (Moler & Stewart, 1973), SIAM J.
  *      Numer. Anal. 10(2)
  * @see "Matrix Computations" (Golub & Van Loan, 2013), §7.7
@@ -901,10 +912,15 @@ constexpr size_t order_inside_unit_circle(GeneralizedSchur<N, T>& f) {
  * @return GeneralizedEigenResult; success is false for a non-finite entry, when the iteration
  *         budget runs out (the eigenvalues found by then are kept), or when a finite eigenvalue
  *         is too large for T
+ *
+ * @par Algorithm
+ * Hessenberg–triangular reduction by reflections and rotations, then the implicit double-shift QZ
+ * iteration; each infinite eigenvalue is chased to the bottom of the active block and deflated
+ * there.
  */
 template<size_t N, typename T = double>
     requires damp::is_floating_point_v<T> // the real QZ: real A and B only
-[[nodiscard]] constexpr GeneralizedEigenResult<N, T> generalized_eigenvalues(const Matrix<N, N, T>& A, const Matrix<N, N, T>& B) {
+constexpr GeneralizedEigenResult<N, T> generalized_eigenvalues(const Matrix<N, N, T>& A, const Matrix<N, N, T>& B) {
     GeneralizedEigenResult<N, T> out{};
     const auto                   finite_entry = [](T v) { return damp::isfinite(v); };
     if (!mat::all_of(A, finite_entry) || !mat::all_of(B, finite_entry)) {

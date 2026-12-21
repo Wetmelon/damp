@@ -9,12 +9,22 @@
  * @file thermistor.hpp
  * @brief Converts the resistance of an NTC thermistor to a temperature, with coefficients fitted from a Beta model or three calibration points.
  *
- * The conversion has two parts. A design step (@ref damp::design) turns calibration
- * data (the Beta model or three points) into three Steinhart-Hart coefficients. A
- * `constexpr`, allocation-free runtime block (@ref damp::Thermistor) evaluates them
- * one sample at a time.
+ * The conversion has two parts. A design, at compile time or at start-up, turns the
+ * thermistor's data into three Steinhart-Hart coefficients: `design::thermistor_beta`
+ * from the R₂₅ and β of a datasheet, adequate over a span of a few tens of kelvin, or
+ * `design::steinhart_hart` from three measured points, accurate over a wide span. A
+ * `Thermistor` then converts each resistance to a temperature on the tick, in a log and
+ * a division.
  *
- * @see toolbox/conditioning.hpp for the rest of the everyday signal-conditioning blocks.
+ * The resistance comes from a divider: with the thermistor below a fixed resistor
+ * @f$R_f@f$ on a ratiometric ADC, @f$R = R_f\,n / (n_{max} - n)@f$ for a reading of
+ * @f$n@f$ counts out of @f$n_{max}@f$. A resistance that is not finite and positive, a
+ * short among them, reads as the hottest temperature, so an over-temperature protection
+ * trips. Check the raw reading for a broken wire first, with a `RangeMonitor`.
+ *
+ * `Thermistor` is `constexpr` and allocation-free.
+ *
+ * @see RangeMonitor, Lut1D
  */
 
 
@@ -64,12 +74,14 @@ struct [[nodiscard]] ThermistorResult {
  * @ref Thermistor from the result to convert resistances to temperatures.
  *
  * The Beta model is
- *
- *     1/T = 1/T₀ + (1/β)·ln(R/R₀)
- *
- * where T₀ is a reference temperature [K] at which the thermistor reads R₀. It is
- * adequate over a moderate span. In Steinhart-Hart form it has c = 0,
- * a = 1/T₀ − (1/β)·ln(R₀) and b = 1/β.
+ * @f[
+ *   \frac{1}{T} = \frac{1}{T_0} + \frac{1}{\beta}\,\ln\frac{R}{R_0}
+ * @f]
+ * where @f$T_0@f$ is a reference temperature [K] at which the thermistor reads
+ * @f$R_0@f$: 298.15 K and R₂₅ on most datasheets. It is adequate over a span of a few
+ * tens of kelvin around @f$T_0@f$; past that, fit three points with
+ * `design::steinhart_hart`. In Steinhart-Hart form it has @f$c = 0@f$,
+ * @f$a = 1/T_0 - \ln(R_0)/\beta@f$, and @f$b = 1/\beta@f$.
  *
  * @par Errors
  * The result has `success` false, and zero coefficients, unless `r0`, `t0_K`, and `beta`
@@ -84,9 +96,11 @@ struct [[nodiscard]] ThermistorResult {
  * // 10 kΩ NTC, β = 3950, 25 °C reference:
  * const auto coeffs = design::thermistor_beta(10000.0f, 298.15f, 3950.0f);
  * @endcode
+ *
+ * @see "Thermistors in Single Supply Temperature Sensing Circuits" (Baker, 1999), Microchip AN685
  */
 template<typename T = float>
-[[nodiscard]] constexpr ThermistorResult<T> thermistor_beta(T r0, T t0_K, T beta) {
+constexpr ThermistorResult<T> thermistor_beta(T r0, T t0_K, T beta) {
     if (!(r0 > T{0}) || !(t0_K > T{0}) || !(beta > T{0}) || !damp::isfinite(r0 + t0_K + beta)) {
         return ThermistorResult<T>{};
     }
@@ -107,17 +121,17 @@ template<typename T = float>
  * Construct a @ref Thermistor from the result to convert resistances to temperatures.
  *
  * The equation is
- *
- *     1/T = a + b·ln(R) + c·ln(R)³
- *
- * Given three (resistance, temperature) measurements the three coefficients are
+ * @f[
+ *   \frac{1}{T} = a + b\,\ln R + c\,(\ln R)^3
+ * @f]
+ * Given three (resistance, temperature) measurements, the three coefficients are
  * the unique solution of the linear system
- *
- *     ⎡1  ln(R₁)  ln(R₁)³⎤ ⎡a⎤   ⎡1/T₁⎤
- *     ⎢1  ln(R₂)  ln(R₂)³⎥ ⎢b⎥ = ⎢1/T₂⎥
- *     ⎣1  ln(R₃)  ln(R₃)³⎦ ⎣c⎦   ⎣1/T₃⎦
- *
- * which is solved with mat::solve. Spread the calibration points across the operating
+ * @f[
+ *   \begin{bmatrix} 1 & \ln R_1 & (\ln R_1)^3 \\ 1 & \ln R_2 & (\ln R_2)^3 \\ 1 & \ln R_3 & (\ln R_3)^3 \end{bmatrix}
+ *   \begin{bmatrix} a \\ b \\ c \end{bmatrix} =
+ *   \begin{bmatrix} 1/T_1 \\ 1/T_2 \\ 1/T_3 \end{bmatrix}
+ * @f]
+ * which is solved with `mat::solve`. Spread the calibration points across the operating
  * range (low, middle, high) for the best accuracy over it.
  *
  * @par Errors
@@ -133,14 +147,19 @@ template<typename T = float>
  * @see "Calibration curves for thermistors" (Steinhart & Hart, 1968), Deep-Sea Research 15(4)
  *
  * @code
- * // Three datasheet points: 32650 Ω @ 0 °C, 10000 Ω @ 25 °C, 3603 Ω @ 50 °C.
- * const auto coeffs = design::steinhart_hart({32650.0, 273.15},
- *                                            {10000.0, 298.15},
- *                                            { 3603.0, 323.15});
+ * // Three datasheet points, at 0, 25, and 50 °C, fitted at compile time
+ * constexpr auto kFit = design::steinhart_hart({32650.0f, 273.15f}, {10000.0f, 298.15f}, {3603.0f, 323.15f});
+ * constexpr Thermistor kNtc{kFit}; // a failed fit does not compile
+ *
+ * // Each tick: a 10 kΩ divider, the thermistor below it, on a 12-bit ratiometric ADC
+ * float temperature_c(float counts) {
+ *     const float ohms = 10000.0f * counts / (4095.0f - counts);
+ *     return kNtc.celsius(ohms); // 25 °C at 2047.5 counts
+ * }
  * @endcode
  */
 template<typename T = float>
-[[nodiscard]] constexpr ThermistorResult<T>
+constexpr ThermistorResult<T>
 steinhart_hart(damp::pair<T, T> p1, damp::pair<T, T> p2, damp::pair<T, T> p3) {
     for (const auto& p : {p1, p2, p3}) {
         if (!(p.first > T{0}) || !(p.second > T{0}) || !damp::isfinite(p.first + p.second)) {
@@ -186,7 +205,8 @@ steinhart_hart(damp::pair<T, T> p1, damp::pair<T, T> p2, damp::pair<T, T> p3) {
  * @code
  * // 10 kΩ NTC, β = 3950, 25 °C reference:
  * const Thermistor<float> ntc{design::thermistor_beta(10000.0f, 298.15f, 3950.0f)};
- * float temp_c = ntc.celsius(measured_ohms);
+ * const float measured_ohms = 12500.0f; // from the divider, each tick
+ * const float temp_c = ntc.celsius(measured_ohms); // about 20 °C
  *
  * // Or straight from datasheet Steinhart-Hart coefficients:
  * const Thermistor<float> ntc2{1.1e-3f, 2.3e-4f, 8.7e-8f};

@@ -17,9 +17,7 @@
  * Feed it the phase as a fraction of a period: divide radians by 2π, a raw single-turn
  * count by the counts per turn, or give an n-bit count as a TurnPhase.
  *
- * `constexpr`, allocation-free, embeddable.
- *
- * @see wrapped_delta (encoder/quadrature.hpp), which takes the difference of two integer counts.
+ * @see wrapped_delta, which takes the difference of two integer counts.
  */
 
 #include "damp/math/math.hpp"       // damp::wrap

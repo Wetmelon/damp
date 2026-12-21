@@ -77,7 +77,8 @@ struct Softness {
 
 /**
  * @struct StateLimits
- * @brief Bounds the listed states over an MPC's horizon or an MHE's window, soft by default.
+ * @brief Constrains the listed states over an MPC's horizon or an MHE's window, as soft constraints
+ *        by default.
  *
  * `StateLimits{.states = {2}, .lower = {-0.26}, .upper = {0.26}}` bounds state 2 of the design's
  * model. The indices are zero-based, and a delayed model's delay states come after the plant's

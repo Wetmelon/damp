@@ -7,8 +7,7 @@
 
 /**
  * @file poles.hpp
- * @brief Open-loop poles, damping/natural frequency, pole-zero maps, root locus
- */
+ * @brief Computes open-loop poles, damping and natural frequency, pole-zero maps, and the root locus. */
 
 #include <cstddef>
 #include <limits>
@@ -28,7 +27,7 @@ namespace damp {
 namespace analysis {
 
 /**
- * @brief Compute open-loop poles (eigenvalues of A matrix)
+ * @brief Returns the poles of a state matrix, the eigenvalues of A.
  *
  * The eigenvalues from the Francis QR eigensolver, or nullopt when it does not converge or A has
  * a non-finite entry.
@@ -46,20 +45,21 @@ template<size_t NX, typename T = double>
 }
 
 /**
- * @brief Natural frequency and damping ratio for each pole
+ * @brief Holds a pole with its natural frequency, damping ratio, and time constant.
  */
 template<typename T = double>
 struct PoleInfo {
-    damp::complex<T> location{};
+    damp::complex<T> location{};      ///< The pole, in the s-plane [rad/s]
     T                natural_freq{};  ///< ωn = |pole| (rad/s)
     T                damping_ratio{}; ///< ζ = -Re(pole)/|pole|
     T                time_constant{}; ///< τ = -1/Re(pole) (seconds, for stable poles)
 };
 
 /**
- * @brief Compute natural frequency and damping for each pole
+ * @brief Computes the natural frequency, damping ratio, and time constant of each pole of A.
  *
- * Continuous-time interpretation (s-plane poles of A).
+ * Reads A as a continuous model's, its poles in the s-plane. For a discrete model's, map each pole
+ * z to @f$ s = \ln(z) / T_s @f$ first.
  *
  * @param A State matrix
  * @return Array of PoleInfo with ωn, ζ, τ for each pole, or nullopt if the eigensolver fails
@@ -88,11 +88,11 @@ damp(const Matrix<NX, NX, T>& A) {
 // ============================================================================
 
 /**
- * @brief Poles and zeros of a system, for pole-zero plotting
+ * @brief Holds the poles and zeros of a system, for a pole-zero plot.
  *
- * Stored as runtime vectors of complex values (a pole-zero map feeds a scatter
- * plot, and the zero count is data-dependent). MATLAB® equivalent: the data
- * returned by `pzmap`.
+ * Vectors, because the number of zeros depends on the data.
+ *
+ * @note Compare with MATLAB®'s pzmap (its data).
  */
 template<typename T = double>
 struct PoleZeroMap {
@@ -134,7 +134,7 @@ void append_poly_roots(const damp::array<T, N>& c, size_t m, std::vector<damp::c
 } // namespace detail
 
 /**
- * @brief Roots of a polynomial given highest power first (MATLAB® `roots`)
+ * @brief Returns the roots of a polynomial, its coefficients highest power first.
  *
  * For coefficients c[0]·x^{N-1} + … + c[N-2]·x + c[N-1], returns the roots as the
  * eigenvalues of the companion matrix. Leading zero coefficients (fixed-size
@@ -161,9 +161,11 @@ template<size_t N, typename T>
 }
 
 /**
- * @brief Pole-zero map of a SISO transfer function (MATLAB® `pzmap(tf)`)
+ * @brief Returns the poles and zeros of a SISO transfer function.
  *
  * Poles are the roots of the denominator, zeros the roots of the numerator.
+ *
+ * @note Compare with MATLAB®'s pzmap(tf).
  */
 template<size_t Nnum, size_t Nden, typename T>
 [[nodiscard]] PoleZeroMap<T> pzmap(const TransferFunction<Nnum, Nden, T>& tf) {
@@ -171,9 +173,9 @@ template<size_t Nnum, size_t Nden, typename T>
 }
 
 /**
- * @brief Pole map of a state matrix: the eigenvalues of A as poles (a matrix alone has no zeros)
+ * @brief Returns the poles of a state matrix, the eigenvalues of A, with no zeros.
  *
- * pzmap(sys) on a StateSpace adds the transmission zeros. No poles when the eigensolver fails.
+ * `pzmap(sys)` on a `StateSpace` adds the transmission zeros. No poles when the eigensolver fails.
  */
 template<size_t NX, typename T>
 [[nodiscard]] PoleZeroMap<T> pzmap(const Matrix<NX, NX, T>& A) {
@@ -190,10 +192,10 @@ template<size_t NX, typename T>
 }
 
 /**
- * @brief Pole-zero map of a state-space system: eigenvalues of A and the transmission zeros
+ * @brief Returns the poles and transmission zeros of a state-space model.
  *
- * Any number of inputs and outputs; the zeros are damp::transmission_zeros (empty when it
- * fails).
+ * Any number of inputs and outputs. The poles are the eigenvalues of A, and the zeros are
+ * `transmission_zeros(sys)`, none when it fails.
  *
  * @note Compare with MATLAB®'s pzmap(sys).
  */
@@ -212,7 +214,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 // ============================================================================
 
 /**
- * @brief Root-locus data: closed-loop poles along a gain grid
+ * @brief Holds a root locus: the closed-loop poles at each gain of a grid.
  *
  * For unity negative feedback with scalar gain @f$ k @f$, the closed-loop
  * state matrix of a SISO plant @f$(A,B,C,D)@f$ is
@@ -352,9 +354,9 @@ RootLocusResult<T> rlocus(
 }
 
 /**
- * @brief Root locus of a SISO transfer function over an explicit gain grid
+ * @brief Computes the root locus of a SISO transfer function: its closed-loop poles at each gain of a grid.
  *
- * Realizes the TF in companion form and delegates to the state-space path.
+ * Realizes the transfer function in companion form and takes the state-space path.
  * Open-loop zeros are filled from the numerator roots. Returns an empty
  * result (zeros still filled when possible) if companion realization fails
  * (zero leading denominator coefficient).

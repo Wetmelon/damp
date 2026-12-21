@@ -42,7 +42,7 @@ namespace design {
  *
  * Passed to `design::smc`, stored in `SMCResult::gains`, and retuned at run time with
  * `SMCController::gains()` and `set_gains()`. SMC has no gain formula: you choose `lambda` and `k`,
- * and `SMCController`'s documentation says how. Give each number by name:
+ * and `design::smc` says how. Give each number by name:
  * `design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0, .phi = 0.05}, Ts)`.
  *
  * @tparam T Scalar type (deduced from lambda when the type is named)
@@ -89,8 +89,8 @@ struct SMCLimits {
  * @brief Holds a sliding-mode design deployed at a sample period: the gains, the limits the law
  *        starts with, and Ts.
  *
- * The runtime differentiates the error by backward difference over T_s, and computes k/b₀, 1/T_s
- *, and 1/φ when the gains are set. Use `.as<U>()` to deploy in another scalar.
+ * The runtime differentiates the error by backward difference over T_s, and computes k/b₀, 1/T_s,
+ * and 1/φ when the gains are set. Use `.as<U>()` to deploy in another scalar.
  *
  * @tparam T Scalar type (default: double)
  */
@@ -131,15 +131,16 @@ struct [[nodiscard]] SMCResult {
 /**
  * @brief Designs a first-order sliding-mode controller from the gains you choose, deployed at Ts.
  *
- * Designs a first-order sliding-mode controller for a SISO plant @f$\ddot y = f + b_0 u@f$. It
+ * Designs a first-order sliding-mode controller for a SISO plant of relative degree two. The plant is
+ * @f$\ddot y = f + b_0 u@f$, where @f$f@f$ lumps the dynamics you do not model and the load. The law
  * forces the tracking error onto the sliding surface @f$s = \lambda e + \dot e@f$ and keeps it there
  * under a bounded disturbance and model error. The command is the relay
  * @f$(k/b_0)\,\operatorname{sign}(s)@f$, or with a boundary layer @f$\varphi > 0@f$ the saturation
  * @f$(k/b_0)\,\operatorname{sat}(s/\varphi)@f$, a linear ramp inside @f$|s| < \varphi@f$. Deploy as
  * `Law<kRes, T>` or construct an `SMCController` from the result.
  *
- * SMC has no gain formula: you choose `lambda` and `k`, and `SMCController`'s documentation says
- * how. This call checks the gains and deploys them at `Ts` with the limits among the options. The
+ * SMC has no gain formula: you choose `lambda` and `k`, as below. This call checks the gains and
+ * deploys them at `Ts` with the limits among the options. The
  * scalar type follows `Ts`, so braced gains need no template argument. An option other than one
  * `ActuatorLimits` and one `ActuatorRateLimits`, each on one input, does not compile.
  *
@@ -149,6 +150,21 @@ struct [[nodiscard]] SMCResult {
  *                                   design::ActuatorLimits{.lower = {-2.0}, .upper = {2.0}});
  * static constinit Law<kSmc, float> smc; // each tick: u = smc.step(r, y);
  * @endcode
+ *
+ * @par Choosing the gains
+ * - `lambda` sets how fast the error decays on the surface. Start near the bandwidth you want, in
+ *   rad/s. A larger one is faster and amplifies more measurement noise.
+ * - `k` has to exceed the worst disturbance, the bound on `|f|` in `ÿ = f + b0·u`. Increase it until
+ *   disturbances are rejected.
+ * - `phi` is the width of the boundary layer. With `phi = 0` the law switches between `±k/b0`, and
+ *   the command chatters. With `phi > 0` the switch is a linear ramp for `|s| < phi`, which gives a
+ *   continuous command for a small steady-state error. Add one rather than lowering `k`.
+ * - `b0` is the plant's input gain, negative for a reverse-acting plant. If you do not know it, take
+ *   ±1 and put the scale into `k`.
+ *
+ * For a continuous command without a boundary layer, see `design::stsmc`. On a first-order plant,
+ * `ẏ = f + b0·u`, the surface contains the command itself and the law settles off the reference:
+ * use `design::adrc` with `NX = 1`, or a PID.
  *
  * A negative @f$b_0@f$ is a reverse-acting plant. The relay is scaled by @f$1/b_0@f$, so its command
  * changes sign with @f$b_0@f$ and @f$b_0 u = k\,\operatorname{sat}(s/\varphi)@f$ either way.
@@ -222,19 +238,7 @@ constexpr SMCResult<T> smc(const SMCGains<T>& gains, T Ts, const Opts&... opts) 
  * float u = smc.step(r, y);
  * @endcode
  *
- * @par Choosing the gains
- * - `lambda` sets how fast the error decays on the surface. Start near the bandwidth you want, in
- *   rad/s. A larger one is faster and amplifies more measurement noise.
- * - `k` has to exceed the worst disturbance. Increase it until disturbances are rejected.
- * - `phi` is the width of the boundary layer. With `phi = 0` the law switches between `±k/b0`, and
- *   the command chatters. With `phi > 0` the switch is a linear ramp for `|s| < phi`, which gives a
- *   continuous command for a small steady-state error. Add one rather than lowering `k`.
- * - `b0` is the plant's input gain in `ÿ = f + b0·u`, negative for a reverse-acting plant. If you
- *   do not know it, take ±1 and put the scale into `k`.
- *
- * For a continuous command without a boundary layer, see @ref STSMCController. On a first-order
- * plant, `ẏ = f + b0·u`, the surface contains the command itself and the law settles off the
- * reference: use an @ref ADRCController with `NX = 1`, or a PID.
+ * `design::smc` says how to choose the gains, and when to use another law.
  *
  * The error's rate is its backward difference, `(e − e_prev)/Ts`, so a noisy y puts its noise on
  * the surface. Filter the measurement on a real sensor.
@@ -271,9 +275,9 @@ constexpr SMCResult<T> smc(const SMCGains<T>& gains, T Ts, const Opts&... opts) 
  * @tparam Gains Where the gains live: in the object (void, the default), or as `Law<kRes, T>` and
  *               its `::Tunable` name it
  *
- * @see Utkin, "Variable Structure Systems with Sliding Modes," IEEE TAC 22(2), 1977,
+ * @see "Variable Structure Systems with Sliding Modes" (Utkin, 1977), IEEE TAC 22(2),
  *      https://doi.org/10.1109/TAC.1977.1101446
- * @see Slotine & Li, "Applied Nonlinear Control," Prentice Hall, 1991 (ch. 7): the surface and the
+ * @see "Applied Nonlinear Control" (Slotine & Li, 1991), Prentice Hall, ch. 7: the surface and the
  *      boundary layer
  */
 template<typename T = float, typename Gains = void>

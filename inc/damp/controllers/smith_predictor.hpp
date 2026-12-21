@@ -60,8 +60,8 @@
  * SmithPredictor smith{ADRCController<1, float>{adrc_design}, sp.as<float>()}; // sp's PID is not used
  * @endcode
  *
- * @see O.J.M. Smith, "Closer control of loops with dead time," Chem. Eng. Prog., 1957
- * @see Åström & Hägglund, "Advanced PID Control" (2006), §7.5 (Smith predictor)
+ * @see "Closer control of loops with dead time" (Smith, 1957), Chem. Eng. Prog. 53(5)
+ * @see "Advanced PID Control" (Åström & Hägglund, 2006), §7.5 (Smith predictor)
  * @see "Control of Dead-time Processes" (Normey-Rico & Camacho, 2007): internal stability of the
  *      Smith structure on unstable plants
  * @see design::SIMC for the delay-free PI tuning used by the FOPDT designer
@@ -263,8 +263,9 @@ constexpr SmithPredictorResult<T, N, Parts> smith_result(const PIDResult<T, Part
  *        tuned on the delay-free model or given by its gains.
  *
  * Designs a Smith predictor, the dead-time compensator for a single loop whose delay spans many
- * samples. It wraps a primary controller, designed for the delay-free plant, with a parallel model
- * path. The feedback the primary sees is then free of the delay when the model matches the plant.
+ * samples. Use it on a stable plant whose dead time is as long as its lag or longer, where a PID
+ * tuned on the delay would be slow. It wraps a primary controller, designed for the delay-free
+ * plant, with a parallel model path. The feedback the primary sees is then free of the delay when the model matches the plant.
  * The classic structure is not internally stable for an open-loop unstable plant: the model path
  * runs open loop, so the plant's unstable pole stays in the map from a load disturbance to the
  * output. Deploy as `Law<kRes, T>`, or construct a `SmithPredictor` with the result's PID or another
@@ -274,7 +275,8 @@ constexpr SmithPredictorResult<T, N, Parts> smith_result(const PIDResult<T, Part
  * Give the delay-free plant @f$K / (\tau s + 1)@f$ as `FOPDT{.K, .tau}`, with `L = 0`. The dead time
  * goes in the `InputDelay<N>{theta}`, with @f$\theta \le N T_s@f$, and the model is exact for a
  * fraction of a sample. `N` is the number of delay states the runtime holds, and `SmithPredictor`
- * deduces it.
+ * deduces it. A step test's `FOPDT{.K, .L, .tau}` moves its dead time into the delay:
+ * `FOPDT{.K, .tau}` and `InputDelay<N>{L}`, with @f$N \ge L / T_s@f$.
  *
  * The primary is `design::pid` on the delay-free model at `Ts`: the rule `SIMC`, or the gains you
  * have, `Parallel` or `Standard`. Each takes the PID's options after it. Anything else in the
@@ -285,6 +287,8 @@ constexpr SmithPredictorResult<T, N, Parts> smith_result(const PIDResult<T, Part
  * constexpr double kTs = 0.1;
  * constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, kTs, design::InputDelay<20>{2.0},
  *                                             design::SIMC{.tau_c = 2.0}, design::ActuatorLimits{.lower = {0.0}, .upper = {10.0}});
+ * static constinit Law<sp, float> smith; // each tick: u = smith.step(r, y);
+ * // A PI you have in place of the SIMC rule
  * constexpr auto sp_pi = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, kTs, design::InputDelay<10>{1.0},
  *                                                design::Parallel{.Kp = 2.0, .Ki = 0.4});
  * @endcode
@@ -341,14 +345,14 @@ constexpr SmithPredictorResult<T, N, Parts> smith_result(const PIDResult<T, Part
  * @f$b = b_{\mathrm{fresh}} + b_{\mathrm{stale}} = K(1 - a)@f$, so the two models settle on the same
  * output, and @f$b_{\mathrm{stale}} = 0@f$ for a delay of whole samples.
  *
- * @see O.J.M. Smith, "Closer control of loops with dead time," Chem. Eng. Prog., 1957
- * @see Åström & Hägglund, "Advanced PID Control" (2006), §7.5 (Smith predictor)
+ * @see "Closer control of loops with dead time" (Smith, 1957), Chem. Eng. Prog. 53(5)
+ * @see "Advanced PID Control" (Åström & Hägglund, 2006), §7.5 (Smith predictor)
  * @see "Control of Dead-time Processes" (Normey-Rico & Camacho, 2007): internal stability of the
  *      Smith structure on unstable plants
  * @see design::SIMC — delay-free SIMC tuning (L = 0)
  */
 template<typename T, size_t N, typename S, typename Primary, typename... Opts>
-[[nodiscard]] constexpr SmithPredictorResult<T, N> smith_predictor(
+constexpr SmithPredictorResult<T, N, detail::part_if(detail::option_count<kind::OperatingPoint, Opts...> > 0, Holds::point)> smith_predictor(
     const FOPDT<T>&          model,
     damp::type_identity_t<T> Ts,
     const InputDelay<N, S>&  delay,
@@ -480,7 +484,8 @@ constexpr SmithPredictorResult<T, N> smith_predictor(const FOPDT<T>& model, damp
  *
  * @see design::smith_predictor
  * @see SisoLaw
- * @see O.J.M. Smith (1957); Åström & Hägglund (2006), §7.5
+ * @see "Closer control of loops with dead time" (Smith, 1957), Chem. Eng. Prog. 53(5)
+ * @see "Advanced PID Control" (Åström & Hägglund, 2006), §7.5 (Smith predictor)
  */
 template<size_t N, typename T = float, typename Primary = PIController<T>, typename Gains = void>
     requires SisoLaw<Primary, T>

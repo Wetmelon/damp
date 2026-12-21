@@ -7,9 +7,42 @@
 
 /**
  * @file recorder.hpp
- * @brief Named signals a tick records while a sampled simulation runs, and the names of a run's signals
+ * @brief Records named signals from a tick while a sampled simulation runs, and names a run's signals.
  *
- * Host-only: the storage is @c std::vector.
+ * What to do with a run once it has run: look inside the law while it ticks, keep the run in a
+ * file, run it again over a table of plants, or reconstruct the state from a log of the target.
+ * All of it is host only, `#include <damp/workbench.hpp>`. Which call for which job:
+ * - a signal inside the tick, an error or an estimate its command does not show: give the tick a
+ *   `sim::Recorder&` as its last parameter and write `record("name", value)`; the run keeps it in
+ *   `signals`;
+ * - a run to a file: `sim::write_csv(path, run, names)` for a spreadsheet or pandas, and
+ *   `sim::write_npy(path, run)` for a long, dense run, read back with `numpy.load`;
+ *   `sim::write_npy_f64` writes an array of your own;
+ * - one SIL over many plants, a Monte Carlo or the corners of a tolerance table: `sim::corners` or
+ *   `sim::samples` give the plants, `sim::sweep` runs them, and `Sweep::worst` names the case with
+ *   the largest of a measure;
+ * - a log from the target: `sim::smooth` runs the filter the firmware runs over its inputs and
+ *   readings, then back (a Rauch–Tung–Striebel smoother), for the state at each step from every
+ *   reading.
+ *
+ * @par Example
+ * @code
+ * // A tank's level under a PI every 0.1 s, its error recorded from inside the tick
+ * constexpr double kTs = 0.1; // [s]
+ * constexpr auto   kPi = design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.2}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ * PIController<double> pi{kPi};
+ * const auto tank = [](const ColVec<1>& x, const ColVec<1>& u) { return ColVec{u[0] - (0.1 * x[0])}; }; // inflow less outflow
+ * const auto level = [](const ColVec<1>& x) { return x; };
+ * const auto tick = [&](double t, const ColVec<1>& y, sim::Recorder& record) {
+ *     const double r = t < 30.0 ? 2.0 : 3.0; // [m] a step at 30 s
+ *     record("error [m]", r - y[0]);
+ *     return pi.step(r, y[0]);
+ * };
+ * const auto run = sim::simulate_sampled(tank, level, tick, sim::FixedStepSolver(sim::RK4<1>{}, kTs / 10.0), kTs, ColVec{0.0}, {0.0, 60.0});
+ *
+ * // One file: the time, the level, the inflow, each tick's reading and command, and the error
+ * const bool written = sim::write_csv("tank.csv", run, {.y = {"level [m]"}, .u = {"inflow [m/s]"}});
+ * @endcode
  */
 
 #include <cstddef>
@@ -21,7 +54,7 @@
 
 namespace damp::sim {
 
-/** @brief A signal recorded from inside a tick: a value each time the tick wrote it. */
+/** @brief Holds a signal recorded from inside a tick: a value each time the tick wrote it. */
 struct Signal {
     std::string         name{};  ///< Its name
     std::vector<double> t{};     ///< [s] The time of each tick that wrote it
@@ -29,15 +62,16 @@ struct Signal {
 };
 
 /**
- * @brief Records a tick's internal signals by name: a sampled simulation hands it to a tick that takes one
+ * @brief Records a tick's internal signals by name; a sampled simulation hands one to a tick that takes it.
  *
  * A tick with a `Recorder&` as its last parameter writes the signals its return value does not
- * show, once per tick each, and the result keeps them (SimulationResult::signals), where
- * @c write_csv, @c write_npy, and @c plot::plot_simulation read them. It records in double, whatever
+ * show, once per tick each, and the result keeps them (`SimulationResult::signals`), where
+ * `write_csv`, `write_npy`, and `plot::plot_simulation` read them. It records in double, whatever
  * the precision of the run or the law.
  *
  * @code
- * const auto tick = [&](double t, const ColVec<1, float>& y, Recorder& record) {
+ * // law: a heater's Law<kRes, float> designed with an InputDisturbance; r: the reference [°C]
+ * const auto tick = [&](double t, const ColVec<1, float>& y, sim::Recorder& record) {
  *     const float p = law.step(r, y);
  *     record("disturbance estimate [W]", law.disturbance_estimate()(0));
  *     return p;
@@ -59,10 +93,10 @@ public:
         write(signals_.back(), static_cast<double>(value));
     }
 
-    /** @brief Moves to the tick at time @p t: the simulation's call, not the tick's. */
+    /** @brief Moves to the tick at time @p t; the simulation calls it, not the tick. */
     void at(double t) { now_ = t; }
 
-    /** @brief The signals recorded, in the order they were first written, leaving none. */
+    /** @brief Returns the signals recorded, in the order they were first written, and keeps none. */
     [[nodiscard]] std::vector<Signal> take() { return damp::move(signals_); }
 
 private:

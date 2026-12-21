@@ -73,31 +73,14 @@ namespace design {
 // ============================================================================
 
 /**
- * @struct FOPDT
- * @brief Models a plant as first order plus dead time, K·exp(−Ls)/(τs + 1), which a step test fits and SIMC and AMIGO tune.
- *
- * Example: `FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}`. The scalar type is deduced from `K`, and the
- * other fields convert to it. A higher-order plant reduces to one by Skogestad's half rule, or by a
- * fit to its step response.
- *
- * @tparam T Scalar type (deduced from K)
- */
-template<typename T = double>
-struct FOPDT {
-    static_assert(damp::is_floating_point_v<T>, "FOPDT's numbers are floating-point: FOPDT{.K = 2.0, .L = 0.5, .tau = 3.0}.");
-    T                        K{};   ///< Static gain K, finite and nonzero (< 0 for a reverse-acting plant)
-    damp::type_identity_t<T> L{};   ///< Dead time L [s], ≥ 0 (AMIGO requires L > 0)
-    damp::type_identity_t<T> tau{}; ///< Time constant τ [s], > 0
-};
-
-/**
  * @struct Ultimate
- * @brief Specifies a relay test's ultimate point, the gain K_u and period T_u at which the loop oscillates, and the plant's static gain K.
+ * @brief Specifies a relay test's ultimate point, the gain `.Ku` and the period `.Tu` at which the loop oscillates, and the plant's static gain `.K`.
  *
- * `design::RelayAutotuner` measures it: `Ultimate{.Ku = out.Ku, .Tu = out.Tu}`. The plant's response
- * at @f$\omega_u = 2\pi / T_u@f$ is @f$P(j\omega_u) = -1/K_u@f$. `LoopShape` fits the controller
- * there. `AMIGO` also needs the static gain, `.K = out.Ks` from a biased relay or the gain of a step
- * test, and refuses `K = 0`, which means not known.
+ * A relay test measures it: a `RelayAutotuner`, from `design::relay_test`, gives
+ * `Ultimate{.Ku = out.Ku, .Tu = out.Tu}` once `out.status` is `RelayAutotuneStatus::Done`. The
+ * plant's response at @f$\omega_u = 2\pi / T_u@f$ is @f$P(j\omega_u) = -1/K_u@f$, and `LoopShape`
+ * fits the controller there. `AMIGO` also needs the static gain, `.K = out.Ks` from a biased relay
+ * or the gain of a step test, and refuses `.K = 0`, which means not known.
  *
  * @tparam T Scalar type (deduced from Ku)
  */
@@ -152,13 +135,17 @@ struct Standard {
 
 /**
  * @struct SIMC
- * @brief Tunes a PID on an FOPDT model using Skogestad's SIMC rule, Kp = τ/(K(τc + L)) and Tᵢ = min(τ, 4(τc + L)).
+ * @brief Tunes a PID on an FOPDT model by Skogestad's internal-model rule, Kp = τ/(K(τc + L)) and Tᵢ = min(τ, 4(τc + L)).
  *
  * It has one tuning number, the closed-loop time constant @f$\tau_c@f$. @f$\tau_c = L@f$ is the
- * rule's own choice, tight control with good robustness. A larger @f$\tau_c@f$ is slower and more
- * robust. The default mode is PI, and `PIDMode::P` drops the integral. `PIDMode::PD` and
- * `PIDMode::PID` add a derivative gain @f$K_d = K_p L / 2@f$, which is a dead-time heuristic and not
- * part of SIMC.
+ * rule's own choice, tight control with good robustness, and a larger @f$\tau_c@f$ is slower and
+ * more robust: 2 to 3 times L where the plant's gain or lag varies from unit to unit. An
+ * `InputDelay` among the options adds to `L`. The default mode is PI, and `PIDMode::P` drops the
+ * integral. `PIDMode::PD` and `PIDMode::PID` add a derivative gain @f$K_d = K_p L / 2@f$, which is
+ * a dead-time heuristic and not part of SIMC.
+ *
+ * @see "Simple analytic rules for model reduction and PID controller tuning" (Skogestad, 2003),
+ *      J. Process Control 13(4)
  *
  * @tparam T Scalar type of tau_c (converted to the model's scalar type)
  */
@@ -170,10 +157,19 @@ struct SIMC {
 };
 
 /**
- * @brief Tunes a robust PI (M_s ≈ 1.4) by Åström and Hägglund's AMIGO rule, on an FOPDT or on a relay test's ultimate point and static gain.
+ * @brief Tunes a robust PI (M_s ≈ 1.4) on an FOPDT model, or on a relay test's ultimate point and static gain, by Åström and Hägglund's rule.
  *
- * On an `Ultimate` it first recovers the `FOPDT` with that ultimate point and static gain, so it
- * needs `.K`. It gives a PI only, so it takes no `DerivativeFilter`.
+ * It has no number to choose: the PI that maximizes the integral gain under a robustness bound,
+ * the largest sensitivity @f$M_s \approx 1.4@f$, fitted over many plants. On an `FOPDT`,
+ * @f[
+ *   K_p = \frac{0.15}{K} + \Big(0.35 - \frac{L\tau}{(L + \tau)^2}\Big)\frac{\tau}{K L},\qquad
+ *   T_i = 0.35 L + \frac{13 L \tau^2}{\tau^2 + 12 L\tau + 7 L^2} ,
+ * @f]
+ * so it needs a dead time @f$L > 0@f$. On an `Ultimate` it first recovers the `FOPDT` with that
+ * ultimate point and static gain, so it needs `.K`. It gives a PI only, so it takes no
+ * `DerivativeFilter`.
+ *
+ * @see "Advanced PID Control" (Åström & Hägglund, 2006), §7.6 (AMIGO PI)
  */
 struct AMIGO {
     using option_kind = kind::Rule; ///< A rule: the argument after the model and Ts, never a trailing option
@@ -245,6 +241,8 @@ struct PolePlacement {
  * @brief Filters a PID's derivative term with a first-order lag, K_d·s/(1 + T_f·s).
  *
  * `Tf` is the filter's time constant @f$T_f@f$, and `Tf = 0` leaves the derivative unfiltered.
+ * Choose it from the derivative time @f$T_d = K_d / K_p@f$: @f$T_f = T_d / N@f$, with N from 5 to
+ * 20. A smaller N filters more of the sensor's noise and takes more of the derivative's phase lead.
  * `SIMC`, `LoopShape`, `Parallel`, and `Standard` take it. `AMIGO`, `PolePlacement`, and `Poles` refuse
  * it at compile time. A value that is negative or not finite is refused with
  * `DesignStatus::invalid_parameter`.
@@ -962,15 +960,16 @@ template<PlantModel P, typename Design, typename... Opts>
  *
  * @code
  * constexpr double kTs = 0.5;
+ * // A heater: 2.5 °C per % of power, a 4 s dead time, and a 30 s lag, the power clamped to 0–100 %.
+ * // design::AMIGO{} in place of SIMC gives a robust PI with no number to choose.
  * constexpr auto kTemp = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, kTs, design::SIMC{.tau_c = 4.0},
  *                                    design::ActuatorLimits{.lower = {0.0}, .upper = {100.0}});
- * constexpr auto kAmigo = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, kTs, design::AMIGO{});
  * static constinit Law<kTemp, float> heater; // each tick: u = heater.step(r, y);
  * @endcode
  *
  * @param model First-order-plus-dead-time plant K·exp(−Ls)/(τs + 1).
  * @param Ts Controller sample period [s], finite and positive.
- * @param rule Tuning rule, SIMC or AMIGO.
+ * @param rule Tuning rule, `SIMC` or `AMIGO`.
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return Design result (@ref PIDResult) holding the gains, initial limits, and sample period Ts.
  *
@@ -1027,8 +1026,14 @@ template<PlantModel P, typename Design, typename... Opts>
  * @f$\tau_c = L@f$ is the rule's own choice, tight control with good robustness. A larger
  * @f$\tau_c@f$ is slower and more robust. The derivative of its PD or PID, @f$K_d = K_p L / 2@f$, is a
  * dead-time heuristic and not part of SIMC. AMIGO is the PI that Åström and Hägglund fitted to designs
- * which maximize the integral gain under a robustness constraint, @f$M_s \approx 1.4@f$.
+ * which maximize the integral gain under a robustness constraint, @f$M_s \approx 1.4@f$:
+ * @f[
+ *   K_p = \frac{0.15}{K} + \Big(0.35 - \frac{L\tau}{(L + \tau)^2}\Big)\frac{\tau}{K L},\qquad
+ *   T_i = 0.35 L + \frac{13 L \tau^2}{\tau^2 + 12 L\tau + 7 L^2} .
+ * @f]
  *
+ * @see design::state_feedback for a plant with several states to feed back, several inputs, or an
+ *      unstable plant, which one PID per loop does not hold (State feedback (MIMO))
  * @see "Simple analytic rules for model reduction and PID controller tuning" (Skogestad, 2003),
  *      J. Process Control 13(4)
  * @see "Revisiting the Ziegler–Nichols step response method for PID control" (Åström & Hägglund,
@@ -1051,14 +1056,18 @@ pid(const FOPDT<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, const 
  * rule.
  *
  * @code
- * constexpr double kTs = 0.02;
- * const auto out = tuner.step(y); // design::RelayAutotuner, Done
- * const auto res = design::pid(design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, kTs, design::LoopShape{.phase_margin = 45.0});
+ * constexpr float kTs = 0.02f;
+ * // tuner: a RelayAutotuner of design::relay_test, ticked in the loop in place of the law
+ * const RelayAutotuneOutput<float> out = tuner.step(y);
+ * if (out.status == RelayAutotuneStatus::Done) {
+ *     const auto res = design::pid(design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, kTs, design::LoopShape{.phase_margin = 45.0f});
+ *     if (!pid.set_gains(res)) { } // pid: the loop's PIDController<float>; refused, it keeps its gains
+ * }
  * @endcode
  *
  * @param model Relay test's ultimate point K_u and T_u, and the static gain .K for AMIGO.
  * @param Ts Controller sample period [s], finite and positive.
- * @param rule Tuning rule, LoopShape or AMIGO.
+ * @param rule Tuning rule, `LoopShape` or `AMIGO`.
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return Design result (@ref PIDResult) holding the gains, initial limits, and sample period Ts.
  *
@@ -1343,6 +1352,7 @@ template<typename T, typename... Opts>
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr double zeta = design::damping_ratio_from_overshoot_percent(5.0); // 0.69
+ * // plant: a continuous first- or second-order SISO StateSpace
  * constexpr auto kPid = design::pid(plant, kTs, design::PolePlacement{.omega = 40.0, .zeta = zeta});
  * @endcode
  *
@@ -1386,8 +1396,11 @@ template<typename T = double>
  * approximation for a loop dominated by one pair of poles.
  *
  * @code
+ * constexpr double kTs = 1e-3;
  * constexpr double zeta = design::damping_ratio_from_overshoot_percent(10.0); // 0.59
  * constexpr double pm = design::phase_margin_from_damping_ratio(zeta);        // 58.6 degrees
+ * // plant: a continuous SISO StateSpace, its loop crossing at 40 rad/s with that margin
+ * constexpr auto kPid = design::pid(plant, kTs, design::LoopShape{.wc = 40.0, .phase_margin = pm});
  * @endcode
  *
  * @param zeta Damping ratio ζ, finite and positive.

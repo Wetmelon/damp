@@ -166,17 +166,21 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 /**
  * @brief Computes the covariance that a continuous process noise adds to a sampled model over one period.
  *
- * Converts a process-noise density on a continuous plant to the covariance per step of its sampled model.
- * `design::kalman`, `design::observer`, and `design::mhe` do this themselves on a continuous plant. Use this
- * function to give a design on a discrete plant its Q.
+ * Converts a process-noise density on a continuous plant to the covariance per step of its sampled model,
+ * by Van Loan's method. `design::kalman`, `design::observer`, and `design::mhe` do this themselves on a
+ * continuous plant. Use this function to give a design on a discrete plant its Q.
  *
  * Take the model from `discretize` at the same Ts:
  *
  * @code
- * constexpr double kTs = 0.01;
- * constexpr auto kPlantD = discretize(plant, kTs);
- * constexpr auto kQd = design::discretize_process_noise(plant.A, plant.G, Qc, kTs);
- * static_assert(kQd.has_value());
+ * // A double integrator: x = [position, speed], noise on the acceleration
+ * constexpr double     kTs = 0.01;
+ * constexpr StateSpace plant{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+ * constexpr Matrix     G{{0.0}, {1.0}};
+ * constexpr Matrix     Qc{{0.5}}; // the acceleration's density [(m/s²)²·s]
+ * constexpr auto       kPlantD = discretize(plant, kTs);                            // optional: the model
+ * constexpr auto       kQd = design::discretize_process_noise(plant.A, G, Qc, kTs); // optional: its Q per step, 2 × 2
+ * static_assert(kPlantD.has_value() && kQd.has_value());
  * @endcode
  *
  * The result is a full NX × NX covariance on the states, so the discrete model has G = I.
@@ -984,10 +988,18 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * absolute estimate. A linearization that failed is refused with its own status.
  *
  * @code
- * static constexpr auto kRes = design::kalman(sys, design::KalmanNoise{.Q = Qd, .R = sigma2});
- * static constinit FixedGainObserver obs{kRes}; // the fixed gain M; a failed design does not compile
- * static constinit KalmanFilter filt{kRes};     // the recursive filter, with P∞ its initial P
- * // each tick: auto xhat = obs.step(y, u);
+ * // A cart sampled at kTs: x = [position, speed], u = force per unit mass, y = position
+ * constexpr double     kTs = 0.01;
+ * constexpr StateSpace kCart{.A = Matrix{{1.0, kTs}, {0.0, 1.0}}, .B = Matrix{{0.5 * kTs * kTs}, {kTs}}, .C = Matrix{{1.0, 0.0}}, .Ts = kTs};
+ * // Q: the covariance the model's error adds per step; R: each position reading's variance [m²]
+ * constexpr auto kRes = design::kalman(kCart, design::KalmanNoise{.Q = diag(1e-8, 1e-4), .R = 1e-6});
+ * static constinit FixedGainObserver obs{kRes.as<float>()}; // the fixed gain M; a failed design does not compile
+ * static constinit KalmanFilter      filt{kRes.as<float>()}; // or the recursive filter, from P∞
+ *
+ * // Each tick: the reading y, and the force u applied over the last period
+ * ColVec<2, float> tick(float y, float u) {
+ *     return obs.step(ColVec{y}, ColVec{u}); // predict with u, then correct with y: [position, speed]
+ * }
  * @endcode
  *
  * @param sys The discrete plant, a StateSpace or a linearization that carries its operating point, with the noise entering through G and H.
@@ -1105,9 +1117,14 @@ template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
  * delays. Its errors past the discretization are the discrete form's.
  *
  * @code
- * constexpr double kTs = 0.01;
- * constexpr auto kf = design::kalman(plant, kTs, design::KalmanNoise{.Q = Qc, .R = sigma2}, design::InputDelay<3>{0.022});
- * constexpr auto camera = design::kalman(plant, kTs, design::KalmanNoise{.Q = Qc, .R = sigma2}, design::OutputDelay<2>{0.015});
+ * // A heater: ẋ = −0.1·x + 0.05·u [K/s], x its temperature and u its power [W], read by a thermocouple
+ * constexpr double     kTs = 0.01;
+ * constexpr StateSpace kHeater{.A = Matrix{{-0.1}}, .B = Matrix{{0.05}}, .C = Matrix{{1.0}}};
+ * // Q: a density [K²/s], integrated over each period; R: the reading's variance, 0.2 K RMS [K²]
+ * constexpr design::KalmanNoise kNoise{.Q = 1e-3, .R = 0.04};
+ * constexpr auto kNow = design::kalman(kHeater, kTs, kNoise);
+ * constexpr auto kDriven = design::kalman(kHeater, kTs, kNoise, design::InputDelay<3>{0.022}); // the power 22 ms late
+ * constexpr auto kLate = design::kalman(kHeater, kTs, kNoise, design::OutputDelay<2>{0.015});  // the reading 15 ms late
  * @endcode
  *
  * @param sys The continuous plant, a StateSpace or a linearization that carries its operating point, with the noise entering through G and H.
@@ -1131,7 +1148,8 @@ template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
  *   `discretize(sys, Ts, InputDelay, OutputDelay)` with both: the plant, the input's delay states, then
  *   M delay states per output, which hold the readings already taken. The noise is exact on that model
  *   (Van Loan), with G = I. A reading taken s seconds into the period holds the process noise up to
- *   then, C·Q(s)·Cᵀ, and its covariance with the state at the period's end is e^{A(Ts−s)}·Q(s)·Cᵀ. A
+ *   then, @f$C Q(s) C^\top@f$, and its covariance with the state at the period's end is
+ *   @f$e^{A (T_s - s)} Q(s) C^\top@f$. A
  *   reading taken at a sample holds none. The measurement noise is on the reading as it arrives. An
  *   InputDisturbance adds to u, which the model carries into the late readings. The d of another
  *   disturbance model is a state of the plant held over the period, so each reading holds d as it was

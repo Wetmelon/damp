@@ -13,7 +13,7 @@
  *        Gilbert–Tan positively invariant terminal set, and its unconstrained loop certified.
  *
  * Finite-horizon constrained control of a discrete-time plant
- * @f$ x_{k+1} = A x_k + B u_k + B_d d_k,\; y_k = C x_k @f$ (roadmap #14), where
+ * @f$ x_{k+1} = A x_k + B u_k + B_d d_k,\; y_k = C x_k @f$, where
  * @f$ u @f$ are the manipulated inputs and @f$ d @f$ optional disturbances: the estimate of an
  * unmeasured one (offset-free control, see design::mpc), measured ones (feedforward inputs the
  * controller knows but does not command, a MeasuredDisturbance), or both, the estimated first.
@@ -134,8 +134,8 @@
  *       disturbances via setmpcsignals, and the built-in estimator (setindist, setoutdist).
  * @see controllers/qp_solvers.hpp for the QP solver
  * @see design/invariant_set.hpp for the Gilbert–Tan terminal set
- * @see estimation/kalman.hpp for the estimator's design, estimation/fixed_gain_observer.hpp for the observer
- *      that runs it, and controllers/detail/steady_state_target.hpp for the target
+ * @see estimation/kalman.hpp for the estimator's design, and estimation/fixed_gain_observer.hpp for the
+ *      observer that runs it
  * @see García, Prett & Morari, "Model Predictive Control: Theory and Practice —
  *      A Survey," Automatica 25(3), 1989, https://doi.org/10.1016/0005-1098(89)90002-2
  * @see Maciejowski, "Predictive Control with Constraints," Prentice Hall, 2002
@@ -150,30 +150,31 @@
  *      the continuous-plant form's period integrals
  *
  * @code
- * // Double integrator, Ts = 0.1, the state measured: track the position, |u| ≤ 0.5, |u̇| ≤ 2 /s (0.2 a tick).
- * constexpr StateSpace<2, 1, 1> sys{
- *     .A = {{1.0, 0.1}, {0.0, 1.0}},
- *     .B = {{0.005}, {0.1}},
- *     .C = {{1.0, 0.0}}, // the output the QP weights and y_ref holds: the position
- *     .Ts = 0.1,
+ * // Double integrator, the state measured: track the position, |u| ≤ 0.5, |u̇| ≤ 2 /s (0.2 a tick).
+ * constexpr double     kTs = 0.1; // [s]
+ * constexpr StateSpace sys{
+ *     .A = Matrix{{1.0, kTs}, {0.0, 1.0}},
+ *     .B = Matrix{{0.005}, {0.1}},
+ *     .C = Matrix{{1.0, 0.0}}, // the output the QP weights and y_ref holds: the position
+ *     .Ts = kTs,
  * };
  * constexpr design::ActuatorLimits     limits{.lower = {-0.5}, .upper = {0.5}};
  * constexpr design::ActuatorRateLimits moves{.lower = {-2.0}, .upper = {2.0}}; // per second
- * constexpr auto art = design::mpc<15, 5>(sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{}); // y_ref on every output; left out, a regulator: step(x)
+ * constexpr auto kRes = design::mpc<15, 5>(sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{}); // y_ref on every output; left out, a regulator: step(x)
  * // The position kept under 1.02, hard (the DARE terminal cost is the default, as above):
- * constexpr auto capped = design::mpc<15, 15>(sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{}, design::OutputLimits{.outputs = {0}, .upper = {1.02}, .softness = {.upper = {0.0}}});
+ * constexpr auto kCapped = design::mpc<15, 15>(sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{}, design::OutputLimits{.outputs = {0}, .upper = {1.02}, .softness = {.upper = {0.0}}});
  * // MATLAB®'s plain finite-horizon cost instead, the loop certified: design::mpc<15, 5>(sys, design::MPCCost{}, limits, design::TrackedOutputs{}, design::TerminalCost{})
- * static constinit MPC controller{art.as<float>()}; // a failed design does not compile
- * // each tick: u = controller.step(ColVec<1, float>{y_ref}, x); // the state x measured
- * //            controller.back_calculate(u_applied);         // when a downstream stage clamps it
+ * static constinit MPC controller{kRes.as<float>()}; // a failed design does not compile
+ * // each tick, x the measured state: u = controller.step(y_ref, x);
+ * //            controller.back_calculate(u_applied); // when a stage after the law clamps it
  * // about a planned trajectory: u = controller.step(y_ref, x_ref, u_ref, x);
  *
  * // From the position reading alone, offset-free under an unmeasured load at the input:
- * constexpr StateSpace<2, 1, 1, double, 2, 1> plant{.A = sys.A, .B = sys.B, .C = sys.C, .Ts = 0.1};
- * constexpr auto of = design::mpc<15, 5>(plant, design::MPCCost{}, design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}},
- *                                          design::KalmanNoise{.Q = Qn, .R = Rn}, design::InputDisturbance{.walk = Qd});
- * static constinit MPC offset_free{of.as<float>()};
- * // each tick: u = offset_free.step(ColVec<1, float>{y_ref}, ColVec<1, float>{y});
+ * constexpr auto kOffsetFree = design::mpc<15, 5>(sys, design::MPCCost{}, limits, design::TrackedOutputs{},
+ *                                                 design::KalmanNoise{.Q = diag(1e-4, 1e-4), .R = 1e-4},
+ *                                                 design::InputDisturbance{.walk = 1e-2});
+ * static constinit MPC offset_free{kOffsetFree.as<float>()};
+ * // each tick, y the position read: u = offset_free.step(y_ref, y);
  * @endcode
  */
 
@@ -282,11 +283,28 @@ namespace design {
  * horizon it suggests.
  *
  * @code
+ * // A double integrator sampled at kTs: x = [position, speed], y = the position
+ * constexpr double     kTs = 0.1; // [s]
+ * constexpr StateSpace sys{
+ *     .A = Matrix{{1.0, kTs}, {0.0, 1.0}},
+ *     .B = Matrix{{0.005}, {0.1}},
+ *     .C = Matrix{{1.0, 0.0}},
+ *     .Ts = kTs,
+ * };
  * constexpr design::ActuatorLimits     limits{.lower = {-0.5}, .upper = {0.5}};
  * constexpr design::ActuatorRateLimits moves{.lower = {-2.0}, .upper = {2.0}}; // per second
- * constexpr auto art = design::mpc<15, 5>(sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{}); // sys discrete, Ts = 0.1
- * static constinit MPC controller{art.as<float>()}; // a failed design does not compile
- * // each tick: u = controller.step(ColVec<1, float>{y_ref}, x); controller.back_calculate(u_applied);
+ *
+ * // On the measured state: the position held at y_ref, |u| ≤ 0.5 and |u̇| ≤ 2 /s, both hard
+ * constexpr auto kRes = design::mpc<15, 5>(sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{});
+ * static constinit MPC controller{kRes.as<float>()}; // a failed design does not compile
+ * // each tick, x the measured state: u = controller.step(y_ref, x);
+ *
+ * // From the position read alone, offset-free under a load at the input: a filter and a disturbance model
+ * constexpr auto kOffsetFree = design::mpc<15, 5>(sys, design::MPCCost{}, limits, design::TrackedOutputs{},
+ *                                                 design::KalmanNoise{.Q = diag(1e-4, 1e-4), .R = 1e-4},
+ *                                                 design::InputDisturbance{.walk = 1e-2});
+ * static constinit MPC offset_free{kOffsetFree.as<float>()};
+ * // each tick, y the position read: u = offset_free.step(y_ref, y);
  * @endcode
  *
  * @tparam NP Prediction horizon in steps (NP ≥ 1; 0 does not compile)
@@ -323,8 +341,9 @@ namespace design {
  *   `CustomDisturbance{.Bd = …, .outputs = {0}}` on a plant with four outputs weights all four,
  *   holds the first at a scalar `y_ref`, and pulls the others to the target's values. More held
  *   outputs than inputs do not compile, and neither does an empty list on a plant with more outputs
- *   than inputs. With as many as inputs the target must be unique (`singular` otherwise). `ND > NY`
- *   does not compile, and the readings must detect the augmented model (`not_detectable` otherwise,
+ *   than inputs. With as many as inputs the target must be unique (`singular` otherwise). More
+ *   disturbance states than outputs do not compile, and the readings must detect the augmented model
+ *   (`not_detectable` otherwise,
  *   with a `KalmanNoise`). They do not detect an output disturbance on a plant with a pole at
  *   `z = 1`: use an `InputDisturbance` there, as MATLAB® does on integrating plants.
  * - `MeasuredDisturbance`: a regulator ticks `control(d)` and `step(d, m)`. Beside a disturbance
@@ -428,7 +447,12 @@ namespace design {
  *   \tilde B = \begin{bmatrix} B' \\ I \\ 0 \end{bmatrix},\quad
  *   \tilde C = [\,C' \;\; 0 \;\; 0\,],
  * @f]
- * where the primes denote the internally scaled `B` and `C`. The horizon cost condenses into
+ * where the primes denote the scaled `B` and `C`. The design scales each input and output by the
+ * range of its limits, the upper end less the lower where both are finite and 1 otherwise, so the
+ * QP's conditioning does not depend on the units. The weights are carried onto the scaled signals
+ * with the scales, so the cost is on the signals in their own units, and a limit that does not bind
+ * leaves the law as it was. The slack is in those units too, and a disturbance is not scaled. The
+ * horizon cost condenses into
  * @f$ \tfrac{1}{2} \zeta^\top H \zeta + f^\top \zeta @f$ over @f$ \zeta = [Z; \varepsilon] @f$,
  * with @f$ Z = [\Delta u_0; \dots; \Delta u_{NC-1}] @f$ and
  * @f$ f = [F_x \tilde x_0 - F_r y'_r - F_{ut} u'_t;\; 0] @f$. The hard limits on `u` and `Δu` and
@@ -491,7 +515,7 @@ namespace design {
  *      2003), AIChE Journal 49(2)
  * @see "Offset-free reference tracking with model predictive control" (Maeder, Borrelli &
  *      Morari, 2009), Automatica 45(9)
- * @see damp::MPC, design::observer and design::kalman
+ * @see damp::MPC, design::suggest_mpc_horizon(), design::observer(), design::kalman(), design::solve_qp()
  */
 template<size_t NP, size_t NC, PlantModel P, typename Cost = detail::Unspelled, typename... Opts>
     requires(!damp::is_arithmetic_v<Cost>)
@@ -755,11 +779,14 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * `Law<kRes, float>` names it for a struct member.
  *
  * @code
- * constexpr double kTs = 0.1;
+ * // A double integrator, its state x = [position, speed] measured: the position held at y_ref
+ * constexpr StateSpace plant{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+ * constexpr double     kTs = 0.1; // [s]
  * static constexpr auto kRes = design::mpc<15, 5>(plant, kTs, design::MPCCost{}, design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}}, design::TrackedOutputs{});
  * static constinit MPC law{kRes.as<float>()};
- * // each tick:
- * u = law.step(y_ref, x);
+ *
+ * // each tick, the position wanted y_ref and the state x read, both in float:
+ * const float u = law.step(y_ref, x); // inside [−0.5, 0.5]
  * @endcode
  *
  * @par What it reads
@@ -787,7 +814,14 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *
  * With one input (`NU = 1`) the command is a number of type `T`, as on a SISO law, and so is what
  * `applied()` and `input_target()` return. `u`, `u_ref`, `u_sat`, and `u_ff` take a number too. With
- * more inputs the command is a `ColVec<NU, T>`.
+ * more inputs the command is a `ColVec<NU, T>`. The law names these types: `Command` is the command,
+ * `State` is `x_ref`, a `ColVec` of the plant's states, and `Measurement` is `m`, the plant's state
+ * on a law that measures it, else the readings `y` of its estimator.
+ *
+ * The declarations under Object functions name the sizes of the forms: `Command` is the command,
+ * `T` or `ColVec<NU, T>`; `R` is `y_ref`, a `Reference` or a `Preview`; `NXR` is the size of
+ * `x_ref`, the plant's states; `NM` is that of the measured disturbance `d`; and `NIn` is that of
+ * the measurement `m`, the state on the measured state or the outputs through a filter (`NYM`).
  *
  * @par Reference
  * With `TrackedOutputs` or a disturbance model, the law takes `y_ref` and holds those outputs at
@@ -814,6 +848,19 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * outputs and states are soft by default. A limit on d̂ (a `DisturbanceLimits`) is not in the QP:
  * `update()` clamps the estimate into it.
  *
+ * `limits()` returns a `design::MPCLimits`, a `Bounds` for each kind, in physical units:
+ * `actuator` on u, `actuator_rate` on u's rate per second (`Δu` within it times Ts), `output` on the
+ * outputs the `OutputLimits` lists and `state` on the states the `StateLimits` lists, each in the
+ * order of its list, and `disturbance` on d̂. A kind the design does not have is empty. To move one,
+ * read them, change it, and set them all:
+ * @code
+ * auto lim = law.limits();
+ * lim.actuator.upper(0) = 0.4f; // a weaker supply
+ * if (!law.set_limits(lim)) {
+ *     // refused, and nothing changed: the table below says when
+ * }
+ * @endcode
+ *
  * @par Operating point
  * A design on a linearization, or with an `OperatingPoint` option, runs in absolute units: the
  * state or the readings, `y_ref`, the command, the limits, and the input target are the plant's own.
@@ -830,8 +877,36 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *
  * @par Solver
  * The law solves its QP with a `WarmStartActiveSetSolver`, which starts from the last tick's active
- * set. `MPC law{res, AdmmSolver{}}` names another, without a size: `ActiveSetSolver`, `AdmmSolver`
- *, or `InteriorPointSolver`.
+ * set, and `Law<kRes, T>` always does. `MPC law{res, AdmmSolver{}}` names another, without a size:
+ *
+ * | Solver | Pick it when |
+ * | --- | --- |
+ * | `WarmStartActiveSetSolver` | by default: exact, and cheapest where the active limits change little from tick to tick |
+ * | `ActiveSetSolver` | a tick must keep nothing from the one before it, for example to check the default |
+ * | `AdmmSolver` | every iteration must cost the same, and an answer to a set tolerance is accurate enough |
+ * | `InteriorPointSolver` | many limits bind at once, or a tick that runs out of iterations must still come close to feasible |
+ *
+ * With any of the others the law also holds both sides of every limit as rows of their own.
+ *
+ * The QP has `NZ1` variables, the `NC·NU` moves and one slack where there are output or state
+ * limits, and `NI1` two-sided rows: one for each input and move limit over the `NC` moves, one for
+ * each listed output or state at each step of the horizon, and the terminal set's. An iteration of
+ * the active set costs about `NZ1²` multiply-adds for its solves and `NI1·NZ1` to find a violated
+ * row, and `QPIterations` caps the iterations: the budget sets a tick's worst case.
+ *
+ * A solve that runs out of iterations, or finds no solution, still gives a command, and
+ * `last_qp_status()` reports it. With soft output and state limits, the default, the law applies
+ * the last iterate: the plan under the limits it had taken in when it stopped. With a hard output
+ * or state limit (a softness of 0) or an `InvariantSet`, it applies that plan only when it meets
+ * every row, and otherwise holds the input applied last. Either way the command is inside the
+ * limits on `u` and `Δu`.
+ *
+ * A solver of your own is a type with the call `solver(H, f, A, b, max_iterations)` that returns a
+ * `QPResult`. The law gives it the rows @f$ A x \le b @f$ as one-sided rows: the upper side
+ * of each limit, then the lower side of each. It forms `A` once, when it is built, and only `f` and
+ * `b` change from tick to tick. A solver that keeps state sized on the QP puts the class that holds
+ * it in a member template `On<NV, NI, T>`, as `AdmmSolver` does: the law sizes it, and
+ * `qp_solver()` reaches it.
  *
  * | Member | What it is | Present |
  * | --- | --- | --- |

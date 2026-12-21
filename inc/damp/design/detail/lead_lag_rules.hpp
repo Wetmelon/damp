@@ -36,7 +36,7 @@ struct ZeroPoleGain {
  * with α = z/p < 1, and K = 1/√α so |C(jωc)| = K·√α = 1: phase boost without shifting the
  * gain-crossover frequency.
  *
- * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), lead compensation
+ * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), lead compensation
  * @return The section; none for φ_max outside (0, π/2) or an ωc that is not finite and positive
  */
 template<typename T>
@@ -58,7 +58,7 @@ template<typename T>
  * so the DC gain K·z/p is dc_gain_boost (z > p), and the phase lag at ωc stays small: about
  * atan(1/margin_factor) − atan(1/(margin_factor·dc_gain_boost)).
  *
- * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), lag compensation
+ * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), lag compensation
  * @return The section; none for a boost not above 1, or an ωc or margin that is not finite and positive
  */
 template<typename T>

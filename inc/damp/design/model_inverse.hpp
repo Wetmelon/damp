@@ -200,6 +200,11 @@ using output_inverse_options = option_set<kind::TrackedOutputs, kind::InputDelay
  * digits of u* are noise; past it, two inputs act so nearly alike that u* is mostly their
  * difference. The scaling takes the inputs' units out: a torque in mN·m beside a force in kN is
  * not ill-conditioned for that.
+ *
+ * The singular values do not depend on the order of the inputs, and the diagonal of an unpivoted
+ * QR does. For `B = [b₀, b₀ + 10⁻⁴·b₂, b₂]` with `σ₃/σ₁ = 10⁻¹⁷`, every `|R(j, j)|` clears its
+ * threshold and `B⁺` has entries of `2·10¹⁶`. With the same columns ordered as
+ * `[b₀, b₂, b₀ + 10⁻⁴·b₂]`, the last one shows the rank loss.
  */
 template<size_t R, size_t C, typename T>
 [[nodiscard]] constexpr bool well_conditioned_columns(const Matrix<R, C, T>& M) {
@@ -313,6 +318,25 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, typename T>
  * from `x*` and adds `u_op` to the input, so a reference held at `x_op` returns `u_op`. A failed
  * linearization is refused with its own status, and one whose point is not at rest with
  * `not_at_rest`.
+ *
+ * @code
+ * // A cart: x = [position, speed], u = force [N], its mass 2 kg
+ * constexpr double kTs = 0.01; // [s]
+ * constexpr StateSpace cart{
+ *     .A = Matrix{{0.0, 1.0}, {0.0, 0.0}},
+ *     .B = Matrix{{0.0}, {0.5}},
+ *     .C = Matrix{{1.0, 0.0}},
+ * };
+ * static constexpr auto kFf = design::state_feedforward(cart, kTs);
+ * static constexpr auto kLqr = design::state_feedback(cart, kTs, design::LQRCost{.Q = diag(100.0, 1.0), .R = 0.01});
+ * static constinit Law<kFf, float> ff;
+ * static constinit Law<kLqr, float> law;
+ *
+ * // Each tick, along a planned trajectory: the feedforward's u* is the regulator's u_ref
+ * float cart_tick(const ColVec<2, float>& x_ref, const ColVec<2, float>& x_ref_next, const ColVec<2, float>& x) {
+ *     return law.step(x_ref, ff.control(x_ref, x_ref_next), x);
+ * }
+ * @endcode
  *
  * @param sys Discrete model (`StateSpace` or a linearization carrying its operating point).
  * @param opts Trailing options, in any order, at most one of each kind (`OperatingPoint`).
@@ -1154,14 +1178,25 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  * with its own status, and one whose point is not at rest with `not_at_rest`.
  *
  * @code
- * constexpr double kTs = 0.01;
- * constexpr auto kInverse = design::output_inverse<14>(plant, kTs, design::TrackedOutputs{{0, 1}});
- * static_assert(kInverse.success);
+ * // Two lags in series: x = [first, second], u = drive, y = the second lag's output
+ * constexpr double kTs = 0.01; // [s]
+ * constexpr StateSpace lags{
+ *     .A = Matrix{{-1.0, 0.0}, {1.0, -1.0}},
+ *     .B = Matrix{{1.0}, {0.0}},
+ *     .C = Matrix{{0.0, 1.0}},
+ * };
+ * static constexpr auto kInverse = design::output_inverse<8>(lags, kTs);
  * static_assert(kInverse.output_miss < 0.01); // a step past the preview is missed by less than 1%
+ * static constexpr auto kLqr = design::state_feedback(lags, kTs, design::LQRCost{.Q = diag(1.0, 10.0), .R = 0.1});
+ * static constinit Law<kInverse, float> reference; // an OutputInverse
+ * static constinit Law<kLqr, float> law;
  *
- * Law<kInverse, float> reference;         // OutputInverse
- * const auto p = reference.step(preview); // preview[j] = y* j samples ahead, preview[0] = now
- * const auto u = law.control({}, p.x, p.u);
+ * // Each tick: the preview of y*, preview[j] at j samples ahead and preview[0] now, gives the
+ * // trajectory's x* and u*, which a regulator takes as its x_ref and u_ref
+ * float lag_tick(const Law<kInverse, float>::Preview& preview, const ColVec<2, float>& x) {
+ *     const auto p = reference.step(preview);
+ *     return law.step(p.x, p.u, x);
+ * }
  * @endcode
  *
  * @tparam NP Preview length in samples, the reference now and NP − 1 ahead: at least max rᵢ + 1. Below 2 it does not compile
@@ -1443,12 +1478,15 @@ struct OutputInverseStore : OutputInverseMatrices<Res, T> {
  * names it for a struct member.
  *
  * @code
- * constexpr double kTs = 0.01;
- * static constexpr auto kFf = design::state_feedforward(plant, kTs);
+ * // cart, kTs, kFf, and kLqr as on design::state_feedforward's page
  * static constinit StateFeedforward ff{kFf.as<float>()};
- * // each tick:
- * const auto u_ref = ff.control(x_ref, x_ref_next); // x_ref_next is one sample ahead
- * u = law.control(x_ref, u_ref);
+ * static constinit Law<kLqr, float> law;
+ *
+ * // Each tick, along a planned trajectory: u* is the regulator's u_ref
+ * float cart_tick(const ColVec<2, float>& x_ref, const ColVec<2, float>& x_ref_next, const ColVec<2, float>& x) {
+ *     const auto u_ref = ff.control(x_ref, x_ref_next); // x_ref_next is one sample ahead
+ *     return law.step(x_ref, u_ref, x);
+ * }
  * @endcode
  *
  * About an operating point (a design on a linearization, or with an `OperatingPoint` option), `x*`
@@ -1687,14 +1725,19 @@ struct TargetPoint {
  * costs seven matrix–vector products.
  *
  * @code
- * constexpr double kTs = 0.01;
- * static constexpr auto kInverse = design::output_inverse<14>(plant, kTs, design::TrackedOutputs{{0, 1}});
+ * // lags, kTs, kInverse, and kLqr as on design::output_inverse's page
  * static constinit OutputInverse inverse{kInverse.as<float>()};
- * // each tick:
- * const auto p = inverse.step(preview); // preview[j] is y* j samples ahead, preview[0] now
- * u = law.control(p.x, p.u);            // a regulator
- * u = law.control({}, p.x, p.u);        // a law that takes y_ref: 0, since p adds to its target
+ * static constinit Law<kLqr, float> law;
+ *
+ * // Each tick: x* and u* of the trajectory through the preview, a regulator's x_ref and u_ref
+ * float lag_tick(const decltype(inverse)::Preview& preview, const ColVec<2, float>& x) {
+ *     const auto p = inverse.step(preview); // preview[j] is y* j samples ahead, preview[0] now
+ *     return law.step(p.x, p.u, x);
+ * }
  * @endcode
+ *
+ * Give `x*` and `u*` to a regulator, whose `x_ref` and `u_ref` are the trajectory itself. A law
+ * that takes `y_ref` reads them as a difference from its own target instead.
  *
  * @par Preview
  * Move the preview on by one sample each tick. The zero dynamics of the model are a state of the

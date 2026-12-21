@@ -8,24 +8,43 @@
 
 /**
  * @file trig.hpp
- * @brief Fast float and double sine, cosine, and inverse trig, with Cody–Waite reduction
+ * @brief Gives Damp's own `float` and `double` sine, cosine, inverse trig, and square root kernels, which the `DAMP_MATH_BACKEND_DAMP` backend runs in place of libm's.
  *
- * Measured absolute error, float: sin 8.9e-7 and cos 3.0e-7 for |x| ≤ 2.5e4 rad
- * (8.8e-7 and 2.7e-7 on [0, 2π]; past it the angle's own ulp, as a 24-bit 1/π cannot count the
- * half-turns), asin 3.1e-7, acos 4.8e-7, atan 2.5e-7, atan2 4.2e-7
- * (atan and asin are odd with relative error ≤ 4e-7). Double: sin 1e-15, cos 3e-15
- * for |x| ≤ 6e6 rad; asin 3.3 ulp, acos 3.1 ulp, atan and atan2 2.1 ulp against a
- * quad-precision reference (relative error ≤ 6.8e-16; atan, asin, and atan2 odd, exactly
- * 0 at 0). Float sin/cos: exhaustive over all floats; double: 3.2e7 samples per domain
- * (analysis/trig). Clang 23 with -ffast-math on x86 reaches 1.4e-6 in float asin and acos
- * near |x| = 1.
+ * The default `std::` backend does not run them. Set `DAMP_MATH_BACKEND_DAMP` in your
+ * `damp_profile.hpp` on a Cortex-M with an FPU, where libm's `sinf` is large and slow: `damp::sin`,
+ * `cos`, `sincos`, `asin`, `acos`, `atan`, `atan2`, `sqrt`, and `nearbyint` then run these at run
+ * time, and the rest of math.hpp stays on `<cmath>`. In `float`, sin is within 8.9e-7 and cos within
+ * 3.0e-7 for |x| ≤ 2.5e4 rad, and asin, acos, atan, and atan2 within 5e-7; in `double`, each is
+ * within a few ulp. On a Cortex-M7 at -O2, sin links in 320 bytes, where newlib's `sinf` takes
+ * 2.1 kB (4.2 kB on a single-precision Cortex-M4F); newlib's is correct to 0.6 ulp, and these
+ * trade that for size and time.
+ *
+ * @par Algorithm
+ * sin and cos reduce the angle by π, x = π·(n + g) with n the nearest integer to x/π: π is split in
+ * three words in `float` and two in `double`, so that n times the high words is exact (Cody–Waite).
+ * Minimax polynomials then give sin(πg) and cos(πg) on g ∈ [−½, ½], their sign from n's parity, and
+ * `sincos` shares the one reduction. asin and acos are a polynomial in x for |x| ≤ ½ and
+ * √(1 − |x|) times a polynomial above it (`float` acos takes the second on all of [0, 1]); atan
+ * reduces its argument to |t| ≤ 1 in `float` and to |t| ≤ tan(π/8) in `double`, and atan2 runs it
+ * on min(|x|, |y|)/max(|x|, |y|).
+ *
+ * Measured absolute error, `float`: sin 8.9e-7 and cos 3.0e-7 for |x| ≤ 2.5e4 rad (8.8e-7 and 2.7e-7
+ * on [0, 2π]; past it the angle's own ulp, as a 24-bit 1/π cannot count the half-turns), asin 3.1e-7,
+ * acos 4.8e-7, atan 2.5e-7, atan2 4.2e-7 (atan and asin are odd with relative error ≤ 4e-7).
+ * `double`: sin 1e-15, cos 3e-15 for |x| ≤ 6e6 rad; asin 3.3 ulp, acos 3.1 ulp, atan and atan2 2.1 ulp
+ * against a quad-precision reference (relative error ≤ 6.8e-16; atan, asin, and atan2 odd, exactly 0
+ * at 0). `float` sin and cos were checked over every float; `double` on 3.2e7 samples per domain
+ * (analysis/trig). Clang 23 with -ffast-math on x86 reaches 1.4e-6 in `float` asin and acos near
+ * |x| = 1.
  *
  * The kernels fence their order of evaluation: g++ and Clang at -O2, at -O3 -ffast-math, and with
  * -fno-associative-math return the same bits on a target that does not fuse multiply-adds, and
  * differ in the last place where one does. tools/trig_report.py checks that against libquadmath,
  * next to the host's libm, and compares each target's linked size with its own library's (#253).
- * There sin is 320 bytes on a Cortex-M7 at -O2, where newlib's sinf takes 2.1 kB, and 4.2 kB on a
- * single-precision Cortex-M4F. newlib's is correct to 0.6 ulp; these trade that for size and time.
+ *
+ * @see "Software Manual for the Elementary Functions" (Cody & Waite, 1980), Ch. 8
+ * @see "Approximations for Digital Computers" (Hastings, 1955)
+ * @see "Handbook of Mathematical Functions" (Abramowitz & Stegun, 1964), §4.4.45
  */
 
 

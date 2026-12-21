@@ -7,7 +7,49 @@
 
 /**
  * @file frequency.hpp
- * @brief Bode, Nyquist, Nichols, sigma, margins, loop metrics, impedance / Middlebrook
+ * @brief Computes frequency responses and margins: Bode, Nyquist, Nichols, singular values, loop metrics, and Middlebrook's impedance test.
+ *
+ * Use these to check a loop before it runs: how much gain and phase it can lose before it
+ * oscillates, how much it amplifies a disturbance, and where its bandwidth is. Each call takes a
+ * model, a `StateSpace` or a `TransferFunction`, and a grid of frequencies in rad/s, such as
+ * `analysis::geomspace(0.01, 100.0, 500)`. A model with a sample time is evaluated on the unit
+ * circle, @f$ z = e^{j\omega T_s} @f$, so a law's sampled loop is analyzed as the firmware runs it.
+ * Which call for which question:
+ * - the margins of a loop L, broken at the plant's input and closed under negative feedback:
+ *   `analysis::loop_metrics(L, w)` gives the gain and phase margins, the bandwidth, and the peak
+ *   sensitivity in one result, and `analysis::loop_response(L, w)` keeps the curves of L, S, and T;
+ * - the curves alone, to plot or to read a number off: `analysis::bode`, `analysis::nyquist`, and
+ *   `analysis::nichols`;
+ * - gain and phase that vary at once: `analysis::disk_margin`, and for a MIMO loop
+ *   `analysis::loop_at_a_time_disk_margin`;
+ * - the closed-loop maps of a plant and its controller, the load and noise responses included:
+ *   `analysis::gang_of_four`, and their peaks with `analysis::norm_hinf`;
+ * - a MIMO model's gain over frequency: `analysis::sigma`, its singular values;
+ * - a source and a load that are stable apart but may not be together, such as an input filter
+ *   ahead of a converter: `analysis::impedance`, then `analysis::middlebrook`;
+ * - the poles, their damping, and how they move with a gain: `analysis::damp`, `analysis::pzmap`,
+ *   and `analysis::rlocus`.
+ *
+ * @par Example
+ * @code
+ * // The loop L(s) = 4/(s + 1)³, broken at the plant's input: a gain of 4 on three lags
+ * constexpr TransferFunction L{.num = {4.0}, .den = {1.0, 3.0, 3.0, 1.0}};
+ * const auto w = analysis::geomspace(0.01, 100.0, 500); // [rad/s]
+ *
+ * const auto m = analysis::loop_metrics(L, w);
+ * // m.gain_margin is {6 dB, at 1.73 rad/s}, m.phase_margin {27°, at 1.23 rad/s}
+ *
+ * const auto curves = analysis::bode(L, w);                      // to plot: curves.points[k].magnitude_db
+ * const auto disk = analysis::disk_margin(*L.to_state_space()); // gain and phase varying at once
+ * // disk.gain_low to disk.gain_high is 0.68 to 1.47, with ±21° of phase
+ * @endcode
+ *
+ * These run on the host: `#include <damp/workbench.hpp>`. They return `std::vector`s and never go
+ * in firmware. A frequency that sits on a pole on the imaginary axis, or on the unit circle, is
+ * skipped, so a result may hold fewer points than the grid. Where the loop crosses 0 dB or −180°
+ * more than once, the margins are those of the crossing nearest to instability. They are read off
+ * the grid between samples, so give the grid a few hundred points over the decades around the
+ * crossover; `analysis::norm_hinf` and `analysis::disk_margin` need no grid.
  */
 
 #include <cstddef>
@@ -31,7 +73,7 @@ namespace analysis {
 // ============================================================================
 
 /**
- * @brief Single-point frequency response result
+ * @brief Holds a model's response at one frequency, its magnitude and phase.
  */
 template<typename T = double>
 struct FrequencyPoint {
@@ -42,10 +84,9 @@ struct FrequencyPoint {
 };
 
 /**
- * @brief Bode plot data for a SISO system
+ * @brief Holds a SISO model's Bode data, its magnitude and phase at each frequency, and reads its margins and bandwidth.
  *
- * Member gain_margin()/phase_margin() delegate to the unwrapped free functions
- * (defined below) so multi-wrap Bode data is handled correctly.
+ * The margins read the phase unwrapped, so a phase that passes −180° more than once is handled.
  */
 template<typename T = double>
 struct BodeResult; // incomplete: needed for unwrapped-margin free-function protos
@@ -60,42 +101,42 @@ struct [[nodiscard]] BodeResult {
     std::vector<FrequencyPoint<T>> points; ///< Frequency response data points
 
     /**
-     * @brief Find gain margin (dB above 1.0 at -180° phase crossing)
+     * @brief Returns the gain margin: how far the gain is below 0 dB where the phase crosses −180°.
      *
-     * Gain margin is 1/|G(jω)| at the frequency where phase crosses -180°.
+     * The gain margin is 1/|G(jω)| at the frequency where the phase crosses −180°.
      * Positive values indicate stability. Uses the unwrapped phase trajectory
      * (same as @ref gain_margin_unwrapped) so multi-wrap Bode data is handled
      * correctly. With several phase crossovers, the one with the smallest |GM_dB|.
      *
-     * @return {gain_margin_dB, crossover_frequency} or nullopt if no -180° crossing
+     * @return {the gain margin [dB], the phase crossover [rad/s]}, or empty without a −180° crossing
      */
     [[nodiscard]] constexpr damp::optional<damp::pair<T, T>> gain_margin() const {
         return gain_margin_unwrapped(*this);
     }
 
     /**
-     * @brief Find phase margin (degrees above -180° at 0dB gain crossing)
+     * @brief Returns the phase margin: how far the phase is above −180° where the gain crosses 0 dB.
      *
-     * Phase margin is 180° + phase(G(jω)) at the frequency where |G(jω)| = 1 (0 dB).
+     * The phase margin is 180° + phase(G(jω)) at the frequency where |G(jω)| = 1 (0 dB).
      * Positive values indicate stability. Uses the unwrapped phase trajectory
      * (same as @ref phase_margin_unwrapped) so multi-wrap Bode data is handled
      * correctly; the result is mapped to (-180, 180]. With several gain crossovers,
      * the one with the smallest |PM|.
      *
-     * @return {phase_margin_deg, crossover_frequency} or nullopt if no 0dB crossing
+     * @return {the phase margin [deg], the gain crossover [rad/s]}, or empty without a 0 dB crossing
      */
     [[nodiscard]] constexpr damp::optional<damp::pair<T, T>> phase_margin() const {
         return phase_margin_unwrapped(*this);
     }
 
     /**
-     * @brief Find -3dB bandwidth
+     * @brief Returns the −3 dB bandwidth, the first frequency where the gain is 3 dB below its low-frequency value.
      *
      * The first frequency at which the magnitude drops 3 dB below its value at the
      * first (lowest-frequency) sample, taken as the DC gain; linear interpolation
      * between the bracketing samples.
      *
-     * @return Bandwidth in rad/s, or nullopt if not found
+     * @return The bandwidth [rad/s], or empty where the gain never drops 3 dB
      */
     [[nodiscard]] constexpr damp::optional<T> bandwidth() const {
         if (points.empty()) {
@@ -115,7 +156,7 @@ struct [[nodiscard]] BodeResult {
 };
 
 /**
- * @brief Unwrap phase data in degrees to avoid +/-180 discontinuities
+ * @brief Unwraps phase samples in degrees, removing the jumps of 360° at ±180°.
  *
  * Given wrapped phase samples (typically in [-180, 180]), produces a
  * continuous phase trajectory by adding/subtracting 360 deg at jumps.
@@ -236,13 +277,13 @@ template<typename T>
 }
 
 /**
- * @brief Find the gain margin using the unwrapped phase trajectory
+ * @brief Returns the gain margin of Bode data at its critical phase crossover, the phase unwrapped.
  *
  * Scans every crossing of -180° (mod 360°) on the unwrapped phase trajectory, computes the gain
  * margin −|L|_dB at each, and keeps the crossing with the smallest |GM_dB|: the critical one for a
  * conditionally stable loop, where a gain increase and a gain decrease both destabilize.
  *
- * @return {gain_margin_dB, crossover_frequency} or nullopt if no -180° (mod 360°) crossing
+ * @return {the gain margin [dB], the phase crossover [rad/s]}, or empty without a −180° (mod 360°) crossing
  */
 template<typename T>
 [[nodiscard]] constexpr damp::optional<damp::pair<T, T>> gain_margin_unwrapped(const BodeResult<T>& result) {
@@ -281,11 +322,10 @@ template<typename T>
 }
 
 /**
- * @brief Compute Bode plot data for a SISO state-space system
+ * @brief Computes the Bode data of a SISO state-space model, continuous or discrete: its magnitude and phase over a grid.
  *
- * Continuous-time systems evaluate G(jω) = C(jωI - A)^{-1}B + D.
- * Discrete-time systems (Ts > 0) evaluate G(z) on the unit circle
- * z = e^{jωTs}. Dispatch is automatic based on sys.is_discrete().
+ * A continuous model is evaluated at @f$ G(j\omega) = C(j\omega I - A)^{-1}B + D @f$, and a
+ * discrete one (`Ts > 0`) on the unit circle, at @f$ z = e^{j\omega T_s} @f$.
  *
  * Frequencies where @f$ sI-A @f$ (or @f$ zI-A @f$) is singular — i.e. the
  * evaluation point sits exactly on a jω-axis / unit-circle pole — are
@@ -374,21 +414,18 @@ constexpr BodeResult<T> bode(
             continue;
         }
 
-        const Cplx G = num_val / den_val;
-        const T    mag = damp::abs(G);
-        const T    phase_rad = damp::arg(G);
-        const T    mag_db = mag > T{0} ? T{20} * damp::log10(mag) : T{-300};
-        const T    phase_deg = phase_rad * T{180} / damp::numbers::pi_v<T>;
-        result.points.push_back({w, mag, mag_db, phase_deg});
+        result.points.push_back(detail::frequency_point(w, num_val / den_val));
     }
     return result;
 }
 
 /**
- * @brief Compute Bode plot data for a SISO transfer function object
+ * @brief Computes the Bode data of a continuous SISO transfer function.
+ *
+ * @note Compare with MATLAB®'s bode(sys, w) (its data).
  */
 template<size_t Nnum, size_t Nden, typename T>
-[[nodiscard]] constexpr BodeResult<T> bode(
+constexpr BodeResult<T> bode(
     const TransferFunction<Nnum, Nden, T>& tf,
     const std::vector<T>&                  omega
 ) {
@@ -396,27 +433,27 @@ template<size_t Nnum, size_t Nden, typename T>
 }
 
 /**
- * @brief Single-point Nyquist response data
+ * @brief Holds a loop's value at one frequency, a point of its Nyquist curve, and its distance to −1.
  */
 template<typename T = double>
 struct NyquistPoint {
     T                omega{};                 ///< Frequency (rad/s)
-    damp::complex<T> value{};                 ///< Complex loop value (L(jω) or L(e^{jω Ts}))
+    damp::complex<T> value{};                 ///< The loop's value, L(jω), or L(e^(jωTs)) on a discrete model
     T                real{};                  ///< Real part
     T                imag{};                  ///< Imaginary part
     T                distance_to_minus_one{}; ///< |1 + L|
 };
 
 /**
- * @brief Nyquist response data across a frequency sweep
+ * @brief Holds a loop's Nyquist curve over a grid, and finds its closest approach to −1.
  */
 template<typename T = double>
 struct [[nodiscard]] NyquistResult {
-    std::vector<NyquistPoint<T>> points;
+    std::vector<NyquistPoint<T>> points; ///< The curve, one point per frequency of the grid
 
     /**
-     * @brief Minimum Nyquist distance to the critical point -1 + j0
-     * @return {minimum_distance, frequency} or nullopt when empty
+     * @brief Returns the curve's closest approach to −1, min |1 + L|, the inverse of the peak sensitivity.
+     * @return {min |1 + L|, its frequency [rad/s]}, or empty for a curve with no points
      */
     [[nodiscard]] constexpr damp::optional<damp::pair<T, T>> min_distance_to_minus_one() const {
         if (points.empty()) {
@@ -436,58 +473,57 @@ struct [[nodiscard]] NyquistResult {
 };
 
 /**
- * @brief Open-loop and closed-loop frequency response package
- *
- * For a loop transfer L, includes:
- * - open_loop: L
- * - sensitivity: S = 1 / (1 + L)
- * - complementary_sensitivity: T = L / (1 + L)
- * - nyquist: complex Nyquist response of L
+ * @brief Holds a loop's open-loop L, sensitivity S, complementary sensitivity T, and Nyquist curve over a grid.
  */
 template<typename T = double>
 struct [[nodiscard]] LoopResponseResult {
-    BodeResult<T>    open_loop;
-    BodeResult<T>    sensitivity;
-    BodeResult<T>    complementary_sensitivity;
-    NyquistResult<T> nyquist;
+    BodeResult<T>    open_loop;                 ///< L, the loop broken at the plant's input
+    BodeResult<T>    sensitivity;               ///< S = 1/(1 + L): a disturbance at the output → y
+    BodeResult<T>    complementary_sensitivity; ///< T = L/(1 + L): the reference → y
+    NyquistResult<T> nyquist;                   ///< L as a complex curve, with its distance to −1
 
+    /** @brief Returns the phase margin of L, {[deg], [rad/s]}, as BodeResult::phase_margin. */
     [[nodiscard]] constexpr damp::optional<damp::pair<T, T>> phase_margin_unwrapped() const {
         return analysis::phase_margin_unwrapped(open_loop);
     }
 
+    /** @brief Returns the gain margin of L, {[dB], [rad/s]}, as BodeResult::gain_margin. */
     [[nodiscard]] constexpr damp::optional<damp::pair<T, T>> gain_margin_unwrapped() const {
         return analysis::gain_margin_unwrapped(open_loop);
     }
 
+    /** @brief Returns the closed loop's −3 dB bandwidth [rad/s], read off T. */
     [[nodiscard]] constexpr damp::optional<T> closed_loop_bandwidth() const {
         return complementary_sensitivity.bandwidth();
     }
 };
 
 template<size_t NX, size_t NW, size_t NV, typename T>
-[[nodiscard]] constexpr LoopResponseResult<T> loop_response(
+constexpr LoopResponseResult<T> loop_response(
     const StateSpace<NX, 1, 1, T, NW, NV>& loop,
     const std::vector<T>&                  omega
 );
 
 /**
- * @brief Compact loop summary metrics for quick stability/robustness checks
+ * @brief Holds a loop's margins, closed-loop bandwidth, closest approach to −1, and peak sensitivity.
  *
- * Designed as a single result payload similar to what users expect from
- * MATLAB®/control-toolbox workflows: margins, bandwidth, Nyquist distance,
- * and peak sensitivity in one object.
+ * What a check of a loop reads: a SIL prints `FAIL:` where the phase margin is under 45° or the
+ * peak sensitivity over 6 dB, for example. Each optional is empty where the curve has no such
+ * crossing.
  */
 template<typename T = double>
 struct LoopSummary {
-    damp::optional<damp::pair<T, T>> phase_margin;                                        ///< {PM [deg], gain crossover omega [rad/s]}
-    damp::optional<damp::pair<T, T>> gain_margin;                                         ///< {GM [dB], phase crossover omega [rad/s]}
-    damp::optional<T>                bandwidth;                                           ///< Closed-loop bandwidth from T=L/(1+L), rad/s
-    damp::optional<damp::pair<T, T>> min_nyquist_distance;                                ///< {min|1+L|, omega [rad/s]}
-    T                                peak_sensitivity_db{-std::numeric_limits<T>::max()}; ///< max 20*log10|S|
+    damp::optional<damp::pair<T, T>> phase_margin;         ///< {PM [deg], gain crossover omega [rad/s]}
+    damp::optional<damp::pair<T, T>> gain_margin;          ///< {GM [dB], phase crossover omega [rad/s]}
+    damp::optional<T>                bandwidth;            ///< Closed-loop bandwidth from T=L/(1+L), rad/s
+    damp::optional<damp::pair<T, T>> min_nyquist_distance; ///< {min|1+L|, omega [rad/s]}
+
+    /** @brief The peak sensitivity, max 20·log₁₀|S| [dB]; the lowest T where S has no points. */
+    T peak_sensitivity_db{-std::numeric_limits<T>::max()};
 };
 
 /**
- * @brief Summarize loop_response() results into one compact metrics struct
+ * @brief Reads a loop's margins, bandwidth, and peak sensitivity off a loop_response() result.
  */
 template<typename T>
 [[nodiscard]] constexpr LoopSummary<T> summarize_loop_response(const LoopResponseResult<T>& response) {
@@ -507,7 +543,10 @@ template<typename T>
 }
 
 /**
- * @brief One-call loop analysis: compute L/S/T response and return compact metrics
+ * @brief Computes a SISO state-space loop's margins, bandwidth, and peak sensitivity in one call.
+ *
+ * The loop L is broken at the plant's input, closed under negative feedback: the plant in series
+ * with the controller, its sign such that the closed loop is L/(1 + L).
  */
 template<size_t NX, size_t NW, size_t NV, typename T>
 [[nodiscard]] constexpr LoopSummary<T> loop_metrics(
@@ -596,42 +635,16 @@ constexpr NyquistResult<T> nyquist(
     return nyquist(*ss, omega);
 }
 
-namespace detail {
-
 /**
- * @brief n / d, or nullopt when d is zero or the quotient is not finite
+ * @brief Computes a SISO state-space loop's open-loop L, sensitivity S, complementary sensitivity T, and Nyquist curve.
  *
- * A zero divisor on the grid is a pole of the quotient on the contour: the sample is skipped, as
- * eval_frf() skips a pole of the model. damp::isfinite is a bit-pattern test, so the check holds
- * under -ffast-math.
- */
-template<typename T>
-[[nodiscard]] constexpr damp::optional<damp::complex<T>> frf_divide(const damp::complex<T>& n, const damp::complex<T>& d) {
-    if (d.real() == T{0} && d.imag() == T{0}) {
-        return damp::nullopt;
-    }
-    const damp::complex<T> q = n / d;
-    if (!damp::isfinite(q.real()) || !damp::isfinite(q.imag())) {
-        return damp::nullopt;
-    }
-    return q;
-}
-
-} // namespace detail
-
-/**
- * @brief Compute open-loop L, sensitivity S, complementary sensitivity T, and Nyquist data
- *
- * For each frequency point:
- *   S = 1/(1+L),  T = L/(1+L)
- *
- * Continuous-time systems use s = jω.
- * Discrete-time systems use z = e^{jωTs}.
- * Contour poles are omitted (same skip policy as bode() / nyquist()), and so is a closed-loop
- * pole on the grid (1 + L = 0), where S and T are not finite.
+ * At each frequency, @f$ S = 1/(1 + L) @f$ and @f$ T = L/(1 + L) @f$. A continuous model is
+ * evaluated at @f$ s = j\omega @f$, a discrete one at @f$ z = e^{j\omega T_s} @f$. A frequency
+ * on a pole of L is skipped, as by bode(), and so is one on a closed-loop pole (1 + L = 0), where S
+ * and T are not finite.
  */
 template<size_t NX, size_t NW, size_t NV, typename T>
-[[nodiscard]] constexpr LoopResponseResult<T> loop_response(
+constexpr LoopResponseResult<T> loop_response(
     const StateSpace<NX, 1, 1, T, NW, NV>& loop,
     const std::vector<T>&                  omega
 ) {
@@ -687,7 +700,7 @@ constexpr LoopResponseResult<T> loop_response(
 }
 
 /**
- * @brief One-call loop analysis for transfer-function loops
+ * @brief Computes a continuous SISO transfer function loop's margins, bandwidth, and peak sensitivity in one call.
  */
 template<size_t Nnum, size_t Nden, typename T>
 [[nodiscard]] constexpr LoopSummary<T> loop_metrics(
@@ -702,7 +715,7 @@ template<size_t Nnum, size_t Nden, typename T>
 // ============================================================================
 
 /**
- * @brief Single-point Nichols chart sample (open-loop phase vs magnitude)
+ * @brief Holds a point of the Nichols chart: the open loop's phase and magnitude at one frequency.
  *
  * Axes match the classical Nichols chart: phase (deg) on the abscissa and
  * open-loop magnitude (dB) on the ordinate. The critical point for unity
@@ -716,17 +729,17 @@ struct NicholsPoint {
 };
 
 /**
- * @brief Nichols chart locus across a frequency sweep
+ * @brief Holds a loop's locus on the Nichols chart over a grid.
  *
- * @note Compare with MATLAB®'s nichols / nicholsplot data.
+ * @note Compare with MATLAB®'s nichols (its data).
  */
 template<typename T = double>
 struct [[nodiscard]] NicholsResult {
-    std::vector<NicholsPoint<T>> points;
+    std::vector<NicholsPoint<T>> points; ///< The locus, one point per frequency of the grid
 };
 
 /**
- * @brief Build Nichols points from existing Bode data
+ * @brief Builds the Nichols locus from Bode data already computed.
  *
  * Copies @f$(\phi(\omega),\,|G|_{\mathrm{dB}}(\omega))@f$ from each Bode sample.
  * Phase is left as stored on the Bode result (typically principal value in
@@ -752,7 +765,7 @@ constexpr NicholsResult<T> nichols(const BodeResult<T>& bode) {
 }
 
 /**
- * @brief Compute Nichols chart data for a SISO state-space system
+ * @brief Computes the Nichols locus of a SISO state-space model over a grid.
  *
  * Continuous-time systems use @f$ s = j\omega @f$; discrete-time systems use
  * @f$ z = e^{j\omega T_s} @f$ (same dispatch as bode()).
@@ -789,7 +802,7 @@ constexpr NicholsResult<T> nichols(
 // ============================================================================
 
 /**
- * @brief Singular values of G(jω) at one frequency
+ * @brief Holds the singular values of G(jω) at one frequency.
  *
  * @tparam NS Number of singular values stored (= min(NY, NU))
  */
@@ -801,7 +814,7 @@ struct SigmaPoint {
 };
 
 /**
- * @brief Singular-value frequency response over a grid
+ * @brief Holds a model's singular values over a grid, and finds the peak of the largest.
  *
  * @tparam NS Number of singular values per sample (= min(NY, NU))
  *
@@ -812,8 +825,8 @@ struct [[nodiscard]] SigmaResult {
     std::vector<SigmaPoint<NS, T>> points; ///< One sample per frequency
 
     /**
-     * @brief Peak of the largest singular value over the grid
-     * @return {σ̄_max, ω_at_peak} or nullopt when empty
+     * @brief Returns the peak of the largest singular value over the grid, and its frequency.
+     * @return {the peak, its frequency [rad/s]}, or empty for a result with no points
      */
     [[nodiscard]] constexpr damp::optional<damp::pair<T, T>> peak_sigma_max() const {
         if (points.empty()) {
@@ -832,15 +845,15 @@ struct [[nodiscard]] SigmaResult {
 };
 
 /**
- * @brief Singular-value frequency response of a (possibly MIMO) state-space system
+ * @brief Computes the singular values of a state-space model's response over a grid, MIMO or SISO.
  *
  * At each @p omega sample evaluates @f$ G @f$ on the stability boundary
  * (continuous: @f$ s=j\omega @f$; discrete: @f$ z=e^{j\omega T_s} @f$) and
  * returns all singular values of @f$ G @f$ in descending order. SISO reduces
  * to @f$ \sigma_1 = |G| @f$ without forming an SVD.
  *
- * Contour poles (@ref eval_frf fails) are omitted — same honest skip policy as
- * bode() / nyquist(); the returned grid may be shorter than @p omega.
+ * A frequency on a pole is skipped, as by bode(), so the result may hold fewer points than
+ * @p omega.
  *
  * @param sys   State-space system (any NU, NY)
  * @param omega Frequency grid (rad/s)
@@ -919,10 +932,7 @@ constexpr SigmaResult<1, T> sigma(
 // ============================================================================
 
 /**
- * @brief Result of impedance frequency response evaluation
- *
- * Contains complex impedance at each frequency point, plus
- * magnitude/phase representation for Bode-style plotting.
+ * @brief Holds an impedance over a grid, complex and as magnitude and phase.
  */
 template<typename T = double>
 struct [[nodiscard]] ImpedanceResult {
@@ -933,20 +943,18 @@ struct [[nodiscard]] ImpedanceResult {
         T                magnitude_db{}; ///< |Z| in dB
         T                phase_deg{};    ///< Phase of Z (degrees)
     };
-    std::vector<Point> points;
+    std::vector<Point> points; ///< The impedance at each frequency of the grid
 };
 
 /**
- * @brief Result of Middlebrook minor loop gain analysis
+ * @brief Holds Middlebrook's test of a source and a load: the minor loop gain, its margins, and the two impedances.
  *
- * The minor loop gain is T_m(s) = Z_s(s) / Z_L(s).
- * The interconnected system is stable if T_m satisfies the Nyquist criterion,
- * which for a stable T_m reduces to:
- *   - Gain margin: |T_m| should be well below 0 dB at -180° phase crossing
- *   - Phase margin: phase(T_m) should be well above -180° at 0 dB crossing
+ * The minor loop gain is @f$ T_m = Z_s / Z_L @f$. The source and the load are stable together
+ * where @f$ T_m @f$ meets the Nyquist criterion, which for a stable @f$ T_m @f$ asks for:
+ * - a gain margin: @f$ |T_m| @f$ well below 0 dB where its phase crosses −180°;
+ * - a phase margin: its phase well above −180° where @f$ |T_m| @f$ crosses 0 dB.
  *
- * A sufficient (conservative) condition: |T_m(jω)| < 1 for all ω,
- * i.e. |Z_s| < |Z_L| at every frequency.
+ * A sufficient condition, and a conservative one, is @f$ |Z_s| < |Z_L| @f$ at every frequency.
  */
 template<typename T = double>
 struct [[nodiscard]] MiddlebrookResult {
@@ -956,7 +964,7 @@ struct [[nodiscard]] MiddlebrookResult {
     ImpedanceResult<T> load_impedance;   ///< Z_L frequency response
 
     /**
-     * @brief Check if the sufficient stability condition holds
+     * @brief Returns whether the source's impedance is below the load's at every frequency, which is enough for stability.
      *
      * Returns true if |Z_s(jω)| < |Z_L(jω)| at every frequency point,
      * i.e. the minor loop gain magnitude is strictly below 0 dB everywhere.
@@ -972,7 +980,7 @@ struct [[nodiscard]] MiddlebrookResult {
     }
 
     /**
-     * @brief Gain margin of the minor loop gain
+     * @brief Returns the gain margin of the minor loop gain.
      *
      * Gain margin at the -180° phase crossing of T_m.
      * Positive dB = stable.
@@ -984,7 +992,7 @@ struct [[nodiscard]] MiddlebrookResult {
     }
 
     /**
-     * @brief Phase margin of the minor loop gain
+     * @brief Returns the phase margin of the minor loop gain.
      *
      * Phase margin at the 0 dB crossing of T_m.
      * Positive degrees = stable.
@@ -996,7 +1004,7 @@ struct [[nodiscard]] MiddlebrookResult {
     }
 
     /**
-     * @brief Find the worst-case (smallest) impedance ratio across all frequencies
+     * @brief Returns the smallest ratio of the load's impedance to the source's over the grid, and its frequency.
      *
      * Returns the minimum |Z_L|/|Z_s| ratio, i.e. how close the system
      * is to violating the sufficient condition. Values > 1 mean the
@@ -1022,40 +1030,19 @@ struct [[nodiscard]] MiddlebrookResult {
 };
 
 /**
- * @brief FRF evaluation point: jω (continuous) or e^{jωTs} (discrete)
+ * @brief Computes an impedance over a grid from a SISO admittance model, Z = 1/G.
  *
- * Matches the auto-dispatch used by bode() / nyquist() / loop_response(). Only Ts = 0 is jω: a
- * model with no time domain (Ts NaN, ±Inf, or negative) takes the e^{jωTs} branch, so a NaN Ts
- * gives a NaN point, never the continuous one. The impedance functions refuse such a model first.
- */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::complex<T> frf_s_or_z(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        omega
-) {
-    using Cplx = damp::complex<T>;
-    if (!sys.is_continuous()) {
-        const auto [s, c] = damp::sincos(omega * sys.Ts);
-        return Cplx{c, s};
-    }
-    return Cplx{T{0}, omega};
-}
-
-/**
- * @brief Compute impedance frequency response from a SISO admittance system
- *
- * Given a system G = I/V (admittance: current out per voltage in),
- * computes Z = 1/G = V/I at each frequency. Continuous systems use s = jω;
- * discrete systems (Ts > 0) evaluate on the unit circle z = e^{jωTs}, matching
- * bode(). A zero of the admittance on the grid, where Z is not finite, is skipped,
- * as eval_frf() skips a pole.
+ * Given a model G = I/V (an admittance: the current out per voltage in), computes Z = 1/G = V/I
+ * at each frequency. A continuous model is evaluated at @f$ s = j\omega @f$, a discrete one
+ * (`Ts > 0`) on the unit circle, as by bode(). A zero of the admittance on the grid, where Z is
+ * not finite, is skipped, as eval_frf() skips a pole.
  *
  * @param admittance_sys  SISO state-space system where output = current, input = voltage
  * @param omega           Vector of frequencies (rad/s)
  * @return ImpedanceResult with Z at each frequency
  */
 template<size_t NX, size_t NW, size_t NV, typename T>
-[[nodiscard]] constexpr ImpedanceResult<T> impedance_from_admittance(
+constexpr ImpedanceResult<T> impedance_from_admittance(
     const StateSpace<NX, 1, 1, T, NW, NV>& admittance_sys,
     const std::vector<T>&                  omega
 ) {
@@ -1076,31 +1063,25 @@ template<size_t NX, size_t NW, size_t NV, typename T>
         if (!Z_opt) {
             continue; // admittance zero on the contour — skip
         }
-        const Cplx Z = *Z_opt;
-
-        T mag = damp::abs(Z);
-        T phase_rad = damp::arg(Z);
-        T mag_db = mag > T{0} ? T{20} * damp::log10(mag) : T{-300};
-        T phase_deg = phase_rad * T{180} / damp::numbers::pi_v<T>;
-
-        result.points.push_back({w, Z, mag, mag_db, phase_deg});
+        const FrequencyPoint<T> p = detail::frequency_point(w, *Z_opt);
+        result.points.push_back({w, *Z_opt, p.magnitude, p.magnitude_db, p.phase_deg});
     }
     return result;
 }
 
 /**
- * @brief Compute impedance frequency response from a SISO impedance transfer function
+ * @brief Computes an impedance over a grid from a SISO impedance model.
  *
  * Given Z directly as a state-space system (voltage out per current in),
- * evaluates the frequency response. Continuous systems use s = jω; discrete
- * systems evaluate z = e^{jωTs} (same dispatch as bode()).
+ * evaluates the frequency response. A continuous model is evaluated at @f$ s = j\omega @f$, a
+ * discrete one on the unit circle, as by bode().
  *
  * @param impedance_sys  SISO state-space system where output = voltage, input = current
  * @param omega          Vector of frequencies (rad/s)
  * @return ImpedanceResult with Z at each frequency
  */
 template<size_t NX, size_t NW, size_t NV, typename T>
-[[nodiscard]] constexpr ImpedanceResult<T> impedance(
+constexpr ImpedanceResult<T> impedance(
     const StateSpace<NX, 1, 1, T, NW, NV>& impedance_sys,
     const std::vector<T>&                  omega
 ) {

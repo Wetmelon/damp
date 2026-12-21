@@ -7,7 +7,23 @@
 
 /**
  * @file complex.hpp
- * @brief Complex number type for Damp math
+ * @brief Holds a complex number, `complex<T>`, with `constexpr` arithmetic for designs and ticks alike.
+ *
+ * Damp's designs and analyses give poles, zeros, and frequency responses as `complex<T>`, and
+ * `SequenceComponents` holds a three-phase set's phasors in it at run time. It is Damp's own type:
+ * `std::complex` has no `constexpr` `abs`, `arg`, or `sqrt`, and a target without the C++ standard
+ * library has no `<complex>`. Where `<complex>` is there, a `std::complex` converts to it.
+ *
+ * @par Example
+ * @code
+ * constexpr complex<double> p{-1.0, 2.0};                   // a pole, −1 + 2j
+ * constexpr double          wn = damp::abs(p);              // its natural frequency, √5 rad/s
+ * constexpr double          zeta = -p.real() / wn;          // its damping ratio
+ * constexpr auto            r = damp::sqrt(complex{-4.0, 0.0}); // 0 + 2j, the principal root
+ * @endcode
+ *
+ * Read the parts with `real()` and `imag()`. `abs`, `sqrt`, and division do not overflow
+ * where the squares of the parts would.
  */
 
 #include "damp/math/math.hpp"
@@ -26,38 +42,35 @@
 namespace damp {
 
 /**
- * @brief Constexpr complex number class for compile-time computations
+ * @brief Holds a complex number, its real and imaginary parts in `T`, with `constexpr` arithmetic.
  * @ingroup linear_algebra
  *
- * Lightweight complex number implementation with full constexpr support.
- * Used for eigenvalue computations and complex matrix operations.
+ * The same type serves a `constexpr` design, where Damp's eigenvalue solvers and pole placement
+ * use it, and a tick, where `SequenceComponents` holds phasors in it.
  *
  * @tparam T Underlying floating-point type (e.g., float, double)
  */
 template<typename T>
 struct complex {
-    T real_, imag_;
-
-    // Value type
 
     /**
-     * @brief Default constructor, constructs complex number (r + i*i)
+     * @brief Makes the number with real part `r` and imaginary part `i`, both 0 by default.
      * @param r Real part (default: 0)
      * @param i Imaginary part (default: 0)
      */
     constexpr complex(T r = T{}, T i = T{}) : real_(r), imag_(i) {}
 
     /**
-     * @brief Type conversion constructor
+     * @brief Converts a complex number of another scalar type.
      * @tparam U Source element type
      * @param other Complex number to convert from
      */
     template<typename U>
-    constexpr complex(const complex<U>& other) : real_(static_cast<T>(other.real_)), imag_(static_cast<T>(other.imag_)) {}
+    constexpr complex(const complex<U>& other) : real_(static_cast<T>(other.real())), imag_(static_cast<T>(other.imag())) {}
 
 #if DAMP_HAS_STD_COMPLEX
     /**
-     * @brief Constructor from std::complex (hosted only)
+     * @brief Converts a `std::complex`, where `<complex>` is there.
      * @tparam U Source element type
      * @param other std::complex number to convert from
      */
@@ -66,7 +79,7 @@ struct complex {
 #endif
 
     /**
-     * @brief Binary addition operator
+     * @brief Adds two complex numbers.
      * @param other Complex number to add
      * @return Sum of this and other
      */
@@ -75,7 +88,7 @@ struct complex {
     }
 
     /**
-     * @brief Binary subtraction operator
+     * @brief Subtracts a complex number.
      * @param other Complex number to subtract
      * @return Difference of this and other
      */
@@ -84,7 +97,7 @@ struct complex {
     }
 
     /**
-     * @brief Unary negation operator
+     * @brief Negates both parts.
      * @return Negated complex number
      */
     constexpr complex operator-() const {
@@ -92,7 +105,7 @@ struct complex {
     }
 
     /**
-     * @brief Binary multiplication operator
+     * @brief Multiplies two complex numbers.
      * @param other Complex number to multiply
      * @return Product of this and other
      */
@@ -101,9 +114,13 @@ struct complex {
     }
 
     /**
-     * @brief Binary division operator
+     * @brief Divides by a complex number, without overflow in the square of its magnitude.
+     *
+     * It divides through by the larger part of @p other, so |other|² is never formed.
+     *
      * @param other Complex number to divide by
      * @return Quotient of this and other
+     * @see "Algorithm 116: Complex Division" (Smith, 1962)
      */
     constexpr complex operator/(const complex& other) const {
         // Smith's algorithm: divide through by the larger denominator component
@@ -121,7 +138,7 @@ struct complex {
     }
 
     /**
-     * @brief Compound addition operator
+     * @brief Adds @p other to this number in place.
      * @param other Complex number to add
      * @return Reference to this
      */
@@ -132,7 +149,7 @@ struct complex {
     }
 
     /**
-     * @brief Compound subtraction operator
+     * @brief Subtracts @p other from this number in place.
      * @param other Complex number to subtract
      * @return Reference to this
      */
@@ -143,7 +160,7 @@ struct complex {
     }
 
     /**
-     * @brief Compound multiplication operator
+     * @brief Multiplies this number by @p other in place.
      * @param other Complex number to multiply
      * @return Reference to this
      */
@@ -156,7 +173,7 @@ struct complex {
     }
 
     /**
-     * @brief Compound division operator
+     * @brief Divides this number by @p other in place.
      * @param other Complex number to divide by
      * @return Reference to this
      */
@@ -165,7 +182,7 @@ struct complex {
     }
 
     /**
-     * @brief Scalar addition operator
+     * @brief Adds a real number to the real part.
      * @param scalar Real scalar to add
      * @return Sum of this and scalar
      */
@@ -174,7 +191,7 @@ struct complex {
     }
 
     /**
-     * @brief Scalar subtraction operator
+     * @brief Subtracts a real number from the real part.
      * @param scalar Real scalar to subtract
      * @return Difference of this and scalar
      */
@@ -183,7 +200,7 @@ struct complex {
     }
 
     /**
-     * @brief Scalar multiplication operator
+     * @brief Scales both parts by a real number.
      * @param scalar Real scalar to multiply
      * @return Product of this and scalar
      */
@@ -192,7 +209,7 @@ struct complex {
     }
 
     /**
-     * @brief Scalar division operator: one division, its reciprocal scaling both parts
+     * @brief Divides both parts by a real number: one division, its reciprocal scaling both parts.
      * @param scalar Real scalar to divide by
      * @return Quotient of this and scalar
      */
@@ -202,7 +219,7 @@ struct complex {
     }
 
     /**
-     * @brief Get real part
+     * @brief Returns the real part.
      * @return Real component
      */
     constexpr T real() const {
@@ -210,7 +227,7 @@ struct complex {
     }
 
     /**
-     * @brief Get imaginary part
+     * @brief Returns the imaginary part.
      * @return Imaginary component
      */
     constexpr T imag() const {
@@ -218,7 +235,7 @@ struct complex {
     }
 
     /**
-     * @brief Compute squared magnitude (norm squared)
+     * @brief Returns the squared magnitude |z|², as `std::norm` does.
      * @return |z|² = real² + imag²
      */
     constexpr T norm() const {
@@ -226,24 +243,24 @@ struct complex {
     }
 
     /**
-     * @brief Compute complex conjugate
-     * @return Complex conjugate (real - i*imag)
+     * @brief Returns the complex conjugate.
+     * @return Complex conjugate, real − j·imag
      */
     constexpr complex conj() const {
         return {real_, -imag_};
     }
 
     /**
-     * @brief Compute magnitude (absolute value)
+     * @brief Returns the magnitude |z|, without overflow in the squares of the parts.
      *
-     * @return |z| = sqrt(real² + imag²), without intermediate overflow
+     * @return |z| = √(real² + imag²)
      */
     constexpr T abs() const {
         return damp::hypot(real_, imag_);
     }
 
     /**
-     * @brief Equality comparison operator
+     * @brief Compares both parts exactly.
      * @param other Complex number to compare
      * @return True if real and imaginary parts are equal
      */
@@ -326,9 +343,9 @@ constexpr complex<T> operator/(T scalar, const complex<T>& c) {
 }
 
 /**
- * @brief Compute complex square root (constexpr)
+ * @brief Returns the principal square root of @p z, the root whose real part is at least 0.
  *
- * Computes the principal square root of a complex number z. The larger
+ * The larger
  * component comes from @f$ \sqrt{(|z| + |\mathrm{Re}\,z|)/2} @f$ (no
  * cancellation); the smaller one is @f$ |\mathrm{Im}\,z| / (2 \cdot \text{larger}) @f$.
  * The imaginary part takes the sign of Im(z).
@@ -358,10 +375,10 @@ constexpr complex<T> sqrt(const complex<T>& z) {
 }
 
 /**
- * @brief Compute magnitude (absolute value) of a complex number
+ * @brief Returns the magnitude |z| of a complex number, without overflow in the squares of the parts.
  * @tparam T Underlying floating-point type
  * @param z Complex number
- * @return |z| = sqrt(real² + imag²), without intermediate overflow
+ * @return |z| = √(real² + imag²)
  */
 template<typename T>
 constexpr T abs(const complex<T>& z) {
@@ -369,37 +386,42 @@ constexpr T abs(const complex<T>& z) {
 }
 
 /**
- * @brief Compute argument (phase angle) of a complex number
+ * @brief Returns the angle of a complex number from the positive real axis, in [−π, π] rad.
  * @tparam T Underlying floating-point type
  * @param z Complex number
- * @return Angle in radians from positive real axis
+ * @return atan2(imag, real) [rad]
  */
 template<typename T>
 constexpr T arg(const complex<T>& z) {
     return atan2(z.imag(), z.real());
 }
 
+/** @brief Returns a real number as its own conjugate. */
 template<typename T>
 constexpr T conj(const T& value) {
     return value;
 }
 
+/** @brief Returns the complex conjugate. */
 template<typename T>
 constexpr complex<T> conj(const complex<T>& z) {
     return complex<T>{z.real(), -z.imag()};
 }
 
+/** @brief Returns the real part. */
 template<typename T>
 constexpr T real(const complex<T>& z) {
     return z.real();
 }
 
+/** @brief Returns 0, the imaginary part of a real number. */
 template<typename T>
 constexpr T imag(const T& value) {
     (void)value; // Suppress unused parameter warning
     return T{0};
 }
 
+/** @brief Returns the imaginary part. */
 template<typename T>
 constexpr T imag(const complex<T>& z) {
     return z.imag();

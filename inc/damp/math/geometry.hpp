@@ -7,32 +7,55 @@
 
 /**
  * @file geometry.hpp
- * @brief 3D rotations and homogeneous transforms: DCM, Quaternion, Euler, Transform4
+ * @brief Holds 3-D rotations, as a `DCM`, a `Quaternion`, or `Euler` angles, and the homogeneous transform `Transform4`.
  *
- * Working attitude types for estimation and robotics. Rigid-body pose
- * composition uses @c Quaternion + translation (@ref damp::Pose in @c pose.hpp);
- * @ref damp::Transform4 is retained for DH / homogeneous interop only.
+ * Use these for an attitude: an estimator's orientation, a gimbal's command, or a robot's frames.
+ * A `Quaternion` is the working type, four numbers that compose and renormalize cheaply, and the
+ * attitude filters hold one. A `DCM` is the 3×3 rotation matrix, the cheapest way to rotate many
+ * vectors. `Euler` angles are for people to read and write, not to integrate. Each converts to the
+ * others, and every angle is in radians.
+ *
+ * @par Example
+ * @code
+ * constexpr EulerZYX<double> ypr{0.5, 0.1, -0.2};                       // yaw, pitch, and roll [rad]
+ * constexpr auto q = Quaternion<double>::from_euler(ypr);
+ * constexpr auto p = *Quaternion<double>::from_axis_angle(ColVec{0.0, 0.0, 1.0}, 0.3); // 0.3 rad about z
+ * constexpr auto qp = q * p;                                            // p first, then q
+ * constexpr auto v = qp.rotate(ColVec{1.0, 0.0, 0.0});                  // a body-frame vector in the parent frame
+ * constexpr auto e = qp.to_euler();                                     // back to yaw, pitch, and roll
+ * @endcode
  *
  * Conventions:
  *   - @ref damp::DCM and @ref damp::Quaternion are active rotations: R maps
  *     body-frame coordinates into the parent frame (R_pb), and the quaternion
  *     uses the Hamilton product. The aerospace / MATLAB® @c angle2dcm and
  *     @c quat2dcm "DCM" is the passive parent→body matrix, the transpose.
- *   - Euler angles are intrinsic sequences: Euler<T, Order>{θ₁, θ₂, θ₃} is a
+ *   - Euler angles are intrinsic sequences: `Euler<T, Order>{θ₁, θ₂, θ₃}` is a
  *     rotation θ₁ about the first axis, then θ₂ about the once-rotated second
  *     axis, then θ₃ about the twice-rotated third axis, so the matrix is the
  *     product of principal rotations in sequence order (`XYZ`: Rx(θ₁) Ry(θ₂) Rz(θ₃)).
- *   - @c EulerZYX{ψ, θ, φ} is aerospace yaw-pitch-roll, R = Rz(ψ) Ry(θ) Rx(φ).
- *     The same matrix is the URDF / ROS (REP 103) @c rpy and Craig's X-Y-Z
+ *   - `EulerZYX{ψ, θ, φ}` is aerospace yaw-pitch-roll, R = Rz(ψ) Ry(θ) Rx(φ).
+ *     The same matrix is the URDF / ROS (REP 103) `rpy` and Craig's X-Y-Z
  *     fixed angles (roll about fixed X, then pitch about fixed Y, then yaw about
- *     fixed Z): load URDF @c rpy="r p y" as @c EulerZYX{y, p, r}.
- *   - @c EulerXYZ is the intrinsic X-Y′-Z″ (Cardan) sequence, scipy
- *     @c from_euler('XYZ'). It is a different rotation from URDF / ROS @c rpy.
+ *     fixed Z): load URDF `rpy="r p y"` as `EulerZYX{y, p, r}`.
+ *   - `EulerXYZ` is the intrinsic X-Y′-Z″ (Cardan) sequence, scipy
+ *     `from_euler('XYZ')`. It is a different rotation from URDF / ROS `rpy`.
  *
- * @see Solà et al., "Quaternion kinematics for the error-state Kalman filter" (2017)
- *      (Hamilton, active: the convention used here)
- * @see Diebel, "Representing Attitude: Euler Angles, Unit Quaternions, and Rotation Vectors" (2006)
- *      (uses the passive attitude matrix, the transpose of @ref damp::DCM)
+ * `EulerZYX<T>` and `EulerXYZ<T>` name the two common orders of `Euler<T, Order>`; `SO3<T>` is
+ * `DCM<T>`, and `SE3<T>` is `Transform4<T>`. `Quatf`, `DCMf`, `SO3f`, `SE3f`, `Transform4f`,
+ * `EulerZYXf`, `EulerXYZf`, and `Vec3f` fix the scalar to `float`, and the same names ending in `d`
+ * to `double`. The vectors are `Vec3<T>`, which is `ColVec<3, T>`, and a `DCM` and a `Transform4`
+ * are a `Mat3<T>` and a `Mat4<T>`, `Matrix<3, 3, T>` and `Matrix<4, 4, T>`, with every member of
+ * `Matrix`.
+ *
+ * For a rigid-body pose, a position and an orientation, `Pose` holds a `Quaternion` and a
+ * translation; it is in damp/kinematics/pose.hpp, which `control.hpp` does not include.
+ * `Transform4` is the 4×4 homogeneous matrix, for DH parameters and for export.
+ *
+ * @see "Quaternion kinematics for the error-state Kalman filter" (Solà, 2017): the Hamilton
+ *      product and active rotations, the convention used here
+ * @see "Representing Attitude: Euler Angles, Unit Quaternions, and Rotation Vectors" (Diebel,
+ *      2006): the passive attitude matrix, the transpose of a `DCM`
  */
 
 
@@ -90,14 +113,15 @@ template<typename T, EulerOrder Order>
 struct Euler;
 
 /**
- * @brief Rotation matrix, active body→parent (SO(3) wrapper over @ref Mat3)
+ * @brief Holds a 3×3 rotation matrix that maps body-frame coordinates into the parent frame.
  *
- * R v maps a vector's body-frame coordinates to parent-frame coordinates, and
- * @ref rotate_z(θ) rotates a vector by +θ about Z. This is the transpose of the
+ * R·v maps a vector's body-frame coordinates to parent-frame coordinates, and
+ * `rotate_z(θ)` rotates a vector by +θ about Z: an active rotation, an element of SO(3), with
+ * every member of `Mat3`. This is the transpose of the
  * passive (parent→body) direction cosine matrix used in much aerospace text.
  *
- * @note Compare with MATLAB®'s eul2rotm / quat2rotm (same matrix); angle2dcm and
- *       quat2dcm return the transpose.
+ * @note Compare with MATLAB®'s eul2rotm(eul) and quat2rotm(quat), which give the same matrix;
+ *       angle2dcm and quat2dcm give its transpose.
  * @tparam T Floating-point scalar
  */
 template<typename T>
@@ -105,6 +129,7 @@ struct DCM : public Mat3<T> {
 
     static_assert(damp::is_floating_point_v<T>, "DCM element type must be floating point");
 
+    /** @brief Makes the identity rotation. */
     constexpr DCM() : Mat3<T>(Mat3<T>::identity()) {}
     constexpr DCM(const DCM&) = default;
     constexpr DCM& operator=(const DCM&) = default;
@@ -112,17 +137,17 @@ struct DCM : public Mat3<T> {
     constexpr DCM& operator=(DCM&&) = default;
     constexpr ~DCM() = default;
 
-    /** @brief Construct from a raw @ref Mat3 (entries used as-is). */
+    /** @brief Makes a rotation of a `Mat3`'s entries as they are, unchecked. */
     constexpr explicit DCM(const Mat3<T>& m) : Mat3<T>(m) {}
 
-    /** @brief From its rows, every entry given (prvalue / RVO-friendly). */
+    /** @brief Makes a rotation of its three rows, every entry given, unchecked. */
     template<size_t... Ns>
     constexpr DCM(const T (&... rows)[Ns]) : Mat3<T>(rows...) {}
 
-    /** @brief Identity rotation. */
+    /** @brief Returns the identity rotation. */
     [[nodiscard]] static constexpr DCM identity() { return DCM{}; }
 
-    /** @brief Principal-axis rotation about X by @p angle [rad]. */
+    /** @brief Returns the rotation by @p angle [rad] about X. */
     [[nodiscard]] static constexpr DCM rotate_x(T angle) {
         const auto [s, c] = damp::sincos(angle);
         return DCM{
@@ -132,7 +157,7 @@ struct DCM : public Mat3<T> {
         };
     }
 
-    /** @brief Principal-axis rotation about Y by @p angle [rad]. */
+    /** @brief Returns the rotation by @p angle [rad] about Y. */
     [[nodiscard]] static constexpr DCM rotate_y(T angle) {
         const auto [s, c] = damp::sincos(angle);
         return DCM{
@@ -142,7 +167,7 @@ struct DCM : public Mat3<T> {
         };
     }
 
-    /** @brief Principal-axis rotation about Z by @p angle [rad]. */
+    /** @brief Returns the rotation by @p angle [rad] about Z. */
     [[nodiscard]] static constexpr DCM rotate_z(T angle) {
         const auto [s, c] = damp::sincos(angle);
         return DCM{
@@ -152,52 +177,52 @@ struct DCM : public Mat3<T> {
         };
     }
 
-    /** @brief Compose rotations: R_this R_rhs. */
+    /** @brief Composes two rotations, R·R_rhs: @p rhs first, then this one. */
     [[nodiscard]] constexpr DCM operator*(const DCM& rhs) const {
         return DCM(static_cast<const Mat3<T>&>(*this) * static_cast<const Mat3<T>&>(rhs));
     }
 
-    /** @brief In-place composition with @p rhs. */
+    /** @brief Composes @p rhs into this rotation in place, R ← R·R_rhs. */
     constexpr DCM& operator*=(const DCM& rhs) {
         return *this = *this * rhs;
     }
 
-    /** @brief Rotate a 3-vector: R v. */
-    [[nodiscard]] constexpr Vec3<T> operator*(const Vec3<T>& v) const {
+    /** @brief Rotates a 3-vector, R·v: its body-frame coordinates into the parent frame. */
+    constexpr Vec3<T> operator*(const Vec3<T>& v) const {
         return Vec3<T>(static_cast<const Mat3<T>&>(*this) * static_cast<const Matrix<3, 1, T>&>(v));
     }
 
-    /** @brief Matrix transpose (inverse when @c R is orthonormal). */
+    /** @brief Returns the transpose Rᵀ, the inverse rotation where R is orthonormal. */
     [[nodiscard]] constexpr DCM transpose() const {
         return DCM(Mat3<T>::transpose());
     }
 
-    /** @brief Inverse rotation (transpose for orthonormal @c R). */
+    /** @brief Returns the inverse rotation as the transpose Rᵀ, exact where R is orthonormal. */
     [[nodiscard]] constexpr DCM inverse() const {
         return transpose();
     }
 
-    /** @brief Underlying @ref Mat3 view. */
+    /** @brief Returns the rotation as its `Mat3`. */
     [[nodiscard]] constexpr const Mat3<T>& matrix() const { return *this; }
-    /** @brief Underlying @ref Mat3 view (mutable). */
+    /** @brief Returns the rotation as its `Mat3`, to write. */
     [[nodiscard]] constexpr Mat3<T>& matrix() { return *this; }
 
-    /** @brief Convert to a unit quaternion (see @ref Quaternion::from_dcm; not validated). */
+    /** @brief Returns the unit quaternion of this rotation, as `Quaternion::from_dcm` makes it, unchecked. */
     [[nodiscard]] constexpr Quaternion<T> to_quaternion() const;
 
-    /** @brief Convert to Euler angles in sequence @p Order. */
-    template<EulerOrder Order>
+    /** @brief Returns the Euler angles of this rotation in sequence @p Order, by default `ZYX`: yaw, pitch, and roll. */
+    template<EulerOrder Order = EulerOrder::ZYX>
     [[nodiscard]] constexpr Euler<T, Order> to_euler() const;
 
-    /** @brief Build from Euler angles in sequence @p Order. */
+    /** @brief Returns the rotation of Euler angles in sequence @p Order. */
     template<EulerOrder Order>
     [[nodiscard]] static constexpr DCM from_euler(const Euler<T, Order>& e);
 
-    /** @brief Build from a (unit) quaternion. */
+    /** @brief Returns the rotation of a quaternion, normalized first. */
     [[nodiscard]] static constexpr DCM from_quaternion(const Quaternion<T>& q);
 
     /**
-     * @brief Rodrigues formula from axis-angle
+     * @brief Returns the rotation by @p angle about @p axis (Rodrigues's formula), or nothing for a zero axis.
      *
      * The axis is normalized internally, so any nonzero axis is valid — its
      * length carries no meaning and short axes (e.g. small rotation vectors
@@ -232,11 +257,12 @@ struct DCM : public Mat3<T> {
 };
 
 /**
- * @brief Intrinsic Euler angles for sequence @p Order (default @c ZYX aerospace YPR)
+ * @brief Holds the three angles of an intrinsic Euler sequence @p Order, by default `ZYX`: yaw, pitch, and roll.
  *
- * Storage is @c angle1, @c angle2, @c angle3 along the sequence axes. For
- * `ZYX`: yaw/pitch/roll. For @c XYZ the angles are the rotations about X, Y′
- *, and Z″; this is not URDF / ROS @c rpy, which is @c EulerZYX{yaw, pitch, roll}.
+ * The angles are `angle1`, `angle2`, and `angle3`, about the sequence's axes in turn. For `ZYX`
+ * they are yaw, pitch, and roll, which `yaw()`, `pitch()`, and `roll()` name. For `XYZ` they are
+ * the rotations about X, Y′, and Z″; this is not URDF / ROS `rpy`, which is
+ * `EulerZYX{yaw, pitch, roll}`.
  *
  * @tparam T     Floating-point scalar
  * @tparam Order Intrinsic rotation sequence
@@ -244,13 +270,14 @@ struct DCM : public Mat3<T> {
 template<typename T, EulerOrder Order = EulerOrder::ZYX>
 struct Euler {
 
-    static constexpr EulerOrder order = Order; ///< Compile-time sequence
+    static constexpr EulerOrder order = Order; ///< The sequence of the three rotations.
 
     T angle1{}; ///< First rotation about the sequence's first axis [rad]
     T angle2{}; ///< Second rotation [rad]
     T angle3{}; ///< Third rotation [rad]
 
     constexpr Euler() = default;
+    /** @brief Makes the angles of the sequence's three rotations [rad]: yaw, pitch, and roll for `ZYX`. */
     constexpr Euler(T a1, T a2, T a3) : angle1(a1), angle2(a2), angle3(a3) {}
     constexpr Euler(const Euler&) = default;
     constexpr Euler& operator=(const Euler&) = default;
@@ -260,32 +287,32 @@ struct Euler {
 
     // --- ZYX (aerospace yaw-pitch-roll): angle1=yaw, angle2=pitch, angle3=roll ---
 
-    /** @brief Yaw (ZYX only) [rad]. */
+    /** @brief Returns the yaw [rad], `angle1` (ZYX only). */
     [[nodiscard]] constexpr T yaw() const
         requires(Order == EulerOrder::ZYX)
     { return angle1; }
-    /** @brief Yaw (ZYX only) [rad], mutable. */
+    /** @brief Returns the yaw [rad], `angle1`, to write (ZYX only). */
     [[nodiscard]] constexpr T& yaw()
         requires(Order == EulerOrder::ZYX)
     { return angle1; }
-    /** @brief Pitch (ZYX only) [rad]. */
+    /** @brief Returns the pitch [rad], `angle2` (ZYX only). */
     [[nodiscard]] constexpr T pitch() const
         requires(Order == EulerOrder::ZYX)
     { return angle2; }
-    /** @brief Pitch (ZYX only) [rad], mutable. */
+    /** @brief Returns the pitch [rad], `angle2`, to write (ZYX only). */
     [[nodiscard]] constexpr T& pitch()
         requires(Order == EulerOrder::ZYX)
     { return angle2; }
-    /** @brief Roll (ZYX only) [rad]. */
+    /** @brief Returns the roll [rad], `angle3` (ZYX only). */
     [[nodiscard]] constexpr T roll() const
         requires(Order == EulerOrder::ZYX)
     { return angle3; }
-    /** @brief Roll (ZYX only) [rad], mutable. */
+    /** @brief Returns the roll [rad], `angle3`, to write (ZYX only). */
     [[nodiscard]] constexpr T& roll()
         requires(Order == EulerOrder::ZYX)
     { return angle3; }
 
-    /** @brief Compose principal rotations into a DCM for this sequence. */
+    /** @brief Returns the rotation matrix, the product of the three rotations in sequence order. */
     [[nodiscard]] constexpr DCM<T> to_dcm() const {
         if constexpr (Order == EulerOrder::ZYX) {
             return DCM<T>::rotate_z(angle1) * DCM<T>::rotate_y(angle2) * DCM<T>::rotate_x(angle3);
@@ -302,11 +329,11 @@ struct Euler {
         }
     }
 
-    /** @brief Convert to a unit quaternion (via DCM). */
+    /** @brief Returns the unit quaternion of these angles, through their `DCM`. */
     [[nodiscard]] constexpr Quaternion<T> to_quaternion() const;
 
     /**
-     * @brief Extract Euler angles from a DCM (sequence @p Order)
+     * @brief Returns the Euler angles in sequence @p Order of a rotation matrix.
      *
      * One Tait–Bryan formula for all six sequences. With axes (i, j, k) and
      * s = +1 for a cyclic order (XYZ, YZX, ZXY), −1 otherwise:
@@ -334,7 +361,7 @@ struct Euler {
         return Euler{a1, a2, a3};
     }
 
-    /** @brief Axis indices (0 = X, 1 = Y, 2 = Z) of the three rotations in @p Order. */
+    /** @brief Returns the axis of each of the three rotations in @p Order: 0 for X, 1 for Y, and 2 for Z. */
     [[nodiscard]] static constexpr damp::array<size_t, 3> euler_axes() {
         switch (Order) {
             case EulerOrder::XYZ:
@@ -352,54 +379,56 @@ struct Euler {
         }
     }
 
-    /** @brief Build from a unit quaternion (via DCM). */
+    /** @brief Returns the Euler angles in sequence @p Order of a quaternion, through its `DCM`. */
     [[nodiscard]] static constexpr Euler from_quaternion(const Quaternion<T>& q);
 };
 
-/** @brief Aerospace yaw-pitch-roll (ψ, θ, φ), R = Rz(ψ) Ry(θ) Rx(φ); also URDF / ROS rpy as {y, p, r}. */
+/** @brief Names the aerospace yaw, pitch, and roll (ψ, θ, φ), R = Rz(ψ) Ry(θ) Rx(φ); also URDF / ROS rpy as {y, p, r}. */
 template<typename T>
 using EulerZYX = Euler<T, EulerOrder::ZYX>;
 
-/** @brief Intrinsic X-Y′-Z″ angles, R = Rx(θ₁) Ry(θ₂) Rz(θ₃); not URDF / ROS rpy (that is @ref EulerZYX). */
+/** @brief Names the intrinsic X-Y′-Z″ angles, R = Rx(θ₁) Ry(θ₂) Rz(θ₃); not URDF / ROS rpy, which is `EulerZYX`. */
 template<typename T>
 using EulerXYZ = Euler<T, EulerOrder::XYZ>;
 
 /**
- * @brief Unit quaternion rotation (w, x, y, z) (Hamilton product)
+ * @brief Holds a rotation as a unit quaternion (w, x, y, z), composed by the Hamilton product.
  *
- * Stored as a 4×1 matrix with scalar part @c w first. Active body→parent
- * rotation, the same as @ref DCM. @ref to_dcm gives the matrix R with
- * @c q.rotate(v) = R v. Prefer @ref Pose for rigid-body frames; use this type
- * for pure orientation.
+ * Stored as a 4×1 matrix with the scalar part `w` first. It rotates body-frame coordinates into
+ * the parent frame, as a `DCM` does: `to_dcm()` gives the matrix R with `q.rotate(v) = R v`.
+ * For an orientation and a position together, see `Pose` in damp/kinematics/pose.hpp.
  *
- * @note Compare with MATLAB®'s quat2rotm (same matrix); quat2dcm returns the
+ * @note Compare with MATLAB®'s quat2rotm(quat), which gives the same matrix; quat2dcm gives its
  *       transpose.
  *
  * @tparam T Floating-point scalar
  */
 template<typename T>
 struct Quaternion : public Matrix<4, 1, T> {
-
     static_assert(damp::is_floating_point_v<T>, "Quaternion element type must be floating point");
 
-    /** @brief Scalar (real) part. */
+    // ---- parts --------------------------------------------------------------------------
+
+    /** @brief Returns the scalar (real) part w, to write. */
     constexpr T& w() { return this->data_[0]; }
-    /** @brief Scalar (real) part. */
+    /** @brief Returns the scalar (real) part w. */
     constexpr const T& w() const { return this->data_[0]; }
-    /** @brief Vector part x. */
+    /** @brief Returns the vector part's x, to write. */
     constexpr T& x() { return this->data_[1]; }
-    /** @brief Vector part x. */
+    /** @brief Returns the vector part's x. */
     constexpr const T& x() const { return this->data_[1]; }
-    /** @brief Vector part y. */
+    /** @brief Returns the vector part's y, to write. */
     constexpr T& y() { return this->data_[2]; }
-    /** @brief Vector part y. */
+    /** @brief Returns the vector part's y. */
     constexpr const T& y() const { return this->data_[2]; }
-    /** @brief Vector part z. */
+    /** @brief Returns the vector part's z, to write. */
     constexpr T& z() { return this->data_[3]; }
-    /** @brief Vector part z. */
+    /** @brief Returns the vector part's z. */
     constexpr const T& z() const { return this->data_[3]; }
 
-    /** @brief Identity quaternion (1, 0, 0, 0). */
+    // ---- construction -------------------------------------------------------------------
+
+    /** @brief Makes the identity quaternion (1, 0, 0, 0). */
     constexpr Quaternion() : Matrix<4, 1, T>() { w() = T{1}; }
     constexpr Quaternion(const Quaternion&) = default;
     constexpr Quaternion& operator=(const Quaternion&) = default;
@@ -407,7 +436,7 @@ struct Quaternion : public Matrix<4, 1, T> {
     constexpr Quaternion& operator=(Quaternion&&) = default;
     constexpr ~Quaternion() = default;
 
-    /** @brief Construct from components (w, x, y, z); call @ref normalized() if needed. */
+    /** @brief Makes the quaternion (w, x, y, z) as given: call `normalized()` where it is not of unit norm. */
     constexpr Quaternion(T w_, T x_, T y_, T z_) : Matrix<4, 1, T>() {
         w() = w_;
         x() = x_;
@@ -415,37 +444,39 @@ struct Quaternion : public Matrix<4, 1, T> {
         z() = z_;
     }
 
-    /** @brief Convert from another scalar precision. */
+    /** @brief Converts a quaternion of another scalar type. */
     template<typename U>
     constexpr explicit Quaternion(const Quaternion<U>& other) : Matrix<4, 1, T>(other) {}
 
-    /** @brief Convert from a 4×1 matrix viewed as (w, x, y, z). */
+    /** @brief Makes a quaternion of a 4×1 matrix's entries, as (w, x, y, z). */
     template<typename U>
     constexpr explicit Quaternion(const Matrix<4, 1, U>& other) : Matrix<4, 1, T>(other) {}
 
-    /** @brief Assign from a 4×1 matrix viewed as (w, x, y, z). */
+    /** @brief Assigns a 4×1 matrix's entries, as (w, x, y, z). */
     template<typename U>
     constexpr Quaternion& operator=(const Matrix<4, 1, U>& other) {
         Matrix<4, 1, T>::operator=(other);
         return *this;
     }
 
-    /** @brief The same quaternion in another scalar. */
+    /** @brief Returns the same quaternion in another scalar type @p U. */
     template<typename U>
     [[nodiscard]] constexpr Quaternion<U> as() const {
         return Quaternion<U>{*this};
     }
 
-    /** @brief Identity (no rotation). */
+    /** @brief Returns the identity, no rotation. */
     [[nodiscard]] static constexpr Quaternion identity() { return Quaternion{T{1}, T{0}, T{0}, T{0}}; }
 
-    /** @brief Squared Euclidean norm ‖q‖². */
+    // ---- norm and inverse ---------------------------------------------------------------
+
+    /** @brief Returns the squared norm ‖q‖². */
     [[nodiscard]] constexpr T norm_squared() const { return (w() * w()) + (x() * x()) + (y() * y()) + (z() * z()); }
-    /** @brief Euclidean norm ‖q‖. */
+    /** @brief Returns the norm ‖q‖. */
     [[nodiscard]] constexpr T norm() const { return damp::sqrt(norm_squared()); }
 
     /**
-     * @brief Unit quaternion, or nullopt if q = 0
+     * @brief Returns q scaled to unit norm, or nothing for q = 0.
      *
      * Direction is defined for any nonzero q, so only a zero (or underflowed)
      * squared norm is rejected — the result does not depend on q's scale.
@@ -460,8 +491,8 @@ struct Quaternion : public Matrix<4, 1, T> {
     }
 
     /**
-     * @brief Normalize in place
-     * @return false if q = 0 (left unchanged)
+     * @brief Scales q to unit norm in place.
+     * @return false for q = 0, which is left unchanged
      */
     constexpr bool normalize_in_place() {
         const auto n = normalized_safe();
@@ -472,14 +503,14 @@ struct Quaternion : public Matrix<4, 1, T> {
         return true;
     }
 
-    /** @brief Unit quaternion, or @c *this unchanged if q = 0. */
+    /** @brief Returns q scaled to unit norm, or q unchanged for q = 0. */
     [[nodiscard]] constexpr Quaternion normalized() const { return normalized_safe().value_or(*this); }
 
-    /** @brief Conjugate (w, −x, −y, −z) (inverse for unit quaternions). */
+    /** @brief Returns the conjugate (w, −x, −y, −z), the inverse rotation for a unit quaternion. */
     [[nodiscard]] constexpr Quaternion conjugate() const { return Quaternion{w(), -x(), -y(), -z()}; }
 
     /**
-     * @brief Multiplicative inverse q⁻¹ = q̄ / ‖q‖²
+     * @brief Returns the inverse q⁻¹ = q̄ / ‖q‖², or nothing for q = 0.
      * @return Inverse, or nullopt if q = 0
      */
     [[nodiscard]] constexpr damp::optional<Quaternion> inverse() const {
@@ -503,27 +534,26 @@ struct Quaternion : public Matrix<4, 1, T> {
         };
     }
 
-    /** @brief In-place Hamilton product. */
+    /** @brief Composes @p rhs into this rotation in place, q ← q ⊗ p. */
     constexpr Quaternion& operator*=(const Quaternion& rhs) {
         return *this = (*this) * rhs;
     }
 
-    /** @brief Scale all components. */
+    /** @brief Scales all four components by @p scalar. */
     [[nodiscard]] constexpr Quaternion operator*(T scalar) const {
         return Quaternion{w() * scalar, x() * scalar, y() * scalar, z() * scalar};
     }
 
-    /**
-     * @brief Divide all components by a scalar: one division, its reciprocal scaling the four
-     *        (clang on 32-bit ARM and GCC at -Os run four divisions for four quotients)
-     */
+    /** @brief Divides all four components by @p scalar: one division, its reciprocal scaling the four. */
     [[nodiscard]] constexpr Quaternion operator/(T scalar) const {
-        const T inv = T{1} / scalar;
+        const T inv = T{1} / scalar; // clang on 32-bit ARM and GCC at -Os run four divisions for four quotients
         return Quaternion{w() * inv, x() * inv, y() * inv, z() * inv};
     }
 
-    /** @brief Rotate a 3-vector by this orientation (sandwich q v q̄; assumes a unit quaternion). */
-    [[nodiscard]] constexpr Vec3<T> rotate(const Vec3<T>& v) const {
+    // ---- rotation and conversions -------------------------------------------------------
+
+    /** @brief Rotates a 3-vector, q v q̄: its body-frame coordinates into the parent frame (q of unit norm). */
+    constexpr Vec3<T> rotate(const Vec3<T>& v) const {
         const Vec3<T> qv{x(), y(), z()};
         const T       t0 = T{2} * ((qv[1] * v[2]) - (qv[2] * v[1]));
         const T       t1 = T{2} * ((qv[2] * v[0]) - (qv[0] * v[2]));
@@ -535,7 +565,7 @@ struct Quaternion : public Matrix<4, 1, T> {
         };
     }
 
-    /** @brief Convert to a DCM (normalizes first). */
+    /** @brief Returns the rotation matrix of q, normalized first. */
     [[nodiscard]] constexpr DCM<T> to_dcm() const {
         const Quaternion qn = normalized();
 
@@ -551,22 +581,24 @@ struct Quaternion : public Matrix<4, 1, T> {
         };
     }
 
-    /** @brief Convert to Euler angles (default aerospace @c ZYX). */
+    /** @brief Returns the Euler angles of q in sequence @p Order, by default `ZYX`: yaw, pitch, and roll. */
     template<EulerOrder Order = EulerOrder::ZYX>
     [[nodiscard]] constexpr Euler<T, Order> to_euler() const {
         return Euler<T, Order>::from_dcm(to_dcm());
     }
 
     /**
-     * @brief Build a unit quaternion from a DCM (Shepperd / largest-component branch)
+     * @brief Returns the unit quaternion of a rotation matrix.
      *
-     * The chosen branch has radicand s² ≥ 1 for any finite 3×3 input, so no
+     * Shepperd's method: it solves first for a component that cannot be small, w where the trace
+     * is positive, else the one of the largest diagonal entry. The chosen branch has radicand s² ≥ 1 for any finite 3×3 input, so no
      * tolerance is needed and the result is always a unit quaternion. @p R is
      * not validated: a matrix that is not a rotation (reflection, scaled,
      * sheared) gives some unit quaternion with no defined relation to it.
      *
      * @param R Rotation matrix (precondition: orthonormal, det = +1)
      * @return Unit quaternion of @p R
+     * @see "Quaternion from Rotation Matrix" (Shepperd, 1978)
      */
     [[nodiscard]] static constexpr Quaternion from_dcm(const DCM<T>& R) {
         const T half = static_cast<T>(0.5);
@@ -645,9 +677,9 @@ struct Quaternion : public Matrix<4, 1, T> {
     }
 
     /**
-     * @brief Axis-angle extraction (inverse of @ref from_axis_angle)
+     * @brief Returns the rotation's unit axis and its angle, the inverse of `from_axis_angle`.
      *
-     * Returns a unit axis and angle in @f$ [0, \pi] @f$ via
+     * The angle is in @f$ [0, \pi] @f$ via
      * @f$ 2 \operatorname{atan2}(\|v\|, w) @f$ (no prior normalize required).
      * @c q and @c -q are the same rotation; @c w is forced non-negative first.
      * Any nonzero vector part gives its own axis (so tiny rotations keep their
@@ -677,19 +709,21 @@ struct Quaternion : public Matrix<4, 1, T> {
     }
 
     /**
-     * @brief Log map to a rotation vector (axis · angle) [rad]
+     * @brief Returns the rotation vector, the axis times the angle [rad] (the log map).
      *
-     * Inverse of the axis-angle construction: for a nonzero result r,
-     * @c from_axis_angle(r, ‖r‖) is ±q (same rotation). A zero result is the
+     * The inverse of the axis-angle construction: for a nonzero result r,
+     * `from_axis_angle(r, ‖r‖)` is ±q, the same rotation. A zero result is the
      * identity rotation.
      */
-    [[nodiscard]] constexpr Vec3<T> log() const {
+    constexpr Vec3<T> log() const {
         auto [axis, angle] = to_axis_angle();
         return Vec3<T>{axis[0] * angle, axis[1] * angle, axis[2] * angle};
     }
 
+    // ---- motion -------------------------------------------------------------------------
+
     /**
-     * @brief First-order body-rate integration: q ← q ⊗ (1, ½ ω Δt)
+     * @brief Returns q advanced by body rates @p omega over @p dt, to first order: q ⊗ (1, ½ ω Δt), normalized.
      * @param omega Body angular rate [rad/s]
      * @param dt    Step [s]
      */
@@ -700,7 +734,7 @@ struct Quaternion : public Matrix<4, 1, T> {
     }
 
     /**
-     * @brief Spherical linear interpolation on the unit sphere (shortest arc)
+     * @brief Returns the rotation a fraction @p t of the way from @p a to @p b, the short way round (slerp).
      * @param a Start orientation
      * @param b End orientation
      * @param t Blend in [0,1] (clamped)
@@ -752,7 +786,7 @@ struct Quaternion : public Matrix<4, 1, T> {
 };
 
 /**
- * @brief Left scalar multiply for @ref Quaternion
+ * @brief Scales all four components of a `Quaternion`, the scalar on the left.
  * @related Quaternion
  */
 template<typename T>
@@ -795,10 +829,11 @@ constexpr Euler<T, Order> Euler<T, Order>::from_quaternion(const Quaternion<T>& 
 }
 
 /**
- * @brief 4×4 homogeneous transform (SE(3) interop / DH export)
+ * @brief Holds a rigid transform, a rotation and a translation, as a 4×4 homogeneous matrix.
  *
- * Not the working pose representation — use @ref Pose (@c Quaternion + translation)
- * for composition. Convert with @c Pose::to_transform4 / @c Pose::from_transform4.
+ * An element of SE(3), for DH parameters and for export, with every member of `Mat4`. To compose
+ * poses, `Pose` in damp/kinematics/pose.hpp holds a `Quaternion` and a translation at about half the
+ * cost, and converts with `Pose::to_transform4` and `Pose::from_transform4`.
  *
  * @tparam T Floating-point scalar
  */
@@ -807,6 +842,7 @@ struct Transform4 : public Mat4<T> {
 
     static_assert(damp::is_floating_point_v<T>, "Transform4 element type must be floating point");
 
+    /** @brief Makes the identity transform. */
     constexpr Transform4() : Mat4<T>(Mat4<T>::identity()) {}
     constexpr Transform4(const Transform4&) = default;
     constexpr Transform4& operator=(const Transform4&) = default;
@@ -814,17 +850,17 @@ struct Transform4 : public Mat4<T> {
     constexpr Transform4& operator=(Transform4&&) = default;
     constexpr ~Transform4() = default;
 
-    /** @brief Construct from a raw @ref Mat4. */
+    /** @brief Makes a transform of a `Mat4`'s entries as they are, unchecked. */
     constexpr explicit Transform4(const Mat4<T>& m) : Mat4<T>(m) {}
 
-    /** @brief From its rows, every entry given (prvalue / RVO-friendly). */
+    /** @brief Makes a transform of its four rows, every entry given, unchecked. */
     template<size_t... Ns>
     constexpr Transform4(const T (&... rows)[Ns]) : Mat4<T>(rows...) {}
 
-    /** @brief Identity transform. */
+    /** @brief Returns the identity transform. */
     [[nodiscard]] static constexpr Transform4 identity() { return Transform4{}; }
 
-    /** @brief Build from rotation matrix and translation. */
+    /** @brief Returns the transform of a rotation matrix and a translation. */
     [[nodiscard]] static constexpr Transform4 from_rotation_translation(const DCM<T>& R, const Vec3<T>& t) {
         return Transform4{
             {R(0, 0), R(0, 1), R(0, 2), t[0]},
@@ -834,18 +870,18 @@ struct Transform4 : public Mat4<T> {
         };
     }
 
-    /** @brief Build from quaternion orientation and translation. */
+    /** @brief Returns the transform of a quaternion and a translation. */
     [[nodiscard]] static constexpr Transform4 from_quaternion_translation(const Quaternion<T>& q, const Vec3<T>& t) {
         return from_rotation_translation(q.to_dcm(), t);
     }
 
-    /** @brief Build from Euler orientation and translation. */
+    /** @brief Returns the transform of Euler angles and a translation. */
     template<EulerOrder Order>
     [[nodiscard]] static constexpr Transform4 from_euler_translation(const Euler<T, Order>& e, const Vec3<T>& t) {
         return from_rotation_translation(e.to_dcm(), t);
     }
 
-    /** @brief Upper-left 3×3 rotation block as a @ref DCM. */
+    /** @brief Returns the rotation, the upper-left 3×3 block, as a `DCM`. */
     [[nodiscard]] constexpr DCM<T> rotation() const {
         return DCM<T>{
             {this->data_[(0 * 4) + 0], this->data_[(0 * 4) + 1], this->data_[(0 * 4) + 2]},
@@ -854,63 +890,63 @@ struct Transform4 : public Mat4<T> {
         };
     }
 
-    /** @brief Translation column (t_x, t_y, t_z). */
-    [[nodiscard]] constexpr Vec3<T> translation() const {
+    /** @brief Returns the translation, the last column's first three entries. */
+    constexpr Vec3<T> translation() const {
         return Vec3<T>{this->data_[(0 * 4) + 3], this->data_[(1 * 4) + 3], this->data_[(2 * 4) + 3]};
     }
 
-    /** @brief Compose transforms: T_this T_rhs. */
+    /** @brief Composes two transforms, T·T_rhs: @p rhs first, then this one. */
     [[nodiscard]] constexpr Transform4 operator*(const Transform4& rhs) const {
         return Transform4(static_cast<const Mat4<T>&>(*this) * static_cast<const Mat4<T>&>(rhs));
     }
 
-    /** @brief In-place composition with @p rhs. */
+    /** @brief Composes @p rhs into this transform in place, T ← T·T_rhs. */
     constexpr Transform4& operator*=(const Transform4& rhs) {
         return *this = *this * rhs;
     }
 
-    /** @brief Map a point with rotation and translation: R p + t. */
-    [[nodiscard]] constexpr Vec3<T> transform_point(const Vec3<T>& p) const {
+    /** @brief Maps a point, R·p + t. */
+    constexpr Vec3<T> transform_point(const Vec3<T>& p) const {
         return (rotation() * p) + translation();
     }
 
-    /** @brief Map a free vector (rotation only; no translation). */
-    [[nodiscard]] constexpr Vec3<T> transform_vector(const Vec3<T>& v) const {
+    /** @brief Maps a free vector, R·v, which the translation does not move. */
+    constexpr Vec3<T> transform_vector(const Vec3<T>& v) const {
         return rotation() * v;
     }
 
     /**
-     * @brief Rigid inverse [R t; 0 1]⁻¹ = [Rᵀ, −Rᵀt; 0 1]
+     * @brief Returns the inverse of a rigid transform, [Rᵀ, −Rᵀt; 0 1].
      *
-     * Analytic for a rigid transform (no 4×4 LU). Wrapped in @c optional so the
-     * signature matches mat::inverse(); always succeeds for finite input.
+     * Formed from the blocks, with no 4×4 factorization. It returns an `optional`, as
+     * `mat::inverse` does, which is never empty for finite input.
      */
     [[nodiscard]] constexpr damp::optional<Transform4> inverse() const {
         const DCM<T> Rt = rotation().transpose();
         return from_rotation_translation(Rt, -(Rt * translation()));
     }
 
-    /** @brief Split into unit quaternion and translation. */
+    /** @brief Returns the rotation as a unit quaternion, and the translation. */
     [[nodiscard]] constexpr damp::pair<Quaternion<T>, Vec3<T>> to_quaternion_translation() const {
         return {rotation().to_quaternion(), translation()};
     }
 
-    /** @brief Split into Euler angles and translation (default aerospace @c ZYX). */
+    /** @brief Returns the rotation as Euler angles in sequence @p Order, by default `ZYX`, and the translation. */
     template<EulerOrder Order = EulerOrder::ZYX>
     [[nodiscard]] constexpr damp::pair<Euler<T, Order>, Vec3<T>> to_euler_translation() const {
         return {rotation().template to_euler<Order>(), translation()};
     }
 
-    /** @brief Underlying @ref Mat4 view. */
+    /** @brief Returns the transform as its `Mat4`. */
     [[nodiscard]] constexpr const Mat4<T>& matrix() const { return *this; }
-    /** @brief Underlying @ref Mat4 view (mutable). */
+    /** @brief Returns the transform as its `Mat4`, to write. */
     [[nodiscard]] constexpr Mat4<T>& matrix() { return *this; }
 };
 
 using Transform4f = Transform4<float>;  ///< @c Transform4 with @c float
 using Transform4d = Transform4<double>; ///< @c Transform4 with @c double
 
-/** @brief Alias: Special Euclidean group SE(3) ≡ @ref Transform4. */
+/** @brief Names `Transform4` by its group, SE(3). */
 template<typename T>
 using SE3 = Transform4<T>;
 using SE3f = Transform4<float>;  ///< @c SE3 with @c float
@@ -925,7 +961,7 @@ using Vec3d = Vec3<double>; ///< @c Vec3 with @c double
 using DCMf = DCM<float>;  ///< @c DCM with @c float
 using DCMd = DCM<double>; ///< @c DCM with @c double
 
-/** @brief Alias: Special Orthogonal group SO(3) ≡ @ref DCM. */
+/** @brief Names `DCM` by its group, SO(3). */
 template<typename T>
 using SO3 = DCM<T>;
 using SO3f = DCM<float>;  ///< @c SO3 with @c float

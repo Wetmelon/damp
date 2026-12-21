@@ -8,8 +8,7 @@
 
 /**
  * @file rowvec.hpp
- * @brief Row vector type
- */
+ * @brief Holds a row vector, RowVec<N, T>. */
 
 #include "damp/backend.hpp"
 #include "damp/matrix/core.hpp"
@@ -18,39 +17,72 @@
 namespace damp {
 
 /**
- * @brief Row vector specialization of Matrix<1, N, T>
+ * @brief Holds a row of N entries on the stack: a 1×N Matrix indexed by one subscript.
  * @ingroup linear_algebra
- * @tparam N Vector dimension
- * @tparam T Element type
+ *
+ * A literal gives every entry and deduces the size and the scalar: `RowVec{1.0, 2.0}` is a
+ * `RowVec<2, double>`, and integers give double. The gain of a plant with one input,
+ * @f$u = -K x@f$, is one. It is a 1×N `Matrix` and has every member of one, and a 1×N matrix of
+ * the same scalar converts to it implicitly, so `RowVec r = x.transpose();` reads as written.
+ *
+ * @par Example
+ * @code
+ * RowVec k{2.0, 0.5, 0.1};
+ * k[2] = 0.2;                         // or k(2)
+ * const ColVec x{1.0, 0.0, -1.0};
+ * const double u = -(k * x)(0, 0);    // a 1×1 product
+ * k.segment<2>(0) = RowVec{1.0, 1.5}; // writes k(0) and k(1) in place
+ * const RowVec r = x.transpose();     // a column's transpose, as a row
+ * @endcode
+ *
+ * | Member | What it is |
+ * | --- | --- |
+ * | RowVec{a, b, …} | the vector of its entries, the size and the scalar deduced |
+ * | x(i), x[i] | entry i, counted from 0; writable on a vector that is not const |
+ * | x.size() | the number of entries, N |
+ * | x.segment<L>(i), x.head<L>(), x.tail<L>() | views of L entries: from entry i, the first L, and the last L |
+ * | dot(x, y), x.norm() | the inner product, x conjugated; the Euclidean length |
+ * | x * A | a row times a matrix, a row |
+ * | x.cross(y) | the cross product, for N = 3 |
+ * | x.normalized() | x over its length, or x itself where the length is 0 |
+ * | x.as<U>() | a copy in the scalar U |
+ *
+ * @tparam N Number of entries
+ * @tparam T Scalar, double by default
  */
 template<size_t N, typename T = double>
-struct RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, damp::make_index_sequence<N>> {
+struct [[nodiscard]] RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, damp::make_index_sequence<N>> {
     using Base = detail::VectorEntries<Matrix<1, N, T>, T, damp::make_index_sequence<N>>; ///< Its Matrix, with the constructor from every entry
     using Base::Base;
-    /**
-     * @brief Default constructor
-     */
+    /** @brief Makes a vector of zeros. */
     constexpr RowVec() = default;
 
     /** @brief No zero-fill at run time. Not API: see detail::Unfilled. */
     constexpr explicit RowVec(const detail::Unfilled& tag) : Base(detail::Passthrough{}, tag) {}
-    /**
-     * @brief Copy constructor and assignment
-     */
+    /** @brief Copies every entry. */
     constexpr RowVec(const RowVec&) = default;
     constexpr RowVec& operator=(const RowVec&) = default;
 
-    /**
-     * @brief Move constructor and assignment
-     */
+    /** @brief Copies every entry, as the copy does. */
     constexpr RowVec(RowVec&&) = default;
     constexpr RowVec& operator=(RowVec&&) = default;
-    /**
-     * @brief Destructor
-     */
+    /** @brief Ends the vector, which owns nothing but its entries. */
     constexpr ~RowVec() = default;
 
     // RowVec<N>{a, b, …} is VectorEntries': exactly N entries.
+
+    /** @brief Makes a vector from a `damp::array` of its N entries, the size and the scalar deduced. */
+    constexpr RowVec(const damp::array<T, N>& arr) : Base(detail::Passthrough{}, arr) {}
+
+    /**
+     * @brief Makes a vector from a C array of exactly N entries, implicitly.
+     *
+     * It takes `T[N]` and not a pointer, so a buffer of another length does not compile.
+     */
+    // Constrained as a function template so RowVec<0> never forms the zero-length array T[0].
+    template<size_t M>
+        requires(M == N && M > 0)
+    constexpr RowVec(const T (&arr)[M]) : Base(detail::Passthrough{}, Matrix<1, N, T>::flat_elements_of(arr)) {}
 
     // Same-precision wrap of a 1×N matrix is a no-op (identical shape and
     // storage), so it is implicit. Cross-precision conversions stay explicit
@@ -80,30 +112,33 @@ struct RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, damp::make_inde
     using Matrix<1, N, T>::operator();
 
     /**
-     * @brief Element access operator
-     * @param idx Vector index
-     * @return Const reference to element
+     * @brief Returns entry `idx`.
+     * @param idx The entry, from 0
+     * @return A reference to the entry, read-only
      */
     constexpr const T& operator[](size_t idx) const { return this->data_[idx]; }
+    /** @brief Returns entry @p idx, as operator[] does. */
     constexpr const T& operator()(size_t idx) const { return this->data_[idx]; }
 
     /**
-     * @brief Element access operator
-     * @param idx Vector index
-     * @return Reference to element
+     * @brief Returns entry `idx`, to read or write: `k[0] = 1.0;`.
+     * @param idx The entry, from 0
+     * @return A reference to the entry
      */
     constexpr T& operator[](size_t idx) { return this->data_[idx]; }
+    /** @brief Returns entry @p idx, writable, as operator[] does. */
     constexpr T& operator()(size_t idx) { return this->data_[idx]; }
 
     /**
-     * @brief Inner product of two row vectors
+     * @brief Returns the inner product of two row vectors, the first conjugated.
      *
-     * For real vectors:    dot(u,v) = sum( u_i * v_i )
-     * For complex vectors: dot(u,v) = sum( conj(u_i) * v_i )
+     * @f[ \langle u, v\rangle = \textstyle\sum_i \overline{u_i}\, v_i @f]
      *
-     * @param vec1 First vector (conjugated)
+     * On a real vector the conjugate is nothing, and it is the sum of @f$u_i v_i@f$.
+     *
+     * @param vec1 First vector, conjugated
      * @param vec2 Second vector
-     * @return Scalar inner product
+     * @return The inner product
      */
     [[nodiscard]] friend constexpr T dot(const RowVec<N, T>& vec1, const RowVec<N, T>& vec2) {
         T result = T{0};
@@ -113,15 +148,13 @@ struct RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, damp::make_inde
         return result;
     }
 
-    // Cross product for 3D vectors
-    template<size_t D = N>
     /**
-     * @brief 3D cross product with another 3D row vector
-     * @param other The other 3D row vector
-     * @return 3D cross product result
+     * @brief Returns the cross product of this 3-vector and `other`.
+     * @param other The other 3-vector
+     * @return This × other
      */
-    [[nodiscard]] constexpr RowVec<3, T> cross(const RowVec<3, T>& other) const
-        requires(D == 3)
+    constexpr RowVec<3, T> cross(const RowVec<3, T>& other) const
+        requires(N == 3)
     {
         return RowVec<3, T>{
             this->data_[1] * other.data_[2] - this->data_[2] * other.data_[1],
@@ -131,22 +164,27 @@ struct RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, damp::make_inde
     }
 
     /**
-     * @brief Normalized vector (unit length; Euclidean norm() is inherited), or the vector itself
-     *        when its norm is zero: one square root and one reciprocal in the plain range
-     *        (detail::normalized_vector)
-     * @return Normalized vector
+     * @brief Returns the vector scaled to length 1, or the vector itself where its length is 0.
+     *
+     * It costs one square root and one reciprocal where the sum of squares is in range, and no
+     * square overflows or underflows elsewhere. `norm()` is the length.
+     *
+     * @return The unit vector along this one
      */
-    [[nodiscard]] constexpr RowVec normalized() const { return detail::normalized_vector(*this); }
+    constexpr RowVec normalized() const { return detail::normalized_vector(*this); }
+
+    /** @brief Returns the number of entries, N. */
+    [[nodiscard]] constexpr size_t size() const { return N; }
 
     /**
-     * @brief Contiguous subvector view (Eigen-style segment)
+     * @brief Returns a view of the Len entries from `start`, which reads and writes them in place.
      *
-     * Non-owning @c Block over @p Len elements starting at @p start. Equivalent
-     * to @c block\<1, Len\>(0, start). Precondition: @c start + Len <= N.
+     * The same view as `block<1, Len>(0, start)`. `start + Len` must be at most N. On a temporary
+     * it returns a copy, since a view would dangle.
      *
-     * @tparam Len Segment length (compile-time)
-     * @param start First index of the segment
-     * @return Mutable block view of shape 1 × Len
+     * @tparam Len Number of entries
+     * @param start The first entry, from 0
+     * @return A 1 × Len `Block` of this vector
      */
     template<size_t Len>
     [[nodiscard]] constexpr Block<1, Len, N, T> segment(size_t start) & {
@@ -155,11 +193,11 @@ struct RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, damp::make_inde
     }
 
     /**
-     * @brief Contiguous subvector view (const; Eigen-style segment)
+     * @brief Returns a read-only view of the Len entries from `start`.
      *
-     * @tparam Len Segment length (compile-time)
-     * @param start First index of the segment
-     * @return Const block view of shape 1 × Len
+     * @tparam Len Number of entries
+     * @param start The first entry, from 0
+     * @return A read-only 1 × Len `Block` of this vector
      */
     template<size_t Len>
     [[nodiscard]] constexpr Block<1, Len, N, const T> segment(size_t start) const& {
@@ -227,6 +265,7 @@ struct RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, damp::make_inde
         return *this;
     }
 
+    /** @brief Subtracts a vector, a matrix, or a view of the same shape, in place. */
     template<MatrixLike M>
         requires ConvertsExactly<typename M::value_type, T>
     constexpr RowVec& operator-=(const M& other) {
@@ -234,21 +273,25 @@ struct RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, damp::make_inde
         return *this;
     }
 
+    /** @brief Adds `scalar` to every entry, in place. */
     constexpr RowVec& operator+=(T scalar) {
         Matrix<1, N, T>::operator+=(scalar);
         return *this;
     }
 
+    /** @brief Subtracts `scalar` from every entry, in place. */
     constexpr RowVec& operator-=(T scalar) {
         Matrix<1, N, T>::operator-=(scalar);
         return *this;
     }
 
+    /** @brief Multiplies every entry by `scalar`, in place. */
     constexpr RowVec& operator*=(T scalar) {
         Matrix<1, N, T>::operator*=(scalar);
         return *this;
     }
 
+    /** @brief Divides every entry by `scalar`, in place. */
     constexpr RowVec& operator/=(T scalar) {
         Matrix<1, N, T>::operator/=(scalar);
         return *this;
@@ -258,6 +301,7 @@ struct RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, damp::make_inde
 // RowVec * Matrix of the same precision returns RowVec
 template<size_t N, size_t Cols, typename T, typename U>
     requires SamePrecision<T, U>
+/** @brief Multiplies a row vector by a matrix, giving a row vector. */
 [[nodiscard]] constexpr auto operator*(const RowVec<N, T>& vec, const Matrix<N, Cols, U>& mat) {
     using R = detail::common_element_t<T, U>;
     RowVec<Cols, R> result{detail::unfilled};

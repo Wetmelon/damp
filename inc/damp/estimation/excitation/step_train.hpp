@@ -7,7 +7,7 @@
 
 /**
  * @file step_train.hpp
- * @brief Step-train excitation: design::step_train and its generator StepTrain
+ * @brief Generates a train of steps between two opposite levels (design::step_train and its generator StepTrain).
  */
 
 
@@ -48,32 +48,32 @@ struct StepTrainSpec {
         return true;
     }
 
-    /** @brief The same configuration in another scalar. */
+    /** @brief Returns the same spec in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr StepTrainConfig<U> as() const {
+    [[nodiscard]] constexpr StepTrainSpec<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
 
 /**
  * @struct StepTrainResult
- * @brief Design result for a step train: its configuration, its period, and whether and why it failed. StepTrain runs it.
+ * @brief Holds the design of a step train: its spec, its period, and whether and why it failed.
  *
  * @tparam T Scalar type
  */
 template<typename T = double>
 struct [[nodiscard]] StepTrainResult {
-    StepTrainConfig<T> config{};                                ///< The configuration, as given
-    bool               success{false};                          ///< True when status == DesignStatus::ok
-    T                  Ts{0};                                   ///< Sample period of step() [s]; 0 is for step(t) alone
-    DesignStatus       status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
+    StepTrainSpec<T> spec{};                                  ///< The spec it runs
+    bool             success{false};                          ///< True when status == DesignStatus::ok
+    T                Ts{0};                                   ///< Sample period of step() [s]; 0 is for step(t) alone
+    DesignStatus     status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
-    /** @brief True when the design succeeded (success). */
+    /** @brief Returns true when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same design in another scalar. */
+    /** @brief Returns the same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr StepTrainResult<U> as() const {
+    constexpr StepTrainResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -131,18 +131,18 @@ step_train(const StepTrainSpec<T>& spec, T Ts = T{0}) {
 template<typename T = float>
 class StepTrain {
 public:
-    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
+    /** @brief Constructs a generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr StepTrain() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the generator from a design in another scalar, converted with `.as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr StepTrain(const design::StepTrainResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : StepTrain(result.template as<T>()) {}
+        : StepTrain(damp::as<T>(result)) {}
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
+    /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
     constexpr StepTrain(const design::StepTrainResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : config_(design.config), inv_hold_((design.success && detail::invertible(design.config.hold_s)) ? (T{1} / design.config.hold_s) : T{0}), Ts_(design.Ts), valid_(design.success) {
+        : spec_(design.spec), inv_hold_((design.success && detail::invertible(design.spec.hold)) ? (T{1} / design.spec.hold) : T{0}), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -176,16 +176,16 @@ public:
         return out;
     }
 
-    /** @brief True when the cycles are complete at the time @p t [s], t ≥ 2·cycles·hold_s, and for a failed design. */
+    /** @brief Returns true when the cycles are complete at the time @p t [s], t ≥ 2·cycles·hold, and for a failed design. */
     [[nodiscard]] constexpr bool done(T t) const {
         if (!valid_) {
             return true;
         }
-        const T total = static_cast<T>(2u * config_.cycles) * config_.hold_s;
+        const T total = static_cast<T>(2u * spec_.cycles) * spec_.hold;
         return t >= total;
     }
 
-    /** @brief True when the cycles are complete at the internal time, and for a failed design. */
+    /** @brief Returns true when the cycles are complete at the internal time, and for a failed design. */
     [[nodiscard]] constexpr bool done() const {
         return done(elapsed());
     }

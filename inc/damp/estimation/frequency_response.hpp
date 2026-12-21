@@ -578,7 +578,7 @@ struct ModeExtractorSpec {
 };
 
 /**
- * @brief The peaks or the valleys of a measured frequency response, at most MaxModes of them.
+ * @brief Holds the peaks or the valleys of a measured frequency response, at most MaxModes of them.
  *
  * @tparam MaxModes Capacity of the list
  * @tparam T        Scalar type
@@ -589,18 +589,18 @@ struct [[nodiscard]] ModeExtractorResult {
     size_t                                 count{0};       ///< Number of modes found, at most MaxModes
     bool                                   success{false}; ///< True when at least one mode was found
 
-    /** @brief True when the design succeeded (success). */
+    /** @brief Returns true when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same modes in another scalar. */
+    /** @brief Returns the same modes in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ModeExtractorResult<MaxModes, U> as() const {
+    constexpr ModeExtractorResult<MaxModes, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
 
 /**
- * @brief The peaks and the valleys of a measured frequency response.
+ * @brief Holds the peaks and the valleys of a measured frequency response.
  *
  * @tparam MaxPeaks   Capacity for the resonances
  * @tparam MaxValleys Capacity for the anti-resonances
@@ -614,18 +614,20 @@ struct [[nodiscard]] FrfFeatureResult {
     size_t                                   valley_count{0}; ///< Number of anti-resonances found, at most MaxValleys
     bool                                     success{false};  ///< True when at least one of either was found
 
-    /** @brief True when the design succeeded (success). */
+    /** @brief Returns true when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same features in another scalar. */
+    /** @brief Returns the same features in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr FrfFeatureResult<MaxPeaks, MaxValleys, U> as() const {
+    constexpr FrfFeatureResult<MaxPeaks, MaxValleys, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
 
+} // namespace design
+
 /**
- * @brief The stability margins of a measured open loop.
+ * @brief Holds the stability margins of a measured open loop.
  *
  * @tparam T Scalar type
  */
@@ -639,7 +641,7 @@ struct FrfMargins {
     bool has_gain_margin{false};   ///< True when the table holds a phase crossover
     bool success{false};           ///< True when at least one margin was found
 
-    /** @brief The same margins in another scalar. */
+    /** @brief Returns the same margins in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr FrfMargins<U> as() const {
         return detail::convert<T, U>(*this);
@@ -849,22 +851,28 @@ constexpr ModeExtractorResult<MaxModes, T> extract_extrema(
  *
  * Extracts the resonances of a measured frequency response, with the frequency, the damping ratio, and
  * the gain of each. Use them to place a `design::notch`, for example. The table is the one a
- * `FrequencyResponseEstimator` measured, its frequencies in ascending order.
+ * `FrequencyResponseEstimator` measured, its frequencies in ascending order. Each resonance is a
+ * `ResonantMode`: its frequency `.frequency_hz` (and `.omega_n` in rad/s), its damping ratio
+ * `.zeta`, its peak `.gain` (|G| there), and `.valid`.
  *
  * @code
- * // frf is a FrequencyResponseEstimator<41> whose table is measured
- * const auto modes = design::extract_modes<41, 2>(frf.table(), {.min_prominence = 0.1f}); // at most 2 of 41 points
- * // if (modes.success): modes.modes[0].frequency_hz, .zeta and .peak_gain are the strongest resonance's
+ * // frf: a FrequencyResponseEstimator whose table is measured, at kTs
+ * const auto modes = design::extract_modes<1>(frf.table(), {.min_coherence = 0.9f});
+ * if (modes.success) {
+ *     // A notch on the strongest resonance, as wide as its half-power band 2ζf: Q = 1/(2ζ)
+ *     const ResonantMode<float>& mode = modes.modes[0];
+ *     const auto notch = design::notch(design::ResonanceSpec<float>{.center = mode.frequency_hz, .Q = 1.0f / (2.0f * mode.zeta)}, static_cast<float>(kTs));
+ * }
  * @endcode
  *
  * A resonance is a point whose |G| is above its left neighbor's and not below its right one's. Its
  * frequency is the point's own, so space the table's points closely around a resonance.
  *
- * @tparam NFreq    Number of points in the table, given before MaxModes
- * @tparam MaxModes Most resonances to keep. The call gives the table's length first: `extract_modes<NFreq, MaxModes>(table)`.
- * @tparam T        Scalar type
+ * @tparam MaxModes Most resonances to keep: `extract_modes<2>(table)`
+ * @tparam T        Scalar type, from the table
+ * @tparam NFreq    Number of points in the table, from the table
  * @param table The measured points, in ascending order of frequency, at least 3.
- * @param cfg   Which peaks are kept; left out, every one whose bandwidth the table shows.
+ * @param spec   Which peaks are kept; left out, every one whose bandwidth the table shows.
  * @return The resonances (@ref ModeExtractorResult), the highest |G| first. `success` is false when there is none.
  *
  * @par Algorithm
@@ -964,7 +972,9 @@ constexpr FrfFeatureResult<MaxPeaks, MaxValleys, T> extract_frf_features(
  *
  * Computes the gain and phase margins of a loop from its measured frequency response. Give it the
  * open loop L, the controller times the plant. A table of the plant alone gives the margins of unity
- * feedback around it.
+ * feedback around it. To measure L on the running loop, add the excitation at the plant's input and
+ * push the controller's output negated, as `FrequencyResponseEstimator` says. For the margins of a
+ * model rather than a measurement, use `analysis::bode` or `analysis::disk_margin` on the host.
  *
  * @code
  * // frf is a FrequencyResponseEstimator<41> whose table holds the open loop
@@ -987,6 +997,8 @@ constexpr FrfFeatureResult<MaxPeaks, MaxValleys, T> extract_frf_features(
  * @f$180^\circ + \angle L@f$ there. The phase crossover is where @f$\angle L@f$ crosses
  * @f$-180^\circ@f$, and the gain margin is @f$-20\log_{10}|L|@f$ there. Both are interpolated linearly
  * between two points.
+ *
+ * @note Compare with MATLAB®'s margin on an frd model of the measured open loop.
  */
 template<size_t NFreq, typename T = float>
 [[nodiscard]] constexpr FrfMargins<T> margins_from_frf(const damp::array<FrfPoint<T>, NFreq>& table) {

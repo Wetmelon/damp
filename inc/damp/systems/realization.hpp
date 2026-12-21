@@ -7,7 +7,7 @@
 
 /**
  * @file realization.hpp
- * @brief State-coordinate changes of a StateSpace: similarity, balancing, canonical and staircase forms
+ * @brief Changes a StateSpace's state coordinates: similarity transforms, balancing, and canonical and staircase forms.
  *
  * Every function here keeps the input-output behaviour and changes only the state basis,
  * z = T·x (T is MATLAB®'s transform): a general similarity, diagonal balancing, the real
@@ -54,21 +54,21 @@ struct [[nodiscard]] StateScaling {
     }
 
     template<typename U>
-    [[nodiscard]] constexpr StateScaling<NX, NU, NY, U, NW, NV> as() const {
+    constexpr StateScaling<NX, NU, NY, U, NW, NV> as() const {
         return detail::convert<T, U>(*this);
     }
 };
 
 /**
- * @brief Balance a model by a diagonal state scaling, so A, B, and C have comparable magnitudes
+ * @brief Balances a model by a diagonal state scaling, so A, B, and C have comparable magnitudes.
  *
- * Applies the Parlett–Reinsch / LAPACK xGEBAL iteration (mat::detail::balance_exponents) to
+ * Applies the Parlett–Reinsch iteration (LAPACK's xGEBAL) to
  * @f$ \left[\begin{smallmatrix} A & B \\ C & 0 \end{smallmatrix}\right] @f$ with the inputs
  * and outputs held fixed: only the states are scaled, x = D·x̃ with D = diag(2^e), giving
  * @f$ (D^{-1} A D,\; D^{-1} B,\; C D,\; D) @f$ and @f$ D^{-1} G @f$ for the noise input.
  * Each state's row (its A row and B row) and column (its A column and C column), off the
  * diagonal, then have 2-norms within a factor of two of each other. The scaling is kept only
- * where it pays (mat::detail::balance_block), so a state whose own dynamics dominate its
+ * where it pays, so a state whose own dynamics dominate its
  * couplings is left alone. A state in counts beside one in metres stops
  * costing digits in eigenvalue, Riccati, and frequency-response computations. The scaling is
  * a similarity by powers of two, so it is exact and the transfer function does not change.
@@ -368,7 +368,7 @@ constexpr StateTransformResult<NX, NU, NY, T, NW, NV> modal_form(const StateSpac
 }
 
 /**
- * @brief Change the state basis to z = T·x: (T·A·T⁻¹, T·B, C·T⁻¹, D), and T·G for the noise input
+ * @brief Changes a model's state basis to z = T·x: (T·A·T⁻¹, T·B, C·T⁻¹, D), and T·G for the noise input.
  *
  * T⁻¹ is never formed: one LU factorization of Tᵀ gives A·T⁻¹ and C·T⁻¹ as solves of
  * @f$ T^\top Y^\top = (\cdot)^\top @f$. The transfer function does not change. A singular T
@@ -507,7 +507,7 @@ template<size_t NX, typename T, size_t NW, size_t NV>
 } // namespace detail
 
 /**
- * @brief Controllable canonical form of a SISO model: ones on A's superdiagonal, −α in its last row, B = eₙ
+ * @brief Transforms a SISO model to controllable canonical form: ones on A's superdiagonal, −α in its last row, B = eₙ.
  *
  * The same matrices as TransferFunction::to_controllable_canonical_form of the model's
  * transfer function, reached from the state-space model by z = T·x with
@@ -563,7 +563,7 @@ constexpr StateTransformResult<NX, 1, 1, T, NW, NV> controllable_canonical_form(
 }
 
 /**
- * @brief Observable canonical form of a SISO model: ones on A's subdiagonal, −α in its last column, C = eₙᵀ
+ * @brief Transforms a SISO model to observable canonical form: ones on A's subdiagonal, −α in its last column, C = eₙᵀ.
  *
  * The dual of controllable_canonical_form and the same matrices as
  * TransferFunction::to_observable_canonical_form: z = T·x with @f$ T = W_{oo}^{-1} W_o @f$,
@@ -611,7 +611,7 @@ constexpr StateTransformResult<NX, 1, 1, T, NW, NV> observable_canonical_form(co
 }
 
 /**
- * @brief Companion form of a SISO model, MATLAB®'s canon(sys, 'companion'): B = e₁, −α in A's last column
+ * @brief Transforms a SISO model to companion form, MATLAB®'s canon(sys, 'companion'): B = e₁, −α in A's last column.
  *
  * z = W_c⁻¹·x, with W_c the controllability matrix: A becomes @f$ W_c^{-1} A W_c @f$, whose
  * first n − 1 columns are e₂ … eₙ and whose last is −α (the characteristic polynomial
@@ -805,7 +805,7 @@ constexpr size_t controllable_staircase(StateSpace<NX, NU, NY, T, NW, NV>& m, Ma
 } // namespace detail
 
 /**
- * @brief Controllability staircase form: the controllable part split off by an orthogonal transform
+ * @brief Transforms a model to controllability staircase form, its controllable part split off by an orthogonal transform.
  *
  * z = T·x with T orthogonal, in MATLAB®'s layout
  * @f$ \bar A = \left[\begin{smallmatrix} A_{nc} & 0 \\ A_{21} & A_c \end{smallmatrix}\right] @f$,
@@ -871,7 +871,7 @@ constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> controllability_staircase(c
 }
 
 /**
- * @brief Observability staircase form: the observable part split off by an orthogonal transform
+ * @brief Transforms a model to observability staircase form, its observable part split off by an orthogonal transform.
  *
  * The dual of controllability_staircase, in MATLAB®'s layout
  * @f$ \bar A = \left[\begin{smallmatrix} A_{no} & A_{12} \\ 0 & A_o \end{smallmatrix}\right] @f$,

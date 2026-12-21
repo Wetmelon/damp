@@ -9,7 +9,7 @@
 /**
  * @file qp_solvers.hpp
  * @brief The QP solvers an MPC's or an MHE's tick runs on: the warm-started active set, their
- *        default, and the stateless active set, ADMM, and interior-point ones that take its place
+ *        default, and the stateless active set, ADMM, and interior-point ones that take its place.
  *
  * Each solves the strictly convex QP of design/qp.hpp, min ½xᵀHx + fᵀx on A x ≤ b, as an object: one
  * that keeps a factor or a warm start keeps it from one tick to the next. design::solve_qp and the
@@ -258,7 +258,8 @@ template<>
 struct AdmmSettings<void> {};
 
 /**
- * @brief Solves a tick's QP by ADMM to a set tolerance, starting from the last tick's solution.
+ * @brief Solves a tick's QP by ADMM, the operator splitting of OSQP, to a set tolerance, starting from
+ *        the last tick's solution.
  *
  * A solver policy of `MPC` and `MHE`, named without a size. The settings are in the law's scalar, and
  * left out they are the defaults of `AdmmSettings` in it.

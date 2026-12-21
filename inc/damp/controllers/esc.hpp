@@ -14,7 +14,8 @@
  * J(u) using only the measured J — no model, no derivative. It adds a small
  * sinusoidal dither, correlates the resulting objective ripple with that dither
  * to estimate the local gradient, and integrates the gradient to climb (or
- * descend) the map. It is exactly the principled form of "perturb and observe":
+ * descend) the map. Perturb and observe, the stepped search of many MPPTs, is a
+ * cruder form of the same idea:
  *
  *     u    = û + a·sin(ωt)                 // perturbed input
  *     J    = objective(u)                  // measured (plant + map)
@@ -30,23 +31,23 @@
  * Targets: PV/wind MPPT under changing irradiance, thermal/drivetrain efficiency
  * optimization, source seeking, online auto-tuning. Allocation-free, constexpr.
  *
- * @see Y. Tan, D. Nešić, I. Mareels, "On non-local stability properties of
- *      extremum seeking control," Automatica, 2006; K. B. Ariyur & M. Krstić,
- *      "Real-Time Optimization by Extremum-Seeking Control," Wiley, 2003.
- * @see Y. Tan et al., "Extremum seeking control for discrete-time systems," IEEE
- *      TAC, 2002, https://doi.org/10.1109/9.983370
+ * @see "On non-local stability properties of extremum seeking control" (Tan, Nešić & Mareels, 2006),
+ *      Automatica 42(6)
+ * @see "Real-Time Optimization by Extremum-Seeking Control" (Ariyur & Krstić, 2003), Wiley
+ * @see "Extremum seeking control for discrete-time systems" (Choi, Krstić, Ariyur & Lee, 2002), IEEE
+ *      TAC 47(2), https://doi.org/10.1109/9.983370
  */
 
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/esc_gains.hpp"
 #include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
-#include "damp/controllers/law.hpp"                 // IWYU pragma: export
 #include "damp/design/actuator_limits.hpp"          // IWYU pragma: export
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/law.hpp"            // IWYU pragma: export
 #include "damp/math/math.hpp"      // damp::sin/cos, damp::clamp, numbers
 #include "damp/toolbox/bounds.hpp" // Bounds
 
@@ -62,10 +63,12 @@ namespace design {
 
 /**
  * @brief Specifies an extremum-seeking controller's dither, adaptation gain, and filter corner
- *        frequencies; Ts is passed beside it.
+ *        frequencies.
  *
- * `design::esc` and `design::esc_mppt` take it, with every frequency in rad/s:
- * `design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * pi * 40.0, .gain = 60.0, .lp_omega = 2.0 * pi * 8.0}, Ts)`.
+ * `design::esc` and `design::esc_mppt` take it, with every frequency in rad/s, and the sample period
+ * beside it:
+ * `design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * numbers::pi_v<double> * 40.0, .gain = 60.0}, kTs)`.
+ * `design::esc` says how to choose them.
  * The result holds `ESCGains`, a separate type, which the runtime retunes. The limits are options of
  * the design, not fields of the spec.
  *
@@ -83,7 +86,7 @@ struct ESCSpec {
     T            hp_omega{T{0}};               ///< High-pass corner frequency [rad/s], ≥ 0, normally below dither_omega; 0 (default) selects dither_omega / 5
     T            lp_omega{T{0}};               ///< Gradient low-pass corner frequency [rad/s], ≥ 0; 0 (default) is no low-pass
     T            u_init{T{0}};                 ///< Initial operating point û₀ [units of u], finite (default 0)
-    T            demod_phase{T{0}};            ///< Demodulation phase offset φ, for the plant's phase lag [rad], finite (default 0)
+    T            demod_phase{T{0}};            ///< Demodulation phase φ [rad]: the plant's phase lag at the dither, from u to the measured J, less the high-pass's lead; finite (default 0)
 };
 
 /**
@@ -239,9 +242,9 @@ consteval void check_esc_options() {
  * Designs an extremum-seeking controller, which drives an input û toward the extremum of an unknown
  * input-to-objective map J(u). It uses only the measured J: no model and no derivative. It adds a
  * small sinusoidal dither to the input, correlates the ripple in J with that dither to estimate the
- * local gradient, and integrates the gradient to climb or descend the map. It is the principled form
- * of perturb and observe. Deploy as `Law<kRes, T>` or construct an `ExtremumSeekingController` from
- * the result.
+ * local gradient, and integrates the gradient to climb or descend the map. Deploy as `Law<kRes, T>`
+ * or construct an `ExtremumSeekingController` from the result. A maximum power point tracker (MPPT)
+ * is the common case, which `design::esc_mppt` sets up.
  *
  * The scalar type follows `Ts`, so a braced spec needs no template argument. The dither must be well
  * resolved by the sample rate, not merely below Nyquist, or it cannot be demodulated cleanly. The
@@ -262,11 +265,27 @@ consteval void check_esc_options() {
  * how fast the operating point seeks, and an `OperatingPointLimits` sets its range.
  *
  * @code
- * constexpr double kTs = 1e-4;
- * constexpr auto kMppt = design::esc({.dither_amplitude = 0.02, .dither_omega = 628.0, .gain = 200.0, .u_init = 0.5}, kTs,
- *                                    design::ActuatorLimits{.lower = {0.2}, .upper = {0.8}});
- * static constinit Law<kMppt, float> mppt; // each tick: u = mppt.step(J);
+ * // The supply-air setpoint u [°C] that minimizes a chiller plant's measured power J [kW]
+ * constexpr double kTs = 1.0;                                   // [s]
+ * constexpr double kDither = 2.0 * numbers::pi_v<double> / 100; // a 100 s period, well past the plant's settling
+ * constexpr auto   kSeek = design::esc({.dither_amplitude = 0.3, .dither_omega = kDither, .gain = 0.005,
+ *                                      .type = ExtremumType::Minimize, .u_init = 13.0},
+ *                                     kTs, design::ActuatorLimits{.lower = {10.0}, .upper = {18.0}});
+ * static constinit Law<kSeek, float> seek; // each tick, J read: u = seek.step(J);
  * @endcode
+ *
+ * @par Choosing the dither and the gain
+ * The three rates are kept apart: the plant settles faster than the dither's period, and the
+ * operating point moves slower still.
+ * - `dither_omega`: below the frequencies at which the plant and the measurement of J respond, so
+ *   that the map is near its steady state at ω, and with at least 8 samples per period.
+ * - `dither_amplitude`: large enough that the ripple in J stands above its noise, and small enough
+ *   that the ripple costs little at the extremum. It stays on the input once converged.
+ * - `gain`: the gradient estimate is about @f$(\partial J/\partial u)\,(a/2)@f$, and û moves at
+ *   k times it. Keep û's move over one dither period small against `dither_amplitude`.
+ * - `demod_phase`: where the plant lags at ω, that lag, from the input to the measured J, less the
+ *   high-pass's lead @f$\arctan(\omega_h/\omega)@f$, about 0.2 rad at the default corner. The
+ *   estimate scales with the cosine of the error, and changes sign past 90°.
  *
  * @param spec Dither amplitude a and frequency ω, adaptation gain k, search direction, filter corners, initial operating point û₀, and demodulation phase φ.
  * @param Ts Controller sample period [s], finite and positive.
@@ -299,16 +318,16 @@ consteval void check_esc_options() {
  * @f$1 / (1 + (\omega_h/\omega)^2)@f$ when the dither has many samples per period: 0.96 at the default
  * corner, 0.5 at the dither.
  *
- * @see Y. Tan, D. Nešić, I. Mareels, "On non-local stability properties of
- *      extremum seeking control," Automatica, 2006; K. B. Ariyur & M. Krstić,
- *      "Real-Time Optimization by Extremum-Seeking Control," Wiley, 2003.
- * @see Y. Tan et al., "Extremum seeking control for discrete-time systems," IEEE
- *      TAC, 2002, https://doi.org/10.1109/9.983370
+ * @see "On non-local stability properties of extremum seeking control" (Tan, Nešić & Mareels, 2006),
+ *      Automatica 42(6)
+ * @see "Real-Time Optimization by Extremum-Seeking Control" (Ariyur & Krstić, 2003), Wiley
+ * @see "Extremum seeking control for discrete-time systems" (Choi, Krstić, Ariyur & Lee, 2002), IEEE
+ *      TAC 47(2), https://doi.org/10.1109/9.983370
  * @see "Extremum Seeking From 1922 To 2010" (Tan et al., 2010), §2.3: the filters' corners, and the
  *      scheme without them
  */
 template<typename T, typename... Opts>
-[[nodiscard]] constexpr ESCResult<T> esc(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr ESCResult<T> esc(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::check_esc_options<Opts...>();
     const ESCLimits<T> limits{.actuator = detail::siso_actuator_limits_of<T>(opts...), .operating_point = detail::siso_box_of<kind::OperatingPointLimits, T>(opts...)};
     if (!damp::finite_positive(Ts)) {
@@ -352,6 +371,14 @@ template<typename T, typename... Opts>
  * maximizes, so `spec.type` is ignored, and the gradient low-pass is at `dither_omega / 5` unless
  * `spec.lp_omega` sets one. Set the starting point in `spec.u_init` and the band in an
  * `ActuatorLimits`. It takes the same options as `design::esc`, and is refused in the same way.
+ *
+ * @code
+ * // A converter's duty cycle, perturbed at 100 Hz to find the panel's maximum power
+ * constexpr double kTs = 1e-4; // [s]
+ * constexpr auto   kMppt = design::esc_mppt({.dither_amplitude = 0.02, .dither_omega = 628.0, .gain = 200.0, .u_init = 0.5},
+ *                                           kTs, design::ActuatorLimits{.lower = {0.2}, .upper = {0.8}});
+ * static constinit Law<kMppt, float> mppt; // each tick, P the power measured: duty = mppt.step(P);
+ * @endcode
  *
  * @param spec Dither, adaptation gain, and initial operating point, as for `design::esc`.
  * @param Ts Controller sample period [s], finite and positive.
@@ -403,7 +430,9 @@ constexpr ESCResult<T> esc_mppt(const ESCSpec<T>& spec, T Ts, const Opts&... opt
  * @code
  * auto g = seek.gains();
  * g.dither_amplitude = 0.01f; // a smaller ripple once converged
- * if (!seek.set_gains(g)) { } // refused: nothing changed
+ * if (!seek.set_gains(g)) {
+ *     // refused, and nothing changed: a field out of its range, or a dither under 8 samples a period
+ * }
  * @endcode
  *
  * @par Handing over

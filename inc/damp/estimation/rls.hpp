@@ -19,8 +19,8 @@
  * its prior, tr P ≤ NP·p₀, by uniform rescaling (the bounded-trace algorithm).
  *
  * Persistent excitation (PE) is the caller's responsibility: without rich @f$\phi@f$ the
- * covariance stays large and @c valid() alone is not a confidence claim. Pair with
- * FirstOrderPlantEstimator::confidence or an external PE gate before acting on @c theta.
+ * covariance stays large and @c valid() alone is not a confidence claim. Read tr P from
+ * `state().covariance`, or gate the estimate with an `AdaptationGate`, before acting on `theta`.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -114,7 +114,7 @@ template<size_t NP, typename T = double>
 struct RLSLimits {
     Bounds<NP, T> parameters{}; ///< Projection box applied to θ after each update (from ParameterLimits; unbounded by default)
 
-    /** @brief The limits in another scalar (an unbounded end stays one). */
+    /** @brief Returns the limits in another scalar (an unbounded end stays one). */
     template<typename U>
     [[nodiscard]] constexpr RLSLimits<NP, U> as() const {
         return detail::convert<T, U>(*this);
@@ -176,8 +176,8 @@ using rls_options = option_set<kind::ParameterLimits, kind::InitialEstimate>;
 } // namespace detail
 
 /**
- * @brief Recursive least-squares design for NP parameters: its tuning, the forgetting factor at
- *        its period, the estimate it starts from, its box, and whether and why it failed
+ * @brief Holds a recursive least squares design for NP parameters: its tuning, the forgetting factor
+ *        at its period, the estimate it starts from, its box, and whether and why it failed.
  *
  * @tparam NP Parameters
  * @tparam T  Scalar type: real from design::rls, complex through `.as<std::complex<…>>()` for a
@@ -278,9 +278,9 @@ constexpr RLSResult<NP, T> rls_design(const RLSGains<T>& gains, T Ts, const Opts
 } // namespace detail
 
 /**
- * @brief Designs a recursive least-squares estimator for NP parameters, updated every Ts.
+ * @brief Designs a recursive least squares estimator for NP parameters, updated every Ts.
  *
- * Designs a recursive least-squares (RLS) estimator for a linear-in-parameters regression
+ * Designs a recursive least squares (RLS) estimator for a linear-in-parameters regression
  * @f$y = \phi^\top \theta + e@f$ with `NP` parameters. `NP = 1` is the scalar case, where a
  * `ColVec<1, T>` regressor converts from `T`. You give the forgetting as a memory time constant
  * @f$\tau@f$ in seconds, and each update weights the past by @f$\lambda = e^{-T_s/\tau}@f$. The same
@@ -296,7 +296,8 @@ constexpr RLSResult<NP, T> rls_design(const RLSGains<T>& gains, T Ts, const Opts
  *
  * Persistent excitation (PE) is the caller's responsibility. Without a sufficiently rich regressor
  * `φ`, the covariance stays large, and `valid()` alone says nothing about the estimate's accuracy.
- * Check `FirstOrderPlantEstimator::confidence()` or an external PE monitor before you act on `θ`.
+ * Read its trace from `state().covariance` before you act on `θ`: it falls from `NP * p0` as the
+ * data excites the parameters. An `AdaptationGate` turns that into a decision.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -381,8 +382,8 @@ template<typename T>
 } // namespace detail
 
 /**
- * @brief An RLS runtime's state: the estimate, its covariance, and the last update's prediction,
- *        residual, and gain
+ * @brief Holds an RLS runtime's state: the estimate, its covariance, and the last update's
+ *        prediction, residual, and gain.
  */
 template<size_t NP, typename T = float>
 struct RLSState {
@@ -426,7 +427,7 @@ template<EstimateParts Parts = EstimateParts::box, Checked C = Checked::at_run_t
 
 /**
  * @ingroup estimators
- * @brief Runs a recursive least-squares estimator, which fits a linear regression's NP parameters to one sample at a time.
+ * @brief Runs a recursive least squares estimator, which fits a linear regression's NP parameters to one sample at a time.
  *
  * The regression is y = φᵀθ. Call `update(φ, y)` once per sample with the regressor φ and the reading
  * y, and read the estimate in `state().theta`. `last_status()` says whether the update was taken.
@@ -448,7 +449,7 @@ template<EstimateParts Parts = EstimateParts::box, Checked C = Checked::at_run_t
  * | --- | --- |
  * | update(φ, y) | one sample: refused, nothing changed, on a failed design, for a φ or a y that is not finite, or when the covariance is no longer positive |
  * | output(φ) | the model's output φᵀθ |
- * | state() | the estimate θ, its covariance P, and the last update's prediction, residual, and gain (RLSState) |
+ * | state() | the estimate `.theta`, its covariance `.covariance` (P), and the last update's `.predicted_output` (φᵀθ before it), `.residual`, and `.gain` |
  * | gains(), set_gains(g), set_gains(res) | the memory τ and the prior p₀ in force (design::RLSGains); change them, or install another design |
  * | limits(), set_limits(lim) | the box θ is projected into (design::RLSLimits), on a real scalar; move it |
  * | forgetting_factor(), sample_time() | λ, the weight an update gives the past; the design's Ts [s] |
@@ -457,8 +458,8 @@ template<EstimateParts Parts = EstimateParts::box, Checked C = Checked::at_run_t
  *
  * @tparam NP    Number of parameters
  * @tparam T     Scalar type: float, double, or a complex one, which projects nothing
- * @tparam Gains Where the gains live: void, the default, for members, or the constants of a `constexpr`
- *               design's Law<kRes, T> (detail::ConstantGainSet)
+ * @tparam Gains Where the gains live: void, the default, for members; `Law<kRes, T>` names the constants
+ *               of a `constexpr` design here
  *
  * @see "System Identification: Theory for the User" (Ljung, 1999), §11.2
  */
@@ -470,21 +471,21 @@ class RLS {
 public:
     using scalar_type = scalar_type_t<T>; ///< The real scalar of T
 
-    /** @brief An estimator with no design to run: not valid() until it is assigned one. */
+    /** @brief Constructs an estimator with no design to run: not valid() until it is assigned one. */
     constexpr RLS() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the estimator from a design in another scalar, converted with `.as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr RLS(const design::RLSResult<NP, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : RLS(result.template as<T>()) {}
+        : RLS(damp::as<T>(result)) {}
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated, and the error names its status. */
+    /** @brief Constructs the estimator from its design: a failed one does not compile when constant-evaluated, and the error names its status. */
     constexpr RLS(const design::RLSResult<NP, T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : state_{.theta = design.theta0, .covariance = prior_covariance(design.gains.p0)},
           valid_(detail::design_runs(design.success, design.status, detail::rls_tuning_valid(design.gains, design.Ts, NP))) {
         if constexpr (kHeld) {
-            k_.set = detail::rls_gain_set<Store::Set::limited, Store::Set::checked>(design);
+            k_.set = detail::rls_gain_set<Store::Set::parts, Store::Set::checked>(design);
         }
     }
 
@@ -549,11 +550,11 @@ public:
         last_status_ = UpdateStatus::ok;
     }
 
-    /** @brief The memory τ and prior p₀ in force. */
+    /** @brief Returns the memory τ and prior p₀ in force. */
     [[nodiscard]] constexpr design::RLSGains<scalar_type> gains() const { return k_->gains; }
 
     /**
-     * @brief Retunes the memory τ and the prior p₀: λ = e^{−Ts/τ} at the design's Ts
+     * @brief Retunes the memory τ and the prior p₀, with λ = exp(−Ts/τ) at the design's Ts.
      *
      * θ and P are kept; the new p₀ caps tr P from the next update and is the prior of the next
      * reset. Refused (false, nothing changed) on an estimator that is not valid() and for a τ or
@@ -573,16 +574,16 @@ public:
     }
 
     /**
-     * @brief Installs another design, in any scalar: the memory τ, the prior p₀, and the θ₀ that reset() returns to
+     * @brief Installs another design, in any scalar: the memory τ, the prior p₀, and the θ₀ that reset() returns to.
      *
      * θ, P, and the box stay. It starts a runtime that is not valid(), as one built from the design.
-     * @return false, nothing changed, for a failed design, one for another sample_time(), or one this scalar cannot hold
+     * @return false, nothing changed, for a failed design, one for another sample_time(), or one this scalar cannot hold.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U>
         requires kHeld
     [[nodiscard]] constexpr bool set_gains(const design::RLSResult<NP, U>& result) {
-        const auto design = result.template as<T>();
+        const auto design = damp::as<T>(result);
         if (!detail::install_redesign(*this, design)) {
             return false;
         }
@@ -590,7 +591,7 @@ public:
         return true;
     }
 
-    /** @brief The box θ is projected into. */
+    /** @brief Returns the box θ is projected into. */
     [[nodiscard]] constexpr design::RLSLimits<NP, scalar_type> limits() const
         requires(!is_complex_v<T>)
     {
@@ -598,10 +599,10 @@ public:
     }
 
     /**
-     * @brief Moves the box θ is projected into, from the next update (θ is not moved now)
+     * @brief Moves the box θ is projected into, from the next update (θ is not moved now).
      * @return false, nothing changed, for a box that is not one (an end NaN or ±Inf, or a lower end above
      *         its upper one), or, on a `constexpr` design's ::Tunable whose design has no ParameterLimits, for
-     *         one that bounds anything
+     *         one that bounds anything.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::RLSLimits<NP, scalar_type>& lim)
@@ -610,19 +611,20 @@ public:
         return detail::take_estimate_box(k_.set.limits, lim.parameters);
     }
 
-    /** @brief λ, the weight each update gives the past (1: never forgets). */
+    /** @brief Returns λ, the weight each update gives the past (1: never forgets). */
     [[nodiscard]] constexpr scalar_type forgetting_factor() const { return k_->lambda; }
-    /** @brief [s] The period between updates the design was made for. */
+    /** @brief Returns the period between updates the design was made for [s]. */
     [[nodiscard]] constexpr scalar_type sample_time() const { return k_->Ts; }
-    /** @brief θ, P, and the last update's gain and residual. */
+    /** @brief Returns the estimate and its covariance, `.theta` and `.covariance`, and the last update's `.predicted_output`, `.residual`, and `.gain`. */
     [[nodiscard]] constexpr const auto& state() const { return state_; }
-    /** @brief False when it was built from a failed design (or default-constructed). */
+    /** @brief Returns false when it was built from a failed design (or default-constructed). */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
-    /** @brief What the last update did: taken, or refused (θ and P unchanged). */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    /** @brief Returns what the last update did: taken, or refused (θ and P unchanged). */
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
 private:
-    [[nodiscard]] static constexpr Matrix<NP, NP, T> prior_covariance(scalar_type p0) {
+    /** @brief The prior covariance p₀·I that the estimate starts from. */
+    static constexpr Matrix<NP, NP, T> prior_covariance(scalar_type p0) {
         return Matrix<NP, NP, T>::identity() * static_cast<T>(p0);
     }
 

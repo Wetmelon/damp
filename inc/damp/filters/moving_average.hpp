@@ -8,7 +8,7 @@
 /**
  * @file moving_average.hpp
  * @brief Averages a signal over a sliding window: MovingAverage, and comb_notch_window for the window that
- *        removes a ripple and its harmonics
+ *        removes a ripple and its harmonics.
  */
 
 
@@ -31,7 +31,7 @@ namespace damp {
  * @param f_notch_hz The lowest frequency to remove [Hz]
  * @param Ts         The sample time [s]
  * @return The window N, 1 or more; 0 where f_notch_hz or Ts is not finite and positive, f_notch_hz·Ts is
- *         not below 1, or N would be 2³¹ or more
+ *         not below 1, or N would be 2³¹ or more.
  */
 template<typename T>
 [[nodiscard]] constexpr size_t comb_notch_window(T f_notch_hz, T Ts) {

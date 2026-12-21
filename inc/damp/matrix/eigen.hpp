@@ -7,9 +7,48 @@
 
 /**
  * @file eigen.hpp
- * @brief Eigenvalues of a real square matrix and its real Schur form: compute_eigenvalues(), by
- *        balancing, Hessenberg reduction, and the Francis double-shift QR iteration. Of a symmetric
- *        (Hermitian) one, real and with orthonormal vectors: symmetric_eigen(), by Jacobi rotations.
+ * @brief Computes the eigenvalues and the Schur vectors of a real square matrix, and the eigenvalues and eigenvectors of a symmetric one.
+ *
+ * Eigenvalues answer the questions of analysis: where a model's poles are, whether a closed loop
+ * is stable, how fast its slowest mode decays, whether a covariance or a Gramian is positive
+ * definite. Which call for which matrix:
+ * - any real square A, such as a model's A or a closed loop's A − BK: `mat::compute_eigenvalues`,
+ *   complex values in conjugate pairs;
+ * - a symmetric (Hermitian) A, such as a covariance, a Gramian, or a Hessian:
+ *   `mat::symmetric_eigen` for real eigenvalues, ascending, with orthonormal eigenvectors, or
+ *   `mat::symmetric_eigenvalues` without the vectors;
+ * - a pencil A − λB, where B may be singular: `mat::generalized_eigenvalues`;
+ * - singular values, the rank, the pseudoinverse, and the null space: the SVD below.
+ *
+ * @par Example
+ * @code
+ * constexpr Matrix A{{0.0, 1.0}, {-2.0, -3.0}};
+ * constexpr auto   ev = mat::compute_eigenvalues(A); // ev.values: −1 and −2, as complex<double>
+ * static_assert(ev.success);
+ *
+ * constexpr Matrix P{{2.0, 1.0}, {1.0, 2.0}};
+ * constexpr auto   pe = mat::symmetric_eigen(P); // pe.values: 1, 3; pe.vectors: their axes
+ * @endcode
+ *
+ * No call returns the eigenvectors of a nonsymmetric matrix. For a real eigenvalue λ they span
+ * the null space of A − λI: `mat::null_space(A - lambda * I)`. Each call reports `success`,
+ * false for a NaN or ±Inf entry or when the iteration did not converge; test it before reading
+ * the values. The eigenvalue routines iterate, a number of sweeps that depends on the data, under a
+ * fixed cap: call them in a design or an analysis, not on a tick. They work in float and in double;
+ * for a symmetric matrix in mixed units, `symmetric_eigen` keeps the small eigenvalues that
+ * `compute_eigenvalues` loses below ε‖A‖.
+ *
+ * @par Algorithm
+ * `compute_eigenvalues` balances A (a permutation that isolates the eigenvalues it exposes, then a
+ * diagonal similarity by powers of two), brings it to a safe scale, reduces it to Hessenberg form
+ * by Householder reflections, and runs Francis double-shift QR, deflating a subdiagonal entry by
+ * the Ahues–Tisseur criterion. `symmetric_eigen` runs cyclic Jacobi rotations, which keep the
+ * small eigenvalues of a positive definite matrix accurate relative to their own size.
+ *
+ * @see "Balancing a Matrix for Calculation of Eigenvalues and Eigenvectors" (Parlett & Reinsch, 1969)
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §7.4–7.5 (Hessenberg reduction, Francis QR) and §8.5 (Jacobi)
+ * @see "A New Deflation Criterion for the QR Algorithm" (Ahues & Tisseur, 1997), LAPACK Working Note 122
+ * @see "Jacobi's method is more accurate than QR" (Demmel & Veselić, 1992), SIAM J. Matrix Anal. Appl. 13(4)
  */
 
 
@@ -26,17 +65,15 @@ namespace damp {
 namespace mat {
 
 /**
- * @brief Eigenvalue computation result.
+ * @brief Holds the eigenvalues of a real square matrix and its Schur vectors.
  *
- * Returned by compute_eigenvalues(). Eigenvalues are fully resolved complex
- * values, a list in the order of the diagonal of the real Schur form; a complex
- * pair occupies two consecutive entries, positive imaginary part first.
- * @c schur_vectors is not a matrix of eigenvectors: it is the real Schur
- * basis D·Z of the balanced matrix mapped back to A, with unit columns. Its
- * leading k columns span an invariant subspace of A whenever k does not split a
- * 2×2 block (a complex pair); it is orthogonal only when A needed no balancing.
- * Column 0 is an eigenvector only when values[0] is real, and every column is an
- * eigenvector when A is symmetric (the Schur form is then diagonal).
+ * Returned by `compute_eigenvalues()`. The eigenvalues are complex values in the order of the
+ * diagonal of the real Schur form; a complex pair occupies two consecutive entries, positive
+ * imaginary part first. `schur_vectors` is not a matrix of eigenvectors: it is the real Schur
+ * basis D·Z of the balanced matrix mapped back to A, with unit columns. Its leading k columns span
+ * an invariant subspace of A whenever k does not split a 2×2 block (a complex pair); it is
+ * orthogonal only when A needed no balancing. Column 0 is an eigenvector only when `values[0]` is
+ * real, and every column is an eigenvector when A is symmetric (the Schur form is then diagonal).
  *
  * @tparam N Number of states
  * @tparam T Numeric type (default: double)
@@ -47,12 +84,12 @@ struct [[nodiscard]] EigenResult {
     Matrix<N, N, T>                  schur_vectors{}; ///< Real Schur basis D·Z with unit columns (nested invariant subspaces)
     bool                             success{false};  ///< Every eigenvalue deflated within the budget, from finite input
 
-    /** @brief True when every eigenvalue deflated, from finite input. */
+    /** @brief Returns `success`: whether every eigenvalue deflated, from finite input. */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same eigenvalues and Schur vectors in the scalar @p U. */
+    /** @brief Converts the eigenvalues and Schur vectors to the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr EigenResult<N, U> as() const {
+    constexpr EigenResult<N, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -1364,40 +1401,45 @@ constexpr size_t reorder_schur(Matrix<M, M, T>& Tm, Matrix<M, M, T>& Z, Pred in_
 } // namespace detail
 
 /**
- * @brief Compute the eigenvalues (and Schur vectors) of a real square matrix.
+ * @brief Computes the eigenvalues of a real square matrix, and its Schur vectors.
  *
- * Resolves both real and complex-conjugate eigenvalues for any N, returned as
- * fully-resolved complex values. 1×1 is trivial; larger matrices go through
- * detail::real_schur: balanced (detail::permute_and_scale, a permutation and a
- * diagonal similarity by powers of two), brought to a safe scale, then reduced by
- * Hessenberg + Francis double-shift QR (a 2×2 deflates at once via the
- * cancellation-free quadratic). An eigenvalue the permutation isolates (a
- * triangular A, a cascade, an appended integrator) is the diagonal entry itself,
- * exactly. Balancing makes the others accurate relative to the balanced norm, not
- * to the largest entry of A, so a state in metres next to one in counts does not
- * cost the small eigenvalues their digits, and the prescale makes them independent
- * of A's overall scale across the whole floating-point range. The @c schur_vectors
- * field holds the real Schur basis of the balanced matrix mapped back (x = D x_b)
- * with unit columns: nested invariant subspaces of A, orthogonal when A needed no
- * scaling, and the eigenvectors for symmetric A. It does not hold eigenvectors of a
- * general A.
+ * Returns every eigenvalue, real or in a complex-conjugate pair, as a complex value. An
+ * eigenvalue of a triangular A, a cascade, or an appended integrator is the diagonal entry itself,
+ * exactly. The others are accurate relative to the norm of the balanced A, not to its largest
+ * entry, so a state in metres next to one in counts does not cost the small eigenvalues their
+ * digits; the overall scale of A, anywhere in the floating-point range, costs nothing either.
+ * `success` is false for a NaN or ±Inf entry, an eigenvalue past the largest finite number, or a
+ * QR iteration that ran out of steps.
  *
- * @note Compare with MATLAB®'s eig(A) — the algorithm is selected internally.
- * @warning QR is iterative (data-dependent iteration count). Suitable for
- *          design-time analysis; avoid in hard-real-time loops where WCET matters.
+ * `schur_vectors` holds nested invariant subspaces of A, the eigenvectors when A is symmetric;
+ * it does not hold the eigenvectors of a general A. For a real eigenvalue λ, those span
+ * `mat::null_space(A - lambda * I)`. For a symmetric A, `symmetric_eigen()` is more accurate.
  *
- * The iteration budget scales with N internally and a subdiagonal entry deflates
- * by the local Ahues–Tisseur criterion (see detail::francis_qr), so no tolerance
- * or iteration cap is taken. A non-finite entry in A, or an eigenvalue past the
- * largest finite number, returns success = false.
+ * @code
+ * constexpr Matrix A{{0.0, 1.0}, {-1.0, 0.0}};
+ * constexpr auto   ev = mat::compute_eigenvalues(A); // ev.values: +i and −i, the positive imaginary part first
+ * @endcode
  *
- * @param A input matrix
- * @return EigenResult with complex eigenvalues, Schur vectors, and an honest
- *         convergence flag.
+ * @note Compare with MATLAB®'s eig(A). Its [U, T] = schur(A) returns an orthogonal U and the
+ *       Schur matrix T; `schur_vectors` is the Schur basis of the balanced A mapped back, with unit
+ *       columns, and T is not returned.
+ * @warning Iterative (data-dependent iteration count, under a cap that scales with N): design-time
+ *          analysis, not a tick.
+ *
+ * @param A Real square matrix
+ * @return `EigenResult` with the complex eigenvalues, the Schur vectors, and `success`
+ *
+ * @par Algorithm
+ * A 1×1 A is its own eigenvalue. A larger A is balanced (a permutation that isolates the
+ * eigenvalues it exposes, then a diagonal similarity by powers of two), brought to a safe scale,
+ * reduced to Hessenberg form, and run through Francis double-shift QR; a 2×2 block deflates at once
+ * through the cancellation-free quadratic. A subdiagonal entry deflates by the local Ahues–Tisseur
+ * criterion, so no tolerance is taken. The Schur vectors are the real Schur basis Z of the balanced
+ * matrix mapped back, x = D·x_b, and normalized to unit columns.
  */
 template<size_t N, typename T = double>
     requires damp::is_floating_point_v<T> // the real Schur form: real A only
-[[nodiscard]] constexpr EigenResult<N, T> compute_eigenvalues(const Matrix<N, N, T>& A) {
+constexpr EigenResult<N, T> compute_eigenvalues(const Matrix<N, N, T>& A) {
     using Cplx = damp::complex<T>;
     EigenResult<N, T> result;
 
@@ -1434,7 +1476,7 @@ template<size_t N, typename T = double>
 }
 
 /**
- * @brief Eigenvalues and eigenvectors of a symmetric (Hermitian) matrix: A = V·diag(λ)·Vᴴ
+ * @brief Holds the eigenvalues and orthonormal eigenvectors of a symmetric (Hermitian) matrix, A = V·diag(λ)·Vᴴ.
  * @tparam N Dimension
  * @tparam T Element type (float, double, or damp::complex of one)
  */
@@ -1444,19 +1486,19 @@ struct [[nodiscard]] SymmetricEigenResult {
     Matrix<N, N, T>                  vectors{};      ///< Orthonormal eigenvectors, column i for values[i]
     bool                             success{false}; ///< Finite input, and the rotations converged to values that fit in T
 
-    /** @brief True when the eigenvalues were found (success). */
+    /** @brief Returns `success`: whether the eigenvalues were found. */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same decomposition in the scalar @p U (real matrices). */
+    /** @brief Converts the decomposition to the scalar @p U (real matrices). */
     template<typename U>
         requires damp::is_floating_point_v<T>
-    [[nodiscard]] constexpr SymmetricEigenResult<N, U> as() const {
+    constexpr SymmetricEigenResult<N, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
 
 /**
- * @brief Eigenvalues of a symmetric (Hermitian) matrix, without the eigenvectors
+ * @brief Holds the eigenvalues of a symmetric (Hermitian) matrix, without the eigenvectors.
  * @tparam N Dimension
  * @tparam T Element type (float, double, or damp::complex of one)
  */
@@ -1465,13 +1507,13 @@ struct [[nodiscard]] SymmetricEigenvaluesResult {
     damp::array<scalar_type_t<T>, N> values{};       ///< Eigenvalues, ascending
     bool                             success{false}; ///< Finite input, and the rotations converged to values that fit in T
 
-    /** @brief True when the eigenvalues were found (success). */
+    /** @brief Returns `success`: whether the eigenvalues were found. */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same eigenvalues in the scalar @p U (real matrices). */
+    /** @brief Converts the eigenvalues to the scalar @p U (real matrices). */
     template<typename U>
         requires damp::is_floating_point_v<T>
-    [[nodiscard]] constexpr SymmetricEigenvaluesResult<N, U> as() const {
+    constexpr SymmetricEigenvaluesResult<N, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -1623,15 +1665,15 @@ jacobi_eigen(const Matrix<N, N, T>& A) {
 } // namespace detail
 
 /**
- * @brief Eigenvalues and orthonormal eigenvectors of a symmetric (Hermitian) matrix.
+ * @brief Computes the eigenvalues and orthonormal eigenvectors of a symmetric (Hermitian) matrix.
  *
- * Real eigenvalues in ascending order and a unitary V with A = V·diag(λ)·Vᴴ, by cyclic Jacobi
- * rotations (detail::jacobi_eigen). Repeated eigenvalues keep an orthonormal basis. A positive
- * definite matrix in mixed units, a covariance or a Gramian, keeps the digits and the sign of its
- * small eigenvalues, which compute_eigenvalues() loses below ε‖A‖.
+ * Real eigenvalues in ascending order and a unitary V with A = V·diag(λ)·Vᴴ: the principal axes of
+ * a covariance, the modes of a Gramian. Repeated eigenvalues keep an orthonormal basis. A positive
+ * definite matrix in mixed units keeps the digits and the sign of its small eigenvalues, which
+ * `compute_eigenvalues()` loses below ε‖A‖.
  *
- * Reads only the lower triangle and assumes the upper mirrors it, as cholesky() and ldlt() do;
- * mat::is_symmetric_or_hermitian tells whether it does.
+ * Reads only the lower triangle and assumes the upper mirrors it, as `cholesky()` and `ldlt()` do;
+ * `mat::is_symmetric_or_hermitian` tells whether it does.
  *
  * @code
  * constexpr Matrix J{{2.0, 1.0}, {1.0, 2.0}};
@@ -1644,27 +1686,31 @@ jacobi_eigen(const Matrix<N, N, T>& A) {
  * @param A Symmetric or Hermitian matrix
  * @return SymmetricEigenResult; success is false for a non-finite entry or an eigenvalue past the
  *         largest finite number
+ *
+ * @par Algorithm
+ * Cyclic Jacobi rotations, accumulated into V.
  */
 template<size_t N, typename T>
-[[nodiscard]] constexpr SymmetricEigenResult<N, T> symmetric_eigen(const Matrix<N, N, T>& A) {
-    return detail::jacobi_eigen<true>(A);
+constexpr SymmetricEigenResult<N, T> symmetric_eigen(const Matrix<N, N, T>& A) {
+    return detail::jacobi_eigen<detail::Vectors::computed>(A);
 }
 
 /**
- * @brief Eigenvalues of a symmetric (Hermitian) matrix, ascending, without the eigenvectors.
+ * @brief Computes the eigenvalues of a symmetric (Hermitian) matrix, ascending, without the eigenvectors.
  *
- * symmetric_eigen() without accumulating the vectors. A definiteness test alone is cheaper with
- * cholesky().
+ * `symmetric_eigen()` without accumulating the vectors. A definiteness test alone is cheaper with
+ * `cholesky()`, which does not iterate.
  *
  * @note Compare with MATLAB®'s eig(A) of a symmetric A.
+ * @warning Iterative (data-dependent sweep count): design-time analysis, not a tick.
  *
  * @param A Symmetric or Hermitian matrix; only its lower triangle is read
  * @return SymmetricEigenvaluesResult; success is false for a non-finite entry or an eigenvalue past
  *         the largest finite number
  */
 template<size_t N, typename T>
-[[nodiscard]] constexpr SymmetricEigenvaluesResult<N, T> symmetric_eigenvalues(const Matrix<N, N, T>& A) {
-    return detail::jacobi_eigen<false>(A);
+constexpr SymmetricEigenvaluesResult<N, T> symmetric_eigenvalues(const Matrix<N, N, T>& A) {
+    return detail::jacobi_eigen<detail::Vectors::skipped>(A);
 }
 
 } // namespace mat

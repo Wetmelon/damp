@@ -63,7 +63,8 @@ struct EncoderTrackerSpec {
  *
  * The estimate moves smoothly within a count instead of in one-count steps. Use it for a position
  * loop whose gain turns a one-count step into too much torque ripple. The estimate lags the shaft by
- * @f$a / k_i@f$ while the shaft accelerates at @f$a@f$. Without this option, `position()` is the
+ * @f$a / \omega_{bw}^2@f$ while the shaft accelerates at @f$a@f$, with @f$\omega_{bw}@f$ the loop's
+ * bandwidth (`EncoderTrackerSpec`). Without this option, `position()` is the
  * last reading plus the speed estimate times the time since that reading.
  */
 struct InterpolatePosition {

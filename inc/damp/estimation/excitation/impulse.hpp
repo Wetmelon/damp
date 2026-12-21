@@ -7,7 +7,7 @@
 
 /**
  * @file impulse.hpp
- * @brief Impulse excitation: design::impulse and its generator Impulse
+ * @brief Generates a rectangular pulse of a set height and width (design::impulse and its generator Impulse).
  */
 
 

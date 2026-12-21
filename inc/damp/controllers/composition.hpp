@@ -7,18 +7,16 @@
 
 /**
  * @file composition.hpp
- * @brief SISO composition: cascade and switched controller / experiment paths.
+ * @brief SISO composition: Cascade runs an outer law around an inner one, and SwitchedController
+ *        hands one actuator between a normal law, an experiment, and a backup
  *
- * - Cascade — outer.step(r, y_outer) → inner.step(outer_u, y_inner)
- * - SwitchedController — Normal | Experiment | Backup ownership of u
- *
- * SwitchedController stays on the SisoController concept so it nests and drops
- * into simulate_sampled / multi-rate harnesses, and is a SisoLaw itself. Cascade takes a distinct measurement for each loop
- * (step(r, y_outer, y_inner)) and is not a SisoController — one shared y would regulate the inner
- * loop to the outer measurement; its handover is track(u, r, y_outer, y_inner). Experiments
- * (relay, FRF drivers) that are not SisoControllers are not stored inside SwitchedController;
- * call SwitchedController::set_mode and feed the experiment yourself, or wrap a thin
- * SisoController adapter that holds the experiment output.
+ * `Cascade` takes a reading for each loop, `step(r, y_outer, y_inner)`, so it is not itself a SISO
+ * controller: one shared reading would regulate the inner loop to the outer one. Its outer law runs
+ * on one tick in N of the inner one with `design::InnerTicks{N}`, and its handover is
+ * `track(u, r, y_outer, y_inner)`. `SwitchedController` is a SISO controller and a SisoLaw, so it
+ * nests in a cascade, in another switch, and in `simulate_sampled`. An experiment that is not a SISO
+ * controller, such as a relay test or a frequency-response driver, runs outside it: switch to
+ * `SwitchMode::Experiment` and record each of its commands with `inject(u)`.
  *
  * @see concepts.hpp SisoController, SisoLaw
  */
@@ -412,8 +410,12 @@ struct SwitchedLimits {
  * `Cascade` or another switch.
  *
  * @code
- * // Normal, Relay and Backup are SISO controllers, such as a PIController<float> or a Law<kRes, float>
- * static constinit SwitchedController<Normal, Relay, Backup> ctrl;
+ * constexpr double kTs = 0.01;
+ * constexpr design::ActuatorLimits kHeater{.lower = {0.0}, .upper = {100.0}};
+ * static constexpr auto kNormal = design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.5}, kTs, kHeater);
+ * static constexpr auto kTest = design::pid(design::Parallel{.Kp = 1.0}, kTs, kHeater);           // a P law for a test
+ * static constexpr auto kBackup = design::pid(design::Parallel{.Kp = 0.5, .Ki = 0.05}, kTs, kHeater); // slow and safe
+ * static constinit SwitchedController<Law<kNormal, float>, Law<kTest, float>, Law<kBackup, float>> ctrl;
  * // each tick:
  * float u = ctrl.step(r, y);
  * // on a fault:

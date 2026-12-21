@@ -8,10 +8,29 @@
 
 /**
  * @file concat.hpp
- * @brief Size-deducing matrix vocabulary: diag, blkdiag, hcat, vcat.
+ * @brief Assembles matrices from entries and blocks, the sizes deduced: diag, blkdiag, hcat, and vcat.
  *
- * These are the assembly words for weights and augmented plants. They live
- * here (reachable from control.hpp) so firmware does not pull workbench.hpp.
+ * Use these to write a weight, a noise covariance, or an augmented plant as you would on paper,
+ * with no size spelled. `diag` puts entries on a diagonal, and `blkdiag` puts matrices on one.
+ * `hcat` puts matrices side by side, and `vcat` stacks them. Each returns a `Matrix` whose size the
+ * compiler adds up from its arguments, so a block of the wrong size does not compile. They work in
+ * a `constexpr` design and at run time, and come with `control.hpp`, so firmware has them too.
+ *
+ * @par Example
+ * @code
+ * constexpr auto Q = diag(1.0, 10.0);           // 2×2 weights
+ * constexpr auto W = blkdiag(Q, Matrix{{0.5}}); // 3×3, the sizes deduced
+ *
+ * // A plant with an integrator on its output: [A 0; −C 0]
+ * constexpr Matrix A{{0.0, 1.0}, {-2.0, -3.0}};
+ * constexpr Matrix C{{1.0, 0.0}};
+ * constexpr auto   Aa = vcat(hcat(A, Matrix<2, 1>{}), hcat(-C, Matrix<1, 1>{})); // 3×3
+ * @endcode
+ *
+ * An argument is a `Matrix`, a vector, or a view, all of one scalar: a float block and a double
+ * one do not compile, as for the operators. `kron(A, B)` places a copy of B scaled by each entry of
+ * A, the Kronecker product. The entry-wise product of two matrices is `hadamard(A, B)`, and
+ * `mat::transform` applies a function to each entry of one.
  */
 
 
@@ -86,20 +105,25 @@ template<detail::diag_scalar... Ts>
 }
 
 /**
- * @brief Square diagonal matrix from an array of diagonal entries
+ * @brief Builds a square diagonal matrix from a `damp::array` of its diagonal entries.
  * @ingroup linear_algebra
  *
  * @note Compare with MATLAB®'s diag(v).
  */
 template<size_t N, typename T>
     requires is_matrix_element_v<T>
-[[nodiscard]] constexpr Matrix<N, N, T> diag(const damp::array<T, N>& d) noexcept {
+constexpr Matrix<N, N, T> diag(const damp::array<T, N>& d) noexcept {
     return Matrix<N, N, T>::diagonal(d);
 }
 
 /**
- * @brief Square diagonal matrix from a column vector (N ≠ 1; 1×1 uses extract)
+ * @brief Builds a square diagonal matrix from a column vector of two or more entries.
  * @ingroup linear_algebra
+ *
+ * A vector of one entry is a 1×1 matrix, which is square, so `diag` of it returns its diagonal:
+ * the same one entry.
+ *
+ * @note Compare with MATLAB®'s diag(v).
  */
 template<MatrixLike M>
     requires(M::cols() == 1 && M::rows() != 1)
@@ -114,8 +138,10 @@ template<MatrixLike M>
 }
 
 /**
- * @brief Square diagonal matrix from a row vector (N ≠ 1)
+ * @brief Builds a square diagonal matrix from a row vector of two or more entries.
  * @ingroup linear_algebra
+ *
+ * @note Compare with MATLAB®'s diag(v).
  */
 template<MatrixLike M>
     requires(M::rows() == 1 && M::cols() != 1)
@@ -130,8 +156,10 @@ template<MatrixLike M>
 }
 
 /**
- * @brief Main diagonal of a square matrix as a column vector
+ * @brief Returns the diagonal of a square matrix as a column vector, a copy.
  * @ingroup linear_algebra
+ *
+ * `A.diagonal()` is the same entries as a view, which writes them in place.
  *
  * @note Compare with MATLAB®'s diag(A).
  */

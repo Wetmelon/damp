@@ -7,7 +7,7 @@
 
 /**
  * @file multi_sine.hpp
- * @brief Multi-sine excitation: design::multi_sine, design::schroeder_multi_sine and their generator MultiSine
+ * @brief Generates a sum of sines (design::multi_sine, design::schroeder_multi_sine, and their generator MultiSine).
  */
 
 
@@ -31,7 +31,7 @@ struct Tone {
     T freq_hz{T{0}};   ///< Frequency [Hz], finite and ≥ 0 (default 0)
     T phase_rad{T{0}}; ///< Phase at time 0 [rad], finite (default 0)
 
-    /** @brief The same tone in another scalar. */
+    /** @brief Returns the same tone in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr Tone<U> as() const {
         return detail::convert<T, U>(*this);
@@ -123,19 +123,27 @@ struct [[nodiscard]] MultiSineResult {
  * then measures the response at all of them in one block. Deploy the result as
  * `MultiSine excitation{res.as<float>()}`, and call `step()` once per tick. The signal does not end.
  *
+ * The signal is about 0: add it to the command that holds the plant at its operating point,
+ * `u = u_op + excitation.step()`, and keep the sum inside the actuator's limits.
+ *
+ * Give the same spec and `Ts` to `design::frequency_response_estimator`, and it measures the response
+ * at every tone over whole periods of the signal. Put the tones on the harmonics of one frequency, each
+ * period a whole number of samples, so that the signal's period is short: the harmonics of 10 Hz at
+ * 1 kHz repeat every 100 samples.
+ *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr design::MultiSineConfig<2> kTones{.tones = {{{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 0.5, .freq_hz = 20.0}}}};
+ * constexpr design::MultiSineSpec kTones{.tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 0.5, .freq_hz = 20.0}}};
  * constexpr auto kSines = design::multi_sine(kTones, kTs);
  * static constinit MultiSine excitation{kSines.as<float>()}; // MultiSine<2, float>
- * // each tick: u = excitation.step();
+ * // each tick: u = u_op + excitation.step();
  * @endcode
  *
  * @tparam NTones Number of tones
  * @tparam T      Scalar type
- * @param config The tones.
+ * @param spec The tones.
  * @param Ts     Sample period of `step()` [s], finite and ≥ 0. At 0 (the default) `step()` does not advance: evaluate the signal with `step(t)`.
- * @return Design result (@ref MultiSineResult) holding the configuration, Ts, and the status.
+ * @return Design result (@ref MultiSineResult) holding the spec, Ts, and the status.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is negative or not finite.
@@ -265,23 +273,23 @@ schroeder_multi_sine(const MultiSineSpec<NTones, T>& spec, T Ts = T{0}) {
 template<size_t NTones, typename T = float>
 class MultiSine {
 public:
-    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
+    /** @brief Constructs a generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr MultiSine() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the generator from a design in another scalar, converted with `.as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr MultiSine(const design::MultiSineResult<NTones, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : MultiSine(result.template as<T>()) {}
+        : MultiSine(damp::as<T>(result)) {}
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
+    /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
     constexpr MultiSine(const design::MultiSineResult<NTones, T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : config_(design.config), valid_(design.success) {
+        : spec_(design.spec), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         for (size_t i = 0; i < NTones; ++i) {
-            step_[i] = damp::wrap_pi(T{2} * damp::numbers::pi_v<T> * config_.tones[i].freq_hz * design.Ts);
+            step_[i] = damp::wrap_pi(T{2} * damp::numbers::pi_v<T> * spec_.tones[i].freq_hz * design.Ts);
         }
         reset();
     }
@@ -315,19 +323,19 @@ public:
         // [−π, π), less than a turn: one compare and one add of 2π wrap it (detail::wrap_once).
         T y = T{0};
         for (size_t i = 0; i < NTones; ++i) {
-            y += config_.tones[i].amplitude * damp::sin(phase_[i]);
+            y += spec_.tones[i].amplitude * damp::sin(phase_[i]);
             phase_[i] = detail::wrap_once(phase_[i] + step_[i], -damp::numbers::pi_v<T>, damp::numbers::pi_v<T>);
         }
         return y;
     }
 
-    /** @brief False at any time @p t, since the signal does not end; true for a failed design. */
+    /** @brief Returns false at any time @p t, since the signal does not end; true for a failed design. */
     [[nodiscard]] constexpr bool done(T t) const {
         (void)t;
         return !valid_;
     }
 
-    /** @brief False, since the signal does not end; true for a failed design. */
+    /** @brief Returns false, since the signal does not end; true for a failed design. */
     [[nodiscard]] constexpr bool done() const {
         return !valid_;
     }

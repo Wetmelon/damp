@@ -809,7 +809,10 @@ using ::damp::detail::pid_gain_set;
  *
  * One type runs the four laws. `Mode` picks the terms the tick computes, and the aliases
  * `PController`, `PIController`, and `PDController` name the narrower ones. A law built from a
- * design runs on its gains, its limits, and its sample period.
+ * design runs on its gains, its limits, and its sample period. `Law<kRes, float>` of a `constexpr`
+ * design is this type with its gains as constants of the type, so it holds only the terms the
+ * design uses. Use `PIDController` for a design made at start-up, from a step or relay test the
+ * target ran or from gains read from storage.
  *
  * @code
  * constexpr double kTs = 0.01;

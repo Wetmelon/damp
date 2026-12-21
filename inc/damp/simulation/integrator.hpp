@@ -7,8 +7,7 @@
 
 /**
  * @file integrator.hpp
- * @brief Fixed-step ODE integrators for simulation
- */
+ * @brief Integrates an ODE with a fixed step: Euler, BDF2, TR-BDF2, trapezoidal, Runge–Kutta, and Dormand–Prince. */
 
 #include "damp/backend.hpp"
 #include "damp/matrix/colvec.hpp"

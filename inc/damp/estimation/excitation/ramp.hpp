@@ -8,7 +8,7 @@
 
 /**
  * @file ramp.hpp
- * @brief Ramp excitation: design::ramp and its generator Ramp
+ * @brief Generates a ramp to a target at a set rate (design::ramp and its generator Ramp).
  */
 
 
@@ -134,18 +134,18 @@ ramp(const RampSpec<T>& spec, T Ts = T{0}) {
 template<typename T = float>
 class Ramp {
 public:
-    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
+    /** @brief Constructs a generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr Ramp() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the generator from a design in another scalar, converted with `.as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr Ramp(const design::RampResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : Ramp(result.template as<T>()) {}
+        : Ramp(damp::as<T>(result)) {}
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
+    /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
     constexpr Ramp(const design::RampResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : config_(design.config), ramp_s_(design.success ? (damp::abs(design.config.target) / design.config.rate) : T{0}), Ts_(design.Ts), valid_(design.success) {
+        : spec_(design.spec), ramp_s_(design.success ? (damp::abs(design.spec.target) / design.spec.rate) : T{0}), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -180,15 +180,15 @@ public:
         return out;
     }
 
-    /** @brief True when the ramp and its hold are over at the time @p t [s], t ≥ ramp_duration() + hold_at_end_s, and for a failed design. */
+    /** @brief Returns true when the ramp and its hold are over at the time @p t [s], t ≥ ramp_duration() + hold_at_end, and for a failed design. */
     [[nodiscard]] constexpr bool done(T t) const {
         if (!valid_) {
             return true;
         }
-        return t >= (ramp_duration() + config_.hold_at_end_s);
+        return t >= (ramp_duration() + spec_.hold_at_end);
     }
 
-    /** @brief True when the ramp and its hold are over at the internal time, and for a failed design. */
+    /** @brief Returns true when the ramp and its hold are over at the internal time, and for a failed design. */
     [[nodiscard]] constexpr bool done() const {
         return done(elapsed());
     }

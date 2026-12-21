@@ -9,16 +9,37 @@
  * @file toolbox/conditioning.hpp
  * @brief Shapes command and feedback signals with dead zones, inverse dead zones, an expo curve, a slew-rate limiter, a hysteresis comparator, and an analog range monitor.
  *
- * These blocks are nonlinear and are neither filters nor calibration maps. All are
- * `constexpr` and allocation-free, so they run in an interrupt handler.
+ * These blocks are nonlinear: neither filters nor calibration maps. Which one for which job:
+ * - catch a broken wire on a 0.5–4.5 V or 4–20 mA input, before the reading is scaled:
+ *   `RangeMonitor`, or `classify_range` with no state; two redundant sensors:
+ *   `cross_check_analog`;
+ * - limit how fast a setpoint or a command moves (a slew-rate limiter, or rate limiter):
+ *   `SlewLimiter`, in units per second;
+ * - switch on a noisy threshold without chatter: `Hysteresis`;
+ * - ignore noise around zero on an operator's stick: `deadband`, `scaled_deadband`, and
+ *   `expo`;
+ * - overcome an actuator's dead zone (valve overlap, stiction) after the law:
+ *   `inverse_deadband`, or its smooth forms `inverse_deadband_soft` and
+ *   `inverse_deadband_sine`.
  *
- * The forward dead zone and the expo curve act on an operator's stick, to reject noise.
- * The inverse dead zone acts on the actuator command after the motion planner, to
- * overcome valve overlap or stiction. Friction feedforward (a Stribeck or LuGre model
- * added to the command) is in systems/friction.hpp.
+ * The blocks with state tick with the time since their last call, `limiter(target, dt)`
+ * in seconds, so they hold their rate at any tick rate and through jitter. Each is
+ * `constexpr` and allocation-free, so it runs in an interrupt handler.
  *
- * @see toolbox/scaling.hpp for stateless range/affine calibration helpers.
- * @see filters/filters.hpp for the linear filter runtimes.
+ * @par Example
+ * @code
+ * // A setpoint that ramps at 2 units/s up and 5 units/s down, on while a knob is above 0.6,
+ * // off once it falls below 0.4
+ * constexpr float    kTs = 0.001f; // [s]
+ * SlewLimiter<float> ramp{2.0f, 5.0f};
+ * Hysteresis<float>  enable{0.4f, 0.6f};
+ *
+ * float setpoint(float knob, float target) { // each tick
+ *     return ramp(enable(knob) ? target : 0.0f, kTs);
+ * }
+ * @endcode
+ *
+ * @see io::AnalogInput, LuGre, LowPass
  */
 
 #include "damp/backend.hpp"
@@ -203,7 +224,7 @@ template<typename T>
 /**
  * @brief Limits how fast a value may follow its target.
  *
- * It caps the change per step at `rate·dt`, with separate rising and falling rates, for
+ * It is a rate limiter: it caps the change per step at `rate·dt`, with separate rising and falling rates, for
  * example to ramp a command on slowly and let it retreat fast. Rates are positive
  * magnitudes in units/second, as an ActuatorRateLimits' are. The default, max(), passes
  * the target through over any dt. The first sample seeds the output to the target, with

@@ -7,12 +7,37 @@
 
 /**
  * @file functions.hpp
- * @brief Matrix norms, determinant, and rank, and matrix functions (expm, sqrt, log,
- *        pow, sin/cos, sinh/cosh)
+ * @brief Computes the matrix exponential, square root, and logarithm, the matrix trig functions, norms, the determinant, and the rank.
+ *
+ * A matrix function applies a scalar function to a square matrix through its power series:
+ * @f$ e^{At} @f$ moves the state of ẋ = Ax over a time t, @f$ \sqrt{A} @f$ and @f$ \log A @f$
+ * undo a product and an exponential. The norms, the determinant, and the rank measure a matrix:
+ * its size, its volume, and how many independent directions it has.
+ *
+ * @par Example
+ * @code
+ * constexpr Matrix A{{0.0, 1.0}, {-2.0, -3.0}};
+ * constexpr double kT = 0.5;
+ * constexpr auto   Phi = mat::expm(A * kT); // optional: e^{A·t}, the state transition over 0.5 s
+ * constexpr auto   n1 = mat::one_norm(A);   // 4: the largest column sum
+ * constexpr auto   r = mat::rank(A);        // 2
+ * @endcode
+ *
+ * To sample a plant, call `discretize(sys, kTs)`, not `expm(A * kTs)`: it forms the input
+ * matrix too, the integral of @f$ e^{A\tau} B @f$ over the period, and checks the result.
+ * `expm` is for analysis, such as the state transition between two times.
+ *
+ * `expm`, `sqrt`, `log`, and `pow` return an optional, empty when they fail; the trig functions
+ * return a matrix. The norms take a square matrix; `A.norm()` is the Frobenius norm of any shape.
+ * The determinant is no test of singularity: decide that with `mat::rank` or by whether
+ * `mat::solve` succeeds. `sqrt`, `log`, the rank, and the 2-norm run an iteration (a Schur form or
+ * an SVD), and `expm` squares a number of times set by ‖A‖: call them in a design or an analysis,
+ * not on a tick.
  */
 
 
 #include "damp/backend.hpp"
+#include "damp/math/math.hpp" // SinCos, which sincos() returns
 #include "damp/matrix/core.hpp"
 #include "damp/matrix/eigen.hpp" // sqrt() uses the real Schur form
 #include "damp/matrix/matrix_traits.hpp"
@@ -23,10 +48,11 @@ namespace damp {
 
 namespace mat {
 /**
- * @brief Infinity norm ‖A‖∞: maximum absolute row sum
+ * @brief Computes the infinity norm ‖A‖∞ of a square matrix, its largest absolute row sum.
  *
- * Always returns a real scalar (@c scalar_type_t&lt;T&gt;), including for complex
- * element types where each entry contributes @f$ |a_{ij}| @f$.
+ * Takes a square matrix only; `A.norm()` gives the Frobenius norm of any shape. Always returns a
+ * real scalar (`scalar_type_t<T>`), including for complex element types where each entry
+ * contributes @f$ |a_{ij}| @f$. Does not iterate.
  *
  * @note Compare with MATLAB®'s norm(A, inf).
  *
@@ -52,10 +78,11 @@ template<typename T, size_t N>
 }
 
 /**
- * @brief One-norm ‖A‖₁: maximum absolute column sum
+ * @brief Computes the one-norm ‖A‖₁ of a square matrix, its largest absolute column sum.
  *
- * Always returns a real scalar (@c scalar_type_t&lt;T&gt;), including for complex
- * element types where each entry contributes @f$ |a_{ij}| @f$.
+ * Takes a square matrix only; `A.norm()` gives the Frobenius norm of any shape. Always returns a
+ * real scalar (`scalar_type_t<T>`), including for complex element types where each entry
+ * contributes @f$ |a_{ij}| @f$. Does not iterate.
  *
  * @note Compare with MATLAB®'s norm(A, 1).
  *
@@ -81,19 +108,18 @@ template<typename T, size_t N>
 }
 
 /**
- * @brief Spectral norm ‖A‖₂ = σₘₐₓ(A)
+ * @brief Computes the spectral norm ‖A‖₂ = σₘₐₓ(A) of a square matrix, its largest gain.
  *
  * @f[
  *   \|A\|_2 = \sigma_{\max}(A) = \sqrt{\lambda_{\max}(A^{\mathrm{H}} A)}
  * @f]
- * where @f$ A^{\mathrm{H}} @f$ is the conjugate transpose.
+ * where @f$ A^{\mathrm{H}} @f$ is the conjugate transpose: the most ‖Ax‖ can be for a unit x.
  *
- * Computed as the largest singular value from mat::singular_values. Power iteration from a
- * fixed start vector fails when that vector is orthogonal to the dominant
- * singular vector (e.g. returns 0 for [[1, −1], [0, 0]]). The norm is a real
- * scalar.
+ * The largest singular value from `mat::singular_values`, which gives it for any shape; this
+ * call takes a square matrix only. The norm is a real scalar.
  *
  * @note Compare with MATLAB®'s norm(A, 2).
+ * @warning Runs the SVD (data-dependent sweep count): design-time analysis, not a tick.
  *
  * @tparam T Element type (real or damp::complex)
  * @tparam N Matrix dimension
@@ -156,12 +182,14 @@ template<typename T, size_t K>
 } // namespace detail
 
 /**
- * @brief Matrix determinant det(A)
+ * @brief Computes the determinant det(A) of a square matrix.
  *
- * Cofactor expansion for @f$ N \le 4 @f$; Gaussian elimination with partial pivoting for
- * larger @f$ N @f$ (@f$ \det(A) = \mathrm{sign}(P)\prod_i U_{ii} @f$), which returns 0 only on
- * an exactly zero pivot column, so a nearly singular A keeps its small determinant.
+ * Returns 0 only for an exactly zero pivot column, so a nearly singular A keeps its small
+ * determinant. Does not iterate.
  *
+ * @warning The determinant is no test of singularity: det(0.1·I) is 10⁻²⁰ for N = 20, yet that
+ *          matrix is perfectly conditioned, and scaling A by s scales det(A) by sᴺ. Decide
+ *          singularity with `mat::rank`, or by whether `mat::solve` succeeds.
  * @note Compare with MATLAB®'s det(A).
  *
  * @tparam T Element type
@@ -213,16 +241,17 @@ template<typename T, size_t N>
 }
 
 /**
- * @brief Numerical rank: the number of singular values above rel_tol·σₘₐₓ
+ * @brief Computes the numerical rank of a matrix, the number of singular values above rel_tol·σₘₐₓ.
  *
- * Uses the SVD, the only rank-revealing factorization here; Gaussian
- * elimination with partial pivoting can miss a near-dependency. The threshold
- * is relative to @f$ \sigma_{\max} @f$, so scaling @p M never changes the result.
- * The default @f$ \max(R, C)\,\varepsilon @f$ matches MATLAB®. Works for
- * rectangular and complex matrices. Single source for the structural rank
- * tests in stability.hpp and riccati.hpp.
+ * The number of independent rows or columns, to working precision: the test for controllability
+ * and observability matrices, and for whether a solve can succeed. Uses the SVD, the only
+ * rank-revealing factorization here; Gaussian elimination with partial pivoting, and QR without
+ * column pivoting, can miss a near-dependency. The threshold is relative to @f$ \sigma_{\max} @f$,
+ * so scaling @p M never changes the result. The default @f$ \max(R, C)\,\varepsilon @f$ matches
+ * MATLAB®. Works for rectangular and complex matrices.
  *
  * @note Compare with MATLAB®'s rank(A).
+ * @warning Runs the SVD (data-dependent sweep count): design-time analysis, not a tick.
  *
  * @tparam R   Rows
  * @tparam C   Columns
@@ -664,34 +693,35 @@ constexpr Matrix<N, N, T> expm_square_triangular(Matrix<N, N, T> X, const Matrix
 } // namespace detail
 
 /**
- * @brief Matrix exponential by scaling and squaring (Al-Mohy & Higham 2009)
+ * @brief Computes the matrix exponential exp(A) by scaling and squaring.
  *
- * Chooses a Padé degree m ∈ {3, 5, 7, 9, 13} and a power-of-two scale s from
- * ‖Aᵏ‖₁^{1/k}, then forms exp(A) = (r_m(A/2ˢ))^{2ˢ}. A triangular argument
- * rewrites its diagonal from the scalar exponential while squaring, so a huge
- * off-diagonal does not erase a small diagonal.
- *
- * Series definition:
+ * The sum of the series
  * @f[
  *   \exp(A) = I + A + \frac{A^2}{2!} + \frac{A^3}{3!} + \cdots
  * @f]
- *
- * For linear ODEs @f$ \dot x = A x @f$, the solution is
- * @f$ x(t) = \exp(A t)\, x(0) @f$. Used by ZOH discretization and exact LTI steps.
- *
- * The Padé step solves @f$ (V-U) R = V+U @f$ with mat::solve (no explicit
- * inverse). A non-finite ‖A‖₁ (a NaN or ±Inf entry, or a column sum past the
- * floating-point range) or a failed Padé solve returns damp::nullopt.
+ * For the linear ODE @f$ \dot x = A x @f$, the solution is @f$ x(t) = \exp(A t)\, x(0) @f$, so
+ * `expm(A * t)` is the state transition over a time t. To sample a plant, call
+ * `discretize(sys, kTs)` instead: it forms the input matrix with the exponential, and checks the
+ * model. Returns damp::nullopt for a NaN or ±Inf entry, a column sum past the floating-point range,
+ * or a failed Padé solve.
  *
  * @note Compare with MATLAB®'s expm(A).
- * @see Al-Mohy and Higham, "A New Scaling and Squaring Algorithm for the
- *      Matrix Exponential" (SIAM J. Matrix Anal. Appl., 2009)
- * @see Higham, "Functions of Matrices" (2008), §10.3
+ * @see "A New Scaling and Squaring Algorithm for the Matrix Exponential" (Al-Mohy & Higham, 2009),
+ *      SIAM J. Matrix Anal. Appl.
+ * @see "Functions of Matrices" (Higham, 2008), §10.3
  *
  * @tparam T Element type
  * @tparam N Matrix dimension
  * @param A Square matrix
  * @return exp(A), or damp::nullopt if the input is non-finite or the Padé solve fails
+ *
+ * @par Algorithm
+ * Al-Mohy and Higham's scaling and squaring: a Padé degree m ∈ {3, 5, 7, 9, 13} and a
+ * power-of-two scale s are chosen from the norms @f$ \|A^k\|_1^{1/k} @f$, then
+ * @f$ \exp(A) = \left(r_m(A/2^s)\right)^{2^s} @f$. The Padé step solves
+ * @f$ (V-U) R = V+U @f$ with `mat::solve`, with no explicit inverse. A triangular argument
+ * rewrites its diagonal from the scalar exponential while squaring, so a huge off-diagonal does
+ * not erase a small diagonal.
  */
 template<typename T, size_t N>
 [[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> expm(const Matrix<N, N, T>& A) {
@@ -945,42 +975,51 @@ template<typename T, size_t N>
 } // namespace detail
 
 /**
- * @brief Principal matrix square root by the real Schur method
+ * @brief Computes the principal square root of a matrix, the X with X·X = A, by the real Schur method.
  *
- * Computes the principal square root @f$ X = \sqrt{A} @f$ with @f$ X\cdot X = A @f$ and every
- * eigenvalue of X in the open right half-plane. A real Schur form @f$ A = Z T Z^\top @f$
- * of the balanced matrix D⁻¹AD (balancing, Hessenberg reduction, and Francis double-shift QR,
- * detail::real_schur as in compute_eigenvalues, with the permutation folded into Z; √A = D·√(D⁻¹AD)·D⁻¹, so graded units cost no accuracy) reduces the
- * problem to the quasi-triangular T: each 1×1 or 2×2 diagonal block has a closed-form root, and
- * each off-diagonal block of R solves a Sylvester equation of at most 4 unknowns,
- * @f[
- *   R_{ii} R_{ij} + R_{ij} R_{jj} = T_{ij} - \sum_{k=i+1}^{j-1} R_{ik} R_{kj},
- * @f]
- * after which @f$ X = Z R Z^\top @f$. The method is backward stable: the residual
- * @f$ \|X^2 - A\| @f$ is a small multiple of @f$ \varepsilon \|X\|^2 @f$, and the forward error
- * follows the condition number of the square root, not κ(A). Denman–Beavers, used here before
- * for real matrices, inverts iterates with condition κ(A), which failed in float once κ(A)
- * passed about 10⁴.
+ * The principal root has every eigenvalue in the open right half-plane. The residual
+ * @f$ \|X^2 - A\| @f$ is a small multiple of @f$ \varepsilon \|X\|^2 @f$, and graded units cost
+ * no accuracy. Returns damp::nullopt for a NaN or ±Inf entry, a real eigenvalue that is not
+ * positive (no real principal root, or A singular), a Schur form that did not converge, or a
+ * result whose residual @f$ \|X^2 - A\|_F @f$, taken on the balanced matrix, exceeds
+ * @f$ 64 N \varepsilon \|X\|_F^2 @f$.
  *
- * Returns damp::nullopt for a non-finite entry, a real eigenvalue that is not positive (no real
- * principal root; A singular), a Schur form that did not converge, or a result whose residual
- * ‖X² − A‖_F, taken on the balanced matrix, exceeds N·64·ε·‖X‖²_F.
+ * A `damp::complex` matrix takes the Denman–Beavers iteration instead, which returns
+ * damp::nullopt on a singular iterate or when it does not converge within 50 steps; its iterates
+ * carry the condition number κ(A).
  *
- * A damp::complex matrix has no Schur form here and takes the Denman–Beavers iteration
- * (detail::sqrtm_denman_beavers), which returns damp::nullopt on a singular iterate or when it
- * does not converge within 50 steps; its iterates carry the condition number κ(A).
+ * @code
+ * constexpr Matrix A{{4.0, 0.0}, {0.0, 9.0}};
+ * constexpr auto   X = mat::sqrt(A); // optional: {{2, 0}, {0, 3}}
+ * @endcode
  *
  * @note Compare with MATLAB®'s sqrtm(A).
+ * @warning Runs a Schur form (data-dependent iteration count): design-time analysis, not a tick.
  * @see "Computing real square roots of a real matrix" (Higham, 1987), Linear Algebra Appl. 88/89
- * @see Higham, "Functions of Matrices" (2008), §6.2 (Schur method) and Alg. 6.7, §6.3 (Denman–Beavers)
+ * @see "Functions of Matrices" (Higham, 2008), §6.2 (Schur method) and Alg. 6.7, §6.3 (Denman–Beavers)
  *
  * @tparam T float or double (real Schur method), or damp::complex thereof (Denman–Beavers iteration)
  * @tparam N Matrix dimension
  * @param A Square matrix (no eigenvalues on the closed negative real axis)
  * @return Principal √A, or damp::nullopt on failure
+ *
+ * @par Algorithm
+ * A real Schur form @f$ D^{-1} A D = Z T Z^\top @f$ of the balanced matrix (balancing, Hessenberg
+ * reduction, and Francis double-shift QR, as in `compute_eigenvalues`, with the permutation folded
+ * into Z) reduces the problem to the quasi-triangular T, and @f$ \sqrt{A} = D \sqrt{D^{-1} A D}\, D^{-1} @f$.
+ * Each 1×1 or 2×2 diagonal block of T has a closed-form root, and each off-diagonal block of R
+ * solves a Sylvester equation of at most 4 unknowns,
+ * @f[
+ *   R_{ii} R_{ij} + R_{ij} R_{jj} = T_{ij} - \sum_{k=i+1}^{j-1} R_{ik} R_{kj},
+ * @f]
+ * after which @f$ X = Z R Z^\top @f$. The method is backward stable, and the forward error
+ * follows the condition number of the square root, not κ(A), where the Denman–Beavers iteration
+ * inverts iterates of condition κ(A).
  */
 template<typename T, size_t N>
 [[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> sqrt(const Matrix<N, N, T>& A) {
+    // Denman–Beavers, used here before for real matrices too, failed in float once κ(A) passed
+    // about 10⁴; the Schur method does not depend on κ(A).
     if constexpr (damp::is_floating_point_v<T>) {
         return detail::sqrtm_real_schur(A);
     } else {
@@ -989,41 +1028,48 @@ template<typename T, size_t N>
 }
 
 /**
- * @brief Principal matrix logarithm via inverse scaling and squaring
+ * @brief Computes the principal matrix logarithm, the X with exp(X) = A, by inverse scaling and squaring.
  *
- * Computes @f$ X = \log(A) @f$ such that @f$ \exp(X) = A @f$ (principal branch).
- * Balances A first (an exact diagonal similarity by powers of two,
- * @f$ \log A = D \log(D^{-1} A D) D^{-1} @f$, as in sqrt()), so graded units cost no accuracy.
- * A real A that is not already within 1/2 of I (∞-norm) then takes the real Schur form
- * @f$ D^{-1} A D = Z T Z^\top @f$ once (detail::real_schur, as in sqrt(); its D comes from a
- * balance that first isolates the eigenvalues a permutation exposes), and the roots (sqrt()'s quasi-triangular recurrence)
- * and the series run on T: @f$ \log A = D Z \log(T) Z^\top D^{-1} @f$. A Schur form per root
- * repeats its roundoff at every step, amplified by @f$ 2^s @f$, and a rotation of a
- * near-identity matrix mixes ε·I into its small entries. A damp::complex A takes sqrt() of the
- * balanced matrix at each step.
- * The roots continue until @f$ \|A_{\mathrm{scaled}} - I\|_\infty \le 1/2 @f$, at most 20 (at
- * the cap the series still converges, since @f$ \rho(Z) \lesssim 10^{-3} @f$ after 20 roots),
- * and the result evaluates the Gregory (atanh) series
- * @f[
- *   \log(A) = 2 \sum_{k\ \mathrm{odd}} \frac{Z^k}{k},\quad Z = (A + I)^{-1}(A - I)
- * @f]
- * and multiplies by @f$ 2^s @f$. With @f$ \|Z\| \lesssim 1/3 @f$ the odd-power
- * series reaches double precision in about 15 terms; the plain
- * @f$ \log(I + X) @f$ Taylor series at @f$ \|X\| = 1/2 @f$ stalls near 10⁻⁸.
+ * The inverse of `expm()`: log(A_d) divided by the period gives back the continuous A of a
+ * sampled model, as MATLAB®'s d2c does. A must be invertible with no eigenvalues on the closed negative real
+ * axis. Graded units cost no accuracy. Returns damp::nullopt for a NaN or ±Inf entry, a Schur form
+ * that did not converge, or a square-root step that fails (an eigenvalue on the closed negative
+ * real axis, or a complex square root that does not converge).
  *
- * @p A must be invertible with no eigenvalues on the closed negative real axis.
- * Returns damp::nullopt for a non-finite entry, a Schur form that did not converge, or a
- * square-root step that fails (an eigenvalue on the closed negative real axis, or a complex
- * square root that does not converge).
+ * @code
+ * constexpr Matrix Ad{{0.5, 0.0}, {0.0, 0.25}};
+ * constexpr auto   X = mat::log(Ad); // optional: diag(−ln 2, −2 ln 2)
+ * @endcode
  *
  * @note Compare with MATLAB®'s logm(A).
- * @see Higham, "Functions of Matrices" (2008), §11, §11.5 (inverse scaling and squaring, Schur)
+ * @warning Runs a Schur form and repeated square roots (data-dependent iteration count):
+ *          design-time analysis, not a tick.
+ * @see "Functions of Matrices" (Higham, 2008), §11, §11.5 (inverse scaling and squaring, Schur)
  * @see sqrt() for the square-root step
  *
  * @tparam T Element type (real or damp::complex)
  * @tparam N Matrix dimension
  * @param A Square matrix
  * @return Principal log(A), or damp::nullopt on failure
+ *
+ * @par Algorithm
+ * A is balanced first, an exact diagonal similarity by powers of two,
+ * @f$ \log A = D \log(D^{-1} A D) D^{-1} @f$, as in `sqrt()`. A real A that is not already within
+ * 1/2 of I (∞-norm) then takes the real Schur form @f$ D^{-1} A D = Z T Z^\top @f$ once (its D
+ * comes from a balance that first isolates the eigenvalues a permutation exposes), and the roots
+ * (`sqrt()`'s quasi-triangular recurrence) and the series run on T:
+ * @f$ \log A = D Z \log(T) Z^\top D^{-1} @f$. A Schur form per root would repeat its roundoff at
+ * every step, amplified by @f$ 2^s @f$, and a rotation of a near-identity matrix mixes ε·I into its
+ * small entries. A `damp::complex` A takes `sqrt()` of the balanced matrix at each step. The roots
+ * continue until @f$ \|A_{\mathrm{scaled}} - I\|_\infty \le 1/2 @f$, at most 20 (at the cap the
+ * series still converges, since @f$ \rho(Z) \lesssim 10^{-3} @f$ after 20 roots), and the result
+ * evaluates the Gregory (atanh) series
+ * @f[
+ *   \log(A) = 2 \sum_{k\ \mathrm{odd}} \frac{Z^k}{k},\quad Z = (A + I)^{-1}(A - I)
+ * @f]
+ * and multiplies by @f$ 2^s @f$. With @f$ \|Z\| \lesssim 1/3 @f$ the odd-power series reaches
+ * double precision in about 15 terms, where the plain @f$ \log(I + X) @f$ Taylor series at
+ * @f$ \|X\| = 1/2 @f$ stalls near 10⁻⁸.
  */
 template<typename T, size_t N>
 [[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> log(const Matrix<N, N, T>& A) {
@@ -1112,11 +1158,12 @@ template<typename T, size_t N>
 }
 
 /**
- * @brief Integer matrix power via binary exponentiation
+ * @brief Raises a square matrix to an integer power by repeated squaring.
  *
- * Computes @f$ A^p @f$. For @f$ p < 0 @f$, returns @f$ (A^{-1})^{|p|} @f$: inverting A first
- * costs a condition number κ(A), where inverting @f$ A^{|p|} @f$ would cost up to
- * @f$ \kappa(A)^{|p|} @f$. Returns damp::nullopt if A is singular — no identity fallback.
+ * Computes @f$ A^p @f$ in about 2·log₂|p| products; p = 0 gives I. For @f$ p < 0 @f$, returns
+ * @f$ (A^{-1})^{|p|} @f$: inverting A first costs a condition number κ(A), where inverting
+ * @f$ A^{|p|} @f$ would cost up to @f$ \kappa(A)^{|p|} @f$. Returns damp::nullopt for p < 0 and
+ * a singular A.
  *
  * @note Compare with MATLAB®'s mpower(A, p) for integer @p p.
  *
@@ -1162,32 +1209,35 @@ template<typename T, size_t N, typename I>
 }
 
 /**
- * @brief Matrix power Aᵖ with a real exponent, via exp(p log(A))
+ * @brief Raises a square matrix to a real power, Aᵖ = exp(p·log(A)).
  *
- * An exponent within default_tol of the nearest integer (from either side) reduces to the
- * integer @ref pow path. Other exponents require a successful principal logarithm:
+ * An exponent within `default_tol` of the nearest integer (from either side) takes the integer
+ * `pow`, with no logarithm. Other exponents need the principal logarithm, so A must have no
+ * eigenvalue on the closed negative real axis:
  * @f[
  *   A^p = \exp\bigl(p\,\log(A)\bigr)
  * @f]
  *
  * @note Compare with MATLAB®'s mpower(A, p).
+ * @warning A non-integer p runs `log()`'s Schur form (data-dependent iteration count):
+ *          design-time analysis, not a tick.
  * @see log(), expm()
  *
  * @tparam T Element type
  * @tparam N Matrix dimension
  * @param A Square matrix (real or damp::complex)
  * @param p Real exponent, of A's real scalar type (not deduced: a double literal works on a float matrix)
- * @return Aᵖ, or damp::nullopt if @ref log or @ref expm fails (or integer inverse fails)
+ * @return Aᵖ, or damp::nullopt if `log()` or `expm()` fails, or p is a negative integer and A is singular
  */
 template<typename T, size_t N>
 [[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> pow(const Matrix<N, N, T>& A, damp::type_identity_t<scalar_type_t<T>> p) {
-    using R = scalar_type_t<T>;
+    using real_t = scalar_type_t<T>;
     // Integer case (constexpr-safe, no std::modf). Casting an out-of-range
     // value to int is UB, so only exponents inside int's range take this path.
-    constexpr R int_limit = static_cast<R>(damp::numeric_limits<int>::max() / 2);
+    constexpr real_t int_limit = static_cast<real_t>(damp::numeric_limits<int>::max() / 2);
     if (damp::abs(p) < int_limit) {
-        const R nearest = damp::floor(p + static_cast<R>(0.5));
-        if (damp::abs(p - nearest) < default_tol<R>()) {
+        const real_t nearest = damp::floor(p + static_cast<real_t>(0.5));
+        if (damp::abs(p - nearest) < default_tol<real_t>()) {
             return pow(A, static_cast<int>(nearest));
         }
     }
@@ -1295,70 +1345,80 @@ template<typename T, size_t N>
 } // namespace detail
 
 /**
- * @brief Compute sin(A) and cos(A) together via scaling and double-angle reconstruction
+ * @brief Computes sin(A) and cos(A) together, for about the cost of one.
  *
- * More efficient than calling sin() and cos() separately — computes both
- * with one scaling pass and shared Taylor series evaluation.
+ * One scaling and one shared Taylor series give both, where `sin()` and `cos()` called separately
+ * repeat them. A NaN or ±Inf entry gives a non-finite result; there is no optional to test.
  *
- * Scales A down so ||A/2ˢ|| ≤ 0.5 (where the Taylor series converges
- * accurately), then recovers via repeated double-angle formulas:
+ * @code
+ * constexpr Matrix A{{0.0, 1.0}, {-1.0, 0.0}};
+ * constexpr auto   sc = mat::sincos(A); // sc.sin is sin(A), sc.cos is cos(A)
+ * const auto [S, C] = mat::sincos(A);  // or both by position, sine first
+ * @endcode
  *
- *     sin(2A) = 2·sin(A)·cos(A)
- *     cos(2A) = 2·cos²(A) − I
- *
- * Since sin(A) and cos(A) are polynomials in A, they commute with each other,
- * so the scalar double-angle formulas apply directly. A non-finite ‖A‖∞ gives a
- * non-finite result.
- *
- * @see Higham, "Functions of Matrices" (2008), §12.3
+ * @see "Functions of Matrices" (Higham, 2008), §12.3
  *
  * @param A Square matrix
- * @return {sin(A), cos(A)}
+ * @return sin(A) and cos(A), `.sin` and `.cos`, as the scalar `damp::sincos` returns them
+ *
+ * @par Algorithm
+ * A is scaled down so @f$ \|A/2^s\|_\infty \le 1/2 @f$, where the Taylor series converges
+ * accurately, and the result is recovered by s steps of the double-angle formulas
+ * @f[
+ *   \sin(2A) = 2 \sin(A) \cos(A), \qquad \cos(2A) = 2 \cos^2(A) - I.
+ * @f]
+ * Since sin(A) and cos(A) are polynomials in A, they commute with each other, so the scalar
+ * double-angle formulas apply directly.
  */
 template<typename T, size_t N>
-[[nodiscard]] constexpr damp::pair<Matrix<N, N, T>, Matrix<N, N, T>> sincos(const Matrix<N, N, T>& A) {
+constexpr SinCos<Matrix<N, N, T>> sincos(const Matrix<N, N, T>& A) {
     const auto p = detail::trig_pair(A, T{-1}, true);
-    return {p.odd, p.even};
+    return {.sin = p.odd, .cos = p.even};
 }
 
 /**
- * @brief Matrix sine via scaling and double-angle reconstruction
+ * @brief Computes the matrix sine sin(A) by scaling and the double-angle formulas.
+ *
+ * A NaN or ±Inf entry gives a non-finite result.
  *
  * @note Compare with MATLAB®'s funm(A, @@sin).
  * @see sincos() to compute both sin(A) and cos(A) in one call
- * @see Higham, "Functions of Matrices" (2008), §12.3
+ * @see "Functions of Matrices" (Higham, 2008), §12.3
  *
  * @param A Square matrix
  * @return Matrix sine sin(A)
  */
 template<typename T, size_t N>
-[[nodiscard]] constexpr Matrix<N, N, T> sin(const Matrix<N, N, T>& A) {
-    return sincos(A).first;
+constexpr Matrix<N, N, T> sin(const Matrix<N, N, T>& A) {
+    return sincos(A).sin;
 }
 
 /**
- * @brief Matrix cosine via scaling and double-angle reconstruction
+ * @brief Computes the matrix cosine cos(A) by scaling and the double-angle formula.
  *
- * cos(2X) = 2·cos²(X) − I needs no sine, so the sine series and its doubling are skipped.
+ * cos(2X) = 2·cos²(X) − I needs no sine, so the sine series and its doubling are skipped. A NaN
+ * or ±Inf entry gives a non-finite result.
  *
  * @note Compare with MATLAB®'s funm(A, @@cos).
  * @see sincos() to compute both sin(A) and cos(A) in one call
- * @see Higham, "Functions of Matrices" (2008), §12.3
+ * @see "Functions of Matrices" (Higham, 2008), §12.3
  *
  * @param A Square matrix
  * @return Matrix cosine cos(A)
  */
 template<typename T, size_t N>
-[[nodiscard]] constexpr Matrix<N, N, T> cos(const Matrix<N, N, T>& A) {
+constexpr Matrix<N, N, T> cos(const Matrix<N, N, T>& A) {
     return detail::trig_pair(A, T{-1}, false).even;
 }
 
 /**
- * @brief Matrix hyperbolic sine sinh(A) = (exp(A) − exp(−A))/2
+ * @brief Computes the matrix hyperbolic sine sinh(A) = (exp(A) − exp(−A))/2.
  *
  * For ‖A‖∞ ≤ 1/2, the Taylor series, so a small A keeps its relative accuracy where the
  * exponential difference would cancel; for a larger A, (expm(A) − expm(−A))/2, which does
- * not cancel there and keeps expm's accuracy.
+ * not cancel there and keeps expm's accuracy. Where `expm()` fails, the series with the
+ * double-angle formulas gives the result instead, less accurately for a large A; a NaN or ±Inf
+ * entry carries into the result.
  *
  * @note Compare with MATLAB®'s funm(A, @@sinh).
  * @see expm(), cosh()
@@ -1367,14 +1427,16 @@ template<typename T, size_t N>
  * @return sinh(A)
  */
 template<typename T, size_t N>
-[[nodiscard]] constexpr Matrix<N, N, T> sinh(const Matrix<N, N, T>& A) {
+constexpr Matrix<N, N, T> sinh(const Matrix<N, N, T>& A) {
     return detail::hyperbolic_pair(A, true).odd;
 }
 
 /**
- * @brief Matrix hyperbolic cosine cosh(A) = (exp(A) + exp(−A))/2
+ * @brief Computes the matrix hyperbolic cosine cosh(A) = (exp(A) + exp(−A))/2.
  *
- * For ‖A‖∞ ≤ 1/2, the even Taylor series; for a larger A, (expm(A) + expm(−A))/2.
+ * For ‖A‖∞ ≤ 1/2, the even Taylor series; for a larger A, (expm(A) + expm(−A))/2. Where `expm()`
+ * fails, the series with the double-angle formula gives the result instead, less accurately for a
+ * large A; a NaN or ±Inf entry carries into the result.
  *
  * @note Compare with MATLAB®'s funm(A, @@cosh).
  * @see expm(), sinh()

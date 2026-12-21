@@ -7,8 +7,7 @@
 
 /**
  * @file disk_margin.hpp
- * @brief Disk margins: the simultaneous gain and phase variation a loop tolerates, SISO and loop-at-a-time MIMO (host-only)
- */
+ * @brief Computes disk margins, the gain and phase variation a loop tolerates at once, SISO and loop-at-a-time MIMO. */
 
 #include <cstddef>
 #include <limits>
@@ -26,7 +25,7 @@ namespace damp {
 namespace analysis {
 
 /**
- * @brief Disk margin of a SISO loop: the disk size α and the gain and phase margins it guarantees
+ * @brief Holds the disk margin of a SISO loop: the disk size α, and the gain and phase margins it guarantees together.
  *
  * The loop stays stable for every multiplicative perturbation f of L inside the disk
  * D(α, σ) = { (1 + (1−σ)δ/2) / (1 − (1+σ)δ/2) : |δ| < α }: gain variations in
@@ -46,7 +45,7 @@ struct [[nodiscard]] DiskMarginResult {
 };
 
 /**
- * @brief Loop-at-a-time disk margins of a square MIMO loop: one SISO disk margin per channel
+ * @brief Holds the loop-at-a-time disk margins of a square MIMO loop, one SISO disk margin per channel.
  *
  * channel[i] is the disk margin of loop i broken with the other loops closed, so it holds for
  * a perturbation in that channel alone.
@@ -123,7 +122,7 @@ template<size_t NX, size_t N, typename T>
 } // namespace detail
 
 /**
- * @brief Disk margin of a SISO loop L under unity negative feedback
+ * @brief Computes the disk margin of a SISO loop L under negative feedback: the gain and phase it tolerates varying together.
  *
  * With S = 1/(1 + L), the loop tolerates every perturbation in the disk D(α, σ) up to
  * @f[
@@ -144,8 +143,8 @@ template<size_t NX, size_t N, typename T>
  * missed. A nominal closed loop that is not stable, or 1 + D = 0, has no disk margin:
  * @c alpha = 0, @c stable = false.
  *
- * @note Compare with MATLAB®'s DM = diskmargin(L, sigma): DiskMargin, GainMargin, PhaseMargin
- *,       and Frequency. matlab::diskmargin is the alias.
+ * @note Compare with MATLAB®'s DM = diskmargin(L, sigma): DiskMargin, GainMargin, PhaseMargin,
+ *       and Frequency. matlab::diskmargin is the alias.
  * @see "An Introduction to Disk Margins" (Seiler, Packard & Gahinet, 2020), IEEE Control
  *      Systems Magazine 40(5), https://doi.org/10.1109/MCS.2020.3005277
  * @see loop_at_a_time_disk_margin() for a MIMO loop
@@ -167,7 +166,7 @@ constexpr DiskMarginResult<T> disk_margin(const StateSpace<NX, 1, 1, T, NW, NV>&
 }
 
 /**
- * @brief Loop-at-a-time disk margins of a square MIMO loop L under unity negative feedback
+ * @brief Computes the disk margin of each channel of a square MIMO loop L, broken one at a time with the others closed.
  *
  * Breaking loop i with the others closed leaves the SISO loop @f$ L_i @f$ with
  * @f$ 1/(1 + L_i) = S_{ii} @f$, the i-th diagonal entry of @f$ S = (I + L)^{-1} @f$. Each

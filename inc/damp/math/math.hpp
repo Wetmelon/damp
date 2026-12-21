@@ -7,19 +7,44 @@
 
 /**
  * @file math.hpp
- * @brief Public scalar math: dispatches between compile-time and runtime paths.
+ * @brief Computes the scalar math functions, `damp::sin` to `damp::sqrt`, at compile time in a design and at run time through your math backend.
  *
- * Each function uses std::is_constant_evaluated() to choose:
- * - At compile time: the constexpr series / Newton-Raphson bodies in
- *   constexpr_math.hpp (necessary for consteval design functions).
- * - At runtime: MathBackend\<T\> (platform-specific or the std:: fallback).
+ * Call `damp::sin`, `damp::sqrt`, and the rest of this header in place of `std::`'s. Each one runs at
+ * compile time, in a `constexpr` design, and at run time, in a tick, through the math backend your
+ * profile picks: `std::` (`<cmath>`) by default, Damp's own `float` and `double` kernels, a series with
+ * no libm, or a target's own (docs/configuration.md, "Math backends"). Each is a template on its
+ * argument, `float` or `double`, and returns that type.
  *
- * This keeps consteval design code working while runtime controllers get full
- * hardware-math performance. Shared domain guards (asin/acos clamping, fmod's
- * divide-by-zero) live in the dispatcher so both paths agree by construction.
+ * @par Example
+ * @code
+ * constexpr double kTs = 0.001;
+ * constexpr double kPole = damp::exp(-2.0 * numbers::pi_v<double> * 20.0 * kTs); // a 20 Hz pole at Ts, at compile time
  *
- * @see constexpr_math.hpp for the compile-time implementations
- * @see math_backend.hpp for backend selection via damp_profile.hpp
+ * float heading_error(float heading, float target) {
+ *     return damp::wrap_pi(target - heading); // in a tick, through the backend: the short way round, in [−π, π)
+ * }
+ * @endcode
+ *
+ * Angles are in radians in every call but `sincos_turns`, which takes turns. `wrap_pi` and
+ * `wrap_two_pi` fold an angle into one turn, and `rad2deg`, `deg2rad`, `mag2db`, and `db2mag` convert
+ * units.
+ *
+ * The domain guards are in this header, ahead of either path, so a design and its tick agree at the
+ * edges, where `<cmath>` would return a NaN or an infinity, which `-ffast-math` does not handle:
+ * `sqrt`, `log`, and `log10` of a value outside their domain return 0, `asin` and `acos` clamp their
+ * argument to [−1, 1], `fmod` by 0 returns 0, and `exp` and `pow` saturate at the largest finite
+ * value. Test a value with `damp::isfinite`, `finite_positive`, or `finite_non_negative`, which
+ * read the bit pattern and hold under `-ffast-math`, where `std::isfinite` may be folded to true.
+ *
+ * At compile time each function is within a few ulp (`float` within 4, `double` about 1) on every
+ * backend, so a design gives the same gains on the host and on the target. At run time the accuracy
+ * and the cost are the backend's: the C library's on the default `std::` backend.
+ *
+ * @par Algorithm
+ * Each function asks `std::is_constant_evaluated()`. At compile time it runs Damp's series and
+ * Newton–Raphson bodies (constexpr_math.hpp), which a `constexpr` design needs: `<cmath>`'s
+ * functions are not `constexpr`. At run time it calls `MathBackend<T>`, bound from the profile's macros
+ * (math_backend.hpp). The guards above run before either path, so both agree by construction.
  */
 
 
@@ -30,11 +55,11 @@
 namespace damp {
 
 /**
- * @brief Square root.
+ * @brief Returns the square root √x, and 0 for x < 0.
  *
- * Domain x < 0 is guarded before the compile/runtime dispatch so both paths
- * return 0 (NaN is unavailable under -ffinite-math-only / constant evaluation).
- * For x ≥ 0: compile-time Newton-Raphson, runtime MathBackend\<T\>::sqrt.
+ * A negative x returns 0 on both paths, since a NaN cannot be tested under `-ffinite-math-only`
+ * or formed in constant evaluation. For x ≥ 0: Newton–Raphson at compile time, the backend's
+ * `sqrt` at run time.
  *
  * @tparam T Numeric type (floating-point)
  */
@@ -50,7 +75,7 @@ constexpr T sqrt(T x) {
 }
 
 /**
- * @brief Absolute value, |x|.
+ * @brief Returns the absolute value |x|.
  * @tparam T Numeric type
  */
 template<typename T>
@@ -62,11 +87,11 @@ constexpr T abs(T x) {
 }
 
 /**
- * @brief Euclidean distance hypot(x, y) = √(x² + y²), without overflow.
+ * @brief Returns √(x² + y²), the length of the vector (x, y), without overflow in the squares.
  *
- * Scales by the larger magnitude before squaring, so it stays finite when x² or
- * y² would overflow (and is exact at the axes). Backend-independent — built on
- * damp::sqrt/abs, so the same body serves compile and run time.
+ * Scales by the larger magnitude before squaring, so it stays finite where x² or y² would
+ * overflow, and is exact on the axes. The same body runs at compile time and at run time, on
+ * `damp::sqrt` and `damp::abs`.
  *
  * @note Compare with MATLAB®'s hypot(x, y).
  * @tparam T Numeric type (floating-point)
@@ -84,7 +109,7 @@ constexpr T hypot(T x, T y) {
 }
 
 /**
- * @brief Cube root (preserves sign for negative x).
+ * @brief Returns the cube root ∛x, negative for a negative x.
  * @tparam T Numeric type (floating-point)
  */
 template<typename T>
@@ -96,7 +121,7 @@ constexpr T cbrt(T x) {
 }
 
 /**
- * @brief Two-argument arctangent, atan2(y, x) ∈ [−π, π].
+ * @brief Returns the angle of the point (x, y) from the x axis, atan2(y, x), in [−π, π] rad.
  * @note Compare with MATLAB®'s atan2(y, x).
  * @tparam T Numeric type (floating-point)
  */
@@ -109,7 +134,7 @@ constexpr T atan2(T y, T x) {
 }
 
 /**
- * @brief Single-argument arctangent ∈ (−π/2, π/2).
+ * @brief Returns the arctangent of x, in (−π/2, π/2) rad.
  * @tparam T Numeric type (floating-point)
  */
 template<typename T>
@@ -121,9 +146,11 @@ constexpr T atan(T x) {
 }
 
 /**
- * @brief Arcsine ∈ [−π/2, π/2]. Input is clamped to [−1, 1] in both paths so
- *        behavior matches at compile and run time (std::asin would return NaN
- *        for |x| > 1).
+ * @brief Returns the arcsine of x, in [−π/2, π/2] rad, with x clamped to [−1, 1].
+ *
+ * The clamp is the same at compile time and at run time, where `std::asin` would return NaN for
+ * |x| > 1.
+ *
  * @tparam T Numeric type (floating-point)
  */
 template<typename T>
@@ -142,7 +169,11 @@ constexpr T asin(T x) {
 }
 
 /**
- * @brief Arccosine ∈ [0, π]. Input is clamped to [−1, 1] in both paths.
+ * @brief Returns the arccosine of x, in [0, π] rad, with x clamped to [−1, 1].
+ *
+ * The clamp is the same at compile time and at run time, where `std::acos` would return NaN for
+ * |x| > 1.
+ *
  * @tparam T Numeric type (floating-point)
  */
 template<typename T>
@@ -160,7 +191,7 @@ constexpr T acos(T x) {
 }
 
 /**
- * @brief Cosine.
+ * @brief Returns the cosine of an angle x in radians.
  * @tparam T Numeric type (floating-point)
  * @param x Angle in radians
  */
@@ -173,7 +204,7 @@ constexpr T cos(T x) {
 }
 
 /**
- * @brief Sine.
+ * @brief Returns the sine of an angle x in radians.
  * @tparam T Numeric type (floating-point)
  * @param x Angle in radians
  */
@@ -287,11 +318,11 @@ constexpr T tan(T x) {
 }
 
 /**
- * @brief Exponential function.
+ * @brief Returns eˣ, saturated at the largest finite value where it would overflow.
  *
- * Compile time: ln2 argument reduction + Taylor series, with over/underflow
- * saturated to max() / 0 (no ±inf — the library builds under -ffinite-math-only).
- * Runtime: MathBackend\<T\>::exp, with overflow saturated to max() the same way.
+ * Neither path returns an infinity, which `-ffinite-math-only` does not handle: an overflow gives
+ * `numeric_limits<T>::max()`, and an underflow 0. At compile time, a reduction by ln 2 and a
+ * Taylor series; at run time, the backend's `exp`.
  *
  * @tparam T Numeric type (floating-point)
  */
@@ -305,11 +336,11 @@ constexpr T exp(T x) {
 }
 
 /**
- * @brief Natural logarithm.
+ * @brief Returns the natural logarithm ln x, and 0 for x ≤ 0.
  *
- * Domain x ≤ 0 is guarded before the compile/runtime dispatch so both paths
- * return 0 (NaN/−inf unavailable under -ffinite-math-only / constant evaluation).
- * For x > 0: compile-time atanh series, runtime MathBackend\<T\>::log.
+ * An x ≤ 0 returns 0 on both paths, since NaN and −∞ cannot be tested under
+ * `-ffinite-math-only` or formed in constant evaluation. For x > 0: an atanh series at compile
+ * time, the backend's `log` at run time.
  *
  * @tparam T Numeric type (floating-point)
  */
@@ -328,13 +359,12 @@ template<typename T>
 constexpr T floor(T x);
 
 /**
- * @brief Power function with a real exponent, base^exponent.
+ * @brief Returns @p base to a real power @p exponent, and 0 where that is not a real number.
  *
- * Domain guards (before dispatch, both paths): exponent == 0 → 1; base == 0, or
- * base < 0 with a non-integral exponent, → 0. A negative base with an integral
- * exponent keeps its sign, as std::pow. Otherwise compile-time
- * exp(exponent · ln|base|), runtime MathBackend\<T\>::pow, with overflow saturated
- * to ±max().
+ * The same on both paths: an exponent of 0 gives 1; a base of 0, or a negative base with an
+ * exponent that is not whole, gives 0. A negative base with a whole exponent keeps its sign, as
+ * `std::pow` does. Otherwise exp(exponent · ln|base|) at compile time and the backend's `pow` at run
+ * time, an overflow saturated at ±`numeric_limits<T>::max()`.
  *
  * The exponent takes the type of @p base (it does not take part in deduction), so
  * a float base with a double exponent stays on this overload. Pass an integer
@@ -363,14 +393,12 @@ constexpr T pow(T base, damp::type_identity_t<T> exponent) {
 }
 
 /**
- * @brief Integer power, base^up, via binary exponentiation.
+ * @brief Returns @p base to a whole power @p up, by binary exponentiation.
  *
- * Exact and backend-independent (the same implementation at compile and run
- * time), so it is not routed through MathBackend. base == 0 returns 0 for any
- * exponent (including negative — no ±inf under -ffinite-math-only). A result
- * past the finite range saturates to ±max(), and a negative power whose
- * magnitude would exceed max() returns 0; no intermediate overflows, so this
- * holds in constant evaluation too.
+ * The same body runs at compile time and at run time, on no backend. A base of 0 returns 0 for any
+ * exponent, a negative one included, since no infinity is returned. A result past the finite range
+ * saturates at ±`numeric_limits<T>::max()`, and a negative power whose magnitude would pass it
+ * returns 0; no intermediate product overflows, so this holds in constant evaluation too.
  *
  * @tparam T Floating-point type
  * @tparam I Integer type of the exponent
@@ -429,7 +457,7 @@ constexpr T pow(T base, I up) {
 }
 
 /**
- * @brief Floor — largest integer ≤ x.
+ * @brief Returns the largest integer ≤ x.
  * @tparam T Numeric type (floating-point)
  */
 template<typename T>
@@ -441,7 +469,7 @@ constexpr T floor(T x) {
 }
 
 /**
- * @brief Ceiling — smallest integer ≥ x.
+ * @brief Returns the smallest integer ≥ x.
  * @tparam T Numeric type (floating-point)
  */
 template<typename T>
@@ -453,10 +481,10 @@ constexpr T ceil(T x) {
 }
 
 /**
- * @brief Round to nearest integer; ties to even (IEEE default / `FE_TONEAREST`).
+ * @brief Rounds x to the nearest integer, ties to even.
  *
- * Compile-time path and freestanding series backend use the same policy as the
- * hosted runtime backends (`std::nearbyint`, `fast_nearbyint`).
+ * Every backend and the compile-time path round the same way, as `std::nearbyint` does in the
+ * default rounding mode, `FE_TONEAREST`.
  *
  * @tparam T Numeric type (floating-point)
  */
@@ -469,10 +497,9 @@ constexpr T nearbyint(T x) {
 }
 
 /**
- * @brief Floating-point remainder, x − y·trunc(x/y) (sign of x), matching
- *        std::fmod's truncated-quotient convention.
+ * @brief Returns the remainder of x / y with the sign of x, x − y·trunc(x/y), as `std::fmod` does.
  *
- * y == 0 is guarded in both paths and returns 0 rather than std::fmod's NaN.
+ * A y of 0 returns 0 on both paths, where `std::fmod` returns NaN.
  *
  * @tparam T Numeric type (floating-point)
  */
@@ -488,10 +515,10 @@ constexpr T fmod(T x, T y) {
 }
 
 /**
- * @brief Base-10 logarithm, log10(x) = ln(x) / ln(10).
+ * @brief Returns the base-10 logarithm log₁₀ x, and 0 for x ≤ 0.
  *
- * Domain x ≤ 0 is guarded before the compile/runtime dispatch so both paths
- * return 0. For x > 0: compile-time ln(x)/ln(10), runtime MathBackend\<T\>::log10.
+ * An x ≤ 0 returns 0 on both paths. For x > 0: ln(x)/ln(10) at compile time, the backend's
+ * `log10` at run time.
  *
  * @tparam T Numeric type (floating-point)
  */
@@ -507,10 +534,9 @@ constexpr T log10(T x) {
 }
 
 /**
- * @brief Sign function — −1 if val < 0, 1 if val > 0, 0 if val == 0.
+ * @brief Returns the sign of @p val as an int: −1, 0, or 1.
  *
- * Backend-independent (pure comparisons), so it is not routed through
- * MathBackend.
+ * It compares, and calls no backend.
  */
 template<typename T>
 constexpr int sgn(T val) {
@@ -536,6 +562,9 @@ template<typename T>
 /**
  * @brief smooth_sign()'s quintic on u = x/w clamped to [−1, 1], given @p x and 1/w: exactly ±1 at
  *        and past the band's edges, since s(±1) = ±8/8
+ *
+ * A law that smooths its sign by one width every tick checks the width and forms 1/w where the
+ * width is set, then calls this (STSMCController): no test and no division in its tick.
  */
 template<typename T>
 [[nodiscard]] constexpr T smooth_sign_scaled(T x, T inv_width) {
@@ -547,17 +576,13 @@ template<typename T>
 } // namespace detail
 
 /**
- * @brief Smoothed sign: an odd quintic through ±@p width, exactly ±1 outside it.
+ * @brief Returns a smoothed sign of x: an odd quintic through ±@p width, exactly ±1 outside it.
  *
  * @f$ s(u) = \tfrac{u}{8}(15 - 10u^2 + 3u^4) @f$ on @f$ u = x/w \in [-1, 1] @f$: value ±1 and
  * zero first and second derivatives at the band edges (C²), slope 15/(8w) through zero.
  * Unlike tanh or x/(|x|+ε) it reaches ±1 exactly, so outside the band it is the true sign,
- * and it costs a few multiplies. @p width ≤ 0, not finite, or subnormal (too small to invert)
- * gives the plain sign.
- *
- * A law that smooths its sign by one width every tick checks the width and forms 1/w where the
- * width is set, then calls detail::smooth_sign_scaled (STSMCController): no test and no division
- * in its tick.
+ * and it costs a few multiplies, a test of @p width, and one division. A @p width ≤ 0, not
+ * finite, or subnormal (too small to invert) gives the plain sign.
  */
 template<typename T>
 [[nodiscard]] constexpr T smooth_sign(T x, T width) {
@@ -568,7 +593,7 @@ template<typename T>
 }
 
 /**
- * @brief Copy sign — magnitude of @p mag with the sign of @p sgn_src.
+ * @brief Returns the magnitude of @p mag with the sign of @p sgn_src.
  * @tparam T Numeric type (floating-point)
  */
 template<typename T>
@@ -580,13 +605,12 @@ constexpr T copysign(T mag, T sgn_src) {
 }
 
 /**
- * @brief Finiteness test — false for NaN and ±∞.
+ * @brief Tests whether x is finite: false for NaN and ±∞, under `-ffast-math` too.
  *
- * Always uses IEEE-754 exponent bit inspection (`detail::isfinite`), not
- * `std::isfinite` and not a pure FP comparison. Correct at compile time and at
- * runtime even under `-ffast-math` / `-ffinite-math-only` (where libm
- * `isfinite` is allowed to be a no-op). Divergence guards that only care about
- * large finite values should still use a magnitude bound.
+ * It reads the IEEE 754 exponent bits, at compile time and at run time, where `std::isfinite` and
+ * a comparison may be folded away under `-ffast-math` or `-ffinite-math-only`. A guard that
+ * refuses a value tests it with this, `finite_positive`, or `finite_non_negative`. A guard against
+ * values that are large but finite still needs a bound on the magnitude.
  *
  * @tparam T Numeric type (floating-point)
  */
@@ -596,10 +620,10 @@ constexpr bool isfinite(T x) {
 }
 
 /**
- * @brief True if @p x is finite and strictly greater than zero.
+ * @brief Tests whether @p x is finite and greater than 0.
  *
- * Validation helper for design configs (cutoff frequencies, durations,
- * amplitudes, sample periods, …).
+ * The check a design makes on a cutoff frequency, a duration, an amplitude, or a sample time,
+ * under `-ffast-math` too.
  *
  * @tparam T Numeric type (floating-point)
  */
@@ -609,7 +633,7 @@ template<typename T>
 }
 
 /**
- * @brief True if @p x is finite and non-negative (x ≥ 0).
+ * @brief Tests whether @p x is finite and at least 0.
  *
  * @tparam T Numeric type (floating-point)
  */
@@ -634,7 +658,7 @@ template<typename A>
 } // namespace detail
 
 /**
- * @brief Magnitude to decibels, 20·log10(mag).
+ * @brief Converts a magnitude to decibels, 20·log₁₀(mag).
  * @note Compare with MATLAB®'s mag2db(mag).
  * @tparam T Numeric type (floating-point)
  * @return 20·log10(mag); −max() (the finite stand-in for −∞) for mag ≤ 0
@@ -649,7 +673,7 @@ constexpr T mag2db(T mag) {
 }
 
 /**
- * @brief Decibels to magnitude, 10^(db/20).
+ * @brief Converts decibels to a magnitude, 10^(db/20).
  * @note Compare with MATLAB®'s db2mag(db).
  * @tparam T Numeric type (floating-point)
  */
@@ -660,7 +684,7 @@ constexpr T db2mag(T db) {
 }
 
 /**
- * @brief Radians to degrees, rad·180/π.
+ * @brief Converts radians to degrees, rad·180/π.
  * @note Compare with MATLAB®'s rad2deg(rad).
  * @tparam T Numeric type (floating-point)
  */
@@ -671,7 +695,7 @@ constexpr T rad2deg(T rad) {
 }
 
 /**
- * @brief Degrees to radians, deg·π/180.
+ * @brief Converts degrees to radians, deg·π/180.
  * @note Compare with MATLAB®'s deg2rad(deg).
  * @tparam T Numeric type (floating-point)
  */
@@ -682,13 +706,13 @@ constexpr T deg2rad(T deg) {
 }
 
 /**
- * @brief Wrap @p x into the half-open interval [min, max) (period max − min).
+ * @brief Folds @p x into the half-open interval [min, max), whose width max − min is the period.
  *
- * Round-to-nearest reduction about the interval midpoint: `x − range·nearbyint((x
- * − mid)·(1/range))`. For the common angle case `wrap(θ, −π, π)` this is the cheap
- * phase-reduction kernel — when the bounds are compile-time constants (e.g. ±π)
- * the reciprocal is one too, with or without -ffast-math, so the inlined form is one
- * multiply by it plus one round-to-nearest, with no runtime divide.
+ * It rounds about the interval's midpoint:
+ * `x − range·nearbyint((x − mid)·(1/range))`.
+ * For an angle, `wrap(θ, −π, π)`, it is the cheap phase reduction: where the bounds are
+ * compile-time constants, such as ±π, the reciprocal is one too, with or without `-ffast-math`, so
+ * the inlined form is one multiply and one round to nearest, with no division at run time.
  *
  * Once ulp(x) approaches the period (|x| ≳ range/ε) the product above no longer
  * holds the remainder; the result then falls back to the exact remainder of x
@@ -729,12 +753,12 @@ constexpr T wrap(T x, T min, T max) noexcept {
 }
 
 /**
- * @brief Wrap an angle to [−π, π)
+ * @brief Folds an angle into [−π, π).
  *
- * Shortest-arc residual / signed phase error: heading innovation, PLL angle
- * error, joint nearest-branch, motor electrical angle when a bipolar wrap is
- * preferred. For a *stored* PLL phase that locks near 0, prefer @ref wrap_two_pi
- * so the discontinuity sits at a full turn rather than at ±π (180°).
+ * The signed error the short way round: a heading's innovation, a PLL's phase error, a joint's
+ * nearest branch, or a motor's electrical angle where a range about 0 suits. For a stored phase
+ * that locks near 0, prefer `wrap_two_pi`, so the seam sits at a full turn rather than at ±π (180°).
+ * An angle integrated over many turns is better kept in turns, as a `TurnPhase`.
  *
  * @note Compare with MATLAB®'s wrapToPi(θ).
  * @tparam T Numeric type (floating-point)
@@ -748,11 +772,11 @@ template<typename T = double>
 }
 
 /**
- * @brief Wrap an angle to [0, 2π)
+ * @brief Folds an angle into [0, 2π).
  *
- * Natural range for a PLL / VCO phase integrator that locks about 0: noise near
- * lock does not flicker across a wrap seam, and split-phase 180° is interior to
- * the open interval of @ref wrap_pi.
+ * The range for a PLL's or an oscillator's phase that locks about 0: noise near lock does not
+ * flicker across the seam, and 180° of a split phase lies inside the interval, where `wrap_pi` has
+ * its seam.
  *
  * @note Compare with MATLAB®'s wrapTo2Pi(θ).
  * @tparam T Numeric type (floating-point)

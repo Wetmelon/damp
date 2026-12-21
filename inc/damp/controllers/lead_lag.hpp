@@ -5,60 +5,50 @@
 
 #pragma once
 
-
 /**
  * @file lead_lag.hpp
- * @brief Lead-lag compensators: design::lead, lag, lead_lag, and lead_lag_direct → design::LeadLagResult
+ * @brief Lead-lag compensators: design::lead, lag, and lead_lag → design::LeadLagResult
  *        → LeadLagController, one first-order section or a lead and a lag in series
+ *
+ * A section is @f$C(s) = K(s + z)/(s + p)@f$. A lead (@f$z < p@f$) adds phase at the crossover,
+ * which raises the phase margin, as a derivative does over a band of frequencies. A lag
+ * (@f$z > p@f$) adds gain below the crossover, which shrinks the steady-state error, as an integral
+ * does over a band. On a plant, each design sets the gain so that the loop crosses at the
+ * @f$\omega_c@f$ of its spec, and certifies the loop as it runs.
  *
  * @code
  * using namespace damp;
  * constexpr double kTs = 1e-3;
- * constexpr auto kLead = design::lead({.phase_max = 0.5, .wc = 100.0}, kTs); // φ_max [rad], ωc [rad/s], Ts [s]
- * constexpr auto tf = kLead.to_continuous_transfer_function();                                             // C(s) = K (s + z)/(s + p)
- * static constinit LeadLagController<float> c{kLead};
- * constexpr auto kBoth = design::lead_lag({.phase_max = 0.5, .wc = 100.0, .dc_gain_boost = 10.0}, kTs,
- *                                         design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
- * static constinit LeadLagController<float, 2> both{kBoth};                     // the lead, then the lag
+ * constexpr auto   kMotor = TransferFunction{.num = {50.0}, .den = {1.0, 5.0, 0.0}}; // 50/(s(s + 5))
+ * constexpr auto   kLoop = design::lead_lag(kMotor, kTs, design::LeadLagSpec{.phase_max = 0.8, .wc = 20.0, .dc_gain_boost = 10.0},
+ *                                           design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ * static constinit Law<kLoop, float> loop; // the lead, then the lag; each tick: u = loop.step(r, y);
  * @endcode
  *
  * @defgroup lead_lag Lead-Lag Compensator
  * @brief Lead/lag compensator design and discrete runtime for classical loop shaping
  *
- * A lead-lag section has the transfer function:
- *
- *   C(s) = K * (s + z) / (s + p)
- *
- * - Lead (z < p): Adds phase at a target frequency. Used to increase
- *   phase margin and improve transient response. Analogous to adding
- *   derivative action in a bounded frequency range.
- *
- * - Lag (z > p): Adds low-frequency gain without disturbing crossover.
- *   Used to reduce steady-state error. Analogous to adding integral
- *   action in a bounded frequency range.
- *
- * Design functions compute zero/pole locations and gain from intuitive
- * specifications (desired phase boost, crossover frequency, etc.); lead_lag puts a lead and a lag
- * in series, C(s) = Π K_i(s + z_i)/(s + p_i), which the same runtime runs section by section.
- * Each design's scalar follows Ts, so a braced spec needs no template argument.
- *
- * Common applications:
- * - Voltage/current loop compensation in DC-DC converters
- * - Phase margin improvement in feedback loops
- * - Gain shaping for disturbance rejection
- * - Cascade compensator design (lead + lag sections)
+ * Typical uses: the voltage or current loop of a DC-DC converter, a position loop on a motor, and
+ * the phase margin of a loop a PID cannot shape without amplifying the sensor's noise.
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/handover_fade.hpp"
 #include "damp/controllers/detail/lead_lag_stage.hpp"
 #include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
-#include "damp/controllers/law.hpp"                 // IWYU pragma: export
 #include "damp/design/actuator_limits.hpp"          // IWYU pragma: export
 #include "damp/design/detail/lead_lag_rules.hpp"
+#include "damp/design/detail/sampled_loop.hpp"
+#include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/siso_actuator_limits.hpp"
+#include "damp/design/handover.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/holds.hpp" // IWYU pragma: export (LeadLagController<float, 1, void, Holds::handover>)
+#include "damp/law.hpp"   // IWYU pragma: export
+#include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/detail/law_block.hpp"
@@ -792,8 +782,12 @@ lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kLoop = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, kTs);
- * static constinit LeadLagController<float, 2> loop{kLoop};
+ * // A motor's angle from its voltage, 50/(s(s + 5)): the lead's phase at 20 rad/s, the lag's gain below it
+ * constexpr auto kMotor = TransferFunction{.num = {50.0}, .den = {1.0, 5.0, 0.0}};
+ * constexpr auto kLoop = design::lead_lag(kMotor, kTs, design::LeadLagSpec{.phase_max = 0.8, .wc = 20.0, .dc_gain_boost = 10.0},
+ *                                         design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ * static constinit Law<kLoop, float> loop; // each tick: u = loop.step(r, y);
+ * // Without the plant, the lead's gain at ωc is 1: design::lead_lag({.phase_max = 0.8, .wc = 20.0, .dc_gain_boost = 10.0}, kTs)
  * @endcode
  *
  * @param spec Lead phase boost φmax, crossover frequency ωc, lag DC gain boost, and margin factor.
@@ -958,6 +952,8 @@ template<typename T = double, typename... Opts>
  * @brief Runs a lead-lag compensator, first-order sections in series, on the tracking error.
  *
  * Each section is @f$K(s + z)/(s + p)@f$, discretized by Tustin at the design's sample period.
+ * `Law<kRes, float>` of a `constexpr` design is this type with its sections as constants of the
+ * type. Use `LeadLagController` for a design made at start-up.
  *
  * @code
  * constexpr double kTs = 1e-3;

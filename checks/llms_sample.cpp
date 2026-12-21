@@ -21,8 +21,9 @@ static constinit Law<kPid, float> pid; // each tick: u = pid.step(r, y);
 static constexpr auto             kLqg = design::state_feedback(plant, kTs, design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1}, design::KalmanNoise{.Q = diag(0.1, 0.1), .R = 1e-4}, design::TrackedOutputs{});
 static constinit Law<kLqg, float> lqg; // each tick: u = lqg.step(y_ref, y);
 
-// A 50 Hz notch
-static constexpr auto               kNotch = design::notch({.center = 50.0, .Q = 5.0}, 1e-3);
+// A 50 Hz notch on a reading sampled at 1 kHz
+constexpr double                    kTsFilter = 1e-3; // [s]
+static constexpr auto               kNotch = design::notch({.center = 50.0, .Q = 5.0}, kTsFilter);
 static constinit Law<kNotch, float> notch; // each sample: y = notch.step(x);
 } // namespace
 

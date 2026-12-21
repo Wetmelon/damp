@@ -7,31 +7,52 @@
 
 /**
  * @file solver.hpp
- * @brief ODE solver wrappers (host)
+ * @brief Solves an ODE over a time span with a fixed or an adaptive step, and keeps its trajectory.
  *
  * @defgroup solver ODE Solver Wrappers
- * @brief Host fixed- and adaptive-step ODE solvers (RK4, DP45, events) over integrators
+ * @brief Solves ODEs on the host with a fixed or an adaptive step, over the integrators.
  *
- * High-level solvers that manage time-stepping, result storage, event
- * detection, and zero-crossing location on top of the integrators in
- * integrator.hpp. Host-only (allocating result storage).
+ * Two layers. The integrators (`RK4`, `DP45`, `TRBDF2`, `Exact`, and the rest) each take one step
+ * of dx/dt = f(t, x): they are in `control.hpp`, allocate nothing, and run on a target, as a model
+ * inside an observer or a plant inside a test. The solvers of this header step an integrator
+ * across a time span and keep every step in a `std::vector`: they are host only,
+ * `#include <damp/workbench.hpp>`, and the simulations call them. Which call for which job:
+ * - a fixed step, any integrator: `sim::fixed_solve<sim::RK4>(f, x0, {t0, tf}, h)`, or a
+ *   `FixedStepSolver` for callbacks and events;
+ * - an adaptive step, as MATLAB®'s ode45: `sim::adaptive_solve<sim::DP45>(f, x0, {t0, tf})`,
+ *   `RK23` for a cheap one, or `TRBDF2`; an `AdaptiveStepSolver` for zero crossings, callbacks,
+ *   and events;
+ * - a continuous LTI plant stepped many times at one period with its input held: `CachedZoh`,
+ *   the matrix exponential once and a product per step;
+ * - one step on a target, nothing stored: the integrator itself, `sim::RK4<NX>{}.evolve(f, x, t, h)`.
  *
- * Fixed step — pick any integrator, hold h constant:
+ * @par Example
  * @code
- *   auto result = fixed_solve\<RK4\>(f, x0, {0.0, 10.0}, 0.01);
- *   // or: FixedStepSolver solver(RK4<2>{}, 0.01); solver.solve(...);
+ * // A Van der Pol oscillator, dx/dt = f(t, x)
+ * const auto f = [](double t, const ColVec<2>& x) { return ColVec{x[1], ((1.0 - (x[0] * x[0])) * x[1]) - x[0]}; };
+ * const ColVec x0{2.0, 0.0};
+ *
+ * // A fixed step: RK4 every 10 ms
+ * const auto fixed = sim::fixed_solve<sim::RK4>(f, x0, {0.0, 10.0}, 0.01);
+ *
+ * // An adaptive step, as MATLAB's ode45: DP45 at SciPy's default tolerances, or at tighter ones
+ * const auto adaptive = sim::adaptive_solve<sim::DP45>(f, x0, {0.0, 10.0});
+ * const auto tight = sim::adaptive_solve<sim::DP45>(f, x0, {0.0, 10.0}, {.atol = 1e-8, .rtol = 1e-6});
+ * for (const auto& [t, x] : adaptive) {
+ *     // each accepted step's time and state
+ * }
+ *
+ * // On a target: one step of the integrator, nothing stored
+ * const ColVec x_next = sim::RK4<2>{}.evolve(f, x0, 0.0, 0.001).x;
  * @endcode
  *
- * Adaptive step — only pairs modelling @ref AdaptiveStepIntegrator
- * (DP45 non-stiff, RK23 cheap non-stiff, TRBDF2). Error control matches
- * SciPy `solve_ivp` (atol=1e-6, rtol=1e-3, weighted RMS ≤ 1), with Hairer
- * initial-step selection, Gustafsson PI step control, and scalar-or-vector tols:
- * @code
- *   auto result = adaptive_solve\<DP45\>(f, x0, {0.0, 10.0});
- *   auto tight  = adaptive_solve\<DP45\>(f, x0, {0.0, 10.0}, {.atol=1e-8, .rtol=1e-6});
- *   // or: AdaptiveStepSolver solver(DP45<2>{}, {.first_step=0.01}); ...
- *   // per-component: AdaptiveOptions<2>{.atol = ColVec{1e-12, 1e-3}, ...}
- * @endcode
+ * Every solve returns a `SolveResult`: the times and the states, and `success`, false on a step of
+ * 0 or less, a span that ends before it starts, an adaptive step that could not meet its
+ * tolerances, or a state that stops being finite, the result ending at the last good state. An
+ * adaptive solve takes only an integrator with an error estimate of its own (`DP45`, `RK23`, or
+ * `TRBDF2`); a fixed-step one such as `RK4` is refused at compile time, since its error is always
+ * zero. Its tolerances default to SciPy's `solve_ivp`: `atol` 1e-6 and `rtol` 1e-3, a number for
+ * every state or a `ColVec` of one each.
  */
 
 #include <cstddef>
@@ -90,11 +111,11 @@ struct [[nodiscard]] SolveResult {
     std::vector<ColVec<NX, T>> x; ///< State vectors at each time point
 
     bool   success = true; ///< false on invalid input (h ≤ 0, tf < t0), adaptive-control failure, or a state that stops being finite: the result ends at the last good one
-    size_t nfev = 0;       ///< Number of integrator evolve() calls (accepted + rejected + event location)
+    size_t nfev = 0;       ///< Evaluations of f, as SciPy's solve_ivp counts them: the steps' stages, accepted and rejected, and the first step's choice
     size_t n_accepted = 0; ///< Accepted steps (adaptive solvers only)
     size_t n_rejected = 0; ///< Rejected steps (adaptive solvers only)
 
-    /** @brief Iterator for range-based for: for (const auto& [t, x] : result) */
+    /** @brief Steps through the pairs of a time and a state, for a range-based for. */
     struct Iterator {
         using iterator_category = std::forward_iterator_tag;
         using difference_type = std::ptrdiff_t;
@@ -129,15 +150,12 @@ struct [[nodiscard]] SolveResult {
     Iterator begin() const { return Iterator(&t, &x, 0); }
     Iterator end() const { return Iterator(&t, &x, t.size()); }
 
-    /** @brief Number of recorded time steps */
+    /** @brief Returns the number of recorded steps. */
     size_t size() const { return t.size(); }
 };
 
 /**
- * @brief Fixed-step ODE solver
- *
- * Wraps any integrator with a fixed time step. Supports optional callbacks
- * for step notification, early stopping, and event detection.
+ * @brief Solves an ODE with any integrator at a fixed step, with a callback after each step, an early stop, and events.
  *
  * @tparam NX             Number of states
  * @tparam T              Scalar type
@@ -150,7 +168,7 @@ public:
         : integrator_(integrator), h_(step_size) {}
 
     /**
-     * @brief Solve dx/dt = f(t, x) over [t0, tf]
+     * @brief Solves dx/dt = f(t, x) over [t0, tf].
      *
      * @param f      Right-hand side callable: f(t, x) -> ColVec<NX,T>
      * @param x0     Initial state
@@ -283,7 +301,7 @@ template<template<size_t, typename> class Int, size_t NX, typename T>
 FixedStepSolver(Int<NX, T>) -> FixedStepSolver<NX, T, Int<NX, T>>;
 
 /**
- * @brief Fixed-step solve in one call
+ * @brief Solves dx/dt = f(t, x) over a span with an integrator at a fixed step, in one call.
  *
  * @tparam Method Integrator template (e.g. RK4, Heun, TRBDF2)
  * @param f       Right-hand side: f(t, x) → ColVec
@@ -292,17 +310,16 @@ FixedStepSolver(Int<NX, T>) -> FixedStepSolver<NX, T, Int<NX, T>>;
  * @param h       [s] Step size
  */
 template<template<size_t, typename> class Method, size_t NX, typename T, typename F>
-[[nodiscard]] SolveResult<NX, T> fixed_solve(const F& f, const ColVec<NX, T>& x0, const damp::pair<T, T>& t_span, T h) {
+SolveResult<NX, T> fixed_solve(const F& f, const ColVec<NX, T>& x0, const damp::pair<T, T>& t_span, T h) {
     FixedStepSolver solver(Method<NX, T>{}, h);
     return solver.solve(f, x0, t_span);
 }
 
 /**
- * @brief Scalar-or-vector local-error tolerance for adaptive ODE control
+ * @brief Holds an adaptive solve's local-error tolerance, one number for every state or one per state.
  *
- * Construct from a scalar (broadcast to every state) or a ColVec for
- * per-component control. Matches SciPy `solve_ivp` accepting scalar or
- * array-valued `atol` / `rtol`.
+ * Built from a number, which every state takes, or from a `ColVec`, one per state, as SciPy's
+ * `solve_ivp` takes `atol` and `rtol`.
  *
  * @tparam NX State dimension
  * @tparam T  Scalar type
@@ -311,17 +328,17 @@ template<size_t NX, typename T = double>
 struct ErrorTolerance {
     ColVec<NX, T> v{}; ///< Tolerance of each state
 
-    /** @brief Broadcast a scalar tolerance to all states */
+    /** @brief Gives every state the tolerance @p s. */
     constexpr ErrorTolerance(T s = T{0}) {
         for (size_t i = 0; i < NX; ++i) {
             v[i] = s;
         }
     }
 
-    /** @brief Per-component tolerances */
+    /** @brief Gives each state its own tolerance. */
     constexpr ErrorTolerance(const ColVec<NX, T>& c) : v(c) {}
 
-    /** @brief Brace list: one value broadcasts; NX values set components */
+    /** @brief Takes a brace list: one value for every state, or NX values, one per state. */
     constexpr ErrorTolerance(std::initializer_list<T> il) {
         if (il.size() == 1) {
             const T s = *il.begin();
@@ -344,7 +361,7 @@ struct ErrorTolerance {
 };
 
 /**
- * @brief Options for adaptive-step ODE integration
+ * @brief Sets an adaptive solve's tolerances and step limits.
  *
  * Defaults match SciPy `solve_ivp` / `RK45`:
  * - atol = 1e-6, rtol = 1e-3 (scalar broadcast, or pass a ColVec per component)
@@ -353,7 +370,7 @@ struct ErrorTolerance {
  * - first_step = 0 → Hairer / SciPy `select_initial_step` from f(t0, x0)
  * - Gustafsson PI step controller after the first accepted step
  *
- * @note Compare with scipy.integrate.solve_ivp(…, atol, rtol, first_step, max_step).
+ * @note Compare with SciPy's `scipy.integrate.solve_ivp(…, atol, rtol, first_step, max_step)`.
  * @see "Solving Ordinary Differential Equations I" (Hairer, Nørsett & Wanner), §II.4
  * @see Gustafsson, "Control-theoretic techniques for stepsize selection…," ACM TOMS 20(4), 1994
  *
@@ -370,18 +387,19 @@ struct AdaptiveOptions {
     T                     safety = static_cast<T>(0.9);             ///< Step-size safety factor
     T                     min_factor = static_cast<T>(0.2);         ///< Min h shrink/grow factor per attempt
     T                     max_factor = T{10};                       ///< Max h grow factor (SciPy RK45)
-    size_t                max_nfev = 1'000'000;                     ///< Cap on evolve() calls
+    size_t                max_nfev = 10'000'000;                    ///< Cap on evaluations of f
     bool                  fail_on_min_step = true;                  ///< Fail if error still exceeds tol at min_step
 };
 
 /**
- * @brief Adaptive-step ODE solver
+ * @brief Solves an ODE with an adaptive step, with zero crossings, a callback after each step, an early stop, and events.
  *
- * Wraps an @ref AdaptiveStepIntegrator and adjusts h so the weighted RMS
- * local error stays ≤ 1 (SciPy / Hairer style):
- *
- *     scale_i = atol_i + rtol_i · max(|x_i|, |x⁺_i|)
- *     error_norm = rms(error_i / scale_i)
+ * Steps an integrator with an error estimate of its own (`AdaptiveStepIntegrator`), and adjusts h
+ * so that the weighted RMS of the local error stays at most 1, as SciPy and Hairer do:
+ * @f[
+ *   s_i = \mathrm{atol}_i + \mathrm{rtol}_i \max(|x_i|, |x^+_i|), \qquad
+ *   \lVert e \rVert = \sqrt{\tfrac{1}{N_X} \textstyle\sum_i (e_i / s_i)^2}
+ * @f]
  *
  * Step-size control:
  * - First h from Hairer §II.4 / SciPy `select_initial_step` when
@@ -406,7 +424,7 @@ struct AdaptiveOptions {
  * | RK23    | Cheap non-stiff (ode23)          |
  * | TRBDF2  | ode23tb scheme; its fixed-point stages limit h on stiff plants as an explicit method's stability does |
  *
- * @note Compare with scipy.integrate.solve_ivp atol/rtol error control.
+ * @note Compare with SciPy's `scipy.integrate.solve_ivp`, its `atol` and `rtol` error control.
  * @see "Solving Ordinary Differential Equations I" (Hairer, Nørsett & Wanner), §II.4
  * @see Gustafsson, "Control-theoretic techniques for stepsize selection…," ACM TOMS 20(4), 1994
  *
@@ -832,17 +850,9 @@ private:
         }
         return {true, hi, x_hi};
     }
-
-    mutable IntegratorType integrator_;
-    AdaptiveOptions<NX, T> opts_;
-
-    std::function<void(T, const ColVec<NX, T>&)>                                   on_step_;
-    std::function<bool(T, const ColVec<NX, T>&)>                                   stop_condition_;
-    std::function<damp::tuple<bool, ColVec<NX, T>, bool>(T, const ColVec<NX, T>&)> event_detector_;
-    std::vector<std::function<T(T, const ColVec<NX, T>&)>>                         zero_crossings_;
 };
 
-/** @brief CTAD deduction guides for AdaptiveStepSolver */
+/** @brief Deduces an AdaptiveStepSolver's size and scalar from its integrator. */
 template<template<size_t, typename> class Int, size_t NX, typename T>
 AdaptiveStepSolver(Int<NX, T>, AdaptiveOptions<NX, T>) -> AdaptiveStepSolver<NX, T, Int<NX, T>>;
 
@@ -850,17 +860,18 @@ template<template<size_t, typename> class Int, size_t NX, typename T>
 AdaptiveStepSolver(Int<NX, T>) -> AdaptiveStepSolver<NX, T, Int<NX, T>>;
 
 /**
- * @brief Adaptive-step solve in one call
+ * @brief Solves dx/dt = f(t, x) over a span with an adaptive step, in one call.
  *
- * Instantiates `Method<NX,T>`, wraps it in AdaptiveStepSolver, and
- * integrates. Method must model @ref AdaptiveStepIntegrator (DP45, RK23,
- * TRBDF2). Defaults match SciPy `solve_ivp`.
+ * Builds `Method<NX, T>`, steps it with an `AdaptiveStepSolver`, and returns the trajectory. The
+ * method has an error estimate of its own (`DP45`, `RK23`, or `TRBDF2`), and the tolerances
+ * default to SciPy's `solve_ivp`.
  *
  * @code
- *   auto y = adaptive_solve\<DP45\>(f, x0, {0.0, 1.0});                         // SciPy defaults
- *   auto z = adaptive_solve\<TRBDF2\>(f, x0, {0.0, 1.0}, {.atol=1e-8, .rtol=1e-6});
- *   auto w = adaptive_solve\<DP45\>(f, x0, {0.0, 1.0},
- *       AdaptiveOptions<2>{.atol = ColVec{1e-12, 1e-3}, .rtol = 1e-6});
+ * const auto f = [](double t, const ColVec<2>& x) { return ColVec{x[1], -x[0]}; };
+ * const ColVec x0{1.0, 0.0};
+ * const auto y = sim::adaptive_solve<sim::DP45>(f, x0, {0.0, 1.0}); // SciPy's tolerances
+ * const auto z = sim::adaptive_solve<sim::TRBDF2>(f, x0, {0.0, 1.0}, {.atol = 1e-8, .rtol = 1e-6});
+ * const auto w = sim::adaptive_solve<sim::DP45>(f, x0, {0.0, 1.0}, sim::AdaptiveOptions<2>{.atol = ColVec{1e-12, 1e-3}, .rtol = 1e-6});
  * @endcode
  *
  * @tparam Method Integrator template (DP45, RK23, or TRBDF2)

@@ -7,47 +7,43 @@
 
 /**
  * @file zpk.hpp
- * @brief Zero-pole-gain (ZPK) form of a SISO LTI system, and its conversions
+ * @brief Holds a SISO LTI model as its zeros, poles, and gain, and converts it to and from the other forms.
  *
- * # Upgrade path (TF / SS / ZPK)
+ * A `ZPK` is a model by its roots, k·∏(s − zᵢ)/∏(s − pⱼ): the form a root locus, a Bode sketch,
+ * or a filter design speaks in. Like `TransferFunction` it has no sample time, and its roots are in
+ * s or in z as you keep track. `ZPK::dcgain` is H(0) for a continuous model and
+ * `ZPK::dcgain_discrete` H(1) for a discrete one.
  *
- * | From → To | API | Notes |
- * | --------- | --- | ----- |
- * | ZPK → TF  | ZPK::to_transfer_function | Always succeeds; expands factored form |
- * | ZPK → SS  | ZPK::to_state_space | Via TF companion realization |
- * | TF → ZPK  | to_zpk | Poly roots via companion + eigen; @c success if leads ≠ 0 and QR converges |
- * | SS → ZPK  | to_zpk (SISO) | Zeros: transmission_zeros (QZ on the reduced system pencil). @f$k@f$: the Markov parameter at the relative degree |
- * | SS → TF   | to_transfer_function / ss2tf | Expands the SS → ZPK factors (SISO), numerator checked against the Markov parameters; Faddeev–LeVerrier only if QR / QZ does not converge |
- *
- * Domain (continuous vs discrete). Like TransferFunction, @c ZPK does not
- * store @c Ts. Factors are in @f$s@f$ or @f$z@f$ per the caller's convention. Use
- * ZPK::dcgain for continuous @f$H(0)@f$ and ZPK::dcgain_discrete for
- * discrete @f$H(1)@f$. StateSpace carries @c Ts; SS→ZPK drops it (re-attach
- * on a realized SS if needed).
- *
- * Limits. Real polynomial roots use the companion-matrix eigenproblem
- * (mat::compute_eigenvalues): closed form for degree ≤ 2, Francis QR for
- * higher degree (design-time; non-convergence → @c success=false). Leading
- * numerator/denominator coefficients must be nonzero for TF→ZPK. SS→ZPK
- * returns the finite zeros in StateSpaceZPKResult (runtime @c n_zeros); call
- * StateSpaceZPKResult::as_zpk when the count is known at compile time. Its zeros
- * come from the system pencil, not from the transfer-function numerator, so they
- * do not carry the error of polynomial coefficients. High-order root finding
- * (degree ≫ 8–12) for TF→ZPK is the same QR path as the rest of the library:
- * solid for typical plant orders, not a multiprecision polynomial solver.
- *
- * Example: round-trip a lead compensator
+ * @par Example
  * @code
- * #include "damp/systems/zpk.hpp"
- * using namespace damp;
- *
- * constexpr TransferFunction<2, 2> tf{.num = {1.0, 2.0}, .den = {1.0, 10.0}}; // (s+2)/(s+10)
- * constexpr auto art = to_zpk(tf);
- * static_assert(art.success);
- * constexpr auto tf2 = art.zpk.to_transfer_function();
+ * // A lead compensator, (s + 2)/(s + 10), from its polynomials to its roots and back
+ * constexpr TransferFunction lead{.num = {1.0, 2.0}, .den = {1.0, 10.0}};
+ * constexpr auto             factored = to_zpk(lead); // ZPKResult: zero −2, pole −10, gain 1
+ * static_assert(factored.success);
+ * constexpr auto back = factored.zpk.to_transfer_function();
  * @endcode
  *
- * @note Compare with MATLAB®'s zpk, zpkdata, tf2zpk, zpk2tf, ss2tf, minreal (factored form).
+ * @par Conversions
+ * | From → To | Call | What it does |
+ * | --------- | ---- | ------------ |
+ * | ZPK → TF | `ZPK::to_transfer_function` | Multiplies the factors out; always succeeds |
+ * | ZPK → SS | `ZPK::to_state_space` | The companion realization of that transfer function |
+ * | TF → ZPK | `to_zpk(tf)` | Roots of both polynomials; succeeds where the leading coefficients are not 0 and the eigenvalues converge |
+ * | SS → ZPK | `to_zpk(sys)`, SISO | Zeros from the system pencil (`transmission_zeros`), gain from the Markov parameter at the relative degree |
+ * | SS → TF | `to_transfer_function(sys)` or `ss2tf(sys)` | The factors of `to_zpk(sys)` multiplied out, checked against the Markov parameters |
+ *
+ * A `StateSpace` carries `Ts`, and its conversion to a ZPK drops it: set it again on a model you
+ * realize from one.
+ *
+ * The polynomial roots are the eigenvalues of the companion matrix (`mat::compute_eigenvalues`):
+ * closed form to degree 2, the Francis QR iteration above, and `success` false where it does not
+ * converge. The zeros of a `StateSpace` come from its system pencil, not from the numerator's
+ * coefficients, so they do not carry those coefficients' rounding. The root finding is solid for
+ * the orders of a plant, but it is not a multiprecision polynomial solver: past degree 8 to 12,
+ * keep a model as a `StateSpace`.
+ *
+ * @note Compare with MATLAB®'s zpk, zpkdata, tf2zpk, zpk2tf, ss2zpk, and ss2tf. `design::minreal`
+ *       cancels a ZPK's matching pole-zero pairs, as MATLAB®'s minreal does on a zpk model.
  */
 
 
@@ -83,35 +79,36 @@ namespace damp {
  *   mirrors the eigen convergence flag
  *
  * @note Compare with MATLAB®'s roots(c).
- * @see to_zpk() for the TF factorization path that uses this
+ * @see `to_zpk`, which roots a transfer function's polynomials with it.
  *
  * @tparam N Number of coefficients (degree N−1 when N ≥ 1)
  * @tparam T Floating-point scalar type
  */
 template<size_t N, typename T = double>
 struct [[nodiscard]] PolyRootsResult {
-    damp::array<damp::complex<T>, (N > 0 ? N - 1 : 0)> roots{};        ///< Roots (empty when N ≤ 1)
-    bool                                               success{false}; ///< true if leading coeff OK and eigen converged
+    damp::array<damp::complex<T>, (N > 0 ? N - 1 : 0)> roots{}; ///< Roots (empty when N ≤ 1)
+
+    bool success{false}; ///< true if leading coeff OK and eigen converged
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief The same roots in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr PolyRootsResult<N, U> as() const {
+    constexpr PolyRootsResult<N, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
 
 /**
- * @brief Compute roots of a real polynomial given highest power first
+ * @brief Finds the roots of a real polynomial, its coefficients highest power first.
  *
- * @param c Coefficients c₀ x^{N−1} + c₁ x^{N−2} + … + c_{N−1}
- * @return @ref PolyRootsResult; @c success = false if c₀ = 0
+ * @param c Coefficients c₀, c₁, …, c_{N−1} of c₀·xᴺ⁻¹ + c₁·xᴺ⁻² + … + c_{N−1}
+ * @return The roots, with `success` false where c₀ = 0 or the eigenvalues do not converge
  */
 template<size_t N, typename T = double>
     requires damp::is_floating_point_v<T>
-[[nodiscard]] constexpr PolyRootsResult<N, T> poly_roots(const damp::array<T, N>& c) {
+constexpr PolyRootsResult<N, T> poly_roots(const damp::array<T, N>& c) {
     if constexpr (N <= 1) {
         return PolyRootsResult<N, T>{.success = true};
     } else if constexpr (N == 2) {
@@ -205,7 +202,7 @@ struct ZPK {
     }
 
     /**
-     * @brief Convert ZPK representation to transfer function form
+     * @brief Multiplies the factors out into a `TransferFunction`.
      *
      * Expands @f$ k \prod(s - z_i) / \prod(s - p_j) @f$ into real polynomials,
      * highest power first. Intermediate products use complex coefficients so conjugate
@@ -213,8 +210,8 @@ struct ZPK {
      * poles must each be closed under conjugation: a complex root without its conjugate has
      * no real polynomial, and the imaginary parts it leaves are dropped.
      *
-     * @note Compare with MATLAB®'s tf(zpk_sys) / zpk2tf.
-     * @return Transfer function with Nnum = Nz+1, Nden = Np+1
+     * @note Compare with MATLAB®'s zpk2tf, or tf(zpk_sys).
+     * @return The transfer function, of Nz + 1 numerator and Np + 1 denominator coefficients
      */
     [[nodiscard]] constexpr TransferFunction<Nz + 1, Np + 1, T> to_transfer_function() const {
         TransferFunction<Nz + 1, Np + 1, T> tf{};
@@ -241,12 +238,12 @@ struct ZPK {
     }
 
     /**
-     * @brief Convert ZPK to state-space (companion realization of the TF)
+     * @brief Realizes the model as a `StateSpace`, the companion form of its transfer function.
      *
      * The expanded denominator is monic, so the companion realization always exists.
      *
      * @note Compare with MATLAB®'s ss(zpk_sys).
-     * @return Continuous StateSpace (Ts = 0) with NX = Np
+     * @return A continuous `StateSpace` (Ts = 0) of Np states
      */
     [[nodiscard]] constexpr StateSpace<Np, 1, 1, T> to_state_space() const {
         auto ss = to_transfer_function().to_state_space();
@@ -255,12 +252,12 @@ struct ZPK {
     }
 
     /**
-     * @brief Evaluate H(s) = k ∏(s−zᵢ)/∏(s−pⱼ)
+     * @brief Evaluates H(s) = k·∏(s − zᵢ)/∏(s − pⱼ) at one complex point.
      *
      * @param s   Complex frequency (s or z)
      * @param tol Pole-coincidence distance |s − pⱼ| (default 0: only an exact hit; an
      *            absolute default would refuse slow-but-nonzero poles)
-     * @return H(s), or nullopt if any pole lies within @p tol of @p s
+     * @return H(s), or an empty optional where a pole lies within @p tol of @p s
      */
     [[nodiscard]] constexpr damp::optional<damp::complex<T>> eval(damp::complex<T> s, T tol = T{0}) const {
         damp::complex<T> num{gain, T{0}};
@@ -279,9 +276,9 @@ struct ZPK {
     }
 
     /**
-     * @brief Continuous-time DC gain H(0)
+     * @brief Returns the DC gain of a continuous model, H(0).
      *
-     * @return Real DC gain, or nullopt if a pole is at the origin
+     * @return The DC gain, or an empty optional where a pole is at the origin
      * @note Compare with MATLAB®'s dcgain for continuous zpk models.
      */
     [[nodiscard]] constexpr damp::optional<T> dcgain(T tol = T{0}) const {
@@ -293,9 +290,9 @@ struct ZPK {
     }
 
     /**
-     * @brief Discrete-time DC gain H(1)
+     * @brief Returns the DC gain of a discrete model, H(1).
      *
-     * @return Real DC gain, or nullopt if a pole is at z = 1
+     * @return The DC gain, or an empty optional where a pole is at z = 1
      * @note Compare with MATLAB®'s dcgain for discrete zpk models.
      */
     [[nodiscard]] constexpr damp::optional<T> dcgain_discrete(T tol = T{0}) const {
@@ -457,16 +454,15 @@ struct [[nodiscard]] ZPKResult {
  * padded with leading zeros: to_zpk(StateSpace) is the direct route there. Degree ≥ 3 uses
  * iterative QR (design-time).
  *
- * @note Compare with MATLAB®'s tf2zpk / zpk(tf_sys).
- * @see ZPK::to_transfer_function for the inverse map
- * @see poly_roots
+ * @note Compare with MATLAB®'s tf2zpk, or zpk(tf_sys).
+ * @see `ZPK::to_transfer_function`, the inverse map, and `poly_roots`.
  *
  * @param tf Transfer function (coefficients highest power first)
- * @return ZPKResult with success flag
+ * @return The factored model, with `success` false where a leading coefficient is 0 or the roots do not converge
  */
 template<size_t Nnum, size_t Nden, typename T = double>
     requires damp::is_floating_point_v<T>
-[[nodiscard]] constexpr ZPKResult<(Nnum > 0 ? Nnum - 1 : 0), (Nden > 0 ? Nden - 1 : 0), T>
+constexpr ZPKResult<(Nnum > 0 ? Nnum - 1 : 0), (Nden > 0 ? Nden - 1 : 0), T>
 to_zpk(const TransferFunction<Nnum, Nden, T>& tf) {
     constexpr size_t     Nz = (Nnum > 0 ? Nnum - 1 : 0);
     constexpr size_t     Np = (Nden > 0 ? Nden - 1 : 0);
@@ -725,7 +721,7 @@ struct [[nodiscard]] StateSpaceZPKResult {
 };
 
 /**
- * @brief Convert a SISO state-space model to zero-pole-gain form
+ * @brief Factors a SISO state-space model into its zeros, poles, and gain.
  *
  * - Poles: eigenvalues of @f$ A @f$
  * - Zeros: transmission_zeros, the finite zeros of the system pencil (QZ on the pencil reduced
@@ -779,7 +775,7 @@ constexpr StateSpaceZPKResult<NX, T> to_zpk(const StateSpace<NX, 1, 1, T, NW, NV
 }
 
 /**
- * @brief SISO state-space → transfer function, size NX+1 / NX+1
+ * @brief Converts a SISO state-space model to a transfer function of NX + 1 coefficients over NX + 1.
  *
  * Monic denominator, highest power first. The leading numerator coefficient, num[0], is @c D (zero
  * when strictly proper, so the numerator is padded with leading zeros, which to_zpk(TransferFunction)
@@ -796,7 +792,7 @@ constexpr StateSpaceZPKResult<NX, T> to_zpk(const StateSpace<NX, 1, 1, T, NW, NV
  * sum is the numerator. Faddeev–LeVerrier is the fallback only when the eigenvalue or zero
  * computation does not converge.
  *
- * @note Compare with MATLAB®'s tf(ss_sys) / ss2tf.
+ * @note Compare with MATLAB®'s ss2tf, or tf(ss_sys).
  * @see "Computation of zeros of linear multivariable systems" (Emami-Naeini & Van Dooren, 1982)
  */
 template<size_t NX, typename T = double, size_t NW = 0, size_t NV = 0>
@@ -826,7 +822,7 @@ to_transfer_function(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
 }
 
 /**
- * @brief MATLAB®-style alias for SISO to_transfer_function
+ * @brief Converts a SISO state-space model to a transfer function, as `to_transfer_function` does.
  * @note Compare with MATLAB®'s ss2tf.
  */
 template<size_t NX, typename T = double, size_t NW = 0, size_t NV = 0>

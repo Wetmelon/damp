@@ -43,6 +43,7 @@ Usage (from repo root):
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import functools
 import glob
 import html
@@ -55,21 +56,23 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
+from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 INC = ROOT / "inc"
 SITE = ROOT / "docs" / "site"
-BUILD = SITE / "build"
+BUILD = Path(os.environ["DAMP_SITE_BUILD"]) if os.environ.get("DAMP_SITE_BUILD") else SITE / "build"  # DAMP_SITE_BUILD: a build elsewhere, for a check
 sys.path.insert(0, str(ROOT / "tools"))
 import option_table  # noqa: E402
 
 # Every design option_table.py knows: each lists its options in one place, so each gets a page.
-# The sampled simulations' list is no design's, and MrDocs does not read simulation/ (SKIP_DIRS).
+# The sampled simulations' list is no design's: its options' pages list the simulations under Analysis and simulation.
 DESIGNS = sorted(set(option_table.lists()) - {"simulate_sampled"})
 
 # The design calls that check their options against another design's list, by the design whose
@@ -78,14 +81,15 @@ DESIGNS = sorted(set(option_table.lists()) - {"simulate_sampled"})
 FAMILIES = {
     "lead": "lead_lag",
     "lag": "lead_lag",
-    "lead_lag_direct": "lead_lag",
     "esc_mppt": "esc",
-    "repetitive_binomial": "repetitive",
 }
 NO_OPTIONS = option_table.Listed("")  # the list of a design function that takes no options
 
 # The records a design takes as its plant or its data, not as a spec: they get no spec page.
 DATA_TYPES = {"StateSpace", "TransferFunction", "ZPK", "Matrix", "ColVec"}
+# The types every user writes, each with a page of its own at the top of its topic, above its designs: placed under
+# CATEGORIES["runtime"] for the page, and shown as types, not runtimes.
+CORE_TYPES = ["Matrix", "ColVec", "RowVec", "StateSpace", "TransferFunction", "ZPK"]
 
 # A public type with member functions in one of these folders is a runtime, and needs its place in CATEGORIES["runtime"].
 RUNTIME_DIRS = {"controllers", "estimation", "filters", "design"}
@@ -103,9 +107,39 @@ BLOCKS: dict[str, list[str]] = {
     "Actuators": ["toolbox/actuator.hpp"],
     "Thermistors": ["toolbox/thermistor.hpp"],
     "Bounds": ["toolbox/bounds.hpp"],
+    "Holds": ["holds.hpp"],
+    "LQ shape": ["controllers/lq_shape.hpp"],
+    "Observer shape": ["estimation/observer_shape.hpp"],
+    "MPC shape": ["controllers/mpc_shape.hpp"],
+    "MHE shape": ["estimation/mhe_shape.hpp"],
+    "QP results and bounds": ["design/qp_types.hpp"],
+    "Safety filters": ["controllers/action_governor.hpp"],
     "Encoder decoding": ["encoder/quadrature.hpp", "encoder/sincos.hpp", "encoder/unwrap.hpp", "encoder/gate.hpp", "encoder/axis_position.hpp"],
     "Trajectory types": ["trajectory/trajectory_types.hpp"],
     "Strapdown mechanization": ["estimation/ins_mechanization.hpp"],
+    "Navigation frames, alignment, and geodetic coordinates": ["estimation/navigation.hpp"],
+    "Conversions and connections": ["systems/state_space.hpp", "systems/transfer_function.hpp", "systems/zpk.hpp"],
+    "Discretization": ["systems/discretization.hpp"],
+    "Realizations and zeros": ["systems/realization.hpp", "systems/zeros.hpp"],
+    "Dynamics, measurements, and friction": ["systems/model_concepts.hpp", "systems/dynamics.hpp", "systems/friction.hpp"],
+    "Concepts: laws and estimators": ["concepts.hpp"],
+    "Riccati and Lyapunov equations": ["design/riccati.hpp", "design/lyapunov.hpp"],
+    "Stability tests": ["design/stability.hpp"],
+    "Frequency response and margins": ["analysis/frequency.hpp", "analysis/disk_margin.hpp", "analysis/sensitivity.hpp", "analysis/norms.hpp", "analysis/poles.hpp"],
+    "Time response and metrics": ["analysis/time_response.hpp", "analysis/run_metrics.hpp", "analysis/linspace.hpp"],
+    "Simulation": ["simulation/simulate.hpp", "simulation/hybrid.hpp", "simulation/multirate.hpp", "simulation/sampled_options.hpp"],
+    "Integrators and cached ZOH": ["simulation/integrator.hpp", "simulation/solver.hpp", "simulation/cached_zoh.hpp"],
+    "Noise and quantization": ["simulation/noise.hpp", "simulation/quantize.hpp"],
+    "Recording, export, and sweeps": ["simulation/recorder.hpp", "simulation/npy_export.hpp", "simulation/trace_export.hpp", "simulation/sweep.hpp", "simulation/smoother.hpp"],
+    "Views and blocks": ["matrix/block.hpp", "matrix/views.hpp"],
+    "Assembling matrices": ["matrix/concat.hpp"],  # the arithmetic of core.hpp, colvec.hpp, and rowvec.hpp is on their types' pages
+    "Factorizations and linear solves": ["matrix/solve.hpp", "matrix/decomposition.hpp"],
+    "Eigenvalues and singular values": ["matrix/eigen.hpp", "matrix/generalized_eigen.hpp", "matrix/svd.hpp"],
+    "Matrix functions": ["matrix/functions.hpp"],
+    "Sparse and constant matrices": ["matrix/pattern_matrix.hpp", "matrix/const_matrix.hpp"],
+    "Scalar math": ["math/math.hpp", "math/trig.hpp", "math/complex.hpp"],
+    "Angles in turns": ["math/turns.hpp", "math/split_real.hpp"],
+    "Rotations and frames": ["math/geometry.hpp", "math/transforms.hpp"],
 }
 
 # The call builder's rows, in order: each kind of option in one, a group of kinds that exclude each other in its
@@ -113,21 +147,61 @@ BLOCKS: dict[str, list[str]] = {
 BUILDER_ROWS: dict[str, list[str]] = {
     "Tracking": ["IntegralAction", "TrackedOutputs"],
     "Disturbance model": ["Disturbance"],
-    "Estimator": ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InnovationDeadband", "ArrivalCost"],
-    "Limits": ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "DemandLimit", "ParameterLimits", "OperatingPointLimits", "FrequencyLimits"],
+    "Estimator": ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InitialCovariance", "InnovationDeadband", "ArrivalCost"],
+    "Limits": ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "DemandLimit", "DemandLimits", "ParameterLimits", "OperatingPointLimits", "FrequencyLimits"],
     "Terminal cost": ["Terminal"],
-    "Closed loop": ["DrivenReferences", "MeasuredOutputs", "InnerTicks"],
+    "Closed loop": ["DrivenReferences", "InnerOutputs", "OuterOutputs", "InnerTicks"],
     "Plant": ["InputDelay", "OutputDelay", "MeasuredDisturbance", "OperatingPoint", "FixedInputs", "FixedStates", "JacobianStep", "StateDerivative", "RestTolerance"],
     "Input": ["PLLInput"],
-    "Estimate": ["ComplementaryEstimate"],
+    "Estimate": ["ComplementaryEstimate", "ReferenceFrame"],
     "More": [],
 }
+# The fields of a design's result a user reads, where most of the others are only its runtime's (MHE's QP data): the
+# design's page lists these, then the rest under one collapsed row.
+READ_BY_USERS: dict[str, list[str]] = {
+    "MHEResult": ["success", "status", "limits", "operating_point"],
+}
+# Block pages whose functions are what a reader came for: the functions first, those named here leading, then the
+# result types they return.
+FUNCTIONS_FIRST: dict[str, list[str]] = {
+    "Factorizations and linear solves": ["solve", "cholesky_solve", "lu_solve", "inverse"],
+    "Eigenvalues and singular values": [],
+    "Matrix functions": ["expm", "sqrt", "log", "pow", "sin", "cos", "sincos", "sinh", "cosh", "det", "rank"],
+    "Riccati and Lyapunov equations": ["dare", "care", "lyap", "dlyap"],
+    "Frequency response and margins": ["bode", "loop_response", "loop_metrics", "disk_margin", "nyquist", "nichols", "sigma"],
+    "Simulation": ["simulate", "simulate_sampled", "simulate_lti", "simulate_state_feedback", "simulate_discrete"],
+    "Integrators and cached ZOH": ["fixed_solve", "adaptive_solve", "simulate_cached_zoh"],
+}
+NAVIGATION_BLOCKS = ["Navigation frames, alignment, and geodetic coordinates", "Strapdown mechanization"]
+MODEL_BLOCKS = {"LTI models": ["Conversions and connections", "Discretization", "Realizations and zeros"], "Nonlinear models": ["Dynamics, measurements, and friction"], "Model checks and reduction": ["Stability tests"]}  # the blocks of each Models topic
+CONTROL_BLOCKS = {"Laws and limits": ["Bounds", "Holds", "Concepts: laws and estimators"], "State feedback (MIMO)": ["LQ shape"], "MPC": ["MPC shape", "QP results and bounds"], "Nonlinear": ["Safety filters"]}  # the types and functions a control topic's runtimes tick with
+ESTIMATION_BLOCKS = {"Kalman filters and observers": ["Observer shape", "MHE shape"]}  # the types an estimation topic's runtimes are spelled with
+HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Noise and quantization", "Recording, export, and sweeps", "Integrators and cached ZOH"]
+MATH_BLOCKS = ["Riccati and Lyapunov equations", "Sparse and constant matrices", "Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
+
+# The MATLAB® names page (matlab.html), grouped as python-control's MATLAB compatibility page is: each matlab:: name in
+# one group. A name matlab.hpp takes from another namespace with a using-declaration (bode, step) shows that function.
+MATLAB_GROUPS: dict[str, list[str]] = {
+    "Creating models": ["tf", "ss", "zpk", "pid", "pidstd", "pidstd2", "make1DOF", "make2DOF"],
+    "Model conversion": ["ss2tf", "tf2zpk", "zpk2tf", "ss2zpk", "tf2sos", "zp2sos", "ss2ss", "canon", "ssbal", "prescale", "c2d", "d2c", "d2d", "upsample", "pade", "thiran"],
+    "Model simplification": ["minreal", "balreal", "balred", "modred", "hankelsv"],
+    "System gain and dynamics": ["pole", "tzero", "eig", "dcgain", "norm", "hinfnorm", "bandwidth", "isstable", "damp", "pzmap"],
+    "Time-domain analysis": ["step", "impulse", "initial", "lsim", "stepinfo", "lsiminfo"],
+    "Frequency-domain analysis": ["bode", "nyquist", "nichols", "sigma", "margin", "allmargin", "diskmargin", "rlocus", "linspace", "logspace"],
+    "Compensator design": ["lqr", "dlqr", "lqrd", "lqry", "lqi", "lqg", "lqgreg", "lqgtrack", "reg", "place", "acker", "pidtune", "fir1"],
+    "Estimator design": ["kalmd", "dlqe", "estim"],
+    "State-space analysis": ["ctrb", "obsv", "ctrbf", "obsvf", "gram"],
+    "Matrix equations and linear algebra": ["lyap", "dlyap", "lyapchol", "dlyapchol", "expm", "logm", "sqrtm", "svd", "pinv", "null", "blkdiag", "diag", "kron", "times", "eye", "ones"],
+    "Linearization and optimization": ["linmod", "quadprog"],
+}
+MATLAB_PAGE = "matlab.html"
+
 BUILDER_ROW = {k: r for r, ks in BUILDER_ROWS.items() for k in ks}  # a design page's Options list has the same groups; style.css colors each (.g-limits)
 
 # Headers MrDocs never reads: simulation/ needs plotlypp, and the alternative math backends
 # redefine MathBackend when compiled alone.
-SKIP_DIRS = {"simulation"}
-SKIP_FILES = {"series_backend.hpp", "damp_backend.hpp", "fast_backend.hpp", "c29_backend.hpp", "matlab.hpp", "workbench.hpp"}
+SKIP_DIRS: set[str] = set()
+SKIP_FILES = {"plot_plotly.hpp", "series_backend.hpp", "damp_backend.hpp", "fast_backend.hpp", "c29_backend.hpp", "workbench.hpp"}
 
 GITHUB = "https://github.com/Wetmelon/damp"
 SITE_URL = "https://wetmelon.github.io/damp/"  # where make site-publish puts it
@@ -146,55 +220,82 @@ LIBRARY = f"{LATEST}/download/damp-library"  # .zip or .tar.gz: make release-lib
 # design or an option type missing here, or a name here with no page, stops the run.
 CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     "design": [
-        ("State feedback and MPC", ["state_feedback", "mpc", "state_feedforward", "output_inverse", "close_loop", "discretize_lqr_cost", "suggest_mpc_horizon", "maximal_invariant_set"]),
-        ("PID and single-loop control", ["pid", "pr", "lead_lag", "lead", "lag", "lead_lag_direct", "smc", "stsmc", "adrc", "smith_predictor", "repetitive", "repetitive_binomial", "esc", "esc_mppt", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
-        ("Estimation", ["kalman", "observer", "mhe", "eso", "dob", "classical_dob", "encoder_tracker", "state_variable_filter", "discretize_process_noise"]),
-        ("Attitude and navigation", ["complementary", "madgwick", "mahony", "eskf_imu", "eskf_marg", "ins_eskf"]),
-        ("Filters", ["lowpass_1st", "lowpass_2nd", "lowpass", "lowpass_sections", "highpass_1st", "highpass_2nd", "highpass_sections", "bandpass", "notch", "peaking", "lowshelf", "highshelf", "allpass", "fir", "second_order_sections", "to_coeffs"]),
-        ("PLLs and signal analysis", ["pll", "sogi_fll", "sogi", "mstogi", "exact_differentiator"]),
-        ("Identification", ["rls", "first_order_plant_estimator", "parameter_drift_monitor", "relay_test", "fit_friction", "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf"]),
+        ("Matrices and matrix operations", []),
+        ("Scalar math and rotations", []),
+        ("LTI models", ["pade_delay_1st", "pade_delay_2nd"]),
+        ("Nonlinear models", ["trim", "linearize"]),
+        ("Model checks and reduction", ["minreal", "balanced_reduction", "eliminate_states", "balanced_realization", "hankel_singular_values"]),
+        ("Laws and limits", []),
+        ("Classical SISO", ["pid", "pr", "lead", "lag", "lead_lag", "adrc", "smith_predictor", "repetitive", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
+        ("State feedback (MIMO)", ["state_feedback", "state_feedforward", "output_inverse", "close_loop", "discretize_lqr_cost"]),
+        ("MPC", ["mpc", "suggest_mpc_horizon", "maximal_invariant_set", "solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp"]),
+        ("Nonlinear", ["smc", "stsmc", "esc", "esc_mppt"]),
+        ("Kalman filters and observers", ["kalman", "observer", "mhe", "eso", "dob", "innovation_dob", "encoder_tracker", "exact_differentiator", "discretize_process_noise"]),
+        ("Attitude and navigation", ["complementary", "mahony", "madgwick", "eskf_imu", "eskf_marg", "ins_eskf"]),
+        ("First order", ["lowpass_1st", "highpass_1st", "to_coeffs"]),
+        ("Biquads and cascades", ["lowpass_2nd", "highpass_2nd", "notch", "bandpass", "lowpass", "highpass", "peaking", "lowshelf", "highshelf", "allpass", "second_order_sections"]),
+        ("FIR and averages", ["fir"]),
+        ("PLLs and tones", ["pll", "sogi_fll", "sogi", "mstogi"]),
+        ("Identification and adaptation", ["relay_test", "fit_fopdt", "frequency_response_estimator", "fit_friction", "rls", "state_variable_filter", "first_order_plant_estimator", "parameter_drift_monitor", "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf"]),
         ("Test signals", ["step", "step_train", "ramp", "impulse", "chirp", "prbs", "multi_sine", "schroeder_multi_sine", "with_schroeder_phases", "stepped_sine"]),
-        ("Models", ["linearize", "trim", "minreal", "minreal_zpk", "balanced_realization", "balanced_reduction", "hankel_singular_values", "eliminate_states", "pade_delay_1st", "pade_delay_2nd"]),
-        ("QP solvers and safety filters", ["solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp", "project_affine", "cbf_relative_degree_1", "unbounded_bound"]),
-        ("Toolbox", ["steinhart_hart", "thermistor_beta"]),
+        ("Analysis and simulation", []),
+        ("Embedded toolbox", ["steinhart_hart", "thermistor_beta"]),
     ],
     "runtime": [
-        ("State feedback and MPC", ["Law", "StateFeedback", "MPC", "StateFeedforward", "OutputInverse"]),
-        ("PID and single-loop control", ["PIDController", "PRController", "LeadLagController", "SMCController", "STSMCController", "ADRCController", "SmithPredictor", "RepetitiveController", "ExtremumSeekingController", "Cascade", "SwitchedController"]),
-        ("Estimation", ["KalmanFilter", "FixedGainObserver", "ExtendedKalmanFilter", "UnscentedKalmanFilter", "ErrorStateKalmanFilter", "MHE", "ESO", "DOB", "ClassicalDOB", "EncoderTracker", "StateVariableFilter"]),
-        ("Attitude and navigation", ["ComplementaryFilter", "MadgwickFilter", "MahonyFilter", "ESKFOrientationFilter", "InsNavigator"]),
-        ("Filters", ["FirstOrderSection", "Biquad", "BiquadCascade", "LowPass", "FirFilter", "NlmsFilter", "MovingAverage", "MedianFilter", "Delay"]),
-        ("PLLs and signal analysis", ["PLL", "ThreePhasePLL", "SinglePhasePLL", "DSOGIPLL", "SOGIFLL", "SOGI", "MSTOGI", "RobustExactDifferentiator", "Goertzel", "HarmonicAnalyzer"]),
-        ("Identification", ["RLS", "FirstOrderPlantEstimator", "ParameterDriftMonitor", "AdaptationGate", "RelayAutotuner", "FrequencyResponseEstimator", "LuGre"]),
+        ("Matrices and matrix operations", ["Matrix", "ColVec", "RowVec"]),
+        ("LTI models", ["StateSpace", "TransferFunction", "ZPK"]),
+        ("Nonlinear models", ["LuGre"]),
+        ("Laws and limits", ["Law"]),
+        ("Classical SISO", ["PIDController", "PRController", "LeadLagController", "ADRCController", "SmithPredictor", "RepetitiveController", "Cascade", "SwitchedController"]),
+        ("State feedback (MIMO)", ["StateFeedback", "StateFeedforward", "OutputInverse"]),
+        ("MPC", ["MPC", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver"]),
+        ("Nonlinear", ["SMCController", "STSMCController", "ExtremumSeekingController", "ActionGovernor"]),
+        ("Kalman filters and observers", ["FixedGainObserver", "KalmanFilter", "ExtendedKalmanFilter", "UnscentedKalmanFilter", "ErrorStateKalmanFilter", "MHE", "ESO", "DOB", "InnovationDOB", "EncoderTracker", "ExactDifferentiator"]),
+        ("Attitude and navigation", ["ComplementaryFilter", "MahonyFilter", "MadgwickFilter", "ESKFOrientationFilter", "InsNavigator"]),
+        ("First order", ["FirstOrderSection"]),
+        ("Biquads and cascades", ["Biquad", "BiquadCascade", "LowPass"]),
+        ("FIR and averages", ["FirFilter", "MovingAverage", "MedianFilter", "Delay", "NlmsFilter"]),
+        ("PLLs and tones", ["PLL", "ThreePhasePLL", "DSOGIPLL", "SinglePhasePLL", "SOGIFLL", "SOGI", "MSTOGI", "Goertzel", "HarmonicAnalyzer"]),
+        ("Identification and adaptation", ["RelayAutotuner", "FrequencyResponseEstimator", "RLS", "StateVariableFilter", "FirstOrderPlantEstimator", "ParameterDriftMonitor", "AdaptationGate"]),
         ("Test signals", ["Step", "StepTrain", "Ramp", "Impulse", "Chirp", "PRBS", "MultiSine", "SteppedSine"]),
-        ("QP solvers and safety filters", ["ActionGovernor", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver"]),
     ],
-    "block": [("Attitude and navigation", ["Strapdown mechanization"]), ("Toolbox", [b for b in BLOCKS if b != "Strapdown mechanization"])],
+    "block": [
+        ("Matrices and matrix operations", ["Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Riccati and Lyapunov equations", "Sparse and constant matrices"]),
+        ("Scalar math and rotations", ["Scalar math", "Angles in turns", "Rotations and frames"]),
+        *MODEL_BLOCKS.items(),
+        *CONTROL_BLOCKS.items(),
+        *ESTIMATION_BLOCKS.items(),
+        ("Attitude and navigation", ["Navigation frames, alignment, and geodetic coordinates", "Strapdown mechanization"]),
+        ("Analysis and simulation", HOST_BLOCKS),
+        ("Embedded toolbox", [b for b in BLOCKS if b not in NAVIGATION_BLOCKS + MATH_BLOCKS + sum(MODEL_BLOCKS.values(), []) + HOST_BLOCKS + sum(CONTROL_BLOCKS.values(), []) + sum(ESTIMATION_BLOCKS.values(), [])]),
+    ],
     "option": [
-        ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "OperatingPointLimits", "ParameterLimits", "DemandLimit", "FrequencyLimits"]),
+        ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "OperatingPointLimits", "ParameterLimits", "DemandLimit", "DemandLimits", "FrequencyLimits"]),
         ("Reference and handover", ["IntegralAction", "TrackedOutputs", "SetpointWeights", "Handover"]),
         ("Disturbances", ["InputDisturbance", "OutputDisturbance", "PlantDisturbance", "CustomDisturbance", "MeasuredDisturbance"]),
-        ("Estimators", ["KalmanNoise", "ObserverPoles", "ObserverJordanPoles", "ObserverGain", "InitialEstimate", "InnovationDeadband", "RecursiveArrival"]),
+        ("Estimators", ["KalmanNoise", "ObserverPoles", "ObserverJordanPoles", "ObserverGain", "InitialEstimate", "InitialCovariance", "InnovationDeadband", "RecursiveArrival"]),
         ("Delays", ["InputDelay", "OutputDelay"]),
-        ("Closed inner loops", ["DrivenReferences", "MeasuredOutputs", "InnerTicks"]),
-        ("MPC", ["DareCost", "InvariantSet", "TerminalCost", "QPIterations"]),
+        ("Closed inner loops", ["DrivenReferences", "InnerOutputs", "OuterOutputs", "InnerTicks"]),
+        ("MPC terminal set and solver", ["DareCost", "InvariantSet", "TerminalCost", "QPIterations"]),
         ("PID and PR", ["DerivativeFilter", "AntiWindup", "Harmonics"]),
+        ("Repetitive control", ["BinomialFilter"]),
         ("Operating point and trim", ["OperatingPoint", "JacobianStep", "RestTolerance", "FixedStates", "FixedInputs", "StateDerivative"]),
         ("Experiments", ["LimitCycle", "Timeout"]),
         ("Encoders", ["InterpolatePosition"]),
         ("PLL inputs", ["ThreePhase", "SinglePhase", "PositiveSequence"]),
-        ("Complementary filters", ["OrientationEstimate", "ScalarEstimate"]),
+        ("Attitude filters", ["OrientationEstimate", "ScalarEstimate", "ReferenceFrame"]),
+        ("Simulation options", ["LogStride", "TickJitter"]),
     ],
     "spec": [
-        ("LQ and MPC specs", ["LQRCost", "Poles", "JordanPoles", "Gain", "MPCCost"]),
+        ("LQ and MPC specs", ["LQRCost", "BrysonWeights", "Poles", "JordanPoles", "Gain", "MPCCost"]),
         ("PID rules, gains and models", ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Parallel", "Standard", "FOPDT", "Ultimate"]),
         ("Single-loop specs", ["PRSpec", "LeadLagSpec", "LeadSpec", "LagSpec", "LeadLagGains", "SMCGains", "STSMCSpec", "STSMCGains", "ADRCGains", "RepetitiveSpec", "ESCSpec"]),
-        ("Estimator specs", ["ESOGains", "DOBSpec", "ClassicalDOBSpec", "EncoderTrackerSpec", "StateVariableFilterSpec"]),
+        ("Estimator specs", ["ESOGains", "DOBSpec", "InnovationDOBSpec", "EncoderTrackerSpec", "ExactDifferentiatorSpec"]),
         ("Attitude and navigation specs", ["ComplementarySpec", "MadgwickSpec", "MadgwickGains", "MahonyGains", "AttitudeNoise", "InsNoise"]),
         ("Filter specs", ["CutoffSpec", "SecondOrderSpec", "ResonanceSpec", "EqualizerSpec", "FirSpec", "FirBandSpec", "DelaySpec"]),
-        ("PLL and differentiator specs", ["PLLSpec", "SOGIFLLSpec", "SOGISpec", "ExactDifferentiatorSpec"]),
-        ("Identification specs", ["RLSGains", "FirstOrderPlantEstimatorConfig", "ParameterDriftMonitorSpec", "RelayTestSpec", "ModeExtractorConfig"]),
-        ("Test signal specs", ["StepConfig", "StepTrainConfig", "RampConfig", "ImpulseConfig", "ChirpConfig", "PRBSConfig", "MultiSineConfig", "SteppedSineConfig"]),
+        ("PLL specs", ["PLLSpec", "SOGIFLLSpec", "SOGISpec"]),
+        ("Identification specs", ["RLSGains", "FirstOrderPlantEstimatorSpec", "ParameterDriftMonitorSpec", "RelayTestSpec", "ModeExtractorSpec", "StateVariableFilterSpec"]),
+        ("Test signal specs", ["StepSpec", "StepTrainSpec", "RampSpec", "ImpulseSpec", "ChirpSpec", "PRBSSpec", "MultiSineSpec", "SteppedSineSpec"]),
         ("QP solver settings", ["AdmmSettings"]),
     ],
 }
@@ -202,20 +303,36 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
 # main design. What a topic is for stays at its top level.
 MORE = {
     "discretize_lqr_cost", "suggest_mpc_horizon", "maximal_invariant_set",
-    "lead_lag_direct", "repetitive_binomial", "esc_mppt", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio",
+    "esc_mppt", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio",
     "discretize_process_noise",
     "peaking", "lowshelf", "highshelf", "allpass", "second_order_sections", "to_coeffs",
     "sogi", "mstogi",
     "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf",
     "schroeder_multi_sine", "with_schroeder_phases",
-    "minreal_zpk", "balanced_realization", "hankel_singular_values", "pade_delay_1st", "pade_delay_2nd",
-    "project_affine", "cbf_relative_degree_1", "unbounded_bound",
+    "balanced_realization", "hankel_singular_values", "pade_delay_1st", "pade_delay_2nd",
     "steinhart_hart", "thermistor_beta",
+}
+# Pages a topic lists apart, under a heading of their own after its main designs: what the topic runs on, which a reader can also
+# call alone. Each is a design, a runtime, or a block that CATEGORIES places in the topic.
+SUBLISTS = {
+    "QP solvers": ["solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver", "QP results and bounds"],
+}
+APART = {n for ns in SUBLISTS.values() for n in ns}
+# A topic whose blocks are what it is for, not a detail of its designs: its sidebar walks its pages in this order, types,
+# blocks, designs, and runtimes together, as its overview does. Every page at the topic's top level is in the list, and a
+# runtime listed leaves the Runtimes fold. A topic not here lists its core types, its designs, then its blocks.
+TOPIC_ORDER = {
+    "LTI models": ["StateSpace", "TransferFunction", "ZPK", "Conversions and connections", "Discretization", "Realizations and zeros"],
+    "Nonlinear models": ["Dynamics, measurements, and friction", "LuGre", "trim", "linearize"],
+    "Model checks and reduction": ["Stability tests", "minreal", "balanced_reduction", "eliminate_states"],
+    "Laws and limits": ["Law", "Holds", "Bounds", "Concepts: laws and estimators"],
+    "Embedded toolbox": ["Analog inputs and operator controls", "Scaling", "Lookup tables", "Thermistors", "Signal conditioning", "Edges, latches, and timers",
+                         "Actuators", "IEC 61131-3 blocks", "Encoder decoding", "Trajectory types"],
 }
 # What a design's name stands for, beside it in the sidebar where the name alone says nothing.
 PLAIN_NAMES = {
     "mpc": "model-predictive", "pr": "proportional-resonant", "smc": "sliding mode", "stsmc": "super-twisting", "adrc": "disturbance rejection",
-    "esc": "extremum seeking", "mhe": "moving horizon", "eso": "extended state", "dob": "disturbance", "classical_dob": "Ohnishi's",
+    "esc": "extremum seeking", "mhe": "moving horizon", "eso": "extended state", "dob": "disturbance observer", "innovation_dob": "on your prediction",
     "eskf_imu": "no magnetometer", "eskf_marg": "with magnetometer", "ins_eskf": "navigation", "pll": "phase-locked loop", "sogi_fll": "frequency lock",
     "rls": "least squares", "prbs": "binary sequence", "fir": "linear phase", "minreal": "minimal model", "solve_miqp": "integers",
 }
@@ -223,41 +340,121 @@ PLAIN_NAMES = {
 SLOT_TYPES = {
     ("pid", "rule"): ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Poles"],
     ("smith_predictor", "primary"): ["SIMC", "Parallel", "Standard"],
+    ("discretize_lqr_cost", "cost"): ["LQRCost"],
+}
+# The sidebar's and the topic index's groups, in the order a new user meets them: each topic of CATEGORIES["design"] in
+# one. A group of one topic shows as that topic; a pack's group goes near the end.
+TOPIC_GROUPS: list[tuple[str, list[str]]] = [
+    ("Linear algebra", ["Matrices and matrix operations", "Scalar math and rotations"]),
+    ("Models", ["LTI models", "Nonlinear models", "Model checks and reduction"]),
+    ("Control", ["Laws and limits", "Classical SISO", "State feedback (MIMO)", "MPC", "Nonlinear"]),
+    ("Estimation", ["Kalman filters and observers", "Attitude and navigation"]),
+    ("Filters", ["First order", "Biquads and cascades", "FIR and averages", "PLLs and tones"]),
+    ("Identification", ["Identification and adaptation", "Test signals"]),
+    ("Analysis and simulation", ["Analysis and simulation"]),
+    ("Embedded toolbox", ["Embedded toolbox"]),
+]
+GROUP_OF = {t: g for g, ts in TOPIC_GROUPS for t in ts}
+# Pages the published site had that the sidebar's groups replaced (#511): each a page that sends a reader on to its successor.
+REDIRECTS = {
+    "topic.estimation.html": "group.estimation.html",
+    "topic.filters.html": "group.filters.html",
+    "topic.identification.html": "group.identification.html",
+    "topic.models.html": "group.models.html",
+    "topic.pid-and-single-loop-control.html": "topic.classical-siso.html",
+    "topic.plls-and-signal-analysis.html": "topic.plls-and-tones.html",
+    "topic.qp-solvers-and-safety-filters.html": "topic.mpc.html",
+    "topic.state-feedback-and-mpc.html": "group.control.html",
+    "topic.toolbox.html": "topic.embedded-toolbox.html",
+    "spec.LogStride.html": "option.LogStride.html",  # the sampled simulations' options were filed as specs
+    "spec.TickJitter.html": "option.TickJitter.html",
+    "runtime.RobustExactDifferentiator.html": "runtime.ExactDifferentiator.html",  # renamed for its design (#552)
+    "option.MeasuredOutputs.html": "option.OuterOutputs.html",  # named for its loop (#555)
+    "design.lowpass_sections.html": "design.lowpass.html",  # the same sections, one spelling (#557)
+    "design.highpass_sections.html": "design.highpass.html",
+    "design.classical_dob.html": "design.dob.html",  # dob is Ohnishi's, the classical one (#549)
+    "runtime.ClassicalDOB.html": "runtime.DOB.html",
+    "spec.ClassicalDOBSpec.html": "spec.DOBSpec.html",
+    "design.lead_lag_direct.html": "design.lead_lag.html",
+    "design.minreal_zpk.html": "design.minreal.html",
+    "design.repetitive_binomial.html": "design.repetitive.html",
+    "design.cbf_relative_degree_1.html": "block.safety-filters.html",  # in damp:: since #548
+    "design.project_affine.html": "block.safety-filters.html",
+    "design.unbounded_bound.html": "block.qp-results-and-bounds.html",
+    "spec.StepConfig.html": "spec.StepSpec.html",  # the settings are *Spec (#553)
+    "spec.StepTrainConfig.html": "spec.StepTrainSpec.html",
+    "spec.RampConfig.html": "spec.RampSpec.html",
+    "spec.ImpulseConfig.html": "spec.ImpulseSpec.html",
+    "spec.ChirpConfig.html": "spec.ChirpSpec.html",
+    "spec.PRBSConfig.html": "spec.PRBSSpec.html",
+    "spec.MultiSineConfig.html": "spec.MultiSineSpec.html",
+    "spec.SteppedSineConfig.html": "spec.SteppedSineSpec.html",
+    "spec.FirstOrderPlantEstimatorConfig.html": "spec.FirstOrderPlantEstimatorSpec.html",
+    "spec.ModeExtractorConfig.html": "spec.ModeExtractorSpec.html",
+}
+
+
+def redirect_page(target: str) -> str:
+    """A page that sends its reader on to @p target, and tells search engines that is where it went."""
+    return (f'<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>Moved</title><link rel="canonical" href="{SITE_URL}{target}">'
+            f'<meta http-equiv="refresh" content="0; url={target}"><meta name="robots" content="noindex"></head>'
+            f'<body><p>This page moved to <a href="{target}">{target}</a>.</p></body></html>\n')
+
+
+# A group of several topics has a page of its own: this line is its lede and its heading's note on designs.html.
+GROUP_NOTES = {
+    "Linear algebra": "The matrices every design and tick runs on, the linear algebra a design calls, and the scalar math and rotations a tick calls.",
+    "Models": "Models of the plant every design starts from: linear models and their conversions, nonlinear models with their rest points and linearizations, and the checks and reductions to run before a design.",
+    "Control": "Laws that command a plant: classical single-loop control, state feedback on every state, model-predictive control, and nonlinear control.",
+    "Estimation": "Filters and observers that estimate a plant's state, its disturbances, and its attitude and position from its readings.",
+    "Filters": "Signal filters, from one pole to cascades and FIRs, and the loops that lock onto a sine.",
+    "Identification": "Measuring a plant: its parameters, online or from a test, and the signals that excite it.",
 }
 # What each category holds, one line: its card on the front page and its lede on designs.html and options.html.
 CATEGORY_NOTES = {
-    "State feedback and MPC": "LQ controllers, model-predictive control, model inverses for reference trajectory generation, and inner loops closed for a cascade.",
-    "Estimation": "Kalman filters, fixed-gain observers, moving-horizon estimation, extended-state and disturbance observers, and encoder velocity tracking.",
-    "Attitude and navigation": "Orientation from an IMU with or without a magnetometer, and strapdown inertial navigation with aiding.",
-    "PID and single-loop control": "PID and PR controllers, lead-lag compensators, sliding mode, ADRC, Smith predictors, repetitive control, and extremum-seeking control.",
-    "Filters": "IIR and FIR low-pass, high-pass, band-pass, notch, and shelving designs, and the sections, averages, and delays that run them.",
-    "PLLs and signal analysis": "Phase- and frequency-locked loops, quadrature generators, exact differentiation, and the amplitude and harmonics of a tone.",
-    "Identification": "Recursive least squares, first-order plants, friction, relay autotuning, and frequency-response measurement.",
+    "Matrices and matrix operations": "Fixed-size matrices and vectors, linear solves and the factorizations under them, eigenvalues and singular values, matrix functions, the Riccati and Lyapunov equations, and sparse and constant matrices. The ODE solvers of a simulation are under Analysis and simulation.",
+    "Scalar math and rotations": "Scalar math in designs and ticks, complex numbers, angles in turns, 3D rotations, and the three-phase transforms.",
+    "LTI models": "State-space, transfer-function, and zero-pole-gain models, the conversions between them, connections in series, in parallel, and in feedback, discretization, realizations and zeros, and Padé delays.",
+    "Nonlinear models": "Plants written as their equations, in a lambda or a struct, with their Jacobians or without, friction, equilibrium (trim) finding, and linearization at an operating point.",
+    "Model checks and reduction": "Stability, controllability, and observability tests, Gramians, minimal realizations, balanced reduction, and the elimination of chosen states.",
+    "Laws and limits": "How every design deploys, as a Law whose gains and limits are constants of its type, members you retune, or the runtime of a design made at start-up, the Bounds every limit is, and the shapes every law and estimator follows.",
+    "Classical SISO": "PID and PR controllers, lead-lag compensators, ADRC, Smith predictors, repetitive control, and cascades of them.",
+    "State feedback (MIMO)": "LQ controllers on every state, with tracking, integrators, filters, delays, and limits, model inverses for feedforward, and inner loops closed for a cascade.",
+    "MPC": "Model-predictive control and the QP solvers it runs on, continuous and mixed-integer.",
+    "Nonlinear": "Sliding mode, extremum-seeking control, and the safety filters that project a command onto its constraints.",
+    "Kalman filters and observers": "Kalman filters, linear, extended, and unscented, fixed-gain observers, moving-horizon estimation, extended-state and disturbance observers, encoder velocity tracking, and exact differentiation.",
+    "Attitude and navigation": "Orientation from an IMU with or without a magnetometer, strapdown inertial navigation with aiding, and the navigation frames, a heading, an initial orientation, and GNSS coordinates in them.",
+    "First order": "First-order low-pass and high-pass sections, and the conversion of a first-order model of your own.",
+    "Biquads and cascades": "Second-order low-pass, high-pass, band-pass, notch, peaking, shelving, and all-pass sections, and the cascades of higher-order designs.",
+    "FIR and averages": "FIR designs, adaptive FIR, moving averages, medians, and delays.",
+    "PLLs and tones": "Phase- and frequency-locked loops, quadrature generators (SOGI), and the amplitude and harmonics of a tone.",
+    "Identification and adaptation": "Recursive least squares, first-order plants, friction, the derivatives of a signal for a regression, drift monitoring, relay autotuning, and frequency-response measurement.",
     "Test signals": "Steps, ramps, impulses, chirps, binary sequences, and sine sweeps to excite a plant with.",
-    "Models": "Linearization at an operating point, equilibrium (trim) finding, model reduction, and Padé delays.",
-    "QP solvers and safety filters": "Quadratic programs, continuous and mixed-integer, and the projection of a command onto constraints.",
-    "Toolbox": "Signal conditioning, scaling, lookup tables, timers and logic, operator inputs, thermistors, and encoder decoding.",
-    "Limits": "Bounds on actuator commands and slew rates, outputs, states, disturbances, operating points, parameters, and inner-state demand.",
-    "Reference and handover": "Reference tracking (integral action, tracked outputs, setpoint weights) and bumpless handover after track().",
-    "Disturbances": "Unmeasured disturbance models estimated by the filter, and measured disturbances fed forward directly.",
-    "Estimators": "Estimator gain selection (noise, poles, or direct gain), initial estimates, innovation deadbands, and MHE arrival-cost propagation.",
-    "Delays": "Input and measurement delays modeled directly in the sampled design.",
-    "Closed inner loops": "Inner-loop reference channels driven by the outer command, plant outputs read by the outer law, and multi-rate tick ratios.",
-    "MPC": "Terminal cost, maximal invariant terminal set, and QP iteration budget.",
+    "Simulation options": "How often a sampled simulation logs, and how late its ticks run.",
+    "Analysis and simulation": "On the host: frequency responses, margins, and norms, step and run metrics, simulations of a law on its plant, single- or multi-rate, with noise and quantization, smoothing, and recording and export.",
+    "Embedded toolbox": "Signal conditioning, scaling, lookup tables, timers and logic, operator inputs, actuators, thermistors, and encoder decoding.",
+    "Limits": "Bounds on the command and its slew rate, an MPC's constraints on outputs and states, bounds on an estimate (a disturbance, an operating point, parameters, a frequency), and caps on what an LQ gain asks of one state.",
+    "Reference and handover": "What a law holds at its reference (integral action, tracked outputs, a PID's setpoint weights), and the bumpless return after track().",
+    "Disturbances": "Models of an unmeasured disturbance that a filter estimates, one of four per design, and a measured disturbance fed forward.",
+    "Estimators": "A filter's gain, one of a noise, error poles, or a gain you give, an estimator's start and a Kalman filter's starting covariance, a DOB's deadband, and an MHE's arrival weight.",
+    "Delays": "The time from a reading to its command reaching the plant, and the age of a late reading, modeled in the sampled design.",
+    "Closed inner loops": "In a cascade: the inner references the outer command drives, the plant outputs each law reads, and the inner ticks per outer tick.",
+    "MPC terminal set and solver": "How an MPC's horizon ends, one of the DARE cost, a terminal set, or an output weight, and the QP's iteration cap.",
     "PID and PR": "Derivative filtering, anti-windup tracking and limits, and harmonic resonators for PR control.",
+    "Repetitive control": "The robustness filter that bounds what a repetitive controller learns above its harmonics.",
     "Operating point and trim": "Operating point for linearization or trim, finite-difference step size, equilibrium tolerance, and trim constraints.",
     "Experiments": "Limit-cycle detection settings and timeout for relay-feedback experiments.",
     "Encoders": "Sub-count position interpolation for the encoder tracker.",
-    "PLL inputs": "Input configuration for a PLL: balanced three-phase, single-phase, or unbalanced positive-sequence extraction.",
-    "Complementary filters": "Select between 3D orientation estimation and scalar measurement-plus-rate blending.",
-    "LQ and MPC specs": "LQR and MPC cost weights, closed-loop pole placement, and user-supplied feedback gains.",
-    "PID rules, gains and models": "PID tuning rules, parallel and standard (ISA) gain forms, and plant models used for tuning.",
+    "PLL inputs": "What a PLL locks to, one of a balanced three-phase input, a single phase, or an unbalanced input's positive sequence.",
+    "Attitude filters": "What a complementary filter estimates, an orientation or one scalar, and the navigation frame, NED or ENU, of the complementary, Madgwick, and Mahony filters.",
+    "LQ and MPC specs": "The spec of an LQ law or an MPC: a cost, Bryson's tolerances, closed-loop poles, or a gain you give.",
+    "PID rules, gains and models": "PID tuning rules, gains you already have in parallel or standard (ISA) form, and the plant models the rules tune on.",
     "Single-loop specs": "Tuning specs and gain structs for PR, lead-lag, sliding-mode, ADRC, repetitive, and extremum-seeking controllers.",
-    "Estimator specs": "Tuning specs for extended-state and disturbance observers, encoder tracking, and the state-variable filter.",
-    "Identification specs": "Settings for RLS, first-order plant identification, drift monitoring, relay-feedback tests, and the search for resonances.",
+    "Estimator specs": "Tuning specs for extended-state and disturbance observers, encoder tracking, and the exact differentiator. A Kalman filter's or an observer's spec, a KalmanNoise, ObserverPoles, or an ObserverGain, is an option too, under Estimators.",
+    "Identification specs": "Settings for RLS, first-order plant identification, the state-variable filter, drift monitoring, relay-feedback tests, and the search for resonances.",
     "Attitude and navigation specs": "Gains of the complementary, Madgwick, and Mahony filters, and sensor noise for the error-state Kalman filters.",
     "Filter specs": "Cutoffs, centers, quality factors, and gains in Hz and dB, and the delay a Padé model approximates.",
-    "PLL and differentiator specs": "Settings for PLLs, the SOGI, and its FLL, and the exact differentiator.",
+    "PLL specs": "Settings for PLLs, the SOGI, and its FLL.",
     "Test signal specs": "Amplitudes, frequencies, and durations of the test signals.",
     "QP solver settings": "Penalty, tolerances, and iteration cap of the ADMM solver.",
 }
@@ -267,6 +464,14 @@ SECTION_HOME = {"design": "designs.html", "option": "options.html", "spec": "spe
 
 def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def check_category_notes() -> None:
+    """Exits where CATEGORY_NOTES gives one key twice, which Python keeps the last of: a topic and a category of options of one name."""
+    block = re.search(r"^CATEGORY_NOTES = \{\n(.*?)^\}", Path(__file__).read_text(encoding="utf-8"), re.S | re.M)
+    keys = re.findall(r'^    "([^"]+)":', block.group(1), re.M) if block else []
+    if twice := sorted({k for k in keys if keys.count(k) > 1}):
+        sys.exit(f"gen_site: CATEGORY_NOTES gives {', '.join(twice)} twice: a topic and a category need names of their own")
 
 
 def check_placed(have: dict[str, list[str]]) -> dict[str, str]:
@@ -284,6 +489,8 @@ def check_placed(have: dict[str, list[str]]) -> dict[str, str]:
             problems.append(f"no {kind} page for {', '.join(stale)}")
         if twice:
             problems.append(f"{', '.join(twice)} placed twice")
+        if kind == "design" and (gone := sorted(APART - set(names) - {n for k in ("runtime", "block") for _, ns in CATEGORIES[k] for n in ns})):
+            problems.append(f"SUBLISTS names {', '.join(gone)}, which CATEGORIES does not place")
         if kind == "design" and (gone := sorted((MORE | set(PLAIN_NAMES)) - set(names))):
             problems.append(f"MORE or PLAIN_NAMES names {', '.join(gone)}, which is no design function")
         for cat, ns in CATEGORIES[kind]:
@@ -303,6 +510,12 @@ def page_file(kind: str, name: str) -> str:
 
 def topic_file(cat: str) -> str:
     return f"topic.{slug(cat)}.html"
+
+
+def group_file(group: str) -> str:
+    """A group's page; a group of one topic has none, its topic's page standing for it."""
+    titles = dict(TOPIC_GROUPS)[group]
+    return topic_file(titles[0]) if len(titles) == 1 else f"group.{slug(group)}.html"
 
 
 def check_design_calls(c: Corpus) -> None:
@@ -355,6 +568,27 @@ def page_headers() -> list[Path]:
 # spans alike ("[s] back" becomes "[s]back"), and links "[u] (left)" to "left": cppalliance/mrdocs#1394
 # and #1395. Its copy of the headers carries this character there instead, which Corpus reads as a space.
 SPACE = ""
+LBRACKET = ""  # a "[" that no "]" closes on its line (a half-open interval), which MrDocs would close with a "]" at the line's end
+FILE_DOCS = "damp_file_docs"  # the namespace of the stand-ins that carry each header's @file comment through MrDocs, which drops a file's comment
+
+
+def mask_comment(line: str) -> str:
+    """A comment's line with each "] " masked, and each "[" that no "]" after it closes on the line, but a block of math's @f[ and LaTeX's \\[."""
+    line = line.replace("] ", "]" + SPACE)
+    return "".join(LBRACKET if ch == "[" and "]" not in line[i:] and line[max(i - 2, 0):i] != "@f" and line[i - 1:i] != "\\" else ch for i, ch in enumerate(line))
+
+
+def file_doc_name(header: str) -> str:
+    """The stand-in struct of @p header's @file comment: f_matrix_svd for matrix/svd.hpp."""
+    return "f_" + re.sub(r"\W", "_", header.removesuffix(".hpp"))
+
+
+def with_file_doc(text: str, header: str) -> str:
+    """@p text with its @file comment repeated on a stand-in struct after it, so that MrDocs parses its lists, math, code, and @see."""
+    m = re.search(r"/\*\*[ \t]*\n[ \t]*\*[ \t]*@file[^\n]*\n(.*?\*/)", text, re.S)
+    if not m:
+        return text
+    return text[:m.end()] + f"\nnamespace {FILE_DOCS} {{\n/**\n{m.group(1)}\nstruct {file_doc_name(header)} {{}};\n}}\n" + text[m.end():]
 
 
 def mask_brackets(text: str) -> str:
@@ -363,10 +597,10 @@ def mask_brackets(text: str) -> str:
     for line in text.splitlines(keepends=True):
         if in_block or line.lstrip().startswith("/*"):
             in_block = "*/" not in line
-            line = line.replace("] ", "]" + SPACE)
+            line = mask_comment(line)
         elif "//" in line:
             code, _, note = line.partition("//")
-            line = code + "//" + note.replace("] ", "]" + SPACE)
+            line = code + "//" + mask_comment(note)
         out.append(line)
     return "".join(out)
 
@@ -387,6 +621,20 @@ def code_tables(text: str) -> str:
     return CODE_TABLE.sub(r" * @code\n\1 * @endcode\n", text)
 
 
+def mrdocs_key(mrdocs: Path) -> str:
+    """What MrDocs's XML depends on, hashed: every header as MrDocs reads it, MrDocs itself, and the code here that prepares and runs it."""
+    import hashlib
+    import inspect
+
+    h = hashlib.sha256(str(mrdocs.resolve()).encode())
+    for f in (mask_comment, mask_brackets, with_file_doc, code_tables, code_words, page_headers, run_mrdocs):
+        h.update(inspect.getsource(f).encode())
+    h.update(repr((sorted(SKIP_DIRS), sorted(SKIP_FILES))).encode())
+    for p in sorted(INC.rglob("*.hpp")):
+        h.update(p.relative_to(INC).as_posix().encode() + b"\0" + p.read_bytes())
+    return h.hexdigest()[:16]
+
+
 def run_mrdocs(mrdocs: Path, work: Path) -> Path:
     """Runs MrDocs on a copy of inc/damp (mask_brackets) with its bundled libc++ and returns the XML's path."""
     work.mkdir(parents=True, exist_ok=True)
@@ -396,7 +644,7 @@ def run_mrdocs(mrdocs: Path, work: Path) -> Path:
     for p in INC.rglob("*.hpp"):
         dst = inc / p.relative_to(INC)
         dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_text(mask_brackets(code_tables(code_words(p.read_text(encoding="utf-8")))), encoding="utf-8")
+        dst.write_text(mask_brackets(code_tables(code_words(with_file_doc(p.read_text(encoding="utf-8"), p.relative_to(INC / "damp").as_posix())))), encoding="utf-8")
     tu = work / "tu.cpp"
     tu.write_text('#include "damp/control.hpp"\n')
     (work / "compile_commands.json").write_text(
@@ -434,7 +682,8 @@ class Corpus:
     """MrDocs' symbols by id, the option types by kind, and the pages that exist."""
 
     def __init__(self, xml: Path):
-        self.root = ET.fromstring(xml.read_text(encoding="utf-8").replace(SPACE, " "))
+        self.root = ET.fromstring(xml.read_text(encoding="utf-8").replace(SPACE, " ").replace(LBRACKET, "["))
+        join_split_notes(self.root)
         self.by_id: dict[str, ET.Element] = {}
         for e in self.root.iter():
             i = e.find("id")
@@ -447,6 +696,7 @@ class Corpus:
         for recs in self.records.values():
             recs.sort(key=lambda x: x.find("template/primary") is not None)
         self.typedefs = [t for t in self.root.iter("typedef") if self.scope(t) == "damp"]
+        self.file_docs = {r.findtext("name") or "": r for r in self.root.iter("record") if self.scope(r) == FILE_DOCS}  # each header's @file comment (with_file_doc)
         self.design_fns: dict[str, list[ET.Element]] = {}  # the public design:: functions by name
         for f in self.root.iter("function"):
             if f.find("loc/defLoc") is not None and self.scope(f) == "damp::design":
@@ -478,16 +728,21 @@ class Corpus:
             e = p
         return "::".join(out)
 
-    def symbols_of(self, header: str, tags: tuple[str, ...]) -> list[ET.Element]:
-        """The public symbols a header of inc/damp declares outside design::, at namespace scope, in its order; a template once."""
-        out = []
+    @functools.cached_property
+    def by_header(self) -> dict[str, list[ET.Element]]:
+        """The public symbols at namespace scope outside design:: and detail, by the header that declares them, each in its order; a template once. Formed once: symbols_of reads it for every block."""
+        out: dict[str, list[ET.Element]] = {}
         for e in self.by_id.values():
-            if e.tag not in tags or header_of(e) != f"damp/{header}" or e.find("template/primary") is not None:
+            if e.find("template/primary") is not None:
                 continue
             parent = self.by_id.get(e.findtext("parent") or "", ET.Element("x"))
-            if parent.tag == "namespace" and not {"detail", "design"} & set(self.scope(e).split("::")):
-                out.append(e)
-        return sorted(out, key=line_of)
+            if parent.tag == "namespace" and not {"detail", "design", FILE_DOCS} & set(self.scope(e).split("::")):
+                out.setdefault(header_of(e), []).append(e)
+        return {h: sorted(es, key=line_of) for h, es in out.items()}
+
+    def symbols_of(self, header: str, tags: tuple[str, ...]) -> list[ET.Element]:
+        """The public symbols a header of inc/damp declares outside design::, at namespace scope, in its order; a template once."""
+        return [e for e in self.by_header.get(f"damp/{header}", []) if e.tag in tags]
 
     def members(self, rec: ET.Element, what: str) -> list[ET.Element]:
         """A record's public members of one kind, in the order the header declares them."""
@@ -503,6 +758,37 @@ class Corpus:
 
     def functions(self, name: str) -> list[ET.Element]:
         return sorted(self.design_fns.get(name, []), key=line_of)
+
+
+def join_split_notes(root: ET.Element) -> None:
+    """MrDocs ends a @note at inline math and leaves the rest of its sentence as a paragraph after it: that paragraph is put back in the note."""
+    for parent in list(root.iter()):
+        kids = list(parent)
+        for a, b in zip(kids, kids[1:]):
+            inner = a.find("blocks") if a.tag == "admonition" else None
+            rest = b.find("children") if b.tag == "paragraph" else None
+            if inner is None or rest is None or not len(inner) or inner[-1].tag != "paragraph" or not len(rest) or rest[0].tag != "math":
+                continue
+            last = inner[-1].find("children")
+            if last is None or "".join(t.text or "" for t in last.iter("literal")).rstrip().endswith((".", "!", "?")):
+                continue
+            ET.SubElement(ET.SubElement(last, "text"), "literal").text = " "
+            for n in list(rest):
+                last.append(n)
+            parent.remove(b)
+
+
+def public_header(header: str) -> str:
+    """The header a user includes for @p header (damp/matrix/core.hpp): itself, or the one its IWYU pragma names (damp/matrix/matrix.hpp)."""
+    path = INC / header
+    m = re.search(r'IWYU pragma: private, include "([^"]+)"', path.read_text(encoding="utf-8")) if path.exists() else None
+    return m.group(1) if m else header
+
+
+def record_named(name: str, c: "Corpus") -> ET.Element:
+    """The record @p name a page means: the documented type, not the design::kind:: tag of the same name (InnovationDeadband)."""
+    recs = c.records[name]
+    return next((r for r in recs if not c.scope(r).endswith("::kind") and r.find("doc/brief") is not None), recs[0])
 
 
 def header_of(e: ET.Element) -> str:
@@ -576,14 +862,33 @@ def is_pack(p: ET.Element) -> bool:
 
 
 def tparam_text(tp: ET.Element) -> str:
-    """A template parameter as declared: `size_t NQ = 1`, `typename T`, `typename... Opts`."""
+    """A template parameter as declared: `size_t NQ = 1`, `typename T`, `typename... Opts`, `template<size_t, typename> class Method`.
+    A default a user never writes, a detail:: name, is left out of a type's (`typename Spec`, the spec not given) and
+    shown as computed on a value's."""
     dots = "..." if tp.find("isParameterPack") is not None else ""
-    kind = (tp.findtext("keyKind") or "typename") if tp.tag == "type" else type_text(tp.find("type"))
-    s = f"{kind}{dots} {tp.findtext('name') or ''}"
+    if tp.tag == "template":
+        kind = "template<" + ", ".join(tparam_text(t) for t in tp.findall("params/*")) + "> class"
+    else:
+        kind = (tp.findtext("keyKind") or "typename") if tp.tag == "type" else type_text(tp.find("type"))
+    s = f"{kind}{dots} {tp.findtext('name') or ''}".strip()
     d = tp.find("default")
     if d is not None and len(d):
-        s += " = " + targ_text(d[0])
+        value = targ_text(d[0])
+        if "detail::" not in value:
+            s += " = " + value
+        elif tp.tag != "type":
+            s += " = " + COMPUTED
     return s
+
+
+COMPUTED = "/* computed */"  # a default a detail:: name computes (simulate's NY from its Output, svd's rel_tol)
+
+
+def hidden_requires(req: str) -> bool:
+    """Whether a function's requires-clause stays off its declaration: one that tests only the class's own constants
+    (`requires kHeld`), its store (`!Store::constant`: a Law of constants has no setter), or a detail:: name, all of
+    which the function's brief says in words where they matter."""
+    return bool(re.fullmatch(r"[\s()!&|]*(?:k[A-Z]\w*[\s()!&|]*)+", req)) or bool(re.search(r"\bdetail::|\bStore::", req))
 
 
 def tparam_default(tp: ET.Element) -> str:
@@ -592,10 +897,10 @@ def tparam_default(tp: ET.Element) -> str:
 
 
 def spelled_tparams(f: ET.Element) -> list[ET.Element]:
-    """The template parameters a caller spells: those in no function parameter's type, and the ones before them."""
+    """The template parameters a caller spells: those in no function parameter's type and without a default, and the ones before them."""
     used = {w for p in f.findall("params/param") for e in p.find("type").iter() for w in re.findall(r"\w+", e.text or "")}
     tps = f.findall("template/params/*")
-    spelled = [i for i, tp in enumerate(tps) if tp.findtext("name") not in used]
+    spelled = [i for i, tp in enumerate(tps) if tp.findtext("name") not in used and not tparam_default(tp)]  # a defaulted one (simulate's NY) is not spelled
     return tps[:spelled[-1] + 1] if spelled else []
 
 
@@ -605,11 +910,11 @@ def declaration(f: ET.Element, qualified: str) -> str:
     if f.find("template") is not None:
         head = "template<" + ", ".join(tparam_text(t) for t in f.findall("template/params/*")) + ">\n"
         req = (f.findtext("template/requires") or "").strip()
-        if req:
+        if req and not hidden_requires(req):
             head += f"    requires{req if req.startswith('(') else ' ' + req}\n"
-    returns = "" if f.findtext("funcClass") == "constructor" else type_text(f.find("returnType")) + " "
-    pre = ("constexpr " if f.findtext("constexpr") else "") + returns + f"{qualified}("
-    ps = [f"{type_text(p.find('type'))} {p.findtext('name') or ''}".strip() + (f" = {p.findtext('default')}" if p.findtext("default") else "") for p in f.findall("params/param")]
+    returns = "" if f.findtext("funcClass") == "constructor" else ("auto" if "detail::" in type_text(f.find("returnType")) else type_text(f.find("returnType"))) + " "
+    pre = ("static " if f.findtext("storageClass") == "static" else "") + ("constexpr " if f.findtext("constexpr") else "") + returns + f"{qualified}("
+    ps = [param_text(p) + (f" = {COMPUTED if 'detail::' in p.findtext('default') else p.findtext('default')}" if p.findtext("default") else "") for p in f.findall("params/param")]
     end = ") const;" if f.find("isConst") is not None else ");"
     one = pre + ", ".join(ps) + end
     if len(one) <= 100:
@@ -617,6 +922,15 @@ def declaration(f: ET.Element, qualified: str) -> str:
     if len(pre) > 48:  # a long return type: the parameters on lines of their own, indented
         return head + pre + "\n    " + ",\n    ".join(ps) + end
     return head + pre + (",\n" + " " * len(pre)).join(ps) + end
+
+
+def param_text(p: ET.Element) -> str:
+    """A parameter as declared, `const Matrix<N, N, T>& A`; a reference to an array as C++ spells it, `const T (&... rows)[Ns]`;
+    a type a detail:: name spells as `auto` (`auto Ts` for the plant's scalar), as declaration() shows such a return type."""
+    t, n = type_text(p.find("type")), p.findtext("name") or ""
+    t = re.sub(r"^(const )?(?:\w+::)*detail::.*?(&*(?:\.\.\.)?)$", r"\1auto\2", t)
+    m = re.fullmatch(r"(.*)\[(\w+)\]&(\.\.\.)?", t)
+    return f"{m.group(1)} (&{m.group(3) or ''} {n})[{m.group(2)}]".replace("& ", "&") if m and n else f"{t} {n}".strip()
 
 
 def bare_type(p: ET.Element) -> str:
@@ -640,8 +954,12 @@ def esc(s: str | None) -> str:
 
 def inline_nodes(nodes: list[ET.Element], c: Corpus) -> str:
     out = []
-    for n in nodes:
+    said = ""  # @ref X "text": MrDocs leaves "text" in the next node, which names the link
+    for i, n in enumerate(nodes):
         k = n.tag
+        if said and k == "text":
+            n = ET.Element("text")
+            ET.SubElement(n, "literal").text, said = said, ""
         if k == "text":
             out.append(esc(n.findtext("literal")))
         elif k == "code":
@@ -653,6 +971,9 @@ def inline_nodes(nodes: list[ET.Element], c: Corpus) -> str:
         elif k == "reference":
             page = c.pages.get(n.findtext("id") or "")
             txt = esc(n.findtext("literal"))
+            nxt = nodes[i + 1] if i + 1 < len(nodes) else None
+            if nxt is not None and nxt.tag == "text" and (m := re.match(r'\s*"([^"]+)"', nxt.findtext("literal") or "")):
+                txt, said = esc(m.group(1)), (nxt.findtext("literal") or "")[m.end():]
             out.append(f'<a href="{page}"><code>{txt}</code></a>' if page else f"<code>{txt}</code>")
         elif k in ("emph", "strong"):
             tag = "em" if k == "emph" else "strong"
@@ -687,7 +1008,7 @@ def block(b: ET.Element, c: Corpus) -> str:
         return f"<pre><code class=hl>{esc(b.findtext('literal'))}</code></pre>"
     if k == "admonition":
         kind = b.findtext("admonish") or "note"
-        return f'<div class="adm"><b>{esc(kind.capitalize())}</b>{blocks(b.find("blocks"), c)}</div>'
+        return f'<div class="adm {esc(kind)}"><b>{esc(kind.capitalize())}</b>{blocks(b.find("blocks"), c)}</div>'
     if k == "heading":
         return f"<h4>{inlines(b, c)}</h4>"
     return ""
@@ -871,11 +1192,13 @@ def keyed_items(blocks_: list[ET.Element], c: Corpus) -> list[tuple[list[str], s
 # Types the field tables and Input arguments show under another name: a maintainer's expression,
 # not something to write. A detail:: parameter type shows as what the caller writes for it.
 DISPLAY_TYPES = {
-    "Bounds<detail::weight_size<TQ>(), T>": "Bounds<NI, T>",
+    "Bounds<detail::integral_count<TQ, TE>(), T>": "Bounds<NI, T>",
     "detail::plant_noise<NX, NY, T, NW, NV>": "KalmanNoise",
     "detail::noise_braces_for<NX, NY, T, NW, NV>": "{.Q = …, .R = …}",
     "detail::poles_for<NX, NU, NY, T, NW, Opts>": "{p, …}",
     "detail::plant_scalar_t<P>": "the plant's scalar",
+    "detail::lead_lag_plant_scalar_t<P>": "the plant's scalar",
+    "detail::chain_plant_scalar_t<P>": "the plant's scalar",
 }
 
 
@@ -884,12 +1207,17 @@ def shown_type(t: ET.Element | None) -> str:
     return DISPLAY_TYPES.get(s, s)
 
 
+def example_headers() -> list[Path]:
+    """Each example's deploy header, the folder's own: <name>_controller.hpp, _estimator.hpp, or _filter.hpp."""
+    return [h for d in sorted((ROOT / "examples").glob("*/*/")) for h in sorted(d.glob(f"{d.name}_*.hpp"))[:1]]
+
+
 def example_uses(name: str) -> list[tuple[str, str]]:
     """The examples whose deploy header calls design::<name>, with that header's @brief."""
     out = []
-    for h in sorted((ROOT / "examples").glob("*/*/*_controller.hpp")):
+    for h in example_headers():
         text = h.read_text(encoding="utf-8")
-        if f"design::{name}(" in text:
+        if re.search(rf"design::{name}(?:<[^<>()]*>)?\(", text):
             m = re.search(r"@brief\s+(.*)", text)
             out.append((h.parent.relative_to(ROOT).as_posix(), m.group(1).strip() if m else ""))
     return out
@@ -931,7 +1259,7 @@ def md_inline(s: str) -> str:
 
     def link(m: re.Match[str]) -> str:
         href = m.group(2)
-        return f'<a href="{doc_href(href, "README.md")}">{m.group(1)}</a>'
+        return f'<a href="{href if re.fullmatch(r"[\w.-]+\.html(?:#[\w-]*)?", href) else doc_href(href, "README.md")}">{m.group(1)}</a>'
 
     return re.sub(r"\[([^\]]+)\]\(([^)]+)\)", link, out)
 
@@ -988,7 +1316,9 @@ def to_markdown(body: str) -> str:
     t = re.sub(r"<table.*?</table>", grid, t, flags=re.S)
     t = re.sub(r"\\\((.*?)\\\)", r"$\1$", t, flags=re.S)
     t = re.sub(r"\\\[(.*?)\\\]", r"\n$$\n\1\n$$\n", t, flags=re.S)
+    t = re.sub(r"<a [^>]*>\s*<b>(.*?)</b>\s*<span>(.*?)</span>\s*(?:<small>(.*?)</small>)?\s*</a>", lambda m: f"\n- {m.group(1)}: {m.group(2)}" + (f" ({m.group(3)})" if m.group(3) else "") + "\n", t, flags=re.S)
     t = re.sub(r"<summary>(.*?)</summary>", lambda m: "\n\n- " + m.group(1).replace('<span class=s>', ": ") + "\n", t, flags=re.S)
+    t = re.sub(r'<span class="pick">(.*?)</span>', r" (\1)", t)
     t = re.sub(r"<h([1-4])[^>]*>(.*?)</h\1>", lambda m: f"\n\n{'#' * int(m.group(1))} {m.group(2)}\n\n", t, flags=re.S)
     t = re.sub(r"<li[^>]*>(?:\s*<p[^>]*>)?", "\n- ", t)
     t = re.sub(r"<p[^>]*>|</p>|</ul>|</ol>|</div>", "\n\n", t)
@@ -1015,9 +1345,11 @@ def write_for_assistants(bodies: dict[str, tuple[str, str]], tree: list[Topic], 
     for t in tree:
         topics += [f"## {t.title}", "", *(line(page, f"design::{n}" if page.startswith("design.") else n, about) for page, n, about in t.links)]
         topics += [line(page, f"design::{n}" if page.startswith("design.") else n, about) for _, ls in t.folded for page, n, about in ls] + [""]
-    # The rules first, then the docs, then each page without what only a reader of the method needs.
-    skip = re.compile(r"^## (?:Output arguments|Errors|Algorithm|References|See also|Compare with MATLAB®|Examples|Designs|Build setup)\n.*?(?=^## |\Z)", re.M | re.S)
-    order = [page for _, _, page in DOCS[:START_DOCS - 1]] + [page_file(k, n) for k in ("design", "option", "spec") for _, ns in CATEGORIES[k] for n in ns if n not in MORE]
+    # The rules first, then the docs, then each page without what only a reader of the method needs. A design's
+    # Options are left out and each option's Designs kept: the same notes, once, from the option's side.
+    skip = re.compile(r"^## (?:Output arguments|Errors|Algorithm|References|See also|Compare with MATLAB®|Examples|Options|Build setup)\n.*?(?=^## |\Z)", re.M | re.S)
+    # Find a tool and the Guide are left out too, which llms.txt links: the tool rows restate the pages' ledes, and the Guide's narrative is in llms.md's rules and on the pages.
+    order = [page for _, _, page in DOCS[:START_DOCS] if page not in ("examples.html", "find-a-tool.html", "guide.html")] + [page_file(k, n) for k in ("design", "option", "spec") for _, ns in CATEGORIES[k] for n in ns if n not in MORE]
     pages = "\n\n---\n\n".join(skip.sub("", md[f]).strip() for f in order) + "\n"
     head = (SITE / "llms.md").read_text(encoding="utf-8").replace("\r\n", "\n")
     words = lambda code: "".join(re.sub(r"//[^\n]*", "", code).split())  # noqa: E731: clang-format wraps the check's copy its own way
@@ -1064,12 +1396,21 @@ def nobody(t: tarfile.TarInfo) -> tarfile.TarInfo:
 
 def package(pages: list[tuple[str, str, str]]) -> None:
     """The site as damp-docs.zip and damp-docs.tar.gz, in a damp-docs/ folder: every page, the stylesheet, the script, and the vendored fonts and MathJax."""
-    files = [f for f in sorted(BUILD.rglob("*")) if f.is_file() and f.suffix in (".html", ".css", ".js", ".svg", ".woff2")]
-    with zipfile.ZipFile(BUILD / f"{ARCHIVE}.zip", "w", zipfile.ZIP_DEFLATED) as z, tarfile.open(BUILD / f"{ARCHIVE}.tar.gz", "w:gz") as t:
-        for f in files:
-            name = f"{ARCHIVE}/" + f.relative_to(BUILD).as_posix()
-            z.write(f, name)
-            t.add(f, name, filter=nobody)
+    files = [(f, f"{ARCHIVE}/" + f.relative_to(BUILD).as_posix()) for f in sorted(BUILD.rglob("*")) if f.is_file() and f.suffix in (".html", ".css", ".js", ".svg", ".woff2")]
+
+    def zip_() -> None:
+        with zipfile.ZipFile(BUILD / f"{ARCHIVE}.zip", "w", zipfile.ZIP_DEFLATED) as z:
+            for f, name in files:
+                z.write(f, name)
+
+    def tar_() -> None:
+        with tarfile.open(BUILD / f"{ARCHIVE}.tar.gz", "w:gz") as t:
+            for f, name in files:
+                t.add(f, name, filter=nobody)
+
+    with concurrent.futures.ThreadPoolExecutor() as pool:  # zlib releases the GIL: the two archives build at once
+        for done in [pool.submit(zip_), pool.submit(tar_)]:
+            done.result()
 
 
 def vendor() -> None:
@@ -1134,7 +1475,7 @@ def head_meta(file: str, title: str, body: str) -> str:
 def layout(file: str, title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str]], tab: str) -> str:
     """The page @p file: the top bar (tab: the page's kind, or a doc's page), the sidebar, the body, and the page's contents."""
     toc_html = "".join(f'<a href="#{a}">{esc(t)}</a>' for a, t in toc)
-    guides = tuple(page for _, _, page in DOCS[:START_DOCS - 1])  # Examples has a tab of its own
+    guides = tuple(page for _, _, page in DOCS[:START_DOCS] if page != "examples.html")  # Examples has a tab of its own
     tabs = [(guides, guides[0], "Guide"), (("examples.html",), "examples.html", "Examples"), (("design", "runtime", "block"), "designs.html", "Topics"), (("full", "option", "spec"), FULL_LISTS[0][3], "Reference")]
     tabs_html = "".join(f'<a href="{h}"{" aria-current=page" if tab in k else ""}>{t}</a>' for k, h, t in tabs)
     return f"""<!DOCTYPE html>
@@ -1198,19 +1539,36 @@ def nav_tree(designs: dict[str, Design], takers: Takers, c: Corpus) -> list[Topi
         for cat, names in CATEGORIES[kind]:
             for n in names:
                 topics = {topic_of[d] for d in takers.get(n, {})}
-                if len(topics) == 1:
-                    own.setdefault(topics.pop(), {}).setdefault(SECTION_TITLES[kind], []).append((page_file(kind, n), n))
+                if len({GROUP_OF[t] for t in topics}) == 1:  # one group's topics alone take it (CutoffSpec: first order and biquads): on each of their pages
+                    for t in sorted(topics):
+                        own.setdefault(t, {}).setdefault(SECTION_TITLES[kind], []).append((page_file(kind, n), n))
 
     def functions(names: list[str]) -> list[tuple[str, str, str]]:
         return [(page_file("design", n), n, plain_text(lede_sentence(designs[n]))) for n in names]
 
+    def runtime(n: str) -> tuple[str, str, str]:
+        return (page_file("runtime", n), n, plain_text(brief(c.records[n][0], c)))
+
+    def block(n: str) -> tuple[str, str, str]:
+        return (page_file("block", n), n, ", ".join(dict.fromkeys(m for e in block_symbols(n, c) if not (m := e.findtext("name") or "").startswith("operator"))))
+
     tree = []
     for cat, names in CATEGORIES["design"]:
-        main, more = functions([n for n in names if n not in MORE]), functions([n for n in names if n in MORE])
-        pages = [(page_file("block", n), n, ", ".join(e.findtext("name") or "" for e in block_symbols(n, c))) for n in in_topic("block", cat)]
-        runtimes = [(page_file("runtime", n), n, plain_text(brief(c.records[n][0], c))) for n in in_topic("runtime", cat)]
-        # Pages of blocks are what the Toolbox is for, and a detail of any topic with designs.
-        tree.append(Topic(cat, main or pages, [("Runtimes", runtimes), ("More functions", more + pages if main else more)], list(own.get(cat, {}).items())))
+        main, more = functions([n for n in names if n not in MORE | APART]), functions([n for n in names if n in MORE])
+        pages = [block(n) for n in in_topic("block", cat) if n not in APART]
+        types = [runtime(n) for n in in_topic("runtime", cat) if n in CORE_TYPES]
+        runtimes = [runtime(n) for n in in_topic("runtime", cat) if n not in CORE_TYPES and n not in APART]
+        apart = [(h, [functions([n])[0] if n in names else runtime(n) if n in in_topic("runtime", cat) else block(n) for n in ns
+                      if n in names or n in in_topic("runtime", cat) or n in in_topic("block", cat)]) for h, ns in SUBLISTS.items()]
+        # Pages of blocks are what the Toolbox is for, and a detail of any topic with designs. A topic's core types lead it.
+        top = types + main + pages
+        if cat in TOPIC_ORDER:  # a walk of its own: its overview's order, blocks and runtimes among the designs
+            by_name = {n: ln for ln in top + runtimes for _, n, _ in [ln]}
+            order = TOPIC_ORDER[cat]
+            if (stray := [n for n in order if n not in by_name]) or (left := [n for _, n, _ in top if n not in order]):
+                sys.exit(f"gen_site: TOPIC_ORDER[{cat!r}] in tools/gen_site.py: {'names ' + ', '.join(stray) + ', not at its top level' if stray else 'leaves out ' + ', '.join(left)}")
+            top, runtimes = [by_name[n] for n in order], [ln for ln in runtimes if ln[1] not in order]
+        tree.append(Topic(cat, top, [("Runtimes", runtimes), *apart, ("More functions", more)], list(own.get(cat, {}).items())))
     return tree
 
 
@@ -1230,22 +1588,35 @@ def nav_html(current: str, tree: list[Topic]) -> str:
 
     out = ['<input id="q" type="search" placeholder="Search (press /)" aria-label="Search the docs" autocomplete="off"><div id="qres" hidden></div><div id="tree">',
            docs("Start here", [*DOCS[:START_DOCS], ("Get help", "", "index.html#help")]), '<div class="navsec"><a class="navh" href="designs.html">Topics</a>']
-    for t in tree:
+    by_title = {t.title: t for t in tree}
+
+    def topic(t: Topic) -> tuple[str, bool]:
         folded, inside = "", topic_file(t.title) == current
         for heading, ls in t.folded:
             on = any(page == current for page, _, _ in ls)
             inside = inside or on
             folded += f'<details class="cat sub"{" open" if on else ""}><summary>{heading}</summary>{"".join(link(*ln) for ln in ls)}</details>' if ls else ""
-        is_open = " open" if inside or any(page == current for page, _, _ in t.links) else ""
-        out.append(f'<details class="cat" name="topic"{is_open}><summary>{link(topic_file(t.title), t.title)}</summary>{"".join(link(*ln) for ln in t.links)}{folded}</details>')
-    lists = [(t, src, page) for t, _, src, page, _ in FULL_LISTS] + [(SECTION_TITLES[k], "", SECTION_HOME[k]) for k in ("option", "spec")]
+        inside = inside or any(page == current for page, _, _ in t.links)
+        return f'<details class="cat" name="topic"{" open" if inside else ""}><summary>{link(topic_file(t.title), t.title)}</summary>{"".join(link(*ln) for ln in t.links)}{folded}</details>', inside
+
+    for group, titles in TOPIC_GROUPS:
+        shown = [topic(by_title[t]) for t in titles]
+        if len(shown) == 1:
+            out.append(shown[0][0])  # a group of one topic shows as that topic
+        else:
+            is_open = " open" if any(inside for _, inside in shown) else ""
+            is_open = " open" if is_open or group_file(group) == current else ""
+            out.append(f'<details class="cat grp" name="group"{is_open}><summary>{link(group_file(group), group)}</summary>{"".join(html_ for html_, _ in shown)}</details>')
+    lists = [(t, src, page) for t, _, src, page, _ in FULL_LISTS] + [("MATLAB® names", "", MATLAB_PAGE)] + [(SECTION_TITLES[k], "", SECTION_HOME[k]) for k in ("option", "spec")]
     out += ["</div>", docs("Full list", lists), docs("Releases", DOCS[START_DOCS:]), "</div>"]
     return "".join(out)
 
 
 def crumb_html(kind: str, cat: str) -> str:
     if SECTION_HOME[kind] == "designs.html":
-        return f'<a href="designs.html">Topics</a> › <a href="{topic_file(cat)}">{esc(cat)}</a>'
+        group = GROUP_OF.get(cat, cat)
+        via = f' › <a href="{group_file(group)}">{esc(group)}</a>' if group != cat else ""
+        return f'<a href="designs.html">Topics</a>{via} › <a href="{topic_file(cat)}">{esc(cat)}</a>'
     return f'<a href="{SECTION_HOME[kind]}">{SECTION_TITLES[kind]}</a> › <a href="{SECTION_HOME[kind]}#{slug(cat)}">{esc(cat)}</a>'
 
 
@@ -1261,8 +1632,22 @@ def section(id_: str, title: str, inner: str, toc: list[tuple[str, str]], body: 
         body.append(f'<h2 id="{id_}">{esc(title)}</h2>{inner}')
 
 
+TEX_WORDS = {"alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "Delta": "Δ", "epsilon": "ε", "varepsilon": "ε", "zeta": "ζ", "eta": "η",
+             "theta": "θ", "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν", "pi": "π", "rho": "ρ", "sigma": "σ", "Sigma": "Σ", "tau": "τ",
+             "phi": "φ", "omega": "ω", "Omega": "Ω", "cdot": "·", "times": "×", "le": "≤", "ge": "≥", "leq": "≤", "geq": "≥", "approx": "≈",
+             "infty": "∞", "pm": "±", "to": "→", "top": "ᵀ", "sqrt": "√", "sum": "Σ", "partial": "∂", "dot": "", "hat": "", "bar": "", "mathrm": "", "text": ""}
+
+
+def plain_math(tex: str) -> str:
+    """LaTeX as plain text, near enough for a tooltip: \\omega_c reads ω_c, \\frac{a}{b} a/b."""
+    t = re.sub(r"\\frac\{([^{}]*)\}\{([^{}]*)\}", r"(\1)/(\2)", tex)
+    t = re.sub(r"\\([A-Za-z]+)", lambda m: TEX_WORDS.get(m.group(1), m.group(1)), t)
+    return re.sub(r"\\[,;:! ]|[{}]", "", t).replace("^ᵀ", "ᵀ")
+
+
 def plain_text(html_: str) -> str:
-    return " ".join(html.unescape(re.sub(r"<[^>]+>", "", html_)).split())
+    text = re.sub(r"\\\((.*?)\\\)|\\\[(.*?)\\\]", lambda m: plain_math(m.group(1) or m.group(2) or ""), html_, flags=re.S)
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", "", text)).split())
 
 
 def capitalized(html_: str) -> str:
@@ -1280,13 +1665,14 @@ class Design:
         # An overload whose @brief starts "Refuses" exists only to fail a wrong call at compile time: not a form.
         self.fs = [f for f in c.functions(name) if not inlines(f.find("doc/brief"), c).startswith("Refuses")]
         self.parts = [split_sections(f.find("doc/document")) for f in self.fs]
-        self.option_notes: dict[str, list[str]] = {}
+        self.option_notes: dict[str, list[str]] = {}  # an option -> its notes, each labelled by its form where the forms' differ
         self.note_names: dict[str, tuple[list[str], str]] = {}  # a note as shown -> the options it names, and its text as written
-        for _, secs in self.parts:
+        note_forms: dict[str, list[tuple[int, str]]] = {}
+        for i, (_, secs) in enumerate(self.parts):
             for names, html_ in keyed_items(secs.get("Options", []), c):
                 self.note_names[capitalized(html_)] = (names, html_)
                 for n in names:
-                    self.option_notes.setdefault(n, []).append(capitalized(html_))
+                    note_forms.setdefault(n, []).append((i, capitalized(html_)))
         self.targs = [spelled_tparams(f) for f in self.fs]
         self.args = [self.arg_names(f) for f in self.fs]
         # A form with Ts is the twin of the form without it whose other arguments it repeats (its first may be named
@@ -1298,12 +1684,21 @@ class Design:
                 self.twin[j] = i
                 a[0] = self.args[i][0]
         self.sampled = {i: j for j, i in self.twin.items()}  # the form without Ts -> its twin
+        for n, notes in note_forms.items():
+            texts = list(dict.fromkeys(h for _, h in notes))
+            if len(texts) > 1 and len({i for i, _ in notes}) > 1:  # the forms say different things: each says which it is
+                texts = list(dict.fromkeys(h.replace("<p>", "<p>" + self.form_note_label(i), 1) for i, h in notes))
+            self.option_notes[n] = texts
         self.typed: set[int] = set()  # the forms whose names alone do not tell them apart, StateSpace<1, 1, 1, T> from StateSpace<2, 1, 1, T>: their call lines give the types too
         lines = [self.call(i) for i in range(len(self.fs))]
         self.typed = {i for i, ln in enumerate(lines) if i not in self.twin and any(ln == m and j != i and j not in self.twin for j, m in enumerate(lines))}
         lines = [self.call(i) for i in range(len(self.fs)) if i not in self.twin]
         for ln in sorted({ln for ln in lines if lines.count(ln) > 1}):
             warn(f"two forms of design::{self.name} print the same call line, {ln}")
+
+    def form_note_label(self, i: int) -> str:
+        """What a note of form @p i opens with where another form says otherwise: With Ts, Without Ts, or its call."""
+        return "With <code>Ts</code>: " if i in self.twin else "Without <code>Ts</code>: " if i in self.sampled else f"<code>{esc(self.call(i, ''))}</code>: "
 
     def arg_names(self, f: ET.Element) -> list[str]:
         """The names a form's call line gives its arguments: the header's, except where another form has the
@@ -1338,6 +1733,29 @@ class Design:
 
     def anchor(self, i: int) -> str:
         return f"form-{self.twin.get(i, i) + 1}"
+
+
+def result_doc(rec: ET.Element, c: Corpus) -> str:
+    """A design's result under Output arguments: its whole Doxygen (an example of taps entered by hand), its fields, those
+    only its runtime reads folded under one row (READ_BY_USERS), and its member functions."""
+    name = rec.findtext("name") or ""
+    if name in c.type_pages:
+        return f"<p>See {type_link(name, c)}.</p>"
+    text = blocks(split_sections(rec.find("doc/document"))[0], c)
+    out = details(f"<code>{esc(name)}</code><span class=s>{stopped(brief(rec, c))}</span>", text) if text else ""
+    fields = c.members(rec, "variables")
+    users = READ_BY_USERS.get(name)
+    shown = sorted((v for v in fields if v.findtext("name") in users), key=lambda v: users.index(v.findtext("name"))) if users else fields
+    rest = [v for v in fields if v not in shown]
+
+    def rows(vs: list[ET.Element]) -> list[list[str]]:
+        return [[f'<code>{esc(v.findtext("name"))}</code>', stopped(brief(v, c))] for v in vs]
+    out += table(["Member", "Meaning"], rows(shown))
+    if rest:
+        out += '<div class="rows">' + details(f"{len(rest)} more fields<span class=s>The data its runtime reads.</span>", table(["Member", "Meaning"], rows(rest))) + "</div>"
+    if fs := [f for f in own_functions(rec, c) if brief(f, c)]:
+        out += "<h4>Functions</h4>" + function_rows(fs, c)
+    return out
 
 
 def arg_type(p: ET.Element) -> str:
@@ -1533,14 +1951,16 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
     lede = inlines(first_body[0], c) if first_body and first_body[0].tag == "paragraph" else brief(fs[0], c)
     body = [f"<h1>{esc(q).replace('::', '::<wbr>').replace('_', '_<wbr>')}</h1>", f'<p class="lede">{lede}</p>', f'<div class="meta"><span>Header <a href="{GITHUB}/blob/main/inc/{esc(header)}"><b>&lt;{esc(header)}&gt;</b></a></span><span>Category <b>{esc(cat)}</b></span></div>']
     toc: list[tuple[str, str]] = []
+    shown = next((b for _, (text, _) in zip(fs, d.parts) for b in text if b.tag == "code" and not md_table(b)), None)  # the first example of any form
+    section("example", "Example", blocks([shown], c) if shown is not None else "", toc, body)
 
     data = builder_data(d, listed, labels, meanings)
     if data:
         toc.append(("build", "Build the call"))
         body.append(builder_html(data))
 
-    def body_of(k: int) -> list[ET.Element]:  # the first overload's opening paragraph is the lede
-        return d.parts[k][0][1:] if k == 0 and lede != brief(fs[0], c) else d.parts[k][0]
+    def body_of(k: int) -> list[ET.Element]:  # the first overload's opening paragraph is the lede, and the example shown is above
+        return [b for b in (d.parts[k][0][1:] if k == 0 and lede != brief(fs[0], c) else d.parts[k][0]) if b is not shown]
 
     desc = ""
     for i, f in enumerate(fs):
@@ -1595,14 +2015,19 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
     # A note that names options of several kinds is said once, above the options, not under each of them.
     kind_of = {r.findtext("name"): k for k in listed.kinds for r in kind_types(k, c, labels)}
     shared = {h for h, (ns, _) in d.note_names.items() if len({kind_of[n] for n in ns if n in kind_of}) > 1}
-    for h in sorted(shared, key=list(d.note_names).index):
+    def named(h: str) -> str:
+        """A note said once for the options it names, with their names first."""
+        if h not in d.note_names:
+            return h
         ns, raw = d.note_names[h]
-        opt += raw.replace("<p>", "<p>" + option_table.listing([f"<code>{esc(n)}</code>" for n in ns]) + ": ", 1)
+        return raw.replace("<p>", "<p>" + option_table.listing([f"<code>{esc(n)}</code>" for n in ns]) + ": ", 1)
+    for h in sorted(shared, key=list(d.note_names).index):
+        opt += named(h)
     recs_of = {k: rs for k in listed.kinds if (rs := kind_types(k, c, labels))}
 
-    def option_row(rec: ET.Element) -> str:
+    def option_row(rec: ET.Element, said: list[str]) -> str:
         n = rec.findtext("name") or ""
-        notes = [h for h in dict.fromkeys(d.option_notes.get(n, [])) if h not in shared]
+        notes = [h for h in dict.fromkeys(d.option_notes.get(n, [])) if h not in shared and h not in said]
         if d.twin and n in ("InputDelay", "OutputDelay"):
             notes.insert(0, "<p>Available only with <code>Ts</code>: delays are discretized together with the continuous plant.</p>")
         inner = f"<h4>On {esc(q)}</h4>" + "".join(notes) if notes else ""
@@ -1616,8 +2041,12 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
         for ks in [g for g in sets if g and BUILDER_ROW.get(g[0], "More") == row] + [[k for k in alone if BUILDER_ROW.get(k, "More") == row]]:
             rs = [r for k in ks for r in recs_of[k]]
             pick = '<span class="pick">pick one</span>' if ks in sets and len(rs) > 1 else ""
+            # A note that several options of the block share (the disturbance models') is said once, under its heading.
+            counts = Counter(h for r in rs for h in dict.fromkeys(d.option_notes.get(r.findtext("name") or "", [])) if h not in shared)
+            said = [h for h, k in counts.items() if k > 1]
+            note = f'<div class="note">{"".join(named(h) for h in said)}</div>' if said else ""
             if rs:
-                opt += f'<div class="rows g-{slug(row)}"><h3>{esc(row)}{pick}</h3>' + "".join(option_row(r) for r in rs) + "</div>"
+                opt += f'<div class="rows g-{slug(row)}"><h3>{esc(row)}{pick}</h3>{note}' + "".join(option_row(r, said) for r in rs) + "</div>"
     section("opt", "Options", opt, toc, body)
 
     # One entry per type the forms return, its text from the first form that says it: a design whose form with Ts
@@ -1640,7 +2069,7 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
         out += text
         if found is not None:
             fields = c.members(found, "variables")
-            out += table(["Member", "Meaning"], [[f'<code>{esc(v.findtext("name"))}</code>', stopped(brief(v, c))] for v in fields])
+            out += result_doc(found, c)
             if any(v.findtext("name") == "status" for v in fields) and not any("Errors" in secs for _, secs in d.parts):
                 warn(f"design::{name} returns a status but has no @par Errors ({header})")
     runs = c.runs.get(name, [])
@@ -1649,15 +2078,15 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
         out += "<p>The result runs as " + either([type_link(n, c) for n in runs]) + f"{law}.</p>"
     section("returns", "Output arguments", out, toc, body)
 
-    errs: dict[str, list[str]] = {}
+    by_form: dict[str, list[tuple[int, str]]] = {}
     for i, (_, secs) in enumerate(d.parts):
-        label = "" if i == 0 else "With <code>Ts</code>: " if i in d.twin else "Without <code>Ts</code>: " if i in d.sampled else f"<code>{esc(d.call(i, ''))}</code>: "
         for names, html_ in keyed_items(secs.get("Errors", []), c):
-            html_ = capitalized(html_).replace("<p>", "<p>" + label, 1)
             for n in names:
-                whens = errs.setdefault(n.split("::")[-1], [])
-                if html_ not in whens:
-                    whens.append(html_)
+                by_form.setdefault(n.split("::")[-1], []).append((i, capitalized(html_)))
+    errs: dict[str, list[str]] = {}
+    for n, whens in by_form.items():  # a status said alike by every form once; said otherwise, each form's with its label
+        texts = list(dict.fromkeys(h for _, h in whens))
+        errs[n] = texts if len(texts) == 1 else list(dict.fromkeys(h.replace("<p>", "<p>" + d.form_note_label(i), 1) for i, h in whens))
     status = next((bare_type(v) for v in c.members(rec, "variables") if v.findtext("name") == "status"), "DesignStatus") if rec is not None else "DesignStatus"
     section("errors", "Errors", table([status, "When"], [[f"<code>{esc(s)}</code>", "".join(h)] for s, h in errs.items()]) if errs else "", toc, body)
 
@@ -1732,10 +2161,12 @@ def type_page(rec: ET.Element, kind: str, c: Corpus, takers: Takers, designs: di
 # --- Runtimes and blocks -------------------------------------------------------------------------
 
 def runtime_types(c: Corpus) -> list[str]:
-    """Every runtime: a public type with member functions in RUNTIME_DIRS, or one CATEGORIES places from elsewhere."""
+    """Every runtime: a public type with member functions in RUNTIME_DIRS outside a block's headers, or one CATEGORIES places from elsewhere."""
     placed = [n for _, ns in CATEGORIES["runtime"] for n in ns if n in c.records]
+    in_blocks = {h for hs in BLOCKS.values() for h in hs}
     found = [n for n, recs in c.records.items()
              if any(header_of(x).split("/")[1:2] and header_of(x).split("/")[1] in RUNTIME_DIRS and c.scope(x) == "damp"
+                    and header_of(x).split("/", 1)[1] not in in_blocks
                     and any(f.findtext("name") not in ("as", "valid") for f in own_functions(x, c)) for x in recs)]
     return list(dict.fromkeys(found + placed))
 
@@ -1768,34 +2199,109 @@ def builds(takes: list[tuple[str, list[str]]], f: ET.Element, result: ET.Element
 
 
 def constructors(rec: ET.Element, c: Corpus) -> list[ET.Element]:
-    return [f for f in c.members(rec, "functions") if f.findtext("funcClass") == "constructor"]
+    name = rec.findtext("name") or ""
+    copies = {f"const {name}&", f"{name}&&"}  # the copy and the move, which every value type has
+
+    def copy_or_move(f: ET.Element) -> bool:
+        ps = f.findall("params/param")
+        return len(ps) == 1 and not ps[0].findtext("name") and type_text(ps[0].find("type")) in copies
+
+    return [f for f in c.members(rec, "functions") if f.findtext("funcClass") == "constructor" and callable_by_users(f, c) and not copy_or_move(f)
+            and not plain_text(brief(f, c)).startswith("Refuses")]
+
+
+# Public members a caller has no use for, which internals and other members call (alias checks). A member whose
+# brief says "Not API", or that takes a detail:: type (detail::Unfilled) but an alias of the user's own (detail::chain_plant_scalar_t), is left out too (callable_by_users).
+INTERNAL_MEMBERS = {"storage_first", "storage_last", "aliases"}
+
+
+def callable_by_users(f: ET.Element, c: Corpus) -> bool:
+    """Whether a page shows @p f: not an internal (INTERNAL_MEMBERS, "Not API" in its brief, or a detail:: parameter)."""
+    return (f.findtext("name") not in INTERNAL_MEMBERS and "Not API" not in plain_text(brief(f, c))
+            and not any("detail::" in re.sub(r"detail::\w+_t\b", "", type_text(p.find("type"))) for p in f.findall("params/param")))  # detail::chain_plant_scalar_t<P> is the user's own type
+
+
+def one_of_each(fs: list[ET.Element]) -> list[ET.Element]:
+    """@p fs with a const and a non-const twin (data(), operator()) shown once, the writable one; overloads that differ in their
+    constraints alone (diag of a vector and of a matrix) each."""
+    at: dict[tuple[str, tuple[str, ...], str], int] = {}
+    out: list[ET.Element] = []
+    for f in fs:
+        key = (f.findtext("name") or "", tuple(type_text(p.find("type")) for p in f.findall("params/param")), (f.findtext("template/requires") or "").strip())
+        if key not in at:
+            at[key] = len(out)
+            out.append(f)
+        elif out[at[key]].find("isConst") is not None and f.find("isConst") is None:
+            out[at[key]] = f
+    return out
+
+
+def inherited_with_page(f: ET.Element, rec: ET.Element, c: Corpus) -> bool:
+    """Whether @p f is a member @p rec inherits from a type with a page of its own, which shows it: a Quaternion's block()."""
+    parent = c.by_id.get(f.findtext("parent") or "")
+    return f.findtext("parent") != rec.findtext("id") and parent is not None and (parent.findtext("name") or "") in c.type_pages
 
 
 def own_functions(rec: ET.Element, c: Corpus) -> list[ET.Element]:
-    """A type's public functions a caller uses: no constructor, destructor, or operator but the call operator, and none that only refuses."""
-    return [f for f in c.members(rec, "functions") + c.members(rec, "staticFunctions") if f.findtext("funcClass") in (None, "normal") and not plain_text(brief(f, c)).startswith("Refuses")
-            and (f.findtext("name") == "operator()" or not re.match(r"operator\b|~", f.findtext("name") or ""))]
+    """A type's public functions a caller uses: its operators but assignment, and no constructor, destructor, conversion, one that only
+    refuses, an internal, or one it inherits from a type with a page of its own; each const twin once."""
+    return one_of_each([f for f in c.members(rec, "functions") + c.members(rec, "staticFunctions") if f.findtext("funcClass") in (None, "normal") and not plain_text(brief(f, c)).startswith("Refuses")
+                        and not re.match(r"operator=$|~", f.findtext("name") or "") and callable_by_users(f, c) and not inherited_with_page(f, rec, c)])
+
+
+def inherits(rec: ET.Element, c: Corpus) -> str:
+    """A line naming the public bases of @p rec that have a page, whose members it has too."""
+    names = [n for b in rec.findall("bases/baseInfo") if b.findtext("access") in (None, "public") for n in re.findall(r"\w+", type_text(b.find("type")))
+             if n != rec.findtext("name") and c.type_pages.get(n, "").startswith(("runtime.", "block."))]  # ColVec's base is detail::VectorEntries<Matrix<N, 1, T>, …>; an option in one's arguments is none
+    links = " and ".join(f'<a href="{c.type_pages[n]}"><code>{esc(n)}</code></a>' for n in dict.fromkeys(names))
+    return f"<p>It has every member of {links} too.</p>" if names else ""
+
+
+def fn_anchor(f: ET.Element) -> str:
+    """The id of a function's row, unique on its page: its name and its line, f-solve-412."""
+    return f"f-{slug(f.findtext('name') or '') or 'f'}-{line_of(f)}"
+
+
+def call_name(f: ET.Element, c: Corpus) -> str:
+    """A function as a call spells it: a free function with its namespace below damp (mat::solve), and the template arguments its caller writes (block<R, C>)."""
+    name = f.findtext("name") or ""
+    parent = c.by_id.get(f.findtext("parent") or "")
+    ns = c.scope(f).removeprefix("damp").removeprefix("::") if parent is not None and parent.tag == "namespace" else ""
+    targs = [tp.findtext("name") or "" for tp in spelled_tparams(f)]
+    return (f"{ns}::" if ns else "") + name + (f"<{', '.join(targs)}>" if targs else "")
 
 
 def function_rows(fs: list[ET.Element], c: Corpus) -> str:
     """A row per function: its call and its @brief, opened its declaration, its text, its arguments, and what it returns."""
     out = ""
-    for f in fs:
+
+    def call_of(f: ET.Element, typed: bool) -> str:  # an unnamed parameter by its type: Matrix(const Matrix&)
+        def arg(p: ET.Element) -> str:
+            n = p.findtext("name") or ""
+            t = type_text(p.find("type")) if not n else re.sub(r"^(?:\w+::)+", "", arg_type(p)) if typed else ""
+            return " ".join(x for x in (t, n) if x) + ("..." if is_pack(p) else "")
+        return f"{call_name(f, c)}({', '.join(arg(p) for p in f.findall('params/param'))})"
+    plain = [call_of(f, False) for f in fs]
+    for f, untyped in zip(fs, plain):
         name = f.findtext("name") or ""
-        call = f"{name}({', '.join((p.findtext('name') or '') + ('...' if is_pack(p) else '') for p in f.findall('params/param'))})"
+        call = call_of(f, True) if plain.count(untyped) > 1 else untyped  # two rows that would read the same (BiquadCascade(result)) give their types
         body, secs = split_sections(f.find("doc/document"))
         inner = f'<pre class="decl"><code class=hl>{esc(declaration(f, name))}</code></pre>' + blocks(body, c)
         docs = [(p.findtext("name") or "", stopped(inlines(p, c))) for p in f.findall("doc/params/param")]
         inner += table(["Argument", "Meaning"], [[f"<code>{esc(n)}</code>", t] for n, t in docs]) if docs else ""
         ret = f.find("doc/returns/returns")
-        inner += f"<p>Returns: {inlines(ret, c)}</p>" if ret is not None else ""
+        inner += f"<p>Returns: {stopped(inlines(ret, c))}</p>" if ret is not None else ""
         inner += "".join(f"<h4>{t}</h4>{blocks(secs[t], c)}" for t in SECTIONS if t in secs)
-        out += details(f"<code class=hl>{esc(call)};</code><span class=s>{stopped(brief(f, c))}</span>", inner)
+        inner += "".join(block(a, c) for a in secs.get("MATLAB", []))
+        for title, entries in zip(("References", "See also"), sees([f], c)):
+            inner += f'<h4>{title}</h4><ul class="plain">' + "".join(f"<li>{r}</li>" for r in entries) + "</ul>" if entries else ""
+        out += details(f"<code class=hl>{esc(call)};</code><span class=s>{stopped(brief(f, c))}</span>", inner, id_=fn_anchor(f))
     return f'<div class="rows forms">{out}</div>' if out else ""
 
 
 def fields_table(rec: ET.Element, c: Corpus) -> str:
-    rows = [[f'<code>{esc(v.findtext("name"))}</code>', type_cell(shown_type(v.find("type")), c), stopped(brief(v, c))] for v in c.members(rec, "variables")]
+    rows = [[f'<code>{esc(v.findtext("name"))}</code>', type_cell(re.sub(r"^(?:\w+::)*(?:detail|Store)::.*", "auto", shown_type(v.find("type"))), c), stopped(brief(v, c))]
+            for v in c.members(rec, "variables")]
     return table(["Field", "Type", "Meaning"], rows, "fields") if rows else ""
 
 
@@ -1809,21 +2315,43 @@ def other_names(name: str, c: Corpus) -> list[ET.Element]:
     return [t for t in c.typedefs if re.match(rf"{name}<", type_text(t.find("type")))]
 
 
+def returned_types(rec: ET.Element, c: Corpus) -> list[ET.Element]:
+    """The public records @p rec's functions return that have no page of their own, each once: RLS's RLSState, ModeExtractor's ResonantMode."""
+    out: dict[str, ET.Element] = {}
+    results = {w for fs in c.design_fns.values() for f in fs for w in re.findall(r"\w+", type_text(f.find("returnType")))}  # a design's result is on its page
+    for f in own_functions(rec, c):
+        for w in re.findall(r"\w+", type_text(f.find("returnType"))):
+            r = c.records.get(w, [None])[0]
+            if r is not None and w not in c.type_pages and w not in out and w not in results and "detail" not in c.scope(r).split("::") and brief(r, c):
+                out[w] = r
+    return list(out.values())
+
+
+TICKS = ["predict", "update", "control", "step"]  # a runtime's tick, in its order: they lead its Object functions
+
+
+def ticks_first(fs: list[ET.Element]) -> list[ET.Element]:
+    """@p fs with the tick's functions (TICKS) first, in the tick's order, each name's overloads as declared."""
+    return sorted(fs, key=lambda f: TICKS.index(f.findtext("name")) if f.findtext("name") in TICKS else len(TICKS))
+
+
 def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> tuple[str, list[tuple[str, str]]]:
     """A runtime's page: what it runs, the designs it is built from, its construction, and its object functions."""
     rec = c.records[name][0]
     header = header_of(rec)
     body = [f"<h1>{esc(name)}</h1>", f'<p class="lede">{brief(rec, c)}</p>',
-            f'<div class="meta"><span>Header <a href="{GITHUB}/blob/main/inc/{esc(header)}"><b>&lt;{esc(header)}&gt;</b></a></span><span>Category <b>{esc(cat)}</b></span></div>']
+            f'<div class="meta"><span>Header <a href="{GITHUB}/blob/main/inc/{esc(public_header(header))}"><b>&lt;{esc(public_header(header))}&gt;</b></a></span><span>Category <b>{esc(cat)}</b></span></div>']
     toc: list[tuple[str, str]] = []
     text, secs = split_sections(rec.find("doc/document"))
     members = next((b for b in text if b.tag == "code" and (t := md_table(b)) and t[0][0] == "Member"), None)
-    section("description", "Description", blocks([b for b in text if b is not members], c), toc, body)
+    by = [n for n, d in designs.items() if name in c.runs.get(n, [])]
+    # An example its design's page shows already (a test signal's header gives the design and the generator the same one) is left to it.
+    theirs = {"".join((b.findtext("literal") or "").split()) for n in by for text_, _ in designs[n].parts for b in text_ if b.tag == "code"}
+    section("description", "Description", blocks([b for b in text if b is not members and not (b.tag == "code" and "".join((b.findtext("literal") or "").split()) in theirs)], c), toc, body)
 
     aliases = other_names(name, c)
     section("names", "Other names", table(["Name", "What it is"], [[f"<code>{esc(t.findtext('name'))}</code>", stopped(brief(t, c)) or f"<code>{esc(type_text(t.find('type')))}</code>"] for t in aliases]) if aliases else "", toc, body)
 
-    by = [n for n, d in designs.items() if name in c.runs.get(n, [])]
     section("designs", "Designs", table(["Design", "What it does"], [[f'<a href="{page_file("design", n)}"><code>{esc(n)}</code></a>', lede_sentence(designs[n])] for n in by], "cat") if by else "", toc, body)
 
     # A primary template that only declares leaves its members to its specializations, each under its own heading.
@@ -1836,15 +2364,23 @@ def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> 
     table_ = md_table(members) if members is not None else None
     told = set(re.findall(r"\w+", " ".join(html.unescape(r[0]) for r in table_[1:]))) if table_ else set()
     listed = table(table_[0], [[f"<code>{r[0]}</code>" if "<code>" not in r[0] else r[0], *(stopped(capitalized("<p>" + x).removeprefix("<p>")) for x in r[1:])] for r in table_[1:]]) if table_ else ""
-    fs = [f for x in forms for f in own_functions(x, c)]
+    fs = [f for x in forms for f in ticks_first(own_functions(x, c))]
     used = [u.findtext("name") or "" for u in c.members(rec, "usings")]
     mute = sorted({f.findtext("name") or "" for f in fs if not brief(f, c)} | set(used) - told - {f.findtext("name") for f in fs if brief(f, c)})
     if mute := [n for n in mute if n not in told]:
         warn(f"{name}'s {', '.join(mute)}: no @brief and no row in its Member table ({header})")
-    rows = "".join(titled(x, function_rows([f for f in own_functions(x, c) if brief(f, c)], c)) for x in forms)
-    section("functions", "Object functions", listed + (f"<h3>Declarations</h3>{rows}" if listed and rows else rows), toc, body)
-    section("related", "Related functions", function_rows([f for f in c.symbols_of(header.removeprefix("damp/"), ("function",)) if brief(f, c)], c), toc, body)
+    rows = "".join(titled(x, function_rows([f for f in ticks_first(own_functions(x, c)) if brief(f, c)], c)) for x in forms)
+    section("functions", "Object functions", inherits(rec, c) + listed + (f"<h3>Declarations</h3>{rows}" if listed and rows else rows), toc, body)
+    # The free functions of its header, or a link to the block page that shows them (the safety filters beside ActionGovernor).
+    block_of = next((t for t, hs in BLOCKS.items() if header.removeprefix("damp/") in hs), None)
+    related = function_rows([f for f in c.symbols_of(header.removeprefix("damp/"), ("function",)) if brief(f, c)], c)
+    if block_of and related:
+        related = f'<p>The functions of its header are on <a href="{page_file("block", block_of)}#functions">{esc(block_of)}</a>.</p>'
+    section("related", "Related functions", related, toc, body)
     section("fields", "Fields", fields_table(rec, c), toc, body)
+    returned = "".join(f'<h3 id="{esc(r.findtext("name"))}"><code>{esc(r.findtext("name"))}</code></h3><p>{stopped(brief(r, c))}</p>' + blocks(split_sections(r.find("doc/document"))[0], c) + fields_table(r, c)
+                       for r in getattr(c, "returned", {}).get(name, []))
+    section("returned", "Returned types", returned, toc, body)
     section("tparams", "Template arguments", tparams_table(rec, c), toc, body)
     section("algorithm", "Algorithm", blocks(secs.get("Algorithm", []), c), toc, body)
     section("matlab", "Compare with MATLAB®", "".join(blocks(a.find("blocks"), c) for a in secs.get("MATLAB", [])), toc, body)
@@ -1853,33 +2389,87 @@ def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> 
 
 
 def block_symbols(title: str, c: Corpus) -> list[ET.Element]:
-    """The types, then the enums and the functions, of a BLOCKS entry's headers; a runtime with a page of its own is left out."""
+    """The concepts, the types, then the enums and the functions, of a BLOCKS entry's headers; a runtime with a page of its own is left out."""
     placed = {n for _, ns in CATEGORIES["runtime"] for n in ns}
-    return [e for tag in ("record", "enum", "function") for h in BLOCKS[title] for e in c.symbols_of(h, (tag,)) if e.findtext("name") not in placed]
+    found = [e for tag in ("concept", "record", "enum", "function") for h in BLOCKS[title] for e in c.symbols_of(h, (tag,)) if e.findtext("name") not in placed]
+    once: dict[tuple[str, str], ET.Element] = {}  # a type with a deduction guide comes twice (DiscreteModel); a function's overloads each stay
+    return [e for e in found if e.tag == "function" or once.setdefault((e.tag, e.findtext("name") or ""), e) is e]
 
 
 def block_page(title: str, c: Corpus, cat: str) -> tuple[str, list[tuple[str, str]]]:
     """A page of small blocks: each type of its headers with its fields and functions, then the enums and the free functions."""
-    heads = "".join(f'<span>Header <a href="{GITHUB}/blob/main/inc/damp/{h}"><b>&lt;damp/{h}&gt;</b></a></span>' for h in BLOCKS[title])
+    heads = "".join(f'<span>Header <a href="{GITHUB}/blob/main/inc/{h}"><b>&lt;{h}&gt;</b></a></span>' for h in dict.fromkeys(public_header(f"damp/{h}") for h in BLOCKS[title]))
     symbols = block_symbols(title, c)
     body = [f'<h1 class="title">{esc(title)}</h1>', f'<p class="lede">{md_inline(" ".join(file_brief(h) for h in BLOCKS[title]))}</p>',
             f'<div class="meta">{heads}<span>Category <b>{esc(cat)}</b></span></div>']
+    files = [r for h in BLOCKS[title] if (r := c.file_docs.get(file_doc_name(h))) is not None]
     toc: list[tuple[str, str]] = []
+    section("overview", "Overview", "".join(blocks(split_sections(r.find("doc/document"))[0], c) for r in files), toc, body)
+    functions = one_of_each([e for e in symbols if e.tag == "function" and callable_by_users(e, c)])
+    if title in FUNCTIONS_FIRST:
+        lead = FUNCTIONS_FIRST[title]
+        triangular = lambda e: any("Triangle" in type_text(p.find("type")) for p in e.findall("params/param"))  # noqa: E731: solve(L, B) after solve(A, B)
+        functions.sort(key=lambda e: (lead.index(e.findtext("name") or "") if (e.findtext("name") or "") in lead else len(lead), triangular(e)))  # stable: the rest keep the header's order
+        section("functions", "Functions", function_rows(functions, c), toc, body)
     for e in symbols:
         name = e.findtext("name") or ""
         if e.tag == "record" and brief(e, c):
+            text, secs = split_sections(e.find("doc/document"))
+            matlab = "".join(block(a, c) for a in secs.get("MATLAB", []))
+            section(name, name, f"<p>{stopped(brief(e, c))}</p>" + blocks(text, c) + matlab + fields_table(e, c) + inherits(e, c) + function_rows([f for f in constructors(e, c) + own_functions(e, c) if brief(f, c)], c), toc, body)
+        elif e.tag == "concept" and brief(e, c):
             text, _ = split_sections(e.find("doc/document"))
-            section(name, name, f"<p>{stopped(brief(e, c))}</p>" + blocks(text, c) + fields_table(e, c) + function_rows([f for f in constructors(e, c) + own_functions(e, c) if brief(f, c)], c), toc, body)
+            section(name, name, f"<p>{stopped(brief(e, c))}</p>" + blocks(text, c), toc, body)
         elif e.tag == "enum":
             consts = [c.by_id[i] for i in (e.findtext("constants") or "").split() if i in c.by_id]
             section(name, name, f"<p>{stopped(brief(e, c))}</p>" + table(["Value", "Meaning"], [[f"<code>{esc(v.findtext('name'))}</code>", stopped(brief(v, c))] for v in consts]), toc, body)
-    section("functions", "Functions", function_rows([e for e in symbols if e.tag == "function"], c), toc, body)
+    if title not in FUNCTIONS_FIRST:
+        section("functions", "Functions", function_rows(functions, c), toc, body)
+    section("algorithm", "Algorithm", "".join(blocks(split_sections(r.find("doc/document"))[1].get("Algorithm", []), c) for r in files), toc, body)
+    see_sections(files, c, toc, body)
     return "\n".join(body), toc
 
 
+def matlab_functions(c: Corpus) -> dict[str, list[ET.Element]]:
+    """Each name of matlab::, the functions it calls by: its own overloads, or those a using-declaration in matlab.hpp takes from another namespace."""
+    taken = {n: (ns if ns.startswith("damp") else f"damp::{ns}") for ns, n in re.findall(r"^using (\w+(?:::\w+)*)::(\w+);", (INC / "damp" / "matlab.hpp").read_text(encoding="utf-8"), re.M)}
+    out: dict[str, list[ET.Element]] = {}
+    for f in c.root.iter("function"):
+        n, sc = f.findtext("name") or "", c.scope(f)
+        if f.find("loc/defLoc") is not None and (sc == "damp::matlab" or taken.get(n) == sc):
+            out.setdefault(n, []).append(f)
+    return out
+
+
+def matlab_page(c: Corpus) -> tuple[str, list[tuple[str, str]]]:
+    """The MATLAB® names, by group: each one's forms and briefs, as python-control's MATLAB compatibility page lists its."""
+    fns = matlab_functions(c)
+    grouped = {n for ns in MATLAB_GROUPS.values() for n in ns}
+    loose = sorted(n for n in fns if n not in grouped)
+    missing = sorted(n for n in grouped if n not in fns)
+    if loose or missing:
+        sys.exit(f"gen_site: MATLAB_GROUPS in tools/gen_site.py: {'no group for ' + ', '.join(loose) if loose else ''}{'; ' if loose and missing else ''}{'no function named ' + ', '.join(missing) if missing else ''}")
+    body = ['<h1 class="title">MATLAB® names</h1>', '<p class="lede">The <code>matlab::</code> names, for Control System Toolbox habits. Include <code>damp/workbench.hpp</code>. '
+            "Each calls Damp's own function, so its argument order, defaults, and result are Damp's: these are MATLAB®'s names, not drop-in MATLAB®. "
+            'Where MATLAB® returns a bare gain or matrix, the name does too; a design returns its result, whose <code>success</code> and <code>status</code> say whether it worked.</p>',
+            f'<div class="meta"><span>Header <a href="{GITHUB}/blob/main/inc/damp/matlab.hpp"><b>&lt;damp/matlab.hpp&gt;</b></a></span></div>']
+    toc: list[tuple[str, str]] = []
+    for group, names in MATLAB_GROUPS.items():
+        section(slug(group), group, function_rows([f for n in names for f in fns[n] if brief(f, c)], c), toc, body)
+    return "\n".join(body), toc
+
+
+def file_examples(header: str) -> str:
+    """The examples of a header's own comment, under its @file: each @code block, highlighted. MrDocs drops a file's comment."""
+    m = re.search(r"/\*\*\s*\n\s*\*\s*@file.*?\*/", (INC / "damp" / header).read_text(encoding="utf-8").replace("\r\n", "\n"), re.S)
+    codes = re.findall(r"@code\n(.*?)\n\s*\*\s*@endcode", m.group(0), re.S) if m else []
+    return "".join(f'<pre><code class=hl>{esc(re.sub(r"(?m)^ \* ?", "", code))}</code></pre>' for code in codes)
+
+
 def file_brief(header: str) -> str:
-    """A header's own @brief, under its @file, as one line ended by a full stop: MrDocs drops a file's comment."""
-    m = re.search(r"@file[^\n]*\n\s*\*\s*@brief\s+(.*?)\n\s*\*\s*(?:\n|/|@)", (INC / "damp" / header).read_text(encoding="utf-8").replace("\r\n", "\n"), re.S)
+    """A header's own @brief, under its @file, as one line ended by a full stop: MrDocs drops a file's comment. It ends at a blank
+    comment line, the next tag, or the comment's end, on its own line or on the brief's last."""
+    m = re.search(r"@file[^\n]*\n\s*\*\s*@brief\s+(.*?)\s*(?:\*/|\n\s*\*\s*(?:\n|/|@))",(INC / "damp" / header).read_text(encoding="utf-8").replace("\r\n", "\n"), re.S)
     return stopped(re.sub(r"\s*\n\s*\*\s*", " ", m.group(1)).strip()) if m else ""
 
 
@@ -1901,7 +2491,7 @@ def lede_sentence(d: Design) -> str:
 
 def table(head: list[str], rows: list[list[str]], cls: str = "") -> str:
     th = "".join(f"<th>{h}</th>" for h in head)
-    tr = "".join("<tr>" + "".join(f'<td data-l="{head[i]}">{cell}</td>' for i, cell in enumerate(r)) + "</tr>" for r in rows)
+    tr = "".join("<tr>" + "".join(f'<td data-l="{esc(plain_text(head[i]))}">{cell}</td>' for i, cell in enumerate(r)) + "</tr>" for r in rows)
     return f'<div class="scroll"><table class="stack {cls}"><thead><tr>{th}</tr></thead><tbody>{tr}</tbody></table></div>'
 
 
@@ -1910,6 +2500,7 @@ DOCS = [  # The user docs written as pages, (title, source, page); the first STA
     ("Find a tool", "docs/find_a_tool.md", "find-a-tool.html"),
     ("Guide", "docs/guide.md", "guide.html"),
     ("Examples", "examples/README.md", "examples.html"),
+    ("Configuration", "docs/configuration.md", "configuration.html"),
     ("CHANGELOG", "CHANGELOG.md", "changelog.html"),
     ("Migrating to 0.6", "docs/migrating_0.6.md", "migrating-0.6.html"),
     ("Migrating to 0.5", "docs/migrating_0.5.md", "migrating-0.5.html"),
@@ -1924,7 +2515,7 @@ FULL_LISTS = [
     ("Reference index", "idx", "REFERENCE_INDEX.md", "reference-index.html", 'Every public name of the library, from A to Z. The <a href="reference.html">reference</a> has the same names by domain.'),
 ]
 DOC_PAGES |= {src: page for _, _, src, page, _ in FULL_LISTS}
-START_DOCS = 4  # the sidebar's Start here; the rest are its Releases
+START_DOCS = 5  # the sidebar's Start here; the rest are its Releases
 
 
 TYPE_PAGES: dict[str, str] = {}  # an option's or a spec's name -> its page, for a doc's link to its header
@@ -1939,8 +2530,9 @@ def doc_href(target: str, base: str = "", text: str = "") -> str:
     path, _, anchor = target.partition("#")
     resolved = (Path(base).parent / path).as_posix() if path else base
     resolved = re.sub(r"(^|/)\./", r"\1", resolved)
-    while "/../" in "/" + resolved:
-        resolved = re.sub(r"(^|/)[^/]+/\.\./", r"\1", resolved, count=1)
+    while (step := re.sub(r"(^|/)[^/]+/\.\./", r"\1", resolved, count=1)) != resolved:
+        resolved = step
+    resolved = re.sub(r"^(?:\.\./)+", "", resolved)  # a link that climbs above the repo root, from a doc read without its base
     page = DOC_PAGES.get(resolved) or (TYPE_PAGES.get(text) if resolved.startswith("inc/") and not anchor else None)
     if page:
         return page + (f"#{anchor}" if anchor else "")
@@ -2079,19 +2671,48 @@ INDEX_LINKS = '<p>Every public name is in the <a href="reference.html">reference
 
 
 def counted(cat: str) -> str:
-    """How many pages a topic has, by kind: 7 functions, 5 runtimes."""
-    ns = [(len(in_topic(k, cat)), what) for k, what in (("design", "function"), ("runtime", "runtime"), ("block", "page of blocks"))]
+    """How many pages a topic has, by kind: 3 types, 7 functions, 5 runtimes."""
+    types = [n for n in in_topic("runtime", cat) if n in CORE_TYPES]
+    ns = [(len(types), "type"), (len(in_topic("design", cat)), "function"), (len(in_topic("runtime", cat)) - len(types), "runtime"), (len(in_topic("block", cat)), "page of blocks")]
     return ", ".join(f"{n} {what.replace('page', 'pages') if n > 1 and ' ' in what else what + 's' * (n > 1)}" for n, what in ns if n)
 
 
+def cards_of(titles: list[str]) -> str:
+    """The topics @p titles as a grid of cards: each one's name, its note, and its count, a link to its page."""
+    return '<div class="cards">' + "".join(f'<a href="{topic_file(cat)}"><b>{esc(cat)}</b><span>{esc(CATEGORY_NOTES[cat])}</span><small>{counted(cat)}</small></a>' for cat in titles) + "</div>"
+
+
 def topic_cards() -> str:
-    """The topics as a grid of cards, each its name, its note, and its count, a link to its page."""
-    cards = "".join(
-        f'<a href="{topic_file(cat)}"><b>{esc(cat)}</b><span>{esc(CATEGORY_NOTES[cat])}</span>'
-        f'<small>{counted(cat)}</small></a>'
-        for cat, names in CATEGORIES["design"]
-    )
-    return f'<div class="cards">{cards}</div>'
+    """The topics by group, each group a heading, a link to its page, over its topics' cards."""
+    return "".join(f'<h3 id="{slug(group)}" class="grp"><a href="{group_file(group)}">{esc(group)}</a></h3>{cards_of(titles)}' for group, titles in TOPIC_GROUPS)
+
+
+def topic_intro(name: str) -> list[str]:
+    """A topic's or a group's overview on its page, under its note: the paragraphs of docs/topics/<slug>.md (Markdown inline), what
+    its pages are for and how they fit together."""
+    path = ROOT / "docs" / "topics" / f"{slug(name)}.md"
+    return [" ".join(p.split()) for p in path.read_text(encoding="utf-8").split("\n\n") if p.strip()] if path.exists() else []
+
+
+def topic_example(name: str) -> str:
+    """A topic's or a group's own example, a walk across its pages that none of them shows: the lines between `// [example]` and
+    `// [end]` of tests/test_topic_<name>.cpp, which the test runner compiles and checks."""
+    path = ROOT / "tests" / f"test_topic_{slug(name).replace('-', '_')}.cpp"
+    m = re.search(r"^[ \t]*// \[example\]\n(.*?)^[ \t]*// \[end\]", path.read_text(encoding="utf-8"), re.S | re.M) if path.exists() else None
+    return f"<pre><code class=hl>{esc(textwrap.dedent(m.group(1)).strip())}</code></pre>" if m else ""
+
+
+def group_page(group: str, designs: dict[str, "Design"], c: Corpus) -> tuple[str, list[tuple[str, str]]]:
+    """A group's page: its note, its overview, its topics' cards, its own example if it has one, and each topic's note."""
+    body = [f'<h1 class="title">{esc(group)}</h1>', f'<p class="lede">{esc(GROUP_NOTES[group])}</p>']
+    body += [f"<p>{md_inline(text)}</p>" for text in topic_intro(group)]
+    body.append(cards_of(dict(TOPIC_GROUPS)[group]))
+    toc: list[tuple[str, str]] = []
+    section("example", "Example", topic_example(group), toc, body)
+    for t in dict(TOPIC_GROUPS)[group]:  # each topic's note; its example and its pages are on its own page
+        inner = f"<p>{esc(CATEGORY_NOTES[t])}</p>" + f'<p class="more">Its example and every page of {esc(t)} are on <a href="{topic_file(t)}">its topic page</a>.</p>'
+        section(slug(t), t, inner, toc, body)
+    return "\n".join(body), toc
 
 
 def topics_index() -> tuple[str, list[tuple[str, str]]]:
@@ -2103,6 +2724,7 @@ def topic_page(t: Topic, designs: dict[str, Design], c: Corpus) -> tuple[str, li
     """A topic's overview: a line on each of its main designs, its runtimes, its blocks, its other functions, and the types only its designs take."""
     cat, names = t.title, in_topic("design", t.title)
     body = [f'<h1 class="title">{esc(cat)}</h1>', f'<p class="lede">{esc(CATEGORY_NOTES[cat])}</p>']
+    body += [f"<p>{md_inline(text)}</p>" for text in topic_intro(cat)]
     toc: list[tuple[str, str]] = []
 
     def rows(ns: list[str]) -> list[list[str]]:
@@ -2112,31 +2734,44 @@ def topic_page(t: Topic, designs: dict[str, Design], c: Corpus) -> tuple[str, li
         section(id_, title, table([head, "What it does"], rs, "cat") if rs else "", toc, body)
 
     blocks_ = [[f'<a href="{page_file("block", n)}">{esc(n)}</a>', md_inline(" ".join(file_brief(h) for h in BLOCKS[n]))] for n in in_topic("block", cat)]
-    listed("designs", "Designs", "Design", rows([n for n in names if n not in MORE]))
-    listed("runtimes", "Runtimes", "Runtime", [[f'<a href="{page_file("runtime", n)}"><code>{esc(n)}</code></a>', stopped(brief(c.records[n][0], c))] for n in in_topic("runtime", cat)])
-    listed("blocks", "Blocks", "Block", blocks_)
+    if not (example := topic_example(cat)):
+        warn(f"{cat}: no example of its own (tests/test_topic_{slug(cat).replace('-', '_')}.cpp)")
+    section("example", "Example", example, toc, body)
+    listed("types", "Types", "Type", [[f'<a href="{page_file("runtime", n)}"><code>{esc(n)}</code></a>', stopped(brief(c.records[n][0], c))] for n in in_topic("runtime", cat) if n in CORE_TYPES])
+    runtime_rows = {n: [f'<a href="{page_file("runtime", n)}"><code>{esc(n)}</code></a>', stopped(brief(c.records[n][0], c))] for n in in_topic("runtime", cat)}
+    block_rows = dict(zip(in_topic("block", cat), blocks_))
+    listed("designs", "Designs", "Design", rows([n for n in names if n not in MORE | APART]))
+    listed("runtimes", "Runtimes", "Runtime", [r for n, r in runtime_rows.items() if n not in CORE_TYPES and n not in APART])
+    listed("blocks", "Blocks", "Block", [r for n, r in block_rows.items() if n not in APART])
+    for heading, ns in SUBLISTS.items():
+        listed(slug(heading), heading, "Page", [rows([n])[0] if n in names else runtime_rows.get(n) or block_rows[n] for n in ns if n in names or n in runtime_rows or n in block_rows])
     listed("more", "More functions", "Function", rows([n for n in names if n in MORE]))
     for heading, ls in t.types:
-        listed(slug(heading), heading, heading[:-1], [[f'<a href="{page}"><code>{esc(n)}</code></a>', brief(c.records[n][0], c)] for page, n in ls])
+        listed(slug(heading), heading, heading[:-1], [[f'<a href="{page}"><code>{esc(n)}</code></a>', stopped(brief(record_named(n, c), c))] for page, n in ls])
     if t.types:
-        body.append('<p class="note">These are the ones only this topic\'s designs take. The rest are under <a href="options.html">options</a> and <a href="specs.html">specs</a>.</p>')
+        body.append(f'<p class="note">These are the ones only designs of {esc(GROUP_OF[cat])} take. The rest are under <a href="options.html">options</a> and <a href="specs.html">specs</a>.</p>')
     return "\n".join(body), toc
 
 
 def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option_recs: list, spec_recs: list, headings: list[tuple[str, str, str]]) -> str:
     """search.js: an entry per page, per type and function of a block page, per heading of the docs, per example, and per public name without a
     page, each [its href, its name, where it is, its summary, more words that find it, the names it is known by elsewhere]. The words are a
-    page's lede, and what docs/find_a_tool.md says beside its name: the task, or the name MATLAB has for it, which is a name of its own."""
+    page's lede, and what docs/find_a_tool.md says beside its name: the task, or the name MATLAB has for it, which is a name of its own.
+    Then the tasks apart, which fit a word better than the rest of the text, and the names a MATLAB® note or a qualified name of the
+    table (`c2d` of a PID) gives, which fit worse than a name of its own."""
     words: dict[str, list[str]] = {}
     known: dict[str, list[str]] = {}
+    also: dict[str, list[str]] = {}
     for line in (ROOT / "docs" / "find_a_tool.md").read_text(encoding="utf-8").splitlines():
         cells = [x.strip() for x in line.strip().strip("|").split("|")]
         if not line.startswith("|") or len(cells) < 2 or set(cells[0]) <= set("-: "):
             continue
-        for i, name in enumerate(dict.fromkeys(re.findall(r"`(?:design::)?(\w+)", cells[1]))):
+        spans = [m.group(1) for x in re.findall(r"`([^`]+)`", cells[1]) if "/" not in x and (m := re.match(r"(?:\w+::)*(\w+)", x))]  # not a header, `damp/workbench.hpp`
+        for i, name in enumerate(dict.fromkeys(spans)):
             words.setdefault(name, []).append(cells[0].replace("`", ""))
-            if len(cells) == 2 and i == 0:  # the table of names: the row's first answer is the tool for each of them
-                known.setdefault(name, []).extend(x.lower() for x in re.findall(r"`(\w+)`", cells[0]))
+            if len(cells) == 2 and i == 0:  # the table of names: the row's first answer is the tool for each of them, or one of them for a name it qualifies
+                for x, qualified in re.findall(r"`(\w+)`(\s+(?!or\b|and\b)\w)?", cells[0]):
+                    (also if qualified else known).setdefault(name, []).append(x.lower())
 
     # A runtime is also known by its aliases (StateFeedback: LQR) and its initials (ExtendedKalmanFilter: EKF).
     for n in (n for _, ns in CATEGORIES["runtime"] for n in ns):
@@ -2144,13 +2779,31 @@ def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option
         if len(initials := re.sub(r"[^A-Z]", "", n)) > 2 and initials != n:
             known[n].append(initials.lower())
 
+    # A name is also known by MATLAB®'s, which its note gives: wrap_pi by wraptopi.
+    for e in (e for tag in ("function", "record") for e in c.root.iter(tag)):
+        for a in e.findall("doc/document/admonition"):
+            text = "".join(t.text or "" for t in a.iter("literal"))
+            if "Compare with MATLAB" in text:
+                said = (re.findall(r"MATLAB®?['’]s\s+([A-Za-z]\w*)", text) + re.findall(r"\b([a-z]\w*)\(", text)
+                        + re.findall(r"\b([A-Za-z]+\d\w*)\b", text)  # ss2tf, c2d, tf2ss
+                        + [w for code in a.iter("code") for w in re.findall(r"\w+", "".join(t.text or "" for t in code.iter("literal")))])
+                also.setdefault(e.findtext("name") or "", []).extend(dict.fromkeys(w.lower() for w in said if w.lower() not in {"the", "a", "its", "function", "and"}))
+
     out: list[list[str]] = []
+    seen: set[tuple[str, str]] = set()
 
     def add(href: str, name: str, where: str, summary: str, more: str = "") -> None:
-        out.append([href, name, where, plain_text(summary), " ".join([more, *words.get(name, [])]).strip(), " ".join(known.get(name, []))])
+        out.append([href, name, where, plain_text(summary), more.strip(), " ".join(dict.fromkeys(known.get(name, []))), " ".join(words.get(name, [])), " ".join(dict.fromkeys(also.get(name, [])))])
 
+    for group, titles in TOPIC_GROUPS:
+        if len(titles) > 1:
+            add(group_file(group), group, "Topic", GROUP_NOTES[group])
     for t in tree:
         add(topic_file(t.title), t.title, "Topic", CATEGORY_NOTES[t.title])
+    for kind in ("option", "spec"):  # the indexes of options and specs, and each of their categories
+        add(SECTION_HOME[kind], SECTION_TITLES[kind], "Full list", INDEX_LEDES[kind])
+        for cat, _ in CATEGORIES[kind]:
+            add(f"{SECTION_HOME[kind]}#{slug(cat)}", cat, SECTION_TITLES[kind], CATEGORY_NOTES[cat])
 
     def functions(more: bool) -> None:
         for cat, names in CATEGORIES["design"]:
@@ -2171,19 +2824,55 @@ def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option
             add(page_file(kind, r.findtext("name") or ""), r.findtext("name") or "", SECTION_TITLES[kind][:-1], brief(r, c))
     functions(more=True)
     for title in BLOCKS:
-        add(page_file("block", title), title, "Toolbox", " ".join(file_brief(h) for h in BLOCKS[title]))
+        add(page_file("block", title), title, next(c for c, ns in CATEGORIES["block"] if title in ns), " ".join(file_brief(h) for h in BLOCKS[title]))
+    def once(page: str, name: str) -> bool:  # an overloaded name once per page, at its first row
+        if (page, name) in seen:
+            return False
+        seen.add((page, name))
+        return True
+
+    def members(page: str, rec: ET.Element, owner: str) -> None:
+        for f in own_functions(rec, c):
+            if brief(f, c) and not (m := f.findtext("name") or "").startswith("operator") and once(page, f"{owner}::{m}"):
+                add(f"{page}#{fn_anchor(f)}", m, owner, brief(f, c))
+
+    # A tie goes to the earlier entry: a free function, then a member of the types every design and tick uses (transpose finds
+    # Matrix's), then a member of a type on a page of blocks (FixedStepSolver's solve after mat::solve).
     for title in BLOCKS:
         for e in block_symbols(title, c):
             n = e.findtext("name") or ""
-            add(f"{page_file('block', title)}#{'functions' if e.tag == 'function' else n}", n, title, brief(e, c))
-    for h in sorted((ROOT / "examples").glob("*/*/*_controller.hpp")):
+            if not n.startswith("operator") and once(page_file("block", title), n):
+                add(f"{page_file('block', title)}#{fn_anchor(e) if e.tag == 'function' else n}", n, title, brief(e, c))
+    for n in CORE_TYPES:
+        members(page_file("runtime", n), c.records[n][0], n)
+    for title in BLOCKS:
+        for e in block_symbols(title, c):
+            if e.tag == "record":
+                members(page_file("block", title), e, e.findtext("name") or "")
+    # Then every runtime's members, and the type aliases it has, by its name (Law::Tunable, StateFeedback::State): an alias
+    # MrDocs leaves without its comment (Law's, of two specializations) is told by the row of the type's table that names it.
+    for n in (n for _, ns in CATEGORIES["runtime"] for n in ns if n not in CORE_TYPES):
+        page = page_file("runtime", n)
+        rows = [r for b in split_sections(c.records[n][0].find("doc/document"))[0] if b.tag == "code" and (t := md_table(b)) for r in t[1:]]
+        for x in c.records[n]:
+            members(page, x, n)
+            for t in c.members(x, "typedefs"):
+                alias = t.findtext("name") or ""
+                about = brief(t, c) or next((" ".join(r[1:]) for r in rows if re.search(rf"::{alias}\b", html.unescape(r[0]))), "")
+                if about and alias != "option_kind" and once(page, f"{n}::{alias}"):
+                    add(f"{page}#description", f"{n}::{alias}", n, about)
+    for h in example_headers():
         m = re.search(r"@brief\s+(.*)", h.read_text(encoding="utf-8"))
         add(f"{GITHUB}/tree/main/{h.parent.relative_to(ROOT).as_posix()}", h.parent.name, "Example", esc(m.group(1).strip()) if m else "", h.parent.parent.name)
+    aliases = matlab_functions(c)
+    for group, names in MATLAB_GROUPS.items():
+        for n, fs in ((n, aliases.get(n, [])) for n in names):
+            add(f"{MATLAB_PAGE}#{slug(group)}", f"matlab::{n}", "MATLAB® names", next((brief(f, c) for f in fs if brief(f, c)), ""))
     have = {e[1] for e in out}
     import gen_reference  # full_lists() has read it, from the repo root
     for name, _, domain, text, link in gen_reference.flat:
         if name not in have:
-            out.append([f"{GITHUB}/blob/main/{link}", name, domain, re.sub(r"\$?`\$?", "", text), " ".join(words.get(name, [])), ""])
+            out.append([f"{GITHUB}/blob/main/{link}", name, domain, re.sub(r"\$?`\$?", "", text), "", "", " ".join(words.get(name, [])), ""])
     return "window.dampSearch=" + json.dumps(out, ensure_ascii=False, separators=(",", ":")) + ";\n"
 
 
@@ -2233,16 +2922,29 @@ def main() -> int:
         c = Corpus(Path(args.xml))
     else:
         BUILD.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="mrdocs-", dir=BUILD) as work:  # one per run: two runs at once don't share it
-            c = Corpus(run_mrdocs(find_mrdocs(args.mrdocs), Path(work)))
+        mrdocs = find_mrdocs(args.mrdocs)
+        cache = ROOT / "build" / "mrdocs"  # outside docs/site/build, which site-publish copies whole
+        cache.mkdir(parents=True, exist_ok=True)
+        cached = cache / f"{mrdocs_key(mrdocs)}.xml"  # what MrDocs reads is unchanged: its XML as it was (a docs edit runs in seconds)
+        if not cached.is_file():
+            with tempfile.TemporaryDirectory(prefix="mrdocs-", dir=BUILD) as work:  # one per run: two runs at once don't share it
+                xml = run_mrdocs(mrdocs, Path(work))
+                for old in cache.glob("*.xml"):
+                    old.unlink(missing_ok=True)
+                shutil.copyfile(xml, cached)
+        c = Corpus(cached)
+    check_category_notes()
     check_design_calls(c)
     check_blocks(c)
+    topics = [cat for cat, _ in CATEGORIES["design"]]
+    if loose := [t for t in topics if t not in GROUP_OF] + [t for t in GROUP_OF if t not in topics]:
+        sys.exit(f"gen_site: TOPIC_GROUPS in tools/gen_site.py and CATEGORIES['design'] disagree on {', '.join(loose)}")
     lists = {d: NO_OPTIONS for d in c.design_calls} | option_table.lists()
     lists.update({m: lists[d] for m, d in FAMILIES.items()})  # a family's design calls take its list
     labels, meanings = option_table.kinds()
     c.labels = labels
 
-    kinds = list(dict.fromkeys(k for d in DESIGNS for k in lists[d].kinds))
+    kinds = list(dict.fromkeys([*(k for d in DESIGNS for k in lists[d].kinds), *simulation_kinds()]))
     option_recs = [(k, r) for k in kinds for r in kind_types(k, c, labels)]
     spec_recs = spec_types(c, {r.findtext("name") or "" for _, r in option_recs}, set(kinds), labels)
     runtimes = runtime_types(c)
@@ -2261,6 +2963,12 @@ def main() -> int:
         for e in block_symbols(title, c):
             if e.tag != "function":
                 c.pages[e.findtext("id") or ""] = c.type_pages[e.findtext("name") or ""] = f"{page_file('block', title)}#{e.findtext('name')}"
+    # A type a runtime's functions return that has no page of its own (RLS's RLSState) is shown on the first runtime that returns it.
+    c.returned = {}
+    for n in runtimes:
+        for r in returned_types(c.records[n][0], c):
+            c.returned.setdefault(n, []).append(r)
+            c.pages[r.findtext("id") or ""] = c.type_pages[r.findtext("name") or ""] = f"{page_file('runtime', n)}#{r.findtext('name')}"
     c.runtime_names = set(c.type_pages) - {r.findtext("name") for _, r in option_recs + spec_recs}
     designs = {d: Design(d, c) for d in c.design_calls}
     # The runtimes each design's result builds.
@@ -2308,8 +3016,13 @@ def main() -> int:
         write(file, title, crumb_html("block", where[file]), block_page(title, c, where[file]), "block")
     write("index.html", "", "", landing(), "home")
     write("designs.html", "Topics", "", topics_index(), "design")
+    for group, titles in TOPIC_GROUPS:
+        if len(titles) > 1:
+            write(group_file(group), group, '<a href="designs.html">Topics</a>', group_page(group, designs, c), "design")
     for t in tree:
-        write(topic_file(t.title), t.title, '<a href="designs.html">Topics</a>', topic_page(t, designs, c), "design")
+        group = GROUP_OF[t.title]
+        via = f' › <a href="{group_file(group)}">{esc(group)}</a>' if group != t.title else ""
+        write(topic_file(t.title), t.title, f'<a href="designs.html">Topics</a>{via}', topic_page(t, designs, c), "design")
     headings: list[tuple[str, str, str]] = []
     for _, src, page in DOCS:
         title, body, toc = doc_page(src)
@@ -2318,15 +3031,20 @@ def main() -> int:
         write(page, title, '<a href="index.html">Home</a>', (f'<h1 class="title">{esc(title)}</h1>' + body, toc), page)
     for file, title, page in full_lists(c):
         write(file, title, '<a href="index.html">Home</a>', page, "full")
+    write(MATLAB_PAGE, "MATLAB® names", '<a href="index.html">Home</a>', matlab_page(c), "full")
     write("options.html", "Options", "", types_index("option", option_recs, c, takers), "option")
     write("specs.html", "Specs", "", types_index("spec", spec_recs, c, takers), "spec")
-    order = ["index.html"] + [pg for _, _, pg in DOCS] + ["designs.html"] + [page_file(k, n) for cat, _ in CATEGORIES["design"] for k in ("design", "runtime", "block") for n in in_topic(k, cat)]
+    order = ["index.html"] + [pg for _, _, pg in DOCS] + ["designs.html"] + [group_file(g) for g, ts in TOPIC_GROUPS if len(ts) > 1] + [page_file(k, n) for cat, _ in CATEGORIES["design"] for k in ("design", "runtime", "block") for n in in_topic(k, cat)]
     for kind in ("option", "spec"):
         order += [SECTION_HOME[kind]] + [page_file(kind, n) for _, ns in CATEGORIES[kind] for n in ns]
     rank = {f: i for i, f in enumerate(order)}
     write(ONE_PAGE, "All pages", "", one_page(sorted(pages, key=lambda pg: rank.get(pg[0], len(order)))), "")
     (BUILD / "search.js").write_text(search_data(tree, designs, c, option_recs, spec_recs, headings), encoding="utf-8", newline="\n")
-    urls = "".join(f"<url><loc>{SITE_URL}{'' if f == 'index.html' else f}</loc></url>\n" for f in sorted(p.name for p in BUILD.glob("*.html")) if f != ONE_PAGE)
+    for old, new in REDIRECTS.items():
+        if (BUILD / old).exists() or not (BUILD / new).exists():
+            sys.exit(f"gen_site: REDIRECTS: {old} is a page again, or {new} is no page")
+        (BUILD / old).write_text(redirect_page(new), encoding="utf-8", newline="\n")
+    urls = "".join(f"<url><loc>{SITE_URL}{'' if f == 'index.html' else f}</loc></url>\n" for f in sorted(p.name for p in BUILD.glob("*.html")) if f != ONE_PAGE and f not in REDIRECTS)
     (BUILD / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n', encoding="utf-8", newline="\n")
     for f in ("style.css", "site.js", "icon.svg", "card.png"):
         shutil.copyfile(SITE / f, BUILD / f)
@@ -2335,7 +3053,7 @@ def main() -> int:
     check_links()
     for w in WARNINGS:
         print(f"gen_site: warning: {w}", file=sys.stderr)
-    print(f"gen_site: {written} pages in {BUILD.relative_to(ROOT).as_posix()}/")
+    print(f"gen_site: {written} pages in {BUILD.relative_to(ROOT).as_posix() if BUILD.is_relative_to(ROOT) else BUILD.as_posix()}/")
     return 0
 
 

@@ -15,8 +15,6 @@
  * can move, raises a stale fault when no reading has been accepted for too long, and
  * re-locks onto a new position once it has held for a few consecutive readings. A
  * dropped reading never reaches the tracker.
- *
- * `constexpr`, allocation-free, embeddable.
  */
 
 #include "damp/backend.hpp"

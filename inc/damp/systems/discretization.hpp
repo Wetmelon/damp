@@ -7,7 +7,44 @@
 
 /**
  * @file discretization.hpp
- * @brief c2d / d2d: discretize a plant; InputDelay and OutputDelay in N delay states; Tustin pre-warp
+ * @brief Discretizes a plant (c2d), resamples a discrete one (d2d), or converts one back to continuous time (d2c), with input and output delays as delay states and Tustin pre-warping.
+ *
+ * A design samples a continuous plant itself: give it the plant and `kTs`,
+ * `design::state_feedback(plant, kTs, …)`, and it discretizes the plant, its cost, its noise, and its
+ * delays together and exactly. Call `discretize` yourself for the sampled model: to check its
+ * poles, to simulate it in a SIL, or to design on a discrete model with a weight on the delay
+ * states.
+ *
+ * @par Example
+ * @code
+ * // A DC motor's speed: x = [current, speed], u = voltage, y = speed
+ * constexpr double     kTs = 0.001; // [s]
+ * constexpr StateSpace motor{.A = {{-200.0, -2.0}, {50.0, -1.0}}, .B = {{100.0}, {0.0}}, .C = {{0.0, 1.0}}};
+ * constexpr auto       sampled = discretize(motor, kTs); // ZOH: exact for a voltage held over each period
+ * static_assert(sampled.success);
+ * constexpr auto tustin = discretize(motor, kTs, DiscretizationMethod::Tustin);
+ * constexpr auto slower = resample(*sampled, 4.0 * kTs); // the same motor sampled at 4 ms
+ * constexpr auto back = undiscretize(*sampled);           // the motor again, to rounding
+ * @endcode
+ *
+ * Which call for which job:
+ * - `discretize(sys, kTs)`: the continuous plant held over each period (ZOH), exact for a command
+ *   from a DAC or a PWM; `DiscretizationMethod::Tustin` maps a continuous filter or compensator
+ *   and keeps its stability, pre-warped to be exact at one frequency; `ForwardEuler` only for a
+ *   comparison with a hand-written Euler step.
+ * - `discretize(sys, kTs, design::InputDelay<N>{θ})` and `design::OutputDelay`: the plant with a
+ *   dead time, as delay states, exact for a held command, with no Padé approximation.
+ * - `resample(sys, Ts)`: a discrete model at another rate, such as an identified one.
+ * - `undiscretize(sys)`: the continuous model a discrete one samples (d2c), to read its physical
+ *   rates or to design at another rate.
+ * - `upsample<L>(sys)`, `fractional_delay<N>(θ, Ts)`: a model at L times the rate, and an all-pass
+ *   delay of a fraction of a sample.
+ *
+ * `discretize`, `resample`, and `undiscretize` return a `DiscretizationResult`, which reads like an optional (`*r`, `r->A`, `if (r)`) and
+ * says in `status` why a model was refused.
+ *
+ * @see "Feedback Control of Dynamic Systems" (Franklin et al., 2015), Chapter 8
+ * @note Compare with MATLAB®'s c2d, d2d, d2c, upsample, and thiran.
  */
 
 #include "damp/backend.hpp"
@@ -26,7 +63,7 @@
 namespace damp {
 
 /**
- * @brief Discretization methods for continuous-time state-space systems
+ * @brief Names the map from a continuous model to a discrete one: ZOH, Tustin, or forward Euler.
  *
  * @see "Feedback Control of Dynamic Systems" (Franklin et al., 2015), Chapter 8
  */
@@ -37,7 +74,7 @@ enum class DiscretizationMethod {
 };
 
 /**
- * @brief A discretized or resampled model with its success / status, read like an optional
+ * @brief Holds a discretized, resampled, or undiscretized model with its status, and reads like an optional.
  *
  * `*r`, `r->A`, `r.value()`, `r.has_value()`, and `if (r)` read it as they read a
  * @c damp::optional, so code that needs only the model is unchanged; @c status names the cause
@@ -336,21 +373,31 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize_tustin_impl(
 } // namespace detail
 
 /**
- * @brief Discretize a continuous-time state-space system
+ * @brief Discretizes a continuous model at a sample time, by ZOH (the default), Tustin, or forward Euler.
  *
  * Converts @f$ \dot x = Ax + Bu @f$ to @f$ x[k+1] = A_d x[k] + B_d u[k] @f$.
- * A model already discrete at @p sampling_time is returned unchanged; resample changes the
+ * A model already discrete at @p sampling_time is returned unchanged; `resample` changes the
  * rate of a discrete model.
- * Tustin warps the frequency axis; @p prewarp_frequency ω₀ > 0 makes the discrete response
- * exact at ω₀ (see detail::discretize_tustin_impl) and is ignored by the other methods.
  *
- * Statuses: DesignStatus::invalid_sample_time when @p sampling_time is not finite and
- * positive, or @p sys is discrete at another sample time (or its Ts is negative or not
- * finite); DesignStatus::bad_weights when A, B, or G has a non-finite entry;
- * DesignStatus::singular when Tustin's bilinear factor @f$ I - A T_s/2 @f$ is singular (no
- * silent fallback to ZOH); DesignStatus::invalid_parameter when ω₀ is negative or not finite,
- * or ω₀Ts ≥ π; DesignStatus::not_converged when the discrete model overflows (an unstable
- * mode grows past the range of T within one period).
+ * @code
+ * constexpr double     kTs = 0.01; // [s]
+ * constexpr StateSpace plant{.A = {{0.0, 1.0}, {-4.0, -0.4}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
+ * constexpr auto       zoh = discretize(plant, kTs);
+ * constexpr auto       warped = discretize(plant, kTs, DiscretizationMethod::Tustin, 2.0); // exact at 2 rad/s
+ * @endcode
+ *
+ * Tustin warps the frequency axis: @p prewarp_frequency ω₀ > 0 makes the discrete response exact
+ * at ω₀. The other methods ignore it.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: @p sampling_time is not finite and positive, or @p sys is discrete at
+ *   another sample time, or its Ts is negative or not finite.
+ * - `non_finite_model`: an entry of the model is not finite.
+ * - `singular`: Tustin's bilinear factor @f$ I - A T_s/2 @f$ is singular. There is no silent
+ *   fallback to ZOH.
+ * - `invalid_parameter`: ω₀ is negative or not finite, or ω₀Ts ≥ π.
+ * - `not_converged`: the discrete model overflows, an unstable mode growing past the range of T
+ *   within one period.
  *
  * @note Compare with MATLAB®'s c2d(sys, Ts, method) and c2dOptions('PrewarpFrequency', w0).
  * @see "Feedback Control of Dynamic Systems" (Franklin et al., 2015), Chapter 8
@@ -424,16 +471,19 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize(
  * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978)
  * @see "Functions of Matrices: Theory and Computation" (Higham, 2008), §11 (logarithm)
  *
- * Statuses: DesignStatus::invalid_sample_time if @p sys is not discrete or the new rate is
- * not finite and positive; DesignStatus::not_converged if a fractional ratio has no real
- * logarithm (the matrix logarithm fails or does not reach a finite real parent).
+ * @par Errors
+ * - `invalid_sample_time`: @p sys is not discrete, or the new sample time is not finite and
+ *   positive.
+ * - `non_finite_model`: an entry of the model is not finite.
+ * - `not_converged`: a ratio that is not a whole number has no real logarithm: the matrix
+ *   logarithm fails or does not reach a finite real parent.
  *
  * @param sys            Discrete model (Ts > 0), discretized by ZOH
  * @param sampling_time  New sample time [s], finite and positive
- * @return The model at the new rate and status; reads like an optional (`*r`, `r->A`, `if (r)`)
+ * @return The model at the new rate and its status, read like an optional (`*r`, `r->A`, `if (r)`)
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> resample(
+constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> resample(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     damp::type_identity_t<T>                 sampling_time
 ) {
@@ -706,7 +756,7 @@ template<size_t L, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @tparam N              Filter order (≥ 1)
  * @param delay           Delay to approximate [s], ≥ 0
  * @param sampling_time   Sample time [s], finite and positive
- * @return The all-pass H(z), or @c nullopt if D = delay / Ts is not finite or D ≤ N − 1
+ * @return The all-pass H(z), or an empty optional where D = delay / Ts is not finite or D ≤ N − 1
  *         (an unstable filter)
  */
 template<size_t N, typename T>
@@ -742,12 +792,31 @@ template<size_t N, typename T>
 namespace design {
 
 /**
- * @brief Models an actuator transport delay of θ seconds between issuing a command and the plant
- *        receiving it, using N delay states per input (0 ≤ θ ≤ N·Ts).
+ * @brief Models a delay of θ seconds between a command and the plant receiving it, such as a
+ *        computation, PWM, or bus latency, in N delay states per input.
  *
  * The delay states hold the inputs already sent, `v(k−1) ... v(k−N)`.
  * `discretize(sys, Ts, design::InputDelay<N>{θ})` returns the model with them, and you design on it
- * like any other. `InputDelay{θ}` is `N = 1`.
+ * like any other. `InputDelay{θ}` is `N = 1`. A loop ticked in a PWM interrupt waits for its
+ * computation and the hold, about 1.5 `Ts`: `InputDelay<2>{1.5 * kTs}`. The library adds no delay
+ * of its own.
+ *
+ * @code
+ * // A DC motor: x = [angle, speed], u = voltage, y = angle
+ * constexpr double kTs = 0.001; // [s]
+ * constexpr StateSpace motor{
+ *     .A = Matrix{{0.0, 1.0}, {0.0, -20.0}},
+ *     .B = Matrix{{0.0}, {200.0}},
+ *     .C = Matrix{{1.0, 0.0}},
+ * };
+ * // An LQI whose voltage reaches the motor 1.5 ticks after the reading it answers
+ * static constexpr auto kLqi = design::state_feedback(motor, kTs, design::LQRCost{.Q = diag(100.0, 0.01), .R = 0.1},
+ *                                                     design::IntegralAction{.Q = 1000.0}, design::InputDelay<2>{1.5 * kTs});
+ * static constinit Law<kLqi, float> law;
+ * float motor_tick(float angle_ref, const ColVec<2, float>& x) {
+ *     return law.step(angle_ref, x); // the plant's state alone: the law holds the commands on their way
+ * }
+ * @endcode
  *
  * `seconds` is one delay for every input, or a `ColVec<NU>` with one per input. For example,
  * `InputDelay<3, ColVec<2>>{{0.012, 0.025}}` holds a 12 ms and a 25 ms actuator in three delay
@@ -761,13 +830,22 @@ namespace design {
  * `constexpr` design holds those matrices as constants, so a delay state costs only its nonzero
  * terms. A runtime that holds its matrices pays for every state: `(NX + N * NU)²` per tick for a
  * filter's products, and more for a recursive `KalmanFilter`. For many samples of dead time, sample
- * slower or, for a single loop, use a `SmithPredictor`.
+ * slower or, for a single loop, use a `SmithPredictor`. The guide lists every design that takes it
+ * (docs/guide.md, "Delays").
  *
  * A design takes this as a trailing option in its form with `Ts`, because the delay is sampled with
  * the plant. With a discrete plant it does not compile: design on the model that `discretize`
  * returns. The cost and the noise stay the plant's, as without the delay. An `InputDisturbance`
  * adds to `u`, so it reaches the plant through the delay states. For a load on the plant itself,
  * which acts at once, use `CustomDisturbance{.Bd = sys.B, .Cd = sys.D}` or a `PlantDisturbance`.
+ *
+ * `design::pid` takes it as the loop's delay, and its law holds no delay states: the delay is in
+ * the design's fit and its certificate only. `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`. A
+ * sampled simulation (`sim::simulate_sampled` and its siblings) takes it as the time from a tick's
+ * reading to its command reaching the plant.
+ *
+ * @note Compare with MATLAB®'s `InputDelay` and `ioDelay` properties of a model, which `absorbDelay`
+ *       turns into delay states as `discretize` does here.
  *
  * @tparam N Delay states per input, the longest delay the model can hold in samples (≥ 1)
  * @tparam S Type of the delay: a scalar, the same on every input, or `ColVec<NU, T>`, one per input
@@ -784,10 +862,10 @@ template<typename S>
 InputDelay(S) -> InputDelay<1, S>;
 
 /**
- * @brief Models a measurement transport delay of θ seconds using N delay states per output
- *        (0 ≤ θ ≤ N·Ts), so the reading arriving at sample k is y(t_k − θ).
+ * @brief Models a reading that arrives θ seconds after it was taken, such as a camera's or a GPS
+ *        fix's latency, in N delay states per output.
  *
- * A sensor that reports late (a camera pipeline, a GPS fix, a reading over a bus, a sensor's own
+ * The reading that arrives at sample k is y(t_k − θ), with 0 ≤ θ ≤ N·Ts. A sensor that reports late (a camera pipeline, a GPS fix, a reading over a bus, a sensor's own
  * filter) is a plant whose output is delayed. Each delay state holds a reading already taken, and
  * the model's `y` is the one that arrives now. A filter designed on that model estimates the
  * current state from the late readings. `discretize(sys, Ts, design::OutputDelay<N>{θ})` returns
@@ -804,7 +882,29 @@ InputDelay(S) -> InputDelay<1, S>;
  * this model with its noise exact. The filter carries the readings already taken in its delay
  * states. `update(y)` takes each reading as it arrives, and the estimate is the current state.
  * `design::state_feedback` and `design::mpc` take it beside a filter (`KalmanNoise`,
- * `ObserverPoles`, or `ObserverGain`). Without one it does not compile.
+ * `ObserverPoles`, or `ObserverGain`). Without one it does not compile. The guide lists every design
+ * that takes it (docs/guide.md, "Delays").
+ *
+ * @code
+ * // A DC motor: x = [angle, speed], u = voltage, y = angle, read by a camera 1.5 ms late
+ * constexpr double kTs = 0.001; // [s]
+ * constexpr StateSpace motor{
+ *     .A = Matrix{{0.0, 1.0}, {0.0, -20.0}},
+ *     .B = Matrix{{0.0}, {200.0}},
+ *     .C = Matrix{{1.0, 0.0}},
+ * };
+ * static constexpr auto kKf = design::kalman(motor, kTs, design::KalmanNoise{.Q = diag(0.0, 10.0), .R = 1e-6},
+ *                                         design::OutputDelay<2>{1.5 * kTs});
+ * static constinit Law<kKf, float> kf;
+ * ColVec<2, float> motor_tick(float volts, float angle) {
+ *     kf.predict(ColVec{volts});
+ *     kf.update(ColVec{angle}); // the reading taken 1.5 ms ago
+ *     const auto x = kf.state(); // [angle, speed] now, then the readings on their way
+ *     return ColVec{x[0], x[1]};
+ * }
+ * @endcode
+ *
+ * @note Compare with MATLAB®'s `OutputDelay` property of a model.
  *
  * @tparam N Delay states per output, the longest delay the model can hold in samples (≥ 1)
  * @tparam S Type of the delay: a scalar, the same on every output, or `ColVec<NY, T>`, one per output
@@ -1227,7 +1327,7 @@ using ::damp::detail::DelaySplit;
 } // namespace sim::detail
 
 /**
- * @brief Discretize with an input delay of up to N samples: NX + N·NU states, whatever the delay.
+ * @brief Discretizes a plant with an input delay of up to N samples, as NX + N·NU states whatever the delay.
  *
  * The model carries the delay θ = d·Ts + τ (0 ≤ τ < Ts) in N delay states: within each period the
  * plant holds v(k−d−1) until τ, then v(k−d), so
@@ -1256,32 +1356,33 @@ using ::damp::detail::DelaySplit;
  * @endcode
  * The model has the same type for any delay up to N samples; design on it like any plant:
  * `design::mpc<NP, NC>(model, design::MPCCost{…})`, with NP long enough for a command to land
- * (design::mpc refuses one too short). A state weight covers the delay states, none on them:
+ * (`design::mpc` refuses one too short). A state weight covers the delay states, none on them:
  * `design::LQRCost{.Q = blkdiag(Q, Matrix<N * NU, N * NU>{}), .R = R}`. A law that measures its state reads
  * [x; u(k−1); …; u(k−N)], the inputs it applied; a filter estimates the delay states like any other
- * state. The sampled LQ designs (design::state_feedback) and design::kalman take
- * the continuous plant and the delay instead, design::state_feedback(plant, Ts, cost, noise,
- * design::InputDelay<N>{θ}): the plant's cost and noise, discretized exactly on this
- * model, and a law that holds the delay states itself or a filter that carries them.
- * A filter placed on this model as a plant (design::observer(model, design::ObserverPoles{p, …})) needs every delay state
+ * state. The sampled LQ designs (`design::state_feedback`) and `design::kalman` take
+ * the continuous plant and the delay instead, `design::state_feedback(plant, Ts, cost, noise, design::InputDelay<N>{θ})`:
+ * the plant's cost and noise, discretized exactly on this model, and a law that holds the delay
+ * states itself or a filter that carries them.
+ * A filter placed on this model as a plant, `design::observer(model, design::ObserverPoles{p, …})`, needs every delay state
  * read, and A pins NU of the delay-state poles at 0, one per input. It places a pole at most NY
  * times, so with more delay states than that put the other delay-state poles near 0 but apart (1e-3,
- * 2e-3, …), or give the continuous plant and the delay, design::observer(plant, Ts, design::ObserverPoles{p, …},
- * design::InputDelay<N>{θ}), which places the delay states at 0 itself, or use design::kalman.
+ * 2e-3, …), or give the continuous plant and the delay, `design::observer(plant, Ts, design::ObserverPoles{p, …}, design::InputDelay<N>{θ})`,
+ * which places the delay states at 0 itself, or use `design::kalman`.
  *
  * @note Compare with MATLAB®'s c2d on a model with InputDelay, then absorbDelay.
  * @see "Digital Control of Dynamic Systems" (Franklin, Powell, Workman, 1998), §4.3.3
  *
- * Statuses: DesignStatus::invalid_sample_time if Ts is not finite and positive, a discrete
- * model's Ts differs, or a fraction of a sample is asked of a discrete model;
- * DesignStatus::invalid_parameter if a delay is negative, not finite, or longer than N samples,
- * or a fraction of a sample is asked of a non-ZOH method; otherwise the status of the plain
- * discretize step (run at Ts for a fraction of a sample too).
+ * @par Errors
+ * - `invalid_sample_time`: Ts is not finite and positive, a discrete model's Ts differs, or a
+ *   fraction of a sample is asked of a discrete model.
+ * - `invalid_parameter`: a delay is negative, not finite, or longer than N samples, or a fraction
+ *   of a sample is asked of a method other than ZOH.
+ * - Otherwise the status of the plain `discretize` step, run at Ts for a fraction of a sample too.
  *
- * @return The model and status; reads like an optional (`*r`, `r->A`, `if (r)`)
+ * @return The model and its status, read like an optional (`*r`, `r->A`, `if (r)`)
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0, size_t N = 1, typename S = T>
-[[nodiscard]] constexpr DiscretizationResult<NX + (N * NU), NU, NY, T, NW, NV> discretize(
+constexpr DiscretizationResult<NX + (N * NU), NU, NY, T, NW, NV> discretize(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
     design::InputDelay<N, S>                 delay, // any scalar: design::InputDelay<N>{θ} is double, on a float plant too
@@ -1291,7 +1392,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 }
 
 /**
- * @brief Discretize with a measurement delay of up to N samples: NX + N·NY states, whatever the delay.
+ * @brief Discretizes a plant with a measurement delay of up to N samples, as NX + N·NY states whatever the delay.
  *
  * The reading that arrives at sample k is the one taken θ = d·Ts + τ earlier (0 ≤ τ < Ts),
  * @f$ y_k = C\,x(t_k - \theta) + D\,u(t_k - \theta) @f$. The first delay state loads the reading
@@ -1308,11 +1409,11 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * delay state; an output with no delay reads the plant directly. A fraction of a sample needs ZOH and
  * a continuous plant; whole samples work with any @p method and on a model already discrete.
  *
- * A filter on this model (design::kalman, KalmanFilter, an LQG design's) estimates the current
+ * A filter on this model (`design::kalman`, `KalmanFilter`, an LQG design's) estimates the current
  * state from the late readings; the delay states are observable through y. A state weight covers the
  * delay states, none on them: `{.Q = blkdiag(Q, Matrix<N * NY, N * NY>{}), .R = R}`. MPC predicts
- * the delayed output, and design::mpc and suggest_mpc_horizon count its dead time like an input
- * delay's. A filter placed on this model as a plant (design::observer(model, design::ObserverPoles{p, …})) needs every
+ * the delayed output, and `design::mpc` and `suggest_mpc_horizon` count its dead time like an input
+ * delay's. A filter placed on this model as a plant, `design::observer(model, design::ObserverPoles{p, …})`, needs every
  * delay state read, and A pins NY of the delay-state poles at 0, one per output (nothing in A reads
  * the oldest delay state); place the others freely.
  *
@@ -1325,12 +1426,13 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * @note Compare with MATLAB®'s c2d on a model with OutputDelay, then absorbDelay.
  * @see "Computer-Controlled Systems: Theory and Design" (Åström & Wittenmark, 1997), ch. 2 (sampling a system with a time delay)
  *
- * Statuses: as discretize with an InputDelay, for the output delays.
+ * @par Errors
+ * As `discretize` with an `InputDelay`, for the output delays.
  *
- * @return The model and status; reads like an optional (`*r`, `r->A`, `if (r)`)
+ * @return The model and its status, read like an optional (`*r`, `r->A`, `if (r)`)
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0, size_t N = 1, typename S = T>
-[[nodiscard]] constexpr DiscretizationResult<NX + (N * NY), NU, NY, T, NW, NV> discretize(
+constexpr DiscretizationResult<NX + (N * NY), NU, NY, T, NW, NV> discretize(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
     design::OutputDelay<N, S>                delay,
@@ -1340,12 +1442,12 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 }
 
 /**
- * @brief Discretize with an input delay of up to NI samples and a measurement delay of up to NO:
- *        NX + NI·NU + NO·NY states, [x; input delay states; output delay states].
+ * @brief Discretizes a plant with an input delay of up to NID samples and a measurement delay of up to NOD,
+ *        as NX + NID·NU + NOD·NY states: [x; input delay states; output delay states].
  *
- * The two discretize overloads at once: the plant moves as with InputDelay, and each reading
- * loaded into the output delay states sees the inputs the plant held when it was taken. Statuses as
- * those overloads.
+ * The two `discretize` overloads at once: the plant moves as with `InputDelay`, and each reading
+ * loaded into the output delay states sees the inputs the plant held when it was taken. Its
+ * errors are those of the two overloads.
  *
  * @code
  * constexpr double kTs = 0.01;

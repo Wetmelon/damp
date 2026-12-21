@@ -23,9 +23,20 @@
  * coefficient or a slack penalty per channel) pairs a `Bounds` with a weight, which
  * `Bounds` does not hold.
  *
- * @see controllers/pid.hpp (Bounds<1> on output + integrator),
- *      design/actuator_limits.hpp (ActuatorLimits), design/state_limits.hpp (StateLimits),
- *      estimation/mhe.hpp (MHELimits).
+ * A law's `limits()` returns its limits as `Bounds`, and its `set_limits(lim)` takes
+ * them: the same box its design's `ActuatorLimits`, `OutputLimits`, or `StateLimits`
+ * option gave. A clamp of your own on a vector, a saturation channel by channel, is
+ * `saturate(x)`, and `contains(x)` tests whether every channel is inside.
+ *
+ * @par Example
+ * @code
+ * // A two-input command, each clamped to its own range
+ * constexpr Bounds<2> kBox{.lower = {-12.0, 0.0}, .upper = {12.0, 1.0}};
+ * constexpr auto      u = kBox.saturate(ColVec{15.0, 0.5}); // 12, 0.5
+ * static_assert(kBox.contains(u));
+ * @endcode
+ *
+ * @see design::ActuatorLimits, design::OutputLimits, design::StateLimits, PIDController
  */
 
 
@@ -250,7 +261,7 @@ namespace design {
  * The ends are scalars, and one left out is unbounded. The design refuses, with
  * `DesignStatus::invalid_parameter`, a `state` that is not a plant state, an `outer` index that is
  * out of range or listed twice, the state among its own outer terms, an end that is NaN or ±Inf,
- *, and a lower end above the upper one.
+ * and a lower end above the upper one.
  *
  * The ends are values of @f$x_s@f$, in the units the law reads `x` in. About an operating point
  * they are absolute, as the law's other limits are: for a speed whose point is 0.3,

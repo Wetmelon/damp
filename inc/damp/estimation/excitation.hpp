@@ -7,7 +7,7 @@
 
 /**
  * @file excitation.hpp
- * @brief The test signals: every design and generator of estimation/excitation/
+ * @brief Includes every test signal: the designs and the generators of estimation/excitation/.
  *
  * Each signal has its own header, with its design and its generator:
  * - excitation/step.hpp

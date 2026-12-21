@@ -214,31 +214,52 @@ template<typename T, typename... Opts>
 } // namespace detail
 
 /**
- * @brief Designs a first-order disturbance observer updated every Ts, tuned in physical units by a
- *        bandwidth and a leak time.
+ * @brief Designs an innovation DOB updated every Ts, tuned in physical units by a bandwidth and a leak time.
  *
- * Designs a first-order disturbance observer (DOB), which estimates a disturbance from the error of your own
- * model's prediction. Each update moves the estimate d̂ by a share of the innovation ν = y − ŷ, which the
- * caller forms. When the caller's prediction ŷ carries d̂, d̂ follows d as a first-order lag at the bandwidth. This observer
- * takes no plant model, where `design::classical_dob` inverts a nominal plant. The result runs on DOB,
- * `DOB<float> dob{res.as<float>()}` or `Law<kRes, float>`: each tick `dob.update(y_model, y)`, then
- * `u = dob.compensate(u_nominal)`.
+ * Designs an innovation disturbance observer, which estimates a disturbance from the error of a prediction
+ * you form with your own model, linear or not. Each update moves the estimate d̂ by a share of the
+ * innovation ν = y − ŷ. When your prediction ŷ carries d̂, d̂ follows d as a first-order lag at the
+ * bandwidth. This observer takes no plant model, where `design::dob` inverts a nominal plant. The result
+ * runs on InnovationDOB, `InnovationDOB dob{res.as<float>()}` or `Law<kRes, float>`: each tick
+ * `dob.update(y_model, y)`, then `u = dob.compensate(u_nominal)`.
+ *
+ * `compensate` subtracts d̂ from the command as it is, so d̂, the prediction, and the reading are all in
+ * the command's units. Form them from one period of your model, scaled to those units. For a motor's
+ * speed, @f$J \dot\omega = u + d@f$, one period reads
+ * @f$(J/T_s)\,\omega_k = (J/T_s)\,\omega_{k-1} + u_{k-1} + d@f$. The reading is then
+ * @f$(J/T_s)\,\omega_k@f$ and the prediction @f$(J/T_s)\,\omega_{k-1} + u_{k-1} + \hat d@f$, both in
+ * N·m, and the innovation is @f$d - \hat d@f$.
  *
  * Each update is d̂ ← (1 − leak)·d̂ + innovation_weight·ν. The weight comes from the bandwidth ωb, and the
  * lag is exact for a d held over the period. The leak comes from the time constant τ, `leak_time`. With
  * τ = 0 (the default) or unbounded there is no leak, and the observer is an integrator.
  *
  * @code
+ * // A motor's speed: J ω̇ = u + d, with u the torque command and d the torque the model leaves out [N·m]
  * constexpr double kTs = 1e-3;
- * constexpr auto kDob = design::dob({.bandwidth = 50.0, .leak_time = 2.0}, kTs, design::DisturbanceLimits{.lower = {-5.0}, .upper = {5.0}});
- * static constinit DOB<float> dob{kDob.as<float>()}; // a failed design does not compile
- * // each tick: dob.update(y_model, y); u = dob.compensate(u_nominal);
+ * constexpr double kJ = 2e-4; // [kg·m²]
+ * constexpr auto   kDob = design::innovation_dob({.bandwidth = 50.0, .leak_time = 2.0}, kTs, design::DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
+ * static constinit InnovationDOB dob{kDob.as<float>()}; // a failed design does not compile
+ *
+ * // The prediction and the reading in the command's units, N·m: the speed times J/Ts
+ * constexpr float kScale = static_cast<float>(kJ / kTs);
+ * float           speed_last = 0.0F; // the last reading [rad/s]
+ * float           u_last = 0.0F;     // the torque applied over the last period [N·m]
+ *
+ * // Each tick, with the speed read and the speed loop's command
+ * float tick(float speed, float u_nominal) {
+ *     dob.update(kScale * speed_last + u_last + dob.disturbance_estimate(), kScale * speed); // ν = d − d̂
+ *     const float u = dob.compensate(u_nominal); // u_nominal − d̂: the load cancelled
+ *     speed_last = speed;
+ *     u_last = u;
+ *     return u;
+ * }
  * @endcode
  *
  * @param spec The tuning: the bandwidth and the leak time.
  * @param Ts The period between updates [s], finite and positive.
  * @param opts The options, in any order, at most one of each kind.
- * @return The design, a @ref DOBResult, with the per-sample innovation weight and leak it runs at Ts.
+ * @return The design, a @ref InnovationDOBResult, with the per-sample innovation weight and leak it runs at Ts.
  *
  * @par Errors
  * - `invalid_sample_time`: Ts is not finite and positive.

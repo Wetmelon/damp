@@ -8,7 +8,7 @@
 
 /**
  * @file core.hpp
- * @brief Fixed-size stack-allocated matrix type
+ * @brief Holds a fixed-size matrix on the stack, Matrix<R, C, T>, with its arithmetic.
  */
 
 #include "damp/backend.hpp"
@@ -470,105 +470,53 @@ template<typename T>
 
 /**
  * @ingroup linear_algebra
- * @brief Fixed-size, stack-allocated matrix for linear algebra operations
+ * @brief Holds a fixed-size matrix on the stack, with its arithmetic, in constant expressions or at run time.
  *
- * Provides efficient matrix arithmetic, multiplication, transposition, trace, and inversion.
- * Supports constexpr evaluation for compile-time matrix computations.
+ * A literal gives every entry, row by row, and deduces the size and the scalar:
+ * `Matrix{{1.0, 2.0}, {3.0, 4.0}}` is a 2×2 matrix of double. The scalar `T` is double unless you
+ * name another, and a float matrix and a double one do not mix in an operator: `A.as<float>()`
+ * converts. The same code runs in a `constexpr` design and in a tick, with no heap.
+ *
+ * The class has the entries, the arithmetic, the transpose, the norm, the trace, and views of a
+ * block, a row, a column, or the diagonal, which read and write the matrix in place (Views and
+ * blocks). `mat::transform`, `mat::all_of`, and `mat::any_of` apply a function or a test to every
+ * entry. The linear algebra is in its own modules (Factorizations and linear solves, Eigenvalues
+ * and singular values, Matrix functions), which solve where you might invert: `mat::solve(A, b)`,
+ * not an inverse times b.
+ *
+ * @par Example
+ * @code
+ * constexpr Matrix A{{0.0, 1.0}, {-2.0, -3.0}}; // 2×2 double, written by rows
+ * constexpr ColVec x{1.0, 0.5};                 // a column, written flat
+ * constexpr auto   y = A * x;                   // ColVec<2>
+ * constexpr auto   P = (A.transpose() * A) + Matrix<2, 2>::identity();
+ * constexpr double tr = P.trace();
+ * const auto       r0 = A.row(0);               // the first row, a view of A
+ * const auto       Af = A.as<float>();          // the same entries in float
+ * @endcode
+ *
+ * | Member | What it is |
+ * | --- | --- |
+ * | A(i, j), A(i, j) = v | entry (i, j), counted from 0; writable on a matrix that is not const |
+ * | A + B, A - B, -A | the sum, the difference, and the negation, of one shape and one scalar |
+ * | A * B, A * x | the matrix product; a matrix times a `ColVec` gives a `ColVec` |
+ * | A * s, A / s, A + s, A - s | a scalar on every entry |
+ * | A += B, A -= B, A *= s, A /= s | the arithmetic in place; `+=` and `-=` also take a scalar |
+ * | A == B, A != B | whether every entry is equal |
+ * | A.t(), A.transpose() | the transpose: a view of A, or a copy |
+ * | A.as<U>() | a copy in the scalar U: the one way to change precision |
+ * | Matrix<R, C>::identity(), zeros(), constant(v) | the identity, all zeros, and every entry v |
+ * | A.block<R, C>(i, j), A.row(i), A.col(j), A.diagonal() | views that read and write A in place |
+ * | A.norm(), A.trace(), A.sum(), A.mean() | the Frobenius norm, the sum of the diagonal, the sum of every entry, and their mean |
  *
  * @tparam Rows Number of rows
  * @tparam Cols Number of columns
- * @tparam T Element type — only @c float, @c double, or @c damp::complex of those
- *         (see @ref is_matrix_element_v). Nested @c Matrix / block types are
- *         not elements: use a flat matrix + @c .block<>() or multi-axis
- *         @c Lut1D/@c Lut2D/@c Lut3D for multi-parameter tables.
+ * @tparam T    Scalar, double by default: `float`, `double`, or `damp::complex` of one of them. A
+ *              matrix is not a scalar: for a matrix of blocks, use one matrix and its
+ *              `block<R, C>(i, j)` views; for a table on several axes, `Lut1D`, `Lut2D`, or `Lut3D`.
  */
 template<size_t Rows, size_t Cols, typename T = double>
-struct Matrix {
-protected:
-    damp::array<T, Rows * Cols> data_{};
-
-    template<size_t, size_t, typename>
-    friend struct Matrix;
-
-    /*
-     * Constructors build the elements in a local and hand it to the data_
-     * mem-initializer. GCC rejects a constructor body that stores into data_
-     * when the Matrix is a member of a const aggregate under constant
-     * evaluation ("modifying a const object").
-     */
-
-    /** @brief Elements of any (r, c)-indexable source, cast to T. */
-    template<typename Src>
-    [[nodiscard]] static constexpr damp::array<T, Rows * Cols> elements_of(const Src& src) {
-        damp::array<T, Rows * Cols> out = seed_elements();
-        for (size_t r = 0; r < Rows; ++r) {
-            for (size_t c = 0; c < Cols; ++c) {
-                out[(r * Cols) + c] = static_cast<T>(src(r, c));
-            }
-        }
-        return out;
-    }
-
-    /** @brief A value as an element: the implicit conversion, so -Wconversion still sees a lossy one. */
-    [[nodiscard]] static constexpr T element(T value) { return value; }
-
-    /** @brief Elements of a literal's rows: Rows rows of Cols entries each, the shape in their types. */
-    template<size_t... Ns>
-    [[nodiscard]] static constexpr damp::array<T, Rows * Cols> rows_elements(const T (&... rows)[Ns]) {
-        damp::array<T, Rows * Cols> out{};
-        size_t                      r = 0;
-        const auto                  put = [&](const T(&row)[Cols]) {
-            for (size_t c = 0; c < Cols; ++c) {
-                out[(r * Cols) + c] = row[c];
-            }
-            ++r;
-        };
-        (put(rows), ...);
-        return out;
-    }
-
-    /** @brief Elements of a sized C array (vectors). */
-    template<size_t M>
-        requires(M == Rows * Cols)
-    [[nodiscard]] static constexpr damp::array<T, Rows * Cols> flat_elements_of(const T (&arr)[M]) {
-        damp::array<T, Rows * Cols> out{};
-        for (size_t i = 0; i < M; ++i) {
-            out[i] = arr[i];
-        }
-        return out;
-    }
-
-    /**
-     * @brief Elements with no values yet: every entry must be written before it is read. Not constexpr,
-     * so constant evaluation cannot reach it and GCC does not fold away the constructor that calls it
-     * (on ARM a constructor returns `this`, and an empty one warns "value computed is not used").
-     * Built in the caller's storage.
-     */
-    [[nodiscard]] static damp::array<T, Rows * Cols> unset_elements() {
-        damp::array<T, Rows * Cols> out; // NOLINT(cppcoreguidelines-pro-type-member-init): see detail::Unfilled
-        return out;                      // one variable at function scope: GCC before 14 elides no other
-    }
-
-    /**
-     * @brief What a matrix about to be overwritten starts from: zeros under constant evaluation, else nothing
-     *
-     * An array small enough to come back in registers would be read by the return itself, so it gets
-     * zeros, here and not in unset_elements(): a constant fill every compiler removes once the entries
-     * are written, with no call to a constructor it may leave out of line (GCC -Os did, with a memset
-     * of 16 bytes in it).
-     */
-    [[nodiscard]] static constexpr damp::array<T, Rows * Cols> seed_elements() {
-        if constexpr (detail::returned_in_registers<T, Rows * Cols>) {
-            return {};
-        } else {
-            if (damp::is_constant_evaluated()) {
-                return {};
-            }
-            return unset_elements();
-        }
-    }
-
-public:
+struct [[nodiscard]] Matrix {
     using value_type = T;
 
     static_assert(
@@ -626,207 +574,49 @@ public:
     }
 
     /**
-     * @brief Explicit conversion from another element type; with `.as<U>()`, the only spelling of a
-     * change in precision
+     * @brief Converts a matrix of another scalar, explicitly, as `other.as<T>()` does.
+     *
+     * It and `.as<U>()` are the only spellings of a change in precision.
      */
     template<typename U>
     explicit constexpr Matrix(const Matrix<Rows, Cols, U>& other) : data_(elements_of(other)) {}
 
     /**
-     * @brief A matrix from its rows, `Matrix<2, 2>{{a, b}, {c, d}}`: Rows rows of Cols entries each,
-     * the shape checked at compile time, so a short or a long literal does not compile (nothing is
-     * filled in; to set a few entries, start from Matrix<R, C>{}, zeros). `A = {{…}}` assigns
-     * through it.
+     * @brief Makes a matrix from its rows, `Matrix{{a, b}, {c, d}}`, each row's length checked at compile time.
+     *
+     * Rows rows of Cols entries each: a short or a long literal does not compile, and nothing is
+     * filled in. The size and the scalar are deduced from the literal; name them,
+     * `Matrix<2, 2, float>{{…}}`, only for entries of another type. To set a few entries, start
+     * from zeros, `Matrix<R, C>{}`. `A = {{…}}` assigns through it.
      */
     template<size_t... Ns>
         requires(sizeof...(Ns) == Rows && ((Ns == Cols) && ...))
     constexpr Matrix(const T (&... rows)[Ns]) : data_(rows_elements(rows...)) {}
 
-    /**
-     * @brief Constructor from damp::array, filled in row-major order
-     */
+    /** @brief Makes a matrix from a `damp::array` of its entries, row by row. */
     constexpr explicit Matrix(const damp::array<T, Rows * Cols>& arr) : data_(arr) {}
 
     /**
-     * @brief A 1×1 matrix from its one element. Implicit, since a 1×1 matrix is its scalar: a SISO
-     * weight or noise reads `.R = 1.0`. A template, so braces never reach it: `Matrix<1, 1>{{x}}`
-     * is the literal of its one row, as any matrix's.
+     * @brief Makes a 1×1 matrix from its one entry, implicitly, since a 1×1 matrix is its scalar.
+     *
+     * A SISO weight or noise reads `.R = 1.0`. A template, so braces never reach it:
+     * `Matrix<1, 1>{{x}}` is the literal of its one row, as any matrix's.
      */
     template<typename U>
         requires(Rows == 1 && Cols == 1 && damp::convertible_to<const U&, T>)
     constexpr Matrix(const U& value) // NOLINT(google-explicit-constructor): a 1×1 matrix is its scalar
         : data_{element(value)} {}
 
-    /**
-     * @brief Returns a view over a sub-block of the matrix
-     *
-     * @param start_row Starting row index of the block
-     * @param start_col Starting column index of the block
-     * @tparam Brows Number of rows in the block
-     * @tparam Bcols Number of columns in the block
-     *
-     * @return a Block view of the specified submatrix
-     */
-    template<size_t Brows, size_t Bcols>
-    [[nodiscard]] constexpr Block<Brows, Bcols, Cols, T> block(size_t start_row, size_t start_col) & {
-        static_assert(Brows <= Rows && Bcols <= Cols, "block larger than its parent");
-        if constexpr (Brows == 0 || Bcols == 0) {
-            return Block<Brows, Bcols, Cols, T>{nullptr, 0};
-        } else {
-            return Block<Brows, Bcols, Cols, T>{data_.data(), (start_row * Cols) + start_col};
-        }
-    }
-
-    template<size_t Brows, size_t Bcols>
-    [[nodiscard]] constexpr Block<Brows, Bcols, Cols, const T> block(size_t start_row, size_t start_col) const& {
-        static_assert(Brows <= Rows && Bcols <= Cols, "block larger than its parent");
-        if constexpr (Brows == 0 || Bcols == 0) {
-            return Block<Brows, Bcols, Cols, const T>{nullptr, 0};
-        } else {
-            return Block<Brows, Bcols, Cols, const T>{data_.data(), (start_row * Cols) + start_col};
-        }
-    }
-
-    /** @brief Owning copy. An rvalue's view would dangle at the end of the full expression. */
-    template<size_t Brows, size_t Bcols>
-    [[nodiscard]] constexpr Matrix<Brows, Bcols, T> block(size_t start_row, size_t start_col) && {
-        return static_cast<const Matrix&>(*this).template block<Brows, Bcols>(start_row, start_col);
-    }
-
-    template<size_t Brows, size_t Bcols>
-    [[nodiscard]] constexpr Matrix<Brows, Bcols, T> block(size_t start_row, size_t start_col) const&& {
-        const auto view = static_cast<const Matrix&>(*this).template block<Brows, Bcols>(start_row, start_col);
-        return Matrix<Brows, Bcols, T>{view};
-    }
-
-    /**
-     * @brief Returns a view of the diagonal elements
-     *
-     * @return Diagonal view of the matrix
-     */
-    [[nodiscard]] constexpr Diagonal<Rows, T> diagonal() &
-        requires(Rows == Cols)
-    {
-        return Diagonal<Rows, T>{*this};
-    }
-
-    [[nodiscard]] constexpr Diagonal<Rows, const T> diagonal() const&
-        requires(Rows == Cols)
-    {
-        return Diagonal<Rows, const T>{*this};
-    }
-
-    /** @brief Owning diagonal matrix (off-diagonal zero). An rvalue's view would dangle at the end of the full expression. */
-    [[nodiscard]] constexpr Matrix diagonal() const&&
-        requires(Rows == Cols)
-    {
-        return Matrix{Diagonal<Rows, const T>{*this}};
-    }
-
-    /**
-     * @brief Returns a view of the upper triangular elements
-     *
-     * @return UpperTriangle view of the matrix
-     */
-    [[nodiscard]] constexpr UpperTriangle<Rows, T> upper_triangle() const&
-        requires(Rows == Cols)
-    {
-        return UpperTriangle<Rows, T>{*this};
-    }
-
-    /**
-     * @brief Owning copy with the strict lower triangle zeroed. An rvalue's view would dangle at the
-     * end of the full expression; mat::solve treats the copy as a general matrix.
-     */
-    [[nodiscard]] constexpr Matrix upper_triangle() const&&
-        requires(Rows == Cols)
-    {
-        return Matrix{UpperTriangle<Rows, T>{*this}};
-    }
-
-    /**
-     * @brief Returns a view of the lower triangular elements
-     *
-     * @return LowerTriangle view of the matrix
-     */
-    [[nodiscard]] constexpr LowerTriangle<Rows, T> lower_triangle() const&
-        requires(Rows == Cols)
-    {
-        return LowerTriangle<Rows, T>{*this};
-    }
-
-    /**
-     * @brief Owning copy with the strict upper triangle zeroed. An rvalue's view would dangle at the
-     * end of the full expression; mat::solve treats the copy as a general matrix.
-     */
-    [[nodiscard]] constexpr Matrix lower_triangle() const&&
-        requires(Rows == Cols)
-    {
-        return Matrix{LowerTriangle<Rows, T>{*this}};
-    }
-
-    /**
-     * @brief Returns a view of the specified row
-     *
-     * @param row_index The index of the row to view
-     * @return RowView of the specified row
-     */
-    [[nodiscard]] constexpr RowView<Rows, Cols, T> row(size_t row_index) & {
-        return RowView<Rows, Cols, T>{*this, row_index};
-    }
-
-    [[nodiscard]] constexpr RowView<Rows, Cols, const T> row(size_t row_index) const& {
-        return RowView<Rows, Cols, const T>{*this, row_index};
-    }
-
-    [[nodiscard]] constexpr Matrix<1, Cols, T> row(size_t row_index) && {
-        return row_vector(row_index);
-    }
-
-    [[nodiscard]] constexpr Matrix<1, Cols, T> row(size_t row_index) const&& {
-        return row_vector(row_index);
-    }
-
-    /**
-     * @brief Returns a view of the specified column
-     *
-     * @param col_index The index of the column to view
-     * @return ColView of the specified column
-     */
-    [[nodiscard]] constexpr ColView<Rows, Cols, T> col(size_t col_index) & {
-        return ColView<Rows, Cols, T>{*this, col_index};
-    }
-
-    [[nodiscard]] constexpr ColView<Rows, Cols, const T> col(size_t col_index) const& {
-        return ColView<Rows, Cols, const T>{*this, col_index};
-    }
-
-    [[nodiscard]] constexpr Matrix<Rows, 1, T> col(size_t col_index) && {
-        return col_vector(col_index);
-    }
-
-    [[nodiscard]] constexpr Matrix<Rows, 1, T> col(size_t col_index) const&& {
-        return col_vector(col_index);
-    }
-
-    /**
-     * @brief Constructor from a compatible Block (copies data); explicit when the elements change
-     * precision
-     */
+    /** @brief Copies a block of the same shape into a matrix of its own; explicit where the precision changes. */
     template<size_t ParentCols, typename U>
     explicit(!ConvertsExactly<U, T>) constexpr Matrix(const Block<Rows, Cols, ParentCols, U>& block) : data_(elements_of(block)) {}
 
-    /**
-     * @brief Constructor from any MatrixLike type with matching dimensions (copies data); explicit
-     * when the elements change precision
-     */
+    /** @brief Copies a view or any other `MatrixLike` of the same shape into a matrix of its own; explicit where the precision changes. */
     template<MatrixLike M>
         requires(M::rows() == Rows && M::cols() == Cols && !damp::is_same_v<damp::remove_cvref_t<M>, Matrix<Rows, Cols, T>>)
     explicit(!ConvertsExactly<typename M::value_type, T>) constexpr Matrix(const M& other) : data_(elements_of(other)) {}
 
-    /**
-     * @brief Assignment from any MatrixLike type with matching dimensions whose elements convert exactly
-     */
+    /** @brief Assigns a view or any other `MatrixLike` of the same shape whose scalar converts exactly. */
     template<MatrixLike M>
         requires(M::rows() == Rows && M::cols() == Cols && ConvertsExactly<typename M::value_type, T>)
     constexpr Matrix& operator=(const M& other) {
@@ -968,49 +758,13 @@ public:
         }
     }
 
-    /**
-     * @brief Get pointer to data in row-major order
-     */
-    [[nodiscard]] constexpr T* data() { return data_.data(); }
+    // ---- comparison ---------------------------------------------------------------------
 
     /**
-     * @brief Iterator begin for range-based access
-     */
-    [[nodiscard]] constexpr const T* begin() const { return data(); }
-
-    /**
-     * @brief Iterator end for range-based access
-     */
-    [[nodiscard]] constexpr const T* end() const { return data() + (Rows * Cols); }
-
-    /**
-     * @brief Iterator begin for range-based access
-     */
-    [[nodiscard]] constexpr T* begin() { return data(); }
-
-    /**
-     * @brief Iterator end for range-based access
-     */
-    [[nodiscard]] constexpr T* end() { return data() + (Rows * Cols); }
-
-    /**
-     * @brief Element access operator
-     * @param row Row index
-     * @param col Column index
-     * @return Value of element at (row, col)
-     */
-    constexpr T operator()(size_t row, size_t col) const { return data_[(row * Cols) + col]; }
-
-    /**
-     * @brief Element access operator
-     * @param row Row index
-     * @param col Column index
-     * @return Reference to element at (row, col)
-     */
-    constexpr T& operator()(size_t row, size_t col) { return data_[(row * Cols) + col]; }
-
-    /**
-     * @brief Equality comparison operator
+     * @brief Returns whether every entry equals the other matrix's.
+     *
+     * Entries compare as their scalar does, so −0 equals 0. Under `-ffast-math` a NaN may compare
+     * either way: test for one with `damp::isfinite` or `mat::all_of`.
      */
     [[nodiscard]] constexpr bool operator==(const Matrix& other) const {
         for (size_t r = 0; r < Rows; ++r) {
@@ -1039,9 +793,7 @@ public:
         return *this;
     }
 
-    /**
-     * @brief In-place subtraction with any MatrixLike type whose elements convert exactly
-     */
+    /** @brief Subtracts a matrix or a view of the same shape, in place. */
     template<MatrixLike M>
         requires(M::rows() == Rows && M::cols() == Cols && ConvertsExactly<typename M::value_type, T>)
     constexpr Matrix& operator-=(const M& other) {
@@ -1052,9 +804,7 @@ public:
         return *this;
     }
 
-    /**
-     * @brief In-place addition with scalar
-     */
+    /** @brief Adds `scalar` to every entry, in place. */
     constexpr Matrix& operator+=(T scalar) {
         for (size_t i = 0; i < Rows * Cols; ++i) {
             data_[i] += scalar;
@@ -1062,9 +812,7 @@ public:
         return *this;
     }
 
-    /**
-     * @brief In-place subtraction with scalar
-     */
+    /** @brief Subtracts `scalar` from every entry, in place. */
     constexpr Matrix& operator-=(T scalar) {
         for (size_t i = 0; i < Rows * Cols; ++i) {
             data_[i] -= scalar;
@@ -1072,9 +820,7 @@ public:
         return *this;
     }
 
-    /**
-     * @brief In-place multiplication with scalar
-     */
+    /** @brief Multiplies every entry by `scalar`, in place. */
     constexpr Matrix& operator*=(T scalar) {
         for (size_t i = 0; i < Rows * Cols; ++i) {
             data_[i] *= scalar;
@@ -1082,9 +828,7 @@ public:
         return *this;
     }
 
-    /**
-     * @brief In-place division with scalar
-     */
+    /** @brief Divides every entry by `scalar`, in place. */
     constexpr Matrix& operator/=(T scalar) {
         for (size_t i = 0; i < Rows * Cols; ++i) {
             data_[i] /= scalar;
@@ -1092,12 +836,14 @@ public:
         return *this;
     }
 
+    // ---- transpose and reshape ----------------------------------------------------------
+
     /**
-     * @brief Matrix transpose (concrete copy)
-     * @return Transposed matrix (Cols × Rows)
-     * @see t() for a zero-copy TransposeView
+     * @brief Returns the transpose, a copy.
+     * @return The Cols × Rows matrix whose entry (j, i) is this one's (i, j)
+     * @see t() for the transpose as a view, with no copy
      */
-    [[nodiscard]] constexpr Matrix<Cols, Rows, T> transpose() const {
+    constexpr Matrix<Cols, Rows, T> transpose() const {
         Matrix<Cols, Rows, T> result{detail::unfilled};
         for (size_t r = 0; r < Rows; ++r) {
             for (size_t c = 0; c < Cols; ++c) {
@@ -1435,14 +1181,14 @@ public:
     }
 
     template<size_t NewRows>
-    [[nodiscard]] constexpr Matrix<NewRows, Cols, T> head() && {
+    constexpr Matrix<NewRows, Cols, T> head() && {
         return static_cast<const Matrix&&>(*this).template head<NewRows>();
     }
 
     /**
-     * @brief Extract the first NewRows rows as a thin const view (Block)
-     * @tparam NewRows Number of rows to extract (must be <= Rows)
-     * @return Const Block view with the first NewRows rows
+     * @brief Returns a read-only view of the first NewRows rows.
+     * @tparam NewRows Number of rows, at most Rows
+     * @return A read-only `Block` of the first NewRows rows
      */
     template<size_t NewRows>
     [[nodiscard]] constexpr Block<NewRows, Cols, Cols, const T> head() const& {
@@ -1451,15 +1197,18 @@ public:
     }
 
     template<size_t NewRows>
-    [[nodiscard]] constexpr Matrix<NewRows, Cols, T> head() const&& {
+    constexpr Matrix<NewRows, Cols, T> head() const&& {
         static_assert(NewRows <= Rows, "head<NewRows> called with NewRows > Rows");
         return Matrix<NewRows, Cols, T>{Block<NewRows, Cols, Cols, const T>(data_.data(), 0)};
     }
 
     /**
-     * @brief Extract the last NewRows rows as a thin view (Block)
-     * @tparam NewRows Number of rows to extract (must be <= Rows)
-     * @return Block view with the last NewRows rows
+     * @brief Returns a view of the last NewRows rows, which reads and writes them in place.
+     *
+     * On a column vector, the last NewRows entries: `x.tail<2>()`; a `RowVec`'s `tail` counts entries too. On a temporary it returns a copy.
+     *
+     * @tparam NewRows Number of rows, at most Rows
+     * @return A `Block` of the last NewRows rows
      */
     template<size_t NewRows>
     [[nodiscard]] constexpr Block<NewRows, Cols, Cols, T> tail() & {
@@ -1468,14 +1217,14 @@ public:
     }
 
     template<size_t NewRows>
-    [[nodiscard]] constexpr Matrix<NewRows, Cols, T> tail() && {
+    constexpr Matrix<NewRows, Cols, T> tail() && {
         return static_cast<const Matrix&&>(*this).template tail<NewRows>();
     }
 
     /**
-     * @brief Extract the last NewRows rows as a thin const view (Block)
-     * @tparam NewRows Number of rows to extract (must be <= Rows)
-     * @return Const Block view with the last NewRows rows
+     * @brief Returns a read-only view of the last NewRows rows.
+     * @tparam NewRows Number of rows, at most Rows
+     * @return A read-only `Block` of the last NewRows rows
      */
     template<size_t NewRows>
     [[nodiscard]] constexpr Block<NewRows, Cols, Cols, const T> tail() const& {
@@ -1741,7 +1490,7 @@ template<typename T, ResultType R, typename A, typename B, typename Op>
 } // namespace detail
 
 /**
- * @brief Sum of two MatrixLike types of the same shape and precision
+ * @brief Adds two matrices or views of the same shape and precision, entry by entry.
  *
  * The shapes must be equal, as for `+=`: a column plus a row, or a matrix plus one of its rows,
  * is a missing transpose and does not compile. An offset on every entry is `A + scalar`.
@@ -1854,23 +1603,19 @@ template<MatrixLike A, MatrixLike B>
 }
 
 /**
- * @brief Symmetric congruence (quadratic) form  S = M X Mᵀ
+ * @brief Returns M X Mᵀ for a symmetric X, itself symmetric to the last bit.
  *
- * Computes the congruence transform of a symmetric matrix X by M. Because X is
- * symmetric the result is symmetric, so only the lower triangle is evaluated and
- * mirrored: the output is symmetric to the last bit (no rounding-induced
- * asymmetry) and the outer product costs ~half a general triple product. This is
- * the standard building block for covariance propagation — A P Aᵀ, C P Cᵀ, the
- * Joseph-form update — where keeping the covariance exactly symmetric is what
- * preserves its positive-definiteness across iterations.
+ * Use it to propagate a covariance, @f$A P A^\top@f$ or @f$C P C^\top@f$, where keeping the result
+ * exactly symmetric keeps it positive definite from one step to the next. Only the lower triangle
+ * of the outer product is computed and mirrored, about half the multiplies of a general triple
+ * product.
  *
- * Precondition: X is symmetric. If it is not, the result is built from the lower
- * triangle of M X Mᵀ and is therefore not the true product. (For complex T this
- * computes M X Mᵀ with the plain transpose, not the Hermitian adjoint.)
+ * X must be symmetric: otherwise the result is the lower triangle of @f$M X M^\top@f$, mirrored,
+ * and not the product. For a complex scalar it takes the plain transpose, not the conjugate one.
  *
- * @tparam Mat MatrixLike, p×n
- * @tparam Sym MatrixLike, n×n (symmetric)
- * @return p×p symmetric Matrix  M X Mᵀ
+ * @tparam Mat A matrix or a view, p × n
+ * @tparam Sym A symmetric matrix or view, n × n
+ * @return The p × p symmetric matrix M X Mᵀ
  */
 template<MatrixLike Mat, MatrixLike Sym>
     requires(Mat::cols() == Sym::rows() && Sym::rows() == Sym::cols() && SamePrecision<typename Mat::value_type, typename Sym::value_type>)
@@ -1943,49 +1688,54 @@ constexpr Matrix<N, N, T> symmetric_product(const Matrix<N, K, T>& a, const Matr
 } // namespace mat::detail
 
 /**
- * @brief Unary negation for any MatrixLike type
+ * @brief Negates every entry of a matrix or a view.
  */
 template<MatrixLike A>
 [[nodiscard]] constexpr auto operator-(const A& a) {
     using T = A::value_type;
-    return detail::entrywise<T, true>(a, a, [](auto x, auto /*same*/) { return -static_cast<T>(x); });
+    return detail::entrywise<T, detail::ResultType::operand>(a, a, [](auto x, auto /*same*/) { return -static_cast<T>(x); });
 }
 
 // MatrixLike + Scalar
 template<MatrixLike A, typename Scalar>
     requires(damp::is_arithmetic_v<Scalar> || is_matrix_element_v<Scalar>)
+/** @brief Adds a scalar to every entry. */
 [[nodiscard]] constexpr auto operator+(const A& a, Scalar scalar) {
     using T = A::value_type;
-    return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) + s; });
+    return detail::entrywise<T, detail::ResultType::operand>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) + s; });
 }
 
 // MatrixLike - Scalar
 template<MatrixLike A, typename Scalar>
     requires(damp::is_arithmetic_v<Scalar> || is_matrix_element_v<Scalar>)
+/** @brief Subtracts a scalar from every entry. */
 [[nodiscard]] constexpr auto operator-(const A& a, Scalar scalar) {
     using T = A::value_type;
-    return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) - s; });
+    return detail::entrywise<T, detail::ResultType::operand>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) - s; });
 }
 
 // Scalar - MatrixLike
 template<typename Scalar, MatrixLike A>
     requires(damp::is_arithmetic_v<Scalar> || is_matrix_element_v<Scalar>)
+/** @brief Subtracts every entry from a scalar. */
 [[nodiscard]] constexpr auto operator-(Scalar scalar, const A& a) {
     using T = A::value_type;
-    return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return s - static_cast<T>(x); });
+    return detail::entrywise<T, detail::ResultType::operand>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return s - static_cast<T>(x); });
 }
 
 // MatrixLike * Scalar
 template<MatrixLike A, typename Scalar>
     requires(damp::is_arithmetic_v<Scalar> || is_matrix_element_v<Scalar>)
+/** @brief Multiplies every entry by a scalar. */
 [[nodiscard]] constexpr auto operator*(const A& a, Scalar scalar) {
     using T = A::value_type;
-    return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) * s; });
+    return detail::entrywise<T, detail::ResultType::operand>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) * s; });
 }
 
 // Scalar * MatrixLike
 template<typename Scalar, MatrixLike A>
     requires(damp::is_arithmetic_v<Scalar> || is_matrix_element_v<Scalar>)
+/** @brief Multiplies every entry by a scalar. */
 [[nodiscard]] constexpr auto operator*(Scalar scalar, const A& a) {
     return a * scalar;
 }
@@ -2041,10 +1791,10 @@ template<typename V>
 namespace mat {
 
 /**
- * @brief Apply @p f to every entry, B(i, j) = f(A(i, j)): the matrix counterpart of std::transform
+ * @brief Applies `f` to every entry, B(i, j) = f(A(i, j)), as `std::transform` does to a range.
  *
- * The result's element type is what @p f returns, so the magnitudes of a complex matrix
- * come back real; it must be a Matrix element type (float, double, or damp::complex).
+ * The result's scalar is what @p f returns, so the magnitudes of a complex matrix come back
+ * real; it must be a matrix scalar (`float`, `double`, or `damp::complex`).
  * @code
  * const auto absA = mat::transform(A, [](double v) { return damp::abs(v); }); // |A|, entrywise
  * @endcode
@@ -2066,7 +1816,7 @@ template<size_t R, size_t C, typename T, typename F>
 }
 
 /**
- * @brief Whether @p p holds for every entry of `A`: the matrix counterpart of std::all_of
+ * @brief Returns whether `p` holds for every entry of `A`, as `std::all_of` does on a range.
  *
  * Row by row, stopping at the first entry that fails.
  * @code
@@ -2090,7 +1840,7 @@ template<size_t R, size_t C, typename T, typename P>
 }
 
 /**
- * @brief Whether @p p holds for some entry of `A`: the matrix counterpart of std::any_of
+ * @brief Returns whether `p` holds for some entry of `A`, as `std::any_of` does on a range.
  *
  * Row by row, stopping at the first entry that passes.
  * @code

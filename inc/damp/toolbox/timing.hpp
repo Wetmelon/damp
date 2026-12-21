@@ -9,17 +9,16 @@
  * @file toolbox/timing.hpp
  * @brief Provides non-blocking software timers: a stopwatch, a one-shot timeout, and a periodic trigger.
  *
- * They answer "how long since", "has it been N ticks yet", and "do this every N ticks"
- * without blocking. Each takes the elapsed amount `dt` per call, so it does not depend
- * on a clock source, and each is `constexpr` and allocation-free.
+ * They answer "how long since", "has it been long enough yet", and "do this every so
+ * often" without blocking: a `Stopwatch` adds up time, a `Timeout` expires unless it is
+ * reset (a watchdog on a message that stops arriving), and a `Periodic` fires once per
+ * period (a slow task inside a fast tick). Each takes the time since its last call,
+ * `dt`, so it needs no clock source.
  *
- * The time type `T` defaults to `uint32_t`, a free-running tick or millisecond
- * counter, but any arithmetic type works; use `float` or `double` for `dt` in seconds.
+ * Their time type `T` defaults to `uint32_t`, for a free-running tick or millisecond
+ * counter. Any arithmetic type works: `float` or `double` for `dt` in seconds.
  *
- * The IEC 61131-3 `TON`, `TOF`, and `TP` timers in `iec61131.hpp` suit ladder-style
- * logic; these suit general scheduling.
- *
- * @see iec61131.hpp for the standard PLC timers.
+ * @see plc::TON, plc::TOF, plc::TP
  */
 
 #include "damp/backend.hpp"

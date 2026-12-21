@@ -89,12 +89,19 @@ struct UnscentedParams {
  * // the sensor reads sin θ
  * constexpr auto sin_theta = [](const ColVec<2, float>& x, const ColVec<1, float>&) { return ColVec{damp::sin(x[0])}; };
  *
- * constexpr float kTs = 0.01F;
- * static constinit UnscentedKalmanFilter ukf{pendulum, kTs, {.Q = Qc}, x0, P0};
- * // each tick:
- * ukf.update(sin_theta, y, 1e-4F); // the reading, what predicts it, and its variance
- * u = law.step(ukf.state());
- * ukf.predict(u);                  // to the next sample, with the input applied now
+ * constexpr float  kTs = 0.01F;
+ * constexpr Matrix kQc{{0.0F, 0.0F}, {0.0F, 0.1F}}; // a density on θ̈ [(rad/s²)²·s]
+ * constexpr ColVec kX0{0.5F, 0.0F};                 // the estimate it starts from
+ * constexpr Matrix kP0{{0.1F, 0.0F}, {0.0F, 0.1F}};  // and its covariance
+ * static constinit UnscentedKalmanFilter ukf{pendulum, kTs, {.Q = kQc}, kX0, kP0};
+ *
+ * // Each tick: the sensor's sin θ, a law on the estimate, then the prediction with its command
+ * float tick(float sin_read) {
+ *     ukf.update(sin_theta, ColVec{sin_read}, 1e-4F); // the reading, what predicts it, and its variance
+ *     const float u = -(2.0F * ukf.state()[1]);         // a damping law on the speed
+ *     ukf.predict(ColVec{u});                           // to the next sample, with the input applied now
+ *     return u;
+ * }
  * @endcode
  *
  * @par Passing a model
