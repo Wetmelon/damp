@@ -36,6 +36,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
+- `set_operating_point` on a filter (`FixedGainObserver`, `KalmanFilter`, `MHE`) or a law on one keeps the estimate where it was in float under fast-math, where it rounded it at the point's resolution, up to 2.4e-4 at a point of 4096.
 - An LQ law built from a design whose filter has a matrix entry that is not finite is not `valid()`, as its filter is not; it used to run on that filter.
 
 ## [0.7.0] — 2026-12-21
