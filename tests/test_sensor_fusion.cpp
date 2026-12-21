@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <numbers>
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
@@ -481,6 +482,33 @@ TEST_SUITE("Sensor Fusion Filters") {
         }
         const double yaw = Euler<double, EulerOrder::ZYX>::from_quaternion(comp.orientation()).yaw();
         CHECK(yaw == doctest::Approx(rate * 200 * dt).epsilon(1e-4));
+    }
+
+    TEST_CASE_TEMPLATE("Complementary filter holds its heading at a vertical pitch, and turns from upside down", T, float, double) {
+        //! Yaw and roll are one angle at ±90° of pitch: a blend that went through them took the reading's noise as heading.
+        const ComplementaryFilter<T> built{damp::as<T>(design::complementary({.tau = 1.0}, kEnu))};
+        for (const double pitch_deg : {0.0, 89.0, 90.0, -90.0}) {
+            CAPTURE(pitch_deg);
+            const auto q_true = Quaternion<double>::from_euler(Euler<double, EulerOrder::ZYX>(0.5, pitch_deg * std::numbers::pi / 180.0, 0.0));
+            const auto f = q_true.conjugate().rotate(Vec3<double>{0.0, 0.0, 9.81});
+            auto       filt = built;
+            REQUIRE(filt.set_orientation(damp::as<T>(q_true)));
+            double worst = 0.0;
+            for (int k = 0; k < 4000; ++k) {
+                const double       a = 0.1 * std::sin(1.7 * k);
+                const double       b = 0.1 * std::cos(2.3 * k);
+                const auto         q = filt.step(damp::as<T>(Vec3<double>{f[0] + a, f[1] + b, f[2] - a}), Vec3<T>{}, static_cast<T>(0.01));
+                Quaternion<double> qd{static_cast<double>(q.w()), static_cast<double>(q.x()), static_cast<double>(q.y()), static_cast<double>(q.z())};
+                worst = std::max(worst, rotation_angle_between(qd, q_true));
+            }
+            CHECK(worst < 5e-3);
+        }
+        auto filt = built;
+        REQUIRE(filt.set_orientation(Quaternion<T>::identity()));
+        for (int k = 0; k < 2000; ++k) {
+            filt.step(Vec3<T>{T{0}, T{0}, static_cast<T>(-9.81)}, Vec3<T>{}, static_cast<T>(0.01));
+        }
+        CHECK(static_cast<double>(filt.orientation().rotate(Vec3<T>{T{0}, T{0}, T{-1}})[2]) == doctest::Approx(1.0).epsilon(1e-5));
     }
 
     TEST_CASE("Classic attitude filters take specific force, as the ESKF does") {

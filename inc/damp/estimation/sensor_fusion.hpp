@@ -148,6 +148,22 @@ template<typename T>
 }
 
 /**
+ * @brief @p q turned the share @p weight of the way to the tilt of @p a_norm, a unit specific force, by the shortest
+ *        rotation, whose axis is horizontal: the heading is not read or changed, at any attitude
+ */
+template<typename T>
+[[nodiscard]] constexpr Quaternion<T> toward_tilt(const Quaternion<T>& q, const Vec3<T>& a_norm, NavFrame frame, T weight) {
+    const Vec3<T> up = q.conjugate().rotate(nav_up<T>(frame));
+    Vec3<T>       axis = a_norm.cross(up);
+    const T       angle = damp::atan2(axis.norm(), a_norm.dot(up));
+    if (!(axis.norm() > T{0})) { // the same tilt, or upside down, where any horizontal axis is as short
+        axis = a_norm.cross((damp::abs(a_norm[0]) < static_cast<T>(0.7)) ? Vec3<T>{T{1}, T{0}, T{0}} : Vec3<T>{T{0}, T{1}, T{0}});
+    }
+    const auto turn = Quaternion<T>::from_axis_angle(axis, weight * angle);
+    return turn ? Quaternion<T>(q * *turn).normalized() : q;
+}
+
+/**
  * @brief An orientation filter's error from an accelerometer and a magnetometer (measured × predicted, in the
  *        body frame), for a body-to-@p frame @p q: tilt_error, plus the heading's from @p m_norm, whose
  *        reference is the reading in the navigation frame with its horizontal part turned to north
@@ -656,9 +672,10 @@ class ComplementaryFilter;
 /**
  * @brief Fuses a gyroscope's rates with an accelerometer's tilt to estimate an orientation.
  *
- * Each step integrates the gyroscope's rates, then turns the estimate toward the accelerometer's tilt by
- * a spherical interpolation of dt/(τ + dt), which is 1 − α, as ComplementaryFilter<T, T> blends. The yaw
- * is the gyroscope's alone.
+ * Each step integrates the gyroscope's rates, then turns the estimate the share dt/(τ + dt) of the way to
+ * the accelerometer's tilt, which is 1 − α, as ComplementaryFilter<T, T> blends. The turn is the shortest
+ * one, about a horizontal axis, so the heading is the gyroscope's alone at every attitude, a vertical pitch
+ * included. The first reading is taken whole, at the yaw the estimate has.
  *
  * Conventions, shared by @ref MadgwickFilter and `MahonyFilter`: `orientation()` is body to navigation
  * frame (`q.rotate(v_body)` is in the navigation frame, NED unless the design's ReferenceFrame says ENU),
@@ -722,22 +739,23 @@ public:
             return q_;
         }
 
-        // Specific force in body for body→nav ZYX attitude (ψ, θ, φ) reads up, so the frame's +z in the
-        // body is z_b = ±a/|a| (+ in ENU, − in NED): Rᵀ·[0,0,1] = [−sinθ, sinφ·cosθ, cosφ·cosθ]. Invert
-        // for roll/pitch; the pitch denominator is the horizontal (y,z) magnitude.
-        const Vec3<T> z_b = accel * (detail::nav_up<T>(k_->frame)[2] / a_mag);
-        const T       roll = damp::atan2(z_b[1], z_b[2]);
-        const T       pitch = damp::atan2(-z_b[0], damp::hypot(z_b[1], z_b[2]));
-
-        const T weight = seeded_ ? (T{1} - detail::complementary_alpha(k_->gains.tau, dt)) : T{1}; // 1 − α; τ = dt = 0: follow the accelerometer
-        seeded_ = true;
         last_status_ = UpdateStatus::ok;
-        detail::correct_estimate(q_, [pitch, roll, weight](Quaternion<T>& qhat) {
-            // Keep the gyro-integrated yaw: the accelerometer carries no heading.
-            const T             yaw = Euler<T, EulerOrder::ZYX>::from_quaternion(qhat).yaw();
-            const Quaternion<T> q_accel = Quaternion<T>::from_euler(Euler<T, EulerOrder::ZYX>(yaw, pitch, roll));
-            qhat = Quaternion<T>::slerp(qhat, q_accel, weight).normalized();
-        });
+        const Vec3<T> a_norm = accel / a_mag;
+        if (!seeded_) {
+            seeded_ = true;
+            // Specific force in body for body→nav ZYX attitude (ψ, θ, φ) reads up, so the frame's +z in the
+            // body is z_b = ±a/|a| (+ in ENU, − in NED): Rᵀ·[0,0,1] = [−sinθ, sinφ·cosθ, cosφ·cosθ]. Invert
+            // for roll/pitch; the pitch denominator is the horizontal (y,z) magnitude.
+            const Vec3<T> z_b = a_norm * detail::nav_up<T>(k_->frame)[2];
+            const T       roll = damp::atan2(z_b[1], z_b[2]);
+            const T       pitch = damp::atan2(-z_b[0], damp::hypot(z_b[1], z_b[2]));
+            const T       yaw = Euler<T, EulerOrder::ZYX>::from_quaternion(q_).yaw();
+            q_ = Quaternion<T>::from_euler(Euler<T, EulerOrder::ZYX>(yaw, pitch, roll)).normalized();
+            return q_;
+        }
+        const T    weight = T{1} - detail::complementary_alpha(k_->gains.tau, dt); // 1 − α; τ = dt = 0: follow the accelerometer
+        const auto frame = k_->frame;
+        detail::correct_estimate(q_, [&a_norm, frame, weight](Quaternion<T>& qhat) { qhat = detail::toward_tilt(qhat, a_norm, frame, weight); });
         return q_;
     }
 
