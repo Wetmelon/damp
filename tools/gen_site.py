@@ -2351,6 +2351,17 @@ def returned_types(rec: ET.Element, c: Corpus) -> list[ET.Element]:
     return list(out.values())
 
 
+def member_order(table_: list[list[str]]):
+    """A sort key that puts each function in the order of the first row of a Member table that spells it (`A.t()`, `A + B`), the rest after."""
+    def names(cell: str) -> set[str]:
+        text = html.unescape(re.sub(r"<[^>]+>", "", cell))
+        out = {m for m in re.findall(r"(\w+)\s*(?:<[^>()]*>)?\(", text) if not re.fullmatch(r"[A-Z]", m)}  # A(i, j) is the call operator
+        out |= {"operator" + o for o in re.findall(r"==|!=|[-+*/]=?", text)} | ({"operator()"} if re.search(r"\b[A-Z]\(", text) else set())
+        return out
+    rows = [names(r[0]) for r in table_[1:]]
+    return lambda f: next((i for i, ns in enumerate(rows) if (f.findtext("name") or "") in ns), len(rows))
+
+
 TICKS = ["predict", "update", "control", "step"]  # a runtime's tick, in its order: they lead its Object functions
 
 
@@ -2390,11 +2401,14 @@ def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> 
     mute = sorted({f.findtext("name") or "" for f in fs if not brief(f, c)} | set(used) - told - {f.findtext("name") for f in fs if brief(f, c)})
     if mute := [n for n in mute if n not in told]:
         warn(f"{name}'s {', '.join(mute)}: no @brief and no row in its Member table ({header})")
-    rows = "".join(titled(x, function_rows([f for f in ticks_first(own_functions(x, c)) if brief(f, c)], c)) for x in forms)
-    section("functions", "Object functions", inherits(rec, c) + listed + (f"<h3>Declarations</h3>{rows}" if listed and rows else rows), toc, body)
-    # The free functions of its header, or a link to the block page that shows them (the safety filters beside ActionGovernor).
+    # The free functions of its header: an operator is written on the object as a member is (A + B), so it goes with them.
     block_of = next((t for t, hs in BLOCKS.items() if header.removeprefix("damp/") in hs), None)
-    related = function_rows([f for f in c.symbols_of(header.removeprefix("damp/"), ("function",)) if brief(f, c)], c)
+    free = [f for f in c.symbols_of(header.removeprefix("damp/"), ("function",)) if brief(f, c)]
+    ops = [f for f in free if (f.findtext("name") or "").startswith("operator")] if not block_of and len(forms) == 1 else []
+    order = member_order(table_) if table_ else lambda f: 0
+    rows = "".join(titled(x, function_rows(sorted([f for f in ticks_first(own_functions(x, c)) if brief(f, c)] + ops, key=order), c)) for x in forms)
+    section("functions", "Object functions", inherits(rec, c) + listed + rows, toc, body)
+    related = function_rows([f for f in free if f not in ops], c)
     if block_of and related:
         related = f'<p>The functions of its header are on <a href="{page_file("block", block_of)}#functions">{esc(block_of)}</a>.</p>'
     section("related", "Related functions", related, toc, body)

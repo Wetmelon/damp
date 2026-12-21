@@ -503,11 +503,15 @@ template<typename T>
  * | A * s, A / s, A + s, A - s | a scalar on every entry |
  * | A += B, A -= B, A *= s, A /= s | the arithmetic in place; `+=` and `-=` also take a scalar |
  * | A == B, A != B | whether every entry is equal |
- * | A.t(), A.transpose() | the transpose: a view of A, or a copy |
+ * | A.t(), A.transpose(), A.conjugate_transpose() | the transpose: a view of A, or a copy; and the conjugate transpose Aᴴ, a copy |
  * | A.as<U>() | a copy in the scalar U: the one way to change precision |
  * | Matrix<R, C>::identity(), zeros(), constant(v) | the identity, all zeros, and every entry v |
- * | A.block<R, C>(i, j), A.row(i), A.col(j), A.diagonal() | views that read and write A in place |
- * | A.norm(), A.trace(), A.sum(), A.mean() | the Frobenius norm, the sum of the diagonal, the sum of every entry, and their mean |
+ * | A.block<R, C>(i, j), A.row(i), A.col(j), A.head<N>(), A.tail<N>(), A.diagonal() | views that read and write A in place |
+ * | A.upper_triangle(), A.lower_triangle() | read-only views of a triangle, the entries on the other side of the diagonal read as 0 |
+ * | A.row_vector(i), A.col_vector(j), A.reshape<R, C>() | copies: a row, a column, and the same entries in another shape, row by row |
+ * | A.norm(), A.trace(), A.sum(), A.mean(), A.dot(B) | the Frobenius norm, the sum of the diagonal, the sum of every entry, their mean, and the sum of the products of A's and B's entries |
+ * | A.data(), A.begin(), A.end(), A.fill(v) | the entries in row order, as an array, and every entry set to v |
+ * | rows(), cols() | the number of rows and of columns |
  *
  * @tparam Rows Number of rows
  * @tparam Cols Number of columns
