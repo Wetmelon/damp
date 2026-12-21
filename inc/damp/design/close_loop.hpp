@@ -14,6 +14,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/detail/law_loop.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/shown_modes.hpp"
 #include "damp/design/disturbance.hpp" // IWYU pragma: export
@@ -231,38 +232,6 @@ namespace detail {
 /** @brief The options design::close_loop takes. */
 using close_loop_options = option_set<kind::DrivenReferences, kind::InnerOutputs, kind::OuterOutputs, kind::InnerTicks, kind::InputDelay, kind::OutputDelay>;
 
-/** @brief A block's inputs and outputs, from a law's to_state_space(). */
-template<typename R>
-using law_shape = plant_shape<damp::remove_cvref_t<decltype(damp::declval<const R&>().to_state_space())>>;
-
-/** @brief Whether @p R is an LQ law's or an MPC's result. */
-template<typename R>
-concept state_law_result = requires { R::kReferences; R::kEstimated; };
-
-/** @brief Whether @p R is a SISO law's result: it holds the limits on its command, its own or its packed PID's (a Smith predictor's), which a filter's, a model's, and a bare gain do not. */
-template<typename R>
-concept siso_law_result = !state_law_result<R> && (requires(const R& r) { r.limits.actuator; } || requires(const R& r) { r.pid.limits.actuator; });
-
-/** @brief What a result is as an inner loop: no law, with no reference. */
-template<typename R>
-struct InnerLaw {
-    static constexpr size_t references = 0; ///< None: close_loop refuses it
-};
-
-/** @brief A SISO law's: one reference and one reading. */
-template<siso_law_result R>
-struct InnerLaw<R> {
-    static constexpr size_t references = 1;      ///< Its reference r, first among its block's inputs
-    static constexpr bool   reads_state = false; ///< Whether it reads its model's state, not the plant's outputs
-};
-
-/** @brief An LQ law's or an MPC's: its references, the state read where no filter estimates it. */
-template<state_law_result R>
-struct InnerLaw<R> {
-    static constexpr size_t references = R::kReferences;  ///< Its references y_ref, first among its block's inputs
-    static constexpr bool   reads_state = !R::kEstimated; ///< Whether it reads its model's state, not the plant's outputs
-};
-
 /** @brief Whether the inner law @p R was designed about an operating point. */
 template<typename R>
 inline constexpr bool law_has_point = false;
@@ -414,27 +383,6 @@ template<typename P, typename R, size_t NX, size_t NF, size_t NM, typename T, ty
         reads.reset(); // a list refused: out takes none of them
     }
     return reads;
-}
-
-/**
- * @brief The plant at the inner law's period @p Ts, its delays in it: sampled where it is
- *        continuous, as given where it is discrete
- * @return its SampledModel, whose status is invalid_sample_time where @p Ts is not finite and
- *         positive or a discrete plant has another period, else sampled_model's
- */
-template<typename P, typename T, typename... Opts>
-[[nodiscard]] constexpr auto plant_at_inner_period(const P& plant, T Ts, const Opts&... opts) {
-    constexpr size_t                             NU = plant_inputs<P>;
-    constexpr size_t                             NY = plant_outputs<P>;
-    const auto&                                  given = plant_of(plant);
-    const bool                                   discrete = given.Ts != T{0};
-    const StateSpace<plant_states<P>, NU, NY, T> quiet{.A = given.A, .B = given.B, .C = given.C, .D = given.D, .Ts = given.Ts};
-    if (!damp::finite_positive(Ts) || !damp::isfinite(given.Ts) || (discrete && !(damp::abs(given.Ts - Ts) <= T{8} * eps<T>() * Ts))) {
-        decltype(sampled_model(quiet, Ts, Domain::plant, delays_of(opts...))) out{};
-        out.status = DesignStatus::invalid_sample_time;
-        return out;
-    }
-    return sampled_model(quiet, Ts, discrete ? Domain::plant : Domain::sampled, delays_of(opts...));
 }
 
 /**

@@ -130,13 +130,13 @@ inline constexpr bool one_filter = one_group<Set, kind::KalmanNoise, kind::Obser
 // SISO laws
 // ---------------------------------------------------------------------------------------------
 
-static_assert(takes_exactly<detail::pid_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::InputDelay, kind::OperatingPoint, kind::Handover>);
+static_assert(takes_exactly<detail::pid_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::InputDelay, kind::OperatingPoint, kind::Handover, kind::Require>);
 static_assert(takes_exactly<detail::pr_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::AntiWindup, kind::Harmonics, kind::Handover>);
 static_assert(takes_exactly<detail::lead_lag_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::Handover, kind::InputDelay>); // lead, lag, lead_lag: an InputDelay on a continuous plant alone
 static_assert(takes_exactly<detail::repetitive_options, kind::RobustnessFilter>);                                                         // repetitive: its robustness filter; an add-on, clamped with its law
 static_assert(takes_exactly<detail::smc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<detail::stsmc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
-static_assert(takes_exactly<detail::adrc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
+static_assert(takes_exactly<detail::adrc_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::Require>); // a Require on the form with a plant alone
 static_assert(takes_exactly<detail::esc_options, kind::ActuatorLimits, kind::OperatingPointLimits>);                                                                                                  // esc, esc_mppt: an ActuatorRateLimits is refused with its own message (the dither)
 static_assert(takes_exactly<detail::smith_predictor_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::OperatingPoint>); // its primary's design::pid's, the InputDelay positional
 
@@ -161,7 +161,8 @@ static_assert(takes_exactly<
               kind::DemandLimit,
               kind::Handover,
               kind::OperatingPoint,
-              kind::InitialEstimate>);
+              kind::InitialEstimate,
+              kind::Require>);
 // steady_state_target is the designs' detail, not a design: its list is named apart (no matrix in
 // docs/design_calls.md), and a law's pack fits it.
 static_assert(takes_exactly<
@@ -185,7 +186,8 @@ static_assert(takes_exactly<
               kind::Terminal,
               kind::QPIterations,
               kind::OperatingPoint, // the point the model was linearized about: r in y's units
-              kind::InitialEstimate>);
+              kind::InitialEstimate,
+              kind::Require>);
 static_assert(takes_all<detail::steady_state_target_kinds, detail::state_feedback_options>); // the target takes a law's kinds and refuses what the law refuses
 static_assert(takes_all<detail::steady_state_target_kinds, detail::mpc_options>);
 static_assert(groups_within<detail::state_feedback_options, detail::steady_state_target_kinds>); // and refuses nothing more: a law's pack fits its target
@@ -213,7 +215,8 @@ static_assert(takes_exactly<
               kind::InputDelay,
               kind::OutputDelay,
               kind::OperatingPoint,
-              kind::InitialEstimate>);
+              kind::InitialEstimate,
+              kind::Require>);
 
 // ---------------------------------------------------------------------------------------------
 // Closed inner loops
@@ -227,6 +230,7 @@ static_assert(takes_exactly<
               kind::InnerTicks,
               kind::InputDelay,
               kind::OutputDelay>);
+static_assert(takes_exactly<detail::loop_margins_options, kind::InputDelay, kind::OutputDelay>); // the delays the law's design took
 
 // ---------------------------------------------------------------------------------------------
 // Model inverses

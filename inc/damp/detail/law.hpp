@@ -328,6 +328,10 @@ template<const auto& Res>
         static_assert(Res.success,
                       "Law<kRes, T>: kRes failed, DesignStatus::non_finite_model: an entry of the plant (A, B, C, D, G, or H), of a "
                       "disturbance model's B_d or C_d, or of a measured disturbance's B_d is NaN or infinite.");
+    } else if constexpr (Res.status == margins_not_met) {
+        static_assert(Res.success,
+                      "Law<kRes, T>: kRes failed, DesignStatus::margins_not_met: the loop misses a margin its design::Require asks for, on the plant "
+                      "it was designed on. kRes.margins holds the margins found: retune for more margin, or relax the Require.");
     } else {
         static_assert(Res.success, "Law<kRes, T>: kRes failed.");
     }

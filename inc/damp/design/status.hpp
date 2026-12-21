@@ -101,6 +101,12 @@ enum class [[nodiscard]] DesignStatus : uint8_t {
      *        disturbance's B_d, or a nonlinear model's f, h, or Jacobian at the point.
      */
     non_finite_model,
+    /**
+     * @brief The loop misses a margin its design::Require asks for: the gain, phase, or delay margin,
+     *        the peak sensitivity Ms, or the disk margin, at the plant's inputs (the result's margins
+     *        say which).
+     */
+    margins_not_met,
 };
 
 } // namespace design
@@ -261,6 +267,16 @@ inline void non_finite_model() noexcept {
     refuse_failed_design();
 }
 
+/**
+ * @brief Refused: the loop misses a margin its Require asks for.
+ *
+ * The design's result carries the margins it found (its `margins`): retune for more margin, or
+ * relax the Require, then check the margins again on the plant the law runs on.
+ */
+inline void margins_not_met() noexcept {
+    refuse_failed_design();
+}
+
 } // namespace design_refused
 
 /**
@@ -306,6 +322,9 @@ constexpr void refuse_failed_design(design::DesignStatus status) noexcept {
             return;
         case design::DesignStatus::non_finite_model:
             design_refused::non_finite_model();
+            return;
+        case design::DesignStatus::margins_not_met:
+            design_refused::margins_not_met();
             return;
         case design::DesignStatus::ok:
         default:

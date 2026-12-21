@@ -52,6 +52,7 @@
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/fopdt.hpp"    // IWYU pragma: export
 #include "damp/design/handover.hpp" // IWYU pragma: export
+#include "damp/design/margins.hpp"  // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
 #include "damp/design/poles.hpp" // IWYU pragma: export
@@ -286,7 +287,8 @@ namespace detail {
  *        its own message.
  */
 using pid_options = option_set<
-    kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::InputDelay, kind::OperatingPoint, kind::Handover>;
+    kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::InputDelay, kind::OperatingPoint, kind::Handover,
+    kind::Require>;
 
 /** @brief Whether design::pid's options @p Opts take a Handover: its result and its law hold the fade. */
 template<typename... Opts>
@@ -447,6 +449,12 @@ consteval void check_pid_options() {
     constexpr bool kLate = option_count<kind::OutputDelay, Opts...> > 0;
     constexpr bool kDelayed = kGains && (option_count<kind::InputDelay, Opts...> > 0);
     constexpr bool kPointed = kGains && (option_count<kind::OperatingPoint, Opts...> > 0);
+    constexpr bool kRequired = kGains && (option_count<kind::Require, Opts...> > 0);
+    static_assert(
+        !kRequired,
+        "Gains you have are not tuned on a plant, so there is no loop for a Require to check: give the model and a rule, pid(plant, Ts, rule, Require{...}), "
+        "or measure the gains' loop on a plant with design::loop_margins(plant, res)."
+    );
     static_assert(
         !kPointed,
         "Gains you have are not tuned on a plant, so there is no plant's operating point to work about: "
@@ -462,7 +470,7 @@ consteval void check_pid_options() {
         !kDelayed,
         "Gains you have are not tuned on a plant, so there is no loop for an InputDelay to delay: give the model and a rule, pid(model, Ts, rule, InputDelay<N>{theta})."
     );
-    if constexpr (!kRule && !kLate && !kDelayed && !kPointed) {
+    if constexpr (!kRule && !kLate && !kDelayed && !kPointed && !kRequired) {
         check_siso_options<pid_options, Opts...>(); // the rest, once a rule or a delay is refused with its own message
     }
     if constexpr (kGains) {
@@ -476,6 +484,17 @@ consteval void check_pid_options() {
             "The rule given twice: SIMC{...}, AMIGO{}, LoopShape{...}, PolePlacement{...} or Poles{...} is the one argument after the model and Ts, pid(model, Ts, rule, opts...)."
         );
     }
+}
+
+/** @brief Refuses a Require on a step test's model, an FOPDT or an Ultimate, which gives no loop to check. */
+template<typename... Opts>
+consteval void check_step_test_required() {
+    static_assert(
+        option_count<kind::Require, Opts...> == 0,
+        "A step or relay test's model gives no loop for a Require to check: an Ultimate holds two numbers of the loop, and an FOPDT's dead time is no "
+        "StateSpace. Give design::pid the plant, a StateSpace or a TransferFunction with the dead time as InputDelay<N>{theta}, or measure the "
+        "law's loop on such a plant with design::loop_margins(plant, res, InputDelay<N>{theta})."
+    );
 }
 
 /** @brief Whether @p R is SIMC. */
@@ -1044,6 +1063,7 @@ template<PlantModel P, typename Design, typename... Opts>
 template<typename T, typename Rule, typename... Opts>
 [[nodiscard]] constexpr detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>
 pid(const FOPDT<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
+    detail::check_step_test_required<Opts...>();
     return detail::pid_about(detail::pid_of(model, Ts, rule, opts...), detail::pid_model_point<T>(opts...));
 }
 
@@ -1097,6 +1117,7 @@ pid(const FOPDT<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, const 
 template<typename T, typename Rule, typename... Opts>
 [[nodiscard]] constexpr detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>
 pid(const Ultimate<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
+    detail::check_step_test_required<Opts...>();
     return detail::pid_about(detail::pid_of(model, Ts, rule, opts...), detail::pid_model_point<T>(opts...));
 }
 
@@ -1180,9 +1201,9 @@ pid(const Ultimate<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, con
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), PD on 1/s²
  */
 template<PlantModel P, typename Rule, typename... Opts>
-[[nodiscard]] constexpr detail::pid_plant_result_t<P, Opts...>
+[[nodiscard]] constexpr detail::required_t<detail::pid_plant_result_t<P, Opts...>, detail::plant_inputs<P>, detail::plant_scalar_t<P>, Opts...>
 pid(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const Rule& rule, const Opts&... opts) {
-    return detail::pid_on_plant(
+    return detail::required(detail::plant_of(plant), detail::pid_on_plant(
         plant,
         [&](const auto& sys) {
         using Result = detail::pid_result_t<detail::plant_scalar_t<P>, detail::NoPoint, Opts...>;
@@ -1192,7 +1213,7 @@ pid(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const R
         return Result{detail::pid_of(sys, Ts, rule, opts...)};
     },
         opts...
-    );
+    ), opts...);
 }
 
 /**
@@ -1237,8 +1258,9 @@ pid(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const R
  */
 template<PlantModel P, typename Rule, typename... Opts>
     requires(!damp::is_arithmetic_v<Rule>)
-[[nodiscard]] constexpr detail::pid_plant_result_t<P, Opts...> pid(const P& plant, const Rule& rule, const Opts&... opts) {
-    return detail::pid_on_plant(
+[[nodiscard]] constexpr detail::required_t<detail::pid_plant_result_t<P, Opts...>, detail::plant_inputs<P>, detail::plant_scalar_t<P>, Opts...>
+pid(const P& plant, const Rule& rule, const Opts&... opts) {
+    return detail::required(detail::plant_of(plant), detail::pid_on_plant(
         plant,
         [&](const auto& sys) {
         using Result = detail::pid_result_t<detail::plant_scalar_t<P>, detail::NoPoint, Opts...>;
@@ -1248,7 +1270,7 @@ template<PlantModel P, typename Rule, typename... Opts>
         return Result{detail::pid_of(detail::SampledPlant{sys}, sys.Ts, rule, opts...)};
     },
         opts...
-    );
+    ), opts...);
 }
 
 /**
@@ -1277,12 +1299,19 @@ template<PlantModel P, typename Rule, typename... Opts>
  * - `invalid_parameter`: a transfer function whose leading denominator coefficient is 0.
  */
 template<size_t NN, size_t ND, typename T, typename Rule, typename... Opts>
-[[nodiscard]] constexpr detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>
+[[nodiscard]] constexpr detail::required_t<detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>, 1, T, Opts...>
 pid(const TransferFunction<NN, ND, T>& tf, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
+    using Result = detail::required_t<detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>, 1, T, Opts...>;
     if (!detail::all_finite(tf.num) || !detail::all_finite(tf.den)) {
-        return detail::refused<detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>>(DesignStatus::non_finite_model);
+        return detail::refused<Result>(DesignStatus::non_finite_model);
     }
-    return detail::pid_about(detail::pid_of(tf, Ts, rule, opts...), detail::pid_model_point<T>(opts...));
+    const auto res = detail::pid_about(detail::pid_of(tf, Ts, rule, opts...), detail::pid_model_point<T>(opts...));
+    if constexpr (detail::option_count<kind::Require, Opts...> > 0) {
+        const auto sys = tf.to_state_space(); // den[0] = 0 refused the design: nothing to check
+        return sys ? detail::required(*sys, res, opts...) : Result{res};
+    } else {
+        return res;
+    }
 }
 
 /**

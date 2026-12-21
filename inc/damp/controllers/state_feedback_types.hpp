@@ -1082,11 +1082,12 @@ template<LqShape S, typename T, typename Observer>
 struct is_state_feedback_result<design::StateFeedbackResult<S, T, Observer>> : damp::true_type {};
 
 /**
- * @brief A StateFeedbackResult of any sizes: what StateFeedback's constructor takes, so a parameter
- *        added to the result does not reach the constructor's signature.
+ * @brief A StateFeedbackResult of any sizes, or one with its margins (design::WithMargins): what
+ *        StateFeedback's constructor takes, so a parameter added to the result does not reach the
+ *        constructor's signature.
  */
 template<typename R>
-concept state_feedback_result = is_state_feedback_result<R>::value;
+concept state_feedback_result = is_state_feedback_result<typename design_type_of<R>::type>::value;
 
 } // namespace detail
 

@@ -193,6 +193,7 @@
 #include "damp/design/actuator_limits.hpp"           // IWYU pragma: export
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp" // IWYU pragma: export
+#include "damp/design/margins.hpp"     // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
 #include "damp/design/qp.hpp"              // IWYU pragma: export
@@ -525,7 +526,7 @@ namespace design {
 template<size_t NP, size_t NC, PlantModel P, typename Cost = detail::Unspelled, typename... Opts>
     requires(!damp::is_arithmetic_v<Cost>)
 [[nodiscard]] constexpr auto mpc(const P& sys, const Cost& cost = Cost{}, const Opts&... opts) {
-    return detail::mpc_spec_of<detail::Domain::plant, NP, NC>(sys, detail::plant_scalar_t<P>{0}, cost, opts...);
+    return detail::required(detail::plant_of(sys), detail::mpc_spec_of<detail::Domain::plant, NP, NC>(sys, detail::plant_scalar_t<P>{0}, cost, opts...), opts...);
 }
 
 /**
@@ -582,7 +583,7 @@ template<size_t NP, size_t NC, PlantModel P, typename Cost = detail::Unspelled, 
  */
 template<size_t NP, size_t NC, PlantModel P, typename Cost = detail::Unspelled, typename... Opts>
 [[nodiscard]] constexpr auto mpc(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const Cost& cost = Cost{}, const Opts&... opts) {
-    return detail::mpc_spec_of<detail::Domain::sampled, NP, NC>(plant, Ts, cost, opts...);
+    return detail::required(detail::plant_of(plant), detail::mpc_spec_of<detail::Domain::sampled, NP, NC>(plant, Ts, cost, opts...), opts...);
 }
 
 /**

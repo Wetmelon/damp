@@ -25,6 +25,7 @@
 #include "damp/design/detail/sampled_loop.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/siso_actuator_limits.hpp"
+#include "damp/design/margins.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
@@ -258,10 +259,50 @@ struct [[nodiscard]] ADRCResult {
 namespace detail {
 
 /** @brief The options design::adrc takes. */
-using adrc_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits>;
+using adrc_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::Require>;
 
 /** @brief The spec design::adrc takes after a plant and Ts. */
 using adrc_spec = spec_set<kind::ADRCGains>;
+
+} // namespace detail
+
+namespace detail {
+
+/** @brief design::adrc without a plant, its options checked (a Require among them is the plant's form's). */
+template<size_t NX, typename T, typename... Opts>
+constexpr ADRCResult<NX, T> adrc_of(const ADRCGains<T>& gains, T Ts, const Opts&... opts) {
+    static_assert(NX == 1 || NX == 2, "ADRC supports 1st- and 2nd-order plants only");
+    detail::check_siso_options<detail::adrc_options, Opts...>();
+    const ADRCLimits<T> limits{.actuator = detail::siso_actuator_limits_of<T>(opts...), .actuator_rate = detail::siso_actuator_rate_limits_of<T>(opts...)};
+    if (!damp::finite_positive(Ts)) {
+        return detail::refused<ADRCResult<NX, T>>(DesignStatus::invalid_sample_time);
+    }
+    const T    wc = gains.wc;
+    const bool ok = damp::finite_positive(wc) && damp::finite_positive(gains.wo) && detail::adrc_inverse_gain(gains.b0).has_value() && limits.actuator.valid()
+                 && limits.actuator_rate.valid(); // b₀ either sign, not 0, and 1/b₀ finite
+    if (!ok) {
+        return detail::refused<ADRCResult<NX, T>>(DesignStatus::invalid_parameter);
+    }
+
+    const auto e = eso<NX>(ESOGains<T>{.wo = gains.wo, .b0 = gains.b0}, Ts);
+    if (!e.success) {
+        return detail::refused<ADRCResult<NX, T>>(e.status);
+    }
+
+    return ADRCResult<NX, T>{
+        .gains = gains,
+        .beta = e.beta,
+        .Kp = (NX == 1) ? wc : (wc * wc),
+        .Kd = (NX == 1) ? T{0} : (T{2} * wc),
+        .Phi = e.Phi,
+        .Gamma = e.Gamma,
+        .L = e.L,
+        .limits = limits,
+        .Ts = e.Ts,
+        .success = true,
+        .status = DesignStatus::ok,
+    };
+}
 
 } // namespace detail
 
@@ -339,38 +380,14 @@ using adrc_spec = spec_set<kind::ADRCGains>;
  */
 template<size_t NX, typename T, typename... Opts>
 constexpr ADRCResult<NX, T> adrc(const ADRCGains<T>& gains, T Ts, const Opts&... opts) {
-    static_assert(NX == 1 || NX == 2, "ADRC supports 1st- and 2nd-order plants only");
-    detail::check_siso_options<detail::adrc_options, Opts...>();
-    const ADRCLimits<T> limits{.actuator = detail::siso_actuator_limits_of<T>(opts...), .actuator_rate = detail::siso_actuator_rate_limits_of<T>(opts...)};
-    if (!damp::finite_positive(Ts)) {
-        return detail::refused<ADRCResult<NX, T>>(DesignStatus::invalid_sample_time);
-    }
-    const T    wc = gains.wc;
-    const bool ok = damp::finite_positive(wc) && damp::finite_positive(gains.wo) && detail::adrc_inverse_gain(gains.b0).has_value() && limits.actuator.valid()
-                 && limits.actuator_rate.valid(); // b₀ either sign, not 0, and 1/b₀ finite
-    if (!ok) {
-        return detail::refused<ADRCResult<NX, T>>(DesignStatus::invalid_parameter);
-    }
-
-    const auto e = eso<NX>(ESOGains<T>{.wo = gains.wo, .b0 = gains.b0}, Ts);
-    if (!e.success) {
-        return detail::refused<ADRCResult<NX, T>>(e.status);
-    }
-
-    return ADRCResult<NX, T>{
-        .gains = gains,
-        .beta = e.beta,
-        .Kp = (NX == 1) ? wc : (wc * wc),
-        .Kd = (NX == 1) ? T{0} : (T{2} * wc),
-        .Phi = e.Phi,
-        .Gamma = e.Gamma,
-        .L = e.L,
-        .limits = limits,
-        .Ts = e.Ts,
-        .success = true,
-        .status = DesignStatus::ok,
-    };
+    static_assert(
+        detail::option_count<kind::Require, Opts...> == 0,
+        "An ADRC designed without a plant has no loop for a Require to check: give it the plant, adrc(plant, Ts, ADRCGains{...}, Require{...}), or measure "
+        "its loop on one with design::loop_margins(plant, res)."
+    );
+    return detail::adrc_of<NX>(gains, Ts, opts...);
 }
+
 
 /**
  * @brief Designs a linear ADRC law on a continuous plant, its order and b₀ the plant's, and
@@ -413,30 +430,32 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
     constexpr bool   kFits = detail::adrc_spec::check<Spec>() && detail::chain_order_fits<P>();
     constexpr size_t kOrder = kFits ? detail::chain_plant<P>::order : 1;
     using Result = ADRCResult<kOrder, T>;
+    using Out = detail::required_t<Result, 1, T, Opts...>;
     if constexpr (!kFits) {
         static_cast<void>(plant);
         static_cast<void>(Ts);
         static_cast<void>(gains);
         (static_cast<void>(opts), ...);
-        return Result{}; // the message says why: nothing further
+        return Out{}; // the message says why: nothing further
     } else {
         ADRCGains<T> g{.wc = static_cast<T>(gains.wc), .wo = static_cast<T>(gains.wo), .b0 = static_cast<T>(gains.b0)};
         if (const DesignStatus st = detail::chain_gains(plant, Ts, g); st != DesignStatus::ok) {
             detail::check_siso_options<detail::adrc_options, Opts...>();
-            return detail::refused<Result>(st);
+            return Out{detail::refused<Result>(st)};
         }
-        auto out = adrc<kOrder>(g, Ts, opts...);
+        auto out = detail::adrc_of<kOrder>(g, Ts, opts...);
         if (!out.success) {
-            return out;
+            return Out{out};
         }
-        const auto model = detail::sampled_model(*detail::chain_realization(plant), Ts, detail::Domain::sampled);
+        const auto sys = *detail::chain_realization(plant); // chain_gains refused a plant without one
+        const auto model = detail::sampled_model(sys, Ts, detail::Domain::sampled);
         if (model.status != DesignStatus::ok) {
-            return detail::refused<Result>(model.status);
+            return Out{detail::refused<Result>(model.status)};
         }
         if (!detail::held_command_certificate(model.law)(out.to_state_space())) {
-            return detail::refused<Result>(DesignStatus::not_stabilizable);
+            return Out{detail::refused<Result>(DesignStatus::not_stabilizable)};
         }
-        return out;
+        return Out{detail::required(sys, out, opts...)};
     }
 }
 

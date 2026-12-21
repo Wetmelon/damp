@@ -114,6 +114,7 @@ struct OuterOutputs {};          ///< OuterOutputs: the plant outputs that the o
 struct InnerTicks {};            ///< InnerTicks: the inner loop's ticks per tick of the outer loop
 struct LogStride {};             ///< LogStride: the integration steps per sample that a sampled simulation records
 struct TickJitter {};            ///< TickJitter: how late the ticks of a sampled simulation fire
+struct Require {};               ///< Require: the margins a law's loop must have on the plant it was designed on, or the design is refused
 
 } // namespace kind
 
@@ -328,6 +329,8 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One InnerOutputs lists every plant output the inner law reads: InnerOutputs{i, ...}.");
     } else if constexpr (damp::is_same_v<Kind, kind::OuterOutputs>) {
         static_assert(N <= 1, "One OuterOutputs lists every plant output the outer law reads: OuterOutputs{j, ...}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::Require>) {
+        static_assert(N <= 1, "One Require holds every margin the loop must have: Require{.phase_margin = ..., .gain_margin_db = ..., .Ms = ...}.");
     } else if constexpr (damp::is_same_v<Kind, kind::DemandLimit>) {
         static_assert(N <= 1, "One demand limit per design: nest several caps on one state as DemandLimits{DemandLimit{...}, DemandLimit{...}}.");
     } else {

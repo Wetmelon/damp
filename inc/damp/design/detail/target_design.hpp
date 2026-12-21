@@ -345,7 +345,8 @@ template<size_t NY, typename T, typename Aim, typename Action, typename Model>
  *        disturbance model, TrackedOutputs, MeasuredDisturbance, the delays) make the target, and
  *        so does an IntegralAction's list of outputs, the ones an LQI's target holds at 0 under a
  *        measured d; the rest (a filter spec and its InitialEstimate, the limits, DemandLimit,
- *        Handover, an MPC's terminal option and QP budget) leave it as it is and are ignored.
+ *        Handover, an MPC's terminal option and QP budget, a Require) leave it as it is and are
+ *        ignored.
  */
 using steady_state_target_kinds = option_set<
     kind::InputDelay,
@@ -365,7 +366,8 @@ using steady_state_target_kinds = option_set<
     kind::Terminal,
     kind::QPIterations,
     kind::OperatingPoint,
-    kind::InitialEstimate>;
+    kind::InitialEstimate,
+    kind::Require>;
 
 /**
  * @brief The target maps of a model: [A − I, B; C_z, D_z]·[x_t; u_t] = [−B_d·d; y_ref − C_{d,z}·d]

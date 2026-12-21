@@ -48,6 +48,7 @@
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
+#include "damp/design/margins.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
 #include "damp/design/pole_placement.hpp"
@@ -203,7 +204,8 @@ using state_feedback_options = option_set<
     kind::DemandLimit,
     kind::Handover,
     kind::OperatingPoint,
-    kind::InitialEstimate>;
+    kind::InitialEstimate,
+    kind::Require>;
 
 /** @brief The integrators of a state-feedback design's options: an IntegralAction's NI, else none. */
 template<typename... Opts>
@@ -677,7 +679,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
 template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
     requires(!damp::is_arithmetic_v<Spec>)
 [[nodiscard]] constexpr auto state_feedback(const P& sys, const Spec& spec = Spec{}, const Opts&... opts) {
-    return detail::state_feedback_spec_of<detail::Domain::plant>(sys, detail::plant_scalar_t<P>{0}, spec, opts...);
+    return detail::required(detail::plant_of(sys), detail::state_feedback_spec_of<detail::Domain::plant>(sys, detail::plant_scalar_t<P>{0}, spec, opts...), opts...);
 }
 
 /**
@@ -733,7 +735,7 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  */
 template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
 [[nodiscard]] constexpr auto state_feedback(const P& sys, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
-    return detail::state_feedback_spec_of<detail::Domain::sampled>(sys, Ts, spec, opts...);
+    return detail::required(detail::plant_of(sys), detail::state_feedback_spec_of<detail::Domain::sampled>(sys, Ts, spec, opts...), opts...);
 }
 
 } // namespace design

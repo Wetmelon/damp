@@ -76,6 +76,7 @@
 #include "damp/design/linearization.hpp"   // IWYU pragma: export
 #include "damp/design/lqr_cost.hpp"        // IWYU pragma: export
 #include "damp/design/lyapunov.hpp"        // IWYU pragma: export
+#include "damp/design/margins.hpp"         // IWYU pragma: export
 #include "damp/design/minreal.hpp"         // IWYU pragma: export
 #include "damp/design/model_inverse.hpp"   // IWYU pragma: export
 #include "damp/design/model_reduction.hpp" // IWYU pragma: export
