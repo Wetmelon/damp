@@ -28,6 +28,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/excitation/multi_sine.hpp"   // IWYU pragma: export
 #include "damp/estimation/excitation/stepped_sine.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
@@ -168,7 +169,7 @@ template<size_t NTones, typename T>
  * - `invalid_parameter`: `design::stepped_sine` refuses the spec at `Ts`.
  *
  * @par Algorithm
- * Over each block, the input and the output are multiplied by the same unit phasor
+ * Over each block, the input and the output, less their means, are multiplied by the same unit phasor
  * @f$e^{-j\omega n}@f$ and summed, which gives their DFTs @f$U@f$ and @f$Y@f$ at the frequency. Summed over
  * the blocks, with @f$\bar U@f$ the conjugate, they give the H1 estimate and the coherence:
  * @f[
@@ -264,7 +265,11 @@ constexpr FrequencyResponseEstimatorResult<NTones, T> frequency_response_estimat
 namespace detail {
 
 /**
- * @brief Lock-in sums for one frequency: U = Σ u·e^{−jωn}, Y = Σ y·e^{−jωn} over a block.
+ * @brief Lock-in sums for one frequency: U = Σ (u − ū)·e^{−jωn}, Y = Σ (y − ȳ)·e^{−jωn} over a block, ū and ȳ its means.
+ *
+ * A block of periods that are not whole samples leaves Σ e^{−jωn} short of 0, so the operating point
+ * would stay in the sums. Each signal is read from the block's first sample, which keeps float's digits at a
+ * far point, and the mean of what is left comes out when the block completes.
  *
  * The phasor e^{−jωn} is rotated by e^{−jω} each sample and pulled back to unit length, so
  * its angle error comes from the rounding of sin ω alone. A Goertzel recursion instead
@@ -280,6 +285,12 @@ struct FrfLockIn {
     T      u_im{T{0}};   ///< Im U
     T      y_re{T{0}};   ///< Re Y
     T      y_im{T{0}};   ///< Im Y
+    T      p_sum_re{};   ///< Re Σ e^{−jωn}
+    T      p_sum_im{};   ///< Im Σ e^{−jωn}
+    T      u_first{};    ///< The block's first u, which its samples are read from
+    T      y_first{};    ///< The block's first y
+    T      u_sum{};      ///< Σ (u − u_first)
+    T      y_sum{};      ///< Σ (y − y_first)
     size_t block{0};     ///< Samples per block (0 = inert)
     size_t count{0};     ///< Samples in the current block
 
@@ -304,19 +315,43 @@ struct FrfLockIn {
             u_im = T{0};
             y_re = T{0};
             y_im = T{0};
+            p_sum_re = T{0};
+            p_sum_im = T{0};
+            u_sum = T{0};
+            y_sum = T{0};
             count = 0;
         }
-        u_re += u * p_re;
-        u_im += u * p_im;
-        y_re += y * p_re;
-        y_im += y * p_im;
+        if (count == 0) {
+            u_first = u;
+            y_first = y;
+        }
+        const T du = formed(u - u_first); // a difference of readings, before it multiplies
+        const T dy = formed(y - y_first);
+        u_re += du * p_re;
+        u_im += du * p_im;
+        y_re += dy * p_re;
+        y_im += dy * p_im;
+        p_sum_re += p_re;
+        p_sum_im += p_im;
+        u_sum += du;
+        y_sum += dy;
         const T re = (p_re * rot_re) - (p_im * rot_im);
         const T im = (p_re * rot_im) + (p_im * rot_re);
         const T g = T{1.5} - (T{0.5} * ((re * re) + (im * im))); // one Newton step toward |p| = 1
         p_re = re * g;
         p_im = im * g;
         ++count;
-        return count == block;
+        if (count < block) {
+            return false;
+        }
+        const T n = static_cast<T>(block);
+        const T u_mean = u_sum / n;
+        const T y_mean = y_sum / n;
+        u_re -= u_mean * p_sum_re;
+        u_im -= u_mean * p_sum_im;
+        y_re -= y_mean * p_sum_re;
+        y_im -= y_mean * p_sum_im;
+        return true;
     }
 };
 
@@ -389,7 +424,7 @@ struct FrfSums {
  * @endcode
  *
  * The excitation goes on top of the command that holds the plant at its operating point,
- * `u = u_op + excitation.step()`; the estimator reads only the excited frequencies, so the offset
+ * `u = u_op + excitation.step()`; the estimator takes each block's mean out of u and y, so the offset
  * drops out. To measure a running loop's open loop L = C·P, add the excitation `d` at the plant's
  * input, after the controller, and push the plant's input and the controller's output negated:
  * `u = u_c + d; frf.push(u, -u_c);`, since `u_c = −C·P·u` at the excited frequencies. The table is

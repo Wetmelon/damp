@@ -274,6 +274,32 @@ TEST_SUITE("Frequency response estimator") {
         CHECK(measure(8) < 0.6);
     }
 
+    TEST_CASE_TEMPLATE("the operating point drops out, blocks of whole samples or not", T, float, double) {
+        constexpr double                  Ts = 1e-3;
+        constexpr design::SteppedSineSpec kTable{.frequencies_hz = {37.0, 120.0, 333.0}, .amplitude = 0.5, .cycles_per_freq = 20, .settle_cycles = 20, .blocks = 2};
+        const auto                        measured = [&](double u_op) {
+            SteppedSine                      excitation{design::stepped_sine(kTable, Ts)};
+            FrequencyResponseEstimator<3, T> frf{design::frequency_response_estimator(kTable, Ts)};
+            double                           x = 2.0 * u_op;
+            while (!frf.done()) {
+                const double u = u_op + excitation.step();
+                const double y = (0.1 * u) + x;
+                x = (0.9 * x) + (0.2 * u);
+                (void)frf.push(static_cast<T>(u), static_cast<T>(y));
+            }
+            return frf;
+        };
+        const auto at_zero = measured(0.0);
+        for (const double u_op : {5.0, 4096.0}) { // a float at 4096 resolves 4.9e-4, 1e-3 of the excitation
+            const auto frf = measured(u_op);
+            for (std::size_t i = 0; i < 3; ++i) {
+                REQUIRE(frf.point(i).valid);
+                CHECK(static_cast<double>(frf.point(i).magnitude) == doctest::Approx(static_cast<double>(at_zero.point(i).magnitude)).epsilon(2e-3));
+                CHECK(static_cast<double>(frf.point(i).phase_rad) == doctest::Approx(static_cast<double>(at_zero.point(i).phase_rad)).epsilon(2e-3));
+            }
+        }
+    }
+
     TEST_CASE("float estimator is accurate at f/fs = 1e-4") {
         // First-order lag τ = 0.1 s at 1 Hz, fs = 10 kHz. The float Goertzel pair this replaced
         // read |G| 4 % low and the phase 1 rad off here.
