@@ -463,7 +463,15 @@ template<size_t NH, typename... Opts>
  */
 template<typename T = double, typename... Opts>
 constexpr PRResult<T, detail::pr_resonators<Opts...>, detail::part_if(detail::pr_handover<Opts...>, Holds::handover)> pr(const PRSpec<T>& spec, T Ts, const Opts&... opts) {
-    detail::check_siso_options<detail::pr_options, Opts...>();
+    constexpr bool kRequired = !detail::asks_no_margins<Opts...>;
+    static_assert(
+        !kRequired,
+        "A PR law from its spec is not tuned on a plant, so there is no loop for a Require to check: measure its loop on the plant with "
+        "design::loop_margins(plant, res), and refuse it there."
+    );
+    if constexpr (!kRequired) {
+        detail::check_siso_options<detail::pr_options, Opts...>(); // the rest, once a Require is refused with its own message
+    }
     using Result = PRResult<T, detail::pr_resonators<Opts...>, detail::part_if(detail::pr_handover<Opts...>, Holds::handover)>;
     if (!damp::finite_positive(Ts)) {
         return detail::refused<Result>(DesignStatus::invalid_sample_time);

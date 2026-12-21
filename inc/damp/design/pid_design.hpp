@@ -449,7 +449,7 @@ consteval void check_pid_options() {
     constexpr bool kLate = option_count<kind::OutputDelay, Opts...> > 0;
     constexpr bool kDelayed = kGains && (option_count<kind::InputDelay, Opts...> > 0);
     constexpr bool kPointed = kGains && (option_count<kind::OperatingPoint, Opts...> > 0);
-    constexpr bool kRequired = kGains && (option_count<kind::Require, Opts...> > 0);
+    constexpr bool kRequired = kGains && !asks_no_margins<Opts...>;
     static_assert(
         !kRequired,
         "Gains you have are not tuned on a plant, so there is no loop for a Require to check: give the model and a rule, pid(plant, Ts, rule, Require{...}), "
@@ -486,14 +486,18 @@ consteval void check_pid_options() {
     }
 }
 
-/** @brief Refuses a Require on a step test's model, an FOPDT or an Ultimate, which gives no loop to check. */
-template<typename... Opts>
-consteval void check_step_test_required() {
+/** @brief A PID on a relay test's Ultimate by the rule @p Rule takes the options @p Opts: a Require with AMIGO alone, which assumes the FOPDT through the point. */
+template<typename Rule, typename... Opts>
+inline constexpr bool ultimate_require_fits = damp::is_same_v<Rule, AMIGO> || asks_no_margins<Opts...>;
+
+/** @brief Refuses a Require on LoopShape at a relay test's Ultimate, whose one point of the loop is no plant to check it on. */
+template<typename Rule, typename... Opts>
+consteval void check_ultimate_required() {
     static_assert(
-        option_count<kind::Require, Opts...> == 0,
-        "A step or relay test's model gives no loop for a Require to check: an Ultimate holds two numbers of the loop, and an FOPDT's dead time is no "
-        "StateSpace. Give design::pid the plant, a StateSpace or a TransferFunction with the dead time as InputDelay<N>{theta}, or measure the "
-        "law's loop on such a plant with design::loop_margins(plant, res, InputDelay<N>{theta})."
+        ultimate_require_fits<Rule, Opts...>,
+        "LoopShape at an Ultimate knows one point of the loop, which is no plant for a Require to check: AMIGO, which assumes the FOPDT through the "
+        "point and the static gain, checks its margins there, pid(Ultimate{.Ku, .Tu, .K}, Ts, AMIGO{}, Require{...}); or measure the law's loop on a "
+        "plant with design::loop_margins(plant, res)."
     );
 }
 
@@ -1061,10 +1065,15 @@ template<PlantModel P, typename Design, typename... Opts>
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §7.6 (AMIGO PI)
  */
 template<typename T, typename Rule, typename... Opts>
-[[nodiscard]] constexpr detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>
+[[nodiscard]] constexpr detail::required_t<detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>, 1, T, Opts...>
 pid(const FOPDT<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
-    detail::check_step_test_required<Opts...>();
-    return detail::pid_about(detail::pid_of(model, Ts, rule, opts...), detail::pid_model_point<T>(opts...));
+    const auto res = detail::pid_about(detail::pid_of(model, Ts, rule, opts...), detail::pid_model_point<T>(opts...));
+    if constexpr (detail::option_count<kind::Require, Opts...> > 0) {
+        const T dead = model.L + detail::delay_seconds<T>(opts...).value_or(T{0}); // the loop's delay, which SIMC and AMIGO add to L: the design refused one out of its domain
+        return detail::required_by<1, T>(res, [&] { return detail::margins_on_fopdt(model, dead, res); }, opts...);
+    } else {
+        return res;
+    }
 }
 
 /**
@@ -1115,10 +1124,21 @@ pid(const FOPDT<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, const 
  *      (Åström & Hägglund, 1984), Automatica 20(5)
  */
 template<typename T, typename Rule, typename... Opts>
-[[nodiscard]] constexpr detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>
+[[nodiscard]] constexpr detail::required_t<detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>, 1, T, Opts...>
 pid(const Ultimate<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
-    detail::check_step_test_required<Opts...>();
-    return detail::pid_about(detail::pid_of(model, Ts, rule, opts...), detail::pid_model_point<T>(opts...));
+    detail::check_ultimate_required<Rule, Opts...>();
+    const auto res = detail::pid_about(detail::pid_of(model, Ts, rule, opts...), detail::pid_model_point<T>(opts...));
+    if constexpr (detail::option_count<kind::Require, Opts...> > 0 && damp::is_same_v<Rule, AMIGO>) {
+        const auto measure = [&] {
+            const auto assumed = detail::fopdt_through_ultimate(model.K, model.Ku, model.Tu); // the design succeeded: there is one
+            return assumed ? detail::margins_on_fopdt(*assumed, assumed->L, res) : detail::refused<LoopMarginsResult<1, T>>(DesignStatus::invalid_parameter);
+        };
+        return detail::required_by<1, T>(res, measure, opts...);
+    } else if constexpr (detail::option_count<kind::Require, Opts...> > 0) {
+        return detail::required_t<detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>, 1, T, Opts...>{}; // the message says why
+    } else {
+        return res;
+    }
 }
 
 /**

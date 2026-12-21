@@ -284,4 +284,95 @@ TEST_SUITE("Loop margins") {
         CHECK(from_result.valid());
         CHECK(lqr.valid());
     }
+
+    TEST_CASE_TEMPLATE("a PID on an FOPDT: its dead time's whole periods outside the loop's states give the margins the delay held in states gives", T, float, double) {
+        constexpr T  kTs = static_cast<T>(0.5);
+        const auto   model = design::FOPDT{.K = static_cast<T>(2.5), .L = static_cast<T>(4.3), .tau = T{30}};
+        const auto   rule = design::SIMC{.tau_c = static_cast<T>(4.3)};
+        const auto   checked = design::pid(model, kTs, rule, design::Require{.phase_margin = 45, .gain_margin_db = 6});
+        const auto   plain = design::pid(model, kTs, rule);
+        const auto   held = design::loop_margins(design::detail::fopdt_lag(model), plain, design::InputDelay<9, T>{model.L}); // 8.6 periods in 9 states
+        REQUIRE(checked.success);
+        REQUIRE(held.success);
+        CHECK(checked.margins.phase_margin == doctest::Approx(held.phase_margin).epsilon(tol<T>()));
+        CHECK(checked.margins.gain_margin_db == doctest::Approx(held.gain_margin_db).epsilon(tol<T>()));
+        CHECK(checked.margins.delay_margin == doctest::Approx(held.delay_margin).epsilon(tol<T>()));
+        CHECK(checked.margins.Ms == doctest::Approx(held.Ms).epsilon(tol<T>()));
+        //! SIMC's own robustness at τc = L (Skogestad, 2003): a gain margin near 3, Ms near 1.6, the sampling's half period aside.
+        CHECK(static_cast<double>(checked.margins.gain_margin_db) == doctest::Approx(db(2.96)).epsilon(0.05));
+        CHECK(static_cast<double>(checked.margins.Ms) == doctest::Approx(1.59).epsilon(0.05));
+        CHECK(design::pid(model, kTs, rule, design::Require{.Ms = 1.4}).status == design::DesignStatus::margins_not_met);
+    }
+
+    TEST_CASE_TEMPLATE("loop_margins on an FOPDT of 50 periods' dead time: the encirclements of −1 hold the loop where the eigenvalues of its 50 delay states do, and lose it where they do", T, float, double) {
+        constexpr T kTs = static_cast<T>(0.1);
+        const auto  model = design::FOPDT{.K = T{2}, .L = T{5}, .tau = T{3}};
+        const auto  lag = design::detail::fopdt_lag(model);
+        const auto  pi_at = [&](T kp) { return design::pid(design::Parallel{.Kp = kp, .Ki = kp / T{3}}, kTs); };
+        const auto  base = design::loop_margins(model, pi_at(static_cast<T>(0.1)));
+        REQUIRE(base.success);
+        const T     critical = static_cast<T>(0.1) * static_cast<T>(std::pow(10.0, static_cast<double>(base.gain_margin_db) / 20.0));
+        for (const T scale : {static_cast<T>(0.95), static_cast<T>(1.05)}) {
+            const auto counted = design::loop_margins(model, pi_at(scale * critical));
+            const auto states = design::loop_margins(lag, pi_at(scale * critical), design::InputDelay<50, T>{model.L});
+            CHECK(counted.success == (scale < T{1}));
+            CHECK(states.success == counted.success);
+            CHECK(counted.status == states.status);
+        }
+        const auto held = design::loop_margins(lag, pi_at(static_cast<T>(0.1)), design::InputDelay<50, T>{model.L});
+        CHECK(base.phase_margin == doctest::Approx(held.phase_margin).epsilon(tol<T>()));
+        CHECK(base.gain_margin_db == doctest::Approx(held.gain_margin_db).epsilon(tol<T>()));
+        const auto shorter = design::FOPDT{.K = T{2}, .L = static_cast<T>(4.2), .tau = T{3}}; // the rest of the 5 s in the loop's delays
+        const auto split = design::loop_margins(shorter, pi_at(static_cast<T>(0.1)), design::InputDelay<2, T>{static_cast<T>(0.15)}, design::OutputDelay<7, T>{static_cast<T>(0.65)});
+        CHECK(split.phase_margin == doctest::Approx(base.phase_margin).epsilon(tol<T>()));
+        CHECK(split.delay_margin == doctest::Approx(base.delay_margin).epsilon(tol<T>()));
+    }
+
+    TEST_CASE_TEMPLATE("AMIGO on a relay test's Ultimate checks a Require on the FOPDT through its point, and LoopShape there takes none", T, float, double) {
+        constexpr T kTs = static_cast<T>(0.01);
+        const auto  point = design::Ultimate{.Ku = T{4}, .Tu = T{2}, .K = T{1}};
+        const auto  checked = design::pid(point, kTs, design::AMIGO{}, design::Require{.phase_margin = 45, .Ms = static_cast<T>(1.4)});
+        REQUIRE(checked.success);
+        const auto assumed = design::detail::fopdt_through_ultimate(point.K, point.Ku, point.Tu);
+        REQUIRE(assumed.has_value());
+        const auto held = design::loop_margins(design::detail::fopdt_lag(*assumed), design::pid(point, kTs, design::AMIGO{}), design::InputDelay<64, T>{assumed->L});
+        REQUIRE(held.success);
+        CHECK(checked.margins.phase_margin == doctest::Approx(held.phase_margin).epsilon(tol<T>()));
+        CHECK(checked.margins.Ms == doctest::Approx(held.Ms).epsilon(tol<T>()));
+        CHECK(checked.margins.Ms < static_cast<T>(1.4)); // AMIGO's constraint, Ms ≈ 1.4 at most
+    }
+
+    TEST_CASE_TEMPLATE("Require on a lead, a lag, a lead-lag, and a Smith predictor: each the free function's margins on its plant", T, float, double) {
+        constexpr T                 kTs = static_cast<T>(1e-3);
+        const design::Require       req{.phase_margin = 30, .gain_margin_db = 6};
+        const auto                  motor = TransferFunction<1, 3, T>{.num = {T{50}}, .den = {T{1}, T{5}, T{0}}};
+        const auto                  motor_ss = *motor.to_state_space();
+        const auto                  lead_spec = design::LeadSpec{.phase_max = static_cast<T>(0.8), .wc = T{20}};
+        const auto                  lead = design::lead(motor, kTs, lead_spec, req);
+        const auto                  late = design::lead(motor, kTs, lead_spec, design::InputDelay<2, T>{static_cast<T>(1.5e-3)}, req);
+        const auto                  lag = design::lag(motor, kTs, design::LagSpec{.wc = T{5}, .dc_gain_boost = T{10}}, req);
+        const auto                  both = design::lead_lag(motor, kTs, design::LeadLagSpec{.phase_max = static_cast<T>(0.8), .wc = T{20}, .dc_gain_boost = T{10}}, req);
+        const StateSpace<2, 1, 1, T> sampled = discretize(motor_ss, kTs).sys;
+        const auto                  on_discrete = design::lead(sampled, lead_spec, req);
+        REQUIRE(lead.success);
+        REQUIRE(late.success);
+        REQUIRE(lag.success);
+        REQUIRE(both.success);
+        REQUIRE(on_discrete.success);
+        CHECK(lead.margins.phase_margin == design::loop_margins(motor_ss, design::lead(motor, kTs, lead_spec)).phase_margin);
+        CHECK(late.margins.delay_margin == design::loop_margins(motor_ss, design::lead(motor, kTs, lead_spec, design::InputDelay<2, T>{static_cast<T>(1.5e-3)}), design::InputDelay<2, T>{static_cast<T>(1.5e-3)}).delay_margin);
+        CHECK(late.margins.delay_margin < lead.margins.delay_margin);
+        CHECK(lag.margins.phase_margin == design::loop_margins(motor_ss, design::lag(motor, kTs, design::LagSpec{.wc = T{5}, .dc_gain_boost = T{10}})).phase_margin);
+        CHECK(both.margins.Ms == design::loop_margins(motor_ss, design::lead_lag(motor, kTs, design::LeadLagSpec{.phase_max = static_cast<T>(0.8), .wc = T{20}, .dc_gain_boost = T{10}})).Ms);
+        CHECK(on_discrete.margins.phase_margin == design::loop_margins(sampled, design::lead(sampled, lead_spec)).phase_margin);
+        CHECK(design::lead(motor, kTs, lead_spec, design::Require{.phase_margin = 89}).status == design::DesignStatus::margins_not_met);
+
+        const auto model = design::FOPDT{.K = T{1}, .L = T{0}, .tau = T{5}};
+        const auto delay = design::InputDelay<20, T>{T{2}};
+        const auto smith = design::smith_predictor(model, static_cast<T>(0.1), delay, design::SIMC{.tau_c = T{2}}, design::ActuatorLimits{.lower = {T{0}}, .upper = {T{10}}}, req);
+        const auto plain = design::smith_predictor(model, static_cast<T>(0.1), delay, design::SIMC{.tau_c = T{2}}, design::ActuatorLimits{.lower = {T{0}}, .upper = {T{10}}});
+        REQUIRE(smith.success);
+        CHECK(smith.margins.phase_margin == design::loop_margins(design::detail::fopdt_lag(model), plain, delay).phase_margin);
+        CHECK(smith.pid.gains.Kp == plain.pid.gains.Kp);
+    }
 }

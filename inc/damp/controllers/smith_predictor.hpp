@@ -214,7 +214,8 @@ namespace detail {
  * @brief The options design::smith_predictor takes after its primary: its PID's but the InputDelay,
  *        which is the predictor's own positional argument. It forwards them to design::pid and its check.
  */
-using smith_predictor_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::OperatingPoint>;
+using smith_predictor_options =
+    option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::OperatingPoint, kind::Require>;
 
 /** @brief Whether @p P is a PID in gains you have (Parallel, Standard), which design::pid takes in place of a model and a rule. */
 template<typename P>
@@ -256,6 +257,57 @@ constexpr SmithPredictorResult<T, N, Parts> smith_result(const PIDResult<T, Part
     };
     set_status(out, DesignStatus::ok);
     return out;
+}
+
+/** @brief design::smith_predictor without a Require: the checks, the primary's design on the delay-free model, and the predictor's model. */
+template<typename T, size_t N, typename S, typename Primary, typename... Opts>
+constexpr SmithPredictorResult<T, N, part_if(option_count<kind::OperatingPoint, Opts...> > 0, Holds::point)> smith_design(
+    const FOPDT<T>&          model,
+    damp::type_identity_t<T> Ts,
+    const InputDelay<N, S>&  delay,
+    const Primary&           primary,
+    const Opts&... opts
+) {
+    static_assert(detail::channel_delays<S, 1>, "A Smith predictor has one input: InputDelay<N>{theta}, a scalar delay.");
+    constexpr bool kAmigo = damp::is_same_v<Primary, AMIGO>;
+    static_assert(
+        !kAmigo,
+        "AMIGO tunes on the dead time L > 0, and a Smith predictor's primary sees the delay-free plant (L = 0): "
+        "SIMC{.tau_c = ...} tunes it, or give the gains you have, Parallel{...} or Standard{...}."
+    );
+    constexpr bool kPrimary = kAmigo || detail::is_simc<Primary> || detail::is_pid_gain_form<Primary>;
+    static_assert(
+        kPrimary,
+        "A Smith predictor's primary is the argument after the model, Ts and the delay: SIMC{.tau_c = ...} on the delay-free plant, "
+        "or the gains you have, Parallel{...} or Standard{...}. Its options follow it, smith_predictor(model, Ts, delay, primary, opts...); "
+        "the form without a primary (SIMC's PI, tau_c = tau) takes none."
+    );
+    constexpr bool kSecondDelay = detail::option_count<kind::InputDelay, Opts...> > 0;
+    static_assert(
+        !kSecondDelay,
+        "A Smith predictor's delay is its third argument, smith_predictor(model, Ts, InputDelay<N>{theta}, primary, opts...): "
+        "its primary is tuned on the delay-free plant and takes none."
+    );
+    const T        seconds = detail::channel_seconds<T>(delay.seconds, 0);
+    constexpr bool kPointed = detail::option_count<kind::OperatingPoint, Opts...> > 0;
+    if constexpr (kAmigo || !kPrimary || kSecondDelay) {
+        static_cast<void>(primary); // the message says why: nothing further
+        (static_cast<void>(opts), ...);
+        return SmithPredictorResult<T, N, detail::part_if(kPointed, Holds::point)>{};
+    } else if constexpr (detail::is_pid_gain_form<Primary> && kPointed) {
+        // The gains refuse a point of their own (no plant): the point is the model's, the FOPDT's, and the PID's options the rest.
+        detail::check_siso_options<detail::smith_predictor_options, Opts...>();
+        if constexpr (detail::check_model_point<detail::PidModel::step_test, Opts...>()) {
+            const auto gains = detail::pid_with(Ts, [&](const detail::PIDOptions<T>& /*o*/) { return detail::pid_gains_tuning(primary); }, opts...);
+            return detail::smith_result<N>(detail::pid_about(gains, detail::pid_model_point<T>(opts...)), model, seconds, Ts);
+        } else {
+            return SmithPredictorResult<T, N, detail::part_if(kPointed, Holds::point)>{};
+        }
+    } else if constexpr (detail::is_pid_gain_form<Primary>) {
+        return detail::smith_result<N>(design::pid(primary, Ts, opts...), model, seconds, Ts);
+    } else {
+        return detail::smith_result<N>(design::pid(FOPDT<T>{.K = model.K, .L = T{0}, .tau = model.tau}, Ts, primary, opts...), model, seconds, Ts);
+    }
 }
 
 } // namespace detail
@@ -356,52 +408,20 @@ constexpr SmithPredictorResult<T, N, Parts> smith_result(const PIDResult<T, Part
  * @see design::SIMC — delay-free SIMC tuning (L = 0)
  */
 template<typename T, size_t N, typename S, typename Primary, typename... Opts>
-constexpr SmithPredictorResult<T, N, detail::part_if(detail::option_count<kind::OperatingPoint, Opts...> > 0, Holds::point)> smith_predictor(
+constexpr detail::required_t<SmithPredictorResult<T, N, detail::part_if(detail::option_count<kind::OperatingPoint, Opts...> > 0, Holds::point)>, 1, T, Opts...> smith_predictor(
     const FOPDT<T>&          model,
     damp::type_identity_t<T> Ts,
     const InputDelay<N, S>&  delay,
     const Primary&           primary,
     const Opts&... opts
 ) {
-    static_assert(detail::channel_delays<S, 1>, "A Smith predictor has one input: InputDelay<N>{theta}, a scalar delay.");
-    constexpr bool kAmigo = damp::is_same_v<Primary, AMIGO>;
-    static_assert(
-        !kAmigo,
-        "AMIGO tunes on the dead time L > 0, and a Smith predictor's primary sees the delay-free plant (L = 0): "
-        "SIMC{.tau_c = ...} tunes it, or give the gains you have, Parallel{...} or Standard{...}."
-    );
-    constexpr bool kPrimary = kAmigo || detail::is_simc<Primary> || detail::is_pid_gain_form<Primary>;
-    static_assert(
-        kPrimary,
-        "A Smith predictor's primary is the argument after the model, Ts and the delay: SIMC{.tau_c = ...} on the delay-free plant, "
-        "or the gains you have, Parallel{...} or Standard{...}. Its options follow it, smith_predictor(model, Ts, delay, primary, opts...); "
-        "the form without a primary (SIMC's PI, tau_c = tau) takes none."
-    );
-    constexpr bool kSecondDelay = detail::option_count<kind::InputDelay, Opts...> > 0;
-    static_assert(
-        !kSecondDelay,
-        "A Smith predictor's delay is its third argument, smith_predictor(model, Ts, InputDelay<N>{theta}, primary, opts...): "
-        "its primary is tuned on the delay-free plant and takes none."
-    );
-    const T        seconds = detail::channel_seconds<T>(delay.seconds, 0);
-    constexpr bool kPointed = detail::option_count<kind::OperatingPoint, Opts...> > 0;
-    if constexpr (kAmigo || !kPrimary || kSecondDelay) {
-        static_cast<void>(primary); // the message says why: nothing further
-        (static_cast<void>(opts), ...);
-        return SmithPredictorResult<T, N, detail::part_if(kPointed, Holds::point)>{};
-    } else if constexpr (detail::is_pid_gain_form<Primary> && kPointed) {
-        // The gains refuse a point of their own (no plant): the point is the model's, the FOPDT's, and the PID's options the rest.
-        detail::check_siso_options<detail::smith_predictor_options, Opts...>();
-        if constexpr (detail::check_model_point<detail::PidModel::step_test, Opts...>()) {
-            const auto gains = detail::pid_with(Ts, [&](const detail::PIDOptions<T>& /*o*/) { return detail::pid_gains_tuning(primary); }, opts...);
-            return detail::smith_result<N>(detail::pid_about(gains, detail::pid_model_point<T>(opts...)), model, seconds, Ts);
-        } else {
-            return SmithPredictorResult<T, N, detail::part_if(kPointed, Holds::point)>{};
-        }
-    } else if constexpr (detail::is_pid_gain_form<Primary>) {
-        return detail::smith_result<N>(pid(primary, Ts, opts...), model, seconds, Ts);
+    if constexpr (detail::option_count<kind::Require, Opts...> > 0) {
+        detail::at_most_one<kind::Require, detail::option_count<kind::Require, Opts...>>();
+        const auto design = [&](const auto&... rest) { return detail::smith_design(model, Ts, delay, primary, rest...); };
+        const auto res = detail::call_without<kind::Require>(design, opts...);
+        return detail::required(detail::fopdt_lag(model), res, delay, detail::the<kind::Require>(opts...)); // the loop the predictor runs, its delay in N states
     } else {
-        return detail::smith_result<N>(pid(FOPDT<T>{.K = model.K, .L = T{0}, .tau = model.tau}, Ts, primary, opts...), model, seconds, Ts);
+        return detail::smith_design(model, Ts, delay, primary, opts...);
     }
 }
 

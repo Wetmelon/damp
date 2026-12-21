@@ -381,7 +381,7 @@ constexpr ADRCResult<NX, T> adrc_of(const ADRCGains<T>& gains, T Ts, const Opts&
 template<size_t NX, typename T, typename... Opts>
 constexpr ADRCResult<NX, T> adrc(const ADRCGains<T>& gains, T Ts, const Opts&... opts) {
     static_assert(
-        detail::option_count<kind::Require, Opts...> == 0,
+        detail::asks_no_margins<Opts...>,
         "An ADRC designed without a plant has no loop for a Require to check: give it the plant, adrc(plant, Ts, ADRCGains{...}, Require{...}), or measure "
         "its loop on one with design::loop_margins(plant, res)."
     );

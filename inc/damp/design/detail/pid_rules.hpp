@@ -22,6 +22,7 @@
 #include "damp/controllers/pid.hpp"
 #include "damp/design/detail/sampled_loop.hpp"
 #include "damp/design/detail/shown_modes.hpp"
+#include "damp/design/fopdt.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
@@ -149,33 +150,43 @@ template<typename T>
 }
 
 /**
- * @brief The AMIGO PI from a relay test's ultimate point (K_u, T_u) and the static gain K
+ * @brief The FOPDT with the static gain @p K and the ultimate point (@p Ku, @p Tu), the model
+ *        AMIGO assumes on a relay test's Ultimate
  *
- * Recovers the FOPDT model that has the same static gain and the same ultimate point, then applies
- * amigo_pi. With ω_u = 2π/T_u, |P(jω_u)| = K/√(1 + ω_u²τ²) = 1/K_u and arg P(jω_u) = −π give
+ * With ω_u = 2π/T_u, |P(jω_u)| = K/√(1 + ω_u²τ²) = 1/K_u and arg P(jω_u) = −π give
  * @f[
  *   \tau = \frac{\sqrt{(K K_u)^2 - 1}}{\omega_u}, \qquad L = \frac{\pi - \arctan(\omega_u \tau)}{\omega_u} .
  * @f]
- * A relay test measures |P|, so the plant is taken as direct-acting (K > 0).
- *
- * Refused with invalid_parameter if K, K_u or T_u is not finite and positive, or K·K_u ≤ 1 (no
- * FOPDT has that ultimate point: K = 0, the static gain not known, is refused here).
+ * A relay test measures |P|, so the plant is taken as direct-acting (K > 0). nullopt if K, K_u or
+ * T_u is not finite and positive, or K·K_u ≤ 1 (no FOPDT has that ultimate point: K = 0, the static
+ * gain not known, is refused here).
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §7.6 (AMIGO PI)
  */
 template<typename T>
-[[nodiscard]] constexpr PIDTuning<T> amigo_from_ultimate(T K, T Ku, T Tu) {
+[[nodiscard]] constexpr damp::optional<FOPDT<T>> fopdt_through_ultimate(T K, T Ku, T Tu) {
     if (!damp::finite_positive(K) || !damp::finite_positive(Ku) || !damp::finite_positive(Tu)) {
-        return pid_invalid<T>();
+        return damp::nullopt;
     }
     const T wu = (T{2} * damp::numbers::pi_v<T>) / Tu;
     const T prod = K * Ku;
     if (!damp::isfinite(prod) || !(prod > T{1})) {
-        return pid_invalid<T>(); // no FOPDT has this ultimate point
+        return damp::nullopt; // no FOPDT has this ultimate point
     }
     const T tau = damp::sqrt((prod * prod) - T{1}) / wu;
-    const T L = (damp::numbers::pi_v<T> - damp::atan(wu * tau)) / wu;
-    return amigo_pi(K, L, tau);
+    return FOPDT<T>{.K = K, .L = (damp::numbers::pi_v<T> - damp::atan(wu * tau)) / wu, .tau = tau};
+}
+
+/**
+ * @brief The AMIGO PI from a relay test's ultimate point (K_u, T_u) and the static gain K: amigo_pi
+ *        on the FOPDT with the same static gain and ultimate point (fopdt_through_ultimate)
+ *
+ * Refused with invalid_parameter where fopdt_through_ultimate finds no FOPDT.
+ */
+template<typename T>
+[[nodiscard]] constexpr PIDTuning<T> amigo_from_ultimate(T K, T Ku, T Tu) {
+    const auto m = fopdt_through_ultimate(K, Ku, Tu);
+    return m ? amigo_pi(m->K, m->L, m->tau) : pid_invalid<T>();
 }
 
 // ============================================================================

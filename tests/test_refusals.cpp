@@ -208,4 +208,14 @@ TEST_SUITE("Refusals") {
         const KalmanNoise<2, 0> no_readings{.Q = diag(0.1, 0.1)}; // an ExtendedKalmanFilter's: R has no entries
         CHECK(no_readings.Q(1, 1) == doctest::Approx(0.1));
     }
+
+    TEST_CASE("a Require needs a loop to check: none on gains, a spec, or a design without a plant, and on an Ultimate with AMIGO alone") {
+        CHECK(detail::asks_no_margins<>);
+        CHECK(detail::asks_no_margins<Filter, Handover>);
+        CHECK(!detail::asks_no_margins<Require>);
+        CHECK(!detail::asks_no_margins<Handover, Require>);
+        CHECK(detail::ultimate_require_fits<AMIGO, Require>);
+        CHECK(detail::ultimate_require_fits<LoopShape<double>>);
+        CHECK(!detail::ultimate_require_fits<LoopShape<double>, Require>);
+    }
 }

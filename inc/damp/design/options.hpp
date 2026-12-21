@@ -262,6 +262,30 @@ template<typename Kind, typename Default, typename... Opts>
     }
 }
 
+/** @brief None of @p Opts is a Require: what a design without a loop to check (no plant, or gains alone) takes. */
+template<typename... Opts>
+inline constexpr bool asks_no_margins = option_count<kind::Require, Opts...> == 0;
+
+/** @brief @p f called with no options left: the end of call_without's walk. */
+template<typename Kind, typename F>
+[[nodiscard]] constexpr auto call_without(const F& f) {
+    return f();
+}
+
+/**
+ * @brief @p f called with @p opts but those of the kind @p Kind, in their order: a design that reads
+ *        that kind itself forwards the rest to the design it wraps.
+ */
+template<typename Kind, typename F, typename O, typename... Rest>
+[[nodiscard]] constexpr auto call_without(const F& f, const O& first, const Rest&... rest) {
+    if constexpr (OptionOf<O, Kind>) {
+        static_cast<void>(first);
+        return call_without<Kind>(f, rest...);
+    } else {
+        return call_without<Kind>([&f, &first](const auto&... kept) { return f(first, kept...); }, rest...);
+    }
+}
+
 /** @brief @p Kind is a filter spec's: a KalmanNoise, ObserverPoles, or an ObserverGain. */
 template<typename Kind>
 inline constexpr bool filter_kind = damp::is_same_v<Kind, kind::KalmanNoise> || damp::is_same_v<Kind, kind::ObserverPoles> || damp::is_same_v<Kind, kind::ObserverGain>;

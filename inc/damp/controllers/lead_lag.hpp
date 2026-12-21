@@ -44,6 +44,7 @@
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/handover.hpp" // IWYU pragma: export
+#include "damp/design/margins.hpp"  // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
@@ -254,8 +255,8 @@ private:
 
 namespace detail {
 
-/** @brief The options a lead-lag design takes: an InputDelay on a continuous plant alone (lead_lag_on_plant). */
-using lead_lag_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::Handover, kind::InputDelay>;
+/** @brief The options a lead-lag design takes: an InputDelay on a continuous plant alone (lead_lag_on_plant), and a Require on a plant alone. */
+using lead_lag_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::Handover, kind::InputDelay, kind::Require>;
 
 /** @brief The spec design::lead takes after the plant (and Ts). */
 using lead_spec = spec_set<kind::LeadSpec>;
@@ -346,7 +347,13 @@ template<size_t NS, typename T, typename... Opts>
 template<typename T, size_t NS, typename... Opts>
 [[nodiscard]] constexpr lead_lag_result_t<T, NS, Opts...> lead_lag_deployed(const damp::array<ZeroPoleGain<T>, NS>& sections, T Ts, const Opts&... opts) {
     using Result = lead_lag_result_t<T, NS, Opts...>;
-    if constexpr (!lead_lag_delay_fits<Domain::plant, Opts...>()) {
+    constexpr bool kRequired = !asks_no_margins<Opts...>;
+    static_assert(
+        !kRequired,
+        "A lead-lag design from its spec or its gains alone is not fitted to a plant, so there is no loop for a Require to check: give it the plant, "
+        "design::lead(plant, kTs, LeadSpec{...}, Require{...}), or measure its loop on one with design::loop_margins(plant, res)."
+    );
+    if constexpr (kRequired || !lead_lag_delay_fits<Domain::plant, Opts...>()) {
         return Result{}; // the message says why: nothing further
     } else {
         check_siso_options<lead_lag_options, Opts...>();
@@ -464,8 +471,8 @@ using lead_lag_plant_scalar_t = lead_lag_plant_traits<P>::scalar;
  *        the slot's message for another, and the TransferFunction's realization
  */
 template<typename Specs, size_t NS, Domain D, typename P, typename T, typename Spec, typename... Opts>
-[[nodiscard]] constexpr lead_lag_result_t<T, NS, Opts...> lead_lag_plant_form(const P& plant, T Ts, const Spec& spec, const Opts&... opts) {
-    using Result = lead_lag_result_t<T, NS, Opts...>;
+[[nodiscard]] constexpr required_t<lead_lag_result_t<T, NS, Opts...>, 1, T, Opts...> lead_lag_plant_form(const P& plant, T Ts, const Spec& spec, const Opts&... opts) {
+    using Result = required_t<lead_lag_result_t<T, NS, Opts...>, 1, T, Opts...>;
     if constexpr (!Specs::template check<Spec>() || !lead_lag_delay_fits<D, Opts...>()) {
         static_cast<void>(plant);
         static_cast<void>(Ts);
@@ -477,13 +484,13 @@ template<typename Specs, size_t NS, Domain D, typename P, typename T, typename S
         const T    wc = static_cast<T>(spec.wc);
         const auto place = [&spec](T w) { return sections_of<T>(spec, w); };
         if constexpr (!lead_lag_plant_traits<P>::realized) {
-            return lead_lag_on_plant<NS>(plant, Ts, D, wc, place, opts...);
+            return required(plant, lead_lag_on_plant<NS>(plant, Ts, D, wc, place, opts...), opts...);
         } else {
             const auto sys = plant.to_state_space();
             if (!sys) {
                 return refused<Result>(DesignStatus::invalid_parameter); // den[0] = 0
             }
-            return lead_lag_on_plant<NS>(*sys, Ts, D, wc, place, opts...);
+            return required(*sys, lead_lag_on_plant<NS>(*sys, Ts, D, wc, place, opts...), opts...);
         }
     }
 }
@@ -584,7 +591,7 @@ template<typename T = double, typename... Opts>
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
     requires detail::LeadLagPlant<P, detail::Domain::plant> && (!damp::is_arithmetic_v<Spec>)
-[[nodiscard]] constexpr detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 1, Opts...> lead(const P& plant, const Spec& spec = Spec{}, const Opts&... opts) {
+[[nodiscard]] constexpr detail::required_t<detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 1, Opts...>, 1, detail::lead_lag_plant_scalar_t<P>, Opts...> lead(const P& plant, const Spec& spec = Spec{}, const Opts&... opts) {
     return detail::lead_lag_plant_form<detail::lead_spec, 1, detail::Domain::plant>(plant, detail::lead_lag_plant_scalar_t<P>{0}, spec, opts...);
 }
 
@@ -623,7 +630,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
     requires detail::LeadLagPlant<P, detail::Domain::sampled>
-[[nodiscard]] constexpr detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 1, Opts...>
+[[nodiscard]] constexpr detail::required_t<detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 1, Opts...>, 1, detail::lead_lag_plant_scalar_t<P>, Opts...>
 lead(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
     return detail::lead_lag_plant_form<detail::lead_spec, 1, detail::Domain::sampled>(plant, Ts, spec, opts...);
 }
@@ -720,7 +727,7 @@ template<typename T = double, typename... Opts>
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
     requires detail::LeadLagPlant<P, detail::Domain::plant> && (!damp::is_arithmetic_v<Spec>)
-[[nodiscard]] constexpr detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 1, Opts...> lag(const P& plant, const Spec& spec = Spec{}, const Opts&... opts) {
+[[nodiscard]] constexpr detail::required_t<detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 1, Opts...>, 1, detail::lead_lag_plant_scalar_t<P>, Opts...> lag(const P& plant, const Spec& spec = Spec{}, const Opts&... opts) {
     return detail::lead_lag_plant_form<detail::lag_spec, 1, detail::Domain::plant>(plant, detail::lead_lag_plant_scalar_t<P>{0}, spec, opts...);
 }
 
@@ -759,7 +766,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
     requires detail::LeadLagPlant<P, detail::Domain::sampled>
-[[nodiscard]] constexpr detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 1, Opts...>
+[[nodiscard]] constexpr detail::required_t<detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 1, Opts...>, 1, detail::lead_lag_plant_scalar_t<P>, Opts...>
 lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
     return detail::lead_lag_plant_form<detail::lag_spec, 1, detail::Domain::sampled>(plant, Ts, spec, opts...);
 }
@@ -885,7 +892,7 @@ template<typename T = double, typename... Opts>
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
     requires detail::LeadLagPlant<P, detail::Domain::plant> && (!damp::is_arithmetic_v<Spec>)
-[[nodiscard]] constexpr detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 2, Opts...> lead_lag(const P& plant, const Spec& spec = Spec{}, const Opts&... opts) {
+[[nodiscard]] constexpr detail::required_t<detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 2, Opts...>, 1, detail::lead_lag_plant_scalar_t<P>, Opts...> lead_lag(const P& plant, const Spec& spec = Spec{}, const Opts&... opts) {
     return detail::lead_lag_plant_form<detail::lead_lag_spec, 2, detail::Domain::plant>(plant, detail::lead_lag_plant_scalar_t<P>{0}, spec, opts...);
 }
 
@@ -924,7 +931,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
     requires detail::LeadLagPlant<P, detail::Domain::sampled>
-[[nodiscard]] constexpr detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 2, Opts...>
+[[nodiscard]] constexpr detail::required_t<detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 2, Opts...>, 1, detail::lead_lag_plant_scalar_t<P>, Opts...>
 lead_lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
     return detail::lead_lag_plant_form<detail::lead_lag_spec, 2, detail::Domain::sampled>(plant, Ts, spec, opts...);
 }
