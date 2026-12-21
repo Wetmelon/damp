@@ -9,6 +9,10 @@ and [known limitations](docs/known_limitations.md)).
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-21
+
+0.7.0 gives the LQ laws, the linear filters, the MPC, and the MHE one shape value each in place of a positional size list, moves `Law` to `damp/law.hpp`, and adds `BrysonWeights`, the PID about an operating point, an `InitialEstimate` on every estimator, and float filters that settle to their DC gain. Most breaks change only how a runtime type is written out: [docs/migrating_0.7.md](docs/migrating_0.7.md) lists each.
+
 ### Added
 
 - `mat::block<R, C>(m, r, c)`, `damp::as<U>(x)`, `mat::segment<N>(v, i)`, and the other free forms of the member templates call them in a template without `.template`.
@@ -784,6 +788,7 @@ Runtime controllers and estimators default to `float`; design synthesis defaults
 
 See [docs/known_limitations.md](docs/known_limitations.md).
 
+[0.7.0]: https://github.com/Wetmelon/damp/releases/tag/v0.7.0
 [0.6.1]: https://github.com/Wetmelon/damp/releases/tag/v0.6.1
 [0.6.0]: https://github.com/Wetmelon/damp/releases/tag/v0.6.0
 [0.5.2]: https://github.com/Wetmelon/damp/releases/tag/v0.5.2
