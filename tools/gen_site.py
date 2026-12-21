@@ -347,7 +347,7 @@ TOPIC_ORDER = {
                          "Actuators", "IEC 61131-3 blocks", "Encoder decoding"],
 }
 # The opt-in topics and their categories of options and specs that llms-full.txt leaves out for its size; llms.txt links their pages.
-LEFT_OUT = {"Robot kinematics", "Robot arms", "Robot arm specs"}
+LEFT_OUT = {"Trajectories", "Robot kinematics", "Robot arms", "Robot arm specs"}
 # What a design's name stands for, beside it in the sidebar where the name alone says nothing.
 PLAIN_NAMES = {
     "mpc": "model-predictive", "pr": "proportional-resonant", "smc": "sliding mode", "stsmc": "super-twisting", "adrc": "disturbance rejection",
