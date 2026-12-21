@@ -63,7 +63,11 @@ struct [[nodiscard]] ScheduleResult {
     DesignStatus            status{DesignStatus::not_converged}; ///< ok, a failed point's own status, invalid_parameter for the points, or not_schedulable
     size_t                  failed_point{NP};                    ///< The index of the point that failed or differs from point 0 (NP: none)
 
-    /** @brief The table with its points and every design in another scalar. */
+    /**
+     * @brief The table with its points and every design in another scalar: failed with
+     *        `invalid_parameter` at the first point that is not finite in U or not above the one
+     *        before it there, two points U does not tell apart
+     */
     template<typename U>
     [[nodiscard]] constexpr ScheduleResult<damp::remove_cvref_t<decltype(damp::as<U>(damp::declval<const Design&>()))>, NP, U> as() const {
         ScheduleResult<damp::remove_cvref_t<decltype(damp::as<U>(damp::declval<const Design&>()))>, NP, U> out{};
@@ -74,6 +78,16 @@ struct [[nodiscard]] ScheduleResult {
         out.success = success;
         out.status = status;
         out.failed_point = failed_point;
+        if (success) {
+            for (size_t i = 0; i < NP; ++i) {
+                if (!damp::isfinite(out.points(i)) || (i > 0 && !(out.points(i) > out.points(i - 1)))) { // both finite: the comparison is of numbers
+                    out.success = false;
+                    out.status = DesignStatus::invalid_parameter; // two points that U does not tell apart, or one past its range
+                    out.failed_point = i;
+                    break;
+                }
+            }
+        }
         return out;
     }
 };
@@ -108,6 +122,23 @@ concept schedulable_design = requires { typename schedule_family<Design>::templa
 template<size_t N, typename T>
 [[nodiscard]] constexpr bool same_box(const Bounds<N, T>& a, const Bounds<N, T>& b) {
     return a.lower == b.lower && a.upper == b.upper;
+}
+
+/**
+ * @brief Whether two demand limits are the same: the state, each cap's box, its own terms, and the
+ *        cap around it. What a limit takes of K is formed again from the gain in force, so a table
+ *        whose limits are the same blends only K.
+ */
+template<size_t N, typename T, size_t C>
+[[nodiscard]] constexpr bool same_demand(const DemandTerms<N, T, C>& a, const DemandTerms<N, T, C>& b) {
+    bool same = a.state == b.state && same_box(a.lim, b.lim);
+    for (size_t c = 0; c < C; ++c) {
+        same = same && a.parent(c) == b.parent(c);
+        for (size_t j = 0; j < N; ++j) {
+            same = same && a.own(c, j) == b.own(c, j);
+        }
+    }
+    return same;
 }
 
 /** @brief a + t·(b − a), entry by entry: where a and b are equal, a exactly. */
@@ -492,15 +523,14 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
     }
 
     /**
-     * @brief Whether @p a and @p b agree in their sample period, their limits (and have no demand
-     *        limit), their integrated outputs, their tracking time, their pairing, their handover, and
-     *        their filter's (filter_schedule::same_rest)
+     * @brief Whether @p a and @p b agree in their sample period, their limits (a demand limit's
+     *        caps too), their integrated outputs, their tracking time, their pairing, their handover,
+     *        and their filter's (filter_schedule::same_rest)
      */
     [[nodiscard]] static constexpr bool same_rest(const Design& a, const Design& b) {
-        using Demand = decltype(a.limits.demand);
         bool same = a.Ts == b.Ts && same_box(a.limits.actuator, b.limits.actuator) && same_box(a.limits.actuator_rate, b.limits.actuator_rate)
                  && same_box(a.limits.integral, b.limits.integral) && same_box(a.limits.disturbance, b.limits.disturbance)
-                 && a.limits.demand.state == Demand::none && b.limits.demand.state == Demand::none;
+                 && same_demand(a.limits.demand, b.limits.demand);
         if constexpr (Design::kIntegral) {
             same = same && a.integral.Ci == b.integral.Ci && a.integral.Ci_x == b.integral.Ci_x && a.integral.Ci_u == b.integral.Ci_u
                 && a.integral.step == b.integral.step && a.tracking_time == b.tracking_time
@@ -656,14 +686,42 @@ template<typename T, typename D, size_t NP, typename U>
     }
     for (size_t i = 0; i + 1 < NP; ++i) {
         const T span = t.points(i + 1) - t.points(i);
-        t.inv_span(i) = damp::finite_positive(span) ? T{1} / span : T{0}; // the design checked them in its scalar: 0 where T loses the gap
+        t.inv_span(i) = damp::finite_positive(span) ? T{1} / span : T{0}; // 0 where T loses the gap: a table that does is refused (table_status_in)
     }
     return t;
 }
 
-/** @brief The `constexpr` table @p Table's gains in @p T, a constant of the type: `Law<kTable, T>`'s. */
+/**
+ * @brief Whether the table @p res runs in @p T: its own status, or `invalid_parameter` where two of
+ *        its points collide in T (or one is not finite there), whose segment would have no span
+ */
+template<typename T, typename D, size_t NP, typename U>
+[[nodiscard]] constexpr design::DesignStatus table_status_in(const design::ScheduleResult<D, NP, U>& res) {
+    if (!res.success) {
+        return res.status;
+    }
+    for (size_t i = 0; i < NP; ++i) {
+        const T at = static_cast<T>(res.points(i));
+        if (!damp::isfinite(at) || (i > 0 && !(at > static_cast<T>(res.points(i - 1))))) { // both finite: the comparison is of numbers
+            return design::DesignStatus::invalid_parameter;
+        }
+    }
+    return design::DesignStatus::ok;
+}
+
+/**
+ * @brief The `constexpr` table @p Table's gains in @p T, a constant of the type: `Law<kTable, T>`'s.
+ *        A table that does not run in T (table_status_in) does not compile, the error naming its
+ *        status.
+ */
 template<const auto& Table, typename T>
-inline constexpr auto schedule_table_in = gain_table_of<T>(Table);
+inline constexpr auto schedule_table_in = [] {
+    const design::DesignStatus status = table_status_in<T>(Table);
+    if (status != design::DesignStatus::ok) {
+        refuse_failed_design(status); // two points T does not tell apart: Law<kTable, T> does not compile
+    }
+    return gain_table_of<T>(Table);
+}();
 
 /** @brief A design whose structure holds every point's of the `constexpr` table @p Table: the live law of `Law<kTable, T>` runs on it. */
 template<const auto& Table>
@@ -720,8 +778,8 @@ using ::damp::detail::schedule_family;
  * @par Errors
  * - `invalid_parameter`: a point is not finite, or not above the one before it.
  * - `not_schedulable`: a design differs from point 0's in more than its gains: its sample period,
- *   its limits, its handover, the outputs its integrators read, or a filter's operating point or
- *   start, or it has a demand limit, which a table does not interpolate yet.
+ *   its limits (a demand limit's caps too), its handover, the outputs its integrators read, or a
+ *   filter's operating point or start.
  * - Any other status: the design at `failed_point` failed with it.
  *
  * @note Compare with MATLAB®'s Varying PID Controller block fed by lookup tables, and its LPV System
@@ -826,15 +884,17 @@ public:
     /**
      * @brief Runs a table of `design::schedule`, in any scalar, at its first point.
      *
-     * A failed table does not compile when it is constant-evaluated, the error naming its status, and
-     * at run time leaves `valid()` false.
+     * A failed table, or one with two points the runtime's scalar does not tell apart, does not
+     * compile when it is constant-evaluated, the error naming its status (`invalid_parameter` for the
+     * points), and at run time leaves `valid()` false.
      */
     template<typename D, typename U>
         requires damp::is_same_v<detail::design_in<D, T>, Design>
     constexpr Scheduled(const design::ScheduleResult<D, NP, U>& res) // NOLINT(google-explicit-constructor): assign-from-design
         : Live(start(res)), table_(table_of(res)), p_(static_cast<T>(res.points(0))) {
-        if (!res.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(res.status); // constant-evaluated (constinit / constexpr): a failed table does not compile
+        const design::DesignStatus status = detail::table_status_in<T>(res);
+        if (status != design::DesignStatus::ok && damp::is_constant_evaluated()) {
+            detail::refuse_failed_design(status); // constant-evaluated (constinit / constexpr): a failed table does not compile
         }
     }
 
@@ -881,12 +941,13 @@ public:
      *
      * Absent on `Law<kTable, T>`, whose table is constants of the type.
      *
-     * @return false, nothing changed, for a failed table or gains the live law refuses
+     * @return false, nothing changed, for a failed table, one with two points the runtime's scalar
+     *         does not tell apart, or gains the live law refuses
      */
     template<typename D, typename U>
         requires(!Table::constant && damp::is_same_v<detail::design_in<D, T>, Design>)
     [[nodiscard]] constexpr bool set_gains(const design::ScheduleResult<D, NP, U>& res) {
-        if (!res.success) {
+        if (detail::table_status_in<T>(res) != design::DesignStatus::ok) {
             return false;
         }
         if (!Live::valid()) {
@@ -904,10 +965,10 @@ public:
     }
 
 private:
-    /** @brief The live law at the table's first point: built from its design, or not valid() for a failed table. */
+    /** @brief The live law at the table's first point: built from its design, or not valid() for a table that does not run in T. */
     template<typename D, typename U>
     [[nodiscard]] static constexpr Live start(const design::ScheduleResult<D, NP, U>& res) {
-        if (!res.success) {
+        if (detail::table_status_in<T>(res) != design::DesignStatus::ok) {
             return Live{};
         }
         return Live(damp::as<T>(res.designs[0]));

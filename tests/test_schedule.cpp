@@ -92,6 +92,17 @@ static constexpr auto kLqgiFarTable = design::schedule({0.0, 2.0}, [](double p) 
     return design::state_feedback(plant_at(p), design::LQRCost{.Q = 1.0, .R = 1.0}, design::KalmanNoise{.Q = 0.01, .R = 0.1}, design::IntegralAction{.Q = 2.0}, lq_point_at(p));
 });
 
+// A double integrator whose input gain moves with the point, its LQR capped in what the position asks of the speed
+constexpr StateSpace<2, 1, 1, double, 2, 1> axis_at(double p) {
+    return StateSpace<2, 1, 1, double, 2, 1>{.A = Matrix{{1.0, 0.1}, {0.0, 1.0}}, .B = Matrix{{0.0}, {0.1 * (1.0 + p)}}, .C = Matrix{{1.0, 0.0}}, .Ts = 0.1};
+}
+
+constexpr auto capped_at(double p, double cap) {
+    return design::state_feedback(axis_at(p), design::LQRCost{.Q = Matrix{{4.0, 0.0}, {0.0, 1.0}}, .R = 1.0}, design::DemandLimit{.state = 1, .outer = {0}, .lower = -cap, .upper = cap});
+}
+
+static constexpr auto kCappedTable = design::schedule({0.0, 1.0}, [](double p) { return capped_at(p, 0.5); });
+
 /** @brief @p v as a sensor hands it over: read back from memory the compiler cannot see through. */
 template<typename T>
 T handed_over(T v) {
@@ -333,6 +344,40 @@ TEST_SUITE("Gain scheduling") {
         CHECK(within_ulps(law.estimator.state()(0), before(0), T{4}));
         const T u = law.step(ColVec{handed_over(p.y(0))}, ColVec{handed_over(p.y(0))});
         CHECK(damp::isfinite(u));
+    }
+
+    TEST_CASE_TEMPLATE("A scheduled LQR with a demand limit at a grid point is the point's own law", T, double, float) {
+        static_assert(kCappedTable.success);
+        constexpr auto moving = design::schedule({0.0, 1.0}, [](double p) { return capped_at(p, 0.5 + p); });
+        static_assert(!moving.success && moving.status == design::DesignStatus::not_schedulable && moving.failed_point == 1);
+
+        Law<kCappedTable, T>  law;
+        static constexpr auto kAt1 = capped_at(1.0, 0.5);
+        Law<kAt1, T>          own;
+        REQUIRE(law.set_schedule(T{1}));
+        for (int k = 0; k < 10; ++k) {
+            const ColVec<2, T> x{static_cast<T>(3.0 - (0.5 * k)), static_cast<T>(0.1 * k)}; // far enough that the cap holds
+            CHECK(within_ulps(law.step(x), own.step(x), T{16}, T{1}));
+        }
+    }
+
+    TEST_CASE("Grid points that float does not tell apart are refused in float") {
+        // 1 and 1 + 1e-9 are two points in double and one in float
+        static constexpr auto kClose = design::schedule({0.0, 1.0, 1.0 + 1e-9}, pi_at);
+        static_assert(kClose.success);
+        constexpr auto in_float = kClose.as<float>();
+        static_assert(!in_float.success && in_float.status == design::DesignStatus::invalid_parameter && in_float.failed_point == 2);
+        static_assert(kClose.as<double>().success);
+
+        // a runtime in float built from the double table does not run, and takes no such table; Law<kClose, float> does not compile
+        Law<kClose, double>::Dense in_double{kClose};
+        CHECK(in_double.valid());
+        Law<kPiTable, float>::Dense dense{kClose}; // the same type: a table of three PIs in float
+        CHECK_FALSE(dense.valid());
+        Law<kPiTable, float>::Dense other{kPiTable};
+        REQUIRE(other.valid());
+        CHECK_FALSE(other.set_gains(kClose));
+        CHECK(other.set_gains(kPiTable));
     }
 
     TEST_CASE("The spellings of a scheduled law") {
