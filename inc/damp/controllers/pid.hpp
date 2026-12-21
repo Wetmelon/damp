@@ -842,7 +842,7 @@ using ::damp::detail::pid_gain_set;
  *
  * The move is from the law's share of the input applied last tick: its last command, `u_sat − u_ff`
  * after a `back_calculate`, or the u a `track` handed over from. After construction and `reset()`
- * it is from 0.
+ * it is from 0, or from the point's u on a design about an operating point.
  *
  * @par Changing gains and limits
  * Read the gains or the limits, change them, and set them. They take effect at the next tick:
@@ -1027,6 +1027,7 @@ public:
             k_.set.point = detail::pid_point_of<GainSet, T>(r);
             k_.set.fade = detail::pid_fade_of<GainSet, T>(r);
         }
+        rest();
         if constexpr (kIntegralLimitHeld) {
             hold_integral(i_.lim); // the design's limits, absolute, and less u_op the box I is clamped into
         }
@@ -1239,7 +1240,7 @@ public:
     /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
-    /** @brief Clears the integral, the derivative, and the last command, and keeps the gains and the limits. The next move is from 0. */
+    /** @brief Clears the integral, the derivative, and the last command, and keeps the gains and the limits. The next move is from 0, or from the point's u about an operating point. */
     constexpr void reset() {
         if constexpr (kI) {
             i_.value = T{0};
@@ -1250,7 +1251,7 @@ public:
             d_.value = T{0};
             d_.first = true;
         }
-        cmd_.reset();
+        rest();
         set_period(T{0});
         if constexpr (kHO) {
             fade_.clear();
@@ -1717,6 +1718,15 @@ private:
     }
 
     // ---- the operating point ------------------------------------------------------------
+
+    /** @brief The command's record at rest: the first move is from u_op about an operating point, from 0 without one. */
+    constexpr void rest() {
+        if constexpr (kPoint) {
+            cmd_.reset(k_->point.u);
+        } else {
+            cmd_.reset();
+        }
+    }
 
     /** @brief The command @p u as the terms make it up: less u_op, formed once, about an operating point; as it is without one. */
     [[nodiscard]] constexpr T from_point(T u) const {

@@ -37,6 +37,8 @@ and [known limitations](docs/known_limitations.md)).
 ### Fixed
 
 - `sim::smooth` gives a plant with a delay state (an `InputDelay`, an `OutputDelay`) the same estimate whatever order its states are in; with the delay state ahead of the states it drives, the smoothed delay state came out several times too large, with `success` true.
+- A PID about an operating point with an `ActuatorRateLimits` starts its first move from the point's u, as an LQ law does, where it ramped up from 0 after construction and `reset()`; `last_command()` reads the point's u there, on a `SmithPredictor` too.
+- `Cascade` and `SwitchedController` of laws about an operating point start from its u, where an inner command on its limit at the first tick wound the outer law toward 0.
 - `set_operating_point` on a filter (`FixedGainObserver`, `KalmanFilter`, `MHE`) or a law on one keeps the estimate where it was in float under fast-math, where it rounded it at the point's resolution, up to 2.4e-4 at a point of 4096.
 - An LQ law built from a design whose filter has a matrix entry that is not finite is not `valid()`, as its filter is not; it used to run on that filter.
 

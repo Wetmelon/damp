@@ -585,7 +585,7 @@ public:
     template<size_t M, Holds Parts>
         requires(M <= N)
     constexpr SmithPredictor(const Primary& primary, const design::SmithPredictorResult<T, M, Parts>& model)
-        : primary_(primary), valid_(model.success && take(model.a, model.b, model.b_fresh, model.b_stale, model.delay_samples)) {
+        : primary_(primary), u_cmd_(primary_.last_command()), valid_(model.success && take(model.a, model.b, model.b_fresh, model.b_stale, model.delay_samples)) {
         static_assert(
             !detail::has(Parts, Holds::point) || kPoint,
             "The design is about an operating point, which this primary does not hold: give a primary about it, "
@@ -738,7 +738,7 @@ public:
         head_ = 0;
         y_hat_ = T{0};
         y_delayed_ = T{0};
-        u_cmd_ = T{0};
+        u_cmd_ = primary_.last_command(); // at rest: 0, or u_op about a point
     }
 
     /**

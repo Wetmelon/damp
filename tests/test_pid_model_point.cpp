@@ -199,6 +199,7 @@ TEST_SUITE("Smith predictor about an operating point") {
 
     TEST_CASE("At the point the command is u_op, and the accessors are absolute") {
         SmithPredictor law{kSmithFar.as<float>()};
+        CHECK(law.last_command() == 4096.0f);
         CHECK(law.model_output() == 4096.0f);
         CHECK(law.delayed_model_output() == 4096.0f);
         CHECK(law.step(4096.0f, 4096.0f) == doctest::Approx(4096.0f));
@@ -210,6 +211,7 @@ TEST_SUITE("Smith predictor about an operating point") {
         CHECK(law.model_output() < 4096.0f); // the model follows the input applied, below u_op
         law.back_calculate(4092.0f);
         law.reset();
+        CHECK(law.last_command() == 4096.0f);
         CHECK(law.model_output() == 4096.0f);
         CHECK(law.step(4096.0f, 4096.0f) == doctest::Approx(4096.0f));
     }

@@ -141,7 +141,10 @@ public:
      * Under constant evaluation, two laws whose periods differ (a `Law<kRes, T>` of each) do not
      * compile: give the ratio, `design::InnerTicks{N}`. At run time they leave `valid()` false.
      */
-    constexpr Cascade() { refuse_if_unpaced(); }
+    constexpr Cascade() {
+        rest();
+        refuse_if_unpaced();
+    }
 
     /**
      * @brief Runs the outer law @p outer around the inner law @p inner, both on every tick.
@@ -151,6 +154,7 @@ public:
      */
     constexpr Cascade(const Outer& outer, const Inner& inner)
         : outer_(outer), inner_(inner) {
+        rest();
         refuse_if_unpaced();
     }
 
@@ -163,6 +167,7 @@ public:
      */
     constexpr explicit Cascade(design::InnerTicks ticks)
         : per_outer_(ticks.per_outer_tick) {
+        rest();
         refuse_if_unpaced();
     }
 
@@ -174,6 +179,7 @@ public:
      */
     constexpr Cascade(const Outer& outer, const Inner& inner, design::InnerTicks ticks)
         : outer_(outer), inner_(inner), per_outer_(ticks.per_outer_tick) {
+        rest();
         refuse_if_unpaced();
     }
 
@@ -310,10 +316,7 @@ public:
     constexpr void reset() {
         outer_.reset();
         inner_.reset();
-        r_held_ = T{0};
-        r_inner_ = T{0};
-        u_cmd_ = T{0};
-        applied_ = T{0};
+        rest();
         cut_ = false;
         tick_ = 0;
     }
@@ -332,6 +335,14 @@ public:
 
 private:
     // ---- the tick -----------------------------------------------------------------------
+
+    /** @brief The records of the last tick where the two laws rest: each one's last command, the point's u on a law about an operating point. */
+    constexpr void rest() {
+        r_inner_ = detail::last_command_of<T>(outer_);
+        r_held_ = r_inner_;
+        u_cmd_ = detail::last_command_of<T>(inner_);
+        applied_ = u_cmd_;
+    }
 
     /** @brief Whether this tick runs the outer law, and on to the next tick of the count. */
     [[nodiscard]] constexpr bool outer_tick() {
@@ -475,11 +486,13 @@ public:
     // ---- constructors -------------------------------------------------------------------
 
     /** @brief Constructs a switch of three default-constructed laws, the normal one active. */
-    constexpr SwitchedController() = default;
+    constexpr SwitchedController() { rest(); }
 
     /** @brief Switches between the laws @p n, @p e, and @p b, with the normal one active. */
     constexpr SwitchedController(const Normal& n, const Experiment& e, const Backup& b)
-        : normal_(n), experiment_(e), backup_(b) {}
+        : normal_(n), experiment_(e), backup_(b) {
+        rest();
+    }
 
     // ---- the mode -----------------------------------------------------------------------
 
@@ -645,8 +658,7 @@ public:
         normal_.reset();
         experiment_.reset();
         backup_.reset();
-        last_u_ = T{0};
-        applied_ = T{0};
+        rest();
         handover_ = false;
     }
 
@@ -662,6 +674,12 @@ public:
 
 private:
     // ---- the active law -----------------------------------------------------------------
+
+    /** @brief The records of the last tick where the active law rests: its last command, the point's u on a law about an operating point. */
+    constexpr void rest() {
+        on_active([&](const auto& law) { last_u_ = detail::last_command_of<T>(law); });
+        applied_ = last_u_;
+    }
 
     /** @brief Call @p f on the law of the active mode. */
     template<typename F>

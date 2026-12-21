@@ -70,6 +70,31 @@ TEST_SUITE("Cascade and SwitchedController") {
         static_assert(!SisoController<decltype(cas), double>);
     }
 
+    TEST_CASE("Cascade and SwitchedController of laws about an operating point start from its u") {
+        constexpr double                 Ts = 1e-3;
+        constexpr design::OperatingPoint op{.x = {20.0}, .u = {20.0}, .y = {20.0}};
+        constexpr StateSpace             fast{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}};
+        constexpr StateSpace             slow{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}};
+        // The inner command rests on its upper limit, so the first tick tells the outer law that it was held.
+        const auto inner = design::pid(fast, Ts, design::PolePlacement{.omega = 100.0}, op, design::ActuatorLimits{.lower = {-40.0}, .upper = {20.0}});
+        const auto outer = design::pid(slow, Ts, design::PolePlacement{.omega = 10.0}, op, design::AntiWindup{.tracking_time = 0.01});
+        REQUIRE(inner.success);
+        REQUIRE(outer.success);
+        Cascade<PIDController<double, PIDMode::PID, void, Holds::point>, PIDController<double, PIDMode::PID, void, Holds::point>, double> cas{outer, inner};
+        for (int run = 0; run < 2; ++run) {
+            CHECK(cas.last_command() == 20.0);
+            for (int k = 0; k < 5; ++k) { // at rest at the point: the command stays there
+                CHECK(cas.step(20.0, 20.0, 20.0) == doctest::Approx(20.0));
+            }
+            cas.reset();
+        }
+
+        SwitchedController<PIDController<double, PIDMode::PID, void, Holds::point>, GainController<double>, PIDController<double, PIDMode::PID, void, Holds::point>, double> sw{outer, GainController<double>{}, outer};
+        CHECK(sw.last_command() == 20.0);
+        sw.set_mode(SwitchMode::Backup); // before the first tick
+        CHECK(sw.step(20.0, 20.0) == doctest::Approx(20.0));
+    }
+
     TEST_CASE("SwitchedController modes") {
         GainController<float>                                                                          n{1.0f};
         GainController<float>                                                                          e{5.0f};

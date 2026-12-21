@@ -77,6 +77,17 @@ template<typename L>
     }
 }
 
+/** @brief The command @p law last gave, its last_command(), which at rest is where its first move starts (u_op about a point); 0 for a law that reports none. */
+template<typename T, typename L>
+[[nodiscard]] constexpr T last_command_of(const L& law) {
+    if constexpr (ReportsCommand<L, T>) {
+        return static_cast<T>(law.last_command());
+    } else {
+        static_cast<void>(law);
+        return T{0};
+    }
+}
+
 /** @brief Whether the law @p L holds a limit on its command: its holds_actuator_limit, or true for a law that does not say (detail::Access). */
 template<typename L>
 inline constexpr bool holds_actuator_limit_v = Access::holds_actuator_limit<L>;
@@ -175,8 +186,8 @@ using fixed_limits_t = fixed_limits<Gains>::type;
  *
  * u_prev, the base of the move, is the law's share of the input applied last tick: the command it
  * emitted, or, after a clamp downstream, what @ref applied records, u_sat − u_ff; after a
- * @ref hand_over, the u another source applied; 0 after construction and @ref reset, as an LQ law's
- * and an MPC's held input. The rate is in u's units per second, as an ActuatorRateLimits is, and is
+ * @ref hand_over, the u another source applied; 0 after construction and @ref reset, or u_op on a law
+ * about an operating point, as an LQ law's and an MPC's held input. The rate is in u's units per second, as an ActuatorRateLimits is, and is
  * what actuator_rate() reads back; an unbounded end (∓max(), the default) is never passed, so no sum
  * with it is formed.
  *
@@ -393,13 +404,8 @@ public:
         }
     }
 
-    /** @brief Nothing emitted: the last command and the base 0. The limits stay. */
-    constexpr void reset() {
-        last_ = T{0};
-        if constexpr (Shape.actuator_rate) {
-            base_ = T{0};
-        }
-    }
+    /** @brief Nothing emitted: the last command and the base @p start, where the law rests (u_op about an operating point, else 0). The limits stay. */
+    constexpr void reset(T start = T{0}) { hand_over(start); }
 
 private:
     // ---- the limits held ----------------------------------------------------------------

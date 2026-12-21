@@ -189,6 +189,27 @@ TEST_SUITE("PID about an operating point") {
         CHECK(pd.step(4096.0f, 4096.0f) == doctest::Approx(4096.0f)); // no integral to find u_op: the point is it
     }
 
+    TEST_CASE("A move limit about the point: the first move is from u_op, at construction and after reset()") {
+        static constexpr design::ActuatorRateLimits kRate{.lower = {-50.0}, .upper = {50.0}}; // 0.5 a tick
+        static constexpr auto                       kFarMove = design::pid(kHeat, kTs, design::LoopShape{.wc = 4.0, .mode = PIDMode::PI}, kRate, kFar);
+        static constexpr auto                       kHandMove = design::pid(kHeat, kTs, design::LoopShape{.wc = 4.0, .mode = PIDMode::PI}, kRate);
+        const auto                                  check = [](auto law) {
+            Law<kHandMove, float> hand;
+            for (int run = 0; run < 2; ++run) {
+                CHECK(law.last_command() == 4096.0f);
+                for (int k = 0; k < 20; ++k) { // a step of 4: the first commands ride the move limit
+                    const float u = law.step(handed_over(4100.0f), handed_over(4096.0f));
+                    CHECK(within_ulps(u, hand.step(handed_over(4.0f), handed_over(0.0f)) + 4096.0f, 16.0f, 4096.0f));
+                }
+                law.reset();
+                hand.reset();
+            }
+        };
+        check(Law<kFarMove, float>{});
+        check(Law<kFarMove, float>::Tunable{});
+        check(PIController{kFarMove.as<float>()});
+    }
+
     TEST_CASE("set_operating_point moves the point, refuses one not finite, and operating_point reads it") {
         PIController law{kPiFar.as<float>()};
         CHECK(law.operating_point().u(0) == 4096.0f);

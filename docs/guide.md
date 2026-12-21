@@ -227,7 +227,7 @@ Every law follows the same contract:
 - **A clamp after the law** is reported with `back_calculate(u_sat, u_ff = {})`. `u_sat` is what the plant received, and `u_ff` is what was added to the law's command before the clamp. The law's memory holds against that clamp the same way.
 - **The move limit** is a `design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}}`, a rate in `u`'s units per second. The LQ laws, the MPC, and every SISO law take one, except the ESC and the `RepetitiveController`.
   - The move from the input applied last tick is clamped to the rate times the tick's period: ±0.2 a tick at `Ts = 0.01`.
-  - The input applied last tick is the last command, `u_sat − u_ff` after a `back_calculate()`, or the `u` of a `track()`. It is 0 after construction and after `reset()`.
+  - The input applied last tick is the last command, `u_sat − u_ff` after a `back_calculate()`, or the `u` of a `track()`. After construction and after `reset()` it is 0, or the point's `u` on a design about an operating point.
   - The command is then clamped into the actuator limit, which wins where the two do not meet. An MPC has both as rows of its QP instead.
   - Read it and set it per second, as `limits().actuator_rate`. The law's memory holds against it as against the actuator limit.
   - A PID's `step(r, y, dt)` multiplies the rate by that measured `dt`.
