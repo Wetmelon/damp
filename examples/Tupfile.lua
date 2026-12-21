@@ -32,6 +32,7 @@ local product_dirs = {
     'control/pid',
     'control/lqi',
     'control/lpf',
+    'control/signal_chain',
     'control/workflow_end_to_end',
     'control/adrc',
     'control/heater_mpc',

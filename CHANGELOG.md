@@ -27,6 +27,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::adrc` designs any order, and takes an `InputDelay` and an `OutputDelay` (certified on the delayed plant), a `MeasuredDisturbance`, a `DisturbanceLimits`, a `Handover`, and an `InitialEstimate`, since its law now runs on the LQ runtime (#91, #546).
 - `design::adrc`'s result records the gains it was designed from, `adrc_gains` (ωc, ωo, and b₀, the plant's b₀ where it was left at 0), and a `set_gains` of a new b₀ at rest leaves the command where it was (#91).
 - `examples/control/relay_autotune/` retunes a heater's PI on the unit with the design call its compile-time design used, keeps the old gains where the new ones miss a `Require`, and estimates the flash, the stack, and the instructions it takes on a Cortex-M4F (#92).
+- `examples/control/signal_chain/` runs the blocks around a law: ADC counts to units with wire-break detection, a low-pass, a PI with its slew limit, and a valve's dead zone (#371).
 
 ### Changed
 
