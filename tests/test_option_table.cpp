@@ -30,6 +30,7 @@
 
 #include "damp/controllers/adrc.hpp"
 #include "damp/controllers/esc.hpp"
+#include "damp/controllers/explicit_mpc.hpp"
 #include "damp/controllers/lead_lag.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pr.hpp"
@@ -130,10 +131,10 @@ inline constexpr bool one_filter = one_group<Set, kind::KalmanNoise, kind::Obser
 // SISO laws
 // ---------------------------------------------------------------------------------------------
 
-static_assert(takes_exactly<detail::pid_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::InputDelay, kind::OperatingPoint, kind::Handover>);
+static_assert(takes_exactly<detail::pid_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::InputDelay, kind::OperatingPoint, kind::Handover, kind::Require>);
 static_assert(takes_exactly<detail::pr_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::AntiWindup, kind::Harmonics, kind::Handover>);
-static_assert(takes_exactly<detail::lead_lag_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::Handover, kind::InputDelay>); // lead, lag, lead_lag: an InputDelay on a continuous plant alone
-static_assert(takes_exactly<detail::repetitive_options, kind::RobustnessFilter>);                                                         // repetitive: its robustness filter; an add-on, clamped with its law
+static_assert(takes_exactly<detail::lead_lag_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::Handover, kind::InputDelay, kind::Require>); // lead, lag, lead_lag: an InputDelay on a continuous plant, a Require on a plant
+static_assert(takes_exactly<detail::repetitive_options, kind::RobustnessFilter>);                                                                        // repetitive: its robustness filter; an add-on, clamped with its law
 static_assert(takes_exactly<detail::smc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<detail::stsmc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<
@@ -145,9 +146,10 @@ static_assert(takes_exactly<
               kind::ActuatorRateLimits,
               kind::DisturbanceLimits,
               kind::Handover,
-              kind::InitialEstimate>);                                                                                                                                                                // design::state_feedback's on its chain, but the filter, the disturbance model, and the target, which it sets itself
-static_assert(takes_exactly<detail::esc_options, kind::ActuatorLimits, kind::OperatingPointLimits>);                                                                                                  // esc, esc_mppt: an ActuatorRateLimits is refused with its own message (the dither)
-static_assert(takes_exactly<detail::smith_predictor_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::OperatingPoint>); // its primary's design::pid's, the InputDelay positional
+              kind::InitialEstimate,
+              kind::Require>);                                                                                                                                                                                       // design::state_feedback's on its chain, but the filter, the disturbance model, and the target, which it sets itself; a Require on the form with a plant alone, checked on the plant
+static_assert(takes_exactly<detail::esc_options, kind::ActuatorLimits, kind::OperatingPointLimits>);                                                                                                                 // esc, esc_mppt: an ActuatorRateLimits is refused with its own message (the dither)
+static_assert(takes_exactly<detail::smith_predictor_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::OperatingPoint, kind::Require>); // its primary's design::pid's, the InputDelay positional; a Require its own
 
 // ---------------------------------------------------------------------------------------------
 // LQ and MPC
@@ -170,7 +172,8 @@ static_assert(takes_exactly<
               kind::DemandLimit,
               kind::Handover,
               kind::OperatingPoint,
-              kind::InitialEstimate>);
+              kind::InitialEstimate,
+              kind::Require>);
 // steady_state_target is the designs' detail, not a design: its list is named apart (no matrix in
 // docs/design_calls.md), and a law's pack fits it.
 static_assert(takes_exactly<
@@ -194,7 +197,8 @@ static_assert(takes_exactly<
               kind::Terminal,
               kind::QPIterations,
               kind::OperatingPoint, // the point the model was linearized about: r in y's units
-              kind::InitialEstimate>);
+              kind::InitialEstimate,
+              kind::Require>);
 static_assert(takes_all<detail::steady_state_target_kinds, detail::state_feedback_options>); // the target takes a law's kinds and refuses what the law refuses
 static_assert(takes_all<detail::steady_state_target_kinds, detail::mpc_options>);
 static_assert(groups_within<detail::state_feedback_options, detail::steady_state_target_kinds>); // and refuses nothing more: a law's pack fits its target
@@ -222,7 +226,8 @@ static_assert(takes_exactly<
               kind::InputDelay,
               kind::OutputDelay,
               kind::OperatingPoint,
-              kind::InitialEstimate>);
+              kind::InitialEstimate,
+              kind::Require>);
 
 // ---------------------------------------------------------------------------------------------
 // Closed inner loops
@@ -236,6 +241,7 @@ static_assert(takes_exactly<
               kind::InnerTicks,
               kind::InputDelay,
               kind::OutputDelay>);
+static_assert(takes_exactly<detail::loop_margins_options, kind::InputDelay, kind::OutputDelay>); // the delays the law's design took
 
 // ---------------------------------------------------------------------------------------------
 // Model inverses
@@ -320,6 +326,8 @@ static_assert(std::is_same_v<detail::state_feedback_spec, detail::spec_set<kind:
 static_assert(std::is_same_v<detail::observer_spec, detail::spec_set<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>>);
 static_assert(std::is_same_v<detail::kalman_spec, detail::spec_set<kind::KalmanNoise>>); // design::kalman and design::mhe
 static_assert(std::is_same_v<detail::mpc_spec, detail::spec_set<kind::MPCCost>>);
+static_assert(std::is_same_v<detail::explicit_mpc_spec, detail::spec_set<kind::ExplicitRange>>); // after the MPC design
+static_assert(detail::explicit_mpc_spec::takes<ExplicitRange<2, 1>> && !detail::explicit_mpc_spec::takes<detail::Unspelled> && !detail::explicit_mpc_spec::takes<MPCCost<>>);
 static_assert(std::is_same_v<detail::dob_spec, detail::spec_set<kind::DOBSpec>>);
 static_assert(std::is_same_v<detail::lead_spec, detail::spec_set<kind::LeadSpec>> && std::is_same_v<detail::lag_spec, detail::spec_set<kind::LagSpec>> && std::is_same_v<detail::lead_lag_spec, detail::spec_set<kind::LeadLagSpec>>);
 static_assert(detail::lead_spec::takes<LeadSpec<>> && detail::lag_spec::takes<LagSpec<>> && detail::lead_lag_spec::takes<LeadLagSpec<>>);
