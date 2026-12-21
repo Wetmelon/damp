@@ -51,6 +51,7 @@ and [known limitations](docs/known_limitations.md)).
 - A PRBS whose `clock_period` is a whole number of samples no longer runs some chips one sample long.
 - `mat::sin`, `mat::cos`, and `mat::sincos` balance the matrix first, so states in unlike units keep their digits.
 - `plc::CTD` and `plc::CTUD` signal a count below 0 as due, as IEC 61131-3 has it.
+- A `::Dense` LQ law with no `DemandLimit` set skips the demand limit's pass, two more products by K and its clamp (#341).
 - `set_operating_point` on a filter (`FixedGainObserver`, `KalmanFilter`, `MHE`) or a law on one keeps the estimate where it was in float under fast-math, where it rounded it at the point's resolution, up to 2.4e-4 at a point of 4096.
 - An LQ law built from a design whose filter has a matrix entry that is not finite is not `valid()`, as its filter is not; it used to run on that filter.
 

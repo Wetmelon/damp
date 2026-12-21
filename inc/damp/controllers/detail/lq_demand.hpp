@@ -210,6 +210,11 @@ public:
     template<size_t I, typename KS, typename Z, size_t NO>
     constexpr void command(ColVec<NU, T>& asked, ColVec<NU, T>& u, T u_a, const KS& K, const Z& z, const ColVec<NO, T>& target_outer) const {
         static_cast<void>(target_outer);
+        if (terms_.state >= NX) { // no limit set: a branch on the law's configuration, never on its data
+            asked(I) = u_a - detail::store_row_times<I, detail::every_column<NK>>(K, z);
+            u(I) = asked(I);
+            return;
+        }
         if constexpr (NC > 1) {
             asked(I) = u_a - detail::store_row_times<I, detail::every_column<NK>>(K, z);
             ColVec<NC, T> demand{};

@@ -463,7 +463,7 @@ struct ColumnsInPlace {
 };
 
 /**
- * @brief Column i of a lower-trapezoidal E, its rows i…, from Γ: what triangularize<FactorShape::lower>() reads
+ * @brief Column i of a lower-trapezoidal E, its rows i…, from Γ: what `triangularize<FactorShape::lower>()` reads
  *        first at its step i, loaded there, so E is never copied whole
  *
  * A trapezoidal E is read a column at a time: step i reaches columns 0 … i, and column i's rows
