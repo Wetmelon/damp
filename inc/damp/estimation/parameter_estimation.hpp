@@ -358,10 +358,11 @@ public:
      * probability.
      */
     [[nodiscard]] constexpr T confidence() const {
-        if (!rls_.state().initialized) {
+        const auto state = rls_.state();
+        if (!state.initialized) {
             return T{0};
         }
-        const T trace = rls_.state().covariance(0, 0) + rls_.state().covariance(1, 1);
+        const T trace = state.covariance.trace();
         return k_->confidence_scale / (k_->confidence_scale + trace);
     }
 

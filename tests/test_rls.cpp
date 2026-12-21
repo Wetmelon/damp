@@ -203,7 +203,7 @@ TEST_SUITE("Recursive Least Squares") {
         rls.reset();
         CHECK(rls.state().theta[0] == 2.0);
         CHECK(rls.state().theta[1] == 5.0);
-        CHECK(rls.state().covariance(0, 0) == 10.0);
+        CHECK(rls.state().covariance(0, 0) == doctest::Approx(10.0)); // (√p₀)²
         CHECK_FALSE(rls.state().initialized);
         rls.reset(ColVec{-1.0, 9.0});
         CHECK(rls.state().theta[0] == -1.0);
@@ -376,6 +376,32 @@ TEST_SUITE("Recursive Least Squares") {
                 }
             }
         }
+    }
+
+    TEST_CASE_TEMPLATE("RLS at rest for a minute keeps its covariance positive and learns again when excited", T, float, double) {
+        // y⁺ = a·y + b·u: at a constant u the regressor has one direction, the other's variance grows to the cap.
+        constexpr double a = 0.9934;
+        constexpr double b = 0.0199;
+        RLS<2, T>        rls{damp::as<T>(design::rls<2>({.memory = 2.0, .p0 = 1e4}, 1e-3))};
+        double           y = 0.0;
+        int              refused = 0;
+        const auto       run = [&](int n, bool excited) {
+            for (int k = 0; k < n; ++k) {
+                const double u = (excited && ((k / 50) % 2 != 0 || (k / 350) % 2 != 0)) ? -1.0 : 1.0;
+                const double next = (a * y) + (b * u);
+                rls.update(ColVec{static_cast<T>(y), static_cast<T>(u)}, static_cast<T>(next));
+                refused += (rls.last_status() == UpdateStatus::ok) ? 0 : 1;
+                y = next;
+            }
+        };
+        run(20000, true);
+        run(60000, false); // at rest, 30 memories
+        run(20000, true);
+        CHECK(refused == 0);
+        CHECK(static_cast<double>(rls.state().theta[0]) == doctest::Approx(a).epsilon(1e-3));
+        CHECK(static_cast<double>(rls.state().theta[1]) == doctest::Approx(b).epsilon(1e-2));
+        CHECK(rls.state().covariance(0, 0) < T{1}); // the data shrank it again
+        CHECK(rls.state().covariance(1, 1) < T{1});
     }
 
     TEST_CASE("RLS accepts a valid tiny forgetting factor") {

@@ -340,10 +340,15 @@ constexpr RLSResult<NP, T> rls_design(const RLSGains<T>& gains, T Ts, const Opts
  * without bound (estimator windup). The update therefore caps the covariance at its prior,
  * tr P ≤ NP·p₀, by rescaling `P` uniformly (the bounded-trace algorithm).
  *
+ * The runtime carries a square root `S` of the covariance, `P = S Sᵀ`, updated in Potter's form. At rest
+ * the excited direction's variance falls orders of magnitude below the other's, more than a `float` `P`
+ * resolves, and `P` updated itself would lose its sign there. `S Sᵀ` cannot.
+ *
  * @note Compare with MATLAB®'s recursiveLS(NP, θ₀, 'ForgettingFactor', λ,
  *       'InitialParameterCovariance', p₀). Its λ is given per sample, where this one is computed
  *       from the memory, λ = exp(−Ts/τ).
  * @see "System Identification: Theory for the User" (Ljung, 1999), §11.2
+ * @see "Factorization Methods for Discrete Sequential Estimation" (Bierman, 1977), §V (Potter's square root)
  */
 template<size_t NP, typename T, typename... Opts>
     requires damp::floating_point<T>
@@ -449,7 +454,7 @@ template<EstimateParts Parts = EstimateParts::box, Checked C = Checked::at_run_t
  *
  * | Member | What it is |
  * | --- | --- |
- * | update(φ, y) | one sample: refused, nothing changed, on a failed design, for a φ or a y that is not finite, or when the covariance is no longer positive |
+ * | update(φ, y) | one sample: refused, nothing changed, on a failed design, and for a φ or a y that is not finite |
  * | output(φ) | the model's output φᵀθ |
  * | state() | the estimate `.theta`, its covariance `.covariance` (P), and the last update's `.predicted_output` (φᵀθ before it), `.residual`, and `.gain` |
  * | gains(), set_gains(g), set_gains(res) | the memory τ and the prior p₀ in force (design::RLSGains); change them, or install another design |
@@ -484,7 +489,7 @@ public:
 
     /** @brief Constructs the estimator from its design: a failed one does not compile when constant-evaluated, and the error names its status. */
     constexpr RLS(const design::RLSResult<NP, T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : state_{.theta = design.theta0, .covariance = prior_covariance(design.gains.p0)},
+        : state_{.theta = design.theta0, .covariance = prior_root(design.gains.p0)},
           valid_(detail::design_runs(design.success, design.status, detail::rls_tuning_valid(design.gains, design.Ts, NP))) {
         if constexpr (kHeld) {
             k_.set = detail::rls_gain_set<Store::Set::parts, Store::Set::checked>(design);
@@ -495,9 +500,8 @@ public:
      * @brief Updates the estimate with one sample of y = φᵀθ.
      *
      * Refused (last_status()), θ and P unchanged, when the design failed, when the regressor or the reading
-     * is not finite, or when λ + φᵀPφ is not positive (P has lost positive semi-definiteness). A regressor
-     * of zeros is a valid sample without information: θ stays. An update that is taken does not mean that
-     * the data excites every parameter.
+     * is not finite, or when φᵀPφ overflows. A regressor of zeros is a valid sample without information: θ
+     * stays. An update that is taken does not mean that the data excites every parameter.
      *
      * @param phi Regressor φ
      * @param y   Reading
@@ -508,20 +512,21 @@ public:
             return;
         }
 
-        const ColVec<NP, T> p_phi = state_.covariance * phi;
-        const T             denom = static_cast<T>(k_->lambda) + dot(phi, p_phi);
-        // denom ≥ λ > 0 while P ≥ 0 and φ is finite; otherwise skip without poisoning P or θ.
-        if (!damp::finite_positive(detail::real_part(denom))) {
-            record(false);
+        const Matrix<NP, NP, T>& S = state_.covariance;
+        const ColVec<NP, T>      a(S.conjugate_transpose() * phi);                  // Sᵀφ
+        const scalar_type        denom = k_->lambda + detail::real_part(dot(a, a)); // λ + φᵀPφ ≥ λ > 0 while φ is finite
+        if (!damp::finite_positive(denom)) {
+            record(false); // skipped without poisoning S or θ
             return;
         }
-        const bool finite = detail::correct_estimate(state_.theta, [this, &phi, &p_phi, y, denom](ColVec<NP, T>& theta) { // the residual and the step read one stored θ
+        const ColVec<NP, T> p_phi = S * a;                                                                                         // Pφ
+        const bool          finite = detail::correct_estimate(state_.theta, [this, &phi, &p_phi, y, denom](ColVec<NP, T>& theta) { // the residual and the step read one stored θ
             const T predicted = dot(phi, theta);
             const T residual = y - predicted;
             if (!detail::finite_scalar(residual)) {
                 return false; // a reading that is not finite
             }
-            state_.gain = p_phi * (T{1} / denom);
+            state_.gain = p_phi * static_cast<T>(scalar_type{1} / denom);
             state_.predicted_output = predicted;
             state_.residual = residual;
             theta += state_.gain * residual;
@@ -533,7 +538,7 @@ public:
             return;
         }
 
-        downdate_covariance(p_phi);
+        downdate_root(a, p_phi, denom);
         state_.initialized = true;
         record(true);
     }
@@ -548,7 +553,7 @@ public:
 
     /** @brief Restarts from @p theta0, projected into the box, and the prior covariance p₀·I. */
     constexpr void reset(const ColVec<NP, T>& theta0) {
-        state_ = RLSState<NP, T>{.theta = projected(theta0), .covariance = prior_covariance(k_->gains.p0)};
+        state_ = RLSState<NP, T>{.theta = projected(theta0), .covariance = prior_root(k_->gains.p0)};
         last_status_ = UpdateStatus::ok;
     }
 
@@ -618,44 +623,42 @@ public:
     /** @brief Returns the period between updates the design was made for [s]. */
     [[nodiscard]] constexpr scalar_type sample_time() const { return k_->Ts; }
     /** @brief Returns the estimate and its covariance, `.theta` and `.covariance`, and the last update's `.predicted_output`, `.residual`, and `.gain`. */
-    [[nodiscard]] constexpr const auto& state() const { return state_; }
+    [[nodiscard]] constexpr RLSState<NP, T> state() const {
+        RLSState<NP, T> out = state_;
+        out.covariance = state_.covariance * state_.covariance.conjugate_transpose(); // P = S·Sᵀ
+        return out;
+    }
     /** @brief Returns false when it was built from a failed design (or default-constructed). */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
     /** @brief Returns what the last update did: taken, or refused (θ and P unchanged). */
     constexpr UpdateStatus last_status() const { return last_status_; }
 
 private:
-    /** @brief The prior covariance p₀·I that the estimate starts from. */
-    static constexpr Matrix<NP, NP, T> prior_covariance(scalar_type p0) {
-        return Matrix<NP, NP, T>::identity() * static_cast<T>(p0);
+    /** @brief The root √p₀·I of the prior covariance that the estimate starts from. */
+    static constexpr Matrix<NP, NP, T> prior_root(scalar_type p0) {
+        return Matrix<NP, NP, T>::identity() * static_cast<T>(damp::sqrt(p0));
     }
 
     /**
-     * @brief P ← s·(P − k pᴴ), p = P φ, and k the gain: one rank-one update, its lower triangle
-     *        computed and mirrored, so P is exactly symmetric (Hermitian) with no product of matrices
+     * @brief S ← √s·(S − β·(S a) aᴴ), a = Sᴴφ and S a = P φ: Potter's square root of
+     *        P ← s·(P − P φ φᴴ P/denom), with β = 1/(denom + √(λ·denom)) and denom = λ + aᴴa
      *
-     * s is 1/λ, or less where that would let P grow past its prior, tr P ≤ NP·p₀ (the bounded
-     * trace: forgetting without excitation must not wind P up).
+     * P = S Sᴴ has no negative direction whatever the rounding. s is 1/λ, or less where that would let P
+     * grow past its prior, tr P = ‖S‖² ≤ NP·p₀ (the bounded trace: forgetting without excitation must not
+     * wind P up).
      */
-    constexpr void downdate_covariance(const ColVec<NP, T>& p_phi) {
-        Matrix<NP, NP, T>&   P = state_.covariance;
-        const ColVec<NP, T>& k = state_.gain;
-        ColVec<NP, T>        diagonal{detail::unfilled};
-        scalar_type          tr{0};
+    constexpr void downdate_root(const ColVec<NP, T>& a, const ColVec<NP, T>& p_phi, scalar_type denom) {
+        Matrix<NP, NP, T>&  S = state_.covariance;
+        const ColVec<NP, T> step = p_phi * static_cast<T>(scalar_type{1} / (denom + damp::sqrt(k_->lambda * denom)));
+        scalar_type         tr{0};
         for (size_t i = 0; i < NP; ++i) {
-            diagonal(i) = static_cast<T>(detail::real_part(P(i, i) - (k(i) * damp::conj(p_phi(i)))));
-            tr += detail::real_part(diagonal(i));
-        }
-        const scalar_type tr_max = static_cast<scalar_type>(NP) * k_->gains.p0;
-        const T           s = static_cast<T>(((tr * k_->inv_lambda) > tr_max) ? (tr_max / tr) : k_->inv_lambda); // 1/λ, formed where λ was set
-        for (size_t i = 0; i < NP; ++i) {
-            P(i, i) = s * diagonal(i);
-            for (size_t j = 0; j < i; ++j) {
-                const T v = s * (P(i, j) - (k(i) * damp::conj(p_phi(j))));
-                P(i, j) = v;
-                P(j, i) = damp::conj(v);
+            for (size_t j = 0; j < NP; ++j) {
+                S(i, j) = S(i, j) - (step(i) * damp::conj(a(j)));
+                tr += detail::real_part(T(S(i, j) * damp::conj(S(i, j))));
             }
         }
+        const scalar_type tr_max = static_cast<scalar_type>(NP) * k_->gains.p0;
+        S *= static_cast<T>(damp::sqrt(((tr * k_->inv_lambda) > tr_max) ? (tr_max / tr) : k_->inv_lambda)); // 1/λ, formed where λ was set
     }
 
     /** @brief @p theta projected into the box (a complex estimate is not). */
@@ -673,7 +676,7 @@ private:
     /** @brief τ, p₀, λ, and 1/λ, the design's period, the box on θ, and θ₀: members, or no storage on a `constexpr` design's Law<kRes, T>. */
     [[no_unique_address]] Store k_{};
 
-    RLSState<NP, T> state_{}; ///< θ, P, and the last update's
+    RLSState<NP, T> state_{}; ///< θ, the last update's, and in .covariance P's square root S, P = S·Sᵀ (state() forms P)
 
     /** @brief Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
     [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};
