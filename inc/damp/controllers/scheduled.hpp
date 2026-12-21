@@ -412,24 +412,96 @@ struct filter_schedule {
     }
 };
 
+/** @brief What a filter design's own table interpolates: the filter's model, gain, and whitener, and its plant's point where its designs are about one. */
+template<typename Filter, typename Point>
+struct FilterTableGains {
+    Filter                      filter{}; ///< The model, the innovation gain, and the whitener (filter_schedule)
+    [[no_unique_address]] Point point{};  ///< The plant's operating point (empty about none)
+};
+
 /**
  * @brief A filter design's own table: the observer of a Kalman design blends the whitener its NIS
- *        reads. About a point, every design is about the same one, with the same start.
+ *        reads. About a point, the plant's point is taken from the point on each design's model and
+ *        blended, and the runtime moves to it with set_operating_point, its estimate kept absolute.
  */
 template<ObserverShape S, typename U, typename Spec, FilterStart Init>
-struct schedule_family<design::ObserverResult<S, U, Spec, Init>> : filter_schedule<design::ObserverResult<S, U, Spec, Init>, design::ObserverResult<S, U, Spec, Init>::kKalman ? S.ny : 0> {
-    using Design = design::ObserverResult<S, U, Spec, Init>; ///< The point's design
+struct schedule_family<design::ObserverResult<S, U, Spec, Init>> {
+    using Design = design::ObserverResult<S, U, Spec, Init>;            ///< The point's design
+    using Filter = filter_schedule<Design, Design::kKalman ? S.ny : 0>; ///< The model, the gain, and the whitener
 
-    /** @brief Whether @p a and @p b agree in their sample period, their box on d̂, their operating point, and their start. */
-    [[nodiscard]] static constexpr bool same_rest(const Design& a, const Design& b) {
-        bool same = filter_schedule<Design, Design::kKalman ? S.ny : 0>::same_rest(a, b);
+    template<typename T>
+    using gains_t = FilterTableGains<typename Filter::template gains_t<T>, schedule_point_t<Design, design::OperatingPoint<S.nxp, S.nup, S.ny, T>>>; ///< What is interpolated
+
+    /** @brief The design's model, gain, whitener, and plant's point in T. */
+    template<typename T>
+    [[nodiscard]] static constexpr gains_t<T> gains_of(const Design& d) {
+        gains_t<T> g{};
+        g.filter = Filter::template gains_of<T>(d);
         if constexpr (Design::kPoint) {
-            same = same && a.operating_point.x == b.operating_point.x && a.operating_point.u == b.operating_point.u && a.operating_point.y == b.operating_point.y;
-            if constexpr (has(Init, FilterStart::estimate)) {
-                same = same && a.x0 == b.x0;
-            }
+            g.point = damp::as<T>(plant_point<S.nxp, S.nup>(d.operating_point));
+        }
+        return g;
+    }
+
+    /**
+     * @brief Whether the point on @p d 's model is one a plant's point places there (filter_point):
+     *        u_op in each input delay state, y_op in each late reading's, so the plant's point holds
+     *        all of it
+     */
+    [[nodiscard]] static constexpr bool point_on_plant(const Design& d) {
+        const auto placed = filter_point<S.nxe(), S.nu>(plant_point<S.nxp, S.nup>(d.operating_point), Design::kPlant);
+        return placed.x == d.operating_point.x && placed.u == d.operating_point.u && placed.y == d.operating_point.y;
+    }
+
+    /**
+     * @brief Whether @p a and @p b agree in their sample period and their box on d̂ (filter_schedule),
+     *        and about a point whether each point on the model is a plant's (point_on_plant). The
+     *        start is point 0's, which set_operating_point keeps absolute, as on an LQG's filter.
+     */
+    [[nodiscard]] static constexpr bool same_rest(const Design& a, const Design& b) {
+        bool same = Filter::same_rest(a, b);
+        if constexpr (Design::kPoint) {
+            same = same && point_on_plant(a) && point_on_plant(b);
         }
         return same;
+    }
+
+    /** @brief Point 0's filter with the structure of every point's (filter_schedule::envelope). */
+    template<size_t NP>
+    [[nodiscard]] static constexpr Design envelope(const damp::array<Design, NP>& filters) {
+        return Filter::envelope(filters);
+    }
+
+    /** @brief The model, gain, whitener, and point a share @p t of the way from @p a to @p b, each entry a + t·(b − a). */
+    template<typename T>
+    [[nodiscard]] static constexpr gains_t<T> blend(const gains_t<T>& a, const gains_t<T>& b, T t) {
+        gains_t<T> g{};
+        g.filter = Filter::blend(a.filter, b.filter, t);
+        if constexpr (Design::kPoint) {
+            g.point = lerp_point(a.point, b.point, t);
+        }
+        return g;
+    }
+
+    /**
+     * @brief Install @p g on @p filter, all or none: the model, gain, and whitener, then about a point
+     *        its set_operating_point, which places the plant's point on the model and keeps the
+     *        estimate absolute
+     */
+    template<typename F, typename G>
+    [[nodiscard]] static constexpr bool install(F& filter, const G& g) {
+        if constexpr (Design::kPoint) {
+            if (!point_finite(g.point) || !Filter::admits(filter, g.filter)) {
+                return false;
+            }
+        }
+        if (!Filter::install(filter, g.filter)) {
+            return false;
+        }
+        if constexpr (Design::kPoint) {
+            static_cast<void>(filter.set_operating_point(g.point)); // finite: checked above
+        }
+        return true;
     }
 };
 
@@ -763,9 +835,9 @@ using ::damp::detail::schedule_family;
  *
  * Every design has the type @p design_fn returns, so the same sizes and the same options' kinds. What
  * a law holds beside its gains must be the same at every point: the sample period, the limits, and
- * the outputs the integrators read. A PID's and an LQ law's operating point may move from point to
- * point, as a linearization's does: the law blends it and moves to it with `set_operating_point`, a
- * PID taking the move of u_op back from its I term. A filter's own table is about one point. The designs scheduled are `design::pid`,
+ * the outputs the integrators read. The operating point may move from point to point, as a
+ * linearization's does: the law blends the plant's point and moves to it with `set_operating_point`,
+ * a PID taking the move of u_op back from its I term and a filter keeping its estimate absolute. The designs scheduled are `design::pid`,
  * `design::state_feedback` (an LQR, an LQI, an LQG, or an LQGI), `design::observer`, and
  * `design::kalman`. A filter's table blends its model A, B, C, D and its gain, and its estimate
  * stays where it is on a change of schedule.
@@ -778,8 +850,9 @@ using ::damp::detail::schedule_family;
  * @par Errors
  * - `invalid_parameter`: a point is not finite, or not above the one before it.
  * - `not_schedulable`: a design differs from point 0's in more than its gains: its sample period,
- *   its limits (a demand limit's caps too), its handover, the outputs its integrators read, or a
- *   filter's operating point or start.
+ *   its limits (a demand limit's caps too), its handover, the outputs its integrators read, a
+ *   filter's start about no point, or a filter's point on its model that no plant's point places
+ *   there (its delay states not at the point's u and its late readings' not at its y).
  * - Any other status: the design at `failed_point` failed with it.
  *
  * @note Compare with MATLAB®'s Varying PID Controller block fed by lookup tables, and its LPV System

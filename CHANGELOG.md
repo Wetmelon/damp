@@ -18,8 +18,8 @@ and [known limitations](docs/known_limitations.md)).
 - `design::schedule(points, design_fn)` builds a checked table of PID or LQ designs (LQR, LQI) over one scheduling variable, and its `Law<kTable, T>` interpolates their gains with `set_schedule(p)`, linearly and clamped to the grid, with the command kept continuous as the gains move (#93).
 - `DesignStatus::not_schedulable` names a table whose designs differ in more than their gains: their sample period, limits, operating point, or integrated outputs (#93).
 - `design::schedule(points, design_fn)` builds a checked table of PID, LQ (LQR, LQI, LQG, LQGI), or filter designs (`design::kalman`, `design::observer`) over one scheduling variable, and its `Law<kTable, T>` interpolates their gains with `set_schedule(p)`, linearly and clamped to the grid, with the command kept continuous and a filter's estimate kept where it is as the gains move (#93).
-- A PID's or an LQ law's table may hold designs about a different operating point at each grid point, as linearizations are: the law blends the point and moves to it, a PID's I term taking back the move of u_op (#93).
-- `DesignStatus::not_schedulable` names a table whose designs differ in more than their gains: their sample period, limits, or integrated outputs, or a filter's operating point (#93).
+- A table may hold designs about a different operating point at each grid point, as linearizations are: the law blends the plant's point and moves to it, a PID's I term taking back the move of u_op and a filter keeping its estimate absolute (#93).
+- `DesignStatus::not_schedulable` names a table whose designs differ in more than their gains: their sample period, limits, or integrated outputs (#93).
 
 ## [0.7.0] — 2026-12-21
 

@@ -92,6 +92,18 @@ static constexpr auto kLqgiFarTable = design::schedule({0.0, 2.0}, [](double p) 
     return design::state_feedback(plant_at(p), design::LQRCost{.Q = 1.0, .R = 1.0}, design::KalmanNoise{.Q = 0.01, .R = 0.1}, design::IntegralAction{.Q = 2.0}, lq_point_at(p));
 });
 
+// A continuous lag whose gain moves with the point, ẋ = −x + (1 + p)·u, its input one period late: the
+// filter's model holds a delay state, where its point holds u_op
+constexpr StateSpace<1, 1, 1, double, 1, 1> lag_at(double p) { return StateSpace<1, 1, 1, double, 1, 1>{.A = Matrix{{-1.0}}, .B = Matrix{{1.0 + p}}, .C = Matrix{{1.0}}}; }
+
+constexpr auto late_kalman_at(double p) { return design::kalman(lag_at(p), kTs, design::KalmanNoise{.Q = 0.01 * (1.0 + p), .R = 0.1}, design::InputDelay<1>{kTs}); }
+
+// The Kalman table about a far point that moves with the grid point, and the same table about none
+static constexpr auto kKalmanFarTable = design::schedule({0.0, 1.0}, [](double p) {
+    return design::kalman(lag_at(p), kTs, design::KalmanNoise{.Q = 0.01 * (1.0 + p), .R = 0.1}, design::InputDelay<1>{kTs}, lq_point_at(p));
+});
+static constexpr auto kKalmanNearTable = design::schedule({0.0, 1.0}, late_kalman_at);
+
 // A double integrator whose input gain moves with the point, its LQR capped in what the position asks of the speed
 constexpr StateSpace<2, 1, 1, double, 2, 1> axis_at(double p) {
     return StateSpace<2, 1, 1, double, 2, 1>{.A = Matrix{{1.0, 0.1}, {0.0, 1.0}}, .B = Matrix{{0.0}, {0.1 * (1.0 + p)}}, .C = Matrix{{1.0, 0.0}}, .Ts = 0.1};
@@ -344,6 +356,45 @@ TEST_SUITE("Gain scheduling") {
         CHECK(within_ulps(law.estimator.state()(0), before(0), T{4}));
         const T u = law.step(ColVec{handed_over(p.y(0))}, ColVec{handed_over(p.y(0))});
         CHECK(damp::isfinite(u));
+    }
+
+    TEST_CASE_TEMPLATE("A scheduled Kalman filter about a moving far point is the hand-offset table, its estimate absolute on a switch", T, double, float) {
+        Law<kKalmanFarTable, T>  law;
+        Law<kKalmanNearTable, T> hand; // the same table without the point, ticked on the deviations
+        REQUIRE(law.set_schedule(static_cast<T>(0.5)));
+        REQUIRE(hand.set_schedule(static_cast<T>(0.5)));
+        const auto p = damp::as<T>(lq_point_at(0.5)); // the point is linear in p: the blend is the point at 0.5
+        static_assert(damp::is_same_v<decltype(law.operating_point()), design::OperatingPoint<1, 1, 1, T>>); // the plant's point, not the model's
+        CHECK(within_ulps(law.operating_point().x(0), p.x(0), T{4}));
+        CHECK(within_ulps(law.operating_point().u(0), p.u(0), T{4}));
+        CHECK(within_ulps(law.operating_point().y(0), p.y(0), T{4}));
+        law.reset(); // to the point in force: x_op, and u_op in the delay state
+        hand.reset();
+        for (int k = 0; k < 20; ++k) {
+            const T u = handed_over(p.u(0) + wave<T>(k));
+            const T y = handed_over(p.y(0) + wave<T>(k + 7));
+            law.predict(ColVec{u});
+            law.update(ColVec{y});
+            hand.predict(ColVec{handed_over(u - p.u(0))});
+            hand.update(ColVec{handed_over(y - p.y(0))});
+            CHECK(within_ulps(law.state()(0), hand.state()(0) + p.x(0), T{8}, T{4096}));
+            CHECK(within_ulps(law.state()(1), hand.state()(1) + p.u(0), T{8}, T{4}));
+        }
+        const auto before = law.state();
+        REQUIRE(law.set_schedule(static_cast<T>(0.75)));
+        CHECK(within_ulps(law.operating_point().x(0), static_cast<T>(lq_point_at(0.75).x(0)), T{4}));
+        CHECK(within_ulps(law.state()(0), before(0), T{4}));
+        CHECK(within_ulps(law.state()(1), before(1), T{4}));
+
+        // a point on the model that no plant's point places there: the delay state away from u_op
+        static constexpr auto kOffPlant = design::schedule({0.0, 1.0}, [](double q) {
+            auto d = design::kalman(lag_at(q), kTs, design::KalmanNoise{.Q = 0.01, .R = 0.1}, design::InputDelay<1>{kTs}, lq_point_at(q));
+            if (q > 0.5) {
+                d.operating_point.x(1) += 1.0;
+            }
+            return d;
+        });
+        static_assert(!kOffPlant.success && kOffPlant.status == design::DesignStatus::not_schedulable && kOffPlant.failed_point == 1);
     }
 
     TEST_CASE_TEMPLATE("A scheduled LQR with a demand limit at a grid point is the point's own law", T, double, float) {

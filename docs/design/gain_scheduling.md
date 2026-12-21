@@ -22,7 +22,7 @@ u = law.step(r, y);
 - `design::schedule(points, design_fn)` calls `design_fn` at each point and keeps every result. The points are a C array, so a braced list deduces their number and scalar, as a list of indices does elsewhere. It is a combinator, not a design on a plant: it takes no plant, no `Ts`, and no options of its own, and has no `fn(plant, Ts, …)` form.
 - The result, `ScheduleResult<Design, NP, U>`, holds the points, the NP designs, `success`, `status`, and `failed_point`, the index of the point that failed (NP when none did). `.as<V>()` converts every design.
 - One type for every design falls out of C++: `design_fn` returns one type, so every point has the same sizes and the same options' kinds. What can differ at run time is checked at the call: a failed point fails the table with its status and its index, and points that are not finite and strictly increasing fail it with `invalid_parameter`.
-- What a law holds beside its gains (its sample period, its limits, a demand limit's caps, the outputs its integrators read) must be the same at every point. A table where it is not fails with the new `DesignStatus::not_schedulable`, and `failed_point` names the first point that differs from point 0. A PID's and an LQ law's operating point may differ from point to point (below); a filter's own table is about one point.
+- What a law holds beside its gains (its sample period, its limits, a demand limit's caps, the outputs its integrators read) must be the same at every point. A table where it is not fails with the new `DesignStatus::not_schedulable`, and `failed_point` names the first point that differs from point 0. The operating point may differ from point to point (below).
 - Points that collide in the runtime's scalar (1 and 1 + 1e-9 in float) fail `.as<float>()` with `invalid_parameter` at the point, leave a runtime in that scalar not `valid()`, and do not compile as `Law<kTable, float>`: their segment would have no span.
 
 ### On the tick, or before it
@@ -37,7 +37,7 @@ Piecewise linear in `p` between neighbouring grid points, and clamped outside th
 | --- | --- | --- |
 | `design::pid` | `PIDGains`: Kp, Ki, Kd, Tf, b, c, and the tracking time; u_op and y_op | Ts, the limits, the handover |
 | LQ laws (LQR, LQI, LQG, LQGI) | K, the target's maps from y_ref and d, a filter's model and gain, and the operating point | Ts, the limits (a demand limit's caps too), the integrated outputs and their feedthrough, the tracking time, the pairing, the reference's map of y |
-| `design::kalman`, `design::observer` | the model A, B, C, D, the gain M, and a Kalman observer's whitener W (its NIS) | Ts, the box on d̂, the operating point, the start |
+| `design::kalman`, `design::observer` | the model A, B, C, D, the gain M, a Kalman observer's whitener W (its NIS), and the operating point | Ts, the box on d̂, the start (about no point) |
 
 An interpolated LQR or Kalman gain between grid points is not the optimal gain there; the grid's spacing sets how far from it the law runs. That is the price every gain-scheduling scheme pays, and a denser grid is the remedy.
 
@@ -53,11 +53,11 @@ A filter moves no state on a switch: the estimate stays where it is, and only th
 
 ### About moving operating points
 
-A linearization at each grid point is about its own point, so a PID's and an LQ law's table may hold designs about different points. The law blends the point with the gains and moves to it through `set_operating_point`, so every boundary stays absolute and each difference from the point is formed once, inside the runtime, as on an unscheduled law.
+A linearization at each grid point is about its own point, so a table may hold designs about different points. The law blends the point with the gains and moves to it through `set_operating_point`, so every boundary stays absolute and each difference from the point is formed once, inside the runtime, as on an unscheduled law.
 
 - PID: `set_operating_point` leaves the I term where it is, which would move the command at rest by Δu_op. The blend takes Δu_op back from the I term (clamped into its box), so u_op + I, the command at rest, stays.
 - LQ: the target's maps are installed first, then the point, from which the law forms its target's offset again. The law between grid points is the law with the blended maps about the blended point: not the blend of the offsets, but the steady state its own maps give there, exact at the grid points. The integrators read y_ref − y, which a point does not move, and a filter's estimate stays absolute.
-- A filter's own table is about one point: its plant's point would come from the point on its model (delay states, late readings), which no case has needed yet.
+- A filter: its design holds the point on its model (u_op in each input delay state, y_op in each late reading's), from which the table takes the plant's point, blends it, and moves to it through `set_operating_point`, which places it on the model again and keeps the estimate absolute. A point on the model that no plant's point places there (a result built by hand) fails the table with `not_schedulable`. The start is point 0's, kept absolute, as on an LQG's filter.
 
 ### What a scheduled `Law` stores
 
