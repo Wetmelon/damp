@@ -899,6 +899,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * | `ActiveSetSolver` | a tick must keep nothing from the one before it, for example to check the default |
  * | `AdmmSolver` | every iteration must cost the same, and an answer to a set tolerance is accurate enough |
  * | `InteriorPointSolver` | many limits bind at once, or a tick that runs out of iterations must still come close to feasible |
+ * | `PiecewiseAffineLaw` | a small problem must run with no iterations: `design::explicit_mpc` solves the QP offline, and `MPC law{ex}` looks up its command |
  *
  * With any of the others the law also holds both sides of every limit as rows of their own.
  *

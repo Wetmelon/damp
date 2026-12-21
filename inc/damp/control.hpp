@@ -98,6 +98,7 @@
 #include "damp/controllers/adrc.hpp"                   // IWYU pragma: export
 #include "damp/controllers/composition.hpp"            // IWYU pragma: export
 #include "damp/controllers/esc.hpp"                    // IWYU pragma: export
+#include "damp/controllers/explicit_mpc.hpp"           // IWYU pragma: export
 #include "damp/controllers/lead_lag.hpp"               // IWYU pragma: export
 #include "damp/controllers/lq_shape.hpp"               // IWYU pragma: export
 #include "damp/controllers/lqg.hpp"                    // IWYU pragma: export

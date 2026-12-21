@@ -30,6 +30,7 @@
 
 #include "damp/controllers/adrc.hpp"
 #include "damp/controllers/esc.hpp"
+#include "damp/controllers/explicit_mpc.hpp"
 #include "damp/controllers/lead_lag.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pr.hpp"
@@ -315,6 +316,8 @@ static_assert(std::is_same_v<detail::state_feedback_spec, detail::spec_set<kind:
 static_assert(std::is_same_v<detail::observer_spec, detail::spec_set<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>>);
 static_assert(std::is_same_v<detail::kalman_spec, detail::spec_set<kind::KalmanNoise>>); // design::kalman and design::mhe
 static_assert(std::is_same_v<detail::mpc_spec, detail::spec_set<kind::MPCCost>>);
+static_assert(std::is_same_v<detail::explicit_mpc_spec, detail::spec_set<kind::ExplicitRange>>); // after the MPC design
+static_assert(detail::explicit_mpc_spec::takes<ExplicitRange<2, 1>> && !detail::explicit_mpc_spec::takes<detail::Unspelled> && !detail::explicit_mpc_spec::takes<MPCCost<>>);
 static_assert(std::is_same_v<detail::dob_spec, detail::spec_set<kind::DOBSpec>>);
 static_assert(std::is_same_v<detail::lead_spec, detail::spec_set<kind::LeadSpec>> && std::is_same_v<detail::lag_spec, detail::spec_set<kind::LagSpec>> && std::is_same_v<detail::lead_lag_spec, detail::spec_set<kind::LeadLagSpec>>);
 static_assert(detail::lead_spec::takes<LeadSpec<>> && detail::lag_spec::takes<LagSpec<>> && detail::lead_lag_spec::takes<LeadLagSpec<>>);

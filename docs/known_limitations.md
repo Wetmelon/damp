@@ -180,6 +180,13 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - In an MPC that runs on a filter, the bound holds on the prediction from the estimate. A load that the filter has not caught yet can carry the plant past it.
   - `set_limits` moves only the outputs and states that the design's `OutputLimits` and `StateLimits` list. To move one at run time, list it in the design. It may start unbounded.
   - A runtime type written by hand with either of these limits must give their counts and a solver sized for the extra rows. `MPC law{res}` and `Law<kRes, T>` size it for you.
+- **Explicit MPC (`design::explicit_mpc`):**
+  - The regions grow in number with the range's entries, the control horizon, and the limits: it suits a range of about 6 to 8 entries, a control horizon of 1 to 3, and a few limits.
+  - Its law runs on the design's limits and point: `set_limits` refuses a change, and so does `set_operating_point`. It takes a held reference and Ru toward the target's input: a `Preview` or a planned trajectory does not compile on it, and `set_input_target` refuses. `last_cost()` and `last_iterations()` read 0.
+  - The coverage certificate is the region exploration's: every facet inside the range is crossed, at the centre of its largest ball, into a region or out of the QP's feasible set. A gap the crossings miss is still caught on the tick, which takes the nearest region and reports `QPStatus::BetweenRegions`.
+  - A design small enough for `constexpr` has a control horizon of 1 (3 regions on a double integrator); one with 21 regions (a control horizon of 2 with a move limit) passes g++'s budget of 67 M operations, and runs at start-up instead.
+  - The regions are members of the law, in RAM, on every spelling, `Law<kRes, T>` too: a law with room for 32 regions of 16 facets on θ of 4 entries holds about 11 KB in float.
+  - The tick checks every facet of every region: regions × NF_max dot products of the range's size plus one. On a Cortex-M4F (arm-none-eabi-g++ 14, -O2) the tick of the double integrator above, with room for 32 regions of 16 facets on θ of 4 entries, is 254 instructions, about 380 cycles by `checks/cycle_guesser.py`'s static count, its loops counted once; its lookup runs 21 × 16 × 5 multiply-adds, about 1700. A search tree (Tøndel, Johansen & Bemporad, 2003) would cut that to the log of the regions.
 - **MPC, outputs with feedthrough:**
   - The QP weights and predicts every output of the plant as `y = C·x`, so an output that it weights or bounds must have `D = 0` (`bad_weights` otherwise).
   - The filter can still read an output with feedthrough if the cost leaves it out: a zero row and column in `Qy` (and in the `Qy` of a `TerminalCost`), and no `OutputLimits` row.

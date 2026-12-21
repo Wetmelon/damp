@@ -18,6 +18,7 @@
 
 #include "damp/controllers/detail/mpc_design.hpp"
 #include "damp/controllers/detail/placed_design.hpp"
+#include "damp/controllers/explicit_mpc.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/detail/target_design.hpp"
@@ -178,6 +179,14 @@ TEST_SUITE("Refusals") {
 
         CHECK(detail::terminal_cost_fits<1, decltype(TerminalCost{.Qy = 2.0})>);
         CHECK(!detail::terminal_cost_fits<1, decltype(TerminalCost{.Qy = diag(2.0, 2.0)})>);
+    }
+
+    TEST_CASE("an explicit MPC's range is sized on its design") {
+        using Res = decltype(mpc<5, 1>(kCart, kTs, MPCCost{})); // a regulator: θ = [x; u_prev]
+        CHECK(detail::explicit_range_sized<ExplicitRange<2, 1>, Res>);
+        CHECK(!detail::explicit_range_sized<ExplicitRange<3, 1>, Res>);
+        CHECK(!detail::explicit_range_sized<ExplicitRange<2, 1, 0, 1>, Res>); // a regulator takes no reference
+        CHECK(!detail::explicit_range_sized<MPCCost<>, Res>);
     }
 
     TEST_CASE("a Law is declared on a constexpr design that succeeded at a sample time, or on one made at start-up") {
