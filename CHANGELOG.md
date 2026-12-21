@@ -54,6 +54,7 @@ and [known limitations](docs/known_limitations.md)).
 - `mat::sin`, `mat::cos`, and `mat::sincos` balance the matrix first, so states in unlike units keep their digits.
 - `plc::CTD` and `plc::CTUD` signal a count below 0 as due, as IEC 61131-3 has it.
 - A `::Dense` LQ law with no `DemandLimit` set skips the demand limit's pass, two more products by K and its clamp (#341).
+- An LQ or a Kalman design on axes that do not couple has exact zeros between them whichever Riccati solver answers, so its `Law` does not multiply by rounding (#507).
 - `set_operating_point` on a filter (`FixedGainObserver`, `KalmanFilter`, `MHE`) or a law on one keeps the estimate where it was in float under fast-math, where it rounded it at the point's resolution, up to 2.4e-4 at a point of 4096.
 - An LQ law built from a design whose filter has a matrix entry that is not finite is not `valid()`, as its filter is not; it used to run on that filter.
 

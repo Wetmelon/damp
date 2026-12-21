@@ -1178,6 +1178,53 @@ template<size_t NX, size_t NU, typename T>
 }
 
 /**
+ * @brief Write 0 for the entries of a Riccati solution @p X between states that nothing couples
+ *
+ * States and inputs are the nodes of a graph, with an edge where A, B, Q, R, or N has a nonzero. Between
+ * two connected components the equation splits, so X is exactly 0 there. A solver that works by rotations
+ * of all the states (QZ, the Hamiltonian's Schur form) leaves rounding in its place, which a gain would
+ * carry to its Law as products. No tolerance: the zeros are the problem's.
+ */
+template<size_t NX, size_t NU, typename T>
+constexpr void clear_uncoupled(
+    Matrix<NX, NX, T>&       X,
+    const Matrix<NX, NX, T>& A,
+    const Matrix<NX, NU, T>& B,
+    const Matrix<NX, NX, T>& Q,
+    const Matrix<NU, NU, T>& R,
+    const Matrix<NX, NU, T>& N
+) {
+    damp::array<size_t, NX + NU> component{}; // the lowest node each one reaches, the inputs after the states
+    for (size_t i = 0; i < NX + NU; ++i) {
+        component[i] = i;
+    }
+    const auto coupled = [&](size_t i, size_t j) { // i < j
+        if (j < NX) {
+            return A(i, j) != T{0} || A(j, i) != T{0} || Q(i, j) != T{0};
+        }
+        return (i < NX) ? (B(i, j - NX) != T{0} || N(i, j - NX) != T{0}) : (R(i - NX, j - NX) != T{0});
+    };
+    for (bool changed = true; changed;) { // a label only falls: at most NX + NU passes
+        changed = false;
+        for (size_t i = 0; i < NX + NU; ++i) {
+            for (size_t j = i + 1; j < NX + NU; ++j) {
+                if (component[i] != component[j] && coupled(i, j)) {
+                    component[i] = component[j] = damp::min(component[i], component[j]);
+                    changed = true;
+                }
+            }
+        }
+    }
+    for (size_t i = 0; i < NX; ++i) {
+        for (size_t j = 0; j < NX; ++j) {
+            if (component[i] != component[j]) {
+                X(i, j) = T{0};
+            }
+        }
+    }
+}
+
+/**
  * @brief dare() with the reason it failed: bad_weights, not_stabilizable, or not_converged.
  *
  * Inconsistent weights (riccati_weights_valid(); R must be positive definite for SDA) are
@@ -1233,6 +1280,7 @@ constexpr RiccatiSolution<NX, T> solve_dare(
             return DesignStatus::not_stabilizable;
         }
         out.X = sol.X;
+        clear_uncoupled(out.X, A, B, Q, R, N); // SDA's products keep these zeros, QZ's rotations do not
         out.e = poles.values;
         return DesignStatus::ok;
     };
@@ -1362,6 +1410,8 @@ constexpr RiccatiSolution<NX, T> solve_care(
     auto sol = care_schur(A, B, Q, R, N);
     if (sol.status != design::DesignStatus::ok) {
         sol.status = riccati_failure<TimeDomain::continuous>(A, B, Q, R, N, sol.status);
+    } else {
+        clear_uncoupled(sol.X, A, B, Q, R, N);
     }
     return sol;
 }

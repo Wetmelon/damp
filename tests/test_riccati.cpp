@@ -1474,6 +1474,33 @@ TEST_SUITE("the poles a design reports are its closed loop's") {
     // discrete_lqr and continuous_lqr report the eigenvalues their certificate computed, of A − BK with
     // the residual's K; closed_loop_poles computes them again from the K the result ships.
 
+    TEST_CASE_TEMPLATE("axes that do not couple leave exact zeros in the gain, whichever solver answers (#507)", T, float, double) {
+        const auto plant = StateSpace{
+            .A = Matrix{{0.0, 1.0, 0.0, 0.0}, {4.0, -0.4, 0.0, 0.0}, {0.0, 0.0, 0.0, 1.0}, {0.0, 0.0, 9.0, -0.6}},
+            .B = Matrix{{0.0, 0.0}, {1.0, 0.0}, {0.0, 0.0}, {0.0, 1.0}},
+            .C = Matrix<4, 4>::identity(),
+        }
+                               .as<T>();
+        const auto I4 = Matrix<4, 4, T>::identity();
+        const auto I2 = Matrix<2, 2, T>::identity();
+        const auto decoupled = [](const Matrix<2, 4, T>& K) {
+            return K(0, 2) == T{0} && K(0, 3) == T{0} && K(1, 0) == T{0} && K(1, 1) == T{0} && K(0, 0) != T{0} && K(1, 3) != T{0};
+        };
+        const auto unweighted = design::state_feedback(plant, static_cast<T>(0.001), design::LQRCost<4, 2, T>{.Q = Matrix<4, 4, T>{}, .R = I2}); // SDA stops at X = 0, QZ answers
+        REQUIRE(unweighted.success);
+        CHECK(decoupled(unweighted.K));
+        const auto continuous = design::state_feedback(plant, design::LQRCost<4, 2, T>{.Q = I4, .R = I2});
+        REQUIRE(continuous.success);
+        CHECK(decoupled(continuous.K));
+
+        //! A weight that couples the axes couples the gain: only what nothing connects is 0.
+        auto Q = I4;
+        Q(0, 2) = Q(2, 0) = static_cast<T>(0.5);
+        const auto X = dare(discretize(plant, static_cast<T>(0.01))->A, discretize(plant, static_cast<T>(0.01))->B, Q, I2, Matrix<4, 2, T>{}, DareMethod::QZ);
+        REQUIRE(X.has_value());
+        CHECK((*X)(1, 3) != T{0});
+    }
+
     TEST_CASE_TEMPLATE("discrete and continuous LQR, and a placed gain", T, float, double) {
         const auto A = Matrix{{0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, -0.98, 0.0}, {0.0, 0.0, 0.0, 1.0}, {0.0, 0.0, 20.6, 0.0}}.as<T>();
         const auto B = Matrix{{0.0}, {1.0}, {0.0}, {-2.0}}.as<T>();
