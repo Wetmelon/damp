@@ -114,6 +114,11 @@ h1.home{font:700 clamp(44px,5vw,64px)/1 "Inter Tight",sans-serif;letter-spacing:
 .note{font-size:13.5px;color:var(--mute);margin:10px 0 0}
 h2{font:600 26px/1.15 "Inter Tight",sans-serif;letter-spacing:-.02em;margin:50px 0 14px;padding-top:14px;border-top:1px solid var(--rule)}
 h3{font:600 17px/1.3 "Inter Tight",sans-serif;margin:26px 0 8px}
+main :is(h2,h3,h4)[id]{position:relative}
+.anchor{position:absolute;right:100%;bottom:0;top:auto;padding-right:.4em;display:flex;align-items:center;height:1.2em;color:var(--mute);opacity:0;transition:opacity .15s}
+:is(h2,h3,h4):hover .anchor,.anchor:focus{opacity:1}
+.anchor.copied{opacity:1;color:var(--ink)}
+.anchor.copied::after{content:"Copied";position:absolute;right:100%;font:500 12px Inter,sans-serif;color:var(--mute);white-space:nowrap}
 .links{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 4px}
 .links a{border:1px solid var(--rule);border-radius:6px;padding:8px 14px;text-decoration:none;font-weight:500;font-size:15px;background:var(--bg)}
 .links a:hover{border-color:var(--red)}

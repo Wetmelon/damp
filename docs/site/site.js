@@ -224,6 +224,25 @@
         });
     }
 
+    // --- A link to each heading, shown on hover ----------------------------------------------------
+    for (const h of document.querySelectorAll("main :is(h2, h3, h4)[id]")) {
+        const a = document.createElement("a");
+        a.className = "anchor";
+        a.href = "#" + h.id;
+        a.setAttribute("aria-label", "Link to this section");
+        a.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+            + '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
+        a.title = "Copy the link to this section";
+        a.addEventListener("click", () => {  // the link is followed too, so the address bar shows it
+            const url = location.href.split("#")[0] + "#" + h.id;
+            if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => {
+                a.classList.add("copied");
+                setTimeout(() => a.classList.remove("copied"), 1200);
+            }, () => { });
+        });
+        h.prepend(a);
+    }
+
     // --- "Expand all", and an entry opened when a link names it ----------------------------------
     const ex = document.getElementById("expand");
     if (ex) ex.addEventListener("click", () => {

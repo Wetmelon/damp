@@ -86,7 +86,7 @@ FAMILIES = {
 NO_OPTIONS = option_table.Listed("")  # the list of a design function that takes no options
 
 # The records a design takes as its plant or its data, not as a spec: they get no spec page.
-DATA_TYPES = {"StateSpace", "TransferFunction", "ZPK", "Matrix", "ColVec"}
+DATA_TYPES = {"StateSpace", "TransferFunction", "ZPK", "Matrix", "ColVec", "MPCResult"}
 # The types every user writes, each with a page of its own at the top of its topic, above its designs: placed under
 # CATEGORIES["runtime"] for the page, and shown as types, not runtimes.
 CORE_TYPES = ["Matrix", "ColVec", "RowVec", "StateSpace", "TransferFunction", "ZPK"]
@@ -1949,8 +1949,10 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
     header = fs[0].findtext("loc/defLoc/shortPath") or ""
     first_body = d.parts[0][0]
     lede = inlines(first_body[0], c) if first_body and first_body[0].tag == "paragraph" else brief(fs[0], c)
-    body = [f"<h1>{esc(q).replace('::', '::<wbr>').replace('_', '_<wbr>')}</h1>", f'<p class="lede">{lede}</p>', f'<div class="meta"><span>Header <a href="{GITHUB}/blob/main/inc/{esc(header)}"><b>&lt;{esc(header)}&gt;</b></a></span><span>Category <b>{esc(cat)}</b></span></div>']
+    first, rest = split_first_sentence(lede)  # the lede is the opening paragraph's first sentence, and the rest is the overview under it
+    body = [f"<h1>{esc(q).replace('::', '::<wbr>').replace('_', '_<wbr>')}</h1>", f'<p class="lede">{first}</p>', f'<div class="meta"><span>Header <a href="{GITHUB}/blob/main/inc/{esc(header)}"><b>&lt;{esc(header)}&gt;</b></a></span><span>Category <b>{esc(cat)}</b></span></div>']
     toc: list[tuple[str, str]] = []
+    section("overview", "Overview", f"<p>{rest}</p>" if rest else "", toc, body)
     shown = next((b for _, (text, _) in zip(fs, d.parts) for b in text if b.tag == "code" and not md_table(b)), None)  # the first example of any form
     section("example", "Example", blocks([shown], c) if shown is not None else "", toc, body)
 
@@ -2371,9 +2373,6 @@ def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> 
     theirs = {"".join((b.findtext("literal") or "").split()) for n in by for text_, _ in designs[n].parts for b in text_ if b.tag == "code"}
     section("description", "Description", blocks([b for b in text if b is not members and not (b.tag == "code" and "".join((b.findtext("literal") or "").split()) in theirs)], c), toc, body)
 
-    aliases = other_names(name, c)
-    section("names", "Other names", table(["Name", "What it is"], [[f"<code>{esc(t.findtext('name'))}</code>", stopped(brief(t, c)) or f"<code>{esc(type_text(t.find('type')))}</code>"] for t in aliases]) if aliases else "", toc, body)
-
     section("designs", "Designs", table(["Design", "What it does"], [[f'<a href="{page_file("design", n)}"><code>{esc(n)}</code></a>', lede_sentence(designs[n])] for n in by], "cat") if by else "", toc, body)
 
     # A primary template that only declares leaves its members to its specializations, each under its own heading.
@@ -2406,6 +2405,9 @@ def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> 
     section("tparams", "Template arguments", tparams_table(rec, c), toc, body)
     section("algorithm", "Algorithm", blocks(secs.get("Algorithm", []), c), toc, body)
     section("matlab", "Compare with MATLAB®", "".join(blocks(a.find("blocks"), c) for a in secs.get("MATLAB", [])), toc, body)
+    # The aliases (LQR, LQG of StateFeedback) are a lookup, not the page's subject: they sit by See also.
+    aliases = other_names(name, c)
+    section("names", "Other names", table(["Name", "What it is"], [[f"<code>{esc(t.findtext('name'))}</code>", stopped(brief(t, c)) or f"<code>{esc(type_text(t.find('type')))}</code>"] for t in aliases]) if aliases else "", toc, body)
     see_sections([rec], c, toc, body)
     return "\n".join(body), toc
 
@@ -2495,20 +2497,24 @@ def file_brief(header: str) -> str:
     return stopped(re.sub(r"\s*\n\s*\*\s*", " ", m.group(1)).strip()) if m else ""
 
 
-def lede_sentence(d: Design) -> str:
-    """A design's one line on the front page: the first sentence of its page's lede, ended by a full stop outside code and math."""
-    first = d.parts[0][0] if d.parts else []
-    lede = inlines(first[0], d.c) if first and first[0].tag == "paragraph" else brief(d.fs[0], d.c)
+def split_first_sentence(text: str) -> tuple[str, str]:
+    """@p text's first sentence, ended by a full stop outside code, math, and a link, and the rest after it."""
     depth = 0
-    for m in re.finditer(r"<code>|</code>|\\\(|\\\)|[.!?](?=\s)", lede):
+    for m in re.finditer(r"<(?:code|a|em|strong)\b[^>]*>|</(?:code|a|em|strong)>|\\\(|\\\)|[.!?](?=\s)", text):
         t = m.group(0)
-        if t in ("<code>", "\\("):
+        if t.startswith("<") and not t.startswith("</") or t == "\\(":
             depth += 1
-        elif t in ("</code>", "\\)"):
+        elif t.startswith("</") or t == "\\)":
             depth -= 1
         elif depth == 0:
-            return lede[:m.end()]
-    return lede
+            return text[:m.end()], text[m.end():].strip()
+    return text, ""
+
+
+def lede_sentence(d: Design) -> str:
+    """A design's one line on the front page and its page's lede: the first sentence of its opening paragraph."""
+    first = d.parts[0][0] if d.parts else []
+    return split_first_sentence(inlines(first[0], d.c) if first and first[0].tag == "paragraph" else brief(d.fs[0], d.c))[0]
 
 
 def table(head: list[str], rows: list[list[str]], cls: str = "") -> str:
@@ -2728,9 +2734,9 @@ def topic_example(name: str) -> str:
 def group_page(group: str, designs: dict[str, "Design"], c: Corpus) -> tuple[str, list[tuple[str, str]]]:
     """A group's page: its note, its overview, its topics' cards, its own example if it has one, and each topic's note."""
     body = [f'<h1 class="title">{esc(group)}</h1>', f'<p class="lede">{esc(GROUP_NOTES[group])}</p>']
-    body += [f"<p>{md_inline(text)}</p>" for text in topic_intro(group)]
-    body.append(cards_of(dict(TOPIC_GROUPS)[group]))
     toc: list[tuple[str, str]] = []
+    section("overview", "Overview", "".join(f"<p>{md_inline(text)}</p>" for text in topic_intro(group)), toc, body)  # under a heading, apart from the lede
+    section("topics", "Topics", cards_of(dict(TOPIC_GROUPS)[group]), toc, body)
     section("example", "Example", topic_example(group), toc, body)
     for t in dict(TOPIC_GROUPS)[group]:  # each topic's note; its example and its pages are on its own page
         inner = f"<p>{esc(CATEGORY_NOTES[t])}</p>" + f'<p class="more">Its example and every page of {esc(t)} are on <a href="{topic_file(t)}">its topic page</a>.</p>'
@@ -2747,8 +2753,8 @@ def topic_page(t: Topic, designs: dict[str, Design], c: Corpus) -> tuple[str, li
     """A topic's overview: a line on each of its main designs, its runtimes, its blocks, its other functions, and the types only its designs take."""
     cat, names = t.title, in_topic("design", t.title)
     body = [f'<h1 class="title">{esc(cat)}</h1>', f'<p class="lede">{esc(CATEGORY_NOTES[cat])}</p>']
-    body += [f"<p>{md_inline(text)}</p>" for text in topic_intro(cat)]
     toc: list[tuple[str, str]] = []
+    section("overview", "Overview", "".join(f"<p>{md_inline(text)}</p>" for text in topic_intro(cat)), toc, body)  # under a heading, apart from the lede
 
     def rows(ns: list[str]) -> list[list[str]]:
         return [[f'<a href="{page_file("design", n)}"><code>{esc(n)}</code></a>', lede_sentence(designs[n])] for n in ns]
