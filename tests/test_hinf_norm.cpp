@@ -199,6 +199,17 @@ TEST_SUITE("H-infinity norm") {
             REQUIRE(r.success);
             CHECK(static_cast<double>(r.gain) == doctest::Approx(1.0 / (2.0 * zeta * std::sqrt(1.0 - (zeta * zeta)))).epsilon(2e-6));
         }
+        //! A peak narrower than the Hamiltonian's crossings resolve is found about them, and one G cannot be evaluated on is no success.
+        const auto lc = [](double zeta) {
+            return StateSpace{.A = Matrix{{0.0, 1.0}, {-1e6, -2e3 * zeta}}, .B = Matrix{{0.0}, {1e6}}, .C = Matrix{{1.0, 0.0}}}.as<float>();
+        };
+        for (const double zeta : {1e-4, 3e-5}) {
+            CAPTURE(zeta);
+            const auto r = analysis::norm_hinf(lc(zeta));
+            REQUIRE(r.success);
+            CHECK(static_cast<double>(r.gain) == doctest::Approx(0.5 / zeta).epsilon(1e-2));
+        }
+        CHECK_FALSE(analysis::norm_hinf(lc(1e-5)).success);
         const auto loose = matlab::hinfnorm(resonance(1e-2), 1e-3);
         REQUIRE(loose.success);
         const double peak = 1.0 / (2e-2 * std::sqrt(1.0 - 1e-4));

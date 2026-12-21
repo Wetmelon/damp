@@ -125,7 +125,7 @@ template<typename T = double>
 struct [[nodiscard]] HinfNormResult {
     T    gain{0};        ///< ‖G‖∞ to the relative tolerance (a lower bound attained at frequency)
     T    frequency{0};   ///< [rad/s] Where σ̄(G) peaks; the largest finite T when the peak is σ̄(D), approached as ω → ∞ (MATLAB®'s Inf)
-    bool success{false}; ///< false: A not stable, an eigenvalue or Cholesky solve failed, or the iteration cap was reached
+    bool success{false}; ///< false: A not stable, an eigenvalue or Cholesky solve failed, a pole nearer the boundary than the scalar resolves, or the iteration cap was reached
 };
 
 namespace detail {
@@ -257,6 +257,48 @@ template<size_t N, typename T, typename SigmaAt>
 }
 
 /**
+ * @brief The largest σ̄ within the crossings' resolution, 4·√ε·max|λ|, of each crossing, by golden-section searches.
+ *
+ * One lightly damped mode is one peak over such a bracket, however narrow.
+ */
+template<size_t N, typename T, typename SigmaAt>
+[[nodiscard]] constexpr HinfPeak<T> narrow_peak(const damp::array<T, N>& crossing, size_t count, const SigmaAt& sigma_at) {
+    constexpr size_t max_sections = 80;
+    const T          ratio = (damp::sqrt(T{5}) - T{1}) / T{2};
+    const T          reach = T{4} * damp::sqrt(eps<T>()) * crossing[count - 1]; // the crossings ascend
+    HinfPeak<T>      best{};
+    for (size_t k = 0; k < count; ++k) {
+        T lo = damp::max(crossing[k] - reach, T{0});
+        T hi = crossing[k] + reach;
+        T w1 = hi - (ratio * (hi - lo));
+        T w2 = lo + (ratio * (hi - lo));
+        T s1 = sigma_at(w1);
+        T s2 = sigma_at(w2);
+        for (size_t it = 0; it < max_sections && hi - lo > T{4} * eps<T>() * hi; ++it) {
+            if (s1 > s2) {
+                hi = w2;
+                w2 = w1;
+                s2 = s1;
+                w1 = hi - (ratio * (hi - lo));
+                s1 = sigma_at(w1);
+            } else {
+                lo = w1;
+                w1 = w2;
+                s1 = s2;
+                w2 = lo + (ratio * (hi - lo));
+                s2 = sigma_at(w2);
+            }
+        }
+        const T s = damp::max(s1, s2);
+        if (s > best.gain) {
+            best.gain = s;
+            best.omega = (s1 > s2) ? w1 : w2;
+        }
+    }
+    return best;
+}
+
+/**
  * @brief Bruinsma–Steinbuch peak search on a stable continuous realization (A, B, C, D)
  *
  * @p sigma_at(ω) returns σ̄ at the continuous frequency ω and @p sigma_infinity its limit
@@ -269,8 +311,10 @@ template<size_t N, typename T, typename SigmaAt>
  * at the midpoint of each pair of neighbours, and the largest value is the new gain. The
  * axis test is wide: an eigenvalue taken for a crossing only adds a midpoint, and a
  * midpoint inside an interval where σ̄ > γ still lies inside it. So a pass whose midpoints
- * do not beat γ also certifies the bound (in exact arithmetic), and stops the search at the
- * numerical floor where the computed crossings no longer separate.
+ * do not beat γ also certifies the bound in exact arithmetic. In the scalar's, a peak narrower
+ * than the crossings' own error (√ε of the largest |λ|, as the two of a pair meet) can stand
+ * between them unseen, so such a pass first looks for one about each crossing (narrow_peak), and
+ * ends the search where that finds none.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, typename SigmaAt>
 [[nodiscard]] constexpr HinfPeak<T> hinf_peak(
@@ -307,7 +351,11 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename SigmaAt>
             peak.converged = true;
             return peak;
         }
-        const HinfPeak<T> best = best_midpoint(crossing, count, sigma_at);
+        HinfPeak<T> best = best_midpoint(crossing, count, sigma_at);
+        if (!(best.gain > gamma)) {
+            const HinfPeak<T> narrow = narrow_peak(crossing, count, sigma_at);
+            best = (narrow.gain > best.gain) ? narrow : best;
+        }
         if (best.gain > peak.gain) {
             peak.gain = best.gain;
             peak.omega = best.omega;
@@ -398,7 +446,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  *
  * An unstable or marginally stable A (Re λ ≥ 0, or |λ| ≥ 1 for a discrete system) has no
  * H∞ norm: @c success = false, as norm_h2() returns nullopt. So does a @p tol that is not
- * positive.
+ * positive, and a peak so sharp that the scalar cannot evaluate G on it, a damping ratio near
+ * 1e-5 in float: compute that one in double.
  *
  * @note Compare with MATLAB®'s [ninf, fpeak] = hinfnorm(sys, tol) / norm(sys, Inf);
  *       matlab::hinfnorm is the alias.
@@ -439,11 +488,15 @@ constexpr HinfNormResult<T> norm_hinf(
                 return out;
             }
         }
+        bool       resolved = true;
         const auto sigma_at_s = [&](Cplx s_or_z) -> T {
             const auto G = eval_frf(sys, s_or_z);
-            return G ? detail::largest_singular_value(*G) : T{0}; // nullopt only on a pole, which a stable A keeps off the boundary
+            resolved = resolved && G.has_value(); // nullopt: a pole stands on the boundary, to the scalar's resolution
+            return G ? detail::largest_singular_value(*G) : T{0};
         };
-        return discrete ? detail::hinf_discrete(sys, eig, sigma_at_s, tol) : detail::hinf_continuous(sys, eig, sigma_at_s, tol);
+        out = discrete ? detail::hinf_discrete(sys, eig, sigma_at_s, tol) : detail::hinf_continuous(sys, eig, sigma_at_s, tol);
+        out.success = out.success && resolved;
+        return out;
     }
 }
 
