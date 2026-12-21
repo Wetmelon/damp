@@ -45,45 +45,57 @@ struct LpAnswer {
 };
 
 /**
- * @brief The largest cᵀx with A x ≤ b and x ≥ 0, by the two-phase simplex on a dense tableau.
+ * @brief The largest cᵀx with A x ≤ b and x ≥ 0, by the two-phase simplex on a condensed tableau.
  *
- * Phase one adds one artificial variable x₀ to every row and pivots it into the row whose bound is
- * the most negative, which makes the tableau feasible; it then minimizes x₀, and the LP is
- * infeasible when x₀ stays positive. Phase two maximizes cᵀx from the basis phase one left. Each
- * phase enters the first column whose reduced cost is positive and leaves the first row of the
- * least ratio (Bland's rule), so it does not cycle on a degenerate vertex. The data are assumed
- * of order one (rows normalized), and the tolerances are multiples of ε.
+ * The tableau holds a row per basic variable and a column per nonbasic one, the slacks never stored
+ * as columns of their own: each basic variable is its row's right side less its row times the
+ * nonbasic ones, and a pivot swaps one of each, (M + 1) × (N + 2) updates where the full tableau
+ * takes (M + 1) × (N + M + 2). Phase one adds one artificial variable x₀ to every row and pivots it
+ * into the row whose bound is the most negative, which makes the tableau feasible; it then minimizes
+ * x₀, and the LP is infeasible when x₀ stays positive. Phase two maximizes cᵀx from the basis phase
+ * one left. Each phase enters the variable of the least index whose reduced cost is positive and
+ * leaves the row of the least ratio, the least index among ties (Bland's rule), so it does not cycle
+ * on a degenerate vertex. The data are assumed of order one (rows normalized), and the tolerances
+ * are multiples of ε.
  *
  * @see "Introduction to Algorithms" (Cormen, Leiserson, Rivest & Stein, 2009), §29.3–29.5: the
  *      simplex algorithm and its initial basic feasible solution
+ * @see "Linear Programming" (Chvátal, 1983), ch. 2: the dictionary, a row per basic variable
  * @see "New finite pivoting rules for the simplex method" (Bland, 1977), Mathematics of Operations
  *      Research 2(2)
  */
 template<size_t M, size_t N, typename T>
 constexpr LpAnswer<N, T> lp_maximize(const Matrix<M, N, T>& A, const ColVec<M, T>& b, const ColVec<N, T>& c) {
-    constexpr size_t kAux = N + M; // the artificial x₀
-    constexpr size_t kRhs = N + M + 1;
-    constexpr size_t kCols = N + M + 2;
+    constexpr size_t kAux = N + M;  // x₀'s index; the slacks are N … N + M − 1
+    constexpr size_t kAuxCol = N;   // x₀'s column while it is nonbasic
+    constexpr size_t kRhs = N + 1;  // the right side
+    constexpr size_t kCols = N + 2; // N nonbasic columns, x₀'s, the right side
+    constexpr size_t kNone = N + M + 1;
     const T          tol = T{64} * static_cast<T>(M + N) * eps<T>();
     const size_t     cap = 8 * (M + N + 2);
 
-    Matrix<M + 1, kCols, T> t{};
-    damp::array<size_t, M>  basis{};
+    // row i: basic[i] = t(i, kRhs) − Σⱼ t(i, j)·nonbasic[j]; the objective row M: z = t(M, kRhs) − Σⱼ t(M, j)·nonbasic[j]
+    Matrix<M + 1, kCols, T>    t{};
+    damp::array<size_t, M>     basic{};
+    damp::array<size_t, N + 1> nonbasic{};
     for (size_t i = 0; i < M; ++i) {
         for (size_t j = 0; j < N; ++j) {
             t(i, j) = A(i, j);
         }
-        t(i, N + i) = T{1};
-        t(i, kAux) = T{-1};
+        t(i, kAuxCol) = T{-1};
         t(i, kRhs) = b(i);
-        basis[i] = N + i;
+        basic[i] = N + i;
     }
+    for (size_t j = 0; j < N; ++j) {
+        nonbasic[j] = j;
+    }
+    nonbasic[kAuxCol] = kAux;
 
-    // a pivot on (r, e): row r divided by its entry, column e cleared from every other row and the objective
+    // a pivot on (r, e): nonbasic[e] enters, basic[r] leaves, and takes column e
     const auto pivot = [&](size_t r, size_t e) {
-        const T p = t(r, e);
+        const T inv = T{1} / t(r, e);
         for (size_t j = 0; j < kCols; ++j) {
-            t(r, j) /= p;
+            t(r, j) = (j == e) ? inv : t(r, j) * inv;
         }
         for (size_t i = 0; i <= M; ++i) {
             const T k = t(i, e);
@@ -91,20 +103,21 @@ constexpr LpAnswer<N, T> lp_maximize(const Matrix<M, N, T>& A, const ColVec<M, T
                 continue;
             }
             for (size_t j = 0; j < kCols; ++j) {
-                t(i, j) -= k * t(r, j);
+                t(i, j) = (j == e) ? -k * inv : t(i, j) - (k * t(r, j));
             }
         }
-        basis[r] = e;
+        const size_t left = basic[r];
+        basic[r] = nonbasic[e];
+        nonbasic[e] = left;
     };
 
-    // the objective row holds the reduced costs (cost minus Σ c_B·row), its last entry minus the value
-    const auto run = [&](bool aux_allowed) -> LpStatus {
+    // the entering variable is the least index whose reduced cost −t(M, j) is positive
+    const auto run = [&]() -> LpStatus {
         for (size_t it = 0; it < cap; ++it) {
             size_t e = kCols;
-            for (size_t j = 0; j < kRhs; ++j) {
-                if ((aux_allowed || j != kAux) && t(M, j) > tol) {
+            for (size_t j = 0; j <= N; ++j) {
+                if (nonbasic[j] != kNone && t(M, j) < -tol && (e == kCols || nonbasic[j] < nonbasic[e])) {
                     e = j;
-                    break;
                 }
             }
             if (e == kCols) {
@@ -115,7 +128,7 @@ constexpr LpAnswer<N, T> lp_maximize(const Matrix<M, N, T>& A, const ColVec<M, T
             for (size_t i = 0; i < M; ++i) {
                 if (t(i, e) > tol) {
                     const T ratio = t(i, kRhs) / t(i, e);
-                    if (r == M || ratio < best - tol || (!(ratio > best + tol) && basis[i] < basis[r])) {
+                    if (r == M || ratio < best - tol || (!(ratio > best + tol) && basic[i] < basic[r])) {
                         r = i;
                         best = ratio;
                     }
@@ -137,19 +150,19 @@ constexpr LpAnswer<N, T> lp_maximize(const Matrix<M, N, T>& A, const ColVec<M, T
         }
     }
     if (M > 0 && b(lowest) < T{0}) {
-        t(M, kAux) = T{-1}; // phase one: maximize −x₀
-        pivot(lowest, kAux);
-        const LpStatus s = run(true);
+        t(M, kAuxCol) = T{1}; // phase one: maximize −x₀
+        pivot(lowest, kAuxCol);
+        const LpStatus s = run();
         if (s == LpStatus::capped) {
             return out;
         }
-        if (t(M, kRhs) < -tol * (T{1} + damp::abs(b(lowest)))) { // −(−x₀) > 0: x₀ stays positive
+        if (t(M, kRhs) < -tol * (T{1} + damp::abs(b(lowest)))) { // −x₀ < 0 at the optimum: x₀ stays positive
             out.status = LpStatus::infeasible;
             return out;
         }
         for (size_t i = 0; i < M; ++i) {
-            if (basis[i] == kAux) { // x₀ basic at 0: pivot it out on any other entry of its row
-                for (size_t j = 0; j < kAux; ++j) {
+            if (basic[i] == kAux) { // x₀ basic at 0: pivot it out on any other entry of its row
+                for (size_t j = 0; j <= N; ++j) {
                     if (damp::abs(t(i, j)) > tol) {
                         pivot(i, j);
                         break;
@@ -158,27 +171,33 @@ constexpr LpAnswer<N, T> lp_maximize(const Matrix<M, N, T>& A, const ColVec<M, T
             }
         }
     }
-    for (size_t i = 0; i < M; ++i) {
-        t(i, kAux) = T{0}; // x₀ leaves the problem
-    }
-    for (size_t j = 0; j < kCols; ++j) {
-        t(M, j) = (j < N) ? c(j) : T{0};
-    }
-    for (size_t i = 0; i < M; ++i) {
-        if (basis[i] < N) {
-            const T cb = c(basis[i]);
-            for (size_t j = 0; j < kCols; ++j) {
-                t(M, j) -= cb * t(i, j);
+    for (size_t j = 0; j <= N; ++j) {
+        if (nonbasic[j] == kAux) { // x₀ leaves the problem: its column never enters
+            nonbasic[j] = kNone;
+            for (size_t i = 0; i <= M; ++i) {
+                t(i, j) = T{0};
             }
         }
     }
-    out.status = run(false);
+    // phase two's objective in the nonbasic variables: z = Σ c_B·(rhs − row) + Σ c_N·x_N
+    for (size_t j = 0; j < kCols; ++j) {
+        t(M, j) = (j < kRhs && nonbasic[j] < N) ? -c(nonbasic[j]) : T{0};
+    }
+    for (size_t i = 0; i < M; ++i) {
+        if (basic[i] < N) {
+            const T cb = c(basic[i]);
+            for (size_t j = 0; j < kCols; ++j) {
+                t(M, j) += cb * t(i, j);
+            }
+        }
+    }
+    out.status = run();
     if (out.status != LpStatus::optimal) {
         return out;
     }
     for (size_t i = 0; i < M; ++i) {
-        if (basis[i] < N) {
-            out.x(basis[i]) = t(i, kRhs);
+        if (basic[i] < N) {
+            out.x(basic[i]) = t(i, kRhs);
         }
     }
     out.value = c.dot(out.x);
@@ -243,8 +262,12 @@ template<size_t NTH, size_t NL, size_t NF_max, typename T>
  * method keeps its active rows linearly independent), takes the rows whose multiplier is positive,
  * and builds their critical region: the multipliers λ(s) ≥ 0 and the inactive rows met by the
  * optimizer z(s), both affine in s from the KKT system, inside the box. The region's facets are the
- * rows whose facet holds a ball of positive radius (an LP each), one unit row each; a region whose
- * largest ball is thinner than √ε is lower-dimensional and not kept. Each facet that is not on the
+ * rows whose facet holds a ball of positive radius, one unit row each; a region whose largest ball
+ * (an LP) is thinner than √ε is lower-dimensional and not kept. Each candidate row is settled as
+ * cheaply as it can be: one past the box (‖p‖₁ below its offset) is redundant; one on which the
+ * projection of the region's largest ball's centre is clear of every other row bounds the region
+ * there, and its crossing starts there; any other takes an LP, the largest ball within its facet, and
+ * a row found redundant leaves the LPs after it. Each facet that is not on the
  * box is then crossed: a point a step past the centre of its ball lies either in a region already
  * found, outside the QP's feasible set, or in a region not found yet, whose active set the QP at that
  * point gives. A point whose QP's active set gives no full-dimensional region that holds it
@@ -270,6 +293,7 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
     const T          tiny = T{256} * eps<T>();
     const T          thin = damp::sqrt(eps<T>());
     const T          step = T{16} * thin;
+    const T          clear = T{1024} * step; // ten times the longest crossing step, past which a facet's point is clear of the others
 
     SPartition<NTH, NL, NR_max, NF_max, T> out{};
     const auto                             Hc = mat::cholesky(qp.H);
@@ -365,6 +389,15 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
             if (!(len > tiny)) {
                 return off >= -tiny; // 0 ≤ off: no facet; else the region is empty
             }
+            if (!box) {
+                T reach{0}; // the most p·s reaches on the box, ‖p‖₁
+                for (size_t i = 0; i < NTH; ++i) {
+                    reach += damp::abs(p(i));
+                }
+                if (reach < off - (tiny * len)) {
+                    return true; // past the box, which bounds the region: redundant, no LP
+                }
+            }
             for (size_t i = 0; i < NTH; ++i) {
                 P(n, i) = p(i) / len;
             }
@@ -420,57 +453,93 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
             static_cast<void>(add(p, T{1}, true));
         }
 
-        // the LPs run on y = s + 1 ≥ 0 and the radius t ≥ 0: rows P·y + t ≤ q + P·1
+        // the LPs run on y = s + 1 ≥ 0 and the radius t ≥ 0: rows P·y + t ≤ q + P·1, an unused row 0 ≤ 1
         Matrix<NLP, NTH + 1, T> A{};
         ColVec<NLP, T>          bb{};
         ColVec<NTH + 1, T>      cost{};
         cost(NTH) = T{1};
-        const auto fill = [&](size_t skip) {
-            for (size_t m = 0; m < NLP; ++m) {
-                for (size_t i = 0; i <= NTH; ++i) {
-                    A(m, i) = T{0};
-                }
-                bb(m) = T{1}; // an unused row: 0 ≤ 1
+        for (size_t m = 0; m < NLP; ++m) {
+            bb(m) = T{1};
+        }
+        for (size_t m = 0; m < n; ++m) {
+            T shift{0};
+            for (size_t i = 0; i < NTH; ++i) {
+                A(m, i) = P(m, i);
+                shift += P(m, i);
             }
-            for (size_t m = 0; m < n; ++m) {
-                T shift{0};
-                for (size_t i = 0; i < NTH; ++i) {
-                    A(m, i) = P(m, i);
-                    shift += P(m, i);
-                }
-                A(m, NTH) = (m == skip) ? T{0} : T{1};
-                bb(m) = q(m) + shift;
-                if (m == skip) { // the facet itself as an equality: its other side too
-                    for (size_t i = 0; i < NTH; ++i) {
-                        A(NCAND, i) = -P(m, i);
-                    }
-                    bb(NCAND) = -bb(m);
-                }
-            }
-        };
-        fill(NCAND);
+            A(m, NTH) = T{1};
+            bb(m) = q(m) + shift;
+        }
         const auto ball = lp_maximize(A, bb, cost);
         if (ball.status != LpStatus::optimal || !(ball.value > thin)) {
             return false; // empty, or lower-dimensional
         }
         reg = Region{};
-        for (size_t m = 0; m < n; ++m) {
-            fill(m);
-            const auto face = lp_maximize(A, bb, cost);
-            if (face.status != LpStatus::optimal || !(face.value > tiny)) {
-                continue; // redundant: the facet holds no ball
-            }
+        ColVec<NTH, T> middle{}; // the centre of the region's largest ball
+        for (size_t i = 0; i < NTH; ++i) {
+            middle(i) = ball.x(i) - T{1};
+        }
+        const auto keep = [&](size_t m, const ColVec<NTH, T>& at) -> bool {
             if (reg.facets == NF_max) {
                 overflow = true;
                 return false;
             }
             for (size_t i = 0; i < NTH; ++i) {
                 reg.P(reg.facets, i) = P(m, i);
-                centre(reg.facets, i) = face.x(i) - T{1};
+                centre(reg.facets, i) = at(i);
             }
             reg.q(reg.facets) = q(m);
             boxed[reg.facets] = is_box[m];
             ++reg.facets;
+            return true;
+        };
+        for (size_t m = 0; m < n; ++m) {
+            // the ball's centre projected on facet m: where every other facet holds it clear by `clear`,
+            // the facet bounds the region there, and the crossing starts there, with no LP
+            T reach = q(m);
+            for (size_t i = 0; i < NTH; ++i) {
+                reach -= P(m, i) * middle(i);
+            }
+            ColVec<NTH, T> foot{};
+            for (size_t i = 0; i < NTH; ++i) {
+                foot(i) = middle(i) + (reach * P(m, i));
+            }
+            bool apart = true;
+            for (size_t o = 0; o < n && apart; ++o) {
+                T v = -q(o);
+                for (size_t i = 0; i < NTH; ++i) {
+                    v += P(o, i) * foot(i);
+                }
+                apart = (o == m) || v < -clear;
+            }
+            if (apart) {
+                if (!keep(m, foot)) {
+                    return false;
+                }
+                continue;
+            }
+            // the ball on facet m: its row an equality, both sides, and no room for the radius past it
+            A(m, NTH) = T{0};
+            for (size_t i = 0; i < NTH; ++i) {
+                A(NCAND, i) = -P(m, i);
+            }
+            bb(NCAND) = -bb(m);
+            const auto face = lp_maximize(A, bb, cost);
+            A(m, NTH) = T{1};
+            if (face.status != LpStatus::optimal || !(face.value > tiny)) {
+                for (size_t i = 0; i <= NTH; ++i) {
+                    A(m, i) = T{0}; // redundant: the facet holds no ball, and the LPs after it drop its row
+                }
+                bb(m) = T{1};
+                continue;
+            }
+            ColVec<NTH, T> at{};
+            for (size_t i = 0; i < NTH; ++i) {
+                at(i) = face.x(i) - T{1};
+            }
+            if (!keep(m, at)) {
+                return false;
+            }
         }
         for (size_t l = 0; l < NL; ++l) {
             for (size_t i = 0; i < NTH; ++i) {

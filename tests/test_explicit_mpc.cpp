@@ -285,18 +285,140 @@ constexpr auto kExplicitRegulator = design::explicit_mpc<8, 8>(
 
 } // namespace
 
-TEST_CASE("explicit MPC: a design at compile time deploys as Law<kRes, T>") {
+TEST_CASE("explicit MPC: a design at compile time deploys as Law<kRes, T>, its table a constant of the type") {
+    using L = Law<kExplicitRegulator, float>;
     static_assert(kExplicitRegulator.success);
     static_assert(kExplicitRegulator.regions.regions == 3); // u free, at its lower limit, and at its upper
-    static constinit Law<kExplicitRegulator, float> law{};
-    MPC                                             online{kRegulator.as<float>()};
-    Draw                                            draw{};
+    static constinit L          law{};
+    static constinit L::Tunable tunable{};
+    L::Dense                    dense{kExplicitRegulator.as<float>()};
+    MPC                         online{kRegulator.as<float>()};
+
+    //! The Law holds no table, ::Tunable the design's 3 regions and their facets, ::Dense its room of 8 × 8.
+    using Table = decltype(kExplicitRegulator.regions)::as_t<float>;
+    using Fitted = damp::remove_cvref_t<decltype(tunable.qp_solver())>;
+    static_assert(Fitted::region_room == 3 && Fitted::facet_room < Table::facet_room);
+    static_assert(sizeof(L) + sizeof(Fitted) <= sizeof(L::Tunable));
+    static_assert(sizeof(L::Tunable) + sizeof(Table) <= sizeof(L::Dense) + sizeof(Fitted));
+    CHECK(law.qp_solver().regions == 3);
+    CHECK(tunable.qp_solver().regions == 3);
+
+    Draw draw{};
     for (size_t k = 0; k < 200; ++k) {
         const ColVec<2, float> x{static_cast<float>(2.0 * draw()), static_cast<float>(2.0 * draw())};
         online.update(x);
         law.update(x);
-        CHECK(damp::abs(online.control() - law.control()) <= 1e-4F);
-        law.back_calculate(online.applied());
-        online.back_calculate(online.applied());
+        tunable.update(x);
+        dense.update(x);
+        const float u = law.control();
+        CHECK(damp::abs(online.control() - u) <= 1e-4F);
+        CHECK(tunable.control() == u); // the same table, held three ways
+        CHECK(dense.control() == u);
+        const auto held = online.applied();
+        law.back_calculate(held);
+        tunable.back_calculate(held);
+        dense.back_calculate(held);
+        online.back_calculate(held);
     }
+}
+
+namespace {
+
+// The tracking design, its 21 regions found at compile time: within g++'s budget of 67 M operations.
+constexpr auto kTracking = design::mpc<10, 2>(
+    kDoubleIntegrator,
+    design::MPCCost{.Rdu = 0.05},
+    design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}},
+    design::ActuatorRateLimits<1>{.lower = {-2.0}, .upper = {2.0}},
+    design::TrackedOutputs{}
+);
+constexpr auto kExplicitTracking = design::explicit_mpc<32, 16>(kTracking, kTrackingRange);
+
+} // namespace
+
+TEST_CASE("explicit MPC: a control horizon of 2, 21 regions, found at compile time, the online MPC's command in float") {
+    static_assert(kExplicitTracking.success);
+    static_assert(kExplicitTracking.regions.regions == 21);
+    static constinit Law<kExplicitTracking, float> law{};
+    MPC                                            online{kTracking.as<float>()};
+    bool                                           inside = false;
+    CHECK(worst_difference<decltype(online), decltype(law), float>(online, law, 2000, inside) <= 2e-4F * 0.5F);
+    CHECK(inside);
+}
+
+TEST_CASE("explicit MPC: an InputDelay, its delay state in θ, the online MPC's commands in closed loop") {
+    constexpr StateSpace continuous{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
+    const auto           res = design::mpc<12, 1>(
+        continuous, kTs, design::MPCCost{.Rdu = 0.05}, design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}}, design::TrackedOutputs{}, design::InputDelay<1>{kTs}
+    );
+    REQUIRE(res.success);
+    const auto ex = design::explicit_mpc<64, 16>(
+        res,
+        design::ExplicitRange{
+            .state = Bounds{.lower = ColVec{-2.0, -2.0, -0.5}, .upper = ColVec{2.0, 2.0, 0.5}}, // the plant, then the input a period late
+            .input = Bounds{.lower = ColVec{-0.5}, .upper = ColVec{0.5}},
+            .reference = Bounds{.lower = ColVec{-1.0}, .upper = ColVec{1.0}},
+        }
+    );
+    REQUIRE(ex.success);
+    MPC       online{res};
+    MPC       law{ex};
+    MPC       law_f{ex.as<float>()};
+    ColVec<2> x{};
+    double    late = 0.0; // the input the plant receives, a period after it was sent
+    double    worst = 0.0;
+    float     worst_f = 0.0F;
+    for (size_t k = 0; k < 320; ++k) {
+        const double r = (k < 160) ? 0.7 : -0.4;
+        const double a = online.step(r, x);
+        worst = damp::max(worst, damp::abs(a - law.step(r, x)));
+        worst_f = damp::max(worst_f, damp::abs(static_cast<float>(a) - law_f.step(static_cast<float>(r), x.as<float>())));
+        CHECK(law.last_qp_status() == QPStatus::Success);
+        x = ColVec{x(0) + (kTs * x(1)) + (0.5 * kTs * kTs * late), x(1) + (kTs * late)};
+        late = a;
+    }
+    CHECK(worst <= 1e-9);
+    CHECK(worst_f <= 1e-4F);
+    CHECK(x(0) == doctest::Approx(-0.4).epsilon(1e-3));
+}
+
+TEST_CASE("explicit MPC: InvariantSet terminal rows, the online MPC's command wherever its QP is feasible") {
+    const auto res = design::mpc<3, 3>(
+        kDoubleIntegrator, design::MPCCost{.Rdu = 0.1}, design::ActuatorLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::InvariantSet<64>{}, design::TrackedOutputs{}
+    );
+    REQUIRE(res.success);
+    REQUIRE(res.mpc.n_terminal > 0);
+    const auto ex = design::explicit_mpc<48, 32>( // each terminal row a limit that may bind: a narrow range, 15 regions
+        res, design::ExplicitRange{
+                 .state = Bounds{.lower = ColVec{-0.3, -0.2}, .upper = ColVec{0.3, 0.2}},
+                 .input = Bounds{.lower = ColVec{-0.3}, .upper = ColVec{0.3}},
+                 .reference = Bounds{.lower = ColVec{-0.3}, .upper = ColVec{0.3}},
+             }
+    );
+    INFO("status ", static_cast<int>(ex.status), ", regions ", ex.regions.regions);
+    REQUIRE(ex.success);
+    MPC    online{res};
+    MPC    law{ex};
+    Draw   draw{};
+    double worst = 0.0;
+    size_t feasible = 0;
+    for (size_t k = 0; k < 1000; ++k) {
+        const ColVec x{0.3 * draw(), 0.2 * draw()};
+        const ColVec u_prev{0.3 * draw()};
+        const double r = 0.3 * draw();
+        online.back_calculate(u_prev);
+        law.back_calculate(u_prev);
+        online.update(x);
+        law.update(x);
+        const double a = online.control(r);
+        const double b = law.control(r);
+        if (online.last_qp_status() != QPStatus::Success) {
+            continue; // past the terminal set's reach: no region there
+        }
+        ++feasible;
+        worst = damp::max(worst, damp::abs(a - b));
+        CHECK(law.last_qp_status() == QPStatus::Success);
+    }
+    CHECK(feasible > 500);
+    CHECK(worst <= 1e-8);
 }
