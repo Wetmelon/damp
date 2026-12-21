@@ -413,8 +413,8 @@ public:
     }
 
     /** @brief Returns the estimate of the model's states, without the ND disturbance states, in absolute units. */
-    [[nodiscard]] constexpr ColVec<NXE, T> state_estimate() const {
-        ColVec<NXE, T> xe = x_.template segment<NXE>(0);
+    constexpr ColVec<NXE, T> state_estimate() const {
+        ColVec<NXE, T> xe = mat::segment<NXE>(x_, 0);
         if constexpr (ND > 0) {
             xe += anchor_.x;
         }
@@ -424,87 +424,14 @@ public:
         return xe;
     }
 
-    static constexpr size_t NXP = Store::plant.states; ///< The plant's states, of the plant the operating point is of (0 without a point)
-    static constexpr size_t NUP = Store::plant.inputs; ///< The plant's inputs, before a measured disturbance's
-
-    /**
-     * @brief Returns the operating point the observer runs about: the plant's states, inputs, and outputs there.
-     *
-     * It is the point the design took, or the last `set_operating_point`. It has the plant's sizes, without
-     * the delay states and the measured disturbance that the observer's model adds.
-     */
-    [[nodiscard]] constexpr design::OperatingPoint<NXP, NUP, NY, T> operating_point() const
-        requires Store::point
-    {
-        return detail::plant_point<NXP, NUP>(point_.on_model());
-    }
-
-    /**
-     * @brief Moves the operating point of the observer's model, with the estimate kept.
-     *
-     * The readings and the inputs from then on are about the new point. It is the plant's point, as
-     * `design::linearize` and `design::trim` hold it: the observer places it on its own model, u in each input
-     * delay state, y in each late reading's, and 0 for a measured disturbance. `.x` or `.u` left out is 0. The
-     * observer reads `.y`, so a point without it does not compile, and neither does a `.x` or a `.u` of another
-     * size than the plant's.
-     *
-     * With a disturbance model the anchor keeps its difference from the point, and so moves with it until the
-     * next `anchor`.
-     *
-     * The function is absent on a design without a point, and on `Law<kRes, T>`, whose point is a constant of
-     * the type.
-     *
-     * @param op The new point, in any scalar.
-     * @return True when it is in force. False, with nothing changed, for an entry that is not finite.
-     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
-     */
-    template<size_t GX, size_t GU, size_t GY, typename U>
-        requires(Store::point && !Store::constant)
-    [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
-        if constexpr (!detail::plant_point_fits<design::OperatingPoint<GX, GU, GY, U>, Store::plant, NY>()) {
-            return false; // refused at compile time above
-        } else {
-            return take_point(detail::filter_point<NXE, NU>(op.template as<T>(), Store::plant));
-        }
-    }
-
     /** @brief Returns the estimate of the disturbance, with no entries when ND = 0. */
-    [[nodiscard]] constexpr ColVec<ND, T> disturbance_estimate() const {
+    constexpr ColVec<ND, T> disturbance_estimate() const {
         ColVec<ND, T> d{};
         if constexpr (ND > 0) {
-            d = x_.template segment<ND>(NXE);
+            d = mat::segment<ND>(x_, NXE);
             d += anchor_.d;
         }
         return d;
-    }
-
-    /** @brief Returns the anchor's state, absolute about an operating point (with a disturbance model). */
-    [[nodiscard]] constexpr decltype(auto) anchor_state() const
-        requires(ND > 0)
-    {
-        if constexpr (Store::point) {
-            return detail::plus_column(anchor_.x, point_.x);
-        } else {
-            return (anchor_.x);
-        }
-    }
-
-    /** @brief Returns the anchor's input, absolute about an operating point (with a disturbance model). */
-    [[nodiscard]] constexpr decltype(auto) anchor_input() const
-        requires(ND > 0)
-    {
-        if constexpr (Store::point) {
-            return detail::plus_column(anchor_.u, point_.u);
-        } else {
-            return (anchor_.u);
-        }
-    }
-
-    /** @brief Returns the anchor's disturbance (with a disturbance model). */
-    [[nodiscard]] constexpr const ColVec<ND, T>& anchor_disturbance() const
-        requires(ND > 0)
-    {
-        return anchor_.d;
     }
 
     /** @brief Returns the observer's discrete model, dense. */

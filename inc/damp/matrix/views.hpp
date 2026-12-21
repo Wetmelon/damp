@@ -274,8 +274,8 @@ public:
         return result;
     }
 
-    /** @brief Owning column of the same length (for matvec that want N×1) */
-    [[nodiscard]] constexpr ColVec<Cols, value_type> to_col_vector() const {
+    /** @brief Copies the row into a `ColVec` of its own, its transpose, for a product that takes a column. */
+    constexpr ColVec<Cols, value_type> to_col_vector() const {
         ColVec<Cols, value_type> result;
         for (size_t i = 0; i < Cols; ++i) {
             result[i] = (*this)(i);
@@ -392,8 +392,8 @@ public:
         return mat_ptr->data() + ((Rows - 1) * Cols) + col_index;
     }
 
-    /** @brief Owning @c ColVec copy of this column */
-    [[nodiscard]] constexpr ColVec<Rows, value_type> to_vector() const {
+    /** @brief Copies the column into a `ColVec` of its own. */
+    constexpr ColVec<Rows, value_type> to_vector() const {
         ColVec<Rows, value_type> result;
         for (size_t i = 0; i < Rows; ++i) {
             result(i) = (*this)(i);

@@ -87,7 +87,7 @@ template<size_t NX, size_t N, size_t NW, size_t NV, typename T>
 
 /** @brief Disk margin from the peak of |S + (σ−1)/2|: α, the gain interval, and the phase margin. */
 template<typename T>
-[[nodiscard]] constexpr DiskMarginResult<T> disk_margin_from_peak(const HinfNormResult<T>& peak, T skew) {
+constexpr DiskMarginResult<T> disk_margin_from_peak(const HinfNormResult<T>& peak, T skew) {
     DiskMarginResult<T> out{.skew = skew, .stable = true};
     if (!peak.success || !(peak.gain > T{0})) {
         return out;
@@ -155,7 +155,7 @@ template<size_t NX, size_t N, typename T>
  * @return Disk margin α, gain interval, phase margin, and critical frequency; success false for a non-finite skew
  */
 template<size_t NX, size_t NW, size_t NV, typename T>
-[[nodiscard]] constexpr DiskMarginResult<T> disk_margin(const StateSpace<NX, 1, 1, T, NW, NV>& loop, std::type_identity_t<T> skew = T{0}) {
+constexpr DiskMarginResult<T> disk_margin(const StateSpace<NX, 1, 1, T, NW, NV>& loop, std::type_identity_t<T> skew = T{0}) {
     const auto S = detail::sensitivity_realization(loop);
     if (!S || !stability::is_stable(*S)) {
         return DiskMarginResult<T>{.skew = skew};
@@ -194,7 +194,7 @@ template<size_t NX, size_t NW, size_t NV, typename T>
  * @return Per-channel disk margins, nominal stability, and success (false for a non-finite skew)
  */
 template<size_t NX, size_t N, size_t NW, size_t NV, typename T>
-[[nodiscard]] constexpr LoopDiskMarginResult<N, T> loop_at_a_time_disk_margin(
+constexpr LoopDiskMarginResult<N, T> loop_at_a_time_disk_margin(
     const StateSpace<NX, N, N, T, NW, NV>& loop,
     std::type_identity_t<T>                skew = T{0}
 ) {

@@ -7,22 +7,24 @@
 
 /**
  * @file lowpass.hpp
- * @brief Runs a low-pass as one difference equation: LowPass, the design result it runs, and the exact step
- *        of a continuous first-order low-pass
+ * @brief Runs a Butterworth low-pass of any order in sections: LowPass and the design result it runs
  *
  * The design is design::lowpass, in filters/iir_design.hpp.
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
-#include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/filters/biquad.hpp" // IWYU pragma: export
+#include "damp/filters/first_order_section.hpp"
+#include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/systems/state_space.hpp"
-#include "damp/systems/transfer_function.hpp" // detail::schur_stable
 
 namespace damp {
+
+namespace detail {
+
 /**
  * @brief Steps a continuous first-order low-pass exactly over a segment with its input held.
  *

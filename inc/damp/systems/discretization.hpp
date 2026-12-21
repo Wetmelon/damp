@@ -104,7 +104,7 @@ namespace detail {
 
 /** @brief A successful DiscretizationResult holding @p sys. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretized(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretized(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
     return DiscretizationResult<NX, NU, NY, T, NW, NV>{sys, true, design::DesignStatus::ok};
 }
 
@@ -149,7 +149,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 
 /** @brief Copy the NX × NC block of M starting at column c0 (rows 0 … NX−1). */
 template<size_t NX, size_t NC, size_t N, typename T>
-[[nodiscard]] constexpr Matrix<NX, NC, T> leading_rows_block(const Matrix<N, N, T>& M, size_t c0) {
+constexpr Matrix<NX, NC, T> leading_rows_block(const Matrix<N, N, T>& M, size_t c0) {
     Matrix<NX, NC, T> out{};
     for (size_t i = 0; i < NX; ++i) {
         for (size_t j = 0; j < NC; ++j) {
@@ -334,10 +334,10 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * @param sampling_time     Desired sampling period [s], finite and positive
  * @param method            Discretization method (ForwardEuler, ZOH, or Tustin)
  * @param prewarp_frequency [rad/s] Tustin pre-warp frequency; 0 (default) for the plain bilinear map
- * @return Discrete system and status; reads like an optional (`*r`, `r->A`, `if (r)`)
+ * @return The discrete model and its status, read like an optional (`*r`, `r->A`, `if (r)`)
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize(
+constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
     DiscretizationMethod                     method = DiscretizationMethod::ZOH,
@@ -856,7 +856,7 @@ template<size_t NID, size_t NOD, size_t NX, size_t NU, size_t NY, typename T, si
  * besides the plant's own.
  */
 template<size_t NID, size_t NOD, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr DiscretizationResult<NX + (NID * NU) + (NOD * NY), NU, NY, T, NW, NV> discretize_delayed(
+constexpr DiscretizationResult<NX + (NID * NU) + (NOD * NY), NU, NY, T, NW, NV> discretize_delayed(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
     const damp::array<DelaySplit<T>, NU>&    inputs,

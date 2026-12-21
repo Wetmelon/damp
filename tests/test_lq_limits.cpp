@@ -482,7 +482,7 @@ TEST_SUITE("LQ limits") {
             of_clamped.update(ColVec<1, T>(model.C * xb));
             const T ua = of_bounded.control(r);
             T       ub = of_clamped.control(r);
-            const T outer = -(Kf(0, 0) * of_clamped.estimator.at_command()(0));
+            const T outer = -(Kf(0, 0) * detail::Access::at_command(of_clamped.estimator)(0));
             const T asked = outer / Kf(0, 1);
             if (damp::abs(asked) > lim) {
                 ub += (Kf(0, 1) * damp::clamp(asked, -lim, lim)) - outer;

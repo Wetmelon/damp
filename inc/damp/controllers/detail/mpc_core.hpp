@@ -16,21 +16,26 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/lq_parts.hpp"
 #include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/detail/tick_forms.hpp"
-#include "damp/controllers/law.hpp"
+#include "damp/controllers/mpc_shape.hpp"
 #include "damp/controllers/mpc_types.hpp"
 #include "damp/controllers/qp_solvers.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/qp_types.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman_filter.hpp"
+#include "damp/holds.hpp"
+#include "damp/law.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/block.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
+#include "damp/systems/detail/point_plant.hpp"
 #include "damp/systems/operating_point.hpp"
 #include "damp/toolbox/bounds.hpp"
 
@@ -792,26 +797,9 @@ private:
         }
     }
 
-    /** @brief About an operating point, the law's memory as it starts: the held input, the input target and on a measured state each input delay state at u_op (the deviation law's 0). */
-    constexpr void start_memory() {
-        if constexpr (OP) {
-            applied_.emit(point_.u);
-            u_target_ = held_target(point_.u);
-            if constexpr (!estimated) {
-                x_ = point_.x; // the plant at the point until the first update, the inputs on their way at u_op
-            }
-        }
-    }
-
-    using MeasuredState = damp::conditional_t<estimated, detail::NoMeasuredState, ColVec<NX, T>>;
-    using HeldMap = detail::maybe<(NH > 0 && NH < NY), Matrix<NY, NREF, T>, detail::OffSlot::held_outputs>;
-    using HeldMeasured = detail::maybe<(estimated && ND > 0), ColVec<ND, T>, detail::OffSlot::held_measured>;
-    using ActuatorMove = detail::maybe<(NDU > 0), Bounds<NDU, T>, detail::OffSlot::actuator_rate>; ///< The fallback clamp's box on Δu (none without an ActuatorRateLimits)
-    using InvScaleY = detail::maybe<(NH > 0), ColVec<NY, T>, detail::OffSlot::mpc_output_scales>;  ///< 1/s_y, where a reference is scaled (NH > 0)
-
     /** @brief 1/@p s entry by entry, 0 where a scale is not finite and positive (a failed design's). */
     template<size_t N>
-    [[nodiscard]] static constexpr ColVec<N, T> reciprocals(const ColVec<N, T>& s) {
+    static constexpr ColVec<N, T> reciprocals(const ColVec<N, T>& s) {
         ColVec<N, T> out{};
         for (size_t i = 0; i < N; ++i) {
             out(i) = damp::finite_positive(s(i)) ? (T{1} / s(i)) : T{0};

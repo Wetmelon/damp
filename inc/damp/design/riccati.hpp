@@ -498,7 +498,7 @@ care_basis_solve(const Matrix<NX, NX, T>& U11, const Matrix<NX, NX, T>& U21) {
  * X = D₁ X_b D₁ with D₁ = diag(2^s), then symmetrized.
  */
 template<size_t NX, typename T>
-[[nodiscard]] constexpr Matrix<NX, NX, T> care_unscale(Matrix<NX, NX, T> X, const damp::array<int, NX>& s) {
+constexpr Matrix<NX, NX, T> care_unscale(Matrix<NX, NX, T> X, const damp::array<int, NX>& s) {
     for (size_t i = 0; i < NX; ++i) {
         for (size_t j = 0; j < NX; ++j) {
             X(i, j) = scale_by_pow2(X(i, j), s[i] + s[j]);
@@ -687,7 +687,7 @@ template<size_t NX, size_t NU, typename T>
 
 /** @brief @p M with each row, then each column, divided by its largest entry (a zero one left): the same rank, whatever the units. */
 template<size_t R, size_t C, typename E>
-[[nodiscard]] constexpr Matrix<R, C, E> unit_rows_then_columns(Matrix<R, C, E> M) {
+constexpr Matrix<R, C, E> unit_rows_then_columns(Matrix<R, C, E> M) {
     using T = scalar_type_t<E>;
     for (size_t i = 0; i < R; ++i) {
         T row{0};
@@ -894,7 +894,7 @@ template<bool Discrete, size_t NX, size_t NU, typename T>
  * @see Golub & Van Loan, "Matrix Computations" §7.6 (ordered Schur form)
  */
 template<size_t NX, size_t NU, typename T = double>
-[[nodiscard]] constexpr RiccatiSolution<NX, T> care_schur(
+constexpr RiccatiSolution<NX, T> care_schur(
     const Matrix<NX, NX, T>& A,
     const Matrix<NX, NU, T>& B,
     const Matrix<NX, NX, T>& Q,
@@ -1092,8 +1092,8 @@ template<size_t NX, size_t NU, typename T>
  *
  * @see "Optimal Control" (Anderson & Moore, 1990), §3.3 and §4.3
  */
-template<bool Discrete, size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr design::DesignStatus riccati_failure(
+template<TimeDomain D, size_t NX, size_t NU, typename T>
+constexpr design::DesignStatus riccati_failure(
     const Matrix<NX, NX, T>& A,
     const Matrix<NX, NU, T>& B,
     const Matrix<NX, NX, T>& Q,
@@ -1171,7 +1171,7 @@ template<size_t NX, size_t NU, typename T>
  * iteration reaches from dare_unweighted_state().
  */
 template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr RiccatiSolution<NX, T> solve_dare(
+constexpr RiccatiSolution<NX, T> solve_dare(
     const Matrix<NX, NX, T>& A,
     const Matrix<NX, NU, T>& B,
     const Matrix<NX, NX, T>& Q,
@@ -1315,7 +1315,7 @@ namespace detail {
  * same defect gets the same status in either domain.
  */
 template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr RiccatiSolution<NX, T> solve_care(
+constexpr RiccatiSolution<NX, T> solve_care(
     const Matrix<NX, NX, T>& A,
     const Matrix<NX, NU, T>& B,
     const Matrix<NX, NX, T>& Q,
@@ -1610,7 +1610,7 @@ struct [[nodiscard]] LQRResult {
 
     /** @brief The result in scalar U. */
     template<typename U>
-    [[nodiscard]] constexpr LQRResult<NX, NU, U> as() const {
+    constexpr LQRResult<NX, NU, U> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -1805,12 +1805,12 @@ template<size_t NX, size_t NU, typename T = double>
  * @param A  State transition matrix (NX × NX)
  * @param B  Control input matrix (NX × NU)
  * @param Q  State cost matrix (NX × NX, positive semidefinite)
- * @param R  Input cost matrix (NU × NU, positive definite)
+ * @param R  Input cost matrix (NU × NU, positive semidefinite: a singular one solves on dare_qz)
  * @param N  Cross-term cost matrix (NX × NU, default: zero)
  * @return LQRResult with gain K, Riccati solution S, closed-loop poles, and status
  */
 template<size_t NX, size_t NU, typename T = double>
-[[nodiscard]] constexpr LQRResult<NX, NU, T> discrete_lqr(
+constexpr LQRResult<NX, NU, T> discrete_lqr(
     const Matrix<NX, NX, T>& A,
     const Matrix<NX, NU, T>& B,
     const Matrix<NX, NX, T>& Q,
@@ -1837,7 +1837,7 @@ template<size_t NX, size_t NU, typename T = double>
 
 /** @brief discrete_lqr on a cost: the DARE with @p cost's Q, R, and N. */
 template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr LQRResult<NX, NU, T> discrete_lqr(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const LQRCost<NX, NU, T>& cost) {
+constexpr LQRResult<NX, NU, T> discrete_lqr(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const LQRCost<NX, NU, T>& cost) {
     return discrete_lqr(A, B, cost.Q, cost.R, cost.N);
 }
 
@@ -1869,7 +1869,7 @@ template<size_t NX, size_t NU, typename T>
  * @return LQRResult with gain K, CARE solution S, continuous-time poles, and status
  */
 template<size_t NX, size_t NU, typename T = double>
-[[nodiscard]] constexpr LQRResult<NX, NU, T> continuous_lqr(
+constexpr LQRResult<NX, NU, T> continuous_lqr(
     const Matrix<NX, NX, T>& A,
     const Matrix<NX, NU, T>& B,
     const Matrix<NX, NX, T>& Q,

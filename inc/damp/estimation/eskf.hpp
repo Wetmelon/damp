@@ -46,7 +46,7 @@ namespace detail {
 
 /** @brief Skew-symmetric (cross-product) matrix [v]×, so that [v]× w = v × w. */
 template<typename T>
-[[nodiscard]] constexpr Matrix<3, 3, T> skew_sym(const Vec3<T>& v) {
+constexpr Matrix<3, 3, T> skew_sym(const Vec3<T>& v) {
     return Matrix<3, 3, T>{
         {T{0}, -v[2], v[1]},
         {v[2], T{0}, -v[0]},
@@ -69,7 +69,7 @@ template<typename T>
  * injecting δθ: G_θθ = I − ½[δθ]× (Solà 2017, §6.3).
  */
 template<typename T>
-[[nodiscard]] constexpr Matrix<3, 3, T> attitude_reset_jacobian(const Vec3<T>& dth) {
+constexpr Matrix<3, 3, T> attitude_reset_jacobian(const Vec3<T>& dth) {
     return Matrix<3, 3, T>::identity() - (skew_sym(dth) * T{0.5});
 }
 
@@ -152,18 +152,13 @@ struct [[nodiscard]] ESKFResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ESKFResult<NDX, NY, U> as() const {
+    constexpr ESKFResult<NDX, NY, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
 
 namespace detail {
 
-/** @brief True if every entry is finite and >= 0 (densities, stds, dt). */
-template<typename T>
-[[nodiscard]] constexpr bool nonneg_finite(T x) {
-    return damp::finite_non_negative(x);
-}
 
 /**
  * @brief The density of the attitude and gyro-bias random walks on δẋ = [δθ̇; δḃ_g]: σ_g²/2 I₃ on
@@ -177,7 +172,7 @@ template<typename T>
  * Q_θb = −σ_bg² dt²/2 and σ_bg² dt³/2 more on Q_θθ by the trapezoidal rule (dt³/3 exactly).
  */
 template<typename T>
-[[nodiscard]] constexpr Matrix<6, 6, T> attitude_bias_density(T gyro_density, T gyro_bias_walk) {
+constexpr Matrix<6, 6, T> attitude_bias_density(T gyro_density, T gyro_bias_walk) {
     Matrix<6, 6, T> Qc{};
     for (size_t i = 0; i < 3; ++i) {
         Qc(i, i) = T{0.5} * gyro_density * gyro_density;
@@ -310,7 +305,7 @@ template<typename T = double>
  * @see "Quaternion kinematics for the error-state Kalman filter" (Solà, 2017), §5–6
  */
 template<typename T = double>
-[[nodiscard]] constexpr ESKFResult<6, 6, T> eskf_marg(const AttitudeNoise<T>& noise) {
+constexpr ESKFResult<6, 6, T> eskf_marg(const AttitudeNoise<T>& noise) {
     return detail::eskf_attitude_design<6>(noise);
 }
 

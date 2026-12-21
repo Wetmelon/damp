@@ -370,7 +370,7 @@ A design about an operating point takes a linearization as the plant, or a `desi
 | What | The user sees | The runtime stores |
 | --- | --- | --- |
 | A measured state x | absolute | x as given; the law reads x − x_op entry by entry in K's product |
-| A filter's estimate | `state()`, `step()`, `state_estimate()`: absolute, x_op added on the call | δx̂ = x̂ − x_op, less the anchor too with a disturbance model, read in place as `at_command()` |
+| A filter's estimate | `state()`, `step()`, `state_estimate()`: absolute, x_op added on the call | δx̂ = x̂ − x_op, less the anchor too with a disturbance model, read in place as `at_command()`, private to the filter (`detail::Access`) |
 | A reading y, an input u | absolute | y − y_op and u − u_op, formed once per tick |
 | A reference y_ref | in y's units | y_ref − y_op, formed once, where a target or the integrators read an offset |
 | A planned trajectory (x*, u*) | absolute | less the point, where the state is a filter's deviation |
@@ -384,10 +384,10 @@ A design about an operating point takes a linearization as the plant, or a `desi
 | A model inverse's y*, x*, and u* | absolute | the point alone: the maps run on y* − y_op (`OutputInverse`) or x* − x_op (`StateFeedforward`), and x_op and u_op are added to what they give |
 | The operating point | the plant's x, u, and y | on the runtime's model: u_op in each input delay state, y_op in each late reading's |
 
-- The stored deviation has one internal name, `at_command()`. A law reads it in place: an LQ law's K multiplies it, and an MPC's QP starts from it.
+- The stored deviation has one internal name, `at_command()`, private to the filter. A law reads it in place, through `detail::Access`: an LQ law's K multiplies it, and an MPC's QP starts from it.
 - No tick takes an estimate to absolute units and back. x_op + δx̂ rounds δx̂ at x_op's resolution, and K multiplies what is left.
 - No tick forms a target absolute and takes the point off it again. An LQ law's and an MPC's target is its move from the point, target_d·d + target_y_ref·(y_ref − y_op) (`SteadyStateTarget::shift`). The absolute form, target_y_ref·y_ref + offset, rounds that move at x_op's resolution wherever the target is off the state's float grid, at any optimization level.
-- A disturbance model's anchor is that move too. `SteadyStateTarget::anchor(estimator, y_ref)` takes y_ref in y's units, forms y_ref − y_op (the target holds y_op, its `reference`), and hands the filter the move as it is (`FixedGainObserver::anchor_from_point`). The law's gain multiplies the filter's deviation from the target itself. A target and an observer composed by hand get the same where the hand law's gain multiplies `at_command()`. `state()` less `anchor_state()` does not: each is read out absolute, rounded at x_op's resolution.
+- A disturbance model's anchor is that move too. `SteadyStateTarget::anchor(estimator, y_ref)` takes y_ref in y's units, forms y_ref − y_op (the target holds y_op, its `reference`), and hands the filter the move as it is (its private `anchor_from_point`). The law's gain multiplies the filter's deviation from the target itself. A law composed by hand from a target and an observer reads `state()` less `anchor_state()` instead, each read out absolute and rounded at x_op's resolution.
 - `FixedGainObserver::anchor(x_t, u_t)` still takes an anchor absolute, for a target of your own. It carries the point's rounding: in float at x_op = 4096 the anchor is held to 2.4e-4.
 - A map that would multiply a value of the point's size runs on the difference. `StateFeedforward` forms x* − x_op before B⁺(A − I) multiplies it, and `OutputInverse` forms y* − y_op before X_h and U_h do. B⁺(A − I)·x* and B⁺(A − I)·x_op taken apart each round at the point's size.
 - `step()` and `state()` return by value where the stored state is a deviation (a point, or a disturbance model's anchor), and by const reference otherwise.
@@ -515,6 +515,6 @@ The masked product:
   - An MPC's and an MHE's QP data, in members.
   - A `KalmanFilter`'s covariance, on a `PatternMatrix`.
   - An LQ `::Tunable`'s back-calculation map `Unwind`, which `set_gains` recomputes.
-- A new runtime with a matrix gets the three stores through it: dense members, and one store template whose matrices are `detail::OnDesign<kM, Constant>`, the nonzeros as members (`detail::MaskedOf`) or as constants of the type (`detail::ConstantMasked`).
-- `Law<kRes, T>` is one pair of templates for every family. A family registers the runtime its result runs as on each store, `detail::law_family` (`controllers/detail/law_family.hpp`). A law that holds another (an ADRC's ESO, a Smith predictor's PID) takes its type from its own store, `Store::template sub<I, Dense>`: the part's own runtime on the same spelling. A composite law does too (`controllers/detail/composite.hpp`): its one set is the operator's own data, and `CompositeCore` holds its parts and gives what every composite shares, an all-or-nothing `set_gains(res)` among it.
+- A new runtime with a matrix gets the three stores through it: dense members, and one store template whose matrices are `detail::OnDesign<kM, Where>`, the nonzeros as members (`detail::MaskedOf`, `Where` `detail::Storage::members`) or as constants of the type (`ConstMatrix`, `detail::Storage::constants`).
+- `Law<kRes, T>` is one pair of templates for every family. A family registers the runtime its result runs as on each store, `detail::law_family` (`detail/law_family.hpp`). A law that holds another (an ADRC's ESO, a Smith predictor's PID) takes its type from its own store, `Store::template sub<I, Dense>`: the part's own runtime on the same spelling. A composite law does too (`controllers/detail/composite.hpp`): its one set is the operator's own data, and `CompositeCore` holds its parts and gives what every composite shares, an all-or-nothing `set_gains(res)` among it.
 

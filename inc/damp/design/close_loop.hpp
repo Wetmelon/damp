@@ -14,19 +14,20 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/shown_modes.hpp"
 #include "damp/design/disturbance.hpp" // IWYU pragma: export
+#include "damp/design/inner_ticks.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
 #include "damp/design/status.hpp"
-#include "damp/design/tracked_outputs.hpp" // IWYU pragma: export
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
 #include "damp/systems/detail/law_block.hpp"
+#include "damp/systems/detail/point_plant.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"

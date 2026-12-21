@@ -32,18 +32,20 @@
  * @note Compare with MATLAB®'s recursiveLS / dsp.RLSFilter (forgetting form), whose forgetting
  *       factor is this λ, per sample.
  * @see "System Identification: Theory for the User" (Ljung, 1999), §11.2
- * @see parameter_estimation.hpp for grey-box extraction + AdaptationGate
+ * @see parameter_estimation.hpp for a first-order plant's K and τ, and AdaptationGate
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/law.hpp"        // IWYU pragma: export
 #include "damp/design/actuator_limits.hpp" // box_of
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
+#include "damp/estimation/detail/estimate_box.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
+#include "damp/law.hpp"                        // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
@@ -234,7 +236,7 @@ template<size_t NP, typename T, typename... Opts>
 
 /** @brief θ₀ of the InitialEstimate among @p opts on NP parameters, in T (none: 0). */
 template<size_t NP, typename T, typename... Opts>
-[[nodiscard]] constexpr ColVec<NP, T> initial_estimate_of(const Opts&... opts) {
+constexpr ColVec<NP, T> initial_estimate_of(const Opts&... opts) {
     using Given = option_t<kind::InitialEstimate, InitialEstimate<NP, T>, Opts...>;
     ColVec<NP, T> theta0{};
     if constexpr (Given::parameters != NP) {
@@ -253,7 +255,7 @@ template<size_t NP, typename T, typename... Opts>
  *        (design::first_order_plant_estimator), which check their own options first
  */
 template<size_t NP, typename T, typename... Opts>
-[[nodiscard]] constexpr RLSResult<NP, T> rls_design(const RLSGains<T>& gains, T Ts, const Opts&... opts) {
+constexpr RLSResult<NP, T> rls_design(const RLSGains<T>& gains, T Ts, const Opts&... opts) {
     using Result = RLSResult<NP, T>;
     if (!damp::finite_positive(Ts)) {
         return refused<Result>(DesignStatus::invalid_sample_time);
@@ -337,12 +339,12 @@ template<size_t NP, typename T, typename... Opts>
  *
  * @note Compare with MATLAB®'s recursiveLS(NP, θ₀, 'ForgettingFactor', λ,
  *       'InitialParameterCovariance', p₀). Its λ is given per sample, where this one is computed
- *       from the memory, λ = e^{−Ts/τ}.
+ *       from the memory, λ = exp(−Ts/τ).
  * @see "System Identification: Theory for the User" (Ljung, 1999), §11.2
  */
 template<size_t NP, typename T, typename... Opts>
     requires damp::floating_point<T>
-[[nodiscard]] constexpr RLSResult<NP, T> rls(const RLSGains<T>& gains, T Ts, const Opts&... opts) {
+constexpr RLSResult<NP, T> rls(const RLSGains<T>& gains, T Ts, const Opts&... opts) {
     static_assert(NP >= 1, "design::rls<NP> estimates at least one parameter.");
     detail::rls_options::check<Opts...>();
     if constexpr (NP >= 1) {
@@ -650,7 +652,7 @@ private:
     }
 
     /** @brief @p theta projected into the box (a complex estimate is not). */
-    [[nodiscard]] constexpr ColVec<NP, T> projected(const ColVec<NP, T>& theta) const {
+    constexpr ColVec<NP, T> projected(const ColVec<NP, T>& theta) const {
         if constexpr (is_complex_v<T>) {
             return theta;
         } else {

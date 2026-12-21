@@ -189,7 +189,7 @@ struct [[nodiscard]] ESCResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ESCResult<damp::remove_const_t<U>> as() const {
+    constexpr ESCResult<damp::remove_const_t<U>> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -362,7 +362,7 @@ template<typename T, typename... Opts>
  *   dither has fewer than 8 samples per period, or a coefficient overflows at `Ts`.
  */
 template<typename T, typename... Opts>
-[[nodiscard]] constexpr ESCResult<T> esc_mppt(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr ESCResult<T> esc_mppt(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
     ESCSpec<T> mppt = spec;
     mppt.type = ExtremumType::Maximize;
     if (damp::isfinite(mppt.lp_omega) && mppt.lp_omega == T{0}) {

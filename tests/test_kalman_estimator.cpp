@@ -508,7 +508,7 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
             x = kPlantD.A * x + kPlantD.B * u;
         }
         CHECK((est.state_estimate() - ref).norm() <= 1e-14); // not 0: -ffast-math may order the two sides differently
-        CHECK((est.at_command() - ref).norm() <= 1e-14);
+        CHECK((detail::Access::at_command(est) - ref).norm() <= 1e-14);
     }
 
     TEST_CASE("the deviation observer matches the absolute observer, and anchor shifts the deviation exactly") {
@@ -581,7 +581,7 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
             est.predict(u_new);
             est.update(y);
             target.anchor(est, r);
-            u_new = est.anchor_input() - (K * lead<3>(est.at_command()));
+            u_new = est.anchor_input() - (K * lead<3>(detail::Access::at_command(est)));
 
             worst = std::max(worst, std::abs(u_old - u_new[0]));
             scale = std::max(scale, std::abs(u_old));
@@ -659,9 +659,9 @@ struct TextbookLaw {
         return ColVec<NU>(p.u + u_ref - (K * ColVec<NX>(state_estimate() - p.x - x_ref)));
     }
 
-    [[nodiscard]] ColVec<NX> state_estimate() const { return lead<NX>(kf.state()); }
+    ColVec<NX> state_estimate() const { return lead<NX>(kf.state()); }
 
-    [[nodiscard]] ColVec<ND> disturbance_estimate() const {
+    ColVec<ND> disturbance_estimate() const {
         ColVec<ND> d{};
         for (size_t i = 0; i < ND; ++i) {
             d(i) = kf.state()(NX + i);

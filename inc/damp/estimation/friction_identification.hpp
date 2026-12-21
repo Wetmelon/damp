@@ -120,7 +120,7 @@ struct FrictionLinearFit {
 
 /** @brief The regressors of one sample: [sign(v), sign(v)·e^{−(v/vs)²}, v/v_max, 1]. */
 template<typename T>
-[[nodiscard]] constexpr ColVec<4, T> friction_regressor(T v, T vs, T v_max) {
+constexpr ColVec<4, T> friction_regressor(T v, T vs, T v_max) {
     const T sign = (v > T{0}) ? T{1} : T{-1};
     return ColVec<4, T>{sign, sign * stribeck_shape(v / vs), v / v_max, T{1}};
 }
@@ -301,7 +301,7 @@ template<typename T, size_t N>
  *      Lischinsky, 1998), Eur. J. Control 4(3): the static map and its steady-velocity identification
  */
 template<typename T, size_t N>
-[[nodiscard]] constexpr FrictionFitResult<T> fit_friction(const damp::array<T, N>& speed, const damp::array<T, N>& force) {
+constexpr FrictionFitResult<T> fit_friction(const damp::array<T, N>& speed, const damp::array<T, N>& force) {
     using Result = FrictionFitResult<T>;
     const auto s = detail::friction_samples(speed, force);
     if (s.n_pos < 2 || s.n - s.n_pos < 2 || s.n < 5) {

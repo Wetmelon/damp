@@ -331,7 +331,7 @@ template<typename T, typename... Opts>
  */
 template<typename T, typename... Opts>
     requires damp::floating_point<T>
-[[nodiscard]] constexpr RelayTestResult<T> relay_test(const RelayTestSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr RelayTestResult<T> relay_test(const RelayTestSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::check_siso_options<detail::relay_test_options, Opts...>();
     using Result = RelayTestResult<T>;
     if (!damp::finite_positive(Ts)) {
@@ -359,8 +359,8 @@ template<typename T, typename... Opts>
 
 } // namespace design
 
-/** @brief The state of a relay test. */
-enum class RelayAutotuneStatus : uint8_t {
+/** @brief Names the state of a relay test. */
+enum class [[nodiscard]] RelayAutotuneStatus : uint8_t {
     Idle,      ///< Not started: no sample yet
     Warmup,    ///< Discarding the first half-periods, the transient
     Measuring, ///< Measuring half-periods until they settle

@@ -32,7 +32,7 @@ using namespace damp::examples_plot3d;
 namespace {
 
 // The body's rate [rad/s]: a turn about body z, then y, then x, then at rest
-[[nodiscard]] Vec3<double> body_rate(double t) {
+Vec3<double> body_rate(double t) {
     if (t < 3.0) {
         return Vec3{0.0, 0.0, 0.6};
     }

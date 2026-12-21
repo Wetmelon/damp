@@ -15,8 +15,30 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
+#include "damp/detail/access.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/toolbox/bounds.hpp"
+
+namespace damp {
+namespace detail {
+
+/** @brief Which of a SISO law's command optional members an Off stands in for (Off, maybe). */
+enum class SisoSlot : uint8_t {
+    siso_actuator,      ///< SisoCommand's box on u (a design without an ActuatorLimits)
+    siso_actuator_rate, ///< SisoCommand's box on u's rate (a design without an ActuatorRateLimits)
+    siso_move_base,     ///< SisoCommand's base of the next move (no move limit held)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::SisoSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
 
 namespace damp {
 namespace detail {
@@ -54,25 +76,13 @@ template<typename L>
     }
 }
 
-/** @brief Whether the law @p L holds a limit on its command: its holds_actuator_limit, or true for a law that does not say. */
+/** @brief Whether the law @p L holds a limit on its command: its holds_actuator_limit, or true for a law that does not say (detail::Access). */
 template<typename L>
-inline constexpr bool holds_actuator_limit_v = [] {
-    if constexpr (requires { L::holds_actuator_limit; }) {
-        return static_cast<bool>(L::holds_actuator_limit);
-    } else {
-        return true;
-    }
-}();
+inline constexpr bool holds_actuator_limit_v = Access::holds_actuator_limit<L>;
 
-/** @brief Whether the law @p L holds a limit on its command's move: its holds_move_limit, or true for a law that does not say. */
+/** @brief Whether the law @p L holds a limit on its command's move: its holds_move_limit, or true for a law that does not say (detail::Access). */
 template<typename L>
-inline constexpr bool holds_move_limit_v = [] {
-    if constexpr (requires { L::holds_move_limit; }) {
-        return static_cast<bool>(L::holds_move_limit);
-    } else {
-        return true;
-    }
-}();
+inline constexpr bool holds_move_limit_v = Access::holds_move_limit<L>;
 
 /**
  * @brief A `constexpr` SISO design's limits as constants of the type: what its Law<kRes, T>

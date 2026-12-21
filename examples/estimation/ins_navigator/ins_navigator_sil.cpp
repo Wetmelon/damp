@@ -34,12 +34,12 @@ using namespace damp::examples_plot3d;
 namespace {
 
 // The vehicle's acceleration in ENU [m/s²]: 1.2 east for 3 s, then it drives on at 3.6 m/s
-[[nodiscard]] Vec3<double> nav_acceleration(double t) {
+Vec3<double> nav_acceleration(double t) {
     return (t < 3.0) ? Vec3{1.2, 0.0, 0.0} : Vec3{0.0, 0.0, 0.0};
 }
 
 // The vehicle's body rate [rad/s]: a left turn about up from 4 s to 7 s, 1.05 rad
-[[nodiscard]] Vec3<double> body_rate(double t) {
+Vec3<double> body_rate(double t) {
     return (t >= 4.0 && t < 7.0) ? Vec3{0.0, 0.0, 0.35} : Vec3{0.0, 0.0, 0.0};
 }
 

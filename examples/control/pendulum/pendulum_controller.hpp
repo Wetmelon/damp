@@ -46,7 +46,7 @@ inline constexpr double kTs = 0.01;       // 100 Hz control
  *   m\ell^2\,\ddot\theta = m g \ell \sin\theta - b\,\dot\theta + \tau
  * @f]
  */
-[[nodiscard]] constexpr ColVec<2, double> pendulum_f(const ColVec<2, double>& x, const ColVec<1, double>& u) {
+constexpr ColVec<2, double> pendulum_f(const ColVec<2, double>& x, const ColVec<1, double>& u) {
     const double theta_ddot = ((m * g * L * damp::sin(x(0))) - (b_damp * x(1)) + u(0)) / (m * L * L);
     return ColVec{x(1), theta_ddot};
 }

@@ -332,10 +332,10 @@ struct [[nodiscard]] LDLT {
     damp::array<T, N>                e{};    ///< Subdiagonal of D: e[k] = D(k+1, k), nonzero only on the first row of a 2×2 block
     damp::array<size_t, N>           perm{}; ///< Row i of P·A·Pᵀ is row perm[i] of A
 
-    /** @brief The same factors in the scalar @p U (real matrices). */
+    /** @brief Converts the factors to the scalar @p U (real matrices). */
     template<typename U>
         requires damp::is_floating_point_v<T>
-    [[nodiscard]] constexpr LDLT<N, U> as() const {
+    constexpr LDLT<N, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };

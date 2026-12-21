@@ -20,7 +20,7 @@
  * | --- | --- | --- |
  * | `Law<kRes, T>::Dense` | none: a dense Matrix, every entry a term | members: every entry |
  * | `Law<kRes, T>::Tunable` | nonzero_pattern of the design's matrix: its zeros, every other entry a value | members: the nonzeros only (MaskedOf) |
- * | `Law<kRes, T>` | pattern_of the design's matrix: its zeros, its ones and its values | constants of the type, read as literals (ConstantMasked) |
+ * | `Law<kRes, T>` | pattern_of the design's matrix: its zeros, its ones and its values | constants of the type, read as literals (ConstMatrix) |
  *
  * An entry the pattern knows is 0 is never written into the code. 0·x is NaN for an infinite x and
  * the sum of −0 and +0 is +0, so a compiler may drop a term of a zero coefficient only under
@@ -33,6 +33,7 @@
 #include "damp/backend.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
+#include "damp/matrix/const_matrix.hpp"
 #include "damp/matrix/core.hpp"
 #include "damp/matrix/pattern_matrix.hpp"
 
@@ -132,7 +133,7 @@ constexpr void store_rows_times(ColVec<NOut, T>& out, const S& m, const X& x, da
  *        its two pieces)
  */
 template<const auto& P, typename T, typename V, typename X>
-[[nodiscard]] constexpr ColVec<PatternMatrix<P, T, V>::NR, T> store_times(const PatternMatrix<P, T, V>& m, const X& x) {
+constexpr ColVec<PatternMatrix<P, T, V>::NR, T> store_times(const PatternMatrix<P, T, V>& m, const X& x) {
     ColVec<PatternMatrix<P, T, V>::NR, T> out{};
     store_rows_times<PatternMatrix<P, T, V>::NC>(out, m, x, damp::make_index_sequence<PatternMatrix<P, T, V>::NR>{});
     return out;
@@ -140,7 +141,7 @@ template<const auto& P, typename T, typename V, typename X>
 
 /** @brief store_times of a dense matrix: every entry a term. */
 template<size_t NR, size_t NC, typename T, typename X>
-[[nodiscard]] constexpr ColVec<NR, T> store_times(const Matrix<NR, NC, T>& m, const X& x) {
+constexpr ColVec<NR, T> store_times(const Matrix<NR, NC, T>& m, const X& x) {
     ColVec<NR, T> out{};
     store_rows_times<NC>(out, m, x, damp::make_index_sequence<NR>{});
     return out;
@@ -150,7 +151,7 @@ template<size_t NR, size_t NC, typename T, typename X>
 template<size_t R, size_t C, const auto& P, typename T, typename V>
 [[nodiscard]] constexpr T store_entry(const PatternMatrix<P, T, V>& m) {
     if constexpr (P(R, C) == PatternEntry::value) {
-        return m.template at<R, C>();
+        return mat::at<R, C>(m);
     } else {
         static_cast<void>(m);
         return (P(R, C) == PatternEntry::one) ? T{1} : T{0};
@@ -163,13 +164,13 @@ template<size_t R, size_t C, size_t NR, size_t NC, typename T>
     return m(R, C);
 }
 
+/** @brief The scalar of the design's matrix `M`. */
+template<const auto& M>
+using matrix_scalar_t = typename damp::remove_cvref_t<decltype(M)>::value_type;
+
 /** @brief Law<kRes, T>::Tunable's store of the design's matrix `M`: its nonzeros, as members, an exact 1 among them (nonzero_pattern), and no storage where it has none. */
 template<const auto& M>
-using MaskedOf = PatternMatrix<nonzero_pattern<M>, typename damp::remove_cvref_t<decltype(M)>::value_type, StoreValues<nonzero_pattern<M>, typename damp::remove_cvref_t<decltype(M)>::value_type>>;
-
-/** @brief Law<kRes, T>'s store of the design's matrix `M`: its zeros no code, its ones no multiply, and its other entries constants of the type (pattern_of). */
-template<const auto& M>
-using ConstantMasked = PatternMatrix<pattern_of<M>, typename damp::remove_cvref_t<decltype(M)>::value_type, ConstantValues<constant_values<M>>>;
+using MaskedOf = PatternMatrix<nonzero_pattern<M>, matrix_scalar_t<M>, StoreValues<nonzero_pattern<M>, matrix_scalar_t<M>>>;
 
 /** @brief Whether the store @p S has entry (@p R, @p C) as a term: a store on a pattern where it is not a known 0, a dense one everywhere. */
 template<typename S, size_t R, size_t C>
@@ -257,7 +258,7 @@ constexpr void add_column_entries(ColVec<N, T>& v, const S& p, damp::index_seque
  *        kConstantIndexEntries (core.hpp) on a dense column, a loop past it.
  */
 template<typename S, size_t N, typename T>
-[[nodiscard]] constexpr ColVec<N, T> minus_column(ColVec<N, T> v, const S& p) {
+constexpr ColVec<N, T> minus_column(ColVec<N, T> v, const S& p) {
     if constexpr (!is_pattern_matrix<S> && N > kConstantIndexEntries) {
         for (size_t i = 0; i < N; ++i) {
             v(i) -= p(i, 0);
@@ -270,7 +271,7 @@ template<typename S, size_t N, typename T>
 
 /** @brief @p v + @p p, @p p a column store, as minus_column. */
 template<typename S, size_t N, typename T>
-[[nodiscard]] constexpr ColVec<N, T> plus_column(ColVec<N, T> v, const S& p) {
+constexpr ColVec<N, T> plus_column(ColVec<N, T> v, const S& p) {
     if constexpr (!is_pattern_matrix<S> && N > kConstantIndexEntries) {
         for (size_t i = 0; i < N; ++i) {
             v(i) += p(i, 0);
@@ -287,10 +288,10 @@ template<size_t R, size_t C, typename T>
     return m;
 }
 
-/** @brief A store as the dense matrix it is: a store on a pattern's to_matrix(). */
+/** @brief A store as the dense matrix it is: a store on a pattern's dense(). */
 template<const auto& P, typename T, typename V>
 [[nodiscard]] constexpr auto dense_of(const PatternMatrix<P, T, V>& m) {
-    return m.to_matrix();
+    return m.dense();
 }
 
 /** @brief Whether @p m can be stored in the store `S`: every entry finite, and on a store on a pattern every entry it knows exactly that (PatternMatrix::fits). */
@@ -305,13 +306,13 @@ template<typename S, size_t R, size_t C, typename T>
 
 /** @brief The leading @p R × @p C block of a dense @p m times @p x. */
 template<size_t R, size_t C, size_t NR, size_t NC, typename T>
-[[nodiscard]] constexpr ColVec<R, T> leading_times(const Matrix<NR, NC, T>& m, const ColVec<C, T>& x) {
-    return ColVec<R, T>(m.template block<R, C>(0, 0) * x);
+constexpr ColVec<R, T> leading_times(const Matrix<NR, NC, T>& m, const ColVec<C, T>& x) {
+    return ColVec<R, T>(mat::block<R, C>(m, 0, 0) * x);
 }
 
 /** @brief The leading @p R × @p C block of a store on a pattern times @p x, over its nonzero entries (sparse_mul_leading). */
 template<size_t R, size_t C, const auto& P, typename T, typename V>
-[[nodiscard]] constexpr ColVec<R, T> leading_times(const PatternMatrix<P, T, V>& m, const ColVec<C, T>& x) {
+constexpr ColVec<R, T> leading_times(const PatternMatrix<P, T, V>& m, const ColVec<C, T>& x) {
     return sparse_mul_leading<R, C>(m, x);
 }
 

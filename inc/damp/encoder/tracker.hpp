@@ -12,20 +12,20 @@
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr auto kTracker = design::encoder_tracker({.bandwidth = 1000.0}, kTs);
+ * constexpr auto kTracker = design::encoder_tracker({.natural_frequency = 1000.0}, kTs);
  * static constinit EncoderTracker tracker{kTracker.as<float>()}; // EncoderTracker<float>; a failed design does not compile
- * // each tick: tracker.predict(Ts); on a reading: tracker.update(counts, dt);
+ * // each tick, dt after the last: tracker.predict(dt); on a reading, dt_read after the last: tracker.update(counts, dt_read);
  * @endcode
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
+#include "damp/law.hpp"                        // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/math/split_real.hpp"
 #include "damp/matrix/colvec.hpp"
@@ -201,7 +201,7 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
  */
 template<typename T, typename... Opts>
     requires damp::floating_point<T>
-[[nodiscard]] constexpr EncoderTrackerResult<T> encoder_tracker(const EncoderTrackerSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr EncoderTrackerResult<T> encoder_tracker(const EncoderTrackerSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::encoder_tracker_options::check<Opts...>();
     using Result = EncoderTrackerResult<T>;
     using Given = detail::option_t<kind::InitialEstimate, InitialEstimate<2, T>, Opts...>;

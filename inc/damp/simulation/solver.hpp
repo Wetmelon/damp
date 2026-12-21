@@ -833,7 +833,7 @@ AdaptiveStepSolver(Int<NX, T>) -> AdaptiveStepSolver<NX, T, Int<NX, T>>;
  */
 template<template<size_t, typename> class Method, size_t NX, typename T, typename F>
     requires AdaptiveStepIntegrator<Method<NX, T>, NX, T>
-[[nodiscard]] SolveResult<NX, T> adaptive_solve(
+SolveResult<NX, T> adaptive_solve(
     const F&                f,
     const ColVec<NX, T>&    x0,
     const damp::pair<T, T>& t_span,

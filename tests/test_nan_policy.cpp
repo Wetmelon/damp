@@ -179,10 +179,10 @@ TEST_SUITE("NaN/Inf policy") {
         UnscentedParams<float> p{};
         p.alpha = 0.0f;
         struct Still {
-            [[nodiscard]] ColVec<2, float> operator()(const ColVec<2, float>& /*x*/, const ColVec<1, float>& /*u*/) const { return ColVec<2, float>{}; }
+            ColVec<2, float> operator()(const ColVec<2, float>& /*x*/, const ColVec<1, float>& /*u*/) const { return ColVec<2, float>{}; }
         };
         struct First {
-            [[nodiscard]] ColVec<1, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<1, float>{x[0]}; }
+            ColVec<1, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<1, float>{x[0]}; }
         };
         UnscentedKalmanFilter<Still> ukf{Still{}, 0.01f, {.Q = Matrix<2, 2, float>::identity()}, ColVec{1.0f, 2.0f}, Matrix<2, 2, float>::identity(), p};
         ukf.predict({});

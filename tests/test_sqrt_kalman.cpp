@@ -396,13 +396,13 @@ Agreement run_against_joseph(Reading reading) {
 /// ẋ₀ = −x₀ + u and a constant bias x₁, the same model in either scalar.
 template<typename T>
 struct DecayAndBias {
-    [[nodiscard]] ColVec<2, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& u) const { return ColVec<2, T>{u[0] - x[0], T{0}}; }
+    ColVec<2, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& u) const { return ColVec<2, T>{u[0] - x[0], T{0}}; }
 };
 
 /// The reading: the state plus the sensor's bias.
 template<typename T>
 struct BiasedReading {
-    [[nodiscard]] ColVec<1, T>                    operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return ColVec<1, T>{x[0] + x[1]}; }
+    ColVec<1, T>                                  operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return ColVec<1, T>{x[0] + x[1]}; }
     [[nodiscard]] MeasurementJacobian<2, 1, 1, T> jacobian(const ColVec<2, T>& /*x*/, const ColVec<1, T>& /*u*/) const {
         return {.C = Matrix<1, 2, T>{{T{1}, T{1}}}};
     }
@@ -1283,7 +1283,7 @@ TEST_SUITE("ExtendedKalmanFilter on the factor of its covariance") {
 
     TEST_CASE("a model that is not finite stops the filter, the estimate and the factor where they were, as the UKF's does") {
         struct Blowup { // ẋ₀ is not finite past x₀ = 0.97
-            [[nodiscard]] ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& u) const {
+            ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& u) const {
                 const double nan = runtime_nan<double>();
                 return ColVec<2>{(x[0] > 0.97) ? nan : u[0], 0.0};
             }

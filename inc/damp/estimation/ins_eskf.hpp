@@ -99,6 +99,8 @@ inline constexpr size_t dbg = 9;    ///< gyro bias error δb_g [rad/s] (3)
 inline constexpr size_t dba = 12;   ///< accel bias error δb_a [m/s²] (3)
 } // namespace ins_err
 
+namespace detail {
+
 /**
  * @brief The shape of the 15-state INS transition: δθ⁺ = (I − [ω]× dt) δθ − dt δb_g,
  *        δv⁺ = δv − R[a]× dt δθ − R dt δb_a, δp⁺ = δp + dt δv, biases held
@@ -146,7 +148,7 @@ template<typename T>
  * below √ε·‖f‖ and ψ carries no information.
  */
 template<typename T>
-[[nodiscard]] constexpr Matrix<1, 3, T> dheading_dforward(const Vec3<T>& f, NavFrame frame) {
+constexpr Matrix<1, 3, T> dheading_dforward(const Vec3<T>& f, NavFrame frame) {
     Matrix<1, 3, T> J = Matrix<1, 3, T>::zeros();
     // ψ = atan2(E, N); NED stores (N, E, ·), ENU stores (E, N, ·).
     const bool ned = (frame == NavFrame::NED);
@@ -283,6 +285,8 @@ template<typename T = double>
 
 } // namespace design
 
+namespace detail {
+
 /**
  * @brief Computes the transition of the 15-state error over one IMU step, on its sparsity pattern
  *
@@ -397,10 +401,12 @@ constexpr void ins_predict(
     const Vec3<T> omega = imu.gyro - x.b_g;
     const Vec3<T> a_b = imu.accel - x.b_a;
     // Jacobian at pre-step orientation (standard first-order practice)
-    const auto F = ins_error_jacobian(x.q, omega, a_b, dt);
+    const auto F = detail::ins_error_jacobian(x.q, omega, a_b, dt);
     x = mechanize_step_from_corrected(x, omega, a_b, dt, frame, g);
     eskf.predict(F, dt);
 }
+
+namespace detail {
 
 /**
  * @brief Adds the filter's correction to @p x and resets the error state

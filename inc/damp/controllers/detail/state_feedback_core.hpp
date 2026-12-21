@@ -18,13 +18,20 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/detail/masked_gains.hpp"
+#include "damp/controllers/detail/handover_fade.hpp"
+#include "damp/controllers/detail/lq_demand.hpp"
+#include "damp/controllers/detail/lq_integrators.hpp"
+#include "damp/controllers/detail/lq_parts.hpp"
 #include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/detail/masked_gains.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
+#include "damp/holds.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/operating_point.hpp"
@@ -111,7 +118,7 @@ struct HeldEntries {
 
     /** @brief The integrators' entries of a reference, or rows of a map to it, @p m. */
     template<size_t R, size_t C, typename T>
-    [[nodiscard]] constexpr Matrix<N, C, T> of(const Matrix<R, C, T>& m) const {
+    constexpr Matrix<N, C, T> of(const Matrix<R, C, T>& m) const {
         Matrix<N, C, T> out{};
         for (size_t i = 0; i < N; ++i) {
             for (size_t j = 0; j < C; ++j) {

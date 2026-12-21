@@ -243,7 +243,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @return LsimResult with time, output, and state history; empty if grid/Ts invalid
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] LsimResult<NX, NY, T> initial(
+LsimResult<NX, NY, T> initial(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     const ColVec<NX, T>&                     x0,
     const std::vector<T>&                    time

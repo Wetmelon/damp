@@ -499,7 +499,7 @@ struct [[nodiscard]] LeverrierResult {
 };
 
 template<size_t NX, typename T>
-[[nodiscard]] constexpr LeverrierResult<NX, T> leverrier(const Matrix<NX, NX, T>& A) {
+constexpr LeverrierResult<NX, T> leverrier(const Matrix<NX, NX, T>& A) {
     if constexpr (NX == 0) {
         return LeverrierResult<NX, T>{.den = {T{1}}};
     } else {
@@ -695,11 +695,11 @@ struct [[nodiscard]] StateSpaceZPKResult {
  *
  * @note Compare with MATLAB®'s zpk(sys) for SISO ss.
  * @param sys SISO plant (NU = NY = 1)
- * @return StateSpaceZPKResult
+ * @return The factored model, with its number of finite zeros
  */
 template<size_t NX, typename T = double, size_t NW = 0, size_t NV = 0>
     requires damp::is_floating_point_v<T>
-[[nodiscard]] constexpr StateSpaceZPKResult<NX, T> to_zpk(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
+constexpr StateSpaceZPKResult<NX, T> to_zpk(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
     StateSpaceZPKResult<NX, T> art{};
 
     if constexpr (NX == 0) {

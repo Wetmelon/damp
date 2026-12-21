@@ -67,7 +67,7 @@ template<typename Result>
 }
 
 /** @brief The estimator's dual Riccati status: a dual that cannot be stabilized is an undetectable (A, C). */
-[[nodiscard]] constexpr design::DesignStatus dual_status(design::DesignStatus status) {
+constexpr design::DesignStatus dual_status(design::DesignStatus status) {
     return status == design::DesignStatus::not_stabilizable ? design::DesignStatus::not_detectable : status;
 }
 
@@ -89,7 +89,7 @@ using ::damp::detail::set_status;
  *        invalid_sample_time when the sample time fails, else invalid_parameter when a parameter
  *        does, else ok
  */
-[[nodiscard]] constexpr DesignStatus checked_status(bool sample_time_ok, bool parameters_ok) {
+constexpr DesignStatus checked_status(bool sample_time_ok, bool parameters_ok) {
     if (!sample_time_ok) {
         return DesignStatus::invalid_sample_time;
     }

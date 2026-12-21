@@ -19,17 +19,23 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/lq_parts.hpp"
 #include "damp/controllers/detail/steady_state_target.hpp"
-#include "damp/controllers/law.hpp"
+#include "damp/controllers/lq_shape.hpp"   // IWYU pragma: export
 #include "damp/design/actuator_limits.hpp" // IWYU pragma: export
+#include "damp/design/bryson_weights.hpp"  // IWYU pragma: export
 #include "damp/design/detail/config.hpp"
+#include "damp/design/handover.hpp" // IWYU pragma: export
 #include "damp/design/lqr_cost.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/poles.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman_filter.hpp"
+#include "damp/holds.hpp" // IWYU pragma: export (LqShape{…, .parts = Holds::handover})
+#include "damp/law.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/svd.hpp"

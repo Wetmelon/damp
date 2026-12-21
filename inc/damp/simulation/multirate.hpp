@@ -109,14 +109,14 @@ struct [[nodiscard]] TwoRateSimulationResult : SimulationResult<NX, NU, NY, T> {
  * @param Ts_base      Base (fastest) discrete period [s]
  * @param x0           Initial plant state
  * @param t_span       Integration interval {t0, tf}
- * @param opts         simulate_sampled's options: design::InputDelay, design::TickJitter and design::LogStride
+ * @param opts         simulate_sampled's options: design::InputDelay, design::TickJitter, design::LogStride, and design::OperatingPoint
  *
- * @see simulate_sampled — equivalent when control_step ignores @c k and runs every tick
+ * @see simulate_sampled, the same run when control_step runs every law on every tick
  */
 template<
     size_t NX, typename T, typename Plant, typename Output, typename ControlStep, typename Solver, size_t NY = detail::result_rows<Output, ColVec<NX, T>>(),
     size_t NU = detail::tick_rows<T, ControlStep, std::size_t, T, ColVec<NY, T>>, typename... Opts>
-[[nodiscard]] SimulationResult<NX, NU, NY, T> simulate_multirate(
+SimulationResult<NX, NU, NY, T> simulate_multirate(
     Plant&&                 plant,
     Output&&                output,
     ControlStep&&           control_step,
@@ -141,7 +141,7 @@ namespace detail {
 
 /** @brief simulate_two_rate with its sizes known, for an output map g(x) or g(x, u). */
 template<size_t NU, size_t NY, size_t NR, size_t NX, typename T, typename Plant, typename Output, typename Outer, typename Inner, typename Solver, typename... Opts>
-[[nodiscard]] TwoRateSimulationResult<NX, NU, NY, NR, T> run_two_rate(
+TwoRateSimulationResult<NX, NU, NY, NR, T> run_two_rate(
     Plant&                  plant,
     Output&                 output,
     Outer&                  outer,

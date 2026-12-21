@@ -195,6 +195,8 @@
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"   // IWYU pragma: export
 #include "damp/estimation/observer.hpp" // IWYU pragma: export
+#include "damp/holds.hpp"               // IWYU pragma: export (MpcShape{…, .parts = Holds::point})
+#include "damp/law.hpp"                 // IWYU pragma: export
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/eigen.hpp"

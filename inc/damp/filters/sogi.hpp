@@ -8,24 +8,49 @@
 /**
  * @file sogi.hpp
  * @brief Quadrature generators on a second-order generalized integrator (SOGI, MSTOGI), and the
- *        frequency-locked loop on one (design::sogi_fll → SOGIFLL)
+ *        frequency-locked loop on one (design::sogi_fll → SOGIFLL).
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/model_result.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
+#include "damp/law.hpp"                        // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/core.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/toolbox/bounds.hpp"
+
+namespace damp {
+namespace detail {
+
+/** @brief Which of the quadrature generator's optional members an Off stands in for (Off, maybe). */
+enum class SogiSlot : uint8_t {
+    sogi_washout, ///< QuadratureGenerator's washout state (a generator that keeps the DC offset)
+};
+
+/** @brief Whether a quadrature generator holds the washout that takes a DC offset out of its quadrature: a SOGI does not, an MSTOGI does. */
+enum class Washout : uint8_t {
+    none, ///< It keeps the DC offset (SOGI)
+    held, ///< It holds the washout and rejects the DC offset (MSTOGI)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::SogiSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
 
 namespace damp {
 
@@ -41,7 +66,7 @@ template<typename T>
 
 /** @brief The exact ZOH model at Ts of a continuous design result, or the reason it is refused. */
 template<size_t NX, typename T>
-[[nodiscard]] constexpr StateSpaceResult<NX, 1, 2, T> sampled(const StateSpaceResult<NX, 1, 2, T>& continuous, T Ts) {
+constexpr StateSpaceResult<NX, 1, 2, T> sampled(const StateSpaceResult<NX, 1, 2, T>& continuous, T Ts) {
     if (!(Ts > T{0}) || !damp::isfinite(Ts)) {
         return refused<StateSpaceResult<NX, 1, 2, T>>(DesignStatus::invalid_sample_time);
     }
@@ -106,7 +131,7 @@ SOGISpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>) -> SOGISpec<deta
  * the input with the gain @f$\alpha@f$. `design::mstogi` removes it.
  */
 template<typename T = double>
-[[nodiscard]] constexpr StateSpaceResult<2, 1, 2, T> sogi(const SOGISpec<T>& spec) {
+constexpr StateSpaceResult<2, 1, 2, T> sogi(const SOGISpec<T>& spec) {
     const T f0 = spec.frequency;
     const T alpha = spec.gain;
     if (!detail::valid_resonator(f0, alpha)) {
@@ -153,8 +178,8 @@ template<typename T = double>
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `singular`: the discretization failed.
  */
-template<typename T = float>
-[[nodiscard]] constexpr StateSpaceResult<2, 1, 2, T> sogi(const SOGISpec<T>& spec, T Ts) {
+template<typename T = double>
+constexpr StateSpaceResult<2, 1, 2, T> sogi(const SOGISpec<T>& spec, T Ts) {
     return detail::sampled(sogi(spec), Ts);
 }
 
@@ -194,7 +219,7 @@ template<typename T = float>
  *      (Rodríguez et al., 2008), IECON, https://doi.org/10.1109/IECON.2008.4757983
  */
 template<typename T = double>
-[[nodiscard]] constexpr StateSpaceResult<3, 1, 2, T> mstogi(const SOGISpec<T>& spec) {
+constexpr StateSpaceResult<3, 1, 2, T> mstogi(const SOGISpec<T>& spec) {
     const T f0 = spec.frequency;
     const T alpha = spec.gain;
     if (!detail::valid_resonator(f0, alpha)) {
@@ -246,8 +271,8 @@ template<typename T = double>
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `singular`: the discretization failed.
  */
-template<typename T = float>
-[[nodiscard]] constexpr StateSpaceResult<3, 1, 2, T> mstogi(const SOGISpec<T>& spec, T Ts) {
+template<typename T = double>
+constexpr StateSpaceResult<3, 1, 2, T> mstogi(const SOGISpec<T>& spec, T Ts) {
     return detail::sampled(mstogi(spec), Ts);
 }
 
@@ -345,8 +370,8 @@ public:
         return taken ? generator_.step(in, at.gain, ResonatorTurn<T>::of(at.frequency, Ts)) : generator_.held();
     }
 
-    /** @brief What the last step did with its sample: taken, or refused and the state held. */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    /** @brief Returns what the last step did with its sample: taken, or refused and the state held. */
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
     /** @brief Clears the generator's state and the last status. */
     constexpr void reset() {

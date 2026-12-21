@@ -43,6 +43,7 @@
 #include "damp/estimation/detail/placed_filter.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp" // IWYU pragma: export
 #include "damp/estimation/kalman.hpp"              // IWYU pragma: export
+#include "damp/law.hpp"                            // IWYU pragma: export
 #include "damp/math/complex.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/state_space.hpp"

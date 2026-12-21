@@ -306,9 +306,9 @@ template<typename T = float, Convention C = Convention::AmplitudeInvariant>
  * @return Phase quantities {a, b, c}
  */
 template<typename T = float, Convention C = Convention::AmplitudeInvariant>
-[[nodiscard]] constexpr ColVec<3, T> inverse_clarke_transform(const AlphaBeta<T, C>& ab, T zero = T{0}) {
+constexpr ColVec<3, T> inverse_clarke_transform(const AlphaBeta<T, C>& ab, T zero = T{0}) {
     if constexpr (C == Convention::PowerInvariant) {
-        constexpr T sqrt_2_3 = damp::numbers::sqrt2_v<T> * damp::numbers::inv_sqrt3_v<T>;
+        constexpr T sqrt_2_3 = detail::sqrt_2_3<T>;
         constexpr T inv_sqrt2 = damp::numbers::inv_sqrt2_v<T>;
         constexpr T inv_sqrt6 = inv_sqrt2 * damp::numbers::inv_sqrt3_v<T>;
         const T     z = zero * damp::numbers::inv_sqrt3_v<T>;

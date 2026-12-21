@@ -71,7 +71,7 @@ namespace damp {
  */
 template<size_t NU, typename T = double>
     requires damp::is_floating_point_v<T>
-[[nodiscard]] constexpr ColVec<NU, T> project_box(const ColVec<NU, T>& u, const Bounds<NU, T>& bounds) {
+constexpr ColVec<NU, T> project_box(const ColVec<NU, T>& u, const Bounds<NU, T>& bounds) {
     return bounds.saturate(u);
 }
 
@@ -143,13 +143,13 @@ namespace design {
  * The active set of `design::solve_qp` with @f$ H = I @f$ and @f$ f = -u_{\mathrm{des}} @f$. The
  * factor of the identity is known, so a call has no factorization and no triangular solve.
  *
- * @see ActionGovernor, design::cbf_relative_degree_1(), design::solve_qp()
+ * @see ActionGovernor, cbf_relative_degree_1(), cbf_relative_degree_2(), design::solve_qp()
  * @see "Control Barrier Functions: Theory and Applications" (Ames et al., 2019), ECC,
  *      https://doi.org/10.23919/ECC.2019.8796030
  */
 template<size_t NU, size_t NI, typename T = double>
     requires damp::is_floating_point_v<T>
-[[nodiscard]] constexpr CommandProjectionResult<NU, T> project_affine(
+constexpr CommandProjectionResult<NU, T> project_affine(
     const ColVec<NU, T>&     u_des,
     const Matrix<NI, NU, T>& A,
     const ColVec<NI, T>&     b,
@@ -347,8 +347,8 @@ public:
      * @return The @ref CommandProjectionResult. On a failure `success` is false and `u` is
      *         `last_safe()`, never @p u_des.
      */
-    [[nodiscard]] constexpr CommandProjectionResult<NU, T> filter(const ColVec<NU, T>& u_des) {
-        return hold(design::project_affine(u_des, lim_.A, lim_.b));
+    constexpr CommandProjectionResult<NU, T> filter(const ColVec<NU, T>& u_des) {
+        return hold(project_affine(u_des, lim_.A, lim_.b));
     }
 
     /**
@@ -362,11 +362,11 @@ public:
      * @param b     The bounds of this call
      * @return The @ref CommandProjectionResult, as for `filter(u_des)`.
      */
-    [[nodiscard]] constexpr CommandProjectionResult<NU, T> filter(
+    constexpr CommandProjectionResult<NU, T> filter(
         const ColVec<NU, T>& u_des,
         const ColVec<NI, T>& b
     ) {
-        return hold(design::project_affine(u_des, lim_.A, b));
+        return hold(project_affine(u_des, lim_.A, b));
     }
 
     /**
@@ -380,12 +380,12 @@ public:
      * @param b     The bounds of this call
      * @return The @ref CommandProjectionResult, as for `filter(u_des)`.
      */
-    [[nodiscard]] constexpr CommandProjectionResult<NU, T> filter(
+    constexpr CommandProjectionResult<NU, T> filter(
         const ColVec<NU, T>&     u_des,
         const Matrix<NI, NU, T>& A,
         const ColVec<NI, T>&     b
     ) {
-        return hold(design::project_affine(u_des, A, b));
+        return hold(project_affine(u_des, A, b));
     }
 
     /**
@@ -422,12 +422,12 @@ public:
      */
     template<typename U>
     [[nodiscard]] constexpr ActionGovernor<NU, NI, U> as() const {
-        return ActionGovernor<NU, NI, U>{lim_.A.template as<U>(), detail::convert_bounds<U>(lim_.b)};
+        return ActionGovernor<NU, NI, U>{damp::as<U>(lim_.A), detail::convert_bounds<U>(lim_.b)};
     }
 
 private:
     /** @brief Fail closed: record a successful projection, or replace a failed one's command with the hold. */
-    [[nodiscard]] constexpr CommandProjectionResult<NU, T> hold(CommandProjectionResult<NU, T> res) {
+    constexpr CommandProjectionResult<NU, T> hold(CommandProjectionResult<NU, T> res) {
         if (res.success) {
             last_safe_ = res.u;
         } else {

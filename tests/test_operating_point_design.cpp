@@ -367,7 +367,7 @@ void check_far_filter(About& about, Plain& plain) {
                 CHECK(about.last_status() == plain.last_status());
             }
         }
-        CHECK(within_ulps(about.at_command(), plain.state(), 64.0f, 1.0f)); // 5e3 ulps off where fast-math regrouped y − y_op with C·x̂, 2e2 where a second reading took x̂ to absolute units and back
+        CHECK(within_ulps(detail::Access::at_command(about), plain.state(), 64.0f, 1.0f)); // 5e3 ulps off where fast-math regrouped y − y_op with C·x̂, 2e2 where a second reading took x̂ to absolute units and back
         CHECK(within_ulps(about.state(), ColVec<2, float>(plain.state() + x_op), 4.0f));
     }
 }
@@ -383,13 +383,13 @@ void check_estimate_at_rest(Estimator& est) {
         const ColVec<2, T> x = est.step(p.y, p.u);
         CHECK(within_ulps(x, p.x, T{8}, T{1}));
         CHECK(within_ulps(est.state(), p.x, T{8}, T{1}));
-        CHECK(within_ulps(est.at_command(), ColVec<2, T>{}, T{8}, T{1})); // the deviation, inside
+        CHECK(within_ulps(detail::Access::at_command(est), ColVec<2, T>{}, T{8}, T{1})); // the deviation, inside
     }
     const ColVec<2, T> clamped{static_cast<T>(0.6), static_cast<T>(0.1)};
     est.set_state(clamped);
     CHECK(within_ulps(est.state(), clamped, T{8}, T{1}));
     CHECK(within_ulps(est.state_estimate(), clamped, T{8}, T{1}));
-    CHECK(within_ulps(est.at_command(), ColVec<2, T>(clamped - p.x), T{8}, T{1}));
+    CHECK(within_ulps(detail::Access::at_command(est), ColVec<2, T>(clamped - p.x), T{8}, T{1}));
 }
 
 /**
@@ -747,9 +747,9 @@ TEST_SUITE("Operating point designs") {
                 CHECK(within_ulps(about.anchor_input(), ColVec<1, T>(plain.anchor_input() + p.u), T{64}, T{1}));
                 CHECK(within_ulps(about.anchor_state(), ColVec<2, T>(plain.anchor_state() + p.x), T{64}, T{1}));
                 CHECK(within_ulps(about.disturbance_estimate(), plain.disturbance_estimate(), T{64}, T{1}));
-                const ColVec<2, T> x_dev = detail::leading<2>(about.at_command());
+                const ColVec<2, T> x_dev = detail::leading<2>(detail::Access::at_command(about));
                 const T            u = clamp(about.anchor_input()(0) - (K * x_dev)(0));
-                const T            u_plain = clamp(plain.anchor_input()(0) + p.u(0) - (K * detail::leading<2>(plain.at_command()))(0));
+                const T            u_plain = clamp(plain.anchor_input()(0) + p.u(0) - (K * detail::leading<2>(detail::Access::at_command(plain)))(0));
                 const T            u_law = law.step(r, ColVec<1, T>(dy + p.y));
                 CHECK(within_ulps(u, u_plain, T{64}, damp::abs(p.u(0))));
                 CHECK(within_ulps(u_law, u, T{64}, damp::abs(p.u(0))));
@@ -1253,7 +1253,7 @@ TEST_SUITE("Operating point designs") {
                 filter.predict(ColVec{u_prev});
                 filter.update(ColVec{y});
                 target.anchor(filter, ColVec{reference});
-                u_prev = filter.anchor_input()(0) - (K * detail::leading<2>(filter.at_command()))(0);
+                u_prev = filter.anchor_input()(0) - (K * detail::leading<2>(detail::Access::at_command(filter)))(0);
                 return u_prev;
             };
         };
@@ -1295,7 +1295,7 @@ TEST_SUITE("Operating point designs") {
             check_estimate_at_rest<T>(est);
             static_assert(std::is_same_v<decltype(est.step(ColVec<1, T>{}, ColVec<1, T>{})), ColVec<2, T>>); // a deviation inside: the estimate is formed on the call
             static_assert(std::is_same_v<decltype(est.state()), ColVec<2, T>>);
-            static_assert(std::is_same_v<decltype(est.at_command()), const ColVec<2, T>&>); // the stored deviation, in place
+            static_assert(std::is_same_v<decltype(detail::Access::at_command(est)), const ColVec<2, T>&>); // the stored deviation, in place
             static_assert(StateEstimator<decltype(est), 2, 1, 1, T>);
         }
         {
@@ -1323,7 +1323,7 @@ TEST_SUITE("Operating point designs") {
         static_assert(std::is_same_v<decltype(plain.state()), const ColVec<2, T>&>);
         static_assert(std::is_same_v<decltype(recursive.step(ColVec<1, T>{}, ColVec<1, T>{})), const ColVec<2, T>&>);
         static_assert(std::is_same_v<decltype(recursive.state()), const ColVec<2, T>&>);
-        CHECK(&plain.state() == &plain.at_command());
+        CHECK(&plain.state() == &detail::Access::at_command(plain));
 
         // With a disturbance model state() is [x̂; d̂], the anchor and the point added: it does not move when the anchor does.
         FixedGainObserver               anchored{kKfAbout.as<T>()};

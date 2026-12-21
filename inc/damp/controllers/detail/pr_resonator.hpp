@@ -14,9 +14,34 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/anti_windup.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/math/math.hpp"
+
+namespace damp {
+namespace detail {
+
+/** @brief Which of the PR controller's optional members an Off stands in for (Off, maybe). */
+enum class PrSlot : uint8_t {
+    pr_resonant_limit, ///< PRController's resonant limits (a design without AntiWindup::limits)
+    pr_tracking,       ///< PRGainSet's tracking time (a law designed with T_t = 0)
+    pr_fade,           ///< PRGainSet's handover fade (a design without a Handover)
+    pr_fade_decay,     ///< HandoverFade's own factor (the PR's is in its gain set)
+    pr_handover,       ///< PRController's handover mismatch (a design without a Handover)
+    pr_design_fade,    ///< PRResult::fade_time (a design without a Handover)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::PrSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
 
 namespace damp::detail {
 

@@ -11,17 +11,16 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/detail/parts.hpp"
+#include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/state_space.hpp"
 
 namespace damp {
-namespace design {
-
 namespace detail {
 
 /**
@@ -101,7 +100,7 @@ struct [[nodiscard]] FirstOrderSectionResult {
      * @return The same design in U
      */
     template<typename U>
-    [[nodiscard]] constexpr FirstOrderSectionResult<U> as() const {
+    constexpr FirstOrderSectionResult<U> as() const {
         return (success && !detail::keeps_poles<U>(a1, T{0})) ? detail::refused<FirstOrderSectionResult<U>>(DesignStatus::invalid_parameter) : detail::convert<T, U>(*this);
     }
 

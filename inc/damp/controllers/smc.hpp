@@ -7,18 +7,20 @@
 
 /**
  * @file smc.hpp
- * @brief Sliding-mode control: design::smc(gains, Ts, opts...) → SMCResult → SMCController
+ * @brief Sliding-mode control: design::smc(gains, Ts, opts...) → SMCResult → SMCController.
  */
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
 #include "damp/controllers/detail/sliding_mode.hpp"
-#include "damp/controllers/law.hpp"        // IWYU pragma: export
 #include "damp/design/actuator_limits.hpp" // IWYU pragma: export
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/parts.hpp"
+#include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/systems/transfer_function.hpp"
 #include "damp/toolbox/bounds.hpp"
@@ -105,7 +107,7 @@ struct [[nodiscard]] SMCResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr SMCResult<U> as() const {
+    constexpr SMCResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -189,7 +191,7 @@ struct [[nodiscard]] SMCResult {
  *      textbook treatment of the surface and boundary-layer design
  */
 template<typename T, typename... Opts>
-[[nodiscard]] constexpr SMCResult<T> smc(const SMCGains<T>& gains, T Ts, const Opts&... opts) {
+constexpr SMCResult<T> smc(const SMCGains<T>& gains, T Ts, const Opts&... opts) {
     detail::check_siso_options<detail::smc_options, Opts...>();
     const SMCLimits<T> limits{.actuator = detail::siso_actuator_limits_of<T>(opts...), .actuator_rate = detail::siso_actuator_rate_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {
@@ -251,7 +253,6 @@ template<typename T, typename... Opts>
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command |
  * | gains(), set_gains(g) | `lambda`, `k`, `b0`, and `phi` in force (`design::SMCGains`); changes them at run time |
  * | limits(), set_limits(lim) | the limits on the command and its move (`design::SMCLimits`); changes them at run time |
- * | actuator_move() | the limits on one tick's move |
  * | last_command(), sample_time() | the last command; the sample period |
  * | valid(), reset() | whether the law runs; clears the last error and the last command |
  *

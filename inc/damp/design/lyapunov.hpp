@@ -108,7 +108,7 @@ template<size_t N, typename T>
 
 /** @brief Uᴴ·D⁻¹·M·(D⁻¹ on the right when @p both): a real matrix into the Schur coordinates. */
 template<size_t N, size_t M, typename T>
-[[nodiscard]] constexpr Matrix<N, M, damp::complex<T>> to_schur_coordinates(const ComplexSchur<N, T>& cs, const Matrix<N, M, T>& X, bool both) {
+constexpr Matrix<N, M, damp::complex<T>> to_schur_coordinates(const ComplexSchur<N, T>& cs, const Matrix<N, M, T>& X, bool both) {
     using C = damp::complex<T>;
     Matrix<N, M, C> Xb{};
     for (size_t i = 0; i < N; ++i) {
@@ -204,7 +204,7 @@ schur_lyapunov(const ComplexSchur<N, T>& cs, const Matrix<N, N, damp::complex<T>
 
 /** @brief X = D·Re(U Y Uᴴ)·D, back from the Schur coordinates. */
 template<size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> from_schur_coordinates(const ComplexSchur<N, T>& cs, const Matrix<N, N, damp::complex<T>>& Y) {
+constexpr Matrix<N, N, T> from_schur_coordinates(const ComplexSchur<N, T>& cs, const Matrix<N, N, damp::complex<T>>& Y) {
     using C = damp::complex<T>;
     Matrix<N, N, C> UY{};
     for (size_t i = 0; i < N; ++i) {
@@ -382,7 +382,7 @@ hammarling(const ComplexSchur<N, T>& cs, Matrix<N, M, damp::complex<T>> Bw, bool
 
 /** @brief The real upper triangular R with RᵀR = G Gᴴ, G = D·U·R̃, by QR of [Re Gᵀ; Im Gᵀ]. */
 template<size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> real_cholesky_factor(const ComplexSchur<N, T>& cs, const Matrix<N, N, damp::complex<T>>& Rt) {
+constexpr Matrix<N, N, T> real_cholesky_factor(const ComplexSchur<N, T>& cs, const Matrix<N, N, damp::complex<T>>& Rt) {
     using C = damp::complex<T>;
     Matrix<2 * N, N, T> Gt{};
     for (size_t i = 0; i < N; ++i) {

@@ -298,7 +298,7 @@ template<size_t N, typename T>
 
 /** @brief D⁻¹ A D for D = diag(2^e); exact (powers of two). */
 template<size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> balanced(const Matrix<N, N, T>& A, const damp::array<int, N>& e) {
+constexpr Matrix<N, N, T> balanced(const Matrix<N, N, T>& A, const damp::array<int, N>& e) {
     Matrix<N, N, T> out{};
     for (size_t i = 0; i < N; ++i) {
         for (size_t j = 0; j < N; ++j) {

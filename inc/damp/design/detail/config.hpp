@@ -87,11 +87,11 @@ concept SquareWeight = MatrixLikeOf<V, N, N> || (N == 1 && damp::is_floating_poi
 
 /** @brief A weight's value as an N × N Matrix in T (its size checked by the caller), or @p fallback when it was left out. */
 template<size_t N, typename T, typename V>
-[[nodiscard]] constexpr Matrix<N, N, T> square_matrix(const V& value, const Matrix<N, N, T>& fallback) {
+constexpr Matrix<N, N, T> square_matrix(const V& value, const Matrix<N, N, T>& fallback) {
     if constexpr (is_unset<V>) {
         return fallback;
     } else if constexpr (MatrixLike<V>) {
-        return value.template as<T>();
+        return damp::as<T>(value);
     } else if constexpr (N == 1) {
         return Matrix<N, N, T>{static_cast<T>(value)};
     } else {

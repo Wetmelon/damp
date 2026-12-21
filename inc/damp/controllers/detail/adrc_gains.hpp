@@ -13,10 +13,29 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/estimation/eso.hpp"
 #include "damp/math/math.hpp"
+
+namespace damp {
+namespace detail {
+
+/** @brief Which of the ADRC's optional members an Off stands in for (Off, maybe). */
+enum class AdrcSlot : uint8_t {
+    adrc_derivative, ///< ADRCGainSet's K_d (a first-order law, NX = 1)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::AdrcSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
 
 namespace damp::detail {
 

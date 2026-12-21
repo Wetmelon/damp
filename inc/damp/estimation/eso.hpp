@@ -92,7 +92,7 @@ struct [[nodiscard]] ESOResult {
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief Estimation-error dynamics (I − L C)Φ, with all eigenvalues at exp(−ωo·Ts). */
-    [[nodiscard]] constexpr Matrix<NX + 1, NX + 1, T> error_dynamics() const {
+    constexpr Matrix<NX + 1, NX + 1, T> error_dynamics() const {
         Matrix<NX + 1, NX + 1, T> E{};
         for (size_t i = 0; i <= NX; ++i) {
             for (size_t j = 0; j <= NX; ++j) {
@@ -111,7 +111,7 @@ struct [[nodiscard]] ESOResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ESOResult<NX, U> as() const {
+    constexpr ESOResult<NX, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -250,7 +250,7 @@ using eso_options = option_set<>;
  * @see design::adrc — this observer plus a PD law that cancels f̂
  */
 template<size_t NX, typename T, typename... Opts>
-[[nodiscard]] constexpr ESOResult<NX, T> eso(const ESOGains<T>& gains, T Ts, const Opts&... opts) {
+constexpr ESOResult<NX, T> eso(const ESOGains<T>& gains, T Ts, const Opts&... opts) {
     static_assert(NX == 1 || NX == 2, "ESO supports 1st- and 2nd-order plants only");
     detail::eso_options::check<Opts...>();
     (static_cast<void>(opts), ...);

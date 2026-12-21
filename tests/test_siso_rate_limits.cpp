@@ -382,7 +382,7 @@ TEST_SUITE("SISO move limits") {
         Law<kSlewed, float>          frozen;
         CHECK(within_ulps(law.step(10.0f, 0.0f), 0.05f));
         CHECK(within_ulps(frozen.step(-10.0f, 0.0f), -0.1f));
-        CHECK(within_ulps(frozen.actuator_move().upper(0), 0.05f)); // 5 a second at T_s, a constant of the type
+        CHECK(within_ulps(detail::Access::actuator_move(frozen).upper(0), 0.05f)); // 5 a second at T_s, a constant of the type
         auto lim = law.limits();
         lim.actuator_rate.upper(0) = 50.0f; // 0.5 a tick
         REQUIRE(law.set_limits(lim));
@@ -447,6 +447,6 @@ TEST_SUITE("SISO move limits in compositions") {
         CHECK(within_ulps(smith.step(100.0, 0.0), 0.05));
         smith.back_calculate(0.02);
         CHECK(within_ulps(smith.step(100.0, 0.0), 0.07));
-        CHECK(within_ulps(smith.commands_in_flight()[smith.ring_head()], 0.07)); // the models run on the clamped command
+        CHECK(within_ulps(detail::Access::commands_in_flight(smith)[detail::Access::ring_head(smith)], 0.07)); // the models run on the clamped command
     }
 }

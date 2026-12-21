@@ -124,7 +124,7 @@ Continuous error model (Solà local ESKF; $`\omega = \omega_m - b_g`$, $`a_b = a
 \end{aligned}
 ```
 
-Discretization: $`F_d = I + F_c\,\Delta t`$ (`ins_error_jacobian`). Leading blocks:
+Discretization: $`F_d = I + F_c\,\Delta t`$ (`detail::ins_error_jacobian`). Leading blocks:
 
 ```math
 \begin{aligned}

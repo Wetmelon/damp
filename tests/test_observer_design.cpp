@@ -13,7 +13,6 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
-#include "damp/controllers/law.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/detail/target_design.hpp"
@@ -26,6 +25,7 @@
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/observer.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/law.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/matrix/eigen.hpp"
 #include "damp/matrix/matrix.hpp"

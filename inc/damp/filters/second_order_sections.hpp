@@ -196,7 +196,7 @@ template<typename T>
  *        difference as a delay, b = {0, …}.
  */
 template<typename T>
-[[nodiscard]] constexpr BiquadResult<T> section_of(const SectionRoots<T>& poles, const SectionRoots<T>& zeros, T Ts) {
+constexpr BiquadResult<T> section_of(const SectionRoots<T>& poles, const SectionRoots<T>& zeros, T Ts) {
     const auto        a = monic(poles);
     const auto        q = monic(zeros);
     damp::array<T, 3> b{};
@@ -214,7 +214,7 @@ template<typename T>
  * from the poles farthest from the unit circle to the closest, and the gain is in the first.
  */
 template<size_t NS, size_t MZ, size_t MP, typename T>
-[[nodiscard]] constexpr SecondOrderSectionsResult<NS, T> sections_from_roots(
+constexpr SecondOrderSectionsResult<NS, T> sections_from_roots(
     const damp::array<damp::complex<T>, MZ>& zeros,
     size_t                                   nz,
     const damp::array<damp::complex<T>, MP>& poles,

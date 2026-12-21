@@ -355,10 +355,10 @@ template<typename T, typename Store>
 struct store_of<Chain<T, Store>> {
     using type = Store;
 };
-using UnlimitedStore = store_of<detail::law_runtime<kUnlimitedFirst, double, true>::type>::type;
+using UnlimitedStore = store_of<detail::law_runtime<kUnlimitedFirst, double, detail::Storage::constants>::type>::type;
 using OwnClamp = detail::CompositeCore<double, UnlimitedStore, 2, 2>;
-static_assert(!detail::CompositeCore<double, UnlimitedStore, 2>::holds_actuator_limit && !detail::CompositeCore<double, UnlimitedStore, 2>::holds_move_limit);
-static_assert(OwnClamp::holds_actuator_limit && OwnClamp::holds_move_limit);
+static_assert(!detail::holds_actuator_limit_v<detail::CompositeCore<double, UnlimitedStore, 2>> && !detail::holds_move_limit_v<detail::CompositeCore<double, UnlimitedStore, 2>>);
+static_assert(detail::holds_actuator_limit_v<OwnClamp> && detail::holds_move_limit_v<OwnClamp>);
 
 // A part left out costs no RAM, and the others what they cost alone; the operator's datum is one scalar where it is a member.
 template<const auto& Res>

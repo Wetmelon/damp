@@ -28,7 +28,7 @@
 namespace damp {
 
 /** @brief Says what an EncoderGate did with a reading. */
-enum class EncoderVerdict : uint8_t {
+enum class [[nodiscard]] EncoderVerdict : uint8_t {
     Accepted, ///< The reading agrees with the prediction. Pass it to the tracker.
     Invalid,  ///< The interface flagged the reading (CRC, frame), or it is not finite. Drop it.
     Jump,     ///< The reading is further from the prediction than the axis can move. Drop it.
@@ -138,7 +138,7 @@ public:
      * @param valid   False when the interface flags the frame as bad (CRC, timeout).
      * @return The verdict on the reading.
      */
-    [[nodiscard]] constexpr EncoderVerdict check(const SplitReal<T>& reading, T speed, T dt, bool valid = true) {
+    constexpr EncoderVerdict check(const SplitReal<T>& reading, T speed, T dt, bool valid = true) {
         const T step = (damp::isfinite(dt) && dt > T{0}) ? dt : T{0};
         const T w = damp::isfinite(speed) ? speed : T{0};
         since_ = saturated(since_ + step);

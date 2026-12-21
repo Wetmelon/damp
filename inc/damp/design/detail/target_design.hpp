@@ -31,7 +31,7 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
+#include "damp/controllers/detail/lq_parts.hpp"
 #include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp"
@@ -39,6 +39,7 @@
 #include "damp/design/plant_model.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/tracked_outputs.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
 #include "damp/matrix/svd.hpp"
@@ -482,7 +483,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *        @p model is that model when the caller has sampled it already, else null.
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, size_t NM>
-[[nodiscard]] constexpr SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, NU, NM, 0, T> held_at_zero(
+constexpr SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, NU, NM, 0, T> held_at_zero(
     const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
     T                                                                        Ts,
     const Delay&                                                             delay,
@@ -507,7 +508,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *        (target_offset); zero for a list the target refuses.
  */
 template<size_t NY, typename T, typename Spec>
-[[nodiscard]] constexpr Matrix<target_outputs<Spec, NY>, NY, T> held_selector(const Spec& spec) {
+constexpr Matrix<target_outputs<Spec, NY>, NY, T> held_selector(const Spec& spec) {
     Matrix<target_outputs<Spec, NY>, NY, T> S{};
     if (const auto rows = selected_outputs<NY>(listed_outputs(spec))) {
         for (size_t i = 0; i < target_outputs<Spec, NY>; ++i) {

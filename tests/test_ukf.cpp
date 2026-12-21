@@ -40,12 +40,12 @@ namespace {
 
 // Constant velocity: ṗ = v, v̇ = 0. One RK4 step is exact (A is nilpotent).
 struct ConstantVelocity {
-    [[nodiscard]] ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return ColVec<2>{x[1], 0.0}; }
+    ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return ColVec<2>{x[1], 0.0}; }
 };
 
 // A static point: ẋ = 0.
 struct Stationary {
-    [[nodiscard]] ColVec<2> operator()(const ColVec<2>& /*x*/, const ColVec<1>& /*u*/) const { return ColVec<2>{}; }
+    ColVec<2> operator()(const ColVec<2>& /*x*/, const ColVec<1>& /*u*/) const { return ColVec<2>{}; }
 };
 
 // Damped oscillator ẋ = A x + B u.
@@ -53,27 +53,27 @@ struct Oscillator {
     Matrix<2, 2> A{{0.0, 1.0}, {-4.0, -0.4}};
     Matrix<2, 1> B{{0.0}, {1.0}};
 
-    [[nodiscard]] ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& u) const { return (A * x) + (B * u); }
+    ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& u) const { return (A * x) + (B * u); }
 };
 
 struct Position {
-    [[nodiscard]] ColVec<1> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return ColVec<1>{x[0]}; }
+    ColVec<1> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return ColVec<1>{x[0]}; }
 };
 
 struct Range {
-    [[nodiscard]] ColVec<1> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return ColVec<1>{damp::sqrt((x[0] * x[0]) + (x[1] * x[1]))}; }
+    ColVec<1> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return ColVec<1>{damp::sqrt((x[0] * x[0]) + (x[1] * x[1]))}; }
 };
 
 struct Blind {
-    [[nodiscard]] ColVec<1> operator()(const ColVec<2>& /*x*/, const ColVec<1>& /*u*/) const { return ColVec{0.0}; }
+    ColVec<1> operator()(const ColVec<2>& /*x*/, const ColVec<1>& /*u*/) const { return ColVec{0.0}; }
 };
 
 struct ConstantVelocityF {
-    [[nodiscard]] ColVec<2, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<2, float>{x[1], 0.0F}; }
+    ColVec<2, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<2, float>{x[1], 0.0F}; }
 };
 
 struct PositionF {
-    [[nodiscard]] ColVec<1, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<1, float>{x[0]}; }
+    ColVec<1, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<1, float>{x[0]}; }
 };
 
 const ColVec<1> kNoInput{};
@@ -269,7 +269,7 @@ namespace {
 /// A pendulum with damping, and a torque: θ̈ = −(g/l) sin θ − c θ̇ + u.
 template<typename T>
 struct DampedPendulum {
-    [[nodiscard]] ColVec<2, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& u) const {
+    ColVec<2, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& u) const {
         return ColVec<2, T>{x[1], (static_cast<T>(-9.81) * damp::sin(x[0])) - (static_cast<T>(0.3) * x[1]) + u[0]};
     }
 };
@@ -277,13 +277,13 @@ struct DampedPendulum {
 /// sin θ: the reading flattens near ±π/2.
 template<typename T>
 struct SinAngle {
-    [[nodiscard]] ColVec<1, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return ColVec<1, T>{damp::sin(x[0])}; }
+    ColVec<1, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return ColVec<1, T>{damp::sin(x[0])}; }
 };
 
 /// A range and a bearing to a beacon at (−1, 0) in (θ, ω): two rows, both nonlinear.
 template<typename T>
 struct RangeBearing {
-    [[nodiscard]] ColVec<2, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const {
+    ColVec<2, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const {
         return ColVec<2, T>{damp::sqrt((x[0] * x[0]) + T{1}), damp::atan2(x[1], T{1} + x[0])};
     }
 };
@@ -578,7 +578,7 @@ TEST_SUITE("Unscented Kalman Filter on the factor of its covariance") {
 
     TEST_CASE("a model that is not finite at a sigma point stops the filter, the estimate and the factor where they were") {
         struct Blowup { // not finite past θ = 10⁻⁴: the sigma points of P = I reach it, those of P = 10⁻¹² I do not
-            [[nodiscard]] ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return ColVec<2>{(x[0] > 1e-4) ? runtime_nan() : x[1], 0.0}; }
+            ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return ColVec<2>{(x[0] > 1e-4) ? runtime_nan() : x[1], 0.0}; }
         };
         UnscentedKalmanFilter<Blowup, double> ukf{Blowup{}, 0.01, {.Q = Matrix<2, 2>::identity() * 1e-6}};
         const auto                            S_before = ukf.covariance_factor();

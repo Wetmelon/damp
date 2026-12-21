@@ -70,15 +70,17 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
 #include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
 #include "damp/controllers/detail/smith_model.hpp"
-#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/controllers/pid.hpp"
 #include "damp/design/pid_design.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/filters/detail/ring.hpp"
+#include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
@@ -138,7 +140,7 @@ struct [[nodiscard]] SmithPredictorResult {
      * `primary_pid().to_continuous_transfer_function()`. Failed designs, and a result whose Ts is
      * not finite and positive, return a zero PID.
      */
-    [[nodiscard]] constexpr PIDGains<T> primary_pid() const { return (success && damp::finite_positive(Ts)) ? pid.gains : PIDGains<T>{}; }
+    constexpr PIDGains<T> primary_pid() const { return (success && damp::finite_positive(Ts)) ? pid.gains : PIDGains<T>{}; }
 
     /**
      * @brief The law as a discrete state-space block from [r; y] to u, what design::close_loop and the
@@ -383,7 +385,7 @@ template<typename T, size_t N, typename S, typename Primary, typename... Opts>
  *         model's coefficients, and the delay in whole samples.
  */
 template<typename T, size_t N, typename S>
-[[nodiscard]] constexpr SmithPredictorResult<T, N> smith_predictor(const FOPDT<T>& model, damp::type_identity_t<T> Ts, const InputDelay<N, S>& delay) {
+constexpr SmithPredictorResult<T, N> smith_predictor(const FOPDT<T>& model, damp::type_identity_t<T> Ts, const InputDelay<N, S>& delay) {
     return smith_predictor(model, Ts, delay, SIMC<T>{.tau_c = model.tau, .mode = PIDMode::PI});
 }
 

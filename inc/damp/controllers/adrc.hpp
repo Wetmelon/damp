@@ -21,13 +21,16 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/adrc_gains.hpp"
 #include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
-#include "damp/controllers/law.hpp"                 // IWYU pragma: export
 #include "damp/design/actuator_limits.hpp"          // IWYU pragma: export
+#include "damp/design/detail/sampled_loop.hpp"
+#include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/estimation/eso.hpp"
+#include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -128,12 +131,12 @@ struct [[nodiscard]] ADRCResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ADRCResult<NX, U> as() const {
+    constexpr ADRCResult<NX, U> as() const {
         return detail::convert<T, U>(*this);
     }
 
     /** @brief The observer this law ticks: @ref design::eso of the same ωo, b₀, and T_s. */
-    [[nodiscard]] constexpr ESOResult<NX, T> as_eso() const {
+    constexpr ESOResult<NX, T> as_eso() const {
         return {
             .wo = gains.wo,
             .b0 = gains.b0,
@@ -312,7 +315,7 @@ using adrc_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits>;
  *      (Miklosovic, Radke & Gao, 2006), ACC: the current discrete ESO and its gains
  */
 template<size_t NX, typename T, typename... Opts>
-[[nodiscard]] constexpr ADRCResult<NX, T> adrc(const ADRCGains<T>& gains, T Ts, const Opts&... opts) {
+constexpr ADRCResult<NX, T> adrc(const ADRCGains<T>& gains, T Ts, const Opts&... opts) {
     static_assert(NX == 1 || NX == 2, "ADRC supports 1st- and 2nd-order plants only");
     detail::check_siso_options<detail::adrc_options, Opts...>();
     const ADRCLimits<T> limits{.actuator = detail::siso_actuator_limits_of<T>(opts...), .actuator_rate = detail::siso_actuator_rate_limits_of<T>(opts...)};
@@ -389,7 +392,6 @@ template<size_t NX, typename T, typename... Opts>
  * | back_calculate(u_sat, u_ff) | records the input the plant received, which the next tick of the ESO takes |
  * | gains(), set_gains(g) | `wc`, `wo`, and `b0` in force (`design::ADRCGains`); changes them at run time |
  * | limits(), set_limits(lim) | the limits on the command and its move (`design::ADRCLimits`); changes them at run time |
- * | actuator_move() | the limits on one tick's move |
  * | observer(), applied() | the ESO's estimate; the input its next tick takes as applied |
  * | last_command(), sample_time() | the last command; the sample period |
  * | valid(), reset(), reset(z0) | whether the law runs; clears the estimate and the last command; starts the estimate from z0 |

@@ -58,7 +58,7 @@ inline constexpr damp::Matrix kLoadWalk{{0.1, 0.0}, {0.0, 0.1}};
 inline constexpr damp::design::OperatingPoint kPoint{.x = {2.0, 0.0, 0.0, 0.0}, .u = {0.0}, .y = {2.0, 0.0, 0.0, 0.0}};
 
 /// A 4-vector read through a pointer, so the tick cannot fold it.
-[[nodiscard]] inline damp::ColVec<4, float> read4(const float* p) {
+inline damp::ColVec<4, float> read4(const float* p) {
     return damp::ColVec{p[0], p[1], p[2], p[3]};
 }
 

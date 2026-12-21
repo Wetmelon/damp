@@ -11,7 +11,7 @@
  * @brief What a family of designs registers to deploy as Law<kRes, T> (detail::law_family), and the
  *        stores its runtime reads its gains through
  *
- * Law<kRes, T> is written once, in controllers/law.hpp, for every family. A family says which
+ * Law<kRes, T> is written once, in damp/law.hpp, for every family. A family says which
  * runtime its design runs as on each spelling, by specializing law_family for its result:
  *
  * | Member | What it is |
@@ -19,7 +19,7 @@
  * | `dense<Res, T>` | `Law<kRes, T>::Dense`: the runtime on dense members |
  * | `tunable<Res, T>` | `Law<kRes, T>::Tunable`'s base: the design's structure, its values members |
  * | `constant<Res, T>` | `Law<kRes, T>`'s base: the design's structure, its values constants of the type |
- * | `part<I>(res)` | optional: the design of the I-th law the runtime holds (an LQG's filter, an ADRC's ESO) |
+ * | `part<I>(res)` | optional: the design of the I-th law the runtime holds and builds through its own family (an ADRC's ESO, a Smith predictor's PID, a composite's parts). An LQG's filter is not one: the LQ store holds its matrices itself |
  * | `extras<Res, T>` | optional: names the Law and its ::Tunable have beside the runtime's (an observer's `Recursive`) |
  * | `members<Res>` | optional, true: the design's data stay members on every spelling, so the Law is its `tunable` (an MPC on the measured state, an MHE) |
  *
@@ -27,8 +27,8 @@
  * two members in place of the first three: `runtime<Res, T, Gains>`, the runtime on a gain store, and `gain_set<Res, T>()`, the checked set on the design's structure. Its
  * runtime reads the set through its gain store, `k_->Kp`: a MemberGainSet, a TunableGainSet or a ConstantGainSet.
  *
- * A family of matrices writes one store template, `Store<Res, T, Constant>`, each matrix
- * OnDesign<kM, Constant>, beside the dense one.
+ * A family of matrices writes one store template, `Store<Res, T, Storage Where>`, each matrix
+ * OnDesign<kM, Where>, beside the dense one.
  *
  * A law that holds another takes its type from its own store, `Store::template sub<I, Dense>`:
  * the part's own runtime on the same spelling, through the part's own family (law_runtime of its
@@ -37,10 +37,8 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/detail/masked_gains.hpp"
-#include "damp/matrix/colvec.hpp"
-#include "damp/toolbox/bounds.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/detail/masked_gains.hpp"
 
 namespace damp {
 namespace detail {
@@ -95,8 +93,17 @@ concept member_law_design = requires { requires law_family_of<Res>::template mem
 template<const auto& Res, size_t I>
 inline constexpr auto law_part = law_family_of<Res>::template part<I>(Res);
 
-/** @brief The runtime the design @p Res runs as on its structure: its values constants of the type, or members (a member_law_design's on either spelling). */
-template<const auto& Res, typename T, bool Constant>
+/**
+ * @brief Where a store holds a `constexpr` design's values: members of the runtime, its ::Tunable's,
+ *        or constants of the type, its Law<kRes, T>'s
+ */
+enum class Storage : uint8_t {
+    members,   ///< Members of the runtime, on the design's structure: set_gains and set_limits retune them (::Tunable)
+    constants, ///< Constants of the type, in flash and folded into the tick (Law<kRes, T>)
+};
+
+/** @brief The runtime the design @p Res runs as on its structure, its values held @p Where: members, or constants of the type (a member_law_design's members on either). */
+template<const auto& Res, typename T, Storage Where>
 struct law_runtime {
     using type = law_family_of<Res>::template tunable<Res, T>; ///< `Law<kRes, T>::Tunable`'s base
 };
@@ -104,13 +111,13 @@ struct law_runtime {
 /** @brief The same, on constants: `Law<kRes, T>`'s base. */
 template<const auto& Res, typename T>
     requires(!gain_set_design<Res> && !member_law_design<Res>)
-struct law_runtime<Res, T, true> {
+struct law_runtime<Res, T, Storage::constants> {
     using type = law_family_of<Res>::template constant<Res, T>; ///< `Law<kRes, T>`'s base
 };
 
-/** @brief A matrix @p M of a `constexpr` design in its Law's store: constants of the type (ConstantMasked), or in its ::Tunable's, the nonzeros as members (MaskedOf). */
-template<const auto& M, bool Constant>
-using OnDesign = damp::conditional_t<Constant, ConstantMasked<M>, MaskedOf<M>>;
+/** @brief A matrix @p M of a `constexpr` design in its Law's store: constants of the type (ConstMatrix), or in its ::Tunable's, the nonzeros as members (MaskedOf). */
+template<const auto& M, Storage Where>
+using OnDesign = damp::conditional_t<Where == Storage::constants, ConstMatrix<M>, MaskedOf<M>>;
 
 /**
  * @brief A runtime's gain set as a member, read as `k_->Kp`: the runtime's own, every term held
@@ -144,14 +151,17 @@ struct ConstantSisoLimits;
  */
 template<const auto& Res, typename T>
 struct ConstantGainSet {
-    static constexpr bool constant = true;                                       ///< The gains are the type's: set_gains is absent
-    static constexpr auto opt = law_family_of<Res>::template gain_set<Res, T>(); ///< The set, if its gains are in their domain
-    static constexpr bool ok = opt.has_value();                                  ///< The gains are in their domain at the design's T_s
-    using Set = damp::remove_cvref_t<decltype(*opt)>;                            ///< The set on the design's structure
-    static constexpr Set set = ok ? *opt : Set{};                                ///< The gains
-    using Limits = ConstantSisoLimits<Res, T>;                                   ///< A SISO law's limits, the type's too (siso_command.hpp): set_limits is absent
+    static constexpr bool constant = true; ///< The gains are the type's: set_gains is absent
+
+    /** @brief The set, if its gains are in their domain. */
+    static constexpr auto opt = law_family_of<Res>::template gain_set<Res, T>();
+
+    static constexpr bool ok = opt.has_value();       ///< The gains are in their domain at the design's T_s
+    using Set = damp::remove_cvref_t<decltype(*opt)>; ///< The set on the design's structure
+    static constexpr Set set = ok ? *opt : Set{};     ///< The gains
+    using Limits = ConstantSisoLimits<Res, T>;        ///< A SISO law's limits, the type's too (siso_command.hpp): set_limits is absent
     template<size_t I, typename Member>
-    using sub = law_runtime<law_part<Res, I>, T, true>::type; ///< A law the runtime holds: on its own design's constants
+    using sub = law_runtime<law_part<Res, I>, T, Storage::constants>::type; ///< A law the runtime holds: on its own design's constants
 
     /** @brief The set. */
     [[nodiscard]] constexpr const Set* operator->() const { return &set; }
@@ -161,68 +171,19 @@ struct ConstantGainSet {
 template<const auto& Res, typename T>
 struct TunableGainSet : MemberGainSet<typename ConstantGainSet<Res, T>::Set> {
     template<size_t I, typename Member>
-    using sub = law_runtime<law_part<Res, I>, T, false>::type; ///< A law the runtime holds
+    using sub = law_runtime<law_part<Res, I>, T, Storage::members>::type; ///< A law the runtime holds
 };
 
 /** @brief A gain set's runtime on the design's structure: its set a member, or constants of the type. */
-template<const auto& Res, typename T, bool Constant>
+template<const auto& Res, typename T, Storage Where>
     requires gain_set_design<Res>
-struct law_runtime<Res, T, Constant> {
-    using type = law_family_of<Res>::template runtime<Res, T, damp::conditional_t<Constant, ConstantGainSet<Res, T>, TunableGainSet<Res, T>>>; ///< The runtime
+struct law_runtime<Res, T, Where> {
+    using type = law_family_of<Res>::template runtime<Res, T, damp::conditional_t<Where == Storage::constants, ConstantGainSet<Res, T>, TunableGainSet<Res, T>>>; ///< The runtime
 };
 
 /** @brief A runtime's gain store from its template parameter: void, the default, for every term held as members, @p Full; else the store given. */
 template<typename Gains, typename Full>
 using gain_store_t = damp::conditional_t<damp::is_same_v<Gains, void>, MemberGainSet<Full>, Gains>;
-
-/** @brief A gain set that is a design's gains @p G and nothing else (a Madgwick filter's β). */
-template<typename G, bool Checked = false>
-struct PlainGainSet {
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
-
-    G gains{}; ///< The gains
-};
-
-/** @brief The box an estimator's gain set holds on its estimate: none where a `constexpr` design bounds nothing (@p Held false). */
-template<size_t N, typename T, bool Held>
-using estimate_box_t = maybe<Held, Bounds<N, T>, OffSlot::estimate_limit>;
-
-/** @brief The box @p held, unbounded where it is none. */
-template<size_t N, typename T, typename Box>
-[[nodiscard]] constexpr Bounds<N, T> estimate_box(const Box& held) {
-    if constexpr (damp::is_same_v<Box, Bounds<N, T>>) {
-        return held;
-    } else {
-        static_cast<void>(held);
-        return {};
-    }
-}
-
-/** @brief @p v clamped into the box @p held, itself where it is none. */
-template<size_t N, typename T, typename Box>
-[[nodiscard]] constexpr ColVec<N, T> clamp_estimate(const Box& held, const ColVec<N, T>& v) {
-    if constexpr (damp::is_same_v<Box, Bounds<N, T>>) {
-        return held.saturate(v);
-    } else {
-        static_cast<void>(held);
-        return v;
-    }
-}
-
-/** @brief Set the box @p held to @p box: false, nothing changed, for one that is not a box, or that bounds something where none is held. */
-template<size_t N, typename T, typename Box>
-[[nodiscard]] constexpr bool take_estimate_box(Box& held, const Bounds<N, T>& box) {
-    if (!box.valid()) {
-        return false;
-    }
-    if constexpr (damp::is_same_v<Box, Bounds<N, T>>) {
-        held = box;
-        return true;
-    } else {
-        static_cast<void>(held);
-        return !bounds_anything(box);
-    }
-}
 
 /** @brief No names beside the runtime's: a family without `extras`. */
 struct NoLawExtras {};
@@ -252,10 +213,14 @@ template<const auto& Res, typename T>
 [[nodiscard]] consteval bool law_runs() {
     static_assert(constant_design_checked<Res>());
     if constexpr (gain_set_design<Res>) {
-        static_assert(ConstantGainSet<Res, T>::ok, "Law<kRes, T>: a gain of the design is outside its domain in the runtime's scalar, or a coefficient the tick reads overflows at its Ts.");
+        static_assert(ConstantGainSet<Res, T>::ok,
+                      "Law<kRes, T>: a gain of the design is outside its domain in the runtime's scalar, "
+                      "or a coefficient the tick reads overflows at its Ts.");
     }
     if constexpr (requires { Res.limits.valid(); }) {
-        static_assert(Res.limits.valid(), "Law<kRes, T>: a limit of the design is not a box (an end NaN or Inf, or a lower end above its upper one), or a limit on a law's memory does not hold 0.");
+        static_assert(Res.limits.valid(),
+                      "Law<kRes, T>: a limit of the design is not a box (an end NaN or Inf, or a lower end "
+                      "above its upper one), or a limit on a law's memory does not hold 0.");
     }
     if constexpr (requires { law_family_of<Res>::template part<0>(Res); }) {
         law_parts_run<Res, T, 0>();

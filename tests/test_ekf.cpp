@@ -41,12 +41,12 @@ namespace {
 
 // Constant velocity: ṗ = v, v̇ = 0. One RK4 step is exact (A is nilpotent).
 struct ConstantVelocity {
-    [[nodiscard]] ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return ColVec<2>{x[1], 0.0}; }
+    ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return ColVec<2>{x[1], 0.0}; }
 };
 
 // A static point: ẋ = 0.
 struct Stationary {
-    [[nodiscard]] ColVec<2> operator()(const ColVec<2>& /*x*/, const ColVec<1>& /*u*/) const { return ColVec<2>{}; }
+    ColVec<2> operator()(const ColVec<2>& /*x*/, const ColVec<1>& /*u*/) const { return ColVec<2>{}; }
 };
 
 // Damped oscillator ẋ = A x + B u.
@@ -54,28 +54,28 @@ struct Oscillator {
     Matrix<2, 2> A{{0.0, 1.0}, {-4.0, -0.4}};
     Matrix<2, 1> B{{0.0}, {1.0}};
 
-    [[nodiscard]] ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& u) const { return (A * x) + (B * u); }
+    ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& u) const { return (A * x) + (B * u); }
 };
 
 // One state measured, by central differences.
 template<size_t I>
 struct Component {
-    [[nodiscard]] ColVec<1> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return ColVec<1>{x[I]}; }
+    ColVec<1> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return ColVec<1>{x[I]}; }
 };
 
 // Both states measured.
 struct BothStates {
-    [[nodiscard]] ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return x; }
+    ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return x; }
 };
 
 // A constant h: its central-difference Jacobian is C = 0.
 struct Blind {
-    [[nodiscard]] ColVec<1> operator()(const ColVec<2>& /*x*/, const ColVec<1>& /*u*/) const { return ColVec{0.0}; }
+    ColVec<1> operator()(const ColVec<2>& /*x*/, const ColVec<1>& /*u*/) const { return ColVec{0.0}; }
 };
 
 // Range to the origin r = √(x² + y²), with its Jacobian [x/r, y/r].
 struct RangeToOrigin {
-    [[nodiscard]] ColVec<1> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const {
+    ColVec<1> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const {
         return ColVec<1>{damp::sqrt((x[0] * x[0]) + (x[1] * x[1]))};
     }
     [[nodiscard]] MeasurementJacobian<2, 1, 1> jacobian(const ColVec<2>& x, const ColVec<1>& u) const {
@@ -88,16 +88,16 @@ static_assert(AnalyticMeasurement<RangeToOrigin, 2, 1, 1, double>);
 
 // The same range without the Jacobian: central differences.
 struct RangeNumeric {
-    [[nodiscard]] ColVec<1> operator()(const ColVec<2>& x, const ColVec<1>& u) const { return RangeToOrigin{}(x, u); }
+    ColVec<1> operator()(const ColVec<2>& x, const ColVec<1>& u) const { return RangeToOrigin{}(x, u); }
 };
 static_assert(!AnalyticMeasurement<RangeNumeric, 2, 1, 1, double>);
 
 struct ConstantVelocityF {
-    [[nodiscard]] ColVec<2, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<2, float>{x[1], 0.0F}; }
+    ColVec<2, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<2, float>{x[1], 0.0F}; }
 };
 
 struct PositionF {
-    [[nodiscard]] ColVec<1, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<1, float>{x[0]}; }
+    ColVec<1, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<1, float>{x[0]}; }
 };
 
 const ColVec<1> kNoInput{};
@@ -109,7 +109,7 @@ struct MaglevF {
     float i{};
     float per_metre{1.0F};
 
-    [[nodiscard]] ColVec<2, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const {
+    ColVec<2, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const {
         const float ratio = i * per_metre / x[0]; // i / gap in metres
         return ColVec<2, float>{x[1], per_metre * (9.81F - (5e-4F * ratio * ratio))};
     }
@@ -126,7 +126,7 @@ static_assert(AnalyticDynamics<MaglevAnalyticF, 2, 1, float>);
 
 // The pendulum of ExtendedKalmanFilter's documentation, θ from the upright: θ̈ = 9.81·sin θ − 0.5·θ̇ + u.
 struct PendulumF {
-    [[nodiscard]] ColVec<2, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& u) const {
+    ColVec<2, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& u) const {
         return ColVec<2, float>{x[1], (9.81F * damp::sin(x[0])) - (0.5F * x[1]) + u[0]};
     }
 };
@@ -135,7 +135,7 @@ struct PendulumF {
 // The volatile store rounds ω − b to float as a model compiled apart would; inlined under
 // -ffast-math, (ω − b⁺) − (ω − b⁻) would fold to b⁻ − b⁺ and hide the step's roundoff.
 struct HeadingBiasF {
-    [[nodiscard]] ColVec<2, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& u) const {
+    ColVec<2, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& u) const {
         volatile float rate = u[0] - x[1];
         return ColVec<2, float>{rate, 0.0F};
     }

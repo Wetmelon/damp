@@ -580,7 +580,7 @@ using parameter_drift_monitor_options = option_set<>;
  */
 template<typename T, typename... Opts>
     requires damp::floating_point<T>
-[[nodiscard]] constexpr ParameterDriftMonitorResult<T> parameter_drift_monitor(const ParameterDriftMonitorSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr ParameterDriftMonitorResult<T> parameter_drift_monitor(const ParameterDriftMonitorSpec<T>& spec, T Ts, const Opts&... opts) {
     using Result = ParameterDriftMonitorResult<T>;
     detail::parameter_drift_monitor_options::check<Opts...>();
     (static_cast<void>(opts), ...);

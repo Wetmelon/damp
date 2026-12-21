@@ -11,7 +11,6 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
-#include "damp/controllers/law.hpp"
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
@@ -29,6 +28,7 @@
 #include "damp/filters/lowpass.hpp"
 #include "damp/filters/pll.hpp"
 #include "damp/filters/sogi.hpp"
+#include "damp/law.hpp"
 #include "damp/math/split_real.hpp"
 #include "damp/math/transforms.hpp"
 #include "damp/matrix/matrix.hpp"

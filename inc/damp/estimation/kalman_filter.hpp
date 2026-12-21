@@ -15,19 +15,67 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/detail/masked_gains.hpp"
+#include "damp/concepts.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/detail/masked_gains.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
+#include "damp/estimation/observer_shape.hpp" // IWYU pragma: export
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/detail/law_block.hpp"
+#include "damp/systems/detail/point_plant.hpp"
 #include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"
+#include "damp/toolbox/bounds.hpp"
+
+namespace damp {
+namespace detail {
+
+/** @brief Which of the Kalman filter's and its design's optional members an Off stands in for (Off, maybe). */
+enum class KalmanSlot : uint8_t {
+    filter_process_noise, ///< ObserverResult::Q (a gain placed or given: no noise)
+    filter_reading_noise, ///< ObserverResult::R (a gain placed or given: no noise)
+    filter_covariance,    ///< ObserverResult::P (a gain placed or given: no covariance)
+    filter_point,         ///< ObserverResult::operating_point (a design about no point)
+    kalman_point,         ///< KalmanFilter's operating point (a design about no point)
+    kalman_box,           ///< KalmanFilter's box on d̂ (no disturbance model, or a `constexpr` design that bounds none)
+    filter_start,         ///< ObserverResult::x0 (a design without an InitialEstimate)
+    filter_start_cov,     ///< ObserverResult::P0 (a design without an InitialCovariance, or a gain placed or given)
+};
+
+/**
+ * @brief What a filter design starts its runtime from beyond 0 and its steady-state P: the last
+ *        parameter of design::ObserverResult, so that a runtime on members holds x̂₀ only where the
+ *        design gave one
+ */
+enum class FilterStart : uint8_t {
+    none = 0,             ///< 0 (or the point) and the steady-state P
+    estimate = 1U << 0,   ///< An InitialEstimate gave x̂₀: the result holds it as x0
+    covariance = 1U << 1, ///< An InitialCovariance gave P₀: the result holds it as P0 (a Kalman design's)
+};
+
+/** @brief FilterStart is a set of parts (detail/parts.hpp). */
+template<>
+inline constexpr bool is_parts<FilterStart> = true;
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::FilterStart;
+using ::damp::detail::KalmanSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
 
 namespace damp {
 

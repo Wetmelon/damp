@@ -132,7 +132,7 @@ struct AppliedInputs {
         u[0] = v;
     }
 
-    [[nodiscard]] ColVec<2 + N> after(const ColVec<2>& x) const {
+    ColVec<2 + N> after(const ColVec<2>& x) const {
         ColVec<2 + N> out{};
         out[0] = x[0];
         out[1] = x[1];

@@ -75,7 +75,7 @@ template<size_t NX, typename T>
 }
 
 template<size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> ridge_hessian() {
+constexpr Matrix<N, N, T> ridge_hessian() {
     Matrix<N, N, T> H{};
     const T         w = ridge_weight<N, T>();
     for (size_t i = 0; i < N; ++i) {
@@ -101,7 +101,7 @@ template<size_t NX, typename T>
 }
 
 template<size_t NR, size_t NX, typename T>
-[[nodiscard]] constexpr ColVec<NX, T> matrix_row(const Matrix<NR, NX, T>& G, size_t i) {
+constexpr ColVec<NX, T> matrix_row(const Matrix<NR, NX, T>& G, size_t i) {
     ColVec<NX, T> a{};
     for (size_t j = 0; j < NX; ++j) {
         a(j) = G(i, j);

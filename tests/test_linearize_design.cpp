@@ -15,7 +15,6 @@
 #include <cstddef>
 
 #include "damp/backend.hpp"
-#include "damp/controllers/law.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/linearization.hpp"
@@ -23,6 +22,7 @@
 #include "damp/design/tracked_outputs.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
+#include "damp/law.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "doctest.h"

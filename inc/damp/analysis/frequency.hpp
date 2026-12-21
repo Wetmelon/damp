@@ -264,7 +264,7 @@ template<typename T>
  * @see eval_frf(), nyquist(), sigma()
  */
 template<size_t NX, size_t NW, size_t NV, typename T>
-[[nodiscard]] constexpr BodeResult<T> bode(
+constexpr BodeResult<T> bode(
     const StateSpace<NX, 1, 1, T, NW, NV>& sys,
     const std::vector<T>&                  omega
 ) {
@@ -308,7 +308,7 @@ template<size_t NX, size_t NW, size_t NV, typename T>
  * @return BodeResult with magnitude and phase at each successfully evaluated frequency
  */
 template<size_t Nnum, size_t Nden, typename T>
-[[nodiscard]] constexpr BodeResult<T> bode(
+constexpr BodeResult<T> bode(
     const damp::array<T, Nnum>& num,
     const damp::array<T, Nden>& den,
     const std::vector<T>&       omega
@@ -720,7 +720,7 @@ struct [[nodiscard]] NicholsResult {
  * @note Compare with MATLAB®'s nichols(sys) (data portion).
  */
 template<typename T>
-[[nodiscard]] constexpr NicholsResult<T> nichols(const BodeResult<T>& bode) {
+constexpr NicholsResult<T> nichols(const BodeResult<T>& bode) {
     NicholsResult<T> result;
     result.points.reserve(bode.points.size());
     for (const auto& pt : bode.points) {
@@ -746,7 +746,7 @@ template<typename T>
  * @note Compare with MATLAB®'s nichols(sys, w).
  */
 template<size_t NX, size_t NW, size_t NV, typename T>
-[[nodiscard]] constexpr NicholsResult<T> nichols(
+constexpr NicholsResult<T> nichols(
     const StateSpace<NX, 1, 1, T, NW, NV>& sys,
     const std::vector<T>&                  omega
 ) {
@@ -754,12 +754,12 @@ template<size_t NX, size_t NW, size_t NV, typename T>
 }
 
 /**
- * @brief Compute Nichols chart data for a SISO transfer function
+ * @brief Computes the Nichols locus of a continuous SISO transfer function over a grid.
  *
  * @note Compare with MATLAB®'s nichols(sys, w).
  */
 template<size_t Nnum, size_t Nden, typename T>
-[[nodiscard]] constexpr NicholsResult<T> nichols(
+constexpr NicholsResult<T> nichols(
     const TransferFunction<Nnum, Nden, T>& tf,
     const std::vector<T>&                  omega
 ) {
@@ -833,7 +833,7 @@ struct [[nodiscard]] SigmaResult {
  * @see mat::svd() for the underlying decomposition
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr SigmaResult<(NY < NU ? NY : NU), T> sigma(
+constexpr SigmaResult<(NY < NU ? NY : NU), T> sigma(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     const std::vector<T>&                    omega
 ) {
@@ -882,14 +882,14 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 }
 
 /**
- * @brief Singular-value frequency response of a SISO transfer function
+ * @brief Computes the gain of a continuous SISO transfer function over a grid, as its one singular value.
  *
  * Returns an empty result if companion realization fails.
  *
  * @note Compare with MATLAB®'s sigma(sys, w).
  */
 template<size_t Nnum, size_t Nden, typename T>
-[[nodiscard]] constexpr SigmaResult<1, T> sigma(
+constexpr SigmaResult<1, T> sigma(
     const TransferFunction<Nnum, Nden, T>& tf,
     const std::vector<T>&                  omega
 ) {
@@ -1130,7 +1130,7 @@ template<size_t NX, size_t NW, size_t NV, typename T>
  * @return MiddlebrookResult with minor loop gain and margins
  */
 template<typename T>
-[[nodiscard]] constexpr MiddlebrookResult<T> middlebrook(
+constexpr MiddlebrookResult<T> middlebrook(
     const ImpedanceResult<T>& Z_source,
     const ImpedanceResult<T>& Z_load
 ) {

@@ -50,7 +50,7 @@ struct [[nodiscard]] ThermistorResult {
 
     /** @brief Converts the coefficients to scalar type U. */
     template<typename U>
-    [[nodiscard]] constexpr ThermistorResult<U> as() const {
+    constexpr ThermistorResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };

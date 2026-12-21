@@ -170,7 +170,7 @@ inline constexpr size_t tick_rows = rows_of<decltype(call_tick<T>(damp::declval<
 
 /** @brief A law's command, a number or a column of either precision, in the simulation's scalar. */
 template<size_t NU, typename T, typename U>
-[[nodiscard]] constexpr ColVec<NU, T> to_command(const U& u) {
+constexpr ColVec<NU, T> to_command(const U& u) {
     if constexpr (MatrixLike<U>) {
         return ColVec<NU, T>(u);
     } else {
@@ -768,10 +768,10 @@ SimulationResult<NX, NU, NY, T> simulate_lti(
  * @param Ts           Controller sample period [s] (ZOH interval)
  * @param x0           Initial state
  * @param t_span       {t0, tf}
- * @param opts         simulate_sampled's options: design::InputDelay, design::TickJitter and design::LogStride
+ * @param opts         simulate_sampled's options: design::InputDelay, design::TickJitter, design::LogStride, and design::OperatingPoint
  */
 template<size_t NX, size_t NW, size_t NV, typename T, typename Controller, typename Solver, typename... Opts>
-[[nodiscard]] SimulationResult<NX, 1, 1, T> simulate_lti_siso(
+SimulationResult<NX, 1, 1, T> simulate_lti_siso(
     const StateSpace<NX, 1, 1, T, NW, NV>& sys,
     Controller&                            controller,
     T                                      r,

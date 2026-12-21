@@ -14,9 +14,42 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/math/math.hpp"
+
+namespace damp {
+namespace detail {
+
+/** @brief Which of the sliding-mode laws' optional members an Off stands in for (Off, maybe). */
+enum class SmcSlot : uint8_t {
+    boundary_layer,  ///< SMCGainSet's boundary layer (a law designed with the hard relay, φ = 0)
+    stsmc_linear,    ///< STSMCGainSet's k_lin (a law designed with the classic algorithm, k_lin = 0)
+    stsmc_smoothing, ///< STSMCGainSet's φ (a law designed with the true sign, φ = 0)
+};
+
+/** @brief What a sliding-mode law's gain set holds beyond its gains: the runtime holds both, a `constexpr` design's Law only those its design uses. */
+enum class SmcParts : uint8_t {
+    none = 0,         ///< Its gains alone: the hard relay or the true sign, and the classic super-twisting algorithm
+    layer = 1U << 0,  ///< The boundary layer φ and 1/φ: SMC's, or the super-twisting law's smoothed sign
+    linear = 1U << 1, ///< The generalized super-twisting algorithm's linear gain k_lin
+};
+
+/** @brief SmcParts is a set of parts. */
+template<>
+inline constexpr bool is_parts<SmcParts> = true;
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::SmcSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
 
 namespace damp::detail {
 

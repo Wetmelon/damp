@@ -6,7 +6,6 @@
 #include <cstddef>
 
 #include "damp/backend.hpp"
-#include "damp/controllers/law.hpp"
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/qp.hpp"
@@ -16,6 +15,7 @@
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/mhe.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/law.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"

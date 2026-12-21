@@ -12,8 +12,7 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
-#include "damp/controllers/detail/masked_gains.hpp"
+#include "damp/detail/masked_gains.hpp"
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/ins_eskf.hpp"
@@ -72,7 +71,7 @@ double gap(const Matrix<R, C>& a, const Matrix<R, C>& b) {
 }
 
 // Shapes that exercise the sandwich's cases.
-inline constexpr auto kIns = kInsTransitionPattern;
+inline constexpr auto kIns = detail::kInsTransitionPattern;
 inline constexpr auto kAllUnit = SparsityPattern<5, 5>::identity();
 inline constexpr auto kNoUnit = SparsityPattern<4, 4>{}.values(0, 0, 4, 4);
 inline constexpr auto kApartUnits = SparsityPattern<6, 6>::identity().value_diagonal(1, 4, 1).values(3, 0, 1, 6).values_off_diagonal(4, 0, 2);
@@ -124,10 +123,10 @@ TEST_SUITE("SparsityPattern") {
     }
 
     TEST_CASE("the INS transition has the shape the filter relies on") {
-        static_assert(kInsTransitionPattern.value_count() == 30);
-        static_assert(kInsTransitionPattern.unit_row(ins_err::dbg) && kInsTransitionPattern.unit_row(ins_err::dba + 2));
-        static_assert(!kInsTransitionPattern.unit_row(ins_err::dp));
-        static_assert(sizeof(PatternMatrix<kInsTransitionPattern, float>) == 30 * sizeof(float));
+        static_assert(detail::kInsTransitionPattern.value_count() == 30);
+        static_assert(detail::kInsTransitionPattern.unit_row(ins_err::dbg) && detail::kInsTransitionPattern.unit_row(ins_err::dba + 2));
+        static_assert(!detail::kInsTransitionPattern.unit_row(ins_err::dp));
+        static_assert(sizeof(PatternMatrix<detail::kInsTransitionPattern, float>) == 30 * sizeof(float));
     }
 }
 
@@ -249,11 +248,11 @@ TEST_SUITE("ESKF on sparse Jacobians") {
         double                                        worst = 0.0;
         double                                        scale = 1.0;
         for (int k = 0; k < 60; ++k) {
-            const double                                 seed = 0.1 * static_cast<double>(k);
-            PatternMatrix<kInsTransitionPattern, double> F{};
+            const double                                         seed = 0.1 * static_cast<double>(k);
+            PatternMatrix<detail::kInsTransitionPattern, double> F{};
             fill(F, seed);
             sparse.predict(F, 0.01);
-            const Matrix<N, N> F_dense = F.to_matrix();
+            const Matrix<N, N> F_dense = F.dense();
             dense.predict([&](double) { return ErrorStateJacobian<double, N>{F_dense, Matrix<N, N>::identity()}; }, 0.01);
             worst = std::fmax(worst, gap(sparse.covariance(), dense.covariance()));
 
@@ -272,10 +271,10 @@ TEST_SUITE("ESKF on sparse Jacobians") {
             worst = std::fmax(worst, gap(sparse.covariance(), dense.covariance()));
             worst = std::fmax(worst, gap(Matrix<N, 1>(sparse.error_state()), Matrix<N, 1>(dense.error_state())));
 
-            PatternMatrix<kInsResetPattern, double> G{};
+            PatternMatrix<detail::kInsResetPattern, double> G{};
             fill(G, seed + 2.0);
             sparse.reset_error_state(G);
-            dense.reset_error_state(G.to_matrix());
+            dense.reset_error_state(G.dense());
             worst = std::fmax(worst, gap(sparse.covariance(), dense.covariance()));
             scale = std::fmax(scale, dense.covariance().norm());
 
@@ -293,23 +292,23 @@ TEST_SUITE("ESKF on sparse Jacobians") {
 
     TEST_CASE("predict, update and reset are the dense filter's, on selector and runtime measurement shapes") {
         const Matrix<N, N> Q = Matrix<N, N>::identity() * 1e-3;
-        check_run<kInsPositionPattern, 3>(Q);
-        check_run<kInsVelocityPattern, 3>(Q);
-        check_run<kInsOrientationPattern, 3>(Q);
-        check_run<kInsHeadingPattern, 1>(Q);
+        check_run<detail::kInsPositionPattern, 3>(Q);
+        check_run<detail::kInsVelocityPattern, 3>(Q);
+        check_run<detail::kInsOrientationPattern, 3>(Q);
+        check_run<detail::kInsHeadingPattern, 1>(Q);
     }
 
     TEST_CASE("a Q with off-diagonal entries is added whole, and symmetrized") {
         Matrix<N, N> Q = Matrix<N, N>::identity() * 1e-3;
         Q(3, 7) = 2e-4;
         Q(7, 3) = 2e-4;
-        check_run<kInsPositionPattern, 3>(Q);
+        check_run<detail::kInsPositionPattern, 3>(Q);
 
         Matrix<N, N> lopsided = Matrix<N, N>::identity() * 1e-3;
         lopsided(1, 2) = 4e-4; // stored asymmetry: the dense path scrubs it, and so does this one
         const ErrorStateKalmanFilterConfig<N, double> config{.Qc = lopsided, .P0 = Matrix<N, N>::identity()};
         ErrorStateKalmanFilter<N, double>             f{config};
-        f.predict(PatternMatrix<kInsResetPattern, double>{}, 1.0); // F = I over 1 s: P gains the symmetrized Q_c
+        f.predict(PatternMatrix<detail::kInsResetPattern, double>{}, 1.0); // F = I over 1 s: P gains the symmetrized Q_c
         CHECK(f.covariance()(1, 2) == doctest::Approx(2e-4));
         CHECK(f.covariance()(2, 1) == doctest::Approx(2e-4));
     }
@@ -331,7 +330,7 @@ TEST_SUITE("ESKF on sparse Jacobians") {
         ColVec<N>                         dx{};
         dx[ins_err::dv] = 2.0;
         f.set_error_state(dx);
-        PatternMatrix<kInsTransitionPattern, double> F{};
+        PatternMatrix<detail::kInsTransitionPattern, double> F{};
         F.at<ins_err::dp, ins_err::dv>() = 0.5;
         f.predict(F, 0.01);
         CHECK(f.error_state()[ins_err::dp] == doctest::Approx(1.0));
@@ -431,14 +430,14 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
 
     // A pendulum and a decaying cart: x = [θ, ω, p, v].
     struct PendulumCart {
-        [[nodiscard]] ColVec<4> operator()(const ColVec<4>& x, const ColVec<1>& u) const { return ColVec<4>{x[1], -std::sin(x[0]) + u[0], x[3], -0.5 * x[3]}; }
+        ColVec<4> operator()(const ColVec<4>& x, const ColVec<1>& u) const { return ColVec<4>{x[1], -std::sin(x[0]) + u[0], x[3], -0.5 * x[3]}; }
     };
 
     // y = [θ; p cos θ]: C = [[1, 0, 0, 0], [−p sin θ, 0, cos θ, 0]].
     inline constexpr auto kAngleAndProjection = SparsityPattern<2, 4>{}.unit_diagonal(0, 0, 1).values(1, 0, 1, 1).values(1, 2, 1, 1);
 
     struct ReadingOnPattern {
-        [[nodiscard]] ColVec<2>                                  operator()(const ColVec<4>& x, const ColVec<1>& /*u*/) const { return ColVec<2>{x[0], x[2] * std::cos(x[0])}; }
+        ColVec<2>                                                operator()(const ColVec<4>& x, const ColVec<1>& /*u*/) const { return ColVec<2>{x[0], x[2] * std::cos(x[0])}; }
         [[nodiscard]] PatternMatrix<kAngleAndProjection, double> jacobian(const ColVec<4>& x, const ColVec<1>& /*u*/) const {
             PatternMatrix<kAngleAndProjection, double> C{};
             C.at<1, 0>() = -x[2] * std::sin(x[0]);
@@ -506,7 +505,7 @@ TEST_SUITE("The INS Jacobians") {
         dense.block<3, 3>(ins_err::dv, ins_err::dba) = R * (-dt);
         dense.block<3, 3>(ins_err::dp, ins_err::dv) = Matrix<3, 3>::identity() * dt;
 
-        const auto F = ins_error_jacobian(q, omega, a, dt);
-        CHECK(gap(F.to_matrix(), dense) <= 1e-14);
+        const auto F = detail::ins_error_jacobian(q, omega, a, dt);
+        CHECK(gap(F.dense(), dense) <= 1e-14);
     }
 }

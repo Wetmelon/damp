@@ -14,15 +14,56 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/anti_windup.hpp"
+#include "damp/controllers/detail/handover_fade.hpp"
 #include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
-#include "damp/controllers/law.hpp"                 // IWYU pragma: export
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/estimation/detail/estimate.hpp"
+#include "damp/holds.hpp" // IWYU pragma: export (PIController<float, Holds::point>)
+#include "damp/law.hpp"   // IWYU pragma: export
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
+#include "damp/systems/operating_point.hpp" // IWYU pragma: export (operating_point() returns one)
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
 #include "damp/toolbox/bounds.hpp"
+
+namespace damp {
+namespace detail {
+
+/** @brief Which of the PID's optional members an Off stands in for (Off, maybe). */
+enum class PidSlot : uint8_t {
+    pid_integral_limit,    ///< PIDIntegral's limits (a design without AntiWindup::limits)
+    pid_integral_box,      ///< PIDIntegral's limits less u_op (a design about no point, or limits that are the type's)
+    pid_tracking,          ///< PIDGainSet's tracking time (a structure without one: T_t = 0)
+    pid_derivative_weight, ///< PIDGainSet's c (a structure that fixes it at 1 or 0)
+    pid_filter,            ///< PIDGainSet's derivative filter (a structure without one: T_f = 0)
+    pid_proportional,      ///< PIDGainSet's K_p (a structure without the P term)
+    pid_setpoint_weight,   ///< PIDGainSet's b (a structure that fixes it at 1 or 0)
+    pid_integral_gains,    ///< PIDGainSet's integral gains (a P or a PD)
+    pid_derivative_gains,  ///< PIDGainSet's derivative gains (a P or a PI)
+    pid_integral,          ///< PIDController's integral term (a P or a PD)
+    pid_derivative,        ///< PIDController's derivative term (a P or a PI)
+    pid_period,            ///< PIDController's last period (no back-calculation to charge it)
+    pid_point,             ///< PIDGainSet's operating point (a design about none)
+    pid_fade,              ///< PIDGainSet's handover fade (a design without a Handover)
+    pid_fade_decay,        ///< HandoverFade's own factor (the PID's is in its gain set)
+    pid_handover,          ///< PIDController's handover mismatch (a design without a Handover)
+    pid_design_point,      ///< PIDResult::operating_point (a design about none)
+    pid_design_fade_time,  ///< PIDResult::fade_time (a design without a Handover)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::PidSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
 
 // Arduino.h defines PI as a macro, which would rewrite PIDMode::PI: set aside for this header.
 #pragma push_macro("PI")
@@ -356,7 +397,7 @@ struct [[nodiscard]] PIDGains {
 
     /** @brief The same gains in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr PIDGains<U> as() const {
+    constexpr PIDGains<U> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -965,7 +1006,7 @@ public:
      * P or a PD, and `Kd = 0`, `Tf = 0`, and `c = 1` on a P or a PI. A term a `Law<kRes, T>` leaves
      * out reads at the value its design gave it.
      */
-    [[nodiscard]] constexpr design::PIDGains<T> gains() const {
+    constexpr design::PIDGains<T> gains() const {
         design::PIDGains<T> g{};
         if constexpr (kS.proportional) {
             g.Kp = k_->Kp;

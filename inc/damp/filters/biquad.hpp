@@ -7,21 +7,41 @@
 
 /**
  * @file biquad.hpp
- * @brief Second-order section runtimes, Biquad and BiquadCascade, and the design results they run
+ * @brief Runs second-order IIR sections, one or in series: Biquad and BiquadCascade, and the design results they run
  *
  * The designs are in filters/iir_design.hpp (the shapes, and a Butterworth low-pass or high-pass of
  * any order) and filters/second_order_sections.hpp (any transfer function in z).
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/filters/first_order_section.hpp"
+#include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/state_space.hpp"
+
+namespace damp {
+namespace detail {
+
+/** @brief Which of the biquad's optional members an Off stands in for (Off, maybe). */
+enum class BiquadSlot : uint8_t {
+    biquad_input,     ///< Biquad's x[n−1] − x[n−2] (a `constexpr` design's Law whose b₂ is 0)
+    biquad_increment, ///< Biquad's y[n−1] − y[n−2], which set_gains re-weighs its held value by (a `constexpr` design's Law, which has no set_gains)
+};
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::BiquadSlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
 
 namespace damp {
 namespace design {

@@ -9,19 +9,21 @@
  * @file stsmc.hpp
  * @brief Super-twisting (second-order sliding-mode) control: design::stsmc(spec, Ts, opts...) →
  *        STSMCResult → STSMCController, continuous finite-time rejection of a Lipschitz matched
- *        disturbance
+ *        disturbance.
  */
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/anti_windup.hpp"
 #include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
 #include "damp/controllers/detail/sliding_mode.hpp"
-#include "damp/controllers/law.hpp"        // IWYU pragma: export
 #include "damp/design/actuator_limits.hpp" // IWYU pragma: export
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/parts.hpp"
+#include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/toolbox/bounds.hpp"
 
@@ -124,7 +126,7 @@ struct [[nodiscard]] STSMCResult {
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr STSMCResult<U> as() const {
+    constexpr STSMCResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -133,13 +135,13 @@ namespace detail {
 
 /** @brief The gains deployed at @p Ts with the ActuatorLimits and ActuatorRateLimits among `opts`: refused as design::stsmc documents. */
 template<typename T, typename... Opts>
-[[nodiscard]] constexpr STSMCResult<T> stsmc_deployed(const STSMCGains<T>& gains, T Ts, const Opts&... opts) {
+constexpr STSMCResult<T> stsmc_deployed(const STSMCGains<T>& gains, T Ts, const Opts&... opts) {
     check_siso_options<stsmc_options, Opts...>();
     const STSMCLimits<T> limits{.actuator = siso_actuator_limits_of<T>(opts...), .actuator_rate = siso_actuator_rate_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {
         return refused<STSMCResult<T>>(DesignStatus::invalid_sample_time);
     }
-    if (!limits.actuator.valid() || !limits.actuator_rate.valid() || !stsmc_gain_set(gains.k1, gains.k2, gains.lambda, gains.k_lin, gains.phi, Ts)) {
+    if (!limits.actuator.valid() || !limits.actuator_rate.valid() || !stsmc_gain_set(gains.k1, gains.k2, gains.b0, gains.lambda, gains.k_lin, gains.phi, Ts)) {
         return refused<STSMCResult<T>>(DesignStatus::invalid_parameter);
     }
     STSMCResult<T> out{.gains = gains, .limits = limits, .Ts = Ts};
@@ -213,12 +215,13 @@ template<typename T, typename... Opts>
  * @see smc() for the first-order (boundary-layer) sliding-mode controller
  */
 template<typename T, typename... Opts>
-[[nodiscard]] constexpr STSMCResult<T> stsmc(const STSMCSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr STSMCResult<T> stsmc(const STSMCSpec<T>& spec, T Ts, const Opts&... opts) {
     const T    L = spec.disturbance_bound;
     const bool in_domain = damp::finite_positive(L) && damp::isfinite(spec.gain_margin) && spec.gain_margin >= T{1};
     const auto gains = in_domain ? STSMCGains<T>{
                                        .k1 = spec.gain_margin * static_cast<T>(1.5) * damp::sqrt(L),
                                        .k2 = spec.gain_margin * static_cast<T>(1.1) * L,
+                                       .b0 = spec.b0,
                                        .lambda = spec.lambda,
                                        .k_lin = spec.k_lin,
                                        .phi = spec.phi,

@@ -42,7 +42,7 @@ struct [[nodiscard]] TransferFunctionResult {
 
     /** @brief The same model in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr TransferFunctionResult<Nnum, Nden, U> as() const {
+    constexpr TransferFunctionResult<Nnum, Nden, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -67,7 +67,7 @@ struct [[nodiscard]] StateSpaceResult {
 
     /** @brief The same model in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr StateSpaceResult<NX, NU, NY, U> as() const {
+    constexpr StateSpaceResult<NX, NU, NY, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -76,13 +76,13 @@ namespace detail {
 
 /** @brief A successful TransferFunctionResult holding @p tf. */
 template<size_t Nnum, size_t Nden, typename T>
-[[nodiscard]] constexpr TransferFunctionResult<Nnum, Nden, T> designed(const TransferFunction<Nnum, Nden, T>& tf) {
+constexpr TransferFunctionResult<Nnum, Nden, T> designed(const TransferFunction<Nnum, Nden, T>& tf) {
     return TransferFunctionResult<Nnum, Nden, T>{tf, true, DesignStatus::ok};
 }
 
 /** @brief A successful StateSpaceResult holding @p sys. */
 template<size_t NX, size_t NU, size_t NY, typename T>
-[[nodiscard]] constexpr StateSpaceResult<NX, NU, NY, T> designed(const StateSpace<NX, NU, NY, T>& sys) {
+constexpr StateSpaceResult<NX, NU, NY, T> designed(const StateSpace<NX, NU, NY, T>& sys) {
     return StateSpaceResult<NX, NU, NY, T>{sys, true, DesignStatus::ok};
 }
 

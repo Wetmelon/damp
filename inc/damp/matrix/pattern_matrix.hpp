@@ -346,13 +346,13 @@ constexpr void masked_rows(ColVec<NOut, T>& out, const PatternMatrix<P, T, V>& m
  * constant index, so a small result stays in registers.
  *
  * The product with a vector of every PatternMatrix, and so of every matrix of a `constexpr`
- * design's Law and its ::Tunable (detail::MaskedOf, detail::ConstantMasked).
+ * design's Law and its ::Tunable (detail::MaskedOf, ConstMatrix).
  *
  * @param m The matrix on its pattern
  * @param x The vector, one entry per column
  */
 template<const auto& P, typename T, typename V, size_t N>
-[[nodiscard]] constexpr ColVec<damp::remove_cvref_t<decltype(P)>::rows(), T> sparse_mul(const PatternMatrix<P, T, V>& m, const ColVec<N, T>& x) {
+constexpr ColVec<damp::remove_cvref_t<decltype(P)>::rows(), T> sparse_mul(const PatternMatrix<P, T, V>& m, const ColVec<N, T>& x) {
     using Pattern = damp::remove_cvref_t<decltype(P)>;
     static_assert(N == Pattern::cols(), "The masked product takes a vector with one entry per column.");
     ColVec<Pattern::rows(), T> out{};
@@ -366,7 +366,7 @@ template<const auto& P, typename T, typename V, size_t N>
  *        law's states, without the disturbance's)
  */
 template<size_t NRow, size_t NCol, const auto& P, typename T, typename V>
-[[nodiscard]] constexpr ColVec<NRow, T> sparse_mul_leading(const PatternMatrix<P, T, V>& m, const ColVec<NCol, T>& x) {
+constexpr ColVec<NRow, T> sparse_mul_leading(const PatternMatrix<P, T, V>& m, const ColVec<NCol, T>& x) {
     using Pattern = damp::remove_cvref_t<decltype(P)>;
     static_assert(NRow <= Pattern::rows() && NCol <= Pattern::cols(), "The leading block is inside the matrix.");
     ColVec<NRow, T> out{};
@@ -691,9 +691,9 @@ private:
     }
 };
 
-/** @brief A dense matrix times Hᵀ for a sparse H: A Hᵀ. */
+/** @brief Returns A Hᵀ for a dense A and a `PatternMatrix` H, with H's terms alone. */
 template<const auto& P, typename T, typename V, size_t K, size_t NC>
-[[nodiscard]] constexpr Matrix<K, PatternMatrix<P, T, V>::NR, T> times_transpose(const Matrix<K, NC, T>& a, const PatternMatrix<P, T, V>& h) {
+constexpr Matrix<K, PatternMatrix<P, T, V>::NR, T> times_transpose(const Matrix<K, NC, T>& a, const PatternMatrix<P, T, V>& h) {
     static_assert(NC == PatternMatrix<P, T, V>::NC, "A Hᵀ needs A with as many columns as H.");
     constexpr size_t NR = PatternMatrix<P, T, V>::NR;
     Matrix<K, NR, T> out{detail::unfilled}; // every entry written

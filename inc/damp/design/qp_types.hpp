@@ -32,7 +32,7 @@ namespace detail {
  *        solve to refuse (QPStatus::NonFinite).
  */
 template<typename U, size_t N, typename T>
-[[nodiscard]] constexpr ColVec<N, U> convert_bounds(const ColVec<N, T>& v) {
+constexpr ColVec<N, U> convert_bounds(const ColVec<N, T>& v) {
     ColVec<N, U> out{};
     for (size_t i = 0; i < N; ++i) {
         out(i) = bound_as<U>(v(i));
@@ -52,10 +52,8 @@ template<typename T>
 
 } // namespace detail
 
-namespace design {
-
 /** @brief Says how a QP solve ended, or that there was no solve (Refused). */
-enum class QPStatus : uint8_t {
+enum class [[nodiscard]] QPStatus : uint8_t {
     Success,             ///< Solved: x meets every constraint and no other point costs less, to the solver's tolerance
     MaxIterations,       ///< The iteration budget ran out: x may violate the constraints
     Infeasible,          ///< No x meets every constraint
@@ -112,7 +110,7 @@ struct [[nodiscard]] QPResult {
 
     /** @brief The same answer in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr QPResult<NV, NI, U> as() const {
+    constexpr QPResult<NV, NI, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -143,7 +141,7 @@ struct [[nodiscard]] ActiveSetResult {
 
     /** @brief The same solve with a multiplier per row, zero off the active set: QPResult<NV, NI, T>; on two-sided rows, dense<2 * NI>() has one per side. */
     template<size_t NI>
-    [[nodiscard]] constexpr QPResult<NV, NI, T> dense() const {
+    constexpr QPResult<NV, NI, T> dense() const {
         QPResult<NV, NI, T> out{};
         out.x = x;
         out.objective = objective;
@@ -194,7 +192,7 @@ struct TwoSidedRows {
     }
 
     /** @brief Both sides as rows aᵀz ≤ b: row i the upper side of row i, row NI + i its lower side. */
-    [[nodiscard]] constexpr Matrix<2 * NI, NV, T> one_sided() const {
+    constexpr Matrix<2 * NI, NV, T> one_sided() const {
         Matrix<2 * NI, NV, T> out{};
         for (size_t i = 0; i < NI; ++i) {
             for (size_t c = 0; c < NV; ++c) {
@@ -206,7 +204,7 @@ struct TwoSidedRows {
     }
 
     /** @brief @p b as the bounds of one_sided()'s rows, [u; −l], an unbounded end unbounded. */
-    [[nodiscard]] static constexpr ColVec<2 * NI, T> one_sided_bounds(const Bounds<NI, T>& b) {
+    static constexpr ColVec<2 * NI, T> one_sided_bounds(const Bounds<NI, T>& b) {
         ColVec<2 * NI, T> out{};
         for (size_t i = 0; i < NI; ++i) {
             out(i) = b.upper(i);
@@ -249,7 +247,7 @@ using ::damp::detail::unfilled;
 
 /** @brief A ColVec with every entry set to value (bound-vector construction helper) */
 template<size_t N, typename T>
-[[nodiscard]] constexpr ColVec<N, T> filled_vector(T value) {
+constexpr ColVec<N, T> filled_vector(T value) {
     ColVec<N, T> out{};
     for (size_t i = 0; i < N; ++i) {
         out(i) = value;

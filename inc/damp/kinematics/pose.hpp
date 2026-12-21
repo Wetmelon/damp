@@ -76,7 +76,7 @@ struct Pose {
     }
 
     /** @brief Map a point from this pose's local frame into the parent frame. */
-    [[nodiscard]] constexpr Vec3<T> transform_point(const Vec3<T>& p) const {
+    constexpr Vec3<T> transform_point(const Vec3<T>& p) const {
         return static_cast<const Vec3<T>&>(translation) + orientation.rotate(p);
     }
 

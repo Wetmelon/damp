@@ -50,6 +50,7 @@
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
 #include "damp/systems/detail/delay_split.hpp"
+#include "damp/systems/detail/point_plant.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"

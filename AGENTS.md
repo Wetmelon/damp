@@ -142,14 +142,14 @@ A runtime about a point works in deviations inside, and the user sees none of th
   - limits: in the design's options, `limits()`, and `set_limits(lim)` alike. One the tick reads as a deviation is shifted where the limit or the point is set (`detail::bounds_less`, `detail::demand_box_about`), never on the tick.
 - `set_operating_point(op)` takes the plant's point, the `design::OperatingPoint` the design took, on every runtime:
   - `.x` and `.u` left out are 0, and `.y` left out does not compile on a runtime that reads it (a filter's readings, y_ref in y's units, output limits);
-  - a runtime whose model holds more than the plant (delay states, a measured disturbance's input) places the point on it itself (`detail::filter_point`), and `operating_point()` returns the plant's point. A filter's type names the plant its point is of (`detail::PointPlant`, the last parameter of `design::ObserverResult`), so a point of another size does not compile;
+  - a runtime whose model holds more than the plant (delay states, a measured disturbance's input) places the point on it itself (`detail::filter_point`), and `operating_point()` returns the plant's point. A filter's type names the plant its point is of (its `ObserverShape`'s `.nxp`, `.nup`, and `.nidp`, read as a `detail::PointPlant`), so a point of another size does not compile;
   - the estimate and the limits stay where they are, and a point with an entry that is not finite is refused (false, nothing changed);
   - a model inverse's type names its plant (`detail::InversePlant`), and its point is placed as its design places it; `set_gains(res)` also installs a redesign's point.
-- The stored deviation has one internal name, `at_command()`, which a law reads in place. No tick takes an estimate to absolute units and back: the point is added only where a value is read out.
+- The stored deviation has one internal name, `at_command()`, private to the filter, which a law reads in place through `detail::Access` (`detail/access.hpp`). No tick takes an estimate to absolute units and back: the point is added only where a value is read out.
 - A difference from the point (y − y_op, u − u_op, y_ref − y_op, x_ref − x_op) is formed once and goes through `detail::formed` before anything is subtracted from it or multiplies it. A sum with the point is not a cancellation and needs no fence.
 - Nothing is formed absolute and then taken back to a deviation, with or without fast-math:
   - a target is its move from the point, `SteadyStateTarget::shift` with y_ref − y_op, never `target_y_ref·y_ref + offset` less the point;
-  - a disturbance model's anchor is that move, which the filter holds as it is (`SteadyStateTarget::anchor`, `FixedGainObserver::anchor_from_point`);
+  - a disturbance model's anchor is that move, which the filter holds as it is (`SteadyStateTarget::anchor`, through the observer's private `anchor_from_point`);
   - a map that would multiply a value of the point's size runs on the difference: a model inverse's B⁺(A − I) on x* − x_op, its X_h and U_h on y* − y_op.
 - A law or a filter about a point holds it as a rest point, so a design on a linearization refuses a point that is not one (`DesignStatus::not_at_rest`):
   - `design::linearize` succeeds at any point and keeps the model's ẋ there, `LinearizationResult::drift`;
@@ -194,7 +194,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
   - A lower layer's `detail` may be called from the layers above it, never from beside or below, and `design::detail` never from a runtime.
   - `make` checks it, and `tools/detail_namespace_check.py` spells out every rule and the layers' order.
 - **Headers:** a name users spell is in a public header, and `detail/` holds `detail::` only.
-  - A public header exports (`// IWYU pragma: export`) what its users name to call and deploy it: `Law` (`controllers/law.hpp`, through the header that registers the design), its configs and results, and the option types only its designs take (`KalmanNoise`, the disturbance models).
+  - A public header exports (`// IWYU pragma: export`) what its users name to call and deploy it: `Law` (`law.hpp`, through the header that registers the design), its configs and results, and the option types only its designs take (`KalmanNoise`, the disturbance models).
   - Vocabulary types (`Matrix`, `StateSpace`, `Bounds`, `InputDelay`) are the user's own includes, or come with `control.hpp`, which exports every public header, `backend.hpp`, and `math/math.hpp`.
   - A part of an umbrella (`matrix/core.hpp`, …) says `// IWYU pragma: private, include "damp/matrix/matrix.hpp"`, and every `detail/` header says `// IWYU pragma: private`.
   - `matrix/matrix.hpp` is the matrix type: its nine parts (`core`, `colvec`, `rowvec`, `block`, `views`, `concat`, `const_matrix`, `pattern_matrix`, `matrix_traits`) are private to it. The linear algebra is six public modules (`decomposition`, `solve`, `eigen`, `svd`, `functions`, `generalized_eigen`), which `matrix/linalg.hpp` exports with `matrix.hpp`. A library header that calls linear algebra includes the module it calls, not `linalg.hpp`, which only `control.hpp` exports: a runtime header that needs a solve then reaches no eigensolver.
@@ -339,8 +339,11 @@ fallthrough, shadowing); clang-tidy.
 
 **Annotations — only where they carry meaning**
 
-- `constexpr` wherever possible. `[[nodiscard]]` on value-returning functions and
-  on Result structs (`struct [[nodiscard]] FooResult`).
+- `constexpr` wherever possible. `[[nodiscard]]` goes on the type where it can: the
+  Result structs (`struct [[nodiscard]] FooResult`), `Matrix`, `ColVec`, `RowVec`, and
+  the status enums (`enum class [[nodiscard]] DesignStatus`), and a function returning
+  one carries none of its own. A function returning `bool`, a scalar, an `optional`, a
+  reference, or another unmarked type keeps `[[nodiscard]]`.
 - `noexcept` on user-declared move operations and `swap`. Elsewhere optional:
   `-fno-exceptions` is the guarantee.
 - No `final` / `override` (there are no virtuals). No trap paths: nothing

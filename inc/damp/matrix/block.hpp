@@ -269,12 +269,10 @@ public:
         return *this;
     }
 
-    /**
-     * @brief Convert column block to ColVec
-     */
+    /** @brief Copies a block of one column into a `ColVec` of its own. */
     template<size_t R = Rows, size_t C = Cols>
         requires(C == 1)
-    [[nodiscard]] constexpr ColVec<R, value_type> to_vector() const {
+    constexpr ColVec<R, value_type> to_vector() const {
         ColVec<R, value_type> result;
         for (size_t i = 0; i < R; ++i) {
             result[i] = (*this)(i, 0);
@@ -282,12 +280,10 @@ public:
         return result;
     }
 
-    /**
-     * @brief Convert row block to RowVec
-     */
+    /** @brief Copies a block of one row into a `RowVec` of its own. */
     template<size_t R = Rows, size_t C = Cols>
         requires(R == 1 && C > 1)
-    [[nodiscard]] constexpr RowVec<C, value_type> to_vector() const {
+    constexpr RowVec<C, value_type> to_vector() const {
         RowVec<C, value_type> result;
         for (size_t i = 0; i < C; ++i) {
             result[i] = (*this)(0, i);

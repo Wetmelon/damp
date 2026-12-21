@@ -1576,7 +1576,7 @@ namespace mat::detail {
  * run time, and a row at a time past the zeros of A under constant evaluation.
  */
 template<size_t N, size_t K, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> symmetric_product(const Matrix<N, K, T>& a, const Matrix<K, N, T>& b) {
+constexpr Matrix<N, N, T> symmetric_product(const Matrix<N, K, T>& a, const Matrix<K, N, T>& b) {
     Matrix<N, N, T> result{};
     const T* const  ap = a.data();
     const T* const  bp = b.data();

@@ -31,11 +31,13 @@
 #include "damp/design/status.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/observer.hpp"
+#include "damp/law.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/block.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/detail/delay_split.hpp"
+#include "damp/systems/detail/point_plant.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/toolbox/bounds.hpp"
@@ -180,7 +182,7 @@ template<size_t N, typename T>
 
 /** @brief A weight on a physical signal as the QP reads it on the scaled one, s′ = s/@p scale: S·W·S, so s′ᵀ·(S·W·S)·s′ = sᵀ·W·s. */
 template<size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> on_scaled_signal(const Matrix<N, N, T>& W, const ColVec<N, T>& scale) {
+constexpr Matrix<N, N, T> on_scaled_signal(const Matrix<N, N, T>& W, const ColVec<N, T>& scale) {
     Matrix<N, N, T> out{};
     for (size_t r = 0; r < N; ++r) {
         for (size_t c = 0; c < N; ++c) {
@@ -328,7 +330,7 @@ template<size_t NX, size_t NU, typename T>
  * stage cost, and K the terminal move law Δu′ = −K·z. Needs R_Δu + R_u positive definite.
  */
 template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr DesignStatus mpc_dare_lqr(
+constexpr DesignStatus mpc_dare_lqr(
     const Matrix<NX, NX, T>&      A,
     const Matrix<NX, NU, T>&      Bs,
     const MpcMoveCost<NX, NU, T>& cost,
@@ -1211,7 +1213,7 @@ inline constexpr bool mpc_estimated = (FilterSpec<Opts> || ...);
 
 /** @brief The first status that is not ok among @p statuses, else ok. */
 template<typename... S>
-[[nodiscard]] constexpr DesignStatus first_failure(S... statuses) {
+constexpr DesignStatus first_failure(S... statuses) {
     DesignStatus out = DesignStatus::ok;
     ((out = (out == DesignStatus::ok) ? statuses : out), ...);
     return out;
@@ -1320,7 +1322,7 @@ constexpr void place_at_point(Result& out, const Point& point, const Matrix<NH, 
 
 /** @brief y_ref's map of y for the outputs a target under @p Aim holds (held_selector), none for a regulator. */
 template<size_t NY, typename T, typename Aim>
-[[nodiscard]] constexpr Matrix<reference_outputs<Aim, NY>, NY, T> held_map_of(const Aim& aim) {
+constexpr Matrix<reference_outputs<Aim, NY>, NY, T> held_map_of(const Aim& aim) {
     if constexpr (reference_outputs<Aim, NY> > 0) {
         return held_selector<NY, T>(aim);
     } else {

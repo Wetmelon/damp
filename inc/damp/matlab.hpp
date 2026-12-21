@@ -236,7 +236,7 @@ template<typename TB, size_t NB, typename TA, size_t NA>
  * @return design::fir's FirResult, refused as it is
  */
 template<size_t MaxTaps, typename T = double>
-[[nodiscard]] constexpr design::FirResult<MaxTaps, T> fir1(
+constexpr design::FirResult<MaxTaps, T> fir1(
     size_t            n,
     T                 Wn,
     design::FirType   type = design::FirType::Lowpass,
@@ -251,7 +251,7 @@ template<size_t MaxTaps, typename T = double>
  * @note Compare with MATLAB®'s b = fir1(n, [w1 w2], ftype, window).
  */
 template<size_t MaxTaps, typename T = double>
-[[nodiscard]] constexpr design::FirResult<MaxTaps, T> fir1(
+constexpr design::FirResult<MaxTaps, T> fir1(
     size_t            n,
     T                 Wn_lo,
     T                 Wn_hi,
@@ -276,7 +276,7 @@ template<size_t Nz, size_t Np, typename T = double>
  * @note Compare with MATLAB®'s [z, p, k] = ss2zpk(A, B, C, D) / zpk(ss).
  */
 template<size_t NX, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr StateSpaceZPKResult<NX, T> ss2zpk(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
+constexpr StateSpaceZPKResult<NX, T> ss2zpk(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
     return to_zpk(sys);
 }
 
@@ -299,7 +299,7 @@ using damp::ss2tf;
  *       coefficient N maps to Tf = 1/N.
  */
 template<typename T = double>
-[[nodiscard]] constexpr design::PIDGains<T> pid(T Kp, T Ki = T{0}, T Kd = T{0}, T Tf = T{0}) noexcept {
+constexpr design::PIDGains<T> pid(T Kp, T Ki = T{0}, T Kd = T{0}, T Tf = T{0}) noexcept {
     return design::PIDGains<T>{.Kp = Kp, .Ki = Ki, .Kd = Kd, .Tf = Tf};
 }
 
@@ -322,7 +322,7 @@ template<typename T = double>
  * @see pidstd2 for the 2-DOF standard-form variant
  */
 template<typename T = double>
-[[nodiscard]] constexpr design::PIDGains<T> pidstd(T Kp, T Ti, T Td = T{0}, T N = T{0}) noexcept {
+constexpr design::PIDGains<T> pidstd(T Kp, T Ti, T Td = T{0}, T N = T{0}) noexcept {
     const T Ki = (Ti > T{0}) ? (Kp / Ti) : T{0};
     const T Kd = Kp * Td;
     const T Tf = (N > T{0} && Td > T{0}) ? (Td / N) : T{0};
@@ -340,7 +340,7 @@ template<typename T = double>
  * @see pidstd, make1DOF, make2DOF
  */
 template<typename T = double>
-[[nodiscard]] constexpr design::PIDGains<T>
+constexpr design::PIDGains<T>
 pidstd2(T Kp, T Ti, T Td = T{0}, T N = T{0}, T b = T{1}, T c = T{1}) noexcept {
     auto r = pidstd(Kp, Ti, Td, N);
     r.b = b;
@@ -354,7 +354,7 @@ pidstd2(T Kp, T Ti, T Td = T{0}, T N = T{0}, T b = T{1}, T c = T{1}) noexcept {
  * @note Compare with MATLAB®'s make1DOF (Control System Toolbox).
  */
 template<typename T = double>
-[[nodiscard]] constexpr design::PIDGains<T> make1DOF(design::PIDGains<T> r) noexcept {
+constexpr design::PIDGains<T> make1DOF(design::PIDGains<T> r) noexcept {
     r.b = T{1};
     r.c = T{1};
     return r;
@@ -369,7 +369,7 @@ template<typename T = double>
  * @note Compare with MATLAB®'s make2DOF(C1, b, c) (Control System Toolbox).
  */
 template<typename T = double>
-[[nodiscard]] constexpr design::PIDGains<T>
+constexpr design::PIDGains<T>
 make2DOF(design::PIDGains<T> r, T b = T{1}, T c = T{1}) noexcept {
     r.b = b;
     r.c = c;
@@ -412,7 +412,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  *       default here is Truncate, MATLAB®'s is MatchDC.
  */
 template<size_t NR, size_t NX, size_t NU, size_t NY, size_t NW = 0, size_t NV = 0, typename T = double>
-[[nodiscard]] constexpr design::BalancedReductionResult<NR, NU, NY, T, NW, NV> balred(
+constexpr design::BalancedReductionResult<NR, NU, NY, T, NW, NV> balred(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     design::ModelReductionMethod             method = design::ModelReductionMethod::Truncate
 ) {
@@ -436,7 +436,7 @@ template<size_t... Elim, size_t NX, size_t NU, size_t NY, typename T, size_t NW,
  * @brief MATLAB® short alias for controllability_matrix
  */
 template<size_t NX, size_t NU, typename T = double>
-[[nodiscard]] constexpr Matrix<NX, NX * NU, T> ctrb(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B) noexcept {
+constexpr Matrix<NX, NX * NU, T> ctrb(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B) noexcept {
     return stability::controllability_matrix(A, B);
 }
 
@@ -444,7 +444,7 @@ template<size_t NX, size_t NU, typename T = double>
  * @brief MATLAB® short alias for controllability_matrix taking StateSpace
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr Matrix<NX, NX * NU, T> ctrb(const StateSpace<NX, NU, NY, T, NW, NV>& sys) noexcept {
+constexpr Matrix<NX, NX * NU, T> ctrb(const StateSpace<NX, NU, NY, T, NW, NV>& sys) noexcept {
     return stability::controllability_matrix(sys.A, sys.B);
 }
 
@@ -452,7 +452,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * @brief MATLAB® short alias for observability_matrix
  */
 template<size_t NX, size_t NY, typename T = double>
-[[nodiscard]] constexpr Matrix<NX * NY, NX, T> obsv(const Matrix<NX, NX, T>& A, const Matrix<NY, NX, T>& C) noexcept {
+constexpr Matrix<NX * NY, NX, T> obsv(const Matrix<NX, NX, T>& A, const Matrix<NY, NX, T>& C) noexcept {
     return stability::observability_matrix(A, C);
 }
 
@@ -460,7 +460,7 @@ template<size_t NX, size_t NY, typename T = double>
  * @brief MATLAB® short alias for observability_matrix
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr Matrix<NX * NY, NX, T> obsv(const StateSpace<NX, NU, NY, T, NW, NV>& sys) noexcept {
+constexpr Matrix<NX * NY, NX, T> obsv(const StateSpace<NX, NU, NY, T, NW, NV>& sys) noexcept {
     return stability::observability_matrix(sys.A, sys.C);
 }
 
@@ -475,7 +475,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * @return Discrete StateSpace and status, as damp::discretize (e.g. DesignStatus::singular for a singular Tustin factor)
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> c2d(
+constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> c2d(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
     DiscretizationMethod                     method = DiscretizationMethod::ZOH,
@@ -491,7 +491,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * fails (den[0] = 0), otherwise with damp::discretize's status.
  */
 template<size_t Nnum, size_t Nden, typename T = double>
-[[nodiscard]] constexpr DiscretizationResult<Nden - 1, 1, 1, T> c2d(
+constexpr DiscretizationResult<Nden - 1, 1, 1, T> c2d(
     const TransferFunction<Nnum, Nden, T>& tf_sys,
     T                                      sampling_time,
     DiscretizationMethod                   method = DiscretizationMethod::ZOH
@@ -531,7 +531,7 @@ template<size_t L, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *       chooses its factors over a frequency band; both return a scaled model and the scaling.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateScaling<NX, NU, NY, T, NW, NV> prescale(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+constexpr StateScaling<NX, NU, NY, T, NW, NV> prescale(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
     return balance_states(sys);
 }
 
@@ -540,7 +540,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @note Forwards to damp::balance_states. Compare with MATLAB®'s [sysb, T] = ssbal(sys): T = diag(1 / scale()).
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateScaling<NX, NU, NY, T, NW, NV> ssbal(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+constexpr StateScaling<NX, NU, NY, T, NW, NV> ssbal(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
     return balance_states(sys);
 }
 
@@ -550,18 +550,18 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *       Compare with MATLAB®'s [csys, T] = canon(sys, 'modal'): csys = result.sys, T = result.transform.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateTransformResult<NX, NU, NY, T, NW, NV> canon(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+constexpr StateTransformResult<NX, NU, NY, T, NW, NV> canon(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
     return modal_form(sys);
 }
 
 /**
  * @brief MATLAB® canon(sys, type): 'modal' or 'companion' canonical form and its transform
  * @note Forwards to damp::modal_form or damp::companion_form (SISO only); any other type, or
- *       'companion' on a MIMO model, is refused with DesignStatus::bad_weights.
+ *       'companion' on a MIMO model, is refused with DesignStatus::invalid_parameter.
  *       Compare with MATLAB®'s [csys, T] = canon(sys, type).
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateTransformResult<NX, NU, NY, T, NW, NV>
+constexpr StateTransformResult<NX, NU, NY, T, NW, NV>
 canon(const StateSpace<NX, NU, NY, T, NW, NV>& sys, std::string_view type) {
     if (type == "modal") {
         return modal_form(sys);
@@ -580,7 +580,7 @@ canon(const StateSpace<NX, NU, NY, T, NW, NV>& sys, std::string_view type) {
  * @note Forwards to damp::similarity_transform. Compare with MATLAB®'s ss2ss(sys, T).
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateTransformResult<NX, NU, NY, T, NW, NV>
+constexpr StateTransformResult<NX, NU, NY, T, NW, NV>
 ss2ss(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NX, NX, T>& transform) {
     return similarity_transform(sys, transform);
 }
@@ -591,7 +591,7 @@ ss2ss(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NX, NX, T>& tra
  *       [Abar, Bbar, Cbar, T, k] = ctrbf(A, B, C): result.sys, result.transform, result.rank = sum(k).
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> ctrbf(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> ctrbf(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
     return controllability_staircase(sys);
 }
 
@@ -601,7 +601,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *       [Abar, Bbar, Cbar, T, k] = obsvf(A, B, C): result.sys, result.transform, result.rank = sum(k).
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> obsvf(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> obsvf(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
     return observability_staircase(sys);
 }
 
@@ -611,7 +611,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *       result.zeros[0 .. result.n_zeros).
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr TransmissionZerosResult<NX, T> tzero(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+constexpr TransmissionZerosResult<NX, T> tzero(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
     return transmission_zeros(sys);
 }
 
@@ -983,7 +983,7 @@ template<typename R>
  * @note Compare with MATLAB®'s K = acker(A, B, p).
  */
 template<size_t NX, size_t NU, typename T = double>
-[[nodiscard]] constexpr design::PlaceResult<NX, NU, T> acker(
+constexpr design::PlaceResult<NX, NU, T> acker(
     const Matrix<NX, NX, T>& A,
     const Matrix<NX, NU, T>& B,
     const auto&              p
@@ -1011,7 +1011,7 @@ template<size_t NX, size_t NU, typename T = double>
  * @note Compare with MATLAB®'s K = place(A, B, p).
  */
 template<size_t NX, size_t NU, typename T = double>
-[[nodiscard]] constexpr design::PlaceResult<NX, NU, T> place(
+constexpr design::PlaceResult<NX, NU, T> place(
     const Matrix<NX, NX, T>& A,
     const Matrix<NX, NU, T>& B,
     const auto&              p
@@ -1036,7 +1036,7 @@ template<size_t NX, size_t NU, typename T = double>
  *       outputs are one design::LQRResult here.
  */
 template<size_t NX, size_t NU, typename T = double>
-[[nodiscard]] constexpr design::LQRResult<NX, NU, T> lqr(
+constexpr design::LQRResult<NX, NU, T> lqr(
     const Matrix<NX, NX, T>& A,
     const Matrix<NX, NU, T>& B,
     const Matrix<NX, NX, T>& Q,
@@ -1158,7 +1158,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @see lqr, dlqr, lqrd
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double>
-[[nodiscard]] constexpr design::LQRResult<NX, NU, T> lqry(
+constexpr design::LQRResult<NX, NU, T> lqry(
     const Matrix<NX, NX, T>& A,
     const Matrix<NX, NU, T>& B,
     const Matrix<NY, NX, T>& C,
@@ -1402,7 +1402,7 @@ template<size_t NX, typename T = double>
  *       'BackwardEuler'.
  */
 template<typename T>
-[[nodiscard]] constexpr design::PIDResult<T> c2d(const design::PIDGains<T>& gains, damp::type_identity_t<T> Ts) noexcept {
+constexpr design::PIDResult<T> c2d(const design::PIDGains<T>& gains, damp::type_identity_t<T> Ts) noexcept {
     return design::pid(
         design::Parallel<T>{.Kp = gains.Kp, .Ki = gains.Ki, .Kd = gains.Kd},
         Ts,
@@ -1574,7 +1574,7 @@ struct [[nodiscard]] MarginResult {
  * @note Compare with MATLAB®'s [Gm, Pm, Wcg, Wcp] = margin(sys, w).
  */
 template<size_t NX, size_t NW, size_t NV, typename T>
-[[nodiscard]] MarginResult<T> margin(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const std::vector<T>& omega) {
+MarginResult<T> margin(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const std::vector<T>& omega) {
     const auto      bode_data = analysis::bode(sys, omega);
     constexpr T     inf = std::numeric_limits<T>::max();
     MarginResult<T> m{inf, inf, T{0}, T{0}};
@@ -1622,7 +1622,7 @@ struct [[nodiscard]] AllMarginResult {
  * @note Compare with MATLAB®'s S = allmargin(sys).
  */
 template<size_t NX, size_t NW, size_t NV, typename T>
-[[nodiscard]] AllMarginResult<T> allmargin(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const std::vector<T>& omega) {
+AllMarginResult<T> allmargin(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const std::vector<T>& omega) {
     const MarginResult<T> m = margin(sys, omega);
     constexpr T           inf = std::numeric_limits<T>::max();
     AllMarginResult<T>    a{m.Gm, m.Pm, inf, m.Wcg, m.Wcp};
@@ -1639,7 +1639,7 @@ template<size_t NX, size_t NW, size_t NV, typename T>
  *       Frequency = frequency.
  */
 template<size_t NX, size_t NW, size_t NV, typename T>
-[[nodiscard]] constexpr analysis::DiskMarginResult<T> diskmargin(const StateSpace<NX, 1, 1, T, NW, NV>& L, std::type_identity_t<T> sigma = T{0}) {
+constexpr analysis::DiskMarginResult<T> diskmargin(const StateSpace<NX, 1, 1, T, NW, NV>& L, std::type_identity_t<T> sigma = T{0}) {
     return analysis::disk_margin(L, sigma);
 }
 
@@ -1651,7 +1651,7 @@ template<size_t NX, size_t NW, size_t NV, typename T>
  */
 template<size_t NX, size_t N, size_t NW, size_t NV, typename T>
     requires(N > 1)
-[[nodiscard]] constexpr analysis::LoopDiskMarginResult<N, T> diskmargin(const StateSpace<NX, N, N, T, NW, NV>& L, std::type_identity_t<T> sigma = T{0}) {
+constexpr analysis::LoopDiskMarginResult<N, T> diskmargin(const StateSpace<NX, N, N, T, NW, NV>& L, std::type_identity_t<T> sigma = T{0}) {
     return analysis::loop_at_a_time_disk_margin(L, sigma);
 }
 
@@ -1832,7 +1832,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  *       sys returns success = false. The default tol is 1e-12 (1e-6 for float), not MATLAB®'s 0.01.
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr analysis::HinfNormResult<T> hinfnorm(const StateSpace<NX, NU, NY, T, NW, NV>& sys, std::type_identity_t<T> tol = default_tol<T>()) {
+constexpr analysis::HinfNormResult<T> hinfnorm(const StateSpace<NX, NU, NY, T, NW, NV>& sys, std::type_identity_t<T> tol = default_tol<T>()) {
     return analysis::norm_hinf(sys, tol);
 }
 

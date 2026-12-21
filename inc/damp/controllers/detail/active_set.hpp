@@ -94,7 +94,7 @@ struct ActiveNormals {
     }
 
     /** @brief c = Qᵀv: the first k entries along the active normals, the rest in the free directions */
-    [[nodiscard]] constexpr ColVec<NV, T> rotate(const ColVec<NV, T>& v) const {
+    constexpr ColVec<NV, T> rotate(const ColVec<NV, T>& v) const {
         ColVec<NV, T> c{};
         for (size_t j = 0; j < NV; ++j) {
             T dot{0};
@@ -116,7 +116,7 @@ struct ActiveNormals {
     }
 
     /** @brief Q₂c₂: the free part of a rotated normal, back in y (the primal step direction LᵀΔx) */
-    [[nodiscard]] constexpr ColVec<NV, T> free_part(const ColVec<NV, T>& c) const {
+    constexpr ColVec<NV, T> free_part(const ColVec<NV, T>& c) const {
         ColVec<NV, T> z{};
         for (size_t i = 0; i < NV; ++i) {
             T sum{0};
@@ -129,7 +129,7 @@ struct ActiveNormals {
     }
 
     /** @brief r = R⁻¹c₁: the least-squares coefficients of a rotated normal on the active ones */
-    [[nodiscard]] constexpr ColVec<KMAX, T> coefficients(const ColVec<NV, T>& c) const {
+    constexpr ColVec<KMAX, T> coefficients(const ColVec<NV, T>& c) const {
         const size_t    n = (k < KMAX) ? k : KMAX; // provable index bound for the optimizer
         ColVec<KMAX, T> r{};
         for (size_t ii = n; ii > 0; --ii) {
@@ -240,7 +240,7 @@ struct ActiveNormals {
      * The forward substitution is backward stable: the active constraints are met to the
      * roundoff of the terms of Rᵀ(R⁻ᵀ·rhs), however close to dependent the normals are.
      */
-    [[nodiscard]] constexpr ColVec<NV, T> range_point(const ColVec<KMAX, T>& rhs) const {
+    constexpr ColVec<NV, T> range_point(const ColVec<KMAX, T>& rhs) const {
         const size_t    n = (k < KMAX) ? k : KMAX; // provable index bound for the optimizer
         ColVec<KMAX, T> w{};
         for (size_t i = 0; i < n; ++i) {
@@ -270,7 +270,7 @@ struct ActiveNormals {
      *
      * @see "Numerical Optimization" (Nocedal & Wright, 2006), §16.2: the null-space method
      */
-    [[nodiscard]] constexpr ColVec<NV, T> nearest(const ColVec<NV, T>& y0, const ColVec<KMAX, T>& beta) const {
+    constexpr ColVec<NV, T> nearest(const ColVec<NV, T>& y0, const ColVec<KMAX, T>& beta) const {
         ColVec<NV, T> y = range_point(beta);
         for (size_t j = k; j < NV; ++j) {
             T dot{0};
@@ -343,10 +343,10 @@ struct QPSides {
     }
 
     /** @brief aₛ, the coefficients of side @p s. */
-    [[nodiscard]] constexpr ColVec<NV, T> normal(size_t s) const {
+    constexpr ColVec<NV, T> normal(size_t s) const {
         const size_t  i = row(s);
         ColVec<NV, T> a{unfilled};
-        if constexpr (Two) {
+        if constexpr (kTwoSided) {
             const T sign = (s >= NI) ? T{-1} : T{1};
             for (size_t c = 0; c < NV; ++c) {
                 a(c) = sign * A(i, c);
@@ -450,7 +450,7 @@ struct HessianFactor {
     }
 
     /** @brief L⁻¹·@p rhs, by forward substitution */
-    [[nodiscard]] constexpr ColVec<NV, T> forward(const ColVec<NV, T>& rhs) const {
+    constexpr ColVec<NV, T> forward(const ColVec<NV, T>& rhs) const {
         ColVec<NV, T> out{};
         for (size_t i = 0; i < NV; ++i) {
             T sum = rhs(i);
@@ -463,7 +463,7 @@ struct HessianFactor {
     }
 
     /** @brief L⁻ᵀ·@p rhs, by backward substitution on the rows of L */
-    [[nodiscard]] constexpr ColVec<NV, T> backward(const ColVec<NV, T>& rhs) const {
+    constexpr ColVec<NV, T> backward(const ColVec<NV, T>& rhs) const {
         ColVec<NV, T> out{};
         for (size_t ii = NV; ii > 0; --ii) {
             const size_t i = ii - 1;
@@ -478,17 +478,17 @@ struct HessianFactor {
 };
 
 /**
- * @brief The factor of the identity, for a QP whose Hessian is I (design::project_affine): its
+ * @brief The factor of the identity, for a QP whose Hessian is I (project_affine): its
  *        substitutions return their argument, which the compiler sees, so a solve on it factors
  *        nothing and does no triangular solve.
  */
 template<size_t NV, typename T>
 struct IdentityFactor {
     /** @brief I⁻¹·`rhs`: @p rhs */
-    [[nodiscard]] constexpr ColVec<NV, T> forward(const ColVec<NV, T>& rhs) const { return rhs; }
+    constexpr ColVec<NV, T> forward(const ColVec<NV, T>& rhs) const { return rhs; }
 
     /** @brief I⁻ᵀ·`rhs`: @p rhs */
-    [[nodiscard]] constexpr ColVec<NV, T> backward(const ColVec<NV, T>& rhs) const { return rhs; }
+    constexpr ColVec<NV, T> backward(const ColVec<NV, T>& rhs) const { return rhs; }
 };
 
 /** @brief The factor of @p H with its reciprocal diagonal, or none when H does not factor. */

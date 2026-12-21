@@ -230,12 +230,12 @@ struct ModelSizes {
 
 /** @brief The point's entries of a field in the scalar @p T, or N zeros where the point does not give them. */
 template<size_t N, typename T, size_t M, typename S>
-[[nodiscard]] constexpr ColVec<N, T> entries_or_zeros(const ColVec<M, S>& given) {
+constexpr ColVec<N, T> entries_or_zeros(const ColVec<M, S>& given) {
     if constexpr (M == 0) {
         return ColVec<N, T>{};
     } else {
         static_assert(M == N, "entries_or_zeros: the sizes are checked first (ModelSizes::known)");
-        return given.template as<T>();
+        return damp::as<T>(given);
     }
 }
 
@@ -243,7 +243,7 @@ template<size_t N, typename T, size_t M, typename S>
 template<size_t NX, size_t NU, typename T>
 struct StateOutput {
     /** @brief y = x. */
-    [[nodiscard]] constexpr ColVec<NX, T> operator()(const ColVec<NX, T>& x, const ColVec<NU, T>& /*u*/) const { return x; }
+    constexpr ColVec<NX, T> operator()(const ColVec<NX, T>& x, const ColVec<NU, T>& /*u*/) const { return x; }
     /** @brief C = I, D = 0. */
     [[nodiscard]] constexpr MeasurementJacobian<NX, NU, NX, T> jacobian(const ColVec<NX, T>& /*x*/, const ColVec<NU, T>& /*u*/) const {
         return {.C = Matrix<NX, NX, T>::identity(), .D = Matrix<NX, NU, T>{}};
@@ -267,7 +267,7 @@ template<typename T, typename... Opts>
  * rest (LinearizationResult::at_rest).
  */
 template<size_t NE, size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr ColVec<NE, T> term_sizes(const Matrix<NE, NX + NU, T>& J, const ColVec<NX, T>& x, const ColVec<NU, T>& u) {
+constexpr ColVec<NE, T> term_sizes(const Matrix<NE, NX + NU, T>& J, const ColVec<NX, T>& x, const ColVec<NU, T>& u) {
     ColVec<NE, T> s{};
     for (size_t i = 0; i < NE; ++i) {
         T sum{0};

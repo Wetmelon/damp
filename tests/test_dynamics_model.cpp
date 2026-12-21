@@ -44,7 +44,7 @@ struct Pendulum {
     double c{0.5};         ///< [1/s] viscous damping
     double b{1.0};         ///< [rad/(s²·N·m)] torque gain
 
-    [[nodiscard]] ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& u) const {
+    ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& u) const {
         return {x[1], (g_over_l * damp::sin(x[0])) - (c * x[1]) + (b * u[0])};
     }
     [[nodiscard]] DynamicsJacobian<2, 1> jacobian(const ColVec<2>& x, const ColVec<1>& /*u*/) const {
@@ -56,7 +56,7 @@ struct Pendulum {
 struct BobPosition {
     double length{1.0}; ///< [m]
 
-    [[nodiscard]] ColVec<1> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const {
+    ColVec<1> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const {
         return ColVec<1>{length * damp::sin(x[0])};
     }
     [[nodiscard]] MeasurementJacobian<2, 1, 1> jacobian(const ColVec<2>& x, const ColVec<1>& /*u*/) const {
