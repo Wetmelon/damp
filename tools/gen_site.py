@@ -2104,6 +2104,27 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
     return "\n".join(body), toc
 
 
+# The calls besides the designs that take options: the sampled simulations, each a row of the Simulation page. They take the kinds
+# design::detail::simulate_sampled_options lists (simulation/sampled_options.hpp).
+SAMPLED_SIMULATIONS = ["simulate_sampled", "simulate_lti_siso", "simulate_multirate", "simulate_two_rate", "simulate_two_rate_lti"]
+
+
+@functools.cache
+def simulation_kinds() -> list[str]:
+    """The kinds of option the sampled simulations take, from design::detail::simulate_sampled_options."""
+    text = (INC / "damp" / "simulation" / "sampled_options.hpp").read_text(encoding="utf-8")
+    m = re.search(r"simulate_sampled_options\s*=\s*option_set<([^>]*)>", text)
+    return re.findall(r"kind::(\w+)", m.group(1)) if m else []
+
+
+def simulations_taking(rec: ET.Element, c: Corpus) -> str:
+    """The sampled simulations that take the option @p rec, linked to their rows, or "" for one they don't."""
+    if c.option_kind(rec) not in simulation_kinds():
+        return ""
+    rows = {f.findtext("name"): fn_anchor(f) for h in BLOCKS["Simulation"] for f in c.symbols_of(h, ("function",))}
+    return ", ".join(f'<a href="{page_file("block", "Simulation")}#{rows[n]}"><code>sim::{n}</code></a>' for n in SAMPLED_SIMULATIONS if n in rows)
+
+
 Takers = dict[str, dict[str, str]]  # a type's name -> each design that takes it -> "" as an option, else the argument it fills
 
 
@@ -2154,6 +2175,7 @@ def type_page(rec: ET.Element, kind: str, c: Corpus, takers: Takers, designs: di
         notes = designs[d].option_notes.get(name, []) if d in designs else []
         on += f'<li><p class="who"><a href="design.{d}.html"><code>design::{esc(d)}</code></a>{how}</p>' + "".join(notes) + "</li>"
     section("designs", "Designs", f'<ul class="plain takers">{on}</ul>' if on else "", toc, body)
+    section("simulations", "Simulations", f"<p>{sims}.</p>" if (sims := simulations_taking(rec, c)) else "", toc, body)
     see_sections([rec], c, toc, body)
     return "\n".join(body), toc
 

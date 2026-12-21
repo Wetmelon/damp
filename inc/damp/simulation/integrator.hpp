@@ -64,11 +64,30 @@ struct [[nodiscard]] IntegrationResult {
     bool          success{true}; ///< false when an implicit stage did not converge, I − αhA is singular, or the exponential failed
 };
 
+/**
+ * @brief Keeps a step of a first-same-as-last pair with its stages, for the next step and the dense output
+ *
+ * The last stage is f at the step's end, the first stage of the next step while f and the state
+ * are unchanged. The stages also give the pair's dense output over the step, at no evaluation of f.
+ *
+ * @tparam NX Number of states
+ * @tparam T  Scalar type
+ * @tparam NS Number of stages
+ */
+template<size_t NX, typename T, size_t NS>
+struct [[nodiscard]] FsalStep {
+    IntegrationResult<NX, T>       result{}; ///< The step: the state at its end and the embedded error
+    damp::array<ColVec<NX, T>, NS> k{};      ///< The stages, k[0] = f(t, x) and k[NS − 1] = f(t + h, x⁺)
+
+    /** @brief Returns f at the step's end, the first stage of the next step. */
+    [[nodiscard]] constexpr const ColVec<NX, T>& last_stage() const { return k[NS - 1]; }
+};
+
 namespace detail {
 
 /** @brief The step that failed: the start state, success false. */
 template<size_t NX, typename T>
-[[nodiscard]] constexpr IntegrationResult<NX, T> failed_step(const ColVec<NX, T>& x) {
+constexpr IntegrationResult<NX, T> failed_step(const ColVec<NX, T>& x) {
     return IntegrationResult<NX, T>{x, {}, false};
 }
 
@@ -137,6 +156,23 @@ concept AdaptiveStepIntegrator = requires {
 } && requires(const I& i, ColVec<NX, T> (*f)(T, const ColVec<NX, T>&), const ColVec<NX, T>& x, T t, T h) {
     { i.evolve(f, x, t, h) } -> damp::convertible_to<IntegrationResult<NX, T>>;
 };
+
+namespace detail {
+
+/**
+ * @brief An explicit pair whose last stage is the next step's first (FSAL), with a dense output
+ *
+ * `evolve(f, x, t, h, k1)` takes f(t, x) and returns an FsalStep, and `dense_output(x, h, step, θ)`
+ * gives the state at t + θh from that step's stages. The solvers reuse the stage and locate events
+ * on the dense output.
+ */
+template<typename I, size_t NX, typename T>
+concept FsalPair = requires(const I& i, ColVec<NX, T> (*f)(T, const ColVec<NX, T>&), const ColVec<NX, T>& x, T t, T h) {
+    { I::dense_output(x, h, i.evolve(f, x, t, h, x), t) } -> damp::convertible_to<ColVec<NX, T>>;
+    { i.evolve(f, x, t, h, x).last_stage() } -> damp::convertible_to<ColVec<NX, T>>;
+};
+
+} // namespace detail
 
 /**
  * @brief Discrete-time integrator (no integration, just one step)
@@ -778,10 +814,11 @@ struct RK4 {
  *
  * for step-size control (weighted by atol/rtol in AdaptiveStepSolver).
  * Seven stages; the pair is FSAL (the 7th stage equals the next step's first
- * stage), which this implementation does not cache — each evolve() is
- * stateless so rejected or discontinuous steps need no bookkeeping, at the
- * cost of one extra function evaluation per step. Also usable at a fixed
- * step (the error output is simply ignored), where it is 5th-order accurate.
+ * stage). `evolve(f, x, t, h)` is stateless and costs seven evaluations of f;
+ * `evolve(f, x, t, h, k1)` takes the first stage and returns every stage, so a
+ * solver that carries the last one to the next step pays six, and
+ * `dense_output` gives the state anywhere in the step from them. Also usable at
+ * a fixed step (the error output is simply ignored), where it is 5th-order accurate.
  *
  * @note Compare with MATLAB®'s ode45(), which uses this exact pair.
  * @see "A family of embedded Runge-Kutta formulae" (Dormand & Prince, 1980),
@@ -829,26 +866,48 @@ struct DP45 {
      */
     template<typename F>
     constexpr IntegrationResult<NX, T> evolve(const F& f, const ColVec<NX, T>& x, T t, T h) const {
+        return evolve(f, x, t, h, f(t, x)).result;
+    }
+
+    /**
+     * @brief Takes a step from its first stage and returns every stage, the last one f at the step's end.
+     *
+     * Six evaluations of f. The last stage is the next step's first while f and the state are
+     * unchanged, and the stages give `dense_output` over the step.
+     *
+     * @param f     Right-hand side function: dx/dt = f(t, x)
+     * @param x     Current state
+     * @param t     [s] Current time (for passing to f)
+     * @param h     [s] Step size
+     * @param k1    f(t, x)
+     *
+     * @return      The step (5th-order next state and x5 − x̂4) and its seven stages
+     */
+    template<typename F>
+    constexpr FsalStep<NX, T, 7> evolve(const F& f, const ColVec<NX, T>& x, T t, T h, const ColVec<NX, T>& k1) const {
         // Dormand-Prince 5(4) tableau (precomputed to avoid divisions in hot loop)
-        constexpr T c2 = 1.0 / 5.0, c3 = 3.0 / 10.0, c4 = 4.0 / 5.0, c5 = 8.0 / 9.0;
-        constexpr T a21 = 1.0 / 5.0;
-        constexpr T a31 = 3.0 / 40.0, a32 = 9.0 / 40.0;
-        constexpr T a41 = 44.0 / 45.0, a42 = -56.0 / 15.0, a43 = 32.0 / 9.0;
-        constexpr T a51 = 19372.0 / 6561.0, a52 = -25360.0 / 2187.0, a53 = 64448.0 / 6561.0, a54 = -212.0 / 729.0;
-        constexpr T a61 = 9017.0 / 3168.0, a62 = -355.0 / 33.0, a63 = 46732.0 / 5247.0, a64 = 49.0 / 176.0, a65 = -5103.0 / 18656.0;
+        constexpr T c2 = static_cast<T>(1.0 / 5.0), c3 = static_cast<T>(3.0 / 10.0), c4 = static_cast<T>(4.0 / 5.0),
+                    c5 = static_cast<T>(8.0 / 9.0);
+        constexpr T a21 = static_cast<T>(1.0 / 5.0);
+        constexpr T a31 = static_cast<T>(3.0 / 40.0), a32 = static_cast<T>(9.0 / 40.0);
+        constexpr T a41 = static_cast<T>(44.0 / 45.0), a42 = static_cast<T>(-56.0 / 15.0), a43 = static_cast<T>(32.0 / 9.0);
+        constexpr T a51 = static_cast<T>(19372.0 / 6561.0), a52 = static_cast<T>(-25360.0 / 2187.0), a53 = static_cast<T>(64448.0 / 6561.0),
+                    a54 = static_cast<T>(-212.0 / 729.0);
+        constexpr T a61 = static_cast<T>(9017.0 / 3168.0), a62 = static_cast<T>(-355.0 / 33.0), a63 = static_cast<T>(46732.0 / 5247.0),
+                    a64 = static_cast<T>(49.0 / 176.0), a65 = static_cast<T>(-5103.0 / 18656.0);
 
         // 5th-order weights (b2 = b7 = 0); the 7th stage sits at the solution (FSAL).
-        constexpr T b1 = 35.0 / 384.0, b3 = 500.0 / 1113.0, b4 = 125.0 / 192.0, b5 = -2187.0 / 6784.0, b6 = 11.0 / 84.0;
+        constexpr T b1 = static_cast<T>(35.0 / 384.0), b3 = static_cast<T>(500.0 / 1113.0), b4 = static_cast<T>(125.0 / 192.0),
+                    b5 = static_cast<T>(-2187.0 / 6784.0), b6 = static_cast<T>(11.0 / 84.0);
 
         // Error weights e = b − b̂ against the embedded 4th-order solution (e2 = 0).
-        constexpr T e1 = 71.0 / 57600.0, e3 = -71.0 / 16695.0, e4 = 71.0 / 1920.0,
-                    e5 = -17253.0 / 339200.0, e6 = 22.0 / 525.0, e7 = -1.0 / 40.0;
+        constexpr T e1 = static_cast<T>(71.0 / 57600.0), e3 = static_cast<T>(-71.0 / 16695.0), e4 = static_cast<T>(71.0 / 1920.0),
+                    e5 = static_cast<T>(-17253.0 / 339200.0), e6 = static_cast<T>(22.0 / 525.0), e7 = static_cast<T>(-1.0 / 40.0);
 
         // Stages are locals. Returning views of member
         // stages was implicated in intermittent AVs under g++ 14 MinGW -O3 when
         // multiple adaptive_solve instantiations shared a TU; locals keep each
         // evolve() fully re-entrant and copy-clean.
-        const ColVec<NX, T> k1 = f(t, x);
         const ColVec<NX, T> k2 = f(t + c2 * h, x + h * a21 * k1);
         const ColVec<NX, T> k3 = f(t + c3 * h, x + h * (a31 * k1 + a32 * k2));
         const ColVec<NX, T> k4 = f(t + c4 * h, x + h * (a41 * k1 + a42 * k2 + a43 * k3));
@@ -859,7 +918,38 @@ struct DP45 {
         const ColVec<NX, T> k7 = f(t + h, x5); // FSAL stage — completes the embedded 4th-order comparison
 
         const ColVec<NX, T> err = h * (e1 * k1 + e3 * k3 + e4 * k4 + e5 * k5 + e6 * k6 + e7 * k7);
-        return IntegrationResult<NX, T>{x5, err};
+        return FsalStep<NX, T, 7>{IntegrationResult<NX, T>{x5, err}, {k1, k2, k3, k4, k5, k6, k7}};
+    }
+
+    /**
+     * @brief Returns the state at t + θh from a step's stages, the pair's continuous extension of order 4.
+     *
+     * The state is @f$x + h \sum_i b_i(\theta) k_i@f$ with quartic weights @f$b_i(\theta)@f$ that
+     * reach the 5th-order weights at θ = 1. No evaluation of f; the solvers locate events on it.
+     *
+     * @param x     State at the step's start
+     * @param h     [s] Step size the step took
+     * @param step  The step, from evolve(f, x, t, h, k1)
+     * @param theta Fraction of the step, in [0, 1]
+     *
+     * @return      The state at t + θh
+     *
+     * @note Compare with MATLAB®'s ntrp45() and SciPy's RK45 dense output, which use the same extension.
+     * @see "Some practical Runge-Kutta formulas" (Shampine, 1986), Math. Comp. 46(173), §5
+     */
+    [[nodiscard]] static constexpr ColVec<NX, T> dense_output(const ColVec<NX, T>& x, T h, const FsalStep<NX, T, 7>& step, T theta) {
+        // b_i(θ) = θ (p1 + θ (p2 + θ (p3 + θ p4))); b_2 = 0 for every θ.
+        const auto weight = [theta](double p1, double p2, double p3, double p4) {
+            return theta * (static_cast<T>(p1) + theta * (static_cast<T>(p2) + theta * (static_cast<T>(p3) + theta * static_cast<T>(p4))));
+        };
+        const T     w1 = weight(1.0, -8048581381.0 / 2820520608.0, 8663915743.0 / 2820520608.0, -12715105075.0 / 11282082432.0);
+        const T     w3 = weight(0.0, 131558114200.0 / 32700410799.0, -68118460800.0 / 10900136933.0, 87487479700.0 / 32700410799.0);
+        const T     w4 = weight(0.0, -1754552775.0 / 470086768.0, 14199869525.0 / 1410260304.0, -10690763975.0 / 1880347072.0);
+        const T     w5 = weight(0.0, 127303824393.0 / 49829197408.0, -318862633887.0 / 49829197408.0, 701980252875.0 / 199316789632.0);
+        const T     w6 = weight(0.0, -282668133.0 / 205662961.0, 2019193451.0 / 616988883.0, -1453857185.0 / 822651844.0);
+        const T     w7 = weight(0.0, 40617522.0 / 29380423.0, -110615467.0 / 29380423.0, 69997945.0 / 29380423.0);
+        const auto& k = step.k;
+        return x + h * (w1 * k[0] + w3 * k[2] + w4 * k[3] + w5 * k[4] + w6 * k[5] + w7 * k[6]);
     }
 };
 
@@ -921,7 +1011,10 @@ struct Heun {
  *
  * Embedded 2nd/3rd-order pair; returns the 3rd-order solution with the
  * difference against the 2nd-order solution as an error estimate. Cheaper
- * per step than DP45 (3 stages plus a reusable FSAL-style evaluation).
+ * per step than DP45. The pair is FSAL: `evolve(f, x, t, h)` costs four
+ * evaluations of f, and `evolve(f, x, t, h, k1)`, which takes the first stage
+ * and returns the last, three; `dense_output` is the cubic Hermite interpolant
+ * on the step's end values and slopes.
  *
  * @note Compare with MATLAB®'s ode23().
  * @see "A 3(2) pair of Runge-Kutta formulas" (Bogacki & Shampine, 1989)
@@ -966,6 +1059,25 @@ struct RK23 {
      */
     template<typename F>
     constexpr IntegrationResult<NX, T> evolve(const F& f, const ColVec<NX, T>& x, T t, T h) const {
+        return evolve(f, x, t, h, f(t, x)).result;
+    }
+
+    /**
+     * @brief Takes a step from its first stage and returns every stage, the last one f at the step's end.
+     *
+     * Three evaluations of f. The last stage is the next step's first while f and the state are
+     * unchanged, and the stages give `dense_output` over the step.
+     *
+     * @param f     Right-hand side function: dx/dt = f(t, x)
+     * @param x     Current state
+     * @param t     [s] Current time (for passing to f)
+     * @param h     [s] Step size
+     * @param k1    f(t, x)
+     *
+     * @return      The step (3rd-order next state and x3 − x2) and its four stages
+     */
+    template<typename F>
+    constexpr FsalStep<NX, T, 4> evolve(const F& f, const ColVec<NX, T>& x, T t, T h, const ColVec<NX, T>& k1) const {
         // Bogacki-Shampine (2,3) pair — stage vectors are locals (see DP45).
         constexpr T c2 = static_cast<T>(0.5), c3 = static_cast<T>(0.75);
         constexpr T a21 = static_cast<T>(0.5);
@@ -973,7 +1085,6 @@ struct RK23 {
         constexpr T b1 = T{2} / T{9}, b2 = T{1} / T{3}, b3 = T{4} / T{9};
         constexpr T e1 = T{7} / T{24}, e2 = static_cast<T>(0.25), e3 = T{1} / T{3}, e4 = static_cast<T>(0.125);
 
-        const ColVec<NX, T> k1 = f(t, x);
         const ColVec<NX, T> k2 = f(t + c2 * h, x + h * a21 * k1);
         const ColVec<NX, T> k3 = f(t + c3 * h, x + h * a32 * k2);
 
@@ -983,7 +1094,32 @@ struct RK23 {
         // 2nd order solution (for error estimate)
         const ColVec<NX, T> x2 = x + h * (e1 * k1 + e2 * k2 + e3 * k3 + e4 * k4);
 
-        return IntegrationResult<NX, T>{x3, x3 - x2};
+        return FsalStep<NX, T, 4>{IntegrationResult<NX, T>{x3, x3 - x2}, {k1, k2, k3, k4}};
+    }
+
+    /**
+     * @brief Returns the state at t + θh from a step's end values and slopes, by cubic Hermite interpolation.
+     *
+     * With Δ = x⁺ − x, the state is
+     * @f[x + \theta\Delta + \theta(\theta - 1)\left[(1 - 2\theta)\Delta + (\theta - 1) h k_1 + \theta h k_4\right],@f]
+     * third order like the pair, and C¹ across steps.
+     * No evaluation of f; the solvers locate events on it.
+     *
+     * @param x     State at the step's start
+     * @param h     [s] Step size the step took
+     * @param step  The step, from evolve(f, x, t, h, k1)
+     * @param theta Fraction of the step, in [0, 1]
+     *
+     * @return      The state at t + θh
+     *
+     * @note Compare with MATLAB®'s ntrp23() and SciPy's RK23 dense output.
+     * @see "Solving Ordinary Differential Equations I" (Hairer, Nørsett & Wanner), §II.6
+     * @see "A 3(2) pair of Runge-Kutta formulas" (Bogacki & Shampine, 1989)
+     */
+    [[nodiscard]] static constexpr ColVec<NX, T> dense_output(const ColVec<NX, T>& x, T h, const FsalStep<NX, T, 4>& step, T theta) {
+        const ColVec<NX, T> delta = step.result.x - x;
+        const T             s1 = theta - T{1};
+        return x + theta * delta + (theta * s1) * ((T{1} - T{2} * theta) * delta + (s1 * h) * step.k[0] + (theta * h) * step.k[3]);
     }
 };
 

@@ -36,10 +36,16 @@ local product_dirs = {
     'control/adrc',
     'control/heater_mpc',
     'control/heater_lqg',
+    'control/relay_autotune',
+    'control/grid_sync',
+    'control/servo_cascade',
+    'control/trajectory_feedforward',
     'estimation/eskf',
     'estimation/ins_navigator',
     'estimation/encoder_velocity',
     'estimation/fo_plant_inertia',
+    'estimation/joint_inertia',
+    'estimation/resonance_notch',
     'motor/foc',
 }
 for _, dir in ipairs(product_dirs) do
@@ -89,6 +95,7 @@ local plot_outputs = {
     },
     eskf_sil = {'plots/estimation/eskf_3d.html'},
     ins_navigator_sil = {'plots/estimation/ins_navigator_3d.html'},
+    joint_inertia_sil = {'plots/estimation/joint_inertia.html'},
     cart_pole_sil = {
         'plots/control/cart_pole_lqg.html',
     },
@@ -111,6 +118,7 @@ local plot_outputs = {
         'plots/control/workflow_end_to_end_step.html',
         'plots/control/workflow_end_to_end_loop.html',
     },
+    grid_sync_sil = {'plots/control/grid_sync.html'},
     foc_sil = {
         'plots/motor/foc_current_loop.html',
         'plots/motor/foc_id_iq.html',

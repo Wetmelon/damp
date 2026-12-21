@@ -94,13 +94,21 @@ template<typename T>
     return (k >= n) ? tf : t0 + (static_cast<T>(k) * h);
 }
 
+/** @brief f, counting each evaluation in @p n. */
+template<size_t NX, typename T, typename F>
+[[nodiscard]] auto counted_rhs(const F& f, size_t& n) {
+    return [&f, &n](T t, const ColVec<NX, T>& x) -> ColVec<NX, T> {
+        ++n;
+        return f(t, x);
+    };
+}
+
 } // namespace detail
 
 /**
- * @brief Result of an ODE solve operation
+ * @brief Holds an ODE solve's times and states, and whether it reached the end of its span.
  *
- * Stores the full time and state history from a simulation.
- * Supports range-based for loops over (time, state) pairs.
+ * A range-based for reads it as pairs of a time and a state: `for (const auto& [t, x] : result)`.
  *
  * @tparam NX Number of states
  * @tparam T  Scalar type
@@ -187,6 +195,7 @@ public:
         const T            tf = t_span.second;
         T                  t = t0;
         ColVec<NX, T>      x = x0;
+        const auto         counted = detail::counted_rhs<NX, T>(f, result.nfev);
 
         result.t.push_back(t);
         result.x.push_back(x);
@@ -209,8 +218,7 @@ public:
                     integrator_.reset();
                 }
             }
-            IntegrationResult<NX, T> step_result = integrator_.evolve(f, x, t, t_next - t);
-            ++result.nfev;
+            IntegrationResult<NX, T> step_result = integrator_.evolve(counted, x, t, t_next - t);
             if (!step_result.success || !mat::all_of(step_result.x, [](T v) { return damp::isfinite(v); })) {
                 result.success = false; // implicit stage not converged or singular, or the plant diverged: stop at the last good state
                 break;
@@ -408,8 +416,18 @@ struct AdaptiveOptions {
  *   `factor ∝ err^{-0.7/k} · err_prev^{0.4/k}` (k = error_order).
  * - On reject / first step: pure I-control `factor ∝ err^{-1/k}`.
  *
- * Zero crossings are located by bisection on the integrated trajectory (each
- * probe is one integrator step from the start of the accepted step); the
+ * DP45 and RK23 are first-same-as-last pairs: the solver carries the last stage
+ * of an accepted step to the next as its first, and keeps the first stage across
+ * a rejected step, so a step costs six evaluations of f with DP45 and three with
+ * RK23. It evaluates f afresh after anything that may change f or the state
+ * between steps: a located zero crossing, an event that fires, and every step
+ * when a step callback is set, since the callback may change what f reads
+ * (simulate() updates the held command there). Each solve() starts afresh.
+ *
+ * Zero crossings are located by bisection on the pair's dense output over the
+ * accepted step (DP45's continuous extension of order 4, RK23's cubic Hermite
+ * interpolant), at no evaluation of f, and on the integrated trajectory for
+ * TRBDF2 (each probe one step from the start of the accepted step). The
  * earliest crossing among all registered functions ends the step, at the first
  * bisection point past the sign change. Fixed-step integrators
  * (RK4, …) are rejected at compile time — their `error` is always zero and
@@ -510,12 +528,18 @@ public:
             damp::swap(h_min, h_max);
         }
 
+        const auto counted = detail::counted_rhs<NX, T>(f, result.nfev);
+        // An FSAL pair's first stage f(t, x), while `have_first` says it is of this t and x and this f.
+        ColVec<NX, T> first{};
+        bool          have_first = false;
+
         T h;
         if (opts_.first_step > T{0}) {
             h = opts_.first_step;
         } else {
-            const ColVec<NX, T> f0 = f(t0, x0);
-            h = select_initial_step(f, t0, x0, f0, IntegratorType::error_order, opts_.atol, opts_.rtol, span, h_max);
+            first = counted(t0, x0);
+            have_first = true;
+            h = select_initial_step(counted, t0, x0, first, IntegratorType::error_order, opts_.atol, opts_.rtol, span, h_max);
         }
         h = damp::clamp(h, h_min, h_max);
 
@@ -537,12 +561,25 @@ public:
                 if (triggered) {
                     x = new_state;
                     result.x.back() = x;
+                    have_first = false; // the state jumped
                 }
                 if (stop) {
                     return true;
                 }
             }
             return stop_condition_ && stop_condition_(t, x);
+        };
+        // One attempt from (t, x): an FsalStep for a pair, which keeps its first stage across a rejection.
+        const auto attempt = [&](T step) {
+            if constexpr (fsal) {
+                if (!have_first) {
+                    first = counted(t, x);
+                    have_first = true;
+                }
+                return integrator_.evolve(counted, x, t, step, first);
+            } else {
+                return integrator_.evolve(counted, x, t, step);
+            }
         };
 
         constexpr size_t max_consecutive_rejections = 100;
@@ -577,8 +614,8 @@ public:
             }
             const T t_end = last_step ? tf : t + target_step;
 
-            IntegrationResult<NX, T> step_result = integrator_.evolve(f, x, t, target_step);
-            ++result.nfev;
+            const auto                      step = attempt(target_step);
+            const IntegrationResult<NX, T>& step_result = result_of(step);
 
             const T error_norm = weighted_rms_error(x, step_result.x, step_result.error, opts_.atol, opts_.rtol);
             // A non-finite estimate (stage overflow, f undefined) or a failed step (an implicit stage
@@ -616,8 +653,14 @@ public:
             }
             h = damp::clamp(target_step * factor, h_min, h_max);
 
-            const CrossingResult crossing = earliest_crossing(f, x, t, step_result.x, t_end, result.nfev);
-            const bool           stop = crossing.found ? accept(crossing.time, crossing.x) : accept(t_end, step_result.x);
+            const CrossingResult crossing = earliest_crossing(counted, x, t, step, target_step, t_end);
+            if constexpr (fsal) {
+                // f at the step's end is the next step's first stage, unless the step ends short of it at a
+                // crossing or the step callback may change f.
+                first = step.last_stage();
+                have_first = !crossing.found && !on_step_;
+            }
+            const bool stop = crossing.found ? accept(crossing.time, crossing.x) : accept(t_end, step_result.x);
             if (stop) {
                 return result;
             }
@@ -784,27 +827,30 @@ private:
         return damp::sqrt(sum_sq / T{NX});
     }
 
+    /** @brief The step's IntegrationResult, of a plain step or of an FSAL pair's. */
+    [[nodiscard]] static constexpr const IntegrationResult<NX, T>& result_of(const IntegrationResult<NX, T>& r) { return r; }
+    template<size_t NS>
+    [[nodiscard]] static constexpr const IntegrationResult<NX, T>& result_of(const FsalStep<NX, T, NS>& s) {
+        return s.result;
+    }
+
+    // ---- zero crossings -----------------------------------------------------------------
+
     [[nodiscard]] static constexpr bool opposite_signs(T a, T b) {
         return (a > T{0} && b < T{0}) || (a < T{0} && b > T{0});
     }
 
-    /** @brief Earliest sign change of any registered zero-crossing function over the step [t_a, t_b]. */
-    template<typename F>
-    [[nodiscard]] CrossingResult earliest_crossing(
-        const F&             f,
-        const ColVec<NX, T>& x_a,
-        T                    t_a,
-        const ColVec<NX, T>& x_b,
-        T                    t_b,
-        size_t&              nfev
-    ) const {
-        CrossingResult best{};
+    /** @brief Earliest sign change of any registered zero-crossing function over the accepted step [t_a, t_b] of size h. */
+    template<typename F, typename Step>
+    CrossingResult earliest_crossing(const F& f, const ColVec<NX, T>& x_a, T t_a, const Step& step, T h, T t_b) const {
+        CrossingResult       best{};
+        const ColVec<NX, T>& x_b = result_of(step).x;
         for (const auto& zcf : zero_crossings_) {
             const T z_a = zcf(t_a, x_a);
             if (!opposite_signs(z_a, zcf(t_b, x_b))) {
                 continue;
             }
-            const CrossingResult c = locate_crossing(f, zcf, x_a, t_a, z_a, x_b, t_b, nfev);
+            const CrossingResult c = locate_crossing(f, zcf, x_a, t_a, z_a, step, h, t_b);
             if (!best.found || c.time < best.time) {
                 best = c;
             }
@@ -813,24 +859,25 @@ private:
     }
 
     /**
-     * @brief Bisection on the integrated trajectory x(τ) = evolve(f, x_a, t_a, τ − t_a).
+     * @brief Bisection on the step's dense output (an FSAL pair) or on the integrated trajectory
+     * x(τ) = evolve(f, x_a, t_a, τ − t_a) (TRBDF2).
      * Keeps z(lo) on z_a's side and returns hi — the first point at or past the
      * crossing — so the recorded state has crossed and is not re-detected.
      */
-    template<typename F>
-    [[nodiscard]] CrossingResult locate_crossing(
+    template<typename F, typename Step>
+    CrossingResult locate_crossing(
         const F&                                         f,
         const std::function<T(T, const ColVec<NX, T>&)>& zcf,
         const ColVec<NX, T>&                             x_a,
         T                                                t_a,
         T                                                z_a,
-        const ColVec<NX, T>&                             x_b,
-        T                                                t_b,
-        size_t&                                          nfev
+        const Step&                                      step,
+        T                                                h,
+        T                                                t_b
     ) const {
         T             lo = t_a;
         T             hi = t_b;
-        ColVec<NX, T> x_hi = x_b;
+        ColVec<NX, T> x_hi = result_of(step).x;
         // Resolve the time to a few ULPs of the step's end-point magnitude.
         const T t_tol = T{4} * eps<T>() * damp::max(damp::abs(t_a), damp::abs(t_b));
         for (int iter = 0; iter < 200 && (hi - lo) > t_tol; ++iter) {
@@ -838,8 +885,12 @@ private:
             if (!(mid > lo && mid < hi)) {
                 break;
             }
-            const ColVec<NX, T> x_mid = integrator_.evolve(f, x_a, t_a, mid - t_a).x;
-            ++nfev;
+            ColVec<NX, T> x_mid{};
+            if constexpr (fsal) {
+                x_mid = IntegratorType::dense_output(x_a, h, step, damp::min((mid - t_a) / h, T{1}));
+            } else {
+                x_mid = integrator_.evolve(f, x_a, t_a, mid - t_a).x;
+            }
             const T z_mid = zcf(mid, x_mid);
             if (z_mid != T{0} && !opposite_signs(z_a, z_mid)) {
                 lo = mid;

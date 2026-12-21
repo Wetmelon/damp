@@ -1349,3 +1349,22 @@ template<size_t N, typename T>
 }
 
 } // namespace damp::detail
+
+/** @brief design::kalman refuses an innovation covariance that the observer's whitener does not factor. */
+namespace damp::design::detail {
+
+using ::damp::detail::factorable_covariance; // design::kalman refuses an InitialCovariance that is not a covariance
+using ::damp::detail::innovation_whitener;
+
+} // namespace damp::design::detail
+
+/** @brief The smoother on a filter's log works on the filter's factors as the filters do (sim::smooth). */
+namespace damp::sim::detail {
+
+using ::damp::detail::covariance_of_factor;
+using ::damp::detail::FactorShape;
+using ::damp::detail::process_noise_factor;
+using ::damp::detail::sqrt_add_noise;
+using ::damp::detail::triangularize;
+
+} // namespace damp::sim::detail

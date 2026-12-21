@@ -26,6 +26,7 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_nan;
@@ -507,4 +508,121 @@ TEST_CASE("nicholsplot keeps the locus and the M-contours continuous through −
         }
     }
     CHECK(found_locus);
+}
+
+namespace {
+
+// Van der Pol at μ = 2: stiff enough that a long first step is rejected.
+template<typename T>
+ColVec<2, T> van_der_pol(T, const ColVec<2, T>& x) {
+    return ColVec<2, T>{x(1), T{2} * (T{1} - x(0) * x(0)) * x(1) - x(0)};
+}
+
+template<typename T>
+ColVec<2, T> oscillator(T, const ColVec<2, T>& x) {
+    return ColVec<2, T>{x(1), -x(0)};
+}
+
+template<typename T>
+AdaptiveOptions<2, T> tight_options(T first_step) {
+    const T tol = damp::is_same_v<T, float> ? static_cast<T>(1e-5) : static_cast<T>(1e-9);
+    return AdaptiveOptions<2, T>{.atol = tol, .rtol = tol, .first_step = first_step};
+}
+
+// Stages per step after the first: the last stage of one step is the first of the next.
+template<template<size_t, typename> class Method>
+constexpr size_t kStagesPerStep = 0;
+template<>
+constexpr size_t kStagesPerStep<RK23> = 3;
+template<>
+constexpr size_t kStagesPerStep<DP45> = 6;
+
+template<template<size_t, typename> class Method, typename T>
+void check_fsal_counts() {
+    AdaptiveStepSolver solver(Method<2, T>{}, tight_options(T{1}));
+    const auto         run = solver.solve(van_der_pol<T>, ColVec<2, T>{T{2}, T{0}}, {T{0}, T{4}});
+    REQUIRE(run.success);
+    REQUIRE(run.n_rejected > 0);
+    const size_t s = kStagesPerStep<Method>;
+    // One f for the first step's first stage, then s per attempt, accepted or rejected.
+    CHECK(run.nfev == 1 + s * (run.n_accepted + run.n_rejected));
+
+    // The first step chosen from f(t0, x0) and one trial evaluation: f(t0, x0) is the first stage too.
+    const auto chosen = adaptive_solve<Method>(van_der_pol<T>, ColVec<2, T>{T{2}, T{0}}, {T{0}, T{4}}, tight_options(T{0}));
+    REQUIRE(chosen.success);
+    CHECK(chosen.nfev == 2 + s * (chosen.n_accepted + chosen.n_rejected));
+
+    // A step callback may change f, so each step starts afresh: the same points, one f more per step.
+    AdaptiveStepSolver logged(Method<2, T>{}, tight_options(T{1}));
+    size_t             calls = 0;
+    logged.set_on_step([&](T, const ColVec<2, T>&) { ++calls; });
+    const auto again = logged.solve(van_der_pol<T>, ColVec<2, T>{T{2}, T{0}}, {T{0}, T{4}});
+    REQUIRE(again.size() == run.size());
+    CHECK(calls == run.n_accepted);
+    CHECK(again.nfev == run.nfev + run.n_accepted - 1);
+    for (size_t i = 0; i < run.size(); ++i) {
+        CHECK(again.t[i] == run.t[i]);
+        CHECK(again.x[i](0) == run.x[i](0));
+        CHECK(again.x[i](1) == run.x[i](1));
+    }
+}
+
+// x = cos t crosses 0 at π/2. The crossing is located on the dense output, at no evaluation of f.
+template<template<size_t, typename> class Method, typename T>
+T located_crossing_error() {
+    AdaptiveStepSolver solver(Method<2, T>{}, tight_options(T{1}));
+    solver.add_zero_crossing([](T, const ColVec<2, T>& x) { return x(0); });
+    solver.set_stop_condition([](T, const ColVec<2, T>& x) { return x(0) <= T{0}; });
+    const auto run = solver.solve(oscillator<T>, ColVec<2, T>{T{1}, T{0}}, {T{0}, T{3}});
+    REQUIRE(run.success);
+    CHECK(run.x.back()(0) <= T{0});
+    CHECK(run.nfev == 1 + kStagesPerStep<Method> * (run.n_accepted + run.n_rejected));
+    return damp::abs(run.t.back() - static_cast<T>(1.5707963267948966));
+}
+
+} // namespace
+
+TEST_CASE_TEMPLATE("RK23 and DP45 reuse the last stage: 3 and 6 evaluations of f per step", T, float, double) {
+    check_fsal_counts<RK23, T>();
+    check_fsal_counts<DP45, T>();
+}
+
+TEST_CASE_TEMPLATE("Zero crossings are located on the dense output to its accuracy", T, float, double) {
+    // The tolerance is 1e-9 in double and 1e-5 in float, on a state of size 1.
+    const T tol = damp::is_same_v<T, float> ? static_cast<T>(1e-5) : static_cast<T>(1e-9);
+    const T rk23 = located_crossing_error<RK23, T>();
+    const T dp45 = located_crossing_error<DP45, T>();
+    CHECK(rk23 < T{2} * tol);
+    CHECK(dp45 < T{2} * tol);
+}
+
+TEST_CASE_TEMPLATE("Dense output of DP45 and RK23 meets the step's ends and the solution inside it", T, float, double) {
+    // x' = −x over one step of h = 0.1: x(θh) = exp(−θh).
+    const auto         f = [](T, const ColVec<1, T>& x) { return ColVec<1, T>{-x(0)}; };
+    const ColVec<1, T> x0{T{1}};
+    const T            h = static_cast<T>(0.1);
+    const auto         dp = DP45<1, T>{}.evolve(f, x0, T{0}, h, f(T{0}, x0));
+    const auto         bs = RK23<1, T>{}.evolve(f, x0, T{0}, h, f(T{0}, x0));
+    CHECK(DP45<1, T>::dense_output(x0, h, dp, T{0})(0) == x0(0));
+    CHECK(RK23<1, T>::dense_output(x0, h, bs, T{0})(0) == x0(0));
+    CHECK(damp::test::within_ulps(DP45<1, T>::dense_output(x0, h, dp, T{1})(0), dp.result.x(0)));
+    CHECK(damp::test::within_ulps(RK23<1, T>::dense_output(x0, h, bs, T{1})(0), bs.result.x(0)));
+    for (const T theta : {static_cast<T>(0.25), static_cast<T>(0.5), static_cast<T>(0.75)}) {
+        const T exact = damp::exp(-theta * h);
+        // Local errors of order h⁵ (DP45's extension) and h⁴ (the cubic Hermite interpolant), and float's rounding.
+        const T floor = T{8} * eps<T>();
+        CHECK(damp::abs(DP45<1, T>::dense_output(x0, h, dp, theta)(0) - exact) < static_cast<T>(1e-8) + floor);
+        CHECK(damp::abs(RK23<1, T>::dense_output(x0, h, bs, theta)(0) - exact) < static_cast<T>(1e-5) + floor);
+    }
+    // The single-step form costs one evaluation more: f at the start.
+    size_t     n = 0;
+    const auto counted = [&](T t, const ColVec<1, T>& x) {
+        ++n;
+        return f(t, x);
+    };
+    (void)DP45<1, T>{}.evolve(counted, x0, T{0}, h);
+    CHECK(n == 7);
+    n = 0;
+    (void)RK23<1, T>{}.evolve(counted, x0, T{0}, h);
+    CHECK(n == 4);
 }

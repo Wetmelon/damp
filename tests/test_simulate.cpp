@@ -458,6 +458,53 @@ TEST_CASE_TEMPLATE("an InputDelay's command arrives its fraction of a period aft
     }
 }
 
+TEST_CASE_TEMPLATE("a plant at its rest point under a law about it holds the point's u through an InputDelay, where 0 kicks it (#483)", T, float, double) {
+    // ẋ = −x + u, at rest at x = u = 40, under an LQR about that point that models the 1.5 periods
+    const T                      Ts = static_cast<T>(kPeriod);
+    const T                      theta = T{1.5} * Ts;
+    const T                      at = T{40};
+    const StateSpace             lag{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}};
+    const design::LQRCost        cost{.Q = Matrix{{10.0}}, .R = 1.0};
+    const design::OperatingPoint point{.x = {static_cast<double>(at)}, .u = {static_cast<double>(at)}};
+    const auto                   res = design::state_feedback(lag, kPeriod, cost, design::InputDelay<2>{1.5 * kPeriod}, point);
+    REQUIRE(res.success);
+    const auto plant = [](const ColVec<1, T>& x, const ColVec<1, T>& u) -> ColVec<1, T> { return u - x; };
+    const auto read = [](const ColVec<1, T>& x) { return x; };
+    const auto run = [&](const auto&... held) {
+        LQR  law{damp::as<T>(res)};
+        auto tick = [&law](T, const ColVec<1, T>& x) { return law.step(x); };
+        return simulate_sampled(plant, read, tick, FixedStepSolver(RK4<1, T>{}, Ts / T{10}), Ts, ColVec<1, T>{at}, {T{0}, T{20} * Ts}, design::InputDelay<2, T>{theta}, held...);
+    };
+    const auto worst = [&](const auto& sim) {
+        T off{};
+        for (const auto& x : sim.x) {
+            off = damp::max(off, damp::abs(x(0) - at));
+        }
+        return off;
+    };
+
+    const auto held = run(design::OperatingPoint{.x = {}, .u = {at}});
+    REQUIRE(held.success);
+    CHECK(held.u.front()(0) == at);
+    CHECK(worst(held) <= T{4} * eps<T>() * at);
+
+    const auto kicked = run(); // as before the option: u = 0 until the first command arrives
+    REQUIRE(kicked.success);
+    CHECK(kicked.u.front()(0) == T{0});
+    CHECK(worst(kicked) > static_cast<T>(0.01) * at); // e^(−1.5·Ts) of the point lost before the first command
+
+    // simulate_lti_siso takes it too, and a u that is not finite fails the run
+    const StateSpace<1, 1, 1, T> sys{.A = Matrix<1, 1, T>{{T{-1}}}, .B = Matrix<1, 1, T>{{T{1}}}, .C = Matrix<1, 1, T>{{T{1}}}};
+    struct {
+        T u;
+        T step(T, T) const { return u; }
+    } hold{at};
+    const auto lti = simulate_lti_siso(sys, hold, at, FixedStepSolver(RK4<1, T>{}, Ts / T{10}), Ts, ColVec<1, T>{at}, {T{0}, T{5} * Ts}, design::InputDelay<2, T>{theta}, design::OperatingPoint{.x = {}, .u = {at}});
+    REQUIRE(lti.success);
+    CHECK(worst(lti) <= T{4} * eps<T>() * at);
+    CHECK_FALSE(run(design::OperatingPoint{.x = {}, .u = {test::runtime_nan<T>()}}).success);
+}
+
 TEST_CASE("LogStride counts the steps of a period across a command's arrival") {
     const FixedStepSolver fine(RK4<2>{}, 0.0005); // 20 steps a period
     const auto            tick = [](double t, const ColVec<1>&) { return kSwept(t); };

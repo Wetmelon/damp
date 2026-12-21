@@ -20,7 +20,7 @@ A DC motor's speed from its drive voltage, fitted by a bump test as a first-orde
 
 These are the first row of `kMotors`, the table of hardware variants, and `speed_pi` is the design of the row `kVariant` names. Each row gets its own gains, `speed_pi_of<V>`, from the same call, with $`\tau_c = 2.5 L`$ (`closed_loop_time`).
 
-Replace $`K`$, $`\tau`$ and $`L`$ with your own bump test's: step the voltage, read the speed, and fit the curve (the dead time is where it starts to move, $`\tau`$ the time from there to 63 % of the change, $`K`$ the change over the voltage step).
+Replace $`K`$, $`\tau`$ and $`L`$ with your own bump test's: step the voltage, record the time, the voltage, and the speed, and fit the curve with `design::fit_fopdt(t, u, y)`, whose `.model` is the `FOPDT` to put here.
 
 ---
 

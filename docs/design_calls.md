@@ -229,11 +229,12 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 | Option | `simulate_sampled` |
 | --- | --- |
 | `InputDelay` | ✓ |
+| `OperatingPoint` | ✓ |
 | `LogStride` | ✓ |
 | `TickJitter` | ✓ |
 <!-- /option-matrix -->
 
-- `simulate_lti_siso`, `simulate_multirate`, `simulate_two_rate`, and `simulate_two_rate_lti`, in `damp::sim`, take the same options, after the time span. The `InputDelay` is the plant's: what the law's design models is its own.
+- `simulate_lti_siso`, `simulate_multirate`, `simulate_two_rate`, and `simulate_two_rate_lti`, in `damp::sim`, take the same options, after the time span. The `InputDelay` is the plant's: what the law's design models is its own. The `OperatingPoint`'s `.u` is the input the plant holds until the first command arrives, 0 left out: pass the point the law's design took.
 
 ## The designs
 
