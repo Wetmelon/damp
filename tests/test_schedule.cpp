@@ -73,6 +73,32 @@ constexpr auto lqgi_at(double p) {
 
 static constexpr auto kLqgiTable = design::schedule({0.0, 1.0}, lqgi_at);
 
+// The PI table about a point far from 0 that moves with the grid point, as a linearization's does
+constexpr design::OperatingPoint<0, 1, 1, double> pid_point_at(double p) { return {.x = {}, .u = {2.0 + p}, .y = {4096.0 + (8.0 * p)}}; }
+
+// A PI tuned by SIMC on a first-order plant with dead time whose gain moves with the grid point, about the point and about none
+constexpr design::FOPDT<double> fopdt_at(double p) { return {.K = 2.0 + p, .L = 0.1, .tau = 1.0}; }
+
+static constexpr auto kPiFarTable = design::schedule({0.0, 1.0, 3.0}, [](double p) { return design::pid(fopdt_at(p), kTs, design::SIMC{}, pid_point_at(p)); });
+static constexpr auto kPiNearTable = design::schedule({0.0, 1.0, 3.0}, [](double p) { return design::pid(fopdt_at(p), kTs, design::SIMC{}); });
+
+// The LQR table about a far point that moves with the grid point
+constexpr design::OperatingPoint<1, 1, 1, double> lq_point_at(double p) { return {.x = {4096.0 + (8.0 * p)}, .u = {2.0 + p}, .y = {4096.0 + (8.0 * p)}}; }
+
+static constexpr auto kLqrFarTable = design::schedule({0.0, 2.0}, [](double p) { return design::state_feedback(plant_at(p), design::LQRCost{.Q = 1.0, .R = 1.0}, lq_point_at(p)); });
+
+// The LQGI table about the same far points
+static constexpr auto kLqgiFarTable = design::schedule({0.0, 2.0}, [](double p) {
+    return design::state_feedback(plant_at(p), design::LQRCost{.Q = 1.0, .R = 1.0}, design::KalmanNoise{.Q = 0.01, .R = 0.1}, design::IntegralAction{.Q = 2.0}, lq_point_at(p));
+});
+
+/** @brief @p v as a sensor hands it over: read back from memory the compiler cannot see through. */
+template<typename T>
+T handed_over(T v) {
+    volatile T held = v;
+    return held;
+}
+
 /** @brief A reading and an input that move every tick. */
 template<typename T>
 T wave(int k) {
@@ -253,6 +279,60 @@ TEST_SUITE("Gain scheduling") {
         REQUIRE(law.set_schedule(static_cast<T>(0.25)));
         CHECK(law.estimator.state() == before);
         CHECK(within_ulps(law.estimator.model().B(0, 0), static_cast<T>(0.125), T{4}));
+    }
+
+    TEST_CASE_TEMPLATE("A scheduled PI about a moving far point is the hand-offset table, its I term taking back the move of u_op", T, double, float) {
+        Law<kPiFarTable, T> law;
+        Law<kPiNearTable, T> hand; // the same table without the point, ticked on the deviations
+        REQUIRE(law.set_schedule(T{2}));
+        REQUIRE(hand.set_schedule(T{2}));
+        const auto p = damp::as<T>(pid_point_at(2.0)); // the point is linear in p: the blend is the point at 2
+        CHECK(within_ulps(law.operating_point().u(0), p.u(0), T{4}));
+        CHECK(within_ulps(law.operating_point().y(0), p.y(0), T{4}));
+        CHECK(within_ulps(law.i_term(), T{2} - p.u(0), T{4})); // u_op + I, the command at rest, stays
+        hand.set_i_term(law.i_term());
+        for (int k = 0; k < 20; ++k) {
+            const T y = handed_over(p.y(0) + static_cast<T>(0.05 * k));
+            const T r = handed_over(p.y(0) + T{1});
+            const T u = law.step(r, y);
+            const T u_hand = hand.step(handed_over(r - p.y(0)), handed_over(y - p.y(0))) + p.u(0);
+            CHECK(within_ulps(u, u_hand, T{8}, T{16}));
+        }
+        const T at_rest = law.operating_point().u(0) + law.i_term();
+        REQUIRE(law.set_schedule(static_cast<T>(2.5)));
+        CHECK(within_ulps(law.operating_point().u(0) + law.i_term(), at_rest, T{8}));
+    }
+
+    TEST_CASE_TEMPLATE("A scheduled LQR about a moving far point is the hand-offset table", T, double, float) {
+        Law<kLqrFarTable, T> law;
+        Law<kLqrTable, T>    hand; // the same table without the point, ticked on the deviations
+        REQUIRE(law.set_schedule(static_cast<T>(0.5)));
+        REQUIRE(hand.set_schedule(static_cast<T>(0.5)));
+        const auto p = damp::as<T>(lq_point_at(0.5));
+        CHECK(within_ulps(law.operating_point().x(0), p.x(0), T{4}));
+        CHECK(within_ulps(law.operating_point().u(0), p.u(0), T{4}));
+        for (int k = 0; k < 20; ++k) {
+            const T x = handed_over(p.x(0) + static_cast<T>(0.1 * k));
+            const T u = law.step(ColVec{x});
+            const T u_hand = hand.step(ColVec{handed_over(x - p.x(0))}) + p.u(0);
+            CHECK(within_ulps(u, u_hand, T{8}, T{4}));
+        }
+    }
+
+    TEST_CASE_TEMPLATE("A scheduled LQGI about a moving far point keeps its filter's estimate absolute on a switch", T, double, float) {
+        Law<kLqgiFarTable, T> law;
+        const auto            p0 = damp::as<T>(lq_point_at(0.0));
+        for (int k = 0; k < 20; ++k) {
+            static_cast<void>(law.step(ColVec{handed_over(p0.y(0) + T{1})}, ColVec{handed_over(p0.y(0) + static_cast<T>(0.01 * k))}));
+        }
+        const auto before = law.estimator.state();
+        REQUIRE(law.set_schedule(T{1}));
+        const auto p = damp::as<T>(lq_point_at(1.0));
+        CHECK(within_ulps(law.operating_point().x(0), p.x(0), T{4}));
+        CHECK(within_ulps(law.operating_point().y(0), p.y(0), T{4}));
+        CHECK(within_ulps(law.estimator.state()(0), before(0), T{4}));
+        const T u = law.step(ColVec{handed_over(p.y(0))}, ColVec{handed_over(p.y(0))});
+        CHECK(damp::isfinite(u));
     }
 
     TEST_CASE("The spellings of a scheduled law") {

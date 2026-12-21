@@ -25,11 +25,13 @@
 #include "damp/detail/law_family.hpp"
 #include "damp/detail/masked_gains.hpp"
 #include "damp/law.hpp" // IWYU pragma: export
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman_filter.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/toolbox/bounds.hpp"
 
@@ -150,33 +152,56 @@ template<size_t NP, typename D, typename Get, typename U>
     return damp::isfinite(general) ? general : largest;
 }
 
+/** @brief A table's operating point where its designs are about none: nothing to interpolate. */
+struct NoSchedulePoint {};
+
+/** @brief The point a table of @p Design interpolates: @p Point where the design is about one, else none (NoSchedulePoint). */
+template<typename Design, typename Point>
+using schedule_point_t = damp::conditional_t<Design::kPoint, Point, NoSchedulePoint>;
+
+/** @brief Each field of the points @p a and @p b a share @p t of the way, a + t·(b − a). */
+template<size_t NX, size_t NU, size_t NY, typename T>
+[[nodiscard]] constexpr design::OperatingPoint<NX, NU, NY, T> lerp_point(const design::OperatingPoint<NX, NU, NY, T>& a, const design::OperatingPoint<NX, NU, NY, T>& b, T t) {
+    return {lerp_entries(a.x, b.x, t), lerp_entries(a.u, b.u, t), lerp_entries(a.y, b.y, t)};
+}
+
 // ---- PID ------------------------------------------------------------------------------
 
+/** @brief What a PID's table interpolates: its gains, and its point u_op and y_op where its designs are about one. */
+template<typename Gains, typename Point>
+struct PidScheduleGains {
+    Gains                       gains{}; ///< Kp, Kᵢ, K_d, T_f, b, c, and the tracking time
+    [[no_unique_address]] Point point{}; ///< u_op and y_op (empty about no point)
+};
+
 /**
- * @brief A PID's table: its gains are interpolated, Kp, Kᵢ, K_d, T_f, b, c, and the tracking time.
- *        The integral state is the I term in u's units, so set_gains leaves the command where it is
- *        at rest, and there is nothing to rescale.
+ * @brief A PID's table: its gains are interpolated, Kp, Kᵢ, K_d, T_f, b, c, and the tracking time,
+ *        and its operating point where its designs are about one. The integral state is the I term
+ *        in u's units, so set_gains leaves the command where it is at rest, and a move of u_op is
+ *        taken back from the I term: u_op + I stays.
  */
 template<typename U, Holds Parts>
 struct schedule_family<design::PIDResult<U, Parts>> {
     using Design = design::PIDResult<U, Parts>; ///< The point's design
 
     template<typename T>
-    using gains_t = design::PIDGains<T>; ///< What is interpolated
+    using gains_t = PidScheduleGains<design::PIDGains<T>, schedule_point_t<Design, design::OperatingPoint<0, 1, 1, T>>>; ///< What is interpolated
 
-    /** @brief The design's gains in T. */
+    /** @brief The design's gains and point in T. */
     template<typename T>
     [[nodiscard]] static constexpr gains_t<T> gains_of(const Design& d) {
-        return damp::as<T>(d.gains);
+        gains_t<T> g{};
+        g.gains = damp::as<T>(d.gains);
+        if constexpr (Design::kPoint) {
+            g.point = damp::as<T>(d.operating_point);
+        }
+        return g;
     }
 
-    /** @brief Whether @p a and @p b agree in their sample period, their limits, their operating point, and their handover. */
+    /** @brief Whether @p a and @p b agree in their sample period, their limits, and their handover. */
     [[nodiscard]] static constexpr bool same_rest(const Design& a, const Design& b) {
         bool same = a.Ts == b.Ts && same_box(a.limits.actuator, b.limits.actuator) && same_box(a.limits.actuator_rate, b.limits.actuator_rate)
                  && same_box(a.limits.integral, b.limits.integral);
-        if constexpr (Design::kPoint) {
-            same = same && a.operating_point.u == b.operating_point.u && a.operating_point.y == b.operating_point.y;
-        }
         if constexpr (Design::kHandover) {
             same = same && a.fade_time == b.fade_time;
         }
@@ -199,24 +224,46 @@ struct schedule_family<design::PIDResult<U, Parts>> {
         return e;
     }
 
-    /** @brief The gains a share @p t of the way from @p a to @p b, each a + t·(b − a). */
+    /** @brief The gains and the point a share @p t of the way from @p a to @p b, each a + t·(b − a). */
     template<typename T>
     [[nodiscard]] static constexpr gains_t<T> blend(const gains_t<T>& a, const gains_t<T>& b, T t) {
         gains_t<T> g{};
-        g.Kp = lerp_entries(a.Kp, b.Kp, t);
-        g.Ki = lerp_entries(a.Ki, b.Ki, t);
-        g.Kd = lerp_entries(a.Kd, b.Kd, t);
-        g.Tf = lerp_entries(a.Tf, b.Tf, t);
-        g.b = lerp_entries(a.b, b.b, t);
-        g.c = lerp_entries(a.c, b.c, t);
-        g.tracking_time = lerp_entries(a.tracking_time, b.tracking_time, t);
+        g.gains.Kp = lerp_entries(a.gains.Kp, b.gains.Kp, t);
+        g.gains.Ki = lerp_entries(a.gains.Ki, b.gains.Ki, t);
+        g.gains.Kd = lerp_entries(a.gains.Kd, b.gains.Kd, t);
+        g.gains.Tf = lerp_entries(a.gains.Tf, b.gains.Tf, t);
+        g.gains.b = lerp_entries(a.gains.b, b.gains.b, t);
+        g.gains.c = lerp_entries(a.gains.c, b.gains.c, t);
+        g.gains.tracking_time = lerp_entries(a.gains.tracking_time, b.gains.tracking_time, t);
+        if constexpr (Design::kPoint) {
+            g.point = lerp_point(a.point, b.point, t);
+        }
         return g;
     }
 
-    /** @brief Install @p g on @p live: its set_gains, which keeps the I term. */
+    /**
+     * @brief Install @p g on @p live, all or none: its set_gains, which keeps the I term, then about a
+     *        point its set_operating_point, with the move of u_op taken back from the I term (clamped
+     *        into its box), so u_op + I, the command at rest, stays where it was
+     */
     template<typename Live, typename T>
     [[nodiscard]] static constexpr bool install(Live& live, const gains_t<T>& g) {
-        return live.set_gains(g);
+        if constexpr (Design::kPoint) {
+            if (!point_finite(g.point)) {
+                return false;
+            }
+        }
+        if (!live.set_gains(g.gains)) {
+            return false;
+        }
+        if constexpr (Design::kPoint) {
+            const T moved = formed(T(g.point.u(0) - live.operating_point().u(0))); // Δu_op, formed once
+            static_cast<void>(live.set_operating_point(g.point));                  // finite: checked above
+            if constexpr (requires { live.set_i_term(T{}); }) {
+                live.set_i_term(live.i_term() - moved);
+            }
+        }
+        return true;
     }
 };
 
@@ -274,13 +321,13 @@ struct filter_schedule {
         return g;
     }
 
-    /** @brief Whether @p a and @p b agree in their sample period, their operating point, their box on d̂, and their start. */
+    /**
+     * @brief Whether @p a and @p b agree in their sample period, their box on d̂, and about no point
+     *        their start (about one, a law's set_operating_point keeps the start absolute)
+     */
     [[nodiscard]] static constexpr bool same_rest(const Filter& a, const Filter& b) {
         bool same = a.sys.Ts == b.sys.Ts && same_box(a.limits.disturbance, b.limits.disturbance);
-        if constexpr (Filter::kPoint) {
-            same = same && a.operating_point.x == b.operating_point.x && a.operating_point.u == b.operating_point.u && a.operating_point.y == b.operating_point.y;
-        }
-        if constexpr (has(Filter::kStart, FilterStart::estimate)) {
+        if constexpr (has(Filter::kStart, FilterStart::estimate) && !Filter::kPoint) {
             same = same && a.x0 == b.x0;
         }
         return same;
@@ -334,9 +381,26 @@ struct filter_schedule {
     }
 };
 
-/** @brief A filter design's own table: the observer of a Kalman design blends the whitener its NIS reads. */
+/**
+ * @brief A filter design's own table: the observer of a Kalman design blends the whitener its NIS
+ *        reads. About a point, every design is about the same one, with the same start.
+ */
 template<ObserverShape S, typename U, typename Spec, FilterStart Init>
-struct schedule_family<design::ObserverResult<S, U, Spec, Init>> : filter_schedule<design::ObserverResult<S, U, Spec, Init>, design::ObserverResult<S, U, Spec, Init>::kKalman ? S.ny : 0> {};
+struct schedule_family<design::ObserverResult<S, U, Spec, Init>> : filter_schedule<design::ObserverResult<S, U, Spec, Init>, design::ObserverResult<S, U, Spec, Init>::kKalman ? S.ny : 0> {
+    using Design = design::ObserverResult<S, U, Spec, Init>; ///< The point's design
+
+    /** @brief Whether @p a and @p b agree in their sample period, their box on d̂, their operating point, and their start. */
+    [[nodiscard]] static constexpr bool same_rest(const Design& a, const Design& b) {
+        bool same = filter_schedule<Design, Design::kKalman ? S.ny : 0>::same_rest(a, b);
+        if constexpr (Design::kPoint) {
+            same = same && a.operating_point.x == b.operating_point.x && a.operating_point.u == b.operating_point.u && a.operating_point.y == b.operating_point.y;
+            if constexpr (has(Init, FilterStart::estimate)) {
+                same = same && a.x0 == b.x0;
+            }
+        }
+        return same;
+    }
+};
 
 // ---- the LQ laws ---------------------------------------------------------------------------
 
@@ -372,13 +436,17 @@ struct lq_filter_schedule<design::ObserverResult<S, U, Spec, Init>> {
     using type = filter_schedule<design::ObserverResult<S, U, Spec, Init>, 0>; ///< The model and the gain
 };
 
-/** @brief What an LQ table interpolates: the gain, the target's maps where the design has a target, and its filter's model and gain where it has one. */
-template<typename KM, typename YRef, typename D, typename Filter>
+/**
+ * @brief What an LQ table interpolates: the gain, the target's maps where the design has a target,
+ *        its filter's model and gain where it has one, and its operating point where it is about one
+ */
+template<typename KM, typename YRef, typename D, typename Filter, typename Point>
 struct LqScheduleGains {
     KM                           K{};            ///< The gain on [x; ξ]
     YRef                         target_y_ref{}; ///< The target per unit y_ref (0 × 0: no target)
     D                            target_d{};     ///< The target per unit d (0 × 0: no target)
     [[no_unique_address]] Filter filter{};       ///< The filter's model and gain (empty on the measured state)
+    [[no_unique_address]] Point  point{};        ///< The plant's operating point (empty about none)
 };
 
 /**
@@ -390,9 +458,6 @@ template<LqShape S, typename U, typename Observer>
 struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
     using Design = design::StateFeedbackResult<S, U, Observer>; ///< The point's design
 
-    static_assert(!Design::kPoint,
-                  "design::schedule: an LQ law about an operating point has no scheduled law yet: the target's offset depends on its maps and "
-                  "its point together. Design each point on the deviation's model, without an OperatingPoint.");
 
     static constexpr size_t NI = S.ni;                 ///< Integrators
     static constexpr size_t NXL = S.nxl();             ///< The law's model: the columns of K before the integrators'
@@ -406,7 +471,7 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
     template<typename T>
     using gains_t = LqScheduleGains<
         Matrix<NU, NK, T>, typename lq_target_maps<typename Design::Target, T>::YRef, typename lq_target_maps<typename Design::Target, T>::D,
-        typename FilterSchedule::template gains_t<T>>; ///< What is interpolated
+        typename FilterSchedule::template gains_t<T>, schedule_point_t<Design, design::OperatingPoint<S.nx, NU, S.nyp, T>>>; ///< What is interpolated
 
     /** @brief The design's gain and target maps in T. */
     template<typename T>
@@ -419,6 +484,9 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
         }
         if constexpr (kFilter) {
             g.filter = FilterSchedule::template gains_of<T>(d.observer);
+        }
+        if constexpr (Design::kPoint) {
+            g.point = damp::as<T>(d.operating_point);
         }
         return g;
     }
@@ -448,6 +516,9 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
         }
         if constexpr (kFilter) {
             same = same && FilterSchedule::same_rest(a.observer, b.observer);
+        }
+        if constexpr (Design::kPointReference) {
+            same = same && a.reference_map == b.reference_map;
         }
         return same;
     }
@@ -487,6 +558,9 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
         if constexpr (kFilter) {
             g.filter = FilterSchedule::blend(a.filter, b.filter, t);
         }
+        if constexpr (Design::kPoint) {
+            g.point = lerp_point(a.point, b.point, t);
+        }
         return g;
     }
 
@@ -516,6 +590,11 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
                 return false;
             }
         }
+        if constexpr (Design::kPoint) {
+            if (!point_finite(g.point)) {
+                return false;
+            }
+        }
         const Matrix<NU, NK, T> before = live.gains();
         if (!live.set_gains(g.K)) {
             return false;
@@ -533,6 +612,9 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
             const ColVec<NI, T> xi = live.integral.xi;
             const ColVec<NU, T> moved((mat::block<NU, NI>(g.K, 0, NXL) - mat::block<NU, NI>(before, 0, NXL)) * xi); // (K_ξ' − K_ξ)·ξ
             live.integral.xi = live.limits().integral.saturate(ColVec<NI, T>(xi + (live.integral.unwind * moved)));
+        }
+        if constexpr (Design::kPoint) {
+            static_cast<void>(live.set_operating_point(g.point)); // finite: checked above. The target's offset is formed again from the new maps about the new point
         }
         return true;
     }
@@ -622,8 +704,10 @@ using ::damp::detail::schedule_family;
  * @endcode
  *
  * Every design has the type @p design_fn returns, so the same sizes and the same options' kinds. What
- * a law holds beside its gains must be the same at every point: the sample period, the limits, the
- * operating point, and the outputs the integrators read. The designs scheduled are `design::pid`,
+ * a law holds beside its gains must be the same at every point: the sample period, the limits, and
+ * the outputs the integrators read. A PID's and an LQ law's operating point may move from point to
+ * point, as a linearization's does: the law blends it and moves to it with `set_operating_point`, a
+ * PID taking the move of u_op back from its I term. A filter's own table is about one point. The designs scheduled are `design::pid`,
  * `design::state_feedback` (an LQR, an LQI, an LQG, or an LQGI), `design::observer`, and
  * `design::kalman`. A filter's table blends its model A, B, C, D and its gain, and its estimate
  * stays where it is on a change of schedule.
@@ -636,8 +720,8 @@ using ::damp::detail::schedule_family;
  * @par Errors
  * - `invalid_parameter`: a point is not finite, or not above the one before it.
  * - `not_schedulable`: a design differs from point 0's in more than its gains: its sample period,
- *   its limits, its operating point, its handover, or the outputs its integrators read, or it has a
- *   demand limit, which a table does not interpolate yet.
+ *   its limits, its handover, the outputs its integrators read, or a filter's operating point or
+ *   start, or it has a demand limit, which a table does not interpolate yet.
  * - Any other status: the design at `failed_point` failed with it.
  *
  * @note Compare with MATLAB®'s Varying PID Controller block fed by lookup tables, and its LPV System
