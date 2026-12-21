@@ -520,7 +520,8 @@ TEST_SUITE("NaN guards") {
         const T                      Ts = static_cast<T>(1e-3);
         SMCController<T>             smc{design::smc({.lambda = T{10}, .k = T{5}, .b0 = T{1}, .phi = static_cast<T>(0.5)}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
         STSMCController<T>           st{design::stsmc({.k1 = T{2}, .k2 = T{2}, .b0 = T{1}, .lambda = T{5}}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
-        ADRCController<2, T>         adrc{design::adrc<2>({.wc = T{10}, .wo = T{50}, .b0 = T{2}}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
+        const auto                   adrc_of = [&](T wc, T wo, T b0) { return design::adrc<2>({.wc = wc, .wo = wo, .b0 = b0}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}}); };
+        ADRC                         adrc{adrc_of(T{10}, T{50}, T{2})};
         ExtremumSeekingController<T> esc{design::esc({.dither_amplitude = static_cast<T>(0.05), .dither_omega = T{250}, .gain = T{60}}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
         REQUIRE((smc.valid() && st.valid() && adrc.valid() && esc.valid()));
         for (int k = 0; k < 20; ++k) {
@@ -532,23 +533,24 @@ TEST_SUITE("NaN guards") {
         }
         const auto smc_g = smc.gains();
         const auto st_g = st.gains();
-        const auto adrc_g = adrc.gains();
+        const auto adrc_K = adrc.gains();
         const auto lim = smc.limits();
         const T    v = st.integral_state();
-        const auto z = adrc.observer();
+        const auto z = adrc.disturbance_estimate();
         const T    uhat = esc.operating_point();
         const auto unchanged = [&] {
             const auto a = smc.gains();
             const auto b = st.gains();
             const auto c = adrc.gains();
+            const auto adrc_lim = adrc.limits();
             return bits_of(a.lambda) == bits_of(smc_g.lambda) && bits_of(a.k) == bits_of(smc_g.k) && bits_of(a.b0) == bits_of(smc_g.b0)
                 && bits_of(a.phi) == bits_of(smc_g.phi) && bits_of(b.k1) == bits_of(st_g.k1) && bits_of(b.k2) == bits_of(st_g.k2)
                 && bits_of(b.b0) == bits_of(st_g.b0) && bits_of(b.lambda) == bits_of(st_g.lambda) && bits_of(b.k_lin) == bits_of(st_g.k_lin) && bits_of(b.phi) == bits_of(st_g.phi)
-                && bits_of(c.wc) == bits_of(adrc_g.wc) && bits_of(c.wo) == bits_of(adrc_g.wo) && bits_of(c.b0) == bits_of(adrc_g.b0)
-                && bits_of(st.integral_state()) == bits_of(v) && bits_of(adrc.observer()[2]) == bits_of(z[2])
+                && bits_of(c(0, 0)) == bits_of(adrc_K(0, 0)) && bits_of(c(0, 1)) == bits_of(adrc_K(0, 1))
+                && bits_of(st.integral_state()) == bits_of(v) && bits_of(adrc.disturbance_estimate()(0)) == bits_of(z(0))
                 && bits_of(esc.operating_point()) == bits_of(uhat)
                 && bits_of(smc.limits().actuator.upper(0)) == bits_of(lim.actuator.upper(0)) && bits_of(st.limits().actuator.lower(0)) == bits_of(lim.actuator.lower(0))
-                && bits_of(adrc.limits().actuator.upper(0)) == bits_of(lim.actuator.upper(0)) && bits_of(esc.limits().actuator.lower(0)) == bits_of(lim.actuator.lower(0));
+                && bits_of(adrc_lim.actuator.upper(0)) == bits_of(lim.actuator.upper(0)) && bits_of(adrc_lim.actuator.lower(0)) == bits_of(lim.actuator.lower(0)) && bits_of(esc.limits().actuator.lower(0)) == bits_of(lim.actuator.lower(0));
         };
         for (const T bad : non_finite<T>()) {
             for (int field = 0; field < 4; ++field) {
@@ -565,19 +567,19 @@ TEST_SUITE("NaN guards") {
                 CHECK_FALSE(st.set_gains(g));
                 CHECK(unchanged());
             }
-            for (int field = 0; field < 3; ++field) {
-                auto     g = adrc_g;
-                T* const slots[] = {&g.wc, &g.wo, &g.b0};
-                *slots[field] = bad;
-                CHECK_FALSE(adrc.set_gains(g));
-                CHECK(unchanged());
-            }
+            //! ADRC retunes with a redesign, which refuses the bad gain: set_gains takes none.
+            CHECK_FALSE(adrc.set_gains(adrc_of(bad, T{50}, T{2})));
+            CHECK_FALSE(adrc.set_gains(adrc_of(T{10}, bad, T{2})));
+            CHECK_FALSE(adrc.set_gains(adrc_of(T{10}, T{50}, bad)));
+            CHECK(unchanged());
             for (int end = 0; end < 2; ++end) {
                 auto l = lim;
                 (end == 0 ? l.actuator.lower(0) : l.actuator.upper(0)) = bad;
                 CHECK_FALSE(smc.set_limits(l));
                 CHECK_FALSE(st.set_limits({l.actuator}));
-                CHECK_FALSE(adrc.set_limits({l.actuator}));
+                auto a = adrc.limits();
+                a.actuator = l.actuator;
+                CHECK_FALSE(adrc.set_limits(a));
                 auto e = esc.limits();
                 (end == 0 ? e.actuator.lower(0) : e.actuator.upper(0)) = bad;
                 CHECK_FALSE(esc.set_limits(e));
@@ -590,9 +592,7 @@ TEST_SUITE("NaN guards") {
         auto neg_phi = smc_g;
         neg_phi.phi = static_cast<T>(-0.1);
         CHECK_FALSE(smc.set_gains(neg_phi));
-        auto zero_b0 = adrc_g;
-        zero_b0.b0 = T{0};
-        CHECK_FALSE(adrc.set_gains(zero_b0));
+        CHECK_FALSE(adrc.set_gains(adrc_of(T{10}, T{50}, T{0})));
         auto inverted = lim;
         inverted.actuator = {.lower = T{1}, .upper = T{-1}};
         CHECK_FALSE(smc.set_limits(inverted));
@@ -603,19 +603,20 @@ TEST_SUITE("NaN guards") {
         CHECK(damp::isfinite(adrc.step(T{1}, T{0})));
     }
 
-    TEST_CASE_TEMPLATE("ADRC refuses a non-finite b0 in its result and its runtime", T, float, double) {
+    TEST_CASE_TEMPLATE("ADRC refuses a result with an entry that is not finite: its gain or its observer's", T, float, double) {
         const auto good = design::adrc<1>({.wc = T{10}, .wo = T{40}, .b0 = T{2}}, static_cast<T>(1e-3));
         REQUIRE(good.success);
+        REQUIRE(ADRC{good}.valid());
         for (const T bad : non_finite<T>()) {
-            auto broken = good;
-            broken.gains.b0 = bad;
-            const auto sys = broken.to_continuous_state_space_2dof();
-            CHECK(sys.C(0, 0) == T{0}); // the zero system
-            CHECK(sys.D(0, 0) == T{0});
-            REQUIRE(ADRCController<1, T>{good}.valid());
-            ADRCController<1, T> c{broken};
-            CHECK_FALSE(c.valid());
-            CHECK(c.step(T{1}, T{0}) == T{0});
+            auto gain = good;
+            gain.K(0, 0) = bad;
+            auto observer = good;
+            observer.observer.M(1, 0) = bad;
+            for (const auto& broken : {gain, observer}) {
+                ADRC c{broken};
+                CHECK_FALSE(c.valid());
+                CHECK(c.step(T{1}, T{0}) == T{0});
+            }
         }
     }
 

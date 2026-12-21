@@ -85,7 +85,7 @@ using LQGIResult = StateFeedbackResult<S, T, KalmanResult<ObserverShape{.nx = S.
  * @tparam Store Where the matrices live (in the object by default)
  */
 template<LqShape S, typename Est, typename T, typename Store = detail::held_gains_t<S.nc>>
-    requires(S.ni > 0 && detail::runs_filter<Est>)
+    requires(S.ni > 0 && S.family == LqFamily::state_feedback && detail::runs_filter<Est>)
 using LQGI = StateFeedback<S, Est, T, Store>;
 
 } // namespace damp

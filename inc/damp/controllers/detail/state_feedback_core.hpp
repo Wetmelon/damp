@@ -409,11 +409,17 @@ struct StateFeedbackCore {
     static constexpr bool   kFolded = Store::constant && kTarget && ND == 0; ///< The target is folded into a gain on [d; y_ref] (TargetFold): constants of the type, and no filter that reads x_t
     static constexpr bool   kRecord = (NI > 0) || kEstimated || (NID > 0);   ///< The law keeps the applied input
 
+    /** @brief The law reports its last command, last_command(): an ADRC, on the SISO contract (SisoLaw), which always keeps the applied input too. */
+    static constexpr bool kReportsCommand = kRecord && S.family == LqFamily::adrc;
+
     /** @brief K is all the law runs on: no filter, integrators, target, move limit (its period is a design's T_s), or handover fade. */
     static constexpr bool kGainOnly = !kEstimated && (NI == 0) && !kTarget && (NDU == 0) && !kHandover;
 
     /** @brief The input applied, and the feedforward where the move reads it. */
-    using Record = damp::conditional_t<kRecord, detail::AppliedRecord<NU, T, part_if(NDU > 0, LqParts::applied_feedforward)>, detail::NoAppliedRecord>;
+    using Record = damp::conditional_t<
+        kRecord,
+        detail::AppliedRecord<NU, T, part_if(NDU > 0, LqParts::applied_feedforward) | part_if(kReportsCommand, LqParts::last_command)>,
+        detail::NoAppliedRecord>;
 
     // the matrices' stores
     using KStore = Store::template K<NU, NXL + NI, T>;                  ///< The gain's store: dense, its nonzeros as members, or constants of the type
@@ -566,8 +572,8 @@ public:
      * nonzeros of its design's matrices) every matrix, the limits, the integrator step and the
      * tracking time are taken. On a Law<kRes, T> all of them are the type's, and nothing is taken but
      * the filter's state: it is built from its own design. A failed or continuous result (Ts = 0), a matrix a masked store has no place for, or a
-     * limit that is not a box does not compile when constant-evaluated; at run time the first two
-     * leave the law invalid.
+     * limit that is not a box does not compile when constant-evaluated; at run time the first two,
+     * and a filter whose matrices have an entry that is not finite, leave the law invalid.
      */
     template<LqShape RS, typename U, typename Observer>
     constexpr StateFeedbackCore(const design::StateFeedbackResult<RS, U, Observer>& result) { // NOLINT
@@ -591,6 +597,7 @@ public:
             }
             if constexpr (kEstimated) {
                 estimator = Est(result.observer);
+                valid_ = valid_ && estimator.valid(); // a filter its design's matrices leave invalid (an entry not finite) leaves the law so too
             }
             if constexpr (NI > 0 && !Store::constant) {
                 integral.take_timing(static_cast<T>(result.integral.step), static_cast<T>(result.tracking_time));
@@ -848,6 +855,13 @@ public:
         requires kRecord
     {
         return detail::held_command(applied_.applied);
+    }
+
+    /** @brief The command of the last control or step, or the input the last track handed over from; a number on a law with one input. */
+    [[nodiscard]] constexpr decltype(auto) last_command() const
+        requires kReportsCommand
+    {
+        return detail::held_command(applied_.command);
     }
 
     /** @brief The estimated plant state x̂ (absolute). */
@@ -1603,7 +1617,7 @@ private:
                 }
                 integral.asked = u; // what the applied u is compared with: no excess to hold or unwind
             }
-            applied_.record(u, ColVec<NU, T>{}); // all of it the law's from here: the next move is from u
+            applied_.hand_over(u); // all of it the law's from here: the next move is from u
         } else if constexpr (NDU > 0) {
             static_cast<void>(law); // no memory but the move's base
             last_ = u;

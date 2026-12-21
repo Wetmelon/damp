@@ -85,7 +85,7 @@ using LQIResult = StateFeedbackResult<S, T, NoEstimator>;
  * @tparam Store Where the matrices live (in the object by default)
  */
 template<LqShape S, typename T = float, typename Store = detail::held_gains_t<S.nc>>
-    requires(S.ni > 0)
+    requires(S.ni > 0 && S.family == LqFamily::state_feedback)
 using LQI = StateFeedback<S, NoEstimator, T, Store>;
 
 } // namespace damp

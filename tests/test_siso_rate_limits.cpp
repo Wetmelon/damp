@@ -115,9 +115,14 @@ template<typename T>
 struct Adrc {
     static constexpr const char* name = "ADRC";
     static constexpr T           Ts = static_cast<T>(1e-3);
+    /** @brief With a move limit always, unbounded where none is given, as each SISO runtime holds one: an LQ law holds it where its design gives one. */
     template<typename... O>
-    static ADRCController<1, T> make(const O&... o) {
-        return ADRCController<1, T>{design::adrc<1>({.wc = T{10}, .wo = T{50}, .b0 = T{2}}, Ts, o...)};
+    static auto make(const O&... o) {
+        if constexpr ((design::detail::option_count<design::kind::ActuatorRateLimits, O...> > 0)) {
+            return ADRC{design::adrc<1>({.wc = T{10}, .wo = T{50}, .b0 = T{2}}, Ts, o...)};
+        } else {
+            return ADRC{design::adrc<1>({.wc = T{10}, .wo = T{50}, .b0 = T{2}}, Ts, o..., design::ActuatorRateLimits<1, T>{})};
+        }
     }
 };
 
@@ -306,8 +311,7 @@ TEST_SUITE("SISO move limits") {
         check_converted_move<LeadLag>();
         check_converted_move<Smc>();
         check_converted_move<Stsmc>();
-        check_converted_move<Adrc>();
-        check_converted_move<Smith>();
+        check_converted_move<Smith>(); // ADRC, an LQ law, converts as its design does: ADRC{res.as<float>()}
     }
 
     TEST_CASE_TEMPLATE("a PI's integral holds while its move limit binds; slewed outside and not told, it winds up and the loop overshoots", T, float, double) {

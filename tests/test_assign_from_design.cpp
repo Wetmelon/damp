@@ -10,7 +10,6 @@
 #include <numbers>
 #include <type_traits>
 
-#include "damp/controllers/adrc.hpp"
 #include "damp/controllers/esc.hpp"
 #include "damp/controllers/lead_lag.hpp"
 #include "damp/controllers/lqr.hpp"
@@ -46,7 +45,6 @@ constexpr double kTs = 1e-3;
 
 // Double designs, deployed in float below with no .as<float>().
 constexpr auto kPid = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, kTs);
-constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, kTs);
 constexpr auto kEso = design::eso<2>({.wo = 50.0, .b0 = 1.0}, kTs);
 constexpr auto kSmc = design::smc({.lambda = 10.0, .k = 8.0, .b0 = 1.0}, kTs);
 constexpr auto kStsmc = design::stsmc({.disturbance_bound = 4.0, .b0 = 1.0, .lambda = 10.0}, kTs);
@@ -70,7 +68,6 @@ constexpr auto kObserver = design::observer(
 );
 
 static constinit PIDController<float>                                               pid = kPid;
-static constinit ADRCController<2, float>                                           adrc = kAdrc;
 static constinit ESO<2, float>                                                      eso = kEso;
 static constinit SMCController<float>                                               smc = kSmc;
 static constinit STSMCController<float>                                             stsmc = kStsmc;
@@ -98,7 +95,6 @@ TEST_SUITE("assign from design") {
         static_assert(std::is_same_v<std::remove_const_t<decltype(chirp_d)>, Chirp<double>>);
         CHECK(static_cast<double>(chirp.step(0.25f)) == doctest::Approx(chirp_d.step(0.25)).epsilon(1e-5));
         CHECK(eso.valid());
-        (void)adrc;
         (void)smc;
         (void)stsmc;
         CHECK(smith.valid());
@@ -110,7 +106,6 @@ TEST_SUITE("assign from design") {
 
     TEST_CASE("the runtime type deduces from the result's scalar") {
         PIDController             pd{kPid};
-        ADRCController            ad{kAdrc};
         ESO                       es{kEso};
         SMCController             sd{kSmc};
         STSMCController           td{kStsmc};
@@ -123,7 +118,6 @@ TEST_SUITE("assign from design") {
         FirstOrderSection         hp{kHighPass};
         FixedGainObserver         ob{kObserver};
         static_assert(std::is_same_v<decltype(pd), PIDController<double>>);
-        static_assert(std::is_same_v<decltype(ad), ADRCController<2, double>>);
         static_assert(std::is_same_v<decltype(es), ESO<2, double>>);
         static_assert(std::is_same_v<decltype(sd), SMCController<double>>);
         static_assert(std::is_same_v<decltype(td), STSMCController<double>>);

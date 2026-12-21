@@ -51,7 +51,8 @@ static_assert(SisoController<PIDController<double>, double>);
 static_assert(SisoController<PIController<double>, double>);
 static_assert(SisoController<PDController<double>, double>);
 static_assert(SisoController<PController<float>, float>);
-static_assert(SisoController<ADRCController<2, float>, float>);
+inline constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3);
+static_assert(SisoController<Law<kAdrc, float>::Dense, float>); // ADRC, an alias of StateFeedback
 static_assert(SisoController<SMCController<double>, double>);
 static_assert(SisoController<STSMCController<float>, float>);
 static_assert(SisoController<LeadLagController<double>, double>);

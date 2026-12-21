@@ -97,50 +97,19 @@ TEST_SUITE("Extended State Observer (ESO)") {
         CHECK(r2.L[2] == doctest::Approx(m * m * m / (h * h)));
     }
 
-    TEST_CASE("design::adrc copies the ESO matrices") {
+    TEST_CASE("design::adrc's observer is this ESO: the same poles, its disturbance in u's units") {
         constexpr double wo = 50.0, b0 = 2.0, Ts = 1e-3;
         const auto       a = design::adrc<2>({.wc = 10.0, .wo = wo, .b0 = b0}, Ts);
         const auto       e = design::eso<2>({.wo = wo, .b0 = b0}, Ts);
         REQUIRE(a.success);
         REQUIRE(e.success);
-        CHECK(a.gains.wo == doctest::Approx(e.wo));
-        CHECK(a.gains.b0 == doctest::Approx(e.b0));
-        CHECK(a.Ts == doctest::Approx(e.Ts));
-        for (size_t i = 0; i < 3; ++i) {
-            CHECK(a.beta[i] == doctest::Approx(e.beta[i]).epsilon(1e-15));
-            CHECK(a.Gamma[i] == doctest::Approx(e.Gamma[i]).epsilon(1e-15));
-            CHECK(a.L[i] == doctest::Approx(e.L[i]).epsilon(1e-15));
-            for (size_t j = 0; j < 3; ++j) {
-                CHECK(a.Phi(i, j) == doctest::Approx(e.Phi(i, j)).epsilon(1e-15));
+        for (size_t i = 0; i < 2; ++i) {
+            CHECK(a.observer.M(i, 0) == doctest::Approx(e.L[i]).epsilon(1e-9));
+            for (size_t j = 0; j < 2; ++j) {
+                CHECK(a.observer.sys.A(i, j) == doctest::Approx(e.Phi(i, j)).epsilon(1e-15));
             }
         }
-        const auto from_adrc = a.as_eso();
-        CHECK(from_adrc.L[0] == doctest::Approx(e.L[0]).epsilon(1e-15));
-        CHECK(from_adrc.success);
-    }
-
-    TEST_CASE("ADRCController is ESO plus PD") {
-        const auto                res = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3);
-        ADRCController<2, double> law{res};
-        ESO<2, double>            obs{res.as_eso()};
-        const auto                L = res.as_eso().L;
-        double                    y = 0.0, v = 0.0;
-        const double              r = 1.0, Ts = 1e-3, b = 2.0, d = 0.3;
-        for (int k = 0; k < 400; ++k) {
-            const double u_law = law.step(r, y);
-            const auto&  z = obs.step(y);
-            const double u_obs = ((res.Kp * (r - z[0])) - (res.Kd * z[1]) - z[2]) / res.gains.b0;
-            obs.back_calculate(u_obs);
-            // The same observer, instantiated twice, may round apart (GCC 15 -ffast-math, fused
-            // multiply-adds). A rounding of y enters each estimate through its gain, so they agree to
-            // ulps of |zᵢ| + Lᵢ·|y| (L₂ = 116 here), and u to its gains times those.
-            const auto   scale = [&](size_t i) { return damp::abs(z[i]) + (L(i) * damp::abs(y)); };
-            const double u_scale = damp::abs(u_obs) + (((res.Kp * scale(0)) + (res.Kd * scale(1)) + scale(2)) / damp::abs(res.gains.b0));
-            CHECK(damp::abs(u_law - u_obs) <= 64.0 * eps<double>() * u_scale);
-            CHECK(damp::abs(law.observer()[2] - obs.disturbance_estimate()) <= 64.0 * eps<double>() * scale(2));
-            v += ((b * u_law) + d) * Ts;
-            y += v * Ts;
-        }
+        CHECK(a.observer.M(2, 0) * b0 == doctest::Approx(e.L[2]).epsilon(1e-9)); // d = f / b0
     }
 
     TEST_CASE("an exact ZOH plant with u ≠ 0: every state converges, for both orders") {
@@ -318,7 +287,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
         CHECK(design::eso<1>({.wo = 10.0, .b0 = runtime_nan()}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::eso<2>({.wo = 10.0, .b0 = 1.0}, -1e-3).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::eso<1>({.wo = 10.0, .b0 = 1.0}, runtime_nan()).status == design::DesignStatus::invalid_sample_time);
-        //! Ts first, as design::adrc and every other design check it: both bad was invalid_parameter here, invalid_sample_time there.
+        //! Ts first, as design::adrc and every other design check it.
         CHECK(design::eso<1>({.wo = 0.0, .b0 = 1.0}, -1e-3).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::adrc<1>({.wc = 1.0, .wo = 0.0, .b0 = 1.0}, -1e-3).status == design::eso<1>({.wo = 0.0, .b0 = 1.0}, -1e-3).status);
         CHECK_FALSE(design::eso<1>({.wo = runtime_inf(), .b0 = 1.0}, 1e-3).success);

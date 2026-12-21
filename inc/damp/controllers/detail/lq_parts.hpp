@@ -37,6 +37,7 @@ enum class LqSlot : uint8_t {
     design_point_map,     ///< StateFeedbackResult::reference_map (no point, or a reference with no offset at it)
     design_integrated,    ///< StateFeedbackResult::integrated_entries (no integrators, or one per reference)
     applied_feedforward,  ///< AppliedRecord's feedforward (a law that reads none: no move limit)
+    applied_command,      ///< AppliedRecord's last command (a law that reports none: all but ADRC)
     disturbance_lim,      ///< StateFeedbackCore::disturbance_lim (no disturbance model)
     mpc_target_r,         ///< MPC's target per unit y_ref (a regulator: no y_ref)
     mpc_target,           ///< MPC's steady-state target (a regulator without a disturbance: x = 0, u = 0)
@@ -81,6 +82,7 @@ namespace detail {
 enum class LqParts : uint8_t {
     none = 0,                      ///< The base alone
     applied_feedforward = 1U << 0, ///< AppliedRecord's feedforward added outside the law, which a move limit's base reads back
+    last_command = 1U << 1,        ///< AppliedRecord's last command, which last_command() reports: an ADRC, on the SISO contract
 };
 
 /** @brief LqParts is a set of parts (detail/parts.hpp). */
@@ -98,7 +100,8 @@ inline constexpr bool is_parts<LqParts> = true;
  * with what they asked for, which they hold themselves with the feedforward added
  * (LqIntegrators::asked), so the record keeps the feedforward only where a move limit's base, the
  * law's share u_sat − u_ff, reads it. The command itself is not kept: no tick reads it once the
- * applied input has replaced it. A command is once a period: a second one moves from the first.
+ * applied input has replaced it, and only a law that reports it (LqParts::last_command, an ADRC on
+ * the SISO contract) keeps it beside. A command is once a period: a second one moves from the first.
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006): back-calculation anti-windup
  * @see "Computer-Controlled Systems" (Åström & Wittenmark, 1997): the observer driven by the
@@ -106,21 +109,37 @@ inline constexpr bool is_parts<LqParts> = true;
  *
  * @tparam NU Inputs
  * @tparam T  Scalar
- * @tparam Parts What it holds beyond the input applied: LqParts::applied_feedforward where the law reads the feedforward back (its move's base), reset by each command
+ * @tparam Parts What it holds beyond the input applied: LqParts::applied_feedforward where the law reads the feedforward back (its move's base), reset by each command,
+ *               and LqParts::last_command where it reports the command
  */
 template<size_t NU, typename T, LqParts Parts = LqParts::applied_feedforward>
 struct AppliedRecord {
     static constexpr bool kFeedforward = has(Parts, LqParts::applied_feedforward);           ///< The law reads the feedforward back
     using HeldFeedforward = maybe<kFeedforward, ColVec<NU, T>, LqSlot::applied_feedforward>; ///< u_ff, where the law reads it
 
+    static constexpr bool kCommand = has(Parts, LqParts::last_command);          ///< The law reports its last command
+    using HeldCommand = maybe<kCommand, ColVec<NU, T>, LqSlot::applied_command>; ///< The last command, where the law reports it
+
     ColVec<NU, T>                         applied{};     ///< The input applied this period: the last command, or what back_calculate recorded after it
     [[no_unique_address]] HeldFeedforward feedforward{}; ///< The feedforward added outside the law with it (0 after a command)
+    [[no_unique_address]] HeldCommand     command{};     ///< The last command, or the input a track handed over from: no back_calculate changes it
 
     /** @brief The command @p u went out: the input applied, with no feedforward, until a back_calculate. */
     constexpr void emit(const ColVec<NU, T>& u) {
         applied = u;
         if constexpr (kFeedforward) {
             feedforward = ColVec<NU, T>{};
+        }
+        if constexpr (kCommand) {
+            command = u;
+        }
+    }
+
+    /** @brief The input @p u a track handed over from: the input applied, all of it the law's, and the command the law reports. */
+    constexpr void hand_over(const ColVec<NU, T>& u) {
+        record(u, ColVec<NU, T>{});
+        if constexpr (kCommand) {
+            command = u;
         }
     }
 

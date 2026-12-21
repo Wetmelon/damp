@@ -57,7 +57,7 @@
  *
  * Example: another primary (any SisoLaw) with the design's model
  * @code
- * SmithPredictor smith{ADRCController<1, float>{adrc_design}, sp.as<float>()}; // sp's PID is not used
+ * SmithPredictor smith{ADRC{adrc_design.as<float>()}, sp.as<float>()}; // sp's PID is not used
  * @endcode
  *
  * @see "Closer control of loops with dead time" (Smith, 1957), Chem. Eng. Prog. 53(5)

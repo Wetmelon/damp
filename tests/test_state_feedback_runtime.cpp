@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "damp/backend.hpp"
+#include "damp/controllers/adrc.hpp"
 #include "damp/controllers/detail/state_feedback_core.hpp"
 #include "damp/controllers/lqg.hpp"
 #include "damp/controllers/lqgi.hpp"
@@ -93,6 +94,8 @@ inline constexpr auto kLqgDistLate = design::state_feedback(plant(), kTs, kW, kN
 inline constexpr auto kLqgDistMeasured = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, design::MeasuredDisturbance{kLoad});
 inline constexpr auto kLqgDistRate = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, kRate);
 inline constexpr auto kLqgDistFaded = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, kFade);
+inline constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, kTs);
+inline constexpr auto kAdrcDelayed = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, kTs, design::InputDelay{kTs}, kRate);
 
 template<const auto& kRes>
 using Res = damp::remove_cvref_t<decltype(kRes)>;
@@ -126,18 +129,21 @@ template<typename R>
 concept lqg_takes = requires { LQG{std::declval<const R&>()}; } && runs<decltype(LQG{std::declval<const R&>()})>;
 template<typename R>
 concept lqgi_takes = requires { LQGI{std::declval<const R&>()}; } && runs<decltype(LQGI{std::declval<const R&>()})>;
+template<typename R>
+concept adrc_takes = requires { ADRC{std::declval<const R&>()}; } && runs<decltype(ADRC{std::declval<const R&>()})>;
 
 constexpr int kLQR = 0;
 constexpr int kLQI = 1;
 constexpr int kLQG = 2;
 constexpr int kLQGI = 3;
+constexpr int kADRC = 4;
 
-/// Exactly one of the four names takes @p R, the one @p kind names, and StateFeedback takes it.
+/// Exactly one of the five names takes @p R, the one @p kind names, and StateFeedback takes it.
 template<typename R>
 constexpr bool only(int kind) {
-    const bool takes[] = {lqr_takes<R>, lqi_takes<R>, lqg_takes<R>, lqgi_takes<R>};
+    const bool takes[] = {lqr_takes<R>, lqi_takes<R>, lqg_takes<R>, lqgi_takes<R>, adrc_takes<R>};
     bool       ok = feedback_takes<R>;
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < 5; ++k) {
         ok = ok && (takes[k] == (k == kind));
     }
     return ok;
@@ -347,6 +353,7 @@ static_assert(only<Res<kLqgMeasured>>(kLQG) && only<Res<kLqgRate>>(kLQG) && only
 static_assert(only<Res<kLqgi>>(kLQGI) && only<Res<kLqgiDelayed>>(kLQGI) && only<Res<kLqgiMeasured>>(kLQGI) && only<Res<kLqgiRate>>(kLQGI) && only<Res<kLqgiFaded>>(kLQGI));
 static_assert(only<Res<kLqgDist>>(kLQG) && only<Res<kLqgDistDelayed>>(kLQG) && only<Res<kLqgDistLate>>(kLQG));
 static_assert(only<Res<kLqgDistMeasured>>(kLQG) && only<Res<kLqgDistRate>>(kLQG) && only<Res<kLqgDistFaded>>(kLQG));
+static_assert(only<Res<kAdrc>>(kADRC) && only<Res<kAdrcDelayed>>(kADRC));                       // design::adrc's, an LQG's structure under its own name (#91)
 static_assert(only<Matrix<1, 2>>(kLQR));                                                        // a gain K of its own
 static_assert(!feedback_takes<design::LQRResult<2, 1>> && !lqr_takes<design::LQRResult<2, 1>>); // the bare gain runs on no runtime
 

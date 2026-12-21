@@ -11,7 +11,7 @@
  *
  * The Han–Gao ESO for the SISO chain y⁽ⁿ⁾ = f + b₀ u. It estimates the output, its
  * derivatives, and the lumped disturbance f (model error, load, unknown input). ADRC is
- * this observer plus a PD law that cancels f̂; the observer is the part people run on its
+ * this observer plus state feedback that cancels f̂; the observer is the part people run on its
  * own (a robust differentiator / disturbance estimate without a plant A, B, C).
  *
  * The runtime is the discrete current estimator of Miklosovic, Radke and Gao: the ESO's
@@ -57,7 +57,7 @@ namespace design {
  * @brief Tunes an extended-state observer by its bandwidth ωo and the plant's gain b₀.
  *
  * It is the input of `design::eso`, as in `design::eso<2>({.wo = 40.0, .b0 = 20.0}, Ts)`, and the
- * observer half of the gains `design::adrc` takes (ADRCGains). On a plant,
+ * observer half of the gains `design::adrc` takes (ADRCGains), whose observer has the same poles. On a plant,
  * `design::eso(plant, Ts, ESOGains{.wo = 40.0})`, the order and a `b0` left at 0 are the plant's.
  *
  * @tparam T Scalar type (deduced from wo when the type is named)
@@ -224,13 +224,13 @@ concept ChainPlant = requires { typename chain_plant<P>::scalar; };
 template<typename P>
 using chain_plant_scalar_t = chain_plant<P>::scalar;
 
-/** @brief The order of the plant @p P, 1 or 2; another does not compile. */
+/** @brief The order of the plant @p P of an ESO, 1 or 2; another does not compile. */
 template<typename P>
 consteval bool chain_order_fits() {
     constexpr size_t n = chain_plant<P>::order;
     static_assert(
         n == 1 || n == 2,
-        "An ESO's or an ADRC's order is its plant's, 1 or 2: a StateSpace of one or two states, "
+        "An ESO's order is its plant's, 1 or 2: a StateSpace of one or two states, "
         "or a TransferFunction whose denominator's degree is one or two above its numerator's, "
         "y⁽ⁿ⁾ = f + b₀u with the rest of the plant in f. Reduce a plant of higher order to the chain it acts as at the bandwidth."
     );
@@ -315,7 +315,7 @@ template<typename P, typename Gains>
  *
  * Designs an extended-state observer (ESO), which estimates a plant's output, its derivatives, and the lumped
  * disturbance on it (model error, load, unknown input). It is the Han–Gao observer for the SISO chain
- * y⁽ⁿ⁾ = f + b₀u, with f the disturbance, and needs no plant matrices A, B, C. ADRC is this observer plus a PD law that cancels f̂ (see `design::adrc`). The
+ * y⁽ⁿ⁾ = f + b₀u, with f the disturbance, and needs no plant matrices A, B, C. ADRC is this observer plus state feedback that cancels f̂ (see `design::adrc`). The
  * observer also serves on its own, as a differentiator or a disturbance estimate. The result runs on ESO,
  * `ESO obs{res.as<float>()}` or `Law<kRes, T>`. Its `predict` advances the state, `update` corrects it
  * with the measurement, and `step` does both.
@@ -378,7 +378,7 @@ template<typename P, typename Gains>
  * @see "From PID to Active Disturbance Rejection Control" (Han, 2009), IEEE Transactions on Industrial Electronics 56(3)
  * @see "Discrete implementation and generalization of the extended state observer"
  *      (Miklosovic, Radke & Gao, 2006), ACC: the current discrete ESO and its gains
- * @see design::adrc — this observer plus a PD law that cancels f̂
+ * @see design::adrc — this observer plus state feedback that cancels f̂
  */
 template<size_t NX, typename T, typename... Opts>
 constexpr ESOResult<NX, T> eso(const ESOGains<T>& gains, T Ts, const Opts&... opts) {

@@ -598,7 +598,7 @@ constexpr DOBResult<NX, NX + 1, 1, NQ + 1, T> dob_spec_of(const StateSpace<NX, 1
  * of the disturbance at the plant's input. It forms that estimate from a nominal plant model and a low-pass
  * Q filter, and subtracts it from the command. `design::innovation_dob` is the observer that takes your own
  * model's prediction and no plant, and `design::eso` the extended-state observer (ADRC is that observer
- * plus a PD law). The result runs on DOB, `DOB dob{res.as<float>()}` or `Law<kRes, float>`: each tick
+ * plus state feedback). The result runs on DOB, `DOB dob{res.as<float>()}` or `Law<kRes, float>`: each tick
  * `u = dob.step(y, u_command)`.
  *
  * With d the disturbance at the plant's input,

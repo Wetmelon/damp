@@ -6,6 +6,7 @@
 // design::state_feedback with Poles in the weights' slot and ObserverPoles in place of a
 // KalmanNoise: the placed gain and the placed filter, with every option, on the LQ runtimes.
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <type_traits>
@@ -23,6 +24,7 @@
 #include "damp/design/pole_placement.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/tracked_outputs.hpp"
+#include "damp/estimation/eso.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/math/complex.hpp"
@@ -353,98 +355,70 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         CHECK(within_ulps(handed.K, placed_kalman.K, 64.0));
     }
 
-    TEST_CASE("ADRC is an LQG with a disturbance model on the chain of integrators: its ESO is ObserverPoles at −wo, its PD gain not ZOH-placed") {
-        //! ADRC's observer is the ZOH-discretized ESO in current form, (I − L·C)·Φ, every pole at
-        //! e^{−wo·Ts}; ObserverPoles at −wo on the chain with an InputDisturbance (d in u's units, f = b0·d)
-        //! are the same filter. Its PD gains are the continuous design's (wc, or wc² and 2·wc), so its
-        //! discrete loop has eig(Φ − Γ·K) at 1 − wc·Ts (NX = 1), not e^{−wc·Ts}: Poles at −wc are the
-        //! ZOH-exact gain, and Poles at ADRC's discrete loop poles on the discrete chain are ADRC.
+    TEST_CASE("design::adrc is ESO plus state feedback at the exact image of the bandwidths: its commands against hand-computed poles (#104)") {
+        //! design::adrc's observer is the ZOH-discretized ESO in current form, every pole at e^{−wo·Ts}:
+        //! ObserverPoles at −wo on the chain with an InputDisturbance (d in u's units, f = b0·d). Its gain
+        //! places the sampled loop at e^{−wc·Ts}, the image of −wc, here computed by hand: on the ZOH chain
+        //! k = (1 − λ)/(b0·Ts) for NX = 1, and k1 = (1 − λ)²/(b0·Ts²), k2 = (2(1 − λ) − (1 − λ)²/2)/(b0·Ts)
+        //! for NX = 2, λ = e^{−wc·Ts}. The law, design::eso's ESO ticked with u = K·([r; 0] − ẑ) − f̂/b0,
+        //! gives ADRC's commands.
         constexpr double wc = 8.0;
         constexpr double wo = 40.0;
         constexpr double b0 = 2.5;
         constexpr double Ts = 1e-3;
-        const double     lambda = std::exp(-wo * Ts);
+        const double     m = 1.0 - std::exp(-wc * Ts);
 
         //! NX = 1
         {
-            constexpr StateSpace chain{.A = Matrix{{0.0}}, .B = Matrix<1, 1>{{b0}}, .C = Matrix{{1.0}}};
-            const auto           adrc_res = design::adrc<1>({.wc = wc, .wo = wo, .b0 = b0}, Ts);
+            const auto adrc_res = design::adrc<1>({.wc = wc, .wo = wo, .b0 = b0}, Ts);
             REQUIRE(adrc_res.success);
-            const auto sampled = design::state_feedback(chain, Ts, design::Poles{-wc}, design::ObserverPoles{-wo, -wo}, design::InputDisturbance{});
-            REQUIRE(sampled.success);
-            static_assert(std::is_same_v<decltype(LQG{sampled}), LQG<LqShape{.nx = 1, .nu = 1, .nz = 1, .nd = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1, .nd = 1}, double, detail::HeldObserver<detail::ObserverParts::none>>, double>>);
-            //! The filter is the ESO: M on [y; d] is L on [y; f], d = f / b0.
-            CHECK(sampled.observer.M(0, 0) == doctest::Approx(adrc_res.L(0)).epsilon(1e-12));
-            CHECK(sampled.observer.M(1, 0) * b0 == doctest::Approx(adrc_res.L(1)).epsilon(1e-12));
-            //! The gain is the ZOH-exact one, (1 − e^{−wc·Ts})/(b0·Ts); ADRC's is wc/b0.
-            CHECK(sampled.K(0, 0) == doctest::Approx((1.0 - std::exp(-wc * Ts)) / (b0 * Ts)).epsilon(1e-12));
-            CHECK(adrc_res.Kp / b0 == doctest::Approx(wc / b0).epsilon(1e-15));
-
-            //! Poles at ADRC's discrete loop pole 1 − wc·Ts on the discrete chain: ADRC's commands.
-            const auto chain_d = *discretize(chain, Ts);
-            const auto equal = design::state_feedback(chain_d, design::Poles{1.0 - (wc * Ts)}, design::ObserverPoles{lambda, lambda}, design::InputDisturbance{});
-            REQUIRE(equal.success);
-            CHECK(equal.K(0, 0) == doctest::Approx(adrc_res.Kp / b0).epsilon(1e-12));
-            ADRCController<1, double> adrc{adrc_res};
-            LQG                       law{equal};
-            LQG                       zoh{sampled};
-            double                    x = 0.0;
-            double                    worst = 0.0;
-            double                    apart = 0.0;
-            for (int k = 0; k < 3000; ++k) {
+            const double k = m / (b0 * Ts);
+            CHECK(adrc_res.K(0, 0) == doctest::Approx(k).epsilon(1e-12));
+            ADRC           law{adrc_res};
+            ESO<1, double> eso{design::eso<1>({.wo = wo, .b0 = b0}, Ts)};
+            double         x = 0.0;
+            double         worst = 0.0;
+            for (int k_tick = 0; k_tick < 3000; ++k_tick) {
                 const double y = x;
-                const double r = (k < 1500) ? 1.0 : -0.5;
-                const double u_adrc = adrc.step(r, y);
-                const double u_law = law.step(ColVec<1>{r}, ColVec<1>{y});
-                const double u_zoh = zoh.step(ColVec<1>{r}, ColVec<1>{y});
-                worst = std::max(worst, std::abs(u_law - u_adrc) / (1.0 + std::abs(u_adrc)));
-                apart = std::max(apart, std::abs(u_zoh - u_adrc) / (1.0 + std::abs(u_adrc)));
-                x += b0 * Ts * (u_adrc + ((k > 800) ? 0.4 : 0.0)); // the plant, a load on its input
+                const double r = (k_tick < 1500) ? 1.0 : -0.5;
+                const double u_adrc = law.step(r, y);
+                const auto&  z = eso.step(y);
+                const double u_hand = (k * (r - z[0])) - (z[1] / b0);
+                eso.back_calculate(u_hand);
+                worst = std::max(worst, std::abs(u_hand - u_adrc) / (1.0 + std::abs(u_adrc)));
+                x += b0 * Ts * (u_adrc + ((k_tick > 800) ? 0.4 : 0.0)); // the plant, a load on its input
             }
             CHECK(worst <= 1e-9);
-            CHECK(apart > 1e-4); // the ZOH-placed gain is a different law
         }
 
         //! NX = 2
         {
-            constexpr StateSpace chain{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix<2, 1>{{0.0}, {b0}}, .C = Matrix{{1.0, 0.0}}};
-            const auto           adrc_res = design::adrc<2>({.wc = wc, .wo = wo, .b0 = b0}, Ts);
+            const auto adrc_res = design::adrc<2>({.wc = wc, .wo = wo, .b0 = b0}, Ts);
             REQUIRE(adrc_res.success);
-            const auto sampled = design::state_feedback(chain, Ts, design::Poles{-wc, -wc}, design::ObserverPoles{-wo, -wo, -wo}, design::InputDisturbance{});
-            REQUIRE(sampled.success);
-            for (size_t i = 0; i < 2; ++i) {
-                CHECK(sampled.observer.M(i, 0) == doctest::Approx(adrc_res.L(i)).epsilon(1e-9));
-            }
-            CHECK(sampled.observer.M(2, 0) * b0 == doctest::Approx(adrc_res.L(2)).epsilon(1e-9));
-
-            //! ADRC's discrete loop: eig(Φ − Γ·[wc², 2·wc]/b0) on the ZOH chain.
-            const auto         chain_d = *discretize(chain, Ts);
-            const Matrix<1, 2> K_adrc{{adrc_res.Kp / b0, adrc_res.Kd / b0}};
-            const auto         loop = mat::compute_eigenvalues((chain_d.A - (chain_d.B * K_adrc)));
+            const double k1 = m * m / (b0 * Ts * Ts);
+            const double k2 = ((2.0 * m) - (0.5 * m * m)) / (b0 * Ts);
+            CHECK(adrc_res.K(0, 0) == doctest::Approx(k1).epsilon(1e-9));
+            CHECK(adrc_res.K(0, 1) == doctest::Approx(k2).epsilon(1e-9));
+            constexpr StateSpace chain{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix<2, 1>{{0.0}, {b0}}, .C = Matrix{{1.0, 0.0}}};
+            const auto           chain_d = *discretize(chain, Ts);
+            const auto           loop = mat::compute_eigenvalues((chain_d.A - (chain_d.B * Matrix<1, 2>{{k1, k2}})));
             REQUIRE(loop.success);
-            const Cplx z0 = loop.values[0];
-            const Cplx z1 = loop.values[1];
-            const auto equal = design::state_feedback(chain_d, design::Poles{z0, z1}, design::ObserverPoles{lambda, lambda, lambda}, design::InputDisturbance{});
-            REQUIRE(equal.success);
-            CHECK((equal.K - K_adrc).norm() <= 1e-9 * K_adrc.norm());
-            ADRCController<2, double> adrc{adrc_res};
-            LQG                       law{equal};
-            LQG                       zoh{sampled};
-            ColVec<2>                 x{};
-            double                    worst = 0.0;
-            double                    apart = 0.0;
+            CHECK(loop.values[0].real() == doctest::Approx(1.0 - m).epsilon(1e-6)); // the hand gain's loop: a double pole at λ
+            ADRC           law{adrc_res};
+            ESO<2, double> eso{design::eso<2>({.wo = wo, .b0 = b0}, Ts)};
+            ColVec<2>      x{};
+            double         worst = 0.0;
             for (int k = 0; k < 3000; ++k) {
                 const double y = x[0];
                 const double r = (k < 1500) ? 1.0 : -0.5;
-                const double u_adrc = adrc.step(r, y);
-                const double u_law = law.step(ColVec<1>{r}, ColVec<1>{y});
-                const double u_zoh = zoh.step(ColVec<1>{r}, ColVec<1>{y});
-                worst = std::max(worst, std::abs(u_law - u_adrc) / (1.0 + std::abs(u_adrc)));
-                apart = std::max(apart, std::abs(u_zoh - u_adrc) / (1.0 + std::abs(u_adrc)));
+                const double u_adrc = law.step(r, y);
+                const auto&  z = eso.step(y);
+                const double u_hand = (k1 * (r - z[0])) - (k2 * z[1]) - (z[2] / b0);
+                eso.back_calculate(u_hand);
+                worst = std::max(worst, std::abs(u_hand - u_adrc) / (1.0 + std::abs(u_adrc)));
                 x = (chain_d.A * x) + (chain_d.B * ColVec<1>{u_adrc + ((k > 800) ? 0.4 : 0.0)});
             }
             CHECK(worst <= 1e-9);
-            CHECK(apart > 1e-4);
         }
     }
 

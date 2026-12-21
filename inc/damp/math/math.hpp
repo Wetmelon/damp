@@ -550,7 +550,7 @@ namespace detail {
  *        the smallest normal number in magnitude, so 1/x is finite (at most 2¹²⁶ in float)
  *
  * The test a law's set_gains and its design share where they form a reciprocal once for the tick
- * (ADRC's 1/b₀, a sliding-mode law's 1/φ, RLS's 1/λ): a divisor that is 0, NaN, ±Inf, or subnormal
+ * (a sliding-mode law's 1/φ, RLS's 1/λ): a divisor that is 0, NaN, ±Inf, or subnormal
  * is refused where it is set. It forms no quotient, so constant evaluation, where an overflowing
  * one does not compile, refuses it too.
  */

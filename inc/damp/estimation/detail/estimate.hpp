@@ -123,10 +123,10 @@ inline void fence_in_register(S& v) {
  *
  * | Runtime | x̂ |
  * | ------- | -- |
- * | FixedGainObserver::update (LQG, LQGI, an MPC through a filter) | x̂ |
+ * | FixedGainObserver::update (LQG, LQGI, ADRC, an MPC through a filter) | x̂ |
  * | KalmanFilter, every update (Law<kRes, T>::Recursive) | x̂ |
  * | ExtendedKalmanFilter::update, UnscentedKalmanFilter::update | x̂ |
- * | ESO::update (ADRCController) | ẑ |
+ * | ESO::update | ẑ |
  * | MHE's arrival step with a RecursiveArrival | the arrival prior x̄ |
  * | ErrorStateKalmanFilter::update_innovation | δx |
  * | ESKFOrientationFilter (eskf_apply_field) | the nominal q |

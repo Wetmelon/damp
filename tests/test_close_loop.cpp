@@ -150,10 +150,10 @@ TEST_SUITE("close_loop") {
         }
         SUBCASE("ADRC, first and second order") {
             const auto first = design::adrc<1>(design::ADRCGains<T>{.wc = T{100}, .wo = T{400}, .b0 = T{400}}, Ts);
-            check_siso(lag, first, ADRCController{first});
+            check_siso(lag, first, ADRC{first});
             const auto inertia = damp::as<T>(StateSpace{.A = Matrix{{0.0, 1.0}, {0.0, -5.0}}, .B = Matrix{{0.0}, {300.0}}, .C = Matrix{{1.0, 0.0}}});
             const auto second = design::adrc<2>(design::ADRCGains<T>{.wc = T{40}, .wo = T{200}, .b0 = T{300}}, Ts);
-            check_siso(inertia, second, ADRCController{second});
+            check_siso(inertia, second, ADRC{second});
         }
         SUBCASE("Smith predictor, its delay 2.4 periods") {
             const design::FOPDT<T> model{.K = T{2}, .tau = static_cast<T>(5e-3)};
@@ -716,7 +716,6 @@ TEST_SUITE("close_loop") {
         check(design::pid(design::Parallel{.Kp = 1.0, .Ki = 2.0}, 1e-3));
         check(design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 300.0, .wc = 10.0}, 1e-3));
         check(design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3));
-        check(design::adrc<2>({.wc = 20.0, .wo = 100.0, .b0 = 3.0}, 1e-3));
         check(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 1.0}, 0.05, design::InputDelay<8>{0.2}));
     }
 

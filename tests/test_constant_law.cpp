@@ -690,7 +690,7 @@ TEST_SUITE("The other runtimes on a constexpr design") {
         CHECK(damp::isfinite(deployed.step(ColVec{0.5F}, ColVec{0.1F})[0]));
     }
 
-    TEST_CASE("ADRC: the same commands, its ESO on constants (Law<kRes, T>; Law<kRes, T>::Tunable holds its maps as members)") {
+    TEST_CASE("ADRC: the same commands, its observer on constants (Law<kRes, T>; Law<kRes, T>::Tunable holds its maps as members)") {
         static constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 0.001);
         REQUIRE(kAdrc.success);
         static_assert(sizeof(Law<kAdrc, float>) < sizeof(Law<kAdrc, float>::Dense));

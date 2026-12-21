@@ -142,8 +142,6 @@ static_assert(SisoLaw<PDController<float, Holds::point>, float>);
 static_assert(SisoLaw<SMCController<float>, float>);
 static_assert(SisoLaw<SMCController<double>, double>);
 static_assert(SisoLaw<STSMCController<float>, float>);
-static_assert(SisoLaw<ADRCController<1, float>, float>);
-static_assert(SisoLaw<ADRCController<2, float>, float>);
 static_assert(SisoLaw<SmithPredictor<16, float>, float>);
 static_assert(SisoLaw<SmithPredictor<16, float, SMCController<float>>, float>);
 static_assert(SisoLaw<SwitchedPI, float>);
@@ -152,7 +150,7 @@ static_assert(SisoLaw<kScheduledPi::Law, float> && SisoLaw<kScheduledPi::Dense, 
 // Each holds a move limit beside its actuator limit (#193), as the LQ laws and MPC do.
 static_assert(HoldsMoveLimit<PIDController<float>, float> && HoldsMoveLimit<PController<float>, float> && HoldsMoveLimit<PRController<double, 3>, double>);
 static_assert(HoldsMoveLimit<LeadLagController<float, 2>, float> && HoldsMoveLimit<SMCController<float>, float> && HoldsMoveLimit<STSMCController<float>, float>);
-static_assert(HoldsMoveLimit<ADRCController<2, float>, float> && HoldsMoveLimit<SmithPredictor<16, float>, float> && HoldsMoveLimit<SwitchedPI, float>);
+static_assert(HoldsMoveLimit<SmithPredictor<16, float>, float> && HoldsMoveLimit<SwitchedPI, float>);
 static_assert(HoldsMoveLimit<CascadePI, float>); // the inner law's
 
 // Cascade: not a SisoController (step(r, y_outer, y_inner)); its contract is limits() (the inner law's), track(u, r, y_outer, y_inner), last_command() and valid().
@@ -185,7 +183,6 @@ static_assert(damp::constructible_from<LeadLagController<float, 2>, design::Lead
 static_assert(damp::constructible_from<RepetitiveController<64, float>, design::RepetitiveResult<float, 0>>);
 static_assert(damp::constructible_from<SMCController<float>, design::SMCResult<float>>);
 static_assert(damp::constructible_from<STSMCController<float>, design::STSMCResult<float>>);
-static_assert(damp::constructible_from<ADRCController<2, float>, design::ADRCResult<2, float>>);
 static_assert(damp::constructible_from<ExtremumSeekingController<float>, design::ESCResult<float>>);
 static_assert(damp::constructible_from<SmithPredictor<16, float>, design::SmithPredictorResult<float, 16>>);
 
@@ -220,6 +217,8 @@ inline constexpr auto kRepetitive = design::repetitive({.w0 = 2.0 * kPi * 50.0, 
 inline constexpr auto kSmc = design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01);
 inline constexpr auto kStsmc = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, 1e-3);
 inline constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3);
+inline constexpr auto kAdrc1 = design::adrc<1>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
+inline constexpr auto kAdrcSlewed = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}});
 inline constexpr auto kEsc = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = 2.0 * kPi * 8.0}, 1e-3);
 inline constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, design::InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
 inline constexpr auto kChain = test::chain(kPiLoop, kPidRaw, 0.5);                                              // a composite (#430) of two PIDs
@@ -277,6 +276,9 @@ static_assert(sizeof(Law<kSmith, float>::Tunable) < sizeof(Law<kSmith, float>::D
 static_assert(all_on_contract<kPidRaw> && all_on_contract<kIpd>);
 static_assert(all_on_contract<kPid> && all_on_contract<kPiLoop> && all_on_contract<kPiSlewed> && all_on_contract<kPr> && all_on_contract<kLeadLag>);
 static_assert(all_on_contract<kSmc> && all_on_contract<kStsmc> && all_on_contract<kAdrc> && all_on_contract<kSmith>);
+static_assert(all_on_contract<kAdrc1> && all_on_contract<kAdrcSlewed> && HoldsMoveLimit<Law<kAdrcSlewed, float>::Dense, float>); // ADRC is a SISO law, of any order (#91)
+static_assert(damp::constructible_from<Law<kAdrc, float>::Dense, decltype(kAdrc.as<float>())>);
+static_assert(SisoLaw<SmithPredictor<16, float, Law<kAdrc1, float>::Dense>, float>); // and a Smith predictor's primary
 static_assert(HoldsLimits<Law<kEsc, float>::Tunable> && OptimizerTracking<Law<kEsc, float>::Tunable, float> && ReportsCommand<Law<kEsc, float>::Tunable, float> && ReportsValidity<Law<kEsc, float>::Tunable>);
 static_assert(ReadsLimits<Law<kEsc, float>> && OptimizerTracking<Law<kEsc, float>, float> && ReportsCommand<Law<kEsc, float>, float>);
 static_assert(!HoldsLimits<Law<kEsc, float>>); // its limits are the type's, as its gains are
@@ -741,7 +743,7 @@ TEST_SUITE("Runtime contract") {
         // A few ulps a tick, which a recursion near the unit circle (a resonance, a lag's slow pole,
         // an integrator) carries on: PR's bank and the Smith predictor's PI drift furthest, up to about
         // 2⁷ ulps of the command over the run, in float and in double, with fused multiply-adds or without.
-        // ADRC closes its ESO through its PD, a double pole at e^(−ω_c·Ts) = 0.99, which carries a
+        // ADRC closes its observer through its gain, a double pole at e^(−ω_c·Ts) = 0.99, which carries a
         // rounding for about 1/(ω_c·Ts)² = 10⁴ ticks: about 2¹¹ ulps in float under clang, 2¹⁰ in double.
         const double tol = 1024.0 * static_cast<double>(eps<T>());
         const double adrc_tol = 16.0 * tol;
@@ -1413,9 +1415,9 @@ TEST_SUITE("Runtime contract") {
     TEST_CASE_TEMPLATE("a law default-constructed has no design: not valid(), and its tick commands 0", T, float, double) {
         // Every SISO runtime, and each design's ::Dense.
         CHECK(all_siso_idle<T, PIDController<T>, PIController<T>, PDController<T>, PController<T>, PRController<T>, PRController<T, 3>, LeadLagController<T>, LeadLagController<T, 2>>());
-        CHECK(all_siso_idle<T, SMCController<T>, STSMCController<T>, ADRCController<1, T>, ADRCController<2, T>, SmithPredictor<16, T>, SwitchedController<PIController<T>, PIController<T>, PIController<T>, T>>());
+        CHECK(all_siso_idle<T, SMCController<T>, STSMCController<T>, SmithPredictor<16, T>, SwitchedController<PIController<T>, PIController<T>, PIController<T>, T>>());
         CHECK(all_siso_idle<T, typename Law<kPid, T>::Dense, typename Law<kPiLoop, T>::Dense, typename Law<kPr, T>::Dense, typename Law<kLeadLag, T>::Dense, typename Law<kSmc, T>::Dense>());
-        CHECK(all_siso_idle<T, typename Law<kStsmc, T>::Dense, typename Law<kAdrc, T>::Dense, typename Law<kSmith, T>::Dense>());
+        CHECK(all_siso_idle<T, typename Law<kStsmc, T>::Dense, typename Law<kAdrc, T>::Dense, typename Law<kAdrc1, T>::Dense, typename Law<kSmith, T>::Dense>());
         RepetitiveController<64, T>                  repetitive{};
         typename Law<kRepetitive, T>::Dense          repetitive_dense{};
         ExtremumSeekingController<T>                 esc{};
@@ -1541,7 +1543,7 @@ TEST_SUITE("Runtime contract") {
         CHECK_FALSE(lead_lag.set_gains(damp::as<T>(kLeadLag).gains));
         CHECK_FALSE(smc.set_gains(damp::as<T>(kSmc).gains));
         CHECK_FALSE(stsmc.set_gains(damp::as<T>(kStsmc).gains));
-        CHECK_FALSE(adrc.set_gains(damp::as<T>(kAdrc).gains));
+        CHECK_FALSE(adrc.set_gains(damp::as<T>(kAdrc).K)); // K is part of it, as of an LQG: a design installs the rest
         CHECK_FALSE(esc.set_gains(damp::as<T>(kEsc).gains));
         CHECK_FALSE(pr.valid());
         CHECK_FALSE(lead_lag.valid());

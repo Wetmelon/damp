@@ -26,6 +26,15 @@
 namespace damp {
 
 /**
+ * @brief Names the design an LQ law comes from, which picks the name that runs it: `LQR`, `LQI`,
+ *        `LQG`, and `LQGI` run `design::state_feedback`'s, and `ADRC` runs `design::adrc`'s.
+ */
+enum class LqFamily : uint8_t {
+    state_feedback, ///< design::state_feedback: LQR, LQI, LQG, or LQGI, by its options
+    adrc,           ///< design::adrc: ADRC, which reports its last command as every SISO law does
+};
+
+/**
  * @brief Names the sizes of an LQ law and what it holds beyond its gains: the shape of a
  *        `design::StateFeedbackResult` and of the `StateFeedback` that runs it.
  *
@@ -52,6 +61,9 @@ struct LqShape {
     size_t nyp{0};             ///< The operating point's outputs, the plant's ny, for a design about one (0: none)
     size_t nc{1};              ///< The demand limit's caps: 1 for a DemandLimit or none, more for nested DemandLimits
     Holds  parts{Holds::none}; ///< What the law holds beyond its gains: `Holds::handover`, the fade of the mismatch after a track (a Handover)
+
+    /** @brief The design it comes from: `LqFamily::adrc` for design::adrc's, which only ADRC runs, else design::state_feedback's. */
+    LqFamily family{LqFamily::state_feedback};
 
     /** @brief The law's model: the plant's states, then the input delay states. */
     [[nodiscard]] constexpr size_t nxl() const { return nx + (nid * nu); }

@@ -12,7 +12,7 @@
  * design::state_feedback(plant, [Ts,] spec, opts...) (state_feedback.hpp) → StateFeedbackResult
  * → StateFeedback, whichever options the design took. LQR, LQI, LQG, and LQGI (lqr.hpp, lqi.hpp,
  * lqg.hpp, lqgi.hpp) name what the options produce: each is an alias of StateFeedback that takes
- * only its own kind of design.
+ * only its own kind of design. ADRC (adrc.hpp) is the alias that runs design::adrc's.
  */
 
 #include "damp/backend.hpp"
@@ -69,6 +69,7 @@ namespace damp {
  * | an estimator (a `KalmanNoise`, `ObserverPoles`, or an `ObserverGain`) | `LQG` | the reading y | none, or the tracked outputs with a `TrackedOutputs` |
  * | an estimator and a disturbance model | `LQG` | y | the tracked outputs, held without offset through the target under d̂ |
  * | an estimator and an `IntegralAction` | `LQGI` | y | the tracked outputs, each integrated one held without offset |
+ * | `design::adrc`'s: placed poles on a chain of integrators, its estimator on [x; d] | `ADRC` | y | the output, held without offset through the target under d̂ |
  *
  * A `MeasuredDisturbance`, an `InputDelay`, an `OutputDelay` (with an estimator), `ActuatorLimits`,
  * `ActuatorRateLimits`, a `DemandLimit`, or a `Handover` adds to any kind and leaves it that kind.
@@ -184,6 +185,7 @@ namespace damp {
  * | `predict()` | the time update with the input applied: the integrators, the estimator, and the delay states | Always |
  * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff | Always |
  * | `applied()` | the input the next `predict()` uses: the last command, or the one `back_calculate` recorded after it | A law that keeps it: with integrators, an estimator, or delay states |
+ * | `last_command()` | the command of the last `control()` or `step()`, or the input the last `track()` handed over from, as every SISO law reports it | `ADRC` |
  * | `limits()`, `set_limits(lim)` | the limits in force (`design::StateFeedbackLimits`); changes them at run time. Refused (false, nothing changed) for an end that is NaN or ±Inf, a lower end above its upper one, or a demand limit this law cannot hold, and on a `::Tunable` for a limit its design left out | `limits()` always, `set_limits` except on a `Law<kRes, T>` |
  * | `gains()` | the gain K in force, dense, by value | Always |
  * | `set_gains(K)` | retunes K alone, and recomputes the integrators' anti-windup maps from it. Refused for an entry that is not finite, a K whose maps cannot be formed, on a `::Tunable` for a nonzero where the design has an exact 0, and on a law that is not `valid()` unless K is all it runs on | Except on a `Law<kRes, T>` |
@@ -263,6 +265,7 @@ struct StateFeedback
     using Core::back_calculate;
     using Core::disturbance_estimate;
     using Core::gains;
+    using Core::last_command;
     using Core::limits;
     using Core::operating_point;
     using Core::predict;
@@ -348,10 +351,11 @@ struct law_family<design::StateFeedbackResult<S, U, Observer>> {
 
 /** @brief The kinds of LQ design, each named by the alias of StateFeedback that runs it. */
 enum class LQKind : unsigned char {
-    lqr, ///< No filter, no integrators
-    lqi, ///< Integrators, no filter
-    lqg, ///< A filter and no integrators, with or without a disturbance model
-    lqgi ///< A filter and integrators
+    lqr,  ///< No filter, no integrators
+    lqi,  ///< Integrators, no filter
+    lqg,  ///< A filter and no integrators, with or without a disturbance model
+    lqgi, ///< A filter and integrators
+    adrc  ///< design::adrc's (LqFamily::adrc)
 };
 
 /** @brief The sizes and the kind of an LQ design @p R, for the refusals of its alias (none for other types). */
@@ -367,7 +371,9 @@ struct lq_design_of<design::StateFeedbackResult<S, U, Observer>> {
     static constexpr LqShape shape = S; ///< Its sizes and parts
 
     /** @brief The alias that runs it. */
-    static constexpr LQKind kind = !runs_filter<Est> ? (S.ni > 0 ? LQKind::lqi : LQKind::lqr) : (S.ni > 0 ? LQKind::lqgi : LQKind::lqg);
+    static constexpr LQKind kind = (S.family == LqFamily::adrc) ? LQKind::adrc
+                                 : !runs_filter<Est>            ? (S.ni > 0 ? LQKind::lqi : LQKind::lqr)
+                                                                : (S.ni > 0 ? LQKind::lqgi : LQKind::lqg);
 };
 
 /** @brief The refusal of a design @p R of another kind by the alias of `Kind`: its message names the options that make a design that kind. */
@@ -392,6 +398,10 @@ consteval bool refuse_lq_kind() {
                       "LQGI law{res}: res is not an LQGI's design, which has an IntegralAction{.Q = ...} and a filter, a KalmanNoise, ObserverPoles or "
                       "an ObserverGain, among design::state_feedback's options. Give it both, or deploy it as StateFeedback law{res}, which runs every "
                       "kind.");
+    } else if constexpr (Kind == LQKind::adrc) {
+        static_assert(sizeof(R) == 0,
+                      "ADRC law{res}: res is not design::adrc's. Deploy a design::state_feedback design by its kind's name (LQR, LQI, LQG or LQGI) or as "
+                      "StateFeedback law{res}.");
     }
     return true;
 }
@@ -440,9 +450,9 @@ using refused_lq_filter = FixedGainObserver<lq_filter_shape<S>, U>;
 
 /**
  * @brief The shape of a refused design's law of the alias of @p Kind: the design's @p s, with no
- *        integrators and no held outputs for LQR and LQG, and for LQI and LQGI the design's
+ *        integrators and no held outputs for LQR, LQG, and ADRC, and for LQI and LQGI the design's
  *        integrators, at least one, each on a held output; with no disturbance states, as its
- *        filter (refused_lq_filter) has none.
+ *        filter (refused_lq_filter) has none, and of the family the alias runs.
  */
 template<LQKind Kind>
 [[nodiscard]] consteval LqShape refused_lq_shape(LqShape s) {
@@ -452,12 +462,13 @@ template<LQKind Kind>
     s.nz = integral ? ni : 0;
     s.nd = 0;
     s.nc = 1; // the refusal's store holds one cap (LQKindRefused)
+    s.family = (Kind == LQKind::adrc) ? LqFamily::adrc : LqFamily::state_feedback;
     return s;
 }
 
 } // namespace detail
 
-// `LQR law{res}`, `LQI`, `LQG`, and `LQGI` of a design of another kind: a law of that
+// `LQR law{res}`, `LQI`, `LQG`, `LQGI`, and `ADRC` of a design of another kind: a law of that
 // alias's shape on the store detail::LQKindRefused, which refuses it in words. Each guide is less
 // specialized than the design's own, which StateFeedback law{res} and the alias of the design's
 // own kind take; each deduces through one alias only.
@@ -493,5 +504,13 @@ StateFeedback(const R&) -> StateFeedback<
     detail::refused_lq_filter<detail::lq_design_of<R>::shape, typename detail::lq_design_of<R>::Scalar>,
     typename detail::lq_design_of<R>::Scalar,
     detail::LQKindRefused<R, detail::LQKind::lqgi>>;
+
+/** @brief ADRC law{res} of a design::state_feedback design: refused, naming the aliases that run it. */
+template<detail::lq_design_not_of<detail::LQKind::adrc> R>
+StateFeedback(const R&) -> StateFeedback<
+    detail::refused_lq_shape<detail::LQKind::adrc>(detail::lq_design_of<R>::shape),
+    detail::refused_lq_filter<detail::lq_design_of<R>::shape, typename detail::lq_design_of<R>::Scalar>,
+    typename detail::lq_design_of<R>::Scalar,
+    detail::LQKindRefused<R, detail::LQKind::adrc>>;
 
 } // namespace damp
