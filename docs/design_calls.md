@@ -108,6 +108,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `Harmonics` |  | ✓ |  |  |  |  |  |  |  |
 | `BinomialFilter` |  |  |  | ✓ |  |  |  |  |  |
 | `OperatingPoint` | ✓ |  |  |  |  |  |  |  | ✓ |
+| `Require` | ✓ |  |  |  |  |  | ✓ |  |  |
 <!-- /option-matrix -->
 
 - `smith_predictor`'s column is the list of its primary's `design::pid` but the `InputDelay`, which is its own positional argument, and the `Handover`; its four-argument form forwards the rest to `design::pid`. Its `OperatingPoint` is the `FOPDT`'s, `{.u, .y}`, which a primary given as gains runs about too.
@@ -138,6 +139,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `QPIterations` |  | ✓ |
 | `InitialEstimate` | ✓ | ✓ |
 | `OperatingPoint` | ✓ | ✓ |
+| `Require` | ✓ | ✓ |
 
 - ¹ At most one of `KalmanNoise`, a pole-placed filter's error poles, and `ObserverGain` per call.
 <!-- /option-matrix -->
@@ -163,6 +165,18 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 - `close_loop(plant, inner, opts...)` takes no `Ts`: the period is the inner law's, and the model's that times the `InnerTicks`, a count.
 - The model it returns is a discrete plant: the outer design takes it without a `Ts`, `pid(model, rule, opts...)`, `state_feedback(model, spec, opts...)`, or `mpc<NP, NC>(model, cost, opts...)`.
 - `TrackedOutputs` names the output a single-loop inner law (a PID, a PR, a lead-lag, an ADRC, a Smith predictor) reads on a plant with several. A law on the measured state takes none.
+
+### Loop margins
+
+<!-- option-matrix: loop_margins -->
+| Option | `loop_margins` |
+| --- | --- |
+| `InputDelay` | ✓ |
+| `OutputDelay` | ✓ |
+<!-- /option-matrix -->
+
+- `loop_margins(plant, res, opts...)` takes no `Ts`: the period is the law's. Give it the delays the law's design took; a law on the measured state that misses an `InputDelay` does not compile.
+- `Require` is an option of the designs above (`pid` on a plant or a transfer function, `state_feedback`, `adrc` on a plant, `mpc`), which return their result with its `margins` (`WithMargins`); `pid` on an `FOPDT`, an `Ultimate`, or gains given, and `adrc` without a plant, refuse it at compile time.
 
 ### Model inverses
 
@@ -254,6 +268,7 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | [`design::state_feedback`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `state_feedback(plant, kTs, spec, opts...)` | `StateFeedback` (`LQR`, `LQI`, `LQG`, `LQGI`) | [controllers/state_feedback.hpp](../inc/damp/controllers/state_feedback.hpp), [controllers/state_feedback_runtime.hpp](../inc/damp/controllers/state_feedback_runtime.hpp) |
 | [`design::mpc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `mpc<NP, NC>(plant, kTs, cost, opts...)` | `MPC` | [controllers/mpc.hpp](../inc/damp/controllers/mpc.hpp) |
 | [`design::close_loop`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `close_loop(plant, inner, opts...)` | none: a `ClosedLoopModel`, the plant of an outer design | [design/close_loop.hpp](../inc/damp/design/close_loop.hpp) |
+| [`design::loop_margins`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `loop_margins(plant, res, opts...)` | none: a `LoopMarginsResult`, the margins at each plant input | [design/margins.hpp](../inc/damp/design/margins.hpp) |
 | [`design::state_feedforward`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `state_feedforward(plant, kTs, opts...)` | `StateFeedforward` | [design/model_inverse.hpp](../inc/damp/design/model_inverse.hpp) |
 | [`design::output_inverse`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `output_inverse<NP>(plant, kTs, opts...)` | `OutputInverse` | [design/model_inverse.hpp](../inc/damp/design/model_inverse.hpp) |
 | [`design::observer`](../REFERENCE.md#observers--estimators) | `observer(plant, kTs, spec, opts...)` | `FixedGainObserver`; with a noise also `KalmanFilter` (`Law<kRes, T>::Recursive`) | [estimation/observer.hpp](../inc/damp/estimation/observer.hpp), [estimation/fixed_gain_observer.hpp](../inc/damp/estimation/fixed_gain_observer.hpp) |

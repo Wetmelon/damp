@@ -166,7 +166,7 @@ TEST_SUITE("Loop margins") {
         //! The same loop for the host: the plant held over each period, and the PI's response to y, negated.
         const auto sampled = discretize(StateSpace<3, 1, 1, double>{.A = damp::as<double>(plant.A), .B = damp::as<double>(plant.B), .C = damp::as<double>(plant.C)}, static_cast<double>(kTs));
         REQUIRE(sampled.success);
-        const auto block = damp::as<double>(res).to_state_space();
+        const auto                        block = damp::as<double>(res).to_state_space();
         const StateSpace<2, 1, 1, double> on_y{.A = block.A, .B = -mat::block<2, 1>(block.B, 0, 1), .C = block.C, .D = -mat::block<1, 1>(block.D, 0, 1), .Ts = block.Ts};
         const auto                        L = *series(sampled.sys, on_y);
         const auto                        summary = analysis::loop_metrics(L, analysis::geomspace(1e-4, std::numbers::pi / static_cast<double>(kTs), 200000));
@@ -238,15 +238,15 @@ TEST_SUITE("Loop margins") {
     }
 
     TEST_CASE_TEMPLATE("Require on every family: an LQR, an LQI, an LQG, an ADRC, and an MPC's unconstrained loop, each the free function's margins", T, float, double) {
-        constexpr T                      kTs = static_cast<T>(0.01);
-        const StateSpace<2, 1, 1, T>     plant{.A = Matrix<2, 2, T>{{T{0}, T{1}}, {T{0}, T{-1}}}, .B = Matrix<2, 1, T>{{T{0}}, {T{1}}}, .C = Matrix<1, 2, T>{{T{1}, T{0}}}};
-        const auto                       cost = design::LQRCost<2, 1, T>{.Q = Matrix<2, 2, T>::identity(), .R = Matrix<1, 1, T>{{T{1}}}};
-        const design::Require            req{.phase_margin = 30, .gain_margin_db = 3};
-        const auto                       lqr = design::state_feedback(plant, kTs, cost, req);
-        const auto                       lqi = design::state_feedback(plant, kTs, cost, design::IntegralAction{.Q = T{1}}, req);
-        const auto                       lqg = design::state_feedback(plant, kTs, cost, design::KalmanNoise{.Q = Matrix<2, 2, T>::identity(), .R = Matrix<1, 1, T>{{static_cast<T>(0.01)}}}, req);
-        const auto                       adrc = design::adrc(TransferFunction<1, 3, T>{.num = {T{20}}, .den = {static_cast<T>(0.05), T{1}, T{0}}}, static_cast<T>(1e-3), design::ADRCGains{.wc = T{10}, .wo = T{50}}, req);
-        const auto                       mpc = design::mpc<10, 3>(plant, kTs, design::MPCCost{.Qy = Matrix<1, 1, T>{{T{2}}}, .Rdu = Matrix<1, 1, T>{{static_cast<T>(1.6)}}, .Ru = Matrix<1, 1, T>{{static_cast<T>(0.1)}}}, req);
+        constexpr T                  kTs = static_cast<T>(0.01);
+        const StateSpace<2, 1, 1, T> plant{.A = Matrix<2, 2, T>{{T{0}, T{1}}, {T{0}, T{-1}}}, .B = Matrix<2, 1, T>{{T{0}}, {T{1}}}, .C = Matrix<1, 2, T>{{T{1}, T{0}}}};
+        const auto                   cost = design::LQRCost<2, 1, T>{.Q = Matrix<2, 2, T>::identity(), .R = Matrix<1, 1, T>{{T{1}}}};
+        const design::Require        req{.phase_margin = 30, .gain_margin_db = 3};
+        const auto                   lqr = design::state_feedback(plant, kTs, cost, req);
+        const auto                   lqi = design::state_feedback(plant, kTs, cost, design::IntegralAction{.Q = T{1}}, req);
+        const auto                   lqg = design::state_feedback(plant, kTs, cost, design::KalmanNoise{.Q = Matrix<2, 2, T>::identity(), .R = Matrix<1, 1, T>{{static_cast<T>(0.01)}}}, req);
+        const auto                   adrc = design::adrc(TransferFunction<1, 3, T>{.num = {T{20}}, .den = {static_cast<T>(0.05), T{1}, T{0}}}, static_cast<T>(1e-3), design::ADRCGains{.wc = T{10}, .wo = T{50}}, req);
+        const auto                   mpc = design::mpc<10, 3>(plant, kTs, design::MPCCost{.Qy = Matrix<1, 1, T>{{T{2}}}, .Rdu = Matrix<1, 1, T>{{static_cast<T>(1.6)}}, .Ru = Matrix<1, 1, T>{{static_cast<T>(0.1)}}}, req);
         REQUIRE(lqr.success);
         REQUIRE(lqi.success);
         REQUIRE(lqg.success);
@@ -261,11 +261,11 @@ TEST_SUITE("Loop margins") {
     }
 
     TEST_CASE("a constexpr design checks its margins at compile time and deploys as its result, which pays nothing without a Require") {
-        constexpr double         kTs = 0.01;
-        static constexpr auto    kPlant = cubic(3.0, 2.0, 0.0);
-        static constexpr auto    kRule = design::LoopShape{.wc = 0.2, .phase_margin = 60.0, .mode = PIDMode::PI};
-        static constexpr auto    kChecked = design::pid(kPlant, kTs, kRule, design::Require{.phase_margin = 45, .gain_margin_db = 6});
-        static constexpr auto    kPlain = design::pid(kPlant, kTs, kRule);
+        constexpr double      kTs = 0.01;
+        static constexpr auto kPlant = cubic(3.0, 2.0, 0.0);
+        static constexpr auto kRule = design::LoopShape{.wc = 0.2, .phase_margin = 60.0, .mode = PIDMode::PI};
+        static constexpr auto kChecked = design::pid(kPlant, kTs, kRule, design::Require{.phase_margin = 45, .gain_margin_db = 6});
+        static constexpr auto kPlain = design::pid(kPlant, kTs, kRule);
         static_assert(kChecked);
         static_assert(kChecked.margins.phase_margin > 45.0);
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(kPlain)>, design::PIDResult<double>>); // no Require: the result as it was

@@ -444,6 +444,8 @@ namespace design {
  *   where the model moves.
  * - `output_offset`: the plant is a linearization without an `OperatingPoint` whose output at the
  *   origin, `h(0, 0)`, is not 0. The law, about no point, would take that offset for a deviation.
+ * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
+ *   `Require` field out of its domain is `invalid_parameter`.
  *
  * @par Algorithm
  * The QP is condensed on the model augmented with the held input and the disturbance, the state the
@@ -563,6 +565,8 @@ template<size_t NP, size_t NC, PlantModel P, typename Cost = detail::Unspelled, 
  * - `non_finite_model`: an entry of the plant that is not finite.
  * - `bad_weights`: a weight that is not finite once the plant is sampled.
  * - `not_converged`: the plant does not discretize, since the model overflows within one period.
+ * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
+ *   `Require` field out of its domain is `invalid_parameter`.
  *
  * @par Algorithm
  * Each period's integral is a quadratic form in the state, the input, the disturbance, and the

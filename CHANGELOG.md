@@ -9,6 +9,11 @@ and [known limitations](docs/known_limitations.md)).
 
 ## [Unreleased]
 
+### Added
+
+- `design::loop_margins(plant, res)` measures any linear law's loop on its plant, broken at each plant input: the gain, phase, and delay margins, the peak sensitivity Ms, the balanced disk margin, and the bandwidth, on a fixed grid that runs on the device as well as at compile time (#89).
+- `design::Require{.phase_margin, .gain_margin_db, .delay_margin, .Ms, .disk_margin}` on `design::pid` (on a plant or a transfer function), `design::state_feedback`, `design::adrc` (on a plant), and `design::mpc` refuses a design whose loop misses a margin with the new `DesignStatus::margins_not_met`, so `static_assert(kRes)` fails when a plant change erodes them; the result carries the margins as `margins`, and a design without it computes nothing (#89).
+
 ## [0.7.0] — 2026-12-21
 
 0.7.0 gives the LQ laws, the linear filters, the MPC, and the MHE one shape value each in place of a positional size list, moves `Law` to `damp/law.hpp`, and adds `BrysonWeights`, the PID about an operating point, an `InitialEstimate` on every estimator, and float filters that settle to their DC gain. Most breaks change only how a runtime type is written out: [docs/migrating_0.7.md](docs/migrating_0.7.md) lists each.

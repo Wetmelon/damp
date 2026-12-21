@@ -422,6 +422,8 @@ constexpr ADRCResult<NX, T> adrc(const ADRCGains<T>& gains, T Ts, const Opts&...
  *   below its states (a feedthrough, or @f$C A^k B \neq 0@f$ for @f$k < n - 1@f$), so that it gives
  *   no @f$b_0@f$.
  * - `not_stabilizable`: the law does not hold the plant sampled at `Ts`.
+ * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
+ *   `Require` field out of its domain is `invalid_parameter`.
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
     requires detail::ChainPlant<P>

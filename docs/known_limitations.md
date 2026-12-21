@@ -13,6 +13,7 @@ During 0.x, a release may rename or change the API with no deprecation cycle (se
 | Limits and anti-windup | One contract for every law, with the gaps [below](#limits-and-anti-windup) |
 | A large operating point in float | A `float` reading that is far from 0, compared with the resolution the loop needs, has lost that resolution before the law sees it: [below](#a-large-operating-point-in-float) |
 | NaN and ±Inf | A parameter that is not finite is refused. On a tick, a filter refuses a reading that is not finite, and a law checks nothing else: [below](#nan-and-inf) |
+| Loop margins | Read on a fixed grid, loop-at-a-time at the plant's inputs, with the device cost [below](#loop-margins) |
 | A rest point's drift | Checked against the rounding of the terms of `ẋ`, or against a `RestTolerance` you state. Terms that cancel at the point are not measured: [below](#a-rest-points-drift) |
 
 ## No C++ standard headers
@@ -94,6 +95,12 @@ All laws share one contract ([guide](guide.md#limits-and-anti-windup)), with the
 A law or a filter designed about an operating point loses no precision beyond that of the reading itself. [`OperatingPoint`](../inc/damp/systems/operating_point.hpp) explains how.
 
 The limit is the reading. A `float` near `y_op` has already lost about half an ulp of `y_op` before Damp sees it. At `y_op = 300` that is `1.5e-5`, which is harmless. For a raw encoder count near `1e7` it is `0.5` count, and for a timestamp in seconds since boot it grows with the uptime. No subtraction recovers it. Take the reading relative to a nearby reference before it becomes a `float` (an integer count difference, or the wrap of `EncoderTracker`), or deploy that law in `double`.
+
+## Loop margins
+
+`design::loop_margins` and `design::Require` read the margins on 256 frequencies over eight decades below the Nyquist frequency, each crossing and peak refined in at most 48 steps. A resonance narrower than the grid's spacing (32 points a decade, a mode damped below about 0.03) can hide between two points, so Ms can read low and the disk margin high there; on the host, `analysis::norm_hinf` and `analysis::disk_margin` find the peak to a tolerance. A MIMO law's margins are loop-at-a-time, each input with the others closed: the simultaneous margin, a μ problem, is not computed. A `Require` needs the plant: a `design::pid` on an `FOPDT` or an `Ultimate`, gains you give, and a `design::adrc` without a plant refuse it at compile time, and `design::lead_lag`, `pr`, and `smith_predictor` do not take it yet (`design::loop_margins` measures them).
+
+On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins` of a PI on a two-state plant in `float` links about 13 KB of flash for the grid, the refinement, and the complex solves, and about 35 KB for the closed loop's stability check, its eigenvalues, which a design's certificate already links; its peak stack is 2.3 KB, in the stability check. It evaluates the loop about 310 times, two small complex solves each: 53 µs on a desktop x86 core, an estimated few milliseconds on a 168 MHz Cortex-M4F (not measured on hardware). At compile time, a `Require` on a `constexpr` PID or LQR of three states adds under 0.1 s to g++ 14's time, and about 0.4 s on an LQG.
 
 ## A rest point's drift
 

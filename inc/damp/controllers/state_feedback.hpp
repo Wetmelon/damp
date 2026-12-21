@@ -644,6 +644,8 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   (`LinearizationResult::drift`). The law would hold `x_op` with `u_op`, where the model moves.
  * - `output_offset`: the plant is a linearization without an `OperatingPoint` whose output at the
  *   origin, `h(0, 0)`, is not 0. The law, about no point, would take that offset for a deviation.
+ * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
+ *   `Require` field out of its domain is `invalid_parameter`.
  *
  * @par Algorithm
  * The LQ gain solves the algebraic Riccati equation on the law's model: the plant, then the delay
@@ -729,6 +731,8 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  * - `bad_weights`: the weights, sampled with the plant, as on a discrete plant. A singular `R`,
  *   `R = 0` included, is taken: the sampled cost weighs the input through `Q` over the period.
  * - `not_converged`: the model overflows within one sample period.
+ * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
+ *   `Require` field out of its domain is `invalid_parameter`.
  *
  * @note Compare with MATLAB®'s `lqrd(sys, Q, R, Ts)` (`matlab::lqrd`), `place(A, B, exp(p·Ts))` on
  *       `c2d(sys, Ts)`, and `lqgreg(kest, K)` on `c2d(sys, Ts)`.

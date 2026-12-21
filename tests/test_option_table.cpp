@@ -136,7 +136,7 @@ static_assert(takes_exactly<detail::lead_lag_options, kind::ActuatorLimits, kind
 static_assert(takes_exactly<detail::repetitive_options, kind::RobustnessFilter>);                                                         // repetitive: its robustness filter; an add-on, clamped with its law
 static_assert(takes_exactly<detail::smc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<detail::stsmc_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
-static_assert(takes_exactly<detail::adrc_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::Require>); // a Require on the form with a plant alone
+static_assert(takes_exactly<detail::adrc_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::Require>);                                                                                    // a Require on the form with a plant alone
 static_assert(takes_exactly<detail::esc_options, kind::ActuatorLimits, kind::OperatingPointLimits>);                                                                                                  // esc, esc_mppt: an ActuatorRateLimits is refused with its own message (the dither)
 static_assert(takes_exactly<detail::smith_predictor_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::OperatingPoint>); // its primary's design::pid's, the InputDelay positional
 

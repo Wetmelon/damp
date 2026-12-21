@@ -1163,6 +1163,8 @@ pid(const Ultimate<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, con
  *   stable on the modes the plant's output shows, or a mode the output does not show grows. A hidden
  *   mode that only integrates is not refused, such as the angle behind a speed reading, because the
  *   law does not move it.
+ * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
+ *   `Require` field out of its domain is `invalid_parameter`.
  *
  * @par Algorithm
  * `LoopShape` chooses the law's response at the crossover, with the derivative filter inside the fit:
@@ -1203,17 +1205,14 @@ pid(const Ultimate<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, con
 template<PlantModel P, typename Rule, typename... Opts>
 [[nodiscard]] constexpr detail::required_t<detail::pid_plant_result_t<P, Opts...>, detail::plant_inputs<P>, detail::plant_scalar_t<P>, Opts...>
 pid(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const Rule& rule, const Opts&... opts) {
-    return detail::required(detail::plant_of(plant), detail::pid_on_plant(
-        plant,
-        [&](const auto& sys) {
+    return detail::required(detail::plant_of(plant), detail::pid_on_plant(plant, [&](const auto& sys) {
         using Result = detail::pid_result_t<detail::plant_scalar_t<P>, detail::NoPoint, Opts...>;
         if (const DesignStatus st = detail::plant_status(sys, Ts, detail::Domain::sampled); st != DesignStatus::ok) {
             return detail::refused<Result>(st);
         }
         return Result{detail::pid_of(sys, Ts, rule, opts...)};
-    },
-        opts...
-    ), opts...);
+    }, opts...),
+                            opts...);
 }
 
 /**
@@ -1245,6 +1244,8 @@ pid(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const R
  * - `not_stabilizable`: the loop `LoopShape` fits is not stable on the modes the plant's output shows,
  *   or a mode the output does not show grows. A hidden mode that only integrates is not refused, such
  *   as a motor's angle behind a closed current loop whose outer law reads the speed.
+ * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
+ *   `Require` field out of its domain is `invalid_parameter`.
  *
  * @par Algorithm
  * `LoopShape`'s fit is the same, with the law and the plant on the unit circle,
@@ -1260,17 +1261,14 @@ template<PlantModel P, typename Rule, typename... Opts>
     requires(!damp::is_arithmetic_v<Rule>)
 [[nodiscard]] constexpr detail::required_t<detail::pid_plant_result_t<P, Opts...>, detail::plant_inputs<P>, detail::plant_scalar_t<P>, Opts...>
 pid(const P& plant, const Rule& rule, const Opts&... opts) {
-    return detail::required(detail::plant_of(plant), detail::pid_on_plant(
-        plant,
-        [&](const auto& sys) {
+    return detail::required(detail::plant_of(plant), detail::pid_on_plant(plant, [&](const auto& sys) {
         using Result = detail::pid_result_t<detail::plant_scalar_t<P>, detail::NoPoint, Opts...>;
         if (const DesignStatus st = detail::plant_status(sys, sys.Ts, detail::Domain::plant); st != DesignStatus::ok) {
             return detail::refused<Result>(st);
         }
         return Result{detail::pid_of(detail::SampledPlant{sys}, sys.Ts, rule, opts...)};
-    },
-        opts...
-    ), opts...);
+    }, opts...),
+                            opts...);
 }
 
 /**
@@ -1297,6 +1295,8 @@ pid(const P& plant, const Rule& rule, const Opts&... opts) {
  * @par Errors
  * - `non_finite_model`: a coefficient is not finite.
  * - `invalid_parameter`: a transfer function whose leading denominator coefficient is 0.
+ * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
+ *   `Require` field out of its domain is `invalid_parameter`.
  */
 template<size_t NN, size_t ND, typename T, typename Rule, typename... Opts>
 [[nodiscard]] constexpr detail::required_t<detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>, 1, T, Opts...>

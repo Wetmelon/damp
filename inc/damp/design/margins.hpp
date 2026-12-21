@@ -57,12 +57,12 @@ namespace damp::design {
  * negative, is refused with DesignStatus::invalid_parameter.
  */
 struct Require {
-    using option_kind = kind::Require;                 ///< Design option kind
-    double phase_margin{0};                            ///< Smallest phase margin [deg], in [0, 180); default 0 asks for none
-    double gain_margin_db{0};                          ///< Smallest gain margin [dB], the gain rising and falling alike, ≥ 0; default 0 asks for none
-    double delay_margin{0};                            ///< Smallest delay margin [s], the extra delay the loop holds, ≥ 0; default 0 asks for none
-    double Ms{damp::numeric_limits<double>::max()};    ///< Largest peak sensitivity max|S|, linear, > 0 (1.4 to 2 is usual); default: none
-    double disk_margin{0};                             ///< Smallest balanced disk margin α, ≥ 0 (gain and phase varying together); default 0 asks for none
+    using option_kind = kind::Require;              ///< Design option kind
+    double phase_margin{0};                         ///< Smallest phase margin [deg], in [0, 180); default 0 asks for none
+    double gain_margin_db{0};                       ///< Smallest gain margin [dB], the gain rising and falling alike, ≥ 0; default 0 asks for none
+    double delay_margin{0};                         ///< Smallest delay margin [s], the extra delay the loop holds, ≥ 0; default 0 asks for none
+    double Ms{damp::numeric_limits<double>::max()}; ///< Largest peak sensitivity max|S|, linear, > 0 (1.4 to 2 is usual); default: none
+    double disk_margin{0};                          ///< Smallest balanced disk margin α, ≥ 0 (gain and phase varying together); default 0 asks for none
 };
 
 /**
@@ -110,9 +110,9 @@ struct LoopMargins {
  */
 template<size_t N, typename T = double>
 struct [[nodiscard]] LoopMarginsResult : LoopMargins<T> {
-    damp::array<LoopMargins<T>, N> channel{};                    ///< The margins at each plant input, the other loops closed
-    bool                           stable{false};                ///< The closed loop is stable, but for a mode the law's readings do not show that is at rest
-    bool                           success{false};               ///< status == DesignStatus::ok
+    damp::array<LoopMargins<T>, N> channel{};                           ///< The margins at each plant input, the other loops closed
+    bool                           stable{false};                       ///< The closed loop is stable, but for a mode the law's readings do not show that is at rest
+    bool                           success{false};                      ///< status == DesignStatus::ok
     DesignStatus                   status{DesignStatus::not_converged}; ///< ok, or why the margins were not computed
 
     /** @brief True when the margins were computed (success). */
@@ -147,9 +147,9 @@ namespace detail {
 
 // ---- the grid ---------------------------------------------------------------------------
 
-inline constexpr size_t kMarginGridPoints = 256;  ///< Frequencies of the grid, log-spaced: 32 a decade
-inline constexpr size_t kMarginGridDecades = 8;   ///< Decades it spans, below the Nyquist frequency (discrete) or its top (continuous)
-inline constexpr size_t kMarginRefineSteps = 48;  ///< Cap on the Illinois or golden-section steps that refine one crossing or one peak
+inline constexpr size_t kMarginGridPoints = 256; ///< Frequencies of the grid, log-spaced: 32 a decade
+inline constexpr size_t kMarginGridDecades = 8;  ///< Decades it spans, below the Nyquist frequency (discrete) or its top (continuous)
+inline constexpr size_t kMarginRefineSteps = 48; ///< Cap on the Illinois or golden-section steps that refine one crossing or one peak
 
 /** @brief Whether every field of @p req is in its domain: finite, ≥ 0, the phase margin below 180°, and Ms above 0. */
 [[nodiscard]] constexpr bool require_valid(const Require& req) {
@@ -348,15 +348,15 @@ template<typename T, typename G>
 /** @brief One channel's scan of the grid: its margins so far, its peaks, and the last point. */
 template<typename T>
 struct ChannelScan {
-    LoopMargins<T>   m{};                ///< The margins found so far
-    Peak<T>          sensitivity{};      ///< max |S| on the grid
-    Peak<T>          disk{};             ///< max |S − 1/2| on the grid
-    T                rise_frequency{0};  ///< [rad/s] Where the gain-rise margin is read
-    T                fall_frequency{0};  ///< [rad/s] Where the gain-fall margin is read
-    bool             banded{false};      ///< The bandwidth is found, or |S| started above 1/√2
-    damp::complex<T> last{};             ///< L at the last point
-    T                last_w{0};          ///< [rad/s] The last point
-    bool             started{false};     ///< A point has been seen
+    LoopMargins<T>   m{};               ///< The margins found so far
+    Peak<T>          sensitivity{};     ///< max |S| on the grid
+    Peak<T>          disk{};            ///< max |S − 1/2| on the grid
+    T                rise_frequency{0}; ///< [rad/s] Where the gain-rise margin is read
+    T                fall_frequency{0}; ///< [rad/s] Where the gain-fall margin is read
+    bool             banded{false};     ///< The bandwidth is found, or |S| started above 1/√2
+    damp::complex<T> last{};            ///< L at the last point
+    T                last_w{0};         ///< [rad/s] The last point
+    bool             started{false};    ///< A point has been seen
 };
 
 /** @brief |S| = 1/|1 + L| and |S − 1/2| = |1 − L|/(2|1 + L|) at the loop's value @p L; nullopt where 1 + L = 0. */
@@ -469,8 +469,8 @@ template<typename T, typename At>
         };
         return golden_max(g, damp::max(lo, p.frequency / ratio), damp::min(hi, p.frequency * ratio), p);
     };
-    const Peak<T> ms = around(s.sensitivity, [](const damp::pair<T, T>& v) { return v.first; });
-    const Peak<T> dk = around(s.disk, [](const damp::pair<T, T>& v) { return v.second; });
+    const Peak<T>  ms = around(s.sensitivity, [](const damp::pair<T, T>& v) { return v.first; });
+    const Peak<T>  dk = around(s.disk, [](const damp::pair<T, T>& v) { return v.second; });
     LoopMargins<T> m = s.m;
     m.Ms = ms.value;
     m.Ms_frequency = ms.frequency;
@@ -497,8 +497,8 @@ template<typename T, typename At>
 template<size_t N, typename T, typename Loop>
 [[nodiscard]] constexpr LoopMarginsResult<N, T> margins_over(const Loop& loop, T w_lo, T w_hi) {
     using Cplx = damp::complex<T>;
-    constexpr T                     kMax = damp::numeric_limits<T>::max();
-    damp::array<ChannelScan<T>, N>  scans{};
+    constexpr T                    kMax = damp::numeric_limits<T>::max();
+    damp::array<ChannelScan<T>, N> scans{};
     for (auto& s : scans) {
         s.m.gain_margin_db = kMax;
         s.m.gain_reduction_margin_db = kMax;
@@ -606,9 +606,9 @@ template<typename R, size_t NX, size_t NU, size_t NY, size_t NC, size_t NB, type
 [[nodiscard]] constexpr LoopMarginsResult<NU, T> margins_of_loop(const StateSpace<NX, NU, NY, T>& sys, const StateSpace<NC, NB, NU, T>& law) {
     using Out = LoopMarginsResult<NU, T>;
     using Cplx = damp::complex<T>;
-    constexpr size_t NR = InnerLaw<R>::references;
-    constexpr size_t NZ = NB - NR;
-    constexpr bool   kState = InnerLaw<R>::reads_state;
+    constexpr size_t  NR = InnerLaw<R>::references;
+    constexpr size_t  NZ = NB - NR;
+    constexpr bool    kState = InnerLaw<R>::reads_state;
     Matrix<NZ, NX, T> S{};
     Matrix<NZ, NU, T> F{};
     if constexpr (kState) {
@@ -717,8 +717,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
         (static_cast<void>(opts), ...);
         return res;
     } else {
-        constexpr size_t NZ = law_shape<R>::NU - InnerLaw<R>::references;
-        constexpr bool   kFits = law_shape<R>::NY == NU && (InnerLaw<R>::reads_state || NZ == NY); // else the design refused its call at compile time
+        constexpr size_t      NZ = law_shape<R>::NU - InnerLaw<R>::references;
+        constexpr bool        kFits = law_shape<R>::NY == NU && (InnerLaw<R>::reads_state || NZ == NY); // else the design refused its call at compile time
         WithMargins<R, NU, T> out{};
         static_cast<R&>(out) = res;
         if constexpr (!kFits) {
@@ -727,18 +727,18 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
             if (!res.success) {
                 return out;
             }
-        const Require req = the<kind::Require>(opts...);
-        if (!require_valid(req)) {
-            set_status(out, DesignStatus::invalid_parameter);
+            const Require req = the<kind::Require>(opts...);
+            if (!require_valid(req)) {
+                set_status(out, DesignStatus::invalid_parameter);
+                return out;
+            }
+            out.margins = margins_on_plant(sys, res, opts...);
+            if (!out.margins.success) {
+                set_status(out, out.margins.status);
+            } else if (!out.margins.meets(req)) {
+                set_status(out, DesignStatus::margins_not_met);
+            }
             return out;
-        }
-        out.margins = margins_on_plant(sys, res, opts...);
-        if (!out.margins.success) {
-            set_status(out, out.margins.status);
-        } else if (!out.margins.meets(req)) {
-            set_status(out, DesignStatus::margins_not_met);
-        }
-        return out;
         }
     }
 }
