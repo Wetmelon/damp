@@ -683,9 +683,9 @@ struct law_family<design::RLSResult<NP, U>> : gain_set_family {
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        using Set = RLSGainSet<NP, T, bounds_anything(Res.limits.parameters), true>;
-        const auto d = Res.template as<T>();
-        return d.success ? damp::optional<Set>{rls_gain_set<Set::limited, true>(d)} : damp::nullopt;
+        using Set = RLSGainSet<NP, T, part_if(bounds_anything(Res.limits.parameters), EstimateParts::box), Checked::where_declared>;
+        const auto d = damp::as<T>(Res);
+        return d.success ? damp::optional<Set>{rls_gain_set<Set::parts, Checked::where_declared>(d)} : damp::nullopt;
     }
 };
 

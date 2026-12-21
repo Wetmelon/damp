@@ -446,7 +446,7 @@ TEST_SUITE("LQI sampled-data (continuous plant, Ts)") {
         static constexpr auto res = design::state_feedback(make_continuous_plant(), 1e-3, continuous_weights(), continuous_integral());
         static constinit auto law = LQI{res.as<float>()};
         static_assert(res.success && res.integral.step == 1e-3);
-        CHECK(law.integral.step == 1e-3f);
+        CHECK(law.integral.step.value() == 1e-3f);
 
         //! SIL: the plant itself, sampled exactly (ZOH), with a constant input disturbance.
         const auto   plant_d = *discretize(make_continuous_plant(), 1e-3, DiscretizationMethod::ZOH);

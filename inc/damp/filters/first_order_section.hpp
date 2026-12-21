@@ -411,7 +411,7 @@ struct law_family<design::FirstOrderSectionResult<U>> : gain_set_family {
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        return first_order_set<T, true>(Res);
+        return first_order_set<T, Checked::where_declared>(Res);
     }
 };
 

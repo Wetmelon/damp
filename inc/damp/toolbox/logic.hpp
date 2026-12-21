@@ -136,27 +136,15 @@ private:
 
 /**
  * @brief Holds a bit that is set by one input and cleared by another.
- * @tparam SetDominant True if set wins when both inputs are true (the default, so a
- *         trip overrides a clear), false if reset wins.
+ * @tparam D The input that wins when both are true: Dominant::set (the default, so a trip
+ *           overrides a clear), or Dominant::reset.
  */
-template<bool SetDominant = true>
+template<Dominant D = Dominant::set>
 class Latch {
 public:
     /** @brief Updates the latch with the set and reset inputs and returns its state. */
     constexpr bool operator()(bool set, bool reset) {
-        if constexpr (SetDominant) {
-            if (set) {
-                q_ = true;
-            } else if (reset) {
-                q_ = false;
-            }
-        } else {
-            if (reset) {
-                q_ = false;
-            } else if (set) {
-                q_ = true;
-            }
-        }
+        q_ = detail::latch_step<D>(q_, set, reset);
         return q_;
     }
     /** @brief Returns the current state. */
@@ -169,7 +157,7 @@ private:
 };
 
 /** @brief Names the latch in which reset wins over set when both inputs are true. */
-using ResetDominantLatch = Latch<false>;
+using ResetDominantLatch = Latch<Dominant::reset>;
 
 /**
  * @brief Delays the rising edge of a signal: the output goes true once the input has been true for the delay, and false as soon as the input is false.

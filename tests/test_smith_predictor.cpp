@@ -602,8 +602,8 @@ TEST_SUITE("Smith Predictor") {
     TEST_CASE("Law of a Smith predictor design: N deduced, a failed design refused where it is declared") {
         static constexpr auto       kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, design::InputDelay<12>{1.0}, design::SIMC{.tau_c = 1.0});
         Law<kSmith, float>::Tunable law;
-        static_assert(std::is_base_of_v<detail::law_runtime<kSmith, float, false>::type, Law<kSmith, float>::Tunable>); // SIMC's PI, on the structure its gains need
-        static_assert(std::is_same_v<Law<kSmith, float>::Dense, SmithPredictor<12, float, PIDController<float>>>);      // a full PID primary
+        static_assert(std::is_base_of_v<detail::law_runtime<kSmith, float, detail::Storage::members>::type, Law<kSmith, float>::Tunable>); // SIMC's PI, on the structure its gains need
+        static_assert(std::is_same_v<Law<kSmith, float>::Dense, SmithPredictor<12, float, PIDController<float>>>);                         // a full PID primary
         SmithPredictor<12, float> held{kSmith};
         for (int k = 0; k < 30; ++k) {
             const float a = law.step(1.0f, 0.0f);
@@ -628,11 +628,11 @@ TEST_SUITE("Smith Law") {
         //! The structure is the design's: 12 delay states and SIMC's PI as the primary, as that PI's own
         //! Law runs it (b = 1 and T_t = 0 no member). ::Dense takes a full PID primary, which any
         //! Smith design of 12 states fits.
-        static_assert(std::is_base_of_v<SmithPredictor<12, float, detail::law_runtime<detail::law_part<kLate, 0>, float, false>::type, detail::TunableGainSet<kLate, float>>, Smith>);
+        static_assert(std::is_base_of_v<SmithPredictor<12, float, detail::law_runtime<detail::law_part<kLate, 0>, float, detail::Storage::members>::type, detail::TunableGainSet<kLate, float>>, Smith>);
         static_assert(std::is_same_v<Law<kLate, float>::Dense, SmithPredictor<12, float, PIDController<float>>>);
         static_assert(sizeof(Smith) < sizeof(Law<kLate, float>::Dense)); // no derivative memory or gains
         using Primary = damp::remove_cvref_t<decltype(damp::declval<Smith&>().primary())>;
-        static_assert(std::is_same_v<Primary, detail::law_runtime<detail::law_part<kLate, 0>, float, false>::type> && Retunable<Primary>);
+        static_assert(std::is_same_v<Primary, detail::law_runtime<detail::law_part<kLate, 0>, float, detail::Storage::members>::type> && Retunable<Primary>);
         static_assert(sizeof(Primary) < sizeof(PIController<float>));
 
         static constinit Smith                     law;

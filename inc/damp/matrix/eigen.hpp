@@ -1501,13 +1501,13 @@ template<typename T>
  * @see "Matrix Computations" (Golub & Van Loan, 2013), §8.5 (Jacobi methods)
  * @see "Jacobi's method is more accurate than QR" (Demmel & Veselić, 1992), SIAM J. Matrix Anal. Appl. 13(4)
  */
-template<bool ComputeVectors, size_t N, typename T>
-[[nodiscard]] constexpr damp::conditional_t<ComputeVectors, SymmetricEigenResult<N, T>, SymmetricEigenvaluesResult<N, T>>
+template<Vectors Want, size_t N, typename T>
+[[nodiscard]] constexpr damp::conditional_t<Want == Vectors::computed, SymmetricEigenResult<N, T>, SymmetricEigenvaluesResult<N, T>>
 jacobi_eigen(const Matrix<N, N, T>& A) {
     using real_t = scalar_type_t<T>;
     constexpr int max_sweeps = 60;
 
-    damp::conditional_t<ComputeVectors, SymmetricEigenResult<N, T>, SymmetricEigenvaluesResult<N, T>> out;
+    damp::conditional_t<Want == Vectors::computed, SymmetricEigenResult<N, T>, SymmetricEigenvaluesResult<N, T>> out;
     // The whole Hermitian matrix, from A's lower triangle.
     Matrix<N, N, T> W{};
     bool            finite = true;
@@ -1535,7 +1535,7 @@ jacobi_eigen(const Matrix<N, N, T>& A) {
         d[i] = diag(i);
     }
     Matrix<N, N, T> V{};
-    if constexpr (ComputeVectors) {
+    if constexpr (Want == Vectors::computed) {
         V = Matrix<N, N, T>::identity();
     }
     T* const w = W.data(); // through storage: g++'s constant evaluator counts every call of operator()
@@ -1575,7 +1575,7 @@ jacobi_eigen(const Matrix<N, N, T>& A) {
                 d[q] += t * mag;
                 w[(q * N) + p] = T{0};
                 w[(p * N) + q] = T{0};
-                if constexpr (ComputeVectors) {
+                if constexpr (Want == Vectors::computed) {
                     for (size_t k = 0; k < N; ++k) {
                         const T vp = v[(k * N) + p];
                         const T vq = v[(k * N) + q];
@@ -1599,7 +1599,7 @@ jacobi_eigen(const Matrix<N, N, T>& A) {
     for (size_t i = 0; i < N; ++i) {
         out.values[i] = scale_by_pow2(d[order[i]], e);
         out.success = out.success && damp::isfinite(out.values[i]);
-        if constexpr (ComputeVectors) {
+        if constexpr (Want == Vectors::computed) {
             for (size_t k = 0; k < N; ++k) {
                 out.vectors(k, i) = V(k, order[i]);
             }

@@ -307,9 +307,9 @@ struct ResonatorTurn {
  * @brief A quadrature generator's state and its tick on a turn formed outside, so that two
  *        generators at one frequency share its sine and cosine (DSOGIPLL)
  *
- * @tparam Washout It holds the washout that takes a DC offset out of the quadrature (MSTOGI)
+ * @tparam W Whether it holds the washout that takes a DC offset out of the quadrature (MSTOGI)
  */
-template<typename T, bool Washout>
+template<typename T, Washout W>
 struct QuadratureGenerator {
     /**
      * @brief One tick on the sample @p in at the damping gain @p gain: {v′ (band-pass), qv′ (quadrature)}
@@ -325,7 +325,7 @@ struct QuadratureGenerator {
             const T                u = (in - x(1)) * gain;
             const damp::pair<T, T> y{x(1), x(0)};
             turn.advance(x, u);
-            if constexpr (Washout) {
+            if constexpr (W == Washout::held) {
                 offset_ += (u - offset_) * turn.angle;
                 return reject_dc ? damp::pair<T, T>{y.first, y.second - offset_} : y;
             } else {
@@ -338,7 +338,7 @@ struct QuadratureGenerator {
 
     /** @brief The pair at the state held: what a refused sample returns. */
     [[nodiscard]] constexpr damp::pair<T, T> held() const {
-        if constexpr (Washout) {
+        if constexpr (W == Washout::held) {
             return {x_(1), x_(0) - offset_};
         } else {
             return {x_(1), x_(0)};
@@ -380,8 +380,8 @@ public:
     }
 
 private:
-    QuadratureGenerator<T, Washout> generator_{};                   ///< The resonator, and its washout
-    UpdateStatus                    last_status_{UpdateStatus::ok}; ///< What the last step did with its sample
+    QuadratureGenerator<T, W> generator_{};                   ///< The resonator, and its washout
+    UpdateStatus              last_status_{UpdateStatus::ok}; ///< What the last step did with its sample
 };
 
 } // namespace detail
@@ -457,7 +457,7 @@ class SOGI : public detail::LiveQuadratureGenerator<T, false> {};
  *      (Rodríguez et al., 2008), IECON, https://doi.org/10.1109/IECON.2008.4757983
  */
 template<typename T = float>
-class MSTOGI : public detail::LiveQuadratureGenerator<T, true> {};
+class MSTOGI : public detail::LiveQuadratureGenerator<T, detail::Washout::held> {};
 
 namespace design {
 
@@ -547,19 +547,19 @@ template<typename T>
 /**
  * @brief The highest frequency [Hz] a quadrature generator of damping gain @p gain is run at over
  *        @p Ts: 90 % of its stability bound, since the damping is fed back from the sample before and
- *        the resonator is stable for ω·Ts < 2·atan(1/k), and a washout (@p Washout), stepped by
+ *        the resonator is stable for ω·Ts < 2·atan(1/k), and a washout (@p W held), stepped by
  *        forward Euler, for ω·Ts < 2
  */
-template<bool Washout, typename T>
+template<Washout W, typename T>
 [[nodiscard]] constexpr T highest_resonator_frequency(T gain, T Ts) {
     const T half_turn = damp::atan(T{1} / gain); // ω·Ts/2 at the bound
-    return static_cast<T>(0.9) * (Washout ? damp::min(half_turn, T{1}) : half_turn) / (damp::numbers::pi_v<T> * Ts);
+    return static_cast<T>(0.9) * (W == Washout::held ? damp::min(half_turn, T{1}) : half_turn) / (damp::numbers::pi_v<T> * Ts);
 }
 
 /** @brief A SOGIFLL's gains, its band, and its period: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
-template<typename T, bool Checked = false>
+template<typename T, Checked C = Checked::at_run_time>
 struct SOGIFLLSet {
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+    static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
     design::SOGIFLLSpec<T>     gains{};  ///< The starting frequency and both loops' gains
     design::FrequencyLimits<T> limits{}; ///< The band as given [Hz]
@@ -572,16 +572,16 @@ struct SOGIFLLSet {
  *        is not finite, a Ts, a frequency, or a gain that is not positive, Γ < 0, or a band tracked_band
  *        refuses
  */
-template<bool Checked = false, typename T>
-[[nodiscard]] constexpr damp::optional<SOGIFLLSet<T, Checked>> sogi_fll_set(const design::SOGIFLLSpec<T>& spec, const design::FrequencyLimits<T>& limits, T Ts) {
+template<Checked C = Checked::at_run_time, typename T>
+[[nodiscard]] constexpr damp::optional<SOGIFLLSet<T, C>> sogi_fll_set(const design::SOGIFLLSpec<T>& spec, const design::FrequencyLimits<T>& limits, T Ts) {
     if (!damp::finite_positive(Ts) || !damp::finite_positive(spec.gain) || !damp::finite_non_negative(spec.fll_gain)) {
         return damp::nullopt;
     }
-    const auto band = tracked_band(limits, spec.frequency, highest_resonator_frequency<false>(spec.gain, Ts));
+    const auto band = tracked_band(limits, spec.frequency, highest_resonator_frequency<Washout::none>(spec.gain, Ts));
     if (!band) {
         return damp::nullopt;
     }
-    return SOGIFLLSet<T, Checked>{.gains = spec, .limits = limits, .Ts = Ts, .band = *band};
+    return SOGIFLLSet<T, C>{.gains = spec, .limits = limits, .Ts = Ts, .band = *band};
 }
 
 } // namespace detail

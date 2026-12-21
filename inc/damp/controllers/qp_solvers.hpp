@@ -200,8 +200,8 @@ private:
     }
 
     /** @brief prepare(), on the rows of @p sides. */
-    template<bool Two>
-    [[nodiscard]] constexpr bool prepare(const Matrix<NV, NV, T>& H, const detail::QPSides<NV, NI, T, Two>& sides) {
+    template<detail::Sided S>
+    [[nodiscard]] constexpr bool prepare(const Matrix<NV, NV, T>& H, const detail::QPSides<NV, NI, T, S>& sides) {
         if (!factored_) {
             auto factor = detail::factor_hessian(H);
             if (factor) {

@@ -163,7 +163,7 @@ template<size_t N, size_t M, typename T, typename VT = damp::remove_const_t<T>>
  * grew by 1.3% at -O2), so a tick keeps that. A change to one copy goes into both:
  * tests/test_decomposition.cpp ("cholesky kernels agree") runs the two on the same matrices.
  */
-template<bool Reciprocals, size_t N, size_t M, typename T, typename R>
+template<Reciprocals Recips, size_t N, size_t M, typename T, typename R>
 constexpr void cholesky_swept_stored(const Matrix<N, N, T>& L, const damp::array<R, N>& inv, const Matrix<N, M, T>& B, Matrix<N, M, T>& X) {
     const T* const lp = L.data();
     const T* const bp = B.data();
@@ -175,7 +175,7 @@ constexpr void cholesky_swept_stored(const Matrix<N, N, T>& L, const damp::array
             for (size_t j = 0; j < i; ++j) {
                 sum -= lrow[j] * xp[(j * M) + col];
             }
-            if constexpr (Reciprocals) {
+            if constexpr (Recips == Reciprocals::kept) {
                 xp[(i * M) + col] = sum * inv[i];
             } else {
                 xp[(i * M) + col] = sum / lrow[i];
@@ -188,7 +188,7 @@ constexpr void cholesky_swept_stored(const Matrix<N, N, T>& L, const damp::array
             for (size_t j = i + 1; j < N; ++j) {
                 sum -= damp::conj(lp[(j * N) + i]) * xp[(j * M) + col];
             }
-            if constexpr (Reciprocals) {
+            if constexpr (Recips == Reciprocals::kept) {
                 xp[(i * M) + col] = sum * inv[i];
             } else {
                 xp[(i * M) + col] = sum / damp::conj(lp[(i * N) + i]);
@@ -198,12 +198,12 @@ constexpr void cholesky_swept_stored(const Matrix<N, N, T>& L, const damp::array
 }
 
 /** @brief X with L Lᴴ X = B: L Y = B swept into X, then Lᴴ X = Y in place, reading L(j, i) for Lᴴ(i, j), built in its optional. */
-template<bool Reciprocals, size_t N, size_t M, typename T, typename R>
+template<Reciprocals Recips, size_t N, size_t M, typename T, typename R>
 [[nodiscard]] constexpr damp::optional<Matrix<N, M, T>> cholesky_swept(const Matrix<N, N, T>& L, const damp::array<R, N>& inv, const Matrix<N, M, T>& B) {
     damp::optional<Matrix<N, M, T>> out{damp::in_place, unfilled};
     Matrix<N, M, T>&                X = *out;
     if (damp::is_constant_evaluated()) {
-        cholesky_swept_stored<Reciprocals>(L, inv, B, X);
+        cholesky_swept_stored<Recips>(L, inv, B, X);
         return out;
     }
     for (size_t col = 0; col < M; ++col) { // L Y = B, Y into X
@@ -212,7 +212,7 @@ template<bool Reciprocals, size_t N, size_t M, typename T, typename R>
             for (size_t j = 0; j < i; ++j) {
                 sum -= L(i, j) * X(j, col);
             }
-            if constexpr (Reciprocals) {
+            if constexpr (Recips == Reciprocals::kept) {
                 X(i, col) = sum * inv[i];
             } else {
                 X(i, col) = sum / L(i, i);
@@ -225,7 +225,7 @@ template<bool Reciprocals, size_t N, size_t M, typename T, typename R>
             for (size_t j = i + 1; j < N; ++j) {
                 sum -= damp::conj(L(j, i)) * X(j, col);
             }
-            if constexpr (Reciprocals) {
+            if constexpr (Recips == Reciprocals::kept) {
                 X(i, col) = sum * inv[i];
             } else {
                 X(i, col) = sum / damp::conj(L(i, i));

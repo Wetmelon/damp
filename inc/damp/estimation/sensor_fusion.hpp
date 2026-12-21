@@ -807,8 +807,10 @@ public:
  */
 template<typename T, typename Gains>
 class ComplementaryFilter<T, T, Gains> {
-    using Store = detail::gain_store_t<Gains, detail::PlainGainSet<design::ComplementarySpec<T>>>; ///< The gains' storage
-    static constexpr bool kHeld = !Store::constant;                                                ///< The gains are members: set_gains changes them
+    /** @brief The gains' storage. */
+    using Store = detail::gain_store_t<Gains, detail::PlainGainSet<design::ComplementarySpec<T>>>;
+
+    static constexpr bool kHeld = !Store::constant; ///< The gains are members: set_gains changes them
 
 public:
     /** @brief Constructs a filter with no design, which is not `valid()` until it is assigned one. */

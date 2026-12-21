@@ -822,10 +822,11 @@ template<typename T, size_t NW, size_t NV, size_t N, typename U>
  * Refused with invalid_parameter for a gain that is not finite, or one whose per-tick coefficient
  * (Kᵢ·Ts, K_d/(Ts + T_f), 1/T_t) overflows, which the runtime would refuse.
  */
-template<typename T>
-[[nodiscard]] constexpr PIDResult<T> pid_deployed(const PIDTuning<T>& tuning, T Ts, const PIDOptions<T>& o) {
+template<Holds Parts, typename T>
+constexpr PIDResult<T, Parts> pid_deployed(const PIDTuning<T>& tuning, T Ts, const PIDOptions<T>& o) {
+    using Result = PIDResult<T, Parts>;
     if (!tuning.success) {
-        return refused<PIDResult<T>>(tuning.status);
+        return refused<Result>(tuning.status);
     }
     PIDGains<T> g = tuning.gains;
     if (o.filtered) {

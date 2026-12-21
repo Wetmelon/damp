@@ -128,6 +128,8 @@ static_assert(SisoLaw<PIDController<double>, double>);
 static_assert(SisoLaw<PIController<float>, float>);
 static_assert(SisoLaw<PDController<float>, float>);
 static_assert(SisoLaw<PController<float>, float>);
+static_assert(SisoLaw<PIDController<float, PIDMode::PID, void, Holds::point | Holds::handover>, float>); // about an operating point, with a Handover (#475)
+static_assert(SisoLaw<PDController<float, Holds::point>, float>);
 static_assert(SisoLaw<SMCController<float>, float>);
 static_assert(SisoLaw<SMCController<double>, double>);
 static_assert(SisoLaw<STSMCController<float>, float>);
@@ -153,7 +155,9 @@ static_assert(!HoldsMoveLimit<ESC, float>); // its input is û plus a dither, wh
 static_assert(SisoLaw<PRController<float>, float> && ErrorTracking<PRController<float>, float>);
 static_assert(SisoLaw<PRController<double, 3>, double>); // a bank, design::Harmonics
 static_assert(SisoLaw<LeadLagController<float>, float> && ErrorTracking<LeadLagController<float>, float>);
-static_assert(SisoLaw<LeadLagController<double, 2>, double>); // design::lead_lag's series
+static_assert(SisoLaw<LeadLagController<double, 2>, double>);                      // design::lead_lag's series
+static_assert(SisoLaw<PRController<float, 1, void, Holds::handover>, float>);      // with a Handover (#522)
+static_assert(SisoLaw<LeadLagController<float, 1, void, Holds::handover>, float>); // with a Handover, its pole at z = 0 (#523)
 
 // RepetitiveController: a plug-in add-on (step(e)), clamped with the law it adds to, so it holds no limits of its own.
 static_assert(ErrorTracking<RepetitiveController<64, float>, float>);

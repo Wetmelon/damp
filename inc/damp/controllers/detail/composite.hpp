@@ -18,7 +18,7 @@
  * - its result, an aggregate of the parts' results and its data, with `parts`, their number,
  *   `part<I>()`, a reference to the I-th, `success`, `status` and `as<U>()` (composite_result).
  *   Its design call ends in set_composite_status(result, own), own its own check's status.
- * - its data's set, `Set<T, Checked>`, with `checked`, and `of(result)`, an optional of the set from a result of
+ * - its data's set, `Set<T, C>`, with `checked`, and `of(result)`, an optional of the set from a result of
  *   any scalar, empty where a value leaves its domain in T.
  * - its runtime, `class Op : public CompositeCore<T, Store, N>`, with the tick, `track`,
  *   `back_calculate` and accessors named for its parts, each `decltype(auto)` on part<I>(). The
@@ -88,9 +88,9 @@ constexpr R& set_composite_status(R& result, design::DesignStatus own) {
 }
 
 /** @brief The set of an operator with no data of its own. */
-template<typename T, bool Checked = false>
+template<typename T, Checked C = Checked::at_run_time>
 struct NoOperatorData {
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared
+    static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
     /** @brief Nothing to take from @p result. */
     template<typename R>
@@ -162,7 +162,7 @@ struct composite_family : gain_set_family {
     /** @brief The operator's set: none. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        return NoOperatorData<T, true>::of(Res);
+        return NoOperatorData<T, Checked::where_declared>::of(Res);
     }
 };
 
@@ -231,7 +231,7 @@ struct PartSlot {
  * @brief A part that holds nothing: not stored, and made where it is used
  *
  * `[[no_unique_address]]` alone would not do: two subobjects of one type need two addresses, and
- * the empty members the laws share (Validity<true>, an Off) would move an empty part past the
+ * the empty members the laws share (Validity<Checked::where_declared>, an Off) would move an empty part past the
  * others and cost a word.
  */
 template<typename Store, size_t I, typename P>
@@ -432,13 +432,13 @@ private:
         return true;
     }
 
-    /** @brief The flag of a `constexpr` design, always true: Validity<true> as a type of this core's own, as a part's beside it would cost a word (PartSlot). */
-    struct Checked {
-        constexpr explicit Checked(bool /*runs*/) {}
-        constexpr Checked& operator=(bool /*runs*/) { return *this; }
-        constexpr          operator bool() const { return true; } // NOLINT(google-explicit-constructor, hicpp-explicit-conversions): it reads as the bool it stands for
+    /** @brief The flag of a `constexpr` design, always true: Validity<Checked::where_declared> as a type of this core's own, as a part's beside it would cost a word (PartSlot). */
+    struct AlwaysValid {
+        constexpr explicit AlwaysValid(bool /*runs*/) {}
+        constexpr AlwaysValid& operator=(bool /*runs*/) { return *this; }
+        constexpr              operator bool() const { return true; } // NOLINT(google-explicit-constructor, hicpp-explicit-conversions): it reads as the bool it stands for
     };
-    using Valid = damp::conditional_t<Store::Set::checked, Checked, Validity<false>>; ///< The flag's type
+    using Valid = damp::conditional_t<Store::Set::checked == Checked::where_declared, AlwaysValid, Validity<Checked::at_run_time>>; ///< The flag's type
 
     [[no_unique_address]] Store k_{};          ///< The operator's data
     [[no_unique_address]] Valid valid_{false}; ///< The composite's design succeeded; always true, in no storage, on a `constexpr` design's Law and ::Tunable

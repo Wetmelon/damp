@@ -16,21 +16,34 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/detail/masked_gains.hpp"
+#include "damp/controllers/detail/lq_parts.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/detail/masked_gains.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/matrix/matrix.hpp"
 
 namespace damp::detail {
+
+/** @brief What a steady-state target holds beyond its maps (detail/parts.hpp). */
+enum class TargetParts : uint8_t {
+    none = 0,        ///< The maps alone: a target about no point
+    point = 1U << 0, ///< An operating point: the offset that makes the target absolute, and y_ref at the point where the target anchors a filter
+};
+
+/** @brief TargetParts is a set of parts (detail/parts.hpp). */
+template<>
+inline constexpr bool is_parts<TargetParts> = true;
 
 /**
  * @brief The steady-state target's maps: the steady state and input [x_t; u_t], per unit
  *        disturbance and per unit reference.
  *
  * With a MeasuredDisturbance, target_d is per unit [d̂; d], the estimated disturbance's columns
- * then the measured one's NM. About an operating point (OP) the maps are the deviation model's and
+ * then the measured one's NM. About an operating point (TargetParts::point) the maps are the deviation model's and
  * y_ref is in y's units: @c offset is the point on the target's model less target_y_ref times the
  * held outputs' y_op, and a target that anchors a filter (ND > 0) also holds @c reference, the held
  * outputs' y_op.
@@ -284,11 +297,12 @@ private:
 };
 
 /** @brief Deduce the target from its design, keeping the result's scalar. */
-template<size_t NX, size_t NU, size_t ND, size_t NZ, typename T, bool OP>
-SteadyStateTarget(const SteadyStateTargetResult<NX, NU, ND, NZ, T, OP>&) -> SteadyStateTarget<NX, NU, ND, NZ, T, Matrix<NX + NU, ND, T>, Matrix<NX + NU, NZ, T>, OP>;
+template<size_t NX, size_t NU, size_t ND, size_t NZ, typename T, TargetParts Parts>
+SteadyStateTarget(const SteadyStateTargetResult<NX, NU, ND, NZ, T, Parts>&) -> SteadyStateTarget<NX, NU, ND, NZ, T, Matrix<NX + NU, ND, T>, Matrix<NX + NU, NZ, T>, Parts>;
 
 } // namespace damp::detail
 
 namespace damp::design::detail {
 using ::damp::detail::SteadyStateTargetResult;
+using ::damp::detail::TargetParts; // a design forms its target's parts, SteadyStateTargetResult<…, TargetParts::point>
 } // namespace damp::design::detail

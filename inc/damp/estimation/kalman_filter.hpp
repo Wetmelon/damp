@@ -641,25 +641,44 @@ struct ConstantKalman {
     static constexpr Matrix<PointType::inputs, 1, T>  kPointU = kPoint.u; ///< u_op
     static constexpr Matrix<PointType::outputs, 1, T> kPointY = kPoint.y; ///< y_op
     template<size_t>
-    using PointX = ConstantMasked<kPointX>; ///< The point's x on the model before d: constants of the type, its zeros no code
-    using PointU = ConstantMasked<kPointU>; ///< The point's u
-    using PointY = ConstantMasked<kPointY>; ///< The point's y
+    using PointX = ConstMatrix<kPointX>; ///< The point's x on the model before d: constants of the type, its zeros no code
+    using PointU = ConstMatrix<kPointU>; ///< The point's u
+    using PointY = ConstMatrix<kPointY>; ///< The point's y
 
     /** @brief A, B, C, and D, by the names the filter reads them under. */
     struct Model {
-        static constexpr ConstantMasked<kA> A{}; ///< A
-        static constexpr ConstantMasked<kB> B{}; ///< B
-        static constexpr ConstantMasked<kC> C{}; ///< C
-        static constexpr ConstantMasked<kD> D{}; ///< D
+        static constexpr ConstMatrix<kA> A{}; ///< A
+        static constexpr ConstMatrix<kB> B{}; ///< B
+        static constexpr ConstMatrix<kC> C{}; ///< C
+        static constexpr ConstMatrix<kD> D{}; ///< D
     };
-    /** @brief Q is process_noise: no member. */
-    struct ProcessNoise {};
-    /** @brief R is reading_noise: no member. */
-    struct ReadingNoise {};
-    /** @brief Γ is kGamma: no member. */
-    struct ProcessFactor {};
-    /** @brief The reading's factor is kReadingFactor: no member. */
-    struct ReadingFactor {};
+    using ProcessNoise = TypeConstant<process_noise>;       ///< Q, a constant of the type: no member
+    using ReadingNoise = TypeConstant<reading_noise>;       ///< R, a constant of the type: no member
+    using ProcessFactor = TypeConstant<kGamma>;             ///< Γ, a constant of the type: no member
+    using ReadingFactor = TypeConstant<kReadingFactor>;     ///< The reading's factor, a constant of the type: no member
+    static constexpr auto kBox = design.limits.disturbance; ///< The design's box on d̂ (unbounded without a DisturbanceLimits)
+    template<size_t N, typename U>
+    using DisturbanceBox = TypeConstant<kBox>; ///< The box on d̂, a constant of the type: no member
+
+    /** @brief The filter's model, which its model() returns: the design's, whatever the filter holds. */
+    [[nodiscard]] static constexpr const auto& model_of(const Model&) { return model; }
+
+    /** @brief The start reset() returns to, constants of the type: the design's x̂₀ and P₀'s factor, which it checked. */
+    struct Start {
+        static constexpr const auto& x0 = initial_estimate; ///< x̂₀, as stored
+        static constexpr const auto& S0 = initial_factor;   ///< P₀'s factor
+        static constexpr bool        valid = true;          ///< P₀ factored
+
+        /** @brief The estimate a filter holds at construction: the design's x̂₀. */
+        [[nodiscard]] static constexpr const auto& estimate() { return initial_estimate; }
+
+        /** @brief The factor a filter holds at construction: of the design's P₀. */
+        [[nodiscard]] static constexpr const auto& factor() { return initial_factor; }
+
+        /** @brief The start is the type's: nothing to hold. */
+        template<typename X, typename F>
+        constexpr void hold(const X&, const F&, bool) const {}
+    };
 };
 
 } // namespace detail
@@ -739,53 +758,127 @@ struct ConstantKalman {
  * `predict` triangularizes @f$[A S,\ G Q^{1/2}]@f$ by Householder reflections. An update whitens the reading
  * with the factor of its R, then applies Carlson's triangular update one row at a time.
  *
- * @tparam NX    States of the filter: the model's, then the ND disturbance states.
- * @tparam NU    Inputs of the model.
- * @tparam NY    Outputs of the model.
+ * @tparam S     The filter's sizes (ObserverShape): its states, the model's then the nd disturbance states, its inputs, its outputs, and its noise inputs, the columns of G and H.
  * @tparam T     Scalar type (default: float).
- * @tparam NW    Process-noise inputs of the model, the columns of G (default: one per state).
- * @tparam NV    Measurement-noise inputs of the model, the columns of H (default: one per output).
- * @tparam ND    Disturbance states among the NX, last (default: 0).
- * @tparam Store Where the model and the noise are stored: members by default. `Law<kRes, T>::Recursive` names the type that holds them as constants.
+ * @tparam StoreKind Where the model and the noise are stored, less the shape and the scalar, which the filter gives it (`StoreKind::of<S, T>`): members by default. `Law<kRes, T>::Recursive` names the store that holds them as constants.
  *
  * @see "Optimal State Estimation" (Simon, 2006), §5.1
  * @see "Discrete square root filtering: a survey of current techniques" (Kaminski, Bryson &
  *      Schmidt, 1971), IEEE TAC 16(6)
  * @see "Fast triangular formulation of the square root filter" (Carlson, 1973), AIAA Journal 11(9)
  */
-template<size_t NX, size_t NU, size_t NY, typename T = float, size_t NW = NX, size_t NV = NY, size_t ND = 0, typename Store = detail::HeldKalman<NX, NU, NY, T, NW, NV>>
+template<ObserverShape S, typename T = float, typename StoreKind = detail::HeldKalman>
 struct KalmanFilter {
+    using Store = StoreKind::template of<S, T>; ///< Where the model and the noise are stored, on this shape and scalar
+
+    static constexpr size_t NX = S.nx; ///< The filter's states: the model's, then the ND disturbance states
+    static constexpr size_t NU = S.nu; ///< Inputs of the model
+    static constexpr size_t NY = S.ny; ///< Outputs of the model
+    static constexpr size_t NW = S.nw; ///< Process-noise inputs, the columns of G
+    static constexpr size_t NV = S.nv; ///< Measurement-noise inputs, the columns of H
+    static constexpr size_t ND = S.nd; ///< Disturbance states among the NX, last
+
     static_assert(ND <= NX, "The disturbance states are among the filter's.");
-    static constexpr size_t NXE = NX - ND; ///< The model's states before the disturbance
+    static constexpr size_t NXE = NX - ND; ///< The model's states before the disturbance: the plant's, then its delay states
+
+    /**
+     * @brief What step() and state() return: the estimate the filter holds, by const reference, or
+     *        about an operating point its absolute value, formed on the call.
+     */
+    using Estimate = damp::conditional_t<Store::point, ColVec<NX, T>, const ColVec<NX, T>&>;
+
+    static constexpr size_t NXP = Store::plant.states; ///< The plant's states, of the plant the operating point is of (0 without a point)
+    static constexpr size_t NUP = Store::plant.inputs; ///< The plant's inputs
+
+private:
+    template<ObserverShape, typename, typename>
+    friend struct KalmanFilter;
+
+    friend struct detail::Access; // a law reads the stored deviation
+
+    /** @brief Γ lower triangular (NW ≥ NX), or the dense G Q½. */
+    static constexpr detail::FactorShape kNoiseShape = detail::noise_factor_is_triangular<NX, NW> ? detail::FactorShape::lower : detail::FactorShape::dense;
+
+    static constexpr bool kBoxed = (ND > 0) && Store::boxed;     ///< d̂ is clamped into a box after each update taken
+    static constexpr bool kBoxHeld = kBoxed && !Store::constant; ///< The box is a member, which set_limits moves
+
+    using Box = detail::maybe<kBoxed, typename Store::template DisturbanceBox<ND, T>, detail::KalmanSlot::kalman_box>; ///< The box on d̂, where one is held: a member, or a constant of the type
+
+    using Start = Store::Start; ///< The start reset() returns to: members, or constants of the type
+
+    using HeldPoint = detail::HeldFilterPoint<Store, NXE, NU, NY, T>;                       ///< The operating point as the store holds it: members, or constants of the type whose zeros are no code
+    using Point = detail::maybe<Store::point, HeldPoint, detail::KalmanSlot::kalman_point>; ///< The operating point, where the design took one
+
+    /** @brief Which reading an update takes: the model's own, whose innovation innovation() reads, or another with its C and R. */
+    enum class Reading : uint8_t {
+        other, ///< A reading with its own C and R: its innovation is not kept
+        own,   ///< The model's own reading: its innovation is kept for innovation() when taken
+    };
+
+    // ---- members ------------------------------------------------------------------------
+
+    [[no_unique_address]] Store::Model         sys_{};                         ///< The filter's model
+    ColVec<NX, T>                              x_{Start::estimate()};          ///< Estimate as stored: a deviation from the operating point about one
+    ColVec<NU, T>                              u_prev_{initial_input()};       ///< The input the plant holds, for the feedthrough
+    ColVec<NY, T>                              innov_{};                       ///< The innovation of the last update(y) taken, the model's own reading
+    Matrix<NX, NX, T>                          S_{Start::factor()};            ///< Lower-triangular factor of the error covariance, P = S Sᵀ
+    [[no_unique_address]] Store::ProcessNoise  Q_{};                           ///< Process noise covariance
+    [[no_unique_address]] Store::ReadingNoise  R_{};                           ///< Measurement noise covariance of the model's own reading
+    [[no_unique_address]] Store::ProcessFactor Gamma_{};                       ///< Γ, Γ Γᵀ = G Q Gᵀ, factored once
+    [[no_unique_address]] Store::ReadingFactor Lr_{};                          ///< H R Hᵀ factored once; not valid when it is not a covariance, and update(y) then refuses
+    detail::InnovationFit<T>                   fit_{};                         ///< The NIS and the spread of the last reading taken or rejected
+    UpdateStatus                               last_status_{UpdateStatus::ok}; ///< What the last measurement update did
+    bool                                       model_valid_{Store::constant};  ///< Built from a successful design, or a discrete model whose noise factors; a constant store does not compile otherwise
+    bool                                       covariance_valid_{true};        ///< P₀, at construction or the last reset(x0, P0), factored
+    [[no_unique_address]] Point                point_{};                       ///< The operating point the deviations are about (a design that took one)
+    [[no_unique_address]] Box                  box_{};                         ///< The box on d̂ (a dense filter with disturbance states; unbounded until a design or set_limits gives one)
+    [[no_unique_address]] Start                start_{};                       ///< x̂₀ and P₀'s factor, which reset() returns to (members; constants of the type on a constant store)
+
+public:
+    // ---- constructors -------------------------------------------------------------------
 
     /** @brief Constructs a filter with no design, which is not `valid()` until it is assigned one; `Law<kRes, T>::Recursive` is valid. */
     constexpr KalmanFilter() = default;
 
     /**
-     * @brief Constructs the filter from its design, in any scalar, at an estimate of 0 with the design's steady-state covariance.
+     * @brief Constructs the filter from its design, in any scalar, at the design's start: its x̂₀ and P₀.
      *
-     * The estimate of a design about an operating point starts at the point. The design's Q and R are the noise.
-     * A design with a disturbance model gives a filter of its ND disturbance states, or, on a filter declared with
-     * ND = 0, states like any other. A failed design does not compile when constant-evaluated, and the error names
+     * The estimate starts from the design's InitialEstimate, else 0, or the point on a design about one. The
+     * covariance starts from its InitialCovariance, else the design's steady-state P. reset() returns to both,
+     * which the filter holds as members: x̂₀ and P₀'s factor, NX + NX × NX entries. The design's Q and R are the noise.
+     * A design with a disturbance model gives a filter of its ND disturbance states, or, on a filter whose shape
+     * leaves nd out, states like any other. A failed design does not compile when constant-evaluated, and the error names
      * its status. At run time `valid()` is false and the filter changes nothing.
      *
      * @param result The design, from `design::kalman` or `design::observer` with a KalmanNoise.
      */
-    template<typename U, size_t NDR, auto OP>
-        requires(!Store::constant && (ND == 0 || NDR == ND))
-    constexpr KalmanFilter(const design::KalmanResult<NX, NU, NY, U, NW, NV, NDR, OP>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : sys(model_of(result)),
-          Q_(result.Q.template as<T>()),
-          R_(result.R.template as<T>()),
-          Gamma_(detail::process_noise_factor(result.sys.G, result.Q).template as<T>()),
-          Lr_(detail::reading_noise_factor(quadratic_form(result.sys.H, result.R)).template as<T>()),
+    template<ObserverShape SR, typename U, detail::FilterStart Init>
+        requires(!Store::constant && SR.nx == NX && SR.nu == NU && SR.ny == NY && SR.nw == NW && SR.nv == NV && (ND == 0 || SR.nd == ND))
+    constexpr KalmanFilter(const design::KalmanResult<SR, U, Init>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : sys_(model_of(result)),
+          x_(damp::as<T>(detail::start_estimate_of(result))),
+          Q_(damp::as<T>(result.Q)),
+          R_(damp::as<T>(result.R)),
+          Gamma_(damp::as<T>(detail::process_noise_factor(result.sys.G, result.Q))),
+          Lr_(damp::as<T>(detail::reading_noise_factor(quadratic_form(result.sys.H, result.R)))),
           model_valid_(usable(result.success, result.status, result.sys, result.Q, result.R)) {
-        static_assert(detail::same_about<OP, Store::about>(), "This filter runs about a point exactly when its design took one, of the same plant: let it deduce, KalmanFilter kf{res}, or name Law<kRes, T>::Recursive.");
+        static_assert(
+            detail::same_point(SR, S),
+            "This filter runs about a point exactly when its design took one, of the same plant: let it deduce, KalmanFilter kf{res}, or name Law<kRes, T>::Recursive."
+        );
         if constexpr (Store::point) {
-            point_ = HeldPoint(result.operating_point.template as<T>());
+            point_ = HeldPoint(damp::as<T>(result.operating_point));
             u_prev_ = start_input(); // the input held before any predict: the point's
         }
-        start_covariance(result.success ? result.P : Matrix<NX, NX, U>::identity());
+        if constexpr (kBoxHeld && SR.nd == ND) {
+            const auto box = damp::as<T>(result.limits.disturbance);
+            if (box.valid()) {
+                box_.set(box); // a design's box is one; a result filled by hand keeps the unbounded one
+            }
+        }
+        start_covariance(result.success ? detail::start_covariance_of(result) : Matrix<NX, NX, U>::identity());
+        hold_start();
+        start_.absolute = has(Init, detail::FilterStart::estimate);
     }
 
     /**
@@ -1014,33 +1107,183 @@ struct KalmanFilter {
         return state();
     }
 
+    // ---- state --------------------------------------------------------------------------
+
     /**
      * @brief Returns the estimate of the filter's states, the ND disturbance states last.
      *
      * It is absolute about an operating point, and is then formed on the call and returned by value. Otherwise it
      * is returned by reference.
      */
-    [[nodiscard]] constexpr Estimate state() const { return absolute(x); }
-
-    /**
-     * @brief Returns the estimate as the filter stores it, a deviation from the operating point about one.
-     *
-     * It is for a law that runs on the deviation. Read `state()` or `state_estimate()` instead, which are
-     * absolute.
-     */
-    [[nodiscard]] constexpr const ColVec<NX, T>& at_command() const { return x; }
+    [[nodiscard]] constexpr Estimate state() const { return absolute(x_); }
 
     /** @brief Returns the estimate of the model's states, without the ND disturbance states, absolute about an operating point. */
-    [[nodiscard]] constexpr ColVec<NXE, T> state_estimate() const {
+    constexpr ColVec<NXE, T> state_estimate() const {
         if constexpr (Store::point) {
-            return detail::plus_column(detail::leading<NXE>(x), point_.x);
+            return detail::plus_column(detail::leading<NXE>(x_), point_.x);
         } else {
-            return detail::leading<NXE>(x);
+            return detail::leading<NXE>(x_);
         }
     }
 
-    static constexpr size_t NXP = Store::plant.states; ///< The plant's states, of the plant the operating point is of (0 without a point)
-    static constexpr size_t NUP = Store::plant.inputs; ///< The plant's inputs
+    /** @brief Returns the estimate of the disturbance, the last ND states, with no entries when ND = 0. */
+    constexpr ColVec<ND, T> disturbance_estimate() const {
+        ColVec<ND, T> d{};
+        for (size_t i = 0; i < ND; ++i) {
+            d[i] = x_[NXE + i];
+        }
+        return d;
+    }
+
+    /**
+     * @brief Overwrites the estimate, as `state()` reports it, with the covariance and the last input kept.
+     *
+     * Use it between updates to clamp the estimate to a physical bound or to wrap an angle.
+     */
+    constexpr void set_state(const ColVec<NX, T>& x_new) { x_ = stored(x_new); }
+
+    /**
+     * @brief Returns the filter to its start: the estimate to x̂₀ and the covariance to P₀, with the noise kept.
+     *
+     * x̂₀ is the design's InitialEstimate, else 0, or the operating point; P₀ its InitialCovariance, else its
+     * steady-state P. A filter built from a model returns to the x0 and P0 it was built with. The last input
+     * (0, or the point's u), the innovation, the last status, and the last reading's NIS are forgotten.
+     */
+    constexpr void reset() {
+        x_ = start_.x0;
+        S_ = start_.S0;
+        covariance_valid_ = start_.valid; // a constant store's is true, the design's P₀ checked: valid again after a reset(x0, P0) with a bad one
+        u_prev_ = start_input();
+        innov_ = ColVec<NY, T>{};
+        last_status_ = UpdateStatus::ok;
+        fit_ = detail::InnovationFit<T>{};
+    }
+
+    /**
+     * @brief Restarts the filter from an estimate and its covariance, with the noise and the start kept.
+     *
+     * The last input, the innovation, and the last status are forgotten. A later reset() returns to the
+     * design's start, not to these. A covariance that is not positive
+     * semidefinite and finite does not compile when constant-evaluated. At run time the covariance becomes
+     * the identity, and `valid()` is false until a reset with a good one.
+     *
+     * @param x0 The estimate, as `state()` reports it.
+     * @param P0 Its covariance, positive semidefinite; it may be singular.
+     */
+    constexpr void reset(const ColVec<NX, T>& x0, const Matrix<NX, NX, T>& P0) {
+        x_ = stored(x0);
+        start_covariance(P0);
+        u_prev_ = start_input();
+        innov_ = ColVec<NY, T>{};
+        last_status_ = UpdateStatus::ok;
+        fit_ = detail::InnovationFit<T>{};
+    }
+
+    // ---- covariance and status ----------------------------------------------------------
+
+    /** @brief Returns whether the last update took its reading (`ok`), refused it (`refused`), or its gate rejected it (`rejected`), with the estimate and the covariance unchanged. */
+    constexpr UpdateStatus last_status() const { return last_status_; }
+
+    /** @brief Returns the normalized innovation squared νᵀ·S⁻¹·ν of the last reading taken or rejected, S = C·P·Cᵀ + R: 0 before any. */
+    [[nodiscard]] constexpr T nis() const { return fit_.nis; }
+
+    /**
+     * @brief Returns the Gaussian log-likelihood of the last reading taken or rejected, −½(NIS + log det S + n·log 2π) for a reading of n entries: 0 before any.
+     *
+     * Summed over a log, it is what the prediction-error method maximizes to identify a parameter or to tune Q
+     * and R. The update keeps √det S as a product of the rows' standard deviations, so a reading whose det S
+     * is past the scalar's range (far below 10⁻³⁸ in float, as from many rows of microradian noise) gives
+     * the NIS term alone.
+     */
+    [[nodiscard]] constexpr T log_likelihood() const { return fit_.log_likelihood(); }
+
+    /**
+     * @brief Returns the innovation y − C·x̂ − D·u of the last `update(y)` that was taken.
+     *
+     * It is 0 before the first. A refused reading leaves it as it was, and so does a reading with a C of its own.
+     */
+    [[nodiscard]] constexpr const ColVec<NY, T>& innovation() const { return innov_; }
+
+    /**
+     * @brief Returns true when the filter runs: its design succeeded, or its model is discrete with a noise
+     *        and an initial covariance that are positive semidefinite.
+     */
+    [[nodiscard]] constexpr bool valid() const { return model_valid_ && covariance_valid_; }
+
+    /** @brief Returns the covariance P of the estimate's error, formed from its factor on each call. */
+    constexpr Matrix<NX, NX, T> covariance() const { return detail::covariance_of_factor(S_); }
+
+    /** @brief Returns the factor S of the covariance, P = S·Sᵀ, lower triangular, with a zero row for a state known exactly. */
+    [[nodiscard]] constexpr const Matrix<NX, NX, T>& covariance_factor() const { return S_; }
+
+    // ---- model and noise ----------------------------------------------------------------
+
+    /** @brief Returns the filter's discrete model. */
+    [[nodiscard]] constexpr const StateSpace<NX, NU, NY, T, NW, NV>& model() const {
+        return Store::model_of(sys_);
+    }
+
+    /** @brief Returns the covariance Q of the process noise per step, on the inputs of G. */
+    [[nodiscard]] constexpr const Matrix<NW, NW, T>& process_noise_covariance() const {
+        return Q_.value();
+    }
+
+    /** @brief Returns the covariance R of the model's own reading, on the inputs of H. */
+    [[nodiscard]] constexpr const Matrix<NV, NV, T>& measurement_noise_covariance() const {
+        return R_.value();
+    }
+
+    /**
+     * @brief Replaces the process-noise covariance Q per step, on the inputs of G, for an adaptive Q or tuning on the device.
+     *
+     * Q is factored once, here. One that is not positive semidefinite and finite is refused: false, and nothing
+     * changed. The estimate, the covariance, and `valid()` are kept. It does not compile on
+     * `Law<kRes, T>::Recursive`, whose noise is a constant of the type.
+     *
+     * @param Q The covariance added per step on the inputs of G, NW × NW, positive semidefinite.
+     * @return true when the covariance was taken.
+     */
+    [[nodiscard]] constexpr bool set_process_noise(const Matrix<NW, NW, T>& Q)
+        requires(!Store::constant)
+    {
+        auto gamma = Gamma_.value();
+        if (!detail::process_noise_factor(sys_.G, Q, gamma)) {
+            return false;
+        }
+        Gamma_.set(gamma);
+        Q_.set(Q);
+        return true;
+    }
+
+    // ---- limits -------------------------------------------------------------------------
+
+    /** @brief Returns the box the disturbance estimate is clamped into after each update: the design's DisturbanceLimits, or the last set_limits. */
+    [[nodiscard]] constexpr design::ObserverLimits<ND, T> limits() const { return {held_box()}; }
+
+    /**
+     * @brief Moves the box the disturbance estimate is clamped into after each update.
+     *
+     * The estimate is clamped at the next update taken. On `Law<kRes, T>::Recursive` the box is a constant of
+     * the type, and this does not compile.
+     *
+     * @param lim The new limits: read `limits()`, change an end, and pass it back.
+     * @return True when they are in force. False, with nothing changed, for an end that is NaN or ±Inf or a lower
+     *         end above its upper one, or for a box on a filter without disturbance states.
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    [[nodiscard]] constexpr bool set_limits(const design::ObserverLimits<ND, T>& lim)
+        requires(!Store::constant)
+    {
+        if (!lim.disturbance.valid() || (!kBoxHeld && detail::bounds_anything(lim.disturbance))) {
+            return false;
+        }
+        if constexpr (kBoxHeld) {
+            box_.set(Bounds<ND, T>(lim.disturbance));
+        }
+        return true;
+    }
+
+    // ---- operating point ----------------------------------------------------------------
 
     /**
      * @brief Returns the operating point the filter runs about: the plant's states, inputs, and outputs there.
@@ -1075,119 +1318,99 @@ struct KalmanFilter {
         if constexpr (!detail::plant_point_fits<design::OperatingPoint<GX, GU, GY, U>, Store::plant, NY>()) {
             return false; // refused at compile time above
         } else {
-            const design::OperatingPoint<NXE, NU, NY, T> p = detail::filter_point<NXE, NU>(op.template as<T>(), Store::plant);
+            const design::OperatingPoint<NXE, NU, NY, T> p = detail::filter_point<NXE, NU>(damp::as<T>(op), Store::plant);
             if (!detail::point_finite(p)) {
                 return false;
             }
             for (size_t i = 0; i < NXE; ++i) {
-                x(i) += point_.x(i) - p.x(i); // the absolute estimate stays
+                x_(i) += point_.x(i) - p.x(i); // the absolute estimate stays
+            }
+            if (start_.absolute) {
+                for (size_t i = 0; i < NXE; ++i) {
+                    start_.x0(i) += point_.x(i) - p.x(i); // and so does an InitialEstimate's x̂₀, which reset() returns to
+                }
             }
             point_ = HeldPoint(p);
             return true;
         }
     }
 
-    /** @brief Returns the estimate of the disturbance, the last ND states, with no entries when ND = 0. */
-    [[nodiscard]] constexpr ColVec<ND, T> disturbance_estimate() const {
-        ColVec<ND, T> d{};
-        for (size_t i = 0; i < ND; ++i) {
-            d[i] = x[NXE + i];
-        }
-        return d;
-    }
-
-    /** @brief Returns whether the last update took its reading (`ok`) or refused it (`refused`), with the estimate and the covariance unchanged. */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
-
-    /**
-     * @brief Returns the innovation y − C·x̂ − D·u of the last `update(y)` that was taken.
-     *
-     * It is 0 before the first. A refused reading leaves it as it was, and so does a reading with a C of its own.
-     */
-    [[nodiscard]] constexpr const ColVec<NY, T>& innovation() const { return innov_; }
-
-    /**
-     * @brief Returns true when the filter runs: its design succeeded, or its model is discrete with a noise
-     *        and an initial covariance that are positive semidefinite.
-     */
-    [[nodiscard]] constexpr bool valid() const { return model_valid_ && covariance_valid_; }
-
-    /** @brief Returns the covariance P of the estimate's error, formed from its factor on each call. */
-    [[nodiscard]] constexpr Matrix<NX, NX, T> covariance() const { return detail::covariance_of_factor(S_); }
-
-    /** @brief Returns the factor S of the covariance, P = S·Sᵀ, lower triangular, with a zero row for a state known exactly. */
-    [[nodiscard]] constexpr const Matrix<NX, NX, T>& covariance_factor() const { return S_; }
-
-    /** @brief Returns the filter's discrete model. */
-    [[nodiscard]] constexpr const StateSpace<NX, NU, NY, T, NW, NV>& model() const {
-        if constexpr (Store::constant) {
-            return Store::model;
-        } else {
-            return sys;
-        }
-    }
-
-    /** @brief Returns the covariance Q of the process noise per step, on the inputs of G. */
-    [[nodiscard]] constexpr const Matrix<NW, NW, T>& process_noise_covariance() const {
-        if constexpr (Store::constant) {
-            return Store::process_noise;
-        } else {
-            return Q_;
-        }
-    }
-
-    /** @brief Returns the covariance R of the model's own reading, on the inputs of H. */
-    [[nodiscard]] constexpr const Matrix<NV, NV, T>& measurement_noise_covariance() const {
-        if constexpr (Store::constant) {
-            return Store::reading_noise;
-        } else {
-            return R_;
-        }
-    }
-
-    /**
-     * @brief Overwrites the estimate, as `state()` reports it, with the covariance and the last input kept.
-     *
-     * Use it between updates to clamp the estimate to a physical bound or to wrap an angle.
-     */
-    constexpr void set_state(const ColVec<NX, T>& x_new) { x = stored(x_new); }
-
-    /**
-     * @brief Forgets the last input and the last status, with the estimate and its covariance kept.
-     *
-     * The input returns to 0, or to the operating point's.
-     */
-    constexpr void reset() {
-        u_prev_ = start_input();
-        last_status_ = UpdateStatus::ok;
-    }
-
-    /**
-     * @brief Restarts the filter from an estimate and its covariance, with the noise kept.
-     *
-     * The last input, the innovation, and the last status are forgotten. A covariance that is not positive
-     * semidefinite and finite does not compile when constant-evaluated. At run time the covariance becomes
-     * the identity, and `valid()` is false until a reset with a good one.
-     *
-     * @param x0 The estimate, as `state()` reports it.
-     * @param P0 Its covariance, positive semidefinite; it may be singular.
-     */
-    constexpr void reset(const ColVec<NX, T>& x0, const Matrix<NX, NX, T>& P0) {
-        x = stored(x0);
-        start_covariance(P0);
-        u_prev_ = start_input();
-        innov_ = ColVec<NY, T>{};
-        last_status_ = UpdateStatus::ok;
-    }
-
 private:
-    template<size_t, size_t, size_t, typename, size_t, size_t, size_t, typename>
-    friend struct KalmanFilter;
+    // ---- construction -------------------------------------------------------------------
 
-    static constexpr bool kTriangularNoise = detail::noise_factor_is_triangular<NX, NW>; ///< Whether Γ is lower triangular (NW ≥ NX) or the dense G Q½
+    /** @brief start_input() of a constant store, the held input's initializer. */
+    static constexpr ColVec<NU, T> initial_input() {
+        if constexpr (Store::point && Store::constant) {
+            return detail::plus_column(ColVec<NU, T>{}, typename Store::PointU{});
+        } else {
+            return ColVec<NU, T>{};
+        }
+    }
 
-    using HeldPoint = detail::HeldFilterPoint<Store, NXE, NU, NY, T>;                    ///< The operating point as the store holds it: members, or constants of the type whose zeros are no code
-    using Point = detail::maybe<Store::point, HeldPoint, detail::OffSlot::kalman_point>; ///< The operating point, where the design took one
+    /** @brief A design's model in the filter's scalar, or no constant expression when the design failed: the first member built, so the refusal carries the design's status. */
+    template<typename Result>
+    [[nodiscard]] static constexpr StateSpace<NX, NU, NY, T, NW, NV> model_of(const Result& result) {
+        if (!result.success && damp::is_constant_evaluated()) {
+            detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+        }
+        return damp::as<T>(result.sys);
+    }
+
+    /** @brief The start a constructor just set, x̂₀ and P₀'s factor, held for reset() on members (constants of the type on a constant store). */
+    constexpr void hold_start() { start_.hold(x_, S_, covariance_valid_); }
+
+    /**
+     * @brief Whether a model and its noise run: a successful design (@p success, or a model) on a
+     *        Ts finite and positive, with a finite G and H and a Q, an R, and an H R Hᵀ that factor.
+     *        Otherwise it does not compile when constant-evaluated (the error names the status).
+     */
+    template<typename U>
+    [[nodiscard]] static constexpr bool usable(
+        bool                                     success,
+        design::DesignStatus                     status,
+        const StateSpace<NX, NU, NY, U, NW, NV>& model,
+        const Matrix<NW, NW, U>&                 Q,
+        const Matrix<NV, NV, U>&                 R
+    ) {
+        const auto finite = [](U v) { return damp::isfinite(v); };
+        const bool discrete = damp::finite_positive(model.Ts);
+        const bool finite_g = mat::all_of(model.G, finite) && mat::all_of(model.H, finite); // the model's noise inputs
+        const bool factors = detail::factorable_covariance(Q) && detail::factorable_covariance(R) && detail::factorable_covariance(quadratic_form(model.H, R));
+        const bool ok = success && discrete && finite_g && factors;
+        if (!ok && damp::is_constant_evaluated()) {
+            // constant-evaluated (constinit / constexpr): a failed design, a continuous model, a G or H that is not finite, or a noise that is not a covariance does not compile
+            detail::refuse_failed_design(
+                !success ? status
+                         : (!discrete ? design::DesignStatus::invalid_sample_time : (finite_g ? design::DesignStatus::bad_weights : design::DesignStatus::non_finite_model))
+            );
+        }
+        return ok;
+    }
+
+    /**
+     * @brief S ← the factor of @p P, taken in P's scalar, and whether P factored: the identity
+     *        when it does not, which does not compile when constant-evaluated
+     */
+    template<typename U>
+    constexpr void start_covariance(const Matrix<NX, NX, U>& P) {
+        Matrix<NX, NX, U> factor{};
+        covariance_valid_ = detail::symmetric_finite(P) && detail::semidefinite_factor(P, factor);
+        if (!covariance_valid_) {
+            factor = detail::covariance_factor_or_identity(P); // the identity at run time; a refusal when constant-evaluated
+        }
+        S_ = damp::as<T>(factor);
+    }
+
+    // ---- the tick helpers ---------------------------------------------------------------
+
+    /** @brief The input held before any predict: the operating point's u about one, so its deviation is 0. */
+    constexpr ColVec<NU, T> start_input() const {
+        if constexpr (Store::point) {
+            return detail::plus_column(ColVec<NU, T>{}, point_.u);
+        } else {
+            return ColVec<NU, T>{};
+        }
+    }
 
     /**
      * @brief An input in the model's units: less the operating point's u about one, formed before
@@ -1224,7 +1447,7 @@ private:
      * rounding of that product: half an ulp of the reading or so, the same on every tick.
      */
     template<size_t NY2, typename CMatrix>
-    [[nodiscard]] constexpr ColVec<NY2, T> reading_of(const ColVec<NY2, T>& y, const CMatrix& C) const {
+    constexpr ColVec<NY2, T> reading_of(const ColVec<NY2, T>& y, const CMatrix& C) const {
         if constexpr (Store::point) {
             return detail::formed(ColVec<NY2, T>(y - (C * absolute(ColVec<NX, T>{}))));
         } else {
@@ -1235,7 +1458,7 @@ private:
 
     /** @brief A reading @p y of another C and D, y = C·x + D·u + v in absolute units, in the model's units: less C·x_op + D·u_op about an operating point, as reading_of(y, C). */
     template<size_t NY2, typename CMatrix>
-    [[nodiscard]] constexpr ColVec<NY2, T> reading_of(const ColVec<NY2, T>& y, const CMatrix& C, const Matrix<NY2, NU, T>& D) const {
+    constexpr ColVec<NY2, T> reading_of(const ColVec<NY2, T>& y, const CMatrix& C, const Matrix<NY2, NU, T>& D) const {
         if constexpr (Store::point) {
             return detail::formed(ColVec<NY2, T>(y - ((C * absolute(ColVec<NX, T>{})) + (D * start_input()))));
         } else {
@@ -1327,7 +1550,7 @@ private:
     }
 
     /** @brief An absolute state @p x_abs as the filter stores it: less the point's x on the model before d, itself without a point. */
-    [[nodiscard]] constexpr ColVec<NX, T> stored(const ColVec<NX, T>& x_abs) const {
+    constexpr ColVec<NX, T> stored(const ColVec<NX, T>& x_abs) const {
         ColVec<NX, T> out = x_abs;
         if constexpr (Store::point) {
             for (size_t i = 0; i < NXE; ++i) {
@@ -1337,133 +1560,31 @@ private:
         return out;
     }
 
-    /** @brief The input held before any predict: the operating point's u about one, so its deviation is 0. */
-    [[nodiscard]] constexpr ColVec<NU, T> start_input() const {
-        if constexpr (Store::point) {
-            return detail::plus_column(ColVec<NU, T>{}, point_.u);
+    // ---- limit helpers ------------------------------------------------------------------
+
+    /** @brief The box on d̂ in force: the member, a `constexpr` design's constant, or unbounded where none is held. */
+    [[nodiscard]] constexpr Bounds<ND, T> held_box() const {
+        if constexpr (kBoxed) {
+            return box_.value();
         } else {
-            return ColVec<NU, T>{};
+            return Bounds<ND, T>{};
         }
     }
 
-    /** @brief start_input() of a constant store, the held input's initializer. */
-    [[nodiscard]] static constexpr ColVec<NU, T> initial_input() {
-        if constexpr (Store::point && Store::constant) {
-            return detail::plus_column(ColVec<NU, T>{}, typename Store::PointU{});
-        } else {
-            return ColVec<NU, T>{};
-        }
-    }
-
-    /** @brief A design's model in the filter's scalar, or no constant expression when the design failed: the first member built, so the refusal carries the design's status. */
-    template<typename Result>
-    [[nodiscard]] static constexpr StateSpace<NX, NU, NY, T, NW, NV> model_of(const Result& result) {
-        if (!result.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
-        }
-        return result.sys.template as<T>();
-    }
-
-    /** @brief The factor at construction: of the design's steady state on constants, else zeros until a constructor sets it. */
-    [[nodiscard]] static constexpr Matrix<NX, NX, T> initial_factor() {
-        if constexpr (Store::constant) {
-            return Store::initial_factor;
-        } else {
-            return {};
-        }
-    }
-
-    /**
-     * @brief Whether a model and its noise run: a successful design (@p success, or a model) on a
-     *        Ts finite and positive, with a finite G and a Q, an R, and an H R Hᵀ that factor.
-     *        Otherwise it does not compile when constant-evaluated (the error names the status).
-     */
-    template<typename U>
-    [[nodiscard]] static constexpr bool usable(
-        bool                                     success,
-        design::DesignStatus                     status,
-        const StateSpace<NX, NU, NY, U, NW, NV>& model,
-        const Matrix<NW, NW, U>&                 Q,
-        const Matrix<NV, NV, U>&                 R
-    ) {
-        const auto finite = [](U v) { return damp::isfinite(v); };
-        const bool discrete = damp::finite_positive(model.Ts);
-        const bool factors = mat::all_of(model.G, finite) && detail::factorable_covariance(Q) && detail::factorable_covariance(R)
-                          && detail::factorable_covariance(quadratic_form(model.H, R));
-        const bool ok = success && discrete && factors;
-        if (!ok && damp::is_constant_evaluated()) {
-            // constant-evaluated (constinit / constexpr): a failed design, a continuous model, or a noise that is not a covariance does not compile
-            detail::refuse_failed_design(!success ? status : (discrete ? design::DesignStatus::bad_weights : design::DesignStatus::invalid_sample_time));
-        }
-        return ok;
-    }
-
-    /**
-     * @brief S ← the factor of @p P, taken in P's scalar, and whether P factored: the identity
-     *        when it does not, which does not compile when constant-evaluated
-     */
-    template<typename U>
-    constexpr void start_covariance(const Matrix<NX, NX, U>& P) {
-        Matrix<NX, NX, U> S{};
-        covariance_valid_ = detail::semidefinite_factor(P, S);
-        if (!covariance_valid_) {
-            S = detail::covariance_factor_or_identity(P); // the identity at run time; a refusal when constant-evaluated
-        }
-        S_ = S.template as<T>();
-    }
-
-    /** @brief The update with the innovation @p innovation(x̂), output matrix C (dense or on its pattern) and reading covariance R, factored here. */
-    template<typename Innovation, typename CMatrix, size_t NYS>
-    constexpr void correct(Innovation innovation, const CMatrix& C, const Matrix<NYS, NYS, T>& R) {
-        if (!valid()) {
-            record(false);
-            return;
-        }
-        record(on_estimate<false>(innovation, C, detail::reading_noise_factor(R))); // an R that is not a covariance: fail closed
-    }
-
-    /**
-     * @brief Carlson's update (detail::sqrt_measurement_update) with the innovation
-     *        @p innovation(x̂), C dense or on its pattern and the reading's noise factor, on one
-     *        stored x̂ (detail::correct_estimate): every update of the filter runs through here
-     *
-     * @tparam Keep The model's own reading: its innovation is kept for innovation() when taken
-     */
-    template<bool Keep, typename Innovation, typename CMatrix, size_t NYS>
-    [[nodiscard]] constexpr bool on_estimate(Innovation innovation, const CMatrix& C, const detail::ReadingNoiseFactor<NYS, T>& noise) {
-        return detail::correct_estimate(x, [this, innovation, &C, &noise](ColVec<NX, T>& xhat) {
-            const ColVec<NYS, T> nu = innovation(xhat);
-            const bool           taken = detail::sqrt_measurement_update(S_, xhat, nu, C, noise);
-            if constexpr (Keep) {
-                if (taken) {
-                    innov_ = nu; // a refused reading leaves the last one
-                }
+    /** @brief Clamps the disturbance estimate into its box, where one is held. */
+    constexpr void hold_disturbance() {
+        if constexpr (kBoxed) {
+            const ColVec<ND, T> d = held_box().saturate(disturbance_estimate());
+            for (size_t i = 0; i < ND; ++i) {
+                x_[NXE + i] = d[i];
             }
-            return taken;
-        });
+        }
     }
-
-    /** @brief Keep an update's outcome for last_status(). */
-    constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
-
-    [[no_unique_address]] Store::Model         sys{};                          ///< The filter's model
-    ColVec<NX, T>                              x{};                            ///< Estimate as stored: a deviation from the operating point about one
-    ColVec<NU, T>                              u_prev_{initial_input()};       ///< The input the plant holds, for the feedthrough
-    ColVec<NY, T>                              innov_{};                       ///< The innovation of the last update(y) taken, the model's own reading
-    Matrix<NX, NX, T>                          S_{initial_factor()};           ///< Lower-triangular factor of the error covariance, P = S Sᵀ
-    [[no_unique_address]] Store::ProcessNoise  Q_{};                           ///< Process noise covariance
-    [[no_unique_address]] Store::ReadingNoise  R_{};                           ///< Measurement noise covariance of the model's own reading
-    [[no_unique_address]] Store::ProcessFactor Gamma_{};                       ///< Γ, Γ Γᵀ = G Q Gᵀ, factored once
-    [[no_unique_address]] Store::ReadingFactor Lr_{};                          ///< H R Hᵀ factored once; not valid when it is not a covariance, and update(y) then refuses
-    UpdateStatus                               last_status_{UpdateStatus::ok}; ///< What the last measurement update did
-    bool                                       model_valid_{Store::constant};  ///< Built from a successful design, or a discrete model whose noise factors; a constant store does not compile otherwise
-    bool                                       covariance_valid_{true};        ///< P₀, at construction or the last reset(x0, P0), factored
-    [[no_unique_address]] Point                point_{};                       ///< The operating point the deviations are about (a design that took one)
 };
 
 /** @brief Deduce the filter from its design, keeping the result's scalar and its operating point: KalmanFilter kf{res.as<float>()}. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, auto OP>
-KalmanFilter(const design::KalmanResult<NX, NU, NY, T, NW, NV, ND, OP>&) -> KalmanFilter<NX, NU, NY, T, NW, NV, ND, detail::HeldKalman<NX, NU, NY, T, NW, NV, OP>>;
+template<ObserverShape S, typename T, detail::FilterStart Init>
+KalmanFilter(const design::KalmanResult<S, T, Init>&) -> KalmanFilter<S, T, detail::HeldKalman>;
 
 /**
  * @brief Deduce the filter from its model, the noise in braces: KalmanFilter kf{sys, {.Q = Q, .R = R}}.

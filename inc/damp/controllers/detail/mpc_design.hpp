@@ -866,7 +866,7 @@ template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typen
     }
     const auto m = mpc_terminal_model(A, Bs);
     if (plain && mat::cholesky(cost.R)) { // with R singular the cross term does not fold: the poles alone
-        const DesignStatus unseen = riccati_failure<true>(m.A, m.B, cost.Q, cost.R, cost.N, DesignStatus::ok);
+        const DesignStatus unseen = riccati_failure<TimeDomain::discrete>(m.A, m.B, cost.Q, cost.R, cost.N, DesignStatus::ok);
         if (unseen != DesignStatus::ok) {
             return unseen;
         }

@@ -71,7 +71,7 @@ template<typename Result>
 [[nodiscard]] constexpr ESCStructure esc_structure(const Result& r) {
     using U = damp::remove_cvref_t<decltype(r.gains.lp_omega)>;
     return {
-        .siso = {.actuator = bounds_anything(r.limits.actuator), .actuator_rate = false, .checked = true},
+        .siso = {.actuator = bounds_anything(r.limits.actuator), .actuator_rate = false, .checked = Checked::where_declared},
         .operating_point = bounds_anything(r.limits.operating_point),
         .low_pass = r.gains.lp_omega != U{0},
     };

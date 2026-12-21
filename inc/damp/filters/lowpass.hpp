@@ -223,7 +223,7 @@ struct law_family<design::LowPassResult<N, U>> : gain_set_family {
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        return low_pass_set<T, true>(Res);
+        return biquad_sets<T, Checked::where_declared>(Res);
     }
 };
 

@@ -970,10 +970,10 @@ TEST_SUITE("LQ limits") {
         //! A step away from the clamp: the whole of it.
         const auto away = tick(T{2} * at_limit, -r);
         CHECK(damp::abs(away[0] - away[1]) <= T{4} * eps<T>() * at_limit); // the step, to the rounding of ξ + step − ξ
-        //! Inside the limit: the whole step, the excess an exact 0.
+        //! Inside the limit: the whole step, the excess an exact 0, the step to rounding: (∂u/∂ξ)⁺·∂u/∂ξ·h·e.
         const auto inside = tick(T{0}, r);
         CHECK(inside[2] == T{0});
-        CHECK(inside[0] == inside[1]);
+        CHECK(within_ulps(inside[0], inside[1], T{4}));
     }
 
     TEST_CASE_TEMPLATE("tracking_time 0: an LQI and an LQGI on their ActuatorLimits rest on the limit over the rise, the command never hunting across it", T, float, double) {

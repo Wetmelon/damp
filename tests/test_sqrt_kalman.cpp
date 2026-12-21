@@ -1423,7 +1423,7 @@ TEST_SUITE("the square-root covariance kernel") {
         Matrix<4, 3, T> E{};
         random(W, 1.0);
         random(E, 0.5);
-        check.template operator()<false>(W, E);
+        check.template operator()<detail::FactorShape::dense>(W, E);
         // Rows from 10⁶ to 10⁻⁶: states in different units.
         for (size_t j = 0; j < 4; ++j) {
             W(0, j) *= static_cast<T>(1e6);
@@ -1433,7 +1433,7 @@ TEST_SUITE("the square-root covariance kernel") {
             E(0, j) *= static_cast<T>(1e6);
             E(3, j) *= static_cast<T>(1e-6);
         }
-        check.template operator()<false>(W, E);
+        check.template operator()<detail::FactorShape::dense>(W, E);
         // A zero row (a delay state), and a row that is already its diagonal entry, negative.
         Matrix<4, 4, T> Wz{};
         Matrix<4, 3, T> Ez{};
@@ -1447,10 +1447,10 @@ TEST_SUITE("the square-root covariance kernel") {
             Ez(1, j) = T{0};
             Ez(0, j) = T{0};
         }
-        check.template  operator()<false>(Wz, Ez);
+        check.template  operator()<detail::FactorShape::dense>(Wz, Ez);
         Matrix<4, 4, T> Wout = Wz;
         Matrix<4, 3, T> Eout = Ez;
-        detail::triangularize<false>(Wout, Eout);
+        detail::triangularize<detail::FactorShape::dense>(Wout, Eout);
         CHECK(Wout(0, 0) == T{2});
         for (size_t j = 0; j < 4; ++j) {
             CHECK(Wout(1, j) == T{0}); // exactly
@@ -1467,8 +1467,8 @@ TEST_SUITE("the square-root covariance kernel") {
         }
         Matrix<4, 4, T> Wt = W;
         Matrix<4, 4, T> Wt_clean = W;
-        detail::triangularize<true>(Wt, Et);
-        detail::triangularize<false>(Wt_clean, Et_clean);
+        detail::triangularize<detail::FactorShape::lower>(Wt, Et);
+        detail::triangularize<detail::FactorShape::dense>(Wt_clean, Et_clean);
         CHECK(all_finite(Wt));
         CHECK(gap(Wt, Wt_clean) <= 64.0 * e * largest(Wt_clean));
     }

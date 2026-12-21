@@ -256,46 +256,51 @@ struct StateFeedback
 private:
     friend Forms;
 
-    // The widest tick, which every form of detail::TickForms forwards to: FF whether the call gave a
-    // trajectory, absolute on a law without y_ref (the core's Trajectory) and a difference from the
-    // target beside y_ref.
+    // The widest tick, which every form of detail::TickForms forwards to: Given whether the call gave a
+    // trajectory, absolute on a law without y_ref (the core's LqRef::trajectory) and a difference from
+    // the target beside y_ref (LqRef::offset).
 
-    template<bool FF, typename R>
-    [[nodiscard]] constexpr ColVec<NU, T> tick_control(const R& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d) {
-        if constexpr (NM > 0) {
-            return Core::template control < FF && Core::NR == 0 > (y_ref, x_ref, u_ref, d);
+    /** @brief What the core takes the x_ref and u_ref of a call that gave them (@p Given) for: the trajectory on a law without y_ref, an offset beside y_ref or in place of one left out. */
+    template<detail::Trajectory Given>
+    static constexpr detail::LqRef ref_of = (Given == detail::Trajectory::given && Core::NR == 0) ? detail::LqRef::trajectory : detail::LqRef::offset;
+
+    template<detail::Trajectory Given, typename R>
+    constexpr ColVec<S.nu, T> tick_control(const R& y_ref, const ColVec<S.nx, T>& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<S.nm, T>& d) {
+        if constexpr (S.nm > 0) {
+            return Core::template control<ref_of<Given>>(y_ref, x_ref, u_ref, d);
         } else {
-            return Core::template control < FF && Core::NR == 0 > (y_ref, x_ref, u_ref);
+            return Core::template control<ref_of<Given>>(y_ref, x_ref, u_ref);
         }
     }
 
-    template<bool FF, typename R>
-    [[nodiscard]] constexpr ColVec<NU, T> tick_step(const R& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<Core::NIn, T>& m) {
-        if constexpr (NM > 0) {
-            return Core::template step < FF && Core::NR == 0 > (y_ref, x_ref, u_ref, d, m);
+    template<detail::Trajectory Given, typename R>
+    constexpr ColVec<S.nu, T> tick_step(const R& y_ref, const ColVec<S.nx, T>& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<S.nm, T>& d, const ColVec<Core::NIn, T>& m) {
+        if constexpr (S.nm > 0) {
+            return Core::template step<ref_of<Given>>(y_ref, x_ref, u_ref, d, m);
         } else {
-            return Core::template step < FF && Core::NR == 0 > (y_ref, x_ref, u_ref, m);
+            return Core::template step<ref_of<Given>>(y_ref, x_ref, u_ref, m);
         }
     }
 
-    template<bool FF, typename R>
-    constexpr void tick_track(const ColVec<NU, T>& u, const R& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<Core::NIn, T>& m) {
-        if constexpr (NM > 0) {
-            Core::template track<FF && Core::NR == 0>(u, y_ref, x_ref, u_ref, d, m);
+    template<detail::Trajectory Given, typename R>
+    constexpr void tick_track(
+        const ColVec<S.nu, T>& u, const R& y_ref, const ColVec<S.nx, T>& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<S.nm, T>& d, const ColVec<Core::NIn, T>& m
+    ) {
+        if constexpr (S.nm > 0) {
+            Core::template track<ref_of<Given>>(u, y_ref, x_ref, u_ref, d, m);
         } else {
-            Core::template track<FF && Core::NR == 0>(u, y_ref, x_ref, u_ref, m);
+            Core::template track<ref_of<Given>>(u, y_ref, x_ref, u_ref, m);
         }
     }
 };
 
 /** @brief StateFeedback law{res}: the sizes, scalar, filter, and target of design::state_feedback's result. */
-template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, size_t NYP>
-StateFeedback(const design::StateFeedbackResult<NX, NU, T, NI, NY, Observer, NZ, NID, NM, NDU, HO, NYP>&)
-    -> StateFeedback<NX, NU, T, NI, NY, detail::runtime_estimator_t<Observer, T>, NZ, detail::HeldGains, NID, NM, NDU, HO, NYP>;
+template<LqShape S, typename T, typename Observer>
+StateFeedback(const design::StateFeedbackResult<S, T, Observer>&) -> StateFeedback<S, detail::runtime_estimator_t<Observer, T>, T, detail::held_gains_t<S.nc>>;
 
 /** @brief StateFeedback law{K}: the sizes of a gain matrix, on the measured state. */
 template<size_t NU, size_t NX, typename T>
-StateFeedback(const Matrix<NU, NX, T>&) -> StateFeedback<NX, NU, T>;
+StateFeedback(const Matrix<NU, NX, T>&) -> StateFeedback<LqShape{.nx = NX, .nu = NU}, NoEstimator, T>;
 
 namespace detail {
 

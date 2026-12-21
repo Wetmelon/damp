@@ -488,9 +488,9 @@ template<size_t N, typename T>
 namespace detail {
 
 /** @brief A FirFilter's taps and its period: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
-template<size_t MaxTaps, typename T, bool Checked = false>
+template<size_t MaxTaps, typename T, Checked C = Checked::at_run_time>
 struct FirSet {
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+    static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
     size_t n_taps{1}; ///< How many are in force
     T      Ts{};      ///< [s] The sample time
@@ -500,12 +500,12 @@ struct FirSet {
 };
 
 /** @brief The taps of the design @p r in the scalar @p T, in storage for @p Capacity of them: nullopt for a failed one, one longer than that, a tap that is not finite, or a Ts that is not finite and positive. */
-template<size_t Capacity, typename T, bool Checked = false, size_t MaxTaps, typename U>
-[[nodiscard]] constexpr damp::optional<FirSet<Capacity, T, Checked>> fir_set(const design::FirResult<MaxTaps, U>& r) {
+template<size_t Capacity, typename T, Checked C = Checked::at_run_time, size_t MaxTaps, typename U>
+[[nodiscard]] constexpr damp::optional<FirSet<Capacity, T, C>> fir_set(const design::FirResult<MaxTaps, U>& r) {
     if (!r.success || r.n_taps < 1 || r.n_taps > Capacity || r.n_taps > MaxTaps) {
         return damp::nullopt;
     }
-    FirSet<Capacity, T, Checked> set{.n_taps = r.n_taps, .Ts = static_cast<T>(r.Ts)};
+    FirSet<Capacity, T, C> set{.n_taps = r.n_taps, .Ts = static_cast<T>(r.Ts)};
     if (!damp::finite_positive(set.Ts)) {
         return damp::nullopt;
     }
@@ -840,7 +840,7 @@ struct law_family<design::FirResult<MaxTaps, U>> : gain_set_family {
     using runtime = FirFilter<capacity<Res, Gains>(), T, Gains>; ///< The runtime on a gain store
     /** @brief The design's set. */
     template<const auto& Res, typename T>
-    [[nodiscard]] static constexpr auto gain_set() { return fir_set<damp::max(size_t{1}, Res.n_taps), T, true>(Res); }
+    [[nodiscard]] static constexpr auto gain_set() { return fir_set<damp::max(size_t{1}, Res.n_taps), T, Checked::where_declared>(Res); }
 };
 
 } // namespace detail

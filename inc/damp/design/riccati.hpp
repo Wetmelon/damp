@@ -82,7 +82,7 @@ struct RiccatiResidual {
  * the quadratic term by up to ε‖|K|ᵀ|S||K|‖, which counts where K's entries cancel in BK: inputs
  * that push nearly the same way, with nothing in R to share them.
  */
-template<bool Discrete, size_t NX, size_t NU, typename T>
+template<TimeDomain D, size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr RiccatiResidual<NX, NU, T> riccati_residual(
     const Matrix<NX, NX, T>& A,
     const Matrix<NX, NU, T>& B,
@@ -94,7 +94,7 @@ template<bool Discrete, size_t NX, size_t NU, typename T>
     RiccatiResidual<NX, NU, T>        out{};
     damp::array<Matrix<NX, NX, T>, 4> terms{};
     Matrix<NU, NU, T>                 S = R; // what the gain divides by
-    if constexpr (Discrete) {
+    if constexpr (D == TimeDomain::discrete) {
         const Matrix<NX, NX, T> XA = X * A;
         const Matrix<NX, NU, T> XB = X * B;
         S = Matrix<NU, NU, T>(R + (B.t() * XB));
@@ -122,8 +122,8 @@ template<bool Discrete, size_t NX, size_t NU, typename T>
     }
     const Matrix<NX, NX, T> absX = mat::transform(X, [](T v) { return damp::abs(v); });
     const Matrix<NX, NX, T> absAcl = mat::transform(out.Acl, [](T v) { return damp::abs(v); });
-    const Matrix<NX, NX, T> reach = Discrete ? Matrix<NX, NX, T>((absAcl.t() * absX * absAcl) + absX)
-                                             : Matrix<NX, NX, T>((absAcl.t() * absX) + (absX * absAcl));
+    const Matrix<NX, NX, T> reach = (D == TimeDomain::discrete) ? Matrix<NX, NX, T>((absAcl.t() * absX * absAcl) + absX)
+                                                                : Matrix<NX, NX, T>((absAcl.t() * absX) + (absX * absAcl));
     out.res = (res + res.t()) * static_cast<T>(0.5);
     out.rel = (den > T{0}) ? (res.norm() / den) : res.norm();
     const Matrix<NU, NX, T> absK = mat::transform(out.K, [](T v) { return damp::abs(v); });
@@ -186,7 +186,7 @@ struct PolishedRiccati {
  * @see "An iterative technique for the computation of the steady state gains for the discrete
  *      optimal regulator" (Hewer, 1971)
  */
-template<bool Discrete, size_t NX, size_t NU, typename T>
+template<TimeDomain D, size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr PolishedRiccati<NX, NU, T> riccati_newton_polish(
     const Matrix<NX, NX, T>& A,
     const Matrix<NX, NU, T>& B,
@@ -195,14 +195,15 @@ template<bool Discrete, size_t NX, size_t NU, typename T>
     const Matrix<NX, NU, T>& N,
     const Matrix<NX, NX, T>& X0
 ) {
-    PolishedRiccati<NX, NU, T> out{.X = X0, .r = riccati_residual<Discrete>(A, B, Q, R, N, X0)};
+    constexpr bool             kDiscrete = D == TimeDomain::discrete;
+    PolishedRiccati<NX, NU, T> out{.X = X0, .r = riccati_residual<D>(A, B, Q, R, N, X0)};
     const T                    target = riccati_polish_tol<NX, T>();
     const T                    polish_below = static_cast<T>(1e-2);
     constexpr int              kMaxSteps = 30;
     const auto                 stabilizing = [](const Matrix<NX, NX, T>& Acl) {
         const auto ev = mat::compute_eigenvalues(Acl);
         for (size_t i = 0; i < NX && ev.success; ++i) {
-            if (Discrete ? !(ev.values[i].abs() < T{1}) : !(ev.values[i].real() < T{0})) {
+            if (kDiscrete ? !(ev.values[i].abs() < T{1}) : !(ev.values[i].real() < T{0})) {
                 return false;
             }
         }
@@ -216,7 +217,7 @@ template<bool Discrete, size_t NX, size_t NU, typename T>
         }
         const Matrix<NX, NX, T>           Acl_t = out.r.Acl.t();
         damp::optional<Matrix<NX, NX, T>> dX{};
-        if constexpr (Discrete) {
+        if constexpr (kDiscrete) {
             dX = dlyap(Acl_t, out.r.res);
         } else {
             dX = lyap(Acl_t, out.r.res);
@@ -226,7 +227,7 @@ template<bool Discrete, size_t NX, size_t NU, typename T>
         }
         const Matrix<NX, NX, T> stepped = out.X + dX.value();
         const Matrix<NX, NX, T> trial = (stepped + stepped.t()) * static_cast<T>(0.5);
-        const auto              next = riccati_residual<Discrete>(A, B, Q, R, N, trial);
+        const auto              next = riccati_residual<D>(A, B, Q, R, N, trial);
         if (!next.valid || (!far && !(next.rel < out.r.rel))) {
             break;
         }
@@ -769,7 +770,7 @@ template<size_t NX, size_t NU, typename T>
 
 /**
  * @brief True when A − BK is stable with every pole off the stability boundary by more than
- *        roundoff: Schur (@p Discrete) or Hurwitz.
+ *        roundoff: Schur (@p D discrete) or Hurwitz.
  *
  * The certificate that X is the stabilizing Riccati solution. SDA can converge to a
  * non-stabilizing fixed point (Q = 0 with unstable A gives X = 0), and the anti-stabilizing
@@ -805,7 +806,7 @@ template<size_t NX, size_t NU, typename T>
  *           result's poles
  * @see "Controllability and observability conditions of linear autonomous systems" (Hautus, 1969)
  */
-template<bool Discrete, size_t NX, size_t NU, typename T>
+template<TimeDomain D, size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr bool closed_loop_certified(
     const Matrix<NX, NX, T>&       A,
     const Matrix<NX, NU, T>&       B,
@@ -818,14 +819,15 @@ template<bool Discrete, size_t NX, size_t NU, typename T>
     if (!ev.success) {
         return false;
     }
+    constexpr bool     kDiscrete = D == TimeDomain::discrete;
     const T            bal_norm = balanced_norm(Acl); // the scale of the poles' roundoff
-    const T            on_boundary = on_boundary_band<Discrete, NX>(bal_norm);
-    const T            band = damp::sqrt(eps<T>()) * (Discrete ? T{1} : T{4} * bal_norm);
+    const T            on_boundary = on_boundary_band<D, NX>(bal_norm);
+    const T            band = damp::sqrt(eps<T>()) * (kDiscrete ? T{1} : T{4} * bal_norm);
     damp::array<T, NX> margin{};
     bool               in_band = false;
     bool               near = false;
     for (size_t i = 0; i < NX; ++i) {
-        margin[i] = Discrete ? (T{1} - ev.values[i].abs()) : -ev.values[i].real(); // distance inside the boundary
+        margin[i] = kDiscrete ? (T{1} - ev.values[i].abs()) : -ev.values[i].real(); // distance inside the boundary
         if (!damp::isfinite(margin[i]) || !(margin[i] > on_boundary)) {
             return false;
         }
@@ -839,10 +841,10 @@ template<bool Discrete, size_t NX, size_t NU, typename T>
     //! its pole only O(√ε) inside, at times outside the band: the open loop's is tested too.
     const auto              cost = cost_pair(A, B, Q, R, N);
     const Matrix<NX, NX, T> cost_At = cost.A.transpose();
-    if (stability::detail::uncontrollable_unstable_mode<Discrete>(cost_At, cost.Q, true)) {
+    if (stability::detail::uncontrollable_unstable_mode<D>(cost_At, cost.Q, true)) {
         return false;
     }
-    if (Discrete && !mat::cholesky(R).has_value()) {
+    if (kDiscrete && !mat::cholesky(R).has_value()) {
         for (size_t i = 0; i < NX; ++i) {
             if (margin[i] <= T{16} * band && cost_misses_motion_at(A, B, Q, R, N, ev.values[i] / ev.values[i].abs())) {
                 return false;
@@ -964,12 +966,12 @@ constexpr RiccatiSolution<NX, T> care_schur(
 
     //! Undo the symplectic scaling, polish to the rounding floor, then certify: the residual
     //! (on the original data, in the factored form) and the closed loop A − BK.
-    const auto sol = riccati_newton_polish<false>(A, B, Q, R, N, care_unscale(Xb.value(), scale));
+    const auto sol = riccati_newton_polish<TimeDomain::continuous>(A, B, Q, R, N, care_unscale(Xb.value(), scale));
     if (!riccati_residual_certified(sol.r)) {
         return out; // not_converged
     }
     const auto poles = mat::compute_eigenvalues(sol.r.Acl);
-    if (!closed_loop_certified<false>(A, B, Q, R, N, sol.r.Acl, poles)) {
+    if (!closed_loop_certified<TimeDomain::continuous>(A, B, Q, R, N, sol.r.Acl, poles)) {
         out.status = DesignStatus::not_stabilizable;
         return out;
     }
@@ -1101,11 +1103,11 @@ constexpr design::DesignStatus riccati_failure(
     const Matrix<NX, NU, T>& N,
     design::DesignStatus     otherwise
 ) {
-    if (stability::detail::uncontrollable_unstable_mode<Discrete>(A, B, false)) {
+    if (stability::detail::uncontrollable_unstable_mode<D>(A, B, false)) {
         return design::DesignStatus::not_stabilizable;
     }
     const auto cost = cost_pair(A, B, Q, R, N);
-    if (stability::detail::uncontrollable_unstable_mode<Discrete>(Matrix<NX, NX, T>(cost.A.transpose()), cost.Q, true)) {
+    if (stability::detail::uncontrollable_unstable_mode<D>(Matrix<NX, NX, T>(cost.A.transpose()), cost.Q, true)) {
         return design::DesignStatus::bad_weights; // a boundary mode the cost does not see
     }
     return otherwise;
@@ -1195,12 +1197,12 @@ constexpr RiccatiSolution<NX, T> solve_dare(
         if (!X.has_value() || !mat::all_of(*X, [](T v) { return damp::isfinite(v); })) {
             return DesignStatus::not_converged;
         }
-        const auto sol = riccati_newton_polish<true>(A, B, Q, R, N, *X);
+        const auto sol = riccati_newton_polish<TimeDomain::discrete>(A, B, Q, R, N, *X);
         if (!riccati_residual_certified(sol.r)) {
             return DesignStatus::not_converged;
         }
         const auto poles = mat::compute_eigenvalues(sol.r.Acl);
-        if (!closed_loop_certified<true>(A, B, Q, R, N, sol.r.Acl, poles)) {
+        if (!closed_loop_certified<TimeDomain::discrete>(A, B, Q, R, N, sol.r.Acl, poles)) {
             return DesignStatus::not_stabilizable;
         }
         out.X = sol.X;
@@ -1216,14 +1218,14 @@ constexpr RiccatiSolution<NX, T> solve_dare(
     //! 1/ε_float ≈ 10⁷). With Q = 0 and an unstable A it stays at the fixed point X = 0. QZ has
     //! neither trouble, so Auto asks it whenever SDA's answer does not certify on a stabilizable
     //! pair (an unstabilizable one has no answer).
-    if (out.status != DesignStatus::ok && use_sda && method == DareMethod::Auto && !stability::detail::uncontrollable_unstable_mode<true>(A, B, false)) {
+    if (out.status != DesignStatus::ok && use_sda && method == DareMethod::Auto && !stability::detail::uncontrollable_unstable_mode<TimeDomain::discrete>(A, B, false)) {
         out.status = certify(dare_qz(A, B, Q, R, N));
         if (out.status != DesignStatus::ok && certify(dare_unweighted_state(A, B, Q, R, N)) == DesignStatus::ok) {
             out.status = DesignStatus::ok;
         }
     }
     if (out.status != DesignStatus::ok) {
-        out.status = riccati_failure<true>(A, B, Q, R, N, r_is_pd ? out.status : DesignStatus::bad_weights);
+        out.status = riccati_failure<TimeDomain::discrete>(A, B, Q, R, N, r_is_pd ? out.status : DesignStatus::bad_weights);
     }
     return out;
 }
@@ -1329,7 +1331,7 @@ constexpr RiccatiSolution<NX, T> solve_care(
     }
     auto sol = care_schur(A, B, Q, R, N);
     if (sol.status != design::DesignStatus::ok) {
-        sol.status = riccati_failure<false>(A, B, Q, R, N, sol.status);
+        sol.status = riccati_failure<TimeDomain::continuous>(A, B, Q, R, N, sol.status);
     }
     return sol;
 }

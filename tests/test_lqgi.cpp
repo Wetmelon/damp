@@ -302,7 +302,7 @@ TEST_SUITE("LQGI sampled-data (continuous plant, Ts)") {
     TEST_CASE("it deploys constinit in float and tracks r with zero steady-state error in SIL") {
         static constexpr auto res = design::state_feedback(make_continuous_plant(), kTs, kContinuousWeights, kNoise, kContinuousIntegral);
         static constinit auto law = LQGI{res.as<float>()};
-        CHECK(law.integral.step == static_cast<float>(kTs));
+        CHECK(law.integral.step.value() == static_cast<float>(kTs));
 
         const auto   plant_d = res.observer.sys; // the ZOH plant: the continuous plant sampled exactly
         const ColVec r{1.0};

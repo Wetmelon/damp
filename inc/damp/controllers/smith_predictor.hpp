@@ -102,12 +102,13 @@ namespace design {
  * model. Construct `SmithPredictor` from this result alone (its primary is then a `PIController`),
  * or from another primary and this result, which then gives the model alone.
  *
- * @tparam T Scalar type (design default: double)
- * @tparam N Delay states: the longest delay the runtime holds, in samples (the InputDelay's N)
+ * @tparam T     Scalar type (design default: double)
+ * @tparam N     Delay states: the longest delay the runtime holds, in samples (the InputDelay's N)
+ * @tparam Parts What the design holds beyond its model (damp::Holds): Holds::point, about an operating point, its primary's (an OperatingPoint option)
  */
-template<typename T = double, size_t N = 1>
+template<typename T = double, size_t N = 1, Holds Parts = Holds::none>
 struct [[nodiscard]] SmithPredictorResult {
-    PIDResult<T> pid{}; ///< Primary PID, designed on the delay-free model at Ts
+    PIDResult<T, Parts> pid{}; ///< Primary PID, designed on the delay-free model at Ts, about the design's operating point where it took one
 
     T            a{T{0}};                             ///< Discrete first-order model pole a = exp(−Ts/τ)
     T            b{T{0}};                             ///< Delay-free model's gain on u[k], K(1 − a) (ZOH)
@@ -129,7 +130,7 @@ struct [[nodiscard]] SmithPredictorResult {
      * @tparam U Target scalar type
      */
     template<typename U>
-    [[nodiscard]] constexpr SmithPredictorResult<U, N> as() const {
+    constexpr SmithPredictorResult<U, N, Parts> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -545,21 +546,29 @@ public:
      * design of fewer delay states than `N` fits. A failed design does not compile when it is
      * constant-evaluated. At run time it leaves `valid()` false, and `step()` returns 0.
      */
-    template<size_t M>
-        requires(M <= N) && damp::constructible_from<Primary, const design::PIDResult<T>&>
-    constexpr SmithPredictor(const design::SmithPredictorResult<T, M>& result) // NOLINT(google-explicit-constructor): assign-from-design
+    template<size_t M, Holds Parts>
+        requires(M <= N) && damp::constructible_from<Primary, const design::PIDResult<T, Parts>&>
+    constexpr SmithPredictor(const design::SmithPredictorResult<T, M, Parts>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : SmithPredictor(Primary(result.pid), result) {}
 
     /**
      * @brief Runs a primary controller of your own on a design's model.
      *
+     * The models run about the primary's operating point, where it has one. A design about a point
+     * needs a primary about one, a PID designed with it: the point would be lost on another.
+     *
      * @param primary The primary controller, any SISO law. The design's PID is not used.
      * @param model   The design whose model, delay, and sample period the predictor runs on
      */
-    template<size_t M>
+    template<size_t M, Holds Parts>
         requires(M <= N)
-    constexpr SmithPredictor(const Primary& primary, const design::SmithPredictorResult<T, M>& model)
+    constexpr SmithPredictor(const Primary& primary, const design::SmithPredictorResult<T, M, Parts>& model)
         : primary_(primary), valid_(model.success && take(model.a, model.b, model.b_fresh, model.b_stale, model.delay_samples)) {
+        static_assert(
+            !detail::has(Parts, Holds::point) || kPoint,
+            "The design is about an operating point, which this primary does not hold: give a primary about it, "
+            "a PID designed with the same OperatingPoint (its operating_point()), or construct from the design alone."
+        );
         if (!model.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(model.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -753,29 +762,29 @@ namespace detail {
  *        before the switch, and on the Law the tick reads the ring at a constant offset.
  *        ::Tunable retunes the primary with `primary().set_gains(g)`.
  */
-template<typename U, size_t N>
-struct law_family<design::SmithPredictorResult<U, N>> : gain_set_family {
+template<typename U, size_t N, Holds Parts>
+struct law_family<design::SmithPredictorResult<U, N, Parts>> : gain_set_family {
     /** @brief The primary's design. */
     template<size_t I>
         requires(I == 0)
-    [[nodiscard]] static constexpr auto part(const design::SmithPredictorResult<U, N>& res) { return res.pid; }
+    [[nodiscard]] static constexpr auto part(const design::SmithPredictorResult<U, N, Parts>& res) { return res.pid; }
     /** @brief The primary beside a model on @p Gains: on the same spelling. */
     template<const auto& Res, typename T, typename Gains>
     struct primary {
-        using type = Gains::template sub<0, PIDController<T>>; ///< The design's PID on its structure
+        using type = Gains::template sub<0, PIDController<T, PIDMode::PID, void, Parts>>; ///< The design's PID on its structure
     };
     /** @brief Beside a model on its own members: the full PID, which any Smith design of N delay states fits. */
     template<const auto& Res, typename T>
     struct primary<Res, T, void> {
-        using type = PIDController<T>; ///< Every term held
+        using type = PIDController<T, PIDMode::PID, void, Parts>; ///< Every term held, about the design's point where it took one
     };
     template<const auto& Res, typename T, typename Gains>
     using runtime = SmithPredictor<N, T, typename primary<Res, T, Gains>::type, Gains>; ///< The runtime on a gain store
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        constexpr auto d = Res.template as<T>();
-        return smith_gain_set<N, true, (d.b_stale != T{0})>(d.a, d.b, d.b_fresh, d.b_stale, d.delay_samples);
+        constexpr auto d = damp::as<T>(Res);
+        return smith_gain_set<N, Checked::where_declared, part_if(d.b_stale != T{0}, SmithParts::stale)>(d.a, d.b, d.b_fresh, d.b_stale, d.delay_samples);
     }
 };
 

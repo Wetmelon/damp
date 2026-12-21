@@ -197,9 +197,9 @@ template<typename T, typename... Opts>
 namespace detail {
 
 /** @brief A FirstOrderPlantEstimator's own tuning, beside its RLS's: the member it holds, or the constant of a `constexpr` design's Law<kRes, T>. */
-template<typename T, bool Checked = false>
+template<typename T, Checked C = Checked::at_run_time>
 struct PlantEstimatorGainSet {
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared
+    static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
     T confidence_scale{static_cast<T>(1e-3)}; ///< The covariance trace at which confidence() reads 0.5
 };
@@ -614,9 +614,9 @@ constexpr ParameterDriftMonitorResult<T> parameter_drift_monitor(const Parameter
 namespace detail {
 
 /** @brief A ParameterDriftMonitor's gains and their weights at T_s: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
-template<typename T, bool Checked = false>
+template<typename T, Checked C = Checked::at_run_time>
 struct DriftMonitorGainSet {
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+    static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
     design::ParameterDriftMonitorSpec<T> gains{}; ///< The time constants and the threshold
     DriftMonitorRates<T>                 rates{}; ///< Their per-sample weights and the warm-up
@@ -881,11 +881,11 @@ struct law_family<design::FirstOrderPlantEstimatorResult<U>> : gain_set_family {
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        using Set = PlantEstimatorGainSet<T, true>;
+        using Set = PlantEstimatorGainSet<T, Checked::where_declared>;
         const T scale = static_cast<T>(Res.confidence_scale);
         return damp::finite_positive(scale) ? damp::optional<Set>{Set{.confidence_scale = scale}} : damp::nullopt;
     }
-    /** @brief The RLS's design. */
+    /** @brief Returns the RLS's design. */
     template<size_t I>
         requires(I == 0)
     [[nodiscard]] static constexpr auto part(const design::FirstOrderPlantEstimatorResult<U>& res) { return res.rls; }

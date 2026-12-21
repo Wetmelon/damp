@@ -23,7 +23,7 @@
 # On Windows run make from PowerShell or cmd, not Git Bash (see AGENTS.md).
 
 .PHONY: all format format-all compiledb build tests t doctor clang-tests release-check lto-check flag-matrix examples examples-force sils \
-        refs docs site site-publish release-library release-statusdoxygen-style-check option-table option-table-check detail-namespace-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
+        refs docs site site-publish release-library release-status doxygen-style-check option-table option-table-check detail-namespace-check template-bool-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
         codegen-check codegen-release-check codegen-budget clangdb tidy fix_includes target-smoke targets
 
 # ---------------------------------------------------------------------------
@@ -121,7 +121,7 @@ endef
 # Full build = tests, examples (built and run) and the embedded/freestanding
 # contract checks, all in the tup DAG. Not the clang build of the tests (clang-tests/) or
 # release-checks/, which only their own targets build.
-all: format build doxygen-style-check option-table-check detail-namespace-check
+all: format build doxygen-style-check option-table-check detail-namespace-check template-bool-check
 	$(run_checks)
 
 # Run what tup built in tests/ and checks/.
@@ -293,6 +293,10 @@ codegen-budget:
 detail-namespace-check:
 	@$(PYTHON) tools/detail_namespace_check.py
 
+# No bool template parameter (AGENTS.md, Code style): a parts enum or a two-valued enum class instead.
+template-bool-check:
+	@$(PYTHON) tools/template_bool_check.py --strict
+
 # Regenerate REFERENCE*.md and fail if the committed copies are stale. For main: a PR
 # leaves REFERENCE*.md alone, so a stacked PR doesn't conflict on them.
 reference-check: refs
@@ -317,7 +321,7 @@ runtime-includes-check:
 	@$(TUP) checks/build/runtime_includes.ok
 
 # No formatting, no examples, no boards; everything else make checks. Needs `tup init` on a fresh clone.
-ci: doxygen-style-check option-table-check detail-namespace-check
+ci: doxygen-style-check option-table-check detail-namespace-check template-bool-check
 	@$(TUP) tests checks
 	$(run_checks)
 	@$(MAKE) --no-print-directory target-smoke

@@ -229,15 +229,16 @@ template<typename T>
 /** @brief The same behind a quadrature generator: the highest it runs at (highest_resonator_frequency); 0, which no band reaches, for settings a tick cannot run on. */
 template<typename T>
 [[nodiscard]] constexpr T highest_pll_frequency(const design::SinglePhase<T>& input, T Ts) {
-    const T    share = input.integrator_leak * Ts;                                                                                                 // a tick bleeds the integral toward 0 and not past it: a leak from 0 to 1/Ts
+    // a tick bleeds the integral toward 0 and not past it: a leak from 0 to 1/Ts
+    const T    share = input.integrator_leak * Ts;
     const bool bleeds = damp::finite_non_negative(input.integrator_leak) && damp::finite_non_negative(share) && share <= T{1} + (T{2} * eps<T>()); // 1/Ts rounds in float
-    return (bleeds && damp::finite_positive(input.sogi_gain)) ? highest_resonator_frequency<true>(input.sogi_gain, Ts) : T{0};
+    return (bleeds && damp::finite_positive(input.sogi_gain)) ? highest_resonator_frequency<Washout::held>(input.sogi_gain, Ts) : T{0};
 }
 
 /** @brief The same behind two quadrature generators. */
 template<typename T>
 [[nodiscard]] constexpr T highest_pll_frequency(const design::PositiveSequence<T>& input, T Ts) {
-    return damp::finite_positive(input.sogi_gain) ? highest_resonator_frequency<true>(input.sogi_gain, Ts) : T{0};
+    return damp::finite_positive(input.sogi_gain) ? highest_resonator_frequency<Washout::held>(input.sogi_gain, Ts) : T{0};
 }
 
 /** @brief Whether a PLL on @p input takes a DC offset out of the quadrature: what its reject_dc says, where it has one. */
@@ -255,12 +256,12 @@ template<typename Input>
  * @brief A PLL's spec, band, and input, beside its loop filter's own gains: the members it holds, or
  *        the constants of a `constexpr` design's Law<kRes, T>
  *
- * @tparam Washout Its quadrature generators hold a washout: false on the Law of a PositiveSequence without reject_dc
+ * @tparam W Whether its quadrature generators hold a washout: none on the Law of a PositiveSequence without reject_dc
  */
-template<typename T, template<typename> class Input, bool Washout = true, bool Checked = false>
+template<typename T, template<typename> class Input, Washout W = Washout::held, Checked C = Checked::at_run_time>
 struct PLLGainSet {
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
-    static constexpr bool washout = Washout; ///< Its quadrature generators hold a washout
+    static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
+    static constexpr Washout washout = W; ///< Whether its quadrature generators hold a washout
 
     design::PLLSpec<T>         gains{};  ///< f, ω_n, and ζ
     design::FrequencyLimits<T> limits{}; ///< The band as given [Hz]
@@ -268,7 +269,7 @@ struct PLLGainSet {
     [[no_unique_address]] Input<T> input{}; ///< Its front end's settings: none on a three-phase input
 
     /** @brief Whether the PLL holds what @p in needs: a washout to reject a DC offset. */
-    [[nodiscard]] static constexpr bool admits(const Input<T>& in) { return Washout || !pll_rejects_dc(in); }
+    [[nodiscard]] static constexpr bool admits(const Input<T>& in) { return W == Washout::held || !pll_rejects_dc(in); }
 };
 
 /**
@@ -732,12 +733,12 @@ private:
             }
 
             // PI loop filter (with anti-windup) on the phase error → frequency offset, r = phase_error
-            // and y = 0: Kp·phase_error + Ki·∫phase_error; the phase integrates it into [0, 2π).
-            this->template lock<Fixed>(theta, phase_error, Ts);
+            // and y = 0: Kp·phase_error + Ki·∫phase_error; the next step's phase integrates it.
+            this->template lock<Rate>(phase_error, Ts);
         });
     }
 
-    detail::QuadratureGenerator<T, true> generator_{}; // an MSTOGI: it rejects a DC offset
+    detail::QuadratureGenerator<T, detail::Washout::held> generator_{}; // an MSTOGI: it rejects a DC offset
 };
 
 /**
@@ -1000,8 +1001,8 @@ public:
     }
 
 private:
-    /** @brief One step over `Ts`: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
-    template<bool Fixed>
+    /** @brief One step over `Ts`: the loop filter's fixed-rate tick at the fixed rate (@p Rate, Ts its sample_time()), else its tick over Ts. */
+    template<detail::TickRate Rate>
     constexpr void tick(const AlphaBeta<T>& v_ab, T Ts) {
         // Per-axis quadrature signal generation at the current frequency estimate.
         const auto input = this->input();

@@ -54,15 +54,15 @@ namespace detail {
  * the Law is declared, so valid() is true with no flag and no branch (Validity).
  */
 struct SisoShape {
-    bool actuator{true};      ///< The ActuatorLimits' box on u
-    bool actuator_rate{true}; ///< The ActuatorRateLimits' box on u's rate, and its move a tick
-    bool checked{false};      ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+    bool    actuator{true};                ///< The ActuatorLimits' box on u
+    bool    actuator_rate{true};           ///< The ActuatorRateLimits' box on u's rate, and its move a tick
+    Checked checked{Checked::at_run_time}; ///< Where its design is checked: where its Law is declared, a `constexpr` design's, valid() true
 };
 
 /** @brief The shape of a `constexpr` design whose limits are @p lim (a SISO family's): the boxes that bound something, checked. */
 template<typename Limits>
 [[nodiscard]] constexpr SisoShape siso_shape_of(const Limits& lim) {
-    return {.actuator = bounds_anything(lim.actuator), .actuator_rate = bounds_anything(lim.actuator_rate), .checked = true};
+    return {.actuator = bounds_anything(lim.actuator), .actuator_rate = bounds_anything(lim.actuator_rate), .checked = Checked::where_declared};
 }
 
 /** @brief Whether @p law runs: its valid(), or true for a law without one. */

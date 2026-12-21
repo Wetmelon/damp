@@ -1419,21 +1419,31 @@ template<typename Result, typename A, typename B, typename Op>
     return result;
 }
 
+/** @brief The type of an entrywise operation's result: a Matrix always, or the operand's own type where it keeps one (ColVec, RowVec, Quaternion). */
+enum class ResultType : uint8_t {
+    matrix,  ///< A Matrix of the operand's shape
+    operand, ///< The operand's own type where it keeps it, else a Matrix (a sum of two operands of one type, a negation, a scalar's operation)
+};
+
+/** @brief The result of an operation on two operands: their own type where both are of one type and it keeps it, else a Matrix. */
+template<typename A, typename B>
+inline constexpr ResultType pair_result = damp::is_same_v<A, B> ? ResultType::operand : ResultType::matrix;
+
 /**
  * @brief op over the entries of @p a and @p b, elements `T`: of @p a's own type when it keeps it
- *        and @p MayKeep (a sum of two operands of one type, a negation, a scalar's operation), else
- *        a Matrix
+ *        and @p R is `operand` (a sum of two operands of one type, a negation, a scalar's
+ *        operation), else a Matrix
  *
  * A ColVec or a RowVec is built in its own storage (zipped), so nothing is copied out of a Matrix
  * into it. A type that keeps its own but has no unfilled constructor (Quaternion) is converted
  * from the Matrix.
  */
-template<typename T, bool MayKeep, typename A, typename B, typename Op>
+template<typename T, ResultType R, typename A, typename B, typename Op>
 [[nodiscard]] constexpr auto entrywise(const A& a, const B& b, Op op) {
     using M = Matrix<A::rows(), A::cols(), T>;
-    if constexpr (MayKeep && keeps_operand_type<A> && damp::is_constructible_v<A, const Unfilled&>) {
+    if constexpr (R == ResultType::operand && keeps_operand_type<A> && damp::is_constructible_v<A, const Unfilled&>) {
         return zipped<A>(a, b, op);
-    } else if constexpr (MayKeep && keeps_operand_type<A>) {
+    } else if constexpr (R == ResultType::operand && keeps_operand_type<A>) {
         return A(zipped<M>(a, b, op));
     } else {
         return zipped<M>(a, b, op);
@@ -1694,9 +1704,10 @@ template<typename Scalar, MatrixLike A>
 // MatrixLike / Scalar
 template<MatrixLike A, typename Scalar>
     requires(damp::is_arithmetic_v<Scalar> || is_matrix_element_v<Scalar>)
+/** @brief Divides every entry by a scalar. */
 [[nodiscard]] constexpr auto operator/(const A& a, Scalar scalar) {
     using T = A::value_type;
-    return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) / s; });
+    return detail::entrywise<T, detail::ResultType::operand>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) / s; });
 }
 
 namespace detail {

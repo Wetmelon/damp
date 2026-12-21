@@ -204,7 +204,7 @@ TEST_SUITE("Linearization at an OperatingPoint") {
     TEST_CASE_TEMPLATE("a generic model takes its sizes and scalar from the point", T, float, double) {
         const auto f = [](const auto& x, const auto& u) { return ColVec{x(1), -damp::sin(x(0)) + u(0)}; };
         const auto lin = design::linearize(f, design::OperatingPoint{.x = {T{0.5}, T{0}}, .u = {T{0}}});
-        static_assert(std::is_same_v<std::remove_cvref_t<decltype(lin)>, design::LinearizationResult<2, 1, 2, T, true>>); // about the point given
+        static_assert(std::is_same_v<std::remove_cvref_t<decltype(lin)>, design::LinearizationResult<2, 1, 2, T, Holds::point>>); // about the point given
         REQUIRE(lin.success);
         CHECK(lin.A(1, 0) == doctest::Approx(-std::cos(0.5)).epsilon(static_cast<double>(damp::cbrt(damp::eps<T>()))));
         CHECK(lin.operating_point.x(0) == T{0.5});
@@ -213,7 +213,7 @@ TEST_SUITE("Linearization at an OperatingPoint") {
 
     TEST_CASE("a field left out is zero, sized from the model, and a point in another scalar is converted") {
         const auto lin = design::linearize(damped_pendulum, angle, design::OperatingPoint{.x = {0.5f, 0.0f}});
-        static_assert(std::is_same_v<std::remove_cvref_t<decltype(lin)>, design::LinearizationResult<2, 1, 1, double, true>>);
+        static_assert(std::is_same_v<std::remove_cvref_t<decltype(lin)>, design::LinearizationResult<2, 1, 1, double, Holds::point>>);
         CHECK(lin.success);
         CHECK(lin.operating_point.u(0) == 0.0);
         CHECK(lin.operating_point.x(0) == static_cast<double>(0.5f));
@@ -342,7 +342,7 @@ TEST_SUITE("Linearization at an OperatingPoint") {
 
         //! The caller who knows how much this model's evaluation rounds says so: a drift up to 1e-7 is rest
         const auto rests = design::linearize(f, at, design::RestTolerance{.drift = {1e-7}});
-        static_assert(std::is_same_v<std::remove_cvref_t<decltype(rests)>, design::LinearizationResult<1, 1, 1, double, true>>);
+        static_assert(std::is_same_v<std::remove_cvref_t<decltype(rests)>, design::LinearizationResult<1, 1, 1, double, Holds::point>>);
         REQUIRE(rests.success);
         CHECK(rests.drift(0) == lin.drift(0)); // the same model at the same point: only the decision differs
         CHECK(rests.rest_tolerance.drift(0) == 1e-7);

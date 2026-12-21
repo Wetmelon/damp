@@ -672,7 +672,7 @@ TEST_SUITE("The other runtimes on a constexpr design") {
         REQUIRE(kEso.success);
         static_assert(sizeof(Law<kEso, float>) < sizeof(Law<kEso, float>::Tunable));
         static_assert(sizeof(Law<kEso, float>::Tunable) < sizeof(Law<kEso, float>::Dense));
-        using Store = detail::ESOStore<kEso, double, true>;
+        using Store = detail::ESOStore<kEso, double, detail::Storage::constants>;
         static_assert(detail::nonzero_columns<Store::kPhi, 2>.n == 1); // f̂ is held: one unit entry
         Law<kEso, double>::Dense   held{kEso};
         Law<kEso, double>::Tunable fixed;

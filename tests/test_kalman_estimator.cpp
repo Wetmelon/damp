@@ -312,9 +312,9 @@ TEST_SUITE("Disturbance models") {
         static_assert(walk_fits<design::InputDisturbance<>, 2, double> && walk_fits<design::InputDisturbance<0, 2>, 2, double>);
         static_assert(!walk_fits<design::InputDisturbance<0, 1>, 2, double> && !walk_fits<design::InputDisturbance<0, 2, float>, 2, double>);
         //! A walk given where nothing reads it is checked for its size only; one where a Kalman filter reads it is required.
-        static_assert(design::detail::check_disturbance<2, 1, 1, double, 0, 0, false, design::InputDisturbance<>>());
-        static_assert(design::detail::check_disturbance<2, 1, 1, double, 0, 0, true, design::InputDisturbance<0, 1>>());
-        static_assert(design::detail::check_disturbance<2, 1, 1, double, 0, 0, true>()); // no disturbance model
+        static_assert(design::detail::check_disturbance<2, 1, 1, double, 0, 0, design::detail::Walk::unread, design::InputDisturbance<>>());
+        static_assert(design::detail::check_disturbance<2, 1, 1, double, 0, 0, design::detail::Walk::read, design::InputDisturbance<0, 1>>());
+        static_assert(design::detail::check_disturbance<2, 1, 1, double, 0, 0, design::detail::Walk::read>()); // no disturbance model
     }
 }
 

@@ -1630,12 +1630,16 @@ struct OutputInverse {
     struct NoTracked {};
     /** @brief The operating point as the store holds it: columns that are members, or constants of the type whose zeros are no code. */
     struct HeldPoint {
-        [[no_unique_address]] Store::PointX                                                            x{};       ///< x_op on the model
-        [[no_unique_address]] Store::PointU                                                            u{};       ///< u_op
-        [[no_unique_address]] Store::PointY                                                            y{};       ///< y_op on the controlled outputs
-        [[no_unique_address]] damp::conditional_t<Store::constant, NoTracked, damp::array<size_t, NU>> tracked{}; ///< The controlled outputs among the plant's, for set_operating_point (none on a `constexpr` design's Law)
+        [[no_unique_address]] Store::PointX x{}; ///< x_op on the model
+        [[no_unique_address]] Store::PointU u{}; ///< u_op
+        [[no_unique_address]] Store::PointY y{}; ///< y_op on the controlled outputs
+
+        /** @brief The controlled outputs among the plant's, for set_operating_point (none on a `constexpr` design's Law). */
+        [[no_unique_address]] damp::conditional_t<Store::constant, NoTracked, damp::array<size_t, NU>> tracked_outputs{};
     };
-    using Point = detail::maybe<Store::point, HeldPoint, detail::OffSlot::inverse_offset>; ///< The operating point, where the design took one
+    using Point = detail::maybe<Store::point, HeldPoint, detail::InverseSlot::inverse_offset>; ///< The operating point, where the design took one
+
+    // ---- members ------------------------------------------------------------------------
 
     [[no_unique_address]] Store::x_hold        x_hold{};              ///< x* per unit y*ₖ
     [[no_unique_address]] Store::u_hold        u_hold{};              ///< u* per unit y*ₖ
@@ -1831,9 +1835,9 @@ struct law_family<design::StateFeedforwardResult<NX, NU, U, OP>> {
     template<const auto& Res, typename T>
     using dense = StateFeedforward<NX, NU, T, HeldFeedforward<NX, NU, T, OP>>; ///< On dense members
     template<const auto& Res, typename T>
-    using tunable = StateFeedforward<NX, NU, T, FeedforwardStore<Res, T, false>>; ///< On the design's nonzeros, as members
+    using tunable = StateFeedforward<NX, NU, T, FeedforwardStore<Res, T, Storage::members>>; ///< On the design's nonzeros, as members
     template<const auto& Res, typename T>
-    using constant = StateFeedforward<NX, NU, T, FeedforwardStore<Res, T, true>>; ///< On the design's nonzeros, as constants of the type
+    using constant = StateFeedforward<NX, NU, T, FeedforwardStore<Res, T, Storage::constants>>; ///< On the design's nonzeros, as constants of the type
 };
 
 /** @brief design::output_inverse deploys as OutputInverse, as design::state_feedforward as its runtime. */
@@ -1842,9 +1846,9 @@ struct law_family<design::OutputInverseResult<NX, NU, NP, U, OP>> {
     template<const auto& Res, typename T>
     using dense = OutputInverse<NX, NU, NP, T, HeldOutputInverse<NX, NU, NP, T, OP>>; ///< On dense members
     template<const auto& Res, typename T>
-    using tunable = OutputInverse<NX, NU, NP, T, OutputInverseStore<Res, T, false>>; ///< On the design's nonzeros, as members
+    using tunable = OutputInverse<NX, NU, NP, T, OutputInverseStore<Res, T, Storage::members>>; ///< On the design's nonzeros, as members
     template<const auto& Res, typename T>
-    using constant = OutputInverse<NX, NU, NP, T, OutputInverseStore<Res, T, true>>; ///< On the design's nonzeros, as constants of the type
+    using constant = OutputInverse<NX, NU, NP, T, OutputInverseStore<Res, T, Storage::constants>>; ///< On the design's nonzeros, as constants of the type
 };
 
 } // namespace detail

@@ -538,26 +538,42 @@ class BiquadCascade {
     template<typename G, size_t... I>
     static damp::tuple<Biquad<T, detail::ConstantSection<G, I>>...> on_constants(damp::index_sequence<I...>);
 
+    /** @brief Where the sections' coefficients live. */
+    enum class Coefficients : uint8_t {
+        members,   ///< Members of each section: set_gains and set_section change them
+        constants, ///< Constants of each section's type (a `constexpr` design's Law)
+    };
+
     /** @brief The sections: an array on members, else one type per section. */
-    template<bool Held, typename G>
+    template<Coefficients Where, typename G>
     struct Storage {
         using type = damp::array<Biquad<T>, NSections>; ///< On members
     };
     /** @brief On constants. */
     template<typename G>
-    struct Storage<false, G> {
+    struct Storage<Coefficients::constants, G> {
         using type = decltype(on_constants<G>(damp::make_index_sequence<NSections>{})); ///< One type per section
     };
 
+    using Sections = Storage<kHeld ? Coefficients::members : Coefficients::constants, Gains>::type; ///< The sections' storage
+
+    // ---- members ------------------------------------------------------------------------
+
+    Sections sections_{}; ///< Each section: its coefficients, members or constants of the type, and its delay line
+
 public:
-    /** @brief Constructs a cascade with no design: it returns its input and is not valid() until every section has a design. */
+    // ---- constructors -------------------------------------------------------------------
+
+    /** @brief Constructs a cascade with no design: it outputs 0 and is not valid() until every section has a design. */
     constexpr BiquadCascade() = default;
 
-    /** @brief Constructs the cascade from a design in another scalar, converted with `.as<T>()`. */
+    /** @brief Constructs the cascade from a design in another scalar: each section's sums are formed in that scalar and rounded once (Biquad). */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr BiquadCascade(const design::SecondOrderSectionsResult<NSections, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : BiquadCascade(result.template as<T>()) {}
+    {
+        construct(result);
+    }
 
     /**
      * @brief Constructs the cascade from its design.
@@ -745,7 +761,7 @@ struct law_family<design::BiquadResult<U>> : gain_set_family {
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        return biquad_set<T, true>(Res);
+        return biquad_set<T, Checked::where_declared>(Res);
     }
 };
 
@@ -757,7 +773,7 @@ struct law_family<design::SecondOrderSectionsResult<NS, U>> : gain_set_family {
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        return biquad_sets<T, true>(Res);
+        return biquad_sets<T, Checked::where_declared>(Res);
     }
 };
 

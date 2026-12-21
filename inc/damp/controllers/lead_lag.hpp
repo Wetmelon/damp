@@ -183,26 +183,33 @@ struct LeadLagLimits {
  * C(s) = Π K_i(s + z_i)/(s + p_i), section 0 first. LeadLagController runs each section by Tustin
  * at T_s, the map of a product being the product of the maps.
  *
- * @tparam T  Scalar
- * @tparam NS Sections in series (1: a lead or a lag; 2: design::lead_lag's lead, then its lag)
+ * A design with a design::Handover (`Holds::handover`) holds its fade time; without one the result
+ * holds nothing for it.
+ *
+ * @tparam T     Scalar
+ * @tparam NS    Sections in series (1: a lead or a lag; 2: design::lead_lag's lead, then its lag)
+ * @tparam Parts What the design holds beyond its sections and limits (damp::Holds): its Handover's fade time
  */
-template<typename T = double, size_t NS = 1>
+template<typename T = double, size_t NS = 1, Holds Parts = Holds::none>
 struct [[nodiscard]] LeadLagResult {
     static_assert(NS >= 1, "A lead-lag law has at least one section.");
-    static constexpr size_t sections = NS; ///< The first-order sections in series
+    static constexpr size_t sections = NS;                                   ///< The first-order sections in series
+    static constexpr bool   kHandover = detail::has(Parts, Holds::handover); ///< The design took a Handover
+    using FadeTime = detail::maybe<kHandover, T, detail::LeadLagSlot::lead_lag_design_fade>;
 
     damp::array<LeadLagGains<T>, NS> gains{};                             ///< Parameters (K, z, p) for each section in series, starting from the input
     LeadLagLimits<T>                 limits{};                            ///< Initial limits on the output and output rate
     T                                Ts{};                                ///< Fixed-rate tick sample period [s]
     bool                             success{false};                      ///< True when status == DesignStatus::ok
     DesignStatus                     status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
+    [[no_unique_address]] FadeTime   fade_time{};                         ///< [s] Handover::fade_time, on a design that took a Handover
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr LeadLagResult<U, NS> as() const {
+    constexpr LeadLagResult<U, NS, Parts> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -1009,39 +1016,74 @@ template<typename T = double, typename... Opts>
  * @tparam NS    Sections in series (1: a lead or a lag; 2: design::lead_lag's)
  * @tparam Gains Where the sections live: in the object (void, the default), or as `Law<kRes, T>`
  *               and its `::Tunable` name it
+ * @tparam Parts What the law holds beyond its sections (damp::Holds; on its own members, a Law's
+ *               design says): `Holds::handover`, the output after a `track` fades from the input
+ *               tracked (design::Handover)
  */
-template<typename T = float, size_t NS = 1, typename Gains = void>
+template<typename T = float, size_t NS = 1, typename Gains = void, Holds Parts = Holds::none>
 class LeadLagController {
     static_assert(NS >= 1, "A lead-lag law has at least one section.");
-    using Store = detail::gain_store_t<Gains, detail::LeadLagGainSet<T, NS>>; ///< The sections' storage
-    using GainSet = Store::Set;                                               ///< The set it holds: its type says which terms
-    static constexpr bool kHeld = !Store::constant;                           ///< The sections are members: set_gains changes them
-    using Fixed = detail::fixed_limits_t<Store>;                              ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
-    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;         ///< The limits are members: set_limits changes them
-    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;             ///< The output's limits held, and its record
 
-    template<typename, size_t, typename>
+    /** @brief The sections' storage. */
+    using Store = detail::gain_store_t<
+        Gains, detail::LeadLagGainSet<T, NS, detail::SisoShape{}, detail::part_if(detail::has(Parts, Holds::handover), detail::LeadLagParts::handover)>>;
+
+    using GainSet = Store::Set;                                   ///< The set it holds: its type says which terms
+    using Fixed = detail::fixed_limits_t<Store>;                  ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
+    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>; ///< The output's limits held, and its record
+
+    static constexpr bool kHeld = !Store::constant;                   ///< The sections are members: set_gains changes them
+    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>; ///< The limits are members: set_limits changes them
+    static constexpr bool kHO = GainSet::handover;                    ///< The output after a track fades from the input tracked
+
+    /** @brief The handover's mismatch, where the design took a Handover. */
+    using Fade = detail::maybe<
+        kHO,
+        detail::HandoverFade<T, T, detail::Off<detail::LeadLagSlot::lead_lag_fade_decay>>,
+        detail::LeadLagSlot::lead_lag_handover>;
+
+    template<typename, size_t, typename, Holds>
     friend class LeadLagController;
 
+    friend struct detail::Access; // the hooks Cascade and the composites read
+
+    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorLimits. */
+    static constexpr bool holds_actuator_limit = Command::holds_actuator;
+
+    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an ActuatorRateLimits. */
+    static constexpr bool holds_move_limit = Command::holds_actuator_rate;
+
+    // ---- members ------------------------------------------------------------------------
+
+    damp::array<detail::LeadLagStage<T>, NS> stages_{}; ///< Each section's memory, in series
+    [[no_unique_address]] Store              k_{};      ///< Each section's K, z, p, T_s, and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
+    Command                                  cmd_{};    ///< The output's limits and its move's (those held), the output step() returned or track() recorded, and the next move's base
+    [[no_unique_address]] Fade               fade_{};   ///< The handover's mismatch: no storage without a Handover
+
+    /** @brief False when built from a design it refuses (step() returns 0); always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
+    [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false};
+
 public:
+    // ---- constructors -------------------------------------------------------------------
+
     /** @brief Constructs a law with no design: `valid()` is false and `step()` returns 0, until a design is assigned. */
     constexpr LeadLagController() = default;
 
     /** @brief Runs a design in another scalar, converted to `T`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
-    constexpr LeadLagController(const design::LeadLagResult<U, NS>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : LeadLagController(result.template as<T>()) {}
+    constexpr LeadLagController(const design::LeadLagResult<U, NS, Parts>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : LeadLagController(damp::as<T>(result)) {}
 
     /**
      * @brief Runs a design of `design::lead`, `design::lag`, `design::lead_lag`, or
-     *        `design::lead_lag_direct`.
+     *        `design::lead_lag(gains, Ts)`.
      *
      * A design can be assigned too:
      * `LeadLagController<float> c = design::lead(spec, kTs).as<float>();`. One the law refuses does
      * not compile when it is constant-evaluated, and at run time leaves `valid()` false.
      */
-    constexpr LeadLagController(const design::LeadLagResult<T, NS>& result) // NOLINT(google-explicit-constructor): assign-from-design
+    constexpr LeadLagController(const design::LeadLagResult<T, NS, Parts>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : cmd_(result.limits.actuator, result.limits.actuator_rate, result.Ts) {
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile

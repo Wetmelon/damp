@@ -537,9 +537,9 @@ constexpr TrimResult<NX, NU, NY, T> trim_solve(const F& f, const H& h, const Tri
 struct NoMeasurement {};
 
 /** @brief The outputs of a trim's measurement: what h returns, none without one. */
-template<bool kMeasured, typename H, size_t NX, size_t NU, typename T>
+template<ModelOutput Output, typename H, size_t NX, size_t NU, typename T>
 consteval size_t trim_outputs() {
-    if constexpr (kMeasured) {
+    if constexpr (Output == ModelOutput::measurement) {
         return measurement_outputs<H, NX, NU, T>();
     } else {
         return 0;
@@ -560,11 +560,11 @@ inline constexpr size_t derivative_states = [] {
  * @brief The first of a trim's compile-time refusals its sizes meet, 0 for none: one error per
  *        misuse, each with its message (trim_sized)
  */
-template<size_t NX, size_t NU, size_t NY, size_t NZ, bool kMeasured, typename Point, typename... Opts>
+template<size_t NX, size_t NU, size_t NY, size_t NZ, ModelOutput Output, typename Point, typename... Opts>
 consteval int trim_refusal() {
     constexpr size_t kFixedX = listed_by<kind::FixedStates, Opts...>;
     constexpr size_t kFixedU = listed_by<kind::FixedInputs, Opts...>;
-    if constexpr (!kMeasured && (option_count<kind::TrackedOutputs, Opts...> > 0 || Point::outputs > 0)) {
+    if constexpr (Output != ModelOutput::measurement && (option_count<kind::TrackedOutputs, Opts...> > 0 || Point::outputs > 0)) {
         return 1;
     } else if constexpr (Point::outputs > 0 && Point::outputs != NY) {
         return 2;
@@ -793,7 +793,7 @@ template<typename F, typename H, typename... Opts>
     requires(!detail::design_option<H>)
 [[nodiscard]] constexpr auto trim(const F& dynamics, const H& output, const Opts&... opts) {
     detail::trim_options::check<Opts...>();
-    return detail::trim_checked<true>(dynamics, output, opts...);
+    return detail::trim_checked<detail::ModelOutput::measurement>(dynamics, output, opts...);
 }
 
 /**
@@ -814,7 +814,7 @@ template<typename F, typename... Opts>
     requires detail::starts_with_option<Opts...>
 [[nodiscard]] constexpr auto trim(const F& dynamics, const Opts&... opts) {
     detail::trim_options::check<Opts...>();
-    return detail::trim_checked<false>(dynamics, detail::NoMeasurement{}, opts...);
+    return detail::trim_checked<detail::ModelOutput::none>(dynamics, detail::NoMeasurement{}, opts...);
 }
 
 } // namespace damp::design

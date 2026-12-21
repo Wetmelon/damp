@@ -32,6 +32,12 @@
 
 namespace damp::detail {
 
+/** @brief The time domain of a model or an equation, which sets its stability boundary: the imaginary axis, or the unit circle. */
+enum class TimeDomain : uint8_t {
+    continuous, ///< ẋ = A x: stable where every Re λ < 0
+    discrete,   ///< xₖ₊₁ = A xₖ: stable where every |λ| < 1
+};
+
 /** @brief ‖D⁻¹·A_cl·D‖_F, D the scaling of mat::detail::balance_exponents: the scale of the roundoff of A_cl's poles, in no unit of the states'. */
 template<size_t NX, typename T>
 [[nodiscard]] constexpr T balanced_norm(const Matrix<NX, NX, T>& Acl) {
@@ -43,9 +49,9 @@ template<size_t NX, typename T>
  *        loop of @p NX states whose balanced norm is @p bal_norm is on the boundary to within the
  *        roundoff of computing it: n·ε·max(1, ‖D⁻¹·A_cl·D‖_F) discrete, n·ε·‖D⁻¹·A_cl·D‖_F continuous.
  */
-template<bool Discrete, size_t NX, typename T>
+template<TimeDomain D, size_t NX, typename T>
 [[nodiscard]] constexpr T on_boundary_band(T bal_norm) {
-    return static_cast<T>(NX) * eps<T>() * (Discrete ? damp::max(T{1}, bal_norm) : bal_norm);
+    return static_cast<T>(NX) * eps<T>() * ((D == TimeDomain::discrete) ? damp::max(T{1}, bal_norm) : bal_norm);
 }
 
 } // namespace damp::detail
@@ -55,6 +61,7 @@ namespace damp::design::detail {
 
 using ::damp::detail::balanced_norm;
 using ::damp::detail::on_boundary_band;
+using ::damp::detail::TimeDomain;
 
 } // namespace damp::design::detail
 
@@ -126,6 +133,8 @@ observability_matrix(const Matrix<NX, NX, T>& A, const Matrix<NY, NX, T>& C) noe
 }
 
 namespace detail {
+
+using ::damp::detail::TimeDomain; // the stability tests take the time domain the designs do
 
 /**
  * @brief Gramian Lyapunov solve, refused unless A is Hurwitz (continuous) / Schur (discrete).
@@ -335,7 +344,7 @@ template<size_t NX, size_t NU, typename T>
  *        or, with @p boundary_only, one on the boundary.
  *
  * The boundary bands are relative, so the verdict does not depend on the states' units or the
- * time unit: |λ| ≥ 1 − √ε (Discrete), Re λ ≥ −√ε·‖A‖ (continuous, A balanced); with
+ * time unit: |λ| ≥ 1 − √ε (@p D discrete), Re λ ≥ −√ε·‖A‖ (continuous, A balanced); with
  * @p boundary_only also |λ| ≤ 1 + √ε, or Re λ ≤ √ε·‖A‖. An eigenvalue on the boundary (an
  * integrator, a random-walk disturbance) is computed only to roundoff on either side, and a
  * defective one to O(√ε) (a 2×2 Jordan block), so it is tested whichever side it lands on. A
@@ -347,18 +356,19 @@ template<size_t NX, size_t NU, typename T>
  *
  * @see "Controllability and observability conditions of linear autonomous systems" (Hautus, 1969)
  */
-template<bool Discrete, size_t NX, size_t NU, typename T>
+template<TimeDomain D, size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr bool uncontrollable_unstable_mode(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, bool boundary_only) {
-    const auto eigen = mat::compute_eigenvalues(A); // balanced internally
+    constexpr bool kDiscrete = D == TimeDomain::discrete;
+    const auto     eigen = mat::compute_eigenvalues(A); // balanced internally
     if (!eigen.success) {
         return true;
     }
     const auto bal = balanced_pair(A, B);
     const T    slack = damp::sqrt(eps<T>());
-    const T    band = Discrete ? slack : slack * bal.A.norm();
+    const T    band = kDiscrete ? slack : slack * bal.A.norm();
     //! The band is closed: a continuous A = 0 has band = 0 and its eigenvalue exactly on the axis.
     const auto skipped = [band, boundary_only](const damp::complex<T>& lambda) {
-        const T dist = Discrete ? (lambda.abs() - T{1}) : lambda.real(); // signed distance past the boundary
+        const T dist = kDiscrete ? (lambda.abs() - T{1}) : lambda.real(); // signed distance past the boundary
         return dist < -band || (boundary_only && dist > band);
     };
     for (size_t r = 0; r < NX; ++r) {
@@ -541,12 +551,12 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return false; // no time domain: no stability region
     }
-    return sys.is_discrete() ? !detail::uncontrollable_unstable_mode<true>(sys.A, sys.B, false)
-                             : !detail::uncontrollable_unstable_mode<false>(sys.A, sys.B, false);
+    return sys.is_discrete() ? !detail::uncontrollable_unstable_mode<detail::TimeDomain::discrete>(sys.A, sys.B, false)
+                             : !detail::uncontrollable_unstable_mode<detail::TimeDomain::continuous>(sys.A, sys.B, false);
 }
 
 /**
- * @brief Stability of a state-space model, in the domain of @p sys
+ * @brief Returns whether a model is stable, in the time domain its Ts gives.
  *
  * Continuous (sys.Ts = 0): every eigenvalue of A has Re(λ) < 0. Discrete (sys.Ts > 0):
  * every eigenvalue has |λ| < 1. An eigenvalue computation that does not converge
