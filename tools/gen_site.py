@@ -1373,9 +1373,13 @@ def write_for_assistants(bodies: dict[str, tuple[str, str]], tree: list[Topic], 
 
 
 def check_links() -> None:
-    """Every link from a page to another page of the site, and every anchor, resolves: a warning for each that does not."""
+    """Every link from a page to another page of the site, to an anchor, or to a file of the repository resolves, and no page repeats an id: a warning for each that does not."""
     pages = {p.name: p.read_text(encoding="utf-8") for p in BUILD.glob("*.html")}
-    ids = {n: set(re.findall(r'\bid="?([^"\s>]+)', s)) for n, s in pages.items()}
+    found = {n: re.findall(r'\sid="?([^"\s>]+)', s) for n, s in pages.items()}
+    ids = {n: set(f) for n, f in found.items()}
+    for n, f in found.items():
+        if len(f) != len(ids[n]):
+            warn(f"{n} gives the id {next(i for i in f if f.count(i) > 1)} to two places")
     for name, text in pages.items():
         for href in re.findall(r'href="([^"]+)"', text):
             href = html.unescape(href)
@@ -1390,6 +1394,17 @@ def check_links() -> None:
                 warn(f"{name} links to {href}, which is no page of the site")
             elif frag and frag not in ids[target]:
                 warn(f"{name} links to {href}, an anchor {target} does not have")
+
+
+def unique_ids(body: str) -> str:
+    """@p body with each id that it repeats numbered from its second place on, f-control-1157 and f-control-1157-2: a link to it goes to the first."""
+    seen: dict[str, int] = {}
+
+    def number(m: re.Match[str]) -> str:
+        seen[m.group(1)] = n = seen.get(m.group(1), 0) + 1
+        return m.group(0) if n == 1 else f' id="{m.group(1)}-{n}"'
+
+    return re.sub(r'\sid="([^"]+)"', number, body)
 
 
 def nobody(t: tarfile.TarInfo) -> tarfile.TarInfo:
@@ -2289,7 +2304,7 @@ def inherits(rec: ET.Element, c: Corpus) -> str:
 
 
 def fn_anchor(f: ET.Element) -> str:
-    """The id of a function's row, unique on its page: its name and its line, f-solve-412."""
+    """The id of a function's row: its name and its line, f-solve-412. Overloads made on one line, or a function listed twice, share it until unique_ids."""
     return f"f-{slug(f.findtext('name') or '') or 'f'}-{line_of(f)}"
 
 
@@ -2979,6 +2994,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--mrdocs")
     ap.add_argument("--xml", help="reuse an existing MrDocs reference.xml instead of running MrDocs")
+    ap.add_argument("--check", action="store_true", help="fail on any warning (make site-check)")
     args = ap.parse_args()
     if args.xml:
         c = Corpus(Path(args.xml))
@@ -3057,6 +3073,7 @@ def main() -> int:
         if tab == "design":  # an option this page lists opens here; its "Read more" goes to its own page
             body = re.sub(r'<a href="option\.(\w+)\.html">(?=<code>)', lambda m: f'<a href="#opt-{m.group(1)}">' if f'id="opt-{m.group(1)}"' in body else m.group(0), body)
         if file != ONE_PAGE:
+            body = unique_ids(body)
             bodies[file] = (title, body)
         if tab != "full" and not file.startswith("topic."):  # the full lists are too long to print, and a topic's page repeats its designs' ledes
             pages.append((file, title, body))
@@ -3116,7 +3133,7 @@ def main() -> int:
     for w in WARNINGS:
         print(f"gen_site: warning: {w}", file=sys.stderr)
     print(f"gen_site: {written} pages in {BUILD.relative_to(ROOT).as_posix() if BUILD.is_relative_to(ROOT) else BUILD.as_posix()}/")
-    return 0
+    return 1 if args.check and WARNINGS else 0
 
 
 if __name__ == "__main__":

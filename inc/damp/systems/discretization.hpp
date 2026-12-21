@@ -797,9 +797,11 @@ namespace design {
  *
  * The delay states hold the inputs already sent, `v(k−1) ... v(k−N)`.
  * `discretize(sys, Ts, design::InputDelay<N>{θ})` returns the model with them, and you design on it
- * like any other. `InputDelay{θ}` is `N = 1`. A loop ticked in a PWM interrupt waits for its
- * computation and the hold, about 1.5 `Ts`: `InputDelay<2>{1.5 * kTs}`. The library adds no delay
- * of its own.
+ * like any other. `InputDelay{θ}` is `N = 1`. A loop ticked in a PWM interrupt, whose command takes
+ * effect at the next period, waits one `Ts` for its computation: `InputDelay{kTs}`. The hold adds
+ * half a period more, about 1.5 `Ts` in all, and a sampled model has the hold in it: leave it out of
+ * θ. `design::pid`, `lead`, and `lag` fit a continuous loop, which has none, so give them the total,
+ * `InputDelay<2>{1.5 * kTs}`. The library adds no delay of its own.
  *
  * @code
  * // A DC motor: x = [angle, speed], u = voltage, y = angle

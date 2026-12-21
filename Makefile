@@ -23,7 +23,7 @@
 # On Windows run make from PowerShell or cmd, not Git Bash (see AGENTS.md).
 
 .PHONY: all format format-all compiledb build tests t doctor clang-tests release-check lto-check flag-matrix examples examples-force sils reports \
-        refs docs site site-publish release-library release-status doxygen-style-check option-table option-table-check detail-namespace-check template-bool-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
+        refs docs site site-check site-publish release-library release-status doxygen-style-check option-table option-table-check detail-namespace-check template-bool-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
         codegen-check codegen-release-check codegen-budget clangdb tidy fix_includes target-smoke targets
 
 # ---------------------------------------------------------------------------
@@ -161,6 +161,7 @@ release-check:
 	@$(MAKE) --no-print-directory STRICT=1 all
 	@$(MAKE) --no-print-directory STRICT=1 target-smoke clang-tests codegen-release-check lto-check
 	@$(PYTHON) tools/trig_report.py
+	@$(MAKE) --no-print-directory site-check
 	@$(MAKE) --no-print-directory STRICT=1 flag-matrix
 
 # The runners built with clang as well as the build's g++ (clang-tests/Tupfile.lua): clang
@@ -242,6 +243,10 @@ docs: refs
 # The reference site (docs/site/build/): MrDocs reads the headers, tools/gen_site.py writes the pages.
 site:
 	@$(PYTHON) tools/gen_site.py
+
+# The site, and a failure on any warning: before a release packs it.
+site-check:
+	@$(PYTHON) tools/gen_site.py --check
 
 # The user docs to GitHub Pages (wetmelon.github.io/damp): the gh-pages branch, by hand, from main after a merge.
 site-publish: site
