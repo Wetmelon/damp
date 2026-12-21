@@ -54,7 +54,7 @@ tup --quiet compiledb  # refresh compile_commands.json, no full rebuild
 formatting, the test runner, the backend runners, examples (built *and* run),
 the embedded/freestanding/workbench/no-C++-headers contract checks, the
 runtime-includes check (`law.hpp` and the LQ and MPC runtime cores reach no
-eigensolver, matrix function, or discretization), the option matrices of `docs/design_calls.md` against the
+eigensolver, matrix function, or discretization), the refusal cases (`checks/refusals/`), the option matrices of `docs/design_calls.md` against the
 headers and the codegen budget. It doesn't regenerate `REFERENCE*.md`: a PR leaves them alone, so stacked PRs
 don't conflict on them, and `make refs` regenerates them on `main` after merges.
 `tup tests`, `test_runner`, or a hand-built subset are for iterating, not a
@@ -120,6 +120,10 @@ The narrative behind each line, and the vocabulary types: [docs/architecture.md]
 - A new design has two overloads, `fn(sys, …, opts...)` and `fn(plant, Ts, …, opts...)`.
 - A new design lists the kinds it takes once, `using fn_options = option_set<kind::…>;`: `tests/test_option_table.cpp` pins it, and `make option-table` rewrites the matrices.
 - A spec after the plant (and `Ts`) names its type: the design lists the kinds its slot takes once, `using fn_spec = spec_set<kind::…>;`, pinned in the same test, and bare braces reach the slot as `detail::Unspelled`, refused with the slot's message.
+- A new refusal, a `static_assert` a caller can reach, is tested twice (#108):
+  - its condition is a named predicate the `static_assert` reads (`target_holdable`, `invariant_set_horizon`, `law_admissible`), which `tests/test_refusals.cpp` checks on the combinations that decide it;
+  - each kind of refusal has a case in `checks/refusals/`, one misuse per file: its first line is `// expect-error: <text of the message>` (a second `// only-on: clang` for a misuse only clang refuses), and with `-DFIXED` the file compiles, so the case cannot pass on another error. `tools/refusal_check.sh` runs each with the build's compiler under `make`, and with clang under `make clang-tests`;
+  - a message changed on purpose changes its case's line. A case per kind, not per combination: the predicates' tests cover the combinations.
 - A new law gets the whole contract, which `tests/test_contract.cpp` checks on every SISO runtime (`SisoLaw`):
   - every limit it clamps into is a design option;
   - its memory holds against its clamp and against one reported with `back_calculate`;

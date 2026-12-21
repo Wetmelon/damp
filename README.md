@@ -62,7 +62,7 @@ inc/damp/
   filters/  encoder/  toolbox/  trajectory/  simulation/  analysis/
   motor/  kinematics/   # opt-in, not in control.hpp
 tests/         # doctest: the contract, oracle (SciPy golden data), NaN guards, float and double
-checks/        # contract checks built by make: pay-for-use, nostd, two-file law, codegen budget
+checks/        # contract checks built by make: pay-for-use, nostd, two-file law, codegen budget, refusals
 examples/      # design-is-deploy demos: deploy header, sketch, host SIL, derivation
 tools/         # gen_site (the docs), option_table, gen_reference, detail_namespace_check, …
 docs/site/     # the user docs' template; make site writes docs/site/build/
@@ -97,6 +97,7 @@ What `make` checks, beyond the tests:
 
 - **The contract** (`tests/test_contract.cpp`): every SISO runtime's limits, memory against its clamp and a `back_calculate`, `set_limits` refusing a non-box, `gains()`/`set_gains()`.
 - **The codegen budget** (`checks/codegen/`): a reference tick per family, compiled with GCC at -O2, -O3, and -Os and two clangs, for Cortex-M33, M4F, and M7. A tick that grows more than 2%, or gains a VDIV, a VSQRT, or a library call, fails. `make codegen-release-check` adds the slower builds (`release-checks/codegen/`): the ticks about an operating point on every compiler and core, a soft-float Cortex-M3, and TI's compilers for a Cortex-R5F and a C29.
+- **The refusals** (`checks/refusals/`): a case per kind of compile-time refusal must fail to compile with the message its first line names, and compile once the misuse is corrected (`-DFIXED`), with g++ and, under `make clang-tests`, clang. `tests/test_refusals.cpp` checks each refusal's condition.
 - **The estimate fence** (`checks/fence/`): the generated code of every filter update holds the fence that keeps its innovation and its correction on one estimate under fast-math.
 - **Pay for use**, **no standard headers**, **a design shared by two files under `-flto`**, **the option matrices** against the headers, **the `detail` layering**, and the examples' SILs within their bands.
 

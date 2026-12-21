@@ -56,7 +56,7 @@ u = law.step(r, y);                                            // the tick
 
 ### Refusals
 
-- What the types decide (sizes, kinds, combinations) is a compile-time `static_assert`.
+- What the types decide (sizes, kinds, combinations) is a compile-time `static_assert`, whose message says what to write instead. `checks/refusals/` holds a case per kind of refusal, which `make` compiles to check that message.
 - The rest is a `DesignStatus` in the result, with `success == (status == DesignStatus::ok)` and an `explicit operator bool()` that reads `success`.
 - [design/status.hpp](../inc/damp/design/status.hpp) says what each status means.
 - Most designs return a refused result default-built, its gains zero and its `Ts` 0; some keep what they computed.
