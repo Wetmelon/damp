@@ -117,7 +117,11 @@ using first_order_plant_estimator_options = rls_options;
  * `valid()` is true and `confidence()` is above your threshold. `model()` gives both as the
  * `FOPDT` that `design::pid` tunes on. The estimate has no dead time, so `L` is 0: tune with
  * `design::SIMC` and a closed-loop time constant `.tau_c` you choose, and give the loop's delay as
- * an `InputDelay`. `examples/estimation/fo_plant_inertia/` excites an axis with a `PRBS` and turns
+ * an `InputDelay`. Where the plant has a dead time you know, of a whole number of samples, the fit
+ * needs the input as the plant feels it: `estimator.update(y, line.step(u))`, with `line` a `Delay`
+ * of that dead time, and the same `InputDelay` in the design. For a dead time you do not know, use a
+ * biased relay test with `AMIGO`, or `design::fit_fopdt` on a recorded step.
+ * `examples/estimation/fo_plant_inertia/` excites an axis with a `PRBS` and turns
  * K and τ into its inertia and friction.
  *
  * The design is `design::rls<2>` on `θ = (a, b)`, with the config's memory and prior covariance,

@@ -15,6 +15,7 @@
 #include "damp/estimation/fopdt_fit.hpp"
 #include "damp/estimation/parameter_estimation.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/filters/delay.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "nonfinite.hpp"
@@ -89,6 +90,42 @@ TEST_CASE("first-order gain and time constant are recovered from noiseless data"
     CHECK(design::pid(model, Ts, design::SIMC{.tau_c = 0.2}).success);
     CHECK(FirstOrderPlantEstimator<double>{}.model().K == 0.0); // not valid: K = 0, which design::pid refuses
     CHECK(design::pid(FirstOrderPlantEstimator<double>{}.model(), Ts, design::SIMC{.tau_c = 0.2}).status == design::DesignStatus::invalid_parameter);
+}
+
+TEST_CASE_TEMPLATE("a known dead time: the input delayed by it, and the same InputDelay in the design", T, double, float) {
+    // Plant: tau*y' + y = K*u(t - L) with K = 2, tau = 0.5 s, L = 0.1 s, sampled at 10 ms.
+    constexpr double Ts = 0.01;
+    constexpr double K = 2.0;
+    constexpr double tau = 0.5;
+    constexpr double L = 0.1;
+    const T          a = static_cast<T>(damp::exp(-Ts / tau));
+    const T          b = static_cast<T>(K) * (T{1} - a);
+
+    FirstOrderPlantEstimator<T> estimator{design::first_order_plant_estimator({.memory = 10.0, .p0 = 1e4}, Ts)};
+    FirstOrderPlantEstimator<T> undelayed{design::first_order_plant_estimator({.memory = 10.0, .p0 = 1e4}, Ts)};
+    Delay<11, T>                line{10}; // the estimator's: L in samples
+    Delay<11, T>                pipe{10}; // the plant's own
+
+    T y{0};
+    T v_prev{0};
+    for (size_t k = 0; k < 3000; ++k) {
+        y = (a * y) + (b * v_prev);
+        const T u = static_cast<T>(excitation(k, 25));
+        estimator.update(y, line.step(u));
+        undelayed.update(y, u);
+        v_prev = pipe.step(u);
+    }
+    REQUIRE(estimator.valid());
+    CHECK(static_cast<double>(estimator.steady_state_gain()) == doctest::Approx(K).epsilon(0.01));
+    CHECK(static_cast<double>(estimator.time_constant()) == doctest::Approx(tau).epsilon(0.01));
+    CHECK(damp::abs(static_cast<double>(undelayed.time_constant()) - tau) > 0.1 * tau); // the dead time left out biases the fit
+
+    // The design on the estimate is the design on the plant's FOPDT, checked against the same margins
+    const auto tuned = design::pid(estimator.model(), static_cast<T>(Ts), design::AMIGO{}, design::InputDelay<10>{L}, design::Require{.phase_margin = 45.0, .Ms = 1.6});
+    const auto exact = design::pid(design::FOPDT{.K = K, .L = L, .tau = tau}, Ts, design::AMIGO{});
+    REQUIRE(tuned.success);
+    CHECK(static_cast<double>(tuned.gains.Kp) == doctest::Approx(exact.gains.Kp).epsilon(0.02));
+    CHECK(static_cast<double>(tuned.gains.Ki) == doctest::Approx(exact.gains.Ki).epsilon(0.02));
 }
 
 TEST_CASE("recovery holds within 10% under measurement noise") {
