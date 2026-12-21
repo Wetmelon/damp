@@ -43,7 +43,8 @@
  */
 
 
-#include "damp/backend.hpp"         // damp::clamp, damp::min, damp::max
+#include "damp/backend.hpp" // damp::clamp, damp::min, damp::max
+#include "damp/detail/segment.hpp"
 #include "damp/matrix/matrix.hpp"   // Matrix, ColVec
 #include "damp/toolbox/scaling.hpp" // lerp, inverse_lerp
 
@@ -79,25 +80,7 @@ enum class AdaptOutOfRange {
 template<size_t N, typename T>
 [[nodiscard]] constexpr size_t lut_segment(const ColVec<N, T>& xs, T x) {
     static_assert(N >= 2, "lut_segment needs at least two breakpoints");
-    if (x <= xs[1]) {
-        return 0;
-    }
-    if (x >= xs[N - 2]) {
-        return N - 2;
-    }
-    size_t lo = 1;
-    size_t hi = N - 2;
-    // lo + 1 < hi: for N == 2, hi = 0 < lo, and the size_t
-    // subtraction would underflow into a phantom in-loop index (GCC -Warray-bounds).
-    while (lo + 1 < hi) {
-        const size_t mid = lo + ((hi - lo) / 2);
-        if (xs[mid] <= x) {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    return lo;
+    return detail::segment_at<N - 1>(N - 1, x, [&xs](size_t i) { return xs[i]; });
 }
 
 // catmull_1d is defined below (after Lut2D); Lut1D::Cubic calls it — declare first.

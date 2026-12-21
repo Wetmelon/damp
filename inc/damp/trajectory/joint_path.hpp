@@ -1,0 +1,276 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+/**
+ * @file joint_path.hpp
+ * @brief The joints along a task-space path: what design::cartesian_move and design::topp sample
+ *        through the inverse kinematics, and their results interpolate.
+ *
+ * The inverse kinematics runs at design time only. A planner solves it at the NGrid points of a
+ * uniform grid on the path and stores each joint's position and curvature there, a cubic spline in
+ * the path coordinate s. Reading it costs the same at every s, whatever the inverse kinematics costs.
+ */
+
+#include "damp/backend.hpp"
+#include "damp/detail/convert.hpp"
+#include "damp/kinematics/solution.hpp" // IWYU pragma: export
+#include "damp/math/math.hpp"
+#include "damp/matrix/matrix.hpp"
+#include "damp/trajectory/trajectory_types.hpp" // IWYU pragma: export
+
+namespace damp::trajectory {
+
+/**
+ * @brief Gives the points of a straight line in space, for a path planner.
+ *
+ * A callable path geometry for design::cartesian_move and design::topp (and the simplest case of a
+ * task-space path). `dir` is the unit direction; `length` the segment length.
+ *
+ * @tparam T Scalar type (floating point)
+ */
+template<typename T = double>
+struct LinearPath {
+    constexpr LinearPath() = default;
+    /** @brief Constructs the segment between two points. */
+    constexpr LinearPath(const Vec3<T>& start, const Vec3<T>& end) : start_(start) {
+        const Vec3<T> d = end - start;
+        length_ = d.norm();
+        if (length_ > T{0}) {
+            dir_ = d / length_;
+        }
+    }
+
+    /** @brief Returns the point at arc length s. */
+    [[nodiscard]] constexpr Vec3<T> operator()(T s) const { return start_ + (dir_ * s); }
+    [[nodiscard]] constexpr T       length() const { return length_; } ///< Segment length
+
+private:
+    Vec3<T> start_{};      // Starting point
+    Vec3<T> dir_{};        // Unit direction
+    T       length_{T{0}}; // Length of the normalized vector
+};
+
+} // namespace damp::trajectory
+
+namespace damp::design {
+
+/**
+ * @brief Holds each joint's position along a path, a cubic spline in the path coordinate.
+ *
+ * On a cell the joint's curvature q'' is linear between its two ends, so its slope q' is a parabola
+ * and its position a cubic. Position, slope, and curvature are continuous across the cells. The
+ * positions at the grid points are the inverse kinematics'; between them they are off by about
+ * @f$ \tfrac{5}{384} h^4 |q''''| @f$, with h the cell, which position_error measures.
+ *
+ * Holds 2·NJoints·NGrid scalars, and NJoints + 3 more.
+ *
+ * @tparam NJoints Number of joints or actuators
+ * @tparam NGrid   Points on the path, both ends included (≥ 2)
+ * @tparam T       Scalar type
+ *
+ * @see "A Practical Guide to Splines" (de Boor, 1978), ch. IV, the cubic spline in its second derivatives
+ */
+template<size_t NJoints, size_t NGrid, typename T = double>
+struct JointPath {
+    static_assert(NJoints >= 1, "a path planner moves at least one joint");
+    static_assert(NGrid >= 2, "a path has at least two grid points, its ends");
+
+    damp::array<damp::array<T, NJoints>, NGrid> position{};       ///< Joint positions at each grid point, [rad] or [LU]
+    damp::array<damp::array<T, NJoints>, NGrid> curvature{};      ///< d²q/ds² at each grid point
+    damp::array<T, NJoints>                     position_error{}; ///< The most each joint is off the inverse kinematics, measured midway between the grid points
+    T                                           length{T{0}};     ///< Path length [LU]
+    T                                           cell{T{0}};       ///< Distance between grid points [LU]
+    T                                           cell_rate{T{0}};  ///< 1/cell
+    bool                                        reachable{false}; ///< Whether the inverse kinematics solved every point sampled, with finite joints
+
+    /**
+     * @brief Returns each joint's state from the path coordinate, the speed, and the acceleration along the path (jerk 0).
+     *
+     * A path coordinate outside [0, length] is taken as the nearer end, and one that is not finite as the start.
+     */
+    [[nodiscard]] constexpr damp::array<TrajectoryState<T>, NJoints> eval(const TrajectoryState<T>& along) const {
+        const T      s = damp::isfinite(along.position) ? damp::max(along.position, T{0}) : T{0};
+        const size_t k = cell_at(s);
+        const T      u = (s >= length) ? T{1} : ((s * cell_rate) - static_cast<T>(k)); // 0 to 1 across the cell
+        const T      w = T{1} - u;
+        const T      sixth = cell / T{6};
+        const auto&  q0 = position[k];
+        const auto&  q1 = position[k + 1];
+        const auto&  m0 = curvature[k];
+        const auto&  m1 = curvature[k + 1];
+
+        damp::array<TrajectoryState<T>, NJoints> out{};
+        for (size_t j = 0; j < NJoints; ++j) {
+            const T slope = ((q1[j] - q0[j]) * cell_rate) + (sixth * ((((T{3} * u * u) - T{1}) * m1[j]) - (((T{3} * w * w) - T{1}) * m0[j])));
+            const T curve = (w * m0[j]) + (u * m1[j]);
+            out[j].position = (w * q0[j]) + (u * q1[j]) - (sixth * cell * u * w * (((T{1} + w) * m0[j]) + ((T{1} + u) * m1[j])));
+            out[j].velocity = slope * along.velocity;
+            out[j].acceleration = (curve * along.velocity * along.velocity) + (slope * along.acceleration);
+        }
+        return out;
+    }
+
+    /** @brief Returns every joint at rest at the path's start, what a failed move holds. */
+    [[nodiscard]] constexpr damp::array<TrajectoryState<T>, NJoints> held_at_start() const {
+        damp::array<TrajectoryState<T>, NJoints> out{};
+        for (size_t j = 0; j < NJoints; ++j) {
+            out[j].position = position[0][j];
+        }
+        return out;
+    }
+
+    /** @brief Returns the index of the cell that holds the path coordinate s ≥ 0, from 0 to NGrid − 2. */
+    [[nodiscard]] constexpr size_t cell_at(T s) const { return static_cast<size_t>(damp::min(s * cell_rate, static_cast<T>(NGrid - 2))); }
+
+    /** @brief Converts the joints' path to another scalar type. */
+    template<typename U>
+    [[nodiscard]] constexpr JointPath<NJoints, NGrid, damp::remove_const_t<U>> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+namespace detail {
+
+/** @brief A joint's slope q' across one cell as a parabola in Bernstein form: it stays between the least and the greatest of the three. */
+template<typename T>
+struct CellSlope {
+    T start{};  ///< q' at the cell's start
+    T middle{}; ///< The middle coefficient, where the two ends' tangents meet
+    T end{};    ///< q' at the cell's end
+
+    [[nodiscard]] constexpr T least() const { return damp::min(start, damp::min(middle, end)); }
+    [[nodiscard]] constexpr T greatest() const { return damp::max(start, damp::max(middle, end)); }
+    [[nodiscard]] constexpr T magnitude() const { return damp::max(-least(), greatest()); }
+};
+
+/** @brief The slope of the joint @p j across the cell @p k of @p p, as JointPath::eval gives it. */
+template<size_t NJoints, size_t NGrid, typename T>
+[[nodiscard]] constexpr CellSlope<T> cell_slope(const JointPath<NJoints, NGrid, T>& p, size_t k, size_t j) {
+    const T mean = (p.position[k + 1][j] - p.position[k][j]) * p.cell_rate;
+    const T m0 = p.curvature[k][j];
+    const T m1 = p.curvature[k + 1][j];
+    const T sixth = p.cell / T{6};
+    return {
+        .start = mean - (sixth * ((T{2} * m0) + m1)),
+        .middle = mean + (sixth * (m0 - m1)),
+        .end = mean + (sixth * (m0 + (T{2} * m1))),
+    };
+}
+
+/**
+ * @brief The curvatures of the cubic spline through @p p's positions.
+ *
+ * At each inner grid point the slopes of the two cells meet: @f$ M_{i-1} + 4M_i + M_{i+1} = 6\,\delta^2 q_i / h^2 @f$,
+ * one tridiagonal system shared by every joint. At each end the first two cells are one cubic
+ * (not-a-knot), so there @f$ M_1 = \delta^2 q_1 / h^2 @f$ and the spline needs no end slope.
+ */
+template<size_t NJoints, size_t NGrid, typename T>
+constexpr void solve_curvature(JointPath<NJoints, NGrid, T>& p) {
+    if constexpr (NGrid > 2) {
+        const auto second_difference = [&p](size_t i, size_t j) {
+            return ((p.position[i + 1][j] - p.position[i][j]) - (p.position[i][j] - p.position[i - 1][j])) * p.cell_rate * p.cell_rate;
+        };
+        auto&                 M = p.curvature;
+        damp::array<T, NGrid> upper{}; // the eliminated system's superdiagonal, 0 at the first row
+        for (size_t j = 0; j < NJoints; ++j) {
+            M[1][j] = second_difference(1, j);
+            M[NGrid - 2][j] = second_difference(NGrid - 2, j);
+        }
+        for (size_t i = 2; i + 2 < NGrid; ++i) {
+            upper[i] = T{1} / (T{4} - upper[i - 1]);
+            for (size_t j = 0; j < NJoints; ++j) {
+                M[i][j] = ((T{6} * second_difference(i, j)) - M[i - 1][j]) * upper[i];
+            }
+        }
+        for (size_t i = NGrid - 2; i-- > 2;) {
+            for (size_t j = 0; j < NJoints; ++j) {
+                M[i][j] -= upper[i] * M[i + 1][j];
+            }
+        }
+        for (size_t j = 0; j < NJoints; ++j) {
+            M[0][j] = (NGrid > 3) ? ((T{2} * M[1][j]) - M[2][j]) : M[1][j];
+            M[NGrid - 1][j] = (NGrid > 3) ? ((T{2} * M[NGrid - 2][j]) - M[NGrid - 3][j]) : M[1][j];
+        }
+    }
+}
+
+/**
+ * @brief The joints along @p path: @p ik solved at NGrid points and midway between them
+ *
+ * The start is solved whatever @p length is, so a move refused for its length or its limits still
+ * holds it. Where a point is not reached, or a joint there is not finite, reachable is false.
+ */
+template<size_t NJoints, size_t NGrid, typename PathFn, typename IkFn, typename T>
+[[nodiscard]] constexpr JointPath<NJoints, NGrid, T> joint_path(const PathFn& path, const IkFn& ik, T length) {
+    using Joints = kinematics::JointSolution<NJoints, T>;
+    static_assert(
+        damp::convertible_to<decltype(ik(path(length))), Joints>,
+        "the inverse kinematics of a path planner returns a kinematics::JointSolution<NJoints, T>, one value for each of the joint limits and "
+        "whether they answer it: every inverse() in damp/kinematics/ does, and your own returns {.values = {...}, .status = kinematics::SolutionStatus::ok}"
+    );
+    const auto solve = [&path, &ik](T s, damp::array<T, NJoints>& q) {
+        const Joints sol = ik(path(s));
+        bool         reached = static_cast<bool>(sol);
+        for (size_t j = 0; j < NJoints; ++j) {
+            reached = reached && damp::isfinite(sol.values[j]);
+        }
+        if (reached) {
+            q = sol.values;
+        }
+        return reached;
+    };
+
+    JointPath<NJoints, NGrid, T> p{};
+    const T                      cells = static_cast<T>(NGrid - 1);
+    if (!solve(T{0}, p.position[0]) || !damp::finite_positive(length) || !damp::finite_positive(cells / length)) {
+        return p;
+    }
+    p.length = length;
+    p.cell = length / cells;
+    p.cell_rate = cells / length;
+    p.reachable = true;
+    for (size_t i = 1; i < NGrid && p.reachable; ++i) {
+        p.reachable = solve((i == NGrid - 1) ? length : (static_cast<T>(i) * p.cell), p.position[i]);
+    }
+    if (!p.reachable) {
+        return p;
+    }
+    solve_curvature(p);
+
+    for (size_t i = 0; i + 1 < NGrid; ++i) {
+        const T                 middle = (static_cast<T>(i) + static_cast<T>(0.5)) * p.cell;
+        damp::array<T, NJoints> q{};
+        const bool              reached = solve(middle, q);
+        const auto              there = p.eval(TrajectoryState<T>{.position = middle});
+        p.reachable = p.reachable && reached;
+        for (size_t j = 0; j < NJoints; ++j) {
+            p.reachable = p.reachable && damp::isfinite(p.curvature[i][j]) && damp::isfinite(p.curvature[i + 1][j]);
+            p.position_error[j] = damp::max(p.position_error[j], damp::abs(there[j].position - q[j]));
+        }
+    }
+    return p;
+}
+
+/** @brief Whether every joint's limits are positive and finite. */
+template<size_t NJoints, typename T>
+[[nodiscard]] constexpr bool valid_limits(const damp::array<trajectory::TrajectoryLimits<T>, NJoints>& limits) {
+    bool ok = true;
+    for (const auto& joint : limits) {
+        ok = ok && joint.valid();
+    }
+    return ok;
+}
+
+/** @brief The acceleration a planner holds a joint to in both directions: the lower of its two limits, as anywhere on a path it may speed up or slow down. */
+template<typename T>
+[[nodiscard]] constexpr T either_way(const trajectory::TrajectoryLimits<T>& joint) {
+    return damp::min(joint.max_acceleration, joint.max_deceleration);
+}
+
+} // namespace detail
+
+} // namespace damp::design
