@@ -2351,6 +2351,18 @@ def returned_types(rec: ET.Element, c: Corpus) -> list[ET.Element]:
     return list(out.values())
 
 
+def spellings(cell: str) -> str:
+    """A Member table's first cell as its spellings, each highlighted on a line of its own: `A(i, j), A(i, j) = v` is two."""
+    text, parts, depth, start = html.unescape(re.sub(r"<[^>]+>", "", cell)), [], 0, 0
+    for i, ch in enumerate(text):
+        depth += ch in "([{<"
+        depth -= ch in ")]}>" and depth > 0
+        if ch == "," and depth == 0:
+            parts.append(text[start:i]); start = i + 1
+    parts.append(text[start:])
+    return "<br>".join(f"<code class=\"hl spell\">{esc(x.strip())}</code>" for x in parts if x.strip())
+
+
 def member_order(table_: list[list[str]]):
     """A sort key that puts each function in the order of the first row of a Member table that spells it (`A.t()`, `A + B`), the rest after."""
     def names(cell: str) -> set[str]:
@@ -2395,7 +2407,7 @@ def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> 
 
     table_ = md_table(members) if members is not None else None
     told = set(re.findall(r"\w+", " ".join(html.unescape(r[0]) for r in table_[1:]))) if table_ else set()
-    listed = table(table_[0], [[f"<code>{r[0]}</code>" if "<code>" not in r[0] else r[0], *(stopped(capitalized("<p>" + x).removeprefix("<p>")) for x in r[1:])] for r in table_[1:]]) if table_ else ""
+    listed = table(table_[0], [[spellings(r[0]), *(stopped(capitalized("<p>" + x).removeprefix("<p>")) for x in r[1:])] for r in table_[1:]]) if table_ else ""
     fs = [f for x in forms for f in ticks_first(own_functions(x, c))]
     used = [u.findtext("name") or "" for u in c.members(rec, "usings")]
     mute = sorted({f.findtext("name") or "" for f in fs if not brief(f, c)} | set(used) - told - {f.findtext("name") for f in fs if brief(f, c)})

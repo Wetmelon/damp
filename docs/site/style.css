@@ -237,3 +237,4 @@ nav.toc a:hover{color:var(--ink)}
 details:target>summary{animation:flash 1.6s ease-out}  /* a link jumped here: the eye finds it */
 @keyframes flash{from{background:color-mix(in srgb,var(--red) 30%,transparent)}}
 @media(prefers-reduced-motion:reduce){summary::before{transition:none}details:target>summary{animation:none}}
+td code.spell{white-space:nowrap;font-variant-ligatures:none}  /* a member's spelling on one line, and != as two characters */
