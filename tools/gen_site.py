@@ -326,7 +326,7 @@ TOPIC_ORDER = {
     "LTI models": ["StateSpace", "TransferFunction", "ZPK", "Conversions and connections", "Discretization", "Realizations and zeros"],
     "Nonlinear models": ["Dynamics, measurements, and friction", "LuGre", "trim", "linearize"],
     "Model checks and reduction": ["Stability tests", "minreal", "balanced_reduction", "eliminate_states"],
-    "Laws and limits": ["Law", "Holds", "Bounds", "Concepts: laws and estimators"],
+    "Laws and limits": ["Law", "Holds", "Bounds", "loop_margins", "Concepts: laws and estimators"],
     "Embedded toolbox": ["Analog inputs and operator controls", "Scaling", "Lookup tables", "Thermistors", "Signal conditioning", "Edges, latches, and timers",
                          "Actuators", "IEC 61131-3 blocks", "Encoder decoding", "Trajectory types"],
 }
@@ -439,6 +439,7 @@ CATEGORY_NOTES = {
     "Disturbances": "Models of an unmeasured disturbance that a filter estimates, one of four per design, and a measured disturbance fed forward.",
     "Estimators": "A filter's gain, one of a noise, error poles, or a gain you give, an estimator's start and a Kalman filter's starting covariance, a DOB's deadband, and an MHE's arrival weight.",
     "Delays": "The time from a reading to its command reaching the plant, and the age of a late reading, modeled in the sampled design.",
+    "Margins": "The gain, phase, and delay margins a design's loop must keep on its plant, or the design is refused.",
     "Closed inner loops": "In a cascade: the inner references the outer command drives, the plant outputs each law reads, and the inner ticks per outer tick.",
     "MPC terminal set and solver": "How an MPC's horizon ends, one of the DARE cost, a terminal set, or an output weight, and the QP's iteration cap.",
     "PID and PR": "Derivative filtering, anti-windup tracking and limits, and harmonic resonators for PR control.",
