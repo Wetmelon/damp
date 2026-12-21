@@ -437,6 +437,11 @@ TEST_SUITE("design::pll") {
         CHECK(design::pll({.frequency = 50.0, .natural_frequency = -1.0}, 1e-4).status == design::DesignStatus::invalid_parameter);
         CHECK(design::pll({.frequency = 50.0, .natural_frequency = 25.0, .damping = 0.0}, 1e-4).status == design::DesignStatus::invalid_parameter);
         CHECK(design::pll(loop_spec(50.0), 1e-4, design::FrequencyLimits{.lower = 55.0, .upper = 45.0}).status == design::DesignStatus::invalid_parameter);
+        // Sampled, the phase loop is stable to ω_n·Ts = 2√2 − 2 ≈ 0.83 at ζ = 1, and to 1/ζ on a stiff one.
+        CHECK(design::pll({.frequency = 50.0, .natural_frequency = 8200.0, .damping = 1.0}, 1e-4).success);
+        CHECK(design::pll({.frequency = 50.0, .natural_frequency = 8400.0, .damping = 1.0}, 1e-4).status == design::DesignStatus::not_stabilizable);
+        ThreePhasePLL<double> running{design::pll(loop_spec(50.0), 1e-4)};
+        CHECK_FALSE(running.set_gains({.frequency = 50.0, .natural_frequency = 8400.0, .damping = 1.0}));
         ThreePhasePLL<double> bad{design::pll({.frequency = 50.0, .natural_frequency = -1.0}, 1e-4)};
         CHECK_FALSE(bad.valid());
         bad.step({1.0, -0.5, -0.5}, 1e-4);
@@ -535,7 +540,7 @@ TEST_SUITE("design::pll") {
     }
 
     TEST_CASE("a design this scalar cannot hold builds a PLL that is not valid(), as set_gains refuses it (#494)") {
-        const auto design = design::pll({.frequency = 50.0, .natural_frequency = 1e25}, 1e-4, design::PositiveSequence{});
+        const auto design = design::pll({.frequency = 50.0, .natural_frequency = 1e25}, 1e-26, design::PositiveSequence{});
         REQUIRE(design.success);
         DSOGIPLL<float> pll{design.as<float>()}; // Ki overflows to +Inf
         CHECK_FALSE(pll.valid());

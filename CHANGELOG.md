@@ -42,6 +42,7 @@ and [known limitations](docs/known_limitations.md)).
 - A pole placement (`Poles`, `JordanPoles`, `ObserverPoles`) no longer reports `ok` for an unstable loop when stable poles were asked for, as it could on a stiff plant sampled fast: it takes the gain that is stable, or refuses with `not_placeable`.
 - A pole placement of poles a few rounding errors apart no longer writes past its arrays.
 - `RLS` in float, and the plant estimators on it, keeps learning after a long rest: it carries a square root of its covariance, which stays positive where the covariance itself lost its sign and the estimate ran away. `state()` now returns a copy.
+- `design::pll` and a PLL's `set_gains` refuse a phase loop that is unstable at `Ts` (ωn·Ts of 0.83 or more at ζ = 1) with `not_stabilizable`, as `design::encoder_tracker` does.
 - `set_operating_point` on a filter (`FixedGainObserver`, `KalmanFilter`, `MHE`) or a law on one keeps the estimate where it was in float under fast-math, where it rounded it at the point's resolution, up to 2.4e-4 at a point of 4096.
 - An LQ law built from a design whose filter has a matrix entry that is not finite is not `valid()`, as its filter is not; it used to run on that filter.
 

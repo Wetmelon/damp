@@ -241,6 +241,20 @@ template<typename T>
     return design::PIDGains<T>{.Kp = Kp, .Ki = Ki, .tracking_time = Kp / Ki};
 }
 
+/**
+ * @brief Whether the phase loop of @p spec, a tick every @p Ts, is stable: ζx < 1 and 4 − 4ζx − x² > 0, x = ω_n·Ts
+ *
+ * For a small error, each tick advances θ̂ by Ts·2π(Kp e + I) and adds Kᵢ Ts e to I, so the phase error has the
+ * characteristic polynomial z² − (2 − 2ζx − x²) z + (1 − 2ζx). Jury's test gives the two bounds, the encoder
+ * tracker's at ζ = 1 (tracker_loop_stable). A quadrature generator ahead of the loop only adds lag.
+ */
+template<typename T>
+[[nodiscard]] constexpr bool pll_loop_stable(const design::PLLSpec<T>& spec, T Ts) {
+    const T x = spec.natural_frequency * Ts;
+    const T zx = spec.damping * x;
+    return damp::finite_positive(x) && damp::finite_positive(zx) && zx < T{1} && ((T{4} - (T{4} * zx)) - (x * x)) > T{0};
+}
+
 /** @brief The highest frequency [Hz] a PLL on a balanced three-phase input runs at over @p Ts: half the sample rate. */
 template<typename T>
 [[nodiscard]] constexpr T highest_pll_frequency(const design::ThreePhase<T>& /*input*/, T Ts) {
@@ -297,12 +311,12 @@ struct PLLGainSet {
  * @brief The box [Hz] on the loop filter's output, the offset about nominal, that holds the frequency
  *        in the band: @p limits (tracked_band) less f
  *
- * nullopt for what design::pll refuses as invalid_parameter, and for a @p Ts that is not finite and
+ * nullopt for what design::pll refuses as invalid_parameter or not_stabilizable, and for a @p Ts that is not finite and
  * positive: the one check of the design, the constructors, set_gains, and set_limits.
  */
 template<typename T, template<typename> class Input>
 [[nodiscard]] constexpr damp::optional<Bounds<1, T>> pll_offset_box(const design::PLLSpec<T>& spec, const design::FrequencyLimits<T>& limits, const Input<T>& input, T Ts) {
-    if (!damp::finite_positive(Ts) || !pll_loop_gains(spec)) {
+    if (!damp::finite_positive(Ts) || !pll_loop_gains(spec) || !pll_loop_stable(spec, Ts)) {
         return damp::nullopt;
     }
     const auto band = tracked_band(limits, spec.frequency, highest_pll_frequency(input, Ts));
@@ -320,6 +334,7 @@ namespace design {
 namespace detail {
 
 using ::damp::detail::pll_loop_gains;
+using ::damp::detail::pll_loop_stable;
 using ::damp::detail::pll_offset_box;
 
 /** @brief The options design::pll takes: the band it tracks in, and what it locks to. */
@@ -351,7 +366,7 @@ struct pll_result<T, Input<U>> {
  * ζ = 0.707 settles in about 0.1 s, a usual choice on a 50 or 60 Hz grid, and 2π·30 rad/s in about 35 ms.
  * A slower loop passes over more of the grid's harmonics, and, on a `ThreePhase` input, over the ripple
  * at twice the line frequency that an unbalance leaves. A faster one follows a phase jump sooner. The
- * design is in continuous time, so keep ωn·Ts small.
+ * design is in continuous time, so keep ωn·Ts small: at 0.83 with ζ = 1 the sampled loop is unstable.
  *
  * Deploy the result as `Law<kRes, T>`, or as `PLL pll{res.as<float>()}` to retune it at run time.
  * `step(…)` ticks at the design's `Ts`, and `step(…, Ts)` over a period you measure each time. θ̂ is a
@@ -389,6 +404,7 @@ struct pll_result<T, Input<U>> {
  *   between its ends; the nominal frequency is above the upper end, or above what the front end runs
  *   at; a `SinglePhase` has an `integrator_leak` outside [0, 1/Ts]; or a `sogi_gain` is not finite
  *   and positive.
+ * - `not_stabilizable`: the phase loop is unstable at `Ts`, ωn·Ts too large for its damping.
  *
  * @par Algorithm
  * The loop filter is a PI from the per-unit phase error @f$e = \sin(\theta - \hat\theta)@f$ to the
@@ -400,7 +416,8 @@ struct pll_result<T, Input<U>> {
  * @f]
  * The gains @f$K_p = 2\zeta\omega_n / (2\pi)@f$ and @f$K_i = \omega_n^2 / (2\pi)@f$, per unit phase
  * error, give it the characteristic polynomial @f$s^2 + 2\zeta\omega_n s + \omega_n^2@f$. This is a
- * continuous-time design, which holds while @f$\omega_n T_s@f$ is small. The loop filter's tracking
+ * continuous-time design, which holds while @f$\omega_n T_s@f$ is small. Sampled, the loop is stable while
+ * @f$\zeta x < 1@f$ and @f$4 - 4 \zeta x - x^2 > 0@f$, @f$x = \omega_n T_s@f$. The loop filter's tracking
  * time is @f$T_i = K_p / K_i@f$, which back-calculates the integral when the frequency is at a limit.
  *
  * @see "Grid Converters for Photovoltaic and Wind Power Systems" (Teodorescu, Liserre &
@@ -420,7 +437,8 @@ template<typename T, typename... Opts>
     const FrequencyLimits<T> limits = damp::as<T>(detail::option<kind::FrequencyLimits>(FrequencyLimits<T>{.lower = half, .upper = spec.frequency + half}, opts...));
     const auto               box = detail::pll_offset_box(spec, limits, input, Ts);
     if (!box) {
-        return detail::refused<Result>(DesignStatus::invalid_parameter);
+        const bool unstable = detail::pll_loop_gains(spec) && !detail::pll_loop_stable(spec, Ts);
+        return detail::refused<Result>(unstable ? DesignStatus::not_stabilizable : DesignStatus::invalid_parameter);
     }
     const auto gains = detail::pll_loop_gains(spec);
     const auto loop = design::pid(
