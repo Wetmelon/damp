@@ -30,6 +30,10 @@ using namespace damp::examples_cart_pole;
 // the tick (::Tunable holds them as members, which set_gains and set_limits retune)
 static constinit Law<lqg, float> law;
 
+// The checksum of the law's values in float, one constant of the build: the value
+// cart_pole_report.txt shows, so the board names at boot the design a review signed off
+static constexpr uint32_t law_checksum = law_crc<float>(lqg);
+
 // Where the cart should be [m] (a command from a host, a joystick, a trajectory)
 static constexpr float cart_target = 0.0f;
 
@@ -46,7 +50,13 @@ static void write_force(float /*newtons*/) {
     // Map the force to the motor's PWM on target
 }
 
-void setup() {}
+static void log_checksum(uint32_t /*crc*/) {
+    // Print it on the board's console or log on target
+}
+
+void setup() {
+    log_checksum(law_checksum);
+}
 
 void loop() {
     write_force(law.step(cart_target, ColVec{read_cart_position(), read_pole_angle()}));

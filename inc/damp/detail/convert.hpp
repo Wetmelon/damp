@@ -62,7 +62,7 @@ template<typename S>
     static_assert(
         n <= kMaxMembers,
         "detail::member_count counts, and detail::convert binds, at most 32 members (detail::kMaxMembers): a struct with more keeps a "
-        "hand-written as<U>(), or kMaxMembers grows with a case in detail::rebuild_as"
+        "hand-written as<U>(), or kMaxMembers grows with a case in detail::with_members"
     );
     return n;
 }
@@ -127,119 +127,136 @@ template<typename T, typename U, typename M>
     }
 }
 
-/** @brief Out from the members m..., each converted to U (detail::member_as). */
-template<typename Out, typename T, typename U, typename... M>
-[[nodiscard]] constexpr Out rebuilt(const M&... m) {
-    return Out{detail::member_as<T, U>(m)...};
+/** @brief Out from the members m..., each converted to U (detail::member_as): what with_members calls in rebuild_as. */
+template<typename Out, typename T, typename U>
+struct Rebuilt {
+    /** @brief Out from the members. */
+    template<typename... M>
+    [[nodiscard]] constexpr Out operator()(const M&... m) const {
+        return Out{detail::member_as<T, U>(m)...};
+    }
+};
+
+/**
+ * @brief @p f called with the members of the aggregate @p s, in declaration order, bound by their
+ *        count (member_count): the walk of convert and of law_crc
+ *
+ * @see "Boost.PFR" (Polukhin, 2016), the members of an aggregate bound by structured bindings,
+ *      one case per count: the method, written anew here
+ */
+template<typename S, typename F>
+[[nodiscard]] constexpr decltype(auto) with_members(const S& s, const F& f) {
+    constexpr size_t n = member_count<S>;
+    if constexpr (n == 0) {
+        static_cast<void>(s);
+        return f();
+    } else if constexpr (n == 1) {
+        const auto& [m0] = s;
+        return f(m0);
+    } else if constexpr (n == 2) {
+        const auto& [m0, m1] = s;
+        return f(m0, m1);
+    } else if constexpr (n == 3) {
+        const auto& [m0, m1, m2] = s;
+        return f(m0, m1, m2);
+    } else if constexpr (n == 4) {
+        const auto& [m0, m1, m2, m3] = s;
+        return f(m0, m1, m2, m3);
+    } else if constexpr (n == 5) {
+        const auto& [m0, m1, m2, m3, m4] = s;
+        return f(m0, m1, m2, m3, m4);
+    } else if constexpr (n == 6) {
+        const auto& [m0, m1, m2, m3, m4, m5] = s;
+        return f(m0, m1, m2, m3, m4, m5);
+    } else if constexpr (n == 7) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6);
+    } else if constexpr (n == 8) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7);
+    } else if constexpr (n == 9) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8);
+    } else if constexpr (n == 10) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9);
+    } else if constexpr (n == 11) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10);
+    } else if constexpr (n == 12) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11);
+    } else if constexpr (n == 13) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12);
+    } else if constexpr (n == 14) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13);
+    } else if constexpr (n == 15) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14);
+    } else if constexpr (n == 16) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15);
+    } else if constexpr (n == 17) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16);
+    } else if constexpr (n == 18) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17);
+    } else if constexpr (n == 19) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18);
+    } else if constexpr (n == 20) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19);
+    } else if constexpr (n == 21) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20);
+    } else if constexpr (n == 22) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21);
+    } else if constexpr (n == 23) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22);
+    } else if constexpr (n == 24) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23);
+    } else if constexpr (n == 25) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24);
+    } else if constexpr (n == 26) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25);
+    } else if constexpr (n == 27) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26);
+    } else if constexpr (n == 28) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27);
+    } else if constexpr (n == 29) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27, m28] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27, m28);
+    } else if constexpr (n == 30) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27, m28, m29] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27, m28, m29);
+    } else if constexpr (n == 31) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27, m28, m29, m30] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27, m28, m29, m30);
+    } else if constexpr (n == 32) {
+        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27, m28, m29, m30, m31] = s;
+        return f(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27, m28, m29, m30, m31);
+    } else {
+        // Past kMaxMembers, count_members has refused the struct already.
+        static_assert(n > kMaxMembers, "detail::with_members has a case for each count up to detail::kMaxMembers");
+        return f();
+    }
 }
 
 /** @brief Out from the members of @p s, bound by count and each converted to U. */
 template<typename Out, typename T, typename U, typename S>
 [[nodiscard]] constexpr Out rebuild_as(const S& s) {
-    constexpr size_t n = member_count<S>;
-    if constexpr (n == 0) {
-        return Out{};
-    } else if constexpr (n == 1) {
-        const auto& [m0] = s;
-        return detail::rebuilt<Out, T, U>(m0);
-    } else if constexpr (n == 2) {
-        const auto& [m0, m1] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1);
-    } else if constexpr (n == 3) {
-        const auto& [m0, m1, m2] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2);
-    } else if constexpr (n == 4) {
-        const auto& [m0, m1, m2, m3] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3);
-    } else if constexpr (n == 5) {
-        const auto& [m0, m1, m2, m3, m4] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4);
-    } else if constexpr (n == 6) {
-        const auto& [m0, m1, m2, m3, m4, m5] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5);
-    } else if constexpr (n == 7) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6);
-    } else if constexpr (n == 8) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7);
-    } else if constexpr (n == 9) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8);
-    } else if constexpr (n == 10) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9);
-    } else if constexpr (n == 11) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10);
-    } else if constexpr (n == 12) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11);
-    } else if constexpr (n == 13) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12);
-    } else if constexpr (n == 14) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13);
-    } else if constexpr (n == 15) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14);
-    } else if constexpr (n == 16) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15);
-    } else if constexpr (n == 17) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16);
-    } else if constexpr (n == 18) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17);
-    } else if constexpr (n == 19) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18);
-    } else if constexpr (n == 20) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19);
-    } else if constexpr (n == 21) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20);
-    } else if constexpr (n == 22) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21);
-    } else if constexpr (n == 23) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22);
-    } else if constexpr (n == 24) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23);
-    } else if constexpr (n == 25) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24);
-    } else if constexpr (n == 26) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25);
-    } else if constexpr (n == 27) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26);
-    } else if constexpr (n == 28) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27);
-    } else if constexpr (n == 29) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27, m28] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27, m28);
-    } else if constexpr (n == 30) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27, m28, m29] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27, m28, m29);
-    } else if constexpr (n == 31) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27, m28, m29, m30] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27, m28, m29, m30);
-    } else if constexpr (n == 32) {
-        const auto& [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27, m28, m29, m30, m31] = s;
-        return detail::rebuilt<Out, T, U>(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20, m21, m22, m23, m24, m25, m26, m27, m28, m29, m30, m31);
-    } else {
-        // Past kMaxMembers, count_members has refused the struct already.
-        static_assert(n > kMaxMembers, "detail::rebuild_as has a case for each count up to detail::kMaxMembers");
-        return Out{};
-    }
+    return detail::with_members(s, Rebuilt<Out, T, U>{});
 }
 
 /**

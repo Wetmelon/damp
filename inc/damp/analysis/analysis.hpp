@@ -31,6 +31,7 @@
  * @c nullopt → sample skipped, no Inf/NaN fill).
  */
 
+#include "damp/analysis/design_report.hpp" // IWYU pragma: export
 #include "damp/analysis/disk_margin.hpp"   // IWYU pragma: export
 #include "damp/analysis/frequency.hpp"     // IWYU pragma: export
 #include "damp/analysis/linspace.hpp"      // IWYU pragma: export

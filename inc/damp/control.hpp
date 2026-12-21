@@ -118,6 +118,7 @@
 #include "damp/controllers/stsmc.hpp"                  // IWYU pragma: export
 #include "damp/design/tracked_outputs.hpp"             // IWYU pragma: export
 #include "damp/law.hpp"                                // IWYU pragma: export
+#include "damp/law_crc.hpp"                            // IWYU pragma: export
 
 // --- Core design-is-deploy estimators ---------------------------------------
 #include "damp/estimation/dob.hpp"                   // IWYU pragma: export

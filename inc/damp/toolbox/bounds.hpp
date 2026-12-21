@@ -528,6 +528,15 @@ private:
     [[no_unique_address]] damp::conditional_t<(C > 1), damp::array<size_t, C>, NoParents> parent_{no_parents()};
 
 public:
+    /** @brief Its members, public, in declaration order: what law_crc walks in place of the class, whose members it cannot bind. */
+    struct Values {
+        size_t                state{none}; ///< The state asked for
+        Bounds<C, T>          lim{};       ///< The caps' box
+        Flags                 outer{};     ///< Per cap, one flag per term it owns
+        bool                  usable{};    ///< The lists were read whole
+        decltype(DemandTerms::parent_) parent{}; ///< Per cap, the cap around it
+    };
+
     // ---- constructors -------------------------------------------------------------------
 
     /** @brief Off. */
@@ -657,6 +666,9 @@ public:
         }
         return state < NX && !asks_itself && lim.valid();
     }
+
+    /** @brief Its members, for law_crc (damp/law_crc.hpp). */
+    [[nodiscard]] constexpr Values law_values() const { return Values{state, lim, outer_, usable_, parent_}; }
 
     /** @brief Whether @p o is the same limit: both off, or the same state, caps, and boxes (both valid, so their ends are numbers). */
     [[nodiscard]] constexpr bool same(const DemandTerms& o) const {

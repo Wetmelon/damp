@@ -743,6 +743,28 @@ template<size_t R, size_t C, typename T>
     return out;
 }
 
+/** @brief What a law reads of its plant, z = S x + F u: the plant's state, or its outputs and their feedthrough. */
+template<size_t NZ, size_t NX, size_t NU, typename T>
+struct LoopReadings {
+    Matrix<NZ, NX, T> S{}; ///< Of the state
+    Matrix<NZ, NU, T> F{}; ///< Of the command, through a feedthrough
+};
+
+/** @brief What the law of the design @p R reads of the plant @p sys, @p NZ readings: the state where it reads its model's (InnerLaw::reads_state), else every output. */
+template<typename R, size_t NZ, size_t NX, size_t NU, size_t NY, typename T>
+[[nodiscard]] constexpr LoopReadings<NZ, NX, NU, T> loop_readings(const StateSpace<NX, NU, NY, T>& sys) {
+    LoopReadings<NZ, NX, NU, T> out{};
+    if constexpr (InnerLaw<R>::reads_state) {
+        static_assert(NZ == NX, "The law reads the state of its model: give loop_margins the plant it was designed on and the same InputDelay.");
+        out.S = Matrix<NZ, NX, T>::identity();
+    } else {
+        static_assert(NZ == NY, "The law reads another number of outputs than the plant has: give loop_margins the plant it was designed on.");
+        out.S = sys.C;
+        out.F = sys.D;
+    }
+    return out;
+}
+
 /**
  * @brief The margins of the law @p law (a result's to_state_space(), its first NR inputs its
  *        references) on the plant @p sys at the law's period, broken at the plant's inputs
@@ -758,17 +780,9 @@ template<typename R, size_t NX, size_t NU, size_t NY, size_t NC, size_t NB, type
     using Cplx = damp::complex<T>;
     constexpr size_t  NR = InnerLaw<R>::references;
     constexpr size_t  NZ = NB - NR;
-    constexpr bool    kState = InnerLaw<R>::reads_state;
-    Matrix<NZ, NX, T> S{};
-    Matrix<NZ, NU, T> F{};
-    if constexpr (kState) {
-        static_assert(NZ == NX, "The law reads the state of its model: give loop_margins the plant it was designed on and the same InputDelay.");
-        S = Matrix<NZ, NX, T>::identity();
-    } else {
-        static_assert(NZ == NY, "The law reads another number of outputs than the plant has: give loop_margins the plant it was designed on.");
-        S = sys.C;
-        F = sys.D;
-    }
+    const auto        readings = loop_readings<R, NZ>(sys);
+    const auto&       S = readings.S;
+    const auto&       F = readings.F;
     const bool continuous = law.Ts == T{0};
     const bool fed = !mat::all_of(F, [](T v) { return v == T{0}; });
 

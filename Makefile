@@ -22,7 +22,7 @@
 #
 # On Windows run make from PowerShell or cmd, not Git Bash (see AGENTS.md).
 
-.PHONY: all format format-all compiledb build tests t doctor clang-tests release-check lto-check flag-matrix examples examples-force sils \
+.PHONY: all format format-all compiledb build tests t doctor clang-tests release-check lto-check flag-matrix examples examples-force sils reports \
         refs docs site site-publish release-library release-status doxygen-style-check option-table option-table-check detail-namespace-check template-bool-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
         codegen-check codegen-release-check codegen-budget clangdb tidy fix_includes target-smoke targets
 
@@ -216,6 +216,11 @@ examples-force:
 	@rm -f examples/build/run/*.ok
 	@rm -rf examples/plots/control examples/plots/estimation examples/plots/motor
 	@$(TUP) examples
+
+# Rewrite the committed design reports after a reviewed change of a design: its diff is the review.
+reports:
+	@$(TUP) examples/build/cart_pole_report.exe
+	@cd examples && ./build/cart_pole_report.exe --write
 
 # Just the headline SIL plots.
 sils:
