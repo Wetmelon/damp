@@ -99,14 +99,18 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `ActuatorLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `ActuatorRateLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |  | ✓ |
+| `DisturbanceLimits` |  |  |  |  |  |  | ✓ |  |  |
 | `OperatingPointLimits` |  |  |  |  |  |  |  | ✓ |  |
-| `InputDelay` | ✓ |  | ✓ |  |  |  |  |  |  |
-| `Handover` | ✓ | ✓ | ✓ |  |  |  |  |  |  |
+| `MeasuredDisturbance` |  |  |  |  |  |  | ✓ |  |  |
+| `InputDelay` | ✓ |  | ✓ |  |  |  | ✓ |  |  |
+| `OutputDelay` |  |  |  |  |  |  | ✓ |  |  |
+| `Handover` | ✓ | ✓ | ✓ |  |  |  | ✓ |  |  |
 | `DerivativeFilter` | ✓ |  |  |  |  |  |  |  | ✓ |
 | `SetpointWeights` | ✓ |  |  |  |  |  |  |  | ✓ |
 | `AntiWindup` | ✓ | ✓ |  |  |  |  |  |  | ✓ |
 | `Harmonics` |  | ✓ |  |  |  |  |  |  |  |
 | `BinomialFilter` |  |  |  | ✓ |  |  |  |  |  |
+| `InitialEstimate` |  |  |  |  |  |  | ✓ |  |  |
 | `OperatingPoint` | ✓ |  |  |  |  |  |  |  | ✓ |
 | `Require` | ✓ |  | ✓ |  |  |  | ✓ |  | ✓ |
 <!-- /option-matrix -->

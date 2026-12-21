@@ -726,7 +726,7 @@ struct IntegralDesign {
  * @brief Holds a state-feedback design: the gain, and the parts the law's options add.
  *
  * Its shape (LqShape) and scalar are the runtime's: StateFeedback deduces them from it, and so does the
- * name of its kind, LQR, LQI, LQG, or LQGI, which refuses another kind's. The gain is on the law's
+ * name of its kind, LQR, LQI, LQG, LQGI, or ADRC for design::adrc's (its shape's family, LqFamily::adrc), which refuses another kind's. The gain is on the law's
  * state [x; xi]: the plant, then the integrators (NI > 0).
  *
  * With an operating point (a linearization as the plant, or an OperatingPoint option) the gain,

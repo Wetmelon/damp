@@ -310,6 +310,7 @@ template<typename T, typename U, typename S>
 namespace design::detail {
 using ::damp::detail::convert;
 using ::damp::detail::member_count;
+using ::damp::detail::rebuild_as; // design::adrc retags design::state_feedback's result
 } // namespace design::detail
 
 namespace mat::detail {

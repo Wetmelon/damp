@@ -81,15 +81,16 @@ fair part.
 ### ADRC (what you would flash)
 
 `design::adrc<2>({.wc = wc, .wo = wo, .b0 = b0}, Ts, design::ActuatorLimits{.lower = {-u_max}, .upper = {u_max}})`
-(the ESO discretized by ZOH at the loop period, its observer poles at $`e^{-\omega_o T_s}`$):
+designs a state-feedback law on the chain $`\ddot\theta = b_0 (u + d)`$, sampled at the loop period: the gain places both poles of the sampled loop at $`e^{-\omega_c T_s}`$, and the observer (the ESO) both its poles and its estimate of the leftover's at $`e^{-\omega_o T_s}`$:
 
-- $`K_p = \omega_c^2`$, $`K_d = 2\omega_c`$ — a PD on the *estimated*
-  angle and speed
+- $`K = [k_1, k_2]`$ — state feedback on the *estimated* angle and
+  speed, close to the continuous PD's $`[\omega_c^2, 2\omega_c]/b_0`$ at
+  this $`\omega_c T_s`$
 - $`b_0 = 1/J_{\mathrm{nom}}`$ — “torque to acceleration”
 - each tick:
 
 ```math
-u = \bigl(K_p(r - \hat\theta) - K_d\hat\omega - \hat f\bigr)/b_0
+u = k_1 (r - \hat\theta) - k_2\hat\omega - \hat f / b_0
 ```
 
 $`\hat\theta`$, $`\hat\omega`$, $`\hat f`$ come from the observer, not

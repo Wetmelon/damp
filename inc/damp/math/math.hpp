@@ -840,10 +840,11 @@ template<typename T>
 
 } // namespace detail
 
-/** @brief A first-order lag's step under the designs' own detail: design::pid and design::innovation_dob take it, as the InnovationDOB's set_gains does. */
+/** @brief A first-order lag's step, all_finite, and invertible under the designs' own detail: the designs call them as the runtimes' set_gains do. */
 namespace design::detail {
 
 using ::damp::detail::all_finite;
+using ::damp::detail::invertible; // design::adrc refuses a b₀ as a law refuses a divisor
 using ::damp::detail::one_minus_exp_neg_over_x;
 
 } // namespace design::detail

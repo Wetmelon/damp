@@ -247,7 +247,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("LTI models", ["StateSpace", "TransferFunction", "ZPK"]),
         ("Nonlinear models", ["LuGre"]),
         ("Laws and limits", ["Law", "Scheduled"]),
-        ("Classical SISO", ["PIDController", "PRController", "LeadLagController", "ADRCController", "SmithPredictor", "RepetitiveController", "Cascade", "SwitchedController"]),
+        ("Classical SISO", ["PIDController", "PRController", "LeadLagController", "SmithPredictor", "RepetitiveController", "Cascade", "SwitchedController"]),
         ("State feedback (MIMO)", ["StateFeedback", "StateFeedforward", "OutputInverse"]),
         ("MPC", ["MPC", "PiecewiseAffineLaw", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver"]),
         ("Nonlinear", ["SMCController", "STSMCController", "ExtremumSeekingController", "ActionGovernor"]),
@@ -1687,12 +1687,12 @@ class Design:
                 self.twin[j] = i
                 a[0] = self.args[i][0]
         self.sampled = {i: j for j, i in self.twin.items()}  # the form without Ts -> its twin
+        self.typed: set[int] = set()  # the forms whose names alone do not tell them apart, StateSpace<1, 1, 1, T> from StateSpace<2, 1, 1, T>: their call lines give the types too
         for n, notes in note_forms.items():
             texts = list(dict.fromkeys(h for _, h in notes))
             if len(texts) > 1 and len({i for i, _ in notes}) > 1:  # the forms say different things: each says which it is
                 texts = list(dict.fromkeys(h.replace("<p>", "<p>" + self.form_note_label(i), 1) for i, h in notes))
             self.option_notes[n] = texts
-        self.typed: set[int] = set()  # the forms whose names alone do not tell them apart, StateSpace<1, 1, 1, T> from StateSpace<2, 1, 1, T>: their call lines give the types too
         lines = [self.call(i) for i in range(len(self.fs))]
         self.typed = {i for i, ln in enumerate(lines) if i not in self.twin and any(ln == m and j != i and j not in self.twin for j, m in enumerate(lines))}
         lines = [self.call(i) for i in range(len(self.fs)) if i not in self.twin]

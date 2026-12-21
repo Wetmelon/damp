@@ -185,11 +185,11 @@ template<size_t N, typename T, typename... Opts>
     if (!damp::finite_positive(Ts)) {
         return refused<Result>(DesignStatus::invalid_sample_time);
     }
-    if (!damp::finite_positive(gains.wc) || !damp::finite_positive(gains.wo) || !::damp::detail::invertible(gains.b0)) {
+    if (!damp::finite_positive(gains.wc) || !damp::finite_positive(gains.wo) || !invertible(gains.b0)) {
         return refused<Result>(DesignStatus::invalid_parameter); // b₀ either sign, not 0, and 1/b₀ finite
     }
     const auto designed = adrc_state_feedback<N>(gains, Ts, opts...);
-    return ::damp::detail::rebuild_as<Result, T, T>(designed);
+    return rebuild_as<Result, T, T>(designed);
 }
 
 } // namespace detail
@@ -246,8 +246,9 @@ template<size_t N, typename T, typename... Opts>
  *   output and its derivatives, so a load @f$b_d d@f$ on @f$y^{(n)}@f$ is a `B_d` whose last entry is
  *   @f$b_d@f$; the law takes d before the reading, `step(r, d, y)`.
  * - `Handover`: fades the difference between the input given to `track()` and the law's own command.
- * - `InitialEstimate`: the observer's start, the output, its derivatives, and the disturbance
- *   estimate, which `reset()` returns to.
+ * - `InitialEstimate`: starts the observer from the output and its derivatives (then the delay
+ *   states of an `InputDelay` or an `OutputDelay`), and optionally the disturbance estimate,
+ *   which `reset()` returns to.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
@@ -314,7 +315,8 @@ template<size_t NX, typename T, typename... Opts>
  * @return A @ref StateFeedbackResult of the family `LqFamily::adrc`, of the plant's order.
  *
  * @par Options
- * - `InputDelay`, `OutputDelay`: the law is designed on the chain behind them, and certified on the plant behind them.
+ * - `InputDelay`: designs the law on the chain whose input arrives θ late, and certifies it on the plant behind the same delay.
+ * - `OutputDelay`: designs the observer on readings that arrive θ late, and certifies the law on the plant whose readings do.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive, or the plant is discrete.

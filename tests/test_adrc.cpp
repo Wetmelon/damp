@@ -242,6 +242,49 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         CHECK(design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, 1e-3, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
     }
 
+    TEST_CASE("the options it gains from the LQ runtime: a measured load fed forward, a bound on d̂, a start, a handover, and late readings") {
+        constexpr double Ts = 1e-3;
+        //! A measured load d on ÿ = u + d, B_d on the chain's states [y, ẏ]: fed forward, so the observer has nothing left to estimate.
+        const auto fed = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, Ts, design::MeasuredDisturbance{Matrix{{0.0}, {1.0}}});
+        REQUIRE(fed.success);
+        ADRC             law{fed};
+        DoubleIntegrator plant{.d = 0.4};
+        for (int k = 0; k < 4000; ++k) {
+            plant.step(law.step(1.0, plant.d, plant.y), Ts);
+        }
+        CHECK(plant.y == doctest::Approx(1.0).epsilon(1e-6));
+        CHECK(std::abs(law.disturbance_estimate()(0)) < 1e-6);
+
+        //! A bound on d̂: a load past it leaves an offset, d̂ held at the bound.
+        ADRC             bounded{design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, Ts, design::DisturbanceLimits{.lower = {-0.2}, .upper = {0.2}})};
+        DoubleIntegrator loaded{.d = -0.4};
+        for (int k = 0; k < 4000; ++k) {
+            loaded.step(damp::clamp(bounded.step(1.0, loaded.y), -0.3, 0.3), Ts);
+            bounded.back_calculate(damp::clamp(bounded.last_command(), -0.3, 0.3));
+        }
+        CHECK(bounded.disturbance_estimate()(0) == doctest::Approx(-0.2)); // d = −0.4, held at the lower end
+
+        //! A start, which reset() returns to: the output and its rate, d̂ left at 0.
+        ADRC started{design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, Ts, design::InitialEstimate{{0.5, 0.0}})};
+        static_cast<void>(started.step(1.0, 0.0));
+        started.reset();
+        CHECK(started.state_estimate()(0) == doctest::Approx(0.5));
+
+        //! A Handover, and readings 2 ms late: the loop holds.
+        const auto late = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, Ts, design::Handover{.fade_time = 0.05}, design::OutputDelay<2>{0.002});
+        REQUIRE(late.success);
+        ADRC             delayed{late};
+        DoubleIntegrator held{};
+        double           readings[3]{};
+        for (int k = 0; k < 6000; ++k) {
+            held.step(delayed.step(1.0, readings[2]), Ts);
+            readings[2] = readings[1];
+            readings[1] = readings[0];
+            readings[0] = held.y;
+        }
+        CHECK(held.y == doctest::Approx(1.0).epsilon(1e-3));
+    }
+
     TEST_CASE("track runs the observer on the input applied: the first step is the law's own command on a current estimate") {
         const double     Ts = 1e-3;
         ADRC             law{design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, Ts)};

@@ -508,7 +508,7 @@ A law or a filter about a point holds it as a rest point: at x_op it commands u_
 ## Closed inner loops
 
 - A linear law's result has `to_state_space()`: its discrete tick as a block from [r; y] to u, with no limit active. y is what the law reads, the model's state on a measured state. An estimator's is from [u; y] to its estimate, and a digital filter's from its input to its output.
-- The continuous compensator C(s) from the error, which such a design starts from, is `to_continuous_state_space()` and `to_continuous_transfer_function()`, on `PIDGains`, PR, lead-lag, and ADRC; a Smith predictor's is its `primary_pid()`'s.
+- The continuous compensator C(s) from the error, which such a design starts from, is `to_continuous_state_space()` and `to_continuous_transfer_function()`, on `PIDGains`, PR, and lead-lag; a Smith predictor's is its `primary_pid()`'s.
 - A failed design's block is the zero system.
 - `design::close_loop(plant, inner, opts...)` closes the inner law on its plant and returns a `ClosedLoopModel`, a `PlantModel` the outer design takes as a discrete plant, in its form without `Ts` (#431).
   - `DrivenReferences` names the inner references the outer command drives, `InnerOutputs` and `OuterOutputs` the plant outputs the inner and the outer law read, and `InnerTicks` how many inner ticks an outer one takes.
@@ -565,5 +565,5 @@ The masked product:
   - A `KalmanFilter`'s covariance, on a `PatternMatrix`.
   - An LQ `::Tunable`'s back-calculation map `Unwind`, which `set_gains` recomputes.
 - A new runtime with a matrix gets the three stores through it: dense members, and one store template whose matrices are `detail::OnDesign<kM, Where>`, the nonzeros as members (`detail::MaskedOf`, `Where` `detail::Storage::members`) or as constants of the type (`ConstMatrix`, `detail::Storage::constants`).
-- `Law<kRes, T>` is one pair of templates for every family. A family registers the runtime its result runs as on each store, `detail::law_family` (`detail/law_family.hpp`). A law that holds another (an ADRC's ESO, a Smith predictor's PID) takes its type from its own store, `Store::template sub<I, Dense>`: the part's own runtime on the same spelling. A composite law does too (`controllers/detail/composite.hpp`): its one set is the operator's own data, and `CompositeCore` holds its parts and gives what every composite shares, an all-or-nothing `set_gains(res)` among it.
+- `Law<kRes, T>` is one pair of templates for every family. A family registers the runtime its result runs as on each store, `detail::law_family` (`detail/law_family.hpp`). A law that holds another (a Smith predictor's PID) takes its type from its own store, `Store::template sub<I, Dense>`: the part's own runtime on the same spelling. A composite law does too (`controllers/detail/composite.hpp`): its one set is the operator's own data, and `CompositeCore` holds its parts and gives what every composite shares, an all-or-nothing `set_gains(res)` among it.
 

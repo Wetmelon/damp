@@ -37,7 +37,7 @@ inline constexpr double wo = 40.0;      // [rad/s] ESO (5× wc)
 /// High-frequency gain the ADRC is told about: θ̈ ≈ b0·u + f.
 inline constexpr double b0 = 1.0 / J_nom;
 
-/// The ADRC: a PD at wc on the ESO's estimates, the ESO at wo, the torque clamped to ±u_max
+/// The ADRC: state feedback at wc on the observer's estimate, less f̂, the observer at wo, the torque clamped to ±u_max
 inline constexpr auto position_adrc = design::adrc<2>({.wc = wc, .wo = wo, .b0 = b0}, Ts, design::ActuatorLimits{.lower = {-u_max}, .upper = {u_max}});
 
 /// Critically-damped PD at wc plus an I pole at wc/8 (load hold), its torque limit and its

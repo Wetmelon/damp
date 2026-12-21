@@ -24,6 +24,16 @@ and [known limitations](docs/known_limitations.md)).
 - `damp::law_crc<T>(kRes)` is the CRC-32 of a design's values in the scalar its `Law` deploys in, one constant the firmware can log at boot or pin with a `static_assert`, the same value the design report prints (#105).
 - An example, `examples/control/scheduled_speed/`, schedules a spindle's speed PI on the measured speed as the drive weakens the field, and its SIL checks the table holds one step response across the speed range where a fixed design does not, with no bump as the schedule sweeps (#93).
 - `DesignStatus::not_schedulable` names a table whose designs differ in more than their gains: their sample period, limits, or integrated outputs (#93).
+- `design::adrc` designs any order, and takes an `InputDelay` and an `OutputDelay` (certified on the delayed plant), a `MeasuredDisturbance`, a `DisturbanceLimits`, a `Handover`, and an `InitialEstimate`, since its law now runs on the LQ runtime (#91, #546).
+
+### Changed
+
+- **Breaking:** `design::adrc` places its sampled loop's poles at the exact image of the bandwidth ωc, where it applied the continuous PD gains to the sampled loop, so commands differ from before by up to a few percent; to keep the old poles, place them yourself with `design::state_feedback` on the chain, its `Poles`, `ObserverPoles`, and an `InputDisturbance` (#91).
+- **Breaking:** `design::adrc` returns a `StateFeedbackResult` that runs as `ADRC`, an alias of `StateFeedback` that takes only its designs, in place of `ADRCResult` and `ADRCController`: it retunes with `set_gains(design::adrc(…))`, reads its estimate with `state_estimate()` and `disturbance_estimate()` (f̂ / b₀), and its limits are a `StateFeedbackLimits` (#91).
+
+### Fixed
+
+- An LQ law built from a design whose filter has a matrix entry that is not finite is not `valid()`, as its filter is not; it used to run on that filter.
 
 ## [0.7.0] — 2026-12-21
 
