@@ -189,7 +189,9 @@ template<size_t N, typename T, typename... Opts>
         return refused<Result>(DesignStatus::invalid_parameter); // b₀ either sign, not 0, and 1/b₀ finite
     }
     const auto designed = adrc_state_feedback<N>(gains, Ts, opts...);
-    return rebuild_as<Result, T, T>(designed);
+    Result     out = rebuild_as<Result, T, T>(designed);
+    out.adrc_gains = gains; // what the user reads back: the plant's b₀ where it was left at 0
+    return out;
 }
 
 } // namespace detail
@@ -231,7 +233,7 @@ template<size_t N, typename T, typename... Opts>
  * @param gains Controller bandwidth ωc [rad/s], observer bandwidth ωo [rad/s], and plant input gain b₀.
  * @param Ts Controller sample period [s], finite and positive.
  * @param opts Trailing options, in any order, at most one of each kind.
- * @return A @ref StateFeedbackResult of the family `LqFamily::adrc`: the gain, the observer, and the target that cancels f̂.
+ * @return A @ref StateFeedbackResult of the family `LqFamily::adrc`: the gain, the observer, the target that cancels f̂, and the gains it was designed from, `adrc_gains`.
  *
  * @par Options
  * - `ActuatorLimits`: clamps the command `step()` returns. The observer runs on the clamped command,
@@ -312,7 +314,7 @@ template<size_t NX, typename T, typename... Opts>
  * @param Ts Controller sample period [s], finite and positive.
  * @param gains `ADRCGains`, its type named: the bandwidths ωc and ωo, and `b0` left at 0 for the plant's.
  * @param opts Trailing options, in any order, at most one of each kind.
- * @return A @ref StateFeedbackResult of the family `LqFamily::adrc`, of the plant's order.
+ * @return A @ref StateFeedbackResult of the family `LqFamily::adrc`, of the plant's order, its `adrc_gains` with the plant's b₀ where it was left at 0.
  *
  * @par Options
  * - `InputDelay`: designs the law on the chain whose input arrives θ late, and certifies it on the plant behind the same delay.

@@ -1789,8 +1789,9 @@ def slot_types(d: Design) -> dict[str, list[str]]:
     list, else SLOT_TYPES)."""
     out = {a: ts for (dn, a), ts in SLOT_TYPES.items() if dn == d.name}
     if SPECS.get(d.name):
-        f = d.fs[0]
-        name = [a for a, p in zip(d.args[0], f.findall("params/param")) if not is_pack(p)][-1]
+        # the slot is the last argument before the options of a form whose spec follows Ts: adrc<NX>(gains, Ts, …) ends on Ts
+        ends = [[a for a, p in zip(args, f.findall("params/param")) if not is_pack(p)][-1:] for f, args in zip(d.fs, d.args)]
+        name = next((e[0] for e in ends if e and e[0] != "Ts"), ends[0][0])
         out[name] = [r.findtext("name") or "" for k in SPECS[d.name] for r in kind_types(k, d.c, d.c.labels)]
     return out
 

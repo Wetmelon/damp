@@ -63,7 +63,25 @@ struct NoEstimator {
     }
 };
 
+namespace design {
+template<typename T>
+struct ADRCGains; // adrc.hpp: what an ADRC's result records it was designed from
+} // namespace design
+
 namespace detail {
+
+/**
+ * @brief No ADRC gains, in a design of another family: one design::adrc tags as its own (rebuild_as) converts to
+ *        gains of 0, which design::adrc then fills
+ */
+template<>
+struct Off<LqSlot::design_adrc_gains> {
+    /** @brief No gains: zeros. */
+    template<typename T>
+    constexpr operator design::ADRCGains<T>() const { // NOLINT(google-explicit-constructor): the conversion rebuild_as makes
+        return {};
+    }
+};
 
 /** @brief What an estimator type carries: none (NoEstimator). */
 template<typename E>
@@ -813,6 +831,7 @@ public:
     using Point = detail::maybe<kPoint, OperatingPoint<NX, NU, NYP, T>, detail::LqSlot::design_point>;
     using PointMap = detail::maybe<kPointReference, Matrix<kReferences, NYP, T>, detail::LqSlot::design_point_map>;
     using Integrated = detail::maybe<kSelected, damp::array<size_t, NI>, detail::LqSlot::design_integrated>;
+    using AdrcGains = detail::maybe<Shape.family == LqFamily::adrc, ADRCGains<T>, detail::LqSlot::design_adrc_gains>;
 
     // ---- members ------------------------------------------------------------------------
 
@@ -831,6 +850,7 @@ public:
     [[no_unique_address]] Point        operating_point{};    ///< Operating point (x, u, y) of a design about one (y defaults to C·x + D·u if omitted); the runtime operates in absolute units around it
     [[no_unique_address]] PointMap     reference_map{};      ///< Map from y to y_ref's outputs (the target's, or the integrated ones on a measured state): y_ref at the point, on a law with y_ref
     [[no_unique_address]] Integrated   integrated_entries{}; ///< Index into y_ref read by each integrator in order (present when IntegralAction covers a strict subset of tracked outputs)
+    [[no_unique_address]] AdrcGains    adrc_gains{};         ///< design::adrc's ωc, ωo, and b₀ as designed, b₀ the plant's where it was left at 0 (an ADRC's result alone)
 
     /** @brief Initial runtime limits (actuator, actuator_rate, integral, demand, disturbance; default unbounded, demand limit off). */
     StateFeedbackLimits<detail::lq_limits_shape<Shape>, T> limits{};

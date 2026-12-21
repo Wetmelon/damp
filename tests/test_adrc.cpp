@@ -315,6 +315,20 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         CHECK(law.valid());
     }
 
+    TEST_CASE("set_gains(res) of a new b0 at rest does not move the command: d̂ is in u's units, so the command that holds the load stays") {
+        //! The old ADRCController held f̂ = b0·d̂ and shifted it on a new b0; d̂ itself is the command at rest, u = −d̂, under any b0.
+        const double Ts = 1e-3;
+        ADRC         law{design::adrc<1>({.wc = 20.0, .wo = 80.0, .b0 = 1.0}, Ts)};
+        Lag          plant{.b = 1.5, .d = 0.2};
+        for (int k = 0; k < 6000; ++k) {
+            plant.step(law.step(0.5, plant.y), Ts);
+        }
+        const double u_rest = law.last_command();
+        REQUIRE(law.set_gains(design::adrc<1>({.wc = 20.0, .wo = 80.0, .b0 = 1.5}, Ts)));
+        const double u_next = law.step(0.5, plant.y);
+        CHECK(u_next == doctest::Approx(u_rest).epsilon(1e-6));
+    }
+
     TEST_CASE_TEMPLATE("refusals: Ts, the bandwidths, and b0", T, float, double) {
         const T ts = static_cast<T>(1e-3);
         CHECK(design::adrc<1>({.wc = T{10}, .wo = T{40}, .b0 = T{2}}, runtime_nan<T>()).status == design::DesignStatus::invalid_sample_time);
@@ -370,6 +384,12 @@ TEST_SUITE("ADRC on a plant") {
         const auto same = design::adrc<2>(design::ADRCGains<T>{.wc = T{10}, .wo = T{50}, .b0 = T{400}}, Ts);
         CHECK(res.K(0, 1) == doctest::Approx(same.K(0, 1)).epsilon(1e-5));
         CHECK(res.observer.M(2, 0) == doctest::Approx(same.observer.M(2, 0)).epsilon(1e-5));
+        //! The result records what it was designed from: the bandwidths given, and the plant's b0 for the one left at 0.
+        CHECK(res.adrc_gains.wc == T{10});
+        CHECK(res.adrc_gains.wo == T{50});
+        CHECK(static_cast<double>(res.adrc_gains.b0) == doctest::Approx(400.0).epsilon(1e-5));
+        CHECK(same.adrc_gains.b0 == T{400});
+        CHECK(damp::as<float>(res).adrc_gains.wc == 10.0F);
 
         //! A first-order StateSpace, 2/(s + 1): n = 1, b0 = CB = 2.
         const auto lag = StateSpace{.A = Matrix<1, 1, T>{{T{-1}}}, .B = Matrix<1, 1, T>{{T{2}}}, .C = Matrix<1, 1, T>{{T{1}}}, .D = Matrix<1, 1, T>{{T{0}}}};

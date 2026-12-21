@@ -25,6 +25,7 @@ and [known limitations](docs/known_limitations.md)).
 - An example, `examples/control/scheduled_speed/`, schedules a spindle's speed PI on the measured speed as the drive weakens the field, and its SIL checks the table holds one step response across the speed range where a fixed design does not, with no bump as the schedule sweeps (#93).
 - `DesignStatus::not_schedulable` names a table whose designs differ in more than their gains: their sample period, limits, or integrated outputs (#93).
 - `design::adrc` designs any order, and takes an `InputDelay` and an `OutputDelay` (certified on the delayed plant), a `MeasuredDisturbance`, a `DisturbanceLimits`, a `Handover`, and an `InitialEstimate`, since its law now runs on the LQ runtime (#91, #546).
+- `design::adrc`'s result records the gains it was designed from, `adrc_gains` (ωc, ωo, and b₀, the plant's b₀ where it was left at 0), and a `set_gains` of a new b₀ at rest leaves the command where it was (#91).
 
 ### Changed
 
