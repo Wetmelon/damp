@@ -57,6 +57,7 @@ for flags in -O2 "-O2 -ffast-math"; do
     asm=$("$CXX" -std=c++20 $flags -mcpu=c29.c0 -mfpu=f32 -fno-exceptions -fno-rtti -Werror -Ichecks/c29 -Iinc -S checks/c29/foc_tick.cpp -o -)
 
     expect current_tick PUSINF PUCOSF
+    expect turn_current_tick PUSINF PUCOSF
     expect phase_tick PUSINF PUCOSF
     expect emf_tick QUADF DIVF PUATANF SQRTF
     expect one_tan PUSINF PUCOSF DIVF

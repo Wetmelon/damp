@@ -322,7 +322,7 @@ public:
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr FirstOrderSection(const design::FirstOrderSectionResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : FirstOrderSection(result.template as<T>()) {}
+        : FirstOrderSection(damp::as<T>(result)) {}
 
     /**
      * @brief Constructs the filter from its design.

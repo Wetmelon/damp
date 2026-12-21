@@ -188,7 +188,7 @@ TEST_SUITE("harmonic_suppression") {
         const double w0 = 2.0 * pi * 50.0;
         const double Ts = 1.0 / 6000.0;
         const auto   d = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{1, 5}});
-        const auto   df = d.template as<float>();
+        const auto   df = damp::as<float>(d);
         CHECK(df.success);
         CHECK(df.gains.Kp == doctest::Approx(0.5f));
         CHECK(df.harmonics[1] == 5);

@@ -99,7 +99,7 @@ inline constexpr bool holds_move_limit_v = Access::holds_move_limit<L>;
  */
 template<const auto& Res, typename T>
 struct ConstantSisoLimits {
-    static constexpr auto         design = Res.template as<T>();     ///< The design, in the runtime's scalar
+    static constexpr auto         design = damp::as<T>(Res);         ///< The design, in the runtime's scalar
     static constexpr Bounds<1, T> actuator = design.limits.actuator; ///< The box on u (ActuatorLimits)
     static constexpr Bounds<1, T> actuator_rate = [] {
         if constexpr (requires { design.limits.actuator_rate; }) {

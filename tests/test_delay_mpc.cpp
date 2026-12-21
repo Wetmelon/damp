@@ -84,9 +84,9 @@ template<size_t N>
 struct Truth {
     StateSpace<N, 1, 1, double, 2, 1> m{};
     ColVec<N>                         x{};
-    [[nodiscard]] ColVec<1>           y() const { return ColVec<1>(m.C * x); }
+    ColVec<1>                         y() const { return ColVec<1>(m.C * x); }
     [[nodiscard]] double              position() const { return x[0]; }
-    [[nodiscard]] ColVec<2>           plant() const { return ColVec<2>{x[0], x[1]}; }
+    ColVec<2>                         plant() const { return ColVec<2>{x[0], x[1]}; }
     void                              step(double u, double load = 0.0) { x = m.A * x + m.B * ColVec<1>{u + load}; }
 };
 
@@ -233,7 +233,7 @@ void check_output_laws(double theta) {
     CHECK(tc.worst < 1e-4);
 
     // Deployed in float: the same offset-free law, to float's precision.
-    LQG       single{lqg_dist.template as<float>()};
+    LQG       single{damp::as<float>(lqg_dist)};
     Truth<NS> d{truth};
     Tail      td;
     for (int k = 0; k < 2000; ++k) {

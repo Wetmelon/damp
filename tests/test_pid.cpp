@@ -583,7 +583,7 @@ TEST_SUITE("PID limits") {
     TEST_CASE_TEMPLATE("an output limit alone keeps the integral from winding up", T, float, double) {
         //! With Kbc = 0 the integral ran on behind the clamp: Kp 1, Ki 10, ±1, ten seconds on the
         //! rail left I = 500 and the output stayed on the rail for 99.6 s after the error reversed.
-        PIController<T> pi{deployed(design::PIDGains<double>{.Kp = 1.0, .Ki = 10.0}, kTs, {.actuator = {.lower = -1.0, .upper = 1.0}}).template as<T>()};
+        PIController<T> pi{damp::as<T>(deployed(design::PIDGains<double>{.Kp = 1.0, .Ki = 10.0}, kTs, {.actuator = {.lower = -1.0, .upper = 1.0}}))};
         for (int k = 0; k < 1000; ++k) {
             CHECK(pi.step(T{5}, T{0}) == T{1});
         }
@@ -594,7 +594,7 @@ TEST_SUITE("PID limits") {
     }
 
     TEST_CASE_TEMPLATE("the integral stops where the output meets the limit", T, float, double) {
-        PIController<T> pi{deployed(design::PIDGains<double>{.Kp = 1.0, .Ki = 10.0}, kTs, {.actuator = {.lower = -1.0, .upper = 1.0}}).template as<T>()};
+        PIController<T> pi{damp::as<T>(deployed(design::PIDGains<double>{.Kp = 1.0, .Ki = 10.0}, kTs, {.actuator = {.lower = -1.0, .upper = 1.0}}))};
         T               u{0};
         for (int k = 0; k < 200; ++k) {
             u = pi.step(T{0.5}, T{0}); // P = 0.5, I ramps 0.05 a tick towards 0.5
@@ -615,9 +615,9 @@ TEST_SUITE("PID limits") {
     TEST_CASE_TEMPLATE("an actuator limit alone is the law clamped outside and told with back_calculate", T, float, double) {
         //! The oracle of the LQ limits: one tick, whichever stage clamps.
         const auto       gains = design::PIDGains<double>{.Kp = 2.0, .Ki = 8.0, .Kd = 0.02, .c = 0.0, .Tf = 0.005};
-        const auto       bounded_res = deployed(gains, kTs, {.actuator = {.lower = -1.0, .upper = 1.0}}).template as<T>();
+        const auto       bounded_res = damp::as<T>(deployed(gains, kTs, {.actuator = {.lower = -1.0, .upper = 1.0}}));
         PIDController<T> bounded{bounded_res};
-        PIDController<T> outside{deployed(gains, kTs).template as<T>()};
+        PIDController<T> outside{damp::as<T>(deployed(gains, kTs))};
         PIDController<T> measured{bounded_res};
         T                ya{0};
         T                yb{0};

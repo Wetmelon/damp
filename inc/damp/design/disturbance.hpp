@@ -485,22 +485,22 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     } else if constexpr (D == Domain::plant) {
         static_cast<void>(Ts);
         static_cast<void>(delay);
-        out.Bd.template block<NX, ND>(0, 0) = Bd;
+        mat::block<NX, ND>(out.Bd, 0, 0) = Bd;
     } else if constexpr (NOD == 0) {
         static_cast<void>(delay);
         const auto d = ::damp::discretize(StateSpace<NX, ND, 1, T>{.A = sys.A, .B = Bd}, Ts);
         if (!d) {
             return damp::nullopt;
         }
-        out.Bd.template block<NX, ND>(0, 0) = d->B;
+        mat::block<NX, ND>(out.Bd, 0, 0) = d->B;
     } else {
         const auto d = ::damp::discretize(StateSpace<NX, ND, NY, T>{.A = sys.A, .B = Bd, .C = sys.C, .D = Cd}, Ts, delay.output);
         if (!d) {
             return damp::nullopt;
         }
         constexpr size_t first = NX + (input_delay_states<Delay> * NU); // the late readings' delay states, after the input's
-        out.Bd.template block<NX, ND>(0, 0) = d->B.template block<NX, ND>(0, 0);
-        out.Bd.template block<NOD * NY, ND>(first, 0) = d->B.template block<NOD * NY, ND>(NX, 0);
+        mat::block<NX, ND>(out.Bd, 0, 0) = mat::block<NX, ND>(d->B, 0, 0);
+        mat::block<NOD * NY, ND>(out.Bd, first, 0) = mat::block<NOD * NY, ND>(d->B, NX, 0);
         out.Cd = d->D;
     }
     return out;
@@ -530,13 +530,13 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 
 /** @brief @p left then @p right, side by side: the channels of an estimated disturbance, then a measured one's. */
 template<size_t R, size_t CL, size_t CR, typename T>
-[[nodiscard]] constexpr Matrix<R, CL + CR, T> side_by_side(const Matrix<R, CL, T>& left, const Matrix<R, CR, T>& right) {
+constexpr Matrix<R, CL + CR, T> side_by_side(const Matrix<R, CL, T>& left, const Matrix<R, CR, T>& right) {
     Matrix<R, CL + CR, T> out{};
     if constexpr (CL > 0) {
-        out.template block<R, CL>(0, 0) = left;
+        mat::block<R, CL>(out, 0, 0) = left;
     }
     if constexpr (CR > 0) {
-        out.template block<R, CR>(0, CL) = right;
+        mat::block<R, CR>(out, 0, CL) = right;
     }
     return out;
 }
@@ -763,12 +763,12 @@ template<typename Spec, size_t NX, size_t NU, size_t NY, typename T, size_t NW, 
         }
         if (plant.Ts == T{0}) {
             // plant.A has already been sampled, so the exponential fails only on a non-finite B_d; it is
-            // carried into Bd, which every design refuses with bad_weights (finite_channels; the
+            // carried into Bd, which every design refuses with non_finite_model (finite_channels; the
             // target's measured and held channels).
             const auto d = discretize_zoh_impl(StateSpace<NX, ND, 1, T>{.A = plant.A, .B = spec.Bd}, Ts);
-            out.Bd.template block<NX, ND>(0, 0) = d ? d->B : spec.Bd;
+            mat::block<NX, ND>(out.Bd, 0, 0) = d ? d->B : spec.Bd;
         } else {
-            out.Bd.template block<NX, ND>(0, 0) = spec.Bd;
+            mat::block<NX, ND>(out.Bd, 0, 0) = spec.Bd;
         }
         return out;
     } else {
@@ -828,10 +828,10 @@ template<typename Spec, size_t NX, size_t NXE, size_t NY, size_t ND, typename T,
 template<size_t NX, size_t NY, size_t ND, typename T>
 [[nodiscard]] constexpr bool augment_detectable(const Matrix<NX, NX, T>& A, const Matrix<NY, NX, T>& C, const Matrix<NX, ND, T>& Bd, const Matrix<NY, ND, T>& Cd) {
     Matrix<NX + NY, NX + ND, T> test{};
-    test.template block<NX, NX>(0, 0) = A - Matrix<NX, NX, T>::identity();
-    test.template block<NX, ND>(0, NX) = Bd;
-    test.template block<NY, NX>(NX, 0) = C;
-    test.template block<NY, ND>(NX, NX) = Cd;
+    mat::block<NX, NX>(test, 0, 0) = A - Matrix<NX, NX, T>::identity();
+    mat::block<NX, ND>(test, 0, NX) = Bd;
+    mat::block<NY, NX>(test, NX, 0) = C;
+    mat::block<NY, ND>(test, NX, NX) = Cd;
     return mat::rank(test) == NX + ND;
 }
 
@@ -844,12 +844,12 @@ template<size_t NWK, size_t NXE, size_t NU, size_t NY, size_t ND, typename T, si
     T                                           Ts
 ) {
     StateSpace<NXE + ND, NU, NY, T, NWK, NVE> aug{.D = model.D, .H = model.H, .Ts = Ts};
-    aug.A.template block<NXE, NXE>(0, 0) = model.A;
-    aug.A.template block<NXE, ND>(0, NXE) = Bd;
-    aug.A.template block<ND, ND>(NXE, NXE) = Matrix<ND, ND, T>::identity();
-    aug.B.template block<NXE, NU>(0, 0) = model.B;
-    aug.C.template block<NY, NXE>(0, 0) = model.C;
-    aug.C.template block<NY, ND>(0, NXE) = Cd;
+    mat::block<NXE, NXE>(aug.A, 0, 0) = model.A;
+    mat::block<NXE, ND>(aug.A, 0, NXE) = Bd;
+    mat::block<ND, ND>(aug.A, NXE, NXE) = Matrix<ND, ND, T>::identity();
+    mat::block<NXE, NU>(aug.B, 0, 0) = model.B;
+    mat::block<NY, NXE>(aug.C, 0, 0) = model.C;
+    mat::block<NY, ND>(aug.C, 0, NXE) = Cd;
     return aug;
 }
 
@@ -906,13 +906,13 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     out.given = (channels != nullptr) ? *channels : disturbance_channels(spec, sys, m.law, Ts);
     out.channels = on_late_readings(spec, out.given, sys, Ts, delay);
     if (!finite_channels(out.given) || !finite_channels(out.channels)) {
-        out.status = DesignStatus::bad_weights;
+        out.status = DesignStatus::non_finite_model;
         return out;
     }
     out.law = disturbance_augment<NWK>(m.law, out.channels.Bd, out.channels.Cd, (D == Domain::plant) ? sys.Ts : Ts);
     if constexpr (D == Domain::plant) {
-        out.law.G.template block<NXE, NW>(0, 0) = m.law.G; // the plant's noise inputs, then d's walk
-        out.law.G.template block<ND, ND>(NXE, NW) = Matrix<ND, ND, T>::identity();
+        mat::block<NXE, NW>(out.law.G, 0, 0) = m.law.G; // the plant's noise inputs, then d's walk
+        mat::block<ND, ND>(out.law.G, NXE, NW) = Matrix<ND, ND, T>::identity();
     } else {
         out.law.G = Matrix<NXE + ND, NXE + ND, T>::identity(); // on every state: the noise is one period of the continuous noise
     }

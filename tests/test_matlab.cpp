@@ -556,10 +556,10 @@ TEST_SUITE("matlab") {
         const auto   rsys = matlab::reg(sys, K, L);
         // Close the loop: plant u = C_r ξ + D_r y, compensator input y.
         Matrix<4, 4> Acl{};
-        Acl.template block<2, 2>(0, 0) = A;
-        Acl.template block<2, 2>(0, 2) = B * rsys.C;
-        Acl.template block<2, 2>(2, 0) = rsys.B * C;
-        Acl.template block<2, 2>(2, 2) = rsys.A + rsys.B * D * rsys.C;
+        mat::block<2, 2>(Acl, 0, 0) = A;
+        mat::block<2, 2>(Acl, 0, 2) = B * rsys.C;
+        mat::block<2, 2>(Acl, 2, 0) = rsys.B * C;
+        mat::block<2, 2>(Acl, 2, 2) = rsys.A + rsys.B * D * rsys.C;
         auto                ev = mat::compute_eigenvalues(Acl).values;
         std::vector<double> re;
         for (std::size_t i = 0; i < 4; ++i) {

@@ -80,27 +80,27 @@ template<size_t D, size_t NX, size_t NU, size_t NY, size_t NW, size_t NV>
     StateSpace<NX + (NU * D), NU, NY, double, NW, NV> out{};
     const auto                                        place = [&](const Matrix<NX, NU>& g, size_t lag) {
         if (lag == 0) {
-            out.B.template block<NX, NU>(0, 0) = g;
+            mat::block<NX, NU>(out.B, 0, 0) = g;
         } else if (lag <= D) {
-            out.A.template block<NX, NU>(0, NX + (NU * (lag - 1))) = g;
+            mat::block<NX, NU>(out.A, 0, NX + (NU * (lag - 1))) = g;
         }
     };
-    out.A.template block<NX, NX>(0, 0) = base.A;
+    mat::block<NX, NX>(out.A, 0, 0) = base.A;
     place(gamma0, d);
     place(gamma1, d + 1);
     if constexpr (D > 0) {
-        out.B.template block<NU, NU>(NX, 0) = Matrix<NU, NU>::identity();
+        mat::block<NU, NU>(out.B, NX, 0) = Matrix<NU, NU>::identity();
         for (size_t j = 1; j < D; ++j) {
-            out.A.template block<NU, NU>(NX + (NU * j), NX + (NU * (j - 1))) = Matrix<NU, NU>::identity();
+            mat::block<NU, NU>(out.A, NX + (NU * j), NX + (NU * (j - 1))) = Matrix<NU, NU>::identity();
         }
     }
-    out.C.template block<NY, NX>(0, 0) = base.C;
+    mat::block<NY, NX>(out.C, 0, 0) = base.C;
     if (lag_y == 0) {
         out.D = plant.D;
     } else if (lag_y <= D) {
-        out.C.template block<NY, NU>(0, NX + (NU * (lag_y - 1))) = plant.D;
+        mat::block<NY, NU>(out.C, 0, NX + (NU * (lag_y - 1))) = plant.D;
     }
-    out.G.template block<NX, NW>(0, 0) = base.G;
+    mat::block<NX, NW>(out.G, 0, 0) = base.G;
     out.H = base.H;
     out.Ts = Ts;
     return out;

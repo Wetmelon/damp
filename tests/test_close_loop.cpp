@@ -36,7 +36,7 @@ constexpr StateSpace<NX, 1, NX, T> motor() {
     if constexpr (NX == 3) {
         p.A(2, 1) = 1.0;
     }
-    return p.template as<T>();
+    return damp::as<T>(p);
 }
 
 template<typename T>
@@ -115,8 +115,8 @@ void check_siso(const StateSpace<NX, 1, 1, T>& plant, const Inner& inner, Runtim
 /** @brief The phase margin [deg] and the size of the sampled loop C·P at ω, from the two blocks. */
 template<typename T, size_t NX, size_t NC>
 std::pair<double, double> loop_at(const StateSpace<NX, 1, 1, T>& plant, const StateSpace<NC, 2, 1, T>& law, double w) {
-    const auto            p = plant.template as<double>();
-    const auto            c = law.template as<double>();
+    const auto            p = damp::as<double>(plant);
+    const auto            c = damp::as<double>(law);
     const complex<double> z{std::cos(w * p.Ts), std::sin(w * p.Ts)};
     const auto            L = (*eval_frf(p, z))(0, 0) * (*eval_frf(c, z))(0, 1); // y enters as −C: this is −C·P
     return {std::atan2(L.imag(), L.real()) * 180.0 / std::numbers::pi, damp::abs(L)};
@@ -126,7 +126,7 @@ std::pair<double, double> loop_at(const StateSpace<NX, 1, 1, T>& plant, const St
 
 TEST_SUITE("close_loop") {
     TEST_CASE_TEMPLATE("the closed model of each single-loop law is its runtime ticked on the plant, the outer command held", T, double, float) {
-        const auto lag = StateSpace{.A = Matrix{{-200.0}}, .B = Matrix{{400.0}}, .C = Matrix{{1.0}}}.template as<T>();
+        const auto lag = damp::as<T>(StateSpace{.A = Matrix{{-200.0}}, .B = Matrix{{400.0}}, .C = Matrix{{1.0}}});
         const T    Ts = static_cast<T>(1e-3);
 
         SUBCASE("PID, PI and PD, weighted, filtered and not") {
@@ -151,7 +151,7 @@ TEST_SUITE("close_loop") {
         SUBCASE("ADRC, first and second order") {
             const auto first = design::adrc<1>(design::ADRCGains<T>{.wc = T{100}, .wo = T{400}, .b0 = T{400}}, Ts);
             check_siso(lag, first, ADRCController{first});
-            const auto inertia = StateSpace{.A = Matrix{{0.0, 1.0}, {0.0, -5.0}}, .B = Matrix{{0.0}, {300.0}}, .C = Matrix{{1.0, 0.0}}}.template as<T>();
+            const auto inertia = damp::as<T>(StateSpace{.A = Matrix{{0.0, 1.0}, {0.0, -5.0}}, .B = Matrix{{0.0}, {300.0}}, .C = Matrix{{1.0, 0.0}}});
             const auto second = design::adrc<2>(design::ADRCGains<T>{.wc = T{40}, .wo = T{200}, .b0 = T{300}}, Ts);
             check_siso(inertia, second, ADRCController{second});
         }
@@ -182,9 +182,9 @@ TEST_SUITE("close_loop") {
         const T    Ts = static_cast<T>(1e-3);
         const auto I2 = Matrix<2, 2, T>::identity();
 
-        const design::LQRCost     cost{.Q = I2, .R = Matrix{{0.5}}.template as<T>()};
+        const design::LQRCost     cost{.Q = I2, .R = damp::as<T>(Matrix{{0.5}})};
         const design::KalmanNoise noise{.Q = Matrix<2, 2, T>(T{10} * I2), .R = Matrix<2, 2, T>(static_cast<T>(1e-3) * I2)};
-        const design::MPCCost     mpc_cost{.Qy = I2, .Rdu = Matrix{{1.0}}.template as<T>()};
+        const design::MPCCost     mpc_cost{.Qy = I2, .Rdu = damp::as<T>(Matrix{{1.0}})};
 
         const auto check = [&](const auto& res, const auto& law) {
             REQUIRE(res.status == design::DesignStatus::ok);

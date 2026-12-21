@@ -874,8 +874,8 @@ public:
     /** @brief Runs a design in another scalar, converted to `T`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
-    constexpr PIDController(const design::PIDResult<U>& r) // NOLINT(google-explicit-constructor): assign-from-design
-        : PIDController(r.template as<T>()) {}
+    constexpr PIDController(const design::PIDResult<U, Parts>& r) // NOLINT(google-explicit-constructor): assign-from-design
+        : PIDController(damp::as<T>(r)) {}
 
     /**
      * @brief Runs a design of `design::pid`, with its gains, its limits, and its sample period.

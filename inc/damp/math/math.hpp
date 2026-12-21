@@ -185,27 +185,68 @@ constexpr T sin(T x) {
     return MathBackend<T>::sin(x);
 }
 
+namespace detail {
+
+/** @brief 1 in T: a scalar's 1, or a square matrix's identity (`T::identity()`). */
+template<typename T>
+[[nodiscard]] constexpr T unit_of() {
+    if constexpr (requires { T::identity(); }) {
+        return T::identity();
+    } else {
+        return T{1};
+    }
+}
+
+} // namespace detail
+
 /**
- * @brief Combined sine and cosine, {sin(x), cos(x)}.
+ * @brief Holds the sine and cosine of one angle, each by its name, `.sin` and `.cos`.
  *
- * At runtime a platform MathBackend can compute both from a single range
- * reduction (~half the cost of separate calls), which is why FOC transforms
- * (Park) should prefer this over calling sin and cos.
+ * `sincos` and `sincos_turns` return one, and the Park transforms take one, so a tick that rotates
+ * at one angle twice takes its sine and cosine once. The transforms take only a named `SinCos`:
+ * bare braces, `park_transform(ab, {c, s})`, do not compile, so the two are never read in the wrong
+ * order. Build one by hand as `SinCos{.sin = s, .cos = c}`.
+ * @code
+ * const auto sc   = sincos_turns(theta.electrical(kPolePairs)); // one sine and cosine per tick
+ * const auto i_dq = park_transform(clarke_transform(i_abc), sc);
+ * const auto v_ab = inverse_park_transform(v_dq, sc);
+ * @endcode
+ * `const auto [s, c] = sincos(x);` reads both. `mat::sincos(A)` returns the sine and cosine of a
+ * square matrix in one too, a `SinCos<Matrix<N, N, T>>`.
+ *
+ * @tparam T Scalar, or a square `Matrix`
+ */
+template<typename T>
+struct [[nodiscard]] SinCos {
+    T sin{};                     ///< The sine of the angle
+    T cos{detail::unit_of<T>()}; ///< The cosine of the angle; with `sin`, the angle 0 by default (1, or the identity)
+
+    /** @brief Compares both exactly. */
+    [[nodiscard]] friend constexpr bool operator==(const SinCos&, const SinCos&) = default;
+};
+
+/**
+ * @brief Returns the sine and cosine of an angle x in radians, `.sin` and `.cos`, from one call.
+ *
+ * Prefer it to `sin` and `cos` where both are needed, as `park_transform` does: a backend that
+ * reduces the angle once for both, as Damp's own does, costs about half of two calls. The default
+ * `std::` backend calls `std::sin` and `std::cos`.
  *
  * @tparam T Numeric type (floating-point)
  * @param x Angle in radians
  */
 template<typename T>
-constexpr damp::pair<T, T> sincos(T x) {
+constexpr SinCos<T> sincos(T x) {
     if (damp::is_constant_evaluated()) {
         const auto sc = detail::sincos(x);
         return {sc.sin, sc.cos};
     }
-    return MathBackend<T>::sincos(x);
+    const auto sc = MathBackend<T>::sincos(x);
+    return {sc.first, sc.second};
 }
 
 /**
- * @brief Sine and cosine of an angle in turns, {sin(2πt), cos(2πt)}.
+ * @brief Returns the sine and cosine of an angle t in turns, sin(2πt) and cos(2πt), `.sin` and `.cos`.
  *
  * An angle in turns wraps at 1, which is exact, and its reduction to a quadrant is exact too, so the
  * result is as accurate at 10⁶ turns as the angle itself, and exactly 0 and ±1 at every quarter
@@ -213,25 +254,26 @@ constexpr damp::pair<T, T> sincos(T x) {
  * any angle: float 7.2e-8 (5.3e-8 with fused multiply-adds), double 1.6e-16.
  *
  * The std::, Damp, and freestanding backends run this kernel, at compile time and at run time alike.
- * A platform whose hardware takes an angle in turns overrides MathBackend\<T\>::sincos_turns, as
+ * A platform whose hardware takes an angle in turns overrides `MathBackend<T>::sincos_turns`, as
  * c29_backend.hpp does, and the accuracy is then the hardware's.
  *
- * @note Compare with MATLAB®'s sinpi(2*t) and cospi(2*t), and IEEE 754-2019's sinPi and cosPi.
+ * @note Compare with MATLAB®'s sinpi(2·t) and cospi(2·t), and IEEE 754-2019's sinPi and cosPi.
  * @tparam T Numeric type (floating-point)
  * @param t Angle in turns, any finite value (±Inf and NaN give a result that is not finite)
  * @see damp::TurnPhase for an angle in turns that is integrated without drift
  */
 template<typename T>
-constexpr damp::pair<T, T> sincos_turns(T t) {
+constexpr SinCos<T> sincos_turns(T t) {
     if (damp::is_constant_evaluated()) {
         const auto sc = detail::sincos_turns(t);
         return {sc.sin, sc.cos};
     }
-    return MathBackend<T>::sincos_turns(t);
+    const auto sc = MathBackend<T>::sincos_turns(t);
+    return {sc.first, sc.second};
 }
 
 /**
- * @brief Tangent.
+ * @brief Returns the tangent of an angle x in radians.
  * @note Compare with MATLAB®'s tan(x).
  * @tparam T Numeric type (floating-point)
  * @param x Angle in radians

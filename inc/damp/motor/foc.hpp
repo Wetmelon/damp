@@ -188,7 +188,7 @@ public:
         }
         PIController<T> dn = d_; // both or neither
         PIController<T> qn = q_;
-        if (!dn.set_gains(d.gains.template as<T>()) || !qn.set_gains(q.gains.template as<T>())) {
+        if (!dn.set_gains(damp::as<T>(d.gains)) || !qn.set_gains(damp::as<T>(q.gains))) {
             return false;
         }
         d_ = damp::move(dn);

@@ -191,8 +191,8 @@ struct RowsAddress {
 TEST_CASE_TEMPLATE("a solver policy named without a size runs an MPC and an MHE (#494)", T, float, double) {
     //! Soft and hard rows on both, every policy to the same command and estimate.
     const StateSpace<2, 1, 1> plant{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
-    const auto                law = design::mpc<10, 4>(plant, design::MPCCost<double, double>{.Qy = 1.0, .Rdu = 0.1}, design::TrackedOutputs{}, design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}}, design::StateLimits{.states = {1}, .lower = {-0.2}, .upper = {0.2}}, design::QPIterations{20000}).template as<T>();
-    const auto                window = design::mhe<5>(plant, design::KalmanNoise{.Q = Matrix<2, 2>::identity() * 1e-2, .R = 1e-2}, design::StateLimits{.states = {1}, .lower = {-0.1}, .upper = {0.1}}, design::QPIterations{20000}).template as<T>();
+    const auto                law = damp::as<T>(design::mpc<10, 4>(plant, design::MPCCost<double, double>{.Qy = 1.0, .Rdu = 0.1}, design::TrackedOutputs{}, design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}}, design::StateLimits{.states = {1}, .lower = {-0.2}, .upper = {0.2}}, design::QPIterations{20000}));
+    const auto                window = damp::as<T>(design::mhe<5>(plant, design::KalmanNoise{.Q = Matrix<2, 2>::identity() * 1e-2, .R = 1e-2}, design::StateLimits{.states = {1}, .lower = {-0.1}, .upper = {0.1}}, design::QPIterations{20000}));
     REQUIRE(law.success);
     REQUIRE(window.success);
     const auto agree = [&](const auto& policy, double tol) {
@@ -420,7 +420,7 @@ TEST_CASE_TEMPLATE("AdmmSolver runs an MHE with limits inside the design's own i
     const StateSpace<2, 1, 1>       plant{.A = {{0.95, 0.1}, {-0.05, 0.9}}, .B = {{0.02}, {0.2}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
     const design::KalmanNoise<2, 1> noise{.Q = {{1e-3, 0.0}, {0.0, 4e-3}}, .R = 1e-2};
     const auto                      check = [&](const design::StateLimits<2>& limits) {
-        const auto res = design::mhe<5>(plant, noise, limits).template as<T>();
+        const auto res = damp::as<T>(design::mhe<5>(plant, noise, limits));
         REQUIRE(res.success);
         MHE        exact{res};
         MHE        admm{res, AdmmSolver{}};

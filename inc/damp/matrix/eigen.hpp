@@ -1173,9 +1173,9 @@ constexpr bool swap_schur_blocks(Matrix<M, M, T>& Tm, Matrix<M, M, T>& Z, size_t
         Tm(j + 1, j) = T{0};
         return true;
     } else {
-        const Matrix<P, P, T> A = Tm.template block<P, P>(j, j);
-        const Matrix<Q, Q, T> C = Tm.template block<Q, Q>(j + P, j + P);
-        const Matrix<P, Q, T> B = Tm.template block<P, Q>(j, j + P);
+        const Matrix<P, P, T> A = mat::block<P, P>(Tm, j, j);
+        const Matrix<Q, Q, T> C = mat::block<Q, Q>(Tm, j + P, j + P);
+        const Matrix<P, Q, T> B = mat::block<P, Q>(Tm, j, j + P);
 
         //! Sylvester A·X − X·C = −B via Kronecker: [(I_Q⊗A) − (Cᵀ⊗I_P)]·vec(X) = −vec(B)
         //! (column-major vec). PQ ≤ 4 — a tiny dense LU solve.
@@ -1209,7 +1209,7 @@ constexpr bool swap_schur_blocks(Matrix<M, M, T>& Tm, Matrix<M, M, T>& Z, size_t
         const Matrix<S, S, T> G = mat::full_qr(Mq).Q;
 
         //! Bai–Demmel: try the swap on the window before touching Tm and Z.
-        const Matrix<S, S, T> W = Tm.template block<S, S>(j, j).to_matrix();
+        const Matrix<S, S, T> W = mat::block<S, S>(Tm, j, j);
         T                     wmax = T{0};
         for (size_t r = 0; r < S; ++r) {
             for (size_t c = 0; c < S; ++c) {
@@ -1236,12 +1236,12 @@ constexpr bool swap_schur_blocks(Matrix<M, M, T>& Tm, Matrix<M, M, T>& Z, size_t
         }
 
         //! Apply the similarity Gᵀ(·)G to the affected rows/columns, and G to Z.
-        const Matrix<S, M, T> row_blk = Tm.template block<S, M>(j, 0).to_matrix();
-        Tm.template block<S, M>(j, 0) = G.transpose() * row_blk;
-        const Matrix<M, S, T> col_blk = Tm.template block<M, S>(0, j).to_matrix();
-        Tm.template block<M, S>(0, j) = col_blk * G;
-        const Matrix<M, S, T> z_blk = Z.template block<M, S>(0, j).to_matrix();
-        Z.template block<M, S>(0, j) = z_blk * G;
+        const Matrix<S, M, T> row_blk = mat::block<S, M>(Tm, j, 0);
+        mat::block<S, M>(Tm, j, 0) = G.transpose() * row_blk;
+        const Matrix<M, S, T> col_blk = mat::block<M, S>(Tm, 0, j);
+        mat::block<M, S>(Tm, 0, j) = col_blk * G;
+        const Matrix<M, S, T> z_blk = mat::block<M, S>(Z, 0, j);
+        mat::block<M, S>(Z, 0, j) = z_blk * G;
         for (size_t r = Q; r < S; ++r) {
             for (size_t c = 0; c < Q; ++c) {
                 Tm(j + r, j + c) = T{0};

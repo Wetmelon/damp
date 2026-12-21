@@ -88,20 +88,20 @@ struct CachedZoh {
 
         // Same augmented expm as Exact::evolve — matches exact_lti_step for this h.
         Matrix<NX + NU, NX + NU, T> M = Matrix<NX + NU, NX + NU, T>::zeros();
-        M.template block<NX, NX>(0, 0) = A;
-        M.template block<NX, NU>(0, NX) = B;
+        mat::block<NX, NX>(M, 0, 0) = A;
+        mat::block<NX, NU>(M, 0, NX) = B;
         const auto expM = mat::expm(Matrix<NX + NU, NX + NU, T>(M * step));
         if (!expM) {
             return z;
         }
-        z.Ad = expM->template block<NX, NX>(0, 0);
-        z.Bd = expM->template block<NX, NU>(0, NX);
+        z.Ad = mat::block<NX, NX>(*expM, 0, 0);
+        z.Bd = mat::block<NX, NU>(*expM, 0, NX);
         z.success = true;
         return z;
     }
 
     /**
-     * @brief Build from a continuous StateSpace (uses sys.A, sys.B only)
+     * @brief Returns the maps for a continuous StateSpace at the step @p step, from its A and B.
      */
     template<size_t NY, size_t NW, size_t NV>
     [[nodiscard]] static CachedZoh from(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T step) {

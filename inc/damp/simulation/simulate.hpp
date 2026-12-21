@@ -124,7 +124,7 @@ using other_scalar_t = damp::conditional_t<damp::is_same_v<T, float>, double, fl
 template<typename U, typename A>
 [[nodiscard]] constexpr decltype(auto) in_scalar(A& a) {
     if constexpr (MatrixLike<damp::remove_cvref_t<A>>) {
-        return a.template as<U>();
+        return damp::as<U>(a);
     } else {
         return (a);
     }

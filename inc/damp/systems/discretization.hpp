@@ -440,11 +440,14 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     if (!finite_positive(sys.Ts) || !finite_positive(sampling_time)) {
         return detail::refused<Result>(design::DesignStatus::invalid_sample_time);
     }
+    if (!detail::unsaturated_model(sys)) {
+        return detail::refused<Result>(design::DesignStatus::non_finite_model);
+    }
     constexpr size_t N = NX + NU + NW;
     Matrix<N, N, T>  M = Matrix<N, N, T>::identity();
-    M.template block<NX, NX>(0, 0) = sys.A;
-    M.template block<NX, NU>(0, NX) = sys.B;
-    M.template block<NX, NW>(0, NX + NU) = sys.G;
+    mat::block<NX, NX>(M, 0, 0) = sys.A;
+    mat::block<NX, NU>(M, 0, NX) = sys.B;
+    mat::block<NX, NW>(M, 0, NX + NU) = sys.G;
 
     //! An integer ratio is a power of M; anything else needs log(M).
     const T    ratio = sampling_time / sys.Ts;
@@ -659,25 +662,25 @@ template<size_t L, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 [[nodiscard]] constexpr StateSpace<NX * L, NU, NY, T, NW, NV> upsample(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
     StateSpace<NX * L, NU, NY, T, NW, NV> out{};
     out.G = Matrix<NX * L, NW, T>{}; // not the square default identity: no noise on the chained copies
-    out.A.template block<NX, NX>(0, NX * (L - 1)) = sys.A;
+    mat::block<NX, NX>(out.A, 0, NX * (L - 1)) = sys.A;
     for (size_t i = 1; i < L; ++i) {
         for (size_t k = 0; k < NX; ++k) {
             out.A((i * NX) + k, ((i - 1) * NX) + k) = T{1};
         }
     }
-    out.B.template block<NX, NU>(0, 0) = sys.B;
-    out.G.template block<NX, NW>(0, 0) = sys.G;
-    out.C.template block<NY, NX>(0, NX * (L - 1)) = sys.C;
+    mat::block<NX, NU>(out.B, 0, 0) = sys.B;
+    mat::block<NX, NW>(out.G, 0, 0) = sys.G;
+    mat::block<NY, NX>(out.C, 0, NX * (L - 1)) = sys.C;
     out.D = sys.D;
     out.H = sys.H;
     out.Ts = sys.Ts / static_cast<T>(L);
     return out;
 }
 
-// ---- Input delay ------------------------------------------------------------
+// ---- Input delay ------------------------------------------------------------------------
 
 /**
- * @brief Fractional-delay all-pass filter of order N (Thiran): z⁻ᴰ for a real D = delay / Ts
+ * @brief Approximates a delay of a fraction of a sample by an all-pass filter of order N (Thiran), z⁻ᴰ for D = delay / Ts.
  *
  * The all-pass
  * @f[

@@ -601,9 +601,9 @@ template<size_t NX, size_t NU, typename T>
     J = mat::detail::balanced(J, e);
 
     //! Householder on the input columns: below the first NU rows, no equation sees u.
-    Matrix<E, NU, T> Hu = H.template block<E, NU>(0, M).to_matrix();
-    Matrix<E, M, T>  Hz = H.template block<E, M>(0, 0).to_matrix();
-    Matrix<E, M, T>  Jz = J.template block<E, M>(0, 0).to_matrix();
+    Matrix<E, NU, T> Hu = mat::block<E, NU>(H, 0, M);
+    Matrix<E, M, T>  Hz = mat::block<E, M>(H, 0, 0);
+    Matrix<E, M, T>  Jz = mat::block<E, M>(J, 0, 0);
     for (size_t k = 0; k < NU; ++k) {
         damp::array<T, E> v{};
         const T           beta = mat::detail::householder_vector(Hu, k, v);
@@ -614,12 +614,12 @@ template<size_t NX, size_t NU, typename T>
         }
     }
 
-    auto f = mat::detail::generalized_schur(Matrix<M, M, T>(Hz.template block<M, M>(NU, 0)), Matrix<M, M, T>(Jz.template block<M, M>(NU, 0)));
-    if (!f.converged || mat::detail::order_inside_unit_circle(f) != NX) {
+    auto f = mat::detail::generalized_schur(Matrix<M, M, T>(mat::block<M, M>(Hz, NU, 0)), Matrix<M, M, T>(mat::block<M, M>(Jz, NU, 0)));
+    if (!f.success || mat::detail::order_inside_unit_circle(f) != NX) {
         return damp::nullopt;
     }
-    const Matrix<NX, NX, T> U11 = f.Z.template block<NX, NX>(0, 0);
-    const Matrix<NX, NX, T> U21 = f.Z.template block<NX, NX>(NX, 0);
+    const Matrix<NX, NX, T> U11 = mat::block<NX, NX>(f.Z, 0, 0);
+    const Matrix<NX, NX, T> U21 = mat::block<NX, NX>(f.Z, NX, 0);
     if (!care_basis_symmetric(U11, U21)) {
         return damp::nullopt;
     }
@@ -928,10 +928,10 @@ constexpr RiccatiSolution<NX, T> care_schur(
     constexpr size_t     M = 2 * NX;
     Matrix<M, M, T>      H = Matrix<M, M, T>::zeros();
     damp::array<int, NX> scale{};
-    H.template block<NX, NX>(0, 0) = A_eff;
-    H.template block<NX, NX>(0, NX) = G * T{-1};
-    H.template block<NX, NX>(NX, 0) = Q_eff * T{-1};
-    H.template block<NX, NX>(NX, NX) = A_eff.transpose() * T{-1};
+    mat::block<NX, NX>(H, 0, 0) = A_eff;
+    mat::block<NX, NX>(H, 0, NX) = G * T{-1};
+    mat::block<NX, NX>(H, NX, 0) = Q_eff * T{-1};
+    mat::block<NX, NX>(H, NX, NX) = A_eff.transpose() * T{-1};
     balance_hamiltonian(H, scale);
 
     //! Real Schur form Zᵀ H Z = T, accumulating Schur vectors in Z, at a safe scale (schur_reduce).
@@ -950,8 +950,8 @@ constexpr RiccatiSolution<NX, T> care_schur(
         return out; // not_converged
     }
 
-    const Matrix<NX, NX, T> U11 = Z.template block<NX, NX>(0, 0);
-    const Matrix<NX, NX, T> U21 = Z.template block<NX, NX>(NX, 0);
+    const Matrix<NX, NX, T> U11 = mat::block<NX, NX>(Z, 0, 0);
+    const Matrix<NX, NX, T> U21 = mat::block<NX, NX>(Z, NX, 0);
     if (!care_basis_symmetric(U11, U21)) {
         return out; // not_converged
     }

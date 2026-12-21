@@ -73,18 +73,18 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 
     StateSpace<NX, (2 * NY) + (2 * NU), (3 * NY) + NU, T> G{.A = P.A, .Ts = P.Ts};
     if constexpr (NX > 0) {
-        G.B.template block<NX, NU>(0, d0) = P.B;
-        G.B.template block<NX, NU>(0, u0) = P.B;
-        G.C.template block<NY, NX>(0, 0) = P.C;
-        G.C.template block<NY, NX>(my, 0) = P.C;
+        mat::block<NX, NU>(G.B, 0, d0) = P.B;
+        mat::block<NX, NU>(G.B, 0, u0) = P.B;
+        mat::block<NY, NX>(G.C, 0, 0) = P.C;
+        mat::block<NY, NX>(G.C, my, 0) = P.C;
     }
-    G.D.template block<NY, NU>(0, d0) = P.D;
-    G.D.template block<NY, NU>(0, u0) = P.D;
-    G.D.template block<NU, NU>(zu, u0) = Matrix<NU, NU, T>::identity();
-    G.D.template block<NY, NY>(mr, 0) = Matrix<NY, NY, T>::identity();
-    G.D.template block<NY, NU>(my, d0) = P.D;
-    G.D.template block<NY, NY>(my, n0) = Matrix<NY, NY, T>::identity();
-    G.D.template block<NY, NU>(my, u0) = P.D;
+    mat::block<NY, NU>(G.D, 0, d0) = P.D;
+    mat::block<NY, NU>(G.D, 0, u0) = P.D;
+    mat::block<NU, NU>(G.D, zu, u0) = Matrix<NU, NU, T>::identity();
+    mat::block<NY, NY>(G.D, mr, 0) = Matrix<NY, NY, T>::identity();
+    mat::block<NY, NU>(G.D, my, d0) = P.D;
+    mat::block<NY, NY>(G.D, my, n0) = Matrix<NY, NY, T>::identity();
+    mat::block<NY, NU>(G.D, my, u0) = P.D;
     return G;
 }
 
@@ -94,10 +94,10 @@ template<size_t NO, size_t NI, size_t NX, size_t NUC, size_t NYC, typename T, si
 loop_channel(const StateSpace<NX, NUC, NYC, T, NW, NV>& cl, size_t r0, size_t c0, bool negate = false, T shift = T{0}) {
     StateSpace<NX, NI, NO, T> out{.A = cl.A, .Ts = cl.Ts};
     if constexpr (NX > 0) {
-        out.B = cl.B.template block<NX, NI>(0, c0);
-        out.C = cl.C.template block<NO, NX>(r0, 0);
+        out.B = mat::block<NX, NI>(cl.B, 0, c0);
+        out.C = mat::block<NO, NX>(cl.C, r0, 0);
     }
-    out.D = cl.D.template block<NO, NI>(r0, c0);
+    out.D = mat::block<NO, NI>(cl.D, r0, c0);
     if (negate) {
         out.C = -out.C;
         out.D = -out.D;
@@ -204,18 +204,18 @@ constexpr GangOfSevenResult<NXP + NXK, NU, NY, T> gang_of_seven(
  */
 template<size_t NXP, size_t NU, size_t NY, size_t NWP, size_t NVP, size_t NXC, size_t NUC, size_t NYC, size_t NWC, size_t NVC, typename T>
     requires(NUC == NY) && (NYC == NU)
-[[nodiscard]] constexpr GangOfFourResult<NXP + NXC, NU, NY, T> gang_of_four(
+constexpr GangOfFourResult<NXP + NXC, NU, NY, T> gang_of_four(
     const StateSpace<NXP, NU, NY, T, NWP, NVP>&   plant,
     const StateSpace<NXC, NUC, NYC, T, NWC, NVC>& controller
 ) {
     StateSpace<NXC, 2 * NY, NU, T> two_dof{.A = controller.A, .Ts = controller.Ts};
     if constexpr (NXC > 0) {
-        two_dof.B.template block<NXC, NY>(0, 0) = controller.B;
-        two_dof.B.template block<NXC, NY>(0, NY) = -controller.B;
+        mat::block<NXC, NY>(two_dof.B, 0, 0) = controller.B;
+        mat::block<NXC, NY>(two_dof.B, 0, NY) = -controller.B;
         two_dof.C = controller.C;
     }
-    two_dof.D.template block<NU, NY>(0, 0) = controller.D;
-    two_dof.D.template block<NU, NY>(0, NY) = -controller.D;
+    mat::block<NU, NY>(two_dof.D, 0, 0) = controller.D;
+    mat::block<NU, NY>(two_dof.D, 0, NY) = -controller.D;
 
     const auto g = gang_of_seven(plant, two_dof);
     return GangOfFourResult<NXP + NXC, NU, NY, T>{

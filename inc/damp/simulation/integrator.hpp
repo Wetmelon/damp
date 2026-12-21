@@ -202,8 +202,8 @@ struct Exact {
         // Augmented matrix
         Matrix<NX + NU, NX + NU, T> M = Matrix<NX + NU, NX + NU, T>::zeros();
 
-        M.template block<NX, NX>(0, 0) = A;
-        M.template block<NX, NU>(0, NX) = B;
+        mat::block<NX, NX>(M, 0, 0) = A;
+        mat::block<NX, NU>(M, 0, NX) = B;
 
         // Matrix exponential
         const auto expM = mat::expm(Matrix<NX + NU, NX + NU, T>(M * h));
@@ -212,8 +212,8 @@ struct Exact {
         }
 
         // Extract blocks
-        auto expAh = expM->template block<NX, NX>(0, 0);
-        auto Gamma = expM->template block<NX, NU>(0, NX);
+        auto expAh = mat::block<NX, NX>(*expM, 0, 0);
+        auto Gamma = mat::block<NX, NU>(*expM, 0, NX);
 
         // Exact update
         ColVec<NX, T> x_next = expAh * x + Gamma * u;

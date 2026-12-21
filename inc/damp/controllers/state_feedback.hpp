@@ -238,7 +238,7 @@ template<typename T, size_t kPoles, size_t NB, typename U>
 /** @brief Gain: the law's gain given, in the plant's scalar. */
 template<typename T, size_t kPoles, size_t NU, size_t NK, typename U>
 [[nodiscard]] constexpr Gain<NU, NK, T> gain_spec_of(const Gain<NU, NK, U>& given) {
-    return {given.K.template as<T>()};
+    return {damp::as<T>(given.K)};
 }
 
 /**

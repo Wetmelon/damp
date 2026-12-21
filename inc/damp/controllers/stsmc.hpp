@@ -352,7 +352,7 @@ public:
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr STSMCController(const design::STSMCResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : STSMCController(result.template as<T>()) {}
+        : STSMCController(damp::as<T>(result)) {}
 
     /**
      * @brief Runs a design of `design::stsmc`, with the gains, the limits, and the sample period.

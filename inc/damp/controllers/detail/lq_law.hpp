@@ -155,9 +155,10 @@ struct IntegratedEntries {
  */
 template<const auto& Res, typename T>
 struct LqMatrices {
-    using Design = detail::design_t<Res>;                ///< The design's type: its constants say what it carries
-    static constexpr auto design = Res.template as<T>(); ///< The design, in the runtime's scalar
-    static constexpr auto kK = design.K;                 ///< K
+    // the design, and the gain and the integrators
+    using Design = detail::design_t<Res>;            ///< The design's type: its constants say what it carries
+    static constexpr auto design = damp::as<T>(Res); ///< The design, in the runtime's scalar
+    static constexpr auto kK = design.K;             ///< K
     static constexpr auto kCi = [] {
         if constexpr (!Design::kIntegral) {
             return Matrix<0, 0, T>{};

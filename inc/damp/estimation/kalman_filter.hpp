@@ -841,22 +841,29 @@ struct KalmanFilter {
     /** @brief Constructs the same filter in another scalar, with its estimate and covariance. */
     template<typename U>
         requires(!Store::constant)
-    constexpr KalmanFilter(const KalmanFilter<NX, NU, NY, U, NW, NV, ND, detail::HeldKalman<NX, NU, NY, U, NW, NV, Store::about>>& other) // NOLINT(google-explicit-constructor): a scalar conversion
-        : sys(other.sys.template as<T>()),
-          x(other.x.template as<T>()),
-          u_prev_(other.u_prev_.template as<T>()),
-          innov_(other.innov_.template as<T>()),
-          S_(other.S_.template as<T>()),
-          Q_(other.Q_.template as<T>()),
-          R_(other.R_.template as<T>()),
-          Gamma_(other.Gamma_.template as<T>()),
-          Lr_(other.Lr_.template as<T>()),
+    constexpr KalmanFilter(const KalmanFilter<S, U, detail::HeldKalman>& other) // NOLINT(google-explicit-constructor): a scalar conversion
+        : sys_(damp::as<T>(other.sys_)),
+          x_(damp::as<T>(other.x_)),
+          u_prev_(damp::as<T>(other.u_prev_)),
+          innov_(damp::as<T>(other.innov_)),
+          S_(damp::as<T>(other.S_)),
+          Q_(damp::as<T>(other.Q_.value())),
+          R_(damp::as<T>(other.R_.value())),
+          Gamma_(damp::as<T>(other.Gamma_.value())),
+          Lr_(damp::as<T>(other.Lr_.value())),
+          fit_{static_cast<T>(other.fit_.nis), static_cast<T>(other.fit_.inv_spread), static_cast<T>(other.fit_.entries)},
           model_valid_(other.model_valid_),
-          covariance_valid_(other.covariance_valid_) {
+          covariance_valid_(other.covariance_valid_),
+          start_{damp::as<T>(other.start_.x0), damp::as<T>(other.start_.S0), other.start_.valid, other.start_.absolute} {
         if constexpr (Store::point) {
-            point_ = HeldPoint(other.point_.on_model().template as<T>());
+            point_ = HeldPoint(damp::as<T>(other.point_.on_model()));
+        }
+        if constexpr (kBoxHeld) {
+            box_.set(damp::as<T>(other.box_.value()));
         }
     }
+
+    // ---- the tick -----------------------------------------------------------------------
 
     /**
      * @brief Propagates the estimate and the covariance over one period with the input `u`.

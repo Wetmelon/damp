@@ -95,7 +95,7 @@ inline constexpr auto kLqgDistDelayed = design::state_feedback(kDelayed, design:
 /// The same design on the runtime with dense members.
 template<const auto& Res, typename T>
 [[nodiscard]] auto held() {
-    return typename Law<Res, T>::Dense{Res.template as<T>()};
+    return typename Law<Res, T>::Dense{damp::as<T>(Res)};
 }
 
 /// A reading with some structure.
@@ -179,8 +179,19 @@ TEST_SUITE("ConstMatrix") {
         constexpr ConstMatrix<kSparse> m{};
         static_assert(decltype(m)::rows() == 3 && decltype(m)::cols() == 4);
         CHECK(m(2, 3) == 3.0);
-        const Matrix<3, 4, double>& held = m;
-        CHECK(&held == &kSparse);
+        static_assert(m.dense() == kSparse);
+    }
+
+    TEST_CASE("it is the store a Law holds a design's matrix in: its ones need no multiply, and it multiplies a matrix") {
+        static_assert(std::is_same_v<ConstMatrix<kSparse>, detail::OnDesign<kSparse, detail::Storage::constants>>);
+        static_assert(ConstMatrix<kSparse>::constant && ConstMatrix<kSparse>::NV == 4); // 0.5, −1, 2, and 3: the 1 is no value
+        static_assert(ConstMatrix<kSparse>::pattern(0, 0) == PatternEntry::one);
+        static constexpr Matrix<4, 2, double> kM{{1.0, 2.0}, {3.0, 4.0}, {5.0, 6.0}, {7.0, 8.0}};
+        constexpr auto                        product = ConstMatrix<kSparse>{} * kM;
+        static_assert(product == kSparse * kM);
+        static constexpr Matrix kF{{1.0F, 0.1F}, {0.0F, 1.0F}};
+        static constexpr Matrix kP{{2.0F, 0.5F}, {0.5F, 1.0F}};
+        CHECK(test::within_ulps(quadratic_form(ConstMatrix<kF>{}, kP), quadratic_form(kF, kP), 4.0F)); // F P Fᵀ, as a filter takes it
     }
 }
 
@@ -360,17 +371,17 @@ TEST_SUITE("Law of a constexpr design") {
         const auto r = [](int k) { return T(1.5 * second(k + 1)); };
         {
             Law<kFoldLqr, T>                 law;
-            typename Law<kFoldLqr, T>::Dense dense{kFoldLqr.template as<T>()};
+            typename Law<kFoldLqr, T>::Dense dense{damp::as<T>(kFoldLqr)};
             check(law, dense, [&](auto& l, int k) { return l.step(r(k), state(k)); });
         }
         {
             Law<kFoldLoad, T>                 law;
-            typename Law<kFoldLoad, T>::Dense dense{kFoldLoad.template as<T>()};
+            typename Law<kFoldLoad, T>::Dense dense{damp::as<T>(kFoldLoad)};
             check(law, dense, [&](auto& l, int k) { return l.step(ColVec{r(k)}, ColVec{T(second(k + 5))}, state(k)); });
         }
         {
             Law<kFoldLqi, T>                 law;
-            typename Law<kFoldLqi, T>::Dense dense{kFoldLqi.template as<T>()};
+            typename Law<kFoldLqi, T>::Dense dense{damp::as<T>(kFoldLqi)};
             int                              bound = 0;
             check(law, dense, [&](auto& l, int k) {
                 const T u = l.step(r(k), state(k));
@@ -582,7 +593,7 @@ TEST_SUITE("Law of a constexpr design") {
             const auto plant = held.model();
             for (int k = 0; k < 300; ++k) {
                 const double u = std::sin(0.031 * k) + ((k / 70) % 2 == 0 ? 0.4 : -0.4);
-                const auto   y = ColVec<1>(plant.C.template as<double>() * truth.template as<double>()) + ColVec<1>{1e-3 * std::sin(1.7 * k)};
+                const auto   y = ColVec<1>(damp::as<double>(plant.C) * damp::as<double>(truth)) + ColVec<1>{1e-3 * std::sin(1.7 * k)};
                 using S = std::remove_cvref_t<decltype(held.state())>::value_type;
                 const ColVec<1, S> ys{static_cast<S>(y(0))};
                 const ColVec<1, S> us{static_cast<S>(u)};
@@ -591,7 +602,7 @@ TEST_SUITE("Law of a constexpr design") {
                 REQUIRE(on_constants.last_status() == held.last_status());
                 on_constants.predict(us);
                 held.predict(us);
-                truth = ColVec<NX>(plant.A.template as<double>() * truth) + ColVec<NX>(plant.B.template as<double>() * ColVec<1>{u});
+                truth = ColVec<NX>(damp::as<double>(plant.A) * truth) + ColVec<NX>(damp::as<double>(plant.B) * ColVec<1>{u});
                 CAPTURE(k);
                 REQUIRE(gap(on_constants.state(), held.state()) <= tol * (1.0 + static_cast<double>(held.state().norm())));
                 REQUIRE(gap(on_constants.innovation(), held.innovation()) <= tol * (1.0 + static_cast<double>(held.innovation().norm())));

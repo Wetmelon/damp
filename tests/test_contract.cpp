@@ -346,7 +346,7 @@ template<typename R>
 concept CarriesStatus = requires(const R& r) {
     { r.success } -> damp::convertible_to<bool>;
     { r.status } -> damp::convertible_to<design::DesignStatus>;
-    r.template as<float>();
+    damp::as<float>(r);
 };
 
 } // namespace
@@ -952,7 +952,7 @@ template<const auto& Res, typename T, typename Tick>
 double worst_of_three_matrices(Tick tick, int n) {
     Law<Res, T>                   constant;
     typename Law<Res, T>::Tunable law;
-    typename Law<Res, T>::Dense   dense{Res.template as<T>()};
+    typename Law<Res, T>::Dense   dense{damp::as<T>(Res)};
     double                        worst = 0.0;
     for (int k = 0; k < n; ++k) {
         const double uc = static_cast<double>(tick(constant, k));
@@ -1069,11 +1069,11 @@ TEST_SUITE("Runtime contract") {
         };
         const double tol = 64.0 * static_cast<double>(eps<T>());
         CHECK(forms_gap(Law<kFormsSf, T>{}, Law<kFormsSf, T>{}, plain) <= tol);
-        CHECK(forms_gap(typename Law<kFormsSfR, T>::Dense{kFormsSfR.template as<T>()}, typename Law<kFormsSfR, T>::Dense{kFormsSfR.template as<T>()}, held) <= tol);
+        CHECK(forms_gap(typename Law<kFormsSfR, T>::Dense{damp::as<T>(kFormsSfR)}, typename Law<kFormsSfR, T>::Dense{damp::as<T>(kFormsSfR)}, held) <= tol);
         CHECK(forms_gap(Law<kFormsSfD, T>{}, Law<kFormsSfD, T>{}, loaded) <= tol);
         CHECK(forms_gap(typename Law<kFormsSfRD, T>::Tunable{}, typename Law<kFormsSfRD, T>::Tunable{}, both) <= tol);
         CHECK(forms_gap(Law<kFormsMpc, T>{}, Law<kFormsMpc, T>{}, plain) <= tol);
-        CHECK(forms_gap(typename Law<kFormsMpcR, T>::Dense{kFormsMpcR.template as<T>()}, typename Law<kFormsMpcR, T>::Dense{kFormsMpcR.template as<T>()}, held) <= tol);
+        CHECK(forms_gap(typename Law<kFormsMpcR, T>::Dense{damp::as<T>(kFormsMpcR)}, typename Law<kFormsMpcR, T>::Dense{damp::as<T>(kFormsMpcR)}, held) <= tol);
         CHECK(forms_gap(Law<kFormsMpcD, T>{}, Law<kFormsMpcD, T>{}, loaded) <= tol);
         CHECK(forms_gap(typename Law<kFormsMpcRD, T>::Tunable{}, typename Law<kFormsMpcRD, T>::Tunable{}, both) <= tol);
     }
@@ -1483,17 +1483,17 @@ TEST_SUITE("Runtime contract") {
         CHECK_FALSE(refused.set_gains({.Kp = nan}));
         CHECK_FALSE(refused.valid());
         CHECK(refused.step(T{1}, T{0}, static_cast<T>(0.01)) == T{0});
-        refused = kPid.template as<T>(); // assigned a design, it runs
+        refused = damp::as<T>(kPid); // assigned a design, it runs
         CHECK(refused.valid());
 
         // An LQR runs on K alone: set_gains(K) installs it, and a gain of its own builds one.
-        const auto                       K = kLqrAxes.K.template as<T>();
+        const auto                       K = damp::as<T>(kLqrAxes.K);
         typename Law<kLqrAxes, T>::Dense lqr;
         REQUIRE(lqr.set_gains(K));
         CHECK(lqr.valid());
         CHECK(lqr.step(ColVec<4, T>{T{1}, T{0}, T{0}, T{0}}).norm() > T{0});
         typename Law<kLqrSpring, T>::Dense lqr_limited; // its ActuatorLimits are a design's: unbounded until set_limits
-        REQUIRE(lqr_limited.set_gains(kLqrSpring.K.template as<T>()));
+        REQUIRE(lqr_limited.set_gains(damp::as<T>(kLqrSpring.K)));
         CHECK(lqr_limited.valid());
         auto K_nan = K;
         K_nan(1, 3) = nan;
@@ -1505,15 +1505,15 @@ TEST_SUITE("Runtime contract") {
 
         // K is part of an LQI (its integrators') and of an LQG (its filter's): a design installs the rest.
         typename Law<kLqiSpring, T>::Dense lqi;
-        CHECK_FALSE(lqi.set_gains(kLqiSpring.K.template as<T>()));
+        CHECK_FALSE(lqi.set_gains(damp::as<T>(kLqiSpring.K)));
         CHECK_FALSE(lqi.valid());
         CHECK(lqi.set_gains(kLqiSpring));
         CHECK(lqi.valid());
-        CHECK(lqi.set_gains(kLqiSpring.K.template as<T>())); // and K after it
+        CHECK(lqi.set_gains(damp::as<T>(kLqiSpring.K))); // and K after it
         typename Law<kLqgSpring, T>::Dense lqg;
-        CHECK_FALSE(lqg.set_gains(kLqgSpring.K.template as<T>()));
+        CHECK_FALSE(lqg.set_gains(damp::as<T>(kLqgSpring.K)));
         CHECK_FALSE(lqg.valid());
-        lqg = typename Law<kLqgSpring, T>::Dense{kLqgSpring.template as<T>()};
+        lqg = typename Law<kLqgSpring, T>::Dense{damp::as<T>(kLqgSpring)};
         CHECK(lqg.valid());
 
         // A law whose T_s is a design's takes no gains without one.
@@ -1523,19 +1523,19 @@ TEST_SUITE("Runtime contract") {
         typename Law<kStsmc, T>::Dense   stsmc;
         typename Law<kAdrc, T>::Dense    adrc;
         typename Law<kEsc, T>::Dense     esc;
-        CHECK_FALSE(pr.set_gains(kPr.template as<T>().gains));
-        CHECK_FALSE(lead_lag.set_gains(kLeadLag.template as<T>().gains));
-        CHECK_FALSE(smc.set_gains(kSmc.template as<T>().gains));
-        CHECK_FALSE(stsmc.set_gains(kStsmc.template as<T>().gains));
-        CHECK_FALSE(adrc.set_gains(kAdrc.template as<T>().gains));
-        CHECK_FALSE(esc.set_gains(kEsc.template as<T>().gains));
+        CHECK_FALSE(pr.set_gains(damp::as<T>(kPr).gains));
+        CHECK_FALSE(lead_lag.set_gains(damp::as<T>(kLeadLag).gains));
+        CHECK_FALSE(smc.set_gains(damp::as<T>(kSmc).gains));
+        CHECK_FALSE(stsmc.set_gains(damp::as<T>(kStsmc).gains));
+        CHECK_FALSE(adrc.set_gains(damp::as<T>(kAdrc).gains));
+        CHECK_FALSE(esc.set_gains(damp::as<T>(kEsc).gains));
         CHECK_FALSE(pr.valid());
         CHECK_FALSE(lead_lag.valid());
         CHECK_FALSE(smc.valid());
         CHECK_FALSE(stsmc.valid());
         CHECK_FALSE(adrc.valid());
         CHECK_FALSE(esc.valid());
-        smc = kSmc.template as<T>();
+        smc = damp::as<T>(kSmc);
         CHECK(smc.valid());
     }
 }

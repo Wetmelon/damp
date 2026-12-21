@@ -260,8 +260,8 @@ TEST_SUITE("MeasuredDisturbance") {
         REQUIRE(plain.success);
         //! The target is under [d̂; d]: the estimated column the LQG's own, the measured one the same channel's.
         static_assert(std::is_same_v<decltype(md.target.target_d), Matrix<3, 2>>);
-        const Matrix<3, 1> est = md.target.target_d.block<3, 1>(0, 0).to_matrix();
-        const Matrix<3, 1> mea = md.target.target_d.block<3, 1>(0, 1).to_matrix();
+        const Matrix<3, 1> est = md.target.target_d.block<3, 1>(0, 0);
+        const Matrix<3, 1> mea = md.target.target_d.block<3, 1>(0, 1);
         CHECK(same_map(est, plain.target.target_d));
         CHECK(same_map(mea, plain.target.target_d));
 
@@ -289,7 +289,7 @@ TEST_SUITE("MeasuredDisturbance") {
         REQUIRE(of.success);
         REQUIRE(ms.success);
         static_assert(std::is_same_v<decltype(of.target.target_d), Matrix<3, 2>>); // [d̂; d]
-        CHECK(same_map(of.target.target_d.block<3, 1>(0, 1).to_matrix(), ms.target.target_d));
+        CHECK(same_map(Matrix(of.target.target_d.block<3, 1>(0, 1)), ms.target.target_d));
         CHECK(same_map(of.target.target_y_ref, ms.target.target_y_ref));
 
         MPC filtered{of};
@@ -602,7 +602,7 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(same_target(tg, of.target));
         CHECK(same_target(tg, ofm.target));
         //! Its measured column is the target's without the disturbance model, on the output the model holds, and the model's own on that channel.
-        const Matrix<3, 1> measured = tg.target_d.block<3, 1>(0, 1).to_matrix();
+        const Matrix<3, 1> measured = tg.target_d.block<3, 1>(0, 1);
         CHECK(same_map(measured, design::detail::steady_state_target(*kLags, design::TrackedOutputs{{1}}, load).target_d));
         CHECK(same_map(measured, design::detail::steady_state_target(*kLags, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}}).target_d));
 

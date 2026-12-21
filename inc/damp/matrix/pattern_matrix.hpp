@@ -148,6 +148,29 @@ struct SparsityPattern {
 namespace detail {
 
 /**
+ * @brief The columns of row @p R of @p M whose entry is not its type's zero: their count and their
+ *        indices. @p M is anything with rows(), cols(), and a constexpr operator(): a matrix, or a
+ *        sparsity pattern.
+ */
+template<const auto& M, size_t R>
+inline constexpr auto nonzero_columns = [] {
+    using Stored = damp::remove_cvref_t<decltype(M)>;
+    using Value = damp::remove_cvref_t<decltype(M(R, size_t{0}))>;
+    struct Columns {
+        size_t                              n{0};
+        damp::array<size_t, Stored::cols()> col{};
+    };
+    Columns out{};
+    for (size_t c = 0; c < Stored::cols(); ++c) {
+        if (M(R, c) != Value{}) {
+            out.col[out.n] = c;
+            ++out.n;
+        }
+    }
+    return out;
+}();
+
+/**
  * @brief The layout of @p P's values: for each entry, by row, its place among the entries the pattern
  *        holds as values, which are numbered by row, then by column
  *
@@ -258,7 +281,7 @@ struct ConstantValues {
             }
             return true;
         }(),
-        "Law<kRes, T>: an entry of a matrix of the design is not finite in the runtime's scalar T."
+        "ConstMatrix, or Law<kRes, T>: an entry of the constant matrix (a matrix of the design) is not finite in its scalar T."
     );
 
     /** @brief Value @p K, a constant expression in any build. */
@@ -411,7 +434,7 @@ constexpr void pattern_rows_times(const PatternMatrix<P, T, V>& F, const T* in, 
 template<size_t R, size_t C, const auto& P, typename T, typename V>
 constexpr void pattern_set_entry(PatternMatrix<P, T, V>& F, T v) {
     if constexpr (P(R, C) == PatternEntry::value) {
-        F.template at<R, C>() = v;
+        mat::at<R, C>(F) = v;
     } else {
         static_cast<void>(F);
         static_cast<void>(v);
@@ -610,8 +633,8 @@ struct PatternMatrix {
         }
     }
 
-    /** @brief The whole matrix, dense: for checks and display, not for a tick. */
-    [[nodiscard]] constexpr Matrix<NR, NC, T> to_matrix() const {
+    /** @brief Returns the whole matrix, dense, for a check or a display rather than a tick. */
+    constexpr Matrix<NR, NC, T> dense() const {
         Matrix<NR, NC, T> m{};
         for (size_t r = 0; r < NR; ++r) {
             for (size_t c = 0; c < NC; ++c) {
@@ -729,7 +752,7 @@ namespace detail {
 /**
  * @brief The sparsity pattern of a constant matrix `M`: its exact zeros and ones, and every other
  *        entry a value. A −0 is 0; an entry of 1e-20 is a value like any other. The structure of a
- *        `constexpr` design's Law<kRes, T> (detail::ConstantMasked).
+ *        `constexpr` design's Law<kRes, T> (ConstMatrix).
  */
 template<const auto& M>
 inline constexpr auto pattern_of = [] {
@@ -765,7 +788,7 @@ inline constexpr auto nonzero_pattern = [] {
     return p;
 }();
 
-/** @brief The entries of a constant matrix `M` that pattern_of<M> holds as values, by row, then by column: the constants of its store (detail::ConstantMasked). */
+/** @brief The entries of a constant matrix `M` that pattern_of<M> holds as values, by row, then by column: the constants of its store (ConstMatrix). */
 template<const auto& M>
 inline constexpr auto constant_values = [] {
     using Stored = damp::remove_cvref_t<decltype(M)>;

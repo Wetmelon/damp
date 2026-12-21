@@ -342,32 +342,32 @@ template<
     Matrix<n1 + n2, nw1 + nw2, T> G{};
     Matrix<p, nv1 + nv2, T>       H{};
 
-    A.template block<n1, n1>(0, 0) = sys1.A;
-    A.template block<n2, n1>(n1, 0) = sys2.B * sys1.C;
-    A.template block<n2, n2>(n1, n1) = sys2.A;
+    mat::block<n1, n1>(A, 0, 0) = sys1.A;
+    mat::block<n2, n1>(A, n1, 0) = sys2.B * sys1.C;
+    mat::block<n2, n2>(A, n1, n1) = sys2.A;
 
-    B.template block<n1, m>(0, 0) = sys1.B;
-    B.template block<n2, m>(n1, 0) = sys2.B * sys1.D;
+    mat::block<n1, m>(B, 0, 0) = sys1.B;
+    mat::block<n2, m>(B, n1, 0) = sys2.B * sys1.D;
 
-    C.template block<p, n1>(0, 0) = sys2.D * sys1.C;
-    C.template block<p, n2>(0, n1) = sys2.C;
+    mat::block<p, n1>(C, 0, 0) = sys2.D * sys1.C;
+    mat::block<p, n2>(C, 0, n1) = sys2.C;
 
     D = sys2.D * sys1.D;
 
-    G.template block<n1, nw1>(0, 0) = sys1.G;
-    G.template block<n2, nw2>(n1, nw1) = sys2.G;
+    mat::block<n1, nw1>(G, 0, 0) = sys1.G;
+    mat::block<n2, nw2>(G, n1, nw1) = sys2.G;
 
-    H.template block<p, nv1>(0, 0) = sys2.D * sys1.H;
-    H.template block<p, nv2>(0, nv1) = sys2.H;
+    mat::block<p, nv1>(H, 0, 0) = sys2.D * sys1.H;
+    mat::block<p, nv2>(H, 0, nv1) = sys2.H;
 
     return StateSpace<n1 + n2, m, p, T, nw1 + nw2, nv1 + nv2>{A, B, C, D, G, H, sys1.Ts};
 }
 
 /**
- * @brief Parallel connection (shared input, summed outputs)
+ * @brief Connects two models in parallel: one input to both, their outputs summed.
  *
- * @return Composed system, or @c nullopt if sample times differ
- * @note Compare with MATLAB®'s parallel(sys1,sys2) / @c sys1+sys2.
+ * @return The connected model, or an empty optional where the sample times differ
+ * @note Compare with MATLAB®'s parallel(sys1, sys2), which is also `sys1 + sys2`.
  */
 template<
     size_t NX1, size_t NU1, size_t NY1, size_t NW1, size_t NV1,
@@ -398,28 +398,28 @@ template<
     Matrix<n1 + n2, nw1 + nw2, T> G{};
     Matrix<p, nv1 + nv2, T>       H{};
 
-    A.template block<n1, n1>(0, 0) = sys1.A;
-    A.template block<n2, n2>(n1, n1) = sys2.A;
+    mat::block<n1, n1>(A, 0, 0) = sys1.A;
+    mat::block<n2, n2>(A, n1, n1) = sys2.A;
 
-    B.template block<n1, m>(0, 0) = sys1.B;
-    B.template block<n2, m>(n1, 0) = sys2.B;
+    mat::block<n1, m>(B, 0, 0) = sys1.B;
+    mat::block<n2, m>(B, n1, 0) = sys2.B;
 
-    C.template block<p, n1>(0, 0) = sys1.C;
-    C.template block<p, n2>(0, n1) = sys2.C;
+    mat::block<p, n1>(C, 0, 0) = sys1.C;
+    mat::block<p, n2>(C, 0, n1) = sys2.C;
 
     D = sys1.D + sys2.D;
 
-    G.template block<n1, nw1>(0, 0) = sys1.G;
-    G.template block<n2, nw2>(n1, nw1) = sys2.G;
+    mat::block<n1, nw1>(G, 0, 0) = sys1.G;
+    mat::block<n2, nw2>(G, n1, nw1) = sys2.G;
 
-    H.template block<p, nv1>(0, 0) = sys1.H;
-    H.template block<p, nv2>(0, nv1) = sys2.H;
+    mat::block<p, nv1>(H, 0, 0) = sys1.H;
+    mat::block<p, nv2>(H, 0, nv1) = sys2.H;
 
     return StateSpace<n1 + n2, m, p, T, nw1 + nw2, nv1 + nv2>{A, B, C, D, G, H, sys1.Ts};
 }
 
 /**
- * @brief Negative feedback: y = sys1(u − sys2(y))
+ * @brief Closes a negative feedback loop around two models, y = sys1(u − sys2(y)).
  *
  * With @f$ V=(I+D_2 D_1)^{-1} @f$, @f$ W=(I+D_1 D_2)^{-1} @f$ (solved via LU, not explicit inverse).
  * Returns @c nullopt if sample times differ or the algebraic loop is ill-posed: either matrix
@@ -465,61 +465,52 @@ template<
     Matrix<n1 + n2, nw1 + nw2, T> G{};
     Matrix<p, nv1 + nv2, T>       H{};
 
-    const Matrix<m, m, T> I_m = Matrix<m, m, T>::identity();
-    const Matrix<p, p, T> I_p = Matrix<p, p, T>::identity();
-
-    // V = (I_m + D2 D1)^{-1}, W = (I_p + D1 D2)^{-1} via multi-RHS LU solve
-    const auto V_opt = mat::lu_solve(I_m + sys2.D * sys1.D, I_m);
-    const auto W_opt = mat::lu_solve(I_p + sys1.D * sys2.D, I_p);
+    const auto V_opt = detail::loop_inverse(Matrix<m, m, T>::identity() + sys2.D * sys1.D, sys2.D, sys1.D); // (I_m + D2 D1)⁻¹
+    const auto W_opt = detail::loop_inverse(Matrix<p, p, T>::identity() + sys1.D * sys2.D, sys1.D, sys2.D); // (I_p + D1 D2)⁻¹
     if (!V_opt || !W_opt) {
         return damp::nullopt;
     }
     const Matrix<m, m, T> V = *V_opt;
     const Matrix<p, p, T> W = *W_opt;
-    const T               cond_V = V.norm() * (I_m.norm() + detail::abs_product_norm(sys2.D, sys1.D)) * static_cast<T>(m) * T{64} * eps<T>();
-    const T               cond_W = W.norm() * (I_p.norm() + detail::abs_product_norm(sys1.D, sys2.D)) * static_cast<T>(p) * T{64} * eps<T>();
-    if (!damp::isfinite(cond_V) || !damp::isfinite(cond_W) || !(cond_V < T{1}) || !(cond_W < T{1})) {
-        return damp::nullopt; // lost to cancellation relative to the terms that form the loop
-    }
 
     const Matrix B1_V = sys1.B * V;
     const Matrix W_C1 = W * sys1.C;
     const Matrix W_D1 = W * sys1.D;
 
-    A.template block<n1, n1>(0, 0) = sys1.A - B1_V * sys2.D * sys1.C;
+    mat::block<n1, n1>(A, 0, 0) = sys1.A - B1_V * sys2.D * sys1.C;
     if constexpr (n2 > 0) {
-        A.template block<n1, n2>(0, n1) = -B1_V * sys2.C;
-        A.template block<n2, n1>(n1, 0) = sys2.B * W_C1;
-        A.template block<n2, n2>(n1, n1) = sys2.A - sys2.B * W_D1 * sys2.C;
+        mat::block<n1, n2>(A, 0, n1) = -B1_V * sys2.C;
+        mat::block<n2, n1>(A, n1, 0) = sys2.B * W_C1;
+        mat::block<n2, n2>(A, n1, n1) = sys2.A - sys2.B * W_D1 * sys2.C;
     }
 
-    B.template block<n1, m>(0, 0) = B1_V;
+    mat::block<n1, m>(B, 0, 0) = B1_V;
     if constexpr (n2 > 0) {
-        B.template block<n2, m>(n1, 0) = sys2.B * W_D1;
+        mat::block<n2, m>(B, n1, 0) = sys2.B * W_D1;
     }
 
-    C.template block<p, n1>(0, 0) = W_C1;
+    mat::block<p, n1>(C, 0, 0) = W_C1;
     if constexpr (n2 > 0) {
-        C.template block<p, n2>(0, n1) = -W_D1 * sys2.C;
+        mat::block<p, n2>(C, 0, n1) = -W_D1 * sys2.C;
     }
 
     D = W_D1;
 
-    G.template block<n1, nw1>(0, 0) = sys1.G;
+    mat::block<n1, nw1>(G, 0, 0) = sys1.G;
     if constexpr (n2 > 0) {
-        G.template block<n2, nw2>(n1, nw1) = sys2.G;
+        mat::block<n2, nw2>(G, n1, nw1) = sys2.G;
     }
 
-    H.template block<p, nv1>(0, 0) = W * sys1.H;
+    mat::block<p, nv1>(H, 0, 0) = W * sys1.H;
     if constexpr (nv2 > 0) {
-        H.template block<p, nv2>(0, nv1) = -W_D1 * sys2.H;
+        mat::block<p, nv2>(H, 0, nv1) = -W_D1 * sys2.H;
     }
 
     return StateSpace<n1 + n2, m, p, T, nw1 + nw2, nv1 + nv2>{A, B, C, D, G, H, sys1.Ts};
 }
 
 /**
- * @brief Lower linear fractional transformation: K closes the loop from P's last outputs to its last inputs
+ * @brief Closes K around the last outputs and inputs of P, the lower linear fractional transformation.
  *
  * Closes the measured / controlled channels of a MIMO plant while the disturbance → performance
  * channels stay open for analysis. @p P maps [w; u] → [z; y]: its last NYK inputs are the controls
@@ -570,27 +561,22 @@ template<
     constexpr size_t nz = NYP - NUK; // performance outputs
     constexpr size_t ny = NUK;       // measurements
 
-    const Matrix<nx, nu, T>  B2 = P.B.template block<nx, nu>(0, nw);
-    const Matrix<nz, nx, T>  C1 = P.C.template block<nz, nx>(0, 0);
-    const Matrix<ny, nx, T>  C2 = P.C.template block<ny, nx>(nz, 0);
-    const Matrix<nz, nw, T>  D11 = P.D.template block<nz, nw>(0, 0);
-    const Matrix<nz, nu, T>  D12 = P.D.template block<nz, nu>(0, nw);
-    const Matrix<ny, nw, T>  D21 = P.D.template block<ny, nw>(nz, 0);
-    const Matrix<ny, nu, T>  D22 = P.D.template block<ny, nu>(nz, nw);
-    const Matrix<nz, NVP, T> H1 = P.H.template block<nz, NVP>(0, 0);
-    const Matrix<ny, NVP, T> H2 = P.H.template block<ny, NVP>(nz, 0);
+    const Matrix<nx, nu, T>  B2 = mat::block<nx, nu>(P.B, 0, nw);
+    const Matrix<nz, nx, T>  C1 = mat::block<nz, nx>(P.C, 0, 0);
+    const Matrix<ny, nx, T>  C2 = mat::block<ny, nx>(P.C, nz, 0);
+    const Matrix<nz, nw, T>  D11 = mat::block<nz, nw>(P.D, 0, 0);
+    const Matrix<nz, nu, T>  D12 = mat::block<nz, nu>(P.D, 0, nw);
+    const Matrix<ny, nw, T>  D21 = mat::block<ny, nw>(P.D, nz, 0);
+    const Matrix<ny, nu, T>  D22 = mat::block<ny, nu>(P.D, nz, nw);
+    const Matrix<nz, NVP, T> H1 = mat::block<nz, NVP>(P.H, 0, 0);
+    const Matrix<ny, NVP, T> H2 = mat::block<ny, NVP>(P.H, nz, 0);
 
     // W = (I − D22 DK)⁻¹, refused when singular relative to the terms that form it.
-    const Matrix<ny, ny, T> I_y = Matrix<ny, ny, T>::identity();
-    const auto              W_opt = mat::lu_solve(I_y - D22 * K.D, I_y);
+    const auto W_opt = detail::loop_inverse(Matrix<ny, ny, T>::identity() - D22 * K.D, D22, K.D);
     if (!W_opt) {
         return damp::nullopt;
     }
     const Matrix<ny, ny, T> W = *W_opt;
-    const T                 condition = W.norm() * (I_y.norm() + detail::abs_product_norm(D22, K.D));
-    if (!damp::isfinite(condition) || !(condition * static_cast<T>(ny) * T{64} * eps<T>() < T{1})) {
-        return damp::nullopt;
-    }
 
     // y = W·(C2 x + D22 CK xK + D21 w + H2 vP + D22 HK vK), u = CK xK + DK y + HK vK.
     const Matrix<ny, nx, T>  Y_x = W * C2;
@@ -605,31 +591,31 @@ template<
     StateSpace<nx + nk, nw, nz, T, NWP + NWK, NVP + NVK> out{};
     out.G = Matrix<nx + nk, NWP + NWK, T>{}; // blkdiag, not the square default identity
     out.H = Matrix<nz, NVP + NVK, T>{};
-    out.A.template block<nx, nx>(0, 0) = P.A + B2 * U_x;
-    out.B.template block<nx, nw>(0, 0) = P.B.template block<nx, nw>(0, 0) + B2 * U_w;
-    out.C.template block<nz, nx>(0, 0) = C1 + D12 * U_x;
-    out.G.template block<nx, NWP>(0, 0) = P.G;
+    mat::block<nx, nx>(out.A, 0, 0) = P.A + B2 * U_x;
+    mat::block<nx, nw>(out.B, 0, 0) = mat::block<nx, nw>(P.B, 0, 0) + B2 * U_w;
+    mat::block<nz, nx>(out.C, 0, 0) = C1 + D12 * U_x;
+    mat::block<nx, NWP>(out.G, 0, 0) = P.G;
     if constexpr (nk > 0) {
-        out.A.template block<nx, nk>(0, nx) = B2 * U_k;
-        out.A.template block<nk, nx>(nx, 0) = K.B * Y_x;
-        out.A.template block<nk, nk>(nx, nx) = K.A + K.B * Y_k;
-        out.B.template block<nk, nw>(nx, 0) = K.B * Y_w;
-        out.C.template block<nz, nk>(0, nx) = D12 * U_k;
-        out.G.template block<nk, NWK>(nx, NWP) = K.G;
+        mat::block<nx, nk>(out.A, 0, nx) = B2 * U_k;
+        mat::block<nk, nx>(out.A, nx, 0) = K.B * Y_x;
+        mat::block<nk, nk>(out.A, nx, nx) = K.A + K.B * Y_k;
+        mat::block<nk, nw>(out.B, nx, 0) = K.B * Y_w;
+        mat::block<nz, nk>(out.C, 0, nx) = D12 * U_k;
+        mat::block<nk, NWK>(out.G, nx, NWP) = K.G;
     }
     out.D = D11 + D12 * U_w;
-    out.H.template block<nz, NVP>(0, 0) = H1 + D12 * U_vP;
+    mat::block<nz, NVP>(out.H, 0, 0) = H1 + D12 * U_vP;
     if constexpr (NVK > 0) {
-        out.H.template block<nz, NVK>(0, NVP) = D12 * U_vK;
+        mat::block<nz, NVK>(out.H, 0, NVP) = D12 * U_vK;
     }
     out.Ts = P.Ts;
     return out;
 }
 
 /**
- * @brief Differencing connection: outputs y = y₁ − y₂
+ * @brief Subtracts one model's output from another's, one input to both: y = y₁ − y₂.
  *
- * @return Composed system, or @c nullopt if sample times differ
+ * @return The connected model, or an empty optional where the sample times differ
  */
 template<
     size_t NX1, size_t NU1, size_t NY1, size_t NW1, size_t NV1,

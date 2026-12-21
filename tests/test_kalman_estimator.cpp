@@ -114,7 +114,7 @@ ColVec<N> lead(const ColVec<M>& v) {
 template<size_t NU, size_t NX, size_t NC>
 Matrix<NX + NU, NC> padded(const Matrix<NX, NC>& m) {
     Matrix<NX + NU, NC> out{};
-    out.template block<NX, NC>(0, 0) = m;
+    mat::block<NX, NC>(out, 0, 0) = m;
     return out;
 }
 
@@ -132,13 +132,13 @@ void check_delay_states_known(
     static_assert(NXD == NX + NU, "The delayed model is the plant, then one delay state per input.");
     const auto filt = design::kalman(delayed, n);
     const auto ref = design::kalman(undelayed, n);
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(filt)>, design::KalmanResult<NXD, NU, NY, double, NW, NV>>);
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(filt)>, design::KalmanResult<ObserverShape{.nx = NXD, .nu = NU, .ny = NY, .nw = NW, .nv = NV}, double>>);
     REQUIRE(filt.success);
     REQUIRE(ref.success);
-    const Matrix<NX, NY>  L_x = filt.M.template block<NX, NY>(0, 0).to_matrix();
-    const Matrix<NU, NY>  L_v = filt.M.template block<NU, NY>(NX, 0).to_matrix();
-    const Matrix<NX, NX>  P_x = filt.P.template block<NX, NX>(0, 0).to_matrix();
-    const Matrix<NU, NXD> P_v = filt.P.template block<NU, NXD>(NX, 0).to_matrix();
+    const Matrix<NX, NY>  L_x = mat::block<NX, NY>(filt.M, 0, 0);
+    const Matrix<NU, NY>  L_v = mat::block<NU, NY>(filt.M, NX, 0);
+    const Matrix<NX, NX>  P_x = mat::block<NX, NX>(filt.P, 0, 0);
+    const Matrix<NU, NXD> P_v = mat::block<NU, NXD>(filt.P, NX, 0);
     MESSAGE("L_x ", rel(L_x, ref.M), ", L_v ", L_v.norm() / ref.M.norm(), ", P_x ", rel(P_x, ref.P), ", P_v ", P_v.norm() / ref.P.norm());
     CHECK(rel(L_x, ref.M) < 1e-12);
     CHECK(L_v.norm() < 1e-12 * ref.M.norm());
@@ -466,8 +466,8 @@ TEST_SUITE("design::kalman with a disturbance model") {
         const auto gd = discretize(g, kTs).value();
         const auto filt_g = design::kalman(gd, design::KalmanNoise{.Q = Matrix{{1e-4}}, .R = Matrix{{1e-6}}}, design::PlantDisturbance{.walk = kQd});
         REQUIRE(filt_g.success);
-        CHECK(gap(filt_g.sys.A.block<2, 1>(0, 2).to_matrix(), gd.G) == 0.0);
-        CHECK(gap(filt_g.sys.C.block<1, 1>(0, 2).to_matrix(), gd.H) == 0.0);
+        CHECK(gap(filt_g.sys.A.block<2, 1>(0, 2), gd.G) == 0.0);
+        CHECK(gap(filt_g.sys.C.block<1, 1>(0, 2), gd.H) == 0.0);
     }
 
     TEST_CASE("refusals: an undetectable augment, an output out of range, a continuous plant") {

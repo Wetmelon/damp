@@ -239,7 +239,7 @@ TEST_SUITE("Pay for what you use") {
         lim.actuator = {.lower = T{-1}, .upper = T{1}};
         CHECK_FALSE(lqr.set_limits(lim));
         CHECK(lqr.limits().actuator.upper(0) == max);
-        typename Law<kLqrBare, T>::Dense dense{kLqrBare.template as<T>()};
+        typename Law<kLqrBare, T>::Dense dense{damp::as<T>(kLqrBare)};
         CHECK(dense.set_limits(lim));
         auto integral = lqi.limits();
         integral.integral = {.lower = T{-1}, .upper = T{1}};
@@ -272,7 +272,7 @@ TEST_SUITE("Pay for what you use") {
         lim.disturbance = {.lower = T{-1}, .upper = T{1}};
         CHECK_FALSE(bare.set_limits(lim)); // a box the design left out: no clamp to move
         CHECK(bare.limits().disturbance.upper(0) == max);
-        typename Law<kLqgDistBare, T>::Dense dense{kLqgDistBare.template as<T>()};
+        typename Law<kLqgDistBare, T>::Dense dense{damp::as<T>(kLqgDistBare)};
         CHECK(dense.set_limits(lim));
         CHECK(load.limits().disturbance.upper(0) == static_cast<T>(0.5));
         CHECK(load.set_limits(lim));
@@ -301,7 +301,7 @@ TEST_SUITE("Pay for what you use") {
         auto                                   mlim = mpc.limits();
         mlim.disturbance = {.lower = T{-1}, .upper = T{1}};
         CHECK_FALSE(mpc.set_limits(mlim));
-        typename Law<kMpcDistBare, T>::Dense mpc_dense{kMpcDistBare.template as<T>()};
+        typename Law<kMpcDistBare, T>::Dense mpc_dense{damp::as<T>(kMpcDistBare)};
         CHECK(mpc_dense.set_limits(mlim));
         typename Law<kMpcDistLoad, T>::Tunable mpc_load;
         CHECK(mpc_load.limits().disturbance.upper(0) == static_cast<T>(0.5));
@@ -320,7 +320,7 @@ TEST_SUITE("Pay for what you use") {
         refuses_left_out(law);
         typename Law<kMpcDistBare, T>::Tunable filtered;
         refuses_left_out(filtered);
-        typename Bare::Dense dense{kMpcBare.template as<T>()};
+        typename Bare::Dense dense{damp::as<T>(kMpcBare)};
         dense_takes(dense);
 
         //! With no limit to meet the Law is the ::Dense, through a reset, a feedforward and a clamp downstream.
@@ -367,7 +367,7 @@ TEST_SUITE("Pay for what you use") {
         CHECK_FALSE(law.set_limits(lim));
         CHECK(law.limits().disturbance.upper(0) == damp::numeric_limits<T>::max());
         CHECK(held.limits().disturbance.upper(0) == T{0.5});
-        typename Bare::Dense dense{kMheBare.template as<T>()};
+        typename Bare::Dense dense{damp::as<T>(kMheBare)};
         //! With no limit to meet the Law is the ::Dense.
         for (int k = 0; k < 40; ++k) {
             const ColVec<1, T> y{static_cast<T>(0.001 * k * k)};

@@ -194,7 +194,7 @@ template<typename T, typename P, typename D>
     } else if constexpr (takes_design<P, D>) {
         return law.set_gains(design);
     } else {
-        const auto redesign = design.template as<T>();
+        const auto redesign = damp::as<T>(design);
         if constexpr (requires { redesign.Ts; }) {
             if (redesign.Ts != law.sample_time()) {
                 return false;

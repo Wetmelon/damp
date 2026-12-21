@@ -290,7 +290,7 @@ namespace detail {
  * @param omega bias-corrected body rate [rad/s]
  * @param a_b   bias-corrected body specific force [m/s²]
  * @param dt    [s]
- * @return F (15×15) on kInsTransitionPattern; `.to_matrix()` for the dense one
+ * @return F (15×15) on kInsTransitionPattern; `.dense()` for the dense one
  */
 template<typename T = double>
 [[nodiscard]] constexpr PatternMatrix<kInsTransitionPattern, T> ins_error_jacobian(
@@ -310,19 +310,19 @@ template<typename T = double>
     const Mat3<T> R_A = R * A;
 
     // δθ⁺ ≈ (I − [ω]× dt) δθ − dt δb_g
-    F.template set_block<ins_err::dtheta, ins_err::dtheta>(Mat3<T>(W * (-dt)));
-    F.template at<ins_err::dtheta, ins_err::dbg>() = -dt;
-    F.template at<ins_err::dtheta + 1, ins_err::dbg + 1>() = -dt;
-    F.template at<ins_err::dtheta + 2, ins_err::dbg + 2>() = -dt;
+    mat::set_block<ins_err::dtheta, ins_err::dtheta>(F, Mat3<T>(W * (-dt)));
+    mat::at<ins_err::dtheta, ins_err::dbg>(F) = -dt;
+    mat::at<ins_err::dtheta + 1, ins_err::dbg + 1>(F) = -dt;
+    mat::at<ins_err::dtheta + 2, ins_err::dbg + 2>(F) = -dt;
 
     // δv⁺ ≈ δv − R[a_b]× dt δθ − R dt δb_a
-    F.template set_block<ins_err::dv, ins_err::dtheta>(Mat3<T>(R_A * (-dt)));
-    F.template set_block<ins_err::dv, ins_err::dba>(Mat3<T>(R * (-dt)));
+    mat::set_block<ins_err::dv, ins_err::dtheta>(F, Mat3<T>(R_A * (-dt)));
+    mat::set_block<ins_err::dv, ins_err::dba>(F, Mat3<T>(R * (-dt)));
 
     // δp⁺ ≈ δp + dt δv  (+ ½ a dt² is only on nominal; keep F first-order)
-    F.template at<ins_err::dp, ins_err::dv>() = dt;
-    F.template at<ins_err::dp + 1, ins_err::dv + 1>() = dt;
-    F.template at<ins_err::dp + 2, ins_err::dv + 2>() = dt;
+    mat::at<ins_err::dp, ins_err::dv>(F) = dt;
+    mat::at<ins_err::dp + 1, ins_err::dv + 1>(F) = dt;
+    mat::at<ins_err::dp + 2, ins_err::dv + 2>(F) = dt;
 
     return F;
 }
@@ -350,11 +350,10 @@ ins_inject(InsState<T>& x, const ColVec<kInsErrorDim, T>& dx) {
     x.b_a = x.b_a + dba;
 
     PatternMatrix<kInsResetPattern, T> G{};
-    G.template set_block<ins_err::dtheta, ins_err::dtheta>(detail::attitude_reset_jacobian(dth));
+    mat::set_block<ins_err::dtheta, ins_err::dtheta>(G, detail::attitude_reset_jacobian(dth));
     return G;
 }
 
-namespace detail {
 
 /** @brief Whether an INS can predict on an IMU sample over @p dt: every entry finite and dt not negative. One that is not would stay in the state and the covariance. */
 template<typename T>
@@ -741,7 +740,7 @@ public:
         const design::ESKFResult<kInsErrorDim, kInsMeasDim, U>& design, NavFrame frame = NavFrame::NED, T g = kStandardGravity<T>
     )
         : eskf_(design),
-          R_pos_(design.R.template as<T>()),
+          R_pos_(damp::as<T>(design.R)),
           frame_(frame),
           g_(g),
           position_noise_valid_(detail::runnable_covariance(R_pos_)) {

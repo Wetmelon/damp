@@ -191,8 +191,8 @@ void check_estimators(double theta) {
     const auto                      undelayed = design::kalman(kUndelayed, noise);
     REQUIRE(filter.success);
     REQUIRE(undelayed.success);
-    CHECK((Matrix<2, 1>(filter.M.template block<2, 1>(0, 0)) - undelayed.M).norm() <= 1e-9 * undelayed.M.norm());
-    CHECK(Matrix<N, 1>(filter.M.template block<N, 1>(2, 0)).norm() == 0.0); // a command already sent is known
+    CHECK((Matrix<2, 1>(mat::block<2, 1>(filter.M, 0, 0)) - undelayed.M).norm() <= 1e-9 * undelayed.M.norm());
+    CHECK(Matrix<N, 1>(mat::block<N, 1>(filter.M, 2, 0)).norm() == 0.0); // a command already sent is known
 
     const auto run = [&](auto& est, const char* name) {
         CAPTURE(name);

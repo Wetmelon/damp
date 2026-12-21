@@ -127,25 +127,27 @@ struct SteadyStateTarget {
      */
     template<typename U>
         requires(damp::constructible_from<TargetD, Matrix<NX + NU, ND, T>> && damp::constructible_from<TargetR, Matrix<NX + NU, NZ, T>>)
-    constexpr SteadyStateTarget(const SteadyStateTargetResult<NX, NU, ND, NZ, U, OP>& result) // NOLINT
-        : target_d(TargetD(result.target_d.template as<T>())), target_y_ref(TargetR(result.target_y_ref.template as<T>())) {
-        if constexpr (OP) {
-            offset = OffsetColumn(result.offset.template as<T>());
+    constexpr SteadyStateTarget(const SteadyStateTargetResult<NX, NU, ND, NZ, U, Parts>& result) // NOLINT
+        : target_d(TargetD(damp::as<T>(result.target_d))), target_y_ref(TargetR(damp::as<T>(result.target_y_ref))) {
+        if constexpr (kPoint) {
+            offset = OffsetColumn(damp::as<T>(result.offset));
         }
         if constexpr (kReference) {
-            reference = ReferenceColumn(result.reference.template as<T>());
+            reference = ReferenceColumn(damp::as<T>(result.reference));
         }
         if (!result.success && damp::is_constant_evaluated()) {
             refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
     }
 
+    // ---- the target ---------------------------------------------------------------------
+
     /**
      * @brief The steady state (x_t, u_t) that holds z = @p y_ref under the disturbance @p d (a
      *        regulator's, NZ = 0: under d alone); absolute about an operating point, y_ref in y's units
      */
     [[nodiscard]] constexpr SteadyTargetPoint<NX, NU, T> equilibrium(const ColVec<NZ, T>& y_ref, const ColVec<ND, T>& d = ColVec<ND, T>{}) const {
-        if constexpr (OP) {
+        if constexpr (kPoint) {
             return split(plus_column(moved(y_ref, d), offset)); // about the point: absolute
         } else {
             return split(moved(y_ref, d));

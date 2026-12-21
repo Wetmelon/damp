@@ -358,12 +358,12 @@ TEST_SUITE("Recursive Least Squares") {
 
     TEST_CASE_TEMPLATE("RLS covariance is the textbook (P − k φᵀP)/λ, exactly symmetric at every update", T, float, double) {
         constexpr auto kRes = design::rls<3>({.memory = 0.2, .p0 = 100.0}, 1e-2);
-        RLS<3, T>      rls{kRes.template as<T>()};
+        RLS<3, T>      rls{damp::as<T>(kRes)};
         Matrix         P = Matrix<3, 3>::identity() * 100.0;
         const double   lambda = kRes.lambda;
         for (int n = 0; n < 200; ++n) {
             const ColVec phi{std::sin(0.3 * n), std::cos(0.71 * n), 1.0};
-            rls.update(phi.template as<T>(), static_cast<T>(phi(0) - (2.0 * phi(1)) + 0.5));
+            rls.update(damp::as<T>(phi), static_cast<T>(phi(0) - (2.0 * phi(1)) + 0.5));
             REQUIRE(rls.last_status() == UpdateStatus::ok);
             const ColVec k = (P * phi) / (lambda + dot(phi, P * phi));
             P = (P - (k * phi.transpose() * P)) / lambda;

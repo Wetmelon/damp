@@ -103,11 +103,11 @@ TEST_SUITE("ActuatorRateLimits per second") {
         REQUIRE(rated_res.success);
         REQUIRE(free_res.success);
         CHECK(rated_res.limits.actuator_rate.upper(0) == per_tick / Ts); // per second, as given
-        LQR          law{rated_res.template as<T>()};
-        LQR          free{free_res.template as<T>()};
+        LQR          law{damp::as<T>(rated_res)};
+        LQR          free{damp::as<T>(free_res)};
         const auto   d = discretize(kCart, Ts).value();
-        const auto   A = d.A.template as<T>();
-        const auto   B = d.B.template as<T>();
+        const auto   A = damp::as<T>(d.A);
+        const auto   B = damp::as<T>(d.B);
         const T      step = static_cast<T>(per_tick);
         ColVec<2, T> xa{T{3}, T{-1}};
         ColVec<2, T> xb = xa;
@@ -133,7 +133,7 @@ TEST_SUITE("ActuatorRateLimits per second") {
 
         //! A redesign at 0.02 s: the same rate, twice the move a tick.
         constexpr double slow = 0.02;
-        REQUIRE(law.set_gains(design::state_feedback(kCart, slow, kWeights, per_second(per_tick / Ts)).template as<T>()));
+        REQUIRE(law.set_gains(damp::as<T>(design::state_feedback(kCart, slow, kWeights, per_second(per_tick / Ts)))));
         CHECK(law.limits().actuator_rate.upper(0) == static_cast<T>(per_tick / Ts));
         law.reset();
         law.update(ColVec<2, T>{T{-100}, T{0}});
@@ -198,7 +198,7 @@ TEST_SUITE("ActuatorRateLimits per second") {
             CHECK(within_ulps(res.mpc.b_bound.upper(i), 0.2)); // −2·0.1 ≤ Δu ≤ 2·0.1
             CHECK(within_ulps(res.mpc.b_bound.lower(i), -0.2));
         }
-        MPC          law{res.template as<T>()};
+        MPC          law{damp::as<T>(res)};
         ColVec<2, T> x{};
         T            prev{0};
         int          bound = 0;
@@ -207,7 +207,7 @@ TEST_SUITE("ActuatorRateLimits per second") {
             CHECK(damp::abs(u - prev) <= static_cast<T>(0.2) * (T{1} + (T{64} * eps<T>())));
             bound += (damp::abs(u - prev) >= static_cast<T>(0.2) * (T{1} - static_cast<T>(1e-4))) ? 1 : 0;
             prev = u;
-            x = ColVec<2, T>{integrator_step(x.template as<double>(), static_cast<double>(u)).template as<T>()};
+            x = ColVec<2, T>{damp::as<T>(integrator_step(damp::as<double>(x), static_cast<double>(u)))};
         }
         CHECK(bound >= 2); // the rate bound the first moves
 
@@ -222,7 +222,7 @@ TEST_SUITE("ActuatorRateLimits per second") {
             CHECK(damp::abs(u - prev) <= static_cast<T>(0.05) * (T{1} + (T{64} * eps<T>())));
             bound += (damp::abs(u - prev) >= static_cast<T>(0.05) * (T{1} - static_cast<T>(1e-4))) ? 1 : 0;
             prev = u;
-            x = ColVec<2, T>{integrator_step(x.template as<double>(), static_cast<double>(u)).template as<T>()};
+            x = ColVec<2, T>{damp::as<T>(integrator_step(damp::as<double>(x), static_cast<double>(u)))};
         }
         CHECK(bound >= 5);
     }
@@ -273,8 +273,8 @@ TEST_SUITE("ActuatorRateLimits per second") {
         const auto                    rated = design::state_feedback(slow, 10.0, design::LQRCost<1, 1>{.Q = 1.0, .R = 1.0}, per_second(big));
         const auto                    plain = design::state_feedback(slow, 10.0, design::LQRCost<1, 1>{.Q = 1.0, .R = 1.0});
         REQUIRE(rated.success);
-        LQR a{rated.template as<T>()};
-        LQR b{plain.template as<T>()};
+        LQR a{damp::as<T>(rated)};
+        LQR b{damp::as<T>(plain)};
         CHECK(a.limits().actuator_rate.upper(0) == max / T{8});
         for (const T x0 : {T{-3}, T{50}, T{0.25}}) {
             a.update(ColVec<1, T>{x0});
@@ -296,8 +296,8 @@ TEST_SUITE("ActuatorRateLimits per second") {
             CHECK(refused(design::pid(design::Parallel{.Kp = T{1}}, static_cast<T>(0.01), design::ActuatorRateLimits<1, T>{.lower = {bad}})));
         }
 
-        LQR  lq{design::state_feedback(kCart, 0.01, kWeights, per_second(2.0)).template as<T>()};
-        MPC  qp{design::mpc<10, 4>(kDoubleIntegrator, design::MPCCost{}, per_second(2.0), design::TrackedOutputs{}).template as<T>()};
+        LQR  lq{damp::as<T>(design::state_feedback(kCart, 0.01, kWeights, per_second(2.0)))};
+        MPC  qp{damp::as<T>(design::mpc<10, 4>(kDoubleIntegrator, design::MPCCost{}, per_second(2.0), design::TrackedOutputs{}))};
         auto pid = PIDController<T>{design::pid(design::Parallel{.Kp = T{1}}, static_cast<T>(0.01), per_second(T{2}))};
         REQUIRE(lq.valid());
         REQUIRE(qp.valid());

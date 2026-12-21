@@ -252,17 +252,21 @@ struct complex {
     }
 
     /**
-     * @brief Inequality comparison operator
+     * @brief Compares both parts exactly: true where either differs.
      * @param other Complex number to compare
      * @return True if real or imaginary parts differ
      */
     constexpr bool operator!=(const complex& other) const {
         return !(*this == other);
     }
+
+private:
+    T real_{}; // the real part, read with real()
+    T imag_{}; // the imaginary part, read with imag()
 };
 
 /**
- * @brief Scalar-complex multiplication (scalar * complex)
+ * @brief Scales both parts of @p c by a real number.
  * @tparam T Underlying floating-point type
  * @param scalar Real scalar multiplier
  * @param c Complex number
@@ -270,11 +274,11 @@ struct complex {
  */
 template<typename T>
 constexpr complex<T> operator*(T scalar, const complex<T>& c) {
-    return {scalar * c.real_, scalar * c.imag_};
+    return {scalar * c.real(), scalar * c.imag()};
 }
 
 /**
- * @brief Scalar-complex multiplication (complex * scalar)
+ * @brief Scales both parts of @p c by a real number, on the right.
  * @tparam T Underlying floating-point type
  * @param c Complex number
  * @param scalar Real scalar multiplier
@@ -282,11 +286,11 @@ constexpr complex<T> operator*(T scalar, const complex<T>& c) {
  */
 template<typename T>
 constexpr complex<T> operator*(const complex<T>& c, T scalar) {
-    return {c.real_ * scalar, c.imag_ * scalar};
+    return {c.real() * scalar, c.imag() * scalar};
 }
 
 /**
- * @brief Scalar-complex addition (scalar + complex)
+ * @brief Adds a real number and a complex number.
  * @tparam T Underlying floating-point type
  * @param scalar Real scalar to add
  * @param c Complex number
@@ -294,11 +298,11 @@ constexpr complex<T> operator*(const complex<T>& c, T scalar) {
  */
 template<typename T>
 constexpr complex<T> operator+(T scalar, const complex<T>& c) {
-    return {scalar + c.real_, c.imag_};
+    return {scalar + c.real(), c.imag()};
 }
 
 /**
- * @brief Scalar-complex subtraction (scalar - complex)
+ * @brief Subtracts a complex number from a real number.
  * @tparam T Underlying floating-point type
  * @param scalar Real scalar
  * @param c Complex number to subtract
@@ -306,11 +310,11 @@ constexpr complex<T> operator+(T scalar, const complex<T>& c) {
  */
 template<typename T>
 constexpr complex<T> operator-(T scalar, const complex<T>& c) {
-    return {scalar - c.real_, -c.imag_};
+    return {scalar - c.real(), -c.imag()};
 }
 
 /**
- * @brief Scalar-complex division (scalar / complex)
+ * @brief Divides a real number by a complex number.
  * @tparam T Underlying floating-point type
  * @param scalar Real scalar numerator
  * @param c Complex number denominator

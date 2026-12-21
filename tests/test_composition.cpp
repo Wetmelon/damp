@@ -543,13 +543,13 @@ TEST_SUITE("Composite laws") {
         CHECK(worst_apart<T>(law, hand) <= 256.0 * static_cast<double>(eps<T>()));
 
         const auto refused = chain(pi_at(1.0, 2.0), pi_at(measured_gain, 4.0), -measured_gain); // its parts run; its own check fails
-        Chain      idle{refused.template as<T>()};
+        Chain      idle{damp::as<T>(refused)};
         CHECK(idle.inner().valid());
         CHECK_FALSE(idle.valid());
         CHECK(idle.step(T{1}, T{0}) == T{0});
         const auto broken = chain(pi_at(1.0, 2.0), pi_at(-measured_gain, 4.0, -measured_gain), 0.5); // a part's
         CHECK(broken.status == design::DesignStatus::invalid_sample_time);
-        CHECK_FALSE(Chain{broken.template as<T>()}.valid());
+        CHECK_FALSE(Chain{damp::as<T>(broken)}.valid());
     }
 
     TEST_CASE_TEMPLATE("set_gains(res) installs every part and the operator's data, or nothing", T, float, double) {

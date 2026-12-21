@@ -124,8 +124,8 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
             {T(0), T(0), T(0.03), T(0), T(0), T(0.01)},
         };
         PatternMatrix<detail::kAttitudeVectorPattern, T> Hp{};
-        Hp.template set_block<0, 0>(detail::skew_sym(Vec3<T>{T(0.1), T(-0.2), T(9.8)}));
-        const Matrix<3, 6, T>        H = Hp.to_matrix();
+        mat::set_block<0, 0>(Hp, detail::skew_sym(Vec3<T>{T(0.1), T(-0.2), T(9.8)}));
+        const Matrix<3, 6, T>        H = Hp.dense();
         const Matrix<3, 3, T>        R = Matrix<3, 3, T>::identity() * T(0.09);
         const ColVec<3, T>           nu{T(0.05), T(-0.02), T(0.01)};
         ErrorStateKalmanFilter<6, T> dense{{.Qc = Matrix<6, 6, T>::identity(), .P0 = P0}};
@@ -510,9 +510,9 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         REQUIRE(design.success);
         ErrorStateKalmanFilter<6, double>                         eskf{design};
         PatternMatrix<detail::kAttitudeTransitionPattern, double> F{};
-        F.template at<0, 3>() = -dt;
-        F.template at<1, 4>() = -dt;
-        F.template at<2, 5>() = -dt;
+        mat::at<0, 3>(F) = -dt;
+        mat::at<1, 4>(F) = -dt;
+        mat::at<2, 5>(F) = -dt;
         eskf.predict(F, dt);
         const auto& P = eskf.covariance();
         CHECK(P(0, 0) == doctest::Approx((sg * sg / 2.0 * dt) + (sbg * sbg * dt * dt * dt / 2.0)).epsilon(1e-12));
@@ -525,7 +525,7 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         ErrorStateKalmanFilter<2, T>  eskf{{.Qc = Matrix<2, 2, T>::identity(), .P0 = Matrix<2, 2, T>::identity()}};
         const Matrix<1, 2, T>         H{{T{1}, T{0}}};
         PatternMatrix<kOneReading, T> Hp{};
-        Hp.template at<0, 0>() = T{1};
+        mat::at<0, 0>(Hp) = T{1};
         const auto refused = [&](const auto& H_bad, T bad) { // after a good reading, so the refusal must write the status
             eskf.update_innovation(ColVec<1, T>{static_cast<T>(0.5)}, H, Matrix<1, 1, T>{T{1}});
             REQUIRE(eskf.last_status() == UpdateStatus::ok);

@@ -208,7 +208,7 @@ template<typename U>
 /** @brief The box of a limit option's @p lower and @p upper vector ends (OutputLimits, StateLimits), in the scalar `T`: Bounds::as, so an unbounded end stays one. */
 template<typename T, size_t N, typename U>
 [[nodiscard]] constexpr Bounds<N, T> box_of(const ColVec<N, U>& lower, const ColVec<N, U>& upper) {
-    return Bounds<N, U>{.lower = lower, .upper = upper}.template as<T>();
+    return damp::as<T>(Bounds<N, U>{.lower = lower, .upper = upper});
 }
 
 /** @brief The box of an actuator limit's @p lower and @p upper ends, in the scalar `T`: an end left out is unbounded, and Bounds::as keeps an unbounded end one. */
@@ -226,7 +226,7 @@ template<typename T, size_t N, typename U>
             box.upper(i) = static_cast<S>(upper[i]);
         }
     }
-    return box.template as<T>();
+    return damp::as<T>(box);
 }
 
 /** @brief The box of the option of the kind @p Kind among @p opts, on the plant's NU inputs in its scalar @p T (none: unbounded). */

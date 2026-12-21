@@ -405,14 +405,14 @@ TEST_CASE_TEMPLATE("StateLimits bound a state the MPC does not track, hard or so
     const auto free_art = design::mpc<20, 8>(double_integrator, move_weight(0.01), limits, design::TrackedOutputs{});
     REQUIRE(free_art.success);
 
-    MPC        bounded{art.template as<T>()};
-    MPC        free{free_art.template as<T>()};
+    MPC        bounded{damp::as<T>(art)};
+    MPC        free{damp::as<T>(free_art)};
     const auto run = [](auto& law, double& peak) {
         ColVec<2> x{};
         peak = 0.0;
         for (size_t k = 0; k < 300; ++k) {
-            const auto u = law.step(ColVec<1, T>{T{1}}, x.template as<T>());
-            CHECK(law.last_qp_status() == design::QPStatus::Success);
+            const auto u = law.step(ColVec<1, T>{T{1}}, damp::as<T>(x));
+            CHECK(law.last_qp_status() == QPStatus::Success);
             x = plant_step(x, static_cast<double>(u));
             peak = std::fmax(peak, x(1));
         }
@@ -439,11 +439,11 @@ TEST_CASE_TEMPLATE("StateLimits bound a state the MPC does not track, hard or so
     // Soft (the default): started past the bound, every tick solves and the speed comes back inside.
     const auto soft_art = design::mpc<20, 8>(double_integrator, move_weight(0.01), limits, design::StateLimits{.states = {1}, .lower = {-0.3}, .upper = {0.3}}, design::TrackedOutputs{});
     REQUIRE(soft_art.success);
-    MPC    recovering{soft_art.template as<T>()};
+    MPC    recovering{damp::as<T>(soft_art)};
     ColVec xs{0.0, 0.8};
     for (size_t k = 0; k < 100; ++k) {
-        const auto u = recovering.step(ColVec<1, T>{T{0}}, xs.template as<T>());
-        CHECK(recovering.last_qp_status() == design::QPStatus::Success);
+        const auto u = recovering.step(ColVec<1, T>{T{0}}, damp::as<T>(xs));
+        CHECK(recovering.last_qp_status() == QPStatus::Success);
         xs = plant_step(xs, static_cast<double>(u));
     }
     CHECK(std::fabs(xs(1)) <= 0.3);
@@ -1057,15 +1057,15 @@ TEST_CASE_TEMPLATE("a Softness is valid in [0, ∞), and works from a thousandth
             CAPTURE(s);
             CAPTURE(over_range);
             const ColVec soft{over_range * s, over_range * s};
-            const auto   res = softened(s, {soft, soft}).template as<T>();
+            const auto   res = damp::as<T>(softened(s, {soft, soft}));
             REQUIRE(res.success);
             MPC       law{res};
             ColVec<2> x{0.6, 0.6}; // past both limits
             int       unsolved = 0;
             double    rest = 0.0;
             for (int k = 0; k < 200; ++k) {
-                const double u = static_cast<double>(law.step(ColVec{static_cast<T>(((k < 100) ? 0.8 : -0.8) * s)}, x.template as<T>()));
-                unsolved += (law.last_qp_status() == design::QPStatus::Success) ? 0 : 1;
+                const double u = static_cast<double>(law.step(ColVec{static_cast<T>(((k < 100) ? 0.8 : -0.8) * s)}, damp::as<T>(x)));
+                unsolved += (law.last_qp_status() == QPStatus::Success) ? 0 : 1;
                 x = plant_step(x, u);
                 if (k % 100 == 99) {
                     rest = damp::max(rest, damp::abs(x(0)) - 0.5);

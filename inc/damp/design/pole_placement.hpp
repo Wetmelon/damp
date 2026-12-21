@@ -391,8 +391,8 @@ template<typename E, size_t NX, size_t NU, typename T>
     }
     const auto              qr = mat::full_qr(SH);
     Eigenspace<NX, NU, E>   out{.lambda = lambda, .multiplicity = multiplicity};
-    const Matrix<NX, NU, E> Nx = qr.Q.template block<NX, NU>(0, NX).to_matrix();
-    const Matrix<NU, NU, E> Nu = qr.Q.template block<NU, NU>(NX, NX).to_matrix();
+    const Matrix<NX, NU, E> Nx = mat::block<NX, NU>(qr.Q, 0, NX);
+    const Matrix<NU, NU, E> Nu = mat::block<NU, NU>(qr.Q, NX, NX);
     const auto              thin = mat::qr_decompose(Nx);
     const auto              Ut = mat::solve(Matrix<NU, NU, E>(thin.R.transpose()), Matrix<NU, NU, E>(Nu.transpose())); // U·R = N_u
     if (!Ut) {
@@ -401,15 +401,15 @@ template<typename E, size_t NX, size_t NU, typename T>
     out.X = thin.Q;
     out.U = Ut->transpose();
     if (multiplicity > 1) {
-        const auto MH = mat::solve(Matrix<NX, NX, E>(qr.R.template block<NX, NX>(0, 0)), Matrix<NX, NS, E>(qr.Q.template block<NS, NX>(0, 0).to_matrix().conjugate_transpose()));
+        const auto MH = mat::solve(Matrix<NX, NX, E>(mat::block<NX, NX>(qr.R, 0, 0)), Matrix<NS, NX, E>(mat::block<NS, NX>(qr.Q, 0, 0)).conjugate_transpose());
         if (!MH) {
             return damp::nullopt;
         }
         const Matrix<NS, NX, E> M = MH->conjugate_transpose();
-        const Matrix<NX, NX, E> Mx = M.template block<NX, NX>(0, 0).to_matrix();
+        const Matrix<NX, NX, E> Mx = mat::block<NX, NX>(M, 0, 0);
         const Matrix<NU, NX, E> in_space = out.X.conjugate_transpose() * Mx;
         out.Mx = Mx - (out.X * in_space);
-        out.Mu = Matrix<NU, NX, E>(M.template block<NU, NX>(NX, 0)) - (out.U * in_space);
+        out.Mu = Matrix<NU, NX, E>(mat::block<NU, NX>(M, NX, 0)) - (out.U * in_space);
         const int unit = -mat::detail::binary_exponent(out.Mx.norm()); // any multiple of x continues its chain
         mat::detail::scale_entries(out.Mx, unit);
         mat::detail::scale_entries(out.Mu, unit);

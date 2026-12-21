@@ -388,7 +388,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
         }
         Model out{.sys = {.A = m.law.A, .B = m.law.B, .C = m.law.C, .D = m.law.D, .H = sys.H, .Ts = Ts}, .noise = {.Q = *Qd, .R = noise.R}};
         out.sys.G = Matrix<NXE, NX, T>{};
-        out.sys.G.template block<NX, NX>(0, 0) = Matrix<NX, NX, T>::identity();
+        mat::block<NX, NX>(out.sys.G, 0, 0) = Matrix<NX, NX, T>::identity();
         return out;
     } else {
         using Model = FilterModel<NXE, NU, NY, T, NXE, NV>;
@@ -565,8 +565,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     Matrix<NWK, NWK, T> Q{}; // on am.law's G: the plant's and I on d, or I on every state sampled
     if constexpr (D == Domain::plant) {
         //! The process noise through G, the disturbance's random walk on d
-        Q.template block<NW, NW>(0, 0) = noise.Q;
-        Q.template block<ND, ND>(NW, NW) = walk;
+        mat::block<NW, NW>(Q, 0, 0) = noise.Q;
+        mat::block<ND, ND>(Q, NW, NW) = walk;
     } else {
         //! One period of ẋ = Ax + B_d d + Gw, ḋ = w_d (Van Loan): the walk of d moves x within
         //! the period.
@@ -574,15 +574,15 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         Matrix<NA, NA, T>           Ac{};
         Matrix<NA, NW + ND, T>      Gc{};
         Matrix<NW + ND, NW + ND, T> Qc{};
-        Ac.template block<NX, NX>(0, 0) = sys.A;
-        Ac.template block<NX, ND>(0, NX) = ch.Bd_c;
-        Gc.template block<NX, NW>(0, 0) = sys.G;
-        Gc.template block<ND, ND>(NX, NW) = Matrix<ND, ND, T>::identity();
-        Qc.template block<NW, NW>(0, 0) = noise.Q;
-        Qc.template block<ND, ND>(NW, NW) = walk;
+        mat::block<NX, NX>(Ac, 0, 0) = sys.A;
+        mat::block<NX, ND>(Ac, 0, NX) = ch.Bd_c;
+        mat::block<NX, NW>(Gc, 0, 0) = sys.G;
+        mat::block<ND, ND>(Gc, NX, NW) = Matrix<ND, ND, T>::identity();
+        mat::block<NW, NW>(Qc, 0, 0) = noise.Q;
+        mat::block<ND, ND>(Qc, NW, NW) = walk;
         const auto Qd = discretize_process_noise(Ac, Gc, Qc, Ts);
         if (!Qd) {
-            return Model{.status = DesignStatus::bad_weights}; // a non-finite noise or channel entry
+            return Model{.status = DesignStatus::bad_weights}; // a non-finite noise entry: the model and the channels were checked
         }
         for (size_t i = 0; i < NA; ++i) {
             for (size_t j = 0; j < NA; ++j) {
@@ -597,9 +597,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
                 return Model{.status = DesignStatus::invalid_parameter};
             }
             Matrix<NY, NA, T> R{};
-            R.template block<NY, NX>(0, 0) = sys.C;
+            mat::block<NY, NX>(R, 0, 0) = sys.C;
             if constexpr (held_on_late_readings<Spec, Delay>) {
-                R.template block<NY, ND>(0, NX) = am.given.Cd;
+                mat::block<NY, ND>(R, 0, NX) = am.given.Cd;
             }
             damp::array<size_t, NA> row{};
             for (size_t i = 0; i < NA; ++i) {
@@ -835,25 +835,7 @@ inline constexpr size_t disturbance_states_in = disturbance_states<option_t<kind
 
 /** @brief The KalmanNoise @p Noise in the scalar @p T: its sizes, which the plant's are compared to. */
 template<typename Noise, typename T>
-using noise_in_t = decltype(damp::declval<const Noise&>().template as<T>());
-
-/** @brief The KalmanNoise among @p Opts, checked against the size the plant needs, in the plant's scalar. */
-template<size_t NX, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr plant_noise<NX, NY, T, NW, NV> noise_of(const Opts&... opts) {
-    using Noise = option_t<kind::KalmanNoise, plant_noise<NX, NY, T, NW, NV>, Opts...>;
-    constexpr bool sized = damp::is_same_v<noise_in_t<Noise, T>, plant_noise<NX, NY, T, NW, NV>>;
-    static_assert(
-        sized,
-        "The KalmanNoise is sized to the plant: .Q NX x NX (or the columns of G when the plant names them), .R NY x NY (or the columns of H). "
-        "A disturbance model's random walk is its own: InputDisturbance{.walk = ...}."
-    );
-    if constexpr (sized) {
-        return the<kind::KalmanNoise>(opts...).template as<T>();
-    } else {
-        (static_cast<void>(opts), ...);
-        return plant_noise<NX, NY, T, NW, NV>{.Q = {}, .R = {}}; // the message says why: nothing further
-    }
-}
+using noise_in_t = decltype(damp::as<T>(damp::declval<const Noise&>()));
 
 /**
  * @brief Whether the KalmanNoise @p Noise is sized to the plant, for design::kalman, design::observer

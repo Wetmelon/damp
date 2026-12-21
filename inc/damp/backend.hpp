@@ -488,6 +488,20 @@ template<typename U, typename T, size_t N>
     return out;
 }
 
+/**
+ * @brief Returns `x` in the scalar U, as `x.as<U>()` does on a matrix, a design's result, or a model, for a template.
+ *
+ * In a template, where the type of `x` is dependent, the member call needs `.template`. Call it
+ * qualified, `damp::as<U>(x)`: a type's member `as` hides an unqualified `as` inside it. The other
+ * free forms of member templates (`damp::block`, `damp::segment`, …) are in matrix/core.hpp.
+ */
+template<typename U, typename X>
+[[nodiscard]] constexpr decltype(auto) as(const X& x)
+    requires requires { x.template as<U>(); }
+{
+    return x.template as<U>();
+}
+
 namespace detail {
 
 /**

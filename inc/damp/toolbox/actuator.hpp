@@ -261,7 +261,7 @@ public:
     [[nodiscard]] constexpr ServoBank<NAxes, U> as() const {
         damp::array<ServoAxis<U>, NAxes> a{};
         for (size_t i = 0; i < NAxes; ++i) {
-            a[i] = axes_[i].template as<U>();
+            a[i] = damp::as<U>(axes_[i]);
         }
         return ServoBank<NAxes, U>{a};
     }

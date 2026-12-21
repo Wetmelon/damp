@@ -71,17 +71,17 @@ double continuous_cost(L& law, const design::LQRCost<2, 1>& w, double q_integral
     const auto            p = plant();
     const double          h = kTs / kSub;
     StateSpace<NE, NH, 1> ext{};
-    ext.A.template block<2, 2>(0, 0) = p.A;
+    mat::block<2, 2>(ext.A, 0, 0) = p.A;
     ext.B(1, 0) = 1.0;
     Matrix<NE, NE> Q{};
-    Q.template block<2, 2>(0, 0) = w.Q;
+    mat::block<2, 2>(Q, 0, 0) = w.Q;
     Matrix<NH, NH> R{};
     R(0, 0) = w.R(0, 0);
     if constexpr (NI > 0) {
         ext.B(2, 1) = -1.0; // ξ̇ = −e, e = the position sampled at the period's start
         Q(2, 2) = q_integral;
     }
-    const auto cost = design::discretize_lqr_cost(ext.A, ext.B, Q, R, h).value();
+    const auto cost = design::discretize_lqr_cost(ext, h, design::LQRCost{.Q = Q, .R = R}).cost;
     const auto step = discretize(ext, h).value();
 
     ColVec<NE> s{};
@@ -163,7 +163,7 @@ TEST_SUITE("Delayed laws") {
         const auto lqr_late = design::state_feedback(plant(), kTs, w, design::InputDelay<1>{0.0});
         const auto lqr_now = design::state_feedback(plant(), kTs, w);
         REQUIRE(lqr_late.success);
-        CHECK((lqr_late.K.template block<1, 2>(0, 0) - lqr_now.K).norm() <= 1e-9 * lqr_now.K.norm());
+        CHECK((mat::block<1, 2>(lqr_late.K, 0, 0) - lqr_now.K).norm() <= 1e-9 * lqr_now.K.norm());
     }
 
     TEST_CASE("the law holds what back_calculate recorded, newest first, and a reference point holds u* in them") {
@@ -282,7 +282,7 @@ double gap(M& measured, F& filtered, Control control, ColVec<1>& y_end) {
 template<typename T, typename R>
 ColVec<2> lqgi_run(const R& res) {
     const auto model = delayed_model();
-    LQGI       law{res.template as<T>()};
+    LQGI       law{damp::as<T>(res)};
     ColVec<4>  z{};
     for (int k = 0; k < 400; ++k) {
         law.update(ColVec<1, T>{static_cast<T>(ColVec<1>(model.C * z)(0))});
@@ -324,25 +324,25 @@ auto closed_on(const Block& c, const Plant& p) {
     static_assert(NR <= 1, "one reference at most");
     constexpr size_t          NZ = damp::remove_cvref_t<decltype(p.A)>::rows();
     constexpr size_t          NS = damp::remove_cvref_t<decltype(c.A)>::rows();
-    const Matrix<1, 1>        Dy = c.D.template block<1, 1>(0, NR).to_matrix();
-    const Matrix<NS, 1>       By = c.B.template block<NS, 1>(0, NR).to_matrix();
+    const Matrix<1, 1>        Dy = mat::block<1, 1>(c.D, 0, NR);
+    const Matrix<NS, 1>       By = mat::block<NS, 1>(c.B, 0, NR);
     const Matrix<1, NZ>       DyC = Dy * p.C;
     StateSpace<NZ + NS, 2, 2> out{.Ts = c.Ts};
-    out.A.template block<NZ, NZ>(0, 0) = p.A + (p.B * DyC);
-    out.A.template block<NZ, NS>(0, NZ) = p.B * c.C;
-    out.A.template block<NS, NZ>(NZ, 0) = By * p.C;
-    out.A.template block<NS, NS>(NZ, NZ) = c.A;
+    mat::block<NZ, NZ>(out.A, 0, 0) = p.A + (p.B * DyC);
+    mat::block<NZ, NS>(out.A, 0, NZ) = p.B * c.C;
+    mat::block<NS, NZ>(out.A, NZ, 0) = By * p.C;
+    mat::block<NS, NS>(out.A, NZ, NZ) = c.A;
     if constexpr (NR > 0) {
-        const Matrix<1, 1>  Dr = c.D.template block<1, 1>(0, 0).to_matrix();
-        const Matrix<NS, 1> Br = c.B.template block<NS, 1>(0, 0).to_matrix();
-        out.B.template block<NZ, 1>(0, 0) = p.B * Dr;
-        out.B.template block<NS, 1>(NZ, 0) = Br;
+        const Matrix<1, 1>  Dr = mat::block<1, 1>(c.D, 0, 0);
+        const Matrix<NS, 1> Br = mat::block<NS, 1>(c.B, 0, 0);
+        mat::block<NZ, 1>(out.B, 0, 0) = p.B * Dr;
+        mat::block<NS, 1>(out.B, NZ, 0) = Br;
         out.D(1, 0) = Dr(0, 0);
     }
-    out.B.template block<NZ, 1>(0, 1) = p.B;
-    out.C.template block<1, NZ>(0, 0) = p.C;
-    out.C.template block<1, NZ>(1, 0) = DyC;
-    out.C.template block<1, NS>(1, NZ) = c.C;
+    mat::block<NZ, 1>(out.B, 0, 1) = p.B;
+    mat::block<1, NZ>(out.C, 0, 0) = p.C;
+    mat::block<1, NZ>(out.C, 1, 0) = DyC;
+    mat::block<1, NS>(out.C, 1, NZ) = c.C;
     return out;
 }
 

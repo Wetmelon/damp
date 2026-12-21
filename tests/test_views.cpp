@@ -532,8 +532,8 @@ TEST_CASE("TransposeView basic functionality") {
     CHECK(tv(2, 0) == 3);
     CHECK(tv(2, 1) == 6);
 
-    // to_matrix produces an owning copy
-    auto copied = tv.to_matrix();
+    // a Matrix from a view is an owning copy
+    Matrix copied = tv;
     CHECK(copied(0, 0) == 1);
     CHECK(copied(0, 1) == 4);
     CHECK(copied(2, 1) == 6);
@@ -660,8 +660,8 @@ TEST_CASE("TransposeView constexpr compatibility") {
     static_assert(tv(2, 0) == 3);
     static_assert(tv(2, 1) == 6);
 
-    // to_matrix at compile time
-    constexpr auto copied = tv.to_matrix();
+    // and at compile time
+    constexpr Matrix copied = tv;
     static_assert(copied(0, 0) == 1);
     static_assert(copied(2, 1) == 6);
 }

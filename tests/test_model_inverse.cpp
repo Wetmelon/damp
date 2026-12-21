@@ -224,7 +224,7 @@ OutputError output_error(const StateSpace<NX, NU, NU>& sys, const design::Output
                 ahead[l][i] = static_cast<T>(y_ref(i, k + l));
             }
         }
-        const ColVec<NX> x = inv.step(ahead).x.template as<double>();
+        const ColVec<NX> x = damp::as<double>(inv.step(ahead).x);
         for (size_t i = 0; i < NU; ++i) {
             double y = 0.0;
             double terms = 1.0;
@@ -348,8 +348,8 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
     }
 
     TEST_CASE_TEMPLATE("A model inverse is valid() with a design it runs, and returns 0 without one", T, float, double) {
-        const auto forward = design::state_feedforward(mimo_minimum_phase()).template as<T>();
-        const auto inverse = design::output_inverse<3>(mimo_minimum_phase()).template as<T>();
+        const auto forward = damp::as<T>(design::state_feedforward(mimo_minimum_phase()));
+        const auto inverse = damp::as<T>(design::output_inverse<3>(mimo_minimum_phase()));
         REQUIRE(forward.success);
         REQUIRE(inverse.success);
         CHECK(StateFeedforward{forward}.valid());
@@ -388,7 +388,7 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
         for (const double tau : {1e-4, 1e-6}) {
             for (const bool b1_last : {false, true}) {
                 INFO("tau ", tau, ", b1 last ", b1_last);
-                const Matrix<4, 3, T> B = hidden_dependency<4>(tau, b1_last).template as<T>();
+                const Matrix<4, 3, T> B = damp::as<T>(hidden_dependency<4>(tau, b1_last));
                 const StateSpace      sys{
                     .A = Matrix<4, 4, T>::identity() * T(0.9),
                     .B = B,
@@ -402,7 +402,7 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
                 // The decoupling matrix of y = x, three outputs of relative degree 1, is B itself.
                 const StateSpace square{
                     .A = Matrix<3, 3, T>::identity() * T(0.5),
-                    .B = hidden_dependency<3>(tau, b1_last).template as<T>(),
+                    .B = damp::as<T>(hidden_dependency<3>(tau, b1_last)),
                     .C = Matrix<3, 3, T>::identity(),
                     .Ts = T(0.1),
                 };
@@ -516,17 +516,17 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
             return reported;
         };
         const auto slow = siso_slow_zero();
-        const auto slow_t = slow.template as<T>();
+        const auto slow_t = damp::as<T>(slow);
         CHECK(check(slow, design::output_inverse<3>(slow_t)) == doctest::Approx(10.0).epsilon(1e-3)); // 1/(z − 1): a step missed by 1000%
         CHECK(check(slow, design::output_inverse<10>(slow_t)) == doctest::Approx(10.0 * damp::pow(1.1, -7)).epsilon(1e-3));
         CHECK(check(slow, design::output_inverse<60>(slow_t)) < 0.05);
         CHECK(check(slow, design::output_inverse<220>(slow_t)) < 2e-8); // below ε in float
         const auto three = siso_three_zeros();
-        CHECK(check(three, design::output_inverse<2>(three.template as<T>())) > 1.0);
-        CHECK(check(three, design::output_inverse<20>(three.template as<T>())) < 0.2);
+        CHECK(check(three, design::output_inverse<2>(damp::as<T>(three))) > 1.0);
+        CHECK(check(three, design::output_inverse<20>(damp::as<T>(three))) < 0.2);
         const auto two = mimo_nonminimum_phase();
-        CHECK(check(two, design::output_inverse<3>(two.template as<T>())) > 1.0);
-        CHECK(check(two, design::output_inverse<40>(two.template as<T>())) < 0.01);
+        CHECK(check(two, design::output_inverse<3>(damp::as<T>(two))) > 1.0);
+        CHECK(check(two, design::output_inverse<40>(damp::as<T>(two))) < 0.01);
     }
 
     TEST_CASE_TEMPLATE("output_inverse's output_miss covers a complex pair of zeros", T, float, double) {
@@ -538,10 +538,10 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
             CHECK(step.miss <= (1.001 * reported) + step.rounding);
             CHECK(reported <= (2.0 * step.miss) + step.rounding);
         };
-        check(design::output_inverse<3>(sys.template as<T>()));
-        check(design::output_inverse<4>(sys.template as<T>()));
-        check(design::output_inverse<5>(sys.template as<T>()));
-        check(design::output_inverse<12>(sys.template as<T>()));
+        check(design::output_inverse<3>(damp::as<T>(sys)));
+        check(design::output_inverse<4>(damp::as<T>(sys)));
+        check(design::output_inverse<5>(damp::as<T>(sys)));
+        check(design::output_inverse<12>(damp::as<T>(sys)));
     }
 
     TEST_CASE_TEMPLATE("output_inverse's output_miss does not vanish with the units of a state no output shows", T, float, double) {
@@ -552,7 +552,7 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
         for (const double b : {1.0, 1e-3}) {
             CAPTURE(b);
             const auto sys = hidden_zero(b);
-            const auto res = design::output_inverse<NP>(sys.template as<T>());
+            const auto res = design::output_inverse<NP>(damp::as<T>(sys));
             REQUIRE(res.success);
             const auto step = step_error(sys, res);
             CHECK(static_cast<double>(res.output_miss) >= 0.999 * least);
@@ -585,7 +585,7 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
         // of 200 samples by 2% of it. The bound is output_miss times the move within r = 2 samples.
         constexpr size_t NP = 20;
         const auto       sys = siso_slow_zero();
-        const auto       res = design::output_inverse<NP>(sys.template as<T>());
+        const auto       res = design::output_inverse<NP>(damp::as<T>(sys));
         REQUIRE(res.success);
         CHECK(res.output_miss > T(1.9));
         const auto move = [](size_t /*i*/, size_t k) {
@@ -659,7 +659,7 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
             CHECK(p.x(0) == doctest::Approx(0.25f));
             CHECK(damp::abs(p.u(0)) <= 1e-6f);
         }
-        CHECK(max_abs(Matrix<3, 1>(inv.zero_dynamics_state.template as<double>())) == 0.0);
+        CHECK(max_abs(Matrix<3, 1>(damp::as<double>(inv.zero_dynamics_state))) == 0.0);
     }
 
     TEST_CASE("Law<kRes, float>::Tunable runs an output inverse") {
@@ -669,7 +669,7 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
             v = ColVec{0.5f, -0.25f};
         }
         const auto p = law.step(held);
-        const auto y = mimo_minimum_phase().C.template as<float>() * p.x;
+        const auto y = damp::as<float>(mimo_minimum_phase().C) * p.x;
         CHECK(y(0, 0) == doctest::Approx(0.5f).epsilon(1e-5));
         CHECK(y(1, 0) == doctest::Approx(-0.25f).epsilon(1e-5));
     }
@@ -799,16 +799,16 @@ TEST_SUITE("Model inverse: the sampled forms and an input delay") {
         for (size_t k = 0; k + NP <= 200; ++k) {
             damp::array<ColVec<1, T>, NP> preview{};
             for (size_t j = 0; j < NP; ++j) {
-                preview[j] = t.y[damp::min(k + j, size_t{199})].template as<T>();
+                preview[j] = damp::as<T>(t.y[damp::min(k + j, size_t{199})]);
             }
             const auto p = runtime.step(preview);
-            err_x = damp::max(err_x, max_abs(ColVec<4>(p.x.template as<double>() - t.x[k])));
-            err_u = damp::max(err_u, max_abs(ColVec<1>(p.u.template as<double>() - t.u[k])));
+            err_x = damp::max(err_x, max_abs(ColVec<4>(damp::as<double>(p.x) - t.x[k])));
+            err_u = damp::max(err_u, max_abs(ColVec<1>(damp::as<double>(p.u) - t.u[k])));
         }
         const auto   size = trajectory_size(t);
         const double tol = (32.0 * static_cast<double>(inv.output_miss)) + (4096.0 * static_cast<double>(eps<T>()));
         CHECK(err_x <= tol * size[0]);
-        CHECK(err_u <= tol * (size[1] + (max_abs(Matrix<1, 4>(inv.u_zero.template as<double>())) * size[0])));
+        CHECK(err_u <= tol * (size[1] + (max_abs(Matrix<1, 4>(damp::as<double>(inv.u_zero))) * size[0])));
     }
 
     TEST_CASE_TEMPLATE("state_feedforward with an InputDelay recovers the input of the plant whose input arrives late", T, float, double) {
@@ -823,11 +823,11 @@ TEST_SUITE("Model inverse: the sampled forms and an input delay") {
         double                 worst = 0.0;
         double                 scale = 0.0;
         for (size_t k = 0; k + 1 < 60; ++k) {
-            const ColVec<1, T> u = run.control(t.x[k].template as<T>(), t.x[k + 1].template as<T>());
+            const ColVec<1, T> u = run.control(damp::as<T>(t.x[k]), damp::as<T>(t.x[k + 1]));
             worst = damp::max(worst, damp::abs(static_cast<double>(u(0)) - t.u[k](0)));
             scale = damp::max(scale, max_abs(t.x[k]) + max_abs(t.x[k + 1]));
         }
-        const double pinv = max_abs(Matrix<1, 3>(ff.B_pinv.template as<double>())) + max_abs(Matrix<1, 3>(ff.drift.template as<double>()));
+        const double pinv = max_abs(Matrix<1, 3>(damp::as<double>(ff.B_pinv))) + max_abs(Matrix<1, 3>(damp::as<double>(ff.drift)));
         CHECK(worst <= 256.0 * static_cast<double>(eps<T>()) * pinv * (1.0 + max_abs(model.A)) * scale);
     }
 

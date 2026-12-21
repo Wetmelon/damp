@@ -38,20 +38,32 @@
 
 namespace damp {
 
+namespace detail {
+
+/** @brief 1/(2π): turns in a radian, rounded once to @p T. */
+template<typename T>
+inline constexpr T turns_per_radian = static_cast<T>(0.5 * damp::numbers::inv_pi_v<double>);
+
+/** @brief 2π·2⁻³²: radians in a count of 2⁻³² turn, rounded once to @p T (2π rounded, scaled exactly). */
+template<typename T>
+inline constexpr T radians_per_count = static_cast<T>(damp::numbers::pi_v<double> * 0x1p-31);
+
+} // namespace detail
+
 /**
- * @brief An angle increment as an integer count of 2⁻³² turn, the step TurnPhase and MultiTurn take
+ * @brief Holds an angle increment as an integer count of 2⁻³² turn, the step `TurnPhase` and `MultiTurn` take.
  *
  * Formed from turns, a speed in turns/s times the sample time, rounded once to the nearest count.
  * A constant speed converts once, in double at compile time; a measured one each tick, which
  * costs no library call on a single-precision FPU.
  */
 struct TurnStep {
-    int64_t count{0}; ///< [2⁻³² turn]
+    int64_t count{0}; ///< [2⁻³² turn] The increment, which wraps modulo 2⁶⁴ counts as steps add
 
     constexpr TurnStep() = default;
 
     /**
-     * @brief From @p turns, any number of them, rounded to the nearest 2⁻³² turn
+     * @brief Makes a step of @p turns, any number of them, rounded to the nearest 2⁻³² turn.
      *
      * A step that is not finite, or of 2³⁰ turns or more, is no increment: the count is 0.
      */

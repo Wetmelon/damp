@@ -94,7 +94,7 @@ struct Point {
     ColVec<1, T> y;
 
     template<typename P>
-    explicit Point(const P& op) : x(op.x.template as<T>()), u(op.u.template as<T>()), y(op.y.template as<T>()) {}
+    explicit Point(const P& op) : x(damp::as<T>(op.x)), u(damp::as<T>(op.u)), y(damp::as<T>(op.y)) {}
 };
 
 /** @brief @p v as a sensor or a setpoint hands it over: read back from memory the compiler cannot see through, so no arithmetic of the test's folds into the law's. */
@@ -130,8 +130,8 @@ TEST_SUITE("Operating point: model inverses and linearizations") {
             forward(about, hand);
         }
         {
-            StateFeedforward about{kFarForward.template as<T>()};
-            StateFeedforward hand{kForwardHand.template as<T>()};
+            StateFeedforward about{damp::as<T>(kFarForward)};
+            StateFeedforward hand{damp::as<T>(kForwardHand)};
             forward(about, hand);
         }
 
@@ -163,8 +163,8 @@ TEST_SUITE("Operating point: model inverses and linearizations") {
             inverse(about, hand);
         }
         {
-            OutputInverse about{kFarInverse.template as<T>()};
-            OutputInverse hand{kInverseHand.template as<T>()};
+            OutputInverse about{damp::as<T>(kFarInverse)};
+            OutputInverse hand{damp::as<T>(kInverseHand)};
             inverse(about, hand);
         }
     }
@@ -270,7 +270,7 @@ TEST_SUITE("Operating point: model inverses and linearizations") {
         const auto forward = [](auto moved, const auto& designed) {
             using X = ColVec<std::remove_cvref_t<decltype(designed.B_pinv)>::cols(), T>;
             REQUIRE(moved.set_operating_point(kHeldMoved));
-            StateFeedforward at{designed.template as<T>()};
+            StateFeedforward at{damp::as<T>(designed)};
             for (int k = 0; k < 10; ++k) {
                 X x{};
                 X x_next{};
@@ -285,14 +285,14 @@ TEST_SUITE("Operating point: model inverses and linearizations") {
             const X at_point{};
             CHECK(T(moved.control(at_point, at_point)) == T(before.control(at_point, at_point)));
         };
-        forward(StateFeedforward{kForward.template as<T>()}, kForwardMoved);
+        forward(StateFeedforward{damp::as<T>(kForward)}, kForwardMoved);
         forward(typename Law<kForward, T>::Tunable{}, kForwardMoved);
-        forward(StateFeedforward{kForwardDelayed.template as<T>()}, kForwardDelayedMoved);
+        forward(StateFeedforward{damp::as<T>(kForwardDelayed)}, kForwardDelayedMoved);
 
         const auto inverse = [](auto moved, const auto& designed) {
             using Inverse = std::remove_cvref_t<decltype(moved)>;
             REQUIRE(moved.set_operating_point(kHeldMoved));
-            OutputInverse at{designed.template as<T>()};
+            OutputInverse at{damp::as<T>(designed)};
             for (int k = 0; k < 10; ++k) {
                 typename Inverse::Preview ahead{};
                 for (size_t j = 0; j < ahead.size(); ++j) {
@@ -308,15 +308,15 @@ TEST_SUITE("Operating point: model inverses and linearizations") {
             CHECK_FALSE(moved.set_operating_point(bad));
             CHECK(moved.point.y(0) == static_cast<T>(kHeldMoved.y(0))); // nothing changed
         };
-        inverse(OutputInverse{kInverse.template as<T>()}, kInverseMoved);
+        inverse(OutputInverse{damp::as<T>(kInverse)}, kInverseMoved);
         inverse(typename Law<kInverse, T>::Tunable{}, kInverseMoved);
-        inverse(OutputInverse{kInverseDelayed.template as<T>()}, kInverseDelayedMoved);
+        inverse(OutputInverse{damp::as<T>(kInverseDelayed)}, kInverseDelayedMoved);
 
         //! .x and .u left out are 0: the feedforward about u_op alone is the one designed there.
         static constexpr design::OperatingPoint kInputOnly{.x = {}, .u = {1.2}};
-        StateFeedforward                        ff{kForward.template as<T>()};
+        StateFeedforward                        ff{damp::as<T>(kForward)};
         REQUIRE(ff.set_operating_point(kInputOnly));
-        StateFeedforward   ff_at{design::state_feedforward(kLag, kTs, kInputOnly).template as<T>()};
+        StateFeedforward   ff_at{damp::as<T>(design::state_feedforward(kLag, kTs, kInputOnly))};
         const ColVec<2, T> x{static_cast<T>(0.3), T{0}};
         CHECK(within_ulps(T(ff.control(x, x)), T(ff_at.control(x, x)), T{16}, T{1}));
     }

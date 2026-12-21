@@ -49,7 +49,7 @@ bool has_jordan_structure(
     double                                rank_tol = 1e-7
 ) {
     using Cplx = complex<double>;
-    const Matrix<N, N, Cplx> Ac = Acl.template as<Cplx>();
+    const Matrix<N, N, Cplx> Ac = damp::as<Cplx>(Acl);
     // Operator scale for the rank threshold: tie it to the closed-loop matrix,
     // not to (Acl − λI), which can be the zero matrix for a semisimple λ.
     const double          acl_scale = mat::svd(Ac).singular_values[0];
@@ -316,7 +316,7 @@ TEST_SUITE("placement in a given Jordan structure") {
         const auto              r = place_gain(A, B, request);
         REQUIRE(r.success);
         const damp::array<JordanBlock<>, 5> blocks{{{{-1.0, 2.0}, 1}, {{-1.0, -2.0}, 1}, {{-2.0, 0.0}, 1}, {{-3.0, 0.0}, 1}, {{-4.0, 0.0}, 1}}};
-        CHECK(condition(A.template as<double>(), B.template as<double>(), r.K.template as<double>(), blocks) < 30.0);
+        CHECK(condition(damp::as<double>(A), damp::as<double>(B), damp::as<double>(r.K), blocks) < 30.0);
     }
 
     TEST_CASE("JordanPoles and ObserverJordanPoles through the design calls") {
@@ -346,9 +346,9 @@ TEST_SUITE("placement in a given Jordan structure") {
             for (size_t i = 0; i < NB; ++i) {
                 spec.blocks[i] = blocks[i];
             }
-            const auto res = place_gain(A.template as<T>(), B.template as<T>(), placed_blocks<NX, T>(spec));
+            const auto res = place_gain(damp::as<T>(A), damp::as<T>(B), placed_blocks<NX, T>(spec));
             CHECK(res.success);
-            CHECK(has_jordan_structure(Matrix<NX, NX>(A - (B * res.K.template as<double>())), blocks, damp::is_same_v<T, float> ? 1e-4 : 1e-7));
+            CHECK(has_jordan_structure(Matrix<NX, NX>(A - (B * damp::as<double>(res.K))), blocks, damp::is_same_v<T, float> ? 1e-4 : 1e-7));
             return res.K;
         };
         // Controllability indices (2, 1): x0 is a chain of one, x1 and x2 one of two.
@@ -588,7 +588,7 @@ TEST_SUITE("searched placement objectives") {
         const PlacedPoles<4, T> request{.poles = {damp::complex<T>{T{-1}}, damp::complex<T>{T{-2}}, damp::complex<T>{T{-3}}, damp::complex<T>{T{-4}}}, .objective = JordanObjective::DepartureFromNormality};
         const auto              r = place_gain(At, Bt, request);
         REQUIRE(r.success);
-        CHECK(departure(Matrix<4, 4>(Matrix<4, 4, T>(At - (Bt * r.K)).template as<double>()), poles) < 17.0);
+        CHECK(departure(Matrix<4, 4>(damp::as<double>(Matrix<4, 4, T>(At - (Bt * r.K)))), poles) < 17.0);
     }
 
     TEST_CASE("Optimization preserves a defective Jordan structure") {

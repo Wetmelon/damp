@@ -82,7 +82,7 @@ struct Point {
     ColVec<1, T> y;
 
     template<typename P>
-    explicit Point(const P& op) : x(op.x.template as<T>()), u(op.u.template as<T>()), y(op.y.template as<T>()) {}
+    explicit Point(const P& op) : x(damp::as<T>(op.x)), u(damp::as<T>(op.u)), y(damp::as<T>(op.y)) {}
 };
 
 /** @brief The cart's next deviation from the point under the absolute input @p u, and a push @p push on it. */

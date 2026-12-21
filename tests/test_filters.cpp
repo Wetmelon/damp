@@ -971,10 +971,13 @@ TEST_SUITE("Discrete designer guards") {
                 each(static_cast<float>(f), ts, judge);
                 each(f, tsd, [&](const std::string& name, const auto& r) { // designed in double, converted or installed
                     REQUIRE(r.success);
-                    judge(name, r.template as<float>());
+                    judge(name, damp::as<float>(r));
+                    //! The filter's sums hold 1 − a1 + a2 to an ulp of 4 where the taps hold it to an ulp of 2, so next
+                    //! to Nyquist it refuses a little more (#519).
                     Biquad<float> filter;
                     const bool    taken = filter.set_gains(r);
-                    CHECK(taken == r.template as<float>().success);
+                    CHECK((!taken || damp::as<float>(r).success));
+                    CHECK((taken || !damp::as<float>(r).success || (nyquist && ratio < 1e-4)));
                     CHECK(filter.valid() == taken);
                 });
             }

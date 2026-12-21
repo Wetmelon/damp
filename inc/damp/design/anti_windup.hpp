@@ -67,7 +67,7 @@ template<typename T, typename... Opts>
 [[nodiscard]] constexpr AntiWindup<T> anti_windup_of(const Opts&... opts) {
     if constexpr (option_count<kind::AntiWindup, Opts...> > 0) {
         const auto aw = the<kind::AntiWindup>(opts...);
-        return AntiWindup<T>{.tracking_time = static_cast<T>(aw.tracking_time), .limits = aw.limits.template as<T>()};
+        return AntiWindup<T>{.tracking_time = static_cast<T>(aw.tracking_time), .limits = damp::as<T>(aw.limits)};
     } else {
         (static_cast<void>(opts), ...);
         return AntiWindup<T>{};

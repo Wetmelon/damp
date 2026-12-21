@@ -13,6 +13,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/math/complex.hpp"
+#include "damp/math/math.hpp"
 #include "damp/matrix/eigen.hpp"
 #include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -491,6 +492,26 @@ TEST_SUITE("Matrix Functions") {
         CHECK(max_abs_diff(mat::cos(B), CB) < 1e-10);
         CHECK(max_abs_diff(mat::sin(B), SB) < 1e-10);
         CHECK(max_abs_diff((SB * SB) + (CB * CB), Matrix<2, 2>::identity()) < 1e-8);
+    }
+
+    TEST_CASE_TEMPLATE("sincos(A) names its two matrices .sin and .cos, as the scalar sincos does", T, float, double) {
+        const Matrix<2, 2, T> A{{T{0}, T{1}}, {T{-1}, T{0}}};
+        const auto            sc = mat::sincos(A);
+        static_assert(std::is_same_v<decltype(sc), const SinCos<Matrix<2, 2, T>>>);
+        const T tol = T{64} * eps<T>();
+        for (size_t i = 0; i < 2; ++i) {
+            for (size_t j = 0; j < 2; ++j) {
+                CHECK(damp::abs(sc.sin(i, j) - mat::sin(A)(i, j)) <= tol);
+                CHECK(damp::abs(sc.cos(i, j) - mat::cos(A)(i, j)) <= tol);
+            }
+        }
+        // A rotation generator: sin(A) = sinh(1)·A and cos(A) = cosh(1)·I, so the two are told apart
+        CHECK(sc.sin(0, 1) == doctest::Approx(static_cast<T>(std::sinh(1.0))).epsilon(static_cast<double>(tol)));
+        CHECK(sc.cos(0, 0) == doctest::Approx(static_cast<T>(std::cosh(1.0))).epsilon(static_cast<double>(tol)));
+        CHECK(damp::abs(sc.cos(0, 1)) <= tol);
+        // At the angle 0 by default: a zero sine and an identity cosine
+        constexpr SinCos<Matrix<2, 2, T>> zero{};
+        static_assert(zero.sin == Matrix<2, 2, T>{} && zero.cos == Matrix<2, 2, T>::identity());
     }
 
     TEST_CASE("expm refuses a non-finite input instead of returning the identity") {

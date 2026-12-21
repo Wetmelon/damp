@@ -744,7 +744,7 @@ TEST_CASE_TEMPLATE("MPC with soft output bounds, started outside them, solves ev
     const auto art = design::mpc<30, 10>(double_integrator, move_weight(0.01), soft_box, soft_moves, soft_y, design::TrackedOutputs{});
     REQUIRE(art.success);
     using Recorder = RecordingSolver<11, 102, T>;
-    MPC controller{art.template as<T>(), Recorder{}};
+    MPC controller{damp::as<T>(art), Recorder{}};
     MPC reference{art}; // in double, from the same state and held input each tick
 
     double x0 = 0.0;
@@ -827,7 +827,7 @@ TEST_CASE("float MPC with soft limits in unlike units brakes from outside one, w
     REQUIRE(art.success);
     const StateSpace model = *discretize(plant, 0.01);
     const auto       peak = [&]<typename T>(T) {
-        MPC       controller{art.template as<T>()};
+        MPC       controller{damp::as<T>(art)};
         ColVec<2> x{0.0, 4000.0};
         double    worst = 0.0;
         for (size_t k = 0; k < 200; ++k) {
@@ -849,7 +849,7 @@ TEST_CASE_TEMPLATE("MPC rests on a soft output bound the reference lies beyond",
     //! On the Gram factor the float input chattered by 10⁻² there.
     const auto art = design::mpc<30, 10>(double_integrator, move_weight(0.01), soft_box, soft_moves, design::OutputLimits{.outputs = {0}, .upper = {0.5}}, design::TrackedOutputs{});
     REQUIRE(art.success);
-    MPC controller{art.template as<T>()};
+    MPC controller{damp::as<T>(art)};
     MPC reference{art};
 
     ColVec<2> x{};
@@ -859,10 +859,10 @@ TEST_CASE_TEMPLATE("MPC rests on a soft output bound the reference lies beyond",
     double    y_high = 0.0;
     double    u_tail = 0.0;
     for (size_t k = 0; k < 400; ++k) {
-        const ColVec<2, T> x_read{x.template as<T>()};
+        const ColVec<2, T> x_read{damp::as<T>(x)};
         const auto         u = controller.step(ColVec<1, T>{T{1}}, x_read);
-        unsolved += (controller.last_qp_status() != design::QPStatus::Success) ? 1U : 0U;
-        const auto u_ref = reference.step(ColVec{1.0}, ColVec<2>{x_read.template as<double>()});
+        unsolved += (controller.last_qp_status() != QPStatus::Success) ? 1U : 0U;
+        const auto u_ref = reference.step(ColVec{1.0}, ColVec<2>{damp::as<double>(x_read)});
         worst_move = damp::max(worst_move, damp::abs(static_cast<double>(u) - u_ref));
         reference.back_calculate(ColVec<1>{static_cast<double>(u)});
         x = plant_step(x, static_cast<double>(u));
@@ -891,8 +891,8 @@ TEST_CASE_TEMPLATE("MPC under a hard output ceiling below the reference: a solve
         REQUIRE(art.success);
         using A = std::remove_cvref_t<decltype(art.mpc)>;
         using Recorder = RecordingSolver<A::NZ1, 2 * A::NI1, T>;
-        constexpr size_t r_y = A::NZR + A::NZ; // the output rows, after Δu's (with the move limit) and u's: their upper sides
-        MPC              controller{art.template as<T>(), Recorder{}};
+        constexpr size_t r_y = A::NZR + A::NMOVES; // the output rows, after Δu's (with the move limit) and u's: their upper sides
+        MPC              controller{damp::as<T>(art), Recorder{}};
 
         ColVec<2>    x{};
         size_t       stalled = 0;    // MaxIterations or Degenerate: the solver gave up

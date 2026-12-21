@@ -1045,8 +1045,8 @@ ColVec<2> filtered_regulator_run() {
     const auto                      model = discretize(unstable_plant(), Ts, delay).value();
     const auto                      filter = design::kalman(unstable_plant(), Ts, noise, delay);
     const auto                      lqr = design::state_feedback(unstable_plant(), Ts, weights, delay);
-    KalmanFilter                    kf{filter.template as<T>()};
-    const Matrix<1, 4, T>           K = lqr.K.template as<T>();
+    KalmanFilter                    kf{damp::as<T>(filter)};
+    const Matrix<1, 4, T>           K = damp::as<T>(lqr.K);
     ColVec<4>                       z{0.3, 0.0, 0.0, 0.0};
     for (int k = 0; k < 400; ++k) {
         kf.update(ColVec<1, T>{static_cast<T>(ColVec<1>(model.C * z)(0))});

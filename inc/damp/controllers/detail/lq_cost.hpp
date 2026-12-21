@@ -43,11 +43,11 @@ template<size_t NX, size_t NU, size_t NY, size_t NI, typename T>
     T                        h
 ) {
     IntegralModel<NX, NU, NI, T> m{};
-    m.A.template block<NX, NX>(0, 0) = A;
-    m.A.template block<NI, NX>(NX, 0) = -(Ci * C) * h;
-    m.A.template block<NI, NI>(NX, NX) = Matrix<NI, NI, T>::identity(); // integrator memory
-    m.B.template block<NX, NU>(0, 0) = B;
-    m.B.template block<NI, NU>(NX, 0) = -(Ci * Dy) * h;
+    mat::block<NX, NX>(m.A, 0, 0) = A;
+    mat::block<NI, NX>(m.A, NX, 0) = -(Ci * C) * h;
+    mat::block<NI, NI>(m.A, NX, NX) = Matrix<NI, NI, T>::identity(); // integrator memory
+    mat::block<NX, NU>(m.B, 0, 0) = B;
+    mat::block<NI, NU>(m.B, NX, 0) = -(Ci * Dy) * h;
     return m;
 }
 
@@ -75,19 +75,19 @@ template<size_t NX, size_t NU, size_t NY, size_t NI, typename T>
 
     Matrix<NS, NS, T> As{};
     Matrix<NS, NU, T> Bs{};
-    As.template block<NX, NX>(0, 0) = A;
+    mat::block<NX, NX>(As, 0, 0) = A;
     for (size_t i = 0; i < NI; ++i) { // the integrator sees the sampled output
         for (size_t j = 0; j < NX; ++j) {
             As(NX + i, NZ + j) = -CiC(i, j);
         }
     }
-    Bs.template block<NX, NU>(0, 0) = B;
-    Bs.template block<NI, NU>(NX, 0) = -(Ci * Dm);
+    mat::block<NX, NU>(Bs, 0, 0) = B;
+    mat::block<NI, NU>(Bs, NX, 0) = -(Ci * Dm);
     Matrix<NS, NS, T> Qs{};
     Matrix<NS, NU, T> Ns{};
-    Qs.template block<NZ, NZ>(0, 0) = weights.Q;
-    Ns.template block<NZ, NU>(0, 0) = weights.N;
-    const auto cost_opt = discretize_lqr_cost(As, Bs, Qs, weights.R, Ts, Ns);
+    mat::block<NZ, NZ>(Qs, 0, 0) = weights.Q;
+    mat::block<NZ, NU>(Ns, 0, 0) = weights.N;
+    const auto cost_opt = cost_per_step(As, Bs, Qs, weights.R, Ts, Ns);
     if (!cost_opt) {
         return damp::nullopt;
     }
@@ -95,8 +95,8 @@ template<size_t NX, size_t NU, size_t NY, size_t NI, typename T>
 
     //! [x; xi; x_k] = P·[x; xi]: x_k is x at the sample
     Matrix<NS, NZ, T> P{};
-    P.template block<NZ, NZ>(0, 0) = Matrix<NZ, NZ, T>::identity();
-    P.template block<NX, NX>(NZ, 0) = Matrix<NX, NX, T>::identity();
+    mat::block<NZ, NZ>(P, 0, 0) = Matrix<NZ, NZ, T>::identity();
+    mat::block<NX, NX>(P, NZ, 0) = Matrix<NX, NX, T>::identity();
     const Matrix<NZ, NS, T> Pt = P.t();
     const Matrix<NZ, NZ, T> Qf = Pt * cost.Q * P;
     const Matrix<NZ, NZ, T> Qft = Qf.t();
@@ -159,11 +159,11 @@ template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, size_t NW, size
     //! d/dt [x; ξ; v; e] = [A·x + B·v; −e; 0; 0], weighted by [Q 0 N 0; 0 Qi 0 0; Nᵀ 0 0 0; 0 0 0 0]
     Matrix<NA, NA, T> A_aug{};
     Matrix<NA, NA, T> S{};
-    A_aug.template block<NX, NX>(0, 0) = sys.A;
-    A_aug.template block<NX, NU>(0, NE) = sys.B;
-    S.template block<NX, NX>(0, 0) = w.Q;
-    S.template block<NX, NU>(0, NE) = w.N;
-    S.template block<NU, NX>(NE, 0) = w.N.t();
+    mat::block<NX, NX>(A_aug, 0, 0) = sys.A;
+    mat::block<NX, NU>(A_aug, 0, NE) = sys.B;
+    mat::block<NX, NX>(S, 0, 0) = w.Q;
+    mat::block<NX, NU>(S, 0, NE) = w.N;
+    mat::block<NU, NX>(S, NE, 0) = w.N.t();
     if constexpr (NI > 0) { // a regulator's cost has no Qi
         for (size_t i = 0; i < NI; ++i) {
             A_aug(NX + i, NE + NU + i) = T{-1};
@@ -227,17 +227,17 @@ template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, size_t NW, size
             return damp::nullopt;
         }
         total = total + mat::detail::symmetric_product(Matrix<NQ, NA, T>(M.t()), Matrix<NA, NQ, T>(over->W * M));
-        start = over->Phi.template block<NE, NA>(0, 0) * M;
+        start = mat::block<NE, NA>(over->Phi, 0, 0) * M;
     }
     const Matrix<NU, NU, T> Rd = (w.R + w.R.t()) * (Ts * T{0.5});
-    total.template block<NU, NU>(NL, NL) = total.template block<NU, NU>(NL, NL) + Rd;
+    mat::block<NU, NU>(total, NL, NL) = mat::block<NU, NU>(total, NL, NL) + Rd;
     if (!mat::all_of(total, [](T v) { return damp::isfinite(v); })) {
         return damp::nullopt;
     }
     return LQRCost<NL, NU, T>{
-        .Q = total.template block<NL, NL>(0, 0),
-        .R = total.template block<NU, NU>(NL, NL),
-        .N = total.template block<NL, NU>(0, NL),
+        .Q = mat::block<NL, NL>(total, 0, 0),
+        .R = mat::block<NU, NU>(total, NL, NL),
+        .N = mat::block<NL, NU>(total, 0, NL),
     };
 }
 

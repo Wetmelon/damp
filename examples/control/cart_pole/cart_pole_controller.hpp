@@ -49,12 +49,12 @@ inline constexpr double pole_lsb = 2.0 * numbers::pi_v<double> / 4096.0; // the 
  *   \ddot\theta = \frac{g s - \ddot p\,c}{\ell}
  * @f]
  */
-[[nodiscard]] constexpr ColVec<4, double> cart_pole(const ColVec<4, double>& x, const ColVec<1, double>& u) {
+constexpr ColVec<4, double> cart_pole(const ColVec<4, double>& x, const ColVec<1, double>& u) {
     const double p_dot = x(1);
     const double theta_dot = x(3);
     const auto   sc = damp::sincos(x(2));
-    const double s = sc.first;
-    const double c = sc.second;
+    const double s = sc.sin;
+    const double c = sc.cos;
 
     const double p_ddot = (u(0) - (b_fric * p_dot) + (m_pole * s * ((L * theta_dot * theta_dot) - (g * c)))) / (M + (m_pole * s * s));
     const double theta_ddot = ((g * s) - (p_ddot * c)) / L;

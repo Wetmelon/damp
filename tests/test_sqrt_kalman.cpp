@@ -165,12 +165,12 @@ struct JosephReference {
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 JosephReference<NX, NU> reference_of(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NW, NW, T>& Q, const ColVec<NX, T>& x0, const Matrix<NX, NX, T>& P0) {
     JosephReference<NX, NU> ref{};
-    ref.A = sys.A.template as<double>();
-    ref.B = sys.B.template as<double>();
-    const Matrix<NX, NW> G = sys.G.template as<double>();
-    ref.GQG = G * Q.template as<double>() * G.t();
-    ref.x = x0.template as<double>();
-    ref.P = P0.template as<double>();
+    ref.A = damp::as<double>(sys.A);
+    ref.B = damp::as<double>(sys.B);
+    const Matrix<NX, NW> G = damp::as<double>(sys.G);
+    ref.GQG = G * damp::as<double>(Q) * G.t();
+    ref.x = damp::as<double>(x0);
+    ref.P = damp::as<double>(P0);
     return ref;
 }
 
@@ -341,12 +341,12 @@ Agreement run_against_joseph(Reading reading) {
         ref.predict(ud);
         note();
         const auto two = [&](const Matrix<2, 3, T>& C, double feed) {
-            const ColVec<2> y = ColVec<2>(C.template as<double>() * truth) + ColVec<2>{(0.3 * noise()) + feed, 0.5 * noise()};
-            return y.template as<T>();
+            const ColVec<2> y = ColVec<2>(damp::as<double>(C) * truth) + ColVec<2>{(0.3 * noise()) + feed, 0.5 * noise()};
+            return damp::as<T>(y);
         };
         const ColVec<1, T> y_own{static_cast<T>(truth[0] + (0.2 * noise()))};
         kf.update(y_own);
-        bool ok = (kf.last_status() == UpdateStatus::ok) && ref.update(y_own.template as<double>(), sys.C.template as<double>(), Matrix<1, 1>{static_cast<double>(r_own)});
+        bool ok = (kf.last_status() == UpdateStatus::ok) && ref.update(damp::as<double>(y_own), damp::as<double>(sys.C), Matrix<1, 1>{static_cast<double>(r_own)});
         note();
         switch (reading) {
             case Reading::own:
@@ -354,32 +354,32 @@ Agreement run_against_joseph(Reading reading) {
             case Reading::vector_diag: {
                 const ColVec<2, T> y = two(C2, 0.0);
                 kf.update(y, C2, R_diag);
-                ok = ok && (kf.last_status() == UpdateStatus::ok) && ref.update(y.template as<double>(), C2.template as<double>(), R_diag.template as<double>());
+                ok = ok && (kf.last_status() == UpdateStatus::ok) && ref.update(damp::as<double>(y), damp::as<double>(C2), damp::as<double>(R_diag));
                 break;
             }
             case Reading::vector_full: {
                 const ColVec<2, T> y = two(C2, 0.0);
                 kf.update(y, C2, R_full);
-                ok = ok && (kf.last_status() == UpdateStatus::ok) && ref.update(y.template as<double>(), C2.template as<double>(), R_full.template as<double>());
+                ok = ok && (kf.last_status() == UpdateStatus::ok) && ref.update(damp::as<double>(y), damp::as<double>(C2), damp::as<double>(R_full));
                 break;
             }
             case Reading::pattern_scalar: {
                 const ColVec<1, T> y{static_cast<T>((0.8 * truth[1]) - (0.4 * truth[2]) + (0.3 * noise()))};
                 kf.update(y, Cp1, r_row);
-                ok = ok && (kf.last_status() == UpdateStatus::ok) && ref.update(y.template as<double>(), Cp_row.template as<double>(), Matrix<1, 1>{static_cast<double>(r_row)});
+                ok = ok && (kf.last_status() == UpdateStatus::ok) && ref.update(damp::as<double>(y), damp::as<double>(Cp_row), Matrix<1, 1>{static_cast<double>(r_row)});
                 break;
             }
             case Reading::pattern_vector: {
                 const ColVec<2, T> y = two(Cp_dense, 0.0);
                 kf.update(y, Cp, R_full);
-                ok = ok && (kf.last_status() == UpdateStatus::ok) && ref.update(y.template as<double>(), Cp_dense.template as<double>(), R_full.template as<double>());
+                ok = ok && (kf.last_status() == UpdateStatus::ok) && ref.update(damp::as<double>(y), damp::as<double>(Cp_dense), damp::as<double>(R_full));
                 break;
             }
             case Reading::feedthrough: {
                 const ColVec<2, T> y = two(C2, 0.25 * static_cast<double>(u));
-                const ColVec<2>    y_less_feed = y.template as<double>() - ColVec<2>(D2.template as<double>() * ud);
+                const ColVec<2>    y_less_feed = damp::as<double>(y) - ColVec<2>(damp::as<double>(D2) * ud);
                 kf.update(y, C2, D2, R_full);
-                ok = ok && (kf.last_status() == UpdateStatus::ok) && ref.update(y_less_feed, C2.template as<double>(), R_full.template as<double>());
+                ok = ok && (kf.last_status() == UpdateStatus::ok) && ref.update(y_less_feed, damp::as<double>(C2), damp::as<double>(R_full));
                 break;
             }
         }
@@ -552,11 +552,11 @@ TEST_SUITE("KalmanFilter on the factor: the model's statistics") {
         const auto sys = chain_model<double>();
         const auto design = design::kalman(sys, design::KalmanNoise{.Q = chain_process_noise<double>(), .R = 0.04});
         REQUIRE(design.success);
-        KalmanFilter<3, 1, 1, T, 3, 1> kf{
-            sys.template as<T>(),
-            {.Q = chain_process_noise<double>().template as<T>(), .R = static_cast<T>(0.04)},
+        KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> kf{
+            damp::as<T>(sys),
+            {.Q = damp::as<T>(chain_process_noise<double>()), .R = static_cast<T>(0.04)},
             {},
-            Matrix<3, 3>(design.P * 100.0).template as<T>(),
+            damp::as<T>(Matrix<3, 3>(design.P * 100.0)),
         };
         CHECK(gap(kf.covariance(), design.P * 100.0) <= 64.0 * static_cast<double>(eps<T>()) * largest(design.P) * 100.0);
         // P does not depend on the readings: P∞ is the a priori covariance, the one after predict.
@@ -584,18 +584,18 @@ TEST_SUITE("KalmanFilter on the factor: the model's statistics") {
         const T               r = static_cast<T>(0.04);
         const Matrix<3, 3, T> P0 = Matrix<3, 3, T>::diagonal({T{1}, T{2}, static_cast<T>(0.5)});
         const ColVec<3, T>    x0{static_cast<T>(0.2), static_cast<T>(-0.1), T{0}};
-        const Matrix<3, 3>    A = sys.A.template as<double>();
-        const Matrix<3, 1>    B = sys.B.template as<double>();
+        const Matrix<3, 3>    A = damp::as<double>(sys.A);
+        const Matrix<3, 1>    B = damp::as<double>(sys.B);
         Matrix<3, 3>          Lq{};
-        REQUIRE(detail::semidefinite_factor(Q.template as<double>(), Lq));
+        REQUIRE(detail::semidefinite_factor(damp::as<double>(Q), Lq));
         Normal     noise{4242ULL};
         const auto draw = [&] { return ColVec<3>{noise(), noise(), noise()}; };
         const int  runs = 200;
         double     sum = 0.0;
         for (int run = 0; run < runs; ++run) {
-            KalmanFilter<3, 1, 1, T, 3, 1> kf{sys, {.Q = Q, .R = r}, x0, P0};
-            const ColVec<3>                n0 = draw();
-            ColVec<3>                      truth = x0.template as<double>() + ColVec<3>{n0[0], std::numbers::sqrt2 * n0[1], (1.0 / std::numbers::sqrt2) * n0[2]};
+            KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> kf{sys, {.Q = Q, .R = r}, x0, P0};
+            const ColVec<3>                                           n0 = draw();
+            ColVec<3>                                                 truth = damp::as<double>(x0) + ColVec<3>{n0[0], std::numbers::sqrt2 * n0[1], (1.0 / std::numbers::sqrt2) * n0[2]};
             for (int k = 0; k < 60; ++k) {
                 const double u = std::sin(0.05 * k);
                 truth = ColVec<3>(A * truth) + ColVec<3>(B * ColVec<1>{u}) + ColVec<3>(Lq * draw());
@@ -605,8 +605,8 @@ TEST_SUITE("KalmanFilter on the factor: the model's statistics") {
                 REQUIRE(kf.last_status() == UpdateStatus::ok);
             }
             // z = S⁻¹ e by forward substitution on the factor
-            const Matrix<3, 3> S = kf.covariance_factor().template as<double>();
-            ColVec<3>          z = truth - kf.state().template as<double>();
+            const Matrix<3, 3> S = damp::as<double>(kf.covariance_factor());
+            ColVec<3>          z = truth - damp::as<double>(kf.state());
             for (size_t i = 0; i < 3; ++i) {
                 for (size_t j = 0; j < i; ++j) {
                     z[i] -= S(i, j) * z[j];
@@ -642,7 +642,7 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
             ref.predict(ColVec{0.5});
             kf.update(ColVec<1, T>{y});
             REQUIRE(kf.last_status() == UpdateStatus::ok);
-            REQUIRE(ref.update(ColVec<1>{static_cast<double>(y)}, sys.C.template as<double>(), Matrix<1, 1>{static_cast<double>(r)}));
+            REQUIRE(ref.update(ColVec<1>{static_cast<double>(y)}, damp::as<double>(sys.C), Matrix<1, 1>{static_cast<double>(r)}));
             worst = std::fmax(worst, gap(kf.covariance(), ref.P) / (static_cast<double>(eps<T>()) * largest(ref.P)));
             CHECK(is_factor(kf.covariance_factor()));
         }
@@ -668,7 +668,7 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
             ref.predict(ColVec<1>{static_cast<double>(u)});
             kf.update(ColVec<1, T>{y});
             REQUIRE(kf.last_status() == UpdateStatus::ok);
-            REQUIRE(ref.update(ColVec<1>{static_cast<double>(y)}, sys.C.template as<double>(), Matrix<1, 1>{static_cast<double>(r)}));
+            REQUIRE(ref.update(ColVec<1>{static_cast<double>(y)}, damp::as<double>(sys.C), Matrix<1, 1>{static_cast<double>(r)}));
             const auto& S = kf.covariance_factor();
             REQUIRE(S(1, 0) == T{0});
             REQUIRE(S(1, 1) == T{0});
@@ -702,7 +702,7 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
             ref.predict(ColVec<1>{static_cast<double>(u)});
             kf.update(ColVec<1, T>{y});
             REQUIRE(kf.last_status() == UpdateStatus::ok);
-            REQUIRE(ref.update(ColVec<1>{static_cast<double>(y)}, sys.C.template as<double>(), Matrix<1, 1>{static_cast<double>(r)}));
+            REQUIRE(ref.update(ColVec<1>{static_cast<double>(y)}, damp::as<double>(sys.C), Matrix<1, 1>{static_cast<double>(r)}));
             const auto& S = kf.covariance_factor();
             for (size_t j = 0; j < 4; ++j) {
                 REQUIRE(S(2, j) == T{0});
@@ -720,11 +720,11 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
     TEST_CASE_TEMPLATE("Law<kRes, T>::Recursive, the filter on a design's constants: the same factor, the delay states' zeros known at compile time", T, float, double) {
         // The design's steady state seeds both filters; the delay states have no covariance in it.
         static_assert(kDelayedDesign.success);
-        typename Law<kDelayedDesign, T>::Recursive on_constants;
-        KalmanFilter<5, 1, 1, T, 2, 1>             held{kDelayedDesign};
+        typename Law<kDelayedDesign, T>::Recursive                         on_constants;
+        KalmanFilter<ObserverShape{.nx = 5, .nu = 1, .ny = 1, .nw = 2}, T> held{kDelayedDesign};
         static_assert(sizeof(on_constants) < sizeof(held));
-        const auto sys = kDelayedDesign.sys.template as<T>();
-        auto       ref = reference_of(sys, kDelayedDesign.Q.template as<T>(), ColVec<5, T>{}, kDelayedDesign.P.template as<T>());
+        const auto sys = damp::as<T>(kDelayedDesign.sys);
+        auto       ref = reference_of(sys, damp::as<T>(kDelayedDesign.Q), ColVec<5, T>{}, damp::as<T>(kDelayedDesign.P));
         const T    r = static_cast<T>(kDelayedDesign.R(0, 0));
         // One factor at compile time, the other at run time, from the same P∞ in double: the same to a few ulps.
         CHECK(gap(on_constants.covariance_factor(), held.covariance_factor()) <= 4.0 * static_cast<double>(eps<T>()) * largest(held.covariance_factor()));
@@ -741,7 +741,7 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
             REQUIRE(on_constants.last_status() == UpdateStatus::ok);
             held.update(ColVec<1, T>{y});
             REQUIRE(held.last_status() == UpdateStatus::ok);
-            REQUIRE(ref.update(ColVec<1>{static_cast<double>(y)}, sys.C.template as<double>(), Matrix<1, 1>{static_cast<double>(r)}));
+            REQUIRE(ref.update(ColVec<1>{static_cast<double>(y)}, damp::as<double>(sys.C), Matrix<1, 1>{static_cast<double>(r)}));
             const auto& S = on_constants.covariance_factor();
             REQUIRE(is_factor(S));
             for (size_t i = 2; i < 5; ++i) {
@@ -847,8 +847,8 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
                 CHECK(kf.last_status() == UpdateStatus::refused);
                 CHECK(untouched());
                 PatternMatrix<kSecondSensorPattern, T> Cp{};
-                Cp.template at<1, 1>() = static_cast<T>(0.8);
-                Cp.template at<1, 2>() = bad;
+                mat::at<1, 1>(Cp) = static_cast<T>(0.8);
+                mat::at<1, 2>(Cp) = bad;
                 fresh();
                 kf.update(y2, Cp, R2);
                 CHECK(kf.last_status() == UpdateStatus::refused);
@@ -1021,12 +1021,12 @@ TEST_SUITE("KalmanFilter from a model and its noise, and valid()") {
     TEST_CASE_TEMPLATE("KalmanFilter{sys, noise, x0, P∞} is KalmanFilter{design::kalman(sys, noise)} after reset(x0, P∞)", T, float, double) {
         const auto                              sys = chain_model<double>();
         const design::KalmanNoise<3, 1, double> noise{.Q = chain_process_noise<double>(), .R = 0.04};
-        const auto                              res = design::kalman(sys, noise).template as<T>();
+        const auto                              res = damp::as<T>(design::kalman(sys, noise));
         REQUIRE(res.success);
         const ColVec<3, T> x0{static_cast<T>(0.2), static_cast<T>(-0.1), static_cast<T>(0.05)};
         KalmanFilter       from_design{res};
         from_design.reset(x0, res.P);
-        KalmanFilter from_model{sys.template as<T>(), design::KalmanNoise<3, 1, T>{.Q = res.Q, .R = res.R}, x0, res.P};
+        KalmanFilter from_model{damp::as<T>(sys), design::KalmanNoise<3, 1, T>{.Q = res.Q, .R = res.R}, x0, res.P};
         static_assert(std::is_same_v<decltype(from_model), decltype(from_design)>);
         CHECK(from_design.valid());
         CHECK(from_model.valid());
@@ -1081,7 +1081,7 @@ TEST_SUITE("KalmanFilter on the factor: perfect measurements") {
         auto                  ref = reference_at(kf);
         kf.update(y, C, T{0});
         REQUIRE(kf.last_status() == UpdateStatus::ok);
-        REQUIRE(ref.update(y.template as<double>(), C.template as<double>(), Matrix<1, 1>{0.0}));
+        REQUIRE(ref.update(damp::as<double>(y), damp::as<double>(C), Matrix<1, 1>{0.0}));
         CHECK(all_finite(kf.state()));
         CHECK(all_finite(kf.covariance_factor()));
         CHECK(is_factor(kf.covariance_factor()));
@@ -1107,7 +1107,7 @@ TEST_SUITE("KalmanFilter on the factor: perfect measurements") {
             const Matrix<2, 2, T> R = Matrix<2, 2, T>::diagonal({r0, T{0}});
             kf.update(y, C, R);
             REQUIRE(kf.last_status() == UpdateStatus::ok);
-            REQUIRE(ref.update(y.template as<double>(), C.template as<double>(), R.template as<double>()));
+            REQUIRE(ref.update(damp::as<double>(y), damp::as<double>(C), damp::as<double>(R)));
             CHECK(pin_error<1>(C, kf.state(), y) <= kPinned);
             CHECK(gap_to(kf, ref) <= 64.0);
         }
@@ -1117,7 +1117,7 @@ TEST_SUITE("KalmanFilter on the factor: perfect measurements") {
             const Matrix<2, 2, T> R = Matrix<2, 2, T>::diagonal({T{0}, r1});
             kf.update(y, C, R);
             REQUIRE(kf.last_status() == UpdateStatus::ok);
-            REQUIRE(ref.update(y.template as<double>(), C.template as<double>(), R.template as<double>()));
+            REQUIRE(ref.update(damp::as<double>(y), damp::as<double>(C), damp::as<double>(R)));
             CHECK(pin_error<0>(C, kf.state(), y) <= kPinned);
             CHECK(gap_to(kf, ref) <= 64.0);
         }
@@ -1126,7 +1126,7 @@ TEST_SUITE("KalmanFilter on the factor: perfect measurements") {
             auto ref = reference_at(kf);
             kf.update(y, C, Matrix<2, 2, T>::zeros());
             REQUIRE(kf.last_status() == UpdateStatus::ok);
-            REQUIRE(ref.update(y.template as<double>(), C.template as<double>(), Matrix<2, 2>::zeros()));
+            REQUIRE(ref.update(damp::as<double>(y), damp::as<double>(C), Matrix<2, 2>::zeros()));
             CHECK(pin_error<0>(C, kf.state(), y) <= kPinned);
             CHECK(pin_error<1>(C, kf.state(), y) <= kPinned);
             CHECK(gap_to(kf, ref) <= 128.0); // each row leaves eps of its prior variance, and the rows are correlated: 30.5 measured
@@ -1138,7 +1138,7 @@ TEST_SUITE("KalmanFilter on the factor: perfect measurements") {
             const Matrix<2, 2, T> R{{r0, r0}, {r0, r0}};
             kf.update(y, C, R);
             REQUIRE(kf.last_status() == UpdateStatus::ok);
-            REQUIRE(ref.update(y.template as<double>(), C.template as<double>(), R.template as<double>()));
+            REQUIRE(ref.update(damp::as<double>(y), damp::as<double>(C), damp::as<double>(R)));
             const Matrix<1, 3, T> difference{{C(1, 0) - C(0, 0), C(1, 1) - C(0, 1), C(1, 2) - C(0, 2)}};
             CHECK(pin_error<0>(difference, kf.state(), ColVec<1, T>{y[1] - y[0]}) <= kPinned);
             CHECK(gap_to(kf, ref) <= 64.0);
@@ -1382,7 +1382,7 @@ TEST_SUITE("the square-root covariance kernel") {
         static constexpr auto noise = detail::reading_noise_factor(Matrix<3, 3, double>::diagonal({4.0, 0.0, 9.0}));
         static_assert(noise.valid && noise.scale.perfect_end == 2);
         static_assert(noise.scale.inv_pivot[0] == 0.5 && noise.scale.inv_pivot[1] == 0.0);
-        const auto in_t = noise.template as<T>();
+        const auto in_t = damp::as<T>(noise);
         CHECK(in_t.valid);
         CHECK(in_t.scale.perfect_end == 2);
         CHECK(in_t.scale.inv_pivot[2] == T{1} / T{3});
@@ -1402,14 +1402,14 @@ TEST_SUITE("the square-root covariance kernel") {
                 }
             }
         };
-        const auto check = [&]<bool Trapezoid, size_t N, size_t M>(Matrix<N, N, T> W, Matrix<N, M, T> E) {
-            const Matrix<N, N> Wd = W.template as<double>();
-            const Matrix<N, M> Ed = E.template as<double>();
+        const auto check = [&]<detail::FactorShape Shape, size_t N, size_t M>(Matrix<N, N, T> W, Matrix<N, M, T> E) {
+            const Matrix<N, N> Wd = damp::as<double>(W);
+            const Matrix<N, M> Ed = damp::as<double>(E);
             const Matrix<N, N> expect = Matrix<N, N>(Wd * Wd.t()) + Matrix<N, N>(Ed * Ed.t());
-            detail::triangularize<Trapezoid>(W, E);
+            detail::triangularize<Shape>(W, E);
             CHECK(is_factor(W));
             // Rows of very different sizes: each entry of P to a few eps of its own rows' sizes.
-            const Matrix<N, N> got = detail::covariance_of_factor(W.template as<double>());
+            const Matrix<N, N> got = detail::covariance_of_factor(damp::as<double>(W));
             double             worst = 0.0;
             for (size_t i = 0; i < N; ++i) {
                 for (size_t j = 0; j < N; ++j) {
@@ -1477,9 +1477,9 @@ TEST_SUITE("the square-root covariance kernel") {
         const auto e = static_cast<double>(eps<T>());
         const auto check = [&]<size_t NX, size_t NW>(const Matrix<NX, NW, T>& G, const Matrix<NW, NW, T>& Q) {
             auto                 Gamma = detail::process_noise_factor(G, Q);
-            const Matrix<NX, NW> Gd = G.template as<double>();
-            const Matrix<NX, NX> expect = Gd * Q.template as<double>() * Gd.t();
-            const auto           Gm = Gamma.template as<double>();
+            const Matrix<NX, NW> Gd = damp::as<double>(G);
+            const Matrix<NX, NX> expect = Gd * damp::as<double>(Q) * Gd.t();
+            const auto           Gm = damp::as<double>(Gamma);
             CHECK(gap(Matrix<NX, NX>(Gm * Gm.t()), expect) <= 64.0 * e * largest(expect));
             return Gamma;
         };

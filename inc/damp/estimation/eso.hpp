@@ -593,7 +593,7 @@ public:
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr ESO(const design::ESOResult<NX, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : ESO(result.template as<T>()) {}
+        : ESO(damp::as<T>(result)) {}
 
     /**
      * @brief Constructs the observer from its design, at an estimate of 0.
@@ -619,14 +619,16 @@ public:
     template<typename U, typename S>
         requires(damp::is_same_v<Store, detail::HeldESO<NX, T>>)
     constexpr ESO(const ESO<NX, U, S>& other)
-        : Phi_(detail::dense_of(other.Phi_).template as<T>()),
-          Gamma_(detail::dense_of(other.Gamma_).template as<T>()),
-          L_(detail::dense_of(other.L_).template as<T>()),
-          z_(other.z_.template as<T>()),
-          innov_(other.innov_.template as<T>()),
+        : Phi_(damp::as<T>(detail::dense_of(other.Phi_))),
+          Gamma_(damp::as<T>(detail::dense_of(other.Gamma_))),
+          L_(damp::as<T>(detail::dense_of(other.L_))),
+          z_(damp::as<T>(other.z_)),
+          innov_(damp::as<T>(other.innov_)),
           u_prev_(static_cast<T>(other.u_prev_)),
           last_status_(other.last_status_),
           valid_(other.valid_) {}
+
+    // ---- the tick -----------------------------------------------------------------------
 
     /**
      * @brief Advances the estimate by one period, with the input `u` that the plant receives over it.

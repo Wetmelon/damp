@@ -89,7 +89,7 @@ TEST_SUITE("Relay Autotune Design") {
             design::LimitCycle<double>{.warmup = 3, .measure = 8, .period_tolerance = 0.1},
             design::Timeout<double>{.seconds = 20.0}
         );
-        constexpr auto res_f = res.template as<float>();
+        constexpr auto res_f = damp::as<float>(res);
         static_assert(res_f.success);
         static_assert(res_f.relay.amplitude == 2.5f);
         static_assert(res_f.relay.hysteresis == 0.05f);

@@ -676,6 +676,17 @@ template<size_t NX, size_t NU, typename T = double, typename F, typename H>
 /** @brief MATLAB® spellings of core size-deducing vocabulary (see matrix/concat.hpp). */
 using damp::blkdiag;
 using damp::diag;
+using damp::kron;
+
+/**
+ * @brief MATLAB® spelling of the entry-wise product, damp::hadamard.
+ * @note Compare with MATLAB®'s times(A, B), or A .* B.
+ */
+template<MatrixLike A, MatrixLike B>
+    requires(A::rows() == B::rows() && A::cols() == B::cols() && SamePrecision<typename A::value_type, typename B::value_type>)
+[[nodiscard]] constexpr auto times(const A& a, const B& b) {
+    return damp::hadamard(a, b);
+}
 
 /**
  * @brief Create an identity matrix of size n x n
@@ -912,11 +923,11 @@ template<size_t NI, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
     const damp::optional<damp::array<size_t, NI>>& outputs,
     const Filter&... filter
 ) {
-    design::IntegralAction<Matrix<NI, NI, T>, T, NI> action{.Q = Q_aug.template block<NI, NI>(NX, NX), .reference_weight = T{0}}; // MATLAB's lqi: the integrators alone
+    design::IntegralAction<Matrix<NI, NI, T>, T, NI> action{.Q = mat::block<NI, NI>(Q_aug, NX, NX), .reference_weight = T{0}}; // MATLAB's lqi: the integrators alone
     for (size_t i = 0; i < NI; ++i) {
         action.outputs[i] = outputs ? (*outputs)[i] : NY; // none: out of range, which the design refuses
     }
-    auto res = design::state_feedback(sys, design::LQRCost<NX, NU, T>{.Q = Q_aug.template block<NX, NX>(0, 0), .R = R}, action, filter...);
+    auto res = design::state_feedback(sys, design::LQRCost<NX, NU, T>{.Q = mat::block<NX, NX>(Q_aug, 0, 0), .R = R}, action, filter...);
     if (outputs && !integral_weight_splits<NX, NI>(Q_aug)) {
         res = ::damp::detail::refused<decltype(res)>(design::DesignStatus::bad_weights);
     }

@@ -521,7 +521,7 @@ TEST_SUITE("MPC regulator") {
         const design::KalmanNoise noise{.Q = Matrix<2, 2>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 1e-6};
         const auto                res = design::mpc<20, 5>(kNoisyTwo, two_weighed(), noise, design::TrackedOutputs{}, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}, .walk = 1e-2});
         REQUIRE(res.success);
-        const auto art = res.template as<T>();
+        const auto art = damp::as<T>(res);
         const auto block = art.unconstrained_law(); // state u_prev, in [y_ref; d̂; x̂]
         MPC        held{art};
         MPC        equal{art}; // the preview of equal steps
@@ -535,8 +535,8 @@ TEST_SUITE("MPC regulator") {
         ColVec<2>          x{};
         ColVec<2>          x_calm{};
         for (size_t k = 0; k < 400; ++k) {
-            const ColVec<2, T> y = x.template as<T>();
-            const ColVec<2, T> y_calm = x_calm.template as<T>();
+            const ColVec<2, T> y = damp::as<T>(x);
+            const ColVec<2, T> y_calm = damp::as<T>(x_calm);
             Preview            same{};
             Preview            step{};
             for (size_t j = 0; j < step.size(); ++j) {
@@ -560,10 +560,10 @@ TEST_SUITE("MPC regulator") {
                 law->back_calculate(u); // every law's memory on the input its plant takes
             }
             calm_ahead.back_calculate(u_calm);
-            x = two_step(x, u.template as<double>(), 0.4);
-            x_calm = two_step(x_calm, u_calm.template as<double>());
+            x = two_step(x, damp::as<double>(u), 0.4);
+            x_calm = two_step(x_calm, damp::as<double>(u_calm));
         }
-        const ColVec<2> x_t = (res.target.target_y_ref.template block<2, 2>(0, 0).to_matrix() * r.template as<double>()) + (res.target.target_d.template block<2, 1>(0, 0).to_matrix() * ColVec<1>{0.4});
+        const ColVec<2> x_t = (mat::block<2, 2>(res.target.target_y_ref, 0, 0) * damp::as<double>(r)) + (mat::block<2, 1>(res.target.target_d, 0, 0) * ColVec<1>{0.4});
         const double    rest = (sizeof(T) == 4) ? 2e-3 : 1e-6;
         CHECK(x(1) == doctest::Approx(1.0).epsilon(rest)); // corrected
         CHECK(x(0) == doctest::Approx(x_t(0)).epsilon(rest));

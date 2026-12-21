@@ -80,7 +80,7 @@ double worst_gap(Est& est, KalmanFilter<NX, NU, NY, double, NW, NV, ND>& kf, con
         x_true = (sys.A * x_true) + (sys.B * u);
         ColVec<NY> y = sys.C * x_true;
         y(0) += 0.05 * damp::sin(2.3 * t);
-        const ColVec<NX> x_mhe{est.step(ColVec<NY, S>{y.template as<S>()}, ColVec<NU, S>{u.template as<S>()}).template as<double>()};
+        const ColVec<NX> x_mhe{damp::as<double>(est.step(ColVec<NY, S>{damp::as<S>(y)}, ColVec<NU, S>{damp::as<S>(u)}))};
         kf.predict(u);
         kf.update(y);
         REQUIRE(kf.last_status() == UpdateStatus::ok);
@@ -739,7 +739,7 @@ TEST_CASE_TEMPLATE("A StateLimits' softness is in the state's units: an end that
 
     //! A hard end has no softness to rescale: the range of the limits changes nothing, and no slack is taken.
     for (const double upper : {2.0, 1000.0}) {
-        const auto art = design::mhe<8>(kTank, kTankNoise, design::StateLimits{.states = {0}, .lower = {0.0}, .upper = {upper}, .softness = {.lower = {0.0}, .upper = {0.0}}}).template as<T>();
+        const auto art = damp::as<T>(design::mhe<8>(kTank, kTankNoise, design::StateLimits{.states = {0}, .lower = {0.0}, .upper = {upper}, .softness = {.lower = {0.0}, .upper = {0.0}}}));
         REQUIRE(art.success);
         MHE est{art};
         for (size_t k = 0; k < 40; ++k) {
@@ -815,7 +815,7 @@ TEST_CASE("mhe(plant, Ts, ...) is mhe(discretize(plant, Ts), ...) with the proce
 }
 
 TEST_CASE_TEMPLATE("MHE set_limits moves a bound at run time and refuses one that is not a box", T, double, float) {
-    const auto art = design::mhe<6>(kTank, design::KalmanNoise{.Q = 1e-4, .R = 2.5e-3}, kHardLevel).template as<T>();
+    const auto art = damp::as<T>(design::mhe<6>(kTank, design::KalmanNoise{.Q = 1e-4, .R = 2.5e-3}, kHardLevel));
     REQUIRE(art.success);
     MHE est{art};
     CHECK(est.limits().state.lower(0) == T{0});

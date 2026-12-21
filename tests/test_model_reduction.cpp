@@ -390,13 +390,12 @@ TEST_SUITE("balanced reduction of a model with negligible Hankel singular values
         // The suite's 4th-order cascade: σ = 0.646, 0.0138, 3.7e-6, 2.5e-8 (scipy). In float the
         // trailing σ sit below NX·64·ε·σ₁, which once refused hankel_singular_values and every
         // balanced_reduction.
-        const StateSpace<4, 1, 1, T> sys = StateSpace{
+        const StateSpace<4, 1, 1, T> sys = damp::as<T>(StateSpace{
             .A = Matrix{{-1.0, 0.0, 0.0, 0.0}, {0.0, -2.0, 0.0, 0.0}, {0.0, 0.0, -50.0, 0.0}, {0.0, 0.0, 0.0, -80.0}},
             .B = Matrix{{1.0}, {0.8}, {0.02}, {0.01}},
             .C = Matrix{{1.0, 0.8, 0.02, 0.01}},
-        }
-                                               .template as<T>();
-        const auto hsv = hankel_singular_values(sys);
+        });
+        const auto                   hsv = hankel_singular_values(sys);
         REQUIRE(hsv.has_value());
         CHECK((*hsv)(0) == doctest::Approx(0.646246).epsilon(1e-4));
         CHECK((*hsv)(1) == doctest::Approx(0.0137552).epsilon(1e-3));
@@ -404,8 +403,8 @@ TEST_SUITE("balanced reduction of a model with negligible Hankel singular values
         const auto red = balanced_reduction<2>(sys);
         REQUIRE(red.success);
         CHECK(red.status == DesignStatus::ok);
-        const auto dc_full = cont_dc(sys.template as<double>());
-        const auto dc_red = cont_dc(red.reduced.template as<double>());
+        const auto dc_full = cont_dc(damp::as<double>(sys));
+        const auto dc_red = cont_dc(damp::as<double>(red.reduced));
         CHECK(std::abs(dc_red(0, 0) - dc_full(0, 0)) / std::abs(dc_full(0, 0)) < 0.05);
 
         if constexpr (std::is_same_v<T, float>) {

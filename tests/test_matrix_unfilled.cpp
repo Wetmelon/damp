@@ -154,7 +154,7 @@ TEST_SUITE("Matrix without a zero-fill") {
         }) == 0);
         CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(a.transpose(), [&](size_t i, size_t j) { return a(j, i); }); }) == 0);
         CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(a.conjugate_transpose(), [&](size_t i, size_t j) { return a(j, i); }); }) == 0);
-        CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(a.template reshape<8, 32>(), [&](size_t i, size_t j) { const size_t f = (i * 32) + j; return a(f / kBig, f % kBig); }); }) == 0);
+        CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(mat::reshape<8, 32>(a), [&](size_t i, size_t j) { const size_t f = (i * 32) + j; return a(f / kBig, f % kBig); }); }) == 0);
         CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(a.row_vector(3), [&](size_t, size_t j) { return a(3, j); }); }) == 0);
         CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(a.col_vector(3), [&](size_t i, size_t) { return a(i, 3); }); }) == 0);
     }
@@ -163,9 +163,9 @@ TEST_SUITE("Matrix without a zero-fill") {
         //! A conversion fills through elements_of, and a result of at most 16 entries through
         //! detail::zip_entries at constant indices (kConstantIndexEntries) rather than a loop.
         const auto big = wiggly<kBig, kBig, T>(0.1);
-        CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(big.template as<double>(), [&](size_t i, size_t j) { return big(i, j); }); }) == 0);
+        CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(damp::as<double>(big), [&](size_t i, size_t j) { return big(i, j); }); }) == 0);
         CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(Matrix<kBig, kBig, T>(big.t()), [&](size_t i, size_t j) { return big(j, i); }); }) == 0);
-        CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(Matrix<4, 4, T>(big.template block<4, 4>(2, 3)), [&](size_t i, size_t j) { return big(2 + i, 3 + j); }); }) == 0);
+        CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(Matrix<4, 4, T>(mat::block<4, 4>(big, 2, 3)), [&](size_t i, size_t j) { return big(2 + i, 3 + j); }); }) == 0);
         const auto a3 = wiggly<3, 3, T>(0.2);
         const auto b3 = wiggly<3, 3, T>(0.8);
         const auto a4 = wiggly<4, 4, T>(0.2);

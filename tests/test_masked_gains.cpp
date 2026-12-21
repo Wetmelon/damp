@@ -33,7 +33,7 @@ inline constexpr Matrix kZero{{0.0, 0.0}, {0.0, 0.0}};
 inline constexpr auto kFull = SparsityPattern<3, 4>{}.values(0, 0, 3, 4);
 
 using Held = detail::MaskedOf<kSparse>;
-using Folded = detail::ConstantMasked<kSparse>;
+using Folded = ConstMatrix<kSparse>;
 
 } // namespace
 
@@ -61,9 +61,9 @@ TEST_SUITE("Masked gains") {
         static_assert(Folded::NV == 4 && Held::NV == 5); // the ::Tunable keeps the 1 as a value: a retune may move it
         static_assert(detail::store_holds<Folded, 0, 0>() && !detail::store_holds<Folded, 1, 0>());
         static_assert(detail::store_entry<0, 0>(Folded{}) == 1.0 && detail::store_entry<0, 2>(Folded{}) == 0.5 && detail::store_entry<1, 1>(Folded{}) == 0.0);
-        static_assert(detail::store_holds_any<Folded>() && !detail::store_holds_any<detail::ConstantMasked<kZero>>());
+        static_assert(detail::store_holds_any<Folded>() && !detail::store_holds_any<ConstMatrix<kZero>>());
         static constexpr Matrix kIdentity{{1.0, 0.0}, {0.0, 1.0}};
-        static_assert(detail::ConstantMasked<kIdentity>::NV == 0 && detail::store_holds_any<detail::ConstantMasked<kIdentity>>()); // ones only: no value, still terms
+        static_assert(ConstMatrix<kIdentity>::NV == 0 && detail::store_holds_any<ConstMatrix<kIdentity>>()); // ones only: no value, still terms
     }
 
     TEST_CASE("a store holds the nonzeros, as members or as nothing at all") {
@@ -89,17 +89,17 @@ TEST_SUITE("Masked gains") {
             CHECK(c[i] == doctest::Approx(dense[i]));
         }
         CHECK(a[1] == 0.0); // the row that holds none
-        CHECK(held.to_matrix() == kSparse);
-        CHECK(Folded{}.to_matrix() == kSparse);
+        CHECK(held.dense() == kSparse);
+        CHECK(Folded{}.dense() == kSparse);
         CHECK(held(2, 3) == 3.0);
         CHECK(held(2, 2) == 0.0);
         CHECK(Folded{}(0, 2) == 0.5);
         CHECK(Folded{}(0, 0) == 1.0); // a one the pattern knows
 
         // Constant-evaluated too, the leading block included.
-        constexpr ColVec<2, float> folded = detail::ConstantMasked<kTwoAxis>{} * ColVec{1.0F, 2.0F, 3.0F, 4.0F};
+        constexpr ColVec<2, float> folded = ConstMatrix<kTwoAxis>{} * ColVec{1.0F, 2.0F, 3.0F, 4.0F};
         static_assert(folded[0] == 3.5F && folded[1] == 5.5F);
-        constexpr ColVec<1, float> leading = detail::leading_times<1, 2>(detail::ConstantMasked<kTwoAxis>{}, ColVec{1.0F, 2.0F});
+        constexpr ColVec<1, float> leading = detail::leading_times<1, 2>(ConstMatrix<kTwoAxis>{}, ColVec{1.0F, 2.0F});
         static_assert(leading[0] == 3.5F);
         constexpr ColVec<1, float> leading_held = detail::leading_times<1, 2>(detail::MaskedOf<kTwoAxis>{kTwoAxis}, ColVec{1.0F, 2.0F});
         static_assert(leading_held[0] == 3.5F);

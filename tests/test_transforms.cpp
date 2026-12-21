@@ -187,3 +187,72 @@ TEST_SUITE("Transforms") {
         CHECK(p_dq.q == doctest::Approx(p_ab.q).epsilon(1e-5f));
     }
 }
+
+TEST_SUITE("Transforms") {
+    TEST_CASE_TEMPLATE("Park on a sine and cosine taken once, and on a TurnPhase, agrees with Park on θ", T, float, double) {
+        const T                   alpha = handed_over(static_cast<T>(0.8));
+        const T                   beta = handed_over(static_cast<T>(-0.3));
+        const AlphaBeta<T>        ab{.alpha = alpha, .beta = beta};
+        const DirectQuadrature<T> dq{.d = beta, .q = alpha};
+        const ColVec<3, T>        abc{alpha, beta, -(alpha + beta)};
+        for (const T turns : {static_cast<T>(0.1), static_cast<T>(-0.37), T{0.25}, static_cast<T>(0.49)}) {
+            const auto phase = TurnPhase<T>{handed_over(turns)};
+            const T    theta = phase.to_radians();
+            const auto sc = sincos(theta);
+
+            const auto by_angle = park_transform(ab, theta);
+            const auto by_sc = park_transform(ab, sc);
+            const auto by_phase = park_transform(ab, phase);
+            CHECK(test::within_ulps(by_sc.d, by_angle.d, T{4}, T{1}));
+            CHECK(test::within_ulps(by_sc.q, by_angle.q, T{4}, T{1}));
+            CHECK(test::within_ulps(by_phase.d, by_angle.d, T{16}, T{1})); // sincos_turns against sincos of the rounded radians
+            CHECK(test::within_ulps(by_phase.q, by_angle.q, T{16}, T{1}));
+
+            const auto back = inverse_park_transform(dq, sc);
+            const auto back_angle = inverse_park_transform(dq, theta);
+            const auto back_phase = inverse_park_transform(dq, phase);
+            CHECK(test::within_ulps(back.alpha, back_angle.alpha, T{4}, T{1}));
+            CHECK(test::within_ulps(back_phase.beta, back_angle.beta, T{16}, T{1}));
+
+            const auto fused = clarke_park_transform(abc, sincos_turns(phase));
+            const auto fused_phase = clarke_park_transform(abc, phase);
+            CHECK(test::within_ulps(fused.d, fused_phase.d, T{4}, T{1}));
+            CHECK(test::within_ulps(fused.q, fused_phase.q, T{4}, T{1}));
+            const auto abc_sc = inverse_park_clarke_transform(dq, sincos_turns(phase), T{0.5});
+            const auto abc_phase = inverse_park_clarke_transform(dq, phase, T{0.5});
+            const auto abc_angle = inverse_park_clarke_transform(dq, theta, T{0.5});
+            for (size_t k = 0; k < 3; ++k) {
+                CHECK(test::within_ulps(abc_sc[k], abc_phase[k], T{4}, T{2}));
+                CHECK(test::within_ulps(abc_phase[k], abc_angle[k], T{16}, T{2}));
+            }
+        }
+    }
+
+    TEST_CASE_TEMPLATE("Park takes a named SinCos and refuses bare braces, whose order it cannot check", T, float, double) {
+        static_assert(!park_takes_braces<T>);
+        static_assert(!inverse_park_takes_braces<T>);
+        static_assert(!clarke_park_takes_braces<T>);
+        static_assert(!inverse_park_clarke_takes_braces<T>);
+        static_assert(park_takes_named<T>);
+
+        const T            theta = handed_over(static_cast<T>(0.3));
+        const AlphaBeta<T> ab{.alpha = T{1}, .beta = T{0}};
+        const T            s = std::sin(theta);
+        const T            c = std::cos(theta);
+        const auto         by_hand = park_transform(ab, SinCos<T>{.sin = s, .cos = c});
+        const auto         by_angle = park_transform(ab, theta);
+        CHECK(test::within_ulps(by_hand.d, by_angle.d, T{4}, T{1}));
+        CHECK(test::within_ulps(by_hand.q, by_angle.q, T{4}, T{1}));
+        CHECK(by_hand.q < T{0}); // -sin θ: the d axis leads α by θ
+    }
+
+    TEST_CASE("Park on a TurnPhase is exact at a quarter turn") {
+        const AlphaBeta<float> ab{.alpha = 1.0f, .beta = 0.0f};
+        const auto             dq = park_transform(ab, TurnPhase<float>{0.25f});
+        CHECK(dq.d == 0.0f);
+        CHECK(dq.q == -1.0f);
+        constexpr auto sc = sincos_turns(TurnPhase<double>{0.5});
+        static_assert(sc == SinCos<double>{.sin = 0.0, .cos = -1.0});
+        static_assert(park_transform(AlphaBeta<double>{.alpha = 2.0, .beta = 0.0}, sc) == DirectQuadrature<double>{.d = -2.0, .q = 0.0});
+    }
+}

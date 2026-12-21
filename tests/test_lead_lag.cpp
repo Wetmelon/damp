@@ -502,13 +502,13 @@ TEST_SUITE("Lead-Lag Compensator: the runtime contract") {
                 }
             }
         };
-        lands(LeadLagController<T>{lead.template as<T>()});
-        lands(LeadLagController<T>{lag.template as<T>()});
-        lands(LeadLagController<T, 2>{kLeadLag.template as<T>()});
+        lands(LeadLagController<T>{damp::as<T>(lead)});
+        lands(LeadLagController<T>{damp::as<T>(lag)});
+        lands(LeadLagController<T, 2>{damp::as<T>(kLeadLag)});
 
         // track(u, r, y) is track(u, r − y).
-        LeadLagController<T> a{lag.template as<T>()};
-        LeadLagController<T> b{lag.template as<T>()};
+        LeadLagController<T> a{damp::as<T>(lag)};
+        LeadLagController<T> b{damp::as<T>(lag)};
         a.track(T{1}, T{2}, static_cast<T>(1.5));
         b.track(T{1}, static_cast<T>(0.5));
         CHECK(damp::abs(a.step(T{2}, static_cast<T>(1.5)) - b.step(static_cast<T>(0.5))) <= T{8} * eps<T>());
@@ -533,7 +533,7 @@ TEST_SUITE("Lead-Lag Compensator: the runtime contract") {
     }
 
     TEST_CASE_TEMPLATE("set_limits and set_gains take effect at the next tick; a value out of its domain is refused and changes nothing", T, float, double) {
-        LeadLagController<T, 2> ll{kLeadLag.template as<T>()};
+        LeadLagController<T, 2> ll{damp::as<T>(kLeadLag)};
         REQUIRE(ll.valid());
 
         auto lim = ll.limits();

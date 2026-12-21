@@ -239,7 +239,7 @@ TEST_SUITE("Linearization at an OperatingPoint") {
         static_assert(std::is_same_v<std::remove_cv_t<decltype(no_input)>, design::OperatingPoint<2, 0, 1, T>>);
         CHECK(no_input.y(0) == T{3});
         // A Matrix expression deduces too, and the point is linearize's option as braces are
-        const auto lin = design::linearize(damped_pendulum, design::OperatingPoint{.x = (x0 * T{2}).template as<double>(), .u = u0.template as<double>()});
+        const auto lin = design::linearize(damped_pendulum, design::OperatingPoint{.x = damp::as<double>((x0 * T{2})), .u = damp::as<double>(u0)});
         REQUIRE(lin.success);
         CHECK(lin.operating_point.x(0) == static_cast<double>(x0(0) * T{2}));
     }
@@ -380,7 +380,7 @@ TEST_SUITE("Linearization at an OperatingPoint") {
         // A point held exactly needs none, and an entry of 0 keeps the rounding bound
         CHECK(design::linearize(f, design::OperatingPoint{.x = {theta, T{0}}, .u = {hold}}, design::RestTolerance{.drift = {T{0}, T{0}}}).at_rest());
         // The result converts with its tolerance
-        const auto other = within.template as<double>();
+        const auto other = damp::as<double>(within);
         CHECK(other.rest_tolerance.drift(1) == static_cast<double>(static_cast<T>(2e-2)));
         CHECK(other.at_rest());
     }

@@ -42,7 +42,7 @@ struct [[nodiscard]] ChainResult {
 
     template<typename U>
     [[nodiscard]] constexpr auto as() const {
-        using Converted = ChainResult<U, decltype(outer.template as<U>()), decltype(inner.template as<U>())>;
+        using Converted = ChainResult<U, decltype(damp::as<U>(outer)), decltype(damp::as<U>(inner))>;
         const Converted out = detail::convert<T, U>(*this);
         return out;
     }

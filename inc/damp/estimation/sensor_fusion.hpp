@@ -819,7 +819,7 @@ public:
     constexpr ComplementaryFilter(const design::ComplementaryResult<U, design::ScalarEstimate>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : valid_(detail::design_runs(design.success, design.status, damp::finite_positive(static_cast<T>(design.gains.tau)))) {
         if constexpr (kHeld) {
-            k_.set.gains = design.gains.template as<T>();
+            k_.set.gains = damp::as<T>(design.gains);
         }
     }
 
@@ -896,7 +896,7 @@ public:
     template<typename U>
         requires kHeld
     [[nodiscard]] constexpr bool set_gains(const design::ComplementaryResult<U, design::ScalarEstimate>& result) {
-        return detail::install_redesign(*this, result.template as<T>());
+        return detail::install_redesign(*this, damp::as<T>(result));
     }
 
     /** @brief Returns true when the filter was built from a successful design. */
@@ -1526,10 +1526,10 @@ constexpr void eskf_attitude_predict(
     q_nom = q_nom.integrate_body_rates(omega, dt);
 
     PatternMatrix<kAttitudeTransitionPattern, T> F{};
-    F.template set_block<0, 0>(Matrix<3, 3, T>(skew_sym(omega) * (-dt)));
-    F.template at<0, 3>() = -dt;
-    F.template at<1, 4>() = -dt;
-    F.template at<2, 5>() = -dt;
+    mat::set_block<0, 0>(F, Matrix<3, 3, T>(skew_sym(omega) * (-dt)));
+    mat::at<0, 3>(F) = -dt;
+    mat::at<1, 4>(F) = -dt;
+    mat::at<2, 5>(F) = -dt;
     eskf.predict(F, dt);
 }
 
@@ -1540,7 +1540,7 @@ constexpr void eskf_attitude_inject(ErrorStateKalmanFilter<6, T>& eskf, Quaterni
     q_nom = (q_nom * exp_delta_theta(dth)).normalized();
     b_g_nom = b_g_nom + Vec3<T>{dx[3], dx[4], dx[5]};
     PatternMatrix<kAttitudeResetPattern, T> G_reset{};
-    G_reset.template set_block<0, 0>(attitude_reset_jacobian(dth));
+    mat::set_block<0, 0>(G_reset, attitude_reset_jacobian(dth));
     eskf.reset_error_state(G_reset);
 }
 
@@ -1578,7 +1578,7 @@ constexpr void eskf_apply_field(
         innov[1] = meas[1] - pred[1];
         innov[2] = meas[2] - pred[2];
         PatternMatrix<kAttitudeVectorPattern, T> H{};
-        H.template set_block<0, 0>(skew_sym(pred));
+        mat::set_block<0, 0>(H, skew_sym(pred));
         eskf.update_innovation(innov, H, R);
         if (eskf.last_status() == UpdateStatus::ok) {
             eskf_attitude_inject(eskf, q, b_g_nom);
@@ -1624,9 +1624,9 @@ constexpr void eskf_tick_marg(
     eskf_attitude_predict(eskf, q_nom, b_g_nom, gyro_meas, dt);
 
     if (eskf_accel_gate_ok(accel_meas, g_nav, accel_gate)) {
-        eskf_apply_field(eskf, q_nom, b_g_nom, accel_meas, Vec3<T>{-g_nav[0], -g_nav[1], -g_nav[2]}, Matrix<3, 3, T>(R.template block<3, 3>(0, 0)));
+        eskf_apply_field(eskf, q_nom, b_g_nom, accel_meas, Vec3<T>{-g_nav[0], -g_nav[1], -g_nav[2]}, Matrix<3, 3, T>(mat::block<3, 3>(R, 0, 0)));
     }
-    eskf_apply_field(eskf, q_nom, b_g_nom, mag_meas, m_nav, Matrix<3, 3, T>(R.template block<3, 3>(3, 3)));
+    eskf_apply_field(eskf, q_nom, b_g_nom, mag_meas, m_nav, Matrix<3, 3, T>(mat::block<3, 3>(R, 3, 3)));
 }
 
 } // namespace detail
@@ -1710,16 +1710,16 @@ public:
      * @param design The design, from `design::eskf_imu` or `design::eskf_marg`.
      */
     template<typename U>
-    constexpr ESKFOrientationFilter(const design::ESKFResult<kNdx, kNy, U>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : eskf_(design), R_(design.R.template as<T>()), q_nom_(Quaternion<T>::identity()), b_g_nom_{} {}
+    constexpr ESKFOrientationFilter(const design::ESKFResult<NDX, NY, U>& design) // NOLINT(google-explicit-constructor): assign-from-design
+        : eskf_(design), R_(damp::as<T>(design.R)), q_nom_(Quaternion<T>::identity()), b_g_nom_{} {}
 
     /** @brief Constructs the same filter in another scalar, with its state, gate, and last status. */
     template<typename U>
     constexpr explicit ESKFOrientationFilter(const ESKFOrientationFilter<U, NY>& other)
         : eskf_(other.eskf_),
-          R_(other.R_.template as<T>()),
+          R_(damp::as<T>(other.R_)),
           q_nom_(other.q_nom_),
-          b_g_nom_(other.b_g_nom_.template as<T>()),
+          b_g_nom_(damp::as<T>(other.b_g_nom_)),
           accel_gate_(static_cast<T>(other.accel_gate_)),
           last_status_(other.last_status_) {}
 

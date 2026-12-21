@@ -1068,7 +1068,7 @@ TEST_SUITE("NaN guards") {
         for (const T bad : non_finite<T>()) {
             for (size_t entry = 0; entry < 7; ++entry) {
                 CAPTURE(entry);
-                InsNavigator<T> nav{design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2}).template as<T>(), NavFrame::ENU};
+                InsNavigator<T> nav{damp::as<T>(design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2})), NavFrame::ENU};
                 nav.predict(level, dt);
                 nav.update_position(Vec3<T>{static_cast<T>(0.1), T{0}, T{0}});
                 REQUIRE(nav.last_status() == UpdateStatus::ok);
@@ -1145,7 +1145,7 @@ TEST_SUITE("NaN guards") {
         CHECK(scalar.last_status() == UpdateStatus::refused);
         CHECK(bits_of(scalar.value()) == bits_of(T{1}));
 
-        InsNavigator<T> nav{design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2}).template as<T>(), NavFrame::ENU};
+        InsNavigator<T> nav{damp::as<T>(design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2})), NavFrame::ENU};
         nav.predict({.gyro = gyro, .accel = accel}, dt);
         REQUIRE(nav.last_status() == UpdateStatus::ok);
         const InsState<T> before = nav.state();
@@ -1753,7 +1753,7 @@ TEST_SUITE("NaN guards") {
         constexpr StateSpace plant{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
         const auto           res = design::mpc<10, 4>(plant, design::MPCCost<double, double>{.Qy = 1.0, .Rdu = 0.05}, design::TrackedOutputs{});
         REQUIRE(res.success);
-        MPC law{res.template as<T>()};
+        MPC law{damp::as<T>(res)};
         CHECK(law.set_input_target(static_cast<T>(0.25)));
         const auto              coeffs = design::notch({.center = T{50}, .Q = T{5}}, static_cast<T>(1e-3));
         Biquad<T>               section{coeffs};
@@ -1789,10 +1789,10 @@ TEST_SUITE("NaN guards") {
         REQUIRE(lqg_dist.success);
         REQUIRE(mpc.success);
         REQUIRE(mpc_dist.success);
-        LQI        lq{lqi.template as<T>()};
-        LQG        of{lqg_dist.template as<T>()};
-        MPC        law{mpc.template as<T>()};
-        MPC        of_law{mpc_dist.template as<T>()};
+        LQI        lq{damp::as<T>(lqi)};
+        LQG        of{damp::as<T>(lqg_dist)};
+        MPC        law{damp::as<T>(mpc)};
+        MPC        of_law{damp::as<T>(mpc_dist)};
         const auto lq_before = lq.limits();
         const auto of_before = of.limits();
         const auto mpc_before = law.limits();

@@ -8,6 +8,7 @@
 #include <limits>
 #include <numbers>
 #include <optional>
+#include <type_traits>
 
 #include "damp/math/geometry.hpp"
 #include "damp/matrix/colvec.hpp"
@@ -359,6 +360,15 @@ TEST_SUITE("Cross-conversions") {
         CHECK(e_back.angle1 == doctest::Approx(e_orig.angle1).epsilon(1e-5));
         CHECK(e_back.angle2 == doctest::Approx(e_orig.angle2).epsilon(1e-5));
         CHECK(e_back.angle3 == doctest::Approx(e_orig.angle3).epsilon(1e-5));
+    }
+
+    TEST_CASE("DCM::to_euler defaults to ZYX, as Quaternion::to_euler does") {
+        const auto R = DCM<double>::from_euler(EulerZYX<double>(0.4, 0.1, -0.3));
+        static_assert(std::is_same_v<decltype(R.to_euler()), EulerZYX<double>>);
+        const auto e = R.to_euler();
+        CHECK(e.angle1 == doctest::Approx(0.4).epsilon(1e-12));
+        CHECK(e.angle2 == doctest::Approx(0.1).epsilon(1e-12));
+        CHECK(e.angle3 == doctest::Approx(-0.3).epsilon(1e-12));
     }
 
     TEST_CASE("All representations produce same rotation") {

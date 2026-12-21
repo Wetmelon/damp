@@ -58,10 +58,10 @@ template<size_t NX, size_t NU, size_t NY, typename T>
 
     const Matrix<NX, NX, T> ImMC = Matrix<NX, NX, T>::identity() - (M * C);
     out.A = ImMC * A;
-    out.B.template block<NX, NU>(0, 0) = Matrix<NX, NU, T>((ImMC * B) - (M * D));
-    out.B.template block<NX, NY>(0, NU) = Matrix<NX, NY, T>(out.A * M);
+    mat::block<NX, NU>(out.B, 0, 0) = Matrix<NX, NU, T>((ImMC * B) - (M * D));
+    mat::block<NX, NY>(out.B, 0, NU) = Matrix<NX, NY, T>(out.A * M);
     out.C = Matrix<NX, NX, T>::identity();
-    out.D.template block<NX, NY>(0, NU) = M;
+    mat::block<NX, NY>(out.D, 0, NU) = M;
     return out;
 }
 
@@ -73,9 +73,9 @@ template<size_t NU, size_t NX, size_t NUK, size_t NY, typename T, size_t NW, siz
 [[nodiscard]] constexpr StateSpace<NX, NU, NY, T> commanded_model(const StateSpace<NX, NUK, NY, T, NW, NV>& sys) {
     return StateSpace<NX, NU, NY, T>{
         .A = sys.A,
-        .B = sys.B.template block<NX, NU>(0, 0).to_matrix(),
+        .B = mat::block<NX, NU>(sys.B, 0, 0),
         .C = sys.C,
-        .D = sys.D.template block<NY, NU>(0, 0).to_matrix(),
+        .D = mat::block<NY, NU>(sys.D, 0, 0),
         .Ts = sys.Ts,
     };
 }
@@ -93,15 +93,15 @@ template<size_t NY, size_t NX, size_t NU, size_t NR, size_t NP, typename T>
 ) {
     static_assert(NP == 0 || NP == NU, "The law's memory is the last command, whole.");
     StateSpace<NX + NP, NR + NY, NU, T> out{.Ts = filter.Ts};
-    out.C.template block<NU, NX>(0, 0) = G;
-    out.D.template block<NU, NY>(0, NR) = Matrix<NU, NY, T>(G * filter.D.template block<NX, NY>(0, NU).to_matrix());
+    mat::block<NU, NX>(out.C, 0, 0) = G;
+    mat::block<NU, NY>(out.D, 0, NR) = Matrix<NU, NY, T>(G * mat::block<NX, NY>(filter.D, 0, NU));
     if constexpr (NP > 0) {
-        out.C.template block<NU, NP>(0, NX) = H;
+        mat::block<NU, NP>(out.C, 0, NX) = H;
     }
     if constexpr (NR > 0) {
-        out.D.template block<NU, NR>(0, 0) = F;
+        mat::block<NU, NR>(out.D, 0, 0) = F;
     }
-    const Matrix<NX, NU, T>      Bu = filter.B.template block<NX, NU>(0, 0).to_matrix();
+    const Matrix<NX, NU, T>      Bu = mat::block<NX, NU>(filter.B, 0, 0);
     Matrix<NX, NX + NP, T>       Ax = Bu * out.C;
     const Matrix<NX, NR + NY, T> fed = Bu * out.D;
     for (size_t i = 0; i < NX; ++i) {
@@ -109,16 +109,16 @@ template<size_t NY, size_t NX, size_t NU, size_t NR, size_t NP, typename T>
             Ax(i, j) += filter.A(i, j);
         }
     }
-    out.A.template block<NX, NX + NP>(0, 0) = Ax;
-    out.B.template block<NX, NR + NY>(0, 0) = fed;
+    mat::block<NX, NX + NP>(out.A, 0, 0) = Ax;
+    mat::block<NX, NR + NY>(out.B, 0, 0) = fed;
     for (size_t i = 0; i < NX; ++i) {
         for (size_t j = 0; j < NY; ++j) {
             out.B(i, NR + j) += filter.B(i, NU + j);
         }
     }
     if constexpr (NP > 0) { // u_prev ← u
-        out.A.template block<NP, NX + NP>(NX, 0) = out.C;
-        out.B.template block<NP, NR + NY>(NX, 0) = out.D;
+        mat::block<NP, NX + NP>(out.A, NX, 0) = out.C;
+        mat::block<NP, NR + NY>(out.B, NX, 0) = out.D;
     }
     return out;
 }
@@ -138,19 +138,19 @@ template<size_t NR, size_t NX, size_t NU, size_t NZ, size_t NC, typename T>
     const Matrix<NZ, NX, T>&              S,
     const StateSpace<NC, NR + NZ, NU, T>& law
 ) {
-    const Matrix<NU, NZ, T> Dz = law.D.template block<NU, NZ>(0, NR);
-    const Matrix<NC, NZ, T> Bz = law.B.template block<NC, NZ>(0, NR);
+    const Matrix<NU, NZ, T> Dz = mat::block<NU, NZ>(law.D, 0, NR);
+    const Matrix<NC, NZ, T> Bz = mat::block<NC, NZ>(law.B, 0, NR);
 
     StateSpace<NX + NC, NR, NX, T> out{.Ts = law.Ts};
-    out.A.template block<NX, NX>(0, 0) = Matrix<NX, NX, T>(A + (B * (Dz * S)));
-    out.B.template block<NX, NR>(0, 0) = Matrix<NX, NR, T>(B * law.D.template block<NU, NR>(0, 0).to_matrix());
+    mat::block<NX, NX>(out.A, 0, 0) = Matrix<NX, NX, T>(A + (B * (Dz * S)));
+    mat::block<NX, NR>(out.B, 0, 0) = Matrix<NX, NR, T>(B * mat::block<NU, NR>(law.D, 0, 0));
     if constexpr (NC > 0) {
-        out.A.template block<NX, NC>(0, NX) = Matrix<NX, NC, T>(B * law.C);
-        out.A.template block<NC, NX>(NX, 0) = Matrix<NC, NX, T>(Bz * S);
-        out.A.template block<NC, NC>(NX, NX) = law.A;
-        out.B.template block<NC, NR>(NX, 0) = law.B.template block<NC, NR>(0, 0).to_matrix();
+        mat::block<NX, NC>(out.A, 0, NX) = Matrix<NX, NC, T>(B * law.C);
+        mat::block<NC, NX>(out.A, NX, 0) = Matrix<NC, NX, T>(Bz * S);
+        mat::block<NC, NC>(out.A, NX, NX) = law.A;
+        mat::block<NC, NR>(out.B, NX, 0) = mat::block<NC, NR>(law.B, 0, 0);
     }
-    out.C.template block<NX, NX>(0, 0) = Matrix<NX, NX, T>::identity();
+    mat::block<NX, NX>(out.C, 0, 0) = Matrix<NX, NX, T>::identity();
     return out;
 }
 

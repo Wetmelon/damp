@@ -99,10 +99,10 @@ struct LoopGap {
 template<size_t NR, typename Block, size_t NX, size_t NU, size_t NY, size_t ND>
 StateSpace<NX + NU, NR + ND, NY + NU> closed(const Block& c, const Matrix<NX, NX>& A, const Matrix<NX, NU>& B, const Matrix<NY, NX>& C, const Matrix<NX, ND>& Bd) {
     constexpr size_t     NW = NR + ND;
-    const Matrix<NU, NX> Dx = c.D.template block<NU, NX>(0, NW).to_matrix();
-    const Matrix<NU, NX> Bx = c.B.template block<NU, NX>(0, NW).to_matrix();
-    const Matrix<NU, NW> Dw = c.D.template block<NU, NW>(0, 0).to_matrix();
-    const Matrix<NU, NW> Bw = c.B.template block<NU, NW>(0, 0).to_matrix();
+    const Matrix<NU, NX> Dx = mat::block<NU, NX>(c.D, 0, NW);
+    const Matrix<NU, NX> Bx = mat::block<NU, NX>(c.B, 0, NW);
+    const Matrix<NU, NW> Dw = mat::block<NU, NW>(c.D, 0, 0);
+    const Matrix<NU, NW> Bw = mat::block<NU, NW>(c.B, 0, 0);
     Matrix<NX, NW>       E{}; // d into the plant, after the references
     for (size_t i = 0; i < NX; ++i) {
         for (size_t j = 0; j < ND; ++j) {
@@ -110,16 +110,16 @@ StateSpace<NX + NU, NR + ND, NY + NU> closed(const Block& c, const Matrix<NX, NX
         }
     }
     StateSpace<NX + NU, NW, NY + NU> out{.Ts = c.Ts};
-    out.A.template block<NX, NX>(0, 0) = A + (B * Dx);
-    out.A.template block<NX, NU>(0, NX) = B * c.C;
-    out.A.template block<NU, NX>(NX, 0) = Bx;
-    out.A.template block<NU, NU>(NX, NX) = c.A;
-    out.B.template block<NX, NW>(0, 0) = (B * Dw) + E;
-    out.B.template block<NU, NW>(NX, 0) = Bw;
-    out.C.template block<NY, NX>(0, 0) = C;
-    out.C.template block<NU, NX>(NY, 0) = Dx;
-    out.C.template block<NU, NU>(NY, NX) = c.C;
-    out.D.template block<NU, NW>(NY, 0) = Dw;
+    mat::block<NX, NX>(out.A, 0, 0) = A + (B * Dx);
+    mat::block<NX, NU>(out.A, 0, NX) = B * c.C;
+    mat::block<NU, NX>(out.A, NX, 0) = Bx;
+    mat::block<NU, NU>(out.A, NX, NX) = c.A;
+    mat::block<NX, NW>(out.B, 0, 0) = (B * Dw) + E;
+    mat::block<NU, NW>(out.B, NX, 0) = Bw;
+    mat::block<NY, NX>(out.C, 0, 0) = C;
+    mat::block<NU, NX>(out.C, NY, 0) = Dx;
+    mat::block<NU, NU>(out.C, NY, NX) = c.C;
+    mat::block<NU, NW>(out.D, NY, 0) = Dw;
     return out;
 }
 
@@ -140,36 +140,36 @@ auto through_filter(const Block& c, const Observer& obs, const Matrix<NX, NX>& A
     const Matrix<NF, NX> MC = obs.M * C;
     Matrix<NU, NF>       G{}; // the block's output on ŝ: its x̂ and d̂ columns
     Matrix<NU, NF>       H{}; // and its state's
-    const Matrix<NU, NR> Dr = c.D.template block<NU, NR>(0, 0).to_matrix();
-    const Matrix<NU, NR> Br = c.B.template block<NU, NR>(0, 0).to_matrix();
+    const Matrix<NU, NR> Dr = mat::block<NU, NR>(c.D, 0, 0);
+    const Matrix<NU, NR> Br = mat::block<NU, NR>(c.B, 0, 0);
     for (size_t i = 0; i < NU; ++i) {
-        for (size_t j = 0; j < NDE; ++j) {
-            G(i, NF - NDE + j) = c.D(i, NR + j);
-            H(i, NF - NDE + j) = c.B(i, NR + j);
+        for (size_t j = 0; j < ND; ++j) {
+            G(i, NF - ND + j) = c.D(i, NR + j);
+            H(i, NF - ND + j) = c.B(i, NR + j);
         }
         for (size_t j = 0; j < NXL; ++j) {
-            G(i, j) = c.D(i, NR + NDE + j);
-            H(i, j) = c.B(i, NR + NDE + j);
+            G(i, j) = c.D(i, NR + ND + j);
+            H(i, j) = c.B(i, NR + ND + j);
         }
     }
     StateSpace<NS, NR + NW, NY + NU> out{.Ts = c.Ts};
-    out.A.template block<NX, NX>(0, 0) = A + (B * (G * MC));
-    out.A.template block<NX, NF>(0, NX) = B * (G * Phi);
-    out.A.template block<NX, NU>(0, NX + NF) = B * (c.C + (G * Psi));
-    out.A.template block<NF, NX>(NX, 0) = MC;
-    out.A.template block<NF, NF>(NX, NX) = Phi;
-    out.A.template block<NF, NU>(NX, NX + NF) = Psi;
-    out.A.template block<NU, NX>(NX + NF, 0) = H * MC;
-    out.A.template block<NU, NF>(NX + NF, NX) = H * Phi;
-    out.A.template block<NU, NU>(NX + NF, NX + NF) = c.A + (H * Psi);
-    out.B.template block<NX, NR>(0, 0) = B * Dr;
-    out.B.template block<NX, NW>(0, NR) = E;
-    out.B.template block<NU, NR>(NX + NF, 0) = Br;
-    out.C.template block<NY, NX>(0, 0) = C;
-    out.C.template block<NU, NX>(NY, 0) = G * MC;
-    out.C.template block<NU, NF>(NY, NX) = G * Phi;
-    out.C.template block<NU, NU>(NY, NX + NF) = c.C + (G * Psi);
-    out.D.template block<NU, NR>(NY, 0) = Dr;
+    mat::block<NX, NX>(out.A, 0, 0) = A + (B * (G * MC));
+    mat::block<NX, NF>(out.A, 0, NX) = B * (G * Phi);
+    mat::block<NX, NU>(out.A, 0, NX + NF) = B * (c.C + (G * Psi));
+    mat::block<NF, NX>(out.A, NX, 0) = MC;
+    mat::block<NF, NF>(out.A, NX, NX) = Phi;
+    mat::block<NF, NU>(out.A, NX, NX + NF) = Psi;
+    mat::block<NU, NX>(out.A, NX + NF, 0) = H * MC;
+    mat::block<NU, NF>(out.A, NX + NF, NX) = H * Phi;
+    mat::block<NU, NU>(out.A, NX + NF, NX + NF) = c.A + (H * Psi);
+    mat::block<NX, NR>(out.B, 0, 0) = B * Dr;
+    mat::block<NX, NW>(out.B, 0, NR) = E;
+    mat::block<NU, NR>(out.B, NX + NF, 0) = Br;
+    mat::block<NY, NX>(out.C, 0, 0) = C;
+    mat::block<NU, NX>(out.C, NY, 0) = G * MC;
+    mat::block<NU, NF>(out.C, NY, NX) = G * Phi;
+    mat::block<NU, NU>(out.C, NY, NX + NF) = c.C + (G * Psi);
+    mat::block<NU, NR>(out.D, NY, 0) = Dr;
     return out;
 }
 
@@ -380,7 +380,7 @@ TEST_SUITE("MPC unconstrained law") {
             const auto b = res.unconstrained_law();
             CHECK(within_ulps(b.A, c.A, n, 1.0));
             CHECK(within_ulps(b.D, c.D, n, c.D.norm()));
-            CHECK(within_ulps(res.template as<float>().unconstrained_law().D, c.D.as<float>(), static_cast<float>(n), static_cast<float>(c.D.norm())));
+            CHECK(within_ulps(damp::as<float>(res).unconstrained_law().D, c.D.as<float>(), static_cast<float>(n), static_cast<float>(c.D.norm())));
         };
         same(design::mpc<10, 3>(plant, cost, held, design::ActuatorLimits{.lower = {0.0}, .upper = {40.0}}));
         same(design::mpc<10, 3>(plant, cost, held, design::ActuatorLimits{.lower = {-1000.0}, .upper = {1000.0}}));

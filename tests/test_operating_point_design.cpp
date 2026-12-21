@@ -1444,9 +1444,9 @@ TEST_SUITE("Operating point designs") {
             CHECK(moved.set_operating_point(kOther.as<T>()));                                                     // the plant's: two states and one input, on a model of five and one
             CHECK(within_ulps(moved.state_estimate(), estimate, T{8}, T{1}));                                     // the estimate stays where it is
             static_assert(std::is_same_v<decltype(moved.operating_point()), design::OperatingPoint<2, 1, 1, T>>); // the plant's point, on a model of five states
-            CHECK(within_ulps(moved.operating_point().x, kOther.x.template as<T>(), T{0}));                       // read out as it was given: the plant's x, with no delay state in it
-            CHECK(within_ulps(moved.operating_point().u, kOther.u.template as<T>(), T{0}));
-            CHECK(within_ulps(moved.operating_point().y, kOther.y.template as<T>(), T{0}));
+            CHECK(within_ulps(moved.operating_point().x, damp::as<T>(kOther.x), T{0}));                           // read out as it was given: the plant's x, with no delay state in it
+            CHECK(within_ulps(moved.operating_point().u, damp::as<T>(kOther.u), T{0}));
+            CHECK(within_ulps(moved.operating_point().y, damp::as<T>(kOther.y), T{0}));
             CHECK(within_ulps(moved.operating_point().x, there.operating_point().x, T{0}));
             const auto before = moved.operating_point();
             CHECK_FALSE(moved.set_operating_point(design::OperatingPoint{.x = {runtime_nan<T>(), T{0}}, .u = {T{0}}, .y = {T{0}}}));
@@ -1478,8 +1478,8 @@ TEST_SUITE("Operating point designs") {
         KalmanFilter there{kKfLateThere.as<T>()};
         CHECK(moved.set_operating_point(kOther.as<T>()));
         CHECK(within_ulps(moved.operating_point().x, there.operating_point().x, T{0}));
-        CHECK(within_ulps(moved.operating_point().x, kOther.x.template as<T>(), T{0})); // the plant's, on the recursive filter too
-        moved.reset(there.state(), there.covariance());                                 // reset(x0, P0) absolute, as state() reports it
+        CHECK(within_ulps(moved.operating_point().x, damp::as<T>(kOther.x), T{0})); // the plant's, on the recursive filter too
+        moved.reset(there.state(), there.covariance());                             // reset(x0, P0) absolute, as state() reports it
         for (int k = 0; k < 40; ++k) {
             const ColVec<1, T> y{static_cast<T>(-0.1) + (static_cast<T>(0.01) * static_cast<T>(k))};
             const ColVec<1, T> u{static_cast<T>(-0.5) + (static_cast<T>(0.1) * static_cast<T>(k % 4))};
@@ -1490,7 +1490,7 @@ TEST_SUITE("Operating point designs") {
         static_assert(!moves_point<decltype(FixedGainObserver{kKf})>);
 
         // A law passes its filter the plant's point too: the filter's model takes a measured disturbance after u, and its point is the plant's one input.
-        typename Law<kLqgPush, T>::Dense law{kLqgPush.template as<T>()};
+        typename Law<kLqgPush, T>::Dense law{damp::as<T>(kLqgPush)};
         CHECK(law.set_operating_point(kOther.as<T>()));
         CHECK(within_ulps(law.estimator.operating_point().u, ColVec{static_cast<T>(-0.5)}, T{0}));
         CHECK(law.estimator.set_operating_point(kPoint.as<T>())); // and the filter itself, given the plant's
@@ -1516,8 +1516,8 @@ TEST_SUITE("Operating point designs") {
             check_demand<T>(law, hand, p, filtered, filtered_hand);
         }
         {
-            typename Law<kLqgSpeed, T>::Dense     law{kLqgSpeed.template as<T>()};
-            typename Law<kLqgSpeedHand, T>::Dense hand{kLqgSpeedHand.template as<T>()};
+            typename Law<kLqgSpeed, T>::Dense     law{damp::as<T>(kLqgSpeed)};
+            typename Law<kLqgSpeedHand, T>::Dense hand{damp::as<T>(kLqgSpeedHand)};
             check_demand<T>(law, hand, p, filtered, filtered_hand);
             CHECK(law.limits().demand.lim.upper(0) == static_cast<T>(0.5));
         }
@@ -1545,8 +1545,8 @@ TEST_SUITE("Operating point designs") {
             CHECK(law.limits().demand.lim.upper(0) == static_cast<T>(0.6));
         };
         {
-            typename Law<kLqrSpeed, T>::Dense     law{kLqrSpeed.template as<T>()};
-            typename Law<kLqrSpeedHand, T>::Dense hand{kLqrSpeedHand.template as<T>()};
+            typename Law<kLqrSpeed, T>::Dense     law{damp::as<T>(kLqrSpeed)};
+            typename Law<kLqrSpeedHand, T>::Dense hand{damp::as<T>(kLqrSpeedHand)};
             moved(law, hand);
         }
         {

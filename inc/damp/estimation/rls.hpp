@@ -70,11 +70,11 @@ struct RLSGains {
     T                        memory{damp::numeric_limits<T>::max()}; ///< Memory time constant τ [s], > 0: each update weights the past by λ = exp(−Ts/τ) (default max(): no forgetting, λ = 1)
     damp::type_identity_t<T> p0{T{1}};                               ///< Initial covariance scale in P₀ = p₀·I, > 0 (large = weak prior; default 1); also sets the covariance trace cap tr(P)/NP ≤ p₀
 
-    /** @brief The same gains in another scalar: an unbounded memory stays unbounded. */
+    /** @brief Returns the same gains in another scalar: an unbounded memory stays unbounded. */
     template<typename U>
     [[nodiscard]] constexpr RLSGains<U> as() const {
         static_assert(detail::member_count<RLSGains> == 2, "RLSGains: a member added here needs a line in as<U>()");
-        const auto memory_u = Bounds<1, T>{.lower = ColVec<1, T>{T{0}}, .upper = ColVec<1, T>{memory}}.template as<U>().upper(0); // Bounds::as reads max()/4 and above as unbounded
+        const auto memory_u = damp::as<U>(Bounds<1, T>{.lower = ColVec<1, T>{T{0}}, .upper = ColVec<1, T>{memory}}).upper(0); // Bounds::as reads max()/4 and above as unbounded
         return RLSGains<U>{memory_u, static_cast<U>(p0)};
     }
 };
@@ -195,24 +195,24 @@ struct [[nodiscard]] RLSResult {
     bool                       success{false};                          ///< True when status == DesignStatus::ok
     DesignStatus               status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
-    /** @brief True when the design succeeded (success). */
+    /** @brief Returns true when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /**
-     * @brief The same design in another scalar; refused with invalid_parameter when its tuning does
+     * @brief Returns the same design in another scalar; refused with invalid_parameter when its tuning does
      *        not run in it (rls_tuning_valid: NP·p₀/λ past a narrower scalar's range)
      */
     template<typename U>
-    [[nodiscard]] constexpr RLSResult<NP, damp::remove_const_t<U>> as() const {
+    constexpr RLSResult<NP, damp::remove_const_t<U>> as() const {
         static_assert(detail::member_count<RLSResult> == 7, "RLSResult: a member added here needs a line in as<U>()");
         using out_t = damp::remove_const_t<U>;
         using out_scalar = scalar_type_t<out_t>;
         RLSResult<NP, out_t> out{
-            .gains = gains.template as<out_scalar>(),
+            .gains = damp::as<out_scalar>(gains),
             .lambda = static_cast<out_scalar>(lambda),
             .Ts = static_cast<out_scalar>(Ts),
-            .theta0 = theta0.template as<out_t>(),
-            .limits = limits.template as<out_scalar>(),
+            .theta0 = damp::as<out_t>(theta0),
+            .limits = damp::as<out_scalar>(limits),
         };
         const bool runs = !success || detail::rls_tuning_valid(out.gains, out.Ts, NP);
         return detail::set_status(out, runs ? status : DesignStatus::invalid_parameter);

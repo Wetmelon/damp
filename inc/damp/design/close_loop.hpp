@@ -139,9 +139,9 @@ struct [[nodiscard]] ClosedLoopModel {
     /** @brief The same model in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr auto as() const {
-        using PlantU = decltype(plant.template as<U>());
-        using InnerU = decltype(inner.template as<U>());
-        using PointU = decltype(operating_point.template as<U>());
+        using PlantU = decltype(damp::as<U>(plant));
+        using InnerU = decltype(damp::as<U>(inner));
+        using PointU = decltype(damp::as<U>(operating_point));
         const ClosedLoopModel<PlantU, InnerU, NX, NU, NY, U, PointU> out = detail::convert<T, U>(*this);
         return out;
     }
@@ -292,10 +292,10 @@ template<typename P, typename T, typename R, size_t NZ>
     if constexpr (carries_point<P>()) {
         static_cast<void>(inner);
         static_cast<void>(reads);
-        return plant.operating_point.template as<T>();
+        return damp::as<T>(plant.operating_point);
     } else {
         static_cast<void>(plant);
-        const auto given = inner.operating_point.template as<T>();
+        const auto given = damp::as<T>(law_point(inner));
         auto       op = given;
         if constexpr (InnerLaw<R>::reads_state) {
             static_cast<void>(reads);

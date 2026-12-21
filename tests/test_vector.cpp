@@ -184,7 +184,7 @@ TEST_SUITE("ColVec") {
         ColVec x = {0.0, 1.0, 2.0, 3.0, 4.0, 5.0};
 
         // Read middle triad
-        auto mid = x.template segment<3>(2);
+        auto mid = mat::segment<3>(x, 2);
         CHECK(mid(0, 0) == doctest::Approx(2.0));
         CHECK(mid(1, 0) == doctest::Approx(3.0));
         CHECK(mid(2, 0) == doctest::Approx(4.0));
@@ -199,14 +199,14 @@ TEST_SUITE("ColVec") {
 
         // Owning copy via to_vector
         const ColVec    y = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
-        const ColVec<3> head3 = y.template segment<3>(0).to_vector();
+        const ColVec<3> head3 = mat::segment<3>(y, 0).to_vector();
         CHECK(head3[0] == doctest::Approx(1.0));
         CHECK(head3[1] == doctest::Approx(2.0));
         CHECK(head3[2] == doctest::Approx(3.0));
 
         // Mat3 * segment → usable as MatrixLike product
         const Matrix<3, 3> I = Matrix<3, 3>::identity();
-        const auto         prod = I * y.template segment<3>(3).to_vector();
+        const auto         prod = I * mat::segment<3>(y, 3).to_vector();
         CHECK(prod[0] == doctest::Approx(4.0));
         CHECK(prod[1] == doctest::Approx(5.0));
         CHECK(prod[2] == doctest::Approx(6.0));
@@ -215,7 +215,7 @@ TEST_SUITE("ColVec") {
         // returned object is not a usable constant-expression value).
         constexpr auto sum_mid = []() {
             ColVec     z = {1.0, 2.0, 3.0, 4.0, 5.0};
-            const auto s = z.template segment<2>(1);
+            const auto s = mat::segment<2>(z, 1);
             return s(0, 0) + s(1, 0);
         }();
         CHECK(sum_mid == doctest::Approx(5.0));
@@ -223,10 +223,21 @@ TEST_SUITE("ColVec") {
 
     TEST_CASE("ColVec segment of an rvalue is an owning copy") {
         const auto make = [] { return ColVec{1.0, 2.0, 3.0, 4.0}; };
-        const auto pos = make().template segment<2>(1);
+        const auto pos = mat::segment<2>(make(), 1);
         static_assert(std::is_same_v<std::remove_cv_t<decltype(pos)>, ColVec<2>>);
         CHECK(pos == ColVec{2.0, 3.0});
     }
+}
+
+namespace {
+template<typename V>
+concept Crosses = requires(const V& v) { v.cross(v); };
+} // namespace
+
+TEST_CASE("cross is a member of a 3-vector alone, with no template argument") {
+    static_assert(Crosses<ColVec<3>> && Crosses<RowVec<3, float>>);
+    static_assert(!Crosses<ColVec<2>> && !Crosses<RowVec<4>>);
+    static_assert(ColVec{1.0, 0.0, 0.0}.cross(ColVec{0.0, 1.0, 0.0}) == ColVec{0.0, 0.0, 1.0});
 }
 
 TEST_SUITE("RowVec") {
@@ -295,7 +306,7 @@ TEST_SUITE("RowVec") {
     TEST_CASE("RowVec segment view") {
         RowVec<5> r = {0.0, 1.0, 2.0, 3.0, 4.0};
 
-        auto mid = r.template segment<3>(1);
+        auto mid = mat::segment<3>(r, 1);
         CHECK(mid(0, 0) == doctest::Approx(1.0));
         CHECK(mid(0, 1) == doctest::Approx(2.0));
         CHECK(mid(0, 2) == doctest::Approx(3.0));
@@ -308,9 +319,32 @@ TEST_SUITE("RowVec") {
         CHECK(r[4] == doctest::Approx(4.0));
     }
 
+    TEST_CASE("RowVec has ColVec's size, as, head, and tail, and its array constructors") {
+        static constexpr RowVec r{1.0, 2.0, 3.0, 4.0};
+        static_assert(r.size() == 4);
+        constexpr auto f = r.as<float>();
+        static_assert(std::is_same_v<decltype(f), const RowVec<4, float>>);
+        static_assert(f == RowVec{1.0F, 2.0F, 3.0F, 4.0F});
+        static_assert(RowVec<2>{r.head<2>()} == RowVec{1.0, 2.0});
+        static_assert(RowVec<3>{r.tail<3>()} == RowVec{2.0, 3.0, 4.0});
+        static_assert(std::is_same_v<decltype(RowVec{1.0, 2.0, 3.0}.head<2>()), RowVec<2>>); // a temporary's is a copy
+
+        RowVec<4> w = r;
+        w.head<2>() = RowVec{9.0, 8.0}; // a view, written in place
+        w.tail<1>() = RowVec{7.0};
+        CHECK(w == RowVec{9.0, 8.0, 3.0, 7.0});
+
+        constexpr RowVec a{damp::array<float, 3>{1.0F, 2.0F, 3.0F}};
+        static_assert(std::is_same_v<decltype(a), const RowVec<3, float>>);
+        constexpr float c_array[2] = {5.0F, 6.0F};
+        const RowVec    c{c_array};
+        static_assert(std::is_same_v<decltype(c), const RowVec<2, float>>);
+        CHECK(c[1] == 6.0F);
+    }
+
     TEST_CASE("RowVec segment of an rvalue is an owning copy") {
         const auto make = [] { return RowVec<4>{1.0, 2.0, 3.0, 4.0}; };
-        const auto mid = make().template segment<2>(1);
+        const auto mid = mat::segment<2>(make(), 1);
         static_assert(std::is_same_v<std::remove_cv_t<decltype(mid)>, RowVec<2>>);
         CHECK(mid == RowVec<2>{2.0, 3.0});
     }

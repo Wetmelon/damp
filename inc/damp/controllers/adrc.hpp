@@ -543,7 +543,7 @@ public:
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr ADRCController(const design::ADRCResult<NX, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : ADRCController(result.template as<T>()) {}
+        : ADRCController(damp::as<T>(result)) {}
 
     /**
      * @brief Runs a design of `design::adrc`, with the gains, the limits, and the sample period.
@@ -572,7 +572,9 @@ public:
         : k_(stored(*other.k_.operator->(), *other.k_.operator->())),
           cmd_(other.cmd_, static_cast<T>(other.k_->Ts)),
           eso_(other.eso_),
-          valid_(other.valid_ && Command::admits(other.limits().actuator.template as<T>(), other.limits().actuator_rate.template as<T>())) {}
+          valid_(other.valid_ && Command::admits(damp::as<T>(other.limits().actuator), damp::as<T>(other.limits().actuator_rate))) {}
+
+    // ---- the tick -----------------------------------------------------------------------
 
     /**
      * @brief Runs one tick, the ESO and then the law on its estimate, and returns the command.
@@ -772,8 +774,8 @@ struct law_family<design::ADRCResult<NX, U>> : gain_set_family {
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        constexpr auto set = adrc_gain_set<NX, T, siso_shape_of(Res.limits)>(Res.gains, Res.template as<T>());
-        constexpr bool ok = adrc_inverse_gain(set.b0).has_value() && damp::isfinite(set.Kp) && damp::isfinite(Res.template as<T>().Kd);
+        constexpr auto set = adrc_gain_set<NX, T, siso_shape_of(Res.limits)>(Res.gains, damp::as<T>(Res));
+        constexpr bool ok = adrc_inverse_gain(set.b0).has_value() && damp::isfinite(set.Kp) && damp::isfinite(damp::as<T>(Res).Kd);
         return ok ? damp::optional{set} : damp::nullopt;
     }
 };

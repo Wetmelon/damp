@@ -87,7 +87,7 @@ void check_sandwich(double seed) {
     PatternMatrix<P, double> F{};
     fill(F, seed);
     const Matrix<N, N> S = spd<N>(seed);
-    const Matrix<N, N> dense = F.to_matrix() * S * F.to_matrix().transpose();
+    const Matrix<N, N> dense = F.dense() * S * F.dense().transpose();
     const Matrix<N, N> out = quadratic_form(F, S);
     CHECK(gap(out, dense) <= 1e-12 * (1.0 + dense.norm()));
     for (size_t i = 0; i < N; ++i) {
@@ -141,7 +141,7 @@ TEST_SUITE("PatternMatrix") {
         CHECK(m(0, 1) == 0.0);
         CHECK(m(1, 1) == 2.5);
         CHECK(m(1, 2) == -3.0);
-        CHECK(m.to_matrix()(1, 2) == -3.0);
+        CHECK(m.dense()(1, 2) == -3.0);
         static_assert(std::is_same_v<decltype(m.values), damp::array<double, 2>>);
     }
 
@@ -157,13 +157,13 @@ TEST_SUITE("PatternMatrix") {
     TEST_CASE("its products are the dense ones") {
         PatternMatrix<kLever, double> h{};
         fill(h, 0.3);
-        const Matrix<3, 7> d = h.to_matrix();
+        const Matrix<3, 7> d = h.dense();
         const ColVec       x{1.0, -2.0, 3.0, 0.5, -0.25, 7.0, 0.1};
         CHECK(gap(Matrix<3, 1>(h * x), Matrix<3, 1>(d * x)) <= 1e-13);
         const Matrix<7, 7> s = spd<7>(0.4);
         CHECK(gap(h * s, d * s) <= 1e-13);
         CHECK(gap(times_transpose(s, h), s * d.transpose()) <= 1e-13);
-        CHECK(gap(PatternMatrix<kMissesState, double>{}.to_matrix(), Matrix<2, 5>{}) == 0.0);
+        CHECK(gap(PatternMatrix<kMissesState, double>{}.dense(), Matrix<2, 5>{}) == 0.0);
     }
 
     TEST_CASE("an all-zero row of the pattern gives zero, in a product and a sandwich") {
@@ -194,7 +194,7 @@ TEST_SUITE("PatternMatrix") {
     TEST_CASE("one from a dense matrix takes its values, and fits() checks the zeros and ones the pattern knows") {
         const Matrix<3, 7>                  d{{0.0, 0.0, 1.0, 0.0, 0.0, 0.5, -0.25}, {0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 0.75}, {0.0, 0.0, 0.0, 0.0, 1.0, -1.5, 3.0}};
         const PatternMatrix<kLever, double> h{d};
-        CHECK(gap(h.to_matrix(), d) == 0.0);
+        CHECK(gap(h.dense(), d) == 0.0);
         CHECK(h.at<1, 6>() == 0.75);
         CHECK(PatternMatrix<kLever, double>::fits(d));
         Matrix<3, 7> moved_one = d;
@@ -209,7 +209,7 @@ TEST_SUITE("PatternMatrix") {
 
     TEST_CASE("its values as constants of the type: the same products, in no storage") {
         static constexpr Matrix kF{{1.0, 0.25, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0}, {0.5, 0.0, 0.75, 1.0}, {0.0, 0.0, 0.0, 1.0}};
-        using Constant = detail::ConstantMasked<kF>;
+        using Constant = ConstMatrix<kF>;
         static_assert(std::is_empty_v<Constant> && Constant::constant && Constant::NV == 3);
         static_assert(std::is_same_v<Constant::Pattern, SparsityPattern<4, 4>>);
         const PatternMatrix<detail::pattern_of<kF>, double> held{kF};
@@ -219,7 +219,7 @@ TEST_SUITE("PatternMatrix") {
         CHECK(gap(quadratic_form(Constant{}, s), quadratic_form(held, s)) <= 1e-12 * dense.norm());
         CHECK(gap(Constant{} * s, kF * s) <= 1e-12 * dense.norm());
         CHECK(gap(times_transpose(s, Constant{}), s * kF.transpose()) <= 1e-12 * dense.norm());
-        CHECK(gap(Constant{}.to_matrix(), kF) == 0.0);
+        CHECK(gap(Constant{}.dense(), kF) == 0.0);
         static_assert(Constant{}.at<2, 2>() == 0.75);      // a constant expression
         static_assert(Constant{}.times<1, 1>(2.5) == 2.5); // a one: no multiply
     }
@@ -264,7 +264,7 @@ TEST_SUITE("ESKF on sparse Jacobians") {
             for (size_t i = 0; i < NY; ++i) {
                 innov[i] = std::cos(seed + static_cast<double>(i));
             }
-            const Matrix<NY, N> H_dense = H.to_matrix();
+            const Matrix<NY, N> H_dense = H.dense();
             sparse.update_innovation(innov, H, R);
             REQUIRE(sparse.last_status() == UpdateStatus::ok);
             dense.update_innovation(innov, H_dense, R);
@@ -375,12 +375,12 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
             if constexpr (WithFeedthrough) {
                 sparse.update(y, C, D, R);
                 REQUIRE(sparse.last_status() == UpdateStatus::ok);
-                dense.update(y, C.to_matrix(), D, R);
+                dense.update(y, C.dense(), D, R);
                 REQUIRE(dense.last_status() == UpdateStatus::ok);
             } else {
                 sparse.update(y, C, R);
                 REQUIRE(sparse.last_status() == UpdateStatus::ok);
-                dense.update(y, C.to_matrix(), R);
+                dense.update(y, C.dense(), R);
                 REQUIRE(dense.last_status() == UpdateStatus::ok);
             }
             worst = std::fmax(worst, gap(sparse.covariance(), dense.covariance()));
@@ -448,8 +448,8 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
     };
 
     struct ReadingDense {
-        [[nodiscard]] ColVec<2>                    operator()(const ColVec<4>& x, const ColVec<1>& u) const { return ReadingOnPattern{}(x, u); }
-        [[nodiscard]] MeasurementJacobian<4, 1, 2> jacobian(const ColVec<4>& x, const ColVec<1>& u) const { return {.C = ReadingOnPattern{}.jacobian(x, u).to_matrix()}; }
+        ColVec<2>                                  operator()(const ColVec<4>& x, const ColVec<1>& u) const { return ReadingOnPattern{}(x, u); }
+        [[nodiscard]] MeasurementJacobian<4, 1, 2> jacobian(const ColVec<4>& x, const ColVec<1>& u) const { return {.C = ReadingOnPattern{}.jacobian(x, u).dense()}; }
     };
 
     static_assert(PatternMeasurement<ReadingOnPattern, 4, 1, 2, double>);
@@ -483,7 +483,7 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
         const ColVec x{0.4, -0.1, 2.0, 0.3};
         const ColVec u{0.5};
         const auto   J = detail::measurement_jacobian<4, 1, 2, double>(ReadingOnPattern{}, x, u, 1e-6);
-        CHECK(gap(J.C, ReadingOnPattern{}.jacobian(x, u).to_matrix()) == 0.0);
+        CHECK(gap(J.C, ReadingOnPattern{}.jacobian(x, u).dense()) == 0.0);
         CHECK(gap(J.D, Matrix<2, 1>{}) == 0.0); // h does not read u
     }
 }

@@ -103,7 +103,7 @@ double worst_gap(Est& est, KalmanFilter<NX, NU, NY, double, NW, NV, ND>& kf, con
         x_true = (sys.A * x_true) + (sys.B * u);
         ColVec<NY> y = sys.C * x_true;
         y(0) += 0.05 * damp::sin(2.3 * t);
-        const ColVec<NX> x_mhe{est.step(ColVec<NY, S>{y.template as<S>()}, ColVec<NU, S>{u.template as<S>()}).template as<double>()};
+        const ColVec<NX> x_mhe{damp::as<double>(est.step(ColVec<NY, S>{damp::as<S>(y)}, ColVec<NU, S>{damp::as<S>(u)}))};
         kf.predict(u);
         kf.update(y);
         REQUIRE(kf.last_status() == UpdateStatus::ok);
@@ -182,7 +182,7 @@ TEST_CASE("An MHE with a late reading of any delay deploys in float, its estimat
             const auto run = [&](const auto&... arrival) {
                 const auto art = design::mhe<12>(plant, kTs, noise, late, opts..., arrival...);
                 REQUIRE(art.success);
-                const auto art_f = art.template as<float>();
+                const auto art_f = damp::as<float>(art);
                 REQUIRE(art_f.status == design::DesignStatus::ok);
                 MHE          est{art};
                 MHE          est_f{art_f};
@@ -343,10 +343,10 @@ TEST_CASE_TEMPLATE("The window's factor solves on its Hessian, whichever window 
             CHECK(x(i) == T{0}); // no sample there
         }
         //! forward and backward are a factor's: ‖G⁻¹b‖² = bᵀH⁻¹b.
-        const ColVec<Art::NZ, T> y = G.forward(rhs);
+        const ColVec<Art::NZ1, T> y = G.forward(rhs);
         CHECK(y.dot(y) == doctest::Approx(static_cast<double>(rhs.dot(x))).epsilon((sizeof(T) == 4) ? 1e-3 : 1e-10));
     }
-    CHECK(art.template as<double>().hessian().norm() == doctest::Approx(static_cast<double>(art.hessian().norm())));
+    CHECK(damp::as<double>(art).hessian().norm() == doctest::Approx(static_cast<double>(art.hessian().norm())));
 }
 
 TEST_CASE("A RecursiveArrival from P∞ is the steady-state estimator, to rounding") {
@@ -386,12 +386,12 @@ TEST_CASE_TEMPLATE("The window grows from the first sample: with no limit active
     //! start full of copies of the first sample, counted nine times.
     const ColVec<2, T>    x0{static_cast<T>(0.4), static_cast<T>(-0.3)};
     const Matrix<2, 2, T> P0{{static_cast<T>(0.5), static_cast<T>(0.1)}, {static_cast<T>(0.1), static_cast<T>(0.3)}};
-    const auto            filter = design::kalman(kCart, kTs, kCartNoise).template as<T>();
+    const auto            filter = damp::as<T>(design::kalman(kCart, kTs, kCartNoise));
     const double          tol = (sizeof(T) == 4) ? 2e-3 : 1e-6; // the window's δ, and in float its Hessian's condition
     for (const bool predict_first : {true, false}) {
         CAPTURE(predict_first);
-        MHE               steady{design::mhe<8>(kCart, kTs, kCartNoise).template as<T>()};
-        MHE               recursive{design::mhe<8>(kCart, kTs, kCartNoise, design::RecursiveArrival{}).template as<T>()};
+        MHE               steady{damp::as<T>(design::mhe<8>(kCart, kTs, kCartNoise))};
+        MHE               recursive{damp::as<T>(design::mhe<8>(kCart, kTs, kCartNoise, design::RecursiveArrival{}))};
         FixedGainObserver observer{filter};
         KalmanFilter      kf{filter};
         steady.reset(x0);
@@ -454,8 +454,8 @@ TEST_CASE_TEMPLATE("A RecursiveArrival from an uncertain prior takes the reading
     //! model is trusted far more than the sensor (σ = 0.001 a tick against 0.05), so P∞ is small
     //! and its inverse holds a guess hard.
     const design::KalmanNoise<1, 1> trusted{.Q = 1e-6, .R = 2.5e-3};
-    MHE                             a{design::mhe<8>(kTank, trusted).template as<T>()};
-    MHE                             b{design::mhe<8>(kTank, trusted, design::RecursiveArrival{}).template as<T>()};
+    MHE                             a{damp::as<T>(design::mhe<8>(kTank, trusted))};
+    MHE                             b{damp::as<T>(design::mhe<8>(kTank, trusted, design::RecursiveArrival{}))};
     const Matrix<1, 1, T>           unsure{{T{1}}};
     CHECK_FALSE(a.reset(ColVec<1, T>{T{0}}, unsure)); // a steady-state arrival takes no P₀: its weight is P∞⁻¹
     REQUIRE(b.reset(ColVec<1, T>{T{0}}, unsure));
@@ -499,7 +499,7 @@ TEST_CASE_TEMPLATE("reset(x0) restarts an MHE mid-run: the window forgotten, as 
     for (const bool recursive : {false, true}) {
         CAPTURE(recursive);
         const design::KalmanNoise<1, 1> trusted{.Q = 1e-6, .R = 2.5e-3};
-        MHE                             a{recursive ? design::mhe<8>(kTank, trusted, design::RecursiveArrival{}).template as<T>() : design::mhe<8>(kTank, trusted).template as<T>()};
+        MHE                             a{recursive ? damp::as<T>(design::mhe<8>(kTank, trusted, design::RecursiveArrival{})) : damp::as<T>(design::mhe<8>(kTank, trusted))};
         MHE                             b = a;
         for (size_t k = 0; k < 40; ++k) {
             a.step(ColVec{static_cast<T>(0.6)}, ColVec{static_cast<T>(0.6)});
@@ -522,8 +522,8 @@ TEST_CASE_TEMPLATE("reset(x0) restarts an MHE mid-run: the window forgotten, as 
 TEST_CASE_TEMPLATE("The arrival step refuses a reading or an input that is not finite, and the estimator recovers once it leaves the window", T, double, float) {
     for (const bool recursive : {false, true}) {
         CAPTURE(recursive);
-        const auto art = recursive ? design::mhe<8>(kTank, kTankNoise, kSoftLevel, design::RecursiveArrival{}).template as<T>()
-                                   : design::mhe<8>(kTank, kTankNoise, kSoftLevel).template as<T>();
+        const auto art = recursive ? damp::as<T>(design::mhe<8>(kTank, kTankNoise, kSoftLevel, design::RecursiveArrival{}))
+                                   : damp::as<T>(design::mhe<8>(kTank, kTankNoise, kSoftLevel));
         REQUIRE(art.success);
         MHE est{art};
         MHE twin{art}; // the same samples, the bad ones replaced by good ones: the reference
@@ -558,7 +558,7 @@ TEST_CASE_TEMPLATE("The arrival step refuses a reading or an input that is not f
     }
 
     //! A P₀ that is not a covariance is refused, and nothing changes.
-    MHE        est{design::mhe<8>(kTank, kTankNoise, design::RecursiveArrival{}).template as<T>()};
+    MHE        est{damp::as<T>(design::mhe<8>(kTank, kTankNoise, design::RecursiveArrival{}))};
     const auto before = est.arrival_covariance();
     CHECK_FALSE(est.reset(ColVec<1, T>{T{1}}, Matrix<1, 1, T>{{runtime_nan<T>()}}));
     CHECK_FALSE(est.reset(ColVec<1, T>{T{1}}, Matrix<1, 1, T>{{runtime_inf<T>()}}));
@@ -637,7 +637,7 @@ TEST_CASE_TEMPLATE("An offset-free MHE is design::kalman's filter on [x; d] with
     const double    band = static_cast<double>(damp::sqrt(eps<T>()));
     const ColVec<3> load{0.1, 0.0, 0.4};
     {
-        MHE          est{art.template as<T>()};
+        MHE          est{damp::as<T>(art)};
         KalmanFilter kf{kf_design};
         CHECK(worst_gap(est, kf, load, kSettle) < band);
         CHECK(damp::abs(static_cast<double>(est.disturbance_estimate()(0)) - 0.4) < 0.05); // offset-free: d̂ finds the load
@@ -652,7 +652,7 @@ TEST_CASE_TEMPLATE("An offset-free MHE is design::kalman's filter on [x; d] with
         //! A RecursiveArrival from P∞ is the steady-state estimator, to rounding: the same filter.
         const auto recursive = design::mhe<20>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, design::RecursiveArrival{});
         REQUIRE(recursive.success);
-        MHE          est{recursive.template as<T>()};
+        MHE          est{damp::as<T>(recursive)};
         KalmanFilter kf{kf_design};
         CHECK(worst_gap(est, kf, load, kSettle) < band);
     }
@@ -876,7 +876,7 @@ TEST_CASE("An offset-free MHE's update and predict are step split, and predict h
 }
 
 TEST_CASE_TEMPLATE("A restart forgets the window's inputs too: its states read the delay states a new estimator's do (#494)", T, double, float) {
-    const auto art = design::mhe<4>(kCart, kTs, kCartNoise, design::InputDelay{0.05}).template as<T>();
+    const auto art = damp::as<T>(design::mhe<4>(kCart, kTs, kCartNoise, design::InputDelay{0.05}));
     REQUIRE(art.success);
     MHE       est{art};
     const MHE fresh{art};
@@ -894,7 +894,7 @@ TEST_CASE_TEMPLATE("reset(x0, P0) tests P0 on the window it starts, so a restart
     constexpr bool            kFloat = sizeof(T) == 4;
     const T                   loose = static_cast<T>(kFloat ? 1e5 : 1e10);
     const StateSpace<2, 1, 1> cart{.A = kCart.A, .B = kCart.B, .C = {{1.0, 0.5}}};
-    const auto                art = design::mhe<6>(cart, kTs, design::KalmanNoise<2, 1>{.Q = kCartNoise.Q, .R = kFloat ? 1e-4 : 1e-8}, design::RecursiveArrival{}).template as<T>();
+    const auto                art = damp::as<T>(design::mhe<6>(cart, kTs, design::KalmanNoise<2, 1>{.Q = kCartNoise.Q, .R = kFloat ? 1e-4 : 1e-8}, design::RecursiveArrival{}));
     REQUIRE(art.success);
     const ColVec<2, T>    guess{T{1}, T{0}};
     const Matrix<2, 2, T> P0{{loose, T{0}}, {T{0}, loose}};
@@ -928,11 +928,11 @@ TEST_CASE_TEMPLATE("A growing window gives the Kalman filter's estimate from a l
             CAPTURE(q);
             const design::KalmanNoise<2, 1> trusted{.Q = {{0.01 * q, 0.0}, {0.0, q}}, .R = 1.0};
             const Matrix<2, 2, T>           P0{{loose, T{0}}, {T{0}, loose}};
-            MHE                             est{design::mhe<6>(kCart, kTs, trusted, design::RecursiveArrival{}).template as<T>()};
+            MHE                             est{damp::as<T>(design::mhe<6>(kCart, kTs, trusted, design::RecursiveArrival{}))};
             KalmanFilter                    kf{design::kalman(kCart, kTs, trusted)};
             REQUIRE(est.valid());
             REQUIRE(est.reset(ColVec<2, T>{T{1}, T{0}}, P0));
-            kf.reset(ColVec<2>{1.0, 0.0}, P0.template as<double>());
+            kf.reset(ColVec<2>{1.0, 0.0}, damp::as<double>(P0));
             for (size_t k = 0; k < 40; ++k) {
                 CAPTURE(k);
                 const double y = 3.0 + noise(k); // the cart at rest at 3, seeded at 1
@@ -940,7 +940,7 @@ TEST_CASE_TEMPLATE("A growing window gives the Kalman filter's estimate from a l
                 est.step(ColVec<1, T>{static_cast<T>(y)}, ColVec<1, T>{static_cast<T>(u)});
                 kf.step(ColVec<1>{y}, ColVec<1>{u});
                 CHECK(est.last_status() == UpdateStatus::ok);
-                CHECK((est.state().template as<double>() - kf.state()).norm() < ((sizeof(T) == 4) ? 1e-2 : 1e-4));
+                CHECK((damp::as<double>(est.state()) - kf.state()).norm() < ((sizeof(T) == 4) ? 1e-2 : 1e-4));
             }
         }
     }
@@ -948,7 +948,7 @@ TEST_CASE_TEMPLATE("A growing window gives the Kalman filter's estimate from a l
 
 TEST_CASE_TEMPLATE("The first sample's input that is not finite is refused, and last_arrival_status() says so (#494)", T, double, float) {
     for (const bool recursive : {false, true}) {
-        MHE est{recursive ? design::mhe<8>(kTank, kTankNoise, design::RecursiveArrival{}).template as<T>() : design::mhe<8>(kTank, kTankNoise).template as<T>()};
+        MHE est{recursive ? damp::as<T>(design::mhe<8>(kTank, kTankNoise, design::RecursiveArrival{})) : damp::as<T>(design::mhe<8>(kTank, kTankNoise))};
         est.step(ColVec{static_cast<T>(0.4)}, ColVec<1, T>{runtime_nan<T>()});
         CHECK(est.last_arrival_status() == UpdateStatus::refused);
         est.reset();

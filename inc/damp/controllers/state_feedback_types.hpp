@@ -814,22 +814,22 @@ private:
      */
     [[nodiscard]] constexpr StateSpace<NI, kReferences + NXL, NU, T> integral_ss() const {
         const T                          h = integral.step;
-        const Matrix<NU, NI, T>          Cc = -K.template block<NU, NI>(0, NXL);
+        const Matrix<NU, NI, T>          Cc = -mat::block<NU, NI>(K, 0, NXL);
         Matrix<NU, kReferences + NXL, T> Dc{};
-        Dc.template block<NU, NXL>(0, kReferences) = -K.template block<NU, NXL>(0, 0);
+        mat::block<NU, NXL>(Dc, 0, kReferences) = -mat::block<NU, NXL>(K, 0, 0);
         if constexpr (NZ > 0) {
-            Dc.template block<NU, kReferences>(0, 0) = reference_gain(); // y_ref's feedforward
+            mat::block<NU, kReferences>(Dc, 0, 0) = reference_gain(); // y_ref's feedforward
         }
         Matrix<NI, kReferences + NXL, T> Bc{};
-        Bc.template block<NI, kReferences>(0, 0) = integrated_map() * h;
-        Bc.template block<NI, NXL>(0, kReferences) = -integral.Ci_x * h;
+        mat::block<NI, kReferences>(Bc, 0, 0) = integrated_map() * h;
+        mat::block<NI, NXL>(Bc, 0, kReferences) = -integral.Ci_x * h;
         const Matrix<NI, NU, T> hCiD = integral.Ci_u * h;
         const Matrix<NI, NI, T> Ac = Matrix<NI, NI, T>::identity() - (hCiD * Cc);
         return {.A = Ac, .B = Matrix<NI, kReferences + NXL, T>(Bc - (hCiD * Dc)), .C = Cc, .D = Dc, .Ts = Ts};
     }
 
     /** @brief The integrators' references as a map of y_ref: a 1 per row at its entry (integrated_entries), or y_ref itself, one integrator per reference. */
-    [[nodiscard]] constexpr Matrix<NI, kReferences, T> integrated_map() const {
+    constexpr Matrix<NI, kReferences, T> integrated_map() const {
         if constexpr (kSelected) {
             Matrix<NI, kReferences, T> map{};
             for (size_t i = 0; i < NI; ++i) {
@@ -891,34 +891,34 @@ private:
         const T                 h = integral.step;
 
         Matrix<NS, NS, T> Ac{};
-        Ac.template block<NF, NF>(0, 0) = AmBKx * ImMC;
-        Ac.template block<NF, NI>(0, NF) = -(sys.B * Ki);
-        Ac.template block<NF, NU>(0, NF + NI) = -(AmBKx * MD);
-        Ac.template block<NI, NI>(NF, NF) = Matrix<NI, NI, T>::identity();
-        Ac.template block<NU, NF>(NF + NI, 0) = -KxImMC;
-        Ac.template block<NU, NI>(NF + NI, NF) = -Ki;
-        Ac.template block<NU, NU>(NF + NI, NF + NI) = Kx * MD;
+        mat::block<NF, NF>(Ac, 0, 0) = AmBKx * ImMC;
+        mat::block<NF, NI>(Ac, 0, NF) = -(sys.B * Ki);
+        mat::block<NF, NU>(Ac, 0, NF + NI) = -(AmBKx * MD);
+        mat::block<NI, NI>(Ac, NF, NF) = Matrix<NI, NI, T>::identity();
+        mat::block<NU, NF>(Ac, NF + NI, 0) = -KxImMC;
+        mat::block<NU, NI>(Ac, NF + NI, NF) = -Ki;
+        mat::block<NU, NU>(Ac, NF + NI, NF + NI) = Kx * MD;
         Matrix<NS, kReferences + NY, T> Bc{};
-        Bc.template block<NI, kReferences>(NF, 0) = integrated_map() * h;
-        Bc.template block<NF, NY>(0, kReferences) = AmBKx * M;
-        Bc.template block<NI, NY>(NF, kReferences) = -integral.Ci * h;
-        Bc.template block<NU, NY>(NF + NI, kReferences) = -KxM;
+        mat::block<NI, kReferences>(Bc, NF, 0) = integrated_map() * h;
+        mat::block<NF, NY>(Bc, 0, kReferences) = AmBKx * M;
+        mat::block<NI, NY>(Bc, NF, kReferences) = -integral.Ci * h;
+        mat::block<NU, NY>(Bc, NF + NI, kReferences) = -KxM;
         Matrix<NU, NS, T> Cc{};
-        Cc.template block<NU, NF>(0, 0) = -KxImMC;
-        Cc.template block<NU, NI>(0, NF) = -Ki;
-        Cc.template block<NU, NU>(0, NF + NI) = Kx * MD;
+        mat::block<NU, NF>(Cc, 0, 0) = -KxImMC;
+        mat::block<NU, NI>(Cc, 0, NF) = -Ki;
+        mat::block<NU, NU>(Cc, 0, NF + NI) = Kx * MD;
         Matrix<NU, kReferences + NY, T> Dc{};
-        Dc.template block<NU, NY>(0, kReferences) = -KxM;
+        mat::block<NU, NY>(Dc, 0, kReferences) = -KxM;
         if constexpr (NZ > 0) { // y_ref's feedforward, in the command and so in x̂ and the input remembered
             const Matrix<NU, NZ, T> Nr = reference_gain();
-            Dc.template block<NU, kReferences>(0, 0) = Nr;
-            Bc.template block<NF, kReferences>(0, 0) = sys.B * Nr;
-            Bc.template block<NU, kReferences>(NF + NI, 0) = Nr;
+            mat::block<NU, kReferences>(Dc, 0, 0) = Nr;
+            mat::block<NF, kReferences>(Bc, 0, 0) = sys.B * Nr;
+            mat::block<NU, kReferences>(Bc, NF + NI, 0) = Nr;
         }
         //! ξ ← ξ + h·(y_ref − Ci·y + Ci·D·u_prev − Ci·D·u): the measurement less the feedthrough of the
         //! input it was taken under, then the feedthrough of the input the law applies, u = C_c s + D_c [y_ref; y].
         const Matrix<NI, NU, T> hCiD = integral.Ci_u * h;
-        Ac.template block<NI, NU>(NF, NF + NI) = hCiD;
+        mat::block<NI, NU>(Ac, NF, NF + NI) = hCiD;
         const Matrix<NI, NS, T>               fed_a = hCiD * Cc;
         const Matrix<NI, kReferences + NY, T> fed_b = hCiD * Dc;
         for (size_t i = 0; i < NI; ++i) {

@@ -297,7 +297,7 @@ public:
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr SMCController(const design::SMCResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : SMCController(result.template as<T>()) {}
+        : SMCController(damp::as<T>(result)) {}
 
     /**
      * @brief Runs a design of `design::smc`, with the gains, the limits, and the sample period.
@@ -326,9 +326,11 @@ public:
         : cmd_(other.cmd_, static_cast<T>(other.sample_time())),
           e_prev_(static_cast<T>(other.e_prev_)),
           first_(other.first_) {
-        valid_ = other.valid_ && Command::admits(other.limits().actuator.template as<T>(), other.limits().actuator_rate.template as<T>())
-              && take(other.gains().template as<T>(), static_cast<T>(other.sample_time()));
+        valid_ = other.valid_ && Command::admits(damp::as<T>(other.limits().actuator), damp::as<T>(other.limits().actuator_rate))
+              && take(damp::as<T>(other.gains()), static_cast<T>(other.sample_time()));
     }
+
+    // ---- the tick -----------------------------------------------------------------------
 
     /**
      * @brief Runs one tick and returns the command.
@@ -511,8 +513,8 @@ struct law_family<design::SMCResult<U>> : gain_set_family {
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        constexpr auto d = Res.template as<T>();
-        return smc_gain_set<(Res.gains.phi != U{0}), siso_shape_of(Res.limits)>(d.gains.lambda, d.gains.k, d.gains.b0, d.gains.phi, d.Ts);
+        constexpr auto d = damp::as<T>(Res);
+        return smc_gain_set<part_if(Res.gains.phi != U{0}, SmcParts::layer), siso_shape_of(Res.limits)>(d.gains.lambda, d.gains.k, d.gains.b0, d.gains.phi, d.Ts);
     }
 };
 

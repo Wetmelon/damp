@@ -445,25 +445,25 @@ struct [[nodiscard]] MPCArtifacts {
     [[nodiscard]] constexpr as_t<U> as() const {
         static_assert(detail::member_count<MPCArtifacts> == 25, "MPCArtifacts: a member added here needs a line in as<U>()");
         as_t<U> out{
-            .H = H.template as<U>(),
-            .F_x = F_x.template as<U>(),
-            .F_r = F_r.template as<U>(),
-            .F_ut = F_ut.template as<U>(),
-            .A_con = A_con.template as<U>(),
-            .b_bound = b_bound.template as<U>(),
-            .B_map = B_map.template as<U>(),
-            .C = C.template as<U>(),
-            .Cd = Cd.template as<U>(),
-            .scale_u = ColVec<NU, U>{scale_u.template as<U>()},
-            .scale_y = ColVec<NY, U>{scale_y.template as<U>()},
-            .scale_x = ColVec<NXC, U>{scale_x.template as<U>()},
+            .H = damp::as<U>(H),
+            .F_x = damp::as<U>(F_x),
+            .F_r = damp::as<U>(F_r),
+            .F_ut = damp::as<U>(F_ut),
+            .A_con = damp::as<U>(A_con),
+            .b_bound = damp::as<U>(b_bound),
+            .B_map = damp::as<U>(B_map),
+            .C = damp::as<U>(C),
+            .Cd = damp::as<U>(Cd),
+            .scale_u = ColVec<S.nu, U>{damp::as<U>(scale_u)},
+            .scale_y = ColVec<S.ny, U>{damp::as<U>(scale_y)},
+            .scale_x = ColVec<S.nxc, U>{damp::as<U>(scale_x)},
             .scale_slack = static_cast<U>(scale_slack),
-            .constraints = constraints.template as<U>(),
+            .constraints = damp::as<U>(constraints),
             .max_qp_iterations = max_qp_iterations,
-            .P = P.template as<U>(),
-            .K_terminal = K_terminal.template as<U>(),
-            .G_terminal = G_terminal.template as<U>(),
-            .G_terminal_target = G_terminal_target.template as<U>(),
+            .P = damp::as<U>(P),
+            .K_terminal = damp::as<U>(K_terminal),
+            .G_terminal = damp::as<U>(G_terminal),
+            .G_terminal_target = damp::as<U>(G_terminal_target),
             .h_terminal = detail::convert_bounds<U>(h_terminal),
             .n_terminal = n_terminal,
             .terminal = terminal,
@@ -804,9 +804,9 @@ struct [[nodiscard]] MPCResult {
             constexpr size_t  NF = damp::remove_cvref_t<decltype(sys.A)>::rows();
             constexpr size_t  NY = damp::remove_cvref_t<decltype(sys.C)>::rows();
             Matrix<NU, NF, T> G{}; // on [x; late readings; d̂]
-            G.template block<NU, NXL>(0, 0) = Gx;
+            mat::block<NU, NXL>(G, 0, 0) = Gx;
             if constexpr (ND > 0) {
-                G.template block<NU, ND>(0, NF - ND) = law.B.template block<NU, ND>(0, NH).to_matrix();
+                mat::block<NU, ND>(G, 0, NF - ND) = mat::block<NU, ND>(law.B, 0, NZ);
             }
             return detail::estimator_law<NY>(detail::current_estimator(sys.A, sys.B, sys.C, sys.D, observer.M, law.Ts), G, F, law.A);
         }

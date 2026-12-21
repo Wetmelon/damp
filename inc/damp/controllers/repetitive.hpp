@@ -510,7 +510,7 @@ public:
     template<typename U, typename G>
         requires kHeld
     constexpr explicit RepetitiveController(const RepetitiveController<MaxPeriod, U, MaxQHalf, G>& other)
-        : k_(stored(other.config().template as<T>())),
+        : k_(stored(damp::as<T>(other.gains()), static_cast<scalar>(other.sample_time()))),
           clamp_(other.clamp_),
           write_idx_(other.write_idx_),
           e_last_(static_cast<T>(other.e_last_)),

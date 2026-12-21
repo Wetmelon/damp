@@ -274,7 +274,7 @@ public:
      */
     template<typename U>
     [[nodiscard]] constexpr bool set_gains(const design::StateVariableFilterResult<U>& result) {
-        const auto design = result.template as<T>();
+        const auto design = damp::as<T>(result);
         const auto finite = [](T v) { return damp::isfinite(v); };
         if (!design.success || !damp::finite_positive(design.Ts) || !mat::all_of(design.Ad, finite) || !mat::all_of(design.Bd, finite)) {
             return false;

@@ -53,7 +53,7 @@ struct [[nodiscard]] InvariantSetResult {
     [[nodiscard]] constexpr auto as() const {
         static_assert(detail::member_count<InvariantSetResult> == 5, "InvariantSetResult: a member added here needs a line in as<U>()");
         return InvariantSetResult<NT_max, NX, NG, U, K_max>{
-            G.template as<U>(),
+            damp::as<U>(G),
             detail::convert_bounds<U>(h),
             n_rows,
             success,

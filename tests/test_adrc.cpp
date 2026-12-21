@@ -126,7 +126,7 @@ ColVec<2> unstable_adrc_run() {
     p.B(1, 0) = 1.0;
     p.C(0, 0) = 1.0;
     const auto           d = discretize(p, Ts).value();
-    ADRCController<2, T> law{design::adrc<2>({.wc = 20.0, .wo = 100.0, .b0 = 1.0}, Ts).template as<T>()};
+    ADRCController<2, T> law{damp::as<T>(design::adrc<2>({.wc = 20.0, .wo = 100.0, .b0 = 1.0}, Ts))};
     ColVec<2>            z{};
     for (int k = 0; k < 2000; ++k) {
         const T u = law.step(static_cast<T>(0.3), static_cast<T>(ColVec<1>(d.C * z)(0)));
@@ -756,8 +756,8 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         constexpr double     umax = 0.25;
         const auto           res = design::adrc<1>({.wc = 20.0, .wo = 80.0, .b0 = 1.0}, Ts, design::ActuatorLimits{.lower = {-umax}, .upper = {umax}});
         const auto           open = design::adrc<1>({.wc = 20.0, .wo = 80.0, .b0 = 1.0}, Ts);
-        ADRCController<1, T> bounded{res.template as<T>()};
-        ADRCController<1, T> outside{open.template as<T>()};
+        ADRCController<1, T> bounded{damp::as<T>(res)};
+        ADRCController<1, T> outside{damp::as<T>(open)};
         // Two inlined copies of the law, which fast-math may round differently: a few ulps of its
         // largest term, Kp·(r − ẑ₁)/b0 with |r| ≤ 1, not of u (clang 23 reaches 9 of them in float).
         const T tol = T{64} * eps<T>() * static_cast<T>(res.Kp / res.gains.b0);

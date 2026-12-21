@@ -116,7 +116,7 @@ struct Point {
     ColVec<1, T> y;
 
     template<typename P>
-    explicit Point(const P& op) : x(op.x.template as<T>()), u(op.u.template as<T>()), y(op.y.template as<T>()) {}
+    explicit Point(const P& op) : x(damp::as<T>(op.x)), u(damp::as<T>(op.u)), y(damp::as<T>(op.y)) {}
 };
 
 /** @brief The cart's next deviation from the point under the absolute input @p u, and a push @p push on it. */
@@ -228,8 +228,8 @@ void check_far_spellings(const Tick& tick, const HandTick& hand_tick, const P& p
         check_far<Measured, T>(law, hand, tick, hand_tick, point, gear);
     }
     {
-        typename Law<kRes, T>::Dense  law{kRes.template as<T>()};
-        typename Law<kHand, T>::Dense hand{kHand.template as<T>()};
+        typename Law<kRes, T>::Dense  law{damp::as<T>(kRes)};
+        typename Law<kHand, T>::Dense hand{damp::as<T>(kHand)};
         check_far<Measured, T>(law, hand, tick, hand_tick, point, gear);
     }
 }

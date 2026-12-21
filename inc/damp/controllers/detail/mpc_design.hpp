@@ -113,13 +113,13 @@ template<size_t NU, typename T, typename... Opts>
         const auto limits = the<kind::OutputLimits>(opts...);
         copy_listed(out.y_outputs, limits.outputs);
         out.limits.output = box_of<T>(limits.lower, limits.upper);
-        out.y_softness = limits.softness.template as<T>();
+        out.y_softness = damp::as<T>(limits.softness);
     }
     if constexpr (NXC > 0) {
         const auto limits = the<kind::StateLimits>(opts...);
         copy_listed(out.x_states, limits.states);
         out.limits.state = box_of<T>(limits.lower, limits.upper);
-        out.x_softness = limits.softness.template as<T>();
+        out.x_softness = damp::as<T>(limits.softness);
     }
     return out;
 }
@@ -253,19 +253,19 @@ template<size_t NP, size_t NC, size_t NXA, size_t NX, size_t NU, size_t NY, type
     for (size_t m = 0; m < NP; ++m) {
         const auto ABa = Apow * Ba;
         CAB[m] = Ca * ABa;
-        EAB[m] = ABa.template block<NX, NU>(0, 0);
+        EAB[m] = mat::block<NX, NU>(ABa, 0, 0);
         Apow = Apow * Aa;
-        pred.Phi.template block<NY, NXA>(m * NY, 0) = Ca * Apow;
+        mat::block<NY, NXA>(pred.Phi, m * NY, 0) = Ca * Apow;
     }
-    pred.Phi_x = Apow.template block<NX, NXA>(0, 0);
+    pred.Phi_x = mat::block<NX, NXA>(Apow, 0, 0);
     for (size_t k = 1; k <= NP; ++k) {
         const size_t jmax = (k < NC) ? k : NC;
         for (size_t j = 0; j < jmax; ++j) {
-            pred.Gamma.template block<NY, NU>((k - 1) * NY, j * NU) = CAB[k - 1 - j];
+            mat::block<NY, NU>(pred.Gamma, (k - 1) * NY, j * NU) = CAB[k - 1 - j];
         }
     }
     for (size_t j = 0; j < NC; ++j) {
-        pred.Gamma_x.template block<NX, NU>(0, j * NU) = EAB[NP - 1 - j];
+        mat::block<NX, NU>(pred.Gamma_x, 0, j * NU) = EAB[NP - 1 - j];
     }
     return pred;
 }
@@ -280,11 +280,11 @@ struct MpcTerminalModel {
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr MpcTerminalModel<NX, NU, T> mpc_terminal_model(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& Bs) {
     MpcTerminalModel<NX, NU, T> m{};
-    m.A.template block<NX, NX>(0, 0) = A;
-    m.A.template block<NX, NU>(0, NX) = Bs;
-    m.A.template block<NU, NU>(NX, NX) = Matrix<NU, NU, T>::identity();
-    m.B.template block<NX, NU>(0, 0) = Bs;
-    m.B.template block<NU, NU>(NX, 0) = Matrix<NU, NU, T>::identity();
+    mat::block<NX, NX>(m.A, 0, 0) = A;
+    mat::block<NX, NU>(m.A, 0, NX) = Bs;
+    mat::block<NU, NU>(m.A, NX, NX) = Matrix<NU, NU, T>::identity();
+    mat::block<NX, NU>(m.B, 0, 0) = Bs;
+    mat::block<NU, NU>(m.B, NX, 0) = Matrix<NU, NU, T>::identity();
     return m;
 }
 
@@ -320,12 +320,12 @@ template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr MpcMoveCost<NX, NU, T> mpc_move_cost(const MpcStageCost<NX, NU, T>& stage, const Matrix<NU, NU, T>& Rdu, const Matrix<NU, NU, T>& Ru) {
     const Matrix<NU, NU, T> Rv = stage.R_uu + Ru;
     MpcMoveCost<NX, NU, T>  out{.R = Rv + Rdu};
-    out.Q.template block<NX, NX>(0, 0) = stage.Q_x;
-    out.Q.template block<NX, NU>(0, NX) = stage.N_xu;
-    out.Q.template block<NU, NX>(NX, 0) = stage.N_xu.transpose();
-    out.Q.template block<NU, NU>(NX, NX) = Rv;
-    out.N.template block<NX, NU>(0, 0) = stage.N_xu;
-    out.N.template block<NU, NU>(NX, 0) = Rv;
+    mat::block<NX, NX>(out.Q, 0, 0) = stage.Q_x;
+    mat::block<NX, NU>(out.Q, 0, NX) = stage.N_xu;
+    mat::block<NU, NX>(out.Q, NX, 0) = stage.N_xu.transpose();
+    mat::block<NU, NU>(out.Q, NX, NX) = Rv;
+    mat::block<NX, NU>(out.N, 0, 0) = stage.N_xu;
+    mat::block<NU, NU>(out.N, NX, 0) = Rv;
     return out;
 }
 
@@ -499,10 +499,10 @@ template<size_t NXP, size_t NU, size_t NY, size_t ND, typename T>
     constexpr size_t    NW = NPS + NU;           // w = [p; u], the Van Loan order
     constexpr size_t    NS = NXP + NU + ND + NY; // s = [x; u′; d; r′]
     Matrix<NPS, NPS, T> Ap{};
-    Ap.template block<NXP, NXP>(0, 0) = plant.A;
-    Ap.template block<NXP, ND>(0, NXP) = plant.Bd;
+    mat::block<NXP, NXP>(Ap, 0, 0) = plant.A;
+    mat::block<NXP, ND>(Ap, 0, NXP) = plant.Bd;
     Matrix<NPS, NU, T> Bp{};
-    Bp.template block<NXP, NU>(0, 0) = plant.B;
+    mat::block<NXP, NU>(Bp, 0, 0) = plant.B;
     //! The scaled output error e = E·p + Ds·u: E = [S_y⁻¹C, 0, −I], Ds = S_y⁻¹D
     Matrix<NY, NPS, T> E{};
     Matrix<NY, NU, T>  Ds{};
@@ -518,15 +518,15 @@ template<size_t NXP, size_t NU, size_t NY, size_t ND, typename T>
     const Matrix<NPS, NY, T>  EtQ = E.transpose() * Qy;
     const LQRCost<NPS, NU, T> integrand{.Q = EtQ * E, .R = Ds.transpose() * (Qy * Ds), .N = EtQ * Ds};
     Matrix<NW, NW, T>         Wp{};
-    const auto                c_opt = discretize_lqr_cost(Ap, Bp, integrand.Q, integrand.R, plant.Ts, integrand.N);
+    const auto                c_opt = cost_per_step(Ap, Bp, integrand.Q, integrand.R, plant.Ts, integrand.N);
     if (!c_opt) {
         return damp::nullopt;
     }
     const auto& c = *c_opt;
-    Wp.template block<NPS, NPS>(0, 0) = c.Q;
-    Wp.template block<NPS, NU>(0, NPS) = c.N;
-    Wp.template block<NU, NPS>(NPS, 0) = c.N.transpose();
-    Wp.template block<NU, NU>(NPS, NPS) = c.R;
+    mat::block<NPS, NPS>(Wp, 0, 0) = c.Q;
+    mat::block<NPS, NU>(Wp, 0, NPS) = c.N;
+    mat::block<NU, NPS>(Wp, NPS, 0) = c.N.transpose();
+    mat::block<NU, NU>(Wp, NPS, NPS) = c.R;
     //! w = P·s: the QP's order [x; u′; d; r′], the input scaled, u = S_u·u′
     Matrix<NW, NS, T> P{};
     for (size_t j = 0; j < NXP; ++j) {
@@ -627,7 +627,7 @@ template<size_t NX, size_t NXP, size_t NU, size_t NY, size_t ND, typename T>
             continue;
         }
         Matrix<NW, NS, T> M{}; // [p; v] at the stretch's start
-        M.template block<NPS, NS>(0, 0) = start;
+        mat::block<NPS, NS>(M, 0, 0) = start;
         for (size_t j = 0; j < NU; ++j) {
             const bool   before = plant.inputs[j].fraction > T{0} && a < plant.inputs[j].fraction;
             const size_t age = plant.inputs[j].whole + (before ? 1 : 0);
@@ -642,7 +642,7 @@ template<size_t NX, size_t NXP, size_t NU, size_t NY, size_t ND, typename T>
             return damp::nullopt;
         }
         total = total + mat::detail::symmetric_product(Matrix<NS, NW, T>(M.transpose()), Matrix<NW, NS, T>(over->W * M));
-        start = over->Phi.template block<NPS, NW>(0, 0) * M; // p at the next stretch's start
+        start = mat::block<NPS, NW>(over->Phi, 0, 0) * M; // p at the next stretch's start
     }
     return total;
 }
@@ -667,9 +667,9 @@ template<size_t NX, size_t NXP, size_t NU, size_t NY, size_t ND, typename T>
 template<size_t NX, size_t NU, size_t NS, typename T>
 [[nodiscard]] constexpr MpcStageCost<NX, NU, T> mpc_stage_of(const Matrix<NS, NS, T>& W) {
     return MpcStageCost<NX, NU, T>{
-        .Q_x = W.template block<NX, NX>(0, 0),
-        .N_xu = W.template block<NX, NU>(0, NX),
-        .R_uu = W.template block<NU, NU>(NX, NX),
+        .Q_x = mat::block<NX, NX>(W, 0, 0),
+        .N_xu = mat::block<NX, NU>(W, 0, NX),
+        .R_uu = mat::block<NU, NU>(W, NX, NX),
     };
 }
 

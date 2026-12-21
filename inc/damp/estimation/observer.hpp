@@ -221,7 +221,7 @@ template<typename T, size_t kPoles, size_t NB, typename U>
 /** @brief ObserverGain: the filter's gain given, in the plant's scalar. */
 template<typename T, size_t kPoles, size_t NX, size_t NY, typename U>
 [[nodiscard]] constexpr GivenGain<NX, NY, T> observer_spec_of(const ObserverGain<NX, NY, U>& gain) {
-    return {gain.M.template as<T>()};
+    return {damp::as<T>(gain.M)};
 }
 
 /** @brief The delays among the options @p Opts, as delays_of returns them: NoDelay, the InputDelay, or PlantDelays. */

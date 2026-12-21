@@ -167,13 +167,59 @@ struct RowVec : public detail::VectorEntries<Matrix<1, N, T>, T, damp::make_inde
         return Block<1, Len, N, const T>(this->data_.data(), start);
     }
 
-    /** @brief Owning copy. An rvalue's view would dangle at the end of the full expression. */
+    /** @brief Returns a copy of the Len entries, since a view of a temporary would dangle at the end of the full expression. */
     template<size_t Len>
-    [[nodiscard]] constexpr RowVec<Len, T> segment(size_t start) const&& {
+    constexpr RowVec<Len, T> segment(size_t start) const&& {
         return RowVec<Len, T>{static_cast<const RowVec&>(*this).template segment<Len>(start)};
     }
 
+    /** @brief Returns a view of the first Len entries, as `segment<Len>(0)` does. */
+    template<size_t Len>
+    [[nodiscard]] constexpr Block<1, Len, N, T> head() & {
+        return segment<Len>(0);
+    }
+
+    /** @brief Returns a read-only view of the first Len entries. */
+    template<size_t Len>
+    [[nodiscard]] constexpr Block<1, Len, N, const T> head() const& {
+        return segment<Len>(0);
+    }
+
+    /** @brief Returns a copy of the first Len entries, since a view of a temporary would dangle. */
+    template<size_t Len>
+    constexpr RowVec<Len, T> head() const&& {
+        return static_cast<const RowVec&&>(*this).template segment<Len>(0);
+    }
+
+    /** @brief Returns a view of the last Len entries, as `segment<Len>(N - Len)` does. */
+    template<size_t Len>
+    [[nodiscard]] constexpr Block<1, Len, N, T> tail() & {
+        static_assert(Len <= N, "tail length exceeds vector dimension");
+        return segment<Len>(N - Len);
+    }
+
+    /** @brief Returns a read-only view of the last Len entries. */
+    template<size_t Len>
+    [[nodiscard]] constexpr Block<1, Len, N, const T> tail() const& {
+        static_assert(Len <= N, "tail length exceeds vector dimension");
+        return segment<Len>(N - Len);
+    }
+
+    /** @brief Returns a copy of the last Len entries, since a view of a temporary would dangle. */
+    template<size_t Len>
+    constexpr RowVec<Len, T> tail() const&& {
+        static_assert(Len <= N, "tail length exceeds vector dimension");
+        return static_cast<const RowVec&&>(*this).template segment<Len>(N - Len);
+    }
+
+    /** @brief Converts to the scalar U, a `RowVec<N, U>`: the one way to change precision. */
+    template<typename U>
+    constexpr RowVec<N, U> as() const {
+        return RowVec<N, U>(*this);
+    }
+
     // Type-preserving compound assignment (base returns Matrix&)
+    /** @brief Adds a vector, a matrix, or a view of the same shape, in place. */
     template<MatrixLike M>
         requires ConvertsExactly<typename M::value_type, T>
     constexpr RowVec& operator+=(const M& other) {
@@ -240,6 +286,9 @@ RowVec(Matrix<1, M, U>) -> RowVec<M, U>;
 
 template<typename T, size_t N>
 RowVec(const damp::array<T, N>&) -> RowVec<N, T>;
+
+template<typename T, size_t N>
+RowVec(const T (&)[N]) -> RowVec<N, T>;
 
 template<typename T>
 using RowVec2 = RowVec<2, T>;

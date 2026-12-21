@@ -453,7 +453,7 @@ public:
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr ExtremumSeekingController(const design::ESCResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : ExtremumSeekingController(result.template as<T>()) {}
+        : ExtremumSeekingController(damp::as<T>(result)) {}
 
     /**
      * @brief Runs a design of `design::esc` or `design::esc_mppt`.
@@ -479,8 +479,8 @@ public:
     template<typename U, typename G>
         requires kHeld
     constexpr explicit ExtremumSeekingController(const ExtremumSeekingController<U, G>& o)
-        : actuator_lim_(detail::held_or_off<ActuatorLimit>(o.limits().actuator.template as<T>())),
-          op_lim_(detail::held_or_off<OperatingLimit>(o.limits().operating_point.template as<T>())),
+        : actuator_lim_(detail::held_or_off<ActuatorLimit>(damp::as<T>(o.limits().actuator))),
+          op_lim_(detail::held_or_off<OperatingLimit>(damp::as<T>(o.limits().operating_point))),
           uhat_(static_cast<T>(o.uhat_)),
           u_cmd_(static_cast<T>(o.u_cmd_)),
           dither_s_(static_cast<T>(o.dither_s_)),
@@ -489,9 +489,11 @@ public:
           grad_state_(detail::held_or_off<LowPassState>(static_cast<T>(o.low_pass_state()))),
           gradient_(static_cast<T>(o.gradient_)),
           primed_(o.primed_) {
-        valid_ = o.valid_ && admits(o.limits().template as<T>())
-              && take(o.gains().template as<T>(), static_cast<T>(o.k_->direction), static_cast<T>(o.k_->demod_phase), static_cast<T>(o.k_->u_init), static_cast<T>(o.k_->Ts));
+        valid_ = o.valid_ && admits(damp::as<T>(o.limits()))
+              && take(damp::as<T>(o.gains()), static_cast<T>(o.k_->direction), static_cast<T>(o.k_->demod_phase), static_cast<T>(o.k_->u_init), static_cast<T>(o.k_->Ts));
     }
+
+    // ---- the tick -----------------------------------------------------------------------
 
     /**
      * @brief Returns the input to apply, û plus the dither at its present phase.
@@ -836,7 +838,7 @@ struct law_family<design::ESCResult<U>> : gain_set_family {
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        constexpr auto d = Res.template as<T>();
+        constexpr auto d = damp::as<T>(Res);
         return esc_gain_set<esc_structure(Res)>(d.gains, d.direction, d.demod_phase, d.u_init, d.Ts);
     }
 };

@@ -377,9 +377,9 @@ template<typename T, typename... Opts>
         (static_cast<void>(opts), ...);
         return detail::refused<Result>(DesignStatus::invalid_sample_time);
     }
-    const auto               input = detail::option<kind::PLLInput>(ThreePhase<T>{}, opts...).template as<T>();
+    const auto               input = damp::as<T>(detail::option<kind::PLLInput>(ThreePhase<T>{}, opts...));
     const T                  half = spec.frequency / T{2};
-    const FrequencyLimits<T> limits = detail::option<kind::FrequencyLimits>(FrequencyLimits<T>{.lower = half, .upper = spec.frequency + half}, opts...).template as<T>();
+    const FrequencyLimits<T> limits = damp::as<T>(detail::option<kind::FrequencyLimits>(FrequencyLimits<T>{.lower = half, .upper = spec.frequency + half}, opts...));
     const auto               box = detail::pll_offset_box(spec, limits, input, Ts);
     if (!box) {
         return detail::refused<Result>(DesignStatus::invalid_parameter);
@@ -1064,8 +1064,8 @@ struct law_family<design::PLLResult<U, Input>> : gain_set_family {
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        using Set = PLLGainSet<T, Input, pll_rejects_dc(Res.input), true>;
-        const auto d = Res.template as<T>();
+        using Set = PLLGainSet<T, Input, pll_rejects_dc(Res.input) ? Washout::held : Washout::none, Checked::where_declared>;
+        const auto d = damp::as<T>(Res);
         return pll_offset_box(d.gains, d.limits, d.input, d.Ts) ? damp::optional{Set{.gains = d.gains, .limits = d.limits, .input = d.input}} : damp::nullopt;
     }
     /** @brief The loop filter's design. */

@@ -461,7 +461,7 @@ Gaps run_against_covariance_form(const UnscentedParams<T>& params) {
     const Matrix<2, 2, T>                             R2 = Matrix<2, 2, T>::diagonal({static_cast<T>(1e-3), static_cast<T>(1e-3)});
     UnscentedKalmanFilter<DampedPendulum<T>, T>       ukf{DampedPendulum<T>{}, Ts, {.Q = Qc}, x0, P0, params};
     CovarianceFormUkf<DampedPendulum<double>, double> oracle{
-        DampedPendulum<double>{}, static_cast<double>(Ts), Qc.template as<double>(), x0.template as<double>(), P0.template as<double>(),
+        DampedPendulum<double>{}, static_cast<double>(Ts), damp::as<double>(Qc), damp::as<double>(x0), damp::as<double>(P0),
         UnscentedParams<double>{static_cast<double>(params.alpha), static_cast<double>(params.beta), static_cast<double>(params.kappa)}
     };
     Gaps   gaps{};
@@ -475,16 +475,16 @@ Gaps run_against_covariance_form(const UnscentedParams<T>& params) {
         }
         const ColVec<1, T> uk{static_cast<T>(u)};
         ukf.predict(uk);
-        oracle.predict(uk.template as<double>());
+        oracle.predict(damp::as<double>(uk));
         const ColVec<1, T> y{static_cast<T>(std::sin(theta) + (0.01 * std::sin(1.7 * k)))};
         ukf.update(SinAngle<T>{}, y, static_cast<T>(1e-4));
         REQUIRE(ukf.last_status() == UpdateStatus::ok);
-        REQUIRE(oracle.update(SinAngle<double>{}, y.template as<double>(), Matrix<1, 1>{1e-4}));
+        REQUIRE(oracle.update(SinAngle<double>{}, damp::as<double>(y), Matrix<1, 1>{1e-4}));
         if (k % 3 == 0) {
             const ColVec<2, T> z{static_cast<T>(std::sqrt((theta * theta) + 1.0)), static_cast<T>(std::atan2(omega, 1.0 + theta))};
             ukf.update(RangeBearing<T>{}, z, R2);
             REQUIRE(ukf.last_status() == UpdateStatus::ok);
-            REQUIRE(oracle.update(RangeBearing<double>{}, z.template as<double>(), R2.template as<double>()));
+            REQUIRE(oracle.update(RangeBearing<double>{}, damp::as<double>(z), damp::as<double>(R2)));
         }
         REQUIRE_FALSE(oracle.failed);
         const auto   P = ukf.covariance();

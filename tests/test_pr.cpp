@@ -308,9 +308,9 @@ TEST_SUITE("PR Controller") {
         const auto   res = design::pr({.Kp = 0.0, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::ActuatorLimits{.lower = {-0.1}, .upper = {0.1}});
         REQUIRE(res.success);
         CHECK(res.limits.actuator.upper(0) == 0.1);
-        PRController<T> inside{res.template as<T>()};
+        PRController<T> inside{damp::as<T>(res)};
         const auto      open = design::pr({.Kp = 0.0, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts);
-        PRController<T> outside{open.template as<T>()};
+        PRController<T> outside{damp::as<T>(open)};
         const T         lim = static_cast<T>(0.1);
         T               peak{0};
         for (int k = 0; k < 4000; ++k) { // 20 periods of an error at ω₀, whose gain there is Ki = 200
@@ -360,12 +360,12 @@ TEST_SUITE("PR Controller") {
         auto edited_bank = design::pr(spec, Ts, lim, design::Harmonics{{1, 5, 7}});
         edited_bank.gains.tracking_time = tt;
 
-        PRController<T>    a{one.template as<T>()};
-        PRController<T>    b{edited.template as<T>()};
-        PRController<T>    c{design::pr(spec, Ts, lim).template as<T>()}; // retuned at run time
-        PRController<T>    held{design::pr(spec, Ts, lim).template as<T>()};
-        PRController<T, 3> bank_a{bank.template as<T>()};
-        PRController<T, 3> bank_b{edited_bank.template as<T>()};
+        PRController<T>    a{damp::as<T>(one)};
+        PRController<T>    b{damp::as<T>(edited)};
+        PRController<T>    c{damp::as<T>(design::pr(spec, Ts, lim))}; // retuned at run time
+        PRController<T>    held{damp::as<T>(design::pr(spec, Ts, lim))};
+        PRController<T, 3> bank_a{damp::as<T>(bank)};
+        PRController<T, 3> bank_b{damp::as<T>(edited_bank)};
         auto               g = c.gains();
         g.tracking_time = static_cast<T>(tt);
         REQUIRE(c.set_gains(g));
@@ -406,8 +406,8 @@ TEST_SUITE("PR Controller") {
         const T slack = T{64} * eps<T>() * bound;
 
         // An open loop: the error at ω₀ winds the resonators up toward Kᵢ = 200 of it, and the limits stop them.
-        PRController<T>    pr{res.template as<T>()};
-        PRController<T, 3> bank{design::pr(spec, Ts, design::Harmonics{{1, 5, 7}}, design::AntiWindup{.limits = {.lower = -0.5, .upper = 0.5}}).template as<T>()};
+        PRController<T>    pr{damp::as<T>(res)};
+        PRController<T, 3> bank{damp::as<T>(design::pr(spec, Ts, design::Harmonics{{1, 5, 7}}, design::AntiWindup{.limits = {.lower = -0.5, .upper = 0.5}}))};
         REQUIRE(bank.valid());
         T peak{0};
         T bank_peak{0};
@@ -441,16 +441,16 @@ TEST_SUITE("PR Controller") {
         CHECK(pr.limits().resonant.upper(0) == static_cast<T>(0.1)); // nothing changed
         auto edited = res;
         edited.limits.resonant = {.lower = 0.1, .upper = 1.0};
-        CHECK_FALSE(PRController<T>{edited.template as<T>()}.valid());
+        CHECK_FALSE(PRController<T>{damp::as<T>(edited)}.valid());
 
         // track: the resonant limits win over the input handed over, which leaves the command short of it.
-        PRController<T> tracked{res.template as<T>()};
+        PRController<T> tracked{damp::as<T>(res)};
         tracked.track(static_cast<T>(1.5), static_cast<T>(0.2));
         CHECK(tracked.last_command() == static_cast<T>(1.5));
         CHECK(damp::abs(tracked.resonant() - bound) <= slack);
 
         // A back-calculation past the lower limit stops there too.
-        PRController<T> unwinding{design::pr(spec, Ts, design::AntiWindup{.tracking_time = Ts, .limits = {.lower = -0.5, .upper = 0.5}}).template as<T>()};
+        PRController<T> unwinding{damp::as<T>(design::pr(spec, Ts, design::AntiWindup{.tracking_time = Ts, .limits = {.lower = -0.5, .upper = 0.5}}))};
         const T         u = unwinding.step(T{1});
         unwinding.back_calculate(u - T{10});
         CHECK(damp::abs(unwinding.resonant() + bound) <= slack);
@@ -854,7 +854,7 @@ TEST_SUITE("PR Controller: the runtime contract") {
         const T tol = T{64} * eps<T>();
 
         // The tracked tick's command is u, clamped into the limits; u is recorded as the command.
-        PRController<T> pr{res.template as<T>()};
+        PRController<T> pr{damp::as<T>(res)};
         pr.track(static_cast<T>(1.5), static_cast<T>(0.2));
         CHECK(pr.last_command() == static_cast<T>(1.5));
         CHECK(damp::abs((static_cast<T>(Kp) * static_cast<T>(0.2)) + pr.resonant() - static_cast<T>(1.5)) <= tol * T{2});
@@ -866,8 +866,8 @@ TEST_SUITE("PR Controller: the runtime contract") {
         CHECK(pr.resonant() == before);
 
         // Another source drives a sine at ω₀ while the error is 0: the first step is its next sample.
-        PRController<T> handed{res.template as<T>()};
-        PRController<T> fresh{res.template as<T>()};
+        PRController<T> handed{damp::as<T>(res)};
+        PRController<T> fresh{damp::as<T>(res)};
         int             k = 0;
         for (; k < 400; ++k) {
             handed.track(static_cast<T>(std::sin(w0 * Ts * k)), T{0});
@@ -879,7 +879,7 @@ TEST_SUITE("PR Controller: the runtime contract") {
         CHECK(fresh.step(T{0}) == T{0}); // a law that did not track starts from rest
 
         // A constant u: the first step is u short by κ·u, κ = 4·sin²(ω₀Ts/2), as a resonator holds no constant.
-        PRController<T> held{res.template as<T>()};
+        PRController<T> held{damp::as<T>(res)};
         for (int i = 0; i < 3; ++i) {
             held.track(T{1}, T{0});
         }

@@ -59,7 +59,7 @@ template<const auto& Res, typename Tick>
 [[nodiscard]] float widest_gap(int n, Tick tick) {
     Law<Res, float>                   law{};
     typename Law<Res, float>::Tunable tunable{};
-    typename Law<Res, float>::Dense   dense{Res.template as<float>()};
+    typename Law<Res, float>::Dense   dense{damp::as<float>(Res)};
     float                             gap = 0.0f;
     for (int k = 0; k < n; ++k) {
         const float a = tick(law, k);
@@ -405,7 +405,7 @@ TEST_SUITE("Estimator Laws") {
             CHECK_FALSE(runtime.set_gains(failed));
             CHECK(is(runtime.gains(), before));
             CHECK(runtime.set_gains(next));
-            const auto expected = next.gains.template as<T>();
+            const auto expected = damp::as<T>(next.gains);
             CHECK(is(runtime.gains(), expected));
 
             Runtime none{};

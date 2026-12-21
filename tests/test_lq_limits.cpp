@@ -243,8 +243,8 @@ T push_left(T p, T excess) {
 template<typename T, typename Law>
 ColVec<2, T> coupled_errors(Law& law, const ColVec<2, T>& r, bool late) {
     const auto            d = discretize(coupled(), kTs).value();
-    const Matrix<2, 2, T> A = d.A.template as<T>();
-    const Matrix<2, 2, T> B = d.B.template as<T>();
+    const Matrix<2, 2, T> A = damp::as<T>(d.A);
+    const Matrix<2, 2, T> B = damp::as<T>(d.B);
     ColVec<2, T>          x{};
     for (int k = 0; k < 8000; ++k) {
         const ColVec<2, T> rk{r(0), (late && k < 3000) ? T{0} : r(1)};
@@ -261,7 +261,7 @@ constexpr T tol = T{1024} * eps<T>();
 template<typename T>
 StateSpace<2, 1, 1, T> sampled() {
     const auto d = discretize(plant(), kTs).value();
-    return {.A = d.A.template as<T>(), .B = d.B.template as<T>(), .C = d.C.template as<T>(), .Ts = static_cast<T>(kTs)};
+    return {.A = damp::as<T>(d.A), .B = damp::as<T>(d.B), .C = damp::as<T>(d.C), .Ts = static_cast<T>(kTs)};
 }
 
 } // namespace
@@ -273,8 +273,8 @@ TEST_SUITE("LQ limits") {
         REQUIRE(free.success);
         REQUIRE(bound.success);
         CHECK((bound.K - free.K).norm() <= 4.0 * eps<double>() * free.K.norm()); // a limit is the runtime's: the gain is the same
-        LQR                law{bound.template as<T>()};
-        LQR                open{free.template as<T>()};
+        LQR                law{damp::as<T>(bound)};
+        LQR                open{damp::as<T>(free)};
         const ColVec<2, T> far{T{100}, T{-40}};
         const ColVec<2, T> near{static_cast<T>(0.01), T{0}};
         law.update(far);
@@ -301,8 +301,8 @@ TEST_SUITE("LQ limits") {
         const auto bound = design::state_feedback(plant(), kTs, kFree, kBound, kIntegral);
         const auto free = design::state_feedback(plant(), kTs, kFree, kIntegral);
         REQUIRE(bound.success);
-        LQI  bounded{bound.template as<T>()};
-        LQI  clamped{free.template as<T>()};
+        LQI  bounded{damp::as<T>(bound)};
+        LQI  clamped{damp::as<T>(free)};
         int  saturated = 0;
         T    y{0};
         auto feed = [](auto& law, const ColVec<2, T>& z) { law.update(z); };
@@ -318,9 +318,9 @@ TEST_SUITE("LQ limits") {
         const auto                  free = design::state_feedback(plant(), kTs, kFree, late, kIntegral);
         REQUIRE(bound.success);
         const auto       d = discretize(plant(), kTs, late).value();
-        const StateSpace model{.A = d.A.template as<T>(), .B = d.B.template as<T>(), .C = d.C.template as<T>(), .Ts = static_cast<T>(kTs)};
-        LQI              bounded{bound.template as<T>()};
-        LQI              clamped{free.template as<T>()};
+        const StateSpace model{.A = damp::as<T>(d.A), .B = damp::as<T>(d.B), .C = damp::as<T>(d.C), .Ts = static_cast<T>(kTs)};
+        LQI              bounded{damp::as<T>(bound)};
+        LQI              clamped{damp::as<T>(free)};
         int              saturated = 0;
         T                y{0};
         auto             feed = [](auto& law, const ColVec<4, T>& z) { law.update(ColVec<2, T>{z(0), z(1)}); };
@@ -339,8 +339,8 @@ TEST_SUITE("LQ limits") {
         const auto bound = design::state_feedback(plant(), kTs, kFree, kBound, kNoise, kIntegral);
         const auto free = design::state_feedback(plant(), kTs, kFree, kNoise, kIntegral);
         REQUIRE(bound.success);
-        LQGI bounded{bound.template as<T>()};
-        LQGI clamped{free.template as<T>()};
+        LQGI bounded{damp::as<T>(bound)};
+        LQGI clamped{damp::as<T>(free)};
         CHECK(gap(sampled<T>(), bounded, clamped, feed, control, saturated, y) <= tol<T>);
         CHECK(saturated > 10);
         CHECK(static_cast<double>(y) == doctest::Approx(1.0).epsilon(1e-3));
@@ -349,15 +349,15 @@ TEST_SUITE("LQ limits") {
         const auto                      of_bound = design::state_feedback(plant(), kTs, kFree, kBound, noise, design::InputDisturbance{.walk = 1.0});
         const auto                      of_free = design::state_feedback(plant(), kTs, kFree, noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(of_bound.success);
-        LQG of_bounded{of_bound.template as<T>()};
-        LQG of_clamped{of_free.template as<T>()};
+        LQG of_bounded{damp::as<T>(of_bound)};
+        LQG of_clamped{damp::as<T>(of_free)};
         CHECK(gap(sampled<T>(), of_bounded, of_clamped, feed, control, saturated, y) <= tol<T>);
         CHECK(saturated > 0);
         CHECK(static_cast<double>(y) == doctest::Approx(1.0).epsilon(1e-3));
 
         const auto lqg_bound = design::state_feedback(plant(), kTs, kFree, kBound, kNoise);
         REQUIRE(lqg_bound.success);
-        LQG regulator{lqg_bound.template as<T>()};
+        LQG regulator{damp::as<T>(lqg_bound)};
         regulator.update(ColVec<1, T>{T{100}});
         const T u = regulator.control();
         CHECK(damp::abs(u) == static_cast<T>(kLimit));
@@ -374,7 +374,7 @@ TEST_SUITE("LQ limits") {
         ia.limits = {.lower = -0.02, .upper = 0.05};
         const auto res = design::state_feedback(plant(), kTs, kFree, ia);
         REQUIRE(res.success);
-        LQI        law{res.template as<T>()};
+        LQI        law{damp::as<T>(res)};
         const auto hold = [&](T r) { // the plant held at rest: a constant error
             for (int k = 0; k < 2000; ++k) {
                 law.update(ColVec<2, T>{});
@@ -395,7 +395,7 @@ TEST_SUITE("LQ limits") {
         const design::KalmanNoise<2, 1> noise{.Q = kNoise.Q, .R = kNoise.R};
         const auto                      res = design::state_feedback(plant(), kTs, kFree, noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(res.success);
-        LQG          law{res.template as<T>()};
+        LQG          law{damp::as<T>(res)};
         const auto   model = sampled<T>();
         const T      load = static_cast<T>(0.5); // on the input, the plant held at r = 0 against it
         ColVec<2, T> x{};
@@ -430,15 +430,15 @@ TEST_SUITE("LQ limits") {
         constexpr StateSpace mass{.A = Matrix{{0.0, 1.0}, {0.0, -0.5}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
         const auto           res = design::state_feedback(mass, kTs, kFree, kIntegral);
         REQUIRE(res.success);
-        LQI     bounded{res.template as<T>()};
-        LQI     clamped{res.template as<T>()};
+        LQI     bounded{damp::as<T>(res)};
+        LQI     clamped{damp::as<T>(res)};
         const T lim = static_cast<T>(0.3);
         auto    limits = bounded.limits();
         limits.demand = design::DemandLimit{.state = 1, .outer = {0, 2}, .lower = -lim, .upper = lim}; // the position and the integrator
         REQUIRE(bounded.set_limits(limits));
         const auto&        K = clamped.K; // [p, v, ξ]
         const auto         d = discretize(mass, kTs).value();
-        const auto         model = StateSpace{.A = d.A.template as<T>(), .B = d.B.template as<T>(), .C = d.C.template as<T>(), .Ts = static_cast<T>(kTs)};
+        const auto         model = StateSpace{.A = damp::as<T>(d.A), .B = damp::as<T>(d.B), .C = damp::as<T>(d.C), .Ts = static_cast<T>(kTs)};
         const ColVec<1, T> r{T{5}};
         ColVec<2, T>       xa{};
         ColVec<2, T>       xb{};
@@ -473,8 +473,8 @@ TEST_SUITE("LQ limits") {
         constexpr StateSpace            noisy{.A = mass.A, .B = mass.B, .C = mass.C, .G = Matrix<2, 2>::identity(), .H = Matrix<1, 1>::identity()};
         const auto                      of = design::state_feedback(noisy, kTs, kFree, noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(of.success);
-        LQG  of_bounded{of.template as<T>()};
-        LQG  of_clamped{of.template as<T>()};
+        LQG  of_bounded{damp::as<T>(of)};
+        LQG  of_clamped{damp::as<T>(of)};
         auto of_limits = of_bounded.limits();
         of_limits.demand = design::DemandLimit{.state = 1, .outer = {0}, .lower = -lim, .upper = lim};
         REQUIRE(of_bounded.set_limits(of_limits));
@@ -505,7 +505,7 @@ TEST_SUITE("LQ limits") {
         CHECK(worst <= T{64} * tol<T> * T{5});
         CHECK(static_cast<double>(xa(0)) == doctest::Approx(5.0).epsilon(1e-3));
 
-        LQI off{res.template as<T>()}; // the demand limit off again: the plain law
+        LQI off{damp::as<T>(res)}; // the demand limit off again: the plain law
         limits.demand = {};
         REQUIRE(bounded.set_limits(limits));
         bounded.reset();
@@ -690,30 +690,30 @@ TEST_SUITE("LQ limits") {
         int        bound = 0;
         T          y{0};
 
-        LQI lqi{design::state_feedback(plant(), kTs, kFree, kRate, kIntegral).template as<T>()};
-        LQI lqi_out{design::state_feedback(plant(), kTs, kFree, kIntegral).template as<T>()};
+        LQI lqi{damp::as<T>(design::state_feedback(plant(), kTs, kFree, kRate, kIntegral))};
+        LQI lqi_out{damp::as<T>(design::state_feedback(plant(), kTs, kFree, kIntegral))};
         CHECK(slew_gap(sampled<T>(), lqi, lqi_out, measured, bound, y) <= tol<T>);
         CHECK(bound > 10);
         CHECK(static_cast<double>(y) == doctest::Approx(1.0).epsilon(1e-3)); // the integrator held: no windup left to unwind
 
         const design::InputDelay<2> late{0.014};
         const auto                  dl = discretize(plant(), kTs, late).value();
-        const StateSpace            delayed{.A = dl.A.template as<T>(), .B = dl.B.template as<T>(), .C = dl.C.template as<T>(), .Ts = static_cast<T>(kTs)};
-        LQI                         lqi_late{design::state_feedback(plant(), kTs, kFree, late, kRate, kIntegral).template as<T>()};
-        LQI                         lqi_late_out{design::state_feedback(plant(), kTs, kFree, late, kIntegral).template as<T>()};
+        const StateSpace            delayed{.A = damp::as<T>(dl.A), .B = damp::as<T>(dl.B), .C = damp::as<T>(dl.C), .Ts = static_cast<T>(kTs)};
+        LQI                         lqi_late{damp::as<T>(design::state_feedback(plant(), kTs, kFree, late, kRate, kIntegral))};
+        LQI                         lqi_late_out{damp::as<T>(design::state_feedback(plant(), kTs, kFree, late, kIntegral))};
         const auto                  plant_state = [](auto& law, const ColVec<4, T>& z) { law.update(ColVec<2, T>{z(0), z(1)}); };
         CHECK(slew_gap(delayed, lqi_late, lqi_late_out, plant_state, bound, y) <= tol<T>);
         CHECK(bound > 10);
         CHECK(static_cast<double>(y) == doctest::Approx(1.0).epsilon(1e-3));
 
-        LQGI lqgi{design::state_feedback(plant(), kTs, kFree, kRate, kNoise, kIntegral).template as<T>()};
-        LQGI lqgi_out{design::state_feedback(plant(), kTs, kFree, kNoise, kIntegral).template as<T>()};
+        LQGI lqgi{damp::as<T>(design::state_feedback(plant(), kTs, kFree, kRate, kNoise, kIntegral))};
+        LQGI lqgi_out{damp::as<T>(design::state_feedback(plant(), kTs, kFree, kNoise, kIntegral))};
         CHECK(slew_gap(sampled<T>(), lqgi, lqgi_out, read, bound, y) <= tol<T>);
         CHECK(bound > 10);
         CHECK(static_cast<double>(y) == doctest::Approx(1.0).epsilon(1e-3));
 
-        LQG of{design::state_feedback(plant(), kTs, kFree, kRate, kNoise, design::InputDisturbance{.walk = 1.0}).template as<T>()};
-        LQG of_out{design::state_feedback(plant(), kTs, kFree, kNoise, design::InputDisturbance{.walk = 1.0}).template as<T>()};
+        LQG of{damp::as<T>(design::state_feedback(plant(), kTs, kFree, kRate, kNoise, design::InputDisturbance{.walk = 1.0}))};
+        LQG of_out{damp::as<T>(design::state_feedback(plant(), kTs, kFree, kNoise, design::InputDisturbance{.walk = 1.0}))};
         CHECK(slew_gap(sampled<T>(), of, of_out, read, bound, y) <= tol<T>);
         CHECK(bound > 10);
         CHECK(static_cast<double>(y) == doctest::Approx(1.0).epsilon(1e-3));
@@ -824,7 +824,7 @@ TEST_SUITE("LQ limits") {
         //! a value outside a limit set since.
         const auto res = design::state_feedback(plant(), kTs, kFree, kBound, kIntegral);
         REQUIRE(res.success);
-        LQI        law{res.template as<T>()};
+        LQI        law{damp::as<T>(res)};
         const auto tick = [&] {
             law.update(ColVec<2, T>{});
             const T u = law.control(ColVec<1, T>{T{1}}); // ξ asks for more than the actuator limits allow, by more than a step
@@ -848,7 +848,7 @@ TEST_SUITE("LQ limits") {
             ia.tracking_time = tt;
             const auto res = design::state_feedback(plant(), kTs, kFree, kBound, ia);
             REQUIRE(res.success);
-            LQI     law{res.template as<T>()};
+            LQI     law{damp::as<T>(res)};
             const T du_dxi = -law.gains()(0, 2);
             CHECK(law.tracking_time() == static_cast<T>(tt));
             CHECK(static_cast<double>(law.integral.unwind(0, 0) * du_dxi) == doctest::Approx(1.0).epsilon(1e-5));
@@ -882,7 +882,7 @@ TEST_SUITE("LQ limits") {
             law.predict();
             CHECK(damp::abs((du_dxi * law.integral.xi(0)) - lim) <= tol); // and nothing more: was −lim
         };
-        LQI tracked{kTracked.template as<T>()};
+        LQI tracked{damp::as<T>(kTracked)};
         check(tracked);
         Law<kTracked, T> constant;
         check(constant);
@@ -895,8 +895,8 @@ TEST_SUITE("LQ limits") {
         const auto free = design::state_feedback(plant(), kTs, kFree, ia);
         REQUIRE(bound.success);
         REQUIRE(free.success);
-        LQI  bounded{bound.template as<T>()};
-        LQI  clamped{free.template as<T>()};
+        LQI  bounded{damp::as<T>(bound)};
+        LQI  clamped{damp::as<T>(free)};
         int  saturated = 0;
         T    y{0};
         auto feed = [](auto& law, const ColVec<2, T>& z) { law.update(z); };
@@ -944,7 +944,7 @@ TEST_SUITE("LQ limits") {
     TEST_CASE_TEMPLATE("tracking_time 0: the integrators take the part of their step the clamp's excess leaves, none against it and no more than it", T, float, double) {
         const auto res = design::state_feedback(plant(), kTs, kFree, kBound, kIntegral);
         REQUIRE(res.success);
-        LQI        law{res.template as<T>()};
+        LQI        law{damp::as<T>(res)};
         const T    du_dxi = -law.gains()(0, 2);
         const T    h = static_cast<T>(kTs);
         const auto tick = [&](T xi, T r) {
@@ -1019,18 +1019,18 @@ TEST_SUITE("LQ limits") {
         const auto lqgi = design::state_feedback(plant(), kTs, kFast, kForce, kNoise, kIntegral);
         REQUIRE(lqi.success);
         REQUIRE(lqgi.success);
-        LQI  measured{lqi.template as<T>()};
-        LQGI filtered{lqgi.template as<T>()};
+        LQI  measured{damp::as<T>(lqi)};
+        LQGI filtered{damp::as<T>(lqgi)};
         rise(measured, [](auto& l, const ColVec<2, T>& x) { l.update(x); });
         rise(filtered, [&model](auto& l, const ColVec<2, T>& x) { l.update(ColVec<1, T>(model.C * x)); });
     }
 
     TEST_CASE_TEMPLATE("tracking_time 0, one input and one integrator: each step is h·e + ε·(∂u/∂ξ)⁺ clipped between 0 and h·e, over a rise on the limit, as before #393", T, float, double) {
-        //! The clip moved into the input's space for several inputs; one input and one integrator
-        //! keep the clip in ξ, no product with ∂u/∂ξ, a held step 0 exactly.
+        //! The clip moved into the input's space; with one input and one integrator it is the clip
+        //! in ξ to rounding, and a held step is still 0 exactly.
         const auto res = design::state_feedback(plant(), kTs, design::LQRCost<2, 1>{.Q = Q, .R = 0.1}, design::ActuatorLimits{.lower = {-1.2}, .upper = {1.2}}, kIntegral);
         REQUIRE(res.success);
-        LQI          law{res.template as<T>()};
+        LQI          law{damp::as<T>(res)};
         const auto   model = sampled<T>();
         const T      h = static_cast<T>(kTs);
         ColVec<2, T> x{};
@@ -1063,12 +1063,12 @@ TEST_SUITE("LQ limits") {
         //! Clipped per input, the free input takes its whole push, so at a steady state its push
         //! (∂u/∂ξ·e)₁ is 0: e₁ = −(J₁₀/J₁₁)·e₀, the gain's cross-coupling of the held channel's
         //! error, as under back-calculation.
-        const Matrix<2, 2, T> J = du_dxi_of<2>(kCoupledHeld.K.template as<T>());
+        const Matrix<2, 2, T> J = du_dxi_of<2>(damp::as<T>(kCoupledHeld.K));
         for (const double r1 : {-2.0, -0.5}) {
             const ColVec<2, T> r{T{5}, static_cast<T>(r1)}; // r₀ out of the first input's reach
             for (const bool late : {false, true}) {
-                LQI                held{kCoupledHeld.template as<T>()};
-                LQI                tracked{kCoupledTracked.template as<T>()};
+                LQI                held{damp::as<T>(kCoupledHeld)};
+                LQI                tracked{damp::as<T>(kCoupledTracked)};
                 const ColVec<2, T> e = coupled_errors(held, r, late);
                 const ColVec<2, T> e_tracked = coupled_errors(tracked, r, late);
                 CHECK(e(0) > T{1});                                                                              // the held channel short of r
@@ -1181,7 +1181,7 @@ TEST_SUITE("LQ limits") {
     }
 
     TEST_CASE_TEMPLATE("tracking_time 0, a gain whose integrators drive the inputs alike (∂u/∂ξ of rank 1): no clamp, the whole step; a clamp, the step less a move only the inputs see (#393)", T, float, double) {
-        typename Law<kCoupledHeld, T>::Dense law{kCoupledHeld.template as<T>()};
+        typename Law<kCoupledHeld, T>::Dense law{damp::as<T>(kCoupledHeld)};
         Matrix<2, 4, T>                      K = law.gains();
         K(0, 3) = K(0, 2); // both integrators on both inputs alike: ∂u/∂ξ = j·[1 1; 1 1], (1, −1) its null space
         K(1, 2) = K(0, 2);
@@ -1197,7 +1197,7 @@ TEST_SUITE("LQ limits") {
         //! a K that drops the rank is refused, nothing changed.
         typename Law<kCoupledHeld, T>::Tunable tunable;
         CHECK_FALSE(tunable.set_gains(K));
-        CHECK(tunable.gains() == kCoupledHeld.K.template as<T>());
+        CHECK(tunable.gains() == damp::as<T>(kCoupledHeld.K));
         //! Inside the limit: the whole step, J⁺·J·h·e + N·h·e, to rounding.
         law.integral.xi = ColVec<2, T>{};
         law.update(ColVec<2, T>{});
@@ -1246,14 +1246,14 @@ TEST_SUITE("LQ limits") {
         };
         Law<kNearlyAlike, T> constant;
         check(constant);
-        typename Law<kNearlyAlike, T>::Dense dense{kNearlyAlike.template as<T>()};
+        typename Law<kNearlyAlike, T>::Dense dense{damp::as<T>(kNearlyAlike)};
         check(dense);
         //! N, 0 exactly at full column rank, costs the Law and its ::Tunable nothing; ::Dense holds it.
         static_assert(kNearlyAlike.integral.unseen == Matrix<2, 2>{});
         static_assert(std::is_empty_v<decltype(constant.integral.unseen)>);
         static_assert(std::is_empty_v<decltype(typename Law<kNearlyAlike, T>::Tunable{}.integral.unseen)>);
         static_assert(!std::is_empty_v<decltype(dense.integral.unseen)>);
-        static_assert(std::is_empty_v<decltype(LQI{kTracked.template as<T>()}.integral.unseen)>); // one input and one integrator: clipped in ξ, no N
+        static_assert(!std::is_empty_v<decltype(LQI{damp::as<T>(kTracked)}.integral.unseen)>); // one input and one integrator: N on ::Dense too, a 1 × 1
     }
 
     TEST_CASE("tracking_time: refused when negative or not finite, carried by LQGI and by a constexpr design's Law") {

@@ -128,11 +128,11 @@ TEST_SUITE("LQG with a disturbance model") {
         const auto disc = discretize(cont, Ts, DiscretizationMethod::ZOH);
         REQUIRE(disc.has_value());
         StateSpace<4, 1, 3, double, 4, 3> sys{.A = disc->A, .C = disc->C}; // the process noise on every state (G = I)
-        sys.B = disc->B.template block<4, 1>(0, 0);
+        sys.B = mat::block<4, 1>(disc->B, 0, 0);
         sys.Ts = Ts;
 
         design::CustomDisturbance<4, 3, 1, 1, double, 1> model{.outputs = {1}, .walk = 1.0}; // hold the load position, output 1
-        model.Bd = disc->B.template block<4, 1>(0, 1);
+        model.Bd = mat::block<4, 1>(disc->B, 0, 1);
         model.Cd(2, 0) = 1.0 / m;
 
         Matrix<4, 4> Q = Matrix<4, 4>::identity();

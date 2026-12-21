@@ -41,7 +41,7 @@ constexpr double kTs = 0.01;
 
 constexpr ColVec<4, double> stage_pole(const ColVec<4, double>& x, const ColVec<1, double>& u) {
     const auto sc = damp::sincos(x(2));
-    return ColVec{x(1), u(0), x(3), (((kG * sc.first) - (u(0) * sc.second)) / kL) - (kC * x(3))};
+    return ColVec{x(1), u(0), x(3), (((kG * sc.sin) - (u(0) * sc.cos)) / kL) - (kC * x(3))};
 }
 
 // What the encoders read: the stage's position and the pole's angle, no rate

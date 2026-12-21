@@ -1321,13 +1321,18 @@ using literal_scalar_t = damp::conditional_t<damp::is_integral_v<V>, double, V>;
 } // namespace detail
 
 /**
- * @brief Matrix{{a, b}, {c, d}} deduces Matrix<R, C, T> from its rows: R rows of C entries of one
- *        type T each, integer entries a double matrix as ColVec{1, 2}'s. Rows of different
- *        lengths, or entries of mixed types, deduce nothing: name the size, Matrix<R, C>{{…}}.
+ * @brief Deduces `Matrix<R, C, T>` from a literal's rows, `Matrix{{a, b}, {c, d}}`: R rows of C entries of one type T.
+ *
+ * Integer entries give a double matrix, as `ColVec{1, 2}` does. Rows of different lengths, or
+ * entries of mixed types, deduce nothing: name the size, `Matrix<R, C>{{…}}`.
  */
 template<typename T, size_t C, size_t... Cs>
     requires((Cs == C) && ...)
 Matrix(const T (&)[C], const T (&... rows)[Cs]) -> Matrix<1 + sizeof...(Cs), C, detail::literal_scalar_t<T>>;
+
+/** @brief Deduces `Matrix<R, C, T>` from a view, `Matrix top = P.block<2, 3>(0, 0);`: a copy of its entries. */
+template<MatrixLike M>
+Matrix(const M&) -> Matrix<M::rows(), M::cols(), typename M::value_type>;
 
 namespace detail {
 
@@ -1446,23 +1451,48 @@ template<MatrixLike A, MatrixLike B>
     requires(A::rows() == B::rows() && A::cols() == B::cols() && SamePrecision<typename A::value_type, typename B::value_type>)
 [[nodiscard]] constexpr auto operator+(const A& a, const B& b) {
     using T = detail::common_element_t<typename A::value_type, typename B::value_type>;
-    return detail::entrywise<T, damp::is_same_v<A, B>>(a, b, [](auto x, auto y) { return static_cast<T>(x) + static_cast<T>(y); });
+    return detail::entrywise<T, detail::pair_result<A, B>>(a, b, [](auto x, auto y) { return static_cast<T>(x) + static_cast<T>(y); });
 }
 
 /**
- * @brief Difference of two MatrixLike types of the same shape and precision
+ * @brief Subtracts two matrices or views of the same shape and precision, entry by entry.
  *
- * The shapes must be equal, as for operator+. An offset on every entry is `A - scalar`.
+ * The shapes must be equal, as for `+`. An offset on every entry is `A - scalar`.
  */
 template<MatrixLike A, MatrixLike B>
     requires(A::rows() == B::rows() && A::cols() == B::cols() && SamePrecision<typename A::value_type, typename B::value_type>)
 [[nodiscard]] constexpr auto operator-(const A& a, const B& b) {
     using T = detail::common_element_t<typename A::value_type, typename B::value_type>;
-    return detail::entrywise<T, damp::is_same_v<A, B>>(a, b, [](auto x, auto y) { return static_cast<T>(x) - static_cast<T>(y); });
+    return detail::entrywise<T, detail::pair_result<A, B>>(a, b, [](auto x, auto y) { return static_cast<T>(x) - static_cast<T>(y); });
 }
 
 /**
- * @brief Matrix multiplication of two MatrixLike types of the same precision
+ * @brief Multiplies two matrices or views of the same shape and precision entry by entry, the Hadamard product.
+ *
+ * Entry (i, j) of the result is @f$a_{ij} b_{ij}@f$. The shapes must be equal, as for `+`, and two
+ * vectors of one type give that type: `hadamard(w, x)` weighs each state of x by its entry of w.
+ * `A * B` is the matrix product.
+ *
+ * @code
+ * const ColVec w{1.0, 0.5, 0.0};
+ * const ColVec x{2.0, 4.0, 8.0};
+ * const ColVec y = hadamard(w, x); // {2, 2, 0}
+ * @endcode
+ *
+ * @note Compare with MATLAB®'s A .* B (times).
+ */
+template<MatrixLike A, MatrixLike B>
+    requires(A::rows() == B::rows() && A::cols() == B::cols() && SamePrecision<typename A::value_type, typename B::value_type>)
+[[nodiscard]] constexpr auto hadamard(const A& a, const B& b) {
+    using T = detail::common_element_t<typename A::value_type, typename B::value_type>;
+    return detail::entrywise<T, detail::pair_result<A, B>>(a, b, [](auto x, auto y) { return static_cast<T>(x) * static_cast<T>(y); });
+}
+
+/**
+ * @brief Multiplies two matrices or views of the same precision whose inner sizes agree.
+ *
+ * An m × k times a k × n gives an m × n `Matrix`. A view multiplies in place, with no copy:
+ * `A.t() * B` is @f$A^\top B@f$. A matrix times a `ColVec` gives a `ColVec`.
  */
 template<MatrixLike A, MatrixLike B>
     requires(A::cols() == B::rows() && SamePrecision<typename A::value_type, typename B::value_type>)
@@ -1781,6 +1811,71 @@ template<size_t R, size_t C, typename T, typename P>
         }
     }
     return false;
+}
+
+/*
+ * Free forms of the member templates that take explicit template arguments. In a template, where
+ * the object's type is dependent, `mat::block<R, C>(m, r, c)` reads as the member call does,
+ * without the `.template` C++ asks for there. Each forwards to the member with the object's value
+ * category, so an lvalue gives the member's view and an rvalue its copy. Their scalar
+ * conversion, `damp::as<U>(x)`, is in backend.hpp, since the types that hold no matrix have a
+ * member `as` too. Call them qualified, as the other functions of `mat::` are.
+ */
+
+/** @brief Returns the R × C block at (r, c), as `m.block<R, C>(r, c)` does, for a template, where the member call needs `.template`. */
+template<size_t R, size_t C, typename M>
+[[nodiscard]] constexpr decltype(auto) block(M&& m, size_t r, size_t c)
+    requires requires { damp::forward<M>(m).template block<R, C>(r, c); }
+{
+    return damp::forward<M>(m).template block<R, C>(r, c);
+}
+
+/** @brief Returns the N entries from i, as `v.segment<N>(i)` does, for a template, where the member call needs `.template`. */
+template<size_t N, typename V>
+[[nodiscard]] constexpr decltype(auto) segment(V&& v, size_t i)
+    requires requires { damp::forward<V>(v).template segment<N>(i); }
+{
+    return damp::forward<V>(v).template segment<N>(i);
+}
+
+/** @brief Returns the first N rows (a row vector's first N entries), as `m.head<N>()` does, for a template. */
+template<size_t N, typename M>
+[[nodiscard]] constexpr decltype(auto) head(M&& m)
+    requires requires { damp::forward<M>(m).template head<N>(); }
+{
+    return damp::forward<M>(m).template head<N>();
+}
+
+/** @brief Returns the last N rows (a row vector's last N entries), as `m.tail<N>()` does, for a template. */
+template<size_t N, typename M>
+[[nodiscard]] constexpr decltype(auto) tail(M&& m)
+    requires requires { damp::forward<M>(m).template tail<N>(); }
+{
+    return damp::forward<M>(m).template tail<N>();
+}
+
+/** @brief Returns the matrix reshaped to R × C, as `m.reshape<R, C>()` does, for a template. */
+template<size_t R, size_t C, typename M>
+[[nodiscard]] constexpr decltype(auto) reshape(const M& m)
+    requires requires { m.template reshape<R, C>(); }
+{
+    return m.template reshape<R, C>();
+}
+
+/** @brief Returns entry (R, C) of a pattern or a constant matrix, as `m.at<R, C>()` does, for a template. */
+template<size_t R, size_t C, typename M>
+[[nodiscard]] constexpr decltype(auto) at(M&& m)
+    requires requires { damp::forward<M>(m).template at<R, C>(); }
+{
+    return damp::forward<M>(m).template at<R, C>();
+}
+
+/** @brief Writes `b` into a pattern matrix at (R, C), as `m.set_block<R, C>(b)` does, for a template. */
+template<size_t R, size_t C, typename M, typename B>
+constexpr void set_block(M& m, const B& b)
+    requires requires { m.template set_block<R, C>(b); }
+{
+    m.template set_block<R, C>(b);
 }
 
 } // namespace mat

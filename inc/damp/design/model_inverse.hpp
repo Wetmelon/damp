@@ -505,11 +505,11 @@ template<size_t NX, size_t NU, typename T>
         }
         if (direct) {
             out.r[i] = 0;
-            out.D.template block<1, NU>(i, 0) = Dz.template block<1, NU>(i, 0);
-            out.C.template block<1, NX>(i, 0) = Cz.template block<1, NX>(i, 0);
+            mat::block<1, NU>(out.D, i, 0) = mat::block<1, NU>(Dz, i, 0);
+            mat::block<1, NX>(out.C, i, 0) = mat::block<1, NX>(Cz, i, 0);
             continue;
         }
-        Matrix<1, NX, T> row = Cz.template block<1, NX>(i, 0);
+        Matrix<1, NX, T> row = mat::block<1, NX>(Cz, i, 0);
         Matrix<1, NX, T> row_abs = entrywise_abs(row);
         bool             found = false;
         for (size_t j = 1; j <= NX && !found; ++j) {
@@ -521,8 +521,8 @@ template<size_t NX, size_t NU, typename T>
             }
             if (found) {
                 out.r[i] = j;
-                out.D.template block<1, NU>(i, 0) = m;
-                out.C.template block<1, NX>(i, 0) = row * A;
+                mat::block<1, NU>(out.D, i, 0) = m;
+                mat::block<1, NX>(out.C, i, 0) = row * A;
             } else {
                 row = row * A;
                 row_abs = row_abs * A_abs;
@@ -742,13 +742,13 @@ template<size_t NX, size_t NU, typename T>
     const Matrix<NU, NU, T>& u_hold
 ) {
     Matrix<NX + NU, NX + NU, T> M{};
-    M.template block<NX, NX>(0, 0) = A - Matrix<NX, NX, T>::identity();
-    M.template block<NX, NU>(0, NX) = B;
-    M.template block<NU, NX>(NX, 0) = Cz;
-    M.template block<NU, NU>(NX, NX) = Dz;
+    mat::block<NX, NX>(M, 0, 0) = A - Matrix<NX, NX, T>::identity();
+    mat::block<NX, NU>(M, 0, NX) = B;
+    mat::block<NU, NX>(M, NX, 0) = Cz;
+    mat::block<NU, NU>(M, NX, NX) = Dz;
     Matrix<NX + NU, NU, T> z{};
-    z.template block<NX, NU>(0, 0) = x_hold;
-    z.template block<NU, NU>(NX, 0) = u_hold;
+    mat::block<NX, NU>(z, 0, 0) = x_hold;
+    mat::block<NU, NU>(z, NX, 0) = u_hold;
     Matrix<NX + NU, NU, T> residual = M * z;
     for (size_t i = 0; i < NU; ++i) {
         residual(NX + i, i) -= T{1};
@@ -822,7 +822,7 @@ template<size_t NX, size_t NU, typename T>
         }
     }
     for (size_t i = 0; i < NU; ++i) {
-        Matrix<1, NX, T> row = Cz.template block<1, NX>(i, 0); // Cᵢ·A^s
+        Matrix<1, NX, T> row = mat::block<1, NX>(Cz, i, 0); // Cᵢ·A^s
         for (size_t s = 0; s < r[i]; ++s) {
             const Matrix<1, NU, T> per_input = entrywise_abs(Matrix<1, NU, T>(row * entry));
             T                      sum = T{0};
@@ -911,8 +911,8 @@ constexpr OutputInverseResult<NX, NU, NP, T> assemble_inverse(
     out.x_hold = Gx_sum + rest.value();
     out.u_hold = Gu_sum - (K_dec * rest.value());
     out.u_zero = -K_dec;
-    const Matrix<NX, NU, T> first = out.zero_preview.template block<NX, NU>(0, 0);
-    out.zero_preview.template block<NX, NU>(0, 0) = first - rest.value(); // s about rest: −Σ·(y*ₖ₊₁ − y*ₖ)
+    const Matrix<NX, NU, T> first = mat::block<NX, NU>(out.zero_preview, 0, 0);
+    mat::block<NX, NU>(out.zero_preview, 0, 0) = first - rest.value(); // s about rest: −Σ·(y*ₖ₊₁ − y*ₖ)
     size_t r_max = 0;
     for (size_t i = 0; i < NU; ++i) {
         out.relative_degree[i] = dec.r[i];
@@ -920,7 +920,7 @@ constexpr OutputInverseResult<NX, NU, NP, T> assemble_inverse(
     }
     out.unstable_zeros = NX - sch.stable;
     if (out.unstable_zeros > 0) {
-        out.output_miss = preview_miss(sys.A, Cz, dec.r, sch, Matrix<NX, NU, T>(out.x_preview.template block<NX, NU>(0, NU * (NP - 2))), NP - 1 - r_max);
+        out.output_miss = preview_miss(sys.A, Cz, dec.r, sch, Matrix<NX, NU, T>(mat::block<NX, NU>(out.x_preview, 0, NU * (NP - 2))), NP - 1 - r_max);
     }
     if (!holds_steady_state(sys.A, sys.B, Cz, Dz, out.x_hold, out.u_hold)) {
         return refused<Result>(DesignStatus::not_converged);
@@ -933,13 +933,13 @@ constexpr OutputInverseResult<NX, NU, NP, T> assemble_inverse(
  *        for the controlled outputs @p rows (checked: in range, each once)
  */
 template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr OutputInverseResult<NX, NU, NP, T> inverse_on(const StateSpace<NX, NU, NY, T, NW, NV>& model, const damp::array<size_t, NU>& rows) {
+constexpr OutputInverseResult<NX, NU, NP, T> inverse_on(const StateSpace<NX, NU, NY, T, NW, NV>& model, const damp::array<size_t, NU>& rows) {
     using Result = OutputInverseResult<NX, NU, NP, T>;
     Matrix<NU, NX, T> Cz{};
     Matrix<NU, NU, T> Dz{};
     for (size_t i = 0; i < NU; ++i) {
-        Cz.template block<1, NX>(i, 0) = model.C.template block<1, NX>(rows[i], 0);
-        Dz.template block<1, NU>(i, 0) = model.D.template block<1, NU>(rows[i], 0);
+        mat::block<1, NX>(Cz, i, 0) = mat::block<1, NX>(model.C, rows[i], 0);
+        mat::block<1, NU>(Dz, i, 0) = mat::block<1, NU>(model.D, rows[i], 0);
     }
 
     //! The decoupling structure, then the inverse dynamics A_z and its input B·D*⁻¹.
@@ -1803,18 +1803,18 @@ private:
     constexpr void install(const design::OutputInverseResult<NX, NU, NP, U, OP>& result)
         requires(!Store::constant)
     {
-        x_hold = typename Store::x_hold(result.x_hold.template as<T>());
-        u_hold = typename Store::u_hold(result.u_hold.template as<T>());
-        x_preview = typename Store::x_preview(result.x_preview.template as<T>());
-        u_preview = typename Store::u_preview(result.u_preview.template as<T>());
-        zero_dynamics = typename Store::zero_dynamics(result.zero_dynamics.template as<T>());
-        zero_preview = typename Store::zero_preview(result.zero_preview.template as<T>());
-        u_zero = typename Store::u_zero(result.u_zero.template as<T>());
+        x_hold = typename Store::x_hold(damp::as<T>(result.x_hold));
+        u_hold = typename Store::u_hold(damp::as<T>(result.u_hold));
+        x_preview = typename Store::x_preview(damp::as<T>(result.x_preview));
+        u_preview = typename Store::u_preview(damp::as<T>(result.u_preview));
+        zero_dynamics = typename Store::zero_dynamics(damp::as<T>(result.zero_dynamics));
+        zero_preview = typename Store::zero_preview(damp::as<T>(result.zero_preview));
+        u_zero = typename Store::u_zero(damp::as<T>(result.u_zero));
         if constexpr (Store::point) {
-            point.x = result.operating_point.x.template as<T>();
-            point.u = result.operating_point.u.template as<T>();
-            point.y = result.operating_point.y.template as<T>();
-            point.tracked = result.tracked_outputs;
+            point.x = damp::as<T>(result.operating_point.x);
+            point.u = damp::as<T>(result.operating_point.u);
+            point.y = damp::as<T>(result.operating_point.y);
+            point.tracked_outputs = result.tracked_outputs;
         }
     }
 };

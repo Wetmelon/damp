@@ -800,7 +800,7 @@ private:
     constexpr void take(const StateSpace<NX, NU, NY, U, NW, NV>& sys, const Matrix<NX, NY, U>& M) {
         if constexpr (!Store::constant) {
             const StateSpace<NX, NU, NY, T> model = plant_of(sys);
-            const Matrix<NX, NY, T>         gain = M.template as<T>();
+            const Matrix<NX, NY, T>         gain = damp::as<T>(M);
             const bool                      fits = model_admits(model) && detail::store_admits<typename Store::Gain>(gain);
             valid_ = valid_ && detail::design_runs(fits, design::DesignStatus::invalid_parameter); // a matrix not finite in T, or one the Law's store has no place for
             if constexpr (detail::is_pattern_matrix<typename Store::Gain>) {
@@ -1078,7 +1078,7 @@ namespace detail {
  */
 template<const auto& Res, typename T>
 struct ObserverMatrices {
-    static constexpr auto design = Res.template as<T>(); ///< The design, in the runtime's scalar
+    static constexpr auto design = damp::as<T>(Res); ///< The design, in the runtime's scalar
     static constexpr auto filter = [] {
         if constexpr (requires { design.observer; }) {
             return design.observer;

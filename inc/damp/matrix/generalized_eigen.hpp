@@ -778,8 +778,8 @@ constexpr bool swap_generalized_blocks(GeneralizedSchur<N, T>& f, size_t j, T ta
         deflate_to_front(f.S, f.P, f.Z, j, m1, -m0);
         return true;
     } else {
-        const Matrix<W, W, T> A = f.S.template block<W, W>(j, j).to_matrix();
-        const Matrix<W, W, T> B = f.P.template block<W, W>(j, j).to_matrix();
+        const Matrix<W, W, T> A = mat::block<W, W>(f.S, j, j);
+        const Matrix<W, W, T> B = mat::block<W, W>(f.P, j, j);
         const auto            second = second_block_subspaces<K, L>(A, B);
         if (!second) {
             return false;
@@ -797,10 +797,10 @@ constexpr bool swap_generalized_blocks(GeneralizedSchur<N, T>& f, size_t j, T ta
         }
 
         const auto exchange = [&](Matrix<N, N, T>& pencil) {
-            const Matrix<W, N, T> rows = pencil.template block<W, N>(j, 0).to_matrix();
-            pencil.template block<W, N>(j, 0) = Qt * rows;
-            const Matrix<N, W, T> cols = pencil.template block<N, W>(0, j).to_matrix();
-            pencil.template block<N, W>(0, j) = cols * Zw;
+            const Matrix<W, N, T> rows = mat::block<W, N>(pencil, j, 0);
+            mat::block<W, N>(pencil, j, 0) = Qt * rows;
+            const Matrix<N, W, T> cols = mat::block<N, W>(pencil, 0, j);
+            mat::block<N, W>(pencil, 0, j) = cols * Zw;
             for (size_t r = L; r < W; ++r) {
                 for (size_t c = 0; c < L; ++c) {
                     pencil(j + r, j + c) = T{0};
@@ -809,8 +809,8 @@ constexpr bool swap_generalized_blocks(GeneralizedSchur<N, T>& f, size_t j, T ta
         };
         exchange(f.S);
         exchange(f.P);
-        const Matrix<N, W, T> z_cols = f.Z.template block<N, W>(0, j).to_matrix();
-        f.Z.template block<N, W>(0, j) = z_cols * Zw;
+        const Matrix<N, W, T> z_cols = mat::block<N, W>(f.Z, 0, j);
+        mat::block<N, W>(f.Z, 0, j) = z_cols * Zw;
 
         //! P is full on each 2×2 block now: a column rotation makes it triangular again.
         const auto triangularize = [&](size_t at) {

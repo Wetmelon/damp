@@ -499,7 +499,7 @@ struct FrequencyLimits {
     /** @brief The same limits in another scalar: an end left out stays one. */
     template<typename U>
     [[nodiscard]] constexpr FrequencyLimits<U> as() const {
-        const auto b = Bounds<1, T>{.lower = ColVec<1, T>{lower}, .upper = ColVec<1, T>{upper}}.template as<U>();
+        const auto b = damp::as<U>(Bounds<1, T>{.lower = ColVec<1, T>{lower}, .upper = ColVec<1, T>{upper}});
         return {.lower = b.lower(0), .upper = b.upper(0)};
     }
 };
@@ -870,7 +870,7 @@ struct law_family<design::SOGIFLLResult<U>> : gain_set_family {
     using runtime = SOGIFLL<T, Gains>; ///< The runtime on a gain store
     /** @brief The design's set. */
     template<const auto& Res, typename T>
-    [[nodiscard]] static constexpr auto gain_set() { return sogi_fll_set<true>(Res.gains.template as<T>(), Res.limits.template as<T>(), static_cast<T>(Res.Ts)); }
+    [[nodiscard]] static constexpr auto gain_set() { return sogi_fll_set<Checked::where_declared>(damp::as<T>(Res.gains), damp::as<T>(Res.limits), static_cast<T>(Res.Ts)); }
 };
 
 } // namespace detail

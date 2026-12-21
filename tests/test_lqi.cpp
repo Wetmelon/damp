@@ -869,7 +869,7 @@ TEST_SUITE("LQI reference feedforward") {
     TEST_CASE_TEMPLATE("weight 0 is u = -K [x; xi], MATLAB's lqi, tick for tick", T, double, float) {
         const auto   res = servo(0.0).as<T>();
         LQI          law{res};
-        const auto   plant = discretize(kServo, kTsServo).sys.template as<T>();
+        const auto   plant = damp::as<T>(discretize(kServo, kTsServo).sys);
         ColVec<2, T> x{};
         T            xi{0};
         for (int k = 0; k < 200; ++k) {
@@ -912,10 +912,10 @@ TEST_SUITE("LQI reference feedforward") {
         constexpr double kFarX = 4096.0;
         constexpr auto   op = design::OperatingPoint{.x = {0.0, kFarX}, .u = {0.0}, .y = {0.0, kFarX}};
         for (const double w : {0.4, 1.0}) {
-            const auto    about = design::state_feedback(kServo, kTsServo, kServoCost, design::IntegralAction<double, double, 1>{.Q = 10.0, .reference_weight = w, .outputs = {1}}, op).template as<T>();
-            const auto    hand = design::state_feedback(kServo, kTsServo, kServoCost, design::IntegralAction<double, double, 1>{.Q = 10.0, .reference_weight = w, .outputs = {1}}).template as<T>();
-            const auto    filtered = design::state_feedback(kServo, kTsServo, kServoCost, design::ObserverPoles{0.5, 0.55}, design::IntegralAction<double, double, 1>{.Q = 10.0, .reference_weight = w, .outputs = {1}}, op).template as<T>();
-            const auto    filtered_hand = design::state_feedback(kServo, kTsServo, kServoCost, design::ObserverPoles{0.5, 0.55}, design::IntegralAction<double, double, 1>{.Q = 10.0, .reference_weight = w, .outputs = {1}}).template as<T>();
+            const auto    about = damp::as<T>(design::state_feedback(kServo, kTsServo, kServoCost, design::IntegralAction<double, double, 1>{.Q = 10.0, .reference_weight = w, .outputs = {1}}, op));
+            const auto    hand = damp::as<T>(design::state_feedback(kServo, kTsServo, kServoCost, design::IntegralAction<double, double, 1>{.Q = 10.0, .reference_weight = w, .outputs = {1}}));
+            const auto    filtered = damp::as<T>(design::state_feedback(kServo, kTsServo, kServoCost, design::ObserverPoles{0.5, 0.55}, design::IntegralAction<double, double, 1>{.Q = 10.0, .reference_weight = w, .outputs = {1}}, op));
+            const auto    filtered_hand = damp::as<T>(design::state_feedback(kServo, kTsServo, kServoCost, design::ObserverPoles{0.5, 0.55}, design::IntegralAction<double, double, 1>{.Q = 10.0, .reference_weight = w, .outputs = {1}}));
             StateFeedback law{about};
             StateFeedback dev{hand};
             StateFeedback flaw{filtered};
@@ -961,10 +961,10 @@ TEST_SUITE("LQI reference feedforward") {
     }
 
     TEST_CASE_TEMPLATE("an InputDisturbance follows a TrackedOutputs on a tall plant, and reaches y_ref under a load", T, double, float) {
-        const auto res = design::state_feedback(
-                             kServo, kTsServo, kServoCost, design::KalmanNoise{.Q = Matrix{{1e-2, 0.0}, {0.0, 1e-4}}, .R = Matrix{{1e-4, 0.0}, {0.0, 1e-4}}}, design::TrackedOutputs{{1}},
-                             design::InputDisturbance{.walk = Matrix{{1e-1}}}
-        ).template as<T>();
+        const auto res = damp::as<T>(design::state_feedback(
+            kServo, kTsServo, kServoCost, design::KalmanNoise{.Q = Matrix{{1e-2, 0.0}, {0.0, 1e-4}}, .R = Matrix{{1e-4, 0.0}, {0.0, 1e-4}}}, design::TrackedOutputs{{1}},
+            design::InputDisturbance{.walk = Matrix{{1e-1}}}
+        ));
         REQUIRE(res.success);
         StateFeedback law{res};
         CHECK(settle<T>(law, 2000, 0.5) == doctest::Approx(1.0).epsilon(1e-3));
@@ -995,7 +995,7 @@ constexpr auto paired(const auto&... opts) {
 /** @brief The outputs @p law settles at for @p r with @p load on the inputs; it reads y through a filter, else x. */
 template<typename T, typename L>
 ColVec<2, T> settled(L& law, const ColVec<2, T>& r, const ColVec<2, T>& load, int ticks = 1500) {
-    const auto   plant = discretize(kPair, kTsPair).sys.template as<T>();
+    const auto   plant = damp::as<T>(discretize(kPair, kTsPair).sys);
     ColVec<2, T> x{};
     ColVec<2, T> u{};
     for (int k = 0; k < ticks; ++k) {
@@ -1028,7 +1028,7 @@ void runs_one_law() {
         const ColVec<2, T> r{T{1}, (k < 30) ? T{0.5} : T{-0.5}};
         const ColVec<2, T> m{static_cast<T>(k) / T{128}, T{0.25}};
         const auto         u = fixed.step(r, m);
-        const auto         v = wide.step(r.template as<double>(), m.template as<double>());
+        const auto         v = wide.step(damp::as<double>(r), damp::as<double>(m));
         const ColVec<4>    in{double(r(0)), double(r(1)), double(m(0)), double(m(1))};
         const ColVec<2>    w = ss.C * xc + ss.D * in;
         xc = ss.A * xc + ss.B * in;
@@ -1046,11 +1046,11 @@ TEST_SUITE("Integrators on a share of the tracked outputs") {
         const ColVec<2, T> r{T{1}, T{-0.5}};
         const ColVec<2, T> load{T{0}, T{0.5}};
         const auto         check = [&](const auto& res) {
-            StateFeedback free{res.template as<T>()};
+            StateFeedback free{damp::as<T>(res)};
             const auto    y0 = settled<T>(free, r, {});
             CHECK(damp::abs(y0(0) - r(0)) <= tol);
             CHECK(damp::abs(y0(1) - r(1)) <= tol);
-            StateFeedback loaded{res.template as<T>()};
+            StateFeedback loaded{damp::as<T>(res)};
             const auto    y = settled<T>(loaded, r, load);
             CHECK(damp::abs(y(0) - r(0)) <= tol);
             CHECK(damp::abs(y(1) - r(1)) > T{0.0625});
@@ -1075,7 +1075,7 @@ TEST_SUITE("Integrators on a share of the tracked outputs") {
         strict.D = {};
         CHECK(design::close_loop(strict, design::state_feedback(strict, kTsPair, kPairCost, kPairNoise, design::TrackedOutputs{{0, 1}}, design::IntegralAction<double, double, 1>{.Q = 5.0, .outputs = {0}}, kPairLoad)).success);
         // a plant that is not the model: the integrators take what the model misses on theirs
-        const auto   wrong = discretize(kPair, kTsPair).sys.template as<T>();
+        const auto   wrong = damp::as<T>(discretize(kPair, kTsPair).sys);
         ColVec<2, T> x{};
         ColVec<2, T> u{};
         for (int k = 0; k < 3000; ++k) {
@@ -1092,7 +1092,7 @@ TEST_SUITE("Integrators on a share of the tracked outputs") {
         const ColVec<2, T> r{T{1}, T{-0.5}};
         const auto         check = [&](const auto& res, const ColVec<2, T>& load) {
             REQUIRE(res.success);
-            StateFeedback law{res.template as<T>()};
+            StateFeedback law{damp::as<T>(res)};
             const auto    y = settled<T>(law, r, load);
             CHECK(damp::abs(y(0) - r(0)) <= tol);
             CHECK(damp::abs(y(1) - r(1)) <= tol);
@@ -1237,7 +1237,7 @@ TEST_SUITE("Integrators on a share of the tracked outputs") {
         StateSpace       strict = kPair;
         strict.D = {}; // y_op = x_op
         const auto design = [&](const auto&... opts) {
-            return design::state_feedback(strict, kTsPair, kPairCost, design::TrackedOutputs{{1, 0}}, design::IntegralAction<double, double, 1>{.Q = 5.0, .reference_weight = 0.5, .outputs = {0}}, opts...).template as<T>();
+            return damp::as<T>(design::state_feedback(strict, kTsPair, kPairCost, design::TrackedOutputs{{1, 0}}, design::IntegralAction<double, double, 1>{.Q = 5.0, .reference_weight = 0.5, .outputs = {0}}, opts...));
         };
         const auto compare = [&](auto law, auto hand, const auto& p) {
             const T tol = T{64} * eps<T>() * T{16};
@@ -1260,7 +1260,7 @@ TEST_SUITE("Integrators on a share of the tracked outputs") {
             REQUIRE(law.set_operating_point(moved_op));
             law.reset();
             if constexpr (requires { law.estimator.reset(ColVec<2, T>{}); }) {
-                law.estimator.reset(moved_op.x.template as<T>());
+                law.estimator.reset(damp::as<T>(moved_op.x));
             }
             compare(law, hand, moved_op);
         };

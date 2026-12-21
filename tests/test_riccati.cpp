@@ -1204,7 +1204,7 @@ TEST_SUITE("DARE: singular R and A, by QZ") {
     TEST_CASE_TEMPLATE("a singular R that leaves no solution is bad weights, and its well-posed neighbours solve (#494)", T, float, double) {
         const auto status = []<size_t NU>(T Ts, const Matrix<2, NU>& B, const Matrix<2, 2>& Q, const Matrix<NU, NU>& R) {
             const Matrix<2, 2, T> A{{T{1}, Ts}, {T{0}, T{1}}};
-            const auto            sol = damp::detail::solve_dare(A, B.template as<T>(), Q.template as<T>(), R.template as<T>(), Matrix<2, NU, T>{}, DareMethod::Auto);
+            const auto            sol = damp::detail::solve_dare(A, damp::as<T>(B), damp::as<T>(Q), damp::as<T>(R), Matrix<2, NU, T>{}, DareMethod::Auto);
             return sol.status;
         };
         using enum design::DesignStatus;
@@ -1345,7 +1345,7 @@ TEST_SUITE("van_loan: the integral and the exponential by their series") {
         // A motor's electrical pole, 4096 1/s, under a 31 ms period. Nine doublings of e^{Fh} itself
         // would cost the slow modes 2⁹·ε.
         const auto F = Matrix{{0.0, 1.0, 0.0}, {0.0, -0.5, 8.0}, {0.0, -16.0, -4096.0}}.as<T>();
-        const auto S = diag(1.0, 0.25, 0.0625).template as<T>();
+        const auto S = damp::as<T>(diag(1.0, 0.25, 0.0625));
         const auto r = van_loan(F, S, T{0.03125});
         REQUIRE(r.has_value());
         const Matrix W{{0.03125, 0.00048559397784591284, 9.3376198976305475e-07}, {0.00048559397784591284, 0.0076944152828056292, 1.488086314349005e-05}, {9.3376198976305475e-07, 1.488086314349005e-05, 7.6583456319307148e-06}};
@@ -1357,7 +1357,7 @@ TEST_SUITE("van_loan: the integral and the exponential by their series") {
     }
 
     TEST_CASE_TEMPLATE("an unstable F", T, float, double) {
-        const auto r = van_loan(Matrix{{0.0, 1.0}, {16.0, 0.5}}.as<T>(), diag(1.0, 0.5).template as<T>(), T{0.5});
+        const auto r = van_loan(Matrix{{0.0, 1.0}, {16.0, 0.5}}.as<T>(), damp::as<T>(diag(1.0, 0.5)), T{0.5});
         REQUIRE(r.has_value());
         CHECK(within_ulps(r->W, Matrix{{16.408518283684405, 4.7145254218863686}, {4.7145254218863686, 1.4213835517659981}}.as<T>()));
         CHECK(within_ulps(r->Phi, Matrix{{4.0217966715375075, 1.0296008215913919}, {16.47361314546227, 4.5365970823332038}}.as<T>()));
@@ -1367,7 +1367,7 @@ TEST_SUITE("van_loan: the integral and the exponential by their series") {
         // Three integrators under white noise on the last: Wᵢⱼ is a power of Ts from 1 to 5, 10²⁰ and
         // more apart at the short period. A stop on the norm of a term would leave the small ones 0.
         const Matrix<3, 3, T> F{{T{0}, T{0}, T{0}}, {T{1}, T{0}, T{0}}, {T{0}, T{1}, T{0}}}; // Aᵀ
-        const auto            S = diag(0.0, 0.0, 1.0).template as<T>();
+        const auto            S = damp::as<T>(diag(0.0, 0.0, 1.0));
         for (const T h : {T{0.5}, T{0.0078125}, T{7.62939453125e-06}}) {
             CAPTURE(h);
             const auto r = van_loan(F, S, h);

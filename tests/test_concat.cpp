@@ -186,3 +186,70 @@ TEST_SUITE("diag / blkdiag / hcat / vcat") {
         CHECK(H(1, 2) == 6.0);
     }
 }
+
+namespace {
+
+template<typename A, typename B>
+concept Blkdiags = requires(const A& a, const B& b) { blkdiag(a, b); };
+template<typename A, typename B>
+concept Hcats = requires(const A& a, const B& b) { hcat(a, b); };
+template<typename A, typename B>
+concept Vcats = requires(const A& a, const B& b) { vcat(a, b); };
+template<typename A, typename B>
+concept Krons = requires(const A& a, const B& b) { kron(a, b); };
+template<typename A, typename B>
+concept Diags = requires(A a, B b) { diag(a, b); };
+
+using F1 = Matrix<1, 1, float>;
+using D1 = Matrix<1, 1, double>;
+using C1 = Matrix<1, 1, complex<double>>;
+
+} // namespace
+
+TEST_SUITE("diag / blkdiag / hcat / vcat") {
+    TEST_CASE("blocks of one scalar mix; float and double do not, as the operators refuse them") {
+        static_assert(Blkdiags<D1, D1> && Blkdiags<F1, F1> && !Blkdiags<F1, D1> && !Blkdiags<D1, F1>);
+        static_assert(Hcats<F1, F1> && !Hcats<F1, D1>);
+        static_assert(Vcats<D1, D1> && !Vcats<D1, F1>);
+        static_assert(Krons<F1, F1> && !Krons<F1, D1>);
+        static_assert(Diags<float, int> && Diags<int, int> && !Diags<float, double> && !Diags<double, float>);
+        static_assert(std::is_same_v<decltype(diag(1.0F, 2))::value_type, float>);
+        static_assert(std::is_same_v<decltype(blkdiag(F1{}.as<double>(), D1{}))::value_type, double>); // .as<U>() first
+    }
+
+    TEST_CASE("a real block beside a complex one of its precision gives a complex result") {
+        static_assert(Blkdiags<D1, C1> && Hcats<C1, D1> && Vcats<D1, C1>);
+        const auto M = hcat(Matrix{{2.0}}, Matrix<1, 1, complex<double>>{{complex<double>{0.0, 1.0}}});
+        static_assert(std::is_same_v<decltype(M)::value_type, complex<double>>);
+        CHECK(M(0, 0) == complex<double>{2.0, 0.0});
+        CHECK(M(0, 1) == complex<double>{0.0, 1.0});
+        static_assert(std::is_same_v<decltype(blkdiag(D1{}, C1{}, D1{}))::value_type, complex<double>>);
+    }
+}
+
+TEST_SUITE("kron") {
+    TEST_CASE("each entry of A scales a copy of B") {
+        constexpr Matrix A{{1.0, 2.0}, {3.0, 4.0}};
+        constexpr Matrix B{{0.0, 5.0}, {6.0, 7.0}, {1.0, 1.0}};
+        constexpr auto   K = kron(A, B);
+        static_assert(K.rows() == 6 && K.cols() == 4);
+        for (size_t i = 0; i < 2; ++i) {
+            for (size_t j = 0; j < 2; ++j) {
+                for (size_t k = 0; k < 3; ++k) {
+                    for (size_t l = 0; l < 2; ++l) {
+                        CHECK(K((i * 3) + k, (j * 2) + l) == A(i, j) * B(k, l));
+                    }
+                }
+            }
+        }
+    }
+
+    TEST_CASE("with an identity it repeats a block down the diagonal, in float too") {
+        constexpr Matrix A{{1.0F, 2.0F}, {3.0F, 4.0F}};
+        constexpr auto   K = kron(Matrix<2, 2, float>::identity(), A);
+        static_assert(std::is_same_v<decltype(K), const Matrix<4, 4, float>>);
+        static_assert(K == blkdiag(A, A));
+        constexpr auto Kv = kron(ColVec{1.0F, -1.0F}, RowVec{2.0F, 3.0F}); // an outer product
+        static_assert(Kv == Matrix{{2.0F, 3.0F}, {-2.0F, -3.0F}});
+    }
+}

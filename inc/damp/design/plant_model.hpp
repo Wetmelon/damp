@@ -203,7 +203,7 @@ template<PlantModel P, typename... Opts>
     constexpr size_t NY = plant_outputs<P>;
     if constexpr (carries_point<P>()) {
         (static_cast<void>(opts), ...);
-        return plant.operating_point.template as<T>();
+        return damp::as<T>(plant.operating_point);
     } else if constexpr (!detail::is_state_space_v<P>) {
         (static_cast<void>(opts), ...);
         static_cast<void>(plant);
@@ -216,13 +216,13 @@ template<PlantModel P, typename... Opts>
         const Given                   given = the<kind::OperatingPoint>(opts...);
         OperatingPoint<NX, NU, NY, T> out{};
         if constexpr (Given::states == NX) {
-            out.x = given.x.template as<T>();
+            out.x = damp::as<T>(given.x);
         }
         if constexpr (Given::inputs == NU) {
-            out.u = given.u.template as<T>();
+            out.u = damp::as<T>(given.u);
         }
         if constexpr (Given::outputs == NY) {
-            out.y = given.y.template as<T>();
+            out.y = damp::as<T>(given.y);
         } else {
             out.y = ColVec<NY, T>((plant.C * out.x) + (plant.D * out.u)); // the model's own output at the point
         }

@@ -1328,10 +1328,10 @@ void check_tzero() {
     const auto               iy = recip(C::units_y);
     Matrix<NX + NY, NX + NU> S0{};
     Matrix<NX + NY, NX + NU> N0{};
-    S0.template block<NX, NX>(0, 0) = scale(ix, dbl(sys.A), C::units_x) * (1.0 / C::alpha);
-    S0.template block<NX, NU>(0, NX) = scale(ix, dbl(sys.B), iu) * (1.0 / C::alpha);
-    S0.template block<NY, NX>(NX, 0) = scale(iy, dbl(sys.C), C::units_x);
-    S0.template block<NY, NU>(NX, NX) = scale(iy, dbl(sys.D), iu);
+    mat::block<NX, NX>(S0, 0, 0) = scale(ix, dbl(sys.A), C::units_x) * (1.0 / C::alpha);
+    mat::block<NX, NU>(S0, 0, NX) = scale(ix, dbl(sys.B), iu) * (1.0 / C::alpha);
+    mat::block<NY, NX>(S0, NX, 0) = scale(iy, dbl(sys.C), C::units_x);
+    mat::block<NY, NU>(S0, NX, NX) = scale(iy, dbl(sys.D), iu);
     for (size_t i = 0; i < NX; ++i) {
         N0(i, i) = 1.0;
     }
@@ -1415,7 +1415,7 @@ void check_inverse() {
         check_within("inverse x*, u*", damp::max(0.0, inverse_error<C, T>(res) - (64.0 * C::truncation)), ne, C_GOLD);
     };
     check(design::output_inverse<C::preview>(inverse_plant<C, T>()));
-    check(design::output_inverse<C::preview>(inverse_plant<C, double>()).template as<T>());
+    check(damp::as<T>(design::output_inverse<C::preview>(inverse_plant<C, double>())));
 }
 
 /// A zero on the unit circle, or within √ε of it, is refused as singular.

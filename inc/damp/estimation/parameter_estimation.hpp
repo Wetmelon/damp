@@ -899,8 +899,8 @@ struct law_family<design::ParameterDriftMonitorResult<U>> : gain_set_family {
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
-        using Set = DriftMonitorGainSet<T, true>;
-        const auto gains = Res.gains.template as<T>();
+        using Set = DriftMonitorGainSet<T, Checked::where_declared>;
+        const auto gains = damp::as<T>(Res.gains);
         const T    Ts = static_cast<T>(Res.Ts);
         const auto rates = drift_monitor_rates(gains, Ts);
         return rates ? damp::optional<Set>{Set{.gains = gains, .rates = *rates, .Ts = Ts}} : damp::nullopt;
