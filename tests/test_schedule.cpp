@@ -421,6 +421,7 @@ TEST_SUITE("Gain scheduling") {
         static_assert(kClose.as<double>().success);
 
         // a runtime in float built from the double table does not run, and takes no such table; Law<kClose, float> does not compile
+        // (checks/refusals/schedule_float_points.cpp)
         Law<kClose, double>::Dense in_double{kClose};
         CHECK(in_double.valid());
         Law<kPiTable, float>::Dense dense{kClose}; // the same type: a table of three PIs in float
