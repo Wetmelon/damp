@@ -59,21 +59,32 @@ enum class Trajectory : uint8_t {
  * @tparam T          Scalar
  * @tparam NU         Inputs: the command, u_ref, and the input applied that track takes
  * @tparam NXR        The planned state x_ref: the plant's states
+ * @tparam NXM        The planned state on the law's model: the plant's states, then its input delay states (NXR: none)
  * @tparam NM         Measured-disturbance inputs d (0: none, and no form takes d)
  * @tparam NIn        The measurement m: the state, or the outputs through a filter
  * @tparam Parts      What the ticks take: TickParts::reference, a reference y_ref (none: a regulator)
  * @tparam Reference_ What a held y_ref converts to: ColVec<NR, T>, or MPC's Reference
  * @tparam Preview_   The reference over a horizon a tick takes in its place (void: none)
  */
-template<typename T, size_t NU, size_t NXR, size_t NM, size_t NIn, TickParts Parts, typename Reference_, typename Preview_ = void>
+template<typename T, size_t NU, size_t NXR, size_t NXM, size_t NM, size_t NIn, TickParts Parts, typename Reference_, typename Preview_ = void>
 struct TickShape {
     using Scalar = T;                                                         ///< The scalar
     using Reference = Reference_;                                             ///< A held y_ref, and what a braced y_ref is
     static constexpr size_t nu = NU;                                          ///< Inputs
-    static constexpr size_t nxr = NXR;                                        ///< The planned state's size
     static constexpr size_t nm = NM;                                          ///< Measured-disturbance inputs
     static constexpr size_t nin = NIn;                                        ///< The measurement's size
     static constexpr bool   has_reference = has(Parts, TickParts::reference); ///< The law takes y_ref
+
+    using State = ColVec<NXR, T>;      ///< x_ref on the plant's states, and what a braced x_ref is
+    using ModelState = ColVec<NXM, T>; ///< x_ref on the law's model
+
+    /** @brief What a tick takes as x_ref: what converts to a State, or to a ModelState. */
+    template<typename X>
+    static constexpr bool state_arg = damp::convertible_to<const X&, State> || damp::convertible_to<const X&, ModelState>;
+
+    /** @brief The one of the two a call's x_ref converts to. */
+    template<typename X>
+    using state_t = damp::conditional_t<damp::convertible_to<const X&, State>, State, ModelState>;
 
     /** @brief What a tick takes as y_ref: a held reference or what converts to one, or the law's Preview. */
     template<typename R>
@@ -90,10 +101,11 @@ struct TickShape {
  * forms of one law differ in their number of arguments, so a call names one.
  *
  * Every form forwards to the runtime's widest tick, in the order y_ref, x_ref, u_ref, d, m:
- * `tick_control<Given>(y_ref, x_ref, u_ref, d)`, `tick_step<Given>(y_ref, x_ref, u_ref, d, m)` and
- * `tick_track<Given>(u, y_ref, x_ref, u_ref, d, m)`, Given whether the call gave the trajectory
- * (Trajectory::given; zeros otherwise), y_ref an empty ColVec<0> on a regulator and d one without a measured disturbance. The
- * runtime keeps them private and names this base a friend.
+ * `tick_control<Given, X>(y_ref, x_ref, u_ref, d)`, `tick_step<Given, X>(y_ref, x_ref, u_ref, d, m)` and
+ * `tick_track<Given, X>(u, y_ref, x_ref, u_ref, d, m)`, Given whether the call gave the trajectory
+ * (Trajectory::given; zeros otherwise), y_ref an empty ColVec<0> on a regulator and d one without a measured disturbance. X
+ * is the type of x_ref, a State or, on a law with input delay states, a ModelState: one form takes
+ * either, and a braced x_ref is a State. The runtime keeps them private and names this base a friend.
  *
  * The command is command_t: a number on a law with one input, as a SISO law's, and a ColVec
  * otherwise. u, u_ref and a one-entry y_ref, d or m take a number too, as a ColVec<1> does.
@@ -112,9 +124,14 @@ private:
     template<size_t N, size_t Held>
     static constexpr bool refused_reference = !kR && (N == Held + kD || N == Held + kD + 2);
 
+    /** @brief x_ref as the runtime takes it: a State, or a ModelState. */
+    template<typename X>
+    using StateOf = Shape::template state_t<X>;
+
 public:
     using Command = command_t<Shape::nu, typename Shape::Scalar>;   ///< The command: a number on a law with one input, else a ColVec
-    using State = ColVec<Shape::nxr, typename Shape::Scalar>;       ///< A planned state x_ref, one entry per state of the plant
+    using State = Shape::State;                                     ///< A planned state x_ref, one entry per state of the plant
+    using ModelState = Shape::ModelState;                           ///< A planned state x_ref on the law's model: the plant's states, then NU per period of an InputDelay, the last input first (without one, State)
     using Measurement = ColVec<Shape::nin, typename Shape::Scalar>; ///< What update and step take: the plant's state on a law that measures it, else the readings y of its estimator
 
     // ---- no y_ref, no d: the regulator --------------------------------------------------
@@ -127,10 +144,11 @@ public:
     }
 
     /** @brief Returns the regulator's command about a planned trajectory (x*, u*), in x's and u's own units: absolute about an operating point. */
-    [[nodiscard]] constexpr Command control(const State& x_ref, const ColVec<NU, T>& u_ref)
-        requires(!kR && !kD)
+    template<typename X = State>
+    [[nodiscard]] constexpr Command control(const X& x_ref, const ColVec<NU, T>& u_ref)
+        requires(!kR && !kD && Shape::template state_arg<X>)
     {
-        return control_of<Trajectory::given>(ColVec<0, T>{}, x_ref, u_ref, ColVec<NM, T>{});
+        return control_of<Trajectory::given, StateOf<X>>(ColVec<0, T>{}, x_ref, u_ref, ColVec<NM, T>{});
     }
 
     /** @brief Runs one tick: predict(), update(@p m), then control(). */
@@ -141,10 +159,11 @@ public:
     }
 
     /** @brief Runs one tick: predict(), update(@p m), then control(@p x_ref, @p u_ref). */
-    [[nodiscard]] constexpr Command step(const State& x_ref, const ColVec<NU, T>& u_ref, const Measurement& m)
-        requires(!kR && !kD)
+    template<typename X = State>
+    [[nodiscard]] constexpr Command step(const X& x_ref, const ColVec<NU, T>& u_ref, const Measurement& m)
+        requires(!kR && !kD && Shape::template state_arg<X>)
     {
-        return step_of<Trajectory::given>(ColVec<0, T>{}, x_ref, u_ref, ColVec<NM, T>{}, m);
+        return step_of<Trajectory::given, StateOf<X>>(ColVec<0, T>{}, x_ref, u_ref, ColVec<NM, T>{}, m);
     }
 
     /** @brief Takes the place of step(m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
@@ -155,10 +174,11 @@ public:
     }
 
     /** @brief Takes the place of step(x_ref, u_ref, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
-    constexpr void track(const ColVec<NU, T>& u, const State& x_ref, const ColVec<NU, T>& u_ref, const Measurement& m)
-        requires(!kR && !kD)
+    template<typename X = State>
+    constexpr void track(const ColVec<NU, T>& u, const X& x_ref, const ColVec<NU, T>& u_ref, const Measurement& m)
+        requires(!kR && !kD && Shape::template state_arg<X>)
     {
-        runtime().template tick_track<Trajectory::given>(u, ColVec<0, T>{}, x_ref, u_ref, ColVec<NM, T>{}, m);
+        runtime().template tick_track<Trajectory::given, StateOf<X>>(u, ColVec<0, T>{}, x_ref, u_ref, ColVec<NM, T>{}, m);
     }
 
     // ---- y_ref on a regulator: refused, with what to do about it ------------------------
@@ -196,11 +216,11 @@ public:
     }
 
     /** @brief Returns the command of control(@p y_ref) about a planned trajectory (x*, u*), which adds to the target's steady state: a difference from it. */
-    template<typename R = Reference>
-    [[nodiscard]] constexpr Command control(const R& y_ref, const State& x_ref, const ColVec<NU, T>& u_ref)
-        requires(kR && !kD && Shape::template reference_arg<R>)
+    template<typename R = Reference, typename X = State>
+    [[nodiscard]] constexpr Command control(const R& y_ref, const X& x_ref, const ColVec<NU, T>& u_ref)
+        requires(kR && !kD && Shape::template reference_arg<R> && Shape::template state_arg<X>)
     {
-        return control_of<Trajectory::given>(y_ref, x_ref, u_ref, ColVec<NM, T>{});
+        return control_of<Trajectory::given, StateOf<X>>(y_ref, x_ref, u_ref, ColVec<NM, T>{});
     }
 
     /** @brief Runs one tick: predict(), update(@p m), then control(@p y_ref). The basic call. */
@@ -212,11 +232,11 @@ public:
     }
 
     /** @brief Runs one tick: predict(), update(@p m), then control(@p y_ref, @p x_ref, @p u_ref). */
-    template<typename R = Reference>
-    [[nodiscard]] constexpr Command step(const R& y_ref, const State& x_ref, const ColVec<NU, T>& u_ref, const Measurement& m)
-        requires(kR && !kD && Shape::template reference_arg<R>)
+    template<typename R = Reference, typename X = State>
+    [[nodiscard]] constexpr Command step(const R& y_ref, const X& x_ref, const ColVec<NU, T>& u_ref, const Measurement& m)
+        requires(kR && !kD && Shape::template reference_arg<R> && Shape::template state_arg<X>)
     {
-        return step_of<Trajectory::given>(y_ref, x_ref, u_ref, ColVec<NM, T>{}, m);
+        return step_of<Trajectory::given, StateOf<X>>(y_ref, x_ref, u_ref, ColVec<NM, T>{}, m);
     }
 
     /** @brief Takes the place of step(y_ref, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
@@ -228,11 +248,11 @@ public:
     }
 
     /** @brief Takes the place of step(y_ref, x_ref, u_ref, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
-    template<typename R = Reference>
-    constexpr void track(const ColVec<NU, T>& u, const R& y_ref, const State& x_ref, const ColVec<NU, T>& u_ref, const Measurement& m)
-        requires(kR && !kD && Shape::template reference_arg<R>)
+    template<typename R = Reference, typename X = State>
+    constexpr void track(const ColVec<NU, T>& u, const R& y_ref, const X& x_ref, const ColVec<NU, T>& u_ref, const Measurement& m)
+        requires(kR && !kD && Shape::template reference_arg<R> && Shape::template state_arg<X>)
     {
-        runtime().template tick_track<Trajectory::given>(u, y_ref, x_ref, u_ref, ColVec<NM, T>{}, m);
+        runtime().template tick_track<Trajectory::given, StateOf<X>>(u, y_ref, x_ref, u_ref, ColVec<NM, T>{}, m);
     }
 
     // ---- no y_ref, d: the regulator under it --------------------------------------------
@@ -245,10 +265,11 @@ public:
     }
 
     /** @brief Returns the command of control(@p d) about a planned trajectory (x*, u*), to which the steady state's move under d adds. */
-    [[nodiscard]] constexpr Command control(const State& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d)
-        requires(!kR && kD)
+    template<typename X = State>
+    [[nodiscard]] constexpr Command control(const X& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d)
+        requires(!kR && kD && Shape::template state_arg<X>)
     {
-        return control_of<Trajectory::given>(ColVec<0, T>{}, x_ref, u_ref, d);
+        return control_of<Trajectory::given, StateOf<X>>(ColVec<0, T>{}, x_ref, u_ref, d);
     }
 
     /** @brief Runs one tick: predict(), update(@p m), then control(@p d). */
@@ -259,10 +280,11 @@ public:
     }
 
     /** @brief Runs one tick: predict(), update(@p m), then control(@p x_ref, @p u_ref, @p d). */
-    [[nodiscard]] constexpr Command step(const State& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const Measurement& m)
-        requires(!kR && kD)
+    template<typename X = State>
+    [[nodiscard]] constexpr Command step(const X& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const Measurement& m)
+        requires(!kR && kD && Shape::template state_arg<X>)
     {
-        return step_of<Trajectory::given>(ColVec<0, T>{}, x_ref, u_ref, d, m);
+        return step_of<Trajectory::given, StateOf<X>>(ColVec<0, T>{}, x_ref, u_ref, d, m);
     }
 
     /** @brief Takes the place of step(d, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
@@ -273,10 +295,11 @@ public:
     }
 
     /** @brief Takes the place of step(x_ref, u_ref, d, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
-    constexpr void track(const ColVec<NU, T>& u, const State& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const Measurement& m)
-        requires(!kR && kD)
+    template<typename X = State>
+    constexpr void track(const ColVec<NU, T>& u, const X& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const Measurement& m)
+        requires(!kR && kD && Shape::template state_arg<X>)
     {
-        runtime().template tick_track<Trajectory::given>(u, ColVec<0, T>{}, x_ref, u_ref, d, m);
+        runtime().template tick_track<Trajectory::given, StateOf<X>>(u, ColVec<0, T>{}, x_ref, u_ref, d, m);
     }
 
     // ---- y_ref and d --------------------------------------------------------------------
@@ -290,11 +313,11 @@ public:
     }
 
     /** @brief Returns the command of control(@p y_ref, @p d) about a planned trajectory (x*, u*): the reference and its feedforward come first, then the measured disturbance. */
-    template<typename R = Reference>
-    [[nodiscard]] constexpr Command control(const R& y_ref, const State& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d)
-        requires(kR && kD && Shape::template reference_arg<R>)
+    template<typename R = Reference, typename X = State>
+    [[nodiscard]] constexpr Command control(const R& y_ref, const X& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d)
+        requires(kR && kD && Shape::template reference_arg<R> && Shape::template state_arg<X>)
     {
-        return control_of<Trajectory::given>(y_ref, x_ref, u_ref, d);
+        return control_of<Trajectory::given, StateOf<X>>(y_ref, x_ref, u_ref, d);
     }
 
     /** @brief Runs one tick: predict(), update(@p m), then control(@p y_ref, @p d). */
@@ -306,11 +329,11 @@ public:
     }
 
     /** @brief Runs one tick: predict(), update(@p m), then control(@p y_ref, @p x_ref, @p u_ref, @p d). */
-    template<typename R = Reference>
-    [[nodiscard]] constexpr Command step(const R& y_ref, const State& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const Measurement& m)
-        requires(kR && kD && Shape::template reference_arg<R>)
+    template<typename R = Reference, typename X = State>
+    [[nodiscard]] constexpr Command step(const R& y_ref, const X& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const Measurement& m)
+        requires(kR && kD && Shape::template reference_arg<R> && Shape::template state_arg<X>)
     {
-        return step_of<Trajectory::given>(y_ref, x_ref, u_ref, d, m);
+        return step_of<Trajectory::given, StateOf<X>>(y_ref, x_ref, u_ref, d, m);
     }
 
     /** @brief Takes the place of step(y_ref, d, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
@@ -322,11 +345,11 @@ public:
     }
 
     /** @brief Takes the place of step(y_ref, x_ref, u_ref, d, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
-    template<typename R = Reference>
-    constexpr void track(const ColVec<NU, T>& u, const R& y_ref, const State& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const Measurement& m)
-        requires(kR && kD && Shape::template reference_arg<R>)
+    template<typename R = Reference, typename X = State>
+    constexpr void track(const ColVec<NU, T>& u, const R& y_ref, const X& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const Measurement& m)
+        requires(kR && kD && Shape::template reference_arg<R> && Shape::template state_arg<X>)
     {
-        runtime().template tick_track<Trajectory::given>(u, y_ref, x_ref, u_ref, d, m);
+        runtime().template tick_track<Trajectory::given, StateOf<X>>(u, y_ref, x_ref, u_ref, d, m);
     }
 
 private:
@@ -335,22 +358,22 @@ private:
     [[nodiscard]] constexpr Runtime& runtime() { return static_cast<Runtime&>(*this); }
 
     /** @brief The runtime's widest control, its command as Command. */
-    template<Trajectory Given, typename R>
-    [[nodiscard]] constexpr Command control_of(const R& y_ref, const State& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d) {
+    template<Trajectory Given, typename X = State, typename R>
+    [[nodiscard]] constexpr Command control_of(const R& y_ref, const X& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d) {
         if constexpr (NU == 1) {
-            return runtime().template tick_control<Given>(y_ref, x_ref, u_ref, d)(0);
+            return runtime().template tick_control<Given, X>(y_ref, x_ref, u_ref, d)(0);
         } else {
-            return runtime().template tick_control<Given>(y_ref, x_ref, u_ref, d);
+            return runtime().template tick_control<Given, X>(y_ref, x_ref, u_ref, d);
         }
     }
 
     /** @brief The runtime's widest step, its command as Command. */
-    template<Trajectory Given, typename R>
-    [[nodiscard]] constexpr Command step_of(const R& y_ref, const State& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const Measurement& m) {
+    template<Trajectory Given, typename X = State, typename R>
+    [[nodiscard]] constexpr Command step_of(const R& y_ref, const X& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const Measurement& m) {
         if constexpr (NU == 1) {
-            return runtime().template tick_step<Given>(y_ref, x_ref, u_ref, d, m)(0);
+            return runtime().template tick_step<Given, X>(y_ref, x_ref, u_ref, d, m)(0);
         } else {
-            return runtime().template tick_step<Given>(y_ref, x_ref, u_ref, d, m);
+            return runtime().template tick_step<Given, X>(y_ref, x_ref, u_ref, d, m);
         }
     }
 };

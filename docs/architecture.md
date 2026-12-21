@@ -312,6 +312,7 @@ No design can check the kind of a number given to it.
 - Each form also takes a planned trajectory after y_ref, `control(y_ref, x_ref, u_ref)` and so on.
   - Without y_ref it is absolute: x* and u* themselves.
   - Beside y_ref it adds to the target's steady state.
+  - With an `InputDelay`, x_ref is the plant's states or the whole model's, delay states included. It is the same argument of the same form: its type (`State` or `ModelState`) says which.
 - The forms of one law differ in their number of arguments, so a call names one.
 - A law with one input returns its command as a number, as a SISO law does: `float u = law.step(r, x);`.
   - `applied()` reads a number too, and u, u_ref, and `back_calculate` take one.

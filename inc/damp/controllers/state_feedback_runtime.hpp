@@ -100,8 +100,9 @@ namespace damp {
  * With one input (`NU = 1`) the command is a number of type `T`, as on a SISO law, and so is what
  * `applied()` returns. `u`, `u_ref`, `u_sat`, `u_ff`, and a one-entry `y_ref`, `d`, or `m` take a
  * number too. With more inputs the command is a `ColVec<NU, T>`. The law names these types:
- * `Command` is the command, `State` is `x_ref`, a `ColVec` of the plant's states, and `Measurement` is
- * `m`, the plant's state on a law that measures it, else the readings `y` of its estimator.
+ * `Command` is the command, `State` is `x_ref`, a `ColVec` of the plant's states (`ModelState` with
+ * the delay states of an `InputDelay` after them), and `Measurement` is `m`, the plant's state on a
+ * law that measures it, else the readings `y` of its estimator.
  *
  * @par Reference
  * A regulator takes no `y_ref`. It drives the state to 0, or to the operating point of a design
@@ -124,7 +125,11 @@ namespace damp {
  * - With an `InputDelay`, the law's model also holds the commands still on their way. On the
  *   measured state, `update()` still takes the plant's state, and `predict()` shifts the applied
  *   input into the delay states, so it has to run every tick. An estimator carries the delay states
- *   in its model. `x_ref` is the plant's, and the delay states' reference is `u_ref`.
+ *   in its model. An `x_ref` of the plant's states takes `u_ref` as each delay state's reference,
+ *   which is exact at a steady state. An `x_ref` of the whole model, a `ModelState`, gives each
+ *   delay state its own, so the law follows a moving trajectory exactly: the plant's states, then
+ *   the inputs of the last N ticks, `[x; v(k−1); …; v(k−N)]`, as `StateFeedforward` takes them and
+ *   `OutputInverse` returns them.
  *
  * @par Limits
  * The command is clamped into the `ActuatorLimits`, and its move into the `ActuatorRateLimits`. A
@@ -181,6 +186,7 @@ namespace damp {
  * | `control(y_ref)`, `step(y_ref, m)` | the law holding `y_ref` | Tracked outputs |
  * | `control(y_ref, x_ref, u_ref)`, `step(y_ref, x_ref, u_ref, m)` | the same about a planned trajectory, a difference from the target's steady state | Tracked outputs |
  * | `control([y_ref,] [x_ref, u_ref,] d)`, `step([y_ref,] [x_ref, u_ref,] d, m)` | each form under the measured disturbance d | A `MeasuredDisturbance`, in place of the forms without d |
+ * | `x_ref` in any form | the plant's states, or the whole model's: the plant's, then the delay states | The whole model's with an `InputDelay` |
  * | `track(u, …)` | in place of each `step` while another source drives the plant: its arguments, after the input applied u | Beside each `step` |
  * | `predict()` | the time update with the input applied: the integrators, the estimator, and the delay states | Always |
  * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff | Always |
@@ -287,8 +293,8 @@ private:
     template<detail::Trajectory Given>
     static constexpr detail::LqRef ref_of = (Given == detail::Trajectory::given && Core::NR == 0) ? detail::LqRef::trajectory : detail::LqRef::offset;
 
-    template<detail::Trajectory Given, typename R>
-    constexpr ColVec<S.nu, T> tick_control(const R& y_ref, const ColVec<S.nx, T>& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<S.nm, T>& d) {
+    template<detail::Trajectory Given, typename X, typename R>
+    constexpr ColVec<S.nu, T> tick_control(const R& y_ref, const X& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<S.nm, T>& d) {
         if constexpr (S.nm > 0) {
             return Core::template control<ref_of<Given>>(y_ref, x_ref, u_ref, d);
         } else {
@@ -296,8 +302,8 @@ private:
         }
     }
 
-    template<detail::Trajectory Given, typename R>
-    constexpr ColVec<S.nu, T> tick_step(const R& y_ref, const ColVec<S.nx, T>& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<S.nm, T>& d, const ColVec<Core::NIn, T>& m) {
+    template<detail::Trajectory Given, typename X, typename R>
+    constexpr ColVec<S.nu, T> tick_step(const R& y_ref, const X& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<S.nm, T>& d, const ColVec<Core::NIn, T>& m) {
         if constexpr (S.nm > 0) {
             return Core::template step<ref_of<Given>>(y_ref, x_ref, u_ref, d, m);
         } else {
@@ -305,9 +311,9 @@ private:
         }
     }
 
-    template<detail::Trajectory Given, typename R>
+    template<detail::Trajectory Given, typename X, typename R>
     constexpr void tick_track(
-        const ColVec<S.nu, T>& u, const R& y_ref, const ColVec<S.nx, T>& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<S.nm, T>& d, const ColVec<Core::NIn, T>& m
+        const ColVec<S.nu, T>& u, const R& y_ref, const X& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<S.nm, T>& d, const ColVec<Core::NIn, T>& m
     ) {
         if constexpr (S.nm > 0) {
             Core::template track<ref_of<Given>>(u, y_ref, x_ref, u_ref, d, m);

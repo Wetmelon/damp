@@ -104,6 +104,11 @@ constexpr auto                        kFarPushed = design::mpc<12, 4>(kCart, kTs
 constexpr auto                        kFarPushedHand = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kPush, kInputHand);
 constexpr auto                        kFarGearedFree = design::mpc<12, 4>(kGeared, kTs, kCost, kNoise, kLoad, kInput, kFarGeared);
 constexpr auto                        kFarGearedFreeHand = design::mpc<12, 4>(kGeared, kTs, kCost, kNoise, kLoad, kInputHand);
+constexpr auto                        kFarLate = design::mpc<12, 4>(kCart, kTs, kCost, kInput, design::InputDelay<2>{0.08}, kFar);
+constexpr auto                        kFarLateHand = design::mpc<12, 4>(kCart, kTs, kCost, kInputHand, design::InputDelay<2>{0.08});
+constexpr auto                        kFarLateFiltered = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kInput, design::InputDelay<2>{0.08}, kFar);
+constexpr auto                        kFarLateFilteredHand = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kInputHand, design::InputDelay<2>{0.08});
+static_assert(kFarLate.success && kFarLateHand.success && kFarLateFiltered.success && kFarLateFilteredHand.success);
 static_assert(kFarMeasured.success && kFarMeasuredHand.success && kFarFiltered.success && kFarRegulator.success && kFarFree.success && kFarFreeHand.success);
 static_assert(kFarDelayed.success && kFarDelayedHand.success && kFarPushed.success && kFarPushedHand.success && kFarGearedFree.success && kFarGearedFreeHand.success);
 
@@ -515,6 +520,21 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             check_far_spellings<kFarFiltered, kFilteredTrackedHand, false, T>(fed, fed_hand, kFar);
             check_far_spellings<kFarFiltered, kFilteredTrackedHand, false, T>(steered, steered_hand, kFar);
             check_far_spellings<kFarDelayed, kFarDelayedHand, false, T>(held, held_hand, kFar);
+        }
+        SUBCASE("a trajectory on the whole delayed model: absolute, its delay states too (#235)") {
+            const auto late = [&](int k) {
+                const T s = static_cast<T>(0.05) * static_cast<T>(k % 3);
+                return ColVec<4, T>{planned(k), static_cast<T>(0.25), handed_over(u_op + s), handed_over((u_op - s) - static_cast<T>(0.1))};
+            };
+            const auto late_hand = [&](int k) {
+                const auto x = late(k);
+                return ColVec<4, T>{handed_over(x(0) - x_op), x(1), handed_over(x(2) - u_op), handed_over(x(3) - u_op)};
+            };
+            const T    u_ref = handed_over(u_op + static_cast<T>(0.125));
+            const auto on_model = [&](auto& l, const auto& m, int k) { return l.step(late(k), u_ref, m); };
+            const auto on_model_hand = [&](auto& l, const auto& m, int k) { return l.step(late_hand(k), handed_over(u_ref - u_op), m); };
+            check_far_spellings<kFarLate, kFarLateHand, true, T>(on_model, on_model_hand, kFar);
+            check_far_spellings<kFarLateFiltered, kFarLateFilteredHand, false, T>(on_model, on_model_hand, kFar);
         }
         SUBCASE("with a disturbance model: the target is its move from the point, and the filter's anchor rides with it") {
             check_far_spellings<kFarFree, kFarFreeHand, false, T>(held, held_hand, kFar);

@@ -373,7 +373,7 @@ public:
     };
 
     /** @brief What the ticks take, the forms of detail::TickForms: y_ref a Reference or what converts to one (held), or a Preview. */
-    using TickShape = detail::TickShape<T, NU, NX, NM, NYM, detail::part_if(NZ > 0, detail::TickParts::reference), Reference, Preview>;
+    using TickShape = detail::TickShape<T, NU, NX, NXL, NM, NYM, detail::part_if(NZ > 0, detail::TickParts::reference), Reference, Preview>;
 
     /**
      * @brief An input target over the control horizon, weighted by Ru in place of the target's
@@ -590,37 +590,38 @@ public:
      * feedforward the move is control(y_ref, d)'s, at no cost.
      *
      * @param y_ref     Reference on the outputs the target holds: held (ColVec<NREF>), or a Preview
-     * @param x_ref The planned state now, on the plant's states (the delay states take u_ref); the plan carries it on the model
+     * @param x_ref The planned state now, on the plant's states (the delay states take u_ref) or on the law's whole model; the plan carries it on the model
      * @param u_ref The planned input, held over the horizon
      * @param d     Measured disturbance, held over the horizon (NM > 0; nothing otherwise)
      * @return Input command u (clamped to the configured u and Δu boxes)
      */
-    template<typename Ref>
-    constexpr ColVec<NU, T> control(const Ref& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d) {
+    template<typename Ref, size_t NXR>
+    constexpr ColVec<NU, T> control(const Ref& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d) {
         static_assert(
             !(kExplicit && sizeof(Ref) > 0),
             "An explicit MPC's regions are solved about the target of a held reference: its law takes no planned trajectory (x_ref, u_ref). Run the online MPC for one."
         );
         const ColVec<NXL, T> ref = planned_state(x_ref, u_ref); // beside y_ref a difference from the target; a regulator's, absolute, less the point
         const auto&          ahead = reference_at(y_ref);       // about the point: y_ref less its value there
+        const auto           du_ref = planned_move(x_ref, u_ref);
         hold_measured(d);
         if constexpr (ND > 0 && kPoint) {
-            return record(point_anchored_impl(ahead, first_of(ahead), detail::on_filter_model<NXE>(ref), u_ref, d)); // under [d̂; d]
+            return record(point_anchored_impl(ahead, first_of(ahead), detail::on_filter_model<NXE>(ref), u_ref, d, du_ref)); // under [d̂; d]
         } else if constexpr (ND > 0 && NM > 0) {
             target_.anchor(estimator, first_of(y_ref), detail::on_filter_model<NXE>(ref), u_ref, d); // under [d̂; d]
-            return record(anchored_impl(ahead, d));
+            return record(anchored_impl(ahead, d, du_ref));
         } else if constexpr (ND > 0) {
             target_.anchor(estimator, first_of(y_ref), detail::on_filter_model<NXE>(ref), u_ref);
             const auto x_dev = detail::leading<NXL>(detail::Access::at_command(estimator));
             const auto x_a = detail::leading<NXL>(estimator.anchor_state());
             const auto d_a = estimator.anchor_disturbance();
-            return record(control_impl(ahead, ColVec<NXL, T>(x_dev + x_a), d_a, ColVec<ND, T>{}, x_a, estimator.anchor_input(), x_dev));
+            return record(control_impl(ahead, ColVec<NXL, T>(x_dev + x_a), d_a, ColVec<ND, T>{}, x_a, estimator.anchor_input(), x_dev, du_ref));
         } else {
             const auto&          u_plan = planned_input(u_ref);
             const ColVec<NXL, T> x = law_state();
             const auto           t = steady(first_of(ahead), d); // the target's move with y_ref and d (a regulator's: with d alone), the trajectory added to it
             const auto           x_a = ColVec<NXL, T>(detail::leading<NXL>(t.x) + ref);
-            return record(control_impl(ahead, x, d, ColVec<NM, T>{}, x_a, ColVec<NU, T>(t.u + u_plan), ColVec<NXL, T>(x - x_a)));
+            return record(control_impl(ahead, x, d, ColVec<NM, T>{}, x_a, ColVec<NU, T>(t.u + u_plan), ColVec<NXL, T>(x - x_a), du_ref));
         }
     }
 
@@ -651,8 +652,8 @@ public:
     }
 
     /** @brief One tick: predict(), update(@p y), then control(@p y_ref, @p x_ref, @p u_ref, @p d), the feedforward form. */
-    template<typename Ref>
-    constexpr ColVec<NU, T> step(const Ref& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& y) {
+    template<typename Ref, size_t NXR>
+    constexpr ColVec<NU, T> step(const Ref& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& y) {
         predict();
         update(y);
         return control(y_ref, x_ref, u_ref, d);
@@ -680,14 +681,13 @@ public:
     }
 
     /** @brief In place of step(@p y_ref, @p x_ref, @p u_ref, @p d, @p y), the feedforward form: track(@p u, @p y_ref, @p d, @p y) with the filter anchored about the planned point. */
-    template<typename Ref>
-    constexpr void track(const ColVec<NU, T>& u, const Ref& y_ref, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& y) {
+    template<typename Ref, size_t NXR>
+    constexpr void track(const ColVec<NU, T>& u, const Ref& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& y) {
         predict();
         update(y);
         hold_measured(d);
         if constexpr (ND > 0) {
-            const auto ref = detail::on_filter_model<NXE>(detail::on_law_model<NID>(x_ref, u_ref));
-            anchor_filter(first_of(y_ref), ref, u_ref, d);
+            anchor_filter(first_of(y_ref), detail::on_filter_model<NXE>(planned_state(x_ref, u_ref)), u_ref, d);
         } else {
             static_cast<void>(y_ref);
         }
@@ -1167,8 +1167,11 @@ private:
      * About an operating point @p x, @p x_t, @p u_t and @p y_ref come as deviations from it, each
      * formed by its caller from what the law took absolute (law_state, steady, reference_at), and
      * the held input comes less u_op here. No absolute state or target is formed on the way.
+     *
+     * A planned move @p du_ref (planned_move; no entries: none) is free: the QP's first move is what u
+     * moves beyond it, from the held input with it added, and the limit on Δu₀ comes less it.
      */
-    template<typename Ref>
+    template<typename Ref, size_t NPM = 0>
     constexpr ColVec<NU, T> control_impl(
         const Ref&            y_ref,
         const ColVec<NXL, T>& x,
@@ -1176,7 +1179,8 @@ private:
         const ColVec<NDM, T>& dq_dev,
         const ColVec<NXL, T>& x_t,
         const ColVec<NU, T>&  u_t,
-        const ColVec<NXL, T>& x_dev
+        const ColVec<NXL, T>& x_dev,
+        const ColVec<NPM, T>& du_ref = ColVec<NPM, T>{}
     ) {
         // A failed (or default) design has zero scale factors: hold the last input.
         if (!art.success) {
@@ -1194,7 +1198,8 @@ private:
                 xa(i) = x(i);
                 xa_dev(i) = x_dev(i);
             }
-            const auto& u_prev = less_point_u(applied_.applied); // about an operating point the QP's x̃0 is the deviation from it: u'_prev − u'_op
+            const auto& u_held = less_point_u(applied_.applied); // about an operating point the QP's x̃0 is the deviation from it: u'_prev − u'_op
+            const auto& u_prev = plus_move(u_held, du_ref);
             for (size_t j = 0; j < NU; ++j) {
                 xa(NXL + j) = u_prev(j) * inv_scale_u_(j);
                 xa_dev(NXL + j) = (u_prev(j) - u_t(j)) * inv_scale_u_(j);
@@ -1206,7 +1211,7 @@ private:
 
             const ColVec<NMOVES, T> f_z = gradient(y_ref, xa_dev, u_t);
             if constexpr (kFree) {
-                return ColVec<NU, T>((applied_.applied + free_move(f_z)) - applied_.feedforward);
+                return ColVec<NU, T>((applied_.applied + free_move(f_z, du_ref)) - applied_.feedforward);
             } else {
                 // the target's output (its deviation from y_op about a point), with any estimated output bias: the terminal set's rows alone read it
                 ColVec<NY, T> y_t{detail::unfilled};
@@ -1222,7 +1227,12 @@ private:
                 for (size_t i = 0; i < NMOVES; ++i) {
                     f(i) = f_z(i);
                 }
-                const Bounds<NI1, T> b = bounds(xa, xa_dev, y_t, u_t); // the terminal set's target about the point
+                Bounds<NI1, T> b = bounds(xa, xa_dev, y_t, u_t); // the terminal set's target about the point
+                if constexpr (NPM > 0 && NDU > 0) {
+                    for (size_t j = 0; j < NU; ++j) {
+                        shift_bounds(b, j, -du_ref(j) * inv_scale_u_(j)); // Δu₀ within its limit, the planned move in it
+                    }
+                }
 
                 // The default WarmStartActiveSetSolver caches chol(H) across ticks and
                 // seeds each solve with the previous active set; the artifacts' QP
@@ -1243,6 +1253,9 @@ private:
                 if (take) {
                     for (size_t j = 0; j < NU; ++j) {
                         du(j) = qp.x(j) * art.scale_u(j); // back to physical units
+                    }
+                    if constexpr (NPM > 0) {
+                        du += du_ref;
                     }
                 }
                 return clamped(du);
@@ -1315,15 +1328,15 @@ private:
         return clamped(du);
     }
 
-    /** @brief The QP about the anchor the target just set under [d̂; @p d]: the estimated channels at d̂'s anchor, the measured at @p d (ND > 0, NM > 0). */
-    template<typename Ref>
-    constexpr ColVec<NU, T> anchored_impl(const Ref& ahead, const ColVec<NM, T>& d)
+    /** @brief The QP about the anchor the target just set under [d̂; @p d], the plan's own move @p du_ref: the estimated channels at d̂'s anchor, the measured at @p d (ND > 0, NM > 0). */
+    template<typename Ref, size_t NPM = 0>
+    constexpr ColVec<NU, T> anchored_impl(const Ref& ahead, const ColVec<NM, T>& d, const ColVec<NPM, T>& du_ref = ColVec<NPM, T>{})
         requires(ND > 0 && NM > 0)
     {
         const auto x_dev = detail::leading<NXL>(detail::Access::at_command(estimator));
         const auto x_a = detail::leading<NXL>(estimator.anchor_state());
         const auto dq = detail::stacked(estimator.anchor_disturbance(), d);
-        return control_impl(ahead, ColVec<NXL, T>(x_dev + x_a), dq, ColVec<NDM, T>{}, x_a, detail::leading<NU>(estimator.anchor_input()), x_dev);
+        return control_impl(ahead, ColVec<NXL, T>(x_dev + x_a), dq, ColVec<NDM, T>{}, x_a, detail::leading<NU>(estimator.anchor_input()), x_dev, du_ref);
     }
 
     /**
@@ -1337,8 +1350,15 @@ private:
      * the anchor added to it the state. The filter holds that move as it is, so neither is rounded
      * at x_op's resolution.
      */
-    template<typename Ref>
-    constexpr ColVec<NU, T> point_anchored_impl(const Ref& ahead, const ColVec<NREF, T>& r0, const ColVec<NXE, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d)
+    template<typename Ref, size_t NPM = 0>
+    constexpr ColVec<NU, T> point_anchored_impl(
+        const Ref&             ahead,
+        const ColVec<NREF, T>& r0,
+        const ColVec<NXE, T>&  x_ref,
+        const ColVec<NU, T>&   u_ref,
+        const ColVec<NM, T>&   d,
+        const ColVec<NPM, T>&  du_ref = ColVec<NPM, T>{}
+    )
         requires(ND > 0 && kPoint)
     {
         const auto           t = anchor_about_point(r0, x_ref, u_ref, d);
@@ -1352,7 +1372,7 @@ private:
         for (size_t j = 0; j < NM; ++j) {
             dq(ND + j) = d(j);
         }
-        return control_impl(ahead, ColVec<NXL, T>(x_dev + x_t), dq, ColVec<NDM, T>{}, x_t, t.u, x_dev);
+        return control_impl(ahead, ColVec<NXL, T>(x_dev + x_t), dq, ColVec<NDM, T>{}, x_t, t.u, x_dev, du_ref);
     }
 
     /**
@@ -1451,15 +1471,46 @@ private:
     }
 
     /**
-     * @brief A planned trajectory's state on the law's model, each delay state at @p u_ref, as the
-     *        QP reads it: beside y_ref a difference from the target, as given; a regulator's (NZ = 0) is
-     *        absolute, and about an operating point comes less x_op, formed first.
+     * @brief A planned trajectory's state @p x_ref on the law's model, as the QP reads it: each delay
+     *        state's own reference where @p x_ref has them (NXR = NXL), else @p u_ref. Beside y_ref it is
+     *        a difference from the target, as given; a regulator's (NZ = 0) is absolute, and about an
+     *        operating point comes less x_op, formed first.
      */
-    constexpr ColVec<NXL, T> planned_state(const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref) const {
-        if constexpr (kPoint && NZ == 0) {
-            return detail::formed(detail::minus_column(detail::on_law_model<NID>(x_ref, u_ref), point_.x));
+    template<size_t NXR>
+    constexpr ColVec<NXL, T> planned_state(const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref) const {
+        if constexpr (NXR < NXL) {
+            return planned_state(detail::on_law_model<NID>(x_ref, u_ref), u_ref);
+        } else if constexpr (kPoint && NZ == 0) {
+            return detail::formed(detail::minus_column(x_ref, point_.x));
         } else {
-            return detail::on_law_model<NID>(x_ref, u_ref);
+            return x_ref;
+        }
+    }
+
+    /**
+     * @brief The move the plan itself makes this tick, u_ref less the input the plan sent last, which
+     *        a reference @p x_ref with delay states holds first: Rdu weighs the command's move beyond
+     *        it. No entries for one on the plant's states, whose plan holds u_ref.
+     */
+    template<size_t NXR>
+    static constexpr auto planned_move(const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref) {
+        if constexpr (NXR > NX) {
+            return detail::formed(ColVec<NU, T>(u_ref - mat::segment<NU>(x_ref, NX)));
+        } else {
+            static_cast<void>(x_ref);
+            static_cast<void>(u_ref);
+            return ColVec<0, T>{};
+        }
+    }
+
+    /** @brief @p u with the planned move @p du_ref added; @p u itself (no copy) where the plan makes none. */
+    template<size_t NPM>
+    [[nodiscard]] static constexpr decltype(auto) plus_move(const ColVec<NU, T>& u, const ColVec<NPM, T>& du_ref) {
+        if constexpr (NPM > 0) {
+            return ColVec<NU, T>(u + du_ref);
+        } else {
+            static_cast<void>(du_ref);
+            return (u);
         }
     }
 
@@ -1706,13 +1757,14 @@ private:
 
     /**
      * @brief The first move Δu of a QP without rows, from its gradient @p f: the gain on f, NU·NMOVES
-     *        products in place of the two triangular solves the whole plan takes. f that is not
-     *        finite is NonFinite, and no move.
+     *        products in place of the two triangular solves the whole plan takes, beyond the planned
+     *        move @p du_ref. f that is not finite is NonFinite, and no move.
      */
-    constexpr ColVec<NU, T> free_move(const ColVec<NMOVES, T>& f)
+    template<size_t NPM>
+    constexpr ColVec<NU, T> free_move(const ColVec<NMOVES, T>& f, const ColVec<NPM, T>& du_ref)
         requires(kFree)
     {
-        ColVec<NU, T> du{qp_.gain * f};
+        ColVec<NU, T> du{plus_move(ColVec<NU, T>(qp_.gain * f), du_ref)};
         qp_.f = f;
         last_qp_status_ = QPStatus::Success;
         if (!mat::all_of(du, [](T v) { return damp::isfinite(v); })) {

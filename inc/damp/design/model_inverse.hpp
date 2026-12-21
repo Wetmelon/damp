@@ -1489,6 +1489,9 @@ struct OutputInverseStore : OutputInverseMatrices<Res, T> {
  * }
  * @endcode
  *
+ * With an `InputDelay`, `x*` is the model's state: the plant's, then the delay states. An LQ law or
+ * an MPC designed with the same `InputDelay` takes the whole of it as its `x_ref`.
+ *
  * About an operating point (a design on a linearization, or with an `OperatingPoint` option), `x*`
  * and `u*` are absolute.
  *
@@ -1747,10 +1750,9 @@ struct TargetPoint {
  * (`OutputInverseResult::output_miss`).
  *
  * @par Input delay
- * With an `InputDelay`, `x*` is the model's state: the plant's, then the delay states. A law's
- * `x_ref` is the plant's, so give it the leading entries of `p.x`. The law puts `u_ref` in its own
- * delay states. That is exact at a steady state and not in a transient, where the inputs on their
- * way are not `u*`.
+ * With an `InputDelay`, `x*` is the model's state: the plant's, then the delay states. An LQ law or
+ * an MPC designed with the same `InputDelay` takes the whole `p.x` as its `x_ref`, so it follows the
+ * trajectory exactly in a transient too.
  *
  * @par Operating point
  * About an operating point (a design on a linearization, or with an `OperatingPoint` option), `y*`,

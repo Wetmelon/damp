@@ -833,12 +833,13 @@ struct ExplicitMPCResult;
  * With one input (`NU = 1`) the command is a number of type `T`, as on a SISO law, and so is what
  * `applied()` and `input_target()` return. `u`, `u_ref`, `u_sat`, and `u_ff` take a number too. With
  * more inputs the command is a `ColVec<NU, T>`. The law names these types: `Command` is the command,
- * `State` is `x_ref`, a `ColVec` of the plant's states, and `Measurement` is `m`, the plant's state
- * on a law that measures it, else the readings `y` of its estimator.
+ * `State` is `x_ref`, a `ColVec` of the plant's states (`ModelState` with the delay states of an
+ * `InputDelay` after them), and `Measurement` is `m`, the plant's state on a law that measures it,
+ * else the readings `y` of its estimator.
  *
- * The declarations under Object functions name the sizes of the forms: `Command` is the command,
- * `T` or `ColVec<NU, T>`; `R` is `y_ref`, a `Reference` or a `Preview`; `NXR` is the size of
- * `x_ref`, the plant's states; `NM` is that of the measured disturbance `d`; and `NIn` is that of
+ * The declarations under Object functions name the types and sizes of the forms: `Command` is the
+ * command, `T` or `ColVec<NU, T>`; `R` is `y_ref`, a `Reference` or a `Preview`; `X` is `x_ref`, a
+ * `State` or a `ModelState`; `NM` is that of the measured disturbance `d`; and `NIn` is that of
  * the measurement `m`, the state on the measured state or the outputs through a filter (`NYM`).
  *
  * @par Reference
@@ -850,6 +851,13 @@ struct ExplicitMPCResult;
  * which adds to the target's steady state. On a regulator they are the trajectory itself. The plan
  * carries `x_ref` forward on the model, so it follows without lag a trajectory that the model
  * follows. The limits on outputs and states stay on the plant's own values.
+ *
+ * With an `InputDelay`, an `x_ref` of the plant's states takes `u_ref` as each delay state's
+ * reference, which is exact at a steady state. An `x_ref` of the whole model gives each delay state
+ * its own, so the law follows a moving trajectory exactly: the plant's states, then the inputs of
+ * the last N ticks, `[x; v(k−1); …; v(k−N)]`, as `StateFeedforward` takes them and `OutputInverse`
+ * returns them. The plan's own move, `u_ref` less `v(k−1)`, is then known, and `Rdu` weighs what the
+ * command moves beyond it.
  *
  * With a `MeasuredDisturbance`, each tick takes d, holds it over the horizon, and gives it to the
  * estimator at the next `predict()`.
@@ -936,6 +944,7 @@ struct ExplicitMPCResult;
  * | `control(y_ref)`, `step(y_ref, m)` | the law holding `y_ref`, held or a `Preview` | outputs held at `y_ref` (`NZ > 0`) |
  * | `control(y_ref, x_ref, u_ref)`, `step(y_ref, x_ref, u_ref, m)` | the same about a planned trajectory, a difference from the target's steady state | outputs held at `y_ref` |
  * | `control([y_ref,] [x_ref, u_ref,] d)`, `step([y_ref,] [x_ref, u_ref,] d, m)` | each form under the measured disturbance d | a `MeasuredDisturbance` (`NM > 0`), in place of the forms without d |
+ * | `x_ref` in any form | the plant's states, or the whole model's: the plant's, then the delay states | the whole model's with an `InputDelay` |
  * | `track(u, …)` | in place of each `step` while another source drives the plant: its arguments, after the input applied u | beside each `step` |
  * | `predict()` | the time update with the input applied, which becomes the base of the next move | Always |
  * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff. The next move starts from it | Always |
@@ -1070,8 +1079,8 @@ private:
     // The widest tick, which every form of detail::TickForms forwards to: Given whether the call gave a
     // trajectory. Without one the move is control(y_ref, d)'s, which forms no feedforward.
 
-    template<detail::Trajectory Given, typename R>
-    constexpr ColVec<S.nu, T> tick_control(const R& y_ref, const ColVec<S.nx, T>& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<NM, T>& d) {
+    template<detail::Trajectory Given, typename X, typename R>
+    constexpr ColVec<S.nu, T> tick_control(const R& y_ref, const X& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<NM, T>& d) {
         if constexpr (Given == detail::Trajectory::given) {
             return Core::control(Core::reference_of(y_ref), x_ref, u_ref, d);
         } else {
@@ -1079,8 +1088,8 @@ private:
         }
     }
 
-    template<detail::Trajectory Given, typename R>
-    constexpr ColVec<S.nu, T> tick_step(const R& y_ref, const ColVec<S.nx, T>& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& m) {
+    template<detail::Trajectory Given, typename X, typename R>
+    constexpr ColVec<S.nu, T> tick_step(const R& y_ref, const X& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& m) {
         if constexpr (Given == detail::Trajectory::given) {
             return Core::step(Core::reference_of(y_ref), x_ref, u_ref, d, m);
         } else {
@@ -1088,9 +1097,9 @@ private:
         }
     }
 
-    template<detail::Trajectory Given, typename R>
+    template<detail::Trajectory Given, typename X, typename R>
     constexpr void tick_track(
-        const ColVec<S.nu, T>& u, const R& y_ref, const ColVec<S.nx, T>& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& m
+        const ColVec<S.nu, T>& u, const R& y_ref, const X& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& m
     ) {
         Core::track(u, Core::reference_of(y_ref), x_ref, u_ref, d, m);
     }

@@ -134,6 +134,13 @@ constexpr auto                   kLqgDistFarHand = design::state_feedback(kCart,
 constexpr auto                   kLqgiFar = design::state_feedback(kCart, kTs, kWeights, kNoise, design::IntegralAction{.Q = 20.0}, kFar);
 constexpr auto                   kLqgiFarHand = design::state_feedback(kCart, kTs, kWeights, kNoise, design::IntegralAction{.Q = 20.0});
 constexpr auto                   kKfFar = design::kalman(kCart, kTs, kNoise, kFar);
+constexpr auto                   kLqrDelayFar = design::state_feedback(kCart, kTs, kWeights, kDelay, kFar);
+constexpr auto                   kLqrDelayFarHand = design::state_feedback(kCart, kTs, kWeights, kDelay);
+constexpr auto                   kLqgDelayFar = design::state_feedback(kCart, kTs, kWeights, kNoise, kDelay, kFar);
+constexpr auto                   kLqgDelayFarHand = design::state_feedback(kCart, kTs, kWeights, kNoise, kDelay);
+constexpr auto                   kLqrPushDelayFar = design::state_feedback(kCart, kTs, kWeights, kPush, kDelay, kFar); // its target moves with d: the trajectory comes less the point first
+constexpr auto                   kLqrPushDelayFarHand = design::state_feedback(kCart, kTs, kWeights, kPush, kDelay);
+static_assert(kLqrDelayFar.success && kLqrDelayFarHand.success && kLqgDelayFar.success && kLqgDelayFarHand.success && kLqrPushDelayFar.success && kLqrPushDelayFarHand.success);
 static_assert(kLqgFar.success && kLqgFarHand.success && kLqgRegFar.success && kLqgRegFarHand.success && kLqgDistFar.success && kLqgDistFarHand.success && kLqgiFar.success && kLqgiFarHand.success && kKfFar.success);
 
 // An InitialEstimate is absolute, as reset(x0) takes it: about kFar the hand-offset design's is its offset.
@@ -302,6 +309,26 @@ void check_far(Law& law, Hand& hand, const Tick& tick, const HandTick& hand_tick
         const float u_hand = hand_tick(hand, handed_over(y - y_op), k) + u_op;
         CHECK(within_ulps(u, u_hand, 64.0f, u_op)); // 1e5 ulps off where the estimate went to absolute units and back, or fast-math regrouped y − y_op with C·x̂
         dx = ColVec<2, float>((kModel.A.as<float>() * dx) + (kModel.B.as<float>() * ColVec{u - u_op}));
+    }
+}
+
+/** @brief check_far on the Law, ::Tunable, and ::Dense of the design @p Res against the hand design @p Hand. */
+template<const auto& Res, const auto& Hand, typename Tick, typename HandTick>
+void check_far_stores(const Tick& tick, const HandTick& hand_tick) {
+    {
+        Law<Res, float>  law;
+        Law<Hand, float> hand;
+        check_far(law, hand, tick, hand_tick);
+    }
+    {
+        typename Law<Res, float>::Tunable  law;
+        typename Law<Hand, float>::Tunable hand;
+        check_far(law, hand, tick, hand_tick);
+    }
+    {
+        typename Law<Res, float>::Dense  law{damp::as<float>(Res)};
+        typename Law<Hand, float>::Dense hand{damp::as<float>(Hand)};
+        check_far(law, hand, tick, hand_tick);
     }
 }
 
@@ -878,6 +905,8 @@ TEST_SUITE("Operating point designs") {
                 const ColVec<2> x_ref{0.5 + (0.003 * k), 0.08};
                 const ColVec<1> u_ref{2.0 + (0.01 * k)};
                 CHECK(within_ulps(law.step(x_ref, u_ref, x), hand.step(x_ref - p.x, u_ref - p.u, x - p.x) + 2.0, 16.0, 2.0)); // the delay states about u*, absolute
+                const ColVec<4> late{x_ref(0), x_ref(1), 1.8, 2.3};                                                           // the inputs on their way, absolute
+                CHECK(within_ulps(law.control(late, u_ref), hand.control(ColVec{late(0) - p.x(0), late(1) - p.x(1), late(2) - p.u(0), late(3) - p.u(0)}, u_ref - p.u) + 2.0, 16.0, 2.0));
             }
         }
         {
@@ -1078,6 +1107,28 @@ TEST_SUITE("Operating point designs") {
         check_at_rest<T>(lqgi, y);
         typename Law<kLqgiFed, T>::Dense lqgi_dense{kLqgiFed.as<T>()};
         check_at_rest<T>(lqgi_dense, y);
+    }
+
+    TEST_CASE("The whole delayed model's trajectory is absolute, its delay states too: far from 0 in float, the hand-offset law's (#235)") {
+        // x* and the inputs on their way, as a feedforward about the point gives them.
+        const auto ref = [](int k) {
+            const float s = 0.01f * static_cast<float>(k % 40);
+            return ColVec<4, float>{handed_over(4096.0f + s), handed_over(0.25f), handed_over(2.0f + s), handed_over(1.9f + s)};
+        };
+        const auto ref_hand = [&](int k) {
+            const auto x = ref(k);
+            return ColVec<4, float>{handed_over(x(0) - 4096.0f), x(1), handed_over(x(2) - 2.0f), handed_over(x(3) - 2.0f)};
+        };
+        const auto u_ref = [](int k) { return handed_over(2.1f + (0.01f * static_cast<float>(k % 40))); };
+        const auto on_state = [&](auto& l, float y, int k) { return l.step(ref(k), u_ref(k), ColVec{y, 0.0f}); };
+        const auto on_state_hand = [&](auto& l, float dy, int k) { return l.step(ref_hand(k), handed_over(u_ref(k) - 2.0f), ColVec{dy, 0.0f}); };
+        const auto filtered = [&](auto& l, float y, int k) { return l.step(ref(k), u_ref(k), ColVec{y}); };
+        const auto filtered_hand = [&](auto& l, float dy, int k) { return l.step(ref_hand(k), handed_over(u_ref(k) - 2.0f), ColVec{dy}); };
+        const auto pushed = [&](auto& l, float y, int k) { return l.step(ref(k), u_ref(k), 0.3f, ColVec{y, 0.0f}); };
+        const auto pushed_hand = [&](auto& l, float dy, int k) { return l.step(ref_hand(k), handed_over(u_ref(k) - 2.0f), 0.3f, ColVec{dy, 0.0f}); };
+        check_far_stores<kLqrDelayFar, kLqrDelayFarHand>(on_state, on_state_hand);
+        check_far_stores<kLqgDelayFar, kLqgDelayFarHand>(filtered, filtered_hand);
+        check_far_stores<kLqrPushDelayFar, kLqrPushDelayFarHand>(pushed, pushed_hand);
     }
 
     TEST_CASE("An LQI or LQGI whose integrated output reads the input, far from 0 in float, a missed control among its ticks: the hand-offset law's, the Law and ::Dense (#403)") {
