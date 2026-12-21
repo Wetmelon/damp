@@ -5,20 +5,21 @@
 
 /**
  * @file relay_autotune_controller.hpp
- * @brief Relay autotune into a PID — the nameplate, the relay test, and the PID it tunes (single source of truth)
+ * @brief Relay autotune into a PI — the nameplate, one design call for the datasheet and for the unit, and the loop that retunes itself (single source of truth)
  *
- * The loop holds a process at its operating point, kSetpoint with the heater at kBias. A relay test
- * replaces the controller there: it switches the command kRelay above and below the bias, and the
- * process settles into a limit cycle whose period and amplitude give its ultimate point, Kᵤ and Tᵤ.
- * design::pid then moves that point onto the unit circle at −180° + 45° with a PID, about the same
- * operating point, and the loop runs on it.
+ * The loop holds a process at its operating point, kSetpoint with the heater at kBias, on a PI
+ * designed at compile time from the datasheet's process. At commissioning a relay test takes the
+ * loop over: it switches the command above and below the bias, and the process settles into a limit
+ * cycle that gives its ultimate point, Kᵤ and Tᵤ, and its static gain Kₛ. The same call, tuned_pi,
+ * then designs the unit's own PI, against the same margins. A design that misses them is refused and
+ * the loop keeps the gains it had. Either way the PI resumes from the relay's last command.
  *
  * Folder layout (Arduino-style example):
  *
- *   relay_autotune_controller.hpp  — this file (nameplate, the relay test's design, the PID's design from its result)
- *   relay_autotune_sketch.cpp      — the firmware loop: the relay test, then the PID it tuned (float deploy)
- *   relay_autotune_sil.cpp         — host SIL: a process of three lags under the sketch's test and loop, checked
- *   relay_autotune_derivation.md   — the process, the ultimate point, and the design
+ *   relay_autotune_controller.hpp  — this file (nameplate, the relay test's design, the PI's design, the loop)
+ *   relay_autotune_sketch.cpp      — the firmware loop: the datasheet's PI, and a retune at commissioning (float deploy)
+ *   relay_autotune_sil.cpp         — host SIL: a unit retuned and a unit refused, under the sketch's loop, checked
+ *   relay_autotune_derivation.md   — the process, the ultimate point, the design, and what it costs on the device
  *
  * Copy this header + sketch onto target; replace the temperature read and the heater write.
  */
@@ -33,29 +34,86 @@ namespace damp::examples_relay_autotune {
 inline constexpr double kTs = 0.05;         // 20 Hz loop [s]
 inline constexpr double kSetpoint = 40.0;   // where the loop holds the process, and the relay oscillates about [°C]
 inline constexpr double kBias = 10.0;       // the heater's command that holds it there [%]
-inline constexpr double kRelay = 2.0;       // the relay's step above and below the bias [%]
+inline constexpr double kRelayUp = 3.0;     // the relay's step above the bias [%]
+inline constexpr double kRelayDown = 2.0;   // and below it: unequal, so the test also measures the static gain [%]
 inline constexpr double kHysteresis = 0.02; // the band around the setpoint the relay ignores, above the reading's noise [°C]
 
-/** @brief The relay test: ±kRelay about kBias, switching as the reading crosses kSetpoint; 2 half-periods discarded, 6 measured, at most 90 s */
+/** @brief Where the loop works: the heater's bias and the temperature it holds */
+inline constexpr design::OperatingPoint kPoint{.x = {}, .u = {kBias}, .y = {kSetpoint}};
+
+/** @brief The heater's range [%] */
+inline constexpr design::ActuatorLimits kHeater{.lower = {0.0}, .upper = {100.0}};
+
+/** @brief The datasheet's process, as a relay test on it reads: 2/(3s + 1)³ °C per % */
+inline constexpr design::Ultimate kDatasheet{.Ku = 4.0, .Tu = 10.88, .K = 2.0};
+
+/** @brief What every unit's loop must have: a fouled probe lags the reading by up to 6 s more */
+inline constexpr design::Require kMargins{.phase_margin = 45.0, .delay_margin = 6.0, .Ms = 1.6};
+
+/** @brief The relay test about the operating point: 2 half-periods discarded, 6 measured, at most 90 s */
 inline constexpr auto kTest = design::relay_test(
-    {.amplitude = kRelay, .hysteresis = kHysteresis}, kTs, design::OperatingPoint{.x = {}, .u = {kBias}, .y = {kSetpoint}},
-    design::ActuatorLimits{.lower = {0.0}, .upper = {100.0}}, design::Timeout{.seconds = 90.0}
+    {.amplitude = kRelayUp, .hysteresis = kHysteresis, .amplitude_neg = kRelayDown}, kTs, kPoint, kHeater, design::Timeout{.seconds = 90.0}
 );
 
-/** @brief The PID the loop runs after the test: about the operating point, so its command and limits are absolute */
-using TunedPid = PIDController<float, PIDMode::PID, void, Holds::point>;
-
 /**
- * @brief The PID on the relay test's ultimate point: LoopShape at a 45° phase margin (Ti = 4·Td),
- *        its derivative on the reading alone (c = 0, no kick on a setpoint step), within the
- *        heater's range, about the test's operating point
+ * @brief The PI of a process, the datasheet's at compile time or the unit's at run time: AMIGO, about
+ *        the operating point, and refused where it misses the margins when @p margins gives them
  */
-[[nodiscard]] inline design::PIDResult<float, Holds::point> tuned_pid(const RelayAutotuneOutput<float>& out) {
-    return design::pid(
-        design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, static_cast<float>(kTs), design::LoopShape{.phase_margin = 45.0},
-        design::ActuatorLimits{.lower = {0.0f}, .upper = {100.0f}}, design::SetpointWeights{.b = 1.0f, .c = 0.0f},
-        design::OperatingPoint{.x = {}, .u = {static_cast<float>(kBias)}, .y = {static_cast<float>(kSetpoint)}}
-    );
+template<typename T, typename... Margins>
+[[nodiscard]] constexpr auto tuned_pi(const design::Ultimate<T>& process, const Margins&... margins) {
+    return design::pid(process, static_cast<T>(kTs), design::AMIGO{}, kHeater, kPoint, margins...);
 }
+
+/** @brief The PI every unit ships with; the SIL holds it to kMargins, a check past clang's default constexpr step limit */
+inline constexpr auto kPi = tuned_pi(kDatasheet);
+static_assert(kPi);
+
+/** @brief The loop: the PI, and in its place the relay test from start_test() until the test ends */
+class HeaterLoop {
+public:
+    /** @brief Starts a relay test on the next tick; call it with the process at rest at kSetpoint */
+    constexpr void start_test() {
+        tuner_.reset();
+        testing_ = true;
+    }
+
+    /** @brief One tick: the heater's command [%] for the setpoint @p r and the reading @p y [°C] */
+    [[nodiscard]] constexpr float step(float r, float y) {
+        if (!testing_) {
+            return pi_.step(r, y);
+        }
+        const auto out = tuner_.step(y);
+        if (out.status == RelayAutotuneStatus::Done) {
+            measured_ = {.Ku = out.Ku, .Tu = out.Tu, .K = out.Ks};
+            const auto res = tuned_pi(measured_, kMargins);
+            retune_ = res.status;
+            testing_ = false;
+            (void)pi_.set_gains(res); // a refused design changes nothing: the PI keeps its gains, and retune() says why
+        } else if (out.status == RelayAutotuneStatus::Failed) {
+            testing_ = false;
+        }
+        pi_.track(out.u, r, y); // after the gains, so that the PI resumes from out.u on the ones it has
+        return out.u;
+    }
+
+    /** @brief Whether a relay test has the loop */
+    [[nodiscard]] constexpr bool testing() const { return testing_; }
+
+    /** @brief The last retune's design: ok, or why it was refused (not_converged before the first) */
+    [[nodiscard]] constexpr design::DesignStatus retune() const { return retune_; }
+
+    /** @brief The process the last relay test measured */
+    [[nodiscard]] constexpr design::Ultimate<float> measured() const { return measured_; }
+
+    /** @brief The PI's gains */
+    [[nodiscard]] constexpr design::PIDGains<float> gains() const { return pi_.gains(); }
+
+private:
+    RelayAutotuner<float>    tuner_{kTest.as<float>()};
+    Law<kPi, float>::Tunable pi_{};
+    design::Ultimate<float>  measured_{};
+    design::DesignStatus     retune_{design::DesignStatus::not_converged};
+    bool                     testing_{false};
+};
 
 } // namespace damp::examples_relay_autotune
