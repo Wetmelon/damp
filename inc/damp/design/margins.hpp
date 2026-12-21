@@ -54,8 +54,11 @@ namespace damp::design {
  * @endcode
  *
  * The margins are read on a fixed grid (design::loop_margins says how), so a resonance narrower
- * than the grid's spacing can hide between two of its points. A field that is not finite, or
- * negative, is refused with DesignStatus::invalid_parameter.
+ * than the grid's spacing can hide between two of its points. On a step test's FOPDT the dead time
+ * is exact, however many periods it spans (design::loop_margins on an FOPDT says how). A design
+ * that has no plant to close its loop on (gains you have, a spec alone, a PR law, LoopShape at an
+ * Ultimate) refuses a Require at compile time. A field that is not finite, or negative, is refused
+ * with DesignStatus::invalid_parameter.
  */
 struct Require {
     using option_kind = kind::Require;              ///< Design option kind
@@ -672,7 +675,7 @@ template<size_t NX, size_t NC, typename T, typename Loop>
         if (!next) {
             return false;
         }
-        size_t cuts = 1;
+        size_t     cuts = 1;
         const bool large = damp::abs(*next - Cplx{T{1}, T{0}}) > T{0.5} || damp::abs(*prev - Cplx{T{1}, T{0}}) > T{0.5};
         if (large && loop.whole > 0) {
             const T turn = (theta - theta_prev) * static_cast<T>(loop.whole) / (pi / T{8});

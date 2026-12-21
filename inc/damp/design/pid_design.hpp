@@ -1031,6 +1031,12 @@ template<PlantModel P, typename Design, typename... Opts>
  *   limits, and the mismatch with the law's own decays by `exp(−Ts/fade_time)` each tick. A P or a
  *   PD has nothing else to hand over from; a PI or a PID preloads its integral first, and the fade
  *   takes what an integral limit leaves.
+ * - `Require`: on a plant or a `TransferFunction`, the plant sampled at `Ts` with the `InputDelay`'s
+ *   states. On an `FOPDT`, its dead time L and the `InputDelay` are exact, the fraction of a period
+ *   as `InputDelay` samples it and the whole periods a factor of the loop, not states, as
+ *   `design::loop_margins` on an `FOPDT` measures it. On an `Ultimate`, `AMIGO` checks it on the
+ *   FOPDT through the point that the rule assumes, a model and not the plant, and `LoopShape`
+ *   refuses it at compile time, as gains you have do.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
@@ -1041,6 +1047,9 @@ template<PlantModel P, typename Design, typename... Opts>
  *   that is not a box. Also a gain that is not finite, or one whose per-tick coefficient (`Ki * Ts`,
  *   `Kd / (Ts + Tf)`, `1 / T_t`) overflows. Also an operating point with an entry that is not
  *   finite, or a `Handover` whose `fade_time` is not finite and positive.
+ * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
+ *   `Require` field out of its domain is `invalid_parameter`, a loop the law does not hold
+ *   `not_stabilizable`, and a count of its encirclements that did not finish `not_converged`.
  *
  * @par Algorithm
  * SIMC sets
@@ -1110,6 +1119,9 @@ pid(const FOPDT<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, const 
  *   needs.
  * - `not_stabilizable`: a P under `LoopShape` at an `Ultimate`. It is K_u itself, which puts the loop
  *   on the stability boundary.
+ * - `margins_not_met`: with a `Require` on `AMIGO`, the loop on the FOPDT through the point misses a
+ *   margin it asks for (the result's `margins` say which); a `Require` field out of its domain is
+ *   `invalid_parameter`.
  *
  * @par Algorithm
  * At the ultimate point, `LoopShape` is the phase-margin design of Åström and Hägglund's relay

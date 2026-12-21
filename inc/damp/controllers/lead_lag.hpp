@@ -466,6 +466,10 @@ concept LeadLagPlant = requires { typename lead_lag_plant_traits<P>::scalar; } &
 template<typename P>
 using lead_lag_plant_scalar_t = lead_lag_plant_traits<P>::scalar;
 
+/** @brief The result of a lead-lag design of @p NS sections on the plant @p P with the options @p Opts: with its margins where a Require is among them. */
+template<typename P, size_t NS, typename... Opts>
+using lead_lag_plant_result_t = required_t<lead_lag_result_t<lead_lag_plant_scalar_t<P>, NS, Opts...>, 1, lead_lag_plant_scalar_t<P>, Opts...>;
+
 /**
  * @brief A lead-lag design on the plant @p plant, with the spec @p spec of a kind @p Specs takes:
  *        the slot's message for another, and the TransferFunction's realization
@@ -538,6 +542,9 @@ template<typename Specs, size_t NS, Domain D, typename P, typename T, typename S
  *   the law holds no delay states. The gain is fitted on @f$P(j\omega_c)e^{-j\omega_c\theta}@f$ and
  *   the loop certified on the plant sampled with the delay. A design without a plant, or on a
  *   discrete one, refuses it at compile time.
+ * - `Require`: on a plant alone, on the loop the firmware runs, the plant sampled at the law's period
+ *   with the `InputDelay`'s states. A design from its spec or its gains alone refuses it at compile
+ *   time.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
@@ -588,10 +595,12 @@ template<typename T = double, typename... Opts>
  *   section's pole is not at `p = 2/Ts`).
  * - `singular`: the plant has a pole at @f$j\omega_c@f$, or no gain there.
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
+ * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
+ *   `Require` field out of its domain is `invalid_parameter`.
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
     requires detail::LeadLagPlant<P, detail::Domain::plant> && (!damp::is_arithmetic_v<Spec>)
-[[nodiscard]] constexpr detail::required_t<detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 1, Opts...>, 1, detail::lead_lag_plant_scalar_t<P>, Opts...> lead(const P& plant, const Spec& spec = Spec{}, const Opts&... opts) {
+[[nodiscard]] constexpr detail::lead_lag_plant_result_t<P, 1, Opts...> lead(const P& plant, const Spec& spec = Spec{}, const Opts&... opts) {
     return detail::lead_lag_plant_form<detail::lead_spec, 1, detail::Domain::plant>(plant, detail::lead_lag_plant_scalar_t<P>{0}, spec, opts...);
 }
 
@@ -627,10 +636,12 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  *   Also an `InputDelay` that is negative, not finite, or longer than its `N * Ts`.
  * - `singular`: the plant has a pole at @f$j\omega_c@f$, or no gain there.
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
+ * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
+ *   `Require` field out of its domain is `invalid_parameter`.
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
     requires detail::LeadLagPlant<P, detail::Domain::sampled>
-[[nodiscard]] constexpr detail::required_t<detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 1, Opts...>, 1, detail::lead_lag_plant_scalar_t<P>, Opts...>
+[[nodiscard]] constexpr detail::lead_lag_plant_result_t<P, 1, Opts...>
 lead(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
     return detail::lead_lag_plant_form<detail::lead_spec, 1, detail::Domain::sampled>(plant, Ts, spec, opts...);
 }
@@ -675,6 +686,9 @@ lead(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> T
  *   the law holds no delay states. The gain is fitted on @f$P(j\omega_c)e^{-j\omega_c\theta}@f$ and
  *   the loop certified on the plant sampled with the delay. A design without a plant, or on a
  *   discrete one, refuses it at compile time.
+ * - `Require`: on a plant alone, on the loop the firmware runs, the plant sampled at the law's period
+ *   with the `InputDelay`'s states. A design from its spec or its gains alone refuses it at compile
+ *   time.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
@@ -724,10 +738,12 @@ template<typename T = double, typename... Opts>
  *   section's pole is not at `p = 2/Ts`).
  * - `singular`: the plant has a pole at @f$j\omega_c@f$, or no gain there.
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
+ * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
+ *   `Require` field out of its domain is `invalid_parameter`.
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
     requires detail::LeadLagPlant<P, detail::Domain::plant> && (!damp::is_arithmetic_v<Spec>)
-[[nodiscard]] constexpr detail::required_t<detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 1, Opts...>, 1, detail::lead_lag_plant_scalar_t<P>, Opts...> lag(const P& plant, const Spec& spec = Spec{}, const Opts&... opts) {
+[[nodiscard]] constexpr detail::lead_lag_plant_result_t<P, 1, Opts...> lag(const P& plant, const Spec& spec = Spec{}, const Opts&... opts) {
     return detail::lead_lag_plant_form<detail::lag_spec, 1, detail::Domain::plant>(plant, detail::lead_lag_plant_scalar_t<P>{0}, spec, opts...);
 }
 
@@ -763,10 +779,12 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  *   Also an `InputDelay` that is negative, not finite, or longer than its `N * Ts`.
  * - `singular`: the plant has a pole at @f$j\omega_c@f$, or no gain there.
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
+ * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
+ *   `Require` field out of its domain is `invalid_parameter`.
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
     requires detail::LeadLagPlant<P, detail::Domain::sampled>
-[[nodiscard]] constexpr detail::required_t<detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 1, Opts...>, 1, detail::lead_lag_plant_scalar_t<P>, Opts...>
+[[nodiscard]] constexpr detail::lead_lag_plant_result_t<P, 1, Opts...>
 lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
     return detail::lead_lag_plant_form<detail::lag_spec, 1, detail::Domain::sampled>(plant, Ts, spec, opts...);
 }
@@ -829,6 +847,9 @@ lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts
  *   the loop certified on the plant sampled with the delay. A loop ticked in a PWM interrupt waits
  *   for its computation and the hold, about 1.5 `Ts`: `InputDelay<2>{1.5 * kTs}`. A design without a
  *   plant, or on a discrete one, refuses it at compile time.
+ * - `Require`: on a plant alone, on the loop the firmware runs, the plant sampled at the law's period
+ *   with the `InputDelay`'s states. A design from its spec or its gains alone refuses it at compile
+ *   time.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
@@ -889,10 +910,12 @@ template<typename T = double, typename... Opts>
  *   section's pole is not at `p = 2/Ts`).
  * - `singular`: the plant has a pole at @f$j\omega_c@f$, or no gain there.
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
+ * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
+ *   `Require` field out of its domain is `invalid_parameter`.
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
     requires detail::LeadLagPlant<P, detail::Domain::plant> && (!damp::is_arithmetic_v<Spec>)
-[[nodiscard]] constexpr detail::required_t<detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 2, Opts...>, 1, detail::lead_lag_plant_scalar_t<P>, Opts...> lead_lag(const P& plant, const Spec& spec = Spec{}, const Opts&... opts) {
+[[nodiscard]] constexpr detail::lead_lag_plant_result_t<P, 2, Opts...> lead_lag(const P& plant, const Spec& spec = Spec{}, const Opts&... opts) {
     return detail::lead_lag_plant_form<detail::lead_lag_spec, 2, detail::Domain::plant>(plant, detail::lead_lag_plant_scalar_t<P>{0}, spec, opts...);
 }
 
@@ -928,10 +951,12 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  *   Also an `InputDelay` that is negative, not finite, or longer than its `N * Ts`.
  * - `singular`: the plant has a pole at @f$j\omega_c@f$, or no gain there.
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
+ * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
+ *   `Require` field out of its domain is `invalid_parameter`.
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
     requires detail::LeadLagPlant<P, detail::Domain::sampled>
-[[nodiscard]] constexpr detail::required_t<detail::lead_lag_result_t<detail::lead_lag_plant_scalar_t<P>, 2, Opts...>, 1, detail::lead_lag_plant_scalar_t<P>, Opts...>
+[[nodiscard]] constexpr detail::lead_lag_plant_result_t<P, 2, Opts...>
 lead_lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
     return detail::lead_lag_plant_form<detail::lead_lag_spec, 2, detail::Domain::sampled>(plant, Ts, spec, opts...);
 }

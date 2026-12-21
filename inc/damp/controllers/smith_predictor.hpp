@@ -214,8 +214,7 @@ namespace detail {
  * @brief The options design::smith_predictor takes after its primary: its PID's but the InputDelay,
  *        which is the predictor's own positional argument. It forwards them to design::pid and its check.
  */
-using smith_predictor_options =
-    option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::OperatingPoint, kind::Require>;
+using smith_predictor_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::OperatingPoint, kind::Require>;
 
 /** @brief Whether @p P is a PID in gains you have (Parallel, Standard), which design::pid takes in place of a model and a rule. */
 template<typename P>
@@ -372,6 +371,10 @@ constexpr SmithPredictorResult<T, N, part_if(option_count<kind::OperatingPoint, 
  *   at compile time. The primary PID is about it, as on `design::pid`, with gains you have too, and
  *   the models run on the command less `u_op`: `step(r, y)`, the limits, `model_output()`, and
  *   `operating_point()` are absolute, and at rest at the point the command is `u_op`.
+ * - `Require`: the predictor's own, never its primary's: on the loop it runs, the model K/(τs + 1)
+ *   sampled at `Ts` behind the delay's N states, closed with the primary and both models. It can
+ *   hold less than the primary's loop on the delay-free model, as the predictor takes the delay out
+ *   of the feedback only where its model's matches the plant's.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
@@ -379,6 +382,8 @@ constexpr SmithPredictorResult<T, N, part_if(option_count<kind::OperatingPoint, 
  *   the delay is outside `[0, N * Ts]`, or a gain of the sampled model is not finite or `b` is 0.
  *   Also an operating point with an entry that is not finite.
  *   When `design::pid` refuses the primary, this design fails with the same status.
+ * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
+ *   `Require` field out of its domain is `invalid_parameter`.
  *
  * @par Algorithm
  * The plant is the delay-free plant G behind the input delay θ:

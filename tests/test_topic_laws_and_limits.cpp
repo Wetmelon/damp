@@ -37,6 +37,13 @@ Law<kSpeed, float>::Dense from_boot(float kp) {
     );
 }
 
+// The bench's step test fits the speed's response to a step of current: 20 rad/s per A, a time constant of
+// 50 ms, and 1.5 ms of dead time. The loop's margins on it are checked where the law is built, the dead time
+// exact: a retune that erodes them fails the build.
+constexpr auto kMotor = design::FOPDT{.K = 20.0f, .L = 1.5e-3f, .tau = 0.05f};
+constexpr auto kMargins = design::loop_margins(kMotor, kSpeed);
+static_assert(kMargins.phase_margin > 45.0f && kMargins.gain_margin_db > 6.0f);
+
 // Each tick returns a command inside the limits, and the integral holds against the clamp.
 float tick(float speed_ref, float speed_meas) { return speed.step(speed_ref, speed_meas); }
 
@@ -76,6 +83,12 @@ TEST_CASE("Topic example: laws and limits") {
     CHECK_FALSE(derate(-1.0f));
     CHECK(tuned.limits().actuator.lower[0] == -5.0f);
     CHECK(tuned.limits().actuator.upper[0] == 5.0f);
+
+    // The margins on the bench's model: a crossover near 28 rad/s with about 65° of phase, and the dead time
+    // and the hold the only lag past it
+    CHECK(kMargins.stable);
+    CHECK(kMargins.gain_crossover == doctest::Approx(28.0f).epsilon(0.1));
+    CHECK(kMargins.phase_margin == doctest::Approx(66.0f).epsilon(0.05));
 
     // The law of a design made at start-up runs the same tick
     auto booted = from_boot(0.1f);

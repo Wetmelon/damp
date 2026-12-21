@@ -108,10 +108,10 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `Harmonics` |  | ✓ |  |  |  |  |  |  |  |
 | `BinomialFilter` |  |  |  | ✓ |  |  |  |  |  |
 | `OperatingPoint` | ✓ |  |  |  |  |  |  |  | ✓ |
-| `Require` | ✓ |  |  |  |  |  | ✓ |  |  |
+| `Require` | ✓ |  | ✓ |  |  |  | ✓ |  | ✓ |
 <!-- /option-matrix -->
 
-- `smith_predictor`'s column is the list of its primary's `design::pid` but the `InputDelay`, which is its own positional argument, and the `Handover`; its four-argument form forwards the rest to `design::pid`. Its `OperatingPoint` is the `FOPDT`'s, `{.u, .y}`, which a primary given as gains runs about too.
+- `smith_predictor`'s column is the list of its primary's `design::pid` but the `InputDelay`, which is its own positional argument, and the `Handover`; its four-argument form forwards the rest to `design::pid`. Its `OperatingPoint` is the `FOPDT`'s, `{.u, .y}`, which a primary given as gains runs about too, and its `Require` its own, checked on the loop it runs and not forwarded to the primary.
 - `pid`'s `InputDelay` is the loop's delay: `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`, and `LoopShape` fits and certifies the loop behind it.
 
 ### LQ and MPC
@@ -176,7 +176,8 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 <!-- /option-matrix -->
 
 - `loop_margins(plant, res, opts...)` takes no `Ts`: the period is the law's. Give it the delays the law's design took; a law on the measured state that misses an `InputDelay` does not compile.
-- `Require` is an option of the designs above (`pid` on a plant or a transfer function, `state_feedback`, `adrc` on a plant, `mpc`), which return their result with its `margins` (`WithMargins`); `pid` on an `FOPDT`, an `Ultimate`, or gains given, and `adrc` without a plant, refuse it at compile time.
+- `Require` is an option of the designs above (`pid` on a plant, a transfer function, an `FOPDT`, or an `Ultimate` by `AMIGO`, `lead`, `lag`, and `lead_lag` on a plant, `smith_predictor`, `state_feedback`, `adrc` on a plant, `mpc`), which return their result with its `margins` (`WithMargins`); `pid` on gains given or by `LoopShape` at an `Ultimate`, a lead-lag design from its spec, `pr`, and `adrc` without a plant refuse it at compile time.
+- `loop_margins(FOPDT{…}, res, opts...)` measures a SISO law on a step test's model, its dead time and the delays among `opts` exact, the whole periods no states.
 
 ### Model inverses
 
