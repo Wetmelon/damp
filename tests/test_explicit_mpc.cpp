@@ -14,15 +14,16 @@
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/mpc_types.hpp"
 #include "damp/design/actuator_limits.hpp"
+#include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/qp_types.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/kalman.hpp"
 #include "damp/law.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/toolbox/bounds.hpp"
-
 #include "doctest.h"
 
 using namespace damp;
@@ -198,6 +199,76 @@ TEST_CASE("explicit MPC: the limits and the input target are the regions', fixed
     CHECK_FALSE(law.set_limits(lim));
     CHECK(law.limits().actuator.upper(0) == 0.5);
     CHECK_FALSE(law.set_input_target(0.1));
+}
+
+TEST_CASE("explicit MPC: offset-free through a filter, d̂ in θ, the online MPC's commands in closed loop") {
+    const auto res = design::mpc<10, 1>(
+        kDoubleIntegrator,
+        design::MPCCost{.Rdu = 0.05},
+        design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}},
+        design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 0.01},
+        design::InputDisturbance{.walk = 1.0}
+    );
+    REQUIRE(res.success);
+    const auto ex = design::explicit_mpc<64, 16>(
+        res,
+        design::ExplicitRange{
+            .state = Bounds{.lower = ColVec{-3.0, -3.0}, .upper = ColVec{3.0, 3.0}},
+            .input = Bounds{.lower = ColVec{-0.5}, .upper = ColVec{0.5}},
+            .disturbance = Bounds{.lower = ColVec{-0.3}, .upper = ColVec{0.3}},
+            .reference = Bounds{.lower = ColVec{-1.0}, .upper = ColVec{1.0}},
+        }
+    );
+    REQUIRE(ex.success);
+    MPC          online{res};
+    MPC          law{ex};
+    ColVec<2>    x{};
+    const double load = 0.2; // an unmeasured input the filter learns
+    double       worst = 0.0;
+    for (size_t k = 0; k < 300; ++k) {
+        const double r = (k < 150) ? 0.8 : -0.6;
+        const ColVec y{x(0)};
+        const double a = online.step(r, y);
+        worst = damp::max(worst, damp::abs(a - law.step(r, y)));
+        CHECK(law.last_qp_status() == QPStatus::Success);
+        x = ColVec{x(0) + (kTs * x(1)) + (0.5 * kTs * kTs * (a + load)), x(1) + (kTs * (a + load))};
+    }
+    CHECK(worst <= 1e-9);
+    CHECK(x(0) == doctest::Approx(-0.6).epsilon(1e-3)); // offset-free under the load
+    CHECK(law.disturbance_estimate()(0) == doctest::Approx(load).epsilon(1e-3));
+}
+
+TEST_CASE("explicit MPC: about an operating point the range is absolute, and the commands the online MPC's") {
+    const auto res = design::mpc<10, 2>(
+        kDoubleIntegrator,
+        design::MPCCost{.Rdu = 0.05},
+        design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}},
+        design::TrackedOutputs{},
+        design::OperatingPoint{.x = ColVec{4.0, 0.0}, .u = ColVec{0.0}, .y = ColVec{4.0}}
+    );
+    REQUIRE(res.success);
+    const auto ex = design::explicit_mpc<64, 16>(
+        res,
+        design::ExplicitRange{
+            .state = Bounds{.lower = ColVec{2.0, -2.0}, .upper = ColVec{6.0, 2.0}},
+            .input = Bounds{.lower = ColVec{-0.5}, .upper = ColVec{0.5}},
+            .reference = Bounds{.lower = ColVec{3.0}, .upper = ColVec{5.0}},
+        }
+    );
+    REQUIRE(ex.success);
+    MPC       online{res};
+    MPC       law{ex};
+    ColVec<2> x{4.0, 0.0};
+    double    worst = 0.0;
+    for (size_t k = 0; k < 200; ++k) {
+        const double r = (k < 100) ? 4.8 : 3.4;
+        const double a = online.step(r, x);
+        worst = damp::max(worst, damp::abs(a - law.step(r, x)));
+        CHECK(law.last_qp_status() == QPStatus::Success);
+        x = ColVec{x(0) + (kTs * x(1)) + (0.5 * kTs * kTs * a), x(1) + (kTs * a)};
+    }
+    CHECK(worst <= 1e-9);
+    CHECK(x(0) == doctest::Approx(3.4).epsilon(1e-3));
 }
 
 namespace {

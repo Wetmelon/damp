@@ -777,6 +777,10 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     return s;
 }
 
+// An explicit MPC's design, defined in explicit_mpc.hpp, which MPC's constructor takes.
+template<typename Mpc, typename Regions>
+struct ExplicitMPCResult;
+
 } // namespace design
 
 /**
@@ -963,11 +967,6 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @tparam Estimator The estimator: a FixedGainObserver, or NoEstimator on the measured state
  * @tparam Solver    QP solver, named without a size
  */
-namespace design {
-template<typename Mpc, typename Regions>
-struct ExplicitMPCResult; // explicit_mpc.hpp
-} // namespace design
-
 template<MpcShape S, typename T = float, typename Estimator = NoEstimator, typename Solver = WarmStartActiveSetSolver>
 class MPC
     : private detail::MPCCore<S, T, Estimator, Solver>,
