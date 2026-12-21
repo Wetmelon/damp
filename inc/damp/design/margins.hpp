@@ -79,9 +79,9 @@ struct LoopMargins {
     T gain_reduction_margin_db{0}; ///< How far the loop gain can fall before the loop is unstable [dB], ≥ 0; max() where it can fall to 0
     T phase_crossover{0};          ///< [rad/s] Where the smaller of the two gain margins is read, L real and negative there
 
-    T phase_margin{0};   ///< Phase lag the loop holds at its gain crossover [deg]: 180° + ∠L where |L| = 1, the smallest of the crossings
+    T phase_margin{0};   ///< Phase the loop holds at its gain crossover [deg]: 180° − |∠L| where |L| = 1, lag or lead, the smallest of the crossings
     T gain_crossover{0}; ///< [rad/s] Where the phase margin is read
-    T delay_margin{0};   ///< Extra delay the loop holds [s]: the phase margin over its crossover, the smallest of the crossings
+    T delay_margin{0};   ///< Extra delay the loop holds [s]: the lag 180° + ∠L that puts a crossover on −1, over its frequency, the smallest of the crossings
 
     T Ms{0};           ///< Peak sensitivity max|S| = 1/min|1 + L|, linear: the inverse of the Nyquist curve's closest approach to −1
     T Ms_frequency{0}; ///< [rad/s] Where |S| peaks
@@ -149,7 +149,7 @@ namespace detail {
 
 inline constexpr size_t kMarginGridPoints = 256;  ///< Frequencies of the grid, log-spaced: 32 a decade
 inline constexpr size_t kMarginGridDecades = 8;   ///< Decades it spans, below the Nyquist frequency (discrete) or its top (continuous)
-inline constexpr size_t kMarginRefineSteps = 48;  ///< Cap on the bisection or golden-section steps that refine one crossing or one peak
+inline constexpr size_t kMarginRefineSteps = 48;  ///< Cap on the Illinois or golden-section steps that refine one crossing or one peak
 
 /** @brief Whether every field of @p req is in its domain: finite, ≥ 0, the phase margin below 180°, and Ms above 0. */
 [[nodiscard]] constexpr bool require_valid(const Require& req) {
@@ -170,12 +170,15 @@ template<size_t NX, size_t NU, size_t NZ, size_t NC, typename T>
 struct InputLoop {
     using Cplx = damp::complex<T>; ///< The response's scalar
 
-    Matrix<NX, NX, Cplx>      A{};    ///< The plant's A, complex
-    Matrix<NX, NU, Cplx>      B{};    ///< The plant's B, complex
-    Matrix<NZ, NX, Cplx>      S{};    ///< What the law reads of the state
-    Matrix<NZ, NU, Cplx>      F{};    ///< What it reads of the command, through a feedthrough
-    StateSpace<NC, NZ, NU, T> K{};    ///< The law's feedback path, from what it reads to u
-    T                         Ts{0};  ///< The law's period (0: a continuous loop)
+    Matrix<NX, NX, Cplx> A{};   ///< The plant's A
+    Matrix<NX, NU, Cplx> B{};   ///< The plant's B
+    Matrix<NZ, NX, Cplx> S{};   ///< What the law reads of the state
+    Matrix<NZ, NU, Cplx> F{};   ///< What it reads of the command, through a feedthrough
+    Matrix<NC, NC, Cplx> AK{};  ///< The law's A
+    Matrix<NC, NZ, Cplx> BK{};  ///< The law's B on what it reads (its references' columns left out)
+    Matrix<NU, NC, Cplx> CK{};  ///< The law's C
+    Matrix<NU, NZ, Cplx> DK{};  ///< The law's D on what it reads
+    T                    Ts{0}; ///< The law's period (0: a continuous loop)
 
     /** @brief L(ω), NU × NU, or nullopt where ω is a pole of the plant or of the law. */
     [[nodiscard]] constexpr damp::optional<Matrix<NU, NU, Cplx>> at(T w) const {
@@ -194,15 +197,15 @@ struct InputLoop {
             }
             G = G + (S * (*X));
         }
-        if constexpr (NC == 0) {
-            return Matrix<NU, NU, Cplx>(-(damp::as<Cplx>(K.D) * G)); // a static law
-        } else {
-            const auto Kz = eval_frf(K, z);
-            if (!Kz) {
+        Matrix<NU, NU, Cplx> KG = DK * G;
+        if constexpr (NC > 0) {
+            const auto Y = mat::solve(Matrix<NC, NC, Cplx>((z * Matrix<NC, NC, Cplx>::identity()) - AK), Matrix<NC, NU, Cplx>(BK * G));
+            if (!Y) {
                 return damp::nullopt;
             }
-            return Matrix<NU, NU, Cplx>(-((*Kz) * G));
+            KG = KG + (CK * (*Y));
         }
+        return Matrix<NU, NU, Cplx>(-KG);
     }
 };
 
@@ -237,39 +240,59 @@ template<size_t N, typename T>
     return out;
 }
 
-/** @brief A phase margin in degrees mapped into (−180°, 180°]. */
+/** @brief The phase margin at a crossover where the loop is @p L [deg]: the smallest change of phase, lag or lead, that puts L on −1, 180° − |∠L|. */
 template<typename T>
 [[nodiscard]] constexpr T phase_margin_deg(const damp::complex<T>& L) {
-    T pm = T{180} + (damp::arg(L) * T{180} / damp::numbers::pi_v<T>); // in (0, 360]
-    if (pm > T{180}) {
-        pm -= T{360};
-    }
-    return pm;
+    return T{180} - damp::abs(damp::arg(L) * T{180} / damp::numbers::pi_v<T>);
+}
+
+/** @brief The lag that puts the loop @p L on −1 [rad], in [0, 2π): what a delay adds, 180° + ∠L. */
+template<typename T>
+[[nodiscard]] constexpr T lag_to_critical(const damp::complex<T>& L) {
+    const T lag = damp::numbers::pi_v<T> + damp::arg(L); // in (0, 2π]
+    return lag < T{2} * damp::numbers::pi_v<T> ? lag : T{0};
 }
 
 /**
- * @brief The root of @p f between @p lo and @p hi (f(lo) of the sign @p f_lo), by bisection on log ω:
- *        at most kMarginRefineSteps steps, fewer once the bracket is within a few ulps
+ * @brief The root of @p f between @p lo and @p hi, where it has the values @p f_lo and @p f_hi of
+ *        opposite signs, by the Illinois method: at most kMarginRefineSteps steps, fewer once the
+ *        bracket is within a few ulps of ω or a value is 0
+ * @see "An improved Pegasus method for root finding" (Dowell & Jarratt, 1971), BIT 11: the Illinois
+ *      variant of regula falsi, which halves the value kept at an end that stays twice
  */
 template<typename T, typename F>
-[[nodiscard]] constexpr T bisect_log(const F& f, T lo, T hi, T f_lo) {
+[[nodiscard]] constexpr T root_between(const F& f, T lo, T hi, T f_lo, T f_hi) {
+    T   root = lo + ((hi - lo) / T{2});
+    int kept = 0; // +1: lo was kept last, −1: hi was
     for (size_t step = 0; step < kMarginRefineSteps; ++step) {
         if (hi - lo <= T{4} * eps<T>() * hi) {
             break;
         }
-        const T    mid = damp::sqrt(lo * hi);
-        const auto f_mid = f(mid);
-        if (!f_mid) {
+        root = ((lo * f_hi) - (hi * f_lo)) / (f_hi - f_lo);
+        if (!(root > lo && root < hi)) {
+            root = lo + ((hi - lo) / T{2}); // rounding left the bracket: bisect
+        }
+        const auto f_root = f(root);
+        if (!f_root || *f_root == T{0}) {
             break;
         }
-        if ((*f_mid >= T{0}) == (f_lo >= T{0})) {
-            lo = mid;
-            f_lo = *f_mid;
+        if ((*f_root > T{0}) == (f_hi > T{0})) {
+            hi = root;
+            f_hi = *f_root;
+            if (kept == 1) {
+                f_lo /= T{2};
+            }
+            kept = 1;
         } else {
-            hi = mid;
+            lo = root;
+            f_lo = *f_root;
+            if (kept == -1) {
+                f_hi /= T{2};
+            }
+            kept = -1;
         }
     }
-    return damp::sqrt(lo * hi);
+    return root;
 }
 
 /** @brief A peak of a function of frequency and where it is. */
@@ -280,18 +303,19 @@ struct Peak {
 };
 
 /**
- * @brief The largest value of @p g on [lo, hi] by golden-section search on log ω, at most
- *        kMarginRefineSteps steps, or @p best where none it sees is larger
+ * @brief The largest value of @p g on [lo, hi] by golden-section search, at most kMarginRefineSteps
+ *        steps, fewer once the bracket is within √ε of ω (the value, flat at its peak, is then within
+ *        ε of it), or @p best where none it sees is larger
  */
 template<typename T, typename G>
 [[nodiscard]] constexpr Peak<T> golden_max(const G& g, T lo, T hi, Peak<T> best) {
-    const T inv_phi = (damp::sqrt(T{5}) - T{1}) / T{2};
-    T       a = damp::log(lo);
-    T       b = damp::log(hi);
-    T       c = b - (inv_phi * (b - a));
-    T       d = a + (inv_phi * (b - a));
-    const auto value = [&](T x) {
-        const T    w = damp::exp(x);
+    const T    inv_phi = (damp::sqrt(T{5}) - T{1}) / T{2};
+    const T    tol = damp::sqrt(eps<T>()) * hi;
+    T          a = lo;
+    T          b = hi;
+    T          c = b - (inv_phi * (b - a));
+    T          d = a + (inv_phi * (b - a));
+    const auto value = [&](T w) {
         const auto v = g(w);
         if (v && *v > best.value) {
             best = Peak<T>{*v, w};
@@ -301,7 +325,7 @@ template<typename T, typename G>
     T gc = value(c);
     T gd = value(d);
     for (size_t step = 0; step < kMarginRefineSteps; ++step) {
-        if (b - a <= T{4} * eps<T>() * (damp::abs(a) + damp::abs(b) + T{1})) {
+        if (b - a <= tol) {
             break;
         }
         if (gc > gd) {
@@ -393,7 +417,7 @@ constexpr void scan_point(ChannelScan<T>& s, const At& at, T w, const damp::comp
         };
         const T m_last = damp::abs(s.last) - T{1};
         if ((m_last >= T{0}) != (damp::abs(L) - T{1} >= T{0})) { // a gain crossover
-            const T    wc = bisect_log(mag, s.last_w, w, m_last);
+            const T    wc = root_between(mag, s.last_w, w, m_last, damp::abs(L) - T{1});
             const auto Lc = at(wc);
             if (Lc) {
                 const T pm = phase_margin_deg(*Lc);
@@ -401,12 +425,11 @@ constexpr void scan_point(ChannelScan<T>& s, const At& at, T w, const damp::comp
                     s.m.phase_margin = pm;
                     s.m.gain_crossover = wc;
                 }
-                const T dm = pm > T{0} ? (pm * damp::numbers::pi_v<T> / T{180}) / wc : T{0};
-                s.m.delay_margin = damp::min(s.m.delay_margin, dm);
+                s.m.delay_margin = damp::min(s.m.delay_margin, lag_to_critical(*Lc) / wc);
             }
         }
         if ((s.last.imag() >= T{0}) != (L.imag() >= T{0})) { // the curve crosses the real axis
-            const T    wp = bisect_log(im, s.last_w, w, s.last.imag());
+            const T    wp = root_between(im, s.last_w, w, s.last.imag(), L.imag());
             const auto Lp = at(wp);
             if (Lp && Lp->real() < T{0}) {
                 gain_crossing(s, *Lp, wp);
@@ -419,7 +442,7 @@ constexpr void scan_point(ChannelScan<T>& s, const At& at, T w, const damp::comp
                 return sx ? damp::optional<T>{sx->first - kBand} : damp::nullopt;
             };
             const auto s_last = sensitivities(s.last);
-            s.m.bandwidth = s_last ? bisect_log(band, s.last_w, w, s_last->first - kBand) : w;
+            s.m.bandwidth = s_last ? root_between(band, s.last_w, w, s_last->first - kBand, st->first - kBand) : w;
             s.banded = true;
         }
     }
@@ -464,7 +487,8 @@ template<typename T, typename At>
  *        frequencies log-spaced over [w_lo, w_hi], and at ω = 0
  *
  * Between two points of the grid a gain crossover (|L| crossing 1), a crossing of the negative real
- * axis (Im L changing sign with Re L < 0 there), and the bandwidth are each found by bisection, and
+ * axis (Im L changing sign with Re L < 0 there), and the bandwidth are each found by the Illinois
+ * method (root_between), and
  * each peak, |S| and |S − 1/2|, is refined by golden-section search about its grid point: the work
  * is bounded by the grid and kMarginRefineSteps, whatever the loop. Each margin is the smallest of
  * the crossings, so a loop that crosses more than once reports its critical one. The result's own
@@ -500,9 +524,10 @@ template<size_t N, typename T, typename Loop>
         }
     }
 
-    const T step = damp::log(w_hi / w_lo) / static_cast<T>(kMarginGridPoints - 1);
-    for (size_t k = 0; k < kMarginGridPoints; ++k) {
-        const T    w = (k + 1 == kMarginGridPoints) ? w_hi : w_lo * damp::exp(step * static_cast<T>(k));
+    const T ratio = damp::pow(w_hi / w_lo, T{1} / static_cast<T>(kMarginGridPoints - 1));
+    T       w_k = w_lo;
+    for (size_t k = 0; k < kMarginGridPoints; ++k, w_k *= ratio) {
+        const T    w = (k + 1 == kMarginGridPoints) ? w_hi : w_k;
         const auto c = loops_at(w);
         if (!c) {
             continue; // a pole on the contour: no point here
@@ -517,7 +542,6 @@ template<size_t N, typename T, typename Loop>
     }
 
     LoopMarginsResult<N, T> out{};
-    const T                 ratio = damp::exp(step);
     for (size_t i = 0; i < N; ++i) {
         const auto at = [&](T x) -> damp::optional<Cplx> {
             const auto l = loops_at(x);
@@ -624,13 +648,10 @@ template<typename R, size_t NX, size_t NU, size_t NY, size_t NC, size_t NB, type
         .B = damp::as<Cplx>(sys.B),
         .S = damp::as<Cplx>(S),
         .F = damp::as<Cplx>(F),
-        .K = StateSpace<NC, NZ, NU, T>{
-            .A = law.A,
-            .B = mat::block<NC, NZ>(law.B, 0, NR),
-            .C = law.C,
-            .D = mat::block<NU, NZ>(law.D, 0, NR),
-            .Ts = law.Ts,
-        },
+        .AK = damp::as<Cplx>(law.A),
+        .BK = damp::as<Cplx>(Matrix<NC, NZ, T>(mat::block<NC, NZ>(law.B, 0, NR))),
+        .CK = damp::as<Cplx>(law.C),
+        .DK = damp::as<Cplx>(Matrix<NU, NZ, T>(mat::block<NU, NZ>(law.D, 0, NR))),
         .Ts = law.Ts,
     };
 
@@ -782,8 +803,10 @@ consteval bool check_loop_margins() {
  * of the negative real axis, and the bandwidth (|S| rising past 1/√2) are found by bisection on
  * log ω, at most 48 steps each, and the peaks of |S| and |S − 1/2| are refined by golden-section
  * search about their grid points. Each margin is the smallest over the crossings: the gain margins
- * the factors that bring a real-axis crossing to −1, the phase margin 180° + ∠L at a crossover, the
- * delay margin the phase margin over its crossover. The disk margin is the balanced one (skew 0),
+ * the factors that bring a real-axis crossing to −1, the phase margin 180° − |∠L| at a crossover
+ * (the closed loop is stable, so the smallest change of phase, lag or lead, that puts L on −1), and
+ * the delay margin the lag that does, 180° + ∠L, over its crossover. The disk margin is the balanced
+ * one (skew 0),
  * @f$ \alpha = 1/\max_\omega |S - 1/2| @f$.
  *
  * The work is bounded by the grid and the step caps, so it runs on the device as well as at compile
