@@ -962,6 +962,11 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @tparam Estimator The estimator: a FixedGainObserver, or NoEstimator on the measured state
  * @tparam Solver    QP solver, named without a size
  */
+namespace design {
+template<typename Mpc, typename Regions>
+struct ExplicitMPCResult; // explicit_mpc.hpp
+} // namespace design
+
 template<MpcShape S, typename T = float, typename Estimator = NoEstimator, typename Solver = WarmStartActiveSetSolver>
 class MPC
     : private detail::MPCCore<S, T, Estimator, Solver>,
@@ -1006,6 +1011,18 @@ public:
         const design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult>& result, const Solver& solver = Solver{}
     ) : Core(result, solver) {}
 
+    /**
+     * @brief Runs an explicit MPC (`design::explicit_mpc`): the design's law, its piecewise-affine
+     *        table in the QP solver's place, `MPC law{ex};`.
+     *
+     * A failed explicit design leaves the law invalid, and does not compile when it is
+     * constant-evaluated.
+     */
+    template<typename Observer>
+        requires(detail::mpc_estimator_traits<Estimator>::template built_from<Observer>)
+    constexpr explicit MPC(const design::ExplicitMPCResult<design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult>, Solver>& result)
+        : Core(with_regions_status(result), result.regions) {}
+
     /** @brief Takes the measurement @p m: the plant's state, or its outputs with an estimator. */
     constexpr void update(const ColVec<NYM, T>& m) { Core::update(m); }
 
@@ -1037,6 +1054,17 @@ public:
 
 private:
     friend Forms;
+
+    /** @brief The online design of the explicit @p result, failed where the regions were not found. */
+    template<typename Ex>
+    [[nodiscard]] static constexpr auto with_regions_status(const Ex& result) {
+        auto design = result.mpc;
+        if (!result.success && design.success) {
+            design.success = false;
+            design.status = result.status;
+        }
+        return design;
+    }
 
     // The widest tick, which every form of detail::TickForms forwards to: Given whether the call gave a
     // trajectory. Without one the move is control(y_ref, d)'s, which forms no feedforward.

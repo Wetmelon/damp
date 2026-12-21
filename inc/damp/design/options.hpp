@@ -74,6 +74,7 @@ struct OutputDelay {};           ///< OutputDelay: measurement transport delay
 struct Handover {};              ///< Handover: the fade of a law's command after track()
 struct GainSpec {};              ///< LQRCost, BrysonWeights, Poles, JordanPoles, or Gain: design::state_feedback's spec, the argument after the plant (and Ts), never an option
 struct MPCCost {};               ///< MPCCost: design::mpc's cost, the argument after the plant (and Ts), never an option
+struct ExplicitRange {};         ///< ExplicitRange: design::explicit_mpc's range of the parameter, the argument after the MPC design, never an option
 struct DOBSpec {};               ///< DOBSpec: design::dob's Q filter, the argument after the plant (and Ts), never an option
 struct LeadSpec {};              ///< LeadSpec: design::lead's spec, the argument after the plant (and Ts), never an option
 struct LagSpec {};               ///< LagSpec: design::lag's spec, the argument after the plant (and Ts), never an option

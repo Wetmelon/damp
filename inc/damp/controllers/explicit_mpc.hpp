@@ -1,0 +1,583 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+/**
+ * @file explicit_mpc.hpp
+ * @brief Explicit MPC: design::mpc's QP solved offline over a range of its parameter
+ *        (design::explicit_mpc), and the piecewise-affine law that replaces the QP solver on the
+ *        tick (PiecewiseAffineLaw), run by MPC.
+ */
+
+#include "damp/backend.hpp"
+#include "damp/controllers/mpc.hpp" // IWYU pragma: export
+#include "damp/controllers/mpc_types.hpp"
+#include "damp/design/detail/mp_qp.hpp"
+#include "damp/design/options.hpp"
+#include "damp/design/qp_types.hpp"
+#include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
+#include "damp/law.hpp" // IWYU pragma: export
+#include "damp/math/math.hpp"
+#include "damp/matrix/matrix.hpp"
+#include "damp/toolbox/bounds.hpp"
+
+namespace damp {
+
+/** @brief What PiecewiseAffineLaw::evaluate returns: the law's value, the region it came from, and whether a region holds the parameter. */
+template<size_t NL, typename T>
+struct [[nodiscard]] PiecewiseAffineResult {
+    ColVec<NL, T> value{};                   ///< F·θ + g of the region
+    size_t        region{0};                 ///< The region's index
+    QPStatus      status{QPStatus::Refused}; ///< Success inside a region, OutsideRange or BetweenRegions for the nearest one, NonFinite for a θ that is not finite
+};
+
+/**
+ * @brief Runs a piecewise-affine law: finds the region its parameter θ lies in and applies that
+ *        region's affine map, F·θ + g.
+ *
+ * The regions are polyhedra P·θ ≤ q, each facet a row of unit length in the units of the range, and
+ * each region holds its own map. `design::explicit_mpc` computes them for an MPC, whose law runs
+ * this table in place of its QP solver: `MPC law{res}` on an `ExplicitMPCResult`.
+ *
+ * @code
+ * const auto answer = table.evaluate(theta); // answer.value, answer.status
+ * @endcode
+ *
+ * @par Algorithm
+ * Every region is checked, each facet a dot product: the largest violation of its facets is its
+ * distance outside it, and the region of the least is taken. The time is the same for every θ: at
+ * most NR_max × NF_max dot products of NTH + 1 terms, then one map of NL × (NTH + 1). Outside every
+ * region (past the range, or in a gap rounding leaves between two regions, wider than `tolerance`)
+ * it is the nearest region by that distance, and the status says which.
+ *
+ * @tparam NTH    The parameter's entries
+ * @tparam NL     The map's outputs
+ * @tparam NR_max The regions it has room for
+ * @tparam NF_max The facets per region it has room for
+ * @tparam T      Scalar type
+ * @see "Evaluation of piecewise affine control via binary search tree" (Tøndel, Johansen &
+ *      Bemporad, 2003), Automatica 39(5): a search tree, which a later version may build
+ */
+template<size_t NTH, size_t NL, size_t NR_max, size_t NF_max, typename T = double>
+struct PiecewiseAffineLaw {
+    static_assert(NR_max > 0 && NF_max > 0, "A piecewise-affine law has room for at least one region of one facet.");
+
+    static constexpr size_t parameters = NTH; ///< Entries of θ
+    static constexpr size_t outputs = NL;     ///< Entries of the map's value
+
+    template<typename U>
+    using as_t = PiecewiseAffineLaw<NTH, NL, NR_max, NF_max, U>; ///< The same law in the scalar U
+
+    damp::array<Matrix<NF_max, NTH + 1, T>, NR_max> facets{};    ///< Each region's facets [p, −q]: p·θ − q ≤ 0 inside it (an unused row [0, −1])
+    damp::array<Matrix<NL, NTH + 1, T>, NR_max>     maps{};      ///< Each region's map [F, g]: F·θ + g
+    size_t                                          regions{0};  ///< Regions used
+    Bounds<NTH, T>                                  range{};     ///< The range of θ the regions cover
+    T                                               tolerance{}; ///< The facet violation still read as inside, for rounding
+
+    /** @brief The law at @p theta: the map of the region it lies in, or of the nearest one. */
+    [[nodiscard]] constexpr PiecewiseAffineResult<NL, T> evaluate(const ColVec<NTH, T>& theta) const {
+        PiecewiseAffineResult<NL, T> out{};
+        if (regions == 0 || !mat::all_of(theta, [](T v) { return damp::isfinite(v); })) {
+            out.status = (regions == 0) ? QPStatus::Refused : QPStatus::NonFinite;
+            return out;
+        }
+        size_t best = 0;
+        T      least = damp::numeric_limits<T>::max();
+        for (size_t r = 0; r < regions && r < NR_max; ++r) {
+            T worst = -damp::numeric_limits<T>::max();
+            for (size_t f = 0; f < NF_max; ++f) {
+                T v = facets[r](f, NTH);
+                for (size_t i = 0; i < NTH; ++i) {
+                    v += facets[r](f, i) * theta(i);
+                }
+                worst = damp::max(worst, v);
+            }
+            best = (worst < least) ? r : best;
+            least = damp::min(worst, least);
+        }
+        for (size_t l = 0; l < NL; ++l) {
+            T v = maps[best](l, NTH);
+            for (size_t i = 0; i < NTH; ++i) {
+                v += maps[best](l, i) * theta(i);
+            }
+            out.value(l) = v;
+        }
+        out.region = best;
+        bool in_range = true;
+        for (size_t i = 0; i < NTH; ++i) {
+            in_range = in_range && range.lower(i) <= theta(i) && theta(i) <= range.upper(i);
+        }
+        out.status = (least <= tolerance) ? QPStatus::Success : (in_range ? QPStatus::BetweenRegions : QPStatus::OutsideRange);
+        return out;
+    }
+
+    /** @brief The same law in the scalar @p U. */
+    template<typename U>
+    [[nodiscard]] constexpr as_t<U> as() const {
+        static_assert(detail::member_count<PiecewiseAffineLaw> == 5, "PiecewiseAffineLaw: a member added here needs a line in as<U>()");
+        as_t<U> out{};
+        for (size_t r = 0; r < NR_max; ++r) {
+            out.facets[r] = damp::as<U>(facets[r]);
+            out.maps[r] = damp::as<U>(maps[r]);
+        }
+        out.regions = regions;
+        out.range = damp::as<U>(range);
+        out.tolerance = damp::max(static_cast<U>(tolerance), static_cast<U>(tolerance / eps<T>()) * eps<U>());
+        return out;
+    }
+};
+
+namespace design {
+
+/**
+ * @struct ExplicitRange
+ * @brief Bounds the parameter an explicit MPC is solved over: the state, the held input, the
+ *        disturbance, and the reference.
+ *
+ * `design::explicit_mpc` solves the MPC's QP for every parameter θ = [x; u_prev; d; y_ref] in this
+ * box, and its law covers no other: past it, the law takes the nearest region and says so
+ * (`QPStatus::OutsideRange`). Each field is a `Bounds` in its signal's units, absolute about an
+ * operating point. A box wider than the law will meet costs regions, and each entry left out of θ
+ * removes a dimension.
+ *
+ * - `.state` bounds x, the law's model state: the plant's states, then the delay states of an
+ *   `InputDelay` on the measured state.
+ * - `.input` bounds u_prev, the input held from the last tick: usually the `ActuatorLimits`.
+ * - `.disturbance` bounds the disturbance channels [d̂; d]: the estimated ones of a disturbance
+ *   model, then a `MeasuredDisturbance`'s. Left out where the design has none.
+ * - `.reference` bounds y_ref, one entry per output the target holds. Left out on a regulator.
+ *
+ * Every end is finite, and each lower end is below its upper one (`DesignStatus::invalid_parameter`
+ * otherwise).
+ *
+ * @note Compare with MATLAB®'s `generateExplicitRange`, whose `State`, `ManipulatedVariable`,
+ *       `MeasuredDisturbance`, and `Reference` ranges these are.
+ */
+template<size_t NX, size_t NU, size_t ND = 0, size_t NR = 0, typename T = double>
+struct ExplicitRange {
+    using option_kind = kind::ExplicitRange;   ///< Design spec kind
+    static constexpr size_t states = NX;       ///< Entries of x
+    static constexpr size_t inputs = NU;       ///< Entries of u_prev
+    static constexpr size_t disturbances = ND; ///< Entries of [d̂; d]
+    static constexpr size_t references = NR;   ///< Entries of y_ref
+
+    Bounds<NX, T> state{};       ///< Range of the law's model state x
+    Bounds<NU, T> input{};       ///< Range of the held input u_prev, usually the actuator limits
+    Bounds<ND, T> disturbance{}; ///< Range of the disturbance channels [d̂; d] (none: left out)
+    Bounds<NR, T> reference{};   ///< Range of y_ref on the outputs the target holds (a regulator: left out)
+};
+
+/**
+ * @struct ExplicitMPCResult
+ * @brief Holds an explicit MPC: the online design it solves and the piecewise-affine law that
+ *        replaces its QP, with the status.
+ *
+ * `MPC law{res}` runs it, and so does `Law<kRes, T>`. The law is the online MPC's (the filter, the
+ * target, `track`, `back_calculate`, and the clamp), with the table in place of the QP solver.
+ */
+template<typename Mpc, typename Regions>
+struct [[nodiscard]] ExplicitMPCResult {
+    using T = Mpc::T; ///< Scalar type
+
+    template<typename U>
+    using as_t = ExplicitMPCResult<decltype(damp::declval<const Mpc&>().template as<U>()), typename Regions::template as_t<U>>; ///< The result in the scalar U
+
+    Mpc          mpc{};                               ///< The online design it solves (design::mpc's result)
+    Regions      regions{};                           ///< The regions of θ and each one's first move (PiecewiseAffineLaw)
+    bool         success{false};                      ///< True when status == DesignStatus::ok
+    DesignStatus status{DesignStatus::not_converged}; ///< DesignStatus::ok, or why the regions were not found
+
+    /** @brief True when the design succeeded (success). */
+    [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /** @brief The design in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr as_t<U> as() const {
+        static_assert(detail::member_count<ExplicitMPCResult> == 4, "ExplicitMPCResult: a member added here needs a line in as<U>()");
+        auto               m = mpc.template as<U>();
+        const DesignStatus st = (status == DesignStatus::ok) ? m.status : status;
+        return as_t<U>{m, regions.template as<U>(), st == DesignStatus::ok, st};
+    }
+};
+
+namespace detail {
+
+/** @brief The kinds design::explicit_mpc's spec takes: an ExplicitRange, by its type. */
+using explicit_mpc_spec = spec_set<kind::ExplicitRange>;
+
+/** @brief The sizes of the parameter θ = [x; u_prev; d; y_ref] of an MPC result of type @p R. */
+template<typename R>
+struct ExplicitSizes {
+    static constexpr MpcShape S = R::shape;
+    static constexpr size_t   NXL = S.nxl();               ///< x: the law's model states
+    static constexpr size_t   NU = S.nu;                   ///< u_prev
+    static constexpr size_t   NDM = S.ndm();               ///< [d̂; d]
+    static constexpr size_t   NREF = S.nz;                 ///< y_ref
+    static constexpr size_t   NTH = NXL + NU + NDM + NREF; ///< θ
+    static constexpr size_t   NS = (S.nyc + S.nxc > 0) ? 1 : 0;
+    static constexpr size_t   NL = NU + NS; ///< The first move, then the slack
+};
+
+/**
+ * @brief The QP of an MPC design @p res as design::detail::explore_regions takes it: its gradient and
+ *        bounds affine in θ = [x; u_prev; d; y_ref], scaled to s ∈ [−1, 1] over the box @p lo … @p hi
+ *        (θ = mid + half·s), as the runtime forms them on a held reference with Ru toward the
+ *        target's input (MPCCore's gradient and bounds).
+ */
+template<typename R>
+[[nodiscard]] constexpr auto explicit_qp(const R& res, const ColVec<ExplicitSizes<R>::NTH, typename R::T>& mid, const ColVec<ExplicitSizes<R>::NTH, typename R::T>& half) {
+    using T = R::T;
+    using Z = ExplicitSizes<R>;
+    using Art = damp::remove_cvref_t<decltype(res.mpc)>;
+    using Rows = MpcRows<Z::S>;
+    constexpr size_t NXL = Z::NXL;
+    constexpr size_t NU = Z::NU;
+    constexpr size_t NDM = Z::NDM;
+    constexpr size_t NREF = Z::NREF;
+    constexpr size_t NTH = Z::NTH;
+    constexpr size_t NZ1 = Art::NZ1;
+    constexpr size_t NI1 = Art::NI1;
+    constexpr size_t NI = Art::NI;
+    constexpr size_t NXA = Art::NXA;
+    constexpr size_t NMOVES = Art::NMOVES;
+    constexpr size_t NY = Z::S.ny;
+    constexpr size_t NXE = damp::remove_cvref_t<decltype(res.target.target_d)>::rows() - NU;
+    const Art&       a = res.mpc;
+
+    // x̃0 = [x; u/s_u; d] and its deviation from the target [x − x_t; (u − u_t)/s_u; 0], as maps of θ
+    Matrix<NXA, NTH, T>      Xa{};
+    Matrix<NXA, NTH, T>      Xd{};
+    Matrix<NXL + NU, NTH, T> target{}; // [x_t; u_t] per unit θ: the target's maps on [d; y_ref]
+    for (size_t k = 0; k < NDM + NREF; ++k) {
+        for (size_t i = 0; i < NXL; ++i) {
+            target(i, NXL + NU + k) = (k < NDM) ? res.target.target_d(i, k) : res.target.target_y_ref(i, k - NDM);
+        }
+        for (size_t j = 0; j < NU; ++j) {
+            target(NXL + j, NXL + NU + k) = (k < NDM) ? res.target.target_d(NXE + j, k) : res.target.target_y_ref(NXE + j, k - NDM);
+        }
+    }
+    for (size_t i = 0; i < NXL; ++i) {
+        Xa(i, i) = T{1};
+        Xd(i, i) = T{1};
+        for (size_t c = 0; c < NTH; ++c) {
+            Xd(i, c) -= target(i, c);
+        }
+    }
+    for (size_t j = 0; j < NU; ++j) {
+        const T inv = T{1} / a.scale_u(j);
+        Xa(NXL + j, NXL + j) = inv;
+        Xd(NXL + j, NXL + j) = inv;
+        for (size_t c = 0; c < NTH; ++c) {
+            Xd(NXL + j, c) -= target(NXL + j, c) * inv;
+        }
+    }
+    for (size_t k = 0; k < NDM; ++k) {
+        Xa(NXL + NU + k, NXL + NU + k) = T{1};
+    }
+
+    // the gradient F_x·x̃0_dev on the moves, nothing on the slack
+    Matrix<NZ1, NTH, T>          Ft{};
+    const Matrix<NMOVES, NTH, T> fm = a.F_x * Xd;
+    for (size_t i = 0; i < NMOVES; ++i) {
+        for (size_t c = 0; c < NTH; ++c) {
+            Ft(i, c) = fm(i, c);
+        }
+    }
+
+    // each row's shift: −u'_prev on the u rows, B_map·x̃0 on the bounded y and x, B_map·x̃0_dev on the terminal set
+    Matrix<NI1, NTH, T> shift{};
+    for (size_t m = 0; m < Z::S.nc; ++m) {
+        for (size_t j = 0; j < Z::S.nuc; ++j) {
+            for (size_t c = 0; c < NTH; ++c) {
+                shift(Rows::u + (m * NU) + j, c) = -Xa(NXL + j, c);
+            }
+        }
+    }
+    for (size_t row = Rows::y; row < NI; ++row) {
+        const Matrix<NXA, NTH, T>& about = (row < Rows::terminal) ? Xa : Xd;
+        for (size_t c = 0; c < NTH; ++c) {
+            T sh{0};
+            for (size_t k = 0; k < NXA; ++k) {
+                sh += a.B_map(row - Rows::y, k) * about(k, c);
+            }
+            shift(row, c) = sh;
+        }
+    }
+    Matrix<NI1, NTH, T> upper_only{}; // the terminal rows' target term G_target·[y_t; u_t], on their upper side
+    if constexpr (Z::S.nt_max > 0) {
+        Matrix<NY + NU, NTH, T> q{};
+        for (size_t c = 0; c < NTH; ++c) {
+            for (size_t i = 0; i < NY; ++i) {
+                T y{0};
+                for (size_t k = 0; k < NXL; ++k) {
+                    y += a.C(i, k) * target(k, c);
+                }
+                if (c >= NXL + NU && c < NXL + NU + NDM) {
+                    y += a.Cd(i, c - NXL - NU);
+                }
+                q(i, c) = y;
+            }
+            for (size_t j = 0; j < NU; ++j) {
+                q(NY + j, c) = target(NXL + j, c);
+            }
+        }
+        const auto tq = a.G_terminal_target * q;
+        for (size_t row = 0; row < a.n_terminal; ++row) {
+            for (size_t c = 0; c < NTH; ++c) {
+                upper_only(Rows::terminal + row, c) = tq(row, c);
+            }
+        }
+    }
+
+    // one-sided rows [upper; lower] in s
+    ParametricQP<NZ1, 2 * NI1, NTH, T> qp{};
+    qp.H = a.H;
+    qp.G = a.A_con.one_sided();
+    constexpr T sentinel = unbounded_bound<T>() / T{4};
+    for (size_t i = 0; i < NI1; ++i) {
+        const T hi = a.b_bound.upper(i);
+        const T lo = a.b_bound.lower(i);
+        qp.live[i] = hi < sentinel;
+        qp.live[NI1 + i] = lo > -sentinel;
+        qp.w(i) = qp.live[i] ? hi : unbounded_bound<T>();
+        qp.w(NI1 + i) = qp.live[NI1 + i] ? -lo : unbounded_bound<T>();
+        for (size_t c = 0; c < NTH; ++c) {
+            const T up = shift(i, c) - upper_only(i, c);
+            const T dn = -shift(i, c);
+            qp.S(i, c) = up * half(c);
+            qp.S(NI1 + i, c) = dn * half(c);
+            if (qp.live[i]) {
+                qp.w(i) += up * mid(c);
+            }
+            if (qp.live[NI1 + i]) {
+                qp.w(NI1 + i) += dn * mid(c);
+            }
+        }
+    }
+    for (size_t i = 0; i < NZ1; ++i) {
+        T c0{0};
+        for (size_t c = 0; c < NTH; ++c) {
+            qp.F(i, c) = Ft(i, c) * half(c);
+            c0 += Ft(i, c) * mid(c);
+        }
+        qp.c(i) = c0;
+    }
+    return qp;
+}
+
+/** @brief The range @p range as θ's box in the QP's frame: less the operating point about one (x_op on the law's model, u_op, and y_ref at the point). */
+template<typename R, typename Range>
+[[nodiscard]] constexpr Bounds<ExplicitSizes<R>::NTH, typename R::T> explicit_box(const R& res, const Range& range) {
+    using T = R::T;
+    using Z = ExplicitSizes<R>;
+    ColVec<Z::NTH, T> lo{};
+    ColVec<Z::NTH, T> hi{};
+    ColVec<Z::NTH, T> point{};
+    if constexpr (R::kPoint) {
+        const auto x_op = ::damp::detail::filter_point<Z::NXL, Z::NU, Z::S.nid>(res.operating_point).x;
+        for (size_t i = 0; i < Z::NXL; ++i) {
+            point(i) = x_op(i);
+        }
+        for (size_t j = 0; j < Z::NU; ++j) {
+            point(Z::NXL + j) = res.operating_point.u(j);
+        }
+        if constexpr (Z::NREF > 0) {
+            const auto r_op = ::damp::detail::point_reference<Z::S.nid>(res.reference_map, res.operating_point, Matrix<0, Z::NXL, T>{}, Matrix<0, Z::NU, T>{});
+            for (size_t k = 0; k < Z::NREF; ++k) {
+                point(Z::NXL + Z::NU + Z::NDM + k) = r_op(k);
+            }
+        }
+    }
+    const auto put = [&]<size_t N, typename U>(const Bounds<N, U>& b, size_t at) {
+        for (size_t i = 0; i < N; ++i) {
+            lo(at + i) = static_cast<T>(b.lower(i)) - point(at + i);
+            hi(at + i) = static_cast<T>(b.upper(i)) - point(at + i);
+        }
+    };
+    put(range.state, 0);
+    put(range.input, Z::NXL);
+    put(range.disturbance, Z::NXL + Z::NU);
+    put(range.reference, Z::NXL + Z::NU + Z::NDM);
+    return Bounds<Z::NTH, T>{.lower = lo, .upper = hi};
+}
+
+} // namespace detail
+
+/**
+ * @brief Solves an MPC's QP offline over a range of its parameter, so that its law looks up a
+ *        piecewise-affine map in place of solving the QP on each tick.
+ *
+ * Solves an MPC's QP offline over a range of its parameter, so that its law looks up a
+ * piecewise-affine map in place of solving the QP on each tick. The parameter is
+ * θ = [x; u_prev; d; y_ref]: the state, the input held from the last tick, the disturbance channels,
+ * and the reference. On each polyhedral region of θ the optimal set of active limits is fixed, and
+ * the first move is affine in θ there. The law then finds θ's region and applies its map: no
+ * iterations, and a worst-case time set by the region and facet counts. This suits a fast loop with a
+ * small problem, and a certification that wants no iterative solver on the target.
+ *
+ * @code
+ * constexpr double kTs = 0.01; // [s]
+ * const auto res = design::mpc<10, 2>(plant, kTs, MPCCost{.Qy = 1.0, .Rdu = 0.1}, ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
+ * const auto ex = design::explicit_mpc<32, 12>(res, ExplicitRange{
+ *     .state = {.lower = ColVec{-2.0, -2.0}, .upper = ColVec{2.0, 2.0}},
+ *     .input = {.lower = ColVec{-1.0}, .upper = ColVec{1.0}},
+ *     .reference = {.lower = ColVec{-1.0}, .upper = ColVec{1.0}},
+ * });
+ * MPC law{ex};
+ * const float u = law.step(r, y); // a lookup, the same command as the online MPC's
+ * @endcode
+ *
+ * The law runs on the design's limits: `set_limits` refuses a change of the u, Δu, output, and state
+ * limits. It takes a reference held over the horizon and Ru toward the target's input: a `Preview`
+ * and a planned trajectory do not compile on it, and `set_input_target` refuses. A region is a fixed
+ * set of active limits, so the regions grow in number with θ's size, the control horizon, and the
+ * limits: practical for θ of about 6 to 8 entries, a control horizon of 1 to 3, and a few limits.
+ *
+ * @param res   The MPC design (design::mpc's result) it solves, on a held reference.
+ * @param range The range of θ to cover (ExplicitRange), sized on the design.
+ * @tparam NR_max The regions the law has room for.
+ * @tparam NF_max The facets per region the law has room for.
+ * @return The design and its law (@ref ExplicitMPCResult).
+ *
+ * @par Errors
+ * - `invalid_parameter`: an end of the range is not finite, or a lower end is not below its upper one.
+ * - `not_converged`: the regions overflow `NR_max`, a region's facets overflow `NF_max`, the QP at
+ *   the range's centre is infeasible, or a crossing of a facet found no region (a gap).
+ * - `singular`: the QP's Hessian does not factor.
+ * - A failed `res` is returned with its own status.
+ *
+ * @par Algorithm
+ * Region exploration on the QP in the runtime's own form, its gradient and bounds affine in θ. From
+ * the range's centre, the QP's active set there gives the first region, its facets the multipliers'
+ * signs and the inactive limits. Each facet inside the range is crossed at the centre of its largest
+ * ball, and the QP a step past it gives the neighbour's active set; a degenerate crossing is retried
+ * at ten and a hundred times the step. Each region keeps the facets that hold a ball, found by small
+ * LPs (a dense simplex), and the first move and the slack as maps of θ. Every facet inside the range
+ * is crossed into a region or out of the QP's feasible set, the certificate that the regions cover
+ * the range. Run it in double and convert the result (`res.as<float>()`): the facets are scaled to
+ * the range, and the regions' tolerance to the scalar.
+ *
+ * @see "An algorithm for multi-parametric quadratic programming and explicit MPC solutions"
+ *      (Tøndel, Johansen & Bemporad, 2003), Automatica 39(3)
+ * @see "The explicit linear quadratic regulator for constrained systems" (Bemporad, Morari, Dua &
+ *      Pistikopoulos, 2002), Automatica 38(1)
+ * @note Compare with MATLAB®'s `generateExplicitMPC(mpcobj, range)`.
+ */
+template<size_t NR_max, size_t NF_max, typename Art, typename Observer, typename Target, typename Range>
+[[nodiscard]] constexpr auto explicit_mpc(const MPCResult<Art, Observer, Target>& res, const Range& range) {
+    using R = MPCResult<Art, Observer, Target>;
+    using Z = detail::ExplicitSizes<R>;
+    using T = R::T;
+    using Regions = PiecewiseAffineLaw<Z::NTH, Z::NL, NR_max, NF_max, T>;
+    using Out = ExplicitMPCResult<R, Regions>;
+    static_assert(detail::explicit_mpc_spec::check<Range>());
+    Out out{.mpc = res};
+    if constexpr (detail::explicit_mpc_spec::takes<Range>) {
+        static_assert(
+            Range::states == Z::NXL && Range::inputs == Z::NU && Range::disturbances == Z::NDM && Range::references == Z::NREF,
+            "ExplicitRange is sized on the design: .state one entry per state of the law's model (with an InputDelay on the measured state, its delay "
+            "states after the plant's), .input one per input, .disturbance one per channel [d̂; d] (left out without one), .reference one per output the "
+            "target holds (left out on a regulator)."
+        );
+        if (!res.success) {
+            out.status = res.status;
+            return out;
+        }
+        const auto        box = detail::explicit_box(res, range);
+        ColVec<Z::NTH, T> mid{};
+        ColVec<Z::NTH, T> half{};
+        for (size_t i = 0; i < Z::NTH; ++i) {
+            if (!damp::isfinite(box.lower(i)) || !damp::isfinite(box.upper(i)) || !(box.upper(i) > box.lower(i))) {
+                out.status = DesignStatus::invalid_parameter;
+                return out;
+            }
+            mid(i) = (box.lower(i) + box.upper(i)) / T{2};
+            half(i) = (box.upper(i) - box.lower(i)) / T{2};
+        }
+        damp::array<size_t, Z::NL> kept{};
+        for (size_t j = 0; j < Z::NU; ++j) {
+            kept[j] = j; // the first move
+        }
+        if constexpr (Z::NS > 0) {
+            kept[Z::NU] = Art::NMOVES; // the slack
+        }
+        const auto part = detail::explore_regions<NR_max, NF_max, Z::NL>(detail::explicit_qp(res, mid, half), kept);
+        out.status = part.status;
+        out.success = part.status == DesignStatus::ok;
+        if (!out.success) {
+            return out;
+        }
+        // into θ: a facet p·s ≤ q is (p/half)·θ − (q + p·mid/half) ≤ 0, a map F·s + g is (F/half)·θ + (g − F·mid/half)
+        T spread{0};
+        for (size_t i = 0; i < Z::NTH; ++i) {
+            spread = damp::max(spread, damp::abs(mid(i)) / half(i));
+        }
+        Regions& law = out.regions;
+        law.regions = part.count;
+        law.range = box;
+        law.tolerance = T{64} * static_cast<T>(Z::NTH + 1) * eps<T>() * (T{1} + spread);
+        for (size_t r = 0; r < part.count; ++r) {
+            const auto& reg = part.regions[r];
+            for (size_t f = 0; f < NF_max; ++f) {
+                if (f >= reg.facets) {
+                    law.facets[r](f, Z::NTH) = T{-1}; // 0 ≤ 1: always met
+                    continue;
+                }
+                T off = -reg.q(f);
+                for (size_t i = 0; i < Z::NTH; ++i) {
+                    law.facets[r](f, i) = reg.P(f, i) / half(i);
+                    off -= reg.P(f, i) * mid(i) / half(i);
+                }
+                law.facets[r](f, Z::NTH) = off;
+            }
+            for (size_t l = 0; l < Z::NL; ++l) {
+                T off = reg.g(l);
+                for (size_t i = 0; i < Z::NTH; ++i) {
+                    law.maps[r](l, i) = reg.F(l, i) / half(i);
+                    off -= reg.F(l, i) * mid(i) / half(i);
+                }
+                law.maps[r](l, Z::NTH) = off;
+            }
+        }
+    } else {
+        static_cast<void>(range); // the message says why
+    }
+    return out;
+}
+
+} // namespace design
+
+/** @brief MPC law{ex}: the explicit design's MPC, the piecewise-affine law in its solver's place. */
+template<MpcShape S, typename T, typename Observer, typename Target, typename Regions>
+MPC(const design::ExplicitMPCResult<design::MPCResult<design::MPCArtifacts<S, T>, Observer, Target>, Regions>&)
+    -> MPC<S, T, detail::runtime_estimator_t<Observer, T>, Regions>;
+
+namespace detail {
+
+/**
+ * @brief design::explicit_mpc deploys as MPC with its piecewise-affine law as the solver. Its QP
+ *        data, its filter, and its regions are members on every spelling, so its Law is its
+ *        ::Tunable, every limit's rows held.
+ */
+template<typename Mpc, typename Regions>
+struct law_family<design::ExplicitMPCResult<Mpc, Regions>> {
+    using Art = damp::remove_cvref_t<decltype(damp::declval<const Mpc&>().mpc)>;
+    using Observer = damp::remove_cvref_t<decltype(damp::declval<const Mpc&>().observer)>;
+
+    template<const auto& Res>
+    static constexpr bool members = true; ///< Members on every spelling
+
+    template<const auto& Res, typename T>
+    using dense = MPC<Art::shape, T, runtime_estimator_t<Observer, T>, typename Regions::template as_t<T>>; ///< Every limit's rows held
+
+    template<const auto& Res, typename T>
+    using tunable = dense<Res, T>; ///< The same: members
+};
+
+} // namespace detail
+
+} // namespace damp
