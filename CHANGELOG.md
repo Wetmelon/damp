@@ -11,6 +11,14 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Added
 
+- The motion pack, `damp/motion_pack.hpp`, opt-in outside `control.hpp`: motion profiles in `damp::trajectory` and robot kinematics in `damp::kinematics`, with their design calls in `damp::design` (#467).
+- `design::trapezoidal`, `design::scurve`, `design::min_jerk` and the other polynomials, and cubic and quintic splines plan a move at compile time or at start-up. `Trajectory` plays one on a clock, and `TrajectoryBank` brings several axes in together (#462).
+- `JerkLimitedAxis` follows a moving target online under velocity, acceleration, deceleration, and jerk limits, and `CamFollower` and `ElectronicGear` follow another axis (#463).
+- `design::input_shaper(mode, Ts, design::ZVD{})`, or `ZV`, `ZVDD`, or `EI`, filters a command so that a flexible mode is left at rest, and deploys as its `Law` (#463).
+- `design::cartesian_move` and `design::topp` plan a tool's path through your inverse kinematics under joint velocity and acceleration limits, slowed as a whole or time-optimal, and the move they give calls no inverse kinematics on the tick (#464).
+- `SerialArm` solves the forward and inverse kinematics and the Jacobian of an arm of any number of joints, from `design::serial_arm`, `design::arm_spherical_wrist`, or `design::scara_arm`; `FiveBar`, `RotaryDelta`, `LinearDelta`, `CoreXY`, `PolarMap`, `CartesianMap`, and `StewartPlatform` solve the other machines (#465).
+- `design::serial_arm_pose` designs a filter that estimates an arm's joints from an IMU on each link, with sparse encoder, length, and position readings to correct it (#466).
+- `examples/motion/vehicle_teleop/` drives a tracked rover and a mecanum base from their sticks through `JerkLimitedAxis` (#463).
 - `design::loop_margins(plant, res)` measures any linear law's loop on its plant, broken at each plant input: the gain, phase, and delay margins, the peak sensitivity Ms, the balanced disk margin, and the bandwidth, on a fixed grid that runs on the device as well as at compile time (#89).
 - `design::Require{.phase_margin, .gain_margin_db, .delay_margin, .Ms, .disk_margin}` on `design::pid` (on a plant, a transfer function, an `FOPDT`, or an `Ultimate` by `AMIGO`), `design::lead`, `lag`, and `lead_lag` (on a plant), `design::smith_predictor`, `design::state_feedback`, `design::adrc` (on a plant), and `design::mpc` refuses a design whose loop misses a margin with the new `DesignStatus::margins_not_met`, so `static_assert(kRes)` fails when a plant change erodes them; the result carries the margins as `margins`, and a design without it computes nothing (#89).
 - `design::loop_margins(FOPDT{…}, res)` and a `Require` on a PID tuned on an `FOPDT` take the dead time exactly, however many periods it spans, with no delay states to size (#89).

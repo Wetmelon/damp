@@ -22,6 +22,7 @@
 #include "damp/filters/differentiator.hpp"
 #include "damp/filters/pll.hpp"
 #include "damp/filters/sogi.hpp"
+#include "damp/kinematics/serial_arm_pose.hpp"
 
 using namespace damp;
 
@@ -66,5 +67,7 @@ void tick__sogi_fll(SOGIFLL<float>& f, float v) { f.step(v); }
 void tick__encoder(EncoderTracker<float>& f, const SplitReal<float>& y, float dt) { f.update(y, dt); }
 void tick__differentiator(ExactDifferentiator<float>& f, float v) { f.step(v); }
 void tick__rls(RLS<2, float>& f, const ColVec<2, float>& phi, float y) { f.update(phi, y); }
+void tick__arm_joint(kinematics::SerialArmPoseFilter<4, float>& f, float y) { f.update_joint(1, y); }
+void tick__arm_position(kinematics::SerialArmPoseFilter<4, float>& f, const Vec3<float>& p) { f.update_position(4, p); }
 
 } // extern "C"

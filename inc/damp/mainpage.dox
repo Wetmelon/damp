@@ -27,8 +27,8 @@
  * MATLAB® spellings (`c2d`, `lqr`, `pidtune`, `bode`) are `matlab::` on `workbench.hpp`;
  * the name map is `docs/guide.md`.
  *
- * Vertical domain packs (motor / power / motion) are not in this public tree;
- * they may ship later as opt-in modules.
+ * The domain packs are opt-in headers outside `control.hpp`: the motion pack, `damp/motion_pack.hpp`
+ * (`damp/trajectory/` and `damp/kinematics/`), and the motor FOC slice, `damp/motor/`.
  *
  * @section main_did Design Is Deploy
  *
@@ -194,7 +194,7 @@
 
 /**
  * @dir kinematics
- * @brief Pose types used by estimation and geometry.
+ * @brief Poses, serial and parallel manipulators, machine maps, and the arm-pose filter (the motion pack, opt-in).
  */
 
 /**
@@ -224,5 +224,5 @@
 
 /**
  * @dir trajectory
- * @brief Shared trajectory value types used by examples and higher layers.
+ * @brief Motion profiles, path planners, and online axes (the motion pack, opt-in).
  */

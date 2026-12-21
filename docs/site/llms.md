@@ -39,7 +39,7 @@ static constinit Law<kNotch, float> notch; // each sample: y = notch.step(x);
 ## Rules
 
 - Damp needs GCC 13.3 or newer, or Clang 19 or newer, with `-std=c++20`. MSVC isn't supported.
-- `damp/control.hpp` is the whole firmware API. Bode plots, simulation, and the `matlab::` aliases are in `damp/workbench.hpp`, which is for the host only.
+- `damp/control.hpp` is the whole core firmware API. Motion profiles, path planning, and robot kinematics are outside it, in `damp/motion_pack.hpp`, with their types in `damp::trajectory` and `damp::kinematics` and their design calls in `damp::design`. Bode plots, simulation, and the `matlab::` aliases are in `damp/workbench.hpp`, which is for the host only.
 - Every design call has one shape: `design::fn(plant, [Ts,] spec, options...)`. Options are types, such as `design::ActuatorLimits{...}`. They go last, in any order, with at most one of each kind. There is no options struct.
 - Give a continuous plant and `Ts`. The design discretizes the plant, the cost, and the noise itself, so don't scale `Q` or `R` by `Ts`.
 - To weigh an LQ design by tolerances (Bryson's rule), pass `design::BrysonWeights{.x_max = {...}, .u_max = {...}}` (or `.y_max`) as the spec in place of an `LQRCost`, and `IntegralAction{.integral_max = ...}` for the integrators. A tolerance of +Inf leaves that state or output unweighted.

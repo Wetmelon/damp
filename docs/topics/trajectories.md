@@ -1,0 +1,9 @@
+A trajectory is a setpoint that moves within the limits of its axis. A planned move is a design, made at compile time or at start-up, and [`Trajectory`](runtime.Trajectory.html) plays it on a clock: `step(dt)` returns the position, velocity, acceleration, and jerk, the first for the law's reference and the rest for its feedforward. Limits go in a `TrajectoryLimits`, in your own length unit and seconds.
+
+To go from point to point in the least time, use [`design::trapezoidal`](design.trapezoidal.html) under velocity and acceleration limits, or [`design::scurve`](design.scurve.html) under a jerk limit too, which excites a flexible machine less. In a given time, use [`design::min_jerk`](design.min_jerk.html) and its relatives. [`design::cubic_spline`](design.cubic_spline.html) and [`design::quintic_spline`](design.quintic_spline.html) pass through waypoints at given times. [`TrajectoryBank`](runtime.TrajectoryBank.html) slows several axes to the slowest, so that they finish together.
+
+To move a tool along a path under joint limits, give your inverse kinematics to [`design::topp`](design.topp.html), the least time, or to [`design::cartesian_move`](design.cartesian_move.html), which keeps an S-curve along the path. Both call it while planning only.
+
+When the target moves as you go, nothing can be planned. [`JerkLimitedAxis`](runtime.JerkLimitedAxis.html) follows a velocity target tick by tick within the limits. [`CamFollower`](runtime.CamFollower.html) and [`ElectronicGear`](runtime.ElectronicGear.html) follow another axis. [`design::input_shaper`](design.input_shaper.html) filters any command so that a lightly damped mode is left at rest, and deploys as its `Law`.
+
+These headers are outside `control.hpp`. Include the one you use, `damp/trajectory/trajectory.hpp` for all of them, or `damp/motion_pack.hpp` with the kinematics.

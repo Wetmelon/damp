@@ -80,6 +80,7 @@
 #include "damp/filters/differentiator.hpp"
 #include "damp/filters/pll.hpp"
 #include "damp/filters/sogi.hpp"
+#include "damp/kinematics/serial_arm_pose.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/geometry.hpp"
 #include "damp/math/split_real.hpp"
@@ -103,8 +104,8 @@ using SwitchedPI = SwitchedController<PI, PI, PI, float>;
 /** @brief A table of PIs over one scheduling variable (design::schedule) and its spellings. */
 struct kScheduledPi {
     static constexpr auto table = design::schedule({0.0, 1.0}, [](double p) { return design::pid(design::Parallel{.Kp = 1.0 + p, .Ki = 2.0}, 0.01); });
-    using Law = damp::Law<table, float>;               ///< The table in flash
-    using Dense = damp::Law<table, float>::Dense;      ///< The table in RAM
+    using Law = damp::Law<table, float>;          ///< The table in flash
+    using Dense = damp::Law<table, float>::Dense; ///< The table in RAM
 };
 
 /** @brief A cascade's handover: track(u, r, y_outer, y_inner), as its step takes both readings. */
@@ -438,6 +439,12 @@ static_assert(StepsTo<MahonyFilter<float>, const Quaternion<float>&, Vec3<float>
 static_assert(StepsTo<ESKFOrientationFilter<float, 6>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float, Vec3<float>, Vec3<float>>);
 static_assert(!StepsTo<ESKFOrientationFilter<float, 6>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float>); // the local field has no default (#516)
 static_assert(StepsTo<ESKFOrientationFilter<float, 3>, const Quaternion<float>&, Vec3<float>, Vec3<float>, float>);
+static_assert(StepsTo<kinematics::SerialArmPoseFilter<2, float>, const damp::array<float, 2>&, damp::array<ImuSample<float>, 3>, float>);
+static_assert(ReportsValidity<kinematics::SerialArmPoseFilter<2, float>> && ReportsUpdateStatus<kinematics::SerialArmPoseFilter<2, float>> && CarriesStatus<design::SerialArmPoseResult<2, double>>);
+static_assert(requires(kinematics::SerialArmPoseFilter<2, float> a, const damp::array<ImuSample<float>, 3>& imus, const Vec3<float>& p) {
+    requires std::is_void_v<decltype(a.set_state(a.state()))> && std::is_void_v<decltype(a.reset(a.state(), a.covariance()))>;
+    requires std::is_void_v<decltype(a.predict(imus, 0.01F))> && std::is_void_v<decltype(a.update_joint(0, 0.1F))> && std::is_void_v<decltype(a.update_position(2, p))>;
+});
 static_assert(StepsTo<StateVariableFilter<2, float>, const damp::array<FilteredSignal<float>, 2>&, ColVec<2, float>>);
 static_assert(StepsTo<SinglePhasePLL<float>, TurnPhase<float>, float> && StepsTo<SinglePhasePLL<float>, TurnPhase<float>, float, float>); // θ̂ of its sample, in turns
 static_assert(StepsTo<ThreePhasePLL<float>, TurnPhase<float>, ColVec<3, float>> && StepsTo<DSOGIPLL<float>, TurnPhase<float>, AlphaBeta<float>>);

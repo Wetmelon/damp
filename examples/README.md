@@ -12,11 +12,12 @@ For a table of tasks and a map from MATLAB® names, see [Find a tool](../docs/fi
 | ------ | ------ | ---------------- |
 | LQI with `ActuatorLimits` | `control/` | [`control/lqi/`](control/lqi/) |
 | Classical pendulum / PID / LQR | `control/` | [`control/cart_pole/`](control/cart_pole/) |
+| Vehicle driven by its sticks | `motion/` | [`motion/vehicle_teleop/`](motion/vehicle_teleop/) |
 | IMU / INS / ESKF | `estimation/` | [`estimation/eskf/`](estimation/eskf/) |
 
 Also useful: [`control/pid/`](control/pid/), [`control/signal_chain/`](control/signal_chain/) (what runs around a law: ADC counts to units with wire-break detection, a low-pass, a PI, and the valve's dead zone), [`control/relay_autotune/`](control/relay_autotune/) (a PI from the datasheet, retuned on the unit by a relay test with the same design call, and what that costs on a Cortex-M4F), [`control/pendulum/`](control/pendulum/) (an LQR redesigned at startup), [`control/adrc/`](control/adrc/) (a SIL of ADRC against a PI-D), [`control/servo_cascade/`](control/servo_cascade/) (a current PI and a position LQGI designed on the closed current loop), [`control/scheduled_speed/`](control/scheduled_speed/) (a spindle's speed PI scheduled on the measured speed, a SIMC design at each speed of a table, as the drive weakens the field), [`control/trajectory_feedforward/`](control/trajectory_feedforward/) (a planned move fed forward into an LQR's `x_ref` and `u_ref`), [`estimation/ins_navigator/`](estimation/ins_navigator/), [`estimation/joint_inertia/`](estimation/joint_inertia/) (an EKF that estimates a motor's inertia and load with its state), [`estimation/resonance_notch/`](estimation/resonance_notch/) (a resonance measured with a stepped sine, then a notch on it), and [`control/grid_sync/`](control/grid_sync/) (a grid-tied converter: a PLL, the currents in the grid's frame, and a PI on each axis).
 
-[`motor/foc/`](motor/foc/) is a PMSM's current loop on `damp/motor/` (outside `control.hpp`). Demos of the power and full motion packs are not in this public tree.
+[`motor/foc/`](motor/foc/) is a PMSM's current loop on `damp/motor/` (outside `control.hpp`). There are no demos of a power pack in this public tree.
 
 ## Design-is-deploy layout
 
@@ -64,6 +65,7 @@ Reference layout: `control/cart_pole/`.
 | ------ | -------- |
 | `control/` | Classic control examples (`cart_pole/`, `pid/`, `relay_autotune/`, …) and a grid-tied converter (`grid_sync/`) |
 | `estimation/` | `eskf/`, `ins_navigator/`, `encoder_velocity/`, `fo_plant_inertia/`, `joint_inertia/`, `resonance_notch/` |
+| `motion/` | `vehicle_teleop/` |
 | `motor/` | `foc/` |
 | *(root)* | Shared helpers (`animate_3d.hpp`, `arduino_host.hpp`, `damp_profile.hpp`) and small utilities |
 

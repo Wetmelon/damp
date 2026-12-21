@@ -73,7 +73,7 @@ The SIL in that folder runs this law next to the same LQI designed without `Actu
 | `damp/control.hpp`   | Firmware and SIL ticks. Heap-free.                                               |
 | `damp/workbench.hpp` | Host only: Bode plots, margins, `simulate`, `matlab::c2d` / `lqr` / `pidtune` / `bode` |
 
-`damp/control.hpp` is the heap-free embeddable core. `damp/workbench.hpp` adds host-side analysis and simulation and stays out of firmware. Opt-in modules such as motor FOC (`damp/motor/`) and 3D poses (`damp/kinematics/`) are outside `control.hpp`: include them by name.
+`damp/control.hpp` is the heap-free embeddable core. `damp/workbench.hpp` adds host-side analysis and simulation and stays out of firmware. Opt-in modules are outside `control.hpp`, and you include them by name: `damp/motion_pack.hpp` for motion profiles (`damp/trajectory/`) and robot kinematics (`damp/kinematics/`), and motor FOC (`damp/motor/`).
 
 The `matlab::` namespace gives familiar MATLAB®-style names, not a drop-in Control System Toolbox. Argument order, defaults, and return types follow Damp's own functions. Design and conversion aliases (`lqr`, `c2d`, `place`, …) return the Damp result (`success`, `status`, `.as<float>()`). `pid` and `pidstd` return the continuous `design::PIDGains`, and `pidtune` an optional of it; `c2d(gains, Ts)` deploys them. `ss`, `tf`, and `zpk` return Damp's system types, and `bode` and the other frequency functions return analysis grids. In new code, use `design::` and `discretize`.
 

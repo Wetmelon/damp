@@ -5,6 +5,7 @@ How Damp's public API is shaped: the design calls, the ticks, the limits, the er
 - [Architecture](#architecture)
   - [Design to deploy](#design-to-deploy)
     - [A design call, step by step](#a-design-call-step-by-step)
+  - [Core and domain packs](#core-and-domain-packs)
   - [Vocabulary](#vocabulary)
   - [Design calls](#design-calls)
     - [Positional arguments](#positional-arguments)
@@ -89,6 +90,22 @@ flowchart TD
 | `Law` | `law.hpp`, `detail::law_family` registered in `controllers/state_feedback_runtime.hpp` | `Law<kRes, T>` runs `StateFeedback` on `LqStore<Res, T, Storage::constants>`, `::Tunable` on `LqStore<Res, T, Storage::members>`, and `::Dense` on `held_gains_t<S.nc>`. | A failed or continuous `constexpr` design, where the `Law` is declared; a design made at start-up has no `Law` (`detail::StartUpLaw`) and deploys as `::Dense`. |
 | Runtime | `StateFeedback<S, Est, T, Store>`, its guides, and `detail::StateFeedbackCore` | Deduces everything from the result. The core holds the gain, the filter, the target, and the point, and composes its parts; `detail::TickForms` gives the tick forms. | `LQR`, `LQI`, `LQG`, and `LQGI` refuse another kind's design (`lq_design_of`); constructing from a failed design under constant evaluation (`refuse_failed_design`). |
 | Tick | `controllers/detail/state_feedback_core.hpp` | `time_update` (the integrators integrate, the filter predicts), `update(m)`, then `control_at`: the law u = u_a − K·z, the demand limit (`LqDemand::command`), the handover's mismatch, the move clamp, the actuator clamp, and the record of the input applied (`emit`). | `valid()`: a refused design commands 0. |
+
+## Core and domain packs
+
+A header's folder says whether a user has to ask for it.
+
+- **The core** is every folder that `control.hpp` draws on. `control.hpp` exports each public header in them, and their names are in `damp::` and `damp::design::`.
+- **A domain pack** serves one field, and nothing in it is in `control.hpp`, so a firmware that does not include it pays no compile time for it. There are two: the motion pack, `damp/motion_pack.hpp`, in the folders `trajectory/` and `kinematics/`, and the motor FOC slice in `motor/`.
+- **The host side** (`analysis/`, `simulation/`, `matlab.hpp`) comes with `workbench.hpp`.
+
+A pack keeps to one layout:
+
+- A folder, its include path, and its namespace have one name: `damp/trajectory/scurve.hpp`, `damp::trajectory`. The runtimes and the types are there, and the internals in its `detail`.
+- The design calls, their results, options, and specs are in `damp::design::`, as the core's are. They take the same slots and options, and their results deploy the same way.
+- A pack calls down into the core, never the other way. `tools/detail_namespace_check.py` holds its layer.
+- A generic model or method is core even when a pack asked for it first: the friction models are in `systems/`. An estimator for one field, such as the arm-pose filter, is in its pack.
+- A type that the core also uses stays in `damp::`, even when its header is in a pack's folder: `Pose` and `TrajectoryState`.
 
 ## Vocabulary
 

@@ -57,6 +57,8 @@ LAYERS = {
     "damp::stability": 1,  # the analyses the designs and the Riccati solvers certify with
     "damp": 2,  # the systems, the runtimes and their shared damp::detail
     "damp::design": 2,  # the designs, beside the runtimes
+    "damp::kinematics": 3,  # the motion pack's robot kinematics, over the runtimes and the designs
+    "damp::trajectory": 3,  # the motion pack's trajectories, beside them
     "damp::analysis": 3,  # host analysis over both
     "damp::sim": 3,  # host simulation
     "damp::plot": 4,  # host plots, over the analysis and the simulation they draw
@@ -72,7 +74,7 @@ TOKENS = re.compile(
     r"|(?<![\w:])(?:::)?(?:damp::)?(?P<design>design::detail::)"
     r"|(?<![\w:])(?:::)?(?:damp::)?(?P<other>(?!damp::|design::)\w+)::detail::"
 )
-USING = re.compile(r"\busing\s+::damp::detail::(\w+)\s*;")
+USING = re.compile(r"\busing\s+::damp::detail::(operator\s*\W{1,2}|\w+)\s*;")
 
 
 def blank(match: re.Match[str]) -> str:
