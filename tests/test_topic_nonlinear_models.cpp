@@ -41,7 +41,9 @@ struct Stem {
 
 // Trim: the force that holds the stem still at 12 mm. FixedStates{0} holds the position at the
 // point's value; the trim finds the speed and the force, from a guess of 0 N.
-constexpr auto held = design::trim(Stem{}, design::OperatingPoint{.x = {0.012, 0.0}, .u = {0.0}}, design::FixedStates{0});
+constexpr auto held = design::trim(
+    Stem{}, design::OperatingPoint{.x = {0.012, 0.0}, .u = {0.0}}, design::FixedStates{0}
+);
 
 // Linearize there. The spring is twice as stiff at 12 mm as at rest, so the linear stem's natural
 // frequency, √(stiffness/m), is 144 rad/s there and 100 rad/s at rest: a linear model holds near its point.

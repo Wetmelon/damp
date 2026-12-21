@@ -49,8 +49,10 @@ float test_tick(float y) {
 // Once the record is full: K, L, and τ from the step, and SIMC's PI on them, about the point the test
 // started from, within the heater's range
 bool tune() {
-    const auto fit = design::fit_fopdt(t_rec, u_rec, y_rec);
-    return fit && pid.set_gains(design::pid(fit.model, static_cast<float>(kTs), design::SIMC{.tau_c = fit.model.L}, design::ActuatorLimits{.lower = {0.0F}, .upper = {100.0F}}, fit.point));
+    const auto                   fit = design::fit_fopdt(t_rec, u_rec, y_rec);
+    const design::SIMC           rule{.tau_c = fit.model.L};
+    const design::ActuatorLimits heater{.lower = {0.0F}, .upper = {100.0F}};
+    return fit && pid.set_gains(design::pid(fit.model, static_cast<float>(kTs), rule, heater, fit.point));
 }
 
 // Then each tick: the PI on the heater

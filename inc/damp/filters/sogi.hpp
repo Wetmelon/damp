@@ -478,7 +478,8 @@ namespace design {
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr auto   kFll = design::sogi_fll({.frequency = 50.0, .gain = 1.0, .fll_gain = 50.0}, kTs); // locks in about 0.1 s
+ * // locks in about 0.1 s
+ * constexpr auto   kFll = design::sogi_fll({.frequency = 50.0, .gain = 1.0, .fll_gain = 50.0}, kTs);
  * @endcode
  */
 template<typename T = double>

@@ -375,8 +375,10 @@ constexpr ESCResult<T> esc(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
  * @code
  * // A converter's duty cycle, perturbed at 100 Hz to find the panel's maximum power
  * constexpr double kTs = 1e-4; // [s]
- * constexpr auto   kMppt = design::esc_mppt({.dither_amplitude = 0.02, .dither_omega = 628.0, .gain = 200.0, .u_init = 0.5},
- *                                           kTs, design::ActuatorLimits{.lower = {0.2}, .upper = {0.8}});
+ * constexpr auto   kMppt = design::esc_mppt(
+ *     {.dither_amplitude = 0.02, .dither_omega = 628.0, .gain = 200.0, .u_init = 0.5}, kTs,
+ *     design::ActuatorLimits{.lower = {0.2}, .upper = {0.8}});
+ *
  * static constinit Law<kMppt, float> mppt; // each tick, P the power measured: duty = mppt.step(P);
  * @endcode
  *
@@ -413,7 +415,8 @@ constexpr ESCResult<T> esc_mppt(const ESCSpec<T>& spec, T Ts, const Opts&... opt
  *
  * @code
  * constexpr double kTs = 1e-4;
- * static constinit ExtremumSeekingController seek{design::esc({.dither_amplitude = 0.05, .dither_omega = 251.0, .gain = 60.0}, kTs).as<float>()};
+ * constexpr auto kEsc = design::esc({.dither_amplitude = 0.05, .dither_omega = 251.0, .gain = 60.0}, kTs);
+ * static constinit ExtremumSeekingController seek{kEsc.as<float>()};
  * float u = seek.input(); // the first input, û₀ at the dither's phase 0
  * // each tick:
  * u = seek.step(measure_objective(u));

@@ -24,7 +24,9 @@
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kRls = design::rls<2>({.memory = 0.5, .p0 = 1e4}, kTs, design::ParameterLimits{.lower = {0.0, -1.0}, .upper = {10.0, 1.0}});
+ * constexpr auto kRls = design::rls<2>(
+ *     {.memory = 0.5, .p0 = 1e4}, kTs, design::ParameterLimits{.lower = {0.0, -1.0}, .upper = {10.0, 1.0}});
+ *
  * static constinit RLS<2, float> rls{kRls}; // a failed design does not compile
  * // each sample: rls.update(phi, y);
  * @endcode

@@ -130,7 +130,8 @@ template<typename T, size_t N>
  * const auto fit = design::fit_fopdt(t, u, y);
  * if (fit) {
  *     constexpr float kTs = 0.1f;
- *     const auto res = design::pid(fit.model, kTs, design::SIMC{.tau_c = fit.model.L}, fit.point); // fit.model.K, .L, .tau
+ *     // fit.model.K, .L, .tau
+ *     const auto res = design::pid(fit.model, kTs, design::SIMC{.tau_c = fit.model.L}, fit.point);
  * }
  * @endcode
  *

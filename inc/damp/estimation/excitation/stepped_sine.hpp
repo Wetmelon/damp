@@ -159,7 +159,9 @@ struct [[nodiscard]] SteppedSineResult {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr design::SteppedSineSpec kTable{.frequencies_hz = {10.0, 20.0, 40.0}, .amplitude = 0.5, .cycles_per_freq = 20, .settle_cycles = 10};
+ * constexpr design::SteppedSineSpec kTable{
+ *     .frequencies_hz = {10.0, 20.0, 40.0}, .amplitude = 0.5, .cycles_per_freq = 20, .settle_cycles = 10};
+ *
  * constexpr auto kSine = design::stepped_sine(kTable, kTs);
  * static constinit SteppedSine excitation{kSine.as<float>()}; // SteppedSine<3, float>
  * // each tick, until excitation.done(): u = u_op + excitation.step();
@@ -209,7 +211,9 @@ stepped_sine(const SteppedSineSpec<NFreq, T>& spec, T Ts) {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr design::SteppedSineSpec kTable{.frequencies_hz = {10.0, 20.0, 40.0}, .amplitude = 0.5, .cycles_per_freq = 20, .settle_cycles = 10};
+ * constexpr design::SteppedSineSpec kTable{
+ *     .frequencies_hz = {10.0, 20.0, 40.0}, .amplitude = 0.5, .cycles_per_freq = 20, .settle_cycles = 10};
+ *
  * constexpr auto kSine = design::stepped_sine(kTable, kTs);
  * static constinit SteppedSine excitation{kSine.as<float>()}; // SteppedSine<3, float>
  * // each tick, until excitation.done(): u = u_op + excitation.step();

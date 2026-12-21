@@ -922,7 +922,8 @@ AdaptiveStepSolver(Int<NX, T>) -> AdaptiveStepSolver<NX, T, Int<NX, T>>;
  * const ColVec x0{1.0, 0.0};
  * const auto y = sim::adaptive_solve<sim::DP45>(f, x0, {0.0, 1.0}); // SciPy's tolerances
  * const auto z = sim::adaptive_solve<sim::TRBDF2>(f, x0, {0.0, 1.0}, {.atol = 1e-8, .rtol = 1e-6});
- * const auto w = sim::adaptive_solve<sim::DP45>(f, x0, {0.0, 1.0}, sim::AdaptiveOptions<2>{.atol = ColVec{1e-12, 1e-3}, .rtol = 1e-6});
+ * const auto w = sim::adaptive_solve<sim::DP45>(f, x0, {0.0, 1.0},
+ *                                               sim::AdaptiveOptions<2>{.atol = ColVec{1e-12, 1e-3}, .rtol = 1e-6});
  * @endcode
  *
  * @tparam Method Integrator template (DP45, RK23, or TRBDF2)

@@ -22,7 +22,10 @@ constexpr double     kTs = 0.001;  // [s] the 1 kHz tick
 constexpr double     kDelay = kTs; // [s] from the reading to the PWM: one tick
 
 // Design: a PI with 60° of phase margin at 100 rad/s, the delay in its fit, the voltage within ±12 V
-constexpr auto kPi = design::pid(kMotor, kTs, design::LoopShape{.wc = 100.0, .mode = PIDMode::PI}, design::InputDelay{kDelay}, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+constexpr auto kPi = design::pid(
+    kMotor, kTs, design::LoopShape{.wc = 100.0, .mode = PIDMode::PI}, design::InputDelay{kDelay},
+    design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}}
+);
 
 // The law the firmware flashes: its sketch declares this same Law<kPi, float>
 static constinit Law<kPi, float> law;

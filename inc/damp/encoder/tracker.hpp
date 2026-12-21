@@ -13,8 +13,10 @@
  * @code
  * constexpr double kTs = 1e-4;
  * constexpr auto kTracker = design::encoder_tracker({.natural_frequency = 1000.0}, kTs);
- * static constinit EncoderTracker tracker{kTracker.as<float>()}; // EncoderTracker<float>; a failed design does not compile
- * // each tick, dt after the last: tracker.predict(dt); on a reading, dt_read after the last: tracker.update(counts, dt_read);
+ * // EncoderTracker<float>; a failed design does not compile
+ * static constinit EncoderTracker tracker{kTracker.as<float>()};
+ * // each tick, dt after the last: tracker.predict(dt);
+ * // on a reading, dt_read after the last: tracker.update(counts, dt_read);
  * @endcode
  */
 
@@ -179,8 +181,10 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
  * @code
  * constexpr double kTs = 1e-4;
  * constexpr auto kTracker = design::encoder_tracker({.natural_frequency = 1000.0}, kTs);
- * static constinit EncoderTracker tracker{kTracker.as<float>()}; // EncoderTracker<float>; a failed design does not compile
- * // each tick, dt after the last: tracker.predict(dt); on a reading, dt_read after the last: tracker.update(counts, dt_read);
+ * // EncoderTracker<float>; a failed design does not compile
+ * static constinit EncoderTracker tracker{kTracker.as<float>()};
+ * // each tick, dt after the last: tracker.predict(dt);
+ * // on a reading, dt_read after the last: tracker.update(counts, dt_read);
  * @endcode
  *
  * @param spec Tracking-loop natural frequency ωn [rad/s].

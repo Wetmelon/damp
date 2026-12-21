@@ -386,7 +386,8 @@ struct SignalRange {
  * `fault.upper`. It keeps no state.
  *
  * @code
- * const SignalStatus s = classify_range(volts, {.valid = {.lower = 0.5f, .upper = 4.5f}, .fault = {.lower = 0.25f, .upper = 4.75f}});
+ * const SignalStatus s =
+ *     classify_range(volts, {.valid = {.lower = 0.5f, .upper = 4.5f}, .fault = {.lower = 0.25f, .upper = 4.75f}});
  * @endcode
  */
 template<typename T>

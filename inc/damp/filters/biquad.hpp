@@ -290,7 +290,8 @@ struct ConstantSection {
  * }
  *
  * // Taps of your own, [b, a] = butter(2, 0.1) in MATLAB® or SciPy, with a[0] = 1: the sums are left out
- * static constinit Biquad<float> mine{{.b0 = 0.0200834f, .b1 = 0.0401667f, .b2 = 0.0200834f, .a1 = -1.5610181f, .a2 = 0.6413515f, .Ts = 1e-3f}};
+ * static constinit Biquad<float> mine{
+ *     {.b0 = 0.0200834f, .b1 = 0.0401667f, .b2 = 0.0200834f, .a1 = -1.5610181f, .a2 = 0.6413515f, .Ts = 1e-3f}};
  * @endcode
  *
  * A design fills the sums at z = 1 and 1 − a2 of its `BiquadResult`, and the section runs on them: it keeps

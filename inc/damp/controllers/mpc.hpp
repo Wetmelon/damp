@@ -160,10 +160,15 @@
  * };
  * constexpr design::ActuatorLimits     limits{.lower = {-0.5}, .upper = {0.5}};
  * constexpr design::ActuatorRateLimits moves{.lower = {-2.0}, .upper = {2.0}}; // per second
- * constexpr auto kRes = design::mpc<15, 5>(sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{}); // y_ref on every output; left out, a regulator: step(x)
+ * // y_ref on every output; left out, a regulator: step(x)
+ * constexpr auto kRes = design::mpc<15, 5>(sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{});
  * // The position kept under 1.02, hard (the DARE terminal cost is the default, as above):
- * constexpr auto kCapped = design::mpc<15, 15>(sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{}, design::OutputLimits{.outputs = {0}, .upper = {1.02}, .softness = {.upper = {0.0}}});
- * // MATLAB®'s plain finite-horizon cost instead, the loop certified: design::mpc<15, 5>(sys, design::MPCCost{}, limits, design::TrackedOutputs{}, design::TerminalCost{})
+ * constexpr auto kCapped = design::mpc<15, 15>(
+ *     sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{},
+ *     design::OutputLimits{.outputs = {0}, .upper = {1.02}, .softness = {.upper = {0.0}}});
+ *
+ * // MATLAB®'s plain finite-horizon cost instead, the loop certified:
+ * // design::mpc<15, 5>(sys, design::MPCCost{}, limits, design::TrackedOutputs{}, design::TerminalCost{})
  * static constinit MPC controller{kRes.as<float>()}; // a failed design does not compile
  * // each tick, x the measured state: u = controller.step(y_ref, x);
  * //            controller.back_calculate(u_applied); // when a stage after the law clamps it
@@ -781,8 +786,12 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @code
  * // A double integrator, its state x = [position, speed] measured: the position held at y_ref
  * constexpr StateSpace plant{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
- * constexpr double     kTs = 0.1; // [s]
- * static constexpr auto kRes = design::mpc<15, 5>(plant, kTs, design::MPCCost{}, design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}}, design::TrackedOutputs{});
+ * constexpr double kTs = 0.1; // [s]
+ * constexpr auto kRes = design::mpc<15, 5>(
+ *     plant, kTs, design::MPCCost{},
+ *     design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}},
+ *     design::TrackedOutputs{});
+ *
  * static constinit MPC law{kRes.as<float>()};
  *
  * // each tick, the position wanted y_ref and the state x read, both in float:

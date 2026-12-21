@@ -467,7 +467,8 @@ template<typename Run>
  * A recorded signal every run shares, a setpoint, is drawn once.
  *
  * @code
- * auto fig = plot::plot_simulation({sim::Case{"with the limit", a}, sim::Case{"without", b}}, "LQI", {.names = {.u = {"F [N]"}}});
+ * auto fig = plot::plot_simulation({sim::Case{"with the limit", a}, sim::Case{"without", b}}, "LQI",
+ *                                   {.names = {.u = {"F [N]"}}});
  * @endcode
  *
  * @param runs  The runs, each with its name: a list of sim::Case, or a sim::Sweep's cases

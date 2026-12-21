@@ -29,10 +29,14 @@
  * for (std::uint64_t seed = 1; seed <= 20; ++seed) {
  *     PIController<double> pi{kPi};
  *     const auto tick = [&](double t, const ColVec<1>& y) {
- *         const double code = sim::quantize(y[0], lsb, -2048.0 * lsb, 2047.0 * lsb); // the noisy reading, on the converter's grid
+ *         // the noisy reading, on the converter's grid
+ *         const double code = sim::quantize(y[0], lsb, -2048.0 * lsb, 2047.0 * lsb);
  *         return pi.step(100.0, code);
  *     };
- *     const auto run = sim::simulate_sampled(motor, sim::noisy(speed, 0.5, seed), tick, sim::FixedStepSolver(sim::RK4<1>{}, kTs / 4.0), kTs, ColVec{0.0}, {0.0, 2.0});
+ *     const auto run = sim::simulate_sampled(
+ *         motor, sim::noisy(speed, 0.5, seed), tick, sim::FixedStepSolver(sim::RK4<1>{}, kTs / 4.0),
+ *         kTs, ColVec{0.0}, {0.0, 2.0});
+ *
  *     // run.y is the plant's speed, without the noise; run.reading is what each tick read
  * }
  * @endcode
@@ -177,7 +181,8 @@ struct NoisyOutput {
  * const auto tank = [](const ColVec<1>& x, const ColVec<1>& u) { return ColVec{(-0.1 * x[0]) + u[0]}; };
  * const auto level = [](const ColVec<1>& x) { return x; };
  * const auto tick = [](double t, const ColVec<1>& y) { return 0.5 * (1.0 - y[0]); };
- * const auto run = sim::simulate_sampled(tank, sim::noisy(level, 0.02, 2026), tick, sim::FixedStepSolver(sim::RK4<1>{}, 0.01), 0.1, ColVec{0.0}, {0.0, 60.0});
+ * const auto run = sim::simulate_sampled(tank, sim::noisy(level, 0.02, 2026), tick,
+ *                                         sim::FixedStepSolver(sim::RK4<1>{}, 0.01), 0.1, ColVec{0.0}, {0.0, 60.0});
  * @endcode
  *
  * @param output The output map y = g(x)

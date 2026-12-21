@@ -20,8 +20,10 @@
  * using namespace damp;
  * constexpr double kTs = 1e-3;
  * constexpr auto   kMotor = TransferFunction{.num = {50.0}, .den = {1.0, 5.0, 0.0}}; // 50/(s(s + 5))
- * constexpr auto   kLoop = design::lead_lag(kMotor, kTs, design::LeadLagSpec{.phase_max = 0.8, .wc = 20.0, .dc_gain_boost = 10.0},
- *                                           design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ * constexpr auto   kLoop = design::lead_lag(
+ *     kMotor, kTs, design::LeadLagSpec{.phase_max = 0.8, .wc = 20.0, .dc_gain_boost = 10.0},
+ *     design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ *
  * static constinit Law<kLoop, float> loop; // the lead, then the lag; each tick: u = loop.step(r, y);
  * @endcode
  *
@@ -598,7 +600,9 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr auto kLoop = design::lead(plant, kTs, design::LeadSpec{.phase_max = 0.6, .wc = 200.0}, design::InputDelay<2>{1.5 * kTs});
+ * constexpr auto kLoop = design::lead(
+ *     plant, kTs, design::LeadSpec{.phase_max = 0.6, .wc = 200.0},
+ *     design::InputDelay<2>{1.5 * kTs});
  * @endcode
  *
  * @param plant Continuous SISO plant, a `StateSpace` or a `TransferFunction`.
@@ -732,7 +736,9 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr auto kLoop = design::lag(plant, kTs, design::LagSpec{.wc = 200.0, .dc_gain_boost = 10.0}, design::InputDelay<2>{1.5 * kTs});
+ * constexpr auto kLoop = design::lag(
+ *     plant, kTs, design::LagSpec{.wc = 200.0, .dc_gain_boost = 10.0},
+ *     design::InputDelay<2>{1.5 * kTs});
  * @endcode
  *
  * @param plant Continuous SISO plant, a `StateSpace` or a `TransferFunction`.
@@ -785,10 +791,13 @@ lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts
  * constexpr double kTs = 1e-3;
  * // A motor's angle from its voltage, 50/(s(s + 5)): the lead's phase at 20 rad/s, the lag's gain below it
  * constexpr auto kMotor = TransferFunction{.num = {50.0}, .den = {1.0, 5.0, 0.0}};
- * constexpr auto kLoop = design::lead_lag(kMotor, kTs, design::LeadLagSpec{.phase_max = 0.8, .wc = 20.0, .dc_gain_boost = 10.0},
- *                                         design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ * constexpr auto kLoop = design::lead_lag(
+ *     kMotor, kTs, design::LeadLagSpec{.phase_max = 0.8, .wc = 20.0, .dc_gain_boost = 10.0},
+ *     design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ *
  * static constinit Law<kLoop, float> loop; // each tick: u = loop.step(r, y);
- * // Without the plant, the lead's gain at ωc is 1: design::lead_lag({.phase_max = 0.8, .wc = 20.0, .dc_gain_boost = 10.0}, kTs)
+ * // Without the plant, the lead's gain at ωc is 1:
+ * // design::lead_lag({.phase_max = 0.8, .wc = 20.0, .dc_gain_boost = 10.0}, kTs)
  * @endcode
  *
  * @param spec Lead phase boost φmax, crossover frequency ωc, lag DC gain boost, and margin factor.
@@ -856,7 +865,8 @@ template<typename T = double, typename... Opts>
  * not show growing.
  *
  * @code
- * constexpr auto kLoop = design::lead_lag(discrete_plant, design::LeadLagSpec{.phase_max = 0.6, .wc = 200.0, .dc_gain_boost = 10.0});
+ * constexpr auto kLoop = design::lead_lag(
+ *     discrete_plant, design::LeadLagSpec{.phase_max = 0.6, .wc = 200.0, .dc_gain_boost = 10.0});
  * @endcode
  *
  * @param plant Discrete SISO plant, a `StateSpace` with its `Ts`, which is the law's.
@@ -891,7 +901,9 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr auto kLoop = design::lead_lag(plant, kTs, design::LeadLagSpec{.phase_max = 0.6, .wc = 200.0, .dc_gain_boost = 10.0}, design::InputDelay<2>{1.5 * kTs});
+ * constexpr auto kLoop = design::lead_lag(
+ *     plant, kTs, design::LeadLagSpec{.phase_max = 0.6, .wc = 200.0, .dc_gain_boost = 10.0},
+ *     design::InputDelay<2>{1.5 * kTs});
  * @endcode
  *
  * @param plant Continuous SISO plant, a `StateSpace` or a `TransferFunction`.

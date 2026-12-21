@@ -140,9 +140,9 @@ using transfer_function_scalar_t = damp::conditional_t<
  * takes the sample time beside it.
  *
  * @code
- * constexpr double           kTs = 0.01;                                     // [s]
- * constexpr TransferFunction plant{.num = {1.0}, .den = {1.0, 3.0, 2.0}};    // 1/((s + 1)(s + 2))
- * constexpr auto             res = design::pid(plant, kTs, design::PolePlacement{.omega = 4.0, .zeta = 0.8, .omega_i = 2.0});
+ * constexpr double           kTs = 0.01;                                  // [s]
+ * constexpr TransferFunction plant{.num = {1.0}, .den = {1.0, 3.0, 2.0}}; // 1/((s + 1)(s + 2))
+ * constexpr auto res = design::pid(plant, kTs, design::PolePlacement{.omega = 4.0, .zeta = 0.8, .omega_i = 2.0});
  * @endcode
  *
  * @tparam Nnum Number of numerator coefficients

@@ -102,7 +102,8 @@ struct JacobianStep {
  *
  * @code
  * // ẋ = (c + p) − c − x with c = 1e8: x = p rests, but c + p rounds at c's resolution, 1.5e-8 in double
- * const auto lin = design::linearize(f, design::OperatingPoint{.x = {0.3}, .u = {0.0}}, design::RestTolerance{.drift = {1e-7}});
+ * const auto lin = design::linearize(
+ *     f, design::OperatingPoint{.x = {0.3}, .u = {0.0}}, design::RestTolerance{.drift = {1e-7}});
  * @endcode
  *
  * @note Compare with MATLAB®'s findop and python-control's find_operating_point, which take only

@@ -1061,7 +1061,9 @@ pid(const FOPDT<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, const 
  * // tuner: a RelayAutotuner of design::relay_test, ticked in the loop in place of the law
  * const RelayAutotuneOutput<float> out = tuner.step(y);
  * if (out.status == RelayAutotuneStatus::Done) {
- *     const auto res = design::pid(design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, kTs, design::LoopShape{.phase_margin = 45.0f});
+ * const auto res = design::pid(
+ *     design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, kTs, design::LoopShape{.phase_margin = 45.0f});
+ *
  *     if (!pid.set_gains(res)) { } // pid: the loop's PIDController<float>; refused, it keeps its gains
  * }
  * @endcode
@@ -1109,7 +1111,8 @@ pid(const Ultimate<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, con
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kLoop = design::pid(plant, kTs, design::LoopShape{.wc = 200.0});        // certified closed loop
- * constexpr auto kPwm = design::pid(plant, kTs, design::LoopShape{.wc = 200.0}, design::InputDelay<2>{1.5 * kTs}); // the loop's delay
+ * // the loop's delay
+ * constexpr auto kPwm = design::pid(plant, kTs, design::LoopShape{.wc = 200.0}, design::InputDelay<2>{1.5 * kTs});
  * constexpr auto kPair = design::pid(plant, kTs, design::PolePlacement{.omega = 200.0}); // 1st- or 2nd-order plant
  * constexpr auto kZ = design::pid(plant, kTs, design::Poles{-200.0, -200.0});            // 1st-order plant, exact at Ts
  * @endcode
@@ -1203,7 +1206,9 @@ pid(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const R
  * `PolePlacement` take a continuous model and do not compile here.
  *
  * @code
- * constexpr auto kInner = design::close_loop(motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
+ * constexpr auto kInner = design::close_loop(
+ *     motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
+ *
  * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
  * @endcode
  *
@@ -1289,8 +1294,10 @@ pid(const TransferFunction<NN, ND, T>& tf, damp::type_identity_t<T> Ts, const Ru
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kSpeed = design::pid(design::Parallel{.Kp = 4.0, .Ki = 8.0, .Kd = 0.02}, kTs,
- *                                     design::DerivativeFilter{.Tf = 1e-3}, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ * constexpr auto kSpeed = design::pid(
+ *     design::Parallel{.Kp = 4.0, .Ki = 8.0, .Kd = 0.02}, kTs,
+ *     design::DerivativeFilter{.Tf = 1e-3},
+ *     design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
  * static constinit Law<kSpeed, float> speed;
  * @endcode
  *

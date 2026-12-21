@@ -46,7 +46,9 @@ namespace damp {
  *     .B = Matrix{{0.0}, {200.0}},
  *     .C = Matrix{{1.0, 0.0}},
  * };
- * static constexpr auto kRes = design::state_feedback(motor, kTs, design::LQRCost{.Q = diag(100.0, 0.01), .R = 0.1}, design::IntegralAction{.Q = 1000.0});
+ * constexpr auto kRes = design::state_feedback(
+ *     motor, kTs, design::LQRCost{.Q = diag(100.0, 0.01), .R = 0.1}, design::IntegralAction{.Q = 1000.0});
+ *
  * static constinit StateFeedback law{kRes.as<float>()};
  *
  * // Each tick: the angle held at angle_ref, from the measured angle and speed

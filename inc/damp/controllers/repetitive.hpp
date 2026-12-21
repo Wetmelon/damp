@@ -267,8 +267,9 @@ inline constexpr size_t repetitive_taps = [] {
  * @code
  * constexpr double kTs = 1e-4;
  * constexpr double kGrid = 2.0 * damp::numbers::pi_v<double> * 50.0; // 50 Hz [rad/s]
- * constexpr auto kRep = design::repetitive({.w0 = kGrid}, kTs, design::BinomialFilter{.half_width = 2}); // at 10 kHz: N = 200
- * static constinit Law<kRep, float> rc;                                   // delay buffer of N + 2 samples
+ * // at 10 kHz: N = 200
+ * constexpr auto kRep = design::repetitive({.w0 = kGrid}, kTs, design::BinomialFilter{.half_width = 2});
+ * static constinit Law<kRep, float> rc; // delay buffer of N + 2 samples
  * float u = base.step(r, y) + rc.step(r - y); // base: the loop's own law, such as a PR; rc adds its correction
  * @endcode
  *

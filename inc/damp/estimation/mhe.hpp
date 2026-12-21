@@ -89,11 +89,16 @@
  * constexpr auto res = design::mhe<8>(tank, design::KalmanNoise{.Q = Q, .R = R}, level, design::QPIterations{20});
  * static constinit MHE estimator{res.as<float>()}; // a failed design does not compile
  * // each tick: x_hat = estimator.step(y, u_previous);
- * // or, low latency: estimator.update(y); u = law.step(estimator.state()); write(u); estimator.predict(u); // state() is the estimate, absolute about an operating point, as a law on the measured state takes it
+ * // or, low latency: estimator.update(y); u = law.step(estimator.state()); write(u); estimator.predict(u);
+ * // state() is the estimate, absolute about an operating point, as a law on the measured state takes it
  * // From the continuous model at Ts = 0.1, the process noise a density, the pump's command 30 ms late:
- * constexpr auto sampled = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, design::InputDelay{0.03});
+ * constexpr auto sampled = design::mhe<8>(
+ *     tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, design::InputDelay{0.03});
+ *
  * // Offset-free: a leak of unknown size on the inflow, d's walk a density of 1e-4:
- * constexpr auto leak = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, design::InputDisturbance{.walk = 1e-4});
+ * constexpr auto leak = design::mhe<8>(
+ *     tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, design::InputDisturbance{.walk = 1e-4});
+ *
  * // each tick: x_hat = estimator.step(y, u_previous); d_hat = estimator.disturbance_estimate();
  * @endcode
  */
@@ -291,10 +296,16 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  * @code
  * constexpr double kTs = 0.1;
  * constexpr double kTsFast = 0.01;
- * constexpr auto pump_late = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, design::InputDelay{0.03});
- * constexpr auto camera = design::mhe<10>(cart, kTsFast, design::KalmanNoise{.Q = Qc, .R = R}, design::OutputDelay<2>{0.015});
+ * constexpr auto pump_late = design::mhe<8>(
+ *     tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, design::InputDelay{0.03});
+ *
+ * constexpr auto camera = design::mhe<10>(
+ *     cart, kTsFast, design::KalmanNoise{.Q = Qc, .R = R}, design::OutputDelay<2>{0.015});
+ *
  * // Offset-free: a leak of unknown size on the inflow, d's walk a density of 1e-4:
- * constexpr auto leak = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, design::InputDisturbance{.walk = 1e-4});
+ * constexpr auto leak = design::mhe<8>(
+ *     tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, design::InputDisturbance{.walk = 1e-4});
+ *
  * // each tick: x_hat = estimator.step(y, u_previous); d_hat = estimator.disturbance_estimate();
  * @endcode
  *

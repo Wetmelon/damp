@@ -33,7 +33,10 @@ constexpr auto tanks = [](const ColVec<2>& x, const ColVec<1>& u) {
 constexpr auto lower_level = [](const ColVec<2>& x, const ColVec<1>&) { return ColVec{x[1]}; };
 
 // Trim: the flow and the upper level that hold the lower tank at 30 cm, from a rough guess
-constexpr auto held = design::trim(tanks, lower_level, design::OperatingPoint{.x = {20.0, 20.0}, .u = {100.0}, .y = {30.0}});
+constexpr auto held = design::trim(
+    tanks, lower_level, design::OperatingPoint{.x = {20.0, 20.0}, .u = {100.0}, .y = {30.0}}
+);
+
 static_assert(held.success); // certified: ẋ = 0 and h2 = 30 cm, to rounding
 
 // Linearize there: the Jacobians A, B, C, and D, and the point a law designed on them runs about

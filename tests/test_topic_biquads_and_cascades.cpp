@@ -26,7 +26,9 @@ constexpr auto   kCoupling = design::notch({.center = 320.0, .Q = 4.0}, kTs); //
 // Check a design before it runs: its section as a model in z, H(e^{jω}), is 0 at the frame's mode
 constexpr double kAtFrame = 2.0 * damp::numbers::pi_v<double> * 14.0 * kTs; // ω [rad/sample]
 
-constexpr auto kFrameGain = eval_frf(kFrame.to_state_space(), damp::complex<double>{damp::cos(kAtFrame), damp::sin(kAtFrame)});
+constexpr auto kFrameGain = eval_frf(
+    kFrame.to_state_space(), damp::complex<double>{damp::cos(kAtFrame), damp::sin(kAtFrame)}
+);
 
 // The two notches as one cascade, in float. Each passes DC with a gain of 1, so the loop's gain at DC stays
 // as it was, though the frame's notch sits a thousandth of the sample rate above DC
@@ -38,7 +40,8 @@ float filtered(float torque_command) {
 
 // The frame's mode moves with the load: retune its section alone, which keeps its delay line
 bool follow_frame(float mode_hz) {
-    return notches.set_section(0, design::notch({.center = mode_hz, .Q = 1.5f}, static_cast<float>(kTs))); // false, nothing changed, if refused
+    // false, nothing changed, if refused
+    return notches.set_section(0, design::notch({.center = mode_hz, .Q = 1.5f}, static_cast<float>(kTs)));
 }
 // [end]
 

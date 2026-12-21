@@ -167,7 +167,10 @@ The method names from before the runtime contract of 0.4 are gone, with no alias
 `InputLimits` and `InputRateLimits` are now `ActuatorLimits` and `ActuatorRateLimits`, in `design/actuator_limits.hpp`. The fields `.input` and `.input_rate` of the limits structs are now `.actuator` and `.actuator_rate`, so `law.limits().actuator` reads as the option it came from ([#378](https://github.com/Wetmelon/damp/issues/378)). `InputDelay`, `InputDisturbance`, and `OutputLimits` keep their names. This command (GNU `sed`) renames the types and the include:
 
 ```bash
-grep -rlE 'InputLimits|InputRateLimits|input_limits\.hpp' src | xargs sed -i -E 's/\bInputLimits\b/ActuatorLimits/g; s/\bInputRateLimits\b/ActuatorRateLimits/g; s#design/input_limits\.hpp#design/actuator_limits.hpp#g'
+grep -rlE 'InputLimits|InputRateLimits|input_limits\.hpp' src | xargs sed -i -E \
+    -e 's/\bInputLimits\b/ActuatorLimits/g' \
+    -e 's/\bInputRateLimits\b/ActuatorRateLimits/g' \
+    -e 's#design/input_limits\.hpp#design/actuator_limits.hpp#g'
 ```
 
 Let the compiler find the fields. Most code has other members named `.input`, so no `sed` can rename it safely, and a read of `.input` or `.input_rate` on a limits struct no longer compiles.

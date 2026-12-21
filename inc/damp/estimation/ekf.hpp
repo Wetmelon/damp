@@ -50,7 +50,8 @@ namespace damp {
  *     constexpr ColVec<2, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& u) const {
  *         return {x[1], (g_over_l * damp::sin(x[0])) - (c * x[1]) + u[0]};
  *     }
- *     constexpr DynamicsJacobian<2, 1, float> jacobian(const ColVec<2, float>& x, const ColVec<1, float>&) const { // optional
+ *     // optional
+ *     constexpr DynamicsJacobian<2, 1, float> jacobian(const ColVec<2, float>& x, const ColVec<1, float>&) const {
  *         return {.A = {{0.0F, 1.0F}, {g_over_l * damp::cos(x[0]), -c}}, .B = {{0.0F}, {1.0F}}};
  *     }
  * };

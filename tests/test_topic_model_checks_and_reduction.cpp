@@ -31,7 +31,12 @@ constexpr double kC = 0.02;     // [N·m·s/rad] shaft damping
 constexpr double kB = 1e-3;     // [N·m·s/rad] load friction
 
 constexpr StateSpace drive{
-    .A = {{-kR / kL, -kKt / kL, 0.0, 0.0}, {kKt / kJm, -kC / kJm, -kShaft / kJm, kC / kJm}, {0.0, 1.0, 0.0, -1.0}, {0.0, kC / kJl, kShaft / kJl, -(kC + kB) / kJl}},
+    .A = {
+        {-kR / kL, -kKt / kL, 0.0, 0.0},
+        {kKt / kJm, -kC / kJm, -kShaft / kJm, kC / kJm},
+        {0.0, 1.0, 0.0, -1.0},
+        {0.0, kC / kJl, kShaft / kJl, -(kC + kB) / kJl},
+    },
     .B = {{1.0 / kL}, {0.0}, {0.0}, {0.0}},
     .C = {{0.0, 0.0, 0.0, 1.0}},
 };
@@ -54,7 +59,10 @@ constexpr auto no_current = design::eliminate_states<0>(drive);
 
 // A law on those three states, which a motor encoder and a load encoder give, designed without the
 // current's pole
-static constexpr auto             kRes = design::state_feedback(*no_current, kTs, design::BrysonWeights{.x_max = {50.0, 0.01, 50.0}, .u_max = {24.0}});
+constexpr auto kRes = design::state_feedback(
+    *no_current, kTs, design::BrysonWeights{.x_max = {50.0, 0.01, 50.0}, .u_max = {24.0}}
+);
+
 static constinit Law<kRes, float> law;
 
 // Each 1 ms: the speeds and the twist in, the voltage out

@@ -810,8 +810,9 @@ namespace design {
  *     .C = Matrix{{1.0, 0.0}},
  * };
  * // An LQI whose voltage reaches the motor 1.5 ticks after the reading it answers
- * static constexpr auto kLqi = design::state_feedback(motor, kTs, design::LQRCost{.Q = diag(100.0, 0.01), .R = 0.1},
- *                                                     design::IntegralAction{.Q = 1000.0}, design::InputDelay<2>{1.5 * kTs});
+ * constexpr auto kLqi = design::state_feedback(motor, kTs, design::LQRCost{.Q = diag(100.0, 0.01), .R = 0.1},
+ *                                               design::IntegralAction{.Q = 1000.0}, design::InputDelay<2>{1.5 * kTs});
+ *
  * static constinit Law<kLqi, float> law;
  * float motor_tick(float angle_ref, const ColVec<2, float>& x) {
  *     return law.step(angle_ref, x); // the plant's state alone: the law holds the commands on their way
@@ -1352,7 +1353,8 @@ using ::damp::detail::DelaySplit;
  * constexpr double kTsFast = 0.01;
  * constexpr auto model = discretize(plant, kTs, design::InputDelay{1.4});     // NX + NU states
  * constexpr auto longer = discretize(plant, kTs, design::InputDelay<3>{5.4}); // NX + 3·NU states
- * constexpr auto each = discretize(plant2, kTsFast, design::InputDelay<3, ColVec<2>>{{0.012, 0.025}}); // a delay per input
+ * // a delay per input
+ * constexpr auto each = discretize(plant2, kTsFast, design::InputDelay<3, ColVec<2>>{{0.012, 0.025}});
  * @endcode
  * The model has the same type for any delay up to N samples; design on it like any plant:
  * `design::mpc<NP, NC>(model, design::MPCCost{…})`, with NP long enough for a command to land

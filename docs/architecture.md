@@ -55,7 +55,8 @@ One `design::state_feedback(plant, kTs, spec, opts...)` call, from the call site
 ```mermaid
 flowchart TD
     subgraph design["Design time: at compile time or start-up"]
-        call["design::state_feedback(plant, kTs, spec, opts...)"] --> slot["Spec slot<br/>state_feedback_spec_of · spec_set&lt;kind::GainSpec&gt;"]
+        call["design::state_feedback(plant, kTs, spec, opts...)"] --> slot
+        slot["Spec slot<br/>state_feedback_spec_of · spec_set&lt;kind::GainSpec&gt;"]
         slot --> checks["Option checks<br/>state_feedback_design_of · option_set::check"]
         checks --> read["Options read by kind<br/>state_feedback_counted · option&lt;kind::X&gt;(fallback, opts...)"]
         read --> model["Model, sampled once<br/>designed → sampled_model: ZOH and the delay states"]
@@ -63,7 +64,8 @@ flowchart TD
         parts --> res["StateFeedbackResult&lt;Shape, T, Observer&gt;"]
     end
     subgraph deploy["On the target"]
-        law["Law&lt;kRes, T&gt; · ::Tunable · ::Dense<br/>runtime_t&lt;decltype(res), T&gt;"] --> family["law_family&lt;StateFeedbackResult&lt;…&gt;&gt;<br/>constant · tunable · dense"]
+        law["Law&lt;kRes, T&gt; · ::Tunable · ::Dense<br/>runtime_t&lt;decltype(res), T&gt;"] --> family
+        family["law_family&lt;StateFeedbackResult&lt;…&gt;&gt;<br/>constant · tunable · dense"]
         family --> runtime["StateFeedback&lt;S, Est, T, Store&gt;<br/>LQR · LQI · LQG · LQGI"]
         runtime --> core["StateFeedbackCore&lt;S, Est, T, Store&gt;<br/>LqIntegrators · LqDemand · the handover fade"]
         core --> tick["time_update · update · control_at → command → record"]

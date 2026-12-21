@@ -41,9 +41,11 @@
  *
  * constexpr float Ts = 0.02f;
  *
- * constexpr auto test = design::relay_test({.amplitude = 1.0f, .hysteresis = 0.05f}, Ts,
- *                                          design::LimitCycle<float>{.warmup = 2, .measure = 6, .period_tolerance = 0.05f},
- *                                          design::Timeout<float>{.seconds = 30.0f});
+ * constexpr auto test = design::relay_test(
+ *     {.amplitude = 1.0f, .hysteresis = 0.05f},
+ *     Ts,
+ *     design::LimitCycle<float>{.warmup = 2, .measure = 6, .period_tolerance = 0.05f},
+ *     design::Timeout<float>{.seconds = 30.0f});
  * static constinit RelayAutotuner<float> tuner{test}; // a failed design does not compile
  *
  * // In the control loop, replace the controller with the tuner:
@@ -52,7 +54,9 @@
  *
  * if (out.status == RelayAutotuneStatus::Done) {
  *     // The ultimate point moved onto the unit circle at −180° + 45°: a PID, Ti = 4 Td.
- *     const auto res = design::pid(design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, Ts, design::LoopShape{.phase_margin = 45.0f});
+ *     const auto res = design::pid(
+ *         design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, Ts, design::LoopShape{.phase_margin = 45.0f});
+ *
  *     if (pid.set_gains(res)) { } // pid: the loop's PIDController<float>, which resumes normal control on the new gains
  *     // With a biased relay's static gain: design::Ultimate{.Ku = out.Ku, .Tu = out.Tu, .K = out.Ks}, design::AMIGO{}
  * }
@@ -290,12 +294,18 @@ template<typename T, typename... Opts>
  * constexpr double kTs = 0.02;
  * // The loop rests at y = 1.0 on a command of 0.25: the relay steps 0.2 above and below that
  * constexpr design::OperatingPoint kPoint{.x = {}, .u = {0.25}, .y = {1.0}};
- * constexpr auto kTest = design::relay_test({.amplitude = 0.2, .hysteresis = 0.05}, kTs, kPoint, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ * constexpr auto kTest = design::relay_test(
+ *     {.amplitude = 0.2, .hysteresis = 0.05}, kTs, kPoint, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ *
  * static constinit RelayAutotuner tuner{kTest.as<float>()}; // RelayAutotuner<float>
  *
  * // At Done: a PID on the ultimate point, about the same point
  * auto tuned(const RelayAutotuneOutput<float>& out) {
- *     return design::pid(design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, static_cast<float>(kTs), design::LoopShape{.phase_margin = 45.0f}, kPoint.as<float>());
+ *     return design::pid(
+ *         design::Ultimate{.Ku = out.Ku, .Tu = out.Tu},
+ *         static_cast<float>(kTs),
+ *         design::LoopShape{.phase_margin = 45.0f},
+ *         kPoint.as<float>());
  * }
  * @endcode
  *
@@ -417,7 +427,10 @@ struct RelayAutotuneOutput {
  *     }
  *     const auto out = tuner.step(y);
  *     if (out.status == RelayAutotuneStatus::Done) {
- *         const auto res = design::pid(design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, static_cast<float>(kTs), design::LoopShape{.phase_margin = 45.0f});
+ *         const auto res = design::pid(
+ *             design::Ultimate{.Ku = out.Ku, .Tu = out.Tu},
+ *             static_cast<float>(kTs),
+ *             design::LoopShape{.phase_margin = 45.0f});
  *         if (!pid.set_gains(res)) {
  *             tuner.reset(); // refused: test again
  *         }

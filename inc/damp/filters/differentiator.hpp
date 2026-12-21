@@ -208,9 +208,11 @@ constexpr ExactDifferentiatorResult<T> exact_differentiator(const ExactDifferent
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr auto   kRate = design::exact_differentiator({.second_derivative = 3e5}, kTs); // |acceleration| ≤ 3·10⁵ counts/s²
+ * // |acceleration| ≤ 3·10⁵ counts/s²
+ * constexpr auto   kRate = design::exact_differentiator({.second_derivative = 3e5}, kTs);
  * static constinit Law<kRate, float> rate;
- * // each tick, from the encoder's count, which does not wrap: const float counts_per_s = rate.step(static_cast<float>(count));
+ * // each tick, from the encoder's count, which does not wrap:
+ * // const float counts_per_s = rate.step(static_cast<float>(count));
  * @endcode
  *
  * Use it for a speed from an encoder's quantized position, or for the rate in a sliding variable

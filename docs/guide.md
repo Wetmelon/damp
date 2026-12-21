@@ -47,7 +47,8 @@ Keep a design and its law in the `.cpp` that ticks them, both `static`, and have
 static constexpr auto kRes = design::state_feedback(plant, kTs, cost, design::IntegralAction{.Q = 80.0});
 static constinit Law<kRes, float> law;
 
-float axis_tick(float y_ref, const ColVec<2, float>& x) { return law.step(y_ref, x); } // one input: the command is a number
+// one input: the command is a number
+float axis_tick(float y_ref, const ColVec<2, float>& x) { return law.step(y_ref, x); }
 ```
 
 When several files must name the same design, as an example's sketch and its SIL do, declare the design `inline constexpr` in a header and define the law in one `.cpp` file:
@@ -97,8 +98,11 @@ The encoder gives an angle `θ`, and the law needs the speed `ω` and perhaps a 
 ```cpp
 constexpr double Ts = 1e-3; // the control tick
 constexpr int    N = 8;     // an encoder reading every 8 ticks
-constexpr auto at_reading = design::observer(axis, N * Ts, design::ObserverPoles{-40.0, -45.0, -50.0}, design::InputDisturbance{});
-constexpr auto encoder = design::observer(axis, Ts, design::ObserverGain{.M = at_reading.M}, design::InputDisturbance{});
+constexpr auto at_reading =
+    design::observer(axis, N * Ts, design::ObserverPoles{-40.0, -45.0, -50.0}, design::InputDisturbance{});
+
+constexpr auto encoder =
+    design::observer(axis, Ts, design::ObserverGain{.M = at_reading.M}, design::InputDisturbance{});
 static constinit Law<encoder, float> enc;
 
 // each tick:

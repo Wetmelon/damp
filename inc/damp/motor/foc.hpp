@@ -141,7 +141,9 @@ struct DqCommand {
  * @code
  * constexpr float kTs = 1.0f / 20000.0f;
  * constexpr float kWc = 2.0f * damp::numbers::pi_v<float> * 1000.0f;
- * static constinit FOController<float> foc{Ldq, R, lambda, current_loop_pi(Ldq.d, R, kWc, kTs), current_loop_pi(Ldq.q, R, kWc, kTs)};
+ * static constinit FOController<float> foc{
+ *     Ldq, R, lambda, current_loop_pi(Ldq.d, R, kWc, kTs), current_loop_pi(Ldq.q, R, kWc, kTs)};
+ *
  * // each tick: const auto cmd = foc.step(Idq_ref, Idq, omega_e, kTs, Vmax);
  * @endcode
  *

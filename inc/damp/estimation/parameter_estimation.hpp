@@ -208,7 +208,8 @@ struct PlantEstimatorGainSet {
  * constexpr auto kEst = design::first_order_plant_estimator({.memory = 2.0, .p0 = 1e4}, kTs);
  * static constinit FirstOrderPlantEstimator estimator{kEst.as<float>()}; // FirstOrderPlantEstimator<float>
  * // each tick: estimator.update(y, u);
- * // if (estimator.valid() && estimator.confidence() > 0.9f): K = estimator.steady_state_gain(); tau = estimator.time_constant();
+ * // if (estimator.valid() && estimator.confidence() > 0.9f):
+ * // K = estimator.steady_state_gain(); tau = estimator.time_constant();
  * @endcode
  *
  * | Member | What it is |
@@ -796,7 +797,8 @@ ParameterDriftMonitor(const design::ParameterDriftMonitorResult<T>&) -> Paramete
  * confidence or a threshold of the gate is not finite.
  *
  * @code
- * AdaptationGate gate{0.8f, ColVec{0.5f, 0.1f}}; // AdaptationGate<2, float>: confidence ≥ 0.8; steps of at most 0.5 in K and 0.1 s in τ
+ * // AdaptationGate<2, float>: confidence ≥ 0.8; steps of at most 0.5 in K and 0.1 s in τ
+ * AdaptationGate gate{0.8f, ColVec{0.5f, 0.1f}};
  * // when an estimate is to be used:
  * const auto d = gate.evaluate(estimator.valid(), estimator.confidence(), estimator.parameters());
  * if (d.allow_update) { } // apply gate.accepted_parameters()

@@ -35,7 +35,8 @@ namespace damp {
  * @code
  * constexpr double kTs = 0.01; // [s]
  * // A PI from gains you have, its command inside 0 to 100 %
- * static constexpr auto kPi = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {100.0}});
+ * constexpr auto kPi = design::pid(
+ *     design::Parallel{.Kp = 2.0, .Ki = 5.0}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {100.0}});
  *
  * static constinit Law<kPi, float> law; // the design's law, in float: each tick, u = law.step(r, y);
  *

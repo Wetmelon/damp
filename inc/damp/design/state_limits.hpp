@@ -47,8 +47,11 @@ namespace damp::design {
  *
  * @code
  * constexpr ColVec soft{2.0 * kSpeedMargin, 2.0 * kLean};
- * design::OutputLimits{.outputs = {1, 2}, .lower = {-kSpeedMargin, -kLean}, .upper = {kSpeedMargin, kLean}, .softness = {soft, soft}};
- * design::OutputLimits{.outputs = {0}, .lower = {0.0}, .upper = {1.0}, .softness = {.lower = {0.0}}}; // hard floor, soft ceiling
+ * design::OutputLimits{
+ *     .outputs = {1, 2}, .lower = {-kSpeedMargin, -kLean}, .upper = {kSpeedMargin, kLean}, .softness = {soft, soft}};
+ *
+ * // hard floor, soft ceiling
+ * design::OutputLimits{.outputs = {0}, .lower = {0.0}, .upper = {1.0}, .softness = {.lower = {0.0}}};
  * @endcode
  *
  * @note Compare with MATLAB®'s `mpc` `MinECR` and `MaxECR` (equal concern for relaxation), which

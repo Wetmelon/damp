@@ -19,7 +19,8 @@ u_i = -K_{is}\, z_s \;-\; \sum_{j \in O} K_{ij}\, z_j \;-\; \sum_{j \in R} K_{ij
 Where $`K_{is} \neq 0`$, take $`K_{is}`$ out of the first two sums:
 
 ```math
-u_i = -K_{is}\,\bigl(z_s - z_{c,i}\bigr) \;-\; \sum_{j \in R} K_{ij}\, z_j, \qquad z_{c,i} = -\frac{\sum_{j \in O} K_{ij}\, z_j}{K_{is}} .
+u_i = -K_{is}\,\bigl(z_s - z_{c,i}\bigr) \;-\; \sum_{j \in R} K_{ij}\, z_j,
+\qquad z_{c,i} = -\frac{\sum_{j \in O} K_{ij}\, z_j}{K_{is}} .
 ```
 
 This is an identity, not an approximation: the same law, written as an inner loop on s with gain $`K_{is}`$ tracking the setpoint $`z_{c,i}`$ that the outer terms produce. The terms in R act inside the inner loop (a rate term is its damping). Each input has its own row and so its own setpoint; an input with no gain on s has none.
@@ -83,7 +84,8 @@ design::DemandLimits{design::DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower 
 Any two lists are nested, one inside the other, or share no term. The smallest is clamped first, and each clamped share counts in the sum of the cap around it in place of its terms:
 
 ```math
-\theta_c = \operatorname{sat}_{0.26}\!\left(\frac{-(k_p p + k_v \dot p)}{k_\theta} + \operatorname{sat}_{0.14}\!\left(\frac{-k_\xi \xi}{k_\theta}\right)\right).
+\theta_c = \operatorname{sat}_{0.26}\!\left(\frac{-(k_p p + k_v \dot p)}{k_\theta}
++ \operatorname{sat}_{0.14}\!\left(\frac{-k_\xi \xi}{k_\theta}\right)\right).
 ```
 
 These are Teel's nested saturations (Teel, 1992), read out of the one finished gain. Per input, each cap's own terms (its list less those of the caps inside it) make its share of the demand, and the command moves by $`K_{is}`$ times what the outermost clamps took off, an exact 0 where none binds. On a `constexpr` design's `Law` each cap's own columns are a masked product, and a target folded into the gain on y_ref is split per cap the same way.
@@ -117,7 +119,8 @@ u = u^* - K z - k_s \circ \operatorname{dz}(v).
 The closed loop is the LQ closed loop $`A_{\text{cl}} = A - BK`$ with the dead zone fed back through $`-B\operatorname{diag}(k_s)`$:
 
 ```math
-z_{k+1} = A_{\text{cl}}\, z_k - B \operatorname{diag}(k_s)\, \operatorname{dz}(C_v z_k), \qquad C_v = -\operatorname{diag}(k_s)^{-1} K_{\text{out}} .
+z_{k+1} = A_{\text{cl}}\, z_k - B \operatorname{diag}(k_s)\, \operatorname{dz}(C_v z_k),
+\qquad C_v = -\operatorname{diag}(k_s)^{-1} K_{\text{out}} .
 ```
 
 That is a Lur'e system: a linear loop with a static nonlinearity in feedback. The dead zone's slope $`\operatorname{dz}(v)/v`$ lies in $`[0, 1)`$. At slope 0 the loop is the LQ design, stable with the margins the design gives it. As the slope goes to 1 (a setpoint far past the limit), $`\operatorname{dz}(v) \to v - \ell_\pm`$ and the outer terms' feedback is replaced by the constant $`K_{is}\,\ell_\pm`$: the plant runs under the inner terms alone, pushed by a bounded force toward the reference.
@@ -131,7 +134,8 @@ A global certificate of the usual kind cannot exist for the cases a `DemandLimit
 A regional certificate can exist. Where $`|v_i| \le \bar v`$, the dead zone's slope is at most $`\sigma = 1 - \ell / \bar v`$, with $`\ell = \min(-\ell_-, \ell_+)`$, so inside that region the loop never loses more than the fraction σ of its outer feedback. The generalized sector condition then gives a level set of a quadratic Lyapunov function inside which every trajectory converges. With the design's own Riccati solution S as that function, for one input acting on s, the S-procedure multiplier can be eliminated in closed form. With $`M = S - A_{\text{cl}}^{\mathsf T} S A_{\text{cl}}`$ (the LQ stage cost on the closed loop, $`M \succ 0`$ when it is positive definite), $`b = -A_{\text{cl}}^{\mathsf T} S B k_s`$, $`c = C_v^{\mathsf T}`$, and
 
 ```math
-c_0 = k_s^2\, B^{\mathsf T} S B + b^{\mathsf T} M^{-1} b, \qquad \beta = c^{\mathsf T} M^{-1} b, \qquad c_2 = c^{\mathsf T} M^{-1} c,
+c_0 = k_s^2\, B^{\mathsf T} S B + b^{\mathsf T} M^{-1} b,
+\qquad \beta = c^{\mathsf T} M^{-1} b, \qquad c_2 = c^{\mathsf T} M^{-1} c,
 ```
 
 the Lyapunov difference of $`V = z^{\mathsf T} S z`$ is negative for every dead-zone slope up to
@@ -143,7 +147,8 @@ the Lyapunov difference of $`V = z^{\mathsf T} S z`$ is negative for every dead-
 Then $`\bar v = \ell / (1 - \sigma_{\max})`$, and the largest level set inside $`|C_v z| \le \bar v`$,
 
 ```math
-\mathcal{E} = \{\, z : z^{\mathsf T} S z \le c^\star \,\}, \qquad c^\star = \frac{\bar v^{\,2}}{C_v S^{-1} C_v^{\mathsf T}},
+\mathcal{E} = \{\, z : z^{\mathsf T} S z \le c^\star \,\},
+\qquad c^\star = \frac{\bar v^{\,2}}{C_v S^{-1} C_v^{\mathsf T}},
 ```
 
 is invariant, and every trajectory that starts in it converges to the reference. A $`\sigma_{\max} \ge 1`$ would certify the clamp globally. Damp does not compute this yet. Its limits: S is not chosen for the clamped loop, so the true region of attraction is larger than $`\mathcal{E}`$; with several inputs acting on s the closed form needs one multiplier shared between them, more conservative still, and an LMI otherwise; and the integrators' hold or back-calculation and the actuator limits are other nonlinearities, outside the model as written.

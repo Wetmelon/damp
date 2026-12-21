@@ -35,10 +35,13 @@ namespace damp::design {
  * @code
  * // A tank's level under a PI every 0.1 s, the solver taking 10 steps a period
  * constexpr double kTs = 0.1; // [s]
- * constexpr auto kPi = design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.2}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ * constexpr auto kPi =
+ *     design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.2}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ *
  * bool simulate() {
  *     PIController<double> pi{kPi};
- *     const auto tank = [](const ColVec<1>& x, const ColVec<1>& u) { return ColVec{u[0] - (0.1 * x[0])}; }; // inflow less outflow
+ *     // inflow less outflow
+ *     const auto tank = [](const ColVec<1>& x, const ColVec<1>& u) { return ColVec{u[0] - (0.1 * x[0])}; };
  *     const auto level = [](const ColVec<1>& x) { return x; };
  *     const auto tick = [&](double, const ColVec<1>& y) { return pi.step(2.0, y[0]); }; // [m] held at 2 m
  *     // Two samples a period, the 5th step and the 10th: a fifth of the rows
@@ -66,10 +69,13 @@ struct LogStride {
  * @code
  * // A tank's level under a PI every 0.1 s, the solver taking 10 steps a period
  * constexpr double kTs = 0.1; // [s]
- * constexpr auto kPi = design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.2}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ * constexpr auto kPi =
+ *     design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.2}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ *
  * bool simulate() {
  *     PIController<double> pi{kPi};
- *     const auto tank = [](const ColVec<1>& x, const ColVec<1>& u) { return ColVec{u[0] - (0.1 * x[0])}; }; // inflow less outflow
+ *     // inflow less outflow
+ *     const auto tank = [](const ColVec<1>& x, const ColVec<1>& u) { return ColVec{u[0] - (0.1 * x[0])}; };
  *     const auto level = [](const ColVec<1>& x) { return x; };
  *     const auto tick = [&](double, const ColVec<1>& y) { return pi.step(2.0, y[0]); }; // [m] held at 2 m
  *     // Each tick up to 20 ms late, by the same times on every run of seed 7

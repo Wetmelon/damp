@@ -27,7 +27,13 @@ constexpr auto kRamp = design::ramp({.target = 6.0, .rate = 3.0, .hold_at_end = 
 
 // A stepped sine about that level: ±1 V at 2, 5, and 10 Hz, each 4 periods to settle, then 8 measured
 // in 2 blocks, which gives each point its coherence
-constexpr design::SteppedSineSpec kTable{.frequencies_hz = {2.0, 5.0, 10.0}, .amplitude = 1.0, .cycles_per_freq = 8, .settle_cycles = 4, .blocks = 2};
+constexpr design::SteppedSineSpec kTable{
+    .frequencies_hz = {2.0, 5.0, 10.0},
+    .amplitude = 1.0,
+    .cycles_per_freq = 8,
+    .settle_cycles = 4,
+    .blocks = 2
+};
 
 // On the target, in float: the two generators, and the estimator that moves through the table with the sine
 static constinit Ramp                       ramp{kRamp.as<float>()};

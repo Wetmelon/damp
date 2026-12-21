@@ -37,7 +37,10 @@ struct StepLog {
 // K = 0, which the design refuses: the law is then not valid(), and returns 0, the heater off.
 PIController<float, Holds::point> oven_law(const StepLog& log) { // a PI about the step test's point
     const auto fit = design::fit_fopdt(log.t, log.u, log.y);
-    return design::pid(fit.model, kTs, design::SIMC{.tau_c = fit.model.L}, design::ActuatorLimits{.lower = {0.0f}, .upper = {100.0f}}, fit.point);
+    return design::pid(
+        fit.model, kTs, design::SIMC{.tau_c = fit.model.L}, design::ActuatorLimits{.lower = {0.0f}, .upper = {100.0f}},
+        fit.point
+    );
 }
 
 // Each tick: the temperature in, the power out, inside 0–100 %. Asked for 70 °C from 32 °C, the

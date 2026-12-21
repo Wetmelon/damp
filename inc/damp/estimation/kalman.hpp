@@ -22,17 +22,26 @@
  * @code
  * using namespace damp;
  * constexpr double     kTs = 0.01;
- * constexpr StateSpace kCart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}}; // position read
+ * // position read
+ * constexpr StateSpace kCart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
  * constexpr auto       kCartD = *discretize(kCart, kTs);
  * constexpr Matrix     kQd{{1e-8, 0.0}, {0.0, 1e-6}}; // the covariance a step adds
  * constexpr double     kSigma2 = 1e-4;                // each reading's variance [m²]
  * // discrete plant: Q a per-step covariance, R each reading's variance
- * static constexpr auto kRes = design::kalman(kCartD, design::KalmanNoise{.Q = kQd, .R = kSigma2});
+ * constexpr auto kRes = design::kalman(kCartD, design::KalmanNoise{.Q = kQd, .R = kSigma2});
  * // continuous plant: Q a density, integrated over the period (Van Loan), R the same per-reading variance
- * static constexpr auto kResC = design::kalman(kCart, kTs, design::KalmanNoise{.Q = Matrix{{0.0, 0.0}, {0.0, 1e-4}}, .R = kSigma2});
+ * constexpr auto kResC = design::kalman(
+ *     kCart, kTs, design::KalmanNoise{.Q = Matrix{{0.0, 0.0}, {0.0, 1e-4}}, .R = kSigma2});
+ *
  * // a filter on [x; d]: the disturbance model carries d's random walk, the noise is unchanged, and d̂ stays within ±2
- * static constexpr auto kResD = design::kalman(kCartD, design::KalmanNoise{.Q = kQd, .R = kSigma2}, design::InputDisturbance{.walk = Matrix{{1e-6}}}, design::DisturbanceLimits{.lower = {-2.0}, .upper = {2.0}});
- * static constinit FixedGainObserver obs{kRes.as<float>()};  // the fixed gain M (fixed_gain_observer.hpp); a failed design does not compile
+ * constexpr auto kResD = design::kalman(
+ *     kCartD,
+ *     design::KalmanNoise{.Q = kQd, .R = kSigma2},
+ *     design::InputDisturbance{.walk = Matrix{{1e-6}}},
+ *     design::DisturbanceLimits{.lower = {-2.0}, .upper = {2.0}});
+ *
+ * // the fixed gain M (fixed_gain_observer.hpp); a failed design does not compile
+ * static constinit FixedGainObserver obs{kRes.as<float>()};
  * static constinit KalmanFilter      filt{kRes.as<float>()}; // the recursive filter, P∞ its initial P
  * static constinit Law<kResD, float> load;                   // [x; d] on the design's constants
  *
@@ -991,7 +1000,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @code
  * // A cart sampled at kTs: x = [position, speed], u = force per unit mass, y = position
  * constexpr double     kTs = 0.01;
- * constexpr StateSpace kCart{.A = Matrix{{1.0, kTs}, {0.0, 1.0}}, .B = Matrix{{0.5 * kTs * kTs}, {kTs}}, .C = Matrix{{1.0, 0.0}}, .Ts = kTs};
+ * constexpr StateSpace kCart{
+ *     .A = Matrix{{1.0, kTs}, {0.0, 1.0}}, .B = Matrix{{0.5 * kTs * kTs}, {kTs}}, .C = Matrix{{1.0, 0.0}}, .Ts = kTs};
  * // Q: the covariance the model's error adds per step; R: each position reading's variance [m²]
  * constexpr auto kRes = design::kalman(kCart, design::KalmanNoise{.Q = diag(1e-8, 1e-4), .R = 1e-6});
  * static constinit FixedGainObserver obs{kRes.as<float>()}; // the fixed gain M; a failed design does not compile

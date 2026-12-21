@@ -29,16 +29,20 @@
  * @code
  * // A tank's level under a PI every 0.1 s, its error recorded from inside the tick
  * constexpr double kTs = 0.1; // [s]
- * constexpr auto   kPi = design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.2}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ * constexpr auto kPi =
+ *     design::pid(design::Parallel{.Kp = 2.0, .Ki = 0.2}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ *
  * PIController<double> pi{kPi};
- * const auto tank = [](const ColVec<1>& x, const ColVec<1>& u) { return ColVec{u[0] - (0.1 * x[0])}; }; // inflow less outflow
+ * // inflow less outflow
+ * const auto tank = [](const ColVec<1>& x, const ColVec<1>& u) { return ColVec{u[0] - (0.1 * x[0])}; };
  * const auto level = [](const ColVec<1>& x) { return x; };
  * const auto tick = [&](double t, const ColVec<1>& y, sim::Recorder& record) {
  *     const double r = t < 30.0 ? 2.0 : 3.0; // [m] a step at 30 s
  *     record("error [m]", r - y[0]);
  *     return pi.step(r, y[0]);
  * };
- * const auto run = sim::simulate_sampled(tank, level, tick, sim::FixedStepSolver(sim::RK4<1>{}, kTs / 10.0), kTs, ColVec{0.0}, {0.0, 60.0});
+ * const auto run = sim::simulate_sampled(
+ *     tank, level, tick, sim::FixedStepSolver(sim::RK4<1>{}, kTs / 10.0), kTs, ColVec{0.0}, {0.0, 60.0});
  *
  * // One file: the time, the level, the inflow, each tick's reading and command, and the error
  * const bool written = sim::write_csv("tank.csv", run, {.y = {"level [m]"}, .u = {"inflow [m/s]"}});

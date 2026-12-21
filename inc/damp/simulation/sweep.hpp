@@ -23,7 +23,8 @@
  * });
  * const auto result = sim::sweep(motors, [](const Motor& m) { return analysis::step_info(run(m), 0, {0.0, 1.0}, 50.0); });
  * const auto worst = result.worst([](const auto& info) { return info.overshoot; });
- * check(worst && worst->value.overshoot < 10.0, "the worst corner overshoots under 10 %"); // worst->name: "K +20 %, tau -30 %"
+ * // worst->name: "K +20 %, tau -30 %"
+ * check(worst && worst->value.overshoot < 10.0, "the worst corner overshoots under 10 %");
  * @endcode
  *
  * The cases need not come from a table: operating points, references, or tilts are cases with a name

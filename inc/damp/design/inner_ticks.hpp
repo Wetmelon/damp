@@ -34,10 +34,12 @@ namespace damp::design {
  * };
  * constexpr StateSpace winding{.A = Matrix{{-1000.0}}, .B = Matrix{{1000.0}}, .C = Matrix{{1.0}}};
  * constexpr double kTs = 1e-4; // [s] the current loop's period
- * static constexpr auto kCurrent = design::pid(winding, kTs, design::PolePlacement{.omega = 3000.0});
+ * constexpr auto kCurrent = design::pid(winding, kTs, design::PolePlacement{.omega = 3000.0});
  * // The current loop reads the current, the speed loop the speed, every 10th tick
- * static constexpr auto kInner = design::close_loop(motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
- * static constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
+ * constexpr auto kInner = design::close_loop(
+ *     motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
+ *
+ * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
  * static constinit Cascade<Law<kSpeed, float>, Law<kCurrent, float>> cascade{design::InnerTicks{10}};
  * float current_tick(float w_ref, float w, float i) {
  *     return cascade.step(w_ref, w, i); // the speed loop on every 10th call, the current loop on each

@@ -65,7 +65,8 @@ namespace damp::io {
  * @code
  * io::AnalogInput<float> level{
  *     two_point_cal(0.5f, 0.0f, 4.5f, 100.0f),   // 0.5–4.5 V → 0–100 %
- *     RangeMonitor<float>{{.valid = {.lower = 0.5f, .upper = 4.5f}, .fault = {.lower = 0.25f, .upper = 4.75f}}}}; // NE43 fault bands
+ *     // NE43 fault bands
+ *     RangeMonitor<float>{{.valid = {.lower = 0.5f, .upper = 4.5f}, .fault = {.lower = 0.25f, .upper = 4.75f}}}};
  * float pct = level.step(volts);
  * if (level.faulted()) flag_wire_break();
  * @endcode
@@ -112,8 +113,10 @@ private:
  *
  * @code
  * io::RedundantAnalogPair<float> rail{
- *     {two_point_cal(0.5f, 0.f, 4.5f, 250.f), RangeMonitor<float>{{.valid = {.lower = 0.5f, .upper = 4.5f}, .fault = {.lower = 0.25f, .upper = 4.75f}}}},
- *     {two_point_cal(0.5f, 0.f, 4.5f, 250.f), RangeMonitor<float>{{.valid = {.lower = 0.5f, .upper = 4.5f}, .fault = {.lower = 0.25f, .upper = 4.75f}}}},
+ *     {two_point_cal(0.5f, 0.f, 4.5f, 250.f),
+ *      RangeMonitor<float>{{.valid = {.lower = 0.5f, .upper = 4.5f}, .fault = {.lower = 0.25f, .upper = 4.75f}}}},
+ *     {two_point_cal(0.5f, 0.f, 4.5f, 250.f),
+ *      RangeMonitor<float>{{.valid = {.lower = 0.5f, .upper = 4.5f}, .fault = {.lower = 0.25f, .upper = 4.75f}}}},
  *     AnalogCrossMode::SameSlope,
  *     5.f}; // 5 bar agreement
  * auto r = rail.step(v_a, v_b);

@@ -22,7 +22,10 @@ constexpr double kTs = 1e-4; // [s]
 // The phase loop: ωn = 2π·10 rad/s and ζ = 0.707 settle in about 4.6/(ζ·ωn) = 0.1 s, slow enough to pass over
 // the grid's harmonics. The frequency is held in 45 to 55 Hz.
 constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // [rad/s]
-constexpr auto   kPll = design::pll({.frequency = 50.0, .natural_frequency = kWn, .damping = 0.707}, kTs, design::FrequencyLimits{.lower = 45.0, .upper = 55.0});
+constexpr auto   kPll = design::pll(
+    {.frequency = 50.0, .natural_frequency = kWn, .damping = 0.707}, kTs,
+    design::FrequencyLimits{.lower = 45.0, .upper = 55.0}
+);
 
 constinit Law<kPll, float> pll; // a ThreePhasePLL on the design's constants
 

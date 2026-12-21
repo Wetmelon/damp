@@ -125,7 +125,8 @@ struct ThreePhase {
  * @code
  * constexpr double kTs = 1e-4;
  * constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // ωn [rad/s]
- * constexpr auto   kPll = design::pll({.frequency = 50.0, .natural_frequency = kWn}, kTs, design::SinglePhase{.integrator_leak = 0.5, .sogi_gain = 1.0});
+ * constexpr auto   kPll = design::pll(
+ *     {.frequency = 50.0, .natural_frequency = kWn}, kTs, design::SinglePhase{.integrator_leak = 0.5, .sogi_gain = 1.0});
  * @endcode
  */
 template<typename T = double>
@@ -163,7 +164,8 @@ SinglePhase(T, damp::type_identity_t<detail::literal_scalar_t<T>>) -> SinglePhas
  * @code
  * constexpr double kTs = 1e-4;
  * constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // ωn [rad/s]
- * constexpr auto   kPll = design::pll({.frequency = 50.0, .natural_frequency = kWn}, kTs, design::PositiveSequence{.reject_dc = true});
+ * constexpr auto   kPll = design::pll(
+ *     {.frequency = 50.0, .natural_frequency = kWn}, kTs, design::PositiveSequence{.reject_dc = true});
  * @endcode
  */
 template<typename T = double>
@@ -696,7 +698,9 @@ private:
  * @code
  * constexpr double kTs = 1e-4;
  * constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // ωn [rad/s]: settles in about 0.1 s
- * constexpr auto   kPll = design::pll({.frequency = 50.0, .natural_frequency = kWn, .damping = 0.707}, kTs, design::SinglePhase{});
+ * constexpr auto   kPll = design::pll(
+ *     {.frequency = 50.0, .natural_frequency = kWn, .damping = 0.707}, kTs, design::SinglePhase{});
+ *
  * static constinit Law<kPll, float> pll; // a SinglePhasePLL on the design's constants
  * // each tick: const TurnPhase<float> theta = pll.step(v); // this sample's phase
  * @endcode
@@ -966,7 +970,9 @@ template<typename T = float>
  * @code
  * constexpr double kTs = 1e-4;
  * constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // ωn [rad/s]: settles in about 0.1 s
- * constexpr auto   kPll = design::pll({.frequency = 50.0, .natural_frequency = kWn, .damping = 0.707}, kTs, design::PositiveSequence{});
+ * constexpr auto   kPll = design::pll(
+ *     {.frequency = 50.0, .natural_frequency = kWn, .damping = 0.707}, kTs, design::PositiveSequence{});
+ *
  * static constinit Law<kPll, float> pll; // a DSOGIPLL on the design's constants
  * // each tick: const TurnPhase<float> theta = pll.step(clarke_transform(v_abc)); // this sample's phase
  * @endcode
@@ -1151,7 +1157,9 @@ struct law_family<design::PLLResult<U, Input>> : gain_set_family {
  * @code
  * constexpr double kTs = 1e-4;
  * constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // ωn [rad/s]: settles in about 0.1 s
- * constexpr auto   kPll = design::pll({.frequency = 50.0, .natural_frequency = kWn, .damping = 0.707}, kTs, design::SinglePhase{});
+ * constexpr auto   kPll = design::pll(
+ *     {.frequency = 50.0, .natural_frequency = kWn, .damping = 0.707}, kTs, design::SinglePhase{});
+ *
  * static constinit PLL pll{kPll.as<float>()}; // a SinglePhasePLL<float>, whose gains set_gains changes
  * // each tick: const TurnPhase<float> theta = pll.step(v); // this sample's phase
  * @endcode

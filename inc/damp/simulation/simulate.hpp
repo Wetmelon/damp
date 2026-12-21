@@ -35,19 +35,27 @@
  * // A heater, in °C above ambient: dθ/dt = (2·u − θ) / 30, u in [0, 1]
  * constexpr StateSpace heater{.A = Matrix{{-1.0 / 30.0}}, .B = Matrix{{2.0 / 30.0}}, .C = Matrix{{1.0}}};
  * constexpr double     kTs = 0.1; // [s]
- * constexpr auto       kPi = design::pid(design::Parallel{.Kp = 4.0, .Ki = 0.5}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ * constexpr auto       kPi =
+ *     design::pid(design::Parallel{.Kp = 4.0, .Ki = 0.5}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ *
  * Law<kPi, float>      law; // the firmware's law, in float
  *
  * // 1.5 °C asked for 60 s: RK4 at ten steps a tick, each tick up to 2 ms late
  * const sim::FixedStepSolver solver(sim::RK4<1>{}, kTs / 10.0);
- * const auto run = sim::simulate_lti_siso(heater, law, 1.5, solver, kTs, ColVec{0.0}, {0.0, 60.0}, design::TickJitter{.peak = 0.002});
+ * const auto run =
+ *     sim::simulate_lti_siso(heater, law, 1.5, solver, kTs, ColVec{0.0}, {0.0, 60.0}, design::TickJitter{.peak = 0.002});
+ *
  * // run.t, run.y, and run.u at every solver step, run.command at every tick, and run.success
  *
  * // A nonlinear plant is a Dynamics f(x, u): a pendulum held up by a law that acts at every step
- * const auto pendulum = [](const ColVec<2>& x, const ColVec<1>& u) { return ColVec{x[1], (9.81 * damp::sin(x[0])) + u[0]}; };
+ * const auto pendulum = [](const ColVec<2>& x, const ColVec<1>& u) {
+ *     return ColVec{x[1], (9.81 * damp::sin(x[0])) + u[0]};
+ * };
+ *
  * const auto read = [](const ColVec<2>& x) { return x; }; // angle and rate, measured
  * const auto hold_up = [](const ColVec<2>& y) { return ColVec{(-30.0 * y[0]) - (8.0 * y[1])}; };
- * const auto fall = sim::simulate(pendulum, read, hold_up, sim::FixedStepSolver(sim::RK4<2>{}, 0.001), ColVec{0.2, 0.0}, {0.0, 3.0});
+ * const auto fall =
+ *     sim::simulate(pendulum, read, hold_up, sim::FixedStepSolver(sim::RK4<2>{}, 0.001), ColVec{0.2, 0.0}, {0.0, 3.0});
  * @endcode
  *
  * Each call returns a `SimulationResult`: the times, the states, the outputs, and the input the

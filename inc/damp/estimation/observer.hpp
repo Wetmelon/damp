@@ -19,16 +19,19 @@
  * @code
  * using namespace damp;
  * constexpr double     kTs = 0.01;
- * constexpr StateSpace kPlant{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}}; // a cart: position and speed, position read
- * constexpr auto       kPlantD = *discretize(kPlant, kTs);                                                              // the same cart, sampled
+ * // a cart: position and speed, position read
+ * constexpr StateSpace kPlant{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+ * constexpr auto       kPlantD = *discretize(kPlant, kTs); // the same cart, sampled
  * // the steady-state Kalman gain of a noise: Q a density on the states, R each reading's variance
- * static constexpr auto kKf = design::observer(kPlant, kTs, design::KalmanNoise{.Q = Matrix{{0.0, 0.0}, {0.0, 1.0}}, .R = 1e-4});
+ * constexpr auto kKf = design::observer(kPlant, kTs, design::KalmanNoise{.Q = Matrix{{0.0, 0.0}, {0.0, 1.0}}, .R = 1e-4});
  * // a gain placed at the error poles, s-plane in rad/s, one per plant state and per disturbance state
- * static constexpr auto kRes = design::observer(kPlant, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
+ * constexpr auto kRes = design::observer(
+ *     kPlant, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
+ *
  * // a gain given, checked on the model: its error dynamics Schur stable
- * static constexpr auto kGiven = design::observer(kPlantD, design::ObserverGain{.M = Matrix{{0.5}, {5.0}}});
+ * constexpr auto kGiven = design::observer(kPlantD, design::ObserverGain{.M = Matrix{{0.5}, {5.0}}});
  * // discrete plant: z-plane poles
- * static constexpr auto kResD = design::observer(kPlantD, design::ObserverPoles{0.6, 0.65});
+ * constexpr auto kResD = design::observer(kPlantD, design::ObserverPoles{0.6, 0.65});
  * static constinit Law<kRes, float> obs; // the FixedGainObserver on the design's nonzeros
  *
  * // Each tick, with the position read and the force applied over the period before it
@@ -177,8 +180,12 @@ ObserverJordanPoles(const JordanBlock<T> (&)[NB], Rest...) -> ObserverJordanPole
  * @code
  * constexpr double kTs = 1e-4;          // control tick
  * constexpr double kTsRead = 4.0 * kTs; // reading every 4 ticks
- * constexpr auto at_reading = design::observer(axis, kTsRead, design::ObserverPoles{-40.0, -45.0, -50.0}, design::InputDisturbance{});
- * constexpr auto encoder = design::observer(axis, kTs, design::ObserverGain{.M = at_reading.M}, design::InputDisturbance{});
+ * constexpr auto at_reading = design::observer(
+ *     axis, kTsRead, design::ObserverPoles{-40.0, -45.0, -50.0}, design::InputDisturbance{});
+ *
+ * constexpr auto encoder = design::observer(
+ *     axis, kTs, design::ObserverGain{.M = at_reading.M}, design::InputDisturbance{});
+ *
  * static constinit Law<encoder, float> enc;
  * // each tick: if (reading) { enc.update(ColVec{theta}); } u = law(enc.state_estimate()); enc.predict(ColVec{u});
  * @endcode
@@ -517,7 +524,9 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  * constexpr double     kTs = 0.01;
  * constexpr StateSpace kPlant{.A = Matrix{{0.0, 1.0}, {-4.0, -0.4}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
  * // The error poles in rad/s: one per state, then one for the load that an InputDisturbance adds to u
- * constexpr auto kRes = design::observer(kPlant, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
+ * constexpr auto kRes = design::observer(
+ *     kPlant, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
+ *
  * static constinit FixedGainObserver obs{kRes.as<float>()}; // a failed design does not compile
  *
  * // Each tick: correct with the reading, cancel the load the estimate holds, then predict with the command
@@ -529,7 +538,9 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  * }
  *
  * // The same form takes the delays: the force 22 ms late, or the reading 4 ms late
- * constexpr auto kDriven = design::observer(kPlant, kTs, design::ObserverPoles{-30.0, -35.0}, design::InputDelay<3>{0.022});
+ * constexpr auto kDriven = design::observer(
+ *     kPlant, kTs, design::ObserverPoles{-30.0, -35.0}, design::InputDelay<3>{0.022});
+ *
  * constexpr auto kLate = design::observer(kPlant, kTs, design::ObserverPoles{-30.0, -35.0}, design::OutputDelay{0.004});
  * @endcode
  *

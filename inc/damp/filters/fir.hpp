@@ -69,7 +69,8 @@ enum class FirWindow {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto   kHigh = design::fir<64>({.taps = 31, .cutoff = 100.0, .type = design::FirType::Highpass, .window = design::FirWindow::Blackman}, kTs);
+ * constexpr auto   kHigh = design::fir<64>(
+ *     {.taps = 31, .cutoff = 100.0, .type = design::FirType::Highpass, .window = design::FirWindow::Blackman}, kTs);
  * @endcode
  */
 template<typename T = double>
@@ -89,7 +90,8 @@ struct FirSpec {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto   kStop = design::fir<64>(design::FirBandSpec{.taps = 101, .lower = 45.0, .upper = 55.0, .type = design::FirType::Bandstop}, kTs);
+ * constexpr auto   kStop = design::fir<64>(
+ *     design::FirBandSpec{.taps = 101, .lower = 45.0, .upper = 55.0, .type = design::FirType::Bandstop}, kTs);
  * @endcode
  */
 template<typename T = double>

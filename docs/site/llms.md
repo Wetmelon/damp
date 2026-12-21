@@ -21,8 +21,8 @@ static constexpr auto kLqi = design::state_feedback(plant, kTs, design::LQRCost{
 static constinit Law<kLqi, float> lqi; // each tick: u = lqi.step(y_ref, x);
 
 // PID from a first-order-plus-dead-time model and a tuning rule
-static constexpr auto kPid = design::pid(design::FOPDT{.K = 2.0, .L = 0.05, .tau = 0.8}, kTs, design::SIMC{.tau_c = 0.1},
-    design::ActuatorLimits{.lower = {0.0}, .upper = {12.0}});
+static constexpr auto kPid = design::pid(design::FOPDT{.K = 2.0, .L = 0.05, .tau = 0.8}, kTs,
+    design::SIMC{.tau_c = 0.1}, design::ActuatorLimits{.lower = {0.0}, .upper = {12.0}});
 static constinit Law<kPid, float> pid; // each tick: u = pid.step(r, y);
 
 // State feedback on a Kalman filter's estimate, holding the output at y_ref

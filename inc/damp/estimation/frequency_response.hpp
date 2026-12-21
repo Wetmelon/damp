@@ -147,9 +147,12 @@ template<size_t NTones, typename T>
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr design::SteppedSineSpec kTable{.frequencies_hz = {10.0, 20.0, 40.0}, .amplitude = 0.5, .cycles_per_freq = 20, .settle_cycles = 10, .blocks = 2};
+ * constexpr design::SteppedSineSpec kTable{
+ *     .frequencies_hz = {10.0, 20.0, 40.0}, .amplitude = 0.5, .cycles_per_freq = 20, .settle_cycles = 10, .blocks = 2};
+ *
  * static constinit SteppedSine excitation{design::stepped_sine(kTable, kTs).as<float>()};
- * static constinit FrequencyResponseEstimator frf{design::frequency_response_estimator(kTable, kTs).as<float>()}; // FrequencyResponseEstimator<3, float>
+ * // FrequencyResponseEstimator<3, float>
+ * static constinit FrequencyResponseEstimator frf{design::frequency_response_estimator(kTable, kTs).as<float>()};
  * // each tick, until frf.done(): u = u_op + excitation.step(); apply u, read y; (void)frf.push(u, y);
  * // then: frf.table(), and design::extract_modes<1>(frf.table()) for its resonance
  * @endcode
@@ -207,9 +210,14 @@ constexpr FrequencyResponseEstimatorResult<NFreq, T> frequency_response_estimato
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr design::MultiSineSpec kTones{.tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 1.0, .freq_hz = 20.0}, {.amplitude = 1.0, .freq_hz = 40.0}}};
+ * constexpr design::MultiSineSpec kTones{.tones = {
+ *     {.amplitude = 1.0, .freq_hz = 10.0},
+ *     {.amplitude = 1.0, .freq_hz = 20.0},
+ *     {.amplitude = 1.0, .freq_hz = 40.0}}};
+ *
  * static constinit MultiSine excitation{design::schroeder_multi_sine(kTones, kTs).as<float>()};
- * static constinit FrequencyResponseEstimator frf{design::frequency_response_estimator(kTones, kTs).as<float>()}; // a block of 100 samples
+ * // a block of 100 samples
+ * static constinit FrequencyResponseEstimator frf{design::frequency_response_estimator(kTones, kTs).as<float>()};
  * // each tick: u = u_op + excitation.step(); apply u, read y; if (frf.push(u, y)): a block is measured
  * @endcode
  *
@@ -371,9 +379,12 @@ struct FrfSums {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr design::SteppedSineSpec kTable{.frequencies_hz = {10.0, 20.0, 40.0}, .amplitude = 0.5, .cycles_per_freq = 20, .settle_cycles = 10, .blocks = 2};
+ * constexpr design::SteppedSineSpec kTable{
+ *     .frequencies_hz = {10.0, 20.0, 40.0}, .amplitude = 0.5, .cycles_per_freq = 20, .settle_cycles = 10, .blocks = 2};
+ *
  * static constinit SteppedSine excitation{design::stepped_sine(kTable, kTs).as<float>()};
- * static constinit FrequencyResponseEstimator frf{design::frequency_response_estimator(kTable, kTs).as<float>()}; // FrequencyResponseEstimator<3, float>
+ * // FrequencyResponseEstimator<3, float>
+ * static constinit FrequencyResponseEstimator frf{design::frequency_response_estimator(kTable, kTs).as<float>()};
  * // each tick, until frf.done(): u = u_op + excitation.step(); apply u, read y; (void)frf.push(u, y);
  * @endcode
  *
@@ -861,7 +872,9 @@ constexpr ModeExtractorResult<MaxModes, T> extract_extrema(
  * if (modes.success) {
  *     // A notch on the strongest resonance, as wide as its half-power band 2ζf: Q = 1/(2ζ)
  *     const ResonantMode<float>& mode = modes.modes[0];
- *     const auto notch = design::notch(design::ResonanceSpec<float>{.center = mode.frequency_hz, .Q = 1.0f / (2.0f * mode.zeta)}, static_cast<float>(kTs));
+ *     const auto notch = design::notch(
+ *         design::ResonanceSpec<float>{.center = mode.frequency_hz, .Q = 1.0f / (2.0f * mode.zeta)},
+ *         static_cast<float>(kTs));
  * }
  * @endcode
  *

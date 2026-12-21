@@ -18,7 +18,9 @@ namespace {
 // from a bench test, and the current is clamped to ±10 A, an option of the design. Designed constexpr, the
 // law is checked where it is declared: a design that fails does not compile.
 constexpr float kTs = 1e-3f; // [s]
-constexpr auto  kSpeed = design::pid(design::Parallel{.Kp = 0.05f, .Ki = 2.0f}, kTs, design::ActuatorLimits{.lower = {-10.0f}, .upper = {10.0f}});
+constexpr auto  kSpeed = design::pid(
+    design::Parallel{.Kp = 0.05f, .Ki = 2.0f}, kTs, design::ActuatorLimits{.lower = {-10.0f}, .upper = {10.0f}}
+);
 
 // The gains and the limits are constants of the type, in flash: the law's RAM is its integral and its last
 // command.
@@ -30,7 +32,9 @@ constinit Law<kSpeed, float>::Tunable tuned;
 
 // A design made at start-up, from a gain read at boot, runs on the family's runtime on dense members.
 Law<kSpeed, float>::Dense from_boot(float kp) {
-    return design::pid(design::Parallel{.Kp = kp, .Ki = 40.0f * kp}, kTs, design::ActuatorLimits{.lower = {-10.0f}, .upper = {10.0f}});
+    return design::pid(
+        design::Parallel{.Kp = kp, .Ki = 40.0f * kp}, kTs, design::ActuatorLimits{.lower = {-10.0f}, .upper = {10.0f}}
+    );
 }
 
 // Each tick returns a command inside the limits, and the integral holds against the clamp.

@@ -1351,7 +1351,9 @@ public:
      * limits and its sample period. A relay test's design goes in this way:
      * @code
      * if (out.status == RelayAutotuneStatus::Done) {
-     *     const auto res = design::pid(design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, kTs, design::LoopShape{.phase_margin = 45.0});
+     * const auto res = design::pid(
+     *     design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, kTs, design::LoopShape{.phase_margin = 45.0});
+     *
      *     if (!pid.set_gains(res)) { } // refused: the loop keeps its gains
      * }
      * @endcode

@@ -238,7 +238,11 @@ template<typename T, typename... Opts>
  * // A motor's speed: J ω̇ = u + d, with u the torque command and d the torque the model leaves out [N·m]
  * constexpr double kTs = 1e-3;
  * constexpr double kJ = 2e-4; // [kg·m²]
- * constexpr auto   kDob = design::innovation_dob({.bandwidth = 50.0, .leak_time = 2.0}, kTs, design::DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
+ * constexpr auto   kDob = design::innovation_dob(
+ *     {.bandwidth = 50.0, .leak_time = 2.0},
+ *     kTs,
+ *     design::DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
+ *
  * static constinit InnovationDOB dob{kDob.as<float>()}; // a failed design does not compile
  *
  * // The prediction and the reading in the command's units, N·m: the speed times J/Ts
@@ -621,7 +625,12 @@ constexpr DOBResult<NX, NX + 1, 1, NQ + 1, T> dob_spec_of(const StateSpace<NX, 1
  * @code
  * constexpr double     kTs = 1e-3;
  * constexpr StateSpace kPlant{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}}; // 10/(s + 10)
- * constexpr auto kDob = design::dob<2>(kPlant, kTs, design::DOBSpec{.q_bandwidth = 200.0}, design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}});
+ * constexpr auto kDob = design::dob<2>(
+ *     kPlant,
+ *     kTs,
+ *     design::DOBSpec{.q_bandwidth = 200.0},
+ *     design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}});
+ *
  * static constinit DOB dob{kDob.as<float>()};
  * // each tick: u = dob.step(y, u_command);
  * @endcode
@@ -777,7 +786,11 @@ struct DOBGainSet {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kDob = design::innovation_dob({.bandwidth = 50.0, .leak_time = 2.0}, kTs, design::DisturbanceLimits{.lower = {-5.0}, .upper = {5.0}});
+ * constexpr auto kDob = design::innovation_dob(
+ *     {.bandwidth = 50.0, .leak_time = 2.0},
+ *     kTs,
+ *     design::DisturbanceLimits{.lower = {-5.0}, .upper = {5.0}});
+ *
  * static constinit InnovationDOB dob{kDob.as<float>()}; // a failed design does not compile
  * // each tick, with y_model your model's prediction (d̂ in it) and y the reading, in the command's units:
  * dob.update(y_model, y);

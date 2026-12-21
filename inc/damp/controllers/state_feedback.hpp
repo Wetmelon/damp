@@ -467,8 +467,14 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *
  * // One call per kind of law, from the continuous plant at kTs: the options pick the kind
  * constexpr auto kLqr = design::state_feedback(motor, kTs, cost, design::TrackedOutputs{{0}});
- * constexpr auto kLqi = design::state_feedback(motor, kTs, cost, design::IntegralAction{.Q = 1000.0}, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
- * constexpr auto kLqg = design::state_feedback(motor, kTs, cost, design::KalmanNoise{.Q = diag(0.0, 10.0), .R = 1e-6}, design::InputDisturbance{.walk = 1.0});
+ * constexpr auto kLqi = design::state_feedback(
+ *     motor, kTs, cost, design::IntegralAction{.Q = 1000.0},
+ *     design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ *
+ * constexpr auto kLqg = design::state_feedback(
+ *     motor, kTs, cost, design::KalmanNoise{.Q = diag(0.0, 10.0), .R = 1e-6},
+ *     design::InputDisturbance{.walk = 1.0});
+ *
  * constexpr auto kPlaced = design::state_feedback(motor, kTs, design::Poles{-30.0, -40.0}, design::TrackedOutputs{{0}});
  *
  * // The LQI in float: each tick, the angle held at angle_ref, the voltage inside ±12 V
@@ -515,7 +521,9 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  * // The motor of the first example, sampled at kTs: this form takes it as it is, its poles in the z-plane
  * constexpr auto sampled = discretize(motor, kTs).value();
  * constexpr auto kPlacedZ = design::state_feedback(sampled, design::Poles{0.97, 0.96});
- * constexpr auto kGiven = design::state_feedback(sampled, design::Gain{.K = Matrix{{12.5, 0.4}}}, design::TrackedOutputs{{0}});
+ * constexpr auto kGiven = design::state_feedback(
+ *     sampled, design::Gain{.K = Matrix{{12.5, 0.4}}}, design::TrackedOutputs{{0}});
+ *
  * // On the continuous plant: the CARE gain alone, for analysis
  * constexpr auto kAnalysis = design::state_feedback(motor, cost);
  * @endcode
@@ -690,13 +698,21 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  * @code
  * // motor, cost, and kTs as in the first example
  * // An LQI on the motor whose voltage arrives 2.5 ms late, held as 3 delay states
- * constexpr auto kLate = design::state_feedback(motor, kTs, cost, design::IntegralAction{.Q = 1000.0}, design::InputDelay<3>{0.0025});
+ * constexpr auto kLate = design::state_feedback(
+ *     motor, kTs, cost, design::IntegralAction{.Q = 1000.0}, design::InputDelay<3>{0.0025});
+ *
  * // The same law from its gain, as from another tool: K's columns are the states, the delay states, then the integrator
- * constexpr auto kSame = design::state_feedback(motor, kTs, design::Gain{.K = kLate.K}, design::IntegralAction{.Q = 1000.0}, design::InputDelay<3>{0.0025});
+ * constexpr auto kSame = design::state_feedback(
+ *     motor, kTs, design::Gain{.K = kLate.K}, design::IntegralAction{.Q = 1000.0}, design::InputDelay<3>{0.0025});
+ *
  * // Poles in the s-plane [rad/s]: one per plant state, then one per integrator
- * constexpr auto kPlacedI = design::state_feedback(motor, kTs, design::Poles{-30.0, -40.0, -20.0}, design::IntegralAction{.Q = 1000.0});
+ * constexpr auto kPlacedI = design::state_feedback(
+ *     motor, kTs, design::Poles{-30.0, -40.0, -20.0}, design::IntegralAction{.Q = 1000.0});
+ *
  * // As an ADRC does: a placed filter on the angle alone, which estimates the load and takes it off
- * constexpr auto kAdrcLike = design::state_feedback(motor, kTs, design::Poles{-30.0, -40.0}, design::ObserverPoles{-200.0, -200.0, -200.0}, design::InputDisturbance{});
+ * constexpr auto kAdrcLike = design::state_feedback(
+ *     motor, kTs, design::Poles{-30.0, -40.0}, design::ObserverPoles{-200.0, -200.0, -200.0},
+ *     design::InputDisturbance{});
  * @endcode
  *
  * @param sys Continuous plant: a `StateSpace`, or a linearization, which carries its operating point.

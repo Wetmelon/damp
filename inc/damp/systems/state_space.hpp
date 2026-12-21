@@ -146,7 +146,8 @@ template<size_t N, size_t K, typename T>
  *     .B = {{0.0}, {1.0 / m}},
  *     .C = {{1.0, 0.0}},
  * }; // StateSpace<2, 1, 1>, continuous
- * constexpr auto res = design::state_feedback(plant, kTs, design::LQRCost{.Q = Matrix{{100.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}});
+ * constexpr auto res =
+ *     design::state_feedback(plant, kTs, design::LQRCost{.Q = Matrix{{100.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}});
  * @endcode
  *
  * Continuous (`Ts` = 0):

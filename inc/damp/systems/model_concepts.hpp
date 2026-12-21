@@ -148,8 +148,13 @@ concept AnalyticMeasurement = Measurement<H, NX, NU, NY, T> && requires(const H&
  *
  * @code
  * struct Bearing {
- *     constexpr ColVec<1, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>&) const { return {damp::atan2(x[1], x[0])}; }
- *     constexpr ColVec<1, float> residual(const ColVec<1, float>& y, const ColVec<1, float>& y_hat) const { return {wrap_pi(y[0] - y_hat[0])}; }
+ *     constexpr ColVec<1, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>&) const {
+ *         return {damp::atan2(x[1], x[0])};
+ *     }
+ *
+ *     constexpr ColVec<1, float> residual(const ColVec<1, float>& y, const ColVec<1, float>& y_hat) const {
+ *         return {wrap_pi(y[0] - y_hat[0])};
+ *     }
  * };
  * @endcode
  */

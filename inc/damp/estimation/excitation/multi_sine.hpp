@@ -133,7 +133,9 @@ struct [[nodiscard]] MultiSineResult {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr design::MultiSineSpec kTones{.tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 0.5, .freq_hz = 20.0}}};
+ * constexpr design::MultiSineSpec kTones{
+ *     .tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 0.5, .freq_hz = 20.0}}};
+ *
  * constexpr auto kSines = design::multi_sine(kTones, kTs);
  * static constinit MultiSine excitation{kSines.as<float>()}; // MultiSine<2, float>
  * // each tick: u = u_op + excitation.step();
@@ -180,7 +182,9 @@ multi_sine(const MultiSineSpec<NTones, T>& spec, T Ts = T{0}) {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr design::MultiSineSpec kTones{.tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 1.0, .freq_hz = 20.0}}};
+ * constexpr design::MultiSineSpec kTones{
+ *     .tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 1.0, .freq_hz = 20.0}}};
+ *
  * constexpr auto kSines = design::multi_sine(design::with_schroeder_phases(kTones), kTs);
  * @endcode
  *
@@ -220,7 +224,9 @@ with_schroeder_phases(MultiSineSpec<NTones, T> spec) {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr design::MultiSineSpec kTones{.tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 1.0, .freq_hz = 20.0}}};
+ * constexpr design::MultiSineSpec kTones{
+ *     .tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 1.0, .freq_hz = 20.0}}};
+ *
  * constexpr auto kSines = design::schroeder_multi_sine(kTones, kTs);
  * static constinit MultiSine excitation{kSines.as<float>()}; // MultiSine<2, float>
  * // each tick: u = u_op + excitation.step();
@@ -261,7 +267,9 @@ schroeder_multi_sine(const MultiSineSpec<NTones, T>& spec, T Ts = T{0}) {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr design::MultiSineSpec kTones{.tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 0.5, .freq_hz = 20.0}}};
+ * constexpr design::MultiSineSpec kTones{
+ *     .tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 0.5, .freq_hz = 20.0}}};
+ *
  * constexpr auto kSines = design::multi_sine(kTones, kTs);
  * static constinit MultiSine excitation{kSines.as<float>()}; // MultiSine<2, float>
  * // each tick: u = u_op + excitation.step();

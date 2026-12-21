@@ -21,7 +21,9 @@
  * @code
  * // A buck converter, x = [i_L, v_C] and u = V_in: the switch on (mode 0), then off (mode 1)
  * constexpr double     L = 10e-6, C = 100e-6, R = 2.0;
- * constexpr StateSpace on{.A = Matrix{{0.0, -1.0 / L}, {1.0 / C, -1.0 / (R * C)}}, .B = Matrix{{1.0 / L}, {0.0}}, .C = Matrix{{0.0, 1.0}}};
+ * constexpr StateSpace on{
+ *     .A = Matrix{{0.0, -1.0 / L}, {1.0 / C, -1.0 / (R * C)}}, .B = Matrix{{1.0 / L}, {0.0}}, .C = Matrix{{0.0, 1.0}}};
+ *
  * constexpr StateSpace off{.A = on.A, .B = Matrix{{0.0}, {0.0}}, .C = on.C};
  * const sim::PiecewiseLTI<2, 2, 1, 1> buck{.modes = {on, off}};
  *

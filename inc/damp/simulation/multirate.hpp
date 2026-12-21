@@ -29,10 +29,16 @@
  * PIController<double> speed_pi{design::pid(design::Parallel{.Kp = 0.2, .Ki = 4.0}, 10 * kTs)};
  * PIController<double> current_pi{design::pid(design::Parallel{.Kp = 1.0, .Ki = 1000.0}, kTs)};
  * const auto speed = [&](double t, const ColVec<2>& y) { return speed_pi.step(100.0, y[1]); }; // → i* [A]
- * const auto current = [&](double t, const ColVec<1>& i_ref, const ColVec<2>& y) { return current_pi.step(i_ref[0], y[0]); }; // → V
+ * // → V
+ * const auto current = [&](double t, const ColVec<1>& i_ref, const ColVec<2>& y) {
+ *     return current_pi.step(i_ref[0], y[0]);
+ * };
  *
  * // The speed loop every 10 base ticks, the current loop every tick
- * const auto run = sim::simulate_two_rate(motor, read, speed, 10, current, 1, sim::FixedStepSolver(sim::RK4<2>{}, kTs / 10.0), kTs, ColVec{0.0, 0.0}, {0.0, 0.5});
+ * const auto run = sim::simulate_two_rate(
+ *     motor, read, speed, 10, current, 1, sim::FixedStepSolver(sim::RK4<2>{}, kTs / 10.0),
+ *     kTs, ColVec{0.0, 0.0}, {0.0, 0.5});
+ *
  * // run.y holds the current and the speed; run.r, the current the speed loop asked for, held between its ticks
  * @endcode
  *
