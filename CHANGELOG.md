@@ -15,6 +15,8 @@ and [known limitations](docs/known_limitations.md)).
 - `design::Require{.phase_margin, .gain_margin_db, .delay_margin, .Ms, .disk_margin}` on `design::pid` (on a plant or a transfer function), `design::state_feedback`, `design::adrc` (on a plant), and `design::mpc` refuses a design whose loop misses a margin with the new `DesignStatus::margins_not_met`, so `static_assert(kRes)` fails when a plant change erodes them; the result carries the margins as `margins`, and a design without it computes nothing (#89).
 - `design::explicit_mpc<NR_max, NF_max>(res, ExplicitRange{…})` solves an MPC's QP offline over a range of [x; u_prev; d; y_ref], and `MPC law{ex}` then looks the command up in a `PiecewiseAffineLaw` in place of solving the QP: the online MPC's command, no iterations, and a worst-case time set by the regions (#140).
 - `QPStatus::OutsideRange` and `QPStatus::BetweenRegions` say that an explicit MPC took the nearest region's command for a parameter no region holds (#140).
+- `design::schedule(points, design_fn)` builds a checked table of PID or LQ designs (LQR, LQI) over one scheduling variable, and its `Law<kTable, T>` interpolates their gains with `set_schedule(p)`, linearly and clamped to the grid, with the command kept continuous as the gains move (#93).
+- `DesignStatus::not_schedulable` names a table whose designs differ in more than their gains: their sample period, limits, operating point, or integrated outputs (#93).
 
 ## [0.7.0] — 2026-12-21
 

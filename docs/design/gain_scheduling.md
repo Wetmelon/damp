@@ -9,7 +9,7 @@ constexpr double kTs = 1e-4; // [s]
 
 // One design per grid point of the speed, each from the plant at that speed
 static constexpr auto kTable = design::schedule({0.0, 500.0, 1000.0}, [](double w) {
-    return design::pid(current_loop_at(w), kTs, design::LoopShape{.crossover = 2000.0});
+    return design::pid(current_loop_at(w), kTs, design::LoopShape{.wc = 2000.0});
 });
 
 static constinit Law<kTable, float> law; // the table in flash, the gains in force in RAM

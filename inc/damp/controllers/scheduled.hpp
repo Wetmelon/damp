@@ -15,6 +15,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/state_feedback_runtime.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
@@ -217,17 +218,17 @@ struct schedule_family<design::PIDResult<U, Parts>> {
 // ---- the LQ laws on the measured state ---------------------------------------------------
 
 /** @brief The target's maps an LQ table interpolates, in T: none (0 × 0) where the design has no target. */
-template<bool kTarget, typename Target, typename T>
+template<typename Target, typename T>
 struct lq_target_maps {
     using YRef = Matrix<0, 0, T>; ///< [x_t; u_t] per unit y_ref
     using D = Matrix<0, 0, T>;    ///< [x_t; u_t] per unit d
 };
 
 /** @brief A design's target. */
-template<typename Target, typename T>
-struct lq_target_maps<true, Target, T> {
-    using YRef = Matrix<decltype(Target::target_y_ref)::rows(), decltype(Target::target_y_ref)::cols(), T>; ///< [x_t; u_t] per unit y_ref
-    using D = Matrix<decltype(Target::target_d)::rows(), decltype(Target::target_d)::cols(), T>;            ///< [x_t; u_t] per unit d
+template<size_t NX, size_t NU, size_t ND, size_t NZ, typename U, TargetParts Parts, typename T>
+struct lq_target_maps<SteadyStateTargetResult<NX, NU, ND, NZ, U, Parts>, T> {
+    using YRef = Matrix<NX + NU, NZ, T>; ///< [x_t; u_t] per unit y_ref
+    using D = Matrix<NX + NU, ND, T>;    ///< [x_t; u_t] per unit d
 };
 
 /** @brief What an LQ table interpolates: the gain, and the target's maps where the design has a target. */
@@ -261,7 +262,7 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
     static constexpr bool   kTarget = Design::kTarget; ///< The law has a steady-state target
 
     template<typename T>
-    using gains_t = LqScheduleGains<Matrix<NU, NK, T>, typename lq_target_maps<kTarget, typename Design::Target, T>::YRef, typename lq_target_maps<kTarget, typename Design::Target, T>::D>; ///< What is interpolated
+    using gains_t = LqScheduleGains<Matrix<NU, NK, T>, typename lq_target_maps<typename Design::Target, T>::YRef, typename lq_target_maps<typename Design::Target, T>::D>; ///< What is interpolated
 
     /** @brief The design's gain and target maps in T. */
     template<typename T>
@@ -429,8 +430,12 @@ using ::damp::detail::schedule_family;
  * @brief Designs a table of designs over one scheduling variable, one at each grid point, for a law
  *        that interpolates their gains.
  *
- * Calls @p design_fn at each point and checks every design, so a table that deploys is one whose
- * every point succeeded. Deploy it as `Law<kTable, T>`, and give the law the scheduling variable
+ * Builds a table of designs over one scheduling variable, one per grid point, which a law
+ * interpolates between as the variable moves, such as a motor's loop whose plant moves with speed.
+ * It calls @p design_fn at each point and checks every design, so a table
+ * that deploys is one whose every point succeeded.
+ *
+ * Deploy it as `Law<kTable, T>`, and give the law the scheduling variable
  * with `set_schedule(p)` before its tick: the gains are interpolated linearly between the two grid
  * points about p, and clamped to the grid outside it. A gain equal at two neighbouring points stays
  * that value between them, so a zero of the structure stays one.
@@ -439,7 +444,7 @@ using ::damp::detail::schedule_family;
  * constexpr double kTs = 1e-4; // [s]
  * // A PI per speed, each designed on the current loop's plant at that speed
  * static constexpr auto kTable = design::schedule({0.0, 500.0, 1000.0}, [](double w) {
- *     return design::pid(current_loop_at(w), kTs, design::LoopShape{.crossover = 2000.0});
+ *     return design::pid(current_loop_at(w), kTs, design::LoopShape{.wc = 2000.0});
  * });
  * static constinit Law<kTable, float> law; // the table in flash, the gains in force in RAM
  *
@@ -689,6 +694,7 @@ struct law_family<design::ScheduleResult<D, NP, U>> {
 
 /** @brief Runs a table on dense members: `Scheduled law{kTable.as<float>()};`. */
 template<typename D, size_t NP, typename U>
-Scheduled(const design::ScheduleResult<D, NP, U>&)->detail::scheduled_dense_t<D, NP, U>;
+Scheduled(const design::ScheduleResult<D, NP, U>&)
+    -> Scheduled<typename detail::law_dense<detail::design_type<D>, U>::type, detail::HeldValue<detail::GainTable<detail::design_in<D, U>, NP, U>>>;
 
 } // namespace damp
