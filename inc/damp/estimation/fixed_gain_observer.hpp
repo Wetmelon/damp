@@ -1083,6 +1083,46 @@ private:
     }
 
     /**
+     * @brief Whether the stores have a place for a scheduled blend (Scheduled, through detail::Access):
+     *        @p model and @p M finite and on a masked store's pattern, and where the observer reports
+     *        the NIS, the whitener @p W too (an observer that reports none takes an empty one)
+     */
+    template<size_t NW>
+    [[nodiscard]] constexpr bool schedule_admits(const StateSpace<NX, NU, NY, T>& model, const Matrix<NX, NY, T>& M, const Matrix<NW, NW, T>& W) const
+        requires(!Store::constant)
+    {
+        bool fits = model_admits(model) && detail::store_admits<typename Store::Gain>(M);
+        if constexpr (kFitted) {
+            static_assert(NW == NY, "A scheduled filter that reports the NIS blends its whitener too.");
+            fits = fits && detail::store_admits<typename Store::Whitener>(W);
+        } else {
+            static_cast<void>(W);
+        }
+        return fits;
+    }
+
+    /**
+     * @brief Installs a scheduled blend, all or none: the model, the gain, and where the observer
+     *        reports the NIS, the whitener. The estimate, the anchor, the point, and the start stay:
+     *        only the next prediction and correction change. False, nothing changed, where
+     *        schedule_admits is false
+     */
+    template<size_t NW>
+    [[nodiscard]] constexpr bool take_schedule(const StateSpace<NX, NU, NY, T>& model, const Matrix<NX, NY, T>& M, const Matrix<NW, NW, T>& W)
+        requires(!Store::constant)
+    {
+        if (!schedule_admits(model, M, W)) {
+            return false;
+        }
+        if constexpr (kFitted) {
+            W_ = Whitener(W);
+        }
+        sys_ = model_store(model);
+        M_ = typename Store::Gain(M);
+        return true;
+    }
+
+    /**
      * @brief The whitener of a Kalman design's innovation covariance (innovation_whitener) in W's
      *        store, formed in the design's scalar: empty where S does not factor, or W is not finite
      *        in T or has no place in a masked store. An observer that reports no NIS holds none: an

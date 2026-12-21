@@ -20,12 +20,17 @@
 #include "damp/controllers/state_feedback_runtime.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/detail/law_family.hpp"
 #include "damp/detail/masked_gains.hpp"
 #include "damp/law.hpp" // IWYU pragma: export
+#include "damp/estimation/fixed_gain_observer.hpp"
+#include "damp/estimation/kalman_filter.hpp"
+#include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/state_space.hpp"
 #include "damp/toolbox/bounds.hpp"
 
 namespace damp {
@@ -215,7 +220,125 @@ struct schedule_family<design::PIDResult<U, Parts>> {
     }
 };
 
-// ---- the LQ laws on the measured state ---------------------------------------------------
+// ---- the filters ------------------------------------------------------------------------
+
+/** @brief The sum of the matrices: positive definite where each is, so its factor holds the structure of each one's. */
+template<size_t NP, typename D, typename Get>
+[[nodiscard]] constexpr auto sum_of(const damp::array<D, NP>& designs, Get get) {
+    auto out = get(designs[0]);
+    for (size_t p = 1; p < NP; ++p) {
+        out = decltype(out)(out + get(designs[p]));
+    }
+    return out;
+}
+
+/** @brief What a filter's table interpolates: its model, its innovation gain, and where its runtime reports the NIS, the whitener of its innovation. */
+template<typename Model, typename Gain, typename Whitener>
+struct FilterScheduleGains {
+    Model                          model{}; ///< A, B, C, D, and Ts
+    Gain                           M{};     ///< The innovation gain
+    [[no_unique_address]] Whitener W{};     ///< W, lower triangular, ‖W ν‖² the NIS (0 × 0: the runtime reports none)
+};
+
+/**
+ * @brief A filter's table (design::observer, design::kalman, and an LQ law's filter): the model A, B,
+ *        C, D, the innovation gain M, and the whitener of a runtime that reports the NIS are
+ *        interpolated. The estimate does not move on a change of schedule: only the next prediction
+ *        and correction do.
+ *
+ * @tparam Filter The point's filter design, an ObserverResult
+ * @tparam NW     The whitener's size: the readings where the runtime reports the NIS (a Kalman
+ *                design's own observer), 0 where it does not (a gain placed or given, a law's filter)
+ */
+template<typename Filter, size_t NW>
+struct filter_schedule {
+    static constexpr size_t NX = Filter::NX; ///< The filter's states
+    static constexpr size_t NU = Filter::NU; ///< Inputs
+    static constexpr size_t NY = Filter::NY; ///< Readings
+
+    template<typename T>
+    using gains_t = FilterScheduleGains<StateSpace<NX, NU, NY, T>, Matrix<NX, NY, T>, Matrix<NW, NW, T>>; ///< What is interpolated
+
+    /** @brief The filter's model, gain, and whitener in T. */
+    template<typename T>
+    [[nodiscard]] static constexpr gains_t<T> gains_of(const Filter& d) {
+        gains_t<T> g{};
+        g.model = {.A = damp::as<T>(d.sys.A), .B = damp::as<T>(d.sys.B), .C = damp::as<T>(d.sys.C), .D = damp::as<T>(d.sys.D), .Ts = static_cast<T>(d.sys.Ts)};
+        g.M = damp::as<T>(d.M);
+        if constexpr (NW > 0) {
+            const auto W = innovation_whitener(d.sys.C, d.P, d.sys.H, d.R); // in the design's scalar, as the runtime forms it from a design
+            if (W) {
+                g.W = damp::as<T>(*W);
+            }
+        }
+        return g;
+    }
+
+    /** @brief Whether @p a and @p b agree in their sample period, their operating point, their box on d̂, and their start. */
+    [[nodiscard]] static constexpr bool same_rest(const Filter& a, const Filter& b) {
+        bool same = a.sys.Ts == b.sys.Ts && same_box(a.limits.disturbance, b.limits.disturbance);
+        if constexpr (Filter::kPoint) {
+            same = same && a.operating_point.x == b.operating_point.x && a.operating_point.u == b.operating_point.u && a.operating_point.y == b.operating_point.y;
+        }
+        if constexpr (has(Filter::kStart, FilterStart::estimate)) {
+            same = same && a.x0 == b.x0;
+        }
+        return same;
+    }
+
+    /**
+     * @brief Point 0's filter with A, B, C, D, and M nonzero wherever some point's are, and for a
+     *        Kalman design P and R the points' sums, whose whitener has a place for each point's
+     */
+    template<size_t NP>
+    [[nodiscard]] static constexpr Filter envelope(const damp::array<Filter, NP>& filters) {
+        Filter e = filters[0];
+        e.sys.A = union_of(filters, [](const Filter& f) { return f.sys.A; });
+        e.sys.B = union_of(filters, [](const Filter& f) { return f.sys.B; });
+        e.sys.C = union_of(filters, [](const Filter& f) { return f.sys.C; });
+        e.sys.D = union_of(filters, [](const Filter& f) { return f.sys.D; });
+        e.M = union_of(filters, [](const Filter& f) { return f.M; });
+        if constexpr (Filter::kKalman) {
+            e.sys.H = union_of(filters, [](const Filter& f) { return f.sys.H; });
+            e.P = sum_of(filters, [](const Filter& f) { return f.P; });
+            e.R = sum_of(filters, [](const Filter& f) { return f.R; });
+        }
+        return e;
+    }
+
+    /** @brief The model, gain, and whitener a share @p t of the way from @p a to @p b, each entry a + t·(b − a). */
+    template<typename T>
+    [[nodiscard]] static constexpr gains_t<T> blend(const gains_t<T>& a, const gains_t<T>& b, T t) {
+        gains_t<T> g{};
+        g.model = {
+            .A = lerp_entries(a.model.A, b.model.A, t), .B = lerp_entries(a.model.B, b.model.B, t), .C = lerp_entries(a.model.C, b.model.C, t),
+            .D = lerp_entries(a.model.D, b.model.D, t), .Ts = a.model.Ts
+        };
+        g.M = lerp_entries(a.M, b.M, t);
+        if constexpr (NW > 0) {
+            g.W = lerp_entries(a.W, b.W, t); // lower triangular with a positive diagonal at both ends, so between them
+        }
+        return g;
+    }
+
+    /** @brief Whether @p filter has a place for @p g. */
+    template<typename F, typename T>
+    [[nodiscard]] static constexpr bool admits(const F& filter, const gains_t<T>& g) {
+        return Access::schedule_admits(filter, g.model, g.M, g.W);
+    }
+
+    /** @brief Install @p g on @p filter, all or none, its estimate kept. */
+    template<typename F, typename T>
+    [[nodiscard]] static constexpr bool install(F& filter, const gains_t<T>& g) {
+        return Access::take_schedule(filter, g.model, g.M, g.W);
+    }
+};
+
+/** @brief A filter design's own table: the observer of a Kalman design blends the whitener its NIS reads. */
+template<ObserverShape S, typename U, typename Spec, FilterStart Init>
+struct schedule_family<design::ObserverResult<S, U, Spec, Init>> : filter_schedule<design::ObserverResult<S, U, Spec, Init>, design::ObserverResult<S, U, Spec, Init>::kKalman ? S.ny : 0> {};
+
+// ---- the LQ laws ---------------------------------------------------------------------------
 
 /** @brief The target's maps an LQ table interpolates, in T: none (0 × 0) where the design has no target. */
 template<typename Target, typename T>
@@ -231,26 +354,42 @@ struct lq_target_maps<SteadyStateTargetResult<NX, NU, ND, NZ, U, Parts>, T> {
     using D = Matrix<NX + NU, ND, T>;    ///< [x_t; u_t] per unit d
 };
 
-/** @brief What an LQ table interpolates: the gain, and the target's maps where the design has a target. */
-template<typename KM, typename YRef, typename D>
+/** @brief An LQ law on the measured state's filter: none, nothing to interpolate. */
+struct NoFilterSchedule {
+    template<typename T>
+    struct gains_t {}; ///< Nothing
+};
+
+/** @brief The filter's table of an LQ design whose law runs the filter @p Observer: its model and gain (filter_schedule), none on the measured state. */
+template<typename Observer>
+struct lq_filter_schedule {
+    using type = NoFilterSchedule; ///< None
+};
+
+/** @brief An LQG's or an LQGI's filter: its model and gain, no whitener (a law's filter reports no NIS). */
+template<ObserverShape S, typename U, typename Spec, FilterStart Init>
+struct lq_filter_schedule<design::ObserverResult<S, U, Spec, Init>> {
+    using type = filter_schedule<design::ObserverResult<S, U, Spec, Init>, 0>; ///< The model and the gain
+};
+
+/** @brief What an LQ table interpolates: the gain, the target's maps where the design has a target, and its filter's model and gain where it has one. */
+template<typename KM, typename YRef, typename D, typename Filter>
 struct LqScheduleGains {
-    KM   K{};            ///< The gain on [x; ξ]
-    YRef target_y_ref{}; ///< The target per unit y_ref (0 × 0: no target)
-    D    target_d{};     ///< The target per unit d (0 × 0: no target)
+    KM                           K{};            ///< The gain on [x; ξ]
+    YRef                         target_y_ref{}; ///< The target per unit y_ref (0 × 0: no target)
+    D                            target_d{};     ///< The target per unit d (0 × 0: no target)
+    [[no_unique_address]] Filter filter{};       ///< The filter's model and gain (empty on the measured state)
 };
 
 /**
- * @brief An LQ law's table on the measured state (LQR, LQI): K and the target's maps are
- *        interpolated, and the integrators keep their share of the command, K_ξ·ξ, across each
- *        blend
+ * @brief An LQ law's table (LQR, LQI, LQG, LQGI): K, the target's maps, and a filter's model and
+ *        gain are interpolated; the integrators keep their share of the command, K_ξ·ξ, across each
+ *        blend, and the filter's estimate stays where it is
  */
 template<LqShape S, typename U, typename Observer>
 struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
     using Design = design::StateFeedbackResult<S, U, Observer>; ///< The point's design
 
-    static_assert(!Design::kEstimated,
-                  "design::schedule: an LQ law with a filter (LQG, LQGI) has no scheduled law yet. Schedule the law on the measured state, "
-                  "or deploy a law per design and switch them yourself.");
     static_assert(!Design::kPoint,
                   "design::schedule: an LQ law about an operating point has no scheduled law yet: the target's offset depends on its maps and "
                   "its point together. Design each point on the deviation's model, without an OperatingPoint.");
@@ -260,9 +399,14 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
     static constexpr size_t NU = S.nu;                 ///< Inputs
     static constexpr size_t NK = S.nk();               ///< K's columns
     static constexpr bool   kTarget = Design::kTarget; ///< The law has a steady-state target
+    static constexpr bool   kFilter = Design::kEstimated; ///< The law runs a filter (LQG, LQGI)
+
+    using FilterSchedule = lq_filter_schedule<Observer>::type; ///< The filter's table, or none
 
     template<typename T>
-    using gains_t = LqScheduleGains<Matrix<NU, NK, T>, typename lq_target_maps<typename Design::Target, T>::YRef, typename lq_target_maps<typename Design::Target, T>::D>; ///< What is interpolated
+    using gains_t = LqScheduleGains<
+        Matrix<NU, NK, T>, typename lq_target_maps<typename Design::Target, T>::YRef, typename lq_target_maps<typename Design::Target, T>::D,
+        typename FilterSchedule::template gains_t<T>>; ///< What is interpolated
 
     /** @brief The design's gain and target maps in T. */
     template<typename T>
@@ -273,12 +417,16 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
             g.target_y_ref = damp::as<T>(d.target.target_y_ref);
             g.target_d = damp::as<T>(d.target.target_d);
         }
+        if constexpr (kFilter) {
+            g.filter = FilterSchedule::template gains_of<T>(d.observer);
+        }
         return g;
     }
 
     /**
      * @brief Whether @p a and @p b agree in their sample period, their limits (and have no demand
-     *        limit), their integrated outputs, their tracking time, their pairing, and their handover
+     *        limit), their integrated outputs, their tracking time, their pairing, their handover, and
+     *        their filter's (filter_schedule::same_rest)
      */
     [[nodiscard]] static constexpr bool same_rest(const Design& a, const Design& b) {
         using Demand = decltype(a.limits.demand);
@@ -298,10 +446,13 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
         if constexpr (Design::kHandover) {
             same = same && a.fade_time == b.fade_time;
         }
+        if constexpr (kFilter) {
+            same = same && FilterSchedule::same_rest(a.observer, b.observer);
+        }
         return same;
     }
 
-    /** @brief Point 0's design with K, the target's maps, and the integrators' maps nonzero wherever some point's are: the structure of the live law. */
+    /** @brief Point 0's design with K, the target's maps, the integrators' maps, and a filter's model and gain nonzero wherever some point's are: the structure of the live law. */
     template<size_t NP>
     [[nodiscard]] static constexpr Design envelope(const damp::array<Design, NP>& designs) {
         Design e = designs[0];
@@ -313,6 +464,13 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
         if constexpr (Design::kIntegral) {
             e.integral.unseen = union_of(designs, [](const Design& d) { return d.integral.unseen; });
             e.integral.paired = union_of(designs, [](const Design& d) { return d.integral.paired; });
+        }
+        if constexpr (kFilter) {
+            damp::array<Observer, NP> filters{};
+            for (size_t p = 0; p < NP; ++p) {
+                filters[p] = designs[p].observer;
+            }
+            e.observer = FilterSchedule::envelope(filters);
         }
         return e;
     }
@@ -326,14 +484,17 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
             g.target_y_ref = lerp_entries(a.target_y_ref, b.target_y_ref, t);
             g.target_d = lerp_entries(a.target_d, b.target_d, t);
         }
+        if constexpr (kFilter) {
+            g.filter = FilterSchedule::blend(a.filter, b.filter, t);
+        }
         return g;
     }
 
     /**
      * @brief Install @p g on @p live, all or none: K through its set_gains(K), which re-forms the
-     *        integrators' maps, and the target's maps; then ξ moved through the new (∂u/∂ξ)⁺ so
-     *        that K_ξ·ξ is what it was, exactly with at least as many integrators as inputs, and
-     *        clamped into the integrators' box
+     *        integrators' maps, the target's maps, and the filter's model and gain, its estimate
+     *        kept; then ξ moved through the new (∂u/∂ξ)⁺ so that K_ξ·ξ is what it was, exactly with
+     *        at least as many integrators as inputs, and clamped into the integrators' box
      *
      * With ∂u/∂ξ = −K_ξ and unwind = (∂u/∂ξ)⁺ of the new gain, ξ' = ξ + unwind·(K_ξ' − K_ξ)·ξ gives
      * −K_ξ'·ξ' = −K_ξ·ξ wherever −K_ξ' has full row rank.
@@ -350,9 +511,17 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
                 return false;
             }
         }
+        if constexpr (kFilter) {
+            if (!FilterSchedule::admits(live.estimator, g.filter)) {
+                return false;
+            }
+        }
         const Matrix<NU, NK, T> before = live.gains();
         if (!live.set_gains(g.K)) {
             return false;
+        }
+        if constexpr (kFilter) {
+            static_cast<void>(FilterSchedule::install(live.estimator, g.filter)); // admitted above: it takes
         }
         if constexpr (kTarget) {
             using YRefStore = damp::remove_cvref_t<decltype(live.target.target_y_ref)>;
@@ -454,9 +623,10 @@ using ::damp::detail::schedule_family;
  *
  * Every design has the type @p design_fn returns, so the same sizes and the same options' kinds. What
  * a law holds beside its gains must be the same at every point: the sample period, the limits, the
- * operating point, and the outputs the integrators read. The designs scheduled are `design::pid` and
- * `design::state_feedback` on the measured state (an LQR, or an LQI), each about no operating point
- * or a PID about one same point.
+ * operating point, and the outputs the integrators read. The designs scheduled are `design::pid`,
+ * `design::state_feedback` (an LQR, an LQI, an LQG, or an LQGI), `design::observer`, and
+ * `design::kalman`. A filter's table blends its model A, B, C, D and its gain, and its estimate
+ * stays where it is on a change of schedule.
  *
  * @param points    The scheduling variable at each grid point, finite and strictly increasing, as a
  *                  braced list: `{0.0, 500.0, 1000.0}`
@@ -478,8 +648,8 @@ template<typename U, size_t NP, typename F>
 [[nodiscard]] constexpr auto schedule(const U (&points)[NP], F&& design_fn) {
     using Design = damp::remove_cvref_t<decltype(design_fn(points[0]))>;
     static_assert(detail::schedulable_design<Design>,
-                  "design::schedule: this design has no scheduled law. The designs scheduled are design::pid and design::state_feedback on the "
-                  "measured state (an LQR or an LQI).");
+                  "design::schedule: this design has no scheduled law. The designs scheduled are design::pid, design::state_feedback, "
+                  "design::observer, and design::kalman.");
     ScheduleResult<Design, NP, U> res{};
     for (size_t i = 0; i < NP; ++i) {
         res.points(i) = points[i];
@@ -533,6 +703,8 @@ template<typename U, size_t NP, typename F>
  * u's units, which a change of gains leaves as it is. An LQ law's integrators hold ξ = ∫e, so after
  * each blend ξ moves through the new gain's (∂u/∂ξ)⁺ to keep K_ξ·ξ, their share of the command, as
  * it was. The state feedback and the target's feedforward move with the table, as the plant does.
+ * A filter's model and gain move with it too, and its estimate stays where it is: only the next
+ * prediction and correction change. A Kalman design's observer blends the whitener its `nis()` reads.
  *
  * | Member | What it is |
  * | --- | --- |

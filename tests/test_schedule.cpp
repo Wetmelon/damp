@@ -17,6 +17,8 @@
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/kalman.hpp"
+#include "damp/estimation/observer.hpp"
 #include "damp/law.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/state_space.hpp"
@@ -53,6 +55,29 @@ static constexpr auto kLqiTable = design::schedule({0.0, 1.0}, lqi_at);
 constexpr auto lqr_at(double p) { return design::state_feedback(plant_at(p), design::LQRCost{.Q = 1.0, .R = 1.0}); }
 
 static constexpr auto kLqrTable = design::schedule({0.0, 2.0}, lqr_at);
+
+// A Kalman filter per grid point on the plant there, its process noise growing with the point
+constexpr auto kalman_at(double p) { return design::kalman(plant_at(p), design::KalmanNoise{.Q = 0.01 * (1.0 + p), .R = 0.1}); }
+
+static constexpr auto kKalmanTable = design::schedule({0.0, 1.0}, kalman_at);
+
+// The same plant's error pole placed per grid point
+constexpr auto placed_at(double p) { return design::observer(plant_at(p), design::ObserverPoles{0.5 - (0.2 * p)}); }
+
+static constexpr auto kPlacedTable = design::schedule({0.0, 1.0}, placed_at);
+
+// An LQGI per grid point: the law and its filter both on the plant there
+constexpr auto lqgi_at(double p) {
+    return design::state_feedback(plant_at(p), design::LQRCost{.Q = 1.0, .R = 1.0}, design::KalmanNoise{.Q = 0.01 * (1.0 + p), .R = 0.1}, design::IntegralAction{.Q = 2.0});
+}
+
+static constexpr auto kLqgiTable = design::schedule({0.0, 1.0}, lqgi_at);
+
+/** @brief A reading and an input that move every tick. */
+template<typename T>
+T wave(int k) {
+    return static_cast<T>(std::sin(0.3 * k));
+}
 
 } // namespace
 
@@ -171,6 +196,63 @@ TEST_SUITE("Gain scheduling") {
         const T ff_after = law.target.equilibrium(ColVec{T{1}}).u(0);
         const T next = law.step(T{1}, x);
         CHECK(within_ulps(next, u + (ff_after - ff_before), T{256}, T{4}));
+    }
+
+    TEST_CASE_TEMPLATE("A scheduled Kalman filter at a grid point is the point's own, and its estimate stays on a switch", T, double, float) {
+        Law<kKalmanTable, T>  law;
+        static constexpr auto kAt1 = kalman_at(1.0);
+        Law<kAt1, T>          own;
+        REQUIRE(law.set_schedule(T{1}));
+        CHECK(within_ulps(law.gains(), own.gains(), T{4}));
+        for (int k = 0; k < 30; ++k) {
+            law.predict(ColVec{wave<T>(k)});
+            own.predict(ColVec{wave<T>(k)});
+            law.update(ColVec{wave<T>(k + 7)});
+            own.update(ColVec{wave<T>(k + 7)});
+            CHECK(within_ulps(law.state()(0), own.state()(0), T{16}, T{1}));
+            CHECK(within_ulps(law.nis(), own.nis(), T{64}, T{1})); // the whitener is the point's too
+        }
+        const ColVec<1, T> before = law.state();
+        REQUIRE(law.set_schedule(static_cast<T>(0.5))); // halfway: the model's B and the gain blended
+        CHECK(law.state() == before);
+        CHECK(within_ulps(law.model().B(0, 0), static_cast<T>(0.15), T{4}));
+        static constexpr auto kAt0 = kalman_at(0.0);
+        CHECK(within_ulps(law.gains()(0, 0), static_cast<T>(0.5 * (kAt0.M(0, 0) + kAt1.M(0, 0))), T{8}));
+    }
+
+    TEST_CASE_TEMPLATE("A scheduled observer's placed gain is blended, and every store agrees", T, double, float) {
+        Law<kPlacedTable, T>                   law;
+        typename Law<kPlacedTable, T>::Dense   dense{kPlacedTable.as<T>()};
+        typename Law<kPlacedTable, T>::Tunable tunable;
+        for (int k = 0; k < 30; ++k) {
+            const T p = static_cast<T>(0.04 * k); // a sweep across the grid
+            REQUIRE(law.set_schedule(p));
+            REQUIRE(dense.set_schedule(p));
+            REQUIRE(tunable.set_schedule(p));
+            law.step(ColVec{wave<T>(k + 3)}, ColVec{wave<T>(k)});
+            dense.step(ColVec{wave<T>(k + 3)}, ColVec{wave<T>(k)});
+            tunable.step(ColVec{wave<T>(k + 3)}, ColVec{wave<T>(k)});
+            CHECK(within_ulps(law.state()(0), dense.state()(0), T{16}, T{1}));
+            CHECK(within_ulps(law.state()(0), tunable.state()(0), T{16}, T{1}));
+        }
+    }
+
+    TEST_CASE_TEMPLATE("A scheduled LQGI at a grid point is the point's own law, and its filter's estimate stays on a switch", T, double, float) {
+        Law<kLqgiTable, T>    law;
+        static constexpr auto kAt1 = lqgi_at(1.0);
+        Law<kAt1, T>          own;
+        REQUIRE(law.set_schedule(T{1}));
+        T x{0};
+        for (int k = 0; k < 30; ++k) {
+            const T a = law.step(ColVec{T{1}}, ColVec{x});
+            const T b = own.step(ColVec{T{1}}, ColVec{x});
+            CHECK(within_ulps(a, b, T{64}, T{1}));
+            x = (static_cast<T>(0.9) * x) + (static_cast<T>(0.2) * a);
+        }
+        const auto before = law.estimator.state();
+        REQUIRE(law.set_schedule(static_cast<T>(0.25)));
+        CHECK(law.estimator.state() == before);
+        CHECK(within_ulps(law.estimator.model().B(0, 0), static_cast<T>(0.125), T{4}));
     }
 
     TEST_CASE("The spellings of a scheduled law") {

@@ -31,6 +31,10 @@
  *    handed over through a volatile as a sensor's is.
  * 9. Pay for use: a store with an option left out is no larger than with it.
  *
+ * A table of design::kalman or design::observer (design::schedule) runs as its first point's filter
+ * until a set_schedule, and takes the contract as one: it has no set_gains(res) of a point (its
+ * gains are the table's), and its Law's live filter is on members, so its point moves.
+ *
  * Where a family has no such function, its case asserts that (Redesigns, MovesPoint, CopiesOnto),
  * so a property is skipped only where the family lacks it, never by a typo: the KalmanFilter, the
  * MHE, and an MPC take no set_gains(res); the LQ laws and an MPC have no copy in another scalar or
@@ -56,6 +60,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/mpc.hpp"
+#include "damp/controllers/scheduled.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
@@ -252,6 +257,27 @@ constexpr auto observer_design(double s) {
 template<Axes A, Spec S>
 inline constexpr auto kObserver = observer_design<A, S>(0.0);
 
+/** @brief The cart whose input gain grows with the scheduling variable @p p: a table's plant at p. */
+constexpr auto cart_at(double p) {
+    StateSpace c = kCart;
+    c.B(1, 0) = 1.0 + p;
+    return c;
+}
+
+/** @brief A table over p in {0, 1} of the case's design on the cart at p: the same options, point, and start at both points. */
+template<Axes A, Spec S>
+constexpr auto table_design() {
+    return design::schedule({0.0, 1.0}, [](double p) {
+        if constexpr (S == Spec::kalman) {
+            return with_axes<A, 0>(0.0, [p](auto... os) { return design::kalman(cart_at(p), kTs, kNoise, os...); });
+        } else {
+            return with_axes<A, 0>(0.0, [p](auto... os) { return design::observer(cart_at(p), kTs, error_poles<2 + kLoads<A>>(), os...); });
+        }
+    });
+}
+template<Axes A, Spec S>
+inline constexpr auto kTable = table_design<A, S>();
+
 template<Axes A>
 constexpr auto mhe_design(double s) {
     return with_axes<A, 1>(s, [](auto... os) { return design::mhe<3>(kCart, kTs, kNoise, os...); });
@@ -326,6 +352,32 @@ struct Observer {
             Deployed<T>                   law;
             typename Deployed<T>::Tunable tunable;
             typename Deployed<T>::Dense   dense{damp::as<T>(kObserver<A, S>)};
+            run(law, tunable, dense);
+        }
+    };
+};
+
+/**
+ * @brief A table of design::kalman or design::observer, Scheduled: Law, ::Tunable, and ::Dense, at
+ *        the table's first point. Its gains come from the table, so it takes no redesign of a point,
+ *        and its Law's live filter is on members, whose point moves.
+ */
+template<Spec S>
+struct Table {
+    template<Axes A>
+    struct Case : CaseBase<A, 0> {
+        template<typename T>
+        using Deployed = Law<kTable<A, S>, T>;
+        static constexpr size_t sizes[] = {sizeof(Deployed<float>), sizeof(typename Deployed<float>::Tunable), sizeof(typename Deployed<float>::Dense)};
+        static auto             make(double s) { return observer_design<A, S>(s); }
+        using Redesign = decltype(make(0.0));
+        static_assert(!Redesigns<typename Deployed<float>::Tunable, Redesign> && !Redesigns<typename Deployed<float>::Dense, Redesign> && !Redesigns<Deployed<float>, Redesign>);
+        static_assert(MovesPoint<typename Deployed<float>::Tunable> == A.point && MovesPoint<typename Deployed<float>::Dense> == A.point && MovesPoint<Deployed<float>> == A.point);
+        template<typename T>
+        static void with_stores(auto&& run) {
+            Deployed<T>                   law;
+            typename Deployed<T>::Tunable tunable;
+            typename Deployed<T>::Dense   dense{damp::as<T>(kTable<A, S>)};
             run(law, tunable, dense);
         }
     };
@@ -965,6 +1017,8 @@ using KalmanObservers = cases_of<Observer<Spec::kalman>, kPairwise>;
 using PlacedObservers = cases_of<Observer<Spec::poles>, kCovering>;
 using GivenObservers = cases_of<Observer<Spec::gain>, kCovering>;
 using KalmanFilters = cases_of<Recursive, kPairwise>;
+using KalmanTables = cases_of<Table<Spec::kalman>, kCovering>;
+using PlacedTables = cases_of<Table<Spec::poles>, kCovering>;
 using Horizons = cases_of<Horizon, kPairwise>;
 using LqgFilters = cases_of<Loop<LawKind::lqg>, kCovering>;
 using LqgiFilters = cases_of<Loop<LawKind::lqgi>, kUnloaded>;
@@ -982,6 +1036,12 @@ TEST_CASE_TEMPLATE_APPLY(placed_observer, PlacedObservers);
 
 TEST_CASE_TEMPLATE_DEFINE("The estimator contract: FixedGainObserver of design::observer with an ObserverGain", C, given_observer) { check_contract<C>(); }
 TEST_CASE_TEMPLATE_APPLY(given_observer, GivenObservers);
+
+TEST_CASE_TEMPLATE_DEFINE("The estimator contract: a scheduled table of design::kalman", C, kalman_table) { check_contract<C>(); }
+TEST_CASE_TEMPLATE_APPLY(kalman_table, KalmanTables);
+
+TEST_CASE_TEMPLATE_DEFINE("The estimator contract: a scheduled table of design::observer with ObserverPoles", C, placed_table) { check_contract<C>(); }
+TEST_CASE_TEMPLATE_APPLY(placed_table, PlacedTables);
 
 TEST_CASE_TEMPLATE_DEFINE("The estimator contract: Law<kRes, T>::Recursive and KalmanFilter kf{res}, every pair of options", C, kalman_filter) { check_contract<C>(); }
 TEST_CASE_TEMPLATE_APPLY(kalman_filter, KalmanFilters);
@@ -1009,6 +1069,8 @@ TEST_CASE("The estimator contract: a store with an option left out is no larger 
     check_pays_for_use(static_cast<PlacedObservers*>(nullptr));
     check_pays_for_use(static_cast<GivenObservers*>(nullptr));
     check_pays_for_use(static_cast<KalmanFilters*>(nullptr));
+    check_pays_for_use(static_cast<KalmanTables*>(nullptr));
+    check_pays_for_use(static_cast<PlacedTables*>(nullptr));
     check_pays_for_use(static_cast<Horizons*>(nullptr));
     check_pays_for_use(static_cast<LqgFilters*>(nullptr));
     check_pays_for_use(static_cast<LqgiFilters*>(nullptr));

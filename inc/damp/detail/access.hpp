@@ -20,6 +20,7 @@
  * | --- | --- |
  * | `at_command()` | a law reading the deviation a filter stores (KalmanFilter, FixedGainObserver), in place |
  * | `anchor_from_point(...)` | a target anchoring a FixedGainObserver's disturbance on its move from the point |
+ * | `schedule_admits(...)`, `take_schedule(...)` | Scheduled, installing a blend of a table's filters on a FixedGainObserver |
  * | `holds_actuator_limit`, `holds_move_limit`, `actuator_move()` | Cascade and the composites, on a SISO law's limits |
  * | `model_pole()`, `model_gain()`, `model_gains()`, `delay_samples()`, `commands_in_flight()`, `ring_head()`, `model_states()` | SmithPredictor's converting constructor |
  *
@@ -40,6 +41,18 @@ struct Access {
     template<typename F, typename... A>
     static constexpr void anchor_from_point(F& filter, const A&... args) {
         filter.anchor_from_point(args...);
+    }
+
+    /** @brief Whether a FixedGainObserver's stores have a place for a scheduled blend's model, gain, and whitener (FixedGainObserver::schedule_admits). */
+    template<typename F, typename... A>
+    [[nodiscard]] static constexpr bool schedule_admits(const F& filter, const A&... args) {
+        return filter.schedule_admits(args...);
+    }
+
+    /** @brief Installs a scheduled blend's model, gain, and whitener on a FixedGainObserver, its estimate kept (FixedGainObserver::take_schedule). */
+    template<typename F, typename... A>
+    [[nodiscard]] static constexpr bool take_schedule(F& filter, const A&... args) {
+        return filter.take_schedule(args...);
     }
 
     /** @brief Whether the law @p L holds a limit on its command: its holds_actuator_limit, or true for a law that does not say. */
