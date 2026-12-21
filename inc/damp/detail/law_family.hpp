@@ -207,8 +207,9 @@ consteval void law_parts_run();
 
 /**
  * @brief Whether the `constexpr` design @p Res a Law is declared with runs: it succeeded, at a
- *        positive T_s where it has one, its gains are in their domain in the runtime's scalar and
- *        its limits are boxes. Anything else does not compile, and the error says which.
+ *        positive T_s where it has one, its gains are in their domain in the runtime's scalar, an
+ *        MPC's QP factors in it, and its limits are boxes. Anything else does not compile, and the
+ *        error says which.
  */
 template<const auto& Res, typename T>
 [[nodiscard]] consteval bool law_runs() {
@@ -217,6 +218,9 @@ template<const auto& Res, typename T>
         static_assert(ConstantGainSet<Res, T>::ok,
                       "Law<kRes, T>: a gain of the design is outside its domain in the runtime's scalar, "
                       "or a coefficient the tick reads overflows at its Ts.");
+    }
+    if constexpr (requires { requires law_family_of<Res>::refused_by_scalar; }) {
+        static_assert(converted_design_runs<Res, T>());
     }
     if constexpr (requires { Res.limits.valid(); }) {
         static_assert(Res.limits.valid(),

@@ -109,6 +109,7 @@ and [known limitations](docs/known_limitations.md)).
 - A NaN or ±Inf reading, measured state, reference, measured disturbance, or reported input no longer pins an `LQI` or an `LQGI` at a limit, nor stays in an `LQR`, `LQG`, `ADRC`, or `MPC`: the tick is refused with the last command inside the limits, and `last_status()`, new on each, says so (#585).
 - `discretize` and `mat::expm` computed in float agree with double to about 1e-5 on a plant whose entries are far apart in size, such as ω² beside 1, where an entry was off by up to 2e-3 (#584).
 - `discretize` and `mat::expm` computed in float are right on a plant whose time constant is about a million sample periods or more, whose Bd came out at half its value (#584).
+- `Law<kRes, T>` of a `constexpr` MPC or MHE design that `kRes.as<T>()` refuses no longer compiles, as with every other design: it built into the firmware and its law was not `valid()` there (#559).
 
 ## [0.7.0] — 2026-12-21
 

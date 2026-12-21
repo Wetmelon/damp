@@ -40,7 +40,7 @@
  * MHE, and an MPC take no set_gains(res); the LQ laws and an MPC have no copy in another scalar or
  * onto ::Dense, and an MHE none in another scalar, so their conversion is the design's `.as<T>()`.
  * An MHE whose window has noise-free directions (an InputDisturbance on a delayed input) does not
- * deploy in float: its stores are checked not valid() there.
+ * deploy in float: its Law is checked not to compile there, and its ::Dense not to be valid().
  *
  * No store's flags are spelled here: every type is deduced from its design (`Law<kRes, T>`,
  * `::Tunable`, `::Dense`, `KalmanFilter kf{res}`).
@@ -425,19 +425,24 @@ struct Horizon {
     struct Case : CaseBase<A, kLoads<A>> {
         template<typename T>
         using Deployed = Law<kMhe<A>, T>;
-        static constexpr size_t sizes[] = {sizeof(Deployed<float>), sizeof(typename Deployed<float>::Dense)};
+        using Runtime = damp::detail::law_runtime<kMhe<A>, float, damp::detail::Storage::members>::type; ///< The Law's base, which has a type where the Law does not compile
+        using Dense = damp::detail::law_dense<kMhe<A>, float>::type;                                     ///< The Law's ::Dense, named the same way
+        static constexpr size_t sizes[] = {sizeof(Runtime), sizeof(Dense)};
         static auto             make(double s) { return mhe_design<A>(s); }
-        static_assert(MovesPoint<Deployed<float>> == A.point && MovesPoint<typename Deployed<float>::Dense> == A.point);
+        static_assert(MovesPoint<Runtime> == A.point && MovesPoint<Dense> == A.point);
         /** @brief Whether the design deploys in @p T: an MHE whose window has noise-free directions does not in float (detail::mhe_factor_holds). */
         template<typename T>
-        static bool deploys() {
-            return damp::as<T>(kMhe<A>).success;
-        }
+        static constexpr bool deploys = damp::detail::converted_status<kMhe<A>, T>() == design::DesignStatus::ok;
+        static_assert(deploys<double>);
         template<typename T>
         static void with_stores(auto&& run) {
-            Deployed<T>                 law;
-            typename Deployed<T>::Dense dense{damp::as<T>(kMhe<A>)};
-            run(law, dense);
+            typename damp::detail::law_dense<kMhe<A>, T>::type dense{damp::as<T>(kMhe<A>)};
+            if constexpr (deploys<T>) {
+                Deployed<T> law;
+                run(law, dense);
+            } else {
+                run(dense); // Law<kRes, T> does not compile
+            }
         }
     };
 };
@@ -845,13 +850,11 @@ template<typename C>
 void check_contract() {
     const auto in = [](auto scalar) {
         using T = decltype(scalar);
-        if constexpr (requires { C::template deploys<T>(); }) {
-            if (!C::template deploys<T>()) {
-                C::template with_stores<T>([](auto&... store) { CHECK((!store.valid() && ...)); }); // refused, at run time
-                return;
-            }
+        if constexpr (requires { requires !C::template deploys<T>; }) {
+            C::template with_stores<T>([](auto&... store) { CHECK((!store.valid() && ...)); }); // refused, at run time
+        } else {
+            check_case<C, T>();
         }
-        check_case<C, T>();
     };
     in(0.0f);
     in(0.0);

@@ -581,6 +581,23 @@ TEST_CASE("as<float>() refuses a Hessian that does not factor in float") {
     CHECK_FALSE(art_f.mpc.success);
 }
 
+TEST_CASE("Law<kRes, float> of an MPC whose Hessian does not factor in float is refused at compile time, with a filter and without") {
+    //! It compiled, and its law was not valid(): only the design's own success was read (#559).
+    static constexpr auto measured = design::mpc<20, 4>(double_integrator, design::MPCCost{.Rdu = 1e-9}, design::TrackedOutputs{});
+    static constexpr auto filtered = design::mpc<20, 4>(
+        double_integrator, design::MPCCost{.Rdu = 1e-9}, design::TrackedOutputs{}, design::KalmanNoise{.Q = diag(1e-4, 1e-2), .R = 1e-4}
+    );
+    static_assert(measured.success && filtered.success);
+    static_assert(damp::detail::converted_status<measured, float>() == design::DesignStatus::singular); // what the Law's static_assert reads
+    static_assert(damp::detail::converted_status<filtered, float>() == design::DesignStatus::singular);
+    CHECK(Law<measured, double>{}.valid()); // it deploys in its own scalar
+    CHECK(Law<filtered, double>{}.valid());
+
+    static constexpr auto fits = design::mpc<20, 4>(double_integrator, design::MPCCost{.Rdu = 0.1}, design::TrackedOutputs{});
+    static_assert(damp::detail::converted_status<fits, float>() == design::DesignStatus::ok);
+    CHECK(Law<fits, float>{}.valid());
+}
+
 TEST_CASE("one hard output side by designated initializer leaves the other side soft") {
     //! the softness was once a Bounds: {.upper = {0.0}} set the lower softness to −max(), a hard lower
     //! bound and ±inf under as<float>().

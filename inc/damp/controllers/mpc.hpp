@@ -425,7 +425,8 @@ namespace design {
  *   `ObserverPoles` or an entry of an `ObserverGain` that is not finite. An operating point or an
  *   `InitialEstimate` with an entry that is not finite.
  * - `singular`: the QP's Hessian is not positive definite, which `Rdu ≻ 0` or `Ru ≻ 0` rules out
- *   (`as<U>()` checks it again in the scalar `U`). The target's steady state is not unique
+ *   (`as<U>()` checks it again in the scalar `U`, and where it refuses the design, `Law<kRes, U>`
+ *   does not compile). The target's steady state is not unique
  *   (`NZ = NU`), or none holds every `y_ref` (`NZ < NU`). `ObserverPoles` on a plant whose `C` is
  *   rank-deficient.
  * - `not_stabilizable`: the loop the law closes while no limit is active is not Schur stable. A
@@ -1160,6 +1161,8 @@ inline constexpr MpcShape mpc_law_shape = with_bounded_inputs(Res.mpc.shape, bou
  */
 template<typename Art, typename Observer, typename Target>
 struct law_family<design::MPCResult<Art, Observer, Target>> {
+    static constexpr bool refused_by_scalar = true; ///< `.as<T>()` refuses a QP whose Hessian does not factor in T, which no store of the filter's checks
+
     template<const auto& Res>
     static constexpr bool members = damp::is_same_v<Observer, NoEstimator> && constant_design<Res>; ///< No filter to fold
     template<const auto& Res, typename T>

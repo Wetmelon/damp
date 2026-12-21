@@ -189,8 +189,8 @@ struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::law_runtime<Res, 
 
 /**
  * @brief Law<kRes, T> of a design whose data stay members on every spelling (an MPC on the measured
- *        state, an MHE): its runtime, which one of the same type assigned replaces. A failed
- *        `constexpr` design does not compile, and the error names its status.
+ *        state, an MHE): its runtime, which one of the same type assigned replaces. A `constexpr`
+ *        design that failed, or that `.as<T>()` refuses, does not compile, and the error names its status.
  *
  * Its QP data are members that set_limits rewrites, so its ::Tunable is this Law. Its one structure
  * is its limits: a `constexpr` design that leaves out the limit on u (an MPC's ActuatorLimits) or on
@@ -203,9 +203,9 @@ struct Law<Res, T> : detail::law_runtime<Res, T, detail::Storage::members>::type
     /** @brief The runtime it is: ::Dense, or that without the rows of a limit the design leaves out. */
     using Runtime = detail::law_runtime<Res, T, detail::Storage::members>::type;
 
-    using Dense = detail::law_dense<Res, T>::type; ///< The runtime the design runs as, every limit's rows held
-    using Tunable = Law;                           ///< The Law itself: its data are members, which set_limits rewrites
-    static_assert(detail::member_law_runs<Res>()); // a failed constexpr design does not compile: the error names its status
+    using Dense = detail::law_dense<Res, T>::type;    ///< The runtime the design runs as, every limit's rows held
+    using Tunable = Law;                              ///< The Law itself: its data are members, which set_limits rewrites
+    static_assert(detail::member_law_runs<Res, T>()); // a constexpr design that failed, or that T cannot hold, does not compile: the error names its status
 
     /** @brief The design's law. */
     constexpr Law() : Runtime{detail::design_for<Runtime, T>(Res)} {}
