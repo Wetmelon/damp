@@ -23,8 +23,8 @@ using namespace damp::examples_lpf;
 #include "../../arduino_host.hpp"
 #endif
 
-// The first-order design in float (a LowPass has no Law: its taps are members)
-static constinit LowPass lpf{coeffs1.as<float>()};
+// The first-order design in float, a LowPass whose coefficients are constants of the type
+static constinit Law<coeffs1, float> lpf;
 
 static float read_sample() {
     return 0.0f;

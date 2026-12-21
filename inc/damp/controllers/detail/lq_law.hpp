@@ -76,19 +76,19 @@ template<size_t R, size_t C, typename T>
  * addition N's entry would. Any other entry of x_t is a product that rounds at K·x_t's
  * resolution either way.
  */
-template<size_t NX, size_t NU, size_t NW, typename T>
+template<size_t NX, size_t NU, size_t NW, typename T, size_t C = 1>
 struct TargetFold {
-    Matrix<NX, NW, T> own{};   ///< S: x_t's entries on the plant's states that are w's own
-    Matrix<NU, NW, T> gain{};  ///< N = T_u + K·(T_x − S)
-    Matrix<NU, NW, T> outer{}; ///< K_o·(T_x − S), K_o the columns of a demand limit's outer terms: what of N they ask
+    Matrix<NX, NW, T>     own{};   ///< S: x_t's entries on the plant's states that are w's own
+    Matrix<NU, NW, T>     gain{};  ///< N = T_u + K·(T_x − S)
+    Matrix<NU * C, NW, T> outer{}; ///< K_o·(T_x − S), K_o the columns of a demand limit's outer terms: what of N they ask, per cap (rows c·NU …) of its own terms
 };
 
-/** @brief TargetFold of the gain @p K and the maps @p Td and @p Tr ([x_t; u_t] per unit d and y_ref: the law's model, then u), with @p demand's outer terms. */
-template<size_t NXL, size_t NU, size_t NK, size_t NT, size_t NM, size_t NZ, size_t ND, typename T>
-[[nodiscard]] constexpr auto target_fold(const Matrix<NU, NK, T>& K, const Matrix<NT, NM, T>& Td, const Matrix<NT, NZ, T>& Tr, const DemandTerms<ND, T>& demand) {
+/** @brief TargetFold of the gain @p K and the maps @p Td and @p Tr ([x_t; u_t] per unit d and y_ref: the law's model, then u), with each of @p demand's caps' own outer terms. */
+template<size_t NXL, size_t NU, size_t NK, size_t NT, size_t NM, size_t NZ, size_t NXI, typename T, size_t C>
+[[nodiscard]] constexpr auto target_fold(const Matrix<NU, NK, T>& K, const Matrix<NT, NM, T>& Td, const Matrix<NT, NZ, T>& Tr, const DemandTerms<NXI, T, C>& demand) {
     static_assert(NT >= NXL + NU, "The target is on the law's model, then u.");
-    constexpr size_t               NX = ND - (NK - NXL); // K's columns past the terms' are the delay states
-    TargetFold<NX, NU, NM + NZ, T> f{};
+    constexpr size_t                  NX = NXI - (NK - NXL); // the terms are on the plant's states, then the integrators, K's last NK − NXL columns
+    TargetFold<NX, NU, NM + NZ, T, C> f{};
     for (size_t w = 0; w < NM + NZ; ++w) {
         const auto entry = [&](size_t i) { return (w < NM) ? Td(i, w) : Tr(i, w - NM); };
         for (size_t j = 0; j < NU; ++j) {
@@ -102,8 +102,10 @@ template<size_t NXL, size_t NU, size_t NK, size_t NT, size_t NM, size_t NZ, size
             }
             for (size_t j = 0; j < NU; ++j) {
                 f.gain(j, w) += K(j, i) * x_t;
-                if (i < NX && demand.state < ND && demand.outer(i)) {
-                    f.outer(j, w) += K(j, i) * x_t;
+                for (size_t c = 0; c < C; ++c) {
+                    if (i < NX && demand.state < NXI && demand.own(c, i)) {
+                        f.outer((c * NU) + j, w) += K(j, i) * x_t;
+                    }
                 }
             }
         }
@@ -193,6 +195,16 @@ struct LqMatrices {
             return Matrix<0, 0, T>{};
         }
     }(); ///< The integrators' directions no input sees, I − (∂u/∂ξ)⁺·∂u/∂ξ: all 0 where ∂u/∂ξ has full column rank
+    static constexpr auto kPairedMap = [] {
+        if constexpr (Design::kIntegral) {
+            return design.integral.paired;
+        } else {
+            return Matrix<0, 0, T>{};
+        }
+    }(); ///< The map of the integrators paired with inputs (IntegralAction::paired_inputs): all 0 without a pairing
+    static constexpr bool kPaired = holds_any(kPairedMap); ///< The design pairs its integrators with inputs
+
+    // the target
     static constexpr auto kTargetD = [] {
         if constexpr (Design::kTarget) {
             return design.target.target_d;

@@ -207,8 +207,11 @@ struct [[nodiscard]] SmithPredictorResult {
 
 namespace detail {
 
-/** @brief The options design::smith_predictor takes after its primary: its PID's, which it forwards to design::pid and its check. */
-using smith_predictor_options = pid_options;
+/**
+ * @brief The options design::smith_predictor takes after its primary: its PID's but the InputDelay,
+ *        which is the predictor's own positional argument. It forwards them to design::pid and its check.
+ */
+using smith_predictor_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::OperatingPoint>;
 
 /** @brief Whether @p P is a PID in gains you have (Parallel, Standard), which design::pid takes in place of a model and a rule. */
 template<typename P>
@@ -223,25 +226,26 @@ template<typename U>
 inline constexpr bool is_pid_gain_form<Standard<U>> = true;
 
 /** @brief The primary @p pid packed with the model of @p model and @p seconds at @p Ts in N delay states; the first refusal's status. */
-template<size_t N, typename T>
-[[nodiscard]] constexpr SmithPredictorResult<T, N> smith_result(const PIDResult<T>& pid, const FOPDT<T>& model, T seconds, T Ts) {
+template<size_t N, typename T, Holds Parts>
+constexpr SmithPredictorResult<T, N, Parts> smith_result(const PIDResult<T, Parts>& pid, const FOPDT<T>& model, T seconds, T Ts) {
+    using Result = SmithPredictorResult<T, N, Parts>;
     const auto m = smith_model(model.K, model.tau, seconds, Ts, N);
     if (m.status != DesignStatus::ok) {
-        return refused<SmithPredictorResult<T, N>>(m.status);
+        return refused<Result>(m.status);
     }
     if (model.L != T{0} || !damp::isfinite(model.L)) {
-        return refused<SmithPredictorResult<T, N>>(DesignStatus::invalid_parameter); // the dead time is the InputDelay's
+        return refused<Result>(DesignStatus::invalid_parameter); // the dead time is the InputDelay's
     }
     if (!pid.success) {
-        return refused<SmithPredictorResult<T, N>>(pid.status);
+        return refused<Result>(pid.status);
     }
-    SmithPredictorResult<T, N> out{
+    Result out{
         .pid = pid,
         .a = m.a,
         .b = m.b,
         .b_fresh = m.b_fresh,
         .b_stale = m.b_stale,
-        .delay_samples = m.whole,
+        .delay_samples = m.delay_samples,
         .Ts = Ts,
         .K = model.K,
         .tau = model.tau,
@@ -302,11 +306,17 @@ template<size_t N, typename T>
  *   on the clamped command.
  * - `DerivativeFilter`, `SetpointWeights`, `AntiWindup`: the primary PID's, as on `design::pid` with
  *   `SIMC`, `Parallel`, or `Standard`.
+ * - `OperatingPoint`: the loop's point where the step test ran, `{.x = {}, .u = {u_op}, .y = {y_op}}`, which
+ *   the `FOPDT` is a deviation model about: `.u` 0 where left out, `.y` required, and an `.x` refused
+ *   at compile time. The primary PID is about it, as on `design::pid`, with gains you have too, and
+ *   the models run on the command less `u_op`: `step(r, y)`, the limits, `model_output()`, and
+ *   `operating_point()` are absolute, and at rest at the point the command is `u_op`.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `invalid_parameter`: `K` is zero or not finite, `tau` is not finite and positive, `L` is not 0,
  *   the delay is outside `[0, N * Ts]`, or a gain of the sampled model is not finite or `b` is 0.
+ *   Also an operating point with an entry that is not finite.
  *   When `design::pid` refuses the primary, this design fails with the same status.
  *
  * @par Algorithm
@@ -358,11 +368,27 @@ template<typename T, size_t N, typename S, typename Primary, typename... Opts>
         "or the gains you have, Parallel{...} or Standard{...}. Its options follow it, smith_predictor(model, Ts, delay, primary, opts...); "
         "the form without a primary (SIMC's PI, tau_c = tau) takes none."
     );
-    const T seconds = detail::channel_seconds<T>(delay.seconds, 0);
-    if constexpr (kAmigo || !kPrimary) {
+    constexpr bool kSecondDelay = detail::option_count<kind::InputDelay, Opts...> > 0;
+    static_assert(
+        !kSecondDelay,
+        "A Smith predictor's delay is its third argument, smith_predictor(model, Ts, InputDelay<N>{theta}, primary, opts...): "
+        "its primary is tuned on the delay-free plant and takes none."
+    );
+    const T        seconds = detail::channel_seconds<T>(delay.seconds, 0);
+    constexpr bool kPointed = detail::option_count<kind::OperatingPoint, Opts...> > 0;
+    if constexpr (kAmigo || !kPrimary || kSecondDelay) {
         static_cast<void>(primary); // the message says why: nothing further
         (static_cast<void>(opts), ...);
-        return SmithPredictorResult<T, N>{};
+        return SmithPredictorResult<T, N, detail::part_if(kPointed, Holds::point)>{};
+    } else if constexpr (detail::is_pid_gain_form<Primary> && kPointed) {
+        // The gains refuse a point of their own (no plant): the point is the model's, the FOPDT's, and the PID's options the rest.
+        detail::check_siso_options<detail::smith_predictor_options, Opts...>();
+        if constexpr (detail::check_model_point<detail::PidModel::step_test, Opts...>()) {
+            const auto gains = detail::pid_with(Ts, [&](const detail::PIDOptions<T>& /*o*/) { return detail::pid_gains_tuning(primary); }, opts...);
+            return detail::smith_result<N>(detail::pid_about(gains, detail::pid_model_point<T>(opts...)), model, seconds, Ts);
+        } else {
+            return SmithPredictorResult<T, N, detail::part_if(kPointed, Holds::point)>{};
+        }
     } else if constexpr (detail::is_pid_gain_form<Primary>) {
         return detail::smith_result<N>(pid(primary, Ts, opts...), model, seconds, Ts);
     } else {
@@ -418,6 +444,11 @@ constexpr SmithPredictorResult<T, N> smith_predictor(const FOPDT<T>& model, damp
  * `set_limits()` forward to it. The gains are retuned through it too,
  * `smith.primary().set_gains(g)`. The models run on the clamped command.
  *
+ * @par About an operating point
+ * A design with an `OperatingPoint` runs about it, its primary's: r, y, the command, the limits, and
+ * the models' outputs are absolute, and the models and the commands in flight are held less the
+ * point inside. `set_operating_point(op)` moves it, and `reset()` leaves the models at rest there.
+ *
  * @par Handing over
  * While another source drives the plant (an operator, another law), call `track(u, r, y)` in place
  * of `step(r, y)`. Both models run on u, and the primary tracks u at the prediction the next `step`
@@ -433,16 +464,14 @@ constexpr SmithPredictorResult<T, N> smith_predictor(const FOPDT<T>& model, damp
  * | track(u, r, y) | in place of `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command: the models and the primary take it |
  * | limits(), set_limits(lim) | the primary's limits; changes them at run time |
- * | actuator_move() | the primary's limits on one tick's move |
+ * | operating_point(), set_operating_point(op) | the point the predictor works about, its primary's, on a design about one; moves it at run time |
  * | primary() | the primary controller |
  * | model_output(), delayed_model_output() | ŷ, the model's output without the delay; ŷ_d, with it |
- * | model_pole(), model_gain(), model_gains(), delay_samples() | the model: its pole a, its gain b, its gains with the delay, and the delay in whole samples |
- * | commands_in_flight(), ring_head() | the last `N + 1` commands; the slot of the newest |
  * | last_command(), sample_time() | the last command; the primary's sample period |
- * | valid(), reset() | whether the design and the primary run; clears the models, the commands, and the primary |
+ * | valid(), reset() | whether the design and the primary run; clears the models (at rest at the point, about one), the commands, and the primary |
  *
- * @tparam N        Delay states: the longest delay it holds, in samples (the design's
- *                  InputDelay<N>)
+ * @tparam N        Delay states: the longest delay it holds, in samples, the `N` of the
+ *                  design's `InputDelay<N>`
  * @tparam T        Scalar type (default: float)
  * @tparam Primary  The primary controller, any SISO law (default: a PIController)
  * @tparam Gains    Where the model lives: in the object (void, the default), or as `Law<kRes, T>`
@@ -576,7 +605,7 @@ public:
         if (!valid_) {
             return T{0};
         }
-        const T u = primary_.step(r, y + y_hat_ - y_delayed_);
+        const T u = primary_.step(r, predicted(y));
         advance(u);
         u_cmd_ = u;
         return u;
@@ -599,7 +628,7 @@ public:
             return;
         }
         advance(u);
-        primary_.track(u, r, y + y_hat_ - y_delayed_);
+        primary_.track(u, r, predicted(y));
         u_cmd_ = u;
     }
 
@@ -620,40 +649,20 @@ public:
         if (!valid_) {
             return;
         }
-        const T excess = u_sat - ring_[head_];
+        const T applied = from_point(u_sat);
+        const T excess = applied - ring_[head_];
         y_hat_ += k_->b * excess;
         if (k_->delay_samples == 0) {
             y_delayed_ += k_->b_fresh * excess; // no whole sample of delay: the delayed model has already stepped on this command
         }
-        ring_[head_] = u_sat;
+        ring_[head_] = applied;
         primary_.back_calculate(u_sat, u_ff);
     }
 
-    /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
-    [[nodiscard]] constexpr T last_command() const { return u_cmd_; }
+    // ---- limits -------------------------------------------------------------------------
 
     /** @brief Returns the primary's limits, which are the predictor's: its command is the primary's. */
     [[nodiscard]] constexpr auto limits() const { return primary_.limits(); }
-
-    /** @brief Returns the primary's sample period [s], at which the predictor ticks. */
-    [[nodiscard]] constexpr T sample_time() const
-        requires requires(const Primary& p) { p.sample_time(); }
-    {
-        return primary_.sample_time();
-    }
-
-    /** @brief Whether the predictor holds a limit on its command: its primary's (detail::holds_actuator_limit_v). */
-    static constexpr bool holds_actuator_limit = detail::holds_actuator_limit_v<Primary>;
-
-    /** @brief Whether the predictor holds a limit on its command's move: its primary's (detail::holds_move_limit_v). */
-    static constexpr bool holds_move_limit = detail::holds_move_limit_v<Primary>;
-
-    /** @brief Returns the primary's limits on one tick's move, `limits().actuator_rate` times Ts. */
-    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const
-        requires requires(const Primary& p) { p.actuator_move(); }
-    {
-        return primary_.actuator_move();
-    }
 
     /**
      * @brief Changes the primary's limits, from the next tick on.
@@ -716,19 +725,24 @@ public:
     [[nodiscard]] constexpr const damp::array<T, N + 1>& commands_in_flight() const { return ring_; }
     /** @brief Returns the slot of the newest command in `commands_in_flight()`. */
     [[nodiscard]] constexpr size_t ring_head() const { return head_; }
-    /** @brief Returns the primary controller, to retune it or to read its state. */
-    [[nodiscard]] constexpr Primary& primary() { return primary_; }
-    /** @brief Returns the primary controller, to retune it or to read its state. */
-    [[nodiscard]] constexpr const Primary& primary() const { return primary_; }
+
+    /** @brief Holds the models' outputs as the predictor does: from its operating point, about one. */
+    struct ModelStates {
+        T y_hat{T{0}};     ///< ŷ
+        T y_delayed{T{0}}; ///< ŷ_d
+    };
+
+    /** @brief Returns ŷ and ŷ_d as held. */
+    [[nodiscard]] constexpr ModelStates model_states() const { return {y_hat_, y_delayed_}; }
 };
 
-/** @brief Deduce the runtime from its design: its delay states and scalar, a PIController primary. */
-template<typename T, size_t N>
-SmithPredictor(const design::SmithPredictorResult<T, N>&) -> SmithPredictor<N, T>;
+/** @brief Deduce the runtime from its design: its delay states and scalar, a PIController primary, about the design's point where it took one. */
+template<typename T, size_t N, Holds Parts>
+SmithPredictor(const design::SmithPredictorResult<T, N, Parts>&) -> SmithPredictor<N, T, PIController<T, Parts>>;
 
 /** @brief Deduce the runtime from a primary and a design's model: its delay states and scalar, that primary. */
-template<typename Primary, typename T, size_t N>
-SmithPredictor(const Primary&, const design::SmithPredictorResult<T, N>&) -> SmithPredictor<N, T, Primary>;
+template<typename Primary, typename T, size_t N, Holds Parts>
+SmithPredictor(const Primary&, const design::SmithPredictorResult<T, N, Parts>&) -> SmithPredictor<N, T, Primary>;
 
 namespace detail {
 

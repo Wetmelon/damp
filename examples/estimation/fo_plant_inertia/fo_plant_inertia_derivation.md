@@ -67,7 +67,7 @@ Each tick, `est.update(y, u)` takes the speed read now and the torque about to b
 
 ### Excitation
 
-`kPrbs = design::prbs({.amplitude = kTorque, .lfsr_order = kPrbsOrder, .clock_period_s = kChipTime}, kTs)`: a maximal-length PRBS of $`\pm 0.5`$ N·m, one level every $`0.1`$ s (on the order of $`\tau_m`$), $`2^7 - 1 = 127`$ levels, one period of $`12.7`$ s. `excitation.step()` gives the torque for the next period and 0 once the period is done (`excitation.done()`); the sketch then stops updating and reads J and b.
+`kPrbs = design::prbs({.amplitude = kTorque, .lfsr_order = kPrbsOrder, .clock_period = kChipTime}, kTs)`: a maximal-length PRBS of $`\pm 0.5`$ N·m, one level every $`0.1`$ s (on the order of $`\tau_m`$), $`2^7 - 1 = 127`$ levels, one period of $`12.7`$ s. `excitation.step()` gives the torque for the next period and 0 once the period is done (`excitation.done()`); the sketch then stops updating and reads J and b.
 
 ## Mechanical map (`map_mechanical`)
 

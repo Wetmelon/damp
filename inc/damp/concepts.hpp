@@ -7,8 +7,7 @@
 
 /**
  * @file concepts.hpp
- * @brief The library-wide runtime taxonomy: C++20 concepts pinning the per-tick
- *        vocabulary every controller, estimator, and signal source follows.
+ * @brief Names the shapes Damp's runtimes follow: the tick every controller, estimator, and signal source has.
  *
  * First-principles roles, by signal signature (reference r, measurement y,
  * command u, state x — reference-first argument order everywhere):
@@ -31,7 +30,7 @@
  * each: `predict` and `update` return nothing, and what the last update did is `last_status()`;
  * `step` returns the estimate it holds (x̂, q̂, θ̂, …), by const reference, a scalar by value. A
  * query for the model's output is not a time update and is named for what it returns
- * (`RLS::output(φ)`). A ClassicalDOB's `step` returns its command u − d̂, as a law's does. `step(y, u)` is the fused
+ * (`RLS::output(φ)`). A DOB's `step` returns its command u − d̂, as a law's does. `step(y, u)` is the fused
  * estimator tick (time update + measurement update + readout), so generic code
  * cannot silently skip the prediction step; the explicit `predict`/`update`
  * split remains available for multirate use. A SISO law (PID, PR, lead-lag, SMC, ADRC, …) has
@@ -57,15 +56,12 @@
  *   readings of several sizes, so there is no single y. The EKF and UKF are
  *   RecursiveEstimators all the same; the ESKF's predict takes the error transition.
  *
- * Nonlinear models have one shape, written once: Dynamics ẋ = f(x, u) and
- * Measurement y = h(x, u). The same objects drive design::linearize, the
- * ExtendedKalmanFilter, the UnscentedKalmanFilter, and the sim::simulate* plants.
- * A model may carry its own Jacobians (AnalyticDynamics, AnalyticMeasurement);
- * without them the consumers take central differences.
+ * A nonlinear model's shapes, Dynamics ẋ = f(x, u) and Measurement y = h(x, u), are in
+ * systems/model_concepts.hpp.
  *
- * Conformance is enforced by static_asserts in tests/test_concepts.cpp: any
- * runtime API drift becomes a compile error there.
  */
+// The static_asserts of tests/test_concepts.cpp and tests/test_contract.cpp pin every runtime to its
+// concept: a drift of a runtime's API is a compile error there.
 
 #include "damp/backend.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -178,8 +174,8 @@ concept ResetsEstimate = requires(E e, const ColVec<NX, T>& x0, const Matrix<NX,
  * The filter says whether it runs (valid(): false for a failed design, or a model, noise, or P₀
  * that cannot run, and an invalid filter changes nothing), reports its last update
  * (last_status()), carries its estimate and covariance (state(), covariance()), takes the input
- * applied now in its time update (predict(u)), and restarts with reset(x0, P0), or forgets the held
- * input and status with reset(). Its measurement update returns nothing, and last_status() says
+ * applied now in its time update (predict(u)), and restarts with reset(x0, P0), or returns to its
+ * start with reset(). Its measurement update returns nothing, and last_status() says
  * whether the reading was taken; its shape is the filter's own (update(y) and update(y, C, R) on KalmanFilter, update(h, y, R)
  * with a Measurement h on the EKF and UKF), so tests/test_contract.cpp checks it per filter.
  *

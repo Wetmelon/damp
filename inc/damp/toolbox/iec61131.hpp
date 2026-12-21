@@ -126,8 +126,7 @@ struct R_TRIG {
      * @return Edge detected
      */
     constexpr bool operator()(bool CLK_input) {
-        Q = CLK_input && !CLK;
-        CLK = CLK_input;
+        Q = detail::rising_edge(CLK, CLK_input);
         return Q;
     }
 
@@ -159,8 +158,7 @@ struct F_TRIG {
      * @return Edge detected
      */
     constexpr bool operator()(bool CLK_input) {
-        Q = !CLK_input && CLK;
-        CLK = CLK_input;
+        Q = detail::falling_edge(CLK, CLK_input);
         return Q;
     }
 
@@ -190,16 +188,7 @@ public:
      * @param dt Time step
      * @return Timer output
      */
-    constexpr bool operator()(bool IN, T dt) {
-        if (IN) {
-            ET = detail::timer_advance(ET, dt, PT); // saturates exactly at PT
-            Q = (ET >= PT);
-        } else {
-            ET = 0;
-            Q = false;
-        }
-        return Q;
-    }
+    constexpr bool operator()(bool IN, T dt) { return detail::on_delay_step(IN, dt, PT, ET, Q); }
 
     /** @brief Clears the output and the elapsed time. */
     constexpr void reset() {
@@ -228,16 +217,7 @@ public:
      * @param dt Time step
      * @return Timer output
      */
-    constexpr bool operator()(bool IN, T dt) {
-        if (IN) {
-            ET = 0;
-            Q = true;
-        } else if (Q) {
-            ET = detail::timer_advance(ET, dt, PT); // saturates exactly at PT
-            Q = (ET < PT);
-        }
-        return Q;
-    }
+    constexpr bool operator()(bool IN, T dt) { return detail::off_delay_step(IN, dt, PT, ET, Q); }
 
     /** @brief Clears the output and the elapsed time. */
     constexpr void reset() {
@@ -249,7 +229,9 @@ public:
 /**
  * @brief Generates a pulse of a preset duration on a rising edge of its input (the TP pulse timer).
  *
- * The pulse is not retriggerable: while it runs, the input is ignored.
+ * The pulse is not retriggerable: while it runs, the input is ignored. ET holds PT
+ * while IN stays true after the pulse, and returns to 0 once IN is false. It is
+ * `PulseTimer`'s step.
  */
 template<typename T = float>
 class TP {
@@ -264,26 +246,7 @@ public:
      * @param dt Time step
      * @return Timer output
      */
-    constexpr bool operator()(bool IN, T dt) {
-        // Start a pulse on a rising edge while idle. The pulse is
-        // non-retriggerable: once running (Q true) IN is ignored until PT
-        // elapses. A rising edge implies IN was low on the previous call, so
-        // any finished pulse has been released and may re-arm.
-        if (IN && !prev_IN && !Q) {
-            Q = true;
-            ET = T{0};
-        }
-
-        if (Q) {
-            ET = detail::timer_advance(ET, dt, PT); // saturates exactly at PT
-            Q = (ET < PT);
-        } else if (!IN) {
-            ET = T{0}; // input released after the pulse -> ET returns to 0 (idle)
-        }
-
-        prev_IN = IN;
-        return Q;
-    }
+    constexpr bool operator()(bool IN, T dt) { return detail::pulse_step(IN, dt, PT, ET, Q, prev_IN); }
 
     /** @brief Clears the output, the elapsed time, and the remembered input. */
     constexpr void reset() {
@@ -316,12 +279,12 @@ public:
      * @return Counter output
      */
     constexpr bool operator()(bool CU_input, bool R) {
+        const bool cu_edge = detail::rising_edge(CU, CU_input);
         if (R) {
             CV = 0;
-        } else if (CU_input && !CU && CV < damp::numeric_limits<T>::max()) {
-            ++CV; // rising edge on CU, saturating at the type max (no overflow)
+        } else if (cu_edge && CV < damp::numeric_limits<T>::max()) {
+            ++CV; // saturating at the type max (no overflow)
         }
-        CU = CU_input;
         Q = (CV >= PV); // per IEC, Q is evaluated every invocation
         return Q;
     }
@@ -354,12 +317,12 @@ public:
      * @return Counter output
      */
     constexpr bool operator()(bool CD_input, bool LD) {
+        const bool cd_edge = detail::rising_edge(CD, CD_input);
         if (LD) {
             CV = PV;
-        } else if (CD_input && !CD && CV > 0) {
-            --CV; // rising edge on CD, floored at 0 (PVmin); no unsigned wrap
+        } else if (cd_edge && CV > 0) {
+            --CV; // floored at 0 (PVmin); no unsigned wrap
         }
-        CD = CD_input;
         Q = (CV == 0); // per IEC, Q := (CV <= 0) evaluated every invocation
         return Q;
     }
@@ -396,8 +359,8 @@ public:
      * @param LD Load input
      */
     constexpr void operator()(bool CU_input, bool CD_input, bool R, bool LD) {
-        const bool cu_edge = CU_input && !CU; // rising edge on CU
-        const bool cd_edge = CD_input && !CD; // rising edge on CD
+        const bool cu_edge = detail::rising_edge(CU, CU_input);
+        const bool cd_edge = detail::rising_edge(CD, CD_input);
 
         if (R) {
             CV = 0;
@@ -413,8 +376,6 @@ public:
             }
         }
 
-        CU = CU_input;
-        CD = CD_input;
         QU = (CV >= PV); // per IEC, outputs are evaluated every invocation
         QD = (CV == 0);
     }
@@ -444,10 +405,9 @@ struct DFF {
      * @return Stored output Q.
      */
     constexpr bool operator()(bool D, bool CLK_input) {
-        if (CLK_input && !CLK) { // rising edge
+        if (detail::rising_edge(CLK, CLK_input)) {
             Q = D;
         }
-        CLK = CLK_input;
         return Q;
     }
 
@@ -500,10 +460,7 @@ struct TFF {
      * @return Output Q.
      */
     constexpr bool operator()(bool T_input) {
-        if (T_input && !T) { // rising edge
-            Q = !Q;
-        }
-        T = T_input;
+        Q = (Q != detail::rising_edge(T, T_input));
         return Q;
     }
 

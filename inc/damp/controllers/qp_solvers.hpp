@@ -47,17 +47,14 @@ namespace damp {
  * then holds both sides of every limit as rows of their own, which the default does not need.
  *
  * A solver of your own has the same call, `solver(H, f, A, b, max_iterations)`, and returns a
- * `design::QPResult`. Its rows @f$ A x \le b @f$ are the law's limits, the upper side of each one and
- * then the lower side of each one. The law forms `A` once, when it is built. A solver that keeps state
- * sized on the QP puts the class that holds it in a member template `On<NV, NI, T>`, as `AdmmSolver`
- * does. The law sizes it, and its `qp_solver()` gives access to it.
+ * `QPResult`: the Solver section of `MPC` says how the law calls it.
  *
  * @see design::solve_qp(), WarmStartActiveSetSolver, AdmmSolver, InteriorPointSolver
  */
 struct ActiveSetSolver {
-    /** @brief Solves the QP of H, f, A, and b, and returns its `design::QPResult`. */
+    /** @brief Solves the QP of H, f, A, and b, and returns its `QPResult`. */
     template<size_t NV, size_t NI, typename T>
-    [[nodiscard]] constexpr design::QPResult<NV, NI, T> operator()(
+    constexpr QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
         const ColVec<NV, T>&     f,
         const Matrix<NI, NV, T>& A,
@@ -105,8 +102,8 @@ struct ActiveSetSolver {
  *
  * | Member | What it is |
  * | --- | --- |
- * | solver(H, f, A, b, max_iterations) | solves on rows `A x ≤ b`, and returns a `design::QPResult` with a multiplier per row |
- * | solve_active_set(H, f, rows, b, max_iterations) | solves on two-sided rows, `l ≤ aᵀx ≤ u` (`design::TwoSidedRows` and a `Bounds`), and returns the active sides and their multipliers (`design::ActiveSetResult`) |
+ * | solver(H, f, A, b, max_iterations) | solves on rows `A x ≤ b`, and returns a `QPResult` with a multiplier per row |
+ * | solve_active_set(H, f, rows, b, max_iterations) | solves on two-sided rows, `l ≤ aᵀx ≤ u` (`TwoSidedRows` and a `Bounds`), and returns the active sides and their multipliers (`ActiveSetResult`) |
  * | prepare(H, rows) | factors H and reads the rows before the first solve; false when H does not factor |
  * | reset() | forgets the last active set, the factor, and the rows; call it when H or A changes |
  *
@@ -149,14 +146,14 @@ public:
     constexpr On() = default;
 
     /** @brief Solves on rows aᵀx ≤ b, and returns a multiplier per row (the policies' call shape). */
-    [[nodiscard]] constexpr design::QPResult<NV, NI, T> operator()(
+    constexpr QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
         const ColVec<NV, T>&     f,
         const Matrix<NI, NV, T>& A,
         const ColVec<NI, T>&     b,
         size_t                   max_iterations
     ) {
-        return solve(H, f, detail::QPSides<NV, NI, T, false>{.A = A, .upper = b}, max_iterations).template dense<NI>();
+        return solve(H, f, detail::QPSides<NV, NI, T, detail::Sided::one>{.A = A, .upper = b}, max_iterations).template dense<NI>();
     }
 
     /**
@@ -166,12 +163,12 @@ public:
      * Side i is the upper one of row i and NI + i its lower one (dense<2 * NI>() gives a multiplier per
      * side). The sides with a positive multiplier start the next call.
      */
-    [[nodiscard]] constexpr design::ActiveSetResult<NV, KMAX, T> solve_active_set(
-        const Matrix<NV, NV, T>&               H,
-        const ColVec<NV, T>&                   f,
-        const design::TwoSidedRows<NV, NI, T>& rows,
-        const Bounds<NI, T>&                   b,
-        size_t                                 max_iterations
+    constexpr ActiveSetResult<NV, KMAX, T> solve_active_set(
+        const Matrix<NV, NV, T>&       H,
+        const ColVec<NV, T>&           f,
+        const TwoSidedRows<NV, NI, T>& rows,
+        const Bounds<NI, T>&           b,
+        size_t                         max_iterations
     ) {
         return solve(H, f, detail::two_sided(rows, b), max_iterations);
     }
@@ -240,20 +237,21 @@ private:
  *
  * An `AdmmSolver` needs its settings in the scalar of its law:
  * `AdmmSolver{AdmmSettings<float>{.rho = 0.5F}}` for a `float` one. A setting that is NaN or ±Inf
- * refuses every solve (`design::QPStatus::NonFinite`), and so does one out of its range below
- * (`design::QPStatus::Refused`).
+ * refuses every solve (`QPStatus::NonFinite`), and so does one out of its range below
+ * (`QPStatus::Refused`).
  *
  * @tparam T Scalar type of the solve (`float` or `double`)
  */
 template<typename T = double>
 struct AdmmSettings {
-    T      rho{static_cast<T>(0.1)};             ///< Penalty ρ on the constraints, > 0 (default 0.1). The solve adapts it from here, unless adapt_every is 0
+    T      rho{static_cast<T>(0.1)};             ///< Penalty ρ on the constraints, > 0 (default 0.1). The solve adapts it from here, unless adapt_rho is false
     T      sigma{static_cast<T>(1.0e-6)};        ///< Regularization σ added to H, > 0 (default 1e-6)
     T      alpha{static_cast<T>(1.6)};           ///< Over-relaxation α, above 0 and below 2 (default 1.6)
     T      eps_abs{damp::sqrt(eps<T>())};        ///< Absolute tolerance on both residuals, ≥ 0 (default √ε)
     T      eps_rel{damp::sqrt(eps<T>())};        ///< Tolerance on both residuals relative to the size of their terms, ≥ 0 (default √ε)
     T      eps_infeasible{damp::sqrt(eps<T>())}; ///< Tolerance of the certificates that a problem is infeasible or unbounded, relative to the size of their terms, ≥ 0 (default √ε)
-    size_t adapt_every{25};                      ///< Iterations between updates of ρ (default 25); 0 keeps rho as given
+    size_t adapt_every{25};                      ///< Iterations between updates of ρ, ≥ 1 (default 25)
+    bool   adapt_rho{true};                      ///< Whether the solve adapts ρ every adapt_every iterations; false keeps rho as given (default true)
 };
 
 /** @brief No settings given: AdmmSettings' defaults in the scalar of the QP solved (`AdmmSolver{}`). */
@@ -289,7 +287,7 @@ struct AdmmSettings<void> {};
  *
  * | Member | What it is |
  * | --- | --- |
- * | solver(H, f, A, b, max_iterations) | solves on rows `A x ≤ b`, and returns a `design::QPResult` with a multiplier per row |
+ * | solver(H, f, A, b, max_iterations) | solves on rows `A x ≤ b`, and returns a `QPResult` with a multiplier per row |
  * | reset() | forgets the last solution, the penalty ρ it adapted, and the factor; call it when H or A changes |
  *
  * @tparam S Scalar type of the settings, deduced from them; `void` for the defaults
@@ -420,8 +418,8 @@ public:
         const T alpha = settings_.alpha;
         size_t  until_adapt = settings_.adapt_every;
 
-        size_t           it = 0;
-        design::QPStatus status = design::QPStatus::MaxIterations;
+        size_t   it = 0;
+        QPStatus status = QPStatus::MaxIterations;
         for (; it < max_iterations; ++it) {
             const T rho = rho_;
             // x̃ = K⁻¹(σx − f + Aᵀ(ρz − y))
@@ -499,19 +497,19 @@ public:
             const T eps_prim = settings_.eps_abs + settings_.eps_rel * scale_prim;
             const T eps_dual = settings_.eps_abs + settings_.eps_rel * scale_dual;
             if (!damp::isfinite(r_sum)) {
-                status = design::QPStatus::NonFinite; // a non-finite H, f, A, or b
+                status = QPStatus::NonFinite; // a non-finite H, f, A, or b
             } else if (r_prim <= eps_prim && r_dual <= eps_dual) {
-                status = design::QPStatus::Success;
+                status = QPStatus::Success;
             } else if (primal_infeasible(A, b, dy)) {
-                status = design::QPStatus::Infeasible;
+                status = QPStatus::Infeasible;
             } else if (dual_infeasible(H, f, A, b, dx)) {
-                status = design::QPStatus::Unbounded;
+                status = QPStatus::Unbounded;
             }
-            if (status != design::QPStatus::MaxIterations) {
+            if (status != QPStatus::MaxIterations) {
                 ++it;
                 break;
             }
-            if (until_adapt > 0 && --until_adapt == 0) {
+            if (settings_.adapt_rho && --until_adapt == 0) {
                 until_adapt = settings_.adapt_every;
                 balance_penalty(H, A, r_prim * scale_dual, r_dual * scale_prim);
             }
@@ -519,8 +517,8 @@ public:
 
         result.iterations = it;
         result.status = status;
-        result.success = (status == design::QPStatus::Success);
-        if (status == design::QPStatus::NonFinite) {
+        result.success = (status == QPStatus::Success);
+        if (status == QPStatus::NonFinite) {
             reset(); // non-finite iterates are no warm start, and no solution: x, λ, and the objective zero
             return result;
         }
@@ -537,7 +535,7 @@ public:
             obj += x_(r) * (static_cast<T>(0.5) * hx + f(r));
         }
         result.objective = obj;
-        if (status == design::QPStatus::Infeasible || status == design::QPStatus::Unbounded) {
+        if (status == QPStatus::Infeasible || status == QPStatus::Unbounded) {
             reset(); // diverging iterates, and the ρ they led to, are no start for the next call
         }
         return result;
@@ -573,7 +571,7 @@ private:
         }
         L_ = L_opt.value();
         rho_ = rho;
-        return design::QPStatus::Success;
+        return QPStatus::Success;
     }
 
     /** @brief ρ·√(@p primal / @p dual), the relative residuals' ratio cross-multiplied, inside OSQP's [10⁻⁶, 10⁶], where that moves ρ fivefold or more. */
@@ -607,7 +605,7 @@ private:
      * negative, each relative to the terms that form it. The O(NI) support test runs first.
      */
     [[nodiscard]] constexpr bool primal_infeasible(const Matrix<NI, NV, T>& A, const ColVec<NI, T>& b, const ColVec<NI, T>& dy) const {
-        constexpr T   skip_threshold = design::unbounded_bound<T>() / T{4};
+        constexpr T   skip_threshold = unbounded_bound<T>() / T{4};
         const T       tol = settings_.eps_infeasible;
         ColVec<NI, T> y_hat{};
         T             support = T{0};
@@ -651,7 +649,7 @@ private:
     [[nodiscard]] constexpr bool dual_infeasible(
         const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const Matrix<NI, NV, T>& A, const ColVec<NI, T>& b, const ColVec<NV, T>& dx
     ) const {
-        constexpr T skip_threshold = design::unbounded_bound<T>() / T{4};
+        constexpr T skip_threshold = unbounded_bound<T>() / T{4};
         const T     tol = settings_.eps_infeasible;
         T           descent = T{0};
         T           descent_scale = T{0};
@@ -730,9 +728,9 @@ private:
  * @see design::solve_qp_interior_point(), WarmStartActiveSetSolver, AdmmSolver
  */
 struct InteriorPointSolver {
-    /** @brief Solves the QP of H, f, A, and b in at most 50 Newton steps, and returns its `design::QPResult`. */
+    /** @brief Solves the QP of H, f, A, and b in at most 50 Newton steps, and returns its `QPResult`. */
     template<size_t NV, size_t NI, typename T>
-    [[nodiscard]] constexpr design::QPResult<NV, NI, T> operator()(
+    constexpr QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
         const ColVec<NV, T>&     f,
         const Matrix<NI, NV, T>& A,
@@ -744,6 +742,14 @@ struct InteriorPointSolver {
 };
 
 namespace detail {
+
+/**
+ * @brief Whether the policy @p Policy factors H alone, so that every solve fails where H does not factor in
+ *        its scalar: the active set and the interior point do, ADMM factors H + σI + ρAᵀA, and a policy of
+ *        the user's is not assumed to
+ */
+template<typename Policy>
+inline constexpr bool factors_hessian_alone = damp::is_same_v<Policy, ActiveSetSolver> || damp::is_same_v<Policy, InteriorPointSolver>;
 
 /** @brief The solver of @p Policy on @p NV variables and @p N rows: its On, or itself where it has none. */
 template<typename Policy, size_t NV, size_t N, typename T>

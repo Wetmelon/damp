@@ -130,7 +130,7 @@ inline void singular() noexcept {
     refuse_failed_design();
 }
 
-/** @brief Refused: the weights are inconsistent (Q / R not symmetric, Q not PSD, R not PD, …), or the model has a non-finite entry. */
+/** @brief Refused: the weights are inconsistent (Q / R not symmetric, Q not PSD, R not PD, …), or one is not finite. */
 inline void bad_weights() noexcept {
     refuse_failed_design();
 }
@@ -157,13 +157,17 @@ inline void invalid_parameter() noexcept {
 }
 
 /**
- * @brief Refused: a list of outputs is out of range or lists one twice, or the .outputs of an IntegralAction and of a disturbance model do not share out the tracked outputs.
+ * @brief Refused: a list of indices holds one past what it indexes or one twice, or two lists do not share out the tracked outputs.
  *
- * Beside a TrackedOutputs each of the two lists outputs the TrackedOutputs beside it lists (every output without one), none listed by
- * both, and an IntegralAction that integrates every tracked output lists them in the
- * TrackedOutputs' order, or leaves .outputs out.
+ * A TrackedOutputs, InnerOutputs, OuterOutputs, DrivenReferences, FixedStates, FixedInputs, a limit's .states or
+ * .outputs, an .outputs, and an IntegralAction's .paired_inputs each list indices into the plant's
+ * outputs, states, or inputs. Beside a TrackedOutputs each of the .outputs of an IntegralAction and of a
+ * disturbance model lists outputs the TrackedOutputs beside it lists (every output without one), none
+ * listed by both, and an IntegralAction that integrates every tracked output lists them in the
+ * TrackedOutputs' order, or leaves .outputs out. An IntegralAction pairs each integrator with an input it
+ * moves.
  */
-inline void bad_output_lists() noexcept {
+inline void bad_index_lists() noexcept {
     refuse_failed_design();
 }
 
@@ -189,6 +193,11 @@ inline void not_at_rest() noexcept {
  * linearizes about the origin as a point, and its law subtracts that output.
  */
 inline void output_offset() noexcept {
+    refuse_failed_design();
+}
+
+/** @brief Refused: an entry of the model is NaN or ±Inf (A, B, C, D, G, H, a disturbance's channels, or a nonlinear model at the point). */
+inline void non_finite_model() noexcept {
     refuse_failed_design();
 }
 
@@ -226,14 +235,17 @@ constexpr void refuse_failed_design(design::DesignStatus status) noexcept {
         case design::DesignStatus::invalid_parameter:
             design_refused::invalid_parameter();
             return;
-        case design::DesignStatus::bad_output_lists:
-            design_refused::bad_output_lists();
+        case design::DesignStatus::bad_index_lists:
+            design_refused::bad_index_lists();
             return;
         case design::DesignStatus::not_at_rest:
             design_refused::not_at_rest();
             return;
         case design::DesignStatus::output_offset:
             design_refused::output_offset();
+            return;
+        case design::DesignStatus::non_finite_model:
+            design_refused::non_finite_model();
             return;
         case design::DesignStatus::ok:
         default:

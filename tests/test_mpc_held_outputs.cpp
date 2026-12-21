@@ -121,7 +121,7 @@ TEST_SUITE("MPC held outputs") {
         CHECK(law.disturbance_estimate()(0) == doctest::Approx(w).epsilon(1e-6)); // the load found
         CHECK(law.applied() == doctest::Approx(t(2)).epsilon(1e-6));              // and the input the target's
         CHECK(law.input_target() == doctest::Approx(t(2)).epsilon(1e-6));         // Ru's anchor, followed
-        CHECK(law.last_qp_status() == design::QPStatus::Success);
+        CHECK(law.last_qp_status() == QPStatus::Success);
     }
 
     TEST_CASE("Ru measures the input from the target's: no offset by default; set_input_target's leaves one, clear_input_target returns") {
@@ -288,7 +288,7 @@ TEST_SUITE("MPC held outputs") {
         REQUIRE(every.success);
         REQUIRE(listed.success);
         CHECK(same_map(every.target.target_y_ref, listed.target.target_y_ref));
-        CHECK(design::mpc<10, 4>(*kTwoInputs, design::MPCCost{}, design::TrackedOutputs{{1, 0}}).status == design::DesignStatus::bad_output_lists);
+        CHECK(design::mpc<10, 4>(*kTwoInputs, design::MPCCost{}, design::TrackedOutputs{{1, 0}}).status == design::DesignStatus::bad_index_lists);
         CHECK(design::state_feedback(*kTwoInputs, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = Matrix<2, 2>::identity()}, design::TrackedOutputs{{1, 0}}).success); // an LQ law has no QP to read r
     }
 
@@ -383,12 +383,12 @@ TEST_SUITE("MPC held outputs") {
     }
 
     TEST_CASE("a held output past the plant's or listed twice is refused, as a disturbance model's is") {
-        CHECK(design::mpc<10, 4>(*kLags, both_weighed(), design::TrackedOutputs{{2}}).status == design::DesignStatus::bad_output_lists);
-        CHECK(design::mpc<10, 4>(*kTwoInputs, design::MPCCost{}, design::TrackedOutputs{{1, 1}}).status == design::DesignStatus::bad_output_lists); // two listed: a plant with two inputs
+        CHECK(design::mpc<10, 4>(*kLags, both_weighed(), design::TrackedOutputs{{2}}).status == design::DesignStatus::bad_index_lists);
+        CHECK(design::mpc<10, 4>(*kTwoInputs, design::MPCCost{}, design::TrackedOutputs{{1, 1}}).status == design::DesignStatus::bad_index_lists); // two listed: a plant with two inputs
         const design::KalmanNoise noise{.Q = Matrix<2, 2>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 1e-6};
-        CHECK(design::mpc<10, 4>(kNoisyLags, both_weighed(), noise, design::TrackedOutputs{{3}}).status == design::DesignStatus::bad_output_lists);
+        CHECK(design::mpc<10, 4>(kNoisyLags, both_weighed(), noise, design::TrackedOutputs{{3}}).status == design::DesignStatus::bad_index_lists);
         const design::KalmanNoise load{.Q = Matrix<2, 2>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 1e-6};
-        CHECK(design::mpc<10, 4>(kNoisyLags, both_weighed(), load, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {2}, .walk = 1e-2}).status == design::DesignStatus::bad_output_lists);
+        CHECK(design::mpc<10, 4>(kNoisyLags, both_weighed(), load, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {2}, .walk = 1e-2}).status == design::DesignStatus::bad_index_lists);
         //! A refused design still deploys and holds its input.
         MPC refused{design::mpc<10, 4>(*kLags, both_weighed(), design::TrackedOutputs{{2}})};
         CHECK_FALSE(refused.valid());

@@ -26,6 +26,9 @@
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
+#include "damp/design/inner_ticks.hpp" // IWYU pragma: export
+#include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
@@ -49,6 +52,34 @@ namespace damp {
  * float u = cascade.step(speed_ref, speed, current);
  * @endcode
  *
+ * @par An outer loop slower than the inner one
+ * Built with `design::InnerTicks{N}`, the cascade runs its outer law on one tick in N, and the
+ * inner law on every tick, on the outer command held in between: `step` is called at the inner
+ * law's rate. It is the timing `design::close_loop` models with the same option, so an outer law
+ * designed on that closed loop runs as it was designed. The outer design takes the closed inner
+ * loop as its plant, discrete at the outer period, in the form of `design::pid` without `Ts`:
+ * @code
+ * // A DC motor, v to [i; ω]: its current loop at 10 kHz, and its speed loop at 1 kHz on it
+ * constexpr double     kTs = 1e-4; // the current loop's period
+ * constexpr StateSpace kMotor{
+ *     .A = Matrix{{-500.0, -50.0}, {100.0, -2.0}},
+ *     .B = Matrix{{1000.0}, {0.0}},
+ *     .C = Matrix{{1.0, 0.0}, {0.0, 1.0}},
+ * };
+ * static constexpr auto kCurrent = design::pid(design::Parallel{.Kp = 3.0, .Ki = 1500.0}, kTs);
+ * // The closed current loop, i held at its reference and ω read, sampled at one tick in 10
+ * static constexpr auto kInner = design::close_loop(kMotor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1},
+ *                                                   design::InnerTicks{10});
+ * static constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 300.0, .mode = PIDMode::PI}); // at 1 ms
+ * static constinit Cascade<Law<kSpeed, float>, Law<kCurrent, float>> cascade{design::InnerTicks{10}};
+ * // each tick of the current loop: v = cascade.step(w_ref, w, i);
+ * @endcode
+ * Where both laws report a `sample_time()`, the outer law's must be N times the inner law's, to a
+ * few ulps, and without `InnerTicks` the same as the inner law's: otherwise `valid()` is false, and a
+ * cascade built under constant evaluation does not compile. So does N = 0. The first `step` after construction or `reset()` runs the outer law, and
+ * `track` keeps the count as `step` does. A tick that runs the outer law costs it; the others cost
+ * the inner law alone.
+ *
  * @par Limits and anti-windup
  * The cascade's command is the inner law's, so its limits are too: `limits()` and `set_limits()`
  * forward to the inner law. The outer law's limits bound the inner reference (a current command, a
@@ -56,7 +87,8 @@ namespace damp {
  *
  * While the inner command is clamped, the inner loop cannot follow its reference. The cascade then
  * tells the outer law that its command was held at the last one the inner loop could follow, and
- * the outer law holds as against a clamp of its own. This happens when the inner law is at its
+ * the outer law holds as against a clamp of its own, once for the outer tick: an outer law with a
+ * tracking time unwinds once for it. This happens when the inner law is at its
  * output limit (`limits().actuator`), when its move is at its move limit (`limits().actuator_rate`
  * times its sample period), and when a clamp is reported with `back_calculate`. An inner law
  * without `limits()` tells only through `back_calculate`.
@@ -76,8 +108,10 @@ namespace damp {
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the cascade clamped the command |
  * | limits(), set_limits(lim) | the inner law's limits; changes them at run time |
  * | last_command(), valid(), reset() | the last command; whether both laws run; resets both |
+ * | inner_ticks() | the inner ticks per outer tick, `design::InnerTicks::per_outer_tick` |
  * | outer(), inner() | the two laws |
  *
+ * @see design::close_loop, which gives the closed inner loop as the plant of the outer design
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: anti-windup by conditional
  *      integration and by tracking, and bumpless transfer
  *
@@ -88,17 +122,71 @@ namespace damp {
 template<typename Outer, typename Inner, typename T = float>
     requires SisoController<Outer, T> && SisoController<Inner, T>
 class Cascade {
-public:
-    /** @brief Constructs a cascade of two default-constructed laws. */
-    constexpr Cascade() = default;
+    // ---- members ------------------------------------------------------------------------
 
-    /** @brief Runs the outer law @p outer around the inner law @p inner. */
+    Outer  outer_{};       ///< The outer law, ticked once per inner_ticks() ticks of the inner
+    Inner  inner_{};       ///< The inner law, which drives the plant every tick
+    T      r_held_{T{0}};  ///< The outer command of the last tick that went out uncut: where a clamp of the inner command holds it
+    T      r_inner_{T{0}}; ///< The outer command of the last tick: the inner law's reference
+    T      u_cmd_{T{0}};   ///< The command the last step() returned, or the input track() recorded
+    T      applied_{T{0}}; ///< The input applied last tick, as the inner law records it: the base of its next move
+    size_t per_outer_{1};  ///< Inner ticks per outer tick (design::InnerTicks)
+    size_t tick_{0};       ///< The inner tick within the outer one: the outer law runs at 0
+    bool   cut_{false};    ///< An inner command of this outer tick was cut off, and the outer law told
+
+public:
+    // ---- constructors -------------------------------------------------------------------
+
+    /**
+     * @brief Constructs a cascade of two default-constructed laws, both on every tick.
+     *
+     * Under constant evaluation, two laws whose periods differ (a `Law<kRes, T>` of each) do not
+     * compile: give the ratio, `design::InnerTicks{N}`. At run time they leave `valid()` false.
+     */
+    constexpr Cascade() { refuse_if_unpaced(); }
+
+    /**
+     * @brief Runs the outer law @p outer around the inner law @p inner, both on every tick.
+     *
+     * Under constant evaluation, two laws whose periods differ do not compile. At run time they
+     * leave `valid()` false.
+     */
     constexpr Cascade(const Outer& outer, const Inner& inner)
-        : outer_(outer), inner_(inner) {}
+        : outer_(outer), inner_(inner) {
+        refuse_if_unpaced();
+    }
+
+    /**
+     * @brief Runs the outer law on one tick in @p ticks of the inner law, both laws default-constructed
+     *        (a `Law<kRes, T>` of each).
+     *
+     * Under constant evaluation, a count of 0 or two laws whose periods are not in that ratio does
+     * not compile. At run time it leaves `valid()` false.
+     */
+    constexpr explicit Cascade(design::InnerTicks ticks)
+        : per_outer_(ticks.per_outer_tick) {
+        refuse_if_unpaced();
+    }
+
+    /**
+     * @brief Runs the outer law @p outer on one tick in @p ticks of the inner law @p inner.
+     *
+     * Under constant evaluation, a count of 0 or two laws whose periods are not in that ratio does
+     * not compile. At run time it leaves `valid()` false.
+     */
+    constexpr Cascade(const Outer& outer, const Inner& inner, design::InnerTicks ticks)
+        : outer_(outer), inner_(inner), per_outer_(ticks.per_outer_tick) {
+        refuse_if_unpaced();
+    }
+
+    // ---- the tick -----------------------------------------------------------------------
 
     /**
      * @brief Runs one tick, the outer law and then the inner law on its command, and returns the
      *        command.
+     *
+     * With `design::InnerTicks{N}`, the outer law runs on one tick in N, and the inner law runs on
+     * its last command in between.
      *
      * @param r       Reference of the outer loop
      * @param y_outer Measurement of the outer loop, such as a position or a voltage
@@ -106,25 +194,27 @@ public:
      * @return The inner law's command
      */
     [[nodiscard]] constexpr T step(T r, T y_outer, T y_inner) {
-        if (!cut_) {
-            r_held_ = r_inner_; // the last tick went out uncut: the inner loop could follow its reference
+        if (outer_tick()) {
+            if (!cut_) {
+                r_held_ = r_inner_; // the last outer tick went out uncut: the inner loop could follow its reference
+            }
+            cut_ = false;
+            r_inner_ = outer_.step(r, y_outer);
         }
         const T from = applied_; // the inner law's move is from the input applied last tick
-        r_inner_ = outer_.step(r, y_outer);
         u_cmd_ = inner_.step(r_inner_, y_inner);
         applied_ = u_cmd_;
-        cut_ = false;
         if constexpr (requires { inner_.limits().actuator.lower(0); }) {
             if constexpr (detail::holds_actuator_limit_v<Inner>) { // a `constexpr` design's Law without an ActuatorLimits: nothing to check
                 const auto lim = inner_.limits().actuator;
-                if (!(lim.lower(0) < u_cmd_ && u_cmd_ < lim.upper(0))) {
+                if (!cut_ && !(lim.lower(0) < u_cmd_ && u_cmd_ < lim.upper(0))) {
                     hold_outer(); // the inner command is on its limit
                 }
             }
         }
-        if constexpr (requires { inner_.actuator_move(); }) {
+        if constexpr (detail::Access::has_actuator_move<Inner>) {
             if constexpr (detail::holds_move_limit_v<Inner>) { // the move a tick, formed where the limit was set; none without an ActuatorRateLimits
-                if (!cut_ && on_move_limit(inner_.actuator_move(), from)) {
+                if (!cut_ && on_move_limit(detail::Access::actuator_move(inner_), from)) {
                     hold_outer(); // the inner command's move is on its limit
                 }
             }
@@ -141,8 +231,8 @@ public:
      * @brief Takes the place of `step` while another source drives the plant, so that the next
      *        command starts from @p u.
      *
-     * The outer law tracks @p y_inner at (@p r, @p y_outer), and the inner law tracks @p u at
-     * (@p y_inner, @p y_inner).
+     * The outer law tracks @p y_inner at (@p r, @p y_outer), on the ticks `step` would run it,
+     * and the inner law tracks @p u at (@p y_inner, @p y_inner).
      *
      * @param u       The input applied to the plant
      * @param r       Reference of the outer loop
@@ -152,7 +242,9 @@ public:
     constexpr void track(T u, T r, T y_outer, T y_inner)
         requires SisoTracking<Outer, T> && SisoTracking<Inner, T>
     {
-        outer_.track(y_inner, r, y_outer);
+        if (outer_tick()) {
+            outer_.track(y_inner, r, y_outer);
+        }
         inner_.track(u, y_inner, y_inner);
         r_held_ = y_inner;
         r_inner_ = y_inner;
@@ -202,10 +294,19 @@ public:
         return inner_.set_limits(lim);
     }
 
-    /** @brief Returns whether both laws run: each one's `valid()`, with a law that has none counted as running. */
-    [[nodiscard]] constexpr bool valid() const { return detail::runs(outer_) && detail::runs(inner_); }
+    // ---- state --------------------------------------------------------------------------
 
-    /** @brief Resets both laws and the last command. */
+    /**
+     * @brief Returns whether both laws run: each one's `valid()`, with a law that has none counted
+     *        as running, and the outer law's period `inner_ticks()` times the inner law's where both
+     *        report one.
+     */
+    [[nodiscard]] constexpr bool valid() const { return detail::runs(outer_) && detail::runs(inner_) && paced(); }
+
+    /** @brief Returns the inner law's ticks per tick of the outer law: 1 without `design::InnerTicks`. */
+    [[nodiscard]] constexpr size_t inner_ticks() const { return per_outer_; }
+
+    /** @brief Resets both laws and the last command; the next `step` runs the outer law. */
     constexpr void reset() {
         outer_.reset();
         inner_.reset();
@@ -227,6 +328,15 @@ public:
     [[nodiscard]] constexpr const Inner& inner() const { return inner_; }
 
 private:
+    // ---- the tick -----------------------------------------------------------------------
+
+    /** @brief Whether this tick runs the outer law, and on to the next tick of the count. */
+    [[nodiscard]] constexpr bool outer_tick() {
+        const bool now = tick_ == 0;
+        tick_ = (tick_ + 1 >= per_outer_) ? size_t{0} : tick_ + 1;
+        return now;
+    }
+
     /** @brief The inner command was cut off this tick: the outer command holds at the last one the inner loop could follow. */
     constexpr void hold_outer() {
         cut_ = true;
@@ -240,18 +350,29 @@ private:
         return move >= moves.upper(0) - tol || move <= moves.lower(0) + tol;
     }
 
-    Outer outer_{};
-    Inner inner_{};
-    T     r_held_{T{0}};  ///< The outer command of the last tick that went out uncut: where a clamp of the inner command holds it
-    T     r_inner_{T{0}}; ///< The outer command of the last tick: the inner law's reference
-    T     u_cmd_{T{0}};   ///< The command the last step() returned, or the input track() recorded
-    T     applied_{T{0}}; ///< The input applied last tick, as the inner law records it: the base of its next move
-    bool  cut_{false};    ///< The last tick's inner command was cut off
-};
+    // ---- the pacing ---------------------------------------------------------------------
 
-/** @brief Names a `Cascade`, of two PI controllers or of any two SISO controllers. */
-template<typename Outer, typename Inner, typename T = float>
-using CascadePPI = Cascade<Outer, Inner, T>;
+    /** @brief Whether the count is at least 1, and, where both laws report a period, the outer one is the count times the inner one, to a few ulps. */
+    [[nodiscard]] constexpr bool paced() const {
+        if (per_outer_ == 0) {
+            return false;
+        }
+        if constexpr (requires(const Outer& o, const Inner& i) { o.sample_time() + i.sample_time(); }) {
+            const T outer = static_cast<T>(outer_.sample_time());
+            const T inner = static_cast<T>(per_outer_) * static_cast<T>(inner_.sample_time());
+            return damp::abs(outer - inner) <= T{4} * eps<T>() * (damp::abs(outer) + damp::abs(inner));
+        } else {
+            return true;
+        }
+    }
+
+    /** @brief A count of 0, or laws whose periods are not in its ratio (1 without InnerTicks), does not compile under constant evaluation. */
+    constexpr void refuse_if_unpaced() const {
+        if (!paced() && damp::is_constant_evaluated()) {
+            detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // constant-evaluated: InnerTicks{0}, or an outer law not at N times the inner law's period
+        }
+    }
+};
 
 /** @brief Names the law of a `SwitchedController` that drives the plant. */
 enum class SwitchMode : uint8_t {

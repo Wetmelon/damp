@@ -26,11 +26,11 @@ constexpr double pi = std::numbers::pi_v<double>;
 
 TEST_SUITE("Excitation Design") {
     TEST_CASE("chirp config validates and converts") {
-        constexpr design::ChirpConfig<double> cfg{
+        constexpr design::ChirpSpec<double> cfg{
             .amplitude = 2.0,
             .f_start_hz = 1.0,
             .f_end_hz = 10.0,
-            .duration_s = 3.0,
+            .duration = 3.0,
             .mode = design::ChirpMode::Linear,
         };
         static_assert(cfg.valid());
@@ -38,18 +38,18 @@ TEST_SUITE("Excitation Design") {
         constexpr auto chirp = design::chirp(cfg);
         static_assert(chirp.success);
 
-        constexpr auto chirp_f = chirp.template as<float>();
+        constexpr auto chirp_f = damp::as<float>(chirp);
         static_assert(chirp_f.success);
-        static_assert(chirp_f.config.amplitude == 2.0f);
-        static_assert(chirp_f.config.mode == design::ChirpMode::Linear);
+        static_assert(chirp_f.spec.amplitude == 2.0f);
+        static_assert(chirp_f.spec.mode == design::ChirpMode::Linear);
     }
 
     TEST_CASE("chirp log mode rejects non-positive endpoints") {
-        constexpr design::ChirpConfig<double> cfg{
+        constexpr design::ChirpSpec<double> cfg{
             .amplitude = 1.0,
             .f_start_hz = 0.0,
             .f_end_hz = 10.0,
-            .duration_s = 1.0,
+            .duration = 1.0,
             .mode = design::ChirpMode::Log,
         };
         static_assert(!cfg.valid());
@@ -59,10 +59,10 @@ TEST_SUITE("Excitation Design") {
     }
 
     TEST_CASE("prbs config reports period") {
-        constexpr design::PRBSConfig<double> cfg{
+        constexpr design::PRBSSpec<double> cfg{
             .amplitude = 1.0,
             .lfsr_order = 5,
-            .clock_period_s = 0.1,
+            .clock_period = 0.1,
             .seed = 0x1u,
         };
         static_assert(cfg.valid());
@@ -73,62 +73,58 @@ TEST_SUITE("Excitation Design") {
     }
 
     TEST_CASE("step train config validates") {
-        constexpr design::StepTrainConfig<double> good{
+        constexpr design::StepTrainSpec<double> good{
             .amplitude = 1.0,
-            .hold_s = 0.1,
+            .hold = 0.1,
             .cycles = 2,
         };
         static_assert(good.valid());
 
-        constexpr design::StepTrainConfig<double> bad{
+        constexpr design::StepTrainSpec<double> bad{
             .amplitude = 1.0,
-            .hold_s = 0.1,
+            .hold = 0.1,
             .cycles = 0,
         };
         static_assert(!bad.valid());
     }
 
     TEST_CASE("ramp config validates") {
-        constexpr design::RampConfig<double> good{
+        constexpr design::RampSpec<double> good{
             .target = -1.0,
             .rate = 2.0,
-            .hold_at_end_s = 0.2,
+            .hold_at_end = 0.2,
         };
         static_assert(good.valid());
 
-        constexpr design::RampConfig<double> bad{
+        constexpr design::RampSpec<double> bad{
             .target = 1.0,
             .rate = 0.0,
-            .hold_at_end_s = 0.2,
+            .hold_at_end = 0.2,
         };
         static_assert(!bad.valid());
     }
 
     TEST_CASE("multi-sine validates and converts") {
-        constexpr design::MultiSineConfig<2, double> cfg{
-            .tones = std::array{
-                design::Tone<double>{1.0, 1.0, 0.0},
-                design::Tone<double>{0.5, 2.0, 0.0},
-            },
-        };
+        constexpr design::MultiSineSpec cfg{.tones = {{.amplitude = 1.0, .freq_hz = 1.0}, {.amplitude = 0.5, .freq_hz = 2.0}}};
+        static_assert(damp::is_same_v<decltype(cfg), const design::MultiSineSpec<2, double>>); // the count from the braces
         static_assert(cfg.valid());
 
         constexpr auto ms = design::multi_sine(cfg);
         static_assert(ms.success);
 
-        constexpr auto ms_f = ms.template as<float>();
-        static_assert(ms_f.config.tones[0].amplitude == 1.0f);
-        static_assert(ms_f.config.tones[1].freq_hz == 2.0f);
+        constexpr auto ms_f = damp::as<float>(ms);
+        static_assert(ms_f.spec.tones[0].amplitude == 1.0f);
+        static_assert(ms_f.spec.tones[1].freq_hz == 2.0f);
     }
 } // TEST_SUITE
 
 TEST_SUITE("Excitation Runtime") {
     TEST_CASE("linear chirp with constant frequency matches sine samples") {
-        constexpr design::ChirpConfig<double> cfg{
+        constexpr design::ChirpSpec<double> cfg{
             .amplitude = 1.0,
             .f_start_hz = 1.0,
             .f_end_hz = 1.0,
-            .duration_s = 1.0,
+            .duration = 1.0,
             .mode = design::ChirpMode::Linear,
         };
         constexpr auto design = design::chirp(cfg, 0.1);
@@ -145,9 +141,9 @@ TEST_SUITE("Excitation Runtime") {
     }
 
     TEST_CASE("step train alternates sign and ends after configured cycles") {
-        constexpr design::StepTrainConfig<double> cfg{
+        constexpr design::StepTrainSpec<double> cfg{
             .amplitude = 2.0,
-            .hold_s = 0.1,
+            .hold = 0.1,
             .cycles = 2,
         };
         constexpr auto    design = design::step_train(cfg, 0.1);
@@ -162,10 +158,10 @@ TEST_SUITE("Excitation Runtime") {
     }
 
     TEST_CASE("ramp follows slew rate and then holds target") {
-        constexpr design::RampConfig<double> cfg{
+        constexpr design::RampSpec<double> cfg{
             .target = -1.0,
             .rate = 2.0,
-            .hold_at_end_s = 0.2,
+            .hold_at_end = 0.2,
         };
         constexpr auto design = design::ramp(cfg, 0.1);
         Ramp<double>   ramp(design);
@@ -178,12 +174,8 @@ TEST_SUITE("Excitation Runtime") {
     }
 
     TEST_CASE("multi-sine sums tones") {
-        constexpr design::MultiSineConfig<2, double> cfg{
-            .tones = std::array{
-                design::Tone<double>{1.0, 1.0, 0.0},
-                design::Tone<double>{0.5, 2.0, 0.0},
-            },
-        };
+        constexpr design::MultiSineSpec cfg{.tones = {{.amplitude = 1.0, .freq_hz = 1.0}, {.amplitude = 0.5, .freq_hz = 2.0}}};
+        static_assert(damp::is_same_v<decltype(cfg), const design::MultiSineSpec<2, double>>); // the count from the braces
         constexpr auto       design = design::multi_sine(cfg, 0.1);
         MultiSine<2, double> ms(design);
 
@@ -193,10 +185,10 @@ TEST_SUITE("Excitation Runtime") {
     }
 
     TEST_CASE("prbs is reproducible and supports time-based sampling") {
-        constexpr design::PRBSConfig<float> cfg{
+        constexpr design::PRBSSpec<float> cfg{
             .amplitude = 1.0f,
             .lfsr_order = 5,
-            .clock_period_s = 0.1f,
+            .clock_period = 0.1f,
             .seed = 0x1u,
         };
         constexpr auto design = design::prbs(cfg, 0.1f);
@@ -210,21 +202,21 @@ TEST_SUITE("Excitation Runtime") {
 
         PRBS<float> seq_t(design);
         for (int i = 0; i < 10; ++i) {
-            const float t = static_cast<float>(i) * cfg.clock_period_s;
+            const float t = static_cast<float>(i) * cfg.clock_period;
             CHECK(seq_t.step(t) == doctest::Approx(seq_b.step(t)));
         }
 
-        CHECK(seq_t.done(static_cast<float>(design.period_bits) * cfg.clock_period_s));
+        CHECK(seq_t.done(static_cast<float>(design.period_bits) * cfg.clock_period));
     }
 
     TEST_CASE("prbs order-5 covers all non-zero states exactly once per period") {
-        constexpr design::PRBSConfig<float> cfg{
+        constexpr design::PRBSSpec<float> cfg{
             .amplitude = 1.0f,
             .lfsr_order = 5,
-            .clock_period_s = 0.1f,
+            .clock_period = 0.1f,
             .seed = 0x1u,
         };
-        constexpr auto design = design::prbs(cfg, cfg.clock_period_s);
+        constexpr auto design = design::prbs(cfg, cfg.clock_period);
 
         PRBS<float>          seq(design);
         std::array<bool, 32> seen{};
@@ -243,10 +235,10 @@ TEST_SUITE("Excitation Runtime") {
     }
 
     TEST_CASE("Log chirp phase matches the closed-form integral") {
-        design::ChirpConfig<double> cfg{};
+        design::ChirpSpec<double> cfg{};
         cfg.f_start_hz = 1.0;
         cfg.f_end_hz = 100.0;
-        cfg.duration_s = 2.0;
+        cfg.duration = 2.0;
         cfg.mode = design::ChirpMode::Log;
         const Chirp<double> c(design::chirp(cfg));
         const double        beta = std::log(100.0) / 2.0;
@@ -256,9 +248,9 @@ TEST_SUITE("Excitation Runtime") {
     }
 
     TEST_CASE("PRBS step(t) at a huge time stays periodic and in range") {
-        design::PRBSConfig<double> cfg{};
+        design::PRBSSpec<double> cfg{};
         cfg.lfsr_order = 5;
-        cfg.clock_period_s = 1.0;
+        cfg.clock_period = 1.0;
         const PRBS<double> p(design::prbs(cfg, 1.0));
         const double       period = 31.0;
         CHECK(p.step(3.0) == p.step(3.0 + period * 1e6));
@@ -272,8 +264,8 @@ TEST_SUITE("Excitation Runtime") {
         CHECK(none.done(0.0F));
         CHECK(none.step() == 0.0F);
         CHECK(none.step(0.5F) == 0.0F);
-        const design::PRBSConfig<float> fast{.amplitude = 1.0F, .lfsr_order = 5, .clock_period_s = 0.01F, .seed = 1u};
-        PRBS<float>                     failed{design::prbs(fast, 0.1F)}; // Ts past the chip: the configuration is sound, the design is not
+        const design::PRBSSpec<float> fast{.amplitude = 1.0F, .lfsr_order = 5, .clock_period = 0.01F, .seed = 1u};
+        PRBS<float>                   failed{design::prbs(fast, 0.1F)}; // Ts past the chip: the configuration is sound, the design is not
         CHECK(failed.done());
         CHECK(failed.step(0.5F) == 0.0F);
         none = PRBS<float>{design::prbs(fast, 0.01F)};
@@ -297,9 +289,9 @@ TEST_SUITE("Excitation Runtime") {
 TEST_SUITE("Excitation Impulse / Step / Schroeder") {
     TEST_CASE("Impulse emits width samples then done") {
         constexpr auto d = design::impulse(
-            design::ImpulseConfig<double>{
+            design::ImpulseSpec<double>{
                 .amplitude = 3.0,
-                .width_s = 2e-3,
+                .width = 2e-3,
             },
             1e-3
         );
@@ -313,10 +305,17 @@ TEST_SUITE("Excitation Impulse / Step / Schroeder") {
         imp.reset();
         CHECK_FALSE(imp.done());
         CHECK(imp.step() == doctest::Approx(3.0));
+
+        // From a design in another scalar, as its siblings: converted, and deduced from the result.
+        Impulse<float> narrow = d;
+        CHECK(narrow.step() == 3.0f);
+        Impulse deduced{d.as<float>()};
+        static_assert(damp::is_same_v<decltype(deduced), Impulse<float>>);
+        CHECK(deduced.step() == 3.0f);
     }
 
     TEST_CASE("Impulse width is a time, rounded to whole samples, at least one") {
-        const auto width = [](double w, double ts) { return design::impulse(design::ImpulseConfig<double>{.width_s = w}, ts); };
+        const auto width = [](double w, double ts) { return design::impulse(design::ImpulseSpec<double>{.width = w}, ts); };
         CHECK(width(3e-3, 1e-3).width_samples == 3); // 3e-3/1e-3 rounds below 3 in double: read as 3
         CHECK(width(3e-3, 0.5e-3).width_samples == 6);
         CHECK(width(1.4e-3, 1e-3).width_samples == 1);
@@ -325,18 +324,18 @@ TEST_SUITE("Excitation Impulse / Step / Schroeder") {
         CHECK(width(0.2e-3, 1e-3).width_samples == 1);
         CHECK(width(-1e-3, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(width(1e-3, 0.0).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::impulse(design::ImpulseConfig<double>{.amplitude = damp::test::runtime_nan<double>()}, 1e-3).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::impulse(design::ImpulseConfig<double>{.width_s = damp::test::runtime_nan<double>()}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::impulse(design::ImpulseSpec<double>{.amplitude = damp::test::runtime_nan<double>()}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::impulse(design::ImpulseSpec<double>{.width = damp::test::runtime_nan<double>()}, 1e-3).status == design::DesignStatus::invalid_parameter);
         const auto f = width(2e-3, 1e-3).as<float>();
         CHECK(f.width_samples == 2);
         CHECK(f.Ts == 1e-3f);
     }
 
     TEST_CASE("timed Step ends after min_hold") {
-        constexpr auto d = design::step(design::StepConfig<double>{
+        constexpr auto d = design::step(design::StepSpec<double>{
                                             .amplitude = 1.5,
-                                            .min_hold_s = 0.1,
-                                            .max_hold_s = 1.0,
+                                            .min_hold = 0.1,
+                                            .max_hold = 1.0,
                                             .settle_rate_tol = 0.0,
                                         },
                                         0.05);
@@ -350,12 +349,12 @@ TEST_SUITE("Excitation Impulse / Step / Schroeder") {
     }
 
     TEST_CASE("Step settle detection ends early when quiet") {
-        auto         d = design::step(design::StepConfig<double>{
+        auto         d = design::step(design::StepSpec<double>{
                                           .amplitude = 1.0,
-                                          .min_hold_s = 0.05,
-                                          .max_hold_s = 5.0,
+                                          .min_hold = 0.05,
+                                          .max_hold = 5.0,
                                           .settle_rate_tol = 0.1,
-                                          .settle_confirm_s = 0.1,
+                                          .confirm_time = 0.1,
                                       },
                                       0.05);
         Step<double> st(d);
@@ -371,7 +370,7 @@ TEST_SUITE("Excitation Impulse / Step / Schroeder") {
     }
 
     TEST_CASE("Schroeder phases: first tone 0, second -2π/N") {
-        design::MultiSineConfig<4, double> cfg{};
+        design::MultiSineSpec<4, double> cfg{};
         for (std::size_t i = 0; i < 4; ++i) {
             cfg.tones[i] = {1.0, 1.0 + static_cast<double>(i), 0.0};
         }
@@ -380,24 +379,24 @@ TEST_SUITE("Excitation Impulse / Step / Schroeder") {
         // n=2: −π * 2 * 1 / 4 = −π/2
         CHECK(cfg.tones[1].phase_rad == doctest::Approx(-0.5 * damp::numbers::pi_v<double>).epsilon(1e-12));
 
-        design::MultiSineConfig<4, double> cfg2{};
+        design::MultiSineSpec<4, double> cfg2{};
         for (std::size_t i = 0; i < 4; ++i) {
             cfg2.tones[i] = {1.0, 1.0 + static_cast<double>(i), 99.0};
         }
         const auto s = design::schroeder_multi_sine(cfg2);
         CHECK(s.success);
-        CHECK(s.config.tones[0].phase_rad == doctest::Approx(0.0));
+        CHECK(s.spec.tones[0].phase_rad == doctest::Approx(0.0));
         // The Schroeder helper carries the step() clock like multi_sine.
         CHECK(design::schroeder_multi_sine(cfg2, 0.01).Ts == 0.01);
         CHECK_FALSE(design::schroeder_multi_sine(cfg2, -0.01).success);
     }
 
     TEST_CASE("the design carries the step() clock; an invalid one is refused") {
-        constexpr design::ChirpConfig<double> cfg{.amplitude = 1.0, .f_start_hz = 1.0, .f_end_hz = 10.0, .duration_s = 1.0};
+        constexpr design::ChirpSpec<double> cfg{.amplitude = 1.0, .f_start_hz = 1.0, .f_end_hz = 10.0, .duration = 1.0};
         static_assert(design::chirp(cfg).success);          // absolute-time step(t) only
         static_assert(design::chirp(cfg, 0.01).Ts == 0.01); // the runtime ticks at 10 ms
         static_assert(!design::chirp(cfg, -0.01).success);
-        constexpr design::PRBSConfig<double> pcfg{.amplitude = 1.0, .lfsr_order = 5, .clock_period_s = 0.1, .seed = 0x1u};
+        constexpr design::PRBSSpec<double> pcfg{.amplitude = 1.0, .lfsr_order = 5, .clock_period = 0.1, .seed = 0x1u};
         static_assert(!design::prbs(pcfg, 0.0).success); // PRBS steps on its clock: Ts > 0
         CHECK(design::prbs(pcfg, 0.1).success);
     }
@@ -405,34 +404,32 @@ TEST_SUITE("Excitation Impulse / Step / Schroeder") {
     TEST_CASE("SteppedSine and Step need a positive Ts") {
         // Neither has an absolute-time step(t): with Ts = 0 their step() never advanced, so a
         // successful design emitted a constant forever and done() never became true.
-        constexpr design::SteppedSineConfig<2, double> scfg{.frequencies_hz = {10.0, 20.0}};
+        constexpr design::SteppedSineSpec scfg{.frequencies_hz = {10.0, 20.0}};
         static_assert(!design::stepped_sine(scfg, 0.0).success);
         static_assert(design::stepped_sine(scfg, 0.001).success);
-        constexpr design::StepConfig<double> stcfg{.amplitude = 1.0, .min_hold_s = 0.1, .max_hold_s = 1.0};
+        constexpr design::StepSpec<double> stcfg{.amplitude = 1.0, .min_hold = 0.1, .max_hold = 1.0};
         static_assert(!design::step(stcfg, 0.0).success);
         static_assert(design::step(stcfg, 0.01).success);
     }
 
     TEST_CASE("designs that know Ts refuse tones at or above Nyquist, and PRBS chips shorter than a sample") {
-        constexpr double                      Ts = 1e-3; // Nyquist 500 Hz
-        constexpr design::ChirpConfig<double> ccfg{.f_start_hz = 10.0, .f_end_hz = 600.0};
+        constexpr double                    Ts = 1e-3; // Nyquist 500 Hz
+        constexpr design::ChirpSpec<double> ccfg{.f_start_hz = 10.0, .f_end_hz = 600.0};
         static_assert(!design::chirp(ccfg, Ts).success);
         static_assert(design::chirp(ccfg).success); // absolute-time step(t) only: no sample rate to alias against
-        static_assert(design::chirp(design::ChirpConfig<double>{.f_start_hz = 10.0, .f_end_hz = 400.0}, Ts).success);
-        constexpr design::MultiSineConfig<2, double> mcfg{
-            .tones = std::array{design::Tone<double>{1.0, 50.0, 0.0}, design::Tone<double>{1.0, 500.0, 0.0}},
-        };
+        static_assert(design::chirp(design::ChirpSpec<double>{.f_start_hz = 10.0, .f_end_hz = 400.0}, Ts).success);
+        constexpr design::MultiSineSpec mcfg{.tones = {{.amplitude = 1.0, .freq_hz = 50.0}, {.amplitude = 1.0, .freq_hz = 500.0}}};
         static_assert(!design::multi_sine(mcfg, Ts).success);
-        static_assert(!design::stepped_sine(design::SteppedSineConfig<2, double>{.frequencies_hz = {50.0, 700.0}}, Ts).success);
-        constexpr design::PRBSConfig<double> pcfg{.amplitude = 1.0, .lfsr_order = 5, .clock_period_s = 0.5e-3, .seed = 0x1u};
+        static_assert(!design::stepped_sine(design::SteppedSineSpec{.frequencies_hz = {50.0, 700.0}}, Ts).success);
+        constexpr design::PRBSSpec<double> pcfg{.amplitude = 1.0, .lfsr_order = 5, .clock_period = 0.5e-3, .seed = 0x1u};
         static_assert(!design::prbs(pcfg, Ts).success);
         static_assert(design::prbs(pcfg, 0.5e-3).success);
     }
 
     TEST_CASE("Chirp emits 0 once the sweep is done") {
         // step(t) used to clamp t to the duration, holding A·sin(φ(T)) as a DC step after the sweep.
-        constexpr design::ChirpConfig<double> cfg{.amplitude = 1.0, .f_start_hz = 1.0, .f_end_hz = 10.0, .duration_s = 1.05};
-        Chirp<double>                         c(design::chirp(cfg, 1e-3));
+        constexpr design::ChirpSpec<double> cfg{.amplitude = 1.0, .f_start_hz = 1.0, .f_end_hz = 10.0, .duration = 1.05};
+        Chirp<double>                       c(design::chirp(cfg, 1e-3));
         while (!c.done()) {
             (void)c.step();
         }
@@ -445,11 +442,11 @@ TEST_SUITE("Excitation Impulse / Step / Schroeder") {
     TEST_CASE("float generators keep time by sample count, not by summing Ts") {
         // t += Ts in float ran 6 ms ahead after 10 s at 10 kHz (MultiSine off by up to 1.67 there) and
         // froze once ulp(t) exceeded 2·Ts.
-        constexpr float                             Ts = 1e-4f;
-        constexpr design::MultiSineConfig<1, float> mcfg{.tones = std::array{design::Tone<float>{1.0f, 50.0f, 0.0f}}};
-        MultiSine<1, float>                         ms(design::multi_sine(mcfg, Ts));
-        Chirp<float>                                c(design::chirp(design::ChirpConfig<float>{.f_start_hz = 50.0f, .f_end_hz = 50.0f, .duration_s = 20.0f}, Ts));
-        double                                      worst = 0.0;
+        constexpr float                 Ts = 1e-4f;
+        constexpr design::MultiSineSpec mcfg{.tones = {design::Tone{.amplitude = 1.0f, .freq_hz = 50.0f}}}; // MultiSineSpec<1, float>
+        MultiSine<1, float>             ms(design::multi_sine(mcfg, Ts));
+        Chirp<float>                    c(design::chirp(design::ChirpSpec<float>{.f_start_hz = 50.0f, .f_end_hz = 50.0f, .duration = 20.0f}, Ts));
+        double                          worst = 0.0;
         for (std::size_t k = 0; k < 100000; ++k) {
             const double exact = std::sin(2.0 * pi * 50.0 * static_cast<double>(k) * 1e-4);
             worst = std::fmax(worst, std::fabs(static_cast<double>(ms.step()) - exact));

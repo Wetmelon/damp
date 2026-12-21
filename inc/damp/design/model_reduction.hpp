@@ -339,10 +339,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 square_root_balance_factors(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
     SquareRootBalance<NX, NU, NY, T> out{};
     static_assert(NX > 0, "square_root_balance_factors requires NX > 0");
-    const auto finite = [](T v) { return damp::isfinite(v); };
-    if (!mat::all_of(sys.A, finite) || !mat::all_of(sys.B, finite) || !mat::all_of(sys.C, finite) || !mat::all_of(sys.D, finite)
-        || !mat::all_of(sys.G, finite) || !mat::all_of(sys.H, finite)) {
-        out.status = DesignStatus::bad_weights;
+    if (!finite_model(sys)) {
+        out.status = DesignStatus::non_finite_model;
         return out;
     }
     if (!sys.is_discrete() && !sys.is_continuous()) {
@@ -471,7 +469,7 @@ template<size_t NX, typename T>
  *         singular values, and the transform.
  *
  * @par Errors
- * - `bad_weights`: an entry of the model is not finite.
+ * - `non_finite_model`: an entry of the model is not finite.
  * - `invalid_sample_time`: `sys.Ts` is negative or not finite.
  * - `not_converged`: the model is not stable, or its Schur reduction or the SVD did not converge.
  * - `singular`: the smallest Hankel singular value is lost to the roundoff of the largest,
@@ -587,7 +585,7 @@ hankel_singular_values(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
  *         information.
  *
  * @par Errors
- * - `bad_weights`: an entry of the model is not finite.
+ * - `non_finite_model`: an entry of the model is not finite.
  * - `invalid_sample_time`: `sys.Ts` is negative or not finite.
  * - `not_converged`: the model is not stable, or its Schur reduction or the SVD did not converge.
  * - `singular`: the Hankel singular value of a state the method needs is lost to the roundoff of the

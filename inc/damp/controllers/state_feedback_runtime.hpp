@@ -87,7 +87,9 @@ namespace damp {
  *
  * With one input (`NU = 1`) the command is a number of type `T`, as on a SISO law, and so is what
  * `applied()` returns. `u`, `u_ref`, `u_sat`, `u_ff`, and a one-entry `y_ref`, `d`, or `m` take a
- * number too. With more inputs the command is a `ColVec<NU, T>`.
+ * number too. With more inputs the command is a `ColVec<NU, T>`. The law names these types:
+ * `Command` is the command, `State` is `x_ref`, a `ColVec` of the plant's states, and `Measurement` is
+ * `m`, the plant's state on a law that measures it, else the readings `y` of its estimator.
  *
  * @par Reference
  * A regulator takes no `y_ref`. It drives the state to 0, or to the operating point of a design

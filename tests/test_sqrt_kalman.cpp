@@ -17,7 +17,6 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp" // IWYU pragma: keep (defines Law<kRes, T>::Recursive)
@@ -30,6 +29,7 @@
 #include "damp/matrix/pattern_matrix.hpp"
 #include "damp/matrix/solve.hpp"
 #include "damp/systems/discretization.hpp"
+#include "damp/systems/model_concepts.hpp"
 #include "damp/systems/state_space.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
@@ -761,17 +761,21 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
     }
 
     TEST_CASE_TEMPLATE("a reading that cannot be used returns false and leaves the estimate and the factor bit for bit", T, float, double) {
-        const auto                     sys = chain_model<T>();
-        KalmanFilter<3, 1, 1, T, 3, 1> kf{sys, {.Q = chain_process_noise<T>(), .R = static_cast<T>(0.04)}, {}, Matrix<3, 3, T>::identity()};
+        const auto                                                sys = chain_model<T>();
+        KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> kf{sys, {.Q = chain_process_noise<T>(), .R = static_cast<T>(0.04)}, {}, Matrix<3, 3, T>::identity()};
         for (int k = 0; k < 5; ++k) {
             kf.predict(ColVec<1, T>{static_cast<T>(0.3)});
             kf.update(ColVec<1, T>{static_cast<T>(0.1 * k)});
             REQUIRE(kf.last_status() == UpdateStatus::ok);
         }
-        const ColVec<3, T>    x_before = kf.state();
-        const Matrix<3, 3, T> S_before = kf.covariance_factor();
-        const auto            untouched = [&] { return same_bits(kf.state(), x_before) && same_bits(kf.covariance_factor(), S_before); };
-        const auto            fresh = [&kf] { kf.reset(); }; // the last status back to ok, the estimate and the factor kept: each refusal below must write its own
+        ColVec<3, T>    x_before = kf.state();
+        Matrix<3, 3, T> S_before = kf.covariance_factor();
+        const auto      untouched = [&] { return same_bits(kf.state(), x_before) && same_bits(kf.covariance_factor(), S_before); };
+        const auto      fresh = [&] { // the last status back to ok, the filter at its start: each refusal below must write its own status, and leave the start as it is
+            kf.reset();
+            x_before = kf.state();
+            S_before = kf.covariance_factor();
+        };
 
         const Matrix<1, 3, T> C1{{T{1}, T{0}, static_cast<T>(0.5)}};
         const ColVec<1, T>    y1{static_cast<T>(0.4)};

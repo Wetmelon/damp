@@ -164,6 +164,22 @@ template<typename M, NoiseField F>
     return M{};
 }
 
+/**
+ * @brief The initializer of InitialCovariance's P₀ that the braces leave out: refused at compile
+ *        time where it is used, as required_noise() refuses a KalmanNoise's Q or R
+ *
+ * No value can stand for "left out": P₀ = 0 is an estimate known exactly, which is legal.
+ */
+template<typename M>
+[[nodiscard]] constexpr M required_initial_covariance() {
+    static_assert(
+        M::rows() == 0,
+        "InitialCovariance's .P0 is required: the covariance of the initial estimate's error, positive semidefinite. No value stands for one left out "
+        "(P0 = 0 is an estimate known exactly): give it, InitialCovariance{.P0 = ...}, or leave the option out to start from the design's steady-state P."
+    );
+    return M{};
+}
+
 } // namespace detail
 
 /**
@@ -305,6 +321,40 @@ template<typename T>
     requires damp::is_floating_point_v<T>
 KalmanNoise(T, T) -> KalmanNoise<1, 1, T>;
 
+/**
+ * @struct InitialCovariance
+ * @brief Starts the recursive Kalman filter from the error covariance given.
+ *
+ * `KalmanFilter` (`Law<kRes, T>::Recursive`) starts from P₀, and its `reset()` returns to it, with
+ * the estimate an InitialEstimate gives. Write it as `InitialCovariance{.P0 = diag(1.0, 0.1)}`: the
+ * size comes from the matrix, one row per state of the filter's model, its delay and disturbance
+ * states included, and a P₀ of another size does not compile. A P₀ that is not positive
+ * semidefinite and finite is refused with `DesignStatus::invalid_parameter`. Left out, P₀ is the
+ * design's steady-state P.
+ *
+ * Only the recursive filter reads it. The fixed-gain observer (`FixedGainObserver`, an observer's
+ * `Law<kRes, T>`, and the filter of an LQG or an MPC) runs the steady-state gain and holds no
+ * covariance, so P₀ costs it nothing. The recursive filter on members holds P₀'s factor for
+ * `reset()`, NX × NX entries; on a `constexpr` design's `Law<kRes, T>::Recursive` it is a constant
+ * of the type.
+ *
+ * @note Compare with the P0 of MATLAB®'s Kalman Filter block, its initial estimate error covariance.
+ *
+ * @tparam N The filter's states
+ * @tparam T The scalar, which the design converts to the plant's
+ */
+template<size_t N = 1, typename T = double>
+struct InitialCovariance {
+    static constexpr size_t states = N;          ///< The filter's states
+    using option_kind = kind::InitialCovariance; ///< Design option kind
+    // Left out, P0 does not compile: detail::required_initial_covariance is its default member initializer.
+    Matrix<N, N, T> P0 = detail::required_initial_covariance<Matrix<N, N, T>>(); ///< The covariance of the initial estimate's error, N × N, positive semidefinite (required), in the states' units squared
+};
+
+/** @brief InitialCovariance{.P0 = diag(1.0, 0.1)}: the size and the scalar from the matrix. */
+template<size_t N, typename T>
+InitialCovariance(Matrix<N, N, T>) -> InitialCovariance<N, T>;
+
 } // namespace design
 
 namespace detail {
@@ -349,6 +399,26 @@ using ::damp::detail::noise_model;
 using ::damp::detail::plant_noise;
 
 } // namespace detail
+
+/**
+ * @brief Holds a filter's limits: the box its disturbance estimate d̂ is clamped into.
+ *
+ * `ObserverResult::limits` holds the box a design's DisturbanceLimits gave, and the runtimes,
+ * FixedGainObserver and KalmanFilter, read it with `limits()` and move it with `set_limits(lim)`:
+ * `auto l = obs.limits(); l.disturbance.upper(0) = 2.0F; obs.set_limits(l);`.
+ *
+ * @tparam ND The disturbance states (0: `disturbance` is empty)
+ */
+template<size_t ND, typename T = double>
+struct ObserverLimits {
+    Bounds<ND, T> disturbance{}; ///< Bounds on the disturbance estimate d̂, in d's units (from DisturbanceLimits; unbounded without one)
+
+    /** @brief The limits in another scalar (an unbounded end stays one). */
+    template<typename U>
+    [[nodiscard]] constexpr ObserverLimits<ND, U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
 
 /**
  * @struct ObserverResult
@@ -644,7 +714,7 @@ struct ConstantKalman {
  * On a design about an operating point (a linearization as the plant, or an OperatingPoint option) the
  * filter takes and reports absolute values: inputs, readings, estimates, `set_state(x)`, and
  * `reset(x0, P0)`. Inside it works in deviations from the point, which keep their precision in float far
- * from zero. `set_operating_point(op)` moves the point and keeps the estimate.
+ * from zero. `set_operating_point(op)` moves the point and keeps the estimate, and an InitialEstimate's start, absolute.
  *
  * @par Constant model
  * On a `constexpr` design, `Law<kRes, float>::Recursive` is this filter with the model and the noise as
@@ -727,8 +797,8 @@ struct KalmanFilter {
      *
      * @param model The discrete model (Ts > 0).
      * @param noise The noise: Q the covariance added per step on the inputs of G, R the covariance of each reading on the inputs of H.
-     * @param x0    Initial estimate (default: 0).
-     * @param P0    Initial covariance, positive semidefinite (default: the identity).
+     * @param x0    Initial estimate, which reset() returns to (default: 0).
+     * @param P0    Initial covariance, positive semidefinite, which reset() returns to (default: the identity).
      */
     constexpr KalmanFilter(
         const StateSpace<NX, NU, NY, T, NW, NV>& model,
@@ -818,18 +888,18 @@ struct KalmanFilter {
      *
      * @param y The reading.
      */
-    constexpr void update(const ColVec<NY, T>& y) {
-        if (!valid()) {
-            record(false);
-            return;
-        }
-        const auto innovation = [this, y](const ColVec<NX, T>& xhat) { return ColVec<NY, T>(reading(y) - ((sys.C * xhat) + (sys.D * deviation(u_prev_)))); };
-        if constexpr (Store::constant) {
-            record(on_estimate<true>(innovation, sys.C, Store::kReadingFactor));
-        } else {
-            record(on_estimate<true>(innovation, sys.C, Lr_));
-        }
-    }
+    constexpr void update(const ColVec<NY, T>& y) { correct_own(y, detail::NoGate{}); }
+
+    /**
+     * @brief Corrects the estimate with the model's own reading unless its NIS passes the gate's threshold.
+     *
+     * A reading the gate rejects changes nothing, `last_status()` is `rejected`, and `nis()` gives the NIS
+     * that failed. The update forms the NIS before it applies any row of the reading.
+     *
+     * @param y    The reading.
+     * @param gate The largest NIS taken, a χ² quantile for NY degrees of freedom: `{.max_nis = 9.21F}` rejects 1 % of good readings of 2 entries.
+     */
+    constexpr void update(const ColVec<NY, T>& y, const InnovationGate<T>& gate) { correct_own(y, gate); }
 
     /**
      * @brief Corrects the estimate with a reading of any size, y = C·x + v, such as a second sensor's.
@@ -843,7 +913,7 @@ struct KalmanFilter {
      */
     template<size_t NY2>
     constexpr void update(const ColVec<NY2, T>& y, const Matrix<NY2, NX, T>& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R) {
-        correct([&C, dy = reading_of(y, C)](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(dy - (C * xhat)); }, C, R);
+        correct_reading(y, C, R, detail::NoGate{});
     }
 
     /**
@@ -863,7 +933,7 @@ struct KalmanFilter {
         const Matrix<NY2, NU, T>&                         D,
         const damp::type_identity_t<Matrix<NY2, NY2, T>>& R
     ) {
-        correct([this, &C, &D, dy = reading_of(y, C, D)](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(dy - ((C * xhat) + (D * deviation(u_prev_)))); }, C, R);
+        correct_reading(y, C, D, R, detail::NoGate{});
     }
 
     /**
@@ -877,7 +947,7 @@ struct KalmanFilter {
      */
     template<const auto& Pattern, size_t NY2>
     constexpr void update(const ColVec<NY2, T>& y, const PatternMatrix<Pattern, T>& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R) {
-        correct([&C, dy = reading_of(y, C)](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(dy - (C * xhat)); }, C, R);
+        correct_reading(y, C, R, detail::NoGate{});
     }
 
     /** @brief Corrects the estimate with a reading y = C·x + D·u + v whose C has zeros and ones known at compile time. */
@@ -888,10 +958,38 @@ struct KalmanFilter {
         const Matrix<NY2, NU, T>&                         D,
         const damp::type_identity_t<Matrix<NY2, NY2, T>>& R
     ) {
-        correct([this, &C, &D, dy = reading_of(y, C, D)](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(dy - ((C * xhat) + (D * deviation(u_prev_)))); }, C, R);
+        correct_reading(y, C, D, R, detail::NoGate{});
     }
 
-    using Estimate = damp::conditional_t<Store::point, ColVec<NX, T>, const ColVec<NX, T>&>; ///< What step() and state() return: the estimate the filter holds, by const reference, or about an operating point its absolute value, formed on the call
+    /**
+     * @brief Corrects the estimate with a reading y = C·x + v unless its NIS passes the gate's threshold.
+     *
+     * A reading the gate rejects changes nothing, `last_status()` is `rejected`, and `nis()` gives the NIS
+     * that failed. C is dense or on a PatternMatrix, as in the update without a gate.
+     *
+     * @param y    The reading, NY2 entries.
+     * @param C    Output matrix of the reading on the filter's states (NY2 × NX), dense or on its pattern.
+     * @param R    Covariance of the reading's noise, positive semidefinite.
+     * @param gate The largest NIS taken, a χ² quantile for NY2 degrees of freedom: `{.max_nis = 11.34F}` rejects 1 % of good readings of 3 entries.
+     */
+    template<size_t NY2, typename CMatrix>
+        requires(damp::is_same_v<CMatrix, Matrix<NY2, NX, T>> || detail::pattern_matrix_of<CMatrix, NY2, NX, T>)
+    constexpr void update(const ColVec<NY2, T>& y, const CMatrix& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R, const InnovationGate<T>& gate) {
+        correct_reading(y, C, R, gate);
+    }
+
+    /** @brief Corrects the estimate with a reading y = C·x + D·u + v unless its NIS passes the gate's threshold, C dense or on its pattern. */
+    template<size_t NY2, typename CMatrix>
+        requires(damp::is_same_v<CMatrix, Matrix<NY2, NX, T>> || detail::pattern_matrix_of<CMatrix, NY2, NX, T>)
+    constexpr void update(
+        const ColVec<NY2, T>&                             y,
+        const CMatrix&                                    C,
+        const Matrix<NY2, NU, T>&                         D,
+        const damp::type_identity_t<Matrix<NY2, NY2, T>>& R,
+        const InnovationGate<T>&                          gate
+    ) {
+        correct_reading(y, C, D, R, gate);
+    }
 
     /**
      * @brief Runs one tick: predicts with the last input, then corrects with the model's own reading.
@@ -1139,6 +1237,74 @@ private:
             return y;
         }
     }
+
+    /** @brief The update with the model's own reading, behind @p gate (detail::NoGate or an InnovationGate). */
+    template<typename Gate>
+    constexpr void correct_own(const ColVec<NY, T>& y, const Gate& gate) {
+        if (!valid()) {
+            last_status_ = UpdateStatus::refused;
+            return;
+        }
+        const auto innovation = [this, y](const ColVec<NX, T>& xhat) { return ColVec<NY, T>(reading(y) - ((sys_.C * xhat) + (sys_.D * deviation(u_prev_)))); };
+        last_status_ = on_estimate<Reading::own>(innovation, sys_.C, Lr_.value(), gate);
+    }
+
+    /** @brief The update with a reading y = C·x + v, C dense or on its pattern, behind @p gate. */
+    template<size_t NY2, typename CMatrix, typename Gate>
+    constexpr void correct_reading(const ColVec<NY2, T>& y, const CMatrix& C, const Matrix<NY2, NY2, T>& R, const Gate& gate) {
+        correct([&C, dy = reading_of(y, C)](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(dy - (C * xhat)); }, C, R, gate);
+    }
+
+    /** @brief The update with a reading y = C·x + D·u + v, C dense or on its pattern, behind @p gate. */
+    template<size_t NY2, typename CMatrix, typename Gate>
+    constexpr void correct_reading(const ColVec<NY2, T>& y, const CMatrix& C, const Matrix<NY2, NU, T>& D, const Matrix<NY2, NY2, T>& R, const Gate& gate) {
+        correct([this, &C, &D, dy = reading_of(y, C, D)](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(dy - ((C * xhat) + (D * deviation(u_prev_)))); }, C, R, gate);
+    }
+
+    /** @brief The update with the innovation @p innovation(x̂), output matrix C (dense or on its pattern) and reading covariance R, factored here, behind @p gate. */
+    template<typename Innovation, typename CMatrix, size_t NYS, typename Gate>
+    constexpr void correct(Innovation innovation, const CMatrix& C, const Matrix<NYS, NYS, T>& R, const Gate& gate) {
+        if (!valid()) {
+            last_status_ = UpdateStatus::refused;
+            return;
+        }
+        last_status_ = on_estimate<Reading::other>(innovation, C, detail::reading_noise_factor(R), gate); // an R that is not a covariance: fail closed
+    }
+
+    /**
+     * @brief Carlson's update (detail::sqrt_measurement_update) with the innovation
+     *        @p innovation(x̂), C dense or on its pattern and the reading's noise factor, on one
+     *        stored x̂ (detail::correct_estimate): every update of the filter runs through here
+     *
+     * @tparam Which The reading: the model's own keeps its innovation for innovation() when taken
+     */
+    template<Reading Which, typename Innovation, typename CMatrix, size_t NYS, typename Gate>
+    constexpr UpdateStatus on_estimate(Innovation innovation, const CMatrix& C, const detail::ReadingNoiseFactor<NYS, T>& noise, const Gate& gate) {
+        const UpdateStatus taken = detail::correct_estimate(x_, [this, innovation, &C, &noise, &gate](ColVec<NX, T>& xhat) {
+            const ColVec<NYS, T> nu = innovation(xhat);
+            const UpdateStatus   status = detail::sqrt_measurement_update(S_, xhat, nu, C, noise, fit_, gate);
+            if constexpr (Which == Reading::own) {
+                if (status == UpdateStatus::ok) {
+                    innov_ = nu; // a refused or rejected reading leaves the last one
+                }
+            }
+            return status;
+        });
+        if (taken == UpdateStatus::ok) {
+            hold_disturbance(); // a refused or rejected reading changes nothing
+        }
+        return taken;
+    }
+
+    // ---- state helpers ------------------------------------------------------------------
+
+    /**
+     * @brief Returns the estimate as the filter stores it, a deviation from the operating point about one.
+     *
+     * It is for a law that runs on the deviation. Read `state()` or `state_estimate()` instead, which are
+     * absolute.
+     */
+    [[nodiscard]] constexpr const ColVec<NX, T>& at_command() const { return x_; }
 
     /** @brief The stored state @p xhat in absolute units: the point's x added on the model before d, itself (in place) without a point. */
     [[nodiscard]] constexpr decltype(auto) absolute(const ColVec<NX, T>& xhat) const {

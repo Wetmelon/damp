@@ -791,7 +791,7 @@ constexpr size_t controllable_staircase(StateSpace<NX, NU, NY, T, NW, NV>& m, Ma
  * on the units of the input; the entries below that are set to zero. The transform is
  * certified by A and B reconstructing to those tolerances.
  *
- * Statuses: DesignStatus::bad_weights for a model with a non-finite entry;
+ * Statuses: DesignStatus::non_finite_model for a model with a non-finite entry;
  * DesignStatus::not_converged when the certificate fails.
  *
  * @note Compare with MATLAB®'s [Abar, Bbar, Cbar, T, k] = ctrbf(A, B, C), rank = sum(k);

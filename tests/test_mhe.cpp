@@ -151,7 +151,7 @@ TEST_CASE("example: tank-level estimator that cannot report a negative level") {
         const ColVec<1> y{x_true + noise(k)};
 
         const auto x_mhe = estimator.step(y, ColVec<1>{u});
-        CHECK(estimator.last_qp_status() == design::QPStatus::Success);
+        CHECK(estimator.last_qp_status() == QPStatus::Success);
 
         kf.predict(ColVec<1>{u});
         kf.update(y);
@@ -256,7 +256,7 @@ TEST_CASE("mhe rejects invalid inputs") {
 
     StateSpace<1, 1, 1, double, 1, 1> nan_b = ok;
     nan_b.B(0, 0) = runtime_nan<double>();
-    CHECK(design::mhe<4>(nan_b, noise).status == design::DesignStatus::bad_weights);
+    CHECK(design::mhe<4>(nan_b, noise).status == design::DesignStatus::non_finite_model);
 
     //! Limits no window can meet: every tick would be infeasible and return a stale estimate.
     CHECK(design::mhe<4>(ok, noise, design::StateLimits{.states = {0}, .lower = {1.0}, .upper = {0.0}}).status == design::DesignStatus::invalid_parameter);
@@ -268,14 +268,53 @@ TEST_CASE("mhe rejects invalid inputs") {
     CHECK(design::mhe<4>(ok, noise, inf_limit).status == design::DesignStatus::invalid_parameter);
 
     //! A state past the plant's, or one listed twice, as design::mpc refuses them.
-    CHECK(design::mhe<4>(ok, noise, design::StateLimits{.states = {1}, .lower = {0.0}}).status == design::DesignStatus::invalid_parameter);
-    CHECK(design::mhe<4>(ok, noise, design::StateLimits{.states = {0, 0}}).status == design::DesignStatus::invalid_parameter);
+    CHECK(design::mhe<4>(ok, noise, design::StateLimits{.states = {1}, .lower = {0.0}}).status == design::DesignStatus::bad_index_lists);
+    CHECK(design::mhe<4>(ok, noise, design::StateLimits{.states = {0, 0}}).status == design::DesignStatus::bad_index_lists);
 
     //! A softness below 0, or not a number, as design::mpc's.
     CHECK(design::mhe<4>(ok, noise, design::StateLimits{.states = {0}, .lower = {0.0}, .softness = {.lower = {-1.0}}}).status == design::DesignStatus::bad_weights);
     design::StateLimits<1> nan_softness{.states = {0}, .lower = {0.0}};
     nan_softness.softness.upper(0) = runtime_nan<double>();
     CHECK(design::mhe<4>(ok, noise, nan_softness).status == design::DesignStatus::bad_weights);
+
+    //! A start that is not finite, in the design's scalar or as given.
+    CHECK(design::mhe<4>(ok, noise, design::InitialEstimate{runtime_nan<double>()}).status == design::DesignStatus::invalid_parameter);
+    CHECK(design::mhe<4>(ok, noise, design::InitialEstimate{runtime_inf<double>()}).status == design::DesignStatus::invalid_parameter);
+    CHECK(design::mhe<4>(ok, noise, design::InitialEstimate{0.5}).success);
+}
+
+TEST_CASE_TEMPLATE("An InitialEstimate starts an MHE, and reset() returns to it after updates moved it", T, double, float) {
+    constexpr auto started = design::mhe<4>(kTank, kTankNoise, kHardLevel, design::InitialEstimate{0.5}, design::RecursiveArrival{});
+    constexpr auto plain = design::mhe<4>(kTank, kTankNoise, kHardLevel, design::RecursiveArrival{});
+    static_assert(started.success && plain.success);
+    //! Given or left out, the design is one type: the start is a member of every design, 0 where left out.
+    static_assert(damp::is_same_v<decltype(plain), const design::MHEResult<MheShape{.nx = 1, .nu = 1, .ny = 1, .nh = 4, .nxc = 1}, double>> && damp::is_same_v<decltype(started), decltype(plain)>);
+    MHE                a{damp::as<T>(started)};
+    MHE                b{damp::as<T>(plain)};
+    const ColVec<1, T> start{static_cast<T>(0.5)};
+    CHECK(a.state()(0) == start(0));
+    CHECK(b.state()(0) == T{0}); // left out: 0, as before
+    b.reset(start);
+    const auto run = [&](size_t ticks) {
+        for (size_t k = 0; k < ticks; ++k) {
+            const T y = static_cast<T>((0.4 * damp::pow(0.9, static_cast<double>(k))) + noise(k));
+            a.step(ColVec<1, T>{y}, ColVec<1, T>{T{0}});
+            b.step(ColVec<1, T>{y}, ColVec<1, T>{T{0}});
+            CHECK(within_ulps(a.state()(0), b.state()(0), T{64}, T{1})); // the MHE started there by reset(x0)
+        }
+    };
+    run(20);
+    CHECK(a.state()(0) != start(0)); // the updates moved it
+    REQUIRE(a.reset(ColVec<1, T>{static_cast<T>(0.25)}, Matrix<1, 1, T>{{static_cast<T>(0.1)}}));
+    a.step(ColVec<1, T>{static_cast<T>(0.3)}, ColVec<1, T>{T{0}});
+    const MHE fresh{damp::as<T>(started)};
+    a.reset(); // back to the design's start, and its steady-state arrival covariance, not reset(x0, P0)'s
+    b.reset();
+    CHECK(a.state()(0) == start(0));
+    CHECK(b.state()(0) == T{0}); // left out: back to 0, as before
+    CHECK(within_ulps(a.arrival_covariance()(0, 0), fresh.arrival_covariance()(0, 0), T{4}));
+    b.reset(start);
+    run(20);
 }
 
 TEST_CASE("MHE takes the noise through the plant's G and H, as design::kalman") {
@@ -383,7 +422,7 @@ TEST_CASE("MHE with a state pinned at zero by equal limits solves every tick") {
     size_t failed = 0;
     for (size_t k = 0; k < 40; ++k) {
         const auto x_hat = estimator.step(ColVec<1>{0.5 + (0.3 * noise(k))}, {});
-        if (estimator.last_qp_status() != design::QPStatus::Success) {
+        if (estimator.last_qp_status() != QPStatus::Success) {
             ++failed;
         }
         CHECK(damp::abs(x_hat(1)) < 1e-12);
@@ -426,10 +465,77 @@ TEST_CASE("MHE deploys in float") {
     CHECK(x_hat == doctest::Approx(x_true).epsilon(0.1));
 }
 
-TEST_CASE("MHE refuses a float deployment whose window Hessian does not factor in float") {
+namespace {
+
+/** @brief The worst gap between the double estimate of @p art and its float deployment's, over a run on the double integrator's readings, against the largest estimate. */
+template<typename Art, typename Deployed>
+double float_gap(const Art& art, const Deployed& deployed) {
+    MHE    est_d{art};
+    auto   est_f = deployed;
+    double worst = 0.0;
+    double scale = 0.0;
+    for (size_t k = 0; k < 80; ++k) {
+        const double y = (0.3 * damp::sin(0.3 * static_cast<double>(k))) + noise(k);
+        const auto   xd = est_d.step(ColVec<1>{y}, ColVec<1>{0.1});
+        const auto   xf = est_f.step(ColVec<1, float>{static_cast<float>(y)}, ColVec<1, float>{0.1F});
+        CHECK(est_f.last_qp_status() == QPStatus::Success);
+        worst = damp::max(worst, (xd - damp::as<double>(xf)).norm());
+        scale = damp::max(scale, xd.norm());
+    }
+    return worst / scale;
+}
+
+} // namespace
+
+TEST_CASE("MHE deploys in float where its window factor holds, though the Hessian does not factor in float") {
+    //! A small Q/R on every channel: W = 2Q⁻¹ spans 2e2 to 2e6 against the readings' 2, and
+    //! chol(H) fails in float, but the runtime never forms H. Its blocks are W plus a little, and
+    //! the float estimate is the double one's to a few float digits.
+    const StateSpace cart{.A = {{0.0, 1.0}, {0.0, -0.5}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
+    const auto       art = design::mhe<8>(cart, 0.1, design::KalmanNoise{.Q = Matrix{{1e-6, 0.0}, {0.0, 1e-4}}, .R = 1.0});
+    REQUIRE(art.success);
+    CHECK_FALSE(mat::cholesky(art.hessian().as<float>()));
+    const auto deployed = art.as<float>();
+    REQUIRE(deployed.success);
+    CHECK(float_gap(art, MHE{deployed}) < 1e-5);
+    //! A solver that factors H alone factors it in float, which fails here: that MHE is refused where it is built.
+    const MHE other{deployed, ActiveSetSolver{}};
+    CHECK_FALSE(other.valid());
+    CHECK_FALSE(MHE{deployed, InteriorPointSolver{}}.valid());
+    const MHE other_double{art, ActiveSetSolver{}};
+    CHECK(other_double.valid());
+    //! ADMM factors H + σI + ρAᵀA, not H: it takes no check on H, and runs.
+    CHECK(MHE{deployed, AdmmSolver{}}.valid());
+}
+
+TEST_CASE("MHE refuses a float deployment whose window factor loses float's digits") {
+    //! Q/R = 1e-8 on the position beside 1 on the velocity: x₁ couples through A's Ts into a weight
+    //! 1e8 below its own, and each block's pivot falls to 2.5e-6 of H's diagonal. Forced to deploy,
+    //! the float estimate is off by 0.6 % with every tick a Success.
+    constexpr double                  Ts = 0.1;
+    StateSpace<2, 1, 1, double, 2, 1> plant{};
+    plant.A = Matrix<2, 2>{{1.0, Ts}, {0.0, 1.0}};
+    plant.B = Matrix<2, 1>{{0.5 * Ts * Ts}, {Ts}};
+    plant.C = Matrix{{1.0, 0.0}};
+    plant.Ts = Ts;
+    const auto art = design::mhe<8>(plant, design::KalmanNoise{.Q = Matrix{{1e-8, 0.0}, {0.0, 1.0}}, .R = 1.0});
+    REQUIRE(art.success);
+    auto deployed = art.as<float>();
+    CHECK(deployed.status == design::DesignStatus::singular);
+    deployed.success = true;
+    deployed.status = design::DesignStatus::ok;
+    CHECK(float_gap(art, MHE{deployed}) > 1e-3);
+
+    //! Q/R = 1e-4 on the same plant keeps its pivots at 1e-2 of the diagonal, and deploys.
+    const auto fine = design::mhe<8>(plant, design::KalmanNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1.0}}, .R = 1.0});
+    REQUIRE(fine.as<float>().success);
+    CHECK(float_gap(fine, MHE{fine.as<float>()}) < 1e-5);
+}
+
+TEST_CASE("MHE refuses a float deployment of noise on fewer channels than states") {
     //! Noise on the velocity only (G = [0; 1]) weights the noise-free direction by 1/√ε of the
-    //! design scalar: diag(H) spans 2e3 to 2.7e11. as<float>() reported success and every float
-    //! tick failed with NotPositiveDefinite, holding x̂ = 0.
+    //! design scalar: diag(H) spans 2e3 to 2.7e11, and the window factor's pivots fall to 1.5e-6 of
+    //! its entry, far past the √ε_float the deployment asks.
     constexpr double                  Ts = 0.1;
     StateSpace<2, 1, 1, double, 1, 1> plant{};
     plant.A = Matrix<2, 2>{{1.0, Ts}, {0.0, 1.0}};
@@ -536,7 +642,7 @@ TEST_CASE("A StateLimits bounds only the states it lists, and the QP carries row
         const auto      a = est_one.step(y, ColVec<1>{u});
         const auto      b = est_every.step(y, ColVec<1>{u});
         (void)est_free.step(y, ColVec<1>{u});
-        CHECK(est_one.last_qp_status() == design::QPStatus::Success);
+        CHECK(est_one.last_qp_status() == QPStatus::Success);
         for (size_t w = 0; w <= 6; ++w) {
             fastest = damp::max(fastest, damp::abs(est_one.window_state(w)(1)));
         }
@@ -588,13 +694,13 @@ TEST_CASE("A soft StateLimits gives way to a strong pull of the readings, a hard
 TEST_CASE_TEMPLATE("A StateLimits' softness is in the state's units: an end that is not active and the units of the state leave the estimate as it was", T, double, float) {
     //! The level reads 0.2 below empty, and the soft lower end gives way: the estimate depends on its softness.
     const auto run = [](const auto& design, double per_unit) {
-        const auto art = design.template as<T>();
+        const auto art = damp::as<T>(design);
         REQUIRE(art.success);
         MHE                est{art};
         damp::array<T, 40> out{};
         for (size_t k = 0; k < out.size(); ++k) {
             (void)est.step(ColVec{static_cast<T>(-0.2 + noise(k))}, ColVec{T{0}});
-            CHECK(est.last_qp_status() == design::QPStatus::Success);
+            CHECK(est.last_qp_status() == QPStatus::Success);
             out[k] = est.state()(0) / static_cast<T>(per_unit);
         }
         CHECK(est.last_slack() > T{0});

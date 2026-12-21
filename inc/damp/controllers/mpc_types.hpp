@@ -159,12 +159,14 @@ struct MPCCost {
  * relaxes every soft row by its softness times `ε`, in the output's own units. A limit that is too
  * tight then degrades the plan instead of making the QP infeasible. Where outputs of very different
  * sizes share the slack (a speed in rpm and an angle in rad), give each a softness about its range.
- * `Softness` gives the range that works.
+ * At the default slack weight, a softness of 0.001 to 10 times the signal's range `upper − lower`
+ * works, and the range itself is a good first value: the default `1` suits a range between 0.1 and
+ * 1000 (`Softness` gives the reasons).
  *
  * A listed output with both ends left out still has its rows, so `set_limits()` can bound it at run
- * time (`MPCLimits::output`, in the order of `.outputs`). An index out of range or listed twice, an
- * end that is not finite, or a lower end above its upper one is refused with
- * `DesignStatus::invalid_parameter`. A negative or non-finite softness is refused with
+ * time (`MPCLimits::output`, in the order of `.outputs`). An index out of range or listed twice is
+ * refused with `DesignStatus::bad_index_lists`, and an end that is not finite, or a lower end above
+ * its upper one, with `DesignStatus::invalid_parameter`. A negative or non-finite softness is refused with
  * `DesignStatus::bad_weights`.
  *
  * @note Compare with MATLAB®'s `mpc` `OutputVariables` `Min` and `Max`, with `MinECR` and `MaxECR`.

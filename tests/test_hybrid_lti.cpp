@@ -116,6 +116,7 @@ TEST_SUITE("Hybrid piecewise LTI") {
         CHECK(tr.event_count >= 90); // ~2 edges per period × 50
         CHECK(tr.t.size() == tr.x.size());
         CHECK(tr.mode.size() == tr.t.size());
+        static_assert(damp::is_same_v<decltype(tr.mode)::value_type, decltype(HybridEventAction<2, 1>::mode)>); // the mode an event sets is the one the run records
         CHECK(tr.success);
         CHECK(tr.t.back() == doctest::Approx(t_end).epsilon(1e-9));
 

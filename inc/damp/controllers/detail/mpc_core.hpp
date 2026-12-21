@@ -1253,12 +1253,12 @@ private:
             last_qp_status_ = qp.status;
             last_iterations_ = qp.iterations;
             if constexpr (Artifacts::NS > 0) {
-                last_slack_ = qp.x(NZ) * art.scale_slack; // back to the limits' own units
+                last_slack_ = qp.x(NMOVES) * art.scale_slack; // back to the limits' own units
             }
             last_cost_ = qp.objective;
 
-            bool take = qp.status == design::QPStatus::Success;
-            if (!take && (qp.status == design::QPStatus::MaxIterations || qp.status == design::QPStatus::Degenerate || qp.status == design::QPStatus::Infeasible)) {
+            bool take = qp.status == QPStatus::Success;
+            if (!take && (qp.status == QPStatus::MaxIterations || qp.status == QPStatus::Degenerate || qp.status == QPStatus::Infeasible)) {
                 take = !hard_output_or_terminal() || qp_primal_feasible(qp.x, b);
             }
             ColVec<NU, T> du{};
@@ -1446,7 +1446,7 @@ private:
 
     /** @brief Row @p row's bounds moved by its state term @p sh, an end its limit leaves out kept the unbounded sentinel. */
     constexpr void shift_bounds(Bounds<NI1, T>& b, size_t row, T sh) const {
-        constexpr T sentinel = design::unbounded_bound<T>();
+        constexpr T sentinel = unbounded_bound<T>();
         const T     lo = art.b_bound.lower(row);
         const T     hi = art.b_bound.upper(row);
         b.lower(row) = (lo <= -sentinel / T{4}) ? -sentinel : lo + sh;
@@ -1472,7 +1472,7 @@ private:
 
     /** @brief True when @p z is inside both bounds of every row, an unbounded end (a sentinel) left out. */
     [[nodiscard]] constexpr bool qp_primal_feasible(const ColVec<Artifacts::NZ1, T>& z, const Bounds<Artifacts::NI1, T>& b) const {
-        constexpr T      skip = design::unbounded_bound<T>() / T{4};
+        constexpr T      skip = unbounded_bound<T>() / T{4};
         constexpr T      tol = T{32} * eps<T>();
         constexpr size_t last = NZ1 - 1;
         const auto       met = [](T az, T size, T beta) { return !(beta < skip) || az <= beta + (tol * (damp::abs(beta) + size)); };

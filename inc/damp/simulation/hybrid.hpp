@@ -125,7 +125,7 @@ void push_sample(
     const ColVec<NX, T>&                   x,
     const ColVec<NY, T>&                   y,
     const ColVec<NU, T>&                   u,
-    std::uint32_t                          mode
+    std::size_t                            mode
 ) {
     tr.t.push_back(t);
     tr.x.push_back(x);
@@ -214,7 +214,7 @@ HybridSimulationResult<NX, NU, NY, T> simulate_piecewise_lti(
     T             t = t0;
 
     const auto& sys0 = plant.modes[mode];
-    detail::push_sample(tr, t, x, detail::output_of(sys0, x, u), u, static_cast<std::uint32_t>(mode));
+    detail::push_sample(tr, t, x, detail::output_of(sys0, x, u), u, mode);
 
     std::size_t events = 0;
     while (t < tf) {

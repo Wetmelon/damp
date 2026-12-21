@@ -62,7 +62,7 @@ inline constexpr auto kPidAll = design::pid(design::Parallel{.Kp = 2.0, .Ki = 40
 inline constexpr auto kPrBare = design::pr({.Kp = 1.0, .Ki = 50.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4);
 inline constexpr auto kLeadLagBare = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3);
 inline constexpr auto kSmcBare = design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01);
-inline constexpr auto kStsmcBare = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e-3);
+inline constexpr auto kStsmcBare = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, 1e-3);
 inline constexpr auto kAdrcBare = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3);
 inline constexpr auto kEscBare = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = 2.0 * kPi * 8.0}, 1e-3);
 
@@ -330,7 +330,7 @@ TEST_SUITE("Pay for what you use") {
             const T u = (k % 7 == 3) ? law.step(r, x, static_cast<T>(0.1), x) : law.step(r, x);
             const T v = (k % 7 == 3) ? dense.step(r, x, static_cast<T>(0.1), x) : dense.step(r, x);
             CHECK(within_ulps(u, v, T{256}, T{20}));
-            CHECK(law.last_qp_status() == design::QPStatus::Success);
+            CHECK(law.last_qp_status() == QPStatus::Success);
             CHECK(law.last_slack() == T{0});
             CHECK(within_ulps(law.last_cost(), dense.last_cost(), T{1024}, damp::max(T{1}, damp::abs(dense.last_cost()))));
             const T applied = damp::clamp(u, T{-5}, T{5});
@@ -346,11 +346,11 @@ TEST_SUITE("Pay for what you use") {
         //! A state that is not finite moves nothing and says so, and the next tick runs.
         const T held = law.applied();
         const T u = law.step(T{1}, ColVec<2, T>{runtime_nan<T>(), T{0}});
-        CHECK(law.last_qp_status() == design::QPStatus::NonFinite);
+        CHECK(law.last_qp_status() == QPStatus::NonFinite);
         CHECK(u == held);
         CHECK(law.last_cost() == T{0});
         CHECK(damp::isfinite(law.step(T{1}, x)));
-        CHECK(law.last_qp_status() == design::QPStatus::Success);
+        CHECK(law.last_qp_status() == QPStatus::Success);
     }
 
     TEST_CASE_TEMPLATE("an MHE's DisturbanceLimits are structure on its Law", T, float, double) {

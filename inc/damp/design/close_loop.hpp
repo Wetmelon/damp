@@ -159,7 +159,7 @@ struct [[nodiscard]] ClosedLoopModel {
 namespace detail {
 
 /** @brief The options design::close_loop takes. */
-using close_loop_options = option_set<kind::DrivenReferences, kind::MeasuredOutputs, kind::InnerTicks, kind::TrackedOutputs, kind::InputDelay, kind::OutputDelay>;
+using close_loop_options = option_set<kind::DrivenReferences, kind::InnerOutputs, kind::OuterOutputs, kind::InnerTicks, kind::InputDelay, kind::OutputDelay>;
 
 /** @brief A block's inputs and outputs, from a law's to_state_space(). */
 template<typename R>
@@ -197,10 +197,25 @@ struct InnerLaw<R> {
 template<typename R>
 inline constexpr bool law_has_point = false;
 
-/** @brief An LQ law's or an MPC's. */
+/** @brief An LQ law's, an MPC's, or a PID's. */
 template<typename R>
     requires requires { R::kPoint; }
 inline constexpr bool law_has_point<R> = R::kPoint;
+
+/** @brief A Smith predictor's: its packed PID's. */
+template<typename R>
+    requires(!requires { R::kPoint; }) && requires { damp::remove_cvref_t<decltype(damp::declval<const R&>().pid)>::kPoint; }
+inline constexpr bool law_has_point<R> = damp::remove_cvref_t<decltype(damp::declval<const R&>().pid)>::kPoint;
+
+/** @brief The operating point the inner law @p r was designed about: its own, or its packed PID's (a Smith predictor's). */
+template<typename R>
+[[nodiscard]] constexpr const auto& law_point(const R& r) {
+    if constexpr (requires { r.operating_point; }) {
+        return r.operating_point;
+    } else {
+        return r.pid.operating_point;
+    }
+}
 
 /** @brief An operating point's sizes, read at compile time. */
 template<typename P>
@@ -222,7 +237,7 @@ template<typename P, typename R, size_t NZ>
     if constexpr (!law_has_point<R>) {
         return true;
     } else {
-        using Point = point_shape<damp::remove_cvref_t<decltype(damp::declval<const R&>().operating_point)>>;
+        using Point = point_shape<damp::remove_cvref_t<decltype(law_point(damp::declval<const R&>()))>>;
         if constexpr (!carries_point<P>()) {
             return Point::NX == plant_states<P> && Point::NY == plant_outputs<P>;
         } else {
@@ -302,8 +317,8 @@ template<typename P, typename T, typename R, size_t NZ>
 template<typename R, size_t NZ, size_t NX, size_t NU, size_t NY, typename T>
 [[nodiscard]] constexpr bool rests_at(const R& inner, const OperatingPoint<NX, NU, NY, T>& op, const Matrix<NY, NX, T>& C, const damp::array<size_t, NZ>& reads) {
     if constexpr (law_has_point<R>) {
-        using U = damp::remove_cvref_t<decltype(inner.operating_point.u(0))>;
-        const auto own = inner.operating_point.template as<T>();
+        using U = damp::remove_cvref_t<decltype(law_point(inner).u(0))>;
+        const auto own = damp::as<T>(law_point(inner));
         const T    tol = T{16} * damp::max(eps<T>(), static_cast<T>(eps<U>()));
         const auto same = [tol](T a, T b, T terms) { return damp::abs(a - b) <= tol * (damp::abs(a) + damp::abs(b) + terms); };
         bool       rests = true;
@@ -349,15 +364,15 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
     if constexpr (law_has_point<R>) {
         static_cast<void>(law);
         static_cast<void>(reads);
-        out.u = ColVec<NR, T>(inner.reference_map.template as<T>() * inner.operating_point.y.template as<T>());
+        if constexpr (siso_law_result<R>) {
+            out.u(0) = static_cast<T>(law_point(inner).y(0)); // r − y_op and y − y_op: r = y_op
+        } else {
+            out.u = ColVec<NR, T>(damp::as<T>(inner.reference_map) * damp::as<T>(inner.operating_point.y));
+        }
         return out;
     } else {
         static_cast<void>(inner);
-        static_assert(NR == NU, "check_close_loop refuses the rest.");
-        constexpr size_t N = NC + NR;
-        Matrix<N, N, T>  lhs = Matrix<N, N, T>::identity();
-        Matrix<N, 1, T>  rhs{};
-        ColVec<NZ, T>    z{};
+        ColVec<NZ, T> z{};
         for (size_t i = 0; i < NZ; ++i) {
             if constexpr (InnerLaw<R>::reads_state) {
                 z(i) = on_model.x(i); // the measured state's law reads the states, NZ of them
@@ -430,9 +445,6 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
  * @return A @ref ClosedLoopModel holding the plant, the inner result, and the discrete closed-loop model.
  *
  * @par Options
- * - `TrackedOutputs`: the plant outputs the inner law reads and holds at its `r`, for a law that
- *   reads fewer than the plant has. Left out, the law reads every output, in order. A law on the
- *   measured state reads the state and takes no `TrackedOutputs`.
  * - `InputDelay`: the delay of the plant's input. It can be the one the inner law was designed with
  *   or a different one.
  * - `OutputDelay`: the delay of the plant's readings, including those the outer law reads.
@@ -442,10 +454,9 @@ closed_point(const OperatingPoint<NX, NU, NY, T>& op, const R& inner, const Stat
  *   law's readings show. Any other mode, such as the position outside a speed loop, is left to the
  *   outer design, even one that grows. An outer `design::pid` takes a mode its own reading does not
  *   show only where that mode does not grow.
- * - `bad_weights`: an index of `DrivenReferences` is out of range or listed twice, or an entry of
- *   the plant is not finite.
- * - `bad_output_lists`: an index of `MeasuredOutputs` or `TrackedOutputs` is out of range or listed
- *   twice.
+ * - `non_finite_model`: an entry of the plant is not finite.
+ * - `bad_index_lists`: an index of `DrivenReferences`, `InnerOutputs`, or `OuterOutputs` is out
+ *   of range or listed twice.
  * - `invalid_sample_time`: the inner law has no sample period, or a discrete plant has a different
  *   one.
  * - `invalid_parameter`: one of three cases. (1) `InnerTicks` is 0. (2) An output that the inner or

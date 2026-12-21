@@ -50,16 +50,30 @@ namespace design {
  *        input gain b₀.
  *
  * Passed to `design::adrc`, for example `design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, Ts)`,
- * stored in `ADRCResult::gains`, and retuned at run time with `ADRCController::gains()` and
- * `set_gains()`.
+ * or on a plant, `design::adrc(plant, Ts, ADRCGains{.wc = 10.0, .wo = 50.0})`, where the order and a
+ * `b0` left at 0 are the plant's. Stored in `ADRCResult::gains`, and retuned at run time with
+ * `ADRCController::gains()` and `set_gains()`.
+ *
+ * Choose @f$\omega_c@f$ as the closed loop's bandwidth, and @f$\omega_o@f$ 3 to 10 times faster,
+ * so that the estimate settles before the law acts on it; a faster observer passes more of the
+ * sensor's noise to the command. @f$b_0@f$ is the gain from the input to the n-th derivative of the
+ * output: @f$K_t / J@f$ for a motor's speed (n = 1) or angle (n = 2) from its current, with torque
+ * constant @f$K_t@f$ and inertia @f$J@f$. Where @f$b_0@f$ differs from the plant's, the rest of
+ * @f$b u@f$ is part of @f$f@f$, which the observer estimates: check how far it may differ in a SIL.
  *
  * @tparam T Scalar type (deduced from wc when the type is named)
  */
 template<typename T = double>
 struct ADRCGains {
-    T                        wc{}; ///< Controller bandwidth ωc [rad/s], > 0
-    damp::type_identity_t<T> wo{}; ///< Observer bandwidth ωo [rad/s], > 0 (as in design::eso)
-    damp::type_identity_t<T> b0{}; ///< Plant input gain b₀ in y⁽ⁿ⁾ = f + b₀u, finite and nonzero (< 0 for a reverse-acting plant, as in design::eso)
+    using option_kind = kind::ADRCGains; ///< The spec of design::adrc on a plant, the argument after the plant and Ts, never an option
+    T                        wc{};       ///< Controller bandwidth ωc [rad/s], > 0
+    damp::type_identity_t<T> wo{};       ///< Observer bandwidth ωo [rad/s], > 0 (as in design::eso)
+
+    /**
+     * @brief Plant input gain b₀ in y⁽ⁿ⁾ = f + b₀u, finite and nonzero (< 0 for a reverse-acting
+     *        plant, as in design::eso); on a plant, left at 0 it is the plant's
+     */
+    damp::type_identity_t<T> b0{};
 
     /** @brief The same gains in another scalar. */
     template<typename U>
@@ -347,6 +361,74 @@ constexpr ADRCResult<NX, T> adrc(const ADRCGains<T>& gains, T Ts, const Opts&...
         .success = true,
         .status = DesignStatus::ok,
     };
+}
+
+/**
+ * @brief Designs a linear ADRC law on a continuous plant, its order and b₀ the plant's, and
+ *        certifies the loop at Ts.
+ *
+ * The plant is the chain @f$y^{(n)} = f + b_0 u@f$ it acts as: a `StateSpace` of n states, its
+ * @f$b_0 = C A^{n-1} B@f$, or a `TransferFunction` of relative degree n, its @f$b_0@f$ the ratio of
+ * the leading coefficients. So the order is deduced, and a `b0` left at 0 in the gains is the
+ * plant's; one given is used as given, a deliberate mismatch included. The law is the one the
+ * form without a plant designs with those gains, and the loop the firmware runs is certified: the
+ * plant sampled at `Ts`, closed with the law's tick (`ADRCResult::to_state_space`), every pole that
+ * the plant's output shows inside the unit circle. A plant of another order does not compile.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kMotor = TransferFunction{.num = {20.0}, .den = {0.05, 1.0, 0.0}}; // 20/(s(0.05s + 1)): n = 2, b₀ = 400
+ * constexpr auto kAdrc = design::adrc(kMotor, kTs, design::ADRCGains{.wc = 10.0, .wo = 50.0},
+ *                                     design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ * static constinit Law<kAdrc, float> adrc; // each tick: u = adrc.step(r, y);
+ * @endcode
+ *
+ * @param plant Continuous SISO plant, a `StateSpace` of 1 or 2 states or a `TransferFunction` of relative degree 1 or 2.
+ * @param Ts Controller sample period [s], finite and positive.
+ * @param gains `ADRCGains`, its type named: the bandwidths ωc and ωo, and `b0` left at 0 for the plant's.
+ * @param opts Trailing options, in any order, at most one of each kind.
+ * @return Design result (@ref ADRCResult) of the plant's order.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive, or the plant is discrete.
+ * - `non_finite_model`: an entry of the plant is not finite.
+ * - `invalid_parameter`: as without a plant, and for a `TransferFunction` with `den[0] = 0`, or a `StateSpace` whose relative degree is
+ *   below its states (a feedthrough, or @f$C A^k B \neq 0@f$ for @f$k < n - 1@f$), so that it gives
+ *   no @f$b_0@f$.
+ * - `not_stabilizable`: the law does not hold the plant sampled at `Ts`.
+ */
+template<typename P, typename Spec = detail::Unspelled, typename... Opts>
+    requires detail::ChainPlant<P>
+[[nodiscard]] constexpr auto adrc(const P& plant, damp::type_identity_t<detail::chain_plant_scalar_t<P>> Ts, const Spec& gains = Spec{}, const Opts&... opts) {
+    using T = detail::chain_plant_scalar_t<P>;
+    constexpr bool   kFits = detail::adrc_spec::check<Spec>() && detail::chain_order_fits<P>();
+    constexpr size_t kOrder = kFits ? detail::chain_plant<P>::order : 1;
+    using Result = ADRCResult<kOrder, T>;
+    if constexpr (!kFits) {
+        static_cast<void>(plant);
+        static_cast<void>(Ts);
+        static_cast<void>(gains);
+        (static_cast<void>(opts), ...);
+        return Result{}; // the message says why: nothing further
+    } else {
+        ADRCGains<T> g{.wc = static_cast<T>(gains.wc), .wo = static_cast<T>(gains.wo), .b0 = static_cast<T>(gains.b0)};
+        if (const DesignStatus st = detail::chain_gains(plant, Ts, g); st != DesignStatus::ok) {
+            detail::check_siso_options<detail::adrc_options, Opts...>();
+            return detail::refused<Result>(st);
+        }
+        auto out = adrc<kOrder>(g, Ts, opts...);
+        if (!out.success) {
+            return out;
+        }
+        const auto model = detail::sampled_model(*detail::chain_realization(plant), Ts, detail::Domain::sampled);
+        if (model.status != DesignStatus::ok) {
+            return detail::refused<Result>(model.status);
+        }
+        if (!detail::held_command_certificate(model.law)(out.to_state_space())) {
+            return detail::refused<Result>(DesignStatus::not_stabilizable);
+        }
+        return out;
+    }
 }
 
 } // namespace design

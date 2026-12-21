@@ -520,6 +520,47 @@ TEST_SUITE("PID gains and limits at run time") {
         CHECK(pi.limits().actuator.lower(0) == -std::numeric_limits<double>::max());
     }
 
+    TEST_CASE_TEMPLATE("set_gains(res) installs a redesign, such as a relay test's, and keeps the integral and the limits", T, float, double) {
+        const T    Ts = static_cast<T>(0.02);
+        const auto relay = [&](T Ku, T Tu, T period) { return design::pid(design::Ultimate{.Ku = Ku, .Tu = Tu}, period, design::LoopShape{.phase_margin = T{45}}); };
+        const auto first = design::pid(design::Ultimate{.Ku = T{4}, .Tu = T{2}}, Ts, design::LoopShape{.phase_margin = T{45}}, design::ActuatorLimits<1, T>{.lower = {T{-5}}, .upper = {T{5}}});
+        REQUIRE(first.success);
+        PIDController<T> pid{first};
+        (void)pid.step(T{1}, T{0});
+        const T I = pid.i_term();
+
+        const auto second = relay(T{8}, T{1}, Ts);
+        REQUIRE(second.success);
+        REQUIRE(pid.set_gains(second));
+        CHECK(pid.gains().Kp == second.gains.Kp);
+        CHECK(pid.gains().Kd == second.gains.Kd);
+        CHECK(pid.i_term() == I);                      // the command does not jump
+        CHECK(pid.limits().actuator.upper(0) == T{5}); // the law's limits stay
+
+        const auto other_scalar = design::pid(design::Ultimate{.Ku = 6.0, .Tu = 1.5}, 0.02, design::LoopShape{.phase_margin = 45.0});
+        REQUIRE(pid.set_gains(other_scalar));
+        CHECK(pid.gains().Kp == static_cast<T>(other_scalar.gains.Kp));
+
+        const auto before = pid.gains();
+        CHECK_FALSE(pid.set_gains(relay(T{8}, T{1}, T{2} * Ts))); // another period
+        CHECK_FALSE(pid.set_gains(relay(T{-8}, T{1}, Ts)));       // a failed design
+        CHECK(pid.gains().Kp == before.Kp);
+        CHECK(pid.gains().Ki == before.Ki);
+
+        PIDController<T> fresh; // starts from the design, with its period and its limits
+        REQUIRE(fresh.set_gains(first));
+        CHECK(fresh.valid());
+        CHECK(fresh.sample_time() == Ts);
+        CHECK(fresh.limits().actuator.upper(0) == T{5});
+
+        // About a point, the redesign's point goes in with its gains.
+        const auto   at = [&](T u_op, T y_op) { return design::pid(design::FOPDT{.K = T{2}, .L = T{1}, .tau = T{5}}, Ts, design::SIMC{}, design::OperatingPoint<0, 1, 1, T>{.x = {}, .u = {u_op}, .y = {y_op}}); };
+        PIController about{at(T{1}, T{5})};
+        REQUIRE(about.set_gains(at(T{2}, T{7})));
+        CHECK(about.operating_point().u(0) == T{2});
+        CHECK(about.operating_point().y(0) == T{7});
+    }
+
     TEST_CASE("a default-constructed law ticks at a measured dt with gains and limits set at run time") {
         //! A hand-written C PID's shape: no design, no T_s.
         PIController<float> pi;

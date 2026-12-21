@@ -355,16 +355,16 @@ TEST_SUITE("INS ESKF (#26 PR3 heading / pose)") {
         CHECK(heading_from_baseline_nav(Vec3<double>{0.0, 1.0, 0.0}, NavFrame::NED) == doctest::Approx(damp::numbers::pi_v<double> / 2.0).epsilon(1e-12));
     }
 
-    TEST_CASE("ins_heading matches heading_from_baseline_nav for any attitude") {
+    TEST_CASE("heading matches heading_from_baseline_nav for any attitude") {
         constexpr NavFrame frame = NavFrame::ENU;
         InsState<double>   x{};
         // Arbitrary level yaw: body x points somewhere in the horizontal plane
         x.q = Quaternion<double>::from_axis_angle(Vec3<double>{0.0, 0.0, 1.0}, 0.7).value();
         const Vec3<double> baseline_nav = x.q.rotate(Vec3<double>{1.0, 0.0, 0.0});
-        CHECK(ins_heading(x, frame) == doctest::Approx(heading_from_baseline_nav(baseline_nav, frame)).epsilon(1e-12));
+        CHECK(heading(x.q, frame) == doctest::Approx(heading_from_baseline_nav(baseline_nav, frame)).epsilon(1e-12));
         // NED identity: body +x = North → heading 0
         x.q = Quaternion<double>::identity();
-        CHECK(ins_heading(x, NavFrame::NED) == doctest::Approx(0.0).epsilon(1e-12));
+        CHECK(heading(x.q, NavFrame::NED) == doctest::Approx(0.0).epsilon(1e-12));
     }
 
     TEST_CASE("heading update corrects a static yaw error") {
@@ -389,7 +389,7 @@ TEST_SUITE("INS ESKF (#26 PR3 heading / pose)") {
             CHECK(eskf.last_status() == UpdateStatus::ok);
         }
 
-        CHECK(ins_heading(x, frame) == doctest::Approx(psi_true).epsilon(1e-2));
+        CHECK(heading(x.q, frame) == doctest::Approx(psi_true).epsilon(1e-2));
     }
 
     TEST_CASE("lever-arm position update corrects for antenna offset") {
@@ -517,7 +517,7 @@ TEST_SUITE("INS ESKF (#26 PR4 InsNavigator)") {
             nav.predict(imu_n, dt);
 
             if ((k % 50) == 0) {
-                nav.update_pose_heading(truth.p, ins_heading(truth, frame), design.R, R_psi);
+                nav.update_pose_heading(truth.p, heading(truth.q, frame), design.R, R_psi);
                 CHECK(nav.last_status() == UpdateStatus::ok);
             }
 
@@ -528,7 +528,7 @@ TEST_SUITE("INS ESKF (#26 PR4 InsNavigator)") {
         CHECK(err_free > 3.0);
         CHECK(err_nav < 1.0);
         CHECK(err_nav < 0.25 * err_free);
-        CHECK(damp::abs(nav.heading() - ins_heading(truth, frame)) < 0.15);
+        CHECK(damp::abs(nav.heading() - heading(truth.q, frame)) < 0.15);
     }
 
     TEST_CASE("InsNavigator as<float> and constinit-shaped design path") {
@@ -620,7 +620,7 @@ TEST_SUITE("INS ESKF (#26 PR4 InsNavigator)") {
     TEST_CASE("InsNavigator::valid(): a failed design or a noise that is not a covariance changes nothing") {
         const auto failed = design::ins_eskf({.gyro_density = 1e-3, .accel_density = runtime_nan()});
         CHECK(failed.status == design::DesignStatus::bad_weights);
-        CHECK(design::ins_eskf({.gyro_density = 1e-3, .position_std = 0.0}).status == design::DesignStatus::bad_weights);
+        CHECK(design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2, .position_std = 0.0}).status == design::DesignStatus::bad_weights);
 
         InsNavigator<double> nav(failed, NavFrame::ENU);
         CHECK_FALSE(nav.valid());

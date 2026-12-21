@@ -1391,7 +1391,7 @@ def stopped(html_: str) -> str:
 
 
 def type_cell(t: str, c: Corpus) -> str:
-    """An argument's type, linked to the page of the type it names (DOBSpec<T> to spec.DOBSpec.html); words, not a type, stay out of code."""
+    """An argument's type, linked to the page of the type it names (InnovationDOBSpec<T> to spec.InnovationDOBSpec.html); words, not a type, stay out of code."""
     if t == DISPLAY_TYPES["detail::plant_scalar_t<P>"]:
         return esc(t)
     if m := re.fullmatch(r"template argument, (.+?)(?:, default (.+))?", t):
@@ -1484,7 +1484,7 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
 
 def spec_slot(d: Design, labels: dict[str, str]) -> dict | None:
     """The argument a design reads its gain or tuning from, as the builder spells it: the types its `<design>_spec`
-    list takes, else the record a parameter names when it is an option type or a *Spec (DOBSpec{.bandwidth = …, …})."""
+    list takes, else the record a parameter names when it is an option type or a *Spec (InnovationDOBSpec{.bandwidth = …, …})."""
     c = d.c
     if SPECS.get(d.name):
         recs = [r for k in SPECS[d.name] for r in kind_types(k, c, labels)]
@@ -2199,14 +2199,14 @@ def types_index(kind: str, recs: list[tuple[str, ET.Element]], c: Corpus, takers
     toc: list[tuple[str, str]] = []
     by_name = {r.findtext("name"): r for _, r in recs}
     for cat, names in CATEGORIES[kind]:
-        rows = [[f'<a href="{page_file(kind, n)}"><code>{esc(n)}</code></a>', brief(by_name[n], c), taken_by(n, takers)] for n in names]
+        rows = [[f'<a href="{page_file(kind, n)}"><code>{esc(n)}</code></a>', brief(by_name[n], c), ", ".join(x for x in (taken_by(n, takers), simulations_taking(by_name[n], c)) if x)] for n in names]
         section(slug(cat), cat, f'<p class="catnote">{esc(CATEGORY_NOTES[cat])}</p>' + table([SECTION_TITLES[kind][:-1], "What it is", "Taken by"], rows, "cat opts"), toc, body)
     return "\n".join(body), toc
 
 
 def spec_types(c: Corpus, options: set[str], option_kinds: set[str], labels: dict[str, str]) -> list[tuple[str, ET.Element]]:
     """The spec types, each with its kind ("" for none): the types of a kind no design takes as an option (LQRCost, SIMC),
-    and the record a design call's positional argument names, not an option (DOBSpec, Parallel, FOPDT)."""
+    and the record a design call's positional argument names, not an option (InnovationDOBSpec, Parallel, FOPDT)."""
     out: dict[str, tuple[str, ET.Element]] = {}
     for k in c.options:
         if k not in option_kinds:

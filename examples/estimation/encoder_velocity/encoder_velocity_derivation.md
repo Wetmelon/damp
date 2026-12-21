@@ -2,7 +2,7 @@
 
 Teaching notes for [`encoder_velocity_estimator.hpp`](encoder_velocity_estimator.hpp) /
 [`encoder_velocity_sketch.cpp`](encoder_velocity_sketch.cpp) / [`encoder_velocity_sil.cpp`](encoder_velocity_sil.cpp).
-Design path: `design::encoder_tracker({.bandwidth = …}, kTs, design::InterpolatePosition{})` → `EncoderTracker tracker{kTracker.as<float>()}`, its scalar deduced from the design.
+Design path: `design::encoder_tracker({.natural_frequency = …}, kTs, design::InterpolatePosition{})` → `EncoderTracker tracker{kTracker.as<float>()}`, its scalar deduced from the design.
 The SIL compares the deployed tracker with three other velocity estimators on whole encoder counts at an 8 kHz loop rate. The tracker takes and gives counts; the SIL reports turns and turns/s.
 
 ---
@@ -13,9 +13,9 @@ The SIL compares the deployed tracker with three other velocity estimators on wh
 | ------ | ---- | ----- | ------- |
 | $`\Delta t`$ | `kTs` | $`1/8000`$ s | Sample period (8 kHz current-loop rate), a reading every tick |
 | $`N_c`$ | `kCountsPerTurn` | $`16384`$ | A 14-bit absolute encoder's counts per turn |
-| $`\omega_{bw}`$ | `kBandwidth` | $`1000`$ rad/s | Its tracker's bandwidth |
+| $`\omega_n`$ | `kNaturalFrequency` | $`1000`$ rad/s | Its tracker's natural frequency |
 | $`N_c`$ | `kHallCountsPerTurn` | $`42`$ | Hall sensors: 6 states an electrical turn, 7 pole pairs |
-| $`\omega_{bw}`$ | `kHallBandwidth` | $`100`$ rad/s | Their tracker's bandwidth |
+| $`\omega_n`$ | `kHallNaturalFrequency` | $`100`$ rad/s | Their tracker's natural frequency |
 | $`A`$ | `amplitude` | scenario | Motion amplitude [turns] |
 | $`f`$ | `freq` | scenario | Motion frequency [Hz] |
 | $`\omega`$ | `w` | $`2\pi f`$ | Angular frequency [rad/s] of the sinusoid |
@@ -53,7 +53,7 @@ Near reversals, motion is a fraction of a count per sample — raw differencing 
 
 ## Scenarios (as coded)
 
-| Scenario | $`N_c`$ | Tracker $`\omega_{bw}`$ [rad/s] | $`A`$ [turns] | $`f`$ [Hz] | LPF $`\tau`$ [s] |
+| Scenario | $`N_c`$ | Tracker $`\omega_n`$ [rad/s] | $`A`$ [turns] | $`f`$ [Hz] | LPF $`\tau`$ [s] |
 | -------- | ------- | ------------------------------- | ------------- | ---------- | ---------------- |
 | 14-bit absolute | 16384 | 1000 | 0.25 | 1.0 | $`3\times 10^{-3}`$ |
 | 6-state hall × 7 pole pairs | 42 | 100 | 1.0 | 0.5 | $`8\times 10^{-3}`$ |
@@ -82,7 +82,7 @@ The library's first-order low-pass, `design::lowpass<1>({.cutoff = f_c}, Ts)`, a
 
 ### 3. `EncoderTracker`, the one the sketch deploys
 
-The encoder PLL: a second-order tracking loop on the count, critically damped at $`\omega_{bw}`$. Each tick predicts, then takes the reading:
+The encoder PLL: a second-order tracking loop on the count, critically damped at $`\omega_n`$. Each tick predicts, then takes the reading:
 
 ```math
 \begin{aligned}
@@ -95,20 +95,20 @@ e &= n - \hat\theta
 \hat\omega \leftarrow \hat\omega + k_i\,e\,\Delta t
 \end{aligned}
 ,\qquad
-k_p = 2\,\omega_{bw},\quad k_i = \omega_{bw}^2
+k_p = 2\,\omega_n,\quad k_i = \omega_n^2
 ```
 
-`design::encoder_tracker` computes $`k_p, k_i`$ and certifies the loop at $`\Delta t`$ (stable while $`\omega_{bw}\Delta t < 2\sqrt2 - 2 \approx 0.83`$; here 0.125 and 0.0125). With `InterpolatePosition`, `position()` is $`\hat\theta`$, which moves within a count; without it, the last count extrapolated by $`\hat\omega`$. The loop is type 2, so the speed estimate follows the shaft's through
+`design::encoder_tracker` computes $`k_p, k_i`$ and certifies the loop at $`\Delta t`$ (stable while $`\omega_n\Delta t < 2\sqrt2 - 2 \approx 0.83`$; here 0.125 and 0.0125). With `InterpolatePosition`, `position()` is $`\hat\theta`$, which moves within a count; without it, the last count extrapolated by $`\hat\omega`$. The loop is type 2, so the speed estimate follows the shaft's through
 
 ```math
-\frac{\hat\omega(s)}{\dot\theta(s)} = H(s) = \frac{\omega_{bw}^2}{(s + \omega_{bw})^2}
+\frac{\hat\omega(s)}{\dot\theta(s)} = H(s) = \frac{\omega_n^2}{(s + \omega_n)^2}
 ```
 
-a delay of about $`2/\omega_{bw}`$ and no error at a constant speed.
+a delay of about $`2/\omega_n`$ and no error at a constant speed.
 
 ### 4. Levant robust exact differentiator
 
-`design::exact_differentiator({.second_derivative = L}, Ts)`, run by `RobustExactDifferentiator`. Bound $`L = 2\,A\,\omega^2 N_c`$ in counts/s², twice the motion's peak acceleration.
+`design::exact_differentiator({.second_derivative = L}, Ts)`, run by `ExactDifferentiator`. Bound $`L = 2\,A\,\omega^2 N_c`$ in counts/s², twice the motion's peak acceleration.
 
 ---
 
@@ -118,7 +118,7 @@ The design promises the speed through $`H(s)`$: on a sinusoid at $`\omega`$ the 
 
 ```math
 e_{\mathrm{rms}} = \bigl|1 - H(j\omega)\bigr|\,\frac{A\,\omega}{\sqrt2}
-\approx \frac{2\omega}{\omega_{bw}}\,\frac{A\,\omega}{\sqrt2}
+\approx \frac{2\omega}{\omega_n}\,\frac{A\,\omega}{\sqrt2}
 ```
 
 0.0140 turns/s on the absolute encoder and 0.139 on the hall sensors. The counts' quantization adds the rest: nothing on 0.02° counts, a third more on 8.6° ones. So the SIL fails, per scenario, when:
@@ -136,16 +136,16 @@ e_{\mathrm{rms}} = \bigl|1 - H(j\omega)\bigr|\,\frac{A\,\omega}{\sqrt2}
   low-passed difference                0.0218             0.0302
   EncoderTracker                       0.0140             0.0191
   Levant differentiator                0.0124             0.0161
-  The tracker's lag alone (its design's ω_bw²/(s + ω_bw)² at 1.00 Hz): 0.0140 turns/s rms
+  The tracker's lag alone (its design's ω_n²/(s + ω_n)² at 1.00 Hz): 0.0140 turns/s rms
 --- 6-state hall, 7 pole pairs (42 counts/turn), tracker at 100 rad/s ---
   raw finite difference               19.3911             0.2725
   low-passed difference                0.7965             0.4302
   EncoderTracker                       0.1939             0.3215
   Levant differentiator                0.2282             0.2684
-  The tracker's lag alone (its design's ω_bw²/(s + ω_bw)² at 0.50 Hz): 0.1395 turns/s rms
+  The tracker's lag alone (its design's ω_n²/(s + ω_n)² at 0.50 Hz): 0.1395 turns/s rms
 ```
 
-Levant's differentiator gets there model-free, with no bandwidth to tune, just an acceleration bound, and it is the matched rate estimator for the super-twisting controller; the tracker's lag is known from its one number, $`\omega_{bw}`$, which a cascade sets from the speed loop's bandwidth.
+Levant's differentiator gets there model-free, with no bandwidth to tune, just an acceleration bound, and it is the matched rate estimator for the super-twisting controller; the tracker's lag is known from its one number, $`\omega_n`$, which a cascade sets from the speed loop's bandwidth.
 
 ---
 
@@ -167,4 +167,4 @@ Levant's differentiator gets there model-free, with no bandwidth to tune, just a
 | [`encoder_velocity_sketch.cpp`](encoder_velocity_sketch.cpp) | Flashable sketch: counts in, the shaft's angle and speed out |
 | [`encoder_velocity_sil.cpp`](encoder_velocity_sil.cpp) | The tracker against the three others, checked and plotted |
 | `inc/damp/encoder/tracker.hpp` | `design::encoder_tracker`, `EncoderTracker` |
-| `inc/damp/filters/differentiator.hpp` | `design::exact_differentiator`, `RobustExactDifferentiator` |
+| `inc/damp/filters/differentiator.hpp` | `design::exact_differentiator`, `ExactDifferentiator` |

@@ -168,9 +168,9 @@ TEST_SUITE("Turns") {
     }
 
     TEST_CASE("sincos_turns of a TurnPhase is that of its angle, and exact at each quarter turn") {
-        static_assert(sincos_turns(TurnPhase<float>{0.25f}) == damp::pair<float, float>{1.0f, 0.0f});
-        static_assert(sincos_turns(TurnPhase<float>{0.5f}) == damp::pair<float, float>{0.0f, -1.0f});
-        static_assert(sincos_turns(TurnPhase<double>{-0.25}) == damp::pair<double, double>{-1.0, 0.0});
+        static_assert(sincos_turns(TurnPhase<float>{0.25f}) == SinCos<float>{.sin = 1.0f, .cos = 0.0f});
+        static_assert(sincos_turns(TurnPhase<float>{0.5f}) == SinCos<float>{.sin = 0.0f, .cos = -1.0f});
+        static_assert(sincos_turns(TurnPhase<double>{-0.25}) == SinCos<double>{.sin = -1.0, .cos = 0.0});
         long double worst = 0.0L;
         for (uint32_t i = 0; i < 100000; ++i) {
             const auto phase = TurnPhase<float>::from_count(i * 2654435769U); // golden-ratio steps

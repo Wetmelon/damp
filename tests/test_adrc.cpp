@@ -964,3 +964,77 @@ TEST_SUITE("ADRC Law") {
         CHECK(copied.set_gains(g));
     }
 }
+
+TEST_SUITE("ADRC on a plant: the order deduced (#546)") {
+    //! design::adrc<NX> made the user spell the plant's order. On a plant it is the plant's: a
+    //! StateSpace's states, a TransferFunction's relative degree, and a b0 left at 0 the plant's
+    //! high-frequency gain.
+    TEST_CASE_TEMPLATE("design::adrc on a TransferFunction or a StateSpace: the order and b0 are the plant's", T, float, double) {
+        const T    Ts = static_cast<T>(1e-3);
+        const auto motor = TransferFunction{.num = {T{20}}, .den = {static_cast<T>(0.05), T{1}, T{0}}}; // 20/(s(0.05s + 1)): n = 2, b0 = 400
+        const auto res = design::adrc(motor, Ts, design::ADRCGains<T>{.wc = T{10}, .wo = T{50}});
+        static_assert(std::is_same_v<decltype(res), const design::ADRCResult<2, T>>);
+        REQUIRE(res.success);
+        CHECK(res.gains.b0 == doctest::Approx(400.0).epsilon(1e-6));
+        const auto same = design::adrc<2>(design::ADRCGains<T>{.wc = T{10}, .wo = T{50}, .b0 = res.gains.b0}, Ts);
+        CHECK(res.Kp == same.Kp);
+        CHECK(res.L[2] == same.L[2]);
+
+        //! A first-order StateSpace, 2/(s + 1): n = 1, b0 = CB = 2.
+        const auto lag = StateSpace{.A = Matrix<1, 1, T>{{T{-1}}}, .B = Matrix<1, 1, T>{{T{2}}}, .C = Matrix<1, 1, T>{{T{1}}}, .D = Matrix<1, 1, T>{{T{0}}}};
+        const auto first = design::adrc(lag, Ts, design::ADRCGains<T>{.wc = T{20}, .wo = T{100}});
+        static_assert(std::is_same_v<decltype(first), const design::ADRCResult<1, T>>);
+        REQUIRE(first.success);
+        CHECK(first.gains.b0 == T{2});
+        //! A b0 given is the law's, a deliberate mismatch included.
+        CHECK(design::adrc(lag, Ts, design::ADRCGains<T>{.wc = T{20}, .wo = T{100}, .b0 = T{3}}).gains.b0 == T{3});
+    }
+
+    TEST_CASE("design::adrc on a plant runs the plant: a step settles, and a loop it does not hold is refused") {
+        constexpr double kTs = 1e-3;
+        const auto       motor = StateSpace{.A = Matrix{{0.0, 1.0}, {0.0, -20.0}}, .B = Matrix{{0.0}, {400.0}}, .C = Matrix{{1.0, 0.0}}, .D = Matrix{{0.0}}}; // 20/(s(0.05s + 1))
+        const auto       res = design::adrc(motor, kTs, design::ADRCGains{.wc = 10.0, .wo = 50.0});
+        REQUIRE(res.success);
+        CHECK(res.gains.b0 == 400.0);
+        ADRCController<2, double> law{res};
+        const auto                sampled = *discretize(motor, kTs);
+        ColVec<2>                 x{};
+        double                    y = 0.0;
+        for (int k = 0; k < 3000; ++k) {
+            y = (sampled.C * x)(0, 0);
+            const double u = law.step(1.0, y);
+            x = (sampled.A * x) + (sampled.B * ColVec{u});
+        }
+        CHECK(y == doctest::Approx(1.0).epsilon(1e-3));
+        //! A b0 of the wrong sign turns the loop's feedback positive.
+        CHECK(design::adrc(motor, kTs, design::ADRCGains{.wc = 10.0, .wo = 50.0, .b0 = -400.0}).status == design::DesignStatus::not_stabilizable);
+    }
+
+    TEST_CASE("design::adrc refuses a plant that gives no b0, or one in the other time domain") {
+        constexpr double kTs = 1e-3;
+        //! Two states whose CB is not 0: its relative degree is 1, not its order 2.
+        const auto fast = StateSpace{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0}, {1.0}}, .C = Matrix{{1.0, 1.0}}, .D = Matrix{{0.0}}};
+        CHECK(design::adrc(fast, kTs, design::ADRCGains{.wc = 10.0, .wo = 50.0}).status == design::DesignStatus::invalid_parameter);
+        const auto through = StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}, .D = Matrix{{0.5}}};
+        CHECK(design::adrc(through, kTs, design::ADRCGains{.wc = 10.0, .wo = 50.0}).status == design::DesignStatus::invalid_parameter);
+        const auto sampled = *discretize(StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}, .D = Matrix{{0.0}}}, kTs);
+        CHECK(design::adrc(sampled, kTs, design::ADRCGains{.wc = 10.0, .wo = 50.0}).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, 1.0}}, runtime_nan(), design::ADRCGains{.wc = 10.0, .wo = 50.0}).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, runtime_nan()}}, kTs, design::ADRCGains{.wc = 10.0, .wo = 50.0}).status == design::DesignStatus::non_finite_model);
+        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, 1.0}}, kTs, design::ADRCGains{.wc = -1.0, .wo = 50.0}).status == design::DesignStatus::invalid_parameter);
+    }
+
+    TEST_CASE("design::adrc on a plant deploys as Law<kRes, T>, and design::eso deduces the same way") {
+        static constexpr auto kMotor = TransferFunction{.num = {20.0}, .den = {0.05, 1.0, 0.0}};
+        static constexpr auto kAdrc = design::adrc(kMotor, 1e-3, design::ADRCGains{.wc = 10.0, .wo = 50.0}, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+        static_assert(kAdrc.success);
+        static constinit Law<kAdrc, float> law;
+        CHECK(law.limits().actuator.upper(0) == 12.0f);
+        constexpr auto obs = design::eso(kMotor, 1e-3, design::ESOGains{.wo = 40.0});
+        static_assert(std::is_same_v<decltype(obs), const design::ESOResult<2, double>>);
+        static_assert(obs.success && obs.b0 == 400.0);
+        constexpr auto same = design::eso<2>({.wo = 40.0, .b0 = 400.0}, 1e-3);
+        static_assert(obs.L[0] == same.L[0] && obs.L[2] == same.L[2]);
+        static_assert(design::eso(kMotor, 1e-3, design::ESOGains{.wo = 40.0, .b0 = 100.0}).b0 == 100.0);
+    }
+}

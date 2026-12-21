@@ -40,7 +40,7 @@ x_2
 ```
 
 `plant_nonlinear(x, u)` / `plant_output(x, u)` in the header: a `Dynamics` and a `Measurement`
-([concepts.hpp](../../../inc/damp/concepts.hpp)), `constexpr`. A damped pendulum about where it
+([model_concepts.hpp](../../../inc/damp/systems/model_concepts.hpp)), `constexpr`. A damped pendulum about where it
 hangs: viscous damping, a restoring term nonlinear in the angle, a drive gain of 1.5. The design
 linearizes them at compile time and the SIL integrates the same function; an EKF or UKF would
 take them too.

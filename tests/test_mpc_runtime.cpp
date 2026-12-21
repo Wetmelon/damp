@@ -76,9 +76,9 @@ struct RecordingSolver {
     ColVec<NV, T>                           f{};
     Matrix<NI, NV, T>                       A{};
     ColVec<NI, T>                           b{};
-    design::QPResult<NV, NI, T>             result{};
+    QPResult<NV, NI, T>                     result{};
 
-    design::QPResult<NV, NI, T> operator()(
+    QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H_in, const ColVec<NV, T>& f_in, const Matrix<NI, NV, T>& A_in, const ColVec<NI, T>& b_in, size_t max_iterations
     ) {
         H = H_in;
@@ -108,11 +108,11 @@ struct KktResiduals {
 
 template<size_t NV, size_t NI, typename T>
 KktResiduals kkt_residuals(const RecordingSolver<NV, NI, T>& qp) {
-    const auto                         at = [](T v) { return static_cast<double>(v); };
-    const double                       disabled = at(design::unbounded_bound<T>()) / 4.0;
-    const design::QPResult<NV, NI, T>& res = qp.result;
-    KktResiduals                       out{};
-    double                             x_max = 0.0;
+    const auto                 at = [](T v) { return static_cast<double>(v); };
+    const double               disabled = at(unbounded_bound<T>()) / 4.0;
+    const QPResult<NV, NI, T>& res = qp.result;
+    KktResiduals               out{};
+    double                     x_max = 0.0;
     for (size_t v = 0; v < NV; ++v) {
         x_max = damp::max(x_max, damp::abs(at(res.x(v))));
     }
@@ -243,7 +243,7 @@ struct CountingSolver {
     size_t calls = 0;
 
     template<size_t NV, size_t NI, typename T>
-    [[nodiscard]] constexpr design::QPResult<NV, NI, T> operator()(
+    constexpr QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
         const ColVec<NV, T>&     f,
         const Matrix<NI, NV, T>& A,
@@ -433,7 +433,7 @@ TEST_CASE("the continuous-plant design's QP is the Van Loan integral of its cont
     const Matrix A_aug{{0.0, 1.0, 0.0}, {-2.0, -0.6, 0.0}, {0.0, 0.0, 0.0}};
     const Matrix B_aug{{0.0}, {1.5}, {0.0}};
     const Matrix E{{1.0, 0.0, -1.0}}; // y − r on [x; r]
-    const auto   period = design::discretize_lqr_cost(A_aug, B_aug, E.transpose() * (w.Qy * E), Matrix<1, 1>{}, h).value();
+    const auto   period = design::discretize_lqr_cost(StateSpace{.A = A_aug, .B = B_aug, .C = E}, h, design::LQRCost<3, 1>{.Q = E.transpose() * (w.Qy * E)}).cost;
     const auto   sampled = discretize(kDampedMass, h).value();
     const ColVec x0{0.4, -0.2};
     const double u_prev = 0.3;
@@ -595,7 +595,7 @@ TEST_CASE("one hard output side by designated initializer leaves the other side 
     REQUIRE(art.success);
     MPC        controller{art};
     const auto u = controller.step(ColVec{0.5}, ColVec<2>{}); // y = 0 starts below the soft lower bound
-    CHECK(controller.last_qp_status() == design::QPStatus::Success);
+    CHECK(controller.last_qp_status() == QPStatus::Success);
     CHECK(u > 0.0);
     constexpr size_t r_y = 3;                     // after the u rows of NC = 3 moves
     CHECK(art.mpc.A_con.A(r_y, 3) == 0.0);        // the slack column: the upper side hard
@@ -765,11 +765,11 @@ TEST_CASE_TEMPLATE("MPC with soft output bounds, started outside them, solves ev
     double       worst_move = 0.0;
     KktResiduals worst{};
     for (size_t k = 0; k < ticks; ++k) {
-        const ColVec<2, T> x_read{x.template as<T>()}; // the state as the controller reads it
+        const ColVec<2, T> x_read{damp::as<T>(x)}; // the state as the controller reads it
         const auto         u = controller.step(ColVec<1, T>{T{0}}, x_read);
-        unsolved += (controller.last_qp_status() != design::QPStatus::Success) ? 1U : 0U;
-        const auto u_ref = reference.step(ColVec{0.0}, ColVec<2>{x_read.template as<double>()});
-        reference_unsolved += (reference.last_qp_status() != design::QPStatus::Success) ? 1U : 0U;
+        unsolved += (controller.last_qp_status() != QPStatus::Success) ? 1U : 0U;
+        const auto u_ref = reference.step(ColVec{0.0}, ColVec<2>{damp::as<double>(x_read)});
+        reference_unsolved += (reference.last_qp_status() != QPStatus::Success) ? 1U : 0U;
         worst_move = damp::max(worst_move, damp::abs(static_cast<double>(u) - u_ref));
         reference.back_calculate(ColVec<1>{static_cast<double>(u)});
         worst.take_worst(kkt_residuals(controller.qp_solver()));
@@ -808,7 +808,7 @@ TEST_CASE("float MPC solves with a slack weight 10 times the default") {
         size_t    unsolved = 0;
         for (size_t k = 0; k < 300; ++k) {
             const auto u = controller.step(ColVec{0.0F}, x.as<float>());
-            unsolved += (controller.last_qp_status() != design::QPStatus::Success) ? 1U : 0U;
+            unsolved += (controller.last_qp_status() != QPStatus::Success) ? 1U : 0U;
             x = plant_step(x, static_cast<double>(u));
         }
         CHECK(unsolved == 0);
@@ -901,12 +901,12 @@ TEST_CASE_TEMPLATE("MPC under a hard output ceiling below the reference: a solve
         double       peak = 0.0;
         KktResiduals worst{};
         for (size_t k = 0; k < 300; ++k) {
-            const ColVec<2, T> x_read{x.template as<T>()};
+            const ColVec<2, T> x_read{damp::as<T>(x)};
             const auto         u = controller.step(ColVec<1, T>{T{1}}, x_read);
             const auto         status = controller.last_qp_status();
-            infeasible += (status == design::QPStatus::Infeasible) ? 1U : 0U;
-            stalled += (status == design::QPStatus::MaxIterations || status == design::QPStatus::Degenerate) ? 1U : 0U;
-            if (status == design::QPStatus::Success) {
+            infeasible += (status == QPStatus::Infeasible) ? 1U : 0U;
+            stalled += (status == QPStatus::MaxIterations || status == QPStatus::Degenerate) ? 1U : 0U;
+            if (status == QPStatus::Success) {
                 worst.take_worst(kkt_residuals(controller.qp_solver()));
                 bool active = false;
                 for (size_t row = r_y; row < r_y + 20; ++row) { // the upper output rows

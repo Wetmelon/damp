@@ -217,20 +217,27 @@ template<size_t NU, size_t NY, typename T, size_t NYC, size_t NXC, size_t NDU>
     return used;
 }
 
-/** @brief The bounded states are the model's and the bounded outputs the plant's, each listed once, inside valid boxes. */
+/**
+ * @brief The status of a design's StateLimits and OutputLimits: bad_index_lists for a state past the
+ *        model's or an output past the plant's, or one listed twice, invalid_parameter for a box that
+ *        is not one, else ok.
+ */
 template<size_t NX, size_t NY, size_t NU, size_t NYC, typename T, size_t NXC, size_t NDU>
-[[nodiscard]] constexpr bool mpc_signal_bounds_valid(const MPCConstraintSet<NU, NXC, NYC, T, NDU>& c) {
-    return indices_valid<NX>(c.x_states) && c.limits.state.valid() && indices_valid<NY>(c.y_outputs) && c.limits.output.valid();
+[[nodiscard]] constexpr DesignStatus mpc_signal_bounds_status(const MPCConstraintSet<NU, NXC, NYC, T, NDU>& c) {
+    if (!indices_valid<NX>(c.x_states) || !indices_valid<NY>(c.y_outputs)) {
+        return DesignStatus::bad_index_lists;
+    }
+    return (c.limits.state.valid() && c.limits.output.valid()) ? DesignStatus::ok : DesignStatus::invalid_parameter;
 }
 
 template<size_t NP, size_t NC, size_t NXA, size_t NX, size_t NU, size_t NY, typename T>
 struct MpcPred {
     static constexpr size_t NYS = NP * NY;
-    static constexpr size_t NZ = NC * NU;
+    static constexpr size_t NMOVES = NC * NU;
     Matrix<NYS, NXA, T>     Phi{};
-    Matrix<NYS, NZ, T>      Gamma{};
+    Matrix<NYS, NMOVES, T>  Gamma{};
     Matrix<NX, NXA, T>      Phi_x{};
-    Matrix<NX, NZ, T>       Gamma_x{};
+    Matrix<NX, NMOVES, T>   Gamma_x{};
 };
 
 template<size_t NP, size_t NC, size_t NXA, size_t NX, size_t NU, size_t NY, typename T>
@@ -1259,7 +1266,7 @@ template<size_t NU, typename T, typename Delay>
  * @brief Whether the runtime can read y_ref on the outputs @p aim holds: fewer than every output, every
  *        output with no list, or a list of all NY in the plant's order. With every output held
  *        the runtime takes y_ref itself as the QP's reference on each output, so a full list in
- *        another order is refused (DesignStatus::bad_output_lists).
+ *        another order is refused (DesignStatus::bad_index_lists).
  */
 template<size_t NY, typename Aim>
 [[nodiscard]] constexpr bool in_output_order(const Aim& aim) {
@@ -1412,7 +1419,7 @@ template<
  */
 template<
     Domain D, size_t NP, size_t NC, size_t NT_max, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Filter, typename Spec,
-    typename Held, size_t NYC, size_t NXC, size_t NDU, size_t NM, typename Point = NoPoint, typename Delay = NoDelay, typename DisturbanceBox = Unset>
+    typename Held, size_t NYC, size_t NXC, size_t NDU, size_t NM, typename Point = NoPoint, typename Delay = NoDelay, typename DisturbanceBox = Unset, typename Start = Unset>
 [[nodiscard]] constexpr auto mpc_estimated_design(
     const StateSpace<NX, NU, NY, T, NW, NV>&      sys,
     T                                             Ts,
@@ -1426,7 +1433,8 @@ template<
     const MeasuredDisturbance<NX, NM, T>&         measured,
     const Point&                                  point = Point{},
     const Delay&                                  delay = Delay{},
-    const DisturbanceBox&                         disturbance_limits = DisturbanceBox{}
+    const DisturbanceBox&                         disturbance_limits = DisturbanceBox{},
+    const Start&                                  start = Start{}
 ) {
     constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>; // the disturbance model's, its walk checked by check_disturbance
     constexpr size_t NID = input_delay_states<Delay>;
@@ -1451,9 +1459,9 @@ template<
     const auto Bm = measured_channel<D>(sys, Ts, measured, delay); // on the filter's model
     const auto kf = [&] {                                          // its readings and inputs absolute about a point
         if constexpr (kLate) {
-            return filter_at<NID>(with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &mf), Bm), point);
+            return with_start(filter_at<NID>(with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &mf), Bm), point), start);
         } else {
-            return filter_at<NID>(with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &mf, &channels), Bm), point);
+            return with_start(filter_at<NID>(with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &mf, &channels), Bm), point), start);
         }
     }();
     const auto aim = target_spec_of(spec, held);
@@ -1516,9 +1524,13 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
     } else if constexpr (kEstimated) {
         return mpc_estimated_design<D, NP, NC, NT_max>(
             noise_model(sys), Ts, weights, constraints, terminal, budget, filter_spec_of<NX, NU, NY, T, NW, NV>(opts...),
-            option<kind::Disturbance>(detail::Absent{}, opts...), held, measured, point, delays_of(opts...), disturbance_limits
+            option<kind::Disturbance>(detail::Absent{}, opts...), held, measured, point, delays_of(opts...), disturbance_limits, option<kind::InitialEstimate>(Unset{}, opts...)
         );
     } else {
+        static_assert(
+            option_count<kind::InitialEstimate, Opts...> == 0,
+            "InitialEstimate starts the MPC's filter, which a filter spec (KalmanNoise, ObserverPoles or ObserverGain) gives: an MPC on the measured state estimates nothing."
+        );
         static_cast<void>(disturbance_limits_of<0, T>(disturbance_limits)); // none without a disturbance model: one given does not compile
         return mpc_measured<D, NP, NC, NT_max>(sys, Ts, weights, constraints, terminal, budget, measured, held, point, option<kind::InputDelay>(NoDelay{}, opts...));
     }

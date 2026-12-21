@@ -3,7 +3,7 @@
 Teaching notes for [`lpf_filter.hpp`](lpf_filter.hpp).
 
 There is no plant ODE in this file — only filter models: continuous
-prototypes discretized at compile time, deployed as float `LowPass` objects, and
+prototypes discretized at compile time, deployed as float `LowPass` laws, and
 a SIL that checks both at their corner and the first order's step.
 
 ---
@@ -18,10 +18,10 @@ a SIL that checks both at their corner and the first order's step.
 
 Objects:
 
-- `coeffs1 = design::lowpass<1>({.cutoff = fc}, Ts)`, deployed as `LowPass lpf{coeffs1.as<float>()}` (prewarped Tustin of the first-order section; the sketch's filter)
-- `coeffs2 = design::lowpass<2>({.cutoff = fc}, Ts)`, deployed as `LowPass lpf2{coeffs2.as<float>()}` (second-order Butterworth, $`(b_0,b_1,b_2),(a_1,a_2)`$)
+- `coeffs1 = design::lowpass<1>({.cutoff = fc}, Ts)`, deployed as `Law<coeffs1, float> lpf` (prewarped Tustin of the first-order section; the sketch's filter)
+- `coeffs2 = design::lowpass<2>({.cutoff = fc}, Ts)`, deployed as `Law<coeffs2, float> lpf2` (second-order Butterworth, one section $`(b_0,b_1,b_2),(a_1,a_2)`$)
 
-The designs run in double at compile time; `.as<float>()` rounds the taps once, for the float filter.
+The designs run in double at compile time; the `Law` rounds each coefficient to float once, as a constant of its type.
 
 ---
 
@@ -54,10 +54,10 @@ maximally flat passband for the second-order low-pass.
 
 `design::lowpass<N>({.cutoff = fc}, Ts)` uses Tustin (bilinear) discretization
 $`s \leftarrow (2/T_s)\,(1 - z^{-1})/(1 + z^{-1})`$ with the prototype prewarped, so the
-−3 dB corner lands on $`f_c`$ exactly, and numerator taps forced so unit DC gain holds by
-construction (robust under `-ffast-math` reassociation).
+−3 dB corner lands on $`f_c`$ exactly. It gives sections, a first-order one for an odd order
+and a second-order one for each pole pair, each with a DC gain of 1.
 
-First-order difference equation shape:
+First-order section:
 
 ```math
 y[k]
@@ -65,7 +65,10 @@ y[k]
 b_0\, x[k] + b_1\, x[k-1] - a_1\, y[k-1]
 ```
 
-with $`H(z=1) = 1`$ (DC pass-through). Second order adds $`b_2, a_2`$ taps.
+with $`H(z=1) = 1`$ (DC pass-through). A second-order section adds $`b_2, a_2`$ taps.
+`LowPass` runs each section around $`z = 1`$, on the sums $`b_0 + b_1 + b_2`$ and
+$`1 + a_1 + a_2`$ in place of $`b_1`$ and $`a_1`$, with the rounding of its output fed
+back, so a float filter far below the sample rate still settles to its DC gain.
 
 Runtime: `lpf.step(x)` filters one sample. The SIL ([`lpf_sil.cpp`](lpf_sil.cpp)) runs
 both float filters on a sine at $`f_c`$ and reads the amplitude off the last half

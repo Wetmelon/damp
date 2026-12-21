@@ -8,10 +8,13 @@
 
 /**
  * @file qp_types.hpp
- * @brief What a QP is given in and answered with: its two-sided rows, its unbounded sentinel, its
- *        status, and its results, shared by the one-shot solves (design/qp.hpp), the solvers a tick
- *        runs on (controllers/qp_solvers.hpp), and the designs that write a QP (design::mpc,
- *        design::mhe)
+ * @brief Holds what a QP is given and answers with: its status, its results, its two-sided rows, and
+ *        the bound of a row without a limit.
+ *
+ * The one-shot solves (`design::solve_qp` and its siblings), the solvers an `MPC` or an `MHE` runs
+ * on each tick (`ActiveSetSolver`, `WarmStartActiveSetSolver`, `AdmmSolver`, and
+ * `InteriorPointSolver`), and `project_affine` answer with these, and an MPC's or an MHE's
+ * `last_qp_status()` is a `QPStatus`. They are in `damp::`, beside the runtimes that report them.
  */
 
 #include "damp/backend.hpp"
@@ -73,10 +76,10 @@ enum class [[nodiscard]] QPStatus : uint8_t {
  *
  * @code
  * const Matrix A{{1.0, 0.0}, {0.0, 1.0}};
- * const ColVec b{2.0, design::unbounded_bound<double>()}; // x₀ ≤ 2, and x₁ has no limit
+ * const ColVec b{2.0, unbounded_bound<double>()}; // x₀ ≤ 2, and x₁ has no limit
  * @endcode
  *
- * The QP solvers, `design::project_affine`, `ActionGovernor`, and `design::maximal_invariant_set` skip
+ * The QP solvers, `project_affine`, `ActionGovernor`, and `design::maximal_invariant_set` skip
  * a row whose bound is at or above a quarter of it, so a sentinel that has been scaled a little still
  * counts. A lower limit, as in a `Bounds`, is absent at its negative. A `Bounds` end left out is
  * already unbounded.
@@ -214,9 +217,11 @@ struct TwoSidedRows {
     }
 };
 
+namespace design {
+
 /**
  * @struct QPIterations
- * @brief Caps the number of QP solver iterations per tick.
+ * @brief Caps the QP solver's iterations per tick, an iteration limit that bounds the tick's time.
  *
  * `QPIterations{40}` limits each tick's QP solve to 40 iterations (changes of the active set, with
  * the default solver), which bounds the tick's worst-case time. Left out, the budget is the

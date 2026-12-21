@@ -69,7 +69,7 @@ template<const auto& Res, typename Tick>
 }
 
 /// A loop at 10 kHz on a 50 Hz grid.
-inline constexpr design::PLLSpec kLoop{.frequency = 50.0, .bandwidth = 2.0 * kPi * 20.0, .damping = 0.7};
+inline constexpr design::PLLSpec kLoop{.frequency = 50.0, .natural_frequency = 2.0 * kPi * 20.0, .damping = 0.7};
 inline constexpr auto            kThree = design::pll(kLoop, 1e-4);
 inline constexpr auto            kSingle = design::pll(kLoop, 1e-4, design::SinglePhase{});
 inline constexpr auto            kSequence = design::pll(kLoop, 1e-4, design::PositiveSequence{}, design::FrequencyLimits{.lower = 45.0, .upper = 55.0});
@@ -101,7 +101,7 @@ inline constexpr auto kMonitor = design::parameter_drift_monitor({.fast_time = 0
 
 inline constexpr auto kWashout = design::highpass_1st({.cutoff = 2.0}, 1e-3);
 inline constexpr auto kNotch = design::notch({.center = 50.0, .Q = 5.0}, 1e-3);
-inline constexpr auto kSections = design::lowpass_sections<5>({.cutoff = 80.0}, 1e-3);
+inline constexpr auto kSections = design::SecondOrderSectionsResult<3, double>{design::lowpass<5>({.cutoff = 80.0}, 1e-3)}; // its sections, which Law deploys as a cascade
 inline constexpr auto kLowPass = design::lowpass<2>({.cutoff = 80.0}, 1e-3);
 inline constexpr auto kFll = design::sogi_fll({.frequency = 48.0}, 1e-4, design::FrequencyLimits{.lower = 45.0, .upper = 55.0});
 inline constexpr auto kRate = design::exact_differentiator({.second_derivative = 500.0}, 1e-3);
@@ -144,10 +144,10 @@ TEST_SUITE("Estimator Laws") {
 
     TEST_CASE("a PLL's ::Tunable retunes its phase loop and its frequency limits") {
         static constinit Law<kSequence, float>::Tunable pll;
-        REQUIRE(pll.set_gains({.frequency = 50.0f, .bandwidth = 100.0f, .damping = 1.0f}));
+        REQUIRE(pll.set_gains({.frequency = 50.0f, .natural_frequency = 100.0f, .damping = 1.0f}));
         CHECK(pll.loop_filter().gains().Kp == doctest::Approx(200.0 / (2.0 * kPi)));
-        CHECK_FALSE(pll.set_gains({.frequency = 50.0f, .bandwidth = -1.0f}));
-        CHECK(pll.gains().bandwidth == 100.0f);
+        CHECK_FALSE(pll.set_gains({.frequency = 50.0f, .natural_frequency = -1.0f}));
+        CHECK(pll.gains().natural_frequency == 100.0f);
         CHECK(pll.set_limits({.lower = 49.0f, .upper = 51.0f}));
         CHECK(pll.limits().upper == 51.0f);
         for (int k = 0; k < 2000; ++k) {
@@ -180,14 +180,14 @@ TEST_SUITE("Estimator Laws") {
         for (int k = 0; k < 2000; ++k) {
             pll.step(std::cos(grid(k)));
         }
-        const float phase = pll.phase();
+        const TurnPhase<float> phase = pll.phase();
         CHECK_FALSE(pll.set_gains(leak(-1.0)));
         CHECK_FALSE(pll.set_gains(design::pll(kLoop, 2e-4, design::SinglePhase{}))); // another period
         CHECK(pll.input().integrator_leak == 0.0f);
-        REQUIRE(pll.set_gains(design::pll({.frequency = 60.0, .bandwidth = 100.0}, 1e-4, design::SinglePhase{.integrator_leak = 2.0})));
+        REQUIRE(pll.set_gains(design::pll({.frequency = 60.0, .natural_frequency = 100.0}, 1e-4, design::SinglePhase{.integrator_leak = 2.0})));
         CHECK(pll.input().integrator_leak == 2.0f);
         CHECK(pll.gains().frequency == 60.0f);
-        CHECK(pll.gains().bandwidth == 100.0f);
+        CHECK(pll.gains().natural_frequency == 100.0f);
         CHECK(pll.phase() == phase);
     }
 
@@ -201,9 +201,9 @@ TEST_SUITE("Estimator Laws") {
         };
         CHECK(widest_gap<kTracker>(3000, tick) < 1e-2f); // counts/s, at 500 counts/s
         static constinit Law<kTracker, float>::Tunable tracker;
-        CHECK(tracker.set_gains({.bandwidth = 1000.0f}));
-        CHECK_FALSE(tracker.set_gains({.bandwidth = 9000.0f})); // ω_bw·Ts = 0.9: the loop is unstable
-        CHECK(tracker.gains().bandwidth == 1000.0f);
+        CHECK(tracker.set_gains({.natural_frequency = 1000.0f}));
+        CHECK_FALSE(tracker.set_gains({.natural_frequency = 9000.0f})); // ω_n·Ts = 0.9: the loop is unstable
+        CHECK(tracker.gains().natural_frequency == 1000.0f);
     }
 
     TEST_CASE("a SOGI-FLL's Law, and ::Tunable's set_gains and set_limits") {
@@ -228,7 +228,7 @@ TEST_SUITE("Estimator Laws") {
 
     TEST_CASE("an exact differentiator's Law, and ::Tunable's set_gains") {
         static_assert(spellings_hold<kRate>);
-        static_assert(std::is_same_v<decltype(RobustExactDifferentiator{kRate.as<float>()}), Law<kRate, float>::Dense>);
+        static_assert(std::is_same_v<decltype(ExactDifferentiator{kRate.as<float>()}), Law<kRate, float>::Dense>);
         CHECK(widest_gap<kRate>(2000, [](auto& red, int k) { return red.step(std::sin(0.01f * static_cast<float>(k))); }) < 1e-2f); // a rate of 10
         static constinit Law<kRate, float>::Tunable red;
         CHECK(red.set_gains({.second_derivative = 100.0f}));
@@ -381,8 +381,8 @@ TEST_SUITE("Estimator Laws") {
         CHECK(notch.step(1.0f) == doctest::Approx(1.0f).epsilon(1e-5)); // the delay line kept
         CHECK_FALSE(notch.set_gains(design::notch({.center = 600.0, .Q = 5.0}, 1e-3)));
         Law<kSections, float>::Tunable cascade{};
-        CHECK(cascade.set_gains(design::lowpass_sections<5>({.cutoff = 40.0}, 1e-3)));
-        CHECK_FALSE(cascade.set_gains(design::lowpass_sections<5>({.cutoff = -40.0}, 1e-3)));
+        CHECK(cascade.set_gains(design::lowpass<5>({.cutoff = 40.0}, 1e-3)));
+        CHECK_FALSE(cascade.set_gains(design::lowpass<5>({.cutoff = -40.0}, 1e-3)));
         Law<kTaps, float>::Tunable fir{};
         CHECK(fir.set_gains(design::fir<64>({.taps = 21, .cutoff = 50.0}, 1e-3)));
         CHECK_FALSE(fir.set_gains(design::fir<64>({.taps = 31, .cutoff = 50.0}, 1e-3))); // longer than its delay line
@@ -442,13 +442,13 @@ TEST_SUITE("Estimator Laws") {
         static_assert(!std::is_constructible_v<ComplementaryFilter<T>, decltype(kScalar)> && !std::is_constructible_v<ComplementaryFilter<T, T>, decltype(kTilt)>);
 
         //! What a redesign holds beside its gains, and what stays.
-        DOB<T> dob{kDobBoxed};
+        InnovationDOB<T> dob{kInnovationDobBoxed};
         for (int k = 0; k < 500; ++k) {
             dob.update(T{0}, T{1});
         }
-        REQUIRE(dob.set_gains(design::dob({.bandwidth = 80.0}, 1e-3, design::InnovationDeadband{.threshold = 0.5}, design::DisturbanceLimits{.lower = {-9.0}, .upper = {9.0}})));
+        REQUIRE(dob.set_gains(design::innovation_dob({.bandwidth = 80.0}, 1e-3, design::InnovationDeadband{.threshold = 0.5}, design::DisturbanceLimits{.lower = {-9.0}, .upper = {9.0}})));
         CHECK(dob.deadband() == static_cast<T>(0.5));
-        CHECK(dob.state().disturbance_hat == static_cast<T>(0.2));
+        CHECK(dob.disturbance_estimate() == static_cast<T>(0.2));
         CHECK(dob.limits().disturbance.upper(0) == static_cast<T>(0.2));
         RLS<2, T> rls{kRls};
         REQUIRE(rls.set_gains(design::rls<2>({.memory = 2.0, .p0 = 50.0}, 1e-2, design::InitialEstimate{0.25, 0.75})));
@@ -461,12 +461,12 @@ TEST_SUITE("Estimator Laws") {
         plant.update(T{1}, T{1});
         CHECK(plant.last_status() == UpdateStatus::ok);
 
-        //! ClassicalDOB's set_gains(spec) is the redesign at that corner.
-        ClassicalDOB by_spec{kClassical.as<T>()};
-        ClassicalDOB by_design{kClassical.as<T>()};
+        //! DOB's set_gains(spec) is the redesign at that corner.
+        DOB by_spec{kDob.as<T>()};
+        DOB by_design{kDob.as<T>()};
         CHECK(by_spec.sample_time() == static_cast<T>(1e-3));
         REQUIRE(by_spec.set_gains({.q_bandwidth = T{90}}));
-        REQUIRE(by_design.set_gains(design::classical_dob<2>(plant_with(1.0), 1e-3, design::ClassicalDOBSpec{.q_bandwidth = 90.0})));
+        REQUIRE(by_design.set_gains(design::dob<2>(plant_with(1.0), 1e-3, design::DOBSpec{.q_bandwidth = 90.0})));
         for (int k = 0; k < 300; ++k) {
             const T y = static_cast<T>(1e-3 * std::sin(0.01 * k));
             CHECK(static_cast<double>(by_spec.step(y, T{0})) == doctest::Approx(static_cast<double>(by_design.step(y, T{0}))).epsilon(1e-4));

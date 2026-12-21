@@ -587,41 +587,56 @@ public:
         return i < NSections && sections_[i].set_gains(c);
     }
 
-    /**
-     * @brief Returns section i, to reset it alone, for example.
-     *
-     * i must be below NSections: it is not checked.
-     */
-    [[nodiscard]] constexpr Biquad<T>& section(size_t i)
-        requires kHeld
-    {
-        return sections_[i];
-    }
+    // ---- sections -----------------------------------------------------------------------
 
     /**
-     * @brief Returns section i, to read its coefficients.
+     * @brief Returns section I, to reset it alone, for example.
      *
-     * i must be below NSections: it is not checked.
+     * An I past the last section does not compile: `cascade.section<1>().reset()`.
+     *
+     * @tparam I The section, from 0.
      */
-    [[nodiscard]] constexpr const Biquad<T>& section(size_t i) const
-        requires kHeld
-    {
-        return sections_[i];
-    }
-
-    /** @brief Clears every section's delay line and keeps the coefficients. */
-    constexpr void reset() {
+    template<size_t I>
+        requires(I < NSections)
+    [[nodiscard]] constexpr auto& section() {
         if constexpr (kHeld) {
-            for (size_t i = 0; i < NSections; ++i) {
-                sections_[i].reset();
-            }
+            return sections_[I];
         } else {
-            sections_ = Sections{};
+            return damp::get<I>(sections_);
+        }
+    }
+
+    /**
+     * @brief Returns section I, to read its coefficients or its last output.
+     *
+     * An I past the last section does not compile.
+     *
+     * @tparam I The section, from 0.
+     */
+    template<size_t I>
+        requires(I < NSections)
+    [[nodiscard]] constexpr const auto& section() const {
+        if constexpr (kHeld) {
+            return sections_[I];
+        } else {
+            return damp::get<I>(sections_);
         }
     }
 
 private:
-    using Sections = Storage<kHeld, Gains>::type; ///< The sections' storage
+    // ---- installing a design ------------------------------------------------------------
+
+    /** @brief Installs the design @p result, in any scalar: one that set_gains would refuse does not compile when constant-evaluated, and at run time outputs 0. */
+    template<typename U>
+    constexpr void construct(const design::SecondOrderSectionsResult<NSections, U>& result) {
+        if constexpr (kHeld) {
+            static_cast<void>(detail::design_runs(result.success, result.status, set_gains(result))); // a refused design leaves sections with no design: the output is 0
+        } else {
+            static_cast<void>(detail::design_runs(result.success, result.status));
+        }
+    }
+
+    // ---- the tick -----------------------------------------------------------------------
 
     /** @brief @p x through each section on constants, in order. */
     template<size_t... I>
@@ -633,20 +648,8 @@ private:
     /** @brief Each section's coefficients, in order. */
     template<size_t... I>
     [[nodiscard]] constexpr damp::array<design::BiquadResult<T>, NSections> section_gains(damp::index_sequence<I...> /*sections*/) const {
-        return {section_at<I>().gains()...};
+        return {section<I>().gains()...};
     }
-
-    /** @brief Section @p I, from the array or the tuple. */
-    template<size_t I>
-    [[nodiscard]] constexpr const auto& section_at() const {
-        if constexpr (kHeld) {
-            return sections_[I];
-        } else {
-            return damp::get<I>(sections_);
-        }
-    }
-
-    Sections sections_{}; ///< Each section: its coefficients, members or constants of the type, and its delay line
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

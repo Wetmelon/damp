@@ -53,7 +53,7 @@
  * if (out.status == RelayAutotuneStatus::Done) {
  *     // The ultimate point moved onto the unit circle at −180° + 45°: a PID, Ti = 4 Td.
  *     const auto res = design::pid(design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, Ts, design::LoopShape{.phase_margin = 45.0f});
- *     if (res && pid.set_gains(res.gains)) { } // pid: the loop's PIDController<float>, which resumes normal control
+ *     if (pid.set_gains(res)) { } // pid: the loop's PIDController<float>, which resumes normal control on the new gains
  *     // With a biased relay's static gain: design::Ultimate{.Ku = out.Ku, .Tu = out.Tu, .K = out.Ks}, design::AMIGO{}
  * }
  * @endcode

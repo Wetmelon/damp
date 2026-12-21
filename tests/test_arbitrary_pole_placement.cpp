@@ -13,6 +13,7 @@
 #include "damp/estimation/observer.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
 #include "damp/matrix/svd.hpp"
@@ -414,17 +415,57 @@ TEST_SUITE("placement in a given Jordan structure") {
                 CHECK(design::state_feedback(sys, two_pairs).status == DesignStatus::not_placeable);
                 CHECK(design::observer(dual, filter_two_of_two).status == DesignStatus::not_placeable);
                 CHECK(design::observer(dual, filter_two_pairs).status == DesignStatus::not_placeable);
-                if (damp::is_same_v<T, double> || far < 1e4) { // past that float may refuse it for its rounding
-                    CHECK(design::state_feedback(sys, of_the_indices).success);
-                    CHECK(design::observer(dual, filter_of_the_indices).success);
+                CHECK(design::state_feedback(sys, of_the_indices).success); // float too, placed in the reach units (#510)
+                CHECK(design::observer(dual, filter_of_the_indices).success);
+            }
+        }
+    }
+
+    TEST_CASE_TEMPLATE("A plant whose states' and inputs' units are far apart is placed and certified in float too (#510)", T, float, double) {
+        // The #496 plant, its states up to 10⁶ apart and its inputs 10⁴: each request is placed and
+        // certified, and B reads as of full rank. Float refused nine of the ten with the states 10⁶ apart.
+        const Matrix Ac = {{0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 1.0, 0.0}, {0.3, -0.2, 0.7, 0.4}, {-0.5, 0.6, 0.1, -0.8}};
+        const Matrix Bc = {{0.0, 0.0}, {0.0, 0.0}, {1.0, 0.3}, {-0.2, 1.0}};
+        const Matrix S = {{1.0, 0.4, -0.7, 0.2}, {-0.3, 1.1, 0.5, 0.6}, {0.8, -0.2, 0.9, -0.5}, {0.1, 0.7, -0.4, 1.2}};
+        const auto   Si = mat::solve(S, Matrix<4, 4>::identity());
+        REQUIRE(Si);
+        const Matrix<4, 4> A0 = S * Ac * *Si;
+        const Matrix<4, 2> B0 = S * Bc;
+        const auto         in_units = [&](double far, double input) {
+            const damp::array<double, 4> units{1.0, far, damp::sqrt(far), 1.0 / damp::sqrt(far)};
+            StateSpace<4, 2, 4, T>       sys{.C = Matrix<4, 4, T>::identity(), .Ts = T{1}};
+            for (size_t i = 0; i < 4; ++i) {
+                for (size_t j = 0; j < 4; ++j) {
+                    sys.A(i, j) = static_cast<T>(A0(i, j) * units[i] / units[j]);
+                }
+                sys.B(i, 0) = static_cast<T>(B0(i, 0) * units[i]);
+                sys.B(i, 1) = static_cast<T>(B0(i, 1) * units[i] * input);
+            }
+            return sys;
+        };
+        const auto check = [&](const auto& spec) {
+            for (const double far : {1.0, 1e4, 1e6}) {
+                for (const double input : {1.0, 1e4}) {
+                    CAPTURE(far);
+                    CAPTURE(input);
+                    const auto placed = design::state_feedback(in_units(far, input), spec); // certified: eig(A − B·K) in the plant's units
+                    CHECK(placed.success);
                 }
             }
+        };
+        check(JordanPoles<2, T>{.blocks = {{T{0.5}, 3}, {T{0.5}, 1}}});
+        check(JordanPoles<2, T>{.blocks = {{T{0.5}, 2}, {T{0.25}, 2}}});
+        check(JordanPoles<1, T>{.blocks = {{T{0.5}, 4}}});
+        check(Poles<4, T>{T{0.5}, T{0.5}, T{0.25}, T{-0.25}});
+        check(Poles<4, T>{damp::complex<T>{static_cast<T>(0.3), static_cast<T>(0.4)}, damp::complex<T>{static_cast<T>(0.3), static_cast<T>(-0.4)}, damp::complex<T>{T{0.5}}, damp::complex<T>{T{0.5}}});
+        if constexpr (damp::is_same_v<T, float>) {
+            CHECK(mat::rank(in_units(1e6, 1e4).B) == 1); // B's own rank in float reads it as singular
         }
     }
 
     TEST_CASE("A structure is admitted by the pair's indices, chains of integrators in far units included (#496)") {
         const auto admits = []<size_t NX, size_t NU>(const Matrix<NX, NX>& A, const Matrix<NX, NU>& B, const damp::array<size_t, NU>& degrees) {
-            const bool narrow = admits_structure(A.template as<float>(), B.template as<float>(), degrees);
+            const bool narrow = admits_structure(damp::as<float>(A), damp::as<float>(B), degrees);
             CHECK(narrow == admits_structure(A, B, degrees));
             return narrow;
         };

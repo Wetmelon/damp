@@ -49,7 +49,7 @@ constexpr auto kPid = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0
 constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, kTs);
 constexpr auto kEso = design::eso<2>({.wo = 50.0, .b0 = 1.0}, kTs);
 constexpr auto kSmc = design::smc({.lambda = 10.0, .k = 8.0, .b0 = 1.0}, kTs);
-constexpr auto kStsmc = design::stsmc({.disturbance_bound = 4.0, .lambda = 10.0}, kTs);
+constexpr auto kStsmc = design::stsmc({.disturbance_bound = 4.0, .b0 = 1.0, .lambda = 10.0}, kTs);
 constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 0.5}, kTs, design::InputDelay<8>{0.005});
 constexpr auto kPr = design::pr({.Kp = 0.0, .Ki = 10.0, .w0 = 2.0 * std::numbers::pi * 50.0, .wc = 6.0}, kTs);
 constexpr auto kLead = design::lead({.phase_max = 0.6, .wc = 20.0}, kTs);
@@ -58,7 +58,7 @@ constexpr auto kRep = design::repetitive({.w0 = 2.0 * std::numbers::pi * 50.0}, 
 constexpr auto kLowPass = design::lowpass<2>({.cutoff = 50.0}, kTs);
 constexpr auto kNotch = design::notch({.center = 50.0, .Q = 2.0}, kTs);
 constexpr auto kHighPass = design::highpass_1st({.cutoff = 5.0}, kTs);
-constexpr auto kChirp = design::chirp(design::ChirpConfig<double>{.amplitude = 1.0, .f_start_hz = 1.0, .f_end_hz = 10.0, .duration_s = 1.0}, kTs);
+constexpr auto kChirp = design::chirp(design::ChirpSpec<double>{.amplitude = 1.0, .f_start_hz = 1.0, .f_end_hz = 10.0, .duration = 1.0}, kTs);
 constexpr auto kObserver = design::observer(
     StateSpace{
         .A = Matrix{{1.0, 0.1}, {0.0, 1.0}},
@@ -91,7 +91,7 @@ TEST_SUITE("assign from design") {
     TEST_CASE("a double design converts into a float runtime under constinit") {
         CHECK(pid.gains().Kp == doctest::Approx(2.0f));
         CHECK(observer.valid());
-        CHECK(static_cast<double>(lowpass.step(1.0f)) == doctest::Approx(kLowPass.b[0]).epsilon(1e-6));
+        CHECK(static_cast<double>(lowpass.step(1.0f)) == doctest::Approx(kLowPass.sections[0].b0).epsilon(1e-6));
         CHECK(static_cast<double>(highpass.step(1.0f)) == doctest::Approx(kHighPass.b0).epsilon(1e-6));
         CHECK(static_cast<double>(notch.step(1.0f)) == doctest::Approx(kNotch.b0).epsilon(1e-6));
         const Chirp chirp_d{kChirp}; // deduces Chirp<double>

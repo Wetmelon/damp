@@ -140,8 +140,10 @@ template<typename T>
     return unwrapped;
 }
 
+namespace detail {
+
 /**
- * @brief Normalize phase margin to (-180, 180]
+ * @brief Maps a phase margin in degrees into (−180°, 180°].
  *
  * @param pm_deg Raw phase margin in degrees
  * @return Canonical phase margin in (-180, 180]
@@ -157,13 +159,48 @@ template<typename T>
 }
 
 /**
- * @brief Find the phase margin using the unwrapped phase trajectory
+ * @brief Returns the point a frequency response is evaluated at: jω for a continuous model, e^(jωTs) for a discrete one.
+ *
+ * bode(), nyquist(), loop_response(), sigma(), and the impedance functions evaluate here. Only Ts = 0 is jω: a
+ * model with no time domain (Ts NaN, ±Inf, or negative) takes the e^{jωTs} branch, so a NaN Ts
+ * gives a NaN point, never the continuous one. Each caller refuses such a model first.
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr damp::complex<T> frf_s_or_z(
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
+    T                                        omega
+) {
+    using Cplx = damp::complex<T>;
+    if (!sys.is_continuous()) {
+        const auto [s, c] = damp::sincos(omega * sys.Ts);
+        return Cplx{c, s};
+    }
+    return Cplx{T{0}, omega};
+}
+
+/** @brief A magnitude in dB, 20·log₁₀(mag), or −300 dB for a magnitude of 0. */
+template<typename T>
+[[nodiscard]] constexpr T magnitude_db(T mag) {
+    return mag > T{0} ? T{20} * damp::log10(mag) : T{-300};
+}
+
+/** @brief The Bode point at @p omega of the response @p G: its magnitude, in dB too, and its phase in degrees. */
+template<typename T>
+[[nodiscard]] constexpr FrequencyPoint<T> frequency_point(T omega, const damp::complex<T>& G) {
+    const T mag = damp::abs(G);
+    return {omega, mag, magnitude_db(mag), damp::arg(G) * T{180} / damp::numbers::pi_v<T>};
+}
+
+} // namespace detail
+
+/**
+ * @brief Returns the phase margin of Bode data at its critical gain crossover, the phase unwrapped.
  *
  * Scans every 0 dB crossing of the Bode magnitude, downward and upward, computes 180° + phase(ωc)
  * at each, maps it to (-180, 180], and keeps the crossing with the smallest |PM|: the critical
  * one when the loop crosses 0 dB more than once (a resonance poking above 0 dB).
  *
- * @return {phase_margin_deg, crossover_frequency} or nullopt if no 0 dB crossing
+ * @return {the phase margin [deg], the gain crossover [rad/s]}, or empty without a 0 dB crossing
  */
 template<typename T>
 [[nodiscard]] constexpr damp::optional<damp::pair<T, T>> phase_margin_unwrapped(const BodeResult<T>& result) {
@@ -190,7 +227,7 @@ template<typename T>
         const T frac = (T{0} - mag_prev) / (mag_curr - mag_prev);
         const T omega_cross = result.points[i - 1].omega + frac * (result.points[i].omega - result.points[i - 1].omega);
         const T phase_cross = unwrapped[i - 1] + frac * (unwrapped[i] - unwrapped[i - 1]);
-        const T pm = canonical_phase_margin(T{180} + phase_cross);
+        const T pm = detail::canonical_phase_margin(T{180} + phase_cross);
         if (!smallest || damp::abs(pm) < damp::abs(smallest->first)) {
             smallest = damp::pair{pm, omega_cross};
         }
@@ -847,12 +884,7 @@ constexpr SigmaResult<(NY < NU ? NY : NU), T> sigma(
     result.points.reserve(omega.size());
 
     for (const auto& w : omega) {
-        // Same boundary dispatch as bode()/nyquist() (frf_s_or_z is defined later).
-        Cplx s_or_z{T{0}, w};
-        if (sys.is_discrete()) {
-            const auto [s, c] = damp::sincos(w * sys.Ts);
-            s_or_z = Cplx{c, s};
-        }
+        const Cplx s_or_z = detail::frf_s_or_z(sys, w);
         const auto G_opt = eval_frf(sys, s_or_z);
         if (!G_opt) {
             continue; // pole on contour — skip
@@ -1054,7 +1086,7 @@ template<size_t NX, size_t NW, size_t NV, typename T>
     result.points.reserve(omega.size());
 
     for (const auto& w : omega) {
-        const Cplx s_or_z = frf_s_or_z(admittance_sys, w);
+        const Cplx s_or_z = detail::frf_s_or_z(admittance_sys, w);
         auto       G_opt = eval_frf(admittance_sys, s_or_z);
         if (!G_opt) {
             continue;

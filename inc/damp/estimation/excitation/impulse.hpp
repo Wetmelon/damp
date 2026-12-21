@@ -21,48 +21,48 @@ namespace damp {
 namespace design {
 
 /**
- * @struct ImpulseConfig
+ * @struct ImpulseSpec
  * @brief Sets an impulse's height and its width.
  *
- * The pulse is `amplitude` for `width_s`, rounded to whole samples (at least one), then 0. The default
+ * The pulse is `amplitude` for `width`, rounded to whole samples (at least one), then 0. The default
  * width, 0, is one sample.
  *
  * @tparam T Scalar type
  */
 template<typename T = double>
-struct ImpulseConfig {
+struct ImpulseSpec {
     T amplitude{T{1}}; ///< Height of the pulse [units of u], finite (default 1)
-    T width_s{T{0}};   ///< Width of the pulse [s], finite and ≥ 0: width_s/Ts samples, rounded, and at least one (default 0: one sample)
+    T width{T{0}};     ///< Width of the pulse [s], finite and ≥ 0: width/Ts samples, rounded, and at least one (default 0: one sample)
 
-    /** @brief True when every field is in its range. */
-    [[nodiscard]] constexpr bool valid() const { return damp::isfinite(amplitude) && damp::finite_non_negative(width_s); }
+    /** @brief Returns true when every field is in its range. */
+    [[nodiscard]] constexpr bool valid() const { return damp::isfinite(amplitude) && damp::finite_non_negative(width); }
 
-    /** @brief The same configuration in another scalar. */
+    /** @brief Returns the same spec in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ImpulseConfig<U> as() const {
+    [[nodiscard]] constexpr ImpulseSpec<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
 
 /**
  * @struct ImpulseResult
- * @brief Design result for an impulse: its configuration, the samples the pulse lasts at Ts, and
- *        whether and why it failed. Impulse runs it.
+ * @brief Holds the design of an impulse: its spec, the samples the pulse lasts at Ts, and
+ *        whether and why it failed.
  */
 template<typename T = double>
 struct [[nodiscard]] ImpulseResult {
-    ImpulseConfig<T> config{};                                ///< The configuration, as given
-    size_t           width_samples{0};                        ///< Width of the pulse in samples: width_s/Ts rounded, at least one
-    T                Ts{0};                                   ///< Sample period of step() [s]
-    bool             success{false};                          ///< True when status == DesignStatus::ok
-    DesignStatus     status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
+    ImpulseSpec<T> spec{};                                  ///< The spec it runs
+    size_t         width_samples{0};                        ///< Width of the pulse in samples: width/Ts rounded, at least one
+    T              Ts{0};                                   ///< Sample period of step() [s]
+    bool           success{false};                          ///< True when status == DesignStatus::ok
+    DesignStatus   status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
 
-    /** @brief True when the design succeeded (success). */
+    /** @brief Returns true when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
-    /** @brief The same design in another scalar. */
+    /** @brief Returns the same design in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ImpulseResult<U> as() const {
+    constexpr ImpulseResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -78,36 +78,39 @@ struct [[nodiscard]] ImpulseResult {
  * error of a whole number is read as that number, as an `InputDelay`'s is: 3 ms at a `Ts` of 1 ms is
  * 3 samples.
  *
+ * The signal is about 0: add it to the command that holds the plant at its operating point,
+ * `u = u_op + excitation.step()`, and keep the sum inside the actuator's limits.
+ *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kPulse = design::impulse({.amplitude = 2.0, .width_s = 3e-3}, kTs);
+ * constexpr auto kPulse = design::impulse({.amplitude = 2.0, .width = 3e-3}, kTs);
  * static constinit Impulse excitation{kPulse.as<float>()}; // Impulse<float>
- * // each tick: u = excitation.step();
+ * // each tick: u = u_op + excitation.step();
  * @endcode
  *
- * @param config Height and width.
+ * @param spec Height and width.
  * @param Ts     Sample period of `step()` [s], finite and positive.
- * @return Design result (@ref ImpulseResult) holding the configuration, the width in samples, Ts, and the status.
+ * @return Design result (@ref ImpulseResult) holding the spec, the width in samples, Ts, and the status.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: `amplitude` is not finite, or `width_s` is negative, not finite, or more
+ * - `invalid_parameter`: `amplitude` is not finite, or `width` is negative, not finite, or more
  *   samples than a count holds.
  */
 template<typename T = double>
-[[nodiscard]] constexpr ImpulseResult<T> impulse(const ImpulseConfig<T>& config, T Ts) {
+constexpr ImpulseResult<T> impulse(const ImpulseSpec<T>& spec, T Ts) {
     using Result = ImpulseResult<T>;
     if (!damp::finite_positive(Ts)) {
         return detail::refused<Result>(DesignStatus::invalid_sample_time);
     }
-    if (!config.valid()) {
+    if (!spec.valid()) {
         return detail::refused<Result>(DesignStatus::invalid_parameter);
     }
-    const auto samples = detail::nearest_samples(config.width_s, Ts, damp::numeric_limits<size_t>::max() / 4);
+    const auto samples = detail::nearest_samples(spec.width, Ts, damp::numeric_limits<size_t>::max() / 4);
     if (!samples) {
         return detail::refused<Result>(DesignStatus::invalid_parameter);
     }
-    Result out{.config = config, .width_samples = damp::max(*samples, size_t{1}), .Ts = Ts};
+    Result out{.spec = spec, .width_samples = damp::max(*samples, size_t{1}), .Ts = Ts};
     return detail::set_status(out, DesignStatus::ok);
 }
 
@@ -121,9 +124,9 @@ template<typename T = double>
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kPulse = design::impulse({.amplitude = 2.0, .width_s = 3e-3}, kTs);
+ * constexpr auto kPulse = design::impulse({.amplitude = 2.0, .width = 3e-3}, kTs);
  * static constinit Impulse excitation{kPulse.as<float>()}; // Impulse<float>
- * // each tick: u = excitation.step();
+ * // each tick: u = u_op + excitation.step();
  * @endcode
  *
  * @tparam T Scalar type (float for embedded deployment)
@@ -131,12 +134,18 @@ template<typename T = double>
 template<typename T = float>
 class Impulse {
 public:
-    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
+    /** @brief Constructs a generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr Impulse() = default;
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
-    constexpr explicit Impulse(const design::ImpulseResult<T>& design)
-        : amplitude_(design.config.amplitude),
+    /** @brief Constructs the generator from a design in another scalar, converted with `.as<T>()`. */
+    template<typename U>
+        requires(!damp::is_same_v<U, T>)
+    constexpr Impulse(const design::ImpulseResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : Impulse(damp::as<T>(result)) {}
+
+    /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
+    constexpr Impulse(const design::ImpulseResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
+        : amplitude_(design.spec.amplitude),
           width_(design.width_samples),
           valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {

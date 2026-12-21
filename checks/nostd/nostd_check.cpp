@@ -68,7 +68,7 @@ int main() {
     const float v = pid.step(1.0F, 0.0F);
     const float w = lqg.step(ColVec<1, float>{0.1F});
     const float wn = lqg_on_nonzeros.step(ColVec<1, float>{0.1F});
-    const bool  ok = damp::isfinite(u) && (u < 0.0F) && damp::isfinite(eso.disturbance()) && damp::isfinite(v) && (v > 0.0F) && damp::isfinite(w) && (damp::abs(uc - u) <= 1e-5F * (1.0F + damp::abs(u)))
+    const bool  ok = damp::isfinite(u) && (u < 0.0F) && damp::isfinite(eso.disturbance_estimate()) && damp::isfinite(v) && (v > 0.0F) && damp::isfinite(w) && (damp::abs(uc - u) <= 1e-5F * (1.0F + damp::abs(u)))
                   && (damp::abs(wn - w) <= 1e-5F * (1.0F + damp::abs(w)));
     return (ok && friction_runs()) ? 0 : 1;
 }

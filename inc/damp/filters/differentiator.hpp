@@ -63,7 +63,7 @@ namespace design {
  * @struct ExactDifferentiatorSpec
  * @brief Sets an exact differentiator from a bound L on its signal's second derivative.
  *
- * Pass it to `design::exact_differentiator`. `RobustExactDifferentiator::gains()` and `set_gains()`
+ * Pass it to `design::exact_differentiator`. `ExactDifferentiator::gains()` and `set_gains()`
  * read and retune it at run time.
  */
 template<typename T = double>

@@ -57,12 +57,14 @@ void tick__ins_velocity(ErrorStateKalmanFilter<kInsErrorDim, float>& f, InsState
 void tick__complementary(ComplementaryFilter<float, Quaternion<float>>& f, const Vec3<float>& a, const Vec3<float>& w, float dt) { f.step(a, w, dt); }
 void tick__madgwick(MadgwickFilter<float>& f, const Vec3<float>& a, const Vec3<float>& w, const Vec3<float>& m, float dt) { f.step(a, w, m, dt); }
 void tick__mahony(MahonyFilter<float>& f, const Vec3<float>& a, const Vec3<float>& w, const Vec3<float>& m, float dt) { f.step(a, w, m, dt); }
+void tick__madgwick_imu(MadgwickFilter<float>& f, const Vec3<float>& a, const Vec3<float>& w, float dt) { f.step(a, w, dt); }
+void tick__mahony_imu(MahonyFilter<float>& f, const Vec3<float>& a, const Vec3<float>& w, float dt) { f.step(a, w, dt); }
 void tick__pll_single(SinglePhasePLL<float>& f, float v) { f.step(v); }
 void tick__pll_three(ThreePhasePLL<float>& f, const ColVec<3, float>& v) { f.step(v); }
 void tick__pll_dsogi(DSOGIPLL<float>& f, const AlphaBeta<float>& v) { f.step(v); }
 void tick__sogi_fll(SOGIFLL<float>& f, float v) { f.step(v); }
 void tick__encoder(EncoderTracker<float>& f, const SplitReal<float>& y, float dt) { f.update(y, dt); }
-void tick__differentiator(RobustExactDifferentiator<float>& f, float v) { f.step(v); }
+void tick__differentiator(ExactDifferentiator<float>& f, float v) { f.step(v); }
 void tick__rls(RLS<2, float>& f, const ColVec<2, float>& phi, float y) { f.update(phi, y); }
 
 } // extern "C"

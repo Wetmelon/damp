@@ -137,7 +137,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
             const auto   scale = [&](size_t i) { return damp::abs(z[i]) + (L(i) * damp::abs(y)); };
             const double u_scale = damp::abs(u_obs) + (((res.Kp * scale(0)) + (res.Kd * scale(1)) + scale(2)) / damp::abs(res.gains.b0));
             CHECK(damp::abs(u_law - u_obs) <= 64.0 * eps<double>() * u_scale);
-            CHECK(damp::abs(law.observer()[2] - obs.disturbance()) <= 64.0 * eps<double>() * scale(2));
+            CHECK(damp::abs(law.observer()[2] - obs.disturbance_estimate()) <= 64.0 * eps<double>() * scale(2));
             v += ((b * u_law) + d) * Ts;
             y += v * Ts;
         }
@@ -158,7 +158,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
             (void)obs.step(p.y, u);
             CHECK(obs.output() == doctest::Approx(p.y).epsilon(1e-9));
             CHECK(obs.state()[1] == doctest::Approx(p.v).epsilon(1e-9));
-            CHECK(obs.disturbance() == doctest::Approx(d).epsilon(1e-9));
+            CHECK(obs.disturbance_estimate() == doctest::Approx(d).epsilon(1e-9));
         }
 
         SUBCASE("NX = 1") {
@@ -171,7 +171,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
             }
             (void)obs.step(y, u);
             CHECK(obs.output() == doctest::Approx(y).epsilon(1e-9));
-            CHECK(obs.disturbance() == doctest::Approx(d).epsilon(1e-9));
+            CHECK(obs.disturbance_estimate() == doctest::Approx(d).epsilon(1e-9));
         }
     }
 
@@ -183,7 +183,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
             (void)obs.step(p.y, u);
             p.step((b * u) + d, h);
         }
-        CHECK(obs.disturbance() == doctest::Approx(d + ((b - b0) * u)).epsilon(1e-9));
+        CHECK(obs.disturbance_estimate() == doctest::Approx(d + ((b - b0) * u)).epsilon(1e-9));
     }
 
     TEST_CASE("predict coasts through missed samples") {
@@ -202,7 +202,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
         obs.update(ColVec<1>{p.y});
         CHECK(obs.output() == doctest::Approx(p.y).epsilon(1e-6));
         CHECK(obs.state()[1] == doctest::Approx(p.v).epsilon(1e-6));
-        CHECK(obs.disturbance() == doctest::Approx(a).epsilon(1e-6));
+        CHECK(obs.disturbance_estimate() == doctest::Approx(a).epsilon(1e-6));
     }
 
     TEST_CASE("update corrects without advancing time") {
@@ -222,7 +222,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
         for (int k = 0; k < 200; ++k) {
             (void)fused.step(y, u);
             isr.update(ColVec<1>{y});
-            CHECK(isr.disturbance() == doctest::Approx(fused.disturbance()).epsilon(1e-12));
+            CHECK(isr.disturbance_estimate() == doctest::Approx(fused.disturbance_estimate()).epsilon(1e-12));
             u = 0.2 + (0.1 * damp::sin(0.05 * k));
             isr.back_calculate(u);
             isr.predict();
@@ -297,7 +297,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
                 (void)obs.step(p.y, u);
                 p.step((b0 * u) + d, h);
             }
-            CHECK(obs.disturbance() == doctest::Approx(d).epsilon(1e-9));
+            CHECK(obs.disturbance_estimate() == doctest::Approx(d).epsilon(1e-9));
         }
 
         SUBCASE("b0 = 0 with no input differentiates y") {
@@ -307,7 +307,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
                 (void)obs.step(slope * h * k, 0.0);
             }
             CHECK(obs.state()[1] == doctest::Approx(slope).epsilon(1e-9));
-            CHECK(obs.disturbance() == doctest::Approx(0.0).scale(1.0).epsilon(1e-6));
+            CHECK(obs.disturbance_estimate() == doctest::Approx(0.0).scale(1.0).epsilon(1e-6));
         }
     }
 
@@ -326,7 +326,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
         ESO<1, double> bad{design::eso<1>({.wo = 0.0, .b0 = 1.0}, 1e-3)};
         CHECK_FALSE(bad.valid());
         CHECK(bad.step(1.0, 1.0)[0] == 0.0);
-        CHECK(bad.disturbance() == 0.0);
+        CHECK(bad.disturbance_estimate() == 0.0);
     }
 
     TEST_CASE("gains that T cannot represent are refused, not reported as success") {

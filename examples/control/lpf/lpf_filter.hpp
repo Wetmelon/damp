@@ -25,7 +25,8 @@ inline constexpr double fc = 10.0;  // [Hz] cutoff
 inline constexpr double Ts = 0.001; // [s] 1 kHz
 
 // The designs run in double at compile time; the sketch and the SIL deploy them in float
-// (LowPass lpf{coeffs1.as<float>()}). Both put the −3 dB corner on fc (prewarped Tustin).
+// (Law<coeffs1, float>, a LowPass whose coefficients are constants of the type). Both put the
+// −3 dB corner on fc (prewarped Tustin).
 inline constexpr auto coeffs1 = design::lowpass<1>({.cutoff = fc}, Ts); // first order
 inline constexpr auto coeffs2 = design::lowpass<2>({.cutoff = fc}, Ts); // second-order Butterworth (ζ = 1/√2)
 

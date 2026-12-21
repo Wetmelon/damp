@@ -97,7 +97,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
         return damp::nullopt; // ‖G‖₂ = ∞ for a non-strictly-proper continuous system.
     }
 
-    const auto Wc = stability::controllability_gramian(sys.A, sys.B, discrete);
+    const auto Wc = stability::controllability_gramian(sys);
     if (!Wc) {
         return damp::nullopt;
     }

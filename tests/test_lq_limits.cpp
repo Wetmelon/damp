@@ -165,6 +165,12 @@ constexpr design::IntegralAction kCoupledTracking{.Q = Matrix{{10.0, 0.0}, {0.0,
 constexpr auto                   kCoupledHeld = design::state_feedback(coupled(), kTs, kCoupledCost, kFirstBound, kCoupledIntegral);
 constexpr auto                   kCoupledTracked = design::state_feedback(coupled(), kTs, kCoupledCost, kFirstBound, kCoupledTracking);
 static_assert(kCoupledHeld.success && kCoupledTracked.success);
+/// coupled() with each integrator paired with its own channel's input (#418): conditional integration, then back-calculation.
+constexpr design::IntegralAction kCoupledPairing{.Q = Matrix{{10.0, 0.0}, {0.0, 10.0}}, .reference_weight = 0.0, .paired_inputs = {0, 1}};
+constexpr design::IntegralAction kCoupledPairedTracking{.Q = Matrix{{10.0, 0.0}, {0.0, 10.0}}, .tracking_time = 0.05, .reference_weight = 0.0, .paired_inputs = {0, 1}};
+constexpr auto                   kCoupledPaired = design::state_feedback(coupled(), kTs, kCoupledCost, kFirstBound, kCoupledPairing);
+constexpr auto                   kCoupledPairedTracked = design::state_feedback(coupled(), kTs, kCoupledCost, kFirstBound, kCoupledPairedTracking);
+static_assert(kCoupledPaired.success && kCoupledPairedTracked.success);
 
 /// Three such channels, each leaking into the others: the first input on its box, the second on a move limit, the third free.
 constexpr StateSpace<3, 3, 3> three_channels() {
@@ -1072,24 +1078,86 @@ TEST_SUITE("LQ limits") {
         }
     }
 
+    TEST_CASE_TEMPLATE("IntegralAction::paired_inputs: with the first input held on its limit and its reference out of reach, the free channel settles with no error, under either anti-windup and on every store (#418)", T, float, double) {
+        //! Each integrator holds against its own input's clamp alone, so the second, whose input is
+        //! free, takes its whole step: at a steady state its own error is 0, where without the
+        //! pairing the free channel keeps e₁ = −(J₁₀/J₁₁)·e₀.
+        const Matrix<2, 2, T> J = du_dxi_of<2>(damp::as<T>(kCoupledHeld.K));
+        for (const double r1 : {-2.0, -0.5}) {
+            const ColVec<2, T> r{T{5}, static_cast<T>(r1)}; // r₀ out of the first input's reach
+            for (const bool late : {false, true}) {
+                LQI                    paired{damp::as<T>(kCoupledPaired)};
+                LQI                    tracked{damp::as<T>(kCoupledPairedTracked)};
+                Law<kCoupledPaired, T> constant{};
+                LQI                    unpaired{damp::as<T>(kCoupledHeld)};
+                const ColVec<2, T>     e = coupled_errors(paired, r, late);
+                const ColVec<2, T>     e_tracked = coupled_errors(tracked, r, late);
+                const ColVec<2, T>     e_constant = coupled_errors(constant, r, late);
+                const ColVec<2, T>     e_unpaired = coupled_errors(unpaired, r, late);
+                const T                coupling = damp::abs((J(1, 0) / J(1, 1)) * e_unpaired(0)); // the unpaired law's steady error
+                CHECK(e(0) > T{1});                                                               // the held channel short of r
+                CHECK(e_tracked(0) > T{1});
+                CHECK(damp::abs(e_unpaired(1)) > static_cast<T>(0.01));
+                CHECK(damp::abs(e(1)) <= static_cast<T>(1e-3) * coupling);
+                CHECK(damp::abs(e_tracked(1)) <= static_cast<T>(1e-3) * coupling);
+                CHECK(damp::abs(e_constant(1) - e(1)) <= static_cast<T>(1e-3) * coupling);
+            }
+        }
+    }
+
+    TEST_CASE_TEMPLATE("IntegralAction::paired_inputs: set_gains(K) keeps the pairing on the new gain, and a gain that leaves an integrator no move of its input is refused (#418)", T, float, double) {
+        LQI law{damp::as<T>(kCoupledPaired)};
+        CHECK(law.set_gains(damp::as<T>(kCoupledHeld.K))); // the same K: the same pairing
+        const ColVec<2, T> e = coupled_errors(law, ColVec<2, T>{T{5}, T{-2}}, true);
+        CHECK(e(0) > T{1});
+        CHECK(damp::abs(e(1)) <= static_cast<T>(1e-4));
+        Matrix<2, 4, T> cut = damp::as<T>(kCoupledHeld.K);
+        cut(1, 3) = T{0}; // integrator 1 no longer moves input 1
+        CHECK(!law.set_gains(cut));
+        CHECK(law.gains() == damp::as<T>(kCoupledHeld.K)); // nothing changed
+    }
+
+    TEST_CASE("IntegralAction::paired_inputs: an input out of range or paired twice, or one its integrator does not move, is refused with bad_index_lists (#418, #545)") {
+        constexpr auto range = design::state_feedback(coupled(), kTs, kCoupledCost, design::IntegralAction{.Q = Matrix{{10.0, 0.0}, {0.0, 10.0}}, .paired_inputs = {0, 2}});
+        constexpr auto twice = design::state_feedback(coupled(), kTs, kCoupledCost, design::IntegralAction{.Q = Matrix{{10.0, 0.0}, {0.0, 10.0}}, .paired_inputs = {1, 1}});
+        constexpr auto unmoved = design::state_feedback(
+            coupled(), kTs, design::Gain{.K = Matrix{{0.0, 0.0, -1.0, -0.5}, {0.0, 0.0, 0.0, -1.0}}}, design::IntegralAction{.Q = Matrix{{10.0, 0.0}, {0.0, 10.0}}, .paired_inputs = {1, 0}}
+        );
+        constexpr auto crossed = design::state_feedback(
+            coupled(), kTs, design::Gain{.K = Matrix{{0.0, 0.0, -1.0, -0.5}, {0.0, 0.0, 0.0, -1.0}}}, design::IntegralAction{.Q = Matrix{{10.0, 0.0}, {0.0, 10.0}}, .paired_inputs = {0, 1}}
+        );
+        static_assert(!range.success && range.status == design::DesignStatus::bad_index_lists);
+        static_assert(!twice.success && twice.status == design::DesignStatus::bad_index_lists);
+        static_assert(!unmoved.success && unmoved.status == design::DesignStatus::bad_index_lists); // integrator 0 does not move input 1
+        static_assert(crossed.success);
+        constexpr auto tracked = design::state_feedback(coupled(), kTs, kCoupledCost, design::TrackedOutputs{{0, 1}}, kFirstBound, kCoupledPairing); // the outputs from the TrackedOutputs, the pairing kept
+        static_assert(tracked.success && tracked.integral.paired == kCoupledPaired.integral.paired && detail::holds_any(tracked.integral.paired));
+    }
+
+    TEST_CASE("IntegralAction::paired_inputs: a design without it pays nothing for it, and on a constexpr design's Law the pairing is constants of the type (#418)") {
+        static_assert(sizeof(Law<kCoupledPaired, float>) == sizeof(Law<kCoupledHeld, float>));
+        static_assert(sizeof(Law<kCoupledHeld, float>::Tunable) < sizeof(Law<kCoupledPaired, float>::Tunable)); // the pairing's two gains, members
+        static_assert(!detail::holds_any(kCoupledHeld.integral.paired));
+    }
+
     TEST_CASE_TEMPLATE("tracking_time 0, one integrator and two inputs: with the first force on its limit the second takes the integrator's whole push, and y reaches r (#393)", T, float, double) {
         //! (∂u/∂ξ)⁺ maps the held force's excess onto the one integrator, which held its whole
         //! step and left y short of r, though the second force was free to close the gap.
-        LQI                law{kTwoForces.template as<T>()};
+        LQI                law{damp::as<T>(kTwoForces)};
         const auto         d = discretize(two_forces(), kTs).value();
         ColVec<2, T>       x{};
         const ColVec<1, T> r{T{1}}; // a force of 1 holds it: the first can give 0.2
         for (int k = 0; k < 6000; ++k) {
             const ColVec<2, T> u = law.step(r, x);
             CHECK(damp::abs(u(0)) <= static_cast<T>(0.2));
-            x = ColVec<2, T>((d.A.template as<T>() * x) + (d.B.template as<T>() * u));
+            x = ColVec<2, T>((damp::as<T>(d.A) * x) + (damp::as<T>(d.B) * u));
         }
         CHECK(damp::abs(x(0) - T{1}) <= static_cast<T>(1e-3)); // was 0.65 short, held
     }
 
     TEST_CASE_TEMPLATE("tracking_time 0, three inputs: one on its box, one on its move limit, one free, in one tick: each keeps the push its own excess leaves, the free one all of it (#393)", T, float, double) {
-        const Matrix<3, 3, T> J = du_dxi_of<3>(kThree.K.template as<T>());
-        LQI                   law{kThree.template as<T>()};
+        const Matrix<3, 3, T> J = du_dxi_of<3>(damp::as<T>(kThree.K));
+        LQI                   law{damp::as<T>(kThree)};
         //! ξ asking u = (1.01, 2, 0.3) at x = 0: the first input past its box by less than a step's
         //! push, the second past its move (0.5 from the last input, 0) by more, the third free.
         const ColVec<3, T> xi(mat::solve(J, ColVec<3, T>{static_cast<T>(1.01), T{2}, static_cast<T>(0.3)}).value());
@@ -1404,7 +1472,7 @@ TEST_SUITE("LQ limits") {
         REQUIRE(law.set_limits(mpc_lim));
         CHECK(lqr.control() == 0.1);
         CHECK(law.control() == doctest::Approx(0.1).epsilon(1e-12));
-        CHECK(law.last_qp_status() == design::QPStatus::Success);
+        CHECK(law.last_qp_status() == QPStatus::Success);
 
         lq_lim.actuator = {.lower = 0.1, .upper = -0.1};
         mpc_lim.actuator = {.lower = 0.1, .upper = -0.1};

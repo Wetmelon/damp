@@ -474,6 +474,18 @@ TEST_CASE("LogStride counts the steps of a period across a command's arrival") {
     }
 }
 
+TEST_CASE("LogStride refuses a stride of 0, as every count option refuses a 0 it cannot run") {
+    const FixedStepSolver fine(RK4<2>{}, 0.0005);
+    const auto            tick = [](double t, const ColVec<1>&) { return kSwept(t); };
+    const auto            run = [&](design::LogStride stride) {
+        return simulate_sampled(kOscillatorRhs, kPosition, tick, fine, kPeriod, ColVec{1.0, 0.0}, {0.0, 0.1}, stride);
+    };
+    CHECK(run(design::LogStride{1}).success);
+    const auto refused = run(design::LogStride{0});
+    CHECK_FALSE(refused.success);
+    CHECK(refused.t.empty());
+}
+
 TEST_CASE("TickJitter fires each tick late inside its peak, the same for a seed") {
     const FixedStepSolver fine(RK4<2>{}, 0.001);
     const auto            tick = [](double t, const ColVec<1>&) { return kSwept(t); };
@@ -557,6 +569,21 @@ TEST_CASE("an output map of your own with a map and a sigma is measured whole") 
     const auto tick = [](double, const ColVec<1>&) { return 0.0; };
     const auto sim = simulate_sampled(kOscillatorRhs, Scaled{}, tick, FixedStepSolver(RK4<2>{}, 0.001), kPeriod, ColVec{1.0, 0.0}, {0.0, 0.1});
     CHECK(sim.y.back()(0) == 6.0 * sim.x.back()(0));
+}
+
+TEST_CASE("a run's window is a type of its own, kept and handed to each measure") {
+    //! x' = u − x under u = 1 − x settles to 0.5. The reading is the state, so an output and a state measure alike.
+    const auto plant = [](const ColVec<1>& x, const ColVec<1>& u) { return ColVec<1>{u(0) - x(0)}; };
+    const auto tick = [](double, const ColVec<1>& y) { return 1.0 - y(0); };
+    const auto run = simulate_sampled(plant, [](const ColVec<1>& x) { return x; }, tick, FixedStepSolver(RK4<1>{}, 0.01), 0.1, ColVec{0.0}, {0.0, 4.0});
+    using Run = damp::remove_cvref_t<decltype(run)>;
+    static_assert(analysis::OutputRun<Run> && analysis::RunChannel<analysis::StateIndex> && analysis::RunChannel<int>);
+    static_assert(damp::is_same_v<analysis::run_scalar_t<Run>, double>);
+
+    const analysis::run_window_t<Run> tail{2.0, 4.0};
+    const auto                        by_output = analysis::error_info(run, 0, tail, 0.5);
+    CHECK(by_output.worst == analysis::error_info(run, analysis::StateIndex{0}, tail, 0.5).worst);
+    CHECK(by_output.worst < 0.5 * damp::exp(-3.0)); // e^(−2t) from 0.5, at t = 2 and on
 }
 
 TEST_CASE("a plant that escapes fails its run, and measures as the worst there is") {

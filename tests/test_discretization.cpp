@@ -14,6 +14,7 @@
 #include "damp/design/status.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matlab.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
@@ -201,10 +202,10 @@ TEST_SUITE("Control Design: Discretization") {
                 StateSpace<2, 1, 1, double, 1> in_G = in_B;
                 in_G.B(1, 0) = 1.0;
                 in_G.G(0, 0) = bad;
-                CHECK(discretize(in_A, 0.01, method).status == design::DesignStatus::bad_weights);
-                CHECK(discretize(in_B, 0.01, method).status == design::DesignStatus::bad_weights);
-                CHECK(discretize(in_G, 0.01, method).status == design::DesignStatus::bad_weights);
-                CHECK(discretize(in_A, 0.01, design::InputDelay{0.004}).status == design::DesignStatus::bad_weights);
+                CHECK(discretize(in_A, 0.01, method).status == design::DesignStatus::non_finite_model);
+                CHECK(discretize(in_B, 0.01, method).status == design::DesignStatus::non_finite_model);
+                CHECK(discretize(in_G, 0.01, method).status == design::DesignStatus::non_finite_model);
+                CHECK(discretize(in_A, 0.01, design::InputDelay{0.004}).status == design::DesignStatus::non_finite_model);
             }
         }
     }
@@ -347,8 +348,8 @@ TEST_SUITE("DiscretizationResult") {
         CHECK(discretize(sys, nan).status == DesignStatus::invalid_sample_time);
         CHECK(discretize(sys, inf, DiscretizationMethod::Tustin).status == DesignStatus::invalid_sample_time);
         const StateSpace nan_plant{.A = {{0.0, 1.0}, {-4.0, nan}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
-        CHECK(discretize(nan_plant, 0.01).status == DesignStatus::bad_weights); // expm used to return I: Ad = I, Bd = 0
-        CHECK(discretize(nan_plant, 0.01, design::InputDelay{0.004}).status == DesignStatus::bad_weights);
+        CHECK(discretize(nan_plant, 0.01).status == DesignStatus::non_finite_model); // expm used to return I: Ad = I, Bd = 0
+        CHECK(discretize(nan_plant, 0.01, design::InputDelay{0.004}).status == DesignStatus::non_finite_model);
 
         //! Input delay.
         const auto fast = *discretize(sys, 0.1);
@@ -587,6 +588,101 @@ TEST_SUITE("Resampling (d2d / upsample)") {
         constexpr auto                           up = upsample<2>(sys);
         static_assert(up.G(0, 0) == 0.3 && up.G(0, 1) == 0.7);
         static_assert(up.G(1, 0) == 0.0 && up.G(1, 1) == 0.0);
+    }
+}
+
+TEST_SUITE("Back to continuous time (d2c)") {
+    TEST_CASE("undiscretize inverts discretize: ZOH, Tustin with and without pre-warping, and forward Euler") {
+        constexpr auto plant = make_resample_plant();
+        for (const auto method : {DiscretizationMethod::ZOH, DiscretizationMethod::Tustin, DiscretizationMethod::ForwardEuler}) {
+            const double w0 = (method == DiscretizationMethod::Tustin) ? 5.0 : 0.0;
+            const auto   sampled = discretize(plant, 0.1, method, w0);
+            REQUIRE(sampled.has_value());
+            const auto back = undiscretize(*sampled, method, w0);
+            REQUIRE(back.has_value());
+            CHECK(back.status == design::DesignStatus::ok);
+            CHECK(back->Ts == 0.0);
+            for (size_t i = 0; i < 2; ++i) {
+                for (size_t j = 0; j < 2; ++j) {
+                    CHECK(back->A(i, j) == doctest::Approx(plant.A(i, j)).epsilon(1e-10).scale(1.0));
+                }
+                CHECK(back->B(i, 0) == doctest::Approx(plant.B(i, 0)).epsilon(1e-10).scale(1.0));
+                CHECK(back->G(i, 0) == doctest::Approx(plant.G(i, 0)).epsilon(1e-10).scale(1.0));
+                CHECK(back->C(0, i) == doctest::Approx(plant.C(0, i)).epsilon(1e-10).scale(1.0));
+            }
+            CHECK(back->D(0, 0) == doctest::Approx(plant.D(0, 0)).epsilon(1e-10).scale(1.0));
+            CHECK(back->H == plant.H);
+            CHECK(matlab::d2c(*sampled, method, w0)->A == back->A);
+        }
+    }
+
+    TEST_CASE("undiscretize keeps an integrator, and its default is ZOH") {
+        //! A double integrator: A_d has the eigenvalue 1 twice, in one Jordan block
+        constexpr StateSpace plant{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
+        const auto           back = undiscretize(*discretize(plant, 0.05));
+        REQUIRE(back.has_value());
+        CHECK((back->A - plant.A).norm() <= 1e-12);
+        CHECK((back->B - plant.B).norm() <= 1e-12);
+    }
+
+    TEST_CASE("undiscretize is constexpr") {
+        constexpr auto sampled = *discretize(make_resample_plant(), 0.1);
+        constexpr auto back = undiscretize(sampled);
+        static_assert(back.has_value() && back->Ts == 0.0);
+        static_assert(damp::abs(back->A(1, 0) - -4.0) < 1e-10 && damp::abs(back->B(1, 0) - 2.0) < 1e-10);
+    }
+
+    TEST_CASE_TEMPLATE("undiscretize keeps a graded thermal model at a few eps", T, float, double) {
+        //! States in units 10⁴ apart, as resample's: the logarithm balances them first
+        const StateSpace sys{
+            .A = Matrix<3, 3, T>{{T(-0.5), T(2e-3), T(0)}, {T(300), T(-8), T(1e-2)}, {T(0), T(5e3), T(-40)}},
+            .B = Matrix<3, 1, T>{{T(10)}, {T(0)}, {T(0)}},
+            .C = Matrix<3, 3, T>::identity(),
+            .D = Matrix<3, 1, T>{},
+        };
+        const auto sampled = discretize(sys, T(1e-4));
+        REQUIRE(sampled.has_value());
+        const auto back = undiscretize(*sampled);
+        REQUIRE(back.has_value());
+        Matrix<3, 4, T> got{};
+        Matrix<3, 4, T> want{};
+        for (size_t i = 0; i < 3; ++i) {
+            for (size_t j = 0; j < 3; ++j) {
+                got(i, j) = back->A(i, j);
+                want(i, j) = sys.A(i, j);
+            }
+            got(i, 3) = back->B(i, 0);
+            want(i, 3) = sys.B(i, 0);
+        }
+        //! A_d is I + A·Ts to within ‖A‖Ts ≈ 0.5: its logarithm divides the roundoff of A_d by Ts
+        CHECK(Matrix<3, 4, T>(got - want).norm() <= T(64) * eps<T>() * want.norm());
+    }
+
+    TEST_CASE("undiscretize refuses a continuous model, a non-finite one, a mode with no parent, and a pole at z = −1 for Tustin") {
+        constexpr auto plant = make_resample_plant();
+        CHECK(undiscretize(plant).status == design::DesignStatus::invalid_sample_time); // already continuous
+        auto no_domain = *discretize(plant, 0.1);
+        no_domain.Ts = runtime_nan();
+        CHECK(undiscretize(no_domain).status == design::DesignStatus::invalid_sample_time);
+
+        auto nan_c = *discretize(plant, 0.1);
+        nan_c.C(0, 0) = runtime_nan();
+        CHECK(undiscretize(nan_c).status == design::DesignStatus::non_finite_model);
+        auto inf_g = *discretize(plant, 0.1);
+        inf_g.G(0, 0) = runtime_inf();
+        CHECK(undiscretize(inf_g, DiscretizationMethod::Tustin).status == design::DesignStatus::non_finite_model);
+
+        //! A pole at z = −0.5 has no real logarithm; Tustin and forward Euler map it all the same
+        const StateSpace alternating{.A = Matrix{{-0.5}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}, .Ts = 0.1};
+        CHECK(undiscretize(alternating).status == design::DesignStatus::not_converged);
+        CHECK(undiscretize(alternating, DiscretizationMethod::Tustin).has_value());
+        CHECK(undiscretize(alternating, DiscretizationMethod::ForwardEuler)->A(0, 0) == doctest::Approx(-15.0));
+
+        //! z = −1 is s = ∞ under the bilinear map
+        const StateSpace nyquist{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}, .Ts = 0.1};
+        CHECK(undiscretize(nyquist, DiscretizationMethod::Tustin).status == design::DesignStatus::singular);
+        CHECK(undiscretize(*discretize(plant, 0.1, DiscretizationMethod::Tustin), DiscretizationMethod::Tustin, 40.0).status == design::DesignStatus::invalid_parameter); // ω₀Ts ≥ π
+        CHECK(undiscretize(*discretize(plant, 0.1), DiscretizationMethod::Tustin, -1.0).status == design::DesignStatus::invalid_parameter);
     }
 }
 

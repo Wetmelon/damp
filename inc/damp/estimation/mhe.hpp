@@ -197,18 +197,26 @@ namespace design {
  * - `MeasuredDisturbance`: the runtime takes the known d after u, `step(y, [u; d])`.
  * - `OperatingPoint`: the window's rows are the StateLimits less x_op, and the estimator works in
  *   absolute units about the point, each input delay state at u_op and each late reading's at y_op.
+ * - `InitialEstimate`: the state the estimator starts from and `MHE::reset()` returns to, the `x0` of
+ *   `reset(x0)`: one entry per state of the design's model, as `state()` reports it, so the plant's
+ *   states, then the input delay states, the late readings', and d. About an operating point it is
+ *   absolute, and `set_operating_point` leaves it where it is. Left out, the estimate starts from 0, or
+ *   the point about one, wherever it is.
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is not discrete. A continuous one takes `mhe<NH>(plant, Ts, …)`.
- * - `bad_weights`: an entry of the model, the noise, or a measured channel is not finite; there is a
- *   feedthrough, D ≠ 0; a covariance is zero; a StateLimits softness is negative or not finite; or a
- *   disturbance model's `walk` is not positive definite.
- * - `invalid_parameter`: a StateLimits index is past the plant's states or listed twice; an end of a
- *   StateLimits or a DisturbanceLimits is NaN or ±Inf, or a lower end is above its upper one; the
- *   budget is `QPIterations{0}`; or the operating point has an entry that is not finite.
+ * - `non_finite_model`: an entry of the model or of a measured channel is not finite.
+ * - `bad_weights`: an entry of the noise is not finite; there is a feedthrough, D ≠ 0; a covariance
+ *   is zero; a StateLimits softness is negative or not finite; or a disturbance model's `walk` is not
+ *   positive definite.
+ * - `bad_index_lists`: an index in StateLimits is past the plant's states or listed twice.
+ * - `invalid_parameter`: an end of a StateLimits or a DisturbanceLimits is NaN or ±Inf, or a lower
+ *   end is above its upper one; the budget is `QPIterations{0}`; or the operating point or the
+ *   InitialEstimate has an entry that is not finite.
  * - `not_detectable`: the readings do not detect the disturbance model's d: the rank of
  *   `[A − I, B_d; C, C_d]` is below NX + ND.
- * - `singular`: P∞ or the window Hessian is not positive definite.
+ * - `singular`: P∞ or the window Hessian is not positive definite; on `.as<U>()`, a window factor that
+ *   keeps less than half of U's digits on some pivot.
  * - `not_converged`: the DARE of the arrival filter does not converge. That filter is the one
  *   `design::kalman` designs, and its other refusals come through as they are.
  * - `not_at_rest`: the plant is a linearization whose point is not an equilibrium of its model
@@ -317,9 +325,10 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  *   ẋ = Ax + B_d d + Gw, ḋ = w_d (Van Loan, cross terms included). A late reading holds d as it was
  *   when the reading was taken. With an InputDelay, an InputDisturbance adds d to u on its way through
  *   the delay, so the delay states hold u + d and are not known. The window estimates them after the
- *   plant's states (`MHEResult::holds_input_delay` is false). Their shift holds no noise of its own, so
- *   the window weights it by the inverse of its small δ (see Algorithm). The Hessian's condition number
- *   grows to about 1/√ε, and such a design does not deploy in float: `.as<float>()` is `singular`. A
+ *   plant's states (`MheShape::holds_input_delay()` is false). Their shift holds no noise of its own, so
+ *   the window weights it by the inverse of its small δ (see Algorithm). The window factor's pivots
+ *   fall to about √ε of the Hessian's diagonal, and such a design does not deploy in float:
+ *   `.as<float>()` is `singular`. A
  *   load on the plant itself, `CustomDisturbance{.Bd = plant.B}` or a PlantDisturbance, leaves the delay
  *   states out of the QP.
  * - `StateLimits`: indexes the plant's states only. The delay states are commands already sent or
@@ -366,8 +375,8 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  *
  * @par Start-up
  * The window grows from the first sample to its NH + 1, and is the full-information estimator until
- * then. The prior of its first state is the seed (0, or reset(x0)'s) taken over the period to that
- * sample. Its covariance is P∞, or with a RecursiveArrival the P₀ of reset(x0, P0). With no limit active
+ * then. The prior of its first state is the seed (the design's InitialEstimate, else 0 or the point,
+ * or reset(x0)'s) taken over the period to that sample. Its covariance is P∞, or with a RecursiveArrival the P₀ of reset(x0, P0). With no limit active
  * the estimate is therefore the Kalman filter's from the same start on every tick, not only once the
  * window is full: the steady-state filter's, or a KalmanFilter's with a RecursiveArrival. A seed that is
  * far off is held as if known to P∞, as the steady-state filter holds it. Where the start is uncertain,
@@ -472,108 +481,38 @@ public:
      * @param result The design, from `design::mhe`.
      * @param solver The QP's solver, for another than the warm-started active set or one with settings.
      */
-    constexpr MHE(const Result& result, const Solver& solver = Solver{})                                                                                                                                                                                // NOLINT(google-explicit-constructor): assign-from-design
-        : art(result), qp_(sized(solver)), Ma_(result.M_a), S_(result.arrival_factor), arrival_scale_(detail::reading_noise_scale(result.reading_factor)), valid_(result.success && result.limits.state.valid() && result.limits.disturbance.valid()) { // limits edited on the result are tested as set_limits tests them
+    constexpr MHE(const Result& result, const Solver& solver = Solver{}) // NOLINT(google-explicit-constructor): assign-from-design
+        : art(result),
+          qp_(sized(solver)),
+          Ma_(result.M_a),
+          S_(result.arrival_factor),
+          arrival_scale_(detail::reading_noise_scale(result.reading_factor)),
+          valid_(result.success && result.limits.state.valid() && result.limits.disturbance.valid()) { // limits edited on the result are tested as set_limits tests them
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
-        if constexpr (OP) {
+        if constexpr (kPoint) {
             point_ = model_point(result.operating_point);
             point_.limits = detail::mhe_limits_about(art.limits, art.states, point_.x);
-            x_hat_ = absolute(ColVec<NXE, T>{}); // the estimate starts at the point: the deviation window's 0
         }
+        seed(start_estimate()); // the design's start, its deviation from the point formed once (deviation): else 0, the window's 0 at the point
         if (valid_) {
             prepare(); // what the solver reads that no tick changes, where the estimator is built
         }
-    }
-
-    /**
-     * @brief Restarts the estimator from the state `x0`, and forgets the window.
-     *
-     * The state is that of the design's model, as `state()` reports it: the input delay states are the inputs
-     * applied before the restart.
-     */
-    constexpr void reset(const ColVec<NXE, T>& x0) {
-        reset();
-        seed(x0);
-    }
-
-private:
-    /** @brief The arrival-state prior and the estimate at @p x0 (absolute about an operating point); the window and the arrival's weight stay. */
-    constexpr void seed(const ColVec<NXE, T>& x0) {
-        const ColVec<NXE, T> dx = deviation(x0);
-        x_bar = window_part(dx);
-        c_last_ = x_bar;
-        for (size_t i = 0; i < NXD; ++i) {
-            v_(i) = dx(NX + i);
-        }
-        for (size_t i = 0; i < NXR; ++i) {
-            late_(i) = dx(kLate + i);
-        }
-        x_hat_ = x0;
-    }
-
-    /** @brief Forget the window, the estimate, the held input, and the statuses: reset() without the arrival's weight. */
-    constexpr void forget_window() {
-        empty_ = NH + 1;
-        moved_ = false;
-        given_ = false;
-        ys = {};
-        us = {};
-        z = ColVec<NV, T>{};
-        x_bar = ColVec<NXW, T>{};
-        c_last_ = ColVec<NXW, T>{};
-        v_ = ColVec<NXD, T>{};
-        late_ = ColVec<NXR, T>{};
-        u_held_ = ColVec<NUT, T>{};
-        x_hat_ = absolute(ColVec<NXE, T>{}); // the point, about one
-        last_status_ = UpdateStatus::ok;
-        last_qp_status_ = design::QPStatus::Success;
-        last_iterations_ = 0;
-        last_slack_ = T{0};
-        arrival_status_ = UpdateStatus::ok;
-    }
-
-public:
-    /**
-     * @brief Restarts the estimator from a state and its covariance, on a design with a RecursiveArrival.
-     *
-     * Call it before the first step with the uncertainty of the first guess, or after an event that moved the
-     * state by an unknown amount. The covariance then propagates from there. It is taken as P₀ + δ·I, with
-     * δ = √ε times its largest diagonal entry, as the design takes its noise. The rows and columns of an
-     * InputDelay's states are not read, since the inputs applied are known.
-     *
-     * @param x0 The state of the design's model, as `state()` reports it.
-     * @param P0 Its covariance.
-     * @return True when it was taken. False, with nothing changed, on a design without a RecursiveArrival, on an
-     *         estimator that is not valid(), and for a covariance that is not finite or that does not factor.
-     */
-    [[nodiscard]] constexpr bool reset(const ColVec<NXE, T>& x0, const Matrix<NXE, NXE, T>& P0) {
-        if (!valid_ || !art.recursive_arrival) {
-            return false;
-        }
-        Matrix<NXW, NXW, T> Pw{};
-        for (size_t r = 0; r < NXW; ++r) { // a covariance: the same about any point
-            for (size_t c = 0; c < NXW; ++c) {
-                Pw(r, c) = P0(model_index(r), model_index(c));
+        if constexpr (detail::factors_hessian_alone<Solver>) {
+            // A solver that factors H alone factors it in T: as<U>() checked the window's own factor, which the
+            // default solver runs on, and H in U can fail where that factor holds (detail::mhe_factor_holds). ADMM
+            // factors H + σI + ρAᵀA, which holds there.
+            if (valid_ && !mat::cholesky(H_)) {
+                if (damp::is_constant_evaluated()) {
+                    detail::refuse_failed_design(design::DesignStatus::singular);
+                }
+                valid_ = false;
             }
         }
-        const auto S = mat::cholesky(detail::window_covariance(Pw));
-        if (!S) {
-            return false;
-        }
-        if (!weigh_arrival(*S, NH)) { // the weight is tested on the first sample's Hessian, the window P0 starts, not the one held
-            return false;
-        }
-        forget_window(); // the arrival's weight is P0's now, not the design's
-        S_ = *S;
-        given_ = true;
-        seed(x0);
-        return true;
     }
 
-    /** @brief Returns true when the estimator was built from a successful design. */
-    [[nodiscard]] constexpr bool valid() const { return valid_; }
+    // ---- the tick -----------------------------------------------------------------------
 
     /**
      * @brief Takes the input that the plant holds over the coming period, and predicts the state at its end.
@@ -605,7 +544,7 @@ public:
     constexpr void update(const ColVec<NY, T>& y) {
         if (!valid_) {
             last_status_ = UpdateStatus::refused; // no design to run: changes nothing
-            last_qp_status_ = design::QPStatus::Refused;
+            last_qp_status_ = QPStatus::Refused;
             return;
         }
         const ColVec<NUW, T> uw = window_input(u_held_);

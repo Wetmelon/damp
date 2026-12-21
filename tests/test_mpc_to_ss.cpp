@@ -231,7 +231,7 @@ double hessian_condition(const Art& a) {
 /// The runtime's tick left the QP unconstrained: solved, no row ever taken into the active set.
 template<typename Law>
 bool unconstrained(const Law& law) {
-    return law.last_qp_status() == design::QPStatus::Success && law.last_iterations() == 0;
+    return law.last_qp_status() == QPStatus::Success && law.last_iterations() == 0;
 }
 
 /**
@@ -410,7 +410,7 @@ TEST_SUITE("MPC unconstrained law") {
             double x = 0.0;
             for (size_t k = 0; k < 300; ++k) {
                 x = (0.9 * x) + (0.1 * law.step(2.0, ColVec{x}));
-                REQUIRE(law.last_qp_status() == design::QPStatus::Success);
+                REQUIRE(law.last_qp_status() == QPStatus::Success);
             }
             CHECK(law.last_slack() == doctest::Approx(x - 1.0).epsilon(1e-6));
             return x;

@@ -158,7 +158,7 @@ TEST_CASE("OutputLimits index the plant's outputs; a disturbance model's list is
     REQUIRE(a.success);
     REQUIRE(b.success);
     static_assert(std::remove_cvref_t<decltype(a.mpc)>::NI == 8 + 12 && std::remove_cvref_t<decltype(b.mpc)>::NI == 8 + (12 * 2));
-    CHECK(design::mpc<12, 4>(two_axes, w, limits, noise, design::InputDisturbance{.outputs = {0, 2}, .walk = walk}, design::OutputLimits{.outputs = {3}}).status == design::DesignStatus::invalid_parameter); // three readings
+    CHECK(design::mpc<12, 4>(two_axes, w, limits, noise, design::InputDisturbance{.outputs = {0, 2}, .walk = walk}, design::OutputLimits{.outputs = {3}}).status == design::DesignStatus::bad_index_lists); // three readings
 
     MPC          la{a};
     MPC          lb{b};
@@ -390,12 +390,12 @@ TEST_CASE_TEMPLATE("offset-free MPC with soft output bounds, started outside the
     constexpr double load = 0.3; // unknown to the controller
     for (const double x0 : {1.5, 5.0}) {
         CAPTURE(x0);
-        MPC       controller{art.template as<T>()};
+        MPC       controller{damp::as<T>(art)};
         ColVec<2> x{x0, 0.0};
         size_t    unsolved = 0;
         for (size_t k = 0; k < 600; ++k) {
             const auto u = controller.step(ColVec<1, T>{T{0}}, ColVec<1, T>{static_cast<T>(x(0))});
-            unsolved += (controller.last_qp_status() != design::QPStatus::Success) ? 1U : 0U;
+            unsolved += (controller.last_qp_status() != QPStatus::Success) ? 1U : 0U;
             x = plant_step(x, static_cast<double>(u) + load);
         }
         CHECK(unsolved == 0);
@@ -576,8 +576,8 @@ TEST_CASE("offset-free MPC on the ADMM policy reports an infeasible tick like th
     admm.back_calculate(ColVec{2.0});
     const auto ue = exact.step(r, y);
     const auto ua = admm.step(r, y);
-    CHECK(exact.last_qp_status() == design::QPStatus::Infeasible);
-    CHECK(admm.last_qp_status() == design::QPStatus::Infeasible);
+    CHECK(exact.last_qp_status() == QPStatus::Infeasible);
+    CHECK(admm.last_qp_status() == QPStatus::Infeasible);
     CHECK(admm.last_iterations() < 1000);
     CHECK(ue == doctest::Approx(0.5));
     CHECK(ua == doctest::Approx(0.5));
@@ -586,8 +586,8 @@ TEST_CASE("offset-free MPC on the ADMM policy reports an infeasible tick like th
     admm.back_calculate(ColVec{0.3});
     const auto ue2 = exact.step(r, y);
     const auto ua2 = admm.step(r, y);
-    CHECK(exact.last_qp_status() == design::QPStatus::Success);
-    CHECK(admm.last_qp_status() == design::QPStatus::Success);
+    CHECK(exact.last_qp_status() == QPStatus::Success);
+    CHECK(admm.last_qp_status() == QPStatus::Success);
     CHECK(ua2 == doctest::Approx(ue2).epsilon(1e-4));
 }
 
@@ -625,7 +625,7 @@ TEST_CASE("offset-free MPC rejects an undetectable or unsupported general distur
     CHECK(damp::isfinite(u));
 
     // A controlled output out of range is refused.
-    CHECK(design::mpc<10, 4>(plant.sys, load_weights(), drive_noise(), design::InputDisturbance{.outputs = {3}, .walk = 1.0}).status == design::DesignStatus::bad_output_lists);
+    CHECK(design::mpc<10, 4>(plant.sys, load_weights(), drive_noise(), design::InputDisturbance{.outputs = {3}, .walk = 1.0}).status == design::DesignStatus::bad_index_lists);
 }
 
 namespace {
@@ -698,7 +698,7 @@ TEST_SUITE("offset-free MPC float runtime") {
         for (int k = 0; k < 300; ++k) {
             const float y = static_cast<float>((kHeater.C * x)(0, 0));
             u = mpc.step(ColVec{185.0f}, ColVec<1, float>{y});
-            failed_solves += (mpc.last_qp_status() != design::QPStatus::Success) ? 1 : 0;
+            failed_solves += (mpc.last_qp_status() != QPStatus::Success) ? 1 : 0;
             u_peak = std::max(u_peak, u);
             x = kHeater.A * x + kHeater.B * ColVec<1>{static_cast<double>(u)};
         }
@@ -829,7 +829,7 @@ TEST_SUITE("offset-free MPC terminal") {
         ColVec       x{0.02, 0.0};
         for (size_t k = 0; k < 300; ++k) {
             const auto u = law.step(r, ColVec<1>{x(0)});
-            CHECK(law.last_qp_status() == design::QPStatus::Success);
+            CHECK(law.last_qp_status() == QPStatus::Success);
             CHECK(u <= 1.0 + 1e-9);
             CHECK(u >= -1.0 - 1e-9);
             x = plant_step(x, u + 0.2);

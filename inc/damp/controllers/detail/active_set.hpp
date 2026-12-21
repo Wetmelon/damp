@@ -31,8 +31,8 @@ namespace detail {
  *        only on that failure, so a solve that factors pays nothing for it.
  */
 template<size_t NV, typename T>
-[[nodiscard]] constexpr design::QPStatus factor_failure(const Matrix<NV, NV, T>& H) {
-    return all_finite(H) ? design::QPStatus::NotPositiveDefinite : design::QPStatus::NonFinite;
+constexpr QPStatus factor_failure(const Matrix<NV, NV, T>& H) {
+    return all_finite(H) ? QPStatus::NotPositiveDefinite : QPStatus::NonFinite;
 }
 
 /**
@@ -608,7 +608,7 @@ template<typename Sides, size_t NV, size_t KMAX, typename T, typename Row>
     const ColVec<NV, T>&                x,
     T                                   x_max
 ) {
-    constexpr T     skip = design::unbounded_bound<T>() / T{4};
+    constexpr T     skip = unbounded_bound<T>() / T{4};
     constexpr T     slack_tol = static_cast<T>(NV + 1) * T{64} * eps<T>();
     ViolatedSide<T> out{.side = Sides::NS};
     for (size_t g = 0; g < count && g < KMAX; ++g) {
@@ -704,11 +704,11 @@ struct ActiveSetIterate {
  * where H's would take NV².
  */
 template<size_t NV, size_t KMAX, typename T, typename Row>
-[[nodiscard]] constexpr design::ActiveSetResult<NV, KMAX, T> qp_finish(design::QPStatus status, const ActiveSetIterate<NV, KMAX, T, Row>& it) {
-    design::ActiveSetResult<NV, KMAX, T> result{};
+constexpr ActiveSetResult<NV, KMAX, T> qp_finish(QPStatus status, const ActiveSetIterate<NV, KMAX, T, Row>& it) {
+    ActiveSetResult<NV, KMAX, T> result{};
     result.iterations = it.iterations;
     result.status = status;
-    if (status == design::QPStatus::NonFinite) {
+    if (status == QPStatus::NonFinite) {
         return result; // no solution: x, the objective and the active set stay empty
     }
     result.active = (it.normals.k < KMAX) ? it.normals.k : KMAX;
@@ -722,7 +722,7 @@ template<size_t NV, size_t KMAX, typename T, typename Row>
         obj += it.y(v) * ((static_cast<T>(0.5) * it.y(v)) - it.y0(v));
     }
     result.objective = obj;
-    result.success = (status == design::QPStatus::Success);
+    result.success = (status == QPStatus::Success);
     return result;
 }
 
@@ -853,7 +853,7 @@ template<size_t NV, size_t NI, typename T, bool Two, size_t KMAX, typename Facto
     constexpr T dep_tol = dependence_tol<KMAX, T>();
     constexpr T clear = clear_tol<KMAX, T>();
     constexpr T row_tol = static_cast<T>(KMAX + 1) * T{64} * eps<T>();
-    constexpr T big = design::unbounded_bound<T>();
+    constexpr T big = unbounded_bound<T>();
 
     // Per active constraint, beside its side and its multiplier: ‖ñₐ‖ and βₐ.
     auto&                        normals = it.normals;
@@ -889,7 +889,7 @@ template<size_t NV, size_t NI, typename T, bool Two, size_t KMAX, typename Facto
         }
         const size_t k = (normals.k < KMAX) ? normals.k : KMAX; // provable index bound for the optimizer
         if (!finite || x_max > rows.x_limit) {
-            return design::QPStatus::NonFinite; // before any comparison a NaN could pass
+            return QPStatus::NonFinite; // before any comparison a NaN could pass
         }
 
         // Pick a violated constraint: most-violated among the hinted sides first (an O(hint·NV)
@@ -903,10 +903,10 @@ template<size_t NV, size_t NI, typename T, bool Two, size_t KMAX, typename Facto
         }
         if (pick.side == Sides::NS) {
             const bool held = most_violated_listed(sides, rows.weight, active, k, static_cast<const damp::array<bool, Sides::NS>*>(nullptr), x, x_max).side == Sides::NS;
-            return held ? design::QPStatus::Success : design::QPStatus::Degenerate;
+            return held ? QPStatus::Success : QPStatus::Degenerate;
         }
         if (iterations >= max_iterations) {
-            return design::QPStatus::MaxIterations; // x: the minimizer on the last active set
+            return QPStatus::MaxIterations; // x: the minimizer on the last active set
         }
         if (k == 0) {
             normals.start();
@@ -961,7 +961,7 @@ template<size_t NV, size_t NI, typename T, bool Two, size_t KMAX, typename Facto
                 // Dependent and nothing can leave: Infeasible with a Farkas certificate, else
                 // nₚ is only nearly dependent in the metric of H⁻¹ and the active set cannot
                 // grow at this precision: Degenerate.
-                const design::QPStatus status = farkas_infeasible(sides, active, r, beta, beta_p, ka, p) ? design::QPStatus::Infeasible : design::QPStatus::Degenerate;
+                const QPStatus status = farkas_infeasible(sides, active, r, beta, beta_p, ka, p) ? QPStatus::Infeasible : QPStatus::Degenerate;
                 return status;
             }
 
@@ -977,7 +977,7 @@ template<size_t NV, size_t NI, typename T, bool Two, size_t KMAX, typename Facto
             if (t2 <= t1) {
                 // Full step: p joins the active set, and x is the minimizer on the new face.
                 if (ka >= KMAX) {
-                    return design::QPStatus::Degenerate; // unreachable (t2 is finite only with k < KMAX): the index bound for the optimizer
+                    return QPStatus::Degenerate; // unreachable (t2 is finite only with k < KMAX): the index bound for the optimizer
                 }
                 normals.append(c, kappa);
                 active[ka] = static_cast<Row>(p);
@@ -1030,7 +1030,7 @@ template<size_t NV, size_t NI, typename T, bool Two, size_t KMAX, typename Facto
             normals.remove(drop, c);
             if (iterations >= max_iterations) {
                 x = L.backward(y);
-                return design::QPStatus::MaxIterations;
+                return QPStatus::MaxIterations;
             }
         }
     }
@@ -1117,7 +1117,7 @@ template<size_t NV, size_t NI, typename T>
  *        solve of design::solve_qp and of ActiveSetSolver.
  */
 template<size_t NV, size_t NI, typename T>
-[[nodiscard]] constexpr design::QPResult<NV, NI, T> cold_active_set(
+constexpr QPResult<NV, NI, T> cold_active_set(
     const Matrix<NV, NV, T>& H,
     const ColVec<NV, T>&     f,
     const Matrix<NI, NV, T>& A,
@@ -1126,11 +1126,11 @@ template<size_t NV, size_t NI, typename T>
 ) {
     const auto factor = factor_hessian(H);
     if (!factor) {
-        design::QPResult<NV, NI, T> result{};
+        QPResult<NV, NI, T> result{};
         result.status = factor_failure(H);
         return result;
     }
-    using Sides = QPSides<NV, NI, T, false>;
+    using Sides = QPSides<NV, NI, T, Sided::one>;
     const Sides                                                     sides{.A = A, .upper = b};
     constexpr damp::array<typename Sides::Row, (NV < NI) ? NV : NI> no_hint{};
     return gi_active_set(*factor, f, sides, QPRows<NI, T>::of(sides), max_iterations, no_hint, 0).template dense<NI>();
@@ -1138,14 +1138,10 @@ template<size_t NV, size_t NI, typename T>
 
 } // namespace detail
 
-/** @brief What the designs solve and project with, under their own detail (design::solve_qp, design::project_affine). */
+/** @brief What the one-shot solve design::solve_qp runs, under the designs' own detail. */
 namespace design::detail {
 
 using ::damp::detail::cold_active_set;
-using ::damp::detail::gi_active_set;
-using ::damp::detail::IdentityFactor;
-using ::damp::detail::QPRows;
-using ::damp::detail::QPSides;
 
 } // namespace design::detail
 

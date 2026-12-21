@@ -60,7 +60,7 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 - What every call needs is positional: the plant, `Ts` for a continuous one, and the spec.
 - The spec after a plant (and `Ts`) names its type, one of the kinds its slot takes, with no default; bare braces do not compile, and the refusal names the kinds.
   - Each design lists its slot's kinds once, `using fn_spec = spec_set<kind::…>;`, beside its `option_set`, and bare braces reach the slot as `detail::Unspelled`, its default, which the check refuses.
-  - A design with no plant whose spec comes first, before `Ts` (`dob`, `adrc`, `pr`, `lead_lag`, `smc`, `esc`, `repetitive`, …), takes its one spec type in bare braces, its scalar from `Ts`: `design::dob({.bandwidth = 50.0}, kTs)`.
+  - A design with no plant whose spec comes first, before `Ts` (`innovation_dob`, `adrc`, `pr`, `lead_lag`, `smc`, `esc`, `repetitive`, …), takes its one spec type in bare braces, its scalar from `Ts`: `design::innovation_dob({.bandwidth = 50.0}, kTs)`.
 - `state_feedback`'s spec is `LQRCost{.Q, .R, .N}`, the cost of the LQ gain, `Poles{…}` for the gain placed there (`JordanPoles{.blocks, .objective, .objective_weight}` with the Jordan structure and the objective given), or `Gain{.K}` for one given.
 - A filter design's spec is its gain's, `observer(plant, kTs, spec)`:
   - `KalmanNoise{.Q, .R}` is a noise, and gives the Kalman gain.
@@ -92,7 +92,7 @@ What the gain does not depend on is an option, not part of the cost.
 - The limits on u and on its rate (per second) are `ActuatorLimits{.lower, .upper}` and `ActuatorRateLimits{.lower, .upper}` in both families.
   - An LQ law clamps its command and its move.
   - An MPC's QP carries rows for each, and the Δu rows only with an `ActuatorRateLimits`.
-- An LQ design bounds what its outer terms ask of a state with a `DemandLimit{.state, .outer, .lower, .upper}`.
+- An LQ design bounds what its outer terms ask of a state with a `DemandLimit{.state, .outer, .lower, .upper}`, and nests several caps on that state with `DemandLimits{DemandLimit{…}, …}`, still one option of its kind.
 - An MPC's output and state limits are `OutputLimits{.outputs, .lower, .upper}` and `StateLimits{.states, .lower, .upper}`.
 - An MPC's terminal ingredient is an `InvariantSet` or a `TerminalCost{.Qy}`.
   - With none, it is the DARE terminal cost, which `DareCost` spells.
@@ -100,7 +100,7 @@ What the gain does not depend on is an option, not part of the cost.
 - An MPC's QP budget is a `QPIterations`.
 - An MPC's input target is the runtime's, `set_input_target`; otherwise Ru is measured from the target's input.
 - An option carries its own numbers, so the cost is the same with or without it:
-  - `IntegralAction{.Q, .limits, .tracking_time, .reference_weight, .outputs}` carries the integrators' cost and limits, and the share of y_ref they leave to the feedforward.
+  - `IntegralAction{.Q, .limits, .tracking_time, .reference_weight, .outputs, .paired_inputs}` carries the integrators' cost and limits, the share of y_ref they leave to the feedforward, and the input each one holds against.
   - `KalmanNoise{.Q, .R}` carries the noise, Kalman's letters for the covariances: `.Q` the process noise's, a density on a continuous plant (`design::discretize_process_noise` integrates one over a period), and `.R` each sample's readings', a variance with no Ts scaling (`damp::reading_variance` from a noise density). The two are different kinds of number on a continuous plant: [Noise](#noise) gives the reasons. Both are required: no value stands for one left out.
   - A disturbance model carries d's random walk, `.walk`, which a Kalman filter reads, so the same noise passes to a design with a disturbance model or without one.
   - `InputDelay<N>{θ}` and `OutputDelay<M>{θ}` carry the delays.
@@ -112,7 +112,7 @@ What the gain does not depend on is an option, not part of the cost.
 - An `IntegralAction` and a disturbance model beside it act on those outputs: every one, or the ones each lists in its own `.outputs`.
   - Given both, each lists its own and no output is in both. An output neither lists is tracked in feedforward alone.
   - d̂ moves the target to hold the modelled and the integrated outputs, so it reaches the integrators as no error and the loop's poles are the filter's and the LQI's.
-  - The counts are checked at compile time. The indices are values, so one that is not tracked or that both list is `DesignStatus::bad_output_lists`.
+  - The counts are checked at compile time. The indices are values, so one that is not tracked or that both list is `DesignStatus::bad_index_lists`.
 - Without a `TrackedOutputs`, the tracked outputs are the ones the `IntegralAction` or the disturbance model lists, every output where it lists none. With both, every output is tracked, in y's order.
 - The target is feedforward: u = u* − K·(x − x*). Integrators and a disturbance model add to it and take out what the model misses.
 - An `IntegralAction`'s `reference_weight` scales the feedforward, 1 by default. It is folded into the target's map at design time. At 0 the integrators hold y_ref alone (MATLAB®'s `lqi`), and a `constexpr` design's `Law` holds nothing for it. Where only some of the tracked outputs are integrated, what it leaves out is the share those integrators can supply, so every output still settles at y_ref. It is a field of the `IntegralAction` because only integrators take out the offset a weight other than 1 leaves.
@@ -165,6 +165,7 @@ What the gain does not depend on is an option, not part of the cost.
 - A list of indices is a C array: `DemandLimit::outer`, `TrackedOutputs::outputs`, `OutputLimits::outputs`, `StateLimits::states`, `IntegralAction::outputs`, and the disturbance models' `outputs`.
   - Its length is deduced from bare braces, which no class member's is.
   - The type with none listed (NZ = 0) is a specialization without the array.
+- A count is the number it says, and 0 never stands for every or for a default. A count that cannot be 0, `InnerTicks`, `QPIterations`, `LogStride`, and `LimitCycle`'s `.measure`, refuses it: a design with `invalid_parameter`, a simulation with `success` false (#555).
 - `ActuatorLimits`' and `ActuatorRateLimits`' ends are C arrays too, one entry per input.
   - An end left out starts at the other end's unbounded value (`detail::end_left_out`).
 - A design call in a Doxygen example or a doc passes the sample time as a named constant, `kTs`, never a bare literal between the plant and the spec.
@@ -244,7 +245,7 @@ No design can check the kind of a number given to it.
 ## Ticks
 
 - Estimators tick with `predict` and `update`, and controllers with `control`.
-- An estimator's `predict` and `update` return nothing, and `last_status()` says what its last update did. Its `step` returns the estimate, a scalar by value (a `ClassicalDOB`'s returns its command, as a law's does): by const reference where the estimator holds the estimate as it reports it, and by value where it stores a deviation and forms the estimate on the call ([Operating point](#operating-point)).
+- An estimator's `predict` and `update` return nothing, and `last_status()` says what its last update did. Its `step` returns the estimate, a scalar by value (a `DOB`'s returns its command, as a law's does): by const reference where the estimator holds the estimate as it reports it, and by value where it stores a deviation and forms the estimate on the call ([Operating point](#operating-point)).
 - A filter with a reading of its own keeps the last innovation its update of that reading took, for `innovation()`, on every `Law` spelling: `FixedGainObserver` (and so an LQG's or an MPC's filter), `ESO`, and `KalmanFilter`, whose readings of another C leave it as it was. The EKF and the UKF keep none: each reading brings its own h and size.
 - `step` is predict, then update, then control: m_k in, u_k out.
 - A SISO law (PID, PR, lead-lag, SMC, ADRC, and the others) has no split: `step(r, y)` is its whole tick, and `SisoController` asks for it.
@@ -291,7 +292,7 @@ No design can check the kind of a number given to it.
   - `ActuatorLimits` and `ActuatorRateLimits`.
   - An `IntegralAction`'s and an `AntiWindup`'s `.limits`.
   - A `DemandLimit`.
-  - `DisturbanceLimits` on the d̂ of an LQG or MPC with a disturbance model, or a DOB's.
+  - `DisturbanceLimits` on the d̂ of an LQG, an MPC, or a filter with a disturbance model, or a DOB's.
   - An ESC's `OperatingPointLimits` ([#228](https://github.com/Wetmelon/damp/issues/228)).
 
 ### Reading and setting them
@@ -308,7 +309,7 @@ No design can check the kind of a number given to it.
 - A value that another estimator moves at run time, or that is model data and not a gain, has a named setter of its own, which refuses as `set_gains` does:
   - `PRController::set_frequency(w0)` moves the resonance alone, to a PLL's frequency for example, and `gains()` reads it back;
   - `ESKFOrientationFilter::set_measurement_noise(R)`, `set_accel_gate(gate)`, and `set_covariance(P)` replace a reading's noise, its gate, and the error covariance. A covariance that is not one leaves the filter not `valid()`.
-- A primitive has no design and no `gains()`: `Delay`, `SOGI`, `MSTOGI`, `MedianFilter`, `MovingAverage`, `Goertzel`, and `HarmonicAnalyzer`. `set_delay(…)` sets a `Delay`, `set_window(n)` a window. An `NlmsFilter` has no design either: it learns its weights, and `set_gains(spec)` takes their number and the step size.
+- A primitive has no design and no `gains()`: `Delay`, `SOGI`, `MSTOGI`, `MedianFilter`, `MovingAverage`, `Goertzel`, and `HarmonicAnalyzer`. A `Delay` takes its delay and a window its length when constructed, `Delay<16> d{3}`, or later from `set_delay(…)` and `set_window(n)`. An `NlmsFilter` has no design either: it learns its weights, and `set_gains(spec)` takes their number and the step size.
 - `Cascade` and `SmithPredictor` forward to the law they hold, and `SwitchedController` sets every law's.
 
 ### The limits structs
@@ -323,6 +324,7 @@ A law's limits struct starts with `actuator`, and a design result holds the same
 | PR's | Also `resonant`, its resonant sum in u's units, from `AntiWindup` |
 | ESC's | `actuator`, `operating_point` (from `OperatingPointLimits`) |
 | `MHELimits` | `state`, the bounds of the states its `StateLimits` lists, and `disturbance`, those of d̂ with a disturbance model, hard rows of the window |
+| `ObserverLimits` | `disturbance`, the box a filter's d̂ is clamped into after each update (`FixedGainObserver`, `KalmanFilter`) |
 | `RLSLimits` | `parameters`, the box its `ParameterLimits` gives |
 
 - The MHE reads and sets its limits the same way; `design::mhe` takes `kalman`'s disturbance models, and a `DisturbanceLimits` on d̂.
@@ -464,9 +466,10 @@ A law or a filter about a point holds it as a rest point: at x_op it commands u_
 - The continuous compensator C(s) from the error, which such a design starts from, is `to_continuous_state_space()` and `to_continuous_transfer_function()`, on `PIDGains`, PR, lead-lag, and ADRC; a Smith predictor's is its `primary_pid()`'s.
 - A failed design's block is the zero system.
 - `design::close_loop(plant, inner, opts...)` closes the inner law on its plant and returns a `ClosedLoopModel`, a `PlantModel` the outer design takes as a discrete plant, in its form without `Ts` (#431).
-  - `DrivenReferences` names the inner references the outer command drives, `MeasuredOutputs` the plant outputs the outer law reads, and `InnerTicks` how many inner ticks an outer one takes.
-  - `TrackedOutputs` names the output a single-loop inner law reads and holds at its r.
+  - `DrivenReferences` names the inner references the outer command drives, `InnerOutputs` and `OuterOutputs` the plant outputs the inner and the outer law read, and `InnerTicks` how many inner ticks an outer one takes.
+  - Each list names its loop: `InnerOutputs` maps the inner law's readings to the plant's outputs, and the outputs it holds at its r stay its own design's `TrackedOutputs`.
   - The resampling is exact for a command held over the inner ticks, Φ = Aᴺ and Γ = Σ Aᵏ B.
+  - A `Cascade` built with the same `InnerTicks` runs its outer law on one inner tick in N, the timing the model has, and checks that the outer law's period is N times the inner law's.
 - The inner loop has to be stable on the part of the plant its law reads. A mode it does not read, the position outside a speed loop, stays for the outer law. `design::pid` on the model certifies the modes its own reading shows, and refuses one it does not show only where it grows.
 - A reading is taken before the tick's command, so a feedthrough is of the command before it. `close_loop` refuses one on an output either law reads, and `design::pid` on a discrete plant counts it one tick late.
 - About an operating point the model's point has the inner references' values as its `.u`, so an outer LQ law or MPC commands absolute references.

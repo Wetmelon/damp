@@ -86,16 +86,55 @@ constexpr void refuse_update(ErrorStateKalmanFilter<N, U>& filter) {
 
 namespace design {
 
+namespace detail {
+
+/** @brief The density of an AttitudeNoise or an InsNoise that a required_density() initializer stands in for. */
+enum class DensityField : unsigned char {
+    gyro,  ///< The gyroscope's white noise, `gyro_density`
+    accel, ///< The accelerometer's white noise, `accel_density`
+};
+
+/**
+ * @brief The initializer of a sensor's white-noise density that the braces leave out: refused at
+ *        compile time where it is used, as required_noise() refuses a KalmanNoise's Q or R
+ *
+ * No value can stand for "left out": 0 is a perfect sensor, whose share of the covariance collapses
+ * so that the filter stops listening to the readings, and no other value is right for every sensor.
+ */
+template<typename T, DensityField F>
+[[nodiscard]] constexpr T required_density() {
+    static_assert(
+        F != DensityField::gyro,
+        "gyro_density is required: the gyroscope's rate noise density from its datasheet [rad/s/√Hz], a one-sided amplitude density. No value "
+        "stands for one left out (0 is a perfect gyroscope, whose covariance collapses): give it, {.gyro_density = ..., ...}."
+    );
+    static_assert(
+        F != DensityField::accel,
+        "accel_density is required: the accelerometer's noise density from its datasheet [m/s²/√Hz], a one-sided amplitude density. No value "
+        "stands for one left out (0 is a perfect accelerometer, whose covariance collapses): give it, {.accel_density = ..., ...}."
+    );
+    return T{};
+}
+
+} // namespace detail
+
 /**
  * @struct AttitudeNoise
  * @brief Gives an attitude filter the noise of its gyroscope, accelerometer, and magnetometer, and its
  *        initial uncertainty.
  *
  * - `gyro_density` and `gyro_bias_walk` are densities, since the gyroscope's noise drives the estimate
- *   between readings. Take the first from the datasheet's rate noise density N, a one-sided amplitude
- *   density. Its intensity is N²/2, and its angle random walk, the Allan deviation at 1 s, is N/√2. The
- *   second is the random-walk coefficient K of the bias, with the intensity K². The filter integrates both
- *   over each step's dt, so one design runs at any rate, and through a late or missed sample.
+ *   between readings. The filter integrates both over each step's dt, so one design runs at any rate, and
+ *   through a late or missed sample.
+ *   - `gyro_density` is required. It is the datasheet's rate noise density N, a one-sided amplitude density,
+ *     whose intensity is N²/2. MATLAB®'s `gyroparams` reads its `NoiseDensity` so with its default
+ *     `NoiseType`, `"double-sided"`. Kalibr's `gyroscope_noise_density` and IEEE 952's angle random walk,
+ *     the Allan deviation at τ = 1 s in rad/√s, are the intensity's square root, N/√2: give √2 times either.
+ *     No value stands for one left out: 0 is a perfect gyroscope, whose covariance collapses.
+ *   - `gyro_bias_walk` is the random-walk coefficient K of the bias, with the intensity K²: IEEE 952's rate
+ *     random walk, read on the Allan deviation's slope of +½ at τ = 3 s, and Kalibr's
+ *     `gyroscope_random_walk`. The bias drifts by K·√t in t seconds, 1σ. 0, the default, is a bias that
+ *     does not move.
  * - `accel_std` and `mag_std` are the standard deviations of one reading, as the firmware gets it. Do not
  *   scale them by the sample time. Log the sensor at rest and take its standard deviation, or take
  *   σ = ASD·√B from a datasheet, with B the noise bandwidth of the sensor's configured filter
@@ -366,7 +405,7 @@ struct ErrorStateKalmanFilterConfig {
  * accurate, and an orientation's error is three numbers without a singularity. Each sample takes these steps:
  *
  * - Form the transition F of the error at the nominal state, and integrate the nominal state over dt.
- * - Call `predict` with F and dt.
+ * - Call `predict` with F and dt: `predict(F, dt)`, or a callable that forms F when the filter runs it.
  * - For each reading, call `update_innovation` with the innovation y − h(x), the Jacobian H of h with
  *   respect to δx, and the reading's covariance R. A reading can have any size.
  * - Add the error to the nominal state, and call `reset_error_state`.
@@ -376,7 +415,7 @@ struct ErrorStateKalmanFilterConfig {
  * // each sample:
  * const Matrix<6, 6, float> F = error_transition(x_nom, imu, dt);
  * x_nom = integrate(x_nom, imu, dt);
- * eskf.predict([&](float) { return F; }, dt);
+ * eskf.predict(F, dt);
  * // each reading:
  * eskf.update_innovation(y - h(x_nom), H, R);
  * if (eskf.last_status() == UpdateStatus::ok) {
@@ -495,11 +534,46 @@ struct ErrorStateKalmanFilter {
         const auto jacobian = propagate_nominal(dt);
         if constexpr (damp::convertible_to<decltype(jacobian), ErrorStateJacobian<T, NDX>>) {
             const ErrorStateJacobian<T, NDX>& ej = jacobian;
-            propagate(ej.F, quadratic_form(ej.G, Qc) * (dt * T{0.5}));
+            propagate(ej.F, quadratic_form(ej.G, Qc_) * (dt * T{0.5}));
         } else {
             const Matrix<NDX, NDX, T>& F = jacobian;
-            propagate(F, Qc * (dt * T{0.5}));
+            propagate(F, Qc_ * (dt * T{0.5}));
         }
+    }
+
+    /**
+     * @brief Propagates the error state and its covariance over one step of `dt`, with the transition F you formed.
+     *
+     * It is the callable's form with F given: `eskf.predict(F, dt)`. The noise is on the rate of the error state
+     * (G = I). A filter that is not valid(), and a `dt` that is negative or not finite, are refused as there.
+     *
+     * @param F  The transition of the error state over the step, ∂(δx[k+1])/∂(δx[k]).
+     * @param dt Step the noise density is integrated over [s], ≥ 0.
+     */
+    constexpr void predict(const Matrix<NDX, NDX, T>& F, const T dt) {
+        if (!valid() || !detail::period_usable(dt)) {
+            record(false);
+            return;
+        }
+        propagate(F, Qc_ * (dt * T{0.5}));
+    }
+
+    /**
+     * @brief Propagates the error state and its covariance over one step of `dt`, with the transition F and the
+     *        noise input G you formed.
+     *
+     * It is the callable's form with F and G given: `eskf.predict({.F = F, .G = G}, dt)`. A filter that is not
+     * valid(), and a `dt` that is negative or not finite, are refused as there.
+     *
+     * @param jacobian The transition F of the error state over the step, and the input G the density enters through.
+     * @param dt       Step the noise density is integrated over [s], ≥ 0.
+     */
+    constexpr void predict(const ErrorStateJacobian<T, NDX>& jacobian, const T dt) {
+        if (!valid() || !detail::period_usable(dt)) {
+            record(false);
+            return;
+        }
+        propagate(jacobian.F, quadratic_form(jacobian.G, Qc_) * (dt * T{0.5}));
     }
 
     /**
@@ -616,36 +690,18 @@ struct ErrorStateKalmanFilter {
      */
     template<const auto& Pattern>
     constexpr void reset_error_state(const PatternMatrix<Pattern, T>& G) {
-        delta_x = ColVec<NDX, T>{};
-        quadratic_form_in_place(G, P);
+        delta_x_ = ColVec<NDX, T>{};
+        quadratic_form_in_place(G, P_);
     }
 
-    /** @brief Returns the estimate of the error state, which is zero after `reset_error_state`. */
-    [[nodiscard]] constexpr const ColVec<NDX, T>& error_state() const { return delta_x; }
-    /** @brief Returns the covariance of the error state. */
-    [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& covariance() const { return P; }
-    /** @brief Returns the process-noise density on the rate of the error state: the symmetric part of the one given. */
-    [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& process_noise_density() const { return Qc; }
     /**
-     * @brief Returns whether the last update took its reading (`ok`) or refused it (`refused`).
+     * @brief Forgets the last status. The error state and its covariance stay.
      *
-     * A `predict` that is refused sets `refused` too, until the next update.
+     * Unlike the other filters' `reset()`, it does not return to the start. An error-state filter's reset is
+     * the one after an injection (Solà, 2017, §6.3), `reset_error_state()`, which sets δx to 0 and carries P
+     * as G·P·Gᵀ. A bare `reset()` that put P back to P₀ would discard the covariance where that one was
+     * meant. `reset(dx0, P0)` restarts the filter.
      */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
-    /** @brief Returns true when the filter runs: its design succeeded, and its noise density and its last initial covariance are positive semidefinite. */
-    [[nodiscard]] constexpr bool valid() const { return noise_valid_ && covariance_valid_; }
-
-    /**
-     * @brief Overwrites the error state, before you add it to the nominal state.
-     *
-     * Use it to limit an orientation correction, so that a bad reading cannot turn the quaternion far, or to
-     * hold a bias that has reached its limit.
-     *
-     * @param dx_new The error state.
-     */
-    constexpr void set_error_state(const ColVec<NDX, T>& dx_new) { delta_x = dx_new; }
-
-    /** @brief Forgets the last status. The error state and its covariance stay. */
     constexpr void reset() { last_status_ = UpdateStatus::ok; }
 
     /**

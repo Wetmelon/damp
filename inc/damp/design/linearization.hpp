@@ -7,12 +7,12 @@
 
 /**
  * @file linearization.hpp
- * @brief Nonlinear model linearization (design-time)
+ * @brief Linearizes a nonlinear model about an operating point, to give a design its linear plant.
  *
  * @defgroup linearization Nonlinear Model Linearization
  * @brief Jacobian linearization of a Dynamics / Measurement model to continuous A/B/C/D at an operating point
  *
- * Linearizes the continuous model of concepts.hpp,
+ * Linearizes the continuous model of model_concepts.hpp,
  *
  *   ẋ = f(x, u)   (Dynamics)
  *   y = h(x, u)   (Measurement)
@@ -515,7 +515,7 @@ linearized(const F& dynamics, const H& output, const ColVec<NX, T>& x, const Col
     };
     const bool finite_result = mat::all_of(out.A, finite) && mat::all_of(out.B, finite) && mat::all_of(out.C, finite)
                             && mat::all_of(out.D, finite) && mat::all_of(out.operating_point.y, finite) && mat::all_of(out.drift, finite);
-    return set_status(out, finite_result ? DesignStatus::ok : DesignStatus::bad_weights);
+    return set_status(out, finite_result ? DesignStatus::ok : DesignStatus::non_finite_model);
 }
 
 /**
@@ -654,7 +654,7 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
  * @par Errors
  * - `invalid_parameter`: the `JacobianStep` is not finite and positive, an entry of the
  *   `RestTolerance` is negative or not finite, or an entry of the `OperatingPoint` is not finite.
- * - `bad_weights`: `f(x, u)`, `h(x, u)`, or an entry of a Jacobian is not finite at the point.
+ * - `non_finite_model`: `f(x, u)`, `h(x, u)`, or an entry of a Jacobian is not finite at the point.
  *
  * @par Algorithm
  * The matrices are the Jacobians at the point,

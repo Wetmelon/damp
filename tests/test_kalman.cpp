@@ -88,18 +88,20 @@ TEST_CASE("FixedGainObserver runs design::kalman's fixed gain M; set_gains and r
     REQUIRE(result.success);
 
     FixedGainObserver sskf{result};
-    static_assert(std::is_same_v<decltype(sskf), FixedGainObserver<1, 1, 1, double>>);
+    static_assert(std::is_same_v<decltype(sskf), FixedGainObserver<ObserverShape{.nx = 1, .nu = 1, .ny = 1}, double, detail::HeldObserver<detail::ObserverParts::box | detail::ObserverParts::whitener>>>); // a Kalman design's: its NIS
     CHECK(sskf.valid());
     CHECK(sskf.gains()(0, 0) == doctest::Approx(result.M(0, 0)));
 
     const auto& x = sskf.step(ColVec{2.0}, ColVec{0.0});
     CHECK(x[0] != 0.0);
 
-    CHECK(sskf.set_gains(Matrix{{0.0}})); // open-loop (no correction)
+    CHECK_FALSE(sskf.set_gains(Matrix{{0.0}})); // a Kalman design's S, which its NIS reads, follows its gain: set_gains(res)
     sskf.reset(ColVec{0.0});
-    sskf.predict(ColVec{0.0});
-    sskf.update(ColVec{5.0});
-    CHECK(sskf.state()[0] == doctest::Approx(0.0)); // L=0 → state unchanged by y
+    CHECK(sskf.state()[0] == 0.0);
+    FixedGainObserver open_loop{result.sys, Matrix{{0.0}}}; // a gain of your own, on the same model: no correction
+    open_loop.predict(ColVec{0.0});
+    open_loop.update(ColVec{5.0});
+    CHECK(open_loop.state()[0] == doctest::Approx(0.0)); // M = 0 → state unchanged by y
 }
 
 TEST_CASE("Kalman design R!=0, square C (NY=NX=2)") {
@@ -738,9 +740,9 @@ TEST_CASE("design::kalman status: undetectable, continuous, ok") {
         }
         const auto plain = design::kalman(bad, design::KalmanNoise{.Q = Q, .R = R});
         CHECK_FALSE(plain.success);
-        CHECK(plain.status == design::DesignStatus::bad_weights);
+        CHECK(plain.status == design::DesignStatus::non_finite_model);
         const auto with_disturbance = design::kalman(bad, design::KalmanNoise{.Q = Q, .R = R}, design::InputDisturbance{.walk = 1e-3});
-        CHECK(with_disturbance.status == design::DesignStatus::bad_weights);
+        CHECK(with_disturbance.status == design::DesignStatus::non_finite_model);
     }
 }
 
@@ -939,13 +941,13 @@ TEST_CASE("kalman(sys, Ts, noise) dispatch: one discretization, at a valid Ts") 
     //! The plant takes discretize's status: a non-finite entry, or a model past the range of T.
     auto bad = sys;
     bad.B(1, 0) = runtime_nan();
-    CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.Q = Qc, .R = Rc}).status == design::DesignStatus::bad_weights);
+    CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.Q = Qc, .R = Rc}).status == design::DesignStatus::non_finite_model);
     bad = sys;
     bad.G(1, 0) = runtime_nan();
-    CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.Q = Qc, .R = Rc}).status == design::DesignStatus::bad_weights);
+    CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.Q = Qc, .R = Rc}).status == design::DesignStatus::non_finite_model);
     bad = sys;
     bad.C(0, 0) = runtime_nan(); // not sampled: refused before the DARE
-    CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.Q = Qc, .R = Rc}).status == design::DesignStatus::bad_weights);
+    CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.Q = Qc, .R = Rc}).status == design::DesignStatus::non_finite_model);
     bad = sys;
     bad.A = Matrix{{1000.0, 1.0}, {0.0, 1000.0}};
     CHECK(design::kalman(bad, 10.0, design::KalmanNoise{.Q = Qc, .R = Rc}).status == design::DesignStatus::not_converged);
@@ -976,10 +978,10 @@ TEST_CASE("A plant with no noise inputs takes noise on every state and reading: 
     //! A non-finite entry in the plant is refused on this path too.
     auto bad = bare_d;
     bad.B(1, 0) = runtime_nan(); // a run-time NaN (see the status test above)
-    CHECK(design::kalman(bad, noise).status == design::DesignStatus::bad_weights);
+    CHECK(design::kalman(bad, noise).status == design::DesignStatus::non_finite_model);
     bad = bare_d;
     bad.D(0, 0) = runtime_nan();
-    CHECK(design::kalman(bad, noise).status == design::DesignStatus::bad_weights);
+    CHECK(design::kalman(bad, noise).status == design::DesignStatus::non_finite_model);
 
     //! A plant that declares its noise inputs keeps them: one process input, as written.
     constexpr auto one_input = design::kalman(make_continuous_oscillator(), Ts, design::KalmanNoise{.Q = 0.3, .R = 0.2});

@@ -61,7 +61,7 @@ struct ActuatorLimits {};        ///< ActuatorLimits: bounds on the control comm
 struct ActuatorRateLimits {};    ///< ActuatorRateLimits: bounds on the command's rate
 struct DisturbanceLimits {};     ///< DisturbanceLimits: bounds on the disturbance estimate
 struct OperatingPointLimits {};  ///< OperatingPointLimits: bounds on an extremum-seeking controller's operating point
-struct DemandLimit {};           ///< DemandLimit: bounds on what an LQ gain's outer terms ask of one state
+struct DemandLimit {};           ///< DemandLimit or DemandLimits: bounds on what an LQ gain's outer terms ask of one state, one cap or nested caps
 struct IntegralAction {};        ///< IntegralAction: integral states on y_ref − y
 struct TrackedOutputs {};        ///< TrackedOutputs: the outputs held at y_ref
 struct Disturbance {};           ///< InputDisturbance, OutputDisturbance, PlantDisturbance, or CustomDisturbance: a model of an unmeasured disturbance
@@ -71,10 +71,15 @@ struct ObserverPoles {};         ///< ObserverPoles or ObserverJordanPoles: a po
 struct ObserverGain {};          ///< ObserverGain: a filter's gain, given
 struct InputDelay {};            ///< InputDelay: input transport delay
 struct OutputDelay {};           ///< OutputDelay: measurement transport delay
-struct Handover {};              ///< Handover: the fade of an LQ law's command after track()
-struct GainSpec {};              ///< LQRCost, Poles, JordanPoles, or Gain: design::state_feedback's spec, the argument after the plant (and Ts), never an option
+struct Handover {};              ///< Handover: the fade of a law's command after track()
+struct GainSpec {};              ///< LQRCost, BrysonWeights, Poles, JordanPoles, or Gain: design::state_feedback's spec, the argument after the plant (and Ts), never an option
 struct MPCCost {};               ///< MPCCost: design::mpc's cost, the argument after the plant (and Ts), never an option
-struct ClassicalDOBSpec {};      ///< ClassicalDOBSpec: design::classical_dob's Q filter, the argument after the plant (and Ts), never an option
+struct DOBSpec {};               ///< DOBSpec: design::dob's Q filter, the argument after the plant (and Ts), never an option
+struct LeadSpec {};              ///< LeadSpec: design::lead's spec, the argument after the plant (and Ts), never an option
+struct LagSpec {};               ///< LagSpec: design::lag's spec, the argument after the plant (and Ts), never an option
+struct LeadLagSpec {};           ///< LeadLagSpec: design::lead_lag's spec, the argument after the plant (and Ts), never an option
+struct ADRCGains {};             ///< ADRCGains: design::adrc's gains, the argument after the plant and Ts, never an option
+struct ESOGains {};              ///< ESOGains: design::eso's gains, the argument after the plant and Ts, never an option
 struct OutputLimits {};          ///< OutputLimits: bounds on an MPC's outputs
 struct StateLimits {};           ///< StateLimits: bounds on an MPC's or an MHE's states
 struct Terminal {};              ///< DareCost, InvariantSet, or TerminalCost: an MPC's terminal cost or set (left out, the DARE cost)
@@ -84,11 +89,14 @@ struct DerivativeFilter {};      ///< DerivativeFilter: a PID's derivative filte
 struct SetpointWeights {};       ///< SetpointWeights: a PID's setpoint weights
 struct AntiWindup {};            ///< AntiWindup: a PID's or a PR's tracking time and the limits on its memory
 struct Harmonics {};             ///< Harmonics: a PR law's resonances at harmonics of its fundamental
+struct RobustnessFilter {};      ///< BinomialFilter: a repetitive controller's robustness filter on its internal model
 struct ArrivalCost {};           ///< RecursiveArrival: an MHE's arrival weight, propagated each tick
 struct ParameterLimits {};       ///< ParameterLimits: the bounds an RLS keeps its parameter estimate in
 struct InitialEstimate {};       ///< InitialEstimate: the estimate a recursive estimator starts from
-struct InnovationDeadband {};    ///< InnovationDeadband: the size below which a DOB ignores an innovation
+struct InitialCovariance {};     ///< InitialCovariance: the error covariance a recursive Kalman filter starts from
+struct InnovationDeadband {};    ///< InnovationDeadband: the size below which an InnovationDOB ignores an innovation
 struct ComplementaryEstimate {}; ///< ScalarEstimate or OrientationEstimate: what a complementary filter estimates
+struct ReferenceFrame {};        ///< ReferenceFrame: the navigation frame, NED or ENU, an orientation filter estimates in
 struct FrequencyLimits {};       ///< FrequencyLimits: the frequency band a SOGI-FLL or a PLL tracks in
 struct PLLInput {};              ///< SinglePhase, ThreePhase, or PositiveSequence: the signal a PLL locks to
 struct InterpolatePosition {};   ///< InterpolatePosition: an EncoderTracker's position() returns its loop's sub-count estimate
@@ -101,7 +109,8 @@ struct StateDerivative {};       ///< StateDerivative: the ẋ a trim solves for
 struct LimitCycle {};            ///< LimitCycle: the half-periods a relay test discards and averages, and the spread it allows
 struct Timeout {};               ///< Timeout: how long a relay test may run before it fails
 struct DrivenReferences {};      ///< DrivenReferences: the references of a closed inner loop that the outer command drives
-struct MeasuredOutputs {};       ///< MeasuredOutputs: the plant outputs that the outer law of a closed inner loop reads
+struct InnerOutputs {};          ///< InnerOutputs: the plant outputs that the inner law of a closed inner loop reads
+struct OuterOutputs {};          ///< OuterOutputs: the plant outputs that the outer law of a closed inner loop reads
 struct InnerTicks {};            ///< InnerTicks: the inner loop's ticks per tick of the outer loop
 struct LogStride {};             ///< LogStride: the integration steps per sample that a sampled simulation records
 struct TickJitter {};            ///< TickJitter: how late the ticks of a sampled simulation fire
@@ -114,8 +123,19 @@ struct TickJitter {};            ///< TickJitter: how late the ticks of a sample
  *
  * Write it as `InitialEstimate{1.25, -0.5}` or `InitialEstimate{{1.25, -0.5}}`. The count comes
  * from the list, and the scalar from its first entry (`double` for an integer). Left out, the
- * estimate starts from 0. A count other than the design's states or parameters does not compile,
- * and an entry that is not finite is refused with `DesignStatus::invalid_parameter`.
+ * estimate starts from 0, or from the plant's point on a design about one. The runtime starts from
+ * x̂₀, and its `reset()` returns to it. A count other than the design's states or parameters does
+ * not compile, and an entry that is not finite is refused with `DesignStatus::invalid_parameter`.
+ *
+ * On a filter (a Kalman filter, an observer, an MHE, and the filter of an LQG, an LQGI, or an MPC)
+ * the entries are the `x0` of the runtime's `reset(x0)`, in the same frame: absolute, as
+ * `state_estimate()` reports it: the plant's states, then an InputDelay's delay states and an
+ * OutputDelay's late readings. A Kalman filter or an observer with a disturbance model takes those
+ * alone, d̂ then starting from 0, or those and then d̂₀; an MHE takes every state of its model, d̂
+ * included, as its `reset(x0)` does. About an operating point x̂₀ stays where it is when
+ * `set_operating_point(op)` moves the point, as the estimate and the limits do; without it the filter
+ * starts from the point, wherever it is. A design that leaves it out costs its `Law` no code and no
+ * memory.
  */
 template<size_t NP = 1, typename T = double>
 struct InitialEstimate {
@@ -284,6 +304,8 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One ParameterLimits bounds every parameter: ParameterLimits{.lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::InitialEstimate>) {
         static_assert(N <= 1, "One InitialEstimate gives every parameter its starting value: InitialEstimate{{theta1, ...}}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::InitialCovariance>) {
+        static_assert(N <= 1, "One InitialCovariance gives the whole starting covariance: InitialCovariance{.P0 = ...}.");
     } else if constexpr (damp::is_same_v<Kind, kind::OperatingPoint>) {
         static_assert(N <= 1, "One OperatingPoint holds the whole point: OperatingPoint{.x = {...}, .u = {...}, .y = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::FixedStates>) {
@@ -294,8 +316,12 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One RestTolerance holds every tolerance: RestTolerance{.drift = {...}, .output = {...}}, one entry per state and one per output.");
     } else if constexpr (damp::is_same_v<Kind, kind::DrivenReferences>) {
         static_assert(N <= 1, "One DrivenReferences lists every inner reference the outer command drives: DrivenReferences{i, ...}.");
-    } else if constexpr (damp::is_same_v<Kind, kind::MeasuredOutputs>) {
-        static_assert(N <= 1, "One MeasuredOutputs lists every plant output the outer law reads: MeasuredOutputs{j, ...}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::InnerOutputs>) {
+        static_assert(N <= 1, "One InnerOutputs lists every plant output the inner law reads: InnerOutputs{i, ...}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::OuterOutputs>) {
+        static_assert(N <= 1, "One OuterOutputs lists every plant output the outer law reads: OuterOutputs{j, ...}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::DemandLimit>) {
+        static_assert(N <= 1, "One demand limit per design: nest several caps on one state as DemandLimits{DemandLimit{...}, DemandLimit{...}}.");
     } else {
         static_assert(N <= 1, "An option given twice: each kind of option is given at most once.");
     }
@@ -696,23 +722,30 @@ struct AnyField {
  *        slot's default, which spec_set refuses with the slot's message
  *
  * Its fields take any value under the names the specs' fields have, in their order (LQRCost's Q,
- * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, Ru, and slack_weight, ClassicalDOBSpec's
- * q_bandwidth), each a value, a list, or a
- * matrix literal in braces (AnyField), so designated braces of any spec, and plain braces of up to 10 entries (a list
- * of poles, in one pair of braces or two), reach that refusal rather than "no matching function".
- * It is never designed with.
+ * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, Ru, and slack_weight, DOBSpec's
+ * q_bandwidth, the lead-lag specs' phase_max, wc, dc_gain_boost, and margin_factor, ADRCGains' and
+ * ESOGains' wo and b0), each a value, a list, or a matrix literal in braces (AnyField), so
+ * designated braces of any spec, and plain braces of up to 10 entries (a list of poles, in one
+ * pair of braces or two), reach that refusal rather than "no matching function". It is never
+ * designed with.
  */
 struct Unspelled {
-    AnyField Q{};            ///< LQRCost's and KalmanNoise's
-    AnyField R{};            ///< LQRCost's and KalmanNoise's
-    AnyField N{};            ///< LQRCost's
-    AnyField K{};            ///< Gain's
-    AnyField M{};            ///< ObserverGain's
-    AnyField Qy{};           ///< MPCCost's
-    AnyField Rdu{};          ///< MPCCost's
-    AnyField Ru{};           ///< MPCCost's
-    AnyField slack_weight{}; ///< MPCCost's
-    AnyField q_bandwidth{};  ///< ClassicalDOBSpec's
+    AnyField Q{};             ///< LQRCost's and KalmanNoise's
+    AnyField R{};             ///< LQRCost's and KalmanNoise's
+    AnyField N{};             ///< LQRCost's
+    AnyField K{};             ///< Gain's
+    AnyField M{};             ///< ObserverGain's
+    AnyField Qy{};            ///< MPCCost's
+    AnyField Rdu{};           ///< MPCCost's
+    AnyField Ru{};            ///< MPCCost's
+    AnyField slack_weight{};  ///< MPCCost's
+    AnyField q_bandwidth{};   ///< DOBSpec's
+    AnyField phase_max{};     ///< LeadSpec's and LeadLagSpec's
+    AnyField wc{};            ///< LeadSpec's, LagSpec's, and LeadLagSpec's
+    AnyField dc_gain_boost{}; ///< LagSpec's and LeadLagSpec's
+    AnyField margin_factor{}; ///< LagSpec's and LeadLagSpec's
+    AnyField wo{};            ///< ADRCGains' and ESOGains'
+    AnyField b0{};            ///< ADRCGains' and ESOGains'
 };
 
 /**
@@ -759,11 +792,27 @@ struct spec_set {
                 "design::mpc's cost, after the plant (and Ts), names its type: MPCCost{.Qy = ..., .Rdu = ...}, or MPCCost{} for its defaults. "
                 "Bare braces name none (option_of_kinds<the argument given, kind::MPCCost>)."
             );
-        } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::ClassicalDOBSpec>>) {
+        } else if constexpr (
+            damp::is_same_v<spec_set, spec_set<kind::LeadSpec>> || damp::is_same_v<spec_set, spec_set<kind::LagSpec>>
+            || damp::is_same_v<spec_set, spec_set<kind::LeadLagSpec>>
+        ) {
             static_assert(
                 takes<Spec>,
-                "design::classical_dob's Q filter, after the plant (and Ts), names its type: ClassicalDOBSpec{.q_bandwidth = ...}. "
-                "Bare braces name none (option_of_kinds<the argument given, kind::ClassicalDOBSpec>)."
+                "A lead-lag design's spec, after the plant (and Ts), names its type: design::lead(plant, kTs, LeadSpec{.phase_max = ..., .wc = ...}), "
+                "lag(plant, kTs, LagSpec{.wc = ..., .dc_gain_boost = ...}), "
+                "lead_lag(plant, kTs, LeadLagSpec{...}). Bare braces name none (option_of_kinds<the argument given, kind::...>)."
+            );
+        } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::ADRCGains>> || damp::is_same_v<spec_set, spec_set<kind::ESOGains>>) {
+            static_assert(
+                takes<Spec>,
+                "The gains, after the plant and Ts, name their type: design::adrc(plant, kTs, ADRCGains{.wc = ..., .wo = ...}), design::eso(plant, kTs, ESOGains{.wo = ...}), "
+                "b0 left out for the plant's. Bare braces name none (option_of_kinds<the argument given, kind::...>)."
+            );
+        } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::DOBSpec>>) {
+            static_assert(
+                takes<Spec>,
+                "design::dob's Q filter, after the plant (and Ts), names its type: DOBSpec{.q_bandwidth = ...}. "
+                "Bare braces name none (option_of_kinds<the argument given, kind::DOBSpec>)."
             );
         } else {
             static_assert(takes<Spec>, "The spec after the plant (and Ts) names its type, one of the kinds its slot takes: option_of_kinds<the argument given, kind::...>.");

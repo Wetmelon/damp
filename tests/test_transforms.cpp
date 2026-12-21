@@ -10,12 +10,40 @@
 #include "damp/backend.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/transforms.hpp"
+#include "damp/math/turns.hpp"
 #include "damp/matrix/colvec.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
+
+namespace {
+/** @brief @p v through a volatile, as a sensor's reading arrives: the compiler cannot fold it. */
+template<typename T>
+T handed_over(T v) {
+    volatile T held = v;
+    return held;
+}
+
+// Each transform that takes a sine and cosine taken once, called with bare braces and with a named SinCos.
+template<typename T>
+concept park_takes_braces = requires(AlphaBeta<T> ab, T c, T s) { park_transform(ab, {c, s}); };
+template<typename T>
+concept inverse_park_takes_braces = requires(DirectQuadrature<T> dq, T c, T s) { inverse_park_transform(dq, {c, s}); };
+template<typename T>
+concept clarke_park_takes_braces = requires(ColVec<3, T> abc, T c, T s) { clarke_park_transform(abc, {c, s}); };
+template<typename T>
+concept inverse_park_clarke_takes_braces = requires(DirectQuadrature<T> dq, T c, T s) { inverse_park_clarke_transform(dq, {c, s}); };
+template<typename T>
+concept park_takes_named = requires(AlphaBeta<T> ab, DirectQuadrature<T> dq, ColVec<3, T> abc, T c, T s) {
+    park_transform(ab, SinCos<T>{.sin = s, .cos = c});
+    inverse_park_transform(dq, SinCos<T>{.sin = s, .cos = c});
+    clarke_park_transform(abc, SinCos<T>{.sin = s, .cos = c});
+    inverse_park_clarke_transform(dq, SinCos<T>{.sin = s, .cos = c});
+};
+} // namespace
 
 /**
  * @brief Tests for reference-frame transforms (Clarke/Park, zero sequence, Fortescue)

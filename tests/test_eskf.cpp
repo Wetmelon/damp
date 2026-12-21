@@ -407,6 +407,39 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         CHECK(eskf.error_state()[1] == doctest::Approx(expected[1]));
     }
 
+    TEST_CASE_TEMPLATE("predict(F, dt) and predict({.F, .G}, dt) are the callable's form with F given, and refuse what it refuses", T, float, double) {
+        const Matrix<3, 3, T>        F{{T{1}, static_cast<T>(0.1), T{0}}, {T{0}, T{1}, static_cast<T>(0.1)}, {T{0}, T{0}, static_cast<T>(0.98)}};
+        const Matrix<3, 3, T>        G{{T{1}, T{0}, T{0}}, {static_cast<T>(0.5), T{1}, T{0}}, {T{0}, T{0}, T{2}}};
+        const Matrix<3, 3, T>        Qc{{static_cast<T>(0.3), static_cast<T>(0.01), T{0}}, {static_cast<T>(0.01), static_cast<T>(0.2), T{0}}, {T{0}, T{0}, static_cast<T>(0.1)}};
+        ErrorStateKalmanFilter<3, T> by_fn{{.Qc = Qc, .P0 = Matrix<3, 3, T>::identity()}};
+        by_fn.update_innovation(ColVec{T{0.5}}, Matrix<1, 3, T>{{T{1}, T{0}, T{0}}}, Matrix<1, 1, T>{static_cast<T>(0.1)});
+        REQUIRE(by_fn.last_status() == UpdateStatus::ok);
+        ErrorStateKalmanFilter<3, T> by_f = by_fn;
+        ErrorStateKalmanFilter<3, T> by_fg = by_fn;
+        ErrorStateKalmanFilter<3, T> by_fn_g = by_fn;
+        const T                      dt = static_cast<T>(0.01);
+
+        by_fn.predict([&](T) { return F; }, dt);
+        by_f.predict(F, dt);
+        CHECK(by_f.error_state() == by_fn.error_state());
+        CHECK(by_f.covariance() == by_fn.covariance());
+        CHECK(by_f.last_status() == UpdateStatus::ok);
+
+        by_fn_g.predict([&](T) { return ErrorStateJacobian<T, 3>{.F = F, .G = G}; }, dt);
+        by_fg.predict({.F = F, .G = G}, dt);
+        CHECK(by_fg.error_state() == by_fn_g.error_state());
+        CHECK(by_fg.covariance() == by_fn_g.covariance());
+
+        const ColVec<3, T>    held_x = by_f.error_state();
+        const Matrix<3, 3, T> held_P = by_f.covariance();
+        by_f.predict(F, -dt);
+        CHECK(by_f.last_status() == UpdateStatus::refused);
+        by_fg.predict({.F = F, .G = G}, runtime_nan<T>());
+        CHECK(by_fg.last_status() == UpdateStatus::refused);
+        CHECK(by_f.error_state() == held_x);
+        CHECK(by_f.covariance() == held_P);
+    }
+
     TEST_CASE("ESKF reset_error_state keeps P exactly symmetric") {
         const Matrix                      P{{2.3, 0.37, -0.19}, {0.37, 1.7, 0.29}, {-0.19, 0.29, 0.93}};
         ErrorStateKalmanFilter<3, double> eskf{{.Qc = Matrix<3, 3>::identity(), .P0 = P}};
@@ -578,12 +611,12 @@ TEST_CASE("design::eskf_imu / eskf_marg refuse a reading with no noise, and a no
     CHECK(design::eskf_imu({.gyro_density = 0.003, .gyro_bias_walk = 1e-4}).status == design::DesignStatus::bad_weights);
     CHECK_FALSE(design::eskf_marg({.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .mag_std = 0.3}).success);
     CHECK_FALSE(design::eskf_marg({.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3}).success);
-    CHECK(design::eskf_imu({.accel_std = 0.3}).success);                  // zero process noise is a valid model
-    CHECK(design::eskf_imu({.accel_std = 0.3, .mag_std = -1.0}).success); // eskf_imu reads no magnetometer
+    CHECK(design::eskf_imu({.gyro_density = 0.0, .accel_std = 0.3}).success);                    // zero process noise, given, is a valid model
+    CHECK(design::eskf_imu({.gyro_density = 0.003, .accel_std = 0.3, .mag_std = -1.0}).success); // eskf_imu reads no magnetometer
     for (const double bad : {runtime_nan(), runtime_inf(), -1.0}) {
         CHECK(design::eskf_imu({.gyro_density = bad, .accel_std = 0.3}).status == design::DesignStatus::bad_weights);
-        CHECK(design::eskf_imu({.accel_std = 0.3, .initial_attitude_std = bad}).status == design::DesignStatus::bad_weights);
-        CHECK(design::eskf_marg({.accel_std = 0.3, .mag_std = bad}).status == design::DesignStatus::bad_weights);
+        CHECK(design::eskf_imu({.gyro_density = 0.003, .accel_std = 0.3, .initial_attitude_std = bad}).status == design::DesignStatus::bad_weights);
+        CHECK(design::eskf_marg({.gyro_density = 0.003, .accel_std = 0.3, .mag_std = bad}).status == design::DesignStatus::bad_weights);
     }
 }
 

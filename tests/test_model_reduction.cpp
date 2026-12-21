@@ -121,8 +121,8 @@ TEST_SUITE("model reduction") {
         CHECK(bal.sigma(1) > 0.0);
 
         // In balanced coords Wc ≈ Wo ≈ diag(σ)
-        const auto Wc = stability::controllability_gramian(bal.balanced.A, bal.balanced.B, false);
-        const auto Wo = stability::observability_gramian(bal.balanced.A, bal.balanced.C, false);
+        const auto Wc = stability::controllability_gramian(bal.balanced);
+        const auto Wo = stability::observability_gramian(bal.balanced);
         REQUIRE(Wc.has_value());
         REQUIRE(Wo.has_value());
 
@@ -295,12 +295,27 @@ TEST_SUITE("model reduction") {
     TEST_CASE("controllability_gramian rejects an unstable A") {
         // A X + X Aᵀ + B Bᵀ = 0 has the unique solution X = −0.5 for A = 1, which
         // is not a Gramian (the integral diverges). It must not be reported.
-        const Matrix A{{1.0}};
-        const Matrix B{{1.0}};
-        CHECK_FALSE(stability::controllability_gramian(A, B).has_value());
-        CHECK_FALSE(stability::observability_gramian(A, B).has_value());
-        const Matrix Ad{{2.0}};
-        CHECK_FALSE(stability::controllability_gramian(Ad, B, true).has_value());
+        const StateSpace unstable{.A = Matrix{{1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}};
+        CHECK_FALSE(stability::controllability_gramian(unstable).has_value());
+        CHECK_FALSE(stability::observability_gramian(unstable).has_value());
+        const StateSpace unstable_d{.A = Matrix{{2.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}, .Ts = 0.1};
+        CHECK_FALSE(stability::controllability_gramian(unstable_d).has_value());
+    }
+
+    TEST_CASE_TEMPLATE("the Gramians read the time domain from Ts", T, float, double) {
+        //! A = −1/2, B = C = 1: Wc = Wo = 1 continuous (A Wc + Wc A + 1 = 0), and at Ts > 0 the same A is
+        //! the discrete pole z = −1/2, Wc = Wo = 1/(1 − 1/4) = 4/3 (A Wc A − Wc + 1 = 0)
+        const StateSpace continuous{.A = Matrix<1, 1, T>{{T{-0.5}}}, .B = Matrix<1, 1, T>{{T{1}}}, .C = Matrix<1, 1, T>{{T{1}}}};
+        StateSpace       discrete = continuous;
+        discrete.Ts = static_cast<T>(0.1);
+        CHECK(static_cast<double>((*stability::controllability_gramian(continuous))(0, 0)) == doctest::Approx(1.0).epsilon(1e-6));
+        CHECK(static_cast<double>((*stability::observability_gramian(continuous))(0, 0)) == doctest::Approx(1.0).epsilon(1e-6));
+        CHECK(static_cast<double>((*stability::controllability_gramian(discrete))(0, 0)) == doctest::Approx(4.0 / 3.0).epsilon(1e-6));
+        CHECK(static_cast<double>((*stability::observability_gramian(discrete))(0, 0)) == doctest::Approx(4.0 / 3.0).epsilon(1e-6));
+        StateSpace no_domain = continuous;
+        no_domain.Ts = T{-1};
+        CHECK_FALSE(stability::controllability_gramian(no_domain).has_value());
+        CHECK_FALSE(stability::observability_gramian(no_domain).has_value());
     }
 } // TEST_SUITE
 
@@ -401,14 +416,14 @@ TEST_SUITE("balanced reduction of a model with negligible Hankel singular values
         }
     }
 
-    TEST_CASE("a non-finite model is refused with bad_weights") {
+    TEST_CASE("a non-finite model is refused with non_finite_model") {
         StateSpace sys{
             .A = Matrix{{-1.0, 0.0}, {0.0, -2.0}},
             .B = Matrix{{1.0}, {1.0}},
             .C = Matrix<1, 2>{{1.0, runtime_nan()}},
         };
-        CHECK(balanced_realization(sys).status == DesignStatus::bad_weights);
-        CHECK(balanced_reduction<1>(sys).status == DesignStatus::bad_weights);
+        CHECK(balanced_realization(sys).status == DesignStatus::non_finite_model);
+        CHECK(balanced_reduction<1>(sys).status == DesignStatus::non_finite_model);
         CHECK_FALSE(hankel_singular_values(sys).has_value());
     }
 } // TEST_SUITE

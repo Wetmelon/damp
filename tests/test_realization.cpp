@@ -358,8 +358,8 @@ TEST_SUITE("Similarity, canonical and staircase forms (ss2ss, canon companion, c
         }
         static_assert(matlab::canon(scrambled, "companion").sys.A == comp.sys.A);
         static_assert(matlab::canon(scrambled, "modal").sys.A == modal_form(scrambled).sys.A);
-        static_assert(matlab::canon(scrambled, "jordan").status == design::DesignStatus::bad_weights);
-        static_assert(matlab::canon(make_modal_plant(), "companion").status == design::DesignStatus::bad_weights); // MIMO
+        static_assert(matlab::canon(scrambled, "jordan").status == design::DesignStatus::invalid_parameter);
+        static_assert(matlab::canon(make_modal_plant(), "companion").status == design::DesignStatus::invalid_parameter); // MIMO
     }
 
     TEST_CASE("canonical and companion forms refuse an uncontrollable or unobservable SISO model") {

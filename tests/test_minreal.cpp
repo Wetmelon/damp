@@ -367,11 +367,11 @@ TEST_SUITE("minreal: units, noise inputs and non-finite models") {
         CHECK(minreal(plain).order == 1);
     }
 
-    TEST_CASE("a non-finite model is refused with bad_weights") {
+    TEST_CASE("a non-finite model is refused with non_finite_model") {
         auto sys = coupled_minimal();
         sys.C(0, 1) = runtime_nan();
         const auto mr = minreal(sys);
         CHECK_FALSE(mr.success);
-        CHECK(mr.status == DesignStatus::bad_weights);
+        CHECK(mr.status == DesignStatus::non_finite_model);
     }
 }

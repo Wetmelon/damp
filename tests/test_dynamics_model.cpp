@@ -7,7 +7,6 @@
 #include <random>
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/linearization.hpp"
@@ -21,6 +20,7 @@
 #include "damp/simulation/sampled_options.hpp"
 #include "damp/simulation/simulate.hpp"
 #include "damp/simulation/solver.hpp"
+#include "damp/systems/model_concepts.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"

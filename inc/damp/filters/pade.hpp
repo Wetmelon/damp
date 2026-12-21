@@ -94,10 +94,10 @@ constexpr TransferFunctionResult<2, 2, T> pade_delay_1st(const DelaySpec<T>& spe
  * - `invalid_parameter`: the delay is not finite and positive.
  * - `singular`: the delay and `Ts` are so extreme that the bilinear transform leaves the range of `T`.
  */
-template<typename T = float>
-[[nodiscard]] constexpr TransferFunctionResult<2, 2, T> pade_delay_1st(const DelaySpec<T>& spec, T Ts) {
+template<typename T = double>
+constexpr TransferFunctionResult<2, 2, T> pade_delay_1st(const DelaySpec<T>& spec, T Ts) {
     const T T_delay = spec.delay;
-    if (!(Ts > T{0}) || !damp::isfinite(Ts)) {
+    if (!damp::finite_positive(Ts)) {
         return detail::refused<TransferFunctionResult<2, 2, T>>(DesignStatus::invalid_sample_time);
     }
     const auto tf_c = pade_delay_1st<T>(DelaySpec{.delay = T_delay});
@@ -175,10 +175,10 @@ constexpr TransferFunctionResult<3, 3, T> pade_delay_2nd(const DelaySpec<T>& spe
  * - `invalid_parameter`: the delay is not finite and positive, or its square is out of the range of `T`.
  * - `singular`: the delay and `Ts` are so extreme that the bilinear transform leaves the range of `T`.
  */
-template<typename T = float>
-[[nodiscard]] constexpr TransferFunctionResult<3, 3, T> pade_delay_2nd(const DelaySpec<T>& spec, T Ts) {
+template<typename T = double>
+constexpr TransferFunctionResult<3, 3, T> pade_delay_2nd(const DelaySpec<T>& spec, T Ts) {
     const T T_delay = spec.delay;
-    if (!(Ts > T{0}) || !damp::isfinite(Ts)) {
+    if (!damp::finite_positive(Ts)) {
         return detail::refused<TransferFunctionResult<3, 3, T>>(DesignStatus::invalid_sample_time);
     }
     const auto tf_c = pade_delay_2nd<T>(DelaySpec{.delay = T_delay});

@@ -177,7 +177,7 @@ TEST_CASE("solve_qp reproduces the MATLAB® quadprog example") {
 
     const auto res = design::solve_qp(qp.H, qp.f, qp.A, qp.b);
     REQUIRE(res.success);
-    CHECK(res.status == design::QPStatus::Success);
+    CHECK(res.status == QPStatus::Success);
 
     CHECK(res.x(0) == doctest::Approx(2.0 / 3.0).epsilon(1e-9));
     CHECK(res.x(1) == doctest::Approx(4.0 / 3.0).epsilon(1e-9));
@@ -232,7 +232,7 @@ TEST_CASE("solve_qp returns the unconstrained minimum when nothing binds") {
     // All bounds at the unbounded sentinel: rows are skipped entirely.
     ColVec<3> b_open{};
     for (size_t i = 0; i < 3; ++i) {
-        b_open(i) = design::unbounded_bound<double>();
+        b_open(i) = unbounded_bound<double>();
     }
     const auto res = design::solve_qp(qp.H, qp.f, qp.A, b_open);
     REQUIRE(res.success);
@@ -269,7 +269,7 @@ TEST_CASE("solve_qp detects infeasibility") {
 
     const auto res = design::solve_qp(H, f, A, b);
     CHECK(!res.success);
-    CHECK(res.status == design::QPStatus::Infeasible);
+    CHECK(res.status == QPStatus::Infeasible);
 }
 
 TEST_CASE("solve_qp rejects an indefinite Hessian") {
@@ -280,7 +280,7 @@ TEST_CASE("solve_qp rejects an indefinite Hessian") {
 
     const auto res = design::solve_qp(H, f, A, b);
     CHECK(!res.success);
-    CHECK(res.status == design::QPStatus::NotPositiveDefinite);
+    CHECK(res.status == QPStatus::NotPositiveDefinite);
 }
 
 TEST_CASE("solve_qp works in float") {
@@ -318,7 +318,7 @@ TEST_CASE_TEMPLATE("solve_qp meets a row through a heavily weighted slack", T, f
     const ColVec<3, T>    b{T{0.5}, T{-1}, T{0}};
 
     const auto res = design::solve_qp(H, f, A, b);
-    REQUIRE(res.status == design::QPStatus::Success);
+    REQUIRE(res.status == QPStatus::Success);
     const double row_tol = 64.0 * static_cast<double>(eps<T>()); // each active row to the roundoff of its terms
     CHECK(static_cast<double>(res.x(0)) == doctest::Approx(0.5).epsilon(row_tol));
     CHECK(static_cast<double>(res.x(1)) == doctest::Approx(0.5).epsilon(row_tol));
@@ -462,7 +462,7 @@ TEST_CASE("float solve_qp agrees with double on random QPs") {
         }
         const auto single = design::solve_qp(H, f, A, b);
         const auto exact = design::solve_qp(H.as<double>(), ColVec<4>{f.as<double>()}, A.as<double>(), ColVec<8>{b.as<double>()});
-        degenerate += (single.status == design::QPStatus::Degenerate) ? 1U : 0U;
+        degenerate += (single.status == QPStatus::Degenerate) ? 1U : 0U;
         disagree += (single.status != exact.status) ? 1U : 0U;
         if (!single.success || !exact.success) {
             continue;
@@ -542,11 +542,11 @@ TEST_CASE_TEMPLATE("solve_qp with exactly dependent rows agrees with an enumerat
                 b(i) = b(first) + (sign * b(second)) + ((t % 3 == 0) ? 0.0F : dyadic(0.5 * next()));
             }
             const EnumeratedQP exact = enumerate_qp(H, f, A, b);
-            const auto         res = design::solve_qp(H.template as<T>(), ColVec<4, T>{f.template as<T>()}, A.template as<T>(), ColVec<8, T>{b.template as<T>()});
+            const auto         res = design::solve_qp(damp::as<T>(H), ColVec<4, T>{damp::as<T>(f)}, damp::as<T>(A), ColVec<8, T>{damp::as<T>(b)});
             infeasible += exact.feasible ? 0U : 1U;
-            if (res.status == design::QPStatus::Infeasible) {
+            if (res.status == QPStatus::Infeasible) {
                 false_infeasible += exact.feasible ? 1U : 0U;
-            } else if (res.status != design::QPStatus::Success) {
+            } else if (res.status != QPStatus::Success) {
                 ++unsolved;
             } else if (!exact.feasible) {
                 ++missed_infeasible;
@@ -583,7 +583,7 @@ TEST_CASE("equality-constrained solve_qp finds the minimum-norm allocation") {
     const auto      H = Matrix<3, 3>::identity();
     const ColVec<3> f{};
     const Matrix    A{{1.0, 0.0, 0.0}};
-    const ColVec<1> b{design::unbounded_bound<double>()}; // no inequality binds
+    const ColVec<1> b{unbounded_bound<double>()}; // no inequality binds
     const Matrix    Aeq{{1.0, 1.0, 1.0}};
     const ColVec    beq{1.0};
 
@@ -614,13 +614,13 @@ TEST_CASE("inconsistent equalities are reported infeasible") {
     const Matrix    H{{1.0, 0.0}, {0.0, 1.0}};
     const ColVec<2> f{};
     const Matrix    A{{1.0, 0.0}};
-    const ColVec<1> b{design::unbounded_bound<double>()};
+    const ColVec<1> b{unbounded_bound<double>()};
     const Matrix    Aeq{{1.0, 1.0}, {1.0, 1.0}};
     const ColVec    beq{1.0, 2.0}; // x1+x2 = 1 and = 2
 
     const auto res = design::solve_qp(H, f, A, b, Aeq, beq);
     CHECK(!res.success);
-    CHECK(res.status == design::QPStatus::Infeasible);
+    CHECK(res.status == QPStatus::Infeasible);
 }
 
 TEST_CASE("equality-constrained solve_qp is constexpr") {
@@ -628,7 +628,7 @@ TEST_CASE("equality-constrained solve_qp is constexpr") {
         constexpr auto      H = Matrix<2, 2>::identity();
         constexpr ColVec    f{-1.0, 0.0};
         constexpr Matrix    A{{1.0, 0.0}};
-        constexpr ColVec<1> b{design::unbounded_bound<double>()};
+        constexpr ColVec<1> b{unbounded_bound<double>()};
         constexpr Matrix    Aeq{{1.0, 1.0}};
         constexpr ColVec    beq{1.0};
         return design::solve_qp(H, f, A, b, Aeq, beq);
@@ -643,7 +643,7 @@ TEST_CASE("matlab::quadprog equality overload returns the same minimizer") {
     const auto      H = Matrix<3, 3>::identity();
     const ColVec<3> f{};
     const Matrix    A{{1.0, 0.0, 0.0}};
-    const ColVec<1> b{design::unbounded_bound<double>()};
+    const ColVec<1> b{unbounded_bound<double>()};
     const Matrix    Aeq{{1.0, 1.0, 1.0}};
     const ColVec    beq{1.0};
 
@@ -724,8 +724,8 @@ TEST_CASE("solve_qp proves infeasibility once NV constraints are active, and rep
             b(i) = next() - 0.3;
         }
         const auto res = design::solve_qp(H, f, A, b);
-        degenerate += (res.status == design::QPStatus::Degenerate) ? 1U : 0U;
-        if (res.status == design::QPStatus::Infeasible) {
+        degenerate += (res.status == QPStatus::Degenerate) ? 1U : 0U;
+        if (res.status == QPStatus::Infeasible) {
             ++infeasible;
             disagree += design::solve_qp_interior_point(H, f, A, b).success ? 1U : 0U;
         }
@@ -741,11 +741,11 @@ TEST_CASE("solve_qp and the interior point refuse non-finite data instead of ret
     const Matrix<2, 2> H = Matrix<2, 2>::identity();
     const ColVec       f{-3.0, -3.0};
     const Matrix       A{{1.0, 1.0}};
-    CHECK(design::solve_qp(H, ColVec<2>{nan, -3.0}, A, ColVec{2.0}).status == design::QPStatus::NonFinite);
-    CHECK(design::solve_qp(H, f, A, ColVec<1>{nan}).status == design::QPStatus::NonFinite);
-    CHECK(design::solve_qp(H, f, Matrix<1, 2>{{nan, 1.0}}, ColVec{2.0}).status == design::QPStatus::NonFinite);
-    CHECK(design::solve_qp_interior_point(H, f, A, ColVec<1>{nan}).status == design::QPStatus::NonFinite);
-    CHECK(design::solve_qp_interior_point(H, ColVec<2>{nan, -3.0}, A, ColVec{2.0}).status == design::QPStatus::NonFinite);
+    CHECK(design::solve_qp(H, ColVec<2>{nan, -3.0}, A, ColVec{2.0}).status == QPStatus::NonFinite);
+    CHECK(design::solve_qp(H, f, A, ColVec<1>{nan}).status == QPStatus::NonFinite);
+    CHECK(design::solve_qp(H, f, Matrix<1, 2>{{nan, 1.0}}, ColVec{2.0}).status == QPStatus::NonFinite);
+    CHECK(design::solve_qp_interior_point(H, f, A, ColVec<1>{nan}).status == QPStatus::NonFinite);
+    CHECK(design::solve_qp_interior_point(H, ColVec<2>{nan, -3.0}, A, ColVec{2.0}).status == QPStatus::NonFinite);
     const auto ok = design::solve_qp(H, f, A, ColVec{2.0});
     REQUIRE(ok.success);
     CHECK(ok.x(0) == doctest::Approx(1.0));

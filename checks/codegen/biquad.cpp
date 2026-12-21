@@ -13,11 +13,11 @@ namespace {
 constexpr float kTs = 1e-3f;
 
 // Clang 19, the oldest supported, compiles these files on every make and no test suite: what only it refused.
-static_assert(damp::sincos_turns(0.25).first == 1.0);
+static_assert(damp::sincos_turns(0.25).sin == 1.0);
 
 } // namespace
 
 extern "C" float tick__biquad(const float* x) {
-    static constinit damp::BiquadCascade<2, float> lpf{damp::design::lowpass_sections<4>({.cutoff = 100.0f}, kTs)};
+    static constinit damp::BiquadCascade<2, float> lpf{damp::design::lowpass<4>({.cutoff = 100.0f}, kTs)};
     return lpf.step(*x);
 }

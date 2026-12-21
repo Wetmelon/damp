@@ -42,23 +42,112 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/pattern_matrix.hpp"
 
 namespace damp {
 
 /**
- * @brief What an estimator's last update did, its last_status(): taken, or
- *        refused with the estimate (and a filter's covariance) unchanged.
+ * @brief What an estimator's last update did, its last_status(): taken, refused, or
+ *        rejected by a gate, with the estimate (and a filter's covariance) unchanged.
  */
-enum class UpdateStatus : uint8_t {
-    ok,      ///< The reading was taken (or no update has run since the filter was built or reset)
-    refused, ///< The filter not valid(), R not positive semidefinite, C P Cᵀ + R singular or past the scalar's range, or the reading not finite
+enum class [[nodiscard]] UpdateStatus : uint8_t {
+    ok,       ///< The reading was taken (or no update has run since the filter was built or reset)
+    refused,  ///< The filter not valid(), R not positive semidefinite, C P Cᵀ + R singular or past the scalar's range, or the reading not finite
+    rejected, ///< The reading failed its InnovationGate: its NIS passed the threshold, and the estimate and the covariance are unchanged
 };
+
+/**
+ * @brief Rejects a reading whose normalized innovation squared, νᵀ S⁻¹ ν with S = C P Cᵀ + R, passes a threshold.
+ *
+ * Pass it with the reading, `kf.update(y, C, R, {.max_nis = 11.34F})`, on KalmanFilter, ExtendedKalmanFilter, and
+ * UnscentedKalmanFilter, and `obs.update(y, {.max_nis = 6.63F})` on a FixedGainObserver of a Kalman design, whose
+ * innovation covariance is the design's. The filter forms the NIS before it applies any row of the reading, and a reading past
+ * the gate leaves the estimate and the covariance as they were, with `last_status()` `rejected` and `nis()` the
+ * NIS that failed. For a reading that fits the model the NIS is χ² with as many degrees of freedom as the
+ * reading has entries, so the threshold is a quantile of that distribution: 6.63, 9.21, and 11.34 reject 1 % of
+ * good readings of 1, 2, and 3 entries, and 10.83, 13.82, and 16.27 reject 0.1 %. An update without a gate
+ * costs nothing for it.
+ *
+ * @tparam T Scalar type
+ */
+template<typename T>
+struct InnovationGate {
+    T max_nis{0}; ///< The largest NIS taken, a χ² quantile for the reading's size, finite and > 0 (a gate that is not is refused)
+};
+
+/** @brief Deduce the gate's scalar from its threshold: `InnovationGate{.max_nis = 9.21F}`. */
+template<typename T>
+InnovationGate(T) -> InnovationGate<T>;
 
 } // namespace damp
 
 namespace damp::detail {
+
+/**
+ * @brief What a filter's last update made of its reading: the NIS, the product of the rows'
+ *        innovation standard deviations, and the reading's size, for nis() and log_likelihood()
+ *
+ * Taken from the terms Carlson's update forms row by row: with ν̃_m the whitened innovation of row m
+ * as the rows before it leave it, s_m the scale that whitened it, and α_m = 1 + ‖f_m‖² its
+ * innovation variance there, the reading's innovation covariance S has det S = Π_m α_m/s_m², and
+ * its NIS is Σ_m ν̃_m²/α_m: the innovations of the rows taken in turn are independent, each of
+ * variance α_m. The product of the standard deviations √α_m/s_m is kept as its reciprocal, which
+ * the update forms with a multiply a row; log_likelihood() takes its one logarithm when it is read.
+ */
+template<typename T>
+struct InnovationFit {
+    T nis{0};        ///< νᵀ S⁻¹ ν, the normalized innovation squared
+    T inv_spread{1}; ///< 1/√det S: the product of the reciprocals of the rows' innovation standard deviations
+    T entries{0};    ///< The reading's size n, held as a scalar: 0 before any reading
+
+    /**
+     * @brief The Gaussian log-likelihood of the reading, −½(NIS + log det S + n·log 2π): 0 before any
+     *        reading, and without its log det S term when det S is past the scalar's range (inv_spread not finite and positive)
+     */
+    [[nodiscard]] constexpr T log_likelihood() const {
+        constexpr T kLogTwoPi = static_cast<T>(1.8378770664093454836);
+        const T     spread = damp::finite_positive(inv_spread) ? damp::log(inv_spread) : T{0}; // −½ log det S
+        return spread - (T{0.5} * (nis + (entries * kLogTwoPi)));
+    }
+};
+
+/**
+ * @brief The whitener W = L⁻¹ of a Kalman design's innovation covariance S = C P Cᵀ + H R Hᵀ = L Lᵀ,
+ *        lower triangular: a reading's NIS is ‖W ν‖², with no division on the tick, and 1/√det S is
+ *        the product of W's diagonal. Empty where S does not factor or W is not finite, which
+ *        design::kalman refuses (`singular`), so a FixedGainObserver of a successful design has one.
+ */
+template<size_t NX, size_t NY, typename T, size_t NV>
+[[nodiscard]] constexpr damp::optional<Matrix<NY, NY, T>> innovation_whitener(
+    const Matrix<NY, NX, T>& C,
+    const Matrix<NX, NX, T>& P,
+    const Matrix<NY, NV, T>& H,
+    const Matrix<NV, NV, T>& R
+) {
+    const auto L = mat::cholesky(Matrix<NY, NY, T>(quadratic_form(C, P) + quadratic_form(H, R)));
+    if (!L) {
+        return damp::nullopt;
+    }
+    Matrix<NY, NY, T> W{};
+    for (size_t j = 0; j < NY; ++j) {
+        for (size_t i = j; i < NY; ++i) { // column j of L⁻¹: L w = e_j, by forward substitution
+            T s = (i == j) ? T{1} : T{0};
+            for (size_t k = j; k < i; ++k) {
+                s -= (*L)(i, k) * W(k, j);
+            }
+            W(i, j) = s / (*L)(i, i);
+        }
+    }
+    if (!mat::all_of(W, [](T v) { return damp::isfinite(v); })) {
+        return damp::nullopt;
+    }
+    return W;
+}
+
+/** @brief The tag for an update with no InnovationGate: what the update forms then costs nothing for one. */
+struct NoGate {};
 
 /**
  * @brief The covariance P = S Sᵀ of a lower-triangular factor S, exactly symmetric
@@ -175,6 +264,32 @@ template<size_t N, typename T>
 }
 
 /**
+ * @brief Whether every entry of @p P is finite and P is symmetric to the rounding of the computation that
+ *        produced it: what a P₀ must be past its lower triangle, which semidefinite_factor() reads alone
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr bool symmetric_finite(const Matrix<N, N, T>& P) {
+    T top{0};
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            if (!damp::isfinite(P(i, j))) {
+                return false;
+            }
+            top = damp::max(top, damp::abs(P(i, j)));
+        }
+    }
+    const T band = static_cast<T>(N) * T{64} * eps<T>() * top; // semidefinite_factor()'s floor
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < i; ++j) {
+            if (damp::abs(P(i, j) - P(j, i)) > band) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/**
  * @brief The factor a filter starts from: of @p P when it is a covariance; otherwise refused under
  *        constant evaluation, and the identity at run time
  *
@@ -201,18 +316,18 @@ constexpr Matrix<N, N, T> covariance_factor_or_identity(const Matrix<N, N, T>& P
  */
 template<size_t N, typename T>
 [[nodiscard]] constexpr bool start_factor(const Matrix<N, N, T>& P0, Matrix<N, N, T>& S) {
-    if (semidefinite_factor(P0, S)) {
+    if (symmetric_finite(P0) && semidefinite_factor(P0, S)) {
         return true;
     }
     S = covariance_factor_or_identity(P0); // the identity at run time; a refusal when constant-evaluated
     return false;
 }
 
-/** @brief Whether @p P is a covariance a filter can factor: positive semidefinite and finite, as semidefinite_factor() takes it. */
+/** @brief Whether @p P is a covariance a filter can factor: every entry finite, symmetric (symmetric_finite), and positive semidefinite. */
 template<size_t N, typename T>
 [[nodiscard]] constexpr bool factorable_covariance(const Matrix<N, N, T>& P) {
     Matrix<N, N, T> S{};
-    return semidefinite_factor(P, S);
+    return symmetric_finite(P) && semidefinite_factor(P, S);
 }
 
 /**
@@ -377,6 +492,28 @@ template<size_t NX, size_t NW>
 inline constexpr bool noise_factor_is_triangular = (NW >= NX);
 
 /**
+ * @brief process_noise_factor() into @p Gamma, for a setter: false, and Gamma unchanged, when G is
+ *        not finite or Q is not positive semidefinite and finite. Q is factored once.
+ */
+template<size_t NX, size_t NW, typename T>
+[[nodiscard]] constexpr bool process_noise_factor(const Matrix<NX, NW, T>& G, const Matrix<NW, NW, T>& Q, Matrix<NX, noise_factor_columns<NX, NW>, T>& Gamma) {
+    Matrix<NW, NW, T> Lq{};
+    const bool        finite_G = mat::all_of(G, [](T v) { return damp::isfinite(v); });
+    if (!finite_G || !semidefinite_factor(Q, Lq)) {
+        return false;
+    }
+    Matrix<NX, NW, T> GL = G * Lq;
+    if constexpr (noise_factor_is_triangular<NX, NW>) {
+        Matrix<NX, NX, T> W{};
+        triangularize<FactorShape::dense>(W, GL);
+        Gamma = W;
+    } else {
+        Gamma = GL;
+    }
+    return true;
+}
+
+/**
  * @brief A factor Γ of the process noise on the state, Γ Γᵀ = G Q Gᵀ, for sqrt_time_update()
  *
  * Q is factored by semidefinite_factor(), so a singular Q is taken as it is: a noise input with no
@@ -393,23 +530,12 @@ inline constexpr bool noise_factor_is_triangular = (NW >= NX);
  * @return Γ: NX × noise_factor_columns<NX, NW>
  */
 template<size_t NX, size_t NW, typename T>
-[[nodiscard]] constexpr Matrix<NX, noise_factor_columns<NX, NW>, T> process_noise_factor(const Matrix<NX, NW, T>& G, const Matrix<NW, NW, T>& Q) {
-    Matrix<NW, NW, T> Lq{};
-    const bool        finite_G = mat::all_of(G, [](T v) { return damp::isfinite(v); });
-    if (!finite_G || !semidefinite_factor(Q, Lq)) {
-        if (damp::is_constant_evaluated()) {
-            refuse_failed_design(design::DesignStatus::bad_weights); // constinit / constexpr: a Q that is not a covariance does not compile
-        }
-        return {};
+constexpr Matrix<NX, noise_factor_columns<NX, NW>, T> process_noise_factor(const Matrix<NX, NW, T>& G, const Matrix<NW, NW, T>& Q) {
+    Matrix<NX, noise_factor_columns<NX, NW>, T> Gamma{};
+    if (!process_noise_factor(G, Q, Gamma) && damp::is_constant_evaluated()) {
+        refuse_failed_design(design::DesignStatus::bad_weights); // constinit / constexpr: a Q that is not a covariance does not compile
     }
-    Matrix<NX, NW, T> GL = G * Lq;
-    if constexpr (noise_factor_is_triangular<NX, NW>) {
-        Matrix<NX, NX, T> W{};
-        triangularize<false>(W, GL);
-        return W;
-    } else {
-        return GL;
-    }
+    return Gamma;
 }
 
 /** @brief The columns c ≥ @p J of row @p R of pattern @p P that are not zero: the terms of that row times column J of a lower-triangular matrix. */
@@ -762,13 +888,19 @@ template<size_t NX, size_t NY, typename T>
  * @param scale L's pivots' reciprocals and where its perfect rows end (reading_noise_scale(L))
  * @param row_reach row_reach(m): the size of the terms row m of C S was summed from
  *                  (reading_row_reach() for a C and S), called for a perfect row's test only
+ * @param row_scale The scale each row was whitened by, s_m: 1/L(m, m), or a perfect row's
  * @return false if a perfect row has no prior variance either, or if a row's 1 + ‖f‖² is not
  *         finite: a NaN or ±Inf in C, or an innovation variance past the scalar's range. CS and ν
  *         are scratch; nothing of the filter is written.
  */
 template<size_t NX, size_t NY, typename T, typename Reach>
 [[nodiscard]] constexpr bool whiten_reading(
-    Matrix<NY, NX, T>& CS, ColVec<NY, T>& nu, const Matrix<NY, NY, T>& L, const ReadingNoiseScale<NY, T>& scale, const Reach& row_reach
+    Matrix<NY, NX, T>&              CS,
+    ColVec<NY, T>&                  nu,
+    const Matrix<NY, NY, T>&        L,
+    const ReadingNoiseScale<NY, T>& scale,
+    const Reach&                    row_reach,
+    T (&row_scale)[NY]
 ) {
     T reach[NY]; // the size of each whitened row's terms, up to the last perfect row: written before it is read
     for (size_t m = 0; m < NY; ++m) {
@@ -788,11 +920,87 @@ template<size_t NX, size_t NY, typename T, typename Reach>
         if (followed) {
             reach[m] = terms * s;
         }
+        row_scale[m] = s;
         if (!scale_whitened_row(CS, nu, m, v, s)) {
             return false;
         }
     }
     return true;
+}
+
+/**
+ * @brief Carlson's rotation for one row of a whitened reading (carlson_update()): its coefficients,
+ *        where they end, and the row's innovation standard deviation
+ *
+ * The coefficients are arrays of the caller's, written whole by carlson_row(): a row's are read
+ * twice by a gated update, once for the reading and once for the factor.
+ */
+template<size_t NX, typename T>
+struct CarlsonRow {
+    T(&b)
+    [NX]; ///< √(α_{k+1}/α_k); 1 on a column f does not move
+    T(&c)
+    [NX];               ///< f_k/√(α_{k+1} α_k); 0 on a column f does not move
+    size_t top{0};      ///< One past the last column f moves
+    T      inv_root{1}; ///< 1/√α₀: the reciprocal of the row's innovation standard deviation, whitened
+};
+
+/** @brief Carlson's coefficients for row @p m of @p CS into @p row, taken from the last column to the first (carlson_update()). */
+template<size_t NX, size_t NY, typename T>
+constexpr void carlson_row(const Matrix<NY, NX, T>& CS, size_t m, CarlsonRow<NX, T>& row) {
+    T alpha{1};
+    T root{1};
+    T inv_root{1};
+    row.top = 0;
+    for (size_t k = NX; k-- > 0;) {
+        const T f = CS(m, k);
+        if (f == T{0}) {
+            row.b[k] = T{1}; // an exact zero of f is the identity on its column: no square root
+            row.c[k] = T{0};
+            continue;
+        }
+        if (row.top == 0) {
+            row.top = k + 1;
+        }
+        const T alpha_k = alpha + (f * f);
+        const T root_k = damp::sqrt(alpha_k);
+        const T inv_root_k = T{1} / root_k;
+        row.b[k] = root * inv_root_k;
+        row.c[k] = (f * inv_root_k) * inv_root;
+        alpha = alpha_k;
+        root = root_k;
+        inv_root = inv_root_k;
+    }
+    row.inv_root = inv_root;
+}
+
+/** @brief Row @p m's Carlson rotation applied to the factor and the estimate: S ← S T, x̂ += P c̃ᵀ·@p gain. */
+template<size_t NX, size_t NY, typename T>
+constexpr void carlson_factor(Matrix<NX, NX, T>& S, ColVec<NX, T>& x, const Matrix<NY, NX, T>& CS, size_t m, const CarlsonRow<NX, T>& row, T gain) {
+    const size_t top = row.top;
+    for (size_t i = 0; i < NX; ++i) {
+        T e{0};
+        for (size_t k = ((i + 1 < top) ? (i + 1) : top); k-- > 0;) {
+            const T old = S(i, k);
+            S(i, k) = (row.b[k] * old) - (row.c[k] * e);
+            e += old * CS(m, k);
+        }
+        x[i] += e * gain;
+    }
+}
+
+/** @brief Row @p m's Carlson rotation applied to the rows of the reading after it, which move with the factor, and to their innovations. */
+template<size_t NX, size_t NY, typename T>
+constexpr void carlson_later_rows(Matrix<NY, NX, T>& CS, ColVec<NY, T>& nu, size_t m, const CarlsonRow<NX, T>& row, T gain) {
+    for (size_t r = m + 1; r < NY; ++r) {
+        T e{0};
+        for (size_t k = row.top; k-- > 0;) {
+            const T old = CS(r, k);
+            CS(r, k) = (row.b[k] * old) - (row.c[k] * e);
+            e += old * CS(m, k);
+        }
+        nu[r] -= e * gain;
+    }
 }
 
 /**
@@ -811,13 +1019,17 @@ template<size_t NX, size_t NY, typename T, typename Reach>
  * two covariances.
  *
  * The same T is applied to the rows of CS after m, which are the later readings' f on the updated
- * factor, and their innovations move with the estimate.
+ * factor, and their innovations move with the estimate. Neither part reads the other's result, so
+ * a gated update applies the later rows of every row first, for the NIS, and the factor after
+ * (carlson_row(), carlson_later_rows(), and carlson_factor(), the same arithmetic in two passes).
  *
  * Columns past the last nonzero of f are left alone: a reading of the leading states only costs
  * its own columns.
+ *
+ * @return 1/√α₀, for the reading's NIS and its spread (InnovationFit)
  */
 template<size_t NX, size_t NY, typename T>
-constexpr void carlson_update(Matrix<NX, NX, T>& S, ColVec<NX, T>& x, Matrix<NY, NX, T>& CS, ColVec<NY, T>& nu, size_t m) {
+constexpr T carlson_update(Matrix<NX, NX, T>& S, ColVec<NX, T>& x, Matrix<NY, NX, T>& CS, ColVec<NY, T>& nu, size_t m) {
     T      b[NX]; // √(α_{k+1}/α_k)
     T      c[NX]; // f_k/√(α_{k+1} α_k)
     T      alpha{1};
@@ -862,6 +1074,15 @@ constexpr void carlson_update(Matrix<NX, NX, T>& S, ColVec<NX, T>& x, Matrix<NY,
         }
         nu[r] -= e * gain;
     }
+    return inv_root;
+}
+
+/** @brief Row @p m's terms of the reading's InnovationFit: ν̃²/α₀ to the NIS, s/√α₀ to the reciprocal spread. */
+template<typename T>
+constexpr void fit_row(InnovationFit<T>& fit, T whitened, T inv_root, T row_scale) {
+    const T z = whitened * inv_root;
+    fit.nis += z * z;
+    fit.inv_spread *= row_scale * inv_root;
 }
 
 /**
@@ -897,17 +1118,78 @@ template<size_t NX, size_t NY, typename T, typename Reach>
     const ReadingNoiseScale<NY, T>& scale,
     const Reach&                    reach
 ) {
+    InnovationFit<T> fit{}; // not kept: dead where the caller reads no fit
+    return sqrt_measurement_update_on_factor(S, x, nu, CS, L, scale, reach, fit, NoGate{}) == UpdateStatus::ok;
+}
+
+/**
+ * @brief sqrt_measurement_update_on_factor() that also keeps the reading's InnovationFit, and
+ *        rejects it when an InnovationGate is given and its NIS passes the gate's threshold
+ *
+ * Without a gate (@p gate a NoGate) each row is applied as it is formed, as in the form above, and
+ * the fit adds a multiply-add and a multiply a row. With one, Carlson's rotation of every row is
+ * applied first to the rows of the reading after it alone, which is all the NIS reads, and the
+ * factor and the estimate are rotated only once the reading has passed: each row's coefficients
+ * are then formed again from its row of CS, which the first pass left as the second reads it, at
+ * NX more square roots and divisions a row and no copy of the factor.
+ *
+ * @param fit  Written when the reading is taken or rejected; unchanged when it is refused
+ * @param gate The gate, InnovationGate, or NoGate. A gate whose threshold is not finite and
+ *             positive refuses the reading.
+ * @return ok when taken; refused, or rejected by the gate, with S and x unchanged
+ */
+template<size_t NX, size_t NY, typename T, typename Reach, typename Gate>
+constexpr UpdateStatus sqrt_measurement_update_on_factor(
+    Matrix<NX, NX, T>&              S,
+    ColVec<NX, T>&                  x,
+    const ColVec<NY, T>&            nu,
+    Matrix<NY, NX, T>&              CS,
+    const Matrix<NY, NY, T>&        L,
+    const ReadingNoiseScale<NY, T>& scale,
+    const Reach&                    reach,
+    InnovationFit<T>&               fit,
+    const Gate&                     gate
+) {
+    constexpr bool kGated = !damp::is_same_v<Gate, NoGate>;
+    if constexpr (kGated) {
+        if (!damp::finite_positive(gate.max_nis)) {
+            return UpdateStatus::refused; // a gate that takes nothing, or every reading
+        }
+    }
     if (!mat::all_of(nu, [](T v) { return damp::isfinite(v); })) {
-        return false; // a NaN or ±Inf reading: the estimate would take it
+        return UpdateStatus::refused; // a NaN or ±Inf reading: the estimate would take it
     }
     ColVec<NY, T> whitened = nu;
-    if (!whiten_reading(CS, whitened, L, scale, reach)) {
-        return false;
+    T             row_scale[NY]; // written whole by whiten_reading()
+    if (!whiten_reading(CS, whitened, L, scale, reach, row_scale)) {
+        return UpdateStatus::refused;
     }
-    for (size_t m = 0; m < NY; ++m) {
-        carlson_update(S, x, CS, whitened, m);
+    InnovationFit<T>  seen{.entries = static_cast<T>(NY)};
+    T                 b[NX]; // written whole by carlson_row() for each row
+    T                 c[NX];
+    CarlsonRow<NX, T> row{b, c};
+    if constexpr (kGated) {
+        for (size_t m = 0; m < NY; ++m) {
+            carlson_row(CS, m, row);
+            carlson_later_rows(CS, whitened, m, row, whitened[m] * (row.inv_root * row.inv_root));
+            fit_row(seen, whitened[m], row.inv_root, row_scale[m]);
+        }
+        fit = seen;
+        if (!(seen.nis <= gate.max_nis)) {
+            return UpdateStatus::rejected; // nothing of the filter written
+        }
+        for (size_t m = 0; m < NY; ++m) {
+            carlson_row(CS, m, row);
+            carlson_factor(S, x, CS, m, row, whitened[m] * (row.inv_root * row.inv_root));
+        }
+    } else {
+        for (size_t m = 0; m < NY; ++m) {
+            const T w = whitened[m]; // as the rows before it leave it: carlson_update moves only the later ones
+            fit_row(seen, w, carlson_update(S, x, CS, whitened, m), row_scale[m]);
+        }
+        fit = seen;
     }
-    return true;
+    return UpdateStatus::ok;
 }
 
 /**
@@ -978,6 +1260,31 @@ template<size_t NX, size_t NY, typename T, typename CMatrix>
     Matrix<NY, NX, T> CS{detail::unfilled};
     reading_times_factor(C, S, CS);
     return sqrt_measurement_update_on_factor(S, x, nu, CS, noise.L, noise.scale, FactorRowReach<CMatrix, NX, T>{C, S});
+}
+
+/**
+ * @brief sqrt_measurement_update() with the reading's noise factored by reading_noise_factor(), its
+ *        InnovationFit kept in @p fit, and an optional gate (sqrt_measurement_update_on_factor())
+ *
+ * @return ok when taken; refused (an R that is not valid among the causes), or rejected by the
+ *         gate, with S and x unchanged
+ */
+template<size_t NX, size_t NY, typename T, typename CMatrix, typename Gate>
+constexpr UpdateStatus sqrt_measurement_update(
+    Matrix<NX, NX, T>&               S,
+    ColVec<NX, T>&                   x,
+    const ColVec<NY, T>&             nu,
+    const CMatrix&                   C,
+    const ReadingNoiseFactor<NY, T>& noise,
+    InnovationFit<T>&                fit,
+    const Gate&                      gate
+) {
+    if (!noise.valid) {
+        return UpdateStatus::refused; // R is not a covariance
+    }
+    Matrix<NY, NX, T> CS{detail::unfilled};
+    reading_times_factor(C, S, CS);
+    return sqrt_measurement_update_on_factor(S, x, nu, CS, noise.L, noise.scale, FactorRowReach<CMatrix, NX, T>{C, S}, fit, gate);
 }
 
 /**

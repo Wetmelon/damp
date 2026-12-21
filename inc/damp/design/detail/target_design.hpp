@@ -321,8 +321,8 @@ template<size_t NY, typename T, typename Aim, typename Action, typename Model>
  *        design::mpc, in their groups, so a law's pack fits its target. The model features (a
  *        disturbance model, TrackedOutputs, MeasuredDisturbance, the delays) make the target, and
  *        so does an IntegralAction's list of outputs, the ones an LQI's target holds at 0 under a
- *        measured d; the rest (a filter spec, the limits, DemandLimit, Handover, an
- *        MPC's terminal option and QP budget) leave it as it is and are ignored.
+ *        measured d; the rest (a filter spec and its InitialEstimate, the limits, DemandLimit,
+ *        Handover, an MPC's terminal option and QP budget) leave it as it is and are ignored.
  */
 using steady_state_target_kinds = option_set<
     kind::InputDelay,
@@ -341,7 +341,8 @@ using steady_state_target_kinds = option_set<
     kind::StateLimits,
     kind::Terminal,
     kind::QPIterations,
-    kind::OperatingPoint>;
+    kind::OperatingPoint,
+    kind::InitialEstimate>;
 
 /**
  * @brief The target maps of a model: [A − I, B; C_z, D_z]·[x_t; u_t] = [−B_d·d; y_ref − C_{d,z}·d]
@@ -440,11 +441,11 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     }
     const auto rows = selected_outputs<NY>(listed_outputs(spec));
     if (!rows) {
-        return refused<Result>(DesignStatus::bad_output_lists); // a controlled output out of range or listed twice
+        return refused<Result>(DesignStatus::bad_index_lists); // a controlled output out of range or listed twice
     }
     const auto ch = on_late_readings(spec, disturbance_channels(spec, sys, m.law, Ts), sys, Ts, delay); // the filter's: d on a late reading as it was when taken
     if (!mat::all_of(ch.Bd, [](T v) { return damp::isfinite(v); }) || !mat::all_of(ch.Cd, [](T v) { return damp::isfinite(v); })) {
-        return refused<Result>(DesignStatus::bad_weights); // a non-finite B_d or C_d
+        return refused<Result>(DesignStatus::non_finite_model); // a non-finite B_d or C_d
     }
 
     //! [A − I, B; C_z, D_z]: z the listed rows of the law's model, C_{d,z} the same rows of C_d
@@ -599,7 +600,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     using Result = held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T>;
     if (!channel) {
         const auto m = sampled_model(sys, Ts, D, delay);
-        return refused<Result>((m.status != DesignStatus::ok) ? m.status : DesignStatus::bad_weights); // the model's refusal first, as the designs'; else a non-finite B_d
+        return refused<Result>((m.status != DesignStatus::ok) ? m.status : DesignStatus::non_finite_model); // the model's refusal first, as the designs'; else a non-finite B_d
     }
     using Model = SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>;
     return held_target<D>(sys, Ts, spec, delay, *channel, static_cast<const Model*>(nullptr), corrected);
@@ -613,15 +614,15 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *        every design with the same options holds. Without one (NM = 0) the channel has no
  *        columns: the target without it. With neither a disturbance model nor a TrackedOutputs nor a
  *        MeasuredDisturbance there is nothing to hold, and it does not compile.
- * @return refused as the model is (a sample time, a delay), else with DesignStatus::bad_weights
- *         for a non-finite B_d, or bad_output_lists (offset_free_share)
+ * @return refused as the model is (a sample time, a delay), else with DesignStatus::non_finite_model
+ *         for a non-finite B_d, or bad_index_lists (offset_free_share)
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, typename... Opts>
 [[nodiscard]] constexpr auto target_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Delay& delay, const Opts&... opts) {
     steady_state_target_kinds::check<Opts...>();
     constexpr size_t NL = listed_by<kind::IntegralAction, Opts...>; // an LQI's integrated outputs, listed
     check_held_outputs<NU, NY, NL, Opts...>();
-    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, false, Opts...>() && steady_state_target_kinds::apart<Opts...>;
+    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, Walk::unread, Opts...>() && steady_state_target_kinds::apart<Opts...>;
     const auto       spec = target_aim(opts...);
     const auto       measured = measured_of<NX, T>(opts...);
     constexpr size_t NM = option_t<kind::MeasuredDisturbance, MeasuredDisturbance<NX, 0, T>, Opts...>::inputs;
@@ -739,7 +740,7 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
  * - `IntegralAction`: its list of outputs is the target's, as a TrackedOutputs', where neither a
  *   TrackedOutputs nor a disturbance model is beside it. Its reference_weight is the law's, read with
  *   its gain (integrators_share): the target here is the whole steady state.
- * - `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `Handover`, `DareCost`,
+ * - `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InitialEstimate`, `Handover`, `DareCost`,
  *   `InvariantSet`, `TerminalCost`, `QPIterations`: accepted and ignored, as it does not move
  *   the target.
  * - `OperatingPoint`: y_ref is in y's units and the target absolute.
@@ -751,8 +752,8 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
  * - `singular`: NZ = NU and the steady state is not unique, or NZ < NU and no steady state holds
  *   every y_ref (the system is rank deficient).
  * - `not_converged`: the minimum-norm solve (NZ < NU) does not converge.
- * - `bad_weights`: a non-finite entry of the plant, of B_d or C_d, or of a MeasuredDisturbance's B_d.
- * - `bad_output_lists`: a listed output out of range or listed twice, an IntegralAction or a disturbance model lists an output that is not
+ * - `non_finite_model`: a non-finite entry of the plant, of B_d or C_d, or of a MeasuredDisturbance's B_d.
+ * - `bad_index_lists`: a listed output out of range or listed twice, an IntegralAction or a disturbance model lists an output that is not
  *   tracked, or both list the same one.
  * - `invalid_sample_time`: a continuous plant on this form.
  * - `invalid_parameter`: an operating point with an entry that is not finite.

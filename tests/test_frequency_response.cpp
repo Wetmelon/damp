@@ -56,15 +56,48 @@ void second_order_analytic(
 } // namespace
 
 TEST_SUITE("Frequency response estimator") {
-    TEST_CASE("coherent_block_size rounds cycles * fs / f") {
-        CHECK(FrequencyResponseEstimator<4, double>::coherent_block_size(50.0, 1000.0, 10) == 200);
-        CHECK(FrequencyResponseEstimator<4, double>::coherent_block_size(25.0, 1000.0, 4) == 160);
+    TEST_CASE("the estimator and the stepped sine of one spec spend the same samples at each frequency") {
+        constexpr double                  kTs = 1e-3;
+        constexpr design::SteppedSineSpec kTable{.frequencies_hz = {50.0, 25.0, 30.0}, .cycles_per_freq = 10, .settle_cycles = 4, .blocks = 2};
+        static_assert(damp::is_same_v<decltype(kTable), const design::SteppedSineSpec<3, double>>);
+        constexpr auto kSine = design::stepped_sine(kTable, kTs);
+        constexpr auto kFrf = design::frequency_response_estimator(kTable, kTs);
+        static_assert(kSine.success && kFrf.success && !kFrf.bank && kFrf.blocks == 2);
+        static_assert(kFrf.settle_samples[0] == 80 && kFrf.block_samples[0] == 100); // 4 and 5 periods of 20 samples
+        static_assert(kFrf.settle_samples[1] == 160 && kFrf.block_samples[1] == 200);
+        static_assert(kFrf.block_samples[2] == 167); // 5 periods of 33.3 samples, rounded
+        for (std::size_t i = 0; i < 3; ++i) {
+            CHECK(kSine.samples[i] == kFrf.settle_samples[i] + (2 * kFrf.block_samples[i]));
+        }
+
+        // Fed the generator's samples, the estimator completes a point exactly as the generator moves on.
+        SteppedSine                excitation{kSine.as<float>()};
+        FrequencyResponseEstimator frf{kFrf.as<float>()};
+        static_assert(damp::is_same_v<decltype(frf), FrequencyResponseEstimator<3, float>>);
+        std::size_t points = 0;
+        while (!excitation.done()) {
+            const std::size_t at = excitation.frequency_index();
+            const float       u = excitation.step();
+            if (frf.push(u, 0.5f * u)) {
+                ++points;
+                CHECK((excitation.done() || excitation.frequency_index() == at + 1));
+                CHECK(frf.frequency_index() == at + 1);
+            }
+        }
+        CHECK(points == 3);
+        CHECK(frf.done());
+        CHECK(frf.valid_count() == 3);
+        CHECK(frf.point(2).magnitude == doctest::Approx(0.5f).epsilon(1e-4));
+        CHECK_FALSE(frf.push(1.0f, 1.0f)); // done: nothing more to measure
+        frf.reset();
+        CHECK_FALSE(frf.done());
+        CHECK(frf.valid_count() == 0);
+        CHECK(frf.point(1).freq_hz == 25.0f);
     }
 
     TEST_CASE("H1 lock-in matches analytic first-order plant") {
         // Plant: G = 2 / (0.05 s + 1). fs = 1 kHz, pure sine in → discrete ZOH sim.
         constexpr double Ts = 0.001;
-        constexpr double fs = 1.0 / Ts;
         constexpr double K = 2.0;
         constexpr double tau = 0.05;
 
@@ -75,108 +108,86 @@ TEST_SUITE("Frequency response estimator") {
         const auto sys_c = tf.to_state_space().value();
         const auto sys_d = *discretize(sys_c, Ts, DiscretizationMethod::ZOH);
 
-        constexpr std::size_t   Nf = 5;
-        damp::array<double, Nf> freqs{5.0, 10.0, 20.0, 40.0, 80.0};
+        constexpr design::SteppedSineSpec kTable{.frequencies_hz = {5.0, 10.0, 20.0, 40.0, 80.0}, .cycles_per_freq = 40, .settle_cycles = 10, .blocks = 2};
+        SteppedSine                       excitation{design::stepped_sine(kTable, Ts)};
+        FrequencyResponseEstimator        frf{design::frequency_response_estimator(kTable, Ts)};
+        static_assert(damp::is_same_v<decltype(frf), FrequencyResponseEstimator<5, double>>);
 
-        FrequencyResponseEstimator<Nf, double> frf(fs);
-        constexpr std::size_t                  measure_cycles = 20;
-        constexpr std::size_t                  settle_cycles = 10;
-        constexpr double                       A = 1.0;
-
-        for (std::size_t i = 0; i < Nf; ++i) {
-            const double      f = freqs[i];
-            const auto        N = frf.coherent_block_size(f, measure_cycles);
-            const auto        Nset = frf.coherent_block_size(f, settle_cycles);
-            ColVec<1, double> x{};
-
-            REQUIRE(frf.begin_bin(i, f, N, /*num_blocks=*/2, /*settle=*/Nset));
-            // Drive until the bin completes (settle + 2 blocks).
-            for (int guard = 0; guard < 100000; ++guard) {
-                const double t = static_cast<double>(guard) * Ts;
-                const double u = A * std::sin(2.0 * damp::numbers::pi_v<double> * f * t);
-                // y = C x + D u; x+ = A x + B u
-                const auto   yv = sys_d.C * x + sys_d.D * ColVec<1, double>{u};
-                const double y = yv(0, 0);
-                x = sys_d.A * x + sys_d.B * ColVec<1, double>{u};
-                if (frf.push(u, y)) {
-                    break;
-                }
-            }
-
+        ColVec<1, double> x{};
+        while (!excitation.done()) {
+            const double u = excitation.step();
+            // y = C x + D u; x+ = A x + B u
+            const double y = (sys_d.C * x + sys_d.D * ColVec<1, double>{u})(0, 0);
+            x = sys_d.A * x + sys_d.B * ColVec<1, double>{u};
+            (void)frf.push(u, y);
+        }
+        REQUIRE(frf.done());
+        for (std::size_t i = 0; i < frf.size(); ++i) {
             REQUIRE(frf.point(i).valid);
             double mag_a = 0.0;
             double ph_a = 0.0;
-            discrete_siso_frf(sys_d, f, mag_a, ph_a);
-
+            discrete_siso_frf(sys_d, kTable.frequencies_hz[i], mag_a, ph_a);
             CHECK(frf.point(i).magnitude == doctest::Approx(mag_a).epsilon(0.03));
             CHECK(frf.point(i).phase_rad == doctest::Approx(ph_a).epsilon(0.05));
             CHECK(frf.point(i).coherence == doctest::Approx(1.0).epsilon(1e-6));
         }
     }
 
-    TEST_CASE("push_bank recovers multi-sine FRF bins") {
+    TEST_CASE("a multi-sine's estimator measures every tone over each period of the signal") {
         constexpr double               Ts = 0.001;
-        constexpr double               fs = 1000.0;
         TransferFunction<1, 2, double> tf{.num = {1.0}, .den = {0.01, 1.0}};
         const auto                     sys_d = *discretize(*tf.to_state_space(), Ts, DiscretizationMethod::ZOH);
 
-        constexpr std::size_t   Nf = 3;
-        damp::array<double, Nf> freqs{10.0, 20.0, 40.0};
-        // Coherent for all three: N = 200 → 2, 4, 8 cycles at 10/20/40 Hz.
-        constexpr std::size_t N = 200;
+        constexpr design::MultiSineSpec kTones{.tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 1.0, .freq_hz = 20.0}, {.amplitude = 1.0, .freq_hz = 40.0}}};
+        constexpr auto                  kFrf = design::frequency_response_estimator(kTones, Ts);
+        static_assert(kFrf.success && kFrf.bank && kFrf.block_samples[0] == 100 && kFrf.block_samples[2] == 100); // one period of 10 Hz: 1, 2, and 4 periods
+        MultiSine                  excitation{design::multi_sine(kTones, Ts)};
+        FrequencyResponseEstimator frf{kFrf};
+        CHECK_FALSE(frf.done());
 
-        FrequencyResponseEstimator<Nf, double> frf(fs);
-        for (std::size_t i = 0; i < Nf; ++i) {
-            REQUIRE(frf.configure_bin(i, freqs[i], N));
-        }
-
-        // Discard plant transient over a full block, then measure one block.
+        // The first block holds the plant's transient (τ = 10 ms): read the second.
         ColVec<1, double> x{};
-        auto              drive = [&](std::size_t n_samples, bool measure) {
-            bool done = false;
-            for (std::size_t k = 0; k < n_samples; ++k) {
-                const double t = static_cast<double>(k) * Ts;
-                double       u = 0.0;
-                for (std::size_t i = 0; i < Nf; ++i) {
-                    u += std::sin(2.0 * damp::numbers::pi_v<double> * freqs[i] * t);
-                }
-                const auto   yv = sys_d.C * x + sys_d.D * ColVec<1, double>{u};
-                const double y = yv(0, 0);
-                x = sys_d.A * x + sys_d.B * ColVec<1, double>{u};
-                if (measure) {
-                    done = frf.push_bank(u, y);
-                }
-            }
-            return done;
-        };
-        drive(N, false);
-        // Restart the bank after settle (configure again clears accumulators).
-        for (std::size_t i = 0; i < Nf; ++i) {
-            REQUIRE(frf.configure_bin(i, freqs[i], N));
+        std::size_t       blocks = 0;
+        for (std::size_t k = 0; k < 200; ++k) {
+            const double u = excitation.step();
+            const double y = (sys_d.C * x + sys_d.D * ColVec<1, double>{u})(0, 0);
+            x = sys_d.A * x + sys_d.B * ColVec<1, double>{u};
+            blocks += frf.push(u, y) ? std::size_t{1} : std::size_t{0};
         }
-        const bool done = drive(N, true);
-        REQUIRE(done);
-        CHECK(frf.valid_count() == Nf);
+        CHECK(blocks == 2);
+        CHECK(frf.done());
+        CHECK(frf.valid_count() == 3);
         CHECK(frf.point(0).coherence == 0.0); // single block: γ² not measured
-        for (std::size_t i = 0; i < Nf; ++i) {
+        for (std::size_t i = 0; i < 3; ++i) {
             double mag_a = 0.0;
             double ph_a = 0.0;
-            discrete_siso_frf(sys_d, freqs[i], mag_a, ph_a);
-            CHECK(frf.point(i).valid);
+            discrete_siso_frf(sys_d, kTones.tones[i].freq_hz, mag_a, ph_a);
             CHECK(frf.point(i).magnitude == doctest::Approx(mag_a).epsilon(0.05));
             CHECK(frf.point(i).phase_rad == doctest::Approx(ph_a).epsilon(0.08));
-            (void)ph_a;
         }
     }
 
+    TEST_CASE("a multi-sine's block is found, or refused, as a constant expression, inside Clang's budget") {
+        constexpr double                kTs = 1e-3;
+        constexpr design::MultiSineSpec kTones{.tones = {{.amplitude = 1.0, .freq_hz = 1.0}, {.amplitude = 1.0, .freq_hz = 2.3}, {.amplitude = 1.0, .freq_hz = 5.7}, {.amplitude = 1.0, .freq_hz = 13.1}, {.amplitude = 1.0, .freq_hz = 29.9}}};
+        static_assert(design::frequency_response_estimator(kTones, kTs).block_samples[4] == 10000); // 23 periods of 2.3 Hz, 299 of 29.9 Hz
+        static_assert(design::frequency_response_estimator(kTones.as<float>(), static_cast<float>(kTs)).block_samples[4] == 10000);
+        // A refusal tests every count up to 2¹⁶: a tone of 33.7123 Hz holds no whole period at 1 ms, nor one of 0.01 Hz within the block
+        constexpr design::MultiSineSpec kNone{.tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 1.0, .freq_hz = 33.7123}}};
+        static_assert(design::frequency_response_estimator(kNone, kTs).status == design::DesignStatus::invalid_parameter);
+        constexpr design::MultiSineSpec<2, float> kSlow{.tones = {{.amplitude = 1.0f, .freq_hz = 0.01f}, {.amplitude = 1.0f, .freq_hz = 10.0f}}};
+        static_assert(design::frequency_response_estimator(kSlow, static_cast<float>(kTs)).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::frequency_response_estimator(kNone, kTs).status == design::DesignStatus::invalid_parameter);
+    }
+
     TEST_CASE("SteppedSine walks the frequency table") {
-        constexpr design::SteppedSineConfig<3, double> cfg{
+        constexpr design::SteppedSineSpec spec{
             .frequencies_hz = {10.0, 20.0, 40.0},
             .amplitude = 1.5,
             .cycles_per_freq = 2,
         };
-        static_assert(cfg.valid());
-        constexpr auto design = design::stepped_sine(cfg, 0.001);
+        static_assert(spec.valid());
+        constexpr auto design = design::stepped_sine(spec, 0.001);
         static_assert(design.success);
 
         SteppedSine<3, double> exc(design);
@@ -194,7 +205,7 @@ TEST_SUITE("Frequency response estimator") {
         }
         CHECK(exc.done());
         CHECK(last_idx == 2);
-        CHECK(steps > 100);
+        CHECK(steps == 200 + 100 + 50);
     }
 
     TEST_CASE("margins_from_frf finds the gain margin from wrapped measured phase") {
@@ -240,23 +251,21 @@ TEST_SUITE("Frequency response estimator") {
     TEST_CASE("coherence is measured only over two or more blocks") {
         // y is noise uncorrelated with u: over one block |Y·conj(U)|² = |U|²·|Y|² for any data,
         // so the single-block γ² read 1 and passed every min_coherence gate.
-        constexpr double      fs = 1000.0;
-        constexpr double      f = 50.0;
-        constexpr std::size_t N = 200; // 10 cycles
-        std::uint32_t         s = 12345U;
-        const auto            noise = [&s] {
+        constexpr double Ts = 1e-3;
+        std::uint32_t    s = 12345U;
+        const auto       noise = [&s] {
             s = (s * 1664525U) + 1013904223U;
             return (static_cast<double>(s >> 8) / static_cast<double>(1U << 24)) - 0.5;
         };
         const auto measure = [&](std::size_t blocks) {
-            FrequencyResponseEstimator<1, double> frf(fs);
-            REQUIRE(frf.begin_bin(0, f, N, blocks));
-            for (std::size_t k = 0; k < N * blocks; ++k) {
-                const double u = std::sin(2.0 * damp::numbers::pi_v<double> * f * static_cast<double>(k) / fs);
-                if (frf.push(u, noise())) {
-                    break;
-                }
+            const design::SteppedSineSpec spec{.frequencies_hz = {50.0}, .cycles_per_freq = 10 * blocks, .blocks = blocks}; // blocks of 10 cycles
+            SteppedSine                   excitation{design::stepped_sine(spec, Ts)};
+            FrequencyResponseEstimator    frf{design::frequency_response_estimator(spec, Ts)};
+            REQUIRE(frf.done() == false);
+            while (!excitation.done()) {
+                (void)frf.push(excitation.step(), noise());
             }
+            REQUIRE(frf.done());
             REQUIRE(frf.point(0).valid);
             return frf.point(0).coherence;
         };
@@ -267,24 +276,24 @@ TEST_SUITE("Frequency response estimator") {
     TEST_CASE("float estimator is accurate at f/fs = 1e-4") {
         // First-order lag τ = 0.1 s at 1 Hz, fs = 10 kHz. The float Goertzel pair this replaced
         // read |G| 4 % low and the phase 1 rad off here.
-        constexpr double                     fs = 10000.0;
+        constexpr double                     Ts = 1e-4;
         constexpr double                     f = 1.0;
-        const double                         a = std::exp(-1.0 / (fs * 0.1));
-        FrequencyResponseEstimator<1, float> frf(static_cast<float>(fs));
-        const auto                           N = frf.coherent_block_size(1.0f, 10);
-        const auto                           Nset = frf.coherent_block_size(1.0f, 5);
-        REQUIRE(frf.begin_bin(0, 1.0f, N, 2, Nset));
-        double y = 0.0;
-        for (std::size_t k = 0; k < Nset + (2 * N); ++k) {
-            const double u = std::sin(2.0 * damp::numbers::pi_v<double> * f * static_cast<double>(k) / fs);
-            if (frf.push(static_cast<float>(u), static_cast<float>(y))) {
-                break;
-            }
+        const double                         a = std::exp(-Ts / 0.1);
+        constexpr design::SteppedSineSpec    kTable{.frequencies_hz = {f}, .cycles_per_freq = 20, .settle_cycles = 5, .blocks = 2};
+        FrequencyResponseEstimator<1, float> frf{design::frequency_response_estimator(kTable, Ts)};
+        REQUIRE(frf.sample_time() == static_cast<float>(Ts));
+        double      y = 0.0;
+        std::size_t k = 0;
+        while (!frf.done() && k < 300000) {
+            const double u = std::sin(2.0 * damp::numbers::pi_v<double> * f * static_cast<double>(k) * Ts);
+            (void)frf.push(static_cast<float>(u), static_cast<float>(y));
             y = (a * y) + ((1.0 - a) * u); // y[k+1]: the plant's one-sample ZOH delay
+            ++k;
         }
+        CHECK(k == 250000); // 5 settling and 20 measured periods of 10 000 samples
         REQUIRE(frf.point(0).valid);
         // G(z) = (1 − a)/(z − a) at z = e^{jωTs}
-        const double                w = 2.0 * damp::numbers::pi_v<double> * f / fs;
+        const double                w = 2.0 * damp::numbers::pi_v<double> * f * Ts;
         const damp::complex<double> G = damp::complex<double>{1.0 - a, 0.0}
                                       / (damp::complex<double>{std::cos(w), std::sin(w)} - damp::complex<double>{a, 0.0});
         CHECK(frf.point(0).magnitude == doctest::Approx(damp::abs(G)).epsilon(2e-3));
@@ -292,17 +301,26 @@ TEST_SUITE("Frequency response estimator") {
         CHECK(frf.point(0).coherence == doctest::Approx(1.0f).epsilon(1e-3));
     }
 
-    TEST_CASE("begin_bin and configure_bin refuse a bin they could never complete") {
-        FrequencyResponseEstimator<2, double> frf(1000.0);
-        CHECK_FALSE(frf.begin_bin(0, 600.0, 100)); // above Nyquist: the bin would never complete
-        CHECK_FALSE(frf.begin_bin(0, 500.0, 100)); // at Nyquist
-        CHECK_FALSE(frf.begin_bin(2, 50.0, 100));  // index out of range
-        CHECK_FALSE(frf.push(1.0, 1.0));
-        CHECK_FALSE(frf.configure_bin(1, 600.0, 100));
-        CHECK_FALSE(frf.push_bank(1.0, 1.0));
-        FrequencyResponseEstimator<1, double> unset{};
-        CHECK_FALSE(unset.begin_bin(0, 50.0, 100)); // sample rate unset
-        CHECK(frf.begin_bin(0, 50.0, 100));
+    TEST_CASE("frequency_response_estimator refuses a table it could never measure") {
+        constexpr double kTs = 1e-3;
+        CHECK(design::frequency_response_estimator(design::SteppedSineSpec{.frequencies_hz = {50.0, 600.0}}, kTs).status == design::DesignStatus::invalid_parameter); // above Nyquist
+        CHECK(design::frequency_response_estimator(design::SteppedSineSpec{.frequencies_hz = {500.0}}, kTs).status == design::DesignStatus::invalid_parameter);       // at Nyquist
+        CHECK(design::frequency_response_estimator(design::SteppedSineSpec{.frequencies_hz = {50.0}, .cycles_per_freq = 10, .blocks = 3}, kTs).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::frequency_response_estimator(design::SteppedSineSpec{.frequencies_hz = {50.0}}, 0.0).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::stepped_sine(design::SteppedSineSpec{.frequencies_hz = {50.0}, .cycles_per_freq = 10, .blocks = 3}, kTs).status == design::DesignStatus::invalid_parameter);
+        const design::MultiSineSpec dc{.tones = {{.amplitude = 1.0, .freq_hz = 0.0}, {.amplitude = 1.0, .freq_hz = 10.0}}};
+        CHECK(design::multi_sine(dc, kTs).success);
+        CHECK(design::frequency_response_estimator(dc, kTs).status == design::DesignStatus::invalid_parameter); // a tone at 0 Hz is no point
+        const design::MultiSineSpec incommensurate{.tones = {{.amplitude = 1.0, .freq_hz = damp::numbers::pi_v<double>}}};
+        CHECK(design::frequency_response_estimator(incommensurate, kTs).status == design::DesignStatus::invalid_parameter); // no period within 2¹⁶ samples
+        CHECK(design::frequency_response_estimator(dc, -1.0).status == design::DesignStatus::invalid_sample_time);
+
+        FrequencyResponseEstimator<2, double> none{};
+        CHECK(none.done());
+        CHECK_FALSE(none.push(1.0, 1.0));
+        FrequencyResponseEstimator<2, double> refused{design::frequency_response_estimator(design::SteppedSineSpec{.frequencies_hz = {50.0, 600.0}}, kTs)};
+        CHECK(refused.done());
+        CHECK_FALSE(refused.push(1.0, 1.0));
     }
 }
 

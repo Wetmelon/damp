@@ -358,12 +358,14 @@ TEST_SUITE("Stability Analysis") {
 
     TEST_CASE("closed_loop_poles returns finite poles when eigen converges") {
         // Diagonal A, zero K ⇒ poles are the open-loop eigenvalues (well-conditioned).
-        // On non-convergence the API zeros the vector — here we assert the happy path.
+        // On non-convergence the API returns nullopt; here the happy path.
         Matrix A{{0.5, 0.0}, {0.0, 0.8}};
         Matrix B{{1.0}, {0.0}};
         Matrix K{{0.0, 0.0}};
 
-        const auto poles = stability::closed_loop_poles(A, B, K);
+        const auto found = stability::closed_loop_poles(A, B, K);
+        REQUIRE(found.has_value());
+        const auto& poles = *found;
         CHECK(damp::isfinite(poles[0].real()));
         CHECK(damp::isfinite(poles[0].imag()));
         CHECK(damp::isfinite(poles[1].real()));

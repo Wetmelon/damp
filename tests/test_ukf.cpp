@@ -193,6 +193,56 @@ TEST_SUITE("Unscented Kalman Filter") {
         CHECK(ukf.covariance()(0, 0) == doctest::Approx(3.0));
     }
 
+    TEST_CASE_TEMPLATE("reset() returns to the x0 and P0 of construction after updates moved them, and reset(x0, P0) leaves that start", T, float, double) {
+        struct Drift { // ṗ = v, v̇ = 0
+            ColVec<2, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return ColVec<2, T>{x[1], T{0}}; }
+        };
+        struct Seen {
+            ColVec<1, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return ColVec<1, T>{x[0]}; }
+        };
+        const T                            Ts = static_cast<T>(0.1);
+        const design::KalmanNoise<2, 0, T> noise{.Q = Matrix<2, 2, T>::identity() * static_cast<T>(1e-2)};
+        const ColVec<2, T>                 x0{T{1}, static_cast<T>(0.5)};
+        const Matrix<2, 2, T>              P0{{T{4}, T{1}}, {T{1}, T{2}}};
+        UnscentedKalmanFilter<Drift, T>    ukf{Drift{}, Ts, noise, x0, P0};
+        const Matrix<2, 2, T>              S0 = ukf.covariance_factor();
+        const auto                         run = [&](auto& f) {
+            for (int k = 0; k < 10; ++k) {
+                f.predict(ColVec<1, T>{});
+                f.update(Seen{}, ColVec<1, T>{T{3}}, static_cast<T>(1e-2));
+                REQUIRE(f.last_status() == UpdateStatus::ok);
+            }
+        };
+        run(ukf);
+        CHECK(ukf.state()[0] != x0[0]); // the updates moved the estimate
+        CHECK(ukf.nis() != T{0});
+        ukf.reset();
+        CHECK(ukf.state() == x0); // the start, held: nothing refactored
+        CHECK(ukf.covariance_factor() == S0);
+        CHECK(ukf.last_status() == UpdateStatus::ok);
+        CHECK(ukf.nis() == T{0});
+        ukf.reset(ColVec<2, T>{}, Matrix<2, 2, T>::identity()); // elsewhere: the start stays
+        run(ukf);
+        ukf.reset();
+        CHECK(ukf.state() == x0);
+        CHECK(ukf.covariance_factor() == S0);
+
+        //! Left out, the start is 0 and the identity.
+        UnscentedKalmanFilter<Drift, T> plain{Drift{}, Ts, noise};
+        run(plain);
+        plain.reset();
+        CHECK(plain.state() == ColVec<2, T>{});
+        CHECK(plain.covariance() == Matrix<2, 2, T>::identity());
+
+        //! A P₀ that did not factor: valid after a reset with one that does, and not again after reset().
+        UnscentedKalmanFilter<Drift, T> unsure{Drift{}, Ts, noise, x0, Matrix<2, 2, T>{{T{1}, T{2}}, {T{2}, T{1}}}};
+        CHECK_FALSE(unsure.valid());
+        unsure.reset(x0, P0);
+        CHECK(unsure.valid());
+        unsure.reset();
+        CHECK_FALSE(unsure.valid());
+    }
+
     TEST_CASE("a lambda model in static constinit, with a lambda and a struct measurement") {
         constexpr auto by_lambda = [](const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) { return ColVec<1, float>{x[0]}; };
         // P = I, R = 1: a position reading 0.5 moves p by 0.5/2 = 0.25 whichever form h takes.
@@ -552,17 +602,18 @@ TEST_SUITE("Unscented Kalman Filter on the factor of its covariance") {
 
     TEST_CASE_TEMPLATE("a reading that is not finite, or an h that is not at a sigma point, is refused: the estimate and the factor bit for bit", T, float, double) {
         struct Wall { // h is not finite past θ = 10⁻⁴, inside the sigma points' spread in either scalar
-            [[nodiscard]] ColVec<1, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const {
+            ColVec<1, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const {
                 return ColVec<1, T>{(x[0] > static_cast<T>(1e-4)) ? runtime_nan<T>() : x[0]};
             }
         };
         UnscentedKalmanFilter<DampedPendulum<T>, T> ukf{DampedPendulum<T>{}, static_cast<T>(0.01), {.Q = Matrix<2, 2, T>::identity() * static_cast<T>(1e-2)}};
         ukf.predict(ColVec<1, T>{});
+        ukf.reset(); // the start, 0 and P = I, and the last status back to ok: the refusal must write its own
         const auto x_before = ukf.state();
         const auto S_before = ukf.covariance_factor();
         const auto unchanged = [&] { return (ukf.state() - x_before).norm() == T{0} && (ukf.covariance_factor() - S_before).norm() == T{0}; };
         for (const T bad : {runtime_nan<T>(), runtime_inf<T>()}) {
-            ukf.reset(); // the last status back to ok, the estimate and the factor kept: the refusal must write its own
+            ukf.reset();
             ukf.update(SinAngle<T>{}, ColVec<1, T>{bad}, static_cast<T>(1e-2));
             CHECK(ukf.last_status() == UpdateStatus::refused);
             CHECK(unchanged());

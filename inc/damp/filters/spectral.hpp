@@ -192,33 +192,35 @@ private:
  * @brief Measures a signal's fundamental and its harmonics, with their total harmonic distortion, over blocks of samples.
  *
  * Call `push(x)` with each sample. It returns true when a block is complete, and `amplitude(h)`,
- * `phase(h)`, `rms()`, and `thd()` then read that block, until the next one completes. Harmonic 1 is the
- * fundamental, and K is the highest one tracked.
+ * `phase(h)`, `fundamental_rms()`, `rms()`, and `thd()` then read that block, until the next one
+ * completes. Harmonic 1 is the fundamental, and K is the highest one tracked.
  *
  * Use it for the THD of a grid's voltage or current, or for the orders of a motor's torque ripple. It
  * runs one `Goertzel` per harmonic and has no design either: choose a block that holds a whole number of
- * cycles of the fundamental. `rms()` then reads the fundamental alone, where the RMS of the samples
- * contains the harmonics. A harmonic at or above the Nyquist frequency reads 0.
+ * cycles of the fundamental. The RMS splits as IEEE 1459 splits it: `fundamental_rms()` is the
+ * fundamental's alone, `total_harmonic_rms()` that of the harmonics above it together, and `rms()` both,
+ * the signal's RMS but for its DC level and anything between or above the K harmonics. A harmonic at
+ * or above the Nyquist frequency reads 0.
  *
  * @code
  * constexpr float kTs = 1e-3f;
  * HarmonicAnalyzer<5> grid{50.0f, kTs, 200}; // 50 to 250 Hz over blocks of 200 ms
- * // each tick: if (grid.push(v)) { thd = grid.thd(); v3 = grid.amplitude(3); }
+ * // each tick: if (grid.push(v)) { thd = grid.thd(); v1 = grid.fundamental_rms(); v3 = grid.amplitude(3); }
  * @endcode
  *
- * @tparam K Number of harmonics tracked, the fundamental included (≥ 1)
- * @tparam T Scalar type (float or double)
+ * @tparam K Number of harmonics tracked, the fundamental included, 1 or more.
+ * @tparam T Scalar type, float or double.
  */
 template<size_t K, typename T = float>
 class HarmonicAnalyzer {
 public:
     static_assert(K >= 1, "HarmonicAnalyzer needs at least the fundamental (K >= 1)");
 
-    /** @brief An analyzer without a fundamental: every harmonic reads the 0 Hz level over blocks of one sample. */
+    /** @brief Constructs an analyzer without a fundamental: every harmonic reads the 0 Hz level over blocks of one sample. */
     constexpr HarmonicAnalyzer() = default;
 
     /**
-     * @brief From the fundamental frequency, the sample period, and the block size.
+     * @brief Constructs the analyzer from the fundamental frequency, the sample period, and the block size.
      *
      * An argument out of its range leaves the analyzer inert: push() never completes a block.
      *
@@ -259,12 +261,13 @@ public:
         return bins_[harmonic - 1].phase();
     }
 
-    /** @brief RMS of the fundamental, A₁/√2. */
-    [[nodiscard]] constexpr T rms() const {
-        return bins_[0].amplitude() / damp::numbers::sqrt2_v<T>;
-    }
+    /** @brief Returns the RMS of the fundamental alone, A₁/√2. */
+    [[nodiscard]] constexpr T fundamental_rms() const { return bins_[0].amplitude() / damp::numbers::sqrt2_v<T>; }
 
-    /** @brief RMS of the harmonics above the fundamental together, √(A₂² + … + A_K²)/√2. */
+    /** @brief Returns the RMS of the K harmonics together, √(A₁² + … + A_K²)/√2: the signal's, but for its DC level and anything between or above them. */
+    [[nodiscard]] constexpr T rms() const { return damp::hypot(fundamental_rms(), total_harmonic_rms()); }
+
+    /** @brief Returns the RMS of the harmonics above the fundamental together, √(A₂² + … + A_K²)/√2. */
     [[nodiscard]] constexpr T total_harmonic_rms() const {
         T sum_sq = T{0};
         for (size_t h = 1; h < K; ++h) {

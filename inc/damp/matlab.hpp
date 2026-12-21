@@ -16,7 +16,7 @@
  * | MATLAB® | Damp |
  * | ------- | ---- |
  * | `ss`, `tf`, `zpk` | `matlab::ss` / `tf` / `zpk` → `StateSpace`, `TransferFunction`, `ZPK` |
- * | `c2d`, `d2d` | `matlab::c2d` / `d2d` → `discretize`; `c2d` of a PID's gains → `design::pid` |
+ * | `c2d`, `d2c`, `d2d` | `matlab::c2d` / `d2c` / `d2d` → `discretize` / `undiscretize` / `resample`; `c2d` of a PID's gains → `design::pid` |
  * | `lqr`, `dlqr`, `lqrd`, `lqi`, `lqg` | `matlab::lqr` … → `design::state_feedback` |
  * | `place`, `acker` | `matlab::place` / `acker` → the placement kernel, `design::detail::place` |
  * | `pid`, `pidstd`, `pidtune` | `matlab::pid` / `pidstd` / `pidtune` → continuous `design::PIDGains`, deployed by `c2d` |
@@ -383,8 +383,19 @@ make2DOF(design::PIDGains<T> r, T b = T{1}, T c = T{1}) noexcept {
  * @see design::minreal()
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr design::MinimalRealizationResult<NX, NU, NY, T, NW, NV>
+constexpr design::MinimalRealizationResult<NX, NU, NY, T, NW, NV>
 minreal(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T tol = damp::sqrt(eps<T>())) {
+    return design::minreal(sys, tol);
+}
+
+/**
+ * @brief MATLAB® short alias for design::minreal on a ZPK, with its default tolerance √ε
+ *
+ * @note Compare with MATLAB®'s minreal(zpk_sys, tol).
+ * @see design::minreal()
+ */
+template<size_t Nz, size_t Np, typename T = double>
+constexpr design::MinimalZPKResult<Nz, Np, T> minreal(const ZPK<Nz, Np, T>& sys, T tol = damp::sqrt(eps<T>())) {
     return design::minreal(sys, tol);
 }
 
@@ -393,7 +404,7 @@ minreal(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T tol = damp::sqrt(eps<T>(
  * @note Compare with MATLAB®'s [sysb, g] = balreal(sys).
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr design::BalancedRealizationResult<NX, NU, NY, T, NW, NV> balreal(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+constexpr design::BalancedRealizationResult<NX, NU, NY, T, NW, NV> balreal(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
     return design::balanced_realization(sys);
 }
 
@@ -508,11 +519,25 @@ constexpr DiscretizationResult<Nden - 1, 1, 1, T> c2d(
  * @note Forwards to damp::resample. Compare with MATLAB®'s d2d(sys, Ts) (ZOH method).
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> d2d(
+constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> d2d(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     std::type_identity_t<T>                  sampling_time
 ) {
     return resample(sys, sampling_time);
+}
+
+/**
+ * @brief MATLAB® d2c: the continuous model a discrete one samples
+ * @note Forwards to damp::undiscretize. Compare with MATLAB®'s d2c(sysd, method) and
+ *       d2cOptions('PrewarpFrequency', w0).
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> d2c(
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
+    DiscretizationMethod                     method = DiscretizationMethod::ZOH,
+    std::type_identity_t<T>                  prewarp_frequency = T{0}
+) {
+    return undiscretize(sys, method, prewarp_frequency);
 }
 
 /**
@@ -572,7 +597,7 @@ canon(const StateSpace<NX, NU, NY, T, NW, NV>& sys, std::string_view type) {
         }
     }
     StateTransformResult<NX, NU, NY, T, NW, NV> refused{};
-    return damp::detail::set_status(refused, design::DesignStatus::bad_weights);
+    return damp::detail::set_status(refused, design::DesignStatus::invalid_parameter);
 }
 
 /**
@@ -877,7 +902,7 @@ template<size_t NX, size_t NI, typename T>
  *        IntegralAction on the outputs @p outputs lists, Q_aug on [x; xi] split into the plant's
  *        weight and the integrators' .Q, and the @p filter given (a KalmanNoise: lqgtrack; none:
  *        lqi). Refused with bad_weights for x–xi cross weights, which design::state_feedback has no
- *        place for, and with bad_output_lists without @p outputs (a Ci that is not a selector).
+ *        place for, and with bad_index_lists without @p outputs (a Ci that is not a selector).
  */
 template<size_t NI, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Filter>
 [[nodiscard]] constexpr auto integral_design(
@@ -964,6 +989,22 @@ template<typename R>
         return r.Ts != decltype(r.Ts){0};
     }
 }
+
+/** @brief A gain design's sample time: a StateFeedbackResult's Ts, or 0 for an LQRResult, which carries none. */
+template<typename T, typename R>
+[[nodiscard]] constexpr T gain_sample_time(const R& r) {
+    if constexpr (requires { r.Ts; }) {
+        return r.Ts;
+    } else {
+        static_cast<void>(r);
+        return T{0};
+    }
+}
+
+/** @brief A regulator lqgreg takes beside a filter of the shape @p SK: design::state_feedback's result or dlqr's, of its sizes. */
+template<typename Reg, ObserverShape SK, typename T>
+concept lqg_regulator = damp::is_same_v<Reg, design::StateFeedbackResult<LqShape{.nx = SK.nx, .nu = SK.nu}, T>>
+                     || damp::is_same_v<Reg, design::LQRResult<SK.nx, SK.nu, T>>;
 
 } // namespace detail
 
@@ -1166,10 +1207,7 @@ constexpr design::LQRResult<NX, NU, T> lqry(
     const Matrix<NY, NY, T>& Qy,
     const Matrix<NU, NU, T>& R
 ) {
-    const Matrix<NX, NX, T> Qx = C.transpose() * Qy * C;
-    const Matrix<NX, NU, T> N = C.transpose() * Qy * D;
-    const Matrix<NU, NU, T> Ru = R + (D.transpose() * Qy * D);
-    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, NY, T>{.A = A, .B = B, .C = C, .D = D}, design::LQRCost{Qx, Ru, N}), false);
+    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, NY, T>{.A = A, .B = B, .C = C, .D = D}, design::detail::output_weighted_cost(C, D, Qy, R)), false);
 }
 
 /**
@@ -1188,10 +1226,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
     const Matrix<NY, NY, T>&                 Qy,
     const Matrix<NU, NU, T>&                 R
 ) {
-    const Matrix<NX, NX, T> Qx = sys.C.transpose() * Qy * sys.C;
-    const Matrix<NX, NU, T> N = sys.C.transpose() * Qy * sys.D;
-    const Matrix<NU, NU, T> Ru = R + (sys.D.transpose() * Qy * sys.D);
-    return design::state_feedback(sys, design::LQRCost{Qx, Ru, N});
+    return design::state_feedback(sys, design::detail::output_weighted_cost(sys.C, sys.D, Qy, R));
 }
 
 /**
@@ -1204,7 +1239,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * and the IntegralAction's .Q. Cross weights between x and xi are refused with
  * DesignStatus::bad_weights, as design::state_feedback weighs the two apart. Integrates every
  * output. To integrate a subset, add an index list, `lqi(sys, Q, R, {0, 3})`, or an NI×NY selector
- * Ci, one 1 per row and zeros elsewhere (another Ci is refused with bad_output_lists). The integrators
+ * Ci, one 1 per row and zeros elsewhere (another Ci is refused with bad_index_lists). The integrators
  * are unbounded and hold against a clamp (tracking_time 0), as design::state_feedback's
  * IntegralAction{.Q} without limits: a law with them is that call.
  *
@@ -1269,7 +1304,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * The LQG design of design::state_feedback(plant, LQRCost{…}, KalmanNoise{…}) assembled from its
  * halves, through the steps state_feedback takes: the gain of @p reg (with_gain), its limits
  * (with_limits), then the filter @p kest, the status the first failure (the regulator's, its
- * limits', the filter's). The regulator must be discrete: a continuous one (Ts = 0, not discrete)
+ * limits', the filter's). The regulator must be discrete: a continuous one (not discrete, or Ts = 0)
  * or one whose Ts is not the filter's is refused with DesignStatus::invalid_sample_time. A gain
  * on bare matrices (dlqr) is discrete with no sample time, so the law takes the filter's.
  *
@@ -1371,9 +1406,10 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
 /**
  * @brief Plant-aware PID tune at crossover ωc (MATLAB® pidtune spelling): a 60° PID, the continuous gains
  *
- * The fit of design::LoopShape{.wc = wc} on @p sys (design::detail::loop_shape), its closed loop
- * certified; nullopt where that design refuses (its status says why: design::pid(sys, Ts,
- * design::LoopShape{.wc = wc})). Deploy with matlab::c2d(*gains, Ts). The design's own spelling,
+ * The fit of design::LoopShape{.wc = wc} on @p sys (design::detail::loop_shape), its continuous
+ * closed loop certified, as there is no Ts; nullopt where that refuses. design::pid(sys, Ts,
+ * design::LoopShape{.wc = wc}) certifies the loop sampled at Ts instead, and refuses a crossover too
+ * near the Nyquist frequency that this accepts. Deploy with matlab::c2d(*gains, Ts). The design's own spelling,
  * at Ts with the phase margin, the law, a filter, and the setpoint weights, is design::pid with
  * LoopShape.
  *
@@ -1807,13 +1843,10 @@ template<size_t NV, size_t NI, size_t NE, typename T = double>
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
 [[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>>
 gram(const StateSpace<NX, NU, NY, T, NW, NV>& sys, char kind = 'c') {
-    if (!sys.is_discrete() && !sys.is_continuous()) {
-        return damp::nullopt; // no time domain
-    }
     if (kind == 'o' || kind == 'O') {
-        return stability::observability_gramian(sys.A, sys.C, sys.is_discrete());
+        return stability::observability_gramian(sys);
     }
-    return stability::controllability_gramian(sys.A, sys.B, sys.is_discrete());
+    return stability::controllability_gramian(sys);
 }
 
 /**

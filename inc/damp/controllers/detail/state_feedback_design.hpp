@@ -48,6 +48,21 @@ template<typename Result, size_t NK, size_t NU, typename T>
 }
 
 /**
+ * @brief The input weight @p R as the LQ gain takes it: finite, positive definite for the gain of a
+ *        continuous plant (@p continuous_gain: the CARE's gain divides by R), and positive
+ *        semidefinite on a discrete or sampled plant, where the gain divides by R + BᵀSB, which
+ *        detail::discrete_lqr checks (a singular R solves on dare_qz). The rest of the weights are
+ *        detail::solve_dare's to check (riccati_weights_valid).
+ */
+template<size_t NU, typename T>
+[[nodiscard]] constexpr bool input_weight_valid(const Matrix<NU, NU, T>& R, bool continuous_gain) {
+    if (!mat::all_of(R, [](T v) { return damp::isfinite(v); })) {
+        return false;
+    }
+    return continuous_gain ? mat::cholesky(R).has_value() : is_psd(R); // damp::detail's, named in design::detail by riccati.hpp
+}
+
+/**
  * @brief The law on a measured state: the gain on [x; xi] for the cost of @p w, and the
  *        integrators @p integ (NI > 0), in the design's @p Result. A continuous plant with no Ts
  *        and no integrators gets the continuous law (CARE). @p model is the plant's model,
@@ -62,8 +77,8 @@ template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T,
     const SampledModel<NX, NU, NY, T, NW, NV>* model = nullptr
 ) {
     const auto& Ci = integ.Ci;
-    if (!mat::cholesky(w.R).has_value()) {
-        return refused<Result>(DesignStatus::bad_weights); // R not positive definite, on every route
+    if (!input_weight_valid(w.R, (D == Domain::plant) && NI == 0 && sys.is_continuous())) {
+        return refused<Result>(DesignStatus::bad_weights); // R not finite, indefinite, or singular for a continuous gain
     }
     if constexpr ((D == Domain::plant) && NI == 0) {
         if (sys.is_continuous()) {
@@ -79,7 +94,7 @@ template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T,
     if constexpr (NI == 0) {
         LQRCost<NX, NU, T> cd{w.Q, w.R, w.N};
         if constexpr (D == Domain::sampled) {
-            const auto c = discretize_lqr_cost(sys.A, sys.B, w.Q, w.R, Ts, w.N);
+            const auto c = cost_per_step(sys.A, sys.B, w.Q, w.R, Ts, w.N);
             if (!c) {
                 return refused<Result>(DesignStatus::bad_weights); // the plant was sampled: a non-finite weight
             }
@@ -125,8 +140,8 @@ template<typename Result, size_t NX, size_t NU, size_t NY, typename T, size_t NW
     const SampledModel<NX + (N * NU), NU, NY, T, NW, NV>* model = nullptr
 ) {
     const auto& Ci = integ.Ci;
-    if (!mat::cholesky(w.R).has_value()) {
-        return refused<Result>(DesignStatus::bad_weights); // R not positive definite
+    if (!input_weight_valid(w.R, false)) {
+        return refused<Result>(DesignStatus::bad_weights); // R not finite or indefinite: the gain is sampled
     }
     if constexpr (NI > 0) {
         if (!mat::cholesky(integ.Q).has_value()) {
@@ -216,7 +231,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const Matrix<NS, NY, T>&                                                 corrected
 ) {
     if (!Bm) {
-        return refused<held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T>>(DesignStatus::bad_weights); // a non-finite B_d
+        return refused<held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T>>(DesignStatus::non_finite_model); // a non-finite B_d
     }
     return held_target<D>(sys, Ts, spec, delay, *Bm, &model, corrected);
 }
@@ -307,20 +322,27 @@ template<size_t NXF, size_t NU, size_t ND, size_t NZ, typename T, size_t NY, siz
 
 /**
  * @brief @p law with the @p limits it runs within (the command's, its move's, the integrators' and
- *        the demand limit), the integrators' @p tracking_time and the fade time of @p handover (a
- *        Handover; Unset for none). A refused design ships none.
+ *        the demand limit), the integrators' @p tracking_time, the fade time of @p handover (a
+ *        Handover; Unset for none), and the inputs @p pairing pairs the integrators with (none by
+ *        default). A refused design ships none.
  * @return Refused with DesignStatus::invalid_parameter for a limit that is not a box (an end NaN
  *         or ±Inf, or a lower end above its upper one), a negative tracking time or a fade time
  *         that is not finite and positive; not_converged when the law has integrators and the
  *         pseudo-inverse of its gain on them, which both anti-windups move ξ through, has no SVD;
- *         else @p law, a failed one as it is
+ *         bad_index_lists for a pairing with an input out of range or listed twice, or one its
+ *         integrator does not move (paired_map); else @p law, a failed one as it is
  */
-template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t NDU, typename Fade>
-[[nodiscard]] constexpr Result with_limits(Result law, const StateFeedbackLimits<NX, NU, T, NI, 0, NDU>& limits, T tracking_time, const Fade& handover) {
+template<typename Result, LqShape L, typename T, typename Fade, size_t NY = 0>
+[[nodiscard]] constexpr Result with_limits(
+    Result law, const StateFeedbackLimits<L, T>& limits, T tracking_time, const Fade& handover, const Integrators<L.ni, NY, T>& pairing = {}
+) {
+    constexpr size_t NX = L.nx;
+    constexpr size_t NI = L.ni;
     if (!law.success) {
         return law;
     }
-    bool usable = limits.actuator.valid() && limits.actuator_rate.valid() && limits.integral.valid() && limits.demand.template valid<NX>() && damp::finite_non_negative(tracking_time);
+    bool usable = limits.actuator.valid() && limits.actuator_rate.valid() && limits.integral.valid() && limits.demand.template valid<NX>()
+               && damp::finite_non_negative(tracking_time);
     if constexpr (!is_unset<Fade>) {
         law.fade_time = static_cast<T>(handover.fade_time);
         usable = usable && damp::finite_positive(handover.fade_time) && damp::finite_positive(law.fade_time); // and still > 0 in the plant's scalar

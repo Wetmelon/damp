@@ -23,7 +23,7 @@
 using namespace damp;
 using design::DesignStatus;
 
-// The disturbance observer is a lightweight SISO estimator:
+// The innovation DOB is a lightweight SISO estimator:
 //   innovation = y_measured − y_predicted
 //   d_hat[k+1] = (1 − leak)·d_hat[k] + innovation_weight·innovation
 // with innovation_weight = 1 − e^(−ω_b·Ts) and leak = 1 − e^(−Ts/τ), an optional innovation deadband and a box
@@ -32,10 +32,10 @@ using design::DesignStatus;
 //
 // @see Li et al., "Disturbance Observer-Based Control" (CRC Press, 2016).
 
-TEST_SUITE("Disturbance Observer") {
-    TEST_CASE_TEMPLATE("design::dob turns a bandwidth and a leak time into the per-sample innovation weight and leak", T, float, double) {
+TEST_SUITE("Innovation DOB") {
+    TEST_CASE_TEMPLATE("design::innovation_dob turns a bandwidth and a leak time into the per-sample innovation weight and leak", T, float, double) {
         const T    Ts = static_cast<T>(1e-3);
-        const auto res = design::dob<T>({.bandwidth = T{50}, .leak_time = T{2}}, Ts);
+        const auto res = design::innovation_dob<T>({.bandwidth = T{50}, .leak_time = T{2}}, Ts);
         REQUIRE(res.success);
         CHECK(damp::test::within_ulps(res.innovation_weight, static_cast<T>(-std::expm1(-50.0 * 1e-3)), T{16}));
         CHECK(damp::test::within_ulps(res.leak, static_cast<T>(-std::expm1(-1e-3 / 2.0)), T{16}));
@@ -43,89 +43,89 @@ TEST_SUITE("Disturbance Observer") {
         CHECK(res.Ts == Ts);
 
         // A slow observer at a fast rate keeps its digits in float: 1 − e^(−x) without the cancellation.
-        const auto slow = design::dob<T>({.bandwidth = static_cast<T>(0.01)}, static_cast<T>(1e-5));
+        const auto slow = design::innovation_dob<T>({.bandwidth = static_cast<T>(0.01)}, static_cast<T>(1e-5));
         REQUIRE(slow.success);
         CHECK(damp::test::within_ulps(slow.innovation_weight, static_cast<T>(-std::expm1(-1e-7)), T{16}));
 
         // No leak: 0 (the default) or unbounded; an integrator has no steady-state gain.
-        CHECK(design::dob<T>({.bandwidth = T{50}}, Ts).leak == T{0});
-        CHECK(design::dob<T>({.bandwidth = T{50}, .leak_time = std::numeric_limits<T>::max()}, Ts).leak == T{0});
-        CHECK(design::dob<T>({.bandwidth = T{50}}, Ts).steady_state_gain == T{0});
+        CHECK(design::innovation_dob<T>({.bandwidth = T{50}}, Ts).leak == T{0});
+        CHECK(design::innovation_dob<T>({.bandwidth = T{50}, .leak_time = std::numeric_limits<T>::max()}, Ts).leak == T{0});
+        CHECK(design::innovation_dob<T>({.bandwidth = T{50}}, Ts).steady_state_gain == T{0});
     }
 
-    TEST_CASE("design::dob refuses what does not run") {
-        CHECK(design::dob({.bandwidth = 50.0}, 0.0).status == DesignStatus::invalid_sample_time);
-        CHECK(design::dob({.bandwidth = 0.0}, 1e-3).status == DesignStatus::invalid_parameter);
-        CHECK(design::dob({.bandwidth = -1.0}, 1e-3).status == DesignStatus::invalid_parameter);
-        CHECK(design::dob({.bandwidth = 50.0, .leak_time = -1.0}, 1e-3).status == DesignStatus::invalid_parameter);
-        CHECK(design::dob({.bandwidth = 50.0}, 1e-3, design::InnovationDeadband{.threshold = -0.1}).status == DesignStatus::invalid_parameter);
-        CHECK(design::dob({.bandwidth = 50.0}, 1e-3, design::DisturbanceLimits{.lower = {1.0}, .upper = {-1.0}}).status == DesignStatus::invalid_parameter);
-        constexpr auto bad = design::dob({.bandwidth = -1.0}, 1e-3);
+    TEST_CASE("design::innovation_dob refuses what does not run") {
+        CHECK(design::innovation_dob({.bandwidth = 50.0}, 0.0).status == DesignStatus::invalid_sample_time);
+        CHECK(design::innovation_dob({.bandwidth = 0.0}, 1e-3).status == DesignStatus::invalid_parameter);
+        CHECK(design::innovation_dob({.bandwidth = -1.0}, 1e-3).status == DesignStatus::invalid_parameter);
+        CHECK(design::innovation_dob({.bandwidth = 50.0, .leak_time = -1.0}, 1e-3).status == DesignStatus::invalid_parameter);
+        CHECK(design::innovation_dob({.bandwidth = 50.0}, 1e-3, design::InnovationDeadband{.threshold = -0.1}).status == DesignStatus::invalid_parameter);
+        CHECK(design::innovation_dob({.bandwidth = 50.0}, 1e-3, design::DisturbanceLimits{.lower = {1.0}, .upper = {-1.0}}).status == DesignStatus::invalid_parameter);
+        constexpr auto bad = design::innovation_dob({.bandwidth = -1.0}, 1e-3);
         static_assert(!bad.success && bad.status == DesignStatus::invalid_parameter);
-        CHECK_FALSE(DOB<double>{}.valid()); // default-constructed: no design to run
+        CHECK_FALSE(InnovationDOB<double>{}.valid()); // default-constructed: no design to run
     }
 
     TEST_CASE_TEMPLATE("with the prediction carrying d̂, d̂ follows d at the bandwidth: d(1 − e^(−ω·k·Ts))", T, float, double) {
-        const T Ts = static_cast<T>(1e-3);
-        const T omega = T{50};
-        DOB<T>  dob{design::dob<T>({.bandwidth = omega}, Ts)};
-        const T d = T{3};
-        T       worst = T{0};
+        const T          Ts = static_cast<T>(1e-3);
+        const T          omega = T{50};
+        InnovationDOB<T> dob{design::innovation_dob<T>({.bandwidth = omega}, Ts)};
+        const T          d = T{3};
+        T                worst = T{0};
         for (int k = 1; k <= 200; ++k) {
-            dob.update(dob.state().disturbance_hat, d); // ŷ = d̂ on a model whose output is the disturbance
+            dob.update(dob.disturbance_estimate(), d); // ŷ = d̂ on a model whose output is the disturbance
             REQUIRE(dob.last_status() == UpdateStatus::ok);
             const T expected = static_cast<T>(-3.0 * std::expm1(-50.0 * 1e-3 * k));
-            worst = std::max(worst, std::abs(dob.state().disturbance_hat - expected));
+            worst = std::max(worst, std::abs(dob.disturbance_estimate() - expected));
         }
         CHECK(worst <= T{64} * std::numeric_limits<T>::epsilon() * d);
     }
 
     TEST_CASE("a leaky integrator settles at (innovation_weight/leak)·innovation") {
         // With a constant innovation not fed back, d̂ settles at innovation_weight/leak times it.
-        const auto  res = design::dob({.bandwidth = 20.0, .leak_time = 0.05}, 1e-3);
-        DOB<double> dob{res};
+        const auto            res = design::innovation_dob({.bandwidth = 20.0, .leak_time = 0.05}, 1e-3);
+        InnovationDOB<double> dob{res};
         for (int k = 0; k < 2000; ++k) {
             dob.update(0.0, 1.0);
             REQUIRE(dob.last_status() == UpdateStatus::ok);
         }
-        CHECK(dob.state().disturbance_hat == doctest::Approx(res.steady_state_gain).epsilon(1e-6));
+        CHECK(dob.disturbance_estimate() == doctest::Approx(res.steady_state_gain).epsilon(1e-6));
     }
 
     TEST_CASE("compensate subtracts the disturbance estimate from the command") {
-        DOB<double> dob{design::dob({.bandwidth = 200.0}, 1e-3)};
+        InnovationDOB<double> dob{design::innovation_dob({.bandwidth = 200.0}, 1e-3)};
         for (int k = 0; k < 200; ++k) {
-            dob.update(dob.state().disturbance_hat, 2.0);
+            dob.update(dob.disturbance_estimate(), 2.0);
             REQUIRE(dob.last_status() == UpdateStatus::ok);
         }
         CHECK(dob.compensate(10.0) == doctest::Approx(8.0).epsilon(1e-6));
     }
 
     TEST_CASE("an innovation inside the deadband leaves the estimate") {
-        DOB<double> dob{design::dob({.bandwidth = 200.0}, 1e-3, design::InnovationDeadband{.threshold = 0.1})};
+        InnovationDOB<double> dob{design::innovation_dob({.bandwidth = 200.0}, 1e-3, design::InnovationDeadband{.threshold = 0.1})};
         CHECK(dob.deadband() == 0.1);
         for (int k = 0; k < 50; ++k) {
             dob.update(0.0, 0.05);
             REQUIRE(dob.last_status() == UpdateStatus::ok);
         }
-        CHECK(dob.state().disturbance_hat == 0.0);
+        CHECK(dob.disturbance_estimate() == 0.0);
         dob.update(0.0, 1.0);
         REQUIRE(dob.last_status() == UpdateStatus::ok);
-        CHECK(dob.state().disturbance_hat > 0.0);
+        CHECK(dob.disturbance_estimate() > 0.0);
     }
 
     TEST_CASE_TEMPLATE("DisturbanceLimits clamp the estimate, and set_limits moves the box", T, float, double) {
-        DOB<T> dob{design::dob<T>({.bandwidth = T{200}}, static_cast<T>(1e-3), design::DisturbanceLimits<1, T>{.lower = {T{-1}}, .upper = {T{1}}})};
+        InnovationDOB<T> dob{design::innovation_dob<T>({.bandwidth = T{200}}, static_cast<T>(1e-3), design::DisturbanceLimits<1, T>{.lower = {T{-1}}, .upper = {T{1}}})};
         for (int k = 0; k < 200; ++k) {
             dob.update(T{0}, T{100});
             REQUIRE(dob.last_status() == UpdateStatus::ok);
         }
-        CHECK(dob.state().disturbance_hat == T{1});
+        CHECK(dob.disturbance_estimate() == T{1});
         CHECK(dob.limits().disturbance.upper(0) == T{1});
 
         auto lim = dob.limits();
         lim.disturbance.upper(0) = static_cast<T>(0.5);
         REQUIRE(dob.set_limits(lim));
-        CHECK(dob.state().disturbance_hat == static_cast<T>(0.5)); // clamped at once
+        CHECK(dob.disturbance_estimate() == static_cast<T>(0.5)); // clamped at once
 
         lim.disturbance.lower(0) = T{2}; // not a box
         CHECK_FALSE(dob.set_limits(lim));
@@ -133,29 +133,29 @@ TEST_SUITE("Disturbance Observer") {
     }
 
     TEST_CASE("gains() and set_gains() retune the bandwidth at the design's Ts, all or none") {
-        DOB<double> dob{design::dob({.bandwidth = 50.0, .leak_time = 2.0}, 1e-3)};
+        InnovationDOB<double> dob{design::innovation_dob({.bandwidth = 50.0, .leak_time = 2.0}, 1e-3)};
         dob.update(0.0, 1.0);
         REQUIRE(dob.last_status() == UpdateStatus::ok);
-        const double held = dob.state().disturbance_hat;
+        const double held = dob.disturbance_estimate();
         CHECK(dob.gains().bandwidth == 50.0);
         REQUIRE(dob.set_gains({.bandwidth = 100.0, .leak_time = 2.0}));
         CHECK(dob.innovation_weight() == doctest::Approx(-std::expm1(-0.1)).epsilon(1e-15));
-        CHECK(dob.state().disturbance_hat == held); // d̂ kept
+        CHECK(dob.disturbance_estimate() == held); // d̂ kept
         CHECK_FALSE(dob.set_gains({.bandwidth = -1.0}));
         CHECK(dob.gains().bandwidth == 100.0);
         CHECK(dob.sample_time() == 1e-3);
     }
 
     TEST_CASE("reset clears state; a failed design stays inert") {
-        DOB<double> dob{design::dob({.bandwidth = 500.0}, 1e-3)};
+        InnovationDOB<double> dob{design::innovation_dob({.bandwidth = 500.0}, 1e-3)};
         dob.update(0.0, 5.0);
         REQUIRE(dob.last_status() == UpdateStatus::ok);
-        REQUIRE(dob.state().disturbance_hat != 0.0);
+        REQUIRE(dob.disturbance_estimate() != 0.0);
         dob.reset();
-        CHECK(dob.state().disturbance_hat == 0.0);
-        CHECK_FALSE(dob.state().initialized);
+        CHECK(dob.disturbance_estimate() == 0.0);
+        CHECK(dob.innovation() == 0.0);
 
-        DOB<double> bad{design::dob({.bandwidth = -1.0}, 1e-3)};
+        InnovationDOB<double> bad{design::innovation_dob({.bandwidth = -1.0}, 1e-3)};
         CHECK_FALSE(bad.valid());
         bad.update(0.0, 1.0);
         CHECK(bad.last_status() == UpdateStatus::refused);
@@ -165,20 +165,20 @@ TEST_SUITE("Disturbance Observer") {
     }
 
     TEST_CASE("as<float>() converts the design result, an unbounded leak time staying unbounded") {
-        const auto res = design::dob({.bandwidth = 50.0, .leak_time = std::numeric_limits<double>::max()}, 1e-3, design::InnovationDeadband{.threshold = 0.01}, design::DisturbanceLimits{.upper = {5.0}});
+        const auto res = design::innovation_dob({.bandwidth = 50.0, .leak_time = std::numeric_limits<double>::max()}, 1e-3, design::InnovationDeadband{.threshold = 0.01}, design::DisturbanceLimits{.upper = {5.0}});
         const auto rf = res.as<float>();
         CHECK(rf.success);
         CHECK(rf.innovation_weight == doctest::Approx(res.innovation_weight));
         CHECK(rf.deadband == doctest::Approx(0.01f));
         CHECK(rf.limits.disturbance.upper(0) == doctest::Approx(5.0f));
         CHECK(rf.gains.leak_time >= std::numeric_limits<float>::max() / 4.0f);
-        static constinit DOB<float> deployed{design::dob({.bandwidth = 50.0}, 1e-3).as<float>()};
+        static constinit InnovationDOB<float> deployed{design::innovation_dob({.bandwidth = 50.0}, 1e-3).as<float>()};
         CHECK(deployed.valid());
     }
 }
 
 // ---------------------------------------------------------------------------
-// Classical Pn^-1 * Q disturbance observer
+// Ohnishi's Pn^-1 * Q disturbance observer
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -195,11 +195,11 @@ constexpr StateSpace<1, 1, 1> discrete_plant() {
 }
 
 auto make_dob() {
-    return design::classical_dob(discrete_plant(), design::ClassicalDOBSpec{.q_bandwidth = -std::log(rho)});
+    return design::dob(discrete_plant(), design::DOBSpec{.q_bandwidth = -std::log(rho)});
 }
 } // namespace
 
-TEST_SUITE("Classical DOB") {
+TEST_SUITE("DOB") {
     TEST_CASE("the discrete form forms Q*Pn^-1 from the plant and Q's bandwidth") {
         const auto d = make_dob();
         REQUIRE(d.success);
@@ -218,8 +218,8 @@ TEST_SUITE("Classical DOB") {
     TEST_CASE_TEMPLATE("the sampled form is the discrete form on discretize(plant, Ts)", T, float, double) {
         const T                      Ts = static_cast<T>(1e-3);
         const StateSpace<2, 1, 1, T> plant{.A = Matrix<2, 2, T>{{T{0}, T{1}}, {T{-100}, T{-20}}}, .B = Matrix<2, 1, T>{{T{0}}, {T{100}}}, .C = Matrix<1, 2, T>{{T{1}, T{0}}}};
-        const auto                   sampled = design::classical_dob<2>(plant, Ts, design::ClassicalDOBSpec{.q_bandwidth = T{200}});
-        const auto                   discrete = design::classical_dob<2>(*discretize(plant, Ts), design::ClassicalDOBSpec{.q_bandwidth = T{200}});
+        const auto                   sampled = design::dob<2>(plant, Ts, design::DOBSpec{.q_bandwidth = T{200}});
+        const auto                   discrete = design::dob<2>(*discretize(plant, Ts), design::DOBSpec{.q_bandwidth = T{200}});
         REQUIRE(sampled.success);
         REQUIRE(discrete.success);
         for (size_t i = 0; i < sampled.fy_num.size(); ++i) {
@@ -234,7 +234,7 @@ TEST_SUITE("Classical DOB") {
     }
 
     TEST_CASE("rejects a step load disturbance (nominal model matches plant)") {
-        ClassicalDOB dob{make_dob()};
+        DOB dob{make_dob()};
         REQUIRE(dob.valid());
         double       y = 0.0;
         const double d = 1.0;
@@ -243,11 +243,11 @@ TEST_SUITE("Classical DOB") {
             y = alpha * y + beta * (u + d);
         }
         CHECK(std::abs(y) < 1e-3);
-        CHECK(dob.disturbance() == doctest::Approx(1.0).epsilon(1e-2));
+        CHECK(dob.disturbance_estimate() == doctest::Approx(1.0).epsilon(1e-2));
     }
 
     TEST_CASE("still rejects a DC disturbance under model mismatch") {
-        ClassicalDOB dob{make_dob()};
+        DOB          dob{make_dob()};
         const double alpha_act = 0.88;
         const double beta_act = 0.12;
         double       y = 0.0;
@@ -259,65 +259,65 @@ TEST_SUITE("Classical DOB") {
     }
 
     TEST_CASE("step() estimates the disturbance under a varying command") {
-        ClassicalDOB dob{make_dob()};
+        DOB          dob{make_dob()};
         const double d = 0.5;
         double       y = 0.0;
         for (int k = 0; k < 400; ++k) {
             const double u = dob.step(y, std::sin(0.2 * k));
             y = alpha * y + beta * (u + d);
         }
-        CHECK(dob.disturbance() == doctest::Approx(d).epsilon(1e-9));
+        CHECK(dob.disturbance_estimate() == doctest::Approx(d).epsilon(1e-9));
     }
 
     TEST_CASE("DisturbanceLimits clamp the estimate, and set_limits moves the box") {
-        ClassicalDOB dob{design::classical_dob(discrete_plant(), design::ClassicalDOBSpec{.q_bandwidth = -std::log(rho)}, design::DisturbanceLimits{.lower = {-0.3}, .upper = {0.3}})};
-        double       y = 0.0;
+        DOB    dob{design::dob(discrete_plant(), design::DOBSpec{.q_bandwidth = -std::log(rho)}, design::DisturbanceLimits{.lower = {-0.3}, .upper = {0.3}})};
+        double y = 0.0;
         for (int k = 0; k < 400; ++k) {
             const double u = dob.step(y, 0.0);
             y = alpha * y + beta * (u + 1.0);
         }
-        CHECK(dob.disturbance() == 0.3);
+        CHECK(dob.disturbance_estimate() == 0.3);
         auto lim = dob.limits();
         lim.disturbance.upper(0) = 0.2;
         REQUIRE(dob.set_limits(lim));
-        CHECK(dob.disturbance() == 0.2);
+        CHECK(dob.disturbance_estimate() == 0.2);
         lim.disturbance.lower(0) = 1.0;
         CHECK_FALSE(dob.set_limits(lim));
     }
 
-    TEST_CASE("classical_dob refuses a sampled plant whose inverse is unstable, and what does not run") {
+    TEST_CASE("dob refuses a sampled plant whose inverse is unstable, and what does not run") {
         constexpr double Ts = 1e-3;
         // ZOH double integrator, delay removed: Bn = Ts²/2·(1 + z⁻¹), a zero at z = −1.
         const StateSpace<2, 1, 1> di{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
-        CHECK_FALSE(design::classical_dob(di, Ts, design::ClassicalDOBSpec{.q_bandwidth = 100.0}).success);
+        CHECK_FALSE(design::dob(di, Ts, design::DOBSpec{.q_bandwidth = 100.0}).success);
         // ZOH triple integrator: a zero at z ≈ −3.73.
         const StateSpace<3, 1, 1> ti{.A = Matrix{{0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, {0.0, 0.0, 0.0}}, .B = Matrix{{0.0}, {0.0}, {1.0}}, .C = Matrix{{1.0, 0.0, 0.0}}};
-        CHECK(design::classical_dob(ti, Ts, design::ClassicalDOBSpec{.q_bandwidth = 100.0}).status == DesignStatus::not_stabilizable);
+        CHECK(design::dob(ti, Ts, design::DOBSpec{.q_bandwidth = 100.0}).status == DesignStatus::not_stabilizable);
         // 1/(s(s+1)) at Ts = 0.01: the sampling zero sits just inside, at z ≈ −0.997, and passes.
         const StateSpace<2, 1, 1> rd2{.A = Matrix{{0.0, 1.0}, {0.0, -1.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
-        CHECK(design::classical_dob<2>(rd2, 0.01, design::ClassicalDOBSpec{.q_bandwidth = 20.0}).success);
+        CHECK(design::dob<2>(rd2, 0.01, design::DOBSpec{.q_bandwidth = 20.0}).success);
         // The domain: a Ts, a continuous plant on the discrete form, a feedthrough, a Q bandwidth.
-        CHECK(design::classical_dob(rd2, 0.0, design::ClassicalDOBSpec{.q_bandwidth = 20.0}).status == DesignStatus::invalid_sample_time);
-        CHECK(design::classical_dob(rd2, design::ClassicalDOBSpec{.q_bandwidth = 20.0}).status == DesignStatus::invalid_sample_time);
-        CHECK(design::classical_dob(rd2, 0.01, design::ClassicalDOBSpec{.q_bandwidth = 0.0}).status == DesignStatus::invalid_parameter);
+        CHECK(design::dob(rd2, 0.0, design::DOBSpec{.q_bandwidth = 20.0}).status == DesignStatus::invalid_sample_time);
+        CHECK(design::dob(rd2, design::DOBSpec{.q_bandwidth = 20.0}).status == DesignStatus::invalid_sample_time);
+        CHECK(design::dob(rd2, 0.01, design::DOBSpec{.q_bandwidth = 0.0}).status == DesignStatus::invalid_parameter);
         auto through = rd2;
         through.D(0, 0) = 1.0;
-        CHECK(design::classical_dob(through, 0.01, design::ClassicalDOBSpec{.q_bandwidth = 20.0}).status == DesignStatus::invalid_parameter);
+        CHECK(design::dob(through, 0.01, design::DOBSpec{.q_bandwidth = 20.0}).status == DesignStatus::invalid_parameter);
     }
 
     TEST_CASE("the coefficient kernel refuses an unstable inverse or Q, and reads realizability scale-free") {
         const damp::array<double, 1> Qn{0.1};
         const damp::array<double, 2> Qd{1.0, -0.9};
         // A zero inside the unit circle (z = −0.5) is invertible.
-        CHECK(design::detail::classical_dob_from(damp::array<double, 2>{0.1, 0.05}, damp::array<double, 2>{1.0, -0.9}, Qn, Qd).success);
+        CHECK(design::detail::dob_from(damp::array<double, 2>{0.1, 0.05}, damp::array<double, 2>{1.0, -0.9}, Qn, Qd).success);
         // Complex zeros at radius √0.8 pass; on the unit circle they are refused.
-        CHECK(design::detail::classical_dob_from(damp::array<double, 3>{1.0, -1.6, 0.8}, damp::array<double, 2>{1.0, -0.9}, Qn, Qd).success);
-        CHECK_FALSE(design::detail::classical_dob_from(damp::array<double, 3>{1.0, -1.6, 1.0}, damp::array<double, 2>{1.0, -0.9}, Qn, Qd).success);
+        CHECK(design::detail::dob_from(damp::array<double, 3>{1.0, -1.6, 0.8}, damp::array<double, 2>{1.0, -0.9}, Qn, Qd).success);
+        CHECK_FALSE(design::detail::dob_from(damp::array<double, 3>{1.0, -1.6, 1.0}, damp::array<double, 2>{1.0, -0.9}, Qn, Qd).success);
         // An unstable Q-filter is refused.
-        CHECK_FALSE(design::detail::classical_dob_from(damp::array<double, 1>{0.1}, damp::array<double, 2>{1.0, -0.9}, Qn, damp::array<double, 2>{1.0, -1.1}).success);
+        CHECK_FALSE(design::detail::dob_from(damp::array<double, 1>{0.1}, damp::array<double, 2>{1.0, -0.9}, Qn, damp::array<double, 2>{1.0, -1.1}).success);
         // Same plant, input in different units: Bn[0] ≠ 0 either way; a true input delay is refused.
-        CHECK(design::detail::classical_dob_from(damp::array<double, 1>{1e-13}, damp::array<double, 2>{1.0, -0.9}, Qn, Qd).success);
-        CHECK_FALSE(design::detail::classical_dob_from(damp::array<double, 2>{0.0, 1e-13}, damp::array<double, 2>{1.0, -0.9}, Qn, Qd).success);
+        CHECK(design::detail::dob_from(damp::array<double, 1>{1e-13}, damp::array<double, 2>{1.0, -0.9}, Qn, Qd).success);
+        CHECK_FALSE(design::detail::dob_from(damp::array<double, 2>{0.0, 1e-13}, damp::array<double, 2>{1.0, -0.9}, Qn, Qd).success);
     }
 
     TEST_CASE("the inverse filter is held monic: divided through by its leading coefficient once, refused when it cannot be") {
@@ -340,26 +340,26 @@ TEST_SUITE("Classical DOB") {
         }
     }
 
-    TEST_CASE("classical DOB deploys with static constinit") {
-        static constinit ClassicalDOB<1, 2, 1, 2, double> cdob{design::classical_dob(discrete_plant(), design::ClassicalDOBSpec{.q_bandwidth = 0.1625})};
+    TEST_CASE("DOB deploys with static constinit") {
+        static constinit DOB<1, 2, 1, 2, double> cdob{design::dob(discrete_plant(), design::DOBSpec{.q_bandwidth = 0.1625})};
         CHECK(cdob.valid());
     }
 
     TEST_CASE("invalid design is inert; reset clears filter state") {
-        ClassicalDOB bad{design::classical_dob(discrete_plant(), design::ClassicalDOBSpec{.q_bandwidth = -1.0})};
+        DOB bad{design::dob(discrete_plant(), design::DOBSpec{.q_bandwidth = -1.0})};
         CHECK_FALSE(bad.valid());
         CHECK(bad.step(1.0, 3.0) == doctest::Approx(3.0)); // pass-through
 
-        ClassicalDOB dob{make_dob()};
+        DOB dob{make_dob()};
         (void)dob.step(1.0, 0.0);
         dob.reset();
-        CHECK(dob.disturbance() == doctest::Approx(0.0));
+        CHECK(dob.disturbance_estimate() == doctest::Approx(0.0));
     }
 
     TEST_CASE("float deployment via as<float>() of a sampled design") {
         // 10/(s + 10) at Ts = 0.01: a = e^(−0.1), the DOB on its ZOH model, in float.
         const StateSpace<1, 1, 1> plant{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}};
-        ClassicalDOB              dob{design::classical_dob(plant, 0.01, design::ClassicalDOBSpec{.q_bandwidth = 30.0}).as<float>()};
+        DOB                       dob{design::dob(plant, 0.01, design::DOBSpec{.q_bandwidth = 30.0}).as<float>()};
         REQUIRE(dob.valid());
         const float a = std::exp(-0.1f);
         float       y = 0.0f;
@@ -368,7 +368,7 @@ TEST_SUITE("Classical DOB") {
             y = (a * y) + ((1.0f - a) * (u + 1.0f));
         }
         CHECK(std::abs(y) < 1e-3f);
-        CHECK(dob.disturbance() == doctest::Approx(1.0f).epsilon(1e-3));
+        CHECK(dob.disturbance_estimate() == doctest::Approx(1.0f).epsilon(1e-3));
     }
 
     TEST_CASE_TEMPLATE("a slow Q of two or three sections keeps float's accuracy (ω_q·Ts < 1e-2)", T, float, double) {
@@ -388,16 +388,16 @@ TEST_SUITE("Classical DOB") {
                 const double u = static_cast<double>(dob.step(static_cast<T>(y), static_cast<T>(command)));
                 y = (sampled.A(0, 0) * y) + (sampled.B(0, 0) * (u + load));
             }
-            CHECK(static_cast<double>(dob.disturbance()) == doctest::Approx(load).epsilon(2e-3));
+            CHECK(static_cast<double>(dob.disturbance_estimate()) == doctest::Approx(load).epsilon(2e-3));
         };
-        check(ClassicalDOB{design::classical_dob<2>(plant, Ts, design::ClassicalDOBSpec{.q_bandwidth = 5.0}).template as<T>()});
-        check(ClassicalDOB{design::classical_dob<3>(plant, Ts, design::ClassicalDOBSpec{.q_bandwidth = 5.0}).template as<T>()});
+        check(DOB{damp::as<T>(design::dob<2>(plant, Ts, design::DOBSpec{.q_bandwidth = 5.0}))});
+        check(DOB{damp::as<T>(design::dob<3>(plant, Ts, design::DOBSpec{.q_bandwidth = 5.0}))});
     }
 
-    TEST_CASE("classical DOB is constexpr-evaluable") {
+    TEST_CASE("DOB is constexpr-evaluable") {
         constexpr double y_final = []() consteval {
-            ClassicalDOB dob{design::classical_dob(discrete_plant(), design::ClassicalDOBSpec{.q_bandwidth = 0.1625})};
-            double       y = 0.0;
+            DOB    dob{design::dob(discrete_plant(), design::DOBSpec{.q_bandwidth = 0.1625})};
+            double y = 0.0;
             for (int k = 0; k < 400; ++k) {
                 const double u = dob.step(y, 0.0);
                 y = 0.9 * y + 0.1 * (u + 1.0);
@@ -409,8 +409,8 @@ TEST_SUITE("Classical DOB") {
     }
 
     TEST_CASE("back_calculate: the estimate does not absorb what a clamp cut off") {
-        ClassicalDOB told{make_dob()};
-        ClassicalDOB untold{make_dob()};
+        DOB          told{make_dob()};
+        DOB          untold{make_dob()};
         const double d = 1.0; // a load the ±0.5 actuator cannot cancel
         const double rail = 0.5;
         double       y_t = 0.0;
@@ -422,7 +422,7 @@ TEST_SUITE("Classical DOB") {
             y_t = (alpha * y_t) + (beta * (u_t + d));
             y_u = (alpha * y_u) + (beta * (u_u + d));
         }
-        CHECK(told.disturbance() == doctest::Approx(d).epsilon(1e-3));
-        CHECK(untold.disturbance() > 5.0 * d);
+        CHECK(told.disturbance_estimate() == doctest::Approx(d).epsilon(1e-3));
+        CHECK(untold.disturbance_estimate() > 5.0 * d);
     }
 }

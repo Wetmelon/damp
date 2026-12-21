@@ -24,8 +24,8 @@
  *
  * The options trail in any order, at most one of each kind (design/options.hpp), and set what the
  * rule does not: ActuatorLimits{.lower, .upper} (the command), ActuatorRateLimits{.lower, .upper} (its
- * rate, per second), DerivativeFilter{.Tf}, SetpointWeights{.b, .c} and AntiWindup{.tracking_time,
- * .limits}. A rule that cannot use a model,
+ * rate, per second), DerivativeFilter{.Tf}, SetpointWeights{.b, .c}, AntiWindup{.tracking_time,
+ * .limits}, and the loop's delay, InputDelay<N>{θ}. A rule that cannot use a model,
  * an option twice or of another design, and a rule among the options do not compile.
  *
  * @code
@@ -36,7 +36,8 @@
  * @endcode
  *
  * Every design reports through PIDResult::success and status, with zero gains when it fails:
- * invalid_sample_time for a Ts that is not finite and positive or a discrete StateSpace, and
+ * invalid_sample_time for a Ts that is not finite and positive or a discrete StateSpace,
+ * non_finite_model for a plant or a transfer function with an entry that is not finite, and
  * invalid_parameter for a model, rule, or option number outside its domain, a gain that is not
  * finite, or one whose per-tick coefficient (Kᵢ·Ts, K_d/(Ts + T_f), 1/T_t) overflows; LoopShape
  * and the placements add singular, not_placeable, and not_stabilizable.
@@ -49,6 +50,8 @@
 #include "damp/design/detail/pid_rules.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/siso_actuator_limits.hpp"
+#include "damp/design/fopdt.hpp"    // IWYU pragma: export
+#include "damp/design/handover.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
 #include "damp/design/poles.hpp" // IWYU pragma: export
@@ -181,9 +184,12 @@ struct AMIGO {
  * @brief Shapes the open loop C·P to cross the unit circle at ωc with a given phase margin.
  *
  * On a continuous `StateSpace` or `TransferFunction`, the controller is fitted to the plant's
- * frequency response at `.wc`, with the filter of a `DerivativeFilter` inside the fit. The closed
- * loop is then certified. Every pole that the plant's output shows must be in the open left half
- * plane, and a mode it does not show must not grow. Otherwise the design returns `not_stabilizable`.
+ * frequency response at `.wc`, with the filter of a `DerivativeFilter` inside the fit, and the
+ * loop's delay of an `InputDelay` too, as its exact phase. The loop the firmware runs is then
+ * certified: the plant sampled at `Ts` with the delay, closed with the law as its tick computes
+ * it. Every pole that the plant's output shows must be inside the unit circle, and a mode it does
+ * not show must not grow. Otherwise the design returns `not_stabilizable`, so a crossover near the
+ * Nyquist frequency, where the hold and the delay take the margin, is refused.
  *
  * On a discrete plant, the fit and the certificate are on the sampled law itself, so `.wc` and
  * `.phase_margin` are the sampled loop's.
@@ -280,7 +286,109 @@ namespace detail {
  *        IntegralAction is an LQ design's: check_pid_options and check_siso_options refuse each with
  *        its own message.
  */
-using pid_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup>;
+using pid_options = option_set<
+    kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::InputDelay, kind::OperatingPoint, kind::Handover>;
+
+/** @brief Whether design::pid's options @p Opts take a Handover: its result and its law hold the fade. */
+template<typename... Opts>
+inline constexpr bool pid_handover = option_count<kind::Handover, Opts...> > 0;
+
+/** @brief The result of design::pid with the options @p Opts, in the scalar @p T, about the point @p Point (NoPoint: none). */
+template<typename T, typename Point, typename... Opts>
+using pid_result_t = PIDResult<T, part_if(has_point<Point>, Holds::point) | part_if(pid_handover<Opts...>, Holds::handover)>;
+
+/**
+ * @brief The point design::pid runs about on a step test's model (an FOPDT, an Ultimate, or a
+ *        TransferFunction), in its scalar @p T: the loop's input and output, where @p Opts take an
+ *        OperatingPoint; NoPoint where they do not
+ */
+template<typename T, typename... Opts>
+using pid_model_point_t = damp::conditional_t<(option_count<kind::OperatingPoint, Opts...> > 0), OperatingPoint<0, 1, 1, T>, NoPoint>;
+
+/** @brief The model design::pid tunes on: a step or relay test's (an FOPDT, an Ultimate, or a TransferFunction), or a plant. */
+enum class PidModel : uint8_t {
+    step_test, ///< An FOPDT, an Ultimate, or a TransferFunction: its point is the loop's input and output
+    plant,     ///< A StateSpace, or a model that samples one: check_point checks its point
+};
+
+/** @brief Whether design::pid takes the gains as given (Parallel or Standard) or tunes them with a rule on a model. */
+enum class PidGains : uint8_t {
+    tuned, ///< A rule on a model: pid(model, Ts, rule, opts...)
+    given, ///< The gains themselves, with no plant: pid(gains, Ts, opts...)
+};
+
+/**
+ * @brief The compile-time check of the point a step test's model takes: the loop's `.u` and `.y`,
+ *        `.y` given, and no `.x`, as the model has no states
+ * @tparam M The model: a plant's point is check_point's, nothing here
+ * @return It passes, or no point is given
+ */
+template<PidModel M, typename... Opts>
+consteval bool check_model_point() {
+    if constexpr (M == PidModel::plant || option_count<kind::OperatingPoint, Opts...> == 0) { // a plant's point: check_point's
+        return true;
+    } else {
+        using Given = option_t<kind::OperatingPoint, void, Opts...>;
+        constexpr bool kStateless = Given::states == 0;
+        constexpr bool kSiso = Given::inputs <= 1 && Given::outputs <= 1;
+        constexpr bool kReads = !kSiso || Given::outputs == 1;
+        static_assert(
+            kStateless,
+            "A step test's model (an FOPDT, an Ultimate, or a TransferFunction) has no states: "
+            "its operating point is the loop's input and output where the test ran, OperatingPoint{.x = {}, .u = {u_op}, .y = {y_op}}, its .x empty."
+        );
+        static_assert(kSiso, "The point is the loop's: a PID has one input and one output, .u one entry and .y one.");
+        static_assert(
+            kReads,
+            "A PID reads the point's y (the reading and the reference less y_op), which a deviation model does not say: give .y, OperatingPoint{.x = {}, .u = {u_op}, .y = {y_op}}."
+        );
+        return kStateless && kSiso && kReads;
+    }
+}
+
+/** @brief The point a step test's model runs about, among @p opts (check_model_point's), in @p T: `.u` left out is 0; NoPoint where none is given. */
+template<typename T, typename... Opts>
+[[nodiscard]] constexpr pid_model_point_t<T, Opts...> pid_model_point(const Opts&... opts) {
+    if constexpr (option_count<kind::OperatingPoint, Opts...> == 0) {
+        (static_cast<void>(opts), ...);
+        return NoPoint{};
+    } else {
+        using Given = option_t<kind::OperatingPoint, void, Opts...>;
+        const Given                given = the<kind::OperatingPoint>(opts...);
+        OperatingPoint<0, 1, 1, T> out{};
+        if constexpr (Given::inputs == 1) {
+            out.u = damp::as<T>(given.u);
+        }
+        if constexpr (Given::outputs == 1) {
+            out.y = damp::as<T>(given.y);
+        }
+        return out;
+    }
+}
+
+/**
+ * @brief The design @p res about @p point, the loop's u_op and y_op where it is one, refused with
+ *        invalid_parameter for an entry that is not finite; @p res as it is about NoPoint
+ */
+template<typename T, Holds Parts, typename Point>
+    requires(!has(Parts, Holds::point))
+constexpr PIDResult<T, Parts | part_if(has_point<Point>, Holds::point)> pid_about(const PIDResult<T, Parts>& res, const Point& point) {
+    if constexpr (!has_point<Point>) {
+        static_cast<void>(point);
+        return res;
+    } else {
+        using Result = PIDResult<T, Parts | Holds::point>;
+        if (res.success && !point_finite(point)) {
+            return refused<Result>(DesignStatus::invalid_parameter);
+        }
+        Result out{.gains = res.gains, .limits = res.limits, .Ts = res.Ts, .success = res.success, .status = res.status};
+        out.operating_point = OperatingPoint<0, 1, 1, T>{.x = {}, .u = damp::as<T>(point.u), .y = damp::as<T>(point.y)};
+        if constexpr (Result::kHandover) {
+            out.fade_time = res.fade_time;
+        }
+        return out;
+    }
+}
 
 /** @brief A PID design's options as it reads them, in its scalar `T`: left out, their defaults. */
 template<typename T>
@@ -292,10 +400,11 @@ struct PIDOptions {
     T            c{T{1}};         ///< SetpointWeights::c
     bool         weighted{false}; ///< A SetpointWeights is given
     T            tracking_time{}; ///< AntiWindup::tracking_time
+    T            fade_time{T{1}}; ///< Handover::fade_time (1 without a Handover, which nothing reads)
 
-    /** @brief Every number in its domain: Tf and the tracking time finite and ≥ 0, the weights finite, the limits boxes. */
+    /** @brief Every number in its domain: Tf and the tracking time finite and ≥ 0, the weights finite, the fade time finite and > 0, the limits boxes. */
     [[nodiscard]] constexpr bool valid() const {
-        return damp::finite_non_negative(Tf) && damp::isfinite(b) && damp::isfinite(c) && damp::finite_non_negative(tracking_time)
+        return damp::finite_non_negative(Tf) && damp::isfinite(b) && damp::isfinite(c) && damp::finite_non_negative(tracking_time) && damp::finite_positive(fade_time)
             && limits.actuator.valid() && limits.actuator_rate.valid() && limits.integral.valid();
     }
 };
@@ -319,20 +428,43 @@ template<typename T, typename... Opts>
     const AntiWindup<T> aw = anti_windup_of<T>(opts...); // T_t = 0 and unbounded without one
     o.tracking_time = aw.tracking_time;
     o.limits.integral = aw.limits;
+    if constexpr (pid_handover<Opts...>) {
+        o.fade_time = static_cast<T>(the<kind::Handover>(opts...).fade_time); // finite_positive in T too: a double that underflows a float is refused
+    }
     (static_cast<void>(opts), ...);
     return o;
 }
 
 /**
  * @brief The compile-time check of design::pid's options: their kinds, one of each, one input, no
- *        IntegralAction (check_siso_options names AntiWindup in its place), and no rule among them
- *        (`kGains`: the call took gains, Parallel or Standard, which take none)
+ *        IntegralAction (check_siso_options names AntiWindup in its place), no OutputDelay (the
+ *        loop's delay is an InputDelay), and no rule among them (@p G given: the call took gains,
+ *        Parallel or Standard, which take none, and no InputDelay, as there is no plant)
  */
-template<bool kGains, typename... Opts>
+template<PidGains G, typename... Opts>
 consteval void check_pid_options() {
+    constexpr bool kGains = G == PidGains::given;
     constexpr bool kRule = ((OptionOf<Opts, kind::Rule> || OptionOf<Opts, kind::GainSpec>) || ...);
-    if constexpr (!kRule) {
-        check_siso_options<pid_options, Opts...>(); // the rest, once a rule is refused with its own message
+    constexpr bool kLate = option_count<kind::OutputDelay, Opts...> > 0;
+    constexpr bool kDelayed = kGains && (option_count<kind::InputDelay, Opts...> > 0);
+    constexpr bool kPointed = kGains && (option_count<kind::OperatingPoint, Opts...> > 0);
+    static_assert(
+        !kPointed,
+        "Gains you have are not tuned on a plant, so there is no plant's operating point to work about: "
+        "give the model you tuned on with it, pid(model, Ts, rule, OperatingPoint{.x = {}, .u = {u_op}, .y = {y_op}}) on an FOPDT or a TransferFunction, "
+        "a StateSpace with the OperatingPoint, or its linearization."
+    );
+    static_assert(
+        !kLate,
+        "A PID's loop has one delay, which the design takes as InputDelay<N>{theta}: "
+        "the computation, the hold, and a late reading all add to it, pid(plant, Ts, rule, InputDelay<N>{theta})."
+    );
+    static_assert(
+        !kDelayed,
+        "Gains you have are not tuned on a plant, so there is no loop for an InputDelay to delay: give the model and a rule, pid(model, Ts, rule, InputDelay<N>{theta})."
+    );
+    if constexpr (!kRule && !kLate && !kDelayed && !kPointed) {
+        check_siso_options<pid_options, Opts...>(); // the rest, once a rule or a delay is refused with its own message
     }
     if constexpr (kGains) {
         static_assert(
@@ -417,10 +549,57 @@ struct pid_model<SampledPlant<NX, U, NW, NV>> : pid_model<StateSpace<NX, 1, 1, U
 /** @brief A TransferFunction of denominator degree ND − 1, all-pole when its numerator is a constant. */
 template<size_t NN, size_t ND, typename U>
 struct pid_model<TransferFunction<NN, ND, U>> : pid_model<void> {
-    static constexpr bool   plant = true;       ///< A plant
-    static constexpr size_t order = ND - 1;     ///< Its denominator's degree
-    static constexpr bool   all_pole = NN == 1; ///< num = {b₀}
+    static constexpr bool   plant = true;       ///< A continuous StateSpace or TransferFunction
+    static constexpr size_t order = ND - 1;     ///< A plant's order: its denominator's degree
+    static constexpr bool   all_pole = NN == 1; ///< A plant whose form has no zero: num = {b₀}
 };
+
+/** @brief A continuous model behind the loop's input delay, design::pid's InputDelay: what SIMC, AMIGO, and LoopShape tune with it. */
+template<typename Model, typename Delay>
+struct DelayedModel {
+    const Model& model; ///< The model without the delay
+    Delay        delay; ///< The InputDelay
+};
+
+/** @brief A model behind a delay: the model's, as a rule reads it. */
+template<typename M, typename Delay>
+struct pid_model<DelayedModel<M, Delay>> : pid_model<M> {};
+
+/**
+ * @brief Whether the delay among @p Opts fits the rule @p Rule on the model @p Model: none, or an
+ *        InputDelay with one delay to SIMC or AMIGO on an FOPDT or to LoopShape on a continuous
+ *        plant; refused at compile time with why when it does not
+ */
+template<typename Rule, typename Model, typename... Opts>
+consteval bool pid_delay_fits() {
+    if constexpr (option_count<kind::InputDelay, Opts...> == 0) {
+        return true;
+    } else {
+        using M = pid_model<Model>;
+        constexpr bool kOne = channel_delays<decltype(option_t<kind::InputDelay, void, Opts...>::seconds), 1>;
+        static_assert(kOne, "A PID has one input: InputDelay<N>{theta}, a scalar delay.");
+        if constexpr (M::sampled) {
+            static_assert(
+                !M::sampled,
+                "A delay is sampled with the plant: give the continuous plant and Ts, pid(plant, Ts, rule, InputDelay<N>{theta}), "
+                "or design on the model discretize(plant, Ts, InputDelay<N>{theta}) returns."
+            );
+            return false;
+        } else if constexpr (M::ultimate) {
+            static_assert(!M::ultimate, "A relay test's ultimate point is measured through the loop's delay, which it holds already: no InputDelay.");
+            return false;
+        } else if constexpr (is_pole_placement<Rule> || is_poles<Rule>) {
+            static_assert(
+                !is_pole_placement<Rule> && !is_poles<Rule>,
+                "PolePlacement and Poles place the poles of the plant without a delay: "
+                "tune a delayed loop by LoopShape{...}, which certifies it, or give the delay in an FOPDT's .L."
+            );
+            return false;
+        } else {
+            return kOne;
+        }
+    }
+}
 
 /** @brief Whether the rule @p Rule takes the model @p Model; refused at compile time, with the models it takes, when it does not. */
 template<typename Rule, typename Model>
@@ -518,20 +697,68 @@ template<typename T, typename U>
     return loop_shape_ultimate(m.Ku, m.Tu, loop_spec_of(rule, o));
 }
 
-/** @brief LoopShape on a StateSpace. */
+/** @brief SIMC or AMIGO on an FOPDT behind the loop's delay: the delay added to its dead time L, within the InputDelay's N·Ts. */
+template<typename T, typename Delay, typename Rule>
+[[nodiscard]] constexpr PIDTuning<T> tune(const DelayedModel<FOPDT<T>, Delay>& m, const Rule& rule, T Ts, const PIDOptions<T>& o) {
+    const T theta = channel_seconds<T>(m.delay.seconds, 0);
+    if (!split_delay(theta, Ts, input_delay_states<Delay>)) {
+        return pid_invalid<T>(); // negative, not finite, or longer than N·Ts
+    }
+    return tune(FOPDT<T>{.K = m.model.K, .L = m.model.L + theta, .tau = m.model.tau}, rule, Ts, o);
+}
+
+/**
+ * @brief LoopShape on a continuous StateSpace behind the input delay @p delay (NoDelay: none): the
+ *        fit on P(jω)e^{−jωθ}, certified on the plant sampled at Ts with the delay's states
+ */
+template<size_t NX, typename T, size_t NW, size_t NV, typename U, typename Delay>
+[[nodiscard]] constexpr PIDTuning<T>
+loop_shape_at(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const LoopShape<U>& rule, T Ts, const PIDOptions<T>& o, const Delay& delay) {
+    LoopSpec<T> spec = loop_spec_of(rule, o);
+    if (!damp::finite_positive(spec.wc) || !valid_loop_spec(spec)) {
+        return pid_invalid<T>();
+    }
+    if constexpr (!damp::is_same_v<Delay, NoDelay>) {
+        spec.delay = channel_seconds<T>(delay.seconds, 0);
+    }
+    const auto sampled = sampled_model(sys, Ts, Domain::sampled, delay); // refuses a delay outside [0, N·Ts]
+    if (sampled.status != DesignStatus::ok) {
+        return refused<PIDTuning<T>>(sampled.status);
+    }
+    return loop_shape_deployed(sys, spec, sampled.law);
+}
+
+/** @brief LoopShape on a StateSpace: certified on the loop sampled at Ts. */
 template<size_t NX, typename T, size_t NW, size_t NV, typename U>
-[[nodiscard]] constexpr PIDTuning<T> tune(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const LoopShape<U>& rule, T /*Ts*/, const PIDOptions<T>& o) {
-    return loop_shape(sys, loop_spec_of(rule, o));
+[[nodiscard]] constexpr PIDTuning<T> tune(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const LoopShape<U>& rule, T Ts, const PIDOptions<T>& o) {
+    return loop_shape_at(sys, rule, Ts, o, NoDelay{});
+}
+
+/** @brief LoopShape on a StateSpace behind the loop's delay. */
+template<size_t NX, typename T, size_t NW, size_t NV, typename Delay, typename U>
+[[nodiscard]] constexpr PIDTuning<T>
+tune(const DelayedModel<StateSpace<NX, 1, 1, T, NW, NV>, Delay>& m, const LoopShape<U>& rule, T Ts, const PIDOptions<T>& o) {
+    return loop_shape_at(m.model, rule, Ts, o, m.delay);
 }
 
 /** @brief LoopShape on a TransferFunction: its controllable realization. */
 template<size_t NN, size_t ND, typename T, typename U>
-[[nodiscard]] constexpr PIDTuning<T> tune(const TransferFunction<NN, ND, T>& tf, const LoopShape<U>& rule, T /*Ts*/, const PIDOptions<T>& o) {
+[[nodiscard]] constexpr PIDTuning<T> tune(const TransferFunction<NN, ND, T>& tf, const LoopShape<U>& rule, T Ts, const PIDOptions<T>& o) {
     const auto sys = tf.to_state_space();
     if (!sys) {
         return pid_invalid<T>(); // den[0] = 0
     }
-    return loop_shape(*sys, loop_spec_of(rule, o));
+    return loop_shape_at(*sys, rule, Ts, o, NoDelay{});
+}
+
+/** @brief LoopShape on a TransferFunction behind the loop's delay: its controllable realization. */
+template<size_t NN, size_t ND, typename T, typename Delay, typename U>
+[[nodiscard]] constexpr PIDTuning<T> tune(const DelayedModel<TransferFunction<NN, ND, T>, Delay>& m, const LoopShape<U>& rule, T Ts, const PIDOptions<T>& o) {
+    const auto sys = m.model.to_state_space();
+    if (!sys) {
+        return pid_invalid<T>(); // den[0] = 0
+    }
+    return loop_shape_at(*sys, rule, Ts, o, m.delay);
 }
 
 /** @brief PolePlacement on a first-order transfer function: the PI. */
@@ -610,82 +837,119 @@ template<typename T>
     }
     g.tracking_time = o.tracking_time;
     if (!pid_gain_set<PIDMode::PID>(g, Ts)) { // the runtime's own check: every gain in its domain, every coefficient finite
-        return refused<PIDResult<T>>(DesignStatus::invalid_parameter);
+        return refused<Result>(DesignStatus::invalid_parameter);
     }
-    PIDResult<T> out{.gains = g, .limits = o.limits, .Ts = Ts};
+    Result out{.gains = g, .limits = o.limits, .Ts = Ts};
+    if constexpr (Result::kHandover) {
+        out.fade_time = o.fade_time;
+    }
     set_status(out, DesignStatus::ok);
     return out;
 }
 
+/** @brief Gains you have in parallel form, as a rule would give them. */
+template<typename T>
+[[nodiscard]] constexpr PIDTuning<T> pid_gains_tuning(const Parallel<T>& gains) {
+    return tuned(PIDGains<T>{.Kp = gains.Kp, .Ki = gains.Ki, .Kd = gains.Kd});
+}
+
+/** @brief Gains you have in standard form, in parallel (Kᵢ = K_p/Tᵢ, 0 for Tᵢ = 0, and K_d = K_p·T_d); refused for a Tᵢ or a T_d that is negative, or a number not finite. */
+template<typename T>
+[[nodiscard]] constexpr PIDTuning<T> pid_gains_tuning(const Standard<T>& gains) {
+    if (!damp::finite_non_negative(gains.Ti) || !damp::finite_non_negative(gains.Td) || !damp::isfinite(gains.Kp)) {
+        return pid_invalid<T>();
+    }
+    const T Ki = (gains.Ti > T{0}) ? (gains.Kp / gains.Ti) : T{0};
+    return tuned(PIDGains<T>{.Kp = gains.Kp, .Ki = Ki, .Kd = gains.Kp * gains.Td});
+}
+
 /** @brief design::pid once its call compiles: Ts, the options, then the gains @p tune_at gives (from the options) deployed at Ts. */
 template<typename T, typename Tune, typename... Opts>
-[[nodiscard]] constexpr PIDResult<T> pid_with(T Ts, const Tune& tune_at, const Opts&... opts) {
+[[nodiscard]] constexpr pid_result_t<T, NoPoint, Opts...> pid_with(T Ts, const Tune& tune_at, const Opts&... opts) {
+    using Result = pid_result_t<T, NoPoint, Opts...>;
     const PIDOptions<T> o = pid_options_of<T>(opts...);
     if (!damp::finite_positive(Ts)) {
-        return refused<PIDResult<T>>(DesignStatus::invalid_sample_time);
+        return refused<Result>(DesignStatus::invalid_sample_time);
     }
     if (!o.valid()) {
-        return refused<PIDResult<T>>(DesignStatus::invalid_parameter);
+        return refused<Result>(DesignStatus::invalid_parameter);
     }
-    return pid_deployed(tune_at(o), Ts, o);
+    return pid_deployed<part_if(pid_handover<Opts...>, Holds::handover)>(tune_at(o), Ts, o);
 }
 
 /** @brief design::pid of a rule on a model: the rule and the options checked at compile time, then designed. */
 template<typename T, typename Model, typename Rule, typename... Opts>
-[[nodiscard]] constexpr PIDResult<T> pid_of(const Model& model, T Ts, const Rule& rule, const Opts&... opts) {
-    check_pid_options<false, Opts...>();
-    constexpr bool kFits = pid_rule_fits<Rule, Model>() && pid_options_fit<Rule, Opts...>();
+[[nodiscard]] constexpr pid_result_t<T, NoPoint, Opts...> pid_of(const Model& model, T Ts, const Rule& rule, const Opts&... opts) {
+    check_pid_options<PidGains::tuned, Opts...>();
+    constexpr bool kPlant = is_state_space_v<Model> || pid_model<Model>::sampled; // its point checked by check_point
+    constexpr bool kPointFits = check_model_point<kPlant ? PidModel::plant : PidModel::step_test, Opts...>();
+    constexpr bool kFits = kPointFits && pid_rule_fits<Rule, Model>() && pid_options_fit<Rule, Opts...>() && pid_delay_fits<Rule, Model, Opts...>();
     if constexpr (!kFits) {
         static_cast<void>(model);
         static_cast<void>(rule);
         static_cast<void>(Ts);
         (static_cast<void>(opts), ...);
-        return PIDResult<T>{}; // the message says which: nothing further
+        return pid_result_t<T, NoPoint, Opts...>{}; // the message says which: nothing further
+    } else if constexpr (option_count<kind::InputDelay, Opts...> > 0) {
+        const DelayedModel<Model, option_t<kind::InputDelay, void, Opts...>> delayed{model, the<kind::InputDelay>(opts...)};
+        return pid_with(Ts, [&](const PIDOptions<T>& o) { return tune(delayed, rule, Ts, o); }, opts...);
     } else {
         return pid_with(Ts, [&](const PIDOptions<T>& o) { return tune(model, rule, Ts, o); }, opts...);
     }
 }
 
 
-/** @brief design::pid on a plant: one input and one output, its model not refused (model_status), then @p design on its StateSpace. */
-template<PlantModel P, typename Design>
-[[nodiscard]] constexpr PIDResult<plant_scalar_t<P>> pid_on_plant(const P& plant, const Design& design) {
+/** @brief The result of design::pid on the plant @p P with the options @p Opts: about the point the plant carries or an OperatingPoint among them gives, with a Handover's fade where they take one. */
+template<PlantModel P, typename... Opts>
+using pid_plant_result_t = pid_result_t<plant_scalar_t<P>, decltype(point_of(damp::declval<const P&>(), damp::declval<const Opts&>()...)), Opts...>;
+
+/**
+ * @brief design::pid on a plant: one input and one output, its model not refused (model_status),
+ *        its point checked and finite, then @p design on its StateSpace, about that point
+ *
+ * The law reads the point's u and y, the loop's; the plant's x there is the model's alone.
+ */
+template<PlantModel P, typename Design, typename... Opts>
+[[nodiscard]] constexpr pid_plant_result_t<P, Opts...> pid_on_plant(const P& plant, const Design& design, const Opts&... opts) {
+    using Result = pid_plant_result_t<P, Opts...>;
     constexpr bool kSiso = plant_inputs<P> == 1 && plant_outputs<P> == 1;
-    static_assert(kSiso, "A PID has one input and one output: a StateSpace<NX, 1, 1>, or a closed loop with one reference driven and one output measured (DrivenReferences{i}, MeasuredOutputs{j}).");
-    if constexpr (!kSiso) {
+    static_assert(
+        kSiso,
+        "A PID has one input and one output: a StateSpace<NX, 1, 1>, or a closed loop with one reference driven and one output read (DrivenReferences{i}, OuterOutputs{j})."
+    );
+    if constexpr (!kSiso || !check_point<P, Opts...>()) {
         static_cast<void>(plant);
         static_cast<void>(design);
-        return {};
+        (static_cast<void>(opts), ...);
+        return Result{};
     } else {
         if (const DesignStatus st = model_status(plant); st != DesignStatus::ok) {
-            return refused<PIDResult<plant_scalar_t<P>>>(st);
+            return refused<Result>(st);
         }
-        return design(plant_of(plant));
+        const auto point = point_of(plant, opts...);
+        if (!point_finite(point)) {
+            return refused<Result>(DesignStatus::invalid_parameter);
+        }
+        return pid_about(design(plant_of(plant)), point);
     }
 }
 
 } // namespace detail
 
 /**
- * @brief Tunes a PID by SIMC or AMIGO on a first-order-plus-dead-time model, deployed at Ts.
+ * @brief Tunes a PID by `SIMC` or `AMIGO` on a first-order-plus-dead-time model, deployed at Ts.
  *
  * Designs a PID controller from what you know of the plant, or from gains you already have, deployed
- * at `Ts`. The model is a first-order-plus-dead-time fit (`FOPDT`), a relay test's ultimate point
- * (`Ultimate`), or a `StateSpace` or `TransferFunction`. The rule after it turns the model into
- * gains. In place of the model and the rule, `Parallel{.Kp, .Ki, .Kd}` or `Standard{.Kp, .Ti, .Td}`
- * gives the gains. The options set what the rule does not: the limits, the derivative filter, the
- * setpoint weights, and the anti-windup. The scalar type is the model's or the gains', and `Ts`
- * converts to it. Deploy as `Law<kRes, T>` or construct a `PIDController` from the result.
- *
- * @par Rules
- * - `SIMC`: on an `FOPDT`.
- * - `AMIGO`: on an `FOPDT`, or on an `Ultimate` with `.K`.
- * - `LoopShape`: on a `StateSpace` or `TransferFunction`, with the closed loop certified on the
- *   plant. On an `Ultimate` it is the relay autotuner's phase-margin design at the ultimate point.
- * - `PolePlacement`: on a first- or second-order continuous `StateSpace` or `TransferFunction`. It
- *   gives a PI on a first-order plant, and a PD or PID with its filter on a second-order one.
- * - `Poles`: on a first-order `StateSpace` or `TransferFunction`, exact at `Ts`. Two poles place a
- *   PI, three a PID.
+ * at `Ts`. It is the law for most single loops, a temperature, a speed, a pressure, or a level. The
+ * model is a first-order-plus-dead-time fit (`FOPDT`), a relay test's ultimate point (`Ultimate`),
+ * or a `StateSpace` or `TransferFunction`. The rule after it turns the model into gains: `SIMC` or
+ * `AMIGO` on an `FOPDT`, `LoopShape` or `AMIGO` on an `Ultimate`, and `LoopShape`, `PolePlacement`,
+ * or `Poles` on a plant. In place of the model and the rule, `Parallel{.Kp, .Ki, .Kd}` or
+ * `Standard{.Kp, .Ti, .Td}` gives the gains. The options set what the rule does not: the limits, the
+ * derivative filter, the setpoint weights, the anti-windup, the loop's delay, the plant's operating
+ * point, and the fade after a handover. The scalar type is the model's or the gains', and `Ts`
+ * converts to it. Deploy a `constexpr` design as `Law<kRes, T>`, and one made at start-up as a
+ * `PIDController`.
  *
  * A rule that cannot use the model, an option given twice or of another design, and a rule among the
  * options do not compile.
@@ -719,15 +983,38 @@ template<PlantModel P, typename Design>
  *   reference response keeps the bandwidth of the 1-DOF design. On an `Ultimate` the weights do not
  *   move the crossover.
  * - `AntiWindup`: acts on the integral term I. Its tracking time is `PIDGains::tracking_time`, which
- *   `set_gains()` retunes, and its `.limits` clamp I (`PIDLimits::integral`).
+ *   `set_gains()` retunes, and its `.limits` clamp I (`PIDLimits::integral`). On a design about an operating point they are absolute, the bounds of u_op + I, as the command's are.
+ * - `InputDelay`: the loop's delay θ in seconds, the design's alone: the law holds no delay states
+ *   and costs nothing more. `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`. `LoopShape` fits the loop
+ *   on @f$P(j\omega)e^{-j\omega\theta}@f$ and certifies it on the plant sampled with the delay. A
+ *   loop ticked in a PWM interrupt waits for its computation and the hold, about 1.5 `Ts`:
+ *   `InputDelay<2>{1.5 * kTs}`, two delay states for up to 2 `Ts`. A relay test's `Ultimate`, which
+ *   was measured through the delay, `PolePlacement`, and `Poles` refuse it at compile time, and
+ *   so does an `OutputDelay`, with a message that names `InputDelay`.
+ * - `OperatingPoint`: on a `StateSpace` plant, the point its deviation model is about; a
+ *   linearization carries its own. The law reads the point's u and y, the loop's, and none of its x:
+ *   `step(r, y)` takes r and y in y's units and returns u in u's, the limits are absolute, and the
+ *   terms read `r − y_op` and `y − y_op`. At the point the command is `u_op`, so a P or a PD holds
+ *   the plant there, and a PI or a PID starts from it with its integral at 0. Setpoint weights act
+ *   on the deviation, `b·(r − y_op) − (y − y_op)`. An `FOPDT`, an `Ultimate`, or a
+ *   `TransferFunction` from a step or relay test is a deviation model with no states: it takes the
+ *   loop's point where the test ran, `OperatingPoint{.x = {}, .u = {u_op}, .y = {y_op}}`, `.u` 0 where left
+ *   out, `.y` required, and an `.x` refused at compile time. Gains have no plant, and refuse a point
+ *   at compile time.
+ * - `Handover`: after a `track(u, r, y)`, the first command is `u` clamped into the actuator
+ *   limits, and the mismatch with the law's own decays by `exp(−Ts/fade_time)` each tick. A P or a
+ *   PD has nothing else to hand over from; a PI or a PID preloads its integral first, and the fade
+ *   takes what an integral limit leaves.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `invalid_parameter`: an `FOPDT` with `K = 0`, `L < 0` (`L ≤ 0` for `AMIGO`), or `tau ≤ 0`, or a
- *   rule's number outside its domain. Also an option's number outside its domain: a `Tf` or a
+ *   rule's number outside its domain. Also an option's number outside its domain: a delay that is
+ *   negative, not finite, or longer than its `N * Ts`, a `Tf` or a
  *   tracking time that is negative or not finite, a setpoint weight that is not finite, or a limit
  *   that is not a box. Also a gain that is not finite, or one whose per-tick coefficient (`Ki * Ts`,
- *   `Kd / (Ts + Tf)`, `1 / T_t`) overflows.
+ *   `Kd / (Ts + Tf)`, `1 / T_t`) overflows. Also an operating point with an entry that is not
+ *   finite, or a `Handover` whose `fade_time` is not finite and positive.
  *
  * @par Algorithm
  * SIMC sets
@@ -746,12 +1033,13 @@ template<PlantModel P, typename Design>
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §7.6 (AMIGO PI)
  */
 template<typename T, typename Rule, typename... Opts>
-[[nodiscard]] constexpr PIDResult<T> pid(const FOPDT<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
-    return detail::pid_of(model, Ts, rule, opts...);
+[[nodiscard]] constexpr detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>
+pid(const FOPDT<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
+    return detail::pid_about(detail::pid_of(model, Ts, rule, opts...), detail::pid_model_point<T>(opts...));
 }
 
 /**
- * @brief Tunes a PID from a relay test's ultimate point by LoopShape or AMIGO, deployed at Ts.
+ * @brief Tunes a PID from a relay test's ultimate point by `LoopShape` or `AMIGO`, deployed at Ts.
  *
  * `LoopShape` moves the measured point @f$P(j\omega_u) = -1/K_u@f$ onto the unit circle at
  * @f$-180^\circ + \text{PM}@f$ with a PD or a PID. The crossover is the ultimate frequency, so `.wc`
@@ -792,36 +1080,40 @@ template<typename T, typename Rule, typename... Opts>
  *      (Åström & Hägglund, 1984), Automatica 20(5)
  */
 template<typename T, typename Rule, typename... Opts>
-[[nodiscard]] constexpr PIDResult<T> pid(const Ultimate<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
-    return detail::pid_of(model, Ts, rule, opts...);
+[[nodiscard]] constexpr detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>
+pid(const Ultimate<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
+    return detail::pid_about(detail::pid_of(model, Ts, rule, opts...), detail::pid_model_point<T>(opts...));
 }
 
 /**
- * @brief Tunes a PID by LoopShape, PolePlacement, or Poles on a continuous state-space plant, deployed at Ts.
+ * @brief Tunes a PID by `LoopShape`, `PolePlacement`, or `Poles` on a continuous state-space plant, deployed at Ts.
  *
- * `LoopShape` fits the plant's frequency response and certifies the closed loop. `PolePlacement` and
+ * `LoopShape` fits the plant's frequency response, behind the loop's delay when an `InputDelay` gives
+ * it, and certifies the closed loop as it runs, sampled at `Ts`. `PolePlacement` and
  * `Poles` take a plant of the order they place, with no finite zero and `D = 0`. For these two, a
  * plant of another order does not compile. The plant's noise channels (`G`, `H`) are not read.
  *
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kLoop = design::pid(plant, kTs, design::LoopShape{.wc = 200.0});        // certified closed loop
+ * constexpr auto kPwm = design::pid(plant, kTs, design::LoopShape{.wc = 200.0}, design::InputDelay<2>{1.5 * kTs}); // the loop's delay
  * constexpr auto kPair = design::pid(plant, kTs, design::PolePlacement{.omega = 200.0}); // 1st- or 2nd-order plant
  * constexpr auto kZ = design::pid(plant, kTs, design::Poles{-200.0, -200.0});            // 1st-order plant, exact at Ts
  * @endcode
  *
- * @param plant Continuous plant with one input and one output: a StateSpace or a linearization. A PID holds no operating point, as its integral finds the point's input.
+ * @param plant Continuous plant with one input and one output: a StateSpace or a linearization. About a point, a linearization's or an OperatingPoint option's, the law takes and returns absolute values.
  * @param Ts Controller sample period [s], finite and positive.
- * @param rule Tuning rule, LoopShape, PolePlacement, or Poles.
+ * @param rule Tuning rule, `LoopShape`, `PolePlacement`, or `Poles`.
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return Design result (@ref PIDResult) holding the gains, initial limits, and sample period Ts.
  *
  * @par Errors
- * - `invalid_sample_time`: the plant is discrete.
+ * - `invalid_sample_time`: the plant is discrete, or `Ts` is not finite and positive.
+ * - `non_finite_model`: an entry of the plant is not finite.
  * - `not_at_rest`: a linearization at a point where its model is not at rest.
  * - `output_offset`: a linearization about no operating point whose output at the origin is not 0.
  * - `invalid_parameter`: under `PolePlacement` or `Poles`, a plant with a finite zero, with `D` not 0,
- *,   or with no path from u to y. Also a rule's number outside its domain: a `LoopShape` `wc ≤ 0` or a
+ *   or with no path from u to y. Also a rule's number outside its domain: a `LoopShape` `wc ≤ 0` or a
  *   phase margin outside (0°, 180°), a `PolePlacement` `omega ≤ 0` or `zeta ≤ 0`, or a `Poles` pole
  *   with Re(s) ≥ 0 or a complex one without its conjugate.
  * - `singular`: under `LoopShape`, the plant's response at `wc` does not exist or is 0. Under `Poles`,
@@ -829,9 +1121,11 @@ template<typename T, typename Rule, typename... Opts>
  * - `not_placeable`: `LoopShape` cannot reach the crossover with gains of one sign, or `PolePlacement`
  *   needs `Kp ≤ 0`, `Kd < 0`, or `Tf ≤ 0` (the plant is already faster or more damped than the poles
  *   you ask for).
- * - `not_stabilizable`: the loop `LoopShape` fits is not stable on the modes the plant's output shows,
- *   or a mode the output does not show grows. A hidden mode that only integrates is not refused, such
- *   as the angle behind a speed reading, because the law does not move it.
+ * - `invalid_parameter`: an `InputDelay` that is negative, not finite, or longer than its `N * Ts`.
+ * - `not_stabilizable`: the loop `LoopShape` fits, sampled at `Ts` with the `InputDelay`, is not
+ *   stable on the modes the plant's output shows, or a mode the output does not show grows. A hidden
+ *   mode that only integrates is not refused, such as the angle behind a speed reading, because the
+ *   law does not move it.
  *
  * @par Algorithm
  * `LoopShape` chooses the law's response at the crossover, with the derivative filter inside the fit:
@@ -840,8 +1134,13 @@ template<typename T, typename Rule, typename... Opts>
  * @f]
  * A PID has @f$T_i = 4 T_d@f$. With setpoint weights other than 1, it raises the crossover so that the
  * reference response keeps the −3 dB bandwidth of the 1-DOF design. The gains share one sign, and the
- * sign of the plant's low-frequency gain is tried first. Every pole of the closed loop
- * @f$1 + C P@f$ that the output shows is certified to be in the open left half plane (Routh–Hurwitz).
+ * sign of the plant's low-frequency gain is tried first. With an `InputDelay` of θ, the plant's
+ * response in the fit is @f$P(j\omega)e^{-j\omega\theta}@f$, exact, with no Padé term. The fit is of the
+ * continuous law, and the hold adds no delay of its own to it: give the loop's whole delay. The
+ * certificate is of the loop as it runs: the plant sampled at `Ts` with the delay's states, as
+ * `discretize(sys, Ts, InputDelay<N>{θ})` samples it, closed with the runtime's own law, its
+ * backward-Euler integral and backward-difference derivative. Every eigenvalue of that loop that the
+ * output shows is checked to be inside the unit circle.
  *
  * `PolePlacement` matches the closed loop to the pair
  * @f[
@@ -862,16 +1161,26 @@ template<typename T, typename Rule, typename... Opts>
  * @note Compare with MATLAB®'s pidtune(sys, type, wc) for LoopShape (matlab::pidtune).
  * @see "Automatic tuning of simple regulators with specifications on phase and amplitude margins"
  *      (Åström & Hägglund, 1984), Automatica 20(5)
- * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), PD on 1/s²
+ * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), PD on 1/s²
  */
 template<PlantModel P, typename Rule, typename... Opts>
-[[nodiscard]] constexpr PIDResult<detail::plant_scalar_t<P>>
+[[nodiscard]] constexpr detail::pid_plant_result_t<P, Opts...>
 pid(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const Rule& rule, const Opts&... opts) {
-    return detail::pid_on_plant(plant, [&](const auto& sys) { return detail::pid_of(sys, Ts, rule, opts...); });
+    return detail::pid_on_plant(
+        plant,
+        [&](const auto& sys) {
+        using Result = detail::pid_result_t<detail::plant_scalar_t<P>, detail::NoPoint, Opts...>;
+        if (const DesignStatus st = detail::plant_status(sys, Ts, detail::Domain::sampled); st != DesignStatus::ok) {
+            return detail::refused<Result>(st);
+        }
+        return Result{detail::pid_of(sys, Ts, rule, opts...)};
+    },
+        opts...
+    );
 }
 
 /**
- * @brief Tunes a PID by LoopShape or Poles on a discrete plant, deployed at the plant's sample period.
+ * @brief Tunes a PID by `LoopShape` or `Poles` on a discrete plant, deployed at the plant's sample period.
  *
  * The plant of an outer loop is one: the closed inner loop that `design::close_loop` gives, at the
  * outer loop's period. The design is on the runtime's own sampled law, its backward-Euler integral and
@@ -881,18 +1190,18 @@ pid(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const R
  * `PolePlacement` take a continuous model and do not compile here.
  *
  * @code
- * constexpr auto kInner = design::close_loop(motor, kCurrent, design::TrackedOutputs{0}, design::MeasuredOutputs{1}, design::InnerTicks{10});
+ * constexpr auto kInner = design::close_loop(motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
  * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
  * @endcode
  *
  * @param plant Discrete plant with one input and one output: a StateSpace with its Ts, or a ClosedLoopModel.
- * @param rule Tuning rule, LoopShape or Poles.
+ * @param rule Tuning rule, `LoopShape` or `Poles`.
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return Design result (@ref PIDResult) holding the gains, initial limits, and the plant's sample period Ts.
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is continuous, and needs the overload that takes `Ts`.
- * - `bad_weights`: an entry of the plant is not finite.
+ * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a `LoopShape` `wc` above 0.99 of the Nyquist frequency π/Ts.
  * - `not_stabilizable`: the loop `LoopShape` fits is not stable on the modes the plant's output shows,
  *   or a mode the output does not show grows. A hidden mode that only integrates is not refused, such
@@ -910,18 +1219,22 @@ pid(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const R
  */
 template<PlantModel P, typename Rule, typename... Opts>
     requires(!damp::is_arithmetic_v<Rule>)
-[[nodiscard]] constexpr PIDResult<detail::plant_scalar_t<P>> pid(const P& plant, const Rule& rule, const Opts&... opts) {
-    return detail::pid_on_plant(plant, [&](const auto& sys) {
-        using Result = PIDResult<detail::plant_scalar_t<P>>;
+[[nodiscard]] constexpr detail::pid_plant_result_t<P, Opts...> pid(const P& plant, const Rule& rule, const Opts&... opts) {
+    return detail::pid_on_plant(
+        plant,
+        [&](const auto& sys) {
+        using Result = detail::pid_result_t<detail::plant_scalar_t<P>, detail::NoPoint, Opts...>;
         if (const DesignStatus st = detail::plant_status(sys, sys.Ts, detail::Domain::plant); st != DesignStatus::ok) {
             return detail::refused<Result>(st);
         }
         return Result{detail::pid_of(detail::SampledPlant{sys}, sys.Ts, rule, opts...)};
-    });
+    },
+        opts...
+    );
 }
 
 /**
- * @brief Tunes a PID by LoopShape, PolePlacement, or Poles on a continuous transfer function, deployed at Ts.
+ * @brief Tunes a PID by `LoopShape`, `PolePlacement`, or `Poles` on a continuous transfer function, deployed at Ts.
  *
  * This is the continuous state-space overload for a transfer function. `LoopShape` takes any proper
  * transfer function with a pole, through its controllable realization. `PolePlacement` takes
@@ -937,16 +1250,21 @@ template<PlantModel P, typename Rule, typename... Opts>
  *
  * @param tf Continuous plant transfer function num(s)/den(s).
  * @param Ts Controller sample period [s], finite and positive.
- * @param rule Tuning rule, LoopShape, PolePlacement, or Poles.
+ * @param rule Tuning rule, `LoopShape`, `PolePlacement`, or `Poles`.
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return Design result (@ref PIDResult) holding the gains, initial limits, and sample period Ts.
  *
  * @par Errors
+ * - `non_finite_model`: a coefficient is not finite.
  * - `invalid_parameter`: a transfer function whose leading denominator coefficient is 0.
  */
 template<size_t NN, size_t ND, typename T, typename Rule, typename... Opts>
-[[nodiscard]] constexpr PIDResult<T> pid(const TransferFunction<NN, ND, T>& tf, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
-    return detail::pid_of(tf, Ts, rule, opts...);
+[[nodiscard]] constexpr detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>
+pid(const TransferFunction<NN, ND, T>& tf, damp::type_identity_t<T> Ts, const Rule& rule, const Opts&... opts) {
+    if (!detail::all_finite(tf.num) || !detail::all_finite(tf.den)) {
+        return detail::refused<detail::pid_result_t<T, detail::pid_model_point_t<T, Opts...>, Opts...>>(DesignStatus::non_finite_model);
+    }
+    return detail::pid_about(detail::pid_of(tf, Ts, rule, opts...), detail::pid_model_point<T>(opts...));
 }
 
 /**
@@ -971,11 +1289,11 @@ template<size_t NN, size_t ND, typename T, typename Rule, typename... Opts>
  * @note Compare with MATLAB®'s c2d(pid(Kp, Ki, Kd, Tf), Ts) (matlab::pid, matlab::c2d).
  */
 template<typename T, typename... Opts>
-[[nodiscard]] constexpr PIDResult<T> pid(const Parallel<T>& gains, damp::type_identity_t<T> Ts, const Opts&... opts) {
-    detail::check_pid_options<true, Opts...>();
+[[nodiscard]] constexpr detail::pid_result_t<T, detail::NoPoint, Opts...> pid(const Parallel<T>& gains, damp::type_identity_t<T> Ts, const Opts&... opts) {
+    detail::check_pid_options<detail::PidGains::given, Opts...>();
     return detail::pid_with(
         Ts,
-        [&](const detail::PIDOptions<T>& /*o*/) { return detail::tuned(PIDGains<T>{.Kp = gains.Kp, .Ki = gains.Ki, .Kd = gains.Kd}); },
+        [&](const detail::PIDOptions<T>& /*o*/) { return detail::pid_gains_tuning(gains); },
         opts...
     );
 }
@@ -1002,17 +1320,11 @@ template<typename T, typename... Opts>
  * @note Compare with MATLAB®'s c2d(pidstd(Kp, Ti, Td), Ts) (matlab::pidstd, matlab::c2d).
  */
 template<typename T, typename... Opts>
-[[nodiscard]] constexpr PIDResult<T> pid(const Standard<T>& gains, damp::type_identity_t<T> Ts, const Opts&... opts) {
-    detail::check_pid_options<true, Opts...>();
+[[nodiscard]] constexpr detail::pid_result_t<T, detail::NoPoint, Opts...> pid(const Standard<T>& gains, damp::type_identity_t<T> Ts, const Opts&... opts) {
+    detail::check_pid_options<detail::PidGains::given, Opts...>();
     return detail::pid_with(
         Ts,
-        [&](const detail::PIDOptions<T>& /*o*/) {
-        if (!damp::finite_non_negative(gains.Ti) || !damp::finite_non_negative(gains.Td) || !damp::isfinite(gains.Kp)) {
-            return detail::pid_invalid<T>();
-        }
-        const T Ki = (gains.Ti > T{0}) ? (gains.Kp / gains.Ti) : T{0};
-        return detail::tuned(PIDGains<T>{.Kp = gains.Kp, .Ki = Ki, .Kd = gains.Kp * gains.Td});
-    },
+        [&](const detail::PIDOptions<T>& /*o*/) { return detail::pid_gains_tuning(gains); },
         opts...
     );
 }

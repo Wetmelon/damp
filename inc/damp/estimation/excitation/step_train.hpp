@@ -20,26 +20,26 @@ namespace damp {
 namespace design {
 
 /**
- * @struct StepTrainConfig
+ * @struct StepTrainSpec
  * @brief Sets a step train's two levels, how long each is held, and how many cycles it runs.
  *
- * One cycle is `+amplitude` for `hold_s`, then `-amplitude` for `hold_s`. The train lasts
- * `2 * cycles * hold_s`.
+ * One cycle is `+amplitude` for `hold`, then `-amplitude` for `hold`. The train lasts
+ * `2 * cycles * hold`.
  *
  * @tparam T Scalar type
  */
 template<typename T = double>
-struct StepTrainConfig {
-    T      amplitude{T{1}};             ///< Level A of the command, which alternates between +A and −A [units of u], finite and > 0 (default 1)
-    T      hold_s{static_cast<T>(0.1)}; ///< Time each level is held [s], finite and > 0 (default 0.1)
-    size_t cycles{1};                   ///< Number of cycles, each one +A then −A, ≥ 1 (default 1)
+struct StepTrainSpec {
+    T      amplitude{T{1}};           ///< Level A of the command, which alternates between +A and −A [units of u], finite and > 0 (default 1)
+    T      hold{static_cast<T>(0.1)}; ///< Time each level is held [s], finite and > 0 (default 0.1)
+    size_t cycles{1};                 ///< Number of cycles, each one +A then −A, ≥ 1 (default 1)
 
-    /** @brief True when every field is in its range. */
+    /** @brief Returns true when every field is in its range. */
     [[nodiscard]] constexpr bool valid() const {
         if (!damp::finite_positive(amplitude)) {
             return false;
         }
-        if (!damp::finite_positive(hold_s)) {
+        if (!damp::finite_positive(hold)) {
             return false;
         }
         if (cycles == 0) {
@@ -85,26 +85,29 @@ struct [[nodiscard]] StepTrainResult {
  * cycles. Use it to excite a plant with repeated steps in both directions. Deploy the result as
  * `StepTrain excitation{res.as<float>()}`, and call `step()` once per tick until `done()`.
  *
+ * The signal is about 0: add it to the command that holds the plant at its operating point,
+ * `u = u_op + excitation.step()`, and keep the sum inside the actuator's limits.
+ *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kTrain = design::step_train({.amplitude = 0.5, .hold_s = 0.2, .cycles = 4}, kTs);
+ * constexpr auto kTrain = design::step_train({.amplitude = 0.5, .hold = 0.2, .cycles = 4}, kTs);
  * static constinit StepTrain excitation{kTrain.as<float>()}; // StepTrain<float>
- * // each tick, until excitation.done(): u = excitation.step();
+ * // each tick, until excitation.done(): u = u_op + excitation.step();
  * @endcode
  *
- * @param config Level, hold time, and number of cycles.
+ * @param spec Level, hold time, and number of cycles.
  * @param Ts     Sample period of `step()` [s], finite and ≥ 0. At 0 (the default) `step()` does not advance: evaluate the signal with `step(t)`.
- * @return Design result (@ref StepTrainResult) holding the configuration, Ts, and the status.
+ * @return Design result (@ref StepTrainResult) holding the spec, Ts, and the status.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is negative or not finite.
- * - `invalid_parameter`: `amplitude` or `hold_s` is not finite and positive, or `cycles` is 0.
+ * - `invalid_parameter`: `amplitude` or `hold` is not finite and positive, or `cycles` is 0.
  */
 template<typename T = double>
-[[nodiscard]] constexpr StepTrainResult<T>
-step_train(const StepTrainConfig<T>& config, T Ts = T{0}) {
-    StepTrainResult<T> result{.config = config, .Ts = Ts};
-    return detail::set_status(result, detail::checked_status(damp::finite_non_negative(Ts), config.valid()));
+constexpr StepTrainResult<T>
+step_train(const StepTrainSpec<T>& spec, T Ts = T{0}) {
+    StepTrainResult<T> result{.spec = spec, .Ts = Ts};
+    return detail::set_status(result, detail::checked_status(damp::finite_non_negative(Ts), spec.valid()));
 }
 
 } // namespace design
@@ -118,9 +121,9 @@ step_train(const StepTrainConfig<T>& config, T Ts = T{0}) {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kTrain = design::step_train({.amplitude = 0.5, .hold_s = 0.2, .cycles = 4}, kTs);
+ * constexpr auto kTrain = design::step_train({.amplitude = 0.5, .hold = 0.2, .cycles = 4}, kTs);
  * static constinit StepTrain excitation{kTrain.as<float>()}; // StepTrain<float>
- * // each tick, until excitation.done(): u = excitation.step();
+ * // each tick, until excitation.done(): u = u_op + excitation.step();
  * @endcode
  *
  * @tparam T Scalar type (float for embedded deployment)
@@ -160,8 +163,8 @@ public:
             return T{0};
         }
 
-        const auto segment = static_cast<size_t>(damp::floor(tc * inv_hold_)); // t/hold_s, by 1/hold_s formed at construction
-        return (segment % 2u == 0u) ? config_.amplitude : -config_.amplitude;
+        const auto segment = static_cast<size_t>(damp::floor(tc * inv_hold_)); // t/hold, by 1/hold formed at construction
+        return (segment % 2u == 0u) ? spec_.amplitude : -spec_.amplitude;
     }
 
     /** @brief Returns the step train's value at the internal time, and advances that time by Ts. */

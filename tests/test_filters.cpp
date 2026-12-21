@@ -184,6 +184,14 @@ TEST_SUITE("Filter Design") {
         CHECK(static_cast<double>(first.tf.den[1]) == doctest::Approx(-2.0 / 3.0).epsilon(1e-5));
     }
 
+    TEST_CASE("Padé delays default to double with Ts as without it") {
+        //! Braces in both slots leave nothing to deduce the scalar from: it is the default, double, as every design's.
+        static_assert(damp::is_same_v<decltype(design::pade_delay_1st({.delay = 0.01}, {0.001})), design::TransferFunctionResult<2, 2, double>>);
+        static_assert(damp::is_same_v<decltype(design::pade_delay_2nd({.delay = 0.01}, {0.001})), design::TransferFunctionResult<3, 3, double>>);
+        static_assert(damp::is_same_v<decltype(design::pade_delay_1st({.delay = 0.01})), design::TransferFunctionResult<2, 2, double>>);
+        CHECK(design::pade_delay_1st({.delay = 0.01}, {0.001}).success);
+    }
+
     TEST_CASE("Continuous first-order low-pass TF is 1/(τs+1)") {
         constexpr double fc = 10.0;
         constexpr auto   tf = design::lowpass_1st<double>(design::CutoffSpec{.cutoff = fc}).tf;
@@ -480,7 +488,7 @@ TEST_SUITE("Runtime Filters") {
         // coefficients made b0 ≈ 1, i.e. a near-passthrough; this guards against
         // regressing to that.)
         CHECK(output > 0.0f);
-        CHECK(output == doctest::Approx(coeffs.b[0]));
+        CHECK(output == doctest::Approx(coeffs.sections[0].b0));
         CHECK(output < 0.01f); // nowhere near settled yet
 
         // Let it settle
@@ -561,6 +569,30 @@ TEST_SUITE("Runtime Filters") {
         CHECK(d.delay_samples() == 3); // nothing changed
     }
 
+    TEST_CASE("Delay takes its delay at construction, in samples or as a time") {
+        static constinit Delay<16, float> line{3};
+        static constinit Delay<16, float> same{3e-3, 1e-3};
+        static_assert(Delay<16, double>{15}.delay_samples() == 15);
+        static_assert(Delay<4, double>{0}.delay_samples() == 0);
+        static_assert(Delay<16, float>{4.5e-3f, 0.5e-3f}.delay_samples() == 9); // float: 9 samples
+        CHECK(line.delay_samples() == 3);
+        CHECK(same.delay_samples() == 3);
+        CHECK(line.step(1.0f) == 0.0f);
+        CHECK(line.step(0.0f) == 0.0f);
+        CHECK(line.step(0.0f) == 0.0f);
+        CHECK(line.step(0.0f) == 1.0f);
+
+        // At run time a delay it cannot hold is refused as set_delay refuses it: the default stays
+        volatile size_t        too_long = 16;
+        const Delay<16, float> past{static_cast<size_t>(too_long)};
+        CHECK(past.delay_samples() == 1);
+        volatile double         half = 3.5e-3;
+        const Delay<16, double> fraction{static_cast<double>(half), 1e-3};
+        CHECK(fraction.delay_samples() == 1);
+        const Delay<1, double> none{static_cast<size_t>(too_long)};
+        CHECK(none.delay_samples() == 0);
+    }
+
     TEST_CASE("Delay keeps its samples when the delay changes") {
         Delay<5, double> d;
         CHECK(d.set_delay(1));
@@ -603,7 +635,7 @@ TEST_SUITE("Discrete designer guards") {
         for (const float ratio : {3e-5F, 1e-5F, 1e-6F}) { // fc/fs
             CAPTURE(ratio);
             CHECK(design::lowpass_2nd({.cutoff = ratio / ts}, ts).status == design::DesignStatus::invalid_parameter);
-            CHECK(design::lowpass_sections<4>({.cutoff = ratio / ts}, ts).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::lowpass<4>({.cutoff = ratio / ts}, ts).status == design::DesignStatus::invalid_parameter);
         }
         CHECK(design::lowpass_1st({.cutoff = 1e-9F / ts}, ts).status == design::DesignStatus::invalid_parameter);
         for (const double ratio : {1e-5, 1e-6}) {
@@ -690,12 +722,12 @@ TEST_SUITE("Discrete designer guards") {
 
         //! The first-order high-pass, whose a1 rounded to −1, and the runtimes that skipped as()'s test.
         CHECK(design::highpass_1st<float>({.cutoff = 1e-9F / ts}, ts).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::highpass_sections<3, float>({.cutoff = 1e-5F / ts}, ts).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::highpass<3, float>({.cutoff = 1e-5F / ts}, ts).status == design::DesignStatus::invalid_parameter);
         FirstOrderSection<float> washout;
         CHECK_FALSE(washout.set_gains(design::highpass_1st<double>({.cutoff = 1e-9 / tsd}, tsd)));
         CHECK_FALSE(washout.valid());
         BiquadCascade<2, float> cascade;
-        CHECK_FALSE(cascade.set_gains(design::highpass_sections<4, double>({.cutoff = 1e-5 / tsd}, tsd)));
+        CHECK_FALSE(cascade.set_gains(design::highpass<4, double>({.cutoff = 1e-5 / tsd}, tsd)));
         const Biquad<double> wide{design::highpass_2nd<double>({.cutoff = 1e-5 / tsd}, tsd)};
         Biquad<float>        narrow{wide};
         CHECK_FALSE(narrow.valid());
@@ -763,83 +795,68 @@ TEST_SUITE("Discrete designer guards") {
         CHECK(nyq.b0 == doctest::Approx(0.0));
     }
 
-    TEST_CASE("design::lowpass<3/4> in float is stable with unit DC gain at fc/fs = 0.01") {
-        //! The impulse-response (Prony) fit returned |p| = 1.02 for lowpass<4, float>(10, 1e-3) with success.
-        const auto f3 = design::lowpass<3>({.cutoff = 10.0f}, 1e-3f);
-        const auto f4 = design::lowpass<4>({.cutoff = 10.0f}, 1e-3f);
+    TEST_CASE("design::lowpass in float holds the poles one direct form lost, with unit DC gain (#551)") {
+        //! One difference equation of order 3 or 4 in float was refused at lowpass<4>(1 Hz or 499 Hz, 1 kHz) and
+        //! lowpass<3>(0.1 Hz, 1 kHz), and wandered 1 % about its DC gain at 10 Hz. Its sections hold each pole pair.
+        const auto settled = [](auto filter) {
+            float y = 0.0F;
+            for (int k = 0; k < 400000; ++k) {
+                y = filter.step(0.7F);
+            }
+            return static_cast<double>(y);
+        };
+        const auto f3 = design::lowpass<3>({.cutoff = 10.0F}, 1e-3F);
+        const auto f4 = design::lowpass<4>({.cutoff = 10.0F}, 1e-3F);
         REQUIRE(f3.success);
         REQUIRE(f4.success);
-        //! The float numerator moved 20 % per tap with compiler flags; (1 + z⁻¹)^N pins Σb = 1 + Σa.
-        //! Summed in double: 1 + Σa nearly cancels, and in float -ffast-math's summation order alone moves it.
-        const auto dc_gain = [](const auto& r) {
-            double num = 0.0;
-            double den = 1.0;
-            for (const float b : r.b) {
-                num += static_cast<double>(b);
-            }
-            for (const float a : r.a) {
-                den += static_cast<double>(a);
-            }
-            return num / den;
-        };
-        CHECK(dc_gain(f3) == doctest::Approx(1.0).epsilon(1e-5));
-        CHECK(dc_gain(f4) == doctest::Approx(1.0).epsilon(1e-5));
-        CHECK(static_cast<double>(f4.b[1]) == doctest::Approx(4.0 * static_cast<double>(f4.b[0])).epsilon(1e-6));
-        CHECK(static_cast<double>(f4.b[2]) == doctest::Approx(6.0 * static_cast<double>(f4.b[0])).epsilon(1e-6));
-
-        LowPass<3, float> lp3{f3};
-        LowPass<4, float> lp4{f4};
-        float             y3 = 0.0f;
-        float             y4 = 0.0f;
-        for (int k = 0; k < 4000; ++k) {
-            y3 = lp3.step(1.0f);
-            y4 = lp4.step(1.0f);
+        CHECK(settled(LowPass{f3}) == doctest::Approx(0.7).epsilon(1e-6));
+        CHECK(settled(LowPass{f4}) == doctest::Approx(0.7).epsilon(1e-6));
+        for (const auto& r : {design::lowpass<4>({.cutoff = 1.0F}, 1e-3F), design::lowpass<4>({.cutoff = 499.0F}, 1e-3F), design::lowpass<4>({.cutoff = 1.0}, 1e-3).as<float>()}) {
+            REQUIRE(r.success);
+            CHECK(LowPass{r}.valid());
         }
-        // Direct form I in float wanders about 1 % around the DC gain at this pole radius.
-        CHECK(damp::abs(y3 - 1.0f) < 0.03f);
-        CHECK(damp::abs(y4 - 1.0f) < 0.03f);
+        CHECK(settled(LowPass{design::lowpass<3>({.cutoff = 0.1F}, 1e-3F)}) == doctest::Approx(0.7).epsilon(1e-6));
+        CHECK(settled(LowPass<4, float>{design::lowpass<4>({.cutoff = 1.0}, 1e-3)}) == doctest::Approx(0.7).epsilon(1e-6));
 
-        const auto d4 = design::lowpass<4>({.cutoff = 10.0}, 1e-3);
-        REQUIRE(d4.success);
-        double num = 0.0;
-        double den = 1.0;
-        for (size_t i = 0; i < 5; ++i) {
-            num += d4.b[i];
-        }
-        for (size_t i = 0; i < 4; ++i) {
-            den += d4.a[i];
-        }
-        CHECK(num / den == doctest::Approx(1.0).epsilon(1e-9));
-    }
-
-    TEST_CASE("design::lowpass refuses a direct form whose rounded poles leave the unit circle") {
-        //! lowpass<4, float>(1, 1e-3), (499, 1e-3) and lowpass<3, float>(0.1, 1e-3) reported success and diverged.
-        CHECK(design::lowpass<4>({.cutoff = 1.0f}, 1e-3f).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::lowpass<4>({.cutoff = 499.0f}, 1e-3f).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::lowpass<3>({.cutoff = 0.1f}, 1e-3f).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::lowpass<4>({.cutoff = 1.0}, 1e-3).success); // double holds these poles
-        CHECK(design::lowpass<4>({.cutoff = 499.0}, 1e-3).success);
-
-        //! Nor does one designed in double deploy in float there: it ran, and diverged.
-        constexpr auto low = design::lowpass<4>({.cutoff = 1.0}, 1e-3);
+        //! Where float loses a section's poles, the design is refused, made in float or converted, as lowpass_2nd's is.
+        CHECK(design::lowpass<4>({.cutoff = 1e-5F / 1e-3F}, 1e-3F).status == design::DesignStatus::invalid_parameter);
+        constexpr auto low = design::lowpass<4>({.cutoff = 1e-5 / 1e-3}, 1e-3);
+        REQUIRE(low.success); // double holds these poles
         CHECK(low.as<float>().status == design::DesignStatus::invalid_parameter);
         CHECK_FALSE(LowPass<4, float>{low}.valid());
         LowPass<4, float> held{design::lowpass<4>({.cutoff = 50.0}, 1e-3)};
         CHECK_FALSE(held.set_gains(low));
         CHECK(held.valid());
+    }
 
-        //! Where float holds the poles, the numerator keeps unit DC gain on the rounded ones: 1.31 as cast.
-        const auto f4 = design::lowpass<4>({.cutoff = 5.0}, 1e-3).as<float>();
-        REQUIRE(f4.success);
-        double num = 0.0;
-        double den = 1.0;
-        for (const float b : f4.b) {
-            num += static_cast<double>(b);
+    TEST_CASE("design::lowpass is the Butterworth's sections, any order, and its model is of order N") {
+        const auto lp = design::lowpass<5>({.cutoff = 30.0}, 1e-3);
+        REQUIRE(lp.success);
+        // The first-order section first, then the pairs from the lowest Q to the highest: Qₖ = 1 / (2 sin((2k − 1)π / 2N)).
+        const auto                                         first = design::lowpass_1st({.cutoff = 30.0}, 1e-3);
+        const damp::array<design::BiquadResult<double>, 3> sos{
+            design::BiquadResult<double>{.b0 = first.b0, .b1 = first.b1, .a1 = first.a1},
+            design::lowpass_2nd({.cutoff = 30.0, .Q = 1.0 / (2.0 * std::sin(3.0 * std::numbers::pi / 10.0))}, 1e-3),
+            design::lowpass_2nd({.cutoff = 30.0, .Q = 1.0 / (2.0 * std::sin(std::numbers::pi / 10.0))}, 1e-3),
+        };
+        for (size_t i = 0; i < 3; ++i) {
+            CHECK(lp.sections[i].a1 == doctest::Approx(sos[i].a1).epsilon(1e-12));
+            CHECK(lp.sections[i].a2 == doctest::Approx(sos[i].a2).epsilon(1e-12));
+            CHECK(lp.sections[i].b0 == doctest::Approx(sos[i].b0).epsilon(1e-12));
         }
-        for (const float a : f4.a) {
-            den += static_cast<double>(a);
+        const StateSpace<5, 1, 1, double> sys = lp.to_state_space(); // one state for the first-order section
+        CHECK(sys.Ts == 1e-3);
+        LowPass       f{lp};
+        BiquadCascade cascade{lp}; // a cascade runs the same sections
+        ColVec<5>     x{};
+        for (int k = 0; k < 60; ++k) {
+            const double u = (k < 30) ? 1.0 : -0.5;
+            const double y = (sys.C * x + sys.D * ColVec{u})(0, 0);
+            const double out = f.step(u);
+            CHECK(out == doctest::Approx(y).epsilon(1e-9));
+            CHECK(out == doctest::Approx(cascade.step(u)).epsilon(1e-12)); // the same sections
+            x = (sys.A * x) + (sys.B * ColVec{u});
         }
-        CHECK(num / den == doctest::Approx(1.0).epsilon(1e-5));
     }
 
     TEST_CASE("Padé delays refuse T_delay = 0 or non-finite as invalid_parameter") {
@@ -853,10 +870,12 @@ TEST_SUITE("Discrete designer guards") {
         CHECK(design::lowpass<1>({.cutoff = 0.0}, 0.001).status == design::DesignStatus::invalid_parameter);
         CHECK(design::lowpass<2>({.cutoff = 600.0}, 0.001).status == design::DesignStatus::invalid_parameter);
         CHECK(design::lowpass<3>({.cutoff = 10.0}, 0.0).status == design::DesignStatus::invalid_sample_time);
-        // Third order: unit DC gain, Σb / (1 + Σa) = 1.
+        // Third order: unit DC gain, each section's b_dc / a_dc = 1.
         const auto r3 = design::lowpass<3>({.cutoff = 20.0}, 0.001);
         REQUIRE(r3.success);
-        CHECK((r3.b[0] + r3.b[1] + r3.b[2] + r3.b[3]) / (1.0 + r3.a[0] + r3.a[1] + r3.a[2]) == doctest::Approx(1.0).epsilon(1e-9));
+        for (const auto& c : r3.sections) {
+            CHECK(c.b_dc / c.a_dc == doctest::Approx(1.0).epsilon(1e-9));
+        }
     }
 
     TEST_CASE_TEMPLATE("design::lowpass<N> is the continuous design by prewarped Tustin", T, float, double) {
@@ -894,12 +913,12 @@ void check_filter_contract(const Res& res, const Res& redesign) {
     REQUIRE(res.success);
     REQUIRE(redesign.success);
     using Runtime = decltype([](const Res& r) {
-        if constexpr (requires { r.sections; }) {
+        if constexpr (requires { LowPass{r}; }) {
+            return LowPass{r};
+        } else if constexpr (requires { r.sections; }) {
             return BiquadCascade{r};
         } else if constexpr (requires { r.n_taps; }) {
             return FirFilter{r};
-        } else if constexpr (requires { r.a; }) {
-            return LowPass{r};
         } else if constexpr (requires { r.b2; }) {
             return Biquad{r};
         } else {
@@ -914,7 +933,11 @@ void check_filter_contract(const Res& res, const Res& redesign) {
     Runtime same{f.gains()};
     for (int k = 0; k < 20; ++k) {
         const T x = damp::sin(static_cast<T>(0.7) * static_cast<T>(k));
-        CHECK(near(f.step(x), same.step(x)));
+        const T y = f.step(x);
+        CHECK(near(y, same.step(x)));
+        if constexpr (requires { f.last_output(); }) { // an IIR runtime's; a FIR holds no output
+            CHECK(f.last_output() == y);
+        }
     }
 
     Res failed{res};
@@ -934,6 +957,8 @@ void check_filter_contract(const Res& res, const Res& redesign) {
 
     Runtime empty{};
     CHECK_FALSE(empty.valid());
+    CHECK(empty.step(T{1}) == T{0}); // as a refused design: one behavior for no design (#551)
+    CHECK(empty.step(T{1}) == T{0});
     CHECK(empty.set_gains(redesign));
     CHECK(empty.valid());
 
@@ -954,8 +979,9 @@ TEST_CASE_TEMPLATE("every filter runtime has valid(), gains(), sample_time() and
     const T Ts = static_cast<T>(1e-3);
     check_filter_contract(design::highpass_1st({.cutoff = T{5}}, Ts), design::lowpass_1st({.cutoff = T{50}}, Ts));
     check_filter_contract(design::notch({.center = T{50}, .Q = T{5}}, Ts), design::notch({.center = T{60}, .Q = T{5}}, Ts));
-    check_filter_contract(design::lowpass_sections<5>({.cutoff = T{50}}, Ts), design::highpass_sections<5>({.cutoff = T{50}}, Ts));
+    check_filter_contract<design::SecondOrderSectionsResult<3, T>>(design::lowpass<5>({.cutoff = T{50}}, Ts), design::highpass<5>({.cutoff = T{50}}, Ts)); // a cascade
     check_filter_contract(design::lowpass<3>({.cutoff = T{50}}, Ts), design::lowpass<3>({.cutoff = T{70}}, Ts));
+    check_filter_contract(design::lowpass<2>({.cutoff = T{50}}, Ts), design::lowpass<2>({.cutoff = T{70}}, Ts));
     check_filter_contract(design::fir<16>({.taps = 9, .cutoff = T{100}}, Ts), design::fir<16>({.taps = 9, .cutoff = T{50}}, Ts));
 }
 

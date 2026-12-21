@@ -477,11 +477,11 @@ TEST_SUITE("MeasuredDisturbance") {
     TEST_CASE("a non-finite B_d is refused, as a non-finite channel of a disturbance model is") {
         Matrix<2, 1> bad = kLoadOnX2;
         bad(1, 0) = runtime_nan();
-        CHECK(design::state_feedback(*kLags, kWeights, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{bad}).status == design::DesignStatus::bad_weights);
-        CHECK(design::state_feedback(kNoisyLags, kWeights, kNoise, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{bad}).status == design::DesignStatus::bad_weights);
-        CHECK(design::kalman(kNoisyLags, kNoise, design::MeasuredDisturbance{bad}).status == design::DesignStatus::bad_weights);
-        CHECK(design::mpc<10, 4>(kNoisyLags, both_weighed(), kNoise, design::InputDisturbance{.outputs = {1}, .walk = kLoadWalk}, design::MeasuredDisturbance{bad}).status == design::DesignStatus::bad_weights);
-        CHECK(design::mpc<10, 4>(*kLags, both_weighed(), design::TrackedOutputs{{1}}, design::MeasuredDisturbance{bad}).status == design::DesignStatus::bad_weights);
+        CHECK(design::state_feedback(*kLags, kWeights, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{bad}).status == design::DesignStatus::non_finite_model);
+        CHECK(design::state_feedback(kNoisyLags, kWeights, kNoise, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{bad}).status == design::DesignStatus::non_finite_model);
+        CHECK(design::kalman(kNoisyLags, kNoise, design::MeasuredDisturbance{bad}).status == design::DesignStatus::non_finite_model);
+        CHECK(design::mpc<10, 4>(kNoisyLags, both_weighed(), kNoise, design::InputDisturbance{.outputs = {1}, .walk = kLoadWalk}, design::MeasuredDisturbance{bad}).status == design::DesignStatus::non_finite_model);
+        CHECK(design::mpc<10, 4>(*kLags, both_weighed(), design::TrackedOutputs{{1}}, design::MeasuredDisturbance{bad}).status == design::DesignStatus::non_finite_model);
     }
 
     TEST_CASE("Law<kRes, T>::Tunable of a constexpr design with a measured disturbance runs on its constants as the runtime does") {
@@ -728,8 +728,8 @@ TEST_SUITE("MeasuredDisturbance") {
         static_assert(std::is_same_v<decltype(lqi_tg), const decltype(lqi.target)>);
         CHECK(same_target(lqi_tg, lqi.target));
         CHECK(same_map(lqi_tg.target_d, design::detail::steady_state_target(kLagsC, kTs, design::TrackedOutputs{{1}}, load, late).target_d)); // x₂ held at r = 0 under d
-        CHECK(design::detail::steady_state_target(kLagsC, kTs, design::IntegralAction{.Q = 10.0, .outputs = {2}}, load).status == design::DesignStatus::bad_output_lists);
-        CHECK(design::state_feedback(kLagsC, kTs, kWeights, design::IntegralAction{.Q = 10.0, .outputs = {2}}, load).status == design::DesignStatus::bad_output_lists);
+        CHECK(design::detail::steady_state_target(kLagsC, kTs, design::IntegralAction{.Q = 10.0, .outputs = {2}}, load).status == design::DesignStatus::bad_index_lists);
+        CHECK(design::state_feedback(kLagsC, kTs, kWeights, design::IntegralAction{.Q = 10.0, .outputs = {2}}, load).status == design::DesignStatus::bad_index_lists);
     }
 
     TEST_CASE("steady_state_target refuses what the designs refuse: an option twice, a disturbance model beside integrators, a bad list, a non-finite B_d") {
@@ -749,20 +749,20 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(design::detail::steady_state_target(*kLags, design::detail::Absent{}, design::TrackedOutputs{{0}}).target_y_ref == design::detail::steady_state_target(*kLags, design::TrackedOutputs{{0}}).target_y_ref);
 
         //! An output out of range or listed twice, as the LQR refuses it.
-        CHECK(design::detail::steady_state_target(*kLags, design::TrackedOutputs{{2}}).status == design::DesignStatus::bad_output_lists);
+        CHECK(design::detail::steady_state_target(*kLags, design::TrackedOutputs{{2}}).status == design::DesignStatus::bad_index_lists);
         constexpr StateSpace<2, 2, 2> two{.A = kLagsC.A, .B = Matrix<2, 2>::identity(), .C = Matrix<2, 2>::identity()}; // two listed: two inputs
-        CHECK(design::detail::steady_state_target(two, kTs, design::TrackedOutputs{{1, 1}}).status == design::DesignStatus::bad_output_lists);
-        CHECK(design::state_feedback(*kLags, kWeights, design::TrackedOutputs{{2}}).status == design::DesignStatus::bad_output_lists);
+        CHECK(design::detail::steady_state_target(two, kTs, design::TrackedOutputs{{1, 1}}).status == design::DesignStatus::bad_index_lists);
+        CHECK(design::state_feedback(*kLags, kWeights, design::TrackedOutputs{{2}}).status == design::DesignStatus::bad_index_lists);
 
         Matrix<2, 1> bad = kLoadOnX2;
         bad(1, 0) = runtime_nan();
         const design::MeasuredDisturbance nan{bad};
         const design::TrackedOutputs      held{{1}};
-        CHECK(design::detail::steady_state_target(*kLags, held, nan).status == design::DesignStatus::bad_weights);
-        CHECK(design::detail::steady_state_target(kNoisyLags, design::InputDisturbance{{1}}, nan).status == design::DesignStatus::bad_weights);
-        CHECK(design::detail::steady_state_target(kLagsC, kTs, held, nan).status == design::DesignStatus::bad_weights);
-        CHECK(design::detail::steady_state_target(kLagsC, kTs, held, nan, design::InputDelay<2>{0.15}, design::OutputDelay{0.04}).status == design::DesignStatus::bad_weights);
-        CHECK(design::state_feedback(*kLags, kWeights, held, nan).status == design::DesignStatus::bad_weights);
+        CHECK(design::detail::steady_state_target(*kLags, held, nan).status == design::DesignStatus::non_finite_model);
+        CHECK(design::detail::steady_state_target(kNoisyLags, design::InputDisturbance{{1}}, nan).status == design::DesignStatus::non_finite_model);
+        CHECK(design::detail::steady_state_target(kLagsC, kTs, held, nan).status == design::DesignStatus::non_finite_model);
+        CHECK(design::detail::steady_state_target(kLagsC, kTs, held, nan, design::InputDelay<2>{0.15}, design::OutputDelay{0.04}).status == design::DesignStatus::non_finite_model);
+        CHECK(design::state_feedback(*kLags, kWeights, held, nan).status == design::DesignStatus::non_finite_model);
         //! A sample time the plant refuses is refused first, as the designs refuse it.
         const design::MeasuredDisturbance load{kLoadOnX2C};
         const auto                        sf = design::state_feedback(kLagsC, 0.0, kWeights, held, load);

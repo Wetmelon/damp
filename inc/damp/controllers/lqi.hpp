@@ -9,7 +9,7 @@
  * @file lqi.hpp
  * @brief The linear-quadratic regulator with integral action: LQI, the StateFeedback of design::state_feedback with an IntegralAction, and LQIResult
  *
- * design::state_feedback(plant, [Ts,] LQRCost{.Q, .R, .N}, IntegralAction{.Q[, .outputs = {i, …}]}[, InputDelay<N>{θ}])
+ * design::state_feedback(plant, [Ts,] LQRCost{.Q, .R, .N}, IntegralAction{.Q[, .outputs = {i, …}][, .paired_inputs = {j, …}]}[, InputDelay<N>{θ}])
  * (state_feedback.hpp) → LQIResult → LQI; an IntegralAction that lists no outputs integrates every one.
  * The integrators are on the plant's outputs y = C·x + D·u, as MATLAB®'s lqi: every one, so the
  * plant's C names what y_ref holds, or the ones IntegralAction lists, in that order.
@@ -59,7 +59,8 @@ using LQIResult = StateFeedbackResult<NX, NU, T, NI, NY, NoEstimator, NI, NID>;
  *
  * `predict()` holds the integrators against the clamps on the command and on its move, and ξ stays
  * inside `IntegralAction::limits`. Call `back_calculate(u_sat)` before it where a stage after the
- * law clamps.
+ * law clamps. With several inputs, `IntegralAction::paired_inputs` pairs each integrator with
+ * one input, so a clamp holds its own integrator alone.
  *
  * With a `MeasuredDisturbance`, each form takes d before the measurement. The law feeds d forward
  * through the steady state that holds the integrated outputs at 0 under it, and the integrators

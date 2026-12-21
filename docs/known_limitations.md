@@ -50,7 +50,7 @@ During 0.x, a release may rename or change the API with no deprecation cycle (se
 - Readings with correlated noise that are taken at different samples and arrive together are weighted as independent.
 - After a restart, the readings taken before the first sample are not used. The estimate then differs from that of a Kalman filter started at the same state, and the difference decays with the filter's poles.
 - With an `InputDisturbance`, the input delay states hold `u + d`, so the window must estimate them. Their shift has no noise of its own, so the window weights it by `1/δ`, where `δ` is `√ε` times the scale of the window's noise.
-- This raises the condition number of the Hessian to about `1/√ε`, so `as<float>()` refuses such a design made in `double`. `CustomDisturbance{.Bd = B}`, a load on the plant itself, keeps the delay states out of the QP.
+- This lowers the pivots of the window's factor to about `√ε` of the Hessian's diagonal, so `as<float>()` refuses such a design made in `double`. `CustomDisturbance{.Bd = B}`, a load on the plant itself, keeps the delay states out of the QP.
 
 **Runtime cost:**
 
@@ -71,7 +71,7 @@ During 0.x, a release may rename or change the API with no deprecation cycle (se
 All laws share one contract ([guide](guide.md#limits-and-anti-windup)), with these gaps:
 
 - On a mode switch, `SwitchedController` starts a law that has no `track(u, r, y)` (a `SisoController` that is not a `SisoLaw`) from its reset state.
-- The disturbance estimate has a limit on an LQG or an MPC with a disturbance model, on an `MHE`, and on both DOBs: a `DisturbanceLimits` among the design's options, or `set_limits()` at run time (`limits().disturbance`). The estimates of `ESO` and `ADRCController` have none.
+- The disturbance estimate has a limit on an LQG, an MPC, or a filter (`design::kalman`, `design::observer`) with a disturbance model, on an `MHE`, and on both DOBs: a `DisturbanceLimits` among the design's options, or `set_limits()` at run time (`limits().disturbance`). The estimates of `ESO` and `ADRCController` have none.
 - The integral state of `STSMCController` holds against its `ActuatorLimits` and `ActuatorRateLimits`, but has no limit of its own.
 - A `DemandLimit` is a heuristic on the gain. It has no stability certificate while it binds.
 
@@ -138,11 +138,11 @@ The limit is the reading. A `float` near `y_op` has already lost about half an u
   - `MPCCost` and `Bounds` fail in the same way. Name their types there: `MPCCost<double, double>{.Qy = 1.0, .Rdu = 0.1}`. An `MPCCost` that does not deduce is refused with a message that says so. It has no deduction guide, because a guide reads the fields in order and not by name: it could not tell `.Rdu = 0.1` from `.Qy = 0.1`.
   - `OutputLimits` and `StateLimits` fail in the same way when an end is set to a `ColVec` declared outside the template. A `DemandLimit` whose ends are `float` literals stays `DemandLimit<M, double>`.
   - A field computed in the template (`diag(1.0, 2.0)`, `Matrix{{…}}`, `2.0 * q`, or a local `ColVec`) deduces, and so does an index list in braces. A field set directly to a `ColVec{…}` literal does not on clang.
-  - The types with deduction guides deduce: `KalmanNoise`, `LQRCost`, `Poles`, `ObserverPoles`, `ObserverGain`, `Gain`, `TerminalCost`, `ClassicalDOBSpec`, `PLLSpec`, `StateVariableFilterSpec`, `MeasuredDisturbance`, `StateSpace`, `InputDelay`, `OutputDelay`, and the disturbance models with their `.walk` (`CustomDisturbance` too). So do the lists `TrackedOutputs{0, 2}`, the `.outputs` of a disturbance model, `Harmonics`, and `InitialEstimate`, in one pair of braces or two.
+  - The types with deduction guides deduce: `KalmanNoise`, `LQRCost`, `Poles`, `ObserverPoles`, `ObserverGain`, `Gain`, `TerminalCost`, `DOBSpec`, `PLLSpec`, `StateVariableFilterSpec`, `MeasuredDisturbance`, `StateSpace`, `InputDelay`, `OutputDelay`, and the disturbance models with their `.walk` (`CustomDisturbance` too). So do the lists `TrackedOutputs{0, 2}`, the `.outputs` of a disturbance model, `Harmonics`, and `InitialEstimate`, in one pair of braces or two.
   - The guides of `CustomDisturbance` read its fields in order (`Bd`, `Cd`, `outputs`, `walk`), not by name. With two or more disturbances, a square `ND × ND` matrix right after `Bd` is the walk and any other shape is `Cd`, so `{.Bd = Bd, .walk = q}` deduces. With one disturbance, a `1 × 1` matrix there is `Cd` (the `D` of a SISO plant), and the walk is a scalar. A scalar walk deduces in every form. Name the type for a square `Cd` of two or more rows with neither a walk nor outputs, which only a design without a Kalman filter takes.
   - The guides of `LQRCost` also read `Q`, `R`, and `N` in order, and tell them apart by their shapes. A lone `.Q` or `.R` is square, so it sets both sizes, `NX = NU`. On a plant with as many states as inputs, `LQRCost{.R = R}` is therefore the cost with `Q` zero. On any other plant, give both or name the type: `LQRCost<3, 2>{.R = R}`.
   - `ActuatorLimits` and `ActuatorRateLimits` deduce everywhere on both compilers. Their ends are C arrays, so the braces give the count and the scalar, even in `ActuatorLimits{.upper = {kUpper, kUpper}}`.
-  - In a template on clang, name the type of the others: `IntegralAction<double>{.Q = 80.0}`, with a list its length too (`IntegralAction<double, double, 1>{.Q = 80.0, .outputs = {1}}`), and `DemandLimit<2, float>{…}`.
+  - In a template on clang, declare the others outside it and pass them in, which works with every field: `constexpr design::IntegralAction kIntegral{.Q = 80.0, .paired_inputs = {1}};`. Or name their types there: `IntegralAction<double>{.Q = 80.0}`, with a list of outputs its length too (`IntegralAction<double, double, 1>{.Q = 80.0, .outputs = {1}}`), and `DemandLimit<2, float>{…}`.
   - GCC deduces all of them.
 - **Clang 23 with `-ffast-math` on x86:** `float` `asin` and `acos` have errors up to `1.4e-6` near `|x| = 1`. Clang 19, and builds without fast-math, keep the documented `3.1e-7` and `4.8e-7`.
 - **Recursive filters, covariance in float:**
@@ -181,7 +181,7 @@ The limit is the reading. A `float` near `y_op` has already lost about half an u
 - **Steady-state target:** a law that holds `y_ref` through a target holds at most one output per input.
   - A design whose target would hold more does not compile. That is a `TrackedOutputs` or a disturbance model's `.outputs` longer than the number of inputs, or one that lists nothing on a plant with more outputs than inputs. MATLAB® takes the weighted least-squares compromise there, which holds none of them.
   - A regulator (an LQR or an MPC with no `TrackedOutputs` and no disturbance model) holds nothing at `y_ref` and needs no list, unless a `MeasuredDisturbance` makes it hold every output at 0.
-  - An MPC that holds every output takes `y_ref` in the plant's order. A full list in another order is refused (`bad_output_lists`).
+  - An MPC that holds every output takes `y_ref` in the plant's order. A full list in another order is refused (`bad_index_lists`).
   - An MPC or an LQG with a disturbance model always takes `y_ref`, on the model's outputs, and has no regulator form.
 - **MPC, the feedforward `x_ref`, `u_ref`:**
   - It is one point, not a preview. The plan carries it forward on the model over the horizon. A planned trajectory that leaves the model's path, such as a stop the plan has not reached yet, is seen one tick at a time.

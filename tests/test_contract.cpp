@@ -196,12 +196,15 @@ inline constexpr auto kPid = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, 
 inline constexpr auto kPidRaw = design::pid(design::Parallel{.Kp = 2.0, .Ki = 40.0, .Kd = 0.01}, 0.001, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});                                                               // T_f = 0, b = c = 1, T_t = 0: no member
 inline constexpr auto kIpd = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01, design::DerivativeFilter{.Tf = 0.02}, design::SetpointWeights{.b = 0.0, .c = 0.0}, design::AntiWindup{.tracking_time = 0.4}); // b = c = 0: no member
 inline constexpr auto kPiLoop = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
-inline constexpr auto kPiSlewed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-2.0}, .upper = {2.0}}); // 0.02 a tick
+inline constexpr auto kPidPoint = design::pid(StateSpace{.A = Matrix{{-2.0}}, .B = Matrix{{2.0}}, .C = Matrix{{1.0}}}, 0.01, design::LoopShape{.wc = 6.0}, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::OperatingPoint{.x = {0.5}, .u = {0.5}, .y = {0.5}}, design::Handover{.fade_time = 0.05}); // about a point, with a Handover (#475)
+inline constexpr auto kPiSlewed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-2.0}, .upper = {2.0}});                                                                                                    // 0.02 a tick
 inline constexpr auto kPr = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, design::Harmonics{{1, 5, 7}});
 inline constexpr auto kLeadLag = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3);
-inline constexpr auto kRepetitive = design::repetitive_binomial<2>({.w0 = 2.0 * kPi * 50.0, .gain = 0.5}, 1e-4);
+inline constexpr auto kPrFaded = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::Handover{.fade_time = 0.01}); // #522
+inline constexpr auto kLeadLagFaded = design::lead_lag({.K = 2.0, .z = 100.0, .p = 2.0 / 1e-3}, 1e-3, design::Handover{.fade_time = 0.01});                                                                   // its pole at z = 0 (#523)
+inline constexpr auto kRepetitive = design::repetitive({.w0 = 2.0 * kPi * 50.0, .gain = 0.5}, 1e-4, design::BinomialFilter{.half_width = 2});
 inline constexpr auto kSmc = design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01);
-inline constexpr auto kStsmc = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e-3);
+inline constexpr auto kStsmc = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, 1e-3);
 inline constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3);
 inline constexpr auto kEsc = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = 2.0 * kPi * 8.0}, 1e-3);
 inline constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, design::InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
@@ -241,7 +244,7 @@ static_assert(ram_ordered<kSmc> && retunes_as_its_runtime<kSmc> && Retunable<Law
 static_assert(ram_ordered<kStsmc> && retunes_as_its_runtime<kStsmc> && Retunable<Law<kStsmc, float>::Tunable>);
 static_assert(ram_ordered<kAdrc> && retunes_as_its_runtime<kAdrc> && Retunable<Law<kAdrc, float>::Tunable>);
 static_assert(ram_ordered<kEsc> && retunes_as_its_runtime<kEsc> && Retunable<Law<kEsc, float>::Tunable>);
-static_assert(ram_ordered<kRepetitive> && retunes_as_its_runtime<kRepetitive> && !Retunable<Law<kRepetitive, float>::Tunable>);
+static_assert(ram_ordered<kRepetitive> && retunes_as_its_runtime<kRepetitive> && Retunable<Law<kRepetitive, float>::Tunable>);
 static_assert(ram_ordered<kSmith> && retunes_as_its_runtime<kSmith> && !Retunable<Law<kSmith, float>::Tunable>);
 static_assert(Retunable<primary_t<Law<kSmith, float>::Tunable>> && Retunable<primary_t<Law<kSmith, float>::Dense>>);
 static_assert(!Retunable<primary_t<Law<kSmith, float>>>); // the primary's gains are the type's too
@@ -369,7 +372,7 @@ static_assert(damp::constructible_from<UKF, Cart, float, design::KalmanNoise<2, 
 static_assert(ReportsValidity<ESKF> && ReportsUpdateStatus<ESKF> && ResetsEstimate<ESKF, 6, float> && UpdatesInnovation<ESKF, 6, 3, float>);
 static_assert(damp::constructible_from<ESKF, design::ESKFResult<6, 3, float>>);
 static_assert(!RecursiveEstimator<ESKF, 6, 1, float>); // its shape: predict(F, dt), error_state()
-static_assert(requires(ESKF e) { e.reset(); });        // forgets the last status, as the other filters' reset()
+static_assert(requires(ESKF e) { e.reset(); });        // forgets the last status, δx and P kept: its reset after an injection is reset_error_state(G)
 static_assert(ReportsValidity<Attitude> && ReportsUpdateStatus<Attitude> && damp::constructible_from<Attitude, design::ESKFResult<6, 6, float>>);
 static_assert(ReportsValidity<Navigator> && ReportsUpdateStatus<Navigator> && damp::constructible_from<Navigator, design::ESKFResult<kInsErrorDim, kInsMeasDim, float>>);
 
@@ -397,13 +400,13 @@ static_assert(CarriesStatus<design::ParameterDriftMonitorResult<double>> && Carr
 // ---------------------------------------------------------------------------------------------
 // One return type per tick (#294): predict and update return nothing, what the last update did is
 // last_status(), and step returns the estimate it holds, by const reference (a scalar by value).
-// A ClassicalDOB's step returns its command u − d̂, as a law's does.
+// A DOB's step returns its command u − d̂, as a law's does.
 // ---------------------------------------------------------------------------------------------
 
 using C1 = ColVec<1, float>;
-static_assert(UpdatesInPlace<KF, ColVec<1, float>> && UpdatesInPlace<FixedGainObserver<2, 1, 1, float>, C1> && UpdatesInPlace<FixedGainObserver<2, 1, 1, float>, C1, C1>);
-static_assert(UpdatesInPlace<MHE<1, 1, 1, 4, float>, C1> && UpdatesInPlace<ESO<2, float>, C1>);
-static_assert(UpdatesInPlace<DOB<float>, float, float> && UpdatesInPlace<RLS<2, float>, ColVec<2, float>, float> && UpdatesInPlace<EncoderTracker<float>, SplitReal<float>, float>);
+static_assert(UpdatesInPlace<KF, ColVec<1, float>> && UpdatesInPlace<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>, C1> && UpdatesInPlace<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>, C1, C1>);
+static_assert(UpdatesInPlace<Mhe, C1> && UpdatesInPlace<ESO<2, float>, C1>);
+static_assert(UpdatesInPlace<InnovationDOB<float>, float, float> && UpdatesInPlace<RLS<2, float>, ColVec<2, float>, float> && UpdatesInPlace<EncoderTracker<float>, SplitReal<float>, float>);
 static_assert(UpdatesInPlace<FirstOrderPlantEstimator<float>, float, float> && UpdatesInPlace<ParameterDriftMonitor<float>, float>);
 static_assert(requires(Navigator n, const Vec3<float>& p, const Matrix<3, 3, float>& R) {
     requires std::is_void_v<decltype(n.update_position(p))> && std::is_void_v<decltype(n.update_velocity(p, R))> && std::is_void_v<decltype(n.update_zupt(R))>;
@@ -420,15 +423,15 @@ static_assert(StepsTo<ESKFOrientationFilter<float, 6>, const Quaternion<float>&,
 static_assert(!StepsTo<ESKFOrientationFilter<float, 6>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float>); // the local field has no default (#516)
 static_assert(StepsTo<ESKFOrientationFilter<float, 3>, const Quaternion<float>&, Vec3<float>, Vec3<float>, float>);
 static_assert(StepsTo<StateVariableFilter<2, float>, const damp::array<FilteredSignal<float>, 2>&, ColVec<2, float>>);
-static_assert(StepsTo<SinglePhasePLL<float>, float, float> && StepsTo<SinglePhasePLL<float>, float, float, float>);
-static_assert(StepsTo<ThreePhasePLL<float>, float, ColVec<3, float>> && StepsTo<DSOGIPLL<float>, float, AlphaBeta<float>>);
+static_assert(StepsTo<SinglePhasePLL<float>, TurnPhase<float>, float> && StepsTo<SinglePhasePLL<float>, TurnPhase<float>, float, float>); // θ̂ of its sample, in turns
+static_assert(StepsTo<ThreePhasePLL<float>, TurnPhase<float>, ColVec<3, float>> && StepsTo<DSOGIPLL<float>, TurnPhase<float>, AlphaBeta<float>>);
 static_assert(StepsTo<SOGIFLL<float>, float, float>);
-static_assert(StepsTo<ClassicalDOB<1, 2, 1, 2, float>, float, float, float>); // the command, as a law's step
-static_assert(StepsTo<RobustExactDifferentiator<float>, float, float>);       // ḟ, by value
+static_assert(StepsTo<DOB<1, 2, 1, 2, float>, float, float, float>); // the command, as a law's step
+static_assert(StepsTo<ExactDifferentiator<float>, float, float>);    // ḟ, by value
 
 // What a tick that is all step did with its sample: the PLLs, the SOGI-FLL and the differentiator.
 static_assert(ReportsUpdateStatus<SinglePhasePLL<float>> && ReportsUpdateStatus<ThreePhasePLL<float>> && ReportsUpdateStatus<DSOGIPLL<float>>);
-static_assert(ReportsUpdateStatus<SOGIFLL<float>> && ReportsUpdateStatus<RobustExactDifferentiator<float>>);
+static_assert(ReportsUpdateStatus<SOGIFLL<float>> && ReportsUpdateStatus<ExactDifferentiator<float>>);
 
 // The INS aiding helpers are the ESKF's measurement updates: they return nothing, the filter's
 // last_status() says whether the reading was taken.
@@ -733,9 +736,12 @@ TEST_SUITE("Runtime contract") {
         const double pid_raw = worst_of_three<kPidRaw, T>(by_r_y, n);
         const double ipd = worst_of_three<kIpd, T>(by_r_y, n);
         const double pi = worst_of_three<kPiLoop, T>(by_r_y, n);
+        const double pointed = worst_of_three<kPidPoint, T>(by_r_y, n);
         const double slewed = worst_of_three<kPiSlewed, T>(by_r_y, n); // its move limit binds on the reference's swings
         const double pr = worst_of_three<kPr, T>(by_r_y, n);
         const double lead_lag = worst_of_three<kLeadLag, T>(by_r_y, n);
+        const double pr_faded = worst_of_three<kPrFaded, T>(by_r_y, n);
+        const double lead_lag_faded = worst_of_three<kLeadLagFaded, T>(by_r_y, n);
         const double repetitive = worst_of_three<kRepetitive, T>(by_e, n);
         const double smc = worst_of_three<kSmc, T>(by_r_y, n);
         const double stsmc = worst_of_three<kStsmc, T>(by_r_y, n);
@@ -750,9 +756,12 @@ TEST_SUITE("Runtime contract") {
         CHECK(pid_raw <= tol);
         CHECK(ipd <= tol);
         CHECK(pi <= tol);
+        CHECK(pointed <= tol);
         CHECK(slewed <= tol);
         CHECK(pr <= tol);
         CHECK(lead_lag <= tol);
+        CHECK(pr_faded <= tol);
+        CHECK(lead_lag_faded <= tol);
         CHECK(repetitive <= tol);
         CHECK(smc <= tol);
         CHECK(stsmc <= tol);
@@ -766,8 +775,8 @@ TEST_SUITE("Runtime contract") {
 // The matrix families (#160): the LQ laws, the observers, the ESO and MPC. Law<kRes, T> holds the
 // nonzeros of the design's matrices as constants of the type, every product masked by its zeros
 // (detail::sparse_mul); ::Tunable holds the same nonzeros as members; ::Dense holds every entry. RAM is Law ≤ ::Tunable ≤ ::Dense. ::Tunable and ::Dense retune (an LQ law's
-// set_gains(K) and set_gains(res), an observer's set_gains(M) and set_gains(res), an ESO's
-// set_gains(res), an MPC's filter through its estimator), the Law never, and ::Tunable
+// set_gains(K) and set_gains(res), an observer's set_gains(M), refused on a Kalman design's, and
+// set_gains(res), an ESO's set_gains(res), an MPC's filter through its estimator), the Law never, and ::Tunable
 // refuses a gain that needs a nonzero where the design has an exact 0. An observer's three
 // spellings are the same for every kind of gain spec: a noise, poles, a gain given.
 // ---------------------------------------------------------------------------------------------
@@ -1142,17 +1151,21 @@ TEST_SUITE("Runtime contract") {
     }
 
     TEST_CASE("an observer's and an ESO's Law keep the design's zeros on a retune") {
+        // A Kalman design's filter reports the NIS, whose S follows the gain: it takes a redesign, never a gain alone.
         Law<kKalmanSpring, float>::Tunable kf;
-        Matrix<3, 1, float>                M = kf.gains();
+        const Matrix<3, 1, float>          M = kf.gains();
         CHECK(M(2, 0) == 0.0F); // the delay state's row
-        CHECK(kf.set_gains(M * 0.5F));
-        M(2, 0) = 0.25F;
-        CHECK(!kf.set_gains(M));
-        M(2, 0) = 0.0F;
-        M(0, 0) = damp::test::runtime_nan<float>();
-        CHECK(!kf.set_gains(M));
-        CHECK(static_cast<double>(kf.gains()(1, 0)) == doctest::Approx(0.5 * kKalmanSpring.M(1, 0)));
-        CHECK(kf.set_gains(design::kalman(kSpringDelayed, design::KalmanNoise{.Q = kQn * 9.0, .R = 1e-4})));
+        CHECK(!kf.set_gains(M * 0.5F));
+        const auto redesign = design::kalman(kSpringDelayed, design::KalmanNoise{.Q = kQn * 9.0, .R = 1e-4});
+        auto       unfit_kf = redesign;
+        unfit_kf.M(2, 0) = 0.25;
+        CHECK(!kf.set_gains(unfit_kf));
+        unfit_kf.M(2, 0) = 0.0;
+        unfit_kf.M(0, 0) = damp::test::runtime_nan<double>();
+        CHECK(!kf.set_gains(unfit_kf));
+        CHECK(kf.gains() == M); // nothing changed
+        CHECK(kf.set_gains(redesign));
+        CHECK(static_cast<double>(kf.gains()(1, 0)) == doctest::Approx(redesign.M(1, 0)).epsilon(1e-6));
         CHECK(kf.valid());
 
         Law<kEsoChain, float>::Tunable eso;
@@ -1212,7 +1225,7 @@ static_assert(ReportsLastUpdate<ParameterDriftMonitor<float>> && GainRetunable<P
 
 // The contract's names only (#259): no gain() beside gains() meaning another number, an action
 // governor's polyhedron its limits, and no get_ prefix.
-static_assert(!NamesGain<DOB<float>> && requires(const DOB<float>& d) { d.innovation_weight(); });
+static_assert(!NamesGain<InnovationDOB<float>> && requires(const InnovationDOB<float>& d) { d.innovation_weight(); });
 static_assert(!NamesGain<FirstOrderPlantEstimator<float>> && requires(const FirstOrderPlantEstimator<float>& e) { e.steady_state_gain(); });
 static_assert(HoldsLimits<ActionGovernor<2, 1, float>> && !SetsBounds<ActionGovernor<2, 1, float>>);
 static_assert(requires(const Delay<4, float>& d) {
@@ -1427,7 +1440,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(lqgi.step(T{1}, T{1}) == T{0});
         CHECK(lqg_dist.step(T{1}, T{1}) == T{0});
         CHECK(mpc.step(T{1}, T{1}) == T{0});
-        CHECK(mpc.last_qp_status() == design::QPStatus::Refused);
+        CHECK(mpc.last_qp_status() == QPStatus::Refused);
         CHECK_FALSE(typename Law<kKalmanSpring, T>::Dense{}.valid());
         CHECK_FALSE(typename Law<kPlacedSpring, T>::Dense{}.valid());
         CHECK_FALSE(typename Law<kEsoChain, T>::Dense{}.valid());

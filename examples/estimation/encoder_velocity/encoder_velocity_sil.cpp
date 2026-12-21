@@ -78,10 +78,10 @@ bool run_scenario(const Scenario& s) {
     // The estimators, all in float on the counts: the sketch's tracker, a finite difference of
     // the counts and that difference low-passed (the library's first-order low-pass), and
     // Levant's differentiator with the motion's acceleration bound
-    EncoderTracker            tracker{s.tracker.as<float>()};
-    LowPass                   lpf{design::lowpass<1>({.cutoff = static_cast<float>(1.0 / (two_pi * s.lpf_tau))}, Ts)};
-    RobustExactDifferentiator levant{design::exact_differentiator({.second_derivative = static_cast<float>(2.0 * s.amplitude * w * w * cpr)}, Ts)};
-    int64_t                   count_prev = counts(0.0);
+    EncoderTracker      tracker{s.tracker.as<float>()};
+    LowPass             lpf{design::lowpass<1>({.cutoff = static_cast<float>(1.0 / (two_pi * s.lpf_tau))}, Ts)};
+    ExactDifferentiator levant{design::exact_differentiator({.second_derivative = static_cast<float>(2.0 * s.amplitude * w * w * cpr)}, Ts)};
+    int64_t             count_prev = counts(0.0);
 
     std::vector<double> ts, p_true, p_enc, p_trk, p_lev;
     std::vector<double> v_true, v_lpf, v_trk, v_lev, e_lpf, e_trk, e_lev;
@@ -137,21 +137,21 @@ bool run_scenario(const Scenario& s) {
 
     const auto rms = [](double sum, std::size_t count) { return damp::sqrt(sum / static_cast<double>(count)); };
     fmt::print("--- {} ---\n", s.label);
-    fmt::print("  {:.0f} counts/turn ({:.2f}°/count), tracker at {:.0f} rad/s, motion {:.2f} turns at {:.2f} Hz, ~{:.2f} counts/sample peak\n", cpr, 360.0 / cpr, s.tracker.gains.bandwidth, s.amplitude, s.freq, s.amplitude * w * kTs * cpr);
+    fmt::print("  {:.0f} counts/turn ({:.2f}°/count), tracker at {:.0f} rad/s, motion {:.2f} turns at {:.2f} Hz, ~{:.2f} counts/sample peak\n", cpr, 360.0 / cpr, s.tracker.gains.natural_frequency, s.amplitude, s.freq, s.amplitude * w * kTs * cpr);
     fmt::print("  {:<26} {:>16} {:>18}\n", "estimator", "rms err [turns/s]", "near-reversal");
     fmt::print("  {:<26} {:>16.4f} {:>18.4f}\n", "raw finite difference", rms(fd_err.sum, n), rms(fd_err.reversal, n_rev));
     fmt::print("  {:<26} {:>16.4f} {:>18.4f}\n", "low-passed difference", rms(lpf_err.sum, n), rms(lpf_err.reversal, n_rev));
     fmt::print("  {:<26} {:>16.4f} {:>18.4f}\n", "EncoderTracker", rms(trk_err.sum, n), rms(trk_err.reversal, n_rev));
     fmt::print("  {:<26} {:>16.4f} {:>18.4f}\n", "Levant differentiator", rms(lev_err.sum, n), rms(lev_err.reversal, n_rev));
 
-    // What the design promises: the speed estimate is the shaft's through H(s) = ω_bw²/(s + ω_bw)².
+    // What the design promises: the speed estimate is the shaft's through H(s) = ω_n²/(s + ω_n)².
     // On a sinusoid at ω that leaves an error of |1 − H(jω)| of the speed, rms over the swing.
-    const double bw = s.tracker.gains.bandwidth;
+    const double bw = s.tracker.gains.natural_frequency;
     const double den = (bw * bw + w * w) * (bw * bw + w * w);
     const double h_re = (bw * bw * (bw * bw - w * w)) / den;
     const double h_im = (-2.0 * bw * bw * bw * w) / den;
     const double lag_rms = damp::hypot(1.0 - h_re, h_im) * s.amplitude * w / damp::sqrt(2.0);
-    fmt::print("  The tracker's lag alone (its design's ω_bw²/(s + ω_bw)² at {:.2f} Hz): {:.4f} turns/s rms\n", s.freq, lag_rms);
+    fmt::print("  The tracker's lag alone (its design's ω_n²/(s + ω_n)² at {:.2f} Hz): {:.4f} turns/s rms\n", s.freq, lag_rms);
 
     using namespace plotlypp;
     const auto rev_idx = static_cast<std::ptrdiff_t>((1.0 / (4.0 * s.freq)) / kTs);

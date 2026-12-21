@@ -338,7 +338,11 @@ private:
 namespace detail {
 
 /** @brief The options design::pr takes. An IntegralAction is an LQ design's: check_siso_options refuses it with its own message. */
-using pr_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::AntiWindup, kind::Harmonics>;
+using pr_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::AntiWindup, kind::Harmonics, kind::Handover>;
+
+/** @brief Whether design::pr's options @p Opts take a Handover: its result and its law hold the fade. */
+template<typename... Opts>
+inline constexpr bool pr_handover = option_count<kind::Handover, Opts...> > 0;
 
 /** @brief The resonators a PR design's options give: as many as a Harmonics lists, else 1. */
 template<typename... Opts>
@@ -405,13 +409,19 @@ template<size_t NH, typename... Opts>
  *   guards against the resonators winding up in an open loop or a fault.
  * - `Harmonics`: gives one resonator per listed order (`PRResult::harmonics`), and the spec's gains
  *   are the fundamental's.
+ * - `Handover`: after a `track(u, r, y)`, the first command is `u` clamped into the actuator
+ *   limits, and the mismatch with the law's own decays by `exp(−Ts/fade_time)` each tick. A
+ *   resonator holds no constant, so without it a constant `u` comes back short by about
+ *   @f$(\omega_0 T_s)^2 u@f$. With a `u` at the resonance, the first command is the last sample
+ *   tracked, and the fade takes the step to the next one.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `invalid_parameter`: a gain or tracking time is out of domain, a `Harmonics` order is 0,
  *   orders are duplicated or not strictly increasing, a resonant frequency reaches or exceeds the
- *   Nyquist limit `π/Ts`, a resonator coefficient overflows at `Ts`, a limit is not a box, or the
- *   resonant limits do not contain 0. A refused design has zero gains.
+ *   Nyquist limit `π/Ts`, a resonator coefficient overflows at `Ts`, a limit is not a box, the
+ *   resonant limits do not contain 0, or a `Handover`'s `fade_time` is not finite and positive. A
+ *   refused design has zero gains.
  *
  * @par Algorithm
  * Each resonant section is
@@ -448,6 +458,12 @@ template<typename T = double, typename... Opts>
         .limits = {.actuator = detail::siso_actuator_limits_of<T>(opts...), .actuator_rate = detail::siso_actuator_rate_limits_of<T>(opts...), .resonant = windup.limits},
         .Ts = Ts,
     };
+    if constexpr (detail::pr_handover<Opts...>) {
+        out.fade_time = static_cast<T>(detail::the<kind::Handover>(opts...).fade_time); // finite_positive in T too: a double that underflows a float is refused
+        if (!damp::finite_positive(out.fade_time)) {
+            return detail::refused<Result>(DesignStatus::invalid_parameter);
+        }
+    }
     const PRGains<T>& g = out.gains;
     if (!out.limits.valid() || !detail::pr_bank_coefficients(g.Kp, g.Ki, g.w0, g.wc, g.tracking_time, Ts, out.harmonics)) {
         return detail::refused<Result>(DesignStatus::invalid_parameter);
@@ -487,6 +503,12 @@ template<typename T = double, typename... Opts>
  * after a `back_calculate`, or the u a `track` handed over from. After construction and `reset()`
  * it is from 0.
  *
+ * @par Handover
+ * With a `design::Handover{.fade_time}` among the design's options, the first `step` after a
+ * `track` is the input tracked, clamped into the actuator limits, and the mismatch with the law's
+ * own command decays by `exp(−Ts/fade_time)` each tick. The resonators take it as a feedforward,
+ * not as a clamp. Without one the law holds nothing for it and adds no work to the tick.
+ *
  * @par Changing gains, frequency, and limits
  * They take effect at the next tick. A retune keeps each resonator's output and its increment, so
  * the command does not jump. Each setter returns false and changes nothing for a value out of its
@@ -511,10 +533,9 @@ template<typename T = double, typename... Opts>
  * | gains(), set_gains(g) | the gains in force (`design::PRGains`); changes them at run time |
  * | set_frequency(w0) | changes the resonant frequency alone |
  * | limits(), set_limits(lim) | the limits on the command, its move, and the resonant terms (`design::PRLimits`); changes them at run time |
- * | actuator_move() | the limits on one tick's move |
  * | resonant(), harmonics() | the sum of the resonant terms in the last command; the order of each resonator |
  * | last_command(), sample_time() | the last command; the sample period |
- * | valid(), reset() | whether the law runs; clears the resonators and the last command |
+ * | valid(), reset() | whether the law runs; clears the resonators, the last command, and a handover's mismatch |
  *
  * @par Algorithm
  * Each resonator is
@@ -576,6 +597,9 @@ public:
             detail::refuse_failed_design(design::DesignStatus::invalid_sample_time);
         }
         valid_ = result.success && damp::finite_positive(result.Ts) && admits(result.limits) && take(result.gains, result.Ts, result.harmonics);
+        if constexpr (kHO && kHeld) {
+            k_.set.fade = detail::fade_decay(result.Ts, result.fade_time);
+        }
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a gain out of its domain, a limit that is not a box, or resonant limits without 0
         }
@@ -584,23 +608,21 @@ public:
     /** @brief Copies a law, with its live state, from another scalar or from a `Law<kRes, T>`. */
     template<typename U, typename G>
         requires kHeld
-    constexpr explicit PRController(const PRController<U, NH, G>& o)
+    constexpr explicit PRController(const PRController<U, NH, G, Parts>& o)
         : cmd_(o.cmd_, static_cast<T>(o.sample_time())),
-          res_lim_(detail::held_or_off<ResonantLimit>(o.limits().resonant.template as<T>())) {
+          res_lim_(detail::held_or_off<ResonantLimit>(damp::as<T>(o.limits().resonant))) {
         for (size_t i = 0; i < NH; ++i) {
             res_[i] = detail::PRResonator<T>(o.res_[i]);
         }
-        valid_ = o.valid_ && admits(o.limits().template as<T>()) && take(o.gains().template as<T>(), static_cast<T>(o.sample_time()), o.harmonics());
+        valid_ = o.valid_ && admits(damp::as<T>(o.limits())) && take(damp::as<T>(o.gains()), static_cast<T>(o.sample_time()), o.harmonics());
+        if constexpr (kHO) {
+            k_.set.fade = static_cast<T>(o.k_->fade);
+            fade_.offset = static_cast<T>(o.fade_.offset);
+            fade_.pending = o.fade_.pending;
+        }
     }
 
-    /**
-     * @brief Returns whether the law has a design it runs.
-     *
-     * False when default-constructed, and when built from a design it refuses: `step()` then
-     * returns 0. `set_gains` alone does not make it valid, since the sample period and the
-     * resonators come from a design.
-     */
-    [[nodiscard]] constexpr bool valid() const { return valid_; }
+    // ---- the tick -----------------------------------------------------------------------
 
     /**
      * @brief Runs one tick on the error @p e and returns the command.
@@ -618,6 +640,9 @@ public:
             u += res_[i](e, k_->res[i]);
         }
         u += bound_resonant();
+        if constexpr (kHO) {
+            u = u + fade_.carried(u, k_->fade); // a feedforward to the resonators, not a clamp
+        }
         const T out = cmd_.emit(u);
         wind_back(out - u);
         return out;
@@ -640,7 +665,8 @@ public:
      * since it has zeros at `z = ±1`. The next `step` continues from the memory. For a @p u at the
      * resonance it returns that sine's next sample. For a constant @p u the first `step` falls
      * short of it by @f$\kappa\,(u - K_p e)@f$ with @f$\kappa \approx (\omega_0 T_s)^2@f$, then the
-     * resonance rings down at @f$\omega_c@f$.
+     * resonance rings down at @f$\omega_c@f$. With a `design::Handover` the first `step` is @p u
+     * clamped into the actuator limits instead, and the mismatch fades by `exp(−Ts/fade_time)` a tick.
      *
      * @param u The input applied to the plant
      * @param e The error, r − y
@@ -658,6 +684,9 @@ public:
             static_cast<void>(bound_resonant());
         }
         cmd_.hand_over(u);
+        if constexpr (kHO) {
+            fade_.hand_over(cmd_.saturate(u));
+        }
     }
 
     /** @brief Takes the place of `step(r, y)` while another source drives the plant, as `track(u, r - y)`. */
@@ -807,9 +836,12 @@ private:
      */
     [[nodiscard]] constexpr bool take(const design::PRGains<T>& g, T Ts, const damp::array<size_t, NH>& orders) {
         if constexpr (kHeld) {
-            const auto set = detail::pr_gain_set<kTracking, kResonantLimit, GainSet::siso>(g.Kp, g.Ki, g.w0, g.wc, g.tracking_time, Ts, orders);
+            auto set = detail::pr_gain_set<GainSet::parts, GainSet::siso>(g.Kp, g.Ki, g.w0, g.wc, g.tracking_time, Ts, orders);
             if (!set) {
                 return false;
+            }
+            if constexpr (kHO) {
+                set->fade = k_.set.fade; // the fade is the design's, not the gains'
             }
             k_.set = *set;
             return true;

@@ -34,7 +34,7 @@ namespace design {
  * @brief Holds the polytope G x ≤ h that `design::maximal_invariant_set` computed, and its status.
  *
  * The first `n_rows` rows of `G` and `h` are the set's facets. The unused entries of `h` hold the
- * unbounded sentinel (`design::unbounded_bound`), so a fixed-size QP can take all `NT_max` rows and
+ * unbounded sentinel (`unbounded_bound`), so a fixed-size QP can take all `NT_max` rows and
  * skip them.
  */
 template<size_t NT_max, size_t NX, size_t NG, typename T = double, size_t K_max = 32>
@@ -240,7 +240,7 @@ template<size_t NT_max, size_t NX, typename T>
  * A predictive controller can use it as its terminal set. `design::mpc` computes one itself when it is
  * given an `InvariantSet`. Call this function for a set of your own.
  *
- * A row with @f$ h_{0,i} \ge @f$ `design::unbounded_bound()`/4 is no limit, and is left out. A row of
+ * A row with @f$ h_{0,i} \ge @f$ `unbounded_bound()`/4 is no limit, and is left out. A row of
  * zeros is left out too, unless its offset is negative: then no state meets it.
  *
  * @code
@@ -265,7 +265,8 @@ template<size_t NT_max, size_t NX, typename T>
  *         them only when `success` is true: the rows of a failed design are not an invariant set.
  *
  * @par Errors
- * - `bad_weights`: an entry of `A`, `G0`, or `h0` is NaN or ±Inf.
+ * - `non_finite_model`: an entry of `A` is NaN or ±Inf.
+ * - `invalid_parameter`: an entry of `G0` or `h0` is NaN or ±Inf.
  * - `not_converged`: the limits leave no set with an interior, the set needs more than `NT_max`
  *   facets, or the iteration did not close in `K_max` steps.
  *
@@ -282,14 +283,17 @@ template<size_t NT_max, size_t NX, typename T>
  *      Application of Maximal Output Admissible Sets" (Gilbert & Tan, 1991)
  */
 template<size_t NT_max, size_t K_max = 32, size_t NX, size_t NG, typename T>
-[[nodiscard]] constexpr InvariantSetResult<NT_max, NX, NG, T, K_max>
+constexpr InvariantSetResult<NT_max, NX, NG, T, K_max>
 maximal_invariant_set(const Matrix<NX, NX, T>& A, const Matrix<NG, NX, T>& G0, const ColVec<NG, T>& h0) {
     using Result = InvariantSetResult<NT_max, NX, NG, T, K_max>;
     Result out{};
     detail::set_unbounded_offsets(out.h);
     // By its bits: under -ffinite-math-only the sentinel test below may read a NaN hᵢ as unbounded.
-    if (!detail::all_finite(A) || !detail::all_finite(G0) || !detail::all_finite(h0)) {
-        return detail::set_status(out, DesignStatus::bad_weights);
+    if (!detail::all_finite(A)) {
+        return detail::set_status(out, DesignStatus::non_finite_model);
+    }
+    if (!detail::all_finite(G0) || !detail::all_finite(h0)) {
+        return detail::set_status(out, DesignStatus::invalid_parameter); // a limit that is not finite
     }
 
     T g_scale{0}; // the largest live row of G₀ (‖·‖₁): a zero row is zero relative to it

@@ -32,6 +32,11 @@ constexpr auto kPidRate = pid_of(ActuatorRateLimits{.lower = {-50.0}, .upper = {
 constexpr auto kPidIntegral = pid_of(AntiWindup{.limits = {.lower = -0.5, .upper = 0.5}});
 constexpr auto kPidFilter = pid_of(DerivativeFilter{.Tf = 0.002});
 constexpr auto kPidWeights = pid_of(SetpointWeights{.b = 0.5, .c = 0.0});
+constexpr auto kPidHandover = pid_of(Handover{.fade_time = 0.1});
+// About a point: a plant's, LoopShape's gains of the bare one's structure (K_p, K_i, K_d, b = c = 1, no filter).
+constexpr auto kPidPoint = pid(StateSpace{.A = Matrix{{-2.0}}, .B = Matrix{{2.0}}, .C = Matrix{{1.0}}}, 0.001, LoopShape{.wc = 20.0}, OperatingPoint{.x = {1.0}, .u = {1.0}, .y = {1.0}});
+// About a step test's point: an FOPDT's, SIMC's gains of the bare one's structure.
+constexpr auto kPidModelPoint = pid(FOPDT{.K = 2.0, .L = 0.01, .tau = 0.1}, 0.001, SIMC{.tau_c = 0.02, .mode = PIDMode::PID}, OperatingPoint{.x = {}, .u = {1.0}, .y = {1.0}});
 
 constexpr auto pr_of(const auto&... opts) {
     return pr({.Kp = 1.0, .Ki = 50.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, opts...);
@@ -40,6 +45,7 @@ constexpr auto kPrBare = pr_of();
 constexpr auto kPrInput = pr_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});
 constexpr auto kPrRate = pr_of(ActuatorRateLimits{.lower = {-2e4}, .upper = {2e4}});
 constexpr auto kPrResonant = pr_of(AntiWindup{.limits = {.lower = -1.0, .upper = 1.0}});
+constexpr auto kPrHandover = pr_of(Handover{.fade_time = 0.01});
 
 constexpr auto lead_lag_of(const auto&... opts) {
     return lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3, opts...);
@@ -47,6 +53,13 @@ constexpr auto lead_lag_of(const auto&... opts) {
 constexpr auto kLeadLagBare = lead_lag_of();
 constexpr auto kLeadLagInput = lead_lag_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});
 constexpr auto kLeadLagRate = lead_lag_of(ActuatorRateLimits{.lower = {-10.0}, .upper = {10.0}});
+
+// A Handover only where the last section's pole is at z = 0 (p = 2/Ts): one such section, bare and with it.
+constexpr auto lead_lag_origin_of(const auto&... opts) {
+    return lead_lag({.K = 2.0, .z = 100.0, .p = 2.0 / 1e-3}, 1e-3, opts...);
+}
+constexpr auto kLeadLagOriginBare = lead_lag_origin_of();
+constexpr auto kLeadLagOriginHandover = lead_lag_origin_of(Handover{.fade_time = 0.01});
 
 constexpr auto smc_of(const auto&... opts) {
     return smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01, opts...);
@@ -56,7 +69,7 @@ constexpr auto kSmcInput = smc_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}
 constexpr auto kSmcRate = smc_of(ActuatorRateLimits{.lower = {-5.0}, .upper = {5.0}});
 
 constexpr auto stsmc_of(const auto&... opts) {
-    return stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e-3, opts...);
+    return stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, 1e-3, opts...);
 }
 constexpr auto kStsmcBare = stsmc_of();
 constexpr auto kStsmcInput = stsmc_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});
@@ -77,14 +90,15 @@ constexpr auto kEscInput = esc_of(0.0, ActuatorLimits{.lower = {0.0}, .upper = {
 constexpr auto kEscOperating = esc_of(0.0, OperatingPointLimits{.lower = {0.2}, .upper = {0.8}});
 constexpr auto kEscLowPass = esc_of(2.0 * kPi * 8.0);
 
-constexpr auto smith_of(double delay) {
-    return smith_predictor(FOPDT{.K = 1.5, .tau = 2.0}, 0.1, InputDelay<12>{delay}, SIMC{.tau_c = 1.0});
+constexpr auto smith_of(double delay, const auto&... opts) {
+    return smith_predictor(FOPDT{.K = 1.5, .tau = 2.0}, 0.1, InputDelay<12>{delay}, SIMC{.tau_c = 1.0}, opts...);
 }
-constexpr auto kSmithBare = smith_of(1.0);   // whole samples: no gain on the command before the switch
-constexpr auto kSmithStale = smith_of(1.05); // half a sample more: the stale gain is a term
+constexpr auto kSmithBare = smith_of(1.0);                                                   // whole samples: no gain on the command before the switch
+constexpr auto kSmithStale = smith_of(1.05);                                                 // half a sample more: the stale gain is a term
+constexpr auto kSmithPoint = smith_of(1.0, OperatingPoint{.x = {}, .u = {1.0}, .y = {1.0}}); // about the step test's point
 
 constexpr StateSpace<2, 1, 1> kCart{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
-constexpr LQRCost<2, 1>    kCost{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
+constexpr LQRCost<2, 1>       kCost{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
 
 constexpr auto lqr_of(const auto&... opts) {
     return state_feedback(kCart, 0.01, kCost, opts...);
@@ -97,7 +111,7 @@ constexpr auto kLqrHandover = lqr_of(Handover{.fade_time = 0.1});
 constexpr auto kLqrPoint = lqr_of(OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}}); // a point: x − x_op and u_op + δu
 
 constexpr auto kLqiBare = lqr_of(IntegralAction{.Q = 80.0, .reference_weight = 0.0}); // the integrators alone
-constexpr auto kLqiFeedforward = lqr_of(IntegralAction{.Q = 80.0});                    // y_ref's feedforward beside them
+constexpr auto kLqiFeedforward = lqr_of(IntegralAction{.Q = 80.0});                   // y_ref's feedforward beside them
 constexpr auto kLqiIntegral = lqr_of(IntegralAction{.Q = 80.0, .limits = {.lower = -1.0, .upper = 1.0}, .reference_weight = 0.0});
 constexpr auto kLqiPoint = lqr_of(IntegralAction{.Q = 80.0, .reference_weight = 0.0}, OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}, .y = {0.7}}); // and y_ref at the point
 
@@ -106,9 +120,9 @@ constexpr auto              kLqgBare = lqr_of(kNoise);
 constexpr auto              kLqgInput = lqr_of(kNoise, ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
 constexpr auto              kLqgPoint = lqr_of(kNoise, OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}}); // the filter's y − y_op and u − u_op
 
-constexpr auto                         kLqgDistBare = lqr_of(kNoise, InputDisturbance{.walk = 1.0});
-constexpr auto                         kLqgDistDisturbance = lqr_of(kNoise, InputDisturbance{.walk = 1.0}, DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
-constexpr auto                         kLqgDistPoint = lqr_of(kNoise, InputDisturbance{.walk = 1.0}, OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}, .y = {0.7}}); // the target's offset, the filter's anchor about the point
+constexpr auto kLqgDistBare = lqr_of(kNoise, InputDisturbance{.walk = 1.0});
+constexpr auto kLqgDistDisturbance = lqr_of(kNoise, InputDisturbance{.walk = 1.0}, DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
+constexpr auto kLqgDistPoint = lqr_of(kNoise, InputDisturbance{.walk = 1.0}, OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}, .y = {0.7}}); // the target's offset, the filter's anchor about the point
 
 // An MPC and an MHE (#227): a limit left out is no row of the QP, with no bound to form, no side to
 // scan and no clamp, and with no row at all the tick is the QP's unconstrained minimum.
@@ -160,77 +174,95 @@ constexpr auto                kInversePoint = output_inverse<3>(kLag, 0.01, kHel
 // ---- the ticks ------------------------------------------------------------------------------
 
 #define PFU_SISO(family, option, res)                                                          \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float r, float y) {      \
-        static constinit Law<res, float>::Tunable law;                                                   \
-        return law.step(r, y);                                                                  \
-    }                                                                                           \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float r, float y) { \
-        static constinit Law<res, float> law;                                         \
-        return law.step(r, y);                                                                  \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float r, float y) { \
+        static constinit Law<res, float>::Tunable law;                                         \
+        return law.step(r, y);                                                                 \
+    }                                                                                          \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float r, float y) {     \
+        static constinit Law<res, float> law;                                                  \
+        return law.step(r, y);                                                                 \
     }
 
-#define PFU_ESC(option, res)                                                    \
-    extern "C" [[gnu::flatten]] float pfu__esc__##option##__tunable(float j) {      \
-        static constinit Law<res, float>::Tunable law;                                   \
-        return law.step(j);                                                     \
-    }                                                                           \
-    extern "C" [[gnu::flatten]] float pfu__esc__##option##__law(float j) { \
-        static constinit Law<res, float> law;                         \
-        return law.step(j);                                                     \
+#define PFU_ESC(option, res)                                                   \
+    extern "C" [[gnu::flatten]] float pfu__esc__##option##__tunable(float j) { \
+        static constinit Law<res, float>::Tunable law;                         \
+        return law.step(j);                                                    \
+    }                                                                          \
+    extern "C" [[gnu::flatten]] float pfu__esc__##option##__law(float j) {     \
+        static constinit Law<res, float> law;                                  \
+        return law.step(j);                                                    \
     }
 
 #define PFU_STATE(family, option, res)                                                           \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float x0, float x1) {      \
-        static constinit Law<res, float>::Tunable law;                                                     \
-        return law.step(ColVec{x0, x1});                                                       \
-    }                                                                                             \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float x0, float x1) { \
-        static constinit Law<res, float> law;                                           \
-        return law.step(ColVec{x0, x1});                                                       \
-    }
-
-#define PFU_TRACKING(family, option, res)                                                                 \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float y_ref, float x0, float x1) {      \
-        static constinit Law<res, float>::Tunable law;                                                              \
-        return law.step(ColVec{y_ref}, ColVec{x0, x1});                                                     \
-    }                                                                                                      \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y_ref, float x0, float x1) { \
-        static constinit Law<res, float> law;                                                    \
-        return law.step(ColVec{y_ref}, ColVec{x0, x1});                                                     \
-    }
-
-#define PFU_OFFSET(family, option, res)                                                          \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float y_ref, float y) {        \
-        static constinit Law<res, float>::Tunable law;                                                     \
-        return law.step(ColVec{y_ref}, ColVec{y});                                                 \
-    }                                                                                             \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y_ref, float y) {   \
-        static constinit Law<res, float> law;                                           \
-        return law.step(ColVec{y_ref}, ColVec{y});                                                 \
-    }
-
-#define PFU_FEEDFORWARD(option, res)                                                                                       extern "C" [[gnu::flatten]] float pfu__feedforward__##option##__tunable(float x0, float x1, float n0, float n1) {            static constinit Law<res, float>::Tunable law;                                                                          return law.control(ColVec{x0, x1}, ColVec{n0, n1});                                                                 }                                                                                                                       extern "C" [[gnu::flatten]] float pfu__feedforward__##option##__law(float x0, float x1, float n0, float n1) {               static constinit Law<res, float> law;                                                                                   return law.control(ColVec{x0, x1}, ColVec{n0, n1});                                                                 }
-
-#define PFU_INVERSE(option, res)                                                                                extern "C" [[gnu::flatten]] float pfu__inverse__##option##__tunable(float y0, float y1, float y2) {            static constinit Law<res, float>::Tunable law;                                                             const auto p = law.step({ColVec{y0}, ColVec{y1}, ColVec{y2}});                                             return p.x(0) + p.x(1) + p.u(0);                                                                       }                                                                                                          extern "C" [[gnu::flatten]] float pfu__inverse__##option##__law(float y0, float y1, float y2) {                static constinit Law<res, float> law;                                                                      const auto p = law.step({ColVec{y0}, ColVec{y1}, ColVec{y2}});                                             return p.x(0) + p.x(1) + p.u(0);                                                                       }
-
-#define PFU_FILTERED(family, option, res)                                               \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float y) {        \
-        static constinit Law<res, float>::Tunable law;                                            \
-        return law.step(ColVec{y});                                                   \
-    }                                                                                    \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y) {   \
-        static constinit Law<res, float> law;                                  \
-        return law.step(ColVec{y});                                                   \
-    }
-
-#define PFU_ESTIMATOR(family, option, res)                                                       \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float y, float u) { \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float x0, float x1) { \
         static constinit Law<res, float>::Tunable law;                                           \
-        return law.step(ColVec{y}, ColVec{u})(0);                                                \
+        return law.step(ColVec{x0, x1});                                                         \
     }                                                                                            \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y, float u) {     \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float x0, float x1) {     \
         static constinit Law<res, float> law;                                                    \
-        return law.step(ColVec{y}, ColVec{u})(0);                                                \
+        return law.step(ColVec{x0, x1});                                                         \
+    }
+
+#define PFU_TRACKING(family, option, res)                                                                     \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float y_ref, float x0, float x1) { \
+        static constinit Law<res, float>::Tunable law;                                                        \
+        return law.step(ColVec{y_ref}, ColVec{x0, x1});                                                       \
+    }                                                                                                         \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y_ref, float x0, float x1) {     \
+        static constinit Law<res, float> law;                                                                 \
+        return law.step(ColVec{y_ref}, ColVec{x0, x1});                                                       \
+    }
+
+#define PFU_OFFSET(family, option, res)                                                            \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float y_ref, float y) { \
+        static constinit Law<res, float>::Tunable law;                                             \
+        return law.step(ColVec{y_ref}, ColVec{y});                                                 \
+    }                                                                                              \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y_ref, float y) {     \
+        static constinit Law<res, float> law;                                                      \
+        return law.step(ColVec{y_ref}, ColVec{y});                                                 \
+    }
+
+#define PFU_FEEDFORWARD(option, res)                                                                                  \
+    extern "C" [[gnu::flatten]] float pfu__feedforward__##option##__tunable(float x0, float x1, float n0, float n1) { \
+        static constinit Law<res, float>::Tunable law;                                                                \
+        return law.control(ColVec{x0, x1}, ColVec{n0, n1});                                                           \
+    }                                                                                                                 \
+    extern "C" [[gnu::flatten]] float pfu__feedforward__##option##__law(float x0, float x1, float n0, float n1) {     \
+        static constinit Law<res, float> law;                                                                         \
+        return law.control(ColVec{x0, x1}, ColVec{n0, n1});                                                           \
+    }
+
+#define PFU_INVERSE(option, res)                                                                        \
+    extern "C" [[gnu::flatten]] float pfu__inverse__##option##__tunable(float y0, float y1, float y2) { \
+        static constinit Law<res, float>::Tunable law;                                                  \
+        const auto                                p = law.step({ColVec{y0}, ColVec{y1}, ColVec{y2}});   \
+        return p.x(0) + p.x(1) + p.u(0);                                                                \
+    }                                                                                                   \
+    extern "C" [[gnu::flatten]] float pfu__inverse__##option##__law(float y0, float y1, float y2) {     \
+        static constinit Law<res, float> law;                                                           \
+        const auto                       p = law.step({ColVec{y0}, ColVec{y1}, ColVec{y2}});            \
+        return p.x(0) + p.x(1) + p.u(0);                                                                \
+    }
+
+#define PFU_FILTERED(family, option, res)                                             \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float y) { \
+        static constinit Law<res, float>::Tunable law;                                \
+        return law.step(ColVec{y});                                                   \
+    }                                                                                 \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y) {     \
+        static constinit Law<res, float> law;                                         \
+        return law.step(ColVec{y});                                                   \
+    }
+
+#define PFU_ESTIMATOR(family, option, res)                                                     \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float y, float u) { \
+        static constinit Law<res, float>::Tunable law;                                         \
+        return law.step(ColVec{y}, ColVec{u})(0);                                              \
+    }                                                                                          \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y, float u) {     \
+        static constinit Law<res, float> law;                                                  \
+        return law.step(ColVec{y}, ColVec{u})(0);                                              \
     }
 
 PFU_SISO(pid, bare, kPidBare)
@@ -239,15 +271,22 @@ PFU_SISO(pid, rate, kPidRate)
 PFU_SISO(pid, integral, kPidIntegral)
 PFU_SISO(pid, filter, kPidFilter)
 PFU_SISO(pid, weights, kPidWeights)
+PFU_SISO(pid, handover, kPidHandover)
+PFU_SISO(pid, point, kPidPoint)
+PFU_SISO(pid, model_point, kPidModelPoint)
 
 PFU_SISO(pr, bare, kPrBare)
 PFU_SISO(pr, input, kPrInput)
 PFU_SISO(pr, rate, kPrRate)
 PFU_SISO(pr, resonant, kPrResonant)
+PFU_SISO(pr, handover, kPrHandover)
 
 PFU_SISO(leadlag, bare, kLeadLagBare)
 PFU_SISO(leadlag, input, kLeadLagInput)
 PFU_SISO(leadlag, rate, kLeadLagRate)
+
+PFU_SISO(leadlagorigin, bare, kLeadLagOriginBare)
+PFU_SISO(leadlagorigin, handover, kLeadLagOriginHandover)
 
 PFU_SISO(smc, bare, kSmcBare)
 PFU_SISO(smc, input, kSmcInput)
@@ -268,6 +307,7 @@ PFU_ESC(lowpass, kEscLowPass)
 
 PFU_SISO(smith, bare, kSmithBare)
 PFU_SISO(smith, stale, kSmithStale)
+PFU_SISO(smith, point, kSmithPoint)
 
 PFU_STATE(lqr, bare, kLqrBare)
 PFU_STATE(lqr, input, kLqrInput)

@@ -21,7 +21,6 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
 #include "damp/design/linearization.hpp" // IWYU pragma: export (JacobianStep, and the linearization a trim feeds)
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
@@ -43,7 +42,7 @@ namespace damp::design {
  *
  * The other states are free, and the trim moves them from their `OperatingPoint` values, its
  * initial guess. Left out (or `FixedStates{}`), no state is fixed. An index that is out of range or
- * listed twice is refused with `DesignStatus::bad_weights`.
+ * listed twice is refused with `DesignStatus::bad_index_lists`.
  *
  * @tparam N Number of fixed state indices
  */
@@ -76,7 +75,7 @@ FixedStates(size_t (&&)[N]) -> FixedStates<N>;
  *
  * The other inputs are free, and the trim moves them from their `OperatingPoint` values, its
  * initial guess. Left out (or `FixedInputs{}`), no input is fixed. An index that is out of range or
- * listed twice is refused with `DesignStatus::bad_weights`.
+ * listed twice is refused with `DesignStatus::bad_index_lists`.
  *
  * @tparam N Number of fixed input indices
  */
@@ -431,7 +430,7 @@ constexpr TrimResult<NX, NU, NY, T> trim_solve(const F& f, const H& h, const Tri
     auto          J = sys.jacobian(x, u);
     ColVec<NE, T> s = sys.scale(J, x, u);
     if (!mat::all_of(r, finite) || !mat::all_of(s, finite)) {
-        return refused<Result>(DesignStatus::bad_weights); // the model is not finite at the guess
+        return refused<Result>(DesignStatus::non_finite_model); // the model is not finite at the guess
     }
     constexpr T   kMu0 = T{1} / T{32}; // √λ, Marquardt's λ₀ ≈ 10⁻³ relative to D
     ColVec<NE, T> D{};                 // Moré's scaling: each column's largest norm so far
@@ -674,12 +673,14 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
         using T = Sizes::scalar;
         constexpr bool kDynamics = Dynamics<F, NX, NU, T>;
         static_assert(kDynamics, "The model is ẋ = f(x, u): a function or callable that takes x and u as ColVecs and returns ẋ, a ColVec of x's size.");
-        constexpr bool kOutput = !kMeasured || requires(const H& h, const ColVec<NX, T>& x, const ColVec<NU, T>& u) { h(x, u); };
+        constexpr bool kContinuous = !DiscreteDynamics<F, NX, NU, T>;
+        static_assert(kContinuous, "design::trim takes a continuous model ẋ = f(x, u): this one is a discrete step xₖ₊₁ = f(xₖ, uₖ), as its sample_time() says.");
+        constexpr bool kOutput = Output != ModelOutput::measurement || requires(const H& h, const ColVec<NX, T>& x, const ColVec<NU, T>& u) { h(x, u); };
         static_assert(kOutput, "The second argument is the measurement y = h(x, u), a function or callable that takes x and u as ColVecs, or the first option.");
-        if constexpr (!kDynamics || !kOutput) {
+        if constexpr (!kDynamics || !kContinuous || !kOutput) {
             return TrimResult<NX, NU, 0, T>{};
         } else {
-            return trim_sized<NX, NU, T, kMeasured>(dynamics, output, opts...);
+            return trim_sized<NX, NU, T, Output>(dynamics, output, opts...);
         }
     }
 }
@@ -764,9 +765,9 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  * - `invalid_parameter`: an entry of the guess, the targets, or the `StateDerivative` is not finite,
  *   the `JacobianStep` is not finite and positive, or an entry of the `RestTolerance` is negative
  *   or not finite.
- * - `bad_weights`: the model or its Jacobian is not finite at the guess, or an index of `FixedStates`
- *   or `FixedInputs` is out of range or listed twice.
- * - `bad_output_lists`: an index of `TrackedOutputs` is out of range or listed twice.
+ * - `non_finite_model`: the model or its Jacobian is not finite at the guess.
+ * - `bad_index_lists`: an index of `FixedStates`, `FixedInputs`, or `TrackedOutputs` is out of range or
+ *   listed twice.
  * - `not_converged`: the residual of an equation is past the certificate's bound (Algorithm).
  *
  * @par Algorithm

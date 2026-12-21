@@ -134,6 +134,14 @@ constexpr auto                   kLqgiFarHand = design::state_feedback(kCart, kT
 constexpr auto                   kKfFar = design::kalman(kCart, kTs, kNoise, kFar);
 static_assert(kLqgFar.success && kLqgFarHand.success && kLqgRegFar.success && kLqgRegFarHand.success && kLqgDistFar.success && kLqgDistFarHand.success && kLqgiFar.success && kLqgiFarHand.success && kKfFar.success);
 
+// An InitialEstimate is absolute, as reset(x0) takes it: about kFar the hand-offset design's is its offset.
+constexpr design::InitialCovariance kStartP0{.P0 = Matrix{{0.5, 0.1}, {0.1, 0.25}}};
+constexpr auto                      kLqgDistFarStart = design::state_feedback(kCart, kTs, kWeights, kNoise, design::InputDisturbance{.walk = 1e-2}, kFar, design::InitialEstimate{4096.25, -0.5});
+constexpr auto                      kLqgDistFarStartHand = design::state_feedback(kCart, kTs, kWeights, kNoise, design::InputDisturbance{.walk = 1e-2}, design::InitialEstimate{0.25, -0.5});
+constexpr auto                      kKfFarStart = design::kalman(kCart, kTs, kNoise, kFar, design::InitialEstimate{4096.25, -0.5}, kStartP0);
+static_assert(kLqgDistFarStart.success && kLqgDistFarStartHand.success && kKfFarStart.success);
+static_assert(kKfFarStart.x0(0) == 0.25 && kKfFarStart.x0(1) == -0.5); // the design holds the offset from the point, formed once
+
 // The cart read through a gear, y = 0.3·x, at the far point: y_op is off the float grid, and the target for a
 // reference on y's grid is off x's, where kCart's (x_t = r) falls on it. A disturbance model's anchor is that target.
 constexpr StateSpace             kGeared{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{0.3, 0.0}}};
@@ -1111,6 +1119,91 @@ TEST_SUITE("Operating point designs") {
             law, hand, [](auto& l, float y, int k) { return l.step(ColVec{handed_over(4096.0f + (0.25f * static_cast<float>(k % 3))), 0.25f}, ColVec{2.125f}, ColVec{y}); },
             [](auto& l, float dy, int k) { return l.step(ColVec{handed_over(0.25f * static_cast<float>(k % 3)), 0.25f}, ColVec{0.125f}, ColVec{dy}); }
         );
+    }
+
+    TEST_CASE("An InitialEstimate about a point far from 0 is absolute: the law starts at x̂₀, reset() returns there, and the commands are the hand-offset law's, float") {
+        const auto             tracked = [](auto& l, float y, int) { return l.step(handed_over(4096.5f), ColVec{y}); };
+        const auto             tracked_hand = [](auto& l, float dy, int) { return l.step(handed_over(0.5f), ColVec{dy}); };
+        const ColVec<2, float> x0{4096.25f, -0.5f};
+        const ColVec<2, float> x_op = kFar.x.as<float>();
+        const auto             check = [&](auto& law, auto& hand) {
+            CHECK(within_ulps(law.state_estimate(), x0, 4.0f, 4096.0f));
+            CHECK(within_ulps(law.state_estimate(), ColVec<2, float>(hand.state_estimate() + x_op), 4.0f, 4096.0f));
+            check_far(law, hand, tracked, tracked_hand);
+            CHECK(!within_ulps(law.state_estimate(), x0, 4.0f, 4096.0f)); // the updates moved it
+            law.reset();
+            hand.reset();
+            CHECK(within_ulps(law.state_estimate(), x0, 4.0f, 4096.0f));
+            CHECK(within_ulps(law.disturbance_estimate(), ColVec<1, float>{}, 4.0f, 1.0f));
+            check_far(law, hand, tracked, tracked_hand); // from the start again, the same commands
+        };
+        {
+            Law<kLqgDistFarStart, float>     law;
+            Law<kLqgDistFarStartHand, float> hand;
+            check(law, hand);
+        }
+        {
+            Law<kLqgDistFarStart, float>::Tunable     law;
+            Law<kLqgDistFarStartHand, float>::Tunable hand;
+            check(law, hand);
+        }
+        {
+            Law<kLqgDistFarStart, float>::Dense     law{kLqgDistFarStart.as<float>()};
+            Law<kLqgDistFarStartHand, float>::Dense hand{kLqgDistFarStartHand.as<float>()};
+            check(law, hand);
+        }
+        // The recursive filter, on constants and on members: x̂₀ and P₀ at the start and after reset(), bit for bit.
+        const auto recursive = [&](auto& kf, const auto& fresh) {
+            CHECK(within_ulps(kf.state(), x0, 4.0f, 4096.0f));
+            CHECK(within_ulps(kf.covariance(), kStartP0.P0.as<float>(), 8.0f, 1.0f));
+            for (int k = 0; k < 50; ++k) {
+                kf.predict(ColVec{handed_over(2.0f)});
+                kf.update(ColVec{handed_over(4096.0f + (0.01f * static_cast<float>(k)))});
+            }
+            CHECK(!within_ulps(kf.covariance(), kStartP0.P0.as<float>(), 8.0f, 1.0f));
+            kf.reset();
+            CHECK(kf.state() == fresh.state());
+            CHECK(kf.covariance_factor() == fresh.covariance_factor());
+        };
+        {
+            Law<kKfFarStart, float>::Recursive kf;
+            const decltype(kf)                 fresh;
+            recursive(kf, fresh);
+        }
+        {
+            KalmanFilter       kf{kKfFarStart.as<float>()};
+            const decltype(kf) fresh{kKfFarStart.as<float>()};
+            recursive(kf, fresh);
+        }
+        // An entry that is not finite is refused, about a point or not.
+        const double nan = runtime_nan();
+        CHECK(design::state_feedback(kCart, kTs, kWeights, kNoise, kFar, design::InitialEstimate{{4096.0, nan}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::state_feedback(kCart, kTs, kWeights, kNoise, design::InputDisturbance{.walk = 1e-2}, design::InitialEstimate{{0.0, 0.0, nan}}).status == design::DesignStatus::invalid_parameter);
+    }
+
+    TEST_CASE("set_operating_point leaves an InitialEstimate's start where it is: reset() returns to x̂₀, absolute, on a filter that holds it as members (#555)") {
+        const ColVec<2, double>          x0{4096.25, -0.5};
+        constexpr design::OperatingPoint kMoved{.x = {4000.0, 0.0}, .u = {1.5}, .y = {4000.0}};
+        const auto                       check = [&](auto& f) {
+            CHECK(f.set_operating_point(kMoved));
+            f.reset();
+            CHECK(within_ulps(f.state_estimate(), x0, 4.0, 4096.0));
+        };
+        Law<kLqgDistFarStart, double>::Tunable tunable;
+        check(tunable.estimator);
+        Law<kLqgDistFarStart, double>::Dense dense{kLqgDistFarStart};
+        check(dense.estimator);
+        FixedGainObserver observer{design::kalman(kCart, kTs, kNoise, kFar, design::InitialEstimate{4096.25, -0.5})};
+        check(observer);
+        KalmanFilter kf{kKfFarStart};
+        CHECK(kf.set_operating_point(kMoved));
+        kf.reset();
+        CHECK(within_ulps(kf.state(), x0, 4.0, 4096.0));
+        // Without an InitialEstimate the filter starts from the point, wherever it is now.
+        FixedGainObserver at_point{design::kalman(kCart, kTs, kNoise, kFar)};
+        CHECK(at_point.set_operating_point(kMoved));
+        at_point.reset();
+        CHECK(within_ulps(at_point.state_estimate(), kMoved.x, 4.0, 4096.0));
     }
 
     TEST_CASE("A target folded into a gain on r is the move from a point far from 0, under fast-math too: an LQR and an LQI with a DemandLimit, float, the Law and ::Dense (#391)") {

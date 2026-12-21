@@ -162,18 +162,30 @@ constexpr void mul_linear(Poly& poly, size_t degree, C root) {
 // ============================================================================
 
 /**
- * @brief Zero-pole-gain (ZPK) representation of a SISO LTI system
+ * @brief Holds a SISO model as its zeros, poles, and gain, k·∏(s − zᵢ)/∏(s − pⱼ).
  *
  * Represents the factored transfer function
  * @f[
  *   H(s) = k \frac{\prod_{i} (s - z_i)}{\prod_{j} (s - p_j)}
  * @f]
  * with zeros @f$z_i@f$, poles @f$p_j@f$, and scalar gain @f$k@f$. The same form
- * holds in @f$z@f$ for discrete models (caller tracks the domain; no @c Ts field).
+ * holds in @f$z@f$ for a discrete model: there is no `Ts`, so you keep track of the domain.
  * A real model has its zeros and its poles each closed under conjugation; the conversions to
  * TF and SS assume it.
  *
- * MATLAB® equivalent: `zpk(z, p, k)`.
+ * The braces give the sizes and the scalar: a real root is written as it is, a complex one as a
+ * `damp::complex`, and a model without zeros leaves `.zeros` out. One list may hold both, in float
+ * or in double. The zeros and the poles share one scalar: a float root and a double one do not
+ * deduce, as a `Matrix` literal's entries do not. Roots already in arrays deduce too,
+ * `ZPK{.poles = other.poles}`.
+ *
+ * @code
+ * constexpr ZPK lead{.zeros = {-2.0}, .poles = {-10.0}, .gain = 5.0};                       // ZPK<1, 1>
+ * constexpr ZPK pair{.poles = {damp::complex{-1.0, 2.0}, damp::complex{-1.0, -2.0}}};      // ZPK<0, 2>
+ * constexpr ZPK lag3{.poles = {damp::complex{-1.0, 2.0}, damp::complex{-1.0, -2.0}, -3.0}}; // ZPK<0, 3>
+ * @endcode
+ *
+ * @note Compare with MATLAB®'s zpk(z, p, k).
  *
  * @tparam Nz   Number of zeros
  * @tparam Np   Number of poles
@@ -185,12 +197,6 @@ struct ZPK {
     damp::array<damp::complex<T>, Nz> zeros{}; ///< Zeros of the transfer function, closed under conjugation
     damp::array<damp::complex<T>, Np> poles{}; ///< Poles of the transfer function, closed under conjugation
     T                                 gain{1}; ///< Gain k of the monic factored form
-
-    /** @brief Holds the outcome of `cancel_matching()`: the model and how many pairs it cancelled. */
-    struct [[nodiscard]] CancelResult {
-        ZPK    zpk{};          ///< The model, its remaining zeros and poles first and each cancelled pair after them as an equal zero and pole
-        size_t n_cancelled{0}; ///< Number of pole-zero pairs cancelled
-    };
 
     /** @brief The same model in the scalar @p U. */
     template<typename U>
@@ -299,130 +305,147 @@ struct ZPK {
         }
         return h->real();
     }
-
-    /**
-     * @brief Cancel matching pole-zero pairs within tolerance (SISO minreal on factors)
-     *
-     * Greedy one-to-one matching: each zero cancels at most one pole with
-     * @f$ |z-p| \le \mathrm{tol} \cdot \max(|z|, |p|) + 4 (N_z + N_p)\,\epsilon R @f$,
-     * R the largest root magnitude of the model. Both terms scale with the frequency unit, so
-     * the test is invariant to it. The first is relative to the pair, so two distinct slow
-     * roots are not cancelled just for being small; the second is the roundoff of roots
-     * computed from a model of size R, so a computed common factor at the origin (a zero at
-     * 1e-17 against a pole at 0) cancels. Survivors are compacted to the front of the arrays;
-     * each cancelled value is re-appended as an identical @f$ z = p @f$ pair so
-     * to_transfer_function remains algebraically equivalent (common factors),
-     * while @c n_cancelled reports how many pairs were cancelled.
-     *
-     * Gain is unchanged (cancelled monic factors contribute 1).
-     *
-     * @note Compare with MATLAB®'s minreal on a zpk model (factored form only;
-     *       does not perform SS uncontrollable/unobservable reduction).
-     * @param tol Relative match tolerance (default √eps). The computed roots of a simple common
-     *            factor agree far closer than that; those of a k-fold factor spread by about the
-     *            k-th root of ε of their magnitude, so a double or triple factor needs a tol above
-     *            that spread (∛eps or more), at the risk of cancelling distinct roots as close
-     * @return @ref CancelResult
-     */
-    [[nodiscard]] constexpr CancelResult cancel_matching(T tol = damp::sqrt(eps<T>())) const {
-        CancelResult out{};
-        out.zpk.gain = gain;
-
-        damp::array<bool, Nz>                              z_gone{};
-        damp::array<bool, Np>                              p_gone{};
-        damp::array<damp::complex<T>, (Nz < Np ? Nz : Np)> cancelled{};
-        size_t                                             n_cancel = 0;
-
-        T largest = T{0}; // R: the model's scale, for the roundoff floor of computed roots
-        for (size_t i = 0; i < Nz; ++i) {
-            largest = damp::max(largest, damp::abs(zeros[i]));
-        }
-        for (size_t j = 0; j < Np; ++j) {
-            largest = damp::max(largest, damp::abs(poles[j]));
-        }
-        const T roundoff = static_cast<T>(Nz + Np) * T{4} * eps<T>() * largest;
-
-        for (size_t i = 0; i < Nz; ++i) {
-            for (size_t j = 0; j < Np; ++j) {
-                if (z_gone[i] || p_gone[j]) {
-                    continue;
-                }
-                const T zm = damp::abs(zeros[i]);
-                const T pm = damp::abs(poles[j]);
-                if (damp::abs(zeros[i] - poles[j]) <= (tol * ((zm > pm) ? zm : pm)) + roundoff) {
-                    z_gone[i] = true;
-                    p_gone[j] = true;
-                    cancelled[n_cancel] = zeros[i];
-                    ++n_cancel;
-                    break;
-                }
-            }
-        }
-
-        size_t zi = 0;
-        size_t pi = 0;
-        for (size_t i = 0; i < Nz; ++i) {
-            if (!z_gone[i]) {
-                out.zpk.zeros[zi++] = zeros[i];
-            }
-        }
-        for (size_t j = 0; j < Np; ++j) {
-            if (!p_gone[j]) {
-                out.zpk.poles[pi++] = poles[j];
-            }
-        }
-        for (size_t c = 0; c < n_cancel; ++c) {
-            if (zi < Nz) {
-                out.zpk.zeros[zi++] = cancelled[c];
-            }
-            if (pi < Np) {
-                out.zpk.poles[pi++] = cancelled[c];
-            }
-        }
-
-        out.n_cancelled = n_cancel;
-        return out;
-    }
-
-    /**
-     * @brief Factored minreal: same as @ref cancel_matching but returns only the ZPK
-     * @note Compare with MATLAB®'s minreal(zpk_sys).
-     */
-    [[nodiscard]] constexpr ZPK minreal(T tol = damp::sqrt(eps<T>())) const {
-        return cancel_matching(tol).zpk;
-    }
 };
+
+namespace detail {
+
+/** @brief The scalar of a root as a ZPK's braces write it: a damp::complex's parts, a real's own type, double for an integer. */
+template<typename R>
+using zpk_root_scalar_t = literal_scalar_t<scalar_type_t<R>>;
+
+/** @brief Whether the roots Z of the zeros and P of the poles share one scalar: a float and a double do not deduce, as a Matrix literal's entries do not. */
+template<typename Z, typename P>
+concept zpk_one_scalar = damp::is_same_v<zpk_root_scalar_t<Z>, zpk_root_scalar_t<P>>;
+
+/**
+ * @brief A root in a ZPK's braces of the scalar S, real or a damp::complex, for the guides that
+ *        read a list mixing the two.
+ *
+ * A root of another type, of another scalar among them, leaves the guide out, so a float and a
+ * double in one list do not deduce. Only the guides name it; none is ever made.
+ */
+template<typename S>
+struct ZPKRoot {
+    /** @brief Takes a root of S, real or complex: implicit, so each entry of the braces converts in the guide. */
+    template<typename U>
+        requires(damp::is_same_v<U, S> || damp::is_same_v<U, damp::complex<S>>)
+    constexpr ZPKRoot(const U& /*root*/) {} // NOLINT(google-explicit-constructor)
+};
+
+} // namespace detail
+
+// The guides from braces deduce a list of one type with the first four, and a list mixing real and
+// complex roots, in float or double, with the eight after them, whose entries convert to ZPKRoot.
+
+/** @brief Sizes and scalar from the braces of the zeros and the poles: `ZPK{.zeros = {-2.0}, .poles = {-1.0, -3.0}}`. */
+template<typename Z, size_t Nz, typename P, size_t Np>
+    requires detail::zpk_one_scalar<Z, P>
+ZPK(const Z (&)[Nz], const P (&)[Np]) -> ZPK<Nz, Np, detail::zpk_root_scalar_t<P>>;
+
+/** @brief Sizes and scalar from the braces of the zeros and the poles, and the gain: `ZPK{.zeros = {-2.0}, .poles = {-1.0, -3.0}, .gain = 5.0}`. */
+template<typename Z, size_t Nz, typename P, size_t Np>
+    requires detail::zpk_one_scalar<Z, P>
+ZPK(const Z (&)[Nz], const P (&)[Np], damp::type_identity_t<detail::zpk_root_scalar_t<P>>) -> ZPK<Nz, Np, detail::zpk_root_scalar_t<P>>;
+
+/** @brief No zeros, the poles' size and scalar from their braces: `ZPK{.poles = {-1.0, -3.0}}`. */
+template<typename P, size_t Np>
+ZPK(const P (&)[Np]) -> ZPK<0, Np, detail::zpk_root_scalar_t<P>>;
+
+/**
+ * @brief No zeros, the poles' size and scalar from their braces, and the gain: `ZPK{.poles = {-1.0, -3.0}, .gain = 2.0}`.
+ *
+ * The gain is deduced, so braces after the poles (`ZPK{.zeros = {-2.0}, .poles = {-10.0}}`) are the
+ * poles of the guide above, not a gain.
+ */
+template<typename P, size_t Np, typename G>
+    requires damp::is_arithmetic_v<G>
+ZPK(const P (&)[Np], G) -> ZPK<0, Np, detail::zpk_root_scalar_t<P>>;
+
+/** @brief Sizes from braces of real and complex roots in double: `ZPK{.zeros = {-2.0}, .poles = {damp::complex{-1.0, 2.0}, damp::complex{-1.0, -2.0}, -3.0}}`. */
+template<size_t Nz, size_t Np>
+ZPK(const detail::ZPKRoot<double> (&)[Nz], const detail::ZPKRoot<double> (&)[Np]) -> ZPK<Nz, Np, double>;
+
+/** @brief Sizes from braces of real and complex roots in double, and the gain. */
+template<size_t Nz, size_t Np>
+ZPK(const detail::ZPKRoot<double> (&)[Nz], const detail::ZPKRoot<double> (&)[Np], double) -> ZPK<Nz, Np, double>;
+
+/** @brief No zeros, the poles' size from braces of real and complex roots in double: `ZPK{.poles = {damp::complex{-1.0, 2.0}, damp::complex{-1.0, -2.0}, -3.0}}`. */
+template<size_t Np>
+ZPK(const detail::ZPKRoot<double> (&)[Np]) -> ZPK<0, Np, double>;
+
+/** @brief No zeros, the poles' size from braces of real and complex roots in double, and the gain. */
+template<size_t Np, typename G>
+    requires damp::is_arithmetic_v<G>
+ZPK(const detail::ZPKRoot<double> (&)[Np], G) -> ZPK<0, Np, double>;
+
+/** @brief Sizes from braces of real and complex roots in float. */
+template<size_t Nz, size_t Np>
+ZPK(const detail::ZPKRoot<float> (&)[Nz], const detail::ZPKRoot<float> (&)[Np]) -> ZPK<Nz, Np, float>;
+
+/** @brief Sizes from braces of real and complex roots in float, and the gain. */
+template<size_t Nz, size_t Np>
+ZPK(const detail::ZPKRoot<float> (&)[Nz], const detail::ZPKRoot<float> (&)[Np], float) -> ZPK<Nz, Np, float>;
+
+/** @brief No zeros, the poles' size from braces of real and complex roots in float. */
+template<size_t Np>
+ZPK(const detail::ZPKRoot<float> (&)[Np]) -> ZPK<0, Np, float>;
+
+/** @brief No zeros, the poles' size from braces of real and complex roots in float, and the gain. */
+template<size_t Np, typename G>
+    requires damp::is_arithmetic_v<G>
+ZPK(const detail::ZPKRoot<float> (&)[Np], G) -> ZPK<0, Np, float>;
+
+// From roots already sized: `ZPK{.zeros = other.zeros, .poles = other.poles}`. A user-declared guide
+// switches off the implicit aggregate deduction, so these restate it.
+
+/** @brief Sizes and scalar from arrays of roots (zeros, poles). */
+template<size_t Nz, size_t Np, typename T>
+ZPK(damp::array<damp::complex<T>, Nz>, damp::array<damp::complex<T>, Np>) -> ZPK<Nz, Np, T>;
+
+/** @brief Sizes and scalar from arrays of roots (zeros, poles), and the gain. */
+template<size_t Nz, size_t Np, typename T>
+ZPK(damp::array<damp::complex<T>, Nz>, damp::array<damp::complex<T>, Np>, damp::type_identity_t<T>) -> ZPK<Nz, Np, T>;
+
+/** @brief No zeros, the poles' size and scalar from an array of roots: `ZPK{.poles = other.poles}`. */
+template<size_t Np, typename T>
+ZPK(damp::array<damp::complex<T>, Np>) -> ZPK<0, Np, T>;
+
+/** @brief No zeros, the poles' size and scalar from an array of roots, and the gain: `ZPK{.poles = other.poles, .gain = 2.0}`. */
+template<size_t Np, typename T, typename G>
+    requires damp::is_arithmetic_v<G>
+ZPK(damp::array<damp::complex<T>, Np>, G) -> ZPK<0, Np, T>;
 
 // ============================================================================
 // TF → ZPK
 // ============================================================================
 
 /**
- * @brief Result of converting a transfer function to zero-pole-gain form
+ * @brief Holds a transfer function factored into zeros, poles, and gain, and whether the roots converged.
  *
  * @tparam Nz Number of zeros (= Nnum − 1)
  * @tparam Np Number of poles (= Nden − 1)
  * @tparam T  Scalar type
  *
- * @note Compare with MATLAB®'s [z,p,k] = zpkdata(tf) / tf2zpk.
+ * @note Compare with MATLAB®'s tf2zpk, or `[z, p, k] = zpkdata(tf)`.
  */
 template<size_t Nz, size_t Np, typename T = double>
 struct [[nodiscard]] ZPKResult {
-    ZPK<Nz, Np, T> zpk{};          ///< Factored model (valid when success)
-    bool           success{false}; ///< true if both poly root solves succeeded
+    ZPK<Nz, Np, T> zpk{}; ///< Factored model (valid when success)
+
+    bool success{false}; ///< true if both poly root solves succeeded
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief The same model in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr ZPKResult<Nz, Np, U> as() const {
+    constexpr ZPKResult<Nz, Np, U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
 
 /**
- * @brief Convert a SISO transfer function to zero-pole-gain form
+ * @brief Factors a SISO transfer function into its zeros, poles, and gain.
  *
  * Factors @f$ G = \mathrm{num}/\mathrm{den} @f$ by rooting both real polynomials.
  * The ZPK gain is @f$ k = a_{\mathrm{num,lead}} / a_{\mathrm{den,lead}} @f$ so
@@ -628,40 +651,61 @@ template<size_t NX, typename T, size_t NW, size_t NV>
 
 } // namespace detail
 
-/** @brief The Leverrier numerator's scale under the designs' own detail: design::pid reads a plant's numerator against it. */
+namespace detail {
+
+/** @brief Whether every zero, every pole, and the gain of @p sys is finite: a design refuses one that is not with DesignStatus::non_finite_model. */
+template<size_t Nz, size_t Np, typename T>
+[[nodiscard]] constexpr bool finite_zpk(const ZPK<Nz, Np, T>& sys) {
+    bool finite = damp::isfinite(sys.gain);
+    for (const auto& z : sys.zeros) {
+        finite = finite && damp::isfinite(z.real()) && damp::isfinite(z.imag());
+    }
+    for (const auto& p : sys.poles) {
+        finite = finite && damp::isfinite(p.real()) && damp::isfinite(p.imag());
+    }
+    return finite;
+}
+
+} // namespace detail
+
+/** @brief The Leverrier numerator's scale and the ZPK's finiteness under the designs' own detail: design::pid reads a plant's numerator against the first, and design::minreal and design::second_order_sections check a ZPK with the second. */
 namespace design::detail {
 
+using ::damp::detail::finite_zpk;
 using ::damp::detail::leverrier_num_scale;
 
 } // namespace design::detail
 
 /**
- * @brief SISO state-space → ZPK conversion result with runtime zero count
+ * @brief Holds a SISO state-space model factored into zeros, poles, and gain, with its number of finite zeros.
  *
  * Poles fill @c poles[0..NX). Finite zeros fill @c zeros[0..n_zeros).
- * Use @ref as_zpk when @c n_zeros is known as a compile-time @c Nz.
+ * Call `as_zpk<Nz>()` for a `ZPK` when you know `n_zeros` at compile time.
  *
- * @note Compare with MATLAB®'s zpk(ss_sys) / ss2zpk.
+ * @note Compare with MATLAB®'s ss2zpk, or zpk(ss_sys).
  */
 template<size_t NX, typename T = double>
 struct [[nodiscard]] StateSpaceZPKResult {
-    damp::array<damp::complex<T>, NX> poles{};        ///< Eigenvalues of A
-    damp::array<damp::complex<T>, NX> zeros{};        ///< First @ref n_zeros entries valid
-    size_t                            n_zeros{0};     ///< Number of finite zeros
-    T                                 gain{T{1}};     ///< Gain k of the monic factored form
-    bool                              success{false}; ///< true if the eigen/root solves converged
+    damp::array<damp::complex<T>, NX> poles{};    ///< Eigenvalues of A
+    damp::array<damp::complex<T>, NX> zeros{};    ///< First @ref n_zeros entries valid
+    size_t                            n_zeros{0}; ///< Number of finite zeros
+    T                                 gain{T{1}}; ///< Gain k of the monic factored form
+
+    bool success{false}; ///< true if the eigen/root solves converged
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief The same model in the scalar @p U. */
     template<typename U>
-    [[nodiscard]] constexpr StateSpaceZPKResult<NX, U> as() const {
+    constexpr StateSpaceZPKResult<NX, U> as() const {
         return detail::convert<T, U>(*this);
     }
 
     /**
-     * @brief Materialize a fixed-size ZPK when @p Nz equals @ref n_zeros
+     * @brief Returns the model as a `ZPK` of Nz zeros, where Nz equals `n_zeros`.
+     *
+     * @return The `ZPK`, or an empty optional where Nz is not `n_zeros` or the factoring failed
      */
     template<size_t Nz>
     [[nodiscard]] constexpr damp::optional<ZPK<Nz, NX, T>> as_zpk() const {
@@ -792,7 +836,7 @@ ss2tf(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
 }
 
 // ============================================================================
-// design:: thin aliases (design-time conversion / minreal)
+// design:: thin aliases (design-time conversion)
 // ============================================================================
 
 namespace design {
@@ -801,51 +845,6 @@ using damp::poly_roots;
 using damp::ss2tf;
 using damp::to_transfer_function;
 using damp::to_zpk;
-
-/**
- * @brief Cancels the matching pole-zero pairs of a zero-pole-gain model.
- *
- * Cancels the zeros of a zero-pole-gain model that match one of its poles. Each zero cancels at most
- * one pole, and the gain does not change.
- *
- * The result keeps the sizes `Nz` and `Np`, because the number of pairs is known only once the design
- * has run. The remaining zeros and poles come first in their arrays, and each cancelled pair follows
- * them as an equal zero and pole, so `to_transfer_function()` still gives the same transfer function.
- * `n_cancelled` is the number of pairs.
- *
- * @code
- * // (s + 1)(s + 2) / ((s + 1)(s + 3)): s + 1 cancels
- * constexpr ZPK<2, 2> sys{.zeros = {-1.0, -2.0}, .poles = {-1.0, -3.0}};
- * constexpr auto kReduced = design::minreal_zpk(sys); // n_cancelled = 1, zpk.zeros[0] = −2, zpk.poles[0] = −3
- * @endcode
- *
- * It works on the factors alone. `design::minreal` removes the uncontrollable and unobservable modes
- * of a state-space model.
- *
- * @param sys Model to reduce, continuous or discrete.
- * @param tol Relative match tolerance, ≥ 0 (default √ε of the scalar type). A factor repeated k times
- *            comes out of a root solve spread by about the k-th root of ε, so a double or triple common
- *            factor needs a larger one (∛ε or more). Distinct roots closer than that then cancel too.
- * @return The model and the number of pairs cancelled (@ref ZPK::CancelResult).
- *
- * @par Algorithm
- * A zero z and a pole p match when
- * @f[
- *   |z - p| \le \mathrm{tol} \cdot \max(|z|, |p|) + 4 (N_z + N_p)\,\varepsilon R,
- * @f]
- * with R the largest root magnitude of the model. Both terms scale with the unit of frequency. The
- * first is relative to the pair, so two distinct slow roots do not cancel only because they are small.
- * The second is the roundoff of roots computed from a model of size R, so a zero that came out at
- * 1e-17 still cancels a pole at 0.
- *
- * @note Compare with MATLAB®'s `minreal(zpk_sys)`, which works on the factors too.
- * @see design::minreal()
- */
-template<size_t Nz, size_t Np, typename T = double>
-[[nodiscard]] constexpr ZPK<Nz, Np, T>::CancelResult
-minreal_zpk(const ZPK<Nz, Np, T>& sys, T tol = damp::sqrt(eps<T>())) {
-    return sys.cancel_matching(tol);
-}
 
 } // namespace design
 

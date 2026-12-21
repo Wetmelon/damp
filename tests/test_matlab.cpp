@@ -380,6 +380,9 @@ TEST_SUITE("matlab") {
         };
         CHECK(matlab::minreal(weak).order == design::minreal(weak).order);
         CHECK(matlab::minreal(weak).order == 1);
+        constexpr ZPK common{.zeros = {-1.0, -2.0}, .poles = {-1.0, -3.0}};
+        CHECK(matlab::minreal(common).n_cancelled == design::minreal(common).n_cancelled);
+        CHECK(matlab::minreal(common).n_cancelled == 1);
     }
 
     TEST_CASE("MATLAB® estim carries Ts and places the estimator poles at eig(A − LC)") {
@@ -852,13 +855,12 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         CHECK((matlab::lqg(bare, Matrix<2, 2>::identity(), R, Q_kf, R_kf).observer.M - track_direct.observer.M).norm() <= 1e-12 * track_direct.observer.M.norm());
 
         //! A Ci that does not pick one output per row is not an IntegralAction's list.
-        CHECK(matlab::lqi(bare, Q_aug, R, Matrix{{0.5}}).status == design::DesignStatus::bad_output_lists);
+        CHECK(matlab::lqi(bare, Q_aug, R, Matrix{{0.5}}).status == design::DesignStatus::bad_index_lists);
 
         //! The bare gains are the design's, MATLAB®'s shape: [K, S, e] with no sample time.
         const auto dlqr = matlab::dlqr(bare.A, bare.B, Matrix<2, 2>::identity(), R);
         REQUIRE(dlqr.success);
         CHECK(dlqr.discrete);
-        CHECK(dlqr.Ts == 0.0);
         CHECK((dlqr.K - design::state_feedback(bare, w).K).norm() <= 1e-12 * dlqr.K.norm());
         const auto lqr = matlab::lqr(Matrix{{0.0, 1.0}, {0.0, 0.0}}, Matrix{{0.0}, {1.0}}, Matrix<2, 2>::identity(), R);
         REQUIRE(lqr.success);

@@ -61,28 +61,32 @@ struct CommandInfo {
     T           time_at_upper{}; ///< [s] Time on its upper limit
 };
 
-namespace detail {
-
-/** @brief A run with a time vector and output vectors: a SimulationResult, an LsimResult, a hybrid, or a two-rate run. */
+/** @brief Matches a run with a time vector and output vectors: a SimulationResult, an LsimResult, a hybrid, or a two-rate run. */
 template<typename R>
 concept OutputRun = requires(const R& run) {
     run.t.front();
     run.y.front()[0];
 };
 
-/** @brief The scalar of a run. */
+/** @brief Matches a channel of a run: an output's index, or a StateIndex. */
+template<typename C>
+concept RunChannel = damp::is_integral_v<C> || damp::is_same_v<C, StateIndex>;
+
+/** @brief Names the scalar of a run, the type of its times. */
 template<typename R>
 using run_scalar_t = decltype(R::t)::value_type;
 
-/** @brief A window of a run's time, {t₀, t₁} [s]. */
+/** @brief Holds a window of a run's time, {t₀, t₁} [s], both ends included: `{1.0, 3.0}`. */
 template<typename R>
 using run_window_t = damp::pair<run_scalar_t<R>, run_scalar_t<R>>;
+
+namespace detail {
 
 /** @brief A channel of a run over a window, its times counted from the window's start. */
 template<typename T>
 struct WindowedSignal {
-    std::vector<T> t{};
-    std::vector<T> y{};
+    std::vector<T> t{};             ///< [s] Each sample's time, from the window's start
+    std::vector<T> y{};             ///< The channel at each sample
     bool           diverged{false}; ///< The run failed inside the window, or the channel holds a sample that is not finite
     T              diverged_at{};   ///< When: the first such sample's time, or the last one's of a run cut short
 };
@@ -127,10 +131,6 @@ template<typename Run, typename Channel>
     return out;
 }
 
-/** @brief An output's index, or a StateIndex. */
-template<typename C>
-concept RunChannel = damp::is_integral_v<C> || damp::is_same_v<C, StateIndex>;
-
 /** @brief An output's index as a std::size_t, a StateIndex as it is. */
 template<RunChannel C>
 [[nodiscard]] constexpr auto as_channel(C c) {
@@ -156,17 +156,17 @@ template<RunChannel C>
  * @param band    Settling band, its fraction of |y_final − y(t₀)| (default ±2 %)
  * @return StepInfo, its times from t₀
  */
-template<detail::OutputRun Run, detail::RunChannel Channel>
-[[nodiscard]] StepInfo<detail::run_scalar_t<Run>> step_info(
-    const Run& run, Channel channel, const detail::run_window_t<Run>& window, detail::run_scalar_t<Run> y_final,
-    const SettlingBand<detail::run_scalar_t<Run>>& band = {}
+template<OutputRun Run, RunChannel Channel>
+[[nodiscard]] StepInfo<run_scalar_t<Run>> step_info(
+    const Run& run, Channel channel, const run_window_t<Run>& window, run_scalar_t<Run> y_final,
+    const SettlingBand<run_scalar_t<Run>>& band = {}
 ) {
     const auto s = detail::windowed(run, detail::as_channel(channel), window);
     return s.diverged ? detail::diverged_step(window.second - window.first, s.diverged_at) : step_info(s.y, s.t, y_final, band);
 }
 
 /**
- * @brief Transient characteristics of a run's channel over a window: its extremes and its settling to @p y_final
+ * @brief Measures a response in a run: a channel's extremes over a window, and its settling to @p y_final.
  *
  * @param run     The run
  * @param channel An output's index, or StateIndex{i}
@@ -175,17 +175,17 @@ template<detail::OutputRun Run, detail::RunChannel Channel>
  * @param band    Settling band, its fraction of the window's peak error (default 2 %)
  * @return ResponseInfo, its times from t₀
  */
-template<detail::OutputRun Run, detail::RunChannel Channel>
-[[nodiscard]] ResponseInfo<detail::run_scalar_t<Run>> response_info(
-    const Run& run, Channel channel, const detail::run_window_t<Run>& window, detail::run_scalar_t<Run> y_final,
-    const SettlingBand<detail::run_scalar_t<Run>>& band = {}
+template<OutputRun Run, RunChannel Channel>
+[[nodiscard]] ResponseInfo<run_scalar_t<Run>> response_info(
+    const Run& run, Channel channel, const run_window_t<Run>& window, run_scalar_t<Run> y_final,
+    const SettlingBand<run_scalar_t<Run>>& band = {}
 ) {
     const auto s = detail::windowed(run, detail::as_channel(channel), window);
     return s.diverged ? detail::diverged_response(window.second - window.first, s.diverged_at) : response_info(s.y, s.t, y_final, band);
 }
 
 /**
- * @brief How far a run's channel strays from @p r over a window, and when it is back: a disturbance's rejection
+ * @brief Measures how far a run's channel strays from @p r over a window, and when it is back: a disturbance's rejection.
  *
  * With a disturbance at t₀, `worst` is the deviation it causes and `recovery_time` how long until
  * |y − r| stays within @p band, the window's length where it ends outside it, so a sweep ranks the
@@ -200,12 +200,12 @@ template<detail::OutputRun Run, detail::RunChannel Channel>
  * @param band    The |y − r| that counts as recovered, `{.error = …}` (default 0)
  * @return ErrorInfo, its times from t₀
  */
-template<detail::OutputRun Run, detail::RunChannel Channel>
-[[nodiscard]] ErrorInfo<detail::run_scalar_t<Run>> error_info(
-    const Run& run, Channel channel, const detail::run_window_t<Run>& window, detail::run_scalar_t<Run> r,
-    const RecoveryBand<detail::run_scalar_t<Run>>& band = {}
+template<OutputRun Run, RunChannel Channel>
+[[nodiscard]] ErrorInfo<run_scalar_t<Run>> error_info(
+    const Run& run, Channel channel, const run_window_t<Run>& window, run_scalar_t<Run> r,
+    const RecoveryBand<run_scalar_t<Run>>& band = {}
 ) {
-    using T = detail::run_scalar_t<Run>;
+    using T = run_scalar_t<Run>;
     const auto s = detail::windowed(run, detail::as_channel(channel), window);
     if (s.diverged) {
         constexpr T worst = damp::numeric_limits<T>::max();
@@ -254,14 +254,15 @@ template<detail::OutputRun Run, detail::RunChannel Channel>
  * @param input  The input's index
  * @param window {t₀, t₁} [s]
  * @param limits The inputs' limits, one entry per input (default unbounded)
+ * @return CommandInfo, its times in seconds
  */
 template<typename Run, typename Input = std::size_t>
     requires requires(const Run& run) { run.t.front(); run.u.front()[0]; }
-[[nodiscard]] CommandInfo<detail::run_scalar_t<Run>> command_info(
-    const Run& run, Input input, const detail::run_window_t<Run>& window,
-    const Bounds<decltype(run.u)::value_type::rows(), detail::run_scalar_t<Run>>& limits = {}
+[[nodiscard]] CommandInfo<run_scalar_t<Run>> command_info(
+    const Run& run, Input input, const run_window_t<Run>& window,
+    const Bounds<decltype(run.u)::value_type::rows(), run_scalar_t<Run>>& limits = {}
 ) {
-    using T = detail::run_scalar_t<Run>;
+    using T = run_scalar_t<Run>;
     const auto  i = static_cast<std::size_t>(input);
     const auto* t = &run.t;
     const auto* u = &run.u;

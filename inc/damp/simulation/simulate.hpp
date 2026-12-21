@@ -69,7 +69,6 @@
 #include <vector>
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
 #include "damp/design/options.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -78,6 +77,7 @@
 #include "damp/simulation/sampled_options.hpp"
 #include "damp/simulation/solver.hpp"      // detail::step_count / grid_time
 #include "damp/systems/discretization.hpp" // design::InputDelay
+#include "damp/systems/model_concepts.hpp"
 #include "damp/systems/state_space.hpp"
 
 namespace damp::sim {
@@ -85,13 +85,17 @@ namespace damp::sim {
 namespace detail {
 
 /**
- * @brief A continuous plant as f(t, x, u): a Dynamics f(x, u) (concepts.hpp) gains an ignored
+ * @brief A continuous plant as f(t, x, u): a Dynamics f(x, u) (model_concepts.hpp) gains an ignored
  *        time argument, a time-varying f(t, x, u) passes through.
  *
  * So the one model object that design::linearize and the EKF / UKF take is also the SIL plant.
  */
 template<size_t NX, size_t NU, typename T, typename Plant>
 [[nodiscard]] constexpr auto timed_plant(Plant& plant) {
+    static_assert(
+        !DiscreteDynamics<std::remove_cvref_t<Plant>, NX, NU, T>,
+        "The sim's plant is continuous, ẋ = f(x, u): this one is a discrete step xₖ₊₁ = f(xₖ, uₖ), as its sample_time() says."
+    );
     return [&plant]([[maybe_unused]] T t, const ColVec<NX, T>& x, const ColVec<NU, T>& u) -> ColVec<NX, T> {
         if constexpr (Dynamics<std::remove_cvref_t<Plant>, NX, NU, T>) {
             return plant(x, u);
@@ -360,8 +364,10 @@ siso_ref(C& c, T r, T Ts) {
     return SisoReferenceAdapter<std::remove_reference_t<C>, T>{&c, r, Ts};
 }
 
+} // namespace detail
+
 /**
- * @brief Result of a closed-loop simulation
+ * @brief Holds a closed-loop simulation's run: its times, states, outputs, and inputs, and what each tick read and returned.
  *
  * @tparam NX Number of plant states
  * @tparam NU Number of control inputs
@@ -494,9 +500,9 @@ std::size_t run_sampled(
 } // namespace detail
 
 /**
- * @brief Simulate a nonlinear plant with a controller in closed loop
+ * @brief Simulates a nonlinear plant under a continuous law that acts at every solver step.
  *
- * The plant dynamics are dx/dt = plant(x, u) (a Dynamics, concepts.hpp) or
+ * The plant dynamics are dx/dt = plant(x, u) (a Dynamics, model_concepts.hpp) or
  * plant(t, x, u), the output is y = output(x), and the controller computes
  * u = controller(y). At each solver step, the controller output is computed
  * from the current output, then held constant for the duration of the
@@ -791,7 +797,7 @@ SimulationResult<NX, 1, 1, T> simulate_lti_siso(
     auto output = [&](const ColVec<NX, T>& x, const ColVec<1, T>& u) -> ColVec<1, T> {
         return ColVec<1, T>{sys.C * x + sys.D * u};
     };
-    const auto adapted = siso_ref(controller, r, Ts);
+    const auto adapted = detail::siso_ref(controller, r, Ts);
     const auto tick = [&](std::size_t /*k*/, T t, const ColVec<1, T>& y) { return adapted(t, y); };
 
     SimulationResult<NX, 1, 1, T> sim;

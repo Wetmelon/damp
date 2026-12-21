@@ -42,7 +42,7 @@ static ImuSample<float> read_imu() {
 }
 
 static bool read_gps(Vec3<float>& fix) {
-    fix = Vec3{0.0f, 0.0f, 0.0f}; // [m] in ENU about the start point (convert the fix's latitude, longitude and height)
+    fix = Vec3{0.0f, 0.0f, 0.0f}; // [m] in ENU about the start point: enu_from_geodetic(lla, origin) of the fix's latitude, longitude, and height
     return (ticks % 50) == 0;
 }
 

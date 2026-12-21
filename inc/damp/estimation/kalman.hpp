@@ -21,20 +21,39 @@
  *
  * @code
  * using namespace damp;
+ * constexpr double     kTs = 0.01;
+ * constexpr StateSpace kCart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}}; // position read
+ * constexpr auto       kCartD = *discretize(kCart, kTs);
+ * constexpr Matrix     kQd{{1e-8, 0.0}, {0.0, 1e-6}}; // the covariance a step adds
+ * constexpr double     kSigma2 = 1e-4;                // each reading's variance [m²]
  * // discrete plant: Q a per-step covariance, R each reading's variance
- * static constexpr auto kRes = design::kalman(sys, design::KalmanNoise{.Q = Qd, .R = sigma2});
- * // continuous plant: Q a density (Van Loan'd), R the same per-reading variance
- * static constexpr auto kResC = design::kalman(sys_c, kTs, design::KalmanNoise{.Q = Qc, .R = sigma2});
- * // a filter on [x; d]: the disturbance model carries d's random walk, the noise is unchanged
- * static constexpr auto kResD = design::kalman(sys, design::KalmanNoise{.Q = Qd, .R = sigma2}, design::InputDisturbance{.walk = Qdd});
- * static constinit FixedGainObserver obs{kRes};     // the fixed gain M (fixed_gain_observer.hpp); a failed design does not compile
- * static constinit KalmanFilter filt{kRes};  // the recursive filter, P∞ its initial P
- * // each tick: auto xhat = obs.step(y, u);  // or obs.predict(u); obs.update(y, u); for a split tick
+ * static constexpr auto kRes = design::kalman(kCartD, design::KalmanNoise{.Q = kQd, .R = kSigma2});
+ * // continuous plant: Q a density, integrated over the period (Van Loan), R the same per-reading variance
+ * static constexpr auto kResC = design::kalman(kCart, kTs, design::KalmanNoise{.Q = Matrix{{0.0, 0.0}, {0.0, 1e-4}}, .R = kSigma2});
+ * // a filter on [x; d]: the disturbance model carries d's random walk, the noise is unchanged, and d̂ stays within ±2
+ * static constexpr auto kResD = design::kalman(kCartD, design::KalmanNoise{.Q = kQd, .R = kSigma2}, design::InputDisturbance{.walk = Matrix{{1e-6}}}, design::DisturbanceLimits{.lower = {-2.0}, .upper = {2.0}});
+ * static constinit FixedGainObserver obs{kRes.as<float>()};  // the fixed gain M (fixed_gain_observer.hpp); a failed design does not compile
+ * static constinit KalmanFilter      filt{kRes.as<float>()}; // the recursive filter, P∞ its initial P
+ * static constinit Law<kResD, float> load;                   // [x; d] on the design's constants
+ *
+ * // Each tick, with the position read and the force applied over the last period
+ * float tick(float position, float u_last) {
+ *     const ColVec y{position};
+ *     const ColVec u{u_last};
+ *     obs.predict(u);
+ *     obs.update(y, {.max_nis = 6.63F}); // a reading past 1 % of good ones is rejected: obs.last_status()
+ *     filt.predict(u);
+ *     filt.update(y);
+ *     load.predict(u);
+ *     load.update(y);
+ *     return load.disturbance_estimate()(0); // within ±2
+ * }
  * @endcode
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
+#include "damp/design/actuator_limits.hpp"
+#include "damp/design/detail/config.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
@@ -42,7 +61,9 @@
 #include "damp/design/riccati.hpp"
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
-#include "damp/estimation/kalman_filter.hpp" // IWYU pragma: export
+#include "damp/detail/law.hpp"
+#include "damp/estimation/kalman_filter.hpp"   // IWYU pragma: export
+#include "damp/estimation/sqrt_covariance.hpp" // innovation_whitener
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
@@ -64,33 +85,34 @@ namespace detail {
 /** @brief The error poles of a filter on @p sys with the innovation gain `M`: eig((I − M C) A) = eig(Aᵀ − (C A)ᵀ Mᵀ); zero when the eigenvalues do not converge. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr damp::array<damp::complex<T>, NX> filter_error_poles(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NX, NY, T>& M) {
-    return stability::closed_loop_poles(Matrix<NX, NX, T>(sys.A.transpose()), Matrix<NX, NY, T>(Matrix<NY, NX, T>(sys.C * sys.A).transpose()), Matrix<NY, NX, T>(M.transpose()));
+    const auto e = stability::closed_loop_poles(
+        Matrix<NX, NX, T>(sys.A.transpose()), Matrix<NX, NY, T>(Matrix<NY, NX, T>(sys.C * sys.A).transpose()), Matrix<NY, NX, T>(M.transpose())
+    );
+    return e ? *e : damp::array<damp::complex<T>, NX>{};
 }
 
-/** @brief True when every entry of the model (A, B, C, D, G, H) is finite. */
+/**
+ * @brief The status of a filter's model and noise: non_finite_model for a non-finite entry of A, B,
+ *        C, D, G, or H, bad_weights for one of Q or R, else ok.
+ */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr bool finite_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+[[nodiscard]] constexpr DesignStatus filter_model_status(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NW, NW, T>& Q, const Matrix<NV, NV, T>& R) {
+    if (!finite_model(sys)) {
+        return DesignStatus::non_finite_model;
+    }
     const auto finite = [](T v) { return damp::isfinite(v); };
-    return mat::all_of(sys.A, finite) && mat::all_of(sys.B, finite) && mat::all_of(sys.C, finite) && mat::all_of(sys.D, finite)
-        && mat::all_of(sys.G, finite) && mat::all_of(sys.H, finite);
-}
-
-/** @brief True when every entry of the filter's model (A, B, C, D, G, H) and noise (Q, R) is finite. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr bool finite_filter_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NW, NW, T>& Q, const Matrix<NV, NV, T>& R) {
-    const auto finite = [](T v) { return damp::isfinite(v); };
-    return finite_model(sys) && mat::all_of(Q, finite) && mat::all_of(R, finite);
+    return (mat::all_of(Q, finite) && mat::all_of(R, finite)) ? DesignStatus::ok : DesignStatus::bad_weights;
 }
 
 /** @brief The filter DARE on a discrete model: the plain steady-state Kalman design (see kalman). */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr KalmanResult<NX, NU, NY, T, NW, NV> kalman_plain(
+[[nodiscard]] constexpr KalmanResult<ObserverShape{.nx = NX, .nu = NU, .ny = NY, .nw = NW, .nv = NV}, T> kalman_plain(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     const KalmanNoise<NW, NV, T>&            noise
 ) {
-    const auto&                         Q = noise.Q;
-    const auto&                         R = noise.R;
-    KalmanResult<NX, NU, NY, T, NW, NV> result{sys, Q, R};
+    const auto&                                                                      Q = noise.Q;
+    const auto&                                                                      R = noise.R;
+    KalmanResult<ObserverShape{.nx = NX, .nu = NU, .ny = NY, .nw = NW, .nv = NV}, T> result{sys, Q, R};
 
     // Filter DARE is discrete-time only (same gate as design::mhe).
     // Continuous plants would produce a wrong gain with success=true if we proceeded.
@@ -98,8 +120,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
         return set_status(result, DesignStatus::invalid_sample_time);
     }
     // The DARE never reads B or D, so a non-finite one would ship in result.sys with success.
-    if (!finite_filter_model(sys, Q, R)) {
-        return set_status(result, DesignStatus::bad_weights);
+    if (const DesignStatus st = filter_model_status(sys, Q, R); st != DesignStatus::ok) {
+        return set_status(result, st);
     }
 
     // Compute effective noise covariances accounting for G and H. The result
@@ -120,7 +142,12 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     // Scrub DARE round-off asymmetry before gain solve (S = CPCᵀ + R must stay SPD).
     result.P = static_cast<T>(0.5) * (sol.X + sol.X.transpose());
 
-    // Innovation gain: M = PCᵀS⁻¹ → solve S Mᵀ = CP (Cholesky, LU if S semi-def)
+    // S must factor as L Lᵀ with W = L⁻¹ finite: every runtime of the design whitens its readings with W, for
+    // nis() and a gate, and one S that a solve takes by LU but that does not factor would leave none to use.
+    if (!innovation_whitener(sys.C, result.P, sys.H, R)) {
+        return set_status(result, DesignStatus::singular);
+    }
+    // Innovation gain: M = PCᵀS⁻¹ → solve S Mᵀ = CP
     const Matrix<NY, NY, T> S = sys.C * result.P * sys.C.t() + R_eff;
     const auto              M_opt = mat::solve(S, Matrix<NY, NX, T>(sys.C * result.P));
     if (!M_opt) {
@@ -334,13 +361,16 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
         if (!damp::isfinite(sys.Ts) || sys.Ts != T{0} || !damp::finite_positive(Ts)) {
             return Model{.status = DesignStatus::invalid_sample_time}; // one discretization, at a valid Ts
         }
+        if (!finite_model(sys)) {
+            return Model{.status = DesignStatus::non_finite_model}; // G too, which the noise's discretization reads
+        }
         const auto plant_d = ::damp::discretize(StateSpace{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D}, Ts);
         if (!plant_d) {
-            return Model{.status = plant_d.status}; // a non-finite A or B, or an overflow
+            return Model{.status = plant_d.status}; // an overflow
         }
         const auto Qd = discretize_process_noise(sys.A, sys.G, noise.Q, Ts);
         if (!Qd) {
-            return Model{.status = DesignStatus::bad_weights}; // a non-finite G or noise entry
+            return Model{.status = DesignStatus::bad_weights}; // a non-finite noise entry
         }
         return Model{
             .sys = {.A = plant_d->A, .B = plant_d->B, .C = sys.C, .D = sys.D, .G = Matrix<NX, NX, T>::identity(), .H = sys.H, .Ts = Ts},
@@ -494,7 +524,8 @@ template<size_t NID, size_t NX, size_t NU, size_t NY, typename T, size_t NW, siz
  * and @p channels the disturbance's channels on it when the caller has worked them out, else null.
  *
  * @return The model and its noise; status sampled_model()'s refusal of the plant, Ts, or the delay,
- *         bad_weights for an entry that is not finite (the disturbance's channels included), not_detectable when the augment is not
+ *         non_finite_model for an entry of the model that is not finite (the disturbance's channels
+ *         included), bad_weights for a noise entry that is not, not_detectable when the augment is not
  *         (augment_detectable), bad_weights for a walk of d that is not positive definite (a d
  *         that never moves, whose mode the filter DARE cannot stabilize; an MHE's window, which
  *         regularizes its noise, would hold d̂ fixed), invalid_parameter for a late reading's delay
@@ -521,8 +552,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     if (am.status != DesignStatus::ok) {
         return Model{.status = am.status}; // the plant, Ts, or the delay; a CustomDisturbance's B_d or C_d not finite: before the detectability test reads it
     }
-    if (!finite_filter_model(am.plant, noise.Q, noise.R)) {
-        return Model{.status = DesignStatus::bad_weights}; // before the detectability test reads C
+    if (const DesignStatus st = filter_model_status(am.plant, noise.Q, noise.R); st != DesignStatus::ok) {
+        return Model{.status = st}; // before the detectability test reads C
     }
     const auto& ch = am.channels;
     if (!augment_detectable(am.plant.A, am.plant.C, ch.Bd, ch.Cd)) {
@@ -625,10 +656,107 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 
 /**
  * @brief The options design::observer takes after its gain spec: a disturbance model, a
- *        MeasuredDisturbance, an InputDelay, an OutputDelay, an OperatingPoint. A gain spec among
- *        them is refused with check_filter_options' own message.
+ *        MeasuredDisturbance, an InputDelay, an OutputDelay, an OperatingPoint, a
+ *        DisturbanceLimits, an InitialEstimate, and an InitialCovariance (with a KalmanNoise: with_start
+ *        refuses it on a gain placed or given). A gain spec among them is refused with check_filter_options' own message.
  */
-using observer_options = option_set<kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::OperatingPoint>;
+using observer_options = option_set<
+    kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::OperatingPoint, kind::DisturbanceLimits, kind::InitialEstimate,
+    kind::InitialCovariance>;
+
+/**
+ * @brief A filter design @p res with the box of the DisturbanceLimits among @p opts on its ND
+ *        disturbance states (disturbance_limits_of: one without a disturbance model, or of another
+ *        count, does not compile), refused with invalid_parameter for a box that is not one
+ */
+template<typename... Opts, ObserverShape S, typename T, typename Spec>
+[[nodiscard]] constexpr ObserverResult<S, T, Spec> with_disturbance_limits(ObserverResult<S, T, Spec> res, const Opts&... opts) {
+    const Bounds<S.nd, T> box = disturbance_limits_of<S.nd, T>(option<kind::DisturbanceLimits>(Unset{}, opts...));
+    if (res.success && !box.valid()) {
+        return refused<ObserverResult<S, T, Spec>>(DesignStatus::invalid_parameter);
+    }
+    res.limits.disturbance = box;
+    return res;
+}
+
+/**
+ * @brief A filter design @p res that starts where the InitialEstimate and the InitialCovariance among
+ *        @p opts say: the result holds x̂₀ less its operating point's x (x0) and P₀ (P0), its type naming
+ *        which it holds (detail::FilterStart, an enum); @p res itself with neither.
+ *
+ * The InitialEstimate has one entry per state of the model before d, as `reset(x0)` takes them, or one
+ * per state, d̂₀ last; any other count does not compile. Its offset from the point is formed here, once,
+ * at design time. The InitialCovariance is NX × NX, and only a Kalman design takes it. Refused with
+ * invalid_parameter for an x̂₀ entry that is not finite, or a P₀ that is not positive semidefinite and
+ * finite (the refusal of KalmanFilter::reset(x0, P0)).
+ */
+template<typename... Opts, ObserverShape S, typename T, typename Spec>
+[[nodiscard]] constexpr auto with_start(const ObserverResult<S, T, Spec>& res, const Opts&... opts) {
+    using Estimate = option_t<kind::InitialEstimate, Unset, Opts...>;
+    using Covariance = option_t<kind::InitialCovariance, Unset, Opts...>;
+    constexpr bool   kEstimate = !is_unset<Estimate>;
+    constexpr bool   kCovariance = !is_unset<Covariance>;
+    constexpr size_t NX = S.nx;
+    constexpr size_t NXE = S.nxe();
+    constexpr bool   kCount = [] {
+        if constexpr (kEstimate) {
+            return Estimate::parameters == NXE || Estimate::parameters == NX;
+        } else {
+            return true;
+        }
+    }();
+    static_assert(
+        kCount,
+        "InitialEstimate gives the filter's start as reset(x0) takes it: one entry per state of the model "
+        "(the plant's, then an InputDelay's delay states and an OutputDelay's late readings), "
+        "absolute as state_estimate() reports it, then optionally one per disturbance state, d0 (left out: 0)."
+    );
+    constexpr bool kKalmanStart = !kCovariance || damp::is_same_v<Spec, kind::KalmanNoise>;
+    static_assert(
+        kKalmanStart,
+        "InitialCovariance is the P0 the recursive KalmanFilter starts from, which propagates the noise: a gain placed or given has none. Design the filter with a KalmanNoise."
+    );
+    constexpr bool kSized = [] {
+        if constexpr (kCovariance) {
+            return Covariance::states == NX;
+        } else {
+            return true;
+        }
+    }();
+    static_assert(
+        kSized,
+        "InitialCovariance's P0 is NX x NX on the filter's model: the plant's states, an InputDelay's delay states, an OutputDelay's late readings, "
+        "then the disturbance states."
+    );
+    using Out = ObserverResult<S, T, Spec, part_if(kEstimate, FilterStart::estimate) | part_if(kCovariance && kKalmanStart, FilterStart::covariance)>;
+    if constexpr (!kEstimate && !kCovariance) {
+        return res;
+    } else if constexpr (!kCount || !kKalmanStart || !kSized) {
+        (static_cast<void>(opts), ...);
+        return refused<Out>(DesignStatus::invalid_parameter); // the message says why: nothing further
+    } else {
+        Out  out{res.sys, res.Q, res.R, res.L, res.M, res.P, res.e, res.success, res.status, res.operating_point, res.limits};
+        bool fine = true;
+        if constexpr (kEstimate) {
+            const auto o = option<kind::InitialEstimate>(Unset{}, opts...);
+            for (size_t i = 0; i < Estimate::parameters; ++i) {
+                const T v = static_cast<T>(o.values[i]);
+                fine = fine && damp::isfinite(v);
+                out.x0(i) = v;
+            }
+            if constexpr (Out::kPoint) {
+                for (size_t i = 0; i < NXE; ++i) {
+                    out.x0(i) = formed(out.x0(i) - res.operating_point.x(i)); // x̂₀ − x_op, formed once: reset() subtracts the anchor from it
+                }
+            }
+        }
+        if constexpr (kCovariance) {
+            out.P0 = damp::as<T>(option<kind::InitialCovariance>(Unset{}, opts...).P0);
+            fine = fine && factorable_covariance(out.P0);
+        }
+        return (res.success && !fine) ? refused<Out>(DesignStatus::invalid_parameter) : out;
+    }
+}
 
 /**
  * @brief A filter design @p res on @p plant's StateSpace, about the point @p plant carries or an
@@ -641,13 +769,19 @@ template<typename... Opts, PlantModel P, typename R>
 [[nodiscard]] constexpr auto filter_about(const P& plant, const R& res, const Opts&... opts) {
     static_cast<void>(check_point<P, Opts...>());
     const auto point = point_of(plant, opts...);
-    const auto out = [&] {
+    const auto out = with_start(
+        with_disturbance_limits(
+            [&] {
         if constexpr (has_point<decltype(point)>) {
             return with_operating_point<input_delay_states<decltype(delays_of(opts...))>>(res, point);
         } else {
             return res;
         }
-    }();
+    }(),
+            opts...
+        ),
+        opts...
+    );
     if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
         return refused<damp::remove_cvref_t<decltype(out)>>(model); // a linearization that failed: refused as any failed design
     }
@@ -859,21 +993,32 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   the disturbance: the plant's x, each input delay state at the point's u, and each late reading's at
  *   its y. The runtime forms u − u_op and y − y_op itself, and its estimate is absolute
  *   (FixedGainObserver, KalmanFilter).
+ * - `DisturbanceLimits`: the result holds the box as `limits.disturbance`, and both runtimes clamp d̂ into
+ *   it, FixedGainObserver and the recursive KalmanFilter. M, L, and P are those of the design without it.
+ * - `InitialEstimate`: x̂₀ of both runtimes, as their `reset(x0)` takes it: one entry per state of the
+ *   model before the disturbance (the plant's, an InputDelay's delay states, and an OutputDelay's late
+ *   readings), or one per state with d̂₀ last. The result holds it less the point, `x0`.
+ * - `InitialCovariance`: P₀ of the recursive KalmanFilter, the result's `P0`, in place of P. The
+ *   fixed-gain observer has no covariance and ignores it.
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is not discrete (Ts ≤ 0). There is no continuous-time design.
- * - `bad_weights`: an entry of A, B, C, D, G, H, Q, or R is not finite; Q or R is not symmetric and
- *   positive semidefinite; or the process noise leaves a mode on the unit circle unexcited (GQGᵀ does
- *   not reach it, such as a constant bias with no noise on it), which has no stabilizing filter. With a
- *   disturbance model, also a B_d or C_d that is not finite, or a `walk` that is not positive definite.
- *   With a MeasuredDisturbance, also a B_d that is not finite.
+ * - `non_finite_model`: an entry of A, B, C, D, G, or H is not finite. With a disturbance model, also
+ *   a B_d or C_d that is not finite, and with a MeasuredDisturbance, a B_d that is not finite.
+ * - `bad_weights`: an entry of Q or R is not finite; Q or R is not symmetric and positive
+ *   semidefinite; or the process noise leaves a mode on the unit circle unexcited (GQGᵀ does not reach
+ *   it, such as a constant bias with no noise on it), which has no stabilizing filter. With a
+ *   disturbance model, also a `walk` that is not positive definite.
  * - `not_detectable`: (A, C) is not detectable, so no gain stabilizes the filter; or the readings do not
  *   detect the disturbance model's d. The rank of `[A − I, B_d; C, C_d]`, on the filter's model before d,
  *   is then below that model's states plus ND.
- * - `singular`: the innovation covariance S = C·P·Cᵀ + H·R·Hᵀ, which the gain inverts, is singular. A
- *   singular R alone is accepted: a reading, or a combination of readings, with no noise of its own.
+ * - `singular`: the innovation covariance S = C·P·Cᵀ + H·R·Hᵀ, which the gain inverts, is singular, or
+ *   its Cholesky factor's inverse, which the runtimes whiten each reading with for the NIS, is not
+ *   finite. A singular R alone is accepted: a reading, or a combination of readings, with no noise of its own.
  * - `not_converged`: the DARE does not converge.
- * - `invalid_parameter`: the operating point has an entry that is not finite.
+ * - `invalid_parameter`: the operating point has an entry that is not finite, or the DisturbanceLimits is
+ *   not a box (an end is NaN or ±Inf, or the lower end is above the upper one). An InitialEstimate
+ *   entry that is not finite, or an InitialCovariance that is not positive semidefinite and finite.
  * - `not_at_rest`: the plant is a linearization whose point is not an equilibrium of its model
  *   (`LinearizationResult::drift`). The filter would predict no motion at x_op under u_op, where the
  *   model moves.
@@ -984,7 +1129,8 @@ template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
  * - `invalid_sample_time`: the plant is already discrete, or Ts is not finite and positive.
  * - `invalid_parameter`: `discretize` refuses the delay: it is negative, not finite, or longer than N
  *   samples.
- * - `bad_weights`: an entry of A, B, G, or the noise, which the discretization reads, is not finite.
+ * - `non_finite_model`: an entry of A, B, C, D, G, or H is not finite.
+ * - `bad_weights`: an entry of the noise is not finite.
  * - `not_converged`: the model overflows within one period.
  *
  * @note Compare with MATLAB®'s kalmd(sys, Qn, Rn, Ts), which passes Rn/Ts as the

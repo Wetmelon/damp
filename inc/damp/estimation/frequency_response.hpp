@@ -7,11 +7,12 @@
 
 /**
  * @file frequency_response.hpp
- * @brief Measures a plant's frequency response on the target, and reads its resonances and margins
+ * @brief Measures a plant's frequency response on the target, and reads its resonances and margins.
  *
- * - FrequencyResponseEstimator measures the response at a table of frequencies from the plant's input
- *   and output samples, with the coherence of each point. A SteppedSine excites one frequency at a time,
- *   and a MultiSine all of them at once.
+ * - design::frequency_response_estimator designs a FrequencyResponseEstimator, which measures the
+ *   response at a table of frequencies from the plant's input and output samples, with the coherence of
+ *   each point. It takes the spec of the signal that excites the plant: a SteppedSine's, one frequency
+ *   at a time, or a MultiSine's, all of them at once.
  * - design::extract_modes, design::extract_valleys and design::extract_frf_features find the resonances
  *   and anti-resonances of the table, with the frequency, damping ratio, and gain of each.
  * - design::margins_from_frf reads the gain and phase margins of a measured open loop.
@@ -19,13 +20,16 @@
  * Everything is of fixed size and allocates nothing, so the whole table lives on the target.
  *
  * @see excitation.hpp for SteppedSine and MultiSine
- * @see "System Identification" (Ljung, 1999), §6 (frequency-domain ID)
+ * @see "System Identification: Theory for the User" (Ljung, 1999), ch. 6: frequency-domain methods
  * @see "Vibration Testing" (McConnell, 1995): the damping ratio from the half-power bandwidth
  */
 
 
 #include "damp/backend.hpp"
+#include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/estimation/excitation/multi_sine.hpp"   // IWYU pragma: export
+#include "damp/estimation/excitation/stepped_sine.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 
 namespace damp {
@@ -43,12 +47,211 @@ struct FrfPoint {
     T    coherence{T{0}}; ///< Coherence γ², from 0 to 1; 0 is also a point measured over one block, which shows none
     bool valid{false};    ///< True once the point is measured: false until then, when the input had no power at f, and when a sample was not finite
 
-    /** @brief The same point in another scalar. */
+    /** @brief Returns the same point in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr FrfPoint<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
+
+namespace design {
+
+/**
+ * @struct FrequencyResponseEstimatorResult
+ * @brief Holds a frequency-response estimator's design: its frequencies, the samples of each point, its period, and whether and why it failed.
+ *
+ * @tparam NFreq Number of points
+ * @tparam T     Scalar type
+ */
+template<size_t NFreq, typename T = double>
+struct [[nodiscard]] FrequencyResponseEstimatorResult {
+    damp::array<T, NFreq>      frequencies_hz{};                        ///< The points' frequencies, in the order of the table [Hz]
+    damp::array<size_t, NFreq> settle_samples{};                        ///< Samples discarded at each frequency before its first block; 0 on a bank
+    damp::array<size_t, NFreq> block_samples{};                         ///< Samples in each block of each frequency
+    size_t                     blocks{1};                               ///< Blocks averaged at each frequency; 1 on a bank, whose every block is a measurement of its own
+    bool                       bank{false};                             ///< True to measure every point at once, from a multi-sine; false to measure one after another, from a stepped sine
+    bool                       success{false};                          ///< True when status == DesignStatus::ok
+    T                          Ts{0};                                   ///< Sample period of push() [s]
+    DesignStatus               status{DesignStatus::invalid_parameter}; ///< DesignStatus::ok, or the reason the design failed
+
+    /** @brief Returns true when the design succeeded (success). */
+    [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /** @brief Returns the same design in another scalar. */
+    template<typename U>
+    constexpr FrequencyResponseEstimatorResult<NFreq, U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+namespace detail {
+
+/**
+ * @brief Whether @p n samples hold a whole number of periods, one or more, of a tone of @p x cycles
+ *        a sample (0 < x < 1/2), to 16 ulps of the cycles
+ */
+template<typename T>
+[[nodiscard]] constexpr bool whole_periods(T x, size_t n) {
+    const T cycles = x * static_cast<T>(n);
+    const T off = cycles - static_cast<T>(static_cast<size_t>(cycles + T{0.5})); // from the nearest whole cycle; cycles < n/2, in range
+    const T tol = T{16} * damp::numeric_limits<T>::epsilon();
+    return off <= tol * cycles && -off <= tol * cycles && cycles >= T{1} - tol;
+}
+
+/**
+ * @brief A multi-sine's block, the fewest samples, up to 2¹⁶, that hold whole periods of every tone
+ *        (whole_periods), each below the Nyquist frequency; nullopt when none does
+ *
+ * The search screens each count with the lowest tone, whose whole periods are the sparsest, its test
+ * written out in the loop, and tests the other tones only where it holds. A count takes a few
+ * statements, so a refusal, which tests every count, stays well inside Clang's budget of 2²⁰ steps
+ * for a constant expression, where a test of every tone through a call took more.
+ */
+template<size_t NTones, typename T>
+[[nodiscard]] constexpr damp::optional<size_t> common_period_samples(const MultiSineSpec<NTones, T>& tones, T Ts) {
+    constexpr size_t kMaxSamples = size_t{1} << 16U;
+    size_t           low = 0;
+    for (size_t i = 1; i < NTones; ++i) {
+        low = (tones.tones[i].freq_hz < tones.tones[low].freq_hz) ? i : low;
+    }
+    const T x = tones.tones[low].freq_hz * Ts;
+    const T tol = T{16} * damp::numeric_limits<T>::epsilon();
+    for (size_t n = 1; n <= kMaxSamples; ++n) {
+        const T cycles = x * static_cast<T>(n); // whole_periods(x, n), each tone tested once a count
+        const T off = cycles - static_cast<T>(static_cast<size_t>(cycles + T{0.5}));
+        if (off <= tol * cycles && -off <= tol * cycles && cycles >= T{1} - tol) {
+            bool whole = true;
+            for (size_t i = 0; i < NTones && whole; ++i) {
+                whole = i == low || whole_periods(tones.tones[i].freq_hz * Ts, n);
+            }
+            if (whole) {
+                return n;
+            }
+        }
+    }
+    return damp::nullopt;
+}
+
+} // namespace detail
+
+/**
+ * @brief Designs an estimator of a plant's frequency response at a stepped sine's frequencies, one after another, sampled every Ts.
+ *
+ * Designs a frequency-response estimator, which measures a plant's response G(j2πf) at a table of
+ * frequencies from its input and output samples, with the coherence of each point. This form takes
+ * the spec of a `design::stepped_sine` and its `Ts`, so the estimator's points are the generator's
+ * frequencies and it moves from one to the next in step with it. At each frequency it discards the
+ * `settle_cycles` periods and averages the `cycles_per_freq` periods after them in `blocks` blocks.
+ * Deploy the result as `FrequencyResponseEstimator frf{res.as<float>()}`, and give it the plant's
+ * input and output with `push(u, y)` once per tick, each sample the generator produced.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr design::SteppedSineSpec kTable{.frequencies_hz = {10.0, 20.0, 40.0}, .amplitude = 0.5, .cycles_per_freq = 20, .settle_cycles = 10, .blocks = 2};
+ * static constinit SteppedSine excitation{design::stepped_sine(kTable, kTs).as<float>()};
+ * static constinit FrequencyResponseEstimator frf{design::frequency_response_estimator(kTable, kTs).as<float>()}; // FrequencyResponseEstimator<3, float>
+ * // each tick, until frf.done(): u = u_op + excitation.step(); apply u, read y; (void)frf.push(u, y);
+ * // then: frf.table(), and design::extract_modes<1>(frf.table()) for its resonance
+ * @endcode
+ *
+ * @tparam NFreq Number of frequencies, from the spec
+ * @tparam T     Scalar type, from the spec
+ * @param table The stepped sine's spec: its frequencies, its settling and measured periods, and its blocks.
+ * @param Ts    Sample period of `push()` [s], the stepped sine's, finite and positive.
+ * @return Design result (@ref FrequencyResponseEstimatorResult) holding the frequencies, the samples of each point, Ts, and the status.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: `design::stepped_sine` refuses the spec at `Ts`.
+ *
+ * @par Algorithm
+ * Over each block, the input and the output are multiplied by the same unit phasor
+ * @f$e^{-j\omega n}@f$ and summed, which gives their DFTs @f$U@f$ and @f$Y@f$ at the frequency. Summed over
+ * the blocks, with @f$\bar U@f$ the conjugate, they give the H1 estimate and the coherence:
+ * @f[
+ *   S_{yu} = \sum Y \bar U, \quad S_{uu} = \sum |U|^2, \quad S_{yy} = \sum |Y|^2, \qquad
+ *   G = \frac{S_{yu}}{S_{uu}}, \qquad \gamma^2 = \frac{|S_{yu}|^2}{S_{uu} S_{yy}}.
+ * @f]
+ * One block gives @f$\gamma^2 = 1@f$ for any data, so a point measured over one block reports 0.
+ *
+ * @note Compare with MATLAB®'s frestimate with a frest.Sinestream input, whose SettlingPeriods it
+ *       discards as this design discards `settle_cycles`.
+ * @see "System Identification: Theory for the User" (Ljung, 1999), ch. 6: frequency-domain methods
+ * @see "Random Data: Analysis and Measurement Procedures" (Bendat & Piersol, 2010), §9.1: the H1
+ *      estimate and the coherence
+ */
+template<size_t NFreq, typename T>
+constexpr FrequencyResponseEstimatorResult<NFreq, T> frequency_response_estimator(const SteppedSineSpec<NFreq, T>& table, damp::type_identity_t<T> Ts) {
+    using Result = FrequencyResponseEstimatorResult<NFreq, T>;
+    const auto samples = detail::stepped_sine_samples(table, Ts);
+    if (!samples) {
+        return detail::refused<Result>(detail::checked_status(damp::finite_positive(Ts), false));
+    }
+    Result out{.blocks = table.blocks, .Ts = Ts};
+    for (size_t i = 0; i < NFreq; ++i) {
+        out.frequencies_hz[i] = table.frequencies_hz[i];
+        out.settle_samples[i] = (*samples)[i].settle;
+        out.block_samples[i] = (*samples)[i].block;
+    }
+    return detail::set_status(out, DesignStatus::ok);
+}
+
+/**
+ * @brief Designs an estimator of a plant's frequency response at a multi-sine's tones, all at once, sampled every Ts.
+ *
+ * This form takes the spec of a `design::multi_sine` and a `Ts`, and measures every tone's point at
+ * once over a block that holds whole periods of every tone: the multi-sine's period, the fewest
+ * samples that do, up to 2¹⁶. Each block is a measurement of its own and replaces the table, so its
+ * points report a coherence of 0. The first block holds the plant's transient: read the table after
+ * the plant has settled.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr design::MultiSineSpec kTones{.tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 1.0, .freq_hz = 20.0}, {.amplitude = 1.0, .freq_hz = 40.0}}};
+ * static constinit MultiSine excitation{design::schroeder_multi_sine(kTones, kTs).as<float>()};
+ * static constinit FrequencyResponseEstimator frf{design::frequency_response_estimator(kTones, kTs).as<float>()}; // a block of 100 samples
+ * // each tick: u = u_op + excitation.step(); apply u, read y; if (frf.push(u, y)): a block is measured
+ * @endcode
+ *
+ * @tparam NTones Number of tones, from the spec
+ * @tparam T      Scalar type, from the spec
+ * @param tones The multi-sine's spec, one point per tone, in its order.
+ * @param Ts    Sample period of `push()` [s], the multi-sine's, finite and positive.
+ * @return Design result (@ref FrequencyResponseEstimatorResult) holding the frequencies, the block, Ts, and the status.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_parameter`: `design::multi_sine` refuses the spec at `Ts`, a tone is at 0 Hz, or no block
+ *   of up to 2¹⁶ samples holds whole periods of every tone.
+ *
+ * @note Compare with MATLAB®'s tfestimate, the H1 estimate from any input over Welch's windows: this
+ *       form reads it at the multi-sine's tones, over whole periods of the signal, with no window.
+ */
+template<size_t NTones, typename T>
+constexpr FrequencyResponseEstimatorResult<NTones, T> frequency_response_estimator(const MultiSineSpec<NTones, T>& tones, damp::type_identity_t<T> Ts) {
+    using Result = FrequencyResponseEstimatorResult<NTones, T>;
+    const auto signal = multi_sine(tones, Ts);
+    if (!signal.success || !damp::finite_positive(Ts)) {
+        return detail::refused<Result>(detail::checked_status(damp::finite_positive(Ts), false));
+    }
+    for (size_t i = 0; i < NTones; ++i) {
+        if (!(tones.tones[i].freq_hz > T{0})) {
+            return detail::refused<Result>(DesignStatus::invalid_parameter);
+        }
+    }
+    const auto block = detail::common_period_samples(tones, Ts);
+    if (!block) {
+        return detail::refused<Result>(DesignStatus::invalid_parameter);
+    }
+    Result out{.blocks = 1, .bank = true, .Ts = Ts};
+    for (size_t i = 0; i < NTones; ++i) {
+        out.frequencies_hz[i] = tones.tones[i].freq_hz;
+        out.block_samples[i] = *block;
+    }
+    return detail::set_status(out, DesignStatus::ok);
+}
+
+} // namespace design
 
 namespace detail {
 
@@ -109,224 +312,142 @@ struct FrfLockIn {
     }
 };
 
+/** @brief The cross- and auto-spectra a point sums over its blocks: S_yu, S_uu, and S_yy. */
+template<typename T>
+struct FrfSums {
+    T syu_re{T{0}}; ///< Re S_yu
+    T syu_im{T{0}}; ///< Im S_yu
+    T suu{T{0}};    ///< S_uu
+    T syy{T{0}};    ///< S_yy
+
+    /** @brief Adds one block's Y·conj(U), |U|², and |Y|². */
+    constexpr void add(const FrfLockIn<T>& b) {
+        syu_re += (b.y_re * b.u_re) + (b.y_im * b.u_im);
+        syu_im += (b.y_im * b.u_re) - (b.y_re * b.u_im);
+        suu += (b.u_re * b.u_re) + (b.u_im * b.u_im);
+        syy += (b.y_re * b.y_re) + (b.y_im * b.y_im);
+    }
+
+    /** @brief Returns the point at @p freq_hz the sums give over @p blocks blocks: not valid with no input power or a sample that was not finite. */
+    [[nodiscard]] constexpr FrfPoint<T> point(T freq_hz, size_t blocks) const {
+        FrfPoint<T> p{};
+        p.freq_hz = freq_hz;
+        // Exact-zero guards only: an absolute floor would depend on the units of u, y. A sample that was not
+        // finite is still in the sums.
+        const bool finite = damp::isfinite(syu_re) && damp::isfinite(syu_im) && damp::isfinite(suu) && damp::isfinite(syy);
+        if (!finite || !(suu > T{0})) {
+            return p;
+        }
+        const T gre = syu_re / suu;
+        const T gim = syu_im / suu;
+        p.magnitude = damp::hypot(gre, gim);
+        p.phase_rad = damp::atan2(gim, gre);
+        const T num = (syu_re * syu_re) + (syu_im * syu_im);
+        const T den = suu * syy;
+        if (blocks >= 2 && den > T{0}) { // one block: γ² ≡ 1 by Cauchy–Schwarz, not a measurement
+            p.coherence = damp::clamp(num / den, T{0}, T{1});
+        }
+        p.valid = true;
+        return p;
+    }
+};
+
 } // namespace detail
 
 /**
  * @brief Measures a plant's frequency response at a table of frequencies, from its input and output samples.
  *
- * It has no design: give it the sample rate, then measure in one of two ways.
+ * Call `push(u, y)` once per tick with the input applied and the output measured. `table()` then
+ * holds one `FrfPoint` per frequency: `.freq_hz`, `.magnitude` (|G|, in units of y per unit of u),
+ * `.phase_rad`, `.coherence` (γ², near 1 where the output follows the input), and `.valid`. Pass it
+ * to `design::extract_modes` for the resonances, or to `design::margins_from_frf` for the margins of
+ * an open loop.
  *
- * - One frequency at a time, with a `SteppedSine`: `begin_bin()` starts a point of the table, and
- *   `push(u, y)` takes each sample until it returns true.
- * - All frequencies at once, with a `MultiSine`: `configure_bin()` sets each point, and
- *   `push_bank(u, y)` takes each sample. Every block updates all the points.
- *
- * `table()` then holds the magnitude, the phase, and the coherence of each point. Pass it to
- * `design::extract_modes` for the resonances, or to `design::margins_from_frf` for the margins of an
- * open loop.
+ * - From a stepped sine's spec, the estimator measures one point after another, in step with the
+ *   `SteppedSine` designed from the same spec and `Ts`: `push()` returns true as each point is
+ *   measured, and `done()` once the last one is.
+ * - From a multi-sine's spec, it measures every point at once, over each period of the signal:
+ *   `push()` returns true as each block replaces the table.
  *
  * @code
- * FrequencyResponseEstimator<8> frf{1000.0f}; // 8 points, sampled at 1 kHz
- * // for each point i, at f [Hz]: discard 5 cycles, then average two blocks of 10 cycles
- * const size_t settle = frf.coherent_block_size(f, 5);
- * const size_t block = frf.coherent_block_size(f, 10);
- * if (frf.begin_bin(i, f, block, 2, settle)) { } // false: refused
- * // each tick, until it returns true: frf.push(u, y);
- * // with the table full: const auto modes = design::extract_modes<8, 2>(frf.table());
+ * constexpr double kTs = 1e-3;
+ * constexpr design::SteppedSineSpec kTable{.frequencies_hz = {10.0, 20.0, 40.0}, .amplitude = 0.5, .cycles_per_freq = 20, .settle_cycles = 10, .blocks = 2};
+ * static constinit SteppedSine excitation{design::stepped_sine(kTable, kTs).as<float>()};
+ * static constinit FrequencyResponseEstimator frf{design::frequency_response_estimator(kTable, kTs).as<float>()}; // FrequencyResponseEstimator<3, float>
+ * // each tick, until frf.done(): u = u_op + excitation.step(); apply u, read y; (void)frf.push(u, y);
  * @endcode
  *
- * A block must hold a whole number of cycles of its frequency. `coherent_block_size(freq_hz, cycles)`
- * gives its length, and so does the static `coherent_block_size(freq_hz, fs_hz, cycles)` without an
- * estimator. The coherence needs two blocks or more. A point measured over one block
- * reports 0, because one block gives 1 for any data.
+ * The excitation goes on top of the command that holds the plant at its operating point,
+ * `u = u_op + excitation.step()`; the estimator reads only the excited frequencies, so the offset
+ * drops out. To measure a running loop's open loop L = C·P, add the excitation `d` at the plant's
+ * input, after the controller, and push the plant's input and the controller's output negated:
+ * `u = u_c + d; frf.push(u, -u_c);`, since `u_c = −C·P·u` at the excited frequencies. The table is
+ * then L, for `design::margins_from_frf`.
+ *
+ * A sample that is not finite spoils the point it falls in, whose `valid` is then false. `reset()`
+ * measures the table again from its first point. `examples/estimation/resonance_notch/` measures an
+ * axis this way and notches out its resonance.
  *
  * @tparam NFreq Number of points in the table (≥ 1)
  * @tparam T     Scalar type (float for embedded deployment)
- *
- * @par Algorithm
- * Over each block, the input and the output are multiplied by the same unit phasor
- * @f$e^{-j\omega n}@f$ and summed, which gives their DFTs @f$U@f$ and @f$Y@f$ at the frequency. Summed over
- * the blocks, with @f$\bar U@f$ the conjugate, they give the H1 estimate and the coherence:
- * @f[
- *   S_{yu} = \sum Y \bar U, \quad S_{uu} = \sum |U|^2, \quad S_{yy} = \sum |Y|^2, \qquad
- *   G = \frac{S_{yu}}{S_{uu}}, \qquad \gamma^2 = \frac{|S_{yu}|^2}{S_{uu} S_{yy}}.
- * @f]
- *
- * @see "System Identification" (Ljung, 1999), §6 (frequency-domain ID)
  */
 template<size_t NFreq, typename T = float>
 class FrequencyResponseEstimator {
 public:
-    static_assert(NFreq >= 1, "FrequencyResponseEstimator needs at least one bin");
+    static_assert(NFreq >= 1, "FrequencyResponseEstimator needs at least one point");
 
-    /** @brief An estimator with no sample rate: it refuses every point until set_sample_rate() gives it one. */
+    /** @brief Constructs an estimator with no design to run: push() returns false and done() is true until it is assigned one. */
     constexpr FrequencyResponseEstimator() = default;
 
-    /** @brief From the sample rate [Hz], finite and positive. */
-    constexpr explicit FrequencyResponseEstimator(T fs_hz) : fs_(fs_hz) {}
+    /** @brief Constructs the estimator from a design in another scalar, converted with `.as<T>()`. */
+    template<typename U>
+        requires(!damp::is_same_v<U, T>)
+    constexpr FrequencyResponseEstimator(const design::FrequencyResponseEstimatorResult<NFreq, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : FrequencyResponseEstimator(damp::as<T>(result)) {}
 
-    /**
-     * @brief Returns the block length that holds @p cycles periods of a frequency, round(cycles·fs/f) samples.
-     *
-     * Prefer frequencies that make the length a whole number before the rounding.
-     *
-     * @param freq_hz Frequency [Hz], finite and positive
-     * @param fs_hz   Sample rate [Hz], finite and positive
-     * @param cycles  Periods in the block, ≥ 1
-     * @return Block length in samples, at least 1; 1 for an argument out of its range
-     */
-    [[nodiscard]] static constexpr size_t coherent_block_size(T freq_hz, T fs_hz, size_t cycles) {
-        if (!damp::finite_positive(freq_hz) || !damp::finite_positive(fs_hz) || cycles == 0) {
-            return 1;
+    /** @brief Constructs the estimator from its design: a failed one does not compile when constant-evaluated, and at run time push() returns false and done() is true. */
+    constexpr FrequencyResponseEstimator(const design::FrequencyResponseEstimatorResult<NFreq, T>& design) // NOLINT(google-explicit-constructor): assign-from-design
+        : design_(design), valid_(design.success && damp::finite_positive(design.Ts)) {
+        if (!design.success && damp::is_constant_evaluated()) {
+            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
-        const T n = static_cast<T>(cycles) * fs_hz / freq_hz;
-        auto    N = static_cast<size_t>(n + static_cast<T>(0.5));
-        if (N < 1) {
-            N = 1;
-        }
-        return N;
-    }
-
-    /** @brief Returns the block length that holds @p cycles periods of a frequency, at the estimator's sample rate. */
-    [[nodiscard]] constexpr size_t coherent_block_size(T freq_hz, size_t cycles) const {
-        return coherent_block_size(freq_hz, fs_, cycles);
+        reset();
     }
 
     /**
-     * @brief Starts the measurement of one point of the table, the samples given to push().
+     * @brief Adds one sample pair, and returns true when it completes a point, or a block of a bank.
      *
-     * It discards `settle_samples`, then averages `num_blocks` successive blocks. It clears the point first,
-     * and replaces a measurement in progress.
-     *
-     * @param index          Index of the point in the table, below NFreq
-     * @param freq_hz        Frequency [Hz], above 0 and below half the sample rate
-     * @param block_size     Samples per block, ≥ 1
-     * @param num_blocks     Blocks to average, ≥ 1; two or more measure the coherence
-     * @param settle_samples Samples discarded first, while the plant's transient dies out
-     * @return False for an argument out of its range or a sample rate not set; no measurement is then active
-     */
-    [[nodiscard]] constexpr bool begin_bin(
-        size_t index,
-        T      freq_hz,
-        size_t block_size,
-        size_t num_blocks = 1,
-        size_t settle_samples = 0
-    ) {
-        if (!bin_ok(index, freq_hz, block_size) || num_blocks == 0) {
-            sequential_active_ = false;
-            return false;
-        }
-        active_index_ = index;
-        active_freq_ = freq_hz;
-        blocks_target_ = num_blocks;
-        blocks_done_ = 0;
-        settle_left_ = settle_samples;
-        syu_re_ = T{0};
-        syu_im_ = T{0};
-        suu_ = T{0};
-        syy_ = T{0};
-        lock_ = detail::FrfLockIn<T>(omega_of(freq_hz), block_size);
-        sequential_active_ = true;
-        table_[index] = FrfPoint<T>{};
-        table_[index].freq_hz = freq_hz;
-        return true;
-    }
-
-    /**
-     * @brief Sets one point of the table for the bank that push_bank() feeds, and clears it.
-     *
-     * Give every point the same `block_size`, so that push_bank() completes them together. Each block is an
-     * estimate of its own, without an average over blocks, so these points report a coherence of 0.
-     *
-     * @param index      Index of the point in the table, below NFreq
-     * @param freq_hz    Frequency [Hz], above 0 and below half the sample rate
-     * @param block_size Samples per block, ≥ 1
-     * @return False, the point left as it was, for an argument out of its range or a sample rate not set
-     */
-    [[nodiscard]] constexpr bool configure_bin(size_t index, T freq_hz, size_t block_size) {
-        if (!bin_ok(index, freq_hz, block_size)) {
-            return false;
-        }
-        bank_[index] = detail::FrfLockIn<T>(omega_of(freq_hz), block_size);
-        bank_active_[index] = true;
-        table_[index] = FrfPoint<T>{};
-        table_[index].freq_hz = freq_hz;
-        return true;
-    }
-
-    /**
-     * @brief Adds one sample pair to the point begin_bin() started, and returns true when the measurement is over.
-     *
-     * Check the point's `valid` then: a sample that was not finite spoils the whole point. Measure it again.
+     * Check each point's `valid` then: a sample that was not finite spoils the point it falls in.
      *
      * @param u Plant input of this sample
      * @param y Plant output of this sample
      */
     [[nodiscard]] constexpr bool push(T u, T y) {
-        if (!sequential_active_) {
+        if (!valid_) {
             return false;
         }
-        if (settle_left_ > 0) {
-            --settle_left_;
-            return false;
+        if (design_.bank) {
+            return push_bank(u, y);
         }
-        if (!lock_.push(u, y)) {
-            return false;
-        }
-        accumulate_block(lock_);
-        ++blocks_done_;
-        if (blocks_done_ < blocks_target_) {
-            return false;
-        }
-        finalize_point(active_index_, active_freq_, blocks_done_);
-        sequential_active_ = false;
-        return true;
+        return index_ < NFreq && push_point(u, y);
     }
 
-    /**
-     * @brief Adds one sample pair to every point configure_bin() set, and returns true when one of them completes a block.
-     *
-     * Points of the same block size complete together. The next block then starts, and replaces their results
-     * when it completes.
-     *
-     * @param u Plant input of this sample
-     * @param y Plant output of this sample
-     */
-    [[nodiscard]] constexpr bool push_bank(T u, T y) {
-        bool any_active = false;
-        bool completed = false;
-        for (size_t i = 0; i < NFreq; ++i) {
-            if (!bank_active_[i]) {
-                continue;
-            }
-            any_active = true;
-            if (bank_[i].push(u, y)) {
-                // Single-block H1 for this bin.
-                syu_re_ = T{0};
-                syu_im_ = T{0};
-                suu_ = T{0};
-                syy_ = T{0};
-                accumulate_block(bank_[i]);
-                finalize_point(i, table_[i].freq_hz, 1);
-                completed = true;
-            }
-        }
-        return any_active && completed;
-    }
+    /** @brief Returns true once every point is measured: the last one of a stepped sine's table, or the first block of a bank; true for a failed design. */
+    [[nodiscard]] constexpr bool done() const { return !valid_ || (design_.bank ? bank_measured_ : index_ >= NFreq); }
 
-    /** @brief The table of measured points; check each one's `valid`. */
+    /** @brief Returns the index in the table of the point being measured; NFreq once done() for a stepped sine's table, 0 for a bank. */
+    [[nodiscard]] constexpr size_t frequency_index() const { return design_.bank ? size_t{0} : index_; }
+
+    /** @brief Returns the table of measured points, one per frequency; check each one's `valid`. */
     [[nodiscard]] constexpr const damp::array<FrfPoint<T>, NFreq>& table() const { return table_; }
 
-    /** @brief The same table, to change, such as in post-processing on a host. */
-    [[nodiscard]] constexpr damp::array<FrfPoint<T>, NFreq>& table() { return table_; }
-
-    /** @brief The point @p i of the table, i below size(). */
+    /** @brief Returns the point @p i of the table, i below size(). */
     [[nodiscard]] constexpr const FrfPoint<T>& point(size_t i) const { return table_[i]; }
 
-    /** @brief Number of points in the table, NFreq. */
+    /** @brief Returns the number of points in the table, NFreq. */
     [[nodiscard]] static constexpr size_t size() { return NFreq; }
 
-    /** @brief Number of points measured so far. */
+    /** @brief Returns the number of points measured so far. */
     [[nodiscard]] constexpr size_t valid_count() const {
         size_t n = 0;
         for (size_t i = 0; i < NFreq; ++i) {
@@ -337,91 +458,78 @@ public:
         return n;
     }
 
-    /** @brief The sample rate [Hz]; 0 when it is not set. */
-    [[nodiscard]] constexpr T sample_rate() const { return fs_; }
+    /** @brief Returns the sample period of push() [s]; 0 for an estimator with no design. */
+    [[nodiscard]] constexpr T sample_time() const { return design_.Ts; }
 
-    /** @brief Sets the sample rate [Hz] for the points started or set from now on. */
-    constexpr void set_sample_rate(T fs_hz) { fs_ = fs_hz; }
-
-    /** @brief Clears the table and the bank, and stops a measurement in progress; the sample rate stays. */
+    /** @brief Clears the table and starts the measurement again from its first point. */
     constexpr void reset() {
-        sequential_active_ = false;
-        blocks_done_ = 0;
-        settle_left_ = 0;
         for (size_t i = 0; i < NFreq; ++i) {
-            table_[i] = FrfPoint<T>{};
-            bank_active_[i] = false;
-            bank_[i] = detail::FrfLockIn<T>{};
+            table_[i] = FrfPoint<T>{.freq_hz = design_.frequencies_hz[i]};
+            lock_[i] = valid_ ? detail::FrfLockIn<T>(omega_of(design_.frequencies_hz[i]), design_.block_samples[i]) : detail::FrfLockIn<T>{};
         }
-        lock_ = detail::FrfLockIn<T>{};
+        start_point(0);
+        bank_measured_ = false;
     }
 
 private:
-    [[nodiscard]] constexpr bool bin_ok(size_t index, T freq_hz, size_t block_size) const {
-        return index < NFreq && damp::finite_positive(freq_hz) && damp::isfinite(fs_) && freq_hz < fs_ / T{2} && block_size > 0;
+    [[nodiscard]] constexpr T omega_of(T freq_hz) const { return (T{2} * damp::numbers::pi_v<T> * freq_hz) * design_.Ts; }
+
+    constexpr void start_point(size_t i) {
+        index_ = i;
+        settle_left_ = (i < NFreq) ? design_.settle_samples[i] : size_t{0};
+        blocks_done_ = 0;
+        sums_ = detail::FrfSums<T>{};
     }
 
-    [[nodiscard]] constexpr T omega_of(T freq_hz) const { return (T{2} * damp::numbers::pi_v<T> * freq_hz) / fs_; }
-
-    constexpr void accumulate_block(const detail::FrfLockIn<T>& b) {
-        // S_yu += Y * conj(U) = (yr + j yi)(ur - j ui)
-        syu_re_ += (b.y_re * b.u_re) + (b.y_im * b.u_im);
-        syu_im_ += (b.y_im * b.u_re) - (b.y_re * b.u_im);
-        suu_ += (b.u_re * b.u_re) + (b.u_im * b.u_im);
-        syy_ += (b.y_re * b.y_re) + (b.y_im * b.y_im);
-    }
-
-    constexpr void finalize_point(size_t index, T freq_hz, size_t blocks) {
-        FrfPoint<T> p{};
-        p.freq_hz = freq_hz;
-        // Exact-zero guards only: an absolute floor would depend on the units of u, y. A sample that was not
-        // finite is still in the sums.
-        const bool finite = damp::isfinite(syu_re_) && damp::isfinite(syu_im_) && damp::isfinite(suu_) && damp::isfinite(syy_);
-        if (!finite || !(suu_ > T{0})) {
-            p.valid = false;
-            table_[index] = p;
-            return;
+    /** @brief A stepped sine's sample: discarded while the point settles, then into its blocks. */
+    [[nodiscard]] constexpr bool push_point(T u, T y) {
+        if (settle_left_ > 0) {
+            --settle_left_;
+            return false;
         }
-        const T gre = syu_re_ / suu_;
-        const T gim = syu_im_ / suu_;
-        p.magnitude = damp::hypot(gre, gim);
-        p.phase_rad = damp::atan2(gim, gre);
-        const T num = (syu_re_ * syu_re_) + (syu_im_ * syu_im_);
-        const T den = suu_ * syy_;
-        if (blocks >= 2 && den > T{0}) { // one block: γ² ≡ 1 by Cauchy–Schwarz, not a measurement
-            T coh = num / den;
-            if (coh < T{0}) {
-                coh = T{0};
-            }
-            if (coh > T{1}) {
-                coh = T{1};
-            }
-            p.coherence = coh;
+        auto& lock = lock_[index_];
+        if (!lock.push(u, y)) {
+            return false;
         }
-        p.valid = true;
-        table_[index] = p;
+        sums_.add(lock);
+        ++blocks_done_;
+        if (blocks_done_ < design_.blocks) {
+            return false;
+        }
+        table_[index_] = sums_.point(design_.frequencies_hz[index_], blocks_done_);
+        start_point(index_ + 1);
+        return true;
     }
 
-    T                               fs_{T{0}};
-    damp::array<FrfPoint<T>, NFreq> table_{};
+    /** @brief A multi-sine's sample, into every point's block: the points complete together, each over its one block. */
+    [[nodiscard]] constexpr bool push_bank(T u, T y) {
+        bool completed = false;
+        for (size_t i = 0; i < NFreq; ++i) {
+            if (lock_[i].push(u, y)) {
+                detail::FrfSums<T> one{};
+                one.add(lock_[i]);
+                table_[i] = one.point(design_.frequencies_hz[i], 1);
+                completed = true;
+            }
+        }
+        bank_measured_ = bank_measured_ || completed;
+        return completed;
+    }
 
-    // Sequential state
-    detail::FrfLockIn<T> lock_{};
-    T                    active_freq_{T{0}};
-    T                    syu_re_{T{0}};
-    T                    syu_im_{T{0}};
-    T                    suu_{T{0}};
-    T                    syy_{T{0}};
-    size_t               active_index_{0};
-    size_t               blocks_target_{1};
-    size_t               blocks_done_{0};
-    size_t               settle_left_{0};
-    bool                 sequential_active_{false};
-
-    // Parallel bank
-    damp::array<detail::FrfLockIn<T>, NFreq> bank_{};
-    damp::array<bool, NFreq>                 bank_active_{};
+    design::FrequencyResponseEstimatorResult<NFreq, T> design_{};             ///< The frequencies and the samples of each point
+    damp::array<FrfPoint<T>, NFreq>                    table_{};              ///< The measured points
+    damp::array<detail::FrfLockIn<T>, NFreq>           lock_{};               ///< Each point's lock-in
+    detail::FrfSums<T>                                 sums_{};               ///< The spectra of the point being measured, over its blocks
+    size_t                                             index_{NFreq};         ///< The point of a stepped sine's table being measured (NFreq: done)
+    size_t                                             settle_left_{0};       ///< Samples still to discard at the point
+    size_t                                             blocks_done_{0};       ///< Blocks the point has summed
+    bool                                               valid_{false};         ///< Built from a successful design
+    bool                                               bank_measured_{false}; ///< A bank has completed a block
 };
+
+/** @brief Deduce the runtime from its design, keeping the result's scalar. */
+template<size_t NFreq, typename T>
+FrequencyResponseEstimator(const design::FrequencyResponseEstimatorResult<NFreq, T>&) -> FrequencyResponseEstimator<NFreq, T>;
 
 /** @brief Tells a peak of |G| (a resonance) from a valley (an anti-resonance). */
 enum class FrfFeatureKind : uint8_t {
@@ -440,15 +548,17 @@ struct ResonantMode {
     T              omega_n{T{0}};              ///< Frequency of the extremum [rad/s], one of the table's
     T              frequency_hz{T{0}};         ///< The same frequency [Hz]
     T              zeta{T{0}};                 ///< Damping ratio ζ from the bandwidth, from 0 to 1; 0 when it is not estimated
-    T              peak_gain{T{0}};            ///< |G| there
+    T              gain{T{0}};                 ///< |G| there: the peak's height or the valley's depth
     bool           valid{false};               ///< True for an extremum found
 
-    /** @brief The same mode in another scalar. */
+    /** @brief Returns the same mode in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ResonantMode<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
+
+namespace design {
 
 /**
  * @brief Sets which peaks and valleys the extraction keeps from a measured frequency response.
@@ -459,7 +569,7 @@ struct ResonantMode {
  * @tparam T Scalar type
  */
 template<typename T = float>
-struct ModeExtractorConfig {
+struct ModeExtractorSpec {
     T    min_peak_gain{T{0}};      ///< Smallest |G| of a peak that is kept (default 0)
     T    max_valley_gain{T{0}};    ///< Largest |G| of a valley that is kept; 0 (default) is no limit
     T    min_prominence{T{0}};     ///< Least difference in |G| between an extremum and each of its two neighbors (default 0)
@@ -539,15 +649,16 @@ struct FrfMargins {
 namespace design {
 namespace detail {
 
+/** @brief Whether point @p i of the table is usable: measured, at a frequency finite and > 0, and as coherent as @p spec asks. */
 template<size_t NFreq, typename T>
 [[nodiscard]] constexpr bool point_ok(
-    const damp::array<FrfPoint<T>, NFreq>& table, size_t i, const ModeExtractorConfig<T>& cfg
+    const damp::array<FrfPoint<T>, NFreq>& table, size_t i, const ModeExtractorSpec<T>& spec
 ) {
     const auto& p = table[i];
-    if (!p.valid || !(p.freq_hz > T{0})) {
+    if (!p.valid || !damp::finite_positive(p.freq_hz)) {
         return false;
     }
-    if (cfg.min_coherence > T{0} && p.coherence < cfg.min_coherence) {
+    if (spec.min_coherence > T{0} && p.coherence < spec.min_coherence) {
         return false;
     }
     return true;
@@ -558,7 +669,7 @@ constexpr void sort_by_gain_desc(damp::array<ResonantMode<T>, N>& c, size_t n) {
     for (size_t i = 0; i < n; ++i) {
         size_t best = i;
         for (size_t j = i + 1; j < n; ++j) {
-            if (c[j].peak_gain > c[best].peak_gain) {
+            if (c[j].gain > c[best].gain) {
                 best = j;
             }
         }
@@ -575,7 +686,7 @@ constexpr void sort_by_gain_asc(damp::array<ResonantMode<T>, N>& c, size_t n) {
     for (size_t i = 0; i < n; ++i) {
         size_t best = i;
         for (size_t j = i + 1; j < n; ++j) {
-            if (c[j].peak_gain < c[best].peak_gain) {
+            if (c[j].gain < c[best].gain) {
                 best = j;
             }
         }
@@ -656,7 +767,7 @@ template<size_t NFreq, typename T>
             mode.zeta = T{1};
         }
         mode.valid = true;
-    } else if (!cfg.require_valid_zeta) {
+    } else if (!spec.require_valid_zeta) {
         mode.zeta = T{0};
         mode.valid = true;
     }
@@ -678,38 +789,13 @@ constexpr ModeExtractorResult<MaxModes, T> extract_extrema(
     size_t                              n_cand = 0;
 
     for (size_t i = 1; i + 1 < NFreq; ++i) {
-        if (!point_ok(table, i, cfg) || !point_ok(table, i - 1, cfg) || !point_ok(table, i + 1, cfg)) {
+        if (!point_ok(table, i, spec) || !point_ok(table, i - 1, spec) || !point_ok(table, i + 1, spec)) {
             continue;
         }
-        const auto& p = table[i];
-        const auto& pl = table[i - 1];
-        const auto& pr = table[i + 1];
-
-        if (kind == FrfFeatureKind::Peak) {
-            if (p.magnitude < cfg.min_peak_gain) {
-                continue;
-            }
-            if (!(p.magnitude > pl.magnitude && p.magnitude >= pr.magnitude)) {
-                continue;
-            }
-            if ((p.magnitude - pl.magnitude) < cfg.min_prominence
-                || (p.magnitude - pr.magnitude) < cfg.min_prominence) {
-                continue;
-            }
-        } else {
-            if (cfg.max_valley_gain > T{0} && p.magnitude > cfg.max_valley_gain) {
-                continue;
-            }
-            if (!(p.magnitude < pl.magnitude && p.magnitude <= pr.magnitude)) {
-                continue;
-            }
-            if ((pl.magnitude - p.magnitude) < cfg.min_prominence
-                || (pr.magnitude - p.magnitude) < cfg.min_prominence) {
-                continue;
-            }
+        if (!is_extremum(table, i, spec, kind)) {
+            continue;
         }
-
-        const auto mode = finish_extremum(table, i, kind, cfg);
+        const auto mode = finish_extremum(table, i, kind, spec);
         if (!mode.valid) {
             continue;
         }

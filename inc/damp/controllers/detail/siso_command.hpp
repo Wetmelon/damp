@@ -116,6 +116,13 @@ struct ConstantSisoLimits {
             return Bounds<1, T>{};
         }
     }(); ///< A PID's I term's (AntiWindup::limits)
+    static constexpr Bounds<1, T> integral_about = [] {
+        if constexpr (requires { design.operating_point.u(0); }) {
+            return bounds_less(integral, ColVec<1, T>{design.operating_point.u(0)});
+        } else {
+            return integral;
+        }
+    }(); ///< The same less u_op on a design about an operating point: what the I term, a deviation from u_op, is clamped into
     static constexpr Bounds<1, T> resonant = [] {
         if constexpr (requires { design.limits.resonant; }) {
             return design.limits.resonant;

@@ -127,19 +127,6 @@ inline constexpr auto kInsOrientationPattern = SparsityPattern<kInsMeasDim, kIns
 /** @brief The shape of a heading reading: one row, a runtime block on δθ. */
 inline constexpr auto kInsHeadingPattern = SparsityPattern<1, kInsErrorDim>{}.values(0, ins_err::dtheta, 1, 3);
 
-namespace detail {
-
-/**
- * Horizontal heading from a nav-frame direction.
- * ENU (E,N,U): ψ = atan2(E, N). NED (N,E,D): ψ = atan2(E, N).
- */
-template<typename T>
-[[nodiscard]] constexpr T heading_from_forward_nav(const Vec3<T>& f, NavFrame frame) {
-    if (frame == NavFrame::NED) {
-        return damp::atan2(f[1], f[0]); // E, N
-    }
-    return damp::atan2(f[0], f[1]); // E, N with (E,N,U)
-}
 
 /**
  * ∂ψ/∂f (1×3) for the heading convention of @p frame (horizontal only).
@@ -175,12 +162,15 @@ namespace design {
  *        uncertainty.
  *
  * - `gyro_density` and `accel_density` are densities, since the IMU drives the estimate between aiding
- *   readings. Take them from the datasheet's noise densities N, one-sided amplitude densities. Each white
- *   noise has the intensity N²/2, and its angle or velocity random walk, the Allan deviation at 1 s, is
- *   N/√2.
+ *   readings, and both are required. Take them from the datasheet's noise densities N, one-sided amplitude
+ *   densities: each white noise has the intensity N²/2, as in `design::AttitudeNoise`, and as MATLAB®'s
+ *   `gyroparams` and `accelparams` read `NoiseDensity` with their default `NoiseType`. Kalibr's noise
+ *   densities and IEEE 952's angle and velocity random walks, the Allan deviation at τ = 1 s, are N/√2:
+ *   give √2 times them. No value stands for one left out: 0 is a perfect sensor, whose covariance collapses.
  * - `gyro_bias_walk` and `accel_bias_walk` are the random-walk coefficients K of the two biases, with the
- *   intensity K². The navigator integrates the densities over each step's dt, so one design runs at any
- *   rate.
+ *   intensity K²: IEEE 952's rate random walk and Kalibr's `gyroscope_random_walk` and
+ *   `accelerometer_random_walk`. A bias drifts by K·√t in t seconds, 1σ. 0, the default, is a bias that does
+ *   not move. The navigator integrates the densities over each step's dt, so one design runs at any rate.
  * - `position_std` is the standard deviation of one position reading, not scaled by the sample time.
  * - The fields that start with `initial_` are one standard deviation of the error at start-up.
  *
@@ -999,7 +989,7 @@ public:
      * @param body_axis Direction in the body frame, of any length (default: +x, forward).
      */
     [[nodiscard]] constexpr T heading(const Vec3<T>& body_axis = Vec3<T>{T{1}, T{0}, T{0}}) const {
-        return ins_heading(x_, frame_, body_axis);
+        return damp::heading(x_.q, frame_, body_axis);
     }
 
     /** @brief Overwrites the state. The covariance stays. */

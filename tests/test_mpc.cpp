@@ -109,7 +109,7 @@ TEST_CASE("unconstrained MPC with a DARE terminal weight reproduces the LQR law"
             const auto   u_mpc = controller.step(x);
             const double u_lqr = -((lqr.K(0, 0) * x(0)) + (lqr.K(0, 1) * x(1)));
             CHECK(u_mpc == doctest::Approx(u_lqr).epsilon(1e-6));
-            CHECK(controller.last_qp_status() == design::QPStatus::Success);
+            CHECK(controller.last_qp_status() == QPStatus::Success);
             CHECK(controller.last_slack() == doctest::Approx(0.0));
             x = plant_step(x, u_mpc);
         }
@@ -136,7 +136,7 @@ TEST_CASE("constrained MPC tracks a step within u and du limits") {
     double u_peak = 0.0;
     for (size_t k = 0; k < 200; ++k) {
         const auto u = controller.step(r, x);
-        CHECK(controller.last_qp_status() == design::QPStatus::Success);
+        CHECK(controller.last_qp_status() == QPStatus::Success);
         CHECK(controller.last_iterations() <= art.mpc.max_qp_iterations);
 
         // Hard limits hold at every tick.
@@ -241,14 +241,14 @@ TEST_CASE("ActuatorLimits and ActuatorRateLimits are the QP and the commands MPC
     static_assert(std::is_same_v<decltype(free.mpc.constraints.limits.actuator_rate), Bounds<0>> && decltype(free.mpc)::NI == 4);
     CHECK(free.mpc.constraints.limits.actuator.upper(0) == damp::numeric_limits<double>::max());
     for (size_t i = 0; i < 4; ++i) {
-        CHECK(free.mpc.b_bound.upper(i) >= design::unbounded_bound<double>() / 4.0);
-        CHECK(free.mpc.b_bound.lower(i) <= -design::unbounded_bound<double>() / 4.0);
+        CHECK(free.mpc.b_bound.upper(i) >= unbounded_bound<double>() / 4.0);
+        CHECK(free.mpc.b_bound.lower(i) <= -unbounded_bound<double>() / 4.0);
     }
     CHECK((free.mpc.H - a.H).norm() <= 4.0 * eps<double>() * a.H.norm());
     const auto spelled = design::mpc<10, 4>(double_integrator, w, design::ActuatorLimits<1>{}, design::ActuatorRateLimits<1>{}, design::TrackedOutputs{});
     REQUIRE(spelled.success);
     for (size_t i = 0; i < 8; ++i) {
-        CHECK(spelled.mpc.b_bound.upper(i) >= design::unbounded_bound<double>() / 4.0);
+        CHECK(spelled.mpc.b_bound.upper(i) >= unbounded_bound<double>() / 4.0);
     }
 }
 
@@ -314,7 +314,7 @@ TEST_CASE("set_limits changes the actuator limit at run time; a bad limit is ref
     double       u_peak = 0.0;
     for (size_t k = 0; k < 400; ++k) {
         const auto u = controller.step(r, x);
-        REQUIRE(controller.last_qp_status() == design::QPStatus::Success);
+        REQUIRE(controller.last_qp_status() == QPStatus::Success);
         CHECK(u <= 0.2 + 1e-9); // the new limit, not the design's 0.5
         u_peak = (u > u_peak) ? u : u_peak;
         x = plant_step(x, u);
@@ -451,8 +451,8 @@ TEST_CASE_TEMPLATE("StateLimits bound a state the MPC does not track, hard or so
 
 TEST_CASE("StateLimits refusals: a state past the model's, one listed twice, a bad box, a negative softness") {
     static_assert(damp::is_same_v<decltype(design::StateLimits{.states = {0, 2}}), design::StateLimits<2>>); // NXC from the list
-    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::StateLimits{.states = {2}}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
-    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::StateLimits{.states = {1, 1}}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
+    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::StateLimits{.states = {2}}, design::TrackedOutputs{}).status == design::DesignStatus::bad_index_lists);
+    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::StateLimits{.states = {1, 1}}, design::TrackedOutputs{}).status == design::DesignStatus::bad_index_lists);
     CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::StateLimits{.states = {1}, .lower = {1.0}, .upper = {-1.0}}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
     CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::StateLimits{.states = {1}, .softness = {.lower = {-1.0}}}, design::TrackedOutputs{}).status == design::DesignStatus::bad_weights);
 }
@@ -516,7 +516,7 @@ TEST_CASE("OutputLimits on two of four outputs is the QP of every output listed,
     for (size_t k = 0; k < 60; ++k) {
         const auto ua = la.step(r, x);
         const auto ub = lb.step(r, x);
-        REQUIRE(la.last_qp_status() == design::QPStatus::Success);
+        REQUIRE(la.last_qp_status() == QPStatus::Success);
         CHECK(ua(0) == doctest::Approx(ub(0)).epsilon(1e-12));
         CHECK(ua(1) == doctest::Approx(ub(1)).epsilon(1e-12));
         if (k == 3) {
@@ -546,14 +546,14 @@ TEST_CASE("OutputLimits on two of four outputs is the QP of every output listed,
 }
 
 TEST_CASE("OutputLimits refusals: an output past the controlled ones, one listed twice, a bad box, a negative softness") {
-    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::OutputLimits{.outputs = {1}}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
-    CHECK(design::mpc<10, 4>(double_integrator_full, design::MPCCost{}, design::TrackedOutputs{{0}}, design::OutputLimits{.outputs = {1, 1}}).status == design::DesignStatus::invalid_parameter);
+    CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::OutputLimits{.outputs = {1}}, design::TrackedOutputs{}).status == design::DesignStatus::bad_index_lists);
+    CHECK(design::mpc<10, 4>(double_integrator_full, design::MPCCost{}, design::TrackedOutputs{{0}}, design::OutputLimits{.outputs = {1, 1}}).status == design::DesignStatus::bad_index_lists);
     CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::OutputLimits{.outputs = {0}, .lower = {1.0}, .upper = {-1.0}}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
     CHECK(design::mpc<10, 4>(double_integrator, move_weight(0.05), design::OutputLimits{.outputs = {0}, .softness = {.lower = {-1.0}}}, design::TrackedOutputs{}).status == design::DesignStatus::bad_weights);
     CHECK(design::mpc<10, 4>(double_integrator_full, design::MPCCost{}, design::TrackedOutputs{{0}}, design::OutputLimits{.outputs = {1}}).success); // the speed, output 1 of C = I
 }
 
-TEST_CASE("QPIterations sets the QP's budget; left out, the default 10·(NZ + 1 + NI + 1)") {
+TEST_CASE("QPIterations sets the QP's budget; left out, the default 10·(NMOVES + 1 + NI + 1)") {
     const auto set = design::mpc<10, 4>(double_integrator, move_weight(0.05), design::QPIterations{40}, design::TrackedOutputs{});
     const auto left_out = design::mpc<10, 4>(double_integrator, move_weight(0.05), design::TrackedOutputs{});
     REQUIRE(set.success);
@@ -568,7 +568,7 @@ TEST_CASE("QPIterations sets the QP's budget; left out, the default 10·(NZ + 1 
     MPC  capped{design::mpc<10, 4>(double_integrator, move_weight(0.05), design::ActuatorLimits{.lower = {-0.1}, .upper = {0.1}}, design::QPIterations{1}, design::TrackedOutputs{})};
     auto u = capped.step(1.0, ColVec<2>{});
     CHECK(capped.last_iterations() <= 1);
-    CHECK(capped.last_qp_status() == design::QPStatus::MaxIterations);
+    CHECK(capped.last_qp_status() == QPStatus::MaxIterations);
     CHECK(u <= 0.1);
 }
 
@@ -592,7 +592,7 @@ TEST_CASE("soft output constraint recovers from an infeasible start") {
         REQUIRE(art.success);
         MPC        controller{art};
         const auto u = controller.step(r, x0);
-        CHECK(controller.last_qp_status() == design::QPStatus::Infeasible);
+        CHECK(controller.last_qp_status() == QPStatus::Infeasible);
         CHECK(u == doctest::Approx(0.0)); // Δu falls back to zero
     }
 
@@ -605,13 +605,13 @@ TEST_CASE("soft output constraint recovers from an infeasible start") {
 
         ColVec<2>  x = x0;
         const auto u0 = controller.step(r, x);
-        CHECK(controller.last_qp_status() == design::QPStatus::Success);
+        CHECK(controller.last_qp_status() == QPStatus::Success);
         CHECK(controller.last_slack() > 0.0);
         x = plant_step(x, u0);
 
         for (size_t k = 0; k < 400; ++k) {
             const auto u = controller.step(r, x);
-            CHECK(controller.last_qp_status() == design::QPStatus::Success);
+            CHECK(controller.last_qp_status() == QPStatus::Success);
             x = plant_step(x, u);
         }
         CHECK(x(0) == doctest::Approx(0.5).epsilon(0.02));
@@ -631,13 +631,13 @@ TEST_CASE("an infeasible tick holds the last applied input inside the u box") {
         const auto u = controller.step(r, x);
         CHECK(u >= -1.0);
         CHECK(u <= 1.0);
-        REQUIRE(controller.last_qp_status() == design::QPStatus::Success);
+        REQUIRE(controller.last_qp_status() == QPStatus::Success);
         prev = u;
         x = plant_step(x, u);
     }
     x = ColVec{2.0, 0.0};
     const auto held = controller.step(r, x);
-    CHECK(controller.last_qp_status() == design::QPStatus::Infeasible);
+    CHECK(controller.last_qp_status() == QPStatus::Infeasible);
     CHECK(held == doctest::Approx(prev));
     CHECK(held >= -1.0);
     CHECK(held <= 1.0);
@@ -655,7 +655,7 @@ TEST_CASE("MaxIterations with hard output rows holds unless the iterate is prima
     CHECK(u0 >= -1.0);
     CHECK(u0 <= 1.0);
     const auto st0 = controller.last_qp_status();
-    if (st0 == design::QPStatus::MaxIterations || st0 == design::QPStatus::Degenerate) {
+    if (st0 == QPStatus::MaxIterations || st0 == QPStatus::Degenerate) {
         CHECK(u0 == doctest::Approx(0.0)); // no previous move
     }
     x = plant_step(x, u0);
@@ -663,7 +663,7 @@ TEST_CASE("MaxIterations with hard output rows holds unless the iterate is prima
     CHECK(u1 >= -1.0);
     CHECK(u1 <= 1.0);
     const auto st1 = controller.last_qp_status();
-    if (st1 != design::QPStatus::Success) {
+    if (st1 != QPStatus::Success) {
         CHECK(u1 == doctest::Approx(u0));
     }
 }
@@ -812,7 +812,7 @@ TEST_CASE("scaling handles badly-conditioned mixed units") {
 
     for (size_t k = 0; k < 200; ++k) {
         const auto u = controller.step(r, x);
-        CHECK(controller.last_qp_status() == design::QPStatus::Success);
+        CHECK(controller.last_qp_status() == QPStatus::Success);
         CHECK(u <= 1.0e-3 + 1e-12);
         CHECK(u >= -1.0e-3 - 1e-12);
         x = ColVec<1>{0.9 * x(0) + 1000.0 * u};
@@ -960,7 +960,7 @@ TEST_CASE("Law of a failed MPC design: a constexpr one does not compile, one mad
     Law<kStartUp, double>::Dense law{kStartUp};
     CHECK_FALSE(law.valid());
     CHECK(law.step(ColVec{1.0}, ColVec{0.5, 0.0}) == 0.0);
-    CHECK(law.last_qp_status() == design::QPStatus::Refused); // no solve, never a Success it did not have
+    CHECK(law.last_qp_status() == QPStatus::Refused); // no solve, never a Success it did not have
 }
 
 TEST_CASE("Law<kRes, T>::Tunable of an MPC with a disturbance model on the design's constants takes set_limits as its MPC does") {
@@ -982,7 +982,7 @@ TEST_CASE("Law<kRes, T>::Tunable of an MPC with a disturbance model on the desig
     ColVec<2> x{};
     for (size_t k = 0; k < 50; ++k) {
         const auto u = law.step(ColVec{0.6}, ColVec<1>{x(0)});
-        REQUIRE(law.last_qp_status() == design::QPStatus::Success);
+        REQUIRE(law.last_qp_status() == QPStatus::Success);
         CHECK(plain.step(ColVec{0.6}, ColVec<1>{x(0)}) == doctest::Approx(u).epsilon(1e-12));
         CHECK(std::fabs(u) <= 0.4 + 1e-12);
         if (k == 5) {
@@ -1142,7 +1142,7 @@ TEST_CASE("an MPC's move limit is in its limits() only with an ActuatorRateLimit
     double    prev = 0.0;
     for (int k = 0; k < 40; ++k) {
         const double u = rated.step(ColVec{1.0}, x);
-        REQUIRE(rated.last_qp_status() == design::QPStatus::Success);
+        REQUIRE(rated.last_qp_status() == QPStatus::Success);
         CHECK(damp::abs(u - prev) <= 0.05 + 1e-12); // the new move limit times Ts, not the design's 0.2
         prev = u;
         x = plant_step(x, u);

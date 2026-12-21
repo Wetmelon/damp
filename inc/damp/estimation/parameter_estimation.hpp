@@ -83,23 +83,23 @@ namespace damp {
 namespace design {
 
 /**
- * @struct FirstOrderPlantEstimatorConfig
+ * @struct FirstOrderPlantEstimatorSpec
  * @brief Specifies the RLS memory, prior covariance, and confidence scaling for a first-order
- *        plant estimator; Ts is passed separately.
+ *        plant estimator.
  *
  * Example: `design::first_order_plant_estimator({.memory = 2.0, .p0 = 1e4}, Ts)`.
  *
  * @tparam T Scalar type (deduced from memory when the type is named)
  */
 template<typename T = double>
-struct FirstOrderPlantEstimatorConfig {
+struct FirstOrderPlantEstimatorSpec {
     T                        memory{damp::numeric_limits<T>::max()}; ///< RLS memory time constant τ [s], > 0: each update weights the past by exp(−Ts/τ) (default max(): no forgetting)
     damp::type_identity_t<T> p0{static_cast<T>(100)};                ///< RLS initial covariance scale in P₀ = p₀·I, > 0 (large = weak prior; default 100)
     damp::type_identity_t<T> confidence_scale{static_cast<T>(1e-3)}; ///< Covariance trace at which confidence() equals 0.5, > 0 (default 1e-3)
 };
 
 /**
- * @brief Design result for a first-order plant estimator: its RLS on y[k] = a·y[k−1] + b·u[k−1], its
+ * @brief Holds a first-order plant estimator's design: its RLS on y[k] = a·y[k−1] + b·u[k−1], its
  *        confidence scale, and whether and why it failed.
  */
 template<typename T = double>
@@ -319,11 +319,25 @@ public:
         return -rls_.sample_time() / damp::log(rls_.state().theta(0));
     }
 
-    /** @brief The pair {K, τ}, steady_state_gain() and time_constant(); zeros when not valid(). */
-    [[nodiscard]] constexpr ColVec<2, T> parameters() const { return ColVec<2, T>{steady_state_gain(), time_constant()}; }
+    /** @brief Returns the pair {K, τ}, steady_state_gain() and time_constant(); zeros when not valid(). */
+    constexpr ColVec<2, T> parameters() const { return ColVec<2, T>{steady_state_gain(), time_constant()}; }
 
     /**
-     * @brief True when the estimate is physically plausible: the design succeeded, an update has run, and the pole a is inside (0, 1).
+     * @brief Returns the plant as the model design::pid tunes on, `FOPDT{.K, .L = 0, .tau}`; K = 0 when not valid(), which design::pid refuses.
+     *
+     * The estimate has no dead time, so `L` is 0: give `design::SIMC` a `.tau_c`, and the loop's delay as
+     * an `InputDelay`. Check confidence() before you tune on it.
+     *
+     * @code
+     * if (estimator.valid() && estimator.confidence() > 0.9f) {
+     *     const auto res = design::pid(estimator.model(), kTs, design::SIMC{.tau_c = 0.05f});
+     * }
+     * @endcode
+     */
+    [[nodiscard]] constexpr design::FOPDT<T> model() const { return {.K = steady_state_gain(), .L = T{0}, .tau = time_constant()}; }
+
+    /**
+     * @brief Returns true when the estimate is physically plausible: the design succeeded, an update has run, and the pole a is inside (0, 1).
      *
      * It does not say that the data excited the plant. Samples without information can leave it true after
      * the first update, so check confidence() before you trust K and τ.

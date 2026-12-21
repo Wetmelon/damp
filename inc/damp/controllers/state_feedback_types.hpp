@@ -7,10 +7,10 @@
 
 /**
  * @file state_feedback_types.hpp
- * @brief The types of an LQ design: what it is given (LQRCost, Gain, IntegralAction;
+ * @brief The types of an LQ design: what it is given (LQRCost, Gain, IntegralAction; BrysonWeights in design/bryson_weights.hpp,
  *        ActuatorLimits and ActuatorRateLimits in design/actuator_limits.hpp, Poles in design/poles.hpp, ObserverPoles and ObserverGain in estimation/observer.hpp)
  *        and what it hands its runtime
- *        (StateFeedbackResult, NoEstimator; the limits it takes at run time, StateFeedbackLimits, in
+ *        (StateFeedbackResult, NoEstimator; its LqShape in lq_shape.hpp; the limits it takes at run time, StateFeedbackLimits, in
  *        design/actuator_limits.hpp)
  *
  * The design is design::state_feedback (state_feedback.hpp); the runtime is StateFeedback
@@ -158,6 +158,75 @@ template<size_t NI, size_t NU, size_t NK, typename T>
     return maps;
 }
 
+/** @brief Whether @p m has an entry that is not 0. */
+template<size_t R, size_t C, typename T>
+[[nodiscard]] constexpr bool holds_any(const Matrix<R, C, T>& m) {
+    for (size_t i = 0; i < R; ++i) {
+        for (size_t j = 0; j < C; ++j) {
+            if (m(i, j) != T{0}) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief The anti-windup map of integrators paired with inputs, from ∂u/∂ξ = −K on the integrators
+ *        (the last NI columns of @p K): 1/(∂u/∂ξ)ⱼᵢ at (i, j) for the input j = @p inputs[i] paired
+ *        with integrator i, 0 elsewhere; empty for an input out of range or paired twice, or one
+ *        its integrator does not move. design::state_feedback forms it for an IntegralAction with
+ *        .paired_inputs, and an LQ law's set_gains(K) for the K it takes, on the same pairing.
+ *
+ * An integrator moves its input when |(∂u/∂ξ)ⱼᵢ| > 4·eps·max|(∂u/∂ξ)ⱼₖ| over the integrators k, as
+ * a DemandLimit's gain is read (demand_gains): a gain at rounding of its row's largest is no gain.
+ */
+template<size_t NI, size_t NU, size_t NK, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<NI, NU, T>> paired_map(const Matrix<NU, NK, T>& K, const damp::array<size_t, NI>& inputs) {
+    Matrix<NI, NU, T> map{};
+    for (size_t i = 0; i < NI; ++i) {
+        const size_t j = inputs[i];
+        bool         twice = false;
+        for (size_t k = 0; k < i; ++k) {
+            twice = twice || (inputs[k] == j);
+        }
+        if (j >= NU || twice) {
+            return damp::nullopt;
+        }
+        T row{0}; // the row's largest gain on the integrators
+        for (size_t k = 0; k < NI; ++k) {
+            row = damp::max(row, damp::abs(K(j, NK - NI + k)));
+        }
+        const T J = -K(j, NK - NI + i);
+        if (!damp::isfinite(J) || !(damp::abs(J) > T{4} * eps<T>() * row)) {
+            return damp::nullopt; // tested before the division: 1/0 is no constant expression on clang
+        }
+        const T g = T{1} / J;
+        if (!damp::isfinite(g)) {
+            return damp::nullopt;
+        }
+        map(i, j) = g;
+    }
+    return map;
+}
+
+/**
+ * @brief The input each integrator is paired with, read off @p map, paired_map's: the column of
+ *        each row's nonzero (0 for a row with none)
+ */
+template<size_t NI, size_t NU, typename T>
+[[nodiscard]] constexpr damp::array<size_t, NI> pairing_of(const Matrix<NI, NU, T>& map) {
+    damp::array<size_t, NI> inputs{};
+    for (size_t i = 0; i < NI; ++i) {
+        for (size_t j = 0; j < NU; ++j) {
+            if (map(i, j) != T{0}) {
+                inputs[i] = j;
+            }
+        }
+    }
+    return inputs;
+}
+
 /**
  * @brief The share of a clamp's excess that back-calculation takes back per tick, min(@p h/@p tt, 1),
  *        for a tracking time @p tt > 0 at the integrators' step @p h; 0 for tt = 0 (conditional
@@ -189,8 +258,8 @@ struct DemandGains {
  *        and the integrators, for @p demand, whose N = NX + NI terms are the plant's states and the
  *        integrators
  */
-template<size_t NXL, size_t NU, size_t NK, size_t N, typename T>
-[[nodiscard]] constexpr DemandGains<NU, T> demand_gains(const Matrix<NU, NK, T>& K, const DemandTerms<N, T>& demand) {
+template<size_t NXL, size_t NU, size_t NK, size_t N, typename T, size_t C>
+[[nodiscard]] constexpr DemandGains<NU, T> demand_gains(const Matrix<NU, NK, T>& K, const DemandTerms<N, T, C>& demand) {
     static_assert(NK >= NXL && N + NXL >= NK, "K is on the law's model and the integrators, the limit's terms on the plant's states and the integrators.");
     constexpr size_t   NX = N - (NK - NXL);
     DemandGains<NU, T> g{};
@@ -247,6 +316,7 @@ namespace detail {
 
 using ::damp::detail::estimator_traits;
 using ::damp::detail::integrator_maps;
+using ::damp::detail::paired_map;
 using ::damp::detail::point_reference;
 using ::damp::detail::runtime_estimator_t;
 
@@ -257,10 +327,12 @@ using ::damp::detail::runtime_estimator_t;
  */
 template<size_t NI, size_t NY, typename T>
 struct Integrators {
-    Matrix<NI, NY, T> Ci{};                ///< The integrated outputs: e = y_ref − Ci·y
-    Matrix<NI, NI, T> Q{};                 ///< The cost on ξ ≈ ∫e dt (positive definite)
-    T                 tracking_time{};     ///< [s] Back-calculation tracking time (0: conditional integration)
-    T                 reference_weight{1}; ///< The share of y_ref's feedforward beside the integrators
+    Matrix<NI, NY, T>       Ci{};                ///< The integrated outputs: e = y_ref − Ci·y
+    Matrix<NI, NI, T>       Q{};                 ///< The cost on ξ ≈ ∫e dt (positive definite)
+    T                       tracking_time{};     ///< [s] Back-calculation tracking time (0: conditional integration)
+    T                       reference_weight{1}; ///< The share of y_ref's feedforward beside the integrators
+    damp::array<size_t, NI> paired_inputs{};     ///< The input paired with each integrator (where paired)
+    bool                    paired{false};       ///< IntegralAction::paired_inputs was given
 };
 
 } // namespace detail
@@ -316,18 +388,6 @@ template<typename T>
     requires damp::is_floating_point_v<T>
 Gain(T) -> Gain<1, 1, T>;
 
-namespace detail {
-
-/** @brief Whether @p S is an LQRCost. */
-template<typename S>
-inline constexpr bool is_lq_cost = false;
-
-/** @brief An LQRCost is. */
-template<size_t NX, size_t NU, typename T>
-inline constexpr bool is_lq_cost<LQRCost<NX, NU, T>> = true;
-
-} // namespace detail
-
 /** @brief The spec of a law's gain: LQRCost for the LQ gain, Poles for a placed one, a Gain for one given. The spec is an argument, never an option. */
 template<typename W>
 concept GainSpec = OptionOf<W, kind::GainSpec>;
@@ -340,6 +400,17 @@ namespace detail {
 
 /** @brief The gain of a design is the LQ one, from its cost. */
 struct LQGain {};
+
+/** @brief The caps of the demand limit among @p opts: a DemandLimits' count, else 1 (a DemandLimit, or none). */
+template<typename... Opts>
+[[nodiscard]] consteval size_t demand_cap_count() {
+    using Demand = option_t<kind::DemandLimit, Unset, Opts...>;
+    if constexpr (requires { Demand::count; }) {
+        return Demand::count;
+    } else {
+        return 1;
+    }
+}
 
 /** @brief The demand limit among @p opts on the gain's terms (@p Terms, a DemandTerms), or off without one. */
 template<typename Terms, typename... Opts>

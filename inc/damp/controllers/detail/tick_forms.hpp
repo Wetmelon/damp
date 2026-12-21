@@ -87,9 +87,7 @@ private:
     using T = Shape::Scalar;                           ///< The scalar
     using Reference = Shape::Reference;                ///< A held y_ref
     static constexpr size_t NU = Shape::nu;            ///< Inputs
-    static constexpr size_t NXR = Shape::nxr;          ///< The planned state's size
     static constexpr size_t NM = Shape::nm;            ///< Measured-disturbance inputs
-    static constexpr size_t NIn = Shape::nin;          ///< The measurement's size
     static constexpr bool   kR = Shape::has_reference; ///< The law takes y_ref
     static constexpr bool   kD = NM > 0;               ///< The law takes d
 

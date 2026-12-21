@@ -326,6 +326,14 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
         CHECK(max_abs(got - u) <= 64.0 * kEps * 4.0);
     }
 
+    TEST_CASE("StateFeedforward::Command names what control returns: a number on one input, else a ColVec (#547)") {
+        using Two = StateFeedforward<5, 2, double>;
+        using One = StateFeedforward<3, 1, float>;
+        static_assert(std::is_same_v<Two::Command, ColVec<2, double>> && std::is_same_v<decltype(Two{}.control(ColVec<5>{}, ColVec<5>{})), Two::Command>);
+        static_assert(std::is_same_v<One::Command, float> && std::is_same_v<decltype(One{}.control(ColVec<3, float>{}, ColVec<3, float>{})), One::Command>);
+        CHECK(One{}.control(ColVec<3, float>{}, ColVec<3, float>{}) == 0.0f); // no design: 0
+    }
+
     TEST_CASE("state_feedforward refuses a rank-deficient B and a continuous model") {
         const StateSpace alike{
             .A = Matrix<3, 3>::identity() * 0.9,
@@ -700,8 +708,8 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
         auto continuous = mimo_minimum_phase();
         continuous.Ts = 0.0;
         CHECK(design::output_inverse<3>(continuous).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::output_inverse<3>(mimo_minimum_phase(), design::TrackedOutputs{{0, 2}}).status == design::DesignStatus::bad_output_lists);
-        CHECK(design::output_inverse<3>(mimo_minimum_phase(), design::TrackedOutputs{{1, 1}}).status == design::DesignStatus::bad_output_lists);
+        CHECK(design::output_inverse<3>(mimo_minimum_phase(), design::TrackedOutputs{{0, 2}}).status == design::DesignStatus::bad_index_lists);
+        CHECK(design::output_inverse<3>(mimo_minimum_phase(), design::TrackedOutputs{{1, 1}}).status == design::DesignStatus::bad_index_lists);
     }
 }
 
@@ -730,12 +738,12 @@ TEST_SUITE("model inverse: roundoff in A − B·D*⁻¹C* and non-finite models"
         }
     }
 
-    TEST_CASE("state_feedforward refuses a non-finite model with bad_weights") {
+    TEST_CASE("state_feedforward refuses a non-finite model with non_finite_model") {
         auto sys = mimo_minimum_phase();
         sys.A(0, 0) = runtime_nan();
         const auto ff = design::state_feedforward(sys);
         CHECK_FALSE(ff.success);
-        CHECK(ff.status == design::DesignStatus::bad_weights);
+        CHECK(ff.status == design::DesignStatus::non_finite_model);
     }
 }
 
@@ -833,7 +841,7 @@ TEST_SUITE("Model inverse: the sampled forms and an input delay") {
         CHECK(design::output_inverse<12>(*discretize(plant, 0.125), 0.125).status == design::DesignStatus::invalid_sample_time);
         auto broken = plant;
         broken.A(1, 0) = runtime_nan();
-        CHECK(design::output_inverse<12>(broken, 0.125).status == design::DesignStatus::bad_weights);
-        CHECK(design::state_feedforward(broken, 0.125).status == design::DesignStatus::bad_weights);
+        CHECK(design::output_inverse<12>(broken, 0.125).status == design::DesignStatus::non_finite_model);
+        CHECK(design::state_feedforward(broken, 0.125).status == design::DesignStatus::non_finite_model);
     }
 }

@@ -12,12 +12,12 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
-#include "damp/concepts.hpp"
 #include "damp/design/linearization.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/trim.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/model_concepts.hpp"
 #include "damp/systems/operating_point.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
@@ -309,13 +309,13 @@ TEST_SUITE("Trim") {
         CHECK(damp::abs(f(flat.operating_point.x, flat.operating_point.u)(0)) <= T{8} * damp::eps<T>());
     }
 
-    TEST_CASE("an index past its field or listed twice is refused: bad_weights, or bad_output_lists for a TrackedOutputs") {
-        CHECK(design::trim(pendulum<double>, design::FixedStates{2}).status == DesignStatus::bad_weights);
-        CHECK(design::trim(pendulum<double>, design::FixedInputs{1}).status == DesignStatus::bad_weights);
-        CHECK(design::trim(heater, sensor, design::TrackedOutputs{1}).status == DesignStatus::bad_output_lists);
+    TEST_CASE("an index past its field or listed twice is refused with bad_index_lists, in every list") {
+        CHECK(design::trim(pendulum<double>, design::FixedStates{2}).status == DesignStatus::bad_index_lists);
+        CHECK(design::trim(pendulum<double>, design::FixedInputs{1}).status == DesignStatus::bad_index_lists);
+        CHECK(design::trim(heater, sensor, design::TrackedOutputs{1}).status == DesignStatus::bad_index_lists);
         const auto two_inputs = [](const ColVec<2, double>& x, const ColVec<2, double>& u) { return ColVec{x(1) + u(0), -x(0) + u(1)}; };
         CHECK(design::trim(two_inputs, design::FixedStates{0, 1}).success);
-        CHECK(design::trim(two_inputs, design::FixedStates{0, 0}).status == DesignStatus::bad_weights);
+        CHECK(design::trim(two_inputs, design::FixedStates{0, 0}).status == DesignStatus::bad_index_lists);
     }
 
     TEST_CASE("a guess or a target that is not finite is refused with invalid_parameter, as every design refuses such a point") {
@@ -323,9 +323,9 @@ TEST_SUITE("Trim") {
         CHECK(design::trim(pendulum<double>, design::OperatingPoint{.x = {0.5, 0.0}, .u = {damp::test::runtime_inf()}}, design::FixedStates{0}).status == DesignStatus::invalid_parameter);
     }
 
-    TEST_CASE("a non-finite model at the guess is refused with bad_weights") {
+    TEST_CASE("a non-finite model at the guess is refused with non_finite_model") {
         const auto f = [](const ColVec<1, double>& x, const ColVec<1, double>& u) { return ColVec{(x(0) * damp::test::runtime_nan()) + u(0)}; };
-        CHECK(design::trim(f, design::FixedInputs{0}).status == DesignStatus::bad_weights);
+        CHECK(design::trim(f, design::FixedInputs{0}).status == DesignStatus::non_finite_model);
     }
 
     TEST_CASE("the result converts with .as<U>()") {

@@ -382,7 +382,7 @@ constexpr void transpose_system(SystemPencil<K, T>& P) {
  * A zero of a non-square model exists only for special data (a zero common to every output, a
  * decoupling zero); a generic non-square model has none.
  *
- * Statuses: DesignStatus::bad_weights for a non-finite entry; DesignStatus::not_converged when
+ * Statuses: DesignStatus::non_finite_model for a non-finite entry; DesignStatus::not_converged when
  * the QZ iteration does not converge.
  *
  * @note Compare with MATLAB®'s tzero(sys); matlab::tzero is the alias.

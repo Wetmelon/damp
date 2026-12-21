@@ -261,6 +261,9 @@ namespace design {
  * the point's value (0 without a point). A reference that moves the target of @f$x_s@f$ itself
  * moves the limits by the same amount.
  *
+ * To cap part of the outer terms as well, the integrator's share of the lean for example, give
+ * `DemandLimits` in its place: nested caps on the same state.
+ *
  * A runtime that holds its matrices in members holds this limit with the others, in
  * `StateFeedbackLimits::demand`. Read it with `limits()` and change it with `set_limits()`, with
  * `l.demand = design::DemandLimit{...}`, or `l.demand = {}` to turn it off. The `Law` of a
@@ -286,9 +289,101 @@ struct DemandLimit {
     size_t state{static_cast<size_t>(-1)}; ///< s, the state the outer terms ask for: an index of the plant state x (required)
     // An array, so that bare braces give M.
     size_t outer[M]{};                             ///< Indices of the outer terms, which ask: plant states 0 … NX − 1, then the integrators (the list's length gives M)
-    T      lower{-damp::numeric_limits<T>::max()}; ///< Lowest value they may ask of x_s [units of x_s], absolute about an operating point; unbounded by default. It moves with a reference that moves the target of x_s
+    T      lower{-damp::numeric_limits<T>::max()}; ///< Lowest value they may ask of x_s [units of x_s], absolute about an operating point; unbounded by default
     T      upper{damp::numeric_limits<T>::max()};  ///< Highest value they may ask of x_s [units of x_s], as for the lowest; unbounded by default
 };
+
+namespace detail {
+
+/** @brief The longest of the lists @p M, the length DemandLimits pads each to. */
+template<size_t... M>
+[[nodiscard]] consteval size_t longest_list() {
+    size_t m = 0;
+    ((m = (M > m) ? M : m), ...);
+    return m;
+}
+
+} // namespace detail
+
+/**
+ * @brief Nests several caps on what an LQ gain's terms ask of one state: each clamps the share of
+ *        its own terms, and the clamped share feeds the cap around it.
+ *
+ * Give the caps as DemandLimits, each on the same `state`, in any order:
+ * @code
+ * DemandLimits{DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26},
+ *              DemandLimit{.state = 2, .outer = {4}, .lower = -0.14, .upper = 0.14}}
+ * @endcode
+ * lets the position, the speed, and the integrator ask for a lean of at most 0.26 together, and
+ * the integrator alone at most 0.14 of it. It takes the place of the single `DemandLimit` among a
+ * design's options, which stay at most one of each kind: the caps are one limit on one state, read
+ * together.
+ *
+ * Any two caps' `outer` lists are nested: one inside the other, or none of their terms in common.
+ * The law clamps the smallest first, and each clamped share counts in the sum of the cap around it
+ * in place of its terms. For the example, with @f$k_s@f$ the gain on the lean,
+ * @f[
+ *   z_c = \operatorname{sat}_{0.26}\!\left(\frac{-(K_p z_p + K_v z_v)}{k_s} + \operatorname{sat}_{0.14}\!\left(\frac{-K_\xi \xi}{k_s}\right)\right),
+ * @f]
+ * Teel's nested saturations, read out of one finished gain. A cap that binds is a clamp as any
+ * other: the integrators hold against it, so the integral here stops where it would ask for more
+ * than its share. Each cap's ends are values of @f$x_s@f$, absolute about an operating point,
+ * as a single `DemandLimit`'s are, and the law holds them less the point's value.
+ *
+ * The design refuses, with `DesignStatus::invalid_parameter`, caps on two states (a chain of
+ * cascades is a larger question), two lists that share some terms without one holding the other,
+ * and anything it refuses on a single `DemandLimit`. `StateFeedbackLimits::demand` holds the caps
+ * innermost first (by the length of their lists; the order of two of a length is the order given),
+ * and `set_limits()` replaces them whole, `l.demand = design::DemandLimits{...}` with as many caps.
+ * One cap is the `DemandLimit` itself: the same law, of the same type.
+ *
+ * @see "Global stabilization and restricted tracking for multiple integrators with bounded controls"
+ *      (Teel, 1992), Systems & Control Letters 18(3): nested saturations
+ *
+ * @tparam K The caps (≥ 1)
+ * @tparam M The longest of their `outer` lists, which each is held padded to
+ */
+template<size_t K, size_t M, typename T = double>
+struct DemandLimits {
+    static_assert(K > 0 && M > 0, "DemandLimits takes its caps as DemandLimits: DemandLimits{DemandLimit{...}, DemandLimit{...}}.");
+    using option_kind = kind::DemandLimit; ///< Design option kind: a design takes a DemandLimit or these, one of the two
+    static constexpr size_t count = K;     ///< The caps
+
+    /** @brief One cap as the list holds it: a DemandLimit's fields, its list padded to M. */
+    struct Cap {
+        size_t state{static_cast<size_t>(-1)};         ///< s, the state the outer terms ask for
+        size_t outer[M]{};                             ///< Indices of the outer terms, the first `terms` of them read
+        size_t terms{0};                               ///< The length of the list given
+        T      lower{-damp::numeric_limits<T>::max()}; ///< Lowest value they may ask of x_s [units of x_s]
+        T      upper{damp::numeric_limits<T>::max()};  ///< Highest value they may ask of x_s [units of x_s]
+    };
+
+    Cap caps[K]{}; ///< The caps, in the order given, each a DemandLimit's state, outer list, and ends
+
+    /** @brief The caps @p d, each a DemandLimit. */
+    template<size_t... Ms, typename... U>
+        requires(sizeof...(Ms) == K)
+    constexpr explicit DemandLimits(const DemandLimit<Ms, U>&... d) : caps{cap_of(d)...} {}
+
+private:
+    /** @brief The cap @p d, its list padded and its ends in T, which is wider than or the same as U. */
+    template<size_t Mi, typename U>
+    [[nodiscard]] static constexpr Cap cap_of(const DemandLimit<Mi, U>& d) {
+        Cap c{};
+        c.state = d.state;
+        for (size_t j = 0; j < Mi; ++j) {
+            c.outer[j] = d.outer[j];
+        }
+        c.terms = Mi;
+        c.lower = static_cast<T>(d.lower);
+        c.upper = static_cast<T>(d.upper);
+        return c;
+    }
+};
+
+/** @brief DemandLimits{DemandLimit{...}, ...}: the count of caps, the longest list, and the ends' common scalar. */
+template<size_t... Ms, typename... U>
+DemandLimits(const DemandLimit<Ms, U>&...) -> DemandLimits<sizeof...(Ms), detail::longest_list<Ms...>(), damp::common_type_t<U...>>;
 
 } // namespace design
 
@@ -382,38 +477,62 @@ struct MoveLimit {
 };
 
 /**
- * @brief A DemandLimit as a law holds it: one flag per term of the gain, the plant states then the
- *        integrators
+ * @brief A DemandLimit, or the C caps of a DemandLimits, as a law holds it: per cap one flag per
+ *        term of the gain, the plant states then the integrators, and the cap around it
  *
- * Made from a DemandLimit, whose list it reads; default-constructed it is off. Its box is the
- * limit's as given, absolute about an operating point: what limits() reports and set_limits()
- * takes. The tick clamps into that box less the point (demand_box_about). An index past the N
- * terms, one listed twice, a state that is none of them, or a box that is not one (an end NaN or
- * ±Inf, or the lower above the upper) leaves it unusable: valid() refuses it at design and in
- * set_limits, and the law reads it as off.
+ * Made from a DemandLimit (C = 1) or a DemandLimits of C caps, whose lists it reads; default-
+ * constructed it is off. It holds the caps innermost first, by the length of their lists, and of
+ * each cap the terms that are its own: its list less those of the caps inside it, so that every
+ * term is one cap's own at most. Its boxes are the caps' as given, absolute about an operating
+ * point: what limits() reports and set_limits() takes. The tick clamps into them less the point
+ * (demand_box_about). An index past the N terms, one listed twice, a state that is none of them,
+ * caps on two states, two lists that share terms without one holding the other, or a box that is
+ * not one (an end NaN or ±Inf, or the lower above the upper) leaves it unusable: valid() refuses
+ * it at design and in set_limits, and the law reads it as off.
  */
-template<size_t N, typename T = double>
+template<size_t N, typename T = double, size_t C = 1>
 class DemandTerms {
 public:
     static constexpr size_t none = static_cast<size_t>(-1); ///< No state: the limit is off
     static constexpr bool   constant = false;               ///< A member, which set_limits moves
+    static constexpr size_t count = C;                      ///< Its caps: 1 for a DemandLimit
+
+private:
+    using Flags = damp::array<damp::array<bool, N>, C>; ///< One flag per term, per cap
+
+    /** @brief No cap around another: a single limit holds none. */
+    struct NoParents {};
+
+public:
+    // ---- members ------------------------------------------------------------------------
 
     size_t       state{none}; ///< s: the state asked for (none: off)
-    Bounds<1, T> lim{};       ///< The most the outer terms may ask of x_s: values of x_s, absolute about an operating point
+    Bounds<C, T> lim{};       ///< The most each cap's outer terms may ask of x_s, innermost first: values of x_s, absolute about an operating point
+
+private:
+    Flags outer_{};      ///< Per cap, innermost first, one flag per term it owns
+    bool  usable_{true}; ///< The lists were read whole, on one state, and nest
+
+    /** @brief Per cap, the cap around it (C for none); nothing for one cap. */
+    [[no_unique_address]] damp::conditional_t<(C > 1), damp::array<size_t, C>, NoParents> parent_{no_parents()};
+
+public:
+    // ---- constructors -------------------------------------------------------------------
 
     /** @brief Off. */
     constexpr DemandTerms() = default;
 
     /** @brief The limit @p d on N terms, its outer terms flagged. Its box is tested in U, before as<T>() reads an infinite end as unbounded. */
     template<size_t M, typename U>
+        requires(C == 1)
     constexpr DemandTerms(const design::DemandLimit<M, U>& d) // NOLINT(google-explicit-constructor): limits.demand = design::DemandLimit{…}
-        : state{d.state}, lim{box(d).template as<T>()}, usable_{d.state < N && box(d).valid()} {
+        : state{d.state}, lim{damp::as<T>(box(d))}, usable_{d.state < N && box(d).valid()} {
         for (size_t j = 0; j < M; ++j) {
             const size_t i = d.outer[j];
-            if (i >= N || outer_[i]) {
+            if (i >= N || outer_[0][i]) {
                 usable_ = false; // past the terms, or listed twice
             } else {
-                outer_[i] = true;
+                outer_[0][i] = true;
             }
         }
         if (!usable_) {
@@ -421,47 +540,152 @@ public:
         }
     }
 
-    /** @brief Whether term @p j asks. */
-    [[nodiscard]] constexpr bool outer(size_t j) const {
-        return outer_[j];
+    /** @brief The caps @p d on N terms, innermost first, each with its own terms and the cap around it. Their boxes are tested in U, as a DemandLimit's. */
+    template<size_t M, typename U>
+    constexpr DemandTerms(const design::DemandLimits<C, M, U>& d) // NOLINT(google-explicit-constructor): limits.demand = design::DemandLimits{…}
+        : state{d.caps[0].state} {
+        Flags                  full{}; // each cap's list, in the order given
+        damp::array<size_t, C> size{};
+        damp::array<size_t, C> order{}; // innermost first
+        Bounds<C, U>           given{};
+        for (size_t c = 0; c < C; ++c) {
+            usable_ = usable_ && d.caps[c].state == state && d.caps[c].state < N;
+            for (size_t j = 0; j < d.caps[c].terms; ++j) {
+                const size_t i = d.caps[c].outer[j];
+                if (i >= N || full[c][i]) {
+                    usable_ = false; // past the terms, or listed twice
+                } else {
+                    full[c][i] = true;
+                    ++size[c];
+                }
+            }
+            order[c] = c;
+            for (size_t k = c; k > 0 && size[order[k - 1]] > size[c]; --k) {
+                order[k] = order[k - 1]; // the shorter first, two of a length in the order given
+                order[k - 1] = c;
+            }
+        }
+        for (size_t k = 0; k < C; ++k) {
+            given.lower(k) = d.caps[order[k]].lower;
+            given.upper(k) = d.caps[order[k]].upper;
+            outer_[k] = full[order[k]];
+        }
+        usable_ = usable_ && given.valid() && nest();
+        lim = damp::as<T>(given);
+        if (!usable_) {
+            state = none; // the law reads it as off
+        }
     }
+
+    // ---- the caps -----------------------------------------------------------------------
+
+    /** @brief Whether term @p j asks (one cap). */
+    [[nodiscard]] constexpr bool outer(size_t j) const
+        requires(C == 1)
+    {
+        return outer_[0][j];
+    }
+
+    /** @brief Whether term @p j is in the list of cap @p c, innermost first: its own, or one of a cap inside it. */
+    [[nodiscard]] constexpr bool outer(size_t c, size_t j) const {
+        for (size_t k = 0; k < C; ++k) {
+            if (outer_[k][j]) {
+                for (size_t a = k, steps = 0; a < C && steps < C; a = parent(a), ++steps) { // up its caps, each once
+                    if (a == c) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** @brief Whether term @p j is cap @p c's own: in its list and in none of a cap inside it. */
+    [[nodiscard]] constexpr bool own(size_t c, size_t j) const {
+        return outer_[c][j];
+    }
+
+    /** @brief The cap whose sum cap @p c's clamped share counts in, C for none. */
+    [[nodiscard]] constexpr size_t parent(size_t c) const {
+        if constexpr (C > 1) {
+            return parent_[c];
+        } else {
+            static_cast<void>(c);
+            return C;
+        }
+    }
+
+    // ---- conversion and checks ----------------------------------------------------------
 
     /** @brief The same limit in scalar type U. */
     template<typename U>
-    [[nodiscard]] constexpr DemandTerms<N, U> as() const {
-        DemandTerms<N, U> out{};
+    [[nodiscard]] constexpr DemandTerms<N, U, C> as() const {
+        DemandTerms<N, U, C> out{};
         out.state = state;
-        out.lim = lim.template as<U>();
+        out.lim = damp::as<U>(lim);
         out.outer_ = outer_;
+        if constexpr (C > 1) {
+            out.parent_ = parent_;
+        }
         out.usable_ = usable_;
         return out;
     }
 
-    /** @brief Usable on a plant of @p NX states: off, or its list read whole, a plant state that is not one of its own outer terms, and a box (Bounds::valid). */
+    /** @brief Usable on a plant of @p NX states: off, or its lists read whole and nested, a plant state that is none of its own outer terms, and boxes (Bounds::valid). */
     template<size_t NX>
     [[nodiscard]] constexpr bool valid() const {
-        return usable_ && ((state == none) || (state < NX && !outer_[state] && lim.valid()));
+        if (!usable_) {
+            return false;
+        }
+        if (state == none) {
+            return true;
+        }
+        bool asks_itself = false;
+        for (size_t c = 0; c < C && state < N; ++c) {
+            asks_itself = asks_itself || outer_[c][state];
+        }
+        return state < NX && !asks_itself && lim.valid();
     }
 
-    /** @brief Whether @p o is the same limit: both off, or the same state, outer terms, and box (both valid, so their ends are numbers). */
+    /** @brief Whether @p o is the same limit: both off, or the same state, caps, and boxes (both valid, so their ends are numbers). */
     [[nodiscard]] constexpr bool same(const DemandTerms& o) const {
         if (state == none || o.state == none) {
             return state == o.state;
         }
-        if (state != o.state || lim.lower(0) != o.lim.lower(0) || lim.upper(0) != o.lim.upper(0)) {
+        if (state != o.state) {
             return false;
         }
-        for (size_t j = 0; j < N; ++j) {
-            if (outer_[j] != o.outer_[j]) {
+        for (size_t c = 0; c < C; ++c) {
+            if (lim.lower(c) != o.lim.lower(c) || lim.upper(c) != o.lim.upper(c) || parent(c) != o.parent(c)) {
                 return false;
+            }
+            for (size_t j = 0; j < N; ++j) {
+                if (outer_[c][j] != o.outer_[c][j]) {
+                    return false;
+                }
             }
         }
         return true;
     }
 
 private:
-    template<size_t, typename>
+    template<size_t, typename, size_t>
     friend class DemandTerms;
+
+    // ---- construction -------------------------------------------------------------------
+
+    /** @brief Every cap outermost, C, as an off limit holds them; nothing for one cap. */
+    [[nodiscard]] static constexpr auto no_parents() {
+        if constexpr (C > 1) {
+            damp::array<size_t, C> p{};
+            for (size_t c = 0; c < C; ++c) {
+                p[c] = C;
+            }
+            return p;
+        } else {
+            return NoParents{};
+        }
+    }
 
     /** @brief The box of a DemandLimit's ends, in its own scalar. */
     template<size_t M, typename U>
@@ -469,25 +693,60 @@ private:
         return Bounds<1, U>{.lower = ColVec<1, U>{d.lower}, .upper = ColVec<1, U>{d.upper}};
     }
 
-    damp::array<bool, N> outer_{};      ///< One flag per term
-    bool                 usable_{true}; ///< The list was read whole
+    /**
+     * @brief Whether the caps' lists, held innermost first, nest: two that share a term are one
+     *        inside the other. Each cap's parent is then the first after it whose list holds its own,
+     *        and its own terms are its list less its children's.
+     */
+    constexpr bool nest() {
+        if constexpr (C > 1) {
+            const Flags full = outer_;
+            for (size_t a = 0; a < C; ++a) {
+                parent_[a] = C;
+                for (size_t b = C; b-- > a + 1;) {
+                    bool shares = false;
+                    bool inside = true;
+                    for (size_t j = 0; j < N; ++j) {
+                        shares = shares || (full[a][j] && full[b][j]);
+                        inside = inside && (!full[a][j] || full[b][j]);
+                    }
+                    if (shares && !inside) {
+                        return false; // they overlap in part
+                    }
+                    if (shares) {
+                        parent_[a] = b; // the innermost of the caps around it, the last found counting down
+                    }
+                }
+                if (parent_[a] < C) {
+                    for (size_t j = 0; j < N; ++j) {
+                        outer_[parent_[a]][j] = outer_[parent_[a]][j] && !full[a][j];
+                    }
+                }
+            }
+        }
+        return true;
+    }
 };
 
 /**
- * @brief The box of the demand limit @p demand about an operating point whose state is @p x_op:
- *        its ends, absolute values of x_s, less x_op on s (bounds_less), the deviation an LQ law's
- *        tick clamps the outer terms' demand into; the box as it is for a limit that is off
+ * @brief The boxes of the demand limit @p demand about an operating point whose state is @p x_op:
+ *        each cap's ends, absolute values of x_s, less x_op on s (bounds_less), the deviation an LQ
+ *        law's tick clamps the outer terms' demand into; the boxes as they are for a limit that is off
  *
  * Formed where the limit or the point is set (a `constexpr` design's constants, the runtime's
  * constructor, set_limits, set_operating_point, and set_gains(res)), never on the tick, as an
  * MPC's StateLimits come to its QP less the point.
  */
-template<size_t N, typename T, size_t NX>
-[[nodiscard]] constexpr Bounds<1, T> demand_box_about(const DemandTerms<N, T>& demand, const ColVec<NX, T>& x_op) {
+template<size_t N, typename T, size_t C, size_t NX>
+[[nodiscard]] constexpr Bounds<C, T> demand_box_about(const DemandTerms<N, T, C>& demand, const ColVec<NX, T>& x_op) {
     if (demand.state >= NX) {
         return demand.lim; // off
     }
-    return bounds_less(demand.lim, ColVec{x_op(demand.state)});
+    ColVec<C, T> at{};
+    for (size_t c = 0; c < C; ++c) {
+        at(c) = x_op(demand.state);
+    }
+    return bounds_less(demand.lim, at);
 }
 
 } // namespace detail

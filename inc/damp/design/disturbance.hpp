@@ -440,7 +440,7 @@ struct DisturbanceChannels {
     Matrix<NX, ND, T>  Bd_c{}; ///< Into the continuous plant (Van Loan of the random walk)
 };
 
-/** @brief Whether a disturbance's channels are finite: B_d on the model and on the continuous plant, and C_d. A filter design refuses one that is not with DesignStatus::bad_weights, as the target's design does. */
+/** @brief Whether a disturbance's channels are finite: B_d on the model and on the continuous plant, and C_d. A filter design refuses one that is not with DesignStatus::non_finite_model, as the target's design does. */
 template<size_t NX, size_t NXE, size_t NY, size_t ND, typename T>
 [[nodiscard]] constexpr bool finite_channels(const DisturbanceChannels<NX, NXE, NY, ND, T>& ch) {
     const auto finite = [](T v) { return damp::isfinite(v); };
@@ -881,7 +881,7 @@ struct AugmentedFilterModel {
  * null; they are read only once the model is sampled.
  *
  * @return The model and what it is built from; status sampled_model()'s refusal of the plant, Ts, or
- *         the delay, else bad_weights for a channel that is not finite (a CustomDisturbance's B_d
+ *         the delay, else non_finite_model for a channel that is not finite (a CustomDisturbance's B_d
  *         or C_d), before anything reads it
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay>

@@ -792,11 +792,15 @@ inline constexpr bool is_pattern_matrix = false;
 template<const auto& P, typename T, typename V>
 inline constexpr bool is_pattern_matrix<PatternMatrix<P, T, V>> = true;
 
+/** @brief An R × C PatternMatrix of scalar T: what a PatternMeasurement's jacobian(x, u) and KalmanFilter::update's C may be. */
+template<typename M, size_t R, size_t C, typename T>
+concept pattern_matrix_of = is_pattern_matrix<M> && damp::is_same_v<typename M::Scalar, T> && (M::NR == R) && (M::NC == C);
+
 } // namespace detail
 
-/** @brief F S Fᵀ for a symmetric S (quadratic_form_in_place, on a copy). */
+/** @brief Returns F S Fᵀ for a symmetric S, exactly symmetric, as `quadratic_form_in_place` makes it on a copy. */
 template<const auto& P, typename V, size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> quadratic_form(const PatternMatrix<P, T, V>& F, const Matrix<N, N, T>& S) {
+constexpr Matrix<N, N, T> quadratic_form(const PatternMatrix<P, T, V>& F, const Matrix<N, N, T>& S) {
     Matrix<N, N, T> out = S;
     quadratic_form_in_place(F, out);
     return out;

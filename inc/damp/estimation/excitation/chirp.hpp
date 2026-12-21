@@ -27,7 +27,7 @@ enum class ChirpMode : uint8_t {
 };
 
 /**
- * @struct ChirpConfig
+ * @struct ChirpSpec
  * @brief Sets a chirp's amplitude, the two frequencies it sweeps between, its duration, and its sweep law.
  *
  * An end frequency below the start sweeps down. With `ChirpMode::Linear` the frequency changes by the
@@ -37,19 +37,19 @@ enum class ChirpMode : uint8_t {
  * @tparam T Scalar type
  */
 template<typename T = double>
-struct ChirpConfig {
+struct ChirpSpec {
     T         amplitude{T{1}};         ///< Peak of the sine [units of u], finite and > 0 (default 1)
     T         f_start_hz{T{1}};        ///< Frequency at time 0 [Hz], finite and ≥ 0, > 0 for ChirpMode::Log (default 1)
-    T         f_end_hz{T{10}};         ///< Frequency at duration_s [Hz], finite and ≥ 0, > 0 for ChirpMode::Log (default 10)
-    T         duration_s{T{1}};        ///< Time the sweep takes [s], finite and > 0 (default 1)
+    T         f_end_hz{T{10}};         ///< Frequency at duration [Hz], finite and ≥ 0, > 0 for ChirpMode::Log (default 10)
+    T         duration{T{1}};          ///< Time the sweep takes [s], finite and > 0 (default 1)
     ChirpMode mode{ChirpMode::Linear}; ///< Sweep law: ChirpMode::Linear (default) or ChirpMode::Log
 
-    /** @brief True when every field is in its range. */
+    /** @brief Returns true when every field is in its range. */
     [[nodiscard]] constexpr bool valid() const {
         if (!damp::finite_positive(amplitude)) {
             return false;
         }
-        if (!damp::finite_positive(duration_s)) {
+        if (!damp::finite_positive(duration)) {
             return false;
         }
         if (!damp::finite_non_negative(f_start_hz)) {
@@ -134,11 +134,11 @@ struct [[nodiscard]] ChirpResult {
  * @f]
  */
 template<typename T = double>
-[[nodiscard]] constexpr ChirpResult<T>
-chirp(const ChirpConfig<T>& config, T Ts = T{0}) {
-    const bool     below_nyquist = (T{2} * config.f_start_hz * Ts < T{1}) && (T{2} * config.f_end_hz * Ts < T{1});
-    ChirpResult<T> result{.config = config, .Ts = Ts};
-    return detail::set_status(result, detail::checked_status(damp::finite_non_negative(Ts), config.valid() && below_nyquist));
+constexpr ChirpResult<T>
+chirp(const ChirpSpec<T>& spec, T Ts = T{0}) {
+    const bool     below_nyquist = (T{2} * spec.f_start_hz * Ts < T{1}) && (T{2} * spec.f_end_hz * Ts < T{1});
+    ChirpResult<T> result{.spec = spec, .Ts = Ts};
+    return detail::set_status(result, detail::checked_status(damp::finite_non_negative(Ts), spec.valid() && below_nyquist));
 }
 
 } // namespace design
@@ -153,9 +153,9 @@ chirp(const ChirpConfig<T>& config, T Ts = T{0}) {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kChirp = design::chirp({.amplitude = 0.5, .f_start_hz = 1.0, .f_end_hz = 100.0, .duration_s = 10.0}, kTs);
+ * constexpr auto kChirp = design::chirp({.amplitude = 0.5, .f_start_hz = 1.0, .f_end_hz = 100.0, .duration = 10.0}, kTs);
  * static constinit Chirp excitation{kChirp.as<float>()}; // Chirp<float>
- * // each tick, until excitation.done(): u = excitation.step();
+ * // each tick, until excitation.done(): u = u_op + excitation.step();
  * @endcode
  *
  * @tparam T Scalar type (float for embedded deployment)
@@ -163,30 +163,30 @@ chirp(const ChirpConfig<T>& config, T Ts = T{0}) {
 template<typename T = float>
 class Chirp {
 public:
-    /** @brief A generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
+    /** @brief Constructs a generator with no design to run: step() returns 0 and done() is true until it is assigned one. */
     constexpr Chirp() = default;
 
-    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    /** @brief Constructs the generator from a design in another scalar, converted with `.as<T>()`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
     constexpr Chirp(const design::ChirpResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : Chirp(result.template as<T>()) {}
+        : Chirp(damp::as<T>(result)) {}
 
-    /** @brief From its design. A failed one does not compile when constant-evaluated; at run time step() returns 0 and done() is true. */
+    /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
     constexpr Chirp(const design::ChirpResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : amplitude_(design.config.amplitude), duration_(design.config.duration_s), Ts_(design.Ts), valid_(design.success) {
+        : amplitude_(design.spec.amplitude), duration_(design.spec.duration), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         if (valid_) {
-            sweep(design.config);
+            sweep(design.spec);
         }
     }
 
     /**
      * @brief Returns the chirp's value at the time @p t, and does not move the internal time.
      * @param t Time [s]; a negative one reads as 0
-     * @return The chirp's value, or 0 from duration_s on
+     * @return The chirp's value, or 0 from duration on
      */
     [[nodiscard]] constexpr T step(T t) const {
         if (!valid_ || done(t)) {
@@ -240,20 +240,20 @@ private:
      * (not β, which carries 1/s): within round-off of 0 the sweep is a constant tone, the linear form
      * with curve = 0.
      */
-    constexpr void sweep(const design::ChirpConfig<T>& config) {
+    constexpr void sweep(const design::ChirpSpec<T>& spec) {
         const T two_pi = T{2} * damp::numbers::pi_v<T>;
-        if (config.mode == design::ChirpMode::Linear) {
-            rate_ = two_pi * config.f_start_hz;
-            curve_ = damp::numbers::pi_v<T> * ((config.f_end_hz - config.f_start_hz) / config.duration_s);
+        if (spec.mode == design::ChirpMode::Linear) {
+            rate_ = two_pi * spec.f_start_hz;
+            curve_ = damp::numbers::pi_v<T> * ((spec.f_end_hz - spec.f_start_hz) / spec.duration);
             return;
         }
-        const T log_ratio = damp::log(config.f_end_hz / config.f_start_hz);
+        const T log_ratio = damp::log(spec.f_end_hz / spec.f_start_hz);
         if (damp::abs(log_ratio) <= eps<T>()) {
-            rate_ = two_pi * config.f_start_hz;
+            rate_ = two_pi * spec.f_start_hz;
             return;
         }
-        const T beta = log_ratio / config.duration_s;
-        rate_ = two_pi * (config.f_start_hz / beta);
+        const T beta = log_ratio / spec.duration;
+        rate_ = two_pi * (spec.f_start_hz / beta);
         curve_ = beta;
         log_ = true;
     }

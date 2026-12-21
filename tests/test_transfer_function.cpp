@@ -213,10 +213,7 @@ TEST_CASE("TransferFunction feedback") {
 
 TEST_CASE("ZPK to TransferFunction conversion") {
     // Test 1/(s+1) in ZPK form
-    ZPK<0, 1, double> zpk{
-        .poles = {damp::complex<double>{-1.0, 0.0}},
-        .gain = 1.0
-    };
+    ZPK zpk{.poles = {-1.0}, .gain = 1.0};
 
     auto tf = zpk.to_transfer_function();
 
@@ -230,11 +227,7 @@ TEST_CASE("ZPK to TransferFunction conversion") {
 
 TEST_CASE("ZPK with zeros to TransferFunction") {
     // Test (s-1)/(s+1) in ZPK form
-    ZPK<1, 1, double> zpk{
-        .zeros = {damp::complex<double>{1.0, 0.0}},
-        .poles = {damp::complex<double>{-1.0, 0.0}},
-        .gain = 1.0
-    };
+    ZPK zpk{.zeros = {1.0}, .poles = {-1.0}, .gain = 1.0};
 
     auto tf = zpk.to_transfer_function();
 
@@ -258,8 +251,8 @@ TEST_CASE("ZPK complex conjugate poles to TransferFunction") {
     const double sigma = -zeta * wn;
     const double wd = wn * std::sqrt(1.0 - zeta * zeta);
 
-    ZPK<0, 2, double> zpk{
-        .poles = {damp::complex<double>{sigma, wd}, damp::complex<double>{sigma, -wd}},
+    ZPK zpk{
+        .poles = {damp::complex{sigma, wd}, damp::complex{sigma, -wd}},
         .gain = wn * wn // k = ωn² so TF = ωn² / (s² + 2ζωn s + ωn²)
     };
 
@@ -307,11 +300,7 @@ TEST_CASE("TransferFunction as() conversion") {
 }
 
 TEST_CASE("ZPK as() conversion") {
-    ZPK<1, 1, double> zpk_double{
-        .zeros = {damp::complex<double>{1.0, 0.0}},
-        .poles = {damp::complex<double>{-1.0, 0.0}},
-        .gain = 1.0
-    };
+    ZPK zpk_double{.zeros = {1.0}, .poles = {-1.0}, .gain = 1.0};
 
     auto zpk_float = zpk_double.as<float>();
 
