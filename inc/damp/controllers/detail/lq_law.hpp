@@ -184,12 +184,12 @@ struct LqMatrices {
     }(); ///< The target per unit y_ref
     static constexpr bool kFeedforward = holds_any(kTargetR); ///< y_ref moves the target: false where the design fixes the integrators' reference weight at 0
     static constexpr auto kTargetFold = [] {
-        if constexpr (Design::kTarget && Design::ND == 0) {
+        if constexpr (Design::kTarget) {
             return target_fold<Design::NXL>(kK, design.target.target_d, design.target.target_y_ref, design.limits.demand);
         } else {
             return TargetFold<0, 0, 0, T>{};
         }
-    }(); ///< The target's maps folded for a law no filter reads the target of (TargetFold; empty otherwise)
+    }(); ///< The target's maps folded on [d̂; d; y_ref] (TargetFold; empty without a target)
     static constexpr auto kTargetOwn = kTargetFold.own;   ///< The target's entries that are y_ref or d itself
     static constexpr auto kTargetGain = kTargetFold.gain; ///< The rest of the target, as a gain on [d; y_ref]
     static constexpr auto kTargetOuter = [] {
@@ -212,7 +212,7 @@ struct LqMatrices {
         } else {
             return Matrix<0, 1, T>{};
         }
-    }(); ///< y_ref at the operating point, where the target anchors a filter (SteadyStateTargetResult::reference; empty otherwise)
+    }(); ///< y_ref at the operating point, where the target is under a filter's d̂ (SteadyStateTargetResult::reference; empty otherwise)
 
     // the limits
     static constexpr auto kDemand = design.limits.demand;                        ///< The limit on what the outer terms ask of a state (off without one)
@@ -281,7 +281,7 @@ struct LqMatrices {
     /**
      * @brief The reference at the point (point_reference): what a law takes off y_ref, the
      *        integrators' on the measured state or a target's (none with a disturbance model, whose
-     *        target holds it for its anchor: kTargetReference).
+     *        target holds it: kTargetReference).
      */
     static constexpr auto kPointR = [] {
         if constexpr (Design::kPointReference && Design::kIntegral && !Design::kEstimated) {
@@ -368,7 +368,7 @@ struct LqStore : LqMatrices<Res, T> {
     using TargetGain = ConstMatrix<Matrices::kTargetGain>;   ///< The rest of a folded target, a gain on [d; y_ref]
     using TargetOuter = ConstMatrix<Matrices::kTargetOuter>; ///< What of that gain a demand limit's outer terms ask
 
-    /** @brief The target's stores about the point, which SteadyStateTarget reads by name: its offset and, where it anchors a filter, y_ref at the point, constants of the type, an entry at 0 no code. */
+    /** @brief The target's stores about the point, which SteadyStateTarget reads by name: its offset and, where it is under a filter's d̂, y_ref at the point, constants of the type, an entry at 0 no code. */
     struct TargetPointStore {
         using Offset = ConstMatrix<Matrices::kTargetOffset>;       ///< The target's offset about the point
         using Reference = ConstMatrix<Matrices::kTargetReference>; ///< The target's y_ref at the point

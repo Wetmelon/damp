@@ -520,8 +520,8 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
         const detail::SteadyStateTarget target{design::detail::steady_state_target(kPlantD, design::InputDisturbance{})};
 
         FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, double> dev{res};
-        FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, double>          absf{res};                                                                                                                                            // the design on [x; d] as an absolute observer
-        static_assert(std::is_same_v<decltype(FixedGainObserver{res}), FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, double, detail::HeldObserver<detail::ObserverParts::box | detail::ObserverParts::whitener>>>); // with its box and its NIS
+        FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, double>          absf{res};                                                                                                                                                                            // the design on [x; d] as an absolute observer
+        static_assert(std::is_same_v<decltype(FixedGainObserver{res}), FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, double, detail::HeldObserver<detail::ObserverParts::box | detail::ObserverParts::whitener | detail::ObserverParts::anchor>>>); // with its box, its NIS, and its anchor
         ColVec x{0.05, 0.0};
         ColVec u{0.1};
         for (int k = 0; k < 40; ++k) {

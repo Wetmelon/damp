@@ -31,6 +31,8 @@ and [known limitations](docs/known_limitations.md)).
 - **Breaking:** `design::adrc` places its sampled loop's poles at the exact image of the bandwidth ωc, where it applied the continuous PD gains to the sampled loop, so commands differ from before by up to a few percent; to keep the old poles, place them yourself with `design::state_feedback` on the chain, its `Poles`, `ObserverPoles`, and an `InputDisturbance` (#91).
 - **Breaking:** `design::adrc` returns a `StateFeedbackResult` that runs as `ADRC`, an alias of `StateFeedback` that takes only its designs, in place of `ADRCResult` and `ADRCController`: it retunes with `set_gains(design::adrc(…))`, reads its estimate with `state_estimate()` and `disturbance_estimate()` (f̂ / b₀), and its limits are a `StateFeedbackLimits` (#91).
 
+- An LQ law with a disturbance model (an LQG with an `InputDisturbance`, an ADRC) reads its filter's estimate as it is instead of moving an anchor each tick, and a `constexpr` design's Law folds d̂ into its target's gain: the LQG reference tick on a Cortex-M4F takes a third fewer instructions and cycles, and its filter holds no anchor in RAM.
+
 ### Fixed
 
 - An LQ law built from a design whose filter has a matrix entry that is not finite is not `valid()`, as its filter is not; it used to run on that filter.

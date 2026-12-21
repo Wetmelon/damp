@@ -23,7 +23,6 @@
 #include "damp/design/disturbance.hpp"
 #include "damp/design/qp.hpp"
 #include "damp/design/status.hpp"
-#include "damp/detail/access.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
@@ -489,7 +488,7 @@ TEST_SUITE("LQ limits") {
             of_clamped.update(ColVec<1, T>(model.C * xb));
             const T ua = of_bounded.control(r);
             T       ub = of_clamped.control(r);
-            const T outer = -(Kf(0, 0) * detail::Access::at_command(of_clamped.estimator)(0));
+            const T outer = -(Kf(0, 0) * (of_clamped.state_estimate()(0) - r(0))); // the target holds the position at r
             const T asked = outer / Kf(0, 1);
             if (damp::abs(asked) > lim) {
                 ub += (Kf(0, 1) * damp::clamp(asked, -lim, lim)) - outer;

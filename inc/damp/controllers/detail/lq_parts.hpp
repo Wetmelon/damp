@@ -46,7 +46,7 @@ enum class LqSlot : uint8_t {
     actuator_rate,        ///< A law's move limit (no ActuatorRateLimits): StateFeedbackCore's, the MPC's move box
     mpc_output_scales,    ///< MPC's reciprocals of the output scales (a regulator: no reference to scale)
     held_y,               ///< LqIntegrators::y (no estimator: the measurement is not held)
-    target_reference,     ///< A steady-state target's y_ref at the operating point (no point, no y_ref, or no disturbance to anchor a filter under)
+    target_reference,     ///< A steady-state target's y_ref at the operating point (no point, no y_ref, or no filter's d̂ to hold it under)
     target,               ///< StateFeedbackCore::target (NZ = 0)
     integral,             ///< StateFeedbackCore::integral (NI = 0)
     held_x,               ///< StateFeedbackCore::x_ (with an estimator: the state is not held)

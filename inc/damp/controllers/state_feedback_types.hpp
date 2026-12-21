@@ -83,8 +83,8 @@ struct estimator_traits<FixedGainObserver<S, T, StoreKind>> {
     static constexpr size_t NUK = S.nu;     ///< Inputs it takes: u, then a measured disturbance's
 };
 
-/** @brief The runtime of a design's filter half: none for a measured state. */
-template<typename Filter, typename T>
+/** @brief The runtime of a design's filter half, holding the anchor @p Anchor names: none for a measured state. */
+template<typename Filter, typename T, ObserverParts Anchor>
 struct runtime_estimator {
     using type = NoEstimator; ///< NoEstimator
 };
@@ -92,16 +92,26 @@ struct runtime_estimator {
 /**
  * @brief An ObserverResult, any kind, runs as the FixedGainObserver of its sizes (its fixed gain M),
  *        in the runtime's scalar @p T. The law holds the box on d̂, so the filter's store leaves it
- *        out (without d, the default's type).
+ *        out, and with d the store holds the anchor @p Anchor names: ObserverParts::anchor for an MPC,
+ *        which poses its QP about its target, none for an LQ law. Without d both are moot, and the
+ *        store is the default's type.
  */
-template<ObserverShape S, typename U, typename Spec, FilterStart Init, typename T>
-struct runtime_estimator<design::ObserverResult<S, U, Spec, Init>, T> {
-    using type = FixedGainObserver<fixed_gain_shape(S), T, HeldObserver<part_if(S.nd == 0, ObserverParts::box)>>; ///< The observer and the disturbance, about the design's point where it took one, holding its InitialEstimate's x̂₀
+template<ObserverShape S, typename U, typename Spec, FilterStart Init, typename T, ObserverParts Anchor>
+struct runtime_estimator<design::ObserverResult<S, U, Spec, Init>, T, Anchor> {
+    /** @brief The observer and the disturbance, about the design's point where it took one, holding its InitialEstimate's x̂₀. */
+    using type = FixedGainObserver<fixed_gain_shape(S), T, HeldObserver<part_if(S.nd == 0, ObserverParts::box | ObserverParts::anchor) | part_if(S.nd > 0, Anchor)>>;
 };
 
-/** @brief The runtime of a design's filter half (`Filter`: an ObserverResult or NoEstimator), in the scalar @p T. */
+/** @brief The runtime of a design's filter half (`Filter`: an ObserverResult or NoEstimator), in the scalar @p T, anchored on a target with d: an MPC's. */
 template<typename Filter, typename T>
-using runtime_estimator_t = runtime_estimator<Filter, T>::type;
+using runtime_estimator_t = runtime_estimator<Filter, T, ObserverParts::anchor>::type;
+
+/**
+ * @brief The filter an LQ law runs, in the scalar @p T: runtime_estimator_t's with no anchor, since the law reads
+ *        its estimate as it is and needs no work to move one each tick.
+ */
+template<typename Filter, typename T>
+using lq_estimator_t = runtime_estimator<Filter, T, ObserverParts::none>::type;
 
 /** @brief The estimator @p E with its matrices as members: itself, or a FixedGainObserver on any store as the one of its sizes that holds them. */
 template<typename E>
@@ -112,10 +122,10 @@ struct held_estimator {
 /** @brief A FixedGainObserver on any store: the one of its sizes on members. */
 template<ObserverShape S, typename T, typename StoreKind>
 struct held_estimator<FixedGainObserver<S, T, StoreKind>> {
-    using type = FixedGainObserver<S, T, HeldObserver<part_if(S.nd == 0, ObserverParts::box)>>; ///< The observer of these sizes, on members, about the same plant's point, with the same start; the law holds the box on d̂
+    using type = FixedGainObserver<S, T, HeldObserver<part_if(S.nd == 0, ObserverParts::box | ObserverParts::anchor)>>; ///< The observer of these sizes, on members, about the same plant's point, with the same start; the law holds the box on d̂, and no anchor
 };
 
-/** @brief The estimator @p E on members: what a design's filter half runs as (runtime_estimator_t), whatever store @p E is on. */
+/** @brief The estimator @p E on members: what an LQ design's filter half runs as (lq_estimator_t), whatever store @p E is on. */
 template<typename E>
 using held_estimator_t = held_estimator<E>::type;
 
@@ -322,6 +332,7 @@ namespace detail {
 
 using ::damp::detail::estimator_traits;
 using ::damp::detail::integrator_maps;
+using ::damp::detail::lq_estimator_t;
 using ::damp::detail::paired_map;
 using ::damp::detail::point_reference;
 using ::damp::detail::runtime_estimator_t;
@@ -768,7 +779,7 @@ private:
 
 public:
     // the filter
-    using Filter = detail::estimator_traits<detail::runtime_estimator_t<Observer, T>>;
+    using Filter = detail::estimator_traits<detail::lq_estimator_t<Observer, T>>;
     static constexpr bool kEstimated = Filter::present; ///< A filter estimates the state
 
     // the sizes
@@ -1080,6 +1091,10 @@ struct is_state_feedback_result : damp::false_type {};
 /** @brief A StateFeedbackResult. */
 template<LqShape S, typename T, typename Observer>
 struct is_state_feedback_result<design::StateFeedbackResult<S, T, Observer>> : damp::true_type {};
+
+/** @brief An LQ law reads its filter's estimate as it is: its filter, on a `constexpr` design's store too, holds no anchor (lq_estimator_t). */
+template<LqShape S, typename T, typename Observer>
+inline constexpr bool law_anchors_filter<design::StateFeedbackResult<S, T, Observer>> = false;
 
 /**
  * @brief A StateFeedbackResult of any sizes, or one with its margins (design::WithMargins): what

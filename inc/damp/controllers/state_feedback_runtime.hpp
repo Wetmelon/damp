@@ -319,7 +319,7 @@ private:
 
 /** @brief StateFeedback law{res}: the sizes, scalar, filter, and target of design::state_feedback's result. */
 template<LqShape S, typename T, typename Observer>
-StateFeedback(const design::StateFeedbackResult<S, T, Observer>&) -> StateFeedback<S, detail::runtime_estimator_t<Observer, T>, T, detail::held_gains_t<S.nc>>;
+StateFeedback(const design::StateFeedbackResult<S, T, Observer>&) -> StateFeedback<S, detail::lq_estimator_t<Observer, T>, T, detail::held_gains_t<S.nc>>;
 
 /** @brief StateFeedback law{K}: the sizes of a gain matrix, on the measured state. */
 template<size_t NU, size_t NX, typename T>
@@ -342,7 +342,7 @@ struct law_family<design::StateFeedbackResult<S, U, Observer>> {
     template<typename T, typename Est, typename Store>
     using with = StateFeedback<S, Est, T, Store>; ///< StateFeedback with the filter @p Est on the store @p Store
     template<const auto& Res, typename T>
-    using dense = with<T, runtime_estimator_t<Observer, T>, held_gains_t<S.nc>>; ///< On dense members
+    using dense = with<T, lq_estimator_t<Observer, T>, held_gains_t<S.nc>>; ///< On dense members
     template<const auto& Res, typename T>
     using tunable = with<T, typename filter_on_design<Res, T, Observer, Storage::members>::type, LqStore<Res, T, Storage::members>>; ///< On the design's nonzeros, as members
     template<const auto& Res, typename T>
@@ -365,8 +365,8 @@ struct lq_design_of {};
 /** @brief Those of design::state_feedback's result. */
 template<LqShape S, typename U, typename Observer>
 struct lq_design_of<design::StateFeedbackResult<S, U, Observer>> {
-    using Scalar = U;                             ///< The design's scalar
-    using Est = runtime_estimator_t<Observer, U>; ///< The filter its law runs, NoEstimator for none
+    using Scalar = U;                        ///< The design's scalar
+    using Est = lq_estimator_t<Observer, U>; ///< The filter its law runs, NoEstimator for none
 
     static constexpr LqShape shape = S; ///< Its sizes and parts
 

@@ -484,9 +484,9 @@ TEST_SUITE("StateFeedback") {
         sizes_are<kLqgiRate, kLqgi, 1>();
         sizes_are<kLqgiFaded, kLqgi, 1>();
         sizes_are<kLqgDist>();
-        sizes_are<kLqgDistDelayed, kLqgDist, 3>();
-        sizes_are<kLqgDistLate, kLqgDist, 3>();
-        sizes_are<kLqgDistMeasured, kLqgDist, 2>();
+        sizes_are<kLqgDistDelayed, kLqgDist, 1>(); // the delay state: the filter holds no anchor to carry it too
+        sizes_are<kLqgDistLate, kLqgDist, 1>();
+        sizes_are<kLqgDistMeasured, kLqgDist, 1>(); // the measured d held for the next predict
         sizes_are<kLqgDistRate, kLqgDist, 1>();
         sizes_are<kLqgDistFaded, kLqgDist, 1>();
     }

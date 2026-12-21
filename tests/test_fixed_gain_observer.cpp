@@ -403,7 +403,7 @@ TEST_SUITE("FixedGainObserver") {
         REQUIRE(kf.success);
 
         FixedGainObserver obs{kf};
-        static_assert(std::is_same_v<decltype(obs), FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double, damp::detail::HeldObserver<damp::detail::ObserverParts::box | damp::detail::ObserverParts::whitener>>>); // a Kalman design's: its NIS
+        static_assert(std::is_same_v<decltype(obs), FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double, damp::detail::HeldObserver<damp::detail::ObserverParts::box | damp::detail::ObserverParts::anchor | damp::detail::ObserverParts::whitener>>>); // a Kalman design's: its NIS
         CHECK((obs.gains() - kf.M).norm() == 0.0);
         const auto ev = compute_eigenvalues<2, double>(current_error(sys.A, sys.C, kf.M)).values;
         CHECK(ev[0].abs() < 1.0);
@@ -612,8 +612,8 @@ TEST_SUITE("FixedGainObserver: DisturbanceLimits, NIS, and gate") {
     TEST_CASE("an observer inside a law holds no box of its own: the law clamps d̂") {
         using Dense = decltype(FixedGainObserver{kUnboxed.as<float>()});
         using InLaw = FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, float, damp::detail::HeldObserver<damp::detail::ObserverParts::none>>; // the filter of an LQG's Law::Dense
-        static_assert(std::is_same_v<Dense, FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, float, damp::detail::HeldObserver<damp::detail::ObserverParts::box | damp::detail::ObserverParts::whitener>>>);
-        static_assert(sizeof(InLaw) < sizeof(Dense)); // no box, no whitener, no NIS
+        static_assert(std::is_same_v<Dense, FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, float, damp::detail::HeldObserver<damp::detail::ObserverParts::box | damp::detail::ObserverParts::whitener | damp::detail::ObserverParts::anchor>>>);
+        static_assert(sizeof(InLaw) < sizeof(Dense)); // no box, no whitener, no NIS, no anchor
     }
 
     TEST_CASE_TEMPLATE("an observer of a Kalman design reports the NIS and the log-likelihood of each reading, on every store", T, float, double) {
@@ -770,7 +770,7 @@ TEST_SUITE("FixedGainObserver: DisturbanceLimits, NIS, and gate") {
         // A load of 1000 the box does not reach, the anchor on it: the dense observer, which holds an unbounded box and
         // clamps into it each update, keeps d̂ bit for bit with one that holds none, and so does one clamped with
         // limit_disturbance each update, as a law clamps its filter's d̂. x̂ agrees to rounding.
-        using Unboxed = FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, T, damp::detail::HeldObserver<damp::detail::ObserverParts::whitener>>;
+        using Unboxed = FixedGainObserver<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, T, damp::detail::HeldObserver<damp::detail::ObserverParts::whitener | damp::detail::ObserverParts::anchor>>;
         FixedGainObserver  boxed{damp::as<T>(kUnboxed)};
         Unboxed            plain{damp::as<T>(kUnboxed)};
         Unboxed            clamped{damp::as<T>(kUnboxed)};

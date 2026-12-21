@@ -496,7 +496,7 @@ template<
         .ny = NYL,
         .nz = NZ,
         .nid = input_delay_states<Delay>,
-        .nd = estimator_traits<runtime_estimator_t<Estimator, T>>::ND, // the filter's disturbance states
+        .nd = estimator_traits<lq_estimator_t<Estimator, T>>::ND, // the filter's disturbance states
         .nm = NM,
         .ndu = L.ndu,
         .nyp = point_outputs<Point>,

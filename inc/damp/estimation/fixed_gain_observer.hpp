@@ -102,6 +102,7 @@ enum class ObserverParts : uint8_t {
     none = 0,           ///< The model, the gain, and the start alone
     box = 1U << 0,      ///< Its own box on d̂, which it clamps into (a law's observer leaves the box to the law; moot without disturbance states)
     whitener = 1U << 1, ///< The whitener of a Kalman design's innovation covariance, for nis() and an InnovationGate
+    anchor = 1U << 2,   ///< The anchor its estimate is stored relative to, which an MPC or a composition moves to its target (an LQ law's filter holds none; moot without disturbance states)
 };
 
 /** @brief ObserverParts is a set of parts (detail/parts.hpp). */
@@ -140,9 +141,9 @@ namespace detail {
  * (a `constexpr` design's ObserverStore names itself there).
  *
  * @tparam Parts  What it holds beyond the model, the gain, and the start x̂₀, which a store on members always holds:
- *                its own box on d̂, and a Kalman design's whitener (ObserverParts)
+ *                its own box on d̂, a Kalman design's whitener, and the anchor (ObserverParts)
  */
-template<ObserverParts Parts = ObserverParts::box>
+template<ObserverParts Parts = ObserverParts::box | ObserverParts::anchor>
 struct HeldObserver {
     /**
      * @brief The store on the observer's shape and scalar
@@ -166,6 +167,7 @@ struct HeldObserver {
         static constexpr ObserverParts parts = Parts;                                ///< What it holds beyond the model, the gain, and the start
         static constexpr bool          boxed = has(Parts, ObserverParts::box);       ///< The observer holds a box on d̂, unbounded by default (set_limits), and clamps into it
         static constexpr bool          fitted = has(Parts, ObserverParts::whitener); ///< The observer holds the whitener W, for nis() and an InnovationGate
+        static constexpr bool          anchored = has(Parts, ObserverParts::anchor); ///< The observer stores its estimate relative to an anchor (with disturbance states)
 
         using Model = StateSpace<NX, NU, NY, T>; ///< A, B, C, D, and Ts
         using Gain = Matrix<NX, NY, T>;          ///< M
@@ -181,9 +183,10 @@ struct HeldObserver {
     };
 };
 
-/** @brief What the FixedGainObserver of a design of the gain kind @p Spec holds on members: its own box, and a Kalman design's whitener. */
+/** @brief What the FixedGainObserver of a design of the gain kind @p Spec holds on members: its own box, a Kalman design's whitener, and the anchor. */
 template<typename Spec>
-inline constexpr ObserverParts design_observer_parts = ObserverParts::box | part_if(damp::is_same_v<Spec, design::kind::KalmanNoise>, ObserverParts::whitener);
+inline constexpr ObserverParts design_observer_parts = ObserverParts::box | ObserverParts::anchor
+                                                     | part_if(damp::is_same_v<Spec, design::kind::KalmanNoise>, ObserverParts::whitener);
 
 /** @brief Whether @p R is a design whose model and gain a FixedGainObserver of the shape @p S runs (none, or a point of the same plant): none but an ObserverResult. */
 template<typename R, ObserverShape S>
@@ -253,8 +256,9 @@ inline constexpr bool observer_result_for<design::ObserverResult<SR, U, Spec, In
  * A design with a disturbance model has the disturbance's ND states last. `state_estimate()` reads the
  * model's states and `disturbance_estimate()` d. The observer stores the difference between the estimate and
  * an anchor, a steady state near which the plant runs, so that what it stores stays small however far the
- * plant is from zero. A law moves the anchor to its target (`anchor`), and everything the observer reports
- * is absolute. A DisturbanceLimits among the design's options bounds d: each update taken clamps it into the
+ * plant is from zero. An MPC, or a target composed by hand, moves the anchor to its target (`anchor`), and
+ * everything the observer reports is absolute. The filter inside an LQG holds no anchor: its law reads the
+ * estimate as it is, about the operating point where its design took one. A DisturbanceLimits among the design's options bounds d: each update taken clamps it into the
  * box, which `limits()` reads and `set_limits(lim)` moves (design::ObserverLimits). `limit_disturbance(lim)`
  * clamps d once, into the box given.
  *
@@ -312,7 +316,8 @@ public:
     static_assert(ND <= NX, "The disturbance states are among the observer's.");
     static constexpr size_t NXE = NX - ND; ///< The model's states before the disturbance: the plant's, then its delay states
 
-    static constexpr bool kDeviation = Store::point || ND > 0; ///< The stored state is a deviation: from the operating point, and from the anchor
+    static constexpr bool kAnchored = ND > 0 && Store::anchored;  ///< The estimate is stored relative to an anchor, which anchor() moves: an MPC's filter and one alone, not an LQ law's
+    static constexpr bool kDeviation = Store::point || kAnchored; ///< The stored state is a deviation: from the operating point, and from the anchor
 
     /**
      * @brief What step() and state() return: the estimate the observer holds, by const reference, or
@@ -389,12 +394,12 @@ private:
 
     [[no_unique_address]] Store::Model sys_{};                   ///< The observer's model, [x; d]
     [[no_unique_address]] Store::Gain  M_{};                     ///< The innovation gain (zero when !valid_)
-    ColVec<NX, T>                      x_{};                     ///< Estimate as stored: a deviation from the operating point about one, and from the anchor when ND > 0
+    ColVec<NX, T>                      x_{};                     ///< Estimate as stored: a deviation from the operating point about one, and from the anchor where it holds one
     ColVec<NY, T>                      innov_{};                 ///< The last innovation y − C x̂ − D u the update took
     [[no_unique_address]] HeldInput    u_prev_{initial_input()}; ///< The input the plant holds, for the feedthrough: none where the design's D is 0
 
-    /** @brief The anchor of the deviations (ND > 0). */
-    [[no_unique_address]] damp::conditional_t<(ND > 0), Anchor, NoAnchor> anchor_{};
+    /** @brief The anchor of the deviations (kAnchored). */
+    [[no_unique_address]] damp::conditional_t<kAnchored, Anchor, NoAnchor> anchor_{};
 
     [[no_unique_address]] Point   point_{};                       ///< The operating point the deviations are about (a design that took one)
     UpdateStatus                  last_status_{UpdateStatus::ok}; ///< What the last measurement update did
@@ -509,7 +514,8 @@ public:
 
     /** @brief Constructs the same observer, with its state, in another scalar, or from a Law<kRes, T> onto members. */
     template<typename U, typename Other>
-        requires(damp::is_same_v<StoreKind, detail::HeldObserver<Store::parts>> && (!kFitted || FixedGainObserver<S, U, Other>::Store::fitted))
+        requires(damp::is_same_v<StoreKind, detail::HeldObserver<Store::parts>> && (!kFitted || FixedGainObserver<S, U, Other>::Store::fitted)
+                 && FixedGainObserver<S, U, Other>::kAnchored == kAnchored)
     constexpr FixedGainObserver(const FixedGainObserver<S, U, Other>& other) // NOLINT(google-explicit-constructor): a scalar conversion
         : sys_(damp::as<T>(other.model())),
           M_(damp::as<T>(other.gains())),
@@ -527,7 +533,7 @@ public:
         if constexpr (kStartMoves) {
             start_absolute_ = other.start_is_absolute();
         }
-        if constexpr (ND > 0) {
+        if constexpr (kAnchored) {
             anchor_.x = damp::as<T>(other.anchor_.x);
             anchor_.u = damp::as<T>(other.anchor_.u);
             anchor_.d = damp::as<T>(other.anchor_.d);
@@ -559,7 +565,7 @@ public:
             u_prev_ = u_applied;
         }
         ColVec<NX, T> next = (sys_.A * x_) + (sys_.B * deviation(u_applied));
-        if constexpr (ND > 0) {
+        if constexpr (kAnchored) {
             detail::add_entries<0, NXE>(next, anchor_.drift); // the reference point's motion over the period, in the same pass
         }
         x_ = next;
@@ -668,7 +674,11 @@ public:
     constexpr void limit_disturbance(const Bounds<ND, T>& lim)
         requires(ND > 0)
     {
-        clamp_disturbance(detail::bounds_less(lim, anchor_.d));
+        if constexpr (kAnchored) {
+            clamp_disturbance(detail::bounds_less(lim, anchor_.d));
+        } else {
+            clamp_disturbance(lim); // stored as it is
+        }
     }
 
     // ---- state --------------------------------------------------------------------------
@@ -682,7 +692,7 @@ public:
      * @note Compare with MATLAB®'s mpcstate, whose Plant states are in engineering units with the model's Nominal offsets added, and with MHE::state().
      */
     [[nodiscard]] constexpr Estimate state() const {
-        if constexpr (ND > 0) {
+        if constexpr (ND > 0 && kDeviation) {
             return detail::stacked(state_estimate(), disturbance_estimate());
         } else if constexpr (Store::point) {
             return state_estimate();
@@ -694,7 +704,7 @@ public:
     /** @brief Returns the estimate of the model's states, without the ND disturbance states, in absolute units. */
     constexpr ColVec<NXE, T> state_estimate() const {
         ColVec<NXE, T> xe = mat::segment<NXE>(x_, 0);
-        if constexpr (ND > 0) {
+        if constexpr (kAnchored) {
             xe += anchor_.x;
         }
         if constexpr (Store::point) {
@@ -708,7 +718,9 @@ public:
         ColVec<ND, T> d{};
         if constexpr (ND > 0) {
             d = mat::segment<ND>(x_, NXE);
-            d += anchor_.d;
+            if constexpr (kAnchored) {
+                d += anchor_.d;
+            }
         }
         return d;
     }
@@ -793,7 +805,7 @@ public:
      * the last status, and the last NIS are forgotten.
      */
     constexpr void reset() {
-        if constexpr (ND > 0) {
+        if constexpr (kAnchored) {
             x_ = ColVec<NX, T>(start_estimate() - detail::stacked(anchor_.x, anchor_.d));
         } else {
             x_ = start_estimate();
@@ -968,7 +980,7 @@ public:
         const ColVec<NXE, T>& x_ref = ColVec<NXE, T>{},
         const ColVec<NU, T>&  u_ref = ColVec<NU, T>{}
     )
-        requires(ND > 0)
+        requires kAnchored
     {
         // A state and an input given absolute carry the point's rounding: in float at x_op = 4096 the anchor is
         // held to 2.4e-4, and a law's gain multiplies the deviation from it. A target about the same point hands
@@ -986,7 +998,7 @@ public:
 
     /** @brief Returns the anchor's state, absolute about an operating point (with a disturbance model). */
     [[nodiscard]] constexpr decltype(auto) anchor_state() const
-        requires(ND > 0)
+        requires kAnchored
     {
         if constexpr (Store::point) {
             return detail::plus_column(anchor_.x, point_.x);
@@ -997,7 +1009,7 @@ public:
 
     /** @brief Returns the anchor's input, absolute about an operating point (with a disturbance model). */
     [[nodiscard]] constexpr decltype(auto) anchor_input() const
-        requires(ND > 0)
+        requires kAnchored
     {
         if constexpr (Store::point) {
             return detail::plus_column(anchor_.u, point_.u);
@@ -1008,7 +1020,7 @@ public:
 
     /** @brief Returns the anchor's disturbance (with a disturbance model). */
     [[nodiscard]] constexpr const ColVec<ND, T>& anchor_disturbance() const
-        requires(ND > 0)
+        requires kAnchored
     {
         return anchor_.d;
     }
@@ -1213,8 +1225,10 @@ private:
      *        stored deviation into: where the box or the anchor is set, never on the tick
      */
     constexpr void shift_box() {
-        if constexpr (kBoxed) {
+        if constexpr (kBoxed && kAnchored) {
             box_about_ = detail::bounds_less(held_box(), anchor_.d);
+        } else if constexpr (kBoxed) {
+            box_about_ = held_box(); // stored as it is
         }
     }
 
@@ -1281,13 +1295,13 @@ private:
         }
     }
 
-    /** @brief An input in the observer's units: a deviation from the operating point's u, and from u_a when ND > 0. */
+    /** @brief An input in the observer's units: a deviation from the operating point's u, and from u_a where it holds an anchor. */
     constexpr ColVec<NU, T> deviation(const ColVec<NU, T>& u) const {
-        if constexpr (Store::point && ND > 0) {
+        if constexpr (Store::point && kAnchored) {
             return ColVec<NU, T>(detail::formed(detail::minus_column(u, point_.u)) - anchor_.u);
         } else if constexpr (Store::point) {
             return detail::formed(detail::minus_column(u, point_.u)); // u − u_op first, as the reading's
-        } else if constexpr (ND > 0) {
+        } else if constexpr (kAnchored) {
             return ColVec<NU, T>(u - anchor_.u);
         } else {
             return u;
@@ -1295,7 +1309,7 @@ private:
     }
 
     /**
-     * @brief The innovation y − C x̂ − D u at @p xhat; with ND > 0 in deviations, the reading's from
+     * @brief The innovation y − C x̂ − D u at @p xhat; with an anchor in deviations, the reading's from
      *        the anchor's first, y − C a − D u_a, a = [x_a; d_a] read in place, then less C x̂ + D (u − u_a):
      *        y and C a are the large terms, close, and their difference is formed before the small
      *        deviation's, as the deviation observer's precision asks. No D where the design's D is 0.
@@ -1306,7 +1320,7 @@ private:
             // the reading's deviation from the point, first: the two large terms, which fast-math would regroup with C·x̂
             innovation = detail::formed(detail::minus_column(innovation, point_.y));
         }
-        if constexpr (ND > 0) {
+        if constexpr (kAnchored) {
             innovation -= detail::store_times(sys_.C, AnchorPoint{&anchor_});
             if constexpr (Store::feedthrough) {
                 innovation -= sys_.D * anchor_.u;
@@ -1334,7 +1348,7 @@ private:
 
     // ---- the state ----------------------------------------------------------------------
 
-    /** @brief An absolute state @p x_abs, [x; d], as the observer stores it: less the operating point's x about one, then less the anchor when ND > 0; itself with neither. */
+    /** @brief An absolute state @p x_abs, [x; d], as the observer stores it: less the operating point's x about one, then less the anchor where it holds one; itself with neither. */
     constexpr ColVec<NX, T> stored(const ColVec<NX, T>& x_abs) const {
         if constexpr (!kDeviation) {
             return x_abs;
@@ -1344,11 +1358,11 @@ private:
                 from = detail::minus_column(from, point_.x);
             }
             ColVec<NX, T> out = x_abs;
-            if constexpr (ND > 0) {
+            if constexpr (kAnchored) {
                 mat::segment<NXE>(out, 0) = ColVec<NXE, T>(from - anchor_.x);
                 mat::segment<ND>(out, NXE) = ColVec<ND, T>(mat::segment<ND>(x_abs, NXE) - anchor_.d);
             } else {
-                out = from;
+                mat::segment<NXE>(out, 0) = from; // d̂ has no point
             }
             return out;
         }
@@ -1382,7 +1396,7 @@ private:
         const ColVec<NXE, T>& x_ref = ColVec<NXE, T>{},
         const ColVec<NU, T>&  u_ref = ColVec<NU, T>{}
     )
-        requires(ND > 0)
+        requires kAnchored
     {
         move_anchor(x_move); // the deviation by the anchor's change, in one pass
         anchor_.u = u_move;
@@ -1415,7 +1429,7 @@ private:
     /** @brief What the stored entry @p i is a deviation from: the anchor's and the operating point's on the model before d, the anchor's d after (0 with neither). */
     [[nodiscard]] constexpr T offset_of(size_t i) const {
         T offset{0};
-        if constexpr (ND > 0) {
+        if constexpr (kAnchored) {
             offset = (i < NXE) ? anchor_.x(i) : anchor_.d(i - NXE);
         }
         if constexpr (Store::point) {
@@ -1428,7 +1442,7 @@ private:
 
     /** @brief The anchor moved to @p x_t under the current d̂: x̂'s leading entries by the anchor's change and its disturbance's to 0, each in one pass. */
     constexpr void move_anchor(const ColVec<NXE, T>& x_t)
-        requires(ND > 0)
+        requires kAnchored
     {
         if constexpr (NX <= detail::kConstantIndexEntries) {
             shift_states(x_t, damp::make_index_sequence<NXE>{});
@@ -1460,6 +1474,14 @@ private:
 };
 
 namespace detail {
+
+/**
+ * @brief Whether the runtime of the design @p R stores its filter's estimate relative to an anchor: an observer's
+ *        own design, which a composition anchors on its target, and an MPC's; an LQ law's filter holds none, and
+ *        its law reads the estimate as it is (state_feedback_types.hpp says so)
+ */
+template<typename R>
+inline constexpr bool law_anchors_filter = true;
 
 /**
  * @brief An observer design's matrices in the runtime's scalar: what the stores of its
@@ -1539,7 +1561,10 @@ struct ObserverStore : ObserverMatrices<Res, T> {
     static constexpr Checked checked = Checked::where_declared;                     ///< The design was checked where the Law is declared: valid() is true
     static constexpr bool    standalone = !requires { Matrices::design.observer; }; ///< The observer's own design, not a law's filter
     static constexpr bool    boxed = standalone && Matrices::disturbance_limited;   ///< Its DisturbanceLimits bounds d̂: the observer holds the box and clamps into it
-    static constexpr auto    kBox = [] {
+
+    /** @brief The estimate is stored relative to an anchor (law_anchors_filter): not an LQ law's filter. */
+    static constexpr bool anchored = law_anchors_filter<damp::remove_cvref_t<decltype(Res)>>;
+    static constexpr auto kBox = [] {
         if constexpr (boxed) {
             return Matrices::design.limits.disturbance;
         } else {
