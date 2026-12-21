@@ -376,6 +376,48 @@ TEST_SUITE("DiscretizationResult") {
         CHECK(resample(alternating, 0.2).status == DesignStatus::ok);
     }
 
+    TEST_CASE_TEMPLATE("Tustin both ways refuses a C or a D that overflows, not only A, B, and G: not_converged", T, float, double) {
+        using design::DesignStatus;
+        const T               big = damp::numeric_limits<T>::max();
+        const T               period = static_cast<T>(0.1);
+        const Matrix<1, 1, T> zero{{T{0}}};
+        const Matrix<1, 1, T> one{{T{1}}};
+        //! Back: C = 2·C_d·P⁻¹ with P = 1 + A_d = 1, so a C_d past half the range overflows C alone.
+        const StateSpace<1, 1, 1, T> c_over{.A = zero, .B = one, .C = Matrix<1, 1, T>{{static_cast<T>(0.75) * big}}, .Ts = period};
+        CHECK(undiscretize(c_over, DiscretizationMethod::Tustin).status == DesignStatus::not_converged);
+        //! Back: D = D_d − C_d·P⁻¹B_d overflows with C finite.
+        const StateSpace<1, 1, 1, T> d_over{.A = zero, .B = Matrix<1, 1, T>{{T{4}}}, .C = Matrix<1, 1, T>{{static_cast<T>(0.4) * big}}, .Ts = period};
+        CHECK(undiscretize(d_over, DiscretizationMethod::Tustin).status == DesignStatus::not_converged);
+        CHECK(undiscretize(StateSpace<1, 1, 1, T>{.A = zero, .B = one, .C = one, .Ts = period}, DiscretizationMethod::Tustin).success);
+        //! There: D_d = D + C_d·B·Ts/2 overflows with A_d, B_d, and C_d finite.
+        const StateSpace<1, 1, 1, T> d_over_c{.A = zero, .B = Matrix<1, 1, T>{{T{1000}}}, .C = Matrix<1, 1, T>{{static_cast<T>(0.5) * big}}};
+        CHECK(discretize(d_over_c, period, DiscretizationMethod::Tustin).status == DesignStatus::not_converged);
+        //! A C, D, or H that is not finite is the model's, before any method.
+        const Matrix<1, 1, T> nan{{damp::test::runtime_nan<T>()}};
+        CHECK(discretize(StateSpace<1, 1, 1, T>{.A = zero, .B = one, .C = nan}, period).status == DesignStatus::non_finite_model);
+        CHECK(discretize(StateSpace<1, 1, 1, T>{.A = zero, .B = one, .C = one, .D = nan}, period, DiscretizationMethod::Tustin).status == DesignStatus::non_finite_model);
+    }
+
+    TEST_CASE_TEMPLATE("resample and undiscretize refuse a model with an entry that is not finite: non_finite_model", T, float, double) {
+        using design::DesignStatus;
+        const T period = static_cast<T>(0.1);
+        for (const T bad : {damp::test::runtime_nan<T>(), damp::test::runtime_inf<T>()}) {
+            const Matrix<1, 1, T> b{{bad}};
+            const Matrix<1, 1, T> a{{static_cast<T>(0.5)}};
+            const Matrix<1, 1, T> one{{T{1}}};
+            for (const auto& sys : {
+                     StateSpace<1, 1, 1, T>{.A = b, .B = one, .C = one, .Ts = period},
+                     StateSpace<1, 1, 1, T>{.A = a, .B = b, .C = one, .Ts = period},
+                     StateSpace<1, 1, 1, T>{.A = a, .B = one, .C = b, .Ts = period},
+                     StateSpace<1, 1, 1, T>{.A = a, .B = one, .C = one, .D = b, .Ts = period},
+                 }) {
+                CHECK(resample(sys, static_cast<T>(0.15)).status == DesignStatus::non_finite_model); // a logarithm
+                CHECK(resample(sys, static_cast<T>(0.2)).status == DesignStatus::non_finite_model);  // a power
+                CHECK(undiscretize(sys).status == DesignStatus::non_finite_model);
+            }
+        }
+    }
+
     TEST_CASE("value() of a success is a constant expression; a refusal is inspected through status") {
         //! value() of a failed result is no constant expression, so only a success reaches it here;
         //! at run time it is the zero model.

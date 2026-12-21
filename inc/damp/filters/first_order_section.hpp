@@ -37,6 +37,58 @@ template<typename T>
     return (a1 < T{-0.5}) ? assoc_barrier(T{1} + a1) + a2 : assoc_barrier(T{1} + a2) + a1;
 }
 
+/** @brief b0 + b1 + b2, a section's numerator at DC, as its taps hold it: the first two added first, fenced as in dc_denominator. */
+template<typename T>
+[[nodiscard]] constexpr T dc_numerator(T b0, T b1, T b2 = T{0}) {
+    return assoc_barrier(assoc_barrier(b0 + b1) + b2);
+}
+
+/** @brief Whether the coefficient @p c of a section on @p Store is a term: on a `constexpr` design's Law only where it is not exactly 0 (a first-order section's b₂ and a₂, a high-pass's numerator at z = 1). */
+template<typename Store, typename T>
+[[nodiscard]] consteval bool section_holds(T Store::Set::* c) {
+    if constexpr (Store::constant) {
+        return Store::set.*c != T{0};
+    } else {
+        static_cast<void>(c);
+        return true;
+    }
+}
+
+/** @brief The terms of a section's rise whose coefficients it holds (section_holds): on a `constexpr` design's Law, a term whose coefficient is exactly 0 is left out. */
+enum class SectionTerms : uint8_t {
+    none = 0,       ///< Neither: the rise is 0
+    b_dc = 1U << 0, ///< β·x[n−1], β the numerator at z = 1
+    b0 = 1U << 1,   ///< b₀·Δx[n]
+};
+
+/** @brief SectionTerms is a set of parts (detail/parts.hpp). */
+template<>
+inline constexpr bool is_parts<SectionTerms> = true;
+
+/** @brief A section's β·x[n−1] + b₀·Δx[n], of the terms in @p Terms alone: one whose coefficient is not held (section_holds) is exactly 0 on a `constexpr` design's Law. */
+template<SectionTerms Terms, typename T>
+[[nodiscard]] constexpr T section_rise(T b_dc, T b0, T x1, T dx) {
+    constexpr bool kBdc = has(Terms, SectionTerms::b_dc);
+    constexpr bool kB0 = has(Terms, SectionTerms::b0);
+    if constexpr (kBdc && kB0) {
+        return (b_dc * x1) + (b0 * dx);
+    } else if constexpr (kBdc) {
+        static_cast<void>(b0);
+        static_cast<void>(dx);
+        return b_dc * x1;
+    } else if constexpr (kB0) {
+        static_cast<void>(b_dc);
+        static_cast<void>(x1);
+        return b0 * dx;
+    } else {
+        static_cast<void>(b_dc);
+        static_cast<void>(b0);
+        static_cast<void>(x1);
+        static_cast<void>(dx);
+        return T{0};
+    }
+}
+
 /** @brief A section's distances from the edges of the stability triangle: its poles are inside the unit circle exactly where all three are positive. */
 template<typename T>
 struct SectionMargins {
@@ -57,14 +109,33 @@ template<typename T>
     return damp::abs(held - exact) < exact / T{2};
 }
 
-/** @brief Whether a section keeps its poles when its taps round from T to U (within_half on each margin). A margin that T does not resolve itself, as a pole on the circle has, is not judged. */
+/** @brief within_half(exact, held), or true for a margin that T does not resolve itself, as a pole on the circle has. */
+template<typename T>
+[[nodiscard]] constexpr bool margin_kept(T exact, T held) {
+    return !(exact > T{8} * eps<T>()) || within_half(exact, held);
+}
+
+/** @brief Whether a section keeps its poles when its taps round from T to U (margin_kept on each margin). */
 template<typename U, typename T>
 [[nodiscard]] constexpr bool keeps_poles(T a1, T a2) {
     const auto exact = section_margins(a1, a2);
-    const auto held = section_margins(static_cast<T>(assoc_barrier(static_cast<U>(a1))), static_cast<T>(assoc_barrier(static_cast<U>(a2)))); // fenced: clang's fast-math folds T → U → T to nothing
-    const auto kept = [](T e, T h) { return !(e > T{8} * eps<T>()) || within_half(e, h); };
-    return kept(exact.dc, held.dc) && kept(exact.nyquist, held.nyquist) && kept(exact.loss, held.loss);
+    // fenced: clang's fast-math folds T → U → T to nothing
+    const auto held = section_margins(static_cast<T>(assoc_barrier(static_cast<U>(a1))), static_cast<T>(assoc_barrier(static_cast<U>(a2))));
+    return margin_kept(exact.dc, held.dc) && margin_kept(exact.nyquist, held.nyquist) && margin_kept(exact.loss, held.loss);
 }
+
+} // namespace detail
+
+namespace design {
+
+namespace detail {
+
+using ::damp::detail::dc_denominator;
+using ::damp::detail::dc_numerator;
+using ::damp::detail::keeps_poles;
+using ::damp::detail::section_margins;
+using ::damp::detail::SectionMargins;
+using ::damp::detail::within_half;
 
 } // namespace detail
 
@@ -124,23 +195,79 @@ struct [[nodiscard]] FirstOrderSectionResult {
 
 namespace detail {
 
-/** @brief A first-order section's coefficients and its period: the members a FirstOrderSection holds, or the constants of a `constexpr` design's Law<kRes, T>. */
-template<typename T, bool Checked = false>
-struct FirstOrderSet {
-    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+/**
+ * @brief The sums at z = 1 a section runs on: the result's own b_dc and a_dc where they agree with its taps
+ *        to the taps' rounding, else the taps' sums (taps changed after the design, or set one by one)
+ *
+ * A design forms the sums without its taps' rounding, which a float section far below the sample rate needs
+ * (#528). Taps changed after it, `g.a1 *= 0.99f`, or a result filled member by member, would otherwise run on
+ * sums that are not theirs, and the filter would keep a gain at DC its taps do not have. The tolerance is 16 ε
+ * of the taps' magnitudes, far past what rounding a design's taps leaves and far below any change a user
+ * makes to them; the numerator's at the scale of the gain at DC too, as a low-pass forms its numerator's taps
+ * from its denominator's, and alone at a pole at z = 1, whose gain at DC is not finite. Each sum is kept or
+ * taken from its taps on its own: a numerator changed without its b_dc keeps the design's a_dc. Scaling the
+ * numerator of a section far below the sample rate stays within the numerator's tolerance: scale b_dc with them.
+ *
+ * @param d A BiquadResult or a FirstOrderSectionResult
+ * @return The two sums, b and a, in the result's scalar
+ */
+template<typename R>
+[[nodiscard]] constexpr auto kept_sums(const R& d) {
+    using U = damp::remove_cvref_t<decltype(d.b0)>;
+    U b = d.b0 + d.b1;
+    U a = U{1} + d.a1;
+    U nb = damp::abs(d.b0) + damp::abs(d.b1);
+    U na = U{1} + damp::abs(d.a1);
+    if constexpr (requires { d.b2; }) {
+        b = b + d.b2;
+        a = a + d.a2;
+        nb = nb + damp::abs(d.b2);
+        na = na + damp::abs(d.a2);
+    }
+    const U tol = U{16} * damp::numeric_limits<U>::epsilon();
+    // The numerator's taps may be formed from the denominator's (a low-pass's b0 = b1 = (1 + a1)/2): their sum then
+    // carries the denominator's rounding at the gain's scale, b_dc/a_dc. Compared multiplied through by a_dc, no
+    // division; at a pole at z = 1 (a_dc = 0) that scale is not finite and no low-pass forms its taps so, and the
+    // numerator is compared alone.
+    const U    a_dc = damp::abs(d.a_dc);
+    const U    off_b = damp::abs(d.b_dc - b);
+    const bool kept_a = damp::abs(d.a_dc - a) <= tol * na;
+    const bool kept_b = (a_dc == U{0}) ? off_b <= tol * nb : off_b * a_dc <= tol * ((nb * a_dc) + (damp::abs(d.b_dc) * na));
+    struct Sums {
+        U b; ///< b0 + b1 (+ b2)
+        U a; ///< 1 + a1 (+ a2)
+    };
+    return Sums{kept_b ? d.b_dc : b, kept_a ? d.a_dc : a};
+}
 
-    T b0{T{0}}; ///< On x[n]
-    T b1{T{0}}; ///< On x[n−1]
-    T a1{T{0}}; ///< On −y[n−1]
-    T Ts{T{0}}; ///< [s] The sample time
+/**
+ * @brief A first-order section's coefficients as its tick runs them, and its period: the members a FirstOrderSection holds, or the constants of a `constexpr` design's Law<kRes, T>.
+ *
+ * The numerator and the denominator at z = 1 in place of b1 and a1, as in BiquadSet.
+ */
+template<typename T, Checked C = Checked::at_run_time>
+struct FirstOrderSet {
+    static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
+
+    T b0{T{0}};   ///< On x[n] − x[n−1]
+    T b_dc{T{0}}; ///< b0 + b1, the numerator at z = 1, on x[n−1]
+    T a_dc{T{1}}; ///< 1 + a1, the denominator at z = 1, on −y[n−1]
+    T Ts{T{0}};   ///< [s] The sample time
 };
 
-/** @brief The coefficients of the design @p design in the scalar @p T: nullopt for a failed one, one whose pole T loses (FirstOrderSectionResult::as), an entry that is not finite, or a Ts that is not finite and positive. */
-template<typename T, bool Checked = false, typename U>
-[[nodiscard]] constexpr damp::optional<FirstOrderSet<T, Checked>> first_order_set(const design::FirstOrderSectionResult<U>& design) {
-    const auto                      c = design.template as<T>();
-    const FirstOrderSet<T, Checked> set{.b0 = c.b0, .b1 = c.b1, .a1 = c.a1, .Ts = c.Ts};
-    const bool                      runs = c.success && damp::finite_positive(set.Ts) && damp::isfinite(set.b0) && damp::isfinite(set.b1) && damp::isfinite(set.a1);
+/**
+ * @brief The coefficients of the design @p design in the scalar @p T: nullopt for a failed one, one whose pole T loses (FirstOrderSectionResult::as), an entry that is not finite, or a Ts that is not finite and positive.
+ *
+ * The sums are the design's, b_dc and a_dc, rounded to T once. Refused, too, where T loses the margin
+ * 1 − a1 = 2 − a_dc that the set holds (margin_kept).
+ */
+template<typename T, Checked C = Checked::at_run_time, typename U>
+[[nodiscard]] constexpr damp::optional<FirstOrderSet<T, C>> first_order_set(const design::FirstOrderSectionResult<U>& design) {
+    const auto                sums = kept_sums(design);
+    const FirstOrderSet<T, C> set{.b0 = static_cast<T>(design.b0), .b_dc = static_cast<T>(sums.b), .a_dc = static_cast<T>(sums.a), .Ts = static_cast<T>(design.Ts)};
+    const U                   nyquist = U{2} - static_cast<U>(assoc_barrier(set.a_dc));
+    const bool                finite = damp::isfinite(set.b0) && damp::isfinite(set.b_dc) && damp::isfinite(set.a_dc);
+    const bool                runs = damp::as<T>(design).success && damp::finite_positive(set.Ts) && finite && margin_kept(section_margins(design.a1, U{0}).nyquist, nyquist);
     return runs ? damp::optional{set} : damp::nullopt;
 }
 
@@ -220,8 +347,10 @@ public:
      *
      * Its `success` is false while the filter is not valid().
      */
-    [[nodiscard]] constexpr design::FirstOrderSectionResult<T> gains() const {
-        design::FirstOrderSectionResult<T> out{.b0 = k_->b0, .b1 = k_->b1, .a1 = k_->a1, .Ts = k_->Ts};
+    constexpr design::FirstOrderSectionResult<T> gains() const {
+        const T                            b1 = k_->b_dc - k_->b0;
+        const T                            a1 = k_->a_dc - T{1};
+        design::FirstOrderSectionResult<T> out{.b0 = k_->b0, .b1 = b1, .a1 = a1, .b_dc = k_->b_dc, .a_dc = k_->a_dc, .Ts = k_->Ts};
         return detail::set_status(out, valid_ ? design::DesignStatus::ok : design::DesignStatus::invalid_parameter);
     }
 

@@ -159,6 +159,10 @@ The limit is the reading. A `float` near `y_op` has already lost about half an u
   - `KalmanFilter` and a `FixedGainObserver` keep their last innovation for `innovation()`, the fixed-gain one on every store of its `Law`. The EKF, the UKF, and the MHE have none. No filter computes its normalized innovation squared (NIS).
 - **Arduino:** you can include Damp's headers before or after `Arduino.h`. After it, code outside Damp still reads `PIDMode::PI` as Arduino's `PI` macro, so name the controller `PIController`. A sketch's `abs()` is then the standard library's, because Damp undefines Arduino's macro.
 - **ESKF and Kalman, large Δt:** the ESKF uses a thin-`H` Joseph update. Some Kalman and ESKF transitions assume a small `Δt`; the headers say where.
+- **IIR sections far below the sample rate, in float:**
+  - `Biquad`, `BiquadCascade`, and `LowPass` settle to their design's gain at DC within a few ulps at fc = fs/10⁴, designed in float or in double, and keep their cutoff ([#519](https://github.com/Wetmelon/damp/issues/519), [#528](https://github.com/Wetmelon/damp/issues/528), [#531](https://github.com/Wetmelon/damp/issues/531), [#551](https://github.com/Wetmelon/damp/issues/551)). They run on the sums at z = 1 and the 1 − a2 that `BiquadResult` carries beside its taps; taps you change after the design without them run as the taps say.
+  - Below about fc = 5e-5·fs, and within about 8e-5·fs of Nyquist, float no longer holds a second-order section's poles inside the unit circle: the design in float, or its `.as<float>()`, is refused. Run such a filter in double.
+  - `FirstOrderSection`, and a first-order section in a `Biquad` or a cascade, settle to their gain at DC within a few ulps down to fc = fs/10⁷ ([#529](https://github.com/Wetmelon/damp/issues/529), [#531](https://github.com/Wetmelon/damp/issues/531)).
 - **Host analysis:** some frequency-response helpers take continuous models only, unless you go through a discrete `StateSpace`.
 - **Model inverse (`design::output_inverse`):**
   - It controls exactly as many outputs as the model has inputs, and the model needs a vector relative degree for them.

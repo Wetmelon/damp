@@ -414,16 +414,23 @@ template<typename T>
     return damp::tan(damp::numbers::pi_v<T> * (spec.center / spec.Q) * Ts);
 }
 
-/** @brief a1 of the first-order bilinear section with its corner at @p f [Hz], (t − 1)/(t + 1) with t = tan(π·f·Ts): nullopt where T does not hold its pole off the unit circle. Requires valid_cutoff(f, Ts). */
+/** @brief The pole of a first-order section: a1, and 1 + a1 as the design forms it, which a1 holds only to ε. */
 template<typename T>
-[[nodiscard]] constexpr damp::optional<T> first_order_pole(T f, T Ts) {
+struct FirstOrderPole {
+    T a1{}; ///< The tap
+    T dc{}; ///< 1 + a1, without a1's rounding
+};
+
+/** @brief The pole of the first-order bilinear section with its corner at @p f [Hz], a1 = (t − 1)/(t + 1) with t = tan(π·f·Ts): nullopt where T does not hold it off the unit circle. Requires valid_cutoff(f, Ts). */
+template<typename T>
+[[nodiscard]] constexpr damp::optional<FirstOrderPole<T>> first_order_pole(T f, T Ts) {
     const auto [s, c] = damp::sincos(damp::numbers::pi_v<T> * f * Ts);
     // 1 + a1 and 1 − a1 without a cancellation, and a1 rounded once, from the smaller of them.
     const T    dc = (T{2} * s) / (s + c);
     const T    nyquist = (T{2} * c) / (s + c);
     const T    a1 = assoc_barrier((dc < nyquist) ? dc - T{1} : T{1} - nyquist);
     const auto held = section_margins(a1, T{0});
-    return (within_half(dc, held.dc) && within_half(nyquist, held.nyquist)) ? damp::optional<T>{a1} : damp::nullopt;
+    return (within_half(dc, held.dc) && within_half(nyquist, held.nyquist)) ? damp::optional<FirstOrderPole<T>>{FirstOrderPole<T>{.a1 = a1, .dc = dc}} : damp::nullopt;
 }
 
 /**
@@ -454,11 +461,14 @@ template<typename T>
  * rounded once and the poles next to the unit circle stay as near their places as T can hold them. The
  * numerator's b1 comes from its sum the same way, which keeps the gain at DC and at Nyquist.
  *
+ * The sums at z = 1 the result carries are 4·low over the polynomials' sum, as T holds them, not the taps'
+ * sums: far below the sample rate those are a few ε of taps near 1 and 2 (#528). So is 1 − a2, 2·mid over it.
+ *
  * Refused (invalid_parameter) where a tap is not finite in T, or where the rounded taps lose the poles: one
  * of the three margins is off by half or more, which a pole on or outside the circle always is (#513).
  */
 template<typename T>
-[[nodiscard]] constexpr BiquadResult<T> bilinear_section(const BilinearPolynomial<T>& num, const BilinearPolynomial<T>& den, T Ts) {
+constexpr BiquadResult<T> bilinear_section(const BilinearPolynomial<T>& num, const BilinearPolynomial<T>& den, T Ts) {
     const T a0 = den.low + den.mid + den.high;
     if (!damp::finite_positive(a0)) {
         return refused<BiquadResult<T>>(DesignStatus::invalid_parameter);
@@ -561,37 +571,39 @@ constexpr TransferFunctionResult<2, 2, T> lowpass_1st(const CutoffSpec<T>& spec)
  * @note Compare with MATLAB®'s `butter(1, 2 * fc * Ts)`.
  */
 template<typename T = float>
-[[nodiscard]] constexpr FirstOrderSectionResult<T> lowpass_1st(const CutoffSpec<T>& spec, T Ts) {
+constexpr FirstOrderSectionResult<T> lowpass_1st(const CutoffSpec<T>& spec, T Ts) {
     const T fc = spec.cutoff;
     if (!detail::valid_cutoff(fc, Ts)) {
         return detail::refused<FirstOrderSectionResult<T>>(detail::cutoff_status(Ts));
     }
-    const auto a1 = detail::first_order_pole(fc, Ts);
-    if (!a1) {
+    const auto pole = detail::first_order_pole(fc, Ts);
+    if (!pole) {
         return detail::refused<FirstOrderSectionResult<T>>(DesignStatus::invalid_parameter);
     }
-    const T dc_sum = detail::dc_denominator(*a1, T{0}); // = b0 + b1 for H(1) = 1, on the rounded pole
+    const T dc_sum = detail::dc_denominator(pole->a1, T{0}); // = b0 + b1 for H(1) = 1, on the rounded pole
     return FirstOrderSectionResult<T>{
         .b0 = dc_sum / T{2},
         .b1 = dc_sum / T{2},
-        .a1 = *a1,
+        .a1 = pole->a1,
+        .b_dc = pole->dc, // H(1) = 1 on the sums the filter runs on
+        .a_dc = pole->dc,
         .Ts = Ts,
     };
 }
 
-// ---- First-order high-pass -------------------------------------------------
+// ---- First-order high-pass --------------------------------------------------------------
 
 /**
  * @brief Designs the continuous first-order high-pass, for an analysis in s.
  *
  * Designs a first-order high-pass (a washout), which removes the DC part and the slow drift of a signal
- * and passes its fast changes. The gain is 0 at DC and 1 far above the cutoff.
+ * and passes its fast changes. The gain is 0 at DC and 1 far above the cutoff. Use it as a DC blocker, to
+ * AC-couple a reading, or to remove the drift of an integrated rate.
  *
  * The result is a transfer function in s, to analyze a loop with. Give `Ts` for a filter to run.
  *
  * @param spec The cutoff [Hz], finite and positive.
- * @return The filter as a transfer function in s, in `tf` (@ref TransferFunctionResult). With `Ts`, the
- *         coefficients of the sampled filter, in a FirstOrderSectionResult.
+ * @return The filter as a transfer function in s, in `tf` (@ref TransferFunctionResult).
  *
  * @par Errors
  * - `invalid_parameter`: the cutoff is not finite and positive.
@@ -646,39 +658,40 @@ constexpr TransferFunctionResult<2, 2, T> highpass_1st(const CutoffSpec<T>& spec
  * @note Compare with MATLAB®'s `butter(1, 2 * fc * Ts, 'high')`.
  */
 template<typename T = float>
-[[nodiscard]] constexpr FirstOrderSectionResult<T> highpass_1st(const CutoffSpec<T>& spec, T Ts) {
+constexpr FirstOrderSectionResult<T> highpass_1st(const CutoffSpec<T>& spec, T Ts) {
     const T fc = spec.cutoff;
     if (!detail::valid_cutoff(fc, Ts)) {
         return detail::refused<FirstOrderSectionResult<T>>(detail::cutoff_status(Ts));
     }
-    const auto a1 = detail::first_order_pole(fc, Ts);
-    if (!a1) {
+    const auto pole = detail::first_order_pole(fc, Ts);
+    if (!pole) {
         return detail::refused<FirstOrderSectionResult<T>>(DesignStatus::invalid_parameter);
     }
     // An exact DC null (b1 = −b0) and a unit gain at Nyquist, (b0 − b1)/(1 − a1) = 1, on the rounded pole.
-    const T b0 = (T{1} - *a1) / T{2};
+    const T b0 = (T{1} - pole->a1) / T{2};
     return FirstOrderSectionResult<T>{
         .b0 = b0,
         .b1 = -b0,
-        .a1 = *a1,
+        .a1 = pole->a1,
+        .b_dc = T{0},
+        .a_dc = pole->dc,
         .Ts = Ts,
     };
 }
 
-// ---- Second-order low-pass -------------------------------------------------
+// ---- Second-order low-pass --------------------------------------------------------------
 
 /**
  * @brief Designs the continuous second-order low-pass, for an analysis in s.
  *
  * Designs a second-order low-pass with a quality factor you set, which rolls off at 40 dB per
  * decade above its cutoff. The default Q is the Butterworth response, the flattest passband. The DC gain
- * is 1. For a Butterworth low-pass of another order, use `design::lowpass` or `design::lowpass_sections`.
+ * is 1. For a Butterworth low-pass of another order, use `design::lowpass`.
  *
  * The result is a transfer function in s, to analyze a loop with. Give `Ts` for a filter to run.
  *
  * @param spec The cutoff [Hz] and Q, each finite and positive.
- * @return The filter as a transfer function in s, in `tf` (@ref TransferFunctionResult). With `Ts`, the
- *         coefficients of the sampled filter, in a BiquadResult.
+ * @return The filter as a transfer function in s, in `tf` (@ref TransferFunctionResult).
  *
  * @par Errors
  * - `invalid_parameter`: the cutoff or Q is not finite and positive.
@@ -762,11 +775,12 @@ constexpr BiquadResult<T> lowpass_2nd(const SecondOrderSpec<T>& spec, T Ts) {
         out.b0 = dc_sum / T{4};
         out.b1 = dc_sum / T{2};
         out.b2 = dc_sum / T{4};
+        out.b_dc = out.a_dc; // H(1) = 1 on the sums the filter runs on
     }
     return out;
 }
 
-// ---- Second-order high-pass ------------------------------------------------
+// ---- Second-order high-pass -------------------------------------------------------------
 
 /**
  * @brief Designs the continuous second-order high-pass, for an analysis in s.
@@ -1115,11 +1129,12 @@ constexpr BiquadResult<T> allpass(const ResonanceSpec<T>& spec, T Ts) {
         out.b0 = out.a2; // the denominator reversed, to the bit
         out.b1 = out.a1;
         out.b2 = T{1};
+        out.b_dc = out.a_dc;
     }
     return out;
 }
 
-// ---- Butterworth low-pass and high-pass of order N --------------------------
+// ---- Butterworth low-pass and high-pass of order N --------------------------------------
 
 namespace detail {
 

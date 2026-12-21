@@ -424,10 +424,10 @@ TEST_SUITE("close_loop") {
             // The continuous form, from the voltage to the speed.
             const StateSpace<2, 1, 1, T> two_state{.A = motor<T>().A, .B = motor<T>().B, .C = {{T{0}, T{1}}}};
             const auto                   rule = design::LoopShape{.wc = 100.0, .mode = PIDMode::PI};
-            const auto                   two = design::pid(two_state, T{1e-3F}, rule);
+            const auto                   two = design::pid(two_state, static_cast<T>(1e-3F), rule);
             REQUIRE(two.status == design::DesignStatus::ok);
             for (const auto& plant : {shaft, mixed}) {
-                const auto outer = design::pid(plant, T{1e-3F}, rule);
+                const auto outer = design::pid(plant, static_cast<T>(1e-3F), rule);
                 CHECK(outer.status == ((growth > T{0}) ? design::DesignStatus::not_stabilizable : design::DesignStatus::ok));
                 if (growth <= T{0}) {
                     same(outer, two);
@@ -435,11 +435,11 @@ TEST_SUITE("close_loop") {
             }
         }
         // A mode the reading shows is the law's to hold, and so is a loop unstable on what it reads.
-        const auto unstable = StateSpace{.A = Matrix{{0.0, 1.0, 0.0}, {0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}, {0.0}}, .C = Matrix{{1.0, 0.0, 0.0}}}.template as<T>();
-        CHECK(design::pid(unstable, T{1e-3F}, design::LoopShape{.wc = 10.0, .mode = PIDMode::P}).status != design::DesignStatus::ok);
-        CHECK(design::pid(*discretize(unstable, T{1e-3F}), design::LoopShape{.wc = 10.0, .mode = PIDMode::P}).status != design::DesignStatus::ok);
-        CHECK(design::pid(unstable, T{1e-3F}, design::LoopShape{.wc = 10.0, .mode = PIDMode::PD}).status == design::DesignStatus::ok);
-        CHECK(design::pid(*discretize(unstable, T{1e-3F}), design::LoopShape{.wc = 10.0, .mode = PIDMode::PD}).status == design::DesignStatus::ok);
+        const auto unstable = damp::as<T>(StateSpace{.A = Matrix{{0.0, 1.0, 0.0}, {0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}, {0.0}}, .C = Matrix{{1.0, 0.0, 0.0}}});
+        CHECK(design::pid(unstable, static_cast<T>(1e-3F), design::LoopShape{.wc = 10.0, .mode = PIDMode::P}).status != design::DesignStatus::ok);
+        CHECK(design::pid(*discretize(unstable, static_cast<T>(1e-3F)), design::LoopShape{.wc = 10.0, .mode = PIDMode::P}).status != design::DesignStatus::ok);
+        CHECK(design::pid(unstable, static_cast<T>(1e-3F), design::LoopShape{.wc = 10.0, .mode = PIDMode::PD}).status == design::DesignStatus::ok);
+        CHECK(design::pid(*discretize(unstable, static_cast<T>(1e-3F)), design::LoopShape{.wc = 10.0, .mode = PIDMode::PD}).status == design::DesignStatus::ok);
     }
 
     TEST_CASE("a slow loop at a short period is not refused in float, where one period barely moves the angle") {

@@ -30,15 +30,17 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
+#include "damp/estimation/detail/estimate_box.hpp"
 #include "damp/estimation/eskf.hpp"
-#include "damp/estimation/ins_mechanization.hpp"
+#include "damp/estimation/navigation.hpp"      // IWYU pragma: export
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
+#include "damp/law.hpp"                        // IWYU pragma: export
 #include "damp/math/geometry.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
@@ -46,8 +48,67 @@
 #include "damp/matrix/pattern_matrix.hpp"
 
 namespace damp {
+namespace detail {
+
+/** @brief Which of the Mahony filter's optional members an Off stands in for (Off, maybe). */
+enum class MahonySlot : uint8_t {
+    mahony_bias, ///< MahonyFilter's estimate of the gyroscope's bias (a design with Ki = 0)
+};
+
+/** @brief What a MahonyFilter holds beyond its gains and frame: the runtime holds the bias estimate, a `constexpr` design's Law only at Ki > 0. */
+enum class MahonyParts : uint8_t {
+    none = 0,      ///< No bias estimate: a design with Ki = 0
+    bias = 1U << 0 ///< The estimate of the gyroscope's bias
+};
+
+/** @brief MahonyParts is a set of parts. */
+template<>
+inline constexpr bool is_parts<MahonyParts> = true;
+
+/** @brief Whether Mahony gains run, Kp finite and > 0 and Ki finite and ≥ 0: design::mahony's check, which the runtime and its set_gains share. */
+template<typename Gains>
+[[nodiscard]] constexpr bool mahony_gains_usable(const Gains& g) {
+    return damp::finite_positive(g.Kp) && damp::finite_non_negative(g.Ki);
+}
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+
+using ::damp::detail::mahony_gains_usable;
+using ::damp::detail::MahonySlot;
+
+} // namespace detail
+} // namespace design
+} // namespace damp
+
+namespace damp {
 
 namespace detail {
+
+/**
+ * @brief An attitude filter's orientation @p q at unit norm, as its set_orientation and reset take it: empty
+ *        for an entry that is not finite and for a norm of 0, or one past the scalar's range
+ */
+template<typename T>
+[[nodiscard]] constexpr damp::optional<Quaternion<T>> unit_attitude(const Quaternion<T>& q) {
+    if (!damp::finite_positive(q.norm_squared())) {
+        return damp::nullopt;
+    }
+    return q.normalized_safe();
+}
+
+/** @brief @p q set to @p q_new at unit norm (unit_attitude): false, @p q unchanged, where it has none. */
+template<typename T>
+[[nodiscard]] constexpr bool assign_attitude(Quaternion<T>& q, const Quaternion<T>& q_new) {
+    const auto unit = unit_attitude(q_new);
+    if (!unit) {
+        return false;
+    }
+    q = *unit;
+    return true;
+}
 
 /**
  * @brief A complementary filter's blend over one tick: α = τ/(τ + dt), the share the propagated
@@ -1095,15 +1156,30 @@ public:
     /**
      * @brief Returns what the last step did with its readings.
      *
-     * @return `ok` when the accelerometer and the magnetometer both corrected the estimate. `refused` when one of
-     *         them was 0 or not finite and was left out, or when the whole step was refused.
+     * @return `ok` when every reading the step took corrected the estimate. `refused` when one of them was 0 or
+     *         not finite and was left out, or when the whole step was refused.
      */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
-    /** @brief Returns the estimate to the identity, with the gain kept. */
+    /** @brief Restarts the filter at the identity, with the gain kept. */
     constexpr void reset() {
-        q = Quaternion<T>::identity();
+        q_ = Quaternion<T>::identity();
         last_status_ = UpdateStatus::ok;
+    }
+
+    /**
+     * @brief Restarts the filter at an orientation, with the gain kept.
+     *
+     * @param q0 Orientation, body to navigation frame, normalized here.
+     * @return True when the filter restarted. False, with nothing changed, for a q0 with an entry that is not
+     *         finite or of norm 0.
+     */
+    [[nodiscard]] constexpr bool reset(const Quaternion<T>& q0) {
+        if (!detail::assign_attitude(q_, q0)) {
+            return false;
+        }
+        last_status_ = UpdateStatus::ok;
+        return true;
     }
 };
 
@@ -1346,16 +1422,32 @@ public:
     /**
      * @brief Returns what the last step did with its readings.
      *
-     * @return `ok` when the accelerometer and the magnetometer both corrected the estimate. `refused` when one of
-     *         them was 0 or not finite and was left out, or when the whole step was refused.
+     * @return `ok` when every reading the step took corrected the estimate. `refused` when one of them was 0 or
+     *         not finite and was left out, or when the whole step was refused.
      */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
-    /** @brief Returns the estimate to the identity and clears the integral, with the gains kept. */
+    /** @brief Restarts the filter at the identity with no bias, with the gains kept. */
     constexpr void reset() {
-        q = Quaternion<T>::identity();
-        integral_error = {};
+        q_ = Quaternion<T>::identity();
+        bias_ = {};
         last_status_ = UpdateStatus::ok;
+    }
+
+    /**
+     * @brief Restarts the filter at an orientation with no bias, with the gains kept.
+     *
+     * @param q0 Orientation, body to navigation frame, normalized here.
+     * @return True when the filter restarted. False, with nothing changed, for a q0 with an entry that is not
+     *         finite or of norm 0.
+     */
+    [[nodiscard]] constexpr bool reset(const Quaternion<T>& q0) {
+        if (!detail::assign_attitude(q_, q0)) {
+            return false;
+        }
+        bias_ = {};
+        last_status_ = UpdateStatus::ok;
+        return true;
     }
 };
 
@@ -1650,26 +1742,42 @@ public:
      *         accelerometer's reading was not finite, or when the whole step was refused. A reading that the
      *         accelerometer gate skips leaves the result of the update before it.
      */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
     /** @brief Returns the covariance of the error state: the orientation's error [rad], then the bias's [rad/s]. */
-    [[nodiscard]] constexpr const Matrix<kNdx, kNdx, T>& covariance() const {
+    [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& covariance() const {
         return eskf_.covariance();
     }
     /** @brief Returns the process-noise density on the error state's rate, which each step integrates over its dt. */
-    [[nodiscard]] constexpr const Matrix<kNdx, kNdx, T>& process_noise_density() const {
+    [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& process_noise_density() const {
         return eskf_.process_noise_density();
     }
     /** @brief Returns the covariance of the readings: the accelerometer's, then the magnetometer's. */
-    [[nodiscard]] constexpr const Matrix<kNy, kNy, T>& measurement_noise() const {
+    [[nodiscard]] constexpr const Matrix<NY, NY, T>& measurement_noise() const {
         return R_;
     }
     /** @brief Returns the accelerometer gate, as a fraction of gravity (0: off). */
     [[nodiscard]] constexpr T accel_gate() const { return accel_gate_; }
 
-    /** @brief Overwrites the orientation estimate with `q`, body to world, normalized. The covariance stays. */
-    constexpr void set_orientation(const Quaternion<T>& q) { q_nom_ = q.normalized(); }
-    /** @brief Overwrites the estimate of the gyroscope's bias [rad/s]. The covariance stays. */
-    constexpr void set_gyro_bias(const Vec3<T>& b) { b_g_nom_ = b; }
+    /**
+     * @brief Overwrites the orientation estimate with `q`, body to navigation frame, normalized. The covariance stays.
+     *
+     * @return True when it is in force. False, with nothing changed, for a q with an entry that is not finite or
+     *         of norm 0.
+     */
+    [[nodiscard]] constexpr bool set_orientation(const Quaternion<T>& q) { return detail::assign_attitude(q_nom_, q); }
+
+    /**
+     * @brief Overwrites the estimate of the gyroscope's bias [rad/s]. The covariance stays.
+     *
+     * @return True when it is in force. False, with nothing changed, for an entry that is not finite.
+     */
+    [[nodiscard]] constexpr bool set_gyro_bias(const Vec3<T>& b) {
+        if (!detail::entries_finite(b)) {
+            return false;
+        }
+        b_g_nom_ = b;
+        return true;
+    }
 
     /**
      * @brief Sets how far the accelerometer's magnitude may be from gravity before its reading is skipped.
@@ -1721,15 +1829,22 @@ public:
      *
      * The noise and the accelerometer gate stay, and the last status is forgotten.
      *
-     * @param q0   Orientation, body to world, normalized here.
+     * @param q0   Orientation, body to navigation frame, normalized here.
      * @param b_g0 Gyroscope bias [rad/s].
      * @param P0   Covariance of the error state, as `set_covariance` takes it.
+     * @return True when the filter restarted. False, with nothing changed, for a q0 with an entry that is not
+     *         finite or of norm 0, and for a bias with an entry that is not finite.
      */
-    constexpr void reset(const Quaternion<T>& q0, const Vec3<T>& b_g0, const Matrix<kNdx, kNdx, T>& P0) {
-        q_nom_ = q0.normalized();
+    [[nodiscard]] constexpr bool reset(const Quaternion<T>& q0, const Vec3<T>& b_g0, const Matrix<NDX, NDX, T>& P0) {
+        const auto unit = detail::unit_attitude(q0);
+        if (!unit || !detail::entries_finite(b_g0)) {
+            return false;
+        }
+        q_nom_ = *unit;
         b_g_nom_ = b_g0;
-        eskf_.reset(ColVec<kNdx, T>{}, P0);
+        eskf_.reset(ColVec<NDX, T>{}, P0);
         last_status_ = UpdateStatus::ok;
+        return true;
     }
 
     /**

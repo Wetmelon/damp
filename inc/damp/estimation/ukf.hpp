@@ -49,6 +49,7 @@
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/dynamics.hpp"
+#include "damp/systems/model_concepts.hpp"
 
 namespace damp {
 

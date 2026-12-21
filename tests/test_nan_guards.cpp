@@ -145,6 +145,23 @@ auto bits_of(T x) {
 } // namespace
 
 TEST_SUITE("NaN guards") {
+    TEST_CASE_TEMPLATE("an axis-angle rotation refuses an axis, an angle, or a floor that is not finite", T, float, double) {
+        const Vec3<T> axis{T{0}, T{0}, T{1}};
+        CHECK(DCM<T>::from_axis_angle(axis, T{1}).has_value());
+        CHECK(Quaternion<T>::from_axis_angle(axis, T{1}).has_value());
+        for (const T bad : {runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>()}) {
+            const Vec3<T> bad_axis{T{0}, bad, T{1}};
+            CHECK_FALSE(DCM<T>::from_axis_angle(bad_axis, T{1}).has_value());
+            CHECK_FALSE(Quaternion<T>::from_axis_angle(bad_axis, T{1}).has_value());
+            CHECK_FALSE(DCM<T>::from_axis_angle(axis, bad).has_value());
+            CHECK_FALSE(Quaternion<T>::from_axis_angle(axis, bad).has_value());
+            CHECK_FALSE(DCM<T>::from_axis_angle(axis, T{1}, bad).has_value());
+            CHECK_FALSE(Quaternion<T>::from_axis_angle(axis, T{1}, bad).has_value());
+        }
+        const T huge = damp::numeric_limits<T>::max(); // finite, but its square overflows T
+        CHECK_FALSE(Quaternion<T>::from_axis_angle(Vec3<T>{huge, T{0}, T{0}}, T{1}).has_value());
+    }
+
     TEST_CASE_TEMPLATE("IIR designs refuse a non-finite cutoff, Q or sample time", T, float, double) {
         const T ts{static_cast<T>(1e-3)};
         for (const T bad : non_finite<T>()) {
@@ -598,6 +615,20 @@ TEST_SUITE("NaN guards") {
             ADRCController<1, T> c{broken};
             CHECK_FALSE(c.valid());
             CHECK(c.step(T{1}, T{0}) == T{0});
+        }
+    }
+
+    TEST_CASE_TEMPLATE("ADRC and ESO on a plant refuse a b0 that is not finite rather than take the plant's", T, float, double) {
+        const auto plant = TransferFunction{.num = {T{3}}, .den = {T{1}, T{2}, T{0}}}; // 3/(s(s + 2)): b₀ = 3
+        const T    ts = static_cast<T>(1e-3);
+        REQUIRE(design::adrc(plant, ts, design::ADRCGains<T>{.wc = T{10}, .wo = T{40}, .b0 = T{0}}).success); // 0: the plant's
+        for (const T bad : non_finite<T>()) {
+            const auto a = design::adrc(plant, ts, design::ADRCGains<T>{.wc = T{10}, .wo = T{40}, .b0 = bad});
+            CHECK_FALSE(a.success);
+            CHECK(a.status == design::DesignStatus::invalid_parameter);
+            const auto e = design::eso(plant, ts, design::ESOGains<T>{.wo = T{40}, .b0 = bad});
+            CHECK_FALSE(e.success);
+            CHECK(e.status == design::DesignStatus::invalid_parameter);
         }
     }
 

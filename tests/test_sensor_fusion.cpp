@@ -55,15 +55,16 @@ template<typename T>
 constexpr Vec3<T> kNorthEnu{T{0}, T{1}, T{0}};
 
 [[nodiscard]] double rotation_angle_between(const Quaternion<double>& a, const Quaternion<double>& b) {
-    const double w = damp::abs((a.conjugate() * b).w());
-    return 2.0 * std::acos(damp::min(1.0, w));
+    // 2·atan2(|v|, |w|) of a*·b: 2·acos(w) loses half its digits near 0, where one ulp of a float w reads as 7e-4 rad
+    const Quaternion<double> d = a.conjugate() * b;
+    return 2.0 * std::atan2(std::sqrt((d.x() * d.x()) + (d.y() * d.y()) + (d.z() * d.z())), damp::abs(d.w()));
 }
 
 } // namespace
 
 TEST_SUITE("Sensor Fusion Filters") {
     TEST_CASE("ComplementaryFilter basic functionality") {
-        ComplementaryFilter<float> filter{design::complementary({.tau = 0.49})};
+        ComplementaryFilter<float> filter{design::complementary({.tau = 0.49}, kEnu)};
 
         // Test initial orientation is identity
         auto q_init = filter.orientation();
@@ -174,9 +175,7 @@ TEST_SUITE("Sensor Fusion Filters") {
         REQUIRE(filter.set_accel_gate(0.2f));
 
         const float tilt = 0.12f;
-        filter.set_orientation(
-            Quaternion<float>::from_axis_angle(Vec3<float>{0.0f, 1.0f, 0.0f}, tilt).value()
-        );
+        REQUIRE(filter.set_orientation(Quaternion<float>::from_axis_angle(Vec3<float>{0.0f, 1.0f, 0.0f}, tilt).value()));
         const Vec3<float> g_nav{0.0f, 0.0f, -9.81f};
         const Vec3<float> accel{0.0f, 0.0f, 9.81f}; // level specific force
         const Vec3<float> gyro{};

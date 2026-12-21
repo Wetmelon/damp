@@ -42,20 +42,41 @@
 
 namespace damp {
 
+namespace detail {
+
 /**
- * @brief Intrinsic Euler angle sequence (axis order of successive principal rotations)
+ * @brief The squared length of a rotation's @p axis, where the axis, the @p angle, and the floor
+ *        @p eps can make one: every entry finite, the squared length finite and above eps², the angle
+ *        finite, and eps finite and not negative; nothing otherwise
+ */
+template<typename T>
+[[nodiscard]] constexpr damp::optional<T> axis_norm2_of(const Vec3<T>& axis, T angle, T eps) {
+    if (!damp::isfinite(axis[0]) || !damp::isfinite(axis[1]) || !damp::isfinite(axis[2]) || !damp::isfinite(angle) || !damp::finite_non_negative(eps)) {
+        return damp::nullopt; // a NaN compares either way under -ffinite-math-only: tested on its bits
+    }
+    const T axis_norm2 = (axis[0] * axis[0]) + (axis[1] * axis[1]) + (axis[2] * axis[2]);
+    if (!damp::isfinite(axis_norm2) || axis_norm2 <= (eps * eps)) {
+        return damp::nullopt; // too short, or so long its square overflows T
+    }
+    return axis_norm2;
+}
+
+} // namespace detail
+
+/**
+ * @brief Names the axes of an intrinsic Euler sequence, in the order of its three rotations.
  *
- * Each rotation is about the axis as moved by the previous ones. @c ZYX is
- * aerospace yaw-pitch-roll and equals URDF / ROS @c rpy; @c XYZ is intrinsic
- * X-Y′-Z″, which is not URDF / ROS @c rpy (see the file documentation).
+ * Each rotation is about the axis as moved by the previous ones. `ZYX` is
+ * aerospace yaw-pitch-roll and equals URDF / ROS `rpy`; `XYZ` is intrinsic
+ * X-Y′-Z″, which is not URDF / ROS `rpy` (see the conventions of geometry.hpp).
  */
 enum class EulerOrder {
-    XYZ, ///< X, then Y′, then Z″: R = Rx Ry Rz (Cardan; scipy 'XYZ')
-    ZYX, ///< Yaw-pitch-roll (aerospace YPR; URDF / ROS rpy): R = Rz Ry Rx
-    ZXY, ///< Z then X then Y
-    YXZ, ///< Y then X then Z
-    YZX, ///< Y then Z then X
-    XZY, ///< X then Z then Y
+    XYZ, ///< X, then Y′, then Z″: R = Rx Ry Rz (Cardan; scipy 'XYZ').
+    ZYX, ///< Z, then Y′, then X″: yaw, pitch, and roll (aerospace; URDF / ROS rpy), R = Rz Ry Rx.
+    ZXY, ///< Z, then X′, then Y″: R = Rz Rx Ry.
+    YXZ, ///< Y, then X′, then Z″: R = Ry Rx Rz.
+    YZX, ///< Y, then Z′, then X″: R = Ry Rz Rx.
+    XZY, ///< X, then Z′, then Y″: R = Rx Rz Ry.
 };
 
 // Forward declarations
@@ -187,17 +208,17 @@ struct DCM : public Mat3<T> {
      * @param axis  Rotation axis (normalized internally)
      * @param angle Rotation angle [rad]
      * @param eps   Linear axis-length floor (default 0)
-     * @return DCM, or nullopt if ‖axis‖ ≤ eps
+     * @return DCM, or nullopt if ‖axis‖ ≤ eps, or an entry of the axis, the angle, or eps is not finite
      */
     [[nodiscard]] static constexpr damp::optional<DCM> from_axis_angle(const Vec3<T>& axis, T angle, T eps = T{0}) {
-        T axis_norm2 = (axis[0] * axis[0]) + (axis[1] * axis[1]) + (axis[2] * axis[2]);
-        if (axis_norm2 <= (eps * eps)) {
+        const auto axis_norm2 = detail::axis_norm2_of(axis, angle, eps);
+        if (!axis_norm2) {
             return damp::nullopt;
         }
-        T inv_norm = T{1} / damp::sqrt(axis_norm2);
-        T ux = axis[0] * inv_norm;
-        T uy = axis[1] * inv_norm;
-        T uz = axis[2] * inv_norm;
+        T inv_axis_norm = T{1} / damp::sqrt(*axis_norm2);
+        T ux = axis[0] * inv_axis_norm;
+        T uy = axis[1] * inv_axis_norm;
+        T uz = axis[2] * inv_axis_norm;
 
         const auto [s, c] = damp::sincos(angle);
         T t = T{1} - c;
@@ -592,29 +613,29 @@ struct Quaternion : public Matrix<4, 1, T> {
             .normalized();
     }
 
-    /** @brief Build from Euler angles (via DCM). */
+    /** @brief Returns the unit quaternion of Euler angles, through their `DCM`. */
     template<EulerOrder Order>
     [[nodiscard]] static constexpr Quaternion from_euler(const Euler<T, Order>& e) {
         return from_dcm(e.to_dcm());
     }
 
     /**
-     * @brief Unit quaternion from axis-angle
+     * @brief Returns the unit quaternion of the rotation by @p angle about @p axis, or nothing for a zero axis.
      *
-     * Same axis convention as @ref DCM::from_axis_angle(): any nonzero axis is
-     * valid; @p eps is an optional linear floor (default 0 → reject only zero).
+     * The axis is taken as `DCM::from_axis_angle` takes it: any nonzero axis is
+     * valid, and @p eps is an optional floor on its length (default 0: only a zero axis is refused).
      *
      * @param axis  Rotation axis (normalized internally)
      * @param angle Rotation angle [rad]
      * @param eps   Linear axis-length floor (default 0)
-     * @return Unit quaternion, or nullopt if ‖axis‖ ≤ eps
+     * @return Unit quaternion, or nullopt if ‖axis‖ ≤ eps, or an entry of the axis, the angle, or eps is not finite
      */
     [[nodiscard]] static constexpr damp::optional<Quaternion> from_axis_angle(const Vec3<T>& axis, T angle, T eps = T{0}) {
-        T axis_norm2 = (axis[0] * axis[0]) + (axis[1] * axis[1]) + (axis[2] * axis[2]);
-        if (axis_norm2 <= (eps * eps)) {
+        const auto axis_norm2 = detail::axis_norm2_of(axis, angle, eps);
+        if (!axis_norm2) {
             return damp::nullopt;
         }
-        T inv_axis_norm = T{1} / damp::sqrt(axis_norm2);
+        T inv_axis_norm = T{1} / damp::sqrt(*axis_norm2);
         T half = angle * static_cast<T>(0.5);
         const auto [s_half, c_half] = damp::sincos(half);
         T s = s_half * inv_axis_norm;

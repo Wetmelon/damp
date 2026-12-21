@@ -111,7 +111,8 @@ template<typename T, typename U, typename M>
     if constexpr (damp::is_same_v<M, T>) {
         return static_cast<U>(m);
     } else if constexpr (damp::is_same_v<M, damp::complex<T>>) {
-        return damp::complex<U>{static_cast<U>(m.real()), static_cast<U>(m.imag())};
+        const damp::complex<T> c = m; // a copy: g++ 13 refuses a member call on a structured binding's element in a constant expression (#560)
+        return damp::complex<U>{static_cast<U>(c.real()), static_cast<U>(c.imag())};
     } else if constexpr (requires { m.template as<U>(); }) {
         return m.template as<U>();
     } else if constexpr (ArrayParts<M>::value) {

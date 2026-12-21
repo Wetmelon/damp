@@ -326,3 +326,9 @@ template<typename T>
 }
 
 } // namespace damp::detail
+
+namespace damp::design::detail {
+
+using ::damp::detail::formed; // fit_fopdt forms each sample's move from the record's first once
+
+} // namespace damp::design::detail

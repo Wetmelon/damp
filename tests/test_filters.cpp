@@ -3,6 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <numbers>
@@ -643,19 +644,293 @@ TEST_SUITE("Discrete designer guards") {
             const auto wide = design::lowpass_2nd({.cutoff = ratio / tsd}, tsd);
             REQUIRE(wide.success);
             CHECK(wide.as<float>().status == design::DesignStatus::invalid_parameter);
-            CHECK(design::lowpass_sections<2>({.cutoff = ratio / tsd}, tsd).as<float>().status == design::DesignStatus::invalid_parameter);
+            CHECK(design::lowpass<2>({.cutoff = ratio / tsd}, tsd).as<float>().status == design::DesignStatus::invalid_parameter);
         }
         CHECK(design::lowpass_1st({.cutoff = 1e-9 / tsd}, tsd).as<float>().status == design::DesignStatus::invalid_parameter);
 
         //! What works stays: fc = fs/10⁴ designed in float, and a section with no DC gain or a pole on the circle.
-        //! Its tick rounds as much as it adds there, so it settles within 30%, on a side that depends on the flags (#519).
+        //! It settles to its gain at DC on every build, which Direct Form I missed by 14 to 25% (#519).
         const auto slow = design::lowpass_2nd({.cutoff = 1e-4F / ts}, ts);
         REQUIRE(slow.success);
-        CHECK(settled(Biquad<float>{slow}, 200000) == doctest::Approx(1.0).epsilon(0.3));
+        CHECK(settled(Biquad<float>{slow}, 200000) == doctest::Approx(1.0).epsilon(0.01));
         CHECK(settled(Biquad<float>{design::lowpass_2nd({.cutoff = 1e-3F / ts}, ts)}, 20000) == doctest::Approx(1.0).epsilon(0.01));
         CHECK(design::highpass_2nd({.cutoff = 10.0}, tsd).as<float>().success);
         const design::BiquadResult<double> integrator{.b0 = 1.0, .a1 = -1.0, .Ts = tsd};
         CHECK(integrator.as<float>().success);
+    }
+
+    TEST_CASE("every float second-order section far below the sample rate settles to its design's gain at DC, designed in float or in double (#519, #528)") {
+        //! A step through each design at fc = fs/10⁴ and fs/10³, of a size that rounds its products, to within 1e-3
+        //! of the design's gain at DC. Designed in float, a notch's, a peaking section's, or a shelf's taps hold
+        //! that gain only to 15% there: the filter runs on the sums at z = 1 the design carries.
+        constexpr double tsd = 1e-4;
+        const auto       settled = [](auto filter, float x, int n) {
+            volatile float reading = x; // read as a sensor's would, not a constant the compiler folds into the tick
+            double         y = 0.0;
+            for (int k = 0; k < n; ++k) {
+                y = static_cast<double>(filter.step(reading));
+            }
+            return y;
+        };
+        const auto near_dc = [](double y, double gain, double x) { // within 1e-3 of the step, or of the gain's output where that is larger
+            return std::abs(y - (gain * x)) < 1e-3 * std::max(std::abs(gain), 1.0) * x;
+        };
+        const auto designs = [](auto f, auto Ts) {
+            using T = decltype(f);
+            return damp::array<design::BiquadResult<T>, 9>{
+                design::lowpass_2nd<T>({.cutoff = f}, Ts),
+                design::highpass_2nd<T>({.cutoff = f}, Ts),
+                design::bandpass<T>({.center = f, .Q = T{2}}, Ts),
+                design::notch<T>({.center = f, .Q = T{2}}, Ts),
+                design::allpass<T>({.center = f, .Q = T{2}}, Ts),
+                design::peaking<T>({.frequency = f, .gain_db = T{6}}, Ts),
+                design::peaking<T>({.frequency = f, .gain_db = T{-6}}, Ts),
+                design::lowshelf<T>({.frequency = f, .gain_db = T{6}}, Ts),
+                design::highshelf<T>({.frequency = f, .gain_db = T{-6}}, Ts),
+            };
+        };
+        const damp::array<double, 9> gain{1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, std::pow(10.0, 6.0 / 20.0), 1.0};
+        for (const double ratio : {1e-4, 1e-3}) {
+            const int  n = static_cast<int>(40.0 / ratio);
+            const auto in_double = designs(ratio / tsd, tsd);
+            const auto in_float = designs(static_cast<float>(ratio / tsd), static_cast<float>(tsd));
+            for (size_t i = 0; i < in_double.size(); ++i) {
+                CAPTURE(ratio);
+                CAPTURE(i);
+                REQUIRE(in_double[i].success);
+                REQUIRE(in_float[i].success);
+                for (const float x : {1.0F, 0.7F}) {
+                    CAPTURE(x);
+                    const double x_d = static_cast<double>(x);
+                    CHECK(near_dc(settled(Biquad<float>{in_double[i]}, x, n), gain[i], x_d));
+                    CHECK(near_dc(settled(Biquad<float>{damp::as<float>(in_double[i])}, x, n), gain[i], x_d));
+                    CHECK(near_dc(settled(Biquad<float>{in_float[i]}, x, n), gain[i], x_d));
+                    CHECK(near_dc(settled(Biquad<double>{in_double[i]}, x, n), gain[i], x_d));
+                }
+            }
+        }
+        //! On the constants of a `constexpr` design, whose sums at an exact 0 are no terms, and in a cascade.
+        static constexpr auto kLow = design::lowpass_2nd({.cutoff = 1.0}, tsd);
+        static constexpr auto kHigh = design::highpass_2nd({.cutoff = 1.0}, tsd);
+        static constexpr auto kNotch = design::notch<float>({.center = 1.0F, .Q = 2.0F}, static_cast<float>(tsd));
+        static constexpr auto kSections = design::SecondOrderSectionsResult<2, double>{design::lowpass<3>({.cutoff = 1.0}, tsd)}; // its sections, which Law deploys as a cascade
+        CHECK(near_dc(settled(Law<kLow, float>{}, 0.7F, 400000), 1.0, 0.7));
+        CHECK(near_dc(settled(Law<kHigh, float>{}, 0.7F, 400000), 0.0, 0.7));
+        CHECK(near_dc(settled(Law<kNotch, float>{}, 0.7F, 400000), 1.0, 0.7));
+        CHECK(near_dc(settled(Law<kNotch, float>::Tunable{}, 0.7F, 400000), 1.0, 0.7));
+        CHECK(near_dc(settled(Law<kSections, float>{}, 0.7F, 400000), 1.0, 0.7));
+        CHECK(near_dc(settled(BiquadCascade<2, float>{kSections}, 0.7F, 400000), 1.0, 0.7));
+    }
+
+    TEST_CASE("every float second-order section far below the sample rate settles within a few ulps of its gain at DC (#531)") {
+        //! Each section feeds the rounding of y back on 1 − a2: without it the rounding reached the gain at DC as
+        //! (1 − a2)/κ ulps of y, 7e-5 of a low-pass at fs/10⁴. Within 1e-6 here, 8 ulps of 1.
+        constexpr double tsd = 1e-4;
+        const auto       settled = [](auto filter, float x, int n) {
+            volatile float reading = x;
+            double         y = 0.0;
+            for (int k = 0; k < n; ++k) {
+                y = static_cast<double>(filter.step(reading));
+            }
+            return y;
+        };
+        const auto                                         within_ulps = [](double y, double gain, double x) { return std::abs(y - (gain * x)) < 1e-6 * std::max(std::abs(gain), 1.0) * x; };
+        constexpr double                                   ratio = 1e-4;
+        const int                                          n = static_cast<int>(40.0 / ratio);
+        const damp::array<design::BiquadResult<double>, 5> designs{
+            design::lowpass_2nd({.cutoff = ratio / tsd}, tsd),
+            design::highpass_2nd({.cutoff = ratio / tsd}, tsd),
+            design::notch({.center = ratio / tsd, .Q = 2.0}, tsd),
+            design::peaking({.frequency = ratio / tsd, .gain_db = -6.0}, tsd),
+            design::lowshelf({.frequency = ratio / tsd, .gain_db = 6.0}, tsd),
+        };
+        const damp::array<double, 5> gain{1.0, 0.0, 1.0, 1.0, std::pow(10.0, 6.0 / 20.0)};
+        for (size_t i = 0; i < designs.size(); ++i) {
+            CAPTURE(i);
+            REQUIRE(designs[i].success);
+            const auto in_float = designs[i].as<float>();
+            REQUIRE(in_float.success);
+            for (const float x : {1.0F, 0.7F}) {
+                CAPTURE(x);
+                CHECK(within_ulps(settled(Biquad<float>{designs[i]}, x, n), gain[i], static_cast<double>(x)));
+                CHECK(within_ulps(settled(Biquad<float>{in_float}, x, n), gain[i], static_cast<double>(x)));
+            }
+        }
+        static constexpr auto kLow = design::lowpass_2nd({.cutoff = 1.0}, tsd);
+        CHECK(within_ulps(settled(Law<kLow, float>{}, 0.7F, n), 1.0, 0.7));
+        CHECK(within_ulps(settled(Law<kLow, float>::Tunable{}, 0.7F, n), 1.0, 0.7));
+    }
+
+    TEST_CASE("a float LowPass far below the sample rate settles within a few ulps of its gain at DC (#551)") {
+        //! LowPass ran one difference equation in Direct Form I: in float, order 2 settled 9e-4 to 6% off at fs/5000
+        //! and was refused at fs/10⁴, and order 1 settled 4e-4 off at fs/10⁵. Its Biquad sections settle within 1e-6.
+        constexpr double tsd = 1e-4;
+        const auto       settled = [](auto filter, float x, double ratio) {
+            volatile float reading = x;
+            double         y = 0.0;
+            const int      n = static_cast<int>(40.0 / ratio);
+            for (int k = 0; k < n; ++k) {
+                y = static_cast<double>(filter.step(reading));
+            }
+            return y;
+        };
+        const auto off = [](double y, double x) { return std::abs(y - x) / x; };
+        for (const float x : {1.0F, 0.7F}) {
+            CAPTURE(x);
+            const auto xd = static_cast<double>(x);
+            CHECK(off(settled(LowPass<2, float>{design::lowpass<2>({.cutoff = 2e-4 / tsd}, tsd)}, x, 2e-4), xd) < 1e-6);
+            CHECK(off(settled(LowPass<2, float>{design::lowpass<2>({.cutoff = 1e-4 / tsd}, tsd)}, x, 1e-4), xd) < 1e-6);
+            CHECK(off(settled(LowPass<1, float>{design::lowpass<1>({.cutoff = 1e-5 / tsd}, tsd)}, x, 1e-5), xd) < 1e-6);
+            CHECK(off(settled(LowPass{design::lowpass<2>({.cutoff = 1e-4F / 1e-4F}, 1e-4F)}, x, 1e-4), xd) < 1e-6); // designed in float
+            CHECK(off(settled(LowPass{design::lowpass<1>({.cutoff = 1e-5F / 1e-4F}, 1e-4F)}, x, 1e-5), xd) < 1e-6);
+        }
+        static constexpr auto kLow2 = design::lowpass<2>({.cutoff = 1e-4 / tsd}, tsd);
+        static constexpr auto kLow1 = design::lowpass<1>({.cutoff = 1e-5 / tsd}, tsd);
+        CHECK(off(settled(Law<kLow2, float>{}, 0.7F, 1e-4), 0.7) < 1e-6);
+        CHECK(off(settled(Law<kLow2, float>::Tunable{}, 0.7F, 1e-4), 0.7) < 1e-6);
+        CHECK(off(settled(Law<kLow1, float>{}, 0.7F, 1e-5), 0.7) < 1e-6);
+        static_assert(sizeof(Law<kLow1, float>) == 3 * sizeof(float)); // a first-order section on constants: x[n−1], y[n−1], and the rounding of y
+        static_assert(sizeof(Law<kLow2, float>) == 4 * sizeof(float)); // a second-order one: x[n−1], x[n−1] − x[n−2], y[n−1], and a₂·Δy[n−1] with the rounding of y
+    }
+
+    TEST_CASE("set_gains keeps the delay line of Direct Form I, across a change of a2 and of order") {
+        //! The section holds a2·Δy + e, which set_gains moves by the change in a2 times the last increment: the
+        //! output then follows a Direct Form I section that switches its taps and keeps x[n−1], x[n−2], y[n−1], y[n−2].
+        constexpr double                                   tsd = 1e-3;
+        const damp::array<design::BiquadResult<double>, 4> steps{
+            design::lowpass_2nd({.cutoff = 10.0}, tsd),
+            design::notch({.center = 100.0, .Q = 2.0}, tsd),
+            design::lowpass<1>({.cutoff = 20.0}, tsd).sections[0], // a2 = 0
+            design::bandpass({.center = 50.0, .Q = 1.0}, tsd),
+        };
+        Biquad<double> f{steps[0]};
+        double         x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0;
+        double         worst = 0.0;
+        for (size_t s = 0; s < steps.size(); ++s) {
+            const auto& c = steps[s];
+            REQUIRE(c.success);
+            if (s > 0) {
+                REQUIRE(f.set_gains(c));
+            }
+            for (int k = 0; k < 40; ++k) {
+                const double x = std::sin(0.37 * static_cast<double>((40 * static_cast<int>(s)) + k)) + 0.5;
+                const double y = (c.b0 * x) + (c.b1 * x1) + (c.b2 * x2) - (c.a1 * y1) - (c.a2 * y2);
+                x2 = x1;
+                x1 = x;
+                y2 = y1;
+                y1 = y;
+                worst = std::max(worst, std::abs(f.step(x) - y));
+            }
+        }
+        CHECK(worst < 1e-10); // without moving s by the change in a2, about 1e-2 at the first switch
+    }
+
+    TEST_CASE("a section's sums at z = 1 are its taps' where it is built by hand, and the filter gives back those it runs (#528)") {
+        const design::BiquadResult<double> hand{.b0 = 0.5, .b1 = 0.25, .b2 = 0.125, .a1 = -0.5, .a2 = 0.25, .Ts = 1e-3};
+        CHECK(hand.b_dc == 0.875);
+        CHECK(hand.a_dc == 0.75);
+        const design::FirstOrderSectionResult<double> first{.b0 = 0.5, .b1 = 0.25, .a1 = -0.5, .Ts = 1e-3};
+        CHECK(first.b_dc == 0.75);
+        CHECK(first.a_dc == 0.5);
+        //! A float notch far below the sample rate: its sums are not its taps', and come back as installed.
+        const auto notch = design::notch<float>({.center = 1.0F, .Q = 2.0F}, 1e-4F);
+        REQUIRE(notch.success);
+        CHECK(notch.b_dc != design::detail::dc_numerator(notch.b0, notch.b1, notch.b2));
+        const auto held = Biquad<float>{notch}.gains();
+        CHECK(held.b_dc == notch.b_dc);
+        CHECK(held.a_dc == notch.a_dc);
+        const auto low = design::lowpass_1st<float>({.cutoff = 1e-2F}, 1e-4F);
+        const auto low_held = FirstOrderSection<float>{low}.gains();
+        CHECK(low_held.b_dc == low.b_dc);
+        CHECK(low_held.a_dc == low.a_dc);
+        CHECK(low_held.b0 == low.b0);
+    }
+
+    TEST_CASE("a first-order section far below the sample rate settles to its gain at DC, in float (#529)") {
+        //! Each sample adds κ·(x − y), under half an ulp of y once y is within ε/κ of the gain: Direct Form I and
+        //! the form around z = 1 stalled 0.7% off at fs/10⁶ and 5% at fs/10⁷. Fed back, the rounding adds up.
+        constexpr double tsd = 1e-4;
+        const auto       settled = [](auto filter, float x, long n) {
+            volatile float reading = x;
+            double         y = 0.0;
+            for (long k = 0; k < n; ++k) {
+                y = static_cast<double>(filter.step(reading));
+            }
+            return y;
+        };
+        const auto near_dc = [](double y, double gain, double x) { return std::abs(y - (gain * x)) < 1e-3 * x; };
+        for (const double ratio : {1e-3, 1e-4, 1e-6, 1e-7}) {
+            const long n = static_cast<long>(2.5 / ratio); // e^(−2π·2.5): settled to 2e-7
+            const auto low_d = design::lowpass_1st({.cutoff = ratio / tsd}, tsd);
+            const auto low_f = design::lowpass_1st({.cutoff = static_cast<float>(ratio / tsd)}, static_cast<float>(tsd));
+            const auto high_f = design::highpass_1st({.cutoff = static_cast<float>(ratio / tsd)}, static_cast<float>(tsd));
+            CAPTURE(ratio);
+            REQUIRE(low_d.success);
+            REQUIRE(low_f.success);
+            REQUIRE(high_f.success);
+            for (const float x : {1.0F, 0.7F}) {
+                CAPTURE(x);
+                const double x_d = static_cast<double>(x);
+                CHECK(near_dc(settled(FirstOrderSection<float>{low_d}, x, n), 1.0, x_d));
+                CHECK(near_dc(settled(FirstOrderSection<float>{low_f}, x, n), 1.0, x_d));
+                CHECK(near_dc(settled(FirstOrderSection<float>{high_f}, x, n), 0.0, x_d));
+                CHECK(near_dc(settled(FirstOrderSection<double>{low_d}, x, n), 1.0, x_d));
+            }
+        }
+        //! On the constants of a `constexpr` design: the high-pass's numerator at z = 1, exactly 0, is no term.
+        static constexpr auto kLow = design::lowpass_1st({.cutoff = 1e-2}, tsd);
+        static constexpr auto kHigh = design::highpass_1st({.cutoff = 1e-2}, tsd);
+        CHECK(near_dc(settled(Law<kLow, float>{}, 0.7F, 4000000L), 1.0, 0.7));
+        CHECK(near_dc(settled(Law<kHigh, float>{}, 0.7F, 4000000L), 0.0, 0.7));
+        CHECK(near_dc(settled(Law<kLow, float>::Tunable{}, 0.7F, 4000000L), 1.0, 0.7));
+        CHECK(near_dc(settled(Law<kLow, float>::Dense{kLow}, 0.7F, 4000000L), 1.0, 0.7));
+    }
+
+    TEST_CASE("an odd-order cascade far below the sample rate settles to its gain at DC, in float (#531)") {
+        //! Its first-order section, a Biquad with a2 = 0, has no a2·d term to take out the rounding of y: it
+        //! stalled up to 0.7% off at fs/10⁶ and 7% at fs/10⁷. Fed back as in FirstOrderSection, the rounding adds up. A second-order
+        //! section at fs/10⁶ is refused in float, so the cascade's second section is at fs/10³, which holds its
+        //! gain to 1e-5 (Biquad).
+        constexpr double tsd = 1e-4;
+        const auto       settled = [](auto filter, float x, long n) {
+            volatile float reading = x;
+            double         y = 0.0;
+            for (long k = 0; k < n; ++k) {
+                y = static_cast<double>(filter.step(reading));
+            }
+            return y;
+        };
+        const auto off = [](double y, double gain, double x) { return std::abs(y - (gain * x)) / x; }; // relative to the step
+        const auto odd = [](const auto& first, auto ts) {
+            using T = decltype(ts);
+            const auto second = design::lowpass_2nd<T>({.cutoff = static_cast<T>(1e-3 / tsd), .Q = static_cast<T>(0.7)}, ts);
+            return design::SecondOrderSectionsResult<2, T>{.sections = {first.sections[0], second}, .Ts = ts, .success = first.success && second.success, .status = design::DesignStatus::ok};
+        };
+        for (const double ratio : {1e-4, 1e-6, 1e-7}) {
+            const long  n = static_cast<long>(3.0 / ratio); // e^(−2π·3): settled to 7e-9
+            const float tsf = static_cast<float>(tsd);
+            const auto  low_d = odd(design::lowpass<1>({.cutoff = ratio / tsd}, tsd), tsd);
+            const auto  low_f = odd(design::lowpass<1>({.cutoff = static_cast<float>(ratio / tsd)}, tsf), tsf);
+            const auto  high_f = odd(design::highpass<1>({.cutoff = static_cast<float>(ratio / tsd)}, tsf), tsf);
+            CAPTURE(ratio);
+            REQUIRE(low_d.success);
+            REQUIRE(low_f.success);
+            REQUIRE(high_f.success);
+            for (const float x : {1.0F, 0.7F}) {
+                CAPTURE(x);
+                const double x_d = static_cast<double>(x);
+                CHECK(off(settled(BiquadCascade<2, float>{low_d}, x, n), 1.0, x_d) < 3e-5);
+                CHECK(off(settled(BiquadCascade<2, float>{low_f}, x, n), 1.0, x_d) < 3e-5);
+                CHECK(off(settled(BiquadCascade<2, float>{high_f}, x, n), 0.0, x_d) < 3e-5);
+                CHECK(off(settled(BiquadCascade<2, double>{low_d}, x, n), 1.0, x_d) < 3e-5);
+            }
+        }
+        //! On the constants of a `constexpr` design: only the first-order section keeps the rounding of y.
+        static constexpr auto kOdd = design::SecondOrderSectionsResult<2, double>{.sections = {design::lowpass<1>({.cutoff = 1e-2}, tsd).sections[0], design::lowpass_2nd({.cutoff = 10.0, .Q = 0.7}, tsd)}, .Ts = tsd, .success = true, .status = design::DesignStatus::ok};
+        CHECK(off(settled(Law<kOdd, float>{}, 0.7F, 3000000L), 1.0, 0.7) < 3e-5);
+        CHECK(off(settled(Law<kOdd, float>::Tunable{}, 0.7F, 3000000L), 1.0, 0.7) < 3e-5);
+        CHECK(off(settled(Law<kOdd, float>::Dense{kOdd}, 0.7F, 3000000L), 1.0, 0.7) < 3e-5);
+        static_assert(sizeof(Law<kOdd, float>) == 7 * sizeof(float)); // x[n−1], y[n−1], and the rounding of y; x[n−1], x[n−1] − x[n−2], y[n−1], and a₂·Δy[n−1] with the rounding of y
     }
 
     TEST_CASE("no float section reports success with a pole on or outside the unit circle, at any frequency or Q (#513)") {
@@ -1028,3 +1303,91 @@ TEST_SUITE("Coeff <-> StateSpace conversion") {
         }
     }
 }
+TEST_SUITE("Section sums against their taps") {
+    //! A sum at z = 1 off its taps by more than rounding is taken from the taps: taps changed after the design, or set
+    //! one by one, run as written (detail::kept_sums), and a design's own sums are kept.
+    const auto settled = [](auto filter) {
+        float y = 0.0F;
+        for (int k = 0; k < 20000; ++k) {
+            y = filter.step(1.0F);
+        }
+        return y;
+    };
+    const auto taps_gain = [](const auto& g) {
+        const double b = static_cast<double>(g.b0) + static_cast<double>(g.b1) + static_cast<double>(g.b2);
+        const double a = 1.0 + static_cast<double>(g.a1) + static_cast<double>(g.a2);
+        return b / a;
+    };
+
+    TEST_CASE("a Biquad retuned through its gains() runs the taps it was given") {
+        Biquad<float> f{design::lowpass_2nd({.cutoff = 10.0F}, 1e-3F)};
+        auto          g = f.gains();
+        g.a1 *= 0.99F;
+        g.a2 = -1.0F - g.a1 + 0.01F; // a stable section with 1 + a1 + a2 = 0.01, whose DC gain is the taps' sum over it
+        REQUIRE(f.set_gains(g));
+        CHECK(settled(f) == doctest::Approx(taps_gain(g)).epsilon(1e-3));
+        CHECK(f.gains().a1 == doctest::Approx(g.a1).epsilon(1e-6));
+    }
+
+    TEST_CASE("a BiquadResult filled member by member runs its taps' sums") {
+        const auto                  d = design::lowpass_2nd({.cutoff = 10.0F}, 1e-3F);
+        design::BiquadResult<float> r{};
+        r.b0 = d.b0;
+        r.b1 = d.b1;
+        r.b2 = d.b2;
+        r.a1 = d.a1;
+        r.a2 = d.a2;
+        r.Ts = d.Ts;
+        Biquad<float> f{r};
+        REQUIRE(f.valid());
+        CHECK(settled(f) == doctest::Approx(1.0).epsilon(2e-3));
+    }
+
+    TEST_CASE("a design's own sums are kept where its taps agree with them") {
+        const auto d = design::notch({.center = 0.2F, .Q = 2.0F}, 1e-3F); // fc·Ts = 2e-4: the taps alone lose the gain at DC
+        REQUIRE(d.success);
+        Biquad<float> f{d};
+        CHECK(f.gains().b_dc == d.b_dc);
+        CHECK(f.gains().a_dc == d.a_dc);
+    }
+
+    TEST_CASE("a FirstOrderSection retuned through its gains(), or filled member by member, runs its taps") {
+        FirstOrderSection<float> f{design::lowpass_1st({.cutoff = 10.0F}, 1e-3F)};
+        auto                     g = f.gains();
+        g.a1 = -0.98F; // 1 + a1 = 0.02
+        REQUIRE(f.set_gains(g));
+        const double gain = (static_cast<double>(g.b0) + static_cast<double>(g.b1)) / (1.0 + static_cast<double>(g.a1));
+        CHECK(settled(f) == doctest::Approx(gain).epsilon(1e-3));
+
+        design::FirstOrderSectionResult<float> r{};
+        r.b0 = 0.01F;
+        r.a1 = -0.99F;
+        r.Ts = 1e-3F;
+        FirstOrderSection<float> h{r};
+        REQUIRE(h.valid());
+        CHECK(settled(h) == doctest::Approx(1.0).epsilon(1e-3));
+    }
+
+    TEST_CASE("a numerator changed without its b_dc keeps the design's a_dc") {
+        //! The two sums are decided apart: the taps' denominator at fc·Ts = 2e-4 would lose the gain at DC.
+        const auto d = design::notch({.center = 0.2F, .Q = 2.0F}, 1e-3F);
+        REQUIRE(d.success);
+        Biquad<float> f{d};
+        auto          g = f.gains();
+        g.b0 += 1e-3F;
+        REQUIRE(f.set_gains(g));
+        CHECK(f.gains().a_dc == d.a_dc);
+        CHECK(f.gains().b_dc == doctest::Approx((g.b0 + g.b1) + g.b2).epsilon(1e-6));
+    }
+
+    TEST_CASE("a section with a pole at z = 1 runs a numerator changed without its b_dc") {
+        //! a_dc = 0: the gain at DC is not finite, so the numerator is compared alone.
+        FirstOrderSection<float> f{design::FirstOrderSectionResult<float>{.b0 = 1e-3F, .b1 = 0.0F, .a1 = -1.0F, .Ts = 1e-3F}};
+        REQUIRE(f.valid());
+        auto g = f.gains();
+        g.b0 = 2e-3F;
+        REQUIRE(f.set_gains(g));
+        CHECK(f.gains().b_dc == doctest::Approx(g.b0 + g.b1).epsilon(1e-6));
+        CHECK(f.gains().a_dc == 0.0F);
+    }
+} // TEST_SUITE

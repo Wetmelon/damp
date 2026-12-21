@@ -86,11 +86,10 @@ TEST_SUITE("Single-Phase PLL") {
         }
 
         CHECK(damp::isfinite(pll.frequency()));
-        CHECK(damp::isfinite(pll.phase()));
-        CHECK(pll.frequency() <= Fnom * 1.5f); // nominal + max offset
-        CHECK(pll.frequency() >= Fnom * 0.5f); // nominal − max offset
-        CHECK(pll.phase() >= 0.0f);
-        CHECK(pll.phase() < (2.0f * std::numbers::pi_v<float>)+1e-4f); // wrapped to [0, 2π)
+        CHECK(damp::isfinite(pll.phase().to_radians()));
+        CHECK(pll.frequency() <= Fnom * 1.5f);                                  // nominal + max offset
+        CHECK(pll.frequency() >= Fnom * 0.5f);                                  // nominal − max offset
+        CHECK(std::abs(pll.phase().to_radians()) <= std::numbers::pi_v<float>); // in [−π, π]
         CHECK(pll.frequency() == doctest::Approx(Fnom).epsilon(0.25f));
     }
 
@@ -196,7 +195,7 @@ TEST_SUITE("Single-Phase PLL") {
                 th = 2.0 * pi * 50.0 * k * Ts + ph0;
                 pll.step(std::cos(th), Ts);
             }
-            CHECK(std::cos(pll.phase() - th) > 0.99);
+            CHECK(std::cos(pll.phase().to_radians() - th) > 0.99);
             CHECK(pll.frequency() == doctest::Approx(50.0).epsilon(1e-3));
         }
     }
@@ -226,7 +225,7 @@ TEST_SUITE("Three-Phase PLL") {
             CHECK(three.frequency() == doctest::Approx(50.0f).epsilon(5e-3f));
             CHECK(dsogi.frequency() == doctest::Approx(50.0f).epsilon(5e-3f));
             CHECK(single.frequency() == doctest::Approx(50.0f).epsilon(5e-3f));
-            CHECK(std::cos(three.phase() - wt) > 0.99f);
+            CHECK(std::cos(three.phase().to_radians() - wt) > 0.99f);
         }
     }
 
@@ -257,7 +256,7 @@ TEST_SUITE("Three-Phase PLL") {
 
         // Phase estimate tracks the input phase (compare on the circle so the
         // cos residual is wrap-invariant (phase may sit in [0, 2π)).
-        CHECK(std::cos(pll.phase() - phase) == doctest::Approx(1.0f).epsilon(0.02f));
+        CHECK(std::cos(pll.phase().to_radians() - phase) == doctest::Approx(1.0f).epsilon(0.02f));
     }
 
     TEST_CASE("Reset restores nominal frequency and zero phase") {
