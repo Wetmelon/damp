@@ -14,6 +14,7 @@ This page holds what no single header does: the shape every `design::` call shar
     - [LQ and MPC](#lq-and-mpc)
     - [Model inverses](#model-inverses)
     - [Estimators](#estimators)
+    - [Robotics](#robotics)
     - [Nonlinear models](#nonlinear-models)
   - [The designs](#the-designs)
 
@@ -34,7 +35,7 @@ u = law.step(r, y);                                            // the tick
   - `state_feedback`: `LQRCost{.Q, .R}`, `BrysonWeights{.x_max or .y_max, .u_max}`, `Poles{…}`, `JordanPoles{.blocks, .objective, .objective_weight}`, or `Gain{.K}`.
   - `observer`: `KalmanNoise{.Q, .R}`, `ObserverPoles{…}`, `ObserverJordanPoles{.blocks, …}`, or `ObserverGain{.M}`; `kalman` and `mhe`: `KalmanNoise`.
   - `mpc`: `MPCCost{.Qy, .Rdu, …}`, `MPCCost{}` for its defaults.
-  - `pid`: a rule, `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`, or `Poles`; `dob`: `DOBSpec`.
+  - `pid`: a rule, `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`, or `Poles`; `dob`: `DOBSpec`; `serial_arm_pose`, after the arm's chain: `ArmPoseNoise`.
 - Bare braces there name no type and do not compile, and the refusal names the kinds the slot takes ([#343](https://github.com/Wetmelon/damp/issues/343)).
 - A spec takes its sizes and scalar from its fields, so it names no size, and the design converts the scalar to the plant's, as it converts an option's. A disturbance model and a `MeasuredDisturbance` are the exceptions: they take the plant's scalar, and another does not compile.
 - A design with no plant whose spec comes first, before `Ts`, takes its one spec type in bare braces, its scalar from `Ts`: `design::innovation_dob({.bandwidth = 50.0}, kTs)`, and so `adrc`, `pr`, `lead_lag`, `smc`, `esc`, `repetitive`, and the other `fn(spec, kTs, opts...)` rows below.
@@ -223,6 +224,17 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 
 - The gain spec is the argument after the plant, never an option: a noise for `observer`, `kalman`, and `mhe`, and error poles or an `ObserverGain` for `observer`.
 
+### Robotics
+
+<!-- option-matrix: serial_arm_pose -->
+| Option | `serial_arm_pose` |
+| --- | --- |
+| `LinkAttitude` | ✓ |
+| `ImuMounts` | ✓ |
+<!-- /option-matrix -->
+
+- The noise is the argument after the chain, never an option: `ArmPoseNoise{.angle_walk, .angle_std, …}`, angles and lengths in fields of their own.
+
 ### Nonlinear models
 
 <!-- option-matrix: linearize trim -->
@@ -295,6 +307,13 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | [`design::eskf_imu`, `eskf_marg`](../REFERENCE.md#observers--estimators) | `eskf_imu(noise)`, `eskf_marg(noise)` | `ErrorStateKalmanFilter`, `ESKFOrientationFilter` | [estimation/eskf.hpp](../inc/damp/estimation/eskf.hpp), [estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp) |
 | [`design::ins_eskf`](../REFERENCE.md#observers--estimators) | `ins_eskf(noise)` | `InsNavigator` | [estimation/ins_eskf.hpp](../inc/damp/estimation/ins_eskf.hpp) |
 | [`design::complementary`, `madgwick`, `mahony`](../REFERENCE.md#observers--estimators) | `complementary(spec, opts...)`, `madgwick(spec, opts...)`, `mahony(gains, opts...)` | `ComplementaryFilter`, `MadgwickFilter`, `MahonyFilter` | [estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp) |
+| [`design::serial_arm_pose`](../REFERENCE.md#robot-kinematics-motion-pack-opt-in) | `serial_arm_pose(chain, noise, opts...)` | `kinematics::SerialArmPoseFilter` | [kinematics/serial_arm_pose.hpp](../inc/damp/kinematics/serial_arm_pose.hpp) |
+| `design::serial_arm`, `arm_spherical_wrist`, `scara_arm` | `serial_arm(chain)`, `arm_spherical_wrist(links)`, `scara_arm(links)` | `kinematics::SerialArm` | [kinematics/serial_arm.hpp](../inc/damp/kinematics/serial_arm.hpp), [kinematics/scara.hpp](../inc/damp/kinematics/scara.hpp) |
+| `design::five_bar`, `rotary_delta`, `linear_delta`, `stewart`, `stewart_symmetric` | `fn(geometry)` | `kinematics::FiveBar`, `RotaryDelta`, `LinearDelta`, `StewartPlatform` | [kinematics/motion_maps.hpp](../inc/damp/kinematics/motion_maps.hpp), [kinematics/scara.hpp](../inc/damp/kinematics/scara.hpp), [kinematics/stewart.hpp](../inc/damp/kinematics/stewart.hpp) |
+| `design::trapezoidal`, `scurve` | `fn(start, end, limits)`, `fn(from, to, limits)` | `trajectory::Trajectory`, `TrajectoryBank` | [trajectory/trapezoidal.hpp](../inc/damp/trajectory/trapezoidal.hpp), [trajectory/scurve.hpp](../inc/damp/trajectory/scurve.hpp) |
+| `design::min_jerk`, `min_accel`, `min_snap`, `cubic_spline`, `quintic_spline` | `min_jerk(from, to, duration)`, `cubic_spline(times, points)` | `trajectory::Trajectory` | [trajectory/polynomial.hpp](../inc/damp/trajectory/polynomial.hpp), [trajectory/spline.hpp](../inc/damp/trajectory/spline.hpp) |
+| `design::cartesian_move`, `topp` | `cartesian_move<NGrid>(path, ik, length, path_limits, joint_limits)`, `topp<NGrid>(path, ik, length, joint_limits)` | `trajectory::Trajectory` | [trajectory/cartesian_move.hpp](../inc/damp/trajectory/cartesian_move.hpp), [trajectory/topp.hpp](../inc/damp/trajectory/topp.hpp) |
+| `design::input_shaper` | `input_shaper(mode, Ts, shaper)` | `trajectory::InputShaper`, its `Law` | [trajectory/input_shaper.hpp](../inc/damp/trajectory/input_shaper.hpp) |
 
 - The EKF and the UKF have no design call, because the model is the design: `ExtendedKalmanFilter(model, kTs, noise)` and `UnscentedKalmanFilter(model, kTs, noise)` ([estimation/ekf.hpp](../inc/damp/estimation/ekf.hpp), [estimation/ukf.hpp](../inc/damp/estimation/ukf.hpp)).
 - [matlab.hpp](../inc/damp/matlab.hpp) lists the `matlab::` aliases, host only, and the design each one calls.
