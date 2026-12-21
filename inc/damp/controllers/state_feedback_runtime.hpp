@@ -379,7 +379,11 @@ struct lq_design_of<design::StateFeedbackResult<S, U, Observer>> {
 /** @brief The refusal of a design @p R of another kind by the alias of `Kind`: its message names the options that make a design that kind. */
 template<typename R, LQKind Kind>
 consteval bool refuse_lq_kind() {
-    if constexpr (Kind == LQKind::lqr) {
+    if constexpr (Kind != LQKind::adrc && lq_design_of<R>::kind == LQKind::adrc) {
+        static_assert(sizeof(R) == 0,
+                      "law{res}: res is design::adrc's, which ADRC law{res} runs (or Law<kRes, T>, or StateFeedback law{res}). LQR, LQI, LQG, and LQGI run "
+                      "design::state_feedback's.");
+    } else if constexpr (Kind == LQKind::lqr) {
         static_assert(sizeof(R) == 0,
                       "LQR law{res}: res is not an LQR's design, which has no filter, IntegralAction or disturbance model among design::state_feedback's "
                       "options. Name its kind, LQI (an IntegralAction), LQG (a KalmanNoise, ObserverPoles or ObserverGain, with or without a disturbance "
@@ -400,7 +404,7 @@ consteval bool refuse_lq_kind() {
                       "kind.");
     } else if constexpr (Kind == LQKind::adrc) {
         static_assert(sizeof(R) == 0,
-                      "ADRC law{res}: res is not design::adrc's. Deploy a design::state_feedback design by its kind's name (LQR, LQI, LQG or LQGI) or as "
+                      "ADRC law{res}: res is not design::adrc's. Deploy a design::state_feedback design by its kind's name (LQR, LQI, LQG, or LQGI) or as "
                       "StateFeedback law{res}.");
     }
     return true;
