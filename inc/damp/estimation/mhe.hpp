@@ -874,9 +874,9 @@ public:
             return false;
         }
         const HeldPoint      next = model_point(p);
-        const ColVec<NXK, T> dx = point_.x - next.x;
-        const ColVec<NUT, T> du = point_.u - next.u;
-        const ColVec<NY, T>  dy = point_.y - next.y;
+        const ColVec<NXK, T> dx = detail::formed(ColVec<NXK, T>(point_.x - next.x)); // each move formed first: fast-math would add the points to the window and take them back
+        const ColVec<NUT, T> du = detail::formed(ColVec<NUT, T>(point_.u - next.u));
+        const ColVec<NY, T>  dy = detail::formed(ColVec<NY, T>(point_.y - next.y));
         for (size_t k = 0; k <= NH; ++k) {
             ys_[k] += dy;
             for (size_t i = 0; i < NXW; ++i) {

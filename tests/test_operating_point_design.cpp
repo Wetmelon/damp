@@ -306,6 +306,51 @@ void check_far(Law& law, Hand& hand, const Tick& tick, const HandTick& hand_tick
 }
 
 /**
+ * @brief A law on a filter about kFar whose point moves at run time, a series of steps along the
+ *        cart's positions as a law that follows far travel re-centres it, against the hand-offset
+ *        law about kFar that never moves: the readings and r handed over, a load of 0.3 on the input
+ *
+ * Each move leaves the estimate absolute and where it was, d̂ untouched (it has no point), and the
+ * command the one about kFar, so no move bumps it.
+ */
+template<typename Law, typename Hand>
+void check_moving_point(Law& law, Hand& hand) {
+    const float      u_op = static_cast<float>(kFar.u(0));
+    const float      y_far = static_cast<float>(kFar.y(0));
+    double           shift = 0.0; // the point's move from kFar, on x and y alike
+    ColVec<2, float> dx{-0.3f, 0.0f};
+    for (int k = 0; k < 400; ++k) {
+        if (k % 50 == 49) {
+            shift += 0.5;
+            const ColVec<2, float> x_before = law.state_estimate();
+            const auto             d_before = [&] {
+                if constexpr (requires { law.disturbance_estimate(); }) {
+                    return law.disturbance_estimate();
+                } else {
+                    return ColVec<0, float>{};
+                }
+            }();
+            const design::OperatingPoint moved{.x = {4096.0 + shift, 0.0}, .u = {2.0}, .y = {4096.0 + shift}};
+            REQUIRE(law.set_operating_point(moved.as<float>()));
+            CHECK(within_ulps(law.state_estimate(), x_before, 1.0f)); // absolute and continuous: the stored deviation moved by the point's change, exactly
+            if constexpr (requires { law.disturbance_estimate(); }) {
+                CHECK(law.disturbance_estimate()(0) == d_before(0)); // d̂ has no point: not touched
+            }
+        }
+        const float r = handed_over(y_far + 0.75f);
+        const float y = handed_over(dx(0) + y_far);
+        const float u = law.step(r, ColVec{y});
+        const float u_hand = hand.step(handed_over(r - y_far), ColVec{handed_over(y - y_far)}) + u_op;
+        // The moved law is the law about kFar, no bump at a move: after one the two hold their deviations at different
+        // magnitudes, so their rounding parts, to 2.5e-5 here; a move formed absolute and taken back was 1.8e-3.
+        CHECK(within_ulps(u, u_hand, 256.0f, u_op));
+        hand.back_calculate(ColVec{handed_over(u - u_op)}); // the input the plant took: the compensator alone would amplify the two laws' rounding apart
+        dx = ColVec<2, float>((kModel.A.as<float>() * dx) + (kModel.B.as<float>() * ColVec{u - u_op + 0.3f}));
+    }
+    CHECK(shift == 4.0);
+}
+
+/**
  * @brief An LQI (@p Filtered false: on the measured state) or LQGI on kFed about kFedFar against
  *        the hand-offset one, given the same float readings and r, handed over, and the hand law
  *        the input the plant took: every fifth tick misses its control, so the plant runs a second
@@ -1074,6 +1119,24 @@ TEST_SUITE("Operating point designs") {
         CHECK(d(0) - c == exact);
         CHECK(d(1) - c == exact);
         static_assert(detail::formed(2.5) == 2.5); // constant-evaluated: no fence, the value itself
+    }
+
+    TEST_CASE("A point moved at run time in a series of steps far from 0 keeps the estimate absolute and continuous, d̂ untouched, and the command unbumped: an LQG with a disturbance model and an LQGI, float, ::Dense and ::Tunable") {
+        {
+            Law<kLqgDistFar, float>::Dense     law{kLqgDistFar.as<float>()};
+            Law<kLqgDistFarHand, float>::Dense hand{kLqgDistFarHand.as<float>()};
+            check_moving_point(law, hand);
+        }
+        {
+            Law<kLqgDistFar, float>::Tunable     law;
+            Law<kLqgDistFarHand, float>::Tunable hand;
+            check_moving_point(law, hand);
+        }
+        {
+            Law<kLqgiFar, float>::Dense     law{kLqgiFar.as<float>()};
+            Law<kLqgiFarHand, float>::Dense hand{kLqgiFarHand.as<float>()};
+            check_moving_point(law, hand);
+        }
     }
 
     TEST_CASE("A filter's estimate stays a deviation at a point far from 0, under fast-math too: every law on a filter in float") {

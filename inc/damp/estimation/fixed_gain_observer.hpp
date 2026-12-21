@@ -1415,11 +1415,11 @@ private:
             return false;
         }
         for (size_t i = 0; i < NXE; ++i) {
-            x_(i) += point_.x(i) - p.x(i); // the absolute estimate stays
+            x_(i) += detail::formed(point_.x(i) - p.x(i)); // the absolute estimate stays: the move formed first, or fast-math takes x̂ to absolute units and back
         }
         if (start_absolute_) {
             for (size_t i = 0; i < NXE; ++i) {
-                x0_(i) += point_.x(i) - p.x(i); // and so does an InitialEstimate's x̂₀, which reset() returns to; without one the start is the point
+                x0_(i) += detail::formed(point_.x(i) - p.x(i)); // and so does an InitialEstimate's x̂₀, which reset() returns to; without one the start is the point
             }
         }
         point_ = HeldPoint(p);
