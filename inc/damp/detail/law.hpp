@@ -362,13 +362,21 @@ template<const auto& Res>
 }
 
 /**
+ * @brief Whether a Law can be declared on the design @p Res: one initialized at start-up always (its
+ *        runtime checks it at run time), a `constexpr` one when it succeeded and has a sample time to
+ *        run at. constant_design_checked refuses the others, each with its status's message.
+ */
+template<const auto& Res>
+concept law_admissible = !constant_design<Res> || (Res.success && sampled_design<Res>());
+
+/**
  * @brief Whether the design @p Res a Law is declared with runs: a `constexpr` one that failed, or
  *        has a Ts that is not positive, does not compile, and the error names its status; one
  *        initialized at start-up is checked by its runtime, at run time.
  */
 template<const auto& Res>
 [[nodiscard]] consteval bool constant_design_checked() {
-    if constexpr (!constant_design<Res>) {
+    if constexpr (law_admissible<Res>) {
         return true;
     } else {
         static_assert(!Res.success || sampled_design<Res>(),

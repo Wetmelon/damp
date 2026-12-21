@@ -843,12 +843,15 @@ struct option_set {
     template<typename... Opts>
     static constexpr bool apart = (set_entry<Kinds>::template apart<Opts...> && ...);
 
+    /** @brief No option is a number (a count, a bool): a number goes in an option's field. */
+    template<typename... Opts>
+    static constexpr bool numberless = !(damp::is_integral_v<damp::remove_cvref_t<Opts>> || ...);
+
     /** @brief The compile-time check of a call's options. */
     template<typename... Opts>
     static constexpr void check() {
-        constexpr bool numbers = (damp::is_integral_v<damp::remove_cvref_t<Opts>> || ...);
-        static_assert(!numbers, "A number is not an option: a QP's iteration budget is QPIterations{n}, and an MPC's terminal set's room InvariantSet<N>{...}.");
-        if constexpr (!numbers && !known<Opts...>) {
+        static_assert(numberless<Opts...>, "A number is not an option: a QP's iteration budget is QPIterations{n}, and an MPC's terminal set's room InvariantSet<N>{...}.");
+        if constexpr (numberless<Opts...> && !known<Opts...>) {
             refuse_option<unlisted_t<option_set, Opts...>, Kinds...>();
         }
         (set_entry<Kinds>::template check<Opts...>(), ...);

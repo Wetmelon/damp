@@ -138,6 +138,10 @@ enum class NoiseField : unsigned char {
     R, ///< The measurement noise
 };
 
+/** @brief A covariance field of the type @p M may be left out: it has no entries, as an ExtendedKalmanFilter's R (KalmanNoise<NX, 0, T>). */
+template<typename M>
+inline constexpr bool omissible_field = M::rows() == 0;
+
 /**
  * @brief The initializer of a KalmanNoise field that the braces leave out: refused at compile time,
  *        unless the field has no entries
@@ -150,13 +154,13 @@ enum class NoiseField : unsigned char {
 template<typename M, NoiseField F>
 [[nodiscard]] constexpr M required_noise() {
     static_assert(
-        F != NoiseField::Q || M::rows() == 0,
+        F != NoiseField::Q || omissible_field<M>,
         "KalmanNoise's .Q is required: the covariance of the process noise, a density on a continuous plant (the design integrates it over Ts: do not "
         "multiply it by Ts), a covariance per step on a discrete one. "
         "No value stands for one left out (Q = 0 is a model with no error): give both, {.Q = ..., .R = ...}."
     );
     static_assert(
-        F != NoiseField::R || M::rows() == 0,
+        F != NoiseField::R || omissible_field<M>,
         "KalmanNoise's .R is required: the covariance of each sample's readings, each reading's variance on its diagonal, not a density and never divided "
         "by Ts (damp::reading_variance from a datasheet's noise density). No value stands for one left out (R = 0 is a perfect reading): give both, {.Q = ..., .R = ...}."
     );
@@ -172,7 +176,7 @@ template<typename M, NoiseField F>
 template<typename M>
 [[nodiscard]] constexpr M required_initial_covariance() {
     static_assert(
-        M::rows() == 0,
+        omissible_field<M>,
         "InitialCovariance's .P0 is required: the covariance of the initial estimate's error, positive semidefinite. No value stands for one left out "
         "(P0 = 0 is an estimate known exactly): give it, InitialCovariance{.P0 = ...}, or leave the option out to start from the design's steady-state P."
     );

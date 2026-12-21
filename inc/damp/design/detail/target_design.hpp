@@ -190,6 +190,24 @@ consteval size_t held_count() {
     }
 }
 
+/** @brief An IntegralAction and a disturbance model among @p Opts each list their own tracked outputs: neither lists none, which would take them all. True with one of them or none. */
+template<typename... Opts>
+inline constexpr bool offset_shares_apart = option_count<kind::IntegralAction, Opts...> == 0 || option_count<kind::Disturbance, Opts...> == 0
+                                         || (outputs_listed<option_t<kind::IntegralAction, detail::Absent, Opts...>> > 0
+                                             && outputs_listed<option_t<kind::Disturbance, detail::Absent, Opts...>> > 0);
+
+/** @brief How many tracked outputs an IntegralAction and a disturbance model among @p Opts list together: none for one that lists none, or is left out. */
+template<typename... Opts>
+inline constexpr size_t offset_listed = outputs_listed<option_t<kind::IntegralAction, detail::Absent, Opts...>> + outputs_listed<option_t<kind::Disturbance, detail::Absent, Opts...>>;
+
+/** @brief The outputs an IntegralAction and a disturbance model among @p Opts list are at most as many as the target holds (held_count), or it holds none. */
+template<size_t NU, size_t NY, size_t NI, typename... Opts>
+inline constexpr bool offset_shares_fit = held_count<NU, NY, NI, Opts...>() == 0 || offset_listed<Opts...> <= held_count<NU, NY, NI, Opts...>();
+
+/** @brief The target of a design with @p Opts, on a plant with @p NU inputs and @p NY outputs and a law with @p NI integrators, holds at most one output per input (held_count). */
+template<size_t NU, size_t NY, size_t NI, typename... Opts>
+inline constexpr bool target_holdable = held_count<NU, NY, NI, Opts...>() <= NU;
+
 /**
  * @brief The compile-time check of the outputs a design's target holds, the same in every design
  *        with one (design::state_feedback, design::mpc, steady_state_target): at most NU of them,
@@ -200,26 +218,23 @@ consteval size_t held_count() {
  * nearest one in least squares holds none of them, so a design that asks for more does not
  * compile and names the outputs it holds. A regulator (no disturbance model, no TrackedOutputs) has a target
  * only under a MeasuredDisturbance, which holds every output at 0, or, on an LQI, its @p NI
- * integrated outputs (0: no IntegralAction).
+ * integrated outputs (0: no IntegralAction). Each condition is a predicate of its own
+ * (offset_shares_apart, offset_shares_fit, target_holdable), which tests/test_refusals.cpp checks.
  */
 template<size_t NU, size_t NY, size_t NI, typename... Opts>
 constexpr void check_held_outputs() {
-    constexpr size_t kHeld = held_count<NU, NY, NI, Opts...>();
-    constexpr size_t kIntegrated = outputs_listed<option_t<kind::IntegralAction, detail::Absent, Opts...>>;
-    constexpr size_t kModelled = outputs_listed<option_t<kind::Disturbance, detail::Absent, Opts...>>;
-    constexpr bool   kBoth = option_count<kind::IntegralAction, Opts...> > 0 && option_count<kind::Disturbance, Opts...> > 0;
     static_assert(
-        !kBoth || (kIntegrated > 0 && kModelled > 0),
+        offset_shares_apart<Opts...>,
         "An IntegralAction and a disturbance model each remove the offset of their own tracked outputs, and one that lists none takes them all: "
         "list each one's, IntegralAction{.Q = ..., .outputs = {i, ...}} and InputDisturbance{{j, ...}}, no output in both."
     );
     static_assert(
-        kHeld == 0 || kIntegrated + kModelled <= kHeld,
+        offset_shares_fit<NU, NY, NI, Opts...>,
         "An IntegralAction and a disturbance model list tracked outputs, the ones of the TrackedOutputs{{i, ...}} beside them (every output without one), and no output twice: "
         "together at most as many as are tracked."
     );
     static_assert(
-        kHeld <= NU,
+        target_holdable<NU, NY, NI, Opts...>,
         "No steady state holds more outputs than the plant has inputs: list the ones the target holds, at most one per input, "
         "TrackedOutputs{{i, ...}} (y_ref = 0 for a regulator under a MeasuredDisturbance) or a disturbance model's .outputs = {i, ...}; "
         "an LQI holds its IntegralAction's .outputs."

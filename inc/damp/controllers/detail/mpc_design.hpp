@@ -1445,6 +1445,22 @@ using mpc_options = option_set<
     kind::MeasuredDisturbance, kind::OutputLimits, kind::StateLimits, kind::DisturbanceLimits, kind::Terminal, kind::QPIterations, kind::InputDelay, kind::OutputDelay,
     kind::OperatingPoint, kind::InitialEstimate>;
 
+/** @brief The options @p Opts hold no Handover, an LQ law's, which design::mpc refuses with its own message. */
+template<typename... Opts>
+inline constexpr bool mpc_without_handover = option_count<kind::Handover, Opts...> == 0;
+
+/** @brief The terminal option among @p Opts is an InvariantSet: it keeps rows in the QP. */
+template<typename... Opts>
+inline constexpr bool invariant_set_given = option_count<kind::Terminal, Opts...> == 1 && terminal_rows<Opts...> > 0;
+
+/** @brief An InvariantSet among @p Opts has a free move at every step for its shifted plan, NC = NP: true without one. */
+template<size_t NP, size_t NC, typename... Opts>
+inline constexpr bool invariant_set_horizon = !invariant_set_given<Opts...> || NC == NP;
+
+/** @brief An InvariantSet among @p Opts stands without a StateLimits, which its rows do not cover: true without one. */
+template<typename... Opts>
+inline constexpr bool invariant_set_without_state_limits = !invariant_set_given<Opts...> || option_count<kind::StateLimits, Opts...> == 0;
+
 /**
  * @brief The compile-time check of a design::mpc<NP, NC> call's trailing options on a plant with
  *        NU inputs and NY outputs: a kind it does not take, one given twice, two filter specs and
@@ -1456,22 +1472,20 @@ using mpc_options = option_set<
  */
 template<size_t NP, size_t NC, size_t NU, size_t NY, typename... Opts>
 constexpr void check_mpc_options() {
-    constexpr bool kHandover = option_count<kind::Handover, Opts...> > 0;
     static_assert(
-        !kHandover,
+        mpc_without_handover<Opts...>,
         "Handover is an LQ law's: an offset added outside the QP would break its constraints. An MPC hands over from the input track() holds, the base of its first move."
     );
-    if constexpr (!kHandover) {
+    if constexpr (mpc_without_handover<Opts...>) {
         mpc_options::check<Opts...>(); // a kind it does not take, a kind given twice, two filters, y_ref held two ways
     }
     check_held_outputs<NU, NY, 0, Opts...>(); // the target's: at most NU held
-    constexpr bool kSet = option_count<kind::Terminal, Opts...> == 1 && terminal_rows<Opts...> > 0;
     static_assert(
-        !kSet || NC == NP,
+        invariant_set_horizon<NP, NC, Opts...>,
         "An InvariantSet needs a free move at every step for the shifted plan: mpc<NP, NP>, or leave it out for the DARE terminal cost alone."
     );
     static_assert(
-        !kSet || option_count<kind::StateLimits, Opts...> == 0,
+        invariant_set_without_state_limits<Opts...>,
         "An InvariantSet's rows do not cover a StateLimits: bound an output that reads the state with OutputLimits{...}, or leave it out for the DARE terminal cost alone."
     );
     static_assert(
