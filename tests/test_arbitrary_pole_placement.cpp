@@ -123,7 +123,7 @@ constexpr PlaceResult<NX, NU, double> place_jordan(
     for (size_t i = 0; i < NB; ++i) {
         spec.blocks[i] = blocks[i];
     }
-    return place_gain(sys.A, sys.B, placed_blocks<NX, double>(spec));
+    return place_gain(sys.A, sys.B, placed_blocks<NX, double>(spec), design::detail::TimeDomain::continuous);
 }
 
 // κ_F of the loop's unit eigenvectors, for distinct poles: each the last right singular vector of Acl − λI.
@@ -313,7 +313,7 @@ TEST_SUITE("placement in a given Jordan structure") {
         const Matrix<5, 5, T>   A = Matrix<5, 5>{{0, 1, 0, 0, 0}, {0, 0, 1, 0, 0}, {1, 0, -1, 1, 0}, {0, 0, 0, 0, 1}, {0, 2, 0, 0, 1}}.as<T>();
         const Matrix<5, 3, T>   B = Matrix<5, 3>{{0, 0, 1}, {0, 0, 0.5}, {1, 0, 0}, {0, 0.2, 0}, {0, 1, 0}}.as<T>();
         const PlacedPoles<5, T> request{.poles = {damp::complex<T>{T{-1}, T{2}}, damp::complex<T>{T{-1}, T{-2}}, damp::complex<T>{T{-2}}, damp::complex<T>{T{-3}}, damp::complex<T>{T{-4}}}};
-        const auto              r = place_gain(A, B, request);
+        const auto              r = place_gain(A, B, request, design::detail::TimeDomain::continuous);
         REQUIRE(r.success);
         const damp::array<JordanBlock<>, 5> blocks{{{{-1.0, 2.0}, 1}, {{-1.0, -2.0}, 1}, {{-2.0, 0.0}, 1}, {{-3.0, 0.0}, 1}, {{-4.0, 0.0}, 1}}};
         CHECK(condition(damp::as<double>(A), damp::as<double>(B), damp::as<double>(r.K), blocks) < 30.0);
@@ -346,7 +346,7 @@ TEST_SUITE("placement in a given Jordan structure") {
             for (size_t i = 0; i < NB; ++i) {
                 spec.blocks[i] = blocks[i];
             }
-            const auto res = place_gain(damp::as<T>(A), damp::as<T>(B), placed_blocks<NX, T>(spec));
+            const auto res = place_gain(damp::as<T>(A), damp::as<T>(B), placed_blocks<NX, T>(spec), design::detail::TimeDomain::continuous);
             CHECK(res.success);
             CHECK(has_jordan_structure(Matrix<NX, NX>(A - (B * damp::as<double>(res.K))), blocks, damp::is_same_v<T, float> ? 1e-4 : 1e-7));
             return res.K;
@@ -586,7 +586,7 @@ TEST_SUITE("searched placement objectives") {
         const Matrix<4, 4, T>   At{{T{-1}, T{-1}, T{-1}, T{-2}}, {T{-1}, T{1}, T{-2}, T{0}}, {T{1}, T{0}, T{-1}, T{-2}}, {T{1}, T{2}, T{2}, T{-1}}};
         const Matrix<4, 2, T>   Bt{{T{-2}, T{2}}, {T{0}, T{1}}, {T{1}, T{1}}, {T{-1}, T{-1}}};
         const PlacedPoles<4, T> request{.poles = {damp::complex<T>{T{-1}}, damp::complex<T>{T{-2}}, damp::complex<T>{T{-3}}, damp::complex<T>{T{-4}}}, .objective = JordanObjective::DepartureFromNormality};
-        const auto              r = place_gain(At, Bt, request);
+        const auto              r = place_gain(At, Bt, request, design::detail::TimeDomain::continuous);
         REQUIRE(r.success);
         CHECK(departure(Matrix<4, 4>(damp::as<double>(Matrix<4, 4, T>(At - (Bt * r.K)))), poles) < 17.0);
     }

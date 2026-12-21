@@ -127,7 +127,7 @@ template<size_t NX, size_t NY, typename T>
         //! A numerically singular: place M directly, never dividing by A. A's (near) null space
         //! is (nearly) unobservable through C A: those modes stay at (near) z = 0.
         //! The states in the units C reads them in: A's forgetting in C A is dynamics, not a unit.
-        const auto        direct = place_gain(At, CAt, placed, reach_units(At, Matrix<NX, NY, T>(C.transpose())));
+        const auto        direct = place_gain(At, CAt, placed, TimeDomain::discrete, reach_units(At, Matrix<NX, NY, T>(C.transpose())));
         Matrix<NY, NX, T> Mt = direct.K;
         DesignStatus      status = direct.status;
         out.e = direct.e;
@@ -142,7 +142,7 @@ template<size_t NX, size_t NY, typename T>
                 const bool              solves = Matrix<NX, NY, T>((A * M_L) - out.L).norm() <= tol;
                 const Matrix<NY, NX, T> from_L = M_L.transpose();
                 if (solves) {
-                    if (const auto e = matched_poles(At, CAt, from_L, placed.poles)) {
+                    if (const auto e = matched_poles(At, CAt, from_L, placed.poles, TimeDomain::discrete)) {
                         Mt = from_L;
                         out.e = *e;
                         status = DesignStatus::ok;
@@ -207,7 +207,7 @@ template<size_t NX, size_t NY, typename T>
         return refused<PlacedFilterGain<NX, NY, T>>(DesignStatus::non_finite_model);
     }
     PlacedFilterGain<NX, NY, T> out{};
-    const auto                  dual = place_gain(Matrix<NX, NX, T>(A.transpose()), Matrix<NX, NY, T>(C.transpose()), placed);
+    const auto                  dual = place_gain(Matrix<NX, NX, T>(A.transpose()), Matrix<NX, NY, T>(C.transpose()), placed, TimeDomain::discrete);
     if (!dual.success) {
         return refused<PlacedFilterGain<NX, NY, T>>(dual.status);
     }

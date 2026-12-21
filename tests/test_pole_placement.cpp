@@ -408,6 +408,38 @@ TEST_SUITE("pole_placement") {
         CHECK(res.K(0, 1) == doctest::Approx(-2.0f * p).epsilon(1e-5));
     }
 
+    TEST_CASE_TEMPLATE("poles a few eps apart are each placed once", T, float, double) {
+        // Neighbours are one eigenvalue (64 eps) and the ends are not, so grouping by neighbours alone counts a pole twice.
+        design::detail::PlacedPoles<4, T> request{};
+        for (size_t i = 0; i < 4; ++i) {
+            request.poles[i] = damp::complex<T>{T{1} - (static_cast<T>(40 * i) * eps<T>()), T{0}};
+        }
+        const auto groups = design::detail::distinct_poles<2>(request);
+        REQUIRE(groups);
+        size_t placed = 0;
+        for (size_t g = 0; g < groups->size; ++g) {
+            placed += groups->poles[g].multiplicity;
+        }
+        CHECK(placed == 4);
+    }
+
+    TEST_CASE("a stable request is certified on a stable loop alone") {
+        // Four poles at one place leave the certificate a room of ε^{1/5}, past the unit circle.
+        const auto A = Matrix<4, 4>::diagonal({1.005, 0.9998, 0.9998, 0.9998});
+        const auto asked = poles_of<4>({0.9998, 0.9998, 0.9998, 0.9998});
+        CHECK_FALSE(design::detail::matched_poles(A, Matrix<4, 1>{}, Matrix<1, 4>{}, asked, design::detail::TimeDomain::discrete));
+        CHECK(design::detail::matched_poles(A, Matrix<4, 1>{}, Matrix<1, 4>{}, poles_of<4>({1.005, 0.9998, 0.9998, 0.9998}), design::detail::TimeDomain::discrete)); // an unstable pole asked for
+
+        // A stiff mode sampled fast: one of the two ways to the gain misses by enough to be unstable.
+        const StateSpace stiff{
+            .A = Matrix{{0.0, 1.0, 0.0, 0.0}, {-4.0, -0.4, 0.0, 0.0}, {0.0, 0.0, 0.0, 1.0}, {0.0, 0.0, -1e10, -1e3}},
+            .B = Matrix{{0.0}, {1.0}, {0.0}, {1.0}},
+            .C = Matrix{{1.0, 0.0, 0.0, 0.0}},
+        };
+        const auto res = design::detail::place(stiff, poles_of<4>({-20.0, -24.0, -28.0, -32.0}), 1e-5);
+        CHECK((!res.success || res.is_stable()));
+    }
+
     TEST_CASE("a non-finite pole is refused") {
         const Matrix A = {{0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 1.0, 0.0}, {0.0, 0.0, 0.0, 1.0}, {1.0, 2.0, 3.0, 4.0}};
         const Matrix B = {{0.0, 0.0}, {1.0, 0.0}, {0.0, 0.0}, {0.0, 1.0}};

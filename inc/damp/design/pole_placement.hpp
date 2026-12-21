@@ -181,6 +181,25 @@ template<size_t N, typename T>
     return true;
 }
 
+/** @brief The time domain of a loop of sample time @p Ts: continuous at 0. */
+template<typename T>
+[[nodiscard]] constexpr TimeDomain domain_of(T Ts) {
+    return (Ts > T{0}) ? TimeDomain::discrete : TimeDomain::continuous;
+}
+
+/** @brief How far λ is inside the stability region of @p domain: 1 − |λ| discrete, −Re λ continuous. */
+template<typename T>
+[[nodiscard]] constexpr T stability_margin(damp::complex<T> lam, TimeDomain domain) {
+    return (domain == TimeDomain::discrete) ? (T{1} - lam.abs()) : -lam.real();
+}
+
+/** @brief on_boundary_band of the closed loop @p Acl in @p domain: the roundoff of computing its eigenvalues. */
+template<size_t NX, typename T>
+[[nodiscard]] constexpr T stability_band(const Matrix<NX, NX, T>& Acl, TimeDomain domain) {
+    const T norm = balanced_norm(Acl);
+    return (domain == TimeDomain::discrete) ? on_boundary_band<TimeDomain::discrete, NX>(norm) : on_boundary_band<TimeDomain::continuous, NX>(norm);
+}
+
 /**
  * @brief Certificate: eig(A − B·K) matches the requested poles
  *
@@ -189,7 +208,9 @@ template<size_t N, typename T>
  * itself included): a repeat, or poles too close for the eigensolver to tell apart from one. The
  * exponent leaves room for the ε^{1/m} spread of a Jordan chain of order m and for an
  * ill-conditioned eigenvector basis; a gain that misses the spectrum, an eigensolver that does
- * not converge, or a non-finite gain fails.
+ * not converge, or a non-finite gain fails. That room can reach past the stability boundary, so an
+ * eigenvalue claimed by a stable pole must also be stable, farther inside than the roundoff of
+ * computing it (stability_band).
  *
  * @return the eigenvalues, which are the placed loop's poles, or damp::nullopt when they miss
  */
@@ -198,9 +219,11 @@ template<size_t NX, size_t NU, typename T>
     const Matrix<NX, NX, T>&                 A,
     const Matrix<NX, NU, T>&                 B,
     const Matrix<NU, NX, T>&                 K,
-    const damp::array<damp::complex<T>, NX>& poles
+    const damp::array<damp::complex<T>, NX>& poles,
+    TimeDomain                               domain
 ) {
-    const auto ev = mat::compute_eigenvalues(Matrix<NX, NX, T>(A - (B * K)));
+    const Matrix<NX, NX, T> Acl = A - (B * K);
+    const auto              ev = mat::compute_eigenvalues(Acl);
     if (!ev.success) {
         return damp::nullopt;
     }
@@ -208,6 +231,7 @@ template<size_t NX, size_t NU, typename T>
     if (!damp::isfinite(size)) {
         return damp::nullopt;
     }
+    const T               band = stability_band(Acl, domain);
     damp::array<bool, NX> claimed{};
     for (size_t i = 0; i < NX; ++i) {
         size_t m = 0;
@@ -228,6 +252,9 @@ template<size_t NX, size_t NU, typename T>
         }
         if (best == NX || !(best_d <= tol)) {
             return damp::nullopt;
+        }
+        if (stability_margin(poles[i], domain) > T{0} && !(stability_margin(damp::complex<T>(ev.values[best]), domain) > band)) {
+            return damp::nullopt; // a stable pole asked, an unstable loop: within the tolerance and no use
         }
         claimed[best] = true;
     }
@@ -663,18 +690,23 @@ struct DistinctPoles {
 
 /**
  * @copybrief DistinctPoles
+ *
+ * Each pole listed belongs to one group, the first that takes it, so the multiplicities add up to
+ * NX: same_eigenvalue is not transitive, and poles a few ε apart could otherwise count in two.
  * @return nullopt for a pair without its conjugate or with other chains at it, or more chains at a pole than inputs
  */
 template<size_t NU, size_t NX, typename T>
 [[nodiscard]] constexpr damp::optional<DistinctPoles<NX, NU, T>> distinct_poles(const PlacedPoles<NX, T>& request) {
-    const auto gather = [&request](damp::complex<T> lambda, PlacedPole<NU, T>& g) {
+    damp::array<bool, NX> claimed{};
+    const auto            gather = [&request, &claimed](damp::complex<T> lambda, PlacedPole<NU, T>& g) {
         damp::array<size_t, NU> ids{};
         bool                    free = false;
         g.lambda = lambda;
         for (size_t i = 0; i < NX; ++i) {
-            if (!same_eigenvalue(request.poles[i], lambda)) {
+            if (claimed[i] || !same_eigenvalue(request.poles[i], lambda)) {
                 continue;
             }
+            claimed[i] = true;
             ++g.multiplicity;
             free = free || request.chain[i] == 0;
             size_t at = 0;
@@ -696,17 +728,13 @@ template<size_t NU, size_t NX, typename T>
     };
     DistinctPoles<NX, NU, T> out{};
     for (size_t i = 0; i < NX; ++i) {
-        const damp::complex<T> lambda = request.poles[i];
-        const bool             pair = !is_real_pole(lambda);
-        bool                   seen = false;
-        for (size_t g = 0; g < out.size; ++g) {
-            seen = seen || same_eigenvalue(out.poles[g].lambda, lambda) || (pair && same_eigenvalue(out.poles[g].lambda, damp::conj(lambda)));
-        }
-        if (seen) {
+        if (claimed[i]) {
             continue;
         }
-        PlacedPole<NU, T> at{};
-        PlacedPole<NU, T> conjugate{};
+        const damp::complex<T> lambda = request.poles[i];
+        const bool             pair = !is_real_pole(lambda);
+        PlacedPole<NU, T>      at{};
+        PlacedPole<NU, T>      conjugate{};
         if (!gather((pair && lambda.imag() < T{0}) ? damp::conj(lambda) : lambda, at)) {
             return damp::nullopt;
         }
@@ -1618,7 +1646,7 @@ template<typename E, size_t NX, size_t NU, typename T>
  * the gain is unique, so free poles that form a cluster (same_cluster), repeats included, whose
  * eigenvectors are nearly parallel, take the Ackermann gain first: in float it is 3 to 20 times
  * closer than the chain's. Either way falls back on the other where it misses the request. The result
- * is certified against the request on the plant as given (matched_poles). Its status is invalid_parameter for a request
+ * is certified against the request on the plant as given, in @p domain (matched_poles). Its status is invalid_parameter for a request
  * that is none whatever the plant (a pole that is not finite, blocks that do not add up to the
  * poles, a weight outside [0, 1], or one with no search to weigh), singular for a rank-deficient B, not_placeable otherwise.
  *
@@ -1628,7 +1656,7 @@ template<typename E, size_t NX, size_t NU, typename T>
  * them in (with_innovation_gain), so a mode that A forgets is not taken for a state in a small unit.
  */
 template<size_t NX, size_t NU, typename T>
-constexpr PlaceResult<NX, NU, T> place_gain(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const PlacedPoles<NX, T>& request, const PlacementUnits<NX, NU>& units) {
+constexpr PlaceResult<NX, NU, T> place_gain(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const PlacedPoles<NX, T>& request, TimeDomain domain, const PlacementUnits<NX, NU>& units) {
     static_assert(NU <= NX, "place requires NU <= NX (no more inputs than states)");
     using Result = PlaceResult<NX, NU, T>;
     const T    weight = request.objective_weight;
@@ -1647,7 +1675,7 @@ constexpr PlaceResult<NX, NU, T> place_gain(const Matrix<NX, NX, T>& A, const Ma
         given = given || request.chain[i] != 0;
     }
     const auto certified = [&](const damp::optional<Matrix<NU, NX, T>>& K) -> damp::optional<Result> {
-        const auto e = K ? matched_poles(A, B, *K, request.poles) : damp::nullopt; // on the plant as given
+        const auto e = K ? matched_poles(A, B, *K, request.poles, domain) : damp::nullopt; // on the plant as given
         if (!e) {
             return damp::nullopt;
         }
@@ -1677,8 +1705,8 @@ constexpr PlaceResult<NX, NU, T> place_gain(const Matrix<NX, NX, T>& A, const Ma
 
 /** @brief place_gain in the reach_units of (A, B). */
 template<size_t NX, size_t NU, typename T>
-constexpr PlaceResult<NX, NU, T> place_gain(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const PlacedPoles<NX, T>& request) {
-    return place_gain(A, B, request, reach_units(A, B));
+constexpr PlaceResult<NX, NU, T> place_gain(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const PlacedPoles<NX, T>& request, TimeDomain domain) {
+    return place_gain(A, B, request, domain, reach_units(A, B));
 }
 
 /** @brief z = e^{s·Ts} for one complex pole. */
@@ -1738,7 +1766,7 @@ constexpr PlaceResult<NX, NU, T> place_on(
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return set_status(out, DesignStatus::invalid_sample_time); // no time domain
     }
-    out = place_gain(sys.A, sys.B, placed);
+    out = place_gain(sys.A, sys.B, placed, domain_of(sys.Ts));
     out.Ts = sys.Ts;
     return out;
 }
@@ -1773,11 +1801,9 @@ constexpr PlaceResult<NX, NU, T> given_gain_on(const Matrix<NX, NX, T>& A, const
         return set_status(out, DesignStatus::not_converged); // poles not known: not certified
     }
     out.e = eigen.values;
-    const bool discrete = Ts > T{0};
-    const T    bal_norm = balanced_norm(Acl);
-    const T    band = discrete ? on_boundary_band<TimeDomain::discrete, NX>(bal_norm) : on_boundary_band<TimeDomain::continuous, NX>(bal_norm);
+    const T band = stability_band(Acl, domain_of(Ts));
     for (size_t i = 0; i < NX; ++i) {
-        const T margin = discrete ? (T{1} - out.e[i].abs()) : -out.e[i].real(); // distance inside the boundary
+        const T margin = stability_margin(out.e[i], domain_of(Ts));
         if (!damp::isfinite(margin) || !(margin > band)) {
             return set_status(out, DesignStatus::not_stabilizable);
         }
