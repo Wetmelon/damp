@@ -222,6 +222,17 @@ struct ExplicitSizes {
     static constexpr size_t   NL = NU + NS; ///< The first move, then the slack
 };
 
+/** @brief Whether the range @p Range is an ExplicitRange sized on the MPC design of type @p R: what design::explicit_mpc's refusal reads. */
+template<typename Range, typename R>
+inline constexpr bool explicit_range_sized = [] {
+    if constexpr (explicit_mpc_spec::takes<Range>) {
+        using Z = ExplicitSizes<R>;
+        return Range::states == Z::NXL && Range::inputs == Z::NU && Range::disturbances == Z::NDM && Range::references == Z::NREF;
+    } else {
+        return false;
+    }
+}();
+
 /**
  * @brief The QP of an MPC design @p res as design::detail::explore_regions takes it: its gradient and
  *        bounds affine in θ = [x; u_prev; d; y_ref], scaled to s ∈ [−1, 1] over the box @p lo … @p hi
@@ -475,14 +486,17 @@ template<size_t NR_max, size_t NF_max, typename Art, typename Observer, typename
     using Regions = PiecewiseAffineLaw<Z::NTH, Z::NL, NR_max, NF_max, T>;
     using Out = ExplicitMPCResult<R, Regions>;
     static_assert(detail::explicit_mpc_spec::check<Range>());
-    Out out{.mpc = res};
+    constexpr bool kSized = detail::explicit_range_sized<Range, R>;
+    Out            out{.mpc = res};
     if constexpr (detail::explicit_mpc_spec::takes<Range>) {
         static_assert(
-            Range::states == Z::NXL && Range::inputs == Z::NU && Range::disturbances == Z::NDM && Range::references == Z::NREF,
+            kSized,
             "ExplicitRange is sized on the design: .state one entry per state of the law's model (with an InputDelay on the measured state, its delay "
             "states after the plant's), .input one per input, .disturbance one per channel [d̂; d] (left out without one), .reference one per output the "
             "target holds (left out on a regulator)."
         );
+    }
+    if constexpr (kSized) {
         if (!res.success) {
             out.status = res.status;
             return out;
