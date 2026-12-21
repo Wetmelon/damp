@@ -91,6 +91,19 @@ tup.rule(
 )
 
 -- ---------------------------------------------------------------------------
+-- Refusals (#108): each case in refusals/ is one misuse a design refuses at compile time. It must
+-- fail to compile with the text its first line names, and compile with -DFIXED, the misuse
+-- corrected (tools/refusal_check.sh). Syntax only, a case per rule: a few seconds in parallel.
+-- make clang-tests runs them with clang too (clang-tests/Tupfile.lua).
+-- ---------------------------------------------------------------------------
+
+tup.foreach_rule(
+    { 'refusals/*.cpp', extra_inputs = { '../tools/refusal_check.sh' } },
+    'sh ../tools/refusal_check.sh "' .. CXX .. '" %o %f ' .. CXXFLAGS .. ' -I../inc',
+    'build/refusals/%B.ok'
+)
+
+-- ---------------------------------------------------------------------------
 -- Asm dumps (arm-none-eabi, Cortex-M7) — cycle inspection via cycle_guesser.py
 -- Skipped (and passing) without arm-none-eabi-g++ on PATH: tools/arm_asm_dump.sh.
 -- ---------------------------------------------------------------------------

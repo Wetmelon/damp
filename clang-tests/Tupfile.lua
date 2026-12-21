@@ -18,3 +18,11 @@ end
 
 tup.include('../tests/runners.lua')
 test_runners('..', 'sh ../tools/clang_cxx.sh '..CXX..' %o', CLANG_CXXFLAGS_TEST..' -ffast-math', CLANG_TEST_CXXFLAGS, CLANG_WARNINGS, 'build')
+
+-- The refusal cases (checks/Tupfile.lua) with clang: each misuse refused with its message, and its
+-- -DFIXED twin compiled. Skipped (and passing) without clang++ 19+ on PATH, as the runners are.
+tup.foreach_rule(
+    { '../checks/refusals/*.cpp', extra_inputs = { '../tools/refusal_check.sh', '../tools/clang_cxx.sh' } },
+    'sh ../tools/refusal_check.sh --clang '..CXX..' %o %f '..CLANG_CXXFLAGS..CLANG_TEST_CXXFLAGS..' -I../inc',
+    'build/refusals/%B.ok'
+)

@@ -52,7 +52,7 @@ def main():
         ("tup", None, "every build", ""),
         (cxx, at_least(19, 0) if "clang" in cxx else at_least(13, 3), "every build", "COMPILER_PATH or CONFIG_CXX"),
         ("clang-format", None, "make format, which make starts with", ""),
-        ("clang++", at_least(19, 0), "clang-tests, the flag matrix, the -flto builds, the sketches' constexpr budget, the estimate fence", ""),
+        ("clang++", at_least(19, 0), "clang-tests (the refusal cases too), the flag matrix, the -flto builds, the sketches' constexpr budget, the estimate fence", ""),
         (cfg.get("GCC_FLOOR", "g++-13"), exactly("13.3"), "the g++ floor", "GCC_FLOOR"),
         ("arm-none-eabi-g++", exactly(table["gcc"]), "the codegen budget on GCC, pay for use, the estimate fence, the asm dumps", ""),
         (cfg.get("CODEGEN_CLANG19", "clang++-19"), exactly(table["clang19"]), "the codegen budget on clang 19", "CODEGEN_CLANG19"),

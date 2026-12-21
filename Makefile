@@ -172,6 +172,7 @@ CLANG_RUNNERS = clang-tests/build/test_runner.exe clang-tests/build/test_damp_ba
 clang-tests:
 	@$(TUP) clang-tests
 	@$(call run_each,$(CLANG_RUNNERS))
+	$(call report_skips,"the refusal cases on clang:clang-tests/build/refusals/*.ok")
 
 # The filters' suites with -flto (release-checks/lto/Tupfile.lua).
 lto-check:
