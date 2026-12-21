@@ -36,7 +36,7 @@ Piecewise linear in `p` between neighbouring grid points, and clamped outside th
 | --- | --- | --- |
 | `design::pid` | `PIDGains`: Kp, Ki, Kd, Tf, b, c, and the tracking time | Ts, the limits, the operating point, the handover |
 | LQ laws on the measured state (LQR, LQI) | K, and the target's maps from y_ref and d | Ts, the limits, the integrated outputs and their feedthrough, the tracking time, the pairing |
-| `design::kalman`, `design::observer` (step 4) | the model A, B, C, D and the gain | Ts, the noise model's structure |
+| `design::kalman`, `design::observer` (not yet) | the model A, B, C, D and the gain | Ts, the noise model's structure |
 
 An interpolated LQR or Kalman gain between grid points is not the optimal gain there; the grid's spacing sets how far from it the law runs. That is the price every gain-scheduling scheme pays, and a denser grid is the remedy.
 
@@ -59,7 +59,7 @@ Limits, `track`, `back_calculate`, and the operating point are the live law's, s
 ### Not yet
 
 - A table about different operating points. A PID could interpolate u_op and y_op and shift its I term by −Δu_op; an LQ law's target offset depends on its maps and its point together. Both are refused for now: the PID's with `not_schedulable`, the LQ law's about any point at compile time.
-- LQ laws with a filter (LQG, LQGI) wait for the filters' tables (step 4), and a demand limit for a comparison of its caps (`not_schedulable` for now).
+- LQ laws with a filter (LQG, LQGI) wait for the filters' tables, not done yet, and a demand limit for a comparison of its caps (`not_schedulable` for now).
 - More than one scheduling variable (a grid over speed and load). The table and the blend generalize to a tensor grid, bilinear on each cell; not needed by the motivating cases.
 
 ## Survey
