@@ -47,6 +47,7 @@ enum class PidSlot : uint8_t {
     pid_derivative_gains,  ///< PIDGainSet's derivative gains (a P or a PI)
     pid_integral,          ///< PIDController's integral term (a P or a PD)
     pid_derivative,        ///< PIDController's derivative term (a P or a PI)
+    pid_last_reference,    ///< PIDDerivative's last reference (a structure that fixes c at 1 or 0)
     pid_period,            ///< PIDController's last period (no back-calculation to charge it)
     pid_point,             ///< PIDGainSet's operating point (a design about none)
     pid_fade,              ///< PIDGainSet's handover fade (a design without a Handover)
@@ -246,11 +247,13 @@ struct PIDIntegral {
 };
 
 /** @brief A PIDController's derivative memory (absent on a P or a PI). */
-template<typename T>
+template<typename T, typename LastReference = T>
 struct PIDDerivative {
     T    prev_x{T{0}}; ///< Previous c·r − y
     T    value{T{0}};  ///< The filtered derivative term D
     bool first{true};  ///< The next tick seeds prev_x (no derivative kick)
+
+    [[no_unique_address]] LastReference prev_r{}; ///< Previous r, which a new c moves prev_x by: none where c is fixed
 };
 
 /** @brief A setpoint weight as a PID law's structure holds it: a member, or fixed by the design at an exact 1 or 0. */
@@ -949,10 +952,14 @@ class PIDController {
     static constexpr bool kPoint = kS.point;                                  ///< The law works about an operating point
     static constexpr bool kHO = kS.handover;                                  ///< The command after a track fades from the input tracked
 
+    /** @brief Whether the setpoint weight c is a member: a retune can change it. */
+    static constexpr bool kWeightHeld = kD && kS.c == detail::PIDWeight::held;
+
     // the parts' types: each empty where the law has no such part
-    using Command = detail::SisoCommand<T, kS.siso, Fixed>;                                     ///< The command's limits held, and its record
-    using Deriv = detail::maybe<kD, detail::PIDDerivative<T>, detail::PidSlot::pid_derivative>; ///< The derivative term, where the mode has one
-    using Period = detail::maybe<kTracking, T, detail::PidSlot::pid_period>;                    ///< The last tick's period, where back-calculation charges it
+    using LastReference = detail::maybe<kWeightHeld, T, detail::PidSlot::pid_last_reference>;                  ///< The derivative's last reference, where c is a member
+    using Command = detail::SisoCommand<T, kS.siso, Fixed>;                                                    ///< The command's limits held, and its record
+    using Deriv = detail::maybe<kD, detail::PIDDerivative<T, LastReference>, detail::PidSlot::pid_derivative>; ///< The derivative term, where the mode has one
+    using Period = detail::maybe<kTracking, T, detail::PidSlot::pid_period>;                                   ///< The last tick's period, where back-calculation charges it
 
     /** @brief The integral term, where the mode has one. */
     using Integral = detail::maybe<
@@ -1071,6 +1078,9 @@ public:
             d_.prev_x = static_cast<T>(o.d_.prev_x);
             d_.value = static_cast<T>(o.d_.value);
             d_.first = o.d_.first;
+            if constexpr (kWeightHeld && From::kWeightHeld) {
+                d_.prev_r = static_cast<T>(o.d_.prev_r);
+            }
         }
     }
 
@@ -1247,9 +1257,7 @@ public:
             i_.base = T{0};
         }
         if constexpr (kD) {
-            d_.prev_x = T{0};
-            d_.value = T{0};
-            d_.first = true;
+            d_ = Deriv{};
         }
         rest();
         set_period(T{0});
@@ -1347,7 +1355,8 @@ public:
     /**
      * @brief Installs another design of `design::pid`, in any scalar: its gains, and its operating point and handover where the law has them.
      *
-     * The limits, the integral, and the last command stay, so the command does not jump. A law that is
+     * The limits, the integral, and the last command stay, so the command does not jump; a design about
+     * another operating point moves it by the difference of their u, as `set_operating_point` does. A law that is
      * not `valid()`, such as one default-constructed, starts as one built from the design, with its
      * limits and its sample period. A relay test's design goes in this way:
      * @code
@@ -1372,10 +1381,8 @@ public:
             return false;
         }
         if constexpr (kPoint) {
-            k_.set.point = detail::pid_point_of<GainSet, T>(design);
-            if constexpr (kIntegralLimitHeld) {
-                hold_integral(i_.lim); // the limits stay where they are: the box less the new u_op, as set_operating_point forms it
-            }
+            const auto to = detail::pid_point_of<GainSet, T>(design);
+            move_point(to.u, to.y);
         }
         if constexpr (kHO) {
             k_.set.fade = detail::pid_fade_of<GainSet, T>(design);
@@ -1406,8 +1413,8 @@ public:
      *
      * @p op is the plant's point, as every runtime's `set_operating_point` takes it: the law reads
      * its `.u`, 0 when left out, and its `.y`, which it needs, and not its `.x`. The integral, the
-     * derivative's memory, and the limits stay where they are. Refused (false, nothing changed) for
-     * an entry that is not finite. Absent on a `constexpr` design's `Law<kRes, T>`, whose point is a
+     * derivative, and the limits stay where they are, so at rest the command moves by the difference of
+     * the points' u. Refused (false, nothing changed) for an entry that is not finite. Absent on a `constexpr` design's `Law<kRes, T>`, whose point is a
      * constant of the type, and on a law whose design took no point.
      *
      * @note One context owns a law: call this between ticks, from the context that runs them
@@ -1421,15 +1428,11 @@ public:
         if (!detail::point_finite(op)) {
             return false;
         }
+        T u{0};
         if constexpr (GU == 1) {
-            k_.set.point.u = static_cast<T>(op.u(0));
-        } else {
-            k_.set.point.u = T{0};
+            u = static_cast<T>(op.u(0));
         }
-        if constexpr (kIntegralLimitHeld) {
-            hold_integral(i_.lim); // the limits stay where they are: the box less the new u_op, formed from them
-        }
-        k_.set.point.y = static_cast<T>(op.y(0));
+        move_point(u, static_cast<T>(op.y(0)));
         return true;
     }
 
@@ -1450,6 +1453,9 @@ private:
             auto next = *set;
             next.point = k_->point; // the point and the fade are the design's, not the gains'
             next.fade = k_->fade;
+            if constexpr (kWeightHeld) {
+                d_.prev_x = d_.prev_x + ((next.d.c - k_->d.c) * d_.prev_r); // the last c·r − y at the new c: a retune is no step to differentiate
+            }
             k_.set = next;
         }
         return true;
@@ -1581,6 +1587,9 @@ private:
             d_.value = k.b * (x - d_.prev_x); // no pole: D is this tick's alone, held for d_term()
         }
         d_.prev_x = x;
+        if constexpr (kWeightHeld) {
+            d_.prev_r = r;
+        }
     }
 
     /**
@@ -1718,6 +1727,27 @@ private:
     }
 
     // ---- the operating point ------------------------------------------------------------
+
+    /**
+     * @brief Works about (@p u, @p y) from the next tick on, the limits where they are, and the last c·r − y and
+     *        reference re-read about the new y_op, so the derivative sees no step
+     */
+    constexpr void move_point(T u, T y)
+        requires(kPoint && kHeld)
+    {
+        if constexpr (kD) {
+            const T dy = detail::formed(y - k_->point.y);
+            d_.prev_x = d_.prev_x + ((T{1} - detail::pid_weight_value<kS.c, T>(k_->d.c)) * dy); // c·(r − y_op) − (y − y_op): 1 − c per unit of y_op
+            if constexpr (kWeightHeld) {
+                d_.prev_r = d_.prev_r - dy;
+            }
+        }
+        k_.set.point.u = u;
+        k_.set.point.y = y;
+        if constexpr (kIntegralLimitHeld) {
+            hold_integral(i_.lim); // the box less the new u_op, formed from the limits
+        }
+    }
 
     /** @brief The command's record at rest: the first move is from u_op about an operating point, from 0 without one. */
     constexpr void rest() {

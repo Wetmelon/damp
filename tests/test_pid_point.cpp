@@ -234,6 +234,39 @@ TEST_SUITE("PID about an operating point") {
         CHECK(tunable.operating_point().y(0) == 4096.0f); // the gains, not the point
     }
 
+    TEST_CASE_TEMPLATE("Moving the point or the setpoint weight c at rest is no step to the derivative", T, float, double) {
+        const auto at = [](double y_op, double c) {
+            return damp::as<T>(design::pid(
+                kHeat, kTs, design::LoopShape{.wc = 4.0}, design::DerivativeFilter{.Tf = 0.02}, design::SetpointWeights{.b = 1.0, .c = c},
+                design::OperatingPoint{.x = {y_op}, .u = {2.0}, .y = {y_op}}
+            ));
+        };
+        const T    r{3};
+        const auto rested = [&] {
+            PIDController law{at(3.0, 0.0)};
+            REQUIRE(law.valid());
+            REQUIRE(law.gains().Kd > T{0});
+            for (int k = 0; k < 50; ++k) {
+                static_cast<void>(law.step(r, r));
+            }
+            return law;
+        };
+        auto moved = rested();
+        REQUIRE(moved.set_operating_point(design::OperatingPoint{.x = {}, .u = {2.0}, .y = {3.5}}));
+        auto weighted = rested();
+        auto g = weighted.gains();
+        g.c = T{1};
+        REQUIRE(weighted.set_gains(g));
+        auto redesigned = rested();
+        REQUIRE(redesigned.set_gains(at(3.5, 0.5)));
+        for (auto* law : {&moved, &weighted, &redesigned}) {
+            for (int k = 0; k < 3; ++k) {
+                CHECK(static_cast<double>(law->step(r, r)) == doctest::Approx(2.0).epsilon(1e-5));
+                CHECK(std::abs(static_cast<double>(law->d_term())) < 1e-4);
+            }
+        }
+    }
+
     TEST_CASE_TEMPLATE("set_gains(res) of a redesign at another point keeps the integral's limits absolute, as set_operating_point does", T, float, double) {
         const auto at = [](double u_op) {
             return design::pid(

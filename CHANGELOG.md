@@ -44,6 +44,7 @@ and [known limitations](docs/known_limitations.md)).
 - `RLS` in float, and the plant estimators on it, keeps learning after a long rest: it carries a square root of its covariance, which stays positive where the covariance itself lost its sign and the estimate ran away. `state()` now returns a copy.
 - `design::pll` and a PLL's `set_gains` refuse a phase loop that is unstable at `Ts` (ωn·Ts of 0.83 or more at ζ = 1) with `not_stabilizable`, as `design::encoder_tracker` does.
 - `FrequencyResponseEstimator` takes the operating point out of its measurement at every frequency: where a block did not hold whole samples per period, an offset of 10 times the excitation read a magnitude 50 % high.
+- Moving a PID's operating point, or its setpoint weight `c`, gives no derivative kick with `c` other than 1.
 - `set_operating_point` on a filter (`FixedGainObserver`, `KalmanFilter`, `MHE`) or a law on one keeps the estimate where it was in float under fast-math, where it rounded it at the point's resolution, up to 2.4e-4 at a point of 4096.
 - An LQ law built from a design whose filter has a matrix entry that is not finite is not `valid()`, as its filter is not; it used to run on that filter.
 
