@@ -352,6 +352,50 @@ Check the readings, not the command. Under `-ffast-math` a clamp can turn a NaN 
 
 A state filter's `update()` skips a reading that is not finite by itself: the estimate keeps its prediction for that tick, and `last_status()` returns `UpdateStatus::refused`. The orientation filters and `InsNavigator` predict on a reading, the gyro's or the IMU's. If it or its `dt` is not finite, the estimate stays where it was, and `last_status()` is `refused` too.
 
+## A design report for review
+
+A `constexpr` design folds into the firmware as constants, so a changed gain is a changed binary with no changed line a reviewer reads. A design report puts those numbers in a file under review. The product lists the laws it deploys in one host program built beside its SIL, a call each, and commits the program's output:
+
+```cpp
+#include "damp/workbench.hpp"
+
+int main(int argc, char** argv) {
+    std::ostringstream report;
+    bool ok = analysis::write_report<float>(report, "balance", lqg, upright, design::Require{.phase_margin = 30, .gain_margin_db = 3});
+    ok = analysis::write_report<float>(report, "notch", kNotch) && ok;
+    if (argc > 1 && std::string_view(argv[1]) == "--write") {
+        std::ofstream("product_report.txt", std::ios::binary) << report.str();
+        return ok ? 0 : 1;
+    }
+    return (analysis::matches_golden(report.str(), "product_report.txt", std::cerr) && ok) ? 0 : 1;
+}
+```
+
+Run it in the build. A change of a design fails it until the committed copy is rewritten with `--write`, and that file's diff is the review. [`examples/control/cart_pole/cart_pole_report.cpp`](../examples/control/cart_pole/cart_pole_report.cpp) is the whole program, and `make reports` rewrites its [`cart_pole_report.txt`](../examples/control/cart_pole/cart_pole_report.txt).
+
+For each law the report gives:
+
+- the design's family and kind (`design::state_feedback, LQG`), its status, its sample time, and its sizes;
+- its values as the `Law` holds them, in the scalar it deploys in: a PID's gains, an LQ law's `K` and its target's maps, a filter's model with `L` and `M`, an MPC's QP sizes, iteration budget, and unconstrained law, a filter's coefficients, and each grid point of a schedule;
+- its limits and its operating point;
+- given the plant, for a linear law: the closed loop's poles on that plant at the law's period, and the margins of `design::loop_margins`. Without one, a filter's or an estimator's own poles;
+- a `PASS` or `FAIL` line per check: the design succeeded, the poles are inside the unit circle, the margins meet the `design::Require` given to the report, and the margins a design given a `Require` carries agree with the report's. The report recomputes each check from the plant rather than reading it from the result, and returns false when one fails.
+
+A deployed value is written with as many digits as read back to the same `float` or `double` (`%.9g`, `%.17g`): exact, and readable in a diff, where a hex-float would be exact but not readable. A pole or a margin is written to six digits, since the host computes it at run time and may round its last bits differently. A family the report does not name yet still gets its status, its sample time, and its checksum.
+
+### The checksum
+
+`damp::law_crc<float>(kRes)` is the CRC-32 (zlib's) of the design's values in `float`, every number of the result, each in little-endian order, so a big-endian target gets the same value. The report prints it, and the firmware computes the same constant from the same design:
+
+```cpp
+static constexpr uint32_t law_checksum = law_crc<float>(lqg); // log it at boot
+static_assert(law_checksum == 0xB981F119U);                   // or pin the reviewed value: a changed gain fails the build
+```
+
+Either way, the binary on the bench names the design a review signed off. The checksum is computed from the design, not read back from flash, so it doesn't check the memory the constants sit in. `law_crc`'s reference page lists the bytes it covers.
+
+MATLAB®'s Simulink Report Generator writes a model's parameters to a document, and the IEC Certification Kit checks a model's checksum against its generated code. Here the design and the firmware are the same source, so the report and the checksum stand in for both.
+
 ## Recommended habits
 
 | Habit | What it does |

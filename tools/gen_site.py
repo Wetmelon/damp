@@ -108,6 +108,7 @@ BLOCKS: dict[str, list[str]] = {
     "Thermistors": ["toolbox/thermistor.hpp"],
     "Bounds": ["toolbox/bounds.hpp"],
     "Holds": ["holds.hpp"],
+    "Design reports and checksums": ["analysis/design_report.hpp", "law_crc.hpp"],
     "LQ shape": ["controllers/lq_shape.hpp"],
     "Observer shape": ["estimation/observer_shape.hpp"],
     "MPC shape": ["controllers/mpc_shape.hpp"],
@@ -174,7 +175,7 @@ FUNCTIONS_FIRST: dict[str, list[str]] = {
 }
 NAVIGATION_BLOCKS = ["Navigation frames, alignment, and geodetic coordinates", "Strapdown mechanization"]
 MODEL_BLOCKS = {"LTI models": ["Conversions and connections", "Discretization", "Realizations and zeros"], "Nonlinear models": ["Dynamics, measurements, and friction"], "Model checks and reduction": ["Stability tests"]}  # the blocks of each Models topic
-CONTROL_BLOCKS = {"Laws and limits": ["Bounds", "Holds", "Concepts: laws and estimators"], "State feedback (MIMO)": ["LQ shape"], "MPC": ["MPC shape", "QP results and bounds"], "Nonlinear": ["Safety filters"]}  # the types and functions a control topic's runtimes tick with
+CONTROL_BLOCKS = {"Laws and limits": ["Bounds", "Holds", "Design reports and checksums", "Concepts: laws and estimators"], "State feedback (MIMO)": ["LQ shape"], "MPC": ["MPC shape", "QP results and bounds"], "Nonlinear": ["Safety filters"]}  # the types and functions a control topic's runtimes tick with
 ESTIMATION_BLOCKS = {"Kalman filters and observers": ["Observer shape", "MHE shape"]}  # the types an estimation topic's runtimes are spelled with
 HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Noise and quantization", "Recording, export, and sweeps", "Integrators and cached ZOH"]
 MATH_BLOCKS = ["Riccati and Lyapunov equations", "Sparse and constant matrices", "Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
@@ -326,7 +327,7 @@ TOPIC_ORDER = {
     "LTI models": ["StateSpace", "TransferFunction", "ZPK", "Conversions and connections", "Discretization", "Realizations and zeros"],
     "Nonlinear models": ["Dynamics, measurements, and friction", "LuGre", "trim", "linearize"],
     "Model checks and reduction": ["Stability tests", "minreal", "balanced_reduction", "eliminate_states"],
-    "Laws and limits": ["Law", "schedule", "Scheduled", "Holds", "Bounds", "loop_margins", "Concepts: laws and estimators"],
+    "Laws and limits": ["Law", "schedule", "Scheduled", "Holds", "Bounds", "loop_margins", "Design reports and checksums", "Concepts: laws and estimators"],
     "Embedded toolbox": ["Analog inputs and operator controls", "Scaling", "Lookup tables", "Thermistors", "Signal conditioning", "Edges, latches, and timers",
                          "Actuators", "IEC 61131-3 blocks", "Encoder decoding", "Trajectory types"],
 }

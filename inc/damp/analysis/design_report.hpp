@@ -29,6 +29,11 @@ namespace damp::analysis {
 
 namespace detail {
 
+// The shared internals the report reads: an LQ design's kind, a law closed on its plant, and the checksum with its byte count.
+using ::damp::detail::closed_on;
+using ::damp::detail::law_crc_of;
+using ::damp::detail::lq_design_of;
+
 // ---- numbers ---------------------------------------------------------------------------
 
 /**
@@ -173,7 +178,7 @@ concept ScheduleReport = requires(const R& r) {
 
 /** @brief An LQ law's result. */
 template<typename R>
-concept LqReport = requires { typename damp::detail::lq_design_of<R>::Scalar; };
+concept LqReport = requires { typename lq_design_of<R>::Scalar; };
 
 /** @brief A linear law's result, which closes a loop on a plant (design::loop_margins takes it). */
 template<typename R>
@@ -183,7 +188,7 @@ concept LoopReport = requires(const R& r) { r.to_state_space(); } && (design::de
 template<typename R>
 [[nodiscard]] std::string family(const R& /*res*/) {
     if constexpr (LqReport<R>) {
-        constexpr auto kind = damp::detail::lq_design_of<R>::kind;
+        constexpr auto        kind = lq_design_of<R>::kind;
         constexpr const char* names[] = {"LQR", "LQI", "LQG", "LQGI"};
         return std::string("design::state_feedback, ") + names[static_cast<size_t>(kind)];
     } else if constexpr (MpcReport<R>) {
@@ -321,7 +326,7 @@ template<typename R, size_t NX, size_t NU, size_t NY, typename T, size_t NW, siz
     constexpr size_t NZ = NB - NR;
     const auto       readings = design::detail::loop_readings<R, NZ>(StateSpace<NX, NU, NY, T>{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts});
     if (mat::all_of(readings.F, [](T v) { return v == T{0}; })) {
-        return sorted_eigenvalues(damp::detail::closed_on<NR>(sys.A, sys.B, readings.S, law).A);
+        return sorted_eigenvalues(closed_on<NR>(sys.A, sys.B, readings.S, law).A);
     }
     Matrix<NX + NU, NX + NU, T> A{};
     Matrix<NX + NU, NU, T>      B{};
@@ -331,7 +336,7 @@ template<typename R, size_t NX, size_t NU, size_t NY, typename T, size_t NW, siz
     mat::block<NU, NU>(B, NX, 0) = Matrix<NU, NU, T>::identity();
     mat::block<NZ, NX>(S, 0, 0) = readings.S;
     mat::block<NZ, NU>(S, 0, NX) = readings.F;
-    return sorted_eigenvalues(damp::detail::closed_on<NR>(A, B, S, law).A);
+    return sorted_eigenvalues(closed_on<NR>(A, B, S, law).A);
 }
 
 /**
@@ -385,7 +390,7 @@ inline bool stable_poles(std::ostream& os, const std::string& indent, std::strin
 
 /** @brief The checks' lines, and whether every one passed. */
 struct Checks {
-    std::vector<std::string> lines{}; ///< One line per check, PASS or FAIL and what it checked
+    std::vector<std::string> lines{};      ///< One line per check, PASS or FAIL and what it checked
     bool                     passed{true}; ///< Every check passed
 
     /** @brief Records one check. */
@@ -411,7 +416,7 @@ void margins(std::ostream& os, const std::string& indent, const design::LoopMarg
 /** @brief The Require @p req in words, the fields it asks for. */
 inline std::string required(const design::Require& req) {
     std::string out;
-    const auto ask = [&](bool asked, const std::string& s) {
+    const auto  ask = [&](bool asked, const std::string& s) {
         if (asked) {
             out += (out.empty() ? "" : ", ") + s;
         }
@@ -448,8 +453,8 @@ void loop(std::ostream& os, const std::string& indent, Checks& checks, const R& 
         const auto& carried = res.margins;
         const auto  near = [](double a, double b) { return std::abs(a - b) <= 1e-6 * std::max({std::abs(a), std::abs(b), 1e-300}); };
         const bool  same = carried.success == m.success && near(carried.phase_margin, m.phase_margin) && near(carried.gain_margin_db, m.gain_margin_db)
-                       && near(carried.gain_reduction_margin_db, m.gain_reduction_margin_db) && near(carried.delay_margin, m.delay_margin) && near(carried.Ms, m.Ms)
-                       && near(carried.disk_margin, m.disk_margin);
+                        && near(carried.gain_reduction_margin_db, m.gain_reduction_margin_db) && near(carried.delay_margin, m.delay_margin) && near(carried.Ms, m.Ms)
+                        && near(carried.disk_margin, m.disk_margin);
         checks.add(same, "margins the design carries (its Require) agree with these, to a part in a million");
     }
 }
@@ -484,7 +489,7 @@ template<typename R>
 void sizes(std::ostream& os, const std::string& indent, const R& /*r*/) {
     if constexpr (LqReport<R>) {
         os << indent << "sizes: states " << R::kStates << ", inputs " << R::kInputs << ", references " << R::kReferences << ", input delay states per input "
-           << R::kInputDelays << ", integrators " << damp::detail::lq_design_of<R>::shape.ni << (R::kEstimated ? ", the state estimated by a filter" : ", the state measured")
+           << R::kInputDelays << ", integrators " << lq_design_of<R>::shape.ni << (R::kEstimated ? ", the state estimated by a filter" : ", the state measured")
            << '\n';
     } else if constexpr (ObserverReport<R>) {
         os << indent << "sizes: states " << R::NX << " (disturbances " << R::ND << "), inputs " << R::NU << ", readings " << R::NY << '\n';
@@ -499,7 +504,7 @@ template<typename T, typename R, typename... Rest>
 void write_one(std::ostream& os, const std::string& indent, Checks& checks, const R& res, const Rest&... rest) {
     const auto deployed = damp::as<T>(res);
     using D = damp::remove_cvref_t<decltype(deployed)>;
-    const auto crc = damp::detail::law_crc_of<T>(res);
+    const auto crc = law_crc_of<T>(res);
     char       hex[16]{};
     std::snprintf(hex, sizeof(hex), "0x%08X", static_cast<unsigned>(crc.value()));
 
@@ -526,7 +531,8 @@ void write_one(std::ostream& os, const std::string& indent, Checks& checks, cons
         std::ostringstream lim;
         limits(lim, indent + "  ", deployed.limits);
         if (!lim.str().empty()) {
-            os << indent << "limits:\n" << lim.str();
+            os << indent << "limits:\n"
+               << lim.str();
         }
     }
     if constexpr (requires { deployed.operating_point; }) {
