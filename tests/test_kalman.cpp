@@ -75,6 +75,18 @@ TEST_CASE("KalmanFilter from KalmanResult + fused step()") {
     CHECK(x[0] < 1.5);
 }
 
+TEST_CASE("A KalmanFilter copied with its type deduced is the filter it copies, its scalar and its store") {
+    static constexpr auto res = design::kalman(StateSpace{.A = Matrix{{0.9}}, .B = Matrix{{0.1}}, .C = Matrix{{1.0}}, .Ts = 0.1}, design::KalmanNoise{.Q = 1e-3, .R = 1e-2});
+    const auto            same = [](const auto& kf) {
+        KalmanFilter copy = kf; // it was a float filter whatever kf was
+        KalmanFilter braced{kf};
+        static_assert(is_same_v<decltype(copy), remove_cvref_t<decltype(kf)>> && is_same_v<decltype(braced), decltype(copy)>);
+        CHECK(copy.state() == kf.state());
+    };
+    same(KalmanFilter{res});
+    same(KalmanFilter{res.as<float>()});
+}
+
 TEST_CASE("FixedGainObserver runs design::kalman's fixed gain M; set_gains and reset") {
     StateSpace<1, 1, 1, double, 1, 1> sys{};
     sys.A(0, 0) = 0.9;

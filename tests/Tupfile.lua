@@ -83,7 +83,7 @@ if HOST_X86 then
     local v3_sources = {
         'test_delayed_law.cpp', 'test_fixed_gain_observer.cpp', 'test_lqgi.cpp', 'test_lqg_offset_free.cpp', 'test_operating_point_design.cpp', 'test_operating_point_qp.cpp',
         'test_operating_point_mhe.cpp', 'test_operating_point_inverse.cpp',
-        'test_kalman.cpp', 'test_sqrt_kalman.cpp', 'test_kalman_estimator.cpp', 'test_ekf.cpp', 'test_ukf.cpp', 'test_discrete_model.cpp', 'test_kalman_gate.cpp',
+        'test_kalman.cpp', 'test_sqrt_kalman.cpp', 'test_kalman_estimator.cpp', 'test_ekf.cpp', 'test_ukf.cpp', 'test_discrete_model.cpp', 'test_kalman_gate.cpp', 'test_kalman_time_varying.cpp',
         'test_eso.cpp', 'test_adrc.cpp', 'test_mhe.cpp', 'test_mhe_arrival.cpp', 'test_eskf.cpp', 'test_sensor_fusion.cpp', 'test_ins_eskf.cpp',
         'test_pll.cpp', 'test_sogi.cpp', 'test_encoder.cpp', 'test_differentiator.cpp', 'test_turns.cpp', 'test_rls.cpp', 'test_parameter_estimation.cpp',
     }

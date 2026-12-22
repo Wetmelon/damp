@@ -9,6 +9,7 @@ Which to use depends on the plant and its readings:
 | A linear plant, readings at a fixed rate, and their noise | [`design::kalman`](design.kalman.html), run as a [`FixedGainObserver`](runtime.FixedGainObserver.html): a constant gain |
 | The same plant, with error poles to place or a gain you have | [`design::observer`](design.observer.html) with `ObserverPoles` or an `ObserverGain` |
 | A reading whose noise or C changes, sensors at their own rates, or an uncertain start | The same Kalman design, run as a [`KalmanFilter`](runtime.KalmanFilter.html), which propagates the covariance each tick |
+| A linear plant whose A changes at run time | `KalmanFilter`, with each period's transition: `predict(u, Phi)` |
 | A nonlinear plant near one operating point | `design::kalman` on its [`design::linearize`](design.linearize.html) |
 | A nonlinear plant far from any one point | [`ExtendedKalmanFilter`](runtime.ExtendedKalmanFilter.html), which linearizes at the estimate, or [`UnscentedKalmanFilter`](runtime.UnscentedKalmanFilter.html), which needs no Jacobian, on your model as a callable |
 | A state you integrate yourself, such as a quaternion, and its small error to estimate | [`ErrorStateKalmanFilter`](runtime.ErrorStateKalmanFilter.html). For an attitude or a position from an IMU, the filters of [Attitude and navigation](topic.attitude-and-navigation.html) already do it |

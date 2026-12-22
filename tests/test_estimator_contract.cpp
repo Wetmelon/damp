@@ -40,6 +40,10 @@
  * MHE, and an MPC take no set_gains(res); the LQ laws and an MPC have no copy in another scalar or
  * onto ::Dense, and an MHE none in another scalar, so their conversion is the design's `.as<T>()`.
  *
+ * The KalmanFilter runs once more as a time-varying filter, each predict given the period's own Φ on
+ * every state of the filter: the same properties, and a Φ with a NaN refused as a reading is. Its
+ * table has no point, about which that predict is absent.
+ *
  * No store's flags are spelled here: every type is deduced from its design (`Law<kRes, T>`,
  * `::Tunable`, `::Dense`, `KalmanFilter kf{res}`).
  *
@@ -149,6 +153,14 @@ constexpr Axes kCovering[] = {
     {true, true, false, false, true},
     {false, false, true, true, false},
     {true, true, true, true, false},
+};
+// A predict with its own Φ is absent about a point: every pair of the other axes.
+constexpr Axes kPointless[] = {
+    {false, false, false, false, false},
+    {false, true, true, false, true},
+    {false, true, false, true, true},
+    {false, false, true, true, false},
+    {false, true, true, true, false},
 };
 // An LQGI has no disturbance model on a plant with one output: its integrator and d̂ would remove
 // the same offset (design::detail::target_design refuses it). Each other axis on in one row and off
@@ -417,6 +429,33 @@ struct Recursive {
     };
 };
 
+/** @brief A filter that takes a period's own transition @p Phi. */
+template<typename E, typename Phi>
+concept TakesTransition = requires(E& e, const Phi& phi) { e.predict({}, phi); };
+
+/** @brief The recursive KalmanFilter ticked with a period's own Φ: the cart with a drag that changes every tick. */
+struct TimeVarying {
+    template<Axes A>
+    struct Case : Recursive::Case<A> {
+        using Base = Recursive::Case<A>;
+        static_assert(!A.point);
+        /** @brief Φ of period @p k on every state of the filter: the design's, its speed's row scaled. */
+        template<typename T>
+        static auto transition(int k) {
+            auto    Phi = damp::as<T>(kKalman<A>.sys.A);
+            const T decay = handed_over(static_cast<T>(1.0 - (0.02 * static_cast<double>(k % 3))));
+            for (size_t j = 0; j < Phi.cols(); ++j) {
+                Phi(1, j) *= decay;
+            }
+            return Phi;
+        }
+        using Phi = decltype(transition<float>(0));
+        static_assert(TakesTransition<typename Base::template Members<float>, Phi> && TakesTransition<typename Base::template Deployed<float>::Recursive, Phi>);
+    };
+};
+static_assert(!TakesTransition<Recursive::Case<Axes{.point = true}>::Members<float>, Matrix<2, 2, float>>);
+static_assert(!TakesTransition<Recursive::Case<Axes{.point = true}>::Deployed<float>::Recursive, Matrix<2, 2, float>>);
+
 /** @brief The MHE of design::mhe: its Law, which is its ::Tunable, and ::Dense. */
 struct Horizon {
     template<Axes A>
@@ -567,7 +606,11 @@ void tick(E& e, int k) {
         e.back_calculate(ColVec{u});
         e.predict();
     } else {
-        e.predict(ColVec{u});
+        if constexpr (requires { C::template transition<T>(k); }) {
+            e.predict(ColVec{u}, C::template transition<T>(k));
+        } else {
+            e.predict(ColVec{u});
+        }
         e.update(ColVec{y});
     }
 }
@@ -657,6 +700,19 @@ void check_start_and_reset(E& e) {
     CHECK(damp::test::within_ulps(estimate_of<T>(e), x)); // read out again: the point added by a second inlined copy
     CHECK(damp::test::within_ulps(disturbance_of<T>(e), d));
     CHECK(e.valid());
+    // And a Φ with a NaN, where the family is ticked with one.
+    if constexpr (requires { C::template transition<T>(0); }) {
+        e.update(ColVec{T{0}});
+        CHECK(e.last_status() == UpdateStatus::ok);
+        const E before = e;
+        auto    Phi = C::template transition<T>(0);
+        Phi(0, 1) = runtime_nan<T>();
+        e.predict(ColVec{T{1}}, Phi);
+        CHECK(e.last_status() == UpdateStatus::refused);
+        CHECK(e.state() == before.state());
+        CHECK(e.covariance_factor() == before.covariance_factor());
+        CHECK(e.valid());
+    }
 }
 
 /** @brief 4: set_operating_point keeps the estimate and the limits absolute; the start stays x̂₀, else is the new point. */
@@ -1249,6 +1305,7 @@ using KalmanObservers = cases_of<Observer<Spec::kalman>, kPairwise>;
 using PlacedObservers = cases_of<Observer<Spec::poles>, kCovering>;
 using GivenObservers = cases_of<Observer<Spec::gain>, kCovering>;
 using KalmanFilters = cases_of<Recursive, kPairwise>;
+using TimeVaryingFilters = cases_of<TimeVarying, kPointless>;
 using KalmanTables = cases_of<Table<Spec::kalman>, kCovering>;
 using PlacedTables = cases_of<Table<Spec::poles>, kCovering>;
 using Horizons = cases_of<Horizon, kPairwise>;
@@ -1278,6 +1335,9 @@ TEST_CASE_TEMPLATE_APPLY(placed_table, PlacedTables);
 
 TEST_CASE_TEMPLATE_DEFINE("The estimator contract: Law<kRes, T>::Recursive and KalmanFilter kf{res}, every pair of options", C, kalman_filter) { check_contract<C>(); }
 TEST_CASE_TEMPLATE_APPLY(kalman_filter, KalmanFilters);
+
+TEST_CASE_TEMPLATE_DEFINE("The estimator contract: the KalmanFilter with a transition of its own each period", C, time_varying_filter) { check_contract<C>(); }
+TEST_CASE_TEMPLATE_APPLY(time_varying_filter, TimeVaryingFilters);
 
 TEST_CASE_TEMPLATE_DEFINE("The estimator contract: the MHE, every pair of options", C, horizon) { check_contract<C>(); }
 TEST_CASE_TEMPLATE_APPLY(horizon, Horizons);

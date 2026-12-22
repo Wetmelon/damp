@@ -64,6 +64,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::MPCBrysonWeights{.y_max, .u_max, .du_max}` weighs a `design::mpc` by the largest acceptable value of each output's error, input, and move, the same design as the `MPCCost` it stands for (#521).
 - A limit's end, and a field of an `OperatingPoint` or a `RestTolerance`, takes a bare number for one input, state, or output: `design::ActuatorLimits{.lower = -24.0, .upper = 24.0}`, `design::OperatingPoint{.x = {1.0, 0.0}, .u = 2.0, .y = 1.0}` (#588).
 - `sim::AdaptiveOptions::t_eval` gives an adaptive solve's state at the times you list, as SciPy's `solve_ivp` does, in place of every step: `sim::adaptive_solve<sim::DP45>(f, x0, {0.0, 10.0}, {.t_eval = {0.0, 1.0, 5.0, 10.0}})` (#541).
+- `KalmanFilter::predict(u, Phi)` takes the transition of each period, dense or on a `PatternMatrix`, with an optional noise and input matrix of the period, so a linear model whose A changes at run time no longer needs an `ExtendedKalmanFilter` (#526).
 
 ### Changed
 
@@ -135,6 +136,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::mhe` gives the same estimate whatever unit each state is in, in float too: with two states whose units were 1e5 apart it was off by several standard deviations, and a soft `StateLimits` lost float's digits on a state in large numbers (#491).
 - `design::mhe` with noise on fewer channels than states runs however small Q/R is, where its QP failed or the design was refused at Q/R = 1e-8, and it now deploys in float, as does one with an `InputDisturbance` on a delayed input (#542).
 - `design::mpc` and `set_limits()` refuse a hard `CoupledLimits` row of inputs alone that no input inside the `ActuatorLimits` meets (`invalid_parameter`, or false), where the design succeeded and every tick's QP was infeasible, pinning the inputs at their limits (#717).
+- A `KalmanFilter` copied with its type deduced, `KalmanFilter b = a;`, keeps the scalar of the filter it copies, where a `double` one became a `float` filter.
 
 ## [0.7.0] — 2026-12-21
 
