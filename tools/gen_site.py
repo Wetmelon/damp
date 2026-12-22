@@ -86,7 +86,7 @@ FAMILIES = {
 NO_OPTIONS = option_table.Listed("")  # the list of a design function that takes no options
 
 # The records a design takes as its plant or its data, not as a spec: they get no spec page.
-DATA_TYPES = {"StateSpace", "TransferFunction", "ZPK", "Matrix", "ColVec", "MPCResult"}
+DATA_TYPES = {"StateSpace", "TransferFunction", "ZPK", "Matrix", "ColVec"}
 # The types every user writes, each with a page of its own at the top of its topic, above its designs: placed under
 # CATEGORIES["runtime"] for the page, and shown as types, not runtimes.
 CORE_TYPES = ["Matrix", "ColVec", "RowVec", "StateSpace", "TransferFunction", "ZPK"]
@@ -163,7 +163,8 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Closed loop": ["DrivenReferences", "InnerOutputs", "OuterOutputs", "InnerTicks"],
     "Plant": ["InputDelay", "OutputDelay", "MeasurementFilter", "MeasuredDisturbance", "OperatingPoint", "FixedInputs", "FixedStates", "JacobianStep", "StateDerivative", "RestTolerance"],
     "Input": ["PLLInput"],
-    "Estimate": ["ComplementaryEstimate", "ReferenceFrame"],
+    "Estimate": ["ComplementaryEstimate"],
+    "Frame": ["ReferenceFrame"],
     "More": [],
 }
 # The fields of a design's result a user reads, where most of the others are only its runtime's (MHE's QP data): the
@@ -711,6 +712,12 @@ def run_mrdocs(mrdocs: Path, work: Path) -> Path:
 
 # --- The corpus ---------------------------------------------------------------------------------
 
+@functools.cache
+def law_results() -> set[str]:
+    """The results a detail::law_family registers, by name: their designs deploy as Law<kRes, T> too. MrDocs reads no detail namespace."""
+    return {n for h in INC.rglob("*.hpp") for n in re.findall(r"^struct law_family<design::(\w+)<", h.read_text(encoding="utf-8"), re.M)}
+
+
 class Corpus:
     """MrDocs' symbols by id, the option types by kind, and the pages that exist."""
 
@@ -749,8 +756,9 @@ class Corpus:
         self.type_pages: dict[str, str] = {}  # an option's or a spec's name -> its page file
         self.labels: dict[str, str] = {}  # option_table's line on each kind, whose code spans order its types
         self.runs: dict[str, list[str]] = {}  # a design -> the runtimes its result builds
-        # The results a detail::law_family registers, by name: their designs deploy as Law<kRes, T> too. MrDocs reads no detail namespace.
-        self.law_results = {n for h in INC.rglob("*.hpp") for n in re.findall(r"^struct law_family<design::(\w+)<", h.read_text(encoding="utf-8"), re.M)}
+        self.spec_runtimes: dict[str, dict[str, list[str]]] = {}  # a spec -> the runtimes that take it, each with the functions that do
+        self.lists: dict[str, option_table.Listed] = {}  # a design -> its options
+        self.law_results = law_results()
         self.runtime_names: set[str] = set()  # the runtimes' and blocks' names, which prose spells as words too (Step, MPC)
 
     def scope(self, e: ET.Element) -> str:
@@ -1426,6 +1434,19 @@ def check_links() -> None:
                 warn(f"{name} links to {href}, an anchor {target} does not have")
 
 
+def check_takers() -> None:
+    """Every option and spec a design's page shows, a row of its Options or the type of an argument, lists that design on its own page: a warning for each that does not."""
+    listed: dict[str, set[str]] = {}
+    for page in sorted(BUILD.glob("design.*.html")):
+        text = page.read_text(encoding="utf-8")
+        types = "".join(re.findall(r'<td data-l="Type">(.*?)</td>', text, re.S) + re.findall(r'<a class="more" [^>]*>', text))
+        for t in sorted(set(re.findall(r'href="((?:option|spec)\.\w+\.html)"', types))):
+            if t not in listed:
+                listed[t] = set(re.findall(r'href="(design\.\w+\.html)"', (BUILD / t).read_text(encoding="utf-8").partition('<h2 id="designs">')[2].partition("<h2 ")[0]))
+            if page.name not in listed[t]:
+                warn(f"{t} does not list design::{page.name.split('.')[1]}, which takes it")
+
+
 def unique_ids(body: str) -> str:
     """@p body with each id that it repeats numbered from its second place on, f-control-1157 and f-control-1157-2: a link to it goes to the first."""
     seen: dict[str, int] = {}
@@ -1705,7 +1726,7 @@ def capitalized(html_: str) -> str:
     """A note's first word with a capital: an `@par Options` item continues "`Name`:" in the header, and on a page it
     stands under its own heading. A word of one letter (a signal, u, x) other than the article a, or with a digit or an
     underscore, is a name, kept as it is."""
-    return re.sub(r"^<p>([a-z])(?=[a-z]+(?:-[a-z]+)*[\s,.:;)]| [a-z]{2})", lambda m: "<p>" + m.group(1).upper(), html_)
+    return re.sub(r"^<p>([a-z])(?=[a-z]+(?:-[a-z]+)*[\s,.:;)]|(?<=>a) [A-Za-z<])", lambda m: "<p>" + m.group(1).upper(), html_)
 
 
 class Design:
@@ -1724,6 +1745,7 @@ class Design:
                 self.note_names[capitalized(html_)] = (names, html_)
                 for n in names:
                     note_forms.setdefault(n, []).append((i, capitalized(html_)))
+        self.no_options = name in c.lists and not c.lists[name].kinds  # its pack takes nothing yet (eso): the calls and Input arguments leave it out
         self.targs = [spelled_tparams(f) for f in self.fs]
         self.args = [self.arg_names(f) for f in self.fs]
         # A form with Ts is the twin of the form without it whose other arguments it repeats (its first may be named
@@ -1751,6 +1773,21 @@ class Design:
         """What a note of form @p i opens with where another form says otherwise: With Ts, Without Ts, or its call."""
         return "With <code>Ts</code>: " if i in self.twin else "Without <code>Ts</code>: " if i in self.sampled else f"<code>{esc(self.call(i, ''))}</code>: "
 
+    def form_cell(self, forms: list[int]) -> str:
+        """The forms @p forms as a table names them, linked to their descriptions: With Ts or Without Ts where the design has those two
+        alone, else each one's call without its options, pid(plant, Ts, rule), and one call for a form and its twin, pid(plant, [Ts,] rule)."""
+        out = []
+        for i in forms:
+            if self.twin.get(i) in forms:
+                continue
+            pair = self.sampled.get(i) in forms
+            if len(self.fs) == 2 and self.twin and not pair:
+                label = ("With" if i in self.twin else "Without") + " <code>Ts</code>"
+            else:
+                label = f"<code>{esc(self.call(i, '', merged=pair).replace(', opts...', ''))}</code>"
+            out.append(f'<p><a href="#{self.anchor(i)}">{label}</a></p>')
+        return "".join(out)
+
     def arg_names(self, f: ET.Element) -> list[str]:
         """The names a form's call line gives its arguments: the header's, except where another form has the
         same names, an argument whose type differs there is named from its type (FOPDT model: fopdt)."""
@@ -1765,12 +1802,12 @@ class Design:
     def targs_of(self, i: int) -> list[str]:
         return [t.findtext("name") or "" for t in self.targs[i]]
 
-    def call(self, i: int, ns: str = "design::") -> str:
+    def call(self, i: int, ns: str = "design::", merged: bool = True) -> str:
         """Form i as its call line under Description writes it, untyped: design::mpc<NP, NC>(sys, weights, opts...); a form with a twin
-        writes the two, design::mpc<NP, NC>(sys, [Ts,] weights, opts...)."""
+        writes the two, design::mpc<NP, NC>(sys, [Ts,] weights, opts...), unless not @p merged."""
         targs = "<" + ", ".join(self.targs_of(i)) + ">" if self.targs[i] else ""
-        args = ", ".join(f"{arg_type(p)} {a}" if i in self.typed else a for p, a in zip(self.fs[i].findall("params/param"), self.args[i]))
-        if i in self.sampled:
+        args = ", ".join(f"{arg_type(p)} {a}" if i in self.typed else a for p, a in zip(self.fs[i].findall("params/param"), self.args[i]) if not (self.no_options and is_pack(p)))
+        if merged and i in self.sampled:
             args = args.replace(", ", ", [Ts,] ", 1) if len(self.args[i]) > 1 else args + "[, Ts]"
         return f"{ns}{self.name}{targs}({args})"
 
@@ -1784,6 +1821,31 @@ class Design:
 
     def anchor(self, i: int) -> str:
         return f"form-{self.twin.get(i, i) + 1}"
+
+
+def error_rows(d: Design) -> list[tuple[str, str, str]]:
+    """The Errors table: a row per status and the forms that say the same of it, each the status, the forms, and when. The forms are
+    "" where the first form alone speaks of the status, or every form alike: a later overload says what it changes, so its silence
+    leaves the first's to stand, and a status only it gives is its own. A twin's silence leaves its earlier twin's in the same way."""
+    said: dict[str, dict[int, list[str]]] = {}  # a status -> each form that speaks of it -> what it says
+    for i, (_, secs) in enumerate(d.parts):
+        for names, html_ in keyed_items(secs.get("Errors", []), d.c):
+            for n in names:
+                said.setdefault(n.split("::")[-1], {}).setdefault(i, []).append(capitalized(html_))
+    out = []
+    for status, forms in said.items():
+        for a, b in [(min(pair), max(pair)) for pair in d.twin.items()]:
+            if a in forms and b not in forms:
+                forms[b] = forms[a]
+        by_text: dict[str, list[int]] = {}
+        for i in sorted(forms):
+            for text in dict.fromkeys(forms[i]):
+                by_text.setdefault(text, []).append(i)
+        rows: dict[tuple[int, ...], str] = {}
+        for text, group in by_text.items():
+            rows[tuple(group)] = rows.get(tuple(group), "") + text
+        out += [(status, d.form_cell(list(group)) if len(rows) > 1 or 0 not in group else "", when) for group, when in rows.items()]
+    return out
 
 
 def result_doc(rec: ET.Element, c: Corpus) -> str:
@@ -2054,6 +2116,8 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
             entries.setdefault(n, (0, []))[1].append((label, f"template argument, {kind}" + (f", default {dflt}" if dflt else ""), inlines(tdocs.get(n), c)))
         docs = {p.findtext("name"): p for p in f.findall("doc/params/param")}
         for j, (p, shown) in enumerate(zip(f.findall("params/param"), d.args[i])):
+            if d.no_options and is_pack(p):
+                continue
             n = shown.removesuffix("...")
             place[n] = max(place.get(n, 0), j)
             entries.setdefault(n, (2 if is_pack(p) else 1, []))[1].append((label, arg_type(p), inlines(docs.get(p.findtext("name")), c)))
@@ -2139,17 +2203,10 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
         out += "<p>The result runs as " + either([type_link(n, c) for n in runs]) + f"{law}.</p>"
     section("returns", "Output arguments", out, toc, body)
 
-    by_form: dict[str, list[tuple[int, str]]] = {}
-    for i, (_, secs) in enumerate(d.parts):
-        for names, html_ in keyed_items(secs.get("Errors", []), c):
-            for n in names:
-                by_form.setdefault(n.split("::")[-1], []).append((i, capitalized(html_)))
-    errs: dict[str, list[str]] = {}
-    for n, whens in by_form.items():  # a status said alike by every form once; said otherwise, each form's with its label
-        texts = list(dict.fromkeys(h for _, h in whens))
-        errs[n] = texts if len(texts) == 1 else list(dict.fromkeys(h.replace("<p>", "<p>" + d.form_note_label(i), 1) for i, h in whens))
     status = next((bare_type(v) for v in c.members(rec, "variables") if v.findtext("name") == "status"), "DesignStatus") if rec is not None else "DesignStatus"
-    section("errors", "Errors", table([status, "When"], [[f"<code>{esc(s)}</code>", "".join(h)] for s, h in errs.items()]) if errs else "", toc, body)
+    errs = error_rows(d)
+    by_form = any(form for _, form, _ in errs)
+    section("errors", "Errors", table([status, "Form", "When"] if by_form else [status, "When"], [[f"<code>{esc(s)}</code>", *([form] if by_form else []), when] for s, form, when in errs], "errs" if by_form else "") if errs else "", toc, body)
 
     algo = "".join(blocks(secs.get("Algorithm", []), c) for _, secs in d.parts)
     section("algorithm", "Algorithm", algo, toc, body)
@@ -2236,6 +2293,10 @@ def type_page(rec: ET.Element, kind: str, c: Corpus, takers: Takers, designs: di
         notes = designs[d].option_notes.get(name, []) if d in designs else []
         on += f'<li><p class="who"><a href="design.{d}.html"><code>design::{esc(d)}</code></a>{how}</p>' + "".join(notes) + "</li>"
     section("designs", "Designs", f'<ul class="plain takers">{on}</ul>' if on else "", toc, body)
+    def taking(hows: list[str]) -> str:
+        return "its " + option_table.listing([f"<code>{esc(h)}</code>" if h else "constructor" for h in hows]) if len(hows) > 1 else f"its <code>{esc(hows[0])}</code>" if hows[0] else "its constructor"
+    run_by = "".join(f'<li><p class="who">{type_link(n, c)} <span class="how">{taking(hows)}</span></p></li>' for n, hows in sorted(c.spec_runtimes.get(name, {}).items()))
+    section("runtimes", "Runtimes", f'<ul class="plain takers">{run_by}</ul>' if run_by else "", toc, body)
     section("simulations", "Simulations", f"<p>{sims}.</p>" if (sims := simulations_taking(rec, c)) else "", toc, body)
     see_sections([rec], c, toc, body)
     return "\n".join(body), toc
@@ -2279,6 +2340,26 @@ def builds(takes: list[tuple[str, list[str]]], f: ET.Element, result: ET.Element
     has = [a.strip() for a in (m.group(2) or "").split(",")] if m else []
     fixed = re.compile(r"\d+|k[A-Z]\w*")
     return any(n == result.findtext("name") and all(a == b or not fixed.fullmatch(a) or not fixed.fullmatch(b) for a, b in zip(args, has)) for n, args in takes)
+
+
+def check_runs(designs: dict[str, Design], c: Corpus) -> None:
+    """A warning for each design whose result a law family deploys (Law<kRes, T>) and no runtime's page lists: design::mpc under MPC."""
+    for n, d in designs.items():
+        if not c.runs.get(n) and any((rec := d.result(f)) is not None and rec.findtext("name") in c.law_results for f in d.fs):
+            warn(f"design::{n}'s result deploys as a Law, and no runtime lists the design")
+
+
+def runtimes_taking(names: set[str], runtimes: list[str], c: Corpus) -> dict[str, dict[str, list[str]]]:
+    """The runtimes whose constructors or functions take each type of @p names, and which of them do, a constructor as "": RLSGains, RLS's set_gains."""
+    out: dict[str, dict[str, list[str]]] = {}
+    for n in runtimes:
+        for x in c.records[n]:
+            for f, how in [(f, "") for f in constructors(x, c)] + [(f, f.findtext("name") or "") for f in own_functions(x, c)]:
+                for t in {w for p in f.findall("params/param") for w in re.findall(r"\w+", type_text(p.find("type")))} & names:  # LeadLagGains in an array of them too
+                    hows = out.setdefault(t, {}).setdefault(n, [])
+                    if how not in hows:
+                        hows.append(how)
+    return out
 
 
 def constructors(rec: ET.Element, c: Corpus) -> list[ET.Element]:
@@ -2491,8 +2572,7 @@ def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> 
     section("algorithm", "Algorithm", blocks(secs.get("Algorithm", []), c), toc, body)
     section("matlab", "Compare with MATLAB®", "".join(blocks(a.find("blocks"), c) for a in secs.get("MATLAB", [])), toc, body)
     # The aliases (LQR, LQG of StateFeedback) are a lookup, not the page's subject: they sit by See also.
-    aliases = other_names(name, c)
-    section("names", "Other names", table(["Name", "What it is"], [[f"<code>{esc(t.findtext('name'))}</code>", stopped(brief(t, c)) or f"<code>{esc(type_text(t.find('type')))}</code>"] for t in aliases]) if aliases else "", toc, body)
+    section("names", "Other names", names_table(other_names(name, c), c), toc, body)
     see_sections([rec], c, toc, body)
     return "\n".join(body), toc
 
@@ -2503,6 +2583,21 @@ def block_symbols(title: str, c: Corpus) -> list[ET.Element]:
     found = [e for tag in ("concept", "record", "enum", "function") for h in BLOCKS[title] for e in c.symbols_of(h, (tag,)) if e.findtext("name") not in placed]
     once: dict[tuple[str, str], ET.Element] = {}  # a type with a deduction guide comes twice (DiscreteModel); a function's overloads each stay
     return [e for e in found if e.tag == "function" or once.setdefault((e.tag, e.findtext("name") or ""), e) is e]
+
+
+def spelled_name(e: ET.Element, c: Corpus) -> str:
+    """A type as code spells it inside namespace damp: plc::TON, OnDelayTimer."""
+    return "::".join(x for x in (c.scope(e).removeprefix("damp").removeprefix("::"), e.findtext("name") or "") if x)
+
+
+def names_table(aliases: list[ET.Element], c: Corpus) -> str:
+    """The aliases of a page's types, each with its brief, or the type it stands for."""
+    return table(["Name", "What it is"], [[f"<code>{esc(spelled_name(t, c))}</code>", stopped(brief(t, c)) or f"<code>{esc(type_text(t.find('type')))}</code>"] for t in aliases]) if aliases else ""
+
+
+def block_names(title: str, c: Corpus) -> list[ET.Element]:
+    """The type aliases of a BLOCKS entry's headers: ResetDominantLatch, plc::REAL. One without a brief whose type is computed (transfer_function_scalar_t) is left out."""
+    return [t for h in BLOCKS[title] for t in c.symbols_of(h, ("typedef",)) if brief(t, c) or not re.search(r"detail::|\?|^::|\w_t<", type_text(t.find("type")))]
 
 
 def block_page(title: str, c: Corpus, cat: str) -> tuple[str, list[tuple[str, str]]]:
@@ -2525,15 +2620,16 @@ def block_page(title: str, c: Corpus, cat: str) -> tuple[str, list[tuple[str, st
         if e.tag == "record" and brief(e, c):
             text, secs = split_sections(e.find("doc/document"))
             matlab = "".join(block(a, c) for a in secs.get("MATLAB", []))
-            section(name, name, f"<p>{stopped(brief(e, c))}</p>" + blocks(text, c) + matlab + fields_table(e, c) + inherits(e, c) + function_rows([f for f in constructors(e, c) + own_functions(e, c) if brief(f, c)], c), toc, body)
+            section(name, spelled_name(e, c), f"<p>{stopped(brief(e, c))}</p>" + blocks(text, c) + matlab + fields_table(e, c) + inherits(e, c) + function_rows([f for f in constructors(e, c) + own_functions(e, c) if brief(f, c)], c), toc, body)
         elif e.tag == "concept" and brief(e, c):
             text, _ = split_sections(e.find("doc/document"))
-            section(name, name, f"<p>{stopped(brief(e, c))}</p>" + blocks(text, c), toc, body)
+            section(name, spelled_name(e, c), f"<p>{stopped(brief(e, c))}</p>" + blocks(text, c), toc, body)
         elif e.tag == "enum":
             consts = [c.by_id[i] for i in (e.findtext("constants") or "").split() if i in c.by_id]
-            section(name, name, f"<p>{stopped(brief(e, c))}</p>" + table(["Value", "Meaning"], [[f"<code>{esc(v.findtext('name'))}</code>", stopped(brief(v, c))] for v in consts]), toc, body)
+            section(name, spelled_name(e, c), f"<p>{stopped(brief(e, c))}</p>" + table(["Value", "Meaning"], [[f"<code>{esc(v.findtext('name'))}</code>", stopped(brief(v, c))] for v in consts]), toc, body)
     if title not in FUNCTIONS_FIRST:
         section("functions", "Functions", function_rows(functions, c), toc, body)
+    section("names", "Other names", names_table(block_names(title, c), c), toc, body)
     section("algorithm", "Algorithm", "".join(blocks(split_sections(r.find("doc/document"))[1].get("Algorithm", []), c) for r in files), toc, body)
     see_sections(files, c, toc, body)
     return "\n".join(body), toc
@@ -2964,6 +3060,9 @@ def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option
             n = e.findtext("name") or ""
             if not n.startswith("operator") and once(page_file("block", title), n):
                 add(f"{page_file('block', title)}#{fn_anchor(e) if e.tag == 'function' else n}", n, title, brief(e, c))
+        for t in block_names(title, c):
+            if once(page_file("block", title), n := t.findtext("name") or ""):
+                add(f"{page_file('block', title)}#names", n, title, brief(t, c) or type_text(t.find("type")))
     for n in CORE_TYPES:
         members(page_file("runtime", n), c.records[n][0], n)
     for title in BLOCKS:
@@ -3066,7 +3165,7 @@ def main() -> int:
     lists = {d: NO_OPTIONS for d in c.design_calls} | option_table.lists()
     lists.update({m: lists[d] for m, d in FAMILIES.items()})  # a family's design calls take its list
     labels, meanings = option_table.kinds()
-    c.labels = labels
+    c.labels, c.lists = labels, lists
 
     kinds = list(dict.fromkeys([*(k for d in DESIGNS for k in lists[d].kinds), *simulation_kinds()]))
     option_recs = [(k, r) for k in kinds for r in kind_types(k, c, labels)]
@@ -3099,6 +3198,8 @@ def main() -> int:
     takes = {n: built_from(c.records[n][0], c) for n in runtimes}
     for n, d in designs.items():
         c.runs[n] = [m for m in runtimes if any(builds(takes[m], f, rec) for f in d.fs if (rec := d.result(f)) is not None)]
+    check_runs(designs, c)
+    c.spec_runtimes = runtimes_taking({r.findtext("name") or "" for _, r in spec_recs}, runtimes, c)
     takers = takers_of(designs, lists, labels)
     tree = nav_tree(designs, takers, c)
 
@@ -3176,6 +3277,7 @@ def main() -> int:
     write_for_assistants(bodies, tree, designs, c)
     package(pages)
     check_links()
+    check_takers()
     for w in WARNINGS:
         print(f"gen_site: warning: {w}", file=sys.stderr)
     print(f"gen_site: {written} pages in {BUILD.relative_to(ROOT).as_posix() if BUILD.is_relative_to(ROOT) else BUILD.as_posix()}/")
