@@ -113,6 +113,12 @@ constexpr auto make_filter() {
     }
 }
 
+/// The age of a reading taken @p predicts predicts ago.
+template<typename T>
+constexpr T ago(size_t predicts) {
+    return static_cast<T>(static_cast<double>(predicts) * kTs);
+}
+
 template<typename T>
 T handed_over(T v) {
     volatile T held = v;
@@ -184,7 +190,7 @@ void check_against_on_time(const auto& reading, const auto& noise, size_t latenc
         }
         if (arrives) {
             as_if_now.update(Slow{}, reading(k - lag), noise);
-            late.update_late(Slow{}, reading(k - lag), noise, latency);
+            late.update(Slow{}, reading(k - lag), noise, ago<T>(latency));
             REQUIRE(late.last_status() == UpdateStatus::ok);
         }
         if (k > lag && ((k - lag) % 10) < 10 - lag) {
@@ -192,7 +198,7 @@ void check_against_on_time(const auto& reading, const auto& noise, size_t latenc
             worst_as_if_now = damp::max(worst_as_if_now, static_cast<double>(damp::abs(as_if_now.state()[0] - on_time.state()[0])));
         }
     }
-    CHECK(late.predicts_held() == 8);
+    CHECK(within_ulps(late.reach(), ago<T>(8), T{8}));
     CHECK((latency == 0 || worst_as_if_now > 0.01));
 }
 
@@ -236,16 +242,16 @@ TEST_CASE_TEMPLATE("Late readings: two late sensors out of order, and two readin
         late.predict(input<T>(k));
         late.update(Rate<T>{}, rate_reading<T>(k), kRateVariance<T>);
     }
-    late.update_late(Camera<T>{}, camera_reading<T>(25), kCameraNoise<T>, 5);
-    late.update_late(Range<T>{near}, range(near), noise, 8); // taken before the camera's, and after it here
-    late.update_late(Range<T>{far}, range(far), noise, 8);   // each with its own beacon
+    late.update(Camera<T>{}, camera_reading<T>(25), kCameraNoise<T>, ago<T>(5));
+    late.update(Range<T>{near}, range(near), noise, ago<T>(8)); // taken before the camera's, and after it here
+    late.update(Range<T>{far}, range(far), noise, ago<T>(8));   // each with its own beacon
     CHECK(late.last_status() == UpdateStatus::ok);
     CHECK(agree(late, on_time));
 
     // a third range in that period has no place
     const auto x = late.state();
     const auto S = late.covariance_factor();
-    late.update_late(Range<T>{near}, range(near), noise, 8);
+    late.update(Range<T>{near}, range(near), noise, ago<T>(8));
     CHECK(late.last_status() == UpdateStatus::refused);
     CHECK(unchanged(late, x, S));
     // nor does a second rate now
@@ -262,46 +268,47 @@ TEST_CASE_TEMPLATE("Late readings: one too old, not finite, or past its gate cha
         f.predict(input<T>(k));
         f.update(Rate<T>{}, rate_reading<T>(k), kRateVariance<T>);
     };
-    const auto refuses = [&late](const ColVec<2, T>& y, const Matrix<2, 2, T>& R, size_t predicts_ago) {
+    const auto refuses = [&late](const ColVec<2, T>& y, const Matrix<2, 2, T>& R, T age) {
         const auto x = late.state();
         const auto S = late.covariance_factor();
         const T    nis = late.nis();
-        late.update_late(Camera<T>{}, y, R, predicts_ago);
+        late.update(Camera<T>{}, y, R, age);
         CHECK(late.last_status() == UpdateStatus::refused);
         CHECK(unchanged(late, x, S));
         CHECK(late.nis() == nis);
     };
 
     // before any predict there is only now
-    CHECK(late.predicts_held() == 0);
-    refuses(camera_reading<T>(0), kCameraNoise<T>, 1);
+    CHECK(within_ulps(late.reach(), ago<T>(0), T{8}));
+    refuses(camera_reading<T>(0), kCameraNoise<T>, ago<T>(1));
     for (int k = 1; k <= 3; ++k) {
         tick(late, k);
         tick(twin, k);
     }
-    CHECK(late.predicts_held() == 3);
-    refuses(camera_reading<T>(0), kCameraNoise<T>, 4); // before the start
+    CHECK(within_ulps(late.reach(), ago<T>(3), T{8}));
+    refuses(camera_reading<T>(0), kCameraNoise<T>, ago<T>(4)); // before the start
     for (int k = 4; k <= 20; ++k) {
         tick(late, k);
         tick(twin, k);
     }
-    CHECK(late.predicts_held() == 6);
-    refuses(camera_reading<T>(13), kCameraNoise<T>, 7);
-    refuses(camera_reading<T>(13), kCameraNoise<T>, static_cast<size_t>(-1));
+    CHECK(within_ulps(late.reach(), ago<T>(6), T{8}));
+    refuses(camera_reading<T>(13), kCameraNoise<T>, ago<T>(7));
+    refuses(camera_reading<T>(13), kCameraNoise<T>, -ago<T>(1));
+    refuses(camera_reading<T>(20), kCameraNoise<T>, runtime_nan<T>());
 
     const Matrix<2, 2, T> negative{{T{-1}, T{0}}, {T{0}, T{1}}};
-    for (const size_t ago : {size_t{0}, size_t{3}, size_t{6}}) {
-        refuses({runtime_nan<T>(), T{1}}, kCameraNoise<T>, ago);
-        refuses({T{0}, runtime_inf<T>()}, kCameraNoise<T>, ago);
-        refuses(camera_reading<T>(20), negative, ago);
+    for (const size_t back : {size_t{0}, size_t{3}, size_t{6}}) {
+        refuses({runtime_nan<T>(), T{1}}, kCameraNoise<T>, ago<T>(back));
+        refuses({T{0}, runtime_inf<T>()}, kCameraNoise<T>, ago<T>(back));
+        refuses(camera_reading<T>(20), negative, ago<T>(back));
 
         const auto x = late.state();
         const auto S = late.covariance_factor();
-        late.update_late(Camera<T>{}, ColVec{handed_over(T{5}), handed_over(T{5})}, kCameraNoise<T>, ago, {.max_nis = T{14}});
+        late.update(Camera<T>{}, ColVec{handed_over(T{5}), handed_over(T{5})}, kCameraNoise<T>, ago<T>(back), {.max_nis = T{14}});
         CHECK(late.last_status() == UpdateStatus::rejected);
         CHECK(late.nis() > T{14});
         CHECK(unchanged(late, x, S));
-        late.update_late(Camera<T>{}, camera_reading<T>(17), kCameraNoise<T>, ago, {.max_nis = runtime_nan<T>()});
+        late.update(Camera<T>{}, camera_reading<T>(17), kCameraNoise<T>, ago<T>(back), {.max_nis = runtime_nan<T>()});
         CHECK(late.last_status() == UpdateStatus::refused);
         CHECK(unchanged(late, x, S));
     }
@@ -311,8 +318,8 @@ TEST_CASE_TEMPLATE("Late readings: one too old, not finite, or past its gate cha
         tick(late, k);
         tick(twin, k);
     }
-    late.update_late(Camera<T>{}, camera_reading<T>(22), kCameraNoise<T>, 1, {.max_nis = T{100}});
-    twin.update_late(Camera<T>{}, camera_reading<T>(22), kCameraNoise<T>, 1);
+    late.update(Camera<T>{}, camera_reading<T>(22), kCameraNoise<T>, ago<T>(1), {.max_nis = T{100}});
+    twin.update(Camera<T>{}, camera_reading<T>(22), kCameraNoise<T>, ago<T>(1));
     CHECK(late.last_status() == UpdateStatus::ok);
     CHECK(agree(late, twin));
 }
@@ -336,7 +343,7 @@ TEST_CASE_TEMPLATE("Late readings: a reading its gate rejected is judged again a
     late.predict(input<T>(2));
     late.update(Position<T>{}, angle, noise, {.max_nis = T{11}});
     CHECK(late.last_status() == UpdateStatus::rejected);
-    late.update_late(Camera<T>{}, seen, kCameraNoise<T>, 1);
+    late.update(Camera<T>{}, seen, kCameraNoise<T>, ago<T>(1));
     CHECK(late.last_status() == UpdateStatus::ok);
     CHECK(agree(late, on_time));
 }
@@ -344,6 +351,7 @@ TEST_CASE_TEMPLATE("Late readings: a reading its gate rejected is judged again a
 TEST_CASE_TEMPLATE("Late readings: steps of uneven length are run again over their own dt", T, float, double) {
     auto         on_time = make_filter<UnscentedKalmanFilter, Pendulum<T>, T>();
     LateReadings late{on_time, Lookback<5>{}, Camera<T>{}};
+    T            age{0}; // of the reading at k = 37
     for (int k = 1; k <= 40; ++k) {
         const T dt = handed_over(static_cast<T>(kTs * (1.0 + (0.5 * wobble(k)))));
         if (k % 3 == 0) {
@@ -353,15 +361,23 @@ TEST_CASE_TEMPLATE("Late readings: steps of uneven length are run again over the
             on_time.predict(input<T>(k), dt);
             late.predict(input<T>(k), dt);
         }
+        age += (k <= 37) ? T{0} : ((k % 3 == 0) ? static_cast<T>(kTs) : dt);
         late.predict(input<T>(k), runtime_nan<T>()); // no predict: nothing to count
         late.predict(input<T>(k), T{0});
         if (k == 37) {
             on_time.update(Camera<T>{}, camera_reading<T>(k), kCameraNoise<T>);
         }
     }
-    late.update_late(Camera<T>{}, camera_reading<T>(37), kCameraNoise<T>, 3);
-    CHECK(late.last_status() == UpdateStatus::ok);
-    CHECK(agree(late, on_time));
+    // An age between two predicts goes to the nearer one, over the steps as they were.
+    for (const double off : {0.0, -0.3 * kTs, 0.2 * kTs}) {
+        LateReadings near = late;
+        near.update(Camera<T>{}, camera_reading<T>(37), kCameraNoise<T>, age + static_cast<T>(off));
+        CHECK(near.last_status() == UpdateStatus::ok);
+        CHECK(agree(near, on_time));
+    }
+    LateReadings past = late;
+    past.update(Camera<T>{}, camera_reading<T>(37), kCameraNoise<T>, late.reach() + static_cast<T>(0.8 * kTs));
+    CHECK(past.last_status() == UpdateStatus::refused);
 }
 
 TEST_CASE_TEMPLATE("Late readings: a reset forgets what is held, and a process noise reaches both filters", T, float, double) {
@@ -374,7 +390,7 @@ TEST_CASE_TEMPLATE("Late readings: a reset forgets what is held, and a process n
         }
     };
     const auto follows = [&late, &plain] {
-        CHECK(late.predicts_held() == 0);
+        CHECK(within_ulps(late.reach(), ago<T>(0), T{8}));
         CHECK(late.last_status() == UpdateStatus::ok);
         CHECK(late.nis() == T{0});
         CHECK(unchanged(late, plain.state(), plain.covariance_factor()));
@@ -385,7 +401,7 @@ TEST_CASE_TEMPLATE("Late readings: a reset forgets what is held, and a process n
                 plain.update(Camera<T>{}, camera_reading<T>(k), kCameraNoise<T>);
             }
         }
-        late.update_late(Camera<T>{}, camera_reading<T>(5), kCameraNoise<T>, 2);
+        late.update(Camera<T>{}, camera_reading<T>(5), kCameraNoise<T>, ago<T>(2));
         CHECK(late.last_status() == UpdateStatus::ok);
         CHECK(agree(late, plain));
     };
@@ -406,7 +422,7 @@ TEST_CASE_TEMPLATE("Late readings: a reset forgets what is held, and a process n
 
     CHECK_FALSE(late.reset({runtime_nan<T>(), T{0}}));
     CHECK_FALSE(late.reset(x0, P0 * T{-1}));
-    CHECK(late.predicts_held() == 4); // nothing forgotten
+    CHECK(within_ulps(late.reach(), ago<T>(4), T{8})); // nothing forgotten
     CHECK(agree(late, plain));
     CHECK_FALSE(late.set_process_noise(P0 * T{-1}));
 
@@ -424,13 +440,13 @@ TEST_CASE("Late readings: a predict that is not finite stops the filter until a 
     late.predict(ColVec{runtime_nan<float>()});
     CHECK_FALSE(late.valid());
     CHECK(late.state() == x);
-    late.update_late(Rate<float>{}, rate_reading<float>(1), kRateVariance<float>, 1);
+    late.update(Rate<float>{}, rate_reading<float>(1), kRateVariance<float>, ago<float>(1));
     CHECK(late.last_status() == UpdateStatus::refused);
     late.reset();
     CHECK(late.valid());
     late.predict(input<float>(1));
     late.predict(input<float>(2));
-    late.update_late(Rate<float>{}, rate_reading<float>(1), kRateVariance<float>, 1);
+    late.update(Rate<float>{}, rate_reading<float>(1), kRateVariance<float>, ago<float>(1));
     CHECK(late.last_status() == UpdateStatus::ok);
 }
 
@@ -452,7 +468,7 @@ constexpr bool runs_constexpr() {
         late.update(kWheel, ColVec{0.01F}, 1e-3F);
     }
     const float before = late.state()[0];
-    late.update_late(kCamera, ColVec{0.5F}, 1e-4F, 2);
+    late.update(kCamera, ColVec{0.5F}, 1e-4F, ago<float>(2));
     return late.last_status() == UpdateStatus::ok && late.state()[0] > before + 0.4F;
 }
 static_assert(runs_constexpr());
@@ -477,7 +493,7 @@ TEST_CASE("Late readings: the header's example, constant-initialized") {
         deployed.predict(ColVec{accel});
         deployed.update(kWheel, ColVec{speed}, 1e-3F);
         if (k % 20 == 6) { // the frame of 6 ticks ago
-            deployed.update_late(kCamera, ColVec{position - (6.0F * 0.01F * speed)}, 1e-4F, 6);
+            deployed.update(kCamera, ColVec{position - (6.0F * 0.01F * speed)}, 1e-4F, ago<float>(6));
             CHECK((k < 7 || deployed.last_status() == UpdateStatus::ok));
         }
     }
