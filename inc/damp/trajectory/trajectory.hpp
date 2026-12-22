@@ -19,6 +19,7 @@
  * | spline.hpp | `design::cubic_spline`, `quintic_spline`, and the periodic ones: moves through waypoints |
  * | cartesian_move.hpp | `design::cartesian_move`: a tool's path under joint limits, slowed as a whole |
  * | topp.hpp | `design::topp`: a tool's path under joint limits, in the least time |
+ * | move_group.hpp | `design::MoveGroupResult`: the moves of several axes that finish together, from `design::trapezoidal` or `design::scurve` |
  * | trajectory_player.hpp | `Trajectory` plays any of these on a clock, and `TrajectoryBank` plays one per axis |
  * | jerk_limited_axis.hpp | `JerkLimitedAxis`: an axis that follows a moving target, with nothing planned |
  * | cam.hpp | `design::cam_profile`, `CamFollower`, and `ElectronicGear`: an axis that follows another |
@@ -35,6 +36,7 @@
 #include "damp/trajectory/input_shaper.hpp"      // IWYU pragma: export
 #include "damp/trajectory/jerk_limited_axis.hpp" // IWYU pragma: export
 #include "damp/trajectory/joint_path.hpp"        // IWYU pragma: export
+#include "damp/trajectory/move_group.hpp"        // IWYU pragma: export
 #include "damp/trajectory/polynomial.hpp"        // IWYU pragma: export
 #include "damp/trajectory/scurve.hpp"            // IWYU pragma: export
 #include "damp/trajectory/spline.hpp"            // IWYU pragma: export
