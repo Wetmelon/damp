@@ -242,8 +242,14 @@ struct SeriesSet {
  *
  * @par About an operating point
  * The filter runs on the law's command less the point's u, so at the point the plant gets that u whatever
- * the filter's gain at DC is. The limits are absolute. `set_operating_point(op)` moves the input by the
- * difference of the points' u at once, as on the law alone.
+ * the filter's gain at DC is. The limits are absolute.
+ *
+ * `set_operating_point(op)` moves the law as its own `set_operating_point` does, and the filter keeps its
+ * memory of the command less the point's u. A PID with its proportional part on r − y leaves that difference
+ * where it was, so the input moves by the change of the point's u at once, as on the law alone. Another change of
+ * the law's command goes through the filter: an LQ law's, by its gain times the change of the point's x, and a
+ * PID's with a setpoint weight, by its gain times the change of the point's y. Where the LQ law alone would leave
+ * the input where it is, on a new point at rest on the plant, the filter's transient is then on the input.
  *
  * @see design::series
  *

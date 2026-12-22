@@ -215,11 +215,11 @@ TEST_SUITE("Sum") {
         T reached{0};
         T settled{0};
         run(Sum{damp::as<T>(design::augment(pi_of(kTs), pr(0.5), kOne))}, lowest, reached, settled);
-        CHECK(lowest >= T{0}); // was −1, three ticks at the other limit with the error at +2.5
+        CHECK(lowest >= static_cast<T>(0.9)); // was −1, three ticks at the other limit with the error at +2.5
         CHECK(reached > static_cast<T>(0.99));
         CHECK(settled < static_cast<T>(0.01));
 
-        // Three parts whose proportional parts are 5 each: past a few ticks after the step, it holds the limit.
+        // Three parts whose proportional parts are 5 each: it holds the limit too (#736).
         Sum      three{damp::as<T>(design::augment(pi_of(kTs), pr(2.0), pr(2.0), kOne))};
         Plant<T> plant;
         int      below = 0;
@@ -227,7 +227,7 @@ TEST_SUITE("Sum") {
         for (int k = 0; k < 12000; ++k) {
             const T r = (k >= 2000 && k < 8000) ? T{3} : T{0.5};
             const T u = three.step(r, plant.y);
-            below += (k >= 2050 && k < 8000 && u < static_cast<T>(0.9)) ? 1 : 0;
+            below += (k >= 2000 && k < 8000 && u < static_cast<T>(0.9)) ? 1 : 0;
             reached = (k == 7999) ? plant.y : reached;
             settled = (k >= 11000) ? damp::max(settled, damp::abs(r - plant.y)) : settled;
             plant.run(u);

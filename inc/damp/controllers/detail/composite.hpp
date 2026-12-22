@@ -544,8 +544,8 @@ public:
     }
 
     /**
-     * @brief Move the law to another operating point, from the next tick on; the other parts keep their memory,
-     *        deviations from the point, so at rest the input moves by the difference of the points' u
+     * @brief Move the law to another operating point, from the next tick on, as its own set_operating_point does; the
+     *        other parts keep their memory, deviations from the point
      */
     template<typename Point>
         requires(kPoint && requires(Inner& in, const Point& op) { in.set_operating_point(op); })

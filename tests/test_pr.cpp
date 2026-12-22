@@ -322,6 +322,56 @@ TEST_SUITE("PR Controller") {
         CHECK(peak <= lim * static_cast<T>(1.001)); // was 200: the resonance wound up behind the clamp
     }
 
+    TEST_CASE_TEMPLATE("a step that takes the proportional part past the limit holds the input there, at any tracking time", T, float, double) {
+        // #736: the correction moved the resonator's increment too, so the resonator went on by as much again on the
+        // next tick, and the input was at the other limit for 3 or 4 ticks.
+        const double Ts = 1e-3;
+        const auto   run = [&](auto pr, T sign) {
+            const T a = static_cast<T>(std::exp(-10.0 * Ts)); // 10/(s + 10)
+            T       y{0};
+            T       lowest{1};
+            T       peak{0};
+            T       last{0};
+            for (int k = 0; k < 4000; ++k) {
+                const T r = sign * ((k >= 1000 && k < 3000) ? T{3} : static_cast<T>(0.3));
+                const T u = pr.step(r - y);
+                if (k >= 1000 && k < 3000) {
+                    lowest = damp::min(lowest, sign * u);
+                    peak = damp::max(peak, damp::abs(pr.resonant()));
+                }
+                last = u - (pr.gains().Kp * (r - y));
+                y = (a * y) + ((T{1} - a) * u);
+            }
+            CHECK(lowest >= static_cast<T>(0.9));
+            CHECK(peak <= pr.gains().Kp * T{3});          // no more than the proportional part asks past the limit
+            CHECK(damp::abs(last) < static_cast<T>(0.3)); // what the clamp left in the resonators
+        };
+        const auto lim = design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}};
+        for (const double tracking : {Ts, 2.0 * Ts, 10.0 * Ts, 50.0 * Ts}) {
+            for (const double kp : {0.5, 2.0, 5.0}) {
+                CAPTURE(tracking);
+                CAPTURE(kp);
+                const auto spec = design::PRSpec<double>{.Kp = kp, .Ki = 40.0, .frequency = 50.0, .bandwidth = 1.0};
+                for (const T sign : {T{1}, T{-1}}) {
+                    run(PRController{damp::as<T>(design::pr(spec, Ts, lim, design::AntiWindup{.tracking_time = tracking}))}, sign);
+                    run(PRController{damp::as<T>(design::pr(spec, Ts, lim, design::AntiWindup{.tracking_time = tracking}, design::Harmonics{{1, 3, 5}}))}, sign);
+                }
+            }
+        }
+    }
+
+    TEST_CASE_TEMPLATE("resonant limits set inside the sum bring it there and leave it there", T, float, double) {
+        PRController<T> pr{damp::as<T>(design::pr({.Kp = 0.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, 1e-4))};
+        pr.track(T{1}, T{0});
+        pr.track(T{1}, T{0}); // at rest at 1: no increment
+        auto lim = pr.limits();
+        lim.resonant = {.lower = static_cast<T>(-0.1), .upper = static_cast<T>(0.1)};
+        CHECK(pr.set_limits(lim));
+        for (int k = 0; k < 10; ++k) {
+            CHECK(pr.step(T{0}) > static_cast<T>(0.09)); // cos ω₀t from 0.1: was at the lower limit on the first tick
+        }
+    }
+
     TEST_CASE("a tracking time under the sample period unwinds at most the whole excess") {
         // ΔR = (Ts/tracking_time)·excess overshot the realizable command past tracking_time < Ts and diverged past tracking_time < Ts/2.
         const double         Ts = 1e-4;

@@ -419,6 +419,31 @@ TEST_SUITE("Series") {
         check(typename Law<kLqiAbout, T>::Tunable{}, state);
     }
 
+    TEST_CASE_TEMPLATE("a point moved off its rest moves the input by the change of u at once on a PID, and through the filter by what an LQ law's gain adds", T, float, double) {
+        const auto to = design::OperatingPoint{.x = {kFar + 0.25, 0.0}, .u = {kFarU + 0.25}, .y = {kFar + 0.25}};
+        const T    r = static_cast<T>(kFar);
+        const T    tol = T{16} * eps<T>() * r;
+
+        typename Law<kPiAbout, T>::Tunable pid;
+        for (int k = 0; k < 900; ++k) {
+            static_cast<void>(pid.step((k < 20) ? r + static_cast<T>(0.25) : r, r)); // the integral holds something, and the filter has settled on it
+        }
+        const T before = pid.step(r, r);
+        CHECK(damp::abs(before - static_cast<T>(kFarU)) > static_cast<T>(0.01));
+        CHECK(pid.set_operating_point(to));
+        CHECK(damp::abs((pid.step(r, r) - before) - static_cast<T>(0.25)) <= tol);
+
+        typename Law<kLqiAbout, T>::Tunable lqi;
+        auto                                alone = lqi.law();
+        CHECK(lqi.step(r, ColVec<2, T>{r, T{0}}) == static_cast<T>(kFarU));
+        CHECK(lqi.set_operating_point(to));
+        CHECK(alone.set_operating_point(to));
+        const T moved = alone.step(r, ColVec<2, T>{r, T{0}}) - static_cast<T>(kFarU);
+        const T first = lqi.step(r, ColVec<2, T>{r, T{0}}) - static_cast<T>(kFarU);
+        const T through = static_cast<T>(kNotch.b0) * (moved - static_cast<T>(0.25)); // the law's own change, less the point's: the filter's direct term of it
+        CHECK(damp::abs(first - (static_cast<T>(0.25) + through)) <= tol);
+    }
+
     TEST_CASE_TEMPLATE("a redesign and a point it refuses change nothing, the law not told of the clamp before its time", T, float, double) {
         typename Law<kPiAbout, T>::Tunable law;
         for (int k = 0; k < 20; ++k) {

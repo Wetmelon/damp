@@ -231,10 +231,8 @@ template<typename Inner, typename... Terms, typename Next, typename... Rest>
  * tracking times would correct the sum N times over: the input swings to the other limit, and three parts
  * chatter for as long as the clamp lasts. Bounded by its room, no part takes up what another one pushes: a PR
  * does not grow behind the law, and a repetitive controller does not drift against it. The law goes first,
- * as its integral holds the command's level, and a term's memory rings when it is corrected: a PR's
- * correction moves its resonator's output and the output's increment. A PR whose proportional part alone is
- * past the limit, at a tracking time of Ts, still swings for a few ticks after a step, as it does alone. The
- * observer is told the plant's input instead, which its estimate needs, and so is an estimator in the law.
+ * as its integral holds the command's level, and a term's memory rings when it is corrected. The observer is
+ * told the plant's input instead, which its estimate needs, and so is an estimator in the law.
  *
  * Back-calculation is Åström and Hägglund's. The split between the parts is Damp's own, chosen on runs of a
  * PI beside a PR, two PRs, a repetitive controller, and a lag, at tracking times from Ts to 50 ms.
