@@ -52,7 +52,8 @@ struct BallAnswer {
  * A facet's LP starts from that tableau (`on_facet`). Its row's slack with the ball's radius added is the
  * distance to the facet, which the tableau gives as a sum of two rows. The multipliers stay optimal, and
  * the dual simplex takes the distance to 0, then any slack that went negative. The radius only falls on
- * the way, and each value bounds the answer: a row that bounds nothing shows it in a pivot or two.
+ * the way, and each value bounds the answer: a row that bounds nothing shows it in a pivot or two. A row
+ * added to a facet's LP (`beyond`) leaves the multipliers optimal too, and the same pivots go on.
  *
  * A pivot is Harris' two-pass choice, in both: the longest step that leaves every row (or multiplier) met
  * to `slack`, √ε/64, then the largest entry among those that step reaches. Two rows of a region that nearly
@@ -61,8 +62,8 @@ struct BallAnswer {
  * for `slack`, which stops a cycle on a degenerate vertex.
  *
  * The answer is checked on the data, not on the tableau (`prove`), to 16 times `slack`. A radius above
- * the least asked about has its centre, which meets every row that far: a ball that large, if not the
- * largest. One at or below it has its multipliers y ≥ 0, with Σ y = 1 and Pᵀy = 0, which bound every
+ * the least asked about has its centre, which meets every row that far, or 7/8 as far: a ball that large,
+ * if not the largest. One at or below it has its multipliers y ≥ 0, with Σ y = 1 and Pᵀy = 0, which bound every
  * ball's radius by qᵀy (duality). One that fails is not `proven`, which the exploration takes as no answer.
  *
  * @see "Linear Programming" (Chvátal, 1983), ch. 2, 8 and 10: the dictionary, free variables, and the
@@ -117,7 +118,34 @@ struct LargestBall {
     /** @brief The largest ball on facet @p m within the others, from the region's tableau, or a proof that its radius is at most @p least. */
     [[nodiscard]] constexpr BallAnswer<N, T> on_facet(const Matrix<M, N, T>& P, const ColVec<M, T>& q, size_t n, size_t m, T least) const {
         LargestBall face = *this;
-        return face.shrink(m, least) ? face.prove(P, q, n, m, least) : BallAnswer<N, T>{};
+        return face.to_facet(P, q, n, m, least);
+    }
+
+    /** @brief The same, this tableau taken there: `beyond` goes on from it. */
+    constexpr BallAnswer<N, T> to_facet(const Matrix<M, N, T>& P, const ColVec<M, T>& q, size_t n, size_t m, T least) {
+        return settle(distance_to(m), least) ? prove(P, q, n, m, least) : BallAnswer<N, T>{};
+    }
+
+    /** @brief The largest ball on facet @p m with the last of the @p n rows added since, this tableau taken there, or a proof that its radius is at most @p least. */
+    constexpr BallAnswer<N, T> beyond(const Matrix<M, N, T>& P, const ColVec<M, T>& q, size_t n, size_t m, T least) {
+        // the new row's slack in the nonbasic variables, through the rows of s and the radius: the multipliers stay optimal
+        T* const row = t[rows];
+        for (size_t j = 0; j < kCols; ++j) {
+            row[j] = -t[M][j];
+        }
+        row[kRhs] += clearance(P, q, n - 1, from);
+        for (size_t i = 0; i < rows; ++i) {
+            if (basic[i] >= M && basic[i] != kFixed) {
+                add_row(row, -P(n - 1, basic[i] - M), t[i]);
+            }
+        }
+        for (size_t j = 0; j <= N; ++j) {
+            if (nonbasic[j] >= M && nonbasic[j] != kFixed) {
+                row[j] += P(n - 1, nonbasic[j] - M);
+            }
+        }
+        basic[rows++] = n - 1;
+        return settle(M, least) ? prove(P, q, n, m, least) : BallAnswer<N, T>{};
     }
 
     /** @brief Takes row @p m, which bounds nothing, out of the LPs after it: false where the simplex does not end. */
@@ -232,18 +260,17 @@ private:
         return false;
     }
 
-    /** @brief The dual simplex: from the largest ball in the region to the largest on facet @p m, or to a bound at or below @p least. */
-    constexpr bool shrink(size_t m, T least) {
+    /** @brief Puts the distance to facet @p m in place of its slack, and returns its row, or M where the ball touches the facet. */
+    constexpr size_t distance_to(size_t m) {
         T* const z = t[M];
-        size_t   r = M; // the row whose variable leaves
         for (size_t i = 0; i < rows; ++i) {
             if (basic[i] == m) { // the distance to the facet is its slack and the radius
                 add_row(t[i], T{1}, z);
                 basic[i] = kFixed;
-                r = i;
+                return i;
             }
         }
-        for (size_t j = 0; j <= N && r == M; ++j) {
+        for (size_t j = 0; j <= N; ++j) {
             if (nonbasic[j] == m) { // the ball touches the facet: its slack is the distance less the radius
                 const T k = T{1} / (T{1} - z[j]);
                 for (size_t c = 0; c < kCols; ++c) {
@@ -256,6 +283,12 @@ private:
                 break;
             }
         }
+        return M;
+    }
+
+    /** @brief The dual simplex: takes the variable of row @p r (M for none) to 0, then each negative slack, until the radius is the largest or at most @p least. */
+    constexpr bool settle(size_t r, T least) {
+        const T* const z = t[M];
         for (size_t it = 0; it < cap; ++it) {
             if (r == M) { // the slack that is the most negative
                 T worst = -tol;
@@ -313,7 +346,7 @@ private:
             out.proven = true;
             for (size_t i = 0; i < n && out.proven; ++i) {
                 const T v = clearance(P, q, i, out.centre);
-                out.proven = relaxed[i] || ((i == m) ? damp::abs(v) <= room : v >= out.radius - room);
+                out.proven = relaxed[i] || ((i == m) ? damp::abs(v) <= room : v >= out.radius - damp::max(room, out.radius / T{8}));
             }
             return out;
         }
@@ -419,14 +452,18 @@ template<size_t NTH, size_t NL, size_t NF_max, typename T>
  * found already included (degeneracy: an active row with a zero multiplier, or a region too thin), is
  * tried again at ten and a hundred times the step.
  *
- * Every facet inside the box is crossed this way, so the regions found meet along each one: that is
- * the certificate of coverage (status ok). It rests on one region lying past each facet, which holds
- * where the active rows on the facet are independent. Where they are dependent two may share a facet,
- * and it is crossed at one point: a region found by no other facet would then be missed, and the
- * lookup says BetweenRegions there. It fails (not_converged) when the regions or a region's
- * facets overflow their capacity, when the QP at s = 0 or at a crossing is not solved, when a crossing
- * finds no region, or when an LP does not end or its answer is not proven on its data: a facet dropped
- * on a wrong answer would give the region its neighbour's ground.
+ * The certificate of coverage (status ok) is that regions, or the edge of the feasible set, lie past all
+ * of every facet inside the box, not at its crossing alone. A region whose active set differs by one row
+ * does: that row is tight, or its multiplier 0, all over the facet, where both sets give the optimizer.
+ * Otherwise the active rows on the facet may be dependent, and several regions may share it. The part of
+ * the facet beyond each side of the region found is then an LP on the facet's tableau, and one that holds a
+ * ball is crossed at its centre in turn, until nothing is left. A piece thinner than the crossing's step,
+ * 16·√ε, is not looked at. The feasible set is convex, so its edge past one point is its edge past the facet.
+ *
+ * It fails (not_converged) when the regions or a region's facets overflow their capacity, when the pieces
+ * of a shared facet nest more than 8 deep, when the QP at s = 0 or at a crossing is not solved, when a
+ * crossing finds no region, or when an LP does not end or its answer is not proven on its data: a facet
+ * dropped on a wrong answer would give the region its neighbour's ground.
  *
  * @see "An algorithm for multi-parametric quadratic programming and explicit MPC solutions"
  *      (Tøndel, Johansen & Bemporad, 2003), Automatica 39(3): the exploration across facets, and the
@@ -695,15 +732,16 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
         return true;
     };
 
-    // a new region at s, from the QP's active set there: taken (or found already), s infeasible, or no region holds s
-    enum class Taken : uint8_t { region,
-                                 infeasible,
-                                 none };
-    const auto take = [&](const ColVec<NTH, T>& s) -> Taken {
+    constexpr size_t kEdge = NR_max;     // no region: the edge of the QP's feasible set
+    constexpr size_t kBox = NR_max + 1;  // no region: past the box
+    constexpr size_t kNone = NR_max + 2; // no region found where there is one
+
+    // the region that holds s, from the QP's active set there, found already or added: its index, kEdge, or kNone
+    const auto take = [&](const ColVec<NTH, T>& s) -> size_t {
         damp::array<bool, NG> act{};
         const QPStatus        qs = active_at(s, act);
         if (qs != QPStatus::Success) {
-            return (qs == QPStatus::Infeasible) ? Taken::infeasible : Taken::none;
+            return (qs == QPStatus::Infeasible) ? kEdge : kNone;
         }
         for (size_t r = 0; r < out.count; ++r) {
             bool same = true;
@@ -711,28 +749,171 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
                 same = actives[r][j] == act[j];
             }
             if (same) {
-                return region_holds(out.regions[r], s, thin) ? Taken::region : Taken::none; // found already, where it holds s
+                return region_holds(out.regions[r], s, thin) ? r : kNone; // found already, where it holds s
             }
         }
         if (out.count == NR_max) {
             overflow = true;
-            return Taken::none;
+            return kNone;
         }
         Region                    reg{};
         Matrix<NF_max, NTH, T>    centre{};
         damp::array<bool, NF_max> boxed{};
         if (!build(s, act, reg, centre, boxed) || !region_holds(reg, s, thin)) {
-            return Taken::none;
+            return kNone;
         }
         out.regions[out.count] = reg;
         actives[out.count] = act;
         centres[out.count] = centre;
         on_box[out.count] = boxed;
-        ++out.count;
-        return Taken::region;
+        return out.count++;
     };
 
-    if (take(ColVec<NTH, T>{}) != Taken::region) {
+    // the region past the point `at` of a facet with the unit normal `out_of`, a step along it, or ten or a hundred: its
+    // index, kEdge, kNone, or kBox, with the strip along the box's side that the step leaves it from as a region of one side
+    const auto cross = [&](const ColVec<NTH, T>& at, const ColVec<NTH, T>& out_of, Region& strip) -> size_t {
+        T h = step;
+        for (size_t attempt = 0; attempt < 3 && !overflow; ++attempt, h *= T{10}) {
+            ColVec<NTH, T> s{};
+            for (size_t i = 0; i < NTH; ++i) {
+                s(i) = at(i) + (h * out_of(i));
+                if (damp::abs(s(i)) > T{1}) {
+                    strip.facets = 1;
+                    strip.P(0, i) = (s(i) > T{0}) ? T{-1} : T{1};
+                    strip.q(0) = h - T{1};
+                    return kBox;
+                }
+            }
+            for (size_t m = 0; m < out.count; ++m) {
+                if (region_holds(out.regions[m], s, tiny)) {
+                    return m;
+                }
+            }
+            const size_t found = take(s);
+            if (found != kNone) {
+                return found;
+            }
+        }
+        return kNone;
+    };
+
+    // Whether `past`, what `cross` found past the point `at` of a facet of region r, lies past all of it. A region does where
+    // it holds the point and the two active sets differ by one row: that row is tight, or its multiplier 0, all over the
+    // facet, and both sets then give the optimizer there. The edge of the feasible set, which is convex, does too
+    const auto meets_whole = [&](size_t r, size_t past, const ColVec<NTH, T>& at) -> bool {
+        if (past >= NR_max) {
+            return past == kEdge;
+        }
+        size_t differ = 0;
+        for (size_t j = 0; j < NG && differ < 2; ++j) {
+            differ += (actives[r][j] != actives[past][j]) ? 1U : 0U;
+        }
+        return differ == 1 && region_holds(out.regions[past], at, thin);
+    };
+
+    // Whether regions lie past all of facet f of region r, `first` found past its centre (or the `strip`): what each one
+    // leaves of the facet, the part beyond each of its sides, is crossed in turn, depth first
+    const auto covered = [&](size_t r, size_t f, const ColVec<NTH, T>& out_of, size_t first, const Region& strip) -> bool {
+        constexpr size_t kDeep = 8; // cuts of the facet at most, one inside the other
+        constexpr size_t kRows = NF_max + kDeep;
+        const Region     own = out.regions[r];
+
+        Matrix<kRows, NTH, T> P{}; // the facets of region r, then the cuts
+        ColVec<kRows, T>      q{};
+        ColVec<NTH, T>        at{};
+        for (size_t i = 0; i < NTH; ++i) {
+            for (size_t m = 0; m < own.facets; ++m) {
+                P(m, i) = own.P(m, i);
+            }
+            at(i) = centres[r](f, i);
+        }
+        for (size_t m = 0; m < own.facets; ++m) {
+            q(m) = own.q(m);
+        }
+        damp::array<LargestBall<kRows, NTH, T>, kDeep + 1> piece{}; // the facet, and what each cut leaves of it
+        damp::array<Region, kDeep + 1>                     past{};  // the region found past each
+        damp::array<size_t, kDeep + 1>                     next{};  // that region's side to look beyond
+        damp::array<T, kDeep + 1>                          gap{};   // how far past the piece that region begins, under a step
+        // the region found past the point s of a piece, which goes on the stack
+        const auto push = [&](size_t depth, const Region& other, const ColVec<NTH, T>& s) {
+            past[depth] = other;
+            next[depth] = 0;
+            gap[depth] = T{0};
+            for (size_t k = 0; k < other.facets; ++k) {
+                T v = -other.q(k);
+                for (size_t i = 0; i < NTH; ++i) {
+                    v += other.P(k, i) * s(i);
+                }
+                gap[depth] = damp::max(gap[depth], v);
+            }
+        };
+        // a side on one of region r's own bounds the facet too: nothing of it lies beyond
+        const auto shared = [&](const Region& other, size_t k) -> bool {
+            for (size_t m = 0; m < own.facets; ++m) {
+                const T sign = (m == f) ? T{-1} : T{1};
+                T       apart = damp::abs(own.q(m) - (sign * other.q(k)));
+                for (size_t i = 0; i < NTH && apart <= thin; ++i) {
+                    apart += damp::abs(own.P(m, i) - (sign * other.P(k, i)));
+                }
+                if (apart <= thin) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        if (!piece[0].in_region(P, q, own.facets, at, thin).proven) {
+            return false;
+        }
+        const auto whole = piece[0].to_facet(P, q, own.facets, f, step);
+        if (!whole.proven || !(whole.radius > step)) {
+            return whole.proven;
+        }
+        size_t depth = 0;
+        push(depth, (first < NR_max) ? out.regions[first] : strip, at);
+        while (true) {
+            if (next[depth] == past[depth].facets) {
+                if (depth == 0) {
+                    return true;
+                }
+                --depth;
+                continue;
+            }
+            const size_t k = next[depth]++;
+            if (shared(past[depth], k)) {
+                continue;
+            }
+            const size_t cut = own.facets + depth;
+            for (size_t i = 0; i < NTH; ++i) {
+                P(cut, i) = -past[depth].P(k, i);
+            }
+            q(cut) = -(past[depth].q(k) + gap[depth]);
+            piece[depth + 1] = piece[depth];
+            auto left = piece[depth + 1].beyond(P, q, cut + 1, f, step);
+            if (!left.proven) { // the pivots add up on a thin piece: once more, from nothing
+                piece[depth + 1] = LargestBall<kRows, NTH, T>{};
+                static_cast<void>(piece[depth + 1].in_region(P, q, cut + 1, at, thin));
+                left = piece[depth + 1].to_facet(P, q, cut + 1, f, step);
+            }
+            if (!left.proven) {
+                return false;
+            }
+            if (!(left.radius > step)) {
+                continue;
+            }
+            Region       edge{};
+            const size_t found = cross(left.centre, out_of, edge);
+            if (meets_whole(r, found, left.centre)) {
+                continue;
+            }
+            if (found == kNone || ++depth == kDeep) {
+                return false;
+            }
+            push(depth, (found < NR_max) ? out.regions[found] : edge, left.centre);
+        }
+    };
+
+    if (take(ColVec<NTH, T>{}) != 0) {
         out.status = DesignStatus::not_converged;
         return out;
     }
@@ -741,33 +922,16 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
             if (on_box[r][f]) {
                 continue;
             }
-            bool done = false;
-            T    h = step;
-            for (size_t attempt = 0; attempt < 3 && !done; ++attempt, h *= T{10}) {
-                ColVec<NTH, T> s{};
-                bool           inside = true;
-                for (size_t i = 0; i < NTH; ++i) {
-                    s(i) = centres[r](f, i) + (h * out.regions[r].P(f, i));
-                    inside = inside && damp::abs(s(i)) <= T{1};
-                }
-                if (!inside) {
-                    done = true; // past the box
-                    break;
-                }
-                for (size_t m = 0; m < out.count && !done; ++m) {
-                    done = region_holds(out.regions[m], s, tiny);
-                }
-                if (done) {
-                    break;
-                }
-                done = take(s) != Taken::none; // a region, or the edge of the feasible set
-                if (overflow) {
-                    out.status = DesignStatus::not_converged;
-                    return out;
-                }
+            ColVec<NTH, T> at{};
+            ColVec<NTH, T> out_of{};
+            for (size_t i = 0; i < NTH; ++i) {
+                at(i) = centres[r](f, i);
+                out_of(i) = out.regions[r].P(f, i);
             }
-            if (!done) {
-                out.status = DesignStatus::not_converged; // a gap: no region holds the point past this facet
+            Region       strip{};
+            const size_t past = cross(at, out_of, strip);
+            if (past == kNone || (!meets_whole(r, past, at) && !covered(r, f, out_of, past, strip))) {
+                out.status = DesignStatus::not_converged; // a gap: no region found past a part of this facet, or no room for it
                 return out;
             }
         }

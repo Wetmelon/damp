@@ -626,14 +626,14 @@ template<typename Law, size_t NTH, size_t NL, size_t NR_max, size_t NF_max, type
  * ball, and the QP a step past it gives the neighbour's active set; a degenerate crossing is retried
  * at ten and a hundred times the step. Each region keeps the facets that hold a ball, found by small
  * LPs (a dense simplex, each facet's started from its region's, and each answer proved on its data),
- * and the first move and the slack as maps of θ. Every facet inside the range is crossed into a region or out of the QP's feasible set,
- * the certificate that the regions cover the range. Where the limits active on a facet are dependent,
- * two regions may lie past it, and it is crossed at one point: a θ in a region missed that way takes
- * the nearest region's move, and the law's status is `QPStatus::BetweenRegions`. The facets'
- * hyperplanes are then held once each, those of two regions that meet merged where they agree to far
- * below the thinnest region kept. Run it
- * in double and convert the result (`res.as<float>()`): the facets are scaled to the range, and the
- * regions' tolerance to the scalar.
+ * and the first move and the slack as maps of θ. Every facet inside the range is crossed into a region
+ * or out of the QP's feasible set, the certificate that the regions cover the range. Where the limits
+ * active on a facet are dependent, several regions may lie past it: the part of the facet past the one
+ * found is crossed in turn, until regions lie past all of it, but for pieces thinner than 2.4e-7 of the
+ * range's half-width, in double. The facets' hyperplanes are then held once each, those of two regions
+ * that meet merged where they agree to far below the thinnest region kept. Run it in double and convert
+ * the result (`res.as<float>()`): the facets are scaled to the range, and the regions' tolerance to the
+ * scalar.
  *
  * @see "An algorithm for multi-parametric quadratic programming and explicit MPC solutions"
  *      (Tøndel, Johansen & Bemporad, 2003), Automatica 39(3)

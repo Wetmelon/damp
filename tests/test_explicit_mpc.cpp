@@ -610,6 +610,70 @@ TEST_CASE("explicit MPC: the exploration's LPs hold on rows that nearly coincide
     CHECK_FALSE(ball.on_facet(P, reached, kRows, 4, kLeast).proven);
 }
 
+namespace {
+
+/** @brief The point of a pyramid under its apex at 0 nearest to s − c, its K sides the rows [a, b, 1]·z ≤ 0: at the apex all K are tight, and 3 fix it. */
+template<size_t K>
+constexpr design::detail::ParametricQP<3, K, 3, double> pyramid(const Matrix<K, 3>& sides, const ColVec<3>& c) {
+    design::detail::ParametricQP<3, K, 3, double> qp{};
+    qp.H = Matrix<3, 3>::identity();
+    qp.Fs = -Matrix<3, 3>::identity();
+    qp.c = c;
+    qp.G = sides;
+    for (size_t i = 0; i < K; ++i) {
+        qp.live[i] = true;
+    }
+    return qp;
+}
+
+/** @brief How many of 20000 points of the box no region of @p part holds, or one holds with another point than the QP's. */
+template<size_t K, typename Partition>
+size_t missed(const design::detail::ParametricQP<3, K, 3, double>& qp, const Partition& part) {
+    Draw   draw{};
+    size_t count = 0;
+    for (size_t k = 0; k < 20000; ++k) {
+        const ColVec  s{draw(), draw(), draw()};
+        const Nearest near = reference_scan(part, s);
+        const auto&   map = part.regions[near.region];
+        const auto    apart = (map.Fs * s) + map.g - design::solve_qp(qp.H, ColVec<3>{(qp.Fs * s) + qp.c}, qp.G, qp.w).x;
+        count += (near.violation > 1e-9 || apart.norm() > 1e-9) ? 1U : 0U;
+    }
+    return count;
+}
+
+} // namespace
+
+TEST_CASE("explicit MPC: every region past a facet that several share is found") {
+    // Past the apex the solver keeps 3 of the sides, and the regions of two such sets do not meet facet to facet. A
+    // facet crossed at its centre alone left 1 point in 500 in no region, and the exploration said ok (#650)
+    constexpr auto kept = damp::array<size_t, 3>{0, 1, 2};
+    constexpr auto kFive = pyramid(Matrix{{0.9, 0.0, 1.0}, {0.0, 0.6, 1.0}, {-0.6, 0.3, 1.0}, {-0.2, -0.3, 1.0}, {0.2, -0.4, 1.0}}, ColVec{0.0, 0.2, 0.3});
+    const auto     five = design::detail::explore_regions<24, 16>(kFive, kept);
+    REQUIRE(five.status == design::DesignStatus::ok);
+    CHECK(missed(kFive, five) == 0);
+
+    static constexpr auto kAtCompileTime = design::detail::explore_regions<24, 16>(kFive, kept);
+    static_assert(kAtCompileTime.status == design::DesignStatus::ok);
+    CHECK(missed(kFive, kAtCompileTime) == 0);
+
+    Draw draw{};
+    for (size_t k = 0; k < 40; ++k) {
+        CAPTURE(k);
+        Matrix<8, 3> sides{};
+        for (size_t i = 0; i < 8; ++i) {
+            const double angle = 2.0 * damp::numbers::pi_v<double> * (static_cast<double>(i) + (0.4 * draw())) / 8.0;
+            const double slope = 0.6 + (0.3 * draw());
+            sides(i, 0) = slope * damp::cos(angle);
+            sides(i, 1) = slope * damp::sin(angle);
+            sides(i, 2) = 1.0;
+        }
+        const auto qp = pyramid(sides, ColVec{0.2 * draw(), 0.2 * draw(), 0.3});
+        const auto part = design::detail::explore_regions<48, 16>(qp, kept);
+        REQUIRE(part.status == design::DesignStatus::ok);
+        CHECK(missed(qp, part) == 0);
+    }
+}
+
 TEST_CASE("explicit MPC: past its range the law takes the nearest region and says so") {
     const auto ex = design::explicit_mpc<64, 16>(tracking_design(), kTrackingRange);
     REQUIRE(ex.success);
