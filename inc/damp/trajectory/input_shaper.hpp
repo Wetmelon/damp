@@ -46,23 +46,37 @@ struct FlexibleMode {
     T damping_ratio{T{0}}; ///< Damping ratio ζ ∈ [0, 1): 0, left out, is an undamped mode
 };
 
-/** @brief Shapes with 2 impulses, the shortest sequence that leaves the mode at rest: half a damped period long, and the least robust to an error in the frequency. */
+/**
+ * @brief Shapes with 2 impulses, the shortest sequence that leaves the mode at rest: half a damped period long, and the least robust to an error in the frequency.
+ *
+ * ZV is short for zero vibration.
+ */
 struct ZV {
     static constexpr size_t impulses = 2; ///< Impulses of the sequence
 };
 
-/** @brief Shapes with 3 impulses over one damped period, so the residual vibration's derivative in the frequency is zero too. */
+/**
+ * @brief Shapes with 3 impulses over one damped period, so the residual vibration's derivative in the frequency is zero too.
+ *
+ * ZVD is short for zero vibration and derivative.
+ */
 struct ZVD {
     static constexpr size_t impulses = 3; ///< Impulses of the sequence
 };
 
-/** @brief Shapes with 4 impulses over a period and a half, so two derivatives of the residual vibration are zero: the most robust to the frequency, and the longest. */
+/**
+ * @brief Shapes with 4 impulses over a period and a half, so two derivatives of the residual vibration are zero: the most robust to the frequency, and the longest.
+ *
+ * ZVDD is short for zero vibration and two derivatives.
+ */
 struct ZVDD {
     static constexpr size_t impulses = 4; ///< Impulses of the sequence
 };
 
 /**
  * @brief Shapes with 3 impulses over about one damped period, and lets a small vibration through at the mode's frequency for a wider band around it.
+ *
+ * EI is short for extra-insensitive, to an error in the frequency.
  *
  * The vibration left peaks at the tolerance V at the mode's frequency, falls to zero at one frequency on each side of
  * it, and stays at most V over the whole band around them. Damping widens the band.
