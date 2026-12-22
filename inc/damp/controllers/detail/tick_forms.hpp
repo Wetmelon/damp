@@ -14,6 +14,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/detail/parts.hpp"
 #include "damp/matrix/colvec.hpp"
 
@@ -22,7 +23,7 @@ namespace detail {
 
 /** @brief A law's command on @p NU inputs: the number itself for one input, else a ColVec. */
 template<size_t NU, typename T>
-using command_t = damp::conditional_t<NU == 1, T, ColVec<NU, T>>;
+using command_t = reported_t<NU, T>;
 
 /**
  * @brief An input @p u held by a law, as the law reports it: the number itself for one input, else

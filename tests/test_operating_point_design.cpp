@@ -1303,7 +1303,7 @@ TEST_SUITE("Operating point designs") {
             law.reset();
             hand.reset();
             CHECK(within_ulps(law.state_estimate(), x0, 4.0f, 4096.0f));
-            CHECK(within_ulps(law.disturbance_estimate(), ColVec<1, float>{}, 4.0f, 1.0f));
+            CHECK(within_ulps(law.disturbance_estimate(), 0.0f, 4.0f, 1.0f));
             check_far(law, hand, tracked, tracked_hand); // from the start again, the same commands
         };
         {
@@ -1595,13 +1595,13 @@ TEST_SUITE("Operating point designs") {
         CHECK(within_ulps(anchored.state(), ColVec{p.x(0), p.x(1), T{0}}, T{8}, T{1})); // at the point before any reading
         for (int k = 0; k < 30; ++k) {
             const ColVec<3, T> x = anchored.step(ColVec{p.y(0) + static_cast<T>(0.2)}, p.u);
-            CHECK(within_ulps(x, detail::stacked(anchored.state_estimate(), anchored.disturbance_estimate()), T{8}, T{1}));
+            CHECK(within_ulps(x, detail::stacked(anchored.state_estimate(), ColVec{anchored.disturbance_estimate()}), T{8}, T{1}));
             target.anchor(anchored, ColVec{static_cast<T>(1.0)});
             CHECK(within_ulps(anchored.state(), x, T{64}, T{1})); // the anchor moved, the estimate did not
         }
         anchored.set_state(ColVec{static_cast<T>(0.6), static_cast<T>(0.1), static_cast<T>(-0.4)});
         CHECK(within_ulps(anchored.state_estimate(), ColVec{static_cast<T>(0.6), static_cast<T>(0.1)}, T{64}, T{1}));
-        CHECK(within_ulps(anchored.disturbance_estimate(), ColVec{static_cast<T>(-0.4)}, T{64}, T{1}));
+        CHECK(within_ulps(anchored.disturbance_estimate(), static_cast<T>(-0.4), T{64}, T{1}));
         anchored.set_state(1, T{0});
         anchored.set_state(2, static_cast<T>(0.25));
         CHECK(within_ulps(anchored.state(), ColVec{static_cast<T>(0.6), T{0}, static_cast<T>(0.25)}, T{64}, T{1}));

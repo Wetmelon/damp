@@ -77,7 +77,7 @@ struct Signal {
  * // law: a heater's Law<kRes, float> designed with an InputDisturbance; r: the reference [°C]
  * const auto tick = [&](double t, const ColVec<1, float>& y, sim::Recorder& record) {
  *     const float p = law.step(r, y);
- *     record("disturbance estimate [W]", law.disturbance_estimate()(0));
+ *     record("disturbance estimate [W]", law.disturbance_estimate());
  *     return p;
  * };
  * @endcode

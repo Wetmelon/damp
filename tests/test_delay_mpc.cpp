@@ -311,7 +311,7 @@ TEST_SUITE("Design on the delayed model: MPC and N-delay laws") {
             }
             CHECK(ta.worst < 1e-5);
             CHECK(tb.worst > 1e-2);
-            CHECK(ca.disturbance_estimate()(0) == doctest::Approx(0.5).epsilon(1e-3));
+            CHECK(ca.disturbance_estimate() == doctest::Approx(0.5).epsilon(1e-3));
         };
         SUBCASE("a load on the plant states, not delayed (B_d zero on the delay state)") {
             run(design::mpc<40, 10>(kDelayedG, w, noise, design::CustomDisturbance{.Bd = kLoadOnPlant, .walk = 1e-2}));
@@ -427,7 +427,7 @@ TEST_SUITE("Design on the delayed model: MPC and N-delay laws") {
             ta.add(k, n, a.position() - 0.2);
         }
         CHECK(ta.worst < 1e-5);
-        CHECK(ca.disturbance_estimate()(0) == doctest::Approx(0.5).epsilon(1e-3));
+        CHECK(ca.disturbance_estimate() == doctest::Approx(0.5).epsilon(1e-3));
     }
 
     TEST_CASE("an MPC with a disturbance model on a late reading: the filter and the target of design::kalman and steady_state_target with the same delays, offset-free with the input late too") {
@@ -453,7 +453,7 @@ TEST_SUITE("Design on the delayed model: MPC and N-delay laws") {
             tb.add(k, n, b.position() - 0.2);
         }
         CHECK(tb.worst < 1e-5);
-        CHECK(cb.disturbance_estimate()(0) == doctest::Approx(0.5).epsilon(1e-3));
+        CHECK(cb.disturbance_estimate() == doctest::Approx(0.5).epsilon(1e-3));
 
         //! Without a disturbance the target is the nominal one, on the filter's model: the readings' delay states at the steady output
         const design::KalmanNoise noise{.Q = Matrix{{1e-2, 0.0}, {0.0, 1.0}}, .R = Matrix{{1e-6}}};

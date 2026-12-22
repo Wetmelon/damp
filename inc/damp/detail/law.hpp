@@ -232,6 +232,10 @@ constexpr ColVec<NX + NI, T> stacked(const ColVec<NX, T>& x, const ColVec<NI, T>
     return z;
 }
 
+/** @brief What a law or an estimator reports of @p N entries, such as its command or its disturbance estimate: the number itself for one, else a ColVec. */
+template<size_t N, typename T>
+using reported_t = damp::conditional_t<N == 1, T, ColVec<N, T>>;
+
 /** @brief The leading N entries of `z`: the plant part of a law's or a filter's state. */
 template<size_t N, size_t M, typename T>
 constexpr ColVec<N, T> leading(const ColVec<M, T>& z) {

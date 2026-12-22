@@ -152,7 +152,7 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         }
         CHECK(plant.y == doctest::Approx(1.0).epsilon(1e-4));
         //! d̂ in u's units is (−y + d)/b0 at rest: the lag's own dynamics are part of the disturbance.
-        CHECK(static_cast<double>(law.disturbance_estimate()(0)) == doctest::Approx((-1.0 + 0.6) / 2.0).epsilon(1e-3));
+        CHECK(static_cast<double>(law.disturbance_estimate()) == doctest::Approx((-1.0 + 0.6) / 2.0).epsilon(1e-3));
         CHECK(static_cast<double>(law.last_command()) == doctest::Approx(0.2).epsilon(1e-3));
     }
 
@@ -253,7 +253,7 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
             plant.step(law.step(1.0, plant.d, plant.y), Ts);
         }
         CHECK(plant.y == doctest::Approx(1.0).epsilon(1e-6));
-        CHECK(std::abs(law.disturbance_estimate()(0)) < 1e-6);
+        CHECK(std::abs(law.disturbance_estimate()) < 1e-6);
 
         //! A bound on d̂: a load past it leaves an offset, d̂ held at the bound.
         ADRC             bounded{design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, Ts, design::DisturbanceLimits{.lower = {-0.2}, .upper = {0.2}})};
@@ -262,7 +262,7 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
             loaded.step(damp::clamp(bounded.step(1.0, loaded.y), -0.3, 0.3), Ts);
             bounded.back_calculate(damp::clamp(bounded.last_command(), -0.3, 0.3));
         }
-        CHECK(bounded.disturbance_estimate()(0) == doctest::Approx(-0.2)); // d = −0.4, held at the lower end
+        CHECK(bounded.disturbance_estimate() == doctest::Approx(-0.2)); // d = −0.4, held at the lower end
 
         //! A start, which reset() returns to: the output and its rate, d̂ left at 0.
         ADRC started{design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, Ts, design::InitialEstimate{{0.5, 0.0}})};
@@ -296,8 +296,8 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         }
         CHECK(law.last_command() == u_hold);
         CHECK(law.applied() == u_hold);
-        CHECK(law.disturbance_estimate()(0) == doctest::Approx(-u_hold).epsilon(1e-6)); // d̂ = −u at rest under u
-        CHECK(law.step(plant.y, plant.y) == doctest::Approx(u_hold).epsilon(1e-6));     // at r = y, ẏ = 0: the law's own command is u
+        CHECK(law.disturbance_estimate() == doctest::Approx(-u_hold).epsilon(1e-6)); // d̂ = −u at rest under u
+        CHECK(law.step(plant.y, plant.y) == doctest::Approx(u_hold).epsilon(1e-6));  // at r = y, ẏ = 0: the law's own command is u
     }
 
     TEST_CASE("set_gains(res) installs a redesign at new bandwidths and keeps the estimate") {
@@ -309,7 +309,7 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         }
         const auto before = law.disturbance_estimate();
         REQUIRE(law.set_gains(design::adrc<1>({.wc = 30.0, .wo = 120.0, .b0 = 1.0}, Ts)));
-        CHECK(law.disturbance_estimate()(0) == before(0));
+        CHECK(law.disturbance_estimate() == before);
         CHECK(law.gains()(0, 0) == doctest::Approx(design::adrc<1>({.wc = 30.0, .wo = 120.0, .b0 = 1.0}, Ts).K(0, 0)));
         CHECK_FALSE(law.set_gains(design::adrc<1>({.wc = -1.0, .wo = 120.0, .b0 = 1.0}, Ts))); // a refused design: nothing changed
         CHECK(law.valid());

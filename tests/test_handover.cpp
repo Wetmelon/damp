@@ -300,8 +300,8 @@ TEST_SUITE("Handover") {
             mpc.track(ColVec<1>{u}, ColVec<1>{y_r}, y);
             x = advance(x, u, w);
         }
-        CHECK(lq.disturbance_estimate()(0) == doctest::Approx(w).epsilon(1e-9));
-        CHECK(mpc.disturbance_estimate()(0) == doctest::Approx(w).epsilon(1e-9));
+        CHECK(lq.disturbance_estimate() == doctest::Approx(w).epsilon(1e-9));
+        CHECK(mpc.disturbance_estimate() == doctest::Approx(w).epsilon(1e-9));
         const ColVec<1> y = kSampled.C * x;
         CHECK(lq.step(ColVec<1>{y_r}, y) == doctest::Approx(u).epsilon(1e-9));
         CHECK(mpc.step(ColVec<1>{y_r}, y) == doctest::Approx(u).epsilon(1e-9));

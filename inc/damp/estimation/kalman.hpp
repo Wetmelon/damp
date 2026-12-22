@@ -55,7 +55,7 @@
  *     filt.update(y);
  *     load.predict(u);
  *     load.update(y);
- *     return load.disturbance_estimate()(0); // within ±2
+ *     return load.disturbance_estimate(); // within ±2
  * }
  * @endcode
  */

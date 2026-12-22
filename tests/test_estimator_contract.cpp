@@ -519,13 +519,13 @@ auto estimate_of(const E& e) {
     }
 }
 
-/** @brief The estimate of the disturbance, with no entries without a disturbance model. */
+/** @brief The estimate of the disturbance as a vector, with no entries without a disturbance model. */
 template<typename T, typename E>
 auto disturbance_of(const E& e) {
     if constexpr (IsLaw<E>) {
-        return e.estimator.disturbance_estimate();
+        return ColVec{e.estimator.disturbance_estimate()};
     } else {
-        return e.disturbance_estimate();
+        return ColVec{e.disturbance_estimate()};
     }
 }
 

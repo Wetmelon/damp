@@ -257,7 +257,7 @@ struct SteadyStateTarget {
         if constexpr (kPoint) {
             static_cast<void>(anchor_shift(estimator, reference_at(y_ref), x_ref, u_ref, d));
         } else {
-            const auto               d_hat = estimator.disturbance_estimate();
+            const ColVec<ND - NM, T> d_hat = estimator.disturbance_estimate();
             const auto               p = equilibrium(y_ref, stacked(d_hat, d));
             const ColVec<NU + NM, T> u_a = stacked(ColVec<NU, T>(p.u + u_ref), d);
             estimator.anchor(ColVec<NX, T>(p.x + x_ref), u_a, x_ref, stacked(u_ref, ColVec<NM, T>{}));
@@ -290,7 +290,7 @@ struct SteadyStateTarget {
     [[nodiscard]] constexpr SteadyTargetPoint<NX, NU, T> anchor_shift(
         Estimator& estimator, const ColVec<NZ, T>& y_ref_move, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d
     ) const {
-        SteadyTargetPoint<NX, NU, T> p = shift(y_ref_move, stacked(estimator.disturbance_estimate(), d));
+        SteadyTargetPoint<NX, NU, T> p = shift(y_ref_move, stacked(ColVec<ND - NM, T>(estimator.disturbance_estimate()), d));
         p.x += x_ref;
         p.u += u_ref;
         detail::Access::anchor_from_point(estimator, p.x, stacked(p.u, d), x_ref, stacked(u_ref, ColVec<NM, T>{}));

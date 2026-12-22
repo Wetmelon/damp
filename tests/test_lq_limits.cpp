@@ -406,7 +406,7 @@ TEST_SUITE("LQ limits") {
                 const ColVec<1, T> u = law.control(ColVec<1, T>{});
                 law.predict();
                 x = ColVec<2, T>((model.A * x) + (model.B * ColVec<1, T>(u + ColVec<1, T>{load})));
-                worst = damp::max(worst, damp::abs(law.disturbance_estimate()(0)));
+                worst = damp::max(worst, damp::abs(law.disturbance_estimate()));
             }
             return worst;
         };
@@ -414,11 +414,11 @@ TEST_SUITE("LQ limits") {
         lim.disturbance = {.lower = static_cast<T>(-0.2), .upper = static_cast<T>(0.2)};
         REQUIRE(law.set_limits(lim));
         CHECK(hold() <= static_cast<T>(0.2));
-        CHECK(law.disturbance_estimate()(0) == static_cast<T>(0.2));
+        CHECK(law.disturbance_estimate() == static_cast<T>(0.2));
         lim.disturbance.upper(0) = T{1};
         REQUIRE(law.set_limits(lim));
         static_cast<void>(hold());
-        CHECK(static_cast<double>(law.disturbance_estimate()(0)) == doctest::Approx(0.5).epsilon(1e-3));
+        CHECK(static_cast<double>(law.disturbance_estimate()) == doctest::Approx(0.5).epsilon(1e-3));
         CHECK(static_cast<double>((model.C * x)(0, 0)) == doctest::Approx(0.0).epsilon(1e-3)); // offset-free again
     }
 

@@ -277,8 +277,8 @@ TEST_SUITE("MeasuredDisturbance") {
             xb = lags_step(xb, blind.step(0.7, xb), w);
         }
         CHECK(x(1) == doctest::Approx(0.7).epsilon(1e-9));
-        CHECK(law.disturbance_estimate()(0) == doctest::Approx(w_unmeasured).epsilon(1e-7));
-        CHECK(blind.disturbance_estimate()(0) == doctest::Approx(w_measured + w_unmeasured).epsilon(1e-7));
+        CHECK(law.disturbance_estimate() == doctest::Approx(w_unmeasured).epsilon(1e-7));
+        CHECK(blind.disturbance_estimate() == doctest::Approx(w_measured + w_unmeasured).epsilon(1e-7));
         CHECK(law.applied() == doctest::Approx(blind.applied()).epsilon(1e-7)); // the same steady input
     }
 
@@ -305,7 +305,7 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(xf(1) == doctest::Approx(0.7).epsilon(1e-9));
         CHECK(Matrix<2, 1>(xf - xm).norm() < 1e-9);
         CHECK(filtered.applied() == doctest::Approx(measured.applied()).epsilon(1e-9));
-        CHECK(std::abs(filtered.disturbance_estimate()(0)) < 1e-9); // every load measured: nothing left to estimate
+        CHECK(std::abs(filtered.disturbance_estimate()) < 1e-9); // every load measured: nothing left to estimate
 
         //! With a part it does not measure, d̂ takes that part.
         MPC       partial{of};
@@ -314,7 +314,7 @@ TEST_SUITE("MeasuredDisturbance") {
             xp = lags_step(xp, partial.step(0.7, ColVec{0.4}, xp), 0.55);
         }
         CHECK(xp(1) == doctest::Approx(0.7).epsilon(1e-9));
-        CHECK(partial.disturbance_estimate()(0) == doctest::Approx(0.15).epsilon(1e-7));
+        CHECK(partial.disturbance_estimate() == doctest::Approx(0.15).epsilon(1e-7));
     }
 
     TEST_CASE("an unconstrained MPC with the DARE's terminal weight is the LQR under the same measured d") {
@@ -613,7 +613,7 @@ TEST_SUITE("MeasuredDisturbance") {
         for (size_t k = 0; k < 800; ++k) {
             x = lags_step(x, law.step(0.7, ColVec{0.4}, x), 0.55);
         }
-        const auto p = target.equilibrium(ColVec{0.7}, ColVec<2>{law.disturbance_estimate()(0), 0.4});
+        const auto p = target.equilibrium(ColVec{0.7}, ColVec<2>{law.disturbance_estimate(), 0.4});
         CHECK(Matrix<2, 1>(x - p.x).norm() < 1e-9);
         CHECK(law.applied() == doctest::Approx(p.u(0)).epsilon(1e-9));
     }

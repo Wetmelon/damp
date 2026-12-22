@@ -310,7 +310,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             law.reset();
             hand.reset();
             CHECK(within_ulps(law.state_estimate(), x0, T{4}, T{1}));
-            CHECK(within_ulps(law.disturbance_estimate(), ColVec<1, T>{}, T{4}, T{1}));
+            CHECK(within_ulps(law.disturbance_estimate(), T{0}, T{4}, T{1}));
             check_offset_free<T>(law, hand); // from the start again, the hand MPC's commands
         };
         {

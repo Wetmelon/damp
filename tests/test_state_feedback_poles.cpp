@@ -474,7 +474,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
             x = (kCartD.A * x) + (kCartD.B * ColVec{u + load});
         }
         CHECK(x(0) == doctest::Approx(1.0).epsilon(1e-6));
-        CHECK(law.estimator.disturbance_estimate()(0) == doctest::Approx(load).epsilon(1e-6));
+        CHECK(law.estimator.disturbance_estimate() == doctest::Approx(load).epsilon(1e-6));
 
         //! At compile time (each one a static_assert):
         //!   design::mpc<50, 10>(kCart, kTs, w, design::ObserverPoles{-30.0, -35.0}, design::InputDisturbance{}); // observer_pole_count<3, 2>

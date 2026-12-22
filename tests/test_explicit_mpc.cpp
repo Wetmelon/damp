@@ -235,7 +235,7 @@ TEST_CASE("explicit MPC: offset-free through a filter, d̂ in θ, the online MPC
     }
     CHECK(worst <= 1e-9);
     CHECK(x(0) == doctest::Approx(-0.6).epsilon(1e-3)); // offset-free under the load
-    CHECK(law.disturbance_estimate()(0) == doctest::Approx(load).epsilon(1e-3));
+    CHECK(law.disturbance_estimate() == doctest::Approx(load).epsilon(1e-3));
 }
 
 TEST_CASE("explicit MPC: about an operating point the range is absolute, and the commands the online MPC's") {

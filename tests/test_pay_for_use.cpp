@@ -291,9 +291,9 @@ TEST_SUITE("Pay for what you use") {
             const double v = static_cast<double>(u(0)) + 2.0; // a load of 2 on the input
             x = ColVec{x(0) + (0.01 * x(1)), x(1) + (0.01 * v)};
         }
-        CHECK(constant.disturbance_estimate()(0) <= static_cast<T>(0.5));
-        CHECK(held.disturbance_estimate()(0) <= static_cast<T>(0.5));
-        CHECK(bare.disturbance_estimate()(0) > static_cast<T>(0.5));
+        CHECK(constant.disturbance_estimate() <= static_cast<T>(0.5));
+        CHECK(held.disturbance_estimate() <= static_cast<T>(0.5));
+        CHECK(bare.disturbance_estimate() > static_cast<T>(0.5));
         //! An MPC with a disturbance model: the same on its Law, its ::Tunable (whose QP data stay members) and its ::Dense.
         static_assert(sizeof(typename Law<kMpcDistBare, T>::Tunable) < sizeof(typename Law<kMpcDistLoad, T>::Tunable));
         static_assert(sizeof(typename Law<kMpcDistBare, T>::Dense) == sizeof(typename Law<kMpcDistLoad, T>::Dense));

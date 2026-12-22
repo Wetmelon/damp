@@ -693,7 +693,7 @@ public:
      */
     [[nodiscard]] constexpr Estimate state() const {
         if constexpr (ND > 0 && kDeviation) {
-            return detail::stacked(state_estimate(), disturbance_estimate());
+            return detail::stacked(state_estimate(), ColVec<ND, T>(disturbance_estimate()));
         } else if constexpr (Store::point) {
             return state_estimate();
         } else {
@@ -713,8 +713,12 @@ public:
         return xe;
     }
 
-    /** @brief Returns the estimate of the disturbance, with no entries when ND = 0. */
-    constexpr ColVec<ND, T> disturbance_estimate() const {
+    /**
+     * @brief Returns the estimate of the disturbance: a number where the model has one, else a ColVec, with no entries when ND = 0.
+     *
+     * With an `InputDisturbance` it is in the units of u and adds to u.
+     */
+    [[nodiscard]] constexpr detail::reported_t<ND, T> disturbance_estimate() const {
         ColVec<ND, T> d{};
         if constexpr (ND > 0) {
             d = mat::segment<ND>(x_, NXE);
@@ -722,7 +726,11 @@ public:
                 d += anchor_.d;
             }
         }
-        return d;
+        if constexpr (ND == 1) {
+            return d[0];
+        } else {
+            return d;
+        }
     }
 
     /** @brief Returns the observer's discrete model, dense. */

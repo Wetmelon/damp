@@ -93,7 +93,7 @@ TEST_CASE("offset-free MPC rejects an unknown input disturbance from output feed
 
     CHECK(x(0) == doctest::Approx(0.5).epsilon(1e-3));
     CHECK(x(1) == doctest::Approx(0.0).epsilon(1e-3));
-    CHECK(controller.disturbance_estimate()(0) == doctest::Approx(d_load).epsilon(1e-3));
+    CHECK(controller.disturbance_estimate() == doctest::Approx(d_load).epsilon(1e-3));
     // Steady state: the applied input cancels the load.
     CHECK(controller.applied() == doctest::Approx(-d_load).epsilon(1e-2));
 }
@@ -109,7 +109,7 @@ TEST_CASE("the disturbance limit clamps an MPC's disturbance estimate, and moves
         for (size_t k = 0; k < 600; ++k) {
             const auto u = controller.step(ColVec{0.5}, ColVec<1>{x(0)});
             x = plant_step(x, u + d_load);
-            worst = std::fmax(worst, std::fabs(controller.disturbance_estimate()(0)));
+            worst = std::fmax(worst, std::fabs(controller.disturbance_estimate()));
         }
         return worst;
     };
@@ -118,11 +118,11 @@ TEST_CASE("the disturbance limit clamps an MPC's disturbance estimate, and moves
     lim.disturbance = {.lower = -0.1, .upper = 0.1};
     REQUIRE(controller.set_limits(lim));
     CHECK(hold() <= 0.1);
-    CHECK(controller.disturbance_estimate()(0) == 0.1);
+    CHECK(controller.disturbance_estimate() == 0.1);
     lim.disturbance.upper(0) = 1.0;
     REQUIRE(controller.set_limits(lim));
     static_cast<void>(hold());
-    CHECK(controller.disturbance_estimate()(0) == doctest::Approx(d_load).epsilon(1e-3));
+    CHECK(controller.disturbance_estimate() == doctest::Approx(d_load).epsilon(1e-3));
     CHECK(x(0) == doctest::Approx(0.5).epsilon(1e-3)); // offset-free again
 
     // The filter is the law's to restart, as the LQ laws' is, from an absolute estimate: the anchor stays.
@@ -130,7 +130,7 @@ TEST_CASE("the disturbance limit clamps an MPC's disturbance estimate, and moves
     controller.estimator.reset(ColVec{0.2, 0.0}, ColVec{0.05});
     CHECK(controller.estimator.state_estimate()(0) == doctest::Approx(0.2).epsilon(1e-12));
     CHECK(controller.estimator.state_estimate()(1) == doctest::Approx(0.0).epsilon(1e-12));
-    CHECK(controller.estimator.disturbance_estimate()(0) == doctest::Approx(0.05).epsilon(1e-12));
+    CHECK(controller.estimator.disturbance_estimate() == doctest::Approx(0.05).epsilon(1e-12));
 }
 
 TEST_CASE("OutputLimits index the plant's outputs; a disturbance model's list is the outputs r holds") {
@@ -249,7 +249,7 @@ TEST_CASE("offset-free MPC removes a sensor bias (OutputDisturbance, C_d = I)") 
         x = (plant.A * x) + (plant.B * u);
     }
     CHECK(y == doctest::Approx(1.0).epsilon(1e-6));
-    CHECK(controller.disturbance_estimate()(0) == doctest::Approx(bias).epsilon(1e-4));
+    CHECK(controller.disturbance_estimate() == doctest::Approx(bias).epsilon(1e-4));
 
     // A finite output limit scales the outputs by its span, C_d·d̂ included: unscaled, the limit row
     // counted the bias 4 times, so r = 1.5 settled at 1.09 and r = 3 under a −1 bias at 3.0.
@@ -400,7 +400,7 @@ TEST_CASE_TEMPLATE("offset-free MPC with soft output bounds, started outside the
         }
         CHECK(unsolved == 0);
         CHECK(x(0) == doctest::Approx(0.0).scale(1.0).epsilon(1e-6)); // offset-free: 2·10⁻⁸ in float
-        CHECK(static_cast<double>(controller.disturbance_estimate()(0)) == doctest::Approx(load).epsilon(1e-4));
+        CHECK(static_cast<double>(controller.disturbance_estimate()) == doctest::Approx(load).epsilon(1e-4));
     }
 }
 
@@ -527,9 +527,9 @@ TEST_CASE("offset-free MPC: a load force sensed by an accelerometer, the load he
         x_input = plant.step(x_input, c_input.step(r, plant.measure(x_input, force)), force);
     }
     const double deflection = std::abs(force) / CompliantDrive::k;
-    CHECK(x_load(2) == doctest::Approx(0.01).epsilon(1e-4));                         // offset-free
-    CHECK(c_load.disturbance_estimate()(0) == doctest::Approx(force).epsilon(1e-3)); // and the force found
-    CHECK(std::abs(x_input(2) - 0.01) > 0.5 * deflection);                           // ≈ F/k off
+    CHECK(x_load(2) == doctest::Approx(0.01).epsilon(1e-4));                      // offset-free
+    CHECK(c_load.disturbance_estimate() == doctest::Approx(force).epsilon(1e-3)); // and the force found
+    CHECK(std::abs(x_input(2) - 0.01) > 0.5 * deflection);                        // ≈ F/k off
     CHECK(std::abs(c_input.state_estimate()(0) - c_input.state_estimate()(2)) < 0.1 * deflection);
 }
 
@@ -761,7 +761,7 @@ TEST_SUITE("offset-free MPC error-state estimator") {
         CHECK(std::abs((kHeater.C * xa)(0, 0) - 185.0) < 1e-6);
         // the public estimates are absolute
         CHECK(esk.state_estimate()(0) == doctest::Approx(185.0).epsilon(1e-6));
-        CHECK(esk.disturbance_estimate()(0) == doctest::Approx(-0.8).epsilon(1e-4));
+        CHECK(esk.disturbance_estimate() == doctest::Approx(-0.8).epsilon(1e-4));
     }
 
     TEST_CASE("float at a large operating point: the deviation form holds the measurement's floor") {
@@ -835,7 +835,7 @@ TEST_SUITE("offset-free MPC terminal") {
             x = plant_step(x, u + 0.2);
         }
         CHECK(x(0) == doctest::Approx(0.0).scale(1.0).epsilon(1e-3));
-        CHECK(law.disturbance_estimate()(0) == doctest::Approx(0.2).epsilon(1e-3));
+        CHECK(law.disturbance_estimate() == doctest::Approx(0.2).epsilon(1e-3));
 
         //! The set was built for the QP's limits, not d̂'s: set_limits moves the disturbance limit and
         //! refuses a change of the others, changing nothing then.
@@ -852,7 +852,7 @@ TEST_SUITE("offset-free MPC terminal") {
             static_cast<void>(law.step(r, ColVec<1>{x(0)}));
             x = plant_step(x, law.applied() + 0.2);
         }
-        CHECK(law.disturbance_estimate()(0) == 0.1); // held at its limit, short of the load
+        CHECK(law.disturbance_estimate() == 0.1); // held at its limit, short of the load
     }
 }
 
@@ -886,7 +886,7 @@ TEST_CASE("more outputs than inputs: the listed one held, an equilibrium, so d̂
         const auto u_ref = reference.step(1.0, x_ref);
         x_ref = ColVec<2>{(0.9 * x_ref(0)) + (0.1 * u_ref), (0.8 * x_ref(1)) + (0.2 * u_ref)};
     }
-    CHECK(law.disturbance_estimate()(0) == doctest::Approx(0.0).scale(1.0).epsilon(1e-9));
+    CHECK(law.disturbance_estimate() == doctest::Approx(0.0).scale(1.0).epsilon(1e-9));
     CHECK(x(0) == doctest::Approx(1.0).epsilon(1e-6)); // held at r
     CHECK(x(1) == doctest::Approx(1.0).epsilon(1e-6)); // where the steady state puts it
     CHECK(x(0) == doctest::Approx(x_ref(0)).epsilon(1e-6));
@@ -943,6 +943,6 @@ TEST_CASE("MPC runs a design with a disturbance model: its filter on [x; d], d̂
         const ColVec<1> u = law.step(ColVec{1.0}, ColVec{x(0)});
         x = plant_step(x, u(0) + 0.2);
     }
-    CHECK(std::abs(x(0) - 1.0) < 1e-3);                          // r held under the load
-    CHECK(std::abs(law.disturbance_estimate()(0) - 0.2) < 1e-3); // d̂ is the load
+    CHECK(std::abs(x(0) - 1.0) < 1e-3);                       // r held under the load
+    CHECK(std::abs(law.disturbance_estimate() - 0.2) < 1e-3); // d̂ is the load
 }

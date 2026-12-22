@@ -914,8 +914,8 @@ public:
         return plant_estimate();
     }
 
-    /** @brief The estimated disturbance d̂. */
-    constexpr ColVec<ND, T> disturbance_estimate() const
+    /** @brief The estimated disturbance d̂, a number where there is one. */
+    [[nodiscard]] constexpr detail::reported_t<ND, T> disturbance_estimate() const
         requires(ND > 0)
     {
         return estimator.disturbance_estimate();

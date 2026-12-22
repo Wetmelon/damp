@@ -439,7 +439,7 @@ TEST_SUITE("Design on the delayed model") {
         }
         CHECK(ta.worst < 2e-6); // of the 0.2 amplitude, under the load
         CHECK(ta.worst < tc.worst);
-        CHECK(ca.disturbance_estimate()(0) == doctest::Approx(0.3).epsilon(1e-3));
+        CHECK(ca.disturbance_estimate() == doctest::Approx(0.3).epsilon(1e-3));
         CHECK(tb.worst > 0.1);
     }
 
@@ -660,7 +660,7 @@ TEST_SUITE("Design on the delayed model") {
             ta.add(k, n, a.position() - 0.3);
         }
         CHECK(ta.worst < 1e-4);
-        CHECK(cof.disturbance_estimate()(0) == doctest::Approx(0.2).epsilon(1e-3));
+        CHECK(cof.disturbance_estimate() == doctest::Approx(0.2).epsilon(1e-3));
 
         const design::KalmanNoise noise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = Matrix{{1e-6}}};
         const auto                lqgi = design::state_feedback(mass_spring(), kTs, design::LQRCost{.Q = Q, .R = R}, noise, design::IntegralAction{.Q = 1e2}, design::InputDelay{0.4 * kTs}, design::OutputDelay<2>{1.4 * kTs});
@@ -765,7 +765,7 @@ TEST_SUITE("Design on the delayed model") {
                 double&      worst = (k <= k0) ? before : after;
                 worst = std::max(worst, std::abs(law.estimator.innovation()(0)));
                 if (k > k0) {
-                    drift = std::max(drift, std::abs(law.estimator.disturbance_estimate()(0) - 0.2));
+                    drift = std::max(drift, std::abs(law.estimator.disturbance_estimate() - 0.2));
                 }
                 if (k == k0) {
                     s(2) = 0.2; // held from this period on
@@ -780,7 +780,7 @@ TEST_SUITE("Design on the delayed model") {
                 CHECK(after < 1e-12);
                 CHECK(drift < 1e-12);
             }
-            CHECK(law.estimator.disturbance_estimate()(0) == doctest::Approx(0.2).epsilon(1e-9));
+            CHECK(law.estimator.disturbance_estimate() == doctest::Approx(0.2).epsilon(1e-9));
             CHECK((truth.C * s)(0) == doctest::Approx(0.3).epsilon(1e-9));
         }
     }
