@@ -15,12 +15,16 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/detail/law_family.hpp"
+#include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/trajectory/trajectory_types.hpp" // IWYU pragma: export
 
 namespace damp::trajectory {
 
 namespace detail {
+using ::damp::detail::HeldValue; ///< The core's slot of a value held as a member, named once in the trajectory pack
 
 /**
  * @brief The clock of a planned move, the base of every runtime that plays one: it runs from 0 to the
@@ -102,14 +106,20 @@ concept MotionProfile = damp::is_floating_point_v<damp::remove_cvref_t<decltype(
  * constexpr auto kMove = design::scurve(0.0, 0.2, trajectory::TrajectoryLimits{
  *     .max_velocity = 0.5, .max_acceleration = 2.0, .max_deceleration = 2.0, .max_jerk = 40.0});
  *
- * static constinit trajectory::Trajectory move{kMove.as<float>()}; // a move that failed to plan does not compile
+ * static constinit Law<kMove, float> move; // a move that failed to plan does not compile
  *
  * const auto ref = move.step(static_cast<float>(kTs)); // each tick
  * @endcode
  *
+ * The Law of a `constexpr` plan reads it from flash, and only its clock is in RAM. A move planned at start-up,
+ * or one that another replaces, is in RAM: `Trajectory move{plan};`. As a struct's member, its type is
+ * `runtime_t<decltype(kMove), float>`, the same as `Law<kMove, float>::Dense`.
+ *
  * To go somewhere else mid-move, plan from the state it commands now and hand the result to `set_profile`:
  *
  * @code
+ * static constinit trajectory::Trajectory move{kMove.as<float>()}; // in RAM, so another plan can replace it
+ *
  * const trajectory::TrajectoryBoundary<float> now{.position = ref.position, .velocity = ref.velocity, .acceleration = ref.acceleration};
  * const bool taken = move.set_profile(design::scurve(now, {.position = goal}, limits)); // false: the old move plays on
  * @endcode
@@ -118,8 +128,9 @@ concept MotionProfile = damp::is_floating_point_v<damp::remove_cvref_t<decltype(
  * design::trapezoidal takes the position and the velocity, and its acceleration steps as on any of its moves.
  *
  * @tparam Profile The planned move's type, deduced from it (see MotionProfile)
+ * @tparam Plan    Where the plan lives: a member, the default, or a constant of a `constexpr` plan's Law<kRes, T>
  */
-template<MotionProfile Profile>
+template<MotionProfile Profile, typename Plan = detail::HeldValue<Profile>>
 class Trajectory : public detail::MoveClock<damp::remove_cvref_t<decltype(damp::declval<const Profile&>().duration)>> {
     using Clock = detail::MoveClock<damp::remove_cvref_t<decltype(damp::declval<const Profile&>().duration)>>;
 
@@ -128,23 +139,35 @@ public:
     using value_type = damp::remove_cvref_t<decltype(damp::declval<const Profile&>().duration)>; ///< Scalar type
     using State = decltype(damp::declval<const Profile&>().eval(value_type{}));                  ///< What step and eval return: a TrajectoryState, or an array of one for each joint
 
-    constexpr Trajectory() = default;
+    /** @brief Constructs a player with no move, which is not valid() until set_profile gives it one. */
+    constexpr Trajectory()
+        requires(!Plan::constant)
+    = default;
 
     /** @brief Constructs a player from a planned move, `design::scurve(...).as<T>()`, its clock at 0. */
-    constexpr explicit Trajectory(const Profile& profile) : Clock(profile.duration), profile_(profile) {
+    constexpr explicit Trajectory(const Profile& profile)
+        requires(!Plan::constant)
+        : Clock(profile.duration), plan_(profile) {
         (void)detail::design_runs(profile.success, profile.status);
     }
+
+    /** @brief Not API: how a Law<kRes, T> starts. Its plan is the type's, so the design is not read, and nothing converts it at run time. */
+    template<MotionProfile Design>
+        requires(Plan::constant)
+    constexpr explicit Trajectory(const Design& /*design*/) : Clock(Plan::value().duration) {}
 
     /**
      * @brief Replaces the move and rewinds the clock, to start a new one.
      *
      * Refused (false, nothing changed) for a failed design: the profile that was playing plays on.
      */
-    [[nodiscard]] constexpr bool set_profile(const Profile& profile) {
+    [[nodiscard]] constexpr bool set_profile(const Profile& profile)
+        requires(!Plan::constant)
+    {
         if (!profile.success) {
             return false;
         }
-        profile_ = profile;
+        plan_.set(profile);
         this->restart(profile.duration);
         return true;
     }
@@ -160,20 +183,20 @@ public:
 
     /** @brief Returns the state at time t from the start of the move, and leaves the clock where it is. */
     [[nodiscard]] constexpr State eval(value_type t) const {
-        if constexpr (requires { profile_.start_time(); }) {
-            return profile_.eval(profile_.start_time() + t);
+        if constexpr (requires { plan_.value().start_time(); }) {
+            return profile().eval(profile().start_time() + t);
         } else {
-            return profile_.eval(t);
+            return profile().eval(t);
         }
     }
 
     /** @brief Returns true when the move was planned. */
-    [[nodiscard]] constexpr bool valid() const { return profile_.success; }
+    [[nodiscard]] constexpr bool valid() const { return profile().success; }
     /** @brief Returns the planned profile. */
-    [[nodiscard]] constexpr const Profile& profile() const { return profile_; }
+    [[nodiscard]] constexpr const Profile& profile() const { return plan_.value(); }
 
 private:
-    Profile profile_{};
+    [[no_unique_address]] Plan plan_{}; ///< The plan: a member, or no storage on a `constexpr` plan's Law<kRes, T>
 };
 
 /** @brief `Trajectory traj{profile}` deduces the profile type. */
@@ -195,7 +218,8 @@ Trajectory(const Profile&) -> Trajectory<Profile>;
  *
  * Works with any per-axis runtime that exposes `eval(t)`, `duration()` and
  * `valid()` — a @ref Trajectory over any profile family (homogeneous
- * across the bank).
+ * across the bank). Two plans' `Law<kRes, T>` are two types, so a bank of Laws
+ * plays one plan on every axis, as on a gantry's two motors.
  *
  * @note Time-scaling scales the *boundary* velocities too, so an axis's nonzero
  *       final velocity becomes `Vf·kᵢ`. Coordinated moves are normally
@@ -295,3 +319,25 @@ private:
 };
 
 } // namespace damp::trajectory
+
+namespace damp::detail {
+
+/** @brief The plan of the `constexpr` design @p Res in @p T, converted at compile time: its Law's constant of the type. */
+template<const auto& Res, typename T>
+inline constexpr auto plan_in = damp::as<T>(Res);
+
+/**
+ * @brief Every planned move deploys as Trajectory. Law<kRes, T> holds the plan as a constant of the
+ *        type, in flash; ::Tunable and ::Dense hold it as a member, which set_profile replaces.
+ */
+template<trajectory::MotionProfile Profile>
+struct law_family<Profile> {
+    template<const auto& Res, typename T>
+    using dense = trajectory::Trajectory<damp::remove_cvref_t<decltype(damp::as<T>(damp::declval<const Profile&>()))>>; ///< The plan as a member
+    template<const auto& Res, typename T>
+    using tunable = dense<Res, T>; ///< The same: a plan has no structure to keep
+    template<const auto& Res, typename T>
+    using constant = trajectory::Trajectory<damp::remove_cvref_t<decltype(plan_in<Res, T>)>, TypeConstant<plan_in<Res, T>>>; ///< The plan as a constant of the type
+};
+
+} // namespace damp::detail

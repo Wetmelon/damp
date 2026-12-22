@@ -30,7 +30,7 @@ The acceleration steps where the limit in charge changes, as `design::topp` does
 
 Both moves are `constexpr`. The five-bar's inverse is in closed form, so planning the line fits clang's default budget. A `SerialArm`'s inverse iterates, and a line planned on it does not: plan that one at start-up.
 
-The two moves take 2.2 kB of RAM in float, 1.6 kB of it the line's.
+The line's plan is 1.6 kB in float, for 64 points of two motors. `Law<kDraw, float>` keeps it in flash, with 8 bytes of RAM for its clock. The two S-curves to the line's start are in RAM, 0.6 kB, as `TrajectoryBank` plays axes of one type.
 
 ## What the SIL shows
 

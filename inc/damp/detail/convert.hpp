@@ -109,7 +109,8 @@ struct ArrayParts<damp::array<E, N>> {
 template<typename T, typename U, typename M>
 [[nodiscard]] constexpr auto member_as(const M& m) {
     if constexpr (damp::is_same_v<M, T>) {
-        return static_cast<U>(m);
+        const T c = m; // a copy: g++ 13.3 crashes on a cast of a structured binding's element inside an array of structs, in a constant expression
+        return static_cast<U>(c);
     } else if constexpr (damp::is_same_v<M, damp::complex<T>>) {
         const damp::complex<T> c = m; // a copy: g++ 13 refuses a member call on a structured binding's element in a constant expression (#560)
         return damp::complex<U>{static_cast<U>(c.real()), static_cast<U>(c.imag())};

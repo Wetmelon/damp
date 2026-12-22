@@ -29,7 +29,7 @@ constexpr auto kMove = design::scurve(0.0, 0.2, kStage);
 constexpr double kMass = 3.0; // [kg]
 constexpr auto   kPid = design::pid(design::Parallel{.Kp = 4000.0, .Ki = 20000.0, .Kd = 200.0}, kTs, design::DerivativeFilter{.Tf = 2e-3});
 
-// On the target, in float: a move that failed to plan does not compile
+// On the target, in float: a move that failed to plan does not compile. In RAM, for go_to to replace it
 constinit Trajectory       profile{kMove.as<float>()};
 constinit Law<kPid, float> pid;
 
@@ -44,6 +44,10 @@ bool go_to(const TrajectoryBoundary<float>& target) {
     const auto now = profile.eval(profile.time());
     return profile.set_profile(design::scurve({now.position, now.velocity, now.acceleration}, target, kStage.as<float>()));
 }
+
+// A move that stays as planned, back to 0, is its Law: the plan in flash, and only its clock in RAM
+constexpr auto              kPark = design::scurve(0.2, 0.0, kStage);
+constinit Law<kPark, float> park; // each tick: ref = park.step(dt)
 
 // A target that moves as you go, such as a joystick's speed: one tick at a time, under the same limits
 constinit JerkLimitedAxis jog{kStage.as<float>(), static_cast<float>(kTs), {.wc = 20.0f}};
@@ -89,6 +93,13 @@ TEST_CASE("Topic example: trajectories") {
     CHECK_FALSE(go_to({.position = 0.3f, .velocity = 0.6f}));
     CHECK(profile.eval(profile.duration()).velocity == 0.2f);
     CHECK(profile.eval(profile.duration()).acceleration == 1.0f);
+
+    // The parking move ends at 0, and its Law is smaller than the plan it plays
+    while (!park.done()) {
+        CHECK(damp::abs(park.step(static_cast<float>(kTs)).velocity) <= 0.5f * 1.0001f);
+    }
+    CHECK(park.eval(park.duration()).position == 0.0f);
+    static_assert(sizeof(park) < sizeof(kPark.as<float>()));
 
     // The axis reaches the speed asked for and no more than its limit
     for (int n = 0; n < 2000; ++n) {

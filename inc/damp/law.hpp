@@ -135,6 +135,8 @@ namespace damp {
  * | `design::parameter_drift_monitor` | `ParameterDriftMonitor`, its averages members on every spelling | `set_gains(g)`, `set_gains(res)` |
  * | the filter designs (`design::lowpass`, `design::notch`, `design::fir`, …) | `FirstOrderSection`, `Biquad`, `BiquadCascade`, `LowPass`, or `FirFilter` | `set_gains(res)` |
  * | `design::input_shaper` (`damp/trajectory/input_shaper.hpp`, outside `control.hpp`) | `trajectory::InputShaper` | `set_gains(res)` |
+ * | a planned move (`design::scurve`, `design::cubic_spline`, `design::topp`, …, in `damp/trajectory/`, outside `control.hpp`) | `trajectory::Trajectory`, its clock a member on every spelling | `set_profile(res)` |
+ * | `design::cam_profile` (`damp/trajectory/cam.hpp`, outside `control.hpp`) | `trajectory::CamFollower`, its leader and follower maps members on every spelling | nothing. A `::Dense` takes another cam by assigning a new `CamFollower` |
  *
  * A few designs have no `Law`, and naming one does not compile. The ESKFs and the INS have a noise
  * and gates but no gain, and the relay test is an experiment: each deploys as its runtime built
