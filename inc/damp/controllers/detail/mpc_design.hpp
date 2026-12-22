@@ -19,6 +19,7 @@
 #include "damp/controllers/mpc_types.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/actuator_limits.hpp"
+#include "damp/design/bryson_weights.hpp"
 #include "damp/design/detail/config.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/target_design.hpp"
@@ -74,6 +75,41 @@ template<size_t NU, size_t NY, typename T, typename TQy, typename TRdu, typename
         .Ru = square_matrix<NU, T>(cost.Ru, Matrix<NU, NU, T>{}),
         .slack_weight = static_cast<T>(cost.slack_weight),
     };
+}
+
+/** @brief Whether @p C is an MPCBrysonWeights. */
+template<typename C>
+inline constexpr bool is_mpc_bryson = false;
+
+/** @brief An MPCBrysonWeights is. */
+template<size_t NY, size_t NU, typename T>
+inline constexpr bool is_mpc_bryson<MPCBrysonWeights<NY, NU, T>> = true;
+
+/** @brief The cost an MPCBrysonWeights stands for, in the plant's scalar `T`, and whether every tolerance is valid. */
+template<size_t NU, size_t NY, typename T>
+struct MPCToleranceCost {
+    MPCStageCost<NU, NY, T> cost{};       ///< The stage cost: an invalid tolerance's weight is 0
+    bool                    valid{false}; ///< Every tolerance is finite and positive, or +∞
+};
+
+/**
+ * @brief The stage cost of the MPCCost{.Qy, .Rdu, .Ru} that the tolerances @p spec stand for: the
+ *        weights in the spec's scalar (tolerance_weights), converted as an MPCCost's are. A list
+ *        left out weighs nothing.
+ */
+template<typename T, size_t NY, size_t NU, typename U>
+[[nodiscard]] constexpr MPCToleranceCost<NU, NY, T> mpc_tolerance_cost(const MPCBrysonWeights<NY, NU, U>& spec) {
+    Matrix<NY, NY, U> Qy{};
+    Matrix<NU, NU, U> Rdu{};
+    Matrix<NU, NU, U> Ru{};
+    bool              valid = tolerance_weights(spec.y_max, Qy);
+    if (!end_left_out(spec.du_max[0], kNoTolerance<U>)) {
+        valid = tolerance_weights(spec.du_max, Rdu) && valid;
+    }
+    if (!end_left_out(spec.u_max[0], kNoTolerance<U>)) {
+        valid = tolerance_weights(spec.u_max, Ru) && valid;
+    }
+    return {.cost = stage_cost_of<NU, NY, T>(MPCCost{.Qy = Qy, .Rdu = Rdu, .Ru = Ru, .slack_weight = spec.slack_weight}), .valid = valid};
 }
 
 /** @brief The terminal ingredient a design::mpc call gives: the DARE cost (none given, or DareCost), InvariantSet or TerminalCost, an InvariantSet's target margin and a TerminalCost's weight. */
@@ -2343,13 +2379,26 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
     }
 }
 
-/** @brief The kinds design::mpc's spec takes: an MPCCost, by its type. */
+/** @brief The kinds design::mpc's spec takes: an MPCCost or an MPCBrysonWeights, by its type. */
 using mpc_spec = spec_set<kind::MPCCost>;
+
+/** @brief MPCBrysonWeights sized to the plant: a tolerance per output and per input. A compile error otherwise, the sizes its template arguments. */
+template<size_t kOutputs, size_t kInputs, size_t kOutputsGiven, size_t kInputsGiven>
+consteval bool mpc_bryson_size() {
+    static_assert(kOutputsGiven == kOutputs, "MPCBrysonWeights::y_max lists one tolerance per output of the plant (the comparison: the entries given == the plant's outputs).");
+    static_assert(
+        kInputsGiven == kInputs,
+        "MPCBrysonWeights::u_max and du_max list one tolerance per input of the plant, and at least one of the two is given on a plant of several inputs "
+        "(the comparison: the entries given == the plant's inputs)."
+    );
+    return kOutputsGiven == kOutputs && kInputsGiven == kInputs;
+}
 
 /**
  * @brief design::mpc's two forms, once the cost in its slot is read: an MPCCost whose weights fit
- *        the plant, sized and in its scalar (stage_cost_of). Anything else there, bare braces
- *        included, does not compile (mpc_spec), nor does a weight of another size.
+ *        the plant, sized and in its scalar (stage_cost_of), or the one an MPCBrysonWeights stands
+ *        for (mpc_tolerance_cost). Anything else there, bare braces included, does not compile
+ *        (mpc_spec), nor does a weight or a tolerance list of another size.
  */
 template<Domain D, size_t NP, size_t NC, PlantModel P, typename Cost, typename... Opts>
 [[nodiscard]] constexpr auto mpc_spec_of(const P& plant, plant_scalar_t<P> Ts, const Cost& cost, const Opts&... opts) {
@@ -2374,6 +2423,17 @@ template<Domain D, size_t NP, size_t NC, PlantModel P, typename Cost, typename..
     if constexpr (!mpc_spec::check<Cost>()) {
         static_cast<void>(cost);
         return refuse_model(mpc_with<D, NP, NC>(sys, Ts, MPCStageCost<NU, NY, T>{}, point, opts...)); // the message says why: the default cost, no second error
+    } else if constexpr (is_mpc_bryson<Cost>) {
+        if constexpr (mpc_bryson_size<NY, NU, Cost::outputs, Cost::inputs>()) {
+            const auto weights = mpc_tolerance_cost<T>(cost);
+            auto       out = mpc_with<D, NP, NC>(sys, Ts, weights.cost, point, opts...);
+            if (!weights.valid) {
+                out = refused<decltype(out)>(DesignStatus::bad_weights); // a tolerance NaN, −∞, or not positive
+            }
+            return refuse_model(out);
+        } else {
+            return refuse_model(mpc_with<D, NP, NC>(sys, Ts, MPCStageCost<NU, NY, T>{}, point, opts...)); // the message says why
+        }
     } else {
         constexpr bool kFits = mpc_cost_fits<Cost, NU, NY>;
         static_assert(

@@ -354,8 +354,8 @@ static_assert(std::is_same_v<detail::unlisted_t<detail::pr_options, ActuatorLimi
 
 static_assert(std::is_same_v<detail::state_feedback_spec, detail::spec_set<kind::GainSpec>>); // LQRCost, BrysonWeights, Poles, Gain
 static_assert(std::is_same_v<detail::observer_spec, detail::spec_set<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>>);
-static_assert(std::is_same_v<detail::kalman_spec, detail::spec_set<kind::KalmanNoise>>); // design::kalman and design::mhe
-static_assert(std::is_same_v<detail::mpc_spec, detail::spec_set<kind::MPCCost>>);
+static_assert(std::is_same_v<detail::kalman_spec, detail::spec_set<kind::KalmanNoise>>);         // design::kalman and design::mhe
+static_assert(std::is_same_v<detail::mpc_spec, detail::spec_set<kind::MPCCost>>);                // MPCCost, MPCBrysonWeights
 static_assert(std::is_same_v<detail::explicit_mpc_spec, detail::spec_set<kind::ExplicitRange>>); // after the MPC design
 static_assert(detail::explicit_mpc_spec::takes<ExplicitRange<2, 1>> && !detail::explicit_mpc_spec::takes<detail::Unspelled> && !detail::explicit_mpc_spec::takes<MPCCost<>>);
 static_assert(std::is_same_v<detail::dob_spec, detail::spec_set<kind::DOBSpec>>);
@@ -371,11 +371,12 @@ static_assert(std::is_same_v<detail::serial_arm_pose_spec, detail::spec_set<kind
 static_assert(detail::serial_arm_pose_spec::takes<ArmPoseNoise<>> && !detail::serial_arm_pose_spec::takes<detail::Unspelled> && !detail::serial_arm_pose_spec::takes<LinkAttitude<>>);
 static_assert(!detail::serial_arm_pose_options::takes<kind::ArmPoseNoise>);
 static_assert(detail::observer_spec::takes<KalmanNoise<2, 1>> && detail::observer_spec::takes<ObserverPoles<2>> && detail::observer_spec::takes<ObserverGain<2, 1>>);
-static_assert(detail::kalman_spec::takes<KalmanNoise<2, 1>> && detail::mpc_spec::takes<MPCCost<>> && detail::dob_spec::takes<DOBSpec<>>);
+static_assert(detail::kalman_spec::takes<KalmanNoise<2, 1>> && detail::mpc_spec::takes<MPCCost<>> && detail::mpc_spec::takes<MPCBrysonWeights<2, 1>> && detail::dob_spec::takes<DOBSpec<>>);
 static_assert(!detail::state_feedback_spec::takes<detail::Unspelled> && !detail::observer_spec::takes<detail::Unspelled> && !detail::kalman_spec::takes<detail::Unspelled>);
 static_assert(!detail::mpc_spec::takes<detail::Unspelled> && !detail::dob_spec::takes<detail::Unspelled>);
 static_assert(!detail::state_feedback_spec::takes<KalmanNoise<2, 1>> && !detail::state_feedback_spec::takes<MPCCost<>> && !detail::observer_spec::takes<LQRCost<2, 1>>);
 static_assert(!detail::kalman_spec::takes<ObserverPoles<2>> && !detail::mpc_spec::takes<LQRCost<2, 1>>);
+static_assert(!detail::mpc_spec::takes<BrysonWeights<2, 1>> && !detail::state_feedback_spec::takes<MPCBrysonWeights<2, 1>>); // each family its own tolerances
 static_assert(!detail::state_feedback_options::takes<kind::GainSpec> && !detail::mpc_options::takes<kind::MPCCost>);
 static_assert(!detail::dob_options::takes<kind::DOBSpec>);
 

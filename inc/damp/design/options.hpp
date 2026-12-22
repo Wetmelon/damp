@@ -25,8 +25,8 @@
  * one error per misuse.
  *
  * The spec before the options (state_feedback's LQRCost, BrysonWeights, Poles, or Gain, observer's
- * KalmanNoise, ObserverPoles, or ObserverGain, mpc's MPCCost, and the lead-lag designs', dob's,
- * adrc's, and eso's specs) is recognized by its kind too: each design lists the kinds its spec's
+ * KalmanNoise, ObserverPoles, or ObserverGain, mpc's MPCCost or MPCBrysonWeights, and the lead-lag
+ * designs', dob's, adrc's, and eso's specs) is recognized by its kind too: each design lists the kinds its spec's
  * slot takes, `using fn_spec = spec_set<Kinds...>;`, and spec_set<Kinds...>::check<Spec>() refuses
  * an argument of no listed kind there with a message naming them. Bare braces name no type, so
  * they reach the slot as Unspelled, the slot's default, and are refused the same way.
@@ -76,7 +76,7 @@ struct OutputDelay {};           ///< OutputDelay: measurement transport delay
 struct MeasurementFilter {};     ///< MeasurementFilter: the filter on the reading, part of the loop
 struct Handover {};              ///< Handover: the fade of a law's command after track()
 struct GainSpec {};              ///< LQRCost, BrysonWeights, Poles, JordanPoles, or Gain: design::state_feedback's spec, the argument after the plant (and Ts), never an option
-struct MPCCost {};               ///< MPCCost: design::mpc's cost, the argument after the plant (and Ts), never an option
+struct MPCCost {};               ///< MPCCost or MPCBrysonWeights: design::mpc's cost, the argument after the plant (and Ts), never an option
 struct ExplicitRange {};         ///< ExplicitRange: design::explicit_mpc's range of the parameter, the argument after the MPC design, never an option
 struct DOBSpec {};               ///< DOBSpec: design::dob's Q filter, the argument after the plant (and Ts), never an option
 struct LeadSpec {};              ///< LeadSpec: design::lead's spec, the argument after the plant (and Ts), never an option
@@ -879,7 +879,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::MPCCost>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "MPCCost is design::mpc's cost, the argument after the plant and its Ts, never an option: design::mpc<NP, NC>(plant, kTs, MPCCost{...}, opts...) "
+            "MPCCost and MPCBrysonWeights are design::mpc's cost, the argument after the plant and its Ts, never an option: design::mpc<NP, NC>(plant, kTs, MPCCost{...}, opts...) "
             "(option_of_kinds<the option given, kind::...> names the kinds this design takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::DOBSpec>) {
@@ -1066,12 +1066,13 @@ struct AnyField {
  *        slot's default, which spec_set refuses with the slot's message
  *
  * Its fields take any value under the names the specs' fields have, in their order (LQRCost's Q,
- * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, Ru, and slack_weight, the
- * lead-lag specs' phase_max, crossover, dc_gain_boost, and margin_factor, DOBSpec's bandwidth,
- * ESOGains' bandwidth and b0, ADRCGains' observer_bandwidth between them, ArmPoseNoise's seven), each
- * a value, a list, or a matrix literal in braces (AnyField), so designated braces of any spec, and plain braces of up to 23 entries (a list of poles, in one
- * pair of braces or two), reach that refusal rather than "no matching function". It is never
- * designed with.
+ * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, and Ru, the tolerances of BrysonWeights and
+ * MPCBrysonWeights, MPCCost's slack_weight, the lead-lag specs' phase_max, crossover,
+ * dc_gain_boost, and margin_factor, DOBSpec's bandwidth, ESOGains' bandwidth and b0, ADRCGains'
+ * observer_bandwidth between them, ArmPoseNoise's seven),
+ * each a value, a list, or a matrix literal in braces (AnyField), so designated braces of any spec,
+ * and plain braces of up to 27 entries (a list of poles, in one pair of braces or two), reach that
+ * refusal rather than "no matching function". It is never designed with.
  */
 struct Unspelled {
     AnyField Q{};                  ///< LQRCost's and KalmanNoise's
@@ -1082,7 +1083,11 @@ struct Unspelled {
     AnyField Qy{};                 ///< MPCCost's
     AnyField Rdu{};                ///< MPCCost's
     AnyField Ru{};                 ///< MPCCost's
-    AnyField slack_weight{};       ///< MPCCost's
+    AnyField x_max{};              ///< BrysonWeights'
+    AnyField y_max{};              ///< BrysonWeights' and MPCBrysonWeights'
+    AnyField u_max{};              ///< BrysonWeights' and MPCBrysonWeights'
+    AnyField du_max{};             ///< MPCBrysonWeights'
+    AnyField slack_weight{};       ///< MPCCost's and MPCBrysonWeights'
     AnyField phase_max{};          ///< LeadSpec's and LeadLagSpec's
     AnyField crossover{};          ///< LeadSpec's, LagSpec's, and LeadLagSpec's
     AnyField dc_gain_boost{};      ///< LagSpec's and LeadLagSpec's
@@ -1143,7 +1148,8 @@ struct spec_set {
         } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::MPCCost>>) {
             static_assert(
                 takes<Spec>,
-                "design::mpc's cost, after the plant (and Ts), names its type: MPCCost{.Qy = ..., .Rdu = ...}, or MPCCost{} for its defaults. "
+                "design::mpc's cost, after the plant (and Ts), names its type: MPCCost{.Qy = ..., .Rdu = ...}, or MPCCost{} for its defaults "
+                "(MPCBrysonWeights{.y_max = {...}, .du_max = {...}} with its weights from tolerances). "
                 "Bare braces name none (option_of_kinds<the argument given, kind::MPCCost>)."
             );
         } else if constexpr (
