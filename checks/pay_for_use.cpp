@@ -94,7 +94,7 @@ constexpr auto esc_of(double lp_omega, const auto&... opts) {
 }
 constexpr auto kEscBare = esc_of(0.0); // no gradient low-pass
 constexpr auto kEscInput = esc_of(0.0, ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
-constexpr auto kEscOperating = esc_of(0.0, OperatingPointLimits{.lower = {0.2}, .upper = {0.8}});
+constexpr auto kEscOptimum = esc_of(0.0, OptimumLimits{.lower = {0.2}, .upper = {0.8}});
 constexpr auto kEscLowPass = esc_of(2.0 * kPi * 8.0);
 
 constexpr auto smith_of(double delay, const auto&... opts) {
@@ -314,7 +314,7 @@ PFU_SISO(adrc, point, kAdrcPoint)
 
 PFU_ESC(bare, kEscBare)
 PFU_ESC(input, kEscInput)
-PFU_ESC(operating, kEscOperating)
+PFU_ESC(operating, kEscOptimum)
 PFU_ESC(lowpass, kEscLowPass)
 
 PFU_SISO(smith, bare, kSmithBare)

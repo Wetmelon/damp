@@ -153,7 +153,7 @@ static_assert(takes_exactly<
               kind::InitialEstimate,
               kind::OperatingPoint,
               kind::Require>);                                                                                                                                                                                                                // design::state_feedback's on its chain, but the filter, the disturbance model, and the target, which it sets itself; a Require on the form with a plant alone, checked on the plant
-static_assert(takes_exactly<detail::esc_options, kind::ActuatorLimits, kind::OperatingPointLimits>);                                                                                                                                          // esc, esc_mppt: an ActuatorRateLimits is refused with its own message (the dither)
+static_assert(takes_exactly<detail::esc_options, kind::ActuatorLimits, kind::OptimumLimits>);                                                                                                                                                 // esc, esc_mppt: an ActuatorRateLimits is refused with its own message (the dither)
 static_assert(takes_exactly<detail::smith_predictor_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::MeasurementFilter, kind::OperatingPoint, kind::Require>); // its primary's design::pid's, the InputDelay positional; a MeasurementFilter and a Require its own
 
 // ---------------------------------------------------------------------------------------------

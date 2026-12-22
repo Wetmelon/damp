@@ -544,7 +544,7 @@ TEST_SUITE("NaN guards") {
         const auto lim = smc.limits();
         const T    v = st.integral_state();
         const auto z = adrc.disturbance_estimate();
-        const T    uhat = esc.operating_point();
+        const T    uhat = esc.optimum();
         const auto unchanged = [&] {
             const auto a = smc.gains();
             const auto b = st.gains();
@@ -555,7 +555,7 @@ TEST_SUITE("NaN guards") {
                 && bits_of(b.b0) == bits_of(st_g.b0) && bits_of(b.lambda) == bits_of(st_g.lambda) && bits_of(b.k_lin) == bits_of(st_g.k_lin) && bits_of(b.phi) == bits_of(st_g.phi)
                 && bits_of(c(0, 0)) == bits_of(adrc_K(0, 0)) && bits_of(c(0, 1)) == bits_of(adrc_K(0, 1))
                 && bits_of(st.integral_state()) == bits_of(v) && bits_of(adrc.disturbance_estimate()) == bits_of(z)
-                && bits_of(esc.operating_point()) == bits_of(uhat)
+                && bits_of(esc.optimum()) == bits_of(uhat)
                 && bits_of(smc.limits().actuator.upper(0)) == bits_of(lim.actuator.upper(0)) && bits_of(st.limits().actuator.lower(0)) == bits_of(lim.actuator.lower(0))
                 && bits_of(adrc_lim.actuator.upper(0)) == bits_of(lim.actuator.upper(0)) && bits_of(adrc_lim.actuator.lower(0)) == bits_of(lim.actuator.lower(0)) && bits_of(esc.limits().actuator.lower(0)) == bits_of(lim.actuator.lower(0));
         };
@@ -591,7 +591,7 @@ TEST_SUITE("NaN guards") {
                 (end == 0 ? e.actuator.lower(0) : e.actuator.upper(0)) = bad;
                 CHECK_FALSE(esc.set_limits(e));
                 auto o = esc.limits();
-                (end == 0 ? o.operating_point.lower(0) : o.operating_point.upper(0)) = bad;
+                (end == 0 ? o.optimum.lower(0) : o.optimum.upper(0)) = bad;
                 CHECK_FALSE(esc.set_limits(o));
                 CHECK(unchanged());
             }

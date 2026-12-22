@@ -34,3 +34,6 @@ These names changed and nothing else did: the units and the values are the same,
 | `.natural_frequency` of `design::PLLSpec` | `.omega_n` |
 | `.wc` of `trajectory::AxisGains` | `.bandwidth` |
 | `tracker.omega()` on an `EncoderTracker` | `tracker.speed()`, in counts/s as before |
+| `seek.operating_point()` on an `ExtremumSeekingController` | `seek.optimum()` |
+| `design::OperatingPointLimits` | `design::OptimumLimits` |
+| `limits().operating_point` on an `ExtremumSeekingController`, `ESCLimits::operating_point` | `limits().optimum` |

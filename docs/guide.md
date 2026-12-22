@@ -278,7 +278,7 @@ Each field of `limits()` comes from an option, and is in the units of what it bo
 | `demand` | `DemandLimit`, `DemandLimits` | What an LQ gain's outer terms ask of one state |
 | `disturbance` | `DisturbanceLimits` | The estimate `d̂`, in `d`'s units |
 | `output`, `state` | `OutputLimits`, `StateLimits` | The outputs and the states listed |
-| `operating_point` | `OperatingPointLimits` | An extremum seeker's `û` |
+| `optimum` | `OptimumLimits` | An extremum seeker's estimate `û` of its optimum |
 
 Two blocks that are not laws take limits the same way. `design::relay_test` takes an `ActuatorLimits`, which `RelayAutotuner` reads and sets. `design::pll` takes a `FrequencyLimits`, the band in Hz of the frequency it tracks, half the nominal frequency on either side when left out.
 

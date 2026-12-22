@@ -257,13 +257,13 @@ struct ConstantSisoLimits {
             return Bounds<1, T>{};
         }
     }(); ///< A PR's resonant sum's (AntiWindup::limits)
-    static constexpr Bounds<1, T> operating_point = [] {
-        if constexpr (requires { design.limits.operating_point; }) {
-            return design.limits.operating_point;
+    static constexpr Bounds<1, T> optimum = [] {
+        if constexpr (requires { design.limits.optimum; }) {
+            return design.limits.optimum;
         } else {
             return Bounds<1, T>{};
         }
-    }(); ///< An ESC's operating point's (OperatingPointLimits)
+    }(); ///< An ESC's estimate of the optimum's (OptimumLimits)
     static constexpr SisoPoint<T> point = siso_point_of<T>(design); ///< The point a design about one works about, u_op and y_op
 };
 

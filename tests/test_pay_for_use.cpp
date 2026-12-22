@@ -6,7 +6,7 @@
 // Pay only for what you use (#221, #228): on a `constexpr` design's Law<kRes, T> and its Law,
 // an option the design leaves out is structure. A limit it leaves out (ActuatorLimits, ActuatorRateLimits,
 // a PID's or PR's AntiWindup::limits, an LQ law's IntegralAction::limits, DemandLimit and
-// DisturbanceLimits, an ESC's OperatingPointLimits) holds no RAM and no code; limits() reads it
+// DisturbanceLimits, an ESC's OptimumLimits) holds no RAM and no code; limits() reads it
 // back unbounded, and a Law's set_limits refuses to add it, false and nothing changed. Law's
 // limits are constants of the type, as its gains are: it has no set_limits. ::Dense holds every
 // limit. The design of a Law and a Law is checked where they are declared, so valid() is
@@ -84,7 +84,7 @@ inline constexpr auto                  kMpcBox = design::mpc<10, 3>(kCart, 0.01,
 inline constexpr auto                  kMpcSoft = design::mpc<10, 3>(kCart, 0.01, design::MPCCost{}, design::TrackedOutputs{}, kBox, design::StateLimits{.states = {1}, .lower = {-0.4}, .upper = {0.4}});
 inline constexpr auto                  kMheBare = design::mhe<4>(kCart, 0.1, kNoise, design::InputDisturbance{.walk = 1.0});
 inline constexpr auto                  kMheLoad = design::mhe<4>(kCart, 0.1, kNoise, design::InputDisturbance{.walk = 1.0}, kLoad);
-inline constexpr auto                  kEscBand = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0}, 1e-3, design::OperatingPointLimits{.lower = {0.2}, .upper = {0.8}});
+inline constexpr auto                  kEscBand = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0}, 1e-3, design::OptimumLimits{.lower = {0.2}, .upper = {0.8}});
 inline constexpr auto                  kSmithWhole = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, design::InputDelay<12>{1.0}, design::SIMC{.tau_c = 1.0});
 inline constexpr auto                  kSmithSplit = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, design::InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
 
@@ -380,15 +380,15 @@ TEST_SUITE("Pay for what you use") {
         CHECK(dense.set_limits(lim));
     }
 
-    TEST_CASE_TEMPLATE("an ESC's OperatingPointLimits and its low-pass are structure", T, float, double) {
+    TEST_CASE_TEMPLATE("an ESC's OptimumLimits and its low-pass are structure", T, float, double) {
         //! kEscBand gives û a band and no low-pass (lp_omega = 0); kEscBare a low-pass and no band.
         static_assert(sizeof(Law<kEscBand, T>) < sizeof(Law<kEscBare, T>)); // no low-pass state
         static_assert(sizeof(typename Law<kEscBare, T>::Dense) == sizeof(typename Law<kEscBand, T>::Dense));
         typename Law<kEscBand, T>::Tunable law;
         Law<kEscBand, T>                   constant;
         typename Law<kEscBand, T>::Dense   dense{kEscBand};
-        CHECK(law.limits().operating_point.lower(0) == static_cast<T>(0.2));
-        CHECK(constant.limits().operating_point.upper(0) == static_cast<T>(0.8));
+        CHECK(law.limits().optimum.lower(0) == static_cast<T>(0.2));
+        CHECK(constant.limits().optimum.upper(0) == static_cast<T>(0.8));
         CHECK(law.gains().lp_omega == T{0});
         auto g = law.gains();
         g.lp_omega = T{10};
@@ -396,7 +396,7 @@ TEST_SUITE("Pay for what you use") {
         CHECK(dense.set_gains(g));
         typename Law<kEscBare, T>::Tunable bare;
         auto                               lim = bare.limits();
-        lim.operating_point = {.lower = T{0}, .upper = T{1}};
+        lim.optimum = {.lower = T{0}, .upper = T{1}};
         CHECK_FALSE(bare.set_limits(lim)); // a band its design left out
         //! A maximum at 2, outside the band: û stops at its upper end on every spelling.
         T ul = law.input();
@@ -407,9 +407,9 @@ TEST_SUITE("Pay for what you use") {
             uc = constant.step(-(uc - T{2}) * (uc - T{2}));
             ud = dense.step(-(ud - T{2}) * (ud - T{2}));
         }
-        CHECK(law.operating_point() == static_cast<T>(0.8));
-        CHECK(constant.operating_point() == static_cast<T>(0.8));
-        CHECK(dense.operating_point() == static_cast<T>(0.8));
+        CHECK(law.optimum() == static_cast<T>(0.8));
+        CHECK(constant.optimum() == static_cast<T>(0.8));
+        CHECK(dense.optimum() == static_cast<T>(0.8));
     }
 
     TEST_CASE_TEMPLATE("a Smith predictor's stale gain is structure: none for a delay of whole samples", T, float, double) {

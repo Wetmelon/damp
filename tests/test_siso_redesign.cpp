@@ -175,7 +175,7 @@ T memory_of(const L& law) {
     } else if constexpr (requires { law.resonant(); }) {
         return law.resonant();
     } else if constexpr (requires { law.gradient(); }) {
-        return law.operating_point() + law.gradient();
+        return law.optimum() + law.gradient();
     } else if constexpr (requires { law.i_term(); }) {
         return law.i_term();
     } else {
@@ -300,20 +300,20 @@ TEST_SUITE("SISO redesign at run time") {
         CHECK(idle.harmonics()[1] == 7);
     }
 
-    TEST_CASE_TEMPLATE("an extremum seeker takes a redesign's direction, demodulation phase, and starting point, its operating point kept (#558)", T, float, double) {
+    TEST_CASE_TEMPLATE("an extremum seeker takes a redesign's direction, demodulation phase, and starting point, its optimum kept (#558)", T, float, double) {
         typename Law<kEsc1, T>::Dense law{damp::as<T>(kEsc1)};
         for (int k = 0; k < 300; ++k) {
             (void)kTick<T>(law, k);
         }
-        const T sought = law.operating_point();
+        const T sought = law.optimum();
         REQUIRE(sought != T{0});
         REQUIRE(law.set_gains(kEscTurned));
-        CHECK(law.operating_point() == sought);
+        CHECK(law.optimum() == sought);
 
         typename Law<kEscTurned, T>::Dense built{damp::as<T>(kEscTurned)};
         REQUIRE(built.set_limits(law.limits()));
         law.reset();
-        CHECK(law.operating_point() == static_cast<T>(0.2));
+        CHECK(law.optimum() == static_cast<T>(0.2));
         CHECK(worst<T>(law, built, 0, 200) <= kTol<T>);
 
         auto spoiled = kEscTurned; // the design's own fields are checked with its gains: all of it, or nothing
