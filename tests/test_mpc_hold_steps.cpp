@@ -245,8 +245,8 @@ TEST_SUITE("MPC with held moves") {
             };
             const double command = held(law, static_cast<T>(r));
             CHECK(command == doctest::Approx(full.command(x, u)).epsilon(tol));
-            limited += (damp::abs(command - u) > 0.599 || damp::abs(command) > 0.999) ? 1 : 0;
-            softened += law.last_slack() > static_cast<T>(1e-3) ? 1 : 0;
+            limited += (damp::abs(command - u) > 0.599 || damp::abs(command) > 0.999) ? 1U : 0U;
+            softened += law.last_slack() > static_cast<T>(1e-3) ? 1U : 0U;
 
             typename decltype(pulled)::Preview      ahead{};
             typename decltype(pulled)::InputPreview targets{};
