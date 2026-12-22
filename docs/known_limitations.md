@@ -132,12 +132,12 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   | `mpc<10, 5>` with a disturbance model, 4 states, 2 readings, 2 disturbance states, `InputDelay<3>`, `DareCost` (9 filter states) | 21 M | 2.4 M |
   | The same `mpc<10, 5>` with 4 readings, limits on 2 outputs, and 40 QP iterations | 24 M | 2.8 M |
   | `mpc<8, 8>` with `InvariantSet<128>`, 2 states | 130 M | 19 M |
-  | `explicit_mpc` on 4 parameters, a control horizon of 2, 7 regions (`examples/control/current_loop`) | 2.4 M | 0.30 M |
-  | The same with a control horizon of 3, 13 regions | 6.0 M | 0.73 M |
-  | `explicit_mpc` of a double integrator's tracking law on 4 parameters, a control horizon of 3, 17 regions | 7.9 M | 0.98 M |
-  | The same with a move limit and a control horizon of 2, 21 regions | 11 M | 1.3 M |
-  | The same with a move limit and a control horizon of 3, 61 regions | 49 M | 5.9 M |
-  | `explicit_mpc` with soft `OutputLimits`, a control horizon of 1, 39 regions | 37 M | 4.3 M |
+  | `explicit_mpc` on 4 parameters, a control horizon of 2, 7 regions (`examples/control/current_loop`) | 2.5 M | 0.31 M |
+  | The same with a control horizon of 3, 13 regions | 6.3 M | 0.75 M |
+  | `explicit_mpc` of a double integrator's tracking law on 4 parameters, a control horizon of 3, 17 regions | 8.3 M | 1.01 M |
+  | The same with a move limit and a control horizon of 2, 21 regions | 14 M | 1.7 M |
+  | The same with a move limit and a control horizon of 3, 61 regions | 62 M | 7.1 M |
+  | `explicit_mpc` with soft `OutputLimits`, a control horizon of 1, 39 regions | 44 M | 4.9 M |
 
   - On g++, every design above fits the default but the one with an `InvariantSet`, the explicit MPC of 61 regions, and the one with soft limits. The MPC with a disturbance model and 4 readings fits it with about 29% to spare.
   - The cost grows with the size of the model a design works on: the plant with its delay and disturbance states.
@@ -190,8 +190,8 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - A runtime type written by hand with either of these limits must give their counts and a solver sized for the extra rows. `MPC law{res}` and `Law<kRes, T>` size it for you.
 - **Explicit MPC (`design::explicit_mpc`):**
   - The regions grow in number with the range's entries, the control horizon, and the limits: it suits a range of about 6 to 8 entries, a control horizon of 1 to 3, and a few limits.
+  - A design that succeeds has proved that its regions cover the range, wherever its QP is feasible: past all of every region's facets lies another region, the end of the range, or the edge of the QP's feasible set. The proof leaves out a piece of a facet thinner than 2.4e-7 of the range's half-width, in double. A θ there, or one that rounding puts between two regions, takes the nearest region's move, and the law reports `QPStatus::BetweenRegions`.
   - Its law runs on the design's limits and point: `set_limits` refuses a change, and so does `set_operating_point`. It takes a held reference and Ru toward the target's input: a `Preview`, a `DisturbancePreview`, or a planned trajectory does not compile on it, and `set_input_target` refuses. `last_cost()` and `last_iterations()` read 0.
-  - The coverage certificate is the region exploration's: every facet inside the range is crossed, at the centre of its largest ball, into a region or out of the QP's feasible set. A gap the crossings miss is still caught on the tick, which takes the nearest region and reports `QPStatus::BetweenRegions`.
   - The regions set what a `constexpr` design costs to compile. Up to about 17 regions on a range of 4 entries, without soft limits, fit clang's default budget and g++'s: a control horizon of 3 with limits on `u` alone. The table under [Implementation notes](#implementation-notes) gives the counts. Past a default, set `-fconstexpr-steps=8388608` on clang, and `-fconstexpr-ops-limit=67108864` on g++: both take the design of 61 regions there. A larger design runs at start-up, where its table is a member (`Law<kRes, T>::Dense`).
   - `Law<kRes, T>` of a `constexpr` design holds its table as a constant of the type, in flash, sized on the design's own regions, facets, and hyperplanes (the 21-region design: 1.6 KB of flash in float, 424 bytes of RAM for the rest of the law); `::Tunable` holds that table in RAM, and `::Dense` the design's room. The QP's data stay members on every spelling (#487).
   - The tick takes the same time for every θ, and it grows with the regions: a dot product of the range's size plus one for each distinct hyperplane (two regions that meet share one), then a lookup for each facet of each region. The 21-region design has 44 hyperplanes and 196 facets: its `Law<kRes, float>` tick runs about 4100 instructions on a Cortex-M4F (arm-none-eabi-g++ 14, -O2), about 6100 cycles. That is an estimate, `checks/cycle_guesser.py`'s costs over the instructions an emulator ran, loops included. A search tree (Tøndel, Johansen & Bemporad, 2003) would be faster for a θ inside a region, but not at worst: a θ in no region would still take this scan, after the tree (#564).
