@@ -29,27 +29,31 @@ struct ShownModes {
     Matrix<NX, NX, T>         hidden{};       ///< A on the modes y does not show, the others at 0
     T                         norm{};         ///< The size of the balanced A, the scale of the rounding of its modes
     bool                      partial{false}; ///< Whether y leaves a mode out; false too where the split did not converge
+};
 
-    /**
-     * @brief Whether no mode y leaves out grows: each inside the stability boundary or on it, to the
-     *        rounding of computing it (on_boundary_band), as a motor's angle that integrates its speed
-     */
-    [[nodiscard]] constexpr bool hidden_rest() const {
-        const auto eigen = mat::compute_eigenvalues(hidden);
+/**
+ * @brief Whether no mode y leaves out of @p modes grows, in the time domain @p D: each inside the
+ *        stability boundary or on it, to the rounding of computing it (on_boundary_band), as a
+ *        motor's angle that integrates its speed
+ */
+template<TimeDomain D, size_t NX, size_t NU, size_t NY, typename T>
+[[nodiscard]] constexpr bool hidden_rest(const ShownModes<NX, NU, NY, T>& modes) {
+    const T band = on_boundary_band<D, NX>(modes.norm);
+    if constexpr (D == TimeDomain::discrete) {
+        return stability::detail::poles_within(modes.hidden, T{1} + band);
+    } else {
+        const auto eigen = mat::compute_eigenvalues(modes.hidden);
         if (!eigen.success) {
             return false;
         }
-        const bool discrete = shown.is_discrete();
-        const T    band = discrete ? on_boundary_band<TimeDomain::discrete, NX>(norm) : on_boundary_band<TimeDomain::continuous, NX>(norm);
-        for (size_t i = 0; i < NX; ++i) {
-            const T out = discrete ? damp::abs(eigen.values[i]) - T{1} : eigen.values[i].real();
-            if (!(out <= band)) {
+        for (const auto& v : eigen.values) {
+            if (!(v.real() <= band)) {
                 return false;
             }
         }
         return true;
     }
-};
+}
 
 /**
  * @brief The plant @p sys split into the modes its y shows and the ones it does not, those put at the
@@ -91,24 +95,34 @@ template<size_t NX, size_t NU, size_t NY, typename T>
 /** @brief What a loop's certificate takes of a mode the law's reading does not show. */
 enum class HiddenModes : bool {
     left_to_outer, ///< Any: an outer law reads it and holds it
-    at_rest,       ///< One that does not grow (ShownModes::hidden_rest): nothing holds it
+    at_rest,       ///< One that does not grow (hidden_rest): nothing holds it
 };
 
 /**
- * @brief Whether the discrete law @p law, reading z = S x, holds the plant x⁺ = A x + B u: every
- *        eigenvalue of the closed loop inside the unit circle, or of the loop on the modes z shows
- *        where the others are ones @p Hidden takes
+ * @brief Whether the law @p law, reading z = S x, holds the plant (A, B), both in the time domain
+ *        @p D: every eigenvalue of the closed loop inside the stability boundary, or of the loop on
+ *        the modes z shows where the others are ones @p Hidden takes
+ *
+ * The domain is the caller's to name, not read from the law's period: a discrete loop then links no
+ * eigenvalue solver in float (stability::detail::poles_within).
  */
-template<HiddenModes Hidden, size_t NR, size_t NX, size_t NU, size_t NZ, size_t NC, typename T>
+template<HiddenModes Hidden, size_t NR, TimeDomain D = TimeDomain::discrete, size_t NX, size_t NU, size_t NZ, size_t NC, typename T>
 [[nodiscard]] constexpr bool holds_what_it_reads(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const Matrix<NZ, NX, T>& S, const StateSpace<NC, NR + NZ, NU, T>& law) {
-    if (stability::is_stable(closed_on<NR>(A, B, S, law))) {
+    const auto stable = [](const auto& closed) {
+        if constexpr (D == TimeDomain::discrete) {
+            return stability::detail::poles_within(closed.A, T{1});
+        } else {
+            return stability::is_stable(closed);
+        }
+    };
+    if (stable(closed_on<NR>(A, B, S, law))) {
         return true;
     }
     const auto modes = shown_modes(StateSpace<NX, NU, NZ, T>{.A = A, .B = B, .C = S, .Ts = law.Ts}, T{0});
-    if (!modes.partial || (Hidden == HiddenModes::at_rest && !modes.hidden_rest())) {
+    if (!modes.partial || (Hidden == HiddenModes::at_rest && !hidden_rest<D>(modes))) {
         return false;
     }
-    return stability::is_stable(closed_on<NR>(modes.shown.A, modes.shown.B, modes.shown.C, law));
+    return stable(closed_on<NR>(modes.shown.A, modes.shown.B, modes.shown.C, law));
 }
 
 } // namespace damp::design::detail

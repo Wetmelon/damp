@@ -190,29 +190,58 @@ struct InputLoop {
     /** @brief L(ω), NU × NU, or nullopt where ω is a pole of the plant or of the law. */
     [[nodiscard]] constexpr damp::optional<Matrix<NU, NU, Cplx>> at(T w) const {
         if (Ts != T{0}) {
-            return at_polar(T{1}, w * Ts);
+            return at_polar(T{1}, T{1}, w * Ts);
         }
-        return response(Cplx{T{0}, w}, Cplx{T{1}, T{0}}, Cplx{T{1}, T{0}});
+        return response(Cplx{T{0}, w}, Cplx{T{1}, T{0}}, Cplx{T{1}, T{0}}, nullptr);
     }
 
-    /** @brief L at z = r·e^{jθ} on a discrete loop, NU × NU, or nullopt where z is a pole of the plant or of the law. */
-    [[nodiscard]] constexpr damp::optional<Matrix<NU, NU, Cplx>> at_polar(T r, T theta) const {
+    /**
+     * @brief L at z = r·e^{jθ} on a discrete loop, NU × NU, or nullopt where z is a pole of the
+     *        plant or of the law; @p fade is r^{−whole}, and @p open, where given, is multiplied by
+     *        det(I − A/z)·det(I − AK/z), to a positive factor
+     */
+    [[nodiscard]] constexpr damp::optional<Matrix<NU, NU, Cplx>> at_polar(T r, T fade, T theta, Cplx* open = nullptr) const {
         const auto [sn, cs] = damp::sincos(theta);
         Cplx late{T{1}, T{0}};
         if (whole > 0) {
             const auto [sd, cd] = damp::sincos(theta * static_cast<T>(whole));
-            const T fade = damp::pow(r, -static_cast<T>(whole));
             late = Cplx{fade * cd, -fade * sd};
         }
-        return response(Cplx{r * cs, r * sn}, Cplx{cs / r, -sn / r}, late);
+        return response(Cplx{r * cs, r * sn}, Cplx{cs / r, -sn / r}, late, open);
     }
 
 private:
-    /** @brief L at the point @p z, the command before held as @p held (z⁻¹) and the delay's whole periods as @p late (z^{−whole}). */
-    [[nodiscard]] constexpr damp::optional<Matrix<NU, NU, Cplx>> response(Cplx z, Cplx held, Cplx late) const {
+    /** @brief (zI − M)⁻¹ R, or nullopt where z is an eigenvalue of M; @p open, where given, is multiplied by det(I − M/z), to a positive factor, @p held z⁻¹. */
+    template<size_t N, size_t K>
+    [[nodiscard]] static constexpr damp::optional<Matrix<N, K, Cplx>> resolved(const Matrix<N, N, Cplx>& M, const Matrix<N, K, Cplx>& R, Cplx z, Cplx held, Cplx* open) {
+        Matrix<N, N, Cplx> P = -M;
+        for (size_t i = 0; i < N; ++i) {
+            P(i, i) = P(i, i) + z;
+        }
+        const auto lu = mat::lu_decomposition(P);
+        if (!lu) {
+            return damp::nullopt;
+        }
+        if (open != nullptr) {
+            const auto& U = damp::get<1>(*lu);
+            const auto& piv = damp::get<2>(*lu);
+            for (size_t i = 0; i < N; ++i) {
+                Cplx p = U(i, i) * held;
+                for (size_t j = 0; j < i; ++j) {
+                    p = (piv[j] > piv[i]) ? -p : p; // the permutation's sign, by its inversions
+                }
+                *open = *open * p;
+                *open = *open / damp::max(damp::abs(open->real()), damp::abs(open->imag())); // its phase is all that is read: no product of many small pivots
+            }
+        }
+        return mat::detail::lu_solved(*lu, R);
+    }
+
+    /** @brief L at the point @p z, the command before held as @p held (z⁻¹) and the delay's whole periods as @p late (z^{−whole}); @p open as at_polar's. */
+    [[nodiscard]] constexpr damp::optional<Matrix<NU, NU, Cplx>> response(Cplx z, Cplx held, Cplx late, Cplx* open) const {
         Matrix<NZ, NU, Cplx> G = F * held;
         if constexpr (NX > 0) {
-            const auto X = mat::solve(Matrix<NX, NX, Cplx>((z * Matrix<NX, NX, Cplx>::identity()) - A), B);
+            const auto X = resolved(A, B, z, held, open);
             if (!X) {
                 return damp::nullopt;
             }
@@ -221,7 +250,7 @@ private:
         G = G * late;
         Matrix<NU, NU, Cplx> KG = DK * G;
         if constexpr (NC > 0) {
-            const auto Y = mat::solve(Matrix<NC, NC, Cplx>((z * Matrix<NC, NC, Cplx>::identity()) - AK), Matrix<NC, NU, Cplx>(BK * G));
+            const auto Y = resolved(AK, Matrix<NC, NU, Cplx>(BK * G), z, held, open);
             if (!Y) {
                 return damp::nullopt;
             }
@@ -506,7 +535,7 @@ template<typename T, typename At>
 
 /**
  * @brief The margins of the loop @p loop (InputLoop) at each of its N inputs, on kMarginGridPoints
- *        frequencies log-spaced over [w_lo, w_hi], and at ω = 0
+ *        frequencies log-spaced over the kMarginGridDecades up to @p w_hi, and at ω = 0
  *
  * Between two points of the grid a gain crossover (|L| crossing 1), a crossing of the negative real
  * axis (Im L changing sign with Re L < 0 there), and the bandwidth are each found by the Illinois
@@ -517,7 +546,7 @@ template<typename T, typename At>
  * fields are the worst over the channels. Its stability is the caller's.
  */
 template<size_t N, typename T, typename Loop>
-[[nodiscard]] constexpr LoopMarginsResult<N, T> margins_over(const Loop& loop, T w_lo, T w_hi) {
+[[nodiscard]] constexpr LoopMarginsResult<N, T> margins_over(const Loop& loop, T w_hi) {
     using Cplx = damp::complex<T>;
     constexpr T                    kMax = damp::numeric_limits<T>::max();
     damp::array<ChannelScan<T>, N> scans{};
@@ -546,8 +575,9 @@ template<size_t N, typename T, typename Loop>
         }
     }
 
-    const T ratio = damp::pow(w_hi / w_lo, T{1} / static_cast<T>(kMarginGridPoints - 1));
-    T       w_k = w_lo;
+    constexpr T ratio = static_cast<T>(damp::pow(10.0, kMarginGridDecades / static_cast<double>(kMarginGridPoints - 1)));
+    const T     w_lo = w_hi * static_cast<T>(damp::pow(10.0, -static_cast<double>(kMarginGridDecades)));
+    T           w_k = w_lo;
     for (size_t k = 0; k < kMarginGridPoints; ++k, w_k *= ratio) {
         const T    w = (k + 1 == kMarginGridPoints) ? w_hi : w_k;
         const auto c = loops_at(w);
@@ -604,130 +634,93 @@ template<size_t N, typename T, typename Loop>
 // ---- a loop with a dead time ------------------------------------------------------------
 
 inline constexpr size_t kWindingEvaluations = 32768; ///< Cap on the loop's evaluations that count its encirclements
-inline constexpr size_t kWindingRefine = 16;         ///< Sub-steps of a step whose phase turns more than a quarter turn
 inline constexpr size_t kDeadPeriods = 1048576;      ///< Longest dead time, in periods, whose loop margins_on_fopdt measures
 
-/** @brief How many of the eigenvalues of @p A lie outside the circle of radius @p r, or nullopt where they were not found. */
-template<size_t N, typename T>
-[[nodiscard]] constexpr damp::optional<size_t> poles_outside(const Matrix<N, N, T>& A, T r) {
-    if constexpr (N == 0) {
-        static_cast<void>(A);
-        static_cast<void>(r);
-        return size_t{0};
-    } else {
-        const auto ev = mat::compute_eigenvalues(A);
-        if (!ev.success) {
-            return damp::nullopt;
-        }
-        size_t out = 0;
-        for (const auto& v : ev.values) {
-            out += (damp::abs(v) > r) ? size_t{1} : size_t{0};
-        }
-        return out;
-    }
-}
-
 /**
- * @brief Whether the SISO discrete loop @p loop, its plant @p A and its law @p AK, closes stable:
- *        nullopt where the count did not finish within kWindingEvaluations
+ * @brief Whether the SISO discrete loop @p loop closes stable: nullopt where the count did not
+ *        finish within kWindingEvaluations
  *
- * By the argument principle, on the circle |z| = r just outside the unit circle, 1 + L(z) winds
- * about 0 as many times, counterclockwise, as L has poles outside it less the closed loop's. The
- * closed loop is stable where the winding equals the open loop's poles outside r, the eigenvalues of
- * the plant's and the law's A: a mode that L does not show is then inside too. The radius,
+ * By the argument principle, on the circle |z| = r just outside the unit circle:
+ * @f[
+ *   f(z) = (1 + L(z))\,\det(I - A/z)\,\det(I - A_K/z) = \prod_i (1 - \lambda_i/z),
+ * @f]
+ * λᵢ the closed loop's poles, the delay's among them, winds about 0 clockwise once for each of them
+ * outside the circle, so the closed loop is stable where f does not wind. The determinants cancel
+ * the poles of 1 + L: neither those outside the circle, an unstable plant's, nor those on it, a
+ * law's integrator or resonance, turn f, and none is counted. The solves of L give them. A mode
+ * that L does not show is still among the λᵢ. The radius,
  * @f$ r = 1 + 64\varepsilon @f$, puts a law's integrator inside the contour, so no indentation is
  * needed, and holds a closed-loop pole within 64ε of the unit circle as stable. The winding is
- * twice the phase 1 + L gains from θ = 0 to π, L real at both ends. The steps are log-spaced in θ,
+ * twice the phase f gains from θ = 0 to π, f real at both ends. The steps are log-spaced in θ,
  * 32 a decade from r − 1 to π; where |L| > 1/2 at either end of a step the delay's z^{−d} turns
- * 1 + L by d·Δθ, and the step is cut so that it turns at most π/8, and a step whose phase still
- * turns more than a quarter turn is cut in kWindingRefine.
+ * 1 + L by d·Δθ, and the step is cut so that it turns at most π/8, and a step over which f turns
+ * more than a quarter turn is halved until it does not: past a pole at a distance δ from the
+ * circle the steps shrink to about δ, so which side of the circle it is on is read, not guessed.
  *
  * @see "Feedback Systems" (Åström & Murray, 2008), §9.2 (the Nyquist criterion and the argument principle)
  */
-template<size_t NX, size_t NC, typename T, typename Loop>
-[[nodiscard]] constexpr damp::optional<bool> closes_stable(const Loop& loop, const Matrix<NX, NX, T>& A, const Matrix<NC, NC, T>& AK) {
+template<size_t NX, size_t NU, size_t NZ, size_t NC, typename T>
+[[nodiscard]] constexpr damp::optional<bool> closes_stable(const InputLoop<NX, NU, NZ, NC, T>& loop) {
     using Cplx = damp::complex<T>;
+    struct Point {
+        Cplx f{};          ///< f at a point of the contour, to a positive factor
+        bool large{false}; ///< |L| > 1/2 there
+    };
     constexpr T pi = damp::numbers::pi_v<T>;
-    const T     r = T{1} + (T{64} * eps<T>());
-    const auto  open_plant = poles_outside(A, r);
-    const auto  open_law = poles_outside(AK, r);
-    if (!open_plant || !open_law) {
-        return damp::nullopt;
-    }
-    const auto return_difference = [&](T theta) -> damp::optional<Cplx> {
-        const auto L = loop.at_polar(r, theta);
+    constexpr T beyond = T{64} * eps<T>();
+    constexpr T r = T{1} + beyond;
+    const T     fade = damp::exp(-static_cast<T>(loop.whole) * beyond); // r^{−whole}
+    const auto  point_at = [&](T theta) -> damp::optional<Point> {
+        Cplx       open{T{1}, T{0}};
+        const auto L = loop.at_polar(r, fade, theta, &open);
         if (!L) {
             return damp::nullopt;
         }
-        const Cplx f = Cplx{T{1}, T{0}} + (*L)(0, 0);
-        return (damp::isfinite(f.real()) && damp::isfinite(f.imag()) && damp::abs(f) > T{0}) ? damp::optional<Cplx>{f} : damp::nullopt;
+        const Cplx back = Cplx{T{1}, T{0}} + (*L)(0, 0);
+        const T    size = damp::max(damp::abs(back.real()), damp::abs(back.imag()));
+        if (!damp::finite_positive(size)) {
+            return damp::nullopt;
+        }
+        return Point{.f = (back / size) * open, .large = damp::abs((*L)(0, 0)) > T{0.5}};
     };
-    auto prev = return_difference(T{0});
+    auto prev = point_at(T{0});
     if (!prev) {
         return damp::nullopt;
     }
-    T      theta_prev{0};
-    T      turned{0};
-    size_t evaluations = 1;
-
-    //! One step from theta_prev to theta, cut where the delay turns a large loop fast.
-    const auto step_to = [&](T theta) -> bool {
-        const auto next = return_difference(theta);
-        if (!next) {
-            return false;
-        }
-        size_t     cuts = 1;
-        const bool large = damp::abs(*next - Cplx{T{1}, T{0}}) > T{0.5} || damp::abs(*prev - Cplx{T{1}, T{0}}) > T{0.5};
-        if (large && loop.whole > 0) {
-            const T turn = (theta - theta_prev) * static_cast<T>(loop.whole) / (pi / T{8});
-            if (!(turn < static_cast<T>(kWindingEvaluations))) {
-                return false;
-            }
-            cuts += static_cast<size_t>(turn);
-        }
-        const T from = theta_prev;
-        for (size_t c = 1; c <= cuts; ++c) {
-            const T    at = (c == cuts) ? theta : from + ((theta - from) * static_cast<T>(c) / static_cast<T>(cuts));
-            const auto f = (c == cuts) ? next : return_difference(at);
-            evaluations += 1;
-            if (!f || evaluations > kWindingEvaluations) {
-                return false;
-            }
-            T gained = damp::arg(*f / *prev);
-            if (damp::abs(gained) > pi / T{2}) {
-                //! A quarter turn in one step: walk it again in kWindingRefine.
-                gained = T{0};
-                Cplx before = *prev;
-                for (size_t k = 1; k <= kWindingRefine; ++k) {
-                    const T    sub = theta_prev + ((at - theta_prev) * static_cast<T>(k) / static_cast<T>(kWindingRefine));
-                    const auto g = (k == kWindingRefine) ? f : return_difference(sub);
-                    evaluations += 1;
-                    if (!g) {
-                        return false;
-                    }
-                    gained += damp::arg(*g / before);
-                    before = *g;
-                }
-            }
-            turned += gained;
-            prev = f;
-            theta_prev = at;
-        }
-        return true;
-    };
-
-    const T ratio = damp::pow(T{10}, T{1} / T{32});
-    T       theta = r - T{1};
-    for (size_t k = 0; k < kMarginGridPoints * 4 && theta < pi; ++k, theta *= ratio) {
-        if (!step_to(theta)) {
+    constexpr T grid = static_cast<T>(damp::pow(10.0, 1.0 / 32.0) - 1.0); // of θ: 32 steps a decade
+    const T     late = loop.whole > 0 ? (pi / T{8}) / static_cast<T>(loop.whole) : pi;
+    T           theta{0};
+    T           step = beyond;
+    T           turned{0};
+    for (size_t evaluations = 1; theta < pi; ++evaluations) {
+        if (evaluations >= kWindingEvaluations) {
             return damp::nullopt;
         }
+        const bool last = !(theta + step < pi);
+        const T    to = last ? pi : theta + step;
+        const auto next = point_at(to);
+        if (!next) {
+            return damp::nullopt;
+        }
+        if (next->large && step > late) {
+            if (!(step / late < static_cast<T>(kWindingEvaluations))) {
+                return damp::nullopt; // the delay's turns alone are past the cap
+            }
+            step = late;
+            continue;
+        }
+        const T gained = damp::arg(next->f * damp::conj(prev->f));
+        if (damp::abs(gained) > pi / T{2} && step > T{8} * eps<T>() * to) {
+            step /= T{2};
+            continue;
+        }
+        turned += gained;
+        theta = to;
+        prev = next;
+        step = damp::min(T{2} * step, grid * theta);
+        step = next->large ? damp::min(step, late) : step;
     }
-    if (!step_to(pi)) {
-        return damp::nullopt;
-    }
-    const T winding = damp::floor((turned / pi) + T{0.5}); // twice the half circle's turns: 2·turned/(2π)
-    return winding == static_cast<T>(*open_plant + *open_law);
+    return damp::abs(turned) < pi / T{2}; // a multiple of π, −π for each pole outside
 }
 
 /** @brief The largest row sum of |M|, ‖M‖∞: a bound on the magnitude of its eigenvalues. */
@@ -766,6 +759,12 @@ template<typename R, size_t NZ, size_t NX, size_t NU, size_t NY, typename T>
     return out;
 }
 
+/** @brief What margins_of_loop knows of its plant by its form. */
+enum class LoopPlant : uint8_t {
+    any, ///< Nothing: it may feed the command through, or have modes its reading does not show
+    lag, ///< An FOPDT's sampled lag: no feedthrough, and no mode at rest that its reading does not show
+};
+
 /**
  * @brief The margins of the law @p law (a result's to_state_space(), its first NR inputs its
  *        references) on the plant @p sys at the law's period, broken at the plant's inputs
@@ -775,7 +774,7 @@ template<typename R, size_t NZ, size_t NX, size_t NU, size_t NY, typename T>
  * reads (holds_what_it_reads), and with invalid_parameter where a continuous loop reads an output
  * with a feedthrough, which forms an algebraic loop.
  */
-template<typename R, size_t NX, size_t NU, size_t NY, size_t NC, size_t NB, typename T>
+template<typename R, LoopPlant Plant = LoopPlant::any, size_t NX, size_t NU, size_t NY, size_t NC, size_t NB, typename T>
 [[nodiscard]] constexpr LoopMarginsResult<NU, T> margins_of_loop(const StateSpace<NX, NU, NY, T>& sys, const StateSpace<NC, NB, NU, T>& law, size_t whole = 0) {
     using Out = LoopMarginsResult<NU, T>;
     using Cplx = damp::complex<T>;
@@ -785,7 +784,6 @@ template<typename R, size_t NX, size_t NU, size_t NY, size_t NC, size_t NB, type
     const auto&      S = readings.S;
     const auto&      F = readings.F;
     const bool       continuous = law.Ts == T{0};
-    const bool       fed = !mat::all_of(F, [](T v) { return v == T{0}; });
 
     const InputLoop<NX, NU, NZ, NC, T> loop{
         .A = damp::as<Cplx>(sys.A),
@@ -805,7 +803,7 @@ template<typename R, size_t NX, size_t NU, size_t NY, size_t NC, size_t NB, type
     bool stable = false;
     if (whole > 0) {
         if constexpr (NU == 1) {
-            const auto closes = closes_stable(loop, sys.A, law.A);
+            const auto closes = closes_stable(loop);
             if (!closes) {
                 return refused<Out>(DesignStatus::not_converged);
             }
@@ -813,11 +811,18 @@ template<typename R, size_t NX, size_t NU, size_t NY, size_t NC, size_t NB, type
         } else {
             return refused<Out>(DesignStatus::invalid_parameter); // a dead time is an FOPDT's, one input
         }
-    } else if (!fed) {
+    } else if constexpr (Plant == LoopPlant::lag) {
+        stable = stability::detail::poles_within(closed_on<NR>(sys.A, sys.B, S, law).A, T{1});
+    } else if (const bool fed = !mat::all_of(F, [](T v) { return v == T{0}; }); continuous) {
+        if (fed || siso_law_result<R>) {
+            return refused<Out>(DesignStatus::invalid_parameter);
+        }
+        if constexpr (!siso_law_result<R>) { // a SISO law has a period
+            stable = holds_what_it_reads<HiddenModes::at_rest, NR, TimeDomain::continuous>(sys.A, sys.B, S, law);
+        }
+    } else if (!siso_law_result<R> && !fed) {
         stable = holds_what_it_reads<HiddenModes::at_rest, NR>(sys.A, sys.B, S, law);
-    } else if (continuous) {
-        return refused<Out>(DesignStatus::invalid_parameter);
-    } else {
+    } else { // a SISO law's own certificate (held_command_certificate), so its design and its margins share one
         const auto held = held_command_model(StateSpace<NX, NU, NZ, T>{.A = sys.A, .B = sys.B, .C = S, .D = F, .Ts = law.Ts});
         stable = holds_what_it_reads<HiddenModes::at_rest, NR>(held.A, held.B, held.C, law);
     }
@@ -834,8 +839,7 @@ template<typename R, size_t NX, size_t NU, size_t NY, size_t NC, size_t NB, type
             w_hi = T{1};
         }
     }
-    const T w_lo = w_hi * damp::pow(T{10}, -static_cast<T>(kMarginGridDecades));
-    Out     out = margins_over<NU>(loop, w_lo, w_hi);
+    Out out = margins_over<NU>(loop, w_hi);
     out.stable = true;
     set_status(out, DesignStatus::ok);
     return out;
@@ -937,9 +941,29 @@ template<typename T>
 }
 
 /**
+ * @brief The lag of the FOPDT @p model sampled at @p Ts by a zero-order hold, its input @p fraction
+ *        of a period late: the state, then the command before, as discretize's InputDelay<1> samples
+ *        fopdt_lag, in closed form, which needs no matrix exponential
+ *
+ * Over a period the input is u(k−1) until the fraction φ, then u(k): with
+ * @f$ g(t) = 1 - e^{-t/\tau} @f$, x⁺ = (1 − g(Ts)) x + K (1 − g(Ts − φ)) g(φ) u(k−1) + K g(Ts − φ) u(k).
+ */
+template<typename T>
+[[nodiscard]] constexpr StateSpace<2, 1, 1, T> sampled_lag(const FOPDT<T>& model, T Ts, T fraction) {
+    const auto reach = [&](T t) { return (t / model.tau) * one_minus_exp_neg_over_x(t / model.tau); };
+    const T    fresh = reach(Ts - fraction);
+    return StateSpace<2, 1, 1, T>{
+        .A = Matrix<2, 2, T>{{damp::exp(-Ts / model.tau), model.K * (T{1} - fresh) * reach(fraction)}, {T{0}, T{0}}},
+        .B = Matrix<2, 1, T>{{model.K * fresh}, {T{1}}},
+        .C = Matrix<1, 2, T>{{T{1}, T{0}}},
+        .Ts = Ts,
+    };
+}
+
+/**
  * @brief The margins of the design @p res on the FOPDT @p model behind the dead time @p dead [s]
  *        (its L and the loop's InputDelay), read through @p filter (NoFilter: none): K/(τs + 1) sampled at the law's period with the
- *        fraction of a period exact (filtered_model's InputDelay), and z^{−d} for the d whole periods
+ *        fraction of a period exact (sampled_lag, or filtered_model's InputDelay), and z^{−d} for the d whole periods
  *
  * The whole periods are no states of the loop, so a long dead time costs no larger matrices:
  * stability is counted by closes_stable. Refused with the design's status where it failed, with
@@ -965,12 +989,16 @@ template<typename R, typename T, typename Filter = NoFilter>
     if (periods - whole > T{1} - (T{8} * eps<T>() * damp::max(periods, T{1}))) {
         whole += T{1}; // a few ulps short of a whole period is one
     }
-    const T    fraction = damp::min(damp::max(dead - (whole * Ts), T{0}), Ts);
-    const auto sampled = filtered_model<Feedthrough::none>(fopdt_lag(model), Ts, Domain::sampled, InputDelay<1, T>{fraction}, filter);
-    if (sampled.status != DesignStatus::ok) {
-        return refused<Out>(sampled.status);
+    const T fraction = damp::min(damp::max(dead - (whole * Ts), T{0}), Ts);
+    if constexpr (damp::is_same_v<Filter, NoFilter>) {
+        return margins_of_loop<R, LoopPlant::lag>(sampled_lag(model, Ts, fraction), law, static_cast<size_t>(whole));
+    } else {
+        const auto sampled = filtered_model<Feedthrough::none>(fopdt_lag(model), Ts, Domain::sampled, InputDelay<1, T>{fraction}, filter);
+        if (sampled.status != DesignStatus::ok) {
+            return refused<Out>(sampled.status);
+        }
+        return margins_of_loop<R>(sampled.law, law, static_cast<size_t>(whole));
     }
-    return margins_of_loop<R>(sampled.law, law, static_cast<size_t>(whole));
 }
 
 /** @brief The options design::loop_margins takes: the delays its design took, and the filter on its reading. */
@@ -1086,7 +1114,8 @@ consteval bool check_fopdt_margins() {
  * @f$ \alpha = 1/\max_\omega |S - 1/2| @f$.
  *
  * The work is bounded by the grid and the step caps, so it runs on the device as well as at compile
- * time; the stability check that comes first solves for the closed loop's eigenvalues. A peak
+ * time. The stability check that comes first is by the closed loop's eigenvalues in double, and in
+ * float by squaring its matrix in double, which needs no eigenvalue solver in flash. A peak
  * narrower than the grid's spacing (32 points a decade: a resonance of damping below about 0.03)
  * can hide between two points, so Ms can read low and the disk margin high there. On the host,
  * analysis::norm_hinf and analysis::disk_margin find the peak to a tolerance, from the
@@ -1147,8 +1176,10 @@ template<PlantModel P, typename R, typename... Opts>
  * The margins are read on loop_margins' grid. The winding count walks 1 + L(z) on the circle
  * @f$ |z| = 1 + 64\varepsilon @f$, which puts a law's integrator inside it, from θ = 0 to π: steps
  * log-spaced in θ, 32 a decade, cut where |L| > 1/2 so that @f$ z^{-d} @f$ turns 1 + L at most π/8
- * a step. The closed loop is stable where 1 + L winds about 0 as many times as the plant and the
- * law have poles outside the circle. The walk evaluates the loop at most 32768 times, and a dead
+ * a step, and halved where the count turns more than a quarter turn. The phases of the plant's and
+ * the law's determinants, which the loop's own solves give, are counted with 1 + L, so their poles
+ * cancel, a law's integrator or resonance on the unit circle too, and the closed loop is stable
+ * where the count is 0. The walk evaluates the loop at most 32768 times, and a dead
  * time of more than 2²⁰ periods is refused.
  *
  * @param model The FOPDT the law closes on, a step test's fit: its K, its L, and its τ.
