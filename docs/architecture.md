@@ -400,6 +400,7 @@ A law's limits struct starts with `actuator`, and a design result holds the same
 - With nothing else set, the law's memory holds against that clamp: conditional integration, or an observer or internal model on the clamped command.
 - A clamp after the law is reported with `back_calculate`, to the same effect.
 - A new law with memory gets all of it: `tests/test_contract.cpp` checks every SISO runtime against `SisoLaw` (`concepts.hpp`) and lists the gaps each still has.
+- An LQ law or an MPC tests the command and the integrators' error it forms, once, before it writes any memory, and an MPC its arguments before its QP. A refused `step`'s time update stands, as the period passed.
 - A SISO law's tick with an argument that is not finite changes nothing, returns the last command inside the limits, and leaves `last_status()` `refused`: the check and the status are one class, `detail::TickStatus` (`controllers/detail/siso_command.hpp`), which reads each argument's own bits, since fast-math folds the error of a NaN with itself to 0.
 
 ### Move limits

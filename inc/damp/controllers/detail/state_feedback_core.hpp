@@ -31,7 +31,7 @@
 #include "damp/detail/masked_gains.hpp"
 #include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
-#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
+#include "damp/estimation/update_status.hpp"
 #include "damp/holds.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
