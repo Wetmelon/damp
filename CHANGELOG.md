@@ -116,6 +116,7 @@ and [known limitations](docs/known_limitations.md)).
 - `plc::CTD` and `plc::CTUD` signal a count below 0 as due, as IEC 61131-3 has it.
 - A `::Dense` LQ law with no `DemandLimit` set skips the demand limit's pass, two more products by K and its clamp (#341).
 - An LQ or a Kalman design on axes that do not couple has exact zeros between them whichever Riccati solver answers, so its `Law` does not multiply by rounding (#507).
+- `mat::compute_eigenvalues`, `mat::generalized_eigenvalues`, and the designs on them converge on a matrix with several Jordan blocks at one eigenvalue, where up to one in 10⁴ ran out of iterations in double, which now and then refused a placement of two blocks at one pole (#543).
 - `set_operating_point` on a filter (`FixedGainObserver`, `KalmanFilter`, `MHE`) or a law on one keeps the estimate where it was in float under fast-math, where it rounded it at the point's resolution, up to 2.4e-4 at a point of 4096.
 - An LQ law built from a design whose filter has a matrix entry that is not finite is not `valid()`, as its filter is not; it used to run on that filter.
 - `StateVariableFilter` no longer biases a plant identified from its command and its output: `f.step({y}, {u})` takes the command as held over the period and the output as moving between its samples, where the pole came out about 3% low. Signals passed together, `f.step({a, b})`, are all measured ones, so their filtered values shift by about half a period from before.

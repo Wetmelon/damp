@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <random>
 
 #include "damp/backend.hpp"
 #include "damp/controllers/state_feedback.hpp"
@@ -460,6 +461,41 @@ TEST_SUITE("placement in a given Jordan structure") {
         check(Poles<4, T>{damp::complex<T>{static_cast<T>(0.3), static_cast<T>(0.4)}, damp::complex<T>{static_cast<T>(0.3), static_cast<T>(-0.4)}, damp::complex<T>{T{0.5}}, damp::complex<T>{T{0.5}}});
         if constexpr (damp::is_same_v<T, float>) {
             CHECK(mat::rank(in_units(1e6, 1e4).B) == 1); // B's own rank in float reads it as singular
+        }
+    }
+
+    TEST_CASE_TEMPLATE("Two blocks of two at one pole are placed with the states' units 10⁶ apart (#543)", T, float, double) {
+        // Indices (2, 2), which admit them. The loop has two Jordan blocks at its one eigenvalue, and
+        // on one plant in some 10⁵, in double, the eigensolver that certifies it ran out of sweeps (with
+        // this seed on one of these, at the -O1 -ffast-math the runner builds with).
+        const Matrix Bc = {{0.0, 0.0}, {1.0, 0.3}, {0.0, 0.0}, {-0.2, 1.0}};
+        const Matrix S = {{1.0, 0.4, -0.7, 0.2}, {-0.3, 1.1, 0.5, 0.6}, {0.8, -0.2, 0.9, -0.5}, {0.1, 0.7, -0.4, 1.2}};
+        const auto   Si = mat::solve(S, Matrix<4, 4>::identity());
+        REQUIRE(Si);
+        const Matrix<4, 2>           B0 = S * Bc;
+        const damp::array<double, 4> units{1.0, 1e6, 1e3, 1e-3};
+        std::mt19937                 gen(53);
+        const auto                   entry = [&gen] { return (static_cast<double>(gen() % 19U) - 9.0) / 10.0; };
+        for (int trial = 0; trial < 2000; ++trial) {
+            CAPTURE(trial);
+            Matrix<4, 4> Ac{};
+            Ac(0, 1) = 1.0;
+            Ac(2, 3) = 1.0;
+            for (size_t j = 0; j < 4; ++j) {
+                Ac(1, j) = entry();
+                Ac(3, j) = entry();
+            }
+            const Matrix<4, 4>     A0 = S * Ac * *Si;
+            StateSpace<4, 2, 4, T> sys{.C = Matrix<4, 4, T>::identity(), .Ts = T{1}};
+            for (size_t i = 0; i < 4; ++i) {
+                for (size_t j = 0; j < 4; ++j) {
+                    sys.A(i, j) = static_cast<T>(A0(i, j) * units[i] / units[j]);
+                }
+                sys.B(i, 0) = static_cast<T>(B0(i, 0) * units[i]);
+                sys.B(i, 1) = static_cast<T>(B0(i, 1) * units[i]);
+            }
+            const T pole = (trial % 2 == 0) ? T{0} : T{0.5};
+            CHECK(design::state_feedback(sys, JordanPoles<2, T>{.blocks = {{pole, 2}, {pole, 2}}}).success);
         }
     }
 

@@ -10,6 +10,7 @@
 #include <initializer_list>
 #include <limits>
 #include <numbers>
+#include <random>
 
 #include "damp/backend.hpp"
 #include "damp/math/complex.hpp"
@@ -22,6 +23,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "jordan_blocks.hpp"
 #include "nonfinite.hpp"
 
 using namespace damp;
@@ -889,6 +891,108 @@ TEST_SUITE("compute_eigenvalues: eigenvalues a permutation isolates are exact") 
                     CHECK(rs.T_form(i, j) == T{0}); // the spectrum is real: T is triangular
                 }
             }
+        }
+    }
+}
+
+TEST_SUITE("compute_eigenvalues on several Jordan blocks at one eigenvalue (#543)") {
+    // The Hessenberg form of such a matrix splits where its minimal polynomial ends. An iteration
+    // that took the roundoff left there for a coupling ran out of sweeps on some of them.
+    // Backward stable: A_b·Z = Z·T to roundoff on the balanced A_b. A block of order m spreads its
+    // eigenvalue by about the m-th root of that roundoff.
+    template<size_t N, typename T>
+    void check_schur(const Matrix<N, N, T>& A, size_t m, double lambda) {
+        const auto rs = mat::detail::real_schur(A);
+        CHECK(rs.success);
+        const Matrix<N, N, T> Ab = mat::detail::balanced(A, rs.e);
+        const double          size = static_cast<double>(Ab.norm());
+        const double          rounding = 200.0 * static_cast<double>(damp::eps<T>()) * size;
+        CHECK(static_cast<double>(Matrix<N, N, T>((Ab * rs.Z) - (rs.Z * rs.T_form)).norm()) <= rounding);
+        const double spread = 10.0 * size * std::pow(rounding / size, 1.0 / static_cast<double>(m));
+        for (size_t i = 0; i < N; ++i) {
+            CHECK(std::hypot(static_cast<double>(rs.wr[i]) - lambda, static_cast<double>(rs.wi[i])) <= spread);
+        }
+    }
+
+    // Placed loops, two blocks of two at 0 with the states' units 10⁶ apart. Each stalled in double
+    // under one set of flags: the first two at -O1 -ffast-math, as here, the last at -O2.
+    constexpr Matrix kLoop1{
+        {0x1.354cee6880218p+0, 0x1.94fe4ed7a740bp-20, -0x1.76cc77d6a525ap-11, -0x1.cb3b13b13b13ap+10},
+        {-0x1.0ef821c21c21fp+19, -0x1.3de3de3de3de5p-1, 0x1.54a8ca8ca8c98p+8, 0x1.ca7f4cec4ec48p+29},
+        {-0x1.3ed3ed3ed4a4p+1, 0x1.79556ed6501ap-12, 0x1.03dd0a9d76a96p-4, 0x1.2377627627634p+19},
+        {0x1.645cb94d6cb57p-12, 0x1.78695c335f8fep-32, -0x1.cde7d80b76b46p-23, -0x1.4d319fe6cb3b6p-1}
+    };
+    constexpr Matrix kLoop2{
+        {0x1.354cee6880219p+0, 0x1.94fe4ed7a740bp-20, -0x1.76cc77d6a5258p-11, -0x1.cb3b13b13b13cp+10},
+        {-0x1.0ef821c21c21cp+19, -0x1.3de3de3de3de6p-1, 0x1.54a8ca8ca8cap+8, 0x1.ca7f4cec4ec45p+29},
+        {-0x1.3ed3ed3ed3fcp+1, 0x1.79556ed6501c3p-12, 0x1.03dd0a9d76a64p-4, 0x1.237762762762bp+19},
+        {0x1.645cb94d6cb28p-12, 0x1.78695c335f8b2p-32, -0x1.cde7d80b76b08p-23, -0x1.4d319fe6cb3a2p-1}
+    };
+    constexpr Matrix kLoop3{
+        {0x1.354cee6880214p+0, 0x1.94fe4ed7a7408p-20, -0x1.76cc77d6a5253p-11, -0x1.cb3b13b13b134p+10},
+        {-0x1.0ef821c21c231p+19, -0x1.3de3de3de3dedp-1, 0x1.54a8ca8ca8cb8p+8, 0x1.ca7f4cec4ec67p+29},
+        {-0x1.3ed3ed3ed3bp+1, 0x1.79556ed6501bcp-12, 0x1.03dd0a9d76a3ap-4, 0x1.2377627627621p+19},
+        {0x1.645cb94d6cb18p-12, 0x1.78695c335f8c4p-32, -0x1.cde7d80b76aep-23, -0x1.4d319fe6cb388p-1}
+    };
+
+    TEST_CASE_TEMPLATE("placed loops whose iteration stalled converge", T, float, double) {
+        for (const auto& loop : {kLoop1, kLoop2, kLoop3}) {
+            CHECK(compute_eigenvalues(damp::as<T>(loop)).success);
+            check_schur<4, T>(damp::as<T>(loop), 2, 0.0);
+        }
+    }
+
+    // Constant evaluation is IEEE whatever the flags, so these, two blocks of two at 0, stalled at
+    // compile time on every compiler. Both passes fit g++'s and clang's constexpr budgets.
+    TEST_CASE("matrices whose iteration stalled converge at compile time") {
+        static constexpr Matrix kFirst{
+            {0x1.3220b810dd754p-3, 0x1.91fd9d7fe3eadp-1, 0x1.0d13fbfe5bf9p-6, 0x1.ddb01ead7a3e4p-2},
+            {-0x1.833f8067c8fa9p-4, 0x1.3175c765296dcp-4, 0x1.c47ecb16376c4p-5, -0x1.408a9566a17f2p-3},
+            {0x1.45435fdbacdb7p-1, 0x1.453e7d8da0662p-3, -0x1.2e6d38eb6c9a4p-2, 0x1.3635e54f4779fp+0},
+            {0x1.6bf904746a308p-4, -0x1.87dea6c312ef7p-2, -0x1.67c1a713a8f74p-4, 0x1.23fdac26ce106p-4}
+        };
+        static constexpr Matrix kSecond{
+            {0x1.d947d17f8b2b4p-2, 0x1.56224cc431p+0, 0x1.52f6a1e43bc3p-4, -0x1.70f09458331ap-6},
+            {-0x1.9d851dbc7505ep-4, -0x1.cbd4616c53f8ep-2, -0x1.fb4acbf946483p-5, -0x1.55a751e81399bp-3},
+            {-0x1.bb35467927895p-1, -0x1.804fefdbdfe87p-4, 0x1.08e320e81fe5fp-1, 0x1.567862c4abfadp+1},
+            {0x1.40e6965cb72p-2, 0x1.bd39ca7c096a8p-2, -0x1.34fcaf7044687p-4, -0x1.0f9cd8f1bb7f2p-1}
+        };
+        static_assert(compute_eigenvalues(kFirst).success);
+        static_assert(compute_eigenvalues(kSecond).success);
+        check_schur<4, double>(kFirst, 2, 0.0);
+        check_schur<4, double>(kSecond, 2, 0.0);
+    }
+
+    TEST_CASE_TEMPLATE("random matrices with equal blocks converge", T, float, double) {
+        std::mt19937 gen(543);
+        for (const double lambda : {0.0, 0.5, -1.0}) {
+            CAPTURE(lambda);
+            for (int trial = 0; trial < 5000; ++trial) {
+                CAPTURE(trial);
+                check_schur<4, T>(damp::as<T>(damp::test::repeated_jordan_blocks<4>(gen, 2, lambda)), 2, lambda);
+                check_schur<6, T>(damp::as<T>(damp::test::repeated_jordan_blocks<6>(gen, 3, lambda)), 3, lambda);
+            }
+            for (int trial = 0; trial < 500; ++trial) {
+                CAPTURE(trial);
+                check_schur<8, T>(damp::as<T>(damp::test::repeated_jordan_blocks<8>(gen, 2, lambda)), 2, lambda);
+                check_schur<8, T>(damp::as<T>(damp::test::repeated_jordan_blocks<8>(gen, 3, lambda)), 3, lambda);
+            }
+        }
+    }
+
+    TEST_CASE_TEMPLATE("the states' units, 10⁶ apart, change nothing", T, float, double) {
+        std::mt19937 gen(544);
+        for (int trial = 0; trial < 2000; ++trial) {
+            CAPTURE(trial);
+            const Matrix<4, 4> A = damp::test::repeated_jordan_blocks<4>(gen, 2, 0.5);
+            const double       units[4] = {1.0, 1e6, 1e3, 1e-3};
+            Matrix<4, 4, T>    in_units{};
+            for (size_t i = 0; i < 4; ++i) {
+                for (size_t j = 0; j < 4; ++j) {
+                    in_units(i, j) = static_cast<T>(A(i, j) * units[i] / units[j]);
+                }
+            }
+            check_schur<4, T>(in_units, 2, 0.5);
         }
     }
 }

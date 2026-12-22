@@ -97,6 +97,32 @@ template<size_t P, size_t Q, typename T>
 }
 
 /**
+ * @brief The roundoff an orthogonal reduction of an n×n matrix of Frobenius norm @p norm may leave in an entry: n²·ε·‖A‖_F
+ *
+ * The bound on the backward error of the reduction to Hessenberg form: the form computed is
+ * exactly that of A + E, ‖E‖_F of this order, so an entry below it may be zero in exact arithmetic.
+ *
+ * A derogatory A (two or more Jordan blocks at one eigenvalue) has such an entry. Its Krylov
+ * spaces stop growing at the degree of its minimal polynomial, below n, and there the subdiagonal
+ * entry of the Hessenberg form is zero: the form splits into blocks. What the reduction computes is
+ * a few n·ε·‖A‖_F at most, which a deflation test relative to the neighbors can refuse. The QR
+ * iteration then runs on the blocks as one, coupled by noise. Each sweep's own roundoff moves their
+ * eigenvalues, a cluster of radius @f$ \varepsilon^{1/m} @f$ for blocks of order m, by as much as
+ * they are apart, so the shifts never settle, and it deflates only by chance: usually soon, but on
+ * up to one such 4×4 matrix in 10⁴ in double not within 150 sweeps (#543). A second pass from the
+ * reduced form with this as an absolute deflation tolerance takes the split and is backward stable.
+ *
+ * It is for a second pass only: on a graded matrix an entry this small can carry the small
+ * eigenvalues, which the first pass keeps.
+ *
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §7.4.3 (the error of the reduction) and §7.4.5 (an unreduced Hessenberg form has one Jordan block at each eigenvalue)
+ */
+template<typename T>
+[[nodiscard]] constexpr T reduction_roundoff(T norm, size_t n) {
+    return static_cast<T>(n * n) * eps<T>() * norm;
+}
+
+/**
  * @brief True if @p v is finite (both parts of a damp::complex), by the bit-pattern test.
  *
  * The parts are tested directly: damp::abs of a damp::complex with a NaN part and a zero
