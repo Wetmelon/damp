@@ -1010,22 +1010,22 @@ struct [[nodiscard]] MiddlebrookResult {
      * is to violating the sufficient condition. Values > 1 mean the
      * sufficient condition holds at all frequencies.
      *
-     * @return {min_ratio, frequency_of_worst_case}
+     * @return {min_ratio, omega_of_worst_case}
      */
     [[nodiscard]] constexpr damp::pair<T, T> worst_case_margin() const {
         T min_ratio = std::numeric_limits<T>::max();
-        T worst_freq = T{0};
+        T worst_omega = T{0};
         for (size_t i = 0; i < minor_loop_gain.points.size(); ++i) {
             T ratio = minor_loop_gain.points[i].magnitude;
             if (ratio > T{0}) {
                 T inv_ratio = T{1} / ratio; // |Z_L|/|Z_s|
                 if (inv_ratio < min_ratio) {
                     min_ratio = inv_ratio;
-                    worst_freq = minor_loop_gain.points[i].omega;
+                    worst_omega = minor_loop_gain.points[i].omega;
                 }
             }
         }
-        return {min_ratio, worst_freq};
+        return {min_ratio, worst_omega};
     }
 };
 

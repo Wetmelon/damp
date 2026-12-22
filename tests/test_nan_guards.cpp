@@ -877,8 +877,8 @@ TEST_SUITE("NaN guards") {
         for (const T bad : non_finite<T>()) {
             for (const bool input : {false, true}) {
                 const T                          Ts = static_cast<T>(1e-3);
-                FrequencyResponseEstimator<1, T> sequential{design::frequency_response_estimator(design::SteppedSineSpec<1, T>{.frequencies_hz = {T{50}}, .cycles_per_freq = 3, .blocks = 3}, Ts)};
-                FrequencyResponseEstimator<1, T> bank{design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .freq_hz = T{50}}}}, Ts)};
+                FrequencyResponseEstimator<1, T> sequential{design::frequency_response_estimator(design::SteppedSineSpec<1, T>{.frequencies = {T{50}}, .cycles_per_freq = 3, .blocks = 3}, Ts)};
+                FrequencyResponseEstimator<1, T> bank{design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .frequency = T{50}}}}, Ts)};
                 REQUIRE(sequential.size() == 1);
                 for (int k = 0; k < 60; ++k) {
                     const T    s = damp::sin(w * static_cast<T>(k));
@@ -1114,13 +1114,13 @@ TEST_SUITE("NaN guards") {
     TEST_CASE_TEMPLATE("a frequency-response estimator refuses a non-finite frequency or sample time", T, float, double) {
         const T Ts = static_cast<T>(1e-3);
         for (const T bad : non_finite<T>()) {
-            CHECK(design::frequency_response_estimator(design::SteppedSineSpec<2, T>{.frequencies_hz = {T{10}, bad}}, Ts).status == DesignStatus::invalid_parameter);
-            CHECK(design::frequency_response_estimator(design::SteppedSineSpec<1, T>{.frequencies_hz = {T{10}}}, bad).status == DesignStatus::invalid_sample_time);
-            CHECK(design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .freq_hz = bad}}}, Ts).status == DesignStatus::invalid_parameter);
-            CHECK(design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .freq_hz = T{10}}}}, bad).status == DesignStatus::invalid_sample_time);
+            CHECK(design::frequency_response_estimator(design::SteppedSineSpec<2, T>{.frequencies = {T{10}, bad}}, Ts).status == DesignStatus::invalid_parameter);
+            CHECK(design::frequency_response_estimator(design::SteppedSineSpec<1, T>{.frequencies = {T{10}}}, bad).status == DesignStatus::invalid_sample_time);
+            CHECK(design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .frequency = bad}}}, Ts).status == DesignStatus::invalid_parameter);
+            CHECK(design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .frequency = T{10}}}}, bad).status == DesignStatus::invalid_sample_time);
         }
-        CHECK(design::frequency_response_estimator(design::SteppedSineSpec<1, T>{.frequencies_hz = {T{10}}}, Ts).success);
-        CHECK(design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .freq_hz = T{10}}}}, Ts).success);
+        CHECK(design::frequency_response_estimator(design::SteppedSineSpec<1, T>{.frequencies = {T{10}}}, Ts).success);
+        CHECK(design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .frequency = T{10}}}}, Ts).success);
     }
 
     TEST_CASE_TEMPLATE("INS and attitude steps hold on a non-finite dt", T, float, double) {

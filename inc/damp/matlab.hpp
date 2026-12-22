@@ -1884,7 +1884,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 
 /**
  * @brief MATLAB® alias for the H∞ system norm @c [ninf, fpeak] = hinfnorm(sys, tol).
- * @note Forwards to analysis::norm_hinf: ninf = gain, fpeak = frequency [rad/s]; an unstable
+ * @note Forwards to analysis::norm_hinf: ninf = gain, fpeak = omega [rad/s]; an unstable
  *       sys returns success = false. The default tol is 1e-12 (1e-6 for float), not MATLAB®'s 0.01.
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>

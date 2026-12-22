@@ -50,7 +50,7 @@ template<size_t NX, typename T = double>
 template<typename T = double>
 struct PoleInfo {
     damp::complex<T> location{};      ///< The pole, in the s-plane [rad/s]
-    T                natural_freq{};  ///< ωn = |pole| (rad/s)
+    T                omega_n{};       ///< ωn = |pole| (rad/s)
     T                damping_ratio{}; ///< ζ = -Re(pole)/|pole|
     T                time_constant{}; ///< τ = -1/Re(pole) (seconds, for stable poles)
 };

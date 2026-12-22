@@ -56,7 +56,7 @@ constexpr auto kRep = design::repetitive({.frequency = 50.0}, kTs);
 constexpr auto kLowPass = design::lowpass<2>({.cutoff = 50.0}, kTs);
 constexpr auto kNotch = design::notch({.center = 50.0, .Q = 2.0}, kTs);
 constexpr auto kHighPass = design::highpass_1st({.cutoff = 5.0}, kTs);
-constexpr auto kChirp = design::chirp(design::ChirpSpec<double>{.amplitude = 1.0, .f_start_hz = 1.0, .f_end_hz = 10.0, .duration = 1.0}, kTs);
+constexpr auto kChirp = design::chirp(design::ChirpSpec<double>{.amplitude = 1.0, .start_frequency = 1.0, .end_frequency = 10.0, .duration = 1.0}, kTs);
 constexpr auto kObserver = design::observer(
     StateSpace{
         .A = Matrix{{1.0, 0.1}, {0.0, 1.0}},

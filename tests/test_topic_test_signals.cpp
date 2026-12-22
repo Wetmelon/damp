@@ -28,7 +28,7 @@ constexpr auto kRamp = design::ramp({.target = 6.0, .rate = 3.0, .hold_at_end = 
 // A stepped sine about that level: ±1 V at 2, 5, and 10 Hz, each 4 periods to settle, then 8 measured
 // in 2 blocks, which gives each point its coherence
 constexpr design::SteppedSineSpec kTable{
-    .frequencies_hz = {2.0, 5.0, 10.0},
+    .frequencies = {2.0, 5.0, 10.0},
     .amplitude = 1.0,
     .cycles_per_freq = 8,
     .settle_cycles = 4,
@@ -76,10 +76,10 @@ TEST_CASE("Topic example: test signals") {
     // voltage it follows, though the voltage sat at 6 V and the speed at 12 rad/s
     for (size_t i = 0; i < frf.size(); ++i) {
         const FrfPoint<float>&     p = frf.table()[i];
-        const double               omega = 2.0 * numbers::pi_v<double> * kTable.frequencies_hz[i];
+        const double               omega = 2.0 * numbers::pi_v<double> * kTable.frequencies[i];
         const std::complex<double> G = b / (std::polar(1.0, omega * kTs) - a);
         REQUIRE(p.valid);
-        CHECK(static_cast<double>(p.freq_hz) == doctest::Approx(kTable.frequencies_hz[i]));
+        CHECK(static_cast<double>(p.frequency) == doctest::Approx(kTable.frequencies[i]));
         CHECK(static_cast<double>(p.magnitude) == doctest::Approx(std::abs(G)).epsilon(1e-3));
         CHECK(static_cast<double>(p.phase_rad) == doctest::Approx(std::arg(G)).epsilon(1e-3));
         CHECK(static_cast<double>(p.coherence) > 0.999);

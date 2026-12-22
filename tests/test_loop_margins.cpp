@@ -226,7 +226,7 @@ TEST_SUITE("Loop margins") {
         const auto ms = analysis::norm_hinf(sensitivity_of(L));
         REQUIRE(ms.success);
         CHECK(static_cast<double>(m.Ms) == doctest::Approx(ms.gain).epsilon(tol<T>()));
-        CHECK(static_cast<double>(m.Ms_frequency) == doctest::Approx(ms.frequency).epsilon(std::is_same_v<T, float> ? 2e-2 : 1e-3));
+        CHECK(static_cast<double>(m.Ms_omega) == doctest::Approx(ms.omega).epsilon(std::is_same_v<T, float> ? 2e-2 : 1e-3));
         const auto summary = analysis::loop_metrics(L, analysis::geomspace(1e-3, 1e3, 200000));
         REQUIRE(summary.phase_margin.has_value());
         CHECK(static_cast<double>(m.phase_margin) == doctest::Approx(summary.phase_margin->first).epsilon(1e-4));

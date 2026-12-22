@@ -377,7 +377,7 @@ template<size_t NX, typename T, size_t NW, size_t NV>
  *
  * Fitted and certified on one model, the loop the firmware runs (filtered_model): the plant held over
  * T_s, or a discrete one as it is, with the states of an InputDelay and of a MeasurementFilter. The
- * sections are placed at the ω' that Tustin maps onto ωc (placement_frequency), so the law's response
+ * sections are placed at the ω' that Tustin maps onto ωc (placement_omega), so the law's response
  * at z = e^{jωc T_s} is theirs at jω', and the gain makes its product with the model's response there 1.
  * The gain takes the sign of the model's low-frequency gain first and the other only where it alone
  * holds the loop, closed with the law's tick (held_command_certificate, LeadLagResult::to_state_space).
@@ -397,7 +397,7 @@ lead_lag_on_plant(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, Domain domai
         return refused<Result>(model.status);
     }
     const T                          law_Ts = model.law.Ts;
-    const T                          w = placement_frequency(wc, law_Ts); // 0 for an ωc at or above Nyquist, which no section takes
+    const T                          w = placement_omega(wc, law_Ts); // 0 for an ωc at or above Nyquist, which no section takes
     damp::array<ZeroPoleGain<T>, NS> sections = place(w);
     for (size_t i = 0; i < NS; ++i) {
         if (!sections[i].ok) {
@@ -577,7 +577,7 @@ template<typename Specs, size_t NS, Domain D, typename P, typename T, typename S
 template<typename T = double, typename... Opts>
     requires(!detail::design_option<T>)
 [[nodiscard]] constexpr detail::lead_lag_result_t<T, 1, Opts...> lead(const LeadSpec<T>& spec, T Ts, const Opts&... opts) {
-    return detail::lead_lag_deployed<T, 1>(detail::sections_of<T>(spec, detail::placement_frequency(spec.crossover, Ts)), Ts, opts...);
+    return detail::lead_lag_deployed<T, 1>(detail::sections_of<T>(spec, detail::placement_omega(spec.crossover, Ts)), Ts, opts...);
 }
 
 /** @brief Refuses a call without `Ts`. */
@@ -742,7 +742,7 @@ lead(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> T
 template<typename T = double, typename... Opts>
     requires(!detail::design_option<T>)
 [[nodiscard]] constexpr detail::lead_lag_result_t<T, 1, Opts...> lag(const LagSpec<T>& spec, T Ts, const Opts&... opts) {
-    return detail::lead_lag_deployed<T, 1>(detail::sections_of<T>(spec, detail::placement_frequency(spec.crossover, Ts)), Ts, opts...);
+    return detail::lead_lag_deployed<T, 1>(detail::sections_of<T>(spec, detail::placement_omega(spec.crossover, Ts)), Ts, opts...);
 }
 
 /** @brief Refuses a call without `Ts`. */
@@ -938,7 +938,7 @@ lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts
 template<typename T = double, typename... Opts>
     requires(!detail::design_option<T>)
 [[nodiscard]] constexpr detail::lead_lag_result_t<T, 2, Opts...> lead_lag(const LeadLagSpec<T>& spec, T Ts, const Opts&... opts) {
-    return detail::lead_lag_deployed<T, 2>(detail::sections_of<T>(spec, detail::placement_frequency(spec.crossover, Ts)), Ts, opts...);
+    return detail::lead_lag_deployed<T, 2>(detail::sections_of<T>(spec, detail::placement_omega(spec.crossover, Ts)), Ts, opts...);
 }
 
 /** @brief Refuses a call without `Ts`. */

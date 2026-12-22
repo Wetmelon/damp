@@ -59,7 +59,7 @@ TEST_SUITE("H-infinity norm") {
             const auto canonical = analysis::norm_hinf(resonance(zeta));
             REQUIRE(canonical.success);
             CHECK(canonical.gain == doctest::Approx(peak).epsilon(1e-12));
-            CHECK(std::abs(canonical.frequency - w_peak) <= w_tol);
+            CHECK(std::abs(canonical.omega - w_peak) <= w_tol);
 
             //! Real modal form of the same mode: −ζωₙ ± jω_d.
             const double     wd = 10.0 * std::sqrt(1.0 - (zeta * zeta));
@@ -71,7 +71,7 @@ TEST_SUITE("H-infinity norm") {
             const auto m = analysis::norm_hinf(modal);
             REQUIRE(m.success);
             CHECK(m.gain == doctest::Approx(peak).epsilon(1e-12));
-            CHECK(std::abs(m.frequency - w_peak) <= w_tol);
+            CHECK(std::abs(m.omega - w_peak) <= w_tol);
         }
     }
 
@@ -93,7 +93,7 @@ TEST_SUITE("H-infinity norm") {
             const auto r = analysis::norm_hinf(*sys);
             REQUIRE(r.success);
             CHECK(r.gain == doctest::Approx(gain[k]).epsilon(1e-10));
-            CHECK(r.frequency == doctest::Approx(freq[k]).epsilon(1e-5 * kZeta[k]));
+            CHECK(r.omega == doctest::Approx(freq[k]).epsilon(1e-5 * kZeta[k]));
         }
     }
 
@@ -119,7 +119,7 @@ TEST_SUITE("H-infinity norm") {
             const auto r = analysis::norm_hinf(sys);
             REQUIRE(r.success);
             CHECK(r.gain == doctest::Approx(gain[k]).epsilon(1e-10));
-            CHECK(r.frequency == doctest::Approx(freq[k]).epsilon(1e-5 * kZeta[k]));
+            CHECK(r.omega == doctest::Approx(freq[k]).epsilon(1e-5 * kZeta[k]));
         }
         //! ζ = 0.1 peaks at Nyquist: θ = π exactly, π/Ts.
         CHECK(analysis::norm_hinf(StateSpace{
@@ -128,7 +128,7 @@ TEST_SUITE("H-infinity norm") {
                                       .C = Matrix{{1.0, 0.0}},
                                       .Ts = 1e-3,
                                   })
-                  .frequency
+                  .omega
               == doctest::Approx(3141.592653589793).epsilon(1e-12));
     }
 
@@ -147,7 +147,7 @@ TEST_SUITE("H-infinity norm") {
         const auto r = analysis::norm_hinf(sys);
         REQUIRE(r.success);
         CHECK(r.gain == doctest::Approx(1338.944093012454).epsilon(1e-10));
-        CHECK(r.frequency == doctest::Approx(7.999999973350349).epsilon(1e-9));
+        CHECK(r.omega == doctest::Approx(7.999999973350349).epsilon(1e-9));
     }
 
     TEST_CASE("D ≠ 0: a finite peak moved by the feedthrough, and a peak only approached as ω → ∞") {
@@ -156,14 +156,14 @@ TEST_SUITE("H-infinity norm") {
         REQUIRE(r.success);
         CHECK(r.gain == doctest::Approx(500.00124999843763).epsilon(1e-10));
         CHECK(r.gain > 1.0 / (2e-3 * std::sqrt(1.0 - 1e-6))); // above the bare resonance
-        CHECK(r.frequency == doctest::Approx(9.999980000068012).epsilon(1e-8));
+        CHECK(r.omega == doctest::Approx(9.999980000068012).epsilon(1e-8));
 
         //! (s + 0.1)/(s + 1): |G(jω)| < 1 at every finite ω, → 1 = |D| as ω → ∞.
         const StateSpace high_pass{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{-0.9}}, .D = Matrix{{1.0}}};
         const auto       hp = analysis::norm_hinf(high_pass);
         REQUIRE(hp.success);
         CHECK(hp.gain == 1.0);
-        CHECK(hp.frequency == std::numeric_limits<double>::max());
+        CHECK(hp.omega == std::numeric_limits<double>::max());
     }
 
     TEST_CASE("an unstable or marginally stable G is refused, as norm_h2 refuses it") {

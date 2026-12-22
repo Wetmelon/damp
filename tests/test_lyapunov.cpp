@@ -111,7 +111,7 @@ TEST_CASE("H2 and Hinf norms of a first-order lag") {
     const auto hinf = matlab::hinfnorm(sys);
     REQUIRE(hinf.success);
     CHECK(hinf.gain == doctest::Approx(1.0).epsilon(1e-12));
-    CHECK(hinf.frequency == 0.0);
+    CHECK(hinf.omega == 0.0);
 }
 
 TEST_CASE("Hinf norm captures a lightly-damped resonant peak") {
@@ -129,7 +129,7 @@ TEST_CASE("Hinf norm captures a lightly-damped resonant peak") {
     const double expected = 1.0 / (2.0 * zeta * std::sqrt(1.0 - zeta * zeta));
     REQUIRE(peak.success);
     CHECK(peak.gain == doctest::Approx(expected).epsilon(1e-12));
-    CHECK(peak.frequency == doctest::Approx(wn * std::sqrt(1.0 - (2.0 * zeta * zeta))).epsilon(1e-6));
+    CHECK(peak.omega == doctest::Approx(wn * std::sqrt(1.0 - (2.0 * zeta * zeta))).epsilon(1e-6));
 }
 
 TEST_CASE("H2 norm of a continuous system with feedthrough is infinite (nullopt)") {

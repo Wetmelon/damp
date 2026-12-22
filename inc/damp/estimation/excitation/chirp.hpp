@@ -39,8 +39,8 @@ enum class ChirpMode : uint8_t {
 template<typename T = double>
 struct ChirpSpec {
     T         amplitude{T{1}};         ///< Peak of the sine [units of u], finite and > 0 (default 1)
-    T         f_start_hz{T{1}};        ///< Frequency at time 0 [Hz], finite and ≥ 0, > 0 for ChirpMode::Log (default 1)
-    T         f_end_hz{T{10}};         ///< Frequency at duration [Hz], finite and ≥ 0, > 0 for ChirpMode::Log (default 10)
+    T         start_frequency{T{1}};   ///< Frequency at time 0 [Hz], finite and ≥ 0, > 0 for ChirpMode::Log (default 1)
+    T         end_frequency{T{10}};    ///< Frequency at duration [Hz], finite and ≥ 0, > 0 for ChirpMode::Log (default 10)
     T         duration{T{1}};          ///< Time the sweep takes [s], finite and > 0 (default 1)
     ChirpMode mode{ChirpMode::Linear}; ///< Sweep law: ChirpMode::Linear (default) or ChirpMode::Log
 
@@ -52,14 +52,14 @@ struct ChirpSpec {
         if (!damp::finite_positive(duration)) {
             return false;
         }
-        if (!damp::finite_non_negative(f_start_hz)) {
+        if (!damp::finite_non_negative(start_frequency)) {
             return false;
         }
-        if (!damp::finite_non_negative(f_end_hz)) {
+        if (!damp::finite_non_negative(end_frequency)) {
             return false;
         }
         if (mode == ChirpMode::Log) {
-            if (f_start_hz <= T{0} || f_end_hz <= T{0}) {
+            if (start_frequency <= T{0} || end_frequency <= T{0}) {
                 return false;
             }
         }
@@ -111,7 +111,7 @@ struct [[nodiscard]] ChirpResult {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kChirp = design::chirp({.amplitude = 0.5, .f_start_hz = 1.0, .f_end_hz = 100.0, .duration = 10.0}, kTs);
+ * constexpr auto kChirp = design::chirp({.amplitude = 0.5, .start_frequency = 1.0, .end_frequency = 100.0, .duration = 10.0}, kTs);
  * static constinit Chirp excitation{kChirp.as<float>()}; // Chirp<float>
  * // each tick, until excitation.done(): u = u_op + excitation.step();
  * @endcode
@@ -141,7 +141,7 @@ struct [[nodiscard]] ChirpResult {
 template<typename T = double>
 constexpr ChirpResult<T>
 chirp(const ChirpSpec<T>& spec, T Ts = T{0}) {
-    const bool     below_nyquist = (T{2} * spec.f_start_hz * Ts < T{1}) && (T{2} * spec.f_end_hz * Ts < T{1});
+    const bool     below_nyquist = (T{2} * spec.start_frequency * Ts < T{1}) && (T{2} * spec.end_frequency * Ts < T{1});
     ChirpResult<T> result{.spec = spec, .Ts = Ts};
     return detail::set_status(result, detail::checked_status(damp::finite_non_negative(Ts), spec.valid() && below_nyquist));
 }
@@ -158,7 +158,7 @@ chirp(const ChirpSpec<T>& spec, T Ts = T{0}) {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kChirp = design::chirp({.amplitude = 0.5, .f_start_hz = 1.0, .f_end_hz = 100.0, .duration = 10.0}, kTs);
+ * constexpr auto kChirp = design::chirp({.amplitude = 0.5, .start_frequency = 1.0, .end_frequency = 100.0, .duration = 10.0}, kTs);
  * static constinit Chirp excitation{kChirp.as<float>()}; // Chirp<float>
  * // each tick, until excitation.done(): u = u_op + excitation.step();
  * @endcode
@@ -248,17 +248,17 @@ private:
     constexpr void sweep(const design::ChirpSpec<T>& spec) {
         const T two_pi = T{2} * damp::numbers::pi_v<T>;
         if (spec.mode == design::ChirpMode::Linear) {
-            rate_ = two_pi * spec.f_start_hz;
-            curve_ = damp::numbers::pi_v<T> * ((spec.f_end_hz - spec.f_start_hz) / spec.duration);
+            rate_ = two_pi * spec.start_frequency;
+            curve_ = damp::numbers::pi_v<T> * ((spec.end_frequency - spec.start_frequency) / spec.duration);
             return;
         }
-        const T log_ratio = damp::log(spec.f_end_hz / spec.f_start_hz);
+        const T log_ratio = damp::log(spec.end_frequency / spec.start_frequency);
         if (damp::abs(log_ratio) <= eps<T>()) {
-            rate_ = two_pi * spec.f_start_hz;
+            rate_ = two_pi * spec.start_frequency;
             return;
         }
         const T beta = log_ratio / spec.duration;
-        rate_ = two_pi * (spec.f_start_hz / beta);
+        rate_ = two_pi * (spec.start_frequency / beta);
         curve_ = beta;
         log_ = true;
     }

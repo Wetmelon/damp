@@ -36,7 +36,7 @@ TEST_SUITE("Disk margin") {
         REQUIRE(dm.stable);
         REQUIRE(dm.success);
         CHECK(dm.alpha == doctest::Approx(0.4580925477415598).epsilon(1e-9));
-        CHECK(dm.frequency == doctest::Approx(1.9550269042822883).epsilon(1e-5));
+        CHECK(dm.omega == doctest::Approx(1.9550269042822883).epsilon(1e-5));
         CHECK(dm.gain_low == doctest::Approx(0.6272780305506032).epsilon(1e-9));
         CHECK(dm.gain_high == doctest::Approx(1.5941894204747362).epsilon(1e-9));
         CHECK_FALSE(dm.gain_high_unbounded);
@@ -84,8 +84,8 @@ TEST_SUITE("Disk margin") {
         const auto grid = analysis::linspace(1e-3, 0.999 * std::numbers::pi / 0.05, 4000);
         const auto dm = analysis::disk_margin(loop_d);
         REQUIRE(dm.success);
-        CHECK(dm.frequency > 0.0);
-        CHECK(dm.frequency < std::numbers::pi / 0.05);
+        CHECK(dm.omega > 0.0);
+        CHECK(dm.omega < std::numbers::pi / 0.05);
         double peak = 0.0;
         for (const auto& p : analysis::nyquist(loop_d, grid).points) {
             const std::complex<double> L(static_cast<double>(p.real), static_cast<double>(p.imag));
@@ -111,11 +111,11 @@ TEST_SUITE("Disk margin") {
             double den1;
             double den2;
             double alpha;
-            double frequency;
+            double omega;
         };
         constexpr Case cases[] = {
-            {.num = 32.15960198758685, .den1 = 1.02, .den2 = 100.02, .alpha = 0.4803575799211788, .frequency = 9.982024166498777},
-            {.num = 0.32159601987586856, .den1 = 1.0002, .den2 = 100.0002, .alpha = 0.4831772237376791, .frequency = 9.99982104761693},
+            {.num = 32.15960198758685, .den1 = 1.02, .den2 = 100.02, .alpha = 0.4803575799211788, .omega = 9.982024166498777},
+            {.num = 0.32159601987586856, .den1 = 1.0002, .den2 = 100.0002, .alpha = 0.4831772237376791, .omega = 9.99982104761693},
         };
         for (const auto& c : cases) {
             CAPTURE(c.den1);
@@ -124,7 +124,7 @@ TEST_SUITE("Disk margin") {
             const auto dm = analysis::disk_margin(*loop);
             REQUIRE(dm.success);
             CHECK(dm.alpha == doctest::Approx(c.alpha).epsilon(1e-10));
-            CHECK(dm.frequency == doctest::Approx(c.frequency).epsilon(1e-8));
+            CHECK(dm.omega == doctest::Approx(c.omega).epsilon(1e-8));
             CHECK(dm.gain_low * dm.gain_high == doctest::Approx(1.0));
             CHECK(dm.phase_margin_deg == doctest::Approx(2.0 * std::atan(dm.alpha / 2.0) * 180.0 / std::numbers::pi));
         }
@@ -141,7 +141,7 @@ TEST_SUITE("Disk margin") {
         REQUIRE(lat.stable);
         REQUIRE(lat.success);
         CHECK(lat.channel[0].alpha == doctest::Approx(0.4580925477415598).epsilon(1e-9));
-        CHECK(lat.channel[0].frequency == doctest::Approx(1.9550269042822883).epsilon(1e-5));
+        CHECK(lat.channel[0].omega == doctest::Approx(1.9550269042822883).epsilon(1e-5));
         CHECK(lat.channel[1].alpha == doctest::Approx(2.0));
         CHECK(lat.channel[1].phase_margin_deg == doctest::Approx(90.0));
     }
@@ -169,7 +169,7 @@ TEST_SUITE("Disk margin") {
         const auto skewed = matlab::diskmargin(satellite(2.0), 0.0);
         REQUIRE(skewed.success);
         CHECK(skewed.channel[0].alpha == doctest::Approx(2.0 / 101.0).epsilon(1e-12));
-        CHECK(skewed.channel[0].frequency == 0.0);
+        CHECK(skewed.channel[0].omega == 0.0);
         CHECK(skewed.channel[1].alpha == doctest::Approx(2.0).epsilon(1e-12));
     }
 

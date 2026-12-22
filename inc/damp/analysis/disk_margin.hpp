@@ -39,7 +39,7 @@ struct [[nodiscard]] DiskMarginResult {
     T    gain_high{1};               ///< Largest gain factor tolerated (linear); the largest finite T when gain_high_unbounded
     bool gain_high_unbounded{false}; ///< The gain can grow without bound (MATLAB®'s Inf)
     T    phase_margin_deg{0};        ///< Phase variation tolerated, ± degrees
-    T    frequency{0};               ///< [rad/s] Where |S + (σ−1)/2| peaks; the largest finite T when the peak is approached as ω → ∞
+    T    omega{0};                   ///< [rad/s] Where |S + (σ−1)/2| peaks; the largest finite T when the peak is approached as ω → ∞
     bool stable{false};              ///< Nominal closed loop (unity negative feedback) stable
     bool success{false};             ///< The margin was computed: stable, and the peak of |S + (σ−1)/2| converged
 };
@@ -92,7 +92,7 @@ constexpr DiskMarginResult<T> disk_margin_from_peak(const HinfNormResult<T>& pea
         return out;
     }
     out.success = true;
-    out.frequency = peak.frequency;
+    out.omega = peak.omega;
     out.alpha = T{1} / peak.gain;
 
     //! Gain margins where the disk meets the real axis, phase margin where it meets the unit circle.

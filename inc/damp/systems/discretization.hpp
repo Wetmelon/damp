@@ -263,22 +263,22 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 
 /**
  * @brief The period the bilinear map runs its formulas on: @p sampling_time, or 2·tan(ω₀Ts/2)/ω₀
- *        pre-warped at @p prewarp_frequency ω₀ > 0.
+ *        pre-warped at @p prewarp_omega ω₀ > 0.
  * @return The period, or nullopt for ω₀ negative or not finite, or ω₀Ts ≥ π, where tan has no finite value
  */
 template<typename T>
-[[nodiscard]] constexpr damp::optional<T> tustin_period(T sampling_time, T prewarp_frequency) {
-    if (!damp::finite_non_negative(prewarp_frequency)) {
+[[nodiscard]] constexpr damp::optional<T> tustin_period(T sampling_time, T prewarp_omega) {
+    if (!damp::finite_non_negative(prewarp_omega)) {
         return damp::nullopt;
     }
-    if (prewarp_frequency == T{0}) {
+    if (prewarp_omega == T{0}) {
         return sampling_time;
     }
-    const T half_angle = prewarp_frequency * sampling_time / T{2};
+    const T half_angle = prewarp_omega * sampling_time / T{2};
     if (!(half_angle < damp::numbers::pi_v<T> / T{2})) {
         return damp::nullopt; // at or past Nyquist
     }
-    return T{2} * damp::tan(half_angle) / prewarp_frequency;
+    return T{2} * damp::tan(half_angle) / prewarp_omega;
 }
 
 /**
@@ -288,7 +288,7 @@ template<typename T>
  *    Maps: s → (2/Ts) · (z − 1) / (z + 1)
  *
  *    The bilinear map compresses the frequency axis: the discrete response at ω is
- *    the continuous one at (2/Ts)·tan(ωTs/2). With @p prewarp_frequency ω₀ > 0 the map
+ *    the continuous one at (2/Ts)·tan(ωTs/2). With @p prewarp_omega ω₀ > 0 the map
  *    is s → (ω₀ / tan(ω₀Ts/2)) · (z − 1)/(z + 1) instead, which makes the two responses
  *    agree exactly at ω₀ (a notch, a resonance, a crossover) at the cost of a little
  *    more warping elsewhere. That is the plain map with 2/Ts replaced, so it runs the
@@ -311,7 +311,7 @@ template<typename T>
  *
  * @param sys               Continuous-time state-space model
  * @param sampling_time     Desired sampling period for discrete system
- * @param prewarp_frequency [rad/s] frequency at which the discrete response must match; 0 for none
+ * @param prewarp_omega [rad/s] frequency at which the discrete response must match; 0 for none
  * @return Discretized state-space system; refused with DesignStatus::singular if L is singular,
  *         DesignStatus::invalid_parameter if ω₀ is negative or not finite, or ω₀Ts ≥ π
  */
@@ -319,10 +319,10 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize_tustin_impl(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
-    T                                        prewarp_frequency = T{0}
+    T                                        prewarp_omega = T{0}
 ) {
     using Result = DiscretizationResult<NX, NU, NY, T, NW, NV>;
-    const auto period = tustin_period(sampling_time, prewarp_frequency);
+    const auto period = tustin_period(sampling_time, prewarp_omega);
     if (!period) {
         return refused<Result>(design::DesignStatus::invalid_parameter);
     }
@@ -386,7 +386,7 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize_tustin_impl(
  * constexpr auto       warped = discretize(plant, kTs, DiscretizationMethod::Tustin, 2.0); // exact at 2 rad/s
  * @endcode
  *
- * Tustin warps the frequency axis: @p prewarp_frequency ω₀ > 0 makes the discrete response exact
+ * Tustin warps the frequency axis: @p prewarp_omega ω₀ > 0 makes the discrete response exact
  * at ω₀. The other methods ignore it.
  *
  * @par Errors
@@ -405,7 +405,7 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize_tustin_impl(
  * @param sys               Continuous-time state-space model (@c Ts = 0)
  * @param sampling_time     Desired sampling period [s], finite and positive
  * @param method            Discretization method (ForwardEuler, ZOH, or Tustin)
- * @param prewarp_frequency [rad/s] Tustin pre-warp frequency; 0 (default) for the plain bilinear map
+ * @param prewarp_omega [rad/s] Tustin pre-warp frequency; 0 (default) for the plain bilinear map
  * @return The discrete model and its status, read like an optional (`*r`, `r->A`, `if (r)`)
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
@@ -413,7 +413,7 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
     DiscretizationMethod                     method = DiscretizationMethod::ZOH,
-    T                                        prewarp_frequency = T{0}
+    T                                        prewarp_omega = T{0}
 ) {
     using Result = DiscretizationResult<NX, NU, NY, T, NW, NV>;
     using design::DesignStatus;
@@ -448,7 +448,7 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize(
             return checked(detail::discretized(*d));
         }
         case DiscretizationMethod::Tustin:
-            return checked(detail::discretize_tustin_impl(sys, sampling_time, prewarp_frequency));
+            return checked(detail::discretize_tustin_impl(sys, sampling_time, prewarp_omega));
     }
     return detail::refused<Result>(DesignStatus::invalid_parameter); // not a DiscretizationMethod
 }
@@ -576,7 +576,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 }
 
 /**
- * @brief The continuous model whose Tustin discretization at sys.Ts (pre-warped at @p prewarp_frequency)
+ * @brief The continuous model whose Tustin discretization at sys.Ts (pre-warped at @p prewarp_omega)
  *        is @p sys: the bilinear map inverted, with P = I + A_d and h half the map's period.
  *
  *     A = P⁻¹(A_d − I)/h,  B = P⁻¹B_d/h,  C = 2·C_d·P⁻¹,  D = D_d − C_d·P⁻¹B_d,  G = P⁻¹G_d/h
@@ -587,9 +587,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *         bilinear map sends to infinity), invalid_parameter for a pre-warp frequency it refuses
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> undiscretize_tustin_impl(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T prewarp_frequency) {
+constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> undiscretize_tustin_impl(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T prewarp_omega) {
     using Result = DiscretizationResult<NX, NU, NY, T, NW, NV>;
-    const auto period = tustin_period(sys.Ts, prewarp_frequency);
+    const auto period = tustin_period(sys.Ts, prewarp_omega);
     if (!period) {
         return refused<Result>(design::DesignStatus::invalid_parameter);
     }
@@ -652,14 +652,14 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> undiscretize_tustin_impl(c
  *
  * @param sys               Discrete model, Ts finite and positive
  * @param method            The discretization to invert: ZOH (default), ForwardEuler, or Tustin
- * @param prewarp_frequency [rad/s] Tustin pre-warp frequency the model was discretized with; 0 (default) for none
+ * @param prewarp_omega [rad/s] Tustin pre-warp frequency the model was discretized with; 0 (default) for none
  * @return The continuous model and its status, read like an optional (`*r`, `r->A`, `if (r)`)
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> undiscretize(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     DiscretizationMethod                     method = DiscretizationMethod::ZOH,
-    damp::type_identity_t<T>                 prewarp_frequency = T{0}
+    damp::type_identity_t<T>                 prewarp_omega = T{0}
 ) {
     using Result = DiscretizationResult<NX, NU, NY, T, NW, NV>;
     using design::DesignStatus;
@@ -686,7 +686,7 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> undiscretize(
             return checked(detail::discretized(*c));
         }
         case DiscretizationMethod::Tustin:
-            return checked(detail::undiscretize_tustin_impl(sys, prewarp_frequency));
+            return checked(detail::undiscretize_tustin_impl(sys, prewarp_omega));
     }
     return detail::refused<Result>(DesignStatus::invalid_parameter); // not a DiscretizationMethod
 }

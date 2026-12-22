@@ -37,3 +37,11 @@ These names changed and nothing else did: the units and the values are the same,
 | `seek.operating_point()` on an `ExtremumSeekingController` | `seek.optimum()` |
 | `design::OperatingPointLimits` | `design::OptimumLimits` |
 | `limits().operating_point` on an `ExtremumSeekingController`, `ESCLimits::operating_point` | `limits().optimum` |
+| `.Ms_frequency` of `design::LoopMargins` | `.Ms_omega` |
+| `.frequency` of `analysis::DiskMarginResult` and `analysis::HinfNormResult` | `.omega` |
+| `.natural_freq` of `analysis::PoleInfo` | `.omega_n` |
+| `.freq_hz` of `design::Tone` and `FrfPoint` | `.frequency` |
+| `.f_start_hz` and `.f_end_hz` of `design::ChirpSpec` | `.start_frequency` and `.end_frequency` |
+| `.frequencies_hz` of `design::SteppedSineSpec` and `FrequencyResponseEstimatorResult` | `.frequencies` |
+| `frequency_hz()` on a `SteppedSine`, `.frequency_hz` of `ResonantMode` | `frequency()`, `.frequency` |
+| `.gain_crossover_hz` and `.phase_crossover_hz` of `FrfMargins` | `.gain_crossover_frequency` and `.phase_crossover_frequency`, in Hz. The `.gain_crossover` and `.phase_crossover` of `design::LoopMargins` are in rad/s |
