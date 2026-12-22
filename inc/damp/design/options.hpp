@@ -120,6 +120,7 @@ struct Require {};               ///< Require: the margins a law's loop must hav
 struct ArmPoseNoise {};          ///< ArmPoseNoise: design::serial_arm_pose's noise, the argument after the chain, never an option
 struct LinkAttitude {};          ///< LinkAttitude: an attitude filter on one link of an arm-pose filter
 struct ImuMounts {};             ///< ImuMounts: each IMU's orientation on its link in an arm-pose filter
+struct SnapLimit {};             ///< SnapLimit: the snap limit of an S-curve
 
 } // namespace kind
 
@@ -738,6 +739,12 @@ consteval bool refuse_known_option() {
         static_assert(
             option_of_kinds<Given, Kinds...>,
             "LinkAttitude and ImuMounts are options of design::serial_arm_pose, not of this design "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
+        );
+    } else if constexpr (damp::is_same_v<K, kind::SnapLimit>) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "SnapLimit is an option of design::scurve, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::ArmPoseNoise>) {

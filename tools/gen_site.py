@@ -298,6 +298,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("PLL inputs", ["ThreePhase", "SinglePhase", "PositiveSequence"]),
         ("Attitude filters", ["OrientationEstimate", "ScalarEstimate", "ReferenceFrame"]),
         ("Robot arms", ["LinkAttitude", "ImuMounts"]),
+        ("Trajectories", ["SnapLimit"]),
         ("Simulation options", ["LogStride", "TickJitter"]),
     ],
     "spec": [

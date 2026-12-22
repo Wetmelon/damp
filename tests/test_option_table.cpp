@@ -63,6 +63,7 @@
 #include "damp/matrix/matrix.hpp"
 #include "damp/simulation/sampled_options.hpp"
 #include "damp/systems/state_space.hpp"
+#include "damp/trajectory/scurve.hpp"
 #include "doctest.h"
 #include "ulps.hpp"
 
@@ -285,6 +286,7 @@ static_assert(takes_exactly<detail::rls_options, kind::ParameterLimits, kind::In
 static_assert(std::is_same_v<detail::first_order_plant_estimator_options, detail::rls_options>); // design::rls on θ = (a, b)
 static_assert(takes_exactly<detail::parameter_drift_monitor_options>);
 static_assert(takes_exactly<detail::serial_arm_pose_options, kind::LinkAttitude, kind::ImuMounts>);
+static_assert(takes_exactly<detail::scurve_options, kind::SnapLimit>);
 
 // ---------------------------------------------------------------------------------------------
 // Nonlinear models
