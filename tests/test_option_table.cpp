@@ -35,6 +35,7 @@
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pr.hpp"
 #include "damp/controllers/repetitive.hpp"
+#include "damp/controllers/scheduled.hpp"
 #include "damp/controllers/series.hpp"
 #include "damp/controllers/smc.hpp"
 #include "damp/controllers/smith_predictor.hpp"
@@ -241,6 +242,12 @@ static_assert(takes_exactly<
               kind::OperatingPoint,
               kind::InitialEstimate,
               kind::Require>);
+
+// ---------------------------------------------------------------------------------------------
+// Schedules
+// ---------------------------------------------------------------------------------------------
+
+static_assert(takes_exactly<detail::schedule_options, kind::SwitchHysteresis>); // on a table whose law switches designs, an MPC's (schedule_switches)
 
 // ---------------------------------------------------------------------------------------------
 // Closed inner loops

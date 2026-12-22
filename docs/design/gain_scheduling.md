@@ -1,6 +1,6 @@
 # Gain scheduling
 
-A design note for #93: a table of designs over one measured scheduling variable, and the law that runs it. The motivating cases are a motor's loops whose plant moves with speed, and a load observer whose input gain $K_t / J$ moves with an estimate of $J$. This is the LPV side of the library done the classical way: design at grid points, interpolate between them. A filter whose model changes every tick from matrices known at run time is the LTV side (#526); a scheduled MPC is #457.
+A design note for #93: a table of designs over one measured scheduling variable, and the law that runs it. The motivating cases are a motor's loops whose plant moves with speed, and a load observer whose input gain $K_t / J$ moves with an estimate of $J$. This is the LPV side of the library done the classical way: design at grid points, interpolate between them. An MPC takes the same table and switches between its designs (#457, [below](#a-table-of-mpc-designs)). A filter whose model changes every tick from matrices known at run time is the LTV side (#526).
 
 ## The API
 
@@ -19,7 +19,7 @@ law.set_schedule(speed); // the gains between the two grid points about speed, c
 u = law.step(r, y);
 ```
 
-- `design::schedule(points, design_fn)` calls `design_fn` at each point and keeps every result. The points are a C array, so a braced list deduces their number and scalar, as a list of indices does elsewhere. It is a combinator, not a design on a plant: it takes no plant, no `Ts`, and no options of its own, and has no `fn(plant, Ts, …)` form.
+- `design::schedule(points, design_fn)` calls `design_fn` at each point and keeps every result. The points are a C array, so a braced list deduces their number and scalar, as a list of indices does elsewhere. It is a combinator, not a design on a plant: it takes no plant and no `Ts`, and has no `fn(plant, Ts, …)` form. Its one option, `SwitchHysteresis`, is for a table of MPC designs.
 - The result, `ScheduleResult<Design, NP, U>`, holds the points, the NP designs, `success`, `status`, and `failed_point`, the index of the point that failed (NP when none did). `.as<V>()` converts every design.
 - One type for every design falls out of C++: `design_fn` returns one type, so every point has the same sizes and the same options' kinds. What can differ at run time is checked at the call: a failed point fails the table with its status and its index, and points that are not finite and strictly increasing fail it with `invalid_parameter`.
 - What a law holds beside its gains (its sample period, its limits, a demand limit's caps, the outputs its integrators read) must be the same at every point. A table where it is not fails with the new `DesignStatus::not_schedulable`, and `failed_point` names the first point that differs from point 0. The operating point may differ from point to point (below).
@@ -65,6 +65,49 @@ A linearization at each grid point is about its own point, so a table may hold d
 
 Limits, `track`, `back_calculate`, and the operating point are the live law's, so they behave as on the unscheduled law. The live law's `set_gains` is hidden: its gains come from the table.
 
+### A table of MPC designs
+
+```cpp
+static constexpr auto kTable = design::schedule({0.4, 0.8, 1.6}, level_mpc_at, design::SwitchHysteresis{.margin = 0.05});
+static constinit Law<kTable, float> law;
+
+// each tick
+law.set_schedule(level); // the design of the grid point nearest the level
+u = law.step(y_ref, level);
+```
+
+The QPs of two designs have no useful blend. The mean of two Hessians is one, but its factor is not the mean of the factors, so a blend would need a factorization on the tick, and no design call checked the QP it gives. The law therefore runs one design at a time, a regime, and `set_schedule(p)` selects it.
+
+**Selection.** The design of the grid point nearest p runs, so the boundary between two neighbours is halfway between them. `SwitchHysteresis{.margin = m}` moves the switch m past the boundary, both ways, in p's units. The margin is below half of the smallest gap (`invalid_parameter` otherwise), which keeps one property for every table: at a grid point the law runs that point's design. The margin is 0 when left out, and the law then switches at the boundary. `active_point()` is the index of the design that runs.
+
+**What a switch replaces, and what stays.**
+
+| Per design: replaced | Shared: stays |
+| --- | --- |
+| The QP: H and its factor, the gradient's maps, the rows with their softness, the scales, the iteration budget, the terminal rows | The input applied, the base of the next move, absolute |
+| The target's maps from y_ref and [d̂; d] | An input target set by hand, absolute |
+| The filter's model and gain | The estimate of the state, absolute, and d̂ |
+| The operating point | The limits in force, absolute, a `set_limits` included, and the box on d̂ |
+| | The solver's last active set, a hint for the next solve |
+
+The limits are the law's, as in the other tables, so they must be the same at every point (`not_schedulable`). So must `Ts`, the outputs and states the limits list, the integer inputs, and a filter's start about no point. The plant, the cost, the softness, the terminal option, the values of a `HoldSteps`, and the point may differ. The bounds in the QP are the limits less the point: a table's designs hold them formed, and where `set_limits` has moved a limit the switch forms them again.
+
+**The handover.** An MPC plans moves from the input applied, so there is no memory to convert as an integrator's ξ is. The first command after a switch is that input plus the new design's first move, and the QP holds the limits on `u` and on its rate as on any tick. There is no jump other than the one the new plan asks for. `SwitchedController`'s way, a `track(u, …)` on the law switched in, gives the same first move. It needs every law, and through a filter every filter, to run on each tick.
+
+**The filter.** There is one filter, and a switch retargets it as an LQG's table does. The filter of an offset-free MPC holds its estimate as a deviation from the last steady-state target, a steady state of the old model and in general not of the new one. The switch therefore gives the anchor the drift it has on the new model, (A₂ − A₁)·a + (B₂ − B₁)·u_a. Without it the next prediction would be wrong by that amount. The same term was missing from an anchored `FixedGainObserver`'s `set_gains(res)`, and is there now.
+
+**Storage.** One law is in RAM, and a switch copies a regime into it from the table, which is constants of the type in flash. The alternative is a law per point, each in RAM, with the others tracking. For a table of 4 designs in float with 2 states, `NP = 10`, `NC = 4`, a limit on u, its rate, and the output (18 rows and a slack), on a Cortex-M4F with arm-none-eabi-g++ 14 at `-O2`:
+
+| | RAM, measured state | RAM, with a filter and d̂ | Table in flash |
+| --- | --- | --- | --- |
+| One design's `Law` | 1540 B | 1640 B | |
+| `Law<kTable, float>` | 1548 B | 1712 B | 6.0 KB, 6.7 KB with the filter |
+| Four laws, the others tracking | 6160 B | 6560 B | |
+
+A law in RAM also has its initial value in flash, on every row. The tick that switches copies 1484 bytes in this case, 371 words. It factors nothing and divides by nothing, unless a `set_limits` has moved a limit, and its stack is under 130 bytes per frame. The other ticks compare p with the boundaries. When the QP's matrices of an MPC's `Law` become constants (#487), a law can read the regime in place, and the RAM falls to what `set_limits` and the solver write.
+
+**Every feature of `design::mpc`** goes in a table, since each regime is a whole design: a `Preview`, a planned trajectory, an `IntegerInputs`, a `HoldSteps`, and an `InvariantSet`. A set makes the plan feasible under its own design alone, and a switch may leave the state outside the next one. An explicit MPC is refused: its regions replace the QP, and its law holds them as one constant of the type.
+
 ### Not yet
 
 - More than one scheduling variable (a grid over speed and load). The table and the blend generalize to a tensor grid, bilinear on each cell; not needed by the motivating cases.
@@ -78,6 +121,7 @@ Limits, `track`, `back_calculate`, and the operating point are the live law's, s
 | Simulink LPV System block, Varying State Space, Varying Transfer Function, Varying Lowpass and Notch blocks | an array of state-space models on a sampling grid, interpolated linearly (or nearest) | the filters' tables interpolate A, B, C, D the same way |
 | Control System Toolbox `tunableSurface` with `systune` | a gain as a smooth function of the scheduling variables, tuned against all grid points at once | not taken: Damp designs each point on its own, and a smooth basis is a tuning problem, not a runtime one |
 | Julia ControlSystemsMTK `GainScheduledStateSpace` | interpolates a vector of state-space systems over a scheduling variable with any interpolator | the same idea, linear only, at compile time |
+| MATLAB® Multiple MPC Controllers block, `mpcmoveMultiple` | an array of MPC objects, a switching signal that picks one, the inactive ones' estimators kept running | one filter and the nearest point's design, picked from the variable with a hysteresis, in place of an index the user computes |
 | python-control | no primitive; the `steering-gainsched` example computes gains as a function of speed in a nonlinear I/O system | nothing to take |
 | wpimath `LTVUnicycleController`, `LTVDifferentialDriveController`, `InterpolatingTreeMap` | an LQR gain table over velocity, interpolated linearly and clamped at the ends | the same scheme; Damp's table is built at compile time |
 | Drake `FiniteHorizonLinearQuadraticRegulator`, CasADi and acados | time-varying gains along a trajectory, or a model re-linearized each solve (RTI) | the LTV side, #526 and #457 |

@@ -922,6 +922,7 @@ public:
         if (!valid_) {
             x_ = start_estimate(); // an observer with no design before starts as the constructor starts it, its anchor 0
         }
+        carry_anchor(model);
         sys_ = model_store(model);
         M_ = typename Store::Gain(gain);
         valid_ = true;
@@ -1139,9 +1140,30 @@ private:
         if constexpr (kFitted) {
             W_ = Whitener(W);
         }
+        carry_anchor(model);
         sys_ = model_store(model);
         M_ = typename Store::Gain(M);
         return true;
+    }
+
+    /**
+     * @brief The anchor's motion over a period on the next model @p model, before it replaces this one.
+     *
+     * The deviation's prediction leaves out what the anchor's own terms add, A·[x_a; d_a] + B·u_a − x_a,
+     * which is the drift held, 0 for a steady state of the model. A steady state of this model is not one
+     * of the next, so the drift takes the difference of the two models at the anchor: without it the next
+     * predict would move the estimate by that much. The same model adds an exact 0.
+     */
+    constexpr void carry_anchor(const StateSpace<NX, NU, NY, T>& next) {
+        if constexpr (kAnchored) {
+            const StateSpace<NX, NU, NY, T> now = model();
+            const ColVec<NX, T>             a = detail::stacked(anchor_.x, anchor_.d);
+            const Matrix<NX, NX, T>         dA = next.A - now.A;
+            const Matrix<NX, NU, T>         dB = next.B - now.B;
+            anchor_.drift += detail::leading<NXE>(ColVec<NX, T>((dA * a) + (dB * anchor_.u)));
+        } else {
+            static_cast<void>(next);
+        }
     }
 
     /**

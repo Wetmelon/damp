@@ -21,6 +21,8 @@
  * | `at_command()` | a law reading the deviation a filter stores (KalmanFilter, FixedGainObserver), in place |
  * | `anchor_from_point(...)` | a target anchoring a FixedGainObserver's disturbance on its move from the point |
  * | `schedule_admits(...)`, `take_schedule(...)` | Scheduled, installing a blend of a table's filters on a FixedGainObserver |
+ * | `regime(...)`, `take_regime(...)` | Scheduled, putting another design of a table in force on an MPC |
+ * | `take_prepared(...)` | an MPC's QP (TickSolver), giving its warm-started solver another design's factor and rows |
  * | `holds_actuator_limit`, `holds_move_limit`, `actuator_move()` | Cascade and the composites, on a SISO law's limits |
  * | `model_pole()`, `model_gain()`, `model_gains()`, `delay_samples()`, `commands_in_flight()`, `ring_head()`, `model_states()` | SmithPredictor's converting constructor |
  *
@@ -53,6 +55,24 @@ struct Access {
     template<typename F, typename... A>
     [[nodiscard]] static constexpr bool take_schedule(F& filter, const A&... args) {
         return filter.take_schedule(args...);
+    }
+
+    /** @brief Returns what an MPC takes of its design, for another MPC of its type to put in force (MPCCore::regime). */
+    template<typename L>
+    [[nodiscard]] static constexpr auto regime(const L& law) {
+        return law.regime();
+    }
+
+    /** @brief Puts another design's regime in force on an MPC, its memory and its limits kept (MPCCore::take_regime). */
+    template<typename L, typename Regime>
+    static constexpr void take_regime(L& law, const Regime& next) {
+        law.take_regime(next);
+    }
+
+    /** @brief Gives a warm-started solver what another has prepared, its last active set kept (WarmStartActiveSetSolver::On::take_prepared). */
+    template<typename S>
+    static constexpr void take_prepared(S& solver, const S& other) {
+        solver.take_prepared(other);
     }
 
     /** @brief Whether the law @p L holds a limit on its command: its holds_actuator_limit, or true for a law that does not say. */

@@ -8,17 +8,21 @@
 /**
  * @file scheduled.hpp
  * @brief Runs a table of designs over one scheduling variable, its gains interpolated between grid
- *        points: design::schedule, ScheduleResult, and Scheduled, which Law<kTable, T> deploys.
+ *        points, or for an MPC the nearest point's design selected: design::schedule, ScheduleResult,
+ *        and Scheduled, which Law<kTable, T> deploys.
  *
  * docs/design/gain_scheduling.md gives the reasons: the interpolation, the bumpless handover, what
- * a scheduled Law stores, and how MATLAB®, wpimath, and Julia schedule gains.
+ * a scheduled Law stores, why an MPC's designs are switched, and how MATLAB®, wpimath, and Julia
+ * schedule gains.
  */
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/steady_state_target.hpp"
+#include "damp/controllers/mpc_types.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/state_feedback_runtime.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/law.hpp"
@@ -39,11 +43,72 @@ namespace damp {
 namespace design {
 
 /**
+ * @struct SwitchHysteresis
+ * @brief Keeps a table of MPC designs from switching back and forth where the scheduling variable
+ *        moves about a boundary.
+ *
+ * The law of a table of `design::mpc` designs runs one design at a time, that of the nearest grid
+ * point, so the boundary between two points is halfway between them. With a margin the law leaves
+ * the design it runs only where the variable is past that boundary by more than the margin, so a
+ * noisy or a slowly moving variable does not switch it on every tick. Take a margin above the
+ * variable's noise.
+ *
+ * @code
+ * // the design at 100 runs up to 160, and the one at 200 down to 140
+ * static constexpr auto kTable = design::schedule({100.0, 200.0}, mpc_at, design::SwitchHysteresis{.margin = 10.0});
+ * @endcode
+ *
+ * The margin is below half of the smallest gap between two neighbouring points
+ * (`DesignStatus::invalid_parameter` otherwise), so at a grid point the law always runs that point's
+ * design. Left out, it is 0 and the law switches at the boundary.
+ *
+ * A table whose gains are interpolated has no boundary, and does not take one.
+ */
+struct SwitchHysteresis {
+    using option_kind = kind::SwitchHysteresis; ///< Design option kind
+    double margin{0};                           ///< How far past the boundary the variable goes before the law switches, in its units; finite and ≥ 0 (0: at the boundary)
+};
+
+} // namespace design
+
+namespace detail {
+
+/**
+ * @brief The index of the first grid point of @p points that a table does not run at in the scalar
+ *        @p T: one that is not finite there, not above the one before it, two points T does not tell
+ *        apart, or not far enough above it for the margin @p hysteresis on a switch, NP for none
+ */
+template<typename T, size_t NP, typename U>
+[[nodiscard]] constexpr size_t grid_failure(const ColVec<NP, U>& points, U hysteresis) {
+    const T margin = static_cast<T>(hysteresis);
+    for (size_t i = 0; i < NP; ++i) {
+        const T at = static_cast<T>(points(i));
+        if (!damp::isfinite(at)) {
+            return i;
+        }
+        if (i > 0) { // both finite: the comparisons are of numbers
+            const T gap = at - static_cast<T>(points(i - 1));
+            if (!(gap > T{0}) || !damp::finite_non_negative(margin) || (margin > T{0} && !(margin < T{0.5} * gap))) {
+                return i;
+            }
+        }
+    }
+    return NP;
+}
+
+} // namespace detail
+
+namespace design {
+namespace detail {
+using ::damp::detail::grid_failure;
+} // namespace detail
+
+/**
  * @brief Holds a table of designs over one scheduling variable, from design::schedule: the grid
  *        points, a design at each, and whether every one succeeded.
  *
- * Deploy it as `Law<kTable, T>`, whose `set_schedule(p)` interpolates the designs' gains about p.
- * Every design has the type `design_fn` returns, so the same sizes and the same options' kinds.
+ * Deploy it as `Law<kTable, T>`, whose `set_schedule(p)` interpolates the designs' gains about p, or
+ * for `design::mpc` designs runs the one of the grid point nearest p. Every design has the type `design_fn` returns, so the same sizes and the same options' kinds.
  *
  * @tparam Design The type of each point's design, such as `PIDResult<double>`
  * @tparam NP     The number of grid points, at least 2
@@ -62,11 +127,13 @@ struct [[nodiscard]] ScheduleResult {
     bool                    success{false};                      ///< status == DesignStatus::ok
     DesignStatus            status{DesignStatus::not_converged}; ///< ok, a failed point's own status, invalid_parameter for the points, or not_schedulable
     size_t                  failed_point{NP};                    ///< The index of the point that failed or differs from point 0 (NP: none)
+    T                       hysteresis{0};                       ///< How far past the boundary between two points a table of MPC designs switches (a SwitchHysteresis; 0: at the boundary)
 
     /**
      * @brief The table with its points and every design in another scalar: failed with
      *        `invalid_parameter` at the first point that is not finite in U or not above the one
-     *        before it there, two points U does not tell apart
+     *        before it there, two points U does not tell apart, and with a design's own status where
+     *        its `as<U>()` refuses it, as an MPC's whose Hessian does not factor in U
      */
     template<typename U>
     [[nodiscard]] constexpr ScheduleResult<damp::remove_cvref_t<decltype(damp::as<U>(damp::declval<const Design&>()))>, NP, U> as() const {
@@ -78,13 +145,20 @@ struct [[nodiscard]] ScheduleResult {
         out.success = success;
         out.status = status;
         out.failed_point = failed_point;
+        out.hysteresis = static_cast<U>(hysteresis);
+        const auto fail = [&out](size_t i, DesignStatus why) {
+            out.success = false;
+            out.status = why;
+            out.failed_point = i;
+            return out;
+        };
         if (success) {
+            if (const size_t i = detail::grid_failure<U>(points, hysteresis); i < NP) {
+                return fail(i, DesignStatus::invalid_parameter); // two points that U does not tell apart, or one past its range
+            }
             for (size_t i = 0; i < NP; ++i) {
-                if (!damp::isfinite(out.points(i)) || (i > 0 && !(out.points(i) > out.points(i - 1)))) { // both finite: the comparison is of numbers
-                    out.success = false;
-                    out.status = DesignStatus::invalid_parameter; // two points that U does not tell apart, or one past its range
-                    out.failed_point = i;
-                    break;
+                if (!out.designs[i].success) {
+                    return fail(i, out.designs[i].status);
                 }
             }
         }
@@ -110,13 +184,25 @@ namespace detail {
  * | `envelope(designs)` | a design whose structure holds every point's: the live law's on `Law<kTable, T>` |
  * | `blend(a, b, t)` | a + t·(b − a), entry by entry: a gain equal at both ends stays it exactly |
  * | `install(live, g)` | the gains g installed on the live law, its command kept where its memory would move it |
+ *
+ * A family whose designs cannot be blended (an MPC's) has its law run one at a time, a regime, and gives in
+ * place of `gains_t`, `gains_of`, and `blend`:
+ *
+ * | Member | What it is |
+ * | --- | --- |
+ * | `selects` | true |
+ * | `regime_of<Live>(design)` | what the live law of type Live takes of a design on a switch |
  */
 template<typename Design>
 struct schedule_family {};
 
+/** @brief A design whose table is switched, one design in force at a time, not interpolated. */
+template<typename Design>
+concept selected_design = requires { requires schedule_family<Design>::selects; };
+
 /** @brief A design some family schedules. */
 template<typename Design>
-concept schedulable_design = requires { typename schedule_family<Design>::template gains_t<double>; };
+concept schedulable_design = selected_design<Design> || requires { typename schedule_family<Design>::template gains_t<double>; };
 
 /** @brief Whether two boxes are the same, end by end. */
 template<size_t N, typename T>
@@ -725,6 +811,99 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
     }
 };
 
+// ---- the MPC ------------------------------------------------------------------------------
+
+/** @brief What a switch puts in force on the live MPC: the QP with its solver prepared, the target's maps, and the point (MPCCore::Regime), and its filter's model and gain where it has one. */
+template<typename Qp, typename Filter>
+struct MpcRegime {
+    Qp                           qp{};     ///< The QP's side: MPCCore::Regime
+    [[no_unique_address]] Filter filter{}; ///< The filter's model and gain (empty on the measured state)
+};
+
+/**
+ * @brief An MPC's table: one design's QP at a time is in force, since a blend of two QPs is no
+ *        design's. A switch replaces the QP, the target's maps, the point, and the filter's model
+ *        and gain, each formed with the table; the input applied, the estimate, and the limits in
+ *        force are absolute and stay.
+ */
+template<typename Qp, typename Observer, typename Target>
+struct schedule_family<design::MPCResult<Qp, Observer, Target>> {
+    using Design = design::MPCResult<Qp, Observer, Target>; ///< The point's design
+    using T = Qp::scalar;                                   ///< Its scalar
+    static constexpr bool selects = true;                   ///< One design at a time is in force
+
+    using FilterSchedule = lq_filter_schedule<Observer>::type; ///< The filter's model and gain, or none
+
+    /**
+     * @brief Whether @p a and @p b agree in their sample period, their limits and the outputs and
+     *        states those bound, their coupled limits, their integer inputs, the map to the outputs y_ref covers (about a
+     *        point, where the design holds it), and their filter's (filter_schedule::same_rest)
+     */
+    [[nodiscard]] static constexpr bool same_rest(const Design& a, const Design& b) {
+        const auto same_list = [](const auto& p, const auto& q) {
+            bool same = true;
+            for (size_t i = 0; i < p.size(); ++i) {
+                same = same && p[i] == q[i];
+            }
+            return same;
+        };
+        bool same = a.mpc.Ts == b.mpc.Ts && same_box(a.limits.actuator, b.limits.actuator) && same_box(a.limits.actuator_rate, b.limits.actuator_rate)
+                 && same_box(a.limits.output, b.limits.output) && same_box(a.limits.state, b.limits.state) && same_box(a.limits.disturbance, b.limits.disturbance)
+                 && same_list(a.mpc.constraints.y_outputs, b.mpc.constraints.y_outputs) && same_list(a.mpc.constraints.x_states, b.mpc.constraints.x_states);
+        if constexpr (Design::shape.ncl > 0) { // what each coupled limit reads, which set_limits' ends are on
+            same = same && same_box(a.limits.coupled, b.limits.coupled) && a.mpc.coupling.Eu == b.mpc.coupling.Eu && a.mpc.coupling.Edu == b.mpc.coupling.Edu
+                && a.mpc.coupling.Ey == b.mpc.coupling.Ey;
+        }
+        if constexpr (Design::shape.nui > 0) {
+            same = same && same_list(a.mpc.integer_inputs, b.mpc.integer_inputs);
+        }
+        if constexpr (Design::kPoint && Design::NZ > 0) {
+            same = same && a.reference_map == b.reference_map;
+        }
+        if constexpr (Design::kEstimated) {
+            same = same && FilterSchedule::same_rest(a.observer, b.observer);
+        }
+        return same;
+    }
+
+    /** @brief Point 0's design with its filter's model and gain nonzero wherever some point's are: the structure of the live law, whose QP is dense. */
+    template<size_t NP>
+    [[nodiscard]] static constexpr Design envelope(const damp::array<Design, NP>& designs) {
+        Design e = designs[0];
+        if constexpr (Design::kEstimated) {
+            damp::array<Observer, NP> filters{};
+            for (size_t p = 0; p < NP; ++p) {
+                filters[p] = designs[p].observer;
+            }
+            e.observer = FilterSchedule::envelope(filters);
+        }
+        return e;
+    }
+
+    /** @brief What the law @p Live, of this scalar, takes of @p d on a switch: that of one built from it. */
+    template<typename Live>
+    [[nodiscard]] static constexpr auto regime_of(const Design& d) {
+        const auto qp = Access::regime(Live(design_for<Live, T>(d)));
+        if constexpr (Design::kEstimated) {
+            return MpcRegime<damp::remove_cvref_t<decltype(qp)>, typename FilterSchedule::template gains_t<T>>{qp, FilterSchedule::template gains_of<T>(d.observer)};
+        } else {
+            return MpcRegime<damp::remove_cvref_t<decltype(qp)>, NoFilterSchedule>{qp, {}};
+        }
+    }
+
+    /** @brief Put @p next in force on @p live, all or none: the filter's model and gain, its estimate kept, then the QP, the target's maps, and the point. */
+    template<typename Live, typename Regime>
+    [[nodiscard]] static constexpr bool install(Live& live, const Regime& next) {
+        if constexpr (Design::kEstimated) {
+            if (!FilterSchedule::install(live.estimator, next.filter)) {
+                return false; // it admits every point's: the envelope's structure, or dense
+            }
+        }
+        Access::take_regime(live, next.qp);
+        return true;
+    }
+};
+
 // ---- the table ------------------------------------------------------------------------
 
 /**
@@ -737,6 +916,7 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
  */
 template<typename Design, size_t NP, typename T>
 struct GainTable {
+    static constexpr bool selects = false;                      ///< The law blends two points' gains
     using point_design = Design;                                ///< The point's design type
     using Scalar = T;                                           ///< The runtime's scalar
     using Gains = schedule_family<Design>::template gains_t<T>; ///< What is interpolated
@@ -745,6 +925,42 @@ struct GainTable {
     ColVec<NP, T>          points{};   ///< The scheduling variable at each grid point
     ColVec<NP - 1, T>      inv_span{}; ///< 1/(pᵢ₊₁ − pᵢ), per segment
     damp::array<Gains, NP> gains{};    ///< The gains at each grid point
+};
+
+/**
+ * @brief A table's points and regimes in the runtime's scalar @p T, for a law that runs one design at a
+ *        time (selected_design), and the boundaries it switches at
+ *
+ * @tparam Design The point's design type
+ * @tparam Regime What the live law takes of a design (schedule_family::regime_of)
+ * @tparam NP     Grid points
+ * @tparam T      The runtime's scalar
+ */
+template<typename Design, typename Regime, size_t NP, typename T>
+struct RegimeTable {
+    static constexpr bool selects = true; ///< The law runs one point's design
+    using point_design = Design;          ///< The point's design type
+    using Scalar = T;                     ///< The runtime's scalar
+    static constexpr size_t kPoints = NP; ///< Grid points
+
+    ColVec<NP, T>           points{};      ///< The scheduling variable at each grid point
+    ColVec<NP - 1, T>       boundary{};    ///< Halfway between each point and the next
+    T                       hysteresis{0}; ///< How far past a boundary the law switches
+    damp::array<Regime, NP> regimes{};     ///< What the law takes of each point's design
+
+    /**
+     * @brief The point whose design runs at @p at, from point @p now: @p now while @p at is inside its
+     *        boundaries or past one by no more than the hysteresis, else the nearest
+     */
+    [[nodiscard]] constexpr size_t select(T at, size_t now) const {
+        bool   stays = true;
+        size_t nearest = 0;
+        for (size_t k = 0; k + 1 < NP; ++k) { // the boundaries rise, so the ones next to now decide
+            stays = stays && ((k < now) ? at >= boundary(k) - hysteresis : at <= boundary(k) + hysteresis);
+            nearest += static_cast<size_t>(at > boundary(k));
+        }
+        return stays ? now : nearest;
+    }
 };
 
 /** @brief The design type @p D in the scalar @p T: what a table in T names, whatever the scalar it was designed in. */
@@ -766,36 +982,68 @@ template<typename T, typename D, size_t NP, typename U>
     return t;
 }
 
+/** @brief The table @p res in @p T for the live law @p Live: its regimes where the law runs one design at a time, else its gains (gain_table_of). */
+template<typename Live, typename T, typename D, size_t NP, typename U>
+[[nodiscard]] constexpr auto schedule_table_of(const design::ScheduleResult<D, NP, U>& res) {
+    using Design = design_in<D, T>;
+    if constexpr (selected_design<Design>) {
+        using Family = schedule_family<Design>;
+        using Regime = decltype(Family::template regime_of<Live>(damp::as<T>(res.designs[0])));
+        RegimeTable<Design, Regime, NP, T> t{};
+        for (size_t i = 0; i < NP; ++i) {
+            t.points(i) = static_cast<T>(res.points(i));
+            t.regimes[i] = Family::template regime_of<Live>(damp::as<T>(res.designs[i]));
+        }
+        for (size_t i = 0; i + 1 < NP; ++i) {
+            t.boundary(i) = t.points(i) + (T{0.5} * (t.points(i + 1) - t.points(i)));
+        }
+        t.hysteresis = static_cast<T>(res.hysteresis);
+        return t;
+    } else {
+        return gain_table_of<T>(res);
+    }
+}
+
+/** @brief The table's type (schedule_table_of). */
+template<typename Live, typename D, size_t NP, typename T>
+using schedule_table_t = decltype(schedule_table_of<Live, T>(damp::declval<const design::ScheduleResult<design_in<D, T>, NP, T>&>()));
+
 /**
- * @brief Whether the table @p res runs in @p T: its own status, or `invalid_parameter` where two of
- *        its points collide in T (or one is not finite there), whose segment would have no span
+ * @brief Whether the table @p res runs in @p T: its own status, `invalid_parameter` where two of its
+ *        points collide in T (or one is not finite there), whose segment would have no span, or the
+ *        status of a design that T refuses, an MPC's whose Hessian does not factor there
  */
 template<typename T, typename D, size_t NP, typename U>
 [[nodiscard]] constexpr design::DesignStatus table_status_in(const design::ScheduleResult<D, NP, U>& res) {
     if (!res.success) {
         return res.status;
     }
-    for (size_t i = 0; i < NP; ++i) {
-        const T at = static_cast<T>(res.points(i));
-        if (!damp::isfinite(at) || (i > 0 && !(at > static_cast<T>(res.points(i - 1))))) { // both finite: the comparison is of numbers
-            return design::DesignStatus::invalid_parameter;
+    if (grid_failure<T>(res.points, res.hysteresis) < NP) {
+        return design::DesignStatus::invalid_parameter;
+    }
+    if constexpr (selected_design<D>) {
+        for (size_t i = 0; i < NP; ++i) {
+            const auto design = damp::as<T>(res.designs[i]);
+            if (!design.success) {
+                return design.status;
+            }
         }
     }
     return design::DesignStatus::ok;
 }
 
 /**
- * @brief The `constexpr` table @p Table's gains in @p T, a constant of the type: `Law<kTable, T>`'s.
- *        A table that does not run in T (table_status_in) does not compile, the error naming its
- *        status.
+ * @brief The `constexpr` table @p Table's gains, or regimes of the law @p Live, in @p T, a constant of
+ *        the type: `Law<kTable, T>`'s. A table that does not run in T (table_status_in) does not
+ *        compile, the error naming its status.
  */
-template<const auto& Table, typename T>
+template<const auto& Table, typename T, typename Live>
 inline constexpr auto schedule_table_in = [] {
     const design::DesignStatus status = table_status_in<T>(Table);
     if (status != design::DesignStatus::ok) {
         refuse_failed_design(status); // two points T does not tell apart: Law<kTable, T> does not compile
     }
-    return gain_table_of<T>(Table);
+    return schedule_table_of<Live, T>(Table);
 }();
 
 /** @brief A design whose structure holds every point's of the `constexpr` table @p Table: the live law of `Law<kTable, T>` runs on it. */
@@ -808,11 +1056,18 @@ namespace design {
 namespace detail {
 using ::damp::detail::schedulable_design;
 using ::damp::detail::schedule_family;
+using ::damp::detail::selected_design;
+
+using schedule_options = option_set<kind::SwitchHysteresis>; ///< The kinds of option schedule takes, on a table whose law switches designs
+
+/** @brief Whether a table of @p Design takes the options @p Opts: any that schedule lists where its law switches designs, none where it blends their gains. */
+template<typename Design, typename... Opts>
+concept schedule_switches = selected_design<Design> || sizeof...(Opts) == 0;
 } // namespace detail
 
 /**
  * @brief Designs a table of designs over one scheduling variable, one at each grid point, for a law
- *        that interpolates their gains.
+ *        that interpolates their gains, or for an MPC switches between them.
  *
  * Builds a table of designs over one scheduling variable, one per grid point, which a law
  * interpolates between as the variable moves, such as a motor's loop whose plant moves with speed.
@@ -837,37 +1092,61 @@ using ::damp::detail::schedule_family;
  * @endcode
  *
  * Every design has the type @p design_fn returns, so the same sizes and the same options' kinds. What
- * a law holds beside its gains must be the same at every point: the sample period, the limits, and
- * the outputs the integrators read. The operating point may move from point to point, as a
- * linearization's does: the law blends the plant's point and moves to it with `set_operating_point`,
- * a PID taking the move of u_op back from its I term and a filter keeping its estimate absolute. The designs scheduled are `design::pid`,
- * `design::state_feedback` (an LQR, an LQI, an LQG, or an LQGI), `design::observer`, and
- * `design::kalman`. A filter's table blends its model A, B, C, D and its gain, and its estimate
- * stays where it is on a change of schedule.
+ * a law holds beside its gains must be the same at every point: the sample period, the limits, the
+ * outputs the integrators read, and an MPC's bounded outputs and states and its integer inputs. The
+ * operating point may move from point to point, as a linearization's does: the law blends the plant's
+ * point and moves to it with `set_operating_point`, a PID taking the move of u_op back from its I term
+ * and a filter keeping its estimate absolute. The designs scheduled are `design::pid`,
+ * `design::state_feedback` (an LQR, an LQI, an LQG, or an LQGI), `design::observer`, `design::kalman`,
+ * and `design::mpc`. A filter's table blends its model A, B, C, D and its gain, and its estimate stays
+ * where it is on a change of schedule.
+ *
+ * The QPs of two MPC designs have no blend that is a design, so the law of a table of `design::mpc`
+ * runs one of them at a time, that of the grid point nearest the variable. `set_schedule(p)` switches
+ * it, and with a `SwitchHysteresis` only once p is past the boundary by a margin. Each design has its
+ * own plant, cost, softness of its limits, terminal option, and operating point, and its QP is formed
+ * and factored with the table: a switch copies it. The next move starts from the input applied, so `Rdu` and an
+ * `ActuatorRateLimits` hold across the switch.
+ *
+ * @code
+ * // A valve whose gain rises with the pressure, and noise of 0.05 bar on the pressure read
+ * static constexpr auto kTable = design::schedule({1.0, 2.0, 4.0}, [](double bar) {
+ *     return design::mpc<20, 4>(flow_at(bar), kTs, design::MPCCost{}, design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}}, design::TrackedOutputs{});
+ * }, design::SwitchHysteresis{.margin = 0.1});
+ * @endcode
  *
  * @param points    The scheduling variable at each grid point, finite and strictly increasing, as a
  *                  braced list: `{0.0, 500.0, 1000.0}`
  * @param design_fn The design at a point: a callable that takes the point and returns a design
+ * @param opts      Trailing options, in any order, at most one of each kind: a SwitchHysteresis, on a
+ *                  table of `design::mpc` designs
  * @return The table, a @ref ScheduleResult with the points and every design
  *
  * @par Errors
- * - `invalid_parameter`: a point is not finite, or not above the one before it.
+ * - `invalid_parameter`: a point is not finite, or not above the one before it, or a
+ *   SwitchHysteresis's margin is not finite, negative, or not below half the gap under a point.
  * - `not_schedulable`: a design differs from point 0's in more than its gains: its sample period,
- *   its limits (a demand limit's caps too), its handover, the outputs its integrators read, a
- *   filter's start about no point, or a filter's point on its model that no plant's point places
- *   there (its delay states not at the point's u and its late readings' not at its y).
+ *   its limits (a demand limit's caps too), its handover, the outputs its integrators read, the
+ *   outputs or states an MPC's limits list, its integer inputs, a filter's start about no point, or a
+ *   filter's point on its model that no plant's point places there (its delay states not at the
+ *   point's u and its late readings' not at its y).
  * - Any other status: the design at `failed_point` failed with it.
  *
  * @note Compare with MATLAB®'s Varying PID Controller block fed by lookup tables, and its LPV System
- *       block, which interpolate on a sampling grid, and with wpimath's LTV controllers, whose LQR
- *       gains are a table over velocity interpolated linearly and clamped.
+ *       block, which interpolate on a sampling grid, with its Multiple MPC Controllers block, which
+ *       switches between MPCs, and with wpimath's LTV controllers, whose LQR gains are a table over
+ *       velocity interpolated linearly and clamped.
  */
-template<typename U, size_t NP, typename F>
-[[nodiscard]] constexpr auto schedule(const U (&points)[NP], F&& design_fn) {
+template<typename U, size_t NP, typename F, typename... Opts>
+[[nodiscard]] constexpr auto schedule(const U (&points)[NP], F&& design_fn, const Opts&... opts) {
     using Design = damp::remove_cvref_t<decltype(design_fn(points[0]))>;
     static_assert(detail::schedulable_design<Design>,
                   "design::schedule: this design has no scheduled law. The designs scheduled are design::pid, design::state_feedback, "
-                  "design::observer, and design::kalman.");
+                  "design::observer, design::kalman, and design::mpc. An explicit MPC's regions are one design's: schedule the design::mpc it is made from.");
+    detail::schedule_options::check<Opts...>();
+    static_assert(detail::schedule_switches<Design, Opts...>,
+                  "design::schedule: a SwitchHysteresis is for a table of design::mpc designs, whose law switches from one to the next. The gains of this design "
+                  "are interpolated between grid points, with no switch to hold: leave it out.");
     ScheduleResult<Design, NP, U> res{};
     for (size_t i = 0; i < NP; ++i) {
         res.points(i) = points[i];
@@ -879,10 +1158,9 @@ template<typename U, size_t NP, typename F>
         res.failed_point = i;
         return res;
     };
-    for (size_t i = 0; i < NP; ++i) {
-        if (!damp::isfinite(points[i]) || (i > 0 && !(points[i] > points[i - 1]))) { // both finite: the comparison is of numbers
-            return fail(i, DesignStatus::invalid_parameter);
-        }
+    res.hysteresis = static_cast<U>(detail::option<kind::SwitchHysteresis>(SwitchHysteresis{}, opts...).margin);
+    if (const size_t i = detail::grid_failure<U>(res.points, res.hysteresis); i < NP) {
+        return fail(i, DesignStatus::invalid_parameter);
     }
     for (size_t i = 0; i < NP; ++i) {
         if (!res.designs[i].success) {
@@ -902,9 +1180,21 @@ template<typename U, size_t NP, typename F>
 
 } // namespace design
 
+namespace detail {
+
+/** @brief The grid point whose design a law that switches designs runs. */
+struct ActivePoint {
+    size_t point{0}; ///< Its index
+};
+
+/** @brief None: the law's gains are a blend. */
+struct NoActivePoint {};
+
+} // namespace detail
+
 /**
  * @brief Runs a table of designs over one scheduling variable, its gains interpolated between grid
- *        points as the variable moves.
+ *        points as the variable moves, or for an MPC the nearest point's design switched to.
  *
  * Deploy a table of `design::schedule` as `Law<kTable, T>`, and before each tick give it the
  * scheduling variable with `set_schedule(p)`: the gains are a share of the way between the two grid
@@ -924,34 +1214,56 @@ template<typename U, size_t NP, typename F>
  * A filter's model and gain move with it too, and its estimate stays where it is: only the next
  * prediction and correction change. A Kalman design's observer blends the whitener its `nis()` reads.
  *
+ * @par A table of MPC designs
+ * The law runs the design of the grid point nearest p, and `set_schedule(p)` switches it where p
+ * passes the boundary halfway to the next point, by more than the table's `SwitchHysteresis` where
+ * it has one. There is one `MPC`, whose QP, target, operating point, and filter's model and gain the
+ * switch replaces with the new design's, a copy: no QP is formed and no matrix factored. What the law
+ * remembers is in the plant's own units and stays:
+ * - the input applied, from which the next move starts, so the command moves by what the new
+ *   design's plan asks, inside the limits on `u` and its rate;
+ * - the estimate of the state and of the disturbance, d̂, and an input target set;
+ * - the limits in force, a `set_limits` included, and the solver's warm start.
+ *
+ * The tick that switches costs the copy, and its QP starts from the last active set, whose rows mean
+ * the same in every design. `active_point()` is the point whose design runs. A point or a filter's gain set by hand lasts until the next switch. With
+ * an `InvariantSet` each design's plan stays feasible under that design alone: a switch may leave the
+ * state outside the next design's set, and `last_qp_status()` says so.
+ *
  * | Member | What it is |
  * | --- | --- |
- * | `set_schedule(p)` | interpolates the gains at the scheduling variable p, clamped to the grid; false, nothing changed, for a p that is not finite or a law that is not `valid()` |
+ * | `set_schedule(p)` | interpolates the gains at the scheduling variable p, clamped to the grid, or switches an MPC to the design nearest p; false, nothing changed, for a p that is not finite or a law that is not `valid()` |
  * | `schedule()` | the scheduling variable in force, clamped to the grid: point 0's until the first `set_schedule` |
- * | `set_gains(table)` | installs another table of the same type, at the scheduling variable in force (`::Tunable` and `::Dense`) |
+ * | `active_point()` | the index of the grid point whose design runs (a table of `design::mpc` designs) |
+ * | `set_gains(table)` | installs another table of the same type, at the scheduling variable in force (`::Tunable` and `::Dense`, and not of an MPC's) |
  * | the unscheduled law's | the tick, `track`, `back_calculate`, `limits()`, `set_limits(lim)`, and the rest, except its `set_gains`: the gains are the table's |
  *
  * `Law<kTable, T>` holds the table as constants of the type, in flash, and runs a `::Tunable` of the
- * union of the points' structures, the gains in force in RAM. `::Tunable` and `::Dense` hold the
- * table as members, beside the law on dense members.
+ * union of the points' structures, the gains in force in RAM: an MPC's table holds every design's QP
+ * in flash, and its law one of them in RAM. `::Tunable` and `::Dense` hold the table as members, beside
+ * the law on dense members.
  *
  * @note Compare with MATLAB®'s Varying PID Controller block, whose I gain sits before its integrator
  *       for the same reason.
  *
  * @tparam Live  The law that runs: the family's runtime the table's gains go to
  * @tparam Table The table's slot: a member (detail::HeldValue) or a constant of the type
- *               (detail::TypeConstant) of a detail::GainTable
+ *               (detail::TypeConstant) of a detail::GainTable or a detail::RegimeTable
  */
 template<typename Live, typename Table>
 class Scheduled : public Live {
-    using Held = damp::remove_cvref_t<decltype(damp::declval<const Table&>().value())>; ///< The table: a detail::GainTable
+    using Held = damp::remove_cvref_t<decltype(damp::declval<const Table&>().value())>; ///< The table: a detail::GainTable, or a detail::RegimeTable
     using T = Held::Scalar;                                                             ///< The runtime's scalar
     using Design = Held::point_design;                                                  ///< The point's design type
     using Family = detail::schedule_family<Design>;                                     ///< What the family schedules
     static constexpr size_t NP = Held::kPoints;                                         ///< Grid points
+    static constexpr bool   kSelects = Held::selects;                                   ///< The law runs one point's design, not a blend
 
-    [[no_unique_address]] Table table_{}; ///< The points and the gains: members, or no storage on a `constexpr` table's Law
-    T                           p_{};     ///< The scheduling variable in force, clamped to the grid
+    using Active = damp::conditional_t<kSelects, detail::ActivePoint, detail::NoActivePoint>; ///< The point whose design runs, or none
+
+    [[no_unique_address]] Table  table_{};  ///< The points and the gains: members, or no storage on a `constexpr` table's Law
+    T                            p_{};      ///< The scheduling variable in force, clamped to the grid
+    [[no_unique_address]] Active active_{}; ///< The point whose design runs (kSelects)
 
 public:
     /** @brief Constructs a law with no table: `valid()` is false until a table is assigned. */
@@ -977,11 +1289,13 @@ public:
     // ---- the schedule -------------------------------------------------------------------
 
     /**
-     * @brief Interpolates the gains at the scheduling variable @p p, from the next tick on.
+     * @brief Interpolates the gains at the scheduling variable @p p, or switches an MPC to the design
+     *        nearest it, from the next tick on.
      *
      * The gains are a share of the way between the two grid points about @p p, each entry linearly,
      * and a @p p outside the grid takes the nearest end's. The command stays continuous: a PID's I
-     * term stays, and an LQ law's integrators keep their share of the command.
+     * term stays, and an LQ law's integrators keep their share of the command. An MPC keeps the design
+     * it runs until @p p passes a boundary, and then the next move starts from the input applied.
      *
      * @return false, nothing changed, for a @p p that is not finite, on a law that is not `valid()`,
      *         and where the live law refuses the gains (an LQ gain whose integrators' maps cannot be
@@ -995,16 +1309,31 @@ public:
         }
         const Held& tab = table_.value();
         const T     at = damp::clamp(p, tab.points(0), tab.points(NP - 1));
-        size_t      seg = 0;
-        for (size_t k = 1; k + 1 < NP; ++k) {
-            seg += static_cast<size_t>(at >= tab.points(k));
-        }
-        const T t = damp::clamp((at - tab.points(seg)) * tab.inv_span(seg), T{0}, T{1});
-        if (!Family::install(static_cast<Live&>(*this), Family::blend(tab.gains[seg], tab.gains[seg + 1], t))) {
-            return false;
+        if constexpr (kSelects) {
+            const size_t next = tab.select(at, active_.point);
+            if (next != active_.point && !Family::install(static_cast<Live&>(*this), tab.regimes[next])) {
+                return false;
+            }
+            active_.point = next;
+        } else {
+            size_t seg = 0;
+            for (size_t k = 1; k + 1 < NP; ++k) {
+                seg += static_cast<size_t>(at >= tab.points(k));
+            }
+            const T t = damp::clamp((at - tab.points(seg)) * tab.inv_span(seg), T{0}, T{1});
+            if (!Family::install(static_cast<Live&>(*this), Family::blend(tab.gains[seg], tab.gains[seg + 1], t))) {
+                return false;
+            }
         }
         p_ = at;
         return true;
+    }
+
+    /** @brief Returns the index of the grid point whose design runs, 0 until a `set_schedule` switches it (a table of `design::mpc` designs). */
+    [[nodiscard]] constexpr size_t active_point() const
+        requires(kSelects)
+    {
+        return active_.point;
     }
 
     /** @brief Returns the scheduling variable in force, clamped to the grid: the first point's until the first `set_schedule`. */
@@ -1021,7 +1350,7 @@ public:
      *         does not tell apart, or gains the live law refuses
      */
     template<typename D, typename U>
-        requires(!Table::constant && damp::is_same_v<detail::design_in<D, T>, Design>)
+        requires(!Table::constant && !kSelects && damp::is_same_v<detail::design_in<D, T>, Design>)
     [[nodiscard]] constexpr bool set_gains(const design::ScheduleResult<D, NP, U>& res) {
         if (detail::table_status_in<T>(res) != design::DesignStatus::ok) {
             return false;
@@ -1047,7 +1376,11 @@ private:
         if (detail::table_status_in<T>(res) != design::DesignStatus::ok) {
             return Live{};
         }
-        return Live(damp::as<T>(res.designs[0]));
+        if constexpr (kSelects) {
+            return Live(detail::design_for<Live, T>(res.designs[0])); // an MPC's Law holds no rows for a limit on u its designs leave out
+        } else {
+            return Live(damp::as<T>(res.designs[0]));
+        }
     }
 
     /** @brief The table's slot from @p res: the points and gains in T as members, or nothing where they are constants of the type. */
@@ -1057,7 +1390,7 @@ private:
             static_cast<void>(res);
             return Table{};
         } else {
-            return Table(detail::gain_table_of<T>(res));
+            return Table(detail::schedule_table_of<Live, T>(res));
         }
     }
 };
@@ -1065,8 +1398,12 @@ private:
 namespace detail {
 
 /** @brief The table's runtime on dense members: the point's design's ::Dense, the table as members. */
-template<typename D, size_t NP, typename T>
-using scheduled_dense_t = Scheduled<typename law_dense<design_type<D>, T>::type, HeldValue<GainTable<design_in<D, T>, NP, T>>>;
+template<typename D, size_t NP, typename T, typename Live = law_dense<design_type<D>, T>::type>
+using scheduled_dense_t = Scheduled<Live, HeldValue<schedule_table_t<Live, D, NP, T>>>;
+
+/** @brief The runtime of the `constexpr` table @p Res: a ::Tunable on the union of the points' structures, and the table as constants of the type. */
+template<const auto& Res, typename T, typename Live = law_runtime<schedule_envelope<Res>, T, Storage::members>::type>
+using scheduled_constant_t = Scheduled<Live, TypeConstant<schedule_table_in<Res, T, Live>>>;
 
 /**
  * @brief A table of designs deploys as Scheduled. Law<kTable, T> holds the table as constants of the
@@ -1080,14 +1417,13 @@ struct law_family<design::ScheduleResult<D, NP, U>> {
     template<const auto& Res, typename T>
     using tunable = scheduled_dense_t<D, NP, T>; ///< The table as members: set_gains(table) replaces it
     template<const auto& Res, typename T>
-    using constant = Scheduled<typename law_runtime<schedule_envelope<Res>, T, Storage::members>::type, TypeConstant<schedule_table_in<Res, T>>>; ///< The table as constants of the type
+    using constant = scheduled_constant_t<Res, T>; ///< The table as constants of the type
 };
 
 } // namespace detail
 
 /** @brief Runs a table on dense members: `Scheduled law{kTable.as<float>()};`. */
 template<typename D, size_t NP, typename U>
-Scheduled(const design::ScheduleResult<D, NP, U>&)
-    -> Scheduled<typename detail::law_dense<detail::design_type<D>, U>::type, detail::HeldValue<detail::GainTable<detail::design_in<D, U>, NP, U>>>;
+Scheduled(const design::ScheduleResult<D, NP, U>&) -> Scheduled<typename detail::law_dense<detail::design_type<D>, U>::type, detail::HeldValue<detail::schedule_table_t<typename detail::law_dense<detail::design_type<D>, U>::type, D, NP, U>>>;
 
 } // namespace damp

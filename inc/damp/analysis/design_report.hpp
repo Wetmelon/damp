@@ -510,6 +510,9 @@ void write_one(std::ostream& os, const std::string& indent, Checks& checks, cons
     os << indent << "checksum: law_crc " << hex << " over " << crc.bytes << " bytes\n";
 
     if constexpr (ScheduleReport<D>) {
+        if (deployed.hysteresis > 0) {
+            value(os, indent, "switch hysteresis", deployed.hysteresis);
+        }
         for (size_t i = 0; i < D::kPoints; ++i) {
             os << indent << "point " << i << " at " << exact(deployed.points(i, 0)) << ":\n";
             Checks inner{};

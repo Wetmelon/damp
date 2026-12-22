@@ -56,6 +56,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::IntegerInputs{1}` on `design::mpc` makes the listed inputs take integer values, such as a relay or a number of stages beside a valve: each tick searches the integer plans within its `QPIterations`, and the command there is an exact integer inside the limits (#455).
 - `design::HoldSteps{1, 1, 2, 6}` on `design::mpc<10, 4>` holds each planned move for that many periods (move blocking), so a few moves cover a long horizon and the tick solves a small QP (#454).
 - `design::CoupledLimits{.Eu, .Edu, .Ey, .lower, .upper}` on `design::mpc` limits combinations of the inputs, moves, and outputs, such as a power budget that two actuators share or a two-axis current inside an octagon, and `set_limits()` moves them at run time (`MPCLimits::coupled`) (#454).
+- `design::schedule` takes `design::mpc` designs too: the law runs the design of the grid point nearest `set_schedule(p)`, with an optional `design::SwitchHysteresis`, and the input applied, the estimate, and the limits carry over each switch, whose designs a `Law` holds in flash with one QP in RAM (#457).
 
 ### Changed
 
@@ -92,6 +93,7 @@ and [known limitations](docs/known_limitations.md)).
 - An S-curve plans on from a state commanded in or near a cruise in `float`, where a speed past its velocity limit by rounding alone was now and then refused, and a move too short to take any time ends at its target (#691).
 - `design::pid` refuses an `FOPDT` with `L < 0` beside an `InputDelay` or a `MeasurementFilter` too, whose delay added to it hid the sign (#578).
 - A NaN or ±Inf reading, reference, or reported input no longer pins a PID, PR, or super-twisting law at a limit until `reset()`: every single-loop law refuses the tick, returns its last command, and says so with `last_status()` (#585).
+- A `FixedGainObserver` that holds its estimate about an `anchor`, as an offset-free MPC's does, predicts right on the first tick after a `set_gains(res)` with another model, where the old anchor's drift on the new model was left out (#457).
 - `sim::smooth` gives a plant with a delay state (an `InputDelay`, an `OutputDelay`) the same estimate whatever order its states are in; with the delay state ahead of the states it drives, the smoothed delay state came out several times too large, with `success` true.
 - A PID about an operating point with an `ActuatorRateLimits` starts its first move from the point's u, as an LQ law does, where it ramped up from 0 after construction and `reset()`; `last_command()` reads the point's u there, on a `SmithPredictor` too.
 - `Cascade` and `SwitchedController` of laws about an operating point start from its u, where an inner command on its limit at the first tick wound the outer law toward 0.

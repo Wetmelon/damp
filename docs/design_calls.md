@@ -159,6 +159,16 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 - On `state_feedback` and `mpc`, a disturbance model or an `OutputDelay` needs a filter: a `KalmanNoise`, `ObserverPoles`, or an `ObserverGain`.
 - A disturbance model's `.walk`, d's random walk, is read by a Kalman filter (a `KalmanNoise`, `kalman`, `mhe`): there a disturbance model without one does not compile. `ObserverPoles` and an `ObserverGain` do not read it, and check only its size when it is given.
 
+### Schedules
+
+<!-- option-matrix: schedule -->
+| Option | `schedule` |
+| --- | --- |
+| `SwitchHysteresis` | ✓ |
+<!-- /option-matrix -->
+
+- The form is `schedule(points, design_fn, opts...)`: no plant and no `Ts`, which each point's design takes. The option is for a table of `design::mpc` designs, whose law switches from one to the next: with a table whose gains are interpolated it does not compile.
+
 ### Closed inner loops
 
 <!-- option-matrix: close_loop -->
