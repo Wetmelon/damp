@@ -23,7 +23,7 @@
 # On Windows run make from PowerShell or cmd, not Git Bash (see AGENTS.md).
 
 .PHONY: all format format-all compiledb build tests t doctor clang-tests release-check lto-check flag-matrix examples examples-force sils reports \
-        refs docs site site-check site-publish release-library release-status doxygen-style-check option-table option-table-check detail-namespace-check template-bool-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
+        refs docs site site-test site-check site-publish release-library release-status doxygen-style-check option-table option-table-check detail-namespace-check template-bool-check reference-check embedded-check freestanding-check workbench-check nostd-check runtime-includes-check ci \
         codegen-check codegen-release-check codegen-budget clangdb tidy fix_includes target-smoke targets
 
 # ---------------------------------------------------------------------------
@@ -121,7 +121,7 @@ endef
 # Full build = tests, examples (built and run) and the embedded/freestanding
 # contract checks, all in the tup DAG. Not the clang build of the tests (clang-tests/) or
 # release-checks/, which only their own targets build.
-all: format build doxygen-style-check option-table-check detail-namespace-check template-bool-check
+all: format build doxygen-style-check option-table-check detail-namespace-check template-bool-check site-test
 	$(run_checks)
 
 # Run what tup built in tests/ and checks/.
@@ -244,8 +244,12 @@ docs: refs
 site:
 	@$(PYTHON) tools/gen_site.py
 
+# The generator's own tests, on a small library in MrDocs' form (tools/test_gen_site.py): Python alone, about a second.
+site-test:
+	@$(PYTHON) tools/test_gen_site.py -q
+
 # The site, and a failure on any warning: before a release packs it.
-site-check:
+site-check: site-test
 	@$(PYTHON) tools/gen_site.py --check
 
 # The user docs to GitHub Pages (wetmelon.github.io/damp): the gh-pages branch, by hand, from main after a merge.
@@ -332,7 +336,7 @@ runtime-includes-check:
 	@$(TUP) checks/build/runtime_includes.ok
 
 # No formatting, no examples, no boards; everything else make checks. Needs `tup init` on a fresh clone.
-ci: doxygen-style-check option-table-check detail-namespace-check template-bool-check
+ci: doxygen-style-check option-table-check detail-namespace-check template-bool-check site-test
 	@$(TUP) tests checks
 	$(run_checks)
 	@$(MAKE) --no-print-directory target-smoke

@@ -711,6 +711,12 @@ def run_mrdocs(mrdocs: Path, work: Path) -> Path:
 
 # --- The corpus ---------------------------------------------------------------------------------
 
+@functools.cache
+def law_results() -> set[str]:
+    """The results a detail::law_family registers, by name: their designs deploy as Law<kRes, T> too. MrDocs reads no detail namespace."""
+    return {n for h in INC.rglob("*.hpp") for n in re.findall(r"^struct law_family<design::(\w+)<", h.read_text(encoding="utf-8"), re.M)}
+
+
 class Corpus:
     """MrDocs' symbols by id, the option types by kind, and the pages that exist."""
 
@@ -749,8 +755,7 @@ class Corpus:
         self.type_pages: dict[str, str] = {}  # an option's or a spec's name -> its page file
         self.labels: dict[str, str] = {}  # option_table's line on each kind, whose code spans order its types
         self.runs: dict[str, list[str]] = {}  # a design -> the runtimes its result builds
-        # The results a detail::law_family registers, by name: their designs deploy as Law<kRes, T> too. MrDocs reads no detail namespace.
-        self.law_results = {n for h in INC.rglob("*.hpp") for n in re.findall(r"^struct law_family<design::(\w+)<", h.read_text(encoding="utf-8"), re.M)}
+        self.law_results = law_results()
         self.runtime_names: set[str] = set()  # the runtimes' and blocks' names, which prose spells as words too (Step, MPC)
 
     def scope(self, e: ET.Element) -> str:
@@ -1424,6 +1429,19 @@ def check_links() -> None:
                 warn(f"{name} links to {href}, which is no page of the site")
             elif frag and frag not in ids[target]:
                 warn(f"{name} links to {href}, an anchor {target} does not have")
+
+
+def check_takers() -> None:
+    """Every option and spec a design's page shows, a row of its Options or the type of an argument, lists that design on its own page: a warning for each that does not."""
+    listed: dict[str, set[str]] = {}
+    for page in sorted(BUILD.glob("design.*.html")):
+        text = page.read_text(encoding="utf-8")
+        types = "".join(re.findall(r'<td data-l="Type">(.*?)</td>', text, re.S) + re.findall(r'<a class="more" [^>]*>', text))
+        for t in sorted(set(re.findall(r'href="((?:option|spec)\.\w+\.html)"', types))):
+            if t not in listed:
+                listed[t] = set(re.findall(r'href="(design\.\w+\.html)"', (BUILD / t).read_text(encoding="utf-8").partition('<h2 id="designs">')[2].partition("<h2 ")[0]))
+            if page.name not in listed[t]:
+                warn(f"{t} does not list design::{page.name.split('.')[1]}, which takes it")
 
 
 def unique_ids(body: str) -> str:
@@ -3176,6 +3194,7 @@ def main() -> int:
     write_for_assistants(bodies, tree, designs, c)
     package(pages)
     check_links()
+    check_takers()
     for w in WARNINGS:
         print(f"gen_site: warning: {w}", file=sys.stderr)
     print(f"gen_site: {written} pages in {BUILD.relative_to(ROOT).as_posix() if BUILD.is_relative_to(ROOT) else BUILD.as_posix()}/")
