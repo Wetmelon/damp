@@ -80,6 +80,9 @@ struct [[nodiscard]] SteadyStateTargetResult {
      */
     [[no_unique_address]] Reference reference{};
 
+    /** @brief The plant's outputs held at y_ref, by index, in y_ref's order: what design::schedule compares. A law's runtime keeps none of it. */
+    damp::array<size_t, NZ> outputs{};
+
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 

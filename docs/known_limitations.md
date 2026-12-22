@@ -218,7 +218,6 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - The law runs one design at a time: between grid points it is the nearest point's, not a blend. The remedy for a plant that changes fast is a denser grid, and each point costs the flash of its QP.
   - Each design's stability check is of its own loop. Nothing certifies the loop across switches, as with any gain schedule.
   - With an `InvariantSet`, a switch may leave the state outside the next design's set, and that tick's QP can be `Infeasible`.
-  - The outputs `y_ref` holds must be the same at every point. The table checks that where the designs are about an operating point. Without one, a design does not record which outputs it holds, and only their number is checked.
   - A table runs on the default QP solver, and takes no `design::explicit_mpc`.
   - `::Tunable` and `::Dense` hold every design's QP in RAM. `Law<kTable, T>` holds them in flash, and one in RAM.
 - **MPC, outputs with feedthrough:**

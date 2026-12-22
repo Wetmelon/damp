@@ -118,6 +118,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
+- `design::schedule` refuses a table whose designs hold `y_ref` on different outputs (`not_schedulable`), LQ laws and MPCs alike, where it compared only their number unless the designs were about an operating point. A design's result lists the outputs as `target.outputs`, so the `law_crc` of one with a `y_ref` changes (#666).
 - `ExtendedKalmanFilter` and `UnscentedKalmanFilter` refuse a NaN or ±Inf reading whatever its `residual` makes of it, and `wrap`, `wrap_pi`, and `wrap_two_pi` return one as it is, where clang 24 under `-ffast-math` folded it into a finite angle that the filter took (#689).
 - `hypot`, a complex `abs`, and the norms no longer overflow on GCC 17 under `-ffast-math`, which squares before it divides, nor do the QZ and Schur solvers, so `design::state_feedback` in float with `Q = 0` on an unstable plant is no longer refused there (#690).
 - An S-curve plans on from a state commanded in or near a cruise in `float`, where a speed past its velocity limit by rounding alone was now and then refused, and a move too short to take any time ends at its target (#691).

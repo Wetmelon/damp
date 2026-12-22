@@ -204,6 +204,16 @@ concept selected_design = requires { requires schedule_family<Design>::selects; 
 template<typename Design>
 concept schedulable_design = selected_design<Design> || requires { typename schedule_family<Design>::template gains_t<double>; };
 
+/** @brief Whether two lists of indices are the same, in the same order. */
+template<size_t N>
+[[nodiscard]] constexpr bool same_list(const damp::array<size_t, N>& a, const damp::array<size_t, N>& b) {
+    bool same = true;
+    for (size_t i = 0; i < N; ++i) {
+        same = same && a[i] == b[i];
+    }
+    return same;
+}
+
 /** @brief Whether two boxes are the same, end by end. */
 template<size_t N, typename T>
 [[nodiscard]] constexpr bool same_box(const Bounds<N, T>& a, const Bounds<N, T>& b) {
@@ -685,8 +695,8 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
 
     /**
      * @brief Whether @p a and @p b agree in their sample period, their limits (a demand limit's
-     *        caps too), their integrated outputs, their tracking time, their pairing, their handover,
-     *        and their filter's (filter_schedule::same_rest)
+     *        caps too), the outputs y_ref holds and the integrated ones, their tracking time, their
+     *        pairing, their handover, and their filter's (filter_schedule::same_rest)
      */
     [[nodiscard]] static constexpr bool same_rest(const Design& a, const Design& b) {
         bool same = a.Ts == b.Ts && same_box(a.limits.actuator, b.limits.actuator) && same_box(a.limits.actuator_rate, b.limits.actuator_rate)
@@ -698,18 +708,16 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
                 && holds_any(a.integral.paired) == holds_any(b.integral.paired);
         }
         if constexpr (Design::kSelected) {
-            for (size_t i = 0; i < NI; ++i) {
-                same = same && a.integrated_entries[i] == b.integrated_entries[i];
-            }
+            same = same && same_list(a.integrated_entries, b.integrated_entries);
+        }
+        if constexpr (kTarget) {
+            same = same && same_list(a.target.outputs, b.target.outputs);
         }
         if constexpr (Design::kHandover) {
             same = same && a.fade_time == b.fade_time;
         }
         if constexpr (kFilter) {
             same = same && FilterSchedule::same_rest(a.observer, b.observer);
-        }
-        if constexpr (Design::kPointReference) {
-            same = same && a.reference_map == b.reference_map;
         }
         return same;
     }
@@ -836,29 +844,20 @@ struct schedule_family<design::MPCResult<Qp, Observer, Target>> {
 
     /**
      * @brief Whether @p a and @p b agree in their sample period, their limits and the outputs and
-     *        states those bound, their coupled limits, their integer inputs, the map to the outputs y_ref covers (about a
-     *        point, where the design holds it), and their filter's (filter_schedule::same_rest)
+     *        states those bound, their coupled limits, their integer inputs, the outputs y_ref holds, and
+     *        their filter's (filter_schedule::same_rest)
      */
     [[nodiscard]] static constexpr bool same_rest(const Design& a, const Design& b) {
-        const auto same_list = [](const auto& p, const auto& q) {
-            bool same = true;
-            for (size_t i = 0; i < p.size(); ++i) {
-                same = same && p[i] == q[i];
-            }
-            return same;
-        };
         bool same = a.mpc.Ts == b.mpc.Ts && same_box(a.limits.actuator, b.limits.actuator) && same_box(a.limits.actuator_rate, b.limits.actuator_rate)
                  && same_box(a.limits.output, b.limits.output) && same_box(a.limits.state, b.limits.state) && same_box(a.limits.disturbance, b.limits.disturbance)
-                 && same_list(a.mpc.constraints.y_outputs, b.mpc.constraints.y_outputs) && same_list(a.mpc.constraints.x_states, b.mpc.constraints.x_states);
+                 && same_list(a.mpc.constraints.y_outputs, b.mpc.constraints.y_outputs) && same_list(a.mpc.constraints.x_states, b.mpc.constraints.x_states)
+                 && same_list(a.target.outputs, b.target.outputs);
         if constexpr (Design::shape.ncl > 0) { // what each coupled limit reads, which set_limits' ends are on
             same = same && same_box(a.limits.coupled, b.limits.coupled) && a.mpc.coupling.Eu == b.mpc.coupling.Eu && a.mpc.coupling.Edu == b.mpc.coupling.Edu
                 && a.mpc.coupling.Ey == b.mpc.coupling.Ey;
         }
         if constexpr (Design::shape.nui > 0) {
             same = same && same_list(a.mpc.integer_inputs, b.mpc.integer_inputs);
-        }
-        if constexpr (Design::kPoint && Design::NZ > 0) {
-            same = same && a.reference_map == b.reference_map;
         }
         if constexpr (Design::kEstimated) {
             same = same && FilterSchedule::same_rest(a.observer, b.observer);
@@ -1093,7 +1092,7 @@ concept schedule_switches = selected_design<Design> || sizeof...(Opts) == 0;
  *
  * Every design has the type @p design_fn returns, so the same sizes and the same options' kinds. What
  * a law holds beside its gains must be the same at every point: the sample period, the limits, the
- * outputs the integrators read, and an MPC's bounded outputs and states and its integer inputs. The
+ * outputs `y_ref` holds and those the integrators read, and an MPC's bounded outputs and states and its integer inputs. The
  * operating point may move from point to point, as a linearization's does: the law blends the plant's
  * point and moves to it with `set_operating_point`, a PID taking the move of u_op back from its I term
  * and a filter keeping its estimate absolute. The designs scheduled are `design::pid`,
@@ -1126,7 +1125,7 @@ concept schedule_switches = selected_design<Design> || sizeof...(Opts) == 0;
  * - `invalid_parameter`: a point is not finite, or not above the one before it, or a
  *   SwitchHysteresis's margin is not finite, negative, or not below half the gap under a point.
  * - `not_schedulable`: a design differs from point 0's in more than its gains: its sample period,
- *   its limits (a demand limit's caps too), its handover, the outputs its integrators read, the
+ *   its limits (a demand limit's caps too), its handover, the outputs `y_ref` holds or its integrators read, the
  *   outputs or states an MPC's limits list, its integer inputs, a filter's start about no point, or a
  *   filter's point on its model that no plant's point places there (its delay states not at the
  *   point's u and its late readings' not at its y).

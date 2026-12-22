@@ -216,6 +216,20 @@ TEST_SUITE("Gain-scheduled MPC") {
         });
         static_assert(!coupled.success && coupled.status == design::DesignStatus::not_schedulable);
 
+        // y_ref on another output, about no point as about one (#666)
+        constexpr auto both = [](double p) { return StateSpace<2, 1, 2>{.A = Matrix{{0.0, 1.0}, {-1.0, -1.0}}, .B = Matrix{{0.0}, {p}}, .C = Matrix{{1.0, 0.0}, {0.5, 1.0}}}; };
+        constexpr auto held = design::schedule({1.0, 2.0}, [=](double p) {
+            return design::mpc<6, 2>(both(p), kTs, design::MPCCost{}, kForce, design::TrackedOutputs{static_cast<size_t>(p) - 1});
+        });
+        static_assert(held.designs[0].success && held.designs[1].success);
+        static_assert(!held.success && held.status == design::DesignStatus::not_schedulable && held.failed_point == 1);
+        constexpr auto held_about = design::schedule({1.0, 2.0}, [=](double p) {
+            return design::mpc<6, 2>(both(1.0), kTs, design::MPCCost{}, kForce, design::TrackedOutputs{static_cast<size_t>(p) - 1}, design::OperatingPoint{.x = {0.0, 0.0}, .u = {0.0}, .y = {0.0, 0.0}});
+        });
+        static_assert(!held_about.success && held_about.status == design::DesignStatus::not_schedulable);
+        constexpr auto same = design::schedule({1.0, 2.0}, [=](double p) { return design::mpc<6, 2>(both(p), kTs, design::MPCCost{}, kForce, design::TrackedOutputs{1}); });
+        static_assert(same.success && same.designs[1].target.outputs[0] == 1);
+
         // a failed point fails the table with its own status
         constexpr auto failed = design::schedule({1.0, 2.0}, [](double p) { return design::mpc<6, 2>(axis_at(1.0), kTs, design::MPCCost{.Rdu = 1.5 - p}, kForce); });
         CHECK_FALSE(failed.success);
