@@ -4,7 +4,8 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // design::explicit_mpc against the online MPC it solves: the same command on θ drawn across the
-// range, in double and in float, its statuses, and the refusals of an explicit law.
+// range, in double and in float, its statuses, and the refusals of an explicit law; and its table
+// against a scan of every region's own facets.
 
 #include <cstddef>
 #include <cstdint>
@@ -14,6 +15,7 @@
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/mpc_types.hpp"
 #include "damp/design/actuator_limits.hpp"
+#include "damp/design/detail/mp_qp.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/qp_types.hpp"
@@ -68,6 +70,90 @@ constexpr auto kTrackingRange = design::ExplicitRange{
     .reference = Bounds{.lower = ColVec{-1.0}, .upper = ColVec{1.0}},
 };
 
+/** @brief The position kept in a soft band and tracked, its slack in each map. */
+auto soft_design() {
+    return design::mpc<8, 1>(
+        kDoubleIntegrator,
+        design::MPCCost{.Rdu = 0.1},
+        design::ActuatorLimits<1>{.lower = {-1.0}, .upper = {1.0}},
+        design::OutputLimits<1>{.outputs = {0}, .lower = {-1.2}, .upper = {1.2}},
+        design::TrackedOutputs{}
+    );
+}
+
+/** @brief The range the soft design is solved over. */
+constexpr auto kSoftRange = design::ExplicitRange{
+    .state = Bounds{.lower = ColVec{-1.5, -1.0}, .upper = ColVec{1.5, 1.0}},
+    .input = Bounds{.lower = ColVec{-1.0}, .upper = ColVec{1.0}},
+    .reference = Bounds{.lower = ColVec{-1.0}, .upper = ColVec{1.0}},
+};
+
+/** @brief Offset-free through a filter, d̂ in θ. */
+auto offset_free_design() {
+    return design::mpc<10, 1>(
+        kDoubleIntegrator,
+        design::MPCCost{.Rdu = 0.05},
+        design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}},
+        design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 0.01},
+        design::InputDisturbance{.walk = 1.0}
+    );
+}
+
+/** @brief The range the offset-free design is solved over. */
+constexpr auto kOffsetFreeRange = design::ExplicitRange{
+    .state = Bounds{.lower = ColVec{-3.0, -3.0}, .upper = ColVec{3.0, 3.0}},
+    .input = Bounds{.lower = ColVec{-0.5}, .upper = ColVec{0.5}},
+    .disturbance = Bounds{.lower = ColVec{-0.3}, .upper = ColVec{0.3}},
+    .reference = Bounds{.lower = ColVec{-1.0}, .upper = ColVec{1.0}},
+};
+
+/** @brief The position tracked about an operating point. */
+auto point_design() {
+    return design::mpc<10, 2>(
+        kDoubleIntegrator,
+        design::MPCCost{.Rdu = 0.05},
+        design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}},
+        design::TrackedOutputs{},
+        design::OperatingPoint{.x = ColVec{4.0, 0.0}, .u = ColVec{0.0}, .y = ColVec{4.0}}
+    );
+}
+
+/** @brief The range of the design about a point, absolute. */
+constexpr auto kPointRange = design::ExplicitRange{
+    .state = Bounds{.lower = ColVec{2.0, -2.0}, .upper = ColVec{6.0, 2.0}},
+    .input = Bounds{.lower = ColVec{-0.5}, .upper = ColVec{0.5}},
+    .reference = Bounds{.lower = ColVec{3.0}, .upper = ColVec{5.0}},
+};
+
+/** @brief A period of input delay, its delay state in θ. */
+auto delayed_design() {
+    constexpr StateSpace continuous{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
+    return design::mpc<12, 1>(
+        continuous, kTs, design::MPCCost{.Rdu = 0.05}, design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}}, design::TrackedOutputs{}, design::InputDelay<1>{kTs}
+    );
+}
+
+/** @brief The range the delayed design is solved over. */
+constexpr auto kDelayedRange = design::ExplicitRange{
+    .state = Bounds{.lower = ColVec{-2.0, -2.0, -0.5}, .upper = ColVec{2.0, 2.0, 0.5}}, // the plant, then the input a period late
+    .input = Bounds{.lower = ColVec{-0.5}, .upper = ColVec{0.5}},
+    .reference = Bounds{.lower = ColVec{-1.0}, .upper = ColVec{1.0}},
+};
+
+/** @brief Terminal rows of an invariant set, each a limit that may bind. */
+auto terminal_design() {
+    return design::mpc<3, 3>(
+        kDoubleIntegrator, design::MPCCost{.Rdu = 0.1}, design::ActuatorLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::InvariantSet<64>{}, design::TrackedOutputs{}
+    );
+}
+
+/** @brief The range the terminal design is solved over: narrow, 15 regions, and not all of it in the QP's feasible set. */
+constexpr auto kTerminalRange = design::ExplicitRange{
+    .state = Bounds{.lower = ColVec{-0.3, -0.2}, .upper = ColVec{0.3, 0.2}},
+    .input = Bounds{.lower = ColVec{-0.3}, .upper = ColVec{0.3}},
+    .reference = Bounds{.lower = ColVec{-0.3}, .upper = ColVec{0.3}},
+};
+
 /** @brief The largest difference between the two laws' commands at @p n draws of θ inside the tracking range, and whether every lookup found its region. */
 template<typename Online, typename Explicit, typename T>
 T worst_difference(Online& online, Explicit& law, size_t n, bool& all_inside) {
@@ -88,6 +174,151 @@ T worst_difference(Online& online, Explicit& law, size_t n, bool& all_inside) {
         all_inside = all_inside && law.last_qp_status() == QPStatus::Success;
     }
     return worst;
+}
+
+/** @brief What the reference scan finds at a θ: the region of the least violation, and that violation. */
+struct Nearest {
+    size_t region{0};
+    double violation{0.0};
+};
+
+/** @brief The largest violation of the region @p reg's own facets at @p s, each row formed. */
+template<typename Region, size_t NTH>
+double violation_at(const Region& reg, const ColVec<NTH>& s) {
+    double worst = -1e300;
+    for (size_t f = 0; f < reg.facets; ++f) {
+        double v = -reg.q(f);
+        for (size_t i = 0; i < NTH; ++i) {
+            v += reg.P(f, i) * s(i);
+        }
+        worst = damp::max(worst, v);
+    }
+    return worst;
+}
+
+/** @brief The scan the table replaces, on the partition's own rows: every facet of every region formed apart, in double. */
+template<typename Partition, size_t NTH>
+Nearest reference_scan(const Partition& part, const ColVec<NTH>& s) {
+    Nearest out{.region = 0, .violation = 1e300};
+    for (size_t r = 0; r < part.count; ++r) {
+        const double worst = violation_at(part.regions[r], s);
+        if (worst < out.violation) {
+            out = Nearest{.region = r, .violation = worst};
+        }
+    }
+    return out;
+}
+
+/** @brief A partition as the exploration finds it, before the table: its regions' own rows, on s with θ = mid + half·s. */
+template<typename Partition, size_t NTH>
+struct Explored {
+    Partition   part{};
+    ColVec<NTH> mid{};
+    ColVec<NTH> half{};
+};
+
+/** @brief The partition under the table @p Table of the design @p res over @p range. */
+template<typename Table, typename Res, typename Range>
+constexpr auto explored(const Res& res, const Range& range) {
+    using Z = design::detail::ExplicitSizes<Res>;
+    static_assert(Z::NU == 1);
+    const auto     box = design::detail::explicit_box(res, range);
+    ColVec<Z::NTH> mid{};
+    ColVec<Z::NTH> half{};
+    for (size_t i = 0; i < Z::NTH; ++i) {
+        mid(i) = (box.lower(i) + box.upper(i)) / 2.0;
+        half(i) = (box.upper(i) - box.lower(i)) / 2.0;
+    }
+    damp::array<size_t, Z::NL> kept{}; // the first move, then the slack
+    if constexpr (Z::NS > 0) {
+        kept[Z::NU] = damp::remove_cvref_t<decltype(res.mpc)>::NMOVES;
+    }
+    const auto part = design::detail::explore_regions<Table::region_room, Table::facet_room, Z::NL>(design::detail::explicit_qp(res, mid, half), kept);
+    return Explored<damp::remove_cvref_t<decltype(part)>, Z::NTH>{.part = part, .mid = mid, .half = half};
+}
+
+/**
+ * @brief The table of @p ex against the reference scan of the partition it was made from, in the scalar T: the same
+ *        region, status, and value at θ drawn in the range and past it, up to twice as far.
+ */
+template<typename T, typename Reference, typename Ex>
+void check_table_in(const Reference& reference, const Ex& ex) {
+    using Table = damp::remove_cvref_t<decltype(ex.regions)>;
+    constexpr size_t NTH = Table::parameters;
+    constexpr size_t NL = Table::outputs;
+    const auto&      part = reference.part;
+    const auto&      mid = reference.mid;
+    const auto&      half = reference.half;
+    REQUIRE(ex.success);
+    REQUIRE(part.count == ex.regions.regions);
+
+    // each hyperplane is held once: fewer of them than facets, two regions that meet sharing one
+    size_t facets = 0;
+    for (size_t r = 0; r < part.count; ++r) {
+        CHECK(ex.regions.facet_count[r] == part.regions[r].facets);
+        facets += part.regions[r].facets;
+    }
+    CHECK(ex.regions.plane_count < facets);
+
+    const auto table = damp::as<T>(ex.regions);
+    const auto tol = static_cast<double>(table.tolerance);
+    const auto tie = damp::max(tol, 1e-10); // two copies of a hyperplane are merged up to 6·10⁻¹¹ apart
+    Draw       draw{};
+    size_t     regions_wrong = 0;
+    size_t     statuses_wrong = 0;
+    size_t     values_wrong = 0;
+    size_t     past = 0;
+    for (size_t k = 0; k < 3000; ++k) {
+        const double   reach = (k % 3 == 2) ? 2.0 : 1.0; // one θ in three may lie past the range
+        ColVec<NTH, T> theta{};
+        ColVec<NTH>    s{};
+        bool           in_range = true;
+        for (size_t i = 0; i < NTH; ++i) {
+            theta(i) = static_cast<T>(mid(i) + (reach * half(i) * draw()));
+            s(i) = (static_cast<double>(theta(i)) - mid(i)) / half(i);
+            in_range = in_range && damp::abs(s(i)) <= 1.0;
+        }
+        const Nearest near = reference_scan(part, s);
+        const auto    answer = table.evaluate(theta);
+        past += in_range ? 0U : 1U;
+
+        // a region other than the scan's is right only where the two tie: past the range two regions may lie as
+        // far under the same hyperplane, whose copies in the partition rounding sets apart
+        const bool same = answer.region == near.region;
+        regions_wrong += (same || violation_at(part.regions[answer.region], s) - near.violation <= tie) ? 0U : 1U;
+
+        // the status, but for a violation within rounding of the tolerance
+        const QPStatus expected = (near.violation <= tol) ? QPStatus::Success : (in_range ? QPStatus::BetweenRegions : QPStatus::OutsideRange);
+        statuses_wrong += (answer.status == expected || damp::abs(near.violation - tol) <= tol) ? 0U : 1U;
+
+        for (size_t l = 0; l < NL && same; ++l) {
+            const auto& map = part.regions[near.region];
+            double      value = map.g(l);
+            double      size = damp::abs(map.g(l));
+            for (size_t i = 0; i < NTH; ++i) {
+                value += map.Fs(l, i) * s(i);
+                size += damp::abs(map.Fs(l, i)) * (damp::abs(s(i)) + (damp::abs(mid(i)) / half(i)));
+            }
+            values_wrong += (damp::abs(static_cast<double>(answer.value(l)) - value) <= 32.0 * static_cast<double>(eps<T>()) * size) ? 0U : 1U;
+        }
+    }
+    CHECK(past > 100);
+    CHECK(regions_wrong == 0);
+    CHECK(statuses_wrong == 0);
+    CHECK(values_wrong == 0);
+}
+
+template<typename Reference, typename Ex>
+void check_table(const Reference& reference, const Ex& ex) {
+    check_table_in<double>(reference, ex);
+    check_table_in<float>(reference, ex);
+}
+
+/** @brief The same on a design solved at run time over @p range, with room for NR_max regions of NF_max facets. */
+template<size_t NR_max, size_t NF_max, typename Res, typename Range>
+void check_design(const Res& res, const Range& range) {
+    const auto ex = design::explicit_mpc<NR_max, NF_max>(res, range);
+    check_table(explored<damp::remove_cvref_t<decltype(ex.regions)>>(res, range), ex);
 }
 
 } // namespace
@@ -118,22 +349,9 @@ TEST_CASE("explicit MPC: the online MPC's command on θ across its range, in flo
 }
 
 TEST_CASE("explicit MPC: soft output limits, the slack in each region's map") {
-    const auto res = design::mpc<8, 1>(
-        kDoubleIntegrator,
-        design::MPCCost{.Rdu = 0.1},
-        design::ActuatorLimits<1>{.lower = {-1.0}, .upper = {1.0}},
-        design::OutputLimits<1>{.outputs = {0}, .lower = {-1.2}, .upper = {1.2}},
-        design::TrackedOutputs{}
-    );
+    const auto res = soft_design();
     REQUIRE(res.success);
-    const auto ex = design::explicit_mpc<96, 24>(
-        res,
-        design::ExplicitRange{
-            .state = Bounds{.lower = ColVec{-1.5, -1.0}, .upper = ColVec{1.5, 1.0}},
-            .input = Bounds{.lower = ColVec{-1.0}, .upper = ColVec{1.0}},
-            .reference = Bounds{.lower = ColVec{-1.0}, .upper = ColVec{1.0}},
-        }
-    );
+    const auto ex = design::explicit_mpc<96, 24>(res, kSoftRange);
     REQUIRE(ex.success);
 
     MPC    online{res};
@@ -202,23 +420,9 @@ TEST_CASE("explicit MPC: the limits and the input target are the regions', fixed
 }
 
 TEST_CASE("explicit MPC: offset-free through a filter, d̂ in θ, the online MPC's commands in closed loop") {
-    const auto res = design::mpc<10, 1>(
-        kDoubleIntegrator,
-        design::MPCCost{.Rdu = 0.05},
-        design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}},
-        design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 0.01},
-        design::InputDisturbance{.walk = 1.0}
-    );
+    const auto res = offset_free_design();
     REQUIRE(res.success);
-    const auto ex = design::explicit_mpc<64, 16>(
-        res,
-        design::ExplicitRange{
-            .state = Bounds{.lower = ColVec{-3.0, -3.0}, .upper = ColVec{3.0, 3.0}},
-            .input = Bounds{.lower = ColVec{-0.5}, .upper = ColVec{0.5}},
-            .disturbance = Bounds{.lower = ColVec{-0.3}, .upper = ColVec{0.3}},
-            .reference = Bounds{.lower = ColVec{-1.0}, .upper = ColVec{1.0}},
-        }
-    );
+    const auto ex = design::explicit_mpc<64, 16>(res, kOffsetFreeRange);
     REQUIRE(ex.success);
     MPC          online{res};
     MPC          law{ex};
@@ -239,22 +443,9 @@ TEST_CASE("explicit MPC: offset-free through a filter, d̂ in θ, the online MPC
 }
 
 TEST_CASE("explicit MPC: about an operating point the range is absolute, and the commands the online MPC's") {
-    const auto res = design::mpc<10, 2>(
-        kDoubleIntegrator,
-        design::MPCCost{.Rdu = 0.05},
-        design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}},
-        design::TrackedOutputs{},
-        design::OperatingPoint{.x = ColVec{4.0, 0.0}, .u = ColVec{0.0}, .y = ColVec{4.0}}
-    );
+    const auto res = point_design();
     REQUIRE(res.success);
-    const auto ex = design::explicit_mpc<64, 16>(
-        res,
-        design::ExplicitRange{
-            .state = Bounds{.lower = ColVec{2.0, -2.0}, .upper = ColVec{6.0, 2.0}},
-            .input = Bounds{.lower = ColVec{-0.5}, .upper = ColVec{0.5}},
-            .reference = Bounds{.lower = ColVec{3.0}, .upper = ColVec{5.0}},
-        }
-    );
+    const auto ex = design::explicit_mpc<64, 16>(res, kPointRange);
     REQUIRE(ex.success);
     MPC       online{res};
     MPC       law{ex};
@@ -275,13 +466,11 @@ namespace {
 
 // A regulator small enough for its regions to be found at compile time.
 constexpr auto kRegulator = design::mpc<5, 1>(kDoubleIntegrator, design::MPCCost{.Rdu = 0.05}, design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}});
-constexpr auto kExplicitRegulator = design::explicit_mpc<8, 8>(
-    kRegulator,
-    design::ExplicitRange{
-        .state = Bounds{.lower = ColVec{-2.0, -2.0}, .upper = ColVec{2.0, 2.0}},
-        .input = Bounds{.lower = ColVec{-0.5}, .upper = ColVec{0.5}},
-    }
-);
+constexpr auto kRegulatorRange = design::ExplicitRange{
+    .state = Bounds{.lower = ColVec{-2.0, -2.0}, .upper = ColVec{2.0, 2.0}},
+    .input = Bounds{.lower = ColVec{-0.5}, .upper = ColVec{0.5}},
+};
+constexpr auto kExplicitRegulator = design::explicit_mpc<8, 8>(kRegulator, kRegulatorRange);
 
 } // namespace
 
@@ -347,19 +536,9 @@ TEST_CASE("explicit MPC: a control horizon of 2, 21 regions, found at compile ti
 }
 
 TEST_CASE("explicit MPC: an InputDelay, its delay state in θ, the online MPC's commands in closed loop") {
-    constexpr StateSpace continuous{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
-    const auto           res = design::mpc<12, 1>(
-        continuous, kTs, design::MPCCost{.Rdu = 0.05}, design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}}, design::TrackedOutputs{}, design::InputDelay<1>{kTs}
-    );
+    const auto res = delayed_design();
     REQUIRE(res.success);
-    const auto ex = design::explicit_mpc<64, 16>(
-        res,
-        design::ExplicitRange{
-            .state = Bounds{.lower = ColVec{-2.0, -2.0, -0.5}, .upper = ColVec{2.0, 2.0, 0.5}}, // the plant, then the input a period late
-            .input = Bounds{.lower = ColVec{-0.5}, .upper = ColVec{0.5}},
-            .reference = Bounds{.lower = ColVec{-1.0}, .upper = ColVec{1.0}},
-        }
-    );
+    const auto ex = design::explicit_mpc<64, 16>(res, kDelayedRange);
     REQUIRE(ex.success);
     MPC       online{res};
     MPC       law{ex};
@@ -383,18 +562,10 @@ TEST_CASE("explicit MPC: an InputDelay, its delay state in θ, the online MPC's 
 }
 
 TEST_CASE("explicit MPC: InvariantSet terminal rows, the online MPC's command wherever its QP is feasible") {
-    const auto res = design::mpc<3, 3>(
-        kDoubleIntegrator, design::MPCCost{.Rdu = 0.1}, design::ActuatorLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::InvariantSet<64>{}, design::TrackedOutputs{}
-    );
+    const auto res = terminal_design();
     REQUIRE(res.success);
     REQUIRE(res.mpc.n_terminal > 0);
-    const auto ex = design::explicit_mpc<48, 32>( // each terminal row a limit that may bind: a narrow range, 15 regions
-        res, design::ExplicitRange{
-                 .state = Bounds{.lower = ColVec{-0.3, -0.2}, .upper = ColVec{0.3, 0.2}},
-                 .input = Bounds{.lower = ColVec{-0.3}, .upper = ColVec{0.3}},
-                 .reference = Bounds{.lower = ColVec{-0.3}, .upper = ColVec{0.3}},
-             }
-    );
+    const auto ex = design::explicit_mpc<48, 32>(res, kTerminalRange);
     INFO("status ", static_cast<int>(ex.status), ", regions ", ex.regions.regions);
     REQUIRE(ex.success);
     MPC    online{res};
@@ -421,4 +592,101 @@ TEST_CASE("explicit MPC: InvariantSet terminal rows, the online MPC's command wh
     }
     CHECK(feasible > 500);
     CHECK(worst <= 1e-8);
+}
+
+TEST_CASE("explicit MPC: the table gives the region, status, and value of a scan of every region's own facets") {
+    SUBCASE("a tracking law with a move limit") {
+        check_design<64, 16>(tracking_design(), kTrackingRange);
+    }
+    SUBCASE("the same found at compile time") { // its partition too: the two may round a marginal facet apart
+        static constexpr auto kExplored = explored<damp::remove_cvref_t<decltype(kExplicitTracking.regions)>>(kTracking, kTrackingRange);
+        check_table(kExplored, kExplicitTracking);
+    }
+    SUBCASE("a regulator found at compile time") {
+        static constexpr auto kExplored = explored<damp::remove_cvref_t<decltype(kExplicitRegulator.regions)>>(kRegulator, kRegulatorRange);
+        check_table(kExplored, kExplicitRegulator);
+    }
+    SUBCASE("soft output limits") {
+        check_design<96, 24>(soft_design(), kSoftRange);
+    }
+    SUBCASE("a disturbance in θ") {
+        check_design<64, 16>(offset_free_design(), kOffsetFreeRange);
+    }
+    SUBCASE("about an operating point") {
+        check_design<64, 16>(point_design(), kPointRange);
+    }
+    SUBCASE("a delay state in θ") {
+        check_design<64, 16>(delayed_design(), kDelayedRange);
+    }
+    SUBCASE("terminal rows, part of the range infeasible") {
+        check_design<48, 32>(terminal_design(), kTerminalRange);
+    }
+}
+
+TEST_CASE("explicit MPC: a constexpr design's table is sized on its own hyperplanes, each held once") {
+    using Room = damp::remove_cvref_t<decltype(kExplicitTracking.regions)>::as_t<float>;
+    using Fitted = damp::remove_cvref_t<decltype(damp::declval<Law<kExplicitTracking, float>::Tunable>().qp_solver())>;
+    static_assert(Fitted::plane_room == kExplicitTracking.regions.plane_count);
+    static_assert(Fitted::plane_room < Room::plane_room);
+    static_assert(sizeof(Fitted::Facet) <= sizeof(Room::Facet)); // the smallest index that holds its sides
+    // the whole table is less than half of a row per facet
+    static_assert(2 * sizeof(Fitted) < Fitted::region_room * Fitted::facet_room * (Fitted::parameters + 1) * sizeof(float));
+
+    // room for one hyperplane fewer than the design has holds no region
+    using Short = PiecewiseAffineLaw<Fitted::parameters, Fitted::outputs, Fitted::region_room, Fitted::facet_room, float, Fitted::plane_room - 1>;
+    const auto none = Short::fitted(kExplicitTracking.regions.as<float>());
+    CHECK(none.regions == 0);
+    CHECK(none.evaluate(ColVec<4, float>{}).status == QPStatus::Refused);
+}
+
+TEST_CASE("explicit MPC: a range no limit binds in is one region, bounded by the range alone") {
+    const auto ex = design::explicit_mpc<4, 16>(
+        kRegulator, design::ExplicitRange{
+                        .state = Bounds{.lower = ColVec{-0.01, -0.01}, .upper = ColVec{0.01, 0.01}},
+                        .input = Bounds{.lower = ColVec{-0.01}, .upper = ColVec{0.01}},
+                    }
+    );
+    REQUIRE(ex.success);
+    CHECK(ex.regions.regions == 1);
+    CHECK(ex.regions.plane_count == 6);
+    CHECK(ex.regions.evaluate(ColVec{0.005, -0.005, 0.0}).status == QPStatus::Success);
+    const auto past = ex.regions.evaluate(ColVec{0.02, 0.0, 0.0});
+    CHECK(past.status == QPStatus::OutsideRange);
+    CHECK(past.region == 0);
+}
+
+TEST_CASE("explicit MPC: hyperplanes that only nearly coincide stay apart, and copies that rounding parts are one") {
+    using Table = PiecewiseAffineLaw<2, 1, 3, 6>;
+    const Bounds box{.lower = ColVec{-1.0, -1.0}, .upper = ColVec{1.0, 1.0}};
+
+    // three slabs of the box, s₀ ≤ a | b ≤ s₀ ≤ c | d ≤ s₀, each with its index for a value
+    const auto table_of = [&](double a, double b, double c, double d) {
+        design::detail::SPartition<2, 1, 3, 6, double> part{};
+        part.count = 3;
+        const auto facet = [&](size_t r, double p, double q) {
+            auto& reg = part.regions[r];
+            reg.P(reg.facets, 0) = p;
+            reg.q(reg.facets) = q;
+            ++reg.facets;
+        };
+        facet(0, 1.0, a);
+        facet(1, -1.0, -b);
+        facet(1, 1.0, c);
+        facet(2, -1.0, -d);
+        for (size_t r = 0; r < 3; ++r) {
+            part.regions[r].g(0) = static_cast<double>(r);
+        }
+        return design::detail::region_table<Table>(part, box, ColVec{0.0, 0.0}, ColVec{1.0, 1.0});
+    };
+
+    //! The two boundaries, each held twice 10⁻¹³ apart, are two hyperplanes, and the slab between them, 10⁻⁶ wide, keeps its θ.
+    const auto thin = table_of(0.0, 1e-13, 1e-6, 1e-6 + 1e-13);
+    CHECK(thin.plane_count == 2);
+    CHECK(thin.evaluate(ColVec{-1e-6, 0.0}).region == 0);
+    CHECK(thin.evaluate(ColVec{5e-7, 0.0}).region == 1);
+    CHECK(thin.evaluate(ColVec{2e-6, 0.0}).region == 2);
+    CHECK(thin.as<float>().evaluate(ColVec{5e-7F, 0.0F}).region == 1);
+
+    //! A chain: 0 and 4·10⁻¹¹ are one hyperplane, and 8·10⁻¹¹, as close to the second, is measured from the first.
+    CHECK(table_of(0.0, 4e-11, 8e-11, 8e-11).plane_count == 2);
 }

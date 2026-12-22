@@ -49,20 +49,22 @@ static constinit Law<kExplicit, float> law;   // the regions constants of the ty
 
 `kRange` is a little wider than what the loop meets: ±25 A, ±12 V, ±7.5 V of back-EMF, and ±20 A of reference. Past it, the law takes the nearest region and says so (`QPStatus::OutsideRange`); the SIL counts the ticks that found no region, and there are none.
 
-Here that gives 7 regions of at most 12 facets each, 58 in all, found at compile time, within the budget of clang's default `constexpr` steps that a sketch must fit. A third move would give 13 regions, past it. The table is 1.9 KB of flash in float (`Law<kRes, T>` holds it as a constant of the type, sized on those counts), and the law's RAM is its filter, its held input, and the QP's data, 444 bytes (the online law's: 492).
+Here that gives 7 regions of at most 12 facets each, 58 in all, which lie on 16 hyperplanes: two regions that meet share one. They are found at compile time, within the budget of clang's default `constexpr` steps that a sketch must fit. A third move would give 13 regions, past it. The table holds each hyperplane once, and is 0.6 KB of flash in float (`Law<kRes, T>` holds it as a constant of the type, sized on those counts), and the law's RAM is its filter, its held input, and the QP's data, 444 bytes (the online law's: 492).
 
 ---
 
 ## What it costs
 
-The tick checks every facet of every region, the same work for every $`\theta`$, then applies one map. On a Cortex-M4F (arm-none-eabi-g++ 14, -O2, `checks/cycle_guesser.py`'s static count, its loops counted once):
+The tick forms each hyperplane's value once, checks every facet of every region against those values, the same work for every $`\theta`$, then applies one map. On a Cortex-M4F (arm-none-eabi-g++ 14, -O2), over 3000 periods of the loop with random steps of the reference:
 
-| Law | Static instructions | Estimated cycles | Divisions |
+| Law | Static instructions | Instructions run per tick | Estimated cycles per tick |
 | --- | --- | --- | --- |
-| `Law<kExplicit, float>` | 219 | about 350 | 0 |
-| `Law<kOnline, float>` | 1670 | about 3140 | 11 |
+| `Law<kExplicit, float>` | 247 | about 1500 | about 2300, every tick |
+| `Law<kOnline, float>` | 1670 | about 600 to 1700 | about 1000 to 2800 |
 
-The explicit tick's loops run the table's facets in all, 58 dot products of 5 terms: under a thousand cycles, about 5 µs of the 50 µs period at 168 MHz, every tick. The online tick is shorter when no limit binds, and longer when several do, each iteration a factorization update. On a host the two take about 100 ns each.
+These are estimates, not measurements on hardware: the ticks run in an instruction-set emulator, and the cycles are the costs of `checks/cycle_guesser.py` summed over the instructions run, loops included. By them the explicit tick takes about 14 µs of the 50 µs period at 168 MHz.
+
+The online tick is shorter when no limit binds, and longer when one or two do, each iteration a factorization update. What the explicit law buys is a tick that is the same every time, with no iterations and no divisions, and a worst case below the online law's, not a lower average. On a host the explicit tick takes about 50 ns and the online one about 80 ns.
 
 The explicit law gives the online MPC's command: the SIL's largest difference is 10⁻⁵ V, float rounding. It cannot change its limits at run time (`set_limits` refuses), and its regions grow quickly with the size of $`\theta`$, the moves, and the limits: it suits a fast loop with a small problem, as this one.
 
