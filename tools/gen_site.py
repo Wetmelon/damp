@@ -476,6 +476,7 @@ TYPE_NOTES: dict[str, dict[str, str]] = {
         "PLLs and tones": "What a PLL locks to, one of a balanced three-phase input, a single phase, or an unbalanced input's positive sequence.",
         "Attitude and navigation": "What a complementary filter estimates, an orientation or one scalar, and the navigation frame, NED or ENU, of the complementary, Madgwick, and Mahony filters.",
         "Identification and adaptation": "Limit-cycle detection settings and timeout for relay-feedback experiments.",
+        "Trajectories": "A move's ends and the points between them, the limits it keeps in the least time or the time it takes, and an extra limit on its snap.",
         "Robot kinematics": "An attitude filter on one link of an arm, and how the IMUs sit on their links.",
         "Analysis and simulation": "How often a sampled simulation logs, and how late its ticks run.",
         "Classical SISO": "A PID's derivative filter, anti-windup tracking and limits, the harmonic resonators of PR control, and the robustness filter of a repetitive controller.",
