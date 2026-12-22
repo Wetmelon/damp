@@ -1160,7 +1160,7 @@ struct law_family<design::PRResult<U, NH, Parts>> : gain_set_family {
         constexpr auto    d = damp::as<T>(Res);
         constexpr PRParts kParts = part_if(Res.gains.tracking_time != U{0}, PRParts::tracking) | part_if(bounds_anything(Res.limits.resonant), PRParts::resonant_limit)
                                  | part_if(has(Parts, Holds::handover), PRParts::handover);
-        auto set = pr_gain_set<kParts, siso_shape_of(Res)>(d.gains.Kp, d.gains.Ki, d.gains.w0, d.gains.wc, d.gains.tracking_time, d.Ts, d.harmonics);
+        auto              set = pr_gain_set<kParts, siso_shape_of(Res)>(d.gains.Kp, d.gains.Ki, d.gains.w0, d.gains.wc, d.gains.tracking_time, d.Ts, d.harmonics);
         if constexpr (has(Parts, Holds::handover)) {
             if (set) {
                 set->fade = fade_decay(d.Ts, d.fade_time);
