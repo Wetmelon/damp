@@ -149,7 +149,7 @@ TEST_SUITE("Recursive Least Squares") {
             rls.update(phi, y);
             CHECK(rls.last_status() == UpdateStatus::refused);
             CHECK((rls.state().theta - before.theta).norm() == T{0});
-            CHECK((rls.state().covariance - before.covariance).norm() == T{0});
+            CHECK(test::within_ulps(rls.state().covariance, before.covariance)); // S·Sᵀ, formed at each read
         };
         for (const T bad : {nan, inf}) {
             refused(ColVec{T{1}, T{0.5}}, bad);

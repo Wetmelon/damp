@@ -21,6 +21,7 @@
 #include "joint_limits.hpp"
 #include "nonfinite.hpp"
 #include "segment_probe.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using namespace damp::trajectory;
@@ -31,7 +32,7 @@ namespace {
 constexpr auto kReached = kinematics::SolutionStatus::ok;
 
 // ToppResult::path as it was before the binary search: advance k from 0 while the next grid
-// point's arrival time is at or before t. The oracle the lookup must reproduce bit for bit.
+// point's arrival time is at or before t. The oracle the lookup must reproduce, to rounding.
 template<size_t NJoints, size_t NGrid, typename T>
 TrajectoryState<T> at_by_linear_scan(const design::ToppResult<NJoints, NGrid, T>& p, T t) {
     TrajectoryState<T> out{};
@@ -64,13 +65,15 @@ template<size_t NJoints, size_t NGrid, typename T>
 void check_at_matches_linear_scan(const design::ToppResult<NJoints, NGrid, T>& p) {
     REQUIRE(p.success);
     const std::vector<T> starts(p.time.begin(), p.time.end() - 1);
+    const T              fastest = *std::max_element(p.speed.begin(), p.speed.end());
     for (const T t : damp::test::segment_probe_times(starts, p.duration)) {
         CAPTURE(t);
         const TrajectoryState<T> got = p.path(t);
         const TrajectoryState<T> want = at_by_linear_scan(p, t);
-        CHECK(got.position == want.position);
-        CHECK(got.velocity == want.velocity);
-        CHECK(got.acceleration == want.acceleration);
+        // the same segment, to the rounding of two copies of its formula
+        CHECK(damp::test::within_ulps(got.position, want.position, T{8}, p.joints.length));
+        CHECK(damp::test::within_ulps(got.velocity, want.velocity, T{8}, fastest));
+        CHECK(damp::test::within_ulps(got.acceleration, want.acceleration));
     }
 }
 
@@ -226,7 +229,7 @@ TEST_SUITE("topp") {
         CHECK_FALSE(zero_len.valid());
     }
 
-    TEST_CASE("profile lookup by binary search reproduces the linear scan bit for bit") {
+    TEST_CASE("profile lookup by binary search reproduces the linear scan") {
         // 1, 2, 63 and 100 grid cells; the arc's curvature makes the cell durations uneven.
         // Probes at, beside and between the arrival times, before the start and past the end.
         const auto    lim = joint_limits<double>({1.0, 1.5}, {2.0, 3.0});

@@ -25,6 +25,7 @@
 #include "damp/systems/model_concepts.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
 
@@ -91,7 +92,7 @@ void check_sandwich(double seed) {
     CHECK(gap(out, dense) <= 1e-12 * (1.0 + dense.norm()));
     for (size_t i = 0; i < N; ++i) {
         for (size_t j = 0; j < N; ++j) {
-            CHECK(out(i, j) == out(j, i)); // exactly
+            CHECK(damp::test::within_ulps(out(i, j), out(j, i), 4.0)); // one value written to both, which a compiler may still form twice, one fused and one not
         }
     }
     Matrix<N, N> in_place = S;

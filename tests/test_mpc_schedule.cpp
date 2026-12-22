@@ -22,8 +22,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 using damp::test::within_ulps;
 
 namespace {
@@ -216,9 +219,8 @@ TEST_SUITE("Gain-scheduled MPC") {
         CHECK(status_at(0.5).status == design::DesignStatus::invalid_parameter);
         CHECK(status_at(0.5).failed_point == 1);
         CHECK(status_at(-0.1).status == design::DesignStatus::invalid_parameter);
-        CHECK(status_at(damp::numeric_limits<double>::infinity()).status == design::DesignStatus::invalid_parameter);
-        const volatile double unset = damp::numeric_limits<double>::quiet_NaN();
-        CHECK(status_at(unset).status == design::DesignStatus::invalid_parameter);
+        CHECK(status_at(runtime_inf()).status == design::DesignStatus::invalid_parameter);
+        CHECK(status_at(runtime_nan()).status == design::DesignStatus::invalid_parameter);
     }
 
     TEST_CASE("A table of equal designs is the plain law bit for bit, on the state and through a filter with a disturbance model") {
@@ -239,8 +241,7 @@ TEST_SUITE("Gain-scheduled MPC") {
             REQUIRE(law.set_schedule(at[i]));
             CHECK(law.active_point() == point[i]);
         }
-        const volatile T nan = damp::numeric_limits<T>::quiet_NaN();
-        CHECK_FALSE(law.set_schedule(nan));
+        CHECK_FALSE(law.set_schedule(runtime_nan<T>()));
         CHECK(law.active_point() == 1);
         CHECK(law.schedule() == T{2});
         CHECK_FALSE(typename Law<kAxisTable, T>::Dense{}.set_schedule(T{2})); // no table: not valid()

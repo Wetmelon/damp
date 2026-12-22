@@ -32,6 +32,7 @@
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_nan;
@@ -331,12 +332,13 @@ TEST_SUITE("Prefilter") {
             CHECK(law.step(r, at(r)) == static_cast<T>(kFarU));
 
             static_cast<void>(law.step(r + T{8}, at(r)));
-            CHECK(law.filter().last_output() == shown);
+            const T again = law.filter().last_output();
+            CHECK(damp::test::within_ulps(again, shown)); // the same steps, to rounding
             auto bad = moved;
             bad.y(0) = runtime_nan<double>();
             CHECK_FALSE(law.set_operating_point(bad));
             CHECK(law.set_operating_point(moved));
-            CHECK(law.filter().last_output() == shown);
+            CHECK(law.filter().last_output() == again);
             CHECK(law.operating_point().u(0) == T{100});
             law.reset();
             CHECK(law.filter().last_output() == T{2048});
