@@ -218,7 +218,8 @@ template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T,
  *
  * The law is u = u_t − K·(x − x_t) about it: for a d held constant, as the MPC holds it over its
  * horizon, that is the LQ law in the deviation from the steady state under d, so no term beyond
- * the target is optimal. @p model is that model, sampled_model(sys, Ts, D, delay).
+ * the target is optimal. @p model is that model, sampled_model(sys, Ts, D, delay), and @p channels
+ * the disturbance model's channels on it (model_channels).
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, size_t NM, typename Delay, size_t NS>
 [[nodiscard]] constexpr held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T> measured_target(
@@ -228,12 +229,13 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const damp::optional<Matrix<NX + delay_states<Delay, NU, NY>, NM, T>>&   Bm,
     const Delay&                                                             delay,
     const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>& model,
-    const Matrix<NS, NY, T>&                                                 corrected
+    const Matrix<NS, NY, T>&                                                 corrected,
+    const channels_t<Spec, Delay, NX, NU, NY, T, NW>&                        channels
 ) {
     if (!Bm) {
         return refused<held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T>>(DesignStatus::non_finite_model); // a non-finite B_d
     }
-    return held_target<D>(sys, Ts, spec, delay, *Bm, &model, corrected);
+    return held_target<D>(sys, Ts, spec, delay, *Bm, &model, corrected, &channels);
 }
 
 /**
@@ -376,16 +378,18 @@ template<typename Result, LqShape L, typename T, typename Fade, size_t NY = 0>
 }
 
 /**
- * @brief designed()'s filter: @p filter's design on the sampled model @p m, the measured
- *        disturbance's channel @p Bm a known input after u, about @p point where the design takes
- *        one, starting at @p start (NoEstimator where @p filter is Unset: a measured state).
+ * @brief designed()'s filter: @p filter's design on the sampled model @p m and the disturbance
+ *        model's @p channels on it, the measured disturbance's channel @p Bm a known input after u,
+ *        about @p point where the design takes one, starting at @p start (NoEstimator where @p filter
+ *        is Unset: a measured state).
  */
-template<Domain D, typename Sys, typename T, typename Filter, typename Spec, typename Delay, typename Model, typename Channel, typename Point, typename Start>
+template<Domain D, typename Sys, typename T, typename Filter, typename Spec, typename Delay, typename Model, typename Channels, typename Channel, typename Point, typename Start>
 [[nodiscard]] constexpr auto designed_filter(
-    const Sys& sys, T Ts, const Filter& filter, const Spec& spec, const Delay& delay, const Model& m, const Channel& Bm, const Point& point, const Start& start
+    const Sys& sys, T Ts, const Filter& filter, const Spec& spec, const Delay& delay, const Model& m, const Channels& channels, const Channel& Bm, const Point& point,
+    const Start& start
 ) {
     if constexpr (!is_unset<Filter>) {
-        const auto f = with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &m), Bm); // d a known input after u
+        const auto f = with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &m, &channels), Bm); // d a known input after u
         if constexpr (has_point<Point>) {
             return with_start(with_operating_point<input_delay_states<Delay>>(f, point), start); // its readings and inputs absolute, about the point
         } else {
@@ -398,6 +402,7 @@ template<Domain D, typename Sys, typename T, typename Filter, typename Spec, typ
         static_cast<void>(spec);
         static_cast<void>(delay);
         static_cast<void>(m);
+        static_cast<void>(channels);
         static_cast<void>(Bm);
         static_cast<void>(point);
         static_cast<void>(start);
@@ -407,23 +412,23 @@ template<Domain D, typename Sys, typename T, typename Filter, typename Spec, typ
 
 /**
  * @brief designed()'s target, about no point: the steady state for @p spec's held outputs on the
- *        sampled model @p m, under the measured disturbance's channel @p Bm (NM > 0), its integrated
- *        entries @p share.integrated taken over by the integrators (integrators_share) where the law
- *        @p K designed (@p designed).
+ *        sampled model @p m, under the disturbance model's @p channels on it and the measured
+ *        disturbance's channel @p Bm (NM > 0), its integrated entries @p share.integrated taken over
+ *        by the integrators (integrators_share) where the law @p K designed (@p designed).
  */
 template<
-    Domain D, size_t NM, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, typename Spec, typename Delay, typename Model, typename Channel,
-    typename Share, size_t NK>
+    Domain D, size_t NM, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, typename Spec, typename Delay, typename Model, typename Channels,
+    typename Channel, typename Share, size_t NK>
 [[nodiscard]] constexpr auto designed_target(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Spec& spec, const Delay& delay, const Model& m, const Channel& Bm, const Share& share,
-    const Integrators<NI, NY, T>& integ, bool designed, const Matrix<NU, NK, T>& K
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Spec& spec, const Delay& delay, const Model& m, const Channels& channels, const Channel& Bm,
+    const Share& share, const Integrators<NI, NY, T>& integ, bool designed, const Matrix<NU, NK, T>& K
 ) {
     const auto whole = [&] {
         if constexpr (NM == 0) {
             static_cast<void>(Bm);
-            return target_design<D>(sys, Ts, spec, delay, Matrix<NX + delay_states<Delay, NU, NY>, 0, T>{}, &m, share.corrected);
+            return target_design<D>(sys, Ts, spec, delay, Matrix<NX + delay_states<Delay, NU, NY>, 0, T>{}, &m, share.corrected, &channels);
         } else {
-            return measured_target<D>(sys, Ts, spec, Bm, delay, m, share.corrected);
+            return measured_target<D>(sys, Ts, spec, Bm, delay, m, share.corrected, channels);
         }
     }();
     if constexpr (NI > 0) {
@@ -482,8 +487,9 @@ template<
     constexpr bool kTarget = kHeld || (NM > 0);                                                   // a measured d moves every law's target
     const auto     spec = target_spec_of(offset_free, track);
     const auto     m = sampled_model(sys, Ts, D, delay);               // the law's, the filter's and the target's model, sampled once
+    const auto     channels = model_channels(spec, sys, m, Ts, delay); // the disturbance model's on it, the filter's and the target's
     const auto     Bm = measured_channel<D>(sys, Ts, measured, delay); // d on the model, none on the input's delay states
-    const auto     estimator = designed_filter<D>(sys, Ts, filter, spec, delay, m, Bm, point, start);
+    const auto     estimator = designed_filter<D>(sys, Ts, filter, spec, delay, m, channels, Bm, point, start);
     using Estimator = damp::remove_cvref_t<decltype(estimator)>;
     constexpr size_t  NZ = kHeld ? target_outputs<damp::remove_cvref_t<decltype(spec)>, NY> : 0;
     constexpr size_t  NYL = (kEstimated || NI > 0) ? NY : NX; // what the law reads: y with a filter or integrators, else x
@@ -525,7 +531,7 @@ template<
         out.integrated_entries = share.integrated;
     }
     if constexpr (kTarget) {
-        const auto target = designed_target<D, NM>(sys, Ts, spec, delay, m, Bm, share, integ, out.success, out.K);
+        const auto target = designed_target<D, NM>(sys, Ts, spec, delay, m, channels, Bm, share, integ, out.success, out.K);
         if constexpr (has_point<Point>) {
             out.target = target_at_point<input_delay_states<Delay>>(target, held, point); // absolute about the point, as design::detail::steady_state_target's
         } else {

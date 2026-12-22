@@ -596,6 +596,34 @@ TEST_SUITE("Design on the delayed model") {
         CHECK(frac.Q(3, 3) == 0.0); // the older reading holds no new noise
     }
 
+    TEST_CASE("two late readings: each holds its noise up to when it was taken, whichever was taken first, or both at once") {
+        const StateSpace both{.A = mass_spring().A, .B = mass_spring().B, .C = Matrix{{1.0, 0.0}, {0.0, 1.0}}};
+        const Matrix     Qc{{1e-4, 0.0}, {0.0, 1e-2}};
+        const Matrix     Rn{{1e-6, 0.0}, {0.0, 1e-6}};
+        const auto       noise = [&](double t) { return design::discretize_process_noise(both.A, Matrix{{1.0, 0.0}, {0.0, 1.0}}, Qc, t).value(); };
+        for (const auto& late : {ColVec{0.3, 0.8}, ColVec{0.8, 0.3}, ColVec{0.4, 0.4}, ColVec{0.4, 0.0}}) { // of a period
+            CAPTURE(late(0));
+            CAPTURE(late(1));
+            const auto kf = design::kalman(both, kTs, design::KalmanNoise{.Q = Qc, .R = Rn}, design::OutputDelay<1, ColVec<2>>{{late(0) * kTs, late(1) * kTs}});
+            REQUIRE(kf.success);
+            const double tol = 1e-12 * noise(kTs).norm();
+            for (size_t i = 0; i < 2; ++i) {
+                const double si = (late(i) > 0.0) ? (1.0 - late(i)) * kTs : 0.0; // read at the sample: no new noise
+                for (size_t c = 0; c < 2; ++c) {
+                    const double with_state = (si > 0.0) ? Matrix<2, 2>(mat::expm(both.A * (kTs - si)).value() * noise(si))(c, i) : 0.0;
+                    CHECK(std::abs(kf.Q(c, 2 + i) - with_state) <= tol);
+                    CHECK(kf.Q(2 + i, c) == kf.Q(c, 2 + i));
+                }
+                for (size_t j = 0; j < 2; ++j) {
+                    const double sj = (late(j) > 0.0) ? (1.0 - late(j)) * kTs : 0.0;
+                    const double m = std::min(si, sj);
+                    const double shared = (m > 0.0) ? Matrix<2, 2>(mat::expm(both.A * (si - m)).value() * noise(m) * mat::expm(both.A * (sj - m)).value().t())(i, j) : 0.0;
+                    CHECK(std::abs(kf.Q(2 + i, 2 + j) - shared) <= tol);
+                }
+            }
+        }
+    }
+
     TEST_CASE("a filter told the reading is late converges on the true state and its LQG regulates; the ones that take it as current lag") {
         // The true plant is the late-reading model itself (discretize is exact under ZOH): the
         // reading that arrives now was taken 1.4 periods ago.

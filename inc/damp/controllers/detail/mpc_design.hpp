@@ -2265,19 +2265,10 @@ template<
             return m;
         }
     }();
-    //! The disturbance model's channels on the QP's model, worked out once: the filter's too without a late reading
-    const auto channels = [&] {
-        using Channels = decltype(disturbance_channels(spec, sys, m.law, Ts));
-        return (m.status == DesignStatus::ok) ? disturbance_channels(spec, sys, m.law, Ts) : Channels{};
-    }();
-    const auto Bm = measured_channel<D>(sys, Ts, measured, delay); // on the filter's model
-    const auto kf = [&] {                                          // its readings and inputs absolute about a point
-        if constexpr (kLate) {
-            return with_start(filter_at<NID>(with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &mf), Bm), point), start);
-        } else {
-            return with_start(filter_at<NID>(with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &mf, &channels), Bm), point), start);
-        }
-    }();
+    const auto on_filter = model_channels(spec, sys, mf, Ts, delay); // the disturbance model's channels on it, worked out once for both
+    const auto Bm = measured_channel<D>(sys, Ts, measured, delay);   // on the filter's model
+    const auto kf =                                                  // its readings and inputs absolute about a point
+        with_start(filter_at<NID>(with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &mf, &on_filter), Bm), point), start);
     const auto aim = target_spec_of(spec, held);
     const auto share = offset_free_share<NY, T>(aim, Absent{}, spec); // the tracked outputs d̂ corrects
     const auto map = held_map_of<NY, T>(aim);
@@ -2310,6 +2301,14 @@ template<
     if (m.status != DesignStatus::ok || !Bm) {
         return set_status(out, first_failure(kf.status, m.status, Bm ? DesignStatus::ok : DesignStatus::non_finite_model)); // a delay refused, a non-finite B_d
     }
+    //! The disturbance model's channels on the QP's model: the filter's without a late reading
+    const auto channels = [&] {
+        if constexpr (kLate) {
+            return disturbance_channels(spec, sys, m.law, Ts);
+        } else {
+            return on_filter.given;
+        }
+    }();
     //! The QP predicts and weighs every output of the law's model (and bounds the ones an OutputLimits lists), the estimate riding B_d and C_d, then the measured d riding its channel
     const auto         cost = mpc_continuous_cost<D>(sys, side_by_side(channels.Bd_c, measured.Bd), Ts, input_delays_of<NU>(in, Ts));
     const auto         about = constraints_about<NXL, NID>(constraints, coupling, point); // about a point, on the deviations
@@ -2318,7 +2317,7 @@ template<
         Bd = mat::block<NXL, ND>(channels.Bd, 0, 0);
     }
     //! On the filter's model: under d̂ with a disturbance model, and d; a late reading's delay states hold the steady output
-    out.target = target_at<NID>(held_target<D>(sys, Ts, aim, delay, *Bm, &mf, share.corrected), point, map);
+    out.target = target_at<NID>(held_target<D>(sys, Ts, aim, delay, *Bm, &mf, share.corrected, &on_filter), point, map);
     const auto steady_d = measured_steady_state<NXL, NU, NMP>(out.target.target_d);
     if constexpr (NM == 0) {
         out.mpc = mpc_impl<S>(m.law, Bd, channels.Cd, weights, about, terminal, budget, integers, holds, coupling, cost, steady_d);

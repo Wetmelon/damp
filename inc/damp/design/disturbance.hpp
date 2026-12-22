@@ -895,10 +895,6 @@ template<typename Spec, size_t NX, size_t NU, size_t NY, typename T, size_t NW, 
     }
 }
 
-/** @brief The channels disturbance_channels() gives the disturbance model @p Spec on the model of a plant with the delays @p Delay. */
-template<typename Spec, typename Delay, size_t NX, size_t NU, size_t NY, typename T, size_t NW>
-using channels_t = DisturbanceChannels<NX, NX + delay_states<Delay, NU, NY>, NY, disturbance_states<Spec, NU, NY, NW>, T>;
-
 /**
  * @brief Whether a disturbance model's d reaches a late reading as it was when the reading was taken, a state of
  *        the plant held over the period (held_channel): with an OutputDelay in @p Delay, every one
@@ -935,6 +931,33 @@ template<typename Spec, size_t NX, size_t NXE, size_t NY, size_t ND, typename T,
         static_cast<void>(delay);
         return ch;
     }
+}
+
+/** @brief A disturbance model's channels on a filter's model, which its filter and its target both read (model_channels). */
+template<size_t NX, size_t NXE, size_t NY, size_t ND, typename T>
+struct ModelChannels {
+    DisturbanceChannels<NX, NXE, NY, ND, T> given{}; ///< As the disturbance model gives them (disturbance_channels)
+    DisturbanceChannels<NX, NXE, NY, ND, T> held{};  ///< As they reach the readings, a late one's as d was when it was taken (on_late_readings)
+};
+
+/** @brief The channels of the disturbance model @p Spec on the model of a plant with the delays @p Delay. */
+template<typename Spec, typename Delay, size_t NX, size_t NU, size_t NY, typename T, size_t NW>
+using channels_t = ModelChannels<NX, NX + delay_states<Delay, NU, NY>, NY, disturbance_states<Spec, NU, NY, NW>, T>;
+
+/** @brief The channels of the disturbance model @p spec on @p m, the model of @p sys with @p delay (sampled_model); empty when that was refused. */
+template<typename Spec, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay>
+[[nodiscard]] constexpr channels_t<Spec, Delay, NX, NU, NY, T, NW> model_channels(
+    const Spec&                                                              spec,
+    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>& m,
+    T                                                                        Ts,
+    const Delay&                                                             delay
+) {
+    if (m.status != DesignStatus::ok) {
+        return {};
+    }
+    const auto given = disturbance_channels(spec, sys, m.law, Ts);
+    return {.given = given, .held = on_late_readings(spec, given, sys, Ts, delay)};
 }
 
 /**
@@ -996,8 +1019,8 @@ struct AugmentedFilterModel {
  * @p model is the model of @p sys with @p delay when the caller has sampled it already
  * (sampled_model(sys, Ts, D, delay), as a law's design has for its own), else null: it is sampled here.
  * @p channels are the disturbance's channels on that model when the caller has worked them out
- * already (disturbance_channels(spec, sys, model->law, Ts), as design::mpc has for its QP), else
- * null; they are read only once the model is sampled.
+ * already (model_channels, as a law's design has for its target), else null; they are read only
+ * once the model is sampled.
  *
  * @return The model and what it is built from; status sampled_model()'s refusal of the plant, Ts, or
  *         the delay, else non_finite_model for a channel that is not finite (a CustomDisturbance's B_d
@@ -1022,8 +1045,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         return out;
     }
     out.plant = m.law;
-    out.given = (channels != nullptr) ? *channels : disturbance_channels(spec, sys, m.law, Ts);
-    out.channels = on_late_readings(spec, out.given, sys, Ts, delay);
+    const auto ch = (channels != nullptr) ? *channels : model_channels(spec, sys, m, Ts, delay);
+    out.given = ch.given;
+    out.channels = ch.held;
     if (!finite_channels(out.given) || !finite_channels(out.channels)) {
         out.status = DesignStatus::non_finite_model;
         return out;

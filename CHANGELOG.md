@@ -108,6 +108,7 @@ and [known limitations](docs/known_limitations.md)).
 - With a magnetometer, `ESKFOrientationFilter::last_status()` covers both sensors: it is `refused` or `rejected` when either reading was, where it gave the magnetometer's alone (#540).
 - `make` reads the estimate fence in clang's code for a Cortex-M7 too, and `make codegen-release-check` in TI's compilers' for a Cortex-R5F and a C29 (#493).
 - The estimate fence check counts a tick's fences, so one that runs two fenced updates no longer passes with one of them gone (#610).
+- `constexpr` designs with an `OutputDelay` or a `CustomDisturbance` and `design::mhe` need fewer compile-time operations, up to 17% fewer for an MPC with both, with bit-identical results (#438).
 
 ### Fixed
 

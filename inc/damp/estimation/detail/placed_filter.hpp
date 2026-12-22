@@ -237,7 +237,7 @@ inline constexpr size_t filter_states = NX + delay_states<Delay, NU, NY> + ND;
  *        arrive late, a disturbance model's d reaches each as it was when the reading was taken (on_late_readings).
  *        @p model is the model of @p sys with @p delay when the caller has sampled it already
  *        (sampled_model(sys, Ts, D, delay)), else null, and @p channels a disturbance model's
- *        channels on it when the caller has worked them out (disturbance_channels), else null.
+ *        channels on it when the caller has worked them out (model_channels), else null.
  */
 template<Domain D, size_t ND, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay>
 [[nodiscard]] constexpr auto placed_filter_model(
