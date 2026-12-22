@@ -15,6 +15,7 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using namespace damp::trajectory;
@@ -40,6 +41,69 @@ double residual(Shaper& shaper, double fn, double zeta, double dt, bool shape) {
         }
     }
     return worst;
+}
+
+constexpr double kPi = 3.14159265358979323846;
+
+// The vibration three impulses leave of a mode, as a fraction of what one of size 1 starts, at `w` times the
+// frequency `fn` they were designed for: the published formula, in double whatever the design's scalar.
+template<typename Array>
+double left_at(const Array& amplitudes, const Array& times, double fn, double zeta, double w) {
+    const double wn = 2.0 * kPi * fn * w;
+    const double wd = wn * std::sqrt(1.0 - (zeta * zeta));
+    double       re = 0.0, im = 0.0;
+    for (size_t i = 0; i < 3; ++i) {
+        const double size = double(amplitudes[i]) * std::exp(-zeta * wn * (double(times[2]) - double(times[i])));
+        re += size * std::cos(wd * double(times[i]));
+        im += size * std::sin(wd * double(times[i]));
+    }
+    return std::sqrt((re * re) + (im * im));
+}
+
+// Half the overshoot of a mode to a step, the largest tolerance an EI takes.
+double largest_tolerance(double zeta) { return 0.5 * std::exp(-kPi * zeta / std::sqrt(1.0 - (zeta * zeta))); }
+
+// The width of the band around the design frequency, relative to it, whose vibration is at most V (searched up to 3).
+template<typename Array>
+double band(const Array& amplitudes, const Array& times, double fn, double zeta, double V) {
+    constexpr double kStep = 1e-3;
+    const double     most = V * (1.0 + 1e-9);
+    if (left_at(amplitudes, times, fn, zeta, 1.0) > most) {
+        return 0.0;
+    }
+    int below = 0, above = 0;
+    while (below < 999 && left_at(amplitudes, times, fn, zeta, 1.0 - (kStep * (below + 1))) <= most) {
+        ++below;
+    }
+    while (above < 2000 && left_at(amplitudes, times, fn, zeta, 1.0 + (kStep * (above + 1))) <= most) {
+        ++above;
+    }
+    return kStep * (below + above);
+}
+
+// The amplitude a mode swings with after a step shaped by the impulses, over that of the unshaped step's response as
+// it starts: x″ + 2ζω·x′ + ω²·(x − u) = 0 integrated by RK4 between the impulses, with no use of the formula above.
+template<typename Array>
+double simulated(const Array& amplitudes, const Array& times, double fn, double zeta) {
+    const double wn = 2.0 * kPi * fn;
+    const double wd = wn * std::sqrt(1.0 - (zeta * zeta));
+    const auto   accel = [&](double x, double v, double u) { return (wn * wn * (u - x)) - (2.0 * zeta * wn * v); };
+    double       x = 0.0, v = 0.0, u = 0.0;
+    for (size_t i = 0; i < 2; ++i) {
+        u += double(amplitudes[i]);
+        const int    steps = 2000;
+        const double h = (double(times[i + 1]) - double(times[i])) / steps;
+        for (int k = 0; k < steps; ++k) {
+            const double v1 = v, a1 = accel(x, v, u);
+            const double v2 = v + (0.5 * h * a1), a2 = accel(x + (0.5 * h * v1), v2, u);
+            const double v3 = v + (0.5 * h * a2), a3 = accel(x + (0.5 * h * v2), v3, u);
+            const double v4 = v + (h * a3), a4 = accel(x + (h * v3), v4, u);
+            x += h / 6.0 * (v1 + (2.0 * v2) + (2.0 * v3) + v4);
+            v += h / 6.0 * (a1 + (2.0 * a2) + (2.0 * a3) + a4);
+        }
+    }
+    const auto swing = [&](double off, double speed) { return std::hypot(off, (speed + (zeta * wn * off)) / wd); };
+    return swing(x - (u + double(amplitudes[2])), v) / swing(-1.0, 0.0);
 }
 } // namespace
 
@@ -151,6 +215,96 @@ TEST_SUITE("input_shaper") {
         }
         CHECK(tunable.set_gains(design::input_shaper({.frequency = 6.0f, .damping_ratio = 0.05f}, 1e-3f, design::ZVD{})));
         CHECK_FALSE(tunable.set_gains(design::input_shaper({.frequency = 4.0f, .damping_ratio = 0.05f}, 1e-3f, design::ZVD{}))); // a longer delay than the design's
+    }
+
+    TEST_CASE_TEMPLATE("an EI leaves its tolerance of a damped mode's vibration (#482)", T, double, float) {
+        const double fn = 2.0;
+        const double ulp = double(damp::eps<T>());
+        for (int i = 0; i <= 90; ++i) {
+            const double zeta = double(T(0.01) * T(i));
+            const double most = largest_tolerance(zeta) * (1.0 - 1e-5);
+            for (double tolerance : {1e-6, 1e-4, 1e-3, 0.01, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5}) {
+                const double V = double(T(std::min(tolerance, most))); // past the largest, the largest
+                CAPTURE(zeta);
+                CAPTURE(V);
+                const auto r = design::input_shaper({.frequency = T(fn), .damping_ratio = T(zeta)}, T(1e-3), design::EI{.tolerance = T(V)});
+                REQUIRE(r.status == design::DesignStatus::ok);
+
+                const double left = left_at(r.amplitudes, r.times, fn, zeta, 1.0);
+                CHECK(left <= V + (16.0 * ulp)); // of amplitudes that sum to 1
+                CHECK(left >= V - (16.0 * ulp));
+                CHECK(std::abs(simulated(r.amplitudes, r.times, fn, zeta) - left) <= 1e-9);
+
+                const double sum = double(r.amplitudes[0]) + double(r.amplitudes[1]) + double(r.amplitudes[2]);
+                CHECK(std::abs(sum - 1.0) <= 4.0 * ulp);
+                CHECK(r.amplitudes[0] > T{0});
+                CHECK(r.amplitudes[1] > T{0});
+                CHECK(r.amplitudes[2] > T{0});
+                CHECK(r.times[0] == T{0});
+                CHECK(r.times[1] > T{0});
+                CHECK(r.times[2] > r.times[1]);
+            }
+        }
+    }
+
+    TEST_CASE_TEMPLATE("an undamped mode's EI is the closed form", T, double, float) {
+        for (T V : {T(0.001), T(0.01), T(0.05), T(0.15), T(0.3), T(0.5)}) {
+            CAPTURE(V);
+            const auto r = design::input_shaper({.frequency = T(2)}, T(1e-3), design::EI{.tolerance = V});
+            REQUIRE(r.success);
+            CHECK(test::within_ulps(r.amplitudes[0], (T(1) + V) / T(4), T(4), T(1)));
+            CHECK(test::within_ulps(r.amplitudes[1], (T(1) - V) / T(2), T(4), T(1)));
+            CHECK(test::within_ulps(r.amplitudes[2], (T(1) + V) / T(4), T(4), T(1)));
+            CHECK(test::within_ulps(r.times[1], T(0.25), T(4)));
+            CHECK(test::within_ulps(r.times[2], T(0.5), T(4)));
+        }
+    }
+
+    TEST_CASE("an EI holds its tolerance over a band no narrower than the undamped amplitudes give") {
+        const double fn = 2.0;
+        double       undamped = 0.0;
+        for (double V : {0.01, 0.05, 0.1, 0.15}) {
+            for (int i = 0; i <= 30; ++i) {
+                const double zeta = 0.01 * i;
+                CAPTURE(zeta);
+                CAPTURE(V);
+                const auto r = design::input_shaper({.frequency = fn, .damping_ratio = zeta}, 1e-3, design::EI{.tolerance = V});
+                REQUIRE(r.success);
+                const double                 half = 0.5 / (fn * std::sqrt(1.0 - (zeta * zeta)));
+                const damp::array<double, 4> amplitudes{(1.0 + V) / 4.0, (1.0 - V) / 2.0, (1.0 + V) / 4.0, 0.0};
+                const damp::array<double, 4> times{0.0, half, 2.0 * half, 0.0};
+
+                const double width = band(r.amplitudes, r.times, fn, zeta, V);
+                CHECK(width >= band(amplitudes, times, fn, zeta, V));
+                undamped = (i == 0) ? width : undamped;
+                CHECK(width >= undamped); // damping widens it
+            }
+        }
+        // the published width at V = 0.05, 0.399 for an undamped mode
+        CHECK(band(design::input_shaper({.frequency = fn}, 1e-3, design::EI{.tolerance = 0.05}).amplitudes, damp::array<double, 4>{0.0, 0.25, 0.5, 0.0}, fn, 0.0, 0.05) == doctest::Approx(0.399).epsilon(0.005));
+    }
+
+    TEST_CASE("a constexpr EI of a damped mode deploys as its Law") {
+        static constexpr auto kShaper = design::input_shaper({.frequency = 2.0, .damping_ratio = 0.3}, 1e-3, design::EI{.tolerance = 0.05});
+        static_assert(kShaper.success);
+        static constexpr auto kHeavy = design::input_shaper({.frequency = 2.0, .damping_ratio = 0.9}, 1e-3, design::EI{.tolerance = 0.0007}); // the most steps to it
+        static_assert(kHeavy.success);
+        static constinit Law<kShaper, float> shaper;
+        float                                out = 0.0f;
+        for (size_t k = 0; k <= kShaper.max_delay(); ++k) {
+            out = shaper.step(1.0f);
+        }
+        CHECK(out == doctest::Approx(1.0f));
+    }
+
+    TEST_CASE("an EI's tolerance past half the mode's overshoot is refused") {
+        for (double zeta : {0.0, 0.1, 0.3, 0.5, 0.7, 0.9}) {
+            CAPTURE(zeta);
+            const double most = largest_tolerance(zeta);
+            CHECK(design::input_shaper({.frequency = 5.0, .damping_ratio = zeta}, 1e-3, design::EI{.tolerance = 0.999 * most}).status == design::DesignStatus::ok);
+            CHECK(design::input_shaper({.frequency = 5.0, .damping_ratio = zeta}, 1e-3, design::EI{.tolerance = 1.001 * most}).status == design::DesignStatus::invalid_parameter);
+        }
+        CHECK_FALSE(design::input_shaper({.frequency = 5.0, .damping_ratio = 0.99999999}, 1e-3, design::EI{.tolerance = 1e-300}).success); // an overshoot that underflows
     }
 
     TEST_CASE("an EI without its tolerance is refused") {

@@ -18,7 +18,7 @@
  * | `design::ZV` | 2 | ½ | least |
  * | `design::ZVD` | 3 | 1 | good |
  * | `design::ZVDD` | 4 | 1½ | best |
- * | `design::EI` | 3 | 1 | better than ZVD's, for a small vibration that is always left |
+ * | `design::EI` | 3 | 1, or a little less for a damped mode | better than ZVD's, for a small vibration that is always left |
  */
 
 #include "damp/backend.hpp"
@@ -28,7 +28,10 @@
 #include "damp/detail/law_family.hpp"
 #include "damp/filters/detail/ring.hpp"
 #include "damp/law.hpp" // IWYU pragma: export
+#include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/matrix.hpp"
+#include "damp/matrix/solve.hpp"
 #include "damp/trajectory/trajectory_types.hpp"
 
 namespace damp::design {
@@ -58,11 +61,19 @@ struct ZVDD {
     static constexpr size_t impulses = 4; ///< Impulses of the sequence
 };
 
-/** @brief Shapes with 3 impulses over one damped period, and lets a small vibration through at the mode's frequency for a wider band around it. */
+/**
+ * @brief Shapes with 3 impulses over about one damped period, and lets a small vibration through at the mode's frequency for a wider band around it.
+ *
+ * The vibration left peaks at the tolerance V at the mode's frequency, falls to zero at one frequency on each side of
+ * it, and stays at most V over the whole band around them. Damping widens the band.
+ *
+ * V is at most half the mode's own overshoot to a step, @f$ e^{-\pi\zeta/\sqrt{1-\zeta^2}}/2 @f$: 0.5 at ζ = 0, 0.18 at
+ * ζ = 0.3, 0.08 at ζ = 0.5, and 0.02 at ζ = 0.7. ZV, ZVD, and ZVDD take any damping.
+ */
 template<typename T = double>
 struct EI {
     static constexpr size_t impulses = 3;    ///< Impulses of the sequence
-    T                       tolerance{T{0}}; ///< Residual vibration let through, as a fraction of the unshaped one: 0 < V < 1, and given (0.05 is usual)
+    T                       tolerance{T{0}}; ///< Residual vibration V let through, as a fraction of the unshaped one: up to half the mode's overshoot, and given (0.05 is usual)
 };
 
 namespace detail {
@@ -76,6 +87,208 @@ inline constexpr bool is_ei<EI<T>> = true;
 /** @brief A spec design::input_shaper takes: ZV, ZVD, ZVDD, or EI. */
 template<typename S>
 concept ShaperSpec = damp::is_same_v<S, ZV> || damp::is_same_v<S, ZVD> || damp::is_same_v<S, ZVDD> || is_ei<S>;
+
+/**
+ * @brief The unknowns of an EI shaper: its impulses as angles φ = ωd·t of the mode, and its two zeros.
+ *
+ * An impulse's weight is its vibration at the mode's frequency, Aᵢ·e^(c·φᵢ) with c = ζ/√(1 − ζ²), over the first's:
+ * (1, 2, 1) for a ZVD at any damping. The zeros are frequencies relative to the mode's. The weights are held as
+ * logarithms and the upper zero as its inverse, in which Newton's method converges from further away.
+ */
+template<typename T>
+struct EiShape {
+    T log_weight2{0}; ///< Second impulse's weight, its logarithm
+    T log_weight3{0}; ///< Third impulse's
+    T phi2{0};        ///< Second impulse's angle [rad]
+    T phi3{0};        ///< Third impulse's angle [rad]
+    T low{0};         ///< The zero below the mode's frequency
+    T high_inv{0};    ///< 1 over the zero above it
+
+    /** @brief Whether its times increase and it has a zero on each side of the mode's frequency. */
+    [[nodiscard]] constexpr bool ordered() const {
+        return phi2 > T{0} && phi3 > phi2 && low > T{0} && low < T{1} && high_inv > T{0} && high_inv < T{1};
+    }
+
+    /** @brief ΣAᵢ on the weights' scale at the last impulse, e^(c·φ₃)·Σwᵢ·e^(−c·φᵢ), which the vibration left is a fraction of. */
+    [[nodiscard]] constexpr T unshaped(T c) const {
+        return damp::exp(c * phi3) + damp::exp(log_weight2 + (c * (phi3 - phi2))) + damp::exp(log_weight3);
+    }
+};
+
+/** @brief ε² of the EI at a small V, whose zeros are at 1 ± ε: the ZVD's vibration there, (1 + c²)·(π·ε·K/(1 + K))² with K = e^(−π·c), is V. */
+template<typename T>
+[[nodiscard]] constexpr T ei_spread(T V, T c) {
+    const T K = damp::exp(-damp::numbers::pi_v<T> * c);
+    const T r = (T{1} + K) / (damp::numbers::pi_v<T> * K);
+    return V * r * r / (T{1} + (c * c));
+}
+
+/** @brief The EI at a small V: the ZVD moved so that its double zero opens to 1 ± ε, with an error of O(ε⁴). A larger ε is a start for Newton's method. */
+template<typename T>
+[[nodiscard]] constexpr EiShape<T> ei_near_zvd(T e2, T c) {
+    constexpr T kPi = damp::numbers::pi_v<T>;
+    const T     q = kPi * kPi * e2;
+    const T     d3 = c * ((T{2} * kPi * e2) - (c * q));
+    const T     middle = T{1} + (c * kPi * e2 / T{2});
+    const T     e = damp::sqrt(e2);
+    return {
+        .log_weight2 = damp::log(damp::max(T{2} + d3 - (q * (T{1} - (c * c))), static_cast<T>(0.1))),
+        .log_weight3 = damp::log(damp::max(T{1} + d3, static_cast<T>(0.1))),
+        .phi2 = kPi + (c * q / T{2}),
+        .phi3 = (T{2} * kPi) - (c * q),
+        .low = middle - e,
+        .high_inv = T{1} / (middle + e),
+    };
+}
+
+/** @brief e^(re + j·im). */
+template<typename T>
+[[nodiscard]] constexpr complex<T> ei_phasor(T re, T im) {
+    const T    size = damp::exp(re);
+    const auto sc = damp::sincos(im);
+    return {size * sc.cos, size * sc.sin};
+}
+
+/** @brief The six conditions of an EI, f = 0, and their Jacobian in EiShape's order. */
+template<typename T>
+struct EiConditions {
+    Matrix<6, 6, T> J{}; ///< ∂f over the unknowns
+    ColVec<6, T>    f{}; ///< What each condition misses by
+
+    /** @brief Fills rows @p row and row + 1: no vibration at w times the mode's frequency, the unknown @p zero, in which w's derivative is @p dw. */
+    constexpr void vibration_zero(size_t row, size_t zero, const EiShape<T>& x, T c, T w, T dw) {
+        const complex<T> j{T{0}, T{1}};
+        const T          g = c * (w - T{1});
+        const T          t1 = damp::exp(-g * x.phi3); // each term over e^(g·φ₃), so that none grows with w
+        const complex<T> t2 = ei_phasor(x.log_weight2 + (g * (x.phi2 - x.phi3)), w * x.phi2);
+        const complex<T> t3 = ei_phasor(x.log_weight3, w * x.phi3);
+        const complex<T> sum = t2 + t3 + t1;
+
+        damp::array<complex<T>, 6> d{t2, t3, t2 * complex<T>{g, w}, (j * t3 * w) - (g * (t2 + t1))};
+        d[zero] = dw * ((t2 * complex<T>{c * (x.phi2 - x.phi3), x.phi2}) + (j * t3 * x.phi3) - (c * x.phi3 * t1));
+        f[row] = sum.real();
+        f[row + 1] = sum.imag();
+        for (size_t i = 0; i < 6; ++i) {
+            J(row, i) = d[i].real();
+            J(row + 1, i) = d[i].imag();
+        }
+    }
+
+    /** @brief Fills rows 4 and 5: at the mode's frequency the vibration is @p V and its slope is zero. Both are over the vibration allowed, for a V of any size. */
+    constexpr void vibration_peak(const EiShape<T>& x, T c, T V) {
+        const complex<T> j{T{0}, T{1}};
+        const complex<T> p{c, T{1}};
+        const complex<T> t2 = ei_phasor(x.log_weight2, x.phi2);
+        const complex<T> t3 = ei_phasor(x.log_weight3, x.phi3);
+        const complex<T> k2 = (p * x.phi2) - (c * x.phi3);
+        const complex<T> sum = t2 + t3 + T{1};
+        const complex<T> slope = (t2 * k2) + (j * t3 * x.phi3) - (c * x.phi3);
+
+        const T allowed = V * x.unshaped(c);
+        const T allowed2 = V * damp::exp(x.log_weight2 + (c * (x.phi3 - x.phi2)));
+        const T allowed3 = V * damp::exp(x.log_weight3);
+
+        const damp::array<complex<T>, 4> d_sum{t2, t3, j * t2, j * t3};
+        const damp::array<complex<T>, 4> d_slope{t2 * k2, j * t3 * x.phi3, t2 * ((j * k2) + p), (t3 * complex<T>{-x.phi3, T{1}}) - (c * (t2 + T{1}))};
+        const damp::array<T, 4>          d_allowed{allowed2, allowed3, -c * allowed2, c * (allowed - allowed3)};
+
+        const complex<T> u = sum.conj() / allowed;
+        const complex<T> v = slope.conj() / allowed;
+        f[4] = (u * sum).real() - allowed;
+        f[5] = (u * slope).real();
+        for (size_t i = 0; i < 4; ++i) {
+            J(4, i) = T{2} * ((u * d_sum[i]).real() - d_allowed[i]);
+            J(5, i) = ((u * d_slope[i]) + (v * d_sum[i])).real();
+        }
+    }
+};
+
+/**
+ * @brief Solves the EI's conditions at @p V by Newton's method from @p x: nullopt where the steps stop shrinking or leave the EIs.
+ *
+ * It stops at a step of @p enough. With 0 it stops one step after one of √ε or less, which leaves rounding.
+ */
+template<typename T>
+[[nodiscard]] constexpr damp::optional<EiShape<T>> ei_newton(EiShape<T> x, T c, T V, T enough) {
+    T last{0};
+    for (size_t i = 0; i < 10 && x.ordered(); ++i) {
+        EiConditions<T> at{};
+        const T         high = T{1} / x.high_inv;
+        at.vibration_zero(0, 4, x, c, x.low, T{1});
+        at.vibration_zero(2, 5, x, c, high, -high * high);
+        at.vibration_peak(x, c, V);
+        const auto step = mat::solve(at.J, at.f);
+        if (!step) {
+            return damp::nullopt;
+        }
+        T    size{0};
+        bool finite = true;
+        for (size_t k = 0; k < 6; ++k) {
+            finite = finite && damp::isfinite((*step)(k, 0));
+            size = damp::max(size, damp::abs((*step)(k, 0)));
+        }
+        const bool settled = i > 0 && last <= damp::sqrt(eps<T>());
+        if (!finite || (i > 0 && !settled && size > static_cast<T>(0.7) * last)) {
+            return damp::nullopt;
+        }
+        last = size;
+
+        const T scale = T{2} / damp::max(size, T{2}); // no unknown moves by more than 2
+        x.log_weight2 -= scale * (*step)(0, 0);
+        x.log_weight3 -= scale * (*step)(1, 0);
+        x.phi2 -= scale * (*step)(2, 0);
+        x.phi3 -= scale * (*step)(3, 0);
+        x.low -= scale * (*step)(4, 0);
+        x.high_inv -= scale * (*step)(5, 0);
+        if (settled || size <= enough) {
+            return x.ordered() ? damp::optional<EiShape<T>>{x} : damp::nullopt;
+        }
+    }
+    return damp::nullopt;
+}
+
+/**
+ * @brief Solves for the EI of a mode with c = ζ/√(1 − ζ²) and a tolerance @p V up to half its overshoot, or returns nullopt.
+ *
+ * Newton's method starts from ei_near_zvd at the largest tolerance up to V that it is close at. From there it goes to V in
+ * steps of the tolerance, each from the last one's solution, halved when one fails and up to doubled when one holds.
+ */
+template<typename T>
+[[nodiscard]] constexpr damp::optional<EiShape<T>> ei_shape(T c, T V) {
+    constexpr T kNear = static_cast<T>(0.2); // the ε² the first solve starts at
+    const T     e2 = ei_spread(V, c);
+    if (e2 * (T{1} + (c * c)) * T{8} <= damp::sqrt(eps<T>())) {
+        return ei_near_zvd(e2, c); // exact to rounding
+    }
+    damp::optional<EiShape<T>> solved{};
+    T                          solved_at{0};
+    T                          next = damp::min(V, V * (kNear / e2));
+    for (size_t solves = 0; solves < 24; ++solves) {
+        const bool       final = next >= V;
+        const EiShape<T> start = solved ? *solved : ei_near_zvd(ei_spread(next, c), c);
+        const auto       x = ei_newton(start, c, next, final ? T{0} : static_cast<T>(0.01));
+        if (x && final) {
+            return x;
+        }
+        if (x) {
+            const T reach = next + (T{2} * (next - solved_at));
+            solved = x;
+            solved_at = next;
+            next = damp::min(reach, V);
+        } else {
+            next = (solved_at + next) / T{2};
+        }
+    }
+    return damp::nullopt;
+}
+
+/** @brief Whether an EI's impulses leave at most @p V of the unshaped vibration at the mode's frequency, to rounding. */
+template<typename T>
+[[nodiscard]] constexpr bool ei_holds(const EiShape<T>& x, T c, T V) {
+    const T unshaped = x.unshaped(c);
+    const T left = damp::abs(ei_phasor(x.log_weight2, x.phi2) + ei_phasor(x.log_weight3, x.phi3) + T{1});
+    return left <= (V * unshaped) + (T{32} * eps<T>() * (T{1} + damp::exp(x.log_weight2) + damp::exp(x.log_weight3)));
+}
 
 } // namespace detail
 
@@ -135,15 +348,25 @@ struct [[nodiscard]] InputShaperResult {
  * @par Errors
  * - `invalid_sample_time`: a Ts that is not positive and finite.
  * - `invalid_parameter`: a frequency, a damping ratio, or a tolerance outside its range, or a half period under one sample.
+ *   An `EI`'s tolerance is in its range up to half the mode's overshoot, K/2.
+ * - `not_converged`: the impulses of an `EI` were not found, or leave more than its tolerance.
  *
  * @par Algorithm
- * The impulses are half a damped period @f$ \pi/(\omega_n\sqrt{1-\zeta^2}) @f$ apart. With
- * @f$ K = e^{-\zeta\pi/\sqrt{1-\zeta^2}} @f$, the amplitudes of ZV, ZVD, and ZVDD go as the coefficients of
- * @f$ (1 + Kz)^n @f$ for n = 1, 2, and 3, exact at any damping. EI's are the undamped closed form, exact at
- * @f$ \zeta = 0 @f$ and close for light damping.
+ * ZV, ZVD, and ZVDD place their impulses half a damped period @f$ \pi/(\omega_n\sqrt{1-\zeta^2}) @f$ apart. With
+ * @f$ K = e^{-\zeta\pi/\sqrt{1-\zeta^2}} @f$, their amplitudes go as the coefficients of
+ * @f$ (1 + Kz)^n @f$ for n = 1, 2, and 3, exact at any damping.
+ *
+ * EI's amplitudes and times solve its conditions at the mode's own damping: the residual vibration
+ * @f[ V(\omega) = e^{-\zeta\omega t_3}\left|\sum_i A_i\,e^{\zeta\omega t_i}\,e^{j\omega\sqrt{1-\zeta^2}\,t_i}\right| @f]
+ * equals the tolerance with zero slope at @f$ \omega_n @f$, and is zero at one frequency below it and one above. An
+ * undamped mode's are @f$ (1+V)/4,\ (1-V)/2,\ (1+V)/4 @f$ half a period apart. Newton's method solves for a
+ * damped one's, from the shaper's expansion about ZVD at a small tolerance and then, where V is far from it, in steps of
+ * the tolerance. The number of steps is capped, and the residual at @f$ \omega_n @f$ is then checked against V. No
+ * three impulses meet the conditions much past @f$ V = K @f$.
  *
  * @see "Preshaping Command Inputs to Reduce System Vibration" (Singer & Seering, 1990), https://doi.org/10.1115/1.2894142
  * @see "Residual Vibration Reduction Using Vector Diagrams to Generate Shaped Inputs" (Singhose, Seering & Singer, 1994), https://doi.org/10.1115/1.2919428
+ * @see "Minimizing Structural Vibrations with Input Shaping" (Convolve, Inc., 1995), NASA CR-189439, the conditions of an EI with any number of humps, https://ntrs.nasa.gov/citations/19950024365
  */
 template<typename T = double, detail::ShaperSpec Shaper>
 [[nodiscard]] constexpr InputShaperResult<T> input_shaper(const FlexibleMode<T>& mode, T Ts, const Shaper& shaper) {
@@ -167,23 +390,27 @@ template<typename T = double, detail::ShaperSpec Shaper>
         return detail::refused<InputShaperResult<T>>(DesignStatus::invalid_parameter);
     }
 
+    const T c = damping / root;
+    const T K = damp::exp(-c * damp::numbers::pi_v<T>); // the mode's overshoot to a step
     result.count = Shaper::impulses;
     if constexpr (detail::is_ei<Shaper>) {
         const T V = static_cast<T>(shaper.tolerance);
-        if (!damp::finite_positive(V) || !(V < T{1})) {
+        if (!damp::finite_positive(V) || V > K / T{2}) {
             return detail::refused<InputShaperResult<T>>(DesignStatus::invalid_parameter);
         }
-        result.amplitudes = {(T{1} + V) / T{4}, (T{1} - V) / T{2}, (T{1} + V) / T{4}, T{0}};
+        const auto x = detail::ei_shape(c, V);
+        if (!x || !detail::ei_holds(*x, c, V)) {
+            return detail::refused<InputShaperResult<T>>(DesignStatus::not_converged);
+        }
+        result.amplitudes = {T{1}, damp::exp(x->log_weight2 - (c * x->phi2)), damp::exp(x->log_weight3 - (c * x->phi3)), T{0}};
+        result.times = {T{0}, x->phi2 / wd, x->phi3 / wd, T{0}};
     } else { // the n impulses of (1 + K·z⁻¹)ⁿ⁻¹
-        const T K = damp::exp(-damping * damp::numbers::pi_v<T> / root);
-        T       power{1};
+        T power{1};
         for (size_t i = 0; i < result.count; ++i) {
             result.amplitudes[i] = detail::binomial<T>(result.count - 1, i) * power;
+            result.times[i] = static_cast<T>(i) * half_period;
             power *= K;
         }
-    }
-    for (size_t i = 0; i < result.count; ++i) {
-        result.times[i] = static_cast<T>(i) * half_period;
     }
 
     // Normalize amplitudes to unity DC gain and compute integer sample delays.
