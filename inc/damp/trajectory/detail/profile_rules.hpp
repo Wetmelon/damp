@@ -108,14 +108,15 @@ struct Covered {
  * - `short_peak(move, dir, left)`: the plan that peaks short of max_velocity, on the side @p dir of the end speeds,
  *   where the direct ramp leaves @p left of the distance.
  *
- * Why this is the least time: of all the moves that take a time T, one has the greatest speed at every instant,
+ * Why this is the least time, by an argument of Damp's own, which the tests hold to a search over every move and to
+ * Ruckig's times: of all the moves that take a time T, one has the greatest speed at every instant,
  * the fastest ramp from the start speed, max_velocity, and the fastest ramp to the end speed, joined as soon as
  * the limits let them. It covers the greatest distance x⁺(T), and its mirror image the least, x⁻(T). Both start
  * from the direct ramp's distance, the only one its time leaves, so the least time for a distance past that is the
  * first T at which x⁺(T) reaches it, and for one short of it the first at which x⁻(T) does.
  *
  * As the peak leaves the end speeds, x⁺ falls at most until the peak passes 0 and rises from there on. So from the
- * direct ramp's distance up it takes each value once, and one bisection finds the peak.
+ * direct ramp's distance up it takes each value once, and one equation gives the peak.
  *
  * That holds for a start within max_velocity. One past it brakes to max_velocity first: at one deceleration that is the
  * same ramp, and what a jerk limit makes of it is ScurveAxis::fastest's.

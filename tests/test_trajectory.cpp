@@ -22,6 +22,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "move_oracle_cases.hpp"
 #include "nonfinite.hpp"
 #include "segment_probe.hpp"
 
@@ -1590,6 +1591,67 @@ TEST_SUITE("trajectory") {
             CHECK(ref.velocity == end.velocity);
             CHECK(ref.acceleration == end.acceleration);
         }
+    }
+
+    TEST_CASE_TEMPLATE("S-curve takes the time that Ruckig's least-time move takes", T, float, double) {
+        for (const MoveOracleCase& c : kMoveOracleCases) {
+            const TrajectoryLimits<double> lim{c.v_max, c.a_max, c.a_max, c.j_max};
+            const auto                     p = design::scurve<T>({T(0), T(c.v0), T(c.a0)}, {T(c.h), T(c.v1), T(c.a1)}, lim.as<T>());
+            CAPTURE(c.h);
+            CAPTURE(c.v0);
+            CAPTURE(c.duration);
+            REQUIRE(p.success);
+            CHECK(static_cast<double>(p.duration) == doctest::Approx(c.duration).epsilon(damp::is_same_v<T, float> ? 1e-5 : 1e-12));
+        }
+    }
+
+    TEST_CASE_TEMPLATE("S-curve plans under limits decades apart, over distances of every scale", T, float, double) {
+        uint64_t   seed = 0x2008ull;
+        const auto rnd = [&seed](double lo, double hi) {
+            seed = (seed * 6364136223846793005ull) + 1442695040888963407ull;
+            return lo + ((hi - lo) * (static_cast<double>(seed >> 11) / static_cast<double>(1ull << 53)));
+        };
+        const auto decades = [&](double lo, double hi) { return std::pow(10.0, rnd(lo, hi)); };
+        for (int i = 0; i < 4000; ++i) {
+            CAPTURE(i);
+            const double                   a_max = decades(-1.0, 1.5);
+            const TrajectoryLimits<double> lim{decades(-1.0, 1.0), a_max, a_max * ((i % 4 == 0) ? 1.0 : decades(-1.0, 1.0)), decades(-1.0, 3.0)};
+            const double                   least = std::min(lim.max_acceleration, lim.max_deceleration);
+            const auto                     state = [&](double position, bool moves, double past) {
+                const double v = moves ? (past * lim.max_velocity * rnd(-1.0, 1.0)) : 0.0;
+                const double most = 0.99 * std::min(least, std::sqrt(2.0 * lim.max_jerk * std::max(0.0, lim.max_velocity - std::abs(v))));
+                return TrajectoryBoundary<T>{.position = T(position), .velocity = T(v), .acceleration = T(moves ? rnd(-most, most) : 0.0)};
+            };
+            const auto   start = state(0.0, i % 5 != 0, (i % 7 == 1) ? 2.0 : 1.0); // some past max_velocity
+            auto         end = state(0.0, i % 3 != 0, 1.0);
+            const double time = (lim.max_velocity / least) + (least / lim.max_jerk);
+            end.position = (i % 2 == 0) ? T(rnd(-1.0, 1.0) * lim.max_velocity * time * decades(-4.0, 0.7))
+                                        : T(0.5 * static_cast<double>(start.velocity + end.velocity) * time * decades(-3.0, 0.0) * rnd(0.7, 1.3)); // about a direct ramp
+
+            const auto p = design::scurve(start, end, lim.as<T>());
+            REQUIRE(p.success);
+            check_state_to_state(p, start, end, lim.as<T>());
+        }
+    }
+
+    TEST_CASE("a move planned some ticks ahead takes over on its tick without a step") {
+        const TrajectoryLimits<float> lim{1.0f, 6.0f, 4.0f, 80.0f};
+        constexpr float               dt = 1e-3f;
+        constexpr int                 kAhead = 5;
+        Trajectory                    move{design::scurve<float>({}, {.position = 0.5f}, lim)};
+        TrajectoryState<float>        ref{};
+        for (int k = 0; k < 200; ++k) {
+            ref = move.step(dt);
+        }
+        const auto planned = design::scurve<float>(as_start(move.eval(move.time() + (kAhead * dt))), {.position = -0.2f}, lim);
+        for (int k = 0; k < kAhead; ++k) {
+            ref = move.step(dt);
+        }
+        REQUIRE(move.set_profile(planned));
+        const auto next = move.step(dt);
+        CHECK(damp::abs(next.acceleration - ref.acceleration) <= 1.01f * lim.max_jerk * dt);
+        CHECK(damp::abs(next.velocity - ref.velocity) <= 1.01f * lim.max_acceleration * dt);
+        CHECK(next.position == doctest::Approx(ref.position + (dt * ref.velocity)).epsilon(1e-4));
     }
 
     TEST_CASE("a move that starts away from its target brakes at max_deceleration to the stop") {
