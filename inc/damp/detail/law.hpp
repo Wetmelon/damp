@@ -343,9 +343,9 @@ template<const auto& Res>
                       "first that differs from point 0.");
     } else if constexpr (Res.status == bad_filter) {
         static_assert(Res.success,
-                      "Law<kRes, T>: kRes failed, DesignStatus::bad_filter: the filter of a composite law is not stable, or its gain at DC is not 1 ahead of a law "
+                      "Law<kRes, T>: kRes failed, DesignStatus::bad_filter: a filter is not stable, or its gain at DC is not 1 ahead of a law "
                       "(design::prefilter), where it would scale the setpoint, or not above 0 after one (design::series), where a constant command would not reach the "
-                      "plant. Scale the filter's numerator to a gain of 1 at DC.");
+                      "plant: scale the filter's numerator to a gain of 1 at DC. Or a design::MeasurementFilter on an FOPDT blocks DC or leads, which no dead time stands for.");
     } else {
         static_assert(Res.success, "Law<kRes, T>: kRes failed.");
     }

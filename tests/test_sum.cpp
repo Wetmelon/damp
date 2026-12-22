@@ -75,15 +75,15 @@ static_assert(design::augment(design::pid(design::Parallel{.Kp = 1.0}, -1.0), kD
 // The feedforward's: a filter at the edge of stability, another period, and a gain that is not finite.
 constexpr auto kInverse = design::to_coeffs(TransferFunction<2, 2>{.num = {0.1, 1.0}, .den = {0.005, 1.0}}, kTs); // the plant's, rolled off
 constexpr auto kSmooth = design::lowpass_1st({.cutoff = 20.0}, kTs);
-constexpr auto kPiGain = design::feedforward(1.0, kPi, kOne); // the plant's gain at DC is 1
-constexpr auto kPiShaped = design::feedforward(kInverse, kPi, kOne);
-constexpr auto kLqgiGain = design::feedforward(0.5, kLqgi, kOne);
-static_assert(kPiGain && kPiShaped && kLqgiGain && design::feedforward(1, kPi));
+constexpr auto kPiGain = design::feedforward(kPi, 1.0, kOne); // the plant's gain at DC is 1
+constexpr auto kPiShaped = design::feedforward(kPi, kInverse, kOne);
+constexpr auto kLqgiGain = design::feedforward(kLqgi, 0.5, kOne);
+static_assert(kPiGain && kPiShaped && kLqgiGain && design::feedforward(kPi, 1));
 static_assert(SisoLaw<Law<kPiGain, float>, float> && SisoLaw<Law<kPiShaped, float>::Tunable, float> && SisoLaw<Law<kPiShaped, float>::Dense, float>);
-static_assert(design::feedforward(design::to_coeffs(StateSpace{.A = Matrix{{1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}, .Ts = kTs}), kPi).status == design::DesignStatus::bad_filter);
-static_assert(design::feedforward(design::lowpass_1st({.cutoff = 20.0}, 2e-3), kPi).status == design::DesignStatus::invalid_sample_time);
-static_assert(design::feedforward(damp::numeric_limits<double>::infinity(), kPi).status == design::DesignStatus::invalid_parameter);
-static_assert(design::feedforward(1.0, kPi, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
+static_assert(design::feedforward(kPi, design::to_coeffs(StateSpace{.A = Matrix{{1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}, .Ts = kTs})).status == design::DesignStatus::bad_filter);
+static_assert(design::feedforward(kPi, design::lowpass_1st({.cutoff = 20.0}, 2e-3)).status == design::DesignStatus::invalid_sample_time);
+static_assert(design::feedforward(kPi, damp::numeric_limits<double>::infinity()).status == design::DesignStatus::invalid_parameter);
+static_assert(design::feedforward(kPi, 1.0, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
 
 // The limits are the type's, and a limit left out is no RAM.
 static_assert(sizeof(Law<kPiDob, float>) == sizeof(Law<kFree, float>));
@@ -302,7 +302,7 @@ TEST_SUITE("Sum") {
     }
 
     TEST_CASE_TEMPLATE("it nests in a prefilter and a series, and a series is its law", T, float, double) {
-        static constexpr auto kOuter = design::prefilter(kSmooth, kPiDob);
+        static constexpr auto kOuter = design::prefilter(kPiDob, kSmooth);
         static constexpr auto kAfter = design::series(design::augment(kPi, kRep), kSmooth, kOne);
         static constexpr auto kInner = design::augment(design::series(kPi, kSmooth), kLag, kDob, kOne);
         const auto            settles = [](auto loop) {
@@ -316,14 +316,14 @@ TEST_SUITE("Sum") {
         settles(Law<kOuter, T>{});
         settles(Law<kAfter, T>{});
         settles(Law<kInner, T>{});
-        static constexpr auto kForward = design::feedforward(kInverse, design::augment(kPi, kDob, kRep), kOne);
-        static constexpr auto kBeside = design::augment(design::feedforward(1.0, kPi), kDob, kOne);
+        static constexpr auto kForward = design::feedforward(design::augment(kPi, kDob, kRep), kInverse, kOne);
+        static constexpr auto kBeside = design::augment(design::feedforward(kPi, 1.0), kDob, kOne);
         settles(Law<kForward, T>{});
         settles(Law<kBeside, T>{});
     }
 
     TEST_CASE_TEMPLATE("a feedforward is F(r) added by hand, on every spelling, and a step arrives sooner with the same answer to a disturbance", T, float, double) {
-        static constexpr auto kWide = design::feedforward(kInverse, kPi, design::ActuatorLimits{.lower = {-100.0}, .upper = {100.0}});
+        static constexpr auto kWide = design::feedforward(kPi, kInverse, design::ActuatorLimits{.lower = {-100.0}, .upper = {100.0}});
         const auto            by_hand = [](auto law) {
             typename Law<kPi, T>::Dense      pi{damp::as<T>(kPi)};
             typename Law<kInverse, T>::Dense inverse{damp::as<T>(kInverse)};
@@ -350,8 +350,8 @@ TEST_SUITE("Sum") {
             return sum;
         };
         static constexpr auto kSlow = design::pid(design::Parallel{.Kp = 0.5, .Ki = 5.0}, kTs); // the loop is 5/s
-        static constexpr auto kSlowGain = design::feedforward(1.0, kSlow, kOne);
-        static constexpr auto kSlowShaped = design::feedforward(kInverse, kSlow, kOne);
+        static constexpr auto kSlowGain = design::feedforward(kSlow, 1.0, kOne);
+        static constexpr auto kSlowShaped = design::feedforward(kSlow, kInverse, kOne);
         const T               r = static_cast<T>(0.04); // inside the limits with the inverse's first kick
         const T               d = static_cast<T>(0.3);
         const double          alone = error(Law<kSlow, T>{}, r, T{0});
@@ -365,7 +365,7 @@ TEST_SUITE("Sum") {
     TEST_CASE_TEMPLATE("held on the clamp by a feedforward, a law does not unwind for its excess, and leaves the clamp at once", T, float, double) {
         for (const double tracking : {0.0, kTs, 0.05}) {
             CAPTURE(tracking);
-            Sum      law{damp::as<T>(design::feedforward(3.0, pi_of(tracking), kOne))}; // 3 r: far past the limit
+            Sum      law{damp::as<T>(design::feedforward(pi_of(tracking), 3.0, kOne))}; // 3 r: far past the limit
             Plant<T> plant;
             const T  d = static_cast<T>(-0.4); // which the law has to hold on the clamp too
             for (int k = 0; k < 5000; ++k) {
@@ -384,7 +384,7 @@ TEST_SUITE("Sum") {
         const auto by_y = [](auto& loop, T r, T y) { return loop.step(r, y); };
         for (const double tracking : {0.0, kTs, 0.05}) {
             CAPTURE(tracking);
-            const Held held = held_long<T>(Sum{damp::as<T>(design::feedforward(1.0, pi_of(tracking), kOne))}, false, by_y);
+            const Held held = held_long<T>(Sum{damp::as<T>(design::feedforward(pi_of(tracking), 1.0, kOne))}, false, by_y);
             CHECK(held.law < 6.0);
             CHECK(held.drift < 0.5);
             CHECK(held.after < 0.05);
@@ -406,12 +406,12 @@ TEST_SUITE("Sum") {
         check(typename Law<kPiShaped, T>::Tunable{});
 
         typename Law<kPiGain, T>::Tunable law;
-        CHECK(law.set_gains(design::feedforward(0.5, kPi)));
+        CHECK(law.set_gains(design::feedforward(kPi, 0.5)));
         CHECK(law.step(static_cast<T>(0.1), static_cast<T>(0.1)) == T{0.5} * static_cast<T>(0.1));
-        CHECK_FALSE(law.set_gains(design::feedforward(runtime_nan<double>(), kPi)));
+        CHECK_FALSE(law.set_gains(design::feedforward(kPi, runtime_nan<double>())));
 
         // Beside an LQ law on its own reading a feedforward reads no y, and the tick is the law's own.
-        static constexpr auto           kLqiShaped = design::feedforward(kSmooth, kLqi, design::ActuatorLimits{.lower = {-100.0}, .upper = {100.0}});
+        static constexpr auto           kLqiShaped = design::feedforward(kLqi, kSmooth, design::ActuatorLimits{.lower = {-100.0}, .upper = {100.0}});
         Law<kLqiShaped, T>              fed;
         typename Law<kLqi, T>::Dense    alone{damp::as<T>(kLqi)};
         typename Law<kSmooth, T>::Dense smooth{damp::as<T>(kSmooth)};
@@ -447,9 +447,9 @@ constexpr auto   kFast = design::LQRCost{.Q = Matrix{{1.0}}, .R = 0.1};
 constexpr auto   kNoise = design::KalmanNoise{.Q = Matrix{{1e-2}}, .R = 1e-4};
 constexpr auto   kLqiAbout = design::augment(design::state_feedback(kPlant, kTs, kFast, design::IntegralAction{.Q = 100.0}, kAt), kRep, kFarLimits);
 constexpr auto   kLqgiAbout = design::augment(design::state_feedback(kPlant, kTs, kFast, kNoise, design::IntegralAction{.Q = 100.0}, kAt), kDob, kFarLimits);
-constexpr auto   kForwardAbout = design::feedforward(kInverse, design::pid(kPlant, kTs, design::LoopShape{.crossover = 30.0}, kAt), kFarLimits);
-constexpr auto   kForwardNear = design::feedforward(kInverse, design::pid(kPlant, kTs, design::LoopShape{.crossover = 30.0}), kOne);
-constexpr auto   kLqgiForward = design::feedforward(0.5, design::state_feedback(kPlant, kTs, kFast, kNoise, design::IntegralAction{.Q = 100.0}, kAt), kFarLimits);
+constexpr auto   kForwardAbout = design::feedforward(design::pid(kPlant, kTs, design::LoopShape{.crossover = 30.0}, kAt), kInverse, kFarLimits);
+constexpr auto   kForwardNear = design::feedforward(design::pid(kPlant, kTs, design::LoopShape{.crossover = 30.0}), kInverse, kOne);
+constexpr auto   kLqgiForward = design::feedforward(design::state_feedback(kPlant, kTs, kFast, kNoise, design::IntegralAction{.Q = 100.0}, kAt), 0.5, kFarLimits);
 static_assert(kPiAbout && kPiNear && kLqiAbout && kLqgiAbout && kForwardAbout && kForwardNear && kLqgiForward);
 
 /** @brief A value handed over at run time, as a sensor's or an operator's is. */
@@ -534,16 +534,16 @@ TEST_SUITE("Sum") {
             CHECK(damp::abs(observed[k] - alone[k]) <= tol);
         }
         // A feedforward at the plant's inverse gain takes back the PID's move: the input stays at 1, a filter's too.
-        for (const T u : moved(Sum{damp::as<T>(design::feedforward(1.0, kPid, kWide))})) {
+        for (const T u : moved(Sum{damp::as<T>(design::feedforward(kPid, 1.0, kWide))})) {
             CHECK(damp::abs(u - T{1}) <= tol);
         }
-        for (const T u : moved(Sum{damp::as<T>(design::feedforward(kInverse, kPid, kWide))})) {
+        for (const T u : moved(Sum{damp::as<T>(design::feedforward(kPid, kInverse, kWide))})) {
             CHECK(damp::abs(u - T{1}) <= tol);
         }
-        for (const T u : moved(Sum{damp::as<T>(design::feedforward(kSmooth, kPid, kWide))})) {
+        for (const T u : moved(Sum{damp::as<T>(design::feedforward(kPid, kSmooth, kWide))})) {
             CHECK(damp::abs(u - T{1}) <= tol);
         }
-        for (const T u : moved(Sum{damp::as<T>(design::feedforward(design::lowpass<3>({.cutoff = 20.0}, kTs), kPid, kWide))})) { // a cascade
+        for (const T u : moved(Sum{damp::as<T>(design::feedforward(kPid, design::lowpass<3>({.cutoff = 20.0}, kTs), kWide))})) { // a cascade
             CHECK(damp::abs(u - T{1}) <= tol);
         }
     }

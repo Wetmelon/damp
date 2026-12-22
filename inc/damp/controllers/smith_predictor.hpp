@@ -407,10 +407,11 @@ constexpr SmithPredictorResult<T, N, part_if(option_count<kind::OperatingPoint, 
  * - `invalid_sample_time`: `Ts` is not finite and positive, or a `MeasurementFilter` is designed at another period.
  * - `invalid_parameter`: `K` is zero or not finite, `tau` is not finite and positive, `L` is not 0,
  *   the delay is outside `[0, N * Ts]`, or a gain of the sampled model is not finite or `b` is 0.
- *   Also an operating point with an entry that is not finite, a `MeasurementFilter` whose delay with θ is
- *   longer than `N * Ts`, or one that is not stable, blocks DC, or leads at low frequency, which no dead
- *   time stands for. One whose own design failed gives its status.
- *   When `design::pid` refuses the primary, this design fails with the same status.
+ *   Also an operating point with an entry that is not finite, or a `MeasurementFilter` whose delay with θ is
+ *   longer than `N * Ts`.
+ * - `bad_filter`: a `MeasurementFilter` that is not stable, blocks DC, or leads at low frequency, which no
+ *   dead time stands for. One whose own design failed gives its status.
+ * - Any status of `design::pid`, where it refuses the primary.
  * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
  *   `Require` field out of its domain is `invalid_parameter`.
  *

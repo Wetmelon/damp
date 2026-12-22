@@ -292,9 +292,9 @@ TEST_SUITE("Actuator map") {
 
     TEST_CASE_TEMPLATE("the map goes after a composite, and a prefilter ahead of it", T, float, double) {
         static constexpr auto kSmooth = design::lowpass_1st({.cutoff = 20.0}, kTs);
-        static constexpr auto kForward = design::actuator_map(design::feedforward(20.0, kPi), kCurve, kOverlap, kCoil);
+        static constexpr auto kForward = design::actuator_map(design::feedforward(kPi, 20.0), kCurve, kOverlap, kCoil);
         static constexpr auto kFiltered = design::actuator_map(design::series(kPi, design::lowpass_1st({.cutoff = 100.0}, kTs)), kCurve, kOverlap, kCoil);
-        static constexpr auto kAhead = design::prefilter(kSmooth, kValve);
+        static constexpr auto kAhead = design::prefilter(kValve, kSmooth);
         const auto            settles = [](auto law) {
             static_assert(SisoLaw<decltype(law), T>);
             Tank<T> tank;

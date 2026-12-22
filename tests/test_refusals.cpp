@@ -204,7 +204,7 @@ TEST_SUITE("Refusals") {
         CHECK(!detail::prefilter_takes_filter<Pid>);
 
         CHECK(detail::prefilter_takes_law<Pid>);
-        CHECK(detail::prefilter_takes_law<PrefilterResult<double, Section, Pid>>);
+        CHECK(detail::prefilter_takes_law<PrefilterResult<double, Pid, Section>>);
         CHECK(!detail::prefilter_takes_law<Section>);
         const damp::StateSpace axes{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .C = Matrix{{1.0, 0.0}, {0.0, 1.0}}};
         const LQRCost          cost{.Q = diag(1.0, 1.0), .R = diag(1.0, 1.0)};
@@ -253,7 +253,7 @@ TEST_SUITE("Refusals") {
         CHECK(!detail::signal_filter_design<Pid>);
 
         CHECK(detail::one_command<Pid>);
-        CHECK(detail::one_command<PrefilterResult<double, Section, Pid>>);
+        CHECK(detail::one_command<PrefilterResult<double, Pid, Section>>);
         CHECK(detail::one_command<SeriesResult<double, Pid, Section>>);
         CHECK(!detail::one_command<Section>);
         CHECK(!detail::one_command<ActuatorMapResult<double, Pid, 0>>); // its command is in the actuator's unit: nothing goes after it

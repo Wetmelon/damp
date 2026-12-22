@@ -307,8 +307,8 @@ TEST_SUITE("Series") {
 
     TEST_CASE_TEMPLATE("it nests with a prefilter both ways, in a cascade on either side, and on a table's law", T, float, double) {
         static constexpr auto kSmooth = design::lowpass_1st({.cutoff = 3.0}, kTs);
-        static constexpr auto kOuter = design::prefilter(kSmooth, kPiNotch);
-        static constexpr auto kInner = design::series(design::prefilter(kSmooth, kPi), kNotch, kOne);
+        static constexpr auto kOuter = design::prefilter(kPiNotch, kSmooth);
+        static constexpr auto kInner = design::series(design::prefilter(kPi, kSmooth), kNotch, kOne);
         static_assert(SisoLaw<Law<kOuter, T>, T> && SisoLaw<Law<kInner, T>, T>);
         Law<kOuter, T> outer;
         Law<kInner, T> inner;
@@ -417,5 +417,20 @@ TEST_SUITE("Series") {
         check(typename Law<kPiAbout, T>::Tunable{}, number);
         check(typename Law<kPiAbout, T>::Dense{damp::as<T>(kPiAbout)}, number);
         check(typename Law<kLqiAbout, T>::Tunable{}, state);
+    }
+
+    TEST_CASE_TEMPLATE("a redesign and a point it refuses change nothing, the law not told of the clamp before its time", T, float, double) {
+        typename Law<kPiAbout, T>::Tunable law;
+        for (int k = 0; k < 20; ++k) {
+            CHECK(law.step(static_cast<T>(kFar + 3.0), static_cast<T>(kFar)) <= static_cast<T>(kFarU + 1.0));
+        }
+        auto twin = law;
+        CHECK_FALSE(law.set_gains(design::series(kPiFar, design::highpass_1st({.cutoff = 1.0}, kTs), kFarLimits)));
+        CHECK_FALSE(law.set_operating_point(design::OperatingPoint{.x = {kFar}, .u = {runtime_nan<double>()}, .y = {kFar}}));
+        CHECK(law.law().i_term() == twin.law().i_term());
+        law.back_calculate(static_cast<T>(kFarU + 0.5)); // a later clamp: the law learns of both at once
+        twin.back_calculate(static_cast<T>(kFarU + 0.5));
+        CHECK(law.law().i_term() == twin.law().i_term());
+        CHECK(law.step(static_cast<T>(kFar), static_cast<T>(kFar)) == twin.step(static_cast<T>(kFar), static_cast<T>(kFar)));
     }
 }
