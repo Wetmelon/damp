@@ -146,8 +146,9 @@ template<typename Inner, typename... Terms, typename... Opts>
 [[nodiscard]] constexpr auto augment_with(const Inner& law, const damp::tuple<Terms...>& terms, const Opts&... opts) {
     constexpr bool kLaw = sum_takes_law<Inner>;
     constexpr bool kTerms = augment_takes_terms<Terms...>;
+    check_map_last<Inner>();
     static_assert(
-        kLaw,
+        kLaw || has_actuator_map<Inner>,
         "design::augment(law, terms..., opts...) takes a law with one command and one reference first: a SISO law's design, or an LQ law's of a plant "
         "with one input and one tracked output. An MPC plans its inputs without the terms' share."
     );
@@ -305,8 +306,9 @@ template<typename Inner, typename Forward, typename... Opts>
 [[nodiscard]] constexpr auto feedforward(const Inner& law, const Forward& ff, const Opts&... opts) {
     constexpr bool kLaw = detail::sum_takes_law<Inner>;
     constexpr bool kForward = detail::feedforward_takes<Forward>;
+    detail::check_map_last<Inner>();
     static_assert(
-        kLaw,
+        kLaw || detail::has_actuator_map<Inner>,
         "design::feedforward(law, ff, opts...) takes a law with one command and one reference first: a SISO law's design, or an LQ law's of a plant "
         "with one input and one tracked output. An MPC plans its inputs without the feedforward's share."
     );

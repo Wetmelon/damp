@@ -657,10 +657,22 @@ inline constexpr size_t references_of = [] {
 template<typename R>
 concept observer_design = requires(const R& r) { r.pn_num; r.q_step; r.limits.disturbance; };
 
-/** @brief Whether the design @p R is of a law with one command: its back_calculate takes a number, and it is no observer. A law with its actuator's map has none to give: its command is in the actuator's unit. */
+/** @brief Whether the design @p R is of a law with its actuator's map after it (design::actuator_map), a prefilter ahead of the two or none: its command is in the actuator's unit. */
+template<typename R>
+inline constexpr bool has_actuator_map = [] {
+    if constexpr (requires(const R& r) { R::parts; r.map; }) {
+        return true;
+    } else if constexpr (requires(const R& r) { R::parts; r.law; }) {
+        return has_actuator_map<damp::remove_cvref_t<decltype(damp::declval<const R&>().law)>>;
+    } else {
+        return false;
+    }
+}();
+
+/** @brief Whether the design @p R is of a law with one command: its back_calculate takes a number, and it is no observer. A law with its actuator's map has none to give (has_actuator_map). */
 template<typename R>
 inline constexpr bool one_command = [] {
-    if constexpr (requires(const R& r) { R::parts; r.map; }) {
+    if constexpr (has_actuator_map<R>) {
         return false;
     } else if constexpr (requires(const R& r) { R::parts; r.law; }) {
         return one_command<damp::remove_cvref_t<decltype(damp::declval<const R&>().law)>>; // a composite's is its law's
@@ -677,6 +689,7 @@ inline constexpr bool one_command = [] {
 
 namespace design::detail {
 using ::damp::detail::design_type;
+using ::damp::detail::has_actuator_map;
 using ::damp::detail::law_dense;
 using ::damp::detail::observer_design;
 using ::damp::detail::one_command;
@@ -695,6 +708,16 @@ template<typename R>
     } else {
         return law_period(r.designs[0]);
     }
+}
+
+/** @brief Refuses the law's design @p Inner where its actuator's map is on it already: the map goes last, and a composite after it would work in the actuator's unit. */
+template<typename Inner>
+constexpr void check_map_last() {
+    static_assert(
+        !has_actuator_map<Inner>,
+        "Put design::actuator_map last: this law has its actuator's map on it already, so its command is in the actuator's unit. Give the map the law with its filter, "
+        "its feedforward, or its terms, actuator_map(series(law, filter), ActuatorCurve{...}, ActuatorLimits{...})."
+    );
 }
 
 /** @brief Whether the periods @p a and @p b [s] are one, to the rounding of the coarser of their two scalars. */

@@ -258,6 +258,10 @@ TEST_SUITE("Refusals") {
         CHECK(!detail::one_command<Section>);
         CHECK(!detail::one_command<ActuatorMapResult<double, Pid, 0>>); // its command is in the actuator's unit: nothing goes after it
         CHECK(!detail::sum_takes_law<ActuatorMapResult<double, Pid, 5>>);
+        CHECK(detail::has_actuator_map<ActuatorMapResult<double, Pid, 5>>);
+        CHECK(detail::has_actuator_map<PrefilterResult<double, ActuatorMapResult<double, Pid, 0>, Section>>);
+        CHECK(!detail::has_actuator_map<SeriesResult<double, Pid, Section>>);
+        CHECK(!detail::has_actuator_map<Pid>);
         CHECK(detail::actuator_mapped<DeadZone<double>, ActuatorLimits<1, double>>);
         CHECK(detail::actuator_mapped<ActuatorCurve<3, double>>);
         CHECK(!detail::actuator_mapped<ActuatorLimits<1, double>>);

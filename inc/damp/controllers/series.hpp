@@ -146,8 +146,9 @@ template<typename Inner, typename FilterDesign, typename... Opts>
 [[nodiscard]] constexpr auto series(const Inner& law, const FilterDesign& filter, const Opts&... opts) {
     constexpr bool kLaw = detail::one_command<Inner>;
     constexpr bool kFilter = detail::signal_filter_design<FilterDesign>;
+    detail::check_map_last<Inner>();
     static_assert(
-        kLaw,
+        kLaw || detail::has_actuator_map<Inner>,
         "design::series(law, filter, opts...) takes a law with one command first: a SISO law's design, or an LQ law's or an MPC's of a plant with one input. "
         "For several inputs, run a filter on each command after the law's tick, and report the input applied with back_calculate."
     );
