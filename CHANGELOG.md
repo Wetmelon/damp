@@ -47,6 +47,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::MeasurementFilter{kLpf}` on `design::pid` puts the filter on the reading in the loop: `SIMC` and `AMIGO` take its lag as dead time, `LoopShape` and a `Require` the filter itself, and `design::loop_margins` measures any law on the output with it (#370).
 - `set_gains(res)` installs a redesign on `PRController`, `LeadLagController`, `SMCController`, `STSMCController`, `ExtremumSeekingController`, and `RepetitiveController`, as on a PID: the limits and the memory stay, and a failed design, another sample period, or other harmonics is refused with nothing changed (#558).
 - `design::lead`, `lag`, `lead_lag`, `adrc`, `pr`, `smc`, and `stsmc` take an `OperatingPoint`, as `design::pid` does, and the first four a linearization as the plant: the law reads and returns absolute values, and `set_operating_point(op)` moves it (#475).
+- `design::Unset` names the type of a field left out, so an `IntegralAction` with only `.integral_max` can be named in full, `IntegralAction<design::Unset, double, 0, double>`, as a template on clang needs (#547).
 
 ### Changed
 

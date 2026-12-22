@@ -135,7 +135,7 @@ using ::damp::detail::MPCTerminal;
  * @note Compare with MATLAB®'s `mpc` `Weights.OV`, `Weights.MVRate`, `Weights.MV`, and
  *       `Weights.ECR`.
  */
-template<typename TQy = detail::Unset, typename TRdu = detail::Unset, typename TRu = detail::Unset, typename T = double>
+template<typename TQy = Unset, typename TRdu = Unset, typename TRu = Unset, typename T = double>
 struct MPCCost {
     using option_kind = kind::MPCCost; ///< Design spec kind for design::mpc
 
@@ -154,7 +154,7 @@ struct MPCCost {
         static_assert(
             sizeof(OQy) == 0,
             "Inside a template, clang deduces nothing from an MPCCost's weight set to a literal or a constant (llvm/llvm-project#114870): "
-            "name the weights' types there, design::MPCCost<double, double>{.Qy = 1.0, .Rdu = 0.1} (design::detail::Unset for one left out before one given), "
+            "name the weights' types there, design::MPCCost<double, double>{.Qy = 1.0, .Rdu = 0.1} (design::Unset for one left out before one given), "
             "or compute the weight in the template (diag(1.0, 2.0))."
         );
         return {};
@@ -258,7 +258,7 @@ struct DareCost {
  *
  * @tparam TQ Type of Qy: scalar or Matrix (Unset = reuse MPCCost::Qy)
  */
-template<typename TQ = detail::Unset>
+template<typename TQ = Unset>
 struct TerminalCost {
     using option_kind = kind::Terminal; ///< Design option kind
     static constexpr size_t rows = 0;   ///< Terminal inequality rows added to the QP (none)
@@ -270,7 +270,7 @@ struct TerminalCost {
 // a weight in braces deduces nothing, Unset, whose constructor says to write the value.
 
 /** @brief TerminalCost{.Qy = q}: deduces the weight type from its value. */
-template<typename TQ = detail::Unset>
+template<typename TQ = Unset>
 TerminalCost(TQ) -> TerminalCost<TQ>;
 
 /**
@@ -784,8 +784,8 @@ struct [[nodiscard]] MPCResult {
      * @note Compare with MATLAB®'s ss(mpcobj): the controller while no constraint is active, here
      *       without its estimator.
      *
-     * @return StateSpace with NU states (u_prev), NZ + ND + NX inputs ([y_ref; d; x]: the held outputs'
-     *         references, the disturbance channels, the law's model), NU outputs (u)
+     * @return StateSpace with NU states (u_prev), NZ + NDM + NX inputs ([y_ref; d̂; d; x]: the held outputs'
+     *         references, the NDM disturbance channels, the law's model), NU outputs (u)
      */
     [[nodiscard]] constexpr StateSpace<shape.nu, NZ + Law::NDM + Law::NXL, shape.nu, T> unconstrained_law() const {
         constexpr size_t           NXL = Law::NXL;

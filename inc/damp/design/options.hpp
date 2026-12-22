@@ -168,6 +168,32 @@ InitialEstimate(P, Rest...) -> InitialEstimate<1 + sizeof...(Rest), damp::condit
 template<size_t NP, typename T>
 InitialEstimate(T (&&)[NP]) -> InitialEstimate<NP, T>;
 
+/**
+ * @brief Stands for the type of a field left out, in an option or a cost whose template parameters are its fields' types.
+ *
+ * Deduction gives it, so a call that leaves `.Q` out, `IntegralAction{.integral_max = 0.004}`, never writes it.
+ * A type that is named in full does: `IntegralAction<Unset, double, 0, double>`, and
+ * `MPCCost<Unset, double>{.Rdu = 0.1}` for the default `.Qy`.
+ *
+ * Bare braces in a field whose type is its value's reach the converting constructor, which does
+ * not compile and says what to write instead.
+ */
+struct Unset {
+    /** @brief Constructs the value of a field left out. */
+    constexpr Unset() = default;
+
+    /** @brief Refuses bare braces at compile time, and says to write a value or name the struct. */
+    template<typename U>
+    constexpr Unset(const U& value) { // NOLINT(google-explicit-constructor): implicit, so bare braces reach the message
+        static_cast<void>(value);
+        static_assert(
+            sizeof(U) == 0,
+            "This field's type comes from its value, and bare braces carry none: write the weight as a scalar or a Matrix "
+            "(80.0, diag(1.0, 2.0), Matrix<2, 2>{...})."
+        );
+    }
+};
+
 /** @brief An option of the kind `Kind`: a type that names it, `using option_kind = Kind;`. */
 template<typename O, typename Kind>
 concept OptionOf = requires { typename damp::remove_cvref_t<O>::option_kind; } && damp::is_same_v<typename damp::remove_cvref_t<O>::option_kind, Kind>;

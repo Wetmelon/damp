@@ -200,18 +200,18 @@ namespace design {
  * @note Compare with MATLAB®'s `generateExplicitRange`, whose `State`, `ManipulatedVariable`,
  *       `MeasuredDisturbance`, and `Reference` ranges these are.
  */
-template<size_t NX, size_t NU, size_t ND = 0, size_t NR = 0, typename T = double>
+template<size_t NX, size_t NU, size_t NDM = 0, size_t NR = 0, typename T = double>
 struct ExplicitRange {
-    using option_kind = kind::ExplicitRange;   ///< Design spec kind
-    static constexpr size_t states = NX;       ///< Entries of x
-    static constexpr size_t inputs = NU;       ///< Entries of u_prev
-    static constexpr size_t disturbances = ND; ///< Entries of [d̂; d]
-    static constexpr size_t references = NR;   ///< Entries of y_ref
+    using option_kind = kind::ExplicitRange;    ///< Design spec kind
+    static constexpr size_t states = NX;        ///< Entries of x
+    static constexpr size_t inputs = NU;        ///< Entries of u_prev
+    static constexpr size_t disturbances = NDM; ///< Entries of [d̂; d]
+    static constexpr size_t references = NR;    ///< Entries of y_ref
 
-    Bounds<NX, T> state{};       ///< Range of the law's model state x
-    Bounds<NU, T> input{};       ///< Range of the held input u_prev, usually the actuator limits
-    Bounds<ND, T> disturbance{}; ///< Range of the disturbance channels [d̂; d] (none: left out)
-    Bounds<NR, T> reference{};   ///< Range of y_ref on the outputs the target holds (a regulator: left out)
+    Bounds<NX, T>  state{};       ///< Range of the law's model state x
+    Bounds<NU, T>  input{};       ///< Range of the held input u_prev, usually the actuator limits
+    Bounds<NDM, T> disturbance{}; ///< Range of the disturbance channels [d̂; d] (none: left out)
+    Bounds<NR, T>  reference{};   ///< Range of y_ref on the outputs the target holds (a regulator: left out)
 };
 
 /**

@@ -124,7 +124,7 @@ consteval bool check_integrated() {
             "IntegralAction::Q is the cost on the integrators: IntegralAction{.Q = ...}, a scalar for one, an NI x NI Matrix for more, "
             "or IntegralAction{.integral_max = ...}, the largest acceptable integral of each error, a scalar for one, a ColVec for more. "
             "Given one inside a template? There clang deduces nothing from a .Q set to a literal or a constant (llvm/llvm-project#114870): "
-            "declare the option outside the template and pass it in, or name the type, IntegralAction<double>{.Q = ...}."
+            "declare the option outside the template and pass it in, or name the type, IntegralAction<double>{.Q = ...} or IntegralAction<design::Unset, double, 0, double>{.integral_max = ...}."
         );
         static_assert(
             square,

@@ -8,8 +8,8 @@
 
 /**
  * @file config.hpp
- * @brief A field left out, and the size and matrix of a field whose type is its value's
- *        (weight_size, SquareWeight, square_matrix)
+ * @brief The size and matrix of a field whose type is its value's, or design::Unset left out
+ *        (is_unset, weight_size, SquareWeight, square_matrix)
  *
  * An option whose weight sizes it (IntegralAction) takes that weight's type as a template
  * parameter, so class template argument deduction reads it from its value: a scalar or a Matrix,
@@ -18,30 +18,10 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/options.hpp"
 #include "damp/matrix/matrix.hpp"
 
 namespace damp::design::detail {
-
-/**
- * @brief A config field left out: that feature is off, or the weight takes its default.
- *
- * Bare braces in a field whose type is its value's reach the converting constructor, which does
- * not compile and says what to write instead.
- */
-struct Unset {
-    constexpr Unset() = default;
-
-    /** @brief Bare braces reach this: it does not compile, and says to write a value or name the struct. */
-    template<typename U>
-    constexpr Unset(const U& value) { // NOLINT(google-explicit-constructor): implicit, so bare braces reach the message
-        static_cast<void>(value);
-        static_assert(
-            sizeof(U) == 0,
-            "This field's type comes from its value, and bare braces carry none: write the weight as a scalar or a Matrix "
-            "(80.0, diag(1.0, 2.0), Matrix<2, 2>{...})."
-        );
-    }
-};
 
 /** @brief Whether a field was left out. */
 template<typename V>

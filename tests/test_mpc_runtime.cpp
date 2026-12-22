@@ -958,7 +958,7 @@ TEST_CASE("MPCCost, ActuatorLimits and the limits options take their sizes from 
     using design::MPCCost;
     using design::OutputLimits;
     //! Each weight's type is its value's, a weight left out Unset: the design sizes the cost from the plant.
-    using design::detail::Unset;
+    using design::Unset;
     constexpr MPCCost siso{.Rdu = 1.6};
     static_assert(damp::is_same_v<decltype(siso), const MPCCost<Unset, double>> && siso.Rdu == 1.6);
     constexpr MPCCost two_outputs{.Qy = diag(20.0, 1.0), .Rdu = 0.1};
@@ -966,7 +966,7 @@ TEST_CASE("MPCCost, ActuatorLimits and the limits options take their sizes from 
     static_assert(design::detail::mpc_cost_fits<MPCCost<Matrix<2, 2>, double>, 1, 2> && !design::detail::mpc_cost_fits<MPCCost<Matrix<2, 2>, double>, 1, 1>);
     static_assert(design::detail::stage_cost_of<2, 2, double>(MPCCost{}).Rdu == Matrix<2, 2>::identity()); // left out: the identity, sized from the plant
     //! The terminal weight's type is its value's: none (MPCCost::Qy), a scalar or a Matrix.
-    static_assert(damp::is_same_v<decltype(design::TerminalCost{}), design::TerminalCost<design::detail::Unset>>);
+    static_assert(damp::is_same_v<decltype(design::TerminalCost{}), design::TerminalCost<design::Unset>>);
     static_assert(damp::is_same_v<decltype(design::TerminalCost{.Qy = 2.0}), design::TerminalCost<double>>);
     static_assert(damp::is_same_v<decltype(design::TerminalCost{.Qy = diag(20.0, 1.0)}), design::TerminalCost<Matrix<2, 2>>>);
     static_assert(design::detail::terminal_choice(two_outputs.Qy, design::TerminalCost{}).Qy == two_outputs.Qy);

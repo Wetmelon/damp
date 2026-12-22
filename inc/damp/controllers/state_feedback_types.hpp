@@ -588,7 +588,9 @@ template<typename Terms, typename... Opts>
  * works with every field, `.outputs` and `.paired_inputs` included:
  * `constexpr design::IntegralAction kIntegral{.Q = 80.0, .paired_inputs = {1}};`. A `.Q` that
  * depends on the template's arguments deduces where it is. Without a list, naming the type of `.Q`
- * works too: `IntegralAction<double>{.Q = 80.0}`. Other options deduced from their fields have the
+ * works too: `IntegralAction<double>{.Q = 80.0}`, and with `.integral_max` in its place,
+ * `IntegralAction<Unset, double, 0, double>{.integral_max = 0.004}`: `.Q` left out, the scalar of the
+ * limits, no list of outputs, and the type of `.integral_max`. Other options deduced from their fields have the
  * same limitation (docs/known_limitations.md).
  *
  * @par Algorithm
@@ -632,13 +634,13 @@ template<typename Terms, typename... Opts>
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: back-calculation and conditional
  *      integration
- * @tparam TQ Type of Q: a floating-point scalar for one integrator, or an NI × NI Matrix
+ * @tparam TQ Type of Q: a floating-point scalar for one integrator, an NI × NI Matrix, or Unset where integral_max is given
  * @tparam T  Scalar type for limits and tracking_time
  * @tparam NL Number of outputs listed in .outputs (NI, or 0 to integrate every tracked output)
- * @tparam TE Type of integral_max: a floating-point scalar for one integrator, or a ColVec of NI
+ * @tparam TE Type of integral_max: a floating-point scalar for one integrator, a ColVec of NI, or Unset where Q is given
  * @tparam NP Number of inputs listed in .paired_inputs (NI, or 0 for no pairing)
  */
-template<typename TQ = detail::Unset, typename T = detail::scalar_of_t<TQ>, size_t NL = 0, typename TE = detail::Unset, size_t NP = 0>
+template<typename TQ = Unset, typename T = detail::scalar_of_t<TQ>, size_t NL = 0, typename TE = Unset, size_t NP = 0>
 struct IntegralAction {
     using option_kind = kind::IntegralAction;                      ///< Design option kind
     static constexpr size_t NI = detail::integral_count<TQ, TE>(); ///< Number of integrators

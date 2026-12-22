@@ -1342,7 +1342,7 @@ template<ObserverShape SK, typename T = double, typename Reg>
     if (out.success && (!detail::discrete_gain(reg) || (detail::gain_sample_time<T>(reg) != T{0} && detail::gain_sample_time<T>(reg) != kest.sys.Ts))) {
         out = ::damp::detail::refused<Result>(design::DesignStatus::invalid_sample_time); // a continuous regulator, or the halves disagree on Ts
     }
-    out = design::detail::with_limits(out, reg.limits, T{0}, design::detail::Unset{});
+    out = design::detail::with_limits(out, reg.limits, T{0}, design::Unset{});
     out.Ts = kest.sys.Ts;
     out.observer = kest;
     return ::damp::detail::set_status(out, out.success ? kest.status : out.status);

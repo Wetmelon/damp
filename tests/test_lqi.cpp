@@ -733,6 +733,18 @@ constexpr bool paired_integral_in_a_template(T q) {
     return outside.success && dependent.success && outside.K == dependent.K;
 }
 static_assert(paired_integral_in_a_template(80.0));
+
+//! With .integral_max alone, its type is named with design::Unset for the .Q left out, in a template too,
+//! where clang deduces nothing from the literal.
+static_assert(damp::is_same_v<decltype(design::IntegralAction{.integral_max = 0.004}), design::IntegralAction<design::Unset, double, 0, double>>);
+template<typename T>
+constexpr bool tolerance_integral_in_a_template(T x_max) {
+    constexpr StateSpace plant{.A = Matrix{{0.0, 1.0}, {-1.0, -0.5}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+    const auto           named = design::state_feedback(plant, 0.01, design::LQRCost{.Q = diag(10.0, 1.0), .R = 1.0}, design::IntegralAction<design::Unset, double, 0, double>{.integral_max = 0.125});
+    const auto           deduced = design::state_feedback(plant, 0.01, design::LQRCost{.Q = diag(10.0, 1.0), .R = 1.0}, design::IntegralAction{.integral_max = x_max});
+    return named.success && deduced.success && named.K == deduced.K;
+}
+static_assert(tolerance_integral_in_a_template(0.125));
 } // namespace
 
 TEST_CASE("LQRCost, ActuatorLimits, DemandLimit, TrackedOutputs, the disturbance models and IntegralAction take their sizes from the fields they set") {
