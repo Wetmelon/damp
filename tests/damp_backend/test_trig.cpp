@@ -178,13 +178,15 @@ TEST_SUITE("trig") {
         }
     }
 
-    TEST_CASE("asin and acos are within 6e-7 absolute on [-1, 1]") {
+    TEST_CASE("asin is within 2.1e-7 and acos within 5e-7 absolute on [-1, 1]") {
         // Newer Clang under -ffast-math on x86 loses accuracy near |x| = 1 (seen on 23 at 0.9998;
-        // Clang 19 and strict 23 hold 6e-7). No assoc_barrier in the kernel changes it.
+        // Clang 19 and strict 23 hold the bounds). No assoc_barrier in the kernel changes it.
 #if defined(__clang__) && (__clang_major__ > 19) && defined(__FAST_MATH__) && defined(__x86_64__)
-        constexpr double limit = 1.5e-6;
+        constexpr double limit_asin = 1.5e-6;
+        constexpr double limit_acos = 1.5e-6;
 #else
-        constexpr double limit = 6e-7;
+        constexpr double limit_asin = 2.1e-7; // 2.04e-7 and 4.83e-7 over every float
+        constexpr double limit_acos = 5e-7;
 #endif
         double worst_asin = 0.0;
         double worst_acos = 0.0;
@@ -194,8 +196,8 @@ TEST_SUITE("trig") {
             worst_asin = std::fmax(worst_asin, std::fabs(static_cast<double>(damp::asin(x)) - std::asin(xd)));
             worst_acos = std::fmax(worst_acos, std::fabs(static_cast<double>(damp::acos(x)) - std::acos(xd)));
         }
-        CHECK(worst_asin <= limit);
-        CHECK(worst_acos <= limit);
+        CHECK(worst_asin <= limit_asin);
+        CHECK(worst_acos <= limit_acos);
     }
 
     TEST_CASE("isfinite sees NaN and Inf that arrive at run time, under -ffast-math") {
@@ -489,7 +491,39 @@ TEST_SUITE("trig") {
             worst_sin = std::fmax(worst_sin, std::fabs(static_cast<double>(damp::sin(x)) - std::sin(xd)));
             worst_cos = std::fmax(worst_cos, std::fabs(static_cast<double>(damp::cos(x)) - std::cos(xd)));
         }
-        CHECK(worst_sin <= 9e-7);
-        CHECK(worst_cos <= 3.5e-7);
+        CHECK(worst_sin <= 1.5e-7); // 1.4e-7 and 2.5e-7 over every float
+        CHECK(worst_cos <= 2.6e-7);
+    }
+
+    TEST_CASE("float sin and cos over the floats of one turn: 1.4e-7 and 2.5e-7, on the unit circle to 2.9e-7 (#668)") {
+        double worst_sin = 0.0;
+        double worst_cos = 0.0;
+        double worst_norm = 0.0;
+        // Every 997th float from 1e-6 to 2π, a volatile so each is evaluated at run time.
+        for (uint32_t bits = std::bit_cast<uint32_t>(1e-6f); bits <= std::bit_cast<uint32_t>(6.2831853f); bits += 997U) {
+            volatile float point = std::bit_cast<float>(bits);
+            const float    x = point;
+            const double   xd = static_cast<double>(x);
+            const auto [s, c] = damp::sincos(x);
+            const double sd = static_cast<double>(s);
+            const double cd = static_cast<double>(c);
+            worst_sin = std::fmax(worst_sin, std::fabs(sd - std::sin(xd)));
+            worst_cos = std::fmax(worst_cos, std::fabs(cd - std::cos(xd)));
+            worst_norm = std::fmax(worst_norm, std::fabs((sd * sd) + (cd * cd) - 1.0));
+        }
+        CHECK(worst_sin <= 1.5e-7);
+        CHECK(worst_cos <= 2.6e-7);
+        CHECK(worst_norm <= 3e-7);
+    }
+
+    TEST_CASE("float sin of a small angle keeps the angle's digits (#668)") {
+        for (float x = 1e-30f; x < 0.5f; x *= 1.37f) {
+            volatile float point = x;
+            const float    angle = point;
+            const double   want = std::sin(static_cast<double>(angle));
+            CHECK(std::fabs(static_cast<double>(damp::sin(angle)) - want) <= 1.8e-7 * want);
+            CHECK(damp::sin(-angle) == -damp::sin(angle));
+        }
+        CHECK(damp::cos(0.0f) == 1.0f);
     }
 } // TEST_SUITE("trig")

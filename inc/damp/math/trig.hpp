@@ -13,8 +13,8 @@
  * The default `std::` backend does not run them. Set `DAMP_MATH_BACKEND_DAMP` in your
  * `damp_profile.hpp` on a Cortex-M with an FPU, where libm's `sinf` is large and slow: `damp::sin`,
  * `cos`, `sincos`, `asin`, `acos`, `atan`, `atan2`, `sqrt`, and `nearbyint` then run these at run
- * time, and the rest of math.hpp stays on `<cmath>`. In `float`, sin is within 8.9e-7 and cos within
- * 3.0e-7 for |x| ≤ 2.5e4 rad, and asin, acos, atan, and atan2 within 5e-7; in `double`, each is
+ * time, and the rest of math.hpp stays on `<cmath>`. In `float`, sin is within 1.4e-7 and cos within
+ * 2.5e-7 for |x| ≤ 2.5e4 rad, and asin, acos, atan, and atan2 within 5e-7; in `double`, each is
  * within a few ulp. On a Cortex-M7 at -O2, sin links in 320 bytes, where newlib's `sinf` takes
  * 2.1 kB (4.2 kB on a single-precision Cortex-M4F); newlib's is correct to 0.6 ulp, and these
  * trade that for size and time.
@@ -22,19 +22,23 @@
  * @par Algorithm
  * sin and cos reduce the angle by π, x = π·(n + g) with n the nearest integer to x/π: π is split in
  * three words in `float` and two in `double`, so that n times the high words is exact (Cody–Waite).
- * Minimax polynomials then give sin(πg) and cos(πg) on g ∈ [−½, ½], their sign from n's parity, and
- * `sincos` shares the one reduction. asin and acos are a polynomial in x for |x| ≤ ½ and
- * √(1 − |x|) times a polynomial above it (`float` acos takes the second on all of [0, 1]); atan
- * reduces its argument to |t| ≤ 1 in `float` and to |t| ≤ tan(π/8) in `double`, and atan2 runs it
- * on min(|x|, |y|)/max(|x|, |y|).
+ * Minimax polynomials then give the sine and cosine of the rest, their sign from n's parity, and
+ * `sincos` shares the one reduction. The rest is πg in radians in `float`, with sin(r) = r + r³·Q(r²)
+ * and cos(r) = 1 + r²·Q(r²), whose exact first terms leave one rounding at the result's size; in
+ * `double` it is g ∈ [−½, ½] itself. asin is a polynomial in x for |x| ≤ ½ and, above it,
+ * π/2 − 2·asin(√((1 − |x|)/2)) on the same polynomial, as is `double` acos; `float` acos is
+ * √(1 − |x|) times a polynomial on [0, 1]. atan reduces its argument to |t| ≤ 1 in `float` and to
+ * |t| ≤ tan(π/8) in `double`, and atan2 runs it on min(|x|, |y|)/max(|x|, |y|). The `float` sin,
+ * cos, and asin coefficients are Lawson's reweighted least-squares fits, rounded to `float`.
  *
- * Measured absolute error, `float`: sin 8.9e-7 and cos 3.0e-7 for |x| ≤ 2.5e4 rad (8.8e-7 and 2.7e-7
- * on [0, 2π]; past it the angle's own ulp, as a 24-bit 1/π cannot count the half-turns), asin 3.1e-7,
- * acos 4.8e-7, atan 2.5e-7, atan2 4.2e-7 (atan and asin are odd with relative error ≤ 4e-7).
+ * Measured absolute error, `float`: sin 1.4e-7 and cos 2.5e-7 for |x| ≤ 2.5e4 rad (past it the
+ * angle's own ulp, as a 24-bit 1/π cannot count the half-turns), and sin² + cos² within 2.9e-7 of 1;
+ * asin 2.1e-7, acos 4.9e-7, atan 2.5e-7, atan2 4.2e-7 (atan and asin are odd with relative error
+ * ≤ 4e-7, and sin of a small angle keeps the angle's digits).
  * `double`: sin 1e-15, cos 3e-15 for |x| ≤ 6e6 rad; asin 3.3 ulp, acos 3.1 ulp, atan and atan2 2.1 ulp
  * against a quad-precision reference (relative error ≤ 6.8e-16; atan, asin, and atan2 odd, exactly 0
- * at 0). `float` sin and cos were checked over every float; `double` on 3.2e7 samples per domain
- * (analysis/trig). Clang 23 with -ffast-math on x86 reaches 1.4e-6 in `float` asin and acos near
+ * at 0). `float` sin and cos were checked over every float; `double` on 3.2e7 samples per domain.
+ * Clang 23 with -ffast-math on x86 reaches 1.4e-6 in `float` asin and acos near
  * |x| = 1.
  *
  * The kernels fence their order of evaluation: g++ and Clang at -O2, at -O3 -ffast-math, and with
@@ -43,6 +47,7 @@
  * next to the host's libm, and compares each target's linked size with its own library's (#253).
  *
  * @see "Software Manual for the Elementary Functions" (Cody & Waite, 1980), Ch. 8
+ * @see "Contributions to the Theory of Linear Least Maximum Approximation" (Lawson, 1961)
  * @see "Approximations for Digital Computers" (Hastings, 1955)
  * @see "Handbook of Mathematical Functions" (Abramowitz & Stegun, 1964), §4.4.45
  */
@@ -61,14 +66,15 @@ namespace damp::detail {
 // Coefficient tables (float: compact minimax; double sin 1e-15, cos 3e-15 on the chart)
 // ---------------------------------------------------------------------------
 
-/** @brief sin(pi*g) = g * P(u), u = g^2, g in [-0.5, 0.5] */
+/** @brief sin(r) = r + r·u·Q(u), u = r², |r| ≤ π/2 (relative minimax, 6e-9, the leading 1 exact) */
 constexpr float sin_coeffs_f[] = {
-    +3.141582250595093e+0f,
-    -5.167152404785156e+0f,
-    +2.541962385177612e+0f,
-    -5.547642707824707e-1f,
+    -0x1.55554cp-3f,
+    +0x1.110ed0p-7f,
+    -0x1.9f6f40p-13f,
+    +0x1.5db2ccp-19f,
 };
 
+/** @brief sin(πg) = g·P(u), u = g², |g| ≤ 0.5 */
 constexpr double sin_coeffs_d[] = {
     +3.1415926535897936e+0,
     -5.167712780049931e+0,
@@ -80,15 +86,15 @@ constexpr double sin_coeffs_d[] = {
     -2.115533601999618e-5,
 };
 
-/** @brief cos(pi*g) = Q(u), u = g^2 */
+/** @brief cos(r) = 1 + u·Q(u), u = r², |r| ≤ π/2 (minimax, 5e-8, the leading 1 exact) */
 constexpr float cos_coeffs_f[] = {
-    +1.000000000000000e+0f,
-    -4.934792041778564e+0f,
-    +4.058376789093018e+0f,
-    -1.331601023674011e+0f,
-    +2.190602868795395e-1f,
+    -0x1.ffffd2p-2f,
+    +0x1.554faep-5f,
+    -0x1.6b389cp-10f,
+    +0x1.85149cp-16f,
 };
 
+/** @brief cos(πg) = P(u), u = g², |g| ≤ 0.5 */
 constexpr double cos_coeffs_d[] = {
     +0.9999999999999993e+0,
     -4.934802200543971e+0,
@@ -100,8 +106,8 @@ constexpr double cos_coeffs_d[] = {
     -1.0047210059254057e-4,
 };
 
-/** @brief asin(x) = pi/2 - sqrt(1-x) * P(x) for x in (0.5, 1]; acos(x) = sqrt(1-x) * P(x) on [0, 1] */
-constexpr float asin_coeffs_f[] = {
+/** @brief acos(x) = sqrt(1-x) * P(x) on [0, 1] */
+constexpr float acos_coeffs_f[] = {
     +1.570796251296997e+00f,
     -2.145862877368927e-01f,
     +8.876860141754150e-02f,
@@ -111,14 +117,15 @@ constexpr float asin_coeffs_f[] = {
     +2.320223953574896e-03f,
 };
 
-
-/** @brief asin(x) = x * P(u), u = x^2, x in [0, 0.5] (relative minimax) */
-constexpr float asin_small_coeffs_f[] = {
-    +1.0000001192092896e+00f,
-    +1.6664780676364900e-01f,
-    +7.5550585985183716e-02f,
-    +3.9067719131708145e-02f,
-    +5.1992245018482208e-02f,
+/**
+ * @brief asin(x) = x + x·u·Q(u), u = x², |x| ≤ 0.5 (relative minimax, 9e-8); above it
+ * asin|x| = π/2 − 2√z·(1 + z·Q(z)), z = (1 − |x|)/2
+ */
+constexpr float asin_q_coeffs_f[] = {
+    0x1.554fa2p-3f,
+    0x1.34dc34p-4f,
+    0x1.47f770p-5f,
+    0x1.99374cp-5f,
 };
 
 /** @brief atan(x) = x * P(u), u = x^2, x in [0, 1] (relative minimax; odd, so atan(0) = 0) */
@@ -136,8 +143,7 @@ constexpr float atan_coeffs_f[] = {
 /**
  * @brief asin(x) = x + x·u·Q(u), u = x², |x| ≤ 0.5; above it asin|x| = π/2 − 2√z·(1 + z·Q(z)), z = (1 − |x|)/2
  *
- * Q of 1 + u·Q(u) ≈ asin(√u)/√u, relative minimax on u ∈ [0, 0.25]
- * (analysis/trig/tools/generate_coefficients.py --refit-double).
+ * Q of 1 + u·Q(u) ≈ asin(√u)/√u, relative minimax on u ∈ [0, 0.25].
  */
 constexpr double asin_q_coeffs_d[] = {
     0x1.5555555556cffp-3,
@@ -156,8 +162,7 @@ constexpr double asin_q_coeffs_d[] = {
 /**
  * @brief atan(t) = t + t·u·Q(u), u = t², |t| ≤ tan(π/8)
  *
- * Q of 1 + u·Q(u) ≈ atan(√u)/√u, relative minimax on u ∈ [0, 0.1716]
- * (analysis/trig/tools/generate_coefficients.py --refit-double).
+ * Q of 1 + u·Q(u) ≈ atan(√u)/√u, relative minimax on u ∈ [0, 0.1716].
  */
 constexpr double atan_q_coeffs_d[] = {
     -0x1.5555555555317p-2,
@@ -188,21 +193,25 @@ constexpr double quarter_pi_lo_d[] = {
     0x1.1a62633145c07p-53,
 };
 
-/**
- * @brief Half-period chart: x = pi * (period_index + frac), frac in [-0.5, 0.5]
- */
-template<typename T>
-struct Reduced {
-    T   frac;
-    int period_index;
+/** @brief x = π·period_index + rad, |rad| ≤ π/2 (float) */
+struct ReducedAngle {
+    float rad;
+    int   period_index;
 };
 
-inline Reduced<float>  reduce(float x);
-inline Reduced<double> reduce(double x);
-template<typename T>
-inline T sin_poly(T frac);
-template<typename T>
-inline T cos_poly(T frac);
+/** @brief x = π·(period_index + frac), |frac| ≤ 0.5 (double) */
+struct ReducedHalfTurns {
+    double frac;
+    int    period_index;
+};
+
+inline ReducedAngle     reduce(float x);
+inline ReducedHalfTurns reduce(double x);
+
+inline float  sin_poly(float rad);
+inline double sin_poly(double frac);
+inline float  cos_poly(float rad);
+inline double cos_poly(double frac);
 
 template<typename T, size_t N>
 constexpr T estrin_eval(T x, const T (&coeffs)[N]);
@@ -313,8 +322,8 @@ inline float negate_if_odd(float v, int period_index) {
  * @see sincos
  */
 inline float fast_sin(float angle_rad) {
-    auto [frac, period_index] = reduce(angle_rad);
-    return negate_if_odd(sin_poly(frac), period_index);
+    auto [rad, period_index] = reduce(angle_rad);
+    return negate_if_odd(sin_poly(rad), period_index);
 }
 
 /**
@@ -332,8 +341,8 @@ inline double fast_sin(double angle_rad) {
  * @see sincos
  */
 inline float fast_cos(float angle_rad) {
-    auto [frac, period_index] = reduce(angle_rad);
-    return negate_if_odd(cos_poly(frac), period_index);
+    auto [rad, period_index] = reduce(angle_rad);
+    return negate_if_odd(cos_poly(rad), period_index);
 }
 
 /**
@@ -350,9 +359,9 @@ inline double fast_cos(double angle_rad) {
  * @brief Paired sin/cos (float) from one reduction
  */
 inline damp::pair<float, float> fast_sincos(float angle_rad) {
-    auto [frac, period_index] = reduce(angle_rad);
-    float s = sin_poly(frac);
-    float c = cos_poly(frac);
+    auto [rad, period_index] = reduce(angle_rad);
+    float s = sin_poly(rad);
+    float c = cos_poly(rad);
     // Branch kept: a two-value asm flip made GCC 14 add three VMOVs to the polynomials (+8 M7 cycles)
     if ((period_index & 1) != 0) {
         s = -s;
@@ -378,27 +387,23 @@ inline damp::pair<double, double> fast_sincos(double angle_rad) {
 /**
  * @brief Arcsine, x in [-1, 1] → [-pi/2, pi/2] (float; clamped)
  *
- * Odd: |x| ≤ 0.5 uses x·P(x²) (relative error ≤ 4e-7, asin(0) = 0); above it
- * pi/2 − √(1−x)·P(x).
+ * Odd: |x| ≤ 0.5 uses x + x³·Q(x²), so asin(0) = 0 and tiny x return x; above it
+ * asin|x| = π/2 − 2√z·(1 + z·Q(z)) with z = (1 − |x|)/2 ≤ 0.25, the same polynomial, as the double kernel.
  *
- * @see "Approximations for Digital Computers" (Hastings, 1955)
- * @see "Handbook of Mathematical Functions" (Abramowitz & Stegun, 1964), §4.4.45
+ * @see "Software Manual for the Elementary Functions" (Cody & Waite, 1980), Ch. 10
  */
 inline float fast_asin(float x) {
-    bool negate = false;
-    if (x < 0.0f) {
-        x = -x;
-        negate = true;
+    const float ax = damp::min(__builtin_fabsf(x), 1.0f);
+    float       u = ax * ax;
+    float       s = ax;
+    float       head = ax; // asin|x| = head + s·u·Q(u)
+    if (ax > 0.5f) {
+        u = (1.0f - ax) * 0.5f;
+        s = -2.0f * fast_sqrt(u);
+        head = assoc_barrier((damp::numbers::pi_v<float> / 2.0f) + s);
     }
-    float result = 0.0f;
-    if (x <= 0.5f) {
-        result = x * estrin_eval(x * x, detail::asin_small_coeffs_f);
-    } else {
-        x = damp::min(x, 1.0f);
-        float p = estrin_eval(x, detail::asin_coeffs_f);
-        result = (damp::numbers::pi_v<float> / 2.0f) - (fast_sqrt(1.0f - x) * p);
-    }
-    return negate ? -result : result;
+    const float tail = assoc_barrier(s * u) * estrin_eval(u, asin_q_coeffs_f);
+    return __builtin_copysignf(assoc_barrier(head + tail), x);
 }
 
 /**
@@ -411,7 +416,7 @@ inline float fast_acos(float x) {
         negate = true;
     }
     x = damp::min(x, 1.0f);
-    float p = estrin_eval(x, detail::asin_coeffs_f);
+    float p = estrin_eval(x, detail::acos_coeffs_f);
     float result = fast_sqrt(1.0f - x) * p;
     return negate ? (damp::numbers::pi_v<float> - result) : result;
 }
@@ -572,7 +577,7 @@ inline double fast_atan2(double y, double x) {
 }
 
 /**
- * @brief Cody–Waite reduction of x (radians) to {frac, period_index} (float)
+ * @brief Cody–Waite reduction of x (radians) to {rad, period_index} (float)
  *
  * Three π words. PI_HI (8 significant bits) and PI_MID (7) make n·PI_HI and n·PI_MID
  * exact for |n| < 2¹⁶, and both subtractions are exact: x − n·PI_HI − n·PI_MID is a
@@ -585,22 +590,22 @@ inline double fast_atan2(double y, double x) {
  * cannot saturate there) and takes the period index from that integer.
  *
  * Past 2²¹ half-turns ulp(x) is of order 1 rad and the angle has no fractional digits
- * left: the result is a multiple of π (frac 0) with n's parity, so sin and cos stay in
- * [−1, 1]. NaN and ±Inf return frac = x, so the polynomials give NaN.
+ * left: the result is a multiple of π (rad 0) with n's parity, so sin and cos stay in
+ * [−1, 1]. NaN and ±Inf return rad = x, so the polynomials give NaN.
  *
  * @see "Software Manual for the Elementary Functions" (Cody & Waite, 1980), Ch. 8
  */
-inline Reduced<float> reduce(float x) {
+inline ReducedAngle reduce(float x) {
     constexpr float    inv_pi = damp::numbers::inv_pi_v<float>;
     constexpr uint32_t cold_bits = 0x4ac90fd8U; // smallest |x| with fl(|x|·(1/π)) rounding to 2²¹
     const uint32_t     abs_bits = opaque_bits(damp::bit_cast<uint32_t>(x) & 0x7fffffffU);
     if (abs_bits >= cold_bits) [[unlikely]] {
         if (abs_bits >= 0x7f800000U) {
-            return {.frac = x, .period_index = 0}; // NaN, ±Inf
+            return {.rad = x, .period_index = 0}; // NaN, ±Inf
         }
         const float n = fast_nearbyint(x * inv_pi);
         const float parity = n - (2.0f * fast_nearbyint(n * 0.5f));
-        return {.frac = 0.0f, .period_index = (parity != 0.0f) ? 1 : 0};
+        return {.rad = 0.0f, .period_index = (parity != 0.0f) ? 1 : 0};
     }
 #if defined(__arm__) && defined(__ARM_FP)
     float q = x * inv_pi;
@@ -618,7 +623,7 @@ inline Reduced<float> reduce(float x) {
     const float     r_hi = assoc_barrier(x - assoc_barrier(n * PI_HI));
     const float     r_mid = assoc_barrier(r_hi - assoc_barrier(n * PI_MID));
     const float     r = assoc_barrier(r_mid - assoc_barrier(n * PI_LO));
-    return {.frac = r * inv_pi, .period_index = period_index};
+    return {.rad = r, .period_index = period_index};
 }
 
 /**
@@ -638,7 +643,7 @@ inline double pi_remainder(double x, double n) {
  *
  * Out of line, so the hot path saves no registers for it.
  */
-[[gnu::noinline, gnu::cold]] inline Reduced<double> reduce_cold(double x) {
+[[gnu::noinline, gnu::cold]] inline ReducedHalfTurns reduce_cold(double x) {
     if (!isfinite(x)) {
         return {.frac = x, .period_index = 0}; // NaN, ±Inf: the polynomials give NaN
     }
@@ -663,7 +668,7 @@ inline double pi_remainder(double x, double n) {
  *
  * @see "Software Manual for the Elementary Functions" (Cody & Waite, 1980), Ch. 8
  */
-inline Reduced<double> reduce(double x) {
+inline ReducedHalfTurns reduce(double x) {
     constexpr uint32_t cold_high = 0x41e921fbU; // high word of 2³⁰·π
     const uint32_t     abs_high = opaque_bits(static_cast<uint32_t>(damp::bit_cast<uint64_t>(x) >> 32U) & 0x7fffffffU);
     if (abs_high >= cold_high) [[unlikely]] {
@@ -684,32 +689,33 @@ inline Reduced<double> reduce(double x) {
 }
 
 /**
- * @brief sin(π·frac) (float and double), |frac| ≤ 0.5
+ * @brief sin(rad), |rad| ≤ π/2 (float)
  *
- * Float: Estrin in u = frac², (c₀ + c₁u) + u²·(c₂ + c₃u), a short dependency chain whose sums at the
- * result's size are the first and the last; double: Horner in u. Every sum is fenced (estrin_eval,
- * horner_strided), so each compiler and flag set evaluates the same order and returns the same bits
- * wherever it fuses the same multiply-adds.
+ * rad plus a small rad³ term, so a small angle keeps its own digits and the last sum is the one
+ * rounding at the result's size. Every sum is fenced (estrin_eval), so each compiler and flag set
+ * evaluates the same order and returns the same bits wherever it fuses the same multiply-adds.
  */
-template<typename T>
-inline T sin_poly(T frac) {
-    const T u = assoc_barrier(frac * frac);
-    if constexpr (damp::is_same_v<T, float>) {
-        return frac * estrin_eval(u, sin_coeffs_f);
-    } else {
-        return frac * horner_strided(u, sin_coeffs_d);
-    }
+inline float sin_poly(float rad) {
+    const float u = assoc_barrier(rad * rad);
+    return assoc_barrier(rad + (assoc_barrier(rad * u) * estrin_eval(u, sin_coeffs_f)));
 }
 
-/** @brief cos(π·frac) (float and double), |frac| ≤ 0.5, in @ref sin_poly's order */
-template<typename T>
-inline T cos_poly(T frac) {
-    const T u = assoc_barrier(frac * frac);
-    if constexpr (damp::is_same_v<T, float>) {
-        return estrin_eval(u, cos_coeffs_f);
-    } else {
-        return horner_strided(u, cos_coeffs_d);
-    }
+/** @brief sin(π·frac), |frac| ≤ 0.5 (double): Horner in frac², every sum fenced */
+inline double sin_poly(double frac) {
+    const double u = assoc_barrier(frac * frac);
+    return frac * horner_strided(u, sin_coeffs_d);
+}
+
+/** @brief cos(rad), |rad| ≤ π/2 (float), fenced as @ref sin_poly */
+inline float cos_poly(float rad) {
+    const float u = assoc_barrier(rad * rad);
+    return assoc_barrier(1.0f + (u * estrin_eval(u, cos_coeffs_f)));
+}
+
+/** @brief cos(π·frac), |frac| ≤ 0.5 (double): Horner in frac², every sum fenced */
+inline double cos_poly(double frac) {
+    const double u = assoc_barrier(frac * frac);
+    return horner_strided(u, cos_coeffs_d);
 }
 
 /** @brief Terms left before level K of an N-term Estrin evaluation: ⌈N / 2ᴷ⌉ */

@@ -110,6 +110,7 @@ and [known limitations](docs/known_limitations.md)).
 - The estimate fence check counts a tick's fences, so one that runs two fenced updates no longer passes with one of them gone (#610).
 - `constexpr` designs with an `OutputDelay` or a `CustomDisturbance` and `design::mhe` need fewer compile-time operations, up to 17% fewer for an MPC with both, with bit-identical results (#438).
 - The configuration page compares the fast trig's accuracy, size, and estimated cycles with CMSIS-DSP, SLEEF, and CORE-MATH ([#488](https://github.com/Wetmelon/damp/issues/488)).
+- `DAMP_MATH_BACKEND_DAMP`'s `float` sin is within 1.4e-7, six times closer than before, and keeps a small angle's digits; cos and asin are closer too, and no slower but for 2 cycles of sin on a Cortex-M4F ([#668](https://github.com/Wetmelon/damp/issues/668)).
 
 ### Fixed
 
