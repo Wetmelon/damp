@@ -413,8 +413,8 @@ TEST_SUITE("Sensor Fusion Filters") {
 
         auto P = filter.covariance();
         P(0, 0) = nan;
-        filter.set_covariance(P);
-        CHECK_FALSE(filter.valid());
+        CHECK_FALSE(filter.set_covariance(P)); // refused, nothing changed
+        CHECK(filter.valid());
     }
 
     TEST_CASE("ESKFOrientationFilter uses the full accel R block") {

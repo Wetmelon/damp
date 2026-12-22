@@ -921,12 +921,13 @@ struct ConstantKalman {
  * | predict(u, Φ), predict(u, Φ, Q), predict(u, Φ, B, Q) | the same with this period's own transition, dense or a PatternMatrix, noise, and input matrix, for a linear model that changes at run time |
  * | update(y), update(y, gate) | corrects with the model's own reading, with its C, D, and R; with a gate, rejects one whose NIS passes it |
  * | update(y, C, R), update(y, C, D, R) | corrects with another reading, y = C·x + v or C·x + D·u + v, C dense or a PatternMatrix; an InnovationGate may follow R |
- * | step(y, u) | one tick: predicts with the input applied over the last period, updates with the model's own reading, and returns the estimate |
+ * | step(y, u), step(y, u, gate) | one tick: predicts with the input applied over the last period, updates with the model's own reading, behind a gate or not, and returns the estimate |
  * | state(), state_estimate(), disturbance_estimate() | the estimate of every state, of the model's states, and of the disturbance |
  * | covariance(), covariance_factor() | the error covariance P, and its triangular factor S, P = S·Sᵀ |
  * | innovation(), nis(), log_likelihood(), last_status() | the last reading's innovation, its NIS and log-likelihood, and whether it was taken, refused, or rejected |
- * | model(), process_noise_covariance(), measurement_noise_covariance(), set_process_noise(Q) | the discrete model, Q, and R; Q replaced at run time |
- * | set_state(x), reset(), reset(x0, P0) | the estimate overwritten; a return to the design's start, x̂₀ and P₀ (its InitialEstimate and InitialCovariance, else 0 and P∞); a restart from an estimate and its covariance |
+ * | model(), sample_time(), process_noise_covariance(), measurement_noise_covariance(), set_process_noise(Q) | the discrete model, its Ts, Q, and R; Q replaced at run time |
+ * | set_state(x), reset(x0), reset(x0, P0) | the estimate overwritten; a restart from an estimate, with the start's P₀ or a covariance of its own. Each returns false, with nothing changed, for a value that is not finite or not a covariance |
+ * | reset() | a return to the design's start, x̂₀ and P₀ (its InitialEstimate and InitialCovariance, else 0 and P∞) |
  * | operating_point(), set_operating_point(op) | the plant's point the filter runs about, and the point moved with the estimate kept |
  * | limits(), set_limits(lim) | the box the disturbance estimate is clamped into after each update (design::ObserverLimits), from the design's DisturbanceLimits, moved at run time |
  * | valid() | whether the filter runs: its design succeeded, or its model and noise are usable |
@@ -1063,7 +1064,7 @@ private:
     /** @brief Which reading an update takes: the model's own, whose innovation innovation() reads, or another with its C and R. */
     enum class Reading : uint8_t {
         other, ///< A reading with its own C and R: its innovation is not kept
-        own,   ///< The model's own reading: its innovation is kept for innovation() when taken
+        own,   ///< The model's own reading: its innovation is kept for innovation(), unless refused
     };
 
     // ---- members ------------------------------------------------------------------------
@@ -1071,7 +1072,7 @@ private:
     [[no_unique_address]] Store::Model         sys_{};                         ///< The filter's model
     ColVec<NX, T>                              x_{Start::estimate()};          ///< Estimate as stored: a deviation from the operating point about one
     ColVec<NU, T>                              u_prev_{initial_input()};       ///< The input the plant holds, for the feedthrough
-    ColVec<NY, T>                              innov_{};                       ///< The innovation of the last update(y) taken, the model's own reading
+    ColVec<NY, T>                              innov_{};                       ///< The innovation of the last update(y) taken or rejected, the model's own reading
     Matrix<NX, NX, T>                          S_{Start::factor()};            ///< Lower-triangular factor of the error covariance, P = S Sᵀ
     [[no_unique_address]] Store::ProcessNoise  Q_{};                           ///< Process noise covariance
     [[no_unique_address]] Store::ReadingNoise  R_{};                           ///< Measurement noise covariance of the model's own reading
@@ -1080,7 +1081,7 @@ private:
     detail::InnovationFit<T>                   fit_{};                         ///< The NIS and the spread of the last reading taken or rejected
     UpdateStatus                               last_status_{UpdateStatus::ok}; ///< What the last measurement update did
     bool                                       model_valid_{Store::constant};  ///< Built from a successful design, or a discrete model whose noise factors; a constant store does not compile otherwise
-    bool                                       covariance_valid_{true};        ///< P₀, at construction or the last reset(x0, P0), factored
+    bool                                       covariance_valid_{true};        ///< P₀, at construction or a reset since, factored
     [[no_unique_address]] Point                point_{};                       ///< The operating point the deviations are about (a design that took one)
     [[no_unique_address]] Box                  box_{};                         ///< The box on d̂ (a dense filter with disturbance states; unbounded until a design or set_limits gives one)
     [[no_unique_address]] Start                start_{};                       ///< x̂₀ and P₀'s factor, which reset() returns to (members; constants of the type on a constant store)
@@ -1217,7 +1218,7 @@ public:
      * predict. A filter that is not valid() changes nothing.
      *
      * The input is not tested: one that is not finite makes the estimate not finite, and every reading after it is
-     * refused until a `reset(x0, P0)`. Check it first, with damp::isfinite, where it can be.
+     * refused until a reset. Check it first, with damp::isfinite, where it can be.
      */
     constexpr void predict(const ColVec<NU, T>& u) {
         if (!valid()) {
@@ -1430,6 +1431,23 @@ public:
         return state();
     }
 
+    /**
+     * @brief Runs one tick with the reading behind a gate: predicts with the last input, then corrects with the
+     *        model's own reading unless its NIS passes the gate's threshold.
+     *
+     * When the gate rejects the reading the prediction stands, and `last_status()` is `rejected`.
+     *
+     * @param y    The reading taken now.
+     * @param u    The input applied over the period before it.
+     * @param gate The largest NIS taken, a χ² quantile for NY degrees of freedom, as `update(y, gate)` takes it.
+     * @return The estimate, as `state()` gives it.
+     */
+    constexpr Estimate step(const ColVec<NY, T>& y, const ColVec<NU, T>& u, const InnovationGate<T>& gate) {
+        predict(u);
+        update(y, gate);
+        return state();
+    }
+
     // ---- state --------------------------------------------------------------------------
 
     /**
@@ -1470,8 +1488,18 @@ public:
      * @brief Overwrites the estimate, as `state()` reports it, with the covariance and the last input kept.
      *
      * Use it between updates to clamp the estimate to a physical bound or to wrap an angle.
+     *
+     * @param x_new The estimate, as `state()` reports it.
+     * @return True when it is in force. False, with nothing changed, for an entry that is not finite.
      */
-    constexpr void set_state(const ColVec<NX, T>& x_new) { x_ = stored(x_new); }
+    [[nodiscard]] constexpr bool set_state(const ColVec<NX, T>& x_new) {
+        const ColVec<NX, T> x = stored(x_new);
+        if (!detail::entries_finite(x)) {
+            return false;
+        }
+        x_ = x;
+        return true;
+    }
 
     /**
      * @brief Returns the filter to its start: the estimate to x̂₀ and the covariance to P₀, with the noise kept.
@@ -1483,31 +1511,50 @@ public:
     constexpr void reset() {
         x_ = start_.x0;
         S_ = start_.S0;
-        covariance_valid_ = start_.valid; // a constant store's is true, the design's P₀ checked: valid again after a reset(x0, P0) with a bad one
-        u_prev_ = start_input();
-        innov_ = ColVec<NY, T>{};
-        last_status_ = UpdateStatus::ok;
-        fit_ = detail::InnovationFit<T>{};
+        covariance_valid_ = start_.valid; // a constant store's is true, the design's P₀ checked
+        forget();
+    }
+
+    /**
+     * @brief Restarts the filter from an estimate, with the covariance `reset()` returns to.
+     *
+     * That P₀ is the design's InitialCovariance, else its steady-state P, or the one the filter was built with.
+     * What is forgotten and what is kept are as in `reset(x0, P0)`.
+     *
+     * @param x0 The estimate, as `state()` reports it.
+     * @return True when the filter restarted. False, with nothing changed, for an x0 with an entry that is not
+     *         finite, and on a filter built with a P0 that is not a covariance: give it one, `reset(x0, P0)`.
+     */
+    [[nodiscard]] constexpr bool reset(const ColVec<NX, T>& x0) {
+        if (!start_.valid || !set_state(x0)) {
+            return false;
+        }
+        S_ = start_.S0;
+        covariance_valid_ = true;
+        forget();
+        return true;
     }
 
     /**
      * @brief Restarts the filter from an estimate and its covariance, with the noise and the start kept.
      *
      * The last input, the innovation, and the last status are forgotten. A later reset() returns to the
-     * design's start, not to these. A covariance that is not positive
-     * semidefinite and finite does not compile when constant-evaluated. At run time the covariance becomes
-     * the identity, and `valid()` is false until a reset with a good one.
+     * design's start, not to these. A filter that was not `valid()` for the P0 it was built with is valid after it.
      *
      * @param x0 The estimate, as `state()` reports it.
      * @param P0 Its covariance, positive semidefinite; it may be singular.
+     * @return True when the filter restarted. False, with nothing changed, for an x0 with an entry that is not
+     *         finite, and for a P0 that is not symmetric, positive semidefinite, and finite.
      */
-    constexpr void reset(const ColVec<NX, T>& x0, const Matrix<NX, NX, T>& P0) {
-        x_ = stored(x0);
-        start_covariance(P0);
-        u_prev_ = start_input();
-        innov_ = ColVec<NY, T>{};
-        last_status_ = UpdateStatus::ok;
-        fit_ = detail::InnovationFit<T>{};
+    [[nodiscard]] constexpr bool reset(const ColVec<NX, T>& x0, const Matrix<NX, NX, T>& P0) {
+        Matrix<NX, NX, T> factor{};
+        if (!detail::factor_covariance(P0, factor) || !set_state(x0)) {
+            return false;
+        }
+        S_ = factor;
+        covariance_valid_ = true;
+        forget();
+        return true;
     }
 
     // ---- covariance and status ----------------------------------------------------------
@@ -1533,9 +1580,10 @@ public:
     [[nodiscard]] constexpr T log_likelihood() const { return fit_.log_likelihood(); }
 
     /**
-     * @brief Returns the innovation y − C·x̂ − D·u of the last `update(y)` that was taken.
+     * @brief Returns the innovation y − C·x̂ − D·u of the last `update(y)` taken or rejected.
      *
-     * It is 0 before the first. A refused reading leaves it as it was, and so does a reading with a C of its own.
+     * It is 0 before the first. A reading its gate rejects leaves its own here, the one that failed. A refused
+     * reading leaves it as it was, and so does a reading with a C of its own.
      */
     [[nodiscard]] constexpr const ColVec<NY, T>& innovation() const { return innov_; }
 
@@ -1557,6 +1605,9 @@ public:
     [[nodiscard]] constexpr const StateSpace<NX, NU, NY, T, NW, NV>& model() const {
         return Store::model_of(sys_);
     }
+
+    /** @brief Returns the model's sample time [s], the period of a `predict(u)`. */
+    [[nodiscard]] constexpr T sample_time() const { return model().Ts; }
 
     /** @brief Returns the covariance Q of the process noise per step, on the inputs of G. */
     [[nodiscard]] constexpr const Matrix<NW, NW, T>& process_noise_covariance() const {
@@ -1691,6 +1742,14 @@ private:
         return damp::as<T>(result.sys);
     }
 
+    /** @brief Forgets the last input, the innovation, the last status, and the last reading's NIS, as every reset does. */
+    constexpr void forget() {
+        u_prev_ = start_input();
+        innov_ = ColVec<NY, T>{};
+        last_status_ = UpdateStatus::ok;
+        fit_ = detail::InnovationFit<T>{};
+    }
+
     /** @brief The start a constructor just set, x̂₀ and P₀'s factor, held for reset() on members (constants of the type on a constant store). */
     constexpr void hold_start() { start_.hold(x_, S_, covariance_valid_); }
 
@@ -1729,7 +1788,7 @@ private:
     template<typename U>
     constexpr void start_covariance(const Matrix<NX, NX, U>& P) {
         Matrix<NX, NX, U> factor{};
-        covariance_valid_ = detail::symmetric_finite(P) && detail::semidefinite_factor(P, factor);
+        covariance_valid_ = detail::factor_covariance(P, factor);
         if (!covariance_valid_) {
             factor = detail::covariance_factor_or_identity(P); // the identity at run time; a refusal when constant-evaluated
         }
@@ -1882,7 +1941,7 @@ private:
      *        @p innovation(x̂), C dense or on its pattern and the reading's noise factor, on one
      *        stored x̂ (detail::correct_estimate): every update of the filter runs through here
      *
-     * @tparam Which The reading: the model's own keeps its innovation for innovation() when taken
+     * @tparam Which The reading: the model's own keeps its innovation for innovation(), unless refused
      */
     template<Reading Which, typename Innovation, typename CMatrix, size_t NYS, typename Gate>
     constexpr UpdateStatus on_estimate(Innovation innovation, const CMatrix& C, const detail::ReadingNoiseFactor<NYS, T>& noise, const Gate& gate) {
@@ -1890,8 +1949,8 @@ private:
             const ColVec<NYS, T> nu = innovation(xhat);
             const UpdateStatus   status = detail::sqrt_measurement_update(S_, xhat, nu, C, noise, fit_, gate);
             if constexpr (Which == Reading::own) {
-                if (status == UpdateStatus::ok) {
-                    innov_ = nu; // a refused or rejected reading leaves the last one
+                if (status != UpdateStatus::refused) {
+                    innov_ = nu; // a rejected reading's too, as its NIS; a refused one leaves the last
                 }
             }
             return status;

@@ -1043,24 +1043,40 @@ public:
         return damp::heading(x_.q, frame_, body_axis);
     }
 
-    /** @brief Overwrites the state. The covariance stays. */
-    constexpr void set_state(const InsState<T>& x) { x_ = x; }
+    /**
+     * @brief Overwrites the state. The covariance stays.
+     *
+     * @param x The state.
+     * @return True when it is in force. False, with nothing changed, for an entry that is not finite and for an
+     *         orientation of norm 0.
+     */
+    [[nodiscard]] constexpr bool set_state(const InsState<T>& x) {
+        if (!usable(x)) {
+            return false;
+        }
+        x_ = x;
+        return true;
+    }
     /** @brief Changes the navigation frame. The state is not converted to it. */
     constexpr void set_frame(NavFrame frame) { frame_ = frame; }
 
     /**
      * @brief Restarts the navigator from a state and a covariance, and forgets the last status.
      *
-     * The noise, the frame, and the gravity stay. A covariance that is not positive semidefinite and finite
-     * leaves the navigator not valid() until a reset with one that is.
+     * The noise, the frame, and the gravity stay.
      *
      * @param x0 The state.
      * @param P0 Covariance of its error: orientation, velocity, position, gyroscope bias, accelerometer bias.
+     * @return True when the navigator restarted. False, with nothing changed, for an x0 that `set_state` refuses,
+     *         and for a P0 that is not symmetric, positive semidefinite, and finite.
      */
-    constexpr void reset(const InsState<T>& x0, const Matrix<kInsErrorDim, kInsErrorDim, T>& P0) {
+    [[nodiscard]] constexpr bool reset(const InsState<T>& x0, const Matrix<kInsErrorDim, kInsErrorDim, T>& P0) {
+        if (!usable(x0) || !eskf_.reset(ColVec<kInsErrorDim, T>{}, P0)) {
+            return false;
+        }
         x_ = x0;
-        eskf_.reset(ColVec<kInsErrorDim, T>{}, P0);
         last_status_ = UpdateStatus::ok;
+        return true;
     }
 
     // ---- status -------------------------------------------------------------------------
@@ -1075,6 +1091,14 @@ public:
     constexpr UpdateStatus last_status() const { return last_status_; }
 
 private:
+    // ---- state helpers ------------------------------------------------------------------
+
+    /** @brief Whether @p x is a state to run from: every entry finite, and an orientation with a norm. */
+    [[nodiscard]] static constexpr bool usable(const InsState<T>& x) {
+        return damp::finite_positive(x.q.norm_squared()) && detail::entries_finite(x.v) && detail::entries_finite(x.p) && detail::entries_finite(x.b_g)
+            && detail::entries_finite(x.b_a);
+    }
+
     // ---- the tick helpers ---------------------------------------------------------------
 
     /** @brief Keep a reading's outcome for last_status(): refused for an aiding update while not valid() and for an IMU sample that is not finite. */

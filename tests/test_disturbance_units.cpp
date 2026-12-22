@@ -147,8 +147,8 @@ TEST_SUITE("Disturbance units") {
         KalmanFilter         one{kKalman};
         static_assert(std::is_same_v<decltype(two.disturbance_estimate()), ColVec<2>>);
         static_assert(std::is_same_v<decltype(one.disturbance_estimate()), double>);
-        one.set_state(ColVec{0.0, 0.25});
-        two.set_state(ColVec{0.0, 0.0, 0.25, 0.5});
+        REQUIRE(one.set_state(ColVec{0.0, 0.25}));
+        REQUIRE(two.set_state(ColVec{0.0, 0.0, 0.25, 0.5}));
         const auto last = []<size_t N>(const ColVec<N>& d) { return d(N - 1); }; // code over the number of disturbances
         CHECK(last(ColVec{one.disturbance_estimate()}) == 0.25);
         CHECK(last(ColVec{two.disturbance_estimate()}) == 0.5);

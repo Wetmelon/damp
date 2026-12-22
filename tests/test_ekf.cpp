@@ -371,7 +371,7 @@ TEST_SUITE("Extended Kalman Filter") {
         ekf.update(Blind{}, ColVec{1.0}, 0.0);
         CHECK(ekf.last_status() == UpdateStatus::refused);
         CHECK(ekf.state()[0] == 0.0); // the estimate is unchanged
-        ekf.reset(ColVec<2>{}, Matrix<2, 2>::identity());
+        CHECK(ekf.reset(ColVec<2>{}, Matrix<2, 2>::identity()));
         CHECK(ekf.last_status() == UpdateStatus::ok);
     }
 
@@ -394,7 +394,7 @@ TEST_SUITE("Extended Kalman Filter") {
             REQUIRE(ekf.last_status() == UpdateStatus::ok);
             ColVec<2> x = ekf.state();
             x[0] = damp::clamp(x[0], 0.0, 1.0);
-            ekf.set_state(x);
+            CHECK(ekf.set_state(x));
 
             // The clamped estimate is what the second scalar update sees.
             CHECK(ekf.state()[0] <= 1.0 + 1e-12);
@@ -408,11 +408,11 @@ TEST_SUITE("Extended Kalman Filter") {
 
     TEST_CASE("set_state / reset") {
         ExtendedKalmanFilter<Stationary, double> ekf{};
-        ekf.set_state(ColVec{1.5, -2.0});
+        CHECK(ekf.set_state(ColVec{1.5, -2.0}));
         CHECK(ekf.state()[0] == doctest::Approx(1.5));
         CHECK(ekf.state()[1] == doctest::Approx(-2.0));
 
-        ekf.reset(ColVec{0.5, 7.0}, Matrix<2, 2>::identity() * 3.0);
+        CHECK(ekf.reset(ColVec{0.5, 7.0}, Matrix<2, 2>::identity() * 3.0));
         CHECK(ekf.state()[1] == doctest::Approx(7.0));
         CHECK(ekf.covariance()(0, 0) == doctest::Approx(3.0));
         CHECK(ekf.covariance()(1, 1) == doctest::Approx(3.0));
@@ -446,7 +446,7 @@ TEST_SUITE("Extended Kalman Filter") {
         CHECK(ekf.covariance_factor() == S0);
         CHECK(ekf.last_status() == UpdateStatus::ok);
         CHECK(ekf.nis() == T{0});
-        ekf.reset(ColVec<2, T>{}, Matrix<2, 2, T>::identity()); // elsewhere: the start stays
+        CHECK(ekf.reset(ColVec<2, T>{}, Matrix<2, 2, T>::identity())); // elsewhere: the start stays
         run(ekf);
         ekf.reset();
         CHECK(ekf.state() == x0);
@@ -462,7 +462,7 @@ TEST_SUITE("Extended Kalman Filter") {
         //! A P₀ that did not factor: valid after a reset with one that does, and not again after reset().
         ExtendedKalmanFilter<Drift, T> unsure{Drift{}, Ts, noise, x0, Matrix<2, 2, T>{{T{1}, T{2}}, {T{2}, T{1}}}};
         CHECK_FALSE(unsure.valid());
-        unsure.reset(x0, P0);
+        CHECK(unsure.reset(x0, P0));
         CHECK(unsure.valid());
         unsure.reset();
         CHECK_FALSE(unsure.valid());
@@ -492,7 +492,7 @@ TEST_SUITE("Extended Kalman Filter") {
         ExtendedKalmanFilter<ConstantVelocity, double> ekf{ConstantVelocity{}, 0.1, {.Q = Qc}, x0, Matrix{{1.0, 2.0}, {2.0, 1.0}}};
         CHECK_FALSE(ekf.valid());
         CHECK(ekf.covariance()(0, 0) == 1.0);
-        ekf.reset(x0, Matrix<2, 2>::identity());
+        CHECK(ekf.reset(x0, Matrix<2, 2>::identity()));
         CHECK(ekf.valid());
         ekf.predict(kNoInput);
         CHECK(ekf.state()[0] == doctest::Approx(1.2)); // p + v·Ts

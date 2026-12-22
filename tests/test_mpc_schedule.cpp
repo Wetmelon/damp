@@ -411,7 +411,7 @@ TEST_SUITE("Gain-scheduled MPC") {
         constexpr design::KalmanNoise      noise{.Q = 1e-3, .R = 1e-3};
         constexpr design::InputDisturbance load{.walk = 0.1};
         FixedGainObserver                  filter{design::kalman(one, noise, load).template as<T>()};
-        filter.reset(ColVec{T{2}}, ColVec{static_cast<T>(0.5)});
+        REQUIRE(filter.reset(ColVec{T{2}}, ColVec{static_cast<T>(0.5)}));
         filter.anchor(ColVec{T{1}}, ColVec{static_cast<T>(0.5)}); // at rest on the first model under d̂: 0.9·1 + 0.1·(0.5 + 0.5) = 1
         REQUIRE(filter.set_gains(design::kalman(other, noise, load)));
         filter.predict(ColVec{T{1}});
@@ -471,7 +471,7 @@ TEST_SUITE("Gain-scheduled MPC") {
         }
         REQUIRE(law.set_schedule(T{3}));
         CHECK(law.operating_point().x(0) == x3);
-        three.estimator.reset(ColVec{one.state_estimate()(0) + (x1 - x3)}, one.disturbance_estimate());
+        REQUIRE(three.estimator.reset(ColVec{one.state_estimate()(0) + (x1 - x3)}, one.disturbance_estimate()));
         three.back_calculate(one.applied() + (u1 - u3));
         for (int k = 0; k < 15; ++k) {
             const T dy = static_cast<T>(-3.0 + (0.125 * (k % 5)));

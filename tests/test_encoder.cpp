@@ -179,7 +179,7 @@ TEST_SUITE("EncoderTracker") {
         CHECK(from_cfg.position().value() == doctest::Approx(-0.1));
         CHECK(from_cfg.speed() == doctest::Approx(-3.0));
 
-        zeroed.reset(x0);
+        CHECK(zeroed.reset(x0));
         CHECK(zeroed.position().value() == doctest::Approx(0.25));
         CHECK(zeroed.speed() == doctest::Approx(12.5));
     }

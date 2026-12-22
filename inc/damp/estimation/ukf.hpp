@@ -146,8 +146,9 @@ struct UnscentedParams {
  * @par Restart
  * `reset()` returns the filter to the estimate x0 and the covariance P0 it was constructed with, as
  * MATLAB®'s `reset` and the Reset port of Simulink®'s Kalman Filter block do, and forgets the last input,
- * status, and NIS. `reset(x0, P0)` restarts it from another estimate and covariance, and `set_state(x)` moves
- * the estimate alone.
+ * status, and NIS. `reset(x0)` restarts it from another estimate with that P0, `reset(x0, P0)` with another
+ * covariance too, and `set_state(x)` moves the estimate alone. Each returns false, with nothing changed, for a
+ * value that is not finite or a P0 that is not a covariance.
  *
  * @par Refusals
  * An update is refused, with the estimate and the covariance unchanged, for a gate whose threshold is not
@@ -501,8 +502,19 @@ public:
     /** @brief Returns the estimate of the state. */
     [[nodiscard]] constexpr const ColVec<NX, T>& state() const { return x_; }
 
-    /** @brief Overwrites the estimate, to clamp it or to wrap an angle between updates, with the covariance and the last input kept. */
-    constexpr void set_state(const ColVec<NX, T>& x_new) { x_ = x_new; }
+    /**
+     * @brief Overwrites the estimate, to clamp it or to wrap an angle between updates, with the covariance and the last input kept.
+     *
+     * @param x_new The estimate.
+     * @return True when it is in force. False, with nothing changed, for an entry that is not finite.
+     */
+    [[nodiscard]] constexpr bool set_state(const ColVec<NX, T>& x_new) {
+        if (!detail::entries_finite(x_new)) {
+            return false;
+        }
+        x_ = x_new;
+        return true;
+    }
 
     /**
      * @brief Restarts the filter from the estimate and the covariance it was constructed with, and forgets the
@@ -519,20 +531,45 @@ public:
     }
 
     /**
+     * @brief Restarts the filter from an estimate, with the covariance it was constructed with.
+     *
+     * What is forgotten and what is kept are as in `reset(x0, P0)`.
+     *
+     * @param x0 The estimate.
+     * @return True when the filter restarted. False, with nothing changed, for an x0 with an entry that is not
+     *         finite, and on a filter built with a P0 that is not a covariance: give it one, `reset(x0, P0)`.
+     */
+    [[nodiscard]] constexpr bool reset(const ColVec<NX, T>& x0) {
+        if (!start_valid_ || !set_state(x0)) {
+            return false;
+        }
+        S_ = Matrix<NX, NX, T>(S0_);
+        covariance_valid_ = true;
+        forget();
+        return true;
+    }
+
+    /**
      * @brief Restarts the filter from an estimate and its covariance, with the model, the noise, and the sigma
      *        points' parameters kept.
      *
-     * The last input and the last status are forgotten, and the start that `reset()` returns to is kept. A
-     * covariance that is not positive semidefinite and finite does not compile when constant-evaluated. At run time the covariance becomes the identity, and
-     * `valid()` is false until a reset with a good one.
+     * The last input and the last status are forgotten, and the start that `reset()` returns to is kept. A filter
+     * that was not `valid()` for the P0 it was built with, or after a `predict` it refused, is valid after it.
      *
      * @param x0 The estimate.
      * @param P0 Its covariance, positive semidefinite; it may be singular.
+     * @return True when the filter restarted. False, with nothing changed, for an x0 with an entry that is not
+     *         finite, and for a P0 that is not symmetric, positive semidefinite, and finite.
      */
-    constexpr void reset(const ColVec<NX, T>& x0, const Matrix<NX, NX, T>& P0) {
-        x_ = x0;
-        start_covariance(P0);
+    [[nodiscard]] constexpr bool reset(const ColVec<NX, T>& x0, const Matrix<NX, NX, T>& P0) {
+        Matrix<NX, NX, T> S{};
+        if (!detail::factor_covariance(P0, S) || !set_state(x0)) {
+            return false;
+        }
+        S_ = S;
+        covariance_valid_ = true;
         forget();
+        return true;
     }
 
     // ---- covariance and status ----------------------------------------------------------
@@ -603,18 +640,16 @@ public:
 private:
     // ---- construction -------------------------------------------------------------------
 
-    /** @brief S ← the factor of @p P0, and whether it factored: the identity when it does not, which does not compile when constant-evaluated. */
-    constexpr void start_covariance(const Matrix<NX, NX, T>& P0) {
+    /**
+     * @brief The constructor's start: S ← the factor of @p P0, and whether it factored (the identity when it does
+     *        not, which does not compile when constant-evaluated), then the estimate and S held for reset().
+     */
+    constexpr void start_at(const Matrix<NX, NX, T>& P0) {
         Matrix<NX, NX, T> S{};
         covariance_valid_ = detail::start_factor(P0, S);
-        S_ = Matrix<NX, NX, T>(S); // a temporary: a copy into a constinit member is not a constant expression
-    }
-
-    /** @brief The constructor's start: S from @p P0 (start_covariance), then the estimate and S held as the start reset() returns to. */
-    constexpr void start_at(const Matrix<NX, NX, T>& P0) {
-        start_covariance(P0);
+        S_ = Matrix<NX, NX, T>(S); // temporaries: a copy into a constinit member is not a constant expression
         x0_ = ColVec<NX, T>(x_);
-        S0_ = Matrix<NX, NX, T>(S_);
+        S0_ = Matrix<NX, NX, T>(S);
         start_valid_ = covariance_valid_;
     }
 

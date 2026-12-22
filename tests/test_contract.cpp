@@ -334,7 +334,7 @@ static_assert(ErrorTracking<Law<kRepetitive, float>, float> && ReportsCommand<La
 
 // =============================================================================================
 // The estimator side (#152). A recursive filter is a RecursiveEstimator (concepts.hpp):
-// valid(), last_status(), state(), covariance(), predict(u), reset() and reset(x0, P0), its
+// valid(), last_status(), state(), covariance(), predict(u), reset(), reset(x0), and reset(x0, P0), its
 // measurement update returning whether the reading was taken, and built from its design (or its
 // model and the KalmanNoise the designs take). The other estimators are checked on the share of
 // it their shape has, and every design they are built from carries success, status and as<U>().
@@ -644,15 +644,15 @@ TEST_SUITE("Runtime contract") {
         CHECK(imu.last_status() == UpdateStatus::refused);
         CHECK(nav.last_status() == UpdateStatus::refused);
 
-        // Running with an update taken, then made invalid: the next reading is refused, not a stale ok.
+        // Running with an update taken: a covariance that is not one is refused, and the filter runs on (#589).
         constexpr design::AttitudeNoise<double> noise{.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3, .mag_std = 3.0};
         ESKFOrientationFilter<float, 6>         running{design::eskf_marg(noise)};
         running.step(level, Vec3<float>{}, north, 0.01F, gravity, north);
         REQUIRE(running.last_status() == UpdateStatus::ok);
-        running.set_covariance(Matrix<6, 6, float>::identity() * nan);
-        REQUIRE_FALSE(running.valid());
+        CHECK_FALSE(running.set_covariance(Matrix<6, 6, float>::identity() * nan));
+        CHECK(running.valid());
         running.step(level, Vec3<float>{}, north, 0.01F, gravity, north);
-        CHECK(running.last_status() == UpdateStatus::refused);
+        CHECK(running.last_status() == UpdateStatus::ok);
 
         const auto ins = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2});
         Navigator  aided{ins, NavFrame::ENU};
@@ -660,10 +660,10 @@ TEST_SUITE("Runtime contract") {
         REQUIRE(aided.last_status() == UpdateStatus::ok);
         InsState<float> x0{};
         x0.q = Quaternion<float>::identity();
-        aided.reset(x0, Matrix<kInsErrorDim, kInsErrorDim, float>::identity() * nan);
-        REQUIRE_FALSE(aided.valid());
+        CHECK_FALSE(aided.reset(x0, Matrix<kInsErrorDim, kInsErrorDim, float>::identity() * nan));
+        CHECK(aided.valid());
         aided.update_velocity(Vec3<float>{}, Matrix<3, 3, float>::identity());
-        CHECK(aided.last_status() == UpdateStatus::refused);
+        CHECK(aided.last_status() == UpdateStatus::ok);
 
         // A navigator whose error filter runs but whose position R is not a covariance.
         Navigator bad_r{ErrorStateKalmanFilterSpec<kInsErrorDim, float>{.Qc = ins.Qc.as<float>(), .P0 = ins.P0.as<float>()}, Matrix<3, 3, float>::identity() * nan, NavFrame::ENU};

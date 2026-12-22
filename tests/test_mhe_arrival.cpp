@@ -143,7 +143,7 @@ TEST_CASE("mhe with an InputDelay is design::kalman's filter on the same delayed
     //! now, so the delay states stay where they are until an input shifts them.
     const ColVec<4> x0{0.2, 0.1, 1.0, -0.5};
     REQUIRE(est.reset(x0));
-    kf.reset(x0, kf_design.P);
+    CHECK(kf.reset(x0, kf_design.P));
     for (size_t k = 0; k < 8; ++k) {
         CAPTURE(k);
         const ColVec<1> y{0.2 + (0.01 * static_cast<double>(k))};
@@ -399,8 +399,8 @@ TEST_CASE_TEMPLATE("The window grows from the first sample: with no limit active
         KalmanFilter      kf{filter};
         REQUIRE(steady.reset(x0));
         REQUIRE(recursive.reset(x0, P0));
-        observer.reset(x0);
-        kf.reset(x0, P0);
+        CHECK(observer.reset(x0));
+        CHECK(kf.reset(x0, P0));
         const auto model = discretize(kCart, kTs).value();
         ColVec<2>  x_true{0.0, 0.1};
         for (size_t k = 0; k < 24; ++k) {
@@ -998,7 +998,7 @@ TEST_CASE_TEMPLATE("A growing window gives the Kalman filter's estimate from a l
             KalmanFilter                    kf{design::kalman(kCart, kTs, trusted)};
             REQUIRE(est.valid());
             REQUIRE(est.reset(ColVec<2, T>{T{1}, T{0}}, P0));
-            kf.reset(ColVec<2>{1.0, 0.0}, damp::as<double>(P0));
+            CHECK(kf.reset(ColVec<2>{1.0, 0.0}, damp::as<double>(P0)));
             for (size_t k = 0; k < 40; ++k) {
                 CAPTURE(k);
                 const double y = 3.0 + noise(k); // the cart at rest at 3, seeded at 1

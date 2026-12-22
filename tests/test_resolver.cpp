@@ -232,7 +232,7 @@ TEST_SUITE("EncoderTracker on decoded sin/cos") {
     TEST_CASE("float tracker keeps sub-micro-turn resolution ten million turns out") {
         EncoderTracker<float> tracker{design::encoder_tracker({.bandwidth = 1000.0F}, 1e-4F)};
         const auto            start = SplitReal<float>{10'000'000, 0.0F};
-        tracker.reset(start, 0.0F);
+        CHECK(tracker.reset(start, 0.0F));
         // Step 1e-4 turns and hold: the tracker must see the step, not round it away.
         for (int i = 0; i < 20000; ++i) {
             tracker.predict(1e-4F);

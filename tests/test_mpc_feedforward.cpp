@@ -271,7 +271,7 @@ TEST_SUITE("MPC feedforward") {
         for (size_t i = 0; i < 7; ++i) {
             x(i) = a; // at rest at the point: each lag, the input on its way and every reading at a
         }
-        fed.estimator.reset(x);
+        CHECK(fed.estimator.reset(x));
         fed.back_calculate(u_ref);
         double u_prev = a;
         Gap    gap;

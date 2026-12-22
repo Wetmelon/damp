@@ -224,7 +224,7 @@ TEST_SUITE("LQGI") {
                 } else {
                     ctrl.back_calculate(u_req); // the integrator told the request, the filter the clamped input
                     ctrl.predict();
-                    ctrl.estimator.set_state(ctrl.estimator.state() + (ctrl.estimator.model().B * (u - u_req)));
+                    CHECK(ctrl.estimator.set_state(ctrl.estimator.state() + (ctrl.estimator.model().B * (u - u_req))));
                 }
                 x = sys.A * x + sys.B * u;
                 peak = damp::max(peak, x[0]);

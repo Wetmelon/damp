@@ -60,6 +60,7 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
+#include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
@@ -396,19 +397,27 @@ public:
     /** @brief Returns whether the last step took its sample (`ok`) or refused it (`refused`). */
     constexpr UpdateStatus last_status() const { return last_status_; }
 
+    /** @brief Restarts every signal at rest at 0, and forgets the last status. */
+    constexpr void reset() { static_cast<void>(reset(ColVec<NS, T>{})); } // zeros are finite
+
     /**
      * @brief Restarts every signal at rest at `u0`, with its derivatives 0, and forgets the last status.
      *
      * Pass the first sample, to avoid a start-up transient in the regression.
      *
      * @param u0 The signals' values, the measured ones first (0 by default).
+     * @return True when the filter restarted. False, with nothing changed, for an entry that is not finite.
      */
-    constexpr void reset(const ColVec<NS, T>& u0 = ColVec<NS, T>{}) {
+    [[nodiscard]] constexpr bool reset(const ColVec<NS, T>& u0) {
+        if (!detail::all_finite(u0)) {
+            return false;
+        }
         for (size_t i = 0; i < NS; ++i) {
             s_[i] = FilteredSignal<T>{.x = u0[i]};
         }
         prev_ = u0;
         last_status_ = UpdateStatus::ok;
+        return true;
     }
 
 private:

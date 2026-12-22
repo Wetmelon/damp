@@ -19,7 +19,7 @@
  * | FeedbackRuntime          | `update(m)`, `predict()`, `back_calculate(u)` | LQR, LQI, LQG, LQGI, MPC (lifecycle) |
  * | FeedbackLaw              | FeedbackRuntime + `control(y_ref)`, `step(y_ref, m)`, `track(u, y_ref, m)` | LQI, LQGI, LQR/LQG/MPC with TrackedOutputs, LQG/MPC with a disturbance model |
  * | StateEstimator           | `x̂ = step(y, u)`, `state()`       | FixedGainObserver (fixed gain), KalmanFilter (recursive), MHE, ESO |
- * | RecursiveEstimator       | `valid()`, `last_status()`, `predict(u)`, `covariance()`, `reset(x0, P0)` | KalmanFilter, ExtendedKalmanFilter, UnscentedKalmanFilter |
+ * | RecursiveEstimator       | `valid()`, `last_status()`, `predict(u)`, `covariance()`, `reset(x0)`, `reset(x0, P0)` | KalmanFilter, ExtendedKalmanFilter, UnscentedKalmanFilter |
  * | SignalSource             | `u = step()`, `done()`            | Chirp, PRBS, StepTrain, Ramp, MultiSine, SteppedSine, Impulse, Step |
  * | ParameterEstimator       | `parameters()`, `valid()`, `confidence()` | FirstOrderPlantEstimator  |
  *
@@ -161,11 +161,13 @@ template<typename C, typename T>
 concept SisoLaw = SisoController<C, T> && ReadsLimits<C> && SisoTracking<C, T> && ReportsCommand<C, T> && ReportsValidity<C>;
 
 /**
- * @brief An estimator restarted from an estimate and its covariance: reset(x0, P0), the covariance
- *        checked as at construction (valid() false until one that is a covariance)
+ * @brief An estimator restarted from an estimate and its covariance: reset(x0, P0) returns a bool, false with
+ *        nothing changed for an estimate that is not finite or a P₀ that is not a covariance
  */
 template<typename E, size_t NX, typename T>
-concept ResetsEstimate = requires(E e, const ColVec<NX, T>& x0, const Matrix<NX, NX, T>& P0) { e.reset(x0, P0); };
+concept ResetsEstimate = requires(E e, const ColVec<NX, T>& x0, const Matrix<NX, NX, T>& P0) {
+    requires damp::is_same_v<decltype(e.reset(x0, P0)), bool>;
+};
 
 /**
  * @brief The recursive filter contract: KalmanFilter's surface
@@ -173,8 +175,8 @@ concept ResetsEstimate = requires(E e, const ColVec<NX, T>& x0, const Matrix<NX,
  * The filter says whether it runs (valid(): false for a failed design, or a model, noise, or P₀
  * that cannot run, and an invalid filter changes nothing), reports its last update
  * (last_status()), carries its estimate and covariance (state(), covariance()), takes the input
- * applied now in its time update (predict(u)), and restarts with reset(x0, P0), or returns to its
- * start with reset(). Its measurement update returns nothing, and last_status() says
+ * applied now in its time update (predict(u)), and restarts with reset(x0, P0), or reset(x0) with the P₀
+ * of its start, each a bool, or returns to its start with reset(). Its measurement update returns nothing, and last_status() says
  * whether the reading was taken; its shape is the filter's own (update(y) and update(y, C, R) on KalmanFilter, update(h, y, R)
  * with a Measurement h on the EKF and UKF), so tests/test_contract.cpp checks it per filter.
  *
@@ -183,10 +185,11 @@ concept ResetsEstimate = requires(E e, const ColVec<NX, T>& x0, const Matrix<NX,
  * takes the error transition F and the step's dt; tests/test_contract.cpp lists each estimator and its gaps.
  */
 template<typename E, size_t NX, size_t NU, typename T>
-concept RecursiveEstimator = ReportsValidity<E> && ReportsUpdateStatus<E> && ResetsEstimate<E, NX, T> && requires(E e, const E& ce, const ColVec<NU, T>& u) {
+concept RecursiveEstimator = ReportsValidity<E> && ReportsUpdateStatus<E> && ResetsEstimate<E, NX, T> && requires(E e, const E& ce, const ColVec<NX, T>& x0, const ColVec<NU, T>& u) {
     { ce.state() } -> damp::convertible_to<ColVec<NX, T>>;
     { ce.covariance() } -> damp::convertible_to<Matrix<NX, NX, T>>;
     requires damp::is_same_v<decltype(e.predict(u)), void>;
+    requires damp::is_same_v<decltype(e.reset(x0)), bool>;
     e.reset();
 };
 

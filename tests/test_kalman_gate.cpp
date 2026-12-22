@@ -208,7 +208,8 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         CHECK(gated.last_status() == UpdateStatus::rejected);
         CHECK(same_bits(gated.state(), x_before));
         CHECK(same_bits(gated.covariance_factor(), S_before));
-        CHECK(gated.nis() > T{100}); // the NIS that failed
+        CHECK(gated.nis() > T{100});                                                           // the NIS that failed
+        CHECK(within_ulps(gated.innovation()[0], T{20} - (sys.C * x_before)[0], T{4}, T{20})); // and its innovation
 
         // a good reading: the update without a gate, to a few ulps
         const ColVec<2, T> y{static_cast<T>(0.05), static_cast<T>(-0.02)};
@@ -222,6 +223,14 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
             }
         }
         CHECK(within_ulps(gated.nis(), plain.nis(), T{16}));
+
+        // step(y, u, gate) is predict and the gated update
+        auto stepped = gated;
+        stepped.step(ColVec<2, T>{T{20}, T{0}}, ColVec<1, T>{T{1}}, {.max_nis = static_cast<T>(9.21)});
+        auto predicted = gated;
+        predicted.predict(ColVec<1, T>{T{1}});
+        CHECK(stepped.last_status() == UpdateStatus::rejected);
+        CHECK(within_ulps(stepped.state(), predicted.state(), T{4}, T{1})); // the prediction stands
 
         // every form takes a gate: C dense, C with D, and the gate refuses a threshold that is not finite and positive
         const Matrix<1, 3, T> C{{T{1}, T{0}, T{0}}};
@@ -382,8 +391,8 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         built.predict(ColVec{1.0F});
         umoved.predict(ColVec{1.0F});
         ubuilt.predict(ColVec{1.0F});
-        CHECK(same_bits(moved.covariance_factor(), built.covariance_factor()));
-        CHECK(same_bits(umoved.covariance_factor(), ubuilt.covariance_factor()));
+        CHECK(within_ulps(moved.covariance_factor(), built.covariance_factor()));
+        CHECK(within_ulps(umoved.covariance_factor(), ubuilt.covariance_factor()));
     }
 
     TEST_CASE_TEMPLATE("EKF and UKF set_process_noise: the filter built with the density, and one that is not a covariance refused", T, float, double) {

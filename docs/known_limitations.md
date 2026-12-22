@@ -164,7 +164,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - `KalmanFilter::step` returns the state. `last_status()` says whether its update was refused.
   - A filter that is not `valid()` (a failed design, a model with no sample time, or a noise or `P₀` that does not factor) returns the state unchanged.
   - A reading that is not finite is refused with the estimate and the covariance unchanged, as on the fixed-gain filters ([#187](https://github.com/Wetmelon/damp/issues/187)). A NaN in `C` or `R` is refused too.
-  - `KalmanFilter` and a `FixedGainObserver` keep their last innovation for `innovation()`, the fixed-gain one on every store of its `Law`. The EKF, the UKF, and the MHE have none. No filter computes its normalized innovation squared (NIS).
+  - `KalmanFilter` and a `FixedGainObserver` keep the innovation of their last reading taken or rejected for `innovation()`, the fixed-gain one on every store of its `Law`. The EKF, the UKF, and the MHE have none.
 - **Arduino:** you can include Damp's headers before or after `Arduino.h`. After it, code outside Damp still reads `PIDMode::PI` as Arduino's `PI` macro, so name the controller `PIController`. A sketch's `abs()` is then the standard library's, because Damp undefines Arduino's macro.
 - **ESKF and Kalman, large Δt:** the ESKF uses a thin-`H` Joseph update. Some Kalman and ESKF transitions assume a small `Δt`; the headers say where.
 - **IIR sections far below the sample rate, in float:**

@@ -142,7 +142,7 @@ TEST_CASE("example: tank-level estimator that cannot report a negative level") {
     const auto kf_design = design::kalman(tank_noise, design::KalmanNoise{.Q = Q, .R = R});
     REQUIRE(kf_design.success);
     KalmanFilter<ObserverShape{.nx = 1, .nu = 1, .ny = 1}, double> kf{kf_design};
-    kf.set_state(ColVec{0.5});
+    CHECK(kf.set_state(ColVec{0.5}));
 
     // 5. Run: truth drains from 0.5 toward empty; each tick both estimators
     //    receive the same noisy level reading and the same (zero) inflow.

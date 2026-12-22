@@ -500,7 +500,7 @@ void check_estimate_at_rest(Estimator& est) {
         CHECK(within_ulps(detail::Access::at_command(est), ColVec<2, T>{}, T{8}, T{1})); // the deviation, inside
     }
     const ColVec<2, T> clamped{static_cast<T>(0.6), static_cast<T>(0.1)};
-    est.set_state(clamped);
+    CHECK(est.set_state(clamped));
     CHECK(within_ulps(est.state(), clamped, T{8}, T{1}));
     CHECK(within_ulps(est.state_estimate(), clamped, T{8}, T{1}));
     CHECK(within_ulps(detail::Access::at_command(est), ColVec<2, T>(clamped - p.x), T{8}, T{1}));
@@ -583,8 +583,8 @@ void check_first_reading(About& about, Plain& plain) {
         about.update(ColVec<1, T>(dy + p.y));
         plain.update(dy);
         CHECK(within_ulps(about.state_estimate(), ColVec<2, T>(plain.state_estimate() + p.x), T{32}, T{1}));
-        about.reset(ColVec<2, T>(p.x)); // the estimate at the point, the input held the point's
-        plain.reset(ColVec<2, T>{});
+        CHECK(about.reset(ColVec<2, T>(p.x))); // the estimate at the point, the input held the point's
+        CHECK(plain.reset(ColVec<2, T>{}));
     }
 }
 
@@ -982,7 +982,7 @@ TEST_SUITE("Operating point designs") {
             CHECK(about.set_operating_point(design::OperatingPoint{.x = {-0.25, 0.0}, .u = {-0.5}, .y = {-0.1}}));
             CHECK(within_ulps(about.state_estimate(), estimate, 8.0, 1.0)); // the estimate stays where it is
             CHECK_FALSE(about.set_operating_point(design::OperatingPoint{.x = {runtime_nan(), 0.0}, .u = {-0.5}, .y = {-0.1}}));
-            about.reset(ColVec{0.4, 0.1}, Matrix<2, 2>::identity());
+            CHECK(about.reset(ColVec{0.4, 0.1}, Matrix<2, 2>::identity()));
             CHECK(within_ulps(about.state_estimate(), ColVec{0.4, 0.1}, 8.0, 1.0)); // reset(x0) absolute
         }
         {
@@ -1030,8 +1030,8 @@ TEST_SUITE("Operating point designs") {
         const auto            tick_both = [](auto& moved, auto& there, double r) {
             moved.reset();
             there.reset();
-            moved.estimator.reset(kOther.x);
-            there.estimator.reset(kOther.x);
+            CHECK(moved.estimator.reset(kOther.x));
+            CHECK(there.estimator.reset(kOther.x));
             ColVec<2> dx{0.1, 0.0};
             for (int k = 0; k < 100; ++k) {
                 const ColVec<1> y{(kModel.C * dx)(0) + kOther.y(0)};
@@ -1599,11 +1599,11 @@ TEST_SUITE("Operating point designs") {
             target.anchor(anchored, ColVec{static_cast<T>(1.0)});
             CHECK(within_ulps(anchored.state(), x, T{64}, T{1})); // the anchor moved, the estimate did not
         }
-        anchored.set_state(ColVec{static_cast<T>(0.6), static_cast<T>(0.1), static_cast<T>(-0.4)});
+        CHECK(anchored.set_state(ColVec{static_cast<T>(0.6), static_cast<T>(0.1), static_cast<T>(-0.4)}));
         CHECK(within_ulps(anchored.state_estimate(), ColVec{static_cast<T>(0.6), static_cast<T>(0.1)}, T{64}, T{1}));
         CHECK(within_ulps(anchored.disturbance_estimate(), static_cast<T>(-0.4), T{64}, T{1}));
-        anchored.set_state(1, T{0});
-        anchored.set_state(2, static_cast<T>(0.25));
+        CHECK(anchored.set_state(1, T{0}));
+        CHECK(anchored.set_state(2, static_cast<T>(0.25)));
         CHECK(within_ulps(anchored.state(), ColVec{static_cast<T>(0.6), T{0}, static_cast<T>(0.25)}, T{64}, T{1}));
     }
 
@@ -1625,7 +1625,7 @@ TEST_SUITE("Operating point designs") {
             CHECK(within_ulps(moved.operating_point().y, ColVec{static_cast<T>(0.2)}, T{0}));
             CHECK(moved.set_operating_point(there.operating_point())); // as operating_point() returns it: on the model u_op is in the delay states and y_op in the late reading's, which the ticks below read
             CHECK(within_ulps(moved.operating_point().x, there.operating_point().x, T{0}));
-            moved.reset(there.state());
+            CHECK(moved.reset(there.state()));
             for (int k = 0; k < 40; ++k) {
                 const ColVec<1, T> y{static_cast<T>(-0.1) + (static_cast<T>(0.01) * static_cast<T>(k))};
                 const ColVec<1, T> u{static_cast<T>(-0.5) + (static_cast<T>(0.1) * static_cast<T>(k % 4))};
@@ -1648,7 +1648,7 @@ TEST_SUITE("Operating point designs") {
         CHECK(moved.set_operating_point(kOther.as<T>()));
         CHECK(within_ulps(moved.operating_point().x, there.operating_point().x, T{0}));
         CHECK(within_ulps(moved.operating_point().x, damp::as<T>(kOther.x), T{0})); // the plant's, on the recursive filter too
-        moved.reset(there.state(), there.covariance());                             // reset(x0, P0) absolute, as state() reports it
+        CHECK(moved.reset(there.state(), there.covariance()));                      // reset(x0, P0) absolute, as state() reports it
         for (int k = 0; k < 40; ++k) {
             const ColVec<1, T> y{static_cast<T>(-0.1) + (static_cast<T>(0.01) * static_cast<T>(k))};
             const ColVec<1, T> u{static_cast<T>(-0.5) + (static_cast<T>(0.1) * static_cast<T>(k % 4))};

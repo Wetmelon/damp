@@ -130,7 +130,7 @@ constexpr void hold_gamma_bounds(Filter& ekf) {
     using T = damp::remove_cvref_t<decltype(ekf.state()[0])>;
     auto x = ekf.state();
     x[kGamma] = damp::clamp(x[kGamma], static_cast<T>(kKt / kJMax), static_cast<T>(kKt / kJMin));
-    ekf.set_state(x);
+    static_cast<void>(ekf.set_state(x)); // refused only where an entry is not finite, and the filter's own estimate is
 }
 
 /** @brief The joint's inertia from γ̂, J = K_t/γ̂ [kg·m²] (γ̂ is held positive by hold_gamma_bounds) */
@@ -178,7 +178,9 @@ constexpr void rebase_turns(Filter& ekf, std::uint32_t& origin) {
     constexpr T kMostTurns = static_cast<T>(1048576L); // 2²⁰ turns, which keeps the cast in range: 6.6e6 rad, past float's use
     const T     turns = damp::clamp(damp::floor((x[kTheta] / kTurn) + T{0.5}), -kMostTurns, kMostTurns);
     x[kTheta] -= turns * kTurn;
-    ekf.set_state(x);
+    if (!ekf.set_state(x)) {
+        return; // the frame stays where the estimate does
+    }
     origin += static_cast<std::uint32_t>(static_cast<std::int32_t>(turns)) * static_cast<std::uint32_t>(kCountsPerTurn);
 }
 
