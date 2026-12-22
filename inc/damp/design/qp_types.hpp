@@ -262,7 +262,7 @@ constexpr ColVec<N, T> filled_vector(T value) {
     return out;
 }
 
-/** @brief Scale factor from a constraint range: (max − min) when both finite, else 1 (design::mpc's and design::mhe's QP scaling). */
+/** @brief Scale factor from a constraint range: (max − min) when both finite, else 1 (design::mpc's QP scaling). */
 template<typename T>
 [[nodiscard]] constexpr T scale_from_range(T lo, T hi) {
     constexpr T thresh = damp::numeric_limits<T>::max() / T{4};

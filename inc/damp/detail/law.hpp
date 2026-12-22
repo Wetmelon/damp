@@ -375,8 +375,8 @@ template<const auto& Res, typename T>
     if constexpr (Res.success) { // a failed one has its own message (constant_design_runs)
         static_assert(converted_status<Res, T>() == design::DesignStatus::ok,
                       "Law<kRes, T>: kRes succeeded in its own scalar, and kRes.as<T>() refuses it, DesignStatus::singular: in T an MPC's Hessian does not "
-                      "factor, or an MHE's window factor loses more than half of the digits. Deploy it in the design's scalar, Law<kRes, double>, or design "
-                      "a better conditioned one: an MPC with a larger .Rdu or a shorter horizon, an MHE with noise on every state.");
+                      "factor, or an MHE's arrival weight does not. Deploy it in the design's scalar, Law<kRes, double>, or design "
+                      "a better conditioned one: an MPC with a larger .Rdu or a shorter horizon, an MHE with noise of its own on each of two states that move alike.");
     }
     return true;
 }
