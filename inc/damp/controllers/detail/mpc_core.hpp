@@ -465,6 +465,7 @@ private:
 
     using MeasuredState = damp::conditional_t<estimated, detail::NoMeasuredState, ColVec<NXL, T>>;
     using HeldMap = detail::maybe<kSomeHeld, Matrix<NY, NREF, T>, detail::LqSlot::held_outputs>;
+    using Search = detail::maybe<kInteger, detail::IntegerSearch<NZ1, NI1, NC * NUI, T>, detail::LqSlot::mpc_search>; ///< The branch and bound's room (none without integer inputs)
     using HeldMeasured = detail::maybe<kHeldMeasured, ColVec<NM, T>, detail::LqSlot::held_measured>;
     using ActuatorMove = detail::maybe<(NDU > 0), Bounds<NDU, T>, detail::LqSlot::actuator_rate>; ///< The fallback clamp's box on Δu (none without an ActuatorRateLimits)
     using InvScaleY = detail::maybe<(NZ > 0), ColVec<NY, T>, detail::LqSlot::mpc_output_scales>;  ///< 1/s_y, where a reference is scaled (NZ > 0)
@@ -481,6 +482,7 @@ private:
     Artifacts                            art{};                              ///< The design's QP: its data, scales and the limits in force
     [[no_unique_address]] ActuatorMove   move_{};                            ///< The fallback clamp's box on Δu: the limits' rate times T_s, formed where they are set (NDU > 0)
     QP                                   qp_{};                              ///< The QP's solver, and the rows in the form it takes
+    [[no_unique_address]] Search         search_{};                          ///< The room its branch and bound works in: no value of a tick's is kept (integer inputs)
     [[no_unique_address]] MeasuredState  x_{};                               ///< The last measured state (no storage with an estimator)
     [[no_unique_address]] Target         target_{};                          ///< The maps to the steady-state target (none for a regulator without a disturbance)
     [[no_unique_address]] HeldMap        y_r_{};                             ///< The target's outputs per unit reference (0 < NZ < NY)
@@ -1400,7 +1402,13 @@ private:
                 // The default WarmStartActiveSetSolver caches chol(H) across ticks and
                 // seeds each solve with the previous active set; the artifacts' QP
                 // matrices are constant by construction, so its cache contract holds.
-                const auto qp = qp_.solve(art.H, f, art.A_con, b, art.max_qp_iterations);
+                const auto qp = [&] {
+                    if constexpr (kInteger) {
+                        return qp_.solve(search_, art.H, f, art.A_con, b, art.max_qp_iterations);
+                    } else {
+                        return qp_.solve(art.H, f, art.A_con, b, art.max_qp_iterations);
+                    }
+                }();
                 last_qp_status_ = qp.status;
                 last_iterations_ = qp.iterations;
                 if constexpr (Artifacts::NS > 0) {

@@ -428,6 +428,9 @@ struct CoupledLimits {
  * `QPStatus::MaxIterations`. With none found, it rounds the plan of the QP without the integer
  * condition, or holds the input where a hard output or state limit refuses that plan.
  *
+ * The law holds the room for the search as a member, so `sizeof` counts it: a copy of the QP's rows
+ * and up to two waiting subproblems for each integer move.
+ *
  * On a listed input:
  * - A limit of an `ActuatorLimits` that is not an integer is the next one inside it, and `limits()`
  *   reports that one. An interval with no integer in it is refused (`invalid_parameter`).

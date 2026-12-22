@@ -46,6 +46,7 @@ enum class LqSlot : uint8_t {
     law_period,           ///< StateFeedbackCore's period (a filter's model holds it, or the integrators' step)
     actuator_rate,        ///< A law's move limit (no ActuatorRateLimits): StateFeedbackCore's, the MPC's move box
     mpc_integers,         ///< MPCArtifacts::integer_inputs (no IntegerInputs)
+    mpc_search,           ///< MPC's room for the branch and bound (no IntegerInputs)
     mpc_move_starts,      ///< MPCArtifacts::move_starts (no HoldSteps)
     mpc_preview,          ///< MPCArtifacts::preview (no DisturbancePreview)
     mpc_coupling,         ///< MPCArtifacts::coupling (no CoupledLimits)
