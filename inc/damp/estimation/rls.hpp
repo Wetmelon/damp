@@ -472,7 +472,7 @@ template<EstimateParts Parts = EstimateParts::box, Checked C = Checked::at_run_t
  * | limits(), set_limits(lim) | the box θ is projected into (design::RLSLimits), on a real scalar; move it |
  * | forgetting_factor(), sample_time() | λ, the weight an update gives the past; the design's Ts [s] |
  * | valid(), last_status() | whether the design runs; whether the last update was taken or refused |
- * | reset(), reset(θ₀) | back to the design's θ₀, or to another, with P = p₀·I |
+ * | reset(), reset(θ₀) | back to the design's θ₀, or to another, with P = p₀·I: false, nothing changed, for a θ₀ that is not finite |
  *
  * @tparam NP    Number of parameters
  * @tparam T     Scalar type: float, double, or a complex one, which projects nothing
@@ -560,12 +560,23 @@ public:
     }
 
     /** @brief Restarts from the design's θ₀ and the prior covariance p₀·I. */
-    constexpr void reset() { reset(k_->theta0); }
+    constexpr void reset() { restart(k_->theta0); }
 
-    /** @brief Restarts from @p theta0, projected into the box, and the prior covariance p₀·I. */
-    constexpr void reset(const ColVec<NP, T>& theta0) {
-        state_ = RLSState<NP, T>{.theta = projected(theta0), .covariance = prior_root(k_->gains.p0)};
-        last_status_ = UpdateStatus::ok;
+    /**
+     * @brief Restarts from @p theta0, projected into the box, and the prior covariance p₀·I.
+     *
+     * A later reset() returns to the design's θ₀, not to this one.
+     *
+     * @param theta0 The parameters to start from.
+     * @return True when it was taken. False, with nothing changed, for an entry that is not finite, which the
+     *         projection would otherwise turn into a limit.
+     */
+    [[nodiscard]] constexpr bool reset(const ColVec<NP, T>& theta0) {
+        if (!mat::all_of(theta0, [](const T& v) { return detail::finite_scalar(v); })) {
+            return false;
+        }
+        restart(theta0);
+        return true;
     }
 
     /** @brief Returns the memory τ and prior p₀ in force. */
@@ -670,6 +681,12 @@ private:
         }
         const scalar_type tr_max = static_cast<scalar_type>(NP) * k_->gains.p0;
         S *= static_cast<T>(damp::sqrt(((tr * k_->inv_lambda) > tr_max) ? (tr_max / tr) : k_->inv_lambda)); // 1/λ, formed where λ was set
+    }
+
+    /** @brief θ at @p theta0, projected into the box, and P at the prior. */
+    constexpr void restart(const ColVec<NP, T>& theta0) {
+        state_ = RLSState<NP, T>{.theta = projected(theta0), .covariance = prior_root(k_->gains.p0)};
+        last_status_ = UpdateStatus::ok;
     }
 
     /** @brief @p theta projected into the box (a complex estimate is not). */
