@@ -330,7 +330,7 @@ TEST_CASE_TEMPLATE("solve_qp meets a row through a heavily weighted slack", T, f
 }
 
 TEST_CASE_TEMPLATE("the factors of the active normals hold them through adds and drops", T, float, double) {
-    //! Q·[R; 0] is the set of active normals and Q is orthogonal after every change: the solver
+    //! QᵀR is the set of active normals and the rows of Q are orthonormal after every change: the solver
     //! reads the dependence test, the minimizer on the active face and its multipliers from them.
     constexpr size_t   NV = 5;
     unsigned long long s = 99;
@@ -348,14 +348,13 @@ TEST_CASE_TEMPLATE("the factors of the active normals hold them through adds and
     const T tol = T{16} * static_cast<T>(NV) * eps<T>(); // of vectors of length about 1
 
     damp::detail::ActiveNormals<NV, NV, T> normals{};
-    normals.start();
-    damp::array<ColVec<NV, T>, NV> held{}; // the active normals, in the factor's order
-    const auto                     check = [&] {
-        for (size_t i = 0; i < NV; ++i) {
-            for (size_t j = 0; j < NV; ++j) {
+    damp::array<ColVec<NV, T>, NV>         held{}; // the active normals, in the factor's order
+    const auto                             check = [&] {
+        for (size_t i = 0; i < normals.k; ++i) {
+            for (size_t j = 0; j < normals.k; ++j) {
                 T dot{0};
                 for (size_t r = 0; r < NV; ++r) {
-                    dot += normals.Q(r, i) * normals.Q(r, j);
+                    dot += normals.Q(i, r) * normals.Q(j, r);
                 }
                 CHECK(damp::abs(dot - ((i == j) ? T{1} : T{0})) <= tol);
             }
@@ -364,7 +363,7 @@ TEST_CASE_TEMPLATE("the factors of the active normals hold them through adds and
             for (size_t r = 0; r < NV; ++r) {
                 T entry{0};
                 for (size_t j = 0; j <= a; ++j) {
-                    entry += normals.Q(r, j) * normals.R(j, a);
+                    entry += normals.Q(j, r) * normals.R(j, a);
                 }
                 CHECK(damp::abs(entry - held[a](r)) <= tol * T{4});
             }
@@ -372,10 +371,10 @@ TEST_CASE_TEMPLATE("the factors of the active normals hold them through adds and
     };
     const auto add = [&](const ColVec<NV, T>& v) {
         held[normals.k] = v;
-        const ColVec<NV, T> c = normals.rotate(v);
-        normals.append(c, normals.free_norm_sq(c));
+        const auto split = normals.split(v);
+        normals.append(split, dot(split.free, split.free));
     };
-    const auto drop = [&](size_t a, ColVec<NV, T>& candidate) {
+    const auto drop = [&](size_t a, auto& candidate) {
         for (size_t i = a; i + 1 < normals.k; ++i) {
             held[i] = held[i + 1];
         }
@@ -387,16 +386,19 @@ TEST_CASE_TEMPLATE("the factors of the active normals hold them through adds and
     }
     check();
     const ColVec<NV, T> v = random_vector();
-    ColVec<NV, T>       c = normals.rotate(v); // a candidate turns with Q through a drop
-    drop(1, c);
+    auto                split = normals.split(v); // a candidate turns with Q through a drop, and takes back what leaves
+    drop(1, split);
     check();
-    const ColVec<NV, T> c_fresh = normals.rotate(v);
+    const auto anew = normals.split(v);
     for (size_t i = 0; i < NV; ++i) {
-        CHECK(damp::abs(c(i) - c_fresh(i)) <= tol * T{4});
+        CHECK(damp::abs(split.free(i) - anew.free(i)) <= tol * T{4});
+    }
+    for (size_t a = 0; a < normals.k; ++a) {
+        CHECK(damp::abs(split.c(a) - anew.c(a)) <= tol * T{4});
     }
     add(v);
-    drop(0, c);
-    drop(normals.k - 1, c);
+    drop(0, split);
+    drop(normals.k - 1, split);
     add(random_vector());
     check();
     REQUIRE(normals.k == 3);
@@ -416,13 +418,21 @@ TEST_CASE_TEMPLATE("the factors of the active normals hold them through adds and
         }
         CHECK(damp::abs(row - beta(a)) <= tol * T{8});
     }
-    for (size_t j = normals.k; j < NV; ++j) {
-        T free{0};
-        for (size_t r = 0; r < NV; ++r) {
-            free += normals.Q(r, j) * (y(r) - y0(r));
-        }
-        CHECK(damp::abs(free) <= tol * T{8});
+    const auto moved = normals.split(y - y0);
+    CHECK(damp::sqrt(dot(moved.free, moved.free)) <= tol * T{8});
+
+    // Of a y₀ on the active normals nothing is free: with β = 0 the point is 0, not the roundoff of
+    // y₀, which no row at a limit of 0 would hold to its own terms.
+    const ColVec<NV, T> vertex = normals.nearest(held[0] + held[1] - held[2], ColVec<NV, T>{});
+    for (size_t i = 0; i < NV; ++i) {
+        CHECK(vertex(i) == T{0});
     }
+
+    // A normal a few dependence floors off the active ones joins at a right angle to them all the
+    // same (#500): one pass of Gram–Schmidt would leave it off by about a percent.
+    add(held[0] + (T{4} * damp::detail::dependence_tol<NV, T>() * random_vector()));
+    check();
+    REQUIRE(normals.k == 4);
 }
 
 TEST_CASE("float solve_qp agrees with double on random QPs") {
