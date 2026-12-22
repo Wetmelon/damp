@@ -10,4 +10,6 @@ A law's robustness is measured on its plant: [`design::loop_margins`](design.loo
 
 [`design::prefilter`](design.prefilter.html) puts a filter on a law's reference, and the two deploy as one `Law` with the contract of any law. The filter is outside the feedback loop, so it shapes the answer to a setpoint and leaves the margins and the answer to a load as they are.
 
+[`design::series`](design.series.html) puts a filter on a law's command, such as a notch at a resonance of the plant, and the actuator's limits after it. The law is held against that clamp through the filter, so it does not wind up. Give the `ActuatorLimits` to `design::series` and not to the law: the plant gets the filter's output. This filter is inside the feedback loop, so tune the law with it, as a `MeasurementFilter` of `design::pid`.
+
 The [concepts](block.concepts-laws-and-estimators.html) name the shapes the runtimes follow, for code written once for any law: `SisoController` is `step(r, y)`, `SisoLaw` the whole contract of a single-loop law (limits, `track`, `last_command`, and `valid`), and `HoldsLimits` a law whose limits are set at run time. The [Guide](guide.html) covers who owns a law, bumpless handover, and the order of a tick.

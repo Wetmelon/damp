@@ -115,7 +115,8 @@ enum class [[nodiscard]] DesignStatus : uint8_t {
     not_schedulable,
     /**
      * @brief The filter of a composite law does not fit its place: it is not stable, or its gain at DC
-     *        is not 1 ahead of a law (design::prefilter), where it would scale the setpoint.
+     *        is not 1 ahead of a law (design::prefilter), where it would scale the setpoint, or not
+     *        above 0 after one (design::series), where a constant command would not reach the plant.
      */
     bad_filter,
 };
@@ -299,7 +300,7 @@ inline void periods_not_in_ratio_of_InnerTicks_N() noexcept { // the outer law's
     refuse_failed_design();
 }
 
-/** @brief Refused: the filter of a composite law is not stable, or its gain at DC is not 1 ahead of a law, where it would scale the setpoint. */
+/** @brief Refused: the filter of a composite law is not stable, or its gain at DC is not 1 ahead of a law, where it would scale the setpoint, or not above 0 after one. */
 inline void bad_filter() noexcept {
     refuse_failed_design();
 }
