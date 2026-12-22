@@ -195,6 +195,48 @@ TEST_SUITE("Sum") {
         }
     }
 
+    TEST_CASE_TEMPLATE("the parts' shares of a cut add up to it: the input holds the limit, and does not swing to the other one", T, float, double) {
+        // #719: a PI and a PR at 50 Hz, tracking time Ts, under ±1, from r = 0.5 to 3 (out of reach) for 6 s and
+        // back. Each part told of all of the cut corrected the sum by twice or thrice it.
+        const auto pr = [](double kp) { return design::pr(design::PRSpec{.Kp = kp, .Ki = 40.0, .frequency = kMains, .bandwidth = 1.0}, kTs, design::AntiWindup{.tracking_time = kTs}); };
+        const auto run = [](auto loop, T& lowest, T& reached, T& settled) {
+            Plant<T> plant;
+            lowest = T{1};
+            for (int k = 0; k < 12000; ++k) {
+                const T r = (k >= 2000 && k < 8000) ? T{3} : T{0.5};
+                const T u = loop.step(r, plant.y);
+                lowest = (k >= 2000 && k < 8000) ? damp::min(lowest, u) : lowest;
+                reached = (k == 7999) ? plant.y : reached;
+                settled = (k >= 11000) ? damp::max(settled, damp::abs(r - plant.y)) : settled;
+                plant.run(u);
+            }
+        };
+        T lowest{0};
+        T reached{0};
+        T settled{0};
+        run(Sum{damp::as<T>(design::augment(pi_of(kTs), pr(0.5), kOne))}, lowest, reached, settled);
+        CHECK(lowest >= T{0}); // was −1, three ticks at the other limit with the error at +2.5
+        CHECK(reached > static_cast<T>(0.99));
+        CHECK(settled < static_cast<T>(0.01));
+
+        // Three parts whose proportional parts are 5 each: past a few ticks after the step, it holds the limit.
+        Sum      three{damp::as<T>(design::augment(pi_of(kTs), pr(2.0), pr(2.0), kOne))};
+        Plant<T> plant;
+        int      below = 0;
+        settled = T{0};
+        for (int k = 0; k < 12000; ++k) {
+            const T r = (k >= 2000 && k < 8000) ? T{3} : T{0.5};
+            const T u = three.step(r, plant.y);
+            below += (k >= 2050 && k < 8000 && u < static_cast<T>(0.9)) ? 1 : 0;
+            reached = (k == 7999) ? plant.y : reached;
+            settled = (k >= 11000) ? damp::max(settled, damp::abs(r - plant.y)) : settled;
+            plant.run(u);
+        }
+        CHECK(below == 0); // was 1855 ticks below 0.9 of 5950, and y at 0.786
+        CHECK(reached > static_cast<T>(0.99));
+        CHECK(settled < static_cast<T>(0.01));
+    }
+
     TEST_CASE_TEMPLATE("the observer and an estimator in the law take the input the plant got, after a later clamp too", T, float, double) {
         Law<kLqgiDob, T> loop;
         Plant<T>         plant;
@@ -368,6 +410,20 @@ TEST_SUITE("Sum") {
         CHECK(law.step(static_cast<T>(0.1), static_cast<T>(0.1)) == T{0.5} * static_cast<T>(0.1));
         CHECK_FALSE(law.set_gains(design::feedforward(runtime_nan<double>(), kPi)));
 
+        // Beside an LQ law on its own reading a feedforward reads no y, and the tick is the law's own.
+        static constexpr auto           kLqiShaped = design::feedforward(kSmooth, kLqi, design::ActuatorLimits{.lower = {-100.0}, .upper = {100.0}});
+        Law<kLqiShaped, T>              fed;
+        typename Law<kLqi, T>::Dense    alone{damp::as<T>(kLqi)};
+        typename Law<kSmooth, T>::Dense smooth{damp::as<T>(kSmooth)};
+        for (int k = 0; k < 200; ++k) {
+            const T            r = (k < 100) ? T{1} : T{0};
+            const ColVec<1, T> x{static_cast<T>(0.01 * k)};
+            CHECK(damp::abs(fed.step(r, x) - (alone.step(r, x) + smooth.step(r))) <= T{64} * eps<T>());
+        }
+        fed.track(T{0.5}, T{0}, ColVec<1, T>{T{0}});
+        CHECK(fed.last_command() == T{0.5});
+        static_assert(!requires(Law<kLqiShaped, T>& law) { law.step(T{0}, T{0}, ColVec<1, T>{}); }); // no y that nothing reads
+
         Law<kLqgiGain, T> lqgi; // whose filter refuses a bad reading, and the composite says so
         static_cast<void>(lqgi.step(T{1}, T{0}));
         CHECK(damp::isfinite(lqgi.step(T{1}, runtime_nan<T>())));
@@ -446,8 +502,49 @@ TEST_SUITE("Sum") {
         auto to = design::OperatingPoint{.x = {2048.0}, .u = {100.0}, .y = {2048.0}};
         CHECK(law.set_operating_point(to));
         CHECK(law.operating_point().u(0) == T{100});
+        law.reset(); // the observer kept where the plant was, at the old point: at rest at the new one
         CHECK(law.step(T{2048}, T{2048}) == T{100});
         to.u(0) = runtime_nan<double>();
         CHECK_FALSE(law.set_operating_point(to));
+    }
+
+    TEST_CASE_TEMPLATE("on a new point the observer's estimate stays, a feedforward moves at once, and neither kicks the input", T, float, double) {
+        // #719: at rest at y_op = 1, the point moved by 0.1 in y and u. The observer's plant inverse turned the
+        // step of y − y_op into a first command of 2.92, and the plant's inverse as a feedforward into −0.73.
+        static constexpr auto kAt1 = design::OperatingPoint{.x = {1.0}, .u = {1.0}, .y = {1.0}};
+        static constexpr auto kPid = design::pid(kPlant, kTs, design::LoopShape{.crossover = 30.0}, kAt1);
+        static constexpr auto kWide = design::ActuatorLimits{.lower = {-100.0}, .upper = {100.0}};
+        const auto            moved = [](auto law) {
+            Plant<T> plant{.y = T{1}};
+            for (int k = 0; k < 2000; ++k) {
+                plant.run(law.step(T{1}, plant.y));
+            }
+            damp::array<T, 6> out{};
+            CHECK(law.set_operating_point(design::OperatingPoint{.x = {1.1}, .u = {1.1}, .y = {1.1}}));
+            for (T& u : out) {
+                u = law.step(T{1}, plant.y);
+                plant.run(u);
+            }
+            return out;
+        };
+        const auto alone = moved(typename Law<kPid, T>::Dense{damp::as<T>(kPid)}); // 1.1, then back toward 1
+        const auto observed = moved(Sum{damp::as<T>(design::augment(kPid, kDob, kWide))});
+        const T    tol = static_cast<T>(1e-3);
+        for (size_t k = 0; k < alone.size(); ++k) {
+            CHECK(damp::abs(observed[k] - alone[k]) <= tol);
+        }
+        // A feedforward at the plant's inverse gain takes back the PID's move: the input stays at 1, a filter's too.
+        for (const T u : moved(Sum{damp::as<T>(design::feedforward(1.0, kPid, kWide))})) {
+            CHECK(damp::abs(u - T{1}) <= tol);
+        }
+        for (const T u : moved(Sum{damp::as<T>(design::feedforward(kInverse, kPid, kWide))})) {
+            CHECK(damp::abs(u - T{1}) <= tol);
+        }
+        for (const T u : moved(Sum{damp::as<T>(design::feedforward(kSmooth, kPid, kWide))})) {
+            CHECK(damp::abs(u - T{1}) <= tol);
+        }
+        for (const T u : moved(Sum{damp::as<T>(design::feedforward(design::lowpass<3>({.cutoff = 20.0}, kTs), kPid, kWide))})) { // a cascade
+            CHECK(damp::abs(u - T{1}) <= tol);
+        }
     }
 }

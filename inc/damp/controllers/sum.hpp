@@ -217,19 +217,32 @@ template<typename Inner, typename... Terms, typename Next, typename... Rest>
  * - Any status of the law's design or a term's that failed, the law's first.
  *
  * @par Algorithm
- * With @f$v@f$ the input that went out and @f$e = v - \sum u_i@f$ what the clamp cut off, a term on the
- * error is told of the part of @f$e@f$ that takes its own command toward 0, and by no more than takes it
- * there. The law is told the same way, with its rest, 0 or the operating point's u, or @f$v@f$ where that is
- * farther, in place of 0. At least one part has room for the correction, so the sum comes back to the limit.
+ * With @f$v@f$ the input that went out and @f$e = v - \sum u_i@f$ what the clamp cut off, the parts are told
+ * shares of @f$e@f$ that add up to it, and each corrects itself on its share by back-calculation, by
+ * @f$\min(T_s/T_t, 1)@f$ of it with @f$T_t@f$ its tracking time. The law first gives up what it alone asked
+ * past @f$v@f$. The rest of @f$e@f$, which no part asked alone, is shared in proportion to each part's room:
+ * a term on the error can give up its own command, down to 0, and the law its own, down to its rest, 0 or the
+ * operating point's u, or to @f$v@f$ where that is farther. Each part gives up the same fraction of its room,
+ * so the shares add up to @f$e@f$, or to all the room there is where an observer's estimate went past the limit.
  *
- * Told of all of @f$e@f$, each part would take the others' excess for its own. Two parts with short tracking
- * times then correct the sum twice over, which grows without bound, or drift apart, one up and the other
- * down, for as long as the clamp lasts. The observer is told the plant's input instead, which its estimate
- * needs, and so is an estimator in the law.
+ * Shares that add up to @f$e@f$ correct the sum by @f$e@f$ a tick at most, as back-calculation corrects one
+ * law. Told of all of @f$e@f$, each part would take the others' excess for its own, and N parts with short
+ * tracking times would correct the sum N times over: the input swings to the other limit, and three parts
+ * chatter for as long as the clamp lasts. Bounded by its room, no part takes up what another one pushes: a PR
+ * does not grow behind the law, and a repetitive controller does not drift against it. The law goes first,
+ * as its integral holds the command's level, and a term's memory rings when it is corrected: a PR's
+ * correction moves its resonator's output and the output's increment. A PR whose proportional part alone is
+ * past the limit, at a tracking time of Ts, still swings for a few ticks after a step, as it does alone. The
+ * observer is told the plant's input instead, which its estimate needs, and so is an estimator in the law.
+ *
+ * Back-calculation is Åström and Hägglund's. The split between the parts is Damp's own, chosen on runs of a
+ * PI beside a PR, two PRs, a repetitive controller, and a lag, at tracking times from Ts to 50 ms.
  *
  * @param law  The design of the law, with one command and one reference
  * @param rest The designs of the terms, at the law's sample period, then the options, in any order, at most one of each kind
  * @return A @ref SumResult, which holds the designs and the limits
+ *
+ * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: back-calculation
  */
 template<typename Inner, typename... Rest>
 [[nodiscard]] constexpr auto augment(const Inner& law, const Rest&... rest) {
@@ -356,7 +369,8 @@ concept FeedforwardTerm = !ObserverTerm<P> && !requires(P& term) { term.track(0.
  * @brief Runs a law and the terms added to its command, behind one clamp, as `design::augment` and `design::feedforward` design them.
  *
  * Call it as you call the law: `step(r, y)`. Where the law does not read y itself, as an LQ law that reads
- * the state, y comes first and the law's own reading after it: `step(r, y, x)`.
+ * the state, y comes first and the law's own reading after it: `step(r, y, x)`. Beside a feedforward alone,
+ * which reads r and no y, the tick is the law's own: `step(r, x)`.
  *
  * @code
  * static constinit Law<kDrive, float> drive; // kDrive = design::augment(kSpeed, kDob, design::ActuatorLimits{…})
@@ -365,8 +379,8 @@ concept FeedforwardTerm = !ObserverTerm<P> && !requires(P& term) { term.track(0.
  *
  * | Member | What it is |
  * | --- | --- |
- * | step(r, y), step(r, y, m) | one tick: the law, the terms, then the limits on their sum |
- * | track(u, r, y), track(u, r, y, m) | in place of `step` while another source drives the plant |
+ * | step(r, y), step(r, y, m), step(r, m) | one tick: the law, the terms, then the limits on their sum |
+ * | track(u, r, y), track(u, r, y, m), track(u, r, m) | in place of `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the limits changed it |
  * | limits(), set_limits(lim) | the limits on the sum; the law's own are `law().limits()` |
  * | last_command() | the last input returned |
@@ -374,12 +388,13 @@ concept FeedforwardTerm = !ObserverTerm<P> && !requires(P& term) { term.track(0.
  * | operating_point(), set_operating_point(op) | the law's point, and moves it |
  * | valid(), sample_time() | whether every part runs; their sample period |
  * | reset() | every part at rest |
- * | set_gains(res) | installs another design of the same parts, or nothing |
+ * | set_gains(res) | installs another design of the same parts, or nothing; the terms move with the law's point as on `set_operating_point` |
  * | law(), `part<I>()` | the law; the I-th term, from 1, with its own functions, such as an observer's estimate; a feedforward is `part<1>()` |
  *
  * @par Anti-windup
- * The parts learn once a tick what the clamp cut off, at the start of the next `step` or with
- * `back_calculate`. Between the two, `law().i_term()` still shows the integral before that.
+ * The parts learn once a tick what the clamp cut off, each its share (`design::augment`, Algorithm), at the
+ * start of the next `step` or with `back_calculate`. Between the two, `law().i_term()` still shows the
+ * integral before that.
  *
  * @par Handing over
  * With `track(u, …)` the law tracks what the terms leave of u, so the next `step` at the same arguments
@@ -388,9 +403,14 @@ concept FeedforwardTerm = !ObserverTerm<P> && !requires(P& term) { term.track(0.
  * at r, with its gain at DC times r.
  *
  * @par About an operating point
- * The law alone adds the point's u. A disturbance observer runs on u and y less the point's, and a feedforward on r
- * less the point's y, so at the point the plant gets the point's u. The limits are
- * absolute, and `set_operating_point(op)` moves the input by the difference of the points' u at once.
+ * The law alone adds the point's u. A disturbance observer runs on u and y less the point's, and a feedforward
+ * on r less the point's y, so at the point the plant gets the point's u. The limits are absolute.
+ *
+ * `set_operating_point(op)` moves the law as its own `set_operating_point` does, a PID's command by the
+ * change of the point's u, and takes the observer and the feedforward along with no transient: the observer's
+ * estimate stays where it is, and a feedforward moves at once by its gain at DC times the change of r less the
+ * point's y. So a feedforward at the plant's inverse gain takes back a PID's move on a new point at rest on the
+ * plant, and the input stays where it is.
  *
  * @see design::augment, design::feedforward
  *
@@ -408,6 +428,20 @@ class Sum : public detail::ClampedComposite<Sum<T, Store, N>, T, Store, N> {
     /** @brief The law reads @p M alone after r: its tick is not one of y and M, as a PID's step(r, y, dt) is. */
     template<typename M>
     static constexpr bool kOwnReading = requires(Inner& in, T r, const M& m) { in.step(r, m); } && !requires(Inner& in, T r, const M& m) { in.step(r, r, m); };
+
+    /** @brief The term @p P unwinds against the clamp: a term on the error. An observer is told the plant's input, and a feedforward has nothing to unwind. */
+    template<typename P>
+    static constexpr bool kUnwinds = !detail::ObserverTerm<P> && !detail::FeedforwardTerm<P>;
+
+    /** @brief A term runs on a difference from the law's operating point: a disturbance observer, on y and u less the point's, or a feedforward, on r less its y. */
+    static constexpr bool kTermAbout = Core::kPoint && []<size_t... I>(damp::index_sequence<I...> /*terms*/) {
+        return (!kUnwinds<typename Store::template sub<I + 1, void>> || ...);
+    }(damp::make_index_sequence<N - 1>{});
+
+    /** @brief Every term is a feedforward, which reads r alone: beside a law on its own reading, nothing reads y. */
+    static constexpr bool kForwardOnly = []<size_t... I>(damp::index_sequence<I...> /*terms*/) {
+        return (detail::FeedforwardTerm<typename Store::template sub<I + 1, void>> && ...);
+    }(damp::make_index_sequence<N - 1>{});
 
     // ---- members ------------------------------------------------------------------------
 
@@ -443,9 +477,16 @@ public:
 
     /** @brief Runs one tick on a law that does not read y: @p y for the terms, then the law's own reading @p m, such as the state x. */
     template<typename M>
-        requires(kOwnReading<M>)
+        requires(kOwnReading<M> && !kForwardOnly)
     [[nodiscard]] constexpr T step(T r, T y, const M& m) {
         return tick(r, y, m);
+    }
+
+    /** @brief Runs one tick on a law that does not read y, beside a feedforward, which reads none either: the law's own reading @p m, such as the state x. */
+    template<typename M>
+        requires(kOwnReading<M> && kForwardOnly)
+    [[nodiscard]] constexpr T step(T r, const M& m) {
+        return tick(r, T{0}, m); // which no term reads
     }
 
     /**
@@ -464,9 +505,42 @@ public:
 
     /** @brief Takes the place of `step(r, y, m)` while another source drives the plant. */
     template<typename M>
-        requires(kOwnReading<M>)
+        requires(kOwnReading<M> && !kForwardOnly)
     constexpr void track(T u, T r, T y, const M& m) {
         follow(u, r, y, m);
+    }
+
+    /** @brief Takes the place of `step(r, m)` while another source drives the plant. */
+    template<typename M>
+        requires(kOwnReading<M> && kForwardOnly)
+    constexpr void track(T u, T r, const M& m) {
+        follow(u, r, T{0}, m); // which no term reads
+    }
+
+    // ---- the point and the gains --------------------------------------------------------
+
+    /**
+     * @brief Moves the law to another operating point, from the next tick on, as the law's own
+     *        `set_operating_point` does; a disturbance observer's estimate stays where it is.
+     *
+     * @return False, nothing changed, where the law refuses the point
+     */
+    template<typename Point>
+        requires requires(Core& core, const Point& op) { core.set_operating_point(op); }
+    [[nodiscard]] constexpr bool set_operating_point(const Point& op) {
+        return carrying_terms([&] { return Core::set_operating_point(op); });
+    }
+
+    /**
+     * @brief Installs another design of the same parts, from the next tick on: the limits (`set_limits`) and the
+     *        memory stay, and a disturbance observer's estimate stays where it is when the law's point moves.
+     *
+     * @return False, nothing changed, for a design a part refuses
+     */
+    template<detail::composite_result R>
+        requires requires(Core& core, const R& r) { core.set_gains(r); }
+    [[nodiscard]] constexpr bool set_gains(const R& result) {
+        return carrying_terms([&] { return Core::set_gains(result); });
     }
 
     // ---- parts --------------------------------------------------------------------------
@@ -542,6 +616,41 @@ private:
         }
     }
 
+    /**
+     * @brief @p move(), which may move the law's point, then the terms that run on a difference from it
+     *        taken about the new one with no transient: false where @p move() is
+     *
+     * Each such term takes its inputs as though they had always been taken about the new point (detail::Access::
+     * shift_inputs): an observer's estimate stays where it is, and a feedforward moves at once by its gain at DC
+     * times the change of r − y_op.
+     */
+    template<typename Move>
+    [[nodiscard]] constexpr bool carrying_terms(const Move& move) {
+        if constexpr (kTermAbout) {
+            const bool runs = this->valid(); // a term that has not run starts at rest at the new point
+            const auto from = law().operating_point();
+            if (!move()) {
+                return false;
+            }
+            const auto to = law().operating_point();
+            const T    dy = detail::formed(from.y(0) - to.y(0)); // how far y − y_op moved
+            const T    du = detail::formed(from.u(0) - to.u(0));
+            each_term([&](auto& term, T /*asked*/) {
+                using Term = damp::remove_cvref_t<decltype(term)>;
+                if (runs) {
+                    if constexpr (detail::ObserverTerm<Term>) {
+                        detail::Access::shift_inputs(term, dy, du);
+                    } else if constexpr (detail::FeedforwardTerm<Term>) {
+                        detail::Access::shift_inputs(term, dy);
+                    }
+                }
+            });
+            return true;
+        } else {
+            return move();
+        }
+    }
+
     // ---- anti-windup --------------------------------------------------------------------
 
     /** @brief The parts' commands together, before the limits. */
@@ -561,22 +670,37 @@ private:
         tell_parts(u_sat, u_sat - u_ff, (damp::abs(cut) > tol) ? cut : T{0});
     }
 
-    /** @brief Tells the parts of @p u_sat, and each of its part of @p cut, off a sum of which @p sent went out (design::augment, Algorithm). */
+    /** @brief Tells the parts of @p u_sat, and each of its share of @p cut, off a sum of which @p sent went out (design::augment, Algorithm). */
     constexpr void tell_parts(T u_sat, T sent, T cut) {
         const T at = this->absolute(T{0});
-        law().back_calculate(u_sat, u_sat - asked_[0] - toward(cut, damp::min(at, sent) - asked_[0], damp::max(at, sent) - asked_[0]));
+        const T past = toward(cut, sent - asked_[0], sent - asked_[0]); // what the law alone asked past the input that went out
+        const T rest = cut - past;
+        const T held = asked_[0] + past;
+        const T lower = damp::min(at, sent) - held; // the law's room: to its rest, or to the input that went out where that is farther
+        const T upper = damp::max(at, sent) - held;
+        T       room = reach(rest, lower, upper);
+        each_term([&](auto& term, T asked) {
+            if constexpr (kUnwinds<damp::remove_cvref_t<decltype(term)>>) {
+                room += reach(rest, -asked, -asked);
+            }
+        });
+        const T share = (damp::abs(room) > damp::abs(rest)) ? rest / room : T{1}; // the same fraction of every part's room
+        law().back_calculate(u_sat, u_sat - held - (share * reach(rest, lower, upper)));
         each_term([&](auto& term, T asked) {
             using Term = damp::remove_cvref_t<decltype(term)>;
             if constexpr (detail::ObserverTerm<Term>) {
                 term.back_calculate(this->deviation(u_sat));
-            } else if constexpr (!detail::FeedforwardTerm<Term>) {        // which has nothing to unwind
-                term.back_calculate(asked + toward(cut, -asked, -asked)); // its own command, cut: what the others add is not its concern
+            } else if constexpr (kUnwinds<Term>) {
+                term.back_calculate(asked + (share * reach(rest, -asked, -asked)));
             }
         });
     }
 
     /** @brief @p cut, as far as it goes down to @p lower or up to @p upper. */
     [[nodiscard]] static constexpr T toward(T cut, T lower, T upper) { return damp::clamp(cut, damp::min(lower, T{0}), damp::max(upper, T{0})); }
+
+    /** @brief The farthest a part goes in @p cut's direction: down to @p lower or up to @p upper, 0 where its bound is behind it. */
+    [[nodiscard]] static constexpr T reach(T cut, T lower, T upper) { return (cut < T{0}) ? damp::min(lower, T{0}) : damp::max(upper, T{0}); }
 
     /** @brief The record of a law that has run no tick: the input at rest, 0 or the operating point's u. */
     constexpr void rest() {

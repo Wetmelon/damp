@@ -13,6 +13,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/filters/biquad.hpp" // IWYU pragma: export
 #include "damp/filters/first_order_section.hpp"
@@ -213,6 +214,12 @@ public:
 
     /** @brief Returns the last output, what the last step(x) returned. */
     [[nodiscard]] constexpr T last_output() const { return cascade_.last_output(); }
+
+private:
+    friend struct detail::Access; // a composite moves the point its input is taken about
+
+    /** @brief Take the input, from the next tick on, as though it had always been @p dx higher (BiquadCascade). */
+    constexpr void shift_inputs(T dx) { detail::Access::shift_inputs(cascade_, dx); }
 };
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
 template<size_t N, typename T>

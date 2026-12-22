@@ -19,6 +19,7 @@
  * | Member | Who reads it |
  * | --- | --- |
  * | `at_command()` | a law reading the deviation a filter stores (KalmanFilter, FixedGainObserver), in place |
+ * | `shift_inputs(...)` | Sum, moving the point a disturbance observer's or a feedforward filter's inputs are taken about (DOB, the filters) |
  * | `anchor_from_point(...)` | a target anchoring a FixedGainObserver's disturbance on its move from the point |
  * | `schedule_admits(...)`, `take_schedule(...)` | Scheduled, installing a blend of a table's filters on a FixedGainObserver |
  * | `regime(...)`, `take_regime(...)` | Scheduled, putting another design of a table in force on an MPC |
@@ -37,6 +38,12 @@ struct Access {
     template<typename F>
     [[nodiscard]] static constexpr decltype(auto) at_command(const F& filter) {
         return filter.at_command();
+    }
+
+    /** @brief Takes a runtime's inputs from the next tick on as though they had always been higher by the arguments, with no transient (DOB, Biquad, BiquadCascade, LowPass, FirstOrderSection, FirFilter). */
+    template<typename F, typename... A>
+    static constexpr decltype(auto) shift_inputs(F& runtime, const A&... args) {
+        return runtime.shift_inputs(args...);
     }
 
     /** @brief Anchors a filter's disturbance on its move from the point (FixedGainObserver::anchor_from_point). */
