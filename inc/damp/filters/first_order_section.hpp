@@ -43,6 +43,12 @@ template<typename T>
     return assoc_barrier(assoc_barrier(b0 + b1) + b2);
 }
 
+/** @brief A section's gain at DC from its sums at z = 1, @p b_dc/@p a_dc: exactly 1 where they are equal, and 0 with a pole at z = 1, which has none. */
+template<typename T>
+[[nodiscard]] constexpr T dc_gain(T b_dc, T a_dc) {
+    return (a_dc != T{0}) ? b_dc / a_dc : T{0};
+}
+
 /** @brief Whether the coefficient @p c of a section on @p Store is a term: on a `constexpr` design's Law only where it is not exactly 0 (a first-order section's b₂ and a₂, a high-pass's numerator at z = 1). */
 template<typename Store, typename T>
 [[nodiscard]] consteval bool section_holds(T Store::Set::* c) {
@@ -251,6 +257,14 @@ template<typename R>
     return Sums{kept_b ? d.b_dc : b, kept_a ? d.a_dc : a};
 }
 
+} // namespace detail
+
+namespace design::detail {
+using ::damp::detail::kept_sums;
+} // namespace design::detail
+
+namespace detail {
+
 /**
  * @brief A first-order section's coefficients as its tick runs them, and its period: the members a FirstOrderSection holds, or the constants of a `constexpr` design's Law<kRes, T>.
  *
@@ -406,6 +420,18 @@ public:
     constexpr void reset() {
         x1_ = T{0};
         y1_ = T{0};
+        e1_ = T{0};
+    }
+
+    /**
+     * @brief Starts the filter at rest on a constant input @p x: a step(x) gives @p x times the gain at DC, with no transient.
+     *
+     * Use it to start a sensor's filter on its first reading. A filter with a pole at z = 1 has no such rest,
+     * and starts from an output of 0.
+     */
+    constexpr void reset(T x) {
+        x1_ = x;
+        y1_ = x * detail::dc_gain(k_->b_dc, k_->a_dc);
         e1_ = T{0};
     }
 

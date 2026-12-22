@@ -8,4 +8,6 @@ The tick returns a command inside the limits, and the law's memory holds against
 
 A law's robustness is measured on its plant: [`design::loop_margins`](design.loop_margins.html) closes the loop the firmware runs, the plant sampled at the law's period with the design's delays, and reads the gain, phase, and delay margins, the peak sensitivity Ms, and the disk margin at each plant input, on a step test's `FOPDT` too, its dead time exact. A design given a [`Require`](option.Require.html) computes the same margins and fails with `margins_not_met` where its loop misses one, so `static_assert(kRes)` fails the build where a retune or a new plant erodes them.
 
+[`design::prefilter`](design.prefilter.html) puts a filter on a law's reference, and the two deploy as one `Law` with the contract of any law. The filter is outside the feedback loop, so it shapes the answer to a setpoint and leaves the margins and the answer to a load as they are.
+
 The [concepts](block.concepts-laws-and-estimators.html) name the shapes the runtimes follow, for code written once for any law: `SisoController` is `step(r, y)`, `SisoLaw` the whole contract of a single-loop law (limits, `track`, `last_command`, and `valid`), and `HoldsLimits` a law whose limits are set at run time. The [Guide](guide.html) covers who owns a law, bumpless handover, and the order of a tick.

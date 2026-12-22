@@ -113,6 +113,11 @@ enum class [[nodiscard]] DesignStatus : uint8_t {
      *        read. ScheduleResult::failed_point names the first that differs from point 0.
      */
     not_schedulable,
+    /**
+     * @brief The filter of a composite law does not fit its place: it is not stable, or its gain at DC
+     *        is not 1 ahead of a law (design::prefilter), where it would scale the setpoint.
+     */
+    bad_filter,
 };
 
 } // namespace design
@@ -294,6 +299,11 @@ inline void periods_not_in_ratio_of_InnerTicks_N() noexcept { // the outer law's
     refuse_failed_design();
 }
 
+/** @brief Refused: the filter of a composite law is not stable, or its gain at DC is not 1 ahead of a law, where it would scale the setpoint. */
+inline void bad_filter() noexcept {
+    refuse_failed_design();
+}
+
 } // namespace design_refused
 
 /**
@@ -345,6 +355,9 @@ constexpr void refuse_failed_design(design::DesignStatus status) noexcept {
             return;
         case design::DesignStatus::not_schedulable:
             design_refused::not_schedulable();
+            return;
+        case design::DesignStatus::bad_filter:
+            design_refused::bad_filter();
             return;
         case design::DesignStatus::ok:
         default:

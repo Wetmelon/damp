@@ -485,6 +485,18 @@ public:
         dy1_ = {};
     }
 
+    /**
+     * @brief Starts the filter at rest on a constant input @p x: a step(x) gives @p x times the gain at DC, with no transient.
+     *
+     * Use it to start a sensor's filter on its first reading. A filter with a pole at z = 1 has no such rest,
+     * and starts from an output of 0.
+     */
+    constexpr void reset(T x) {
+        reset();
+        x1_ = x;
+        y1_ = x * detail::dc_gain(k_->b_dc, k_->a_dc);
+    }
+
     /** @brief Returns the last output, y[n−1] of the delay line. */
     [[nodiscard]] constexpr T last_output() const { return y1_; }
 
@@ -723,6 +735,18 @@ public:
         } else {
             sections_ = Sections{};
         }
+    }
+
+    /**
+     * @brief Starts the filter at rest on a constant input @p x: a step(x) gives @p x times the gain at DC, with no transient.
+     *
+     * Use it to start a sensor's filter on its first reading. A filter with a pole at z = 1 has no such rest,
+     * and starts from an output of 0.
+     */
+    constexpr void reset(T x) {
+        [&]<size_t... I>(damp::index_sequence<I...> /*sections*/) {
+            ((section<I>().reset(x), x = section<I>().last_output()), ...); // each rests on the output of the one before it
+        }(damp::make_index_sequence<NSections>{});
     }
 
     // ---- gains --------------------------------------------------------------------------

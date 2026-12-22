@@ -679,6 +679,14 @@ public:
         write_ = 0;
     }
 
+    /** @brief Fills the delay line with @p x, so that the filter starts at rest on it: a step(x) gives @p x times the sum of the taps, with no transient. */
+    constexpr void reset(T x) {
+        for (T& held : x_) {
+            held = x;
+        }
+        write_ = 0;
+    }
+
     /** @brief Returns the number of taps in force. */
     [[nodiscard]] constexpr size_t n_taps() const { return k_->n_taps; }
 
