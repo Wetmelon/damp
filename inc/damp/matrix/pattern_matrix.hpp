@@ -29,8 +29,8 @@
  * @endcode
  *
  * Pass one where a filter takes a Jacobian: `eskf.predict(F, dt)`,
- * `eskf.update_innovation(nu, H, R)`, `kf.update(y, C, R)`, or an EKF measurement whose
- * `jacobian(x, u)` returns one. The pattern must have static storage, such as an `inline constexpr`
+ * `eskf.update_innovation(nu, H, R)`, `kf.predict(u, Phi)`, `kf.update(y, C, R)`, or an EKF
+ * measurement whose `jacobian(x, u)` returns one. The pattern must have static storage, such as an `inline constexpr`
  * at namespace scope, since the matrix's type names it. `F(i, j)` and `dense()` read entries
  * for a check or a display, not in a tick.
  *
@@ -846,7 +846,7 @@ inline constexpr bool is_pattern_matrix = false;
 template<const auto& P, typename T, typename V>
 inline constexpr bool is_pattern_matrix<PatternMatrix<P, T, V>> = true;
 
-/** @brief An R × C PatternMatrix of scalar T: what a PatternMeasurement's jacobian(x, u) and KalmanFilter::update's C may be. */
+/** @brief An R × C PatternMatrix of scalar T: what a PatternMeasurement's jacobian(x, u), KalmanFilter::update's C, and KalmanFilter::predict's Φ may be. */
 template<typename M, size_t R, size_t C, typename T>
 concept pattern_matrix_of = is_pattern_matrix<M> && damp::is_same_v<typename M::Scalar, T> && (M::NR == R) && (M::NC == C);
 

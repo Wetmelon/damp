@@ -918,6 +918,7 @@ struct ConstantKalman {
  * | Member | What it is |
  * | --- | --- |
  * | predict(u) | carries the estimate and its covariance over one period, with the input applied over it |
+ * | predict(u, Φ), predict(u, Φ, Q), predict(u, Φ, B, Q) | the same with this period's own transition, dense or a PatternMatrix, noise, and input matrix, for a linear model that changes at run time |
  * | update(y), update(y, gate) | corrects with the model's own reading, with its C, D, and R; with a gate, rejects one whose NIS passes it |
  * | update(y, C, R), update(y, C, D, R) | corrects with another reading, y = C·x + v or C·x + D·u + v, C dense or a PatternMatrix; an InnovationGate may follow R |
  * | step(y, u) | one tick: predicts with the input applied over the last period, updates with the model's own reading, and returns the estimate |
@@ -932,7 +933,8 @@ struct ConstantKalman {
  *
  * An update is refused, with the estimate and the covariance unchanged, for a reading that is not finite, an
  * R that is not positive semidefinite, or an innovation covariance C·P·Cᵀ + R that is singular.
- * `last_status()` says whether the last reading was taken.
+ * `last_status()` says whether the last reading was taken. A `predict` with a Φ, a B, or a Q of its own is
+ * refused where one is not usable, and `last_status()` says so until the next update.
  *
  * `nis()` reads the normalized innovation squared of the last reading, νᵀ S⁻¹ ν with S = C·P·Cᵀ + R, and
  * `log_likelihood()` its Gaussian log-likelihood. Every update takes an InnovationGate after its R,
@@ -949,6 +951,28 @@ struct ConstantKalman {
  * constant-evaluated. At run time `predict` then changes nothing, and every update is refused. A
  * `reset(x0, P0)` with a good P₀ makes the filter valid again, unless its model or its noise is what failed.
  *
+ * @par Time-varying model
+ * A model that is linear in the state, with an A known at run time, keeps this filter:
+ * `predict(u, Phi)` takes the transition of each period, where an ExtendedKalmanFilter pays for an RK4 step, a
+ * Jacobian, and a series. A noise given each period costs what that saves. A model that `design::kalman`
+ * refuses, because one value of its A alone does not show every state, is built without a design:
+ * @code
+ * // A motor's load and inertia from its encoder: x = [θ, ω, a_d, γ], ω̇ = γ·i_q + a_d, a_d and γ random walks.
+ * // A³ = 0, so Φ = I + A·Ts + A²·Ts²/2 exactly, with the measured i_q in two entries
+ * inline constexpr auto kPhi = SparsityPattern<4, 4>::identity().values(0, 1, 1, 3).values(1, 2, 1, 2);
+ *
+ * // each period: the encoder now, and the current held over the period before it
+ * void tick(float angle, float iq) {
+ *     constexpr float            ts = 1e-3F;
+ *     constexpr float            h = 0.5F * ts * ts;
+ *     PatternMatrix<kPhi, float> Phi;
+ *     mat::set_block<0, 1>(Phi, Matrix{{ts, h, h * iq}});
+ *     mat::set_block<1, 2>(Phi, Matrix{{ts, ts * iq}});
+ *     kf.predict({}, Phi); // the input sits in Phi: none beside it
+ *     kf.update(ColVec{angle});
+ * }
+ * @endcode
+ *
  * @par Disturbance model and delays
  * A design with a disturbance model runs as one filter on the plant's states and the disturbance's, d last.
  * `state_estimate()` reads the plant's states and `disturbance_estimate()` d. A design with an InputDelay or
@@ -960,6 +984,7 @@ struct ConstantKalman {
  * filter takes and reports absolute values: inputs, readings, estimates, `set_state(x)`, and
  * `reset(x0, P0)`. Inside it works in deviations from the point, which keep their precision in float far
  * from zero. `set_operating_point(op)` moves the point and keeps the estimate, and an InitialEstimate's start, absolute.
+ * A `predict` with a Φ of its own is absent there.
  *
  * @par Constant model
  * On a `constexpr` design, `Law<kRes, float>::Recursive` is this filter with the model and the noise as
@@ -1204,6 +1229,79 @@ public:
     }
 
     /**
+     * @brief Propagates the estimate and the covariance over one period with the input `u` and the transition Φ
+     *        of this period, for a linear model whose A changes at run time.
+     *
+     * The model's B and its process noise per step stay in force, and only A is replaced, for this period alone:
+     * `model()` and `predict(u)` keep the filter's own. Pass `{}` for `u` where the input sits in Φ and the model
+     * has none to add.
+     *
+     * Φ is the discrete transition, which you form: @f$e^{A T_s}@f$ of a continuous A held over the period. Where A
+     * is nilpotent the series ends, and Φ has a closed form in a few entries. Φ is on every state of the filter,
+     * its delay and disturbance states included, as an update's C is.
+     *
+     * A filter that is not valid(), and a Φ that is not finite, are refused: nothing changes, `valid()` included,
+     * and `last_status()` is `refused` until the next update. The input is not tested, as in `predict(u)`.
+     *
+     * The function is absent on a filter about an operating point. A new Φ there could act on the state, as an
+     * update's C does, or on its deviation from the point, as the design's A does, and the two differ by (Φ − I)·x_op.
+     *
+     * @param u   The input the plant receives over the period, which the updates' D·u takes until the next predict.
+     * @param Phi The transition over the period, NX × NX, dense or on a PatternMatrix, whose zeros and ones cost nothing.
+     */
+    template<typename PhiMatrix>
+        requires(!Store::point && (damp::is_same_v<PhiMatrix, Matrix<NX, NX, T>> || detail::pattern_matrix_of<PhiMatrix, NX, NX, T>))
+    constexpr void predict(const ColVec<NU, T>& u, const PhiMatrix& Phi) {
+        if (!valid() || !finite(Phi)) {
+            last_status_ = UpdateStatus::refused;
+            return;
+        }
+        propagate(u, Phi, sys_.B, Gamma_.value());
+    }
+
+    /**
+     * @brief Propagates over one period with the transition Φ and the process noise Q of this period.
+     *
+     * Q is what `set_process_noise` takes, the covariance added per step on the inputs of G, and holds for this
+     * period alone. It is factored on each call, which costs more than the rest of the prediction: where the
+     * noise is fixed, leave it out. From a density Qc on the rate of the state, the trapezoidal rule that
+     * ExtendedKalmanFilter integrates by is `quadratic_form(Phi, Qh) + Qh` with Qh = Qc·Ts/2, on a model without a G.
+     *
+     * It is refused as the form without Q is, and for a Q that is not positive semidefinite and finite.
+     *
+     * @param u   The input the plant receives over the period.
+     * @param Phi The transition over the period, NX × NX, dense or on a PatternMatrix.
+     * @param Q   The covariance added over the period on the inputs of G, NW × NW, positive semidefinite.
+     */
+    template<typename PhiMatrix>
+        requires(!Store::point && (damp::is_same_v<PhiMatrix, Matrix<NX, NX, T>> || detail::pattern_matrix_of<PhiMatrix, NX, NX, T>))
+    constexpr void predict(const ColVec<NU, T>& u, const PhiMatrix& Phi, const Matrix<NW, NW, T>& Q) {
+        predict_with(u, Phi, sys_.B, Q);
+    }
+
+    /**
+     * @brief Propagates over one period with the whole model of this period: the transition Φ, the input matrix B,
+     *        and the process noise Q.
+     *
+     * It is the form for a linear time-varying plant whose input gain changes too. To keep the model's noise, pass
+     * `process_noise_covariance()`. It is refused as the form without B is, and for a B that is not finite.
+     *
+     * @param u   The input the plant receives over the period.
+     * @param Phi The transition over the period, NX × NX, dense or on a PatternMatrix.
+     * @param B   The discrete input matrix over the period, NX × NU.
+     * @param Q   The covariance added over the period on the inputs of G, NW × NW, positive semidefinite.
+     */
+    template<typename PhiMatrix>
+        requires(!Store::point && (damp::is_same_v<PhiMatrix, Matrix<NX, NX, T>> || detail::pattern_matrix_of<PhiMatrix, NX, NX, T>))
+    constexpr void predict(const ColVec<NU, T>& u, const PhiMatrix& Phi, const Matrix<NX, NU, T>& B, const Matrix<NW, NW, T>& Q) {
+        if (!finite(B)) {
+            last_status_ = UpdateStatus::refused;
+            return;
+        }
+        predict_with(u, Phi, B, Q);
+    }
+
+    /**
      * @brief Corrects the estimate with the model's own reading, whose C, D, and noise are the model's.
      *
      * `innovation()` then gives the innovation of this reading. A refused reading changes nothing, and
@@ -1414,7 +1512,11 @@ public:
 
     // ---- covariance and status ----------------------------------------------------------
 
-    /** @brief Returns whether the last update took its reading (`ok`), refused it (`refused`), or its gate rejected it (`rejected`), with the estimate and the covariance unchanged. */
+    /**
+     * @brief Returns whether the last update took its reading (`ok`), refused it (`refused`), or its gate rejected it (`rejected`), with the estimate and the covariance unchanged.
+     *
+     * A `predict` with a Φ of its own that is refused sets `refused` too, until the next update.
+     */
     constexpr UpdateStatus last_status() const { return last_status_; }
 
     /** @brief Returns the normalized innovation squared νᵀ·S⁻¹·ν of the last reading taken or rejected, S = C·P·Cᵀ + R: 0 before any. */
@@ -1636,6 +1738,47 @@ private:
 
     // ---- the tick helpers ---------------------------------------------------------------
 
+    /** @brief Whether every entry of a matrix of this tick is finite: a Φ's or a B's, of a PatternMatrix the values it holds. */
+    template<typename M>
+    [[nodiscard]] static constexpr bool finite(const M& m) {
+        if constexpr (!detail::is_pattern_matrix<M>) {
+            return mat::all_of(m, [](T v) { return damp::isfinite(v); });
+        } else if constexpr (M::constant) {
+            return true; // constants of the type, checked there
+        } else {
+            for (const T v : m.values) {
+                if (!damp::isfinite(v)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    /**
+     * @brief One period's step with its own Φ: x̂ ← Φ x̂ + B u, and S the factor of Φ P Φᵀ + Γ Γᵀ.
+     *
+     * predict(u) writes the same three lines on the model's own A: GCC gives it more code through this call,
+     * and a filter that never takes a Φ pays nothing for it.
+     */
+    template<typename PhiMatrix, typename BMatrix>
+    constexpr void propagate(const ColVec<NU, T>& u, const PhiMatrix& Phi, const BMatrix& B, const Matrix<NX, detail::noise_factor_columns<NX, NW>, T>& Gamma) {
+        u_prev_ = u;
+        x_ = (Phi * x_) + (B * u);
+        detail::sqrt_time_update<kNoiseShape>(S_, Phi, Gamma);
+    }
+
+    /** @brief The predict with a period's own Φ, B (checked by the caller), and Q, factored here: refused, with nothing changed, unless all are usable. */
+    template<typename PhiMatrix, typename BMatrix>
+    constexpr void predict_with(const ColVec<NU, T>& u, const PhiMatrix& Phi, const BMatrix& B, const Matrix<NW, NW, T>& Q) {
+        Matrix<NX, detail::noise_factor_columns<NX, NW>, T> Gamma{};
+        if (!valid() || !finite(Phi) || !detail::process_noise_factor(model().G, Q, Gamma)) {
+            last_status_ = UpdateStatus::refused;
+            return;
+        }
+        propagate(u, Phi, B, Gamma);
+    }
+
     /** @brief The input held before any predict: the operating point's u about one, so its deviation is 0. */
     constexpr ColVec<NU, T> start_input() const {
         if constexpr (Store::point) {
@@ -1818,6 +1961,10 @@ private:
 /** @brief Deduce the filter from its design, keeping the result's scalar and its operating point: KalmanFilter kf{res.as<float>()}. */
 template<ObserverShape S, typename T, detail::FilterStart Init>
 KalmanFilter(const design::KalmanResult<S, T, Init>&) -> KalmanFilter<S, T, detail::HeldKalman>;
+
+/** @brief Deduce a copy as the filter it copies: the constructor from another scalar deduces the default one. */
+template<ObserverShape S, typename T>
+KalmanFilter(const KalmanFilter<S, T, detail::HeldKalman>&) -> KalmanFilter<S, T, detail::HeldKalman>;
 
 /**
  * @brief Deduce the filter from its model, the noise in braces: KalmanFilter kf{sys, {.Q = Q, .R = R}}.
