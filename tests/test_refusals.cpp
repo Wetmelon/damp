@@ -27,11 +27,14 @@
 #include "damp/controllers/repetitive.hpp"
 #include "damp/controllers/scheduled.hpp"
 #include "damp/controllers/series.hpp"
+#include "damp/controllers/smith_predictor.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/sum.hpp"
+#include "damp/design/close_loop.hpp"
 #include "damp/design/detail/siso_point.hpp"
 #include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
+#include "damp/design/linearization.hpp"
 #include "damp/design/margins.hpp"
 #include "damp/design/measurement_filter.hpp"
 #include "damp/design/model_result.hpp"
@@ -180,6 +183,16 @@ TEST_SUITE("Refusals") {
         CHECK(detail::offset_shares_fit<2, 2, 0>); // nothing held
     }
 
+    TEST_CASE("an MPC with integer inputs runs on its own solver, online") {
+        using Whole = decltype(mpc<5, 1>(kCart, kTs, MPCCost{}, IntegerInputs{0}));
+        using Real = decltype(mpc<5, 1>(kCart, kTs, MPCCost{}));
+        CHECK(damp::detail::solves_integer_inputs<Whole::shape, damp::WarmStartActiveSetSolver>);
+        CHECK(!damp::detail::solves_integer_inputs<Whole::shape, damp::AdmmSolver<>>);
+        CHECK(damp::detail::solves_integer_inputs<Real::shape, damp::AdmmSolver<>>);
+        CHECK(!detail::explicit_without_integer_inputs<Whole>);
+        CHECK(detail::explicit_without_integer_inputs<Real>);
+    }
+
     TEST_CASE("a prefilter takes a filter of one signal, and a law with one reference") {
         using Section = BiquadResult<double>;
         using Pid = PIDResult<double>;
@@ -253,16 +266,6 @@ TEST_SUITE("Refusals") {
         const damp::StateSpace two{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .C = Matrix{{1.0, 0.0}}};
         CHECK(detail::one_command<decltype(state_feedback(one, 0.01, LQRCost{.Q = diag(1.0, 1.0), .R = 1.0}))>); // a regulator too
         CHECK(!detail::one_command<decltype(state_feedback(two, 0.01, LQRCost{.Q = diag(1.0, 1.0), .R = diag(1.0, 1.0)}, TrackedOutputs{}))>);
-    }
-
-    TEST_CASE("an MPC with integer inputs runs on its own solver, online") {
-        using Whole = decltype(mpc<5, 1>(kCart, kTs, MPCCost{}, IntegerInputs{0}));
-        using Real = decltype(mpc<5, 1>(kCart, kTs, MPCCost{}));
-        CHECK(damp::detail::solves_integer_inputs<Whole::shape, damp::WarmStartActiveSetSolver>);
-        CHECK(!damp::detail::solves_integer_inputs<Whole::shape, damp::AdmmSolver<>>);
-        CHECK(damp::detail::solves_integer_inputs<Real::shape, damp::AdmmSolver<>>);
-        CHECK(!detail::explicit_without_integer_inputs<Whole>);
-        CHECK(detail::explicit_without_integer_inputs<Real>);
     }
 
     TEST_CASE("an InvariantSet needs NC = NP, no StateLimits, no CoupledLimits, and no IntegerInputs, and an MPC takes no Handover") {
@@ -440,6 +443,56 @@ TEST_SUITE("Refusals") {
         CHECK(detail::filter_on_reading<Lqr, 1>);
     }
 
+    TEST_CASE("close_loop on a SISO law about a point takes a plant that carries the point's states") {
+        using Linearized = LinearizationResult<1, 1, 1, double, damp::Holds::point>;
+        using Plain = damp::StateSpace<1, 1, 1>;
+        using Lqr = decltype(state_feedback(kCart, kTs, LQRCost{.Q = diag(1.0, 1.0), .R = 1.0}, OperatingPoint{.x = damp::ColVec{1.0, 0.0}}));
+        CHECK(detail::point_has_states<Linearized, SmithPredictorResult<double, 4, damp::Holds::point>>);
+        CHECK(!detail::point_has_states<Plain, SmithPredictorResult<double, 4, damp::Holds::point>>); // #530
+        CHECK(!detail::point_has_states<Plain, PIDResult<double, damp::Holds::point>>);
+        CHECK(!detail::point_has_states<LinearizationResult<1, 1, 1, double>, PIDResult<double, damp::Holds::point>>); // about no point
+        CHECK(detail::point_has_states<Plain, SmithPredictorResult<double, 4>>);
+        CHECK(detail::point_has_states<Plain, PIDResult<double>>);
+        CHECK(detail::law_has_point<Lqr>);
+        CHECK(detail::point_has_states<damp::StateSpace<2, 1, 1>, Lqr>); // its own point holds the states
+    }
+
+    TEST_CASE("a sampled design's sample time is a number, right after its spec or its plant") {
+        CHECK(detail::gives_sample_time<double>);
+        CHECK(detail::gives_sample_time<float, Limits>);
+        CHECK(detail::gives_sample_time<int>); // `pid(gains, 1)`: the call that takes Ts converts it
+        CHECK(!detail::gives_sample_time<>);
+        CHECK(!detail::gives_sample_time<Limits>);
+        CHECK(!detail::gives_sample_time<Limits, double>);
+        CHECK(!detail::gives_sample_time<detail::Unspelled>);
+
+        CHECK(detail::pid_needs_ts<FOPDT<double>>);
+        CHECK(detail::pid_needs_ts<Ultimate<float>>);
+        CHECK(detail::pid_needs_ts<damp::TransferFunction<1, 2>>);
+        CHECK(detail::pid_needs_ts<Parallel<double>>);
+        CHECK(detail::pid_needs_ts<Standard<double>>);
+        CHECK(!detail::pid_needs_ts<damp::StateSpace<2, 1, 1>>); // a discrete one gives its own
+        CHECK(!detail::pid_needs_ts<double>);
+    }
+
+    TEST_CASE("an MPC's horizons and an MHE's window are given, 1 <= NC <= NP and NH >= 1") {
+        CHECK(detail::mpc_horizons<10, 5>);
+        CHECK(detail::mpc_horizons<1, 1>);
+        CHECK(!detail::mpc_horizons<10, 0>);
+        CHECK(!detail::mpc_horizons<0, 0>);
+        CHECK(!detail::mpc_horizons<5, 6>);
+        CHECK(detail::mhe_horizon<1>);
+        CHECK(!detail::mhe_horizon<0>);
+    }
+
+    TEST_CASE("a nonlinear filter's process noise is NX x NX in the model's scalar") {
+        CHECK(damp::detail::process_noise_fits<Matrix<2, 2>, 2, double>);
+        CHECK(damp::detail::process_noise_fits<double, 1, double>); // one state: a number
+        CHECK(!damp::detail::process_noise_fits<Matrix<3, 3>, 2, double>);
+        CHECK(!damp::detail::process_noise_fits<Matrix<2, 2>, 2, float>);
+        CHECK(!damp::detail::process_noise_fits<double, 2, double>);
+    }
+
     TEST_CASE("design::trajectory names the first thing that is wrong with a set of options") {
         using enum detail::MoveFault;
         using detail::MoveCall;
@@ -505,41 +558,5 @@ TEST_SUITE("Refusals") {
         CHECK(MoveCall<PV, EV, Waypoints<3, double>, Times<4>>::fault == times_count);
         CHECK(MoveCall<PV, EV, Waypoints<3, double>, Duration<>>::fault == waypoints_no_times);
         CHECK(MoveCall<P, E, Waypoints<3, double>, V, A>::fault == waypoints_and_limits);
-    }
-
-    TEST_CASE("a sampled design's sample time is a number, right after its spec or its plant") {
-        CHECK(detail::gives_sample_time<double>);
-        CHECK(detail::gives_sample_time<float, Limits>);
-        CHECK(detail::gives_sample_time<int>); // `pid(gains, 1)`: the call that takes Ts converts it
-        CHECK(!detail::gives_sample_time<>);
-        CHECK(!detail::gives_sample_time<Limits>);
-        CHECK(!detail::gives_sample_time<Limits, double>);
-        CHECK(!detail::gives_sample_time<detail::Unspelled>);
-
-        CHECK(detail::pid_needs_ts<FOPDT<double>>);
-        CHECK(detail::pid_needs_ts<Ultimate<float>>);
-        CHECK(detail::pid_needs_ts<damp::TransferFunction<1, 2>>);
-        CHECK(detail::pid_needs_ts<Parallel<double>>);
-        CHECK(detail::pid_needs_ts<Standard<double>>);
-        CHECK(!detail::pid_needs_ts<damp::StateSpace<2, 1, 1>>); // a discrete one gives its own
-        CHECK(!detail::pid_needs_ts<double>);
-    }
-
-    TEST_CASE("an MPC's horizons and an MHE's window are given, 1 <= NC <= NP and NH >= 1") {
-        CHECK(detail::mpc_horizons<10, 5>);
-        CHECK(detail::mpc_horizons<1, 1>);
-        CHECK(!detail::mpc_horizons<10, 0>);
-        CHECK(!detail::mpc_horizons<0, 0>);
-        CHECK(!detail::mpc_horizons<5, 6>);
-        CHECK(detail::mhe_horizon<1>);
-        CHECK(!detail::mhe_horizon<0>);
-    }
-
-    TEST_CASE("a nonlinear filter's process noise is NX x NX in the model's scalar") {
-        CHECK(damp::detail::process_noise_fits<Matrix<2, 2>, 2, double>);
-        CHECK(damp::detail::process_noise_fits<double, 1, double>); // one state: a number
-        CHECK(!damp::detail::process_noise_fits<Matrix<3, 3>, 2, double>);
-        CHECK(!damp::detail::process_noise_fits<Matrix<2, 2>, 2, float>);
-        CHECK(!damp::detail::process_noise_fits<double, 2, double>);
     }
 }

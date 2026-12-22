@@ -256,6 +256,13 @@ template<typename R>
     }
 }
 
+/**
+ * @brief Whether the plant @p P gives the states at the point the inner law @p R was designed about,
+ *        where it has one: a SISO law's point holds only u_op and y_op, so the plant carries its own
+ */
+template<typename P, typename R>
+inline constexpr bool point_has_states = !siso_law_result<R> || !law_has_point<R> || carries_point<P>();
+
 /** @brief An operating point's sizes, read at compile time. */
 template<typename P>
 struct point_shape;
@@ -316,7 +323,7 @@ consteval bool check_close_loop() {
         constexpr bool   kFeeds = listed_by<kind::DrivenReferences, Opts...> <= NR;
         constexpr bool   kOuterRead = listed_by<kind::OuterOutputs, Opts...> <= NY;
         constexpr bool   kPoints = !carries_point<P>() || law_has_point<R> || NR == Law::NY;
-        constexpr bool   kHeld = !siso_law_result<R> || !law_has_point<R> || carries_point<P>();
+        constexpr bool   kHeld = point_has_states<P, R>;
         constexpr bool   kPlaced = !kHeld || places_point<P, R, NZ>();
         static_assert(kInputs, "The inner law commands the plant's inputs: its design and the plant given to close_loop have the same number of them.");
         static_assert(
@@ -634,8 +641,9 @@ constexpr DesignStatus place_closed_point(
  * with several, name that output with `InnerOutputs`. One designed about an operating point (a
  * PID or a Smith predictor with an `OperatingPoint`) holds only its `u_op` and `y_op`, so its plant
  * is the linearization about the same point, and the model carries it, with `y_op` as the
- * reference's value there. An inner design or a linearization that failed is refused with its own
- * status.
+ * reference's value there. A plant without a point does not compile with it. An LQ law or an `MPC`
+ * about a point holds the states there too, so on a plant without a point the model carries the
+ * law's. An inner design or a linearization that failed is refused with its own status.
  *
  * @code
  * // A DC motor: x = y = [current, speed], u = voltage
