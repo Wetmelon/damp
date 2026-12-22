@@ -96,11 +96,20 @@ constexpr ColVec<2, T> start() {
 /// The cart's or the pendulum's filter, an EKF or a UKF.
 template<template<typename, typename> class Filter, typename Model, typename T>
 constexpr auto make_filter() {
+    // A UKF at α = 10⁻³, its default in double, sums differences of the state times 1/(2γ²) = 2.5·10⁵: rounding that much
+    // larger, where a build rounds the two filters' copies of one step apart. At α = 0.5 what differs is the replay.
     const Matrix<2, 2, T> P0 = diag(static_cast<T>(0.1), static_cast<T>(0.1));
-    if constexpr (detail::declares_sample_time<Model>) {
-        return Filter<Model, T>{Model{}, {.Q = diag(static_cast<T>(1e-6), static_cast<T>(1e-3))}, start<T>(), P0};
+    const auto            on = [&](const auto&... spread) {
+        if constexpr (detail::declares_sample_time<Model>) {
+            return Filter<Model, T>{Model{}, {.Q = diag(static_cast<T>(1e-6), static_cast<T>(1e-3))}, start<T>(), P0, spread...};
+        } else {
+            return Filter<Model, T>{Model{}, static_cast<T>(kTs), {.Q = diag(static_cast<T>(1e-4), static_cast<T>(0.1))}, start<T>(), P0, spread...};
+        }
+    };
+    if constexpr (damp::is_same_v<Filter<Model, T>, UnscentedKalmanFilter<Model, T>>) {
+        return on(UnscentedSpec<T>{.alpha = static_cast<T>(0.5)});
     } else {
-        return Filter<Model, T>{Model{}, static_cast<T>(kTs), {.Q = diag(static_cast<T>(1e-4), static_cast<T>(0.1))}, start<T>(), P0};
+        return on();
     }
 }
 
