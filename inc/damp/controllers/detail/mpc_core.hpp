@@ -31,6 +31,7 @@
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman_filter.hpp"
+#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/holds.hpp"
 #include "damp/law.hpp"
 #include "damp/math/math.hpp"
@@ -453,6 +454,7 @@ private:
     InputPreview                         u_target_{};                        ///< The input target of each move: the target's input the last control used, or the one set
     bool                                 follow_target_{true};               ///< Whether Ru pulls toward the target's input (no set_input_target since clear_input_target)
     QPStatus                             last_qp_status_{QPStatus::Success}; ///< The last solve's status
+    bool                                 refused_{false};                    ///< The last control, track, or back_calculate had an argument that is not finite, or no design (last_status() adds the filter's reading)
     size_t                               last_iterations_{0};                ///< The last solve's iterations
     T                                    last_slack_{0};                     ///< The slack ε of the last solve (last_slack())
     T                                    last_cost_{0};                      ///< The last solve's objective (last_cost())
@@ -512,7 +514,8 @@ public:
 
     /**
      * @brief Measurement update with `y`: the plant's outputs through the filter, or the plant
-     *        state itself without an estimator.
+     *        state itself without an estimator. The filter refuses a reading that is not finite; a
+     *        state that is not is held, and control refuses it until the next update.
      */
     constexpr void update(const ColVec<NYM, T>& y) {
         if constexpr (estimated) {
@@ -545,10 +548,13 @@ public:
      *
      * @param y_ref  Reference on the outputs the target holds: held (ColVec<NREF>), or a Preview
      * @param d  Measured disturbance, held over the horizon (NM > 0; nothing otherwise)
-     * @return Input command u (clamped to the configured u and Δu boxes)
+     * @return Input command u (clamped to the configured u and Δu boxes), or refuse()'s for an argument that is not finite
      */
     template<typename Ref>
     constexpr ColVec<NU, T> control(const Ref& y_ref, const ColVec<NM, T>& d) {
+        if (!takes(y_ref, d)) {
+            return refuse();
+        }
         hold_measured(d);
         if constexpr (ND > 0 && kPoint) {
             const auto& ahead = reference_at(y_ref);                                                          // about the point: y_ref less its value there
@@ -593,7 +599,7 @@ public:
      * @param x_ref The planned state now, on the plant's states (the delay states take u_ref) or on the law's whole model; the plan carries it on the model
      * @param u_ref The planned input, held over the horizon
      * @param d     Measured disturbance, held over the horizon (NM > 0; nothing otherwise)
-     * @return Input command u (clamped to the configured u and Δu boxes)
+     * @return Input command u (clamped to the configured u and Δu boxes), or refuse()'s for an argument that is not finite
      */
     template<typename Ref, size_t NXR>
     constexpr ColVec<NU, T> control(const Ref& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d) {
@@ -601,6 +607,9 @@ public:
             !(kExplicit && sizeof(Ref) > 0),
             "An explicit MPC's regions are solved about the target of a held reference: its law takes no planned trajectory (x_ref, u_ref). Run the online MPC for one."
         );
+        if (!takes(y_ref, x_ref, u_ref, d)) {
+            return refuse();
+        }
         const ColVec<NXL, T> ref = planned_state(x_ref, u_ref); // beside y_ref a difference from the target; a regulator's, absolute, less the point
         const auto&          ahead = reference_at(y_ref);       // about the point: y_ref less its value there
         const auto           du_ref = planned_move(x_ref, u_ref);
@@ -633,9 +642,16 @@ public:
      * The next move plans the total input from u_sat and returns the law's share, the planned
      * total less u_ff: adding u_ff back outside the law applies the plan, and the total lies in
      * the u box. Also seeds the held input for a bumpless transfer from another controller:
-     * record the input that controller applied, and the next step moves from it.
+     * record the input that controller applied, and the next step moves from it. A report that is
+     * not finite is refused (last_status()): the command stands as the input applied.
      */
-    constexpr void back_calculate(const ColVec<NU, T>& u_sat, const ColVec<NU, T>& u_ff = ColVec<NU, T>{}) { applied_.record(u_sat, u_ff); }
+    constexpr void back_calculate(const ColVec<NU, T>& u_sat, const ColVec<NU, T>& u_ff = ColVec<NU, T>{}) {
+        if (!finite(u_sat, u_ff)) {
+            refused_ = true;
+            return;
+        }
+        applied_.record(u_sat, u_ff);
+    }
 
     /**
      * @brief One tick: predict(), update(y), then the move.
@@ -673,7 +689,8 @@ public:
      * tracking: the solver's warm start stays as the last solve left it (a cached factor of H and
      * that solve's active set, a hint that costs iterations, never correctness), and last_qp_status()
      * and the input target are the last control's. qp_solver().reset() drops the
-     * hint, and the factor with it.
+     * hint, and the factor with it. A u that is not finite is not held, and a reference or a d that
+     * is not leaves the anchor and the d held as they are (last_status()).
      */
     template<typename Ref>
     constexpr void track(const ColVec<NU, T>& u, const Ref& y_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& y) {
@@ -685,13 +702,13 @@ public:
     constexpr void track(const ColVec<NU, T>& u, const Ref& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& y) {
         predict();
         update(y);
-        hold_measured(d);
-        if constexpr (ND > 0) {
-            anchor_filter(first_of(y_ref), detail::on_filter_model<NXE>(planned_state(x_ref, u_ref)), u_ref, d);
-        } else {
-            static_cast<void>(y_ref);
+        if (takes(y_ref, x_ref, u_ref, d)) {
+            hold_measured(d);
+            if constexpr (ND > 0) {
+                anchor_filter(first_of(y_ref), detail::on_filter_model<NXE>(planned_state(x_ref, u_ref)), u_ref, d);
+            }
         }
-        applied_.record(u, ColVec<NU, T>{});
+        back_calculate(u); // u held as the plant received it, or refused
     }
 
     // ---- references and input target ----------------------------------------------------
@@ -794,13 +811,8 @@ public:
             x_ = MeasuredState{}; // no input on its way, as the held input
         }
         reset_to_point();
-        last_qp_status_ = QPStatus::Success;
-        last_iterations_ = 0;
-        last_slack_ = T{0};
-        last_cost_ = T{0};
-        if constexpr (kFree) {
-            qp_.f = ColVec<NMOVES, T>{};
-        }
+        refused_ = false;
+        clear_solve(QPStatus::Success);
     }
 
     /** @brief The input applied this period, which the next predict holds as the base of the next Δu: the last command, or back_calculate's after it; a number on a law with one input, as the command. */
@@ -811,6 +823,22 @@ public:
     [[nodiscard]] constexpr const InputPreview& input_target_preview() const { return u_target_; }
     /** @brief The status of the last QP solve, or Refused for a tick on a law that is not valid(). */
     constexpr QPStatus last_qp_status() const { return last_qp_status_; }
+
+    /**
+     * @brief What the last tick did with its arguments: ok, or refused where one was not finite
+     *        (a reading the filter refused with them) or the law is not valid()
+     */
+    constexpr UpdateStatus last_status() const {
+        if (refused_) {
+            return UpdateStatus::refused;
+        }
+        if constexpr (estimated) {
+            return estimator.last_status();
+        } else {
+            return UpdateStatus::ok;
+        }
+    }
+
     /** @brief False when default-constructed (no design) and when built from a failed design: control holds the last input, last_qp_status() Refused. */
     [[nodiscard]] constexpr bool valid() const { return art.success; }
     /** @brief The iterations of the last QP solve. */
@@ -1152,6 +1180,65 @@ private:
         }
     }
 
+    /** @brief Whether every entry of a tick's arguments @p v is finite: vectors, and a Preview's steps. */
+    template<typename... V>
+    [[nodiscard]] static constexpr bool finite(const V&... v) {
+        const auto each = []<typename A>(const A& a) {
+            if constexpr (damp::is_same_v<A, Preview>) {
+                bool all = true;
+                for (const auto& step : a) {
+                    all = detail::entries_finite(step) && all;
+                }
+                return all;
+            } else {
+                return detail::entries_finite(a);
+            }
+        };
+        return (each(v) && ...);
+    }
+
+    /**
+     * @brief Whether a control or a track runs on its arguments @p v: every entry finite, with the measured
+     *        state the last update held. Tested before the anchor, the d held for the filter, or
+     *        the input applied is written; last_status() reports it.
+     */
+    template<typename... V>
+    [[nodiscard]] constexpr bool takes(const V&... v) {
+        bool ok = finite(v...);
+        if constexpr (!estimated) {
+            ok = ok && finite(x_);
+        }
+        refused_ = !ok;
+        return ok;
+    }
+
+    /** @brief A refused tick's command: the last input applied, less a feedforward recorded with it, inside the limits in force. Nothing is solved, and last_qp_status() is NonFinite. */
+    constexpr ColVec<NU, T> refuse() {
+        if (!art.success) {
+            return record(hold_failed());
+        }
+        clear_solve(QPStatus::NonFinite); // as a solve of it reports
+        return record(clamped(ColVec<NU, T>{}));
+    }
+
+    /** @brief What the last solve reports with none run: @p status, no iterations, slack 0, and cost 0. */
+    constexpr void clear_solve(QPStatus status) {
+        last_qp_status_ = status;
+        last_iterations_ = 0;
+        last_slack_ = T{0};
+        last_cost_ = T{0};
+        if constexpr (kFree) {
+            qp_.f = ColVec<NMOVES, T>{}; // what last_cost() reads
+        }
+    }
+
+    /** @brief The command of a law with no design: its scale factors are zero, so it holds the last input. */
+    constexpr ColVec<NU, T> hold_failed() {
+        refused_ = true;
+        last_qp_status_ = QPStatus::Refused;
+        return ColVec<NU, T>(applied_.applied - applied_.feedforward);
+    }
+
     /** @brief The command @p u, the input applied until a back_calculate says otherwise. */
     constexpr ColVec<NU, T> record(const ColVec<NU, T>& u) {
         applied_.emit(u);
@@ -1182,10 +1269,8 @@ private:
         const ColVec<NXL, T>& x_dev,
         const ColVec<NPM, T>& du_ref = ColVec<NPM, T>{}
     ) {
-        // A failed (or default) design has zero scale factors: hold the last input.
         if (!art.success) {
-            last_qp_status_ = QPStatus::Refused;
-            return ColVec<NU, T>(applied_.applied - applied_.feedforward);
+            return hold_failed();
         }
         if constexpr (kExplicit && !kFree) {
             return explicit_move(y_ref, x, dq, u_t);

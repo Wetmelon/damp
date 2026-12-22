@@ -170,6 +170,16 @@ namespace damp {
  * over with its own command, unless its design took a `design::Handover`, which fades the
  * difference (docs/guide.md, "Bumpless transfer").
  *
+ * @par An argument that is not finite
+ * One NaN or ±Inf in a reading, a reference, d, or a reported input does not stay in the law, and
+ * `last_status()` is `UpdateStatus::refused` until the next good tick, for the application to
+ * decide what to do about the sensor. `control()` and `step()` return the last command, inside the
+ * limits in force (0 before any, or the operating point's input), and the integrators hold. A law
+ * with an estimator goes on commanding from the prediction where only the reading is refused.
+ * `track()` with a u that is not finite and `back_calculate()` record nothing. The test is on the
+ * command and the integrators' error, so an entry the gain does not read does not refuse a tick,
+ * and finite arguments whose sum overflows do.
+ *
  * @par A design that failed
  * A failed design, or a continuous one, does not compile when it is constant-evaluated, and the
  * error names its status (`invalid_sample_time` for a continuous one). At run time it leaves
@@ -190,6 +200,7 @@ namespace damp {
  * | `track(u, …)` | in place of each `step` while another source drives the plant: its arguments, after the input applied u | Beside each `step` |
  * | `predict()` | the time update with the input applied: the integrators, the estimator, and the delay states | Always |
  * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff | Always |
+ * | `last_status()` | whether the last tick took its arguments (`UpdateStatus`): `ok`, or `refused` where one was not finite or the law is not `valid()` | Always |
  * | `applied()` | the input the next `predict()` uses: the last command, or the one `back_calculate` recorded after it | A law that keeps it: with integrators, an estimator, or delay states |
  * | `last_command()` | the command of the last `control()` or `step()`, or the input the last `track()` handed over from, as every SISO law reports it | `ADRC` |
  * | `limits()`, `set_limits(lim)` | the limits in force (`design::StateFeedbackLimits`); changes them at run time. Refused (false, nothing changed) for an end that is NaN or ±Inf, a lower end above its upper one, or a demand limit this law cannot hold, and on a `::Tunable` for a limit its design left out | `limits()` always, `set_limits` except on a `Law<kRes, T>` |
@@ -272,6 +283,7 @@ struct StateFeedback
     using Core::disturbance_estimate;
     using Core::gains;
     using Core::last_command;
+    using Core::last_status;
     using Core::limits;
     using Core::operating_point;
     using Core::predict;

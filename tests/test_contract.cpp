@@ -13,9 +13,8 @@
  * reports its command with last_command(), whether it runs with valid(), and whether its last tick
  * was taken with last_status(), and is built from its
  * design's result (concepts.hpp: SisoLaw). A law on the whole contract is listed under "Full
- * contract". What a law still lacks is listed under "Known gaps" as a static_assert that it lacks
- * it. A PR that closes a gap breaks that line, so it moves the law up rather than leave the list
- * stale, and a new law can't ship off the contract without saying so here.
+ * contract", and every law is. One that lacks part of it gets a list of its own, "Known gaps", a
+ * static_assert that it lacks it each: a PR that closes a gap breaks that line, and moves the law up.
  *
  * A `constexpr` design's three spellings, Law<kRes, T>, its ::Tunable and its ::Dense, are
  * checked against each other, for the SISO laws and for the matrix families (the LQ laws, the
@@ -299,26 +298,14 @@ static_assert(sizeof(Law<kSmith, float>::Tunable) < sizeof(Law<kSmith, float>::D
 static_assert(all_on_contract<kPidRaw> && all_on_contract<kIpd>);
 static_assert(all_on_contract<kPid> && all_on_contract<kPiLoop> && all_on_contract<kPiSlewed> && all_on_contract<kPr> && all_on_contract<kLeadLag>);
 static_assert(all_on_contract<kSmc> && all_on_contract<kStsmc> && all_on_contract<kSmith>);
-static_assert(HoldsMoveLimit<Law<kAdrcSlewed, float>::Dense, float>);
+static_assert(all_on_contract<kAdrc> && all_on_contract<kAdrc1> && all_on_contract<kAdrcSlewed> && HoldsMoveLimit<Law<kAdrcSlewed, float>::Dense, float>); // ADRC is a SISO law, of any order (#91)
+static_assert(SisoLaw<SmithPredictor<16, float, Law<kAdrc1, float>::Dense>, float>);                                                                       // and a Smith predictor's primary
 static_assert(damp::constructible_from<Law<kAdrc, float>::Dense, decltype(kAdrc.as<float>())>);
 static_assert(HoldsLimits<Law<kEsc, float>::Tunable> && OptimizerTracking<Law<kEsc, float>::Tunable, float> && ReportsCommand<Law<kEsc, float>::Tunable, float> && ReportsValidity<Law<kEsc, float>::Tunable>);
 static_assert(ReadsLimits<Law<kEsc, float>> && OptimizerTracking<Law<kEsc, float>, float> && ReportsCommand<Law<kEsc, float>, float>);
 static_assert(!HoldsLimits<Law<kEsc, float>>); // its limits are the type's, as its gains are
 static_assert(ErrorTracking<Law<kRepetitive, float>::Tunable, float> && ReportsCommand<Law<kRepetitive, float>::Tunable, float> && ReportsValidity<Law<kRepetitive, float>::Tunable>);
 static_assert(ErrorTracking<Law<kRepetitive, float>, float> && ReportsCommand<Law<kRepetitive, float>, float>);
-
-// ---------------------------------------------------------------------------------------------
-// Known gaps. A runtime that misses part of the contract is listed here, as a static_assert(!…) of
-// what it lacks, until a PR closes it and moves the runtime up.
-// ---------------------------------------------------------------------------------------------
-
-// ADRC, of any order (#91), runs on the LQ runtime, which has no last_status() yet (#585): the rest
-// of the contract it has. Until then it is no SisoLaw, and no Smith predictor's primary.
-template<typename L, typename T>
-concept SisoLawButStatus = SisoController<L, T> && ReadsLimits<L> && SisoTracking<L, T> && ReportsCommand<L, T> && ReportsValidity<L> && !ReportsUpdateStatus<L>;
-template<const auto& Res>
-inline constexpr bool all_but_status = SisoLawButStatus<typename Law<Res, float>::Tunable, float> && SisoLawButStatus<Law<Res, float>, float> && SisoLawButStatus<typename Law<Res, float>::Dense, float>;
-static_assert(all_but_status<kAdrc> && all_but_status<kAdrc1> && all_but_status<kAdrcSlewed>);
 
 // =============================================================================================
 // The estimator side (#152). A recursive filter is a RecursiveEstimator (concepts.hpp):
