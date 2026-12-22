@@ -15,6 +15,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/filters/detail/ring.hpp"
@@ -702,6 +703,17 @@ private:
     [[no_unique_address]] detail::Validity<Store::Set::checked> valid_{false};
     size_t                                                      write_{0}; ///< Its next slot
     [[no_unique_address]] Store                                 k_{};      ///< The taps: members, or no storage on a `constexpr` design's Law<kRes, T>
+
+    // ---- the library's internals --------------------------------------------------------
+
+    friend struct detail::Access; // a composite moves the point its input is taken about
+
+    /** @brief Take the input, from the next tick on, as though it had always been @p dx higher: every sample in the delay line moves by dx. */
+    constexpr void shift_inputs(T dx) {
+        for (T& held : x_) {
+            held += dx;
+        }
+    }
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

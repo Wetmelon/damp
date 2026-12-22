@@ -12,6 +12,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/detail/parts.hpp"
@@ -482,6 +483,21 @@ private:
     /** @brief β·x[n−1] + b₀·Δx[n] (detail::section_rise). */
     [[nodiscard]] constexpr T rise(T x1, T dx) const {
         return detail::section_rise<detail::part_if(kBdc, detail::SectionTerms::b_dc) | detail::part_if(kB0, detail::SectionTerms::b0)>(k_->b_dc, k_->b0, x1, dx);
+    }
+    // ---- the library's internals --------------------------------------------------------
+
+    friend struct detail::Access; // a composite moves the point its input is taken about
+
+    /**
+     * @brief Take the input, from the next tick on, as though it had always been @p dx higher: the delay line
+     *        moves by dx, and the output by dx times the gain at DC, with no transient
+     * @return How far the output moved
+     */
+    constexpr T shift_inputs(T dx) {
+        const T dy = dx * detail::dc_gain(k_->b_dc, k_->a_dc);
+        x1_ += dx;
+        y1_ += dy;
+        return dy;
     }
 };
 
