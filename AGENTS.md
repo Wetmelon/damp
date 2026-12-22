@@ -112,6 +112,64 @@ The narrative behind each line, and the vocabulary types: [docs/architecture.md]
 
 ## Contributor rules
 
+### One thing, one spelling
+
+A setting, a limit, a quantity, or a member that means the same on two families is spelled the same on both: one option type, one field name, one accessor, in the design call and at run time. A user who learns it on one law expects it on the next, and two names for one thing is a defect, also when the second is "per family" (`MPCBrysonWeights` beside `BrysonWeights`, #702) or "only at run time" (`PIDLimits` beside `ActuatorLimits`, #701).
+
+- **One thing** is what the user asks for, in the user's words, not how a family carries it out. "Keep the lean within ±0.26 rad" is one thing: an LQ law clamps the state's reference, and an MPC holds it in its plan, softly or not, so both take `StateLimits` (#701, which retires `DemandLimit`). Two things that share a mechanism stay two: `ActuatorLimits` and `IntegralLimits` are both bounds in u's units, but one is on the whole command and the other on the integrators' share of it.
+- How each family carries it out goes on the option's Doxygen and on each design's page, with what the user should expect there (on an LQ law the state can overshoot its reference and pass the limit). A field only some families read (`.outer` on an LQ law, `.softness` on an MPC) stays on the one type, and the others refuse it with a message.
+- Before adding a type, a field, or a member, find its concept in the table below or on another family, and use what is there. The family-specific prefix (`MPC…`, `PID…`, `SMC…`) is the warning sign.
+- A difference of behavior that a family cannot avoid (an LQ law has no plan) is documented. One that is a choice (what a refused reading holds, how an operating point enters a filter) is decided once, in an issue, before the second PR merges (#704, #705).
+- A change made on one family names the others in its PR body: done there too, or filed. A family that lacks a row's concept says why in its Doxygen, or the gap is filed (#707).
+- A concept the table lacks gets its row in the PR that adds it. A row an open issue or PR changes links it: until that merges the code keeps the old spelling, and nothing new is added under Retires.
+- An agent's brief links this section.
+
+| Concept | The spelling, on every family | Retires |
+| --- | --- | --- |
+| **Limits** | | |
+| The command's range | `ActuatorLimits{.lower, .upper}`, in the design call and in `set_limits` (#701) | `PIDLimits`, `PRLimits`, `ESCLimits`, `SMCLimits`, `STSMCLimits`, `LeadLagLimits`, `SwitchedLimits`, `CommandLimits` (#613), `StateFeedbackLimits`, `MPCLimits`, and `RelayLimits` (#701) |
+| The command's rate | `ActuatorRateLimits{.lower, .upper}`, in u's units per second | the same structs |
+| The integrators' range | `IntegralLimits{.lower, .upper}`, in the command's units (#701) | `AntiWindup::limits`, `IntegralAction::limits` |
+| Anti-windup's tracking time | `AntiWindup{.tracking_time}`, on PID, PR, and LQ (#701) | `IntegralAction::tracking_time` |
+| The disturbance estimate's range | `DisturbanceLimits` | `ObserverLimits`, `DOBLimits` (#701) |
+| An output's range | `OutputLimits` | `MPCLimits` (#701) |
+| A state's range | `StateLimits`: an LQ law clamps the state's reference (`.outer`), an MPC and an MHE hold it in the plan or the window (`.softness`) (#701) | `DemandLimit`, `DemandLimits`, `MPCLimits`, `MHELimits` (#701) |
+| A parameter estimate's range | `ParameterLimits` | `RLSLimits` (#701) |
+| A tracked frequency's band | `FrequencyLimits`: already the design option and `set_limits`' argument, the model for the rows above | |
+| An ESC's optimum | `OptimumLimits` (#663) | `OperatingPointLimits` |
+| A planned move's limits | `VelocityLimit`, `AccelerationLimit`, `DecelerationLimit`, `JerkLimit`, and `SnapLimit` (#699; their ends, #706) | `TrajectoryLimits` |
+| **Models and settings** | | |
+| A delay of the plant | `InputDelay<N>{θ}`, `OutputDelay<M>{θ}`, options of the sampled design | a delay argument on a tick |
+| A reading whose latency varies | to decide, #703 | `LateReadings`' count of predicts and `DelayedInsNavigator`'s seconds, until then |
+| The operating point | `design::OperatingPoint{.x, .u, .y}`, in the design call and in `set_operating_point(op)` | |
+| An unmeasured disturbance | `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | |
+| A measured disturbance | `MeasuredDisturbance`, its inputs `NM` in every family | |
+| Noise | `KalmanNoise{.Q, .R}`, on the linear and the nonlinear filters | |
+| Where an estimator starts | `InitialEstimate`, `InitialCovariance` | |
+| A filter on the reading, in the loop | `MeasurementFilter{filter design}` | |
+| The fade after `track` | `Handover` | |
+| Margins a design must have | `Require` | |
+| Weights from tolerances | `BrysonWeights`, on `mpc` too (#702) | `MPCBrysonWeights` |
+| Weights on the setpoint | `SetpointWeights` (whether `IntegralAction::reference_weight` is the same, #701) | |
+| An outlier gate | `InnovationGate`, the update's argument after the reading and its R | |
+| **Run time** | | |
+| What the last update did | `last_status()`, an `UpdateStatus`: `ok`, `refused`, or `rejected`, on the filters and the laws that run on one | a status enum per family |
+| A reading or an argument that is not finite | A law's tick does not check its arguments: that is the application's job, as the guide says. A filter refuses a reading that is not finite (#187), and time still propagates: the filter predicts, the delay states move on, and an LQGI's integrators hold on a reading its filter refused (#705) | a check of the tick's arguments in a law |
+| Whether it can run | `valid()` | |
+| Limits | `limits()` and `set_limits(…)`, false and nothing changed when refused; the design's options and a getter per kind (#701) | a limits struct per law |
+| Gains | `gains()`, `set_gains(g)`, and `set_gains(res)` for a redesign | |
+| The input applied | `back_calculate(u_sat, u_ff = {})`, and `track(u, …)` while another source drives the plant | |
+| The last command | `last_command()` (#590) | MPC's `applied()` (#707) |
+| The period | `sample_time()` (#590) | |
+| The point | `operating_point()`, and `set_operating_point(op)`, false and nothing changed when refused | |
+| An estimator's state | `reset()`, `reset(x0)`, `reset(x0, P0)`, and `set_state(x)`, false and nothing changed when refused (#589) | a setter that returns nothing |
+| The disturbance estimate | `disturbance_estimate()`, in the input's units, a number for one disturbance (#587) | |
+| **Names and units** | | |
+| A frequency | `frequency`, in Hz (#663) | a `_hz` suffix, a `frequency` in rad/s |
+| A rate in rad/s | `bandwidth`, `crossover`, or `omega…` (#663); a natural frequency and a filter's corner, #708 | `wc`, `w0`, `wo`, `natural_frequency` |
+| What a design is given | `FooSpec`, and a host simulation's settings `FooOptions` (#663) | `FooConfig` |
+| The time units of a number the user gives | A limit is the hardware's, in SI on every plant: a rate per second on a discrete plant too (`ActuatorRateLimits`, a `CoupledLimits` row on the moves, #717). A weight or a noise follows the model's time domain: per second on a continuous plant (a density for `KalmanNoise::Q`), per step on a discrete one, as x⁺ = Ax + Bu is. `KalmanNoise::R` is each reading's variance on both | a limit per step |
+
 ### Designs and laws
 
 `design::fn(...) → Result { gains, success, .as<U>() } → Runtime.tick(...)` is the ladder; plant builders and host sim are not on it. [docs/architecture.md](docs/architecture.md) gives each rule's context.
@@ -192,7 +250,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
   - A `///<` says what the declaration is in one line, about 140 characters at most: more goes in a `@brief` above it, or in the type's body.
   - A line of code past about 180 columns is broken, or names its inner type with an alias first.
 - A class reads in sections: its preamble (sizes, aliases, checks, nested types), its members in one block, its public functions grouped by what they serve, then its private helpers in the same order. A section or a group of functions opens with a banner, `// ---- name ` padded with `-` to 92 columns; a group of declarations inside one, such as a preamble's sizes, is named by a lowercase comment above it (`// the sizes`). A class that reads on a screen or two needs neither.
-- A quantity has one name across a family: the result, the runtime, its core, and its parts all call the measured-disturbance inputs `NM`, and no local name means something else there.
+- A quantity has one name across the library ([One thing, one spelling](#one-thing-one-spelling)), and inside a family too: the result, the runtime, its core, and its parts all call the measured-disturbance inputs `NM`, and no local name means something else there.
 - A constant that names a condition is used wherever the condition is tested (`kIntegral`, not `NI > 0` beside it).
 - A specialization that repeats its primary's fields repeats their comments too: keep them identical, or put the shared fields in one base.
 - No `bool` template parameter: `HeldObserver<…, true, false>` says nothing where it is read. What a store or a result holds beyond its base is one parameter of a parts enum, an enum class whose values are bits, marked with `detail::is_parts` and combined with `|`, `has()`, and `part_if()` (`detail/parts.hpp`, as `ObserverParts`); a choice between two behaviors is a two-valued enum class named for the choice. `make template-bool-check` fails on one, `detail::maybe` aside.
