@@ -57,8 +57,8 @@
  * parts deduced. Its table meets a LinkAttitude or none and ImuMounts or none, each on an arm of
  * revolute joints and on one with a prismatic joint. Each case checks 1, 2, 3, and 6 on the joints,
  * P, the rates, and the attitude filter's state, 7 on a gyro, a dt, a joint's reading, and a
- * position, and that joints that are not finite leave it not valid(), after reset() too, until a
- * reset with ones that are. 9 is checked with the other families'. Three do not apply: it takes no
+ * position, that a refused setter changes nothing, and that joints that are not finite leave it not
+ * valid(), after reset() too, until a reset with ones that are. 9 is checked with the other families'. Three do not apply: it takes no
  * operating point (4), since its joints' rates come from the gyros and not from a model's
  * linearization, no set_gains(res) (5), since it computes its gains on the tick, and it has one
  * store (8).
@@ -100,6 +100,7 @@
 #include "ulps.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
 using damp::test::runtime_nan;
 using damp::test::within_ulps;
 
@@ -1089,13 +1090,14 @@ struct ArmPose {
         static_assert(!MovesPoint<Filter<float>> && !Redesigns<Filter<float>, decltype(design(false))>);       // 4, 5
         static_assert(CopiesOnto<Filter<double>, Filter<float>> && CopiesOnto<Filter<float>, Filter<double>>); // 6
 
-        /** @brief reset(q0, P0), and with an attitude its covariance too. */
+        /** @brief reset(q0, P0), and with an attitude its covariance too: whether it restarted. */
         template<typename T>
-        static void restart(Filter<T>& e, const damp::array<T, 2>& q0, const Matrix<2, 2, T>& P0) {
+        static bool restart(Filter<T>& e, const damp::array<T, 2>& q0, const Matrix<2, 2, T>& P0, const Matrix<6, 6, T>& P0_att = Matrix<6, 6, T>::identity()) {
             if constexpr (A.attitude) {
-                e.reset(q0, P0, Matrix<6, 6, T>::identity());
+                return e.reset(q0, P0, P0_att);
             } else {
-                e.reset(q0, P0);
+                static_cast<void>(P0_att);
+                return e.reset(q0, P0);
             }
         }
     };
@@ -1167,7 +1169,7 @@ void check_arm_case(bool telescope) {
     CHECK(e.last_status() == UpdateStatus::ok);
     // 3. A reset elsewhere, then reset(): the design's start, not the last one's.
     const Matrix<2, 2, T> P1 = Matrix<2, 2, T>::identity();
-    C::template restart<T>(e, {T{0.5}, T{0.75}}, P1);
+    CHECK(C::template restart<T>(e, {T{0.5}, T{0.75}}, P1));
     CHECK(e.state() == damp::array<T, 2>{T{0.5}, T{0.75}});
     CHECK(e.covariance() == P1);
     ticks_arm<T>(e, 5);
@@ -1200,13 +1202,51 @@ void check_arm_case(bool telescope) {
     refused([&] { e.update_joint(0, nan); });
     refused([&] { e.update_joint(1, nan); });
     refused([&] { e.update_position(2, Vec3<T>{T{1}, T{0.5}, nan}); });
+    // A setter given joints that are not finite, or a covariance that is not one, returns false and changes nothing, last_status() too.
+    e.update_joint(0, nan);
+    const auto kept = [&](bool taken) {
+        CHECK_FALSE(taken);
+        CHECK(e.last_status() == UpdateStatus::refused);
+        CHECK(same_arm<C>(e, before, T{0}));
+    };
+    for (const T bad : {nan, runtime_inf<T>()}) {
+        for (size_t j = 0; j < 2; ++j) {
+            damp::array<T, 2> q = q0;
+            q[j] = bad;
+            kept(e.set_state(q));
+            kept(e.reset(q));
+            kept(C::template restart<T>(e, q, P1));
+        }
+        for (const auto& [i, j, entry] : {std::tuple{0, 0, bad}, std::tuple{0, 1, bad}, std::tuple{1, 1, T{-1}}, std::tuple{0, 1, T{5}}}) {
+            Matrix<2, 2, T> P = P1;
+            P(static_cast<size_t>(i), static_cast<size_t>(j)) = entry;
+            kept(C::template restart<T>(e, q0, P));
+            if constexpr (C::axes.attitude) {
+                Matrix<6, 6, T> P_att = Matrix<6, 6, T>::identity();
+                P_att(static_cast<size_t>(i), static_cast<size_t>(j)) = entry;
+                kept(C::template restart<T>(e, q0, P1, P_att));
+            }
+        }
+    }
+    // Good ones are in force: set_state keeps P, and reset(q0) takes the start's covariances.
+    const damp::array<T, 2> q1{T{0.5}, T{0.75}};
+    CHECK(e.set_state(q1));
+    CHECK(e.state() == q1);
+    CHECK(e.covariance() == before.covariance());
+    CHECK(e.reset(q1));
+    CHECK(e.last_status() == UpdateStatus::ok);
+    CHECK(same_arm<C>(e, Filter{res, q1}, T{0}));
     // Joints that are not finite: not valid(), nor after reset(); a reset with ones that are is.
     for (const damp::array<T, 2>& bad : {damp::array<T, 2>{nan, T{0}}, damp::array<T, 2>{T{0}, nan}}) {
         Filter unsure{res, bad};
         CHECK_FALSE(unsure.valid());
         unsure.reset();
         CHECK_FALSE(unsure.valid());
-        C::template restart<T>(unsure, q0, P1);
+        CHECK(C::template restart<T>(unsure, q0, P1));
+        CHECK(unsure.valid());
+        unsure.reset();
+        CHECK_FALSE(unsure.valid());
+        CHECK(unsure.reset(q0));
         CHECK(unsure.valid());
         ticks_arm<T>(unsure, 5);
     }

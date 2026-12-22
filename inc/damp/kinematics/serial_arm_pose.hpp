@@ -376,6 +376,7 @@ namespace detail {
 // The estimators' internals the filter calls.
 using ::damp::detail::ArmPoseSlot;
 using ::damp::detail::correct_estimate;
+using ::damp::detail::factorable_covariance;
 using ::damp::detail::has;
 using ::damp::detail::joseph_update;
 using ::damp::detail::maybe;
@@ -442,12 +443,13 @@ template<size_t N, typename T>
  * the joints and takes the attitude as known.
  *
  * Its surface is the other estimators': valid() is false for a failed design (which does not
- * compile where the filter is constant-evaluated), a default-constructed filter, or a start that is
- * not finite or a covariance that is none (the attitude filter's too), and an invalid filter changes
- * nothing. last_status() is what the last predict or update did: refused, with the joints, P and the
- * attitude as they were, for a gyro, a dt or a reading that is not finite, or a reading whose noise
- * neither the design nor the call gives. An accelerometer that is not finite is refused alone: the
- * gyros still carry the tick.
+ * compile where the filter is constant-evaluated), a default-constructed filter, or one built with
+ * joints that are not finite, and an invalid filter changes nothing. set_state(q), reset(q0), and
+ * reset(q0, P0) return false, with nothing changed, for joints that are not finite or a covariance
+ * that is not one (the attitude filter's too). last_status() is what the last predict or update did:
+ * refused, with the joints, P, and the attitude as they were, for a gyro, a dt, or a reading that is
+ * not finite, or a reading whose noise neither the design nor the call gives. An accelerometer that
+ * is not finite is refused alone: the gyros still carry the tick.
  *
  * @code
  * const auto& q = filt.step(imus, dt);   // one ImuSample per DH frame, base first
@@ -613,11 +615,18 @@ public:
 
     // ---- restarting ---------------------------------------------------------------------
 
-    /** @brief Overwrites the joint estimate, held to the limits, and keeps P. One that is not finite leaves the filter not valid() until a reset. */
-    constexpr void set_state(const Joints& q) {
-        start_valid_ = start_valid_ && detail::all_finite(q);
+    /**
+     * @brief Overwrites the joint estimate, held to the limits, and keeps P.
+     * @param q Joint values
+     * @return True when it is in force. False, with nothing changed, for a value that is not finite.
+     */
+    [[nodiscard]] constexpr bool set_state(const Joints& q) {
+        if (!detail::all_finite(q)) {
+            return false;
+        }
         q_ = q;
         hold_limits(q_);
+        return true;
     }
 
     /** @brief Sets the IMUs' orientations: false, with nothing changed, for one that is not finite. */
@@ -636,6 +645,7 @@ public:
      *        attitude at the identity with no bias. The noise and the mounts stay.
      */
     constexpr void reset() {
+        start_valid_ = usable_start(q0_, diag(P0_));
         restart(q0_, diag(P0_));
         if constexpr (kAttitude) {
             start_valid_ = attitude_.filter.reset(Quaternion<T>::identity(), Vec3<T>{}, diag(attitude_.P0)) && start_valid_;
@@ -643,17 +653,41 @@ public:
     }
 
     /**
-     * @brief Restarts from joint values and their covariance, the rates zeroed and the last status forgotten.
+     * @brief Restarts from joint values, with the covariance `reset()` returns to, and the attitude at the identity with no bias.
      *
-     * The noise and the mounts stay. The start is checked as at construction.
+     * What is forgotten and what is kept are as in `reset(q0, P0)`.
      *
      * @param q0 Joint values
-     * @param P0 Joint covariance
+     * @return True when the filter restarted. False, with nothing changed, for a value that is not finite.
      */
-    constexpr void reset(const Joints& q0, const Covariance& P0)
+    [[nodiscard]] constexpr bool reset(const Joints& q0) {
+        if constexpr (kAttitude) {
+            return reset(q0, diag(P0_), diag(attitude_.P0));
+        } else {
+            return reset(q0, diag(P0_));
+        }
+    }
+
+    /**
+     * @brief Restarts from joint values and their covariance, the rates zeroed and the last status forgotten.
+     *
+     * The noise and the mounts stay, and so does the start that `reset()` returns to. A filter that was not
+     * valid() for the joints it was built with is valid after it.
+     *
+     * @param q0 Joint values
+     * @param P0 Joint covariance, positive semidefinite; it may be singular
+     * @return True when the filter restarted. False, with nothing changed, for a joint value that is not finite,
+     *         and for a P0 that is not symmetric, positive semidefinite, and finite.
+     */
+    [[nodiscard]] constexpr bool reset(const Joints& q0, const Covariance& P0)
         requires(!kAttitude)
     {
+        if (!usable_start(q0, P0)) {
+            return false;
+        }
         restart(q0, P0);
+        start_valid_ = true;
+        return true;
     }
 
     /**
@@ -661,12 +695,19 @@ public:
      * @param q0     Joint values
      * @param P0     Joint covariance
      * @param P0_att The attitude filter's error covariance
+     * @return True when the filter restarted. False, with nothing changed, for a joint value that is not finite,
+     *         and for a P0 or a P0_att that is not symmetric, positive semidefinite, and finite.
      */
-    constexpr void reset(const Joints& q0, const Covariance& P0, const Matrix<6, 6, T>& P0_att)
+    [[nodiscard]] constexpr bool reset(const Joints& q0, const Covariance& P0, const Matrix<6, 6, T>& P0_att)
         requires(kAttitude)
     {
+        if (!usable_start(q0, P0) || !detail::factorable_covariance(P0_att)
+            || !attitude_.filter.reset(Quaternion<T>::identity(), Vec3<T>{}, P0_att)) {
+            return false;
+        }
         restart(q0, P0);
-        start_valid_ = attitude_.filter.reset(Quaternion<T>::identity(), Vec3<T>{}, P0_att) && start_valid_;
+        start_valid_ = true;
+        return true;
     }
 
     // ---- the tick -----------------------------------------------------------------------
@@ -804,9 +845,13 @@ private:
         }
     }
 
+    /** @brief Whether the joints can start from @p q0 and @p P0: finite, and a covariance. */
+    [[nodiscard]] static constexpr bool usable_start(const Joints& q0, const Covariance& P0) {
+        return detail::all_finite(q0) && detail::factorable_covariance(P0);
+    }
+
     /** @brief The joints' half of a reset. */
     constexpr void restart(const Joints& q0, const Covariance& P0) {
-        start_valid_ = detail::all_finite(q0) && detail::runnable_covariance(P0);
         q_ = q0;
         qdot_ = {};
         P_ = P0;
