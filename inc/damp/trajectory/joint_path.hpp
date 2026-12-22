@@ -43,7 +43,7 @@ struct LinearPath {
     /** @brief Constructs a path of length 0 at the origin. */
     constexpr LinearPath() = default;
     /** @brief Constructs the segment between two points. */
-    constexpr LinearPath(const ColVec<N, T>& start, const ColVec<N, T>& end) : start_(start) {
+    constexpr LinearPath(const ColVec<N, T>& start, const ColVec<N, T>& end) : start_(start), end_(end) {
         const ColVec<N, T> d = end - start;
         length_ = d.norm();
         if (length_ > T{0}) {
@@ -51,13 +51,15 @@ struct LinearPath {
         }
     }
 
-    /** @brief Returns the point at arc length s. */
-    [[nodiscard]] constexpr ColVec<N, T> operator()(T s) const { return start_ + (dir_ * s); }
+    // The end is a member, as start + direction·length misses it by rounding (#618).
+    /** @brief Returns the point at arc length s, which from the length on is the end, bit for bit. */
+    [[nodiscard]] constexpr ColVec<N, T> operator()(T s) const { return (s >= length_) ? end_ : ColVec<N, T>(start_ + (dir_ * s)); }
     /** @brief Returns the length of the segment. */
     [[nodiscard]] constexpr T length() const { return length_; }
 
 private:
     ColVec<N, T> start_{};      // Starting point
+    ColVec<N, T> end_{};        // End point
     ColVec<N, T> dir_{};        // Unit direction
     T            length_{T{0}}; // Length of the normalized vector
 };
