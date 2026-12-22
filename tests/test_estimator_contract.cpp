@@ -32,7 +32,8 @@
  * 9. Pay for use: a store with an option left out is no larger than with it.
  * 10. A setter of the state, the covariance, or the start (`set_state`, `reset(x0)`, `reset(x0, P0)`)
  *    returns false for a NaN, an Inf, or a P₀ that is not a covariance, and the runtime then runs on as a
- *    twin left alone does, its last_status() included. The MHE's are its own (tests/test_mhe_arrival.cpp).
+ *    twin left alone does, its last_status() included. An MHE that is not valid() refuses them all. Its
+ *    P₀ is tested in tests/test_mhe_arrival.cpp.
  *
  * A table of design::kalman or design::observer (design::schedule) runs as its first point's filter
  * until a set_schedule, and takes the contract as one: it has no set_gains(res) of a point (its
@@ -796,6 +797,8 @@ void check_refused_setters(E& e) {
                 for (const auto& bad : not_covariances<NX, T>()) {
                     CHECK_FALSE(r.reset(x, bad));
                 }
+            } else if constexpr (!requires { r.reset(xe, d); }) { // an MHE
+                with_a_bad_entry(ColVec<NX, T>(x), [&](const ColVec<NX, T>& bad) { CHECK_FALSE(r.reset(bad)); });
             } else {
                 with_a_bad_entry(xe, [&](const auto& bad) { CHECK_FALSE(r.reset(bad, d)); });
                 with_a_bad_entry(d, [&](const auto& bad) { CHECK_FALSE(r.reset(xe, bad)); });
@@ -806,12 +809,21 @@ void check_refused_setters(E& e) {
                 CHECK_FALSE(r.set_state(NX, T{0})); // past the state
             }
         };
-        const auto tick = [&](auto& r) {
-            r.predict(ColVec{handed_over(u)});
-            r.update(ColVec{handed_over(y)});
+        const auto tick = [&]<typename F>(F& r) {
+            size_t count = 1;
+            if constexpr (requires { F::shape.nh; }) {
+                count += F::shape.nh; // until the refused reading leaves an MHE's window
+            }
+            for (size_t k = 0; k < count; ++k) {
+                r.predict(ColVec{handed_over(u)});
+                r.update(ColVec{handed_over(y)});
+            }
         };
         const auto same = [](const auto& a, const auto& b) {
-            bool ok = within_ulps(a.state(), b.state(), T{4}, T{1}) && within_ulps(a.innovation(), b.innovation(), T{4}, T{1});
+            bool ok = within_ulps(a.state(), b.state(), T{4}, T{1});
+            if constexpr (requires { a.innovation(); }) {
+                ok = ok && within_ulps(a.innovation(), b.innovation(), T{4}, T{1});
+            }
             if constexpr (requires { a.covariance_factor(); }) {
                 ok = ok && within_ulps(a.covariance_factor(), b.covariance_factor(), T{4}, T{1});
             }
@@ -821,8 +833,21 @@ void check_refused_setters(E& e) {
     };
     if constexpr (IsLaw<E>) {
         on_filter(e.estimator);
-    } else if constexpr (requires { e.innovation(); }) { // not an MHE
+    } else {
         on_filter(e);
+        auto moved = e.state();
+        moved(0) += T{3};
+        const auto status = e.last_status();
+        CHECK(e.set_state(moved)); // a good one is in force, and is no restart
+        CHECK(within_ulps(e.state(), moved, T{4}, T{1}));
+        CHECK(e.last_status() == status);
+    }
+    if constexpr (!IsLaw<E> && requires { e.last_qp_status(); }) {
+        damp::MHE<E::shape, T> none{}; // an MHE with no design
+        CHECK_FALSE(none.valid());
+        CHECK_FALSE(none.set_state(e.state()));
+        CHECK_FALSE(none.reset(e.state()));
+        CHECK(none.state() == damp::MHE<E::shape, T>{}.state());
     }
     // A KalmanFilter's reset(x0) takes the start's P₀.
     if constexpr (requires { e.covariance_factor(); }) {

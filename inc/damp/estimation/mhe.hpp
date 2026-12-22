@@ -557,8 +557,8 @@ private:
     // the window's progress since the restart
     size_t empty_{NH + 1}; ///< Window states with no sample yet, the first ones: NH + 1 before the first update, 0 once the window is full
     bool   factors_{true}; ///< The solver holds the factor of H on the samples the window holds (refactor)
-    bool   moved_{false};  ///< A predict since the restart
-    bool   given_{false};  ///< The seed has a covariance of its own, P₀ (reset(x0, P0))
+    bool   moved_{false};  ///< A predict since the last update, or since the restart
+    bool   given_{false};  ///< The seed has a covariance of its own: P₀ (reset(x0, P0)), or the estimate's (set_state)
 
     [[no_unique_address]] Point point_{}; ///< The operating point the window's deviations are about (a design that took one)
 
@@ -647,6 +647,7 @@ public:
         const ColVec<NUW, T> uw = window_input(u_held_);
         const bool           at_seed = empty_ > NH && !moved_; // the first sample, no predict before it: the seed is the state now, its delay states too (start)
         slide(reading_deviation(y), uw);
+        moved_ = false;
         if (!at_seed) {
             v_ = shifted(v_, u_held_);
         }
@@ -743,6 +744,36 @@ public:
         return absolute(assemble(window_part_of_z(kk), v, late_at(kk)));
     }
 
+    /**
+     * @brief Overwrites the estimate, as `state()` reports it, with its covariance, the last input, and the statuses kept.
+     *
+     * Use it after a tick to wrap an angle, or to move the estimate by a known jump. The next tick runs from
+     * `x_new`, as a Kalman filter's does: the readings in the window gave the estimate it replaces, so the
+     * window forgets them and fills again. Its covariance is the design's steady-state one, or with a
+     * RecursiveArrival the arrival's taken over the window's samples, which costs about NH ticks of a Kalman
+     * filter. A late reading of a state before the call is not used. To restart, use `reset(x0)`.
+     *
+     * @param x_new The estimate, as `state()` reports it.
+     * @return True when it is in force. False, with nothing changed, for an entry that is not finite, on an
+     *         estimator that is not valid(), and where the covariance gives no weight that factors.
+     */
+    [[nodiscard]] constexpr bool set_state(const ColVec<NXK, T>& x_new) {
+        if (!valid_ || !detail::entries_finite(deviation(x_new))) {
+            return false;
+        }
+        if (art.recursive_arrival) {
+            const Matrix<NXW, NXW, T> S = estimate_factor();
+            if (!weigh_arrival(S, NH)) {
+                return false;
+            }
+            S_ = S;
+            given_ = given_ || empty_ <= NH; // P∞ before the first sample stays a prediction's
+        }
+        forget_samples();
+        seed(x_new);
+        return true;
+    }
+
     // ---- reset --------------------------------------------------------------------------
 
     /**
@@ -752,10 +783,11 @@ public:
      * applied before the restart.
      *
      * @param x0 The state of the design's model, as `state()` reports it.
-     * @return True when the estimator restarted. False, with nothing changed, for an entry that is not finite.
+     * @return True when the estimator restarted. False, with nothing changed, for an entry that is not finite,
+     *         and on an estimator that is not valid().
      */
     [[nodiscard]] constexpr bool reset(const ColVec<NXK, T>& x0) {
-        if (!detail::entries_finite(deviation(x0))) {
+        if (!valid_ || !detail::entries_finite(deviation(x0))) {
             return false;
         }
         restart();
@@ -1397,6 +1429,35 @@ private:
         }
     }
 
+    /**
+     * @brief The factor of the covariance of the estimate state() gives: the arrival's, taken over each sample
+     *        of the window as the arrival step takes it, and over the period of a predict since the last update
+     *
+     * A state whose readings have not all arrived (an OutputDelay's) counts none of them, nor one with a reading
+     * that is not finite. Before the first sample it is the seed's: P₀, taken over the same period, or P∞, which
+     * is a prediction's already.
+     */
+    [[nodiscard]] constexpr Matrix<NXW, NXW, T> estimate_factor() const {
+        Matrix<NXW, NXW, T> S = S_;
+        ColVec<NXW, T>      none{}; // the covariance alone: no estimate moves
+        for (size_t k = empty_; k <= NH; ++k) {
+            if (k > empty_) {
+                detail::sqrt_time_update<detail::FactorShape::lower>(S, art.A, art.process_factor);
+            }
+            bool taken = mat::all_of(reading_of(k), [](T v) { return damp::isfinite(v); });
+            for (size_t i = 0; i < NY; ++i) {
+                taken = taken && reads(k, i);
+            }
+            if (taken) {
+                static_cast<void>(detail::sqrt_measurement_update(S, none, ColVec<NY, T>{}, art.C, art.reading_factor, arrival_scale_)); // refused: S as it was
+            }
+        }
+        if (moved_ && (given_ || empty_ <= NH)) {
+            detail::sqrt_time_update<detail::FactorShape::lower>(S, art.A, art.process_factor);
+        }
+        return S;
+    }
+
     /** @brief Forget the window, the estimate, the held input, and the statuses, and take the design's arrival weight again: reset() without the seed. */
     constexpr void restart() {
         forget_window();
@@ -1406,14 +1467,19 @@ private:
         }
     }
 
-    /** @brief Forget the window, the estimate, the held input, and the statuses: restart() without the arrival's weight. */
-    constexpr void forget_window() {
+    /** @brief Forget the window's samples: the next update's is its first, taken at the seed unless a predict comes before it. */
+    constexpr void forget_samples() {
         empty_ = NH + 1;
         moved_ = false;
-        given_ = false;
         ys_ = {};
         us_ = {};
         z_ = ColVec<NV, T>{};
+    }
+
+    /** @brief Forget the window, the estimate, the held input, and the statuses: restart() without the arrival's weight. */
+    constexpr void forget_window() {
+        forget_samples();
+        given_ = false;
         x_bar_ = ColVec<NXW, T>{};
         c_last_ = ColVec<NXW, T>{};
         v_ = ColVec<NXD, T>{};
