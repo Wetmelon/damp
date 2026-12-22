@@ -291,10 +291,11 @@ codegen-check:
 	@$(PYTHON) tools/codegen_budget.py
 
 # With release-checks/codegen/'s builds too: the ticks about an operating point on every compiler and
-# core, a soft-float Cortex-M3, TI's compilers for a Cortex-R5F and a C29, and the C29 math backend's
-# trig instructions.
+# core, a soft-float Cortex-M3, TI's compilers for a Cortex-R5F and a C29 (the estimate fence in their
+# code too), and the C29 math backend's trig instructions.
 codegen-release-check:
 	@$(TUP) checks/codegen release-checks/codegen
+	@$(PYTHON) tools/fence_check.py release-checks/codegen/build/fence_*.s
 	@$(PYTHON) tools/codegen_budget.py --release
 	$(call report_skips,$(SKIPPABLE) $(RELEASE_SKIPPABLE))
 

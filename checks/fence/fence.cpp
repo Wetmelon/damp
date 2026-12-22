@@ -63,6 +63,7 @@ void tick__mahony_imu(MahonyFilter<float>& f, const Vec3<float>& a, const Vec3<f
 void tick__pll_single(SinglePhasePLL<float>& f, float v) { f.step(v); }
 void tick__pll_three(ThreePhasePLL<float>& f, const ColVec<3, float>& v) { f.step(v); }
 void tick__pll_dsogi(DSOGIPLL<float>& f, const AlphaBeta<float>& v) { f.step(v); }
+void tick__sogi(SOGI<float>& f, float v, float frequency, float Ts) { static_cast<void>(f.step(v, {.frequency = frequency}, Ts)); }
 void tick__sogi_fll(SOGIFLL<float>& f, float v) { f.step(v); }
 void tick__encoder(EncoderTracker<float>& f, const SplitReal<float>& y, float dt) { f.update(y, dt); }
 void tick__differentiator(ExactDifferentiator<float>& f, float v) { f.step(v); }

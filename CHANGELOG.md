@@ -105,6 +105,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::solve_miqp` takes about half the time with 12 integers: it factors H once, and starts each relaxation from the active set of the one it was split from (#455, #486).
 - `sim::FixedStepSolver` with `DP45` or `RK23` reuses each step's last stage, so a step costs one evaluation of f less and gives the same states (#541).
 - With a magnetometer, `ESKFOrientationFilter::last_status()` covers both sensors: it is `refused` or `rejected` when either reading was, where it gave the magnetometer's alone (#540).
+- `make` reads the estimate fence in clang's code for a Cortex-M7 too, and `make codegen-release-check` in TI's compilers' for a Cortex-R5F and a C29 (#493).
 
 ### Fixed
 
