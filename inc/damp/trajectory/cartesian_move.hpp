@@ -145,6 +145,10 @@ constexpr void add_limit_use(
  * float is better at 64 points than at 256: the rounding of the positions is in the curvature, as
  * @f$ 12\,\varepsilon |q| (N_{grid}/L)^2 @f$, and slows the move. Design in double and convert with `.as<float>()`.
  *
+ * @par At compile time
+ * As for design::topp: a `constexpr` move with an inverse kinematics in closed form is within the compilers' default
+ * limits, and one on `SerialArm::inverse`, which iterates, is not at a useful NGrid.
+ *
  * @par Errors
  * - `invalid_parameter`: a limit left out, not positive or not finite, a @p length that is not, or a
  *   point of the path the inverse kinematics does not reach (`joints.reachable` is false). The

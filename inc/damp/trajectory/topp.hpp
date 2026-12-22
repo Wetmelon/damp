@@ -264,6 +264,12 @@ struct ToppCells {
  * kinematics between the grid points, 64 points do for a gentle path, and a design in float is
  * better at 64 points than at 256.
  *
+ * @par At compile time
+ * The inverse kinematics is most of the work: it is solved 2·NGrid − 1 times. With one in closed form, as
+ * `FiveBar::inverse` is, a `constexpr` move of two joints is within g++'s and clang's default limits at 256 points.
+ * `SerialArm::inverse` iterates: a four-joint arm is past g++'s limit at 32 points, and past clang's at 4. Plan that move
+ * at start-up, or raise the limit with `-fconstexpr-ops-limit=` on g++ or `-fconstexpr-steps=` on clang.
+ *
  * @par Errors
  * - `invalid_parameter`: a limit left out, not positive or not finite, a @p length that is not, a
  *   point of the path the inverse kinematics does not reach (`joints.reachable` is false), or an

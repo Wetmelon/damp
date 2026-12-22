@@ -11,6 +11,7 @@
 #include "damp/backend.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/trajectory/cartesian_move.hpp"
+#include "damp/trajectory/topp.hpp"
 #include "damp/trajectory/trajectory_types.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
@@ -215,6 +216,28 @@ TEST_SUITE("cartesian_move") {
         const auto               mv_in = Trajectory{design::cartesian_move<128>(inside, polar_ik_bounded, inside.length(), pl, jl)};
         CHECK(mv_in.valid());
         CHECK(mv_in.profile().joints.reachable);
+    }
+
+    TEST_CASE("a line's size and scalar come from its ends, in space or in the plane") {
+        static_assert(damp::is_same_v<decltype(LinearPath{{0.5, -0.2, 0.25}, {0.3, 0.35, 0.3}}), LinearPath<double>>);
+        static_assert(damp::is_same_v<decltype(LinearPath{{0.5f, -0.2f}, {0.3f, 0.35f}}), LinearPath<float, 2>>);
+        static_assert(damp::is_same_v<decltype(LinearPath{{0, 0}, {3, 4}}), LinearPath<double, 2>>);
+        static_assert(damp::is_same_v<decltype(LinearPath{Vec3<float>{}, Vec3<float>{}}), LinearPath<float>>);
+        static_assert(damp::is_same_v<decltype(LinearPath{Vec2<double>{}, Vec2<double>{}}), LinearPath<double, 2>>);
+        static_assert(LinearPath{{0, 0}, {3, 4}}.length() == 5.0);
+
+        // A planar machine's inverse takes the plane's points as they are, and the move is the one in space at z = 0
+        const auto   planar_ik = [](const Vec2<double>& p) { return corexy_ik({p[0], p[1], 0.0}); };
+        const auto   limits = damp::test::joint_limits({60.0, 60.0}, {500.0, 500.0});
+        const auto   plane = LinearPath{{10.0, 20.0}, {90.0, 60.0}};
+        const auto   space = LinearPath{{10.0, 20.0, 0.0}, {90.0, 60.0, 0.0}};
+        const auto   planar = design::topp<32>(plane, planar_ik, plane.length(), limits);
+        const auto   spatial = design::topp<32>(space, corexy_ik, space.length(), limits);
+        const double T = spatial.duration;
+        REQUIRE(planar.success);
+        REQUIRE(spatial.success);
+        CHECK(planar.duration == doctest::Approx(T).epsilon(1e-12));
+        CHECK(planar.eval(0.3 * T)[0].position == doctest::Approx(spatial.eval(0.3 * T)[0].position).epsilon(1e-12));
     }
 
     TEST_CASE("rest-to-rest: joints start and end at zero velocity and acceleration") {
