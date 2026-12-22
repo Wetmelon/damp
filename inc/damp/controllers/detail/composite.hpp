@@ -34,6 +34,7 @@
 #include "damp/detail/access.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/detail/law_family.hpp"
+#include "damp/math/math.hpp"
 
 namespace damp {
 namespace detail {
@@ -445,11 +446,41 @@ inline constexpr size_t references_of = [] {
     }
 }();
 
+/** @brief Whether the design @p R is of a law with one command: its back_calculate takes a number. */
+template<typename R>
+inline constexpr bool one_command = [] {
+    if constexpr (requires { typename law_dense<design_type<R>, double>::type; }) {
+        return requires(typename law_dense<design_type<R>, double>::type& law, double u) { law.back_calculate(u, u); };
+    } else {
+        return false;
+    }
+}();
+
 } // namespace detail
 
 namespace design::detail {
+using ::damp::detail::one_command;
 using ::damp::detail::references_of;
 using ::damp::detail::set_composite_status;
+
+/** @brief The sample period of the law's design @p r: an MPC's its QP's, and a table's its designs'. */
+template<typename R>
+[[nodiscard]] constexpr auto law_period(const R& r) {
+    if constexpr (requires { r.Ts; }) {
+        return r.Ts;
+    } else if constexpr (requires { r.mpc.Ts; }) {
+        return r.mpc.Ts;
+    } else {
+        return law_period(r.designs[0]);
+    }
+}
+
+/** @brief Whether the periods @p a and @p b [s] are one, to the rounding of the coarser of their two scalars. */
+template<typename A, typename B>
+[[nodiscard]] constexpr bool same_period(A a, B b) {
+    const B tol = B{8} * damp::max(eps<B>(), static_cast<B>(eps<A>())) * b;
+    return damp::abs(static_cast<B>(a) - b) <= tol;
+}
 } // namespace design::detail
 
 } // namespace damp

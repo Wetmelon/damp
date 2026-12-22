@@ -79,18 +79,6 @@ inline constexpr bool prefilter_takes_filter = signal_filter_design<FilterDesign
 template<typename R>
 inline constexpr bool prefilter_takes_law = references_of<R> == 1;
 
-/** @brief The sample period of the law's design @p r: an MPC's its QP's, and a table's its designs'. */
-template<typename R>
-[[nodiscard]] constexpr auto law_period(const R& r) {
-    if constexpr (requires { r.Ts; }) {
-        return r.Ts;
-    } else if constexpr (requires { r.mpc.Ts; }) {
-        return r.mpc.Ts;
-    } else {
-        return law_period(r.designs[0]);
-    }
-}
-
 } // namespace detail
 
 /**
@@ -148,10 +136,7 @@ template<typename FilterDesign, typename Inner>
         using F = damp::remove_cvref_t<decltype(f.dc)>;
         const bool fits = f.stable && damp::abs(f.dc - F{1}) <= damp::sqrt(eps<F>()); // past the rounding of its taps, however many
 
-        const T    tol = T{8} * damp::max(eps<T>(), static_cast<T>(eps<F>())) * out.Ts; // a period rounded in the coarser of the two scalars is the same period
-        const bool paced = damp::abs(static_cast<T>(filter.Ts) - out.Ts) <= tol;
-
-        const DesignStatus own = !paced ? DesignStatus::invalid_sample_time : (fits ? DesignStatus::ok : DesignStatus::bad_filter);
+        const DesignStatus own = !detail::same_period(filter.Ts, out.Ts) ? DesignStatus::invalid_sample_time : (fits ? DesignStatus::ok : DesignStatus::bad_filter);
         return detail::set_composite_status(out, own);
     } else {
         return PrefilterResult<double, FilterDesign, Inner>{}; // the message says why: nothing further

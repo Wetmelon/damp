@@ -22,6 +22,7 @@
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/prefilter.hpp"
+#include "damp/controllers/series.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/detail/siso_point.hpp"
 #include "damp/design/detail/target_design.hpp"
@@ -191,6 +192,23 @@ TEST_SUITE("Refusals") {
         CHECK(!detail::prefilter_takes_law<decltype(state_feedback(axes, 0.01, cost))>);                   // no reference
         CHECK(!detail::prefilter_takes_law<decltype(state_feedback(axes, 0.01, cost, TrackedOutputs{}))>); // two
         CHECK(detail::prefilter_takes_law<decltype(state_feedback(axes, 0.01, cost, TrackedOutputs{{0}}))>);
+    }
+
+    TEST_CASE("a series takes a law with one command, and a filter of one signal") {
+        using Section = BiquadResult<double>;
+        using Pid = PIDResult<double>;
+        CHECK(detail::signal_filter_design<Section>);
+        CHECK(detail::signal_filter_design<FirResult<8, float>>);
+        CHECK(!detail::signal_filter_design<Pid>);
+
+        CHECK(detail::one_command<Pid>);
+        CHECK(detail::one_command<PrefilterResult<double, Section, Pid>>);
+        CHECK(detail::one_command<SeriesResult<double, Pid, Section>>);
+        CHECK(!detail::one_command<Section>);
+        const damp::StateSpace one{.A = Matrix{{-1.0, 0.0}, {1.0, -2.0}}, .B = Matrix{{1.0}, {0.0}}, .C = Matrix{{0.0, 1.0}}};
+        const damp::StateSpace two{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .C = Matrix{{1.0, 0.0}}};
+        CHECK(detail::one_command<decltype(state_feedback(one, 0.01, LQRCost{.Q = diag(1.0, 1.0), .R = 1.0}))>); // a regulator too
+        CHECK(!detail::one_command<decltype(state_feedback(two, 0.01, LQRCost{.Q = diag(1.0, 1.0), .R = diag(1.0, 1.0)}, TrackedOutputs{}))>);
     }
 
     TEST_CASE("an InvariantSet needs NC = NP and no StateLimits, and an MPC takes no Handover") {
