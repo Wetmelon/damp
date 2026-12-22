@@ -79,15 +79,15 @@ struct [[nodiscard]] TrapezoidalResult {
      */
     [[nodiscard]] constexpr TrajectoryState<T> eval(T t) const {
         TrajectoryState<T> s{};
+        if (success && t >= duration) { // first, so that a move of no length in time ends too
+            s.position = end_position;
+            s.velocity = end_velocity;
+            return s;
+        }
         if (t <= T{0} || count == 0 || !success) {
             s.position = start_position;
             s.velocity = start_velocity;
             s.acceleration = (t < T{0} || count == 0 || !success) ? T{0} : segments[0].acceleration;
-            return s;
-        }
-        if (t >= duration) {
-            s.position = end_position;
-            s.velocity = end_velocity;
             return s;
         }
         const size_t                 i = detail::segment_at<kMaxSegments>(count, t, [this](size_t j) { return segments[j].start_time; });

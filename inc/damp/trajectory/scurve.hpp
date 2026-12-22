@@ -609,6 +609,10 @@ template<typename T = double, typename Option, typename... More>
             const T early = half * window * end.velocity;
             return scurve<T>({.position = late, .velocity = start.velocity}, {.position = h - early, .velocity = end.velocity}, with);
         };
+        const auto plain = plan(kept.max_jerk, T{0});
+        if (plain.success && !detail::scurve_jerks(plain).any) { // it goes on at one speed: nothing to average
+            return detail::AveragedMove<ScurveResult<T>, T>{.move = plain, .time = plain.duration};
+        }
         return detail::shortest_average(plan, h, kept, max_snap);
     };
     auto averaged = shortest(limits);

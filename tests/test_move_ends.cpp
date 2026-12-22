@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 
 #include "damp/motion_pack.hpp"
@@ -131,6 +132,21 @@ void check_planners(const TrajectoryBoundary<T>& start, const TrajectoryBoundary
     };
     check_ends("trapezoidal", design::trapezoidal(start, end, limits), start, end, T{1024});
     check_ends("scurve", design::scurve(start, end, limits), start, end, T{1024});
+    check_ends("scurve with a SnapLimit", design::scurve(start, end, limits, design::SnapLimit{.max_snap = limits.max_jerk * T{20} / duration}), start, end, T{4096});
+}
+
+/// Whether a move, of one axis or a group's, reports its target at its duration and at any time after it, by eval and by the player.
+template<typename Profile>
+[[nodiscard]] bool ends_at(const Profile& p, const auto& at_target) {
+    using T = decltype(Profile{}.duration);
+    Trajectory move{p};
+    bool       ok = p.success;
+    for (const T late : {p.duration, std::nextafter(p.duration, damp::numeric_limits<T>::max()), (T{2} * p.duration) + T{1}, damp::numeric_limits<T>::max()}) {
+        ok = ok && at_target(p.eval(at_run_time(late))) && at_target(move.eval(at_run_time(late)));
+    }
+    (void)move.step(at_run_time(p.duration));
+    ok = ok && move.done() && at_target(move.step(at_run_time(T(1e-3)))) && at_target(move.step(T{1e6}));
+    return ok;
 }
 
 /// The moves of the test: large and small, short and long, about 0 and far from it, at rest at the end or not.
@@ -249,6 +265,52 @@ TEST_SUITE("Move ends") {
             CAPTURE(v);
             check_path_ends(design::topp<32>(&Two::path, &Two::ik, Two::kLength, Two::limits(), {.start = v, .end = T(0.7) * v}), v, T(0.7) * v);
         }
+    }
+
+    // Down to moves of a few units in the last place, whose time may round to 0 (#691).
+    TEST_CASE_TEMPLATE("from its duration on, a least-time move reports its target, however short it is", T, float, double) {
+        uint64_t   seed = 0x618ull;
+        const auto rnd = [&seed](double lo, double hi) {
+            seed = (seed * 6364136223846793005ull) + 1442695040888963407ull;
+            return lo + ((hi - lo) * (static_cast<double>(seed >> 11) / static_cast<double>(1ull << 53)));
+        };
+        int instant = 0;
+        for (int i = 0; i < 20000; ++i) {
+            CAPTURE(i);
+            const double                v = std::pow(10.0, rnd(-3.0, 3.0));
+            const double                a = v * std::pow(10.0, rnd(-1.0, 2.0));
+            const double                x = rnd(-1.0, 1.0) * std::pow(10.0, rnd(-2.0, 3.0));
+            const TrajectoryLimits<T>   lim{T(v), T(a), T(a * rnd(0.4, 1.6)), T(a * std::pow(10.0, rnd(-1.0, 2.0)))};
+            const T                     v0 = (i % 4 == 0) ? T(0) : ((i % 4 == 1) ? lim.max_velocity : T(v * rnd(-1.0, 1.0)));
+            const T                     v1 = (i % 3 == 0) ? v0 : ((i % 3 == 1) ? T(0) : T(v * rnd(-1.0, 1.0)));
+            const TrajectoryBoundary<T> start{T(x), v0};
+            const T                     h = (i % 2 == 0) ? (T(rnd(-8.0, 8.0)) * eps<T>() * damp::abs(start.position)) : T(rnd(-1.0, 1.0) * v * v / a);
+            const TrajectoryBoundary<T> end{start.position + h, v1};
+            const auto                  at = [&end](const TrajectoryState<T>& s) { return arrived(s, end); };
+
+            const auto trap = design::trapezoidal(start, end, lim);
+            const auto curve = design::scurve(start, end, lim);
+            CHECK(ends_at(trap, at));
+            CHECK(ends_at(curve, at));
+            CHECK(ends_at(design::scurve(start, end, lim, design::SnapLimit{.max_snap = lim.max_jerk * T(std::pow(10.0, rnd(0.0, 3.0)))}), at));
+            instant += (!(curve.duration > T{0}) && damp::abs(h) > T{0}) ? 1 : 0;
+
+            // Beside a longer move, which it waits for
+            const damp::array<TrajectoryBoundary<T>, 2> starts{start, {}};
+            const damp::array<TrajectoryBoundary<T>, 2> ends{end, {T(v * v / a)}};
+            const damp::array<TrajectoryLimits<T>, 2>   limits{lim, lim};
+            const auto                                  both = [&](const auto& s) { return arrived(s[0], ends[0]) && arrived(s[1], ends[1]); };
+            CHECK(ends_at(design::trapezoidal(starts, ends, limits), both));
+            CHECK(ends_at(design::scurve(starts, ends, limits), both));
+        }
+        CHECK(instant > 100);
+    }
+
+    TEST_CASE("a trapezoid of no length in time ends at its target") {
+        const design::TrapezoidalResult<float> p{.start_position = 1.0f, .end_position = 2.0f, .success = true, .status = design::DesignStatus::ok};
+        CHECK(p.eval(0.0f).position == 2.0f);
+        CHECK(p.eval(1.0f).position == 2.0f);
+        CHECK(p.eval(-1.0f).position == 1.0f);
     }
 
     TEST_CASE_TEMPLATE("a bank ends each axis on its own target, the slowest at the velocity asked for", T, float, double) {

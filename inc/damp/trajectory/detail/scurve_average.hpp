@@ -170,8 +170,11 @@ struct WindowEdge {
 /**
  * @brief Lays the average of @p averaged out in @p prof from its start, in phases of constant snap, and returns the state they end at, or nothing where they are too many or not finite
  *
- * A phase starts where either end of the window comes to a phase of the S-curve. While the whole window is in one phase without a
- * jerk, the acceleration is the S-curve's, and exactly 0 in its cruise, so that rounding does not add up over a long one.
+ * A phase starts where either end of the window comes to a phase of the S-curve. Where the whole window has come into one, the state
+ * is the average of that phase's first stretch, in closed form, so that no rounding adds up over a long phase, and a cruise
+ * has an acceleration of exactly 0.
+ *
+ * The S-curve's positions count from the start. A window of 0 leaves it as it is, for one without a jerk.
  */
 template<typename Profile, typename Move, typename T>
 [[nodiscard]] constexpr damp::optional<TrajectoryState<T>> lay_out_average(Profile& prof, const AveragedMove<Move, T>& averaged) {
@@ -190,10 +193,16 @@ template<typename Profile, typename Move, typename T>
         if (!damp::isfinite(step) || n == Profile::kMaxSegments || steps > (2 * move.count) + 1) {
             return damp::nullopt;
         }
-        const bool holds = !trail.waits && lead.phase == trail.phase && !(damp::abs(lead.jerk()) > T{0});
-        seg.acceleration = holds ? move.segments[lead.phase].acceleration : seg.acceleration;
-        seg.jerk = holds ? T{0} : seg.jerk;
-        seg.snap = (lead.jerk() - trail.jerk()) / window;
+        if (!trail.waits && lead.phase == trail.phase && lead.phase < move.count) {
+            const auto& phase = move.segments[lead.phase];
+            const T     half = static_cast<T>(0.5) * window;
+            const T     third = window / T{3};
+            seg.position = prof.start_position + (phase.position + (half * (phase.velocity + (third * (phase.acceleration + (static_cast<T>(0.5) * half * phase.jerk))))));
+            seg.velocity = phase.velocity + (half * (phase.acceleration + (third * phase.jerk)));
+            seg.acceleration = phase.acceleration + (half * phase.jerk);
+            seg.jerk = phase.jerk;
+        }
+        seg.snap = (window > T{0}) ? ((lead.jerk() - trail.jerk()) / window) : T{0};
         seg.duration = step;
         if (step > T{0}) {
             prof.segments[n] = seg;
