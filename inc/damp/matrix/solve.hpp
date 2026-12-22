@@ -233,7 +233,11 @@ constexpr void cholesky_swept_stored(const Matrix<N, N, T>& L, const damp::array
         for (size_t i = N; i-- > 0;) {
             T sum = xp[(i * M) + col];
             for (size_t j = i + 1; j < N; ++j) {
-                sum -= damp::conj(lp[(j * N) + i]) * xp[(j * M) + col];
+                if constexpr (damp::is_floating_point_v<T>) { // a real entry is its own conjugate: no call
+                    sum -= lp[(j * N) + i] * xp[(j * M) + col];
+                } else {
+                    sum -= damp::conj(lp[(j * N) + i]) * xp[(j * M) + col];
+                }
             }
             if constexpr (Recips == Reciprocals::kept) {
                 xp[(i * M) + col] = sum * inv[i];

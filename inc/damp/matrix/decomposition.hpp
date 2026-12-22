@@ -249,14 +249,22 @@ template<Reciprocals Recips, size_t N, typename T>
             const T* const ljrow = lp + (j * N);
             T              sum = arow[j];
             for (size_t k = 0; k < j; ++k) {
-                sum -= lrow[k] * damp::conj(ljrow[k]);
+                if constexpr (damp::is_floating_point_v<T>) { // a real entry is its own conjugate: no call
+                    sum -= lrow[k] * ljrow[k];
+                } else {
+                    sum -= lrow[k] * damp::conj(ljrow[k]);
+                }
             }
             lrow[j] = sum / ljrow[j];
         }
         T      sum = arow[i];
         real_t mag = damp::abs(arow[i]);
         for (size_t k = 0; k < i; ++k) {
-            sum -= lrow[k] * damp::conj(lrow[k]);
+            if constexpr (damp::is_floating_point_v<T>) {
+                sum -= lrow[k] * lrow[k];
+            } else {
+                sum -= lrow[k] * damp::conj(lrow[k]);
+            }
             const real_t l = damp::abs(lrow[k]);
             mag += l * l;
         }

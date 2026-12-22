@@ -309,7 +309,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  *        when the caller has sampled it already (sampled_model(sys, Ts, D, delay), as a law's design
  *        has for its own), else null: the filter's design samples it. @p channels are the
  *        disturbance model's channels on it when the caller has worked them out
- *        (disturbance_channels, as design::mpc has for its QP), else null.
+ *        (model_channels, as a law's design has for its target), else null.
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Filter, typename Spec, typename Delay>
 [[nodiscard]] constexpr auto filter_design(

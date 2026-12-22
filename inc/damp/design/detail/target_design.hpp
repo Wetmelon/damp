@@ -449,6 +449,8 @@ constexpr Matrix<NXE + NZ, NXE + NU, T> target_system(
  *        @p model is that model when the caller has sampled it already (sampled_model(sys, Ts,
  *        D, delay)), else null. With @p corrected rows (OffsetFreeShare), d̂ moves the target to hold
  *        those outputs alone, by the minimum-norm solution, and y_ref is held on every one.
+ *        @p channels are the disturbance model's channels on that model when the caller has worked
+ *        them out (model_channels, as for its filter), else null.
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay = NoDelay, size_t NM = 0, size_t NS = 0>
 [[nodiscard]] constexpr auto target_design(
@@ -458,7 +460,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const Delay&                                                             delay = Delay{},
     const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>&                   measured = Matrix<NX + delay_states<Delay, NU, NY>, NM, T>{},
     const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
-    const Matrix<NS, NY, T>&                                                 corrected = Matrix<NS, NY, T>{}
+    const Matrix<NS, NY, T>&                                                 corrected = Matrix<NS, NY, T>{},
+    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                        channels = nullptr
 ) {
     constexpr size_t NXE = NX + delay_states<Delay, NU, NY>;
     constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
@@ -472,7 +475,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     if (!rows) {
         return refused<Result>(DesignStatus::bad_index_lists); // a controlled output out of range or listed twice
     }
-    const auto ch = on_late_readings(spec, disturbance_channels(spec, sys, m.law, Ts), sys, Ts, delay); // the filter's: d on a late reading as it was when taken
+    const auto ch = ((channels != nullptr) ? *channels : model_channels(spec, sys, m, Ts, delay)).held; // the filter's: d on a late reading as it was when taken
     if (!mat::all_of(ch.Bd, [](T v) { return damp::isfinite(v); }) || !mat::all_of(ch.Cd, [](T v) { return damp::isfinite(v); })) {
         return refused<Result>(DesignStatus::non_finite_model); // a non-finite B_d or C_d
     }
@@ -587,7 +590,7 @@ using held_target_t = SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, 
  *        u = 0, with no map at all. design::mpc's, design::state_feedback's and
  *        steady_state_target's. @p model is the model when the caller has sampled it already
  *        (sampled_model(sys, Ts, D, delay), as design::mpc has for its own), else null.
- *        @p corrected is target_design's.
+ *        @p corrected and @p channels are target_design's.
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Aim, typename Delay, size_t NM, size_t NS = 0>
 [[nodiscard]] constexpr held_target_t<Aim, NX, NU, NY, NW, Delay, NM, T> held_target(
@@ -597,10 +600,12 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const Delay&                                                             delay,
     const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>&                   measured,
     const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
-    const Matrix<NS, NY, T>&                                                 corrected = Matrix<NS, NY, T>{}
+    const Matrix<NS, NY, T>&                                                 corrected = Matrix<NS, NY, T>{},
+    const channels_t<Aim, Delay, NX, NU, NY, T, NW>*                         channels = nullptr
 ) {
+    static_cast<void>(channels); // a regulator's target has no disturbance model
     if constexpr (!damp::is_same_v<Aim, detail::Absent>) {
-        return target_design<D>(sys, Ts, aim, delay, measured, model, corrected);
+        return target_design<D>(sys, Ts, aim, delay, measured, model, corrected, channels);
     } else if constexpr (NM > 0) {
         return held_at_zero<D>(sys, Ts, delay, measured, model);
     } else {

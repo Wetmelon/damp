@@ -278,25 +278,41 @@ template<size_t NQ, size_t NC, size_t NG, size_t NY, typename T>
             Q(row[a], row[b]) = (*Q_T)(a, b);
         }
     }
-    damp::array<T, NY> s{};
+    //! When each reading was taken, the noise up to then, and its covariance with the period's: worked
+    //! out once for the readings that share a delay
+    damp::array<T, NY>                 s{};
+    damp::array<Matrix<NC, NC, T>, NY> Qs{};
+    damp::array<Matrix<NC, NC, T>, NY> EQ{};
     for (size_t i = 0; i < NY; ++i) {
         s[i] = (outputs[i].fraction > T{0}) ? Ts - outputs[i].fraction : T{0};
-    }
-    const auto held = [&](T t) { return discretize_process_noise(A, G, Qc, t); };
-    for (size_t i = 0; i < NY; ++i) {
         if (!(s[i] > T{0})) {
             continue; // whole samples: the reading loads c(k), which holds no new noise
         }
-        const auto Qs = held(s[i]);
+        size_t same = 0;
+        while (same < i && s[same] != s[i]) {
+            ++same;
+        }
+        if (same < i) {
+            Qs[i] = Qs[same];
+            EQ[i] = EQ[same];
+            continue;
+        }
+        const auto held = discretize_process_noise(A, G, Qc, s[i]);
         const auto E = mat::expm(Matrix<NC, NC, T>(A * (Ts - s[i])));
-        if (!Qs || !E) {
+        if (!held || !E) {
             return damp::nullopt;
         }
-        const Matrix<NC, NC, T> EQ = *E * *Qs;
+        Qs[i] = *held;
+        EQ[i] = *E * *held;
+    }
+    for (size_t i = 0; i < NY; ++i) {
+        if (!(s[i] > T{0})) {
+            continue;
+        }
         for (size_t a = 0; a < NC; ++a) {
             T v{0};
             for (size_t c = 0; c < NC; ++c) {
-                v += EQ(a, c) * R(i, c);
+                v += EQ[i](a, c) * R(i, c);
             }
             Q(row[a], first + i) = v;
             Q(first + i, row[a]) = v;
@@ -305,15 +321,15 @@ template<size_t NQ, size_t NC, size_t NG, size_t NY, typename T>
             if (!(s[j] > T{0})) {
                 continue;
             }
-            const T    m = damp::min(s[i], s[j]);
-            const auto Qm = held(m);
-            const auto Ei = mat::expm(Matrix<NC, NC, T>(A * (s[i] - m)));
-            const auto Ej = mat::expm(Matrix<NC, NC, T>(A * (s[j] - m)));
-            if (!Qm || !Ei || !Ej) {
-                return damp::nullopt;
+            Matrix<NC, NC, T> M = (s[j] < s[i]) ? Qs[j] : Qs[i]; // Q(m), m the earlier of the two
+            if (s[i] != s[j]) {                                  // the later one moved on from m
+                const auto E = mat::expm(Matrix<NC, NC, T>(A * damp::abs(s[i] - s[j])));
+                if (!E) {
+                    return damp::nullopt;
+                }
+                M = (s[i] > s[j]) ? Matrix<NC, NC, T>(*E * M) : Matrix<NC, NC, T>(M * E->t());
             }
-            const Matrix<NC, NC, T> M = *Ei * *Qm * Ej->t();
-            T                       v{0};
+            T v{0};
             for (size_t a = 0; a < NC; ++a) {
                 for (size_t b = 0; b < NC; ++b) {
                     v += R(i, a) * M(a, b) * R(j, b);
@@ -614,16 +630,17 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         mat::block<ND, ND>(Gc, NX, NW) = Matrix<ND, ND, T>::identity();
         mat::block<NW, NW>(Qc, 0, 0) = noise.Q;
         mat::block<ND, ND>(Qc, NW, NW) = walk;
-        const auto Qd = discretize_process_noise(Ac, Gc, Qc, Ts);
-        if (!Qd) {
-            return Model{.status = DesignStatus::bad_weights}; // a non-finite noise entry: the model and the channels were checked
-        }
-        for (size_t i = 0; i < NA; ++i) {
-            for (size_t j = 0; j < NA; ++j) {
-                Q((i < NX) ? i : (i - NX + NXE), (j < NX) ? j : (j - NX + NXE)) = (*Qd)(i, j);
+        if constexpr (output_delay_states<Delay> == 0) {
+            const auto Qd = discretize_process_noise(Ac, Gc, Qc, Ts);
+            if (!Qd) {
+                return Model{.status = DesignStatus::bad_weights}; // a non-finite noise entry: the model and the channels were checked
             }
-        }
-        if constexpr (output_delay_states<Delay> > 0) {
+            for (size_t i = 0; i < NA; ++i) {
+                for (size_t j = 0; j < NA; ++j) {
+                    Q((i < NX) ? i : (i - NX + NXE), (j < NX) ? j : (j - NX + NXE)) = (*Qd)(i, j);
+                }
+            }
+        } else {
             //! A late reading also holds the noise up to when it was taken: [x; d] from it, the
             //! readings on x, and on d through C_d where d is held (an InputDisturbance's rides u).
             const auto outputs = channel_delay_splits<NY>(delay.output.seconds, Ts, output_delay_states<Delay>);
@@ -641,7 +658,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
             }
             const auto Ql = late_reading_noise<NXK>(Ac, Gc, Qc, R, *outputs, Ts, row, NX + (input_delay_states<Delay> * NU));
             if (!Ql) {
-                return Model{.status = DesignStatus::bad_weights};
+                return Model{.status = DesignStatus::bad_weights}; // as without a late reading
             }
             Q = *Ql;
         }
@@ -655,7 +672,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *        plant's own time domain (@p D plant) or sampled at @p Ts. @p model is the model of @p sys
  *        with @p delay when the caller has sampled it already (sampled_model(sys, Ts, D, delay)),
  *        else null, and @p channels the disturbance's channels on it when the caller has worked
- *        them out (disturbance_channels), else null.
+ *        them out (model_channels), else null.
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay = NoDelay>
 [[nodiscard]] constexpr auto kalman_design(
