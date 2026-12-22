@@ -2,6 +2,16 @@ Identification gives a design the model it needs, from the plant itself. The pat
 
 A test signal goes on top of the command that holds the plant at its operating point, `u = u_op + excitation.step()`: a `Step` for a step response, a `PRBS` or a `Chirp` for online estimation, and a `SteppedSine` or a `MultiSine` for a frequency response. Three measurements come from them. A step test records the time, the command, and the output. A relay test, `design::relay_test`, runs in place of the controller and measures the plant's ultimate gain and period. A `FrequencyResponseEstimator`, designed from the sine's own spec, measures the magnitude, the phase, and the coherence at each frequency.
 
-Each measurement has its model and its design. `design::fit_fopdt` fits a gain, a dead time, and a time constant to the step record, and `design::pid` tunes on that `FOPDT` with `SIMC` or `AMIGO`, about the point the test started from. A relay test's `Ultimate{.Ku, .Tu}` goes to `design::pid` with `LoopShape`, or with `AMIGO` when a biased relay gives the static gain `.K` too: [relay_autotune](examples/control/relay_autotune/) retunes a heater's PI this way at commissioning, with the call and the margins its compile-time design used. `design::extract_modes` finds the resonances of a measured frequency response, and `design::notch` takes one out: [resonance_notch](examples/estimation/resonance_notch/) does it on an axis. `design::margins_from_frf` reads a measured loop's margins, and `design::fit_friction` fits a Stribeck curve to steady speeds, for `stribeck_force` as feedforward.
+Each measurement has its model and its design:
+
+| Measurement | Model | Design |
+| --- | --- | --- |
+| A step record | `design::fit_fopdt`: a gain, a dead time, and a time constant, an `FOPDT` | `design::pid` with `SIMC` or `AMIGO`, about the point the test started from |
+| A relay test | `Ultimate{.Ku, .Tu}`, with `.K` from a biased relay | `design::pid` with `LoopShape`, or with `AMIGO` where `.K` is given |
+| A frequency response | `design::extract_modes`: its resonances | `design::notch` |
+| A running loop's frequency response | `design::margins_from_frf`: its margins | A check of the law you have |
+| Steady speeds and their forces | `design::fit_friction`: a Stribeck curve | `stribeck_force`, as feedforward |
+
+[relay_autotune](examples/control/relay_autotune/) retunes a heater's PI from a relay test at commissioning, with the call and the margins its compile-time design used. [resonance_notch](examples/estimation/resonance_notch/) finds an axis's resonance and notches it.
 
 Online, while the loop runs, `RLS` fits any linear regression, and `FirstOrderPlantEstimator` gives a first-order plant's gain and time constant, with `model()` the same `FOPDT` for `design::pid`. `ParameterDriftMonitor` says when the plant has moved from its model, and `AdaptationGate` decides whether a new estimate is safe to apply.

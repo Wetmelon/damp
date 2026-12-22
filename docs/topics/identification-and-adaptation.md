@@ -1,6 +1,19 @@
 This topic fits a model to a plant, from a test you run or while the loop runs. A test is offline: you excite the plant on purpose, and the model it gives goes to a design once. Online estimation runs beside the loop on the data the loop already makes, and its estimate is only as good as that data's excitation.
 
-Which to reach for depends on what you know. With no model at all and a PID to tune, run a relay test, `design::relay_test`: it needs no tuning of its own, holds the plant near its point, and its `Ultimate` goes to `design::pid` with `LoopShape`, or with `AMIGO` when an asymmetric relay also measured the static gain. For a plant that settles, record a step test and fit it with `design::fit_fopdt`, then tune with `SIMC` on its `FOPDT`. For a resonance or a loop's margins, measure the frequency response with a `FrequencyResponseEstimator`, then call `design::extract_modes` for a `design::notch`, or `design::margins_from_frf`. For friction, `design::fit_friction` takes the steady forces of a speed sweep. For parameters that drift in service, run `RLS` on your own regression, with the derivatives it needs from a [`StateVariableFilter`](runtime.StateVariableFilter.html) (`design::state_variable_filter`), which filters the input and the output alike, so the regression's terms stay consistent (pass the command apart from the readings, `f.step({y}, {u})`, because it is held over the period and they are not), or `FirstOrderPlantEstimator` for a gain and a time constant, with a `ParameterDriftMonitor` to say when the plant has moved and an `AdaptationGate` to decide when to apply the new estimate.
+Which method to use depends on what you want from the model:
+
+| What you want | What to run | Where it goes |
+| --- | --- | --- |
+| A PID tuned with no model at all | [`design::relay_test`](design.relay_test.html), which needs no tuning of its own and holds the plant near its point | Its `Ultimate` to `design::pid` with `LoopShape`, or with `AMIGO` when an asymmetric relay also measured the static gain |
+| A PID on a plant that settles | A step test, fitted with [`design::fit_fopdt`](design.fit_fopdt.html) | Its `FOPDT` to `design::pid` with `SIMC` |
+| A resonance | A [`FrequencyResponseEstimator`](runtime.FrequencyResponseEstimator.html), then [`design::extract_modes`](design.extract_modes.html) | `design::notch` |
+| A loop's margins, measured | A `FrequencyResponseEstimator` | [`design::margins_from_frf`](design.margins_from_frf.html) |
+| Friction | The steady forces of a speed sweep, in [`design::fit_friction`](design.fit_friction.html) | `stribeck_force`, as feedforward |
+| A gain and a time constant that drift in service | [`FirstOrderPlantEstimator`](runtime.FirstOrderPlantEstimator.html) | Its `model()` to `design::pid` |
+| Other parameters that drift in service | [`RLS`](runtime.RLS.html) on your own regression, with derivatives from a [`StateVariableFilter`](runtime.StateVariableFilter.html) | Your own redesign |
+| To know when the plant has moved, and when to apply an estimate | A [`ParameterDriftMonitor`](runtime.ParameterDriftMonitor.html), and an [`AdaptationGate`](runtime.AdaptationGate.html) | `set_gains` on the law |
+
+A `StateVariableFilter` ([`design::state_variable_filter`](design.state_variable_filter.html)) filters the input and the output alike, so the regression's terms stay consistent. Pass the command apart from the readings, `f.step({y}, {u})`, because it is held over the period and they are not.
 
 Every method needs the plant excited: a constant command at steady state carries no information. The signals of the next topic, [Test signals](topic.test-signals.html), go on top of the operating command. Online, check `valid()`, which says the estimate is physically plausible, and the confidence (`confidence()`, or the trace of `state().covariance` on an `RLS`) before you act on an estimate.
 
