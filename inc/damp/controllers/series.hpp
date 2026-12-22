@@ -254,26 +254,23 @@ struct SeriesSet {
  * @tparam Store Where the two designs and the limits live, set by `Law<kRes, T>` or deduced from the design
  */
 template<typename T, typename Store>
-class Series : public detail::CompositeCore<T, Store, 2, 2> {
-    using Core = detail::CompositeCore<T, Store, 2, 2>;
-    using Inner = damp::remove_cvref_t<decltype(damp::declval<Core&>().template part<0>())>; ///< The law
-    using Fixed = detail::fixed_limits_t<Store>;                                             ///< void, the limits members; or the constants of the type they are
-    using Command = detail::SisoCommand<T, Store::Set::siso, Fixed>;                         ///< The limits held, and the record of the input returned
+class Series : public detail::ClampedComposite<Series<T, Store>, T, Store, 2> {
+    using Core = detail::ClampedComposite<Series, T, Store, 2>;
+    friend Core; // its report() and rest()
+    using Core::absolute;
+    using Core::cmd_;
+    using Core::deviation;
+    using Core::pending_;
+    using Core::settle;
+    using Core::takes;
+    using Inner = Core::Inner; ///< The law
 
-    static constexpr bool kSiso = SisoController<Inner, T>;                                  ///< The law's tick is step(r, y)
-    static constexpr bool kPoint = requires(const Inner& in) { in.operating_point().u(0); }; ///< The law is about an operating point
-
-    friend struct detail::Access; // the hooks Cascade and the composites read
-
-    static constexpr bool holds_actuator_limit = Command::holds_actuator;  ///< The limits on u are held
-    static constexpr bool holds_move_limit = Command::holds_actuator_rate; ///< The limits on u's rate are held
+    static constexpr bool kSiso = Core::kSiso; ///< The law's tick is step(r, y)
 
     // ---- members ------------------------------------------------------------------------
 
-    T                             asked_{};        ///< The law's last command, or the one its last track() took
-    T                             filtered_{};     ///< The filter's last output, before the limits
-    [[no_unique_address]] Command cmd_{};          ///< The limits, the last input returned, and the last tick's status
-    bool                          pending_{false}; ///< The law has not learned what became of its last command
+    T asked_{};    ///< The law's last command, or the one its last track() took
+    T filtered_{}; ///< The filter's last output, before the limits
 
 public:
     // ---- constructors -------------------------------------------------------------------
@@ -284,7 +281,7 @@ public:
     /** @brief Constructs the law from its design. A failed one does not compile when constant-evaluated, and at run time leaves the law not `valid()`. */
     template<detail::composite_result R>
     constexpr Series(const R& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : Core(result), cmd_(limited(result)) {
+        : Core(result) {
         rest();
     }
 
@@ -344,125 +341,9 @@ public:
         pending_ = true; // the plant got u, not the command the law tracked
     }
 
-    /**
-     * @brief Records the input the plant received, where a stage after the limits changed it.
-     *
-     * Call it in the same tick as `step`. The law then learns of both clamps at once.
-     *
-     * @param u_sat The input the plant received
-     * @param u_ff  What was added to the input `step` returned before that stage
-     */
-    constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
-        if (this->valid() && cmd_.applied(u_sat, u_ff)) {
-            report(u_sat, u_ff);
-        }
-    }
-
-    // ---- limits -------------------------------------------------------------------------
-
-    /** @brief Returns the limits after the filter: the design's, or the last ones `set_limits` took. */
-    [[nodiscard]] constexpr design::CommandLimits<T> limits() const { return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
-
-    /**
-     * @brief Changes the limits after the filter, from the next tick on.
-     *
-     * Refused (false, nothing changed) for a limit that is not a box. A `Law<kRes, T>::Tunable` also refuses
-     * to bound what its design left unbounded.
-     *
-     * @note One context owns a law: call this between ticks, from the context that runs them
-     *       (docs/guide.md, "Who owns a law").
-     */
-    [[nodiscard]] constexpr bool set_limits(const design::CommandLimits<T>& lim)
-        requires damp::is_same_v<Fixed, void>
-    {
-        return cmd_.set(lim.actuator, lim.actuator_rate, this->data().Ts);
-    }
-
-    // ---- state --------------------------------------------------------------------------
-
-    /** @brief Returns the input of the last `step`, or the one the last `track` recorded. */
-    [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
-
-    /** @brief Returns what the last tick did: `ok`, or `refused` where an argument was NaN or ±Inf, and on a law that is not `valid()`. */
-    [[nodiscard]] constexpr UpdateStatus last_status() const {
-        if (!this->valid() || cmd_.status() != UpdateStatus::ok) {
-            return UpdateStatus::refused;
-        }
-        if constexpr (!kSiso && ReportsUpdateStatus<Inner>) {
-            return law().last_status();
-        } else {
-            return UpdateStatus::ok;
-        }
-    }
-
-    /** @brief Returns the sample period [s]. */
-    [[nodiscard]] constexpr T sample_time() const { return this->data().Ts; }
-
-    /** @brief Resets the law and puts the filter at rest: its output at 0, or at the point's u about an operating point. */
-    constexpr void reset() {
-        Core::reset();
-        cmd_.reset();
-        rest();
-    }
-
-    // ---- the design ---------------------------------------------------------------------
-
-    /**
-     * @brief Installs another design of `design::series`, from the next tick on.
-     *
-     * The limits (`set_limits`) and the memory stay. A law that is not `valid()`, such as one
-     * default-constructed, starts with the design's limits. Refused (false, nothing changed) for a failed
-     * design, or one a part refuses.
-     *
-     * @note One context owns a law: call this between ticks, from the context that runs them
-     *       (docs/guide.md, "Who owns a law").
-     */
-    template<detail::composite_result R>
-        requires requires(Core& core, const R& r) { core.set_gains(r); }
-    [[nodiscard]] constexpr bool set_gains(const R& result) {
-        const bool runs = this->valid();
-        settle();
-        if (!Core::set_gains(result)) {
-            return false;
-        }
-        if (!runs) {
-            cmd_ = limited(result);
-            rest();
-        }
-        return true;
-    }
-
-    // ---- operating point ----------------------------------------------------------------
-
-    /** @brief Returns the operating point the law works about, as the law's own does. */
-    [[nodiscard]] constexpr auto operating_point() const
-        requires kPoint
-    {
-        return law().operating_point();
-    }
-
-    /**
-     * @brief Moves the law to another operating point, from the next tick on.
-     *
-     * The filter's memory stays, a move from the point's u, so at rest the input moves by the difference of
-     * the points' u. Refused (false, nothing changed) as the law refuses it.
-     *
-     * @note One context owns a law: call this between ticks, from the context that runs them
-     *       (docs/guide.md, "Who owns a law").
-     */
-    template<typename Point>
-        requires(kPoint && requires(Inner& in, const Point& op) { in.set_operating_point(op); })
-    [[nodiscard]] constexpr bool set_operating_point(const Point& op) {
-        settle(); // about the point the command was formed at
-        return law().set_operating_point(op);
-    }
-
     // ---- parts --------------------------------------------------------------------------
 
-    /** @brief Returns the law, with its own functions: its gains, its limits, an estimator. */
-    [[nodiscard]] constexpr decltype(auto) law() { return this->template part<0>(); }
-    /** @brief Returns the law, read only. */
-    [[nodiscard]] constexpr decltype(auto) law() const { return this->template part<0>(); }
+    using Core::law;
     /** @brief Returns the filter, to read. Change it with `set_gains(res)`, as the anti-windup reads its gain at DC. */
     [[nodiscard]] constexpr decltype(auto) filter() const { return this->template part<1>(); }
 
@@ -470,70 +351,24 @@ private:
     /** @brief The filter, to run. */
     [[nodiscard]] constexpr decltype(auto) part_filter() { return this->template part<1>(); }
 
-    /** @brief Whether the tick on @p x runs, kept as its status: every one finite on a SISO law, and always on another, which refuses its own arguments. */
-    template<typename... X>
-    [[nodiscard]] constexpr bool takes(const X&... x) {
-        if constexpr (kSiso) {
-            return cmd_.takes(x...);
-        } else {
-            return cmd_.takes();
-        }
-    }
-
-    /** @brief The law is told of its last command, once: what the limits made of it, where back_calculate has not said. */
-    constexpr void settle() {
-        if (pending_) {
-            report(cmd_.last(), T{0});
-        }
-    }
-
     /**
      * @brief Tells the law that the plant received @p u_sat, @p u_ff of it added after the filter: its command
      *        cut by its share of what the filter's output lost, and by no more than takes it to the command that
      *        holds the filter there (design::series, Algorithm)
      */
     constexpr void report(T u_sat, T u_ff) {
-        pending_ = false;
         const T sent = u_sat - u_ff; // the filter's share of it
         const T room = (this->data().inv_dc * deviation(sent)) - deviation(asked_);
         const T excess = damp::clamp(this->data().share * (sent - filtered_), damp::min(room, T{0}), damp::max(room, T{0}));
         law().back_calculate(u_sat, u_sat - asked_ - excess);
     }
 
-    /** @brief The command @p u less the operating point's, formed once; as it is without a point. */
-    [[nodiscard]] constexpr T deviation(T u) const {
-        if constexpr (kPoint) {
-            return detail::formed(u - law().operating_point().u(0));
-        } else {
-            return u;
-        }
-    }
-
-    /** @brief The deviation @p v plus the operating point's u; as it is without a point. */
-    [[nodiscard]] constexpr T absolute(T v) const {
-        if constexpr (kPoint) {
-            return v + law().operating_point().u(0);
-        } else {
-            return v;
-        }
-    }
-
-    /** @brief The limits of the design @p result, nothing sent yet. */
-    template<typename R>
-    [[nodiscard]] static constexpr Command limited(const R& result) {
-        return Command{damp::as<T>(result.limits.actuator), damp::as<T>(result.limits.actuator_rate), static_cast<T>(result.Ts)};
-    }
-
     /** @brief The record of a law that has run no tick: the input at rest, 0 or the operating point's u. */
     constexpr void rest() {
         asked_ = absolute(T{0});
         filtered_ = asked_;
-        pending_ = false;
         cmd_.hand_over(asked_);
     }
-
-    /** @brief The limits on one tick's move, formed where the limit was set. */
-    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

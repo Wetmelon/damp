@@ -147,20 +147,6 @@ template<typename FilterDesign, typename Inner>
 
 namespace detail {
 
-/** @brief The law's design @p r that holds the operating point: a composite's law's, a table's first, a Smith predictor's PID, or itself. */
-template<typename R>
-[[nodiscard]] constexpr const auto& point_design(const R& r) {
-    if constexpr (requires { R::parts; r.law; }) {
-        return point_design(r.law);
-    } else if constexpr (requires { r.designs[0]; }) {
-        return point_design(r.designs[0]);
-    } else if constexpr (requires { r.pid; }) {
-        return r.pid;
-    } else {
-        return r;
-    }
-}
-
 /** @brief The map from the plant's y to the one reference of the law's design @p r: an LQ law's, or 1; no column on a design about no point. */
 template<typename R>
 [[nodiscard]] constexpr auto reference_from_y(const R& r) {

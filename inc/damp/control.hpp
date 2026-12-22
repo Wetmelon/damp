@@ -119,6 +119,7 @@
 #include "damp/controllers/state_feedback.hpp"         // IWYU pragma: export
 #include "damp/controllers/state_feedback_runtime.hpp" // IWYU pragma: export
 #include "damp/controllers/stsmc.hpp"                  // IWYU pragma: export
+#include "damp/controllers/sum.hpp"                    // IWYU pragma: export
 #include "damp/design/tracked_outputs.hpp"             // IWYU pragma: export
 #include "damp/law.hpp"                                // IWYU pragma: export
 #include "damp/law_crc.hpp"                            // IWYU pragma: export

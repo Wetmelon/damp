@@ -30,11 +30,15 @@
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
+#include "damp/design/actuator_limits.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/detail/law_family.hpp"
+#include "damp/estimation/detail/estimate.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/math/math.hpp"
+#include "damp/toolbox/bounds.hpp"
 
 namespace damp {
 namespace detail {
@@ -434,6 +438,210 @@ private:
     [[no_unique_address]] Valid valid_{false}; ///< The composite's design succeeded; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 };
 
+/**
+ * @brief What a composite with a clamp of its own has beside its tick: the law, part 0, whose command it
+ *        changes, the limits on the input the plant gets, and the record of the last one (Series, Sum)
+ *
+ * The parts learn once a tick what the clamp cut off (@ref pending_): at the start of the next step, or with
+ * back_calculate. Told of this clamp on the tick, and of a later one after it, a law with a tracking time would
+ * unwind twice. The operator's data names the limits held (`siso`) and the period (`Ts`).
+ *
+ * @tparam Op The operator, `class Op : public ClampedComposite<Op, …>`, with two private members its friend, this
+ *            class, calls: `report(u_sat, u_ff)`, which tells the parts what the plant received, and `rest()`, the
+ *            record of a law that has run no tick
+ */
+template<typename Op, typename T, typename Store, size_t N>
+class ClampedComposite : public CompositeCore<T, Store, N, N> {
+    using Core = CompositeCore<T, Store, N, N>;
+    using Fixed = fixed_limits_t<Store>; ///< void, the limits members; or the constants of the type they are
+
+protected:
+    using Inner = damp::remove_cvref_t<decltype(damp::declval<Core&>().template part<0>())>; ///< The law
+    using Command = SisoCommand<T, Store::Set::siso, Fixed>;                                 ///< The limits held, and the record of the input returned
+
+    static constexpr bool kSiso = SisoController<Inner, T>;                                  ///< The law's tick is step(r, y)
+    static constexpr bool kPoint = requires(const Inner& in) { in.operating_point().u(0); }; ///< The law is about an operating point
+
+    [[no_unique_address]] Command cmd_{};          ///< The limits, the last input returned, and the last tick's status
+    bool                          pending_{false}; ///< The parts have not learned what became of their last commands
+
+public:
+    constexpr ClampedComposite() = default;
+
+    /** @brief From the composite's design. */
+    template<composite_result R>
+    constexpr explicit ClampedComposite(const R& result) : Core(result), cmd_(limited(result)) {}
+
+    /** @brief The limits on the input the plant gets: the design's, or the last ones set_limits took. */
+    [[nodiscard]] constexpr design::CommandLimits<T> limits() const { return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
+
+    /** @brief Change them, from the next tick on: false, nothing changed, for a limit that is not a box, or one a ::Tunable's design left out. */
+    [[nodiscard]] constexpr bool set_limits(const design::CommandLimits<T>& lim)
+        requires damp::is_same_v<Fixed, void>
+    {
+        return cmd_.set(lim.actuator, lim.actuator_rate, this->data().Ts);
+    }
+
+    /** @brief The input of the last step, or the one the last track recorded. */
+    [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
+
+    /** @brief What the last tick did: refused where an argument was NaN or ±Inf, by the operator or by a part that refuses its own, and on a law that is not valid(). */
+    [[nodiscard]] constexpr UpdateStatus last_status() const {
+        bool ok = this->valid() && cmd_.status() == UpdateStatus::ok;
+        [&]<size_t... I>(damp::index_sequence<I...> /*parts*/) {
+            ok = (ok && ... && took(this->template part<I>()));
+        }(damp::make_index_sequence<N>{});
+        return ok ? UpdateStatus::ok : UpdateStatus::refused;
+    }
+
+    /** @brief [s] The sample period. */
+    [[nodiscard]] constexpr T sample_time() const { return this->data().Ts; }
+
+    /** @brief Record the input the plant received, where a stage after the limits changed it: the parts learn of both clamps at once. */
+    constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
+        if (this->valid() && cmd_.applied(u_sat, u_ff)) {
+            tell(u_sat, u_ff);
+        }
+    }
+
+    /** @brief Every part's reset, and the input at rest. */
+    constexpr void reset() {
+        Core::reset();
+        cmd_.reset();
+        rest();
+    }
+
+    /**
+     * @brief Install another design of the operator, from the next tick on, as CompositeCore's: the limits
+     *        (set_limits) and the memory stay, and a law that is not valid() starts with the design's limits
+     */
+    template<composite_result R>
+        requires requires(Core& core, const R& r) { core.set_gains(r); }
+    [[nodiscard]] constexpr bool set_gains(const R& result) {
+        const bool runs = this->valid();
+        settle();
+        if (!Core::set_gains(result)) {
+            return false;
+        }
+        if (!runs) {
+            cmd_ = limited(result);
+            rest();
+        }
+        return true;
+    }
+
+    /** @brief The operating point the law works about, as the law's own does. */
+    [[nodiscard]] constexpr auto operating_point() const
+        requires kPoint
+    {
+        return law().operating_point();
+    }
+
+    /**
+     * @brief Move the law to another operating point, from the next tick on; the other parts keep their memory,
+     *        deviations from the point, so at rest the input moves by the difference of the points' u
+     */
+    template<typename Point>
+        requires(kPoint && requires(Inner& in, const Point& op) { in.set_operating_point(op); })
+    [[nodiscard]] constexpr bool set_operating_point(const Point& op) {
+        settle(); // about the point the command was formed at
+        return law().set_operating_point(op);
+    }
+
+    /** @brief The law, with its own functions: its gains, its limits, an estimator. */
+    [[nodiscard]] constexpr decltype(auto) law() { return this->template part<0>(); }
+    /** @brief The law, read only. */
+    [[nodiscard]] constexpr decltype(auto) law() const { return this->template part<0>(); }
+
+protected:
+    /** @brief The parts are told of their last commands, once: what the limits made of them, where back_calculate has not said. */
+    constexpr void settle() {
+        if (pending_) {
+            tell(cmd_.last(), T{0});
+        }
+    }
+
+    /** @brief Whether the tick on @p x runs, kept as its status: every one finite on a SISO law, and always on an LQ law's own reading, which it refuses itself. */
+    template<typename... X>
+    [[nodiscard]] constexpr bool takes(const X&... x) {
+        if constexpr (kSiso && (damp::convertible_to<X, T> && ...)) {
+            return cmd_.takes(x...);
+        } else {
+            return cmd_.takes();
+        }
+    }
+
+    /** @brief The input @p u less the operating point's, formed once; as it is without a point. */
+    [[nodiscard]] constexpr T deviation(T u) const {
+        if constexpr (kPoint) {
+            return formed(u - law().operating_point().u(0));
+        } else {
+            return u;
+        }
+    }
+
+    /** @brief The deviation @p v plus the operating point's u; as it is without a point. */
+    [[nodiscard]] constexpr T absolute(T v) const {
+        if constexpr (kPoint) {
+            return v + law().operating_point().u(0);
+        } else {
+            return v;
+        }
+    }
+
+private:
+    friend struct Access; // the hooks Cascade and the composites read
+
+    /** @brief Whether @p part took its last tick, true for one that does not say. */
+    template<typename P>
+    [[nodiscard]] static constexpr bool took(const P& part) {
+        if constexpr (ReportsUpdateStatus<P>) {
+            return part.last_status() == UpdateStatus::ok;
+        } else {
+            static_cast<void>(part);
+            return true;
+        }
+    }
+
+    /** @brief The operator's report, which leaves nothing pending. */
+    constexpr void tell(T u_sat, T u_ff) {
+        pending_ = false;
+        static_cast<Op&>(*this).report(u_sat, u_ff);
+    }
+
+    /** @brief The operator's record of no tick. */
+    constexpr void rest() {
+        pending_ = false;
+        static_cast<Op&>(*this).rest();
+    }
+
+    /** @brief The limits of the design @p result, nothing sent yet. */
+    template<typename R>
+    [[nodiscard]] static constexpr Command limited(const R& result) {
+        return Command{damp::as<T>(result.limits.actuator), damp::as<T>(result.limits.actuator_rate), static_cast<T>(result.Ts)};
+    }
+
+    static constexpr bool holds_actuator_limit = Command::holds_actuator;  ///< The limits on u are held
+    static constexpr bool holds_move_limit = Command::holds_actuator_rate; ///< The limits on u's rate are held
+
+    /** @brief The limits on one tick's move, formed where the limit was set. */
+    [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
+};
+
+/** @brief The law's design @p r that holds the operating point: a composite's law's, a table's first, a Smith predictor's PID, or itself. */
+template<typename R>
+[[nodiscard]] constexpr const auto& point_design(const R& r) {
+    if constexpr (requires { R::parts; r.law; }) {
+        return point_design(r.law);
+    } else if constexpr (requires { r.designs[0]; }) {
+        return point_design(r.designs[0]);
+    } else if constexpr (requires { r.pid; }) {
+        return r.pid;
+    } else {
+        return r;
+    }
+}
+
 /** @brief The references the law of the design @p R takes: an LQ law's or an MPC's kReferences, 1 for a SISO law's, and 0 for anything else. */
 template<typename R>
 inline constexpr size_t references_of = [] {
@@ -449,7 +657,9 @@ inline constexpr size_t references_of = [] {
 /** @brief Whether the design @p R is of a law with one command: its back_calculate takes a number. */
 template<typename R>
 inline constexpr bool one_command = [] {
-    if constexpr (requires { typename law_dense<design_type<R>, double>::type; }) {
+    if constexpr (requires(const R& r) { R::parts; r.law; }) {
+        return one_command<damp::remove_cvref_t<decltype(damp::declval<const R&>().law)>>; // a composite's is its law's
+    } else if constexpr (requires { typename law_dense<design_type<R>, double>::type; }) {
         return requires(typename law_dense<design_type<R>, double>::type& law, double u) { law.back_calculate(u, u); };
     } else {
         return false;
@@ -459,9 +669,13 @@ inline constexpr bool one_command = [] {
 } // namespace detail
 
 namespace design::detail {
+using ::damp::detail::design_type;
+using ::damp::detail::law_dense;
 using ::damp::detail::one_command;
+using ::damp::detail::point_design;
 using ::damp::detail::references_of;
 using ::damp::detail::set_composite_status;
+using ::damp::detail::siso_about_point;
 
 /** @brief The sample period of the law's design @p r: an MPC's its QP's, and a table's its designs'. */
 template<typename R>
