@@ -12,7 +12,7 @@ During 0.x, a release may rename or change the API with no deprecation cycle (se
 | Delay in a design | An option of the sampled designs, with the gaps [below](#delay-in-a-design) |
 | Limits and anti-windup | One contract for every law, with the gaps [below](#limits-and-anti-windup) |
 | A large operating point in float | A `float` reading that is far from 0, compared with the resolution the loop needs, has lost that resolution before the law sees it: [below](#a-large-operating-point-in-float) |
-| NaN and ±Inf | A parameter that is not finite is refused. On a tick, a filter refuses a reading that is not finite, and a law checks nothing else: [below](#nan-and-inf) |
+| NaN and ±Inf | A parameter that is not finite is refused. On a tick, a filter refuses a reading that is not finite, and a single-loop law an argument that is not. An LQ law and an MPC check nothing else: [below](#nan-and-inf) |
 | Loop margins | Read on a fixed grid, loop-at-a-time at the plant's inputs, with the device cost [below](#loop-margins) |
 | A rest point's drift | Checked against the rounding of the terms of `ẋ`, or against a `RestTolerance` you state. Terms that cancel at the point are not measured: [below](#a-rest-points-drift) |
 
@@ -87,8 +87,9 @@ All laws share one contract ([guide](guide.md#limits-and-anti-windup)), with the
 - A parameter (a gain, cutoff, time constant, sample time, limit, or config field) that is NaN or ±Inf is refused, as each one documents. This holds under `-ffast-math` too.
 - `+Inf` is refused wherever the value must be finite. An unbounded limit is `numeric_limits::max()`.
 - A `StateSpace` whose `Ts` is NaN, ±Inf, or negative is neither discrete nor continuous, and the designs refuse it (`invalid_sample_time`).
-- A filter refuses a reading that is not finite and holds its estimate ([#187](https://github.com/Wetmelon/damp/issues/187)), so a law that runs on a filter keeps a finite command. Nothing else on a tick is checked: a NaN reference, measured state, or input to a law without a filter gives a NaN command.
-- Check your readings in firmware with `damp::isfinite`, which holds under `-ffast-math`, before you tick a law.
+- A filter refuses a reading that is not finite and holds its estimate ([#187](https://github.com/Wetmelon/damp/issues/187)), and a single-loop law refuses a tick with an argument that is not finite and returns its last command ([#585](https://github.com/Wetmelon/damp/issues/585)). `last_status()` says so on both.
+- An LQ law and an MPC check nothing else on a tick: a NaN reference, measured state, or reported input gives a NaN command, or holds an integrator at a limit. Check those in firmware with `damp::isfinite`, which holds under `-ffast-math`, before you tick the law.
+- A refused tick holds everything in the law, so a `PRController`'s resonators, a `RepetitiveController`'s place in the period, and an `ExtremumSeekingController`'s dither each fall one sample behind the plant.
 
 ## A large operating point in float
 

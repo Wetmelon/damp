@@ -388,6 +388,13 @@ public:
         return part<Output>().last_command();
     }
 
+    /** @brief What the output part's last tick did: a composite's, where every argument of its tick reaches that part (an operator that keeps one from it says it itself). */
+    [[nodiscard]] constexpr auto last_status() const
+        requires(kOutput && ReportsUpdateStatus<OutputPart>)
+    {
+        return part<Output>().last_status();
+    }
+
     /** @brief [s] The output part's sample period: what its move limit, a rate, moves over. */
     [[nodiscard]] constexpr T sample_time() const
         requires(kOutput && requires(const OutputPart& law) { law.sample_time(); })

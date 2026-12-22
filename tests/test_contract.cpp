@@ -10,7 +10,8 @@
  *
  * Every SISO law holds its limits behind limits()/set_limits(), a move limit among them,
  * hands over with track(u, r, y),
- * reports its command with last_command() and whether it runs with valid(), and is built from its
+ * reports its command with last_command(), whether it runs with valid(), and whether its last tick
+ * was taken with last_status(), and is built from its
  * design's result (concepts.hpp: SisoLaw). A law on the whole contract is listed under "Full
  * contract". What a law still lacks is listed under "Known gaps" as a static_assert that it lacks
  * it. A PR that closes a gap breaks that line, so it moves the law up rather than leave the list
@@ -29,6 +30,7 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <type_traits>
@@ -76,6 +78,7 @@
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/estimation/state_variable_filter.hpp"
 #include "damp/estimation/ukf.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/filters/delay.hpp"
 #include "damp/filters/differentiator.hpp"
 #include "damp/filters/pll.hpp"
@@ -154,11 +157,11 @@ static_assert(HoldsMoveLimit<LeadLagController<float, 2>, float> && HoldsMoveLim
 static_assert(HoldsMoveLimit<SmithPredictor<16, float>, float> && HoldsMoveLimit<SwitchedPI, float>);
 static_assert(HoldsMoveLimit<CascadePI, float>); // the inner law's
 
-// Cascade: not a SisoController (step(r, y_outer, y_inner)); its contract is limits() (the inner law's), track(u, r, y_outer, y_inner), last_command() and valid().
-static_assert(HoldsLimits<CascadePI> && CascadeTracking<CascadePI, float> && ReportsCommand<CascadePI, float> && ReportsValidity<CascadePI>);
+// Cascade: not a SisoController (step(r, y_outer, y_inner)); its contract is limits() (the inner law's), track(u, r, y_outer, y_inner), last_command(), valid(), and last_status().
+static_assert(HoldsLimits<CascadePI> && CascadeTracking<CascadePI, float> && ReportsCommand<CascadePI, float> && ReportsValidity<CascadePI> && ReportsUpdateStatus<CascadePI>);
 
-// ExtremumSeekingController: an optimizer (step(J, valid)), not a SisoController; its contract is limits(), track(u), last_command() and valid().
-static_assert(HoldsLimits<ESC> && OptimizerTracking<ESC, float> && ReportsCommand<ESC, float> && ReportsValidity<ESC>);
+// ExtremumSeekingController: an optimizer (step(J, valid)), not a SisoController; its contract is limits(), track(u), last_command(), valid(), and last_status().
+static_assert(HoldsLimits<ESC> && OptimizerTracking<ESC, float> && ReportsCommand<ESC, float> && ReportsValidity<ESC> && ReportsUpdateStatus<ESC>);
 static_assert(!SisoController<ESC, float>);
 static_assert(!HoldsMoveLimit<ESC, float>); // its input is û plus a dither, which a move limit would clip: design::esc refuses an ActuatorRateLimits
 static_assert(SisoLaw<PRController<float>, float> && ErrorTracking<PRController<float>, float>);
@@ -170,7 +173,7 @@ static_assert(SisoLaw<LeadLagController<float, 1, void, Holds::handover>, float>
 
 // RepetitiveController: a plug-in add-on (step(e)), clamped with the law it adds to, so it holds no limits of its own.
 static_assert(ErrorTracking<RepetitiveController<64, float>, float>);
-static_assert(ReportsCommand<RepetitiveController<64, float>, float> && ReportsValidity<RepetitiveController<64, float>>);
+static_assert(ReportsCommand<RepetitiveController<64, float>, float> && ReportsValidity<RepetitiveController<64, float>> && ReportsUpdateStatus<RepetitiveController<64, float>>);
 
 // ---------------------------------------------------------------------------------------------
 // Built from a design: every runtime that is a law (not a composite) takes its design's result.
@@ -276,10 +279,9 @@ static_assert(sizeof(Law<kSmith, float>::Tunable) < sizeof(Law<kSmith, float>::D
 // All three spellings are on the contract the ::Dense is on.
 static_assert(all_on_contract<kPidRaw> && all_on_contract<kIpd>);
 static_assert(all_on_contract<kPid> && all_on_contract<kPiLoop> && all_on_contract<kPiSlewed> && all_on_contract<kPr> && all_on_contract<kLeadLag>);
-static_assert(all_on_contract<kSmc> && all_on_contract<kStsmc> && all_on_contract<kAdrc> && all_on_contract<kSmith>);
-static_assert(all_on_contract<kAdrc1> && all_on_contract<kAdrcSlewed> && HoldsMoveLimit<Law<kAdrcSlewed, float>::Dense, float>); // ADRC is a SISO law, of any order (#91)
+static_assert(all_on_contract<kSmc> && all_on_contract<kStsmc> && all_on_contract<kSmith>);
+static_assert(HoldsMoveLimit<Law<kAdrcSlewed, float>::Dense, float>);
 static_assert(damp::constructible_from<Law<kAdrc, float>::Dense, decltype(kAdrc.as<float>())>);
-static_assert(SisoLaw<SmithPredictor<16, float, Law<kAdrc1, float>::Dense>, float>); // and a Smith predictor's primary
 static_assert(HoldsLimits<Law<kEsc, float>::Tunable> && OptimizerTracking<Law<kEsc, float>::Tunable, float> && ReportsCommand<Law<kEsc, float>::Tunable, float> && ReportsValidity<Law<kEsc, float>::Tunable>);
 static_assert(ReadsLimits<Law<kEsc, float>> && OptimizerTracking<Law<kEsc, float>, float> && ReportsCommand<Law<kEsc, float>, float>);
 static_assert(!HoldsLimits<Law<kEsc, float>>); // its limits are the type's, as its gains are
@@ -287,9 +289,17 @@ static_assert(ErrorTracking<Law<kRepetitive, float>::Tunable, float> && ReportsC
 static_assert(ErrorTracking<Law<kRepetitive, float>, float> && ReportsCommand<Law<kRepetitive, float>, float>);
 
 // ---------------------------------------------------------------------------------------------
-// Known gaps: none. A runtime that misses part of the contract is listed here, as a
-// static_assert(!…) of what it lacks, until a PR closes it and moves the runtime up.
+// Known gaps. A runtime that misses part of the contract is listed here, as a static_assert(!…) of
+// what it lacks, until a PR closes it and moves the runtime up.
 // ---------------------------------------------------------------------------------------------
+
+// ADRC, of any order (#91), runs on the LQ runtime, which has no last_status() yet (#585): the rest
+// of the contract it has. Until then it is no SisoLaw, and no Smith predictor's primary.
+template<typename L, typename T>
+concept SisoLawButStatus = SisoController<L, T> && ReadsLimits<L> && SisoTracking<L, T> && ReportsCommand<L, T> && ReportsValidity<L> && !ReportsUpdateStatus<L>;
+template<const auto& Res>
+inline constexpr bool all_but_status = SisoLawButStatus<typename Law<Res, float>::Tunable, float> && SisoLawButStatus<Law<Res, float>, float> && SisoLawButStatus<typename Law<Res, float>::Dense, float>;
+static_assert(all_but_status<kAdrc> && all_but_status<kAdrc1> && all_but_status<kAdrcSlewed>);
 
 // =============================================================================================
 // The estimator side (#152). A recursive filter is a RecursiveEstimator (concepts.hpp):
@@ -532,6 +542,93 @@ double worst_of_three(Tick tick, int n) {
     return worst;
 }
 
+/** @brief The three values of @p T no tick takes, at run time. */
+template<typename T>
+std::array<T, 3> nonfinite() {
+    return {damp::test::runtime_nan<T>(), damp::test::runtime_inf<T>(), -damp::test::runtime_inf<T>()};
+}
+
+/** @brief One tick of @p good, kept out of line: the law and its twin run the same instructions, so they agree to the bit. */
+template<typename L, typename Good>
+[[gnu::noinline]] auto run_tick(L& law, Good good, int k) {
+    return good(law, k);
+}
+
+/**
+ * @brief Whether @p law refuses the tick @p bad and is then the law of one held tick: `refused`, the
+ *        last command returned and kept, nothing learned from a back_calculate after it, and the
+ *        ticks of @p good that follow equal to those of a twin that skipped the refused one (#585)
+ *
+ * @p bad returns the command, or last_command() where its call returns none.
+ */
+template<typename L, typename Good, typename Bad>
+bool holds_through(L law, Good good, Bad bad) {
+    for (int k = 0; k < 25; ++k) {
+        (void)run_tick(law, good, k);
+    }
+    bool       ok = law.last_status() == UpdateStatus::ok;
+    L          twin = law;
+    const auto u = law.last_command();
+    ok = ok && bad(law) == u && law.last_command() == u && law.last_status() == UpdateStatus::refused;
+    law.back_calculate(u / 2); // with a refused step: its command's clamp was the last tick's to report
+    ok = ok && law.last_status() == UpdateStatus::refused;
+    for (int k = 25; k < 100; ++k) {
+        ok = ok && run_tick(law, good, k) == run_tick(twin, good, k) && law.last_status() == UpdateStatus::ok;
+    }
+    return ok;
+}
+
+/** @brief holds_through() for a NaN, +Inf, and −Inf in each argument of step(r, y), track(u, r, y), and back_calculate(u_sat, u_ff), and in all of them. */
+template<typename T, typename L>
+void check_refuses(const L& law) {
+    const auto good = [](L& l, int k) {
+        const T u = l.step(static_cast<T>(0.5 * std::sin(0.05 * k)), static_cast<T>((0.3 * std::sin(0.031 * k)) + 0.1));
+        if (k % 3 == 0) {
+            l.back_calculate(static_cast<T>(0.9) * u);
+        }
+        return u;
+    };
+    const T    r = static_cast<T>(0.4);
+    const T    y = static_cast<T>(0.1);
+    const T    u = static_cast<T>(0.2);
+    const auto tracked = [](L& l, T a, T b, T c) {
+        l.track(a, b, c);
+        return l.last_command();
+    };
+    const auto reported = [](L& l, T a, T b) {
+        l.back_calculate(a, b);
+        return l.last_command();
+    };
+    for (const T bad : nonfinite<T>()) {
+        CHECK(holds_through(law, good, [&](L& l) { return l.step(bad, y); }));
+        CHECK(holds_through(law, good, [&](L& l) { return l.step(r, bad); }));
+        CHECK(holds_through(law, good, [&](L& l) { return l.step(bad, bad); })); // Inf − Inf
+        CHECK(holds_through(law, good, [&](L& l) { return tracked(l, bad, r, y); }));
+        CHECK(holds_through(law, good, [&](L& l) { return tracked(l, u, bad, y); }));
+        CHECK(holds_through(law, good, [&](L& l) { return tracked(l, u, r, bad); }));
+        CHECK(holds_through(law, good, [&](L& l) { return tracked(l, bad, bad, bad); }));
+        CHECK(holds_through(law, good, [&](L& l) { return reported(l, bad, T{0}); }));
+        CHECK(holds_through(law, good, [&](L& l) { return reported(l, u, bad); }));
+        CHECK(holds_through(law, good, [&](L& l) { return reported(l, bad, bad); }));
+
+        // Before any tick: the command at rest, and a reset() clears the status.
+        L       fresh = law;
+        const T rest = fresh.last_command();
+        CHECK(fresh.step(r, bad) == rest);
+        CHECK(fresh.last_status() == UpdateStatus::refused);
+        fresh.reset();
+        CHECK(fresh.last_status() == UpdateStatus::ok);
+    }
+}
+
+/** @brief check_refuses() on each spelling of @p Res's Law. */
+template<const auto& Res, typename T>
+void check_refuses_on_every_store() {
+    check_refuses<T>(Law<Res, T>{});
+    check_refuses<T>(typename Law<Res, T>::Tunable{});
+    check_refuses<T>(typename Law<Res, T>::Dense{Res});
+}
+
 /** @brief A reference that keeps every law inside its limits and away from a steady state. */
 template<typename T>
 T reference_at(int k) {
@@ -738,6 +835,26 @@ TEST_SUITE("Runtime contract") {
 
     TEST_CASE("every SISO runtime is checked against the contract at compile time") {
         CHECK(SisoLaw<PIDController<float>, float>); // the static_asserts above are the test
+    }
+
+    TEST_CASE_TEMPLATE("every SISO law refuses a tick with a NaN or an infinite argument and runs on as if it had been held (#585)", T, float, double) {
+        check_refuses_on_every_store<kPid, T>();
+        check_refuses_on_every_store<kPidRaw, T>();
+        check_refuses_on_every_store<kIpd, T>();      // with a tracking time
+        check_refuses_on_every_store<kPidPoint, T>(); // about a point, with a Handover
+        check_refuses_on_every_store<kPiSlewed, T>();
+        check_refuses_on_every_store<kPr, T>();
+        check_refuses_on_every_store<kPrFaded, T>();
+        check_refuses_on_every_store<kLeadLag, T>();
+        check_refuses_on_every_store<kLeadLagFaded, T>();
+        check_refuses_on_every_store<kSmc, T>();
+        check_refuses_on_every_store<kStsmc, T>();
+        check_refuses_on_every_store<kSmith, T>();
+        check_refuses<T>(PController<T>{design::pid(design::Parallel{.Kp = 2.0}, 0.01)});
+        using Loop = Law<kPiLoop, T>;
+        check_refuses<T>(SwitchedController<Loop, Loop, Loop, T>{});
+        check_refuses<T>(SmithPredictor<12, T, STSMCController<T>>{STSMCController<T>{kStsmc}, damp::as<T>(kSmith)});
+        check_refuses<T>(Law<kScheduledPi::table, T>{});
     }
 
     TEST_CASE_TEMPLATE("a constexpr design's Law and its ::Tunable give its ::Dense's commands over a run", T, float, double) {

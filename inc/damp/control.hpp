@@ -139,6 +139,7 @@
 #include "damp/estimation/sensor_fusion.hpp"         // IWYU pragma: export
 #include "damp/estimation/state_variable_filter.hpp" // IWYU pragma: export
 #include "damp/estimation/ukf.hpp"                   // IWYU pragma: export
+#include "damp/estimation/update_status.hpp"         // IWYU pragma: export
 
 // --- Identification on target (excitation, experiments, grey-box fits) ------
 #include "damp/estimation/excitation.hpp"              // IWYU pragma: export

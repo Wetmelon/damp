@@ -162,7 +162,7 @@ Without the `InputDisturbance`, output 1 has the feedforward alone, and a load l
 
 ## The laws at a glance
 
-The tables below list what each runtime measures, the references and limits it takes, and what it does when its command is clamped, by its own limits or after the law (`back_calculate`). Every runtime has `valid()`. One built from a design that failed sends 0 (an MPC holds its input), and it does not compile when it is constant-evaluated. Nothing faults at run time. A NaN or ±Inf parameter is refused, as any other parameter out of its domain is. A reading is not checked on the tick: a NaN measurement gives a NaN command, so check readings with `damp::isfinite` before the tick ([known limitations](known_limitations.md)).
+The tables below list what each runtime measures, the references and limits it takes, and what it does when its command is clamped, by its own limits or after the law (`back_calculate`). Every runtime has `valid()`. One built from a design that failed sends 0 (an MPC holds its input), and it does not compile when it is constant-evaluated. Nothing faults at run time. A NaN or ±Inf parameter is refused, as any other parameter out of its domain is. A single-loop law refuses a tick with a NaN or ±Inf argument and sends its last command ([Tick](#tick)). An LQ law and an MPC do not check theirs: check them with `damp::isfinite` before the tick ([known limitations](known_limitations.md)).
 
 ### State-space laws
 
@@ -369,9 +369,11 @@ The law cannot emit a `u` outside its actuator limits. An LQ law then hands over
 
 `step(y_ref, m)` (`step(m)` on a regulator) is `predict()`, then `update(m)`, then `control(y_ref)`. For the lowest latency from reading to command, split the tick in the ISR: `update(m)`, `control(y_ref)`, write the command, `back_calculate()`, `predict()`. If a stage after the law clamps the command, pass the input applied to `back_calculate(u_sat, u_ff)`. While another source drives the plant, `track(u, y_ref, m)` takes the place of `step(y_ref, m)` ([Bumpless transfer](#bumpless-transfer)).
 
-Checking readings, references, and reported inputs is the application's job. Use `damp::isfinite`, which tests the bits and so holds under `-ffast-math`. Only the application knows whether a failed sensor should stop the plant, hold the last command, or switch to a backup. A NaN or ±Inf that reaches a law stays in its memory until you reset it: `reset()` clears the integrators and returns a filter to its start (its design's `InitialEstimate`, else 0 or the operating point), `estimator.reset(x0)` restarts a filter elsewhere, and `law = decltype(law){}` starts the whole law over.
+A single-loop law (a PID, PR, lead-lag, sliding-mode, extremum-seeking, or repetitive law, a `SmithPredictor`, a `Cascade`, or a `SwitchedController`) refuses a tick (`step`, `track`, or `back_calculate`) with a NaN or ±Inf argument. Nothing in the law changes, `step` returns the last command inside the limits in force, and `last_status()` is `UpdateStatus::refused` until the next `step` or `track` it takes. A `back_calculate` after a refused tick records nothing. Holding the last command suits one lost sample. Only the application knows whether a failed sensor should stop the plant or switch to a backup, so count the refusals.
 
-Check the readings, not the command. Under `-ffast-math` a clamp can turn a NaN command into one of its limits, so a test on `u` before the PWM write never fires while the law's memory holds the NaN.
+An LQ law and an MPC do not check their references, a measured state, or a reported input. Check those with `damp::isfinite`, which tests the bits and so holds under `-ffast-math`. A NaN or ±Inf that reaches such a law stays in its memory until you reset it: `reset()` clears the integrators and returns a filter to its start (its design's `InitialEstimate`, else 0 or the operating point), `estimator.reset(x0)` restarts a filter elsewhere, and `law = decltype(law){}` starts the whole law over.
+
+There, check the readings, not the command. Under `-ffast-math` a clamp can turn a NaN command into one of its limits, so a test on `u` before the PWM write never fires while the law's memory holds the NaN.
 
 A state filter's `update()` skips a reading that is not finite by itself: the estimate keeps its prediction for that tick, and `last_status()` returns `UpdateStatus::refused`. The orientation filters and `InsNavigator` predict on a reading, the gyro's or the IMU's. If it or its `dt` is not finite, the estimate stays where it was, and `last_status()` is `refused` too.
 
