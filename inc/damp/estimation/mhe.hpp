@@ -723,13 +723,21 @@ public:
         return x;
     }
 
-    /** @brief Returns the estimate of the disturbance, the last ND entries of `state()`, with no entries without a disturbance model. */
-    constexpr ColVec<ND, T> disturbance_estimate() const {
-        ColVec<ND, T> d{};
-        for (size_t i = 0; i < ND; ++i) {
-            d(i) = x_hat_(NXE + i);
+    /**
+     * @brief Returns the estimate of the disturbance, the last ND entries of `state()`: a number where the model has one, else a ColVec, with no entries when ND = 0.
+     *
+     * With an `InputDisturbance` it is in the units of u and adds to u.
+     */
+    [[nodiscard]] constexpr detail::reported_t<ND, T> disturbance_estimate() const {
+        if constexpr (ND == 1) {
+            return x_hat_(NXE);
+        } else {
+            ColVec<ND, T> d{};
+            for (size_t i = 0; i < ND; ++i) {
+                d(i) = x_hat_(NXE + i);
+            }
+            return d;
         }
-        return d;
     }
 
     /** @brief Returns the smoothed state `k` of the window, 0 the oldest and NH the current estimate. A larger index reads the current one. */

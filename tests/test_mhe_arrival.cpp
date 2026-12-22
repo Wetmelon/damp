@@ -758,8 +758,8 @@ TEST_CASE_TEMPLATE("An offset-free MHE is design::kalman's filter on [x; d] with
         MHE          est{damp::as<T>(art)};
         KalmanFilter kf{kf_design};
         CHECK(worst_gap(est, kf, load, kSettle) < band);
-        CHECK(damp::abs(static_cast<double>(est.disturbance_estimate()(0)) - 0.4) < 0.05); // offset-free: d̂ finds the load
-        CHECK(est.disturbance_estimate()(0) == est.state()(2));
+        CHECK(damp::abs(static_cast<double>(est.disturbance_estimate()) - 0.4) < 0.05); // offset-free: d̂ finds the load
+        CHECK(est.disturbance_estimate() == est.state()(2));
 
         //! state() is the whole model, [x; d]; state_estimate() its states without d, as FixedGainObserver's.
         static_assert(damp::is_same_v<decltype(est.state_estimate()), ColVec<2, T>>);
@@ -915,9 +915,9 @@ TEST_CASE("A StateLimits lists the plant's states only, and MHELimits::disturban
             highest = damp::max(highest, capped.window_state(w)(2));
         }
     }
-    CHECK(highest <= 0.2);                                           // held at every window state
-    CHECK(capped.disturbance_estimate()(0) == doctest::Approx(0.2)); // on its bound
-    CHECK(free.disturbance_estimate()(0) > 0.3);                     // where the readings put it without the bound
+    CHECK(highest <= 0.2);                                        // held at every window state
+    CHECK(capped.disturbance_estimate() == doctest::Approx(0.2)); // on its bound
+    CHECK(free.disturbance_estimate() > 0.3);                     // where the readings put it without the bound
 
     //! A DisturbanceLimits in the design gives the same estimator.
     const auto from_design = design::mhe<10>(kCart, kTs, kCartLoadNoise, speed, design::InputDisturbance{.walk = 1e-2}, design::DisturbanceLimits{.upper = {0.2}});
@@ -963,7 +963,7 @@ TEST_CASE("Law<kRes, T> of a constexpr offset-free design::mhe, with a delay and
         CHECK(law.state()(0) == doctest::Approx(x_plain(0)).epsilon(1e-5));
         CHECK(law.state()(1) == u); // the delay state: the input applied
         CHECK(law.state()(0) >= 0.0F);
-        CHECK(damp::abs(law.disturbance_estimate()(0)) <= 0.5F);
+        CHECK(damp::abs(law.disturbance_estimate()) <= 0.5F);
     }
 }
 
@@ -985,12 +985,12 @@ TEST_CASE("An offset-free MHE's update and predict are step split, and predict h
         CHECK(split.last_qp_status() == QPStatus::Success);
         CHECK(within_ulps(split.state(), x_fused, 64.0, x_fused.norm() + 1.0));
 
-        const double d_hat = split.disturbance_estimate()(0);
+        const double d_hat = split.disturbance_estimate();
         const double u = (-0.8 * split.state()(0)) - (1.2 * split.state()(1)) - d_hat;
         split.predict(ColVec<1>{u});
         const ColVec<3> predicted = (model.A * x_fused) + (model.B * ColVec<1>{u});
         CHECK(within_ulps(split.state(), predicted, 64.0, (model.A.norm() * x_fused.norm()) + damp::abs(u) + 1.0));
-        CHECK(split.disturbance_estimate()(0) == d_hat);                                // d's walk has no mean: the prediction holds d̂
+        CHECK(split.disturbance_estimate() == d_hat);                                   // d's walk has no mean: the prediction holds d̂
         CHECK(split.state_estimate() == ColVec<2>{split.state()(0), split.state()(1)}); // the prediction's x, d left out
 
         x_true = (model.A * x_true) + (model.B * ColVec<1>{u});

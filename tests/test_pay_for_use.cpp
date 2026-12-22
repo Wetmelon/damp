@@ -377,7 +377,7 @@ TEST_SUITE("Pay for what you use") {
             const ColVec<1, T> u{static_cast<T>(0.1 * (k % 5))};
             CHECK(within_ulps(law.step(y, u), dense.step(y, u), T{4096}, T{1}));
             static_cast<void>(held.step(y, u));
-            CHECK(damp::abs(held.disturbance_estimate()(0)) <= T{0.5});
+            CHECK(damp::abs(held.disturbance_estimate()) <= T{0.5});
         }
         CHECK(dense.set_limits(lim));
     }

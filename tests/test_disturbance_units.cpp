@@ -32,6 +32,7 @@ constexpr auto kDob = design::dob<1>(kPlant, kTs, design::DOBSpec{.bandwidth = 1
 constexpr auto kInnovationDob = design::innovation_dob({.bandwidth = 100.0}, kTs);
 constexpr auto kKalman = design::kalman(kPlant, kTs, kNoise, design::InputDisturbance{.walk = 10.0});
 constexpr auto kObserver = design::observer(kPlant, kTs, design::ObserverPoles{-80.0, -100.0}, design::InputDisturbance{});
+constexpr auto kMhe = design::mhe<4>(kPlant, kTs, kNoise, design::InputDisturbance{.walk = 10.0});
 constexpr auto kLqg = design::state_feedback(kPlant, kTs, kCost, kNoise, design::InputDisturbance{.walk = 10.0});
 constexpr auto kMpc = design::mpc<10, 3>(kPlant, kTs, design::MPCCost{.Qy = 1.0, .Rdu = 0.1}, kNoise, design::InputDisturbance{.walk = 10.0});
 
@@ -98,6 +99,14 @@ TEST_SUITE("Disturbance units") {
             });
             reads(observer, kLoad);
         }
+        SUBCASE("MHE") {
+            MHE estimator{damp::as<T>(kMhe)};
+            (void)settle<T>([&](T y, T u_last) {
+                (void)estimator.step(y, u_last);
+                return kHeld;
+            });
+            reads(estimator, kLoad);
+        }
         SUBCASE("LQG") {
             LQG law{damp::as<T>(kLqg)};
             CHECK(settle<T>([&](T y, T) { return law.step(T{1}, y); }) == doctest::Approx(1.0).epsilon(kTol));
@@ -145,6 +154,12 @@ TEST_SUITE("Disturbance units") {
         constexpr auto       kRes = design::kalman(kTwo, kTs, design::KalmanNoise{.Q = diag(1.0, 1.0), .R = diag(1e-4, 1e-4)}, design::InputDisturbance{.walk = diag(10.0, 10.0)});
         KalmanFilter         two{kRes};
         KalmanFilter         one{kKalman};
+        MHE                  window{kMhe};
+        MHE                  windows{design::mhe<2>(kTwo, kTs, design::KalmanNoise{.Q = diag(1.0, 1.0), .R = diag(1e-4, 1e-4)}, design::InputDisturbance{.walk = diag(10.0, 10.0)})};
+        static_assert(std::is_same_v<decltype(windows.disturbance_estimate()), ColVec<2>>);
+        static_assert(std::is_same_v<decltype(window.disturbance_estimate()), double>);
+        REQUIRE(window.set_state(ColVec{0.0, 0.25}));
+        REQUIRE(windows.set_state(ColVec{0.0, 0.0, 0.25, 0.5}));
         static_assert(std::is_same_v<decltype(two.disturbance_estimate()), ColVec<2>>);
         static_assert(std::is_same_v<decltype(one.disturbance_estimate()), double>);
         REQUIRE(one.set_state(ColVec{0.0, 0.25}));
@@ -152,5 +167,7 @@ TEST_SUITE("Disturbance units") {
         const auto last = []<size_t N>(const ColVec<N>& d) { return d(N - 1); }; // code over the number of disturbances
         CHECK(last(ColVec{one.disturbance_estimate()}) == 0.25);
         CHECK(last(ColVec{two.disturbance_estimate()}) == 0.5);
+        CHECK(last(ColVec{window.disturbance_estimate()}) == 0.25);
+        CHECK(last(ColVec{windows.disturbance_estimate()}) == 0.5);
     }
 }
