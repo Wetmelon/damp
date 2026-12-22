@@ -173,9 +173,9 @@ struct LoadMove {
     const double covered = 0.5 * speed * ramp; // by the rise, as by the fall
     const double cruise = (distance - (2.0 * covered)) / speed;
     return {
-        .rise = design::trajectory(design::StartBoundary{0.0, 0.0, 0.0, 0.0, 0.0}, design::EndBoundary{covered, speed, 0.0, 0.0, 0.0}, design::Duration{ramp}),
-        .fall = design::trajectory(design::StartBoundary{distance - covered, speed, 0.0, 0.0, 0.0}, design::EndBoundary{distance, 0.0, 0.0, 0.0, 0.0}, design::Duration{ramp}),
-        .hoist = design::trajectory(design::StartBoundary{from, 0.0, 0.0, 0.0}, design::EndBoundary{to, 0.0, 0.0, 0.0}, design::Duration{cruise + ramp}),
+        .rise = design::trajectory(design::StartBoundary{0.0, 0.0, 0.0, 0.0, 0.0}, design::EndBoundary{covered, speed, 0.0, 0.0, 0.0}, design::Times{ramp}),
+        .fall = design::trajectory(design::StartBoundary{distance - covered, speed, 0.0, 0.0, 0.0}, design::EndBoundary{distance, 0.0, 0.0, 0.0, 0.0}, design::Times{ramp}),
+        .hoist = design::trajectory(design::StartBoundary{from, 0.0, 0.0, 0.0}, design::EndBoundary{to, 0.0, 0.0, 0.0}, design::Times{cruise + ramp}),
         .cruise = cruise,
     };
 }

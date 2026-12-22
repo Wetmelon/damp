@@ -154,9 +154,8 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Tracking": ["IntegralAction", "TrackedOutputs"],
     "Disturbance model": ["Disturbance"],
     "Estimator": ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InitialCovariance", "InnovationDeadband", "ArrivalCost"],
-    "Where": ["StartBoundary", "Waypoints", "EndBoundary"],
     "Limits, for the least time": ["VelocityLimit", "AccelerationLimit", "DecelerationLimit", "JerkLimit"],
-    "Or a time": ["Duration", "Times"],
+    "Or times of your own": ["Times", "Waypoints"],
     "Extra smoothing": ["SnapLimit"],
     "Limits": ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "CoupledLimits", "DisturbanceLimits", "DemandLimit", "DemandLimits", "ParameterLimits", "OptimumLimits", "FrequencyLimits"],
     "Actuator": ["ActuatorCurve", "DeadZone"],
@@ -303,7 +302,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Attitude and navigation", ["OrientationEstimate", "ScalarEstimate", "ReferenceFrame"]),
         ("PLLs and tones", ["ThreePhase", "SinglePhase", "PositiveSequence"]),
         ("Identification and adaptation", ["LimitCycle", "Timeout"]),
-        ("Trajectories", ["StartBoundary", "EndBoundary", "Waypoints", "VelocityLimit", "AccelerationLimit", "DecelerationLimit", "JerkLimit", "Duration", "Times", "SnapLimit"]),
+        ("Trajectories", ["VelocityLimit", "AccelerationLimit", "DecelerationLimit", "JerkLimit", "Times", "Waypoints", "SnapLimit"]),
         ("Robot kinematics", ["LinkAttitude", "ImuMounts"]),
         ("Analysis and simulation", ["LogStride", "TickJitter"]),
     ],
@@ -318,7 +317,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("PLLs and tones", ["PLLSpec", "SOGIFLLSpec", "SOGISpec"]),
         ("Identification and adaptation", ["RLSGains", "FirstOrderPlantEstimatorSpec", "ParameterDriftMonitorSpec", "RelayTestSpec", "ModeExtractorSpec", "StateVariableFilterSpec"]),
         ("Test signals", ["StepSpec", "StepTrainSpec", "RampSpec", "ImpulseSpec", "ChirpSpec", "PRBSSpec", "MultiSineSpec", "SteppedSineSpec"]),
-        ("Trajectories", ["TrajectoryLimits", "FlexibleMode", "ZV", "ZVD", "ZVDD", "EI", "PathSpeeds"]),
+        ("Trajectories", ["StartBoundary", "EndBoundary", "TrajectoryLimits", "FlexibleMode", "ZV", "ZVD", "ZVDD", "EI", "PathSpeeds"]),
         ("Robot kinematics", ["DhChain", "SphericalWristGeometry", "ScaraGeometry", "FiveBarGeometry", "RotaryDeltaGeometry", "LinearDeltaGeometry", "StewartGeometry", "SymmetricStewartGeometry", "ArmPoseNoise"]),
     ],
 }
@@ -481,7 +480,7 @@ TYPE_NOTES: dict[str, dict[str, str]] = {
         "PLLs and tones": "What a PLL locks to, one of a balanced three-phase input, a single phase, or an unbalanced input's positive sequence.",
         "Attitude and navigation": "What a complementary filter estimates, an orientation or one scalar, and the navigation frame, NED or ENU, of the complementary, Madgwick, and Mahony filters.",
         "Identification and adaptation": "Limit-cycle detection settings and timeout for relay-feedback experiments.",
-        "Trajectories": "A move's ends and the points between them, the limits it keeps in the least time or the time it takes, and an extra limit on its snap.",
+        "Trajectories": "The limits a move keeps in the least time, or the times it passes its points at, and an extra limit on its snap.",
         "Robot kinematics": "An attitude filter on one link of an arm, and how the IMUs sit on their links.",
         "Analysis and simulation": "How often a sampled simulation logs, and how late its ticks run.",
         "Classical SISO": "A PID's derivative filter, anti-windup tracking and limits, the harmonic resonators of PR control, and the robustness filter of a repetitive controller.",
@@ -493,7 +492,7 @@ TYPE_NOTES: dict[str, dict[str, str]] = {
         "PLLs and tones": "Settings for PLLs, the SOGI, and its FLL.",
         "Identification and adaptation": "Settings for RLS, first-order plant identification, the state-variable filter, drift monitoring, relay-feedback tests, and the search for resonances.",
         "Test signals": "Amplitudes, frequencies, and durations of the test signals.",
-        "Trajectories": "An axis's limits, the ends of a path move, and an input shaper's mode and sequence.",
+        "Trajectories": "A move's two ends, an axis's limits, the speeds at the ends of a path, and an input shaper's mode and sequence.",
         "Robot kinematics": "The links and limits of each arm and machine, and the noise of the filter that estimates an arm's joints.",
         "Classical SISO": "PID tuning rules, gains you already have in parallel or standard (ISA) form, the plant models the rules tune on, and the specs of PR, lead-lag, ADRC, and repetitive controllers.",
         "State feedback (MIMO)": "The spec of an LQ law: a cost, Bryson's tolerances, closed-loop poles, or a gain you give.",
@@ -2092,9 +2091,9 @@ def option_spelling(rec: ET.Element, c: Corpus) -> str:
 # The template arguments a call has to name, as no field gives them.
 NAMED_TARGS = {"InvariantSet": "<NT_max>"}
 # Options that are a list whose entries have no field names of their own, as a call writes them.
-LISTED = {"StartBoundary": "position, velocity, …", "EndBoundary": "position, velocity, …", "Waypoints": "p1, p2, …", "Times": "t0, t1, …"}
+LISTED = {"StartBoundary": "position, velocity, …", "EndBoundary": "position, velocity, …", "Waypoints": "p1, p2, …", "Times": "t1, t2, …"}
 # The options that a design's call builder starts with, where a call without them does not compile.
-BUILDER_STARTS = {"trajectory": ["StartBoundary", "EndBoundary", "VelocityLimit", "AccelerationLimit"]}
+BUILDER_STARTS = {"trajectory": ["VelocityLimit", "AccelerationLimit"]}
 
 
 def option_call(rec: ET.Element, c: Corpus) -> str:
