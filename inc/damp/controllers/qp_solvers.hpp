@@ -257,14 +257,14 @@ private:
  */
 template<typename T = double>
 struct AdmmSettings {
-    T      rho{static_cast<T>(0.1)};             ///< Penalty ρ on the constraints, > 0 (default 0.1). The solve adapts it from here, unless adapt_rho is false
+    T      rho{static_cast<T>(0.1)};             ///< Penalty ρ on the constraints, each row's scaled to its size, > 0 (default 0.1). The solve adapts it from here, unless adapt_rho is false
     T      sigma{static_cast<T>(1.0e-6)};        ///< Regularization σ added to H, > 0 (default 1e-6)
     T      alpha{static_cast<T>(1.6)};           ///< Over-relaxation α, above 0 and below 2 (default 1.6)
     T      eps_abs{damp::sqrt(eps<T>())};        ///< Absolute tolerance on both residuals, ≥ 0 (default √ε)
     T      eps_rel{damp::sqrt(eps<T>())};        ///< Tolerance on both residuals relative to the size of their terms, ≥ 0 (default √ε)
     T      eps_infeasible{damp::sqrt(eps<T>())}; ///< Tolerance of the certificates that a problem is infeasible or unbounded, relative to the size of their terms, ≥ 0 (default √ε)
-    size_t adapt_every{25};                      ///< Iterations between updates of ρ, ≥ 1 (default 25)
-    bool   adapt_rho{true};                      ///< Whether the solve adapts ρ every adapt_every iterations; false keeps rho as given (default true)
+    size_t adapt_every{25};                      ///< Iterations between updates of the penalties, ≥ 1 (default 25)
+    bool   adapt_rho{true};                      ///< Whether the solve adapts the penalties, ρ and the binding rows' weight, every adapt_every iterations; false keeps rho as given (default true)
 };
 
 /** @brief No settings given: AdmmSettings' defaults in the scalar of the QP solved (`AdmmSolver{}`). */
@@ -302,15 +302,22 @@ struct AdmmSettings<void> {};
  * | Member | What it is |
  * | --- | --- |
  * | solver(H, f, A, b, max_iterations) | solves on rows `A x ≤ b`, and returns a `QPResult` with a multiplier per row |
- * | reset() | forgets the last solution, the penalty ρ it adapted, and the factor; call it when H or A changes |
+ * | reset() | forgets the last solution, the penalties it adapted, and the factor; call it when H or A changes |
  *
  * @tparam S Scalar type of the settings, deduced from them; `void` for the defaults
  *
  * @par Algorithm
- * The operator splitting of OSQP. The factor of @f$ K = H + \sigma I + \rho A^\top A @f$ is kept, and
- * an iteration is a pair of triangular solves and a projection onto the bounds. It stops when the
- * residuals @f$ Ax - z @f$ and @f$ Hx + f + A^\top y @f$ are within `eps_abs` plus `eps_rel` times the
- * size of their terms.
+ * The operator splitting of OSQP, with a penalty @f$ \rho_i @f$ of its own on each row. The factor of
+ * @f$ K = H + \sigma I + A^\top \mathrm{diag}(\rho_i) A @f$ is kept, and an iteration is a pair of
+ * triangular solves and a projection onto the bounds. It stops when the residuals @f$ Ax - z @f$ and
+ * @f$ Hx + f + A^\top y @f$ are within `eps_abs` plus `eps_rel` times the size of their terms.
+ *
+ * A row's penalty is @f$ \rho_i = \rho E_i^2 @f$, and @f$ w @f$ times that on a binding row.
+ * @f$ E @f$ is the rows' part of Ruiz's equilibration of the matrix with the blocks H, @f$ A^\top @f$,
+ * and A (OSQP, §5.1), ten passes where K is first factored. The scaled iteration, written in the QP's
+ * own variables, is the plain one with these penalties, so nothing else is scaled: not f or b on a
+ * tick, and not the residuals or the solution. The scaling of the variables would change only
+ * @f$ \sigma @f$, and is dropped.
  *
  * The best ρ depends on the sizes of H, A, and b, over six decades between an MPC and an MHE, and a
  * wrong one does not converge. So every `adapt_every` iterations ρ moves to balance the residuals
@@ -320,9 +327,17 @@ struct AdmmSettings<void> {};
  *                           {\|Hx + f + A^\top y\|_\infty / s_d}},
  * @f]
  * with @f$ s_d @f$ the largest sum of the sizes of the terms of @f$ Hx + f + A^\top y @f$ in one row.
- * It moves only where that changes it fivefold or more, and K is then factored again. ρ persists
- * across calls as the iterates do, so a law settles on its own in its first ticks and seldom factors
- * after.
+ * It moves only where that changes it fivefold or more, and K is then factored again.
+ *
+ * One ρ, and any scaling of the rows, still leaves a soft limit slow: its row holds a slack with a
+ * weight of 10⁵ in H beside moves with one of 10. A row that binds converges in fewer iterations the
+ * larger its penalty, and one that does not the smaller (OSQP, §5.2). So at the same iterations the
+ * rows with a multiplier are weighted @f$ w = 100 @f$, and tenfold more each time they are the same
+ * rows as the last, up to 10⁴. After four changes in one solve the next ones come further and further
+ * apart, since the iteration converges only on penalties that settle.
+ *
+ * The penalties persist across calls as the iterates do, so a law settles on its own in its first
+ * ticks, and factors again mostly where its binding rows change.
  *
  * Infeasibility is detected from the differences of successive iterates,
  * @f$ \delta y^k = y^k - y^{k-1} @f$ and @f$ \delta x^k = x^k - x^{k-1} @f$, which converge on every
@@ -343,13 +358,14 @@ struct AdmmSettings<void> {};
  * `Infeasible`. Where the dual one holds, the cost decreases without bound along a direction in which
  * H is singular, and the status is `Unbounded`. Scaling a row @f$ (a_i, b_i) @f$ or the whole problem
  * does not change either test for given iterates. The variables are assumed to be of comparable size,
- * as an `MPC` scales its moves. The iteration itself does depend on the rows' scale, since one ρ
- * serves every row: a badly scaled row slows it. A certificate also clears the iterates and puts ρ
- * back where it starts, since both diverge on such a problem, so the next call factors again.
+ * as an `MPC` scales its moves. A certificate also clears the iterates and puts the penalties back
+ * where they start, since both diverge on such a problem, so the next call factors again. So does a
+ * solve that runs out of iterations with multipliers whose rounding alone is above the tolerance, as
+ * the two sides of an equality can build up in `float`.
  *
  * Worst-case time: an iteration costs about @f$ 4 N_I N_V + 2 N_V^2 @f$ multiply-adds. The
- * certificates add at most half as much, behind a test that usually skips them. A new ρ costs one more
- * factorization, about @f$ N_I N_V^2 + N_V^3/3 @f$, at most once every `adapt_every` iterations. So
+ * certificates add at most half as much, behind a test that usually skips them. New penalties cost one
+ * more factorization, about @f$ N_I N_V^2 + N_V^3/3 @f$, at most once every `adapt_every` iterations. So
  * budget 1.5 times the cost of an iteration for each of the `max_iterations`, and a factorization for
  * every `adapt_every` of them.
  *
@@ -388,13 +404,19 @@ class AdmmSolver<S>::On {
 
     // ---- members ------------------------------------------------------------------------
 
-    Matrix<NV, NV, T> L_{};   // Cholesky factor of H + σI + ρAᵀA
-    T                 rho_{}; // The ρ it was formed with
-    ColVec<NV, T>     x_{};   // warm-started primal iterate
-    ColVec<NI, T>     z_{};   // warm-started auxiliary iterate
-    ColVec<NI, T>     y_{};   // warm-started dual iterate
-    AdmmSettings<T>   settings_{};
-    bool              factored_{false};
+    static constexpr T kBindingWeight{100};                  // what a binding row's penalty is multiplied by where the binding rows changed
+    static constexpr T kLargestWeight = static_cast<T>(1e4); // and at most, as it grows while they stay
+
+    Matrix<NV, NV, T>     L_{};                            // Cholesky factor of H + σI + Aᵀ·diag(ρᵢ)·A, ρᵢ = penalty(i)
+    T                     rho_{};                          // The ρ of its penalties
+    ColVec<NI, T>         row_weight_{};                   // Eᵢ², what equilibrates row i
+    damp::array<bool, NI> binding_{};                      // The rows its penalties hold as binding
+    T                     binding_weight_{kBindingWeight}; // and the weight they have there
+    ColVec<NV, T>         x_{};                            // warm-started primal iterate
+    ColVec<NI, T>         z_{};                            // warm-started auxiliary iterate
+    ColVec<NI, T>         y_{};                            // warm-started dual iterate, ≥ 0
+    AdmmSettings<T>       settings_{};
+    bool                  factored_{false};
 
 public:
     // ---- constructors -------------------------------------------------------------------
@@ -441,6 +463,7 @@ public:
         }
 
         if (!factored_) {
+            equilibrate(H, A);
             if (const QPStatus why = factor(H, A, settings_.rho); why != QPStatus::Success) {
                 result.status = why; // NonFinite for a NaN or ±Inf in H or A
                 return result;
@@ -450,17 +473,22 @@ public:
 
         const T alpha = settings_.alpha;
         size_t  until_adapt = settings_.adapt_every;
+        size_t  changes = 0;                               // of the penalties, in this solve
+        T       eps_dual = damp::numeric_limits<T>::max(); // no residual formed yet
 
         size_t   it = 0;
         QPStatus status = QPStatus::MaxIterations;
         for (; it < max_iterations; ++it) {
-            const T rho = rho_;
-            // x̃ = K⁻¹(σx − f + Aᵀ(ρz − y))
+            // x̃ = K⁻¹(σx − f + Aᵀ(ρᵢzᵢ − yᵢ))
+            ColVec<NI, T> pull{};
+            for (size_t i = 0; i < NI; ++i) {
+                pull(i) = (penalty(i) * z_(i)) - y_(i);
+            }
             ColVec<NV, T> rhs{};
             for (size_t v = 0; v < NV; ++v) {
                 T acc = settings_.sigma * x_(v) - f(v);
                 for (size_t i = 0; i < NI; ++i) {
-                    acc += A(i, v) * (rho * z_(i) - y_(i));
+                    acc += A(i, v) * pull(i);
                 }
                 rhs(v) = acc;
             }
@@ -478,15 +506,18 @@ public:
                 for (size_t v = 0; v < NV; ++v) {
                     ax += A(i, v) * x_tilde(v);
                 }
+                const T rho = penalty(i);
                 const T v_relaxed = (alpha * ax) + ((T{1} - alpha) * z_(i));
                 const T candidate = v_relaxed + (y_(i) / rho);
                 if (b(i) >= skip_threshold || candidate < b(i)) {
                     z_next(i) = candidate;
+                    dy(i) = -y_(i); // ρ(v − z) but for its rounding, which would leave a free row a multiplier
+                    y_(i) = T{0};
                 } else {
                     z_next(i) = b(i);
+                    dy(i) = rho * (v_relaxed - b(i));
+                    y_(i) = damp::max(y_(i) + dy(i), T{0});
                 }
-                dy(i) = rho * (v_relaxed - z_next(i));
-                y_(i) += dy(i);
             }
             const ColVec<NV, T> dx = x_next - x_; // δx = x^k − x^{k−1}
             x_ = x_next;
@@ -528,7 +559,7 @@ public:
             }
             const T scale_prim = (ax_norm > z_norm) ? ax_norm : z_norm;
             const T eps_prim = settings_.eps_abs + settings_.eps_rel * scale_prim;
-            const T eps_dual = settings_.eps_abs + settings_.eps_rel * scale_dual;
+            eps_dual = settings_.eps_abs + settings_.eps_rel * scale_dual;
             if (!damp::isfinite(r_sum)) {
                 status = QPStatus::NonFinite; // a non-finite H, f, A, or b
             } else if (r_prim <= eps_prim && r_dual <= eps_dual) {
@@ -543,8 +574,10 @@ public:
                 break;
             }
             if (settings_.adapt_rho && --until_adapt == 0) {
-                until_adapt = settings_.adapt_every;
-                balance_penalty(H, A, r_prim * scale_dual, r_dual * scale_prim);
+                if (adapt_penalties(H, A, r_prim * scale_dual, r_dual * scale_prim)) {
+                    ++changes;
+                }
+                until_adapt = settings_.adapt_every * ((changes > 4) ? changes - 3 : 1); // ever further apart: the iteration converges on penalties that settle
             }
         }
 
@@ -556,9 +589,7 @@ public:
             return result;
         }
         result.x = x_;
-        for (size_t i = 0; i < NI; ++i) {
-            result.lambda(i) = (y_(i) > T{0}) ? y_(i) : T{0};
-        }
+        result.lambda = y_;
         T obj = T{0};
         for (size_t r = 0; r < NV; ++r) {
             T hx = T{0};
@@ -570,6 +601,8 @@ public:
         result.objective = obj;
         if (status == QPStatus::Infeasible || status == QPStatus::Unbounded) {
             reset(); // diverging iterates, and the ρ they led to, are no start for the next call
+        } else if (status == QPStatus::MaxIterations && multipliers_past_rounding(A, eps_dual)) {
+            reset(); // nor are multipliers that no iteration from them can resolve
         }
         return result;
     }
@@ -579,45 +612,136 @@ public:
         x_ = ColVec<NV, T>{};
         z_ = ColVec<NI, T>{};
         y_ = ColVec<NI, T>{};
+        binding_ = {};
+        binding_weight_ = kBindingWeight;
         factored_ = false;
     }
 
 private:
-    // ---- the factor and ρ ---------------------------------------------------------------
+    // ---- the penalties and the factor ---------------------------------------------------
 
-    /** @brief The factor of K = H + σI + ρAᵀA at @p rho, which it then runs on; not Success, and nothing changed, where K has none. */
+    /** @brief Row @p i's penalty ρᵢ: ρ by the row's equilibration, and by the binding rows' weight on one of them. */
+    [[nodiscard]] constexpr T penalty(size_t i) const { return rho_ * row_weight_(i) * (binding_[i] ? binding_weight_ : T{1}); }
+
+    /**
+     * @brief The rows' weights Eᵢ², from Ruiz's equilibration of the KKT matrix [H Aᵀ; A 0] (OSQP, §5.1)
+     *
+     * Each pass divides the matrix's rows and columns by the square root of their largest entry, which
+     * scales the variables by D and the rows by E. Written in the QP's own variables, ADMM on the scaled
+     * QP is ADMM on this one with a penalty ρEᵢ² on row i, and D only in σ: so D goes no further, and
+     * the data, the iterates, and the residuals stay as they are.
+     */
+    constexpr void equilibrate(const Matrix<NV, NV, T>& H, const Matrix<NI, NV, T>& A) {
+        constexpr size_t kPasses = 10;
+        const auto       rescale = [](T& scale, T largest) { scale /= damp::finite_positive(largest) ? damp::sqrt(largest) : T{1}; };
+        ColVec<NV, T>    D = Matrix<NV, 1, T>::constant(T{1});
+        ColVec<NI, T>    E = Matrix<NI, 1, T>::constant(T{1});
+        for (size_t pass = 0; pass < kPasses; ++pass) {
+            ColVec<NV, T> column{}; // each variable's largest entry
+            ColVec<NI, T> row{};    // each row's
+            for (size_t v = 0; v < NV; ++v) {
+                for (size_t r = 0; r < NV; ++r) {
+                    column(v) = damp::max(column(v), damp::abs(H(r, v)) * D(r) * D(v));
+                }
+                for (size_t i = 0; i < NI; ++i) {
+                    const T entry = damp::abs(A(i, v)) * E(i) * D(v);
+                    column(v) = damp::max(column(v), entry);
+                    row(i) = damp::max(row(i), entry);
+                }
+            }
+            for (size_t v = 0; v < NV; ++v) {
+                rescale(D(v), column(v));
+            }
+            for (size_t i = 0; i < NI; ++i) {
+                rescale(E(i), row(i));
+            }
+        }
+        for (size_t i = 0; i < NI; ++i) {
+            const T e = damp::clamp(E(i), static_cast<T>(1e-6), static_cast<T>(1e6)); // a row of nothing but rounding stays small, and no penalty overflows
+            row_weight_(i) = e * e;
+        }
+    }
+
+    /** @brief The factor of K = H + σI + Aᵀ·diag(ρᵢ)·A at @p rho, which it then runs on; not Success, and the last factor and ρ kept, where K has none. */
     constexpr QPStatus factor(const Matrix<NV, NV, T>& H, const Matrix<NI, NV, T>& A, T rho) {
+        const T last = rho_;
+        rho_ = rho;
         // Sentinel rows included: harmless regularization, and it keeps the factorization
         // independent of which bounds are active.
         Matrix<NV, NV, T> K = H;
         for (size_t r = 0; r < NV; ++r) {
             K(r, r) += settings_.sigma;
-            for (size_t c = 0; c < NV; ++c) {
-                T acc = T{0};
-                for (size_t i = 0; i < NI; ++i) {
-                    acc += A(i, r) * A(i, c);
+        }
+        for (size_t i = 0; i < NI; ++i) {
+            const T rho_i = penalty(i);
+            for (size_t r = 0; r < NV; ++r) {
+                const T weighted = rho_i * A(i, r);
+                for (size_t c = 0; c < NV; ++c) {
+                    K(r, c) += weighted * A(i, c);
                 }
-                K(r, c) += rho * acc;
             }
         }
         const auto L_opt = mat::cholesky(K);
         if (!L_opt) {
+            rho_ = last;
             return detail::factor_failure(K);
         }
         L_ = L_opt.value();
-        rho_ = rho;
         return QPStatus::Success;
     }
 
-    /** @brief ρ·√(@p primal / @p dual), the relative residuals' ratio cross-multiplied, inside OSQP's [10⁻⁶, 10⁶], where that moves ρ fivefold or more. */
-    constexpr void balance_penalty(const Matrix<NV, NV, T>& H, const Matrix<NI, NV, T>& A, T primal, T dual) {
-        if (!damp::finite_positive(primal) || !damp::finite_positive(dual)) {
-            return; // one residual is already 0: nothing to balance
+    /**
+     * @brief Moves the penalties to where the iterates want them, and factors K again if one moved; true if it did
+     *
+     * ρ goes to ρ·√(@p primal / @p dual), the relative residuals' ratio cross-multiplied, inside OSQP's
+     * [10⁻⁶, 10⁶], where that moves it fivefold or more. The binding rows are those with a multiplier.
+     * Their weight starts over where they changed, and grows tenfold where they stayed.
+     */
+    constexpr bool adapt_penalties(const Matrix<NV, NV, T>& H, const Matrix<NI, NV, T>& A, T primal, T dual) {
+        T rho = rho_;
+        if (damp::finite_positive(primal) && damp::finite_positive(dual)) { // or one residual is already 0: nothing to balance
+            const T balanced = damp::clamp(rho_ * damp::sqrt(primal / dual), static_cast<T>(1e-6), static_cast<T>(1e6));
+            if (balanced > T{5} * rho_ || T{5} * balanced < rho_) {
+                rho = balanced;
+            }
         }
-        const T rho = damp::clamp(rho_ * damp::sqrt(primal / dual), static_cast<T>(1e-6), static_cast<T>(1e6));
-        if (rho > T{5} * rho_ || T{5} * rho < rho_) {
-            static_cast<void>(factor(H, A, rho)); // a K with no factor leaves the last one in force
+        const auto last_binding = binding_;
+        const T    last_weight = binding_weight_;
+        bool       same = true;
+        bool       any = false;
+        for (size_t i = 0; i < NI; ++i) {
+            binding_[i] = y_(i) > T{0};
+            same = same && binding_[i] == last_binding[i];
+            any = any || binding_[i];
         }
+        binding_weight_ = (same && any) ? damp::min(T{10} * last_weight, kLargestWeight) : kBindingWeight;
+        if (same && rho == rho_ && binding_weight_ == last_weight) {
+            return false;
+        }
+        if (factor(H, A, rho) != QPStatus::Success) { // a K with no factor leaves the last one in force
+            binding_ = last_binding;
+            binding_weight_ = last_weight;
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * @brief Whether the terms of Aᵀy round to more than the dual residual's tolerance @p eps_dual
+     *
+     * The two sides of an equality can both hold a large multiplier. They cancel in Aᵀy, and no
+     * iteration takes them off, so a solve that starts from them never converges.
+     */
+    [[nodiscard]] constexpr bool multipliers_past_rounding(const Matrix<NI, NV, T>& A, T eps_dual) const {
+        T largest = T{0};
+        for (size_t v = 0; v < NV; ++v) {
+            T terms = T{0};
+            for (size_t i = 0; i < NI; ++i) {
+                terms += damp::abs(A(i, v)) * y_(i);
+            }
+            largest = damp::max(largest, terms);
+        }
+        return eps<T>() * largest > eps_dual;
     }
 
     // ---- the settings -------------------------------------------------------------------
