@@ -163,6 +163,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::mhe` gives the same estimate whatever unit each state is in, in float too: with two states whose units were 1e5 apart it was off by several standard deviations, and a soft `StateLimits` lost float's digits on a state in large numbers (#491).
 - `design::mhe` with a reading of zero variance gives the Kalman filter's estimate whatever unit the other readings are in, in float too: with two readings whose units were 1e4 apart it was off by 1.5 standard deviations (#725).
 - An MPC with an `IntegerInputs` holds the room for its search in the law, so `sizeof` counts it and its tick takes about a third of the stack: 18 KB in place of 49 KB on the host for 30 moves of 3 inputs, 2 of them integers (#725).
+- A limit on an input of an `IntegerInputs` that is within rounding of 0 is 0: a lower one of 1e-17 became 1 (#725).
 - `design::mhe` with noise on fewer channels than states runs however small Q/R is, where its QP failed or the design was refused at Q/R = 1e-8, and it now deploys in float, as does one with an `InputDisturbance` on a delayed input (#542).
 - `design::mpc` and `set_limits()` refuse a hard `CoupledLimits` row of inputs alone that no input inside the `ActuatorLimits` meets (`invalid_parameter`, or false), where the design succeeded and every tick's QP was infeasible, pinning the inputs at their limits (#717).
 - A `KalmanFilter` copied with its type deduced, `KalmanFilter b = a;`, keeps the scalar of the filter it copies, where a `double` one became a `float` filter.

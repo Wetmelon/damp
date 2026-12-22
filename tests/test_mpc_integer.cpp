@@ -324,6 +324,22 @@ TEST_SUITE("MPC with integer inputs") {
         CHECK(rounded.mpc.b_bound.upper(1) == 29.0);
     }
 
+    TEST_CASE_TEMPLATE("a limit a rounding error past 0 is 0, as one past another integer is that integer (#725)", T, double, float) {
+        //! The tolerance was 4ε of the integer, none at 0: a lower limit of 1e-17 became 1.
+        CHECK(damp::detail::integer_below(handed_over(static_cast<T>(-1e-17))) == T{0});
+        CHECK(damp::detail::integer_below(handed_over(static_cast<T>(1e-17))) == T{0});
+        CHECK(damp::detail::integer_below(handed_over(T{-4} * eps<T>())) == T{0});
+        CHECK(damp::detail::integer_below(handed_over(T{-8} * eps<T>())) == T{-1}); // past roundoff
+        CHECK(damp::detail::integer_below(handed_over(T{30} * (T{1} - eps<T>()))) == T{30});
+
+        MPC  law{damp::as<T>(designed(design::ActuatorLimits{.lower = {-1.0, 1e-17}, .upper = {1.0, 3.0}}))};
+        auto lim = law.limits();
+        CHECK(lim.actuator.lower(1) == T{0});
+        lim.actuator.lower(1) = static_cast<T>(1e-17);
+        CHECK(law.set_limits(lim));
+        CHECK(law.limits().actuator.lower(1) == T{0});
+    }
+
     TEST_CASE("IntegerInputs lists its inputs as TrackedOutputs does, and needs one") {
         static_assert(std::is_same_v<decltype(design::IntegerInputs{0, 2}), design::IntegerInputs<2>>);
         static_assert(std::is_same_v<decltype(design::IntegerInputs{{0, 2}}), design::IntegerInputs<2>>);

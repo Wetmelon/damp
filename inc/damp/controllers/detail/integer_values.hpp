@@ -44,11 +44,11 @@ template<typename T>
     return floor_scalar(v + static_cast<T>(0.5));
 }
 
-/** @brief The largest integer at or below @p v; one that @p v is under by no more than its own roundoff, 4ε of it, counts: a rate of 290 per second over 0.1 s is 29. */
+/** @brief The largest integer at or below @p v; one that @p v is under by no more than roundoff, 4ε of it and at least 4ε, counts: a rate of 290 per second over 0.1 s is 29, and −1e-17 is 0. */
 template<typename T>
 [[nodiscard]] constexpr T integer_below(T v) {
     const T nearest = round_scalar(v);
-    return (damp::abs(v - nearest) <= T{4} * eps<T>() * damp::abs(nearest)) ? nearest : floor_scalar(v);
+    return (damp::abs(v - nearest) <= T{4} * eps<T>() * damp::max(damp::abs(nearest), T{1})) ? nearest : floor_scalar(v);
 }
 
 /**
