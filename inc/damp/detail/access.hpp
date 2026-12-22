@@ -23,6 +23,7 @@
  * | `anchor_from_point(...)` | a target anchoring a FixedGainObserver's disturbance on its move from the point |
  * | `schedule_admits(...)`, `take_schedule(...)` | Scheduled, installing a blend of a table's filters on a FixedGainObserver |
  * | `regime(...)`, `take_regime(...)` | Scheduled, putting another design of a table in force on an MPC |
+ * | `refit(...)`, `refit_filter(...)` | Scheduled, moving the estimate of an MPC's filter onto another design's model, through the MPC |
  * | `take_prepared(...)` | an MPC's QP (TickSolver), giving its warm-started solver another design's factor and rows |
  * | `holds_actuator_limit`, `holds_move_limit`, `actuator_move()` | Cascade and the composites, on a SISO law's limits |
  * | `model_pole()`, `model_gain()`, `model_gains()`, `delay_samples()`, `commands_in_flight()`, `ring_head()`, `model_states()` | SmithPredictor's converting constructor |
@@ -62,6 +63,18 @@ struct Access {
     template<typename F, typename... A>
     [[nodiscard]] static constexpr bool take_schedule(F& filter, const A&... args) {
         return filter.take_schedule(args...);
+    }
+
+    /** @brief Moves a FixedGainObserver's estimate onto the model it switches to next (FixedGainObserver::refit). */
+    template<typename F, typename... A>
+    static constexpr void refit(F& filter, const A&... args) {
+        filter.refit(args...);
+    }
+
+    /** @brief The same through the MPC that runs the filter, which knows the input applied (MPCCore::refit_filter). */
+    template<typename L, typename... A>
+    static constexpr void refit_filter(L& law, const A&... args) {
+        law.refit_filter(args...);
     }
 
     /** @brief Returns what an MPC takes of its design, for another MPC of its type to put in force (MPCCore::regime). */

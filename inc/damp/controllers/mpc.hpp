@@ -1124,8 +1124,9 @@ public:
 
 private:
     friend Forms;
-    friend struct detail::Access; // regime(), take_regime()
+    friend struct detail::Access; // regime(), take_regime(), refit_filter()
 
+    using Core::refit_filter;
     using Core::regime;
     using Core::take_regime;
 

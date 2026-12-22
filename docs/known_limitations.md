@@ -218,6 +218,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - The law runs one design at a time: between grid points it is the nearest point's, not a blend. The remedy for a plant that changes fast is a denser grid, and each point costs the flash of its QP.
   - Each design's stability check is of its own loop. Nothing certifies the loop across switches, as with any gain schedule.
   - With an `InvariantSet`, a switch may leave the state outside the next design's set, and that tick's QP can be `Infeasible`.
+  - With a disturbance model, a switch moves `d̂` onto the next model as if the plant had not changed. A plant that jumps with the variable, such as a gear shift, has its `d̂` learned again.
   - A table runs on the default QP solver, and takes no `design::explicit_mpc`.
   - `::Tunable` and `::Dense` hold every design's QP in RAM. `Law<kTable, T>` holds them in flash, and one in RAM.
 - **MPC, outputs with feedthrough:**

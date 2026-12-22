@@ -48,7 +48,7 @@ From the top of the table to the bottom the gain $`B`$ grows sixteenfold.
 
 Each design is about its own point, and works in absolute units. The points, the weights' effect on each loop, and the filters differ from design to design. The limits and the period are the same, as the table requires.
 
-The law runs the design of the grid point nearest the level. It switches at 0.65, 1.05, and 1.65 m, 30 mm past them in either direction (`SwitchHysteresis`), which is more than the waves on the reading. On a switch the input applied, the estimate of the level and of the load, and the limits stay, so the next move starts from where the valve is.
+The law runs the design of the grid point nearest the level. It switches at 0.65, 1.05, and 1.65 m, 30 mm past them in either direction (`SwitchHysteresis`), which is more than the waves on the reading. On a switch the input applied and the limits stay, so the next move starts from where the valve is. The estimate of the load moves onto the next design's model, so a level at rest stays there.
 
 ---
 

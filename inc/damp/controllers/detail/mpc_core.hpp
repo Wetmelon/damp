@@ -534,10 +534,8 @@ public:
      *        else the last command): the base of the next Δu and the estimator's predict.
      */
     constexpr void predict() {
-        if constexpr (kHeldMeasured) {
-            estimator.predict(detail::stacked(applied_.applied, measured_)); // the measured d the last control took, held over the period
-        } else if constexpr (estimated) {
-            estimator.predict(applied_.applied);
+        if constexpr (estimated) {
+            estimator.predict(filter_input());
         } else if constexpr (NID > 0) {
             //! The delay states [v(k−1); …; v(k−NID)] move a period on: the input the plant just received is the newest.
             for (size_t b = NID - 1; b > 0; --b) {
@@ -1018,8 +1016,9 @@ public:
      *
      * It is a copy: nothing is condensed or factored. The memory is absolute and stays: the input
      * applied, from which the next move starts, the measured state with its delay states, the filter's
-     * estimate, an input target set, and the solver's last active set, a hint for the next solve. So do
-     * the limits in force: where a set_limits moved them, the new QP's rows are written from them.
+     * estimate (which refit_filter has moved onto the next model where it holds a d̂), an input target
+     * set, and the solver's last active set, a hint for the next solve. So do the limits in force: where
+     * a set_limits moved them, the new QP's rows are written from them.
      */
     constexpr void take_regime(const Regime& next) {
         const Limits lim = limits();
@@ -1037,6 +1036,24 @@ public:
         inv_scale_y_ = next.inv_scale_y;
         if constexpr (estimated && kPoint) {
             static_cast<void>(estimator.set_operating_point(operating_point())); // finite: a design's
+        }
+    }
+
+    /**
+     * @brief Ahead of take_regime(@p next) and of the filter's next model @p model: the filter's estimate
+     *        moved so that the next model predicts the same motion under the input applied, as the loop's
+     *        plant did not change with the design (FixedGainObserver::refit, whose @p inverse is the
+     *        next model's)
+     */
+    template<typename Model, typename Inverse>
+    constexpr void refit_filter(const Regime& next, const Model& model, const Inverse& inverse)
+        requires(ND > 0)
+    {
+        if constexpr (kPoint) {
+            const design::OperatingPoint<NX, NU, NY, T> at{detail::leading<NX>(next.point.x), next.point.u, next.point.y};
+            detail::Access::refit(estimator, model, filter_input(), inverse, at);
+        } else {
+            detail::Access::refit(estimator, model, filter_input(), inverse);
         }
     }
 
@@ -1280,6 +1297,15 @@ private:
             measured_ = d;
         } else {
             static_cast<void>(d);
+        }
+    }
+
+    /** @brief What the filter's next predict holds: the input applied, with the measured disturbance the last control took after it. */
+    [[nodiscard]] constexpr decltype(auto) filter_input() const {
+        if constexpr (kHeldMeasured) {
+            return detail::stacked(applied_.applied, measured_);
+        } else {
+            return (applied_.applied);
         }
     }
 
