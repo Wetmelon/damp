@@ -647,7 +647,7 @@ TEST_SUITE("Loop margins") {
             CHECK(static_cast<double>(m.phase_crossover) == doctest::Approx(std::numbers::pi / 0.1));
             if (kp >= 8.0) { // the curve is closest to −1 at z = −1 too, where |S| = 1/(1 + L) and |S − 1/2| = (1 − L)/(2(1 + L))
                 CHECK(static_cast<double>(m.Ms) == doctest::Approx(1.0 / (1.0 - at_minus_one)).epsilon(tol<T>()));
-                CHECK(static_cast<double>(m.Ms_frequency) == doctest::Approx(std::numbers::pi / 0.1).epsilon(1e-3));
+                CHECK(static_cast<double>(m.Ms_omega) == doctest::Approx(std::numbers::pi / 0.1).epsilon(1e-3));
                 CHECK(static_cast<double>(m.disk_margin) == doctest::Approx(2.0 * (1.0 - at_minus_one) / (1.0 + at_minus_one)).epsilon(tol<T>()));
             }
 
@@ -701,7 +701,7 @@ TEST_SUITE("Loop margins") {
                 check_gain_margins(m, closed(lag, smith, delay), Ts, smith_loops);
             }
             const StateSpace<2, 1, 1, T> motor{.A = {{T{0}, T{1}}, {T{0}, -log_draw(-0.5, 1.0)}}, .B = {{T{0}}, {log_draw(-0.5, 1.0)}}, .C = {{T{1}, T{0}}}};
-            const auto                   lead = design::lead(motor, Ts, design::LeadSpec{.phase_max = static_cast<T>(draw(0.4, 1.0)), .wc = log_draw(-0.3, 1.0)});
+            const auto                   lead = design::lead(motor, Ts, design::LeadSpec{.phase_max = static_cast<T>(draw(0.4, 1.0)), .crossover = log_draw(-0.3, 1.0)});
             if (const auto m = design::loop_margins(motor, lead); m.success) {
                 check_gain_margins(m, closed(motor, lead, design::InputDelay<1, T>{}), Ts, lead_loops);
             }

@@ -7,6 +7,7 @@
 
 constexpr auto kPr = design::pr(design::PRSpec{.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 5.0}, kTs
 #ifndef FIXED
-                                , design::Require{.phase_margin = 45}
+                                ,
+                                design::Require{.phase_margin = 45}
 #endif
 );
