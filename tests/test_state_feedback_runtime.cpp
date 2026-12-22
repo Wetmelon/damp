@@ -170,6 +170,13 @@ double reading(int k) {
     return (0.5 * std::sin(0.037 * k)) + (((k / 150) % 2 == 0) ? 0.3 : -0.2);
 }
 
+/// The planned trajectory a run's ticks give.
+enum class Plan {
+    every_third, ///< One every third tick, none on the others
+    left_out,    ///< None
+    zeros,       ///< x_ref = 0 and u_ref = 0, spelled
+};
+
 /// The tick's arguments at sample @p k: the measurement, r, a measured d and a planned trajectory.
 template<typename L>
 struct Arguments {
@@ -183,7 +190,13 @@ struct Arguments {
     ColVec<2, double>   x_ref{0.01, 0.0};
     ColVec<1, double>   u_ref{0.02};
 
-    explicit Arguments(int k) {
+    bool ff{}; ///< The tick gives x_ref and u_ref
+
+    Arguments(int k, Plan plan) : ff(plan == Plan::zeros || (plan == Plan::every_third && (k % 3) == 0)) {
+        if (plan == Plan::zeros) {
+            x_ref = {};
+            u_ref = {};
+        }
         for (size_t i = 0; i < NIn; ++i) {
             m(i) = reading(k + (7 * static_cast<int>(i)));
         }
@@ -197,13 +210,13 @@ struct Arguments {
 };
 
 /**
- * One tick through step, the feedforward form every third: track(u, …) while another source drives
+ * One tick through step, the feedforward form where @p plan has one: track(u, …) while another source drives
  * the plant, then step(…) with a clamp after the law, told with back_calculate.
  */
 template<typename L>
-double step_tick(L& law, int k, bool tracking) {
-    const Arguments<L>      a(k);
-    const bool              ff = (k % 3) == 0;
+double step_tick(L& law, int k, bool tracking, Plan plan = Plan::every_third) {
+    const Arguments<L>      a(k, plan);
+    const bool              ff = a.ff;
     constexpr size_t        NR = Arguments<L>::NR;
     constexpr size_t        NM = Arguments<L>::NM;
     const ColVec<1, double> other{0.4 * std::sin(0.05 * k)};
@@ -234,11 +247,11 @@ double step_tick(L& law, int k, bool tracking) {
     return applied(0);
 }
 
-/// One tick in the ISR's order, the feedforward form every third: update, control, back_calculate after a clamp, predict.
+/// One tick in the ISR's order, the feedforward form where @p plan has one: update, control, back_calculate after a clamp, predict.
 template<typename L>
-double isr_tick(L& law, int k) {
-    const Arguments<L> a(k);
-    const bool         ff = (k % 3) == 0;
+double isr_tick(L& law, int k, Plan plan = Plan::every_third) {
+    const Arguments<L> a(k, plan);
+    const bool         ff = a.ff;
     constexpr size_t   NR = Arguments<L>::NR;
     constexpr size_t   NM = Arguments<L>::NM;
     law.update(a.m);
@@ -288,6 +301,44 @@ void same_commands() {
     CAPTURE(scale);
     CHECK(scale > 0.0);
     CHECK(worst <= 1e-11 * std::max(scale, 1.0));
+}
+
+/// A tick that gives no x_ref and u_ref is the tick with both 0, to rounding, on the law @p L of @p kRes, in both orders.
+template<const auto& kRes, typename L>
+void left_out_as_zeros() {
+    L given = [] {
+        if constexpr (std::is_same_v<L, decltype(StateFeedback{kRes})>) {
+            return L{kRes};
+        } else {
+            return L{};
+        }
+    }();
+    L      none = given;
+    L      isr_given = given;
+    L      isr_none = given;
+    double worst = 0.0;
+    double scale = 0.0;
+    for (int k = 0; k < 600; ++k) {
+        const bool   tracking = (k % 200) < 40;
+        const double a = step_tick(given, k, tracking, Plan::zeros);
+        const double b = step_tick(none, k, tracking, Plan::left_out);
+        const double c = isr_tick(isr_given, k, Plan::zeros);
+        const double d = isr_tick(isr_none, k, Plan::left_out);
+        worst = std::max({worst, std::abs(a - b), std::abs(c - d)});
+        scale = std::max({scale, std::abs(a), std::abs(c)});
+    }
+    CAPTURE(worst);
+    CAPTURE(scale);
+    CHECK(scale > 0.0);
+    CHECK(worst <= 1e-11 * std::max(scale, 1.0));
+}
+
+/// left_out_as_zeros on each law of @p kRes: dense members, the design's nonzeros as members, and constants of the type.
+template<const auto& kRes>
+void left_out_as_zeros_on_each() {
+    left_out_as_zeros<kRes, decltype(StateFeedback{kRes})>();
+    left_out_as_zeros<kRes, typename Law<kRes, double>::Tunable>();
+    left_out_as_zeros<kRes, Law<kRes, double>>();
 }
 
 /// Law ≤ ::Tunable ≤ ::Dense in float ≤ the runtime in double, and Law<kRes, float> holds what
@@ -524,6 +575,26 @@ TEST_SUITE("StateFeedback") {
         same_commands<kLqgDistMeasured>();
         same_commands<kLqgDistRate>();
         same_commands<kLqgDistFaded>();
+    }
+
+    TEST_CASE("a tick with no x_ref and u_ref sends the command of the tick with both 0, on each of a design's laws (#506)") {
+        left_out_as_zeros_on_each<kLqr>();
+        left_out_as_zeros_on_each<kLqrTrack>();
+        left_out_as_zeros_on_each<kLqrDelayed>();
+        left_out_as_zeros_on_each<kLqrMeasured>();
+        left_out_as_zeros_on_each<kLqrTrackMeasured>();
+        left_out_as_zeros_on_each<kLqi>();
+        left_out_as_zeros_on_each<kLqiDelayed>();
+        left_out_as_zeros_on_each<kLqiMeasured>();
+        left_out_as_zeros_on_each<kLqiFaded>();
+        left_out_as_zeros_on_each<kLqgTrack>();
+        left_out_as_zeros_on_each<kLqgDelayed>();
+        left_out_as_zeros_on_each<kLqgMeasured>();
+        left_out_as_zeros_on_each<kLqgiDelayed>();
+        left_out_as_zeros_on_each<kLqgDist>();
+        left_out_as_zeros_on_each<kLqgDistDelayed>();
+        left_out_as_zeros_on_each<kLqgDistLate>();
+        left_out_as_zeros_on_each<kLqgDistMeasured>();
     }
 
     TEST_CASE("a design at init deploys as its ::Dense, a StateFeedback, which takes a redesign of the same kind") {

@@ -352,8 +352,8 @@ private:
     template<detail::Trajectory Given>
     static constexpr detail::LqRef ref_of = (Given == detail::Trajectory::given && Core::NR == 0) ? detail::LqRef::trajectory : detail::LqRef::offset;
 
-    template<detail::Trajectory Given, typename X, typename R>
-    constexpr ColVec<S.nu, T> tick_control(const R& y_ref, const X& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<S.nm, T>& d) {
+    template<detail::Trajectory Given, typename X, typename R, size_t NUR>
+    constexpr ColVec<S.nu, T> tick_control(const R& y_ref, const X& x_ref, const ColVec<NUR, T>& u_ref, const ColVec<S.nm, T>& d) {
         if constexpr (S.nm > 0) {
             return Core::template control<ref_of<Given>>(y_ref, x_ref, u_ref, d);
         } else {
@@ -361,8 +361,8 @@ private:
         }
     }
 
-    template<detail::Trajectory Given, typename X, typename R>
-    constexpr ColVec<S.nu, T> tick_step(const R& y_ref, const X& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<S.nm, T>& d, const ColVec<Core::NIn, T>& m) {
+    template<detail::Trajectory Given, typename X, typename R, size_t NUR>
+    constexpr ColVec<S.nu, T> tick_step(const R& y_ref, const X& x_ref, const ColVec<NUR, T>& u_ref, const ColVec<S.nm, T>& d, const ColVec<Core::NIn, T>& m) {
         if constexpr (S.nm > 0) {
             return Core::template step<ref_of<Given>>(y_ref, x_ref, u_ref, d, m);
         } else {
@@ -370,9 +370,9 @@ private:
         }
     }
 
-    template<detail::Trajectory Given, typename X, typename R>
+    template<detail::Trajectory Given, typename X, typename R, size_t NUR>
     constexpr void tick_track(
-        const ColVec<S.nu, T>& u, const R& y_ref, const X& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<S.nm, T>& d, const ColVec<Core::NIn, T>& m
+        const ColVec<S.nu, T>& u, const R& y_ref, const X& x_ref, const ColVec<NUR, T>& u_ref, const ColVec<S.nm, T>& d, const ColVec<Core::NIn, T>& m
     ) {
         if constexpr (S.nm > 0) {
             Core::template track<ref_of<Given>>(u, y_ref, x_ref, u_ref, d, m);

@@ -694,10 +694,11 @@ public:
      * @p x_ref and @p u_ref add to what the law holds without them: the target's steady state, or
      * the operating point (0 without one). With @p Ref LqRef::trajectory (a law with no y_ref: StateFeedback's
      * control(x_ref, u_ref) and the forms after it) they are the planned trajectory itself, in
-     * absolute units, and the point is not added: the same law without a point.
+     * absolute units, and the point is not added: the same law without a point. A tick that got
+     * neither passes columns of no entries (NXR = NUR = 0), here and in every form below.
      */
-    template<LqRef Ref = LqRef::offset, size_t NXR>
-    constexpr ColVec<NU, T> control(const ColVec<NR, T>& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref)
+    template<LqRef Ref = LqRef::offset, size_t NXR, size_t NUR>
+    constexpr ColVec<NU, T> control(const ColVec<NR, T>& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NUR, T>& u_ref)
         requires(NM == 0)
     {
         return control_at<Ref>(law_x(), y_ref, x_ref, u_ref);
@@ -708,8 +709,8 @@ public:
      *        for @p y_ref (none on a regulator; an LQI's integrators keep y_ref) under d, and under d̂ too
      *        with a disturbance model, about (x*, u*). @p d is held for a filter's next predict.
      */
-    template<LqRef Ref = LqRef::offset, size_t NXR>
-    constexpr ColVec<NU, T> control(const ColVec<NR, T>& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d)
+    template<LqRef Ref = LqRef::offset, size_t NXR, size_t NUR>
+    constexpr ColVec<NU, T> control(const ColVec<NR, T>& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NUR, T>& u_ref, const ColVec<NM, T>& d)
         requires(NM > 0)
     {
         if constexpr (kEstimated) {
@@ -726,8 +727,8 @@ public:
      *        state with no delay states the reading goes straight to the law and is not kept: a
      *        control() after a step() reads the state the last update() gave.
      */
-    template<LqRef Ref = LqRef::offset, size_t NXR>
-    constexpr ColVec<NU, T> step(const ColVec<NR, T>& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NIn, T>& m)
+    template<LqRef Ref = LqRef::offset, size_t NXR, size_t NUR>
+    constexpr ColVec<NU, T> step(const ColVec<NR, T>& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NUR, T>& u_ref, const ColVec<NIn, T>& m)
         requires(NM == 0)
     {
         time_update(); // the command control forms replaces the command asked: no move of it with ξ
@@ -740,8 +741,8 @@ public:
     }
 
     /** @brief One tick: predict(), update(@p m), then control(@p y_ref, @p x_ref, @p u_ref, @p d): the reference and its feedforward, then what was read. */
-    template<LqRef Ref = LqRef::offset, size_t NXR>
-    constexpr ColVec<NU, T> step(const ColVec<NR, T>& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NIn, T>& m)
+    template<LqRef Ref = LqRef::offset, size_t NXR, size_t NUR>
+    constexpr ColVec<NU, T> step(const ColVec<NR, T>& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NUR, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NIn, T>& m)
         requires(NM > 0)
     {
         time_update(); // the command control forms replaces the command asked: no move of it with ξ
@@ -800,8 +801,8 @@ public:
      *        predict(), update(@p m), then the memory that makes the next command start from @p u,
      *        the input applied now (the class comment).
      */
-    template<LqRef Ref = LqRef::offset, size_t NXR>
-    constexpr void track(const ColVec<NU, T>& u, const ColVec<NR, T>& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NIn, T>& m)
+    template<LqRef Ref = LqRef::offset, size_t NXR, size_t NUR>
+    constexpr void track(const ColVec<NU, T>& u, const ColVec<NR, T>& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NUR, T>& u_ref, const ColVec<NIn, T>& m)
         requires(NM == 0)
     {
         time_update(); // the command follow forms replaces the command asked: no move of it with ξ
@@ -810,9 +811,9 @@ public:
     }
 
     /** @brief track(@p u, @p y_ref, @p x_ref, @p u_ref, @p m) under the measured disturbance @p d, held for the filter's next predict. */
-    template<LqRef Ref = LqRef::offset, size_t NXR>
+    template<LqRef Ref = LqRef::offset, size_t NXR, size_t NUR>
     constexpr void track(
-        const ColVec<NU, T>& u, const ColVec<NR, T>& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NIn, T>& m
+        const ColVec<NU, T>& u, const ColVec<NR, T>& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NUR, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NIn, T>& m
     )
         requires(NM > 0)
     {
@@ -1256,8 +1257,8 @@ private:
      *        it as it is (reference_law<LqFrame::absolute>), a filter's deviation with it less the point
      *        (state_reference).
      */
-    template<LqRef Ref, size_t NXR, typename X>
-    constexpr ColVec<NU, T> control_at(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref)
+    template<LqRef Ref, size_t NXR, size_t NUR, typename X>
+    constexpr ColVec<NU, T> control_at(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NUR, T>& u_ref)
         requires(NM == 0)
     {
         static_assert(Ref == LqRef::offset || NR == 0, "A planned trajectory in absolute units is a law's without y_ref: with y_ref, x_ref and u_ref add to the target.");
@@ -1273,8 +1274,8 @@ private:
      *        target's move from the point with y_ref and d (SteadyStateTarget::shift); with
      *        @p Ref LqRef::trajectory (no y_ref) its move under d added to the planned trajectory, absolute.
      */
-    template<LqRef Ref, size_t NXR, typename X>
-    constexpr ColVec<NU, T> control_at(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d)
+    template<LqRef Ref, size_t NXR, size_t NUR, typename X>
+    constexpr ColVec<NU, T> control_at(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NUR, T>& u_ref, const ColVec<NM, T>& d)
         requires(NM > 0)
     {
         static_assert(Ref == LqRef::offset || NR == 0, "A planned trajectory in absolute units is a law's without y_ref: with y_ref, x_ref and u_ref add to the target.");
@@ -1354,7 +1355,8 @@ private:
 
     /**
      * @brief The law about the target for @p y_ref, under the filter's d̂ and the measured @p d (none: no
-     *        entries), (@p x_ref, @p u_ref) added to it
+     *        entries), (@p x_ref, @p u_ref) added to it where the tick got them: with no entries
+     *        (NXR = 0) there is no zero to build and add
      *
      * The target's move from the point, (x_t, u_t), reaches the command only as u_t + K·x_t. A
      * constexpr design's Law folds that into one gain on [d̂; d; y_ref] (kFolded, TargetFold) and adds to
@@ -1366,15 +1368,17 @@ private:
      * point about one, d̂ after it, and no anchor moves each tick: x − x_t is formed once, at K's
      * columns, from two deviations, as without one.
      */
-    template<LqRef Ref, size_t NXR, typename X>
-    constexpr Formed law_about(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d) const {
+    template<LqRef Ref, size_t NXR, size_t NUR, typename X>
+    constexpr Formed law_about(const X& x, const ColVec<NR, T>& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NUR, T>& u_ref, const ColVec<NM, T>& d) const {
         if constexpr (Ref == LqRef::trajectory && kTarget && kPoint) {
             return law_about<LqRef::offset>(x, y_ref, state_about_point(x_ref), input_about_point(u_ref), d);
         } else if constexpr (kFolded) {
             const auto&          r_t = target_reference(y_ref);
             const TargetInput<X> w{&x, &d, &r_t};
             const FoldedTarget   t{target_rows(TargetGain{}, w), target_rows(TargetOuter{}, w)};
-            if constexpr (NXR == NX) {
+            if constexpr (NXR == 0) {
+                return law_at<Ref>(x, target_rows(TargetOwn{}, w), u_ref, t);
+            } else if constexpr (NXR == NX) {
                 return law_at<Ref>(x, ColVec<NX, T>(x_ref + target_rows(TargetOwn{}, w)), u_ref, t); // in place: through a call, g++ -Os leaves this function out of line
             } else {
                 return law_at<Ref>(x, plus_plant(x_ref, target_rows(TargetOwn{}, w)), u_ref, t);
@@ -1383,15 +1387,19 @@ private:
             return law_about<Ref>(x, y_ref, detail::on_law_model<NID>(x_ref, u_ref), u_ref, d); // u* adds to each delay state's own target, as to the input
         } else if constexpr (kTarget) {
             const auto p = target.shift(target_reference(y_ref), target_disturbance(x, d));
-            return law_at<Ref>(x, ColVec<NXR, T>(x_ref + detail::leading<NXR>(p.x)), ColVec<NU, T>(u_ref + p.u), NoFoldedTarget{});
+            if constexpr (NXR == 0) {
+                return law_at<Ref>(x, detail::leading<(kDelayTarget ? NXL : NX)>(p.x), p.u, NoFoldedTarget{});
+            } else {
+                return law_at<Ref>(x, ColVec<NXR, T>(x_ref + detail::leading<NXR>(p.x)), ColVec<NU, T>(u_ref + p.u), NoFoldedTarget{});
+            }
         } else {
             return law_at<Ref>(x, x_ref, u_ref, NoFoldedTarget{});
         }
     }
 
     /** @brief The law about (@p x_a, @p u_a), a folded target @p t with it: a planned trajectory's (absolute: no point added), or about the point. */
-    template<LqRef Ref, size_t NXR, typename X, typename F>
-    constexpr Formed law_at(const X& x, const ColVec<NXR, T>& x_a, const ColVec<NU, T>& u_a, const F& t) const {
+    template<LqRef Ref, size_t NXR, size_t NUR, typename X, typename F>
+    constexpr Formed law_at(const X& x, const ColVec<NXR, T>& x_a, const ColVec<NUR, T>& u_a, const F& t) const {
         if constexpr (Ref == LqRef::trajectory) {
             return reference_law<kTrajectoryFrame>(x, state_reference(x_a), input_reference(u_a), t);
         } else {
@@ -1405,11 +1413,11 @@ private:
      *        that holds the point; x*'s own entry where it has them), ξ after. With @p Frame LqFrame::about_point x* and u* are about the operating
      *        point, and a measured state's x_op and u_op come off first.
      */
-    template<size_t NS, size_t NXR, LqFrame Frame>
+    template<size_t NS, size_t NXR, size_t NUR, LqFrame Frame>
     struct Deviation {
         const ColVec<NS, T>*  x{};     ///< The law's state: the plant's, then its delay states (any after them unread)
-        const ColVec<NXR, T>* x_ref{}; ///< x*: the plant's states (each delay state's reference is u*), or the delay states too
-        const ColVec<NU, T>*  u_ref{}; ///< u*
+        const ColVec<NXR, T>* x_ref{}; ///< x*: the plant's states (each delay state's reference is u*), or the delay states too (no entries: 0)
+        const ColVec<NUR, T>* u_ref{}; ///< u* (no entries: 0)
         const ColVec<NI, T>*  xi{};    ///< ξ (none without integrators)
         const Point*          point{}; ///< The operating point a measured state is about (none without one)
 
@@ -1429,11 +1437,13 @@ private:
             }
         }
 
-        /** @brief x*'s entry @p C on the law's model: x_ref's where it has one, else the u* that holds a delay state. */
+        /** @brief x*'s entry @p C on the law's model: x_ref's where it has one, else the u* that holds a delay state, or 0 where the tick got none. */
         template<size_t C>
         [[nodiscard]] constexpr T reference() const {
             if constexpr (C < NXR) {
                 return (*x_ref)(C);
+            } else if constexpr (C < NX || NUR == 0) {
+                return T{0};
             } else {
                 return (*u_ref)((C - NX) % NU);
             }
@@ -1461,12 +1471,14 @@ private:
      *        and u*), or absolute (a measured state, and x* and u* absolute); with a folded target
      *        @p t the rest of its command adds to u*, x_ref already about y_ref
      */
-    template<LqFrame Frame, size_t NS, size_t NXR, typename F>
-    constexpr Formed reference_law(const ColVec<NS, T>& x, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const F& t) const {
-        const Deviation<NS, NXR, Frame> z{&x, &x_ref, &u_ref, integrator_state(), point_state()};
+    template<LqFrame Frame, size_t NS, size_t NXR, size_t NUR, typename F>
+    constexpr Formed reference_law(const ColVec<NS, T>& x, const ColVec<NXR, T>& x_ref, const ColVec<NUR, T>& u_ref, const F& t) const {
+        const Deviation<NS, NXR, NUR, Frame> z{&x, &x_ref, &u_ref, integrator_state(), point_state()};
         if constexpr (damp::is_same_v<F, NoFoldedTarget>) {
             static_cast<void>(t);
             return command<Frame>(u_ref, z, ColVec<0, T>{});
+        } else if constexpr (NUR == 0) {
+            return command<Frame>(t.u, z, t.outer);
         } else {
             return command<Frame>(ColVec<NU, T>(u_ref + t.u), z, t.outer);
         }
@@ -1505,7 +1517,11 @@ private:
     constexpr void command_rows(
         ColVec<NU, T>& asked, ColVec<NU, T>& u, const ColVec<NA, T>& u_a, const Z& z, const ColVec<NO, T>& target_outer, damp::index_sequence<I...> /*inputs*/
     ) const {
-        (command_row<I, Frame>(asked, u, u_a(I), z, target_outer), ...);
+        if constexpr (NA == 0) {
+            (command_row<I, Frame>(asked, u, T{0}, z, target_outer), ...); // about no u*
+        } else {
+            (command_row<I, Frame>(asked, u, u_a(I), z, target_outer), ...);
+        }
     }
 
     /** @brief command()'s input @p I, at u_a's @p u_a_dev, u_op added where it is about the point (@p Frame): the demand limit forms the command and what it asked (LqDemand::command). */

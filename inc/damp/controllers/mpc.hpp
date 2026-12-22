@@ -1089,8 +1089,8 @@ private:
     // The widest tick, which every form of detail::TickForms forwards to: Given whether the call gave a
     // trajectory. Without one the move is control(y_ref, d)'s, which forms no feedforward.
 
-    template<detail::Trajectory Given, typename X, typename R>
-    constexpr ColVec<S.nu, T> tick_control(const R& y_ref, const X& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<NM, T>& d) {
+    template<detail::Trajectory Given, typename X, typename R, size_t NUR>
+    constexpr ColVec<S.nu, T> tick_control(const R& y_ref, const X& x_ref, const ColVec<NUR, T>& u_ref, const ColVec<NM, T>& d) {
         if constexpr (Given == detail::Trajectory::given) {
             return Core::control(Core::reference_of(y_ref), x_ref, u_ref, d);
         } else {
@@ -1098,8 +1098,8 @@ private:
         }
     }
 
-    template<detail::Trajectory Given, typename X, typename R>
-    constexpr ColVec<S.nu, T> tick_step(const R& y_ref, const X& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& m) {
+    template<detail::Trajectory Given, typename X, typename R, size_t NUR>
+    constexpr ColVec<S.nu, T> tick_step(const R& y_ref, const X& x_ref, const ColVec<NUR, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& m) {
         if constexpr (Given == detail::Trajectory::given) {
             return Core::step(Core::reference_of(y_ref), x_ref, u_ref, d, m);
         } else {
@@ -1107,11 +1107,15 @@ private:
         }
     }
 
-    template<detail::Trajectory Given, typename X, typename R>
+    template<detail::Trajectory Given, typename X, typename R, size_t NUR>
     constexpr void tick_track(
-        const ColVec<S.nu, T>& u, const R& y_ref, const X& x_ref, const ColVec<S.nu, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& m
+        const ColVec<S.nu, T>& u, const R& y_ref, const X& x_ref, const ColVec<NUR, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& m
     ) {
-        Core::track(u, Core::reference_of(y_ref), x_ref, u_ref, d, m);
+        if constexpr (Given == detail::Trajectory::given) {
+            Core::track(u, Core::reference_of(y_ref), x_ref, u_ref, d, m);
+        } else {
+            Core::track(u, Core::reference_of(y_ref), d, m);
+        }
     }
 };
 
