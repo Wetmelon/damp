@@ -79,13 +79,21 @@ struct PeakPlan {
     T to_peak{0};   ///< The peak less the start speed
     T from_peak{0}; ///< The end speed less the peak
     T cruise{0};    ///< Time at the peak [s]
+    T trim{0};      ///< An S-curve's that never comes to acceleration 0 between its ramps: what each leaves out beside the peak [s]
+};
+
+/** @brief What the two ramps of a move take and cover. */
+template<typename T>
+struct Covered {
+    T time{0};
+    T distance{0}; ///< Signed
 };
 
 /**
  * @brief A move of the least time between two speeds, as a ramp to a peak, a cruise there, and a ramp from it.
  *
  * @p Axis gives the ramps and the peak of a move too short to cruise:
- * - `ramp(from, to, change)`: the least-time ramp between two speeds, with its `time` and its signed `distance`;
+ * - `covered(plan)`: what the least-time ramps to and from the peak of a plan take and cover;
  * - `short_peak(move, dir, left)`: the plan that peaks short of max_velocity, on the side @p dir of the end speeds,
  *   where the direct ramp leaves @p left of the distance.
  *
@@ -99,15 +107,20 @@ struct PeakPlan {
  * direct ramp's distance up it takes each value once, and one bisection finds the peak.
  *
  * That holds for a start within max_velocity. One past it brakes to max_velocity first: at one deceleration that is the
- * same ramp, and what a jerk limit makes of it is ScurveAxis::short_peak's.
+ * same ramp, and what a jerk limit makes of it is ScurveAxis::fastest's.
+ *
+ * With an acceleration at an end, Vi and Vf are the speeds at which the jerk brings it to 0. The argument is the same, as
+ * the greatest speed at every instant is still the start's fastest ramp, the end's, and a phase at −max_jerk that joins
+ * them. That phase may join them before the acceleration comes to 0, and such moves come first, in ScurveAxis::fastest.
  */
 template<typename Axis, typename T>
 struct LeastTimeMove {
-    Axis axis{};  ///< The axis's ramps
-    T    h{0};    ///< Distance, signed
-    T    Vi{0};   ///< Start speed
-    T    Vf{0};   ///< End speed
-    T    Vmax{0}; ///< Speed limit
+    Axis axis{};      ///< The axis's ramps
+    T    h{0};        ///< Distance, signed
+    T    Vi{0};       ///< Start speed
+    T    Vf{0};       ///< End speed
+    T    Vmax{0};     ///< Speed limit
+    T    rounding{0}; ///< What the positions resolve, of which a distance is only the difference
 
     /**
      * @brief The plan that peaks @p m past @p base, without a cruise
@@ -121,18 +134,25 @@ struct LeastTimeMove {
 
     /** @brief How far the two ramps of @p plan fall short of the distance. */
     [[nodiscard]] constexpr T left(const PeakPlan<T>& plan) const {
-        return h - axis.ramp(Vi, plan.peak, plan.to_peak).distance - axis.ramp(plan.peak, Vf, plan.from_peak).distance;
+        return h - axis.covered(plan).distance;
     }
+
+    /** @brief The rounding of what a ramp leaves of the distance, where it may reach @p reach. */
+    [[nodiscard]] constexpr T tolerance(T reach) const { return (T{32} * damp::eps<T>() * (reach + damp::abs(h))) + rounding; }
 
     /** @brief The plan of the least time. */
     [[nodiscard]] constexpr PeakPlan<T> fastest() const {
         const PeakPlan<T> direct = peak_at(Vf, T{0});
-        const T           short_of = left(direct);
-        const T           reach = (damp::abs(Vi) + damp::abs(Vf)) * axis.ramp(Vi, Vf, Vf - Vi).time;
-        if (damp::abs(short_of) <= T{32} * damp::eps<T>() * (reach + damp::abs(h))) {
+        const Covered<T>  ramp = axis.covered(direct);
+        const T           short_of = h - ramp.distance;
+        if (damp::abs(short_of) <= tolerance((damp::abs(Vi) + damp::abs(Vf)) * ramp.time)) {
             return direct; // one ramp covers the distance, to its rounding
         }
-        const T     dir = (short_of > T{0}) ? T{1} : T{-1};
+        return beyond((short_of > T{0}) ? T{1} : T{-1}, short_of);
+    }
+
+    /** @brief The plan of the least time that peaks on the side @p dir of both end speeds, where the direct ramp leaves @p short_of. */
+    [[nodiscard]] constexpr PeakPlan<T> beyond(T dir, T short_of) const {
         PeakPlan<T> cruising = peak_at(dir * Vmax, T{0});
         const T     room = dir * left(cruising);
         if (room >= T{0}) {

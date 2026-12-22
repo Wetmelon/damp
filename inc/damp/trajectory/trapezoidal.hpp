@@ -118,11 +118,26 @@ struct TrapezoidalRamp {
     T distance{0};       ///< Covered by the whole ramp, signed
 };
 
-/** @brief The ramps of an axis under velocity and acceleration limits. */
+/** @brief The ramps of a move between two speeds under acceleration limits. */
 template<typename T>
 struct TrapezoidalAxis {
+    T Vi{0};   ///< Start speed
+    T Vf{0};   ///< End speed
     T Amax{0}; ///< |a| while the speed grows
     T Dmax{0}; ///< |a| while the speed falls
+
+    /** @brief The ramp from the start to the peak. */
+    [[nodiscard]] constexpr TrapezoidalRamp<T> first(const PeakPlan<T>& plan) const { return ramp(Vi, plan.peak, plan.to_peak); }
+
+    /** @brief The ramp from the peak to the end. */
+    [[nodiscard]] constexpr TrapezoidalRamp<T> last(const PeakPlan<T>& plan) const { return ramp(plan.peak, Vf, plan.from_peak); }
+
+    /** @brief What the two ramps of @p plan cover. */
+    [[nodiscard]] constexpr Covered<T> covered(const PeakPlan<T>& plan) const {
+        const TrapezoidalRamp<T> to = first(plan);
+        const TrapezoidalRamp<T> from = last(plan);
+        return {.time = to.time + from.time, .distance = to.distance + from.distance};
+    }
 
     /** @brief The least-time ramp from the speed @p from to the speed @p to, @p change apart. */
     [[nodiscard]] constexpr TrapezoidalRamp<T> ramp(T from, T to, T change) const {
@@ -237,10 +252,10 @@ template<typename T = double>
         return p;
     }
 
-    const detail::TrapezoidalAxis<T> axis{.Amax = limits.max_acceleration, .Dmax = limits.max_deceleration};
+    const detail::TrapezoidalAxis<T> axis{.Vi = Vi, .Vf = Vf, .Amax = limits.max_acceleration, .Dmax = limits.max_deceleration};
     const auto                       plan = detail::LeastTimeMove<detail::TrapezoidalAxis<T>, T>{.axis = axis, .h = dX, .Vi = Vi, .Vf = Vf, .Vmax = Vmax}.fastest();
-    const auto                       first = axis.ramp(Vi, plan.peak, plan.to_peak);
-    const auto                       last = axis.ramp(plan.peak, Vf, plan.from_peak);
+    const auto                       first = axis.first(plan);
+    const auto                       last = axis.last(plan);
 
     // Certify: the end of the cruise, measured from the start, meets the start of the last ramp, measured
     // back from the end. The second term is the rounding of a speed, over the ramp that makes it.
