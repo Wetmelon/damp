@@ -110,8 +110,8 @@ struct LeadLagGains {
 /**
  * @brief Specifies a lead compensator by its peak phase boost and target crossover frequency.
  *
- * Without a plant, the lead's gain at ωc is 1, and the loop's gain is the one you set elsewhere. On
- * a plant, `design::lead(plant, kTs, LeadSpec{…})`, the gain makes the loop cross at ωc.
+ * Without a plant, the gain at ωc of the lead that runs is 1, and the loop's gain is the one you set
+ * elsewhere. On a plant, `design::lead(plant, kTs, LeadSpec{…})`, the gain makes the loop cross at ωc.
  */
 template<typename T = double>
 struct LeadSpec {
@@ -138,7 +138,7 @@ struct LagSpec {
 /**
  * @brief Specifies a lead and a lag in series at one crossover frequency.
  *
- * Without a plant, the lead's gain at ωc is 1. On a plant, `design::lead_lag(plant, kTs,
+ * Without a plant, the gain at ωc of the lead that runs is 1. On a plant, `design::lead_lag(plant, kTs,
  * LeadLagSpec{…})`, the gain makes the loop cross at ωc.
  */
 template<typename T = double>
@@ -377,10 +377,10 @@ template<size_t NX, typename T, size_t NW, size_t NV>
  *
  * Fitted and certified on one model, the loop the firmware runs (filtered_model): the plant held over
  * T_s, or a discrete one as it is, with the states of an InputDelay and of a MeasurementFilter. The
- * sections are placed at ω' = (2/T_s)tan(ωc T_s/2), which Tustin maps onto ωc, so the law's response at
- * z = e^{jωc T_s} is theirs at jω', and the gain makes its product with the model's response there 1. The
- * gain takes the sign of the model's low-frequency gain first and the other only where it alone holds
- * the loop, closed with the law's tick (held_command_certificate, LeadLagResult::to_state_space).
+ * sections are placed at the ω' that Tustin maps onto ωc (placement_frequency), so the law's response
+ * at z = e^{jωc T_s} is theirs at jω', and the gain makes its product with the model's response there 1.
+ * The gain takes the sign of the model's low-frequency gain first and the other only where it alone
+ * holds the loop, closed with the law's tick (held_command_certificate, LeadLagResult::to_state_space).
  *
  * Refused as filtered_model refuses the plant or the filter; invalid_parameter for an ωc that is not
  * finite and positive or at or above Nyquist, a spec out of its domain, or as lead_lag_placed refuses
@@ -396,11 +396,8 @@ lead_lag_on_plant(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, Domain domai
     if (model.status != DesignStatus::ok) {
         return refused<Result>(model.status);
     }
-    const T law_Ts = model.law.Ts;
-    if (!damp::finite_positive(wc) || !(wc * law_Ts < damp::numbers::pi_v<T>)) {
-        return refused<Result>(DesignStatus::invalid_parameter);
-    }
-    const T                          w = (T{2} / law_Ts) * damp::tan(wc * law_Ts / T{2});
+    const T                          law_Ts = model.law.Ts;
+    const T                          w = placement_frequency(wc, law_Ts); // 0 for an ωc at or above Nyquist, which no section takes
     damp::array<ZeroPoleGain<T>, NS> sections = place(w);
     for (size_t i = 0; i < NS; ++i) {
         if (!sections[i].ok) {
@@ -560,16 +557,19 @@ template<typename Specs, size_t NS, Domain D, typename P, typename T, typename S
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: a spec field or limit is out of domain, a discrete coefficient
+ * - `invalid_parameter`: a spec field or limit is out of domain, ωc is at or above the Nyquist
+ *   frequency, a discrete coefficient
  *   overflows at `Ts`, or a `Handover` is given where the last section's pole is not at `p = 2/Ts` or
  *   with a `fade_time` that is not finite and positive.
  *
  * @par Algorithm
- * The zero and the pole sit symmetrically about ωc in log frequency:
+ * The zero and the pole sit symmetrically in log frequency about ω′, which Tustin at `Ts` maps onto ωc:
  * @f[
- *   \alpha = \frac{1 - \sin\varphi_{\max}}{1 + \sin\varphi_{\max}},\qquad z = \omega_c\sqrt{\alpha},\qquad
- *   p = \frac{\omega_c}{\sqrt{\alpha}},\qquad K = \frac{1}{\sqrt{\alpha}} .
+ *   \omega' = \frac{2}{T_s}\tan\frac{\omega_c T_s}{2},\qquad
+ *   \alpha = \frac{1 - \sin\varphi_{\max}}{1 + \sin\varphi_{\max}},\qquad z = \omega'\sqrt{\alpha},\qquad
+ *   p = \frac{\omega'}{\sqrt{\alpha}},\qquad K = \frac{1}{\sqrt{\alpha}} .
  * @f]
+ * So the lead that runs has its largest phase advance, and without a plant its gain of 1, at ωc.
  *
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), lead compensation
  * @see lag() for the lag dual; lead_lag() for a lead and a lag in series
@@ -577,7 +577,7 @@ template<typename Specs, size_t NS, Domain D, typename P, typename T, typename S
 template<typename T = double, typename... Opts>
     requires(!detail::design_option<T>)
 [[nodiscard]] constexpr detail::lead_lag_result_t<T, 1, Opts...> lead(const LeadSpec<T>& spec, T Ts, const Opts&... opts) {
-    return detail::lead_lag_deployed<T, 1>(detail::sections_of<T>(spec, spec.wc), Ts, opts...);
+    return detail::lead_lag_deployed<T, 1>(detail::sections_of<T>(spec, detail::placement_frequency(spec.wc, Ts)), Ts, opts...);
 }
 
 /** @brief Refuses a call without `Ts`. */
@@ -725,14 +725,15 @@ lead(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> T
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: a spec field or limit is out of domain, a discrete coefficient
+ * - `invalid_parameter`: a spec field or limit is out of domain, ωc is at or above the Nyquist
+ *   frequency, a discrete coefficient
  *   overflows at `Ts`, or a `Handover` is given where the last section's pole is not at `p = 2/Ts` or
  *   with a `fade_time` that is not finite and positive.
  *
  * @par Algorithm
- * For the margin factor m and the DC gain boost β:
+ * For the margin factor m and the DC gain boost β, about ω′, which Tustin at `Ts` maps onto ωc:
  * @f[
- *   z = \frac{\omega_c}{m},\qquad p = \frac{z}{\beta},\qquad K = 1 .
+ *   \omega' = \frac{2}{T_s}\tan\frac{\omega_c T_s}{2},\qquad z = \frac{\omega'}{m},\qquad p = \frac{z}{\beta},\qquad K = 1 .
  * @f]
  *
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), lag compensation
@@ -741,7 +742,7 @@ lead(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> T
 template<typename T = double, typename... Opts>
     requires(!detail::design_option<T>)
 [[nodiscard]] constexpr detail::lead_lag_result_t<T, 1, Opts...> lag(const LagSpec<T>& spec, T Ts, const Opts&... opts) {
-    return detail::lead_lag_deployed<T, 1>(detail::sections_of<T>(spec, spec.wc), Ts, opts...);
+    return detail::lead_lag_deployed<T, 1>(detail::sections_of<T>(spec, detail::placement_frequency(spec.wc, Ts)), Ts, opts...);
 }
 
 /** @brief Refuses a call without `Ts`. */
@@ -907,25 +908,27 @@ lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: a spec field or limit is out of domain, a discrete coefficient
+ * - `invalid_parameter`: a spec field or limit is out of domain, ωc is at or above the Nyquist
+ *   frequency, a discrete coefficient
  *   overflows at `Ts`, or a `Handover` is given where the last section's pole is not at `p = 2/Ts` or
  *   with a `fade_time` that is not finite and positive.
  *
  * @par Algorithm
- * The lead's largest phase advance is at ωc, where its gain is 1. The lag's zero is the margin
- * factor m below ωc, and its DC gain is the boost β:
+ * The sections are placed at ω′, which Tustin at `Ts` maps onto ωc. The largest phase advance of the
+ * lead that runs is then at ωc, where its gain is 1. The lag's zero is the margin factor m below ω′,
+ * and its DC gain is the boost β:
  * @f[
+ *   \omega' = \frac{2}{T_s}\tan\frac{\omega_c T_s}{2},\qquad
  *   \alpha = \frac{1 - \sin\varphi_{\max}}{1 + \sin\varphi_{\max}},\qquad
- *   z_{\text{lead}} = \omega_c\sqrt{\alpha},\qquad p_{\text{lead}} = \frac{\omega_c}{\sqrt{\alpha}},\qquad
+ *   z_{\text{lead}} = \omega'\sqrt{\alpha},\qquad p_{\text{lead}} = \frac{\omega'}{\sqrt{\alpha}},\qquad
  *   K_{\text{lead}} = \frac{1}{\sqrt{\alpha}},
  * @f]
  * @f[
- *   z_{\text{lag}} = \frac{\omega_c}{m},\qquad p_{\text{lag}} = \frac{z_{\text{lag}}}{\beta},\qquad
+ *   z_{\text{lag}} = \frac{\omega'}{m},\qquad p_{\text{lag}} = \frac{z_{\text{lag}}}{\beta},\qquad
  *   K_{\text{lag}} = 1 .
  * @f]
  * `LeadLagController` runs each section by Tustin at `Ts`, as `LeadLagResult::to_state_space()` does. On a
- * plant the sections are placed at @f$\omega' = (2/T_s)\tan(\omega_c T_s/2)@f$ in place of ωc, which
- * Tustin maps onto ωc, and the lead's gain is scaled by @f$1/|C(z_c)P(z_c)|@f$ at
+ * plant the lead's gain is scaled by @f$1/|C(z_c)P(z_c)|@f$ at
  * @f$z_c = e^{j\omega_c T_s}@f$, with @f$P(z)@f$ the plant held over `Ts`, an `InputDelay` and a
  * `MeasurementFilter` in it, so the loop crosses at @f$\omega_c@f$.
  *
@@ -935,7 +938,7 @@ lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts
 template<typename T = double, typename... Opts>
     requires(!detail::design_option<T>)
 [[nodiscard]] constexpr detail::lead_lag_result_t<T, 2, Opts...> lead_lag(const LeadLagSpec<T>& spec, T Ts, const Opts&... opts) {
-    return detail::lead_lag_deployed<T, 2>(detail::sections_of<T>(spec, spec.wc), Ts, opts...);
+    return detail::lead_lag_deployed<T, 2>(detail::sections_of<T>(spec, detail::placement_frequency(spec.wc, Ts)), Ts, opts...);
 }
 
 /** @brief Refuses a call without `Ts`. */

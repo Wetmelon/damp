@@ -131,6 +131,56 @@ TEST_SUITE("Every design works on the plant held over Ts") {
         }
     }
 
+    TEST_CASE_TEMPLATE("without a plant, a lead peaks and has unit gain at ωc in the law that runs, from ωc·Ts = 0.01 to 1", T, float, double) {
+        const T      Ts = static_cast<T>(kTs);
+        const double tol = std::is_same_v<T, float> ? 1e-4 : 1e-9;
+        const T      phase_max = static_cast<T>(0.6);
+        for (const double x : {0.01, 0.1, 0.5, 1.0}) {
+            CAPTURE(x);
+            const T    wc = static_cast<T>(x / kTs);
+            const auto at = [&](const auto& res, double w) { // the law's response from r, in double: the test is of the gains
+                const auto C = (*damp::eval_frf(damp::as<double>(res).to_state_space(), damp::complex<double>{std::cos(w * kTs), std::sin(w * kTs)}))(0, 0);
+                return std::complex<double>{C.real(), C.imag()};
+            };
+            const auto lead = design::lead(design::LeadSpec<T>{.phase_max = phase_max, .wc = wc}, Ts);
+            const auto lag = design::lag(design::LagSpec<T>{.wc = wc, .dc_gain_boost = T{4}}, Ts);
+            const auto both = design::lead_lag(design::LeadLagSpec<T>{.phase_max = phase_max, .wc = wc, .dc_gain_boost = T{4}}, Ts);
+            REQUIRE((lead.success && lag.success && both.success));
+            const double w = x / kTs;
+            CHECK(std::abs(at(lead, w)) == doctest::Approx(1.0).epsilon(tol));
+            CHECK(std::arg(at(lead, w)) == doctest::Approx(0.6).epsilon(tol));
+            CHECK(std::arg(at(lead, 0.9 * w)) < std::arg(at(lead, w)));
+            CHECK(std::arg(at(lead, 1.1 * w)) < std::arg(at(lead, w)));
+            // The lag's zero is 10 times below ωc and its pole 40: (j10 + 1)/(j10 + 1/4) there.
+            const std::complex<double> lagging = std::complex<double>{1.0, 10.0} / std::complex<double>{0.25, 10.0};
+            CHECK(std::abs(at(lag, w) - lagging) < tol);
+            CHECK(std::abs(at(both, w) - (lagging * std::polar(1.0, 0.6))) < tol);
+
+            // The same spec gives the same sections with a plant.
+            const StateSpace<1, 1, 1, T> plant{.A = {{static_cast<T>(-0.2) * wc}}, .B = {{wc}}, .C = {{T{1}}}};
+            const auto                   placed_alike = [](const auto& alone, const auto& fitted) {
+                REQUIRE(fitted.success);
+                for (size_t i = 0; i < alone.gains.size(); ++i) {
+                    CHECK(alone.gains[i].z == fitted.gains[i].z);
+                    CHECK(alone.gains[i].p == fitted.gains[i].p);
+                }
+            };
+            placed_alike(lead, design::lead(plant, Ts, design::LeadSpec<T>{.phase_max = phase_max, .wc = wc}));
+            placed_alike(lag, design::lag(plant, Ts, design::LagSpec<T>{.wc = wc, .dc_gain_boost = T{4}}));
+            placed_alike(both, design::lead_lag(plant, Ts, design::LeadLagSpec<T>{.phase_max = phase_max, .wc = wc, .dc_gain_boost = T{4}}));
+        }
+
+        // At Nyquist and above it there is no such section, as on a plant.
+        for (const T wc : {static_cast<T>(3.1416 / kTs), static_cast<T>(4.0 / kTs), static_cast<T>(7.0 / kTs)}) {
+            CHECK(design::lead(design::LeadSpec<T>{.phase_max = phase_max, .wc = wc}, Ts).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::lag(design::LagSpec<T>{.wc = wc, .dc_gain_boost = T{4}}, Ts).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::lead_lag(design::LeadLagSpec<T>{.phase_max = phase_max, .wc = wc, .dc_gain_boost = T{4}}, Ts).status == design::DesignStatus::invalid_parameter);
+        }
+        // Gains given are the section's as they are.
+        const auto given = design::lead_lag(design::LeadLagGains<T>{.K = T{2}, .z = T{100}, .p = T{500}}, Ts);
+        CHECK((given.gains[0].K == T{2} && given.gains[0].z == T{100} && given.gains[0].p == T{500}));
+    }
+
     TEST_CASE("SIMC's and AMIGO's dead time has the hold's half period, and a relay test's has it already") {
         const design::FOPDT plant{.K = 1.0, .L = 0.02, .tau = 0.2};
         const double        Ts = 0.01;

@@ -37,7 +37,15 @@ using damp::test::runtime_nan;
  */
 
 namespace {
-constexpr double kTs = 1e-3; // every design is deployed at a Ts; the continuous maps do not depend on it
+constexpr double kTs = 1e-3; // every design is deployed at a Ts
+
+/// Where a design at kTs places its sections, which Tustin maps onto @p wc.
+double placed_at(double wc) {
+    return (2.0 / kTs) * std::tan(0.5 * wc * kTs);
+}
+
+/// The section of 45° and unit gain at 1000 rad/s as given, not mapped: K = 1 + √2, z = 1000/K, p = 1000·K. SciPy's references are its.
+constexpr design::LeadLagGains<> kLead45{.K = 2.414213562373095, .z = 414.2135623730950, .p = 2414.213562373095};
 } // namespace
 
 TEST_SUITE("Lead-Lag Compensator") {
@@ -51,26 +59,27 @@ TEST_SUITE("Lead-Lag Compensator") {
         // alpha = (1-sin(45))/(1+sin(45)) = 0.17157...
         // sqrt(alpha) = 0.41421...
         static_assert(result.gains[0].z < result.gains[0].p); // Lead: zero < pole
-        CHECK(result.gains[0].z == doctest::Approx(414.2135623730950).epsilon(1e-12));
-        CHECK(result.gains[0].p == doctest::Approx(2414.213562373095).epsilon(1e-12));
+        CHECK(result.gains[0].z == doctest::Approx(0.4142135623730950 * placed_at(wc)).epsilon(1e-12));
+        CHECK(result.gains[0].p == doctest::Approx(2.414213562373095 * placed_at(wc)).epsilon(1e-12));
         CHECK(result.gains[0].K == doctest::Approx(2.414213562373095).epsilon(1e-12));
     }
 
     TEST_CASE("Lead design - phase at wc is exactly phi_max") {
-        // C(jw) = K*(jw + z)/(jw + p)
-        // Phase at wc should be phi_max, magnitude should be 1.0
+        // C(jw) = K*(jw + z)/(jw + p), at the w that Tustin maps onto wc:
+        // the phase should be phi_max, the magnitude 1.0
         constexpr double phi = std::numbers::pi / 4.0;
         constexpr double wc = 1000.0;
         constexpr auto   r = design::lead({.phase_max = phi, .wc = wc}, kTs).gains[0];
+        const double     w = placed_at(wc);
 
         // Phase = atan(wc/z) - atan(wc/p)
-        double phase_z = std::atan(wc / r.z);
-        double phase_p = std::atan(wc / r.p);
+        double phase_z = std::atan(w / r.z);
+        double phase_p = std::atan(w / r.p);
         double phase_deg = (phase_z - phase_p) * 180.0 / std::numbers::pi;
         CHECK(phase_deg == doctest::Approx(45.0).epsilon(1e-10));
 
         // Magnitude = K * sqrt(wc²+z²) / sqrt(wc²+p²)
-        double mag = r.K * std::sqrt((wc * wc) + (r.z * r.z)) / std::sqrt((wc * wc) + (r.p * r.p));
+        double mag = r.K * std::sqrt((w * w) + (r.z * r.z)) / std::sqrt((w * w) + (r.p * r.p));
         CHECK(mag == doctest::Approx(1.0).epsilon(1e-12));
     }
 
@@ -78,18 +87,19 @@ TEST_SUITE("Lead-Lag Compensator") {
         constexpr double phi = 30.0 * std::numbers::pi / 180.0;
         constexpr double wc = 500.0;
         constexpr auto   r = design::lead({.phase_max = phi, .wc = wc}, kTs).gains[0];
+        const double     w = placed_at(wc);
 
-        CHECK(r.z == doctest::Approx(288.6751345948128).epsilon(1e-12));
-        CHECK(r.p == doctest::Approx(866.0254037844387).epsilon(1e-12));
+        CHECK(r.z == doctest::Approx(0.5773502691896257 * w).epsilon(1e-12));
+        CHECK(r.p == doctest::Approx(1.732050807568877 * w).epsilon(1e-12));
         CHECK(r.K == doctest::Approx(1.732050807568877).epsilon(1e-12));
 
         // Verify phase and magnitude at wc
-        double phase_z = std::atan(wc / r.z);
-        double phase_p = std::atan(wc / r.p);
+        double phase_z = std::atan(w / r.z);
+        double phase_p = std::atan(w / r.p);
         double phase_deg = (phase_z - phase_p) * 180.0 / std::numbers::pi;
         CHECK(phase_deg == doctest::Approx(30.0).epsilon(1e-10));
 
-        double mag = r.K * std::sqrt((wc * wc) + (r.z * r.z)) / std::sqrt((wc * wc) + (r.p * r.p));
+        double mag = r.K * std::sqrt((w * w) + (r.z * r.z)) / std::sqrt((w * w) + (r.p * r.p));
         CHECK(mag == doctest::Approx(1.0).epsilon(1e-12));
     }
 
@@ -98,11 +108,11 @@ TEST_SUITE("Lead-Lag Compensator") {
         constexpr double wc = 1000.0;
         constexpr auto   r = design::lag({.wc = wc, .dc_gain_boost = dc_boost}, kTs).gains[0];
 
-        // z = wc/margin_factor = 1000/10 = 100
-        // p = z/dc_gain_boost = 100/10 = 10
+        // z = w/margin_factor, p = z/dc_gain_boost, at the w that Tustin maps onto wc
+        const double w = placed_at(wc);
         static_assert(r.z > r.p); // Lag: zero > pole
-        CHECK(r.z == doctest::Approx(100.0).epsilon(1e-12));
-        CHECK(r.p == doctest::Approx(10.0).epsilon(1e-12));
+        CHECK(r.z == doctest::Approx(w / 10.0).epsilon(1e-12));
+        CHECK(r.p == doctest::Approx(w / 100.0).epsilon(1e-12));
         CHECK(r.K == doctest::Approx(1.0).epsilon(1e-12));
 
         // DC gain = K * z / p = 10
@@ -110,8 +120,8 @@ TEST_SUITE("Lead-Lag Compensator") {
         CHECK(dc_gain == doctest::Approx(10.0).epsilon(1e-12));
 
         // Phase at wc should be small (< 6 degrees lag)
-        double phase_z = std::atan(wc / r.z);
-        double phase_p = std::atan(wc / r.p);
+        double phase_z = std::atan(w / r.z);
+        double phase_p = std::atan(w / r.p);
         double phase_deg = (phase_z - phase_p) * 180.0 / std::numbers::pi;
         CHECK(phase_deg == doctest::Approx(-5.137654439816157).epsilon(1e-6));
     }
@@ -147,11 +157,9 @@ TEST_SUITE("Lead-Lag Compensator") {
     }
 
     TEST_CASE("Tustin discretization matches scipy") {
-        constexpr double phi = std::numbers::pi / 4.0;
-        constexpr double wc = 1000.0;
         constexpr double Ts = 0.001;
 
-        constexpr auto            r = design::lead({.phase_max = phi, .wc = wc}, Ts);
+        constexpr auto            r = design::lead_lag(kLead45, Ts);
         LeadLagController<double> ctrl(r);
 
         // Coefficients verified against scipy.signal.cont2discrete bilinear, read off the impulse
@@ -166,11 +174,9 @@ TEST_SUITE("Lead-Lag Compensator") {
     }
 
     TEST_CASE("Discrete step response matches scipy") {
-        constexpr double phi = std::numbers::pi / 4.0;
-        constexpr double wc = 1000.0;
         constexpr double Ts = 0.001;
 
-        constexpr auto            r = design::lead({.phase_max = phi, .wc = wc}, Ts);
+        constexpr auto            r = design::lead_lag(kLead45, Ts);
         LeadLagController<double> ctrl(r);
 
         // Step response reference from scipy simulation
@@ -283,7 +289,7 @@ TEST_SUITE("Lead-Lag Compensator") {
     }
 
     TEST_CASE("Type conversion via .as<float>()") {
-        constexpr auto r = design::lead({.phase_max = std::numbers::pi / 4.0, .wc = 1000.0}, 0.001);
+        constexpr auto r = design::lead_lag(kLead45, 0.001);
         constexpr auto rf = r.as<float>();
 
         LeadLagController<float> ctrl(rf);
@@ -355,10 +361,8 @@ TEST_SUITE("Lead-Lag Compensator") {
     }
 
     TEST_CASE("to_state_space matches controller step response") {
-        constexpr double phi = std::numbers::pi / 4.0;
-        constexpr double wc = 1000.0;
         constexpr double Ts = 0.001;
-        constexpr auto   r = design::lead({.phase_max = phi, .wc = wc}, Ts);
+        constexpr auto   r = design::lead_lag(kLead45, Ts);
 
         // Discrete SS via Tustin
         constexpr auto dss = *select(r.to_state_space(), 0, 0); // r → u, e at y = 0
@@ -403,7 +407,8 @@ TEST_SUITE("Lead-Lag Compensator") {
 
         // Ts is the second argument of every member of the family.
         constexpr auto lag_d = design::lag({.wc = 100.0, .dc_gain_boost = 10.0}, 1e-3);
-        static_assert(lag_d.success && lag_d.Ts == 1e-3 && lag_d.gains[0].z == 10.0);
+        static_assert(lag_d.success && lag_d.Ts == 1e-3);
+        CHECK(lag_d.gains[0].z == doctest::Approx(placed_at(100.0) / 10.0).epsilon(1e-12));
 
         CHECK(design::lead({.phase_max = nan, .wc = 100.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::lead({.phase_max = 0.5, .wc = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
