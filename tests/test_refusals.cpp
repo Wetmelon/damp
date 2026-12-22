@@ -322,6 +322,20 @@ TEST_SUITE("Refusals") {
         CHECK(detail::hold_steps_per_move<4, Limits>);
     }
 
+    TEST_CASE("a DisturbancePreview needs a MeasuredDisturbance, and a tick's preview of d the option") {
+        using Measured = MeasuredDisturbance<2, 1>;
+        CHECK(detail::disturbance_preview_measured<Limits, DisturbancePreview, Measured>);
+        CHECK(!detail::disturbance_preview_measured<Limits, DisturbancePreview>);
+        CHECK(detail::disturbance_preview_measured<Limits, Measured>);
+        CHECK(detail::disturbance_preview_measured<>);
+
+        constexpr Measured load{.Bd = Matrix{{0.0}, {0.5}}};
+        using Ahead = decltype(mpc<5, 2>(kCart, kTs, MPCCost{}, load, DisturbancePreview{}));
+        using Held = decltype(mpc<5, 2>(kCart, kTs, MPCCost{}, load));
+        CHECK(damp::detail::takes_disturbance_preview<Ahead::shape>);
+        CHECK(!damp::detail::takes_disturbance_preview<Held::shape>);
+    }
+
     TEST_CASE("an explicit MPC's range is sized on its design") {
         using Res = decltype(mpc<5, 1>(kCart, kTs, MPCCost{})); // a regulator: θ = [x; u_prev]
         CHECK(detail::explicit_range_sized<ExplicitRange<2, 1>, Res>);

@@ -89,6 +89,7 @@ struct Terminal {};              ///< DareCost, InvariantSet, or TerminalCost: a
 struct IntegerInputs {};         ///< IntegerInputs: the inputs of an MPC that take integer values
 struct HoldSteps {};             ///< HoldSteps: the periods an MPC holds each planned move
 struct SwitchHysteresis {};      ///< SwitchHysteresis: how far past a boundary a table of MPC designs switches
+struct DisturbancePreview {};    ///< DisturbancePreview: an MPC's tick takes its measured disturbance over the horizon
 struct QPIterations {};          ///< QPIterations: a QP's iteration limit per tick
 struct Rule {};                  ///< SIMC, AMIGO, LoopShape, or PolePlacement: a PID's tuning rule, the argument after the model (and Ts), never an option
 struct DerivativeFilter {};      ///< DerivativeFilter: a PID's derivative filter
@@ -372,6 +373,8 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One HoldSteps gives the periods every planned move is held: HoldSteps{1, 1, 2, 6}.");
     } else if constexpr (damp::is_same_v<Kind, kind::SwitchHysteresis>) {
         static_assert(N <= 1, "One SwitchHysteresis holds at every boundary of the table: SwitchHysteresis{.margin = ...}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::DisturbancePreview>) {
+        static_assert(N <= 1, "One DisturbancePreview covers every measured input: DisturbancePreview{}.");
     } else if constexpr (damp::is_same_v<Kind, kind::IntegralAction>) {
         static_assert(N <= 1, "One IntegralAction carries every integrator: IntegralAction{.Q = ..., .outputs = {i, ...}}, one integrated output per integrator.");
     } else if constexpr (damp::is_same_v<Kind, kind::TrackedOutputs>) {
@@ -733,6 +736,12 @@ consteval bool refuse_known_option() {
             option_of_kinds<Given, Kinds...>,
             "SwitchHysteresis says how far past a boundary a table of MPC designs switches: an option of design::schedule, after the design function, not of this "
             "design (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+        );
+    } else if constexpr (damp::is_same_v<K, kind::DisturbancePreview>) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "DisturbancePreview lets an MPC's tick take the measured disturbance over its horizon: an option of design::mpc, not of this design, which plans over none "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::StateLimits> || damp::is_same_v<K, kind::QPIterations>) {
         static_assert(

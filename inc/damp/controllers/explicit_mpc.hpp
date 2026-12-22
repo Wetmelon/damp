@@ -490,8 +490,8 @@ template<typename R, typename Range>
  * @endcode
  *
  * The law runs on the design's limits: `set_limits` refuses a change of the u, Δu, output, state,
- * and coupled limits. It takes a reference held over the horizon and Ru toward the target's input: a `Preview`
- * and a planned trajectory do not compile on it, and `set_input_target` refuses. A region is a fixed
+ * and coupled limits. It takes a reference held over the horizon and Ru toward the target's input: a `Preview`,
+ * a `DisturbancePreview`, and a planned trajectory do not compile on it, and `set_input_target` refuses. A region is a fixed
  * set of active limits, so the regions grow in number with θ's size, the control horizon, and the
  * limits: practical for θ of about 6 to 8 entries, a control horizon of 1 to 3, and a few limits. A
  * `HoldSteps` on the design spreads those few moves over a long horizon.

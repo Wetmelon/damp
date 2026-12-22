@@ -146,6 +146,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `DareCost`, `InvariantSet`, or `TerminalCost` |  | ✓ |
 | `IntegerInputs` |  | ✓ |
 | `HoldSteps` |  | ✓ |
+| `DisturbancePreview` |  | ✓ |
 | `QPIterations` |  | ✓ |
 | `InitialEstimate` | ✓ | ✓ |
 | `OperatingPoint` | ✓ | ✓ |

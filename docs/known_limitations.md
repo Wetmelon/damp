@@ -183,7 +183,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - A runtime type written by hand with either of these limits must give their counts and a solver sized for the extra rows. `MPC law{res}` and `Law<kRes, T>` size it for you.
 - **Explicit MPC (`design::explicit_mpc`):**
   - The regions grow in number with the range's entries, the control horizon, and the limits: it suits a range of about 6 to 8 entries, a control horizon of 1 to 3, and a few limits.
-  - Its law runs on the design's limits and point: `set_limits` refuses a change, and so does `set_operating_point`. It takes a held reference and Ru toward the target's input: a `Preview` or a planned trajectory does not compile on it, and `set_input_target` refuses. `last_cost()` and `last_iterations()` read 0.
+  - Its law runs on the design's limits and point: `set_limits` refuses a change, and so does `set_operating_point`. It takes a held reference and Ru toward the target's input: a `Preview`, a `DisturbancePreview`, or a planned trajectory does not compile on it, and `set_input_target` refuses. `last_cost()` and `last_iterations()` read 0.
   - The coverage certificate is the region exploration's: every facet inside the range is crossed, at the centre of its largest ball, into a region or out of the QP's feasible set. A gap the crossings miss is still caught on the tick, which takes the nearest region and reports `QPStatus::BetweenRegions`.
   - The design runs in `constexpr` within g++'s budget of 67 M operations up to about the tracking design of a double integrator with a control horizon of 2 and a move limit (21 regions on θ of 4 entries, about 37 M operations); a larger one runs at start-up, where its table is a member (`Law<kRes, T>::Dense`).
   - `Law<kRes, T>` of a `constexpr` design holds its table as a constant of the type, in flash, sized on the design's own regions and facets (the 21-region design: 5.6 KB of flash in float, 424 bytes of RAM for the rest of the law); `::Tunable` holds that table in RAM, and `::Dense` the design's room. The QP's data stay members on every spelling (#487).
@@ -216,8 +216,9 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - The filter can still read an output with feedthrough if the cost leaves it out: a zero row and column in `Qy` (and in the `Qy` of a `TerminalCost`), and no `OutputLimits` row.
   - `unconstrained_law()` is the law while no limit is active and `y_ref` is held. It leaves out a preview, an input target set at run time, and the filter, so its `x` and `d` are `x̂` and `d̂`. `to_state_space()` includes the filter.
 - **Measured disturbance (`MeasuredDisturbance`):**
-  - `d` is held over each period, as the input is, and on an MPC over its horizon too.
-  - There is no preview for a `d` known ahead. The law uses the steady state under the `d` it reads now.
+  - `d` is held over each period, as the input is.
+  - An MPC holds the `d` of a tick over its horizon, unless its design has a `DisturbancePreview` and the tick gives `d` at each period. An LQ law and an explicit MPC take no preview: they use the steady state under the `d` they read now.
+  - An MPC with a preview of `d` whose moves end before a change it sees can do worse than one that holds `d`. On the damped spring of `tests/test_mpc_disturbance_preview.cpp`, `mpc<20, 6>` doubles the peak that a load step causes, and `mpc<12, 12>` halves it. Use `NC = NP`, or a `HoldSteps`.
   - A regulator holds every output at 0 under `d`, and an LQI its integrated outputs.
   - A regulator whose outputs no steady state can hold under `d` is therefore refused (`singular`), and one with more outputs than inputs does not compile. List the outputs to hold with `TrackedOutputs`, and pass `y_ref = 0`.
 - **Steady-state target:** a law that holds `y_ref` through a target holds at most one output per input.
@@ -230,6 +231,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - The output and state limits stay absolute. To make one follow the reference, move it with `set_limits()` each tick, which recomputes the bound vector of the QP.
 - **MPC, stability:**
   - The design certifies the loop with no limit active (`not_stabilizable` otherwise). An active limit leaves that region. On an unstable plant, only an `InvariantSet` keeps the constrained loop stable and its QP feasible.
+  - With a `Preview` of `y_ref`, the DARE terminal cost and an `InvariantSet` stay about the steady state of its first value, so a short horizon pulls the plan's end back toward the present reference. Let `NP` cover the settling time, or use a `TerminalCost`.
   - The default DARE terminal cost needs `RΔu + Ru` positive definite, and a cost that weights every mode on the unit circle. An input combination that moves no weighted output at steady state while `Ru = 0` (possible with more inputs than weighted outputs) is refused (`bad_weights`), because the cost would let it drift. A `TerminalCost` design is refused in the same way.
 - **MPC, a QP that does not finish:**
   - With a hard output or state limit, or a terminal set, an iterate that ends `MaxIterations`, `Degenerate`, or `Infeasible` and is not primal feasible is not applied. The law holds the last applied input, which does not make the outputs or the terminal set feasible again.

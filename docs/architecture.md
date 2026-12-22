@@ -140,7 +140,7 @@ A pack keeps to one layout:
 ### The trailing pack
 
 - The rest is a trailing pack, recognized by type.
-- The option types are in `design/options.hpp`: `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `ActuatorLimits`, `ActuatorRateLimits`, `DemandLimit`, `OutputLimits`, `StateLimits`, `CoupledLimits`, `DareCost`, `InvariantSet`, `TerminalCost`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, an RLS's `ParameterLimits` and `InitialEstimate`, and others.
+- The option types are in `design/options.hpp`: `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `ActuatorLimits`, `ActuatorRateLimits`, `DemandLimit`, `OutputLimits`, `StateLimits`, `CoupledLimits`, `DareCost`, `InvariantSet`, `TerminalCost`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `DisturbancePreview`, `Handover`, an RLS's `ParameterLimits` and `InitialEstimate`, and others.
 - A call takes at most one option of each kind, in any order, and refuses anything else at compile time.
 - A design lists the kinds it takes once in its header, `using fn_options = option_set<kind::…>;`.
   - Kinds that exclude each other are a group on the list, `one_of<kind::…>`: a call gives one of them at most, and each pair has its own refusal (two filter specs).
@@ -337,6 +337,7 @@ No design can check the kind of a number given to it.
 - A law with one input returns its command as a number, as a SISO law does: `float u = law.step(r, x);`.
   - `applied()` reads a number too, and u, u_ref, and `back_calculate` take one.
   - A one-entry y_ref, d, or m takes a number, as a `ColVec<1>` does.
+- An MPC takes a value for each period of its horizon in the place of a held one, a `Preview` of y_ref and, with a `DisturbancePreview` option, a `DisturbancePreview` of d. It is the same argument of the same form, and its type says which.
   - With more inputs the command is a `ColVec<NU, T>`.
 
 ### Handing over

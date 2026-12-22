@@ -57,6 +57,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::HoldSteps{1, 1, 2, 6}` on `design::mpc<10, 4>` holds each planned move for that many periods (move blocking), so a few moves cover a long horizon and the tick solves a small QP (#454).
 - `design::CoupledLimits{.Eu, .Edu, .Ey, .lower, .upper}` on `design::mpc` limits combinations of the inputs, moves, and outputs, such as a power budget that two actuators share or a two-axis current inside an octagon, and `set_limits()` moves them at run time (`MPCLimits::coupled`) (#454).
 - `design::schedule` takes `design::mpc` designs too: the law runs the design of the grid point nearest `set_schedule(p)`, with an optional `design::SwitchHysteresis`, and the input applied, the estimate, and the limits carry over each switch, whose designs a `Law` holds in flash with one QP in RAM (#457).
+- `design::DisturbancePreview{}` on `design::mpc` lets a tick take its measured disturbance at each period of the horizon, `step(y_ref, d_ahead, m)`, so that the plan acts ahead of a road grade or a planned load (#454).
 
 ### Changed
 

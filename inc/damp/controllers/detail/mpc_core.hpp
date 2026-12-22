@@ -172,6 +172,10 @@ template<typename Solver, typename Regions>
 template<MpcShape S, typename Solver>
 inline constexpr bool solves_integer_inputs = S.nui == 0 || damp::is_same_v<Solver, WarmStartActiveSetSolver>;
 
+/** @brief Whether an MPC of the shape @p S takes its measured disturbance over the horizon: its design has a DisturbancePreview. */
+template<MpcShape S>
+inline constexpr bool takes_disturbance_preview = S.nmp > 0;
+
 /**
  * @brief Runtime constrained MPC controller (fixed per-tick iteration budget)
  *
@@ -368,6 +372,13 @@ public:
     /** @brief The input target over the control horizon, one value per move (MATLAB's `mv.target` with preview). */
     using InputPreview = damp::array<ColVec<NU, T>, NC>;
 
+    /** @brief The measured disturbance over the prediction horizon, one value per period, the first acting now (MATLAB's `md` with preview). */
+    using DisturbancePreview = damp::array<ColVec<NM, T>, NP>;
+
+    /** @brief Whether a tick's d is a DisturbancePreview, its type @p D. */
+    template<typename D>
+    static constexpr bool kDisturbanceAhead = NM > 0 && damp::is_same_v<D, DisturbancePreview>;
+
     /**
      * @brief A reference held over the prediction horizon: one value per output the target holds
      *
@@ -398,8 +409,8 @@ public:
             : value(ColVec<NREF, T>{static_cast<T>(held_values)...}) {}
     };
 
-    /** @brief What the ticks take, the forms of detail::TickForms: y_ref a Reference or what converts to one (held), or a Preview. */
-    using TickShape = detail::TickShape<T, NU, NX, NXL, NM, NYM, detail::part_if(NZ > 0, detail::TickParts::reference), Reference, Preview>;
+    /** @brief What the ticks take, the forms of detail::TickForms: y_ref a Reference or what converts to one (held), or a Preview; d its value now, or a DisturbancePreview. */
+    using TickShape = detail::TickShape<T, NU, NX, NXL, NM, NYM, detail::part_if(NZ > 0, detail::TickParts::reference), Reference, Preview, DisturbancePreview>;
 
     /**
      * @brief An input target over the control horizon, weighted by Ru in place of the target's
@@ -572,34 +583,39 @@ public:
      * outputs from step d + 1, so the plan starts d periods ahead of a change the preview shows
      * (the first d steps are already decided by the inputs on their way).
      *
+     * A DisturbancePreview in place of @p d is posed about the steady state of its first value, the one
+     * acting now, which the filter takes too. Its moves from it add to the gradient and to the bounds
+     * (MPCDisturbancePreview), and to each move's input target: so a preview of one value is the tick on it.
+     *
      * @param y_ref  Reference on the outputs the target holds: held (ColVec<NREF>), or a Preview
-     * @param d  Measured disturbance, held over the horizon (NM > 0; nothing otherwise)
+     * @param d_ahead Measured disturbance (NM > 0; nothing otherwise): held over the horizon (ColVec<NM>), or a DisturbancePreview
      * @return Input command u (clamped to the configured u and Δu boxes), or refuse()'s for an argument that is not finite
      */
-    template<typename Ref>
-    constexpr ColVec<NU, T> control(const Ref& y_ref, const ColVec<NM, T>& d) {
-        if (!takes(y_ref, d)) {
+    template<typename Ref, typename D>
+    constexpr ColVec<NU, T> control(const Ref& y_ref, const D& d_ahead) {
+        if (!takes(y_ref, d_ahead)) {
             return refuse();
         }
+        const ColVec<NM, T>& d = disturbance_now(d_ahead);
         hold_measured(d);
         if constexpr (ND > 0 && kPoint) {
-            const auto& ahead = reference_at(y_ref);                                                          // about the point: y_ref less its value there
-            return record(point_anchored_impl(ahead, first_of(ahead), ColVec<NXE, T>{}, ColVec<NU, T>{}, d)); // under [d̂; d]
+            const auto& ahead = reference_at(y_ref);                                                                // about the point: y_ref less its value there
+            return record(point_anchored_impl(ahead, first_of(ahead), ColVec<NXE, T>{}, ColVec<NU, T>{}, d_ahead)); // under [d̂; d]
         } else if constexpr (ND > 0 && NM > 0) {
             target_.anchor(estimator, first_of(y_ref), ColVec<NXE, T>{}, ColVec<NU, T>{}, d); // under [d̂; d]
-            return record(anchored_impl(y_ref, d));
+            return record(anchored_impl(y_ref, d_ahead));
         } else if constexpr (ND > 0) {
             target_.anchor(estimator, first_of(y_ref));
             const auto x_dev = detail::leading<NXL>(detail::Access::at_command(estimator));
             const auto x_a = detail::leading<NXL>(estimator.anchor_state());
             const auto d_a = estimator.anchor_disturbance();
-            return record(control_impl(y_ref, ColVec<NXL, T>(x_dev + x_a), d_a, ColVec<ND, T>{}, x_a, estimator.anchor_input(), x_dev));
+            return record(control_impl(y_ref, ColVec<NXL, T>(x_dev + x_a), d_a, ColVec<ND, T>{}, x_a, estimator.anchor_input(), x_dev, d_ahead));
         } else {
             const auto&          ahead = reference_at(y_ref); // about the point: y_ref less its value there
             const ColVec<NXL, T> x = law_state();
             const auto           t = steady(first_of(ahead), d); // the steady state under the measured d
             const auto           x_t = detail::leading<NXL>(t.x);
-            return record(control_impl(ahead, x, d, ColVec<NM, T>{}, x_t, t.u, ColVec<NXL, T>(x - x_t)));
+            return record(control_impl(ahead, x, d, ColVec<NM, T>{}, x_t, t.u, ColVec<NXL, T>(x - x_t), d_ahead));
         }
     }
 
@@ -624,39 +640,40 @@ public:
      * @param y_ref     Reference on the outputs the target holds: held (ColVec<NREF>), or a Preview
      * @param x_ref The planned state now, on the plant's states (the delay states take u_ref) or on the law's whole model; the plan carries it on the model
      * @param u_ref The planned input, held over the horizon
-     * @param d     Measured disturbance, held over the horizon (NM > 0; nothing otherwise)
+     * @param d_ahead Measured disturbance (NM > 0; nothing otherwise): held over the horizon (ColVec<NM>), or a DisturbancePreview
      * @return Input command u (clamped to the configured u and Δu boxes), or refuse()'s for an argument that is not finite
      */
-    template<typename Ref, size_t NXR>
-    constexpr ColVec<NU, T> control(const Ref& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d) {
+    template<typename Ref, size_t NXR, typename D>
+    constexpr ColVec<NU, T> control(const Ref& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const D& d_ahead) {
         static_assert(
             !(kExplicit && sizeof(Ref) > 0),
             "An explicit MPC's regions are solved about the target of a held reference: its law takes no planned trajectory (x_ref, u_ref). Run the online MPC for one."
         );
-        if (!takes(y_ref, x_ref, u_ref, d)) {
+        if (!takes(y_ref, x_ref, u_ref, d_ahead)) {
             return refuse();
         }
         const ColVec<NXL, T> ref = planned_state(x_ref, u_ref); // beside y_ref a difference from the target; a regulator's, absolute, less the point
         const auto&          ahead = reference_at(y_ref);       // about the point: y_ref less its value there
         const auto           du_ref = planned_move(x_ref, u_ref);
+        const ColVec<NM, T>& d = disturbance_now(d_ahead);
         hold_measured(d);
         if constexpr (ND > 0 && kPoint) {
-            return record(point_anchored_impl(ahead, first_of(ahead), detail::on_filter_model<NXE>(ref), u_ref, d, du_ref)); // under [d̂; d]
+            return record(point_anchored_impl(ahead, first_of(ahead), detail::on_filter_model<NXE>(ref), u_ref, d_ahead, du_ref)); // under [d̂; d]
         } else if constexpr (ND > 0 && NM > 0) {
             target_.anchor(estimator, first_of(y_ref), detail::on_filter_model<NXE>(ref), u_ref, d); // under [d̂; d]
-            return record(anchored_impl(ahead, d, du_ref));
+            return record(anchored_impl(ahead, d_ahead, du_ref));
         } else if constexpr (ND > 0) {
             target_.anchor(estimator, first_of(y_ref), detail::on_filter_model<NXE>(ref), u_ref);
             const auto x_dev = detail::leading<NXL>(detail::Access::at_command(estimator));
             const auto x_a = detail::leading<NXL>(estimator.anchor_state());
             const auto d_a = estimator.anchor_disturbance();
-            return record(control_impl(ahead, ColVec<NXL, T>(x_dev + x_a), d_a, ColVec<ND, T>{}, x_a, estimator.anchor_input(), x_dev, du_ref));
+            return record(control_impl(ahead, ColVec<NXL, T>(x_dev + x_a), d_a, ColVec<ND, T>{}, x_a, estimator.anchor_input(), x_dev, d_ahead, du_ref));
         } else {
             const auto&          u_plan = planned_input(u_ref);
             const ColVec<NXL, T> x = law_state();
             const auto           t = steady(first_of(ahead), d); // the target's move with y_ref and d (a regulator's: with d alone), the trajectory added to it
             const auto           x_a = ColVec<NXL, T>(detail::leading<NXL>(t.x) + ref);
-            return record(control_impl(ahead, x, d, ColVec<NM, T>{}, x_a, ColVec<NU, T>(t.u + u_plan), ColVec<NXL, T>(x - x_a), du_ref));
+            return record(control_impl(ahead, x, d, ColVec<NM, T>{}, x_a, ColVec<NU, T>(t.u + u_plan), ColVec<NXL, T>(x - x_a), d_ahead, du_ref));
         }
     }
 
@@ -682,20 +699,20 @@ public:
     /**
      * @brief One tick: predict(), update(y), then the move.
      * @param y_ref Reference on the outputs the target holds: held (ColVec<NREF>), or a Preview
-     * @param d Measured disturbance, held over the horizon (NM > 0; nothing otherwise)
+     * @param d Measured disturbance (NM > 0; nothing otherwise): held over the horizon (ColVec<NM>), or a DisturbancePreview
      * @param y The measurement: the plant's outputs with an estimator, the state without
      * @return Input command u (clamped to the configured u and Δu boxes)
      */
-    template<typename Ref>
-    constexpr ColVec<NU, T> step(const Ref& y_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& y) {
+    template<typename Ref, typename D>
+    constexpr ColVec<NU, T> step(const Ref& y_ref, const D& d, const ColVec<NYM, T>& y) {
         predict();
         update(y);
         return control(y_ref, d);
     }
 
     /** @brief One tick: predict(), update(@p y), then control(@p y_ref, @p x_ref, @p u_ref, @p d), the feedforward form. */
-    template<typename Ref, size_t NXR>
-    constexpr ColVec<NU, T> step(const Ref& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& y) {
+    template<typename Ref, size_t NXR, typename D>
+    constexpr ColVec<NU, T> step(const Ref& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const D& d, const ColVec<NYM, T>& y) {
         predict();
         update(y);
         return control(y_ref, x_ref, u_ref, d);
@@ -718,14 +735,15 @@ public:
      * hint, and the factor with it. A u that is not finite is not held, and a reference or a d that
      * is not leaves the anchor and the d held as they are (last_status()).
      */
-    template<typename Ref>
-    constexpr void track(const ColVec<NU, T>& u, const Ref& y_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& y) {
+    template<typename Ref, typename D>
+    constexpr void track(const ColVec<NU, T>& u, const Ref& y_ref, const D& d, const ColVec<NYM, T>& y) {
         track(u, y_ref, ColVec<NX, T>{}, ColVec<NU, T>{}, d, y);
     }
 
-    /** @brief In place of step(@p y_ref, @p x_ref, @p u_ref, @p d, @p y), the feedforward form: track(@p u, @p y_ref, @p d, @p y) with the filter anchored about the planned point. */
-    template<typename Ref, size_t NXR>
-    constexpr void track(const ColVec<NU, T>& u, const Ref& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<NYM, T>& y) {
+    /** @brief In place of step(@p y_ref, @p x_ref, @p u_ref, @p d, @p y), the feedforward form: track(@p u, @p y_ref, @p d, @p y) with the filter anchored about the planned point. Of a DisturbancePreview it reads the first value. */
+    template<typename Ref, size_t NXR, typename D>
+    constexpr void track(const ColVec<NU, T>& u, const Ref& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const D& d_ahead, const ColVec<NYM, T>& y) {
+        const ColVec<NM, T>& d = disturbance_now(d_ahead);
         predict();
         update(y);
         if (takes(y_ref, x_ref, u_ref, d)) {
@@ -1274,11 +1292,11 @@ private:
         }
     }
 
-    /** @brief Whether every entry of a tick's arguments @p v is finite: vectors, and a Preview's steps. */
+    /** @brief Whether every entry of a tick's arguments @p v is finite: vectors, and the steps of a Preview and of a DisturbancePreview. */
     template<typename... V>
     [[nodiscard]] static constexpr bool finite(const V&... v) {
         const auto each = []<typename A>(const A& a) {
-            if constexpr (damp::is_same_v<A, Preview>) {
+            if constexpr (damp::is_same_v<A, Preview> || damp::is_same_v<A, DisturbancePreview>) {
                 bool all = true;
                 for (const auto& step : a) {
                     all = detail::entries_finite(step) && all;
@@ -1370,10 +1388,12 @@ private:
      * formed by its caller from what the law took absolute (law_state, steady, reference_at), and
      * the held input comes less u_op here. No absolute state or target is formed on the way.
      *
+     * A DisturbancePreview @p d_ahead moves the plan by its moves from the value now, which @p dq holds.
+     *
      * A planned move @p du_ref (planned_move; no entries: none) is free: the QP's first move is what u
      * moves beyond it, from the held input with it added, and the limit on Δu₀ comes less it.
      */
-    template<typename Ref, size_t NPM = 0>
+    template<typename Ref, typename D, size_t NPM = 0>
     constexpr ColVec<NU, T> control_impl(
         const Ref&            y_ref,
         const ColVec<NXL, T>& x,
@@ -1382,6 +1402,7 @@ private:
         const ColVec<NXL, T>& x_t,
         const ColVec<NU, T>&  u_t,
         const ColVec<NXL, T>& x_dev,
+        const D&              d_ahead,
         const ColVec<NPM, T>& du_ref = ColVec<NPM, T>{}
     ) {
         if (!art.success) {
@@ -1410,7 +1431,8 @@ private:
                 xa_dev(NXL + NU + j) = dq_dev(j);
             }
 
-            const ColVec<NMOVES, T> f_z = gradient(y_ref, xa_dev, u_t);
+            const auto              d_moves = disturbance_moves(d_ahead);
+            const ColVec<NMOVES, T> f_z = gradient(y_ref, xa_dev, u_t, d_moves);
             if constexpr (kFree) {
                 return ColVec<NU, T>((applied_.applied + free_move(f_z, du_ref)) - applied_.feedforward);
             } else {
@@ -1429,6 +1451,9 @@ private:
                     f(i) = f_z(i);
                 }
                 Bounds<NI1, T> b = bounds(xa, xa_dev, y_t, u_t); // the terminal set's target about the point
+                if constexpr (d_moves.rows() > 0 && Artifacts::NIX > 0) {
+                    move_bounds(b, d_moves);
+                }
                 if constexpr (NPM > 0 && NDU > 0) {
                     for (size_t j = 0; j < NU; ++j) {
                         shift_bounds(b, j, -du_ref(j) * inv_scale_u_(j)); // Δu₀ within its limit, the planned move in it
@@ -1617,21 +1642,21 @@ private:
         return clamped(du);
     }
 
-    /** @brief The QP about the anchor the target just set under [d̂; @p d], the plan's own move @p du_ref: the estimated channels at d̂'s anchor, the measured at @p d (ND > 0, NM > 0). */
-    template<typename Ref, size_t NPM = 0>
-    constexpr ColVec<NU, T> anchored_impl(const Ref& ahead, const ColVec<NM, T>& d, const ColVec<NPM, T>& du_ref = ColVec<NPM, T>{})
+    /** @brief The QP about the anchor the target just set under [d̂; d], d the one of @p d_ahead now, the plan's own move @p du_ref: the estimated channels at d̂'s anchor, the measured at d (ND > 0, NM > 0). */
+    template<typename Ref, typename D, size_t NPM = 0>
+    constexpr ColVec<NU, T> anchored_impl(const Ref& ahead, const D& d_ahead, const ColVec<NPM, T>& du_ref = ColVec<NPM, T>{})
         requires(ND > 0 && NM > 0)
     {
         const auto x_dev = detail::leading<NXL>(detail::Access::at_command(estimator));
         const auto x_a = detail::leading<NXL>(estimator.anchor_state());
-        const auto dq = detail::stacked(estimator.anchor_disturbance(), d);
-        return control_impl(ahead, ColVec<NXL, T>(x_dev + x_a), dq, ColVec<NDM, T>{}, x_a, detail::leading<NU>(estimator.anchor_input()), x_dev, du_ref);
+        const auto dq = detail::stacked(estimator.anchor_disturbance(), disturbance_now(d_ahead));
+        return control_impl(ahead, ColVec<NXL, T>(x_dev + x_a), dq, ColVec<NDM, T>{}, x_a, detail::leading<NU>(estimator.anchor_input()), x_dev, d_ahead, du_ref);
     }
 
     /**
      * @brief About an operating point, the filter anchored on the target for @p r0 (y_ref less its
-     *        value at the point) about the planned (@p x_ref, @p u_ref) under [d̂; @p d], then the QP
-     *        about it: the estimated channels at d̂'s anchor, the measured at @p d (ND > 0).
+     *        value at the point) about the planned (@p x_ref, @p u_ref) under [d̂; d], d the one of
+     *        @p d_ahead now, then the QP about it: the estimated channels at d̂'s anchor, the measured at d (ND > 0).
      *        @p ahead is the reference the QP reads.
      *
      * The QP is posed about the target's move from the point (anchor_about_point), in deviations
@@ -1639,17 +1664,18 @@ private:
      * the anchor added to it the state. The filter holds that move as it is, so neither is rounded
      * at x_op's resolution.
      */
-    template<typename Ref, size_t NPM = 0>
+    template<typename Ref, typename D, size_t NPM = 0>
     constexpr ColVec<NU, T> point_anchored_impl(
         const Ref&             ahead,
         const ColVec<NREF, T>& r0,
         const ColVec<NXE, T>&  x_ref,
         const ColVec<NU, T>&   u_ref,
-        const ColVec<NM, T>&   d,
+        const D&               d_ahead,
         const ColVec<NPM, T>&  du_ref = ColVec<NPM, T>{}
     )
         requires(ND > 0 && kPoint)
     {
+        const ColVec<NM, T>& d = disturbance_now(d_ahead);
         const auto           t = anchor_about_point(r0, x_ref, u_ref, d);
         const auto           x_dev = detail::leading<NXL>(detail::Access::at_command(estimator));
         const auto           x_t = detail::leading<NXL>(t.x);
@@ -1661,7 +1687,7 @@ private:
         for (size_t j = 0; j < NM; ++j) {
             dq(ND + j) = d(j);
         }
-        return control_impl(ahead, ColVec<NXL, T>(x_dev + x_t), dq, ColVec<NDM, T>{}, x_t, t.u, x_dev, du_ref);
+        return control_impl(ahead, ColVec<NXL, T>(x_dev + x_t), dq, ColVec<NDM, T>{}, x_t, t.u, x_dev, d_ahead, du_ref);
     }
 
     /**
@@ -1756,6 +1782,40 @@ private:
             return y_ref[0];
         } else {
             return y_ref;
+        }
+    }
+
+    /** @brief The measured disturbance acting now: @p d held over the horizon itself, or a DisturbancePreview's first value. */
+    template<typename D>
+    [[nodiscard]] static constexpr const ColVec<NM, T>& disturbance_now(const D& d) {
+        if constexpr (kDisturbanceAhead<D>) {
+            static_assert(
+                !(kExplicit && sizeof(D) > 0), "An explicit MPC's regions are solved for a d held over the horizon: its law takes no DisturbancePreview. Run the online MPC for one."
+            );
+            static_assert(
+                kExplicit || detail::takes_disturbance_preview<S>,
+                "This law holds the measured disturbance d over the horizon: to give it a value for each period, add design::DisturbancePreview{} to the design's options."
+            );
+            return d[0];
+        } else {
+            return d;
+        }
+    }
+
+    /** @brief The moves of the measured disturbance from its value now, at periods 1 … NP − 1 of a DisturbancePreview @p d; no entries for a d held over the horizon. */
+    template<typename D>
+    [[nodiscard]] static constexpr auto disturbance_moves(const D& d) {
+        if constexpr (kDisturbanceAhead<D> && detail::takes_disturbance_preview<S>) {
+            ColVec<(NP - 1) * NM, T> moves{detail::unfilled};
+            for (size_t k = 1; k < NP; ++k) {
+                for (size_t c = 0; c < NM; ++c) {
+                    moves(((k - 1) * NM) + c) = d[k](c) - d[0](c);
+                }
+            }
+            return moves;
+        } else {
+            static_cast<void>(d);
+            return ColVec<0, T>{};
         }
     }
 
@@ -1892,11 +1952,17 @@ private:
      * its moves y_ref[k] − y_ref[0]. An output the target holds off y_ref (one a TrackedOutputs lists and
      * the disturbance model does not, under d̂) is thus asked for where the target puts it, never at
      * y_ref, which would pull against the target's input.
+     *
+     * The moves @p d_moves of a DisturbancePreview (disturbance_moves; none for a d held) add their own
+     * share, and move each move's input target to the target's input under the d there.
      */
-    template<typename Ref>
-    constexpr ColVec<NMOVES, T> gradient(const Ref& y_ref, const ColVec<NXA, T>& xa_dev, const ColVec<NU, T>& u_t) {
+    template<typename Ref, size_t NDA>
+    constexpr ColVec<NMOVES, T> gradient(const Ref& y_ref, const ColVec<NXA, T>& xa_dev, const ColVec<NU, T>& u_t, const ColVec<NDA, T>& d_moves) {
         constexpr bool    kHeld = !damp::is_same_v<Ref, Preview>;
         ColVec<NMOVES, T> f_z = art.F_x * xa_dev;
+        if constexpr (NDA > 0) {
+            f_z = f_z + (art.preview.gradient * d_moves);
+        }
         if constexpr (!kHeld && NZ > 0) {
             ColVec<NYS, T> r_dev{detail::unfilled};
             for (size_t kb = 0; kb < NP; ++kb) {
@@ -1917,8 +1983,8 @@ private:
         } else {
             static_cast<void>(y_ref); // a regulator, or y_ref held: each step's reference is the target's output
         }
-        //! Ru's anchor at each move: the target's input for y_ref there (u_t moved by Nᵤ·(y_ref − y_ref[0]), reference_at_move), or the input target set
-        if (follow_target_ && (kHeld || NREF == 0)) {
+        //! Ru's anchor at each move: the target's input for y_ref there (u_t moved by Nᵤ·(y_ref − y_ref[0]), value_at_move), or the input target set
+        if (follow_target_ && (kHeld || NREF == 0) && NDA == 0) {
             for (size_t jm = 0; jm < NC; ++jm) {
                 u_target_[jm] = input_target_of(u_t); // the target's input at every move: no deviation to weigh
             }
@@ -1931,7 +1997,12 @@ private:
                     T du{0};
                     if constexpr (!kHeld && NREF > 0) {
                         for (size_t c = 0; c < NREF; ++c) {
-                            du += target_.target_y_ref(NXE + j, c) * (reference_at_move(y_ref, jm, c) - y_ref[0](c));
+                            du += target_.target_y_ref(NXE + j, c) * (value_at_move([&](size_t k) { return y_ref[k](c); }, jm) - y_ref[0](c));
+                        }
+                    }
+                    if constexpr (NDA > 0) {
+                        for (size_t c = 0; c < NM; ++c) {
+                            du += target_.target_d(NXE + j, ND + c) * value_at_move([&](size_t k) { return (k > 0) ? d_moves(((k - 1) * NM) + c) : T{0}; }, jm);
                         }
                     }
                     u_target_[jm](j) = point_plus_u(u_t(j) + du, j);
@@ -1946,21 +2017,22 @@ private:
     }
 
     /**
-     * @brief Channel @p c of the preview @p y_ref at the planned move @p move, for Ru's anchor there:
-     *        y_ref[move], or with a HoldSteps its mean over the periods Ru weighs that move's input
-     *        (mpc_weighed_periods), which gives the gradient of the sum over them
+     * @brief The previewed signal @p value, a function of the period, at the planned move @p move, for
+     *        Ru's anchor there: its value at that period, or with a HoldSteps its mean over the periods Ru
+     *        weighs that move's input (mpc_weighed_periods), which gives the gradient of the sum over them
      */
-    [[nodiscard]] constexpr T reference_at_move(const Preview& y_ref, size_t move, size_t c) const {
+    template<typename Signal>
+    [[nodiscard]] constexpr T value_at_move(const Signal& value, size_t move) const {
         if constexpr (S.nh > 0) {
             const size_t from = detail::mpc_move_start(art, move);
             const size_t count = detail::mpc_weighed_periods(art, move);
             T            sum{0};
             for (size_t k = from; k < from + count && k < NP; ++k) {
-                sum += y_ref[k](c);
+                sum += value(k);
             }
             return sum / static_cast<T>(count);
         } else {
-            return y_ref[move](c);
+            return value(move);
         }
     }
 
@@ -2024,6 +2096,56 @@ private:
             static_cast<void>(u_t);
         }
         return b;
+    }
+
+    /**
+     * @brief The bounds @p b of the rows that read the state moved by its free response to @p d_moves, the
+     *        moves of a DisturbancePreview: e_{k+1} = A·e_k + B_d·δd_k from e_1 = 0, δd the move of d from
+     *        its value now, simulated on the law's model
+     *
+     * The rows at sample k + 1 are those of the limited outputs and states there, and of the coupled limits
+     * with an output. The terminal set's read the state at NP, and the target under the last d. An end left
+     * out stays past the unbounded sentinel's test.
+     */
+    template<size_t NDA>
+    constexpr void move_bounds(Bounds<NI1, T>& b, const ColVec<NDA, T>& d_moves) const {
+        using R = MpcRows<S>;
+        const auto&      ahead = art.preview;
+        constexpr size_t NR = damp::remove_cvref_t<decltype(ahead)>::NR;
+        const auto       move_row = [&b](size_t row, T sh) {
+            b.lower(row) += sh;
+            b.upper(row) += sh;
+        };
+        ColVec<NXL, T> e{};
+        for (size_t k = 1; k < NP; ++k) {
+            const ColVec<NM, T> dd = mat::segment<NM>(d_moves, (k - 1) * NM);
+            e = ColVec<NXL, T>((ahead.A * e) + (ahead.Bd * dd));
+            if constexpr (NR > 0) {
+                const ColVec<NR, T> sh = ahead.rows * e;
+                for (size_t j = 0; j < NYC; ++j) {
+                    move_row(R::y + (k * NYC) + j, sh(j));
+                }
+                for (size_t j = 0; j < NXC; ++j) {
+                    move_row(R::x + (k * NXC) + j, sh(NYC + j));
+                }
+                for (size_t g = 0; NR > NYC + NXC && g < NCL; ++g) {
+                    move_row(R::coupled + ((k + 1) * NCL) + g, sh(NYC + NXC + g));
+                }
+            }
+        }
+        if constexpr (NT_max > 0) {
+            const ColVec<NM, T> last = mat::segment<NM>(d_moves, NDA - NM);
+            for (size_t row = 0; row < art.n_terminal; ++row) {
+                T sh{0};
+                for (size_t i = 0; i < NXL; ++i) {
+                    sh -= art.G_terminal(row, i) * e(i);
+                }
+                for (size_t c = 0; c < NM; ++c) {
+                    sh += ahead.terminal(row, c) * last(c);
+                }
+                b.upper(R::terminal + row) += sh;
+            }
+        }
     }
 
     /** @brief Row @p row's bounds moved by its state term @p sh, an end its limit leaves out kept the unbounded sentinel. */
