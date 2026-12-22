@@ -7,36 +7,38 @@
 
 /**
  * @file trajectory.hpp
- * @brief Includes every trajectory generator: opt-in, outside `control.hpp`.
+ * @brief Includes every trajectory header, outside `control.hpp`: `damp/motion_pack.hpp` includes it with the robot kinematics.
  *
- * The runtimes and the shared types are in damp::trajectory, the designs and their results in
- * damp::design; TrajectoryState, which the drives of toolbox/actuator.hpp take too, is in damp::.
+ * Each header stands alone, for a build that needs one:
  *
- * Each header also stands alone, for a build that needs one family:
- * - trajectory_types.hpp: the shared types, TrajectoryLimits, TrajectoryState, TrajectoryBoundary, and Jet
- * - profile_trajectory.hpp: Trajectory, the runtime clock over any planned profile, and TrajectoryBank, several axes in together
- * - trapezoidal.hpp, scurve.hpp: minimum-time moves under velocity and acceleration limits, or jerk too
- * - polynomial.hpp: fixed-time polynomials (min_jerk, min_accel, min_snap)
- * - spline.hpp: cubic and quintic splines through waypoints, clamped or periodic
- * - cam.hpp: cam tables, gearing, and the standard rise laws, in a leader's position
- * - joint_path.hpp: a straight tool path, and the joints along a path as both path planners store them
- * - cartesian_move.hpp, topp.hpp: a task-space path under joint limits, slowed as a whole or timed at every point
- * - online_otg.hpp: a moving target followed tick by tick under velocity, acceleration, and jerk limits
- * - input_shaper.hpp: a command shaped to leave a flexible mode at rest
+ * | Header | What it has |
+ * | --- | --- |
+ * | trapezoidal.hpp | `design::trapezoidal`: the least-time move under velocity and acceleration limits |
+ * | scurve.hpp | `design::scurve`: the same, under a jerk limit too |
+ * | polynomial.hpp | `design::min_jerk`, `min_accel`, `min_snap`, and `poly_trajectory`: moves of a given duration |
+ * | spline.hpp | `design::cubic_spline`, `quintic_spline`, and the periodic ones: moves through waypoints |
+ * | cartesian_move.hpp | `design::cartesian_move`: a tool's path under joint limits, slowed as a whole |
+ * | topp.hpp | `design::topp`: a tool's path under joint limits, in the least time |
+ * | trajectory_player.hpp | `Trajectory` plays any of these on a clock, and `TrajectoryBank` plays one per axis |
+ * | jerk_limited_axis.hpp | `JerkLimitedAxis`: an axis that follows a moving target, with nothing planned |
+ * | cam.hpp | `design::cam_profile`, `CamFollower`, and `ElectronicGear`: an axis that follows another |
+ * | input_shaper.hpp | `design::input_shaper`: a command filter that leaves a flexible mode at rest |
+ * | trajectory_types.hpp | `TrajectoryLimits`, `TrajectoryState`, `TrajectoryBoundary`, and `Jet` |
+ * | joint_path.hpp | `LinearPath`, and the joints along a path as the two path planners store them |
  *
- * A planned profile is a design:: value with a `success` flag, made at compile time or at run
- * time; Trajectory plays it with `step(dt)`.
+ * The runtimes and the shared types are in `damp::trajectory`, and the design calls and their results in
+ * `damp::design`. `TrajectoryState` is in `damp::`, since the drives of toolbox/actuator.hpp take it too.
  */
 
-#include "damp/trajectory/cam.hpp"                // IWYU pragma: export
-#include "damp/trajectory/cartesian_move.hpp"     // IWYU pragma: export
-#include "damp/trajectory/input_shaper.hpp"       // IWYU pragma: export
-#include "damp/trajectory/joint_path.hpp"         // IWYU pragma: export
-#include "damp/trajectory/online_otg.hpp"         // IWYU pragma: export
-#include "damp/trajectory/polynomial.hpp"         // IWYU pragma: export
-#include "damp/trajectory/profile_trajectory.hpp" // IWYU pragma: export
-#include "damp/trajectory/scurve.hpp"             // IWYU pragma: export
-#include "damp/trajectory/spline.hpp"             // IWYU pragma: export
-#include "damp/trajectory/topp.hpp"               // IWYU pragma: export
-#include "damp/trajectory/trajectory_types.hpp"   // IWYU pragma: export
-#include "damp/trajectory/trapezoidal.hpp"        // IWYU pragma: export
+#include "damp/trajectory/cam.hpp"               // IWYU pragma: export
+#include "damp/trajectory/cartesian_move.hpp"    // IWYU pragma: export
+#include "damp/trajectory/input_shaper.hpp"      // IWYU pragma: export
+#include "damp/trajectory/jerk_limited_axis.hpp" // IWYU pragma: export
+#include "damp/trajectory/joint_path.hpp"        // IWYU pragma: export
+#include "damp/trajectory/polynomial.hpp"        // IWYU pragma: export
+#include "damp/trajectory/scurve.hpp"            // IWYU pragma: export
+#include "damp/trajectory/spline.hpp"            // IWYU pragma: export
+#include "damp/trajectory/topp.hpp"              // IWYU pragma: export
+#include "damp/trajectory/trajectory_player.hpp" // IWYU pragma: export
+#include "damp/trajectory/trajectory_types.hpp"  // IWYU pragma: export
+#include "damp/trajectory/trapezoidal.hpp"       // IWYU pragma: export

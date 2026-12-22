@@ -7,38 +7,10 @@
 
 /**
  * @file polynomial.hpp
- * @brief Designs polynomial moves of a given duration: minimum acceleration, jerk, or snap, or any odd order.
+ * @brief Designs polynomial moves of a given duration: `design::min_accel`, `min_jerk`, `min_snap`, and `poly_trajectory`.
  *
- * design::poly_trajectory\<Order\> finds the polynomial for a
- * cubic/quintic/septic matching position + derivatives at both endpoints over a
- * fixed duration T. Convenience wrappers:
- * - design::min_accel — cubic (C¹ profile, minimizes integrated acceleration²)
- * - design::min_jerk  — quintic (Flash–Hogan, minimizes integrated jerk²)
- * - design::min_snap  — septic (Mellinger–Kumar, minimizes integrated snap²)
- * - design::poly_rise — same families as unit-parameter rest–rest cam polys (T = 1)
- *
- * Trajectory is the runtime player.
- *
- * @code
- * #include "damp/trajectory/polynomial.hpp"
- * using namespace damp;
- * using namespace damp::trajectory;
- *
- * constexpr auto p = design::min_jerk(0.0, 1.0, 0.5);  // quintic, 0.5 s
- * static_assert(p.success);
- *
- * Trajectory traj{p};
- * while (!traj.done()) {
- *     auto [pos, vel, acc, jerk] = traj.step(dt);
- * }
- * @endcode
- *
- * @see T. Flash & N. Hogan, "The coordination of arm movements: an experimentally
- *      confirmed mathematical model," J. Neurosci. 5(7), 1985 (minimum jerk).
- * @see D. Mellinger & V. Kumar, "Minimum snap trajectory generation and control
- *      for quadrotors," ICRA 2011 (minimum snap).
- * @see L. Biagiotti & C. Melchiorri, "Trajectory Planning for Automatic Machines
- *      and Robots," Springer, 2008, §4 (polynomial boundary-value formulation).
+ * A polynomial move takes the time you give it and has no limits: check its peaks against your axis's. For the
+ * least time under limits, use trapezoidal.hpp or scurve.hpp.
  */
 
 #include "damp/backend.hpp"
@@ -47,27 +19,25 @@
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/trajectory/detail/profile_rules.hpp"
-#include "damp/trajectory/profile_trajectory.hpp" // IWYU pragma: export
-#include "damp/trajectory/trajectory_types.hpp"   // IWYU pragma: export
+#include "damp/trajectory/trajectory_player.hpp" // IWYU pragma: export
+#include "damp/trajectory/trajectory_types.hpp"  // IWYU pragma: export
 
 namespace damp::design {
 
 /**
- * @brief A synthesized polynomial trajectory: the coefficients of
- *        p(t) = Σ cᵢ·tⁱ over t ∈ [0, T], plus the duration.
- *
- * @tparam Order Polynomial order (odd: 3 cubic … 9 nonic, …).
+ * @brief Holds a planned polynomial move, its coefficients and its duration, for a Trajectory to play.
+ * @tparam Order Degree of the polynomial, odd
  * @tparam T     Scalar type
  */
 template<size_t Order, typename T = double>
 struct [[nodiscard]] PolyTrajectoryResult {
 
-    static constexpr size_t NumCoeffs = Order + 1;
+    static constexpr size_t kCoefficients = Order + 1;
 
-    damp::array<T, NumCoeffs> coeffs{};                            ///< c₀ … c_Order (ascending power); a failed design keeps only c₀ = start position
-    T                         duration{T{0}};                      ///< Length of the move [s]
-    bool                      success{false};                      ///< status == DesignStatus::ok
-    DesignStatus              status{DesignStatus::not_converged}; ///< ok, or why the design failed
+    damp::array<T, kCoefficients> coeffs{};                            ///< c₀ … c_Order, by ascending power; a failed design keeps c₀, the start position, alone
+    T                             duration{T{0}};                      ///< Length of the move [s]
+    bool                          success{false};                      ///< status == DesignStatus::ok
+    DesignStatus                  status{DesignStatus::not_converged}; ///< ok, or why the design failed
 
     /** @brief Returns true when the design succeeded. */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -101,26 +71,31 @@ struct [[nodiscard]] PolyTrajectoryResult {
 };
 
 /**
- * @brief Designs a polynomial move of a given duration from the derivatives at its two ends.
+ * @brief Designs the move from each end's position and derivatives, listed in a Jet.
  *
  * Plans a polynomial move of a given duration and any odd order up to 11, from the position and its
  * derivatives at each end. design::min_accel, min_jerk, and min_snap are its moves between rests.
  *
- * Finds @f$ p(t) = \sum c_i t^i @f$ on @f$ t\in[0,T] @f$ in closed form, in the normalized
- * time @f$ u = t/T @f$: the start gives the first D Taylor coefficients, and the rest is @f$ u^D r(u) @f$
- * with r the Taylor series of what is left at @f$ u = 1 @f$ times @f$ u^{-D} @f$. The result is as accurate over
- * a millisecond as over an hour; a duration whose power @f$ T^{-Order} @f$ the scalar cannot hold is
- * DesignStatus::not_converged. Each endpoint supplies @f$ D = (Order+1)/2 @f$ conditions
- * (@f$ p, p', \ldots, p^{(D-1)} @f$) as a Jet of length @p D.
+ * Each end gives (Order + 1)/2 conditions: position and velocity for a cubic (3), the acceleration too for a
+ * quintic (5), the jerk for a septic (7), and the snap for a nonic (9).
  *
- * The end conditions by order:
- * - 3, cubic: p, v
- * - 5, quintic: p, v, a
- * - 7, septic: p, v, a, j
- * - 9, nonic: p, v, a, j, snap
+ * @tparam Order   Degree of the polynomial, odd, at most 11
+ * @param bc_start The position and its derivatives at the start
+ * @param bc_end   The position and its derivatives at the end
+ * @param duration Length of the move [s], > 0
+ * @return The planned move, a @ref PolyTrajectoryResult for a Trajectory to play.
  *
- * @tparam Order Odd polynomial degree (3, 5, 7, 9, …); at most 11
- * @see poly_trajectory(TrajectoryBoundary, …) for the Order ≤ 7 convenience API
+ * @par Errors
+ * - `invalid_parameter`: a duration that is not positive and finite, or a condition that is not finite or that the
+ *   order cannot hold.
+ * - `not_converged`: a duration so short or so long that the scalar cannot hold the coefficients.
+ *
+ * @par Algorithm
+ * Solved in closed form in the normalized time @f$ u = t/T @f$: the start gives the first @f$ D = (Order+1)/2 @f$
+ * Taylor coefficients, and the rest is @f$ u^D r(u) @f$, with r the Taylor series of what is left at
+ * @f$ u = 1 @f$ times @f$ u^{-D} @f$. It is as accurate over a millisecond as over an hour.
+ *
+ * @see "Trajectory Planning for Automatic Machines and Robots" (Biagiotti & Melchiorri, 2008), §4
  */
 template<size_t Order, typename T = double>
 [[nodiscard]] constexpr PolyTrajectoryResult<Order, T> poly_trajectory(
@@ -194,14 +169,14 @@ template<size_t Order, typename T = double>
 }
 
 /**
- * @brief Designs the move from its ends by name, through the jerk.
+ * @brief Designs the move from each end by name, `{.position = …, .velocity = …}`, for an order up to 7.
  *
- * Each end gives the D = (Order + 1)/2 conditions of the order: its position and velocity for a cubic, and the
- * acceleration for a quintic, and the jerk for a septic. One of a higher derivative than that is refused,
- * `invalid_parameter`, as the polynomial cannot hold it. Requires Order ≤ 7 (use the Jet overload for
- * nonic / higher).
+ * What is left out is 0. A derivative the order cannot hold, such as an acceleration on a cubic, is refused.
  *
- * @tparam Order Odd polynomial degree: 3, 5, or 7
+ * @tparam Order   Degree of the polynomial: 3, 5, or 7
+ * @param bc_start The position and its derivatives at the start, through the jerk
+ * @param bc_end   The same at the end
+ * @param duration Length of the move [s], > 0
  */
 template<size_t Order, typename T = double>
 [[nodiscard]] constexpr PolyTrajectoryResult<Order, T> poly_trajectory(
@@ -221,43 +196,100 @@ template<size_t Order, typename T = double>
     return poly_trajectory<Order, T>(bc_start.template as_jet<D>(), bc_end.template as_jet<D>(), duration);
 }
 
-/** @brief Designs the minimum-jerk move (a quintic) between two positions at rest, in a given time (Flash and Hogan). */
+/**
+ * @brief Designs the minimum-jerk move between two positions at rest, in a given time.
+ *
+ * Designs the smoothest move there is in a given time, a quintic with the least integral of the jerk squared:
+ * the velocity and the acceleration are 0 at both ends.
+ *
+ * @code
+ * constexpr auto kMove = design::min_jerk(0.0, 0.2, 0.5); // 0 to 0.2 in 0.5 s
+ * static constinit trajectory::Trajectory move{kMove.as<float>()};
+ * @endcode
+ *
+ * @param from     Start position
+ * @param to       Target position
+ * @param duration Length of the move [s], > 0
+ * @return The planned move, a @ref PolyTrajectoryResult for a Trajectory to play.
+ *
+ * @par Errors
+ * - `invalid_parameter`: a duration that is not positive and finite, or a position that is not finite.
+ * - `not_converged`: a duration so short or so long that the scalar cannot hold the coefficients.
+ *
+ * @see "The coordination of arm movements: an experimentally confirmed mathematical model" (Flash & Hogan, 1985)
+ */
 template<typename T = double>
-[[nodiscard]] constexpr PolyTrajectoryResult<5, T> min_jerk(T p0, T pT, T duration) {
-    return poly_trajectory<5, T>(trajectory::TrajectoryBoundary<T>{p0}, trajectory::TrajectoryBoundary<T>{pT}, duration);
-}
-
-/** @brief Designs the minimum-acceleration move (a cubic) between two positions at rest, in a given time. */
-template<typename T = double>
-[[nodiscard]] constexpr PolyTrajectoryResult<3, T> min_accel(T p0, T pT, T duration) {
-    return poly_trajectory<3, T>(trajectory::TrajectoryBoundary<T>{p0}, trajectory::TrajectoryBoundary<T>{pT}, duration);
-}
-
-/** @brief Designs the minimum-snap move (a septic) between two positions at rest, in a given time (Mellinger and Kumar). */
-template<typename T = double>
-[[nodiscard]] constexpr PolyTrajectoryResult<7, T> min_snap(T p0, T pT, T duration) {
-    return poly_trajectory<7, T>(trajectory::TrajectoryBoundary<T>{p0}, trajectory::TrajectoryBoundary<T>{pT}, duration);
+[[nodiscard]] constexpr PolyTrajectoryResult<5, T> min_jerk(T from, T to, T duration) {
+    return poly_trajectory<5, T>(trajectory::TrajectoryBoundary<T>{from}, trajectory::TrajectoryBoundary<T>{to}, duration);
 }
 
 /**
- * @brief Designs a polynomial rise of a given height over a parameter from 0 to 1, for a cam or a shape of your own.
+ * @brief Designs the minimum-acceleration move between two positions at rest, in a given time.
  *
- * Designs a polynomial rise from 0 to a height as its parameter goes from 0 to 1, at rest at both ends, for a
- * cam or a shape of your own.
+ * Designs a cubic with the least integral of the acceleration squared, which makes the least heat in a motor that drives an inertia.
+ * Its acceleration steps at both ends.
  *
- * Zero end derivatives through order @f$ D-1 = (Order-1)/2 @f$, duration @f$ T=1 @f$.
- * Returns coefficients of @f$ s(u)=\sum c_i u^i @f$. Evaluate with
- * @ref PolyTrajectoryResult::eval_jet (full jet, including snap for nonic) or
- * @ref PolyTrajectoryResult::eval (truncated to TrajectoryState).
+ * @code
+ * constexpr auto kMove = design::min_accel(0.0, 0.2, 0.5); // 0 to 0.2 in 0.5 s
+ * static constinit trajectory::Trajectory move{kMove.as<float>()};
+ * @endcode
  *
- * The orders by their names as cam laws, and the closed forms that evaluate them:
- * - 3, cubic (Hermite rest-rest): trajectory::cubic_rise
- * - 5, quintic (3-4-5): trajectory::quintic_rise
- * - 7, septic (4-5-6-7): trajectory::septic_rise
- * - 9, nonic (5-6-7-8-9): this function and `eval_jet`
+ * @param from     Start position
+ * @param to       Target position
+ * @param duration Length of the move [s], > 0
+ * @return The planned move, a @ref PolyTrajectoryResult for a Trajectory to play.
  *
- * @tparam Order Odd degree (3…9 typical; same limit as @ref poly_trajectory)
- * @param h      Rise height; default 1
+ * @par Errors
+ * - `invalid_parameter`: a duration that is not positive and finite, or a position that is not finite.
+ * - `not_converged`: a duration so short or so long that the scalar cannot hold the coefficients.
+ */
+template<typename T = double>
+[[nodiscard]] constexpr PolyTrajectoryResult<3, T> min_accel(T from, T to, T duration) {
+    return poly_trajectory<3, T>(trajectory::TrajectoryBoundary<T>{from}, trajectory::TrajectoryBoundary<T>{to}, duration);
+}
+
+/**
+ * @brief Designs the minimum-snap move between two positions at rest, in a given time.
+ *
+ * Designs a septic with the least integral of the snap squared, whose jerk is 0 at both ends too: a multirotor's
+ * torque follows the snap of its position.
+ *
+ * @code
+ * constexpr auto kMove = design::min_snap(0.0, 0.2, 0.5); // 0 to 0.2 in 0.5 s
+ * static constinit trajectory::Trajectory move{kMove.as<float>()};
+ * @endcode
+ *
+ * @param from     Start position
+ * @param to       Target position
+ * @param duration Length of the move [s], > 0
+ * @return The planned move, a @ref PolyTrajectoryResult for a Trajectory to play.
+ *
+ * @par Errors
+ * - `invalid_parameter`: a duration that is not positive and finite, or a position that is not finite.
+ * - `not_converged`: a duration so short or so long that the scalar cannot hold the coefficients.
+ *
+ * @see "Minimum snap trajectory generation and control for quadrotors" (Mellinger & Kumar, 2011)
+ */
+template<typename T = double>
+[[nodiscard]] constexpr PolyTrajectoryResult<7, T> min_snap(T from, T to, T duration) {
+    return poly_trajectory<7, T>(trajectory::TrajectoryBoundary<T>{from}, trajectory::TrajectoryBoundary<T>{to}, duration);
+}
+
+/**
+ * @brief Designs the rise from 0 to a height, as its parameter goes from 0 to 1.
+ *
+ * Designs a polynomial rise for a cam or a shape of your own, with every derivative the order holds at 0 at
+ * both ends. Read it with `eval_jet`, or sample it into a cam table with design::sample_rise_law.
+ *
+ * The orders 3, 5, and 7 have closed forms, trajectory::cubic_rise, quintic_rise (3-4-5), and septic_rise
+ * (4-5-6-7), which need no coefficients.
+ *
+ * @tparam Order Degree of the polynomial, odd, at most 11
+ * @param h      Height of the rise (default 1)
+ * @return The rise, a @ref PolyTrajectoryResult of duration 1.
+ *
+ * @par Errors
+ * - `invalid_parameter`: a height that is not finite.
  */
 template<size_t Order, typename T = double>
 [[nodiscard]] constexpr PolyTrajectoryResult<Order, T> poly_rise(T h = T{1}) {

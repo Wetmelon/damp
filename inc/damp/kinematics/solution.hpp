@@ -9,9 +9,10 @@
  * @file solution.hpp
  * @brief Defines what a kinematic solve returns: its values, and whether they answer it.
  *
- * Every inverse in damp/kinematics/ returns a JointSolution, and every forward map that can fail a
- * Solution of a point or a Pose. It is also what your own inverse kinematics returns:
+ * Every inverse returns a JointSolution, and every forward map that can fail a Solution. Test it before you command
+ * the joints: `if (const auto q = arm.inverse(target, seed)) { drive(q.values); }`.
  *
+ * An inverse kinematics of your own, for a path planner, returns one too:
  * @code
  * const auto ik = [](const Vec3<double>& p) -> kinematics::JointSolution<2> {
  *     return {.values = {p[0] + p[1], p[0] - p[1]}, .status = kinematics::SolutionStatus::ok};

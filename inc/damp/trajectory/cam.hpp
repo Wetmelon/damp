@@ -7,48 +7,27 @@
 
 /**
  * @file cam.hpp
- * @brief Follows a leader axis through a cam table or a gear ratio.
+ * @brief Couples an axis to another: a cam table (`design::cam_profile`, `CamFollower`), a gear ratio (`ElectronicGear`), and the standard rises.
  *
- * Industrial motion coupling (PLCopen TC2 Part 5 style): a follower axis tracks a
- * function of a leader *position* (real or virtual), not of time. Packaging,
- * flying shear, indexing, and press transfer use this primitive after
- * point-to-point moves.
+ * A cam follower tracks a function of the leader's position, not of time, as in packaging machines, flying shears,
+ * and indexing tables. The leader is another axis, real or virtual, and may run backward.
  *
- * Pipeline:
- * @code
- *   leader θ, θ̇, θ̈  →  CamFollower  →  follower q, q̇, q̈  →  Cascade / outer law FF
- * @endcode
+ * To build a cam table, choose the waypoints of one cycle and join them with design::periodic_cubic_spline or
+ * design::periodic_quintic_spline, so that nothing steps where the cycle repeats. design::cam_profile makes the
+ * spline a cam. The rises (`cycloidal_rise`, `modified_sine_rise`, and the rest) are the textbook laws from one
+ * dwell to the next, and design::sample_rise_law samples one into waypoints:
  *
- * The cam table is a design::SplineResult over one cycle of leader
- * parameter, its first knot to its last, usually synthesized with design::periodic_spline
- * so derivatives wrap C² (cubic) or C⁴ (quintic) across the cycle boundary.
- * Evaluation uses true modulo (leaders may run backward).
+ * | Rise | Peak acceleration, for a unit rise | Where it meets a dwell |
+ * | --- | --- | --- |
+ * | `cubic_rise` | 6 | the acceleration steps |
+ * | `quintic_rise` (3-4-5) | 5.77 | the jerk steps |
+ * | `septic_rise` (4-5-6-7) | 7.51 | the jerk is continuous |
+ * | `cycloidal_rise` | 6.28 | the jerk steps |
+ * | `modified_sine_rise` | 5.53 | the jerk steps |
+ * | `modified_trapezoid_rise` | 4.89 | the jerk steps |
  *
- * Electronic gearing is the linear special case @f$ q = r\cdot \theta + \phi @f$.
- *
- * The rise laws (cycloidal_rise, modified_sine_rise, …) are closed forms evaluated at one u,
- * not design solvers; design::sample_rise_law samples one into knots. Polynomial rest–rest coeffs also come from
- * design::poly_rise (unit-parameter BVP); sample into knots, then
- * design::periodic_spline + design::cam_profile for a table cam.
- *
- * Example: a closed rise–return table (gearing, an open map, is ElectronicGear)
- * @code
- * #include "damp/trajectory/cam.hpp"
- * using namespace damp;
- * using namespace damp::trajectory;
- *
- * constexpr damp::array<double, 5> th_knots{0.0, 0.25, 0.5, 0.75, 1.0};
- * constexpr damp::array<double, 5> q_vals{0.0, 0.5, 1.0, 0.5, 0.0}; // p₀ = p_end
- * constexpr auto cam = design::cam_profile(design::periodic_cubic_spline(th_knots, q_vals));
- * static_assert(cam.success);
- * CamFollower follower{cam};
- * auto out = follower.follow(0.5, 1.0, 0.0); // q = 1 at the top of the rise
- * @endcode
- *
- * @see design::periodic_spline
  * @see "Cam Design and Manufacturing Handbook" (Norton, 2nd ed., 2009)
- * @see Biagiotti & Melchiorri, "Trajectory Planning…", Springer 2008, §7
- * @see PLCopen TC2 Part 5 — Homing and Camming
+ * @see "Trajectory Planning for Automatic Machines and Robots" (Biagiotti & Melchiorri, 2008), §7
  */
 
 #include "damp/backend.hpp"
@@ -61,15 +40,14 @@
 namespace damp::design {
 
 /**
- * @brief Holds a follower position as a function of the leader over one cycle.
+ * @brief Holds a cam table, the follower's position as a function of the leader's over one cycle.
  *
- * Holds a spline over leader knots (typically @ref periodic_spline); the cycle L is the
- * spline's span, from its first knot, which need not be 0: a table in degrees may run from 90 to 450. A dwell is a run of equal knot values.
- * @ref eval returns the derivatives with respect to the leader parameter,
- * @f$ f, f', f'' @f$ and @f$ f^{(3)} @f$, as a Jet.
+ * The cycle is the spline's span and need not start at 0: a table in degrees may run from 90 to 450. A dwell is a
+ * run of equal waypoints. `eval` gives the derivatives in the leader's position, and CamFollower turns them into
+ * derivatives in time.
  *
- * @tparam NPts  Waypoints on the cycle (≥ 2; closed cams use p₀ = p_end)
- * @tparam Order 3 (cubic) or 5 (quintic)
+ * @tparam NPts  Number of waypoints (≥ 2)
+ * @tparam Order Degree of the spline: 3 or 5
  * @tparam T     Scalar type
  */
 template<size_t NPts, size_t Order, typename T = double>
@@ -100,13 +78,25 @@ struct [[nodiscard]] CamProfileResult {
 };
 
 /**
- * @brief Designs a cam table from a spline, whose span is the cycle.
+ * @brief Designs the cam table from a spline over the leader's position.
  *
- * @param sp Spline over leader parameter (prefer @ref periodic_spline)
+ * Designs a cam table, a follower's position over one cycle of its leader, for CamFollower to run.
+ *
+ * @code
+ * // The leader's turns, and the follower's position there: up, and back
+ * constexpr damp::array kTurns{0.0, 0.25, 0.5, 0.75, 1.0};
+ * constexpr damp::array kLift{0.0, 0.5, 1.0, 0.5, 0.0};
+ * constexpr auto kCam = design::cam_profile(design::periodic_cubic_spline(kTurns, kLift));
+ *
+ * static constinit trajectory::CamFollower follower{kCam.as<float>()};
+ * const auto ref = follower.follow(turns, turns_per_second); // each tick
+ * @endcode
+ *
+ * @param sp The spline, whose span is the cycle: a periodic one, or the follower steps in acceleration each cycle
  * @return The cam table, a @ref CamProfileResult for a CamFollower to run.
  *
  * @par Errors
- * A failed spline's status, as it is. The cam then holds the spline's first knot.
+ * A failed spline's status, as it is. The cam then holds the spline's first waypoint.
  */
 template<size_t NPts, size_t Order, typename T>
 [[nodiscard]] constexpr CamProfileResult<NPts, Order, T> cam_profile(const SplineResult<NPts, Order, T>& sp) {
@@ -125,17 +115,17 @@ struct RiseSamples {
 };
 
 /**
- * @brief Samples a rise law onto the knots of a spline, for a cam table.
+ * @brief Samples one rise over a stretch of the leader's travel.
  *
- * Samples a rise law into the knots of a spline, to build a cam table from the standard rises.
+ * Samples a standard rise, or a law of your own, into waypoints for a cam's spline. Join several of them, with
+ * dwells between, for a whole cycle.
  *
- * Fills leader-parameter knots and follower positions for a single rise of height
- * @p h, then the caller can compose multi-segment cams or close a cycle with dwells.
- *
- * @tparam NPts Number of knots
- * @tparam Law  Callable (T u, T h) -> trajectory::Jet, u in [0, 1] (a rise law, trajectory::cycloidal_rise)
- * @return      @ref RiseSamples, which a spline takes; all zero, which a spline refuses, for a
- *              rise length that is not positive and finite
+ * @tparam NPts Number of waypoints (≥ 2)
+ * @tparam Law  The type of @p law, deduced
+ * @param law         The rise, called as `law(u, h)` with u from 0 to 1, returning a trajectory::Jet: a lambda that calls trajectory::cycloidal_rise, say
+ * @param rise_length The leader's travel over the rise, > 0
+ * @param h           Height of the rise (default 1)
+ * @return The waypoints, a @ref RiseSamples: all 0, which a spline refuses, for a rise length that is not positive and finite.
  */
 template<size_t NPts, typename T, typename Law>
 [[nodiscard]] constexpr RiseSamples<NPts, T> sample_rise_law(
@@ -158,16 +148,23 @@ template<size_t NPts, typename T, typename Law>
 namespace damp::trajectory {
 
 /**
- * @brief Follows a leader at a fixed ratio and phase, q = r·θ + φ (PLCopen MC_GearIn).
+ * @brief Follows a leader at a fixed ratio and phase, as PLCopen's MC_GearIn does.
  *
- * Optional follower affine: @f$ q_{\mathrm{out}} = k_q\cdot q + o_q @f$.
+ * The follower's position is `follower_scale·(ratio·θ + phase) + follower_offset`, with θ the leader's.
+ *
+ * @code
+ * constexpr trajectory::ElectronicGear kGear{.ratio = 2.5};
+ * const auto ref = kGear.follow(theta, theta_rate); // each tick
+ * @endcode
+ *
+ * @tparam T Scalar type
  */
 template<typename T = double>
 struct ElectronicGear {
-    T ratio{T{1}};           ///< Leader→follower slope r
-    T phase{T{0}};           ///< Additive phase φ on leader side: r·θ + φ
-    T follower_scale{T{1}};  ///< Post-scale k_q
-    T follower_offset{T{0}}; ///< Post-offset o_q
+    T ratio{T{1}};           ///< Follower travel per leader travel
+    T phase{T{0}};           ///< Added to ratio·θ
+    T follower_scale{T{1}};  ///< Scales the result
+    T follower_offset{T{0}}; ///< Added to the result
 
     /** @brief Returns the follower position and its derivatives in the leader. */
     [[nodiscard]] constexpr Jet<4, T> eval(T theta) const {
@@ -180,12 +177,10 @@ struct ElectronicGear {
     /**
      * @brief Returns the follower's command from the leader's position, velocity, and acceleration.
      *
-     * @f$ q = k_q(r\theta + \varphi) + o_q,\ \dot q = k_q r\dot\theta,\ \ddot q = k_q r\ddot\theta @f$.
-     *
      * @param theta     Leader position θ
      * @param theta_vel Leader velocity θ̇
      * @param theta_acc Leader acceleration θ̈ (default 0)
-     * @return Follower position / velocity / acceleration (jerk 0)
+     * @return The follower's position, velocity, and acceleration, its jerk 0
      */
     [[nodiscard]] constexpr TrajectoryState<T> follow(T theta, T theta_vel, T theta_acc = T{0}) const {
         const Jet<4, T> f = eval(theta);
@@ -199,19 +194,15 @@ struct ElectronicGear {
     }
 };
 
-// -----------------------------------------------------------------------------
-// Classic unit rise motion laws (Norton / Biagiotti) — u ∈ [0, 1] → s ∈ [0, h]
-// Derivatives below are d/du, d²/du², d³/du³ (parameter derivatives).
-// -----------------------------------------------------------------------------
+// ---- the standard rises: s from 0 to h as u goes from 0 to 1, with its derivatives in u -----
 
 /**
- * @brief Returns a cycloidal rise of height h at the leader fraction u, from 0 to 1.
+ * @brief Returns a cycloidal rise, whose acceleration is one period of a sine.
  *
- * @f$ s = h\bigl(u - \sin(2\pi u)/(2\pi)\bigr),\quad
- *     s' = h\bigl(1 - \cos(2\pi u)\bigr),\quad
- *     s'' = 2\pi h\sin(2\pi u) @f$
+ * @f$ s = h\bigl(u - \sin(2\pi u)/(2\pi)\bigr) @f$. Its acceleration is 0 at both ends.
  *
- * Outside [0,1]: clamps to endpoints with zero derivatives.
+ * @param u Fraction of the rise, held to [0, 1], where the derivatives are 0 outside
+ * @param h Height of the rise (default 1)
  */
 template<typename T>
 [[nodiscard]] constexpr Jet<4, T> cycloidal_rise(T u, T h = T{1}) {
@@ -234,12 +225,12 @@ template<typename T>
 }
 
 /**
- * @brief Returns a cubic rise, whose acceleration jumps where it meets a dwell.
+ * @brief Returns a cubic rise, whose acceleration steps where it meets a dwell.
  *
- * @f$ s/h = 3u^2 - 2u^3,\quad s'/h = 6u(1-u),\quad s''/h = 6(1-2u) @f$
+ * @f$ s = h(3u^2 - 2u^3) @f$. Use quintic_rise next to a dwell. design::poly_rise with Order 3 gives its coefficients.
  *
- * Lowest-order rest–rest poly. Prefer @ref quintic_rise when C² into dwells matters.
- * Coefficient form: design::poly_rise with Order 3.
+ * @param u Fraction of the rise, held to [0, 1], where the derivatives are 0 outside
+ * @param h Height of the rise (default 1)
  */
 template<typename T>
 [[nodiscard]] constexpr Jet<4, T> cubic_rise(T u, T h = T{1}) {
@@ -261,15 +252,12 @@ template<typename T>
 }
 
 /**
- * @brief Returns a quintic rise, whose acceleration is 0 at its ends.
+ * @brief Returns a quintic rise, whose acceleration is 0 at its ends (the 3-4-5 polynomial).
  *
- * @f$ s/h = 10u^3 - 15u^4 + 6u^5 @f$
+ * @f$ s = h(10u^3 - 15u^4 + 6u^5) @f$, the minimum-jerk move. design::poly_rise with Order 5 gives its coefficients.
  *
- * Same polynomial as the classic industrial “3-4-5” cam law and the Flash–Hogan
- * minimum-jerk rest–rest move. Evaluated with shared @f$ u^2,(1-u)^2 @f$ factors.
- *
- * @note Industry synonym: 3-4-5 polynomial.
- * @see design::poly_rise with Order 5 for the coefficient vector (same BVP).
+ * @param u Fraction of the rise, held to [0, 1], where the derivatives are 0 outside
+ * @param h Height of the rise (default 1)
  */
 template<typename T>
 [[nodiscard]] constexpr Jet<4, T> quintic_rise(T u, T h = T{1}) {
@@ -296,16 +284,13 @@ template<typename T>
 }
 
 /**
- * @brief Returns a septic rise, whose acceleration and jerk are 0 at its ends.
+ * @brief Returns a septic rise, whose acceleration and jerk are 0 at its ends (the 4-5-6-7 polynomial).
  *
- * @f$ s/h = 35u^4 - 84u^5 + 70u^6 - 20u^7 @f$
+ * @f$ s = h(35u^4 - 84u^5 + 70u^6 - 20u^7) @f$, the smoothest of the rises, with the highest peak acceleration.
+ * design::poly_rise with Order 7 gives its coefficients.
  *
- * Factored form for joint @f$ s,s',s'' @f$:
- * @f$ s'/h = 140 u^3 (1-u)^3 @f$, @f$ s''/h = 420 u^2 (1-u)^2 (1-2u) @f$,
- * @f$ s'''/h = 840 w (1-5w) @f$ with @f$ w = u(1-u) @f$.
- *
- * @note Industry synonym: 4-5-6-7 polynomial. Degree 9 would be @c nonic_rise.
- * @see design::poly_rise with Order 7 for the coefficient vector (same BVP).
+ * @param u Fraction of the rise, held to [0, 1], where the derivatives are 0 outside
+ * @param h Height of the rise (default 1)
  */
 template<typename T>
 [[nodiscard]] constexpr Jet<4, T> septic_rise(T u, T h = T{1}) {
@@ -332,9 +317,15 @@ template<typename T>
 }
 
 /**
- * @brief Returns a modified-sine rise, which has a low peak velocity and torque (Norton).
+ * @brief Returns a modified-sine rise, whose low peak velocity suits a heavy follower.
  *
- * Piecewise over @f$ u\in[0,1/8],[1/8,7/8],[7/8,1] @f$ with continuous velocity.
+ * A sine of a high frequency at each end, joined by one of a low frequency between, over
+ * @f$ u\in[0,\tfrac18],[\tfrac18,\tfrac78],[\tfrac78,1] @f$.
+ *
+ * @see "Cam Design and Manufacturing Handbook" (Norton, 2nd ed., 2009)
+ *
+ * @param u Fraction of the rise, held to [0, 1], where the derivatives are 0 outside
+ * @param h Height of the rise (default 1)
  */
 template<typename T>
 [[nodiscard]] constexpr Jet<4, T> modified_sine_rise(T u, T h = T{1}) {
@@ -448,22 +439,23 @@ template<typename T>
  * @ingroup trajectory
  * @brief Follows a leader through a cam table.
  *
- * Applies leader phase/scale and follower offset/scale, then the chain rule so the
- * returned TrajectoryState is in time (follower position and its time
- * derivatives for feedforward):
+ * `follow(theta, theta_vel)` returns the follower's position, velocity, and acceleration in time, for the law's
+ * reference and its feedforward. `set_leader_map(α, φ)` shifts and scales the leader, and
+ * `set_follower_map(k, o)` the follower, so one table serves several stations:
  * @f[
- *   q = k_q f(\alpha \theta + \phi) + o_q,\quad
- *   \dot q = k_q f' \alpha \dot\theta,\quad
- *   \ddot q = k_q\bigl(f''(\alpha\dot\theta)^2 + f'\alpha\ddot\theta\bigr).
+ *   q = k\, f(\alpha \theta + \varphi) + o,\quad
+ *   \dot q = k f' \alpha \dot\theta,\quad
+ *   \ddot q = k\bigl(f''(\alpha\dot\theta)^2 + f'\alpha\ddot\theta\bigr).
  * @f]
  *
- * @tparam NPts  Cam knots
- * @tparam Order Spline order
+ * @tparam NPts  Number of waypoints
+ * @tparam Order Degree of the spline
  * @tparam T     Scalar type
  */
 template<size_t NPts, size_t Order, typename T = float>
 class CamFollower {
 public:
+    /** @brief Constructs a follower with no cam, which is not valid() until it is assigned one. */
     constexpr CamFollower() = default;
 
     /** @brief Constructs a follower of a cam table. A failed one does not compile under constant evaluation; at run time the follower holds its first knot. */
@@ -496,7 +488,7 @@ public:
      * @param theta       Leader position θ
      * @param theta_vel   Leader velocity θ̇
      * @param theta_acc   Leader acceleration θ̈ (default 0)
-     * @return Follower position / velocity / acceleration (time derivatives); jerk 0, which would need the leader's
+     * @return The follower's position, velocity, and acceleration in time, its jerk 0, which would need the leader's
      */
     [[nodiscard]] constexpr TrajectoryState<T> follow(T theta, T theta_vel, T theta_acc = T{0}) const {
         const Jet<4, T> f = cam_.eval((leader_scale_ * theta) + leader_phase_); // in the leader parameter

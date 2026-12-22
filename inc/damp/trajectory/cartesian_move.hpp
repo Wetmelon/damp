@@ -7,36 +7,20 @@
 
 /**
  * @file cartesian_move.hpp
- * @brief Path-preserving task-space ("Cartesian" / "LIN") move: every joint runs from one shared
- *        path clock, so the tool follows the commanded path, and the whole move is slowed until
- *        no joint exceeds its limits.
+ * @brief Plans a tool's move along a path under joint limits, slowed as a whole: `design::cartesian_move`.
  *
- * The contrast with TrajectoryBank (joint-space PTP / "MoveJ"): the bank plans each axis
- * independently and only syncs their *durations*, so the tool traces whatever curve interpolating
- * the joints produces. design::cartesian_move keeps the path: one scalar profile `s(t)` along the
- * path's length runs the joints `qᵢ(s)` of the inverse kinematics, and re-timing `s(t)` only
- * changes the speed along the path.
- *
- * @code
- * const trajectory::LinearPath path{{0.5, -0.2, 0.25}, {0.3, 0.35, 0.3}};
- * const auto ik = [&](const Vec3<double>& p) { return arm.inverse(Pose<double>{.orientation = tool, .translation = Translation3<double>(p)}, seed); };
- *
- * trajectory::Trajectory move{design::cartesian_move<128>(path, ik, path.length(), feed, joint_limits)};
- * const auto joints = move.step(dt); // a TrajectoryState for each joint
- * @endcode
- *
- * @see scurve.hpp (the scalar `s(t)`), profile_trajectory.hpp (Trajectory, which plays the move)
- * @see topp.hpp for the time-optimal re-timing, every point of the path at a limit
+ * TrajectoryBank moves each joint on its own, and the tool goes where that takes it. This keeps the tool on the path.
+ * topp.hpp does too, in less time.
  */
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
-#include "damp/trajectory/joint_path.hpp"         // IWYU pragma: export
-#include "damp/trajectory/profile_trajectory.hpp" // IWYU pragma: export
+#include "damp/trajectory/joint_path.hpp" // IWYU pragma: export
 #include "damp/trajectory/scurve.hpp"
-#include "damp/trajectory/trajectory_types.hpp" // IWYU pragma: export
+#include "damp/trajectory/trajectory_player.hpp" // IWYU pragma: export
+#include "damp/trajectory/trajectory_types.hpp"  // IWYU pragma: export
 
 namespace damp::design {
 
@@ -74,7 +58,7 @@ struct [[nodiscard]] CartesianMoveResult {
     }
 
     /** @brief Returns each joint's position, velocity, and acceleration at time t; a failed move holds the path's start. */
-    [[nodiscard]] constexpr damp::array<TrajectoryState<T>, NJoints> eval(T t) const { return success ? joints.eval(path(t)) : joints.held_at_start(); }
+    [[nodiscard]] constexpr damp::array<TrajectoryState<T>, NJoints> eval(T t) const { return success ? joints.eval(path(t)) : detail::held_at_start(joints); }
 
     /** @brief Converts the move to another scalar type. */
     template<typename U>
@@ -108,7 +92,7 @@ constexpr void add_limit_use(
     const T v1 = damp::max(damp::max(from.velocity, to.velocity), T{0});
     const T a0 = damp::min(from.acceleration, to.acceleration);
     const T a1 = damp::max(from.acceleration, to.acceleration);
-    for (size_t k = joints.cell_at(damp::max(from.position, T{0})); k <= joints.cell_at(damp::max(to.position, T{0})); ++k) {
+    for (size_t k = detail::path_cell(joints, damp::max(from.position, T{0})); k <= detail::path_cell(joints, damp::max(to.position, T{0})); ++k) {
         for (size_t j = 0; j < NJoints; ++j) {
             const CellSlope<T> slope = cell_slope(joints, k, j);
             const T            c0 = damp::min(joints.curvature[k][j], joints.curvature[k + 1][j]);
@@ -127,7 +111,7 @@ constexpr void add_limit_use(
 
 /**
  * @ingroup trajectory
- * @brief Plans a tool move along a path under joint limits, slowed as a whole until every joint keeps its own.
+ * @brief Designs the move, with an S-curve along the path that is slowed as a whole.
  *
  * Plans a tool's move along a path through your inverse kinematics, slowed until every joint is within its limits.
  *
@@ -138,9 +122,13 @@ constexpr void add_limit_use(
  * sets the pace: a line close to a singularity crawls all the way, which design::topp does not.
  *
  * @code
- * constexpr auto kMove = design::cartesian_move<64>(path, ik, path.length(), feed, joint_limits);
- * static_assert(kMove.success);
- * Trajectory move{kMove.as<float>()};
+ * const auto ik = [&](const Vec3<double>& p) {
+ *     return arm.inverse({.orientation = tool, .translation = Translation3<double>(p)}, seed);
+ * };
+ * const trajectory::LinearPath path{{0.5, -0.2, 0.25}, {0.3, 0.35, 0.3}};
+ *
+ * trajectory::Trajectory move{design::cartesian_move<64>(path, ik, path.length(), feed, joint_limits)};
+ * const auto joints = move.step(dt); // each tick: a TrajectoryState for each joint
  * @endcode
  *
  * @par Algorithm
@@ -197,7 +185,7 @@ template<size_t NGrid, size_t NJoints, typename PathFn, typename IkFn, typename 
         const size_t pieces = 1 + static_cast<size_t>(static_cast<T>(NGrid) * damp::min(phase.duration / move.nominal.duration, T{1}));
         for (size_t n = 1; n <= pieces; ++n) {
             const bool               last = (i + 1 == move.nominal.count) && n == pieces;
-            const T                  t = phase.t0 + (phase.duration * static_cast<T>(n) / static_cast<T>(pieces));
+            const T                  t = phase.start_time + (phase.duration * static_cast<T>(n) / static_cast<T>(pieces));
             const TrajectoryState<T> to = move.nominal.eval(last ? move.nominal.duration : t);
             detail::add_limit_use(use, move.joints, joint_limits, from, to);
             from = to;

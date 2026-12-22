@@ -6,30 +6,11 @@
 #pragma once
 
 /**
- * @file online_otg.hpp
- * @brief Online trajectory generation: one axis's velocity follows a target that moves tick by
- *        tick, under its velocity, acceleration, and jerk limits.
+ * @file jerk_limited_axis.hpp
+ * @brief Follows a moving velocity target online, under velocity, acceleration, and jerk limits: `JerkLimitedAxis`.
  *
- * The streaming counterpart of scurve.hpp: no endpoint and no duration, only the next target. Each
- * tick takes one jerk from the axis's one state, so several requesters (an operator, a virtual
- * wall, a fault ramp) share it and none winds up an integrator of its own:
- *
- * - JerkLimitedAxis::step follows a target velocity, in proportion to the distance to it;
- * - JerkLimitedAxis::step_acceleration takes the acceleration of your own generator, and still lands on the target;
- * - JerkLimitedAxis::step_jerk takes a jerk as it is.
- *
- * The first two take override jerks too: the one that leaves the axis slowest wins over the target.
- *
- * It is kinematics alone, no mass and no force: friction and dead-zone inverses
- * (damp/toolbox/conditioning.hpp) go after it.
- *
- * @code
- * JerkLimitedAxis axis{{.max_velocity = 1.0F, .max_acceleration = 2.0F, .max_deceleration = 4.0F, .max_jerk = 20.0F}, 1e-3F, {.wc = 5.0F}};
- * const float v = axis.step(stick); // every 1 ms
- * @endcode
- *
- * @see "On-Line Trajectory Generation in Robotic Systems" (Kröger, 2010)
- * @see "Process Control Systems" (Shinskey, 1996), selector and override control
+ * Use it where the move is not known ahead: a joystick, a line speed, or the output of a planner of your own. A move
+ * with a known end is planned instead, by scurve.hpp.
  */
 
 #include "damp/backend.hpp"
@@ -42,8 +23,8 @@ namespace damp::trajectory {
 /** @brief Holds an online axis's velocity and acceleration. */
 template<typename T = float>
 struct AxisState {
-    T velocity{T{0}};     ///< [LU/s]
-    T acceleration{T{0}}; ///< [LU/s²]
+    T velocity{T{0}};     ///< Velocity [LU/s]
+    T acceleration{T{0}}; ///< Acceleration [LU/s²]
 };
 
 /**
@@ -71,23 +52,41 @@ struct AxisGains {
  * @ingroup trajectory
  * @brief Follows a moving velocity target on one axis, under velocity, acceleration, and jerk limits.
  *
- * On every tick the acceleration moves by at most max_jerk·Ts and the velocity by the
- * acceleration times Ts, exactly. The axis stops on its target, and on ±max_velocity, without
- * passing it wherever the limits leave the room.
+ * @code
+ * constexpr trajectory::TrajectoryLimits<float> kLimits{.max_velocity = 1.0f, .max_acceleration = 2.0f, .max_deceleration = 4.0f, .max_jerk = 20.0f};
+ * static constinit trajectory::JerkLimitedAxis axis{kLimits, 1e-3f, {.wc = 5.0f}};
+ * const float v = axis.step(stick); // every 1 ms: the velocity to command
+ * @endcode
  *
- * max_acceleration holds where the axis speeds up and max_deceleration where it slows down, in
- * either direction. A reversal slows down at max_deceleration and unloads it in time to leave zero
- * at no more than max_acceleration.
+ * There are three ticks, and one per period moves the axis:
  *
- * An axis outside a limit (the limit was lowered, or reset put it there) comes back under it at
- * max_jerk: the jerk limit always holds.
+ * | Tick | What it follows |
+ * | --- | --- |
+ * | `step(target)` | a target velocity, in proportion to the distance to it |
+ * | `step_acceleration(a, target)` | the acceleration of a generator of your own, and still lands on the target |
+ * | `step_jerk(j)` | a jerk, as it is |
+ *
+ * The first two also take override jerks, from a virtual wall, a tip-over guard, or a fault ramp: the one that
+ * leaves the axis slowest wins over the target. All of them share the axis's one state, so none winds up.
+ *
+ * The axis stops on its target, and on ±max_velocity, without passing it wherever the limits leave the room.
+ * `max_acceleration` holds where it speeds up and `max_deceleration` where it slows down, in either direction. An
+ * axis outside a limit, which was lowered or which reset() put it past, comes back under it at `max_jerk`.
+ *
+ * It is kinematics alone, with no mass and no force: a friction or a dead-zone inverse (toolbox/conditioning.hpp)
+ * goes after it.
  *
  * @tparam T Scalar type
+ *
+ * @see "On-Line Trajectory Generation in Robotic Systems" (Kröger, 2010)
+ * @see "Process Control Systems" (Shinskey, 1996), selector and override control
  */
 template<typename T = float>
 class JerkLimitedAxis {
 public:
     using value_type = T; ///< Scalar type
+
+    // ---- construction -------------------------------------------------------------------
 
     /**
      * @brief Constructs an axis at rest, stepped every Ts.
@@ -120,6 +119,8 @@ public:
     /** @brief Returns the gains in use. */
     [[nodiscard]] constexpr const AxisGains<T>& gains() const { return gains_; }
 
+    // ---- limits and gains ---------------------------------------------------------------
+
     /** @brief Replaces the limits, false with nothing changed where one is not positive and finite. The axis comes under a lowered one at max_jerk. */
     [[nodiscard]] constexpr bool set_limits(const TrajectoryLimits<T>& limits) {
         const Steps k{limits, Ts_};
@@ -149,6 +150,8 @@ public:
         last_jerk_ = T{0};
         override_active_ = false;
     }
+
+    // ---- the tick -----------------------------------------------------------------------
 
     /**
      * @brief Runs one tick toward a target velocity.

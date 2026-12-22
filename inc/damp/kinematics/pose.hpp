@@ -7,30 +7,20 @@
 
 /**
  * @file pose.hpp
- * @brief Defines a rigid-body pose, a position and an orientation, which the kinematics solvers share.
+ * @brief Defines `Pose`, a rigid body's position and orientation, which the kinematics share.
  *
- * A Pose is a translation-3-vector plus a unit quaternion, *not* a 4×4
- * homogeneous matrix: composing a kinematic chain as `(q, t)` pairs is roughly
- * half the FLOPs of stacking `Mat4×Mat4` per joint (≈31 vs 64 multiplies), carries
- * 7 scalars instead of 16, and the quaternion renormalizes cheaply where a 4×4
- * rotation block drifts from orthonormal along a long chain. Transform4
- * (in geometry.hpp) is retained only as an interop/export convenience — convert
- * with Pose::to_transform4 / Pose::from_transform4.
+ * A Pose is a translation and a unit quaternion. `a * b` places the pose `b`, given in the frame of `a`, in the frame
+ * that `a` is given in: with `a` the arm's base in the world and `b` the tool in the base, it is the tool in the
+ * world. `transform_point(p)` does so for a point.
  *
- * Composition convention: `a * b` expresses pose `b` *in the frame of* `a` — i.e.
- * if `a` is the pose of frame B in world and `b` the pose of frame C in B, then
- * `a * b` is the pose of C in world. `transform_point(p)` maps a point from the
- * local frame into the parent.
- *
- * @see damp/math/geometry.hpp for Quaternion / DCM / Euler / Transform4.
+ * It takes 7 scalars where a 4×4 homogeneous matrix takes 16, and about half the multiplications to compose.
+ * `to_transform4()` and `from_transform4()` convert for code that uses the matrix.
  */
 
 #include "damp/backend.hpp"
-#include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/geometry.hpp" // Quaternion, Vec3, Transform4
-#include "damp/math/math.hpp"
-#include "damp/matrix/matrix.hpp"
+#include "damp/matrix/colvec.hpp"
 
 namespace damp {
 
@@ -63,8 +53,8 @@ struct Translation3 : Vec3<T> {
  */
 template<typename T = double>
 struct Pose {
-    Quaternion<T>   orientation{Quaternion<T>::identity()};
-    Translation3<T> translation{};
+    Quaternion<T>   orientation{Quaternion<T>::identity()}; ///< From this frame's axes to the parent's, of norm 1
+    Translation3<T> translation{};                          ///< This frame's origin in the parent
 
     /** @brief Returns the identity pose: the origin, with no rotation. */
     [[nodiscard]] static constexpr Pose identity() { return Pose{}; }
@@ -122,20 +112,3 @@ struct Pose {
 };
 
 } // namespace damp
-
-namespace damp::kinematics::detail {
-
-// The core's internals that more than one kinematics header calls, named once for all of them.
-using ::damp::detail::all_finite;
-using ::damp::detail::convert;
-using ::damp::detail::design_runs;
-using ::damp::detail::invertible;
-using ::damp::detail::member_as;
-
-/** @brief True when the pose's translation and orientation are finite. */
-template<typename T>
-[[nodiscard]] constexpr bool pose_finite(const Pose<T>& p) {
-    return detail::all_finite(p.translation) && detail::all_finite(p.orientation);
-}
-
-} // namespace damp::kinematics::detail

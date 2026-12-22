@@ -8,7 +8,8 @@
 #include <cstdint>
 
 #include "damp/backend.hpp"
-#include "damp/kinematics/motion_maps.hpp"
+#include "damp/kinematics/delta.hpp"
+#include "damp/kinematics/machine_maps.hpp"
 #include "damp/kinematics/pose.hpp"
 #include "damp/math/geometry.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -37,7 +38,7 @@ constexpr double pi = 3.14159265358979323846;
 /// The deltas of these cases, in mm.
 template<typename T>
 constexpr RotaryDeltaGeometry<T> rotary() {
-    return {.base_tri = T(200), .effector_tri = T(80), .bicep = T(80), .forearm = T(280)};
+    return {.base_side = T(200), .effector_side = T(80), .upper_arm = T(80), .forearm = T(280)};
 }
 template<typename T>
 constexpr LinearDeltaGeometry<T> linear() {
@@ -212,7 +213,7 @@ TEST_SUITE("kinematics") {
 
     TEST_CASE("rotary delta: coincident elbows have no forward solution, in float too") {
         // Bicep as long as the base offset, folded straight back: all three elbows at the centre.
-        const RotaryDeltaGeometry<float> g{.base_tri = 2.0F * damp::sqrt(3.0F) * 100.0F + 80.0F, .effector_tri = 80.0F, .bicep = 100.0F, .forearm = 280.0F};
+        const RotaryDeltaGeometry<float> g{.base_side = 2.0F * damp::sqrt(3.0F) * 100.0F + 80.0F, .effector_side = 80.0F, .upper_arm = 100.0F, .forearm = 280.0F};
         const RotaryDelta<float>         d(design::rotary_delta(g));
         REQUIRE(d.valid());
         const float back = damp::numbers::pi_v<float>;
@@ -305,10 +306,10 @@ TEST_SUITE("kinematics") {
         CHECK(LinearDelta<T>(kLinear.template as<T>()).valid());
 
         auto rg = rotary<T>();
-        rg.bicep = T(0);
+        rg.upper_arm = T(0);
         CHECK(design::rotary_delta(rg).status == DesignStatus::invalid_parameter);
         rg = rotary<T>();
-        rg.base_tri = T(2000); // the base joints 554 mm out, the arms 360 mm long
+        rg.base_side = T(2000); // the base joints 554 mm out, the arms 360 mm long
         CHECK_FALSE(design::rotary_delta(rg).success);
         rg = rotary<T>();
         rg.limits = {.lower = T(1), .upper = T(0)};

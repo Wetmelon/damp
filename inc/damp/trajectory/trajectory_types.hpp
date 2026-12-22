@@ -7,17 +7,10 @@
 
 /**
  * @file trajectory_types.hpp
- * @brief Defines the types the trajectory generators share: an axis's limits, a commanded state, and the ends of a move.
+ * @brief Defines the types the trajectory headers share: an axis's limits, a commanded state, and the ends of a move.
  *
- * Defines the data structures that appear across multiple profile families:
- * - TrajectoryLimits — one axis's or joint's velocity, acceleration, deceleration, and jerk limits
- * - TrajectoryState — time-domain command (position…jerk) for servo / PTP / S-curve, in damp::
- * - Jet — order-N derivative chain (scales past jerk for high-order polys / cams)
- * - TrajectoryBoundary — fixed-size endpoint BCs (p…jerk) for common poly orders
- *
- * Include this header only when you need the shared types without pulling in a full
- * profile family. Normally just include the profile header you need (e.g.
- * `damp/trajectory/scurve.hpp`) — each one already pulls this in.
+ * Every header of the pack includes it. Positions are in your own length unit LU (m, mm, rad, or counts),
+ * the same one throughout, and times are in seconds: a velocity is in LU/s and a jerk in LU/s³.
  */
 
 

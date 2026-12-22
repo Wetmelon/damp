@@ -7,40 +7,17 @@
 
 /**
  * @file stewart.hpp
- * @brief Solves the kinematics of a Gough–Stewart platform: six legs to a pose, and back.
+ * @brief Solves the kinematics of a Stewart platform, or hexapod: `design::stewart`, `design::stewart_symmetric`, `StewartPlatform`.
  *
- * Closed-form inverse and iterative forward kinematics for the six-leg
- * parallel manipulator behind motion-cueing rigs (flight/driving simulators),
- * hexapod fixtures, and precision pointing/isolation stages. Given a desired
- * platform pose the inverse map yields the six actuator lengths the controllers
- * drive; it is the geometric layer that turns a 6-DOF motion-cueing trajectory
- * into per-leg setpoints.
- *
- * Fits the three-tier pattern: a constexpr design::stewart stage
- * validates the geometry and precomputes the fixed base/platform anchor tables,
- * and an allocation-free StewartPlatform runtime evaluates the per-tick
- * kinematics. Embeddable via @c motion_pack.hpp.
- *
- * Inverse (closed-form, the hot path). With pose `(t ∈ ℝ³, R ∈ SO(3))` the
- * length of leg `i` is `Lᵢ = ‖ t + R·pᵢ − bᵢ ‖`, where `bᵢ` is the fixed base
- * anchor and `pᵢ` the platform anchor in the moving frame. The unit leg vector
- * `ûᵢ = (t + R·pᵢ − bᵢ)/Lᵢ` feeds the actuator Jacobian.
- *
- * Forward (iterative). No closed form exists for the general Gough–Stewart
- * platform; pose is recovered from six measured leg lengths by Newton–Raphson on
- * the 6×6 actuator Jacobian `J` (rows `ûᵢᵀ·[I, −[R·pᵢ]ₓ]`), reusing
- * mat::solve, warm-started from the previous solved pose.
- *
- * @see "A Platform with Six Degrees of Freedom" (Stewart, 1965), Proc. IMechE,
- *      https://doi.org/10.1243/PIME_PROC_1965_180_029_02
- * @see "Parallel Robots" (Merlet, 2006), 2nd ed., Springer (forward kinematics, singularity analysis).
- * @see "The Stewart Platform Manipulator: A Review" (Dasgupta & Mruthyunjaya, 2000), Mech. Mach. Theory 35(1),
- *      https://doi.org/10.1016/S0094-114X(99)00006-3
+ * Six legs of variable length hold a platform at any pose, as in driving simulators and pointing stages. The lengths at a
+ * pose are in closed form, so a trajectory of poses becomes six setpoints per tick. The pose at given lengths is not,
+ * and is solved by iteration.
  */
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/kinematics/detail/shared.hpp"
 #include "damp/kinematics/pose.hpp"     // Pose, Translation3, Vec3
 #include "damp/kinematics/solution.hpp" // IWYU pragma: export (what inverse and forward return)
 #include "damp/math/geometry.hpp"
@@ -58,20 +35,17 @@ inline constexpr size_t kStewartLegs = 6;
 /**
  * @brief Describes a Stewart platform: its six base anchors, its six platform anchors, its home height, and the legs' limits.
  *
- * `base[i]` is expressed in the fixed (world) frame; `platform[i]` in the moving
- * platform frame. Every leg's installed length must stay within @ref limits.
- * `home_height` is the platform-origin z at the neutral pose, used
- * by design::stewart to check the home pose is reachable.
+ * Leg i joins `base[i]` to `platform[i]`. Home is the platform level at `home_height` above the base.
  *
  * @tparam T Scalar type (floating point)
  */
 template<typename T = double>
 struct StewartGeometry {
-    damp::array<Vec3<T>, kStewartLegs> base{};     ///< fixed base anchors bᵢ (world frame)
-    damp::array<Vec3<T>, kStewartLegs> platform{}; ///< platform anchors pᵢ (moving frame)
+    damp::array<Vec3<T>, kStewartLegs> base{};     ///< The legs' lower anchors, in the base's frame
+    damp::array<Vec3<T>, kStewartLegs> platform{}; ///< The legs' upper anchors, in the platform's frame
 
-    Bounds<1, T> limits{};      ///< a leg's shortest and longest installed length, ≥ 0: yours to give
-    T            home_height{}; ///< platform-origin z at the neutral pose
+    Bounds<1, T> limits{};      ///< A leg's shortest and longest length, ≥ 0 (required)
+    T            home_height{}; ///< Height of the platform's origin above the base's at home
 
     /** @brief Returns true when the geometry is finite, the limits run from 0 up with some travel, and no two anchors coincide. */
     [[nodiscard]] constexpr bool valid() const {
@@ -118,8 +92,8 @@ struct SymmetricStewartGeometry {
     T            platform_radius{};     ///< Platform anchor circle's radius, > 0
     T            base_half_angle{};     ///< Half the angle between the anchors of a base pair [rad]
     T            platform_half_angle{}; ///< Half the angle between the anchors of a platform pair [rad]
-    T            home_height{};         ///< Platform-origin z at the neutral pose
-    Bounds<1, T> limits{};              ///< A leg's shortest and longest installed length, ≥ 0: yours to give
+    T            home_height{};         ///< Height of the platform's origin above the base's at home
+    Bounds<1, T> limits{};              ///< A leg's shortest and longest length, ≥ 0 (required)
 };
 
 } // namespace damp::kinematics
@@ -132,7 +106,7 @@ namespace damp::design {
  */
 template<typename T = double>
 struct [[nodiscard]] StewartResult {
-    kinematics::StewartGeometry<T> geometry{};                          ///< the validated rig geometry
+    kinematics::StewartGeometry<T> geometry{};                          ///< The rig
     bool                           success{false};                      ///< status == DesignStatus::ok
     DesignStatus                   status{DesignStatus::not_converged}; ///< ok; invalid_parameter (geometry, home outside the legs' limits) or singular (home Jacobian)
 
@@ -153,23 +127,26 @@ namespace damp::kinematics {
 /**
  * @brief Maps a Stewart platform's pose to its six leg lengths, and back.
  *
- * Built from its design, design::stewart or design::stewart_symmetric.
- * `inverse(pose)` runs every control tick; `forward(lengths, guess)` is the
- * optional feedback path when leg encoders are present. Allocation-free and
- * constexpr-constructible.
- *
- * Example:
  * @code
  * constexpr auto kRig = design::stewart_symmetric(kinematics::SymmetricStewartGeometry{
  *     .base_radius = 1.0, .platform_radius = 0.5, .base_half_angle = 0.25, .platform_half_angle = 0.55,
  *     .home_height = 1.2, .limits = {.lower = 0.8, .upper = 1.8}});
  * constexpr kinematics::StewartPlatform rig{kRig};
  *
- * const auto legs = rig.inverse({.translation = {0.05, 0.0, 1.25}});
- * if (legs) { drive(legs.values); }
+ * if (const auto legs = rig.inverse({.translation = {0.05, 0.0, 1.25}})) { drive(legs.values); } // each tick
  * @endcode
  *
- * @tparam T Scalar type (floating point)
+ * `forward(lengths, guess)` gives the pose from the legs' encoders, from the pose of the tick before.
+ *
+ * @tparam T Scalar type
+ *
+ * @par Algorithm
+ * Leg i goes from its base anchor @f$ b_i @f$ to its platform anchor @f$ p_i @f$, so its length at the pose (t, R) is
+ * @f$ L_i = \|t + R\,p_i - b_i\| @f$. `forward` runs Newton's method on the 6×6 Jacobian of those lengths.
+ *
+ * @see "A Platform with Six Degrees of Freedom" (Stewart, 1965), https://doi.org/10.1243/PIME_PROC_1965_180_029_02
+ * @see "Parallel Robots" (Merlet, 2006), 2nd ed., on the forward kinematics and singularities
+ * @see "The Stewart Platform Manipulator: A Review" (Dasgupta & Mruthyunjaya, 2000), https://doi.org/10.1016/S0094-114X(99)00006-3
  */
 template<typename T = float>
 class StewartPlatform {
@@ -342,25 +319,24 @@ private:
 namespace damp::design {
 
 /**
- * @brief Designs a Stewart platform from its geometry, with a home pose inside the legs' limits and not singular.
+ * @brief Designs the platform from its anchors.
  *
  * Designs a Stewart platform (a hexapod) from its twelve anchors, checked to stand at its home pose.
  *
- * Checks structural validity (ordered limits, non-degenerate anchors) and
- * that the neutral pose `(t = [0, 0, home_height], R = I)` places every leg
- * inside its limits. The actuator Jacobian at home, its angular columns
- * scaled by the platform radius rₚ = maxᵢ ‖pᵢ‖ so every entry is unitless, must have
- * |det J| above 64·ε times the product of its row norms (Hadamard's bound): a
- * platform hexagon that is a scaled copy of the base with matching vertex order
- * is singular at every pose and is refused.
+ * At home every leg must be within its limits, and the legs must hold the platform. A platform whose anchors are a
+ * scaled copy of the base's, leg for leg, can twist freely at every pose, and is refused.
  *
  * @tparam T Scalar type
  * @param geometry The rig geometry.
- * @return StewartResult for StewartPlatform
+ * @return The platform, a @ref StewartResult for a kinematics::StewartPlatform to run.
  *
  * @par Errors
  * - `invalid_parameter`: a geometry that is not valid(), or a leg outside its limits at home.
  * - `singular`: a home pose the legs do not hold.
+ *
+ * @par Algorithm
+ * The Jacobian at home, its angular columns divided by the platform's radius so that every entry is unitless, must have
+ * |det J| above 64·ε times the product of its row norms (Hadamard's bound).
  */
 template<typename T = double>
 [[nodiscard]] constexpr StewartResult<T> stewart(const kinematics::StewartGeometry<T>& geometry) {
@@ -405,12 +381,12 @@ template<typename T = double>
 }
 
 /**
- * @brief Designs the common symmetric hexagonal rig from two radii and two half-angles.
+ * @brief Designs the symmetric platform from two radii and two half-angles.
  *
  * Designs a Stewart platform of the common symmetric hexagonal kind, its anchors placed from two radii and
  * two half-angles.
  *
- * The base pairs are centred on 0°/120°/240° and the platform pairs on 60°/180°/300°.
+ * The base pairs are centered on 0°/120°/240° and the platform pairs on 60°/180°/300°.
  * The two legs of a base pair go to the two platform pairs beside it, one each way
  * round, to the anchor on their side (the classic 6-6 rig): leg 2k from
  * 120°·k − β to 120°·k − 60° + α, leg 2k+1 from 120°·k + β to 120°·k + 60° − α, with β
@@ -425,7 +401,7 @@ template<typename T = double>
  *
  * @tparam T Scalar type
  * @param g The two circles, the half-angles, the home height, and the legs' limits
- * @return StewartResult for StewartPlatform
+ * @return The platform, a @ref StewartResult for a kinematics::StewartPlatform to run.
  *
  * @par Errors
  * - `invalid_parameter`: a radius that is not positive, a value that is not finite, two anchors at
@@ -446,7 +422,7 @@ template<typename T>
     const T sixty = damp::numbers::pi_v<T> / T{3};        // platform rotation
 
     for (size_t k = 0; k < 3; ++k) {
-        const T cb = static_cast<T>(k) * third; // base pair centre
+        const T cb = static_cast<T>(k) * third; // base pair center
         // Each leg goes to the nearer platform pair, at cb ∓ 60°, and to its near anchor.
         for (size_t side = 0; side < 2; ++side) {
             const T turn = (side == 0) ? T{-1} : T{1};

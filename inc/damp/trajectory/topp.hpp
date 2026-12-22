@@ -7,17 +7,10 @@
 
 /**
  * @file topp.hpp
- * @brief Time-optimal path parameterization (TOPP): the least time along a task-space path under
- *        each joint's velocity and acceleration limits.
+ * @brief Plans a tool's move along a path under joint limits, in the least time: `design::topp`.
  *
- * The time-optimal counterpart of cartesian_move.hpp: both keep the path and choose the speed
- * `ṡ(t)` along it. design::cartesian_move slows the whole timeline by one factor, so one point of
- * the path is at a limit; design::topp runs every point at the limit of some joint. Its
- * acceleration steps from cell to cell, where the other's is continuous.
- *
- * @see "Time-Optimal Control of Robotic Manipulators Along Specified Paths" (Bobrow, Dubowsky & Gibson, 1985)
- * @see "A New Approach to Time-Optimal Path Parameterization Based on Reachability Analysis"
- *      (Pham & Pham, 2018), https://doi.org/10.1109/TRO.2018.2819195
+ * Time-optimal path parameterization (TOPP): at every point of the path some joint is at a limit. cartesian_move.hpp
+ * is slower, and limits the jerk along the path.
  */
 
 #include "damp/backend.hpp"
@@ -25,10 +18,10 @@
 #include "damp/detail/convert.hpp"
 #include "damp/detail/segment.hpp"
 #include "damp/math/math.hpp"
-#include "damp/matrix/matrix_traits.hpp"          // eps
-#include "damp/trajectory/joint_path.hpp"         // IWYU pragma: export
-#include "damp/trajectory/profile_trajectory.hpp" // IWYU pragma: export
-#include "damp/trajectory/trajectory_types.hpp"   // IWYU pragma: export
+#include "damp/matrix/matrix_traits.hpp"         // eps
+#include "damp/trajectory/joint_path.hpp"        // IWYU pragma: export
+#include "damp/trajectory/trajectory_player.hpp" // IWYU pragma: export
+#include "damp/trajectory/trajectory_types.hpp"  // IWYU pragma: export
 
 namespace damp::design {
 
@@ -80,7 +73,7 @@ struct [[nodiscard]] ToppResult {
     }
 
     /** @brief Returns each joint's position, velocity, and acceleration at time t; a failed move holds the path's start. */
-    [[nodiscard]] constexpr damp::array<TrajectoryState<T>, NJoints> eval(T t) const { return success ? joints.eval(path(t)) : joints.held_at_start(); }
+    [[nodiscard]] constexpr damp::array<TrajectoryState<T>, NJoints> eval(T t) const { return success ? joints.eval(path(t)) : detail::held_at_start(joints); }
 
     /** @brief Converts the move to another scalar type. */
     template<typename U>
@@ -234,7 +227,7 @@ struct ToppCells {
 
 /**
  * @ingroup trajectory
- * @brief Plans the fastest tool move along a path, every point of it at some joint's velocity or acceleration limit.
+ * @brief Designs the move, with every point of it at some joint's velocity or acceleration limit.
  *
  * Plans the least-time move of a tool along a path through your inverse kinematics, under each joint's
  * velocity and acceleration limits (TOPP).
@@ -245,9 +238,13 @@ struct ToppCells {
  * machine, design::cartesian_move has a jerk limit along the path.
  *
  * @code
- * constexpr auto kMove = design::topp<64>(path, ik, path.length(), joint_limits);
- * static_assert(kMove.success);
- * Trajectory move{kMove.as<float>()};
+ * const auto ik = [&](const Vec3<double>& p) {
+ *     return arm.inverse({.orientation = tool, .translation = Translation3<double>(p)}, seed);
+ * };
+ * const trajectory::LinearPath path{{0.5, -0.2, 0.25}, {0.3, 0.35, 0.3}};
+ *
+ * trajectory::Trajectory move{design::topp<64>(path, ik, path.length(), joint_limits)};
+ * const auto joints = move.step(dt); // each tick: a TrajectoryState for each joint
  * @endcode
  *
  * @par Algorithm

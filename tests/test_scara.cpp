@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "damp/backend.hpp"
+#include "damp/kinematics/five_bar.hpp"
 #include "damp/kinematics/pose.hpp"
 #include "damp/kinematics/scara.hpp"
 #include "damp/kinematics/serial_arm.hpp"
@@ -49,7 +50,7 @@ TEST_SUITE("scara") {
     TEST_CASE("prismatic joint: forward kinematics translates along its axis") {
         // A single prismatic joint along z: q maps directly to a z-translation.
         DhChain<1, double> c{};
-        c.joints[0] = {0.0, 0.0, 0.2, 0.0, 0.0, 1.0, JointType::Prismatic};
+        c.joints[0] = {0.0, 0.0, 0.2, 0.0, 0.0, 1.0, JointType::prismatic};
         const SerialArm<1, double> arm(design::serial_arm(c));
 
         const Pose<double> p0 = arm.forward(damp::array<double, 1>{0.0});
@@ -62,8 +63,8 @@ TEST_SUITE("scara") {
 
     TEST_CASE("prismatic joint: Jacobian column is pure translation [z; 0]") {
         DhChain<2, double> c{};
-        c.joints[0] = {0.3, 0.0, 0.0, 0.0, -pi, pi, JointType::Revolute};
-        c.joints[1] = {0.0, 0.0, 0.0, 0.0, 0.0, 1.0, JointType::Prismatic};
+        c.joints[0] = {0.3, 0.0, 0.0, 0.0, -pi, pi, JointType::revolute};
+        c.joints[1] = {0.0, 0.0, 0.0, 0.0, 0.0, 1.0, JointType::prismatic};
         const SerialArm<2, double>   arm(design::serial_arm(c));
         const damp::array<double, 2> q{0.4, 0.25};
         const auto                   J = arm.jacobian(q);
@@ -93,11 +94,11 @@ TEST_SUITE("scara") {
 
     TEST_CASE("regression: DhJoint defaults to revolute (6-field aggregate init)") {
         // Adding the `type` field must not change existing all-revolute chains:
-        // a 6-field aggregate init (no type) stays JointType::Revolute.
+        // a 6-field aggregate init (no type) stays JointType::revolute.
         constexpr DhJoint<double> def{};
-        static_assert(def.type == JointType::Revolute, "default joint must be revolute");
+        static_assert(def.type == JointType::revolute, "default joint must be revolute");
         constexpr DhJoint<double> legacy{0.3, 0.0, 0.1, 0.0, -3.0, 3.0}; // pre-`type` form
-        static_assert(legacy.type == JointType::Revolute, "6-field init must be revolute");
+        static_assert(legacy.type == JointType::revolute, "6-field init must be revolute");
 
         // A revolute joint drives θ (rotation), not d (translation).
         DhChain<1, double> c{};
@@ -108,7 +109,7 @@ TEST_SUITE("scara") {
         const auto e = p.orientation.template to_euler<EulerOrder::ZYX>();
         CHECK(e.angle1 == doctest::Approx(0.7)); // q drove yaw
         // .as<U>() carries the joint type across a rebind.
-        CHECK(c.as<float>().joints[0].type == JointType::Revolute);
+        CHECK(c.as<float>().joints[0].type == JointType::revolute);
     }
 
     // ---- Series SCARA (RRPR) -------------------------------------------------
@@ -117,7 +118,7 @@ TEST_SUITE("scara") {
         constexpr auto cfg = design::scara_arm(ScaraGeometry{.link1 = 0.4, .link2 = 0.3, .base_height = 0.5, .z_stroke = 0.2, .tool = 0.05});
         static_assert(cfg.success, "SCARA chain must validate at compile time");
         CHECK(cfg.success);
-        CHECK_FALSE(design::is_spherical_wrist(cfg.chain)); // N = 4, not a 6-axis spherical wrist
+        CHECK_FALSE(kinematics::is_spherical_wrist(cfg.chain)); // N = 4, not a 6-axis spherical wrist
 
         const SerialArm<4, double>   arm(cfg);
         const damp::array<double, 4> q{0.3, -0.5, 0.1, 0.2}; // shoulder, elbow, Z, wrist
@@ -188,7 +189,7 @@ TEST_SUITE("scara") {
         const FiveBar<double> fb(design::five_bar(bar<double>()));
         const auto            inv = fb.inverse({0.02, 0.22});
         REQUIRE(inv);
-        for (const Assembly side : {Assembly::Up, Assembly::Down}) {
+        for (const Assembly side : {Assembly::up, Assembly::down}) {
             const auto   J = fb.jacobian(inv.values, side);
             const double h = 1e-6;
             for (size_t j = 0; j < 2; ++j) {
@@ -262,8 +263,8 @@ TEST_SUITE("scara") {
         const FiveBar<double> fb_mm(design::five_bar(FiveBarGeometry<double>{.base_separation = 100.0, .proximal = 150.0, .distal = 200.0}));
         CHECK(sine_at(fb_mm) == doctest::Approx(s).epsilon(1e-9));
         for (const FiveBar<double>* f : {&fb, &fb_mm}) {
-            CHECK(f->near_singular(angles, Assembly::Up, s * 1.01));
-            CHECK_FALSE(f->near_singular(angles, Assembly::Up, s * 0.99));
+            CHECK(f->near_singular(angles, Assembly::up, s * 1.01));
+            CHECK_FALSE(f->near_singular(angles, Assembly::up, s * 0.99));
         }
     }
 
@@ -279,7 +280,7 @@ TEST_SUITE("scara") {
         CHECK(fb.forward({nan, 1.5}).status == SolutionStatus::invalid);
         CHECK(fb.forward({1.2, inf}).status == SolutionStatus::invalid);
         CHECK(fb.near_singular({nan, 1.5}));
-        CHECK(fb.near_singular({1.2, 1.9}, Assembly::Up, nan));
+        CHECK(fb.near_singular({1.2, 1.9}, Assembly::up, nan));
     }
 
     TEST_CASE("five_bar: the Jacobian is zero, not a quotient of rounding, where the distal links align") {
@@ -299,17 +300,17 @@ TEST_SUITE("scara") {
         const FiveBar<double> fb(design::five_bar(FiveBarGeometry<double>{.base_separation = 0.1, .proximal = 0.2, .distal = 0.3}));
         const Vec2<double>    p{0.03, 0.35};
         const auto            out = fb.inverse(p);
-        const auto            in = fb.inverse(p, {.left = Elbow::In, .right = Elbow::In});
+        const auto            in = fb.inverse(p, {.left = Elbow::in, .right = Elbow::in});
         REQUIRE(out);
         REQUIRE(in);
         CHECK(out.values[0] > in.values[0]); // the left elbow further left
         CHECK(out.values[1] < in.values[1]); // the right one further right
         for (const auto& angles : {out.values, in.values}) {
             const auto up = fb.forward(angles);
-            const auto down = fb.forward(angles, Assembly::Down);
+            const auto down = fb.forward(angles, Assembly::down);
             REQUIRE((up && down));
             CHECK(damp::min((up.values - p).norm(), (down.values - p).norm()) < 1e-12);
         }
-        CHECK(fb.forward(out.values).values[1] > fb.forward(out.values, Assembly::Down).values[1]);
+        CHECK(fb.forward(out.values).values[1] > fb.forward(out.values, Assembly::down).values[1]);
     }
 }

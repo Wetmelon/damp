@@ -7,41 +7,18 @@
 
 /**
  * @file input_shaper.hpp
- * @brief Designs input shapers, which filter a command so that a lightly damped mode is left at rest at the end of a move.
+ * @brief Designs and runs input shapers, which filter a command so that a flexible mode is left at rest: `design::input_shaper`, `InputShaper`.
  *
- * A shaper convolves the reference command with a short sequence of impulses
- * timed to the plant's vibratory mode so the move finishes with (near) zero
- * residual oscillation — pure feedforward, no sensor or estimator. The classic
- * use is point-to-point motion of a flexible structure: 3D-printer/CNC gantries,
- * pick-and-place arms, crane payloads, scanning stages.
+ * A shaper splits each move of the command into a few, timed to the mode so that the vibrations they start cancel. It
+ * needs no sensor and no estimator, only the mode's frequency and damping: for a gantry, a crane's payload, or a
+ * pick-and-place arm. It delays the command by its longest impulse:
  *
- * For a second-order mode (natural frequency ωn, damping ζ):
- *
- *     ωd = ωn·√(1−ζ²),   Td = 2π/ωd,   K = exp(−ζπ/√(1−ζ²))
- *
- * The shaper impulses sit at multiples of Td/2 with amplitudes chosen so the
- * mode's residual vibration is zero at ωn:
- *
- *   ZV   (2 impulses): A ∝ [1, K]              — shortest (Td/2 delay), least robust
- *   ZVD  (3 impulses): A ∝ [1, 2K, K²]         — zero vibration *and* its derivative
- *   ZVDD (4 impulses): A ∝ [1, 3K, 3K², K³]    — even more robust to ωn error
- *   EI   (3 impulses): allows a small tolerable vibration V for wider insensitivity
- *
- * Amplitudes are normalized to sum to 1, so the shaper has unity DC gain — a
- * constant command passes through unchanged once the delay line holds it, only
- * transients are shaped. The cost is a command delay equal to the last impulse
- * time (Td/2 … 3Td/2). The delay line starts at zero; seed it with the current
- * command (`reset(x₀)`) before shaping an absolute position stream.
- *
- * @note ZV/ZVD/ZVDD are exact for any ζ ∈ [0,1). The EI amplitudes here are the
- *       textbook *undamped* closed form (with damped timing) — exact at ζ = 0 and
- *       a good approximation for light damping; use ZVD/ZVDD for robust damped
- *       designs.
- *
- * @see "Preshaping Command Inputs to Reduce System Vibration" (Singer & Seering,
- *      ASME JDSMC 1990), https://doi.org/10.1115/1.2894142
- * @see "Extra-Insensitive Input Shapers..." (Singhose et al., ASME JMD 1994),
- *      https://doi.org/10.1115/1.2919428
+ * | Sequence | Impulses | Delay, in damped periods | Robustness to an error in the frequency |
+ * | --- | --- | --- | --- |
+ * | `design::ZV` | 2 | ½ | least |
+ * | `design::ZVD` | 3 | 1 | good |
+ * | `design::ZVDD` | 4 | 1½ | best |
+ * | `design::EI` | 3 | 1 | better than ZVD's, for a small vibration that is always left |
  */
 
 #include "damp/backend.hpp"
@@ -109,11 +86,11 @@ concept ShaperSpec = damp::is_same_v<S, ZV> || damp::is_same_v<S, ZVD> || damp::
 template<typename T = double>
 struct [[nodiscard]] InputShaperResult {
 
-    static constexpr size_t MaxImpulses = 4;
+    static constexpr size_t kMaxImpulses = 4; ///< Impulses of the longest sequence, ZVDD
 
-    damp::array<T, MaxImpulses>      amplitudes{}; ///< Impulse amplitudes (sum to 1)
-    damp::array<T, MaxImpulses>      times{};      ///< Impulse times [s]
-    damp::array<size_t, MaxImpulses> delays{};     ///< Sample delays = round(times/Ts)
+    damp::array<T, kMaxImpulses>      amplitudes{}; ///< Impulse amplitudes (sum to 1)
+    damp::array<T, kMaxImpulses>      times{};      ///< Impulse times [s]
+    damp::array<size_t, kMaxImpulses> delays{};     ///< Sample delays = round(times/Ts)
 
     size_t       count{0};                            ///< Number of active impulses
     T            Ts{T{0}};                            ///< Command sample time [s]
@@ -134,28 +111,43 @@ struct [[nodiscard]] InputShaperResult {
 };
 
 /**
- * @brief Designs a command filter that leaves a flexible mode at rest at the end of a move.
+ * @brief Designs the shaper for one mode, sampled at Ts.
  *
  * Designs an input shaper, a feedforward filter on a command that leaves a lightly damped mode, such as a
  * swinging payload or a flexible gantry, at rest at the end of a move.
  *
- * `design::input_shaper({.frequency = 2.0, .damping_ratio = 0.05}, kTs, design::ZVD{})`. Each impulse
- * falls on the nearest sample, so a mode whose half period is under one sample cannot be shaped and is
- * refused.
+ * @code
+ * constexpr auto kShaper = design::input_shaper({.frequency = 2.0, .damping_ratio = 0.05}, kTs, design::ZVD{});
+ * static constinit Law<kShaper, float> shaper;
+ *
+ * shaper.reset(position);                   // once: a shaper of an absolute position starts there
+ * const float command = shaper.step(target); // each tick
+ * @endcode
+ *
+ * The shaped command reaches a constant target exactly. Each impulse falls on the nearest sample.
  *
  * @tparam T      Scalar type
- * @param mode    The mode: its natural frequency [Hz], its damped half period at least Ts, and its damping ratio
- * @param Ts      Command sample time [s] (> 0)
- * @param shaper  The sequence: ZV{}, ZVD{}, ZVDD{}, or EI{.tolerance = V}
+ * @param mode    The mode: its natural frequency [Hz] and its damping ratio
+ * @param Ts      Sample time of the command [s], at most half a period of the mode
+ * @param shaper  The sequence: `ZV{}`, `ZVD{}`, `ZVDD{}`, or `EI{.tolerance = V}`
  * @return The design, an @ref InputShaperResult with amplitudes that sum to 1 and delays in whole samples.
  *
  * @par Errors
  * - `invalid_sample_time`: a Ts that is not positive and finite.
  * - `invalid_parameter`: a frequency, a damping ratio, or a tolerance outside its range, or a half period under one sample.
+ *
+ * @par Algorithm
+ * The impulses are half a damped period @f$ \pi/(\omega_n\sqrt{1-\zeta^2}) @f$ apart. With
+ * @f$ K = e^{-\zeta\pi/\sqrt{1-\zeta^2}} @f$, the amplitudes of ZV, ZVD, and ZVDD go as the coefficients of
+ * @f$ (1 + Kz)^n @f$ for n = 1, 2, and 3, exact at any damping. EI's are the undamped closed form, exact at
+ * @f$ \zeta = 0 @f$ and close for light damping.
+ *
+ * @see "Preshaping Command Inputs to Reduce System Vibration" (Singer & Seering, 1990), https://doi.org/10.1115/1.2894142
+ * @see "Residual Vibration Reduction Using Vector Diagrams to Generate Shaped Inputs" (Singhose, Seering & Singer, 1994), https://doi.org/10.1115/1.2919428
  */
 template<typename T = double, detail::ShaperSpec Shaper>
 [[nodiscard]] constexpr InputShaperResult<T> input_shaper(const FlexibleMode<T>& mode, T Ts, const Shaper& shaper) {
-    static_assert(Shaper::impulses <= InputShaperResult<T>::MaxImpulses);
+    static_assert(Shaper::impulses <= InputShaperResult<T>::kMaxImpulses);
     InputShaperResult<T> result{};
     const T              damping = mode.damping_ratio;
     const bool           in_domain = damp::finite_positive(mode.frequency) && damp::finite_non_negative(damping) && (damping < T{1});
@@ -245,17 +237,15 @@ using ::damp::detail::ShaperSet;    ///< The set they are
  * @ingroup trajectory
  * @brief Shapes a command stream so that a flexible mode is left at rest.
  *
- * Feed the reference command each tick; it returns the shaped command. A delay
- * line of @p MaxDelay+1 samples holds the command history; the output is the
- * impulse-weighted sum of delayed commands. If the design's longest delay exceeds
- * @p MaxDelay (frequency too low for the buffer), the shaper is invalid and passes
- * the command through unchanged. The Law of a `constexpr` design sizes the buffer itself:
+ * `step(command)` returns the shaped command each tick. The Law of a `constexpr` design sizes its delay line
+ * from the design's longest delay:
  * @code
  * static constexpr auto kShaper = design::input_shaper({.frequency = 2.0, .damping_ratio = 0.05}, kTs, design::ZVD{});
  * static constinit Law<kShaper, float> shaper;
  * @endcode
  * A design made at start-up, or a mode that moves, names the longest delay it may have:
- * `InputShaper<800, float> shaper{res.as<float>()};`.
+ * `InputShaper<800, float> shaper{res.as<float>()};`. A design past that is refused, and the shaper then passes
+ * the command through.
  *
  * @tparam MaxDelay Maximum impulse delay in samples the buffer can hold
  * @tparam T        Scalar type (float or double)
@@ -268,8 +258,9 @@ class InputShaper {
     static constexpr bool kHeld = !Store::constant;                  ///< They are members: set_gains changes them
 
 public:
-    static constexpr size_t BufLen = MaxDelay + 1; ///< Samples of the delay line
+    static constexpr size_t kBufferLength = MaxDelay + 1; ///< Samples of the delay line
 
+    /** @brief Constructs a shaper with no design, which passes the command through. */
     constexpr InputShaper() = default;
 
     /**
@@ -336,9 +327,9 @@ public:
     }
 
 private:
-    damp::array<T, BufLen>      buffer_{}; ///< The delay line, a ring
-    size_t                      head_{0};  ///< Its next slot
-    [[no_unique_address]] Store k_{};      ///< The impulses: members, or no storage on a `constexpr` design's Law<kRes, T>
+    damp::array<T, kBufferLength> buffer_{}; ///< The delay line, a ring
+    size_t                        head_{0};  ///< Its next slot
+    [[no_unique_address]] Store   k_{};      ///< The impulses: members, or no storage on a `constexpr` design's Law<kRes, T>
 };
 
 } // namespace damp::trajectory

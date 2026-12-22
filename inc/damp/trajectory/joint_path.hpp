@@ -7,12 +7,10 @@
 
 /**
  * @file joint_path.hpp
- * @brief The joints along a task-space path: what design::cartesian_move and design::topp sample
- *        through the inverse kinematics, and their results interpolate.
+ * @brief Defines a straight tool path, `LinearPath`, and `JointPath`, the joints along a path as the path planners store them.
  *
- * The inverse kinematics runs at design time only. A planner solves it at the NGrid points of a
- * uniform grid on the path and stores each joint's position and curvature there, a cubic spline in
- * the path coordinate s. Reading it costs the same at every s, whatever the inverse kinematics costs.
+ * design::cartesian_move and design::topp solve your inverse kinematics at points of the path while they plan, and
+ * store the joints there. The move they give then calls none, and its tick costs the same at every point.
  */
 
 #include "damp/backend.hpp"
@@ -27,13 +25,13 @@ namespace damp::trajectory {
 /**
  * @brief Gives the points of a straight line in space, for a path planner.
  *
- * A callable path geometry for design::cartesian_move and design::topp (and the simplest case of a
- * task-space path). `dir` is the unit direction; `length` the segment length.
+ * A path is any callable from the arc length to a point, so an arc or a spline of your own goes in its place.
  *
- * @tparam T Scalar type (floating point)
+ * @tparam T Scalar type
  */
 template<typename T = double>
 struct LinearPath {
+    /** @brief Constructs a path of length 0 at the origin. */
     constexpr LinearPath() = default;
     /** @brief Constructs the segment between two points. */
     constexpr LinearPath(const Vec3<T>& start, const Vec3<T>& end) : start_(start) {
@@ -46,7 +44,8 @@ struct LinearPath {
 
     /** @brief Returns the point at arc length s. */
     [[nodiscard]] constexpr Vec3<T> operator()(T s) const { return start_ + (dir_ * s); }
-    [[nodiscard]] constexpr T       length() const { return length_; } ///< Segment length
+    /** @brief Returns the length of the segment. */
+    [[nodiscard]] constexpr T length() const { return length_; }
 
 private:
     Vec3<T> start_{};      // Starting point
@@ -94,8 +93,8 @@ struct JointPath {
      */
     [[nodiscard]] constexpr damp::array<TrajectoryState<T>, NJoints> eval(const TrajectoryState<T>& along) const {
         const T      s = damp::isfinite(along.position) ? damp::max(along.position, T{0}) : T{0};
-        const size_t k = cell_at(s);
-        const T      u = (s >= length) ? T{1} : ((s * cell_rate) - static_cast<T>(k)); // 0 to 1 across the cell
+        const size_t k = static_cast<size_t>(damp::min(s * cell_rate, static_cast<T>(NGrid - 2))); // the last cell holds the end
+        const T      u = (s >= length) ? T{1} : ((s * cell_rate) - static_cast<T>(k));             // 0 to 1 across the cell
         const T      w = T{1} - u;
         const T      sixth = cell / T{6};
         const auto&  q0 = position[k];
@@ -114,18 +113,6 @@ struct JointPath {
         return out;
     }
 
-    /** @brief Returns every joint at rest at the path's start, what a failed move holds. */
-    [[nodiscard]] constexpr damp::array<TrajectoryState<T>, NJoints> held_at_start() const {
-        damp::array<TrajectoryState<T>, NJoints> out{};
-        for (size_t j = 0; j < NJoints; ++j) {
-            out[j].position = position[0][j];
-        }
-        return out;
-    }
-
-    /** @brief Returns the index of the cell that holds the path coordinate s ≥ 0, from 0 to NGrid − 2. */
-    [[nodiscard]] constexpr size_t cell_at(T s) const { return static_cast<size_t>(damp::min(s * cell_rate, static_cast<T>(NGrid - 2))); }
-
     /** @brief Converts the joints' path to another scalar type. */
     template<typename U>
     [[nodiscard]] constexpr JointPath<NJoints, NGrid, damp::remove_const_t<U>> as() const {
@@ -134,6 +121,22 @@ struct JointPath {
 };
 
 namespace detail {
+
+/** @brief The cell of @p p that holds the path coordinate @p s ≥ 0, from 0 to NGrid − 2: the last cell holds the end. */
+template<size_t NJoints, size_t NGrid, typename T>
+[[nodiscard]] constexpr size_t path_cell(const JointPath<NJoints, NGrid, T>& p, T s) {
+    return static_cast<size_t>(damp::min(s * p.cell_rate, static_cast<T>(NGrid - 2)));
+}
+
+/** @brief Every joint at rest at the start of @p p, what a failed move holds. */
+template<size_t NJoints, size_t NGrid, typename T>
+[[nodiscard]] constexpr damp::array<TrajectoryState<T>, NJoints> held_at_start(const JointPath<NJoints, NGrid, T>& p) {
+    damp::array<TrajectoryState<T>, NJoints> out{};
+    for (size_t j = 0; j < NJoints; ++j) {
+        out[j].position = p.position[0][j];
+    }
+    return out;
+}
 
 /** @brief A joint's slope q' across one cell as a parabola in Bernstein form: it stays between the least and the greatest of the three. */
 template<typename T>

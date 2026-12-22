@@ -27,7 +27,7 @@ namespace {
 // One-sided derivative jump at the periodic wrap (last segment end vs first at 0).
 template<typename Profile>
 double wrap_discontinuity(const Profile& sp, size_t d) {
-    const size_t last = Profile::NSeg - 1;
+    const size_t last = Profile::kSegments - 1;
     const double h = static_cast<double>(sp.knots[last + 1] - sp.knots[last]);
     auto         seg_d = [](const auto& c, double tau, size_t der) {
         double sum = 0.0;

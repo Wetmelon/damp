@@ -14,9 +14,9 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/segment.hpp"
 #include "damp/trajectory/polynomial.hpp"
-#include "damp/trajectory/profile_trajectory.hpp"
 #include "damp/trajectory/scurve.hpp"
 #include "damp/trajectory/spline.hpp"
+#include "damp/trajectory/trajectory_player.hpp"
 #include "damp/trajectory/trajectory_types.hpp"
 #include "damp/trajectory/trapezoidal.hpp"
 
@@ -43,25 +43,25 @@ struct Report {
 
 template<typename Profile>
 Report verify(const Profile& p) {
-    using S = decltype(p.Xi); // scalar type of the profile (float/double), no value_type alias needed
+    using S = decltype(p.start_position); // scalar type of the profile (float/double), no value_type alias needed
     Report       r{};
     const double Tf = p.duration;
     const int    N = 4000;
     const double dt = (Tf > 0.0) ? Tf / N : 0.0;
 
     auto s0 = p.eval(static_cast<S>(0));
-    r.pos_err_start = std::abs(s0.position - p.Xi);
-    r.vel_err_start = std::abs(s0.velocity - p.Vi);
+    r.pos_err_start = std::abs(s0.position - p.start_position);
+    r.vel_err_start = std::abs(s0.velocity - p.start_velocity);
 
     auto sf = p.eval(static_cast<S>(Tf));
-    r.pos_err_end = std::abs(sf.position - p.Xf);
-    r.vel_err_end = std::abs(sf.velocity - p.Vf);
+    r.pos_err_end = std::abs(sf.position - p.end_position);
+    r.vel_err_end = std::abs(sf.velocity - p.end_velocity);
 
     // Classify |a| by phase (time window), not by sign: with asymmetric limits
     // the first (Amax-bounded) ramp may itself be a deceleration, so accel sign
     // does not identify the phase.
-    const double Ta = p.Ta;
-    const double Tav = p.Ta + p.Tv;
+    const double Ta = p.accel_time;
+    const double Tav = p.accel_time + p.cruise_time;
 
     double prev_p = s0.position;
     double prev_v = s0.velocity;
@@ -91,24 +91,24 @@ template<typename T>
 TrajectoryState<T> scurve_eval_by_linear_scan(const design::ScurveResult<T>& p, T t) {
     TrajectoryState<T> s{};
     if (t <= T{0} || p.count == 0) {
-        s.position = p.Xi;
-        s.velocity = p.Vi;
+        s.position = p.start_position;
+        s.velocity = p.start_velocity;
         return s;
     }
     if (t >= p.duration) {
-        s.position = p.Xf;
-        s.velocity = p.Vf;
+        s.position = p.end_position;
+        s.velocity = p.end_velocity;
         return s;
     }
     size_t i = 0;
-    while (i + 1 < p.count && t >= p.segments[i + 1].t0) {
+    while (i + 1 < p.count && t >= p.segments[i + 1].start_time) {
         ++i;
     }
     const design::ScurveSegment<T>& seg = p.segments[i];
-    const T                         tau = t - seg.t0;
-    s.position = seg.p0 + (seg.v0 * tau) + (static_cast<T>(0.5) * seg.a0 * tau * tau) + (seg.jerk * tau * tau * tau / T{6});
-    s.velocity = seg.v0 + (seg.a0 * tau) + (static_cast<T>(0.5) * seg.jerk * tau * tau);
-    s.acceleration = seg.a0 + (seg.jerk * tau);
+    const T                         tau = t - seg.start_time;
+    s.position = seg.position + (seg.velocity * tau) + (static_cast<T>(0.5) * seg.acceleration * tau * tau) + (seg.jerk * tau * tau * tau / T{6});
+    s.velocity = seg.velocity + (seg.acceleration * tau) + (static_cast<T>(0.5) * seg.jerk * tau * tau);
+    s.acceleration = seg.acceleration + (seg.jerk * tau);
     s.jerk = seg.jerk;
     return s;
 }
@@ -119,7 +119,7 @@ void check_scurve_matches_linear_scan(const design::ScurveResult<T>& p) {
     REQUIRE(p.count > 0);
     std::vector<T> starts{};
     for (size_t i = 0; i < p.count; ++i) {
-        starts.push_back(p.segments[i].t0);
+        starts.push_back(p.segments[i].start_time);
     }
     for (const T t : damp::test::segment_probe_times(starts, p.duration)) {
         CAPTURE(t);
@@ -202,8 +202,8 @@ TEST_SUITE("trajectory") {
         const Limits lim{2.0, 5.0, 5.0};
         const auto   p = design::trapezoidal(0.0, 10.0, lim);
         REQUIRE(p.success);
-        CHECK(p.Tv > 0.0);                   // long move has a cruise phase
-        CHECK(p.Vr == doctest::Approx(2.0)); // reaches Vmax
+        CHECK(p.cruise_time > 0.0);                     // long move has a cruise phase
+        CHECK(p.peak_velocity == doctest::Approx(2.0)); // reaches Vmax
         const auto r = verify(p);
         CHECK(r.pos_err_start < 1e-9);
         CHECK(r.pos_err_end < 1e-6);
@@ -216,22 +216,22 @@ TEST_SUITE("trajectory") {
         const Limits lim{100.0, 5.0, 5.0}; // Vmax huge -> no cruise
         const auto   p = design::trapezoidal(0.0, 1.0, lim);
         REQUIRE(p.success);
-        CHECK(p.Tv == doctest::Approx(0.0));
-        CHECK(std::abs(p.Vr) < 100.0);
+        CHECK(p.cruise_time == doctest::Approx(0.0));
+        CHECK(std::abs(p.peak_velocity) < 100.0);
         const auto r = verify(p);
         CHECK(r.pos_err_end < 1e-6);
         CHECK(r.vel_err_end < 1e-6);
         // symmetric: Ta == Td
-        CHECK(p.Ta == doctest::Approx(p.Td));
+        CHECK(p.accel_time == doctest::Approx(p.decel_time));
     }
 
     TEST_CASE("asymmetric limits: gentle accel, hard decel") {
         const Limits lim{2.0, 1.0, 8.0}; // Amax=1, Dmax=8
         const auto   p = design::trapezoidal(0.0, 10.0, lim);
         REQUIRE(p.success);
-        CHECK(p.Ta > p.Td); // slow accel takes longer than fast decel
-        CHECK(p.Ar == doctest::Approx(1.0));
-        CHECK(p.Dr == doctest::Approx(-8.0));
+        CHECK(p.accel_time > p.decel_time); // slow accel takes longer than fast decel
+        CHECK(p.acceleration == doctest::Approx(1.0));
+        CHECK(p.deceleration == doctest::Approx(-8.0));
         const auto r = verify(p);
         CHECK(r.pos_err_end < 1e-6);
         CHECK(r.vel_err_end < 1e-6);
@@ -244,7 +244,7 @@ TEST_SUITE("trajectory") {
         const Limits lim{2.0, 5.0, 5.0};
         const auto   p = design::trapezoidal(5.0, -5.0, lim);
         REQUIRE(p.success);
-        CHECK(p.Vr < 0.0);
+        CHECK(p.peak_velocity < 0.0);
         const auto r = verify(p);
         CHECK(r.pos_err_end < 1e-6);
         CHECK(r.vel_err_end < 1e-6);
@@ -283,7 +283,7 @@ TEST_SUITE("trajectory") {
         CHECK(r.pos_err_end < 1e-6);
         CHECK(r.vel_err_end < 1e-6);
         // it must brake from 4 down to the cruise speed: first phase decelerates
-        CHECK(p.Ar < 0.0);
+        CHECK(p.acceleration < 0.0);
     }
 
     TEST_CASE("invalid limits and out-of-range Vf report failure") {
@@ -435,14 +435,14 @@ TEST_SUITE("trajectory") {
         const Limits lim{2.0, 5.0, 4.0};
         const auto   up = design::trapezoidal(0.0, 10.0, lim);
         REQUIRE(up.success);
-        CHECK(up.eval(0.0).acceleration == up.Ar);
+        CHECK(up.eval(0.0).acceleration == up.acceleration);
         CHECK(up.eval(-0.1).acceleration == 0.0);
         CHECK(up.eval(-0.1).position == 0.0);
         const auto brake = design::trapezoidal({0.0, 2.0}, {0.5, 0.0}, lim); // 2²/(2·4) = 0.5: one braking ramp
         REQUIRE(brake.success);
-        REQUIRE(brake.Ta == 0.0);
-        REQUIRE(brake.Tv == 0.0);
-        CHECK(brake.eval(0.0).acceleration == brake.Dr);
+        REQUIRE(brake.accel_time == 0.0);
+        REQUIRE(brake.cruise_time == 0.0);
+        CHECK(brake.eval(0.0).acceleration == brake.deceleration);
         CHECK(brake.eval(-0.1).acceleration == 0.0);
     }
 
@@ -489,7 +489,7 @@ TEST_SUITE("trajectory") {
         Trajectory   traj(p);
         static_assert(damp::is_same_v<decltype(traj), Trajectory<design::TrapezoidalResult<float>>>);
         REQUIRE(traj.valid());
-        CHECK(traj.profile().peak_velocity() == doctest::Approx(2.0f)); // long move cruises at Vmax
+        CHECK(traj.profile().peak_velocity == doctest::Approx(2.0f)); // long move cruises at Vmax
         CHECK_FALSE(traj.done());
         const float dt = 1.0e-3f;
         for (int k = 0; k < 10000 && !traj.done(); ++k) {
@@ -541,7 +541,7 @@ TEST_SUITE("trajectory") {
             const auto p = design::trapezoidal({c[0], c[1]}, {c[2], c[3]}, lim);
             REQUIRE(p.success);
             // Closed-form distance of the three phases.
-            const double dist = (p.Vi * p.Ta) + (0.5 * p.Ar * p.Ta * p.Ta) + (p.Vr * p.Tv) + (p.Vr * p.Td) + (0.5 * p.Dr * p.Td * p.Td);
+            const double dist = (p.start_velocity * p.accel_time) + (0.5 * p.acceleration * p.accel_time * p.accel_time) + (p.peak_velocity * p.cruise_time) + (p.peak_velocity * p.decel_time) + (0.5 * p.deceleration * p.decel_time * p.decel_time);
             CHECK(dist == doctest::Approx(c[2] - c[0]).epsilon(1e-9));
             const auto r = verify(p);
             CHECK(r.max_pos_jump < 1e-3);
@@ -761,10 +761,10 @@ TEST_SUITE("trajectory") {
         const double dt = (Tf > 0.0) ? Tf / N : 0.0;
         const auto   s0 = p.eval(0.0);
         const auto   sf = p.eval(p.duration);
-        r.pos_err_start = std::abs(s0.position - p.Xi);
-        r.vel_err_start = std::abs(s0.velocity - p.Vi);
-        r.pos_err_end = std::abs(sf.position - p.Xf);
-        r.vel_err_end = std::abs(sf.velocity - p.Vf);
+        r.pos_err_start = std::abs(s0.position - p.start_position);
+        r.vel_err_start = std::abs(s0.velocity - p.start_velocity);
+        r.pos_err_end = std::abs(sf.position - p.end_position);
+        r.vel_err_end = std::abs(sf.velocity - p.end_velocity);
         double prev_a = p.eval(0.0).acceleration;
         for (int k = 1; k <= N; ++k) {
             const auto   st = p.eval(k * dt);

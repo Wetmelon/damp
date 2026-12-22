@@ -7,35 +7,9 @@
 
 /**
  * @file scurve.hpp
- * @brief Designs an S-curve velocity profile: the least-time move under velocity, acceleration, and jerk limits.
+ * @brief Designs an S-curve move, `design::scurve`: the least time under velocity, acceleration, and jerk limits.
  *
- * The seven-phase bounded-jerk profile (jerk held at ±Jmax or 0): the acceleration
- * ramps instead of stepping, so the commanded reference is C² (continuous
- * acceleration) — no torque step to excite mechanical resonance. Same asymmetric
- * Amax/Dmax convention as @ref trapezoidal.hpp, plus a jerk bound Jmax; arbitrary
- * Vi/Vf. Converges to the trapezoidal as Jmax → ∞.
- *
- * @code
- * #include "damp/trajectory/scurve.hpp"
- * using namespace damp;
- * using namespace damp::trajectory;
- *
- * constexpr TrajectoryLimits<double> lim{
- *     .max_velocity = 1.0, .max_acceleration = 2.0,
- *     .max_deceleration = 2.0, .max_jerk = 10.0
- * };
- * constexpr auto prof = design::scurve(0.0, 1.0, lim);
- * static_assert(prof.success);
- *
- * Trajectory traj{prof};
- * while (!traj.done()) {
- *     auto [pos, vel, acc, jerk] = traj.step(dt);
- * }
- * @endcode
- *
- * @see L. Biagiotti & C. Melchiorri, "Trajectory Planning for Automatic Machines
- *      and Robots," Springer, 2008, §3.4.
- * @see trapezoidal.hpp for the jerk-discontinuous (C¹) version.
+ * The acceleration ramps where a trapezoidal move's steps, so the drive's torque does not step either.
  */
 
 #include "damp/backend.hpp"
@@ -45,26 +19,20 @@
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
 #include "damp/trajectory/detail/profile_rules.hpp"
-#include "damp/trajectory/profile_trajectory.hpp" // IWYU pragma: export
-#include "damp/trajectory/trajectory_types.hpp"   // IWYU pragma: export
+#include "damp/trajectory/trajectory_player.hpp" // IWYU pragma: export
+#include "damp/trajectory/trajectory_types.hpp"  // IWYU pragma: export
 
 namespace damp::design {
 
-/** @brief Maximum number of constant-jerk phases in a double-S profile. */
-inline constexpr size_t kScurveMaxSegments = 7;
-
-/**
- * @brief One constant-jerk segment, valid for t ∈ [t0, t0 + duration), with the
- *        position/velocity/acceleration cached at the segment start.
- */
+/** @brief Holds one phase of an S-curve, of constant jerk, with the state at its start. */
 template<typename T = double>
 struct ScurveSegment {
-    T t0{0};       ///< Start time [s]
-    T duration{0}; ///< Length [s]
-    T p0{0};       ///< Position at t0 [LU]
-    T v0{0};       ///< Velocity at t0 [LU/s]
-    T a0{0};       ///< Acceleration at t0 [LU/s²]
-    T jerk{0};     ///< The segment's jerk [LU/s³]
+    T start_time{T{0}};   ///< When the phase starts [s]
+    T duration{T{0}};     ///< Its length [s]
+    T position{T{0}};     ///< At the start [LU]
+    T velocity{T{0}};     ///< At the start [LU/s]
+    T acceleration{T{0}}; ///< At the start [LU/s²]
+    T jerk{T{0}};         ///< Throughout [LU/s³]
 
     /** @brief Converts the segment to another scalar type. */
     template<typename U>
@@ -74,22 +42,21 @@ struct ScurveSegment {
 };
 
 /**
- * @brief A synthesized jerk-limited (double-S) profile: a sequence of
- *        constant-jerk segments, evaluated exactly (cubic in t within a segment).
- *
+ * @brief Holds a planned S-curve move, its phases of constant jerk, for a Trajectory to play.
  * @tparam T Scalar type
  */
 template<typename T = double>
 struct [[nodiscard]] ScurveResult {
+    static constexpr size_t kMaxSegments = 7; ///< Phases an S-curve has at most
 
-    damp::array<ScurveSegment<T>, kScurveMaxSegments> segments{}; ///< The phases that did not vanish, in order
+    damp::array<ScurveSegment<T>, kMaxSegments> segments{}; ///< The phases that did not vanish, in order
 
     size_t       count{0};                            ///< Segments in use
     T            duration{T{0}};                      ///< Length of the move [s]
-    T            Xi{T{0}};                            ///< Start position [LU]
-    T            Vi{T{0}};                            ///< Start velocity [LU/s]
-    T            Xf{T{0}};                            ///< Target position [LU]
-    T            Vf{T{0}};                            ///< Target velocity [LU/s]
+    T            start_position{T{0}};                ///< Start position [LU]
+    T            start_velocity{T{0}};                ///< Start velocity [LU/s]
+    T            end_position{T{0}};                  ///< Target position [LU]
+    T            end_velocity{T{0}};                  ///< Target velocity [LU/s]
     bool         success{false};                      ///< status == DesignStatus::ok
     DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the design failed
 
@@ -104,21 +71,21 @@ struct [[nodiscard]] ScurveResult {
     [[nodiscard]] constexpr TrajectoryState<T> eval(T t) const {
         TrajectoryState<T> s{};
         if (t <= T{0} || count == 0 || !success) {
-            s.position = Xi;
-            s.velocity = Vi;
+            s.position = start_position;
+            s.velocity = start_velocity;
             return s;
         }
         if (t >= duration) {
-            s.position = Xf;
-            s.velocity = Vf;
+            s.position = end_position;
+            s.velocity = end_velocity;
             return s;
         }
-        const size_t            i = detail::segment_at<kScurveMaxSegments>(count, t, [this](size_t j) { return segments[j].t0; });
+        const size_t            i = detail::segment_at<kMaxSegments>(count, t, [this](size_t j) { return segments[j].start_time; });
         const ScurveSegment<T>& seg = segments[i];
-        const T                 tau = t - seg.t0;
-        s.position = seg.p0 + (seg.v0 * tau) + (static_cast<T>(0.5) * seg.a0 * tau * tau) + (seg.jerk * tau * tau * tau / T{6});
-        s.velocity = seg.v0 + (seg.a0 * tau) + (static_cast<T>(0.5) * seg.jerk * tau * tau);
-        s.acceleration = seg.a0 + (seg.jerk * tau);
+        const T                 tau = t - seg.start_time;
+        s.position = seg.position + (seg.velocity * tau) + (static_cast<T>(0.5) * seg.acceleration * tau * tau) + (seg.jerk * tau * tau * tau / T{6});
+        s.velocity = seg.velocity + (seg.acceleration * tau) + (static_cast<T>(0.5) * seg.jerk * tau * tau);
+        s.acceleration = seg.acceleration + (seg.jerk * tau);
         s.jerk = seg.jerk;
         return s;
     }
@@ -275,30 +242,24 @@ struct ScurveMove {
 } // namespace detail
 
 /**
- * @brief Designs the least-time move between two states under velocity, acceleration, and jerk limits.
+ * @brief Designs the move between two states, each a position and a velocity.
  *
  * Plans an S-curve move, whose acceleration ramps at a jerk limit, to arrive in the least time without
  * exciting the machine as a trapezoidal move does.
  *
- * `design::scurve({.position = 0.2, .velocity = 1.0}, {.position = 0.5}, limits)`: a position and a
- * velocity at each end, at rest where the velocity is left out, and no acceleration.
+ * @code
+ * constexpr trajectory::TrajectoryLimits kLimits{.max_velocity = 0.5, .max_acceleration = 2.0, .max_deceleration = 2.0, .max_jerk = 40.0};
+ * constexpr auto kMove = design::scurve(0.0, 0.2, kLimits); // rest to rest
  *
- * Jerk is held at ±max_jerk (or 0) throughout, giving the seven phases
- * accel-jerk / accel-const / accel-jerk / cruise / decel-jerk / decel-const /
- * decel-jerk; any phase may vanish (acceleration plateau not reached, no cruise,
- * etc.). The accel region is bounded by `max_acceleration`, the decel region by
- * `max_deceleration`; both use `max_jerk`. The runtime integrates each
- * constant-jerk segment exactly, so position/velocity are continuous *and so is
- * acceleration* (C²) — the point of the S-curve. As max_jerk → ∞ it converges to
- * @ref trapezoidal.
+ * static constinit trajectory::Trajectory move{kMove.as<float>()};
+ * const auto ref = move.step(dt); // each tick
+ * @endcode
  *
- * The peak speed is found by bisection on the distance the two regions cover, apart on each
- * side of the end speeds, where that distance turns, and the fastest plan is taken. So a move
- * backs up only where no plan of the seven phases covers the distance without it. Boundary
- * conditions and limit compliance hold by construction.
+ * An end that moves gives its velocity: `design::scurve({.position = 0.2, .velocity = 1.0}, {.position = 0.5}, kLimits)`.
+ * The acceleration is 0 at both ends. As the jerk limit grows, the move becomes design::trapezoidal's.
  *
  * @tparam T      Scalar type
- * @param start   Start position and velocity (past max_velocity it brakes into range)
+ * @param start   Start position and velocity, at rest where the velocity is left out; past max_velocity it brakes to it
  * @param end     Target position and velocity, |velocity| ≤ max_velocity
  * @param limits  The axis's limits, all four
  * @return The planned move, a @ref ScurveResult for a Trajectory to play.
@@ -307,6 +268,14 @@ struct ScurveMove {
  * - `invalid_parameter`: limits that are not valid_jerk_limited(), an input that is not finite, a target
  *   velocity past max_velocity, or an acceleration or a jerk at an end.
  * - `not_converged`: the phases, integrated, end too far from the target.
+ *
+ * @par Algorithm
+ * The move has up to seven phases of constant jerk: three that change the speed to the peak, a cruise, and three
+ * that change it to the end speed. A phase that is not needed vanishes. The peak is found by bisection on the
+ * distance the ramps cover, apart on each side of the end speeds, where that distance turns, and the fastest plan
+ * is taken, so a move backs up only where no other plan covers the distance. Each phase is integrated exactly.
+ *
+ * @see "Trajectory Planning for Automatic Machines and Robots" (Biagiotti & Melchiorri, 2008), §3.4
  */
 template<typename T = double>
 [[nodiscard]] constexpr ScurveResult<T> scurve(
@@ -319,10 +288,10 @@ template<typename T = double>
     const T         Xf = end.position;
     const T         Vf = end.velocity;
     ScurveResult<T> prof{};
-    prof.Xi = Xi;
-    prof.Vi = Vi;
-    prof.Xf = Xf;
-    prof.Vf = Vf;
+    prof.start_position = Xi;
+    prof.start_velocity = Vi;
+    prof.end_position = Xf;
+    prof.end_velocity = Vf;
 
     const T Vmax = limits.max_velocity;
     const T Amax = limits.max_acceleration;
@@ -354,15 +323,15 @@ template<typename T = double>
     const detail::ScurveRegion<T> dec = detail::plan_scurve_region(plan.from_peak, Dmax, J);
     const T                       ja = static_cast<T>(damp::sgn(plan.to_peak)) * J;
     const T                       jd = static_cast<T>(damp::sgn(plan.from_peak)) * J;
-    const T                       durs[kScurveMaxSegments] = {acc.jerk_time, acc.const_time, acc.jerk_time, plan.cruise, dec.jerk_time, dec.const_time, dec.jerk_time};
-    const T                       jerks[kScurveMaxSegments] = {ja, T{0}, -ja, T{0}, jd, T{0}, -jd};
+    const T                       durs[ScurveResult<T>::kMaxSegments] = {acc.jerk_time, acc.const_time, acc.jerk_time, plan.cruise, dec.jerk_time, dec.const_time, dec.jerk_time};
+    const T                       jerks[ScurveResult<T>::kMaxSegments] = {ja, T{0}, -ja, T{0}, jd, T{0}, -jd};
 
     T      p = Xi;
     T      v = Vi;
     T      a = T{0};
     T      tnow = T{0};
     size_t n = 0;
-    for (size_t i = 0; i < kScurveMaxSegments; ++i) {
+    for (size_t i = 0; i < ScurveResult<T>::kMaxSegments; ++i) {
         const T tau = durs[i];
         if (!damp::isfinite(tau)) {
             detail::set_status(prof, DesignStatus::not_converged);
@@ -392,7 +361,12 @@ template<typename T = double>
     return prof;
 }
 
-/** @brief Designs the least-time move from rest at one position to rest at another, under a jerk limit. */
+/**
+ * @brief Designs the move from rest at one position to rest at another.
+ * @param from    Start position
+ * @param to      Target position
+ * @param limits  The axis's limits, all four
+ */
 template<typename T = double>
 [[nodiscard]] constexpr ScurveResult<T> scurve(T from, T to, const trajectory::TrajectoryLimits<T>& limits) {
     return scurve<T>({.position = from}, {.position = to}, limits);

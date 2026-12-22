@@ -10,8 +10,8 @@
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
 #include "damp/trajectory/polynomial.hpp"
-#include "damp/trajectory/profile_trajectory.hpp"
 #include "damp/trajectory/spline.hpp"
+#include "damp/trajectory/trajectory_player.hpp"
 #include "damp/trajectory/trajectory_types.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
@@ -28,24 +28,24 @@ namespace {
 // knot is at or before t. The oracle the lookup must reproduce: the same segment, so the same values to rounding.
 template<size_t NPts, size_t Order, typename T>
 TrajectoryState<T> eval_by_linear_scan(const design::SplineResult<NPts, Order, T>& sp, T t) {
-    constexpr size_t   NSeg = NPts - 1;
-    constexpr size_t   NumCoeffs = Order + 1;
+    constexpr size_t   kSegments = NPts - 1;
+    constexpr size_t   kCoefficients = Order + 1;
     TrajectoryState<T> s{};
     if (!sp.success) {
         return s;
     }
-    const T tc = damp::clamp(t, sp.knots[0], sp.knots[NSeg]);
+    const T tc = damp::clamp(t, sp.knots[0], sp.knots[kSegments]);
     size_t  k = 0;
-    while (k + 1 < NSeg && sp.knots[k + 1] <= tc) {
+    while (k + 1 < kSegments && sp.knots[k + 1] <= tc) {
         ++k;
     }
     const T     tau = tc - sp.knots[k];
     const auto& c = sp.coeffs[k];
-    T           b = c[NumCoeffs - 1];
+    T           b = c[kCoefficients - 1];
     T           b1{0};
     T           b2{0};
     T           b3{0};
-    for (size_t i = NumCoeffs - 1; i-- > 0;) {
+    for (size_t i = kCoefficients - 1; i-- > 0;) {
         b3 = (b3 * tau) + b2;
         b2 = (b2 * tau) + b1;
         b1 = (b1 * tau) + b;

@@ -92,19 +92,19 @@ TEST_SUITE("serial_arm") {
     TEST_CASE("synthesize: valid chain succeeds; spherical-wrist builder is flagged") {
         constexpr auto cfg = wrist_arm<double>();
         static_assert(cfg.success, "builder must produce a valid chain");
-        static_assert(design::is_spherical_wrist(cfg.chain), "builder must be a spherical wrist");
+        static_assert(kinematics::is_spherical_wrist(cfg.chain), "builder must be a spherical wrist");
         CHECK(cfg.success);
-        CHECK(design::is_spherical_wrist(cfg.chain));
+        CHECK(kinematics::is_spherical_wrist(cfg.chain));
 
         // A generic chain is valid but not a spherical wrist.
         const auto g = design::serial_arm(generic_chain());
         CHECK(g.success);
-        CHECK_FALSE(design::is_spherical_wrist(g.chain));
+        CHECK_FALSE(kinematics::is_spherical_wrist(g.chain));
 
         // a4 ≠ 0 breaks Pieper concurrency even if a5=a6=d5=0.
         auto almost = wrist_arm<double>().chain;
         almost.joints[3].a = 0.05; // a₄
-        CHECK_FALSE(design::is_spherical_wrist(almost));
+        CHECK_FALSE(kinematics::is_spherical_wrist(almost));
 
         // Inverted joint limits fail validation.
         auto bad = generic_chain();
@@ -376,10 +376,10 @@ TEST_SUITE("serial_arm") {
     TEST_CASE("is_spherical_wrist: an offset is judged against the arm's reach") {
         auto chain = wrist_arm<float>().chain;
         chain.joints[4].d = 1e-7F; // rounding of a chain computed in float
-        CHECK(design::is_spherical_wrist(chain));
+        CHECK(kinematics::is_spherical_wrist(chain));
         chain.joints[4].d = 1e-3F; // a real offset
-        CHECK_FALSE(design::is_spherical_wrist(chain));
-        CHECK(design::is_spherical_wrist(chain, 2e-3F));
+        CHECK_FALSE(kinematics::is_spherical_wrist(chain));
+        CHECK(kinematics::is_spherical_wrist(chain, 2e-3F));
     }
 
     TEST_CASE_TEMPLATE("inverse: a far seed is not thrown onto a joint limit", T, float, double) {
@@ -433,9 +433,9 @@ TEST_SUITE("serial_arm") {
         auto chain = wrist_arm<double>().chain;
         for (size_t j = 3; j < 6; ++j) {
             auto sliding = chain;
-            sliding.joints[j].type = JointType::Prismatic;
+            sliding.joints[j].type = JointType::prismatic;
             REQUIRE(sliding.valid());
-            CHECK_FALSE(design::is_spherical_wrist(sliding));
+            CHECK_FALSE(kinematics::is_spherical_wrist(sliding));
         }
     }
 
@@ -460,7 +460,7 @@ TEST_SUITE("serial_arm") {
 
     TEST_CASE_TEMPLATE("select_nearest: a stroke is a length, and no turn of it is taken off", T, float, double) {
         DhChain<1, T> slide{};
-        slide.joints[0] = {.lower = T(0), .upper = T(10), .type = JointType::Prismatic}; // mm
+        slide.joints[0] = {.lower = T(0), .upper = T(10), .type = JointType::prismatic}; // mm
         const damp::array<damp::array<T, 1>, 2> strokes{damp::array<T, 1>{T(6.2832)}, damp::array<T, 1>{T(1)}};
         CHECK(select_nearest(slide, strokes, 2u, {T(0)}) == 1u);
     }

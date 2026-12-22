@@ -7,32 +7,34 @@
 
 /**
  * @file motion_pack.hpp
- * @brief Includes the motion pack, the trajectories and the robot kinematics: opt-in, outside `control.hpp`.
+ * @brief Includes the motion pack, the trajectories and the robot kinematics, outside `control.hpp`.
  *
- * Every header of damp/kinematics/ and damp/trajectory/. Embeddable, as control.hpp is; each header
- * also stands alone, for a build that needs one.
+ * It holds every header of `damp/trajectory/` (trajectory/trajectory.hpp lists them) and of `damp/kinematics/`:
  *
- * A path planner (design::cartesian_move, design::topp) takes the inverse kinematics as a callable
- * from a tool position to a kinematics::JointSolution, what every inverse here returns. For a SerialArm
- * that is its numerical inverse, from a seed that fixes the branch and at an orientation of your
- * choice. It runs at design only: the move that Trajectory plays calls none.
+ * | Header | What it has |
+ * | --- | --- |
+ * | serial_arm.hpp | `design::serial_arm`, `design::arm_spherical_wrist`, and `SerialArm`: an arm of any number of joints |
+ * | scara.hpp | `design::scara_arm`: a SCARA, as a SerialArm |
+ * | five_bar.hpp | `design::five_bar` and `FiveBar`: a planar five-bar linkage |
+ * | delta.hpp | `design::rotary_delta`, `design::linear_delta`, `RotaryDelta`, and `LinearDelta` |
+ * | stewart.hpp | `design::stewart`, `design::stewart_symmetric`, and `StewartPlatform`: a hexapod |
+ * | machine_maps.hpp | `CartesianMap`, `CoreXY`, and `PolarMap`: machines with one closed form |
+ * | serial_arm_pose.hpp | `design::serial_arm_pose` and `SerialArmPoseFilter`: an arm's joints from an IMU on each link |
+ * | pose.hpp, solution.hpp | `Pose`, and what every solve returns |
+ *
+ * Each header stands alone, for a build that needs one. The types are in `damp::trajectory` and
+ * `damp::kinematics`, and the design calls in `damp::design`.
  *
  * @code
  * #include "damp/control.hpp"
  * #include "damp/motion_pack.hpp"
- *
- * using namespace damp;
- * using namespace damp::trajectory;
- *
- * const auto ik = [arm, seed, orientation](const Vec3<double>& p) {
- *     return arm.inverse({.orientation = orientation, .translation = Translation3<double>(p)}, seed, kinematics::TaskAxes::position_yaw());
- * };
- * Trajectory move{design::topp<64>(path, ik, path.length(), joint_limits)};
  * @endcode
  */
 
 // Kinematics
-#include "damp/kinematics/motion_maps.hpp"     // IWYU pragma: export
+#include "damp/kinematics/delta.hpp"           // IWYU pragma: export
+#include "damp/kinematics/five_bar.hpp"        // IWYU pragma: export
+#include "damp/kinematics/machine_maps.hpp"    // IWYU pragma: export
 #include "damp/kinematics/pose.hpp"            // IWYU pragma: export
 #include "damp/kinematics/scara.hpp"           // IWYU pragma: export
 #include "damp/kinematics/serial_arm.hpp"      // IWYU pragma: export

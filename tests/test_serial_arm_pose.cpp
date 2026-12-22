@@ -26,9 +26,7 @@ using design::LinkAttitude;
 
 namespace {
 
-// A reset that would install an identity covariance in place of the design's P₀.
-template<typename F>
-concept BareReset = requires(F& f) { f.reset(); };
+// A reset that would keep a covariance the joints no longer have.
 template<typename F, typename X>
 concept StateOnlyReset = requires(F& f, const X& x) { f.reset(x); };
 
@@ -422,7 +420,7 @@ TEST_SUITE("SerialArmPoseFilter") {
             .d = 1.0,
             .lower = -3.2,
             .upper = 3.2,
-            .type = JointType::Revolute
+            .type = JointType::revolute
         };
         chain.joints[1] = DhJoint<double>{
             .a = 0.3,
@@ -430,7 +428,7 @@ TEST_SUITE("SerialArmPoseFilter") {
             .d = 0.0,
             .lower = 0.0,
             .upper = 1.4,
-            .type = JointType::Revolute
+            .type = JointType::revolute
         };
         chain.joints[2] = DhJoint<double>{
             .a = 0.0,
@@ -438,7 +436,7 @@ TEST_SUITE("SerialArmPoseFilter") {
             .d = 0.0,
             .lower = 2.0,
             .upper = 8.0,
-            .type = JointType::Prismatic
+            .type = JointType::prismatic
         };
         const SerialArm<3, double>     arm(design::serial_arm(chain));
         damp::array<double, 3>         q0{0.1, 0.5, 4.0};
@@ -496,7 +494,7 @@ TEST_SUITE("SerialArmPoseFilter") {
             .d = 0.0,
             .lower = 0.5,
             .upper = 3.0,
-            .type = JointType::Prismatic
+            .type = JointType::prismatic
         };
         const SerialArm<7, double>     arm(design::serial_arm(chain));
         damp::array<double, 7>         q0{0.0, 0.2, 0.1, -0.1, 0.15, 0.0, 1.5};
@@ -614,7 +612,8 @@ TEST_SUITE("SerialArmPoseFilter") {
         filt.predict(damp::array<ImuSample<double>, 2>{}, 0.01);
         CHECK(filt.covariance()(0, 0) == doctest::Approx(9.0 + 0.05 * 0.05 * 0.01).epsilon(1e-12));
 
-        static_assert(!BareReset<SerialArmPoseFilter<1, double>>);
+        filt.reset(); // to the design's P₀, not an identity
+        CHECK(filt.covariance()(0, 0) == doctest::Approx(9.0));
         static_assert(!StateOnlyReset<SerialArmPoseFilter<1, double>, damp::array<double, 1>>);
     }
 
@@ -641,15 +640,15 @@ TEST_SUITE("SerialArmPoseFilter") {
 
         //! A stroke is in the arm's own unit, so nothing stands in for its walk and its start.
         auto telescope = chain;
-        telescope.joints[3].type = JointType::Prismatic;
+        telescope.joints[3].type = JointType::prismatic;
         CHECK(design::serial_arm_pose(telescope, ArmPoseNoise{.angle_std = 0.01, .length_std = 1.0}).status == DesignStatus::bad_weights);
         CHECK(design::serial_arm_pose(telescope, ArmPoseNoise{.length_walk = 5.0}).status == DesignStatus::bad_weights);
         const auto mm = design::serial_arm_pose(telescope, ArmPoseNoise{.angle_walk = 0.02, .length_walk = 5.0, .initial_angle_std = 0.1, .initial_length_std = 10.0, .angle_std = 0.01, .length_std = 0.5});
         REQUIRE(mm.success);
         CHECK(mm.Qc[0] == doctest::Approx(0.02 * 0.02));
         CHECK(mm.Qc[3] == doctest::Approx(25.0));
-        CHECK(mm.P0(0, 0) == doctest::Approx(0.01));
-        CHECK(mm.P0(3, 3) == doctest::Approx(100.0));
+        CHECK(mm.P0[0] == doctest::Approx(0.01));
+        CHECK(mm.P0[3] == doctest::Approx(100.0));
         CHECK(mm.R_joint[0] == doctest::Approx(1e-4));
         CHECK(mm.R_joint[3] == doctest::Approx(0.25));
 
@@ -776,6 +775,18 @@ TEST_SUITE("SerialArmPoseFilter") {
         CHECK(filt.valid());
         filt.predict(imus, T(0.01));
         CHECK(filt.last_status() == UpdateStatus::ok);
+
+        // reset() returns to the start: the filter as it was built
+        REQUIRE(filt.state()[1] != T(0));
+        filt.reset();
+        const SerialArmPoseFilter fresh{damp::as<T>(res)};
+        CHECK(filt.valid());
+        CHECK(filt.state() == fresh.state());
+        for (size_t i = 0; i < 4; ++i) {
+            CHECK(filt.covariance()(i, i) == fresh.covariance()(i, i));
+        }
+        CHECK(filt.attitude().orientation().w() == T(1));
+        CHECK(filt.attitude().covariance()(5, 5) == fresh.attitude().covariance()(5, 5));
 
         // Without a LinkAttitude a reset takes none.
         SerialArmPoseFilter fixed(design::serial_arm_pose(digger_chain(), ArmPoseNoise{}).template as<T>());

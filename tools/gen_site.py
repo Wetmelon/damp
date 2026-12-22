@@ -116,11 +116,11 @@ BLOCKS: dict[str, list[str]] = {
     "QP results and bounds": ["design/qp_types.hpp"],
     "Safety filters": ["controllers/action_governor.hpp"],
     "Encoder decoding": ["encoder/quadrature.hpp", "encoder/sincos.hpp", "encoder/unwrap.hpp", "encoder/gate.hpp", "encoder/axis_position.hpp"],
-    "Trajectory types": ["trajectory/trajectory_types.hpp", "trajectory/joint_path.hpp", "trajectory/online_otg.hpp"],
+    "Trajectory types": ["trajectory/trajectory_types.hpp", "trajectory/joint_path.hpp", "trajectory/jerk_limited_axis.hpp"],
     "Cams and rise laws": ["trajectory/cam.hpp"],
     "Poses and solutions": ["kinematics/pose.hpp", "kinematics/solution.hpp"],
-    "Arm geometry": ["kinematics/serial_arm.hpp", "kinematics/scara.hpp", "kinematics/stewart.hpp"],
-    "Gantry, belt, and delta geometry": ["kinematics/motion_maps.hpp"],
+    "Arm geometry": ["kinematics/serial_arm.hpp", "kinematics/scara.hpp", "kinematics/five_bar.hpp", "kinematics/stewart.hpp"],
+    "Delta geometry": ["kinematics/delta.hpp"],
     "Arm readings and simulated IMUs": ["kinematics/serial_arm_pose.hpp"],
     "Strapdown mechanization": ["estimation/ins_mechanization.hpp"],
     "Navigation frames, alignment, and geodetic coordinates": ["estimation/navigation.hpp"],
@@ -182,7 +182,7 @@ NAVIGATION_BLOCKS = ["Navigation frames, alignment, and geodetic coordinates", "
 MODEL_BLOCKS = {"LTI models": ["Conversions and connections", "Discretization", "Realizations and zeros"], "Nonlinear models": ["Dynamics, measurements, and friction"], "Model checks and reduction": ["Stability tests"]}  # the blocks of each Models topic
 CONTROL_BLOCKS = {"Laws and limits": ["Bounds", "Holds", "Design reports and checksums", "Concepts: laws and estimators"], "State feedback (MIMO)": ["LQ shape"], "MPC": ["MPC shape", "QP results and bounds"], "Nonlinear": ["Safety filters"]}  # the types and functions a control topic's runtimes tick with
 ESTIMATION_BLOCKS = {"Kalman filters and observers": ["Observer shape", "MHE shape"]}  # the types an estimation topic's runtimes are spelled with
-MOTION_BLOCKS = {"Trajectories": ["Trajectory types", "Cams and rise laws"], "Robot kinematics": ["Poses and solutions", "Arm geometry", "Gantry, belt, and delta geometry", "Arm readings and simulated IMUs"]}  # the motion pack's
+MOTION_BLOCKS = {"Trajectories": ["Trajectory types", "Cams and rise laws"], "Robot kinematics": ["Poses and solutions", "Arm geometry", "Delta geometry", "Arm readings and simulated IMUs"]}  # the motion pack's
 HOST_BLOCKS = ["Frequency response and margins", "Time response and metrics", "Simulation", "Noise and quantization", "Recording, export, and sweeps", "Integrators and cached ZOH"]
 MATH_BLOCKS = ["Riccati and Lyapunov equations", "Sparse and constant matrices", "Assembling matrices", "Views and blocks", "Factorizations and linear solves", "Eigenvalues and singular values", "Matrix functions", "Scalar math", "Angles in turns", "Rotations and frames"]
 
@@ -245,7 +245,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("PLLs and tones", ["pll", "sogi_fll", "sogi", "mstogi"]),
         ("Identification and adaptation", ["relay_test", "fit_fopdt", "frequency_response_estimator", "fit_friction", "rls", "state_variable_filter", "first_order_plant_estimator", "parameter_drift_monitor", "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf"]),
         ("Trajectories", ["trapezoidal", "scurve", "min_jerk", "min_accel", "min_snap", "poly_trajectory", "cubic_spline", "quintic_spline", "spline", "periodic_cubic_spline", "periodic_quintic_spline", "periodic_spline", "cartesian_move", "topp", "input_shaper", "cam_profile", "poly_rise", "sample_rise_law"]),
-        ("Robot kinematics", ["serial_arm", "arm_spherical_wrist", "scara_arm", "five_bar", "rotary_delta", "linear_delta", "stewart", "stewart_symmetric", "serial_arm_pose", "is_spherical_wrist"]),
+        ("Robot kinematics", ["serial_arm", "arm_spherical_wrist", "scara_arm", "five_bar", "rotary_delta", "linear_delta", "stewart", "stewart_symmetric", "serial_arm_pose"]),
         ("Test signals", ["step", "step_train", "ramp", "impulse", "chirp", "prbs", "multi_sine", "schroeder_multi_sine", "with_schroeder_phases", "stepped_sine"]),
         ("Analysis and simulation", []),
         ("Embedded toolbox", ["steinhart_hart", "thermistor_beta"]),
@@ -327,7 +327,7 @@ MORE = {
     "schroeder_multi_sine", "with_schroeder_phases",
     "balanced_realization", "hankel_singular_values", "pade_delay_1st", "pade_delay_2nd",
     "steinhart_hart", "thermistor_beta",
-    "poly_trajectory", "spline", "periodic_spline", "poly_rise", "sample_rise_law", "is_spherical_wrist",
+    "min_accel", "min_snap", "poly_trajectory", "quintic_spline", "spline", "periodic_quintic_spline", "periodic_spline", "poly_rise", "sample_rise_law",
 }
 # Pages a topic lists apart, under a heading of their own after its main designs: what the topic runs on, which a reader can also
 # call alone. Each is a design, a runtime, or a block that CATEGORIES places in the topic.

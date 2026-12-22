@@ -7,39 +7,11 @@
 
 /**
  * @file spline.hpp
- * @brief Designs splines through waypoints at given times: cubic (C²) and quintic (C⁴), clamped or periodic.
+ * @brief Designs splines through waypoints at given times: `design::cubic_spline`, `quintic_spline`, and periodic ones.
  *
- * Interpolates a list of waypoints with one piecewise polynomial per interval,
- * joined so the whole curve is globally smooth. Two families:
- * - Cubic (Order 3) — C² (continuous acceleration). Solved by matching
- *   position at both ends of each segment, continuity of velocity and acceleration
- *   at interior knots, and clamped end velocities.
- * - Quintic (Order 5) — C⁴ (continuous jerk *and* snap). Adds continuity of
- *   jerk and snap at interior knots, and clamped end velocity + acceleration.
- *
- * The coefficients come from one banded system, eliminated knot by knot, so memory and time are
- * linear in the number of waypoints: a design at start-up on a microcontroller takes a long list.
- *
- * @code
- * #include "damp/trajectory/spline.hpp"
- * using namespace damp;
- * using namespace damp::trajectory;
- *
- * constexpr damp::array<double, 4> t = {0.0, 1.0, 2.5, 4.0};
- * constexpr damp::array<double, 4> p = {0.0, 1.0, 0.5, 2.0};
- * constexpr auto prof = design::cubic_spline(t, p);  // clamped v = 0 at ends
- * static_assert(prof.success);
- *
- * Trajectory traj{prof};
- * while (!traj.done()) {
- *     auto [pos, vel, acc, jerk] = traj.step(dt);
- * }
- * @endcode
- *
- * @see L. Biagiotti & C. Melchiorri, "Trajectory Planning for Automatic Machines
- *      and Robots," Springer, 2008, §4.4 (cubic/quintic multi-segment splines).
- * @see polynomial.hpp for the single-segment case and the min-jerk / min-snap
- *      derivative-optimal wrappers.
+ * A spline joins its waypoints with one polynomial per interval. A cubic's acceleration is continuous, and a
+ * quintic's jerk and snap are too. A clamped spline starts and ends with the velocity you give, and a periodic one
+ * repeats without a step.
  */
 
 #include "damp/backend.hpp"
@@ -51,17 +23,15 @@
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
 #include "damp/trajectory/detail/profile_rules.hpp"
-#include "damp/trajectory/profile_trajectory.hpp" // IWYU pragma: export
-#include "damp/trajectory/trajectory_types.hpp"   // IWYU pragma: export
+#include "damp/trajectory/trajectory_player.hpp" // IWYU pragma: export
+#include "damp/trajectory/trajectory_types.hpp"  // IWYU pragma: export
 
 namespace damp::design {
 
 /**
- * @brief A synthesized multi-waypoint spline: per-segment polynomial coefficients
- *        (ascending power, in segment-local time) plus the knot times.
- *
+ * @brief Holds a planned spline, its knots and the coefficients of each segment, for a Trajectory to play.
  * @tparam NPts  Number of waypoints (≥ 2)
- * @tparam Order Segment polynomial order: 3 (cubic, C²) or 5 (quintic, C⁴)
+ * @tparam Order Degree of the segments: 3 (cubic) or 5 (quintic)
  * @tparam T     Scalar type
  */
 template<size_t NPts, size_t Order, typename T = double>
@@ -69,14 +39,14 @@ struct [[nodiscard]] SplineResult {
     static_assert(NPts >= 2, "a spline needs at least two waypoints");
     static_assert(Order == 3 || Order == 5, "spline Order is 3 (cubic, C²) or 5 (quintic, C⁴)");
 
-    static constexpr size_t NSeg = NPts - 1;
-    static constexpr size_t NumCoeffs = Order + 1;
+    static constexpr size_t kSegments = NPts - 1;
+    static constexpr size_t kCoefficients = Order + 1;
 
-    damp::array<T, NPts>                         knots{};                             ///< knot times, as given
-    damp::array<damp::array<T, NumCoeffs>, NSeg> coeffs{};                            ///< per-segment coeffs, local time τ = t − knots[k]
-    T                                            duration{T{0}};                      ///< from the first knot to the last
-    bool                                         success{false};                      ///< status == DesignStatus::ok
-    DesignStatus                                 status{DesignStatus::not_converged}; ///< ok, or why the design failed
+    damp::array<T, NPts>                                  knots{};                             ///< When it passes each waypoint, as given
+    damp::array<damp::array<T, kCoefficients>, kSegments> coeffs{};                            ///< Each segment's coefficients, by ascending power of t − knots[k]
+    T                                                     duration{T{0}};                      ///< From the first knot to the last [s]
+    bool                                                  success{false};                      ///< status == DesignStatus::ok
+    DesignStatus                                          status{DesignStatus::not_converged}; ///< ok, or why the design failed
 
     /** @brief Returns true when the design succeeded. */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -85,7 +55,7 @@ struct [[nodiscard]] SplineResult {
     [[nodiscard]] constexpr T start_time() const { return knots[0]; }
 
     /** @brief Returns the time the move ends: the last knot, or start_time() + duration where that rounds below it. */
-    [[nodiscard]] constexpr T end_time() const { return damp::min(knots[NSeg], knots[0] + duration); }
+    [[nodiscard]] constexpr T end_time() const { return damp::min(knots[kSegments], knots[0] + duration); }
 
     /**
      * @brief Returns the position and its derivatives at time t, on the clock of the knots.
@@ -93,7 +63,7 @@ struct [[nodiscard]] SplineResult {
      * Outside the move (before the first knot, or from the last on) the state is held at the boundary
      * position and velocity; acceleration and higher derivatives are zero. A failed design holds
      * its first waypoint. The segment is found by binary search over the knots, at
-     * most ⌈log₂ NSeg⌉ halvings.
+     * most ⌈log₂ kSegments⌉ halvings.
      *
      * @tparam NOut Number of derivatives to return (including position as 0).
      */
@@ -105,8 +75,8 @@ struct [[nodiscard]] SplineResult {
             return held;
         }
         const bool   outside = (t < start_time()) || (t >= end_time());
-        const T      tc = damp::clamp(t, knots[0], knots[NSeg]);
-        const size_t k = detail::segment_at<NSeg>(NSeg, tc, [this](size_t j) { return knots[j]; });
+        const T      tc = damp::clamp(t, knots[0], knots[kSegments]);
+        const size_t k = detail::segment_at<kSegments>(kSegments, tc, [this](size_t j) { return knots[j]; });
         return detail::held_outside(detail::polynomial_jet<NOut>(coeffs[k], tc - knots[k]), outside);
     }
 
@@ -166,7 +136,7 @@ enum class SplineEnds : uint8_t {
 template<size_t NPts, size_t Order, SplineEnds kEnds, typename T>
 struct SplineSystem {
     static constexpr bool   kPeriodic = kEnds == SplineEnds::periodic;
-    static constexpr size_t NSeg = NPts - 1;
+    static constexpr size_t kSegments = NPts - 1;
     static constexpr size_t NK = Order - 1;                    ///< Unknowns at a knot
     static constexpr size_t kHeld = kPeriodic ? NK : (NK / 2); ///< Rows left for the next knot
     static constexpr size_t kBorder = kPeriodic ? NK : 0;      ///< The first knot's unknowns, kept in each row
@@ -174,8 +144,8 @@ struct SplineSystem {
     using Row = damp::array<T, kRhs + 1>;                      ///< On a knot's unknowns, the next one's, the border, and the right-hand side
     using Ends = damp::array<T, NK / 2>;                       ///< The derivatives clamped at an end
 
-    damp::array<damp::array<Row, NK>, NSeg> upper{};  ///< Each knot's unknowns, from the next one's
-    damp::array<Row, kHeld + NK>            window{}; ///< The rows that hold the knot being eliminated
+    damp::array<damp::array<Row, NK>, kSegments> upper{};  ///< Each knot's unknowns, from the next one's
+    damp::array<Row, kHeld + NK>                 window{}; ///< The rows that hold the knot being eliminated
 
     /** @brief The segment's rows: the Taylor coefficients at its end are those the next knot holds, for a segment of length @p h that rises by @p rise before one of length @p after. */
     constexpr void add_segment(T h, T rise, T after) {
@@ -229,11 +199,11 @@ struct SplineSystem {
     [[nodiscard]] constexpr SplineResult<NPts, Order, T> solve(
         const damp::array<T, NPts>& knots, const damp::array<T, NPts>& points, const Ends& first, const Ends& last
     ) {
-        damp::array<T, NSeg> h{};
-        for (size_t k = 0; k < NSeg; ++k) {
+        damp::array<T, kSegments> h{};
+        for (size_t k = 0; k < kSegments; ++k) {
             h[k] = knots[k + 1] - knots[k];
         }
-        const T    after_last = kPeriodic ? h[0] : h[NSeg - 1]; // the time the last knot's unknowns are in
+        const T    after_last = kPeriodic ? h[0] : h[kSegments - 1]; // the time the last knot's unknowns are in
         const auto clamp_end = [](Row& r, size_t m, T value, T unit) {
             r = {};
             r[m] = T{1};
@@ -247,8 +217,8 @@ struct SplineSystem {
                 clamp_end(window[m], m, first[m], h[0]);
             }
         }
-        for (size_t k = 0; k < NSeg; ++k) {
-            add_segment(h[k], points[k + 1] - points[k], (k + 1 < NSeg) ? h[k + 1] : after_last);
+        for (size_t k = 0; k < kSegments; ++k) {
+            add_segment(h[k], points[k + 1] - points[k], (k + 1 < kSegments) ? h[k + 1] : after_last);
             if (!eliminate(k)) {
                 return failed_spline<NPts, Order, T>(points[0], DesignStatus::singular);
             }
@@ -275,10 +245,10 @@ struct SplineSystem {
 
         SplineResult<NPts, Order, T> sp{};
         sp.knots = knots;
-        sp.duration = knots[NSeg] - knots[0];
+        sp.duration = knots[kSegments] - knots[0];
         const ColVec<NK, T> end = solved.value();
         ColVec<NK, T>       x = end; // the next knot's unknowns
-        for (size_t k = NSeg; k-- > 0;) {
+        for (size_t k = kSegments; k-- > 0;) {
             ColVec<NK, T> own{};
             for (size_t i = NK; i-- > 0;) {
                 const Row& r = upper[k][i];
@@ -318,27 +288,29 @@ struct SplineSystem {
 } // namespace detail
 
 /**
- * @brief Designs a spline through waypoints at given times, its derivatives given at both ends.
+ * @brief Designs the spline of either order, with its derivatives given at both ends.
  *
  * Designs a spline of either order through waypoints at given times: design::cubic_spline and
  * design::quintic_spline are its two orders by name.
  *
- * Each of the `NPts − 1` segments is a degree-`Order` polynomial through its two waypoints, with
- * derivatives `1 … Order−1` continuous at the interior knots and the end conditions clamped (the
- * velocity for cubic; velocity and acceleration for quintic).
- *
- * @tparam Order 3 (cubic, C²) or 5 (quintic, C⁴ — jerk- and snap-continuous)
- * @param times    Strictly increasing knot times; eval is on their clock.
- * @param points   Waypoint positions.
- * @param start    Velocity at the first knot, and for a quintic the acceleration; at rest where left out.
- *                 Its position is the waypoint's, and is not given.
- * @param end      The same at the last knot.
+ * @tparam Order 3 (cubic) or 5 (quintic)
+ * @param times    When it passes each waypoint [s], strictly increasing; `eval` is on this clock
+ * @param points   The waypoints
+ * @param start    Velocity at the first waypoint, and for a quintic the acceleration: at rest where left out. Its
+ *                 position is the waypoint's, and is not given
+ * @param end      The same at the last waypoint
  * @return The spline, a @ref SplineResult for a Trajectory to play.
  *
  * @par Errors
  * - `invalid_parameter`: times that do not increase, an input that is not finite, or a derivative at an end that
  *   the order cannot hold.
  * - `singular` or `not_converged`: the scalar cannot hold the system or the coefficients.
+ *
+ * @par Algorithm
+ * The coefficients solve one banded system, eliminated knot by knot with partial pivoting, so memory and time are
+ * linear in the number of waypoints: a microcontroller can plan a long list at start-up.
+ *
+ * @see "Trajectory Planning for Automatic Machines and Robots" (Biagiotti & Melchiorri, 2008), §4.4
  */
 template<size_t Order, size_t NPts, typename T = double>
 [[nodiscard]] constexpr SplineResult<NPts, Order, T> spline(
@@ -366,7 +338,30 @@ template<size_t Order, size_t NPts, typename T = double>
     return detail::SplineSystem<NPts, Order, detail::SplineEnds::clamped, T>{}.solve(times, points, first, last);
 }
 
-/** @brief Designs a cubic spline through waypoints at given times: position, velocity, and acceleration are continuous (C²), with the velocities given at its ends. */
+/**
+ * @brief Designs the cubic spline, with its velocity given at both ends.
+ *
+ * Designs a move that passes through waypoints at given times, with a continuous acceleration. Its jerk steps at
+ * each waypoint: where that matters, use design::quintic_spline.
+ *
+ * @code
+ * constexpr damp::array kTimes{0.0, 1.0, 2.5, 4.0};  // [s]
+ * constexpr damp::array kPoints{0.0, 1.0, 0.5, 2.0};
+ * constexpr auto kMove = design::cubic_spline(kTimes, kPoints);
+ * static constinit trajectory::Trajectory move{kMove.as<float>()};
+ * @endcode
+ *
+ * @param times    When it passes each waypoint [s], strictly increasing
+ * @param points   The waypoints
+ * @param start    Velocity at the first waypoint, at rest where left out
+ * @param end      The same at the last waypoint
+ * @return The spline, a @ref SplineResult for a Trajectory to play.
+ *
+ * @par Errors
+ * - `invalid_parameter`: times that do not increase, an input that is not finite, or a derivative at an end that
+ *   the order cannot hold.
+ * - `singular` or `not_converged`: the scalar cannot hold the system or the coefficients.
+ */
 template<size_t NPts, typename T = double>
 [[nodiscard]] constexpr SplineResult<NPts, 3, T> cubic_spline(
     const damp::array<T, NPts>& times, const damp::array<T, NPts>& points,
@@ -376,7 +371,30 @@ template<size_t NPts, typename T = double>
     return spline<3>(times, points, start, end);
 }
 
-/** @brief Designs a quintic spline through waypoints at given times: four derivatives are continuous (C⁴), with the velocities and accelerations given at its ends. */
+/**
+ * @brief Designs the quintic spline, with its velocity and acceleration given at both ends.
+ *
+ * Designs a move that passes through waypoints at given times, with a continuous jerk and snap. It swings wider
+ * between uneven waypoints than design::cubic_spline does.
+ *
+ * @code
+ * constexpr damp::array kTimes{0.0, 1.0, 2.5, 4.0};  // [s]
+ * constexpr damp::array kPoints{0.0, 1.0, 0.5, 2.0};
+ * constexpr auto kMove = design::quintic_spline(kTimes, kPoints);
+ * static constinit trajectory::Trajectory move{kMove.as<float>()};
+ * @endcode
+ *
+ * @param times    When it passes each waypoint [s], strictly increasing
+ * @param points   The waypoints
+ * @param start    Velocity and acceleration at the first waypoint, at rest where left out
+ * @param end      The same at the last waypoint
+ * @return The spline, a @ref SplineResult for a Trajectory to play.
+ *
+ * @par Errors
+ * - `invalid_parameter`: times that do not increase, an input that is not finite, or a derivative at an end that
+ *   the order cannot hold.
+ * - `singular` or `not_converged`: the scalar cannot hold the system or the coefficients.
+ */
 template<size_t NPts, typename T = double>
 [[nodiscard]] constexpr SplineResult<NPts, 5, T> quintic_spline(
     const damp::array<T, NPts>& times, const damp::array<T, NPts>& points,
@@ -387,25 +405,23 @@ template<size_t NPts, typename T = double>
 }
 
 /**
- * @brief Designs a spline that repeats, its derivatives continuous across the wrap.
+ * @brief Designs the periodic spline of either order.
  *
- * Designs a spline that repeats through waypoints at given times, for a cycle such as a cam's:
- * design::periodic_cubic_spline and design::periodic_quintic_spline are its two orders by name.
+ * Designs a spline that repeats, for a cycle such as a cam's: design::periodic_cubic_spline and
+ * design::periodic_quintic_spline are its two orders by name. A clamped spline would step in acceleration
+ * at every turn.
  *
- * Same interior interpolation/continuity as @ref spline, but the clamped end rows are
- * replaced by wrap conditions @f$ s_0^{(d)}(0) = s_{\mathrm{last}}^{(d)}(h_L) @f$ for
- * @f$ d = 1,\ldots,\mathrm{Order}-1 @f$. First and last waypoint positions must match
- * (closed curve); otherwise `success` is false.
+ * @tparam Order 3 (cubic) or 5 (quintic)
+ * @param times   When it passes each waypoint, strictly increasing: seconds, or a cam's leader position
+ * @param points  The waypoints, the last equal to the first
+ * @param tol     How far the last may be from the first, relative to the largest waypoint (≥ 0)
+ * @return The spline, a @ref SplineResult.
  *
- * Use for electronic cams over one leader cycle (design::cam_profile).
+ * @par Errors
+ * - `invalid_parameter`: times that do not increase, an input that is not finite, or a last waypoint that is not the first.
+ * - `singular` or `not_converged`: the scalar cannot hold the system or the coefficients.
  *
- * @note Compare with a clamped spline: a cyclic cam needs this or the wrap has an
- *       acceleration step every revolution.
- * @see cam.hpp, Biagiotti & Melchiorri §4.4 / §7
- * @tparam Order 3 (cubic, C²) or 5 (quintic, C⁴)
- * @param times   Strictly increasing knot times.
- * @param points  Waypoint positions, the last equal to the first.
- * @param tol     How far the last may be from the first, relative to the largest waypoint magnitude (≥ 0).
+ * @see "Trajectory Planning for Automatic Machines and Robots" (Biagiotti & Melchiorri, 2008), §4.4
  */
 template<size_t Order, size_t NPts, typename T = double>
 [[nodiscard]] constexpr SplineResult<NPts, Order, T> periodic_spline(
@@ -425,7 +441,20 @@ template<size_t Order, size_t NPts, typename T = double>
     return detail::SplineSystem<NPts, Order, detail::SplineEnds::periodic, T>{}.solve(times, points, {}, {});
 }
 
-/** @brief Designs a periodic cubic spline: position, velocity, and acceleration are continuous across the wrap. */
+/**
+ * @brief Designs the periodic cubic spline.
+ *
+ * Designs a cubic spline that repeats, for a cycle such as a cam's: its acceleration is continuous across the wrap.
+ *
+ * @param times   When it passes each waypoint, strictly increasing: seconds, or a cam's leader position
+ * @param points  The waypoints, the last equal to the first
+ * @param tol     How far the last may be from the first, relative to the largest waypoint (≥ 0)
+ * @return The spline, a @ref SplineResult.
+ *
+ * @par Errors
+ * - `invalid_parameter`: times that do not increase, an input that is not finite, or a last waypoint that is not the first.
+ * - `singular` or `not_converged`: the scalar cannot hold the system or the coefficients.
+ */
 template<size_t NPts, typename T = double>
 [[nodiscard]] constexpr SplineResult<NPts, 3, T> periodic_cubic_spline(
     const damp::array<T, NPts>& times, const damp::array<T, NPts>& points, T tol = default_tol<T>()
@@ -433,7 +462,20 @@ template<size_t NPts, typename T = double>
     return periodic_spline<3>(times, points, tol);
 }
 
-/** @brief Designs a periodic quintic spline: four derivatives are continuous across the wrap. */
+/**
+ * @brief Designs the periodic quintic spline.
+ *
+ * Designs a quintic spline that repeats, for a cycle such as a cam's: its jerk and snap are continuous across the wrap.
+ *
+ * @param times   When it passes each waypoint, strictly increasing: seconds, or a cam's leader position
+ * @param points  The waypoints, the last equal to the first
+ * @param tol     How far the last may be from the first, relative to the largest waypoint (≥ 0)
+ * @return The spline, a @ref SplineResult.
+ *
+ * @par Errors
+ * - `invalid_parameter`: times that do not increase, an input that is not finite, or a last waypoint that is not the first.
+ * - `singular` or `not_converged`: the scalar cannot hold the system or the coefficients.
+ */
 template<size_t NPts, typename T = double>
 [[nodiscard]] constexpr SplineResult<NPts, 5, T> periodic_quintic_spline(
     const damp::array<T, NPts>& times, const damp::array<T, NPts>& points, T tol = default_tol<T>()

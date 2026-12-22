@@ -4,7 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 /**
- * @file test_online_otg.cpp
+ * @file test_jerk_limited_axis.cpp
  * @brief JerkLimitedAxis: an axis that follows a moving target under velocity, acceleration and jerk limits
  */
 
@@ -14,7 +14,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/math/math.hpp"
-#include "damp/trajectory/online_otg.hpp"
+#include "damp/trajectory/jerk_limited_axis.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"

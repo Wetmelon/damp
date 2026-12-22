@@ -6,34 +6,11 @@
 #pragma once
 
 /**
- * @file profile_trajectory.hpp
- * @brief Plays a planned move on a clock: `Trajectory` for one move, and `TrajectoryBank` for several axes that finish together.
+ * @file trajectory_player.hpp
+ * @brief Plays a planned move on a clock: `Trajectory` for one move, and `TrajectoryBank` for one per axis.
  *
- * Each offline profile family plans to a fixed endpoint and returns a value
- * type with `eval(t)`, a `duration` and a `success` flag:
- * design::TrapezoidalResult, design::ScurveResult, design::PolyTrajectoryResult and
- * design::SplineResult, and design::CartesianMoveResult and design::ToppResult for every joint of a path move. Trajectory adds the one thing a runtime needs on
- * top: an internal clock for `step(dt)`. TrajectoryBank plays several axes on one clock, each slowed
- * to finish with the slowest ("coordinated joint move"). Family-specific readouts (peak
- * velocity, segment times, coefficients) stay on the profile, via `profile()`.
- *
- * @code
- * #include "damp/trajectory/scurve.hpp"
- * using namespace damp;
- * using namespace damp::trajectory;
- *
- * constexpr TrajectoryLimits<double> lim{
- *     .max_velocity = 1.0, .max_acceleration = 2.0,
- *     .max_deceleration = 2.0, .max_jerk = 10.0
- * };
- * constexpr auto prof = design::scurve(0.0, 1.0, lim);
- * static_assert(prof.success);
- *
- * Trajectory traj{prof}; // Trajectory<design::ScurveResult<double>>
- * while (!traj.done()) {
- *     auto [pos, vel, acc, jerk] = traj.step(dt);
- * }
- * @endcode
+ * Every design of a move gives a result with `eval(t)`, a `duration`, and `success` (MotionProfile), so both
+ * play any of them. What is particular to a design, such as a peak velocity, is on its result, `profile()`.
  */
 
 #include "damp/backend.hpp"
@@ -89,10 +66,6 @@ private:
     T t_{T{0}};
 };
 
-} // namespace detail
-
-namespace detail {
-
 /** @brief What a profile's eval(t) may return: one axis's state, or one for each joint. */
 template<typename S, typename T>
 inline constexpr bool is_motion_state = damp::is_same_v<S, TrajectoryState<T>>;
@@ -102,9 +75,10 @@ inline constexpr bool is_motion_state<damp::array<TrajectoryState<T>, N>, T> = t
 } // namespace detail
 
 /**
- * @brief A planned, time-parameterized motion profile: `eval(t)` → TrajectoryState, or one for each
- *        joint of a path move, over t ∈ [0, duration], plus `success` and its `status`. One whose own clock does
- *        not start at 0 (a spline's, on its knots) says where, `start_time()`, and its `eval` is from there.
+ * @brief Requires a planned move that a Trajectory can play: `eval(t)` over [0, duration], `success`, and `status`.
+ *
+ * `eval(t)` returns a TrajectoryState, or an array of them, one for each joint of a path move. A profile
+ * whose clock does not start at 0 (a spline's, on its knots) gives its first time with `start_time()`.
  */
 template<typename P>
 concept MotionProfile = damp::is_floating_point_v<damp::remove_cvref_t<decltype(damp::declval<const P&>().duration)>>
@@ -118,14 +92,26 @@ concept MotionProfile = damp::is_floating_point_v<damp::remove_cvref_t<decltype(
  * @ingroup trajectory
  * @brief Plays a planned move on a clock, one commanded state per tick.
  *
- * Call `step(dt)` each control period to advance the clock and get the next
- * commanded {position, velocity, acceleration, jerk}, one for each joint where the profile is a
- * path move (design::cartesian_move, design::topp), or `eval(t)` for a stateless lookup. Re-target with `set_profile`. Allocation-free and
- * constexpr-constructible; drops into a TrajectoryBank for coordinated
- * multi-axis moves.
+ * `step(dt)` advances the clock and returns the position, velocity, acceleration, and jerk to command: the
+ * position is the reference of a control law, and the rest are its feedforward. For a path move
+ * (design::cartesian_move, design::topp) it returns one state per joint. Past the end it holds the last
+ * state, and `done()` is true.
  *
- * @tparam Profile Planned profile type (see MotionProfile), e.g.
- *                 design::ScurveResult\<float\>
+ * @code
+ * constexpr double kTs = 1e-3; // [s]
+ * constexpr auto kMove = design::scurve(0.0, 0.2, trajectory::TrajectoryLimits{
+ *     .max_velocity = 0.5, .max_acceleration = 2.0, .max_deceleration = 2.0, .max_jerk = 40.0});
+ *
+ * static constinit trajectory::Trajectory move{kMove.as<float>()}; // a move that failed to plan does not compile
+ *
+ * const auto ref = move.step(static_cast<float>(kTs)); // each tick
+ * @endcode
+ *
+ * To go somewhere else mid-move, plan from the commanded state and hand the result to `set_profile`:
+ * `move.set_profile(design::scurve({.position = ref.position, .velocity = ref.velocity}, {.position = goal}, limits))`.
+ * The new move starts at zero acceleration.
+ *
+ * @tparam Profile The planned move's type, deduced from it (see MotionProfile)
  */
 template<MotionProfile Profile>
 class Trajectory : public detail::MoveClock<damp::remove_cvref_t<decltype(damp::declval<const Profile&>().duration)>> {

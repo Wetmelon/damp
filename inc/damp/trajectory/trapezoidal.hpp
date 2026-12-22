@@ -7,34 +7,9 @@
 
 /**
  * @file trapezoidal.hpp
- * @brief Designs a trapezoidal velocity profile: the least-time move under velocity and acceleration limits.
+ * @brief Designs a trapezoidal move, `design::trapezoidal`: the least time under velocity and acceleration limits.
  *
- * Plans the classic three-segment motion — accelerate / cruise / decelerate — from
- * (Xi, Vi) to (Xf, Vf) under asymmetric limits Amax/Dmax/Vmax. Acceleration is
- * piecewise-constant so jerk is unbounded; the commanded reference is C¹ (velocity
- * continuous). For jerk-limited (C²) motion use @ref scurve.hpp instead.
- *
- * Usage pattern (shared by all profile families):
- * @code
- * #include "damp/trajectory/trapezoidal.hpp"
- * using namespace damp;
- * using namespace damp::trajectory;
- *
- * constexpr TrajectoryLimits<double> lim{.max_velocity = 1.0, .max_acceleration = 2.0, .max_deceleration = 2.0};
- * constexpr auto prof = design::trapezoidal(0.0, 1.0, lim);  // rest-to-rest
- * static_assert(prof.success);
- *
- * Trajectory traj{prof};
- * while (!traj.done()) {
- *     auto [pos, vel, acc, jerk] = traj.step(dt);
- * }
- * @endcode
- *
- * @see L. Biagiotti & C. Melchiorri, "Trajectory Planning for Automatic Machines
- *      and Robots," Springer, 2008, §3.
- * @see R. Béarée, "FIR filter-based online jerk-constrained trajectory generation"
- *      (the asymmetric structure used here).
- * @see scurve.hpp for the jerk-limited (C²) generalization.
+ * The acceleration steps at the ends of each phase. Where that excites the machine, scurve.hpp limits the jerk.
  */
 
 #include "damp/backend.hpp"
@@ -43,73 +18,38 @@
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
 #include "damp/trajectory/detail/profile_rules.hpp"
-#include "damp/trajectory/profile_trajectory.hpp" // IWYU pragma: export
-#include "damp/trajectory/trajectory_types.hpp"   // IWYU pragma: export
+#include "damp/trajectory/trajectory_player.hpp" // IWYU pragma: export
+#include "damp/trajectory/trajectory_types.hpp"  // IWYU pragma: export
 
 namespace damp::design {
 
 /**
- * @brief Planned trapezoidal profile: the segment durations, reached values, and
- *        boundary state needed to evaluate the trajectory at any time.
+ * @brief Holds a planned trapezoidal move, its ends and its three phases, for a Trajectory to play.
  *
- * Time origin t = 0 is the start of the accel phase. Phase boundaries are at
- * `Ta`, `Ta + Tv`, and `duration = Ta + Tv + Td`.
- *
- * @par Example
- * Profiled PID: a Trajectory plays the profile, and each tick the commanded position
- * is the setpoint of a PIDController.
- * @code
- * #include "damp/controllers/pid.hpp"
- * #include "damp/trajectory/trapezoidal.hpp"
- * using namespace damp;
- * using namespace damp::trajectory;
- *
- * constexpr double kTs = 1e-3; // 1 kHz position loop [s]
- * constexpr TrajectoryLimits<double> lim{.max_velocity = 0.5, .max_acceleration = 2.0, .max_deceleration = 2.0};
- * constexpr auto prof = design::trapezoidal(0.0, 0.2, lim); // rest to rest, 0 → 0.2 m
- * constexpr auto gains = design::pid(design::Parallel{.Kp = 400.0, .Ki = 2000.0, .Kd = 40.0}, kTs, design::DerivativeFilter{.Tf = 2e-3});
- *
- * static constinit Trajectory traj{prof.as<float>()}; // a failed design does not compile
- * static constinit PIDController ctrl{gains.as<float>()};
- *
- * float position_tick(float y) { // y: measured position [m]
- *     const TrajectoryState<float> ref = traj.step(static_cast<float>(kTs));
- *     return ctrl.step(ref.position, y);
- * }
- * @endcode
- *
- * PIDController::control takes no feedforward argument. Feedforward terms built from
- * `ref.velocity` or `ref.acceleration` are added to its output; when a downstream stage
- * clamps that sum, pass the feedforward to PIDController::back_calculate(u_sat, u_ff).
- * To re-target mid-move, plan from the commanded state,
- * `design::trapezoidal({.position = ref.position, .velocity = ref.velocity}, {.position = goal}, limits)`, and hand the
- * result to Trajectory::set_profile.
- *
- * @note Compare with WPILib's ProfiledPIDController, which holds a trapezoidal profile
- *       and a PID controller in one class.
+ * @note Compare with WPILib's ProfiledPIDController, which holds a trapezoidal profile and a PID controller in
+ *       one class. Here they are two objects: a Trajectory's position is the setpoint of any law.
  *
  * @tparam T Scalar type
  */
 template<typename T = double>
 struct [[nodiscard]] TrapezoidalResult {
 
-    T Xi{T{0}}; ///< Start position
-    T Vi{T{0}}; ///< Start velocity
+    // the ends
+    T start_position{T{0}}; ///< [LU]
+    T start_velocity{T{0}}; ///< [LU/s]
+    T end_position{T{0}};   ///< [LU]
+    T end_velocity{T{0}};   ///< [LU/s]
 
-    T Xf{T{0}}; ///< Target position
-    T Vf{T{0}}; ///< Target velocity
+    // the three phases, their signs along the axis
+    T acceleration{T{0}};  ///< Of the first ramp [LU/s²], signed
+    T peak_velocity{T{0}}; ///< Reached at the end of the first ramp and held through the cruise [LU/s], signed
+    T deceleration{T{0}};  ///< Acceleration of the last ramp [LU/s²], signed
+    T accel_time{T{0}};    ///< Length of the first ramp [s]
+    T cruise_time{T{0}};   ///< Length of the cruise [s], 0 for a move too short to have one
+    T decel_time{T{0}};    ///< Length of the last ramp [s]
+    T accel_end{T{0}};     ///< Position at the end of the first ramp [LU]
 
-    T Ar{T{0}}; ///< Reached acceleration (signed) of accel phase
-    T Vr{T{0}}; ///< Reached (cruise / peak) velocity (signed)
-    T Dr{T{0}}; ///< Reached acceleration (signed) of decel phase
-
-    T Ta{T{0}};       ///< Accel-phase duration [s]
-    T Tv{T{0}};       ///< Cruise-phase duration [s]
-    T Td{T{0}};       ///< Decel-phase duration [s]
-    T duration{T{0}}; ///< Total duration Ta + Tv + Td [s]
-
-    T yAccel{T{0}}; ///< Position at the end of the accel phase
-
+    T            duration{T{0}};                      ///< Length of the move [s]
     bool         success{false};                      ///< status == DesignStatus::ok
     DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the design failed
 
@@ -125,33 +65,30 @@ struct [[nodiscard]] TrapezoidalResult {
     [[nodiscard]] constexpr TrajectoryState<T> eval(T t) const {
         TrajectoryState<T> s{};
         if (t <= T{0} || !success) { // initial condition (and t == 0)
-            s.position = Xi;
-            s.velocity = Vi;
-            const T first = (Ta > T{0}) ? Ar : ((Tv > T{0} || !(Td > T{0})) ? T{0} : Dr); // the phase that starts at 0
+            s.position = start_position;
+            s.velocity = start_velocity;
+            const T first = (accel_time > T{0}) ? acceleration : ((cruise_time > T{0} || !(decel_time > T{0})) ? T{0} : deceleration); // the phase that starts at 0
             s.acceleration = (t < T{0} || !success) ? T{0} : first;
-        } else if (t < Ta) { // accelerating
-            s.position = Xi + (Vi * t) + (static_cast<T>(0.5) * Ar * t * t);
-            s.velocity = Vi + (Ar * t);
-            s.acceleration = Ar;
-        } else if (t < Ta + Tv) { // cruising
-            s.position = yAccel + (Vr * (t - Ta));
-            s.velocity = Vr;
+        } else if (t < accel_time) { // accelerating
+            s.position = start_position + (start_velocity * t) + (static_cast<T>(0.5) * acceleration * t * t);
+            s.velocity = start_velocity + (acceleration * t);
+            s.acceleration = acceleration;
+        } else if (t < accel_time + cruise_time) { // cruising
+            s.position = accel_end + (peak_velocity * (t - accel_time));
+            s.velocity = peak_velocity;
             s.acceleration = T{0};
         } else if (t < duration) {     // decelerating (measured back from the end)
-            const T td = t - duration; // ∈ [−Td, 0)
-            s.position = Xf + (Vf * td) + (static_cast<T>(0.5) * Dr * td * td);
-            s.velocity = Vf + (Dr * td);
-            s.acceleration = Dr;
+            const T td = t - duration; // ∈ [−decel_time, 0)
+            s.position = end_position + (end_velocity * td) + (static_cast<T>(0.5) * deceleration * td * td);
+            s.velocity = end_velocity + (deceleration * td);
+            s.acceleration = deceleration;
         } else { // final condition
-            s.position = Xf;
-            s.velocity = Vf;
+            s.position = end_position;
+            s.velocity = end_velocity;
             s.acceleration = T{0};
         }
         return s;
     }
-
-    /** @brief Returns the cruise or peak velocity the move reaches, signed. */
-    [[nodiscard]] constexpr T peak_velocity() const { return Vr; }
 
     /** @brief Converts the profile to another scalar type, to plan in double and run in float. */
     template<typename U>
@@ -242,26 +179,38 @@ constexpr TrapCandidate<T> plan_peak(T dX, T Vi, T Vf, T Vmax, T Amax, T Dmax) {
 } // namespace detail
 
 /**
- * @brief Designs the least-time move between two states under velocity and acceleration limits.
+ * @brief Designs the move between two states, each a position and a velocity.
  *
  * Plans a trapezoidal move, which speeds up, cruises, and slows down at the limits, to arrive in the least time.
  * Its acceleration steps, so where that excites the machine use design::scurve.
  *
- * `design::trapezoidal({.position = 0.2, .velocity = 1.0}, {.position = 0.5}, limits)`: a
- * position and a velocity at each end, at rest where the velocity is left out. The planner
- * accepts any start velocity, including one past max_velocity (it brakes down to the cruise speed
- * first) and one away from the target.
+ * @code
+ * constexpr trajectory::TrajectoryLimits kLimits{.max_velocity = 0.5, .max_acceleration = 2.0, .max_deceleration = 2.0};
+ * constexpr auto kMove = design::trapezoidal(0.0, 0.2, kLimits); // rest to rest
+ *
+ * static constinit trajectory::Trajectory move{kMove.as<float>()};
+ * const auto ref = move.step(dt); // each tick
+ * @endcode
+ *
+ * An end that moves gives its velocity: `design::trapezoidal({.position = 0.2, .velocity = 1.0}, {.position = 0.5}, kLimits)`.
+ * The start may be faster than `max_velocity`, and the move then brakes to it first, or it may move away from the target.
  *
  * @tparam T      Scalar type
- * @param start   Start position and velocity
+ * @param start   Start position and velocity, at rest where the velocity is left out
  * @param end     Target position and velocity, |velocity| ≤ max_velocity
  * @param limits  The axis's limits: max_velocity, max_acceleration, and max_deceleration
  * @return The planned move, a @ref TrapezoidalResult for a Trajectory to play.
  *
  * @par Errors
  * - `invalid_parameter`: limits that are not valid(), an input that is not finite, a target velocity past
- *   max_velocity, or an acceleration or a jerk at an end, which this profile has no condition for.
+ *   max_velocity, or an acceleration or a jerk at an end, which this move has no condition for.
  * - `not_converged`: no plan passes the check that its phases join.
+ *
+ * @par Algorithm
+ * The move either cruises at ±max_velocity, or is too short to reach it and peaks below. Each candidate is solved
+ * in closed form, and the fastest one that is consistent is taken.
+ *
+ * @see "Trajectory Planning for Automatic Machines and Robots" (Biagiotti & Melchiorri, 2008), §3
  */
 template<typename T = double>
 [[nodiscard]] constexpr TrapezoidalResult<T> trapezoidal(
@@ -274,10 +223,10 @@ template<typename T = double>
     const T              Xf = end.position;
     const T              Vf = end.velocity;
     TrapezoidalResult<T> p{};
-    p.Xi = Xi;
-    p.Vi = Vi;
-    p.Xf = Xf;
-    p.Vf = Vf;
+    p.start_position = Xi;
+    p.start_velocity = Vi;
+    p.end_position = Xf;
+    p.end_velocity = Vf;
 
     const T Vmax = limits.max_velocity;
     const T Amax = limits.max_acceleration;
@@ -295,7 +244,7 @@ template<typename T = double>
 
     // Trivial: already at the target state with nothing to do.
     if (!(damp::abs(dX) > T{0}) && !(damp::abs(Vi - Vf) > T{0})) {
-        p.yAccel = Xi;
+        p.accel_end = Xi;
         detail::set_status(p, DesignStatus::ok);
         return p;
     }
@@ -324,19 +273,24 @@ template<typename T = double>
         return p;
     }
 
-    p.Ar = best.Ar;
-    p.Vr = best.Vr;
-    p.Dr = best.Dr;
-    p.Ta = best.Ta;
-    p.Tv = best.Tv;
-    p.Td = best.Td;
+    p.acceleration = best.Ar;
+    p.peak_velocity = best.Vr;
+    p.deceleration = best.Dr;
+    p.accel_time = best.Ta;
+    p.cruise_time = best.Tv;
+    p.decel_time = best.Td;
     p.duration = duration;
-    p.yAccel = Xi + (Vi * best.Ta) + (static_cast<T>(0.5) * best.Ar * best.Ta * best.Ta);
+    p.accel_end = Xi + (Vi * best.Ta) + (static_cast<T>(0.5) * best.Ar * best.Ta * best.Ta);
     detail::set_status(p, DesignStatus::ok);
     return p;
 }
 
-/** @brief Designs the least-time move from rest at one position to rest at another. */
+/**
+ * @brief Designs the move from rest at one position to rest at another.
+ * @param from    Start position
+ * @param to      Target position
+ * @param limits  The axis's limits: max_velocity, max_acceleration, and max_deceleration
+ */
 template<typename T = double>
 [[nodiscard]] constexpr TrapezoidalResult<T> trapezoidal(T from, T to, const trajectory::TrajectoryLimits<T>& limits) {
     return trapezoidal<T>({.position = from}, {.position = to}, limits);

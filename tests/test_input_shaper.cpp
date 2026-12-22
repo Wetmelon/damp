@@ -140,7 +140,7 @@ TEST_SUITE("input_shaper") {
         Law<kShaper, float>          law;
         Law<kShaper, float>::Tunable tunable;
         InputShaper<200, float>      shaper{kShaper.as<float>()};
-        static_assert(Law<kShaper, float>::BufLen == kShaper.max_delay() + 1);
+        static_assert(Law<kShaper, float>::kBufferLength == kShaper.max_delay() + 1);
         static_assert(sizeof(law) < sizeof(tunable)); // no RAM for the impulses
         CHECK(law.valid());
         for (int k = 0; k < 700; ++k) {

@@ -19,7 +19,7 @@
 #pragma once
 
 #include "damp/control.hpp"
-#include "damp/trajectory/online_otg.hpp"
+#include "damp/trajectory/jerk_limited_axis.hpp"
 
 namespace damp::examples_vehicle_teleop {
 

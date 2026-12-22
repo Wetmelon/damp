@@ -33,6 +33,7 @@
 #include "damp/estimation/joseph.hpp"
 #include "damp/estimation/sensor_fusion.hpp" // IWYU pragma: export
 #include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/kinematics/detail/shared.hpp"
 #include "damp/kinematics/pose.hpp"       // IWYU pragma: export
 #include "damp/kinematics/serial_arm.hpp" // IWYU pragma: export
 #include "damp/math/geometry.hpp"
@@ -223,7 +224,7 @@ struct [[nodiscard]] SerialArmPoseResult {
 
     kinematics::DhChain<N, T> chain{};      ///< The arm
     ColVec<N, T>              Qc{};         ///< Process-noise density on each joint's rate, the diagonal of Q_c, which each tick integrates over its dt
-    Matrix<N, N, T>           P0{};         ///< Initial joint covariance
+    ColVec<N, T>              P0{};         ///< Variance of each joint's start, the diagonal of P₀, which reset() returns to
     ColVec<N, T>              R_joint{};    ///< Variance of one encoder or length reading of each joint (0: none)
     T                         R_position{}; ///< Variance of one position reading, per axis (0: none)
 
@@ -258,7 +259,7 @@ template<size_t N, typename T>
     ok = ok && noise.angle_walk >= T{0} && noise.length_walk >= T{0} && noise.initial_angle_std >= T{0} && noise.initial_length_std >= T{0};
     ok = ok && noise.angle_std >= T{0} && noise.length_std >= T{0} && noise.position_std >= T{0};
     for (const auto& joint : chain.joints) {
-        ok = ok && (joint.type == kinematics::JointType::Revolute || (noise.length_walk > T{0} && noise.initial_length_std > T{0}));
+        ok = ok && (joint.type == kinematics::JointType::revolute || (noise.length_walk > T{0} && noise.initial_length_std > T{0}));
     }
     return ok;
 }
@@ -332,12 +333,12 @@ template<size_t N, typename T, typename Spec = detail::Unspelled, typename... Op
         Result r{};
         r.chain = chain;
         for (size_t j = 0; j < N; ++j) {
-            const bool revolute = chain.joints[j].type == kinematics::JointType::Revolute;
+            const bool revolute = chain.joints[j].type == kinematics::JointType::revolute;
             const T    walk = revolute ? noise.angle_walk : noise.length_walk;
             const T    start = revolute ? noise.initial_angle_std : noise.initial_length_std;
             const T    reading = revolute ? noise.angle_std : noise.length_std;
             r.Qc[j] = walk * walk;
-            r.P0(j, j) = start * start;
+            r.P0[j] = start * start;
             r.R_joint[j] = reading * reading;
         }
         r.R_position = noise.position_std * noise.position_std;
@@ -397,6 +398,7 @@ struct LinkAttitudeFilter {
     ESKFOrientationFilter<T, 3> filter{};           ///< The attitude filter
     size_t                      frame{0};           ///< DH frame it runs on
     NavFrame                    nav{NavFrame::ENU}; ///< The world's axes
+    ColVec<6, T>                P0{};               ///< The diagonal of its starting covariance, which reset() returns to
 };
 
 } // namespace detail
@@ -472,6 +474,8 @@ public:
     using Imus = damp::array<ImuSample<T>, N + 1>;    ///< One sample per DH frame {0,…,N}
     using Covariance = Matrix<N, N, T>;               ///< Joint covariance
 
+    // ---- constructors -------------------------------------------------------------------
+
     /** @brief Constructs a filter with no design, which is not valid() until it is assigned one. */
     constexpr SerialArmPoseFilter() = default;
 
@@ -490,7 +494,7 @@ public:
     )
         : arm_(design::serial_arm(damp::as<T>(design.chain))),
           q_(q0),
-          P_(damp::as<T>(design.P0)),
+          P_(diag(damp::as<T>(design.P0))),
           Qc_(damp::as<T>(design.Qc)),
           R_joint_(damp::as<T>(design.R_joint)),
           R_position_(static_cast<T>(design.R_position)),
@@ -498,6 +502,9 @@ public:
           start_valid_(detail::all_finite(q0) && detail::runnable_covariance(P_)) {
         if constexpr (kAttitude) {
             attitude_ = {.filter = ESKFOrientationFilter<T, 3>(design.attitude.filter), .frame = design.attitude.frame, .nav = design.attitude.nav};
+            for (size_t i = 0; i < 6; ++i) {
+                attitude_.P0[i] = static_cast<T>(design.attitude.filter.P0(i, i));
+            }
             design_valid_ = attitude_.filter.set_accel_gate(static_cast<T>(design.attitude.accel_gate)) && attitude_.frame <= N && design_valid_;
         }
         if constexpr (kMounts) {
@@ -509,6 +516,8 @@ public:
             axis_z_[j] = c;
         }
         hold_limits(q_);
+        q0_ = q_;
+        P0_ = damp::as<T>(design.P0);
     }
 
     /** @brief Constructs the same filter in another scalar, with its state and last status. */
@@ -521,6 +530,8 @@ public:
           Qc_(damp::as<T>(other.Qc_)),
           R_joint_(damp::as<T>(other.R_joint_)),
           R_position_(static_cast<T>(other.R_position_)),
+          q0_(detail::member_as<U, T>(other.q0_)),
+          P0_(damp::as<T>(other.P0_)),
           axis_y_(detail::member_as<U, T>(other.axis_y_)),
           axis_z_(detail::member_as<U, T>(other.axis_z_)),
           mounts_(detail::member_as<U, T>(other.mounts_)),
@@ -528,7 +539,7 @@ public:
           design_valid_(other.design_valid_),
           start_valid_(other.start_valid_) {
         if constexpr (kAttitude) {
-            attitude_ = {.filter = ESKFOrientationFilter<T, 3>(other.attitude_.filter), .frame = other.attitude_.frame, .nav = other.attitude_.nav};
+            attitude_ = {.filter = ESKFOrientationFilter<T, 3>(other.attitude_.filter), .frame = other.attitude_.frame, .nav = other.attitude_.nav, .P0 = damp::as<T>(other.attitude_.P0)};
         }
     }
 
@@ -537,6 +548,8 @@ public:
     [[nodiscard]] constexpr SerialArmPoseFilter<N, U, kParts> as() const {
         return SerialArmPoseFilter<N, U, kParts>(*this);
     }
+
+    // ---- status and state ---------------------------------------------------------------
 
     /** @brief Returns true when the filter was built from a successful design, its start is finite, and its attitude filter, where the design has one, is valid(). */
     [[nodiscard]] constexpr bool valid() const {
@@ -557,6 +570,8 @@ public:
     [[nodiscard]] constexpr const Joints& joint_rates() const { return qdot_; }
     /** @brief Returns the joint covariance P. */
     [[nodiscard]] constexpr const Covariance& covariance() const { return P_; }
+    // ---- the IMUs and the attitude ------------------------------------------------------
+
     /** @brief Returns each IMU's orientation in its link's DH frame. */
     [[nodiscard]] constexpr const Mounts& mounts() const
         requires(kMounts)
@@ -582,6 +597,8 @@ public:
         return attitude_.filter;
     }
 
+    // ---- the pose -----------------------------------------------------------------------
+
     /**
      * @brief Returns the world poses of the DH frames {0,…,N}.
      *
@@ -593,6 +610,8 @@ public:
 
     /** @brief Returns the world pose of the last frame, the tool. */
     [[nodiscard]] constexpr Pose<T> tip() const { return frames_world()[N]; }
+
+    // ---- restarting ---------------------------------------------------------------------
 
     /** @brief Overwrites the joint estimate, held to the limits, and keeps P. One that is not finite leaves the filter not valid() until a reset. */
     constexpr void set_state(const Joints& q) {
@@ -610,6 +629,17 @@ public:
         }
         mounts_ = mounts;
         return true;
+    }
+
+    /**
+     * @brief Returns the filter to its start: the joints it was built with, the design's covariance, and the
+     *        attitude at the identity with no bias. The noise and the mounts stay.
+     */
+    constexpr void reset() {
+        restart(q0_, diag(P0_));
+        if constexpr (kAttitude) {
+            start_valid_ = attitude_.filter.reset(Quaternion<T>::identity(), Vec3<T>{}, diag(attitude_.P0)) && start_valid_;
+        }
     }
 
     /**
@@ -639,6 +669,8 @@ public:
         start_valid_ = attitude_.filter.reset(Quaternion<T>::identity(), Vec3<T>{}, P0_att) && start_valid_;
     }
 
+    // ---- the tick -----------------------------------------------------------------------
+
     /**
      * @brief Runs one period of the IMUs: the attitude filter's tick, then the joints' rates integrated over dt.
      * @param imus One sample per DH frame, base first, each in its IMU's own axes
@@ -661,7 +693,7 @@ public:
         Vec3<T> parent = in_link(0, imus[0].gyro);
         for (size_t j = 0; j < N; ++j) {
             const Vec3<T> child = in_link(j + 1, imus[j + 1].gyro);
-            const bool    revolute = arm_.chain().joints[j].type == JointType::Revolute;
+            const bool    revolute = arm_.chain().joints[j].type == JointType::revolute;
             qdot_[j] = revolute ? ((axis_y_[j] * child[1]) + (axis_z_[j] * child[2]) - parent[2]) : T{0};
             q_[j] += qdot_[j] * dt;
             P_(j, j) += Qc_[j] * dt;
@@ -675,6 +707,8 @@ public:
         predict(imus, dt);
         return q_;
     }
+
+    // ---- readings -----------------------------------------------------------------------
 
     /**
      * @brief Corrects with a joint's own reading: an encoder's angle or a length sensor's stroke.
@@ -812,7 +846,7 @@ private:
         }
         for (size_t j = 0; j < N; ++j) {
             const Vec3<T> z = fw[j].orientation.rotate(Vec3<T>{T{0}, T{0}, T{1}});
-            if (arm_.chain().joints[j].type != JointType::Revolute) {
+            if (arm_.chain().joints[j].type != JointType::revolute) {
                 H(0, j) = (j < frame) ? z[axis] : T{0};
                 continue;
             }
@@ -844,6 +878,8 @@ private:
     ColVec<N, T>    Qc_{};         ///< The process noise's diagonal
     ColVec<N, T>    R_joint_{};    ///< Variance of each joint's own reading, 0 for none
     T               R_position_{}; ///< Variance of a position reading, 0 for none
+    Joints          q0_{};         ///< The joints at construction, which reset() returns to
+    ColVec<N, T>    P0_{};         ///< The design's P₀, its diagonal
     Joints          axis_y_{};     ///< sin α: joint j's axis in its child's frame, y
     Joints          axis_z_{};     ///< cos α: and z
 

@@ -6,146 +6,41 @@
 #pragma once
 
 /**
- * @file motion_maps.hpp
- * @brief Maps between the actuators and the tool of gantries, CoreXY and polar machines, and rotary and linear deltas, in closed form.
+ * @file delta.hpp
+ * @brief Solves the two delta robots: `RotaryDelta`, driven by three servos, and `LinearDelta`, by three carriages.
  *
- * `forward(actuators) → task` and `inverse(task) → actuators`. Every inverse returns a
- * JointSolution, {values, status}. The trivial maps (Cartesian / CoreXY / polar) are exact and
- * reach every point; the deltas are true parallel mechanisms, checked by design::rotary_delta and
- * design::linear_delta, and either of their maps may have no solution.
- *
- * Convention: these are geometric maps in engineering units (mm, rad). Per-axis
- * counts↔mm scaling is the separate concern of toolbox/scaling.hpp.
- *
- * @see "Conception d'un robot parallèle rapide à 4 degrés de liberté" (Clavel, 1991), EPFL PhD thesis
- * @see CoreXY mechanism, https://corexy.com
+ * Three arms hold the platform level at a point below the base. Both maps are in closed form, and either may
+ * have no solution. The platform is below the base (z < 0) on a rotary delta, and below the carriages on a linear one.
  */
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
-#include "damp/kinematics/pose.hpp"
+#include "damp/kinematics/detail/shared.hpp"
 #include "damp/kinematics/solution.hpp" // IWYU pragma: export (what inverse and forward return)
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/toolbox/bounds.hpp"
-#include "damp/toolbox/scaling.hpp" // IWYU pragma: export (AffineCal, a CartesianMap's axis)
+
+namespace damp::detail {
+
+/** @brief How much farther out a rotary delta's base joints are than its platform's: the difference of two triangles' inradii, from their sides. */
+template<typename T>
+[[nodiscard]] constexpr T delta_inset(T base_side, T effector_side) {
+    return (base_side - effector_side) * (damp::numbers::inv_sqrt3_v<T> / T{2});
+}
+
+} // namespace damp::detail
+
+namespace damp::design::detail {
+using ::damp::detail::delta_inset;
+} // namespace damp::design::detail
 
 namespace damp::kinematics {
 
-/**
- * @brief Maps a gantry's actuators to its axes, each by a gain and an offset of its own.
- *
- * @code
- * constexpr kinematics::CartesianMap<2> gantry{{{{.gain = 0.01, .offset = 5.0}, {.gain = -2.0}}}};
- * @endcode
- *
- * @tparam N Number of axes
- * @tparam T Scalar type
- */
-template<size_t N, typename T = float>
-class CartesianMap {
-public:
-    /** @brief Constructs a map with no axes, which is not valid(). */
-    constexpr CartesianMap() = default;
-
-    /** @brief Constructs the map from each axis's gain (task units per actuator unit) and offset (the task value at actuator 0). */
-    constexpr explicit CartesianMap(const damp::array<AffineCal<T>, N>& axes) : axes_(axes), valid_(true) {
-        for (size_t i = 0; i < N; ++i) {
-            const bool usable = detail::invertible(axes[i].gain) && damp::isfinite(axes[i].offset);
-            inv_gain_[i] = usable ? T{1} / axes[i].gain : T{0};
-            valid_ = valid_ && usable;
-        }
-    }
-
-    /** @brief Returns true when every gain and offset is finite and every gain can be inverted. Checked once, at construction. */
-    [[nodiscard]] constexpr bool valid() const { return valid_; }
-
-    /** @brief Returns each axis's gain and offset. */
-    [[nodiscard]] constexpr const damp::array<AffineCal<T>, N>& axes() const { return axes_; }
-
-    /** @brief Returns the task coordinates at the given actuator positions. */
-    [[nodiscard]] constexpr damp::array<T, N> forward(const damp::array<T, N>& act) const {
-        damp::array<T, N> task{};
-        for (size_t i = 0; i < N; ++i) {
-            task[i] = axes_[i].apply(act[i]);
-        }
-        return task;
-    }
-
-    /** @brief Returns the actuator positions of a task point. `invalid`: not valid(), or @p task is not finite. */
-    [[nodiscard]] constexpr JointSolution<N, T> inverse(const damp::array<T, N>& task) const {
-        if (!valid_ || !detail::all_finite(task)) {
-            return {};
-        }
-        JointSolution<N, T> act{.status = SolutionStatus::ok};
-        for (size_t i = 0; i < N; ++i) {
-            act.values[i] = (task[i] - axes_[i].offset) * inv_gain_[i];
-        }
-        return act;
-    }
-
-    /** @brief Converts to another scalar type. */
-    template<typename U>
-    [[nodiscard]] constexpr CartesianMap<N, U> as() const {
-        return valid_ ? CartesianMap<N, U>(detail::member_as<T, U>(axes_)) : CartesianMap<N, U>{};
-    }
-
-private:
-    damp::array<AffineCal<T>, N> axes_{};
-    damp::array<T, N>            inv_gain_{};   ///< 1/gain
-    bool                         valid_{false}; ///< Every axis can be inverted
-};
-
-/**
- * @brief Maps the two motors of a CoreXY belt machine to its head's x and y.
- *
- * The two motors move the head along the belt-sum/difference: `X = ½(A+B)`,
- * `Y = ½(A−B)`; inversely `A = X+Y`, `B = X−Y` (motor travel in the same length
- * units as X/Y).
- *
- * @tparam T Scalar type
- */
-template<typename T = float>
-struct CoreXY {
-    /** @brief Returns the motor positions {A, B} that put the head at (x, y). `invalid`: @p p is not finite. */
-    [[nodiscard]] static constexpr JointSolution<2, T> inverse(const Vec2<T>& p) {
-        if (!detail::all_finite(p)) {
-            return {};
-        }
-        return {.values = {p[0] + p[1], p[0] - p[1]}, .status = SolutionStatus::ok};
-    }
-
-    /** @brief Returns the head's (x, y) at the motor positions {A, B}. */
-    [[nodiscard]] static constexpr Vec2<T> forward(const damp::array<T, 2>& motors) {
-        return Vec2<T>{T{0.5} * (motors[0] + motors[1]), T{0.5} * (motors[0] - motors[1])};
-    }
-};
-
-/**
- * @brief Maps a radius and an angle to x and y.
- * @tparam T Scalar type
- */
-template<typename T = float>
-struct PolarMap {
-    /** @brief Returns the radius and the angle of (x, y), θ in [−π, π] rad. `invalid`: @p p is not finite. */
-    [[nodiscard]] static constexpr JointSolution<2, T> inverse(const Vec2<T>& p) {
-        if (!detail::all_finite(p)) {
-            return {};
-        }
-        return {.values = {damp::hypot(p[0], p[1]), damp::atan2(p[1], p[0])}, .status = SolutionStatus::ok};
-    }
-
-    /** @brief Returns (x, y) at the radius and the angle {r, θ [rad]}. */
-    [[nodiscard]] static constexpr Vec2<T> forward(const damp::array<T, 2>& axes) {
-        const auto [s, c] = damp::sincos(axes[1]);
-        return Vec2<T>{axes[0] * c, axes[0] * s};
-    }
-};
-
-// ---- Delta robots ----------------------------------------------------------
-
 namespace detail {
+
+using ::damp::detail::delta_inset;
 
 /** @brief Horizontal unit vector of arm @p i of a delta: −90°, 30°, 150°. A linear delta's towers stand opposite. */
 template<typename T>
@@ -166,19 +61,16 @@ template<typename T>
  */
 template<typename T = double>
 struct RotaryDeltaGeometry {
-    T            base_tri{};     ///< f — base equilateral-triangle side
-    T            effector_tri{}; ///< e — moving-platform equilateral-triangle side
-    T            bicep{};        ///< rf — upper-arm (servo horn) length
-    T            forearm{};      ///< re — lower-arm (parallelogram) length
-    Bounds<1, T> limits{};       ///< every servo's angle, from horizontal, positive down [rad]; none by default
-
-    /** @brief Returns R_b − R_e, the base joints' inradius less the platform joints'. */
-    [[nodiscard]] constexpr T inset() const { return (base_tri - effector_tri) * (damp::numbers::inv_sqrt3_v<T> / T{2}); }
+    T            base_side{};     ///< Side of the triangle whose sides hold the servo axes, > 0
+    T            effector_side{}; ///< The same triangle's side on the platform, > 0
+    T            upper_arm{};     ///< Servo axis to elbow, > 0
+    T            forearm{};       ///< Elbow to platform, > 0
+    Bounds<1, T> limits{};        ///< Every servo's angle, from the horizontal, positive down [rad] (default none)
 
     /** @brief Returns true when all four lengths are finite and positive and the limits are a box. */
     [[nodiscard]] constexpr bool valid() const {
-        return damp::finite_positive(base_tri) && damp::finite_positive(effector_tri)
-            && damp::finite_positive(bicep) && damp::finite_positive(forearm) && limits.valid();
+        return damp::finite_positive(base_side) && damp::finite_positive(effector_side)
+            && damp::finite_positive(upper_arm) && damp::finite_positive(forearm) && limits.valid();
     }
 
     /** @brief Converts to another scalar type. */
@@ -198,7 +90,7 @@ namespace damp::design {
  */
 template<typename T = double>
 struct [[nodiscard]] RotaryDeltaResult {
-    kinematics::RotaryDeltaGeometry<T> geometry{};                          ///< the robot
+    kinematics::RotaryDeltaGeometry<T> geometry{};                          ///< The robot
     bool                               success{false};                      ///< status == DesignStatus::ok
     DesignStatus                       status{DesignStatus::not_converged}; ///< ok, or invalid_parameter
 
@@ -219,23 +111,20 @@ namespace damp::kinematics {
 /**
  * @brief Maps a rotary delta's three servo angles to its platform's position, and back.
  *
- * Angles are servo-horn angles [rad] measured from the horizontal base plane,
- * positive down; the standard delta frame has the platform below the base (z < 0).
- * Arm i points along the horizontal unit vector uᵢ at −90°, 30°, and 150°. Its base
- * joint sits at the base triangle's inradius R_b = f/(2√3) along uᵢ, its forearm
- * pair meets the platform at R_e = e/(2√3) from the platform centre P.
- *
- * - Inverse, per arm: with the elbow at (R_b + r_f cos θ)·uᵢ − r_f sin θ·ẑ and the
- *   platform joint W = P + R_e·uᵢ, the forearm length gives
- *   p cos θ − h sin θ = K, where (p, q, h) is W − R_b·uᵢ in the arm's (uᵢ, ẑ × uᵢ, ẑ)
- *   frame and K = (p² + q² + h² + r_f² − r_e²)/(2 r_f). Of the two roots the one
- *   with the elbow farther out along uᵢ is returned.
- * - Forward: P is r_e from each shifted elbow Cᵢ = elbowᵢ − R_e·uᵢ; the three spheres
- *   meet in two points mirrored in the plane of the Cᵢ, and the lower one is returned.
- *
- * @see "The Delta Parallel Robot: Kinematics Solutions" (Williams, 2016), three-sphere intersection
+ * A servo's angle is from the horizontal, positive down, and the platform is below the base (z < 0). The arms point
+ * along −90°, 30°, and 150° in the plane of the base. Of an arm's two solutions the inverse returns the one with
+ * the elbow outward, and of the forward map's two points it returns the lower.
  *
  * @tparam T Scalar type
+ *
+ * @par Algorithm
+ * In the inverse, the elbow of arm i is at @f$ (R_b + r_f\cos\theta)\,u_i - r_f\sin\theta\,\hat z @f$, with
+ * @f$ R_b = f/(2\sqrt3) @f$ the base triangle's inradius and @f$ u_i @f$ the arm's direction. The length of the
+ * forearm to the platform's joint gives one equation @f$ p\cos\theta - h\sin\theta = K @f$ per arm. In the
+ * forward map the platform is on three spheres about the shifted elbows.
+ *
+ * @see "Conception d'un robot parallèle rapide à 4 degrés de liberté" (Clavel, 1991), EPFL PhD thesis
+ * @see "The Delta Parallel Robot: Kinematics Solutions" (Williams, 2016), three-sphere intersection
  */
 template<typename T = float>
 class RotaryDelta {
@@ -245,7 +134,7 @@ public:
 
     /** @brief Constructs it from its design. A failed one does not compile when constant-evaluated, and is not valid() at run time. */
     constexpr explicit RotaryDelta(const design::RotaryDeltaResult<T>& design)
-        : g_(design.geometry), inset_(design.geometry.inset()), valid_(detail::design_runs(design.success, design.status, design.geometry.valid())) {}
+        : g_(design.geometry), inset_(detail::delta_inset(design.geometry.base_side, design.geometry.effector_side)), valid_(detail::design_runs(design.success, design.status, design.geometry.valid())) {}
 
     /** @brief Returns true when the robot was built from a successful design. Checked once, at construction. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
@@ -290,12 +179,12 @@ public:
         for (size_t i = 0; i < 3; ++i) {
             const auto u = detail::delta_arm<T>(i);
             const auto [sin_a, cos_a] = damp::sincos(angles[i]);
-            const T radial = inset_ + (g_.bicep * cos_a);
-            c[i] = Vec3<T>{radial * u[0], radial * u[1], -g_.bicep * sin_a};
+            const T radial = inset_ + (g_.upper_arm * cos_a);
+            c[i] = Vec3<T>{radial * u[0], radial * u[1], -g_.upper_arm * sin_a};
         }
         // Frame of the three centres: ex along C₁C₂, ey in their plane, ez normal. Centres closer to
         // coincident or collinear than rounding leave no plane to mirror in.
-        const T       rounding = T{64} * eps<T>() * (g_.bicep + damp::abs(inset_));
+        const T       rounding = T{64} * eps<T>() * (g_.upper_arm + damp::abs(inset_));
         const Vec3<T> d21 = c[1] - c[0];
         const Vec3<T> d31 = c[2] - c[0];
         const T       d = d21.norm();
@@ -325,13 +214,13 @@ public:
     }
 
 private:
-    /** @brief Servo angle of arm @p i for platform centre @p at; none when out of reach. */
+    /** @brief Servo angle of arm @p i for platform center @p at; none when out of reach. */
     [[nodiscard]] constexpr damp::optional<T> arm_angle(size_t i, const Vec3<T>& at) const {
         const auto u = detail::delta_arm<T>(i);
         const T    p = (at[0] * u[0]) + (at[1] * u[1]) - inset_; // along the arm, from the base joint
         const T    q = (at[1] * u[0]) - (at[0] * u[1]);          // across the arm's plane
         const T    h = at[2];
-        const T    K = ((p * p) + (q * q) + (h * h) + (g_.bicep * g_.bicep) - (g_.forearm * g_.forearm)) / (T{2} * g_.bicep);
+        const T    K = ((p * p) + (q * q) + (h * h) + (g_.upper_arm * g_.upper_arm) - (g_.forearm * g_.forearm)) / (T{2} * g_.upper_arm);
         const T    rho2 = (p * p) + (h * h);
         const T    slack2 = rho2 - (K * K);
         if (!damp::finite_positive(rho2) || !damp::finite_non_negative(slack2)) {
@@ -345,7 +234,7 @@ private:
     }
 
     RotaryDeltaGeometry<T> g_{};
-    T                      inset_{};      ///< RotaryDeltaGeometry::inset
+    T                      inset_{};      ///< R_b − R_e, the base joints' inradius less the platform joints'
     bool                   valid_{false}; ///< From a successful design
 };
 
@@ -355,10 +244,10 @@ private:
  */
 template<typename T = double>
 struct LinearDeltaGeometry {
-    T            base_radius{};     ///< carriage circle radius
-    T            effector_radius{}; ///< platform joint circle radius
-    T            rod_length{};      ///< parallelogram rod length
-    Bounds<1, T> limits{};          ///< every carriage's height; none by default
+    T            base_radius{};     ///< Radius of the circle of the towers, > 0
+    T            effector_radius{}; ///< Radius of the circle of the platform's joints, ≥ 0
+    T            rod_length{};      ///< Carriage to platform, > 0
+    Bounds<1, T> limits{};          ///< Every carriage's height (default none)
 
     /** @brief Returns true when base_radius and rod_length are positive, effector_radius is not negative, all are finite, and the limits are a box. */
     [[nodiscard]] constexpr bool valid() const {
@@ -383,7 +272,7 @@ namespace damp::design {
  */
 template<typename T = double>
 struct [[nodiscard]] LinearDeltaResult {
-    kinematics::LinearDeltaGeometry<T> geometry{};                          ///< the robot
+    kinematics::LinearDeltaGeometry<T> geometry{};                          ///< The robot
     bool                               success{false};                      ///< status == DesignStatus::ok
     DesignStatus                       status{DesignStatus::not_converged}; ///< ok, or invalid_parameter
 
@@ -459,12 +348,12 @@ public:
         }
         // Virtual sphere centers (carriage shifted in by the effector radius), their heights from the
         // first carriage's: squares of the heights as given would cancel in the quadratic.
-        damp::array<Vec3<T>, 3> centre{};
+        damp::array<Vec3<T>, 3> center{};
         for (size_t i = 0; i < 3; ++i) {
             const Vec2<T> at = tower(i);
-            centre[i] = Vec3<T>{at[0], at[1], heights[i] - heights[0]};
+            center[i] = Vec3<T>{at[0], at[1], heights[i] - heights[0]};
         }
-        auto out = trilaterate(centre[0], centre[1], centre[2], g_.rod_length);
+        auto out = trilaterate(center[0], center[1], center[2], g_.rod_length);
         out.values[2] += out ? heights[0] : T{0};
         return out;
     }
@@ -529,16 +418,18 @@ private:
 namespace damp::design {
 
 /**
- * @brief Designs a rotary delta from its geometry, checked for RotaryDelta to run.
+ * @brief Designs the robot from its geometry.
+ *
+ * Designs a rotary delta, three arms driven by servos, checked to have points that all three reach.
  *
  * @code
  * constexpr kinematics::RotaryDelta robot{design::rotary_delta(kinematics::RotaryDeltaGeometry{
- *     .base_tri = 200.0, .effector_tri = 80.0, .bicep = 80.0, .forearm = 280.0, .limits = {.lower = -0.5, .upper = 1.6}})};
+ *     .base_side = 200.0, .effector_side = 80.0, .upper_arm = 80.0, .forearm = 280.0, .limits = {.lower = -0.5, .upper = 1.6}})};
  * if (const auto servos = robot.inverse({10.0, 0.0, -250.0})) { drive(servos.values); }
  * @endcode
  *
  * @param geometry The robot and its servos' limits
- * @return RotaryDeltaResult
+ * @return The robot, a @ref RotaryDeltaResult for a kinematics::RotaryDelta to run.
  *
  * @par Errors
  * - `invalid_parameter`: a length that is not finite and positive, limits that are not a box, or
@@ -548,13 +439,15 @@ template<typename T>
 [[nodiscard]] constexpr RotaryDeltaResult<T> rotary_delta(const kinematics::RotaryDeltaGeometry<T>& geometry) {
     RotaryDeltaResult<T> result{};
     result.geometry = geometry;
-    // The platform's centre is in reach of three arms 120° apart only where the axis is.
-    const bool closes = geometry.valid() && damp::abs(geometry.inset()) < geometry.bicep + geometry.forearm;
+    // The platform's center is in reach of three arms 120° apart only where the axis is.
+    const bool closes = geometry.valid() && damp::abs(detail::delta_inset(geometry.base_side, geometry.effector_side)) < geometry.upper_arm + geometry.forearm;
     return detail::set_status(result, closes ? DesignStatus::ok : DesignStatus::invalid_parameter);
 }
 
 /**
- * @brief Designs a linear delta from its geometry, checked for LinearDelta to run.
+ * @brief Designs the robot from its geometry.
+ *
+ * Designs a linear delta, three rods on vertical carriages, checked to have points that all three reach.
  *
  * @code
  * constexpr kinematics::LinearDelta robot{design::linear_delta(kinematics::LinearDeltaGeometry{
@@ -562,7 +455,7 @@ template<typename T>
  * @endcode
  *
  * @param geometry The robot and its carriages' limits
- * @return LinearDeltaResult
+ * @return The robot, a @ref LinearDeltaResult for a kinematics::LinearDelta to run.
  *
  * @par Errors
  * - `invalid_parameter`: a length that is not finite and positive (effector_radius may be 0), limits
