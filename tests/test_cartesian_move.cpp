@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <random>
 #include <utility>
 
 #include "damp/backend.hpp"
@@ -400,6 +401,36 @@ TEST_SUITE("cartesian_move") {
         (void)mv.step(nan);
         (void)mv.step(inf);
         CHECK(mv.time() == 0.0);
+    }
+
+    TEST_CASE_TEMPLATE("a straight path ends at the end it was given, bit for bit, and so does a move along it", T, float, double) {
+        const auto ik = [](const Vec3<T>& p) { return kinematics::JointSolution<3, T>{damp::array<T, 3>{p[0], p[1], p[2]}, kReached}; };
+        const auto jl = joint_limits<T>({T{1}, T{1}, T{1}}, {T{100}, T{100}, T{100}});
+
+        const TrajectoryLimits<T> pl{T{1}, T{4}, T{4}, T{40}};
+        std::mt19937              gen{618};
+
+        std::uniform_real_distribution<double> coordinate{-2.0, 2.0};
+        for (int i = 0; i < 200; ++i) {
+            CAPTURE(i);
+            Vec3<T> from{};
+            Vec3<T> to{};
+            for (size_t j = 0; j < 3; ++j) {
+                from[j] = static_cast<T>(coordinate(gen));
+                to[j] = static_cast<T>(coordinate(gen));
+            }
+            const LinearPath<T> path(from, to);
+            const Vec3<T>       tip = path(path.length());
+            const auto          mv = Trajectory{design::cartesian_move<8>(path, ik, path.length(), pl, jl)};
+            REQUIRE(mv.valid());
+            const auto last = mv.eval(mv.duration());
+            const auto first = mv.eval(T{0});
+            for (size_t j = 0; j < 3; ++j) {
+                CHECK(tip[j] == to[j]);
+                CHECK(last[j].position == to[j]);
+                CHECK(first[j].position == from[j]);
+            }
+        }
     }
 
     TEST_CASE("a derated move ends at rest, whatever its slow-down rounds to") {
