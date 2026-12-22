@@ -113,7 +113,7 @@ namespace damp {
  * | --- | --- | --- |
  * | `design::state_feedback` | `StateFeedback`, with its gain, its target's maps, and its estimator on the design's nonzeros | `set_gains(K)` for the gain alone, `set_gains(res)`, `set_limits(lim)` |
  * | `design::mpc` | `MPC`. Its QP data are members on every spelling, with rows on `u` only where the design bounds `u`. Its estimator is on the design's nonzeros | `set_limits(lim)`, which the `Law` has too, and `law.estimator.set_gains(M)` |
- * | `design::explicit_mpc` | `MPC` with its `PiecewiseAffineLaw` in place of the QP solver. The `Law` holds the table as a constant of the type, sized on the design's own regions and facets, and its estimator on the design's nonzeros; `::Tunable` holds both as members, and `::Dense` the table with its room | `law.estimator.set_gains(M)`: the limits are the regions', fixed |
+ * | `design::explicit_mpc` | `MPC` with its `PiecewiseAffineLaw` in place of the QP solver. The `Law` holds the table as a constant of the type, sized on the design's own regions, facets, and hyperplanes, and its estimator on the design's nonzeros; `::Tunable` holds both as members, and `::Dense` the table with its room | `law.estimator.set_gains(M)`: the limits are the regions', fixed |
  * | `design::observer`, `design::kalman` | `FixedGainObserver`. With a `KalmanNoise`, `Law<kRes, T>::Recursive` is the `KalmanFilter` of the same model and noise, and does not compile for a gain placed or given | `set_gains(M)`, `set_gains(res)` |
  * | `design::mhe` | `MHE`. Its QP data are members, with rows on d̂ only where the design bounds it. Its `::Tunable` is its `Law` | `set_limits(lim)` |
  * | `design::eso` | `ESO` | `set_gains(res)` |
