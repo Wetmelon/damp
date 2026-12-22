@@ -239,7 +239,7 @@ constexpr QPResult<NV, NI + (2 * NE), T> solve_qp(
  * @param A               Constraint matrix (NI × NV), one constraint aᵢᵀx ≤ bᵢ per row.
  * @param b               Bounds of the rows (NI), finite, or `unbounded_bound()` for a row without one.
  * @param max_iterations  Largest number of ADMM iterations (default 4000).
- * @param settings        Penalty, tolerances, and relaxation (default `AdmmSettings{}`, tolerances of √ε).
+ * @param settings        Penalty, tolerances, and relaxation (default `AdmmSpec{}`, tolerances of √ε).
  * @return Solution (@ref QPResult) holding the minimizer, the multiplier of each row, the cost, the
  *         iterations used, and the `QPStatus`.
  *
@@ -252,7 +252,7 @@ constexpr QPResult<NV, NI + (2 * NE), T> solve_qp(
  *   `NotPositiveDefinite` there.
  * - `QPStatus::NotPositiveDefinite`: @f$ H + \sigma I + A^\top \mathrm{diag}(\rho_i) A @f$ did not factor, so H is not
  *   positive semidefinite. Not every indefinite H is caught.
- * - `QPStatus::Refused`: a setting is out of its range (`AdmmSettings`). `x`, `lambda`, and `objective` are
+ * - `QPStatus::Refused`: a setting is out of its range (`AdmmSpec`). `x`, `lambda`, and `objective` are
  *   zero.
  * - `QPStatus::NonFinite`: an entry of the data or a setting is NaN or ±Inf, or the iterates
  *   overflowed. `x`, `lambda`, and `objective` are zero.
@@ -263,7 +263,7 @@ constexpr QPResult<NV, NI + (2 * NE), T> solve_qp(
  * and a projection onto the bounds. `AdmmSolver` gives the penalties @f$ \rho_i @f$ and their update,
  * the infeasibility certificates, and the cost per iteration.
  *
- * @see AdmmSolver, AdmmSettings, design::solve_qp()
+ * @see AdmmSolver, AdmmSpec, design::solve_qp()
  * @see "OSQP: an operator splitting solver for quadratic programs" (Stellato et al., 2020),
  *      Mathematical Programming Computation 12, https://doi.org/10.1007/s12532-020-00179-2
  */
@@ -274,7 +274,7 @@ constexpr QPResult<NV, NI, T> solve_qp_admm(
     const Matrix<NI, NV, T>& A,
     const ColVec<NI, T>&     b,
     size_t                   max_iterations = 4000,
-    const AdmmSettings<T>&   settings = {}
+    const AdmmSpec<T>&       settings = {}
 ) {
     typename AdmmSolver<T>::template On<NV, NI, T> solver{AdmmSolver<T>{settings}};
     return solver(H, f, A, b, max_iterations);

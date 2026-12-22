@@ -64,7 +64,7 @@ enum class [[nodiscard]] QPStatus : uint8_t {
     NotPositiveDefinite, ///< H did not factor, so it is not positive definite (for ADMM, not positive semidefinite)
     Unbounded,           ///< The cost decreases without bound on the feasible set: H d = 0, A d ≤ 0, fᵀd < 0 for some d (only ADMM reports it)
     NonFinite,           ///< The data or an iterate holds a NaN or an infinity: no solution is reported (x, λ, and the objective zero)
-    Refused,             ///< No solve: a tick handed to an MHE or MPC that is not valid(), or an AdmmSettings out of its range
+    Refused,             ///< No solve: a tick handed to an MHE or MPC that is not valid(), or an AdmmSpec out of its range
     OutsideRange,        ///< An explicit MPC's parameter lies outside the range its regions cover: x is the nearest region's law
     BetweenRegions,      ///< An explicit MPC's parameter lies in a gap between its regions, wider than their rounding tolerance: x is the nearest region's law
 };

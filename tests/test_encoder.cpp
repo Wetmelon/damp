@@ -168,20 +168,20 @@ TEST_SUITE("EncoderTracker") {
         const ColVec x0{0.25, 12.5}; // [counts, counts/s]
         auto         obs = tracker_at(2000.0, 1e-4, x0);
         CHECK(obs.position().value() == doctest::Approx(0.25));
-        CHECK(obs.speed() == doctest::Approx(12.5));
+        CHECK(obs.velocity() == doctest::Approx(12.5));
 
         // Default x0 leaves omega at 0
         auto zeroed = tracker_at(1000.0);
-        CHECK(zeroed.speed() == doctest::Approx(0.0));
+        CHECK(zeroed.velocity() == doctest::Approx(0.0));
 
         // The design's InitialEstimate and reset() agree
         EncoderTracker<double> from_cfg{design::encoder_tracker({.bandwidth = 1500.0}, 1e-4, design::InitialEstimate{{-0.1, -3.0}})};
         CHECK(from_cfg.position().value() == doctest::Approx(-0.1));
-        CHECK(from_cfg.speed() == doctest::Approx(-3.0));
+        CHECK(from_cfg.velocity() == doctest::Approx(-3.0));
 
         CHECK(zeroed.reset(x0));
         CHECK(zeroed.position().value() == doctest::Approx(0.25));
-        CHECK(zeroed.speed() == doctest::Approx(12.5));
+        CHECK(zeroed.velocity() == doctest::Approx(12.5));
     }
 
     TEST_CASE_TEMPLATE("reset() returns to the design's InitialEstimate, on members and on Law, and set_gains(res) installs another's", T, float, double) {
@@ -191,7 +191,7 @@ TEST_SUITE("EncoderTracker") {
             tracker.predict(T{1} / T{64});
             tracker.update(SplitReal<T>{T{7}}, T{1} / T{64});
             tracker.reset();
-            return ColVec{tracker.position().value(), tracker.speed()};
+            return ColVec{tracker.position().value(), tracker.velocity()};
         };
         CHECK(run_and_reset(EncoderTracker<T>{kStart}) == ColVec{T{-2}, T{40}});
         CHECK(run_and_reset(Law<kStart, T>{}) == ColVec{T{-2}, T{40}});
@@ -202,17 +202,17 @@ TEST_SUITE("EncoderTracker") {
         EncoderTracker<T> retuned{kZero};
         REQUIRE(retuned.set_gains({.bandwidth = T{500}})); // the spec keeps the state reset() returns to
         retuned.reset();
-        CHECK(retuned.speed() == T{0});
+        CHECK(retuned.velocity() == T{0});
         REQUIRE(retuned.set_gains(kStart)); // a design installs its own
         retuned.reset();
-        CHECK(retuned.speed() == T{40});
+        CHECK(retuned.velocity() == T{40});
     }
 
     TEST_CASE("predict advances the position with seeded omega") {
         auto obs = tracker_at(2000.0, 1e-4, ColVec{0.0, 10.0}); // 10 counts/s
         obs.predict(0.01);                                      // 0.1 counts
         CHECK(obs.position().value() == doctest::Approx(0.1));
-        CHECK(obs.speed() == doctest::Approx(10.0));
+        CHECK(obs.velocity() == doctest::Approx(10.0));
     }
 
     TEST_CASE("update tracks constant speed") {
@@ -227,7 +227,7 @@ TEST_SUITE("EncoderTracker") {
             obs.predict(dt);
             obs.update(SplitReal<double>(true_pos), dt);
         }
-        CHECK(obs.speed() == doctest::Approx(omega).epsilon(0.05));
+        CHECK(obs.velocity() == doctest::Approx(omega).epsilon(0.05));
         CHECK(obs.position().value() == doctest::Approx(true_pos).epsilon(0.02));
     }
     TEST_CASE("position is the reading exactly; only speed is smoothed") {
@@ -243,13 +243,13 @@ TEST_SUITE("EncoderTracker") {
             mismatches += (obs.position() == reading) ? 0 : 1;
         }
         CHECK(mismatches == 0);
-        CHECK(obs.speed() < 2.0); // still converging — and the position never waited for it
+        CHECK(obs.velocity() < 2.0); // still converging — and the position never waited for it
     }
 
     TEST_CASE("extrapolates the last reading by ω between readings") {
         auto obs = tracker_at(2000.0, 1e-4, ColVec{0.0, 10.0});
         obs.update(SplitReal<double>(0.25), 1e-4);
-        const double w = obs.speed();
+        const double w = obs.velocity();
         for (int k = 0; k < 4; ++k) { // a 40 kHz current loop between 10 kHz readings
             obs.predict(2.5e-5);
         }
@@ -271,7 +271,7 @@ TEST_SUITE("EncoderTracker") {
             obs.update(SplitReal<double>(counts), dt);
             if (k > 5000) { // settled
                 worst_diff = std::max(worst_diff, std::abs(((turns - prev) / dt) - speed));
-                worst_obs = std::max(worst_obs, std::abs((obs.speed() / cpr) - speed));
+                worst_obs = std::max(worst_obs, std::abs((obs.velocity() / cpr) - speed));
             }
             prev = turns;
         }
@@ -332,7 +332,7 @@ TEST_SUITE("EncoderTracker") {
             if (k < 10000) {
                 continue; // settle
             }
-            const double err = static_cast<double>(obs.speed()) - (rps * static_cast<double>(cpr)); // [counts/s]
+            const double err = static_cast<double>(obs.velocity()) - (rps * static_cast<double>(cpr)); // [counts/s]
             const double phase = std::abs(static_cast<double>(AxisPosition<float>{obs.position(), cpr}.phase()));
             if (phase < 0.125) {
                 sq_near_zero += err * err;
@@ -412,16 +412,16 @@ TEST_SUITE("EncoderTracker") {
         CHECK(obs.gains().bandwidth == 1000.0);
         REQUIRE(obs.set_gains({.bandwidth = 500.0}));
         CHECK(obs.gains().bandwidth == 500.0);
-        CHECK(obs.speed() == 5.0);
+        CHECK(obs.velocity() == 5.0);
         CHECK_FALSE(obs.set_gains({.bandwidth = -1.0}));
         CHECK(obs.gains().bandwidth == 500.0);
 
         obs.update(SplitReal<double>(0.1), 1e-4);
         REQUIRE(obs.last_status() == UpdateStatus::ok);
-        const double w = obs.speed();
+        const double w = obs.velocity();
         obs.update(SplitReal<double>(0.2), -1e-4);
         CHECK(obs.last_status() == UpdateStatus::refused);
-        CHECK(obs.speed() == w);
+        CHECK(obs.velocity() == w);
 
         EncoderTracker<double> none{};
         CHECK_FALSE(none.valid());

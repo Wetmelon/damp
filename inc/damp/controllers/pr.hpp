@@ -416,7 +416,7 @@ template<size_t NH, typename... Opts>
  *                                   design::Harmonics{{1, 5, 7}});
  * @endcode
  *
- * @param spec Proportional gain Kp, resonant gain Kᵢ, resonant frequency ω₀, and bandwidth ωc.
+ * @param spec Proportional gain Kp, resonant gain Kᵢ, resonant frequency [Hz], and bandwidth ωc [rad/s].
  * @param Ts Controller sample period [s], finite and positive.
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return Design result (@ref PRResult) holding the gains (with the AntiWindup's tracking time, or
@@ -568,7 +568,7 @@ constexpr auto pr(const PRSpec<T>& spec, const Opts&... opts) {
  * the command does not jump. Each setter returns false and changes nothing for a value out of its
  * domain:
  * @code
- * if (!pr.set_frequency(w_grid)) { } // a PLL's estimate: refused at or above Nyquist
+ * if (!pr.set_frequency(pll.frequency())) { } // a PLL's estimate, in Hz: refused at or above Nyquist
  * auto lim = pr.limits();
  * lim.actuator = {.lower = -v_bus, .upper = v_bus};
  * if (!pr.set_limits(lim)) { }

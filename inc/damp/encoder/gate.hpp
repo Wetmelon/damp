@@ -44,7 +44,7 @@ template<typename T = float>
 struct EncoderGateSpec {
     /**
      * @brief Deviation from the prediction that is always allowed [counts]: quantization, noise, and the
-     *        error of the speed estimate over a reading interval. A value that is not positive (0 is the
+     *        error of the velocity estimate over a reading interval. A value that is not positive (0 is the
      *        default) or not finite turns the jump check off.
      */
     T tolerance{T{0}};
@@ -79,16 +79,16 @@ struct EncoderGateSpec {
  * previous call. Pass `valid = false` when the frame failed its CRC or did not arrive, so that the time
  * still counts towards the stale fault. Each reading is compared with the prediction
  * @f$\hat p = p_{last} + \omega t@f$ from the last accepted reading, with @f$t@f$ the time since it and
- * @f$\omega@f$ the tracker's speed estimate:
+ * @f$\omega@f$ the tracker's velocity estimate:
  * @f[
  *   |p - \hat p| \le \text{tolerance} + \tfrac12\,a_{max}\,t^2 .
  * @f]
  *
  * - Accepted: the reading is inside the window, and updates the tracker.
  * - Invalid or Jump: the reading is dropped. A jump starts or extends a candidate track, a run of
- *   readings that agree with each other under the same window and speed.
+ *   readings that agree with each other under the same window and velocity.
  * - Resync: a candidate track reached `EncoderGateSpec::resync_count` readings, so the position did move
- *   (a slipped count, or an encoder set to a new zero). The tracker restarts at the reading with its speed
+ *   (a slipped count, or an encoder set to a new zero). The tracker restarts at the reading with its velocity
  *   kept.
  *
  * The gate starts unlocked and locks with a Resync, so the first readings are confirmed too, and report
@@ -142,21 +142,21 @@ public:
     // ---- the tick -----------------------------------------------------------------------
 
     /**
-     * @brief Judges a reading against a speed estimate you give, without a tracker.
+     * @brief Judges a reading against a velocity estimate you give, without a tracker.
      *
      * Use it with an estimator other than EncoderTracker. On Accepted, pass the reading to the estimator with
-     * `interval()` as its dt. On Resync, restart the estimator at the reading and keep its speed, since an
-     * offset in position leaves the speed as it was.
+     * `interval()` as its dt. On Resync, restart the estimator at the reading and keep its velocity, since an
+     * offset in position leaves the velocity as it was.
      *
      * @param reading Absolute position [counts].
-     * @param speed   Speed estimate the prediction uses [counts/s]. One that is not finite is taken as 0.
+     * @param velocity   Velocity estimate the prediction uses [counts/s]. One that is not finite is taken as 0.
      * @param dt      Time since the previous call [s]. One that is negative or not finite is taken as 0.
      * @param valid   False when the interface flags the frame as bad (CRC, timeout).
      * @return The verdict on the reading.
      */
-    constexpr EncoderVerdict check(const SplitReal<T>& reading, T speed, T dt, bool valid = true) {
+    constexpr EncoderVerdict check(const SplitReal<T>& reading, T velocity, T dt, bool valid = true) {
         const T step = (damp::isfinite(dt) && dt > T{0}) ? dt : T{0};
-        const T w = damp::isfinite(speed) ? speed : T{0};
+        const T w = damp::isfinite(velocity) ? velocity : T{0};
         since_ = saturated(since_ + step);
         cand_since_ = saturated(cand_since_ + step);
         if (spec_.stale_time > T{0} && since_ > spec_.stale_time) {
@@ -177,9 +177,9 @@ public:
     }
 
     /**
-     * @brief Judges a reading against the tracker's speed and passes it to the tracker when it is good.
+     * @brief Judges a reading against the tracker's velocity and passes it to the tracker when it is good.
      *
-     * An accepted reading updates the tracker, a Resync restarts it at the reading with its speed, and a
+     * An accepted reading updates the tracker, a Resync restarts it at the reading with its velocity, and a
      * dropped reading does not reach it. Call the tracker's `predict` yourself.
      *
      * @param tracker Tracker that takes the readings.
@@ -189,11 +189,11 @@ public:
      * @return The verdict on the reading, as `check` gives it.
      */
     constexpr EncoderVerdict update(EncoderTracker<T>& tracker, const SplitReal<T>& reading, T dt, bool valid = true) {
-        const EncoderVerdict v = check(reading, tracker.speed(), dt, valid);
+        const EncoderVerdict v = check(reading, tracker.velocity(), dt, valid);
         if (v == EncoderVerdict::Accepted) {
             tracker.update(reading, interval_); // refused only on a reading or interval that is not finite, which the gate does not accept
         } else if (v == EncoderVerdict::Resync) {
-            static_cast<void>(tracker.reset(reading, tracker.speed())); // the gate took the reading as finite, and the speed is the tracker's own
+            static_cast<void>(tracker.reset(reading, tracker.velocity())); // the gate took the reading as finite, and the velocity is the tracker's own
         }
         return v;
     }

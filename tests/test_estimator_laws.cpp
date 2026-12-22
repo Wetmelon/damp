@@ -198,7 +198,7 @@ TEST_SUITE("Estimator Laws") {
         const auto tick = [](auto& tracker, int k) {
             tracker.predict(1e-4f);
             tracker.update(SplitReal<float>{std::floor(0.05f * static_cast<float>(k))}, 1e-4f);
-            return tracker.speed();
+            return tracker.velocity();
         };
         CHECK(widest_gap<kTracker>(3000, tick) < 1e-2f); // counts/s, at 500 counts/s
         static constinit Law<kTracker, float>::Tunable tracker;

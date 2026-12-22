@@ -40,7 +40,7 @@
  *     last_count = timer_count;
  *     tracker.predict(static_cast<float>(kTs));
  *     tracker.update(SplitReal<float>{counts, 0.0f}, static_cast<float>(kTs));
- *     return tracker.speed() * 60.0f / 8000.0f; // counts/s → rpm
+ *     return tracker.velocity() * 60.0f / 8000.0f; // counts/s → rpm
  * }
  * @endcode
  *

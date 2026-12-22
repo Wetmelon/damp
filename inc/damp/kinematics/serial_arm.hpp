@@ -175,7 +175,7 @@ struct TaskAxes {
  * @tparam T Scalar type
  */
 template<typename T = double>
-struct IkSettings {
+struct IkSpec {
     size_t iterations{100};               ///< The most steps it takes
     T      damping{static_cast<T>(0.05)}; ///< λ, ≥ 0: larger is slower, and holds closer to a singularity
     T      tolerance{};                   ///< Residual that ends it, ≥ 0: 0 takes 64·ε·max(1, reach), T's precision at the arm's scale (DhChain::reach; radians count as 1)
@@ -325,7 +325,7 @@ public:
      *         the best values found. `invalid`: the arm is not valid(), an input is not finite, or a
      *         setting is negative.
      */
-    [[nodiscard]] constexpr JointSolution<N, T> inverse(const Pose<T>& target, const damp::array<T, N>& seed, const TaskAxes& axes = {}, const IkSettings<T>& settings = {}) const {
+    [[nodiscard]] constexpr JointSolution<N, T> inverse(const Pose<T>& target, const damp::array<T, N>& seed, const TaskAxes& axes = {}, const IkSpec<T>& settings = {}) const {
         JointSolution<N, T> out{.values = seed};
         const T             lam2 = settings.damping * settings.damping;
         if (!valid_ || !detail::pose_finite(target) || !detail::all_finite(seed) || !damp::finite_non_negative(settings.damping)
