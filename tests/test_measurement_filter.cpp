@@ -281,6 +281,49 @@ TEST_SUITE("Measurement filter") {
         CHECK(simc(1.0, 0.02, MeasurementFilter{design::peaking({.frequency = 50.0, .gain_db = 0.0, .Q = 1.0}, kTs)}).gains.Kp == doctest::Approx(simc(1.0, 0.02).gains.Kp).epsilon(1e-9));
     }
 
+    TEST_CASE("an estimator gains nothing from the model of a filter at Ts: the raw reading's estimate at best, and no design for a low-pass") {
+        // R is the raw reading's variance, and its noise v also drives the filter's states x_f. With v written as
+        // (y_f − C_f x_f)/D_f − C x, those states run on y_f alone, with no noise: x_f' = (A_f − B_f C_f/D_f) x_f + (B_f/D_f) y_f,
+        // the filter's inverse, whose poles are the filter's zeros.
+        const StateSpace cart{.A = Matrix{{1.0, 0.01}, {0.0, 1.0}}, .B = Matrix{{5e-5}, {0.01}}, .C = Matrix{{1.0, 0.0}}, .Ts = 0.01};
+        const Matrix     Q = diag(1e-7, 5e-3);
+        constexpr double kR = 1e-4;
+        const auto       raw = design::kalman(cart, design::KalmanNoise{.Q = Q, .R = kR});
+        const auto       through = [&](const StateSpace<1, 1, 1>& f) {
+            const double        d = f.D(0, 0);
+            StateSpace<3, 1, 1> sys{.Ts = cart.Ts};
+            mat::block<2, 2>(sys.A, 0, 0) = cart.A;
+            mat::block<2, 1>(sys.B, 0, 0) = cart.B;
+            mat::block<1, 2>(sys.C, 0, 0) = cart.C * d;
+            sys.A(2, 2) = f.A(0, 0) - (f.B(0, 0) * f.C(0, 0) / d);
+            sys.C(0, 2) = f.C(0, 0);
+            return design::kalman(sys, design::KalmanNoise{.Q = diag(Q(0, 0), Q(1, 1), 0.0), .R = d * d * kR});
+        };
+        REQUIRE(raw.success);
+        const StateSpace<1, 1, 1> lag{.A = {{0.8}}, .B = {{1.0}}, .C = {{0.1}}, .D = {{0.5}}, .Ts = 0.01}; // its zero at 0.6
+        const auto                undone = through(lag);
+        REQUIRE(undone.success);
+        for (size_t i = 0; i < 2; ++i) {
+            CHECK(undone.M(i, 0) * lag.D(0, 0) == doctest::Approx(raw.M(i, 0)).epsilon(1e-6));
+            CHECK(undone.P(i, i) == doctest::Approx(raw.P(i, i)).epsilon(1e-6));
+        }
+        // A low-pass from the bilinear transform has its zero at z = −1, which no gain can make decay.
+        CHECK(through(design::lowpass<1>({.cutoff = 5.0}, 0.01).to_state_space()).status == DesignStatus::bad_weights);
+    }
+
+    TEST_CASE("an analog filter ahead of an estimator goes in its plant, and the law's gain on the plant stays as it was") {
+        const StateSpace cart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+        const auto       plant = series(cart, *design::lowpass_1st({.cutoff = 5.0}).tf.to_state_space());
+        REQUIRE(plant);
+        const auto plain = design::state_feedback(cart, 0.01, design::LQRCost{.Q = diag(400.0, 1.0), .R = 0.01}, design::KalmanNoise{.Q = diag(0.0, 0.5), .R = 1e-4});
+        const auto read = design::state_feedback(*plant, 0.01, design::LQRCost{.Q = diag(400.0, 1.0, 0.0), .R = 0.01}, design::KalmanNoise{.Q = diag(0.0, 0.5, 0.0), .R = 1e-4});
+        REQUIRE(plain.success);
+        REQUIRE(read.success);
+        CHECK(read.K(0, 0) == doctest::Approx(plain.K(0, 0)).epsilon(1e-9));
+        CHECK(read.K(0, 1) == doctest::Approx(plain.K(0, 1)).epsilon(1e-9));
+        CHECK(std::abs(read.K(0, 2)) < 1e-9 * plain.K(0, 0));
+    }
+
     TEST_CASE("one cutoff sets the filter's taps and the law's gains, in constants of their Laws") {
         static constexpr auto kSlow = design::lowpass<1>({.cutoff = 5.0}, kTs);
         static constexpr auto kFast = design::lowpass<1>({.cutoff = 50.0}, kTs);

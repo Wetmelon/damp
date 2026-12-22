@@ -234,6 +234,12 @@ template<typename M>
  *   take the variance, or give its datasheet's density and its filter's noise bandwidth to
  *   `reading_variance`.
  *
+ * `R` is the raw reading's variance: what the ADC gives, with any analog filter ahead of it already in
+ * the number. Give the estimator that reading, not the output of a filter that the firmware runs. Such a
+ * filter adds lag that the estimator's model does not have, and with its states in the model the best
+ * estimate is the raw reading's: it undoes the filter. An analog filter's lag goes in the plant,
+ * `series(plant, filter)`, with no noise on the filter's states and the same `R`.
+ *
  * On a discrete plant both are covariances per sample: `Q` is the covariance added per step, and `R`
  * is as above. The meaning of `Q` follows the plant's time domain, as that of LQRCost does.
  *

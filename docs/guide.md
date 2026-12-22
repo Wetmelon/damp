@@ -97,7 +97,8 @@ A delay is an option of a design on the continuous plant with `Ts`, not a parame
 - `design::pid(model, Ts, rule, design::MeasurementFilter{kLpf})` takes the filter's design result, the one its `Law` runs, so the cutoff is written once. The law does not run the filter: `u = pi.step(r, lpf.step(y))`.
 - `SIMC` and `AMIGO` take its low-frequency delay as dead time, and `LoopShape` fits and certifies the loop with the filter in it. A `Require` measures the loop with it, and so does `design::loop_margins(plant, res, design::MeasurementFilter{kLpf})`.
 - It also takes a model, for a filter that is not in the firmware, such as an anti-alias RC: `design::MeasurementFilter{design::lowpass_1st({.cutoff = 1e3})}`, without `Ts`.
-- An estimator's design does not take it. A continuous filter goes in its plant, `series(plant, filter)`, whose states the filter then estimates.
+- An estimator's design does not take it. Give the estimator the raw reading, not the output of a filter that the firmware runs: `KalmanNoise`'s `R` is the raw reading's variance, and the estimator does the smoothing. With such a filter's states in its model, the best it can do is undo the filter.
+- An analog filter ahead of the ADC goes in the estimator's plant, `series(plant, filter)`, whose states the estimator then estimates. Give the filter's states no noise and no weight: `R` stays the variance of what the ADC gives, and an LQR's gain on them comes out 0.
 
 ## An encoder at a fraction of the tick rate
 

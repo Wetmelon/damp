@@ -621,8 +621,9 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::MeasurementFilter>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "MeasurementFilter puts the filter on the reading in the loop a PID is tuned on: an option of design::pid and loop_margins, not of this design. A design "
-            "on a StateSpace takes a continuous filter in its plant, series(plant, filter) (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+            "MeasurementFilter puts the filter on the reading in the loop a PID is tuned on: an option of design::pid and loop_margins, not of this design. An "
+            "estimator reads the raw reading, ahead of a filter that the firmware runs, and a design on a StateSpace takes a continuous filter in its plant, "
+            "series(plant, filter) (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::OutputLimits> || damp::is_same_v<K, kind::Terminal>) {
         static_assert(
