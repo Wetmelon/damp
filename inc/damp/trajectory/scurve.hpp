@@ -47,7 +47,7 @@ struct ScurveSegment {
  */
 template<typename T = double>
 struct [[nodiscard]] ScurveResult {
-    static constexpr size_t kMaxSegments = 7; ///< Phases an S-curve has at most
+    static constexpr size_t kMaxSegments = 11; ///< Phases a move has at most: a cruise between two ramps, each of three phases, or five where it passes through a stop
 
     damp::array<ScurveSegment<T>, kMaxSegments> segments{}; ///< The phases that did not vanish, in order
 
@@ -66,7 +66,7 @@ struct [[nodiscard]] ScurveResult {
     /**
      * @brief Returns the state at time t, held at the ends outside [0, duration].
      *
-     * A failed design holds its start state. The segment is found by binary search over the segment starts, at most 3 halvings.
+     * A failed design holds its start state. The segment is found by binary search over the segment starts, at most 4 halvings.
      */
     [[nodiscard]] constexpr TrajectoryState<T> eval(T t) const {
         TrajectoryState<T> s{};
@@ -100,142 +100,151 @@ struct [[nodiscard]] ScurveResult {
 namespace detail {
 
 /**
- * @brief Sub-phase times of one S-shaped velocity region taking v_start → v_end under a
- *        peak-acceleration magnitude @p L and jerk magnitude @p J.
+ * @brief A change of speed in phases of constant jerk, from acceleration 0 to acceleration 0
+ *
+ * One limit holds it in three phases, `rise`, `hold`, and `fall`. A ramp through a stop may hold
+ * max_deceleration before it and max_acceleration after it, with `shift` between the two holds.
  */
 template<typename T>
-struct ScurveRegion {
-    T jerk_time{0};  ///< Tj — each of the two jerk ramps
-    T const_time{0}; ///< the constant-acceleration plateau (0 if L is never reached)
-    T total{0};      ///< Tj + const_time + Tj
+struct ScurveRamp {
+    T sign{1};       ///< Of the acceleration
+    T shift_sign{1}; ///< 1 where the acceleration grows from the first hold to the second, −1 where it falls
+    T rise{0};       ///< Jerk time to the first hold [s]
+    T hold{0};       ///< Time at the first hold, 0 where the limit is never reached [s]
+    T shift{0};      ///< Jerk time from the first hold to the second [s]
+    T late_hold{0};  ///< Time at the second hold [s]
+    T fall{0};       ///< Jerk time back to acceleration 0 [s]
+    T time{0};       ///< The whole ramp [s]
+    T distance{0};   ///< Covered by the whole ramp, signed
 };
 
-/** @brief The region that changes the speed by @p dv, either sign; it covers exactly total·(mean of its end speeds). */
+/** @brief The part of a ramp on one side of a stop, seen from the stop, which it leaves at an acceleration that is not 0. */
 template<typename T>
-constexpr ScurveRegion<T> plan_scurve_region(T dv, T L, T J) {
-    ScurveRegion<T> r{};
-    const T         mag = damp::abs(dv);
-    if (mag / L <= L / J) { // L never reached: triangular acceleration
-        r.jerk_time = damp::sqrt(mag / J);
-        r.const_time = T{0};
-    } else { // L reached: trapezoidal acceleration
-        r.jerk_time = L / J;
-        r.const_time = (mag / L) - (L / J);
-    }
-    r.total = (T{2} * r.jerk_time) + r.const_time;
-    return r;
-}
-
-/**
- * @brief One candidate double-S: a region to a peak (or valley) speed, a cruise there and a region
- *        from it. The speeds are held as the change over each region, which is exact beside an end
- *        speed, where the distance goes as the square root of the change.
- */
-template<typename T>
-struct ScurveCandidate {
-    T    to_peak{0};   ///< The peak less Vi
-    T    from_peak{0}; ///< Vf less the peak
-    T    cruise{0};    ///< Cruise time [s]
-    T    total{0};     ///< The whole time [s]
-    bool ok{false};    ///< Whether it covers the distance
-
-    [[nodiscard]] constexpr T duration() const { return total; }
+struct ScurveHalf {
+    T shift{0};    ///< Jerk time to its hold [s]
+    T hold{0};     ///< Time at its hold [s]
+    T fall{0};     ///< Jerk time to acceleration 0 [s]
+    T distance{0}; ///< Covered, ≥ 0
 };
 
-/** @brief The double-S problem: the distance, the end speeds, and the limits. */
+/** @brief The ramps of an axis under velocity, acceleration, and jerk limits. */
 template<typename T>
-struct ScurveMove {
-    T h{0};    ///< Distance, signed
-    T Vi{0};   ///< Start speed
-    T Vf{0};   ///< End speed
-    T Vmax{0}; ///< Speed limit
-    T Amax{0}; ///< Acceleration limit to the peak
-    T Dmax{0}; ///< Acceleration limit from it
-    T J{0};    ///< Jerk limit
+struct ScurveAxis {
+    T Amax{0}; ///< |a| while the speed grows
+    T Dmax{0}; ///< |a| while the speed falls
+    T J{0};    ///< |j|
 
-    /** @brief Time of the two regions about @p c's peak. */
-    [[nodiscard]] constexpr T ramps(const ScurveCandidate<T>& c) const {
-        return plan_scurve_region(c.to_peak, Amax, J).total + plan_scurve_region(c.from_peak, Dmax, J).total;
-    }
+    /**
+     * @brief The least-time ramp from the speed @p from to the speed @p to, @p change apart
+     *
+     * Its acceleration at each speed is the greatest that any ramp between the two can have there. By v, a² rises
+     * and falls at 2J at most, from 0 at one end to 0 at the other, under max_deceleration² before the stop and
+     * max_acceleration² after it. So at the stop it is at most the smaller of the two: where it reaches that, the
+     * ramp has a hold on each side, and where a jerk phase passes through the stop below it, one hold on the
+     * longer side.
+     */
+    [[nodiscard]] constexpr ScurveRamp<T> ramp(T from, T to, T change) const {
+        const bool crosses = (from < T{0} && to > T{0}) || (from > T{0} && to < T{0});
+        const T    before = damp::abs(from);
+        const T    after = damp::abs(to);
+        const T    lower = damp::min(Amax, Dmax);
+        const bool one_limit = !(damp::abs(Amax - Dmax) > T{0});
+        if (crosses && !one_limit && damp::min(before, after) / lower > static_cast<T>(0.5) * lower / J) {
+            return ramp_through_stop(before, after, change);
+        }
+        const T limit = (after > before) ? Amax : Dmax;
+        const T mag = damp::abs(change);
+        const T full = limit / J; // the jerk time to the limit
 
-    /** @brief How far the two regions about @p c's peak fall short of the distance. */
-    [[nodiscard]] constexpr T left(const ScurveCandidate<T>& c) const {
-        const T half = static_cast<T>(0.5);
-        return h - ((Vi + (half * c.to_peak)) * plan_scurve_region(c.to_peak, Amax, J).total) - ((Vf - (half * c.from_peak)) * plan_scurve_region(c.from_peak, Dmax, J).total);
-    }
-
-    /** @brief The plan that cruises at @p peak, ±Vmax: one when the regions leave it a time that is not negative, to its rounding. */
-    [[nodiscard]] constexpr ScurveCandidate<T> cruising(T peak) const {
-        ScurveCandidate<T> c{.to_peak = peak - Vi, .from_peak = Vf - peak};
-        const T            t = ramps(c);
-        const T            rounding = T{16} * damp::eps<T>() * (t + (damp::abs(h) / Vmax));
-        const T            cruise = left(c) / peak;
-        c.cruise = damp::max(cruise, T{0});
-        c.total = t + c.cruise;
-        c.ok = damp::isfinite(cruise) && damp::isfinite(t) && cruise >= -rounding;
-        return c;
+        ScurveRamp<T> r{};
+        r.sign = (change < T{0}) ? T{-1} : T{1};
+        if (mag / limit > full) {
+            r.rise = full;
+            r.hold = (mag / limit) - full;
+        } else { // the limit is never reached
+            r.rise = damp::sqrt(mag / J);
+        }
+        r.fall = r.rise;
+        r.time = (T{2} * r.rise) + r.hold;
+        r.distance = static_cast<T>(0.5) * (from + to) * r.time; // the speed is symmetric about its mean
+        return r;
     }
 
     /**
-     * @brief The plan without a cruise whose peak is base + dir·m, for an m in [@p lo, @p hi]: one when
-     *        what is left of the distance changes sign over it, or is 0 at @p lo to its rounding
+     * @brief The peak of a move without a cruise, by bisection on the distance its ramps leave
+     *
+     * A start past max_velocity ramps to a peak between max_velocity and the end speed. The distance turns at both
+     * end speeds, so the peak is sought in the half where what is left of it changes sign, from that half's end speed.
+     */
+    [[nodiscard]] constexpr PeakPlan<T> short_peak(const LeastTimeMove<ScurveAxis, T>& move, T dir, T /*left*/) const {
+        const T over = (dir * move.Vi) - move.Vmax;
+        if (!(over > T{0})) {
+            const T base = (dir > T{0}) ? damp::max(move.Vi, move.Vf) : damp::min(move.Vi, move.Vf);
+            return bisect(move, base, dir, T{0}, move.Vmax - (dir * base));
+        }
+        const T gap = damp::abs(move.Vi - move.Vf);
+        const T half = gap * static_cast<T>(0.5);
+        const T end_side = damp::min(half, gap - over);
+        const T left_there = dir * move.left(move.peak_at(move.Vf, dir * end_side));
+        return (left_there > T{0}) ? bisect(move, move.Vi, -dir, over, half) : bisect(move, move.Vf, dir, T{0}, end_side);
+    }
+
+private:
+    /** @brief A ramp that passes through a stop at the lower of the two limits. */
+    [[nodiscard]] constexpr ScurveRamp<T> ramp_through_stop(T before, T after, T change) const {
+        const ScurveHalf<T> braking = half_from_stop(before, Dmax);
+        const ScurveHalf<T> growing = half_from_stop(after, Amax);
+
+        ScurveRamp<T> r{};
+        r.sign = (change < T{0}) ? T{-1} : T{1};
+        r.shift_sign = (Dmax < Amax) ? T{1} : T{-1};
+        r.rise = braking.fall;
+        r.hold = braking.hold;
+        r.shift = braking.shift + growing.shift; // one of them is 0
+        r.late_hold = growing.hold;
+        r.fall = growing.fall;
+        r.time = r.rise + r.hold + r.shift + r.late_hold + r.fall;
+        r.distance = r.sign * (growing.distance - braking.distance);
+        return r;
+    }
+
+    /** @brief The part between a stop, at the lower of the two limits, and @p speed at acceleration 0, under @p limit. */
+    [[nodiscard]] constexpr ScurveHalf<T> half_from_stop(T speed, T limit) const {
+        const T half = static_cast<T>(0.5);
+        const T lower = damp::min(Amax, Dmax);
+        const T reached = lower * damp::sqrt(half + ((speed / lower) * (J / lower))); // without the limit
+        const T top = damp::clamp(reached, lower, limit);
+
+        ScurveHalf<T> r{};
+        r.shift = (top - lower) / J;
+        r.fall = top / J;
+        const T shift_speed = half * (lower + top) * r.shift;
+        r.hold = damp::max((speed - shift_speed - (half * top * r.fall)) / top, T{0});
+        r.distance = (((T{2} * lower) + top) * r.shift * r.shift / T{6})
+                   + ((shift_speed + (half * top * r.hold)) * r.hold)
+                   + ((speed - (top * r.fall / T{6})) * r.fall);
+        return r;
+    }
+
+    /**
+     * @brief The plan whose peak is base + dir·m, for the m in [@p lo, @p hi] where what is left of the distance changes sign
      *
      * The bisection is on √(m − lo), in which the distance is smooth at an end speed.
      */
-    [[nodiscard]] constexpr ScurveCandidate<T> peak_from(T base, T dir, T lo, T hi) const {
-        if (!(hi >= lo)) {
-            return {};
-        }
-        const auto at = [&](T u) {
-            const T m = dir * (lo + ((hi - lo) * u * u));
-            return ScurveCandidate<T>{.to_peak = (base - Vi) + m, .from_peak = (Vf - base) - m};
-        };
-        ScurveCandidate<T> c = at(T{0});
-        const T            left_lo = left(c);
-        const T            left_hi = left(at(T{1}));
-        const T            reach = (damp::abs(Vi) + damp::abs(Vf)) * ramps(c);
-        const bool         there = damp::abs(left_lo) <= T{32} * damp::eps<T>() * (reach + damp::abs(h));
-        if (!damp::isfinite(left_lo) || !damp::isfinite(left_hi) || (!there && (left_lo > T{0}) == (left_hi > T{0}))) {
-            return {};
-        }
-        if (!there) {
-            T a{0};
-            T b{1};
-            for (int it = 0; it < damp::numeric_limits<T>::digits + 2; ++it) {
-                const T mid = (a + b) * static_cast<T>(0.5);
-                if ((left(at(mid)) > T{0}) == (left_lo > T{0})) {
-                    a = mid;
-                } else {
-                    b = mid;
-                }
+    [[nodiscard]] static constexpr PeakPlan<T> bisect(const LeastTimeMove<ScurveAxis, T>& move, T base, T dir, T lo, T hi) {
+        const auto at = [&](T u) { return move.peak_at(base, dir * (lo + ((hi - lo) * u * u))); };
+        const bool sign = move.left(at(T{1})) > T{0};
+        T          a{0};
+        T          b{1};
+        for (int it = 0; it < damp::numeric_limits<T>::digits + 2; ++it) {
+            const T mid = (a + b) * static_cast<T>(0.5);
+            if ((move.left(at(mid)) > T{0}) == sign) {
+                b = mid;
+            } else {
+                a = mid;
             }
-            c = at((a + b) * static_cast<T>(0.5));
         }
-        c.total = ramps(c);
-        c.ok = damp::isfinite(c.total);
-        return c;
-    }
-
-    /**
-     * @brief The fastest double-S
-     *
-     * The distance the two regions cover is not monotone in the peak speed: it turns at Vi and at Vf.
-     * So the peak is sought apart above both end speeds, below both, and between them from each, and
-     * the fastest plan wins, the cruises at ±Vmax included. A start speed past Vmax bounds the side it
-     * is on: no peak is past Vmax.
-     */
-    [[nodiscard]] constexpr ScurveCandidate<T> fastest() const {
-        const T            upper = damp::max(Vi, Vf);
-        const T            lower = damp::min(Vi, Vf);
-        const T            gap = upper - lower;
-        const T            dir = (Vf >= Vi) ? T{1} : T{-1};
-        const T            over = damp::max(damp::abs(Vi) - Vmax, T{0});
-        const T            half = gap * static_cast<T>(0.5);
-        ScurveCandidate<T> best = faster(cruising(Vmax), cruising(-Vmax));
-        best = faster(best, peak_from(upper, T{1}, T{0}, Vmax - upper));
-        best = faster(best, peak_from(lower, T{-1}, T{0}, lower + Vmax));
-        best = faster(best, peak_from(Vi, dir, over, half));
-        return faster(best, peak_from(Vf, -dir, T{0}, damp::min(half, gap - over)));
+        return at((a + b) * static_cast<T>(0.5));
     }
 };
 
@@ -270,10 +279,21 @@ struct ScurveMove {
  * - `not_converged`: the phases, integrated, end too far from the target.
  *
  * @par Algorithm
- * The move has up to seven phases of constant jerk: three that change the speed to the peak, a cruise, and three
- * that change it to the end speed. A phase that is not needed vanishes. The peak is found by bisection on the
- * distance the ramps cover, apart on each side of the end speeds, where that distance turns, and the fastest plan
- * is taken, so a move backs up only where no other plan covers the distance. Each phase is integrated exactly.
+ * The move ramps to a peak velocity, cruises there where the peak is ±max_velocity, and ramps to the target velocity.
+ * Each phase has a constant jerk, and is integrated exactly. A ramp has three: the acceleration rises, holds its limit,
+ * and falls. That limit is max_deceleration while the speed falls and max_acceleration while it grows. A ramp that
+ * reverses the axis has up to five: it brakes, the jerk carries the acceleration from one limit to the other, and it
+ * speeds up. The change is before the stop where max_acceleration is the lower limit and after it where
+ * max_deceleration is, so the axis passes through the stop at the lower of the two at most.
+ *
+ * The direct ramp from the start velocity to the target velocity covers one distance. For a longer one the peak is above
+ * both velocities, and for a shorter one below both, found by bisection on the distance that the ramps leave. That is the
+ * least time: of all the moves of a given length in time it has the greatest velocity at every instant, or the least, so
+ * none covers the distance sooner.
+ *
+ * A start past max_velocity is the exception. It ramps to a peak at or under max_velocity, where the acceleration is 0,
+ * and the move is the fastest of those that do. One that eases its braking near max_velocity instead can be faster
+ * where the target is too near for a cruise.
  *
  * @see "Trajectory Planning for Automatic Machines and Robots" (Biagiotti & Melchiorri, 2008), §3.4
  */
@@ -294,9 +314,6 @@ template<typename T = double>
     prof.end_velocity = Vf;
 
     const T Vmax = limits.max_velocity;
-    const T Amax = limits.max_acceleration;
-    const T Dmax = limits.max_deceleration;
-    const T J = limits.max_jerk;
     if (!limits.valid_jerk_limited() || !detail::holds_boundary<2>(start) || !detail::holds_boundary<2>(end) || !(damp::abs(Vf) <= Vmax)) {
         detail::set_status(prof, DesignStatus::invalid_parameter);
         return prof;
@@ -312,19 +329,16 @@ template<typename T = double>
         return prof;
     }
 
-    const auto plan = detail::ScurveMove<T>{.h = h, .Vi = Vi, .Vf = Vf, .Vmax = Vmax, .Amax = Amax, .Dmax = Dmax, .J = J}.fastest();
-    if (!plan.ok) {
-        detail::set_status(prof, DesignStatus::not_converged);
-        return prof;
-    }
+    const detail::ScurveAxis<T> axis{.Amax = limits.max_acceleration, .Dmax = limits.max_deceleration, .J = limits.max_jerk};
+    const auto                  plan = detail::LeastTimeMove<detail::ScurveAxis<T>, T>{.axis = axis, .h = h, .Vi = Vi, .Vf = Vf, .Vmax = Vmax}.fastest();
+    const auto                  first = axis.ramp(Vi, plan.peak, plan.to_peak);
+    const auto                  last = axis.ramp(plan.peak, Vf, plan.from_peak);
 
-    // Build the seven phases (durations and signed jerks), integrating the state.
-    const detail::ScurveRegion<T> acc = detail::plan_scurve_region(plan.to_peak, Amax, J);
-    const detail::ScurveRegion<T> dec = detail::plan_scurve_region(plan.from_peak, Dmax, J);
-    const T                       ja = static_cast<T>(damp::sgn(plan.to_peak)) * J;
-    const T                       jd = static_cast<T>(damp::sgn(plan.from_peak)) * J;
-    const T                       durs[ScurveResult<T>::kMaxSegments] = {acc.jerk_time, acc.const_time, acc.jerk_time, plan.cruise, dec.jerk_time, dec.const_time, dec.jerk_time};
-    const T                       jerks[ScurveResult<T>::kMaxSegments] = {ja, T{0}, -ja, T{0}, jd, T{0}, -jd};
+    // The phases' durations and signed jerks, over which the state is integrated.
+    const T j1 = first.sign * axis.J;
+    const T j2 = last.sign * axis.J;
+    const T durs[ScurveResult<T>::kMaxSegments] = {first.rise, first.hold, first.shift, first.late_hold, first.fall, plan.cruise, last.rise, last.hold, last.shift, last.late_hold, last.fall};
+    const T jerks[ScurveResult<T>::kMaxSegments] = {j1, T{0}, first.shift_sign * j1, T{0}, -j1, T{0}, j2, T{0}, last.shift_sign * j2, T{0}, -j2};
 
     T      p = Xi;
     T      v = Vi;
