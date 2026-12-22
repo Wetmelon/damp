@@ -56,9 +56,9 @@ end
 
 -- The g++ floor (AGENTS.md: 13.3) compiles, syntax only, the tests of what older g++ rejects: a
 -- law deduced through LQR, LQI, LQG and LQGI (g++ 11 and 12 do not deduce it) and float designs
--- that bit-cast a float under constant evaluation (g++ 11 and 13.2). With g++'s flags whatever
+-- that bit-cast a float under constant evaluation (g++ 11 and 13.2), and planned moves converted there (13.3). With g++'s flags whatever
 -- CXX is. Skipped (and passing) without g++ 13.3 at CONFIG_GCC_FLOOR: tools/gcc_floor_check.sh.
-local GCC_FLOOR_TESTS = {'test_constant_law.cpp', 'test_lqr.cpp', 'test_lqi.cpp', 'test_lqg.cpp', 'test_lqgi.cpp', 'test_relay_autotune.cpp', 'test_eskf.cpp', 'test_estimator_contract.cpp'}
+local GCC_FLOOR_TESTS = {'test_constant_law.cpp', 'test_move_law.cpp', 'test_lqr.cpp', 'test_lqi.cpp', 'test_lqg.cpp', 'test_lqgi.cpp', 'test_relay_autotune.cpp', 'test_eskf.cpp', 'test_estimator_contract.cpp'}
 local gcc_floor = tup.getconfig('GCC_FLOOR')
 if gcc_floor == '' then
     gcc_floor = 'g++-13'
