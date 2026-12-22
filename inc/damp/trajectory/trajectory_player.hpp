@@ -224,7 +224,7 @@ Trajectory(const Profile&) -> Trajectory<Profile>;
  * @note Time-scaling scales the velocities at the *ends* too, to `Vi·kᵢ` and `Vf·kᵢ`, and the accelerations there by
  *       `kᵢ²`. So a bank of moves planned one by one is for moves from rest to rest: an axis that is moving when the
  *       bank takes its move steps in velocity on the first tick, all but the slowest. For axes that move, plan them
- *       together, `design::scurve(starts, targets, limits)`: every move then has one duration and keeps its ends. A
+ *       together, `design::scurve(starts, targets, limits)` or `design::trapezoidal`: every move then has one duration and keeps its ends. A
  *       Trajectory plays that group, and so does a bank of its `axes`, each at a scale of 1.
  *
  * @tparam NAxes          Number of axes

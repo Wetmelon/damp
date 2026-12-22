@@ -21,6 +21,7 @@
 #include "damp/trajectory/detail/profile_rules.hpp"
 #include "damp/trajectory/detail/scurve_move.hpp"
 #include "damp/trajectory/detail/scurve_sync.hpp"
+#include "damp/trajectory/move_group.hpp"        // IWYU pragma: export
 #include "damp/trajectory/trajectory_player.hpp" // IWYU pragma: export
 #include "damp/trajectory/trajectory_types.hpp"  // IWYU pragma: export
 
@@ -107,41 +108,6 @@ struct [[nodiscard]] ScurveResult {
     }
 };
 
-/**
- * @brief Holds the S-curve moves of several axes that finish together, for one Trajectory to play.
- *
- * Every axis has the same duration, that of the group. A group that failed holds each axis at its start.
- *
- * @tparam NAxes Number of axes
- * @tparam T     Scalar type
- */
-template<size_t NAxes, typename T = double>
-struct [[nodiscard]] ScurveGroupResult {
-    damp::array<ScurveResult<T>, NAxes> axes{}; ///< Each axis's move; in a group that failed none has success, and one with an `invalid_parameter` of its own says so
-
-    T            duration{T{0}};                      ///< Length of every axis's move [s]
-    bool         success{false};                      ///< status == DesignStatus::ok
-    DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the design failed
-
-    /** @brief Returns true when the design succeeded. */
-    [[nodiscard]] constexpr explicit operator bool() const { return success; }
-
-    /** @brief Returns every axis's state at time t, as ScurveResult::eval does. */
-    [[nodiscard]] constexpr damp::array<TrajectoryState<T>, NAxes> eval(T t) const {
-        damp::array<TrajectoryState<T>, NAxes> states{};
-        for (size_t i = 0; i < NAxes; ++i) {
-            states[i] = axes[i].eval(t);
-        }
-        return states;
-    }
-
-    /** @brief Converts the moves to another scalar type, to plan in double and run in float. */
-    template<typename U>
-    [[nodiscard]] constexpr ScurveGroupResult<NAxes, damp::remove_const_t<U>> as() const {
-        return detail::convert<T, U>(*this);
-    }
-};
-
 namespace detail {
 
 /** @brief Lays the phases out in @p prof from its start, their jerks in units of @p J, and returns the state they end at, or nothing where one is not finite. */
@@ -183,6 +149,24 @@ struct ScurveProblem {
     ScurveTimes<T> times{};
     DesignStatus   status{DesignStatus::invalid_parameter};
     bool           there{false}; ///< Already at the target
+
+    /** @brief The move of the least time, what the start sheds included. */
+    [[nodiscard]] constexpr TimedMove<T> fastest() const {
+        if (there) {
+            return {.end_a = times.move.axis.end.a};
+        }
+        TimedMove<T> move = times.fastest();
+        move.time += shed.time;
+        return move;
+    }
+
+    /** @brief The first move that takes @p time or longer, where the least time is no longer than that. */
+    [[nodiscard]] constexpr TimedMove<T> from(T time) const {
+        const T      left = time - shed.time;
+        TimedMove<T> move = times.from(left);
+        move.time = (move.time > left) ? (move.time + shed.time) : time;
+        return move;
+    }
 };
 
 /** @brief The move between two states, or why there is none to plan. */
@@ -241,43 +225,6 @@ constexpr void plan_phases(ScurveResult<T>& prof, const damp::array<ScurvePhase<
     const bool landed = at_end && damp::isfinite(prof.duration) && lands(at_end->position, prof.end_position, reach)
                      && lands(at_end->velocity, prof.end_velocity, root_eps * speed) && lands(at_end->acceleration, prof.end_acceleration, root_eps * accel);
     set_status(prof, landed ? DesignStatus::ok : DesignStatus::not_converged);
-}
-
-/** @brief The first time that every axis can take, with the move that each then makes in @p moves, or none where they do not agree. */
-template<size_t NAxes, typename T>
-[[nodiscard]] constexpr damp::optional<T> shared_time(const damp::array<ScurveProblem<T>, NAxes>& problems, damp::array<TimedMove<T>, NAxes>& moves) {
-    T time{0};
-    for (size_t i = 0; i < NAxes; ++i) {
-        moves[i] = problems[i].there ? TimedMove<T>{.end_a = problems[i].times.move.axis.end.a} : problems[i].times.fastest();
-        moves[i].time += problems[i].there ? T{0} : problems[i].shed.time;
-        time = damp::max(time, moves[i].time);
-    }
-    size_t agreed = 0;
-    for (size_t tries = 0, i = 0; agreed < NAxes; ++tries, i = (i + 1) % NAxes) {
-        if (tries > NAxes * ((2 * NAxes) + 1)) { // an axis blocks two intervals at most, so it raises the time twice
-            return damp::nullopt;
-        }
-        if (moves[i].time < time) {
-            const T shed = problems[i].shed.time;
-            const T left = time - shed;
-            moves[i] = problems[i].times.from(left);
-            moves[i].time = (moves[i].time > left) ? damp::max(moves[i].time + shed, time) : time;
-        }
-        agreed = (moves[i].time > time) ? 1 : (agreed + 1);
-        time = damp::max(time, moves[i].time);
-    }
-    return time;
-}
-
-/** @brief Gives @p prof the duration @p time where that is its own to rounding, or returns false. */
-template<typename T>
-[[nodiscard]] constexpr bool lasts(ScurveResult<T>& prof, T time) {
-    const bool same = damp::abs(prof.duration - time) <= T{64} * damp::eps<T>() * time;
-    if (prof.count > 0) {
-        prof.segments[prof.count - 1].duration += time - prof.duration;
-    }
-    prof.duration = time;
-    return same;
 }
 
 /** @brief Whether every phase of @p prof starts within its limits, or within what its start leaves no choice of. */
@@ -428,7 +375,7 @@ template<typename T = double>
  * @param starts  Each axis's start position, velocity, and acceleration
  * @param targets Each axis's target position, velocity, and acceleration, inside its limits
  * @param limits  Each axis's limits, all four
- * @return The planned moves, a @ref ScurveGroupResult for a Trajectory to play.
+ * @return The planned moves, a @ref MoveGroupResult for a Trajectory to play.
  *
  * @par Algorithm
  * For several axes, each is planned in its least time first, and the longest is the first candidate. An axis whose
@@ -442,42 +389,21 @@ template<typename T = double>
  */
 template<size_t NAxes, typename T>
     requires(NAxes > 0)
-[[nodiscard]] constexpr ScurveGroupResult<NAxes, T> scurve(
+[[nodiscard]] constexpr MoveGroupResult<NAxes, ScurveResult<T>> scurve(
     const damp::array<trajectory::TrajectoryBoundary<T>, NAxes>& starts,
     const damp::array<trajectory::TrajectoryBoundary<T>, NAxes>& targets,
     const damp::array<trajectory::TrajectoryLimits<T>, NAxes>&   limits
 ) {
-    ScurveGroupResult<NAxes, T>                  group{};
+    damp::array<ScurveResult<T>, NAxes>          axes{};
     damp::array<detail::ScurveProblem<T>, NAxes> problems{};
-    damp::array<detail::TimedMove<T>, NAxes>     moves{};
-    group.status = DesignStatus::ok;
     for (size_t i = 0; i < NAxes; ++i) {
-        group.axes[i] = detail::unplanned_scurve(starts[i], targets[i]);
+        axes[i] = detail::unplanned_scurve(starts[i], targets[i]);
         problems[i] = detail::scurve_problem(starts[i], targets[i], limits[i]);
-        if (problems[i].status != DesignStatus::ok) {
-            detail::set_status(group.axes[i], problems[i].status);
-            group.status = problems[i].status;
-        }
     }
-    if (group.status != DesignStatus::ok) {
-        return group;
-    }
-
-    const damp::optional<T> time = detail::shared_time(problems, moves);
-    bool                    planned = time && damp::isfinite(*time);
-    for (size_t i = 0; i < NAxes && planned; ++i) {
-        detail::plan_phases(group.axes[i], detail::scurve_phases(problems[i].shed, problems[i].times.move.axis, moves[i]), limits[i]);
-        planned = group.axes[i].success && detail::keeps(group.axes[i], limits[i]) && detail::lasts(group.axes[i], *time);
-    }
-    if (planned) {
-        group.duration = *time;
-    } else {
-        for (ScurveResult<T>& axis : group.axes) {
-            detail::set_status(axis, DesignStatus::not_converged);
-        }
-    }
-    detail::set_status(group, planned ? DesignStatus::ok : DesignStatus::not_converged);
-    return group;
+    return detail::plan_group(problems, axes, [&](size_t i, ScurveResult<T>& axis, const detail::TimedMove<T>& move) {
+        detail::plan_phases(axis, detail::scurve_phases(problems[i].shed, problems[i].times.move.axis, move), limits[i]);
+        return axis.success && detail::keeps(axis, limits[i]);
+    });
 }
 
 } // namespace damp::design

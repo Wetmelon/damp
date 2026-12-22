@@ -67,7 +67,7 @@ struct Axes {
 
 /// Every axis's ends, joins, and limits, and one duration for all.
 template<size_t N, typename T>
-void check_group(const design::ScurveGroupResult<N, T>& p, const Axes<N, T>& axes) {
+void check_group(const design::MoveGroupResult<N, design::ScurveResult<T>>& p, const Axes<N, T>& axes) {
     REQUIRE(p.success);
     for (size_t i = 0; i < N; ++i) {
         CAPTURE(i);
