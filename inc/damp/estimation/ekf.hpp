@@ -112,7 +112,7 @@ namespace damp {
  * `update(h, y, R, {.max_nis = 11.34F})`, rejects a reading whose NIS passes it (`rejected`, nothing changed),
  * for a GNSS or an encoder glitch. `predict(u, dt)` steps over a dt of its own, for readings that arrive with
  * their time stamps, and `set_process_noise(Q)` replaces Q at run time. `step(h, y, R, u)` is `predict(u)` and
- * one update, for a filter with one reading.
+ * one update, for a filter with one reading, and takes the gate last: `step(h, y, R, u, {.max_nis = 11.34F})`.
  *
  * @par Restart
  * `reset()` returns the filter to the estimate x0 and the covariance P0 it was constructed with, as
@@ -379,12 +379,46 @@ public:
         return state();
     }
 
+    /**
+     * @brief Runs one tick with one reading behind a gate: `predict(u)`, then the update unless the reading's NIS
+     *        passes the gate's threshold.
+     *
+     * When the gate rejects the reading the prediction stands, and `last_status()` is `rejected`.
+     *
+     * @param h    The function that predicts the reading, as `update(h, y, R)` takes it.
+     * @param y    The reading taken now.
+     * @param R    Covariance of the reading's noise, positive semidefinite.
+     * @param u    The input applied over the period before the reading.
+     * @param gate The largest NIS taken, a χ² quantile for NY degrees of freedom, as `update(h, y, R, gate)` takes it.
+     * @return The estimate, as `state()` gives it.
+     */
+    template<typename H, size_t NY>
+        requires Measurement<H, NX, NU, NY, T>
+    constexpr const ColVec<NX, T>& step(
+        const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const ColVec<NU, T>& u, const InnovationGate<T>& gate
+    ) {
+        predict(u);
+        update(h, y, R, gate);
+        return state();
+    }
+
     /** @brief Runs one tick over a step of `dt`: `predict(u, dt)`, then the update with the reading. */
     template<typename H, size_t NY>
         requires Measurement<H, NX, NU, NY, T>
     constexpr const ColVec<NX, T>& step(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const ColVec<NU, T>& u, T dt) {
         predict(u, dt);
         update(h, y, R);
+        return state();
+    }
+
+    /** @brief Runs one tick over a step of `dt` with the reading behind a gate: `predict(u, dt)`, then `update(h, y, R, gate)`. */
+    template<typename H, size_t NY>
+        requires Measurement<H, NX, NU, NY, T>
+    constexpr const ColVec<NX, T>& step(
+        const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R, const ColVec<NU, T>& u, T dt, const InnovationGate<T>& gate
+    ) {
+        predict(u, dt);
+        update(h, y, R, gate);
         return state();
     }
 

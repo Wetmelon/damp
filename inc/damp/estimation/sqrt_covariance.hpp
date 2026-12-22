@@ -54,11 +54,13 @@ namespace damp {
  *
  * Pass it with the reading, `kf.update(y, C, R, {.max_nis = 11.34F})`, on KalmanFilter, ExtendedKalmanFilter, and
  * UnscentedKalmanFilter, and `obs.update(y, {.max_nis = 6.63F})` on a FixedGainObserver of a Kalman design, whose
- * innovation covariance is the design's. The filter forms the NIS before it applies any row of the reading, and a reading past
- * the gate leaves the estimate and the covariance as they were, with `last_status()` `rejected` and `nis()` the
- * NIS that failed. For a reading that fits the model the NIS is χ² with as many degrees of freedom as the
- * reading has entries, so the threshold is a quantile of that distribution: 6.63, 9.21, and 11.34 reject 1 % of
- * good readings of 1, 2, and 3 entries, and 10.83, 13.82, and 16.27 reject 0.1 %. An update without a gate
+ * innovation covariance is the design's. The error-state filters take it too: `update_innovation` of
+ * ErrorStateKalmanFilter, every update of InsNavigator, and the `step` of ESKFOrientationFilter. The filter
+ * forms the NIS before it applies any row of the reading, and a reading past the gate leaves the estimate and
+ * the covariance as they were, with `last_status()` `rejected` and `nis()` the NIS that failed. For a reading
+ * that fits the model the NIS is χ² with as many degrees of freedom as the reading has entries, so the
+ * threshold is a quantile of that distribution: 6.63, 9.21, and 11.34 reject 1 % of good readings of 1, 2, and
+ * 3 entries, and 10.83, 13.82, and 16.27 reject 0.1 %. An update without a gate
  * costs nothing for it.
  *
  * @tparam T Scalar type

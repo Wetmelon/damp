@@ -13,6 +13,9 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/math/math.hpp"
+#include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/pattern_matrix.hpp"
 #include "damp/matrix/solve.hpp"
@@ -61,20 +64,59 @@ constexpr void joseph_ap_read_columns(
     ((read.col[I] > i ? void(AP[i][read.col[I]] = joseph_ap_entry(P, K, HP, i, read.col[I])) : void()), ...);
 }
 
-/** @brief K = (S⁻¹ H P)ᵀ from S and H P by Cholesky on its pivots' reciprocals, into `K`: false if S is not positive definite, K then unchanged. */
-template<size_t NX, size_t NY, typename T>
-[[nodiscard]] constexpr bool joseph_gain(const Matrix<NY, NY, T>& S, const Matrix<NY, NX, T>& HP, Matrix<NX, NY, T>& K) {
-    const auto K_opt = mat::detail::cholesky_solve_by_reciprocals(S, HP); // a gain applied once: no solve compounds the reciprocal's rounding
-    if (!K_opt) {
-        return false;
+/**
+ * @brief K = (S⁻¹ H P)ᵀ from S = L Lᵀ and H P, and the reading's InnovationFit, before the covariance is written
+ *
+ * The factor that solves for the gain, on its pivots' reciprocals (mat::detail::cholesky_swept),
+ * whitens the innovation too: with z = L⁻¹ν the NIS is ‖z‖², and 1/√det S is the product of the
+ * reciprocals. A gate is then a comparison, with nothing formed twice.
+ *
+ * @param nu   Innovation, finite
+ * @param K    The gain, every entry written when the reading is taken; else unchanged
+ * @param fit  Written when the reading is taken or rejected; unchanged when it is refused
+ * @param gate An InnovationGate, or NoGate. A gate whose threshold is not finite and positive refuses the reading.
+ * @return ok when taken; refused when S is not positive definite; rejected by the gate
+ */
+template<size_t NX, size_t NY, typename T, typename Gate>
+constexpr UpdateStatus joseph_gain(
+    const Matrix<NY, NY, T>& S, const Matrix<NY, NX, T>& HP, const ColVec<NY, T>& nu, Matrix<NX, NY, T>& K, InnovationFit<T>& fit, const Gate& gate
+) {
+    constexpr bool kGated = !damp::is_same_v<Gate, NoGate>;
+    if constexpr (kGated) {
+        if (!damp::finite_positive(gate.max_nis)) {
+            return UpdateStatus::refused; // a gate that takes nothing, or every reading
+        }
     }
-    const auto& Kt = K_opt.value();
+    Matrix<NY, NY, T>  L{unfilled}; // its strict upper triangle is neither written nor read
+    damp::array<T, NY> inv{};
+    if (!mat::detail::cholesky_lower<mat::detail::Reciprocals::kept>(S, L, inv)) {
+        return UpdateStatus::refused;
+    }
+    InnovationFit<T> seen{.entries = static_cast<T>(NY)};
+    T                z[NY]; // L⁻¹ν, each entry written before it is read
+    for (size_t i = 0; i < NY; ++i) {
+        T s = nu[i];
+        for (size_t k = 0; k < i; ++k) {
+            s -= L(i, k) * z[k];
+        }
+        z[i] = s * inv[i];
+        seen.nis += z[i] * z[i];
+        seen.inv_spread *= inv[i];
+    }
+    fit = seen;
+    if constexpr (kGated) {
+        if (!damp::isfinite(seen.nis) || seen.nis > gate.max_nis) { // a NIS past the scalar's range is past any gate
+            return UpdateStatus::rejected;
+        }
+    }
+    const auto  K_opt = mat::detail::cholesky_swept<mat::detail::Reciprocals::kept>(L, inv, HP);
+    const auto& Kt = *K_opt;          // always engaged: every pivot is positive
     for (size_t i = 0; i < NX; ++i) { // the transpose, in place: no temporary to copy
         for (size_t m = 0; m < NY; ++m) {
             K(i, m) = Kt(m, i);
         }
     }
-    return true;
+    return UpdateStatus::ok;
 }
 
 /** @brief d(m) = (K R)(i, m) − row m of H times row @p i of A P, for each reading @p M. */
@@ -96,25 +138,37 @@ constexpr void joseph_row_residual(
  *
  * The sum of two positive semidefinite terms, not the shorter P − K H P, which can lose symmetry and
  * positive definiteness to rounding. S is solved by Cholesky, multiplying by its pivots' reciprocals
- * (mat::detail::cholesky_solve_by_reciprocals). Only the entries of (I − K H) P that
+ * (joseph_gain()). Only the entries of (I − K H) P that
  * the result reads are computed: its lower triangle, and past the diagonal the columns H reads. The
  * result is exactly symmetric.
  *
  * @param P Covariance, updated in place
  * @param H Measurement matrix on its pattern; its values may be constants or runtime values
  * @param R Covariance of the reading's noise
- * @param K The gain, every entry written on success (it may start unfilled)
- * @return false if S is not positive definite: P and K are unchanged
+ * @param nu Innovation, finite
+ * @param K The gain, every entry written when the reading is taken (it may start unfilled)
+ * @param fit The reading's InnovationFit, written when it is taken or rejected
+ * @param gate An InnovationGate, or NoGate
+ * @return ok when taken; refused or rejected as joseph_gain() decides, with P and K unchanged
  *
  * @see "Optimal State Estimation" (Simon, 2006), §5.1, §7.6.2 (Joseph form)
  */
-template<const auto& Pattern, size_t NX, size_t NY, typename T>
-[[nodiscard]] constexpr bool joseph_update(Matrix<NX, NX, T>& P, const PatternMatrix<Pattern, T>& H, const Matrix<NY, NY, T>& R, Matrix<NX, NY, T>& K) {
+template<const auto& Pattern, size_t NX, size_t NY, typename T, typename Gate>
+constexpr UpdateStatus joseph_update(
+    Matrix<NX, NX, T>&               P,
+    const PatternMatrix<Pattern, T>& H,
+    const Matrix<NY, NY, T>&         R,
+    const ColVec<NY, T>&             nu,
+    Matrix<NX, NY, T>&               K,
+    InnovationFit<T>&                fit,
+    const Gate&                      gate
+) {
     static_assert(PatternMatrix<Pattern, T>::NR == NY && PatternMatrix<Pattern, T>::NC == NX, "H is NY × NX.");
     const Matrix<NY, NX, T> HP = H * P;
     const Matrix<NY, NY, T> S = times_transpose(HP, H) + R;
-    if (!joseph_gain(S, HP, K)) {
-        return false;
+    const UpdateStatus      taken = joseph_gain(S, HP, nu, K, fit, gate);
+    if (taken != UpdateStatus::ok) {
+        return taken;
     }
 
     const Matrix<NX, NY, T> KR = K * R;
@@ -139,7 +193,7 @@ template<const auto& Pattern, size_t NX, size_t NY, typename T>
             P(j, i) = s;
         }
     }
-    return true;
+    return UpdateStatus::ok;
 }
 
 /**
@@ -153,13 +207,18 @@ template<const auto& Pattern, size_t NX, size_t NY, typename T>
  * @param P Covariance, updated in place
  * @param H Measurement matrix
  * @param R Covariance of the reading's noise
- * @param K The gain, every entry written on success (it may start unfilled)
- * @return false if S is not positive definite: P and K are unchanged
+ * @param nu Innovation, finite
+ * @param K The gain, every entry written when the reading is taken (it may start unfilled)
+ * @param fit The reading's InnovationFit, written when it is taken or rejected
+ * @param gate An InnovationGate, or NoGate
+ * @return ok when taken; refused or rejected as joseph_gain() decides, with P and K unchanged
  *
  * @see "Optimal State Estimation" (Simon, 2006), §5.1, §7.6.2 (Joseph form)
  */
-template<size_t NX, size_t NY, typename T>
-[[nodiscard]] constexpr bool joseph_update(Matrix<NX, NX, T>& P, const Matrix<NY, NX, T>& H, const Matrix<NY, NY, T>& R, Matrix<NX, NY, T>& K) {
+template<size_t NX, size_t NY, typename T, typename Gate>
+constexpr UpdateStatus joseph_update(
+    Matrix<NX, NX, T>& P, const Matrix<NY, NX, T>& H, const Matrix<NY, NY, T>& R, const ColVec<NY, T>& nu, Matrix<NX, NY, T>& K, InnovationFit<T>& fit, const Gate& gate
+) {
     const Matrix<NY, NX, T> HP = H * P;
     Matrix<NY, NY, T>       S{detail::unfilled}; // H P Hᵀ + R from H P, exactly symmetric
     for (size_t i = 0; i < NY; ++i) {
@@ -172,8 +231,9 @@ template<size_t NX, size_t NY, typename T>
             S(j, i) = s;
         }
     }
-    if (!joseph_gain(S, HP, K)) {
-        return false;
+    const UpdateStatus taken = joseph_gain(S, HP, nu, K, fit, gate);
+    if (taken != UpdateStatus::ok) {
+        return taken;
     }
     const Matrix<NX, NY, T> KR = K * R;
     T                       AP[NX][NX]; // A P with A = I − K H, every entry written before it is read
@@ -200,7 +260,14 @@ template<size_t NX, size_t NY, typename T>
             P(j, i) = s;
         }
     }
-    return true;
+    return UpdateStatus::ok;
+}
+
+/** @brief joseph_update() for the covariance and the gain alone, H dense or on its pattern: false, with P and K unchanged, if S is not positive definite. */
+template<size_t NX, size_t NY, typename T, typename HMatrix>
+[[nodiscard]] constexpr bool joseph_update(Matrix<NX, NX, T>& P, const HMatrix& H, const Matrix<NY, NY, T>& R, Matrix<NX, NY, T>& K) {
+    InnovationFit<T> fit{}; // not kept: dead where the caller reads no fit
+    return joseph_update(P, H, R, ColVec<NY, T>{}, K, fit, NoGate{}) == UpdateStatus::ok;
 }
 
 } // namespace damp::detail

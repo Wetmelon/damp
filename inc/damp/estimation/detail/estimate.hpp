@@ -116,8 +116,8 @@ inline void fence_in_register(S& v) {
  * capture from memory, and its caller stores them first.
  *
  * A runtime that corrects its estimate with an innovation it forms from that estimate fences it
- * here, and nowhere else forms an innovation from x̂: FixedGainObserver::update with this guard, the
- * others through correct_estimate(). Where the update hands x̂ to a shared step
+ * here, and nowhere else forms an innovation from x̂: FixedGainObserver::update and
+ * ErrorStateKalmanFilter::update_innovation with this guard, the others through correct_estimate(). Where the update hands x̂ to a shared step
  * (sqrt_measurement_update()), the call goes inside too. Where the estimate is held in parts, x̂ is
  * the part the innovation reads. The users:
  *
