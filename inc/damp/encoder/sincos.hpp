@@ -120,7 +120,7 @@ template<typename T>
     const T     s = (sin_raw - cal.sin_offset) * cal.sin_gain;
     const T     c = (cos_raw - cal.cos_offset) * cal.cos_gain;
     // atan2 is in (−π, π]; wrap maps the single +π point onto −0.5.
-    return {.frac = damp::wrap(damp::atan2(s, c) * inv_two_pi, -half, half), .amplitude = damp::hypot(s, c)};
+    return {.frac = damp::wrap(damp::atan2(s, c) * inv_two_pi, -half, half), .amplitude = detail::plain_hypot(s, c)};
 }
 
 /**

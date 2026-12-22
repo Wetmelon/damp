@@ -168,7 +168,7 @@ template<typename T = float>
     if (!(v_lin > T{0})) {
         return T{0};
     }
-    return damp::hypot(v_ab.alpha, v_ab.beta) / v_lin;
+    return v_ab.abs() / v_lin;
 }
 
 /**
@@ -225,7 +225,7 @@ template<typename T = float>
  */
 template<typename T = float>
 [[nodiscard]] constexpr T thipwm_zero_sequence(const AlphaBeta<T>& v_ab) {
-    const T mag = damp::hypot(v_ab.alpha, v_ab.beta);
+    const T mag = v_ab.abs();
     if (!damp::finite_positive(mag)) {
         return T{0};
     }
@@ -468,7 +468,7 @@ template<typename T = float>
  */
 template<typename T = float>
 [[nodiscard]] constexpr SvmDuties<T> six_step_duty_cycles(const AlphaBeta<T>& v_ab) {
-    const T mag = damp::hypot(v_ab.alpha, v_ab.beta);
+    const T mag = v_ab.abs();
     if (!damp::finite_positive(mag)) {
         return SvmDuties<T>{.duties = {static_cast<T>(0.5), static_cast<T>(0.5), static_cast<T>(0.5)}, .is_clipped = true};
     }

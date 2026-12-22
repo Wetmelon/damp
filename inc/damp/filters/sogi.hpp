@@ -879,7 +879,7 @@ public:
     [[nodiscard]] constexpr T quadrature() const { return x_(0); }
 
     /** @brief Returns the tone's amplitude estimate, √(v′² + qv′²), in the input's units. */
-    [[nodiscard]] constexpr T amplitude() const { return damp::hypot(x_(0), x_(1)); }
+    [[nodiscard]] constexpr T amplitude() const { return detail::plain_hypot(x_(0), x_(1)); }
 
     /** @brief Returns the tone's phase estimate [rad], from −π to π: 0 at the peak of the in-phase output. */
     [[nodiscard]] constexpr T phase() const { return damp::atan2(x_(0), x_(1)); }

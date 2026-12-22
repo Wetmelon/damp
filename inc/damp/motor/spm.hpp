@@ -93,7 +93,7 @@ template<typename T = double>
     T omega_e, const DirectQuadrature<T>& Ldq, T R, T lambda, const DirectQuadrature<T>& Idq
 ) {
     const auto v = steady_state_vdq(omega_e, Ldq, R, lambda, Idq);
-    return damp::hypot(v.d, v.q);
+    return v.abs();
 }
 
 /**

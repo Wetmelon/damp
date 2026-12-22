@@ -102,8 +102,8 @@ template<typename T>
     if (!(scale > T{0})) {
         return {};
     }
-    const T fs = f / scale;
-    const T gs = g / scale;
+    const T fs = opaque_value(f / scale); // squared below
+    const T gs = opaque_value(g / scale);
     const T r = damp::sqrt((fs * fs) + (gs * gs));
     return {fs / r, gs / r};
 }
@@ -150,7 +150,7 @@ template<typename T>
     if (!(scale > T{0})) {
         return h;
     }
-    h.u = {x0 / scale, x1 / scale, x2 / scale};
+    h.u = {opaque_value(x0 / scale), opaque_value(x1 / scale), opaque_value(x2 / scale)};
     const T nrm = damp::sqrt((h.u[0] * h.u[0]) + (h.u[1] * h.u[1]) + (h.u[2] * h.u[2]));
     const T ut = h.u[t];
     h.u[t] = ut + damp::copysign(nrm, ut);
@@ -229,7 +229,7 @@ constexpr void hessenberg_triangular(Matrix<N, N, T>& A, Matrix<N, N, T>& B, siz
         }
         T nrm_sq = T{0};
         for (size_t i = j; i < n; ++i) {
-            u[i] = B(i, j) / scale;
+            u[i] = opaque_value(B(i, j) / scale);
             nrm_sq += u[i] * u[i];
         }
         const T nrm = damp::sqrt(nrm_sq);

@@ -159,7 +159,8 @@ template<typename T, typename Src>
  * The clamp keeps 1/d normal: under -freciprocal-math x/d becomes x·(1/d), and 1/amax is
  * subnormal past 1/min (flushed to zero under flush-to-zero) and overflows for subnormal
  * amax. The divisor is a run-time value because a constant scale s lets -fassociative-math
- * rewrite (x·s)² as x²·s², and g++ folds an s² below the subnormal range to 0. The result
+ * rewrite (x·s)² as x²·s², and g++ folds an s² below the subnormal range to 0. The quotient is
+ * opaque, since g++ 17 rewrites (x/d)² as x²/d², whose squares overflow (#690). The result
  * is accurate to rounding for normal input; subnormal input keeps the precision it carries.
  *
  * A magnitude that is not finite (damp::isfinite, on its bits) is returned as the norm, so a
@@ -200,7 +201,7 @@ template<typename R, typename Mag>
     const R     d = damp::clamp(amax, lo, R{1} / lo);
     R           ssq = R{0};
     for (size_t k = 0; k < n; ++k) {
-        const R a = mag(k) / d;
+        const R a = opaque_value(mag(k) / d);
         ssq += a * a;
     }
     return d * damp::sqrt(ssq);
@@ -437,6 +438,7 @@ namespace mat::detail {
 
 using ::damp::detail::binary_exponent;
 using ::damp::detail::norm2;
+using ::damp::detail::opaque_value;
 using ::damp::detail::scaled_norm2;
 using ::damp::detail::unfilled;
 

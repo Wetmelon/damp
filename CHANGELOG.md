@@ -88,6 +88,7 @@ and [known limitations](docs/known_limitations.md)).
 - **Breaking:** the setters of an estimator's state, covariance, and start (`set_state`, `set_error_state`, `set_covariance`, `reset(x0)`, and `reset(x0, P0)`) are `[[nodiscard]] bool`, false with nothing changed for a value that is not finite or a covariance that is not one, where most took it or left the filter not `valid()` (#589).
 - **Breaking:** the `RecursiveEstimator` and `ResetsEstimate` concepts ask for that bool, and `RecursiveEstimator` for `reset(x0)` too: a filter of your own returns whether it restarted (#589).
 - `innovation()` on `KalmanFilter` and `FixedGainObserver` gives the innovation of a reading its gate rejects, as `nis()` does, where it kept the last one taken (#590).
+- `abs()` of an αβ, dq, or pq pair, a SOGI's and a Goertzel's amplitude, `decode_sincos`, and an MPC's active set take their lengths without `hypot`'s division, about a quarter of its instructions on a Cortex-M4F: their squares can't overflow (#690).
 - **Breaking:** `design::adrc` places its sampled loop's poles at the exact image of the bandwidth ωc, where it applied the continuous PD gains to the sampled loop, so commands differ from before by up to a few percent; to keep the old poles, place them yourself with `design::state_feedback` on the chain, its `Poles`, `ObserverPoles`, and an `InputDisturbance` (#91).
 - **Breaking:** `design::adrc` returns a `StateFeedbackResult` that runs as `ADRC`, an alias of `StateFeedback` that takes only its designs, in place of `ADRCResult` and `ADRCController`: it retunes with `set_gains(design::adrc(…))`, reads its estimate with `state_estimate()` and `disturbance_estimate()` (f̂ / b₀), and its limits are a `StateFeedbackLimits` (#91).
 
@@ -116,6 +117,7 @@ and [known limitations](docs/known_limitations.md)).
 ### Fixed
 
 - `ExtendedKalmanFilter` and `UnscentedKalmanFilter` refuse a NaN or ±Inf reading whatever its `residual` makes of it, and `wrap`, `wrap_pi`, and `wrap_two_pi` return one as it is, where clang 24 under `-ffast-math` folded it into a finite angle that the filter took (#689).
+- `hypot`, a complex `abs`, and the norms no longer overflow on GCC 17 under `-ffast-math`, which squares before it divides, nor do the QZ and Schur solvers, so `design::state_feedback` in float with `Q = 0` on an unstable plant is no longer refused there (#690).
 - An S-curve plans on from a state commanded in or near a cruise in `float`, where a speed past its velocity limit by rounding alone was now and then refused, and a move too short to take any time ends at its target (#691).
 - `design::pid` refuses an `FOPDT` with `L < 0` beside an `InputDelay` or a `MeasurementFilter` too, whose delay added to it hid the sign (#578).
 - A NaN or ±Inf reading no longer pins an `LQGI` at a limit until `reset()`: its integrators hold for as long as its filter refuses the reading, on a plant with feedthrough too, and the law commands from the prediction (#585, #715).

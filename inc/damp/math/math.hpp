@@ -86,12 +86,29 @@ constexpr T abs(T x) {
     return MathBackend<T>::abs(x);
 }
 
+namespace detail {
+
+/**
+ * @brief √(x² + y²) with no guard on the squares, for values whose squares stay in range: a unit
+ *        vector's parts, a rotation's entries, or volts, amps, and readings.
+ *
+ * Two multiplies, an addition, and a square root, with no division and no branch. A part past √max
+ * (1.8e19 in float) overflows, and a result below about 3e-16 in float loses digits, then reads 0.
+ */
+template<typename T>
+[[nodiscard]] constexpr T plain_hypot(T x, T y) {
+    return damp::sqrt((x * x) + (y * y));
+}
+
+} // namespace detail
+
 /**
  * @brief Returns √(x² + y²), the length of the vector (x, y), without overflow in the squares.
  *
  * Scales by the larger magnitude before squaring, so it stays finite where x² or y² would
  * overflow, and is exact on the axes. The same body runs at compile time and at run time, on
- * `damp::sqrt` and `damp::abs`.
+ * `damp::sqrt` and `damp::abs`. The scaling costs a division: where the squares are known to stay
+ * in range, `sqrt((x * x) + (y * y))` is cheaper.
  *
  * @note Compare with MATLAB®'s hypot(x, y).
  * @tparam T Numeric type (floating-point)
@@ -104,7 +121,7 @@ constexpr T hypot(T x, T y) {
     if (hi == T{0}) {
         return T{0};
     }
-    const T r = lo / hi;
+    const T r = detail::opaque_value(lo / hi); // or g++ 17 under -ffast-math squares lo and hi first, which overflows (#690)
     return hi * damp::sqrt(T{1} + (r * r));
 }
 

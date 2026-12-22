@@ -1,10 +1,11 @@
 # Known issues
 
-Compiler bugs, and compiler behavior, that change the results of code built with Damp or stop it from building. Each entry gives the compilers and flags, what goes wrong, what Damp does about it, and what your own code needs. Last checked 2026-12-20. For the scope limits of the library itself, see [known_limitations.md](known_limitations.md).
+Compiler bugs, and compiler behavior, that change the results of code built with Damp or stop it from building. Each entry gives the compilers and flags, what goes wrong, what Damp does about it, and what your own code needs. Last checked 2026-12-22. For the scope limits of the library itself, see [known_limitations.md](known_limitations.md).
 
 | Issue | Compilers | Damp | Your code |
 | --- | --- | --- | --- |
 | `pow(0, y)` folded to 0 | GCC 15.1 to 16.2 and trunk, `-ffast-math` | Not affected | Affected |
+| A quotient squared as two squares | GCC 17 trunk, `-ffast-math` | Worked around | Affected |
 | AVX stack-alignment fault | MinGW GCC 14 to 16, AVX enabled | Exposed; this repo's build avoids it | Affected with `-march=native` |
 | Vectorizer wrong code | GCC 15.1 and 15.2, `-O3 -ffast-math` | Worked around | Possible |
 | Fused multiply-add and fast-math folds | Any FMA target | Written for it | Exact comparisons break |
@@ -28,6 +29,30 @@ When the base is a constant zero after inlining, GCC 15.1 and later replace `pow
 int main(int argc, char**) {
     const double y = argc - 1; // 0, unknown to the compiler
     std::printf("pow(0, %g) = %g\n", y, std::pow(0.0, y)); // 1; GCC 15+ with -ffast-math: 0
+}
+```
+
+## A quotient squared as two squares
+
+GCC 17 rewrites `(a / b) * (a / b)` as `(a * a) / (b * b)`. Code that divides by the largest value to keep a square in range, as a scaled norm does, then squares first, and overflows: `hi * sqrt(1 + (lo / hi)²)` at 3e200 and 4e200 gives NaN where it should give 5e200. In float it starts near 1e19. Small values underflow the same way.
+
+- **Compilers:** GCC 17 trunk (`17.0.0 20261212`). GCC 15.3 and 16.2 are unaffected.
+- **Trigger:** `-funsafe-math-optimizations`, `-ffinite-math-only`, and `-fno-math-errno` enabled together (`-ffast-math` turns on all three), from `-O1`. `-ffast-math` permits the rewrite, so it is not a compiler bug.
+- **Damp:** Worked around in `hypot`, the norms, and the QZ, Schur, and Jacobi solvers ([#690](https://github.com/Wetmelon/damp/issues/690)).
+- **Your code:** Call `damp::hypot`, or a vector's `norm()`.
+
+```cpp
+#include <cmath>
+#include <cstdio>
+
+double length(double lo, double hi) {
+    const double r = lo / hi;
+    return hi * std::sqrt(1.0 + (r * r));
+}
+
+int main() {
+    volatile double lo = 3e200, hi = 4e200;
+    std::printf("%g\n", length(lo, hi)); // 5e+200; GCC 17 with -ffast-math: nan
 }
 ```
 

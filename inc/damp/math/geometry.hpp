@@ -353,7 +353,7 @@ struct Euler {
         constexpr size_t k = axes[2];
         constexpr T      s = ((j == (i + 1) % 3) ? T{1} : T{-1}); // cyclic order
 
-        const T cos2 = damp::hypot(R(j, k), R(k, k));
+        const T cos2 = detail::plain_hypot(R(j, k), R(k, k));
         const T a2 = damp::atan2(s * R(i, k), cos2);
         const T a3 = (cos2 > damp::eps<T>()) ? damp::atan2(-s * R(i, j), R(i, i)) : T{0};
         const auto [s3, c3] = damp::sincos(a3);
