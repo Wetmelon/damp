@@ -313,7 +313,7 @@ StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NY, N
  * Continuous: @f$ G(s) = C(sI-A)^{-1}B + D @f$.
  * Discrete: @f$ G(z) = C(zI-A)^{-1}B + D @f$.
  *
- * It solves with `mat::solve`, forming no inverse, and returns an empty optional where
+ * It solves by elimination, forming no inverse, and returns an empty optional where
  * @f$ sI-A @f$ (or @f$ zI-A @f$) is singular, such as exactly at a pole.
  *
  * @note Compare with MATLAB®'s evalfr and freqresp at a single complex point.
@@ -322,9 +322,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr damp::optional<Matrix<NY, NU, damp::complex<T>>>
 eval_frf(const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::complex<T> s) {
     using Cplx = damp::complex<T>;
-    auto I = Matrix<NX, NX, Cplx>::identity();
-    auto sI_minus_A = s * I - damp::as<Cplx>(sys.A);
-    auto X_opt = mat::solve(sI_minus_A, damp::as<Cplx>(sys.B));
+    auto X_opt = mat::detail::resolvent_solved(sys.A, damp::as<Cplx>(sys.B), s);
     if (!X_opt) {
         return damp::nullopt;
     }

@@ -1783,3 +1783,73 @@ TEST_SUITE("ldlt") {
         CHECK(worst_res <= 1.0);  // 0.05 measured
     }
 }
+
+TEST_SUITE("resolvent") {
+    TEST_CASE_TEMPLATE("resolvent_solved is backward stable on dense, companion, and block triangular matrices", T, float, double) {
+        using Cplx = complex<T>;
+        std::mt19937                     gen{577};
+        std::normal_distribution<double> draw;
+        double                           worst = 0.0; // the residual, in N·eps of its terms
+        for (int k = 0; k < 600; ++k) {
+            Matrix<4, 4, T> A{};
+            for (size_t i = 0; i < 4; ++i) {
+                for (size_t j = 0; j < 4; ++j) {
+                    const bool zero = (k % 3 == 1 && i < 3 && j != i + 1) || (k % 3 == 2 && i < 2 && j > 1);
+                    A(i, j) = zero ? T{0} : static_cast<T>(std::exp(draw(gen)) * draw(gen));
+                }
+            }
+            const Matrix<4, 2, Cplx> B{{Cplx{T{1}}, Cplx{T{0}}}, {Cplx{T{0}}, Cplx{T{2}, T{1}}}, {Cplx{T{0}}, Cplx{T{1}}}, {Cplx{T{-1}}, Cplx{T{0}, T{3}}}};
+            const Cplx               z{static_cast<T>(draw(gen)), static_cast<T>(draw(gen))};
+            const auto               X = mat::detail::resolvent_solved(A, B, z);
+            REQUIRE(X.has_value());
+            for (size_t c = 0; c < 2; ++c) {
+                for (size_t i = 0; i < 4; ++i) {
+                    complex<double> r = (complex<double>{z.real(), z.imag()} * complex<double>{(*X)(i, c).real(), (*X)(i, c).imag()}) - complex<double>{B(i, c).real(), B(i, c).imag()};
+                    double          norm = static_cast<double>(damp::abs(B(i, c)));
+                    double          size = 0.0;
+                    for (size_t j = 0; j < 4; ++j) {
+                        r = r - (complex<double>{(*X)(j, c).real(), (*X)(j, c).imag()} * static_cast<double>(A(i, j)));
+                        size = damp::max(size, static_cast<double>(damp::abs((*X)(j, c))));
+                    }
+                    for (size_t n = 0; n < 16; ++n) {
+                        norm = damp::max(norm, size * static_cast<double>(damp::abs(A(n / 4, n % 4)) + damp::abs(z)));
+                    }
+                    worst = damp::max(worst, damp::abs(r) / (4.0 * static_cast<double>(eps<T>()) * norm));
+                }
+            }
+        }
+        CAPTURE(worst);
+        CHECK(worst < 4.0);
+    }
+
+    TEST_CASE_TEMPLATE("resolvent_solved gives the phase of det(zI − A), its rows swapped or not", T, float, double) {
+        using Cplx = complex<T>;
+        constexpr T              a = static_cast<T>(0.9), b = static_cast<T>(-0.4), c = static_cast<T>(1.3);
+        const Matrix             A = {{T{0}, T{1}, T{0}}, {T{0}, T{0}, T{1}}, {a * b * c, -((a * b) + (b * c) + (c * a)), a + b + c}};
+        const auto               At = A.transpose();
+        const Matrix<3, 1, Cplx> B{{Cplx{T{0}}}, {Cplx{T{0}}}, {Cplx{T{1}}}};
+        for (const Cplx z : {Cplx{T{1}, static_cast<T>(0.1)}, Cplx{static_cast<T>(0.01), static_cast<T>(-0.02)}, Cplx{T{-1}, static_cast<T>(0.3)}, Cplx{T{0}, T{2}}}) {
+            const Cplx exact = (z - Cplx{a}) * (z - Cplx{b}) * (z - Cplx{c});
+            for (const Matrix<3, 3, T>& M : {Matrix<3, 3, T>(A), Matrix<3, 3, T>(At)}) {
+                Cplx det{T{1}, T{0}};
+                REQUIRE(mat::detail::resolvent_solved(M, B, z, &det).has_value());
+                CHECK(damp::abs(damp::arg(det * damp::conj(exact))) < T{64} * eps<T>());
+            }
+        }
+    }
+
+    TEST_CASE_TEMPLATE("resolvent_solved refuses an eigenvalue of A and an entry that is not finite", T, float, double) {
+        using Cplx = complex<T>;
+        const Matrix<2, 1, Cplx> B{{Cplx{T{1}}}, {Cplx{T{1}}}};
+        Matrix<2, 2, T>          A{{T{0}, T{2}}, {T{-2}, T{0}}}; // ±2j
+        CHECK_FALSE(mat::detail::resolvent_solved(A, B, Cplx{T{0}, T{2}}).has_value());
+        CHECK(mat::detail::resolvent_solved(A, B, Cplx{T{0}, static_cast<T>(2.001)}).has_value());
+        for (size_t k = 0; k < 4; ++k) {
+            for (const T bad : {runtime_nan<T>(), runtime_inf<T>()}) {
+                auto M = A;
+                M(k / 2, k % 2) = bad;
+                CHECK_FALSE(mat::detail::resolvent_solved(M, B, Cplx{T{0}, T{1}}).has_value());
+            }
+        }
+    }
+}

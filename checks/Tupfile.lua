@@ -104,6 +104,15 @@ tup.foreach_rule(
 )
 
 -- ---------------------------------------------------------------------------
+-- Default budget (#577): designs that fit g++'s default -fconstexpr-ops-limit, compiled without the
+-- one CXXFLAGS gives. Clang counts its steps otherwise, and these are past its default.
+-- ---------------------------------------------------------------------------
+
+if not string.find(CXX, 'clang', 1, true) then
+    tup.foreach_rule('default_budget/*.cpp', CXX .. ' -std=c++20 -I../inc ' .. WARNINGS .. ' -c %f -o %o', 'build/default_budget/%B.o')
+end
+
+-- ---------------------------------------------------------------------------
 -- Asm dumps (arm-none-eabi, Cortex-M7) — cycle inspection via cycle_guesser.py
 -- Skipped (and passing) without arm-none-eabi-g++ on PATH: tools/arm_asm_dump.sh.
 -- ---------------------------------------------------------------------------

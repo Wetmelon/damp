@@ -91,12 +91,12 @@ These are estimates from the compiled code, not measurements on a board. Each ro
 | -------------------- | ----- | ----- | --------------------- | ----- | --------------------- |
 | This example's PI, `tuned_pi(process)` | `-O2` | 3.9 kB | 1,143 | 0.48 kB | 1,500 |
 | | `-Os` | 3.7 kB | 1,104 | 0.59 kB | 1,800 |
-| With the `Require`, `tuned_pi(process, kMargins)` | `-O2` | 26.0 kB | 7,410 | 2.5 kB | 1.11 million |
-| | `-Os` | 21.3 kB | 6,289 | 2.4 kB | 1.90 million |
-| A PID by `LoopShape` on a second-order plant | `-O2` | 38.2 kB | 11,234 | 1.9 kB | 130,000 |
-| | `-Os` | 32.4 kB | 9,963 | 2.0 kB | 134,000 |
-| The same PID with a `Require` | `-O2` | 50.0 kB | 14,659 | 2.7 kB | 0.77 million |
-| | `-Os` | 40.1 kB | 12,392 | 2.4 kB | 1.18 million |
+| With the `Require`, `tuned_pi(process, kMargins)` | `-O2` | 25.6 kB | 7,272 | 2.2 kB | 0.97 million |
+| | `-Os` | 21.1 kB | 6,182 | 2.2 kB | 1.31 million |
+| A PID by `LoopShape` on a second-order plant | `-O2` | 35.7 kB | 10,499 | 1.9 kB | 130,000 |
+| | `-Os` | 30.8 kB | 9,429 | 2.0 kB | 132,000 |
+| The same PID with a `Require` | `-O2` | 47.6 kB | 13,941 | 2.5 kB | 0.71 million |
+| | `-Os` | 38.4 kB | 11,840 | 2.3 kB | 0.87 million |
 
 - **Flash** is the code and constants of a program with only that call in it, the C library's math included, linked with `-Wl,--gc-sections` and newlib-nano. An application that already uses some of that code pays less.
 - **Stack** is the deepest the stack went in that run.
@@ -106,5 +106,5 @@ These are estimates from the compiled code, not measurements on a board. Each ro
 What to take from it:
 
 - The rule alone is a few hundred instructions. It fits in a control tick.
-- The margins are most of the cost: the loop is evaluated over a frequency grid, and its stability is counted from the encirclements of −1. More than a million instructions is several milliseconds at least on a 168 MHz part. That fits this loop's 50 ms period. In a faster loop, run the design in a background task and hand the result to the tick ([Who owns a law](../../../docs/guide.md#who-owns-a-law)).
+- The margins are most of the cost: the loop is evaluated over a frequency grid, and its stability is counted from the encirclements of −1. About a million instructions is several milliseconds at least on a 168 MHz part. That fits this loop's 50 ms period. In a faster loop, run the design in a background task and hand the result to the tick ([Who owns a law](../../../docs/guide.md#who-owns-a-law)).
 - On a small part, leave the `Require` out of the device's call, and check the margins of the gains on the host that commissions the unit.

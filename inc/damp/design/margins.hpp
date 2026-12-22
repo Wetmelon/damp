@@ -176,11 +176,11 @@ template<size_t NX, size_t NU, size_t NZ, size_t NC, typename T>
 struct InputLoop {
     using Cplx = damp::complex<T>; ///< The response's scalar
 
-    Matrix<NX, NX, Cplx> A{};      ///< The plant's A
+    Matrix<NX, NX, T>    A{};      ///< The plant's A
     Matrix<NX, NU, Cplx> B{};      ///< The plant's B
     Matrix<NZ, NX, Cplx> S{};      ///< What the law reads of the state
     Matrix<NZ, NU, Cplx> F{};      ///< What it reads of the command, through a feedthrough
-    Matrix<NC, NC, Cplx> AK{};     ///< The law's A
+    Matrix<NC, NC, T>    AK{};     ///< The law's A
     Matrix<NC, NZ, Cplx> BK{};     ///< The law's B on what it reads (its references' columns left out)
     Matrix<NU, NC, Cplx> CK{};     ///< The law's C
     Matrix<NU, NZ, Cplx> DK{};     ///< The law's D on what it reads
@@ -213,28 +213,13 @@ struct InputLoop {
 private:
     /** @brief (zI − M)⁻¹ R, or nullopt where z is an eigenvalue of M; @p open, where given, is multiplied by det(I − M/z), to a positive factor, @p held z⁻¹. */
     template<size_t N, size_t K>
-    [[nodiscard]] static constexpr damp::optional<Matrix<N, K, Cplx>> resolved(const Matrix<N, N, Cplx>& M, const Matrix<N, K, Cplx>& R, Cplx z, Cplx held, Cplx* open) {
-        Matrix<N, N, Cplx> P = -M;
-        for (size_t i = 0; i < N; ++i) {
-            P(i, i) = P(i, i) + z;
-        }
-        const auto lu = mat::lu_decomposition(P);
-        if (!lu) {
-            return damp::nullopt;
-        }
+    [[nodiscard]] static constexpr damp::optional<Matrix<N, K, Cplx>> resolved(const Matrix<N, N, T>& M, const Matrix<N, K, Cplx>& R, Cplx z, Cplx held, Cplx* open) {
         if (open != nullptr) {
-            const auto& U = damp::get<1>(*lu);
-            const auto& piv = damp::get<2>(*lu);
             for (size_t i = 0; i < N; ++i) {
-                Cplx p = U(i, i) * held;
-                for (size_t j = 0; j < i; ++j) {
-                    p = (piv[j] > piv[i]) ? -p : p; // the permutation's sign, by its inversions
-                }
-                *open = *open * p;
-                *open = *open / damp::max(damp::abs(open->real()), damp::abs(open->imag())); // its phase is all that is read: no product of many small pivots
+                *open = *open * held; // det(I − M/z) = z⁻ᴺ·det(zI − M)
             }
         }
-        return mat::detail::lu_solved(*lu, R);
+        return mat::detail::resolvent_solved(M, R, z, open);
     }
 
     /** @brief L at the point @p z, the command before held as @p held (z⁻¹) and the delay's whole periods as @p late (z^{−whole}); @p open as at_polar's. */
@@ -786,11 +771,11 @@ template<typename R, LoopPlant Plant = LoopPlant::any, size_t NX, size_t NU, siz
     const bool       continuous = law.Ts == T{0};
 
     const InputLoop<NX, NU, NZ, NC, T> loop{
-        .A = damp::as<Cplx>(sys.A),
+        .A = sys.A,
         .B = damp::as<Cplx>(sys.B),
         .S = damp::as<Cplx>(S),
         .F = damp::as<Cplx>(F),
-        .AK = damp::as<Cplx>(law.A),
+        .AK = law.A,
         .BK = damp::as<Cplx>(Matrix<NC, NZ, T>(mat::block<NC, NZ>(law.B, 0, NR))),
         .CK = damp::as<Cplx>(law.C),
         .DK = damp::as<Cplx>(Matrix<NU, NZ, T>(mat::block<NU, NZ>(law.D, 0, NR))),
