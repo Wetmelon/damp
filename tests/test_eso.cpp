@@ -127,7 +127,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
             (void)obs.step(p.y, u);
             CHECK(obs.output() == doctest::Approx(p.y).epsilon(1e-9));
             CHECK(obs.state()[1] == doctest::Approx(p.v).epsilon(1e-9));
-            CHECK(obs.disturbance_estimate() == doctest::Approx(d).epsilon(1e-9));
+            CHECK(obs.disturbance_estimate() == doctest::Approx(d / b0).epsilon(1e-9));
         }
 
         SUBCASE("NX = 1") {
@@ -140,11 +140,11 @@ TEST_SUITE("Extended State Observer (ESO)") {
             }
             (void)obs.step(y, u);
             CHECK(obs.output() == doctest::Approx(y).epsilon(1e-9));
-            CHECK(obs.disturbance_estimate() == doctest::Approx(d).epsilon(1e-9));
+            CHECK(obs.disturbance_estimate() == doctest::Approx(d / b0).epsilon(1e-9));
         }
     }
 
-    TEST_CASE("a plant-gain error lands in f̂") {
+    TEST_CASE("a plant-gain error lands in f̂, and the estimate is f̂/b₀") {
         const double     h = 1e-3, b0 = 20.0, b = 26.0, d = -3.5, u = 0.5;
         ESO<2, double>   obs{design::eso<2>({.wo = 100.0, .b0 = b0}, h)};
         DoubleIntegrator p{};
@@ -152,7 +152,8 @@ TEST_SUITE("Extended State Observer (ESO)") {
             (void)obs.step(p.y, u);
             p.step((b * u) + d, h);
         }
-        CHECK(obs.disturbance_estimate() == doctest::Approx(d + ((b - b0) * u)).epsilon(1e-9));
+        CHECK(obs.state()[2] == doctest::Approx(d + ((b - b0) * u)).epsilon(1e-9));
+        CHECK(obs.disturbance_estimate() == doctest::Approx((d + ((b - b0) * u)) / b0).epsilon(1e-9));
     }
 
     TEST_CASE("predict coasts through missed samples") {
@@ -266,7 +267,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
                 (void)obs.step(p.y, u);
                 p.step((b0 * u) + d, h);
             }
-            CHECK(obs.disturbance_estimate() == doctest::Approx(d).epsilon(1e-9));
+            CHECK(obs.disturbance_estimate() == doctest::Approx(d / b0).epsilon(1e-9));
         }
 
         SUBCASE("b0 = 0 with no input differentiates y") {
@@ -276,7 +277,9 @@ TEST_SUITE("Extended State Observer (ESO)") {
                 (void)obs.step(slope * h * k, 0.0);
             }
             CHECK(obs.state()[1] == doctest::Approx(slope).epsilon(1e-9));
-            CHECK(obs.disturbance_estimate() == doctest::Approx(0.0).scale(1.0).epsilon(1e-6));
+            CHECK(obs.state()[2] == doctest::Approx(0.0).scale(1.0).epsilon(1e-6));
+            obs.reset(ColVec{0.0, 0.0, 3.0});
+            CHECK(obs.disturbance_estimate() == 0.0); // no input cancels f̂, which is in state()
         }
     }
 

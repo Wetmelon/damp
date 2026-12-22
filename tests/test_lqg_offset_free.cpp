@@ -91,7 +91,7 @@ TEST_SUITE("LQG with a disturbance model") {
             x = sys.A * x + sys.B * (u + ColVec<1>{w_true});
         }
         CHECK(x[0] == doctest::Approx(1.0).epsilon(0.05));
-        CHECK(ctrl.disturbance_estimate()(0) == doctest::Approx(w_true).epsilon(0.15));
+        CHECK(ctrl.disturbance_estimate() == doctest::Approx(w_true).epsilon(0.15));
     }
 
     TEST_CASE("as<float> preserves success") {
@@ -149,8 +149,8 @@ TEST_SUITE("LQG with a disturbance model") {
             const ColVec<1> u = ctrl.step(r, y);
             x = (sys.A * x) + (sys.B * u) + (model.Bd * ColVec<1>{load_force});
         }
-        CHECK(x[2] == doctest::Approx(0.01).epsilon(1e-3));                                 // load held at r
-        CHECK(ctrl.disturbance_estimate()(0) == doctest::Approx(load_force).epsilon(0.02)); // and the force found
+        CHECK(x[2] == doctest::Approx(0.01).epsilon(1e-3));                              // load held at r
+        CHECK(ctrl.disturbance_estimate() == doctest::Approx(load_force).epsilon(0.02)); // and the force found
     }
 
     TEST_CASE("tracking a constant reference is the setpoint form") {
@@ -193,8 +193,8 @@ TEST_SUITE("LQG with a disturbance model") {
                 worst = std::max(worst, std::abs(x[0] - std::sin(w * (t + Ts))));
             }
         }
-        CHECK(worst < 0.01);                                                         // on the sine, not lagging it
-        CHECK(ctrl.disturbance_estimate()(0) == doctest::Approx(0.4).epsilon(0.05)); // and the load found
+        CHECK(worst < 0.01);                                                      // on the sine, not lagging it
+        CHECK(ctrl.disturbance_estimate() == doctest::Approx(0.4).epsilon(0.05)); // and the load found
     }
 
     TEST_CASE("the offset-free LQG is offset-free with feedthrough D != 0") {
@@ -250,7 +250,7 @@ TEST_SUITE("LQG with a disturbance model") {
                 u = law.step(ColVec{1.0}, ColVec<1>{y});
                 x = (sys.A * x) + (sys.B * ColVec<1>{u + d_in});
             }
-            CHECK(law.disturbance_estimate()(0) == doctest::Approx(d).epsilon(1e-4));
+            CHECK(law.disturbance_estimate() == doctest::Approx(d).epsilon(1e-4));
             return y;
         };
         CHECK(run(0.0, design::OutputDisturbance{.walk = 0.01}, true) == doctest::Approx(1.0).epsilon(1e-6));

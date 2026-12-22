@@ -80,7 +80,7 @@ int main() {
     fmt::print("PI-D: Kp={:.3f}  Ki={:.3f}  Kd={:.3f}  (c=0, Tf=1/(10 wc))\n", position_pid.gains.Kp, position_pid.gains.Ki, position_pid.gains.Kd);
     fmt::print("Scenario: step r=1 → load 0.45 N·m @ 1.2 s → J×3 @ 2.4 s → r=0 @ 3.6 s\n\n");
 
-    const auto   with_adrc = run(adrc, [](Recorder& record) { record("f̂ [rad/s²]", static_cast<float>(b0) * adrc.disturbance_estimate()(0)); }); // d̂ in u's units: f̂ = b0·d̂
+    const auto   with_adrc = run(adrc, [](Recorder& record) { record("f̂ [rad/s²]", static_cast<float>(b0) * adrc.disturbance_estimate()); }); // d̂ in u's units: f̂ = b0·d̂
     const auto   with_pid = run(pid, [](Recorder&) {});
     const double rms_a = rms_error(with_adrc);
     const double rms_p = rms_error(with_pid);

@@ -448,7 +448,7 @@ TEST_SUITE("Law of a constexpr design") {
             static_cast<void>(held.step(ColVec{0.2}, ColVec<1, double>{reading(k)}));
             static_cast<void>(fixed.step(ColVec{0.2}, ColVec<1, double>{reading(k)}));
         }
-        CHECK(std::abs(held.disturbance_estimate()[0] - fixed.disturbance_estimate()[0]) < 1e-10);
+        CHECK(std::abs(held.disturbance_estimate() - fixed.disturbance_estimate()) < 1e-10);
         CHECK(std::abs(held.state_estimate()[0] - fixed.state_estimate()[0]) < 1e-10);
     }
 
@@ -494,7 +494,7 @@ TEST_SUITE("Law of a constexpr design") {
             held.update(ColVec<1>{reading(k)});
             fixed.update(ColVec<1>{reading(k)});
             worst = std::max(worst, (held.state() - fixed.state()).norm());
-            worst = std::max(worst, std::abs(held.disturbance_estimate()[0] - fixed.disturbance_estimate()[0]));
+            worst = std::max(worst, std::abs(held.disturbance_estimate() - fixed.disturbance_estimate()));
         }
         CHECK(worst < 1e-10);
         static constinit Law<kKalman, float>::Tunable deployed;

@@ -535,10 +535,8 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
                 dev.update(y);
                 absf.update(y, u);
             }
-            ColVec<1> d_abs{};
-            d_abs(0) = absf.state()(2);
             CHECK((dev.state_estimate() - lead<2>(absf.state())).norm() < 1e-9);
-            CHECK((dev.disturbance_estimate() - d_abs).norm() < 1e-9);
+            CHECK(std::abs(dev.disturbance_estimate() - absf.state()(2)) < 1e-9);
             CHECK((dev.gains() - absf.gains()).norm() == 0.0);
             if (k == 15) {
                 const auto xhat = dev.state_estimate();
@@ -546,7 +544,7 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
                 const auto p = target.equilibrium(ColVec{0.2}, dhat);
                 dev.anchor(p.x, p.u);
                 CHECK((dev.state_estimate() - xhat).norm() < 1e-12);
-                CHECK((dev.disturbance_estimate() - dhat).norm() < 1e-12);
+                CHECK(std::abs(dev.disturbance_estimate() - dhat) < 1e-12);
                 CHECK((dev.anchor_state() - p.x).norm() == 0.0); // the anchor moved; the estimate did not
             }
             x = kPlantD.A * x + kPlantD.B * u;
@@ -590,11 +588,11 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
             x = kPlantD.A * x + kPlantD.B * ColVec<1>{sent + force};
             sent = u_old;
         }
-        MESSAGE("|Δu| / max |u| = ", worst / scale, ", |d̂ − load| = ", std::abs(est.disturbance_estimate()[0] - kForce));
+        MESSAGE("|Δu| / max |u| = ", worst / scale, ", |d̂ − load| = ", std::abs(est.disturbance_estimate() - kForce));
         CHECK(worst <= 1e-12 * scale);
         CHECK(std::abs(x[0] - 0.3) < 1e-3); // offset-free under the load
-        CHECK((est.disturbance_estimate() - law.disturbance_estimate()).norm() < 1e-9);
-        CHECK(std::abs(est.disturbance_estimate()[0] - kForce) < 1e-3); // B_d = B: d̂ is the force
+        CHECK(std::abs(est.disturbance_estimate() - law.disturbance_estimate()) < 1e-9);
+        CHECK(std::abs(est.disturbance_estimate() - kForce) < 1e-3); // B_d = B: d̂ is the force
     }
 
     TEST_CASE("the target from r alone, and with a disturbance about a reference point") {

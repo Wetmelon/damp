@@ -111,7 +111,7 @@ int main() {
         outside += (law.last_qp_status() == QPStatus::Success) ? 0U : 1U;
         iterations = damp::max(iterations, online.last_iterations());
         if (k + 20 >= kPeriods) {
-            emf_mean -= static_cast<double>(law.disturbance_estimate()(0)) / 20.0; // its input adds to the bridge's voltage: the estimate is −e
+            emf_mean -= static_cast<double>(law.disturbance_estimate()) / 20.0; // its input adds to the bridge's voltage: the estimate is −e
         }
         for (std::size_t s = 0; s < 4; ++s) {
             if (k + 20 >= kStepEnd[s] && k < kStepEnd[s]) {

@@ -324,9 +324,9 @@ TEST_SUITE("design::observer: the placed filter") {
             x = (kCartD.A * x) + (kCartD.B * ColVec{u_held + load});
         }
         CHECK(apart <= 1e-4); // the same arithmetic in float, the zeros of the constants skipped
-        CHECK(obs.disturbance_estimate()[0] == doctest::Approx(load).epsilon(1e-9));
+        CHECK(obs.disturbance_estimate() == doctest::Approx(load).epsilon(1e-9));
         CHECK(obs.state_estimate()[0] == doctest::Approx(x_read[0]).epsilon(1e-9));
-        CHECK(law.disturbance_estimate()[0] == doctest::Approx(load).epsilon(1e-2)); // float: the reading's rounding over Ts²/2
+        CHECK(law.disturbance_estimate() == doctest::Approx(load).epsilon(1e-2)); // float: the reading's rounding over Ts²/2
     }
 
     TEST_CASE("refusals at run time: a pole that is not finite, an unobservable mode, a plant in the other domain") {
@@ -622,7 +622,7 @@ TEST_SUITE("design::observer: an encoder read at a fraction of the tick rate") {
         CHECK(worst_tick <= rounding);
         CHECK(worst_jump <= rounding);
         CHECK(stale > 1e-3);
-        CHECK(static_cast<double>(encoder.disturbance_estimate()[0]) == doctest::Approx(load).epsilon(std::is_same_v<T, float> ? 1e-2 : 1e-6));
+        CHECK(static_cast<double>(encoder.disturbance_estimate()) == doctest::Approx(load).epsilon(std::is_same_v<T, float> ? 1e-2 : 1e-6));
     }
 
     TEST_CASE("readings at no fixed interval: the recursive Kalman filter sizes each gain from the time since the last") {
@@ -652,10 +652,10 @@ TEST_SUITE("design::observer: an encoder read at a fraction of the tick rate") {
 
         //! The filter on [x; d] reads them apart, as FixedGainObserver does: the plant's estimate, then d̂.
         static_assert(std::is_same_v<decltype(KalmanFilter{kEncoderKalman}), KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1, .nd = 1}, double>>);
-        static_assert(std::is_same_v<decltype(filter.state_estimate()), ColVec<2>> && std::is_same_v<decltype(filter.disturbance_estimate()), ColVec<1>>);
+        static_assert(std::is_same_v<decltype(filter.state_estimate()), ColVec<2>> && std::is_same_v<decltype(filter.disturbance_estimate()), double>);
         CHECK(filter.state_estimate()[1] == filter.state()[1]);
-        CHECK(filter.disturbance_estimate()[0] == filter.state()[2]);
-        CHECK(filter.disturbance_estimate()[0] == doctest::Approx(load).epsilon(1e-6));
+        CHECK(filter.disturbance_estimate() == filter.state()[2]);
+        CHECK(filter.disturbance_estimate() == doctest::Approx(load).epsilon(1e-6));
         static_assert(std::is_same_v<decltype(KalmanFilter{kKalmanCart}.disturbance_estimate()), ColVec<0>>); // no disturbance model: no entries
     }
 }

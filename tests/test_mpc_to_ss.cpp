@@ -604,8 +604,8 @@ TEST_SUITE("MPC unconstrained law") {
                 const ColVec<1> u = law.step(r, kDouble.C * x);
                 free = free && unconstrained(law);
                 const ColVec<2> x_hat = law.state_estimate();
-                const ColVec<1> d_hat = law.disturbance_estimate();
-                const ColVec<4> in{r(0), d_hat(0), x_hat(0), x_hat(1)};
+                const double    d_hat = law.disturbance_estimate();
+                const ColVec<4> in{r(0), d_hat, x_hat(0), x_hat(1)};
                 const ColVec<1> uc = (c.C * xc) + (c.D * in);
                 xc = (c.A * xc) + (c.B * in);
                 u_gap.take(uc(0), u(0));

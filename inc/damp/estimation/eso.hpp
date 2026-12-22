@@ -26,8 +26,8 @@
  *
  * // The ISR, with the reading and the input applied over the period before it
  * float tick(float y, float u_applied) {
- *     const auto& z = obs.step(y, u_applied); // [ŷ, ẏ, f̂]
- *     return z[2];                            // f̂, as obs.disturbance_estimate() reads it
+ *     obs.step(y, u_applied);            // the estimate [ŷ, ẏ, f̂], also as obs.state()
+ *     return obs.disturbance_estimate(); // f̂ / b₀, in u's units
  * }
  * @endcode
  */
@@ -335,7 +335,7 @@ template<typename P, typename Gains>
  * // The ISR, with the reading and the input applied over the period before it
  * float tick(float y, float u_applied) {
  *     obs.step(y, u_applied);            // z = [ŷ, ẏ, f̂]
- *     return obs.disturbance_estimate(); // f̂
+ *     return obs.disturbance_estimate(); // f̂ / b₀, in u's units
  * }
  * @endcode
  *
@@ -453,8 +453,7 @@ constexpr ESOResult<NX, T> eso(const ESOGains<T>& gains, T Ts, const Opts&... op
  * - `invalid_sample_time`: Ts is not finite and positive, or the plant is discrete.
  * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: as without a plant, and for a `TransferFunction` with `den[0] = 0`, or a `StateSpace` whose relative degree is
- *   below its states (a feedthrough, or @f$C A^k B
-eq 0@f$ for @f$k < n - 1@f$), so that it gives
+ *   below its states (a feedthrough, or @f$C A^k B \neq 0@f$ for @f$k < n - 1@f$), so that it gives
  *   no @f$b_0@f$.
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
@@ -534,13 +533,14 @@ struct ESOStore {
  *
  * // Each tick, with the reading y and the input u_previous applied over the period before it
  * float tick(float y, float u_previous) {
- *     const auto& z = obs.step(y, u_previous); // [ŷ, ẏ, f̂], f̂ also as obs.disturbance_estimate()
+ *     const auto& z = obs.step(y, u_previous); // [ŷ, ẏ, f̂]
  *     return z[1];                             // ẏ
  * }
  * @endcode
  *
  * The estimate is [ŷ, f̂] on a plant of order 1 and [ŷ, ẏ, f̂] on one of order 2, with the disturbance f in
- * the units of the output's highest derivative, y⁽ⁿ⁾ = f + b₀u.
+ * the units of the output's highest derivative, y⁽ⁿ⁾ = f + b₀u. `disturbance_estimate()` gives it in the units
+ * of u instead, f̂/b₀, as every estimator's does: `u − obs.disturbance_estimate()` cancels it.
  *
  * `predict(u)` and `update(y)` are the two halves of a step. For low latency, call `update(y)`, compute, and
  * write the command, then `back_calculate(u_sat)` with the input the plant received, and `predict()`.
@@ -719,8 +719,16 @@ public:
     /** @brief Returns the estimate of the output, ŷ. */
     [[nodiscard]] constexpr T output() const { return z_[0]; }
 
-    /** @brief Returns the estimate of the lumped disturbance, f̂. */
-    [[nodiscard]] constexpr T disturbance_estimate() const { return z_[NX]; }
+    /**
+     * @brief Returns the estimate of the lumped disturbance in the units of u, f̂/b₀: what adds to u, so that `u − d̂` cancels it.
+     *
+     * The last entry of `state()` is f̂ itself, in the units of the output's highest derivative. With b₀ = 0,
+     * a plain differentiator, no input cancels it, and this returns 0.
+     */
+    [[nodiscard]] constexpr T disturbance_estimate() const {
+        const T b0_Ts = Gamma_(NX - 1, 0); // the chain's ZOH: b₀Ts into the highest derivative, whose f̂ enters by Φ's Ts
+        return (b0_Ts != T{0}) ? ((z_[NX] * Phi_(NX - 1, NX)) / b0_Ts) : T{0};
+    }
 
     /** @brief Returns the input that the next `predict()` uses: that of `back_calculate`, or of the last tick. */
     [[nodiscard]] constexpr T last_command() const { return u_prev_; }

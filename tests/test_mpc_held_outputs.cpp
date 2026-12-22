@@ -115,12 +115,12 @@ TEST_SUITE("MPC held outputs") {
             x = lags_step(x, law.step(r, kLags->C * x), w);
         }
         const ColVec<3> t = target_point(art.target, r, w);
-        CHECK(x(1) == doctest::Approx(r).epsilon(1e-6));                          // held at r, offset-free
-        CHECK(x(0) == doctest::Approx(t(0)).epsilon(1e-6));                       // the other where the target puts it
-        CHECK(std::abs(x(0) - r) > 0.3);                                          // which is not r
-        CHECK(law.disturbance_estimate()(0) == doctest::Approx(w).epsilon(1e-6)); // the load found
-        CHECK(law.applied() == doctest::Approx(t(2)).epsilon(1e-6));              // and the input the target's
-        CHECK(law.input_target() == doctest::Approx(t(2)).epsilon(1e-6));         // Ru's anchor, followed
+        CHECK(x(1) == doctest::Approx(r).epsilon(1e-6));                       // held at r, offset-free
+        CHECK(x(0) == doctest::Approx(t(0)).epsilon(1e-6));                    // the other where the target puts it
+        CHECK(std::abs(x(0) - r) > 0.3);                                       // which is not r
+        CHECK(law.disturbance_estimate() == doctest::Approx(w).epsilon(1e-6)); // the load found
+        CHECK(law.applied() == doctest::Approx(t(2)).epsilon(1e-6));           // and the input the target's
+        CHECK(law.input_target() == doctest::Approx(t(2)).epsilon(1e-6));      // Ru's anchor, followed
         CHECK(law.last_qp_status() == QPStatus::Success);
     }
 
@@ -545,9 +545,9 @@ TEST_SUITE("MPC regulator") {
             }
             const ColVec<2, T> u_prev = held.applied();
             const ColVec<2, T> u = held.step(r, y);
-            const ColVec<1, T> d = held.disturbance_estimate();
+            const T            d = held.disturbance_estimate();
             const ColVec<2, T> xh = held.state_estimate();
-            const ColVec<2, T> u_block = (block.C * u_prev) + (block.D * ColVec<5, T>{r(0), r(1), d(0), xh(0), xh(1)});
+            const ColVec<2, T> u_block = (block.C * u_prev) + (block.D * ColVec<5, T>{r(0), r(1), d, xh(0), xh(1)});
             CHECK((u - u_block).norm() < tol);
             CHECK((u - equal.step(same, y)).norm() < tol);
 

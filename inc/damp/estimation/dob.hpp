@@ -945,7 +945,7 @@ public:
         last_status_ = UpdateStatus::ok;
     }
 
-    /** @brief Returns the estimate of the disturbance, d̂, in the innovation's units. */
+    /** @brief Returns the estimate of the disturbance, d̂, which adds to the command, in the innovation's units. */
     [[nodiscard]] constexpr T disturbance_estimate() const { return d_hat_; }
     /** @brief Returns the last update's innovation y − ŷ, 0 inside the deadband (0 before any update). */
     [[nodiscard]] constexpr T innovation() const { return innovation_; }
@@ -1205,7 +1205,7 @@ public:
 
     // ---- state --------------------------------------------------------------------------
 
-    /** @brief Returns the estimate of the disturbance, clamped into its box. */
+    /** @brief Returns the estimate of the disturbance, which adds to the command and is in its units, clamped into its box. */
     [[nodiscard]] constexpr T disturbance_estimate() const { return d_hat_; }
 
     /** @brief Returns true when the observer was built from a successful design. */

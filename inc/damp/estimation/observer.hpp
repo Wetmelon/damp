@@ -532,7 +532,7 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  * // Each tick: correct with the reading, cancel the load the estimate holds, then predict with the command
  * float tick(float position, float u_nominal) {
  *     obs.update(ColVec{position});
- *     const float u = u_nominal - obs.disturbance_estimate()[0];
+ *     const float u = u_nominal - obs.disturbance_estimate();
  *     obs.predict(ColVec{u});
  *     return u;
  * }

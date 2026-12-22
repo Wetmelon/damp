@@ -862,8 +862,8 @@ public:
         return detail::leading<NXL>(estimator.state_estimate());
     }
 
-    /** @brief The estimated disturbance d̂ (what the integrating model has absorbed). */
-    constexpr ColVec<ND, T> disturbance_estimate() const
+    /** @brief The estimated disturbance d̂ (what the integrating model has absorbed), a number where there is one. */
+    [[nodiscard]] constexpr detail::reported_t<ND, T> disturbance_estimate() const
         requires(ND > 0)
     {
         return estimator.disturbance_estimate();
