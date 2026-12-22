@@ -265,7 +265,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("State feedback (MIMO)", ["StateFeedback", "StateFeedforward", "OutputInverse"]),
         ("MPC", ["MPC", "PiecewiseAffineLaw", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver"]),
         ("Nonlinear", ["SMCController", "STSMCController", "ExtremumSeekingController", "ActionGovernor"]),
-        ("Kalman filters and observers", ["FixedGainObserver", "KalmanFilter", "ExtendedKalmanFilter", "UnscentedKalmanFilter", "ErrorStateKalmanFilter", "MHE", "ESO", "DOB", "InnovationDOB", "EncoderTracker", "ExactDifferentiator"]),
+        ("Kalman filters and observers", ["FixedGainObserver", "KalmanFilter", "ExtendedKalmanFilter", "UnscentedKalmanFilter", "LateReadings", "ErrorStateKalmanFilter", "MHE", "ESO", "DOB", "InnovationDOB", "EncoderTracker", "ExactDifferentiator"]),
         ("Attitude and navigation", ["ComplementaryFilter", "MahonyFilter", "MadgwickFilter", "ESKFOrientationFilter", "InsNavigator"]),
         ("First order", ["FirstOrderSection"]),
         ("Biquads and cascades", ["Biquad", "BiquadCascade", "LowPass"]),

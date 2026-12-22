@@ -12,6 +12,7 @@ Which to use depends on the plant and its readings:
 | A linear plant whose A changes at run time | `KalmanFilter`, with each period's transition: `predict(u, Phi)` |
 | A nonlinear plant near one operating point | `design::kalman` on its [`design::linearize`](design.linearize.html) |
 | A nonlinear plant far from any one point | [`ExtendedKalmanFilter`](runtime.ExtendedKalmanFilter.html), which linearizes at the estimate, or [`UnscentedKalmanFilter`](runtime.UnscentedKalmanFilter.html), which needs no Jacobian, on your model as a callable |
+| The same filter, and a reading that arrives late, such as a camera's | [`LateReadings`](runtime.LateReadings.html), which applies it at the time it was taken |
 | A state you integrate yourself, such as a quaternion, and its small error to estimate | [`ErrorStateKalmanFilter`](runtime.ErrorStateKalmanFilter.html). For an attitude or a position from an IMU, the filters of [Attitude and navigation](topic.attitude-and-navigation.html) already do it |
 | An estimate that must stay inside limits, such as a level ≥ 0 | [`design::mhe`](design.mhe.html), which solves a window of readings as a small QP each tick |
 | Counts from an encoder, and a speed to find | [`design::encoder_tracker`](design.encoder_tracker.html), the encoder PLL, which does not differentiate the counts |

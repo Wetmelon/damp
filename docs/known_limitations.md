@@ -62,7 +62,7 @@ During 0.x, a release may rename or change the API with no deprecation cycle (se
 
 - On a discrete model with the delay built in (`discretize(..., OutputDelay)`), a measurement delay with a fraction of a sample is exact for noise held over each period, which is `discretize`'s convention for `G`. It is not exact for white noise of a density. A filter designed on the continuous plant with the `OutputDelay` option treats the density exactly.
 - For a dead time of many samples, sample more slowly or use a `SmithPredictor`.
-- A delay that changes from tick to tick is not modeled.
+- A delay that changes from tick to tick is not modeled in a design. On an `ExtendedKalmanFilter` or an `UnscentedKalmanFilter`, `LateReadings` takes each reading at its own age, in whole predicts. The `KalmanFilter`, the `MHE`, and the error-state filters (`InsNavigator` among them) have no such form. For a linear model, wrap an `ExtendedKalmanFilter` on it.
 - An LQ design applies its input cost to the command as it is sent, and an MPC does the same with `Ru` and `RΔu`. This is exact for each input's own weight, but not for an `R` that couples inputs with different delays.
 - A cross term `N` on a delayed input is refused (`bad_weights`).
 

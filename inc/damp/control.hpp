@@ -134,6 +134,7 @@
 #include "damp/estimation/ins_eskf.hpp"              // IWYU pragma: export
 #include "damp/estimation/ins_mechanization.hpp"     // IWYU pragma: export
 #include "damp/estimation/kalman.hpp"                // IWYU pragma: export
+#include "damp/estimation/late_readings.hpp"         // IWYU pragma: export
 #include "damp/estimation/mhe.hpp"                   // IWYU pragma: export
 #include "damp/estimation/mhe_shape.hpp"             // IWYU pragma: export
 #include "damp/estimation/navigation.hpp"            // IWYU pragma: export
