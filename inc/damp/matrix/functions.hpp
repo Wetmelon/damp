@@ -41,7 +41,7 @@
 #include "damp/matrix/core.hpp"
 #include "damp/matrix/eigen.hpp" // sqrt() uses the real Schur form
 #include "damp/matrix/matrix_traits.hpp"
-#include "damp/matrix/solve.hpp" // expm() and log() use mat::solve
+#include "damp/matrix/solve.hpp" // expm() uses lu_solve, log() solve
 #include "damp/matrix/svd.hpp"   // two_norm() and rank() use the SVD
 
 namespace damp {
@@ -556,7 +556,7 @@ template<typename T, size_t N>
     }
     const Matrix<N, N, T> U = B * odd;
     const Matrix<N, N, T> V = even;
-    return solve(V - U, V + U);
+    return lu_solve(V - U, V + U);
 }
 
 template<typename T, size_t N>
@@ -584,7 +584,7 @@ template<typename T, size_t N>
     const Matrix<N, N, T> U = B * (U2 + (B6 * b7) + (B4 * b5) + (B2 * b3) + (ident * b1));
     const Matrix<N, N, T> V2 = B6 * ((B6 * b12) + (B4 * b10) + (B2 * b8));
     const Matrix<N, N, T> V = V2 + (B6 * b6) + (B4 * b4) + (B2 * b2) + (ident * b0);
-    return solve(V - U, V + U);
+    return lu_solve(V - U, V + U);
 }
 
 template<typename T, size_t N>
@@ -709,6 +709,7 @@ constexpr Matrix<N, N, T> expm_square_triangular(Matrix<N, N, T> X, const Matrix
  * @see "A New Scaling and Squaring Algorithm for the Matrix Exponential" (Al-Mohy & Higham, 2009),
  *      SIAM J. Matrix Anal. Appl.
  * @see "Functions of Matrices" (Higham, 2008), §10.3
+ * @see "On matrix balancing and eigenvector computation" (James, Langou & Lowery, 2014), §4
  *
  * @tparam T Element type
  * @tparam N Matrix dimension
@@ -716,12 +717,18 @@ constexpr Matrix<N, N, T> expm_square_triangular(Matrix<N, N, T> X, const Matrix
  * @return exp(A), or damp::nullopt if the input is non-finite or the Padé solve fails
  *
  * @par Algorithm
- * Al-Mohy and Higham's scaling and squaring: a Padé degree m ∈ {3, 5, 7, 9, 13} and a
- * power-of-two scale s are chosen from the norms @f$ \|A^k\|_1^{1/k} @f$, then
+ * An A that is not triangular is balanced first, an exact diagonal similarity by powers of two,
+ * @f$ \exp(A) = D \exp(D^{-1} A D) D^{-1} @f$, as in `log()`, so entries far apart in size, such as
+ * @f$ \omega^2 @f$ beside 1 in a companion form, cost no digits. D is kept only where it lowers the
+ * error bound, and an exact zero stays one through it.
+ *
+ * Then Al-Mohy and Higham's scaling and squaring: a Padé degree m ∈ {3, 5, 7, 9, 13} and a
+ * power-of-two scale s are chosen from the norms @f$ \|A^k\|_1^{1/k} @f$, and
  * @f$ \exp(A) = \left(r_m(A/2^s)\right)^{2^s} @f$. The Padé step solves
- * @f$ (V-U) R = V+U @f$ with `mat::solve`, with no explicit inverse. A triangular argument
- * rewrites its diagonal from the scalar exponential while squaring, so a huge off-diagonal does
- * not erase a small diagonal.
+ * @f$ (V-U) R = V+U @f$ by LU, with no explicit inverse. `mat::solve` would take Cholesky where
+ * V − U is symmetric to a few ε, as it is for a small A, and Cholesky reads one triangle: the
+ * entries of A of that size would be lost. A triangular argument rewrites its diagonal from the
+ * scalar exponential while squaring, so a huge off-diagonal does not erase a small diagonal.
  */
 template<typename T, size_t N>
 [[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> expm(const Matrix<N, N, T>& A) {
@@ -735,16 +742,27 @@ template<typename T, size_t N>
         return detail::expm_diagonal(A);
     }
 
-    const detail::ExpmScale               scale = detail::expm_scale(A);
-    const Matrix<N, N, T>                 scaled = detail::expm_div_pow2(A, scale.s);
+    // exp(A) = D·exp(D⁻¹AD)·D⁻¹, exact by powers of two: entries far apart in size, as ω² beside 1, cost
+    // the Padé solve and the squaring digits. A triangular A loses none, and is left as it is.
+    damp::array<int, N> e{};
+    if (tri == detail::ExpmTriangle::none) {
+        e = detail::balance_exponents(A);
+    }
+    const Matrix<N, N, T> Ab = detail::balanced(A, e);
+
+    const detail::ExpmScale               scale = detail::expm_scale(Ab);
+    const Matrix<N, N, T>                 scaled = detail::expm_div_pow2(Ab, scale.s);
     const damp::optional<Matrix<N, N, T>> R = detail::expm_pade(scaled, scale.degree);
     if (!R) {
         return damp::nullopt;
     }
-    if (tri == detail::ExpmTriangle::none) {
-        return detail::expm_square(R.value(), scale.s);
+    if (tri != detail::ExpmTriangle::none) {
+        return detail::expm_square_triangular(R.value(), Ab, scale.s, tri);
     }
-    return detail::expm_square_triangular(R.value(), A, scale.s, tri);
+    for (int& exponent : e) {
+        exponent = -exponent;
+    }
+    return detail::balanced(detail::expm_square(R.value(), scale.s), e);
 }
 
 namespace detail {
