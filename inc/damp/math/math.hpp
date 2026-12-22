@@ -718,6 +718,7 @@ constexpr T deg2rad(T deg) {
  * holds the remainder; the result then falls back to the exact remainder of x
  * and stays in [min, max), but x itself no longer resolves the angle. An empty
  * interval (max ≤ min), or one whose width is not finite or is subnormal, returns min.
+ * An x that is not finite is returned as it is, so a check after the wrap still sees it.
  *
  * @tparam T Numeric type (floating-point)
  */
@@ -727,6 +728,9 @@ constexpr T wrap(T x, T min, T max) noexcept {
     const T range = max - min;
     if (!damp::isfinite(range) || !(range >= damp::numeric_limits<T>::min())) {
         return min;
+    }
+    if (!damp::isfinite(x)) { // the comparisons below may fold a NaN into the interval under -ffast-math (#689)
+        return x;
     }
     const T midpoint = min + (range / T{2});
     const T per_range = T{1} / range; // a constant where the bounds are: without fast-math the compiler keeps a division as one

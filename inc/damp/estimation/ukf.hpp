@@ -768,6 +768,12 @@ private:
             last_status_ = UpdateStatus::refused;
             return;
         }
+        if constexpr (ResidualMeasurement<H, NY, T>) {
+            if (!detail::entries_finite(y)) { // here, as h's residual may give a finite innovation for a NaN
+                last_status_ = UpdateStatus::refused;
+                return;
+            }
+        }
         const auto noise = detail::reading_noise_factor(R);
         if (!noise.valid) {
             last_status_ = UpdateStatus::refused; // R is not a covariance

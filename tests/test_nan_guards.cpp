@@ -44,6 +44,7 @@
 #include "damp/design/trim.hpp"
 #include "damp/encoder/gate.hpp"
 #include "damp/encoder/tracker.hpp"
+#include "damp/encoder/unwrap.hpp"
 #include "damp/estimation/dob.hpp"
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/eso.hpp"
@@ -1391,6 +1392,14 @@ TEST_SUITE("NaN guards") {
             CHECK_FALSE(trajectory::TrajectoryLimits<T>{.max_velocity = bad, .max_acceleration = T{1}, .max_deceleration = T{1}}.valid());
             CHECK_FALSE(trajectory::TrajectoryLimits<T>{.max_velocity = T{1}, .max_acceleration = T{1}, .max_deceleration = T{1}, .max_jerk = bad}.valid_jerk_limited());
             CHECK(wrap(T{1}, T{0}, bad) == T{0});
+            CHECK_FALSE(isfinite(wrap(bad, T{0}, T{1}))); // not folded into the interval (#689)
+            CHECK_FALSE(isfinite(wrap_pi(bad)));
+            CHECK_FALSE(isfinite(wrap_two_pi(bad)));
+
+            PhaseUnwrapper<T> unwrapper;
+            unwrapper.update(static_cast<T>(0.25));
+            const T held = unwrapper.position().value();
+            CHECK(unwrapper.update(bad).value() == held);
         }
         CHECK(smooth_sign(static_cast<T>(-0.3), numeric_limits<T>::denorm_min()) == T{-1}); // a band too narrow to invert: the plain sign
         CHECK(trajectory::TrajectoryLimits<T>{.max_velocity = T{1}, .max_acceleration = T{1}, .max_deceleration = T{1}, .max_jerk = T{1}}.valid_jerk_limited());

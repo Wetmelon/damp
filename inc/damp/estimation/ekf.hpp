@@ -628,6 +628,12 @@ private:
             last_status_ = UpdateStatus::refused;
             return;
         }
+        if constexpr (ResidualMeasurement<H, NY, T>) {
+            if (!detail::entries_finite(y)) { // here, as h's residual may give a finite innovation for a NaN
+                last_status_ = UpdateStatus::refused;
+                return;
+            }
+        }
         const auto noise = detail::reading_noise_factor(R); // an R that is not a covariance is refused below
         last_status_ = detail::correct_estimate(x_, [this, &h, y, &noise, &gate](ColVec<NX, T>& xhat) {
             const ColVec<NY, T> nu = detail::measurement_residual(h, y, ColVec<NY, T>(h(xhat, u_)));
