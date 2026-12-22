@@ -608,6 +608,8 @@ template<typename Law, size_t NTH, size_t NL, size_t NR_max, size_t NF_max, type
  * - `invalid_parameter`: an end of the range is not finite, or a lower end is not below its upper one.
  * - `not_converged`: the regions overflow `NR_max`, a region's facets overflow `NF_max`, the QP at
  *   the range's centre is infeasible, or a crossing of a facet found no region it could prove (a gap).
+ *   Raise both rooms first: soft `OutputLimits` on 2 states, 1 input, and a reference take up to about
+ *   60 regions at a control horizon of 1, 105 at 2, and 230 at 3, of up to 26 facets each.
  * - `singular`: the QP's Hessian does not factor.
  * - A failed `res` is returned with its own status.
  *
@@ -619,8 +621,11 @@ template<typename Law, size_t NTH, size_t NL, size_t NR_max, size_t NF_max, type
  * at ten and a hundred times the step. Each region keeps the facets that hold a ball, found by small
  * LPs (a dense simplex, each answer proved on its data by duality), and the first move and the slack
  * as maps of θ. Every facet inside the range is crossed into a region or out of the QP's feasible set,
- * the certificate that the regions cover the range. The facets' hyperplanes are then held once each,
- * those of two regions that meet merged where they agree to far below the thinnest region kept. Run it
+ * the certificate that the regions cover the range. Where the limits active on a facet are dependent,
+ * two regions may lie past it, and it is crossed at one point: a θ in a region missed that way takes
+ * the nearest region's move, and the law's status is `QPStatus::BetweenRegions`. The facets'
+ * hyperplanes are then held once each, those of two regions that meet merged where they agree to far
+ * below the thinnest region kept. Run it
  * in double and convert the result (`res.as<float>()`): the facets are scaled to the range, and the
  * regions' tolerance to the scalar.
  *

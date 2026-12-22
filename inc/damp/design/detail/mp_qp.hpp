@@ -65,8 +65,11 @@ struct LpAnswer {
  * among those rows leaves, Bland's rule but for `slack`, which stops a cycle on a degenerate vertex.
  *
  * The answer is then checked on the data, not on the tableau: an optimal x meets A x ≤ b, and the
- * multipliers bound cᵀx by its value (duality); an infeasible LP has its Farkas certificate. One that
- * fails is `unproven`, which the exploration takes as no answer.
+ * multipliers bound cᵀx by its value (duality), to the rounding or to 1/64 of the value, whichever is
+ * larger. The value is a ball's radius, read only as 0 or not, and a feasible x proves that a radius
+ * well above 0 is not 0. An infeasible LP has its Farkas certificate. One infeasible by less than
+ * `slack`, whose certificate is lost in rounding, goes on to phase two, and its answer is checked as
+ * any other. One that fails is `unproven`, which the exploration takes as no answer.
  *
  * @see "Introduction to Algorithms" (Cormen, Leiserson, Rivest & Stein, 2009), §29.3–29.5: the
  *      simplex algorithm and its initial basic feasible solution
@@ -202,9 +205,12 @@ constexpr LpAnswer<N, T> lp_maximize(const Matrix<M, N, T>& A, const ColVec<M, T
             // Farkas: with Aᵀy ≥ 0 and bᵀy < 0 no x ≥ 0 has A x ≤ b. Aᵀy short of 0 by its deficit adds at most
             // deficit·‖x‖₁, and x is of order one, as the data
             const Dual farkas = dual(ColVec<N, T>{});
-            out.status = (farkas.bound + (static_cast<T>(2 * N) * farkas.deficit) < -tol / T{2}) ? LpStatus::infeasible : LpStatus::unproven;
-            return out;
-        }
+            const bool proven = farkas.bound + (static_cast<T>(2 * N) * farkas.deficit) < -tol / T{2};
+            if (proven || t(M, kRhs) < -slack) {
+                out.status = proven ? LpStatus::infeasible : LpStatus::unproven;
+                return out;
+            }
+        } // what is left is feasible to `slack`, as a pivot leaves the rows: phase two's answer is checked on the data
         for (size_t i = 0; i < M; ++i) {
             if (basic[i] == kAux) { // x₀ basic at 0: pivot it out on the largest entry of its row
                 size_t e = 0;
@@ -249,10 +255,10 @@ constexpr LpAnswer<N, T> lp_maximize(const Matrix<M, N, T>& A, const ColVec<M, T
     }
     out.value = c.dot(out.x);
 
-    // the answer on the data: no feasible point above its value, and x feasible
+    // the answer on the data: no feasible point above its value, to the rounding or 1/64 of the value, and x feasible
     const Dual best = dual(c);
-    const T    room = T{4} * slack;
-    bool       holds = best.deficit <= room * (T{1} + best.sum) && damp::abs(best.bound - out.value) <= room * (T{1} + best.sum);
+    const T    room = T{16} * slack;
+    bool       holds = damp::max(best.deficit, damp::abs(best.bound - out.value)) <= damp::max(room * (T{1} + best.sum), out.value / T{64});
     for (size_t j = 0; j < N; ++j) {
         holds = holds && out.x(j) >= -room;
     }
@@ -324,7 +330,10 @@ template<size_t NTH, size_t NL, size_t NF_max, typename T>
  * The exploration starts at s = 0: it solves the QP there (design::solve_qp, whose dual active-set
  * method keeps its active rows linearly independent), takes the rows whose multiplier is positive,
  * and builds their critical region: the multipliers λ(s) ≥ 0 and the inactive rows met by the
- * optimizer z(s), both affine in s from the KKT system, inside the box. The region's facets are the
+ * optimizer z(s), both affine in s from the KKT system, inside the box. The system is solved through
+ * the active rows' Gram matrix and refined once, so z(s) meets them to rounding. An inactive row that
+ * depends on the active ones is then tight all over the region, 0 ≤ 0 to rounding, and no facet: with
+ * two moves, all of a horizon's soft output rows are tight where three are. The region's facets are the
  * rows whose facet holds a ball of positive radius, one unit row each; a region whose largest ball
  * (an LP) is thinner than √ε is lower-dimensional and not kept. Each candidate row is settled as
  * cheaply as it can be: one past the box (‖p‖₁ below its offset) is redundant; one on which the
@@ -333,12 +342,15 @@ template<size_t NTH, size_t NL, size_t NF_max, typename T>
  * a row found redundant leaves the LPs after it. Each facet that is not on the
  * box is then crossed: a point a step past the centre of its ball lies either in a region already
  * found, outside the QP's feasible set, or in a region not found yet, whose active set the QP at that
- * point gives. A point whose QP's active set gives no full-dimensional region that holds it
- * (degeneracy: an active row with a zero multiplier, or a region too thin) is tried again at ten and
- * a hundred times the step.
+ * point gives. A point whose QP's active set gives no full-dimensional region that holds it, one
+ * found already included (degeneracy: an active row with a zero multiplier, or a region too thin), is
+ * tried again at ten and a hundred times the step.
  *
  * Every facet inside the box is crossed this way, so the regions found meet along each one: that is
- * the certificate of coverage (status ok). It fails (not_converged) when the regions or a region's
+ * the certificate of coverage (status ok). It rests on one region lying past each facet, which holds
+ * where the active rows on the facet are independent. Where they are dependent two may share a facet,
+ * and it is crossed at one point: a region found by no other facet would then be missed, and the
+ * lookup says BetweenRegions there. It fails (not_converged) when the regions or a region's
  * facets overflow their capacity, when the QP at s = 0 or at a crossing is not solved, when a crossing
  * finds no region, or when an LP does not end or its answer is not proven on its data: a facet dropped
  * on a wrong answer would give the region its neighbour's ground.
@@ -346,6 +358,9 @@ template<size_t NTH, size_t NL, size_t NF_max, typename T>
  * @see "An algorithm for multi-parametric quadratic programming and explicit MPC solutions"
  *      (Tøndel, Johansen & Bemporad, 2003), Automatica 39(3): the exploration across facets, and the
  *      steps past degenerate facets
+ * @see "On the facet-to-facet property of solutions to convex parametric quadratic programs"
+ *      (Spjøtvold, Kerrigan, Jones, Tøndel & Johansen, 2006), Automatica 42(12): when one region lies past
+ *      each facet, and when it does not
  * @see "The explicit linear quadratic regulator for constrained systems" (Bemporad, Morari, Dua &
  *      Pistikopoulos, 2002), Automatica 38(1): the critical region of an active set
  */
@@ -392,12 +407,17 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
         if (sol.status != QPStatus::Success) {
             return sol.status;
         }
+        // A multiplier is positive past the rounding of the solve, relative to the gradient and the largest one. A row's
+        // units set its multiplier's size, and one a step past the facet where it becomes active can be 1e-10 of another's
         T largest{0};
+        for (size_t i = 0; i < NZ; ++i) {
+            largest = damp::max(largest, damp::abs(f(i)));
+        }
         for (size_t j = 0; j < NG; ++j) {
             largest = damp::max(largest, sol.lambda(j));
         }
         for (size_t j = 0; j < NG; ++j) {
-            act[j] = qp.live[j] && sol.lambda(j) > thin * (T{1} + largest);
+            act[j] = qp.live[j] && sol.lambda(j) > tiny * largest;
         }
         return QPStatus::Success;
     };
@@ -440,8 +460,22 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
         }
         const Matrix<NZ, NTH, T> Ls = -(*Ls_opt); // λ = Ls·s + lc
         const ColVec<NZ, T>      lc = -(*lc_opt);
-        const Matrix<NZ, NTH, T> Zs = -(HiF + (Y * Ls)); // z = Zs·s + zc
-        const ColVec<NZ, T>      zc = -(Hic + (Y * lc));
+        Matrix<NZ, NTH, T>       Zs = -(HiF + (Y * Ls)); // z = Zs·s + zc
+        ColVec<NZ, T>            zc = -(Hic + (Y * lc));
+
+        // One step of refinement on the active rows, G_A·z = S_A·s + w_A. Their Gram matrix has the square of their
+        // condition, and an inactive row that depends on them is tight here only as well as they are met: left at
+        // 1e-10, its rounding would read as a facet in any direction, and the region as empty
+        Matrix<NZ, NTH, T> miss_s = -(GA * Zs);
+        ColVec<NZ, T>      miss_c = -(GA * zc);
+        for (size_t a = 0; a < k; ++a) {
+            for (size_t i = 0; i < NTH; ++i) {
+                miss_s(a, i) += qp.S(rows[a], i);
+            }
+            miss_c(a) += qp.w(rows[a]);
+        }
+        Zs += Y * *mat::cholesky_solve(Mm, miss_s);
+        zc += Y * *mat::cholesky_solve(Mm, miss_c);
 
         // the candidate facets: λ ≥ 0, the inactive live rows, the box; each one unit row
         Matrix<NCAND, NTH, T>    P{};
@@ -633,7 +667,7 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
                 same = same && (actives[r][j] == act[j]);
             }
             if (same) {
-                return Taken::region; // found already: s is on its rounding edge
+                return (region_violation(out.regions[r], s) <= thin) ? Taken::region : Taken::none; // found already, where it holds s
             }
         }
         if (out.count == NR_max) {
