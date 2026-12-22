@@ -355,15 +355,47 @@ inline constexpr double panel_x_right = 1.0;
     return kColors[index % n];
 }
 
+/** @brief Marks a time on a simulation's figure, a load step or a new setpoint: a dotted line across every row, its label above them. */
+struct EventLine {
+    double      t{0.0};  ///< [s] When, whatever the figure's time unit; one that is not finite is not drawn
+    std::string label{}; ///< What happens there
+};
+
+/**
+ * @brief Draws a part of a run, from .start to .end: a zoom, as a figure of its own beside the whole run's.
+ *
+ * Each row's y axis then fits what the window shows. One with .end not after .start, or an end that
+ * is not finite, is left out: the figure shows the whole run.
+ */
+struct TimeWindow {
+    double start{0.0}; ///< [s] Its first instant, whatever the figure's time unit
+    double end{0.0};   ///< [s] Its last
+};
+
+/** @brief Picks the unit of a figure's time axis. */
+enum class TimeUnit {
+    Seconds,     ///< "Time (s)"
+    Milliseconds ///< "Time (ms)", for a current loop
+};
+
 /** @brief What @ref plot_simulation names and draws beside the runs' own traces. */
 struct SimulationPlotOpts {
-    sim::SignalNames         names{};      ///< The states', outputs', and inputs' names (default x0, y0, u0, …); one name in a panel is its axis title
+    sim::SignalNames         names{};      ///< The states', outputs', and inputs' names (default x0, y0, u0, …); one name in a panel is its axis title, as a lone recorded signal's is
     bool                     states{true}; ///< Draw the states' panel
     std::vector<std::string> on_outputs{}; ///< Recorded signals drawn with the outputs: a setpoint
     std::vector<std::string> on_inputs{};  ///< Recorded signals drawn with the inputs: a command before its clamp
+
+    std::vector<EventLine>    events{};                     ///< Lines across the rows, each with its label
+    std::optional<TimeWindow> window{};                     ///< The part of the runs to draw (left out: all of it)
+    TimeUnit                  time_unit{TimeUnit::Seconds}; ///< The time axis' unit; the runs, the events, and the window stay in seconds
 };
 
 namespace detail {
+
+/** @brief @p lo to @p hi is a range an axis can show: finite, and not empty. */
+[[nodiscard]] inline bool is_axis_range(double lo, double hi) {
+    return damp::isfinite(lo) && damp::isfinite(hi) && (hi > lo);
+}
 
 /** @brief A panel of a simulation's figure, while it is filled. */
 struct SimulationPanel {
@@ -374,17 +406,42 @@ struct SimulationPanel {
 /** @brief A simulation's figure: its panels, top to bottom, and the lines added to them. */
 class SimulationFigure {
 public:
+    /** @brief A figure without panels, its events, window, and time unit from @p opts. */
+    explicit SimulationFigure(const SimulationPlotOpts& opts)
+        : events_(opts.events), scale_(opts.time_unit == TimeUnit::Milliseconds ? 1e3 : 1.0) {
+        if (opts.window && is_axis_range(opts.window->start, opts.window->end)) {
+            window_ = opts.window;
+        }
+    }
+
     /** @brief A new panel at the bottom, titled by the one name in @p names when the panel has one channel, else @p title. */
     std::size_t add_panel(const std::string& title, const std::vector<std::string>& names = {}, std::size_t channels = 0) {
         panels_.push_back({.title = (channels == 1 && names.size() == 1) ? names.front() : title});
         return panels_.size() - 1;
     }
 
-    /** @brief A line on panel @p panel; @p held draws a value held until the next. */
+    /** @brief A line on panel @p panel, @p t in [s]; @p held draws a value held until the next. */
     void line(std::size_t panel, const std::vector<double>& t, const std::vector<double>& y, const std::string& name, bool held, bool dashed = false) {
         using plotlypp::Scatter;
+        if (y.size() != t.size()) { // a trace the run did not keep
+            return;
+        }
         const int row = static_cast<int>(panel) + 1;
-        auto      trace = Scatter().x(t).y(y).mode({Scatter::Mode::Lines}).name(name).legend(panel_legend_id(row));
+        // A window's samples, and the one on each side of it, so a line reaches both its edges
+        auto first = t.begin();
+        auto last = t.end();
+        if (window_) {
+            first = std::upper_bound(t.begin(), t.end(), window_->start);
+            first -= (first != t.begin()) ? 1 : 0;
+            last = std::lower_bound(first, t.end(), window_->end);
+            last += (last != t.end()) ? 1 : 0;
+        }
+        std::vector<double> time(first, last);
+        for (double& ti : time) {
+            ti *= scale_;
+        }
+        const std::vector<double> value(y.begin() + (first - t.begin()), y.begin() + (last - t.begin()));
+        auto                      trace = Scatter().x(time).y(value).mode({Scatter::Mode::Lines}).name(name).legend(panel_legend_id(row));
         trace.line([&](auto& ln) {
             ln.color(panel_color(panels_[panel].lines));
             if (held) {
@@ -401,7 +458,7 @@ public:
         ++panels_[panel].lines;
     }
 
-    /** @brief The figure: the panels stacked on one time axis, a legend each. */
+    /** @brief The figure: the panels stacked on one time axis, a legend each, and the events across them. */
     [[nodiscard]] plotlypp::Figure finish(const std::string& title) {
         using plotlypp::Layout;
         constexpr double gap = 0.07;
@@ -416,21 +473,44 @@ public:
                 x.matches("x");
             }
             if (i + 1 == panels_.size()) {
-                x.title([](auto& tt) { tt.text("Time (s)"); });
+                x.title([&](auto& tt) { tt.text(scale_ == 1.0 ? "Time (s)" : "Time (ms)"); });
             } else {
                 x.showticklabels(false);
+            }
+            if (window_) {
+                x.range({window_->start * scale_, window_->end * scale_});
             }
             layout.xaxis(row, damp::move(x));
             layout.yaxis(row, Layout::Yaxis().title([&](auto& tt) { tt.text(panels_[i].title); }).domain({damp::max(top - band, 0.0), top}));
             layout.legend(row, panel_legend(top));
         }
+        draw_events(layout);
         fig_.setLayout(damp::move(layout));
         return damp::move(fig_);
     }
 
 private:
-    plotlypp::Figure             fig_{};    ///< The figure the lines are drawn on
-    std::vector<SimulationPanel> panels_{}; ///< Its rows, from the top
+    /** @brief Each event the figure's window holds: one line from the bottom row to the top one, and its label above. */
+    void draw_events(plotlypp::Layout& layout) const {
+        using plotlypp::Layout;
+        std::vector<Layout::Shape>      lines;
+        std::vector<Layout::Annotation> labels;
+        for (const auto& e : events_) {
+            if (!damp::isfinite(e.t) || (window_ && (e.t < window_->start || e.t > window_->end))) {
+                continue;
+            }
+            const double t = e.t * scale_;
+            lines.push_back(Layout::Shape().type(Layout::Shape::Type::Line).xref("x").x0(t).x1(t).yref("paper").y0(0).y1(1).line([](auto& ln) { ln.color("gray").dash("dot"); }));
+            labels.push_back(Layout::Annotation().text(e.label).showarrow(false).xref("x").x(t).yref("paper").y(1).yanchor(Layout::Annotation::Yanchor::Bottom));
+        }
+        layout.shapes(lines).annotations(labels);
+    }
+
+    plotlypp::Figure             fig_{};      ///< The figure the lines are drawn on
+    std::vector<SimulationPanel> panels_{};   ///< Its rows, from the top
+    std::vector<EventLine>       events_{};   ///< The events to mark
+    std::optional<TimeWindow>    window_{};   ///< The part to draw, when it is one an axis can show
+    double                       scale_{1.0}; ///< The time axis' units in a second
 };
 
 /** @brief The plant received on input @p i something other than the command of the tick before: the run has an InputDelay. */
@@ -461,19 +541,22 @@ template<typename Run>
  * @brief Plot simulation runs, overlaid, with subplots for states, outputs, inputs, and recorded signals
  *
  * Rows from the top: the states (unless opts.states is false), the outputs, the inputs, and the
- * signals the ticks recorded that @p opts places on no other row. X-axes match (linked zoom); each
- * row has its own legend. An input is the one the plant received; where an InputDelay sets the law's
+ * signals the ticks recorded that @p opts places on no other row. A row the runs hold nothing for is
+ * left out, so a loop of your own can plot a SimulationResult it filled with only t, y, and the
+ * signals of a sim::Recorder. X-axes match (linked zoom); each row has its own legend. An input is the one the plant received; where an InputDelay sets the law's
  * command apart from it, the command is drawn dashed beside it. Lines are named "signal, run".
  * A recorded signal every run shares, a setpoint, is drawn once.
  *
  * @code
  * auto fig = plot::plot_simulation({sim::Case{"with the limit", a}, sim::Case{"without", b}}, "LQI",
- *                                   {.names = {.u = {"F [N]"}}});
+ *                                   {.names = {.u = {"F [N]"}}, .events = {{.t = 0.5, .label = "load step"}}});
+ * // The 20 ms about the load step, as a figure of its own
+ * auto zoom = plot::plot_simulation(a, "The load step", {.window = plot::TimeWindow{.start = 0.49, .end = 0.51}, .time_unit = plot::TimeUnit::Milliseconds});
  * @endcode
  *
  * @param runs  The runs, each with its name: a list of sim::Case, or a sim::Sweep's cases
  * @param title Plot title
- * @param opts  Names, and which recorded signals go with the outputs and the inputs
+ * @param opts  Names, which recorded signals go with the outputs and the inputs, event lines, a time window, and the time axis' unit
  * @return plotlypp::Figure ready for plot::write_html
  */
 template<size_t NX, size_t NU, size_t NY, typename T>
@@ -486,7 +569,7 @@ template<size_t NX, size_t NU, size_t NY, typename T>
     const auto lists = [](const std::vector<std::string>& names, const std::string& name) {
         return std::find(names.begin(), names.end(), name) != names.end();
     };
-    detail::SimulationFigure fig;
+    detail::SimulationFigure fig{opts};
 
     const auto draw = [&](std::size_t panel, const std::vector<std::string>& names, const char* letter, std::size_t channels, auto trace) {
         for (const auto& run : runs) {
@@ -508,36 +591,49 @@ template<size_t NX, size_t NU, size_t NY, typename T>
             }
         }
     };
+    const auto recorded = [&](const auto& wanted) { // the names of the signals wanted, each once
+        std::vector<std::string> names;
+        for (const auto& run : runs) {
+            for (const auto& s : run.value.signals) {
+                if (wanted(s.name) && !lists(names, s.name)) {
+                    names.push_back(s.name);
+                }
+            }
+        }
+        return names;
+    };
     using Run = sim::SimulationResult<NX, NU, NY, T>;
+    const auto kept = [&](auto trace) {
+        return std::any_of(runs.begin(), runs.end(), [&](const auto& run) { return !(run.value.*trace).empty(); });
+    };
 
-    if (opts.states) {
+    if (opts.states && kept(&Run::x)) {
         draw(fig.add_panel("States", opts.names.x, NX), opts.names.x, "x", NX, &Run::x);
     }
     const std::size_t outputs = fig.add_panel("Outputs", opts.names.y, NY);
     draw(outputs, opts.names.y, "y", NY, &Run::y);
     draw_recorded(outputs, [&](const std::string& name) { return lists(opts.on_outputs, name); });
 
-    const std::size_t inputs = fig.add_panel("Inputs", opts.names.u, NU);
-    draw(inputs, opts.names.u, "u", NU, &Run::u);
-    for (const auto& run : runs) {
-        for (std::size_t i = 0; i < NU; ++i) {
-            if (detail::command_differs(run.value, i)) {
-                fig.line(
-                    inputs, to_double_vector(run.value.t_tick), extract_channel(run.value.command, i),
-                    named(sim::detail::signal_name(opts.names.u, "u", i) + " (command)", run.name), true, true
-                );
+    const auto on_inputs = [&](const std::string& name) { return lists(opts.on_inputs, name); };
+    if (kept(&Run::u) || !recorded(on_inputs).empty()) {
+        const std::size_t inputs = fig.add_panel("Inputs", opts.names.u, NU);
+        draw(inputs, opts.names.u, "u", NU, &Run::u);
+        for (const auto& run : runs) {
+            for (std::size_t i = 0; i < NU; ++i) {
+                if (detail::command_differs(run.value, i)) {
+                    fig.line(
+                        inputs, to_double_vector(run.value.t_tick), extract_channel(run.value.command, i),
+                        named(sim::detail::signal_name(opts.names.u, "u", i) + " (command)", run.name), true, true
+                    );
+                }
             }
         }
+        draw_recorded(inputs, on_inputs);
     }
-    draw_recorded(inputs, [&](const std::string& name) { return lists(opts.on_inputs, name); });
 
     const auto own_row = [&](const std::string& name) { return !lists(opts.on_outputs, name) && !lists(opts.on_inputs, name); };
-    bool       any = false;
-    for (const auto& run : runs) {
-        any = any || std::any_of(run.value.signals.begin(), run.value.signals.end(), [&](const auto& s) { return own_row(s.name); });
-    }
-    if (any) {
-        draw_recorded(fig.add_panel("Recorded"), own_row);
+    if (const auto names = recorded(own_row); !names.empty()) {
+        draw_recorded(fig.add_panel("Recorded", names, names.size()), own_row);
     }
     return fig.finish(title);
 }
@@ -557,7 +653,7 @@ template<size_t NX, size_t NU, size_t NY, typename T>
  *
  * @param run   SimulationResult from any of the simulate functions
  * @param title Plot title
- * @param opts  Names, and which recorded signals go with the outputs and the inputs
+ * @param opts  Names, which recorded signals go with the outputs and the inputs, event lines, a time window, and the time axis' unit
  * @return plotlypp::Figure ready for plot::write_html
  */
 template<size_t NX, size_t NU, size_t NY, typename T>
@@ -753,9 +849,7 @@ inline plotlypp::Figure plot_xy(
         // Locks scale *and* couples zoom; use only when a circle must stay round.
         yax.scaleanchor("x").scaleratio(1.0);
     }
-    const auto pinned = [](const std::optional<double>& lo, const std::optional<double>& hi) {
-        return lo && hi && damp::isfinite(*lo) && damp::isfinite(*hi) && (*hi > *lo);
-    };
+    const auto pinned = [](const std::optional<double>& lo, const std::optional<double>& hi) { return lo && hi && detail::is_axis_range(*lo, *hi); };
     if (pinned(opts.x_lo, opts.x_hi)) {
         xax.range({*opts.x_lo, *opts.x_hi});
     }

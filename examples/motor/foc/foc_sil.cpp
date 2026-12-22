@@ -21,18 +21,17 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
-#include <vector>
 
 #include "damp/control.hpp"
 #include "damp/motor/foc.hpp"
 #include "damp/motor/spm.hpp"
 #include "damp/simulation/plot_plotly.hpp"
+#include "damp/simulation/recorder.hpp"
+#include "damp/simulation/simulate.hpp"
+#include "damp/simulation/sweep.hpp"
 #include "fmt/base.h"
 #include "fmt/core.h"
 #include "foc_controller.hpp"
-#include "plotlypp/figure.hpp"
-#include "plotlypp/layout/layout.hpp"
-#include "plotlypp/traces/scatter.hpp"
 
 using namespace damp;
 using namespace damp::motor;
@@ -49,11 +48,11 @@ constexpr double t_dist = 3.0e-3; // [s]   disturbance onset
 constexpr double vq_dist = -1.0;  // [V]   unmodeled q-axis voltage disturbance
 
 struct RunLog {
-    std::vector<double> ts, iq_ref, iq, id, vmag; // at each tick: what it read, its reference and its command
-    double              rise_ms = 0.0;            // 98% rise after the step
-    double              overshoot_pct = 0.0;      // peak iq overshoot in the step window
-    double              peak_vmag = 0.0;          // peak |Vdq| in the step window
-    double              final_iq = 0.0;           // iq at end (post-disturbance recovery)
+    sim::SimulationResult<2, 1, 1> trace;               // at each tick: x = [id, iq], y = iq, and its signals: the reference, |Vdq|, and Vmax
+    double                         rise_ms = 0.0;       // 98% rise after the step
+    double                         overshoot_pct = 0.0; // peak iq overshoot in the step window
+    double                         peak_vmag = 0.0;     // peak |Vdq| in the step window
+    double                         final_iq = 0.0;      // iq at end (post-disturbance recovery)
 };
 
 /**
@@ -78,8 +77,9 @@ struct RunLog {
 RunLog run(const StateSpace<2, 2, 2, double>& plant, const design::PIDResult<double>& d, const design::PIDResult<double>& q) {
     FOController<float> foc = current_regulator(d, q);
 
-    ColVec i{0.0, 0.0}; // [A] id, iq
-    RunLog log;
+    ColVec        i{0.0, 0.0}; // [A] id, iq
+    RunLog        log;
+    sim::Recorder record;
 
     double     peak_iq = 0.0;
     bool       rise_found = false;
@@ -95,11 +95,13 @@ RunLog run(const StateSpace<2, 2, 2, double>& plant, const design::PIDResult<dou
         const DirectQuadrature<float> Vdq = foc.step(Idq_ref, Idq, static_cast<float>(omega_e), static_cast<float>(Ts), static_cast<float>(Vmax)).Vdq;
         const double                  vmag = static_cast<double>(Vdq.abs());
 
-        log.ts.push_back(t * 1e3); // [ms]
-        log.iq_ref.push_back(iq_ref);
-        log.id.push_back(i(0));
-        log.iq.push_back(i(1));
-        log.vmag.push_back(vmag);
+        log.trace.t.push_back(t);
+        log.trace.x.push_back(i);
+        log.trace.y.push_back(ColVec{i(1)});
+        record.at(t);
+        record("iq_ref [A]", iq_ref);
+        record("|Vdq| [V]", vmag);
+        record("Vmax [V]", Vmax);
 
         // Across the windings for the period: the command, the disturbance from t_dist, the back-EMF
         const double vq = static_cast<double>(Vdq.q) + ((t >= t_dist) ? vq_dist : 0.0) - (omega_e * lambda_pm);
@@ -118,6 +120,7 @@ RunLog run(const StateSpace<2, 2, 2, double>& plant, const design::PIDResult<dou
 
     log.overshoot_pct = 100.0 * (peak_iq - Iq_ref) / Iq_ref;
     log.final_iq = i(1);
+    log.trace.signals = record.take();
     return log;
 }
 
@@ -147,45 +150,15 @@ int main() {
     fmt::print("  Continuous loop: PI 98% rise {:.3f} ms (first order at w_bw), I-P {:.3f} ms (the R/L pole)\n", rise_pi * 1e3, rise_ip * 1e3);
 
     // ----- Plot: PI vs I-P overlay, currents + |Vdq| ------------------------
-    using namespace plotlypp;
-    const std::vector<double> vmax_line(pi.ts.size(), Vmax);
-
-    auto event_lines = [&](const char* yref) {
-        return std::vector<Layout::Shape>{
-            Layout::Shape().type(Layout::Shape::Type::Line).x0(t_step * 1e3).x1(t_step * 1e3).xref("x").y0(0).y1(1).yref(yref).line(Layout::Shape::Line().dash("dot").color("green")),
-            Layout::Shape().type(Layout::Shape::Type::Line).x0(t_dist * 1e3).x1(t_dist * 1e3).xref("x").y0(0).y1(1).yref(yref).line(Layout::Shape::Line().dash("dot").color("red"))
-        };
+    const plot::SimulationPlotOpts opts{
+        .names = {.y = {"iq [A]"}, .u = {"|Vdq| [V]"}},
+        .states = false,
+        .on_outputs = {"iq_ref [A]"},
+        .on_inputs = {"|Vdq| [V]", "Vmax [V]"},
+        .events = {{.t = t_step, .label = "iq_ref step"}, {.t = t_dist, .label = "−1 V on the q axis"}},
+        .time_unit = plot::TimeUnit::Milliseconds,
     };
-
-    Figure fig;
-    // Panel 1: q-axis current — reference vs PI vs I-P (color sequence restarts per panel).
-    // The reference and the voltage are held over each period.
-    fig.addTrace(Scatter().x(pi.ts).y(pi.iq_ref).mode({Scatter::Mode::Lines}).name("iq_ref").legend("legend").line([](auto& ln) { ln.color("gray").dash("dash").shape(Scatter::Line::Shape::Hv); }));
-    fig.addTrace(Scatter().x(pi.ts).y(pi.iq).mode({Scatter::Mode::Lines}).name("iq — PI (b=1)").legend("legend").line([](auto& ln) { ln.color(plot::panel_color(0)); }));
-    fig.addTrace(Scatter().x(ip.ts).y(ip.iq).mode({Scatter::Mode::Lines}).name("iq — I-P (b=0)").legend("legend").line([](auto& ln) { ln.color(plot::panel_color(1)); }));
-
-    // Panel 2: voltage command magnitude vs the circle limit.
-    fig.addTrace(Scatter().x(pi.ts).y(pi.vmag).mode({Scatter::Mode::Lines}).name("|Vdq| — PI").xaxis("x2").yaxis("y2").legend("legend2").line([](auto& ln) { ln.color(plot::panel_color(0)).shape(Scatter::Line::Shape::Hv); }));
-    fig.addTrace(Scatter().x(ip.ts).y(ip.vmag).mode({Scatter::Mode::Lines}).name("|Vdq| — I-P").xaxis("x2").yaxis("y2").legend("legend2").line([](auto& ln) { ln.color(plot::panel_color(1)).shape(Scatter::Line::Shape::Hv); }));
-    fig.addTrace(Scatter().x(pi.ts).y(vmax_line).mode({Scatter::Mode::Lines}).name("Vmax").xaxis("x2").yaxis("y2").legend("legend2").line([](auto& ln) { ln.color("black").dash("dot"); }));
-
-    auto shapes = event_lines("y");
-    for (auto& sh : event_lines("y2")) {
-        shapes.push_back(sh);
-    }
-
-    const auto xd = plot::panel_x_domain();
-    auto       layout = Layout()
-                            .title([](auto& t) { t.text("PMSM FOC Current Loop — PI vs I-P (step + voltage disturbance)"); })
-                            .xaxis(Layout::Xaxis().domain(xd).showticklabels(false).anchor("y"))
-                            .yaxis(Layout::Yaxis().title([](auto& t) { t.text("q-axis current (A)"); }).domain({0.55, 1.0}))
-                            .xaxis(2, Layout::Xaxis().domain(xd).matches("x").title([](auto& t) { t.text("Time (ms)"); }).anchor("y2"))
-                            .yaxis(2, Layout::Yaxis().title([](auto& t) { t.text("|Vdq| (V)"); }).domain({0.0, 0.45}))
-                            .legend(plot::panel_legend(1.0))
-                            .legend(2, plot::panel_legend(0.45))
-                            .shapes(shapes)
-                            .height(800);
-    fig.setLayout(damp::move(layout));
+    const auto fig = plot::plot_simulation({sim::Case{"PI (b=1)", pi.trace}, sim::Case{"I-P (b=0)", ip.trace}}, "PMSM FOC Current Loop — PI vs I-P (step + voltage disturbance)", opts);
     plot::write_html(fig, "plots/motor/foc_current_loop.html");
     fmt::print("\n  Plot written to plots/motor/foc_current_loop.html\n");
 
@@ -195,12 +168,10 @@ int main() {
         double iq_lo = 0.0;
         double iq_hi = 0.0;
         for (const auto* log : {&pi, &ip}) {
-            for (double v : log->id) {
-                id_peak = std::max(id_peak, std::abs(v));
-            }
-            for (double v : log->iq) {
-                iq_lo = std::min(iq_lo, v);
-                iq_hi = std::max(iq_hi, v);
+            for (const auto& i : log->trace.x) {
+                id_peak = std::max(id_peak, std::abs(i(0)));
+                iq_lo = std::min(iq_lo, i(1));
+                iq_hi = std::max(iq_hi, i(1));
             }
         }
         const double id_span = std::max(id_peak * 1.2, 0.5);
@@ -208,8 +179,8 @@ int main() {
 
         auto fig_xy = plot::plot_xy(
             {
-                {.name = "PI (b=1)", .x = pi.id, .y = pi.iq, .lines = true, .markers = false, .color = std::string(plot::panel_color(0))},
-                {.name = "I-P (b=0)", .x = ip.id, .y = ip.iq, .lines = true, .markers = false, .color = std::string(plot::panel_color(1))},
+                {.name = "PI (b=1)", .x = plot::extract_channel(pi.trace.x, 0), .y = plot::extract_channel(pi.trace.x, 1), .lines = true, .markers = false, .color = std::string(plot::panel_color(0))},
+                {.name = "I-P (b=0)", .x = plot::extract_channel(ip.trace.x, 0), .y = plot::extract_channel(ip.trace.x, 1), .lines = true, .markers = false, .color = std::string(plot::panel_color(1))},
             },
             "PMSM FOC — id–iq loci (PI vs I-P; id≈0 for SPMSM Id*=0)",
             "id [A]",

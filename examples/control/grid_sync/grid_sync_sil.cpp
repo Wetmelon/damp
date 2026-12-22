@@ -20,16 +20,14 @@
 
 #include <algorithm>
 #include <cmath>
-#include <vector>
 
 #include "damp/control.hpp"
 #include "damp/simulation/plot_plotly.hpp"
+#include "damp/simulation/recorder.hpp"
+#include "damp/simulation/simulate.hpp"
 #include "fmt/base.h"
 #include "fmt/core.h"
 #include "grid_sync_controller.hpp"
-#include "plotlypp/figure.hpp"
-#include "plotlypp/layout/layout.hpp"
-#include "plotlypp/traces/scatter.hpp"
 
 using namespace damp;
 using namespace damp::examples_grid_sync;
@@ -56,10 +54,6 @@ constexpr int    kSubsteps = 20;                   // the inductors' steps a per
     return std::remainder(angle, 2.0 * kPi);
 }
 
-struct Log {
-    std::vector<double> t_ms, id, iq, id_ref, phase_error_deg; // at each sample: the current in the grid's frame, its reference, the PLL's error
-};
-
 } // namespace
 
 int main() {
@@ -73,9 +67,12 @@ int main() {
     const double a = std::exp(-kR * h / kL);
     const double b = (1.0 - a) / kR;
 
-    AlphaBeta<double> i{};     // [A] the filter's current, out of the bridge into the grid
-    AlphaBeta<double> v_now{}; // [V] the bridge's voltage over this period: the last tick's command
-    Log               log;
+    // At each sample: the current in the grid's frame, y = [id, iq], its reference, and the PLL's error
+    sim::SimulationResult<1, 1, 2> trace;
+    sim::Recorder                  record;
+
+    AlphaBeta<double> i{};                      // [A] the filter's current, out of the bridge into the grid
+    AlphaBeta<double> v_now{};                  // [V] the bridge's voltage over this period: the last tick's command
     double            worst_locked_error = 0.0; // [rad] the PLL's phase against the grid's, at the samples it is locked at
     double            peak_after_jump = 0.0;    // [A] the current's magnitude after the jump
     double            rise_ms = -1.0;           // [ms] to 98 % of the step
@@ -98,11 +95,11 @@ int main() {
         // What the SIL measures, from the true phase: the current in the grid's own frame, and the PLL's error
         const auto   i_true = park_transform(i, angle);
         const double error = wrapped(static_cast<double>(converter.pll().phase().to_radians()) - angle);
-        log.t_ms.push_back(t * 1e3);
-        log.id.push_back(i_true.d);
-        log.iq.push_back(i_true.q);
-        log.id_ref.push_back(id_ref);
-        log.phase_error_deg.push_back(error * 180.0 / kPi);
+        trace.t.push_back(t);
+        trace.y.push_back(ColVec{i_true.d, i_true.q});
+        record.at(t);
+        record("id_ref [A]", id_ref);
+        record("PLL phase error [deg]", error * 180.0 / kPi);
         if ((t > kStepTime && t < kJumpTime) || t > kJumpTime + 0.2) { // 0.2 s after the PLL starts, or the jump
             worst_locked_error = std::max(worst_locked_error, std::abs(error));
         }
@@ -144,23 +141,14 @@ int main() {
     fmt::print("  (one period's turn at {:.1f} Hz is {:.2f} deg: {:.2f} A of reactive current at {:.0f} A)\n", kGridActualHz, 360.0 * kGridActualHz * kTs, kId * std::sin(2.0 * kPi * kGridActualHz * kTs), kId);
 
     // ----- Plot: the current in the grid's frame, and the PLL's phase error --------
-    using namespace plotlypp;
-    Figure fig;
-    fig.addTrace(Scatter().x(log.t_ms).y(log.id_ref).mode({Scatter::Mode::Lines}).name("id_ref").legend("legend").line([](auto& ln) { ln.color("gray").dash("dash").shape(Scatter::Line::Shape::Hv); }));
-    fig.addTrace(Scatter().x(log.t_ms).y(log.id).mode({Scatter::Mode::Lines}).name("id (active)").legend("legend").line([](auto& ln) { ln.color(plot::panel_color(0)); }));
-    fig.addTrace(Scatter().x(log.t_ms).y(log.iq).mode({Scatter::Mode::Lines}).name("iq (reactive)").legend("legend").line([](auto& ln) { ln.color(plot::panel_color(1)); }));
-    fig.addTrace(Scatter().x(log.t_ms).y(log.phase_error_deg).mode({Scatter::Mode::Lines}).name("PLL phase error").xaxis("x2").yaxis("y2").legend("legend2").line([](auto& ln) { ln.color(plot::panel_color(0)); }));
-    const auto xd = plot::panel_x_domain();
-    auto       layout = Layout()
-                            .title([](auto& t) { t.text("Grid-tied converter — the current in the grid's frame, and the PLL"); })
-                            .xaxis(Layout::Xaxis().domain(xd).showticklabels(false).anchor("y"))
-                            .yaxis(Layout::Yaxis().title([](auto& t) { t.text("current (A)"); }).domain({0.55, 1.0}))
-                            .xaxis(2, Layout::Xaxis().domain(xd).matches("x").title([](auto& t) { t.text("Time (ms)"); }).anchor("y2"))
-                            .yaxis(2, Layout::Yaxis().title([](auto& t) { t.text("phase error (deg)"); }).domain({0.0, 0.45}))
-                            .legend(plot::panel_legend(1.0))
-                            .legend(2, plot::panel_legend(0.45))
-                            .height(800);
-    fig.setLayout(damp::move(layout));
+    trace.signals = record.take();
+    const plot::SimulationPlotOpts opts{
+        .names = {.y = {"id, active [A]", "iq, reactive [A]"}},
+        .on_outputs = {"id_ref [A]"},
+        .events = {{.t = kStepTime, .label = "id_ref step"}, {.t = kJumpTime, .label = "the grid's phase jumps 20°"}},
+        .time_unit = plot::TimeUnit::Milliseconds,
+    };
+    const auto fig = plot::plot_simulation(trace, "Grid-tied converter — the current in the grid's frame, and the PLL", opts);
     plot::write_html(fig, "plots/control/grid_sync.html");
     fmt::print("\n  Plot written to plots/control/grid_sync.html\n");
 
