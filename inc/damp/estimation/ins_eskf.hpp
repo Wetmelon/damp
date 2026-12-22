@@ -804,18 +804,18 @@ public:
      * A matrix that is not positive semidefinite and finite does not compile when constant-evaluated. At run
      * time the navigator is not valid().
      *
-     * @param config     Process-noise density Qc on the rate of the error state, and its initial covariance P0.
+     * @param spec       Process-noise density Qc on the rate of the error state, and its initial covariance P0.
      * @param R_position Covariance of a position reading [m²], the default of `update_position`.
      * @param frame      Navigation frame, which sets the direction of gravity and the heading (default: NED).
      * @param g          Magnitude of gravity [m/s²] (default: 9.80665).
      */
     constexpr InsNavigator(
-        const ErrorStateKalmanFilterConfig<kInsErrorDim, T>& config,
-        const Matrix<kInsMeasDim, kInsMeasDim, T>&           R_position,
-        NavFrame                                             frame = NavFrame::NED,
-        T                                                    g = kStandardGravity<T>
+        const ErrorStateKalmanFilterSpec<kInsErrorDim, T>& spec,
+        const Matrix<kInsMeasDim, kInsMeasDim, T>&         R_position,
+        NavFrame                                           frame = NavFrame::NED,
+        T                                                  g = kStandardGravity<T>
     )
-        : eskf_(config),
+        : eskf_(spec),
           R_pos_(R_position),
           frame_(frame),
           g_(g),

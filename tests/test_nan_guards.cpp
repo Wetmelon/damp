@@ -1857,10 +1857,10 @@ TEST_SUITE("NaN guards") {
         const auto                    on_event = [](double, std::size_t m, const auto& x, const auto&, const auto& u) {
             return sim::HybridEventAction<1, 1>{.mode = m, .u = u, .x = x};
         };
-        const sim::EventSimConfig<> events{.log = sim::LogPolicy::EventsOnly};
-        const sim::EventSimConfig<> nan_stride{.log = sim::LogPolicy::FixedStride, .h_fine = runtime_nan<double>()};
-        const auto                  a = sim::simulate_piecewise_lti(plant, 0, ColVec{0.0}, ColVec{1.0}, {0.0, 1.0}, schedule, on_event, events);
-        const auto                  b = sim::simulate_piecewise_lti(plant, 0, ColVec{0.0}, ColVec{1.0}, {0.0, 1.0}, schedule, on_event, nan_stride);
+        const sim::HybridSimulationOptions<> events{.log = sim::LogPolicy::EventsOnly};
+        const sim::HybridSimulationOptions<> nan_stride{.log = sim::LogPolicy::FixedStride, .h_fine = runtime_nan<double>()};
+        const auto                           a = sim::simulate_piecewise_lti(plant, 0, ColVec{0.0}, ColVec{1.0}, {0.0, 1.0}, schedule, on_event, events);
+        const auto                           b = sim::simulate_piecewise_lti(plant, 0, ColVec{0.0}, ColVec{1.0}, {0.0, 1.0}, schedule, on_event, nan_stride);
         CHECK(b.t.size() == a.t.size());
     }
 

@@ -23,7 +23,7 @@ constexpr double speed = 20000.0; // [counts/s] 2 counts per frame
 const double not_a_number = std::bit_cast<double>(std::uint64_t{0x7ff8000000000000});
 const double infinite = std::bit_cast<double>(std::uint64_t{0x7ff0000000000000});
 
-constexpr EncoderGateConfig<double> cfg{.tolerance = 4.0, .max_accel = 1e8, .stale_time = 1e-3, .resync_count = 3};
+constexpr EncoderGateSpec<double> cfg{.tolerance = 4.0, .max_accel = 1e8, .stale_time = 1e-3, .resync_count = 3};
 
 /// [counts] the true position at frame k, moving at constant speed from 1e9 counts out.
 SplitReal<double> truth(int k) {

@@ -132,7 +132,7 @@ TEST_SUITE("INS ESKF (#26 PR2)") {
         const auto                                   F_dense = F.dense();
         const Matrix<kInsErrorDim, kInsErrorDim>     half = Qc * (dt / 2.0);
         Matrix<kInsErrorDim, kInsErrorDim, double>   P_dense = F_dense * (P + half) * F_dense.t() + half;
-        ErrorStateKalmanFilter<kInsErrorDim, double> eskf{ErrorStateKalmanFilterConfig<kInsErrorDim, double>{.Qc = Qc, .P0 = P}};
+        ErrorStateKalmanFilter<kInsErrorDim, double> eskf{ErrorStateKalmanFilterSpec<kInsErrorDim, double>{.Qc = Qc, .P0 = P}};
         eskf.predict(F, dt);
         for (std::size_t i = 0; i < kInsErrorDim; ++i) {
             for (std::size_t j = 0; j < kInsErrorDim; ++j) {

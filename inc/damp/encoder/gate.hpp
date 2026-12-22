@@ -41,7 +41,7 @@ enum class [[nodiscard]] EncoderVerdict : uint8_t {
  * @tparam T Scalar type.
  */
 template<typename T = float>
-struct EncoderGateConfig {
+struct EncoderGateSpec {
     /**
      * @brief Deviation from the prediction that is always allowed [counts]: quantization, noise, and the
      *        error of the speed estimate over a reading interval. A value that is not positive (0 is the
@@ -65,9 +65,9 @@ struct EncoderGateConfig {
      */
     uint16_t resync_count{4};
 
-    /** @brief Converts the configuration to scalar type U. */
+    /** @brief Converts the spec to scalar type U. */
     template<typename U>
-    [[nodiscard]] constexpr EncoderGateConfig<U> as() const {
+    [[nodiscard]] constexpr EncoderGateSpec<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -87,12 +87,12 @@ struct EncoderGateConfig {
  * - Accepted: the reading is inside the window, and updates the tracker.
  * - Invalid or Jump: the reading is dropped. A jump starts or extends a candidate track, a run of
  *   readings that agree with each other under the same window and speed.
- * - Resync: a candidate track reached `EncoderGateConfig::resync_count` readings, so the position did move
+ * - Resync: a candidate track reached `EncoderGateSpec::resync_count` readings, so the position did move
  *   (a slipped count, or an encoder set to a new zero). The tracker restarts at the reading with its speed
  *   kept.
  *
  * The gate starts unlocked and locks with a Resync, so the first readings are confirmed too, and report
- * Jump until then. When no reading has been accepted for `EncoderGateConfig::stale_time`, `stale()` is true
+ * Jump until then. When no reading has been accepted for `EncoderGateSpec::stale_time`, `stale()` is true
  * and the gate unlocks. The fault clears at the next Resync.
  *
  * Put the gate before anything that keeps a state: a PhaseUnwrapper would count a bad reading as a turn.
@@ -113,29 +113,29 @@ class EncoderGate {
 
     // ---- members ------------------------------------------------------------------------
 
-    EncoderGateConfig<T> cfg_{};            ///< The jump check's tolerance and acceleration, the readings a Resync confirms, and the stale time
-    SplitReal<T>         last_{};           ///< [counts] last accepted reading
-    SplitReal<T>         cand_{};           ///< [counts] latest reading of the candidate track
-    T                    since_{T{0}};      ///< [s] since the last accepted reading
-    T                    cand_since_{T{0}}; ///< [s] since the latest candidate reading
-    T                    interval_{T{0}};   ///< [s] between the last two accepted readings
-    uint16_t             candidates_{0};    ///< length of the candidate track
-    bool                 locked_{false};    ///< a position is confirmed
-    bool                 stale_{false};     ///< no reading accepted for stale_time
+    EncoderGateSpec<T> spec_{};           ///< The jump check's tolerance and acceleration, the readings a Resync confirms, and the stale time
+    SplitReal<T>       last_{};           ///< [counts] last accepted reading
+    SplitReal<T>       cand_{};           ///< [counts] latest reading of the candidate track
+    T                  since_{T{0}};      ///< [s] since the last accepted reading
+    T                  cand_since_{T{0}}; ///< [s] since the latest candidate reading
+    T                  interval_{T{0}};   ///< [s] between the last two accepted readings
+    uint16_t           candidates_{0};    ///< length of the candidate track
+    bool               locked_{false};    ///< a position is confirmed
+    bool               stale_{false};     ///< no reading accepted for stale_time
 
 public:
     // ---- constructors -------------------------------------------------------------------
 
-    /** @brief Constructs a gate with the default configuration, whose jump check is off. */
+    /** @brief Constructs a gate with the default spec, whose jump check is off. */
     constexpr EncoderGate() noexcept = default;
-    /** @brief Constructs an unlocked gate from its configuration. */
-    constexpr explicit EncoderGate(const EncoderGateConfig<T>& config) noexcept : cfg_(config) {
+    /** @brief Constructs an unlocked gate from its spec. */
+    constexpr explicit EncoderGate(const EncoderGateSpec<T>& spec) noexcept : spec_(spec) {
         // Once here, so the tick tests a finite value: a non-finite limit is off, as one ≤ 0 is.
-        if (!damp::isfinite(cfg_.max_accel)) {
-            cfg_.max_accel = T{0};
+        if (!damp::isfinite(spec_.max_accel)) {
+            spec_.max_accel = T{0};
         }
-        if (!damp::isfinite(cfg_.stale_time)) {
-            cfg_.stale_time = T{0};
+        if (!damp::isfinite(spec_.stale_time)) {
+            spec_.stale_time = T{0};
         }
     }
 
@@ -159,7 +159,7 @@ public:
         const T w = damp::isfinite(speed) ? speed : T{0};
         since_ = saturated(since_ + step);
         cand_since_ = saturated(cand_since_ + step);
-        if (cfg_.stale_time > T{0} && since_ > cfg_.stale_time) {
+        if (spec_.stale_time > T{0} && since_ > spec_.stale_time) {
             stale_ = true;
             locked_ = false;
         }
@@ -228,11 +228,11 @@ private:
 
     /** @brief Inside the window after @p t seconds? Off when tolerance ≤ 0 or not finite. */
     [[nodiscard]] constexpr bool within(T deviation, T t) const {
-        if (!damp::finite_positive(cfg_.tolerance)) {
+        if (!damp::finite_positive(spec_.tolerance)) {
             return true;
         }
-        const T accel = (cfg_.max_accel > T{0}) ? cfg_.max_accel : T{0};
-        return damp::abs(deviation) <= cfg_.tolerance + (static_cast<T>(0.5) * accel * t * t);
+        const T accel = (spec_.max_accel > T{0}) ? spec_.max_accel : T{0};
+        return damp::abs(deviation) <= spec_.tolerance + (static_cast<T>(0.5) * accel * t * t);
     }
 
     /** @brief Extend (or start) the candidate track with a reading the locked window did not take. */
@@ -241,7 +241,7 @@ private:
         candidates_ = extends ? static_cast<uint16_t>(candidates_ + 1U) : uint16_t{1};
         cand_ = reading;
         cand_since_ = T{0};
-        if (candidates_ < cfg_.resync_count) {
+        if (candidates_ < spec_.resync_count) {
             return EncoderVerdict::Jump;
         }
         last_ = reading;

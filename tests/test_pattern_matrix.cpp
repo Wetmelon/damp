@@ -242,11 +242,11 @@ TEST_SUITE("ESKF on sparse Jacobians") {
     /// The same run on the sparse and the dense paths, comparing the whole state after every step.
     template<const auto& HPattern, size_t NY>
     void check_run(const Matrix<N, N>& Q) {
-        const ErrorStateKalmanFilterConfig<N, double> config{.Qc = Q, .P0 = spd<N>(0.7)};
-        ErrorStateKalmanFilter<N, double>             sparse{config};
-        ErrorStateKalmanFilter<N, double>             dense{config};
-        double                                        worst = 0.0;
-        double                                        scale = 1.0;
+        const ErrorStateKalmanFilterSpec<N, double> config{.Qc = Q, .P0 = spd<N>(0.7)};
+        ErrorStateKalmanFilter<N, double>           sparse{config};
+        ErrorStateKalmanFilter<N, double>           dense{config};
+        double                                      worst = 0.0;
+        double                                      scale = 1.0;
         for (int k = 0; k < 60; ++k) {
             const double                                         seed = 0.1 * static_cast<double>(k);
             PatternMatrix<detail::kInsTransitionPattern, double> F{};
@@ -306,19 +306,19 @@ TEST_SUITE("ESKF on sparse Jacobians") {
 
         Matrix<N, N> lopsided = Matrix<N, N>::identity() * 1e-3;
         lopsided(1, 2) = 4e-4; // stored asymmetry: the dense path scrubs it, and so does this one
-        const ErrorStateKalmanFilterConfig<N, double> config{.Qc = lopsided, .P0 = Matrix<N, N>::identity()};
-        ErrorStateKalmanFilter<N, double>             f{config};
+        const ErrorStateKalmanFilterSpec<N, double> config{.Qc = lopsided, .P0 = Matrix<N, N>::identity()};
+        ErrorStateKalmanFilter<N, double>           f{config};
         f.predict(PatternMatrix<detail::kInsResetPattern, double>{}, 1.0); // F = I over 1 s: P gains the symmetrized Q_c
         CHECK(f.covariance()(1, 2) == doctest::Approx(2e-4));
         CHECK(f.covariance()(2, 1) == doctest::Approx(2e-4));
     }
 
     TEST_CASE("a measurement that cannot be solved leaves the filter as it was") {
-        static constexpr auto                   kP = SparsityPattern<1, N>{}.unit_diagonal(0, 0, 1);
-        ErrorStateKalmanFilterConfig<N, double> config{.Qc = Matrix<N, N>{}, .P0 = Matrix<N, N>{}};
-        ErrorStateKalmanFilter<N, double>       f{config};
-        const ColVec<N>                         dx0{};
-        const Matrix<N, N>                      before = f.covariance();
+        static constexpr auto                 kP = SparsityPattern<1, N>{}.unit_diagonal(0, 0, 1);
+        ErrorStateKalmanFilterSpec<N, double> config{.Qc = Matrix<N, N>{}, .P0 = Matrix<N, N>{}};
+        ErrorStateKalmanFilter<N, double>     f{config};
+        const ColVec<N>                       dx0{};
+        const Matrix<N, N>                    before = f.covariance();
         f.update_innovation(ColVec{1.0}, PatternMatrix<kP, double>{}, Matrix<1, 1>{}); // S = 0
         CHECK(f.last_status() == UpdateStatus::refused);
         CHECK(gap(f.covariance(), before) == 0.0);
@@ -326,7 +326,7 @@ TEST_SUITE("ESKF on sparse Jacobians") {
     }
 
     TEST_CASE("the δx not yet injected is carried through F and the update") {
-        ErrorStateKalmanFilter<N, double> f{ErrorStateKalmanFilterConfig<N, double>{.Qc = Matrix<N, N>{}, .P0 = Matrix<N, N>::identity()}};
+        ErrorStateKalmanFilter<N, double> f{ErrorStateKalmanFilterSpec<N, double>{.Qc = Matrix<N, N>{}, .P0 = Matrix<N, N>::identity()}};
         ColVec<N>                         dx{};
         dx[ins_err::dv] = 2.0;
         f.set_error_state(dx);

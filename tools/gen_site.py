@@ -417,6 +417,7 @@ REDIRECTS = {
     "spec.SteppedSineConfig.html": "spec.SteppedSineSpec.html",
     "spec.FirstOrderPlantEstimatorConfig.html": "spec.FirstOrderPlantEstimatorSpec.html",
     "spec.ModeExtractorConfig.html": "spec.ModeExtractorSpec.html",
+    "option.OperatingPointLimits.html": "option.OptimumLimits.html",  # one name has one meaning (#586)
 }
 
 
