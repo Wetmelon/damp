@@ -1296,14 +1296,11 @@ private:
         }
     }
 
-    /** @brief A reference @p x_ref with @p x_t added on the plant's states; the delay states' part of a folded target is in its command. */
+    /** @brief A reference @p x_ref on the law's model with @p x_t added on the plant's states; the delay states' part of a folded target is in its command. */
     template<size_t NXR>
+        requires(NXR > NX)
     static constexpr ColVec<NXR, T> plus_plant(const ColVec<NXR, T>& x_ref, const ColVec<NX, T>& x_t) {
-        if constexpr (NXR == NX) {
-            return x_ref + x_t;
-        } else {
-            return detail::stacked(ColVec<NX, T>(detail::leading<NX>(x_ref) + x_t), ColVec<NXR - NX, T>(mat::segment<NXR - NX>(x_ref, NX)));
-        }
+        return detail::stacked(ColVec<NX, T>(detail::leading<NX>(x_ref) + x_t), ColVec<NXR - NX, T>(mat::segment<NXR - NX>(x_ref, NX)));
     }
 
     /**
@@ -1328,7 +1325,11 @@ private:
             const auto&          r_t = target_reference(y_ref);
             const TargetInput<X> w{&x, &d, &r_t};
             const FoldedTarget   t{target_rows(TargetGain{}, w), target_rows(TargetOuter{}, w)};
-            return law_at<Ref>(x, y_ref, plus_plant(x_ref, target_rows(TargetOwn{}, w)), u_ref, t);
+            if constexpr (NXR == NX) {
+                return law_at<Ref>(x, y_ref, ColVec<NX, T>(x_ref + target_rows(TargetOwn{}, w)), u_ref, t); // in place: through a call, g++ -Os leaves this function out of line
+            } else {
+                return law_at<Ref>(x, y_ref, plus_plant(x_ref, target_rows(TargetOwn{}, w)), u_ref, t);
+            }
         } else if constexpr (kDelayTarget && NXR == NX) {
             return law_about<Ref>(x, y_ref, detail::on_law_model<NID>(x_ref, u_ref), u_ref, d); // u* adds to each delay state's own target, as to the input
         } else if constexpr (kTarget) {
