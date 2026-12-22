@@ -14,4 +14,8 @@ A law's robustness is measured on its plant: [`design::loop_margins`](design.loo
 
 [`design::augment`](design.augment.html) adds controllers that run beside a law to its command, a disturbance observer, a repetitive controller, or a PR at a harmonic, and clamps the sum. Each part is told of its own share of what the clamp cut off, so none winds up. Give the `ActuatorLimits` to `design::augment` and not to the parts.
 
+[`design::feedforward`](design.feedforward.html) adds a gain on the reference, or a filter of it, to a law's command, and clamps the sum. A step of the reference then moves the actuator at once, and the law's margins and its answer to a disturbance stay its own. Give the `ActuatorLimits` to `design::feedforward` and not to the law.
+
+[`design::actuator_map`](design.actuator_map.html) goes last, where the actuator has a dead zone or a gain that varies over its range. The law asks in its own unit, such as a flow, and the tick returns the actuator's command, such as a coil current. The limits are the actuator's, in its own unit, and the law is told what the actuator gives there, so its integral holds.
+
 The [concepts](block.concepts-laws-and-estimators.html) name the shapes the runtimes follow, for code written once for any law: `SisoController` is `step(r, y)`, `SisoLaw` the whole contract of a single-loop law (limits, `track`, `last_command`, and `valid`), and `HoldsLimits` a law whose limits are set at run time. The [Guide](guide.html) covers who owns a law, bumpless handover, and the order of a tick.

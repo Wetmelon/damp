@@ -59,6 +59,8 @@ namespace kind {
 
 struct ActuatorLimits {};        ///< ActuatorLimits: bounds on the control command
 struct ActuatorRateLimits {};    ///< ActuatorRateLimits: bounds on the command's rate
+struct ActuatorCurve {};         ///< ActuatorCurve: what an actuator gives at each of its commands
+struct DeadZone {};              ///< DeadZone: the commands around 0 at which an actuator does nothing
 struct DisturbanceLimits {};     ///< DisturbanceLimits: bounds on the disturbance estimate
 struct OptimumLimits {};         ///< OptimumLimits: bounds on an extremum-seeking controller's estimate of the optimum
 struct DemandLimit {};           ///< DemandLimit or DemandLimits: bounds on what an LQ gain's outer terms ask of one state, one cap or nested caps
@@ -621,12 +623,12 @@ consteval bool refuse_known_option() {
         static_assert(
             option_of_kinds<Given, Kinds...>,
             "ActuatorLimits bounds a law's command: an option of design::state_feedback, mpc, pid, smith_predictor, pr, lead_lag, smc, stsmc, adrc, esc, "
-            "relay_test, series, and augment, not of this design; a PLL's frequency is bounded by FrequencyLimits (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+            "relay_test, series, augment, feedforward, and actuator_map, not of this design; a PLL's frequency is bounded by FrequencyLimits (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::ActuatorRateLimits>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "ActuatorRateLimits bounds a law's move: an option of design::state_feedback, mpc, pid, smith_predictor, pr, lead_lag, smc, stsmc, adrc, series, and augment, not of this design "
+            "ActuatorRateLimits bounds a law's move: an option of design::state_feedback, mpc, pid, smith_predictor, pr, lead_lag, smc, stsmc, adrc, series, augment, feedforward, and actuator_map, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::DisturbanceLimits>) {

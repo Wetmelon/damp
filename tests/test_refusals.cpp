@@ -16,6 +16,7 @@
 
 #include <cstddef>
 
+#include "damp/controllers/actuator_map.hpp"
 #include "damp/controllers/detail/mpc_design.hpp"
 #include "damp/controllers/detail/placed_design.hpp"
 #include "damp/controllers/explicit_mpc.hpp"
@@ -199,7 +200,7 @@ TEST_SUITE("Refusals") {
         CHECK(detail::prefilter_takes_law<decltype(state_feedback(axes, 0.01, cost, TrackedOutputs{{0}}))>);
     }
 
-    TEST_CASE("an augment takes a law with one command and one reference, and terms on the error or one observer") {
+    TEST_CASE("an augment takes a law with one command and one reference, and terms on the error or one observer, and a feedforward a gain or a filter") {
         const damp::StateSpace lag{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}};
         const auto             cost = LQRCost{.Q = Matrix{{1.0}}, .R = 1.0};
         const auto             at = OperatingPoint{.x = {2.0}, .u = {2.0}, .y = {2.0}};
@@ -220,6 +221,11 @@ TEST_SUITE("Refusals") {
         CHECK(!detail::augment_takes_terms<Pid>);
         CHECK(!detail::augment_takes_terms<decltype(pr(PRSpec{.Kp = 0.0, .Ki = 1.0, .frequency = 5.0}, 0.01, at))>); // the law alone is about a point
 
+        CHECK(detail::feedforward_takes<double>);
+        CHECK(detail::feedforward_takes<int>);
+        CHECK(detail::feedforward_takes<FirResult<8, float>>);
+        CHECK(!detail::feedforward_takes<Pid>);
+
         CHECK(detail::sum_point_known<Pid>);
         CHECK(detail::sum_point_known<decltype(pid(lag, 0.01, LoopShape{.crossover = 3.0}, at))>);
         CHECK(detail::sum_point_known<decltype(state_feedback(lag, 0.01, cost, TrackedOutputs{}))>);
@@ -237,6 +243,11 @@ TEST_SUITE("Refusals") {
         CHECK(detail::one_command<PrefilterResult<double, Section, Pid>>);
         CHECK(detail::one_command<SeriesResult<double, Pid, Section>>);
         CHECK(!detail::one_command<Section>);
+        CHECK(!detail::one_command<ActuatorMapResult<double, Pid, 0>>); // its command is in the actuator's unit: nothing goes after it
+        CHECK(!detail::sum_takes_law<ActuatorMapResult<double, Pid, 5>>);
+        CHECK(detail::actuator_mapped<DeadZone<double>, ActuatorLimits<1, double>>);
+        CHECK(detail::actuator_mapped<ActuatorCurve<3, double>>);
+        CHECK(!detail::actuator_mapped<ActuatorLimits<1, double>>);
         CHECK(!detail::one_command<decltype(dob(damp::StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}}, 0.01, DOBSpec{.bandwidth = 20.0}))>); // step(y, u) is no law's
         const damp::StateSpace one{.A = Matrix{{-1.0, 0.0}, {1.0, -2.0}}, .B = Matrix{{1.0}, {0.0}}, .C = Matrix{{0.0, 1.0}}};
         const damp::StateSpace two{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .C = Matrix{{1.0, 0.0}}};

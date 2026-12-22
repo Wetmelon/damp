@@ -95,26 +95,28 @@ One matrix per family, printed from each design's option list by [tools/option_t
 
 ### SISO laws
 
-<!-- option-matrix: pid pr lead_lag repetitive smc stsmc adrc esc smith_predictor series augment -->
-| Option | `pid` | `pr` | `lead_lag` | `repetitive` | `smc` | `stsmc` | `adrc` | `esc` | `smith_predictor` | `series` | `augment` |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `ActuatorLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `ActuatorRateLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |
-| `DisturbanceLimits` |  |  |  |  |  |  | ✓ |  |  |  |  |
-| `OptimumLimits` |  |  |  |  |  |  |  | ✓ |  |  |  |
-| `MeasuredDisturbance` |  |  |  |  |  |  | ✓ |  |  |  |  |
-| `InputDelay` | ✓ |  | ✓ |  |  |  | ✓ |  |  |  |  |
-| `OutputDelay` |  |  |  |  |  |  | ✓ |  |  |  |  |
-| `MeasurementFilter` | ✓ |  | ✓ |  |  |  |  |  | ✓ |  |  |
-| `Handover` | ✓ | ✓ | ✓ |  |  |  | ✓ |  |  |  |  |
-| `DerivativeFilter` | ✓ |  |  |  |  |  |  |  | ✓ |  |  |
-| `SetpointWeights` | ✓ |  |  |  |  |  |  |  | ✓ |  |  |
-| `AntiWindup` | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |
-| `Harmonics` |  | ✓ |  |  |  |  |  |  |  |  |  |
-| `BinomialFilter` |  |  |  | ✓ |  |  |  |  |  |  |  |
-| `InitialEstimate` |  |  |  |  |  |  | ✓ |  |  |  |  |
-| `OperatingPoint` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |  | ✓ |  |  |
-| `Require` | ✓ |  | ✓ |  |  |  | ✓ |  | ✓ |  |  |
+<!-- option-matrix: pid pr lead_lag repetitive smc stsmc adrc esc smith_predictor series augment feedforward actuator_map -->
+| Option | `pid` | `pr` | `lead_lag` | `repetitive` | `smc` | `stsmc` | `adrc` | `esc` | `smith_predictor` | `series` | `augment` | `feedforward` | `actuator_map` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `ActuatorLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `ActuatorRateLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `ActuatorCurve` |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `DeadZone` |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `DisturbanceLimits` |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |
+| `OptimumLimits` |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |
+| `MeasuredDisturbance` |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |
+| `InputDelay` | ✓ |  | ✓ |  |  |  | ✓ |  |  |  |  |  |  |
+| `OutputDelay` |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |
+| `MeasurementFilter` | ✓ |  | ✓ |  |  |  |  |  | ✓ |  |  |  |  |
+| `Handover` | ✓ | ✓ | ✓ |  |  |  | ✓ |  |  |  |  |  |  |
+| `DerivativeFilter` | ✓ |  |  |  |  |  |  |  | ✓ |  |  |  |  |
+| `SetpointWeights` | ✓ |  |  |  |  |  |  |  | ✓ |  |  |  |  |
+| `AntiWindup` | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |  |  |
+| `Harmonics` |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |
+| `BinomialFilter` |  |  |  | ✓ |  |  |  |  |  |  |  |  |  |
+| `InitialEstimate` |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |
+| `OperatingPoint` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |  | ✓ |  |  |  |  |
+| `Require` | ✓ |  | ✓ |  |  |  | ✓ |  | ✓ |  |  |  |  |
 <!-- /option-matrix -->
 
 - `smith_predictor`'s column is the list of its primary's `design::pid` but the `InputDelay`, which is its own positional argument, and the `Handover`; its four-argument form forwards the rest to `design::pid`. Its `OperatingPoint` is the `FOPDT`'s, `{.u, .y}`, which a primary given as gains runs about too. Its `Require` and its `MeasurementFilter` are its own and not forwarded to the primary: the first is checked on the loop it runs, and the second goes in its delayed model.
@@ -335,6 +337,8 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | [`design::prefilter`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `prefilter(filter, law)` | `Prefilter` | [controllers/prefilter.hpp](../inc/damp/controllers/prefilter.hpp) |
 | [`design::series`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `series(law, filter, opts...)` | `Series` | [controllers/series.hpp](../inc/damp/controllers/series.hpp) |
 | [`design::augment`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `augment(law, terms..., opts...)` | `Sum` | [controllers/sum.hpp](../inc/damp/controllers/sum.hpp) |
+| [`design::feedforward`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `feedforward(ff, law, opts...)` | `Sum` | [controllers/sum.hpp](../inc/damp/controllers/sum.hpp) |
+| [`design::actuator_map`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `actuator_map(law, opts...)` | `ActuatorMap` | [controllers/actuator_map.hpp](../inc/damp/controllers/actuator_map.hpp) |
 | [`design::state_feedback`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `state_feedback(plant, kTs, spec, opts...)` | `StateFeedback` (`LQR`, `LQI`, `LQG`, `LQGI`) | [controllers/state_feedback.hpp](../inc/damp/controllers/state_feedback.hpp), [controllers/state_feedback_runtime.hpp](../inc/damp/controllers/state_feedback_runtime.hpp) |
 | [`design::mpc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `mpc<NP, NC>(plant, kTs, cost, opts...)` | `MPC` | [controllers/mpc.hpp](../inc/damp/controllers/mpc.hpp) |
 | [`design::close_loop`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `close_loop(plant, inner, opts...)` | none: a `ClosedLoopModel`, the plant of an outer design | [design/close_loop.hpp](../inc/damp/design/close_loop.hpp) |
