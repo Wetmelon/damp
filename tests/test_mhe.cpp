@@ -579,9 +579,9 @@ TEST_CASE("MHE with a delay state it estimates deploys in float: an InputDisturb
 
 namespace {
 
-/** @brief The steady-state Kalman filter of @p res beside the MHE @p est, on a cart whose states are in @p unit of the first ones: the worst gap over the run, in the filter's σ, with every tick's QP solved. */
-template<typename Est, typename Res, typename Plant>
-double sigma_gap(Est est, const Res& res, const Plant& plant) {
+/** @brief The steady-state Kalman filter of @p res beside the MHE @p est, on a cart whose states are in @p unit of the first ones: the worst gap over the run, in the filter's σ, with every tick's QP solved. Each reading is off by its own @p sensor times the tests' noise. */
+template<typename Est, typename Res, typename Plant, size_t NY = 1>
+double sigma_gap(Est est, const Res& res, const Plant& plant, const ColVec<NY>& sensor = ColVec{1.0}) {
     using T = Est::Result::scalar;
     ColVec<2> x_true{};
     ColVec<2> x_kf{};
@@ -589,8 +589,8 @@ double sigma_gap(Est est, const Res& res, const Plant& plant) {
     for (size_t k = 0; k < 600; ++k) {
         const ColVec<1> u{0.3 * damp::sin(0.7 * static_cast<double>(k))};
         x_true = (plant.A * x_true) + (plant.B * u);
-        const ColVec<1> y = (plant.C * x_true) + ColVec<1>{noise(k)};
-        const auto      x = est.step(ColVec<1, T>{damp::as<T>(y)}, ColVec<1, T>{damp::as<T>(u)});
+        const ColVec<NY> y = (plant.C * x_true) + (sensor * noise(k));
+        const auto       x = est.step(ColVec<NY, T>{damp::as<T>(y)}, ColVec<1, T>{damp::as<T>(u)});
         CHECK(est.last_qp_status() == QPStatus::Success);
         x_kf = (plant.A * x_kf) + (plant.B * u);
         x_kf = x_kf + (res.M * (y - (plant.C * x_kf)));
@@ -627,6 +627,44 @@ TEST_CASE_TEMPLATE("MHE is the Kalman filter with noise on one channel however s
             REQUIRE(damp::as<T>(art).success);
             CHECK(sigma_gap(MHE{damp::as<T>(art)}, kf, plant) < ((sizeof(T) == 4) ? 3e-3 : 1e-7)); // 7e-4 and 1e-9
         }
+    }
+}
+
+TEST_CASE_TEMPLATE("MHE with a reading taken as exact is the Kalman filter whatever unit each state and each reading is in (#725)", T, double, float) {
+    //! The position read exactly beside a noisy velocity. The variance added to the exact reading was √ε of the
+    //! velocity reading's by its number: 1.5σ off with the readings 1e4 apart, and a design in float refused.
+    const auto same_in = [](const ColVec<2>& x_unit, const ColVec<2>& y_unit) {
+        CAPTURE(x_unit(0));
+        CAPTURE(x_unit(1));
+        CAPTURE(y_unit(0));
+        CAPTURE(y_unit(1));
+        const auto                              cart = cart_in(x_unit(0), x_unit(1));
+        const StateSpace<2, 1, 2, double, 1, 2> plant{
+            .A = cart.A,
+            .B = cart.B,
+            .C = {{y_unit(0) / x_unit(0), 0.0}, {0.0, y_unit(1) / x_unit(1)}},
+            .G = cart.G,
+            .H = Matrix<2, 2>::identity(),
+            .Ts = cart.Ts
+        };
+        const design::KalmanNoise noise{.Q = Matrix{{1e-2}}, .R = Matrix{{0.0, 0.0}, {0.0, 1e-2 * y_unit(1) * y_unit(1)}}};
+        const ColVec              sensor{0.0, y_unit(1)};
+        const auto                kf = design::kalman(plant, noise);
+        REQUIRE(kf.success);
+        const auto in_double = design::mhe<8>(plant, noise);
+        REQUIRE(in_double.success);
+        CHECK(sigma_gap(MHE{damp::as<T>(in_double)}, kf, plant, sensor) < ((sizeof(T) == 4) ? 1e-3 : 1e-6));
+        const auto in_t = design::mhe<8>(damp::as<T>(plant), damp::as<T>(noise));
+        REQUIRE(in_t.success);
+        CHECK(sigma_gap(MHE{in_t}, kf, plant, sensor) < ((sizeof(T) == 4) ? 1e-2 : 1e-6));
+    };
+    same_in({1.0, 1.0}, {1.0, 1.0});
+    for (const double c : {1e-4, 1e-2, 1e2, 1e4}) {
+        same_in({c, 1.0}, {1.0, 1.0});
+        same_in({1.0, c}, {1.0, 1.0});
+        same_in({1.0, 1.0}, {c, 1.0});
+        same_in({1.0, 1.0}, {1.0, c});
+        same_in({c, 1.0 / c}, {1.0 / c, c});
     }
 }
 
