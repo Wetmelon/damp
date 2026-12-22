@@ -188,6 +188,22 @@ TEST_SUITE("Measurement filter") {
         same(design::pid(lag, kTs, design::AMIGO{}, MeasurementFilter{kRc}), design::pid(design::FOPDT{.K = 1.0, .L = rc, .tau = 0.5}, kTs, design::AMIGO{}));
     }
 
+    TEST_CASE_TEMPLATE("a filter of any order and cutoff is a dead time to SIMC in float as in double, not refused as unstable", T, float, double) {
+        const auto tuned = [](const auto& filter) {
+            return design::pid(design::FOPDT{.K = T{1}, .L = T{0}, .tau = T{5}}, static_cast<T>(kTs), design::SIMC{.tau_c = T{1}}, MeasurementFilter{filter});
+        };
+        const double terms = std::sqrt(4.0 + (2.0 * std::numbers::sqrt2)); // the delay of a fourth-order Butterworth low-pass, times its cutoff
+        for (double cutoff = 1e-4; cutoff < 1e4; cutoff *= 1.3) {
+            const auto   res = tuned(design::lowpass<4, T>({.cutoff = static_cast<T>(cutoff)}));
+            const double delay = (terms / (2.0 * std::numbers::pi * cutoff)) + (kTs / 2.0);
+            CAPTURE(cutoff);
+            REQUIRE(res.success);
+            CHECK(res.gains.Kp == doctest::Approx(5.0 / (1.0 + delay)).epsilon(1e-4));
+        }
+        CHECK(tuned(design::lowpass<4, T>({.cutoff = T{20}}, static_cast<T>(kTs))).success);
+        CHECK(tuned(TransferFunction<1, 3, T>{.num = {T{1}}, .den = {static_cast<T>(1e-4), T{-1}, T{1}}}).status == DesignStatus::invalid_parameter); // grows
+    }
+
     TEST_CASE("LoopShape's crossover and margin are the loop's through the filter, sampled or continuous") {
         const design::LoopShape spec{.crossover = kWc, .phase_margin = 50.0, .mode = PIDMode::PI};
         const auto              check = [&](const auto& plant, const auto&... loop) {

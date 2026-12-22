@@ -525,6 +525,69 @@ TEST_SUITE("Loop margins") {
         static_assert(stability::detail::poles_within(Matrix<2, 2, T>{{T{0.5}, T{100}}, {T{0}, T{0.5}}}, T{1}));
     }
 
+    TEST_CASE_TEMPLATE("a continuous model's stability check agrees with the eigenvalues on random models, stable and unstable, up to the axis, and on filters at any cutoff", T, float, double) {
+        std::mt19937 rng{640};
+        const auto   agree = [&]<size_t N>(damp::integral_constant<size_t, N>, LoopForm form) {
+            for (const double distance : {0.3, 1e-2, 1e-3, 1e-4, 1e-5}) {
+                int wrong = 0;
+                for (int k = 0; k < 100; ++k) {
+                    const bool stable = k % 2 == 0;
+                    const auto M = random_loop<N>(rng, form, 1.0);
+                    double     rightmost = -2.0;
+                    for (const auto& v : mat::compute_eigenvalues(M).values) {
+                        rightmost = std::max(rightmost, v.real());
+                    }
+                    const double shift = rightmost + (stable ? distance : -distance);
+                    const auto   A = damp::as<T>(300.0 * (M - (shift * Matrix<N, N, double>::identity())));
+                    wrong += (stability::is_stable(StateSpace<N, 1, 1, T>{.A = A}) != stable) ? 1 : 0;
+                }
+                CAPTURE(N);
+                CAPTURE(distance);
+                CHECK(wrong == 0);
+            }
+        };
+        for (const LoopForm form : {LoopForm::dense, LoopForm::non_normal}) {
+            agree(damp::integral_constant<size_t, 1>{}, form);
+            agree(damp::integral_constant<size_t, 2>{}, form);
+            agree(damp::integral_constant<size_t, 3>{}, form);
+            agree(damp::integral_constant<size_t, 5>{}, form);
+            agree(damp::integral_constant<size_t, 8>{}, form);
+        }
+
+        //! A Butterworth filter in companion form, its last coefficient the cutoff to the power 4: 1e-13 to 1e20.
+        int refused = 0;
+        for (double cutoff = 1e-4; cutoff < 2e4; cutoff *= 1.07) {
+            const auto filter = design::lowpass<4, T>({.cutoff = static_cast<T>(cutoff)});
+            REQUIRE(filter.success);
+            refused += stability::is_stable(*filter.tf.to_state_space()) ? 0 : 1;
+        }
+        CHECK(refused == 0);
+
+        //! On the axis is not left of it, but is left of a line a little to the right; a NaN is not stable, and no states are.
+        const auto turn = [](T w) { return Matrix<4, 4, T>{{T{0}, w, T{0}, T{0}}, {-w, T{0}, T{0}, T{0}}, {T{0}, T{0}, T{-1}, T{0}}, {T{0}, T{0}, T{0}, T{-2}}}; };
+        for (const T w : {T{1}, T{3}, static_cast<T>(0.01)}) {
+            CHECK_FALSE(stability::detail::poles_left_of(turn(w), T{0}));
+            CHECK(stability::detail::poles_left_of(turn(w), static_cast<T>(1e-5)));
+            CHECK_FALSE(stability::detail::poles_left_of(Matrix<2, 2, T>{{T{0}, w}, {-w, T{0}}}, T{0}));
+        }
+        const Matrix<3, 3, T> integrators{{T{0}, T{1}, T{0}}, {T{0}, T{0}, T{1}}, {T{0}, T{0}, T{0}}};
+        CHECK_FALSE(stability::detail::poles_left_of(integrators, T{0}));
+        Matrix<3, 3, T> broken = T{-1} * Matrix<3, 3, T>::identity();
+        CHECK(stability::detail::poles_left_of(broken, T{0}));
+        broken(1, 1) = damp::test::runtime_nan<T>();
+        CHECK_FALSE(stability::detail::poles_left_of(broken, T{0}));
+        CHECK_FALSE(stability::detail::poles_left_of(Matrix<2, 2, T>(mat::block<2, 2>(broken, 0, 0)), T{0}));
+        CHECK_FALSE(stability::detail::poles_within(Matrix<2, 2, T>(mat::block<2, 2>(broken, 0, 0)), T{2}));
+        CHECK_FALSE(stability::detail::poles_left_of(Matrix<1, 1, T>(mat::block<1, 1>(broken, 1, 1)), T{0}));
+        CHECK(stability::detail::poles_left_of(Matrix<0, 0, T>{}, T{0}));
+        static_assert(stability::detail::poles_left_of(Matrix<3, 3, T>{{T{-1}, T{100}, T{0}}, {T{0}, T{-1}, T{100}}, {T{0}, T{0}, T{-1}}}, T{0}));
+
+        //! Integrators alone, one of them not read: it is at rest, whatever the scale of the plant.
+        const auto parked = design::detail::shown_modes(StateSpace<3, 1, 1, T>{.B = {{T{1}}, {T{1}}, {T{1}}}, .C = {{T{1}, T{0}, T{0}}}}, T{0});
+        REQUIRE(parked.partial);
+        CHECK(design::detail::hidden_rest<design::detail::TimeDomain::continuous>(parked));
+    }
+
     TEST_CASE_TEMPLATE("the encirclement count of a loop with whole periods of delay agrees with the eigenvalues of its delay states, on random plants and laws, unstable ones too", T, float, double) {
         using Cplx = damp::complex<T>;
         std::mt19937                           rng{91};
