@@ -211,6 +211,34 @@ TEST_SUITE("Series") {
         on_lqi(kLqiFast, kLead);
     }
 
+    TEST_CASE_TEMPLATE("behind a filter that rings the input holds the limit from a tracking time of Q/(pi fc) on, or with none", T, float, double) {
+        // The table on design::series, and one of its filters that do not ring.
+        constexpr double kCut = 3.0;
+        const auto       lowest = [](const auto& filter, double tracking) {
+            const auto pi = design::pid(design::Parallel{.Kp = 3.0, .Ki = 4.0}, kTs, design::AntiWindup{.tracking_time = tracking});
+            Series     loop{damp::as<T>(design::series(pi, filter, kOne))};
+            const T    a = static_cast<T>(damp::exp(-kTs));
+            T          y{0};
+            T          low{1};
+            for (int k = 0; k < 2000; ++k) {
+                const T u = loop.step(T{3}, y);
+                low = (k >= 300) ? damp::min(low, u) : low;
+                y = (a * y) + ((T{1} - a) * u);
+            }
+            return static_cast<double>(low);
+        };
+        for (const double q : {1.0, 2.0, 3.0}) {
+            CAPTURE(q);
+            const auto filter = design::lowpass_2nd({.cutoff = kCut, .Q = q}, kTs);
+            CHECK(lowest(filter, q / (damp::numbers::pi_v<double> * kCut)) == 1.0);
+            CHECK(lowest(filter, 0.0) == 1.0);
+        }
+        CHECK(lowest(design::lowpass_2nd({.cutoff = kCut, .Q = 1.0}, kTs), kTs) == 1.0);
+        CHECK(lowest(design::lowpass_2nd({.cutoff = kCut, .Q = 2.0}, kTs), kTs) == doctest::Approx(0.84).epsilon(0.02));
+        CHECK(lowest(design::lowpass_2nd({.cutoff = kCut, .Q = 3.0}, kTs), kTs) == doctest::Approx(0.41).epsilon(0.05));
+        CHECK(lowest(design::notch({.center = 2.0, .Q = 20.0}, kTs), kTs) == 1.0);
+    }
+
     TEST_CASE_TEMPLATE("a clamp after its own is counted once: as if the limits were the tighter ones", T, float, double) {
         static constexpr auto kWide = design::series(kPiTracking, kNotch, kTwo);
         static constexpr auto kTight = design::series(kPiTracking, kNotch, kOne);

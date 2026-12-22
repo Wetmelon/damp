@@ -130,9 +130,29 @@ using series_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits
  * @f]
  * and by no more than takes it to @f$v / g_0@f$, the command that holds the filter at the limit. The first
  * bound needs no inverse of the filter, so a small direct term, or none, does not amplify the correction.
- * The second one keeps the correction stable through the filter's lag: without it, a short tracking time
+ * The second one bounds the correction behind the filter's lag: without it, a short tracking time
  * behind a second-order low-pass unwinds the law on an output that answers later, and the integral
- * oscillates and grows. The filter's own state is not corrected, as a stable filter does not wind up.
+ * oscillates and grows.
+ *
+ * @par Tracking time
+ * The filter's own state is not corrected, so behind a filter that rings, a law with a short tracking time
+ * unwinds and winds up again with each swing of the filter's output, and the input leaves the limit at the
+ * filter's frequency for as long as the clamp lasts. The input holds the limit:
+ * - at any tracking time, behind a filter that does not ring: a second-order low-pass with a Q of 1 or less, a
+ *   first-order one, a notch, a lead section, an equalizer, or an FIR filter;
+ * - behind a low-pass with a higher Q at its cutoff @f$f_c@f$, at a tracking time of @f$Q/(\pi f_c)@f$ or more, the
+ *   time constant its ringing decays with. The loop of the correction through the filter is stable from half of
+ *   that on. In a low-pass of a high order the sharpest section counts: `design::lowpass<8>`'s has a Q of 2.6;
+ * - behind any filter, for a law without a tracking time, which holds its integral.
+ *
+ * The lowest input, once the filter has settled, of a PI with Kp = 3 and Ki = 4 on 1/(s + 1) at 100 Hz, behind a
+ * low-pass at 3 Hz and a limit of 1, with the reference out of reach:
+ *
+ * | Q | Tracking time Ts, 0.01 s | Tracking time Q/(π·f_c) |
+ * | --- | --- | --- |
+ * | 1 | 1.00 | 1.00, at 0.11 s |
+ * | 2 | 0.84 | 1.00, at 0.21 s |
+ * | 3 | 0.41 | 1.00, at 0.32 s |
  *
  * @param law    The design of the law, with one command
  * @param filter The design of the filter, at the law's sample period
@@ -234,7 +254,8 @@ struct SeriesSet {
  * @par Anti-windup
  * The law learns once a tick what the clamp cut off, at the start of the next `step` or with
  * `back_calculate`. Between the two, `law().i_term()` still shows the integral before that. An estimator in the
- * law takes the input the plant received, and not the law's command ahead of the filter.
+ * law takes the input the plant received, and not the law's command ahead of the filter. Behind a filter that
+ * rings, give the law a tracking time of `Q/(π·f_c)` or more, or none (`design::series`, Tracking time).
  *
  * @par Handing over
  * `track(u, …)` puts the filter at rest with its output at u, and the law tracks the command that holds it
