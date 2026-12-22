@@ -237,6 +237,16 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 
 - The noise is the argument after the chain, never an option: `ArmPoseNoise{.angle_walk, .angle_std, …}`, angles and lengths in fields of their own.
 
+### Trajectories
+
+<!-- option-matrix: scurve -->
+| Option | `scurve` |
+| --- | --- |
+| `SnapLimit` | ✓ |
+<!-- /option-matrix -->
+
+- The option is for the forms of one axis, `scurve(start, end, limits, opts...)` and `scurve(from, to, limits, opts...)`. With a `SnapLimit` the result is a `SnapLimitedResult`, and the ends have no acceleration.
+
 ### Nonlinear models
 
 <!-- option-matrix: linearize trim -->

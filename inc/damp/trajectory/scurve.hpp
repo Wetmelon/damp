@@ -13,12 +13,14 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/segment.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
 #include "damp/trajectory/detail/profile_rules.hpp"
+#include "damp/trajectory/detail/scurve_average.hpp"
 #include "damp/trajectory/detail/scurve_move.hpp"
 #include "damp/trajectory/detail/scurve_sync.hpp"
 #include "damp/trajectory/move_group.hpp"        // IWYU pragma: export
@@ -273,7 +275,7 @@ template<typename T>
  * The position, the velocity, and the acceleration go on without a step, whatever the target is. Plan when the target
  * changes, not on every tick: at a moving target, a move planned again on its way there may miss the distance by its
  * rounding, and have to back up and come again. A move that ends with a velocity or an acceleration needs its next target
- * by its last tick, as the player holds that last state. Several axes that are to finish together are planned in one call,
+ * by its last tick, as the player holds that last state. A `SnapLimit` ramps the jerk, which otherwise steps, for a machine that its steps excite. Several axes that are to finish together are planned in one call,
  * from an array of starts, one of targets, and one of limits.
  *
  * In float on a Cortex-M4F a plan takes about 6,000 cycles, and 9,200 at most in tests, 35 and 55 µs at 168 MHz: an
@@ -404,6 +406,234 @@ template<size_t NAxes, typename T>
         detail::plan_phases(axis, detail::scurve_phases(problems[i].shed, problems[i].times.move.axis, move), limits[i]);
         return axis.success && detail::keeps(axis, limits[i]);
     });
+}
+
+/**
+ * @brief Limits the snap of an S-curve, the rate of its jerk, which otherwise steps.
+ *
+ * An option of design::scurve, for a stage or a gantry whose structure the steps of the jerk excite. The move takes longer
+ * for it, by about the time that the jerk takes to come up, `max_jerk / max_snap`.
+ *
+ * @tparam T Scalar type, which the design converts to the move's
+ */
+template<typename T = double>
+struct SnapLimit {
+    using option_kind = kind::SnapLimit; ///< Design option kind
+
+    T max_snap{0}; ///< Greatest |snap| [LU/s⁴], finite and > 0
+};
+
+/** @brief Holds one phase of a snap-limited S-curve, of constant snap, with the state at its start. */
+template<typename T = double>
+struct SnapSegment {
+    T start_time{T{0}};   ///< When the phase starts [s]
+    T duration{T{0}};     ///< Its length [s]
+    T position{T{0}};     ///< At the start [LU]
+    T velocity{T{0}};     ///< At the start [LU/s]
+    T acceleration{T{0}}; ///< At the start [LU/s²]
+    T jerk{T{0}};         ///< At the start [LU/s³]
+    T snap{T{0}};         ///< Throughout [LU/s⁴]
+
+    /** @brief Returns the state @p tau after the phase starts. */
+    [[nodiscard]] constexpr TrajectoryState<T> state(T tau) const {
+        const T half = static_cast<T>(0.5);
+        const T sixth = static_cast<T>(1.0 / 6.0);
+        return {
+            .position = position + (tau * (velocity + (tau * ((half * acceleration) + (tau * ((sixth * jerk) + (static_cast<T>(1.0 / 24.0) * snap * tau))))))),
+            .velocity = velocity + (tau * (acceleration + (tau * ((half * jerk) + (sixth * snap * tau))))),
+            .acceleration = acceleration + (tau * (jerk + (half * snap * tau))),
+            .jerk = jerk + (snap * tau),
+        };
+    }
+
+    /** @brief Returns the phase that follows this one, with its start alone. */
+    [[nodiscard]] constexpr SnapSegment next() const {
+        const TrajectoryState<T> then = state(duration);
+        return {.start_time = start_time + duration, .position = then.position, .velocity = then.velocity, .acceleration = then.acceleration, .jerk = then.jerk};
+    }
+
+    /** @brief Converts the segment to another scalar type. */
+    template<typename U>
+    [[nodiscard]] constexpr SnapSegment<damp::remove_const_t<U>> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+/**
+ * @brief Holds a planned snap-limited S-curve, its phases of constant snap, for a Trajectory to play.
+ * @tparam T Scalar type
+ */
+template<typename T = double>
+struct [[nodiscard]] SnapLimitedResult {
+    static constexpr size_t kMaxSegments = 15; ///< Phases a move has at most: each end of the window passes the S-curve's seven
+
+    damp::array<SnapSegment<T>, kMaxSegments> segments{}; ///< The phases that did not vanish, in order
+
+    size_t       count{0};                            ///< Segments in use
+    T            duration{T{0}};                      ///< Length of the move [s]
+    T            start_position{T{0}};                ///< Start position [LU]
+    T            start_velocity{T{0}};                ///< Start velocity [LU/s]
+    T            end_position{T{0}};                  ///< Target position [LU]
+    T            end_velocity{T{0}};                  ///< Target velocity [LU/s]
+    bool         success{false};                      ///< status == DesignStatus::ok
+    DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the design failed
+
+    /** @brief Returns true when the design succeeded. */
+    [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /**
+     * @brief Returns the state at time t. Outside [0, duration] the position and velocity of that end hold, at acceleration 0.
+     *
+     * A failed design holds its start state. The segment is found by binary search over the segment starts, at most 4 halvings.
+     */
+    [[nodiscard]] constexpr TrajectoryState<T> eval(T t) const {
+        if (t <= T{0} || count == 0 || !success) {
+            return {.position = start_position, .velocity = start_velocity};
+        }
+        if (t >= duration) {
+            return {.position = end_position, .velocity = end_velocity};
+        }
+        const size_t i = detail::segment_at<kMaxSegments>(count, t, [this](size_t j) { return segments[j].start_time; });
+        return segments[i].state(t - segments[i].start_time);
+    }
+
+    /** @brief Converts the profile to another scalar type, to plan in double and run in float. */
+    template<typename U>
+    [[nodiscard]] constexpr SnapLimitedResult<damp::remove_const_t<U>> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+namespace detail {
+
+/** @brief The options design::scurve takes. */
+using scurve_options = option_set<kind::SnapLimit>;
+
+/** @brief Whether the phases of @p prof end at its target at rest, and keep the limits at each phase's start, to rounding. */
+template<typename T>
+[[nodiscard]] constexpr bool holds_average(const SnapLimitedResult<T>& prof, const damp::optional<TrajectoryState<T>>& at_end, const trajectory::TrajectoryLimits<T>& limits, T max_snap) {
+    if (!at_end || !damp::isfinite(prof.duration)) {
+        return false;
+    }
+    const T    root_eps = damp::sqrt(damp::eps<T>());
+    const T    speed = damp::max(limits.max_velocity, damp::abs(prof.start_velocity));
+    const T    accel = damp::max(limits.max_acceleration, limits.max_deceleration);
+    const T    reach = (root_eps * (damp::abs(prof.end_position - prof.start_position) + (speed * prof.duration)))
+                     + (T{16} * damp::eps<T>() * (damp::abs(prof.start_position) + damp::abs(prof.end_position)));
+    const T    times = T{32} * damp::eps<T>() * prof.duration; // the rounding of the phases' times
+    const T    off_accel = (root_eps * accel) + (times * limits.max_jerk);
+    const T    off_jerk = (root_eps * limits.max_jerk) + (times * max_snap);
+    const auto within = [](T value, T limit) { return damp::isfinite(value) && damp::abs(value) <= limit; };
+    bool       ok = within(at_end->position - prof.end_position, reach) && within(at_end->velocity - prof.end_velocity, root_eps * speed)
+                 && within(at_end->acceleration, off_accel) && within(at_end->jerk, off_jerk);
+    for (size_t i = 0; i < prof.count; ++i) {
+        const SnapSegment<T>& phase = prof.segments[i];
+        ok = ok && within(phase.velocity, speed + (root_eps * speed)) && within(phase.acceleration, accel + off_accel) && within(phase.jerk, limits.max_jerk + off_jerk)
+          && within(phase.snap, max_snap + (root_eps * max_snap));
+    }
+    return ok;
+}
+
+} // namespace detail
+
+/**
+ * @brief Designs a snap-limited move between two states, each a position and a velocity.
+ *
+ * With a `SnapLimit` the jerk ramps instead of stepping. The move is an S-curve averaged over a short window, planned so that
+ * the average starts and ends in exactly the states given.
+ *
+ * @code
+ * constexpr auto kMove = design::scurve(0.0, 0.2, kLimits, design::SnapLimit{.max_snap = 5000.0});
+ * static constinit trajectory::Trajectory move{kMove.as<float>()};
+ * @endcode
+ *
+ * Its ends have no acceleration, so it takes a new target only from a steady speed or from rest. Its result is
+ * larger than an S-curve's, up to 15 phases of 7 numbers each, and `Law<kMove, float>` keeps them in flash.
+ *
+ * @tparam T      Scalar type
+ * @param start   Start position and velocity
+ * @param end     Target position and velocity, |velocity| ≤ max_velocity
+ * @param limits  The axis's limits, all four
+ * @param option  The first option
+ * @param more    The others, in any order, at most one of each kind
+ * @return The planned move, a @ref SnapLimitedResult for a Trajectory to play.
+ *
+ * @par Options
+ * - `SnapLimit`: the move takes no longer than about 5 % over the usual 15-phase snap-limited profile from rest to rest, and as long on a move that comes to `max_velocity` and to the acceleration limit.
+ *
+ * @par Errors
+ * - `invalid_parameter`: with a `SnapLimit`, an acceleration at an end, or a `max_snap` that is not finite and positive.
+ *
+ * @par Algorithm
+ * With a `SnapLimit`, the average of an S-curve over a window T has the S-curve's limits, and a snap of at most J/T, or 2J/T where the S-curve has
+ * jerks of both signs J within T. A constant speed passes the average with a delay of T/2, so the S-curve starts
+ * v·T/2 past the start and ends as much before the target. Its jerk J may be below `max_jerk`: a lower one makes the S-curve
+ * longer and the window shorter. The best is found from closed forms for moves from rest to rest and a search of a fixed
+ * number of steps, 17 to 34 S-curves in all, and twice that where the next rule holds. Where the axis passes through a stop and its acceleration limits differ, the average would mix them, and
+ * the move keeps the lower one throughout.
+ *
+ * @see "FIR filters for online trajectory planning with time- and frequency-domain specifications" (Biagiotti & Melchiorri, 2012), the average of an S-curve as a snap-limited move
+ */
+template<typename T = double, typename Option, typename... More>
+[[nodiscard]] constexpr auto scurve(
+    const trajectory::TrajectoryBoundary<T>& start,
+    const trajectory::TrajectoryBoundary<T>& end,
+    const trajectory::TrajectoryLimits<T>&   limits,
+    const Option&                            option,
+    const More&... more
+) {
+    detail::scurve_options::check<Option, More...>();
+    const T              max_snap = static_cast<T>(detail::option<kind::SnapLimit>(SnapLimit<T>{}, option, more...).max_snap);
+    SnapLimitedResult<T> prof{};
+    prof.start_position = start.position;
+    prof.start_velocity = start.velocity;
+    prof.end_position = end.position;
+    prof.end_velocity = end.velocity;
+    const T h = end.position - start.position;
+    if (!limits.valid_jerk_limited() || !damp::finite_positive(max_snap) || !detail::holds_boundary<2>(start) || !detail::holds_boundary<2>(end)
+        || !(damp::abs(end.velocity) <= limits.max_velocity) || !damp::isfinite(h)) {
+        detail::set_status(prof, DesignStatus::invalid_parameter);
+        return prof;
+    }
+    if (!(damp::abs(h) > T{0}) && !(damp::abs(start.velocity - end.velocity) > T{0})) {
+        detail::set_status(prof, DesignStatus::ok); // at the target already: an empty (zero-duration) profile
+        return prof;
+    }
+
+    const T    half = static_cast<T>(0.5);
+    const auto shortest = [&](const trajectory::TrajectoryLimits<T>& kept) {
+        const auto plan = [&](T jerk, T window) {
+            trajectory::TrajectoryLimits<T> with = kept;
+            with.max_jerk = jerk;
+            const T late = half * window * start.velocity;
+            const T early = half * window * end.velocity;
+            return scurve<T>({.position = late, .velocity = start.velocity}, {.position = h - early, .velocity = end.velocity}, with);
+        };
+        return detail::shortest_average(plan, h, kept, max_snap);
+    };
+    auto averaged = shortest(limits);
+    if (averaged.reverses && damp::abs(limits.max_acceleration - limits.max_deceleration) > T{0}) {
+        trajectory::TrajectoryLimits<T> lower = limits;
+        lower.max_acceleration = damp::min(limits.max_acceleration, limits.max_deceleration);
+        lower.max_deceleration = lower.max_acceleration;
+        averaged = shortest(lower);
+    }
+    const auto at_end = averaged.move.success ? detail::lay_out_average(prof, averaged) : damp::optional<TrajectoryState<T>>{};
+    detail::set_status(prof, detail::holds_average(prof, at_end, limits, max_snap) ? DesignStatus::ok : DesignStatus::not_converged);
+    return prof;
+}
+
+/**
+ * @brief Designs a snap-limited move from rest at one position to rest at another.
+ * @param from    Start position
+ * @param to      Target position
+ * @param limits  The axis's limits, all four
+ * @param option  The first option
+ * @param more    The others, in any order, at most one of each kind
+ */
+template<typename T = double, typename Option, typename... More>
+[[nodiscard]] constexpr auto scurve(T from, T to, const trajectory::TrajectoryLimits<T>& limits, const Option& option, const More&... more) {
+    return scurve<T>(trajectory::TrajectoryBoundary<T>{.position = from}, trajectory::TrajectoryBoundary<T>{.position = to}, limits, option, more...);
 }
 
 } // namespace damp::design
