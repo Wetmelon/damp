@@ -345,8 +345,8 @@ template<size_t NY, typename T, typename Aim, typename Action, typename Model>
  *        disturbance model, TrackedOutputs, MeasuredDisturbance, the delays) make the target, and
  *        so does an IntegralAction's list of outputs, the ones an LQI's target holds at 0 under a
  *        measured d; the rest (a filter spec and its InitialEstimate, the limits, DemandLimit,
- *        Handover, an MPC's terminal option and QP budget, a Require) leave it as it is and are
- *        ignored.
+ *        Handover, an MPC's terminal option, QP budget, and integer inputs, a Require) leave it as
+ *        it is and are ignored.
  */
 using steady_state_target_kinds = option_set<
     kind::InputDelay,
@@ -365,6 +365,7 @@ using steady_state_target_kinds = option_set<
     kind::StateLimits,
     kind::Terminal,
     kind::QPIterations,
+    kind::IntegerInputs,
     kind::OperatingPoint,
     kind::InitialEstimate,
     kind::Require>;
@@ -768,8 +769,8 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
  *   TrackedOutputs nor a disturbance model is beside it. Its reference_weight is the law's, read with
  *   its gain (integrators_share): the target here is the whole steady state.
  * - `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InitialEstimate`, `Handover`, `DareCost`,
- *   `InvariantSet`, `TerminalCost`, `QPIterations`: accepted and ignored, as it does not move
- *   the target.
+ *   `InvariantSet`, `TerminalCost`, `QPIterations`, `IntegerInputs`: accepted and ignored, as it
+ *   does not move the target.
  * - `OperatingPoint`: y_ref is in y's units and the target absolute.
  * - `ActuatorLimits`, `ActuatorRateLimits`, `OutputLimits`, `StateLimits`, `DisturbanceLimits`,
  *   `DemandLimit`: accepted and ignored. A limit does not bound the target: the law clamps its

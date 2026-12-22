@@ -9,11 +9,13 @@
 
 /**
  * @file branch_and_bound.hpp
- * @brief The branch and bound of design::solve_miqp on a factored Hessian (detail::branch_and_bound)
+ * @brief The branch and bound of design::solve_miqp on a factored Hessian (detail::branch_and_bound),
+ *        and the solver of an MPC with an IntegerInputs, which runs it each tick (detail::IntegerSolver)
  */
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/active_set.hpp"
+#include "damp/controllers/detail/integer_values.hpp"
 #include "damp/design/qp_types.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -22,28 +24,6 @@
 namespace damp {
 
 namespace detail {
-
-/**
- * @brief constexpr floor for branch-and-bound bounds. A value at or past 1/ε in magnitude is
- *        already an integer and is returned as is, as is a NaN: the long long cast never sees them.
- */
-template<typename T>
-[[nodiscard]] constexpr T floor_scalar(T v) {
-    if (!damp::isfinite(v) || !(damp::abs(v) < T{1} / eps<T>())) {
-        return v;
-    }
-    T fl = static_cast<T>(static_cast<long long>(v));
-    if (fl > v) {
-        fl -= T{1};
-    }
-    return fl;
-}
-
-/** @brief constexpr round-to-nearest for integrality checks */
-template<typename T>
-[[nodiscard]] constexpr T round_scalar(T v) {
-    return floor_scalar(v + static_cast<T>(0.5));
-}
 
 /** @brief A subproblem of branch_and_bound() that waits its turn: the integers' box, and the active set to start from. */
 template<size_t NV, typename T, typename Row>
@@ -78,7 +58,8 @@ struct BranchNode {
  * @param max_nodes   The relaxations allowed
  * @param integer_tol Distance from an integer that counts as one
  * @return The best integer point, its cost, the relaxations solved, and the active sides of @p rows with
- *         their multipliers: side i the upper one of row i, NI + i its lower one
+ *         their multipliers: side i the upper one of row i, NI + i its lower one. Where no integer point
+ *         was found, x is the root relaxation's, its marked variables not integers.
  */
 template<size_t MaxNodes, size_t NV, size_t NI, typename T, typename Factor>
 constexpr ActiveSetResult<NV, NV, T> branch_and_bound(
@@ -159,6 +140,7 @@ constexpr ActiveSetResult<NV, NV, T> branch_and_bound(
     if (!root.success) {
         const bool proven = (root.status == QPStatus::NonFinite || root.status == QPStatus::Infeasible);
         result.status = proven ? root.status : QPStatus::MaxIterations;
+        result.x = root.x;
         return result;
     }
     const size_t first = most_fractional(root.x);
@@ -208,6 +190,7 @@ constexpr ActiveSetResult<NV, NV, T> branch_and_bound(
         stack[depth++] = down_first ? up : down;
         stack[depth++] = down_first ? down : up;
     };
+    result.x = root.x; // until an integer point replaces it
     root.x = root.x - x0;
     branch(Node{}, root, first);
 
@@ -261,6 +244,50 @@ constexpr ActiveSetResult<NV, NV, T> branch_and_bound(
     result.objective = dot(result.x, ColVec<NV, T>((static_cast<T>(0.5) * (H * result.x)) + f));
     return result;
 }
+
+/**
+ * @brief The solver of an MPC with an IntegerInputs: branch_and_bound() on a kept factor of H, on NV
+ *        variables, of which @p NB are integers, and NI two-sided rows
+ *
+ * It stands where detail::TickSolver does on another MPC, and keeps the factor and which variables are
+ * integers from one tick to the next. Its x holds exact integers on those: the solver's are within its
+ * tolerance of them. Where the search stopped with no integer point, they are the root relaxation's,
+ * rounded.
+ *
+ * The tolerance is √ε, above what a float relaxation leaves on a variable that no row pins, since a
+ * smaller one splits on the roundoff. Twice NB subproblems and two more have room to wait: a search
+ * that goes deeper, on inputs with many levels, stops as one out of its budget does.
+ */
+template<size_t NV, size_t NI, size_t NB, typename T>
+class IntegerSolver {
+public:
+    static constexpr size_t MaxNodes = (2 * NB) + 2; ///< Room for the subproblems that wait their turn
+
+    /** @brief Factor @p H, and take which variables are integers. */
+    constexpr void prepare(const Matrix<NV, NV, T>& H, const damp::array<bool, NV>& is_integer) {
+        is_integer_ = is_integer;
+        auto factor = factor_hessian(H);
+        if (factor) {
+            factor_ = damp::move(*factor); // moved: a copy's self-assignment test is not constant on a constinit law
+        }
+    }
+
+    /** @brief The tick's solve, inside @p b, in at most @p max_nodes relaxations. H is the one prepare() took: a design's, which factors. */
+    [[nodiscard]] constexpr ActiveSetResult<NV, NV, T> solve(
+        const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const TwoSidedRows<NV, NI, T>& rows, const Bounds<NI, T>& b, size_t max_nodes
+    ) const {
+        constexpr T tol = damp::sqrt(eps<T>());
+        auto        result = branch_and_bound<MaxNodes>(factor_, H, f, rows, b, is_integer_, max_nodes, tol);
+        for (size_t v = 0; v < NV; ++v) {
+            result.x(v) = is_integer_[v] ? round_scalar(result.x(v)) : result.x(v);
+        }
+        return result;
+    }
+
+private:
+    HessianFactor<NV, T>  factor_{};     // chol(H), with its diagonal's reciprocals
+    damp::array<bool, NV> is_integer_{}; // the integer moves
+};
 
 } // namespace detail
 

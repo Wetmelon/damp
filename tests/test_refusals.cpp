@@ -243,7 +243,17 @@ TEST_SUITE("Refusals") {
         CHECK(!detail::one_command<decltype(state_feedback(two, 0.01, LQRCost{.Q = diag(1.0, 1.0), .R = diag(1.0, 1.0)}, TrackedOutputs{}))>);
     }
 
-    TEST_CASE("an InvariantSet needs NC = NP and no StateLimits, and an MPC takes no Handover") {
+    TEST_CASE("an MPC with integer inputs runs on its own solver, online") {
+        using Whole = decltype(mpc<5, 1>(kCart, kTs, MPCCost{}, IntegerInputs{0}));
+        using Real = decltype(mpc<5, 1>(kCart, kTs, MPCCost{}));
+        CHECK(damp::detail::solves_integer_inputs<Whole::shape, damp::WarmStartActiveSetSolver>);
+        CHECK(!damp::detail::solves_integer_inputs<Whole::shape, damp::AdmmSolver<>>);
+        CHECK(damp::detail::solves_integer_inputs<Real::shape, damp::AdmmSolver<>>);
+        CHECK(!detail::explicit_without_integer_inputs<Whole>);
+        CHECK(detail::explicit_without_integer_inputs<Real>);
+    }
+
+    TEST_CASE("an InvariantSet needs NC = NP, no StateLimits, and no IntegerInputs, and an MPC takes no Handover") {
         CHECK(detail::invariant_set_given<Set>);
         CHECK(!detail::invariant_set_given<DareCost>);
         CHECK(!detail::invariant_set_given<>);
@@ -256,6 +266,10 @@ TEST_SUITE("Refusals") {
         CHECK(detail::invariant_set_without_state_limits<Limits, Set>);
         CHECK(!detail::invariant_set_without_state_limits<Set, States>);
         CHECK(detail::invariant_set_without_state_limits<States>);
+
+        CHECK(detail::invariant_set_without_integer_inputs<Limits, Set>);
+        CHECK(!detail::invariant_set_without_integer_inputs<Set, IntegerInputs<1>>);
+        CHECK(detail::invariant_set_without_integer_inputs<IntegerInputs<1>, DareCost>);
 
         CHECK(detail::mpc_without_handover<Limits, Set>);
         CHECK(!detail::mpc_without_handover<decltype(Handover{})>);

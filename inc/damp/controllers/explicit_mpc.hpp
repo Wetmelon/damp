@@ -276,6 +276,10 @@ inline constexpr bool explicit_range_sized = [] {
     }
 }();
 
+/** @brief Whether the MPC design @p R has no integer inputs, which the regions of an explicit MPC do not hold. */
+template<typename R>
+inline constexpr bool explicit_without_integer_inputs = R::shape.nui == 0;
+
 /**
  * @brief The QP of an MPC design @p res as design::detail::explore_regions takes it: its gradient and
  *        bounds affine in θ = [x; u_prev; d; y_ref], scaled to s ∈ [−1, 1] over the box @p lo … @p hi
@@ -529,6 +533,10 @@ template<size_t NR_max, size_t NF_max, typename Art, typename Observer, typename
     using Regions = PiecewiseAffineLaw<Z::NTH, Z::NL, NR_max, NF_max, T>;
     using Out = ExplicitMPCResult<R, Regions>;
     static_assert(detail::explicit_mpc_spec::check<Range>());
+    static_assert(
+        detail::explicit_without_integer_inputs<R>,
+        "An explicit MPC's regions hold the QP's continuous minimizer: a design with IntegerInputs runs online, MPC law{res}."
+    );
     constexpr bool kSized = detail::explicit_range_sized<Range, R>;
     Out            out{.mpc = res};
     if constexpr (detail::explicit_mpc_spec::takes<Range>) {
@@ -539,7 +547,7 @@ template<size_t NR_max, size_t NF_max, typename Art, typename Observer, typename
             "target holds (left out on a regulator)."
         );
     }
-    if constexpr (kSized) {
+    if constexpr (kSized && detail::explicit_without_integer_inputs<R>) {
         if (!res.success) {
             out.status = res.status;
             return out;

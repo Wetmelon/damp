@@ -188,6 +188,12 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - The design runs in `constexpr` within g++'s budget of 67 M operations up to about the tracking design of a double integrator with a control horizon of 2 and a move limit (21 regions on θ of 4 entries, about 37 M operations); a larger one runs at start-up, where its table is a member (`Law<kRes, T>::Dense`).
   - `Law<kRes, T>` of a `constexpr` design holds its table as a constant of the type, in flash, sized on the design's own regions and facets (the 21-region design: 5.6 KB of flash in float, 424 bytes of RAM for the rest of the law); `::Tunable` holds that table in RAM, and `::Dense` the design's room. The QP's data stay members on every spelling (#487).
   - The tick checks every facet of every region, each region's own count: the table's facets in all, the same for every θ, at most `NR_max × NF_max` dot products of the range's size plus one. On a Cortex-M4F (arm-none-eabi-g++ 14, -O2) the 21-region design's `Law<kRes, float>` tick is 204 instructions, about 310 cycles by `checks/cycle_guesser.py`'s static count, its loops counted once. A search tree (Tøndel, Johansen & Bemporad, 2003) would cut the lookup to the log of the regions.
+- **MPC, integer inputs (`IntegerInputs`):**
+  - The time of a tick varies with the search, and its worst case is `QPIterations` relaxations, each a whole QP. A plant whose inputs are all integers can need thousands to prove the best plan, and the law then applies the best one it has found.
+  - Each tick's search starts afresh: it does not reuse the last tick's plan.
+  - An `ActuatorRateLimits` counts whole steps in one period, so it cannot say "one step in every five periods". A limit under one step a tick is refused. Plan with a longer `Ts`, or weigh the moves with `Rdu`.
+  - The design's checks of stability and margins are those of the law without the integer condition. The loop may switch between two integers for good.
+  - It does not go with an `InvariantSet`, another QP solver, or `design::explicit_mpc`.
 - **MPC, outputs with feedthrough:**
   - The QP weights and predicts every output of the plant as `y = C·x`, so an output that it weights or bounds must have `D = 0` (`bad_weights` otherwise).
   - The filter can still read an output with feedthrough if the cost leaves it out: a zero row and column in `Qy` (and in the `Qy` of a `TerminalCost`), and no `OutputLimits` row.

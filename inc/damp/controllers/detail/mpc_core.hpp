@@ -16,6 +16,8 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/branch_and_bound.hpp"
+#include "damp/controllers/detail/integer_values.hpp"
 #include "damp/controllers/detail/lq_parts.hpp"
 #include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/detail/tick_forms.hpp"
@@ -166,6 +168,10 @@ template<typename Solver, typename Regions>
     }
 }
 
+/** @brief Whether an MPC of the shape @p S runs on the solver policy @p Solver: with integer inputs only on the default's name, in whose place its branch and bound runs. */
+template<MpcShape S, typename Solver>
+inline constexpr bool solves_integer_inputs = S.nui == 0 || damp::is_same_v<Solver, WarmStartActiveSetSolver>;
+
 /**
  * @brief Runtime constrained MPC controller (fixed per-tick iteration budget)
  *
@@ -191,6 +197,13 @@ template<typename Solver, typename Regions>
  * terminal set feasible, and a hard limit the plan rides at full input can read Infeasible in single
  * precision, the rounded state lying past what the input can still reach (2 of 300 ticks braking
  * onto a hard ceiling).
+ *
+ * With integer inputs (an IntegerInputs) the QP is a mixed-integer one, which detail::IntegerSolver
+ * searches on the factor of H it keeps. Its variables are the moves, so an integer plan needs an integer
+ * to move from: held_input() is the input applied, rounded on those inputs, and the command is that
+ * integer plus an integer move, clamped into limits that are integers, exact in the scalar. About an
+ * operating point u_op need not be an integer: the QP's held input and u rows are deviations from it,
+ * and the moves between two absolute integers are integers.
  *
  * The soft-constraint slack actually used is reported by last_slack(). @p y_ref is the reference for
  * the outputs the target holds (held, or a Preview): the cost is ‖y − y_r‖²_Qy on every output, y_r
@@ -274,6 +287,7 @@ public:
     static constexpr size_t NDU = S.ndu;       ///< Inputs with move limits (an ActuatorRateLimits: NU; 0: none, no Δu rows)
     static constexpr size_t NYC = S.nyc;       ///< Outputs with bounds (an OutputLimits; 0: none)
     static constexpr size_t NXC = S.nxc;       ///< States with bounds (a StateLimits; 0: none)
+    static constexpr size_t NUI = S.nui;       ///< Inputs that take integer values (an IntegerInputs; 0: none)
     static constexpr size_t NT_max = S.nt_max; ///< Terminal-set rows: the room of the design's InvariantSet<NT_max> (0: none)
 
     // the filter, and the sizes of the model and the measurement
@@ -325,16 +339,25 @@ public:
     static constexpr size_t NZ1 = Artifacts::NZ1;
     static constexpr size_t NI1 = Artifacts::NI1;
     static constexpr size_t NYS = Artifacts::NYS;
-    static constexpr bool   kFree = NI1 == 0; ///< The QP has no rows (a `constexpr` design without a limit, on its Law): its first move is a gain on the gradient, and nothing solves
+    static constexpr bool   kInteger = NUI > 0;            ///< Some moves are integers: a branch and bound solves the QP
+    static constexpr bool   kFree = NI1 == 0 && !kInteger; ///< The QP has no rows (a `constexpr` design without a limit, on its Law): its first move is a gain on the gradient, and nothing solves
 
     /** @brief The solver is an explicit MPC's piecewise-affine law (design::explicit_mpc): a lookup in θ = [x; u_prev; d; y_ref] in place of the QP. */
     static constexpr bool kExplicit = detail::piecewise_affine_solver<Solver, NXL + NU + NDM + NREF, T>;
 
-    /** @brief The tick's QP: on the solver policy, sized, the piecewise-affine law, or the gain. */
+    static_assert(
+        detail::solves_integer_inputs<S, Solver>,
+        "A law with IntegerInputs solves its QP by branch and bound on its own active-set solver, and takes no other: MPC law{res}, or Law<kRes, T>."
+    );
+
+    /** @brief The tick's QP: on the solver policy, sized, the branch and bound with integer inputs, the piecewise-affine law, or the gain. */
     using QP = damp::conditional_t<
         kFree,
         detail::FreeMove<NU, NMOVES, T>,
-        damp::conditional_t<kExplicit, detail::ExplicitMove<Solver>, detail::TickSolver<Solver, NZ1, NI1, T>>>;
+        damp::conditional_t<
+            kExplicit,
+            detail::ExplicitMove<Solver>,
+            damp::conditional_t<kInteger, detail::IntegerSolver<NZ1, NI1, NC * NUI, T>, detail::TickSolver<Solver, NZ1, NI1, T>>>>;
 
     // what the ticks take
     /** @brief The reference over the prediction horizon, one value per step for the outputs the target holds (MATLAB's `ref` with preview). */
@@ -781,8 +804,10 @@ public:
      *
      * The QP keeps its Hessian, constraint matrix, scaling and softness; the bound vector and the
      * fallback clamp take the new limits from the next control, and the next update clamps d̂
-     * into disturbance. Refused (false, limits unchanged) when an end is NaN or ±Inf or a
-     * lower end is above its upper one, on a design with a terminal invariant set, which was
+     * into disturbance. On an integer input a limit on u becomes the integers inside it, and one on
+     * Δu the whole steps. Refused (false, limits unchanged) when an end is NaN or ±Inf or a
+     * lower end is above its upper one, for an integer input's with no integer in it or whose rate allows
+     * less than a step a tick, on a design with a terminal invariant set, which was
      * built for the design's u, Δu, output and state limits, when one of those is not the one in
      * force, and on a `constexpr` design's Law and ::Tunable for a limit on u or d̂ that bounds
      * something where the design gave no ActuatorLimits or DisturbanceLimits: they hold no row and no clamp for it.
@@ -869,15 +894,15 @@ public:
         return estimator.disturbance_estimate();
     }
 
-    /** @brief The solver policy on this law's QP, sized (WarmStartActiveSetSolver::On by default), with its warm start and factor. A law without a limit solves no QP and has none. */
+    /** @brief The solver policy on this law's QP, sized (WarmStartActiveSetSolver::On by default), with its warm start and factor. A law without a limit solves no QP and has none, and one with integer inputs keeps no warm start. */
     [[nodiscard]] constexpr auto& qp_solver()
-        requires(!kFree && !kExplicit)
+        requires(!kFree && !kExplicit && !kInteger)
     {
         return qp_.solver;
     }
     /** @brief The same, read only. */
     [[nodiscard]] constexpr const auto& qp_solver() const
-        requires(!kFree && !kExplicit)
+        requires(!kFree && !kExplicit && !kInteger)
     {
         return qp_.solver;
     }
@@ -1013,10 +1038,10 @@ private:
         }
     }
 
-    /** @brief The fallback clamp's box on Δu for the QP `a`: its limits' rate per second times its T_s, formed with the limits (none without an ActuatorRateLimits). */
+    /** @brief The fallback clamp's box on Δu for the QP `a` (mpc_move_box): its limits' rate per second times its T_s, formed with the limits (none without an ActuatorRateLimits). */
     [[nodiscard]] static constexpr ActuatorMove move_of(const Artifacts& a) {
         if constexpr (NDU > 0) {
-            return detail::move_box(a.constraints.limits.actuator_rate, a.Ts);
+            return detail::mpc_move_box(a, a.constraints.limits.actuator_rate);
         } else {
             static_cast<void>(a);
             return ActuatorMove{};
@@ -1036,7 +1061,7 @@ private:
 
     /** @brief The tick's QP on the solver @p policy; a QP without rows takes none. */
     [[nodiscard]] static constexpr QP make_qp(const Solver& policy) {
-        if constexpr (kFree) {
+        if constexpr (kFree || kInteger) {
             static_cast<void>(policy);
             return QP{};
         } else {
@@ -1142,6 +1167,18 @@ private:
     constexpr void prepare_solver() {
         if constexpr (kFree) {
             take_free_gain();
+        } else if constexpr (kInteger) {
+            damp::array<bool, NZ1> whole{};
+            for (size_t m = 0; m < NC; ++m) {
+                for (const size_t j : art.integer_inputs) {
+                    if (j < NU) {
+                        whole[(m * NU) + j] = true;
+                    }
+                }
+            }
+            if (art.success) {
+                qp_.prepare(art.H, whole);
+            }
         } else if constexpr (!kExplicit) {
             if (art.success) {
                 qp_.prepare(art.H, art.A_con);
@@ -1239,6 +1276,27 @@ private:
         return ColVec<NU, T>(applied_.applied - applied_.feedforward);
     }
 
+    /** @brief The input the next move is from: the input applied itself (no copy), or with integer inputs the integer nearest it on those. */
+    [[nodiscard]] constexpr decltype(auto) held_input() const {
+        if constexpr (kInteger) {
+            return rounded(applied_.applied);
+        } else {
+            return (applied_.applied);
+        }
+    }
+
+    /** @brief @p u, an input or a move, with the nearest integers on the integer inputs. */
+    [[nodiscard]] constexpr ColVec<NU, T> rounded(ColVec<NU, T> u) const
+        requires(kInteger)
+    {
+        for (const size_t j : art.integer_inputs) {
+            if (j < NU) {
+                u(j) = detail::round_scalar(u(j));
+            }
+        }
+        return u;
+    }
+
     /** @brief The command @p u, the input applied until a back_calculate says otherwise. */
     constexpr ColVec<NU, T> record(const ColVec<NU, T>& u) {
         applied_.emit(u);
@@ -1283,7 +1341,8 @@ private:
                 xa(i) = x(i);
                 xa_dev(i) = x_dev(i);
             }
-            const auto& u_held = less_point_u(applied_.applied); // about an operating point the QP's x̃0 is the deviation from it: u'_prev − u'_op
+            const auto& u_from = held_input();
+            const auto& u_held = less_point_u(u_from); // about an operating point the QP's x̃0 is the deviation from it: u'_prev − u'_op
             const auto& u_prev = plus_move(u_held, du_ref);
             for (size_t j = 0; j < NU; ++j) {
                 xa(NXL + j) = u_prev(j) * inv_scale_u_(j);
@@ -1330,7 +1389,7 @@ private:
                 }
                 last_cost_ = qp.objective;
 
-                bool take = qp.status == QPStatus::Success;
+                bool take = qp.status == QPStatus::Success || (kInteger && qp.success); // an integer plan of a search that stopped early meets every row
                 if (!take && (qp.status == QPStatus::MaxIterations || qp.status == QPStatus::Degenerate || qp.status == QPStatus::Infeasible)) {
                     take = !hard_output_or_terminal() || qp_primal_feasible(qp.x, b);
                 }
@@ -1358,9 +1417,9 @@ private:
             du = move_.saturate(du); // the rate over the design's Ts, formed with the limits
         }
         if constexpr (NUC > 0) {
-            return ColVec<NU, T>(art.constraints.limits.actuator.saturate(applied_.applied + du) - applied_.feedforward);
+            return ColVec<NU, T>(art.constraints.limits.actuator.saturate(held_input() + du) - applied_.feedforward);
         } else {
-            return ColVec<NU, T>((applied_.applied + du) - applied_.feedforward);
+            return ColVec<NU, T>((held_input() + du) - applied_.feedforward);
         }
     }
 
@@ -1575,11 +1634,14 @@ private:
     /**
      * @brief The move the plan itself makes this tick, u_ref less the input the plan sent last, which
      *        a reference @p x_ref with delay states holds first: Rdu weighs the command's move beyond
-     *        it. No entries for one on the plant's states, whose plan holds u_ref.
+     *        it. No entries for one on the plant's states, whose plan holds u_ref. The nearest whole
+     *        steps on an integer input, whose QP starts from the integer the plan is at.
      */
     template<size_t NXR>
-    static constexpr auto planned_move(const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref) {
-        if constexpr (NXR > NX) {
+    constexpr auto planned_move(const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref) const {
+        if constexpr (NXR > NX && kInteger) {
+            return rounded(detail::formed(ColVec<NU, T>(u_ref - mat::segment<NU>(x_ref, NX))));
+        } else if constexpr (NXR > NX) {
             return detail::formed(ColVec<NU, T>(u_ref - mat::segment<NU>(x_ref, NX)));
         } else {
             static_cast<void>(x_ref);
@@ -1746,6 +1808,8 @@ private:
      * move rows and the slack's row have none. The terminal set's rows read @p xa_dev
      * and the target's output @p y_t and input @p u_t; the others read @p xa. About an operating
      * point every one is the deviation from it: the QP's rows are the limits less the point.
+     * An integer input's u rows are the whole moves from the input held to its limits, rounded to
+     * them: about a point, the limits less u_op and the held input less u_op each round.
      */
     [[nodiscard]] constexpr Bounds<NI1, T> bounds(const ColVec<NXA, T>& xa, const ColVec<NXA, T>& xa_dev, const ColVec<NY, T>& y_t, const ColVec<NU, T>& u_t) const {
         using R = MpcRows<S>;
@@ -1757,6 +1821,13 @@ private:
         for (size_t m = 0; m < NC; ++m) {
             for (size_t j = 0; j < NUC; ++j) {
                 shift_bounds(b, R::u + (m * NU) + j, -xa(NXL + j)); // Σ Δu within the limits less u'_prev
+            }
+            if constexpr (kInteger && NUC > 0) {
+                for (const size_t j : art.integer_inputs) {
+                    const size_t row = R::u + (m * NU) + j;
+                    b.lower(row) = detail::round_scalar(b.lower(row));
+                    b.upper(row) = detail::round_scalar(b.upper(row));
+                }
             }
         }
         for (size_t row = R::y; row < Artifacts::NI; ++row) {
@@ -1865,10 +1936,16 @@ private:
     /**
      * @brief @p lim's u, Δu, output and state limits into the QP of @p a (its bound rows, less the
      *        point @p p about one, and its clamp), as set_limits takes them: false, nothing changed,
-     *        for one that is not a box, or that is not the design's on a design with an invariant
-     *        set, which was built for them.
+     *        for one that is not a box, that leaves an integer input no integer or no step, or that is
+     *        not the design's on a design with an invariant set, which was built for them.
      */
-    [[nodiscard]] static constexpr bool take_limits(Artifacts& a, const Limits& lim, const Point& p) {
+    [[nodiscard]] static constexpr bool take_limits(Artifacts& a, const Limits& given, const Point& p) {
+        const auto& lim = whole_limits(a, given);
+        if constexpr (kInteger) {
+            if (!detail::integer_steps_fit(lim.actuator_rate, a.Ts, a.integer_inputs)) {
+                return false;
+            }
+        }
         if (!lim.actuator.valid() || !lim.actuator_rate.valid() || !lim.output.valid() || !lim.state.valid()) {
             return false;
         }
@@ -1892,6 +1969,18 @@ private:
         c.output = lim.output;
         c.state = lim.state;
         return true;
+    }
+
+    /** @brief @p lim with an integer input's limits on u moved in to the integers inside them (integers_inside); @p lim itself (no copy) without one. */
+    [[nodiscard]] static constexpr decltype(auto) whole_limits(const Artifacts& a, const Limits& lim) {
+        if constexpr (kInteger) {
+            Limits out = lim;
+            out.actuator = detail::integers_inside(lim.actuator, a.integer_inputs);
+            return out;
+        } else {
+            static_cast<void>(a);
+            return (lim);
+        }
     }
 
     /** @brief The limits on u in the QP of @p a, unbounded where it holds none. */

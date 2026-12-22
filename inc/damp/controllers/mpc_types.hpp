@@ -7,8 +7,8 @@
 
 /**
  * @file mpc_types.hpp
- * @brief The types of an MPC design: what it is given (MPCCost, OutputLimits, and the terminal
- *        options DareCost, TerminalCost, and InvariantSet), the limits its law takes at run time
+ * @brief The types of an MPC design: what it is given (MPCCost, OutputLimits, IntegerInputs, and the
+ *        terminal options DareCost, TerminalCost, and InvariantSet), the limits its law takes at run time
  *        (MPCLimits), and what it hands its runtime (MPCArtifacts, MPCResult).
  *
  * The design is design::mpc and the runtime MPC (mpc.hpp), over detail/mpc_design.hpp and
@@ -17,6 +17,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/integer_values.hpp"
 #include "damp/controllers/detail/lq_parts.hpp"
 #include "damp/controllers/mpc_shape.hpp" // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp"
@@ -207,6 +208,80 @@ struct OutputLimits {
 
     Softness<NYC, T> softness{}; ///< Softness per end [units of y], finite and ≥ 0, sized near upper − lower (0 = hard; default 1)
 };
+
+/**
+ * @struct IntegerInputs
+ * @brief Makes the listed inputs of an MPC take integer values: a relay, a number of stages, or a
+ *        gear beside a valve or a torque.
+ *
+ * `IntegerInputs{1}` makes input 1 an integer and leaves the others continuous. The indices are
+ * zero-based columns of `B`, each once. The command on a listed input is an exact integer on every
+ * tick. An input whose steps are not 1, such as a heater in steps of 500 W, goes into the plant in its
+ * steps: scale its column of `B`, and its weights.
+ *
+ * @code
+ * // A tank heated by a valve in [0, 1] and by up to three stages of a fixed heater
+ * constexpr double     kTs = 10.0; // [s]
+ * constexpr StateSpace tank{.A = Matrix{{-0.002}}, .B = Matrix{{0.03, 0.05}}, .C = Matrix{{1.0}}};
+ * static constexpr auto kRes = design::mpc<12, 4>(
+ *     tank, kTs, design::MPCCost{.Qy = 1.0, .Rdu = diag(1.0, 2000.0), .Ru = diag(1.0, 0.0)},
+ *     design::ActuatorLimits{.lower = {0.0, 0.0}, .upper = {1.0, 3.0}},
+ *     design::IntegerInputs{1},
+ *     design::TrackedOutputs{});
+ * static constinit Law<kRes, float> law;
+ * // each tick: const auto u = law.step(T_ref, T); // u(1) is 0, 1, 2, or 3
+ * @endcode
+ *
+ * Each tick the law searches the integer plans over the `NC` moves by branch and bound, the method of
+ * `design::solve_miqp`. Its cost grows quickly with the integer moves, `NC` for each listed input, so
+ * keep them few: 8 to 15. One integer input beside a continuous one takes about as many relaxations as
+ * it has moves on an average tick, each a QP. Where every input is an integer the search is far longer:
+ * two such inputs over 4 moves can take thousands. `QPIterations` caps the relaxations a tick solves,
+ * and left out it is 16 for each integer move. A search that runs out of them applies the best integer plan it found, with
+ * `QPStatus::MaxIterations`. With none found, it rounds the plan of the QP without the integer
+ * condition, or holds the input where a hard output or state limit refuses that plan.
+ *
+ * On a listed input:
+ * - A limit of an `ActuatorLimits` that is not an integer is the next one inside it, and `limits()`
+ *   reports that one. An interval with no integer in it is refused (`invalid_parameter`).
+ * - An `ActuatorRateLimits` allows the whole steps that fit in a period, its rate times `Ts`. An end
+ *   that is not 0 but allows less than one step is refused (`invalid_parameter`), since the input
+ *   could never move that way. `set_limits()` refuses the same limits.
+ * - Where the input applied was not an integer (one that `back_calculate()` or `track()` reported, or
+ *   an operating point's), the next moves are from the integer nearest it. With a feedforward added
+ *   outside the law, `back_calculate(u_sat, u_ff)`, the input the plant receives is the integer, and
+ *   so is the command where `u_ff` is one.
+ *
+ * With integer inputs alone, a loop settles at an output that an integer holds, or switches between
+ * two of them about `y_ref`. A continuous input beside them takes up the rest. The design's checks (its
+ * poles, a `Require`, `unconstrained_law()`) are those of the law without the integer condition.
+ *
+ * An `InvariantSet` beside it does not compile, since its argument needs a terminal move that is not an
+ * integer, and neither does a solver other than the law's own, or `design::explicit_mpc` on the design.
+ * An index out of range or listed twice is refused with `DesignStatus::bad_index_lists`.
+ *
+ * @note Compare with MATLAB®'s `mpc` `ManipulatedVariables` `Type`, `'integer'` and `'binary'`.
+ * @see "Control of systems integrating logic, dynamics, and constraints" (Bemporad & Morari, 1999),
+ *      Automatica 35(3)
+ *
+ * @tparam NUI Number of inputs that take integer values
+ */
+template<size_t NUI>
+struct IntegerInputs {
+    using option_kind = kind::IntegerInputs; ///< Design option kind
+    static constexpr size_t listed = NUI;    ///< Number of listed inputs
+    static_assert(NUI > 0, "IntegerInputs lists the inputs that take integer values: IntegerInputs{j, ...}, at least one; leave it out for none.");
+
+    size_t inputs[NUI]{}; ///< Zero-based indices of the plant's inputs that take integer values, each once
+};
+
+/** @brief IntegerInputs{0, 2}: NUI from the indices, as TrackedOutputs{…} takes its count. */
+template<typename I, typename... Rest>
+    requires(damp::is_integral_v<I> && (damp::is_integral_v<Rest> && ...))
+IntegerInputs(I, Rest...) -> IntegerInputs<1 + sizeof...(Rest)>;
+/** @brief IntegerInputs{{0, 2}} and IntegerInputs{.inputs = {0, 2}}: NUI from the braces. */
+template<size_t NUI>
+IntegerInputs(size_t (&&)[NUI]) -> IntegerInputs<NUI>;
 
 /**
  * @struct DareCost
@@ -459,7 +534,10 @@ struct [[nodiscard]] MPCArtifacts {
     /** @brief The limits in force: the design's, or the last set_limits (the runtime's clamp). */
     detail::MPCConstraintSet<S.nuc, S.nxc, S.nyc, T, S.ndu> constraints{};
 
-    size_t max_qp_iterations{}; ///< Per-tick QP iteration budget
+    /** @brief The inputs that take integer values (IntegerInputs::inputs), where the design has any: at unit scale in the QP. */
+    [[no_unique_address]] detail::maybe<(S.nui > 0), damp::array<size_t, S.nui>, detail::LqSlot::mpc_integers> integer_inputs{};
+
+    size_t max_qp_iterations{}; ///< Per-tick QP iteration budget: active-set changes, or with integer inputs the relaxations of the branch and bound
 
     Matrix<NXL + S.nu, NXL + S.nu, T> P{};                                      ///< Terminal cost on z = [x − x_t; u′_prev − u′_t] (zero with a TerminalCost)
     Matrix<S.nu, NXL + S.nu, T>       K_terminal{};                             ///< Terminal move law Δu′ = −K·z (zero with a TerminalCost)
@@ -479,7 +557,7 @@ struct [[nodiscard]] MPCArtifacts {
     /** @brief The artifacts in another scalar; refused (singular) when H does not factor in it. */
     template<typename U>
     [[nodiscard]] constexpr as_t<U> as() const {
-        static_assert(detail::member_count<MPCArtifacts> == 25, "MPCArtifacts: a member added here needs a line in as<U>()");
+        static_assert(detail::member_count<MPCArtifacts> == 26, "MPCArtifacts: a member added here needs a line in as<U>()");
         as_t<U> out{
             .H = damp::as<U>(H),
             .F_x = damp::as<U>(F_x),
@@ -495,6 +573,7 @@ struct [[nodiscard]] MPCArtifacts {
             .scale_x = ColVec<S.nxc, U>{damp::as<U>(scale_x)},
             .scale_slack = static_cast<U>(scale_slack),
             .constraints = damp::as<U>(constraints),
+            .integer_inputs = integer_inputs,
             .max_qp_iterations = max_qp_iterations,
             .P = damp::as<U>(P),
             .K_terminal = damp::as<U>(K_terminal),
@@ -536,9 +615,19 @@ struct MpcRows {
     static constexpr size_t terminal = x + (S.np * S.nxc); ///< The terminal set's rows (NI_box)
 };
 
+/** @brief The box on one tick's move of the QP @p art from its limits' rate @p rate: times the design's Ts, and on an integer input the whole steps inside it. */
+template<MpcShape S, typename T>
+[[nodiscard]] constexpr Bounds<S.ndu, T> mpc_move_box(const design::MPCArtifacts<S, T>& art, const Bounds<S.ndu, T>& rate) {
+    if constexpr (S.nui > 0) {
+        return integers_inside(move_box(rate, art.Ts), art.integer_inputs);
+    } else {
+        return move_box(rate, art.Ts);
+    }
+}
+
 /**
  * @brief Write the box rows of the QP's bounds from @p lim with the design's scales: Δu (with
- *        an ActuatorRateLimits, its rate per second times the design's Ts, move_bound)
+ *        an ActuatorRateLimits, its rate per second times the design's Ts, mpc_move_box)
  *        and u over the control horizon, the bounded outputs and states over the prediction horizon.
  *
  * Each distinct bound is scaled once, one division, and written to every row it bounds: a limit
@@ -555,11 +644,12 @@ constexpr void mpc_box_bounds(design::MPCArtifacts<S, T>& art, const design::MPC
     constexpr size_t NYC = S.nyc;
     constexpr size_t NXC = S.nxc;
     using R = MpcRows<S>;
+    const auto move = mpc_move_box(art, lim.actuator_rate);
     for (size_t j = 0; j < NU; ++j) {
         const T su = art.scale_u(j);
         if constexpr (NDU > 0) {
-            const T hi = scaled_bound(move_bound(lim.actuator_rate.upper(j), art.Ts), su);
-            const T lo = scaled_bound(move_bound(lim.actuator_rate.lower(j), art.Ts), su);
+            const T hi = scaled_bound(move.upper(j), su);
+            const T lo = scaled_bound(move.lower(j), su);
             for (size_t i = 0; i < NC; ++i) {
                 art.b_bound.upper(R::du + (i * NU) + j) = hi;
                 art.b_bound.lower(R::du + (i * NU) + j) = lo;
@@ -908,7 +998,7 @@ struct WithoutUnboundedRows<design::MPCResult<design::MPCArtifacts<S, T>, Estima
 private:
     /** @brief The QP @p art without its u rows. */
     [[nodiscard]] static constexpr Rowless rows_of(const Full& art) {
-        static_assert(member_count<Full> == 25, "MPCArtifacts: a member added here needs a line in WithoutUnboundedRows");
+        static_assert(member_count<Full> == 26, "MPCArtifacts: a member added here needs a line in WithoutUnboundedRows");
         Rowless out{
             .H = art.H,
             .F_x = art.F_x,
@@ -928,6 +1018,7 @@ private:
                 .x_states = art.constraints.x_states,
                 .x_softness = art.constraints.x_softness,
             },
+            .integer_inputs = art.integer_inputs,
             .max_qp_iterations = art.max_qp_iterations,
             .P = art.P,
             .K_terminal = art.K_terminal,
