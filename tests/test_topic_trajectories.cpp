@@ -20,10 +20,12 @@ namespace {
 constexpr double kTs = 1e-3; // [s]
 
 // A linear stage: its limits in m and s
-constexpr TrajectoryLimits kStage{.max_velocity = 0.5, .max_acceleration = 2.0, .max_deceleration = 2.0, .max_jerk = 40.0};
+constexpr design::VelocityLimit     kSpeed{0.5};
+constexpr design::AccelerationLimit kAccel{2.0};
+constexpr design::JerkLimit         kJerk{40.0};
 
 // From rest at 0 to rest at 0.2 m, in the least time those limits allow
-constexpr auto kMove = design::scurve(0.0, 0.2, kStage);
+constexpr auto kMove = design::trajectory(design::StartBoundary{0.0}, design::EndBoundary{0.2}, kSpeed, kAccel, kJerk);
 
 // The position loop that follows it, and the stage's mass for the feedforward
 constexpr double kMass = 3.0; // [kg]
@@ -38,19 +40,28 @@ float force(float position) { // each tick
     return pid.step(ref.position, position) + (static_cast<float>(kMass) * ref.acceleration);
 }
 
-// A new target on any tick, planned from the state the setpoint has, so its acceleration does not step.
-// False, the old move playing on, if the axis cannot reach the target inside its limits
-bool go_to(const TrajectoryBoundary<float>& target) {
-    const auto now = profile.eval(profile.time());
-    return profile.set_profile(design::scurve({now.position, now.velocity, now.acceleration}, target, kStage.as<float>()));
+// A new target on any tick, planned from the state the setpoint has, so its acceleration does not step: a position, or
+// {position, velocity, acceleration}. False, the old move playing on, if the axis cannot reach it inside its limits
+template<typename... Target>
+bool go_to(Target... target) {
+    const TrajectoryState<float> now = profile.eval(profile.time());
+    return profile.set_profile(design::trajectory(design::StartBoundary{now}, design::EndBoundary{target...}, kSpeed, kAccel, kJerk));
 }
 
 // A move that stays as planned, back to 0, is its Law: the plan in flash, and only its clock in RAM
-constexpr auto              kPark = design::scurve(0.2, 0.0, kStage);
+constexpr auto              kPark = design::trajectory(design::StartBoundary{0.2}, design::EndBoundary{0.0}, kSpeed, kAccel, kJerk);
 constinit Law<kPark, float> park; // each tick: ref = park.step(dt)
 
 // A target that moves as you go, such as a joystick's speed: one tick at a time, under the same limits
-constinit JerkLimitedAxis jog{kStage.as<float>(), static_cast<float>(kTs), {.wc = 20.0f}};
+constexpr TrajectoryLimits kJog{.max_velocity = 0.5f, .max_acceleration = 2.0f, .max_deceleration = 2.0f, .max_jerk = 40.0f};
+constinit JerkLimitedAxis  jog{kJog, static_cast<float>(kTs), {.wc = 20.0f}};
+
+// A gantry in X, Y, and Z: a straight line from rest to rest, with a slower Z
+constexpr auto kLift = design::trajectory(
+    design::StartBoundary{ColVec{0.0, 0.0, 0.0}}, design::EndBoundary{ColVec{0.3, 0.4, 0.05}}, design::VelocityLimit{ColVec{0.5, 0.5, 0.1}},
+    design::AccelerationLimit{ColVec{2.0, 2.0, 1.0}}, design::JerkLimit{ColVec{40.0, 40.0, 20.0}}
+);
+constinit Law<kLift, float> lift; // each tick: ref = lift.step(dt), and ref[2] is Z
 
 // A payload that swings at 2 Hz: the shaped command leaves it at rest
 constexpr auto                kShaper = design::input_shaper({.frequency = 2.0, .damping_ratio = 0.05}, kTs, design::ZVD{});
@@ -80,17 +91,17 @@ TEST_CASE("Topic example: trajectories") {
     CHECK(profile.eval(profile.time()).position == doctest::Approx(0.2).epsilon(1e-5));
 
     // A new target lands too, one that comes mid-move with no step, and one past the limits is refused with the old move kept
-    REQUIRE(go_to({.position = 0.05f}));
+    REQUIRE(go_to(0.05f));
     CHECK(profile.eval(profile.duration()).position == doctest::Approx(0.05).epsilon(1e-4));
     for (int n = 0; n < 40; ++n) {
         (void)profile.step(static_cast<float>(kTs));
     }
     const auto before = profile.eval(profile.time());
     CHECK(damp::abs(before.acceleration) > 1.0f);
-    REQUIRE(go_to({.position = 0.3f, .velocity = 0.2f, .acceleration = 1.0f}));
+    REQUIRE(go_to(0.3f, 0.2f, 1.0f));
     const auto after = profile.step(static_cast<float>(kTs));
     CHECK(damp::abs(after.acceleration - before.acceleration) <= 40.0f * static_cast<float>(kTs) * 1.001f);
-    CHECK_FALSE(go_to({.position = 0.3f, .velocity = 0.6f}));
+    CHECK_FALSE(go_to(0.3f, 0.6f));
     CHECK(profile.eval(profile.duration()).velocity == 0.2f);
     CHECK(profile.eval(profile.duration()).acceleration == 1.0f);
 
@@ -100,6 +111,15 @@ TEST_CASE("Topic example: trajectories") {
     }
     CHECK(park.eval(park.duration()).position == 0.0f);
     static_assert(sizeof(park) < sizeof(kPark.as<float>()));
+
+    // The gantry's axes keep to one line and to their own limits
+    while (!lift.done()) {
+        const auto ref = lift.step(static_cast<float>(kTs));
+        CHECK(ref[0].position * 0.4f == doctest::Approx(ref[1].position * 0.3f).epsilon(1e-5));
+        CHECK(damp::abs(ref[1].velocity) <= 0.5f * 1.0001f);
+        CHECK(damp::abs(ref[2].velocity) <= 0.1f * 1.0001f);
+    }
+    CHECK(lift.eval(lift.duration())[2].position == 0.05f);
 
     // The axis reaches the speed asked for and no more than its limit
     for (int n = 0; n < 2000; ++n) {

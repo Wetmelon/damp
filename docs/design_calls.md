@@ -239,13 +239,36 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 
 ### Trajectories
 
-<!-- option-matrix: scurve -->
-| Option | `scurve` |
+<!-- option-matrix: trajectory -->
+| Option | `trajectory` |
 | --- | --- |
+| `StartBoundary` | ✓ |
+| `EndBoundary` | ✓ |
+| `Waypoints` | ✓ |
+| `VelocityLimit` | ✓ |
+| `AccelerationLimit` | ✓ |
+| `DecelerationLimit` | ✓ |
+| `JerkLimit` | ✓ |
 | `SnapLimit` | ✓ |
+| `Duration` ¹ | ✓ |
+| `Times` ¹ | ✓ |
+
+- ¹ At most one of `Duration` and `Times` per call.
 <!-- /option-matrix -->
 
-- The option is for the forms of one axis, `scurve(start, end, limits, opts...)` and `scurve(from, to, limits, opts...)`. With a `SnapLimit` the result is a `SnapLimitedResult`, and the ends have no acceleration.
+- Every argument is an option, and a `StartBoundary` and an `EndBoundary` are always needed. What else is given picks the move, and a set that no planner takes does not compile:
+
+| Given | Each end holds up to | Move |
+| --- | --- | --- |
+| `VelocityLimit`, `AccelerationLimit` | a velocity | trapezoidal |
+| and a `JerkLimit` | an acceleration | S-curve |
+| and a `SnapLimit` | a velocity | S-curve, smoothed |
+| `Duration` | five derivatives, the same at both ends | polynomial of order 1, 3, 5, 7, 9, or 11 |
+| `Waypoints`, `Times` | a velocity, or an acceleration too, the same at both ends | cubic or quintic spline |
+
+- A limit needs those below it, as one left out would be no limit. A `DecelerationLimit` goes with any of them.
+- An entry is a number for one axis, or a `ColVec` for several. A limit that is a number is then along the line, and one that is a `ColVec` holds each axis.
+- Under limits, a derivative left out at an end is 0. A `StartBoundary{ref}` of the state commanded last gives as many as the move holds.
 
 ### Nonlinear models
 
@@ -322,8 +345,7 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | [`design::serial_arm_pose`](../REFERENCE.md#robot-kinematics-motion-pack-opt-in) | `serial_arm_pose(chain, noise, opts...)` | `kinematics::SerialArmPoseFilter` | [kinematics/serial_arm_pose.hpp](../inc/damp/kinematics/serial_arm_pose.hpp) |
 | `design::serial_arm`, `arm_spherical_wrist`, `scara_arm` | `serial_arm(chain)`, `arm_spherical_wrist(links)`, `scara_arm(links)` | `kinematics::SerialArm` | [kinematics/serial_arm.hpp](../inc/damp/kinematics/serial_arm.hpp), [kinematics/scara.hpp](../inc/damp/kinematics/scara.hpp) |
 | `design::five_bar`, `rotary_delta`, `linear_delta`, `stewart`, `stewart_symmetric` | `fn(geometry)` | `kinematics::FiveBar`, `RotaryDelta`, `LinearDelta`, `StewartPlatform` | [kinematics/five_bar.hpp](../inc/damp/kinematics/five_bar.hpp), [kinematics/delta.hpp](../inc/damp/kinematics/delta.hpp), [kinematics/stewart.hpp](../inc/damp/kinematics/stewart.hpp) |
-| `design::trapezoidal`, `scurve` | `fn(start, end, limits)`, `fn(from, to, limits)`, `fn(starts, ends, limits)` (an array each, one entry per axis) | `trajectory::Trajectory`, `TrajectoryBank` | [trajectory/trapezoidal.hpp](../inc/damp/trajectory/trapezoidal.hpp), [trajectory/scurve.hpp](../inc/damp/trajectory/scurve.hpp) |
-| `design::min_jerk`, `min_accel`, `min_snap`, `cubic_spline`, `quintic_spline` | `min_jerk(from, to, duration)`, `cubic_spline(times, points)` | `trajectory::Trajectory` | [trajectory/polynomial.hpp](../inc/damp/trajectory/polynomial.hpp), [trajectory/spline.hpp](../inc/damp/trajectory/spline.hpp) |
+| `design::trajectory` | `trajectory(StartBoundary{…}, EndBoundary{…}, opts...)`, all options, in any order | `trajectory::Trajectory` | [trajectory/trajectory_design.hpp](../inc/damp/trajectory/trajectory_design.hpp) |
 | `design::cartesian_move`, `topp` | `cartesian_move<NGrid>(path, ik, length, path_limits, joint_limits)`, `topp<NGrid>(path, ik, length, joint_limits)` | `trajectory::Trajectory` | [trajectory/cartesian_move.hpp](../inc/damp/trajectory/cartesian_move.hpp), [trajectory/topp.hpp](../inc/damp/trajectory/topp.hpp) |
 | `design::input_shaper` | `input_shaper(mode, Ts, shaper)` | `trajectory::InputShaper`, its `Law` | [trajectory/input_shaper.hpp](../inc/damp/trajectory/input_shaper.hpp) |
 

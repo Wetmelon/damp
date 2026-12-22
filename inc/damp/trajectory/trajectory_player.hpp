@@ -7,7 +7,7 @@
 
 /**
  * @file trajectory_player.hpp
- * @brief Plays a planned move on a clock: `Trajectory` for one move, and `TrajectoryBank` for one per axis.
+ * @brief Plays a planned move on a clock: `Trajectory`.
  *
  * Every design of a move gives a result with `eval(t)`, a `duration`, and `success` (MotionProfile), so both
  * play any of them. What is particular to a design, such as a peak velocity, is on its result, `profile()`.
@@ -104,8 +104,9 @@ concept MotionProfile = damp::is_floating_point_v<damp::remove_cvref_t<decltype(
  *
  * @code
  * constexpr double kTs = 1e-3; // [s]
- * constexpr auto kMove = design::scurve(0.0, 0.2, trajectory::TrajectoryLimits{
- *     .max_velocity = 0.5, .max_acceleration = 2.0, .max_deceleration = 2.0, .max_jerk = 40.0});
+ * constexpr auto kMove = design::trajectory(
+ *     design::StartBoundary{0.0}, design::EndBoundary{0.2}, design::VelocityLimit{0.5}, design::AccelerationLimit{2.0}, design::JerkLimit{40.0}
+ * );
  *
  * static constinit Law<kMove, float> move; // a move that failed to plan does not compile
  *
@@ -116,17 +117,16 @@ concept MotionProfile = damp::is_floating_point_v<damp::remove_cvref_t<decltype(
  * or one that another replaces, is in RAM: `Trajectory move{plan};`. As a struct's member, its type is
  * `runtime_t<decltype(kMove), float>`, the same as `Law<kMove, float>::Dense`.
  *
- * To go somewhere else mid-move, plan from the state it commands now and hand the result to `set_profile`:
+ * To go somewhere else mid-move, plan from the state it commanded last and hand the result to `set_profile`:
  *
  * @code
  * static constinit trajectory::Trajectory move{kMove.as<float>()}; // in RAM, so another plan can replace it
  *
- * const trajectory::TrajectoryBoundary<float> now{.position = ref.position, .velocity = ref.velocity, .acceleration = ref.acceleration};
- * const bool taken = move.set_profile(design::scurve(now, {.position = goal}, limits)); // false: the old move plays on
+ * const bool taken = move.set_profile(design::trajectory(design::StartBoundary{ref}, design::EndBoundary{goal}, kSpeed, kAccel, kJerk)); // false: the old move plays on
  * @endcode
  *
- * design::scurve takes the acceleration too, so nothing steps, on whatever tick the goal comes.
- * design::trapezoidal takes the position and the velocity, and its acceleration steps as on any of its moves.
+ * The new move is of the same type as the old one, whose limits were of the same kinds. Under a JerkLimit nothing steps, on
+ * whatever tick the goal comes, and without one the acceleration steps as on any trapezoidal move.
  *
  * @tparam Profile The planned move's type, deduced from it (see MotionProfile)
  * @tparam Plan    Where the plan lives: a member, the default, or a constant of a `constexpr` plan's Law<kRes, T>
@@ -145,7 +145,7 @@ public:
         requires(!Plan::constant)
     = default;
 
-    /** @brief Constructs a player from a planned move, `design::scurve(...).as<T>()`, its clock at 0. */
+    /** @brief Constructs a player from a planned move, `design::trajectory(...).as<T>()`, its clock at 0. */
     constexpr explicit Trajectory(const Profile& profile)
         requires(!Plan::constant)
         : Clock(profile.duration), plan_(profile) {
@@ -203,122 +203,6 @@ private:
 /** @brief `Trajectory traj{profile}` deduces the profile type. */
 template<typename Profile>
 Trajectory(const Profile&) -> Trajectory<Profile>;
-
-/**
- * @ingroup trajectory
- * @brief Plays one planned move per axis, each slowed to the slowest, so that every axis starts and finishes together.
- *
- * Each axis is planned independently (its own minimum-time profile). The bank
- * takes the synchronized duration `T_sync = max_i duration_i` and time-scales
- * every axis to it: axis `i` is evaluated at internal time `t·kᵢ` with
- * `kᵢ = duration_i / T_sync ≤ 1`, and its derivatives are scaled accordingly
- * (velocity ·kᵢ, acceleration ·kᵢ², jerk ·kᵢ³). Time-scaling preserves each path's
- * shape and can only *shrink* velocity/acceleration/jerk, so per-axis limits stay
- * satisfied; the slowest axis runs at its native min-time (kᵢ = 1) and the rest are
- * slowed to land together at `t = T_sync`.
- *
- * Works with any per-axis runtime that exposes `eval(t)`, `duration()` and
- * `valid()` — a @ref Trajectory over any profile family (homogeneous
- * across the bank). Two plans' `Law<kRes, T>` are two types, so a bank of Laws
- * plays one plan on every axis, as on a gantry's two motors.
- *
- * @note Time-scaling scales the velocities at the *ends* too, to `Vi·kᵢ` and `Vf·kᵢ`, and the accelerations there by
- *       `kᵢ²`. So a bank of moves planned one by one is for moves from rest to rest: an axis that is moving when the
- *       bank takes its move steps in velocity on the first tick, all but the slowest. For axes that move, plan them
- *       together, `design::scurve(starts, targets, limits)` or `design::trapezoidal`: every move then has one duration and keeps its ends. A
- *       Trajectory plays that group, and so does a bank of its `axes`, each at a scale of 1.
- *
- * @tparam NAxes          Number of axes
- * @tparam AxisTrajectory Per-axis runtime type (e.g. Trajectory<Profile>)
- */
-template<size_t NAxes, typename AxisTrajectory>
-class TrajectoryBank : public detail::MoveClock<decltype(AxisTrajectory{}.duration())> {
-public:
-    using value_type = decltype(AxisTrajectory{}.duration());
-    using State = TrajectoryState<value_type>;
-    using StateArray = damp::array<State, NAxes>;
-
-    constexpr TrajectoryBank() = default;
-
-    /** @brief Constructs a bank from one trajectory per axis, each planned on its own. */
-    constexpr explicit TrajectoryBank(const damp::array<AxisTrajectory, NAxes>& axes) : axes_(axes) { sync(); }
-
-    /** @brief Replaces every axis's move and rewinds the clock: false, with nothing changed, where one is not valid(). */
-    [[nodiscard]] constexpr bool set_axes(const damp::array<AxisTrajectory, NAxes>& axes) {
-        for (size_t i = 0; i < NAxes; ++i) {
-            if (!axes[i].valid()) {
-                return false;
-            }
-        }
-        axes_ = axes;
-        sync();
-        return true;
-    }
-
-    /**
-     * @brief Replace one axis and rewind the clock (re-synchronizes the bank). Refused (false,
-     *        nothing changed) where @p traj is not valid() or there is no axis @p i.
-     */
-    [[nodiscard]] constexpr bool set_axis(size_t i, const AxisTrajectory& traj) {
-        if (i >= NAxes || !traj.valid()) {
-            return false;
-        }
-        axes_[i] = traj;
-        sync();
-        return true;
-    }
-
-    /** @brief Returns every axis's state at the common time t, from 0 to duration(). */
-    [[nodiscard]] constexpr StateArray eval(value_type t) const {
-        StateArray out{};
-        for (size_t i = 0; i < NAxes; ++i) {
-            const value_type k = scale_[i];
-            // At the end, the axis's own end: t·k may round to just short of it, where the axis still decelerates.
-            State s = axes_[i].eval((t >= this->duration()) ? axes_[i].duration() : (t * k));
-            s.velocity *= k;
-            s.acceleration *= k * k;
-            s.jerk *= k * k * k;
-            out[i] = s;
-        }
-        return out;
-    }
-
-    /**
-     * @brief Advances the common clock by dt and returns every axis's state.
-     *
-     * The clock stops at duration (T_sync): past the end, `step` keeps returning the
-     * final states and `time()` stays exactly `duration()` (no drift on long runs).
-     * @param dt Sample period [s]. Non-positive or non-finite values leave the clock unchanged.
-     */
-    constexpr StateArray step(value_type dt) { return eval(this->advance(dt)); }
-
-    /** @brief Returns true when every axis is valid(). */
-    [[nodiscard]] constexpr bool valid() const { return valid_; }
-    /** @brief Returns how much slower than its own plan axis i runs, ≤ 1. */
-    [[nodiscard]] constexpr value_type scale(size_t i) const { return scale_[i]; }
-    /** @brief Returns the trajectory of axis i. */
-    [[nodiscard]] constexpr const AxisTrajectory& axis(size_t i) const { return axes_[i]; }
-
-private:
-    /** @brief Scale the axes to the slowest, and rewind the clock. */
-    constexpr void sync() {
-        valid_ = (NAxes > 0);
-        value_type longest{0};
-        for (size_t i = 0; i < NAxes; ++i) {
-            valid_ = valid_ && axes_[i].valid();
-            longest = damp::max(longest, axes_[i].duration());
-        }
-        for (size_t i = 0; i < NAxes; ++i) {
-            // The slowest is not divided: fast-math may multiply by a rounded 1/longest, and its end velocity would be off by that.
-            scale_[i] = (axes_[i].duration() < longest) ? (axes_[i].duration() / longest) : value_type{1};
-        }
-        this->restart(longest);
-    }
-
-    damp::array<AxisTrajectory, NAxes> axes_{};
-    damp::array<value_type, NAxes>     scale_{};
-    bool                               valid_{false};
-};
 
 } // namespace damp::trajectory
 

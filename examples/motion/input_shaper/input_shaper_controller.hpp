@@ -17,7 +17,7 @@
 
 #include "damp/control.hpp"
 #include "damp/trajectory/input_shaper.hpp"
-#include "damp/trajectory/scurve.hpp"
+#include "damp/trajectory/trajectory_design.hpp"
 #include "damp/trajectory/trajectory_player.hpp"
 
 namespace damp::examples_input_shaper {
@@ -28,7 +28,9 @@ inline constexpr double kCable = 5.0;    // [m], from the trolley to the load, a
 inline constexpr double kDamping = 0.01; // the swing's damping ratio
 
 // The trolley's limits
-inline constexpr trajectory::TrajectoryLimits kTrolley{.max_velocity = 1.0, .max_acceleration = 0.5, .max_deceleration = 0.5, .max_jerk = 2.0};
+inline constexpr design::VelocityLimit     kSpeed{1.0}; // [m/s]
+inline constexpr design::AccelerationLimit kAccel{0.5}; // [m/s²]
+inline constexpr design::JerkLimit         kJerk{2.0};  // [m/s³]
 
 /** @brief Returns the frequency a load on a cable this long [m] swings at [Hz]. */
 [[nodiscard]] constexpr double swing_frequency(double cable) { return damp::sqrt(kGravity / cable) / (2.0 * numbers::pi_v<double>); }
@@ -43,8 +45,7 @@ struct TrolleyCommand {
 
     /** @brief Goes to a position [m], on any tick, from the state the move has: false, the old move playing on, if it cannot be planned. */
     [[nodiscard]] constexpr bool go_to(float position) {
-        const auto now = move.eval(move.time());
-        return move.set_profile(design::scurve({now.position, now.velocity, now.acceleration}, {position}, kTrolley.as<float>()));
+        return move.set_profile(design::trajectory(design::StartBoundary{move.eval(move.time())}, design::EndBoundary{position}, kSpeed, kAccel, kJerk));
     }
 
     /** @brief One tick: the speed for the drive [m/s]. */

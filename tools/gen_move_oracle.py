@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Generate tests/move_oracle_cases.hpp: the least times of Ruckig for moves from one position, velocity,
-and acceleration to another, and the times that it brings several axes in together, which design::scurve is
+and acceleration to another, and the times that it brings several axes in together, which design::trajectory is
 compared with.
 
 Run by hand (py -3 tools/gen_move_oracle.py on Windows, after py -3 -m pip install ruckig); the header
 is committed and make never calls Python. The seed is fixed.
 
-Ruckig's acceleration limits go by direction, and design::scurve's by whether the speed grows or falls.
+Ruckig's acceleration limits go by direction, and design::trajectory's by whether the speed grows or falls.
 They mean the same where the two limits are equal, as they are in every case here.
 """
 import importlib.metadata

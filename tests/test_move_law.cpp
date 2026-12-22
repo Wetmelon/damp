@@ -14,6 +14,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "moves.hpp"
 #include "ulps.hpp"
 
 using namespace damp;
@@ -31,15 +32,15 @@ template<typename T>
 constexpr TrajectoryLimits kAxis{.max_velocity = 0.5, .max_acceleration = 2.0, .max_deceleration = 3.0, .max_jerk = 40.0};
 
 // One plan of every planner
-constexpr auto kTrapezoid = design::trapezoidal(0.1, 0.4, kAxis);
-constexpr auto kScurve = design::scurve({.position = 0.1, .velocity = 0.2}, {.position = -0.3}, kAxis);
-constexpr auto kJerk = design::min_jerk(0.1, 0.6, 0.9);
-constexpr auto kSnap = design::min_snap(0.1, 0.6, 0.9);
+constexpr auto kTrapezoid = test::trapezoidal(0.1, 0.4, kAxis);
+constexpr auto kScurve = test::scurve({.position = 0.1, .velocity = 0.2}, {.position = -0.3}, kAxis);
+constexpr auto kJerk = test::min_jerk(0.1, 0.6, 0.9);
+constexpr auto kSnap = test::min_snap(0.1, 0.6, 0.9);
 
 constexpr damp::array kTimes{0.2, 0.5, 0.9, 1.2}; // a clock that does not start at 0
 constexpr damp::array kPoints{0.0, 0.4, 0.1, 0.3};
-constexpr auto        kCubic = design::cubic_spline(kTimes, kPoints);
-constexpr auto        kQuintic = design::quintic_spline(kTimes, kPoints);
+constexpr auto        kCubic = test::cubic_spline(kTimes, kPoints);
+constexpr auto        kQuintic = test::quintic_spline(kTimes, kPoints);
 
 constexpr kinematics::FiveBar kBar{design::five_bar(kinematics::FiveBarGeometry{.base_separation = 0.1, .proximal = 0.2, .distal = 0.3})};
 constexpr LinearPath          kLine{Vec2<double>{-0.1, 0.30}, Vec2<double>{0.1, 0.35}};
@@ -51,7 +52,7 @@ constexpr TrajectoryLimits kMotor{.max_velocity = 4.0, .max_acceleration = 40.0,
 constexpr auto kFastest = design::topp<16>(kLine, motors_at, kLine.length(), damp::array{kMotor, kMotor});
 constexpr auto kSmooth = design::cartesian_move<16>(kLine, motors_at, kLine.length(), kAxis, damp::array{kMotor, kMotor});
 
-constexpr auto kCam = design::cam_profile(design::periodic_cubic_spline(damp::array{0.0, 0.25, 0.5, 0.75, 1.0}, damp::array{0.0, 0.5, 1.0, 0.5, 0.0}));
+constexpr auto kCam = design::cam_profile(design::periodic_spline<3>(damp::array{0.0, 0.25, 0.5, 0.75, 1.0}, damp::array{0.0, 0.5, 1.0, 0.5, 0.0}));
 
 /// A state as its four numbers, or a joint's.
 template<typename T>
@@ -128,7 +129,7 @@ void check_move(T ulps = T{32}) {
     CHECK(tunable.time() == T{0});
 }
 
-constexpr auto kPastLimit = design::scurve({.position = 0.0}, {.position = 1.0, .velocity = 2.0}, kAxis);
+constexpr auto kPastLimit = test::scurve({.position = 0.0}, {.position = 1.0, .velocity = 2.0}, kAxis);
 static_assert(!kPastLimit.success);
 
 } // namespace
@@ -164,22 +165,6 @@ TEST_SUITE("Move Law") {
         }();
         static_assert(end[0].position == static_cast<float>(kFastest.joints.position[15][0]));
         CHECK_FALSE(Axis{}.approach.valid()); // planned later
-    }
-
-    TEST_CASE_TEMPLATE("a bank plays one plan's Law on two axes", T, float, double) {
-        using Axis = Law<kJerk, T>;
-        static constinit TrajectoryBank<2, Axis> bank{damp::array<Axis, 2>{}};
-        static_assert(sizeof(bank) < sizeof(TrajectoryBank<2, typename Axis::Dense>));
-        const Trajectory alone{damp::as<T>(kJerk)};
-        REQUIRE(bank.valid());
-        CHECK(bank.duration() == alone.duration());
-        const T    dt = at_run_time(T(0.4));
-        const auto s = bank.step(dt);
-        const T    size = T{4};
-        CHECK(test::within_ulps(s[0].position, alone.eval(dt).position, T{32}, size));
-        CHECK(test::within_ulps(s[1].velocity, alone.eval(dt).velocity, T{32}, size));
-        CHECK(bank.set_axis(1, Axis{}));
-        CHECK(bank.time() == T{0});
     }
 
     TEST_CASE_TEMPLATE("the Law of a cam follows as the follower that holds its table", T, float, double) {

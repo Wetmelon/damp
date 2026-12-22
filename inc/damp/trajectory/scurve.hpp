@@ -7,7 +7,7 @@
 
 /**
  * @file scurve.hpp
- * @brief Designs an S-curve move, `design::scurve`: the least time under velocity, acceleration, and jerk limits.
+ * @brief Plans an S-curve for design::trajectory, the least time under velocity, acceleration, and jerk limits, and the snap-limited move that smooths one.
  *
  * The acceleration ramps where a trapezoidal move's steps, so the drive's torque does not step either.
  */
@@ -174,7 +174,7 @@ struct ScurveProblem {
 /** @brief The move between two states, or why there is none to plan. */
 template<typename T>
 [[nodiscard]] constexpr ScurveProblem<T>
-scurve_problem(const trajectory::TrajectoryBoundary<T>& start, const trajectory::TrajectoryBoundary<T>& end, const trajectory::TrajectoryLimits<T>& limits) {
+scurve_problem(const MoveEnd<T>& start, const MoveEnd<T>& end, const trajectory::TrajectoryLimits<T>& limits) {
     ScurveProblem<T> problem{};
     const T          h = end.position - start.position;
     if (!limits.valid_jerk_limited() || !holds_boundary<3>(start) || !holds_boundary<3>(end) || !damp::isfinite(h)) {
@@ -199,7 +199,7 @@ scurve_problem(const trajectory::TrajectoryBoundary<T>& start, const trajectory:
 
 /** @brief A move between two states that is not planned yet. */
 template<typename T>
-[[nodiscard]] constexpr ScurveResult<T> unplanned_scurve(const trajectory::TrajectoryBoundary<T>& start, const trajectory::TrajectoryBoundary<T>& end) {
+[[nodiscard]] constexpr ScurveResult<T> unplanned_scurve(const MoveEnd<T>& start, const MoveEnd<T>& end) {
     ScurveResult<T> prof{};
     prof.start_position = start.position;
     prof.start_velocity = start.velocity;
@@ -243,64 +243,17 @@ template<typename T>
     return ok;
 }
 
-} // namespace detail
 
 /**
- * @brief Designs the move between two states, each a position, a velocity, and an acceleration.
+ * @brief The least-time move between two states, each a position, a velocity, and an acceleration, under a jerk limit
  *
- * Plans an S-curve move, whose acceleration ramps at a jerk limit, to arrive in the least time without
- * exciting the machine as a trapezoidal move does.
- *
- * @code
- * constexpr trajectory::TrajectoryLimits kLimits{.max_velocity = 0.5, .max_acceleration = 2.0, .max_deceleration = 2.0, .max_jerk = 40.0};
- * constexpr auto kMove = design::scurve(0.0, 0.2, kLimits); // rest to rest
- *
- * static constinit trajectory::Trajectory move{kMove.as<float>()};
- * const auto ref = move.step(dt); // each tick
- * @endcode
- *
- * An end that moves gives its velocity: `design::scurve({.position = 0.2, .velocity = 1.0}, {.position = 0.5}, kLimits)`.
- * One that speeds up or slows down gives its acceleration too. As the jerk limit grows, the move becomes design::trapezoidal's.
- *
- * @par A new target while the axis moves
- * Plan from the state the axis is commanded to now, on the tick the target comes, and hand the move to the player:
- *
- * @code
- * const trajectory::TrajectoryBoundary<float> now{.position = ref.position, .velocity = ref.velocity, .acceleration = ref.acceleration};
- * if (!move.set_profile(design::scurve(now, target, kLimits.as<float>()))) {
- *     // refused: the old move plays on
- * }
- * @endcode
- *
- * The position, the velocity, and the acceleration go on without a step, whatever the target is. Plan when the target
- * changes, not on every tick: at a moving target, a move planned again on its way there may miss the distance by its
- * rounding, and have to back up and come again. A move that ends with a velocity or an acceleration needs its next target
- * by its last tick, as the player holds that last state. A start past max_velocity by rounding alone, as in a cruise, is at it. A `SnapLimit` ramps the jerk, which otherwise steps, for a machine that its steps excite. Several axes that are to finish together are planned in one call,
- * from an array of starts, one of targets, and one of limits.
- *
- * In float on a Cortex-M4F a plan takes about 6,000 cycles, and 9,200 at most in tests, 35 and 55 µs at 168 MHz: an
- * estimate, from the instructions that it runs. The tick that plans pays for it, once for each axis. Where that is too
- * long for the tick, plan in a slower task from the state that the axis will be commanded to some ticks from now, and
- * hand the move over once those ticks have run:
- *
- * @code
- * const auto then = move.eval(move.time() + (kAhead * dt)); // in the slower task, for `start`
- * @endcode
- *
- * @tparam T      Scalar type
- * @param start   Start position, velocity, and acceleration, each 0 where left out; one past a limit comes back under it first, as fast as the others let it
- * @param end     Target position, velocity, and acceleration, inside the limits
- * @param limits  The axis's limits, all four
- * @return The planned move, a @ref ScurveResult for a Trajectory to play.
- *
- * @par Errors
+ * What the design refuses:
  * - `invalid_parameter`: limits that are not valid_jerk_limited(), an input that is not finite, a jerk at an end, or a
  *   target that the axis cannot both reach and leave inside its limits. Those have a velocity v past max_velocity, or an
  *   acceleration a that is past the limit there, that takes |v| + a²/(2·max_jerk) past max_velocity, or whose square is
  *   more than 2·max_jerk·|v| over the square of the lower of max_acceleration and max_deceleration, which holds at a stop.
  * - `not_converged`: the phases, integrated, end too far from the target.
  *
- * @par Algorithm
  * The move ramps to a peak velocity, cruises there where the peak is ±max_velocity, and ramps to the target velocity.
  * Each phase has a constant jerk, and is integrated exactly. A ramp has three: the acceleration rises, holds its limit,
  * and falls. That limit is max_deceleration while the speed falls and max_acceleration while it grows. A ramp that
@@ -330,9 +283,9 @@ template<typename T>
  */
 template<typename T = double>
 [[nodiscard]] constexpr ScurveResult<T> scurve(
-    const trajectory::TrajectoryBoundary<T>& start,
-    const trajectory::TrajectoryBoundary<T>& end,
-    const trajectory::TrajectoryLimits<T>&   limits
+    const MoveEnd<T>&                      start,
+    const MoveEnd<T>&                      end,
+    const trajectory::TrajectoryLimits<T>& limits
 ) {
     ScurveResult<T> prof = detail::unplanned_scurve(start, end);
     const auto      problem = detail::scurve_problem(start, end, limits);
@@ -346,40 +299,16 @@ template<typename T = double>
 }
 
 /**
- * @brief Designs the move from rest at one position to rest at another.
- * @param from    Start position
- * @param to      Target position
- * @param limits  The axis's limits, all four
- */
-template<typename T = double>
-[[nodiscard]] constexpr ScurveResult<T> scurve(T from, T to, const trajectory::TrajectoryLimits<T>& limits) {
-    return scurve<T>({.position = from}, {.position = to}, limits);
-}
-
-/**
- * @brief Designs the moves of several axes between two states each, all of one duration.
+ * @brief The moves of several axes between two states each, all of one duration
  *
  * It takes the first time that every axis can take, and plans each move for that time: every axis starts and ends in
  * exactly the position, velocity, and acceleration given, inside its own limits. A target at rest can take any longer
  * time, so the axes then arrive in the slowest one's least time.
  *
- * @code
- * trajectory::Trajectory move{design::scurve(damp::array{now_x, now_y}, damp::array{to_x, to_y}, damp::array{kX, kY})};
- * const auto ref = move.step(dt); // each tick: ref[0] and ref[1]
- * @endcode
- *
  * One Trajectory plays the group, and `set_profile` hands it another on any tick, planned from the states commanded then.
  * The moves are also in `axes`, one ScurveResult each. An axis that has to wait for a slower one is planned a second time,
  * for the time they share, which costs two to three times its first plan.
  *
- * @tparam NAxes  Number of axes
- * @tparam T      Scalar type
- * @param starts  Each axis's start position, velocity, and acceleration
- * @param targets Each axis's target position, velocity, and acceleration, inside its limits
- * @param limits  Each axis's limits, all four
- * @return The planned moves, a @ref MoveGroupResult for a Trajectory to play.
- *
- * @par Algorithm
  * For several axes, each is planned in its least time first, and the longest is the first candidate. An axis whose
  * velocity or acceleration at its target is not 0 may have times past its least one that no move takes. Where the
  * candidate is one of those, the first time after them is the next candidate, and the axes are asked again, a bounded
@@ -392,9 +321,9 @@ template<typename T = double>
 template<size_t NAxes, typename T>
     requires(NAxes > 0)
 [[nodiscard]] constexpr MoveGroupResult<NAxes, ScurveResult<T>> scurve(
-    const damp::array<trajectory::TrajectoryBoundary<T>, NAxes>& starts,
-    const damp::array<trajectory::TrajectoryBoundary<T>, NAxes>& targets,
-    const damp::array<trajectory::TrajectoryLimits<T>, NAxes>&   limits
+    const damp::array<MoveEnd<T>, NAxes>&                      starts,
+    const damp::array<MoveEnd<T>, NAxes>&                      targets,
+    const damp::array<trajectory::TrajectoryLimits<T>, NAxes>& limits
 ) {
     damp::array<ScurveResult<T>, NAxes>          axes{};
     damp::array<detail::ScurveProblem<T>, NAxes> problems{};
@@ -408,20 +337,7 @@ template<size_t NAxes, typename T>
     });
 }
 
-/**
- * @brief Limits the snap of an S-curve, the rate of its jerk, which otherwise steps.
- *
- * An option of design::scurve, for a stage or a gantry whose structure the steps of the jerk excite. The move takes longer
- * for it, by about the time that the jerk takes to come up, `max_jerk / max_snap`.
- *
- * @tparam T Scalar type, which the design converts to the move's
- */
-template<typename T = double>
-struct SnapLimit {
-    using option_kind = kind::SnapLimit; ///< Design option kind
-
-    T max_snap{0}; ///< Greatest |snap| [LU/s⁴], finite and > 0
-};
+} // namespace detail
 
 /** @brief Holds one phase of a snap-limited S-curve, of constant snap, with the state at its start. */
 template<typename T = double>
@@ -506,9 +422,6 @@ struct [[nodiscard]] SnapLimitedResult {
 
 namespace detail {
 
-/** @brief The options design::scurve takes. */
-using scurve_options = option_set<kind::SnapLimit>;
-
 /** @brief Whether the phases of @p prof end at its target at rest, and keep the limits at each phase's start, to rounding. */
 template<typename T>
 [[nodiscard]] constexpr bool holds_average(const SnapLimitedResult<T>& prof, const damp::optional<TrajectoryState<T>>& at_end, const trajectory::TrajectoryLimits<T>& limits, T max_snap) {
@@ -534,56 +447,25 @@ template<typename T>
     return ok;
 }
 
-} // namespace detail
-
 /**
- * @brief Designs a snap-limited move between two states, each a position and a velocity.
+ * @brief The snap-limited move between two states, each a position and a velocity, of design::trajectory with a SnapLimit
  *
- * With a `SnapLimit` the jerk ramps instead of stepping. The move is an S-curve averaged over a short window, planned so that
- * the average starts and ends in exactly the states given.
+ * The move is an S-curve averaged over a short window, planned so that the average starts and ends in exactly the states
+ * given. It takes no longer than about 5 % over the usual 15-phase snap-limited profile from rest to rest, and as long on a move
+ * that comes to max_velocity and to the acceleration limit. It is `invalid_parameter` with an acceleration at an end, or with a
+ * @p max_snap that is not finite and positive.
  *
- * @code
- * constexpr auto kMove = design::scurve(0.0, 0.2, kLimits, design::SnapLimit{.max_snap = 5000.0});
- * static constinit trajectory::Trajectory move{kMove.as<float>()};
- * @endcode
- *
- * Its ends have no acceleration, so it takes a new target only from a steady speed or from rest. Its result is
- * larger than an S-curve's, up to 15 phases of 7 numbers each, and `Law<kMove, float>` keeps them in flash.
- *
- * @tparam T      Scalar type
- * @param start   Start position and velocity
- * @param end     Target position and velocity, |velocity| ≤ max_velocity
- * @param limits  The axis's limits, all four
- * @param option  The first option
- * @param more    The others, in any order, at most one of each kind
- * @return The planned move, a @ref SnapLimitedResult for a Trajectory to play.
- *
- * @par Options
- * - `SnapLimit`: the move takes no longer than about 5 % over the usual 15-phase snap-limited profile from rest to rest, and as long on a move that comes to `max_velocity` and to the acceleration limit.
- *
- * @par Errors
- * - `invalid_parameter`: with a `SnapLimit`, an acceleration at an end, or a `max_snap` that is not finite and positive.
- *
- * @par Algorithm
- * With a `SnapLimit`, the average of an S-curve over a window T has the S-curve's limits, and a snap of at most J/T, or 2J/T where the S-curve has
+ * The average of an S-curve over a window T has the S-curve's limits, and a snap of at most J/T, or 2J/T where the S-curve has
  * jerks of both signs J within T. A constant speed passes the average with a delay of T/2, so the S-curve starts
  * v·T/2 past the start and ends as much before the target. Its jerk J may be below `max_jerk`: a lower one makes the S-curve
  * longer and the window shorter. The best is found from closed forms for moves from rest to rest and a search of a fixed
- * number of steps, 17 to 34 S-curves in all, and twice that where the next rule holds. Where the axis passes through a stop and its acceleration limits differ, the average would mix them, and
- * the move keeps the lower one throughout.
+ * number of steps, 17 to 34 S-curves in all, and twice that where the next rule holds. Where the axis passes through a stop and
+ * its acceleration limits differ, the average would mix them, and the move keeps the lower one throughout.
  *
  * @see "FIR filters for online trajectory planning with time- and frequency-domain specifications" (Biagiotti & Melchiorri, 2012), the average of an S-curve as a snap-limited move
  */
-template<typename T = double, typename Option, typename... More>
-[[nodiscard]] constexpr auto scurve(
-    const trajectory::TrajectoryBoundary<T>& start,
-    const trajectory::TrajectoryBoundary<T>& end,
-    const trajectory::TrajectoryLimits<T>&   limits,
-    const Option&                            option,
-    const More&... more
-) {
-    detail::scurve_options::check<Option, More...>();
-    const T              max_snap = static_cast<T>(detail::option<kind::SnapLimit>(SnapLimit<T>{}, option, more...).max_snap);
+template<typename T>
+[[nodiscard]] constexpr SnapLimitedResult<T> snap_limited(const MoveEnd<T>& start, const MoveEnd<T>& end, const trajectory::TrajectoryLimits<T>& limits, T max_snap) {
     SnapLimitedResult<T> prof{};
     prof.start_position = start.position;
     prof.start_velocity = start.velocity;
@@ -627,17 +509,6 @@ template<typename T = double, typename Option, typename... More>
     return prof;
 }
 
-/**
- * @brief Designs a snap-limited move from rest at one position to rest at another.
- * @param from    Start position
- * @param to      Target position
- * @param limits  The axis's limits, all four
- * @param option  The first option
- * @param more    The others, in any order, at most one of each kind
- */
-template<typename T = double, typename Option, typename... More>
-[[nodiscard]] constexpr auto scurve(T from, T to, const trajectory::TrajectoryLimits<T>& limits, const Option& option, const More&... more) {
-    return scurve<T>(trajectory::TrajectoryBoundary<T>{.position = from}, trajectory::TrajectoryBoundary<T>{.position = to}, limits, option, more...);
-}
+} // namespace detail
 
 } // namespace damp::design

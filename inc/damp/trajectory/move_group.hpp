@@ -7,7 +7,7 @@
 
 /**
  * @file move_group.hpp
- * @brief Holds the moves of several axes that finish together, which design::scurve and design::trapezoidal plan from an array of starts, one of targets, and one of limits.
+ * @brief Holds the moves of several axes that start and finish together, which design::trajectory plans.
  */
 
 #include "damp/backend.hpp"
@@ -19,12 +19,12 @@
 namespace damp::design {
 
 /**
- * @brief Holds the moves of several axes that finish together, for one Trajectory to play.
+ * @brief Holds the moves of several axes that start and finish together, for one Trajectory to play.
  *
  * Every axis has the same duration, that of the group. A group that failed holds each axis at its start.
  *
  * @tparam NAxes   Number of axes
- * @tparam Profile One axis's move: a ScurveResult or a TrapezoidalResult
+ * @tparam Profile One axis's move: a TrapezoidalResult, a ScurveResult, a SnapLimitedResult, a PolyTrajectoryResult, or a SplineResult
  */
 template<size_t NAxes, typename Profile>
 struct [[nodiscard]] MoveGroupResult {
@@ -38,6 +38,13 @@ struct [[nodiscard]] MoveGroupResult {
 
     /** @brief Returns true when the design succeeded. */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /** @brief Returns the time of the first knot, where a spline of several axes starts. */
+    [[nodiscard]] constexpr value_type start_time() const
+        requires requires(const Profile& p) { p.start_time(); }
+    {
+        return axes[0].start_time();
+    }
 
     /** @brief Returns every axis's state at time t, as its own move's eval does. */
     [[nodiscard]] constexpr damp::array<TrajectoryState<value_type>, NAxes> eval(value_type t) const {

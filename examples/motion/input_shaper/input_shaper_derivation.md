@@ -14,7 +14,7 @@ A cable of $`L = 5\,\mathrm{m}`$ gives $`f = \omega/2\pi = 0.223\,\mathrm{Hz}`$,
 
 ## The command
 
-`design::scurve` plans the move, and the shaper filters its speed, which is what a crane's drive takes. The impulses add up to 1, so the shaped speed covers the same distance. A speed is 0 at rest, so the shaper starts empty. A drive that takes a position would shape the position instead, after a `reset(position)`.
+`design::trajectory` plans the move, an S-curve, and the shaper filters its speed, which is what a crane's drive takes. The impulses add up to 1, so the shaped speed covers the same distance. A speed is 0 at rest, so the shaper starts empty. A drive that takes a position would shape the position instead, after a `reset(position)`.
 
 A new target on any tick plans again from the state the move has. The shaper runs on through it.
 

@@ -5,7 +5,7 @@
 
 /**
  * @file test_trapezoid_group.cpp
- * @brief design::trapezoidal for several axes: they finish together, each from its own velocity to its target's, inside its limits (#684)
+ * @brief Trapezoidal moves of several axes that move: they finish together, each from its own velocity to its target's, inside its limits (#684)
  */
 
 #include <algorithm>
@@ -20,6 +20,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "moves.hpp"
 #include "nonfinite.hpp"
 
 using namespace damp;
@@ -43,17 +44,17 @@ struct Random {
 
 template<size_t N, typename T>
 struct Axes {
-    damp::array<TrajectoryBoundary<T>, N> start{};
-    damp::array<TrajectoryBoundary<T>, N> end{};
-    damp::array<TrajectoryLimits<T>, N>   limits{};
+    damp::array<design::detail::MoveEnd<T>, N> start{};
+    damp::array<design::detail::MoveEnd<T>, N> end{};
+    damp::array<TrajectoryLimits<T>, N>        limits{};
 
-    auto plan() const { return design::trapezoidal(start, end, limits); }
+    auto plan() const { return test::trapezoidal(start, end, limits); }
 
     /// The longest of the axes' own least times.
     T longest() const {
         T time{0};
         for (size_t i = 0; i < N; ++i) {
-            const auto p = design::trapezoidal(start[i], end[i], limits[i]);
+            const auto p = test::trapezoidal(start[i], end[i], limits[i]);
             REQUIRE(p.success);
             time = damp::max(time, p.duration);
         }
@@ -211,22 +212,22 @@ TEST_SUITE("trapezoid group") {
     }
 
     TEST_CASE_TEMPLATE("targets that change on any tick move no axis with a step", T, float, double) {
-        Random                                    rnd{};
-        const T                                   dt = T(1e-3);
-        const T                                   slack = T(1) + (damp::is_same_v<T, float> ? T(1e-3) : T(1e-9));
-        const damp::array<TrajectoryLimits<T>, 3> limits{{{T(1), T(6), T(4)}, {T(0.5), T(2), T(2)}, {T(2), T(9), T(12)}}};
-        damp::array<TrajectoryBoundary<T>, 3>     now{};
-        Trajectory                                move{design::trapezoidal(now, damp::array<TrajectoryBoundary<T>, 3>{{{T(0.1)}, {T(-0.1)}, {T(0)}}}, limits)};
-        auto                                      ref = move.eval(T(0));
+        Random                                     rnd{};
+        const T                                    dt = T(1e-3);
+        const T                                    slack = T(1) + (damp::is_same_v<T, float> ? T(1e-3) : T(1e-9));
+        const damp::array<TrajectoryLimits<T>, 3>  limits{{{T(1), T(6), T(4)}, {T(0.5), T(2), T(2)}, {T(2), T(9), T(12)}}};
+        damp::array<design::detail::MoveEnd<T>, 3> now{};
+        Trajectory                                 move{test::trapezoidal(now, damp::array<design::detail::MoveEnd<T>, 3>{{{T(0.1)}, {T(-0.1)}, {T(0)}}}, limits)};
+        auto                                       ref = move.eval(T(0));
         for (int k = 0; k < 6000; ++k) {
             CAPTURE(k);
             if (k < 2000 || k % 40 == 0) { // every tick, and then while each move is under way
-                damp::array<TrajectoryBoundary<T>, 3> to{};
+                damp::array<design::detail::MoveEnd<T>, 3> to{};
                 for (size_t i = 0; i < 3; ++i) {
                     now[i] = {.position = ref[i].position, .velocity = ref[i].velocity};
                     to[i] = {.position = T(rnd(-0.3, 0.3)), .velocity = (k % 3 > 0) ? T(rnd(-0.4, 0.4)) : T(0)};
                 }
-                REQUIRE(move.set_profile(design::trapezoidal(now, to, limits)));
+                REQUIRE(move.set_profile(test::trapezoidal(now, to, limits)));
             }
             const auto next = move.step(dt);
             for (size_t i = 0; i < 3; ++i) {
@@ -237,26 +238,6 @@ TEST_SUITE("trapezoid group") {
             }
             ref = next;
         }
-    }
-
-    TEST_CASE_TEMPLATE("a bank plays the group's moves at their own pace, and axes that are there wait", T, float, double) {
-        const TrajectoryLimits<T> lim{T(0.5), T(2), T(2)};
-        const Axes<3, T>          axes{{{{T(0), T(0.3)}, {T(0), T(0.3)}, {T(7)}}}, {{{T(1)}, {T(0.2)}, {T(7)}}}, {{lim, lim, lim}}};
-        const auto                p = axes.plan();
-        check_group(p, axes);
-        using Axis = Trajectory<design::TrapezoidalResult<T>>;
-        const TrajectoryBank<3, Axis> bank{damp::array{Axis{p.axes[0]}, Axis{p.axes[1]}, Axis{p.axes[2]}}};
-        CHECK(bank.scale(1) == T(1));
-        CHECK(bank.eval(T(0))[1].velocity == T(0.3));
-        CHECK(p.eval(p.duration * T(0.5))[2].position == T(7));
-
-        // One that is at its target but moving has to come round to it again, beside one that takes a while
-        const Axes<2, T> round{{{{T(7), T(0.4)}, {T(0)}}}, {{{T(7), T(0.4)}, {T(1)}}}, {{lim, lim}}};
-        check_group(round.plan(), round);
-        // Every axis there: an empty move
-        const Axes<2, T> there{{{{T(1), T(0.5)}, {T(2)}}}, {{{T(1), T(0.5)}, {T(2)}}}, {{lim, lim}}};
-        CHECK(there.plan().success);
-        CHECK(there.plan().duration == T(0));
     }
 
     TEST_CASE_TEMPLATE("a group with an axis that cannot be planned is refused, and holds its start", T, float, double) {
@@ -290,8 +271,8 @@ TEST_SUITE("trapezoid group") {
 
     TEST_CASE("a constexpr group deploys as its Law, its plan in flash") {
         static constexpr TrajectoryLimits<double> kLimits{0.5, 2.0, 2.0};
-        static constexpr auto                     kMoves = design::trapezoidal(
-            damp::array<TrajectoryBoundary<double>, 2>{{{0.0, 0.3}, {0.0, 0.3}}}, damp::array<TrajectoryBoundary<double>, 2>{{{1.0}, {0.2}}}, damp::array{kLimits, kLimits}
+        static constexpr auto                     kMoves = test::trapezoidal(
+            damp::array<design::detail::MoveEnd<double>, 2>{{{0.0, 0.3}, {0.0, 0.3}}}, damp::array<design::detail::MoveEnd<double>, 2>{{{1.0}, {0.2}}}, damp::array{kLimits, kLimits}
         );
         static_assert(kMoves.success);
         Law<kMoves, float> move;

@@ -7,7 +7,7 @@
 
 /**
  * @file trajectory_types.hpp
- * @brief Defines the types the trajectory headers share: an axis's limits, a commanded state, and the ends of a move.
+ * @brief Defines the types the trajectory headers share: an axis's limits, a commanded state, and a position with its derivatives.
  *
  * Every header of the pack includes it. Positions are in your own length unit LU (m, mm, rad, or counts),
  * the same one throughout, and times are in seconds: a velocity is in LU/s and a jerk in LU/s³.
@@ -30,8 +30,8 @@ using ::damp::detail::design_runs; ///< The core's check of a design a runtime i
  * @brief Sets the velocity, acceleration, deceleration, and jerk limits of one axis or joint, or of a tool along its path.
  *
  * max_acceleration holds where the axis speeds up and max_deceleration where it slows down,
- * whichever way it moves, for design::trapezoidal, design::scurve, and JerkLimitedAxis alike. A limit
- * that a generator uses has no default: one left out is 0 and refused.
+ * whichever way it moves. A limit that a generator uses has no default: one left out is 0 and refused.
+ * design::trajectory takes its limits as options instead, a VelocityLimit, an AccelerationLimit, and on.
  *
  * design::cartesian_move and design::topp hold a joint to the lower of the two both ways, as it may
  * speed up or slow down anywhere on the path.
@@ -48,7 +48,7 @@ struct TrajectoryLimits {
     T max_velocity{T{0}};     ///< |v| ≤ max_velocity [LU/s], > 0
     T max_acceleration{T{0}}; ///< |a| where the speed grows [LU/s²], > 0
     T max_deceleration{T{0}}; ///< |a| where the speed falls [LU/s²], > 0
-    T max_jerk{T{0}};         ///< |j| ≤ max_jerk [LU/s³], > 0; not used by design::trapezoidal, nor by the path planners for a joint
+    T max_jerk{T{0}};         ///< |j| ≤ max_jerk [LU/s³], > 0; not used by the path planners for a joint
 
     /** @brief Returns true when the velocity, acceleration, and deceleration limits are positive and finite (the jerk is not read). */
     [[nodiscard]] constexpr bool valid() const {
@@ -175,50 +175,7 @@ struct Jet {
     }
 };
 
-/**
- * @brief Sets the position, velocity, acceleration, and jerk at one end of a move, each 0 where left out.
- *
- * Convenience for cubic…septic (design::poly_trajectory with Order ≤ 7).
- * For nonic and above, pass a Jet of length @f$ (Order+1)/2 @f$ instead.
- *
- * @tparam T Scalar type
- * @see Jet
- */
-template<typename T = double>
-struct TrajectoryBoundary {
-    T position{T{0}};     ///< Position [LU]
-    T velocity{T{0}};     ///< Velocity [LU/s]
-    T acceleration{T{0}}; ///< Acceleration [LU/s²]
-    T jerk{T{0}};         ///< Jerk [LU/s³]
-
-    /** @brief Converts to a jet of length N: derivatives past the jerk are 0. */
-    template<size_t N>
-    [[nodiscard]] constexpr Jet<N, T> as_jet() const {
-        Jet<N, T> j{};
-        j.d[0] = position;
-        if constexpr (N > 1) {
-            j.d[1] = velocity;
-        }
-        if constexpr (N > 2) {
-            j.d[2] = acceleration;
-        }
-        if constexpr (N > 3) {
-            j.d[3] = jerk;
-        }
-        return j;
-    }
-};
-
-/*
- * Free forms of the member templates, for a template, where the member call needs `.template`, as
- * mat::block and damp::as are. Call them qualified.
- */
-
-/** @brief Returns one end of a move as a jet of length N, as `end.as_jet<N>()` does, for a template. */
-template<size_t N, typename T>
-[[nodiscard]] constexpr Jet<N, T> as_jet(const TrajectoryBoundary<T>& end) {
-    return end.template as_jet<N>();
-}
+// The free form of a member template, for a template, where the member call needs `.template`, as damp::as is. Call it qualified.
 
 /** @brief Returns a planned move's position and its first N − 1 derivatives at time t, as `profile.eval_jet<N>(t)` does, for a template. */
 template<size_t N, typename Profile, typename T>

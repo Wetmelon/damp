@@ -59,13 +59,20 @@ static constinit Law<kLqg, float>::Tunable lqg_on_nonzeros;  // the same law, it
 // A planned profile of each family and its clock.
 constexpr TrajectoryLimits<double> kLimits{.max_velocity = 1.0, .max_acceleration = 4.0, .max_deceleration = 4.0, .max_jerk = 40.0};
 
-static constinit Trajectory trapezoid{design::trapezoidal(0.0, 1.0, kLimits).as<float>()};
-static constinit Trajectory scurve{design::scurve(0.0, 1.0, kLimits).as<float>()};
-static constinit Trajectory quintic{design::min_jerk(0.0, 1.0, 1.0).as<float>()};
-static constinit Trajectory spline{design::cubic_spline(damp::array<double, 3>{0.0, 0.5, 1.0}, damp::array<double, 3>{0.0, 0.3, 1.0}).as<float>()};
+constexpr design::StartBoundary     kFrom{0.0};
+constexpr design::EndBoundary       kTo{1.0};
+constexpr design::VelocityLimit     kSpeed{1.0};
+constexpr design::AccelerationLimit kAccel{4.0};
+
+static constinit Trajectory trapezoid{design::trajectory(kFrom, kTo, kSpeed, kAccel).as<float>()};
+static constinit Trajectory scurve{design::trajectory(kFrom, kTo, kSpeed, kAccel, design::JerkLimit{40.0}).as<float>()};
+static constinit Trajectory quintic{design::trajectory(design::StartBoundary{0.0, 0.0, 0.0}, design::EndBoundary{1.0, 0.0, 0.0}, design::Duration{1.0}).as<float>()};
+static constinit Trajectory spline{
+    design::trajectory(design::StartBoundary{0.0, 0.0}, design::Waypoints{0.3}, design::EndBoundary{1.0, 0.0}, design::Times{0.0, 0.5, 1.0}).as<float>()
+};
 
 // One of each other generator: a cam, an online axis, a shaper and the two path planners.
-constexpr auto kCam = design::cam_profile(design::periodic_cubic_spline(damp::array<double, 4>{0.0, 0.3, 0.7, 1.0}, damp::array<double, 4>{0.0, 1.0, 0.5, 0.0}));
+constexpr auto kCam = design::cam_profile(design::periodic_spline<3>(damp::array<double, 4>{0.0, 0.3, 0.7, 1.0}, damp::array<double, 4>{0.0, 1.0, 0.5, 0.0}));
 constexpr auto kShaper = design::input_shaper({.frequency = 5.0, .damping_ratio = 0.05}, 1e-2, design::ZVD{});
 
 static constinit CamFollower         follower{kCam.as<float>()};

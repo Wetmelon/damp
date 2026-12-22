@@ -80,11 +80,17 @@ Curve sample_move(const char* name, const Profile& move) {
 }
 
 // The moves: 1 m, in the least time the limits allow, or in the S-curve's time
-constexpr TrajectoryLimits kLimits{.max_velocity = 1.0, .max_acceleration = 4.0, .max_deceleration = 4.0, .max_jerk = 40.0};
-constexpr auto             kTrapezoid = design::trapezoidal(0.0, 1.0, kLimits);
-constexpr auto             kScurve = design::scurve(0.0, 1.0, kLimits);
-constexpr auto             kMinJerk = design::min_jerk(0.0, 1.0, kScurve.duration);
-constexpr auto             kMinSnap = design::min_snap(0.0, 1.0, kScurve.duration);
+constexpr design::StartBoundary     kFrom{0.0};
+constexpr design::EndBoundary       kTo{1.0};
+constexpr design::VelocityLimit     kSpeed{1.0};
+constexpr design::AccelerationLimit kAccel{4.0};
+constexpr auto                      kTrapezoid = design::trajectory(kFrom, kTo, kSpeed, kAccel);
+constexpr auto                      kScurve = design::trajectory(kFrom, kTo, kSpeed, kAccel, design::JerkLimit{40.0});
+
+// The smoothest curves in that time: at rest up to the acceleration (minimum jerk), and up to the jerk (minimum snap)
+constexpr design::Duration kTime{kScurve.duration};
+constexpr auto             kMinJerk = design::trajectory(design::StartBoundary{0.0, 0.0, 0.0}, design::EndBoundary{1.0, 0.0, 0.0}, kTime);
+constexpr auto             kMinSnap = design::trajectory(design::StartBoundary{0.0, 0.0, 0.0, 0.0}, design::EndBoundary{1.0, 0.0, 0.0, 0.0}, kTime);
 static_assert(kTrapezoid && kScurve && kMinJerk && kMinSnap);
 
 /** The cam's cycle: up in 0.4 of a turn, a dwell of 0.1, back in 0.4, and a dwell of 0.1. */
@@ -99,7 +105,7 @@ constexpr Jet<4, double> cycle(double turn) {
 
 // The same cycle as a table for the firmware: 41 waypoints, joined by a periodic spline
 constexpr auto kLift = design::sample_rise_law<41>([](double u, double h) { return cycloidal_rise(u, h); }, {0.4, 0.1, 0.4, 0.1});
-constexpr auto kCam = design::cam_profile(design::periodic_quintic_spline(kLift.leader, kLift.follower));
+constexpr auto kCam = design::cam_profile(design::periodic_spline<5>(kLift.leader, kLift.follower));
 static_assert(kCam);
 
 bool all_ok = true;

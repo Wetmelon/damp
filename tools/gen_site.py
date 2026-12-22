@@ -154,6 +154,10 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Tracking": ["IntegralAction", "TrackedOutputs"],
     "Disturbance model": ["Disturbance"],
     "Estimator": ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InitialCovariance", "InnovationDeadband", "ArrivalCost"],
+    "Where": ["StartBoundary", "Waypoints", "EndBoundary"],
+    "Limits, for the least time": ["VelocityLimit", "AccelerationLimit", "DecelerationLimit", "JerkLimit"],
+    "Or a time": ["Duration", "Times"],
+    "Extra smoothing": ["SnapLimit"],
     "Limits": ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "DemandLimit", "DemandLimits", "ParameterLimits", "OperatingPointLimits", "FrequencyLimits"],
     "Terminal cost": ["Terminal"],
     "Closed loop": ["DrivenReferences", "InnerOutputs", "OuterOutputs", "InnerTicks"],
@@ -244,7 +248,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("FIR and averages", ["fir"]),
         ("PLLs and tones", ["pll", "sogi_fll", "sogi", "mstogi"]),
         ("Identification and adaptation", ["relay_test", "fit_fopdt", "frequency_response_estimator", "fit_friction", "rls", "state_variable_filter", "first_order_plant_estimator", "parameter_drift_monitor", "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf"]),
-        ("Trajectories", ["trapezoidal", "scurve", "min_jerk", "min_accel", "min_snap", "poly_trajectory", "cubic_spline", "quintic_spline", "spline", "periodic_cubic_spline", "periodic_quintic_spline", "periodic_spline", "cartesian_move", "topp", "input_shaper", "cam_profile", "poly_rise", "sample_rise_law"]),
+        ("Trajectories", ["trajectory", "cartesian_move", "topp", "input_shaper", "cam_profile", "periodic_spline", "poly_rise", "sample_rise_law"]),
         ("Robot kinematics", ["serial_arm", "arm_spherical_wrist", "scara_arm", "five_bar", "rotary_delta", "linear_delta", "stewart", "stewart_symmetric", "serial_arm_pose"]),
         ("Test signals", ["step", "step_train", "ramp", "impulse", "chirp", "prbs", "multi_sine", "schroeder_multi_sine", "with_schroeder_phases", "stepped_sine"]),
         ("Analysis and simulation", []),
@@ -266,7 +270,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("FIR and averages", ["FirFilter", "MovingAverage", "MedianFilter", "Delay", "NlmsFilter"]),
         ("PLLs and tones", ["PLL", "ThreePhasePLL", "DSOGIPLL", "SinglePhasePLL", "SOGIFLL", "SOGI", "MSTOGI", "Goertzel", "HarmonicAnalyzer"]),
         ("Identification and adaptation", ["RelayAutotuner", "FrequencyResponseEstimator", "RLS", "StateVariableFilter", "FirstOrderPlantEstimator", "ParameterDriftMonitor", "AdaptationGate"]),
-        ("Trajectories", ["Trajectory", "TrajectoryBank", "JerkLimitedAxis", "InputShaper", "CamFollower", "ElectronicGear"]),
+        ("Trajectories", ["Trajectory", "JerkLimitedAxis", "InputShaper", "CamFollower", "ElectronicGear"]),
         ("Robot kinematics", ["SerialArm", "FiveBar", "RotaryDelta", "LinearDelta", "CartesianMap", "CoreXY", "PolarMap", "StewartPlatform", "SerialArmPoseFilter"]),
         ("Test signals", ["Step", "StepTrain", "Ramp", "Impulse", "Chirp", "PRBS", "MultiSine", "SteppedSine"]),
     ],
@@ -298,7 +302,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("PLL inputs", ["ThreePhase", "SinglePhase", "PositiveSequence"]),
         ("Attitude filters", ["OrientationEstimate", "ScalarEstimate", "ReferenceFrame"]),
         ("Robot arms", ["LinkAttitude", "ImuMounts"]),
-        ("Trajectories", ["SnapLimit"]),
+        ("Trajectories", ["StartBoundary", "EndBoundary", "Waypoints", "VelocityLimit", "AccelerationLimit", "DecelerationLimit", "JerkLimit", "Duration", "Times", "SnapLimit"]),
         ("Simulation options", ["LogStride", "TickJitter"]),
     ],
     "spec": [
@@ -311,7 +315,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("PLL specs", ["PLLSpec", "SOGIFLLSpec", "SOGISpec"]),
         ("Identification specs", ["RLSGains", "FirstOrderPlantEstimatorSpec", "ParameterDriftMonitorSpec", "RelayTestSpec", "ModeExtractorSpec", "StateVariableFilterSpec"]),
         ("Test signal specs", ["StepSpec", "StepTrainSpec", "RampSpec", "ImpulseSpec", "ChirpSpec", "PRBSSpec", "MultiSineSpec", "SteppedSineSpec"]),
-        ("Trajectory specs", ["TrajectoryLimits", "TrajectoryBoundary", "Jet", "FlexibleMode", "ZV", "ZVD", "ZVDD", "EI", "PathSpeeds"]),
+        ("Trajectory specs", ["TrajectoryLimits", "FlexibleMode", "ZV", "ZVD", "ZVDD", "EI", "PathSpeeds"]),
         ("Robot arm specs", ["DhChain", "SphericalWristGeometry", "ScaraGeometry", "FiveBarGeometry", "RotaryDeltaGeometry", "LinearDeltaGeometry", "StewartGeometry", "SymmetricStewartGeometry", "ArmPoseNoise"]),
         ("QP solver settings", ["AdmmSettings"]),
     ],
@@ -328,7 +332,7 @@ MORE = {
     "schroeder_multi_sine", "with_schroeder_phases",
     "balanced_realization", "hankel_singular_values", "pade_delay_1st", "pade_delay_2nd",
     "steinhart_hart", "thermistor_beta",
-    "min_accel", "min_snap", "poly_trajectory", "quintic_spline", "spline", "periodic_quintic_spline", "periodic_spline", "poly_rise", "sample_rise_law",
+    "periodic_spline", "poly_rise", "sample_rise_law",
 }
 # Pages a topic lists apart, under a heading of their own after its main designs: what the topic runs on, which a reader can also
 # call alone. Each is a design, a runtime, or a block that CATEGORIES places in the topic.
@@ -1877,12 +1881,18 @@ def option_spelling(rec: ET.Element, c: Corpus) -> str:
 
 # The template arguments a call has to name, as no field gives them.
 NAMED_TARGS = {"InvariantSet": "<NT_max>"}
+# Options that are a list whose entries have no field names of their own, as a call writes them.
+LISTED = {"StartBoundary": "position, velocity, …", "EndBoundary": "position, velocity, …", "Waypoints": "p1, p2, …", "Times": "t0, t1, …"}
+# The options that a design's call builder starts with, where a call without them does not compile.
+BUILDER_STARTS = {"trajectory": ["StartBoundary", "EndBoundary", "VelocityLimit", "AccelerationLimit"]}
 
 
 def option_call(rec: ET.Element, c: Corpus) -> str:
     """An option with a placeholder per field, its real names in declaration order: design::ActuatorLimits{.lower = {…}, .upper = {…}}."""
     fields = c.members(rec, "variables")
     spelling = option_spelling(rec, c) + NAMED_TARGS.get(rec.findtext("name") or "", "")
+    if (listed := LISTED.get(rec.findtext("name") or "")) is not None:
+        return f"{spelling}{{{listed}}}"
     if len(fields) == 1 and fields[0].find("type/array") is not None:  # a list, its size deduced: ObserverPoles{…}
         return spelling + "{…}"
     return spelling + "{" + ", ".join(f".{v.findtext('name')} = {'{…}' if v.find('type/array') is not None else '…'}" for v in fields) + "}"
@@ -1944,6 +1954,7 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
         "order": list(kinds),
         "kinds": kinds,
         "rows": list(BUILDER_ROWS),
+        "on": [k for k in BUILDER_STARTS.get(d.name, []) if k in kinds],
         "sampledOnly": [k for k in kinds if d.twin and kinds[k]["label"] in ("InputDelay", "OutputDelay")],
     }
 
@@ -2207,7 +2218,7 @@ def type_page(rec: ET.Element, kind: str, c: Corpus, takers: Takers, designs: di
     """An option's or a spec's page: what it is, its fields, and every design that takes it, with that design's note."""
     name = rec.findtext("name") or ""
     header = rec.findtext("loc/defLoc/shortPath") or ""
-    fields = c.members(rec, "variables")
+    fields = [f for f in c.members(rec, "variables") if name not in LISTED or brief(f, c)]  # a list's own storage has none
     k = f"<span>Kind <b>design::kind::{esc(kind)}</b></span>" if kind else ""
     body = [f"<h1>{esc(name)}</h1>", f'<p class="lede">{brief(rec, c)}</p>',
             f'<div class="meta"><span>Header <a href="{GITHUB}/blob/main/inc/{esc(header)}"><b>&lt;{esc(header)}&gt;</b></a></span>{k}<span>Category <b>{esc(cat)}</b></span></div>']

@@ -26,6 +26,15 @@ double share(const TrajectoryState<float>& m) {
     return damp::max(damp::abs(static_cast<double>(m.velocity)) / kMotor.max_velocity, damp::abs(static_cast<double>(m.acceleration)) / kMotor.max_acceleration);
 }
 
+/** How long motor @p j alone would take to the line's start [s]. */
+constexpr double alone(size_t j) {
+    return design::trajectory(
+               design::StartBoundary{kParked.values[j]}, design::EndBoundary{kAtFrom.values[j]}, design::VelocityLimit{kMotor.max_velocity},
+               design::AccelerationLimit{kMotor.max_acceleration}, design::JerkLimit{kMotorJerk}
+    )
+        .duration;
+}
+
 } // namespace
 
 int main() {
@@ -75,13 +84,13 @@ int main() {
     }
 
     const double busy = static_cast<double>(at_limit) / static_cast<double>(drawing);
-    fmt::print("To the line: {:.3f} s for the left motor alone and {:.3f} s for the right; together they arrive at {:.3f} s and {:.3f} s\n", kLeft.duration, kRight.duration, arrival[0], arrival[1]);
+    fmt::print("To the line: {:.3f} s for the left motor alone and {:.3f} s for the right; together they arrive at {:.3f} s and {:.3f} s\n", alone(0), alone(1), arrival[0], arrival[1]);
     fmt::print("The line: {:.0f} mm in {:.3f} s, the tool at most {:.1f} um off it, a motor at a limit on {:.0f} % of the ticks\n", 1e3 * kLine.length(), kDraw.duration, 1e6 * off_line, 100.0 * busy);
     fmt::print("The most of its limits: {:.4f} for the left motor and {:.4f} for the right\n", used[0], used[1]);
 
     check(machine.done(), "the machine finishes");
     check(used[0] <= 1.0 + 1e-4 && used[1] <= 1.0 + 1e-4, "each motor stays within its velocity and acceleration limits");
-    check(damp::abs(kLeft.duration - kRight.duration) > 0.02, "alone, one motor would arrive 20 ms before the other");
+    check(damp::abs(alone(0) - alone(1)) > 0.02, "alone, one motor would arrive 20 ms before the other");
     check(arrival[0] == arrival[1], "together, they arrive on the same tick");
     check(step_error < 1e-5, "each position moves by its velocity, with no jump between the moves");
     check(off_line < 20e-6, "the tool stays within 20 um of the line");

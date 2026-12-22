@@ -7,7 +7,7 @@
 
 /**
  * @file move_checks.hpp
- * @brief Test helpers of design::scurve: a search over every move on a lattice, and the checks of a move between two states.
+ * @brief Test helpers of the S-curve: a search over every move on a lattice, and the checks of a move between two states.
  */
 
 #include <algorithm>
@@ -25,7 +25,7 @@
 
 namespace damp::test {
 
-using trajectory::TrajectoryBoundary;
+using design::detail::MoveEnd;
 using trajectory::TrajectoryLimits;
 
 /// The least time, in steps, of a search over every move on a lattice: the speed is in steps of m, and the acceleration of
@@ -133,7 +133,7 @@ struct JerkLattice {
 /// The ends, the joins, and the limits of a move between accelerating ends. A start outside a limit has until it is first
 /// inside to come under it, at the jerk limit.
 template<typename T>
-void check_state_to_state(const design::ScurveResult<T>& p, const TrajectoryBoundary<T>& start, const TrajectoryBoundary<T>& end, const TrajectoryLimits<T>& limits) {
+void check_state_to_state(const design::ScurveResult<T>& p, const MoveEnd<T>& start, const MoveEnd<T>& end, const TrajectoryLimits<T>& limits) {
     const auto   lim = limits.template as<double>();
     const double tol = damp::is_same_v<T, float> ? 2e-3 : 1e-7;
     const double J = lim.max_jerk;
@@ -157,8 +157,8 @@ void check_state_to_state(const design::ScurveResult<T>& p, const TrajectoryBoun
     }
     near(at, end);
     for (const T t : {T(0), p.duration}) {
-        const TrajectoryState<T>     s = p.eval(t);
-        const TrajectoryBoundary<T>& want = (t > T(0)) ? end : start;
+        const TrajectoryState<T> s = p.eval(t);
+        const MoveEnd<T>&        want = (t > T(0)) ? end : start;
         CHECK(s.position == want.position);
         CHECK(s.velocity == want.velocity);
         CHECK(s.acceleration == want.acceleration);

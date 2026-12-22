@@ -8,7 +8,7 @@
 
 /**
  * @file scurve_move.hpp
- * @brief The least-time move of design::scurve, between two states with an acceleration each
+ * @brief The least-time S-curve of design::trajectory, between two states with an acceleration each
  *
  * Everything here is in units where max_jerk is 1: a speed, an acceleration, and a distance are divided by it. An
  * acceleration is then the time that the jerk takes to bring it to 0, and the speed that changes meanwhile is a²/2.

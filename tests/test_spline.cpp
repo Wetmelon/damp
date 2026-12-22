@@ -16,6 +16,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "moves.hpp"
 #include "nonfinite.hpp"
 #include "segment_probe.hpp"
 
@@ -166,7 +167,7 @@ TEST_SUITE("spline") {
     TEST_CASE("cubic spline: interpolates every waypoint and is C² at interior knots") {
         const damp::array<double, 5> t{0.0, 1.0, 2.5, 3.0, 4.5};
         const damp::array<double, 5> p{0.0, 2.0, -1.0, 0.5, 3.0};
-        const auto                   sp = design::cubic_spline<5>(t, p);
+        const auto                   sp = test::cubic_spline<5>(t, p);
         REQUIRE(sp.success);
 
         for (size_t i = 0; i < 5; ++i) {
@@ -182,7 +183,7 @@ TEST_SUITE("spline") {
     TEST_CASE("cubic spline: clamped end velocities are honoured") {
         const damp::array<double, 4> t{0.0, 1.0, 2.0, 3.0};
         const damp::array<double, 4> p{0.0, 1.0, 1.0, 0.0};
-        const auto                   sp = design::cubic_spline<4>(t, p, {.velocity = 0.5}, {.velocity = -0.7});
+        const auto                   sp = test::cubic_spline<4>(t, p, {.velocity = 0.5}, {.velocity = -0.7});
         REQUIRE(sp.success);
         CHECK(sp.eval(0.0).velocity == doctest::Approx(0.5));
         CHECK(sp.eval(3.0).velocity == doctest::Approx(-0.7));
@@ -191,7 +192,7 @@ TEST_SUITE("spline") {
     TEST_CASE("quintic spline: interpolates and is jerk-continuous (C³+)") {
         const damp::array<double, 4> t{0.0, 1.2, 2.0, 3.4};
         const damp::array<double, 4> p{0.0, 1.5, -0.5, 2.0};
-        const auto                   sp = design::quintic_spline<4>(t, p);
+        const auto                   sp = test::quintic_spline<4>(t, p);
         REQUIRE(sp.success);
 
         for (size_t i = 0; i < 4; ++i) {
@@ -206,7 +207,7 @@ TEST_SUITE("spline") {
     TEST_CASE("quintic spline: clamped end velocity and acceleration are honoured") {
         const damp::array<double, 3> t{0.0, 1.0, 2.0};
         const damp::array<double, 3> p{0.0, 1.0, 0.0};
-        const auto                   sp = design::quintic_spline<3>(t, p, {.velocity = 0.2, .acceleration = 0.3}, {.velocity = -0.4, .acceleration = -0.6});
+        const auto                   sp = test::quintic_spline<3>(t, p, {.velocity = 0.2, .acceleration = 0.3}, {.velocity = -0.4, .acceleration = -0.6});
         REQUIRE(sp.success);
         CHECK(sp.eval(0.0).velocity == doctest::Approx(0.2));
         CHECK(sp.eval(0.0).acceleration == doctest::Approx(0.3));
@@ -218,9 +219,9 @@ TEST_SUITE("spline") {
         // NPts == 2 is exactly poly_trajectory's BVP.
         const damp::array<double, 2> t{0.0, 2.0};
         const damp::array<double, 2> p{1.0, 4.0};
-        const auto                   sp = design::cubic_spline<2>(t, p, {.velocity = 0.3}, {.velocity = -0.5});
-        const auto                   bvp = design::poly_trajectory<3>(
-            TrajectoryBoundary<double>{1.0, 0.3}, TrajectoryBoundary<double>{4.0, -0.5}, 2.0
+        const auto                   sp = test::cubic_spline<2>(t, p, {.velocity = 0.3}, {.velocity = -0.5});
+        const auto                   bvp = test::poly_trajectory<3>(
+            design::detail::MoveEnd<double>{1.0, 0.3}, design::detail::MoveEnd<double>{4.0, -0.5}, 2.0
         );
         REQUIRE(sp.success);
         REQUIRE(bvp.success);
@@ -233,7 +234,7 @@ TEST_SUITE("spline") {
     TEST_CASE("Trajectory plays a spline profile and reports done") {
         const damp::array<double, 3> t{0.0, 1.0, 2.0};
         const damp::array<double, 3> p{0.0, 1.0, 0.0};
-        Trajectory                   traj(design::cubic_spline<3>(t, p));
+        Trajectory                   traj(test::cubic_spline<3>(t, p));
         REQUIRE(traj.valid());
         CHECK(traj.duration() == doctest::Approx(2.0));
 
@@ -246,9 +247,9 @@ TEST_SUITE("spline") {
 
         // Re-target: a new spline rewinds the clock.
         const damp::array<double, 3> t2{0.0, 2.0, 4.0};
-        CHECK_FALSE(traj.set_profile(design::cubic_spline(t2, damp::array<double, 3>{0.0, damp::test::runtime_nan(), 0.0}))); // a failed design: the old one plays on
+        CHECK_FALSE(traj.set_profile(test::cubic_spline(t2, damp::array<double, 3>{0.0, damp::test::runtime_nan(), 0.0}))); // a failed design: the old one plays on
         CHECK(traj.done());
-        CHECK(traj.set_profile(design::cubic_spline<3>(t2, p)));
+        CHECK(traj.set_profile(test::cubic_spline<3>(t2, p)));
         CHECK(traj.time() == doctest::Approx(0.0));
         CHECK(traj.duration() == doctest::Approx(4.0));
         CHECK_FALSE(traj.done());
@@ -257,7 +258,7 @@ TEST_SUITE("spline") {
     TEST_CASE("constexpr construction and as<float> rebind") {
         constexpr damp::array<double, 3> t{0.0, 1.0, 2.0};
         constexpr damp::array<double, 3> p{0.0, 2.0, 0.0};
-        constexpr auto                   sp = design::cubic_spline<3>(t, p);
+        constexpr auto                   sp = test::cubic_spline<3>(t, p);
         static_assert(sp.success, "cubic spline must solve at compile time");
 
         const auto spf = sp.as<float>();
@@ -268,25 +269,25 @@ TEST_SUITE("spline") {
     TEST_CASE("invalid times and non-finite inputs are rejected") {
         const damp::array<double, 3> t_bad{0.0, 1.0, 1.0}; // not strictly increasing
         const damp::array<double, 3> p{0.0, 1.0, 2.0};
-        CHECK_FALSE(design::cubic_spline<3>(t_bad, p).success);
-        CHECK_FALSE(design::quintic_spline<3>(t_bad, p).success);
+        CHECK_FALSE(test::cubic_spline<3>(t_bad, p).success);
+        CHECK_FALSE(test::quintic_spline<3>(t_bad, p).success);
 
         const double                 nan = damp::test::runtime_nan<double>();
         const double                 inf = damp::test::runtime_inf<double>();
         const damp::array<double, 3> t_ok{0.0, 1.0, 2.0};
         const damp::array<double, 3> p_closed{0.0, 1.0, 0.0};
-        CHECK_FALSE(design::cubic_spline<3>(damp::array<double, 3>{0.0, nan, 2.0}, p).success);
-        CHECK_FALSE(design::cubic_spline<3>(t_ok, damp::array<double, 3>{0.0, inf, 2.0}).success);
-        CHECK_FALSE(design::cubic_spline<3>(t_ok, p, {.velocity = nan}, {.velocity = 0.0}).success);
-        CHECK_FALSE(design::quintic_spline<3>(t_ok, p, {.velocity = 0.0, .acceleration = inf}, {.velocity = 0.0, .acceleration = 0.0}).success);
-        CHECK_FALSE(design::periodic_cubic_spline(damp::array<double, 3>{0.0, nan, 2.0}, p_closed).success);
-        CHECK_FALSE(design::periodic_cubic_spline(t_ok, p_closed, nan).success);
+        CHECK_FALSE(test::cubic_spline<3>(damp::array<double, 3>{0.0, nan, 2.0}, p).success);
+        CHECK_FALSE(test::cubic_spline<3>(t_ok, damp::array<double, 3>{0.0, inf, 2.0}).success);
+        CHECK_FALSE(test::cubic_spline<3>(t_ok, p, {.velocity = nan}, {.velocity = 0.0}).success);
+        CHECK_FALSE(test::quintic_spline<3>(t_ok, p, {.velocity = 0.0, .acceleration = inf}, {.velocity = 0.0, .acceleration = 0.0}).success);
+        CHECK_FALSE(design::periodic_spline<3>(damp::array<double, 3>{0.0, nan, 2.0}, p_closed).success);
+        CHECK_FALSE(design::periodic_spline<3>(t_ok, p_closed, nan).success);
     }
 
     TEST_CASE("periodic cubic wraps derivatives C²") {
         const damp::array<double, 4> t{0.0, 0.3, 0.7, 1.0};
         const damp::array<double, 4> p{1.0, 2.0, 0.5, 1.0}; // closed
-        const auto                   sp = design::periodic_cubic_spline(t, p);
+        const auto                   sp = design::periodic_spline<3>(t, p);
         REQUIRE(sp.success);
         // Left limit at T vs right limit at 0 for velocity and acceleration.
         const double hL = sp.knots[3] - sp.knots[2];
@@ -325,10 +326,10 @@ TEST_SUITE("spline") {
             t[i] = static_cast<T>(t1[i] * scale);
             p[i] = static_cast<T>(p1[i]);
         }
-        TrajectoryBoundary<double> s1{};
-        TrajectoryBoundary<double> e1{};
-        TrajectoryBoundary<T>      s{};
-        TrajectoryBoundary<T>      e{};
+        design::detail::MoveEnd<double> s1{};
+        design::detail::MoveEnd<double> e1{};
+        design::detail::MoveEnd<T>      s{};
+        design::detail::MoveEnd<T>      e{};
         s1.velocity = 2.0;
         e1.velocity = -1.0;
         if constexpr (Order == 5) {
@@ -342,8 +343,8 @@ TEST_SUITE("spline") {
         CAPTURE(Order);
         CAPTURE(scale);
         CAPTURE(periodic);
-        const auto want = periodic ? design::periodic_spline<Order>(t1, p1) : design::spline<Order>(t1, p1, s1, e1);
-        const auto got = periodic ? design::periodic_spline<Order>(t, p) : design::spline<Order>(t, p, s, e);
+        const auto want = periodic ? design::periodic_spline<Order>(t1, p1) : test::spline<Order>(t1, p1, s1, e1);
+        const auto got = periodic ? design::periodic_spline<Order>(t, p) : test::spline<Order>(t, p, s, e);
         REQUIRE(want.success);
         REQUIRE(got.success);
         double worst[3]{};
@@ -389,7 +390,7 @@ TEST_SUITE("spline") {
         p[N - 1] = periodic ? p[0] : p[N - 1];
         CAPTURE(Order);
         CAPTURE(periodic);
-        const auto sp = periodic ? design::periodic_spline<Order>(t, p) : design::spline<Order>(t, p);
+        const auto sp = periodic ? design::periodic_spline<Order>(t, p) : test::spline<Order>(t, p);
         REQUIRE(sp.success);
         const double tol = 5000.0 * static_cast<double>(damp::eps<T>());
         for (size_t i = 0; i < N; ++i) {
@@ -424,19 +425,19 @@ TEST_SUITE("spline") {
     TEST_CASE("eval's binary-search segment lookup picks the linear scan's segment") {
         // 1, 5, 8 and 16 segments (powers of two and not); probes at, beside and between the
         // knots, before the start and past the end.
-        check_eval_matches_linear_scan(design::cubic_spline<2>(uneven_times<2>(), zigzag_points<2>()));
-        check_eval_matches_linear_scan(design::cubic_spline<6>(uneven_times<6>(), zigzag_points<6>(), {.velocity = 0.5}, {.velocity = -1.0}));
-        check_eval_matches_linear_scan(design::cubic_spline<17>(uneven_times<17>(), zigzag_points<17>()));
-        check_eval_matches_linear_scan(design::quintic_spline<9>(uneven_times<9>(), zigzag_points<9>()));
-        check_eval_matches_linear_scan(design::quintic_spline<6>(uneven_times<6>(), zigzag_points<6>(), {.velocity = 1.0, .acceleration = 0.0}, {.velocity = 0.0, .acceleration = -2.0}));
-        check_eval_matches_linear_scan(design::cubic_spline<17>(uneven_times<17>(), zigzag_points<17>()).as<float>());
-        check_eval_matches_linear_scan(design::quintic_spline<9>(uneven_times<9>(), zigzag_points<9>()).as<float>());
+        check_eval_matches_linear_scan(test::cubic_spline<2>(uneven_times<2>(), zigzag_points<2>()));
+        check_eval_matches_linear_scan(test::cubic_spline<6>(uneven_times<6>(), zigzag_points<6>(), {.velocity = 0.5}, {.velocity = -1.0}));
+        check_eval_matches_linear_scan(test::cubic_spline<17>(uneven_times<17>(), zigzag_points<17>()));
+        check_eval_matches_linear_scan(test::quintic_spline<9>(uneven_times<9>(), zigzag_points<9>()));
+        check_eval_matches_linear_scan(test::quintic_spline<6>(uneven_times<6>(), zigzag_points<6>(), {.velocity = 1.0, .acceleration = 0.0}, {.velocity = 0.0, .acceleration = -2.0}));
+        check_eval_matches_linear_scan(test::cubic_spline<17>(uneven_times<17>(), zigzag_points<17>()).as<float>());
+        check_eval_matches_linear_scan(test::quintic_spline<9>(uneven_times<9>(), zigzag_points<9>()).as<float>());
     }
 
     TEST_CASE("spline holds its end state past the move: zero acceleration and jerk") {
         const damp::array<double, 4> t{0.0, 1.0, 2.5, 4.0};
         const damp::array<double, 4> p{0.0, 1.0, 0.5, 2.0};
-        const auto                   sp = design::cubic_spline(t, p);
+        const auto                   sp = test::cubic_spline(t, p);
         REQUIRE(sp.success);
         for (const double tt : {4.0, 100.0}) {
             const auto st = sp.eval(tt);
@@ -480,14 +481,14 @@ TEST_SUITE("spline") {
             CHECK(damp::abs(traj.step(T(1e-3)).position - p[3]) <= tol * T{7});
             CHECK(traj.step(T(1e-3)).acceleration == T{0}); // at rest past the end
         };
-        check(design::cubic_spline(t, p));
-        check(design::quintic_spline(t, p));
+        check(test::cubic_spline(t, p));
+        check(test::quintic_spline(t, p));
     }
 
     TEST_CASE("a failed spline holds its first waypoint and names the cause") {
         const damp::array<double, 3> t{0.0, 1.0, 1.0}; // repeated knot
         const damp::array<double, 3> p{5.0, 6.0, 7.0};
-        const auto                   sp = design::cubic_spline(t, p);
+        const auto                   sp = test::cubic_spline(t, p);
         CHECK_FALSE(sp.success);
         CHECK(sp.status == design::DesignStatus::invalid_parameter);
         Trajectory traj{sp};
