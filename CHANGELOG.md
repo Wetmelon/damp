@@ -78,6 +78,7 @@ and [known limitations](docs/known_limitations.md)).
 - An LQ or a Kalman design on axes that do not couple has exact zeros between them whichever Riccati solver answers, so its `Law` does not multiply by rounding (#507).
 - `set_operating_point` on a filter (`FixedGainObserver`, `KalmanFilter`, `MHE`) or a law on one keeps the estimate where it was in float under fast-math, where it rounded it at the point's resolution, up to 2.4e-4 at a point of 4096.
 - An LQ law built from a design whose filter has a matrix entry that is not finite is not `valid()`, as its filter is not; it used to run on that filter.
+- `StateVariableFilter` no longer biases a plant identified from its command and its output: `f.step({y}, {u})` takes the command as held over the period and the output as moving between its samples, where the pole came out about 3% low. Signals passed together, `f.step({a, b})`, are all measured ones, so their filtered values shift by about half a period from before.
 
 ## [0.7.0] — 2026-12-21
 
