@@ -498,6 +498,17 @@ constexpr void gain_crossing(ChannelScan<T>& s, const damp::complex<T>& L, T w) 
     }
 }
 
+/** @brief The peaks of a channel with its |S| and |S − 1/2| at @p w, @p st (sensitivities; none on a closed-loop pole). */
+template<typename T>
+constexpr void peak_point(ChannelScan<T>& s, const damp::optional<damp::pair<T, T>>& st, T w) {
+    if (st && st->first > s.sensitivity.value) {
+        s.sensitivity = Peak<T>{st->first, w};
+    }
+    if (st && st->second > s.disk.value) {
+        s.disk = Peak<T>{st->second, w};
+    }
+}
+
 /**
  * @brief One grid point of channel @p i, its loop @p L at @p w: the crossings since the last point,
  *        each refined on @p at (the channel's loop at a frequency), and the peaks
@@ -509,12 +520,7 @@ constexpr void scan_point(ChannelScan<T>& s, const At& at, T w, const damp::comp
         return; // a closed-loop pole on the contour: no point here
     }
     const T kBand = T{1} / damp::sqrt(T{2});
-    if (st->first > s.sensitivity.value) {
-        s.sensitivity = Peak<T>{st->first, w};
-    }
-    if (st->second > s.disk.value) {
-        s.disk = Peak<T>{st->second, w};
-    }
+    peak_point(s, st, w);
     if (!s.started) {
         s.banded = !(st->first < kBand); // |S| starts above 1/√2: feedback attenuates at no frequency of the grid
     } else {
@@ -595,7 +601,13 @@ template<typename T, typename At>
 
 /**
  * @brief The margins of the loop @p loop (InputLoop) at each of its N inputs, on kMarginGridPoints
- *        frequencies log-spaced over the kMarginGridDecades up to @p w_hi, and at ω = 0
+ *        frequencies log-spaced over the kMarginGridDecades up to @p w_hi, at ω = 0, and on a
+ *        discrete loop at @p w_hi, z = −1
+ *
+ * L is real at z = −1, so a negative one is a crossing of the negative real axis, which the sign of
+ * Im L, all rounding there, does not show: a pole leaves the unit circle at −1 at that gain. The
+ * grid's last point is then √ε short of w_hi, near enough to leave no crossover between the two and
+ * far enough for Im L to have its sign.
  *
  * Between two points of the grid a gain crossover (|L| crossing 1), a crossing of the negative real
  * axis (Im L changing sign with Re L < 0 there), and the bandwidth are each found by the Illinois
@@ -621,25 +633,26 @@ template<size_t N, typename T, typename Loop>
         return L ? channel_loops<N, T>(*L) : damp::nullopt;
     };
 
-    //! ω = 0: a real L, on the negative axis a gain crossing, and the peaks' value there.
-    if (const auto dc = loops_at(T{0})) {
-        for (size_t i = 0; i < N; ++i) {
-            const Cplx L = (*dc)[i];
+    //! A real L, at ω = 0 and at z = −1: on the negative axis a gain crossing, and the peaks' value there.
+    const auto real_point = [&](T w) {
+        const auto c = loops_at(w);
+        for (size_t i = 0; c && i < N; ++i) {
+            const Cplx L = (*c)[i];
             if (L.real() < T{0}) {
-                gain_crossing(scans[i], Cplx{L.real(), T{0}}, T{0});
+                gain_crossing(scans[i], Cplx{L.real(), T{0}}, w);
             }
-            if (const auto st = sensitivities(L)) {
-                scans[i].sensitivity = Peak<T>{st->first, T{0}};
-                scans[i].disk = Peak<T>{st->second, T{0}};
-            }
+            peak_point(scans[i], sensitivities(L), w);
         }
-    }
+    };
+    real_point(T{0});
 
     constexpr T ratio = static_cast<T>(damp::pow(10.0, kMarginGridDecades / static_cast<double>(kMarginGridPoints - 1)));
     const T     w_lo = w_hi * static_cast<T>(damp::pow(10.0, -static_cast<double>(kMarginGridDecades)));
+    const bool  sampled = loop.Ts != T{0};
+    const T     w_end = sampled ? w_hi * (T{1} - damp::sqrt(eps<T>())) : w_hi;
     T           w_k = w_lo;
     for (size_t k = 0; k < kMarginGridPoints; ++k, w_k *= ratio) {
-        const T    w = (k + 1 == kMarginGridPoints) ? w_hi : w_k;
+        const T    w = (k + 1 == kMarginGridPoints) ? w_end : w_k;
         const auto c = loops_at(w);
         if (!c) {
             continue; // a pole on the contour: no point here
@@ -651,6 +664,9 @@ template<size_t N, typename T, typename Loop>
             };
             scan_point(scans[i], at, w, (*c)[i]);
         }
+    }
+    if (sampled) {
+        real_point(w_hi);
     }
 
     LoopMarginsResult<N, T> out{};
@@ -1220,9 +1236,11 @@ consteval bool check_fopdt_margins() {
  * @f$ S = (I + L)^{-1} @f$. Between two frequencies, a gain crossover (|L| crossing 1), a crossing
  * of the negative real axis, and the bandwidth (|S| rising past 1/√2) are found by bisection on
  * log ω, at most 48 steps each, and the peaks of |S| and |S − 1/2| are refined by golden-section
- * search about their grid points. The delay states of a Smith predictor are none of A_K's: its law
- * is @f$ K = C/(1 - C E) @f$, C its primary's response and E its models', the delay's whole periods
- * a factor @f$ z^{-d} @f$ of E, so a long delay costs no more. Each margin is the smallest over the crossings: the gain margins
+ * search about their grid points. At z = −1, π/Ts on a sampled loop, L is real as at ω = 0, and a
+ * negative one is a crossing too: the gain that takes a closed-loop pole out at −1. The delay states
+ * of a Smith predictor are none of A_K's: its law is @f$ K = C/(1 - C E) @f$, C its primary's
+ * response and E its models', the delay's whole periods a factor @f$ z^{-d} @f$ of E, so a long
+ * delay costs no more. Each margin is the smallest over the crossings: the gain margins
  * the factors that bring a real-axis crossing to −1, the phase margin 180° − |∠L| at a crossover
  * (the closed loop is stable, so the smallest change of phase, lag or lead, that puts L on −1), and
  * the delay margin the lag that does, 180° + ∠L, over its crossover. The disk margin is the balanced

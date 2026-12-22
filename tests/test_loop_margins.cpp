@@ -79,6 +79,52 @@ double spectral_radius(const Matrix<N, N, double>& A) {
     return r;
 }
 
+/** @brief The gain change that first loses a loop, by the eigenvalues [dB]: rising, up to kGainSpan, and falling, down to −kGainSpan; kGainSpan where none does. */
+struct CriticalGains {
+    double rise{};
+    double fall{};
+};
+constexpr double kGainSpan = 40.0;
+
+/** @brief The critical gains of the discrete plant @p sys's input @p input, closed with @p law from [references; z], z = S x: scanned at 0.1 dB, then bisected. */
+template<size_t NR, size_t NX, size_t NU, size_t NY, size_t NZ, size_t NC, typename T>
+CriticalGains critical_gains(const StateSpace<NX, NU, NY, T>& sys, const Matrix<NZ, NX, T>& S, const StateSpace<NC, NR + NZ, NU, T>& law, size_t input = 0) {
+    const auto stable = [&](double change) {
+        Matrix<NX, NU, double> B = damp::as<double>(sys.B);
+        for (size_t i = 0; i < NX; ++i) {
+            B(i, input) *= std::pow(10.0, change / 20.0);
+        }
+        return spectral_radius(damp::detail::closed_on<NR>(damp::as<double>(sys.A), B, damp::as<double>(S), damp::as<double>(law)).A) < 1.0;
+    };
+    const auto first_lost = [&](double sign) {
+        for (int k = 1; k <= 400; ++k) {
+            if (!stable(sign * 0.1 * k)) {
+                double held = 0.1 * (k - 1);
+                double lost = 0.1 * k;
+                for (int step = 0; step < 40; ++step) {
+                    const double mid = 0.5 * (held + lost);
+                    (stable(sign * mid) ? held : lost) = mid;
+                }
+                return lost;
+            }
+        }
+        return kGainSpan;
+    };
+    return {.rise = first_lost(1.0), .fall = first_lost(-1.0)};
+}
+
+/** @brief Whether the margins @p m of a loop at period @p Ts read its critical gains @p gains; counts in @p at_nyquist a loop whose smaller one is a pole at −1. */
+template<typename T>
+void check_gain_margins(const design::LoopMargins<T>& m, const CriticalGains& gains, T Ts, int& at_nyquist) {
+    const auto agrees = [](T margin, double critical) {
+        const double read = std::min(static_cast<double>(margin), kGainSpan);
+        CHECK(read == doctest::Approx(critical).epsilon(tol<T>()).scale(kGainSpan));
+    };
+    agrees(m.gain_margin_db, gains.rise);
+    agrees(m.gain_reduction_margin_db, gains.fall);
+    at_nyquist += (std::min(gains.rise, gains.fall) < kGainSpan && m.phase_crossover == std::numbers::pi_v<T> / Ts) ? 1 : 0;
+}
+
 /** @brief The matrices random_loop draws: the shapes a sampled closed loop takes. */
 enum class LoopForm {
     dense,      ///< Entries of one size
@@ -568,10 +614,7 @@ TEST_SUITE("Loop margins") {
                     return;
                 }
                 CHECK(closed_form.phase_margin == doctest::Approx(in_states.phase_margin).epsilon(tol_margin));
-                const T nyquist = static_cast<T>(0.999 * std::numbers::pi) / Ts;
-                if (closed_form.phase_crossover < nyquist && in_states.phase_crossover < nyquist) { // at π/Ts L is real, and the sign of its rounding says whether the grid sees a crossing there
-                    CHECK(closed_form.gain_margin_db == doctest::Approx(in_states.gain_margin_db).epsilon(tol_margin));
-                }
+                CHECK(closed_form.gain_margin_db == doctest::Approx(in_states.gain_margin_db).epsilon(tol_margin));
                 CHECK(closed_form.delay_margin == doctest::Approx(in_states.delay_margin).epsilon(tol_margin));
                 CHECK(closed_form.Ms == doctest::Approx(in_states.Ms).epsilon(tol_margin));
                 CHECK(closed_form.disk_margin == doctest::Approx(in_states.disk_margin).epsilon(tol_margin));
@@ -586,6 +629,114 @@ TEST_SUITE("Loop margins") {
         }
         CHECK(held > 100);
         CHECK(lost > 60);
+    }
+
+    TEST_CASE_TEMPLATE("a PI on a sampled first-order lag loses its loop at z = −1: the gain margin says at what gain, and a Require refuses it", T, float, double) {
+        //! K/(s + 1) at 10 Hz with a PI of Ti = 3.3 s: the root locus leaves the circle at −1, where det(−I − A_cl) = 0 gives the gain.
+        constexpr T  kTs = static_cast<T>(0.1);
+        const auto   model = design::FOPDT<T>{.K = T{1}, .L = T{0}, .tau = T{1}};
+        const double a = std::exp(-0.1);
+        for (const double kp : {0.5, 2.0, 8.0, 18.0}) {
+            CAPTURE(kp);
+            const auto   gains = design::Parallel<T>{.Kp = static_cast<T>(kp), .Ki = static_cast<T>(0.3 * kp)};
+            const double at_minus_one = (1.0 - a) / (1.0 + a) * kp * (1.0 + (0.5 * 0.03)); // −L(−1): the PI there is Kp + Ki·Ts/2
+            const double critical = db(1.0 / at_minus_one);
+            const auto   m = design::loop_margins(model, design::pid(gains, kTs));
+            REQUIRE(m.success);
+            CHECK(static_cast<double>(m.gain_margin_db) == doctest::Approx(critical).epsilon(tol<T>()));
+            CHECK(static_cast<double>(m.phase_crossover) == doctest::Approx(std::numbers::pi / 0.1));
+            if (kp >= 8.0) { // the curve is closest to −1 at z = −1 too, where |S| = 1/(1 + L) and |S − 1/2| = (1 − L)/(2(1 + L))
+                CHECK(static_cast<double>(m.Ms) == doctest::Approx(1.0 / (1.0 - at_minus_one)).epsilon(tol<T>()));
+                CHECK(static_cast<double>(m.Ms_frequency) == doctest::Approx(std::numbers::pi / 0.1).epsilon(1e-3));
+                CHECK(static_cast<double>(m.disk_margin) == doctest::Approx(2.0 * (1.0 - at_minus_one) / (1.0 + at_minus_one)).epsilon(tol<T>()));
+            }
+
+            //! A plant with that much more gain, less 0.1 dB and plus it.
+            const auto scaled = [&](double change) { return design::FOPDT<T>{.K = static_cast<T>(std::pow(10.0, change / 20.0)), .L = T{0}, .tau = T{1}}; };
+            CHECK(design::loop_margins(scaled(critical - 0.1), design::pid(gains, kTs)).success);
+            CHECK(design::loop_margins(scaled(critical + 0.1), design::pid(gains, kTs)).status == design::DesignStatus::not_stabilizable);
+        }
+        const auto fast = [&](double gain_margin) { return design::pid(model, kTs, design::SIMC<T>{.tau_c = static_cast<T>(0.1)}, design::Require{.gain_margin_db = gain_margin}); };
+        const T    has = fast(0.0).margins.gain_margin_db;
+        REQUIRE(has > T{1});
+        REQUIRE(has < T{40});
+        CHECK(fast(static_cast<double>(has) - 0.1).success);
+        CHECK(fast(static_cast<double>(has) + 0.1).status == design::DesignStatus::margins_not_met);
+    }
+
+    TEST_CASE_TEMPLATE("the gain margins are the gains at which a closed-loop pole reaches the unit circle, at −1 too, on random loops of every kind", T, float, double) {
+        std::mt19937 rng{656};
+        const auto   draw = [&](double lo, double hi) { return std::uniform_real_distribution<double>(lo, hi)(rng); };
+        const auto   log_draw = [&](double lo, double hi) { return static_cast<T>(std::pow(10.0, draw(lo, hi))); };
+        const T      Ts = static_cast<T>(0.1);
+        const auto   closed = [&](const auto& plant, const auto& res, const auto& delay) { // a SISO law's, by the eigenvalues
+            const auto sampled = design::detail::plant_at_inner_period(plant, Ts, delay);
+            REQUIRE(sampled.status == design::DesignStatus::ok);
+            return critical_gains<1>(sampled.law, sampled.law.C, res.to_state_space());
+        };
+        int pid_loops = 0;
+        int part_period_loops = 0; // a PID's, its dead time not whole periods: L(−1) is real there too
+        int smith_loops = 0;
+        int lead_loops = 0;
+        int lqr_loops = 0;
+        for (int k = 0; k < 60; ++k) {
+            CAPTURE(k);
+            const auto   model = design::FOPDT<T>{.K = log_draw(-0.5, 0.5), .L = T{0}, .tau = log_draw(-0.7, 0.7)};
+            const auto   lag = design::detail::fopdt_lag(model);
+            const double theta = (k % 4 == 0) ? 0.0 : (k % 4 == 1 ? 0.2 : (k % 4 == 2 ? draw(0.0, 0.1) : draw(0.1, 0.3))); // none, whole periods, under one, and between
+            const auto   delay = design::InputDelay<3, T>{static_cast<T>(theta)};
+            const auto   late = design::FOPDT<T>{.K = model.K, .L = static_cast<T>(theta), .tau = model.tau};
+            const T      kp = log_draw(-1.0, 1.3) / model.K;
+            const auto   gains = design::Parallel<T>{.Kp = kp, .Ki = kp / static_cast<T>(draw(0.3, 5.0)), .Kd = k % 3 == 0 ? static_cast<T>(0.05) * kp : T{0}};
+
+            const auto pid = design::pid(gains, Ts);
+            if (const auto m = design::loop_margins(late, pid); m.success) {
+                const auto critical = closed(lag, pid, delay);
+                check_gain_margins(m, critical, Ts, k % 4 < 2 ? pid_loops : part_period_loops);
+                int again = 0;
+                check_gain_margins(design::loop_margins(lag, pid, delay), critical, Ts, again); // its delay in states
+            }
+            const auto smith = design::smith_predictor(model, Ts, delay, gains);
+            if (const auto m = design::loop_margins(late, smith); m.success) {
+                check_gain_margins(m, closed(lag, smith, delay), Ts, smith_loops);
+            }
+            const StateSpace<2, 1, 1, T> motor{.A = {{T{0}, T{1}}, {T{0}, -log_draw(-0.5, 1.0)}}, .B = {{T{0}}, {log_draw(-0.5, 1.0)}}, .C = {{T{1}, T{0}}}};
+            const auto                   lead = design::lead(motor, Ts, design::LeadSpec{.phase_max = static_cast<T>(draw(0.4, 1.0)), .wc = log_draw(-0.3, 1.0)});
+            if (const auto m = design::loop_margins(motor, lead); m.success) {
+                check_gain_margins(m, closed(motor, lead, design::InputDelay<1, T>{}), Ts, lead_loops);
+            }
+            const auto lqr = design::state_feedback(motor, Ts, design::LQRCost{.Q = Matrix<2, 2, T>{{log_draw(-1.0, 3.0), T{0}}, {T{0}, log_draw(-2.0, 1.0)}}, .R = Matrix<1, 1, T>{{T{1}}}});
+            REQUIRE(lqr.success);
+            const auto sampled = design::detail::plant_at_inner_period(motor, Ts);
+            check_gain_margins(design::loop_margins(motor, lqr), critical_gains<design::detail::InnerLaw<decltype(lqr)>::references>(sampled.law, Matrix<2, 2, T>::identity(), lqr.to_state_space()), Ts, lqr_loops);
+        }
+        CHECK(std::min({pid_loops, part_period_loops, smith_loops, lqr_loops}) > 3);
+        CHECK(lead_loops == 0); // a lead's loops here turn past −180° below π/Ts
+    }
+
+    TEST_CASE_TEMPLATE("a sampled law with two inputs: each channel's gain margins are its critical gains with the other closed, at −1 too", T, float, double) {
+        std::mt19937 rng{657};
+        const auto   draw = [&](double lo, double hi) { return static_cast<T>(std::uniform_real_distribution<double>(lo, hi)(rng)); };
+        const T      Ts = static_cast<T>(0.2);
+        int          lost = 0;
+        for (int k = 0; k < 20; ++k) {
+            CAPTURE(k);
+            const StateSpace<3, 2, 1, T> plant{
+                .A = Matrix<3, 3, T>{{draw(-2, 0), draw(-1, 1), T{0}}, {draw(-1, 1), draw(-2, 0), draw(-1, 1)}, {T{0}, draw(-1, 1), draw(-2, 0)}},
+                .B = Matrix<3, 2, T>{{T{1}, draw(-0.5, 0.5)}, {draw(-0.5, 0.5), T{1}}, {draw(-1, 1), draw(-1, 1)}},
+                .C = Matrix<1, 3, T>{{T{1}, T{0}, T{0}}},
+            };
+            const auto lqr = design::state_feedback(plant, Ts, design::LQRCost<3, 2, T>{.Q = Matrix<3, 3, T>::identity() * draw(1, 100), .R = Matrix<2, 2, T>::identity()});
+            REQUIRE(lqr.success);
+            const auto m = design::loop_margins(plant, lqr);
+            REQUIRE(m.success);
+            const auto sampled = design::detail::plant_at_inner_period(plant, Ts);
+            for (size_t i = 0; i < 2; ++i) {
+                CAPTURE(i);
+                check_gain_margins(m.channel[i], critical_gains<design::detail::InnerLaw<decltype(lqr)>::references>(sampled.law, Matrix<3, 3, T>::identity(), lqr.to_state_space(), i), Ts, lost);
+            }
+        }
+        CHECK(lost > 5);
     }
 
     TEST_CASE_TEMPLATE("a PR law on an FOPDT with dead time is held where its delay in states is: its resonance on the unit circle is no encirclement", T, float, double) {
