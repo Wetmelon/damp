@@ -86,6 +86,7 @@ if HOST_X86 then
         'test_kalman.cpp', 'test_sqrt_kalman.cpp', 'test_kalman_estimator.cpp', 'test_ekf.cpp', 'test_ukf.cpp', 'test_discrete_model.cpp', 'test_kalman_gate.cpp', 'test_kalman_time_varying.cpp',
         'test_eso.cpp', 'test_adrc.cpp', 'test_mhe.cpp', 'test_mhe_arrival.cpp', 'test_eskf.cpp', 'test_sensor_fusion.cpp', 'test_ins_eskf.cpp',
         'test_pll.cpp', 'test_sogi.cpp', 'test_encoder.cpp', 'test_differentiator.cpp', 'test_turns.cpp', 'test_rls.cpp', 'test_parameter_estimation.cpp',
+        'test_explicit_mpc.cpp', -- no filter: a design whose LPs rounding once turned at -O3 alone (#603)
     }
     local v3_objs = tup.foreach_rule(v3_sources, CXX..' -c %f '..V3_CXXFLAGS..' '..V3_FLAGS..' '..INCLUDES..' '..WARNINGS..' -o %o', 'build/v3/%B.o')
     v3_objs += 'build/objs/test_runner.o'

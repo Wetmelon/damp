@@ -34,6 +34,7 @@ enum class LpStatus : uint8_t {
     infeasible, ///< No x ≥ 0 meets A x ≤ b
     unbounded,  ///< The objective grows without bound
     capped,     ///< The pivot cap ran out
+    unproven,   ///< It ended, and its answer does not hold on the data (rounding in the tableau)
 };
 
 /** @brief An LP's answer: its point, its objective there, and how it ended. */
@@ -53,14 +54,24 @@ struct LpAnswer {
  * takes (M + 1) × (N + M + 2). Phase one adds one artificial variable x₀ to every row and pivots it
  * into the row whose bound is the most negative, which makes the tableau feasible; it then minimizes
  * x₀, and the LP is infeasible when x₀ stays positive. Phase two maximizes cᵀx from the basis phase
- * one left. Each phase enters the variable of the least index whose reduced cost is positive and
- * leaves the row of the least ratio, the least index among ties (Bland's rule), so it does not cycle
- * on a degenerate vertex. The data are assumed of order one (rows normalized), and the tolerances
- * are multiples of ε.
+ * one left. Each phase enters the variable of the least index whose reduced cost is positive. The
+ * data are assumed of order one (rows normalized), and the tolerances are multiples of ε.
+ *
+ * The leaving row is Harris' two-pass choice: the longest step that leaves every row met to `slack`,
+ * √ε/64, then the largest pivot among the rows that step reaches. Two rows of a region that nearly
+ * coincide differ by the rounding of its solve, some 1e-12, and a pivot on such an entry multiplies
+ * the tableau's rounding by its inverse: the least ratio alone takes it, and the answer is then wrong
+ * from its fourth digit, or a feasible LP reads as infeasible. Past half the pivot cap the least index
+ * among those rows leaves, Bland's rule but for `slack`, which stops a cycle on a degenerate vertex.
+ *
+ * The answer is then checked on the data, not on the tableau: an optimal x meets A x ≤ b, and the
+ * multipliers bound cᵀx by its value (duality); an infeasible LP has its Farkas certificate. One that
+ * fails is `unproven`, which the exploration takes as no answer.
  *
  * @see "Introduction to Algorithms" (Cormen, Leiserson, Rivest & Stein, 2009), §29.3–29.5: the
  *      simplex algorithm and its initial basic feasible solution
  * @see "Linear Programming" (Chvátal, 1983), ch. 2: the dictionary, a row per basic variable
+ * @see "Pivot selection methods of the Devex LP code" (Harris, 1973), Mathematical Programming 5
  * @see "New finite pivoting rules for the simplex method" (Bland, 1977), Mathematics of Operations
  *      Research 2(2)
  */
@@ -72,6 +83,7 @@ constexpr LpAnswer<N, T> lp_maximize(const Matrix<M, N, T>& A, const ColVec<M, T
     constexpr size_t kCols = N + 2; // N nonbasic columns, x₀'s, the right side
     constexpr size_t kNone = N + M + 1;
     const T          tol = T{64} * static_cast<T>(M + N) * eps<T>();
+    const T          slack = damp::max(tol, damp::sqrt(eps<T>()) / T{64}); // how far a pivot may leave a row violated
     const size_t     cap = 8 * (M + N + 2);
 
     // row i: basic[i] = t(i, kRhs) − Σⱼ t(i, j)·nonbasic[j]; the objective row M: z = t(M, kRhs) − Σⱼ t(M, j)·nonbasic[j]
@@ -123,23 +135,53 @@ constexpr LpAnswer<N, T> lp_maximize(const Matrix<M, N, T>& A, const ColVec<M, T
             if (e == kCols) {
                 return LpStatus::optimal;
             }
-            size_t r = M;
-            T      best{0};
+            // the longest step that leaves every row met to `slack`, then the largest pivot among the rows it reaches
+            T step = damp::numeric_limits<T>::max();
             for (size_t i = 0; i < M; ++i) {
                 if (t(i, e) > tol) {
-                    const T ratio = t(i, kRhs) / t(i, e);
-                    if (r == M || ratio < best - tol || (!(ratio > best + tol) && basic[i] < basic[r])) {
-                        r = i;
-                        best = ratio;
-                    }
+                    step = damp::min(step, (t(i, kRhs) + slack) / t(i, e));
+                }
+            }
+            size_t r = M;
+            for (size_t i = 0; i < M; ++i) {
+                if (t(i, e) > tol && t(i, kRhs) <= step * t(i, e) && (r == M || (it < cap / 2 ? t(i, e) > t(r, e) : basic[i] < basic[r]))) {
+                    r = i;
                 }
             }
             if (r == M) {
                 return LpStatus::unbounded;
             }
+            t(r, kRhs) = damp::max(t(r, kRhs), T{0});
             pivot(r, e);
         }
         return LpStatus::capped;
+    };
+
+    // The multipliers y ≥ 0 the objective row holds, checked on the data: where Aᵀy ≥ target, targetᵀx ≤ bᵀy on
+    // every feasible x, whatever rounding did to the tableau
+    struct Dual {
+        T bound{0};   // bᵀy
+        T sum{0};     // Σ y
+        T deficit{0}; // how far Aᵀy falls short of the target, at worst
+    };
+    const auto dual = [&](const ColVec<N, T>& target) -> Dual {
+        Dual         d{};
+        ColVec<N, T> Aty{};
+        for (size_t j = 0; j <= N; ++j) {
+            const bool is_slack = nonbasic[j] >= N && nonbasic[j] < kAux;
+            if (is_slack && t(M, j) > T{0}) {
+                const size_t i = nonbasic[j] - N;
+                for (size_t k = 0; k < N; ++k) {
+                    Aty(k) += t(M, j) * A(i, k);
+                }
+                d.bound += t(M, j) * b(i);
+                d.sum += t(M, j);
+            }
+        }
+        for (size_t k = 0; k < N; ++k) {
+            d.deficit = damp::max(d.deficit, target(k) - Aty(k));
+        }
+        return d;
     };
 
     LpAnswer<N, T> out{};
@@ -157,17 +199,22 @@ constexpr LpAnswer<N, T> lp_maximize(const Matrix<M, N, T>& A, const ColVec<M, T
             return out;
         }
         if (t(M, kRhs) < -tol * (T{1} + damp::abs(b(lowest)))) { // −x₀ < 0 at the optimum: x₀ stays positive
-            out.status = LpStatus::infeasible;
+            // Farkas: with Aᵀy ≥ 0 and bᵀy < 0 no x ≥ 0 has A x ≤ b. Aᵀy short of 0 by its deficit adds at most
+            // deficit·‖x‖₁, and x is of order one, as the data
+            const Dual farkas = dual(ColVec<N, T>{});
+            out.status = (farkas.bound + (static_cast<T>(2 * N) * farkas.deficit) < -tol / T{2}) ? LpStatus::infeasible : LpStatus::unproven;
             return out;
         }
         for (size_t i = 0; i < M; ++i) {
-            if (basic[i] == kAux) { // x₀ basic at 0: pivot it out on any other entry of its row
-                for (size_t j = 0; j <= N; ++j) {
-                    if (damp::abs(t(i, j)) > tol) {
-                        pivot(i, j);
-                        break;
-                    }
+            if (basic[i] == kAux) { // x₀ basic at 0: pivot it out on the largest entry of its row
+                size_t e = 0;
+                for (size_t j = 1; j <= N; ++j) {
+                    e = (damp::abs(t(i, j)) > damp::abs(t(i, e))) ? j : e;
                 }
+                if (damp::abs(t(i, e)) > tol) {
+                    pivot(i, e);
+                }
+                break;
             }
         }
     }
@@ -201,6 +248,22 @@ constexpr LpAnswer<N, T> lp_maximize(const Matrix<M, N, T>& A, const ColVec<M, T
         }
     }
     out.value = c.dot(out.x);
+
+    // the answer on the data: no feasible point above its value, and x feasible
+    const Dual best = dual(c);
+    const T    room = T{4} * slack;
+    bool       holds = best.deficit <= room * (T{1} + best.sum) && damp::abs(best.bound - out.value) <= room * (T{1} + best.sum);
+    for (size_t j = 0; j < N; ++j) {
+        holds = holds && out.x(j) >= -room;
+    }
+    for (size_t i = 0; i < M && holds; ++i) {
+        T v = -b(i);
+        for (size_t j = 0; j < N; ++j) {
+            v += A(i, j) * out.x(j);
+        }
+        holds = v <= room;
+    }
+    out.status = holds ? LpStatus::optimal : LpStatus::unproven;
     return out;
 }
 
@@ -277,7 +340,8 @@ template<size_t NTH, size_t NL, size_t NF_max, typename T>
  * Every facet inside the box is crossed this way, so the regions found meet along each one: that is
  * the certificate of coverage (status ok). It fails (not_converged) when the regions or a region's
  * facets overflow their capacity, when the QP at s = 0 or at a crossing is not solved, when a crossing
- * finds no region, or when an LP does not end.
+ * finds no region, or when an LP does not end or its answer is not proven on its data: a facet dropped
+ * on a wrong answer would give the region its neighbour's ground.
  *
  * @see "An algorithm for multi-parametric quadratic programming and explicit MPC solutions"
  *      (Tøndel, Johansen & Bemporad, 2003), Automatica 39(3): the exploration across facets, and the
@@ -526,7 +590,10 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
             bb(NCAND) = -bb(m);
             const auto face = lp_maximize(A, bb, cost);
             A(m, NTH) = T{1};
-            if (face.status != LpStatus::optimal || !(face.value > tiny)) {
+            if (face.status != LpStatus::optimal && face.status != LpStatus::infeasible) {
+                return false; // unknown whether the facet bounds the region: dropping it could give the region its neighbour's ground
+            }
+            if (face.status == LpStatus::infeasible || !(face.value > tiny)) {
                 for (size_t i = 0; i <= NTH; ++i) {
                     A(m, i) = T{0}; // redundant: the facet holds no ball, and the LPs after it drop its row
                 }
