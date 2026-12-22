@@ -144,6 +144,7 @@ static_assert(takes_exactly<detail::smc_options, kind::ActuatorLimits, kind::Act
 static_assert(takes_exactly<detail::stsmc_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::OperatingPoint>);
 static_assert(takes_exactly<detail::series_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<detail::augment_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
+static_assert(takes_exactly<detail::feedforward_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<
               detail::adrc_options,
               kind::InputDelay,

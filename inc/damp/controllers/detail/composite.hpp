@@ -677,6 +677,7 @@ inline constexpr bool one_command = [] {
 namespace design::detail {
 using ::damp::detail::design_type;
 using ::damp::detail::law_dense;
+using ::damp::detail::observer_design;
 using ::damp::detail::one_command;
 using ::damp::detail::point_design;
 using ::damp::detail::references_of;

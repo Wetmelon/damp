@@ -255,8 +255,10 @@ inline constexpr auto kPrefilteredPoint = design::prefilter(design::lowpass_1st(
 inline constexpr auto kSeries = design::series(kPiSlewed, design::notch({.center = 10.0, .Q = 1.0}, 0.01), design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}}); // design::series (#433)
 inline constexpr auto kSeriesPoint = design::series(kPidPoint, design::lowpass_1st({.cutoff = 5.0}, 0.01));                                                                                                                         // on a law about a point
 inline constexpr auto kAugmentDob = design::dob(StateSpace{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}}, 0.01, design::DOBSpec{.bandwidth = 20.0});
-inline constexpr auto kSum = design::augment(kPiSlewed, kAugmentDob, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}}); // design::augment (#432)
-inline constexpr auto kSumPoint = design::augment(kPidPoint, kAugmentDob);                                                                                                                    // on a law about a point
+inline constexpr auto kSum = design::augment(kPiSlewed, kAugmentDob, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}});                                        // design::augment (#432)
+inline constexpr auto kSumPoint = design::augment(kPidPoint, kAugmentDob);                                                                                                                                                           // on a law about a point
+inline constexpr auto kForward = design::feedforward(design::lowpass_1st({.cutoff = 5.0}, 0.01), kPiSlewed, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}}); // design::feedforward (#432)
+inline constexpr auto kForwardPoint = design::feedforward(0.5, kPidPoint);                                                                                                                                                           // on a law about a point
 
 /** @brief A law whose gains set_gains changes at run time: it takes back the gains it reports. */
 template<typename L>
@@ -304,6 +306,8 @@ static_assert(ram_ordered<kSeries> && all_on_contract<kSeries> && HoldsMoveLimit
 static_assert(ram_ordered<kSeriesPoint> && all_on_contract<kSeriesPoint>);
 static_assert(ram_ordered<kSum> && all_on_contract<kSum> && HoldsMoveLimit<Law<kSum, float>::Tunable, float>);
 static_assert(ram_ordered<kSumPoint> && all_on_contract<kSumPoint>);
+static_assert(ram_ordered<kForward> && all_on_contract<kForward> && HoldsMoveLimit<Law<kForward, float>::Tunable, float>);
+static_assert(ram_ordered<kForwardPoint> && all_on_contract<kForwardPoint>);
 
 // The structure is the design's: a PI's Law and a Smith predictor's with a PI primary hold no derivative,
 // and a PID's Law no gain its design leaves out (T_f = 0, b and c at 1 or 0, T_t = 0).
@@ -913,6 +917,8 @@ TEST_SUITE("Runtime contract") {
         check_refuses_on_every_store<kSeriesPoint, T>();
         check_refuses_on_every_store<kSum, T>();
         check_refuses_on_every_store<kSumPoint, T>();
+        check_refuses_on_every_store<kForward, T>();
+        check_refuses_on_every_store<kForwardPoint, T>();
         check_refuses<T>(PController<T>{design::pid(design::Parallel{.Kp = 2.0}, 0.01)});
         using Loop = Law<kPiLoop, T>;
         check_refuses<T>(SwitchedController<Loop, Loop, Loop, T>{});
