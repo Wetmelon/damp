@@ -145,6 +145,13 @@ constexpr auto kMpcHold = mpc_of(HoldSteps{2, 4}); // code of its own only under
 constexpr auto kMpcCoupled = mpc_of(CoupledLimits{.Eu = 1.0, .Ey = 0.5, .upper = {1.5}});
 constexpr auto kMpcState = mpc_of(StateLimits{.states = {1}, .lower = {-0.4}, .upper = {0.4}});
 
+// With a measured disturbance: held over the horizon, or over it (a DisturbancePreview).
+constexpr auto mpc_measured_of(const auto&... opts) {
+    return mpc_of(MeasuredDisturbance{.Bd = Matrix{{0.0}, {0.5}}}, OutputLimits{.outputs = {0}, .upper = {1.5}}, opts...);
+}
+constexpr auto kMpcMeasuredBare = mpc_measured_of();
+constexpr auto kMpcMeasuredAhead = mpc_measured_of(DisturbancePreview{});
+
 constexpr auto mpc_dist_of(const auto&... opts) {
     return mpc<6, 2>(kCart, 0.01, MPCCost{.Qy = 10.0}, kNoise, InputDisturbance{.walk = 1.0}, opts...);
 }
@@ -240,6 +247,36 @@ constexpr auto                kInversePoint = output_inverse<3>(kLag, 0.01, kHel
             ahead[k] = ColVec{y_ref[k]};                                                                             \
         }                                                                                                            \
         return law.step(ahead, ColVec{x0, x1});                                                                      \
+    }
+
+// The measured disturbance, held over the horizon.
+#define PFU_MEASURED(family, option, res)                                                                              \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float y_ref, float d, float x0, float x1) { \
+        static constinit Law<res, float>::Tunable law;                                                                 \
+        return law.step(ColVec{y_ref}, ColVec{d}, ColVec{x0, x1});                                                     \
+    }                                                                                                                  \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y_ref, float d, float x0, float x1) {     \
+        static constinit Law<res, float> law;                                                                          \
+        return law.step(ColVec{y_ref}, ColVec{d}, ColVec{x0, x1});                                                     \
+    }
+
+// The same over the horizon, a DisturbancePreview of 6 periods.
+#define PFU_MEASURED_AHEAD(family, option, res)                                                                               \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float y_ref, const float* d, float x0, float x1) { \
+        static constinit Law<res, float>::Tunable law;                                                                        \
+        decltype(law)::DisturbancePreview         ahead{};                                                                    \
+        for (size_t k = 0; k < ahead.size(); ++k) {                                                                           \
+            ahead[k] = ColVec{d[k]};                                                                                          \
+        }                                                                                                                     \
+        return law.step(ColVec{y_ref}, ahead, ColVec{x0, x1});                                                                \
+    }                                                                                                                         \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y_ref, const float* d, float x0, float x1) {     \
+        static constinit Law<res, float>  law;                                                                                \
+        decltype(law)::DisturbancePreview ahead{};                                                                            \
+        for (size_t k = 0; k < ahead.size(); ++k) {                                                                           \
+            ahead[k] = ColVec{d[k]};                                                                                          \
+        }                                                                                                                     \
+        return law.step(ColVec{y_ref}, ahead, ColVec{x0, x1});                                                                \
     }
 
 #define PFU_OFFSET(family, option, res)                                                            \
@@ -376,6 +413,9 @@ PFU_TRACKING(mpc, coupled, kMpcCoupled)
 
 PFU_PREVIEW(mpc_preview, bare, kMpcBare)
 PFU_PREVIEW(mpc_preview, hold, kMpcHold)
+
+PFU_MEASURED(mpc_measured, bare, kMpcMeasuredBare)
+PFU_MEASURED_AHEAD(mpc_measured, ahead, kMpcMeasuredAhead)
 
 PFU_OFFSET(mpc_dist, bare, kMpcDistBare)
 PFU_OFFSET(mpc_dist, input, kMpcDistInput)

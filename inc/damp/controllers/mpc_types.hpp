@@ -81,6 +81,7 @@ namespace design {
  */
 namespace detail {
 
+using ::damp::detail::mpc_bounded_shape;
 using ::damp::detail::MPCTerminal;
 
 } // namespace detail
@@ -458,6 +459,59 @@ template<size_t NH>
 HoldSteps(size_t (&&)[NH]) -> HoldSteps<NH>;
 
 /**
+ * @struct DisturbancePreview
+ * @brief Lets an MPC take its measured disturbance for each period of the horizon, where you know it
+ *        ahead, such as a road grade or a planned load.
+ *
+ * It goes beside a `MeasuredDisturbance`, and does not compile without one. The law then takes a
+ * `DisturbancePreview` in place of `d`, on every form of `control`, `step`, and `track`. That is
+ * `law.step(y_ref, d_ahead, m)`, where `d_ahead` is an array of `NP` values of `d`. The value `d_ahead[k]`
+ * acts over period `k`, from sample `k` to sample `k + 1`, so `d_ahead[0]` is the `d` a tick takes
+ * without a preview.
+ *
+ * @code
+ * // A car that knows the grade of the road ahead: x = the speed, u = the drive force per mass
+ * constexpr double     kTs = 0.1; // [s]
+ * constexpr StateSpace car{.A = Matrix{{-0.2}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}};
+ * static constexpr auto kRes = design::mpc<12, 12>(
+ *     car, kTs, design::MPCCost{.Qy = 10.0, .Rdu = 0.01},
+ *     design::MeasuredDisturbance{.Bd = -9.81}, // d = the grade
+ *     design::DisturbancePreview{},
+ *     design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}},
+ *     design::TrackedOutputs{});
+ *
+ * static constinit Law<kRes, float> law;
+ * float tick(float speed_ref, const damp::array<ColVec<1, float>, 12>& grade_ahead, float speed) {
+ *     return law.step(speed_ref, grade_ahead, speed);
+ * }
+ * @endcode
+ *
+ * The plan sees a change of `d` before it happens and moves ahead of it. At each period the plan's
+ * target is the steady state under that period's `d`, and `Ru` pulls toward its input. The last value is
+ * held after the horizon: the terminal cost, and the rows of an `InvariantSet`, are about the steady
+ * state under it. Repeat the last value you know to fill the array.
+ *
+ * Give the plan a move wherever it can see a change: `NC = NP`, or a `HoldSteps` that spreads the moves
+ * over the horizon. A plan whose moves end before the change holds one input across it. It then moves too
+ * early, and can do worse than a law that holds `d`.
+ *
+ * A filter takes `d_ahead[0]` alone, at its next `predict()`. A tick given one `d` still holds it over the
+ * horizon, and is the tick of a constant preview. An entry that is not finite ends the tick
+ * `QPStatus::NonFinite`, as such a `d` does.
+ *
+ * The option costs the law one map of the gradient, `NC·NU` by `(NP − 1)·NM` numbers, and with limits
+ * on outputs or states the model `A` and `B_d` and a row for each such limit. A tick with a preview adds
+ * that map's products, and with those limits simulates the model over the horizon, about `NP·NX²`
+ * products. A tick with one `d` costs what it does without the option, and a design without the option
+ * holds none of it.
+ *
+ * @note Compare with MATLAB®'s `mpcmove(mpcobj, xc, ym, r, v)` with a row of `v` for each step.
+ */
+struct DisturbancePreview {
+    using option_kind = kind::DisturbancePreview; ///< Design option kind
+};
+
+/**
  * @struct DareCost
  * @brief Ends an MPC's horizon with the cost-to-go of its own Δu stage cost, from a DARE (the
  *        default).
@@ -541,7 +595,8 @@ TerminalCost(TQ) -> TerminalCost<TQ>;
  * `DesignStatus::not_converged`. Make this design at initialization: constant-evaluated, it exceeds
  * GCC's default `-fconstexpr-ops-limit`.
  *
- * The rows are hard, and the target is the steady state of `y_ref[0]`. The QP is then feasible only
+ * The rows are hard, and the target is the steady state of `y_ref[0]`, under the last value of a
+ * `DisturbancePreview`. The QP is then feasible only
  * from states that can reach the set within `NP` steps for that target. A reference step outside
  * that region makes every tick `Infeasible`, and the runtime holds its input. Size `NP` for the
  * range of your references.
@@ -669,6 +724,36 @@ struct MPCCoupling {
     }
 };
 
+/**
+ * @brief What the plan of an MPC with a DisturbancePreview reads of the measured disturbance ahead, per
+ *        unit of δd_k = d_k − d_0, its move from the value now at each period k = 1 … NP − 1.
+ *
+ * The QP is posed about the steady state under d_0, held over the horizon, and what the moves δd add to
+ * it is linear: `gradient` to the gradient on the moves, and to the bounds of the rows that read the
+ * state its free response e_{k+1} = A·e_k + B_d·δd_k, which the tick simulates, NP·NXL² products
+ * where a map per row and period would hold NP²·NM numbers for each limit.
+ *
+ * @tparam S The law's shape, its u rows left out of account (mpc_bounded_shape on every input), so that
+ *           the Law and the ::Dense of one design hold the same
+ */
+template<MpcShape S, typename T>
+struct MPCDisturbancePreview {
+    static constexpr size_t NR = S.nyc + S.nxc + ((S.nclp > S.np) ? S.ncl : 0); ///< Limits that read the state at every sample: on outputs, on states, and coupled with an output
+    static constexpr size_t NXR = (NR + S.nt_max > 0) ? S.nxl() : 0;            ///< States simulated: the law's model, or none where no row reads them
+
+    Matrix<S.nc * S.nu, (S.np - 1) * S.nm, T> gradient{}; ///< Into the gradient on the moves, a block of NM columns per period 1 … NP − 1
+    Matrix<NXR, NXR, T>                       A{};        ///< The law's model
+    Matrix<NXR, S.nm, T>                      Bd{};       ///< d into its states
+    Matrix<NR, NXR, T>                        rows{};     ///< Into both bounds of each limit's row at a sample, per unit e there: the outputs', the states', the coupled ones'
+    Matrix<S.nt_max, S.nm, T>                 terminal{}; ///< Into the terminal rows' bounds, per unit of the last δd: the target's move under it
+
+    /** @brief The maps in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr MPCDisturbancePreview<S, U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
 } // namespace detail
 
 /**
@@ -698,6 +783,7 @@ struct [[nodiscard]] MPCArtifacts {
     using as_t = MPCArtifacts<S, U>;
 
     static_assert(S.nuc == 0 || S.nuc == S.nu, "An ActuatorLimits bounds every input, an end left out unbounded: the plant's NU, or none.");
+    static_assert(S.nmp == 0 || S.nmp == S.nm, "A DisturbancePreview covers every measured disturbance: the shape's nm, or none.");
     static_assert(S.nh == 0 || S.nh == S.nc, "A HoldSteps holds every planned move: the shape's nc, or none.");
     static_assert(
         S.ncl == 0 ? S.nclp == 0 : (S.nclp == S.nc || S.nclp == S.np || S.nclp == S.np + 1),
@@ -755,6 +841,9 @@ struct [[nodiscard]] MPCArtifacts {
     /** @brief The period of the horizon each planned move is made at, where a HoldSteps spaces them (detail::mpc_move_start). */
     [[no_unique_address]] detail::maybe<(S.nh > 0), damp::array<size_t, S.nh>, detail::LqSlot::mpc_move_starts> move_starts{};
 
+    /** @brief What the plan reads of a measured disturbance over the horizon, where a DisturbancePreview lets a tick give it. */
+    [[no_unique_address]] detail::maybe<(S.nmp > 0), detail::MPCDisturbancePreview<detail::mpc_bounded_shape<S, S.nu>, T>, detail::LqSlot::mpc_preview> preview{};
+
     size_t max_qp_iterations{}; ///< Per-tick QP iteration budget: active-set changes, or with integer inputs the relaxations of the branch and bound
 
     Matrix<NXL + S.nu, NXL + S.nu, T> P{};                                      ///< Terminal cost on z = [x − x_t; u′_prev − u′_t] (zero with a TerminalCost)
@@ -775,7 +864,7 @@ struct [[nodiscard]] MPCArtifacts {
     /** @brief The artifacts in another scalar; refused (singular) when H does not factor in it. */
     template<typename U>
     [[nodiscard]] constexpr as_t<U> as() const {
-        static_assert(detail::member_count<MPCArtifacts> == 28, "MPCArtifacts: a member added here needs a line in as<U>()");
+        static_assert(detail::member_count<MPCArtifacts> == 29, "MPCArtifacts: a member added here needs a line in as<U>()");
         as_t<U> out{
             .H = damp::as<U>(H),
             .F_x = damp::as<U>(F_x),
@@ -794,6 +883,7 @@ struct [[nodiscard]] MPCArtifacts {
             .coupling = detail::member_as<T, U>(coupling),
             .integer_inputs = integer_inputs,
             .move_starts = move_starts,
+            .preview = detail::member_as<T, U>(preview),
             .max_qp_iterations = max_qp_iterations,
             .P = damp::as<U>(P),
             .K_terminal = damp::as<U>(K_terminal),
@@ -1273,7 +1363,7 @@ struct WithoutUnboundedRows<design::MPCResult<design::MPCArtifacts<S, T>, Estima
 private:
     /** @brief The QP @p art without its u rows. */
     [[nodiscard]] static constexpr Rowless rows_of(const Full& art) {
-        static_assert(member_count<Full> == 28, "MPCArtifacts: a member added here needs a line in WithoutUnboundedRows");
+        static_assert(member_count<Full> == 29, "MPCArtifacts: a member added here needs a line in WithoutUnboundedRows");
         Rowless out{
             .H = art.H,
             .F_x = art.F_x,
@@ -1301,6 +1391,7 @@ private:
             .coupling = art.coupling,
             .integer_inputs = art.integer_inputs,
             .move_starts = art.move_starts,
+            .preview = art.preview,
             .max_qp_iterations = art.max_qp_iterations,
             .P = art.P,
             .K_terminal = art.K_terminal,

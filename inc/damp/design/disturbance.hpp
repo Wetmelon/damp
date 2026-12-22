@@ -460,7 +460,8 @@ CustomDisturbance(Matrix<NX, ND, T>, Matrix<NY, ND, T>, size_t (&&)[NZ], W) -> C
  * The law's target becomes the steady state under the measured disturbance `d` (`res.target`, whose
  * `target_d` maps `[d̂; d]`). An LQ law computes
  * @f$u = u_t(y_{\text{ref}}, d) - K(x - x_t(y_{\text{ref}}, d))@f$. An MPC poses its QP about that
- * target and holds `d` constant over the horizon.
+ * target and holds `d` constant over the horizon. Where you know `d` ahead, a `DisturbancePreview` beside
+ * this option lets each tick give its value at every period of the horizon.
  *
  * The runtime takes `d` each tick, after the reference and its feedforward: `control(y_ref, d)`,
  * `control(y_ref, x_ref, u_ref, d)`, `step(y_ref, d, m)`, or `step(y_ref, x_ref, u_ref, d, m)`. A

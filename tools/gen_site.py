@@ -161,7 +161,7 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Limits": ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "CoupledLimits", "DisturbanceLimits", "DemandLimit", "DemandLimits", "ParameterLimits", "OptimumLimits", "FrequencyLimits"],
     "Terminal cost": ["Terminal"],
     "Closed loop": ["DrivenReferences", "InnerOutputs", "OuterOutputs", "InnerTicks"],
-    "Plant": ["InputDelay", "OutputDelay", "MeasurementFilter", "MeasuredDisturbance", "OperatingPoint", "FixedInputs", "FixedStates", "JacobianStep", "StateDerivative", "RestTolerance"],
+    "Plant": ["InputDelay", "OutputDelay", "MeasurementFilter", "MeasuredDisturbance", "DisturbancePreview", "OperatingPoint", "FixedInputs", "FixedStates", "JacobianStep", "StateDerivative", "RestTolerance"],
     "Input": ["PLLInput"],
     "Estimate": ["ComplementaryEstimate"],
     "Frame": ["ReferenceFrame"],
@@ -290,7 +290,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     "option": [
         ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "CoupledLimits", "DisturbanceLimits", "OptimumLimits", "ParameterLimits", "DemandLimit", "DemandLimits", "FrequencyLimits"]),
         ("Reference and handover", ["IntegralAction", "TrackedOutputs", "SetpointWeights", "Handover"]),
-        ("Disturbances", ["InputDisturbance", "OutputDisturbance", "PlantDisturbance", "CustomDisturbance", "MeasuredDisturbance"]),
+        ("Disturbances", ["InputDisturbance", "OutputDisturbance", "PlantDisturbance", "CustomDisturbance", "MeasuredDisturbance", "DisturbancePreview"]),
         ("Delays and filters in the loop", ["InputDelay", "OutputDelay", "MeasurementFilter"]),
         ("Margins", ["Require"]),
         ("Closed inner loops", ["DrivenReferences", "InnerOutputs", "OuterOutputs", "InnerTicks"]),
@@ -468,7 +468,7 @@ TYPE_NOTES: dict[str, dict[str, str]] = {
     "option": {
         "Limits": "Bounds on the command and its slew rate, an MPC's constraints on outputs, states, and combinations of its signals, bounds on an estimate (a disturbance, an operating point, parameters, a frequency), and caps on what an LQ gain asks of one state.",
         "Reference and handover": "What a law holds at its reference (integral action, tracked outputs, a PID's setpoint weights), and the bumpless return after track().",
-        "Disturbances": "Models of an unmeasured disturbance that a filter estimates, one of four per design, and a measured disturbance fed forward.",
+        "Disturbances": "Models of an unmeasured disturbance that a filter estimates, one of four per design, and a measured disturbance fed forward, now or over an MPC's horizon.",
         "Delays and filters in the loop": "The time from a reading to its command reaching the plant, the age of a late reading, and the filter on the reading, modeled in the sampled design.",
         "Margins": "The gain, phase, and delay margins a design's loop must keep on its plant, or the design is refused.",
         "Closed inner loops": "In a cascade: the inner references the outer command drives, the plant outputs each law reads, and the inner ticks per outer tick.",

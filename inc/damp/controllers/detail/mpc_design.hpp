@@ -110,6 +110,10 @@ template<typename... Opts>
 template<size_t NC, typename... Opts>
 inline constexpr bool hold_steps_per_move = option_count<kind::HoldSteps, Opts...> == 0 || listed_by<kind::HoldSteps, Opts...> == NC;
 
+/** @brief A DisturbancePreview among @p Opts has a MeasuredDisturbance beside it, whose d it covers: true without one. */
+template<typename... Opts>
+inline constexpr bool disturbance_preview_measured = option_count<kind::DisturbancePreview, Opts...> == 0 || option_count<kind::MeasuredDisturbance, Opts...> > 0;
+
 /** @brief The periods a HoldSteps among @p opts holds each of the NC moves, none without one (or with one of another count, which check_mpc_options refuses). */
 template<size_t NC, typename... Opts>
 [[nodiscard]] constexpr auto hold_steps_of(const Opts&... opts) {
@@ -877,6 +881,10 @@ template<size_t NX, size_t NU, size_t NS, typename T>
     };
 }
 
+/** @brief The periods mpc_output_cost keeps a gradient map of: every one with a DisturbancePreview, none without. */
+template<MpcShape S>
+inline constexpr size_t preview_periods = (S.nmp > 0) ? S.np : 0;
+
 /**
  * @brief The output cost of the horizon in the condensed QP: on the sampled outputs y′₁ … y′_NP
  *        (a discrete plant), or on the period integrals of a continuous one.
@@ -888,7 +896,8 @@ template<size_t NX, size_t NU, size_t NS, typename T>
  * a TerminalCost's: on its weight; with the DARE cost the terminal cost replaces a discrete
  * plant's last output and a continuous one's last period keeps Qy (the cost-to-go starts at NP).
  * @p W_opt is the period cost on Qy (mpc_model_period_cost) on a continuous plant, which mpc_impl
- * takes once for this and for the DARE's stage cost.
+ * takes once for this and for the DARE's stage cost. With a DisturbancePreview @p by_period takes a
+ * continuous plant's state gradient map of each period alone (mpc_preview_maps).
  *
  * @return false if a period's exponential fails (a non-finite weight)
  */
@@ -904,7 +913,8 @@ template<MpcShape S, typename T, size_t NXP, size_t NX, size_t ND, size_t NXA, s
     const MPCTerminalChoice<S.ny, T>&                        terminal,
     const damp::optional<Matrix<NXA + S.ny, NXA + S.ny, T>>& W_opt,
     Matrix<NMOVES, NMOVES, T>&                               Hm,
-    Matrix<NMOVES, NXA, T>&                                  Fx
+    Matrix<NMOVES, NXA, T>&                                  Fx,
+    damp::array<Matrix<NMOVES, NXA, T>, preview_periods<S>>& by_period
 ) {
     constexpr size_t NP = S.np;
     constexpr size_t NC = S.nc;
@@ -950,6 +960,9 @@ template<MpcShape S, typename T, size_t NXP, size_t NX, size_t ND, size_t NXA, s
         const Matrix<NMOVES, NXA, T> MZtW = MZ.transpose() * mat::block<NXA, NXA>(Wk, 0, 0);
         Hm = Hm + (MZtW * MZ);
         Fx = Fx + (MZtW * Mq);
+        if constexpr (S.nmp > 0) {
+            by_period[k] = T{2} * MZtW;
+        }
         mat::block<NMOVES, NY>(art.F_r, 0, k * NY) = (MZ.transpose() * mat::block<NXA, NY>(Wk, 0, NXA)) * T{-2};
         Tx = Tx1;
         TZ = TZ1;
@@ -1519,6 +1532,98 @@ constexpr void mpc_coupled_rows(
     }
 }
 
+/**
+ * @brief Writes what the plan reads of a measured disturbance over the horizon (MPCDisturbancePreview),
+ *        once the QP's cost, terminal cost, and terminal rows are written
+ *
+ * With δd_k = d_k − d_0, the free response is e_{k+1} = A·e_k + B_d·δd_k. The cost at period k is on the
+ * deviation from that period's target, the steady state [N_x; N_u]·δd_k = @p steady_d·δd_k from the one
+ * under d_0, and the terminal cost on the deviation from the last period's, which holds after the horizon.
+ * So P is the cost-to-go of the plan's own end: on a plan with a move at every period, the unconstrained
+ * command does not depend on where the horizon ends once d is constant.
+ *
+ * The gradient per unit δd_k collects what all later costs ask of e_{k+1}, an adjoint run back from the
+ * terminal cost: G_NP = 2·Γ_zᵀ·P on the state, and G_k = G_{k+1}·A + the cost at k. It leaves out Ru's
+ * target, the target's input under each period's d, which the tick forms with a Preview's.
+ *
+ * @p by_period is a continuous plant's gradient map of each period (mpc_output_cost); a discrete plant's
+ * is on its sampled outputs, F_r's.
+ */
+template<MpcShape S, typename T, size_t NX, size_t NXA, size_t NMOVES>
+constexpr void mpc_preview_maps(
+    MPCArtifacts<S, T>&                                            art,
+    const Matrix<NXA, NXA, T>&                                     Aa,
+    const Matrix<S.ny, NX, T>&                                     Cs,
+    const Matrix<NX + S.nu, S.nmp, T>&                             steady_d,
+    const MpcTerminalMap<NX, S.nu, NXA, NMOVES, T>&                map,
+    const damp::array<Matrix<NMOVES, NXA, T>, preview_periods<S>>& by_period,
+    bool                                                           continuous
+)
+    requires(S.nmp > 0)
+{
+    constexpr size_t NY = S.ny;
+    constexpr size_t NU = S.nu;
+    constexpr size_t NM = S.nmp;
+    constexpr size_t kAt = NX + NU + S.nd; // the measured d among x̃'s rows
+    using Preview = MPCDisturbancePreview<mpc_bounded_shape<S, S.nu>, T>;
+    Preview&                out = art.preview;
+    const Matrix<NX, NX, T> A = mat::block<NX, NX>(Aa, 0, 0);
+    const Matrix<NX, NM, T> Bd = mat::block<NX, NM>(Aa, 0, kAt);
+    const Matrix<NY, NM, T> target_y = Cs * mat::block<NX, NM>(steady_d, 0, 0); // the outputs of the target, scaled
+    Matrix<NX + NU, NM, T>  target_z = steady_d;                                // the target as the terminal cost reads it, its input scaled
+    for (size_t j = 0; j < NU; ++j) {
+        for (size_t c = 0; c < NM; ++c) {
+            target_z(NX + j, c) /= art.scale_u(j);
+        }
+    }
+    const Matrix<NMOVES, NX + NU, T> end = T{2} * (map.Gamma_z.transpose() * art.P); // zero with a TerminalCost, as P is
+    Matrix<NMOVES, NX, T>            later = mat::block<NMOVES, NX>(end, 0, 0);
+    for (size_t k = S.np - 1; k > 0; --k) {
+        const Matrix<NMOVES, NY, T> on_reference = mat::block<NMOVES, NY>(art.F_r, 0, k * NY);
+        if (!continuous) {
+            later += on_reference * Cs; // the output at sample k + 1
+        }
+        Matrix<NMOVES, NM, T> g = (later * Bd) - (on_reference * target_y);
+        if (k == S.np - 1) {
+            g -= end * target_z;
+        }
+        later = later * A;
+        if (continuous) {
+            g += mat::block<NMOVES, NM>(by_period[k], 0, kAt);
+            later += mat::block<NMOVES, NX>(by_period[k], 0, 0);
+        }
+        mat::block<NMOVES, NM>(out.gradient, 0, (k - 1) * NM) = g;
+    }
+
+    if constexpr (Preview::NXR > 0) {
+        out.A = A;
+        out.Bd = Bd;
+        const auto& c = art.constraints;
+        for (size_t i = 0; i < NX; ++i) {
+            for (size_t j = 0; j < S.nyc; ++j) {
+                out.rows(j, i) = -Cs(c.y_outputs[j], i);
+            }
+            for (size_t j = 0; j < S.nxc; ++j) {
+                out.rows(S.nyc + j, i) = (c.x_states[j] == i) ? T{-1} / art.scale_x(j) : T{0};
+            }
+            if constexpr (S.nclp > S.np) {
+                for (size_t g = 0; g < S.ncl; ++g) {
+                    for (size_t r = 0; r < NY; ++r) {
+                        out.rows(S.nyc + S.nxc + g, i) -= art.coupling.Ey(g, r) * art.C(r, i) / art.coupling.scale(g);
+                    }
+                }
+            }
+        }
+    }
+    if constexpr (S.nt_max > 0) {
+        //! The terminal rows are on z_N from the target, G·z_N + G_target·[y_t; u_t] ≤ h, both moved to the last period's
+        Matrix<NY + NU, NM, T> q{};
+        mat::block<NY, NM>(q, 0, 0) = art.C * mat::block<NX, NM>(steady_d, 0, 0);
+        mat::block<NU, NM>(q, NY, 0) = mat::block<NU, NM>(steady_d, NX, 0);
+        out.terminal = (art.G_terminal * target_z) - (art.G_terminal_target * q);
+    }
+}
+
 /** @brief Keeps the rows of the invariant set @p inv that constrain z as the QP's terminal rows; the rest bound the target alone (a design assumption). */
 template<MpcShape S, typename T, typename Set>
 constexpr void mpc_keep_terminal_rows(MPCArtifacts<S, T>& art, const Set& inv) {
@@ -1599,7 +1704,8 @@ inline constexpr bool mpc_horizons = NC >= 1 && NC <= NP;
  * weights are per second. @p Bd and @p Cd are the disturbance channels (ND: the estimated, then the
  * measured ones). The steps refuse in order: the data (mpc_data_status), a first move no output
  * sees, a weight the sampling makes non-finite, the terminal DARE, the terminal set, and the loop
- * (mpc_unconstrained_loop).
+ * (mpc_unconstrained_loop). @p steady_d is the target per unit measured d on the law's model, where a
+ * DisturbancePreview reads it (no columns without one).
  */
 template<MpcShape S, size_t NX, typename T, size_t NW, size_t NV, size_t ND, size_t NXP>
 constexpr MPCArtifacts<S, T> mpc_impl(
@@ -1613,7 +1719,8 @@ constexpr MPCArtifacts<S, T> mpc_impl(
     const damp::array<size_t, S.nui>&                            integers,
     const damp::array<size_t, S.nh>&                             holds,
     const MPCCoupling<S.ncl, S.nclp, S.nu, S.ny, T>&             coupling,
-    const MpcContinuousCost<NXP, S.nu, S.ny, ND, T>&             plant
+    const MpcContinuousCost<NXP, S.nu, S.ny, ND, T>&             plant,
+    const Matrix<NX + S.nu, S.nmp, T>&                           steady_d
 ) {
     constexpr size_t NP = S.np;
     constexpr size_t NC = S.nc;
@@ -1687,8 +1794,9 @@ constexpr MPCArtifacts<S, T> mpc_impl(
     Matrix<NMOVES, NMOVES, T> Hm{};
     Matrix<NMOVES, NXA, T>    Fx{};
     //! A continuous plant's period cost on Qy: every period's output cost, and the DARE's stage cost, from one Van Loan pass
-    const auto W = plant.on ? mpc_model_period_cost<NX>(plant, weights.Qy, art.scale_u, art.scale_y) : damp::nullopt;
-    if (!mpc_output_cost(art, pred, Aa, Ba, starts, weights, plant, terminal, W, Hm, Fx)) {
+    const auto                                              W = plant.on ? mpc_model_period_cost<NX>(plant, weights.Qy, art.scale_u, art.scale_y) : damp::nullopt;
+    damp::array<Matrix<NMOVES, NXA, T>, preview_periods<S>> by_period{};
+    if (!mpc_output_cost(art, pred, Aa, Ba, starts, weights, plant, terminal, W, Hm, Fx, by_period)) {
         return set_status(art, DesignStatus::bad_weights); // the plant was sampled: a non-finite weight
     }
     mpc_input_cost(art, Hm, Fx, starts, Rdu, Ru, weights.slack_weight);
@@ -1716,6 +1824,11 @@ constexpr MPCArtifacts<S, T> mpc_impl(
         }
     }
     mpc_stack_terminal_rows(art, map.Phi_z, map.Gamma_z);
+    if constexpr (S.nmp > 0) {
+        mpc_preview_maps(art, Aa, model.Cs, steady_d, map, by_period, plant.on);
+    } else {
+        static_cast<void>(steady_d);
+    }
     if constexpr (Art::NS > 0) {
         art.A_con.A(Art::NI, NMOVES) = T{-1}; // −ε ≤ 0
         art.b_bound.upper(Art::NI) = T{0};
@@ -1748,7 +1861,7 @@ template<typename Result, size_t ND, typename T>
 using mpc_options = option_set<
     kind::ActuatorLimits, kind::ActuatorRateLimits, one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>, kind::TrackedOutputs, kind::Disturbance,
     kind::MeasuredDisturbance, kind::OutputLimits, kind::StateLimits, kind::CoupledLimits, kind::DisturbanceLimits, kind::Terminal, kind::QPIterations,
-    kind::IntegerInputs, kind::HoldSteps, kind::InputDelay, kind::OutputDelay, kind::OperatingPoint, kind::InitialEstimate, kind::Require>;
+    kind::IntegerInputs, kind::HoldSteps, kind::DisturbancePreview, kind::InputDelay, kind::OutputDelay, kind::OperatingPoint, kind::InitialEstimate, kind::Require>;
 
 /** @brief The options @p Opts hold no Handover, an LQ law's, which design::mpc refuses with its own message. */
 template<typename... Opts>
@@ -1782,8 +1895,8 @@ inline constexpr bool invariant_set_without_integer_inputs = !invariant_set_give
  *        and the QP budget, and so is an InvariantSet with NC < NP, a StateLimits, a CoupledLimits, or an
  *        IntegerInputs, a CoupledLimits of another size than the plant's or that reads nothing, a
  *        TerminalCost whose weight is not NY × NY, and a target that holds more outputs than NU
- *        (a regulator's under a measured d: every output), and a HoldSteps that does not give a hold for
- *        each of the NC moves.
+ *        (a regulator's under a measured d: every output), a HoldSteps that does not give a hold for
+ *        each of the NC moves, and a DisturbancePreview without a MeasuredDisturbance.
  */
 template<size_t NP, size_t NC, size_t NU, size_t NY, typename... Opts>
 constexpr void check_mpc_options() {
@@ -1823,6 +1936,10 @@ constexpr void check_mpc_options() {
     static_assert(
         hold_steps_per_move<NC, Opts...>,
         "HoldSteps gives the periods each planned move is held, one entry per move and NP together: mpc<NP, NC> takes NC of them, HoldSteps{1, 1, 2, 6} on mpc<10, 4>."
+    );
+    static_assert(
+        disturbance_preview_measured<Opts...>,
+        "DisturbancePreview lets a tick take the measured disturbance d over the horizon: give the design a MeasuredDisturbance{.Bd = Bd} beside it, which says where d enters."
     );
     static_assert(
         terminal_cost_fits<NY, option_t<kind::Terminal, DareCost, Opts...>>,
@@ -1980,14 +2097,24 @@ template<size_t NID, typename Filter, typename Point>
     }
 }
 
+/** @brief The target @p target_d per unit of the last NM of its disturbance channels, the measured ones, on the law's model of NXL states: a late reading's delay states left out. */
+template<size_t NXL, size_t NU, size_t NM, size_t NXT, size_t NDM, typename T>
+[[nodiscard]] constexpr Matrix<NXL + NU, NM, T> measured_steady_state(const Matrix<NXT, NDM, T>& target_d) {
+    Matrix<NXL + NU, NM, T> out{};
+    mat::block<NXL, NM>(out, 0, 0) = mat::block<NXL, NM>(target_d, 0, NDM - NM);
+    mat::block<NU, NM>(out, NXL, 0) = mat::block<NU, NM>(target_d, NXT - NU, NDM - NM);
+    return out;
+}
+
 /**
  * @brief The MPC on the measured state: the measurement is x, the QP on the plant's model and its
  *        outputs C·x with the measured-disturbance channel, and the target of
  *        design::detail::steady_state_target with the same options (held_target): on the outputs a
- *        TrackedOutputs @p held lists, else a regulator's (Absent), under the measured d.
+ *        TrackedOutputs @p held lists, else a regulator's (Absent), under the measured d, which a tick
+ *        takes over the horizon on NMP inputs (a DisturbancePreview: every one; 0: none).
  */
 template<
-    Domain D, size_t NP, size_t NC, size_t NT_max, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NYC, size_t NXC, size_t NDU, size_t NUI, size_t NH,
+    Domain D, size_t NP, size_t NC, size_t NT_max, size_t NMP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NYC, size_t NXC, size_t NDU, size_t NUI, size_t NH,
     size_t NCL, size_t NCLP, size_t NM, typename Held, typename Point = NoPoint, typename Delay = NoDelay>
 [[nodiscard]] constexpr auto mpc_measured(
     const StateSpace<NX, NU, NY, T, NW, NV>&           sys,
@@ -2014,6 +2141,7 @@ template<
         .nc = NC,
         .nz = reference_outputs<Held, NY>,
         .nm = NM,
+        .nmp = NMP,
         .nid = NID, // the runtime holds the delay states
         .ndu = NDU,
         .nyc = NYC,
@@ -2040,10 +2168,13 @@ template<
     Result     out{};
     const auto cost = mpc_continuous_cost<D>(sys, measured.Bd, Ts, input_delays_of<NU>(delay, Ts));
     const auto map = held_map_of<NY, T>(held);
-    // about a point, on the deviations
-    out.mpc = mpc_impl<S>(m.law, *Bd, Matrix<NY, NM, T>{}, weights, constraints_about<NXL, NID>(constraints, coupling, point), terminal, budget, integers, holds, coupling, cost);
     // on the QP's model, sampled once
     out.target = target_at<NID>(held_target<D>(sys, Ts, held, delay, *Bd, &m), point, map);
+    // about a point, on the deviations
+    out.mpc = mpc_impl<S>(
+        m.law, *Bd, Matrix<NY, NM, T>{}, weights, constraints_about<NXL, NID>(constraints, coupling, point), terminal, budget, integers, holds, coupling, cost,
+        measured_steady_state<NXL, NU, NMP>(out.target.target_d)
+    );
     out = set_status(out, first_failure(out.mpc.status, out.target.status, in_output_order<NY>(held) ? DesignStatus::ok : DesignStatus::bad_index_lists));
     place_at_point<NID>(out, point, map, constraints.limits);
     return with_mpc_limits(out, Bounds<0, T>{});
@@ -2057,11 +2188,12 @@ template<
  *        holding the outputs it lists, else on the outputs a TrackedOutputs @p held lists, else a
  *        regulator's. A @p measured disturbance (NM > 0) is the filter's known input after u, and
  *        the QP's and the target's channels after the estimated ones: [d̂; d], so d̂ estimates
- *        what d does not account for. d̂ runs within @p disturbance_limits (a DisturbanceLimits;
+ *        what d does not account for. A tick takes d over the horizon on NMP inputs (a
+ *        DisturbancePreview: every one; 0: none). d̂ runs within @p disturbance_limits (a DisturbanceLimits;
  *        Unset for none).
  */
 template<
-    Domain D, size_t NP, size_t NC, size_t NT_max, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Filter, typename Spec,
+    Domain D, size_t NP, size_t NC, size_t NT_max, size_t NMP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Filter, typename Spec,
     typename Held, size_t NYC, size_t NXC, size_t NDU, size_t NUI, size_t NH, size_t NCL, size_t NCLP, size_t NM,
     typename Point = NoPoint, typename Delay = NoDelay, typename DisturbanceBox = Unset, typename Start = Unset>
 [[nodiscard]] constexpr auto mpc_estimated_design(
@@ -2125,6 +2257,7 @@ template<
         .nz = reference_outputs<Aim, NY>,
         .nd = ND,
         .nm = NM,
+        .nmp = NMP,
         .nid = NID, // the filter carries the delay states
         .ndu = NDU,
         .nyc = NYC,
@@ -2149,14 +2282,15 @@ template<
     if constexpr (ND > 0) {
         Bd = mat::block<NXL, ND>(channels.Bd, 0, 0);
     }
-    if constexpr (NM == 0) {
-        out.mpc = mpc_impl<S>(m.law, Bd, channels.Cd, weights, about, terminal, budget, integers, holds, coupling, cost);
-    } else {
-        const Matrix<NXL, NM, T> Bm_law = mat::block<NXL, NM>(*Bm, 0, 0); // the law's model: before the late readings' delay states
-        out.mpc = mpc_impl<S>(m.law, side_by_side(Bd, Bm_law), side_by_side(channels.Cd, Matrix<NY, NM, T>{}), weights, about, terminal, budget, integers, holds, coupling, cost);
-    }
     //! On the filter's model: under d̂ with a disturbance model, and d; a late reading's delay states hold the steady output
     out.target = target_at<NID>(held_target<D>(sys, Ts, aim, delay, *Bm, &mf, share.corrected), point, map);
+    const auto steady_d = measured_steady_state<NXL, NU, NMP>(out.target.target_d);
+    if constexpr (NM == 0) {
+        out.mpc = mpc_impl<S>(m.law, Bd, channels.Cd, weights, about, terminal, budget, integers, holds, coupling, cost, steady_d);
+    } else {
+        const Matrix<NXL, NM, T> Bm_law = mat::block<NXL, NM>(*Bm, 0, 0); // the law's model: before the late readings' delay states
+        out.mpc = mpc_impl<S>(m.law, side_by_side(Bd, Bm_law), side_by_side(channels.Cd, Matrix<NY, NM, T>{}), weights, about, terminal, budget, integers, holds, coupling, cost, steady_d);
+    }
     out = set_status(out, first_failure(kf.status, share.status, out.target.status, out.mpc.status, in_output_order<NY>(aim) ? DesignStatus::ok : DesignStatus::bad_index_lists));
     place_at_point<NID>(out, point, map, constraints.limits);
     return with_mpc_limits(out, disturbance_limits_of<ND, T>(disturbance_limits));
@@ -2185,15 +2319,16 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
     const auto       coupling = coupling_of<NP, NC, NU, NY, T>(opts...);
     const auto       held = option<kind::TrackedOutputs>(detail::Absent{}, opts...); // none: a regulator
     const auto       measured = measured_of<NX, T>(opts...);
-    const auto       disturbance_limits = option<kind::DisturbanceLimits>(Unset{}, opts...); // the filter's d̂, sized by its disturbance model
+    constexpr size_t NMP = (option_count<kind::DisturbancePreview, Opts...> > 0) ? damp::remove_cvref_t<decltype(measured)>::inputs : 0; // d over the horizon
+    const auto       disturbance_limits = option<kind::DisturbanceLimits>(Unset{}, opts...);                                             // the filter's d̂, sized by its disturbance model
     if constexpr (!kModelFits || !kFilterCount) {
         if constexpr (kModelFits) {
             static_cast<void>(check_filter_spec_size<FilterOption, NX, NU, NY, NW, Opts...>());
         }
         static_cast<void>(point);
-        return mpc_measured<D, NP, NC, NT_max>(sys, Ts, weights, constraints, terminal, budget, integers, holds, coupling, measured, held); // the message says why: nothing further
+        return mpc_measured<D, NP, NC, NT_max, NMP>(sys, Ts, weights, constraints, terminal, budget, integers, holds, coupling, measured, held); // the message says why: nothing further
     } else if constexpr (kEstimated) {
-        return mpc_estimated_design<D, NP, NC, NT_max>(
+        return mpc_estimated_design<D, NP, NC, NT_max, NMP>(
             noise_model(sys), Ts, weights, constraints, terminal, budget, integers, holds, coupling, filter_spec_of<NX, NU, NY, T, NW, NV>(opts...),
             option<kind::Disturbance>(detail::Absent{}, opts...), held, measured, point, delays_of(opts...), disturbance_limits, option<kind::InitialEstimate>(Unset{}, opts...)
         );
@@ -2203,7 +2338,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
             "InitialEstimate starts the MPC's filter, which a filter spec (KalmanNoise, ObserverPoles or ObserverGain) gives: an MPC on the measured state estimates nothing."
         );
         static_cast<void>(disturbance_limits_of<0, T>(disturbance_limits)); // none without a disturbance model: one given does not compile
-        return mpc_measured<D, NP, NC, NT_max>(
+        return mpc_measured<D, NP, NC, NT_max, NMP>(
             sys, Ts, weights, constraints, terminal, budget, integers, holds, coupling, measured, held, point, option<kind::InputDelay>(NoDelay{}, opts...)
         );
     }

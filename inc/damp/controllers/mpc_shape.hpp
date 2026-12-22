@@ -48,6 +48,7 @@ struct MpcShape {
     size_t nz{0};              ///< Outputs held at y_ref (0: a regulator, which takes no y_ref)
     size_t nd{0};              ///< Disturbance states the filter estimates, a disturbance model's (0: none)
     size_t nm{0};              ///< Measured-disturbance inputs, a MeasuredDisturbance's (0: none)
+    size_t nmp{0};             ///< Measured-disturbance inputs a tick takes ahead, over the horizon: nm with a DisturbancePreview (0: d is held over it)
     size_t nid{0};             ///< Input delay states per input, nid·nu states after the plant's (0: none)
     size_t nuc{nu};            ///< Inputs with limits held: nu, or 0 on the Law of a `constexpr` design without an ActuatorLimits
     size_t ndu{0};             ///< Inputs with a move limit: nu with an ActuatorRateLimits (0: none)

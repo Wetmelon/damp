@@ -92,6 +92,8 @@ constexpr design::OperatingPoint      kFar{.x = {4096.0, 0.0}, .u = {2.0}, .y = 
 constexpr StateSpace                  kGeared{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{0.3, 0.0}}};
 constexpr design::OperatingPoint      kFarGeared{.x = {4096.0, 0.0}, .u = {2.0}, .y = {0.3 * 4096.0}};
 constexpr design::MeasuredDisturbance kPush{.Bd = Matrix{{0.0}, {0.5}}};
+constexpr design::OutputLimits        kSoft{.outputs = {0}, .upper = {4096.5}}; // 0.5 past kFar's, on every sample
+constexpr design::OutputLimits        kSoftHand{.outputs = {0}, .upper = {0.5}};
 constexpr auto                        kFarMeasured = design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, kInput, kFar);
 constexpr auto                        kFarMeasuredHand = design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, kInputHand);
 constexpr auto                        kFarFiltered = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, design::TrackedOutputs{}, kInput, kFar);
@@ -102,6 +104,8 @@ constexpr auto                        kFarDelayed = design::mpc<12, 4>(kCart, kT
 constexpr auto                        kFarDelayedHand = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, design::TrackedOutputs{}, kInputHand, design::InputDelay<2>{0.08});
 constexpr auto                        kFarPushed = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kPush, kInput, kFar);
 constexpr auto                        kFarPushedHand = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kPush, kInputHand);
+constexpr auto                        kFarPushedAhead = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kPush, design::DisturbancePreview{}, kSoft, kInput, kFar);
+constexpr auto                        kFarPushedAheadHand = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kPush, design::DisturbancePreview{}, kSoftHand, kInputHand);
 constexpr auto                        kFarGearedFree = design::mpc<12, 4>(kGeared, kTs, kCost, kNoise, kLoad, kInput, kFarGeared);
 constexpr auto                        kFarGearedFreeHand = design::mpc<12, 4>(kGeared, kTs, kCost, kNoise, kLoad, kInputHand);
 constexpr auto                        kFarLate = design::mpc<12, 4>(kCart, kTs, kCost, kInput, design::InputDelay<2>{0.08}, kFar);
@@ -546,6 +550,17 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         const auto pushed = [&](auto& l, const auto& m, int k) { return l.step(r, ColVec{handed_over(static_cast<T>(0.1) * static_cast<T>((k / 30) % 2))}, m); };
         const auto pushed_hand = [&](auto& l, const auto& m, int k) { return l.step(r_hand, ColVec{handed_over(static_cast<T>(0.1) * static_cast<T>((k / 30) % 2))}, m); };
 
+        // The same push ahead over the horizon: a disturbance has no point, so both laws take it as it is.
+        const auto ahead_of = [](auto& l, int k) {
+            typename std::remove_cvref_t<decltype(l)>::DisturbancePreview d{};
+            for (size_t j = 0; j < d.size(); ++j) {
+                d[j] = ColVec{handed_over(static_cast<T>(0.1) * static_cast<T>(((k + static_cast<int>(j)) / 30) % 2))};
+            }
+            return d;
+        };
+        const auto pushed_ahead = [&](auto& l, const auto& m, int k) { return l.step(r, ahead_of(l, k), m); };
+        const auto pushed_ahead_hand = [&](auto& l, const auto& m, int k) { return l.step(r_hand, ahead_of(l, k), m); };
+
         SUBCASE("on the measured state: a target, a Preview, a trajectory beside r, an input target") {
             check_far_spellings<kFarMeasured, kFarMeasuredHand, true, T>(held, held_hand, kFar);
             check_far_spellings<kFarMeasured, kFarMeasuredHand, true, T>(previewed, previewed_hand, kFar);
@@ -581,6 +596,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             check_far_spellings<kFarFree, kFarFreeHand, false, T>(previewed, previewed_hand, kFar);
             check_far_spellings<kFarFree, kFarFreeHand, false, T>(fed, fed_hand, kFar);
             check_far_spellings<kFarPushed, kFarPushedHand, false, T>(pushed, pushed_hand, kFar);
+            check_far_spellings<kFarPushedAhead, kFarPushedAheadHand, false, T>(pushed_ahead, pushed_ahead_hand, kFar);
             check_far_spellings<kFarFreeCoupled, kFarFreeCoupledHand, false, T>(held, held_hand, kFar);
         }
         SUBCASE("a reading geared 0.3 to the state: a target off the state's grid") {
