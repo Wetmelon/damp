@@ -603,6 +603,47 @@ TEST_SUITE("close_loop") {
         }
         CHECK(worst < kTol<T>);
 
+        // An outer design on the model is the hand-offset one's: the same loop about the point, its estimate the deviations' plus the point.
+        const auto cascade = [&](const auto& outer_res, auto outer, const auto& hand_res, auto hand_outer) {
+            REQUIRE(outer_res.status == design::DesignStatus::ok);
+            REQUIRE(hand_res.status == design::DesignStatus::ok);
+            SmithPredictor                         inner{smith};
+            SmithPredictor                         hand_inner{hand};
+            ColVec<decltype(sampled.A)::rows(), T> xp{};
+            ColVec<decltype(sampled.A)::rows(), T> xh{};
+            double                                 apart = 0.0;
+            for (size_t k = 0; k < 200; ++k) {
+                const T dr = (k < 10) ? T{0} : static_cast<T>(0.5); // at rest at the point first, then a step
+                const T yp = T{2} + ColVec<1, T>(sampled.C * xp)[0];
+                const T yh = ColVec<1, T>(sampled.C * xh)[0];
+                const T up = inner.step(outer.step(T{2} + dr, yp), yp);
+                const T uh = hand_inner.step(hand_outer.step(dr, yh), yh);
+                apart = std::max(apart, std::abs(static_cast<double>(up - static_cast<T>(0.75) - uh)));
+                if constexpr (requires { outer.state_estimate(); }) {
+                    for (size_t i = 0; i < op.x.rows(); ++i) {
+                        apart = std::max(apart, std::abs(static_cast<double>(outer.state_estimate()[i] - op.x[i] - hand_outer.state_estimate()[i])));
+                    }
+                }
+                xp = (sampled.A * xp) + (sampled.B * ColVec<1, T>{up - static_cast<T>(0.75)});
+                xh = (sampled.A * xh) + (sampled.B * ColVec<1, T>{uh});
+            }
+            CHECK(apart < kTol<T>);
+            CHECK(std::abs(static_cast<double>(ColVec<1, T>(sampled.C * xp)[0])) > 0.1); // the step moved it
+        };
+        const design::LoopShape<T> shape{.crossover = static_cast<T>(1.2), .mode = PIDMode::PI};
+        const auto                 outer_pi = design::pid(model, shape);
+        const auto                 hand_pi = design::pid(deviations, shape);
+        cascade(outer_pi, PIDController{outer_pi}, hand_pi, PIDController{hand_pi});
+        const auto cost = design::LQRCost{.Q = decltype(model.loop.A)::identity(), .R = Matrix<1, 1, T>::identity()};
+        const auto noise = design::KalmanNoise{.Q = decltype(model.loop.A)::identity(), .R = Matrix<1, 1, T>::identity()};
+        const auto outer_lqg = design::state_feedback(model, cost, noise, design::TrackedOutputs{});
+        const auto hand_lqg = design::state_feedback(deviations, cost, noise, design::TrackedOutputs{});
+        cascade(outer_lqg, LQG{outer_lqg}, hand_lqg, LQG{hand_lqg});
+        // The Smith's block is in deviations, so its states rest at 0.
+        for (size_t i = decltype(sampled.A)::rows(); i < op.x.rows(); ++i) {
+            CHECK(op.x[i] == T{0});
+        }
+
         // A PID designed on the linearization is about its point too: at rest its integrator is 0, and r = y_op.
         const auto tuned = design::pid(plant, Ts, design::LoopShape{.crossover = T{1}, .mode = PIDMode::PI});
         static_assert(decltype(tuned)::kPoint);
