@@ -14,7 +14,9 @@
 #include "damp/concepts.hpp"
 #include "damp/controllers/detail/composite.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/update_status.hpp" // IWYU pragma: export (last_status())
 #include "damp/filters/detail/signal_filter.hpp"
 #include "damp/law.hpp" // IWYU pragma: export
@@ -163,7 +165,7 @@ template<typename R>
 template<typename R>
 inline constexpr bool reference_about_point = !damp::is_same_v<decltype(reference_from_y(point_design(damp::declval<const R&>()))), NoPart>;
 
-/** @brief The reference at the operating point of a law about one, where its filter rests, and the map that moves it with the point. */
+/** @brief The reference at the operating point of a law about one, which its filter's input is taken less, and the map that moves it with the point. */
 template<typename T, size_t NY, Checked C = Checked::at_run_time>
 struct PrefilterSet {
     static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
@@ -208,7 +210,7 @@ using prefilter_set_t = prefilter_set<R, T, C>::type;
  * @code
  * static constinit Law<kLoop, float> loop; // kLoop = design::prefilter(kSpeed, kSmooth)
  * float u = loop.step(r, y);               // each period
- * float shown = loop.filter().last_output(); // the reference the PID took, to plot
+ * float shown = loop.filter().last_output(); // the reference the PID took, to plot; about a point, its difference from the point's
  * @endcode
  *
  * | Member | What it is |
@@ -230,8 +232,10 @@ using prefilter_set_t = prefilter_set<R, T, C>::type;
  * the law's own does. A change of r after that is filtered.
  *
  * @par About an operating point
- * r is absolute, as the law takes it. The filter starts at rest at the reference's value at the point, and so
- * does `reset()`. `set_operating_point(op)` leaves the filter where it is, so the reference does not jump.
+ * r is absolute, as the law takes it. The filter runs on r less the reference's value at the point, so a small
+ * step far from 0 keeps its resolution in float, and it starts at rest there, as `reset()` leaves it. With
+ * `set_operating_point(op)` or a redesign about another point, the reference the law takes stays where it is and
+ * the filter goes on from there.
  *
  * An LQG that splits its tick into `update`, `control`, and `predict` runs its filter as a `Law` of its own:
  * `u = law.control(filter.step(r))`.
@@ -252,14 +256,12 @@ public:
     // ---- constructors -------------------------------------------------------------------
 
     /** @brief Constructs the law of a `constexpr` design, whose type holds it; one without a design is not `valid()`. */
-    constexpr Prefilter() { rest(); }
+    constexpr Prefilter() = default;
 
     /** @brief Constructs the law from its design. A failed one does not compile when constant-evaluated, and at run time leaves the law not `valid()`. */
     template<detail::composite_result R>
     constexpr Prefilter(const R& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : Core(result) {
-        rest();
-    }
+        : Core(result) {}
 
     // ---- the tick -----------------------------------------------------------------------
 
@@ -277,7 +279,7 @@ public:
         if (!this->valid()) {
             return Command{};
         }
-        return Command(law().step(filter().step(r), m...));
+        return Command(law().step(reference(filter().step(about(r))), m...));
     }
 
     /**
@@ -295,7 +297,7 @@ public:
             return;
         }
         law().track(u, r, m...);
-        filter().reset(r);
+        filter().reset(about(r));
     }
 
     /** @brief Records the input the plant received, and what was added to the command before the clamp, as the law's own `back_calculate` does. */
@@ -305,15 +307,7 @@ public:
         law().back_calculate(u...);
     }
 
-    // ---- state --------------------------------------------------------------------------
-
-    /** @brief Resets the law and puts the filter at rest: at 0, or at the reference's value at the operating point. */
-    constexpr void reset() {
-        Core::reset();
-        rest();
-    }
-
-    // ---- operating point ----------------------------------------------------------------
+    // ---- the point and the gains --------------------------------------------------------
 
     /** @brief Returns the operating point the law works about, as the law's own does. */
     [[nodiscard]] constexpr auto operating_point() const
@@ -325,8 +319,7 @@ public:
     /**
      * @brief Moves the law to another operating point, from the next tick on.
      *
-     * The filter keeps its output, so the reference the law takes does not jump. Refused (false, nothing
-     * changed) as the law refuses it.
+     * The reference the law takes does not jump. Refused (false, nothing changed) as the law refuses it.
      *
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
@@ -334,11 +327,25 @@ public:
     template<typename Point>
         requires(kPoint && !Store::constant && requires(Inner& in, const Point& op) { in.set_operating_point(op); })
     [[nodiscard]] constexpr bool set_operating_point(const Point& op) {
-        if (!law().set_operating_point(op)) {
-            return false;
-        }
-        this->data().rest = ColVec<1, T>(this->data().from_y * damp::as<T>(op.y))(0);
-        return true;
+        return carrying_filter([&] {
+            if (!law().set_operating_point(op)) {
+                return false;
+            }
+            this->data().rest = ColVec<1, T>(this->data().from_y * damp::as<T>(op.y))(0);
+            return true;
+        });
+    }
+
+    /**
+     * @brief Installs another design of `design::prefilter`, from the next tick on: the limits (`set_limits`) and
+     *        the memory stay, and the reference the law takes does not jump where the design is about another point.
+     *
+     * @return False, nothing changed, for a design a part refuses
+     */
+    template<detail::composite_result R>
+        requires requires(Core& core, const R& r) { core.set_gains(r); }
+    [[nodiscard]] constexpr bool set_gains(const R& result) {
+        return carrying_filter([&] { return Core::set_gains(result); });
     }
 
     // ---- parts --------------------------------------------------------------------------
@@ -353,10 +360,42 @@ public:
     [[nodiscard]] constexpr decltype(auto) filter() const { return this->template part<1>(); }
 
 private:
-    /** @brief The filter at rest where the law rests: at the point's reference on a law about one. */
-    constexpr void rest() {
+    /** @brief The reference @p r as the filter takes it: less its value at the point, formed once; as it is without a point. */
+    [[nodiscard]] constexpr T about(T r) const {
         if constexpr (kPoint) {
-            filter().reset(this->data().rest);
+            return detail::formed(r - this->data().rest);
+        } else {
+            return r;
+        }
+    }
+
+    /** @brief The filter's output @p v as the law takes its reference: plus the reference's value at the point; as it is without one. */
+    [[nodiscard]] constexpr T reference(T v) const {
+        if constexpr (kPoint) {
+            return v + this->data().rest;
+        } else {
+            return v;
+        }
+    }
+
+    /**
+     * @brief @p move(), which may move the point's reference, then the filter as though its input had always been
+     *        taken less the new one, so its output plus that stays where it was: false where @p move() is
+     */
+    template<typename Move>
+    [[nodiscard]] constexpr bool carrying_filter(const Move& move) {
+        if constexpr (kPoint) {
+            const bool runs = this->valid(); // a filter that has not run starts at rest at the new point
+            const T    from = this->data().rest;
+            if (!move()) {
+                return false;
+            }
+            if (runs) {
+                detail::Access::shift_inputs(filter(), detail::formed(from - this->data().rest));
+            }
+            return true;
+        } else {
+            return move();
         }
     }
 };

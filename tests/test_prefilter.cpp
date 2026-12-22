@@ -255,6 +255,9 @@ constexpr auto   kLqgiFar = design::state_feedback(kCart, kTs, design::LQRCost{.
 
 constexpr auto kPiAbout = design::prefilter(kPiFar, kSmooth);
 constexpr auto kPiAbove = design::prefilter(kPiNear, kSmooth);
+constexpr auto kLater = design::lowpass_2nd({.cutoff = 0.05}, kTs); // a time constant of 200 ticks and more: on the absolute r, its rounding adds up
+constexpr auto kPiLater = design::prefilter(kPiFar, kLater);
+constexpr auto kPiLaterAbove = design::prefilter(kPiNear, kLater);
 constexpr auto kLqiAbout = design::prefilter(kLqiFar, kSmooth);
 constexpr auto kLqgiAbout = design::prefilter(kLqgiFar, kSmooth);
 constexpr auto kPiAboutTwice = design::prefilter(kPiAbout, design::lowpass_1st({.cutoff = 3.0}, kTs));
@@ -289,21 +292,22 @@ TEST_SUITE("Prefilter") {
     TEST_CASE_TEMPLATE("about a far point it is the law on the deviations, to a few ulps of the reference", T, float, double) {
         const auto number = [](T y) { return y; };
         const auto state = [](T y) { return ColVec<2, T>{y, T{0}}; };
-        // u is Kp = 4 of an ulp of r, and the integral of one that stays: 5 s of Ki·ulp, 60
-        CHECK(ulps_apart<T>(Law<kPiAbout, T>{}, Law<kPiAbove, T>{}, number) <= 80.0);
-        CHECK(ulps_apart<T>(typename Law<kPiAbout, T>::Dense{damp::as<T>(kPiAbout)}, Law<kPiAbove, T>{}, number) <= 80.0);
-        CHECK(ulps_apart<T>(Law<kLqiAbout, T>{}, Law<kOnLqi, T>{}, state) <= 200.0);
-        CHECK(ulps_apart<T>(Law<kLqgiAbout, T>{}, Law<kOnLqgi, T>{}, number) <= 200.0);
+        // The filter runs on r less the point's: what is left is half an ulp of r a tick, where the law takes the filtered one, in the integral
+        CHECK(ulps_apart<T>(Law<kPiAbout, T>{}, Law<kPiAbove, T>{}, number) <= 32.0);
+        CHECK(ulps_apart<T>(typename Law<kPiAbout, T>::Dense{damp::as<T>(kPiAbout)}, Law<kPiAbove, T>{}, number) <= 32.0);
+        CHECK(ulps_apart<T>(Law<kPiLater, T>{}, Law<kPiLaterAbove, T>{}, number) <= 32.0); // 384 with the filter on r itself
+        CHECK(ulps_apart<T>(Law<kLqiAbout, T>{}, Law<kOnLqi, T>{}, state) <= 32.0);
+        CHECK(ulps_apart<T>(Law<kLqgiAbout, T>{}, Law<kOnLqgi, T>{}, number) <= 32.0);
     }
 
-    TEST_CASE_TEMPLATE("it starts and resets at rest at the point, and a point moved leaves the filter where it is", T, float, double) {
+    TEST_CASE_TEMPLATE("it starts and resets at rest at the point, and a point moved leaves the reference where it is", T, float, double) {
         const T    r = static_cast<T>(kFar);
         const auto check = [&](auto law, auto at, const auto& moved) {
             CHECK(law.step(r, at(r)) == static_cast<T>(kFarU));
             static_cast<void>(law.step(r + T{8}, at(r)));
             const T shown = law.filter().last_output();
             law.reset();
-            CHECK(law.filter().last_output() == r);
+            CHECK(law.filter().last_output() == T{0}); // it runs on r less the point's
             CHECK(law.step(r, at(r)) == static_cast<T>(kFarU));
 
             static_cast<void>(law.step(r + T{8}, at(r)));
@@ -313,10 +317,10 @@ TEST_SUITE("Prefilter") {
             bad.y(0) = runtime_nan<double>();
             CHECK_FALSE(law.set_operating_point(bad));
             CHECK(law.set_operating_point(moved));
-            CHECK(law.filter().last_output() == again);
+            CHECK(damp::abs((law.filter().last_output() + T{2048}) - (again + r)) <= T{4} * eps<T>() * r);
             CHECK(law.operating_point().u(0) == T{100});
             law.reset();
-            CHECK(law.filter().last_output() == T{2048});
+            CHECK(law.filter().last_output() == T{0});
             CHECK(law.step(T{2048}, at(T{2048})) == T{100});
         };
         const auto number = [](T y) { return y; };
@@ -327,6 +331,23 @@ TEST_SUITE("Prefilter") {
         check(typename Law<kPiAboutTwice, T>::Tunable{}, number, to);
         check(typename Law<kLqiAbout, T>::Tunable{}, state, to);
         check(typename Law<kLqgiAbout, T>::Tunable{}, number, to);
+    }
+
+    TEST_CASE_TEMPLATE("a redesign about another point leaves the reference where it is, and a law without a design starts at rest at its own", T, float, double) {
+        static constexpr auto            kPiMoved = design::prefilter(design::pid(kLag, kTs, design::LoopShape{.crossover = 4.0}, design::OperatingPoint{.x = {2048.0}, .u = {256.0}, .y = {2048.0}}), kSmooth);
+        typename Law<kPiAbout, T>::Dense law{damp::as<T>(kPiAbout)};
+        const T                          r = static_cast<T>(kFar + 8.0);
+        for (int k = 0; k < 5; ++k) {
+            static_cast<void>(law.step(r, r));
+        }
+        const T before = law.filter().last_output() + static_cast<T>(kFar);
+        CHECK(law.set_gains(kPiMoved));
+        CHECK(damp::abs((law.filter().last_output() + T{2048}) - before) <= T{4} * eps<T>() * r);
+
+        typename Law<kPiAbout, T>::Dense idle;
+        CHECK(idle.set_gains(kPiMoved));
+        CHECK(idle.filter().last_output() == T{0});
+        CHECK(idle.step(T{2048}, T{2048}) == T{256});
     }
 
     TEST_CASE("a table's law takes one, resting at its first point") {
