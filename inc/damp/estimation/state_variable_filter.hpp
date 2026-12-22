@@ -162,7 +162,7 @@ struct [[nodiscard]] StateVariableFilterResult {
  * @par Errors
  * - `invalid_sample_time`: Ts is not finite and positive. This is checked first.
  * - `invalid_parameter`: `corner` is not finite and positive.
- * - `bad_weights`: the cube of the pole's frequency in rad/s is past the scalar's range.
+ * - `non_finite_model`: the cube of the pole's frequency times `Ts`, in radians, is past the scalar's range.
  * - `not_converged`: the discrete model overflows the scalar.
  *
  * @par Algorithm
@@ -181,6 +181,9 @@ struct [[nodiscard]] StateVariableFilterResult {
  * @f[
  *   x_k = A_d\,x_{k-1} + B_d\,u_{k-1} + B_{ramp}\,(u_k - u_{k-1}).
  * @f]
+ * It is sampled with time counted in periods, so a design computed in float is right to a few ulps in every
+ * coefficient, the smallest, about @f$(\omega T_s)^3/6@f$, included.
+ *
  * Both give the states at the instant of the sample, so the two kinds of signal are in step. A measured signal
  * taken as held would lag the command by half a period, which biases the regression.
  *
@@ -198,28 +201,38 @@ constexpr StateVariableFilterResult<T> state_variable_filter(const StateVariable
     if (!damp::finite_positive(omega)) {
         return detail::refused<Result>(DesignStatus::invalid_parameter);
     }
-    // x⃛_f = ω³(u − x_f) − 3ω² ẋ_f − 3ω ẍ_f in companion form, with u the fourth state: held it gives Bd,
-    // and driven by 1/Ts, so that it rises by 1 over the period, B_ramp.
+    // x⃛_f = ω³(u − x_f) − 3ω² ẋ_f − 3ω ẍ_f in companion form, with time counted in periods: the states are
+    // x_f, Ts·ẋ_f, and Ts²·ẍ_f. In the derivatives' own units the entries are so far apart in size that float
+    // loses the smallest, about (ω·Ts)³/6, in the exponential. u is the fourth state: held it gives Bd, and
+    // driven so that it rises by 1 over the period, B_ramp.
+    const T                angle = omega * Ts;
+    const T                cube = angle * angle * angle;
     StateSpace<4, 1, 1, T> cont{};
     cont.A(0, 1) = T{1};
     cont.A(1, 2) = T{1};
-    cont.A(2, 0) = -(omega * omega * omega);
-    cont.A(2, 1) = -T{3} * omega * omega;
-    cont.A(2, 2) = -T{3} * omega;
-    cont.A(2, 3) = omega * omega * omega;
-    cont.B(3, 0) = T{1} / Ts;
+    cont.A(2, 0) = -cube;
+    cont.A(2, 1) = -T{3} * angle * angle;
+    cont.A(2, 2) = -T{3} * angle;
+    cont.A(2, 3) = cube;
+    cont.B(3, 0) = T{1};
     cont.C(0, 0) = T{1};
-    const auto disc = discretize(cont, Ts, DiscretizationMethod::ZOH);
+    const auto disc = discretize(cont, T{1}, DiscretizationMethod::ZOH);
     if (!disc) {
         return detail::refused<Result>(disc.status == DesignStatus::ok ? DesignStatus::not_converged : disc.status);
     }
-    Result r{
-        .gains = spec,
-        .Ad = mat::block<3, 3>(disc->A, 0, 0),
-        .Bd = {disc->A(0, 3), disc->A(1, 3), disc->A(2, 3)},
-        .B_ramp = {disc->B(0, 0), disc->B(1, 0), disc->B(2, 0)},
-        .Ts = Ts,
-    };
+    const ColVec<3, T> units{T{1}, Ts, Ts * Ts}; // what the scaled states multiply the filter's by
+    Result             r{.gains = spec, .Ts = Ts};
+    for (size_t i = 0; i < 3; ++i) {
+        for (size_t j = 0; j < 3; ++j) {
+            r.Ad(i, j) = disc->A(i, j) * (units[j] / units[i]);
+        }
+        r.Bd[i] = disc->A(i, 3) / units[i];
+        r.B_ramp[i] = disc->B(i, 0) / units[i];
+    }
+    const auto finite = [](T v) { return damp::isfinite(v); };
+    if (!mat::all_of(r.Ad, finite) || !mat::all_of(r.Bd, finite) || !mat::all_of(r.B_ramp, finite)) {
+        return detail::refused<Result>(DesignStatus::not_converged);
+    }
     return detail::set_status(r, DesignStatus::ok);
 }
 

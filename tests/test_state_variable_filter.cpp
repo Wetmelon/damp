@@ -18,6 +18,7 @@
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::design::state_variable_filter;
@@ -43,6 +44,19 @@ struct Fit {
     }
     [[nodiscard]] ColVec<NP> solve() const { return ColVec<NP>(*mat::solve(gram, moment)); }
 };
+
+/** @brief Whether every coefficient of two designs agrees to a few ulps of itself, not of the largest one. */
+template<typename T>
+constexpr bool same_coefficients(const design::StateVariableFilterResult<T>& a, const design::StateVariableFilterResult<T>& b) {
+    bool same = a.success && b.success;
+    for (size_t i = 0; i < 3; ++i) {
+        for (size_t j = 0; j < 3; ++j) {
+            same = same && test::within_ulps(a.Ad(i, j), b.Ad(i, j), 4);
+        }
+        same = same && test::within_ulps(a.Bd[i], b.Bd[i], 4) && test::within_ulps(a.B_ramp[i], b.B_ramp[i], 4);
+    }
+    return same;
+}
 } // namespace
 
 TEST_SUITE("StateVariableFilter") {
@@ -285,6 +299,34 @@ TEST_SUITE("StateVariableFilter") {
             CHECK(f[1].dx == doctest::Approx(w * e * wt * wt / 2.0).epsilon(1e-9));
             CHECK(f[0].dx == doctest::Approx(f[1].x).epsilon(1e-9)); // the ramp's derivative is the step
             CHECK(f[0].x == doctest::Approx(t - (3.0 / w) + (e * ((3.0 / w) + (2.0 * t) + (w * t * t / 2.0)))).epsilon(1e-9));
+        }
+    }
+
+    TEST_CASE("a design computed in float holds every coefficient to a few ulps, with the corner far below the sample rate too (#579)") {
+        // ω·Ts = 0.0126: Bd[0], about (ω·Ts)³/6, came out 18% off
+        static_assert(same_coefficients(state_variable_filter({.corner = 2.0f}, 1e-3f), state_variable_filter({.corner = 2.0}, double{1e-3f}).as<float>()));
+
+        for (const float Ts : {5e-5f, 1e-3f, 0.02f}) {
+            for (double angle = 1e-4; angle < 0.5; angle *= 1.07) { // ω·Ts
+                CAPTURE(Ts);
+                CAPTURE(angle);
+                const auto corner = static_cast<float>(angle / (2.0 * pi * double{Ts}));
+                const auto wide = state_variable_filter({.corner = double{corner}}, double{Ts});
+                CHECK(same_coefficients(state_variable_filter({.corner = corner}, Ts), wide.as<float>()));
+
+                // The double design against F(s)'s step and ramp responses, as series whose terms are all positive.
+                const double wt = 2.0 * pi * double{corner} * double{Ts};
+                double       term = wt * wt / 2.0; // (ω·Ts)ᵏ/k!
+                double       step = 0.0;
+                double       ramp = 0.0;
+                for (int k = 3; k < 20; ++k) {
+                    term *= wt / k;
+                    step += term;
+                    ramp += (k - 3) * term;
+                }
+                CHECK(test::within_ulps(wide.Bd[0], std::exp(-wt) * step, 8));
+                CHECK(test::within_ulps(wide.B_ramp[0], std::exp(-wt) * ramp / wt, 8));
+            }
         }
     }
 
