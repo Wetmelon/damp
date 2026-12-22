@@ -103,10 +103,41 @@ template<size_t NX, typename T, typename F>
     };
 }
 
+/** @brief Returns the IntegrationResult of a step, of a plain integrator's or of an FSAL pair's. */
+template<size_t NX, typename T>
+[[nodiscard]] constexpr const IntegrationResult<NX, T>& result_of(const IntegrationResult<NX, T>& step) {
+    return step;
+}
+template<size_t NX, typename T, size_t NS>
+[[nodiscard]] constexpr const IntegrationResult<NX, T>& result_of(const FsalStep<NX, T, NS>& step) {
+    return step.result;
+}
+
+/**
+ * @brief Steps from (t, x) by h: an FsalStep for a first-same-as-last pair, from its first stage where @p first holds it
+ *
+ * @p first is left holding f(t, x), which stays the first stage of a shorter step from there. After an
+ * accepted step the caller puts the last stage in it, or nothing where f or the state may have changed.
+ */
+template<typename Integrator, typename F, size_t NX, typename T>
+auto step_from(const Integrator& integrator, const F& f, const ColVec<NX, T>& x, T t, T h, damp::optional<ColVec<NX, T>>& first) {
+    if constexpr (FsalPair<Integrator, NX, T>) {
+        if (!first) {
+            first = f(t, x);
+        }
+        return integrator.evolve(f, x, t, h, *first);
+    } else {
+        return integrator.evolve(f, x, t, h);
+    }
+}
+
 } // namespace detail
 
 /**
  * @brief Holds an ODE solve's times and states, and whether it reached the end of its span.
+ *
+ * The points are the solve's steps from x0 on, or the times of `AdaptiveOptions::t_eval` where it is
+ * given.
  *
  * A range-based for reads it as pairs of a time and a state: `for (const auto& [t, x] : result)`.
  *
@@ -158,12 +189,19 @@ struct [[nodiscard]] SolveResult {
     Iterator begin() const { return Iterator(&t, &x, 0); }
     Iterator end() const { return Iterator(&t, &x, t.size()); }
 
-    /** @brief Returns the number of recorded steps. */
+    /** @brief Returns the number of recorded points. */
     size_t size() const { return t.size(); }
 };
 
 /**
  * @brief Solves an ODE with any integrator at a fixed step, with a callback after each step, an early stop, and events.
+ *
+ * DP45 and RK23 are first-same-as-last pairs: the last stage of a step is the first of the next, so
+ * a step after the first costs six evaluations of f with DP45 and three with RK23, and gives the
+ * same states. The solver evaluates f afresh at every step where a step callback or an event
+ * detector is set, since either may change what f reads, and where rounding put the last stage
+ * beside the next step's time, since f may jump between the two. Each solve() starts afresh, so a
+ * simulation that solves from one tick to the next sees each new command.
  *
  * @tparam NX             Number of states
  * @tparam T              Scalar type
@@ -195,7 +233,6 @@ public:
         const T            tf = t_span.second;
         T                  t = t0;
         ColVec<NX, T>      x = x0;
-        const auto         counted = detail::counted_rhs<NX, T>(f, result.nfev);
 
         result.t.push_back(t);
         result.x.push_back(x);
@@ -209,16 +246,11 @@ public:
         result.t.reserve(n_steps + 1);
         result.x.reserve(n_steps + 1);
 
+        const auto                    counted = detail::counted_rhs<NX, T>(f, result.nfev);
+        damp::optional<ColVec<NX, T>> first{}; // an FSAL pair's first stage f(t, x), where it is known
         for (size_t k = 1; k <= n_steps; ++k) {
-            const T t_next = detail::grid_time(t0, tf, h_, k, n_steps);
-            //! A multistep integrator's coefficients assume the step h: restart it before a final
-            //! step of another length.
-            if constexpr (requires { integrator_.reset(); }) {
-                if (damp::abs((t_next - t) - h_) > T{64} * eps<T>() * (damp::abs(t_next) + h_)) {
-                    integrator_.reset();
-                }
-            }
-            IntegrationResult<NX, T> step_result = integrator_.evolve(counted, x, t, t_next - t);
+            const T                        t_next = detail::grid_time(t0, tf, h_, k, n_steps);
+            const IntegrationResult<NX, T> step_result = take_step(counted, x, t, t_next, first);
             if (!step_result.success || !mat::all_of(step_result.x, [](T v) { return damp::isfinite(v); })) {
                 result.success = false; // implicit stage not converged or singular, or the plant diverged: stop at the last good state
                 break;
@@ -265,6 +297,36 @@ public:
     [[nodiscard]] T step_size() const { return h_; }
 
 private:
+    /**
+     * @brief Steps from (t, x) to t_next, a multistep method restarted first where that is not a step of h
+     *
+     * @p first is an FSAL pair's f(t, x) where it is known, and is left f(t_next, x⁺) where that is.
+     */
+    template<typename F>
+    IntegrationResult<NX, T> take_step(const F& f, const ColVec<NX, T>& x, T t, T t_next, damp::optional<ColVec<NX, T>>& first) const {
+        // A multistep integrator's coefficients assume the step h: a final step of another length is its first.
+        if constexpr (requires { integrator_.reset(); }) {
+            if (damp::abs((t_next - t) - h_) > T{64} * eps<T>() * (damp::abs(t_next) + h_)) {
+                integrator_.reset();
+            }
+        }
+        T          t_stage = t; // where f was last evaluated
+        const auto staged = [&](T at, const ColVec<NX, T>& x_at) {
+            t_stage = at;
+            return f(at, x_at);
+        };
+        const auto step = detail::step_from(integrator_, staged, x, t, t_next - t, first);
+        first.reset();
+        if constexpr (detail::FsalPair<IntegratorType, NX, T>) {
+            // The last stage is at t + (t_next − t), which rounding can leave an ulp off t_next: where f
+            // jumps at t_next, that is f before the jump. One evaluation more is the cost of a miss.
+            if (t_stage == t_next && !on_step_ && !event_detector_) {
+                first = step.last_stage();
+            }
+        }
+        return detail::result_of(step);
+    }
+
     /**
      * @brief Runs the callbacks after a step to (t, x): the step callback, the event detector, which may replace x (and the
      *        state last recorded) and restarts a multistep method then, and the stop condition; true where the solve stops
@@ -378,7 +440,18 @@ struct ErrorTolerance {
  * - first_step = 0 → Hairer / SciPy `select_initial_step` from f(t0, x0)
  * - Gustafsson PI step controller after the first accepted step
  *
- * @note Compare with SciPy's `scipy.integrate.solve_ivp(…, atol, rtol, first_step, max_step)`.
+ * `t_eval` asks for the state at given times, as `solve_ivp`'s does: finite, increasing, and in
+ * [t0, tf], its ends included. The result then holds those times alone, and a solve that stops early
+ * the ones it reached. Left out, the result holds x0 and every step. The steps are the same either
+ * way: a time inside a step is read from the pair's dense output, at no evaluation of f, and with
+ * `TRBDF2`, which has none, from one shorter step, which `nfev` counts.
+ *
+ * @code
+ * // The state at four times, whatever steps the solve takes
+ * const auto run = sim::adaptive_solve<sim::DP45>(f, x0, {0.0, 10.0}, {.t_eval = {0.0, 1.0, 5.0, 10.0}});
+ * @endcode
+ *
+ * @note Compare with SciPy's `scipy.integrate.solve_ivp(…, t_eval, atol, rtol, first_step, max_step)`.
  * @see "Solving Ordinary Differential Equations I" (Hairer, Nørsett & Wanner), §II.4
  * @see Gustafsson, "Control-theoretic techniques for stepsize selection…," ACM TOMS 20(4), 1994
  *
@@ -397,6 +470,7 @@ struct AdaptiveOptions {
     T                     max_factor = T{10};                       ///< Max h grow factor (SciPy RK45)
     size_t                max_nfev = 10'000'000;                    ///< Cap on evaluations of f
     bool                  fail_on_min_step = true;                  ///< Fail if error still exceeds tol at min_step
+    std::vector<T>        t_eval{};                                 ///< [s] Times to record the state at, in place of every step
 };
 
 /**
@@ -419,10 +493,10 @@ struct AdaptiveOptions {
  * DP45 and RK23 are first-same-as-last pairs: the solver carries the last stage
  * of an accepted step to the next as its first, and keeps the first stage across
  * a rejected step, so a step costs six evaluations of f with DP45 and three with
- * RK23. It evaluates f afresh after anything that may change f or the state
- * between steps: a located zero crossing, an event that fires, and every step
- * when a step callback is set, since the callback may change what f reads
- * (simulate() updates the held command there). Each solve() starts afresh.
+ * RK23. It evaluates f afresh after a located zero crossing, and at every step
+ * where a step callback or an event detector is set, since either may change
+ * what f reads (simulate() updates the held command there, and a detector may
+ * switch a mode). Each solve() starts afresh.
  *
  * Zero crossings are located by bisection on the pair's dense output over the
  * accepted step (DP45's continuous extension of order 4, RK23's cubic Hermite
@@ -463,6 +537,37 @@ private:
         ColVec<NX, T> x{};           ///< The state there
     };
 
+    /** @brief How far a solve has come, and what its step control remembers. */
+    struct Progress {
+        T             t{}; ///< [s] The time reached
+        ColVec<NX, T> x{}; ///< The state there
+
+        T tf{};    ///< [s] The span's end
+        T h{};     ///< [s] The step to try next
+        T h_min{}; ///< [s] The floor on h
+        T h_max{}; ///< [s] The ceiling on h
+
+        damp::optional<ColVec<NX, T>> first{};          ///< An FSAL pair's first stage f(t, x), where it is known
+        T                             error_old = T{0}; ///< The last accepted step's error norm; 0 before one
+        size_t                        rejections = 0;   ///< Steps rejected since the last accepted one
+    };
+
+    /** @brief A step to try. */
+    struct Trial {
+        T    h{};                 ///< [s] Its length
+        T    t_end{};             ///< [s] Its end, tf itself on the last step
+        bool at_min_step = false; ///< A full step of h_min, which cannot be made shorter
+    };
+
+    /** @brief What a tried step came to. */
+    enum class Outcome {
+        accepted, ///< Within the tolerances, or as short as it may be
+        rejected, ///< To be tried again, shorter
+        failed,   ///< As short as it may be, and not within the tolerances
+    };
+
+    static constexpr size_t kMaxRejections = 100; ///< Steps rejected in a row before a solve fails
+
     // ---- members ------------------------------------------------------------------------
 
     mutable IntegratorType integrator_; ///< The method, with an error estimate of its own
@@ -487,7 +592,7 @@ public:
      * @brief Constructs the solver on @p integrator with SciPy's options, or the ones given.
      */
     explicit AdaptiveStepSolver(IntegratorType integrator, AdaptiveOptions<NX, T> opts = {})
-        : integrator_(damp::move(integrator)), opts_(opts) {}
+        : integrator_(damp::move(integrator)), opts_(damp::move(opts)) {}
 
     // ---- the solve ----------------------------------------------------------------------
 
@@ -505,167 +610,45 @@ public:
             integrator_.reset();
         }
 
-        SolveResult<NX, T> result;
         const T            t0 = t_span.first;
         const T            tf = t_span.second;
-        T                  t = t0;
-        ColVec<NX, T>      x = x0;
-
-        result.t.push_back(t);
-        result.x.push_back(x);
-        if (!damp::isfinite(t0) || !damp::isfinite(tf) || !(tf >= t0) || !options_valid()) {
+        SolveResult<NX, T> result;
+        result.t.push_back(t0);
+        result.x.push_back(x0);
+        if (!damp::isfinite(t0) || !damp::isfinite(tf) || !(tf >= t0) || !options_valid() || !output_times_valid(t0, tf)) {
             result.success = false; // forward integration only, with usable options
             return result;
         }
-        const T span = tf - t0;
-
-        // Auto min-step: a few ULPs of the largest |t| in the span (relative, so the
-        // floor scales with the time units).
-        T h_min = (opts_.min_step > T{0}) ? opts_.min_step : T{10} * eps<T>() * damp::max(damp::abs(t0), damp::abs(tf));
-        T h_max = opts_.max_step;
-        // std::clamp is UB when lo > hi — swap rather than poison the controller.
-        if (h_min > h_max) {
-            damp::swap(h_min, h_max);
+        if (!opts_.t_eval.empty() && opts_.t_eval.front() > t0) {
+            result.t.clear(); // x0 is not asked for
+            result.x.clear();
         }
-
-        const auto counted = detail::counted_rhs<NX, T>(f, result.nfev);
-        // An FSAL pair's first stage f(t, x), while `have_first` says it is of this t and x and this f.
-        ColVec<NX, T> first{};
-        bool          have_first = false;
-
-        T h;
-        if (opts_.first_step > T{0}) {
-            h = opts_.first_step;
-        } else {
-            first = counted(t0, x0);
-            have_first = true;
-            h = select_initial_step(counted, t0, x0, first, IntegratorType::error_order, opts_.atol, opts_.rtol, span, h_max);
-        }
-        h = damp::clamp(h, h_min, h_max);
-
         result.t.reserve(1000);
         result.x.reserve(1000);
 
-        // Record an accepted point and run the callbacks; true ⇒ stop requested.
-        const auto accept = [&](T t_new, const ColVec<NX, T>& x_new) {
-            t = t_new;
-            x = x_new;
-            result.t.push_back(t);
-            result.x.push_back(x);
-            ++result.n_accepted;
-            if (on_step_) {
-                on_step_(t, x);
-            }
-            if (event_detector_) {
-                auto [triggered, new_state, stop] = event_detector_(t, x);
-                if (triggered) {
-                    x = new_state;
-                    result.x.back() = x;
-                    have_first = false; // the state jumped
-                }
-                if (stop) {
-                    return true;
-                }
-            }
-            return stop_condition_ && stop_condition_(t, x);
-        };
-        // One attempt from (t, x): an FsalStep for a pair, which keeps its first stage across a rejection.
-        const auto attempt = [&](T step) {
-            if constexpr (fsal) {
-                if (!have_first) {
-                    first = counted(t, x);
-                    have_first = true;
-                }
-                return integrator_.evolve(counted, x, t, step, first);
-            } else {
-                return integrator_.evolve(counted, x, t, step);
-            }
-        };
-
-        constexpr size_t max_consecutive_rejections = 100;
-        // Local error ~ O(h^{error_order}); error_norm is tol-scaled (target 1).
-        // Pure I: h_new/h ≈ error_norm^{-1/error_order}.
-        // Gustafsson PI after an accepted step: err^{-0.7/k} · err_prev^{0.4/k}.
-        constexpr T inv_k = T{1} / T{IntegratorType::error_order};
-        size_t      consecutive_rejections = 0;
-        T           error_old = T{-1}; // < 0 ⇒ no previous accepted error (use pure I)
-        bool        last_rejected = false;
-
-        while (t < tf) {
-            if (result.nfev >= opts_.max_nfev) {
+        const auto counted = detail::counted_rhs<NX, T>(f, result.nfev);
+        Progress   now = start(counted, x0, t0, tf);
+        while (now.t < tf) {
+            const Trial trial = next_trial(now);
+            if (result.nfev >= opts_.max_nfev || now.rejections >= kMaxRejections || !damp::finite_positive(trial.h)) {
                 result.success = false;
                 return result;
             }
-
-            const T remaining = tf - t;
-            // Propose h, never smaller than h_min while there is a full min-step
-            // of room left; always finish exactly at tf on the last partial step.
-            T target_step = damp::min(h, remaining);
-            if (remaining > h_min && target_step < h_min) {
-                target_step = h_min;
-            }
-            const bool last_step = !(target_step < remaining);
-            if (last_step) {
-                target_step = remaining;
-            }
-            if (!damp::finite_positive(target_step)) {
-                result.success = false;
-                return result;
-            }
-            const T t_end = last_step ? tf : t + target_step;
-
-            const auto                      step = attempt(target_step);
-            const IntegrationResult<NX, T>& step_result = result_of(step);
-
-            const T error_norm = weighted_rms_error(x, step_result.x, step_result.error, opts_.atol, opts_.rtol);
-            // A non-finite estimate (stage overflow, f undefined) or a failed step (an implicit stage
-            // that did not converge) is a rejection that must shrink h.
-            const bool finite = step_result.success && damp::isfinite(error_norm);
-            const bool within_tol = finite && error_norm <= T{1};
-            // "At min step" only for a full h_min attempt.
-            const bool at_min_step = target_step <= h_min * (T{1} + T{10} * eps<T>()) && remaining > h_min;
-
-            if (!within_tol && at_min_step && (opts_.fail_on_min_step || !finite)) {
-                result.success = false;
-                return result;
-            }
-
-            const T factor = finite ? step_factor(error_norm, error_old, within_tol, last_rejected, inv_k) : opts_.min_factor;
-
-            if (!(within_tol || at_min_step)) {
-                // Reject: retry with a smaller step (keep error_old for the next accept).
-                h = damp::clamp(target_step * factor, h_min, h_max);
-                ++consecutive_rejections;
-                ++result.n_rejected;
-                last_rejected = true;
-                if (consecutive_rejections >= max_consecutive_rejections) {
+            const auto step = detail::step_from(integrator_, counted, now.x, now.t, trial.h, now.first);
+            switch (judge(now, trial, detail::result_of(step))) {
+                case Outcome::accepted:
+                    if (advance(counted, now, trial, step, result)) {
+                        return result;
+                    }
+                    break;
+                case Outcome::rejected:
+                    ++result.n_rejected;
+                    break;
+                case Outcome::failed:
                     result.success = false;
                     return result;
-                }
-                continue;
-            }
-
-            // Accept (within tol, or forced at min step when fail_on_min_step is false).
-            consecutive_rejections = 0;
-            last_rejected = false;
-            if (error_norm > T{0}) {
-                error_old = error_norm;
-            }
-            h = damp::clamp(target_step * factor, h_min, h_max);
-
-            const CrossingResult crossing = earliest_crossing(counted, x, t, step, target_step, t_end);
-            if constexpr (fsal) {
-                // f at the step's end is the next step's first stage, unless the step ends short of it at a
-                // crossing or the step callback may change f.
-                first = step.last_stage();
-                have_first = !crossing.found && !on_step_;
-            }
-            const bool stop = crossing.found ? accept(crossing.time, crossing.x) : accept(t_end, step_result.x);
-            if (stop) {
-                return result;
             }
         }
-
         return result;
     }
 
@@ -700,7 +683,7 @@ public:
     /**
      * @brief Returns whether the options can drive a solve: tolerances, first and min step finite and ≥ 0, and max step, safety, and the step factors finite and > 0.
      *
-     * solve() fails on any other.
+     * solve() fails on any other, and on a `t_eval` that is not finite, increasing, and in its span.
      */
     [[nodiscard]] constexpr bool options_valid() const {
         for (size_t i = 0; i < NX; ++i) {
@@ -713,42 +696,54 @@ public:
     }
 
     /** @brief Replaces the options: the tolerances, the step limits, and the cap on evaluations. */
-    void set_options(AdaptiveOptions<NX, T> opts) { opts_ = opts; }
+    void set_options(AdaptiveOptions<NX, T> opts) { opts_ = damp::move(opts); }
     /** @brief Returns the options. */
-    [[nodiscard]] AdaptiveOptions<NX, T> options() const { return opts_; }
+    [[nodiscard]] const AdaptiveOptions<NX, T>& options() const { return opts_; }
 
 private:
+    /** @brief Returns whether `t_eval` is finite, increasing, and in [t0, tf]. */
+    [[nodiscard]] bool output_times_valid(T t0, T tf) const {
+        for (size_t i = 0; i < opts_.t_eval.size(); ++i) {
+            const T t = opts_.t_eval[i];
+            if (!damp::isfinite(t) || t < t0 || t > tf || (i > 0 && !(t > opts_.t_eval[i - 1]))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     // ---- step control -------------------------------------------------------------------
+
+    /** @brief Returns the solve at its start: the limits on h, and the first h, given or chosen from f(t0, x0). */
+    template<typename F>
+    [[nodiscard]] Progress start(const F& f, const ColVec<NX, T>& x0, T t0, T tf) const {
+        Progress now{.t = t0, .x = x0, .tf = tf};
+        // Auto min-step: a few ULPs of the largest |t| in the span (relative, so the
+        // floor scales with the time units).
+        now.h_min = (opts_.min_step > T{0}) ? opts_.min_step : T{10} * eps<T>() * damp::max(damp::abs(t0), damp::abs(tf));
+        now.h_max = opts_.max_step;
+        // std::clamp is UB when lo > hi — swap rather than poison the controller.
+        if (now.h_min > now.h_max) {
+            damp::swap(now.h_min, now.h_max);
+        }
+        T h = opts_.first_step;
+        if (!(h > T{0})) {
+            const ColVec<NX, T> f0 = f(t0, x0);
+            h = select_initial_step(f, t0, x0, f0, tf - t0, now.h_max);
+            now.first = f0;
+        }
+        now.h = damp::clamp(h, now.h_min, now.h_max);
+        return now;
+    }
 
     /** @brief Hairer §II.4 / SciPy select_initial_step — order-aware h0 from f(t0,x0). */
     template<typename F>
-    [[nodiscard]] static T select_initial_step(
-        const F&                     f,
-        T                            t0,
-        const ColVec<NX, T>&         x0,
-        const ColVec<NX, T>&         f0,
-        int                          order,
-        const ErrorTolerance<NX, T>& atol,
-        const ErrorTolerance<NX, T>& rtol,
-        T                            span,
-        T                            h_max
-    ) {
+    [[nodiscard]] T select_initial_step(const F& f, T t0, const ColVec<NX, T>& x0, const ColVec<NX, T>& f0, T span, T h_max) const {
         if (!(span > T{0})) {
             return T{0};
         }
-
-        T d0_sq = T{0};
-        T d1_sq = T{0};
-        for (size_t i = 0; i < NX; ++i) {
-            const T scale = atol[i] + damp::abs(x0[i]) * rtol[i];
-            const T denom = (scale > T{0}) ? scale : std::numeric_limits<T>::min();
-            const T xs = x0[i] / denom;
-            const T fs = f0[i] / denom;
-            d0_sq += xs * xs;
-            d1_sq += fs * fs;
-        }
-        const T d0 = damp::sqrt(d0_sq / T{NX});
-        const T d1 = damp::sqrt(d1_sq / T{NX});
+        const T d0 = weighted_rms(x0, x0, x0);
+        const T d1 = weighted_rms(f0, x0, x0);
 
         T h0 = (d0 < static_cast<T>(1e-5) || d1 < static_cast<T>(1e-5)) ? static_cast<T>(1e-6) : static_cast<T>(0.01) * d0 / d1;
         h0 = damp::min({h0, span, h_max});
@@ -758,15 +753,7 @@ private:
 
         const ColVec<NX, T> x1 = x0 + h0 * f0;
         const ColVec<NX, T> f1 = f(t0 + h0, x1);
-
-        T d2_sq = T{0};
-        for (size_t i = 0; i < NX; ++i) {
-            const T scale = atol[i] + damp::abs(x0[i]) * rtol[i];
-            const T denom = (scale > T{0}) ? scale : std::numeric_limits<T>::min();
-            const T dfs = (f1[i] - f0[i]) / denom;
-            d2_sq += dfs * dfs;
-        }
-        const T d2 = damp::sqrt(d2_sq / T{NX}) / h0;
+        const T             d2 = weighted_rms(f1 - f0, x0, x0) / h0;
 
         T h1;
         if (d1 <= static_cast<T>(1e-15) && d2 <= static_cast<T>(1e-15)) {
@@ -774,23 +761,66 @@ private:
         } else {
             // Hairer: h1^p · max(d1, d2) = 0.01 with p the local-error order. SciPy
             // writes 1/(error_estimator_order + 1), which is the same p (5 for DP45).
-            h1 = damp::pow(static_cast<T>(0.01) / damp::max(d1, d2), T{1} / static_cast<T>(order));
+            h1 = damp::pow(static_cast<T>(0.01) / damp::max(d1, d2), T{1} / static_cast<T>(IntegratorType::error_order));
         }
 
         return damp::min({T{100} * h0, h1, span, h_max});
     }
 
     /**
-     * @brief Gustafsson PI on accept (with prior error); pure I on reject / first step;
-     * the minimum factor after a non-finite error estimate.
+     * @brief Returns the next step to try: h, never shorter than h_min while there is a full min-step of room left, and
+     *        ending exactly at tf where it reaches it
      */
-    [[nodiscard]] T step_factor(T error_norm, T error_old, bool within_tol, bool last_rejected, T inv_k) const {
-        if (!damp::isfinite(error_norm)) {
-            return opts_.min_factor;
+    [[nodiscard]] static Trial next_trial(const Progress& now) {
+        const T remaining = now.tf - now.t;
+        T       h = damp::min(now.h, remaining);
+        if (remaining > now.h_min && h < now.h_min) {
+            h = now.h_min;
         }
-        T factor = opts_.max_factor;
+        const bool last_step = !(h < remaining);
+        if (last_step) {
+            h = remaining;
+        }
+        // "At min step" only for a full h_min attempt.
+        const bool at_min_step = h <= now.h_min * (T{1} + T{10} * eps<T>()) && remaining > now.h_min;
+        return {.h = h, .t_end = last_step ? now.tf : now.t + h, .at_min_step = at_min_step};
+    }
+
+    /** @brief Weighs a tried step's error against the tolerances, and sets the h to try next. */
+    [[nodiscard]] Outcome judge(Progress& now, const Trial& trial, const IntegrationResult<NX, T>& step) const {
+        const T error_norm = weighted_rms(step.error, now.x, step.x);
+        // A non-finite estimate (stage overflow, f undefined) or a failed step (an implicit stage
+        // that did not converge) is a rejection that must shrink h.
+        const bool finite = step.success && damp::isfinite(error_norm);
+        const bool within_tol = finite && error_norm <= T{1};
+        if (!within_tol && trial.at_min_step && (opts_.fail_on_min_step || !finite)) {
+            return Outcome::failed;
+        }
+
+        const T factor = finite ? step_factor(error_norm, now.error_old, within_tol, now.rejections > 0) : opts_.min_factor;
+        now.h = damp::clamp(trial.h * factor, now.h_min, now.h_max);
+        if (!(within_tol || trial.at_min_step)) {
+            ++now.rejections; // error_old stays, for the next accept
+            return Outcome::rejected;
+        }
+        now.rejections = 0;
         if (error_norm > T{0}) {
-            if (within_tol && error_old > T{0} && damp::isfinite(error_old)) {
+            now.error_old = error_norm;
+        }
+        return Outcome::accepted;
+    }
+
+    /**
+     * @brief Returns the factor on h after a step of a finite error norm: Gustafsson PI on accept (with prior error), pure I
+     *        on reject and on the first step
+     *
+     * The local error is O(h^k), k = error_order, and its norm is scaled to a target of 1.
+     */
+    [[nodiscard]] T step_factor(T error_norm, T error_old, bool within_tol, bool last_rejected) const {
+        constexpr T inv_k = T{1} / T{IntegratorType::error_order};
+        T           factor = opts_.max_factor;
+        if (error_norm > T{0}) {
+            if (within_tol && error_old > T{0}) {
                 // PI: safety · err^{-0.7/k} · err_old^{0.4/k}
                 factor = opts_.safety * damp::pow(error_norm, -static_cast<T>(0.7) * inv_k) * damp::pow(error_old, static_cast<T>(0.4) * inv_k);
             } else {
@@ -807,31 +837,78 @@ private:
     }
 
     /**
-     * @brief SciPy-style weighted RMS: rms(err_i / (atol_i + rtol_i * max(|x_i|, |x_new_i|)))
+     * @brief SciPy-style weighted RMS: rms(v_i / (atol_i + rtol_i * max(|x_i|, |x_new_i|)))
      * Scale is floored away from zero so atol=rtol=0 with a zero state cannot 0/0 → NaN.
      */
-    [[nodiscard]] static constexpr T weighted_rms_error(
-        const ColVec<NX, T>&         x,
-        const ColVec<NX, T>&         x_new,
-        const ColVec<NX, T>&         err,
-        const ErrorTolerance<NX, T>& atol,
-        const ErrorTolerance<NX, T>& rtol
-    ) {
+    [[nodiscard]] constexpr T weighted_rms(const ColVec<NX, T>& v, const ColVec<NX, T>& x, const ColVec<NX, T>& x_new) const {
         T sum_sq = T{0};
         for (size_t i = 0; i < NX; ++i) {
-            const T scale = atol[i] + rtol[i] * damp::max(damp::abs(x[i]), damp::abs(x_new[i]));
+            const T scale = opts_.atol[i] + opts_.rtol[i] * damp::max(damp::abs(x[i]), damp::abs(x_new[i]));
             const T denom = (scale > T{0}) ? scale : std::numeric_limits<T>::min();
-            const T r = err[i] / denom;
+            const T r = v[i] / denom;
             sum_sq += r * r;
         }
         return damp::sqrt(sum_sq / T{NX});
     }
 
-    /** @brief The step's IntegrationResult, of a plain step or of an FSAL pair's. */
-    [[nodiscard]] static constexpr const IntegrationResult<NX, T>& result_of(const IntegrationResult<NX, T>& r) { return r; }
-    template<size_t NS>
-    [[nodiscard]] static constexpr const IntegrationResult<NX, T>& result_of(const FsalStep<NX, T, NS>& s) {
-        return s.result;
+    // ---- an accepted step ---------------------------------------------------------------
+
+    /** @brief Moves to an accepted step's end, or to the first zero crossing in it, and records what is asked for; true where the solve stops. */
+    template<typename F, typename Step>
+    bool advance(const F& f, Progress& now, const Trial& trial, const Step& step, SolveResult<NX, T>& result) const {
+        const CrossingResult crossing = earliest_crossing(f, now.x, now.t, step, trial.h, trial.t_end);
+        const T              t_new = crossing.found ? crossing.time : trial.t_end;
+        const auto&          t_eval = opts_.t_eval; // the result's next time is t_eval[result.size()]
+        while (result.size() < t_eval.size() && t_eval[result.size()] < t_new) {
+            const T t = t_eval[result.size()];
+            result.x.push_back(state_inside(f, now.x, now.t, step, trial.h, t));
+            result.t.push_back(t);
+        }
+
+        now.t = t_new;
+        now.x = crossing.found ? crossing.x : detail::result_of(step).x;
+        now.first.reset();
+        if constexpr (fsal) {
+            // f at the step's end is the next step's first stage, unless the step ends short of it at a
+            // crossing, or a callback may change the state or what f reads.
+            if (!crossing.found && !on_step_ && !event_detector_) {
+                now.first = step.last_stage();
+            }
+        }
+        ++result.n_accepted;
+        const bool stop = after_step(now);
+        if (t_eval.empty() || (result.size() < t_eval.size() && t_eval[result.size()] == t_new)) {
+            result.t.push_back(now.t);
+            result.x.push_back(now.x);
+        }
+        return stop;
+    }
+
+    /** @brief Runs the callbacks after a step: the event detector may replace the state; true where the solve stops. */
+    bool after_step(Progress& now) const {
+        if (on_step_) {
+            on_step_(now.t, now.x);
+        }
+        if (event_detector_) {
+            auto [triggered, new_state, stop] = event_detector_(now.t, now.x);
+            if (triggered) {
+                now.x = new_state;
+            }
+            if (stop) {
+                return true;
+            }
+        }
+        return stop_condition_ && stop_condition_(now.t, now.x);
+    }
+
+    /** @brief Returns the state at @p t inside a step of h from (t_a, x_a): an FSAL pair's dense output, or a shorter step to it. */
+    template<typename F, typename Step>
+    [[nodiscard]] ColVec<NX, T> state_inside(const F& f, const ColVec<NX, T>& x_a, T t_a, const Step& step, T h, T t) const {
+        if constexpr (fsal) {
+            return IntegratorType::dense_output(x_a, h, step, damp::min((t - t_a) / h, T{1}));
+        } else {
+            return integrator_.evolve(f, x_a, t_a, t - t_a).x;
+        }
     }
 
     // ---- zero crossings -----------------------------------------------------------------
@@ -844,7 +921,7 @@ private:
     template<typename F, typename Step>
     CrossingResult earliest_crossing(const F& f, const ColVec<NX, T>& x_a, T t_a, const Step& step, T h, T t_b) const {
         CrossingResult       best{};
-        const ColVec<NX, T>& x_b = result_of(step).x;
+        const ColVec<NX, T>& x_b = detail::result_of(step).x;
         for (const auto& zcf : zero_crossings_) {
             const T z_a = zcf(t_a, x_a);
             if (!opposite_signs(z_a, zcf(t_b, x_b))) {
@@ -877,7 +954,7 @@ private:
     ) const {
         T             lo = t_a;
         T             hi = t_b;
-        ColVec<NX, T> x_hi = result_of(step).x;
+        ColVec<NX, T> x_hi = detail::result_of(step).x;
         // Resolve the time to a few ULPs of the step's end-point magnitude.
         const T t_tol = T{4} * eps<T>() * damp::max(damp::abs(t_a), damp::abs(t_b));
         for (int iter = 0; iter < 200 && (hi - lo) > t_tol; ++iter) {
@@ -885,13 +962,8 @@ private:
             if (!(mid > lo && mid < hi)) {
                 break;
             }
-            ColVec<NX, T> x_mid{};
-            if constexpr (fsal) {
-                x_mid = IntegratorType::dense_output(x_a, h, step, damp::min((mid - t_a) / h, T{1}));
-            } else {
-                x_mid = integrator_.evolve(f, x_a, t_a, mid - t_a).x;
-            }
-            const T z_mid = zcf(mid, x_mid);
+            const ColVec<NX, T> x_mid = state_inside(f, x_a, t_a, step, h, mid);
+            const T             z_mid = zcf(mid, x_mid);
             if (z_mid != T{0} && !opposite_signs(z_a, z_mid)) {
                 lo = mid;
             } else {
@@ -940,7 +1012,7 @@ SolveResult<NX, T> adaptive_solve(
     const damp::pair<T, T>& t_span,
     AdaptiveOptions<NX, T>  opts = {}
 ) {
-    AdaptiveStepSolver solver(Method<NX, T>{}, opts);
+    AdaptiveStepSolver solver(Method<NX, T>{}, damp::move(opts));
     return solver.solve(f, x0, t_span);
 }
 

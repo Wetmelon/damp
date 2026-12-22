@@ -43,6 +43,9 @@ constexpr std::vector<T> linspace(T start, T end, size_t num) {
         for (size_t i = 0; i < num; ++i) {
             result.push_back(start + (static_cast<T>(i) * step));
         }
+        if (num > 0) {
+            result.back() = end; // exact, as NumPy's: the sum can round past it
+        }
     }
     return result;
 }
