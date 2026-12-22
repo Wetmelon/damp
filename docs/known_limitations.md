@@ -204,6 +204,13 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - The holds start again from the present on every tick, so the last tick's plan moved on by one period is in general not a plan the next tick can make. With a hard output or state limit, a tick can then be `Infeasible` where a move at every period would not be. Keep those limits soft, the default.
   - The design's check of the poles is of the loop with no limit active, as it is for any `NC < NP`.
   - An `ActuatorRateLimits` allows each planned move one period's change, so the plan cannot ramp inside a hold, and with long holds it expects a slower actuator than the one it has.
+- **MPC, scheduled (`design::schedule` on `design::mpc` designs):**
+  - The law runs one design at a time: between grid points it is the nearest point's, not a blend. The remedy for a plant that changes fast is a denser grid, and each point costs the flash of its QP.
+  - Each design's stability check is of its own loop. Nothing certifies the loop across switches, as with any gain schedule.
+  - With an `InvariantSet`, a switch may leave the state outside the next design's set, and that tick's QP can be `Infeasible`.
+  - The outputs `y_ref` holds must be the same at every point. The table checks that where the designs are about an operating point. Without one, a design does not record which outputs it holds, and only their number is checked.
+  - A table runs on the default QP solver, and takes no `design::explicit_mpc`.
+  - `::Tunable` and `::Dense` hold every design's QP in RAM. `Law<kTable, T>` holds them in flash, and one in RAM.
 - **MPC, outputs with feedthrough:**
   - The QP weights and predicts every output of the plant as `y = C·x`, so an output that it weights or bounds, or that a `CoupledLimits` reads, must have `D = 0` (`bad_weights` otherwise).
   - The filter can still read an output with feedthrough if the cost leaves it out: a zero row and column in `Qy` (and in the `Qy` of a `TerminalCost`), and no `OutputLimits` row.

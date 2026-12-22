@@ -296,7 +296,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Closed inner loops", ["DrivenReferences", "InnerOutputs", "OuterOutputs", "InnerTicks"]),
         ("Operating point and trim", ["OperatingPoint", "JacobianStep", "RestTolerance", "FixedStates", "FixedInputs", "StateDerivative"]),
         ("Classical SISO", ["DerivativeFilter", "AntiWindup", "Harmonics", "BinomialFilter"]),
-        ("MPC", ["DareCost", "InvariantSet", "TerminalCost", "HoldSteps", "IntegerInputs", "QPIterations"]),
+        ("MPC", ["DareCost", "InvariantSet", "TerminalCost", "HoldSteps", "IntegerInputs", "QPIterations", "SwitchHysteresis"]),
         ("Kalman filters and observers", ["KalmanNoise", "ObserverPoles", "ObserverJordanPoles", "ObserverGain", "InitialEstimate", "InitialCovariance", "InnovationDeadband", "RecursiveArrival", "InterpolatePosition"]),
         ("Attitude and navigation", ["OrientationEstimate", "ScalarEstimate", "ReferenceFrame"]),
         ("PLLs and tones", ["ThreePhase", "SinglePhase", "PositiveSequence"]),
@@ -351,8 +351,8 @@ TOPIC_ORDER = {
     "Embedded toolbox": ["Analog inputs and operator controls", "Scaling", "Lookup tables", "Thermistors", "Signal conditioning", "Edges, latches, and timers",
                          "Actuators", "IEC 61131-3 blocks", "Encoder decoding"],
 }
-# The opt-in topics, with their options and specs, that llms-full.txt leaves out for its size; llms.txt links their pages.
-LEFT_OUT = {"Trajectories", "Robot kinematics"}
+# The topics, with their options and specs, that llms-full.txt leaves out for its size, the opt-in ones and the test signals; llms.txt links their pages.
+LEFT_OUT = {"Trajectories", "Robot kinematics", "Test signals"}
 # What a design's name stands for, beside it in the sidebar where the name alone says nothing.
 PLAIN_NAMES = {
     "mpc": "model-predictive", "pr": "proportional-resonant", "smc": "sliding mode", "stsmc": "super-twisting", "adrc": "disturbance rejection",
@@ -473,7 +473,7 @@ TYPE_NOTES: dict[str, dict[str, str]] = {
         "Margins": "The gain, phase, and delay margins a design's loop must keep on its plant, or the design is refused.",
         "Closed inner loops": "In a cascade: the inner references the outer command drives, the plant outputs each law reads, and the inner ticks per outer tick.",
         "Operating point and trim": "Operating point for linearization or trim, finite-difference step size, equilibrium tolerance, and trim constraints.",
-        "MPC": "How an MPC's horizon ends, one of the DARE cost, a terminal set, or an output weight, the periods each planned move is held, the inputs that take integer values, and the QP's iteration cap.",
+        "MPC": "How an MPC's horizon ends, one of the DARE cost, a terminal set, or an output weight, the periods each planned move is held, the inputs that take integer values, the QP's iteration cap, and the margin past which a table of MPCs switches.",
         "PLLs and tones": "What a PLL locks to, one of a balanced three-phase input, a single phase, or an unbalanced input's positive sequence.",
         "Attitude and navigation": "What a complementary filter estimates, an orientation or one scalar, and the navigation frame, NED or ENU, of the complementary, Madgwick, and Mahony filters.",
         "Identification and adaptation": "Limit-cycle detection settings and timeout for relay-feedback experiments.",

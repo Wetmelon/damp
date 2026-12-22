@@ -42,6 +42,7 @@ local product_dirs = {
     'control/servo_cascade',
     'control/trajectory_feedforward',
     'control/scheduled_speed',
+    'control/scheduled_mpc',
     'control/current_loop',
     'estimation/eskf',
     'estimation/ins_navigator',

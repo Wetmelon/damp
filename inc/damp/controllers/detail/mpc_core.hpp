@@ -983,6 +983,54 @@ public:
         return true;
     }
 
+    // ---- a table's designs --------------------------------------------------------------
+
+    /**
+     * @brief What the law takes of its design, for a table that switches designs (design::schedule): the
+     *        QP with its solver prepared, the target's maps, the scales, and the point. The limits in
+     *        force, the memory, and the filter's model and gain are not in it.
+     */
+    struct Regime {
+        [[no_unique_address]] Point     point{};       ///< The operating point
+        Artifacts                       art{};         ///< The QP, its bounds the design's limits about the point
+        QP                              qp{};          ///< The solver with H factored and the rows read
+        [[no_unique_address]] Target    target{};      ///< The target's maps
+        [[no_unique_address]] HeldMap   y_r{};         ///< The target's outputs per unit reference
+        ColVec<NU, T>                   inv_scale_u{}; ///< 1/s_u
+        [[no_unique_address]] InvScaleY inv_scale_y{}; ///< 1/s_y
+    };
+
+    /** @brief The regime of the design the law was built from. */
+    [[nodiscard]] constexpr Regime regime() const { return {point_, art, qp_, target_, y_r_, inv_scale_u_, inv_scale_y_}; }
+
+    /**
+     * @brief Put the regime @p next in force, the design of a law of this type with this one's limits,
+     *        period, and lists of outputs, states, and integer inputs (schedule_family::same_rest)
+     *
+     * It is a copy: nothing is condensed or factored. The memory is absolute and stays: the input
+     * applied, from which the next move starts, the measured state with its delay states, the filter's
+     * estimate, an input target set, and the solver's last active set, a hint for the next solve. So do
+     * the limits in force: where a set_limits moved them, the new QP's rows are written from them.
+     */
+    constexpr void take_regime(const Regime& next) {
+        const Limits lim = limits();
+        point_ = next.point;
+        art = next.art;
+        static_cast<void>(take_limits(art, lim, point_)); // never refused: boxes this law already held, and with an invariant set the design's own
+        if constexpr (requires { qp_.take(next.qp); }) {
+            qp_.take(next.qp);
+        } else {
+            qp_ = next.qp; // no warm start to keep
+        }
+        target_ = next.target;
+        y_r_ = next.y_r;
+        inv_scale_u_ = next.inv_scale_u;
+        inv_scale_y_ = next.inv_scale_y;
+        if constexpr (estimated && kPoint) {
+            static_cast<void>(estimator.set_operating_point(operating_point())); // finite: a design's
+        }
+    }
+
 private:
     // ---- construction -------------------------------------------------------------------
 

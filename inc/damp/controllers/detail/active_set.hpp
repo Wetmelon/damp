@@ -1165,6 +1165,12 @@ public:
         return result;
     }
 
+    /** @brief Take what @p other knows of its rows, another A of this size, and keep this one's last active set as the next hint. */
+    constexpr void take_rows(const WarmStart& other) {
+        rows_ = other.rows_;
+        rows_known_ = other.rows_known_;
+    }
+
     /** @brief Drop the warm start and what is known of the rows (call when A changes). */
     constexpr void reset() {
         rows_known_ = false;

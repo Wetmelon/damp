@@ -1111,6 +1111,10 @@ public:
 
 private:
     friend Forms;
+    friend struct detail::Access; // regime(), take_regime()
+
+    using Core::regime;
+    using Core::take_regime;
 
     /** @brief The online design of the explicit @p result, failed where the regions were not found. */
     template<typename Ex>

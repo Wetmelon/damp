@@ -20,6 +20,7 @@
 #include "damp/controllers/detail/active_set.hpp"
 #include "damp/controllers/detail/interior_point.hpp"
 #include "damp/design/qp_types.hpp" // IWYU pragma: export
+#include "damp/detail/access.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -218,6 +219,19 @@ private:
         warm_.prepare(sides);
         return factored_;
     }
+
+    /**
+     * @brief Takes what @p other has prepared, the factor and the row norms of another H and A of this
+     *        size, and keeps this one's last active set, a hint, as the next solve's start: an MPC of a
+     *        table (design::schedule) switching its design, with no factorization
+     */
+    constexpr void take_prepared(const On& other) {
+        factor_ = other.factor_;
+        factored_ = other.factored_;
+        warm_.take_rows(other.warm_);
+    }
+
+    friend struct detail::Access; // take_prepared()
 
 private:
     detail::HessianFactor<NV, T> factor_{}; // cached chol(H), with its diagonal's reciprocals
@@ -825,6 +839,13 @@ public:
             static_cast<void>(H);
             static_cast<void>(rows);
         }
+    }
+
+    /** @brief Take what @p other has prepared on another H and rows of this size, the last solve's active set kept (the warm-started active set, the solver of a table's Law). */
+    constexpr void take(const TickSolver& other)
+        requires(damp::is_same_v<Policy, WarmStartActiveSetSolver>)
+    {
+        Access::take_prepared(solver, other.solver);
     }
 
     /** @brief The tick's solve, inside @p b: on @p H and @p rows as prepare() took them. */
