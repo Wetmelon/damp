@@ -89,18 +89,18 @@ These are estimates from the compiled code, not measurements on a board. Each ro
 
 | Design on the device | Level | Flash | Instructions in flash | Stack | Instructions executed |
 | -------------------- | ----- | ----- | --------------------- | ----- | --------------------- |
-| This example's PI, `tuned_pi(process)` | `-O2` | 3.9 kB | 1,143 | 0.48 kB | 1,500 |
-| | `-Os` | 3.7 kB | 1,104 | 0.59 kB | 1,800 |
-| With the `Require`, `tuned_pi(process, kMargins)` | `-O2` | 25.6 kB | 7,272 | 2.2 kB | 0.97 million |
-| | `-Os` | 21.1 kB | 6,182 | 2.2 kB | 1.31 million |
-| A PID by `LoopShape` on a second-order plant | `-O2` | 35.7 kB | 10,499 | 1.9 kB | 130,000 |
-| | `-Os` | 30.8 kB | 9,429 | 2.0 kB | 132,000 |
-| The same PID with a `Require` | `-O2` | 47.6 kB | 13,941 | 2.5 kB | 0.71 million |
-| | `-Os` | 38.4 kB | 11,840 | 2.3 kB | 0.87 million |
+| This example's PI, `tuned_pi(process)` | `-O2` | 3.3 kB | 981 | 0.43 kB | 1,300 |
+| | `-Os` | 3.6 kB | 1,085 | 0.59 kB | 1,800 |
+| With the `Require`, `tuned_pi(process, kMargins)` | `-O2` | 24.6 kB | 7,017 | 2.2 kB | 0.98 million |
+| | `-Os` | 21.1 kB | 6,197 | 2.1 kB | 1.31 million |
+| A PID by `LoopShape` on a second-order plant | `-O2` | 39.1 kB | 11,533 | 1.9 kB | 146,000 |
+| | `-Os` | 32.7 kB | 10,099 | 2.0 kB | 151,000 |
+| The same PID with a `Require` | `-O2` | 51.0 kB | 15,012 | 2.5 kB | 0.72 million |
+| | `-Os` | 40.5 kB | 12,554 | 2.3 kB | 0.89 million |
 
-- **Flash** is the code and constants of a program with only that call in it, the C library's math included, linked with `-Wl,--gc-sections` and newlib-nano. An application that already uses some of that code pays less.
+- **Flash** is the code and constants of a program with only that call in it and no start-up code, the C library's math included, linked with `-Wl,--gc-sections` and newlib-nano (the text column of `arm-none-eabi-size`). An application that already uses some of that code pays less.
 - **Stack** is the deepest the stack went in that run.
-- **Instructions executed** is a count from one run in an emulator (Unicorn's Cortex-M4), on one process per row. It is not a cycle count: a division or a square root takes 14 cycles, and flash wait states add to every row.
+- **Instructions executed** is a count from one run in an emulator (Unicorn's Cortex-M4): the PI's on the datasheet's process, and the PID's on 5/(s² + 6s + 5) at 10 ms, a crossover of 2 rad/s, and a `Require` of 45°. It is not a cycle count: a division or a square root takes 14 cycles, and flash wait states add to every row.
 - The flags are `-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -std=c++20 -ffast-math -fno-exceptions -fno-rtti -fno-threadsafe-statics -ffunction-sections -fdata-sections`.
 
 What to take from it:
