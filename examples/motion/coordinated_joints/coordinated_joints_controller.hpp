@@ -57,7 +57,7 @@ struct Dispenser {
     trajectory::TrajectoryBank<2, trajectory::Trajectory<design::ScurveResult<float>>> approach{
         damp::array{trajectory::Trajectory{kLeft.as<float>()}, trajectory::Trajectory{kRight.as<float>()}}
     };
-    trajectory::Trajectory<design::ToppResult<2, 64, float>> draw{kDraw.as<float>()};
+    Law<kDraw, float> draw; // its plan in flash
 
     /** @brief One tick: each motor's position, velocity, and acceleration. */
     constexpr damp::array<TrajectoryState<float>, 2> step() {

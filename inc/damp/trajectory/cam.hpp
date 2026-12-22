@@ -34,8 +34,12 @@
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/detail/law_family.hpp"
+#include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
-#include "damp/trajectory/spline.hpp"           // IWYU pragma: export
+#include "damp/trajectory/spline.hpp" // IWYU pragma: export
+#include "damp/trajectory/trajectory_player.hpp"
 #include "damp/trajectory/trajectory_types.hpp" // IWYU pragma: export
 
 namespace damp::design {
@@ -89,7 +93,7 @@ struct [[nodiscard]] CamProfileResult {
  * constexpr damp::array kLift{0.0, 0.5, 1.0, 0.5, 0.0};
  * constexpr auto kCam = design::cam_profile(design::periodic_cubic_spline(kTurns, kLift));
  *
- * static constinit trajectory::CamFollower follower{kCam.as<float>()};
+ * static constinit Law<kCam, float> follower; // its table in flash
  * const auto ref = follower.follow(turns, turns_per_second); // each tick
  * @endcode
  *
@@ -494,20 +498,33 @@ template<typename T>
  * at a constant leader speed, and at a constant leader acceleration given to `follow`. A leader that speeds up without
  * its acceleration given is taken to run at its speed now, and the acceleration and the jerk leave out its share.
  *
+ * `Law<kCam, T>` of a `constexpr` cam reads its table from flash, and holds the two maps in RAM. A cam designed at
+ * start-up is in RAM: `CamFollower follower{cam};`.
+ *
  * @tparam NPts  Number of waypoints
  * @tparam Order Degree of the spline
  * @tparam T     Scalar type
+ * @tparam Table Where the cam table lives: a member, the default, or a constant of a `constexpr` cam's Law<kRes, T>
  */
-template<size_t NPts, size_t Order, typename T = float>
+template<size_t NPts, size_t Order, typename T = float, typename Table = detail::HeldValue<design::CamProfileResult<NPts, Order, T>>>
 class CamFollower {
 public:
     /** @brief Constructs a follower with no cam, which is not valid() until it is assigned one. */
-    constexpr CamFollower() = default;
+    constexpr CamFollower()
+        requires(!Table::constant)
+    = default;
 
     /** @brief Constructs a follower of a cam table. A failed one does not compile under constant evaluation; at run time the follower holds its first knot. */
-    constexpr explicit CamFollower(const design::CamProfileResult<NPts, Order, T>& cam) : cam_(cam) {
+    constexpr explicit CamFollower(const design::CamProfileResult<NPts, Order, T>& cam)
+        requires(!Table::constant)
+        : cam_(cam) {
         (void)detail::design_runs(cam.success, cam.status);
     }
+
+    /** @brief Not API: how a Law<kRes, T> starts. Its table is the type's, so the design is not read, and nothing converts it at run time. */
+    template<typename U>
+        requires(Table::constant)
+    constexpr explicit CamFollower(const design::CamProfileResult<NPts, Order, U>& /*design*/) {}
 
     /** @brief Sets the leader's phase φ and scale α, α·θ + φ: false, with nothing changed, where either is not finite. */
     [[nodiscard]] constexpr bool set_leader_map(T scale, T phase) {
@@ -537,8 +554,8 @@ public:
      * @return The follower's position, velocity, acceleration, and jerk in time, the jerk without the share of the leader's own
      */
     [[nodiscard]] constexpr TrajectoryState<T> follow(T theta, T theta_vel, T theta_acc = T{0}) const {
-        const Jet<4, T> f = cam_.eval((leader_scale_ * theta) + leader_phase_); // in the leader parameter
-        const T         v = leader_scale_ * theta_vel;                          // and its rate and acceleration
+        const Jet<4, T> f = profile().eval((leader_scale_ * theta) + leader_phase_); // in the leader parameter
+        const T         v = leader_scale_ * theta_vel;                               // and its rate and acceleration
         const T         a = leader_scale_ * theta_acc;
         return {
             .position = (follower_scale_ * f[0]) + follower_offset_,
@@ -549,14 +566,14 @@ public:
     }
 
     /** @brief Returns true when the cam's design succeeded. */
-    [[nodiscard]] constexpr bool valid() const { return cam_.success; }
+    [[nodiscard]] constexpr bool valid() const { return profile().success; }
     /** @brief Returns the cam table. */
-    [[nodiscard]] constexpr const design::CamProfileResult<NPts, Order, T>& profile() const { return cam_; }
+    [[nodiscard]] constexpr const design::CamProfileResult<NPts, Order, T>& profile() const { return cam_.value(); }
     /** @brief Returns the leader's travel over one cycle. */
-    [[nodiscard]] constexpr T cycle() const { return cam_.cycle; }
+    [[nodiscard]] constexpr T cycle() const { return profile().cycle; }
 
 private:
-    design::CamProfileResult<NPts, Order, T> cam_{};
+    [[no_unique_address]] Table cam_{}; ///< The table: a member, or no storage on a `constexpr` cam's Law<kRes, T>
 
     T leader_scale_{T{1}};
     T leader_phase_{T{0}};
@@ -565,3 +582,21 @@ private:
 };
 
 } // namespace damp::trajectory
+
+namespace damp::detail {
+
+/**
+ * @brief A cam deploys as CamFollower. Law<kRes, T> holds the table as a constant of the type, in flash;
+ *        ::Tunable and ::Dense hold it as a member.
+ */
+template<size_t NPts, size_t Order, typename U>
+struct law_family<design::CamProfileResult<NPts, Order, U>> {
+    template<const auto& Res, typename T>
+    using dense = trajectory::CamFollower<NPts, Order, T>; ///< The table as a member
+    template<const auto& Res, typename T>
+    using tunable = dense<Res, T>; ///< The same: a cam has no structure to keep
+    template<const auto& Res, typename T>
+    using constant = trajectory::CamFollower<NPts, Order, T, TypeConstant<plan_in<Res, T>>>; ///< The table as a constant of the type
+};
+
+} // namespace damp::detail
