@@ -11,8 +11,8 @@
  * @file mp_qp.hpp
  * @brief A multiparametric QP solved over a box of its parameter: the polyhedral regions on which
  *        its optimal active set is fixed, and the affine optimizer on each, by region exploration
- *        (design::explicit_mpc). The small LPs it needs (a region's largest ball, a facet's) run on a
- *        dense simplex here.
+ *        (design::explicit_mpc). The small LPs it needs (a region's largest ball, and each facet's from
+ *        there) run on a dense simplex here.
  */
 
 #include "damp/backend.hpp"
@@ -26,252 +26,324 @@
 
 namespace damp::design::detail {
 
-// ---- a small dense LP ---------------------------------------------------------------------------
+// ---- the largest ball in a polyhedron, and in each of its facets --------------------------------
 
-/** @brief How lp_maximize ended. */
-enum class LpStatus : uint8_t {
-    optimal,    ///< x is optimal
-    infeasible, ///< No x ≥ 0 meets A x ≤ b
-    unbounded,  ///< The objective grows without bound
-    capped,     ///< The pivot cap ran out
-    unproven,   ///< It ended, and its answer does not hold on the data (rounding in the tableau)
-};
-
-/** @brief An LP's answer: its point, its objective there, and how it ended. */
+/** @brief The largest ball LargestBall found: its centre, its radius, and whether that is proven on the data. */
 template<size_t N, typename T>
-struct LpAnswer {
-    ColVec<N, T> x{};                      ///< The point
-    T            value{0};                 ///< cᵀx
-    LpStatus     status{LpStatus::capped}; ///< How the solve ended
+struct BallAnswer {
+    ColVec<N, T> centre{};      ///< The centre, for a radius above the least asked about
+    T            radius{0};     ///< The radius: one at or below the least asked about is a bound on it
+    bool         proven{false}; ///< The answer holds on the data
 };
 
 /**
- * @brief The largest cᵀx with A x ≤ b and x ≥ 0, by the two-phase simplex on a condensed tableau.
+ * @brief The largest ball in the polyhedron P·s ≤ q, whose rows are of unit length and bound it, and
+ *        in each of its facets, by the simplex method on one tableau.
  *
- * The tableau holds a row per basic variable and a column per nonbasic one, the slacks never stored
- * as columns of their own: each basic variable is its row's right side less its row times the
- * nonbasic ones, and a pivot swaps one of each, (M + 1) × (N + 2) updates where the full tableau
- * takes (M + 1) × (N + M + 2). Phase one adds one artificial variable x₀ to every row and pivots it
- * into the row whose bound is the most negative, which makes the tableau feasible; it then minimizes
- * x₀, and the LP is infeasible when x₀ stays positive. Phase two maximizes cᵀx from the basis phase
- * one left. Each phase enters the variable of the least index whose reduced cost is positive. The
- * data are assumed of order one (rows normalized), and the tolerances are multiples of ε.
+ * Both are the LP that maximizes the radius t with P·s + t ≤ q, on facet m with its own row an equality
+ * without t. The tableau holds a row per basic variable and a column per nonbasic one: a basic variable
+ * is its row's right side less its row times the nonbasic ones, the slacks are the rows' indices, and t
+ * is the last row. s and t are free, so they enter once and never leave.
  *
- * The leaving row is Harris' two-pass choice: the longest step that leaves every row met to `slack`,
- * √ε/64, then the largest pivot among the rows that step reaches. Two rows of a region that nearly
- * coincide differ by the rounding of its solve, some 1e-12, and a pivot on such an entry multiplies
- * the tableau's rounding by its inverse: the least ratio alone takes it, and the answer is then wrong
- * from its fourth digit, or a feasible LP reads as infeasible. Past half the pivot cap the least index
- * among those rows leaves, Bland's rule but for `slack`, which stops a cycle on a degenerate vertex.
+ * No phase one is needed. s is measured from a point the caller gives, and t, which may be negative,
+ * takes the slack of the nearest row there: every other slack is then positive. The primal simplex
+ * (`grow`) goes on from there to the polyhedron's largest ball.
  *
- * The answer is then checked on the data, not on the tableau: an optimal x meets A x ≤ b, and the
- * multipliers bound cᵀx by its value (duality), to the rounding or to 1/64 of the value, whichever is
- * larger. The value is a ball's radius, read only as 0 or not, and a feasible x proves that a radius
- * well above 0 is not 0. An infeasible LP has its Farkas certificate. One infeasible by less than
- * `slack`, whose certificate is lost in rounding, goes on to phase two, and its answer is checked as
- * any other. One that fails is `unproven`, which the exploration takes as no answer.
+ * A facet's LP starts from that tableau (`on_facet`). Its row's slack with the ball's radius added is the
+ * distance to the facet, which the tableau gives as a sum of two rows. The multipliers stay optimal, and
+ * the dual simplex takes the distance to 0, then any slack that went negative. The radius only falls on
+ * the way, and each value bounds the answer: a row that bounds nothing shows it in a pivot or two.
  *
- * @see "Introduction to Algorithms" (Cormen, Leiserson, Rivest & Stein, 2009), §29.3–29.5: the
- *      simplex algorithm and its initial basic feasible solution
- * @see "Linear Programming" (Chvátal, 1983), ch. 2: the dictionary, a row per basic variable
+ * A pivot is Harris' two-pass choice, in both: the longest step that leaves every row (or multiplier) met
+ * to `slack`, √ε/64, then the largest entry among those that step reaches. Two rows of a region that nearly
+ * coincide differ by the rounding of its solve, some 1e-12, and a pivot on such an entry multiplies the
+ * tableau's rounding by its inverse. Past half the pivot cap `grow` takes the least index, Bland's rule but
+ * for `slack`, which stops a cycle on a degenerate vertex.
+ *
+ * The answer is checked on the data, not on the tableau (`prove`), to 16 times `slack`. A radius above
+ * the least asked about has its centre, which meets every row that far: a ball that large, if not the
+ * largest. One at or below it has its multipliers y ≥ 0, with Σ y = 1 and Pᵀy = 0, which bound every
+ * ball's radius by qᵀy (duality). One that fails is not `proven`, which the exploration takes as no answer.
+ *
+ * @see "Linear Programming" (Chvátal, 1983), ch. 2, 8 and 10: the dictionary, free variables, and the
+ *      dual simplex method after a change of the problem
  * @see "Pivot selection methods of the Devex LP code" (Harris, 1973), Mathematical Programming 5
  * @see "New finite pivoting rules for the simplex method" (Bland, 1977), Mathematics of Operations
  *      Research 2(2)
  */
 template<size_t M, size_t N, typename T>
-constexpr LpAnswer<N, T> lp_maximize(const Matrix<M, N, T>& A, const ColVec<M, T>& b, const ColVec<N, T>& c) {
-    constexpr size_t kAux = N + M;  // x₀'s index; the slacks are N … N + M − 1
-    constexpr size_t kAuxCol = N;   // x₀'s column while it is nonbasic
-    constexpr size_t kRhs = N + 1;  // the right side
-    constexpr size_t kCols = N + 2; // N nonbasic columns, x₀'s, the right side
-    constexpr size_t kNone = N + M + 1;
-    const T          tol = T{64} * static_cast<T>(M + N) * eps<T>();
-    const T          slack = damp::max(tol, damp::sqrt(eps<T>()) / T{64}); // how far a pivot may leave a row violated
-    const size_t     cap = 8 * (M + N + 2);
+struct LargestBall {
+    static constexpr size_t kRhs = N + 1;   // the right side's column, after the N + 1 nonbasic ones
+    static constexpr size_t kCols = N + 2;  // the tableau's columns
+    static constexpr size_t kFixed = M + N; // the index of a facet's distance, held at 0; the slacks are 0 … M − 1, and s the next N
+    static constexpr T      tol = T{64} * static_cast<T>(M + N) * eps<T>();
 
-    // row i: basic[i] = t(i, kRhs) − Σⱼ t(i, j)·nonbasic[j]; the objective row M: z = t(M, kRhs) − Σⱼ t(M, j)·nonbasic[j]
-    Matrix<M + 1, kCols, T>    t{};
-    damp::array<size_t, M>     basic{};
-    damp::array<size_t, N + 1> nonbasic{};
-    for (size_t i = 0; i < M; ++i) {
-        for (size_t j = 0; j < N; ++j) {
-            t(i, j) = A(i, j);
-        }
-        t(i, kAuxCol) = T{-1};
-        t(i, kRhs) = b(i);
-        basic[i] = N + i;
-    }
-    for (size_t j = 0; j < N; ++j) {
-        nonbasic[j] = j;
-    }
-    nonbasic[kAuxCol] = kAux;
+    T                          t[M + 1][kCols]{}; ///< Rows t[i][kRhs] − Σⱼ t[i][j]·nonbasic[j]: the first `rows`, and the radius in row M
+    damp::array<size_t, M>     basic{};           ///< The variable of each row
+    damp::array<size_t, N + 1> nonbasic{};        ///< The variable of each column
+    size_t                     rows{0};           ///< Rows used
+    damp::array<bool, M>       relaxed{};         ///< The rows of P that bound nothing any more
+    ColVec<N, T>               from{};            ///< The point s is measured from
 
-    // a pivot on (r, e): nonbasic[e] enters, basic[r] leaves, and takes column e
-    const auto pivot = [&](size_t r, size_t e) {
-        const T inv = T{1} / t(r, e);
-        for (size_t j = 0; j < kCols; ++j) {
-            t(r, j) = (j == e) ? inv : t(r, j) * inv;
+    /** @brief The largest ball in the first @p n rows of @p P and @p q, from the point @p at, or a proof that its radius is at most @p least. */
+    constexpr BallAnswer<N, T> in_region(const Matrix<M, N, T>& P, const ColVec<M, T>& q, size_t n, const ColVec<N, T>& at, T least) {
+        from = at;
+        ColVec<M, T> room{};
+        size_t       nearest = 0;
+        for (size_t i = 0; i < n; ++i) {
+            room(i) = clearance(P, q, i, at);
+            nearest = (room(i) < room(nearest)) ? i : nearest;
         }
-        for (size_t i = 0; i <= M; ++i) {
-            const T k = t(i, e);
-            if (i == r || k == T{0}) {
-                continue;
+        // the radius takes the nearest row's slack, and every other slack is less the difference of the two rows
+        for (size_t i = 0; i < n; ++i) {
+            const bool radius = i == nearest;
+            T* const   row = t[radius ? M : rows];
+            for (size_t j = 0; j < N; ++j) {
+                row[j] = radius ? P(i, j) : P(i, j) - P(nearest, j);
             }
-            for (size_t j = 0; j < kCols; ++j) {
-                t(i, j) = (j == e) ? -k * inv : t(i, j) - (k * t(r, j));
+            row[N] = radius ? T{1} : T{-1};
+            row[kRhs] = radius ? room(i) : room(i) - room(nearest);
+            if (!radius) {
+                basic[rows++] = i;
+            }
+        }
+        for (size_t j = 0; j < N; ++j) {
+            nonbasic[j] = M + j;
+        }
+        nonbasic[N] = nearest;
+        return grow() ? prove(P, q, n, M, least) : BallAnswer<N, T>{};
+    }
+
+    /** @brief The largest ball on facet @p m within the others, from the region's tableau, or a proof that its radius is at most @p least. */
+    [[nodiscard]] constexpr BallAnswer<N, T> on_facet(const Matrix<M, N, T>& P, const ColVec<M, T>& q, size_t n, size_t m, T least) const {
+        LargestBall face = *this;
+        return face.shrink(m, least) ? face.prove(P, q, n, m, least) : BallAnswer<N, T>{};
+    }
+
+    /** @brief Takes row @p m, which bounds nothing, out of the LPs after it: false where the simplex does not end. */
+    constexpr bool relax(size_t m) {
+        relaxed[m] = true; // its slack is free: it enters, and its row then says nothing
+        bool ended = true;
+        for (size_t j = 0; j <= N; ++j) {
+            if (nonbasic[j] == m) {
+                ended = grow();
+                break;
+            }
+        }
+        for (size_t i = 0; i < rows; ++i) {
+            if (basic[i] == m) {
+                --rows;
+                basic[i] = basic[rows];
+                for (size_t j = 0; j < kCols; ++j) {
+                    t[i][j] = t[rows][j];
+                }
+                break;
+            }
+        }
+        return ended;
+    }
+
+private:
+    static constexpr T      slack = damp::max(tol, damp::sqrt(eps<T>()) / T{64}); // how far a pivot may leave a row or a multiplier violated
+    static constexpr size_t cap = 8 * (M + N + 2);                                // pivots
+
+    /** @brief Whether the variable @p v may take either sign: s, and the slack of a relaxed row. */
+    [[nodiscard]] constexpr bool is_free(size_t v) const { return (v >= M) ? v != kFixed : relaxed[v]; }
+
+    /** @brief The distance from @p at to row @p i of P·s ≤ q, positive inside. */
+    [[nodiscard]] static constexpr T clearance(const Matrix<M, N, T>& P, const ColVec<M, T>& q, size_t i, const ColVec<N, T>& at) {
+        T v = q(i);
+        for (size_t j = 0; j < N; ++j) {
+            v -= P(i, j) * at(j);
+        }
+        return v;
+    }
+
+    /** @brief row += k·by, on every column. */
+    static constexpr void add_row(T* row, T k, const T* by) {
+        for (size_t j = 0; j < kCols; ++j) {
+            row[j] += k * by[j];
+        }
+    }
+
+    /** @brief nonbasic[e] enters, basic[r] leaves and takes column e. */
+    constexpr void pivot(size_t r, size_t e) {
+        T* const pr = t[r];
+        const T  inv = T{1} / pr[e];
+        pr[e] = T{1};
+        for (size_t j = 0; j < kCols; ++j) {
+            pr[j] *= inv;
+        }
+        for (size_t i = 0; i <= rows; ++i) {
+            T* const row = t[(i == rows) ? M : i];
+            const T  k = row[e];
+            if (i != r && k != T{0}) {
+                row[e] = T{0};
+                add_row(row, -k, pr);
             }
         }
         const size_t left = basic[r];
         basic[r] = nonbasic[e];
         nonbasic[e] = left;
-    };
+    }
 
-    // the entering variable is the least index whose reduced cost −t(M, j) is positive
-    const auto run = [&]() -> LpStatus {
+    /** @brief The primal simplex: pivots to the largest radius, from slacks that are all met. */
+    constexpr bool grow() {
+        const T* const z = t[M];
         for (size_t it = 0; it < cap; ++it) {
-            size_t e = kCols;
+            // the entering variable: the one the radius grows fastest in, a free one in either direction
+            const bool more = it < cap / 2;
+            size_t     e = kCols;
+            T          rate = tol;
             for (size_t j = 0; j <= N; ++j) {
-                if (nonbasic[j] != kNone && t(M, j) < -tol && (e == kCols || nonbasic[j] < nonbasic[e])) {
+                const T gain = is_free(nonbasic[j]) ? damp::abs(z[j]) : -z[j];
+                if (more ? gain > rate : (gain > tol && (e == kCols || nonbasic[j] < nonbasic[e]))) {
                     e = j;
+                    rate = gain;
                 }
             }
             if (e == kCols) {
-                return LpStatus::optimal;
+                return true;
             }
+            const T sign = (z[e] < T{0}) ? T{1} : T{-1};
             // the longest step that leaves every row met to `slack`, then the largest pivot among the rows it reaches
             T step = damp::numeric_limits<T>::max();
-            for (size_t i = 0; i < M; ++i) {
-                if (t(i, e) > tol) {
-                    step = damp::min(step, (t(i, kRhs) + slack) / t(i, e));
+            for (size_t i = 0; i < rows; ++i) {
+                const T a = sign * t[i][e];
+                if (a > tol && !is_free(basic[i])) {
+                    step = damp::min(step, (t[i][kRhs] + slack) / a);
                 }
             }
             size_t r = M;
-            for (size_t i = 0; i < M; ++i) {
-                if (t(i, e) > tol && t(i, kRhs) <= step * t(i, e) && (r == M || (it < cap / 2 ? t(i, e) > t(r, e) : basic[i] < basic[r]))) {
+            T      most{0};
+            for (size_t i = 0; i < rows; ++i) {
+                const T a = sign * t[i][e];
+                if (a > tol && !is_free(basic[i]) && t[i][kRhs] <= step * a && (r == M || (more ? a > most : basic[i] < basic[r]))) {
                     r = i;
+                    most = a;
                 }
             }
             if (r == M) {
-                return LpStatus::unbounded;
+                return false; // the rows do not bound the ball
             }
-            t(r, kRhs) = damp::max(t(r, kRhs), T{0});
+            t[r][kRhs] = damp::max(t[r][kRhs], T{0});
             pivot(r, e);
         }
-        return LpStatus::capped;
-    };
-
-    // The multipliers y ≥ 0 the objective row holds, checked on the data: where Aᵀy ≥ target, targetᵀx ≤ bᵀy on
-    // every feasible x, whatever rounding did to the tableau
-    struct Dual {
-        T bound{0};   // bᵀy
-        T sum{0};     // Σ y
-        T deficit{0}; // how far Aᵀy falls short of the target, at worst
-    };
-    const auto dual = [&](const ColVec<N, T>& target) -> Dual {
-        Dual         d{};
-        ColVec<N, T> Aty{};
-        for (size_t j = 0; j <= N; ++j) {
-            const bool is_slack = nonbasic[j] >= N && nonbasic[j] < kAux;
-            if (is_slack && t(M, j) > T{0}) {
-                const size_t i = nonbasic[j] - N;
-                for (size_t k = 0; k < N; ++k) {
-                    Aty(k) += t(M, j) * A(i, k);
-                }
-                d.bound += t(M, j) * b(i);
-                d.sum += t(M, j);
-            }
-        }
-        for (size_t k = 0; k < N; ++k) {
-            d.deficit = damp::max(d.deficit, target(k) - Aty(k));
-        }
-        return d;
-    };
-
-    LpAnswer<N, T> out{};
-    size_t         lowest = 0;
-    for (size_t i = 1; i < M; ++i) {
-        if (b(i) < b(lowest)) {
-            lowest = i;
-        }
+        return false;
     }
-    if (M > 0 && b(lowest) < T{0}) {
-        t(M, kAuxCol) = T{1}; // phase one: maximize −x₀
-        pivot(lowest, kAuxCol);
-        const LpStatus s = run();
-        if (s == LpStatus::capped) {
-            return out;
-        }
-        if (t(M, kRhs) < -tol * (T{1} + damp::abs(b(lowest)))) { // −x₀ < 0 at the optimum: x₀ stays positive
-            // Farkas: with Aᵀy ≥ 0 and bᵀy < 0 no x ≥ 0 has A x ≤ b. Aᵀy short of 0 by its deficit adds at most
-            // deficit·‖x‖₁, and x is of order one, as the data
-            const Dual farkas = dual(ColVec<N, T>{});
-            const bool proven = farkas.bound + (static_cast<T>(2 * N) * farkas.deficit) < -tol / T{2};
-            if (proven || t(M, kRhs) < -slack) {
-                out.status = proven ? LpStatus::infeasible : LpStatus::unproven;
-                return out;
+
+    /** @brief The dual simplex: from the largest ball in the region to the largest on facet @p m, or to a bound at or below @p least. */
+    constexpr bool shrink(size_t m, T least) {
+        T* const z = t[M];
+        size_t   r = M; // the row whose variable leaves
+        for (size_t i = 0; i < rows; ++i) {
+            if (basic[i] == m) { // the distance to the facet is its slack and the radius
+                add_row(t[i], T{1}, z);
+                basic[i] = kFixed;
+                r = i;
             }
-        } // what is left is feasible to `slack`, as a pivot leaves the rows: phase two's answer is checked on the data
-        for (size_t i = 0; i < M; ++i) {
-            if (basic[i] == kAux) { // x₀ basic at 0: pivot it out on the largest entry of its row
-                size_t e = 0;
-                for (size_t j = 1; j <= N; ++j) {
-                    e = (damp::abs(t(i, j)) > damp::abs(t(i, e))) ? j : e;
+        }
+        for (size_t j = 0; j <= N && r == M; ++j) {
+            if (nonbasic[j] == m) { // the ball touches the facet: its slack is the distance less the radius
+                const T k = T{1} / (T{1} - z[j]);
+                for (size_t c = 0; c < kCols; ++c) {
+                    z[c] *= k;
                 }
-                if (damp::abs(t(i, e)) > tol) {
-                    pivot(i, e);
+                for (size_t i = 0; i < rows; ++i) {
+                    add_row(t[i], t[i][j], z);
                 }
+                nonbasic[j] = kFixed;
                 break;
             }
         }
-    }
-    for (size_t j = 0; j <= N; ++j) {
-        if (nonbasic[j] == kAux) { // x₀ leaves the problem: its column never enters
-            nonbasic[j] = kNone;
-            for (size_t i = 0; i <= M; ++i) {
-                t(i, j) = T{0};
+        for (size_t it = 0; it < cap; ++it) {
+            if (r == M) { // the slack that is the most negative
+                T worst = -tol;
+                for (size_t i = 0; i < rows; ++i) {
+                    if (t[i][kRhs] < worst && !is_free(basic[i])) {
+                        worst = t[i][kRhs];
+                        r = i;
+                    }
+                }
             }
-        }
-    }
-    // phase two's objective in the nonbasic variables: z = Σ c_B·(rhs − row) + Σ c_N·x_N
-    for (size_t j = 0; j < kCols; ++j) {
-        t(M, j) = (j < kRhs && nonbasic[j] < N) ? -c(nonbasic[j]) : T{0};
-    }
-    for (size_t i = 0; i < M; ++i) {
-        if (basic[i] < N) {
-            const T cb = c(basic[i]);
-            for (size_t j = 0; j < kCols; ++j) {
-                t(M, j) += cb * t(i, j);
+            if (r == M || z[kRhs] <= least) {
+                return true;
             }
+            // the longest step that leaves every multiplier met to `slack`, then the largest pivot among those it reaches
+            const T* const row = t[r];
+            const T        sign = (basic[r] == kFixed) ? T{1} : T{-1}; // the distance falls to 0, a slack rises to it
+            T              step = damp::numeric_limits<T>::max();
+            const auto     entry = [&](size_t j) { return is_free(nonbasic[j]) ? damp::abs(row[j]) : ((nonbasic[j] == kFixed) ? T{0} : sign * row[j]); };
+            for (size_t j = 0; j <= N; ++j) {
+                const T a = entry(j);
+                if (a > tol) {
+                    step = damp::min(step, (z[j] + slack) / a);
+                }
+            }
+            size_t e = kCols;
+            T      most = tol;
+            for (size_t j = 0; j <= N; ++j) {
+                const T a = entry(j);
+                if (a > most && z[j] <= step * a) {
+                    e = j;
+                    most = a;
+                }
+            }
+            if (e == kCols) {
+                return false; // no multiplier to trade: rounding, since a facet's plane always holds a point
+            }
+            pivot(r, e);
+            r = M;
         }
+        return false;
     }
-    out.status = run();
-    if (out.status != LpStatus::optimal) {
+
+    /** @brief The tableau's answer, on facet @p m or on none (M), checked on the data: a point for a radius above @p least, a bound for one at or below it. */
+    [[nodiscard]] constexpr BallAnswer<N, T> prove(const Matrix<M, N, T>& P, const ColVec<M, T>& q, size_t n, size_t m, T least) const {
+        const T          room = T{16} * slack;
+        BallAnswer<N, T> out{};
+        out.radius = t[M][kRhs];
+        if (out.radius > least) {
+            out.centre = from;
+            for (size_t i = 0; i < rows; ++i) {
+                if (basic[i] >= M && basic[i] != kFixed) {
+                    out.centre(basic[i] - M) += t[i][kRhs];
+                }
+            }
+            out.proven = true;
+            for (size_t i = 0; i < n && out.proven; ++i) {
+                const T v = clearance(P, q, i, out.centre);
+                out.proven = relaxed[i] || ((i == m) ? damp::abs(v) <= room : v >= out.radius - room);
+            }
+            return out;
+        }
+        // Σ y·(row) over the rows the ball touches: t·Σ y + (Pᵀy)·s ≤ qᵀy, y of either sign on the facet's own row
+        ColVec<N, T> Pty{};
+        T            bound{0};
+        T            sum{0};
+        T            total{0};
+        for (size_t j = 0; j <= N; ++j) {
+            const bool own = nonbasic[j] == kFixed;
+            const T    y = own ? t[M][j] : damp::max(t[M][j], T{0});
+            if (y == T{0} || is_free(nonbasic[j])) {
+                continue;
+            }
+            const size_t i = own ? m : nonbasic[j];
+            for (size_t c = 0; c < N; ++c) {
+                Pty(c) += y * P(i, c);
+            }
+            bound += y * clearance(P, q, i, from);
+            sum += own ? T{0} : y;
+            total += damp::abs(y);
+        }
+        T deficit = damp::abs(T{1} - sum);
+        for (size_t c = 0; c < N; ++c) {
+            deficit = damp::max(deficit, damp::abs(Pty(c)));
+        }
+        out.proven = damp::max(deficit, bound - out.radius) <= room * (T{1} + total);
         return out;
     }
-    for (size_t i = 0; i < M; ++i) {
-        if (basic[i] < N) {
-            out.x(basic[i]) = t(i, kRhs);
-        }
-    }
-    out.value = c.dot(out.x);
-
-    // the answer on the data: no feasible point above its value, to the rounding or 1/64 of the value, and x feasible
-    const Dual best = dual(c);
-    const T    room = T{16} * slack;
-    bool       holds = damp::max(best.deficit, damp::abs(best.bound - out.value)) <= damp::max(room * (T{1} + best.sum), out.value / T{64});
-    for (size_t j = 0; j < N; ++j) {
-        holds = holds && out.x(j) >= -room;
-    }
-    for (size_t i = 0; i < M && holds; ++i) {
-        T v = -b(i);
-        for (size_t j = 0; j < N; ++j) {
-            v += A(i, j) * out.x(j);
-        }
-        holds = v <= room;
-    }
-    out.status = holds ? LpStatus::optimal : LpStatus::unproven;
-    return out;
-}
+};
 
 // ---- the parametric QP --------------------------------------------------------------------------
 
@@ -309,18 +381,19 @@ struct SPartition {
     DesignStatus                                     status{DesignStatus::not_converged}; ///< ok, or why it stopped
 };
 
-/** @brief The largest violation of a region's facets at @p s: ≤ 0 inside it. */
+/** @brief Whether the region @p r holds @p s, no facet violated by more than @p tol. */
 template<size_t NTH, size_t NL, size_t NF_max, typename T>
-[[nodiscard]] constexpr T region_violation(const SRegion<NTH, NL, NF_max, T>& r, const ColVec<NTH, T>& s) {
-    T worst = -numeric_limits<T>::max();
+[[nodiscard]] constexpr bool region_holds(const SRegion<NTH, NL, NF_max, T>& r, const ColVec<NTH, T>& s, T tol) {
     for (size_t f = 0; f < r.facets; ++f) {
         T v = -r.q(f);
         for (size_t i = 0; i < NTH; ++i) {
             v += r.P(f, i) * s(i);
         }
-        worst = damp::max(worst, v);
+        if (v > tol) {
+            return false;
+        }
     }
-    return worst;
+    return true;
 }
 
 /**
@@ -338,11 +411,11 @@ template<size_t NTH, size_t NL, size_t NF_max, typename T>
  * (an LP) is thinner than √ε is lower-dimensional and not kept. Each candidate row is settled as
  * cheaply as it can be: one past the box (‖p‖₁ below its offset) is redundant; one on which the
  * projection of the region's largest ball's centre is clear of every other row bounds the region
- * there, and its crossing starts there; any other takes an LP, the largest ball within its facet, and
- * a row found redundant leaves the LPs after it. Each facet that is not on the
- * box is then crossed: a point a step past the centre of its ball lies either in a region already
- * found, outside the QP's feasible set, or in a region not found yet, whose active set the QP at that
- * point gives. A point whose QP's active set gives no full-dimensional region that holds it, one
+ * there, and its crossing starts there; any other takes an LP, the largest ball within its facet, a
+ * pivot or two from the region's own (LargestBall), and a row found redundant leaves the LPs after it.
+ * Each facet that is not on the box is then crossed: a point a step past the centre of its ball lies
+ * either in a region already found, outside the QP's feasible set, or in a region not found yet, whose
+ * active set the QP at that point gives. A point whose QP's active set gives no full-dimensional region that holds it, one
  * found already included (degeneracy: an active row with a zero multiplier, or a region too thin), is
  * tried again at ten and a hundred times the step.
  *
@@ -368,7 +441,6 @@ template<size_t NR_max, size_t NF_max, size_t NL, size_t NZ, size_t NG, size_t N
 constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const ParametricQP<NZ, NG, NTH, T>& qp, const damp::array<size_t, NL>& kept) {
     using Region = SRegion<NTH, NL, NF_max, T>;
     constexpr size_t NCAND = NG + (2 * NTH); // every row, then the box
-    constexpr size_t NLP = NCAND + 1;        // and the facet's second side
     const T          tiny = T{256} * eps<T>();
     const T          thin = damp::sqrt(eps<T>());
     const T          step = T{16} * thin;
@@ -399,9 +471,9 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
     // the QP at s, and its strongly active rows
     const auto active_at = [&](const ColVec<NTH, T>& s, damp::array<bool, NG>& act) -> QPStatus {
         const ColVec<NZ, T> f = (qp.Fs * s) + qp.c;
-        ColVec<NG, T>       b{};
+        ColVec<NG, T>       b = qp.w + (qp.S * s);
         for (size_t j = 0; j < NG; ++j) {
-            b(j) = qp.live[j] ? (qp.w(j) + (qp.S * s)(j)) : unbounded_bound<T>();
+            b(j) = qp.live[j] ? b(j) : unbounded_bound<T>();
         }
         const auto sol = solve_qp(qp.H, f, qp.G, b, 20 * (NZ + NG));
         if (sol.status != QPStatus::Success) {
@@ -423,7 +495,7 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
     };
 
     // the critical region of the active rows `act`: false where the rows are dependent, the region empty or thin, or its facets overflow
-    const auto build = [&](const damp::array<bool, NG>& act, Region& reg, Matrix<NF_max, NTH, T>& centre, damp::array<bool, NF_max>& boxed) -> bool {
+    const auto build = [&](const ColVec<NTH, T>& s, const damp::array<bool, NG>& act, Region& reg, Matrix<NF_max, NTH, T>& centre, damp::array<bool, NF_max>& boxed) -> bool {
         damp::array<size_t, NZ> rows{};
         size_t                  k = 0;
         for (size_t j = 0; j < NG; ++j) {
@@ -499,13 +571,14 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
             for (size_t i = 0; i < NTH; ++i) {
                 P(n, i) = p(i) / len;
             }
-            q(n) = off / len;
+            const T dist = off / len;
+            q(n) = dist;
             for (size_t m = 0; m < n; ++m) { // the same facet twice: keep the first
-                T apart = damp::abs(q(m) - q(n));
-                for (size_t i = 0; i < NTH; ++i) {
-                    apart = damp::max(apart, damp::abs(P(m, i) - P(n, i)));
+                bool same = damp::abs(q(m) - dist) <= tiny;
+                for (size_t i = 0; i < NTH && same; ++i) {
+                    same = damp::abs(P(m, i) - P(n, i)) <= tiny;
                 }
-                if (apart <= tiny) {
+                if (same) {
                     is_box[m] = is_box[m] || box;
                     return true;
                 }
@@ -533,11 +606,10 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
                 gz += qp.G(j, i) * zc(i);
             }
             for (size_t m = 0; m < NTH; ++m) {
-                T s{0};
+                p(m) = -qp.S(j, m);
                 for (size_t i = 0; i < NZ; ++i) {
-                    s += qp.G(j, i) * Zs(i, m);
+                    p(m) += qp.G(j, i) * Zs(i, m);
                 }
-                p(m) = s - qp.S(j, m);
             }
             if (!add(p, qp.w(j) - gz, false)) {
                 return false;
@@ -551,33 +623,14 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
             static_cast<void>(add(p, T{1}, true));
         }
 
-        // the LPs run on y = s + 1 ≥ 0 and the radius t ≥ 0: rows P·y + t ≤ q + P·1, an unused row 0 ≤ 1
-        Matrix<NLP, NTH + 1, T> A{};
-        ColVec<NLP, T>          bb{};
-        ColVec<NTH + 1, T>      cost{};
-        cost(NTH) = T{1};
-        for (size_t m = 0; m < NLP; ++m) {
-            bb(m) = T{1};
-        }
-        for (size_t m = 0; m < n; ++m) {
-            T shift{0};
-            for (size_t i = 0; i < NTH; ++i) {
-                A(m, i) = P(m, i);
-                shift += P(m, i);
-            }
-            A(m, NTH) = T{1};
-            bb(m) = q(m) + shift;
-        }
-        const auto ball = lp_maximize(A, bb, cost);
-        if (ball.status != LpStatus::optimal || !(ball.value > thin)) {
+        LargestBall<NCAND, NTH, T> ball{};
+        const auto                 inner = ball.in_region(P, q, n, s, thin);
+        if (!inner.proven || !(inner.radius > thin)) {
             return false; // empty, or lower-dimensional
         }
         reg = Region{};
-        ColVec<NTH, T> middle{}; // the centre of the region's largest ball
-        for (size_t i = 0; i < NTH; ++i) {
-            middle(i) = ball.x(i) - T{1};
-        }
-        const auto keep = [&](size_t m, const ColVec<NTH, T>& at) -> bool {
+        const ColVec<NTH, T>& middle = inner.centre;
+        const auto            keep = [&](size_t m, const ColVec<NTH, T>& at) -> bool {
             if (reg.facets == NF_max) {
                 overflow = true;
                 return false;
@@ -604,11 +657,14 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
             }
             bool apart = true;
             for (size_t o = 0; o < n && apart; ++o) {
+                if (o == m || ball.relaxed[o]) {
+                    continue;
+                }
                 T v = -q(o);
                 for (size_t i = 0; i < NTH; ++i) {
                     v += P(o, i) * foot(i);
                 }
-                apart = (o == m) || v < -clear;
+                apart = v < -clear;
             }
             if (apart) {
                 if (!keep(m, foot)) {
@@ -616,29 +672,17 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
                 }
                 continue;
             }
-            // the ball on facet m: its row an equality, both sides, and no room for the radius past it
-            A(m, NTH) = T{0};
-            for (size_t i = 0; i < NTH; ++i) {
-                A(NCAND, i) = -P(m, i);
-            }
-            bb(NCAND) = -bb(m);
-            const auto face = lp_maximize(A, bb, cost);
-            A(m, NTH) = T{1};
-            if (face.status != LpStatus::optimal && face.status != LpStatus::infeasible) {
+            const auto face = ball.on_facet(P, q, n, m, tiny);
+            if (!face.proven) {
                 return false; // unknown whether the facet bounds the region: dropping it could give the region its neighbour's ground
             }
-            if (face.status == LpStatus::infeasible || !(face.value > tiny)) {
-                for (size_t i = 0; i <= NTH; ++i) {
-                    A(m, i) = T{0}; // redundant: the facet holds no ball, and the LPs after it drop its row
+            if (!(face.radius > tiny)) { // redundant: the facet holds no ball, and the LPs after it drop its row
+                if (!ball.relax(m)) {
+                    return false;
                 }
-                bb(m) = T{1};
                 continue;
             }
-            ColVec<NTH, T> at{};
-            for (size_t i = 0; i < NTH; ++i) {
-                at(i) = face.x(i) - T{1};
-            }
-            if (!keep(m, at)) {
+            if (!keep(m, face.centre)) {
                 return false;
             }
         }
@@ -663,11 +707,11 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
         }
         for (size_t r = 0; r < out.count; ++r) {
             bool same = true;
-            for (size_t j = 0; j < NG; ++j) {
-                same = same && (actives[r][j] == act[j]);
+            for (size_t j = 0; j < NG && same; ++j) {
+                same = actives[r][j] == act[j];
             }
             if (same) {
-                return (region_violation(out.regions[r], s) <= thin) ? Taken::region : Taken::none; // found already, where it holds s
+                return region_holds(out.regions[r], s, thin) ? Taken::region : Taken::none; // found already, where it holds s
             }
         }
         if (out.count == NR_max) {
@@ -677,7 +721,7 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
         Region                    reg{};
         Matrix<NF_max, NTH, T>    centre{};
         damp::array<bool, NF_max> boxed{};
-        if (!build(act, reg, centre, boxed) || region_violation(reg, s) > thin) {
+        if (!build(s, act, reg, centre, boxed) || !region_holds(reg, s, thin)) {
             return Taken::none;
         }
         out.regions[out.count] = reg;
@@ -711,7 +755,7 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
                     break;
                 }
                 for (size_t m = 0; m < out.count && !done; ++m) {
-                    done = region_violation(out.regions[m], s) <= tiny;
+                    done = region_holds(out.regions[m], s, tiny);
                 }
                 if (done) {
                     break;

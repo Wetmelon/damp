@@ -97,7 +97,7 @@ CLANG_TEST_CXXFLAGS = "-fconstexpr-steps=100000000"
 -- The tests of what a product sketch constant-evaluates, which must fit clang's default budget as
 -- the sketch does: on clang they build without CLANG_TEST_CXXFLAGS, and a g++ build checks them
 -- with tools/clang_budget_check.sh, as it does the sketches.
-DEFAULT_BUDGET_TESTS = {"test_linearize_design.cpp"}
+DEFAULT_BUDGET_TESTS = {"test_linearize_design.cpp", "test_explicit_mpc_budget.cpp"}
 
 -- x86-64-v3 (tests/Tupfile.lua's test_v3, release-checks/lto/): g++'s flags and clang's, on an x86-64
 -- host only. MinGW g++ stores 32-byte AVX values with aligned moves on a stack Windows aligns to 16
