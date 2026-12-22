@@ -549,27 +549,65 @@ TEST_CASE("explicit MPC: soft output limits at a short period, a region past eve
     }
 }
 
-TEST_CASE("explicit MPC: the exploration's LP holds on rows that nearly coincide, and proves its answer") {
-    // The largest t with x₁ ≥ 1 + t and x₁ ≤ 1.3 − t, a facet's LP of the soft design cut down to four rows, each
-    // tilted by the rounding of a region's solve: 0.15. Pivots on entries of 1e-12 read 0.70 (#603).
-    constexpr Matrix A{
-        {9e-12, -1.0, 6e-16, -6e-15, 1.0},
-        {3e-12, -1.0, 2e-16, -2e-15, 1.0},
-        {-1.0, -0.1, -5e-18, 6e-17, 0.0},
-        {-1e-12, 1.0, -4e-17, 7e-16, 1.0},
+TEST_CASE("explicit MPC: the exploration's LPs hold on rows that nearly coincide, and prove their answers on the data") {
+    // 1 ≤ s₁ ≤ 1.3 within a box, its lower side twice, each row tilted by the rounding of a region's solve: pivots on
+    // entries of 1e-12 lose the answer from its first digit (#603)
+    using Ball = design::detail::LargestBall<12, 4, double>;
+    static constexpr double kLeast = 1e-13;
+    static constexpr double kLen = 1.004987562112089; // of the row (−1, −0.1)
+    static constexpr Matrix P{
+        {9e-12, -1.0, 6e-16, -6e-15},
+        {3e-12, -1.0, 2e-16, -2e-15},
+        {-1.0 / kLen, -0.1 / kLen, -5e-18, 6e-17},
+        {-1e-12, 1.0, -4e-17, 7e-16},
+        {-1.0, 0.0, 0.0, 0.0}, // s₀ ≥ 1, past the row (−1, −0.1): it bounds nothing
+        {1.0, 0.0, 0.0, 0.0},
+        {0.0, 0.0, 1.0, 0.0},
+        {0.0, 0.0, -1.0, 0.0},
+        {0.0, 0.0, 0.0, 1.0},
+        {0.0, 0.0, 0.0, -1.0},
+        {0.0, 0.0, 0.0, 0.0},
+        {0.0, 0.0, 0.0, 0.0},
     };
-    constexpr ColVec b{-0.999999999988, -0.999999999995, -2.0, 1.3};
-    constexpr ColVec c{0.0, 0.0, 0.0, 0.0, 1.0};
-    constexpr auto   kAnswer = design::detail::lp_maximize(A, b, c);
-    static_assert(kAnswer.status == design::detail::LpStatus::optimal);
-    static_assert(damp::abs(kAnswer.value - 0.15) < 1e-9);
-    const auto answer = design::detail::lp_maximize(A, b, c);
-    CHECK(answer.status == design::detail::LpStatus::optimal);
-    CHECK(damp::abs(answer.value - 0.15) < 1e-9);
+    static constexpr size_t kRows = 10;
+    static constexpr auto   offsets = [](double upper) {
+        return ColVec{-0.999999999988, -0.999999999995, -2.0 / kLen, upper, -1.0, 3.0, 3.0, 0.0, 3.0, 0.0, 0.0, 0.0};
+    };
+    static constexpr auto check = [] {
+        const auto q = offsets(1.3);
+        Ball       ball{};
+        const auto inner = ball.in_region(P, q, kRows, ColVec{2.5, 1.1, 1.0, 1.0}, kLeast);
+        const auto face = ball.on_facet(P, q, kRows, 2, kLeast);
+        const auto touched = ball.on_facet(P, q, kRows, 3, kLeast); // the region's ball lies on it
+        const auto past = ball.on_facet(P, q, kRows, 4, kLeast);
+        bool       holds = inner.proven && damp::abs(inner.radius - 0.15) < 1e-9;
+        holds = holds && face.proven && damp::abs(face.radius - 0.15) < 1e-9;
+        holds = holds && damp::abs(face.centre(0) + (0.1 * face.centre(1)) - 2.0) < 1e-9;
+        holds = holds && touched.proven && damp::abs(touched.radius - 0.3) < 1e-9 && damp::abs(touched.centre(1) - 1.3) < 1e-9;
+        holds = holds && past.proven && past.radius <= kLeast;
 
-    // x₁ ≤ 1.3 against x₁ ≥ 1.4: no point meets both
-    constexpr Matrix kApart{{0.0, -1.0, 1.0}, {0.0, 1.0, 1.0}};
-    static_assert(design::detail::lp_maximize(kApart, ColVec{-1.4, 1.3}, ColVec{0.0, 0.0, 1.0}).status == design::detail::LpStatus::infeasible);
+        // the same answers without the row that bounds nothing, and with the upper side taken out while the ball lies on it
+        holds = holds && ball.relax(4) && damp::abs(ball.on_facet(P, q, kRows, 2, kLeast).radius - 0.15) < 1e-9;
+        holds = holds && ball.relax(3);
+        const auto wider = ball.on_facet(P, q, kRows, 2, kLeast);
+        return holds && wider.proven && wider.radius > 0.5;
+    };
+    static_assert(check());
+    CHECK(check());
+
+    // s₁ ≤ 0.9 against s₁ ≥ 1: no point meets both, and the multipliers say so
+    Ball       none{};
+    const auto empty = none.in_region(P, offsets(0.9), kRows, ColVec{2.5, 1.0, 1.0, 1.0}, kLeast);
+    CHECK(empty.proven);
+    CHECK(empty.radius == doctest::Approx(-0.05));
+
+    // an answer that does not hold on the data is no answer: the tableau is of other rows than the ones it is checked on
+    Ball ball{};
+    REQUIRE(ball.in_region(P, offsets(1.3), kRows, ColVec{2.5, 1.1, 1.0, 1.0}, kLeast).proven);
+    CHECK_FALSE(ball.on_facet(P, offsets(1.2), kRows, 2, kLeast).proven); // a point past the upper side
+    ColVec<12> reached = offsets(1.3);
+    reached(4) = -2.0; // s₀ ≥ 2 now bounds the region, and no multipliers say that it does not
+    CHECK_FALSE(ball.on_facet(P, reached, kRows, 4, kLeast).proven);
 }
 
 TEST_CASE("explicit MPC: past its range the law takes the nearest region and says so") {
@@ -710,7 +748,7 @@ TEST_CASE("explicit MPC: a design at compile time deploys as Law<kRes, T>, its t
 
 namespace {
 
-// The tracking design, its 21 regions found at compile time: within g++'s budget of 67 M operations.
+// The tracking design, its 21 regions found at compile time: within g++'s default budget.
 constexpr auto kTracking = design::mpc<10, 2>(
     kDoubleIntegrator,
     design::MPCCost{.Rdu = 0.05},

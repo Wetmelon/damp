@@ -524,12 +524,17 @@ template<typename Law, size_t NTH, size_t NL, size_t NR_max, size_t NF_max, type
     law.tolerance = rounding * (T{1} + spread);
     damp::array<size_t, NR_max * NF_max> held_region{}; // the facet each hyperplane was taken from
     damp::array<size_t, NR_max * NF_max> held_facet{};
+    damp::array<T, NR_max * NF_max>      held_offset{}; // and the size of its offset
     for (size_t r = 0; r < part.count; ++r) {
         const auto& reg = part.regions[r];
         law.facet_count[r] = static_cast<typename Law::Count>(reg.facets);
         for (size_t f = 0; f < reg.facets && f < NF_max; ++f) {
-            size_t side = 2 * law.plane_count; // a hyperplane of its own, unless one held is the same
+            const T offset = damp::abs(reg.q(f));
+            size_t  side = 2 * law.plane_count; // a hyperplane of its own, unless one held is the same
             for (size_t p = 0; p < law.plane_count && side == 2 * law.plane_count; ++p) {
+                if (damp::abs(offset - held_offset[p]) > same) {
+                    continue; // apart on both sides
+                }
                 const auto& held = part.regions[held_region[p]];
                 if (apart(reg, f, held, held_facet[p], T{1}) <= same) {
                     side = 2 * p;
@@ -545,6 +550,7 @@ template<typename Law, size_t NTH, size_t NL, size_t NR_max, size_t NF_max, type
             const size_t p = law.plane_count++;
             held_region[p] = r;
             held_facet[p] = f;
+            held_offset[p] = offset;
             T off = -reg.q(f);
             for (size_t i = 0; i < NTH; ++i) {
                 law.planes(p, i) = reg.P(f, i) / half(i);
@@ -619,8 +625,8 @@ template<typename Law, size_t NTH, size_t NL, size_t NR_max, size_t NF_max, type
  * signs and the inactive limits. Each facet inside the range is crossed at the centre of its largest
  * ball, and the QP a step past it gives the neighbour's active set; a degenerate crossing is retried
  * at ten and a hundred times the step. Each region keeps the facets that hold a ball, found by small
- * LPs (a dense simplex, each answer proved on its data by duality), and the first move and the slack
- * as maps of θ. Every facet inside the range is crossed into a region or out of the QP's feasible set,
+ * LPs (a dense simplex, each facet's started from its region's, and each answer proved on its data),
+ * and the first move and the slack as maps of θ. Every facet inside the range is crossed into a region or out of the QP's feasible set,
  * the certificate that the regions cover the range. Where the limits active on a facet are dependent,
  * two regions may lie past it, and it is crossed at one point: a θ in a region missed that way takes
  * the nearest region's move, and the law's status is `QPStatus::BetweenRegions`. The facets'
