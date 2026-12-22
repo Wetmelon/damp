@@ -397,23 +397,23 @@ public:
     /** @brief Constructs a filter with no design: it outputs 0 and is not valid() until set_gains installs one. */
     constexpr Biquad() = default;
 
-    /** @brief Constructs the filter from a design in another scalar: its sums at z = 1 are formed in that scalar and rounded once. */
-    template<typename U>
-        requires(!damp::is_same_v<U, T>)
-    constexpr Biquad(const design::BiquadResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-    {
-        construct(result);
-    }
-
     /**
      * @brief Constructs the filter from its design.
      *
      * A design that set_gains would refuse does not compile when constant-evaluated. At run time the filter
      * outputs 0 and is not valid().
      */
-    constexpr Biquad(const design::BiquadResult<T>& c) // NOLINT(google-explicit-constructor): assign-from-design
+    constexpr Biquad(const design::BiquadResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
     {
-        construct(c);
+        construct(result);
+    }
+
+    /** @brief Constructs the filter from a design in another scalar: its sums at z = 1 are formed in that scalar and rounded once. */
+    template<typename U>
+        requires(!damp::is_same_v<U, T>)
+    constexpr Biquad(const design::BiquadResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+    {
+        construct(result);
     }
 
     /**
@@ -525,14 +525,14 @@ public:
      *
      * Use it for a notch that follows a resonance.
      *
-     * @param c The design to install.
+     * @param result The design to install.
      * @return True when it is installed. False, with nothing changed, for a failed design, one whose poles this
      *         scalar loses, a coefficient that is not finite, or a Ts that is not finite and positive.
      */
     template<typename U>
         requires kHeld
-    [[nodiscard]] constexpr bool set_gains(const design::BiquadResult<U>& c) {
-        const auto set = detail::biquad_set<T, Store::Set::checked>(c);
+    [[nodiscard]] constexpr bool set_gains(const design::BiquadResult<U>& result) {
+        const auto set = detail::biquad_set<T, Store::Set::checked>(result);
         if (set) {
             s1_ += (k_.set.one_minus_a2 - set->one_minus_a2) * dy1_; // a₂·Δy[n−1] on the new a₂: the delay line kept
             k_.set = *set;
@@ -549,11 +549,11 @@ private:
 
     /** @brief Installs the design @p c, in any scalar: one that set_gains would refuse does not compile when constant-evaluated, and at run time outputs 0. */
     template<typename U>
-    constexpr void construct(const design::BiquadResult<U>& c) {
+    constexpr void construct(const design::BiquadResult<U>& result) {
         if constexpr (kHeld) {
-            static_cast<void>(detail::design_runs(c.success, c.status, set_gains(c))); // a refused design leaves the default coefficients: the output is 0
+            static_cast<void>(detail::design_runs(result.success, result.status, set_gains(result))); // a refused design leaves the default coefficients: the output is 0
         } else {
-            static_cast<void>(detail::design_runs(c.success, c.status));
+            static_cast<void>(detail::design_runs(result.success, result.status));
         }
     }
 
@@ -655,14 +655,6 @@ public:
     /** @brief Constructs a cascade with no design: it outputs 0 and is not valid() until every section has a design. */
     constexpr BiquadCascade() = default;
 
-    /** @brief Constructs the cascade from a design in another scalar: each section's sums are formed in that scalar and rounded once (Biquad). */
-    template<typename U>
-        requires(!damp::is_same_v<U, T>)
-    constexpr BiquadCascade(const design::SecondOrderSectionsResult<NSections, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-    {
-        construct(result);
-    }
-
     /**
      * @brief Constructs the cascade from its design.
      *
@@ -670,6 +662,14 @@ public:
      * outputs 0 and is not valid().
      */
     constexpr BiquadCascade(const design::SecondOrderSectionsResult<NSections, T>& result) { // NOLINT(google-explicit-constructor): assign-from-design
+        construct(result);
+    }
+
+    /** @brief Constructs the cascade from a design in another scalar: each section's sums are formed in that scalar and rounded once (Biquad). */
+    template<typename U>
+        requires(!damp::is_same_v<U, T>)
+    constexpr BiquadCascade(const design::SecondOrderSectionsResult<NSections, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+    {
         construct(result);
     }
 
@@ -777,19 +777,19 @@ public:
      * @brief Installs the coefficients of one section and keeps its delay line.
      *
      * @param i The section, from 0.
-     * @param c The design to install.
+     * @param result The design to install.
      * @return True when it is installed. False, with nothing changed, for an i past the last section, a Ts
      *         other than that of the other sections, or a design that Biquad::set_gains refuses.
      */
-    [[nodiscard]] constexpr bool set_section(size_t i, const design::BiquadResult<T>& c)
+    [[nodiscard]] constexpr bool set_section(size_t i, const design::BiquadResult<T>& result)
         requires kHeld
     {
         for (size_t j = 0; j < NSections; ++j) {
-            if (j != i && sections_[j].valid() && sections_[j].sample_time() != c.Ts) {
+            if (j != i && sections_[j].valid() && sections_[j].sample_time() != result.Ts) {
                 return false;
             }
         }
-        return i < NSections && sections_[i].set_gains(c);
+        return i < NSections && sections_[i].set_gains(result);
     }
 
     // ---- sections -----------------------------------------------------------------------

@@ -369,26 +369,26 @@ public:
     /** @brief Constructs a filter with no design: it outputs 0 and is not valid() until set_gains installs one. */
     constexpr FirstOrderSection() = default;
 
-    /** @brief Constructs the filter from a design in another scalar, converted with `.as<T>()`. */
-    template<typename U>
-        requires(!damp::is_same_v<U, T>)
-    constexpr FirstOrderSection(const design::FirstOrderSectionResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : FirstOrderSection(damp::as<T>(result)) {}
-
     /**
      * @brief Constructs the filter from its design.
      *
      * A design that set_gains would refuse does not compile when constant-evaluated. At run time the filter
      * outputs 0 and is not valid().
      */
-    constexpr FirstOrderSection(const design::FirstOrderSectionResult<T>& c) // NOLINT(google-explicit-constructor): assign-from-design
+    constexpr FirstOrderSection(const design::FirstOrderSectionResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
     {
         if constexpr (kHeld) {
-            static_cast<void>(detail::design_runs(c.success, c.status, set_gains(c))); // a refused design leaves zero coefficients: the output is 0
+            static_cast<void>(detail::design_runs(result.success, result.status, set_gains(result))); // a refused design leaves zero coefficients: the output is 0
         } else {
-            static_cast<void>(detail::design_runs(c.success, c.status));
+            static_cast<void>(detail::design_runs(result.success, result.status));
         }
     }
+
+    /** @brief Constructs the filter from a design in another scalar, converted with `.as<T>()`. */
+    template<typename U>
+        requires(!damp::is_same_v<U, T>)
+    constexpr FirstOrderSection(const design::FirstOrderSectionResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : FirstOrderSection(damp::as<T>(result)) {}
 
     // ---- the tick -----------------------------------------------------------------------
 
@@ -435,14 +435,14 @@ public:
     /**
      * @brief Installs the coefficients of another design, in any scalar, and keeps the delay line.
      *
-     * @param c The design to install.
+     * @param result The design to install.
      * @return True when it is installed. False, with nothing changed, for a failed design, one whose pole this
      *         scalar loses, a coefficient that is not finite, or a Ts that is not finite and positive.
      */
     template<typename U>
         requires kHeld
-    [[nodiscard]] constexpr bool set_gains(const design::FirstOrderSectionResult<U>& c) {
-        const auto set = detail::first_order_set<T, Store::Set::checked>(c);
+    [[nodiscard]] constexpr bool set_gains(const design::FirstOrderSectionResult<U>& result) {
+        const auto set = detail::first_order_set<T, Store::Set::checked>(result);
         if (set) {
             k_.set = *set;
             valid_ = true;
