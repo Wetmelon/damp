@@ -250,7 +250,7 @@ constexpr QPResult<NV, NI + (2 * NE), T> solve_qp(
  * - `QPStatus::Unbounded`: the cost decreases without bound on the feasible set, along a direction
  *   where H is singular. `design::solve_qp` and `design::solve_qp_interior_point` report
  *   `NotPositiveDefinite` there.
- * - `QPStatus::NotPositiveDefinite`: @f$ H + \sigma I + \rho A^\top A @f$ did not factor, so H is not
+ * - `QPStatus::NotPositiveDefinite`: @f$ H + \sigma I + A^\top \mathrm{diag}(\rho_i) A @f$ did not factor, so H is not
  *   positive semidefinite. Not every indefinite H is caught.
  * - `QPStatus::Refused`: a setting is out of its range (`AdmmSettings`). `x`, `lambda`, and `objective` are
  *   zero.
@@ -258,9 +258,10 @@ constexpr QPResult<NV, NI + (2 * NE), T> solve_qp(
  *   overflowed. `x`, `lambda`, and `objective` are zero.
  *
  * @par Algorithm
- * The operator splitting of OSQP: one factorization of @f$ H + \sigma I + \rho A^\top A @f$, then
- * iterations of a pair of triangular solves and a projection onto the bounds. `AdmmSolver` gives the
- * update of the penalty ρ, the infeasibility certificates, and the cost per iteration.
+ * The operator splitting of OSQP: one factorization of
+ * @f$ H + \sigma I + A^\top \mathrm{diag}(\rho_i) A @f$, then iterations of a pair of triangular solves
+ * and a projection onto the bounds. `AdmmSolver` gives the penalties @f$ \rho_i @f$ and their update,
+ * the infeasibility certificates, and the cost per iteration.
  *
  * @see AdmmSolver, AdmmSettings, design::solve_qp()
  * @see "OSQP: an operator splitting solver for quadratic programs" (Stellato et al., 2020),

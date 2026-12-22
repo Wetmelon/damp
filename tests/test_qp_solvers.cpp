@@ -453,6 +453,105 @@ TEST_CASE_TEMPLATE("AdmmSolver runs an MHE with limits inside the design's own i
     check(design::StateLimits{.states = {1, 0}, .lower = {-0.3, -0.1}, .upper = {0.4, 0.5}, .softness = {.lower = {0.0, 1.0}, .upper = {0.3, 0.02}}});
 }
 
+TEST_CASE_TEMPLATE("AdmmSolver runs an MPC with a soft output limit in a few hundred iterations a tick, across set_limits (#509)", T, float, double) {
+    //! The slack weighs 5·10⁵ in H and a move 15. With one ρ on every row a tick took about 1000
+    //! iterations, and 8 of 100 ran to the cap of 4000. Then the actuator's limits move every ten
+    //! ticks, twice to lower = upper, on the warm start: 17 of 200 ran to the cap.
+    const StateSpace<2, 1, 2> plant{.A = {{1.0, Ts}, {0.0, 1.0}}, .B = {{0.5 * Ts * Ts}, {Ts}}, .C = {{1.0, 0.0}, {0.0, 1.0}}, .Ts = Ts};
+    const auto                run = [&](const auto& design, int ticks, bool move_limits) {
+        const auto res = damp::as<T>(design);
+        REQUIRE(res.success);
+        MPC                      exact{res};
+        MPC                      admm{res, AdmmSolver{}};
+        ColVec<2>                x{};
+        size_t                   total = 0;
+        size_t                   most = 0;
+        const damp::array<T, 10> ends{T{-1}, T{1}, T{-0.25}, T{0.25}, T{0.5}, T{0.5}, T{-2}, T{2}, T{0.125}, T{0.125}};
+        for (int k = 0; k < ticks; ++k) {
+            CAPTURE(k);
+            if (move_limits && k % 10 == 0) {
+                const auto leg = static_cast<size_t>((k / 10) % 5);
+                auto       limits = exact.limits();
+                limits.actuator.lower(0) = ends[2 * leg];
+                limits.actuator.upper(0) = ends[(2 * leg) + 1];
+                REQUIRE(exact.set_limits(limits));
+                REQUIRE(admm.set_limits(limits));
+            }
+            const T    r = ((k / 25) % 2 == 0) ? T{1} : T{-1};
+            const auto m = damp::as<T>(x);
+            const T    u = exact.step(r, m);
+            CHECK(admm.step(r, m) == doctest::Approx(u).epsilon((sizeof(T) == 4) ? 2e-2 : 1e-6).scale(1.0));
+            CHECK(admm.last_qp_status() == QPStatus::Success);
+            total += admm.last_iterations();
+            most = damp::max(most, admm.last_iterations());
+            admm.back_calculate(u);
+            x = plant.A * x + plant.B * ColVec<1>{static_cast<double>(u)};
+        }
+        MESSAGE("iterations: ", total / static_cast<size_t>(ticks), " a tick, at most ", most);
+        CHECK(total <= static_cast<size_t>(ticks) * 150);
+        CHECK(most <= 2000);
+        return most;
+    };
+    const design::MPCCost<Matrix<2, 2>, double> cost{.Qy = {{1.0, 0.0}, {0.0, 0.0}}, .Rdu = 0.1};
+    const design::ActuatorLimits<1>             box{.lower = {-1.0}, .upper = {1.0}};
+    const design::OutputLimits<1>               speed{.outputs = {1}, .lower = {-0.8}, .upper = {0.8}};
+    CHECK(run(design::mpc<10, 4>(plant, cost, box, design::ActuatorRateLimits<1>{.lower = {-3.0}, .upper = {3.0}}, speed, design::TrackedOutputs{0}, design::QPIterations{4000}), 100, false) <= 500);
+    run(design::mpc<10, 4>(plant, cost, box, speed, design::TrackedOutputs{0}, design::QPIterations{4000}), 200, true);
+}
+
+TEST_CASE_TEMPLATE("ADMM solves a QP whose rows are scaled over four decades (#509)", T, float, double) {
+    //! Each row (aᵢ, bᵢ) times 10^±2, which changes no solution. One ρ on every row ran 146 of 200 of
+    //! these to the cap in double. The last two rows are an equality, l = u.
+    unsigned   state = 5;
+    const auto rnd = [&state] {
+        state = (state * 1664525U) + 1013904223U;
+        return (static_cast<double>(state >> 8U) / static_cast<double>(1U << 24U) * 2.0) - 1.0;
+    };
+    for (int k = 0; k < 100; ++k) {
+        CAPTURE(k);
+        Matrix<6, 6> M{};
+        for (size_t i = 0; i < 36; ++i) {
+            M(i / 6, i % 6) = rnd();
+        }
+        const Matrix<6, 6> H = (M * M.t()) + (Matrix<6, 6>::identity() * 0.05);
+        ColVec<6>          f{};
+        Matrix<12, 6>      A{};
+        ColVec<12>         b{};
+        for (size_t i = 0; i < 6; ++i) {
+            f(i) = 3.0 * rnd();
+        }
+        for (size_t i = 0; i < 12; ++i) {
+            const double scale = std::pow(10.0, 2.0 * rnd());
+            for (size_t c = 0; c < 6; ++c) {
+                A(i, c) = (i == 11) ? -A(10, c) : scale * rnd();
+            }
+            b(i) = (i == 11) ? -b(10) : scale * ((i == 10) ? 0.1 * rnd() : 0.1 + damp::abs(rnd()));
+        }
+        const auto exact = design::solve_qp(H, f, A, b);
+        if (!exact.success) {
+            continue;
+        }
+        const auto res = design::solve_qp_admm(damp::as<T>(H), damp::as<T>(f), damp::as<T>(A), damp::as<T>(b), 1000);
+        CHECK(res.success);
+        CHECK(static_cast<double>(res.objective) == doctest::Approx(exact.objective).epsilon((sizeof(T) == 4) ? 2e-2 : 1e-5).scale(1.0));
+    }
+}
+
+TEST_CASE("ADMM starts over from multipliers its scalar cannot resolve (#509)") {
+    //! An equality as two rows, x₀ = b, with a multiplier of 10⁸ at first. Both rows then hold about
+    //! that much, which cancels in Aᵀy to a float's rounding of 8. A solve that ran out there left
+    //! every later one to start from them, and run out too.
+    const Matrix<2, 2, float>     H = Matrix<2, 2, float>::identity();
+    const Matrix<3, 2, float>     A{{1.0F, 0.0F}, {-1.0F, 0.0F}, {0.0F, 1.0F}};
+    AdmmSolver<>::On<2, 3, float> solver{};
+    static_cast<void>(solver(H, ColVec<2, float>{-1e8F, 0.0F}, A, ColVec<3, float>{0.5F, -0.5F, 1.0F}, 4000));
+    static_cast<void>(solver(H, ColVec<2, float>{1.0F, 0.0F}, A, ColVec<3, float>{0.5F, -0.5F, 1.0F}, 4000)); // may run out
+    const auto res = solver(H, ColVec<2, float>{1.0F, 0.0F}, A, ColVec<3, float>{0.5F, -0.5F, 1.0F}, 4000);
+    REQUIRE(res.success);
+    CHECK(res.x(0) == doctest::Approx(0.5).epsilon(1e-3));
+    CHECK(res.lambda(1) - res.lambda(0) == doctest::Approx(1.5).epsilon(1e-2)); // only the two sides' difference is unique
+}
+
 TEST_CASE("ADMM solver policy drives the MPC like the active-set default") {
     design::MPCCost           weights{.Rdu = 0.05};
     design::ActuatorLimits<1> limits{.lower = {-0.5}, .upper = {0.5}};
