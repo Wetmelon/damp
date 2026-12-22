@@ -263,6 +263,14 @@ TEST_SUITE("Refusals") {
         CHECK(!detail::ultimate_require_fits<LoopShape<double>, Require>);
     }
 
+    TEST_CASE("a MeasurementFilter needs a loop to lag: none on gains, or a lead-lag's spec alone") {
+        using Filtered = MeasurementFilter<LowPassResult<1>>;
+        CHECK(detail::reads_unfiltered<>);
+        CHECK(detail::reads_unfiltered<Handover, Require>);
+        CHECK(!detail::reads_unfiltered<Filtered>);
+        CHECK(!detail::reads_unfiltered<Handover, Filtered>);
+    }
+
     TEST_CASE("a MeasurementFilter holds a linear filter of one reading: a design, or its model") {
         CHECK(detail::filters_reading<LowPassResult<1>>);
         CHECK(detail::filters_reading<LowPassResult<3, float>>);

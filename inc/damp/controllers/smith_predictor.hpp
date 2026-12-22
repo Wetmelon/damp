@@ -119,9 +119,9 @@ struct [[nodiscard]] SmithPredictorResult {
     T            b_stale{T{0}};                       ///< Delayed model's gain on u[k−d−1], the input held before τf (0 for a delay of whole samples)
     size_t       delay_samples{0};                    ///< Whole-sample delay count d (≤ N)
     T            Ts{T{0}};                            ///< Fixed-rate tick sample period [s]
-    T            K{T{0}};                             ///< Continuous plant static gain K
+    T            K{T{0}};                             ///< Continuous plant static gain K, times a MeasurementFilter's gain at DC
     T            tau{T{0}};                           ///< Continuous plant time constant τ [s]
-    T            delay{T{0}};                         ///< Input delay θ = d·Ts + τf [s], the InputDelay's
+    T            delay{T{0}};                         ///< The delayed model's delay θ = d·Ts + τf [s]: the InputDelay's, and a MeasurementFilter's low-frequency delay
     bool         success{false};                      ///< True when status == DesignStatus::ok
     DesignStatus status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
 
@@ -213,9 +213,10 @@ namespace detail {
 
 /**
  * @brief The options design::smith_predictor takes after its primary: its PID's but the InputDelay,
- *        which is the predictor's own positional argument. It forwards them to design::pid and its check.
+ *        which is the predictor's own positional argument. The Require and the MeasurementFilter are the
+ *        predictor's; it forwards the others to design::pid and its check.
  */
-using smith_predictor_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::OperatingPoint, kind::Require>;
+using smith_predictor_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::MeasurementFilter, kind::OperatingPoint, kind::Require>;
 
 /** @brief Whether @p P is a PID in gains you have (Parallel, Standard), which design::pid takes in place of a model and a rule. */
 template<typename P>
@@ -259,13 +260,22 @@ constexpr SmithPredictorResult<T, N, Parts> smith_result(const PIDResult<T, Part
     return out;
 }
 
-/** @brief design::smith_predictor without a Require: the checks, the primary's design on the delay-free model, and the predictor's model. */
-template<typename T, size_t N, typename S, typename Primary, typename... Opts>
+/**
+ * @brief design::smith_predictor without its Require, the filter on its reading apart (NoFilter: none):
+ *        the checks, the primary's design on the delay-free model, and the predictor's model
+ *
+ * The filter F is in the plant's reading and not in the models, so the delayed model takes it as
+ * read_through does, a gain at DC and a delay, and ŷ_d matches the filtered reading of an exact plant
+ * well below F's cutoff. What is left, (F(jω) − F(0)e^{−jωθ_f})G(jω)e^{−jωθ}, is of second order in ωθ_f,
+ * where a model without the filter leaves the whole lag in the primary's feedback.
+ */
+template<typename T, size_t N, typename S, typename Primary, typename Filter, typename... Opts>
 constexpr SmithPredictorResult<T, N, part_if(option_count<kind::OperatingPoint, Opts...> > 0, Holds::point)> smith_design(
     const FOPDT<T>&          model,
     damp::type_identity_t<T> Ts,
     const InputDelay<N, S>&  delay,
     const Primary&           primary,
+    const Filter&            filter,
     const Opts&... opts
 ) {
     static_assert(detail::channel_delays<S, 1>, "A Smith predictor has one input: InputDelay<N>{theta}, a scalar delay.");
@@ -288,27 +298,33 @@ constexpr SmithPredictorResult<T, N, part_if(option_count<kind::OperatingPoint, 
         "A Smith predictor's delay is its third argument, smith_predictor(model, Ts, InputDelay<N>{theta}, primary, opts...): "
         "its primary is tuned on the delay-free plant and takes none."
     );
-    const T        seconds = detail::channel_seconds<T>(delay.seconds, 0);
     constexpr bool kPointed = detail::option_count<kind::OperatingPoint, Opts...> > 0;
+    using Result = SmithPredictorResult<T, N, detail::part_if(kPointed, Holds::point)>;
+    FOPDT<T>           read{.K = model.K, .L = detail::channel_seconds<T>(delay.seconds, 0), .tau = model.tau}; // the plant with its delay, as the reading shows it
+    const DesignStatus through = detail::read_through(read, filter, Ts);
+    const T            seconds = read.L;
+    const FOPDT<T>     plant{.K = read.K, .L = model.L, .tau = model.tau}; // delay-free: smith_result refuses an L
     if constexpr (kAmigo || !kPrimary || kSecondDelay) {
         static_cast<void>(primary); // the message says why: nothing further
         (static_cast<void>(opts), ...);
-        return SmithPredictorResult<T, N, detail::part_if(kPointed, Holds::point)>{};
+        return Result{};
+    } else if (through != DesignStatus::ok) {
+        return detail::refused<Result>(through);
     } else if constexpr (detail::is_pid_gain_form<Primary> && kPointed) {
         // The gains refuse a point of their own (no plant): the point is the model's, the FOPDT's, and the PID's options the rest.
         detail::check_siso_options<detail::smith_predictor_options, Opts...>();
         if constexpr (detail::check_model_point<detail::PidModel::step_test, Opts...>()) {
             const auto gains = detail::pid_with(Ts, [&](const detail::PIDOptions<T>& /*o*/) { return detail::pid_gains_tuning(primary); }, opts...);
-            return detail::smith_result<N>(detail::pid_about(gains, detail::pid_model_point<T>(opts...)), model, seconds, Ts);
+            return detail::smith_result<N>(detail::pid_about(gains, detail::pid_model_point<T>(opts...)), plant, seconds, Ts);
         } else {
-            return SmithPredictorResult<T, N, detail::part_if(kPointed, Holds::point)>{};
+            return Result{};
         }
     } else if constexpr (detail::is_pid_gain_form<Primary>) {
-        return detail::smith_result<N>(design::pid(primary, Ts, opts...), model, seconds, Ts);
+        return detail::smith_result<N>(design::pid(primary, Ts, opts...), plant, seconds, Ts);
     } else {
         SIMC<T> rule{.mode = primary.mode};
         rule.tau_c = simc_time_constant(primary, held_dead_time(seconds, Ts)); // left out, as design::pid on the plant with its delay would take it
-        return detail::smith_result<N>(design::pid(FOPDT<T>{.K = model.K, .L = T{0}, .tau = model.tau}, Ts, rule, opts...), model, seconds, Ts);
+        return detail::smith_result<N>(design::pid(FOPDT<T>{.K = plant.K, .L = T{0}, .tau = plant.tau}, Ts, rule, opts...), plant, seconds, Ts);
     }
 }
 
@@ -371,21 +387,30 @@ constexpr SmithPredictorResult<T, N, part_if(option_count<kind::OperatingPoint, 
  *   on the clamped command.
  * - `DerivativeFilter`, `SetpointWeights`, `AntiWindup`: the primary PID's, as on `design::pid` with
  *   `SIMC`, `Parallel`, or `Standard`.
+ * - `MeasurementFilter`: the filter on the reading, ahead of `step(r, y)`. The predictor compares the
+ *   reading with its delayed model, so that model takes the filter as `design::pid`'s rules do, a dead
+ *   time: its low-frequency delay, 1/(2π·fc) for a first-order low-pass, added to θ, and its gain at DC
+ *   on `K`. The predictor then takes the filter's lag out of the feedback with the delay, and the runtime
+ *   is the same. `SIMC`'s `.tau_c` left out has the lag in it. The `N` delay states hold both: give
+ *   `InputDelay<N>` an `N` of at least the two over `Ts`. A `Require` measures the loop with the filter itself.
  * - `OperatingPoint`: the loop's point where the step test ran, `{.x = {}, .u = {u_op}, .y = {y_op}}`, which
  *   the `FOPDT` is a deviation model about: `.u` 0 where left out, `.y` required, and an `.x` refused
  *   at compile time. The primary PID is about it, as on `design::pid`, with gains you have too, and
  *   the models run on the command less `u_op`: `step(r, y)`, the limits, `model_output()`, and
  *   `operating_point()` are absolute, and at rest at the point the command is `u_op`.
  * - `Require`: the predictor's own, never its primary's: on the loop it runs, the model K/(τs + 1)
- *   sampled at `Ts` behind the delay's N states, closed with the primary and both models. It can
+ *   sampled at `Ts` behind the delay's N states and read through the `MeasurementFilter`, closed with
+ *   the primary and both models. It can
  *   hold less than the primary's loop on the delay-free model, as the predictor takes the delay out
  *   of the feedback only where its model's matches the plant's.
  *
  * @par Errors
- * - `invalid_sample_time`: `Ts` is not finite and positive.
+ * - `invalid_sample_time`: `Ts` is not finite and positive, or a `MeasurementFilter` is designed at another period.
  * - `invalid_parameter`: `K` is zero or not finite, `tau` is not finite and positive, `L` is not 0,
  *   the delay is outside `[0, N * Ts]`, or a gain of the sampled model is not finite or `b` is 0.
- *   Also an operating point with an entry that is not finite.
+ *   Also an operating point with an entry that is not finite, a `MeasurementFilter` whose delay with θ is
+ *   longer than `N * Ts`, or one that is not stable, blocks DC, or leads at low frequency, which no dead
+ *   time stands for. One whose own design failed gives its status.
  *   When `design::pid` refuses the primary, this design fails with the same status.
  * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
  *   `Require` field out of its domain is `invalid_parameter`.
@@ -411,6 +436,14 @@ constexpr SmithPredictorResult<T, N, part_if(option_count<kind::OperatingPoint, 
  * @f$b = b_{\mathrm{fresh}} + b_{\mathrm{stale}} = K(1 - a)@f$, so the two models settle on the same
  * output, and @f$b_{\mathrm{stale}} = 0@f$ for a delay of whole samples.
  *
+ * With a `MeasurementFilter` @f$F(s)@f$ on y, the reading of an exact plant is @f$F G\,e^{-s\theta}u@f$, and
+ * the delayed model runs at the gain @f$K F(0)@f$ and the delay @f$\theta + \theta_f@f$, with
+ * @f[
+ *   F(s) \approx F(0)\,e^{-\theta_f s},\qquad \theta_f = -F'(0)/F(0),
+ * @f]
+ * as on `design::pid`. What the predictor leaves in the feedback is of second order in
+ * @f$\omega\theta_f@f$, where a model without the filter leaves the lag itself.
+ *
  * @see "Closer control of loops with dead time" (Smith, 1957), Chem. Eng. Prog. 53(5)
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §7.5 (Smith predictor)
  * @see "Control of Dead-time Processes" (Normey-Rico & Camacho, 2007): internal stability of the
@@ -425,13 +458,15 @@ constexpr detail::required_t<SmithPredictorResult<T, N, detail::part_if(detail::
     const Primary&           primary,
     const Opts&... opts
 ) {
-    if constexpr (detail::option_count<kind::Require, Opts...> > 0) {
-        detail::at_most_one<kind::Require, detail::option_count<kind::Require, Opts...>>();
-        const auto design = [&](const auto&... rest) { return detail::smith_design(model, Ts, delay, primary, rest...); };
-        const auto res = detail::call_without<kind::Require>(design, opts...);
-        return detail::required(detail::fopdt_lag(model), res, delay, detail::the<kind::Require>(opts...)); // the loop the predictor runs, its delay in N states
+    detail::at_most_one<kind::Require, detail::option_count<kind::Require, Opts...>>();
+    detail::at_most_one<kind::MeasurementFilter, detail::option_count<kind::MeasurementFilter, Opts...>>();
+    const auto design = [&](const auto&... rest) { return detail::smith_design(model, Ts, delay, primary, detail::filter_of(opts...), rest...); };
+    const auto unfiltered = [&](const auto&... kept) { return detail::call_without<kind::MeasurementFilter>(design, kept...); };
+    const auto res = detail::call_without<kind::Require>(unfiltered, opts...);
+    if constexpr (detail::asks_no_margins<Opts...>) {
+        return res;
     } else {
-        return detail::smith_design(model, Ts, delay, primary, opts...);
+        return detail::required(detail::fopdt_lag(model), res, delay, opts...); // the loop the predictor runs, its delay in N states and its filter's
     }
 }
 

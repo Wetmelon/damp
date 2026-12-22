@@ -44,6 +44,15 @@ template<size_t NX, typename T, size_t NW, size_t NV>
     return P ? damp::optional<Cplx>{(*P)(0, 0) + (sys.D(0, 0) * Cplx{cs, -sn})} : damp::nullopt;
 }
 
+/** @brief The response of the filter @p filter on the reading at ω, or nullopt where it has none: at s = jω of a continuous one, at z = e^{jωT_s} of one at a period. */
+template<typename T, typename F>
+[[nodiscard]] constexpr damp::optional<damp::complex<T>> filter_response(const MeasurementFilter<F>& filter, T w) {
+    const auto sys = damp::as<T>(reading_filter(filter.filter).sys);
+    const auto [sn, cs] = damp::sincos(w * sys.Ts);
+    const auto H = damp::eval_frf(sys, (sys.Ts == T{0}) ? damp::complex<T>{T{0}, w} : damp::complex<T>{cs, sn});
+    return H ? damp::optional<damp::complex<T>>{(*H)(0, 0)} : damp::nullopt;
+}
+
 /**
  * @brief The certificate of a SISO law's loop on the discrete plant @p sys: `stable(law)` holds
  *        for a law block from [r; y] to u (a result's to_state_space()) whose closed loop holds

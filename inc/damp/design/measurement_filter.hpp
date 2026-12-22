@@ -7,8 +7,8 @@
 
 /**
  * @file measurement_filter.hpp
- * @brief MeasurementFilter: the filter between the plant's reading and the law, among design::pid's
- *        and design::loop_margins' options
+ * @brief MeasurementFilter: the filter between the plant's reading and the law, among the options of
+ *        design::pid, the lead-lag designs, design::smith_predictor, and design::loop_margins
  */
 
 #include "damp/backend.hpp"
@@ -94,6 +94,12 @@ inline constexpr bool filters_reading = reading_filter_states<decltype(reading_f
  * - a model of a filter that is not in the firmware, such as the anti-alias RC ahead of the ADC: a
  *   filter design without `Ts` (`design::lowpass_1st({.cutoff = 1e3})`), a `TransferFunction` in s, or a
  *   `StateSpace`. A continuous one is sampled with the plant, so it needs a continuous plant.
+ *
+ * `design::pid` and `design::smith_predictor` take the filter as a dead time and a gain where they tune on
+ * an `FOPDT`, and `LoopShape`, `design::lead`, `lag`, and `lead_lag` fit their loop on its response at the
+ * crossover. A `Require` and `design::loop_margins` measure the loop with the filter itself. A design
+ * without a plant has no loop to put it in and refuses it, as do the designs with an estimator, which
+ * reads the raw reading.
  *
  * For two filters, connect their models: `MeasurementFilter{*series(rc, kLpf.to_state_space())}` at one
  * period. The reference and an operating point's `.y` are in the units of the filtered reading, which
