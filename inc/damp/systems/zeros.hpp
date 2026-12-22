@@ -109,7 +109,7 @@ template<size_t K, typename T, typename Entry>
     }
     T nrm_sq = T{0};
     for (size_t i = first; i < last; ++i) {
-        h.u[i] = x(i) / scale;
+        h.u[i] = opaque_value(x(i) / scale);
         nrm_sq += h.u[i] * h.u[i];
     }
     const T nrm = damp::sqrt(nrm_sq);

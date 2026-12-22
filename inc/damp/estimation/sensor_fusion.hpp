@@ -748,7 +748,7 @@ public:
             // for roll/pitch; the pitch denominator is the horizontal (y,z) magnitude.
             const Vec3<T> z_b = a_norm * detail::nav_up<T>(k_->frame)[2];
             const T       roll = damp::atan2(z_b[1], z_b[2]);
-            const T       pitch = damp::atan2(-z_b[0], damp::hypot(z_b[1], z_b[2]));
+            const T       pitch = damp::atan2(-z_b[0], detail::plain_hypot(z_b[1], z_b[2]));
             const T       yaw = Euler<T, EulerOrder::ZYX>::from_quaternion(q_).yaw();
             q_ = Quaternion<T>::from_euler(Euler<T, EulerOrder::ZYX>(yaw, pitch, roll)).normalized();
             return q_;

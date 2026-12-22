@@ -217,6 +217,27 @@ constexpr U opaque_bits(U bits) {
     return bits;
 }
 
+/**
+ * @brief Keep @p v opaque at run time, so no rewrite sees how it was computed.
+ *
+ * For a value divided by a scale so that its square stays in range: under -ffast-math g++ 17
+ * rewrites (a/b)² as a²/b², whose squares overflow or underflow (#690). assoc_barrier does not
+ * stop it. The value passes through an integer register, two moves on ARM.
+ */
+template<typename T>
+constexpr T opaque_value(T v) {
+    if (damp::is_constant_evaluated()) {
+        return v;
+    }
+    if constexpr (damp::is_same_v<T, float>) {
+        return damp::bit_cast<float>(opaque_bits(damp::bit_cast<uint32_t>(v)));
+    } else if constexpr (damp::is_same_v<T, double>) {
+        return damp::bit_cast<double>(opaque_bits(damp::bit_cast<uint64_t>(v)));
+    } else {
+        return assoc_barrier(v);
+    }
+}
+
 /** @brief |x|. */
 template<typename T>
 constexpr T abs(T x) {

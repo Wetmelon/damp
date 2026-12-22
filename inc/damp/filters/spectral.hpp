@@ -132,7 +132,7 @@ public:
     [[nodiscard]] constexpr bool complete() const { return complete_; }
 
     /** @brief Returns the magnitude of the DFT bin, |X(ω)|, over the last complete block. */
-    [[nodiscard]] constexpr T magnitude() const { return damp::hypot(real_, imag_); }
+    [[nodiscard]] constexpr T magnitude() const { return detail::plain_hypot(real_, imag_); }
 
     /** @brief Returns the power of the DFT bin, |X(ω)|². */
     [[nodiscard]] constexpr T power() const { return (real_ * real_) + (imag_ * imag_); }
@@ -267,7 +267,7 @@ public:
     [[nodiscard]] constexpr T fundamental_rms() const { return bins_[0].amplitude() / damp::numbers::sqrt2_v<T>; }
 
     /** @brief Returns the RMS of the K harmonics together, √(A₁² + … + A_K²)/√2: the signal's, but for its DC level and anything between or above them. */
-    [[nodiscard]] constexpr T rms() const { return damp::hypot(fundamental_rms(), total_harmonic_rms()); }
+    [[nodiscard]] constexpr T rms() const { return detail::plain_hypot(fundamental_rms(), total_harmonic_rms()); }
 
     /** @brief Returns the RMS of the harmonics above the fundamental together, √(A₂² + … + A_K²)/√2. */
     [[nodiscard]] constexpr T total_harmonic_rms() const {

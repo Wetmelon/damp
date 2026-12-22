@@ -170,7 +170,7 @@ struct ActiveNormals {
             }
         }
         for (size_t j = drop; j < last; ++j) {
-            const T h = damp::hypot(R(j, j), R(j + 1, j));
+            const T h = plain_hypot(R(j, j), R(j + 1, j)); // as add() sums the squares of the same columns
             if (!(h > T{0})) {
                 inv_diag(j) = T{0}; // a zero column, which a normal that joined never leaves: no reciprocal to keep
                 continue;           // nothing below the diagonal to remove

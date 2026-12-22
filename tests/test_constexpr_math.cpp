@@ -77,6 +77,24 @@ TEST_SUITE("constexpr_math") {
         static_assert(damp::hypot(3.0, 4.0) == 5.0);
     }
 
+    TEST_CASE_TEMPLATE("damp::hypot holds from the smallest normal value to the largest, at run time (#690)", T, float, double) {
+        // The squares leave the range past √max and below √min.
+        using limits = std::numeric_limits<T>;
+        const auto length = [](T x, T y) {
+            volatile T a = x; // so the compiler knows neither
+            volatile T b = y;
+            return damp::hypot(static_cast<T>(a), static_cast<T>(b));
+        };
+        for (int e = limits::min_exponent + 2; e <= limits::max_exponent - 5; ++e) {
+            CAPTURE(e);
+            const T unit = std::ldexp(T{1}, e);
+            CHECK(std::abs((length(T{3} * unit, T{-4} * unit) / unit) - T{5}) <= T{8} * limits::epsilon() * T{5});
+            CHECK(length(unit, T{0}) == unit); // exact on the axes
+            CHECK(length(T{0}, -unit) == unit);
+        }
+        CHECK(length(T{0}, T{0}) == T{0});
+    }
+
     TEST_CASE("damp::cbrt matches std::cbrt") {
         // Positive values
         CHECK(damp::cbrt(0.0) == doctest::Approx(std::cbrt(0.0)));

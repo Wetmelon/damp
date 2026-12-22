@@ -550,7 +550,7 @@ constexpr void hessenberg_reduce(Matrix<N, N, T>& H, Matrix<N, N, T>& Z) {
             // Build the Householder vector for column m-1 below the subdiagonal.
             T h = T{0};
             for (size_t i = N; i-- > m;) {
-                ort[i] = H(i, m - 1) / scale;
+                ort[i] = opaque_value(H(i, m - 1) / scale);
                 h += ort[i] * ort[i];
             }
             T g = damp::sqrt(h);
@@ -708,8 +708,8 @@ constexpr SchurBlockEigenvalues<T> standardize_schur_block(Matrix<N, N, T>& H, M
     }
     const T p = static_cast<T>(0.5) * (a - d);
     const T scale = damp::max(damp::abs(p), damp::max(damp::abs(b), damp::abs(c)));
-    const T ps = p / scale;
-    const T disc = (ps * ps) + ((b / scale) * (c / scale)); // (p² + bc) / scale²
+    const T ps = opaque_value(p / scale);
+    const T disc = (ps * ps) + (opaque_value(b / scale) * opaque_value(c / scale)); // (p² + bc) / scale²
     if (disc >= T{0}) {
         const T root = scale * damp::sqrt(disc);
         const T z = p + damp::copysign(root, p);
@@ -1006,9 +1006,9 @@ constexpr bool francis_qr(
                         r = (k != nn - 1) ? H(k + 2, k - 1) : T{0};
                         x = damp::abs(p) + damp::abs(q) + damp::abs(r);
                         if (x != T{0}) {
-                            p /= x;
-                            q /= x;
-                            r /= x;
+                            p = opaque_value(p / x);
+                            q = opaque_value(q / x);
+                            r = opaque_value(r / x);
                         }
                     }
                     T s = damp::copysign(damp::sqrt((p * p) + (q * q) + (r * r)), p);
@@ -1614,10 +1614,10 @@ template<typename T>
     const T twice = T{2} * mag;
     const T zeta_sign = (gap < T{0}) ? T{-1} : T{1};
     if (damp::abs(gap) <= twice) {
-        const T z = damp::abs(gap) / twice;
+        const T z = opaque_value(damp::abs(gap) / twice);
         return zeta_sign / (z + damp::sqrt(T{1} + (z * z)));
     }
-    const T u = twice / gap; // 1/ζ, signed
+    const T u = opaque_value(twice / gap); // 1/ζ, signed
     return u / (T{1} + damp::sqrt(T{1} + (u * u)));
 }
 
