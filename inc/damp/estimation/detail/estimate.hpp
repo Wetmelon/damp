@@ -142,9 +142,10 @@ inline void fence_in_register(S& v) {
  * ComplementaryFilter's blend α (x̂ + ẋ dt) + (1 − α) y, and MHE's steady-state arrival step, whose
  * A (I − M C) x̄ is precomputed. Neither does an InnovationDOB, whose innovation its caller forms.
  *
- * @tparam V The estimate's type: a float or double, a vector of them, or any other (in memory)
+ * @tparam V    The estimate's type: a float or double, a vector of them, or any other (in memory)
+ * @tparam Site The update's own type, correct_estimate()'s callable, which tells one update's fence from another's in the check
  */
-template<typename V>
+template<typename V, typename Site = V>
 class EstimateFence {
 public:
     /** @brief Fence `xhat`: from here to the guard's end the update reads and corrects estimate() alone. */
@@ -165,6 +166,8 @@ public:
             local_ = xhat;
             asm volatile("" : "+m"(local_)); // no instruction: x̂ is stored once here and reloaded after
         }
+#elif defined(DAMP_FENCE_SITE)
+        asm volatile("" : "+m"(xhat) : "i"(DAMP_FENCE_SITE(Site))); // checks/fence/fence.cpp alone: the same fence, with its update's number in g++'s RTL dump
 #else
         asm volatile("" : "+m"(xhat)); // no instruction: x̂ is stored once here and reloaded after
 #endif
@@ -220,7 +223,7 @@ private:
  */
 template<typename V, typename Correct>
 constexpr auto correct_estimate(V& xhat, const Correct& correct) {
-    EstimateFence<V> fence{xhat};
+    EstimateFence<V, Correct> fence{xhat};
     return correct(fence.estimate());
 }
 

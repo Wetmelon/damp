@@ -7,6 +7,21 @@
 // (the users detail::EstimateFence lists), for tools/fence_check.py: the generated code of each has to
 // hold the fence (#174, #333). No loop on today's compilers diverges without it, so this, and no
 // test, fails when a change drops it. A new runtime that fences its estimate adds its tick here.
+//
+// A tick that runs more than one fenced update says how many in its name, tick__<name>__<count>, and
+// the check asks for that many different ones (#610): each call of detail::correct_estimate, and each
+// detail::EstimateFence built directly, is one, however often the tick runs it.
+
+/** @brief A number for the update @p Site, a hash of its name, which g++'s RTL dump shows with the update's fence. */
+template<typename Site>
+consteval int fence_site() {
+    unsigned hash = 2166136261u; // FNV-1a
+    for (const char* c = __PRETTY_FUNCTION__; *c != '\0'; ++c) {
+        hash = (hash ^ static_cast<unsigned char>(*c)) * 16777619u;
+    }
+    return static_cast<int>(hash >> 1);
+}
+#define DAMP_FENCE_SITE(Site) fence_site<Site>() // read by estimation/detail/estimate.hpp, so ahead of it
 
 #include "damp/encoder/tracker.hpp"
 #include "damp/estimation/ekf.hpp"
@@ -52,17 +67,19 @@ void tick__ukf(UnscentedKalmanFilter<Pendulum, float>& f, const ColVec<1, float>
 void tick__eso(ESO<2, float>& f, const ColVec<1, float>& y) { f.update(y); }
 void tick__mhe(Law<kMhe, float>& f, const ColVec<1, float>& y) { f.update(y); }
 void tick__eskf(ErrorStateKalmanFilter<6, float>& f, const ColVec<1, float>& nu, const Matrix<1, 6, float>& H, const Matrix<1, 1, float>& R) { f.update_innovation(nu, H, R); }
-void tick__eskf_orientation(ESKFOrientationFilter<float>& f, const Vec3<float>& a, const Vec3<float>& w, const Vec3<float>& m, float dt, const Vec3<float>& g_nav, const Vec3<float>& m_nav) { f.step(a, w, m, dt, g_nav, m_nav); }
-void tick__ins_position(ErrorStateKalmanFilter<kInsErrorDim, float>& f, InsState<float>& x, const Vec3<float>& p, const Matrix<3, 3, float>& R, const Vec3<float>& lever) { ins_update_position(f, x, p, R, lever); }
-void tick__ins_velocity(ErrorStateKalmanFilter<kInsErrorDim, float>& f, InsState<float>& x, const Vec3<float>& v, const Matrix<3, 3, float>& R) { ins_update_velocity(f, x, v, R); }
+void tick__eskf_orientation__2(ESKFOrientationFilter<float>& f, const Vec3<float>& a, const Vec3<float>& w, const Vec3<float>& m, float dt, const Vec3<float>& g_nav, const Vec3<float>& m_nav) { f.step(a, w, m, dt, g_nav, m_nav); }
+void tick__ins_position__2(ErrorStateKalmanFilter<kInsErrorDim, float>& f, InsState<float>& x, const Vec3<float>& p, const Matrix<3, 3, float>& R, const Vec3<float>& lever) { ins_update_position(f, x, p, R, lever); }
+void tick__ins_velocity__2(ErrorStateKalmanFilter<kInsErrorDim, float>& f, InsState<float>& x, const Vec3<float>& v, const Matrix<3, 3, float>& R) { ins_update_velocity(f, x, v, R); }
+void tick__ins_heading__2(ErrorStateKalmanFilter<kInsErrorDim, float>& f, InsState<float>& x, float psi, const Matrix<1, 1, float>& R) { ins_update_heading(f, x, psi, R, NavFrame::NED); }
+void tick__ins_orientation__2(ErrorStateKalmanFilter<kInsErrorDim, float>& f, InsState<float>& x, const Quaternion<float>& q, const Matrix<3, 3, float>& R) { ins_update_orientation(f, x, q, R); }
 void tick__complementary(ComplementaryFilter<float, Quaternion<float>>& f, const Vec3<float>& a, const Vec3<float>& w, float dt) { f.step(a, w, dt); }
 void tick__madgwick(MadgwickFilter<float>& f, const Vec3<float>& a, const Vec3<float>& w, const Vec3<float>& m, float dt) { f.step(a, w, m, dt); }
 void tick__mahony(MahonyFilter<float>& f, const Vec3<float>& a, const Vec3<float>& w, const Vec3<float>& m, float dt) { f.step(a, w, m, dt); }
 void tick__madgwick_imu(MadgwickFilter<float>& f, const Vec3<float>& a, const Vec3<float>& w, float dt) { f.step(a, w, dt); }
 void tick__mahony_imu(MahonyFilter<float>& f, const Vec3<float>& a, const Vec3<float>& w, float dt) { f.step(a, w, dt); }
-void tick__pll_single(SinglePhasePLL<float>& f, float v) { f.step(v); }
+void tick__pll_single__2(SinglePhasePLL<float>& f, float v) { f.step(v); }
 void tick__pll_three(ThreePhasePLL<float>& f, const ColVec<3, float>& v) { f.step(v); }
-void tick__pll_dsogi(DSOGIPLL<float>& f, const AlphaBeta<float>& v) { f.step(v); }
+void tick__pll_dsogi__2(DSOGIPLL<float>& f, const AlphaBeta<float>& v) { f.step(v); }
 void tick__sogi(SOGI<float>& f, float v, float frequency, float Ts) { static_cast<void>(f.step(v, {.frequency = frequency}, Ts)); }
 void tick__sogi_fll(SOGIFLL<float>& f, float v) { f.step(v); }
 void tick__encoder(EncoderTracker<float>& f, const SplitReal<float>& y, float dt) { f.update(y, dt); }
