@@ -19,16 +19,16 @@ A crane carries a load 8 m across while it hoists the load, which shortens the c
 With the trolley at $`p`$, its acceleration $`a = (u - \dot p)/\tau`$, the cable at an angle $`\theta`$ from vertical, and a wind that pushes the load at $`w`$ (its force over the load's mass):
 
 ```math
-\ddot\theta = -\frac{(g - \ddot L)\sin\theta + (a - w)\cos\theta + 2\dot L\dot\theta}{L} - 2\zeta\omega\dot\theta, \qquad \omega = \sqrt{g/L}
+\ddot\theta = -\frac{g\sin\theta + (a - w)\cos\theta + 2\dot L\dot\theta}{L} - 2\zeta\omega\dot\theta, \qquad \omega = \sqrt{g/L}
 ```
 
-The load is at $`z = p + L\sin\theta`$. The SIL integrates this model. The designs take it linearized about $`\theta = 0`$ at a fixed length, `crane_at(L)`, and so leave out the hoist's terms in $`\dot L`$ and $`\ddot L`$ and the wind.
+The load is at $`z = p + L\sin\theta`$. The hoist pulls along the cable, so $`\ddot L`$ changes the cable's tension and not the swing. The SIL integrates this model. The designs take it linearized about $`\theta = 0`$ at a fixed length, `crane_at(L)`, and so leave out the hoist's term in $`\dot L`$ and the wind.
 
 A swing takes 5.3 s on 7 m of cable and 4.0 s on 4 m. The load's mass does not matter.
 
 ## The planned path
 
-Plan the load's path, not the trolley's. At small angles the load's acceleration comes from the cable's angle alone, $`\ddot z = -g\theta`$, whatever the cable's length does. So the whole state follows from the path and its derivatives:
+Plan the load's path, not the trolley's. At small angles the load's acceleration comes from the cable's angle alone, $`\ddot z = -g\theta`$, whatever the cable's length does, but for the load's vertical acceleration. So the whole state follows from the path and its derivatives:
 
 ```math
 \theta = -\frac{\ddot z}{g}, \qquad
@@ -40,7 +40,7 @@ u = \dot p + \tau a
 
 A path that ends at rest, with its derivatives at 0, ends with the cable vertical and still. The trolley's acceleration takes the path's fourth derivative, so the path has to be continuous up to that one. `LoadMove` joins two polynomials of degree 9, each `design::trajectory` with five values at its ends, by a cruise: 4 s to reach 0.9 m/s, the cruise, and 4 s to stop, 12.9 s in all. The drive's ramp peaks at 0.47 m/s².
 
-$`\dot L`$ and $`\ddot L`$ are in the plan, so the hoist is no disturbance to it. The plan leaves out the load's vertical acceleration, up to 3 % of $`g`$ here, which the LQR makes up for.
+$`\dot L`$ and $`\ddot L`$ are in the plan, so the hoist is no disturbance to it. The plan leaves out the load's vertical acceleration, up to 3 % of $`g`$ here. Run alone in the SIL, it leaves 0.6 cm of swing, which the LQR takes out.
 
 `design::state_feedback` tracks the path: `law.step(x_ref, u_ref, y)`, with its gains interpolated over the cable's length.
 
@@ -65,14 +65,14 @@ Each design is a constant of its own (`kFilter<I>`, `kTargetMpc<I>`), and the ta
 
 | | Still air: there at | Gust: there at | Gust: off after 30 s | Gust: trolley goes to | Gust: cable leans |
 | --- | --- | --- | --- | --- | --- |
-| S-curve | never | never | 35 cm | 8.00 m | 191 mrad |
-| S-curve and an EI shaper | 13.2 s | never | 29 cm | 8.00 m | 119 mrad |
+| S-curve | never | never | 34 cm | 8.00 m | 191 mrad |
+| S-curve and an EI shaper | 13.2 s | never | 29 cm | 8.00 m | 120 mrad |
 | Planned path and LQR | 11.6 s | 15.4 s | 0.1 cm | 8.17 m | 132 mrad |
 | Target and MPC | 12.0 s | 14.2 s | 0.1 cm | 8.12 m | 90 mrad |
 
 - To catch the load in the gust, the LQR runs the trolley 5 cm past the end of the track. The MPC stops at the end.
 - In still air the planned path is the calmest of the fast moves: the cable leans by 49 mrad, against 76 under the MPC, which goes to its limit to save time.
-- With its target moved back to 3 m at 5 s, the MPC has the load there at 13.3 s.
+- With its target moved back to 3 m at 5 s, the MPC has the load there at 13.2 s.
 
 The SIL returns nonzero when a result leaves its band. Plots: `examples/plots/motion/gantry_crane.html`, and the four cranes side by side in the gust, animated, in `examples/plots/motion/gantry_crane_3d.html`.
 

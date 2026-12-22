@@ -45,7 +45,7 @@ constexpr double kSwing = damp::sqrt(kGravity / kCables[1]) / (2.0 * numbers::pi
 constexpr auto   kShaper = design::input_shaper({.frequency = kSwing, .damping_ratio = kDamping}, kTs, design::EI{.tolerance = 0.05});
 
 /** The hoist's length and its derivatives. It does the same in every run. */
-trajectory::Jet<3, double> cable_at(double t) { return kMove.hoist.eval_jet<3>(t); }
+trajectory::Jet<2, double> cable_at(double t) { return trajectory::eval_jet<2>(kMove.hoist, t); }
 
 struct Run {
     std::vector<double> t{};
@@ -68,7 +68,7 @@ Run run(Tick&& tick, double gust, double target = kDistance) {
         const auto   L = cable_at(t);
         const double wind = (t >= kGustStart && t < kGustStart + kGustLength) ? gust : 0.0;
         const double a = (u(0) - x(1)) / kDriveLag;
-        const double pull = ((kGravity - L[2]) * damp::sin(x(2))) + ((a - wind) * damp::cos(x(2))) + (2.0 * L[1] * x(3)); // the hoist lifts the load at −L̈
+        const double pull = (kGravity * damp::sin(x(2))) + ((a - wind) * damp::cos(x(2))) + (2.0 * L[1] * x(3)); // the hoist pulls along the cable: L̈ is in its tension alone
         return ColVec{x(1), a, x(3), -(pull / L[0]) - (2.0 * kDamping * damp::sqrt(kGravity / L[0]) * x(3))};
     };
     // The trolley's encoder to 0.5 mm, and the angle sensor to 1 mrad
@@ -115,6 +115,12 @@ Run shaped(double gust) {
     const auto          move = kCurve.as<float>();
     Law<kShaper, float> shaper{};
     return run([&](double t, const ColVec<2, float>& /*y*/, float /*cable*/) { return shaper.step(move.eval(static_cast<float>(t) + kHalf).velocity); }, gust);
+}
+
+/** The drive's speed of the planned path alone, with nothing to correct it. */
+Run path_alone(double gust) {
+    const auto move = kMove.as<float>();
+    return run([&](double t, const ColVec<2, float>& /*y*/, float /*cable*/) { return move.at(static_cast<float>(t)).u; }, gust);
 }
 
 Run path_and_lqr(double gust) {
@@ -266,12 +272,14 @@ int main() {
     const Runs still = all(0.0);
     const Runs gust = all(kGust);
     const Run  back = target_and_mpc(0.0, true);
+    const Run  plan = path_alone(0.0);
 
     fmt::print("A load goes {:.0f} m across while its cable shortens from {:.0f} m to {:.0f} m.\n", kDistance, kMove.hoist.coeffs[0], kMove.hoist.end_position);
     fmt::print("It is there once it stays within {:.0f} cm. The trolley should stop by {:.2f} m, and the cable lean by {:.0f} mrad at most.\n", 100.0 * kClose, kTrackEnd, 1e3 * kAngleMax);
     print("Still air", still);
     print("A gust of 5 % of the load's weight for 2 s, as the trolley slows down", gust);
     fmt::print("\nThe MPC's target moved back to 3 m at 5 s: there at {:.1f} s, {:.1f} cm off after 30 s\n", back.there, 100.0 * back.left);
+    fmt::print("The planned path alone in still air, with no LQR: there at {:.1f} s, {:.1f} cm off after 30 s\n", plan.there, 100.0 * plan.left);
 
     for (const Runs& runs : {still, gust}) {
         for (const Run& r : runs) {
@@ -282,6 +290,10 @@ int main() {
         check(runs[2].there < 17.0 && runs[3].there < 15.0, "the LQR has it there by 17 s, and the MPC by 15 s");
         check(runs[3].far < kTrackEnd + 0.005, "the MPC stops the trolley at the end of the track");
     }
+    const double done = kMove.rise.duration + kMove.cruise + kMove.fall.duration;
+    check(plan.success && plan.left < 0.01, "the planned path alone leaves less than 1 cm of swing in still air");
+    check(still[2].there < done, "and with the LQR the load is there before the path ends");
+    check(still[2].lean < 0.055 && still[2].lean < 0.75 * still[3].lean, "the planned path leans the cable less than the MPC does");
     check(still[3].lean < kAngleMax, "the MPC keeps the cable's angle in still air");
     check(gust[3].lean < 0.8 * gust[2].lean, "and lets it lean less than the LQR does in the gust");
     check(still[0].left > 0.3, "the S-curve alone leaves more than 30 cm of swing");
