@@ -91,14 +91,13 @@ struct FullPlan {
 
     /** @brief The cost of the moves and the slack @p z from @p x, the input held at @p u before them. */
     [[nodiscard]] double cost(ColVec<2> x, double u, const ColVec<NV>& z) const {
-        const size_t weighed = kNP - kHolds[kHolds.size() - 1] + 1; // Ru's periods end where the last move is made
-        double       J = slack * z(kNP) * z(kNP);
+        double J = slack * z(kNP) * z(kNP);
         for (size_t k = 0; k < kNP; ++k) {
             u += z(k);
             x = (kPlant.A * x) + (kPlant.B * ColVec{u});
             const double e = x(0) - y_ref[k];
             const double du = u - u_target[k];
-            J += (Qy * e * e) + (Rdu * z(k) * z(k)) + (k < weighed ? Ru * du * du : 0.0);
+            J += (Qy * e * e) + (Rdu * z(k) * z(k)) + (Ru * du * du);
         }
         return J;
     }
@@ -307,7 +306,71 @@ TEST_SUITE("MPC with held moves") {
         const design::MPCCost pulled{.Qy = diag(4.0, 0.5), .Rdu = diag(0.05, 0.1), .Ru = Matrix{{0.3, 0.1}, {0.1, 0.2}}};
         against(damp::integral_constant<size_t, kNP>{}, plain, design::DareCost{});
         against(damp::integral_constant<size_t, kNP>{}, plain, design::TerminalCost{});
-        against(damp::integral_constant<size_t, 5>{}, pulled, design::DareCost{}); // Ru to the period of the last move, 1 + 1 + 2 periods in
+        against(damp::integral_constant<size_t, kNP>{}, pulled, design::DareCost{});
+        against(damp::integral_constant<size_t, 5>{}, pulled, design::DareCost{}); // whose last move, 1 + 1 + 2 periods in, is held to the end as the last hold is
+    }
+
+    TEST_CASE("Ru weighs the input at every period of the horizon, the last move's hold included") {
+        // no limit, so the command is the minimum of a cost summed by hand: one input over ten periods, or three moves
+        // and the last held for eight, with the reference and so Ru's anchor moving inside that hold
+        constexpr double      Ru = 0.4;
+        constexpr double      Rdu = 0.02;
+        const design::MPCCost weights{.Qy = 1.0, .Rdu = Rdu, .Ru = Ru}; // outside the template, where clang deduces its fields
+        const auto            check = [&]<size_t NC>(damp::integral_constant<size_t, NC>) {
+            const auto res = design::mpc<kNP, NC>(kPlant, weights, design::TrackedOutputs{}, design::TerminalCost{});
+            REQUIRE(res.success);
+            MPC                             law{res};
+            const double                    Nu = res.target.target_y_ref(2, 0);
+            const ColVec                    x0{0.3, -0.2};
+            const double                    u0 = 0.25;
+            typename decltype(law)::Preview ahead{};
+            const auto                      cost = [&](const ColVec<NC>& moves) {
+                double    J = 0.0;
+                double    u = u0;
+                ColVec<2> x = x0;
+                for (size_t k = 0; k < kNP; ++k) {
+                    if (k < NC) {
+                        u += moves(k);
+                        J += Rdu * moves(k) * moves(k);
+                    }
+                    x = (kPlant.A * x) + (kPlant.B * ColVec{u});
+                    const double e = x(0) - ahead[k](0);
+                    const double du = u - (Nu * ahead[k](0));
+                    J += (e * e) + (Ru * du * du);
+                }
+                return J;
+            };
+            for (const double step : {0.0, 0.1}) { // held, then a ramp
+                for (size_t k = 0; k < kNP; ++k) {
+                    ahead[k](0) = 0.5 + (step * static_cast<double>(k));
+                }
+                const auto unit = [](size_t i) {
+                    ColVec<NC> e{};
+                    e(i) = 1.0;
+                    return e;
+                };
+                Matrix<NC, NC> H{};
+                ColVec<NC>     f{};
+                const double   J0 = cost(ColVec<NC>{});
+                for (size_t i = 0; i < NC; ++i) {
+                    for (size_t j = 0; j < NC; ++j) {
+                        H(i, j) = cost(unit(i) + unit(j)) - cost(unit(i)) - cost(unit(j)) + J0;
+                    }
+                    f(i) = cost(unit(i)) - J0 - (0.5 * H(i, i));
+                }
+                const double expected = u0 - (*mat::solve(H, f))(0, 0);
+                law.back_calculate(u0);
+                law.update(x0);
+                CHECK(damp::abs(law.control(ahead) - expected) < 1e-10);
+                if (step == 0.0) {
+                    law.back_calculate(u0);
+                    CHECK(damp::abs(law.control(0.5) - expected) < 1e-10);
+                }
+            }
+        };
+        check(damp::integral_constant<size_t, 1>{});
+        check(damp::integral_constant<size_t, 3>{});
+        check(damp::integral_constant<size_t, kNP>{});
     }
 
     TEST_CASE("holds of 1 and the rest are the design without them, bit for bit") {

@@ -1316,10 +1316,10 @@ template<size_t NU, size_t NY, typename T>
  * @brief Adds the input weights to ½·the Hessian @p Hm and ½·the state gradient map @p Fx of the
  *        output cost, and writes the QP's H, F_x, and F_ut from them
  *
- * R_Δu weighs each move. R_u weighs the input each move leaves, the sum of the moves before it, over
- * the periods it is held (mpc_weighed_periods: one each without a HoldSteps, and one for the last), so
- * move i is weighed from its own period @p starts[i] to the last move's, and its gradient reads u′_prev
- * and the input target of each move. The slack's weight closes H.
+ * R_Δu weighs each move. R_u weighs the input at each of the NP periods, where it is the sum of the moves
+ * made by then, so move i is weighed from its own period @p starts[i] to the horizon's end, the last hold
+ * included (mpc_weighed_periods), and its gradient reads u′_prev and the input target of each move. The
+ * slack's weight closes H.
  */
 template<MpcShape S, typename T, size_t NXA, size_t NMOVES>
 constexpr void mpc_input_cost(
@@ -1335,11 +1335,10 @@ constexpr void mpc_input_cost(
     constexpr size_t NX = Art::NXL;
     constexpr size_t NU = S.nu;
     constexpr size_t NC = S.nc;
-    const size_t     end = starts[NC - 1] + 1; // the control horizon's, in periods
     for (size_t i = 0; i < NC; ++i) {
         for (size_t j = 0; j < NC; ++j) {
             const size_t m = (i > j) ? i : j;
-            mat::block<NU, NU>(Hm, i * NU, j * NU) += static_cast<T>(end - starts[m]) * Ru;
+            mat::block<NU, NU>(Hm, i * NU, j * NU) += static_cast<T>(S.np - starts[m]) * Ru;
         }
         mat::block<NU, NU>(Hm, i * NU, i * NU) += Rdu;
     }
@@ -1353,7 +1352,7 @@ constexpr void mpc_input_cost(
         periods[j] = static_cast<T>(mpc_weighed_periods(art, j));
     }
     for (size_t i = 0; i < NC; ++i) {
-        mat::block<NU, NU>(Fx, i * NU, NX) += static_cast<T>(end - starts[i]) * Ru;
+        mat::block<NU, NU>(Fx, i * NU, NX) += static_cast<T>(S.np - starts[i]) * Ru;
         for (size_t j = i; j < NC; ++j) {
             mat::block<NU, NU>(art.F_ut, i * NU, j * NU) = (T{2} * periods[j]) * Ru;
         }

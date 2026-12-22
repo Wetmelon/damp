@@ -111,7 +111,8 @@ using ::damp::detail::MPCTerminal;
  * weight by `s²`. `MPCBrysonWeights` does that from a tolerance on each signal.
  *
  * Their time base is the plant's. On a discrete plant they are per prediction step: `Qy` on each
- * sampled output, `Rdu` on each move `Δu`, `Ru` on each move's input. On a continuous plant,
+ * sampled output, `Rdu` on each move `Δu`, `Ru` on the input at every step of the horizon, the ones over
+ * which the plan holds it included. On a continuous plant,
  * `design::mpc(plant, kTs, …)`, they are per second: `Qy` and `Ru` weight the output error and the
  * input deviation integrated over time, and `Rdu` weights the input rate `Δu / Ts`. A change of
  * `Ts` then keeps their meaning.
@@ -512,9 +513,9 @@ IntegerInputs(size_t (&&)[NUI]) -> IntegerInputs<NUI>;
  * plan is that of an MPC with a move at every period, with the moves inside each hold left at 0:
  *
  * - `Rdu` weights each planned move once.
- * - `Ru` weights the input over every period of its hold, up to the first period of the last one, where the
- *   control horizon ends. An input target set for each move (`set_input_target()`) covers its hold. With a
- *   `Preview`, the target's input at a move is the mean over its hold.
+ * - `Ru` weights the input at every period of its hold, the last one's to the end of the horizon. An input
+ *   target set for each move (`set_input_target()`) covers its hold. With a `Preview`, the target's input at
+ *   a move is the mean over its hold.
  * - An `ActuatorRateLimits` is per period, and a planned move is made in one, so a longer hold does
  *   not allow a larger move. The plan cannot ramp inside a hold.
  * - An `OutputLimits` and a `StateLimits` hold at every period of the horizon, also inside a hold.
@@ -552,11 +553,11 @@ HoldSteps(size_t (&&)[NH]) -> HoldSteps<NH>;
  * @brief Lets an MPC take its measured disturbance for each period of the horizon, where you know it
  *        ahead, such as a road grade or a planned load.
  *
- * It goes beside a `MeasuredDisturbance`, and does not compile without one. The law then takes a
- * `DisturbancePreview` in place of `d`, on every form of `control`, `step`, and `track`. That is
+ * It goes beside a `MeasuredDisturbance`, and does not compile without one. The law then takes its
+ * `MeasuredPreview` in place of `d`, on every form of `control`, `step`, and `track`. That is
  * `law.step(y_ref, d_ahead, m)`, where `d_ahead` is an array of `NP` values of `d`. The value `d_ahead[k]`
  * acts over period `k`, from sample `k` to sample `k + 1`, so `d_ahead[0]` is the `d` a tick takes
- * without a preview.
+ * without a preview. A `Preview` of `y_ref` starts a sample later, at sample 1.
  *
  * @code
  * // A car that knows the grade of the road ahead: x = the speed, u = the drive force per mass
@@ -1027,13 +1028,12 @@ template<MpcShape S, typename T>
 }
 
 /**
- * @brief The periods over which Ru weighs the input the planned move @p move of the QP @p art leaves: those
- *        of its hold, and 1 for the last move, at which the control horizon ends (1 for every move without a
- *        HoldSteps)
+ * @brief The periods over which Ru weighs the input the planned move @p move of the QP @p art leaves: every
+ *        one it is held, the last move's to the end of the horizon
  */
 template<MpcShape S, typename T>
 [[nodiscard]] constexpr size_t mpc_weighed_periods(const design::MPCArtifacts<S, T>& art, size_t move) {
-    return (move + 1 < S.nc) ? mpc_move_start(art, move + 1) - mpc_move_start(art, move) : 1;
+    return ((move + 1 < S.nc) ? mpc_move_start(art, move + 1) : S.np) - mpc_move_start(art, move);
 }
 
 /** @brief The box on one tick's move of the QP @p art from its limits' rate @p rate: times the design's Ts, and on an integer input the whole steps inside it. */

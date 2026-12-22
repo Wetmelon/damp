@@ -167,8 +167,7 @@ struct Plan {
             const ColVec<3> t = steady_state(y_ref[k], d[k], load);
             const double    e0 = after(0) - t(0);
             const double    e1 = after(1) - t(1);
-            J += (e0 * e0) + (0.2 * e1 * e1) + (0.02 * move * move);
-            J += (k <= kStarts[3]) ? 0.05 * (uk - t(2)) * (uk - t(2)) : 0.0; // up to the period of the last move
+            J += (e0 * e0) + (0.2 * e1 * e1) + (0.02 * move * move) + (0.05 * (uk - t(2)) * (uk - t(2)));
         });
         return J;
     }
@@ -285,7 +284,7 @@ TEST_SUITE("MPC with its measured disturbance ahead") {
                 plan.d[k] = spread.next(swing); // it changes inside the holds too
                 plan.y_ref[k] = r;
             }
-            const auto d_ahead = ahead_of<typename Law::DisturbancePreview>(plan.d);
+            const auto d_ahead = ahead_of<typename Law::MeasuredPreview>(plan.d);
             const auto from = [&](const auto& ref) {
                 law.back_calculate(static_cast<T>(plan.u));
                 law.update(damp::as<T>(plan.x));
@@ -327,7 +326,7 @@ TEST_SUITE("MPC with its measured disturbance ahead") {
             plan.x = law.state_estimate();
             plan.load = law.disturbance_estimate();
             plan.u = law.last_command();
-            const double u = law.control(0.1, ahead_of<Law::DisturbancePreview>(plan.d));
+            const double u = law.control(0.1, ahead_of<Law::MeasuredPreview>(plan.d));
             CHECK(law.last_qp_status() == QPStatus::Success);
             CHECK(std::abs(u - plan.command()) < 1e-6);
             x = (kPlant.A * x) + (kPlant.B * ColVec{u + 0.2}) + (kBd * ColVec{plan.d[0]}); // d[0] acts over this period: the filter's next predict takes it
@@ -367,7 +366,7 @@ TEST_SUITE("MPC with its measured disturbance ahead") {
                     law.back_calculate(u_before);
                     law.predict();
                     law.back_calculate(u_last);
-                    return law.step(r, ahead_of<typename decltype(law)::DisturbancePreview>(d_values), x);
+                    return law.step(r, ahead_of<typename decltype(law)::MeasuredPreview>(d_values), x);
                 };
                 damp::array<double, 16> longer{};
                 for (size_t k = 0; k < longer.size(); ++k) {
@@ -438,7 +437,7 @@ TEST_SUITE("MPC with its measured disturbance ahead") {
             MPC law{res};
             law.back_calculate(u);
             law.update(x);
-            const double command = law.control(r, ahead_of<decltype(law)::DisturbancePreview>(d));
+            const double command = law.control(r, ahead_of<decltype(law)::MeasuredPreview>(d));
             if (law.last_qp_status() != QPStatus::Success) {
                 continue; // the set is out of reach in two steps
             }
@@ -494,7 +493,7 @@ TEST_SUITE("MPC with its measured disturbance ahead") {
                 }
             }
             law.back_calculate(0.0);
-            CHECK(law.step(0.1, ahead_of<decltype(law)::DisturbancePreview>(d), x) == static_cast<double>(first));
+            CHECK(law.step(0.1, ahead_of<decltype(law)::MeasuredPreview>(d), x) == static_cast<double>(first));
         }
     }
 
@@ -505,8 +504,8 @@ TEST_SUITE("MPC with its measured disturbance ahead") {
             using Law = decltype(held);
             for (int k = 0; k < 30; ++k) {
                 CAPTURE(k);
-                const ColVec<1, T>               d{static_cast<T>(0.05 * ((k % 7) - 3))};
-                typename Law::DisturbancePreview constant{};
+                const ColVec<1, T>            d{static_cast<T>(0.05 * ((k % 7) - 3))};
+                typename Law::MeasuredPreview constant{};
                 constant.fill(d);
                 measured(0) = static_cast<T>(0.02 * (k % 5));
                 if (k % 10 == 9) {
@@ -554,7 +553,7 @@ TEST_SUITE("MPC with its measured disturbance ahead") {
             double    peak = 0.0;
             double    learned = 0.0;
             for (size_t k = 0; k < 120; ++k) {
-                typename decltype(law)::DisturbancePreview ahead{};
+                typename decltype(law)::MeasuredPreview ahead{};
                 for (size_t j = 0; j < ahead.size(); ++j) {
                     ahead[j](0) = static_cast<float>(load_at(k + j));
                 }
@@ -586,13 +585,13 @@ TEST_SUITE("MPC with its measured disturbance ahead") {
 
     TEST_CASE_TEMPLATE("an entry that is not finite ends the tick NonFinite, wherever it is, and the next tick is whole", T, float, double) {
         const auto checked = []<typename L>(L law, L clean) {
-            volatile unsigned long long    nan64 = 0x7ff8000000000000ull;
-            volatile unsigned              nan32 = 0x7fc00000u;
-            const T                        bad = std::is_same_v<T, float> ? static_cast<T>(damp::bit_cast<float>(static_cast<unsigned>(nan32)))
-                                                                          : static_cast<T>(damp::bit_cast<double>(static_cast<unsigned long long>(nan64)));
-            const ColVec<2, T>             x{static_cast<T>(0.1), T{0}};
-            typename L::DisturbancePreview d{};
-            const T                        u = law.step(static_cast<T>(0.2), d, x);
+            volatile unsigned long long nan64 = 0x7ff8000000000000ull;
+            volatile unsigned           nan32 = 0x7fc00000u;
+            const T                     bad = std::is_same_v<T, float> ? static_cast<T>(damp::bit_cast<float>(static_cast<unsigned>(nan32)))
+                                                                       : static_cast<T>(damp::bit_cast<double>(static_cast<unsigned long long>(nan64)));
+            const ColVec<2, T>          x{static_cast<T>(0.1), T{0}};
+            typename L::MeasuredPreview d{};
+            const T                     u = law.step(static_cast<T>(0.2), d, x);
             static_cast<void>(clean.step(static_cast<T>(0.2), d, x));
             for (size_t k = 0; k < d.size(); ++k) {
                 CAPTURE(k);
@@ -621,7 +620,7 @@ TEST_SUITE("MPC with its measured disturbance ahead") {
         Law<kWithout, float>              without;
         ColVec<2, float>                  x{0.1f, -0.1f};
         for (int k = 0; k < 20; ++k) {
-            decltype(dense)::DisturbancePreview d{};
+            decltype(dense)::MeasuredPreview d{};
             for (size_t j = 0; j < d.size(); ++j) {
                 d[j](0) = 0.1f * static_cast<float>((k + static_cast<int>(j)) % 4);
             }

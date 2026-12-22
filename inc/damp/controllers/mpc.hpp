@@ -899,9 +899,14 @@ struct ExplicitMPCResult;
  *
  * With a `MeasuredDisturbance`, each tick takes d, holds it over the horizon, and gives it to the
  * estimator at the next `predict()`. With a `DisturbancePreview` among the design's options, a
- * tick also takes the law's `DisturbancePreview` in place of d: an array of `NP` values, where entry k acts
+ * tick also takes a `MeasuredPreview` in place of d: an array of `NP` values, where entry k acts
  * from sample k to sample k + 1, and entry 0 is the d of a tick without one. The last value is held after
  * the horizon, and the estimator takes entry 0.
+ *
+ * The two previews start one sample apart: `Preview` entry 0 is `y_ref` at sample 1, the first output a
+ * move reaches, and `MeasuredPreview` entry 0 is d from sample 0, now. From one timeline with the present
+ * at n, entry k of the first is r(n + k + 1), and of the second d(n + k). On a continuous plant, whose
+ * cost is integrated over each period, entry k of both covers period k.
  *
  * @par Input target
  * `Ru` pulls each input toward the input that holds `y_ref`. `set_input_target(u)` sets another
@@ -997,7 +1002,7 @@ struct ExplicitMPCResult;
  * | `control(y_ref)`, `step(y_ref, m)` | the law holding `y_ref`, held or a `Preview` | outputs held at `y_ref` (`NZ > 0`) |
  * | `control(y_ref, x_ref, u_ref)`, `step(y_ref, x_ref, u_ref, m)` | the same about a planned trajectory, a difference from the target's steady state | outputs held at `y_ref` |
  * | `control([y_ref,] [x_ref, u_ref,] d)`, `step([y_ref,] [x_ref, u_ref,] d, m)` | each form under the measured disturbance d | a `MeasuredDisturbance` (`NM > 0`), in place of the forms without d |
- * | d in any form | its value now, held over the horizon, or a `DisturbancePreview`: its value at each of the `NP` periods | a preview with a `DisturbancePreview` among the design's options |
+ * | d in any form | its value now, held over the horizon, or a `MeasuredPreview`: its value at each of the `NP` periods | a preview with a `DisturbancePreview` among the design's options |
  * | `x_ref` in any form | the plant's states, or the whole model's: the plant's, then the delay states | the whole model's with an `InputDelay` |
  * | `track(u, …)` | in place of each `step` while another source drives the plant: its arguments, after the input applied u | beside each `step` |
  * | `predict()` | the time update with the input applied, which becomes the base of the next move | Always |
@@ -1044,11 +1049,13 @@ public:
     /** @brief y_ref held over the horizon: a ColVec, one value per held output in braces, or a scalar for one; a tick takes a Preview of the NP steps in its place. */
     using Reference = Core::Reference;
 
-    using Preview = Core::Preview;           ///< The reference at steps 1 … NP
-    using InputPreview = Core::InputPreview; ///< The input target per move
+    /** @brief The reference at steps 1 … NP. Entry 0 is y_ref at sample 1, the end of the period that a MeasuredPreview's entry 0 covers; on a continuous plant it is y_ref over that period. */
+    using Preview = Core::Preview;
 
-    /** @brief The measured disturbance at each period 0 … NP − 1 of the horizon, entry k acting from sample k to k + 1: what a tick takes in place of d on a design with a DisturbancePreview. */
-    using DisturbancePreview = Core::DisturbancePreview;
+    /** @brief The measured disturbance at each period 0 … NP − 1 of the horizon, entry k acting from sample k to k + 1: what a tick takes in place of d on a design with a DisturbancePreview. Entry 0 acts from now on, a sample before a Preview's, which is y_ref at sample 1. */
+    using MeasuredPreview = Core::MeasuredPreview;
+
+    using InputPreview = Core::InputPreview; ///< The input target per move
 
     using InputTarget = Core::InputTarget; ///< The input target: held, braced, scalar, or per move
 

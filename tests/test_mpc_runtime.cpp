@@ -421,7 +421,7 @@ damp::array<double, 30> step_response(const Result& art, double h, size_t every)
 } // namespace
 
 TEST_CASE("the continuous-plant design's QP is the Van Loan integral of its continuous cost") {
-    // J = Σ_k ∫ q·(y − r)² dt over each period, + R_Δu·Δu²/Ts per move, + Ts·R_u·u² per move.
+    // J = Σ_k ∫ q·(y − r)² dt over each period, + R_Δu·Δu²/Ts per move, + Ts·R_u·u² per period.
     constexpr double      h = 0.1;
     constexpr size_t      NP = 6;
     constexpr size_t      NC = 3;
@@ -445,8 +445,9 @@ TEST_CASE("the continuous-plant design's QP is the Van Loan integral of its cont
         for (size_t k = 0; k < NP; ++k) {
             if (k < NC) {
                 u += moves[k];
-                cost += ((w.Rdu / h) * moves[k] * moves[k]) + (h * w.Ru * u * u);
+                cost += (w.Rdu / h) * moves[k] * moves[k];
             }
+            cost += h * w.Ru * u * u;
             const ColVec<3> p{x[0], x[1], r};
             cost += (p.transpose() * period.Q * p)(0, 0) + (2.0 * (p.transpose() * period.N)(0, 0) * u) + (period.R(0, 0) * u * u);
             x = sampled.A * x + sampled.B * ColVec<1>{u};

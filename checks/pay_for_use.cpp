@@ -264,15 +264,15 @@ constexpr auto                kInversePoint = output_inverse<3>(kLag, 0.01, kHel
 #define PFU_MEASURED_AHEAD(family, option, res)                                                                               \
     extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float y_ref, const float* d, float x0, float x1) { \
         static constinit Law<res, float>::Tunable law;                                                                        \
-        decltype(law)::DisturbancePreview         ahead{};                                                                    \
+        decltype(law)::MeasuredPreview            ahead{};                                                                    \
         for (size_t k = 0; k < ahead.size(); ++k) {                                                                           \
             ahead[k] = ColVec{d[k]};                                                                                          \
         }                                                                                                                     \
         return law.step(ColVec{y_ref}, ahead, ColVec{x0, x1});                                                                \
     }                                                                                                                         \
     extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y_ref, const float* d, float x0, float x1) {     \
-        static constinit Law<res, float>  law;                                                                                \
-        decltype(law)::DisturbancePreview ahead{};                                                                            \
+        static constinit Law<res, float> law;                                                                                 \
+        decltype(law)::MeasuredPreview   ahead{};                                                                             \
         for (size_t k = 0; k < ahead.size(); ++k) {                                                                           \
             ahead[k] = ColVec{d[k]};                                                                                          \
         }                                                                                                                     \

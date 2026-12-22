@@ -358,7 +358,8 @@ TEST_SUITE("MPC held outputs") {
 
     TEST_CASE("at r = 0 the list does not move an MPC: the commands it gave holding both outputs") {
         //! Regulated to 0 the target is 0 whichever outputs it holds, so listing one gives the
-        //! commands of the design that held both, recorded on the base before it was refused.
+        //! commands of the design that held both, recorded before it was refused, and again where Ru
+        //! came to weigh the last move over its whole hold (#726).
         const auto first = design::mpc<20, 5>(*kLags, both_weighed(), design::TrackedOutputs{{0}}, design::TerminalCost{}); // the plain cost they were recorded on
         const auto second = design::mpc<20, 5>(*kLags, both_weighed(), design::TrackedOutputs{{1}}, design::TerminalCost{});
         REQUIRE(first.success);
@@ -370,16 +371,16 @@ TEST_SUITE("MPC held outputs") {
             const double u = a.step(0.0, x);
             CHECK(b.step(0.0, x) == doctest::Approx(u).epsilon(1e-12)); // the same QP: r = 0 holds every output at 0
             if (k == 0) {
-                CHECK(u == doctest::Approx(-0.52604853604519486).epsilon(1e-12));
+                CHECK(u == doctest::Approx(-0.64810531866456267).epsilon(1e-12));
             } else if (k == 5) {
-                CHECK(u == doctest::Approx(-0.4879430919665545).epsilon(1e-12));
+                CHECK(u == doctest::Approx(-0.48795981069116717).epsilon(1e-12));
             } else if (k == 20) {
-                CHECK(u == doctest::Approx(-0.0084323571676990922).epsilon(1e-10));
+                CHECK(u == doctest::Approx(-0.0063202488950461757).epsilon(1e-10));
             }
             x = lags_step(x, u);
         }
-        CHECK(x(0) == doctest::Approx(-0.0040284944597127779).epsilon(1e-9));
-        CHECK(x(1) == doctest::Approx(0.00074001389230396908).epsilon(1e-9));
+        CHECK(x(0) == doctest::Approx(-0.0030876758650775788).epsilon(1e-9));
+        CHECK(x(1) == doctest::Approx(0.00089324064767268003).epsilon(1e-9));
     }
 
     TEST_CASE("a held output past the plant's or listed twice is refused, as a disturbance model's is") {

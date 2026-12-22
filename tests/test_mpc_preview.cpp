@@ -181,10 +181,11 @@ TEST_SUITE("MPC reference preview") {
         const double u_ramp = ramp.control(ColVec{60.0});
         CHECK(within_ulps(u_one, u_same, 64.0, 60.0)); // two paths to one target: to the rounding of the terms
         CHECK(u_ramp != u_one);                        // the later targets reach the first move through the shared Δu
-        // The map itself, on the scaled input: move i's column collects 2·Ru·40² from every move j ≥ i.
+        // The map itself, on the scaled input: move i's column collects 2·Ru·40² from every move j ≥ i, for each period it is held.
         for (std::size_t i = 0; i < NC; ++i) {
             for (std::size_t j = 0; j < NC; ++j) {
-                CHECK(within_ulps(art.mpc.F_ut(i, j), (j >= i) ? 2.0 * 0.5 : 0.0));
+                const auto periods = static_cast<double>((j + 1 < NC) ? 1 : NP - NC + 1);
+                CHECK(within_ulps(art.mpc.F_ut(i, j), (j >= i) ? 2.0 * 0.5 * periods : 0.0));
             }
         }
     }
