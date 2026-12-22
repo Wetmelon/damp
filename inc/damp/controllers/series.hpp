@@ -222,7 +222,8 @@ struct SeriesSet {
  * | track(u, …) | in place of `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the limits changed it |
  * | limits(), set_limits(lim) | the limits after the filter; the law's own are `law().limits()` |
- * | last_command(), last_status() | the last input returned, and whether the last tick was taken |
+ * | last_command() | the last input returned |
+ * | last_status() | what the law's filter did with the last reading (`UpdateStatus`), on a law that runs on one |
  * | operating_point(), set_operating_point(op) | the law's point, and moves it |
  * | valid(), sample_time() | whether both run; their sample period |
  * | reset() | the law and the filter at rest |
@@ -243,11 +244,6 @@ struct SeriesSet {
  * the filter's gain at DC is. The limits are absolute. `set_operating_point(op)` moves the input by the
  * difference of the points' u at once, as on the law alone.
  *
- * @par A NaN or infinite argument
- * On a SISO law it refuses the tick: the law and the filter keep their memory, and `step` returns the last
- * input, inside the limits. An LQ law or an MPC refuses it itself, and the filter runs on with the command
- * the law holds, as their time update does.
- *
  * @see design::series
  *
  * @tparam T     Scalar type, float or double
@@ -262,7 +258,6 @@ class Series : public detail::ClampedComposite<Series<T, Store>, T, Store, 2> {
     using Core::deviation;
     using Core::pending_;
     using Core::settle;
-    using Core::takes;
     using Inner = Core::Inner; ///< The law
 
     static constexpr bool kSiso = Core::kSiso; ///< The law's tick is step(r, y)
@@ -300,9 +295,6 @@ public:
         if (!this->valid()) {
             return T{0};
         }
-        if (!takes(m...)) {
-            return cmd_.held();
-        }
         settle();
         asked_ = law().step(m...);
         filtered_ = absolute(part_filter().step(deviation(asked_)));
@@ -323,15 +315,7 @@ public:
         if (!this->valid()) {
             return;
         }
-        const bool ok = takes(u, m...) && cmd_.takes(u);
-        if (kSiso && !ok) {
-            return;
-        }
         settle();
-        if (!ok) {
-            law().track(u, m...); // the law refuses it, and runs its time update
-            return;
-        }
         const T still = this->data().inv_dc * deviation(cmd_.saturate(u)); // the filter's input that holds its output at u
         asked_ = absolute(still);
         filtered_ = u;

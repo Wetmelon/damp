@@ -388,7 +388,8 @@ struct ActuatorMapSet {
  * | track(u, …) | in place of `step` while another source drives the actuator, u in its unit |
  * | back_calculate(u_sat, u_ff) | records the command the actuator received, in its unit, where a stage after the limits changed it |
  * | limits(), set_limits(lim) | the actuator's limits, in its unit; the law's own are `law().limits()` |
- * | last_command(), last_status() | the last command returned, in the actuator's unit, and whether the last tick was taken |
+ * | last_command() | the last command returned, in the actuator's unit |
+ * | last_status() | what the law's filter did with the last reading (`UpdateStatus`), on a law that runs on one |
  * | output_at(u) | what the actuator gives at the command u, in the law's unit |
  * | operating_point(), set_operating_point(op) | the law's point, in the law's unit, and moves it |
  * | valid(), sample_time() | whether the law runs; its sample period |
@@ -405,10 +406,6 @@ struct ActuatorMapSet {
  * With `track(u, …)` the law tracks what the actuator gives at u, so the next `step` at the same arguments
  * starts from u. From a u inside the dead zone it starts from 0, where the actuator does nothing either.
  *
- * @par A NaN or infinite argument
- * On a SISO law it refuses the tick: the law keeps its memory, and `step` returns the last command, inside the
- * limits. An LQ law or an MPC refuses it itself.
- *
  * @see design::actuator_map
  *
  * @tparam T     Scalar type, float or double
@@ -421,7 +418,6 @@ class ActuatorMap : public detail::ClampedComposite<ActuatorMap<T, Store>, T, St
     using Core::cmd_;
     using Core::pending_;
     using Core::settle;
-    using Core::takes;
     using Inner = Core::Inner; ///< The law
 
     static constexpr bool kSiso = Core::kSiso; ///< The law's tick is step(r, y)
@@ -458,9 +454,6 @@ public:
         if (!this->valid()) {
             return T{0};
         }
-        if (!takes(m...)) {
-            return cmd_.held();
-        }
         settle();
         asked_ = law().step(m...);
         mapped_ = map().command_for(asked_);
@@ -481,15 +474,7 @@ public:
         if (!this->valid()) {
             return;
         }
-        const bool ok = takes(u, m...) && cmd_.takes(u);
-        if (kSiso && !ok) {
-            return;
-        }
         settle();
-        if (!ok) {
-            law().track(u, m...); // the law refuses it, and runs its time update
-            return;
-        }
         mapped_ = cmd_.saturate(u);
         asked_ = map().output_at(mapped_);
         law().track(asked_, m...);

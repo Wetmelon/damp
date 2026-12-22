@@ -254,13 +254,6 @@ TEST_SUITE("Series") {
             law.track(u, r, m);
             CHECK(law.last_command() == u);
             CHECK(damp::abs(law.step(r, m) - expected) <= tol);
-
-            const T sent = law.last_command();
-            law.track(runtime_nan<T>(), r, m);
-            CHECK(law.last_status() == UpdateStatus::refused);
-            CHECK(law.last_command() == sent);
-            CHECK(damp::isfinite(law.step(r, m)));
-            CHECK(law.last_status() == UpdateStatus::ok);
         };
         static constexpr auto kPiHalf = design::series(kPiTracking, kHalf, kOne);
         static constexpr auto kTwice = design::series(kPiNotch, kHalf, kOne); // a composite is a law as any
@@ -272,30 +265,6 @@ TEST_SUITE("Series") {
         check(Law<kPiTrackingLead, T>{}, y, u, u);
         check(Law<kTwice, T>{}, y, static_cast<T>(0.4), static_cast<T>(0.4));
         check(Law<kLqiNotch, T>{}, ColVec<2, T>{y, T{0}}, u, u);
-    }
-
-    TEST_CASE_TEMPLATE("a refused tick leaves the law and the filter, and gives the last input inside the limits", T, float, double) {
-        typename Law<kPiNotch, T>::Tunable law;
-        typename Law<kPiNotch, T>::Tunable alone;
-        for (int k = 0; k < 20; ++k) {
-            const T r = static_cast<T>(0.1 * k);
-            CHECK(law.step(r, T{0}) == alone.step(r, T{0}));
-            const T sent = law.last_command();
-            CHECK(law.step(runtime_nan<T>(), T{0}) == sent);
-            CHECK(law.last_status() == UpdateStatus::refused);
-            law.back_calculate(T{0}); // of a refused tick: nothing
-            CHECK(law.step(T{0}, runtime_nan<T>()) == sent);
-            CHECK(law.law().i_term() == alone.law().i_term());
-        }
-        CHECK(law.set_limits({.actuator = {.lower = {static_cast<T>(-0.2)}, .upper = {static_cast<T>(0.2)}}}));
-        CHECK(law.step(runtime_nan<T>(), T{0}) == static_cast<T>(0.2));
-
-        Law<kLqiNotch, T> lqi; // it refuses its own reading, and the filter runs on
-        static_cast<void>(lqi.step(T{1}, ColVec<2, T>{}));
-        CHECK(damp::isfinite(lqi.step(T{1}, ColVec<2, T>{runtime_nan<T>(), T{0}})));
-        CHECK(lqi.last_status() == UpdateStatus::refused);
-        CHECK(damp::isfinite(lqi.step(T{1}, ColVec<2, T>{})));
-        CHECK(lqi.last_status() == UpdateStatus::ok);
     }
 
     TEST_CASE_TEMPLATE("the limits are the output's, in rate too, and set_gains takes a redesign whole", T, float, double) {
@@ -328,7 +297,6 @@ TEST_SUITE("Series") {
         Series          idle{damp::as<T>(design::series(kPi, section_of(gain, 0.0, -0.9), kOne))};
         CHECK_FALSE(idle.valid());
         CHECK(idle.step(T{1}, T{0}) == T{0});
-        CHECK(idle.last_status() == UpdateStatus::refused);
 
         typename Law<kPiNotch, T>::Dense started; // no design yet: it starts with the design's limits, as a PID does
         CHECK_FALSE(started.valid());

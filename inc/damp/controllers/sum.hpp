@@ -369,7 +369,8 @@ concept FeedforwardTerm = !ObserverTerm<P> && !requires(P& term) { term.track(0.
  * | track(u, r, y), track(u, r, y, m) | in place of `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the limits changed it |
  * | limits(), set_limits(lim) | the limits on the sum; the law's own are `law().limits()` |
- * | last_command(), last_status() | the last input returned, and whether the last tick was taken |
+ * | last_command() | the last input returned |
+ * | last_status() | what the law's filter did with the last reading (`UpdateStatus`), on a law that runs on one |
  * | operating_point(), set_operating_point(op) | the law's point, and moves it |
  * | valid(), sample_time() | whether every part runs; their sample period |
  * | reset() | every part at rest |
@@ -390,10 +391,6 @@ concept FeedforwardTerm = !ObserverTerm<P> && !requires(P& term) { term.track(0.
  * The law alone adds the point's u. A disturbance observer runs on u and y less the point's, and a feedforward on r
  * less the point's y, so at the point the plant gets the point's u. The limits are
  * absolute, and `set_operating_point(op)` moves the input by the difference of the points' u at once.
- *
- * @par A NaN or infinite argument
- * On a SISO law it refuses the tick: every part keeps its memory, and `step` returns the last input, inside
- * the limits. An LQ law refuses it itself, and each term that reads it holds its last output.
  *
  * @see design::augment, design::feedforward
  *
@@ -485,9 +482,6 @@ private:
         if (!this->valid()) {
             return T{0};
         }
-        if (!this->takes(r, y, m)) {
-            return cmd_.held();
-        }
         this->settle();
         asked_[0] = law().step(r, m);
         each_term([&](auto& term, T& asked) {
@@ -495,7 +489,7 @@ private:
             if constexpr (detail::ObserverTerm<Term>) {
                 asked = term.step(about(y), T{0});
             } else if constexpr (detail::FeedforwardTerm<Term>) {
-                asked = damp::isfinite(r) ? term.step(about(r)) : asked; // an LQ law refuses a bad r itself
+                asked = term.step(about(r));
             } else {
                 asked = term.step(r - y);
             }
@@ -510,15 +504,7 @@ private:
         if (!this->valid()) {
             return;
         }
-        const bool ok = this->takes(y, m) && cmd_.takes(u, r);
-        if (Core::kSiso && !ok) {
-            return;
-        }
         this->settle();
-        if (!ok) {
-            law().track(u, r, m); // the law refuses it, and runs its time update
-            return;
-        }
         asked_[0] = cmd_.saturate(u);
         each_term([&](auto& term, T& asked) {
             using Term = damp::remove_cvref_t<decltype(term)>;

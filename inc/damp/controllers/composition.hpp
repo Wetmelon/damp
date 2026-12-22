@@ -29,7 +29,6 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
-#include "damp/estimation/update_status.hpp" // IWYU pragma: export (last_status())
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
 #include "damp/toolbox/bounds.hpp"
@@ -108,7 +107,6 @@ namespace damp {
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the cascade clamped the command |
  * | limits(), set_limits(lim) | the inner law's limits; changes them at run time |
  * | last_command(), valid(), reset() | the last command; whether both laws run; resets both |
- * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
  * | inner_ticks() | the inner ticks per outer tick, `design::InnerTicks::per_outer_tick` |
  * | outer(), inner() | the two laws |
  *
@@ -134,8 +132,6 @@ class Cascade {
     size_t per_outer_{1};  ///< Inner ticks per outer tick (design::InnerTicks)
     size_t tick_{0};       ///< The inner tick within the outer one: the outer law runs at 0
     bool   cut_{false};    ///< An inner command of this outer tick was cut off, and the outer law told
-
-    detail::TickStatus status_{}; ///< What the last tick did
 
 public:
     // ---- constructors -------------------------------------------------------------------
@@ -203,9 +199,6 @@ public:
      * @return The inner law's command
      */
     [[nodiscard]] constexpr T step(T r, T y_outer, T y_inner) {
-        if (!status_.takes(r, y_outer, y_inner)) {
-            return detail::saturated_by(inner_, u_cmd_);
-        }
         if (outer_tick()) {
             if (!cut_) {
                 r_held_ = r_inner_; // the last outer tick went out uncut: the inner loop could follow its reference
@@ -254,9 +247,6 @@ public:
     constexpr void track(T u, T r, T y_outer, T y_inner)
         requires SisoTracking<Outer, T> && SisoTracking<Inner, T>
     {
-        if (!status_.takes(u, r, y_outer, y_inner)) {
-            return;
-        }
         if (outer_tick()) {
             outer_.track(y_inner, r, y_outer);
         }
@@ -279,9 +269,6 @@ public:
      * @param u_ff  What was added to the command before the clamp
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
-        if (!status_.reports(u_sat, u_ff)) {
-            return;
-        }
         inner_.back_calculate(u_sat, u_ff);
         applied_ = u_sat - u_ff;
         const T asked = u_cmd_ + u_ff;
@@ -323,16 +310,6 @@ public:
      */
     [[nodiscard]] constexpr bool valid() const { return detail::runs(outer_) && detail::runs(inner_) && paced(); }
 
-    /**
-     * @brief Returns what the last tick did: `ok`, or `refused` where an argument was NaN or ±Inf.
-     *
-     * A refused tick changes nothing in either law, on a tick that runs the inner one alone too,
-     * and `step` returns the last command, inside the limits in force. It stays `refused` until the
-     * next `step` or `track` that is taken, or `reset()`, and a `back_calculate` in between records
-     * nothing. A cascade that is not `valid()` reads `refused`.
-     */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return valid() ? status_.last() : UpdateStatus::refused; }
-
     /** @brief Returns the inner law's ticks per tick of the outer law: 1 without `design::InnerTicks`. */
     [[nodiscard]] constexpr size_t inner_ticks() const { return per_outer_; }
 
@@ -343,7 +320,6 @@ public:
         rest();
         cut_ = false;
         tick_ = 0;
-        status_.reset();
     }
 
     /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
@@ -468,7 +444,6 @@ enum class SwitchMode : uint8_t {
  * | experiment() | the experiment's controller, to set it up or to read its result |
  * | backup() | the backup controller, to retune it or to read its state |
  * | last_command(), valid(), reset() | the last command; whether all three laws run; resets all three |
- * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: bumpless transfer by tracking
  *
@@ -489,8 +464,6 @@ class SwitchedController {
     T          last_u_{T{0}};             ///< The command the last step() returned, inject's, or the input track() recorded
     T          applied_{T{0}};            ///< What the plant last received from the switch: a law switched in starts from it
     bool       handover_{false};          ///< A law was switched in and has not ticked yet
-
-    detail::TickStatus status_{}; ///< What the last tick did
 
 public:
     // ---- constructors -------------------------------------------------------------------
@@ -536,9 +509,6 @@ public:
      * @return The active law's command
      */
     [[nodiscard]] constexpr T step(T r, T y) {
-        if (!status_.takes(r, y)) {
-            return limits().actuator.saturate(last_u_);
-        }
         on_active([&](auto& law) {
             if constexpr (requires { law.track(applied_, r, y); }) {
                 if (handover_) {
@@ -564,9 +534,6 @@ public:
      * @param y Measurement
      */
     constexpr void track(T u, T r, T y) {
-        if (!status_.takes(u, r, y)) {
-            return;
-        }
         on_active([&](auto& law) {
             if constexpr (requires { law.track(u, r, y); }) {
                 law.track(u, r, y);
@@ -587,9 +554,6 @@ public:
      * @param u_ff  What was added to the command before the clamp
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
-        if (!status_.reports(u_sat, u_ff)) {
-            return;
-        }
         on_active([&](auto& law) { law.back_calculate(u_sat, u_ff); });
         applied_ = u_sat - u_ff;
     }
@@ -598,12 +562,12 @@ public:
      * @brief Records the command of an experiment that runs outside the switch.
      *
      * It applies in `SwitchMode::Experiment` alone, and does nothing in another mode. A law
-     * switched in next starts from @p u. One that is NaN or ±Inf is refused, as on a tick.
+     * switched in next starts from @p u.
      *
      * @param u The command the experiment applied
      */
     constexpr void inject(T u) {
-        if (mode_ == SwitchMode::Experiment && status_.takes(u)) {
+        if (mode_ == SwitchMode::Experiment) {
             last_u_ = u;
             applied_ = u;
         }
@@ -672,16 +636,6 @@ public:
     /** @brief Returns whether all three laws run: each one's `valid()`, with a law that has none counted as running. */
     [[nodiscard]] constexpr bool valid() const { return detail::runs(normal_) && detail::runs(experiment_) && detail::runs(backup_); }
 
-    /**
-     * @brief Returns what the last tick did: `ok`, or `refused` where an argument was NaN or ±Inf.
-     *
-     * A refused tick changes nothing in the active law or in the switch, and `step` returns the
-     * last command, inside the limits in force. It stays `refused` until the next `step` or `track`
-     * that is taken, or `reset()`, and a `back_calculate` in between records nothing. A switch that
-     * is not `valid()` reads `refused`.
-     */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return valid() ? status_.last() : UpdateStatus::refused; }
-
     /** @brief Resets all three laws and the last command, and keeps the mode. */
     constexpr void reset() {
         normal_.reset();
@@ -689,7 +643,6 @@ public:
         backup_.reset();
         rest();
         handover_ = false;
-        status_.reset();
     }
 
     // ---- the laws -----------------------------------------------------------------------

@@ -24,9 +24,8 @@
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/parts.hpp"
-#include "damp/estimation/update_status.hpp" // IWYU pragma: export (last_status())
-#include "damp/holds.hpp"                    // IWYU pragma: export (STSMCController<float, void, Holds::point>)
-#include "damp/law.hpp"                      // IWYU pragma: export
+#include "damp/holds.hpp" // IWYU pragma: export (STSMCController<float, void, Holds::point>)
+#include "damp/law.hpp"   // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/systems/operating_point.hpp" // IWYU pragma: export (operating_point() returns one)
 #include "damp/toolbox/bounds.hpp"
@@ -335,7 +334,6 @@ constexpr auto stsmc(const STSMCGains<T>& gains, const Opts&... opts) {
  * | limits(), set_limits(lim) | the limits on the command and its move (`design::CommandLimits`); changes them at run time |
  * | integral_state() | the integral state v |
  * | last_command(), sample_time() | the last command; the sample period |
- * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
  * | operating_point(), set_operating_point(op) | the point the law works about, u_op and y_op, on a design about one; moves it at run time |
  * | valid(), reset() | whether the law runs; clears v, the last error, and the last command |
  *
@@ -461,7 +459,7 @@ public:
         if (!valid_) {
             return T{0};
         }
-        return cmd_.takes(s) ? slide(s) : cmd_.held();
+        return slide(s);
     }
 
     /**
@@ -481,7 +479,7 @@ public:
         if (!valid_) {
             return T{0};
         }
-        return cmd_.takes(r, y) ? slide(surface(r - y)) : cmd_.held();
+        return slide(surface(r - y));
     }
 
     /**
@@ -495,7 +493,7 @@ public:
      * @param s The sliding variable
      */
     constexpr void track_sliding(T u, T s) {
-        if (!valid_ || !cmd_.takes(u, s)) {
+        if (!valid_) {
             return;
         }
         preload(u, s);
@@ -513,7 +511,7 @@ public:
      * @param y Measurement
      */
     constexpr void track(T u, T r, T y) {
-        if (!valid_ || !cmd_.takes(u, r, y)) {
+        if (!valid_) {
             return;
         }
         static_cast<void>(surface(r - y));
@@ -531,9 +529,8 @@ public:
      * @param u_ff  What was added to the law's command before the clamp
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
-        if (cmd_.applied(u_sat, u_ff)) {
-            detail::hold_against_clamp(v_, v_base_, cmd_.side_after(u_sat, u_ff), u_sat - (cmd_.last() + u_ff));
-        }
+        detail::hold_against_clamp(v_, v_base_, cmd_.side_after(u_sat, u_ff), u_sat - (cmd_.last() + u_ff));
+        cmd_.applied(u_sat, u_ff);
     }
 
     // ---- limits -------------------------------------------------------------------------
@@ -574,16 +571,6 @@ public:
      * design; `set_gains(res)` does.
      */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
-
-    /**
-     * @brief Returns what the last tick did: `ok`, or `refused` where an argument was NaN or ±Inf.
-     *
-     * A refused tick changes nothing in the law, and `step` returns the last command, inside the
-     * limits in force. It stays `refused` until the next `step` or `track` that is taken, or
-     * `reset()`, and a `back_calculate` in between records nothing. A law that is not `valid()`
-     * reads `refused`.
-     */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return valid_ ? cmd_.status() : UpdateStatus::refused; }
 
     /** @brief Clears v, the last error, and the last command, and keeps the gains and the limits. The next move is from 0. */
     constexpr void reset() {
@@ -707,7 +694,7 @@ private:
 
     // ---- the tick -----------------------------------------------------------------------
 
-    /** @brief One tick on a finite @p s: the command, then v's explicit-Euler step, held against what the clamp cut off. */
+    /** @brief One tick on @p s: the command, then v's explicit-Euler step, held against what the clamp cut off. */
     [[nodiscard]] constexpr T slide(T s) {
         const T abs_s = damp::abs(s);
         // sign(s), optionally smoothed inside |s| < φ to trade a little accuracy for less
@@ -730,7 +717,7 @@ private:
         return u.value;
     }
 
-    /** @brief track's memory at a finite @p s: v for a next tick at the same s that returns @p u clamped, and u the next move's base. */
+    /** @brief track's memory at @p s: v for a next tick at the same s that returns @p u clamped, and u the next move's base. */
     constexpr void preload(T u, T s) {
         const T sign_s = sign_of(s);
         v_ = cmd_.deviation(cmd_.saturate(u)) + (k_->g1 * proportional(s, sign_s, damp::sqrt(damp::abs(s))));

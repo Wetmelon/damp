@@ -199,10 +199,12 @@ public:
      * @param K       The law's gain, whose integrator columns are ∂u/∂ξ = −K
      * @param applied The input applied over the period: back_calculate's, else the last command
      * @param box     The law's box on ξ, which it clamps into where the store bounds the integrators
+     * @param read    False where the law's filter refused the reading the error is of: the integrators
+     *                take no error over the period, whatever input was applied, and still give back an excess
      */
-    constexpr void integrate(const KStore& K, const ColVec<NU, T>& applied, const Bounds<NI, T>& box) {
+    constexpr void integrate(const KStore& K, const ColVec<NU, T>& applied, const Bounds<NI, T>& box, bool read = true) {
         const ColVec<NI, T> fed(Ci_u * applied); // no code where D = 0 on a `constexpr` design's Law: the product is masked
-        const ColVec<NI, T> err = e - fed;
+        const ColVec<NI, T> err = read ? ColVec<NI, T>(e - fed) : ColVec<NI, T>{};
         const T             h = step.value();
         if constexpr (TrackingTime::constant) {
             if constexpr (TrackingTime::value() > T{0}) { // the design's choice: the other is no code

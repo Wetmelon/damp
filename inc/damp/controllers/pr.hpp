@@ -74,9 +74,8 @@
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/parts.hpp"
-#include "damp/estimation/update_status.hpp" // IWYU pragma: export (last_status())
-#include "damp/holds.hpp"                    // IWYU pragma: export (PRController<float, 1, void, Holds::handover>)
-#include "damp/law.hpp"                      // IWYU pragma: export
+#include "damp/holds.hpp" // IWYU pragma: export (PRController<float, 1, void, Holds::handover>)
+#include "damp/law.hpp"   // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/detail/law_block.hpp"
@@ -591,7 +590,6 @@ constexpr auto pr(const PRSpec<T>& spec, const Opts&... opts) {
  * | limits(), set_limits(lim) | the limits on the command, its move, and the resonant terms (`design::PRLimits`); changes them at run time |
  * | resonant(), harmonics() | the sum of the resonant terms in the last command; the order of each resonator |
  * | last_command(), sample_time() | the last command; the sample period |
- * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
  * | operating_point(), set_operating_point(op) | the point the law works about, u_op and y_op, on a design about one; moves it at run time |
  * | valid(), reset() | whether the law runs; clears the resonators, the last command, and a handover's mismatch |
  *
@@ -733,16 +731,11 @@ public:
         if (!valid_) {
             return T{0};
         }
-        return cmd_.takes(e) ? tick(e) : cmd_.held();
+        return tick(e);
     }
 
     /** @brief Runs one tick on the reference @p r and the measurement @p y, as `step(r - y)`. */
-    [[nodiscard]] constexpr T step(T r, T y) {
-        if (!valid_) {
-            return T{0};
-        }
-        return cmd_.takes(r, y) ? tick(r - y) : cmd_.held();
-    }
+    [[nodiscard]] constexpr T step(T r, T y) { return step(r - y); }
 
     /**
      * @brief Takes the place of `step(e)` while another source drives the plant, so that the
@@ -765,17 +758,13 @@ public:
      * @param e The error, r − y
      */
     constexpr void track(T u, T e) {
-        if (valid_ && cmd_.takes(u, e)) {
+        if (valid_) {
             follow(u, e);
         }
     }
 
     /** @brief Takes the place of `step(r, y)` while another source drives the plant, as `track(u, r - y)`. */
-    constexpr void track(T u, T r, T y) {
-        if (valid_ && cmd_.takes(u, r, y)) {
-            follow(u, r - y);
-        }
-    }
+    constexpr void track(T u, T r, T y) { track(u, r - y); }
 
     /**
      * @brief Records the input the plant received, so that the resonators do not wind up against a
@@ -792,7 +781,8 @@ public:
      * @param u_ff  What was added to the law's command before the clamp (default 0)
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
-        if (valid_ && cmd_.applied(u_sat, u_ff)) {
+        if (valid_) {
+            cmd_.applied(u_sat, u_ff);
             wind_back(u_sat - (cmd_.last() + u_ff));
         }
     }
@@ -839,16 +829,6 @@ public:
      * resonators come from a design; `set_gains(res)` does.
      */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
-
-    /**
-     * @brief Returns what the last tick did: `ok`, or `refused` where an argument was NaN or ±Inf.
-     *
-     * A refused tick changes nothing in the law, and `step` returns the last command, inside the
-     * limits in force. It stays `refused` until the next `step` or `track` that is taken, or
-     * `reset()`, and a `back_calculate` in between records nothing. A law that is not `valid()`
-     * reads `refused`.
-     */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return valid_ ? cmd_.status() : UpdateStatus::refused; }
 
     /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
@@ -1041,7 +1021,7 @@ private:
 
     // ---- the tick -----------------------------------------------------------------------
 
-    /** @brief One tick on a finite error @p e, or a compensator's input: the command. */
+    /** @brief One tick on the error @p e, or a compensator's input: the command. */
     [[nodiscard]] constexpr T tick(T e) {
         T u = k_->Kp * e;
         for (size_t i = 0; i < NH; ++i) {
@@ -1065,7 +1045,7 @@ private:
         }
     }
 
-    /** @brief track's memory at a finite error @p e, or a compensator's input, and @p u the next move's base. */
+    /** @brief track's memory at the error @p e, or a compensator's input, and @p u the next move's base. */
     constexpr void follow(T u, T e) {
         T v = k_->Kp * e;
         for (size_t i = 0; i < NH; ++i) {

@@ -21,9 +21,8 @@
 #include "damp/detail/convert.hpp"
 #include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
-#include "damp/estimation/update_status.hpp" // IWYU pragma: export (last_status())
-#include "damp/holds.hpp"                    // IWYU pragma: export (PIController<float, Holds::point>)
-#include "damp/law.hpp"                      // IWYU pragma: export
+#include "damp/holds.hpp" // IWYU pragma: export (PIController<float, Holds::point>)
+#include "damp/law.hpp"   // IWYU pragma: export
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -881,7 +880,6 @@ using ::damp::detail::pid_gain_set;
  * | operating_point(), set_operating_point(op) | the point the law works about, u_op and y_op, on a design about one; moves it at run time |
  * | i_term(), d_term(), set_i_term(value) | the integral and the derivative terms, in u's units; sets the integral term |
  * | last_command(), sample_time() | the last command; the sample period |
- * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
  * | valid(), reset() | whether the law runs; clears the integral, the derivative, and the last command |
  *
  * @par Algorithm
@@ -1074,9 +1072,6 @@ public:
         if (!valid_) {
             return T{0};
         }
-        if (!cmd_.takes(r, y)) {
-            return cmd_.held();
-        }
         return tick<detail::TickRate::fixed>(r, y, ki_per(k_->Ts, true), fixed_derivative(), k_->Ts);
     }
 
@@ -1084,8 +1079,8 @@ public:
      * @brief Runs one tick over the measured period @p dt and returns the command.
      *
      * The move limit is `limits().actuator_rate` times @p dt. A `back_calculate` after it counts
-     * with that @p dt too. A @p dt that is not finite and positive refuses the tick, as a NaN reading
-     * does: the state holds, and the last command goes out again.
+     * with that @p dt too. A @p dt that is not finite and positive holds the state and returns the
+     * last command, and a `back_calculate` after it leaves the integral as it is.
      *
      * @param r  Reference
      * @param y  Measurement
@@ -1096,7 +1091,8 @@ public:
         if (!valid_) {
             return T{0};
         }
-        if (!cmd_.takes_over(dt, r, y)) {
+        if (!damp::finite_positive(dt)) {
+            held();
             return cmd_.held();
         }
         return tick<detail::TickRate::measured>(r, y, ki_per(dt, false), derivative_at(dt), dt);
@@ -1117,7 +1113,7 @@ public:
      * @param y Measurement
      */
     constexpr void track(T u, T r, T y) {
-        if (!valid_ || !cmd_.takes(u, r, y)) {
+        if (!valid_) {
             return;
         }
         follow(u, r, y, ki_per(k_->Ts, true), fixed_derivative(), k_->Ts);
@@ -1127,8 +1123,8 @@ public:
      * @brief Takes the place of `step(r, y, dt)` while another source drives the plant.
      *
      * It is `track(u, r, y)` over the measured period @p dt. The preload is exact where the next
-     * tick has the same @p dt. A @p dt that is not finite and positive refuses the tick: the state
-     * holds, and @p u is not recorded.
+     * tick has the same @p dt. A @p dt that is not finite and positive holds the state and records
+     * @p u.
      *
      * @param u  The input applied to the plant
      * @param r  Reference
@@ -1136,7 +1132,12 @@ public:
      * @param dt Time since the last tick [s], finite and positive
      */
     constexpr void track(T u, T r, T y, T dt) {
-        if (!valid_ || !cmd_.takes_over(dt, u, r, y)) {
+        if (!valid_) {
+            return;
+        }
+        if (!damp::finite_positive(dt)) {
+            held();
+            hand_over(u);
             return;
         }
         follow(u, r, y, ki_per(dt, false), derivative_at(dt), dt);
@@ -1156,9 +1157,10 @@ public:
      * @param u_ff  What was added to the law's command before the clamp
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
-        if (!valid_ || !cmd_.applied(u_sat, u_ff)) {
+        if (!valid_) {
             return;
         }
+        cmd_.applied(u_sat, u_ff);
         if constexpr (kI) {
             wind_back(cmd_.side_after(u_sat, u_ff), u_sat - (cmd_.last() + u_ff));
         }
@@ -1220,16 +1222,6 @@ public:
      * when built from a design it refuses. `step()` then returns 0.
      */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
-
-    /**
-     * @brief Returns what the last tick did: `ok`, or `refused` where an argument was NaN or ±Inf.
-     *
-     * A measured `dt` that is not positive refuses the tick too. A refused tick changes nothing in
-     * the law, and `step` returns the last command, inside the limits in force. It stays `refused`
-     * until the next `step` or `track` that is taken, or `reset()`, and a `back_calculate` in
-     * between records nothing. A law that is not `valid()` reads `refused`.
-     */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return valid_ ? cmd_.status() : UpdateStatus::refused; }
 
     /** @brief Returns the command of the last `step()`, or the input the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
@@ -1614,6 +1606,14 @@ private:
         static_cast<void>(k);
         set_period(dt);
         hand_over(u);
+    }
+
+    /** @brief A measured tick that did not run (dt not finite and positive): no period, and nothing of the last step for a back_calculate to give back. */
+    constexpr void held() {
+        set_period(T{0});
+        if constexpr (kI) {
+            i_.base = i_.value;
+        }
     }
 
     /** @brief @p u recorded as the input applied, the next move's base, and with a Handover the input the next command fades from, clamped into the actuator limits. */

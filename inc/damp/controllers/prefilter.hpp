@@ -217,7 +217,8 @@ using prefilter_set_t = prefilter_set<R, T, C>::type;
  * | track(u, r, …) | in place of `step` while another source drives the plant; the filter rests at r |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command |
  * | limits(), set_limits(lim) | the law's limits |
- * | last_command(), last_status() | the law's last command, and whether its last tick was taken |
+ * | last_command() | the law's last command |
+ * | last_status() | what the law's filter did with the last reading (`UpdateStatus`), on a law that runs on one |
  * | operating_point(), set_operating_point(op) | the law's point, and moves it |
  * | valid(), sample_time() | whether both run; their sample period |
  * | reset() | the filter and the law at rest |
@@ -231,11 +232,6 @@ using prefilter_set_t = prefilter_set<R, T, C>::type;
  * @par About an operating point
  * r is absolute, as the law takes it. The filter starts at rest at the reference's value at the point, and so
  * does `reset()`. `set_operating_point(op)` leaves the filter where it is, so the reference does not jump.
- *
- * @par A NaN or infinite argument
- * It does not reach the filter. The law refuses the tick as it does alone, and `last_status()` says so. On
- * a SISO law a reading that is not finite holds the filter with the law. An LQ law's or an MPC's filter
- * runs on with a finite r, as those laws' time update does.
  *
  * An LQG that splits its tick into `update`, `control`, and `predict` runs its filter as a `Law` of its own:
  * `u = law.control(filter.step(r))`.
@@ -281,7 +277,7 @@ public:
         if (!this->valid()) {
             return Command{};
         }
-        return Command(law().step(taken(r, m...) ? filter().step(r) : r, m...)); // a bad argument goes to the law, which refuses it
+        return Command(law().step(filter().step(r), m...));
     }
 
     /**
@@ -299,9 +295,7 @@ public:
             return;
         }
         law().track(u, r, m...);
-        if (taken(r, m...) && law().last_status() == UpdateStatus::ok) {
-            filter().reset(r);
-        }
+        filter().reset(r);
     }
 
     /** @brief Records the input the plant received, and what was added to the command before the clamp, as the law's own `back_calculate` does. */
@@ -359,16 +353,6 @@ public:
     [[nodiscard]] constexpr decltype(auto) law() const { return this->template part<1>(); }
 
 private:
-    /** @brief Whether the filter takes the tick on @p r and the law's other arguments @p m: a finite r, and on a SISO law, which a bad reading holds, all of them. */
-    template<typename... M>
-    [[nodiscard]] static constexpr bool taken(T r, const M&... m) {
-        if constexpr (SisoController<Inner, T>) {
-            return damp::isfinite(r) && (damp::isfinite(m) && ...);
-        } else {
-            return damp::isfinite(r);
-        }
-    }
-
     /** @brief The filter at rest where the law rests: at the point's reference on a law about one. */
     constexpr void rest() {
         if constexpr (kPoint) {

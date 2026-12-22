@@ -164,40 +164,16 @@ TEST_SUITE("Prefilter") {
             const T u = static_cast<T>(0.6);
             const T r = static_cast<T>(0.3);
             law.track(u, static_cast<T>(-2), m);
-            law.track(u, r, m); // the reference moved on the last tracked tick
-            const auto held = law;
-            auto       alone = law.law(); // the law on r itself: from u, but for what its integrator adds on this tick
+            law.track(u, r, m);     // the reference moved on the last tracked tick
+            auto alone = law.law(); // the law on r itself: from u, but for what its integrator adds on this tick
             CHECK(damp::abs(law.step(r, m) - alone.step(r, m)) <= tol);
             if constexpr (SisoLaw<decltype(law), T>) {
                 CHECK(damp::abs(law.last_command() - u) <= tol);
             }
-            law = held;
-            law.track(runtime_nan<T>(), T{5}, m); // refused: the filter stays with the law
-            CHECK(law.last_status() == UpdateStatus::refused);
-            CHECK(law.filter().last_output() == held.filter().last_output());
         };
         check(Law<kOnPi, T>{}, static_cast<T>(0.1));
         check(Law<kTwice, T>{}, static_cast<T>(0.1));
         check(Law<kOnLqi, T>{}, ColVec<2, T>{static_cast<T>(0.1), T{0}});
-    }
-
-    TEST_CASE_TEMPLATE("an LQ law's bad reading does not reach the filter, and a bad reference holds it", T, float, double) {
-        Law<kOnLqi, T>  law;
-        Law<kSmooth, T> filter;
-        ColVec<2, T>    x{static_cast<T>(0.1), T{0}};
-        static_cast<void>(law.step(T{1}, x));
-        static_cast<void>(filter.step(T{1}));
-        x[0] = runtime_nan<T>();
-        static_cast<void>(law.step(T{1}, x)); // the period passed: the filter runs on with the law's time update
-        CHECK(law.last_status() == UpdateStatus::refused);
-        CHECK(static_cast<double>(law.filter().last_output()) == doctest::Approx(static_cast<double>(filter.step(T{1}))).epsilon(1e-6));
-        const T shown = law.filter().last_output();
-        x[0] = T{0};
-        CHECK(damp::isfinite(law.step(runtime_nan<T>(), x)));
-        CHECK(law.last_status() == UpdateStatus::refused);
-        CHECK(law.filter().last_output() == shown);
-        CHECK(damp::isfinite(law.step(T{1}, x)));
-        CHECK(law.last_status() == UpdateStatus::ok);
     }
 
     TEST_CASE_TEMPLATE("a composite that failed commands 0 and says so, and set_gains takes a redesign whole", T, float, double) {
@@ -206,7 +182,6 @@ TEST_SUITE("Prefilter") {
         Prefilter       idle{damp::as<T>(bad)};
         CHECK_FALSE(idle.valid());
         CHECK(idle.step(T{1}, T{0}) == T{0});
-        CHECK(idle.last_status() == UpdateStatus::refused);
 
         typename Law<kOnPi, T>::Tunable law;
         static_cast<void>(law.step(T{1}, T{0}));

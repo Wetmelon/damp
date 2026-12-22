@@ -593,11 +593,11 @@ TEST_SUITE("Handover") {
         using Fade = detail::LqHandoverFade<1, float, detail::HeldGains>;
         using ConstantFade = detail::LqHandoverFade<1, float, detail::LqStore<kLqrFaded, float, detail::Storage::constants>>;
         static_assert(sizeof(ConstantFade) < sizeof(Fade)); // on a constexpr design's Law the factor is the type's
-        //! With a Handover: the mismatch and the factor, the flag in the padding, on constants too, beside last_status().
+        //! With a Handover: the mismatch and the factor, the flag in the padding; on constants the mismatch and the flag.
         static_assert(sizeof(LQR{kLqrFaded}) == sizeof(LQR{kLqr}) + (2 * sizeof(double)));
         static_assert(sizeof(LQI{kLqiFaded}) == sizeof(LQI{kLqi}) + (2 * sizeof(double)));
-        static_assert(sizeof(Law<kLqrFaded, float>) == sizeof(Law<kLqr, float>) + sizeof(float));
-        static_assert(sizeof(Law<kLqiFaded, float>) == sizeof(Law<kLqi, float>) + sizeof(float));
+        static_assert(sizeof(Law<kLqrFaded, float>) == sizeof(Law<kLqr, float>) + (2 * sizeof(float)));
+        static_assert(sizeof(Law<kLqiFaded, float>) == sizeof(Law<kLqi, float>) + (2 * sizeof(float)));
     }
 
     TEST_CASE("a Handover's fade time is finite and positive, else the design is refused") {

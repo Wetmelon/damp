@@ -7,7 +7,7 @@
 
 /**
  * @file update_status.hpp
- * @brief Says what an estimator's last update or a law's last tick did: UpdateStatus, the type of every last_status().
+ * @brief Says what an estimator's last update did: UpdateStatus, the type of every last_status().
  */
 
 #include "damp/backend.hpp"
@@ -15,15 +15,15 @@
 namespace damp {
 
 /**
- * @brief Says what an estimator's last update or a law's last tick did: taken, refused, or rejected
- *        by a gate.
+ * @brief Says what an estimator's last update did: took the reading, refused it, or rejected it by a gate.
  *
- * Every estimator and every SISO law returns it from `last_status()`. Refused or rejected, the
- * estimate, a filter's covariance, and a law's memory are unchanged.
+ * Every estimator returns it from `last_status()`, and so does a law that runs on one. Refused or rejected,
+ * the reading alone is lost: the estimate and a filter's covariance stay as predicted, and the law commands
+ * from them.
  */
 enum class [[nodiscard]] UpdateStatus : uint8_t {
-    ok,       ///< The reading or the tick was taken (or none has run since the object was built or reset)
-    refused,  ///< The object not valid(), or an argument not finite; on a filter also R not positive semidefinite, or C P Cᵀ + R singular or past the scalar's range
+    ok,       ///< The reading was taken (or no update has run since the filter was built or reset)
+    refused,  ///< The filter not valid(), R not positive semidefinite, C P Cᵀ + R singular or past the scalar's range, or the reading not finite
     rejected, ///< The reading failed its InnovationGate: its NIS passed the threshold, and the estimate and the covariance are unchanged
 };
 

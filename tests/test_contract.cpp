@@ -10,8 +10,7 @@
  *
  * Every SISO law holds its limits behind limits()/set_limits(), a move limit among them,
  * hands over with track(u, r, y),
- * reports its command with last_command(), whether it runs with valid(), and whether its last tick
- * was taken with last_status(), and is built from its
+ * reports its command with last_command() and whether it runs with valid(), and is built from its
  * design's result (concepts.hpp: SisoLaw). A law on the whole contract is listed under "Full
  * contract", and every law is. One that lacks part of it gets a list of its own, "Known gaps", a
  * static_assert that it lacks it each: a PR that closes a gap breaks that line, and moves the law up.
@@ -29,7 +28,6 @@
  */
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <type_traits>
@@ -182,11 +180,11 @@ static_assert(ChecksItsLimits<InnovationDOB<float>> && ChecksItsLimits<DOB<1, 2,
 static_assert(ChecksItsLimits<SOGIFLL<float>> && ChecksItsLimits<RelayAutotuner<float>>);
 static_assert(HoldsCommandLimits<SMCController<float>, float> && HoldsCommandLimits<STSMCController<double>, double> && HoldsCommandLimits<LeadLagController<float, 2>, float> && HoldsCommandLimits<SwitchedPI, float>);
 
-// Cascade: not a SisoController (step(r, y_outer, y_inner)); its contract is limits() (the inner law's), track(u, r, y_outer, y_inner), last_command(), valid(), and last_status().
-static_assert(HoldsLimits<CascadePI> && CascadeTracking<CascadePI, float> && ReportsCommand<CascadePI, float> && ReportsValidity<CascadePI> && ReportsUpdateStatus<CascadePI>);
+// Cascade: not a SisoController (step(r, y_outer, y_inner)); its contract is limits() (the inner law's), track(u, r, y_outer, y_inner), last_command() and valid().
+static_assert(HoldsLimits<CascadePI> && CascadeTracking<CascadePI, float> && ReportsCommand<CascadePI, float> && ReportsValidity<CascadePI>);
 
-// ExtremumSeekingController: an optimizer (step(J, valid)), not a SisoController; its contract is limits(), track(u), last_command(), valid(), and last_status().
-static_assert(HoldsLimits<ESC> && OptimizerTracking<ESC, float> && ReportsCommand<ESC, float> && ReportsValidity<ESC> && ReportsUpdateStatus<ESC>);
+// ExtremumSeekingController: an optimizer (step(J, valid)), not a SisoController; its contract is limits(), track(u), last_command() and valid().
+static_assert(HoldsLimits<ESC> && OptimizerTracking<ESC, float> && ReportsCommand<ESC, float> && ReportsValidity<ESC>);
 static_assert(!SisoController<ESC, float>);
 static_assert(!HoldsMoveLimit<ESC, float>); // its input is û plus a dither, which a move limit would clip: design::esc refuses an ActuatorRateLimits
 static_assert(SisoLaw<PRController<float>, float> && ErrorTracking<PRController<float>, float>);
@@ -198,7 +196,7 @@ static_assert(SisoLaw<LeadLagController<float, 1, void, Holds::handover>, float>
 
 // RepetitiveController: a plug-in add-on (step(e)), clamped with the law it adds to, so it holds no limits of its own.
 static_assert(ErrorTracking<RepetitiveController<64, float>, float>);
-static_assert(ReportsCommand<RepetitiveController<64, float>, float> && ReportsValidity<RepetitiveController<64, float>> && ReportsUpdateStatus<RepetitiveController<64, float>>);
+static_assert(ReportsCommand<RepetitiveController<64, float>, float> && ReportsValidity<RepetitiveController<64, float>>);
 
 // ---------------------------------------------------------------------------------------------
 // Built from a design: every runtime that is a law (not a composite) takes its design's result.
@@ -575,93 +573,6 @@ double worst_of_three(Tick tick, int n) {
     return worst;
 }
 
-/** @brief The three values of @p T no tick takes, at run time. */
-template<typename T>
-std::array<T, 3> nonfinite() {
-    return {damp::test::runtime_nan<T>(), damp::test::runtime_inf<T>(), -damp::test::runtime_inf<T>()};
-}
-
-/** @brief One tick of @p good, kept out of line: the law and its twin run the same instructions, so they agree to the bit. */
-template<typename L, typename Good>
-[[gnu::noinline]] auto run_tick(L& law, Good good, int k) {
-    return good(law, k);
-}
-
-/**
- * @brief Whether @p law refuses the tick @p bad and is then the law of one held tick: `refused`, the
- *        last command returned and kept, nothing learned from a back_calculate after it, and the
- *        ticks of @p good that follow equal to those of a twin that skipped the refused one (#585)
- *
- * @p bad returns the command, or last_command() where its call returns none.
- */
-template<typename L, typename Good, typename Bad>
-bool holds_through(L law, Good good, Bad bad) {
-    for (int k = 0; k < 25; ++k) {
-        (void)run_tick(law, good, k);
-    }
-    bool       ok = law.last_status() == UpdateStatus::ok;
-    L          twin = law;
-    const auto u = law.last_command();
-    ok = ok && bad(law) == u && law.last_command() == u && law.last_status() == UpdateStatus::refused;
-    law.back_calculate(u / 2); // with a refused step: its command's clamp was the last tick's to report
-    ok = ok && law.last_status() == UpdateStatus::refused;
-    for (int k = 25; k < 100; ++k) {
-        ok = ok && run_tick(law, good, k) == run_tick(twin, good, k) && law.last_status() == UpdateStatus::ok;
-    }
-    return ok;
-}
-
-/** @brief holds_through() for a NaN, +Inf, and −Inf in each argument of step(r, y), track(u, r, y), and back_calculate(u_sat, u_ff), and in all of them. */
-template<typename T, typename L>
-void check_refuses(const L& law) {
-    const auto good = [](L& l, int k) {
-        const T u = l.step(static_cast<T>(0.5 * std::sin(0.05 * k)), static_cast<T>((0.3 * std::sin(0.031 * k)) + 0.1));
-        if (k % 3 == 0) {
-            l.back_calculate(static_cast<T>(0.9) * u);
-        }
-        return u;
-    };
-    const T    r = static_cast<T>(0.4);
-    const T    y = static_cast<T>(0.1);
-    const T    u = static_cast<T>(0.2);
-    const auto tracked = [](L& l, T a, T b, T c) {
-        l.track(a, b, c);
-        return l.last_command();
-    };
-    const auto reported = [](L& l, T a, T b) {
-        l.back_calculate(a, b);
-        return l.last_command();
-    };
-    for (const T bad : nonfinite<T>()) {
-        CHECK(holds_through(law, good, [&](L& l) { return l.step(bad, y); }));
-        CHECK(holds_through(law, good, [&](L& l) { return l.step(r, bad); }));
-        CHECK(holds_through(law, good, [&](L& l) { return l.step(bad, bad); })); // Inf − Inf
-        CHECK(holds_through(law, good, [&](L& l) { return tracked(l, bad, r, y); }));
-        CHECK(holds_through(law, good, [&](L& l) { return tracked(l, u, bad, y); }));
-        CHECK(holds_through(law, good, [&](L& l) { return tracked(l, u, r, bad); }));
-        CHECK(holds_through(law, good, [&](L& l) { return tracked(l, bad, bad, bad); }));
-        CHECK(holds_through(law, good, [&](L& l) { return reported(l, bad, T{0}); }));
-        CHECK(holds_through(law, good, [&](L& l) { return reported(l, u, bad); }));
-        CHECK(holds_through(law, good, [&](L& l) { return reported(l, bad, bad); }));
-
-        // Before any tick: the command at rest, and a reset() clears the status.
-        L       fresh = law;
-        const T rest = fresh.last_command();
-        CHECK(fresh.step(r, bad) == rest);
-        CHECK(fresh.last_status() == UpdateStatus::refused);
-        fresh.reset();
-        CHECK(fresh.last_status() == UpdateStatus::ok);
-    }
-}
-
-/** @brief check_refuses() on each spelling of @p Res's Law. */
-template<const auto& Res, typename T>
-void check_refuses_on_every_store() {
-    check_refuses<T>(Law<Res, T>{});
-    check_refuses<T>(typename Law<Res, T>::Tunable{});
-    check_refuses<T>(typename Law<Res, T>::Dense{Res});
-}
-
 /** @brief A reference that keeps every law inside its limits and away from a steady state. */
 template<typename T>
 T reference_at(int k) {
@@ -903,36 +814,6 @@ TEST_SUITE("Runtime contract") {
         check(FixedGainObserver{damp::as<T>(design::kalman(*discretize(StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}}, 0.01), design::KalmanNoise{.Q = 1e-4, .R = 1e-2}, design::InputDisturbance{.walk = 1e-2}))}, disturbance);
     }
 
-    TEST_CASE_TEMPLATE("every SISO law refuses a tick with a NaN or an infinite argument and runs on as if it had been held (#585)", T, float, double) {
-        check_refuses_on_every_store<kPid, T>();
-        check_refuses_on_every_store<kPidRaw, T>();
-        check_refuses_on_every_store<kIpd, T>();      // with a tracking time
-        check_refuses_on_every_store<kPidPoint, T>(); // about a point, with a Handover
-        check_refuses_on_every_store<kPiSlewed, T>();
-        check_refuses_on_every_store<kPr, T>();
-        check_refuses_on_every_store<kPrFaded, T>();
-        check_refuses_on_every_store<kLeadLag, T>();
-        check_refuses_on_every_store<kLeadLagFaded, T>();
-        check_refuses_on_every_store<kSmc, T>();
-        check_refuses_on_every_store<kStsmc, T>();
-        check_refuses_on_every_store<kSmith, T>();
-        check_refuses_on_every_store<kPrefiltered, T>();
-        check_refuses_on_every_store<kPrefilteredPoint, T>();
-        check_refuses_on_every_store<kSeries, T>();
-        check_refuses_on_every_store<kSeriesPoint, T>();
-        check_refuses_on_every_store<kSum, T>();
-        check_refuses_on_every_store<kSumPoint, T>();
-        check_refuses_on_every_store<kForward, T>();
-        check_refuses_on_every_store<kForwardPoint, T>();
-        check_refuses_on_every_store<kMapped, T>();
-        check_refuses_on_every_store<kMappedPoint, T>();
-        check_refuses<T>(PController<T>{design::pid(design::Parallel{.Kp = 2.0}, 0.01)});
-        using Loop = Law<kPiLoop, T>;
-        check_refuses<T>(SwitchedController<Loop, Loop, Loop, T>{});
-        check_refuses<T>(SmithPredictor<12, T, STSMCController<T>>{STSMCController<T>{kStsmc}, damp::as<T>(kSmith)});
-        check_refuses<T>(Law<kScheduledPi::table, T>{});
-    }
-
     TEST_CASE_TEMPLATE("a constexpr design's Law and its ::Tunable give its ::Dense's commands over a run", T, float, double) {
         const auto by_r_y = [](auto& l, int k) { return l.step(reference_at<T>(k), reading_at<T>(k)); };
         const auto by_e = [](auto& l, int k) { return l.step(static_cast<T>(std::sin(2.0 * kPi * k / 200.0))); };
@@ -1089,6 +970,17 @@ static_assert(ram_within<kKalmanSpring> && ram_within<kPlacedSpring> && ram_with
 static_assert(lq_retunes<kLqrAxes> && lq_retunes<kLqrSpring> && lq_retunes<kLqiSpring> && lq_retunes<kLqgSpring> && lq_retunes<kLqgiSpring> && lq_retunes<kLqgDistSpring>);
 static_assert(observer_retunes<kKalmanSpring> && observer_retunes<kPlacedSpring> && observer_retunes<kGivenSpring>);
 static_assert(redesign_retunes<kEsoChain>);
+
+// A law tests none of its arguments (docs/guide.md, "Tick"), so last_status() is on the laws that run on a filter,
+// which refuses a reading that is not finite, and on a composite of one. tests/test_law_bad_reading.cpp runs them.
+template<const auto& Res>
+inline constexpr bool has_status = ReportsUpdateStatus<Law<Res, float>> && ReportsUpdateStatus<typename Law<Res, float>::Tunable> && ReportsUpdateStatus<typename Law<Res, float>::Dense>;
+template<const auto& Res>
+inline constexpr bool has_no_status = !ReportsUpdateStatus<Law<Res, float>> && !ReportsUpdateStatus<typename Law<Res, float>::Tunable> && !ReportsUpdateStatus<typename Law<Res, float>::Dense>;
+static_assert(has_status<kLqgSpring> && has_status<kLqgiSpring> && has_status<kLqgDistSpring> && has_status<kAdrc>);
+static_assert(has_no_status<kLqrSpring> && has_no_status<kLqiSpring>);
+static_assert(has_no_status<kPid> && has_no_status<kPr> && has_no_status<kLeadLag> && has_no_status<kSmc> && has_no_status<kStsmc> && has_no_status<kEsc> && has_no_status<kRepetitive> && has_no_status<kSmith>);
+static_assert(has_no_status<kPrefiltered> && has_no_status<kSeries> && has_no_status<kSum> && has_no_status<kForward> && has_no_status<kMapped>);
 
 // Every SISO law installs a redesign of its family (#558), on ::Tunable and ::Dense, not on the Law; tests/test_siso_redesign.cpp runs it.
 static_assert(redesign_retunes<kPid> && redesign_retunes<kPidRaw> && redesign_retunes<kIpd> && redesign_retunes<kPiSlewed> && redesign_retunes<kPidPoint>);
