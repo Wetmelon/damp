@@ -22,6 +22,7 @@
 #include "damp/law.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/state_space.hpp"
+#include "nonfinite.hpp"
 #include "ulps.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
@@ -167,7 +168,7 @@ TEST_SUITE("Gain scheduling") {
         REQUIRE(law.set_schedule(T{9})); // clamped to the last point
         CHECK(law.schedule() == T{3});
         CHECK(within_ulps(law.gains().Kp, T{4}, T{4}));
-        CHECK_FALSE(law.set_schedule(damp::numeric_limits<T>::quiet_NaN()));
+        CHECK_FALSE(law.set_schedule(damp::test::runtime_nan<T>()));
         CHECK(law.schedule() == T{3});
     }
 

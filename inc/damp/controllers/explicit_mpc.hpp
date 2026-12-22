@@ -415,7 +415,7 @@ template<typename R>
     for (size_t i = 0; i < NZ1; ++i) {
         T c0{0};
         for (size_t c = 0; c < NTH; ++c) {
-            qp.F(i, c) = Ft(i, c) * half(c);
+            qp.Fs(i, c) = Ft(i, c) * half(c);
             c0 += Ft(i, c) * mid(c);
         }
         qp.c(i) = c0;
@@ -591,8 +591,8 @@ template<size_t NR_max, size_t NF_max, typename Art, typename Observer, typename
             for (size_t l = 0; l < Z::NL; ++l) {
                 T off = reg.g(l);
                 for (size_t i = 0; i < Z::NTH; ++i) {
-                    law.maps[r](l, i) = reg.F(l, i) / half(i);
-                    off -= reg.F(l, i) * mid(i) / half(i);
+                    law.maps[r](l, i) = reg.Fs(l, i) / half(i);
+                    off -= reg.Fs(l, i) * mid(i) / half(i);
                 }
                 law.maps[r](l, Z::NTH) = off;
             }

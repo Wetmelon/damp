@@ -214,7 +214,7 @@ constexpr LpAnswer<N, T> lp_maximize(const Matrix<M, N, T>& A, const ColVec<M, T
 template<size_t NZ, size_t NG, size_t NTH, typename T>
 struct ParametricQP {
     Matrix<NZ, NZ, T>     H{};    ///< Hessian, positive definite
-    Matrix<NZ, NTH, T>    F{};    ///< Gradient per unit parameter
+    Matrix<NZ, NTH, T>    Fs{};   ///< Gradient per unit parameter (not F, which Arduino.h defines as a macro)
     ColVec<NZ, T>         c{};    ///< Gradient at s = 0
     Matrix<NG, NZ, T>     G{};    ///< One-sided rows
     ColVec<NG, T>         w{};    ///< Their bounds at s = 0 (an unbounded end the sentinel)
@@ -228,7 +228,7 @@ struct SRegion {
     Matrix<NF_max, NTH, T> P{};       ///< Facets, one unit row each, the first `facets` used
     ColVec<NF_max, T>      q{};       ///< Their offsets
     size_t                 facets{0}; ///< Facets used
-    Matrix<NL, NTH, T>     F{};       ///< The kept rows of the optimizer per unit s
+    Matrix<NL, NTH, T>     Fs{};      ///< The kept rows of the optimizer per unit s
     ColVec<NL, T>          g{};       ///< Their value at s = 0
 };
 
@@ -307,7 +307,7 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
         return out;
     }
     const Matrix<NZ, NZ, T>  Hinv = *Hinv_opt;
-    const Matrix<NZ, NTH, T> HiF = Hinv * qp.F;
+    const Matrix<NZ, NTH, T> HiF = Hinv * qp.Fs;
     const ColVec<NZ, T>      Hic = Hinv * qp.c;
 
     // what each region keeps beside its table while the exploration runs
@@ -319,7 +319,7 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
 
     // the QP at s, and its strongly active rows
     const auto active_at = [&](const ColVec<NTH, T>& s, damp::array<bool, NG>& act) -> QPStatus {
-        const ColVec<NZ, T> f = (qp.F * s) + qp.c;
+        const ColVec<NZ, T> f = (qp.Fs * s) + qp.c;
         ColVec<NG, T>       b{};
         for (size_t j = 0; j < NG; ++j) {
             b(j) = qp.live[j] ? (qp.w(j) + (qp.S * s)(j)) : unbounded_bound<T>();
@@ -543,7 +543,7 @@ constexpr SPartition<NTH, NL, NR_max, NF_max, T> explore_regions(const Parametri
         }
         for (size_t l = 0; l < NL; ++l) {
             for (size_t i = 0; i < NTH; ++i) {
-                reg.F(l, i) = Zs(kept[l], i);
+                reg.Fs(l, i) = Zs(kept[l], i);
             }
             reg.g(l) = zc(kept[l]);
         }
