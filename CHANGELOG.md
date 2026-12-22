@@ -89,6 +89,8 @@ and [known limitations](docs/known_limitations.md)).
 - `StateVariableFilter` no longer biases a plant identified from its command and its output: `f.step({y}, {u})` takes the command as held over the period and the output as moving between its samples, where the pole came out about 3% low. Signals passed together, `f.step({a, b})`, are all measured ones, so their filtered values shift by about half a period from before.
 - `design::state_variable_filter` computed in float holds every coefficient to rounding with the corner far below the sample rate, where its smallest came out 18% off at 2 Hz and 1 kHz; a design made in double and converted was right already (#579).
 - A NaN or ±Inf reading, measured state, reference, measured disturbance, or reported input no longer pins an `LQI` or an `LQGI` at a limit, nor stays in an `LQR`, `LQG`, `ADRC`, or `MPC`: the tick is refused with the last command inside the limits, and `last_status()`, new on each, says so (#585).
+- `discretize` and `mat::expm` computed in float agree with double to about 1e-5 on a plant whose entries are far apart in size, such as ω² beside 1, where an entry was off by up to 2e-3 (#584).
+- `discretize` and `mat::expm` computed in float are right on a plant whose time constant is about a million sample periods or more, whose Bd came out at half its value (#584).
 
 ## [0.7.0] — 2026-12-21
 

@@ -133,6 +133,21 @@ TEST_SUITE("Matrix Functions") {
         CHECK(E(1, 1) == doctest::Approx(e2).epsilon(1e-5));
     }
 
+    TEST_CASE_TEMPLATE("Matrix exponential - entries below the roundoff of 1", T, float, double) {
+        // A slow plant over a short period: exp(A) = I + A to rounding. I ± A/2 is symmetric to a few ulps
+        // there, and a Cholesky solve, which reads one triangle, halved b and mixed up the two couplings.
+        const T    a = eps<T>();
+        const auto first = mat::expm(Matrix<2, 2, T>{{-a, a}, {T{0}, T{0}}});
+        REQUIRE(first.has_value());
+        CHECK((*first)(0, 1) / a == doctest::Approx(1.0).epsilon(1e-5));
+
+        const auto coupled = mat::expm(Matrix<3, 3, T>{{T{-2} * a, a, a}, {T{3} * a, T{-3} * a, T{0}}, {T{0}, T{0}, T{0}}});
+        REQUIRE(coupled.has_value());
+        CHECK((*coupled)(0, 1) / a == doctest::Approx(1.0).epsilon(1e-5));
+        CHECK((*coupled)(0, 2) / a == doctest::Approx(1.0).epsilon(1e-5));
+        CHECK((*coupled)(1, 0) / (T{3} * a) == doctest::Approx(1.0).epsilon(1e-5));
+    }
+
     TEST_CASE("Matrix exponential - complex diagonal") {
         using C = damp::complex<double>;
         Matrix<2, 2, C> A{{C{0.0, 1.0}, C{0.0, 0.0}}, {C{0.0, 0.0}, C{0.0, -1.0}}};

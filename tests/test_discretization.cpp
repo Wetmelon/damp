@@ -3,6 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -280,6 +281,47 @@ TEST_SUITE("DiscretizationResult") {
         check_close(a.G, b.G);
         check_close(a.H, b.H);
         CHECK(a.Ts == b.Ts);
+    }
+
+    TEST_CASE("a design in float agrees with the double one on a plant whose entries are far apart in size (#584)") {
+        // ÿ = ω²(u − y) − 2ζω·ẏ: ω² beside 1, up to 9e6. Unbalanced, an entry was off by up to 1e-3 of itself.
+        double worst = 0.0;
+        for (const double zeta : {0.7, 1.0}) {
+            for (const double Ts : {1e-3, 1e-4}) {
+                for (int i = 0; i <= 72; ++i) {
+                    const double     w = 3.0 * std::pow(1000.0, i / 72.0); // [rad/s] 3 to 3000
+                    const StateSpace plant{.A = {{0.0, 1.0}, {-w * w, -2.0 * zeta * w}}, .B = {{0.0}, {w * w}}, .C = {{1.0, 0.0}}};
+                    const auto       wide = discretize(plant, Ts);
+                    const auto       narrow = discretize(plant.as<float>(), static_cast<float>(Ts));
+                    REQUIRE(wide.success);
+                    REQUIRE(narrow.success);
+                    for (size_t r = 0; r < 2; ++r) {
+                        for (size_t c = 0; c < 2; ++c) {
+                            worst = std::max(worst, std::abs(static_cast<double>(narrow->A(r, c)) / wide->A(r, c) - 1.0));
+                        }
+                        worst = std::max(worst, std::abs(static_cast<double>(narrow->B(r, 0)) / wide->B(r, 0) - 1.0));
+                    }
+                }
+            }
+        }
+        CHECK(worst < 1e-5);
+    }
+
+    TEST_CASE("a sampled plant keeps the exact zeros of its structure") {
+        // A motor with its position last: nothing reads the position, so its column stays (0, 0, 1).
+        const auto check = []<typename T>(T) {
+            const StateSpace motor{
+                .A = Matrix<3, 3, T>{{T{-400}, T{-20}, T{0}}, {T{5000}, T{-1}, T{0}}, {T{0}, T{1}, T{0}}},
+                .B = Matrix<3, 1, T>{{T{1000}}, {T{0}}, {T{0}}},
+                .C = Matrix<1, 3, T>{{T{0}, T{0}, T{1}}},
+            };
+            const auto sampled = discretize(motor, static_cast<T>(1e-4));
+            REQUIRE(sampled.success);
+            CHECK(sampled->A(0, 2) == T{0});
+            CHECK(sampled->A(1, 2) == T{0});
+        };
+        check(1.0);
+        check(1.0F);
     }
 
     TEST_CASE("a success reads like an optional and holds the same matrices as the method") {

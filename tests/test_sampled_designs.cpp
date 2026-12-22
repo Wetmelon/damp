@@ -46,7 +46,7 @@ TEST_SUITE("Every design works on the plant held over Ts") {
             const auto held = *discretize(kAxis, kTs);
             const auto fed = design::state_feedback(kAxis, kTs, design::Poles{damp::complex{pair.real(), pair.imag()}, damp::complex{pair.real(), -pair.imag()}});
             REQUIRE(fed.success);
-            CHECK(poles_miss(Matrix<2, 2>(held.A - (held.B * fed.K)), {pair, std::conj(pair)}, kTs) < 1e-9);
+            CHECK(poles_miss(held.A - (held.B * fed.K), {pair, std::conj(pair)}, kTs) < 1e-9);
 
             const auto adrc = design::adrc(kAxis, kTs, design::ADRCGains{.wc = w, .wo = 3.0 * w});
             REQUIRE(adrc.success);
