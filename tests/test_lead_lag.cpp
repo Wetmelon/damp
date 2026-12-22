@@ -632,13 +632,13 @@ constexpr StateSpace<2, 1, 1, T> motor(T k = T{1}) {
     return StateSpace{.A = Matrix<2, 2, T>{{T{0}, T{1}}, {T{0}, T{-1}}}, .B = Matrix<2, 1, T>{{T{0}}, {k}}, .C = Matrix<1, 2, T>{{T{1}, T{0}}}, .D = Matrix<1, 1, T>{{T{0}}}};
 }
 
-/** @brief The continuous loop C(jω)P(jω) of a design on @p plant. */
+/** @brief The loop C(z)P(z) that the firmware runs at z = e^{jωT_s}: the law's tick, and the continuous @p plant held over its Ts. */
 template<typename Res, typename P, typename T>
-std::complex<double> continuous_loop(const Res& res, const P& plant, T w) {
-    const auto tf = res.to_continuous_transfer_function();
-    const auto C = damp::eval_frf(*tf.to_state_space(), damp::complex<T>{T{0}, w});
-    const auto G = damp::eval_frf(plant, damp::complex<T>{T{0}, w});
-    const auto L = (*C)(0, 0) * (*G)(0, 0);
+std::complex<double> held_loop(const Res& res, const P& plant, T w) {
+    const damp::complex<T> z{damp::cos(w * res.Ts), damp::sin(w * res.Ts)};
+    const auto             C = damp::eval_frf(res.to_state_space(), z); // from r
+    const auto             G = damp::eval_frf(*discretize(plant, res.Ts), z);
+    const auto             L = (*C)(0, 0) * (*G)(0, 0);
     return {static_cast<double>(L.real()), static_cast<double>(L.imag())};
 }
 
@@ -661,17 +661,17 @@ double step_response(const Res& res, const P& plant, int ticks) {
 
 TEST_SUITE("Lead-Lag on a plant (#546)") {
     //! The specs set ωc but not the loop gain, so a lead designed alone did not cross at ωc on a plant.
-    //! On a plant the gain is set so |C(jωc)P(jωc)| = 1, and the loop sampled at Ts is certified.
+    //! On a plant the gain is set so the loop sampled at Ts crosses the unit circle at ωc, and that loop is certified.
 
     TEST_CASE_TEMPLATE("design::lead on a continuous plant crosses at ωc with the lead's phase there", T, float, double) {
         const T    tol = std::is_same_v<T, float> ? static_cast<T>(1e-4) : static_cast<T>(1e-10);
         const auto plant = motor<T>(T{4});
         const auto res = design::lead(plant, static_cast<T>(1e-3), design::LeadSpec<T>{.phase_max = static_cast<T>(0.6), .wc = T{10}});
         REQUIRE(res.success);
-        const auto L = continuous_loop(res, plant, T{10});
+        const auto L = held_loop(res, plant, T{10});
         CHECK(std::abs(L) == doctest::Approx(1.0).epsilon(tol));
-        const double pm = std::arg(L) + std::numbers::pi; // the plant's −90° − atan(10), the lead's +0.6 rad
-        CHECK(pm == doctest::Approx(0.5 * std::numbers::pi - std::atan(10.0) + 0.6).epsilon(tol));
+        const double pm = std::arg(L) + std::numbers::pi; // the plant's −90° − atan(10), the hold's ωc·Ts/2, the lead's +0.6 rad
+        CHECK(pm == doctest::Approx(0.5 * std::numbers::pi - std::atan(10.0) - (0.5 * 10.0 * 1e-3) + 0.6).epsilon(std::is_same_v<T, float> ? 1e-4 : 1e-5));
         CHECK(res.gains[0].K > T{0});
         CHECK(step_response(damp::as<double>(res), motor<double>(4.0), 5000) == doctest::Approx(1.0).epsilon(1e-3)); // a type-1 loop: no steady error
     }
@@ -681,12 +681,12 @@ TEST_SUITE("Lead-Lag on a plant (#546)") {
         const auto       first_order = StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{2.0}}, .C = Matrix{{1.0}}, .D = Matrix{{0.0}}}; // 2/(s + 1)
         const auto       lag = design::lag(first_order, kTs, design::LagSpec{.wc = 5.0, .dc_gain_boost = 10.0});
         REQUIRE(lag.success);
-        CHECK(std::abs(continuous_loop(lag, first_order, 5.0)) == doctest::Approx(1.0).epsilon(1e-10));
+        CHECK(std::abs(held_loop(lag, first_order, 5.0)) == doctest::Approx(1.0).epsilon(1e-10));
         CHECK(lag.gains[0].z / lag.gains[0].p == doctest::Approx(10.0).epsilon(1e-12)); // the boost is the spec's
 
         const auto both = design::lead_lag(motor<double>(), kTs, design::LeadLagSpec{.phase_max = 0.6, .wc = 10.0, .dc_gain_boost = 10.0});
         REQUIRE(both.success);
-        CHECK(std::abs(continuous_loop(both, motor<double>(), 10.0)) == doctest::Approx(1.0).epsilon(1e-10));
+        CHECK(std::abs(held_loop(both, motor<double>(), 10.0)) == doctest::Approx(1.0).epsilon(1e-10));
         const auto tf = design::lead_lag(TransferFunction{.num = {1.0}, .den = {1.0, 1.0, 0.0}}, kTs, design::LeadLagSpec{.phase_max = 0.6, .wc = 10.0, .dc_gain_boost = 10.0});
         REQUIRE(tf.success);
         for (size_t i = 0; i < 2; ++i) {
@@ -701,7 +701,7 @@ TEST_SUITE("Lead-Lag on a plant (#546)") {
         const auto res = design::lead(motor<double>(-4.0), 1e-3, design::LeadSpec{.phase_max = 0.6, .wc = 10.0});
         REQUIRE(res.success);
         CHECK(res.gains[0].K < 0.0);
-        CHECK(std::abs(continuous_loop(res, motor<double>(-4.0), 10.0)) == doctest::Approx(1.0).epsilon(1e-10));
+        CHECK(std::abs(held_loop(res, motor<double>(-4.0), 10.0)) == doctest::Approx(1.0).epsilon(1e-10));
         CHECK(step_response(res, motor<double>(-4.0), 5000) == doctest::Approx(1.0).epsilon(1e-3));
     }
 
@@ -736,11 +736,12 @@ TEST_SUITE("Lead-Lag on a plant (#546)") {
         //! A pole on the crossover: no gain makes |CP| = 1 there.
         const auto resonant = StateSpace{.A = Matrix{{0.0, 1.0}, {-100.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}, .D = Matrix{{0.0}}};
         CHECK(design::lead(resonant, kTs, design::LeadSpec{.phase_max = 0.6, .wc = 10.0}).status == design::DesignStatus::singular);
-        //! Each form in its own time domain; a crossover at or above Nyquist on a discrete plant.
+        //! Each form in its own time domain; a crossover at or above Nyquist.
         const auto sampled = *discretize(motor<double>(), 0.01);
         CHECK(design::lead(sampled, 0.01, design::LeadSpec{.phase_max = 0.6, .wc = 10.0}).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::lead(motor<double>(), design::LeadSpec{.phase_max = 0.6, .wc = 10.0}).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::lead(sampled, design::LeadSpec{.phase_max = 0.6, .wc = std::numbers::pi / 0.01}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::lead(motor<double>(), 0.01, design::LeadSpec{.phase_max = 0.6, .wc = std::numbers::pi / 0.01}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::lag(motor<double>(), kTs, design::LagSpec{.wc = 10.0, .dc_gain_boost = 0.5}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::lead(motor<double>(), kTs, design::LeadSpec{.phase_max = 0.6, .wc = runtime_nan<double>()}).status == design::DesignStatus::invalid_parameter);
     }

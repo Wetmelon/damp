@@ -382,7 +382,7 @@ TEST_SUITE("Measurement filter") {
 
     TEST_CASE_TEMPLATE("lead, lag, and lead_lag cross at ωc through the filter, whose phase there is all the margin loses", T, float, double) {
         const T                        Ts = static_cast<T>(kTs);
-        const double                   tol = std::is_same_v<T, float> ? 1e-4 : 1e-5; // the sections are Tustin's and the plant held: (ωc·Ts)² = 1e-4
+        const double                   tol = std::is_same_v<T, float> ? 1e-4 : 1e-8;
         const auto                     sampled = *discretize(kMotor<T>, Ts);
         const T                        wc = static_cast<T>(kWc);
         const auto                     lead = design::LeadSpec<T>{.phase_max = T{1}, .wc = wc};
@@ -399,7 +399,7 @@ TEST_SUITE("Measurement filter") {
                 const auto blind = design::loop_margins(plant, plain, filter, loop...);
                 CHECK(static_cast<double>(through.gain_crossover) == doctest::Approx(kWc).epsilon(tol));
                 CHECK(std::abs(static_cast<double>(before.phase_margin - through.phase_margin) - taken) < 0.05); // [deg]
-                CHECK(std::abs(static_cast<double>(blind.gain_crossover) - kWc) > 2.0 * tol * kWc);              // without the option the filter moves it
+                CHECK(std::abs(static_cast<double>(blind.gain_crossover) - kWc) > 2e-4 * kWc);                   // without the option the filter moves it
             };
             const MeasurementFilter lpf{design::lowpass<1>({.cutoff = fc}, Ts)};
             const MeasurementFilter rc{design::lowpass_1st({.cutoff = fc})};

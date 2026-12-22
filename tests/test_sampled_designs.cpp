@@ -17,6 +17,8 @@
 
 #include "damp/control.hpp"
 #include "damp/motor/foc.hpp"
+
+#define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "loop_poles.hpp"
 
@@ -86,6 +88,46 @@ TEST_SUITE("Every design works on the plant held over Ts") {
             const std::complex<double> s{0.0, wc};
             const double               phase = std::arg((g.Kp + (g.Ki * kTs / (1.0 - std::exp(-s * kTs)))) * (20.0 / (s + 20.0)) * std::exp(-1.5 * kTs * s));
             CHECK(180.0 + (phase * 180.0 / 3.14159265358979) == doctest::Approx(45.0).epsilon(2e-3));
+        }
+    }
+
+    TEST_CASE_TEMPLATE("a lead, a lag, and a lead-lag cross at ωc from ωc·Ts = 0.01 to 1, through a delay and a filter too", T, float, double) {
+        const T      Ts = static_cast<T>(kTs);
+        const double tol = std::is_same_v<T, float> ? 2e-4 : 1e-6;
+        for (const double x : {0.01, 0.1, 0.5, 1.0}) {
+            CAPTURE(x);
+            const T                      wc = static_cast<T>(x / kTs);
+            const StateSpace<1, 1, 1, T> plant{.A = {{static_cast<T>(-0.2) * wc}}, .B = {{wc}}, .C = {{T{1}}}}; // its gain falls through ωc, so the loop crosses once
+            const auto                   sampled = *discretize(plant, Ts);
+            const auto                   crosses = [&](const auto& res, const auto&... loop) {
+                REQUIRE(res.success);
+                const auto measured = design::loop_margins(plant, res, loop...);
+                REQUIRE(measured.success);
+                CHECK(static_cast<double>(measured.gain_crossover / wc) == doctest::Approx(1.0).epsilon(tol));
+            };
+            const auto each = [&](const auto& spec, const auto& design) {
+                const T                         fc = static_cast<T>(2.9 * x / (2.0 * 3.14159265358979 * kTs)); // 2.9·ωc, below Nyquist at ωc·Ts = 1
+                const design::InputDelay        wait{Ts};
+                const design::MeasurementFilter lpf{design::lowpass<1>({.cutoff = fc}, Ts)};
+                const design::MeasurementFilter rc{design::lowpass_1st({.cutoff = fc})};
+                crosses(design(plant, Ts, spec));
+                crosses(design(plant, Ts, spec, wait), wait);
+                crosses(design(plant, Ts, spec, lpf), lpf);
+                crosses(design(plant, Ts, spec, wait, lpf), wait, lpf);
+                crosses(design(plant, Ts, spec, rc), rc);
+                // The plant sampled first is the same plant: the same sections.
+                const auto held = design(plant, Ts, spec, lpf);
+                const auto given = design(sampled, spec, lpf);
+                REQUIRE(given.success);
+                for (size_t i = 0; i < held.gains.size(); ++i) {
+                    CHECK(static_cast<double>(held.gains[i].K / given.gains[i].K) == doctest::Approx(1.0).epsilon(std::is_same_v<T, float> ? 1e-5 : 1e-12));
+                    CHECK(held.gains[i].z == given.gains[i].z);
+                    CHECK(held.gains[i].p == given.gains[i].p);
+                }
+            };
+            each(design::LeadSpec<T>{.phase_max = static_cast<T>(0.6), .wc = wc}, [](const auto&... a) { return design::lead(a...); });
+            each(design::LagSpec<T>{.wc = wc, .dc_gain_boost = T{4}}, [](const auto&... a) { return design::lag(a...); });
+            each(design::LeadLagSpec<T>{.phase_max = static_cast<T>(0.6), .wc = wc, .dc_gain_boost = T{4}}, [](const auto&... a) { return design::lead_lag(a...); });
         }
     }
 
