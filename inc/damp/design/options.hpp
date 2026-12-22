@@ -86,6 +86,7 @@ struct OutputLimits {};          ///< OutputLimits: bounds on an MPC's outputs
 struct StateLimits {};           ///< StateLimits: bounds on an MPC's or an MHE's states
 struct Terminal {};              ///< DareCost, InvariantSet, or TerminalCost: an MPC's terminal cost or set (left out, the DARE cost)
 struct IntegerInputs {};         ///< IntegerInputs: the inputs of an MPC that take integer values
+struct HoldSteps {};             ///< HoldSteps: the periods an MPC holds each planned move
 struct QPIterations {};          ///< QPIterations: a QP's iteration limit per tick
 struct Rule {};                  ///< SIMC, AMIGO, LoopShape, or PolePlacement: a PID's tuning rule, the argument after the model (and Ts), never an option
 struct DerivativeFilter {};      ///< DerivativeFilter: a PID's derivative filter
@@ -363,6 +364,8 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One QP budget: QPIterations{n}.");
     } else if constexpr (damp::is_same_v<Kind, kind::IntegerInputs>) {
         static_assert(N <= 1, "One IntegerInputs lists every input that takes integer values: IntegerInputs{j, ...}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::HoldSteps>) {
+        static_assert(N <= 1, "One HoldSteps gives the periods every planned move is held: HoldSteps{1, 1, 2, 6}.");
     } else if constexpr (damp::is_same_v<Kind, kind::IntegralAction>) {
         static_assert(N <= 1, "One IntegralAction carries every integrator: IntegralAction{.Q = ..., .outputs = {i, ...}}, one integrated output per integrator.");
     } else if constexpr (damp::is_same_v<Kind, kind::TrackedOutputs>) {
@@ -705,6 +708,12 @@ consteval bool refuse_known_option() {
             option_of_kinds<Given, Kinds...>,
             "IntegerInputs lists the inputs that take integer values: an option of design::mpc, whose QP plans on the integers, not of this design. Round another "
             "law's command where it is applied, and record what went out with back_calculate "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
+        );
+    } else if constexpr (damp::is_same_v<K, kind::HoldSteps>) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "HoldSteps gives the periods an MPC's plan holds each move: an option of design::mpc, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::StateLimits> || damp::is_same_v<K, kind::QPIterations>) {

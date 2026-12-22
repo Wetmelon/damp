@@ -204,6 +204,7 @@ static_assert(takes_exactly<
               kind::Terminal,
               kind::QPIterations,
               kind::IntegerInputs,
+              kind::HoldSteps,
               kind::OperatingPoint, // the point the model was linearized about: r in y's units
               kind::InitialEstimate,
               kind::Require>);
@@ -232,6 +233,7 @@ static_assert(takes_exactly<
               kind::Terminal,
               kind::QPIterations,
               kind::IntegerInputs,
+              kind::HoldSteps,
               kind::InputDelay,
               kind::OutputDelay,
               kind::OperatingPoint,

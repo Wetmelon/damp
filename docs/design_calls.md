@@ -144,6 +144,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `StateLimits` |  | ✓ |
 | `DareCost`, `InvariantSet`, or `TerminalCost` |  | ✓ |
 | `IntegerInputs` |  | ✓ |
+| `HoldSteps` |  | ✓ |
 | `QPIterations` |  | ✓ |
 | `InitialEstimate` | ✓ | ✓ |
 | `OperatingPoint` | ✓ | ✓ |

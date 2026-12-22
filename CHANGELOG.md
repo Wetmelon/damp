@@ -54,6 +54,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::augment(law, terms..., ActuatorLimits{…})` adds a disturbance observer, a repetitive controller, a PR, or a lead-lag to a law's command behind one clamp, and deploys as one `Law` that winds none of its parts up (#432).
 - `reset(x)` on `FirstOrderSection`, `Biquad`, `BiquadCascade`, `LowPass`, and `FirFilter` starts the filter at rest on x, such as a sensor's first reading, with no start-up transient (#434).
 - `design::IntegerInputs{1}` on `design::mpc` makes the listed inputs take integer values, such as a relay or a number of stages beside a valve: each tick searches the integer plans within its `QPIterations`, and the command there is an exact integer inside the limits (#455).
+- `design::HoldSteps{1, 1, 2, 6}` on `design::mpc<10, 4>` holds each planned move for that many periods (move blocking), so a few moves cover a long horizon and the tick solves a small QP (#454).
 
 ### Changed
 
