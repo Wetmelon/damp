@@ -938,6 +938,9 @@ constexpr void ins_update_pose_heading(
  * filter that is wrong and sure of it rejects every good reading, so give the start-up its real uncertainty, and
  * after a run of rejections restart it with `reset(x0, P0)`.
  *
+ * A reading is applied to the state as it is now. For one that arrives late, such as a GNSS fix 50 to 200 ms
+ * after its epoch, run the navigator in a `DelayedInsNavigator`.
+ *
  * The functions under Related functions, `ins_predict` and the `ins_update_*`, are the same steps on an
  * `ErrorStateKalmanFilter<15, T>` and an `InsState` you hold yourself, to add a reading the navigator does
  * not take.

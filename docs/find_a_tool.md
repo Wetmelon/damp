@@ -139,6 +139,7 @@ One table per topic, in the order of the site's sidebar. The page of each design
 | Start an attitude filter at the orientation the sensors read at rest (an initial alignment, a tilt-compensated compass) | `align_orientation(accel, mag)`, then the filter's `set_orientation(*q0)` | [`test_topic_attitude_and_navigation.cpp`](../tests/test_topic_attitude_and_navigation.cpp) |
 | Read the compass heading, roll, pitch, and yaw of an orientation | `heading(q)` and `to_euler()` | [`test_topic_attitude_and_navigation.cpp`](../tests/test_topic_attitude_and_navigation.cpp) |
 | Navigate using IMU, GPS, and heading fixes | `design::ins_eskf` with a `design::InsNoise` → `InsNavigator` | [`ins_navigator/`](../examples/estimation/ins_navigator/) |
+| Navigate with GNSS fixes that arrive late (GPS latency, delayed fusion, PX4's EKF2) | `DelayedInsNavigator` around an `InsNavigator`, and each fix's age | [`test_delayed_ins.cpp`](../tests/test_delayed_ins.cpp) |
 | Dead reckoning: integrate an IMU into a position and a velocity without aiding (strapdown mechanization) | `mechanize_step(x, imu, dt, frame)` on an `InsState`, and `specific_force_at_rest` to simulate an IMU | [`test_ins_mechanization.cpp`](../tests/test_ins_mechanization.cpp) |
 | Turn a GNSS fix into local coordinates | `ned_from_geodetic(fix, origin)` or `enu_from_geodetic` | [`navigation.hpp`](../inc/damp/estimation/navigation.hpp) |
 

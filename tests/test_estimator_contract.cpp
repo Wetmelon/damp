@@ -67,7 +67,6 @@
  * operating point (4), since its joints' rates come from the gyros and not from a model's
  * linearization, no set_gains(res) (5), since it computes its gains on the tick, and it has one
  * store (8).
- *
  * The error-state filters, the ESO, the StateVariableFilter, and the EncoderTracker have no table: 10
  * alone is checked on them here.
  */
@@ -779,11 +778,11 @@ template<typename C, typename T, typename E>
 void check_refused_setters(E& e) {
     ticks<C, T>(e, 5);
     const auto on_filter = [](auto& f) {
-        const auto x = f.state();
-        const auto xe = f.state_estimate();
-        const auto d = f.disturbance_estimate();
-        const T    u = static_cast<T>(ticked_point<C>().u(0));
-        const T    y = static_cast<T>(ticked_point<C>().y(0));
+        const auto   x = f.state();
+        const auto   xe = f.state_estimate();
+        const ColVec d{f.disturbance_estimate()}; // a vector for any number of disturbances
+        const T      u = static_cast<T>(ticked_point<C>().u(0));
+        const T      y = static_cast<T>(ticked_point<C>().y(0));
         f.update(ColVec{runtime_nan<T>()}); // last_status() refused, which a refused setter leaves
         const auto refuse = [&](auto& r) {
             constexpr size_t NX = decltype(x)::rows();
@@ -1504,7 +1503,6 @@ TEST_CASE_TEMPLATE_APPLY(unscented_filter, UnscentedFilters);
 
 TEST_CASE_TEMPLATE_DEFINE("The estimator contract: SerialArmPoseFilter, every combination of options, with and without a stroke", C, arm_pose_filter) { check_arm_contract<C>(); }
 TEST_CASE_TEMPLATE_APPLY(arm_pose_filter, ArmPoseFilters);
-
 TEST_CASE_TEMPLATE("The estimator contract: a refused setter changes nothing on the error-state filters, the ESO, the StateVariableFilter, and the EncoderTracker", T, float, double) {
     const T    nan = runtime_nan<T>();
     const T    inf = runtime_inf<T>();

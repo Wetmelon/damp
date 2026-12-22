@@ -266,7 +266,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("MPC", ["MPC", "PiecewiseAffineLaw", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver"]),
         ("Nonlinear", ["SMCController", "STSMCController", "ExtremumSeekingController", "ActionGovernor"]),
         ("Kalman filters and observers", ["FixedGainObserver", "KalmanFilter", "ExtendedKalmanFilter", "UnscentedKalmanFilter", "LateReadings", "ErrorStateKalmanFilter", "MHE", "ESO", "DOB", "InnovationDOB", "EncoderTracker", "ExactDifferentiator"]),
-        ("Attitude and navigation", ["ComplementaryFilter", "MahonyFilter", "MadgwickFilter", "ESKFOrientationFilter", "InsNavigator"]),
+        ("Attitude and navigation", ["ComplementaryFilter", "MahonyFilter", "MadgwickFilter", "ESKFOrientationFilter", "InsNavigator", "DelayedInsNavigator"]),
         ("First order", ["FirstOrderSection"]),
         ("Biquads and cascades", ["Biquad", "BiquadCascade", "LowPass"]),
         ("FIR and averages", ["FirFilter", "MovingAverage", "MedianFilter", "Delay", "NlmsFilter"]),

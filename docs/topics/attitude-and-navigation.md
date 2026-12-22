@@ -10,6 +10,7 @@ Which to use depends on the IMU and the budget:
 | The same IMU, and one gain to set | [`design::madgwick`](design.madgwick.html), one gain β and no bias |
 | The sensors' noise, or a covariance to report | [`design::eskf_imu`](design.eskf_imu.html) (6-axis) or [`design::eskf_marg`](design.eskf_marg.html) (9-axis), an error-state Kalman filter of the orientation and the gyroscope's bias |
 | A position and a velocity to find too | [`design::ins_eskf`](design.ins_eskf.html), a 15-state filter that integrates the IMU and corrects with GNSS positions, velocities, headings, or poses as they arrive |
+| The same, with GNSS fixes that arrive 50 to 200 ms late | [`DelayedInsNavigator`](runtime.DelayedInsNavigator.html), which applies each one at the time it was taken |
 
 Mahony and Madgwick cost a few vector operations a step. `ESKFOrientationFilter`, which runs both `eskf` designs, propagates a 6×6 covariance each step and can skip the accelerometer's readings under acceleration.
 
