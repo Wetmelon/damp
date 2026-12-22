@@ -97,7 +97,7 @@ constexpr StateScaling<NX, NU, NY, T, NW, NV> balance_states(const StateSpace<NX
     }
     damp::array<int, NX + 1>            e{};
     StateScaling<NX, NU, NY, T, NW, NV> out{.sys = sys};
-    if (!mat::detail::balance_block(mag, e)) {
+    if (!mat::detail::balance_block(mag, e, mat::detail::BalanceFor::matrix_result)) {
         return out; // a non-finite entry: leave the model unscaled
     }
     //! A common shift leaves D⁻¹AD unchanged; shifting the I/O index to 0 makes it a pure state scaling.

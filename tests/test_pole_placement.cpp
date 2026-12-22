@@ -452,11 +452,16 @@ TEST_SUITE("pole_placement") {
 
         // One slow mode beside two fast ones: the gain it needs is below the last digit of theirs. The loop
         // left it at −1 where −2 was the slowest asked, and put the others at −4 ± j.
-        const T          fast = damp::is_same_v<T, double> ? static_cast<T>(3e5) : static_cast<T>(3e4);
-        const StateSpace stiff{.A = Matrix<3, 3, T>::diagonal({T{-1}, -fast, T{-3} * fast}), .B = Matrix<3, 1, T>{{T{1}}, {T{1}}, {T{1}}}, .C = Matrix<3, 3, T>::identity()};
-        const auto       slow = design::state_feedback(stiff, design::Poles{-2.0, -3.0, -4.0});
+        const auto stiff = [](T fast) {
+            return StateSpace{.A = Matrix<3, 3, T>::diagonal({T{-1}, -fast, T{-3} * fast}), .B = Matrix<3, 1, T>{{T{1}}, {T{1}}, {T{1}}}, .C = Matrix<3, 3, T>::identity()};
+        };
+        constexpr bool kDouble = damp::is_same_v<T, double>;
+        const auto     slow = design::state_feedback(stiff(static_cast<T>(kDouble ? 1e9 : 3e4)), design::Poles{-2.0, -3.0, -4.0});
         CHECK(slow.status == design::DesignStatus::not_placeable);
         CHECK(slow.K.norm() == T{0});
+
+        // Less stiff, the gain holds the loop to the request, within 10⁻⁴ in double (#670).
+        CHECK(design::state_feedback(stiff(static_cast<T>(kDouble ? 3e5 : 1e2)), design::Poles{-2.0, -3.0, -4.0}).success);
     }
 
     TEST_CASE_TEMPLATE("a sound loop is placed though A - B K does not hold its poles (#639)", T, float, double) {

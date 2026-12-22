@@ -1085,6 +1085,112 @@ TEST_SUITE("compute_eigenvalues at any scale") {
     }
 }
 
+TEST_SUITE("compute_eigenvalues on a companion matrix of slow or fast poles (#670)") {
+    // The poles below times w = 2^k, in a companion matrix: every entry is exact, and so is each
+    // eigenvalue w·p. Its entries run from 1 to w^N, and balancing takes that out: κ(D) = w^(N−1), far
+    // past the square of what the norm falls by, so a balance kept only where that pays was dropped,
+    // and the eigenvalues came out with an error of ε·‖A‖ and a condition of w^(1−N).
+    constexpr double kPairs[4][2] = {{-1.0, 1.0}, {-0.125, 1.0}, {-0.5, 1.5}, {-2.0, 0.5}};
+    constexpr double kReal = -3.0;
+
+    /** 2^overall times the companion matrix of the first N poles at rate 2^k, in T; false where an entry leaves T's range. */
+    template<size_t N, typename T>
+    bool companion(int k, int overall, bool column, Matrix<N, N, T>& A) {
+        damp::array<double, N + 1> p{1.0};
+        const auto                 times = [&p](double b, double c) { // p·(s² + b·s + c)
+            for (size_t i = N + 1; i-- > 0;) {
+                p[i] += (i >= 1 ? b * p[i - 1] : 0.0) + (i >= 2 ? c * p[i - 2] : 0.0);
+            }
+        };
+        for (size_t i = 0; i < N / 2; ++i) {
+            times(-2.0 * kPairs[i][0], (kPairs[i][0] * kPairs[i][0]) + (kPairs[i][1] * kPairs[i][1]));
+        }
+        if (N % 2 == 1) {
+            times(-kReal, 0.0);
+        }
+        A = Matrix<N, N, T>{};
+        bool inside = true;
+        for (size_t j = 0; j < N; ++j) {
+            const double c = std::ldexp(-p[j + 1], (k * static_cast<int>(j + 1)) + overall);
+            inside = inside && std::fabs(c) <= static_cast<double>(std::numeric_limits<T>::max()) && std::fabs(c) >= static_cast<double>(std::numeric_limits<T>::min());
+            if (!inside) {
+                return false;
+            }
+            (column ? A(j, 0) : A(0, j)) = static_cast<T>(c);
+            if (j > 0) {
+                (column ? A(j - 1, j) : A(j, j - 1)) = static_cast<T>(std::ldexp(1.0, overall));
+            }
+        }
+        return true;
+    }
+
+    template<size_t N, typename T>
+    void check(int k, int overall) {
+        const double w = std::ldexp(1.0, k + overall);
+        for (const bool column : {false, true}) {
+            Matrix<N, N, T> A{};
+            if (!companion(k, overall, column, A)) {
+                continue;
+            }
+            CAPTURE(N);
+            CAPTURE(k);
+            CAPTURE(overall);
+            const auto r = compute_eigenvalues(A);
+            REQUIRE(r.success);
+            const double tol = 1000.0 * static_cast<double>(eps<T>());
+            for (size_t i = 0; i < N / 2; ++i) {
+                CHECK(nearest_relative(r, std::complex<double>(kPairs[i][0], kPairs[i][1]), w) <= tol);
+                CHECK(nearest_relative(r, std::complex<double>(kPairs[i][0], -kPairs[i][1]), w) <= tol);
+            }
+            if (N % 2 == 1) {
+                CHECK(nearest_relative(r, std::complex<double>(kReal, 0.0), w) <= tol);
+            }
+        }
+    }
+
+    TEST_CASE_TEMPLATE("orders 3 to 8, from 1e-6 to 1e6 rad/s", T, float, double) {
+        for (int k = -20; k <= 20; ++k) {
+            check<3, T>(k, 0);
+            check<4, T>(k, 0);
+            check<5, T>(k, 0);
+            check<6, T>(k, 0);
+            check<7, T>(k, 0);
+            check<8, T>(k, 0);
+        }
+    }
+
+    // The norms of a row and a column near the ends of the range summed past it, or fell below the guard
+    // of the balance, which then stopped.
+    TEST_CASE("float, up to the ends of the range") {
+        for (int overall = -120; overall <= 127; ++overall) {
+            check<4, float>(-3, overall);
+            check<4, float>(5, overall);
+            check<6, float>(8, overall);
+            check<6, float>(-8, overall);
+        }
+    }
+
+    // The matrix of the issue, its poles from the characteristic polynomial in 113 bits: the slowest pair is
+    // unstable by 6·10⁻⁹, and came out stable by 1.1·10⁻⁶.
+    TEST_CASE("the sign of a real part of 6e-9 in double") {
+        const float  a[6] = {-0.00180638547f, -3.14350473e-06f, -3.36125505e-09f, -2.742147e-12f, -1.48156502e-15f, -7.18632854e-19f};
+        Matrix<6, 6> A{};
+        for (size_t j = 0; j < 6; ++j) {
+            A(0, j) = static_cast<double>(a[j]);
+            if (j > 0) {
+                A(j, j - 1) = 1.0;
+            }
+        }
+        const auto r = compute_eigenvalues(A);
+        REQUIRE(r.success);
+        double rightmost = r.values[0].real();
+        for (const auto& v : r.values) {
+            rightmost = std::fmax(rightmost, v.real());
+        }
+        CHECK(std::fabs(rightmost - 6.008561167e-9) <= 1e-15);
+    }
+}
+
 TEST_SUITE("symmetric_eigen") {
     /** ‖VᴴV − I‖_F and ‖V·diag(λ)·Vᴴ − A‖_F/‖A‖_F, formed in the matrix's own scalar. */
     template<size_t N, typename T>

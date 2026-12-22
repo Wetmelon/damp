@@ -825,9 +825,9 @@ template<size_t NX, size_t NU, typename T>
  *   (cost_misses_motion_at()), tested at the boundary's nearest point.
  *
  * compute_eigenvalues balances the closed loop, so the poles are computed to a relative
- * accuracy independent of the states' units; the PBH tests run on pairs scaled by the same D.
- * Where compute_eigenvalues isolates a pole by a permutation that pole is exact, and its
- * scaling of the rest agrees with D whenever nothing is isolated.
+ * accuracy independent of the states' units. Where it isolates a pole by a permutation that pole is
+ * exact, and its scaling of the rest is D whenever nothing is isolated. The PBH tests run on pairs
+ * balanced by stability::detail::balanced_pair, which keeps a scaling only where it pays.
  *
  * @param ev The eigenvalues of @p Acl, which the solve computes once, for this test and for its
  *           result's poles

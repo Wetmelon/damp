@@ -59,7 +59,7 @@ enum class TimeDomain : uint8_t {
 /** @brief ‖D⁻¹·A_cl·D‖_F, D the scaling of mat::detail::balance_exponents: the scale of the roundoff of A_cl's poles, in no unit of the states'. */
 template<size_t NX, typename T>
 [[nodiscard]] constexpr T balanced_norm(const Matrix<NX, NX, T>& Acl) {
-    return mat::detail::balanced(Acl, mat::detail::balance_exponents(Acl)).norm();
+    return mat::detail::balanced(Acl, mat::detail::balance_exponents(Acl, mat::detail::BalanceFor::eigenvalues)).norm();
 }
 
 /**
@@ -447,10 +447,11 @@ template<size_t NX, size_t NU, typename T>
  * @brief PBH test at one eigenvalue of a balanced pair: true when rank([λI − A, B]) < n
  *        (λ is uncontrollable).
  *
- * @p lambda must come from mat::compute_eigenvalues (which balances the same way, except
- * that an eigenvalue a permutation isolates is exact): a diagonal similarity does not move an
- * eigenvalue, but it does rescale the roundoff in a computed one, and that roundoff is what
- * the rank tolerance has to absorb.
+ * @p lambda must come from mat::compute_eigenvalues, which balances A too: a diagonal similarity
+ * does not move an eigenvalue, but it does rescale the roundoff in a computed one, and that roundoff
+ * is what the rank tolerance has to absorb. It balances for the eigenvalues
+ * (mat::detail::BalanceFor). The pair keeps a scaling only where it pays, so that an entry of A that
+ * is only roundoff is not scaled up into a coupling, and a mode called controllable for it.
  *
  * The rank tolerance is relative to the largest singular value, so the test matrix is
  * conditioned first, by operations that do not change its rank. Balancing (a delay state
