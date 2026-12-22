@@ -42,40 +42,15 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/active_set.hpp"
+#include "damp/controllers/detail/branch_and_bound.hpp"
 #include "damp/controllers/detail/interior_point.hpp"
 #include "damp/controllers/qp_solvers.hpp" // IWYU pragma: export
 #include "damp/design/qp_types.hpp"        // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/toolbox/bounds.hpp"
 
 namespace damp::design {
-
-/** @brief Branch and bound's rounding, beside the solves it calls. */
-namespace detail {
-
-/**
- * @brief constexpr floor for branch-and-bound bounds. A value at or past 1/ε in magnitude is
- *        already an integer and is returned as is, as is a NaN: the long long cast never sees them.
- */
-template<typename T>
-[[nodiscard]] constexpr T floor_scalar(T v) {
-    if (!damp::isfinite(v) || !(damp::abs(v) < T{1} / eps<T>())) {
-        return v;
-    }
-    T fl = static_cast<T>(static_cast<long long>(v));
-    if (fl > v) {
-        fl -= T{1};
-    }
-    return fl;
-}
-
-/** @brief constexpr round-to-nearest for integrality checks */
-template<typename T>
-[[nodiscard]] constexpr T round_scalar(T v) {
-    return floor_scalar(v + static_cast<T>(0.5));
-}
-
-} // namespace detail
 
 /**
  * @brief Solves a quadratic program under inequality constraints.
@@ -173,9 +148,8 @@ constexpr QPResult<NV, NI, T> solve_qp(
  *   \min_x\; \tfrac{1}{2} x^\top H x + f^\top x \quad \text{s.t.} \quad
  *   A x \le b,\quad A_{eq}\, x = b_{eq}.
  * @f]
- * The result has `NI + 2·NE` rows: each equality is written as two inequalities, after the `NI` of
- * `A`. The multiplier of equality `e` is `lambda(NI + e) − lambda(NI + NE + e)`, and may have either
- * sign.
+ * The result has `NI + 2·NE` multipliers: after the `NI` of `A`, one for each side of each equality. The
+ * multiplier of equality `e` is `lambda(NI + e) − lambda(NI + NE + e)`, and may have either sign.
  *
  * @note Compare with MATLAB®'s `quadprog(H, f, A, b, Aeq, beq)`.
  *
@@ -186,15 +160,16 @@ constexpr QPResult<NV, NI, T> solve_qp(
  * @param Aeq             Equality constraint matrix (NE × NV).
  * @param beq             Values of the equalities (NE), finite.
  * @param max_iterations  Largest number of changes to the active set (default 10·(NV + NI + 2·NE)).
- * @return Solution (@ref QPResult) with a multiplier for each of the NI + 2·NE rows.
+ * @return Solution (@ref QPResult) with a multiplier for each of the NI rows and the 2·NE sides of the equalities.
  *
  * @par Errors
  * - `QPStatus::Infeasible`: also when the equalities contradict one another.
  *
  * @par Algorithm
- * With equalities, each one becomes the pair @f$ a^\top x \le b @f$ and @f$ -a^\top x \le -b @f$, and
- * the same method solves the larger problem. The two cannot both be violated, so at most one of a pair
- * is active, and the multiplier changes sign when the other becomes the active one.
+ * With equalities, each one is a row with two equal limits, @f$ b \le a^\top x \le b @f$, and the same
+ * method solves the larger problem. The two sides cannot both be violated, so at most one is active, and
+ * the multiplier changes sign when the other becomes the active one. An equality that the others imply
+ * stays out of the active set.
  */
 template<size_t NV, size_t NI, size_t NE, typename T = double>
     requires damp::is_floating_point_v<T>
@@ -207,25 +182,25 @@ constexpr QPResult<NV, NI + (2 * NE), T> solve_qp(
     const ColVec<NE, T>&     beq,
     size_t                   max_iterations = 10 * (NV + NI + (2 * NE))
 ) {
-    // ponytail: paired-row encoding, no native equality phase; a dedicated never-drop equality pass would
-    // save a few iterations if it ever matters.
-    Matrix<NI + (2 * NE), NV, T> A_ext{};
-    ColVec<NI + (2 * NE), T>     b_ext{};
-    for (size_t i = 0; i < NI; ++i) {
+    constexpr size_t        NR = NI + NE;
+    TwoSidedRows<NV, NR, T> rows{};
+    Bounds<NR, T>           bounds{};
+    for (size_t i = 0; i < NR; ++i) {
         for (size_t v = 0; v < NV; ++v) {
-            A_ext(i, v) = A(i, v);
+            rows.A(i, v) = (i < NI) ? A(i, v) : Aeq(i - NI, v);
         }
-        b_ext(i) = b(i);
-    }
-    for (size_t e = 0; e < NE; ++e) {
-        for (size_t v = 0; v < NV; ++v) {
-            A_ext(NI + e, v) = Aeq(e, v);
-            A_ext(NI + NE + e, v) = -Aeq(e, v);
+        bounds.upper(i) = (i < NI) ? b(i) : beq(i - NI);
+        if (i >= NI) {
+            bounds.lower(i) = beq(i - NI);
         }
-        b_ext(NI + e) = beq(e);
-        b_ext(NI + NE + e) = -beq(e);
     }
-    return solve_qp(H, f, A_ext, b_ext, max_iterations);
+    auto result = detail::cold_active_set(H, f, detail::two_sided(rows, bounds), max_iterations);
+    for (size_t a = 0; a < result.active; ++a) {
+        if (result.rows[a] >= NR) {
+            result.rows[a] -= NI; // the lower side of an equality, NR + NI + e: only equalities have one
+        }
+    }
+    return result.template dense<NI + (2 * NE)>();
 }
 
 /**
@@ -388,8 +363,8 @@ constexpr QPResult<NV, NI, T> solve_qp_interior_point(
  *   \min_x\; \tfrac{1}{2} x^\top H x + f^\top x \quad \text{s.t.} \quad A x \le b,\quad
  *   x_i \in \mathbb{Z} \;\text{ for each marked } i.
  * @f]
- * Each step of the search solves the problem without the integer condition (a relaxation) with
- * `design::solve_qp`, so it costs many times a plain QP. `iterations` is the number of relaxations
+ * Each step of the search solves the problem without the integer condition (a relaxation) by the
+ * method of `design::solve_qp`, so it costs many times a plain QP. `iterations` is the number of relaxations
  * solved.
  *
  * The search may stop early, at `max_nodes` relaxations or when its stack of `MaxNodes` is full. It
@@ -440,6 +415,10 @@ constexpr QPResult<NV, NI, T> solve_qp_interior_point(
  * most fractional marked variable is split into two nodes, one at or below the integer under it and
  * one at or above the integer over it, the nearer explored first.
  *
+ * H is factored once. A relaxation starts from the active set of the one it was split from, whose
+ * solution is still optimal but for the new limit, so it takes a few changes of the active set, not one
+ * for each constraint that binds.
+ *
  * @see design::solve_qp()
  * @see "Nonlinear and Mixed-Integer Optimization" (Floudas, 1995), ch. 5: branch and bound
  * @see "Control of systems integrating logic, dynamics, and constraints" (Bemporad & Morari, 1999),
@@ -456,182 +435,14 @@ constexpr QPResult<NV, NI, T> solve_miqp(
     size_t                       max_nodes = 16 * NV,
     T                            integer_tol = static_cast<T>(1.0e-6)
 ) {
-    constexpr T      big = unbounded_bound<T>();
-    constexpr size_t NIE = NI + (2 * NV); // relaxation rows: original + integer box bounds
-    // Integral within integer_tol plus the roundoff of the value (a float relaxation on a bound
-    // is off by its ulp). The cap keeps a half-integer fractional at any magnitude.
-    constexpr T roundoff = static_cast<T>(8 * (NV + 1)) * eps<T>();
-    const auto  fraction = [&](T value) {
-        const T frac = damp::abs(value - detail::round_scalar(value));
-        return (frac > integer_tol + damp::min(roundoff * damp::abs(value), T{0.25})) ? frac : T{0};
-    };
-
-    QPResult<NV, NI, T> result{};
-    if (!damp::isfinite(integer_tol)) {
-        result.status = QPStatus::NonFinite; // a NaN tolerance could read every relaxation as integral
+    const auto factor = detail::factor_hessian(H);
+    if (!factor) {
+        QPResult<NV, NI, T> result{};
+        result.status = detail::factor_failure(H);
         return result;
     }
-
-    //! The search runs about x₀, the root relaxation rounded on the integer variables: each
-    //! relaxation then sees an integer bound at the scale of its offset from x₀ rather than of x.
-    //! In float a bound at 1e4 lies inside the active-set solver's slack tolerance ((NV+1)·64·ε of
-    //! the row's magnitude) and would never bind.
-    const auto root = solve_qp(H, f, A, b);
-    if (root.status == QPStatus::NonFinite || root.status == QPStatus::Infeasible || root.status == QPStatus::NotPositiveDefinite) {
-        result.status = root.status;
-        result.iterations = 1;
-        return result;
-    }
-    ColVec<NV, T> x0{};
-    bool          integral = root.success;
-    for (size_t v = 0; v < NV; ++v) {
-        if (is_integer[v] && root.success) {
-            x0(v) = detail::round_scalar(root.x(v));
-            integral = integral && !(fraction(root.x(v)) > T{0});
-        }
-    }
-    if (integral) {
-        QPResult<NV, NI, T> out = root;
-        out.iterations = 1; // the root relaxation is integral
-        return out;
-    }
-    const ColVec<NV, T> fs{f + (H * x0)};
-    ColVec<NI, T>       bs{};
-    for (size_t i = 0; i < NI; ++i) {
-        T ax = T{0};
-        for (size_t v = 0; v < NV; ++v) {
-            ax += A(i, v) * x0(v);
-        }
-        bs(i) = (b(i) >= big / T{4}) ? b(i) : (b(i) - ax);
-    }
-    result.iterations = 1;
-
-    // Extended constraint matrix: [A; I; −I]. Bound rows are sentinel-disabled
-    // until branching tightens them.
-    Matrix<NIE, NV, T> A_ext{};
-    for (size_t i = 0; i < NI; ++i) {
-        for (size_t v = 0; v < NV; ++v) {
-            A_ext(i, v) = A(i, v);
-        }
-    }
-    for (size_t v = 0; v < NV; ++v) {
-        A_ext(NI + v, v) = T{1};
-        A_ext(NI + NV + v, v) = T{-1};
-    }
-
-    struct Node {
-        ColVec<NV, T> lb{};
-        ColVec<NV, T> ub{};
-    };
-    damp::array<Node, MaxNodes> stack{};
-    for (size_t v = 0; v < NV; ++v) {
-        stack[0].lb(v) = -big;
-        stack[0].ub(v) = big;
-    }
-    size_t depth = 1;
-
-    T    best_obj = big;
-    bool truncated = false;
-
-    while (depth > 0 && result.iterations < max_nodes) {
-        const Node node = stack[--depth];
-
-        ColVec<NIE, T> b_ext{};
-        for (size_t i = 0; i < NI; ++i) {
-            b_ext(i) = bs(i);
-        }
-        for (size_t v = 0; v < NV; ++v) {
-            b_ext(NI + v) = node.ub(v);
-            b_ext(NI + NV + v) = (node.lb(v) <= -big / T{4}) ? big : -node.lb(v);
-        }
-
-        const auto relaxed = solve_qp(H, fs, A_ext, b_ext);
-        ++result.iterations;
-        if (relaxed.status == QPStatus::NonFinite) {
-            const size_t solved = result.iterations;
-            result = QPResult<NV, NI, T>{};
-            result.iterations = solved;
-            result.status = QPStatus::NonFinite;
-            return result;
-        }
-        if (!relaxed.success) {
-            // Only a proven-infeasible relaxation prunes soundly; a budget or
-            // degeneracy stop leaves the subtree unexplored, so the result can no
-            // longer claim optimality (or infeasibility).
-            truncated = truncated || (relaxed.status != QPStatus::Infeasible);
-            continue;
-        }
-        if (relaxed.objective >= best_obj) {
-            continue; // bound — cannot beat the incumbent
-        }
-
-        // Most fractional integer variable (offsets from the integral x₀ keep integrality).
-        size_t branch_var = NV;
-        T      worst_frac = T{0};
-        for (size_t v = 0; v < NV; ++v) {
-            if (!is_integer[v]) {
-                continue;
-            }
-            const T frac = fraction(relaxed.x(v));
-            if (frac > worst_frac) {
-                worst_frac = frac;
-                branch_var = v;
-            }
-        }
-
-        if (branch_var == NV) {
-            // Integer feasible: new incumbent.
-            best_obj = relaxed.objective;
-            result.x = relaxed.x;
-            for (size_t i = 0; i < NI; ++i) {
-                result.lambda(i) = relaxed.lambda(i);
-            }
-            result.objective = relaxed.objective;
-            result.success = true;
-            continue;
-        }
-
-        if (depth + 2 > MaxNodes) {
-            truncated = true;
-            continue;
-        }
-        const T value = relaxed.x(branch_var);
-        const T fl = detail::floor_scalar(value);
-        // Down child (x ≤ floor) and up child (x ≥ ceil); explore the nearer first.
-        Node down = node;
-        down.ub(branch_var) = fl;
-        Node up = node;
-        up.lb(branch_var) = fl + T{1};
-        if (value - fl < static_cast<T>(0.5)) {
-            stack[depth++] = up;
-            stack[depth++] = down; // popped first
-        } else {
-            stack[depth++] = down;
-            stack[depth++] = up;
-        }
-    }
-
-    truncated = truncated || (depth > 0);
-    if (result.success) {
-        // Anytime: the incumbent is a valid integer-feasible point even when
-        // the search was truncated (it just may not be proven optimal).
-        result.status = truncated ? QPStatus::MaxIterations : QPStatus::Success;
-        result.x = result.x + x0; // back from the offsets
-        T obj = T{0};
-        for (size_t r = 0; r < NV; ++r) {
-            T hx = T{0};
-            for (size_t c = 0; c < NV; ++c) {
-                hx += H(r, c) * result.x(c);
-            }
-            obj += result.x(r) * ((static_cast<T>(0.5) * hx) + f(r));
-        }
-        result.objective = obj;
-    } else if (truncated) {
-        result.status = QPStatus::MaxIterations; // budget ran out before any integer point was found
-    } else {
-        result.status = QPStatus::Infeasible;
-    }
-    return result;
+    const Bounds<NI, T> bounds{.upper = b};
+    return detail::branch_and_bound<MaxNodes>(*factor, H, f, TwoSidedRows<NV, NI, T>{.A = A}, bounds, is_integer, max_nodes, integer_tol).template dense<NI>();
 }
 
 } // namespace damp::design

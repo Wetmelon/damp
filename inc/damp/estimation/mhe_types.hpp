@@ -227,7 +227,6 @@ template<typename Deployed>
 /** @brief The window's factor and its Hessian, under the designs' own detail: design::mhe forms them and its result holds them. */
 namespace design::detail {
 
-using ::damp::detail::factor_hessian;
 using ::damp::detail::mhe_factor_holds;
 using ::damp::detail::mhe_hessian;
 using ::damp::detail::mhe_readings_weight;

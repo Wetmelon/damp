@@ -633,6 +633,32 @@ TEST_CASE("inconsistent equalities are reported infeasible") {
     CHECK(res.status == QPStatus::Infeasible);
 }
 
+TEST_CASE_TEMPLATE("equalities that repeat or imply one another are met, their multipliers on the sides that bind (#486)", T, float, double) {
+    // min 1/2||x||² − x₁ − 2x₂ with x₁ + x₂ + x₃ = 1 twice, x₁ − x₂ = 0.5, and the sum of the two, 2x₁ + x₃ = 1.5.
+    const auto            H = Matrix<3, 3, T>::identity();
+    const ColVec<3, T>    f{T{-1}, T{-2}, T{0}};
+    const Matrix<1, 3, T> A{{T{0}, T{0}, T{1}}};
+    const ColVec<1, T>    b{unbounded_bound<T>()};
+    const Matrix<4, 3, T> Aeq{{T{1}, T{1}, T{1}}, {T{1}, T{1}, T{1}}, {T{1}, T{-1}, T{0}}, {T{2}, T{0}, T{1}}};
+    const ColVec<4, T>    beq{T{1}, T{1}, static_cast<T>(0.5), static_cast<T>(1.5)};
+    const auto            res = design::solve_qp(H, f, A, b, Aeq, beq);
+    REQUIRE(res.status == QPStatus::Success);
+    const ColVec<4, T> met{(Aeq * res.x) - beq};
+    CHECK(mat::all_of(met, [](T miss) { return damp::abs(miss) <= T{16} * eps<T>(); }));
+
+    // Stationarity, H·x + f + Aeqᵀ(λ⁺ − λ⁻) = 0, with one side of an equality at most.
+    ColVec<4, T> lam{};
+    for (size_t e = 0; e < 4; ++e) {
+        CHECK(damp::min(res.lambda(1 + e), res.lambda(5 + e)) == T{0});
+        lam(e) = res.lambda(1 + e) - res.lambda(5 + e);
+    }
+    const ColVec<3, T> gradient{(H * res.x) + f + (Aeq.transpose() * lam)};
+    CHECK(mat::all_of(gradient, [](T g) { return damp::abs(g) <= T{64} * eps<T>(); }));
+
+    // The same rows with a sum that does not agree have no solution.
+    CHECK(design::solve_qp(H, f, A, b, Aeq, ColVec<4, T>{T{1}, T{1}, static_cast<T>(0.5), T{2}}).status == QPStatus::Infeasible);
+}
+
 TEST_CASE("equality-constrained solve_qp is constexpr") {
     constexpr auto res = [] {
         constexpr auto      H = Matrix<2, 2>::identity();
