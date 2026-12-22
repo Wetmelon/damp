@@ -231,7 +231,7 @@ TEST_SUITE("Cascade and SwitchedController") {
         static constexpr auto kFree = design::pid(design::Parallel{.Kp = 1.0, .Ki = 0.5}, 0.01);
         using Boxed = Law<kBoxed, double>::Tunable;
         using Free = Law<kFree, double>::Tunable; // no limit in the design, so no place for one
-        const SwitchedLimits<double> tighter{.actuator = {.lower = {-1.0}, .upper = {1.0}}};
+        const design::CommandLimits<double> tighter{.actuator = {.lower = {-1.0}, .upper = {1.0}}};
 
         SwitchedController<Boxed, Free, Boxed, double> mixed{};
         CHECK_FALSE(mixed.set_limits(tighter));

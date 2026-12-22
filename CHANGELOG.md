@@ -45,6 +45,7 @@ and [known limitations](docs/known_limitations.md)).
 - `examples/control/signal_chain/` runs the blocks around a law: ADC counts to units with wire-break detection, a low-pass, a PI with its slew limit, and a valve's dead zone (#371).
 - An LQ law or an MPC with an `InputDelay` also takes `x_ref` on its whole delayed model, the plant's states and then the delay states, as `StateFeedforward` and `OutputInverse` give it, and follows a moving trajectory exactly where the plant's states alone leave an error in a transient (#235).
 - `design::MeasurementFilter{kLpf}` on `design::pid` puts the filter on the reading in the loop: `SIMC` and `AMIGO` take its lag as dead time, `LoopShape` and a `Require` the filter itself, and `design::loop_margins` measures any law on the output with it (#370).
+- `set_gains(res)` installs a redesign on `PRController`, `LeadLagController`, `SMCController`, `STSMCController`, `ExtremumSeekingController`, and `RepetitiveController`, as on a PID: the limits and the memory stay, and a failed design, another sample period, or other harmonics is refused with nothing changed (#558).
 
 ### Changed
 
@@ -60,6 +61,7 @@ and [known limitations](docs/known_limitations.md)).
 - **Breaking:** `SisoLaw` asks a law for `last_status()`, so a law of your own needs one to be a `SmithPredictor`'s primary, and `ADRC` cannot be one until it has it (#585).
 - `PIDController`'s `track(u, r, y, dt)` with a `dt` that is not finite and positive no longer records `u`: the tick is refused, as `step(r, y, dt)` is (#585).
 - `UpdateStatus` has its own header, `damp/estimation/update_status.hpp`; `control.hpp` and the headers that had it still bring it in (#512).
+- **Breaking:** `design::CommandLimits` holds the limits on a command and its move, for `SMCController`, `STSMCController`, `LeadLagController`, and `SwitchedController`: it replaces `SMCLimits`, `STSMCLimits`, `LeadLagLimits`, and `SwitchedLimits`. The limits of a DOB, an observer, an RLS, a relay test, an LQ law, and a frequency tracker say whether they are boxes with `valid()` too, as the others do (#591).
 
 ### Fixed
 

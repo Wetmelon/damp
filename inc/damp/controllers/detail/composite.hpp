@@ -166,42 +166,19 @@ struct composite_family : gain_set_family {
     }
 };
 
-/** @brief A part whose set_gains takes a redesign of type @p D whole (an LQ law, an observer, a filter, a composite), or that has none to take. */
+/** @brief A part whose set_gains takes a redesign of type @p D, as every family's does but a Smith predictor's, or that has none to take. */
 template<typename P, typename D>
 concept takes_design = damp::is_same_v<P, NoPart> || requires(P& law, const D& design) { law.set_gains(design); };
 
-/**
- * @brief A part whose set_gains takes the gains of a redesign of type @p D, its coefficients formed
- *        at the period it runs at: it reports that period, to compare with the redesign's, where
- *        the design has one
- */
-template<typename P, typename D, typename T>
-concept takes_design_gains = requires(P& law, const D& design) { law.set_gains(design.template as<T>().gains); }
-                          && (!requires(const D& design) { design.Ts; } || requires(const P& law) { law.sample_time(); });
-
-/** @brief A part a redesign of type @p D retunes. */
-template<typename P, typename D, typename T>
-concept retuned_by = takes_design<P, D> || takes_design_gains<P, D, T>;
-
-/** @brief Install the gains of @p design in the part @p law as its family does: false, nothing changed, for a design that failed, one the law refuses, or one at another period than a law that keeps its own. */
-template<typename T, typename P, typename D>
-    requires retuned_by<P, D, T>
+/** @brief Install the redesign @p design in the part @p law, as its set_gains(res) does: false, nothing changed, for a design that failed or one the law refuses. */
+template<typename P, typename D>
+    requires takes_design<P, D>
 [[nodiscard]] constexpr bool retune_part(P& law, const D& design) {
-    if (!design.success) {
-        return false;
-    }
     if constexpr (damp::is_same_v<P, NoPart>) {
-        return true;
-    } else if constexpr (takes_design<P, D>) {
-        return law.set_gains(design);
+        static_cast<void>(law);
+        return design.success;
     } else {
-        const auto redesign = damp::as<T>(design);
-        if constexpr (requires { redesign.Ts; }) {
-            if (redesign.Ts != law.sample_time()) {
-                return false;
-            }
-        }
-        return law.set_gains(redesign.gains);
+        return law.set_gains(design);
     }
 }
 
@@ -334,23 +311,21 @@ public:
     }
 
     /**
-     * @brief Install a redesign of the composite: every part's gains as its family's set_gains takes
-     *        them, and the operator's data, or nothing
+     * @brief Install a redesign of the composite: each part's design, as the part's set_gains(res)
+     *        takes it, and the operator's data, or nothing
      *
-     * A part whose set_gains takes its whole design (an LQ law, an observer, a filter, a composite)
-     * gets it; any other gets its gains, at the period it runs at. The limits (set_limits) and the
-     * memory stay, as on each part's set_gains.
+     * The limits (set_limits) and the memory stay, as on each part's set_gains(res).
      *
      * Refused (false, nothing changed) for a failed design, one that a part refuses (on a
      * `constexpr` design's ::Tunable, one that needs a term or a nonzero its design left out), or
-     * one at another period for a part that keeps its own. Every part is set on a copy first, which
+     * one at another period than a part's own. Every part is set on a copy first, which
      * replaces this one's once all of them took, so the call needs the parts' size in stack. Absent on a
-     * `constexpr` design's Law, and where a part has no set_gains (a repetitive or a Smith
-     * predictor's: retune through the part).
+     * `constexpr` design's Law, and where a part has no set_gains (a Smith predictor:
+     * retune through the part).
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<composite_result R>
-        requires(kHeld && R::parts == N && (retuned_by<Part<I>, part_design_t<R, I>, T> && ...))
+        requires(kHeld && R::parts == N && (takes_design<Part<I>, part_design_t<R, I>> && ...))
     [[nodiscard]] constexpr bool set_gains(const R& result) {
         if (!result.success) {
             return false;
@@ -426,7 +401,7 @@ private:
     template<size_t J, typename R>
     [[nodiscard]] constexpr bool retune(const R& result) {
         auto&& law = part<J>();
-        return detail::retune_part<T>(law, result.template part<J>());
+        return detail::retune_part(law, result.template part<J>());
     }
 
     /** @brief Store the operator's data from @p result: false, nothing changed, where they leave their domain in T. */

@@ -116,6 +116,9 @@ template<size_t NP, typename T = double>
 struct RLSLimits {
     Bounds<NP, T> parameters{}; ///< Projection box applied to θ after each update (from ParameterLimits; unbounded by default)
 
+    /** @brief Whether the limit is a box: its ends finite, the lower at most the upper. */
+    [[nodiscard]] constexpr bool valid() const { return parameters.valid(); }
+
     /** @brief Returns the limits in another scalar (an unbounded end stays one). */
     template<typename U>
     [[nodiscard]] constexpr RLSLimits<NP, U> as() const {

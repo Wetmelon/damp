@@ -369,7 +369,7 @@ No design can check the kind of a number given to it.
 - A `constexpr` design's `Law` reads its limits and has no `set_limits`: they are constants of the type, as its gains are.
   - The concepts are `ReadsLimits` and `HoldsLimits`.
   - An MPC's `Law` keeps its QP data, and so its limits, in members.
-- Laws whose gains a user retunes take them with `gains()` and `set_gains(g)`.
+- Laws whose gains a user retunes take them with `gains()` and `set_gains(g)`, and another design at the same sample period with `set_gains(res)`, which keeps the limits and the memory.
 - A value that another estimator moves at run time, or that is model data and not a gain, has a named setter of its own, which refuses as `set_gains` does:
   - `PRController::set_frequency(w0)` moves the resonance alone, to a PLL's frequency for example, and `gains()` reads it back;
   - `ESKFOrientationFilter::set_measurement_noise(R)`, `set_accel_gate(gate)`, and `set_covariance(P)` replace a reading's noise, its gate, and the error covariance. A covariance that is not one leaves the filter not `valid()`.
@@ -384,7 +384,7 @@ A law's limits struct starts with `actuator`, and a design result holds the same
 | --- | --- |
 | `StateFeedbackLimits`, `MPCLimits` | `actuator`, then `actuator_rate`, …, `disturbance` (from `DisturbanceLimits`) |
 | `design::PIDLimits` | `actuator`, `actuator_rate`, and `integral`, on the I term in u's units, from `AntiWindup` |
-| One per SISO family | `actuator`, `actuator_rate` |
+| `design::CommandLimits` (SMC, STSMC, lead-lag, and `SwitchedController`) | `actuator`, `actuator_rate` |
 | PR's | Also `resonant`, its resonant sum in u's units, from `AntiWindup` |
 | ESC's | `actuator`, `operating_point` (from `OperatingPointLimits`) |
 | `MHELimits` | `state`, the bounds of the states its `StateLimits` lists, and `disturbance`, those of d̂ with a disturbance model, hard rows of the window |

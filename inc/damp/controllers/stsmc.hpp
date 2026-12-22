@@ -91,29 +91,6 @@ struct STSMCSpec {
 };
 
 /**
- * @struct STSMCLimits
- * @brief Holds the limits of a super-twisting law: on its command and on the command's move.
- *
- * Unbounded by default. design::stsmc sets them from an ActuatorLimits and an ActuatorRateLimits among
- * its options, and the law reads and changes them at run time with STSMCController::limits and
- * set_limits.
- */
-template<typename T = double>
-struct STSMCLimits {
-    Bounds<1, T> actuator{};      ///< The command u [lower, upper]: the integral state holds against it
-    Bounds<1, T> actuator_rate{}; ///< The command's rate [lower, upper], in u's units per second: the integral state holds against it too
-
-    /** @brief Whether every limit is a box: its ends finite, the lower at most the upper. */
-    [[nodiscard]] constexpr bool valid() const { return actuator.valid() && actuator_rate.valid(); }
-
-    /** @brief The same limits in another scalar. */
-    template<typename U>
-    [[nodiscard]] constexpr STSMCLimits<U> as() const {
-        return detail::convert<T, U>(*this);
-    }
-};
-
-/**
  * @struct STSMCResult
  * @brief Holds a super-twisting design deployed at a sample period: the gains, the limits the law
  *        starts with, and Ts.
@@ -123,11 +100,11 @@ struct STSMCLimits {
  */
 template<typename T = double>
 struct [[nodiscard]] STSMCResult {
-    STSMCGains<T>  gains{};                             ///< Controller gains k₁, k₂, λ, k_lin, and φ
-    STSMCLimits<T> limits{};                            ///< Initial limits on the command and command rate
-    T              Ts{T{0}};                            ///< Fixed-rate tick sample period [s]
-    bool           success{false};                      ///< True when status == DesignStatus::ok
-    DesignStatus   status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
+    STSMCGains<T>    gains{};                             ///< Controller gains k₁, k₂, λ, k_lin, and φ
+    CommandLimits<T> limits{};                            ///< Initial limits on the command and command rate
+    T                Ts{T{0}};                            ///< Fixed-rate tick sample period [s]
+    bool             success{false};                      ///< True when status == DesignStatus::ok
+    DesignStatus     status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -145,11 +122,11 @@ namespace detail {
 template<typename T, typename... Opts>
 constexpr STSMCResult<T> stsmc_deployed(const STSMCGains<T>& gains, T Ts, const Opts&... opts) {
     check_siso_options<stsmc_options, Opts...>();
-    const STSMCLimits<T> limits{.actuator = siso_actuator_limits_of<T>(opts...), .actuator_rate = siso_actuator_rate_limits_of<T>(opts...)};
+    const CommandLimits<T> limits{.actuator = siso_actuator_limits_of<T>(opts...), .actuator_rate = siso_actuator_rate_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {
         return refused<STSMCResult<T>>(DesignStatus::invalid_sample_time);
     }
-    if (!limits.actuator.valid() || !limits.actuator_rate.valid() || !stsmc_gain_set(gains.k1, gains.k2, gains.b0, gains.lambda, gains.k_lin, gains.phi, Ts)) {
+    if (!limits.valid() || !stsmc_gain_set(gains.k1, gains.k2, gains.b0, gains.lambda, gains.k_lin, gains.phi, Ts)) {
         return refused<STSMCResult<T>>(DesignStatus::invalid_parameter);
     }
     STSMCResult<T> out{.gains = gains, .limits = limits, .Ts = Ts};
@@ -311,7 +288,8 @@ constexpr STSMCResult<T> stsmc(const STSMCGains<T>& gains, T Ts, const Opts&... 
  * | track(u, r, y), track_sliding(u, s) | in place of each while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command |
  * | gains(), set_gains(g) | `k1`, `k2`, `b0`, `lambda`, `k_lin`, and `phi` in force (`design::STSMCGains`); changes them at run time |
- * | limits(), set_limits(lim) | the limits on the command and its move (`design::STSMCLimits`); changes them at run time |
+ * | set_gains(res) | installs another design of `design::stsmc` at the same sample period, and keeps the limits and the memory |
+ * | limits(), set_limits(lim) | the limits on the command and its move (`design::CommandLimits`); changes them at run time |
  * | integral_state() | the integral state v |
  * | last_command(), sample_time() | the last command; the sample period |
  * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
@@ -512,7 +490,7 @@ public:
     // ---- limits -------------------------------------------------------------------------
 
     /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
-    [[nodiscard]] constexpr design::STSMCLimits<T> limits() const { return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
+    [[nodiscard]] constexpr design::CommandLimits<T> limits() const { return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
 
     /**
      * @brief Changes the limits, from the next tick on.
@@ -525,7 +503,7 @@ public:
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const design::STSMCLimits<T>& lim)
+    [[nodiscard]] constexpr bool set_limits(const design::CommandLimits<T>& lim)
         requires kLimitsHeld
     {
         return cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts);
@@ -543,8 +521,8 @@ public:
      * @brief Returns whether the law has a design it runs.
      *
      * False when default-constructed, and when built from a design it refuses: both ticks then
-     * return 0. `set_gains` alone does not make it valid, since the sample period comes from a
-     * design.
+     * return 0. `set_gains(g)` alone does not make it valid, since the sample period comes from a
+     * design; `set_gains(res)` does.
      */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
@@ -597,6 +575,24 @@ public:
         requires kHeld
     {
         return take(g, k_->Ts);
+    }
+
+    /**
+     * @brief Installs another design of `design::stsmc`, in any scalar, from the next tick on.
+     *
+     * The limits, v, the last error, and the last command stay. A law that is not `valid()`, such
+     * as one default-constructed, starts as one built from the design, with its limits and its
+     * sample period.
+     *
+     * @return false, nothing changed, for a failed design, one at another sample period, or gains
+     *         `set_gains(g)` refuses
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     */
+    template<typename U>
+        requires kHeld
+    [[nodiscard]] constexpr bool set_gains(const design::STSMCResult<U>& result) {
+        return detail::install_redesign(*this, damp::as<T>(result));
     }
 
     /** @brief Returns the sample period Ts [s]. */

@@ -338,13 +338,11 @@ template<typename Result, LqShape L, typename T, typename Fade, size_t NY = 0>
 [[nodiscard]] constexpr Result with_limits(
     Result law, const StateFeedbackLimits<L, T>& limits, T tracking_time, const Fade& handover, const Integrators<L.ni, NY, T>& pairing = {}
 ) {
-    constexpr size_t NX = L.nx;
     constexpr size_t NI = L.ni;
     if (!law.success) {
         return law;
     }
-    bool usable = limits.actuator.valid() && limits.actuator_rate.valid() && limits.integral.valid() && limits.demand.template valid<NX>()
-               && damp::finite_non_negative(tracking_time);
+    bool usable = limits.valid() && damp::finite_non_negative(tracking_time);
     if constexpr (!is_unset<Fade>) {
         law.fade_time = static_cast<T>(handover.fade_time);
         usable = usable && damp::finite_positive(handover.fade_time) && damp::finite_positive(law.fade_time); // and still > 0 in the plant's scalar

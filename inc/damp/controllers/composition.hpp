@@ -24,7 +24,8 @@
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
-#include "damp/design/inner_ticks.hpp" // IWYU pragma: export
+#include "damp/design/actuator_limits.hpp" // IWYU pragma: export (limits() returns a CommandLimits)
+#include "damp/design/inner_ticks.hpp"     // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
@@ -420,24 +421,6 @@ enum class SwitchMode : uint8_t {
 };
 
 /**
- * @brief Holds the limits of a `SwitchedController`, on its command and on the command's move.
- *
- * Unbounded by default. `SwitchedController::limits` reads the active law's, and `set_limits` sets
- * them on every law.
- */
-template<typename T = float>
-struct SwitchedLimits {
-    Bounds<1, T> actuator{};      ///< The command u [lower, upper]
-    Bounds<1, T> actuator_rate{}; ///< The command's rate [lower, upper], in u's units per second
-
-    /** @brief The same limits in another scalar. */
-    template<typename U>
-    [[nodiscard]] constexpr SwitchedLimits<U> as() const {
-        return detail::convert<T, U>(*this);
-    }
-};
-
-/**
  * @brief Switches one command between three SISO controllers, a normal one, an experiment, and a
  *        backup, without a bump.
  *
@@ -479,7 +462,7 @@ struct SwitchedLimits {
  * | step(r, y) | one tick of the active law |
  * | track(u, r, y) | in place of `step` while another source drives the plant: the active law tracks u |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the switch clamped the command |
- * | limits(), set_limits(lim) | the limits on the command and its move (`SwitchedLimits`); changes them on every law |
+ * | limits(), set_limits(lim) | the limits on the command and its move (`design::CommandLimits`); changes them on every law |
  * | inject(u) | records a command from outside, in experiment mode |
  * | normal() | the normal controller, to retune it or to read its state |
  * | experiment() | the experiment's controller, to set it up or to read its result |
@@ -629,8 +612,8 @@ public:
     // ---- limits -------------------------------------------------------------------------
 
     /** @brief Returns the active law's limits on the command and on its move, unbounded for a law without them. */
-    [[nodiscard]] constexpr SwitchedLimits<T> limits() const {
-        SwitchedLimits<T> out{};
+    [[nodiscard]] constexpr design::CommandLimits<T> limits() const {
+        design::CommandLimits<T> out{};
         on_active([&](const auto& law) {
             if constexpr (requires { law.limits().actuator; }) {
                 out.actuator = law.limits().actuator;
@@ -653,8 +636,8 @@ public:
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const SwitchedLimits<T>& lim) {
-        if (!lim.actuator.valid() || !lim.actuator_rate.valid()) {
+    [[nodiscard]] constexpr bool set_limits(const design::CommandLimits<T>& lim) {
+        if (!lim.valid()) {
             return false;
         }
         const auto apply = [&](auto& law) {

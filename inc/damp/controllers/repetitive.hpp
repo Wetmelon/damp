@@ -439,6 +439,7 @@ template<size_t M2, typename T, size_t M>
  * | track(u, e) | in place of `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, `u_ff` the base controller's command |
  * | gains(), set_gains(g) | the period, the learning gain, the filter's taps, and the lead (`design::RepetitiveGains`); changes them at run time |
+ * | set_gains(res) | installs another design that fits the buffer, at the same sample period, and keeps what was learned |
  * | set_frequency(w0) | moves the period to the fundamental w0 |
  * | last_command(), sample_time() | the last correction; the sample period |
  * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
@@ -651,6 +652,35 @@ public:
             return false;
         }
         k_.set.gains = g;
+        return true;
+    }
+
+    /**
+     * @brief Installs another design of `design::repetitive`, in any scalar, from the next tick on,
+     *        and keeps what was learned.
+     *
+     * Its period and filter have to fit this buffer, whatever `MaxPeriod` and largest half-width the
+     * design named. The buffer holds the last `MaxPeriod` samples, so a new period reads the memory
+     * one period back as it is. A controller that is not `valid()`, such as one default-constructed,
+     * starts on the design.
+     *
+     * @return false, nothing changed, for a failed design, one at another sample period, or one
+     *         that does not fit the buffer
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     */
+    template<typename U, size_t M, size_t P>
+        requires kHeld
+    [[nodiscard]] constexpr bool set_gains(const design::RepetitiveResult<U, M, P>& result) {
+        // In place, not through detail::install_redesign: that one starts a law on a copy, which here is a whole buffer of stack.
+        const auto design = damp::as<T>(result);
+        const auto gains = detail::repetitive_gains_in<MaxQHalf>(design.gains);
+        if (!design.success || !fits(gains) || (valid_ && design.Ts != sample_time())) {
+            return false;
+        }
+        k_.set.gains = gains;
+        k_.set.Ts = design.Ts;
+        valid_ = true;
         return true;
     }
 

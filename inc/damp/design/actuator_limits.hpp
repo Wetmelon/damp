@@ -11,7 +11,8 @@
  *        options of design::state_feedback, design::mpc and the SISO designs (ActuatorLimits of
  *        design::esc, design::pll and design::relay_test too); DisturbanceLimits, the limits on a
  *        disturbance estimate, of design::state_feedback, design::mpc, design::innovation_dob and
- *        design::dob; and StateFeedbackLimits, the limits an LQ law takes at run time
+ *        design::dob; and the limits a law takes at run time, CommandLimits (a SISO law's) and
+ *        StateFeedbackLimits (an LQ law's)
  *
  * Both matrix design families read them the same way, actuator_limits_of<NU, T>(opts...) and
  * actuator_rate_limits_of<NU, T>(opts...): the box among the options on the plant's inputs in its
@@ -184,6 +185,32 @@ struct DisturbanceLimits {
 };
 
 /**
+ * @brief Holds the limits of a SISO law on its command and on the command's move.
+ *
+ * The one type of the laws with these two limits and no other: `SMCController`, `STSMCController`,
+ * `LeadLagController`, and `SwitchedController`. A design sets the ones its law starts with from an
+ * `ActuatorLimits` and an `ActuatorRateLimits` among its options. Read them, change them, and set
+ * them: `auto l = law.limits(); l.actuator.upper(0) = 0.8f; law.set_limits(l);`. A law with a limit
+ * on its memory too has a type of its own: `PIDLimits`, `PRLimits`, and `ESCLimits`.
+ *
+ * @tparam T Scalar type
+ */
+template<typename T = double>
+struct CommandLimits {
+    Bounds<1, T> actuator{};      ///< The command u [lower, upper], unbounded by default
+    Bounds<1, T> actuator_rate{}; ///< The command's rate [lower, upper], in u's units per second, unbounded by default
+
+    /** @brief Whether every limit is a box: its ends finite, the lower at most the upper. */
+    [[nodiscard]] constexpr bool valid() const { return actuator.valid() && actuator_rate.valid(); }
+
+    /** @brief The same limits in another scalar (an unbounded end stays one). */
+    template<typename U>
+    [[nodiscard]] constexpr CommandLimits<U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+/**
  * @brief Runtime limits for a state-feedback controller (command, command rate, integrators,
  *        outer-state demand, and disturbance estimate) in physical units.
  *
@@ -214,6 +241,11 @@ struct StateFeedbackLimits {
     Bounds<L.ni, T>                           integral{};      ///< Bounds on the integrators ξ (from IntegralAction::limits; L.ni > 0)
     detail::DemandTerms<L.nx + L.ni, T, L.nc> demand{};        ///< Limit on what the outer terms ask of one state (from DemandLimit or DemandLimits; off by default)
     Bounds<L.nd, T>                           disturbance{};   ///< Bounds on the disturbance estimate d̂, in d's units (from DisturbanceLimits; L.nd > 0)
+
+    /** @brief Whether every limit is a box: its ends finite, the lower at most the upper, and the demand limit on a state of the plant's, not on one of its own outer terms. */
+    [[nodiscard]] constexpr bool valid() const {
+        return actuator.valid() && actuator_rate.valid() && integral.valid() && demand.template valid<L.nx>() && disturbance.valid();
+    }
 
     /** @brief The limits in another scalar (an unbounded end stays one). */
     template<typename U>

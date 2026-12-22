@@ -73,6 +73,7 @@
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/mhe.hpp"
 #include "damp/estimation/parameter_estimation.hpp"
+#include "damp/estimation/relay_autotune.hpp"
 #include "damp/estimation/rls.hpp"
 #include "damp/estimation/sensor_fusion.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"
@@ -124,6 +125,18 @@ using ESC = ExtremumSeekingController<float>;
 template<typename C, typename T>
 concept ErrorTracking = requires(C c, T u, T e) { c.track(u, e); };
 
+/** @brief A runtime whose limits say whether they are boxes, limits().valid(), what its set_limits asks first (#591). */
+template<typename C>
+concept ChecksItsLimits = requires(const C& c) {
+    { c.limits().valid() } -> damp::same_as<bool>;
+};
+
+/** @brief A runtime whose limits are the shared design::CommandLimits, on the command and its move alone (#591). */
+template<typename C, typename T>
+concept HoldsCommandLimits = requires(const C& c) {
+    { c.limits() } -> damp::same_as<design::CommandLimits<T>>;
+};
+
 /** @brief A law whose limits carry a move limit, limits().actuator_rate, a rate per second (an ActuatorRateLimits among its design's options). */
 template<typename C, typename T>
 concept HoldsMoveLimit = HoldsLimits<C> && requires(const C& c) {
@@ -156,6 +169,13 @@ static_assert(HoldsMoveLimit<PIDController<float>, float> && HoldsMoveLimit<PCon
 static_assert(HoldsMoveLimit<LeadLagController<float, 2>, float> && HoldsMoveLimit<SMCController<float>, float> && HoldsMoveLimit<STSMCController<float>, float>);
 static_assert(HoldsMoveLimit<SmithPredictor<16, float>, float> && HoldsMoveLimit<SwitchedPI, float>);
 static_assert(HoldsMoveLimit<CascadePI, float>); // the inner law's
+
+// Every limits type says whether it is one a law takes (#591), and the laws with these two limits alone share one.
+static_assert(ChecksItsLimits<PIDController<float>> && ChecksItsLimits<PRController<float>> && ChecksItsLimits<LeadLagController<float>> && ChecksItsLimits<SMCController<float>>);
+static_assert(ChecksItsLimits<STSMCController<float>> && ChecksItsLimits<ESC> && ChecksItsLimits<SmithPredictor<16, float>> && ChecksItsLimits<SwitchedPI> && ChecksItsLimits<CascadePI>);
+static_assert(ChecksItsLimits<InnovationDOB<float>> && ChecksItsLimits<DOB<1, 2, 1, 2, float>> && ChecksItsLimits<RLS<2, float>> && ChecksItsLimits<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>>);
+static_assert(ChecksItsLimits<SOGIFLL<float>> && ChecksItsLimits<RelayAutotuner<float>>);
+static_assert(HoldsCommandLimits<SMCController<float>, float> && HoldsCommandLimits<STSMCController<double>, double> && HoldsCommandLimits<LeadLagController<float, 2>, float> && HoldsCommandLimits<SwitchedPI, float>);
 
 // Cascade: not a SisoController (step(r, y_outer, y_inner)); its contract is limits() (the inner law's), track(u, r, y_outer, y_inner), last_command(), valid(), and last_status().
 static_assert(HoldsLimits<CascadePI> && CascadeTracking<CascadePI, float> && ReportsCommand<CascadePI, float> && ReportsValidity<CascadePI> && ReportsUpdateStatus<CascadePI>);
@@ -198,9 +218,8 @@ static_assert(damp::constructible_from<SmithPredictor<16, float>, design::SmithP
 // members, so it retunes with set_gains where its ::Dense does. ::Dense is the family's runtime,
 // which any design of the same shape fits. RAM is Law ≤ ::Tunable ≤ ::Dense: every family's
 // ::Tunable has gains the Law drops, so the Law is strictly smaller, and ::Tunable is smaller than
-// the ::Dense where the structure leaves out a term (a PI, a Smith predictor's PI primary). The
-// repetitive and Smith runtimes have no set_gains (a repetitive period is a buffer size; a Smith
-// predictor retunes through its primary).
+// the ::Dense where the structure leaves out a term (a PI, a Smith predictor's PI primary). A Smith
+// predictor has no set_gains: it retunes through its primary.
 // ---------------------------------------------------------------------------------------------
 
 namespace {
@@ -837,6 +856,39 @@ TEST_SUITE("Runtime contract") {
         CHECK(SisoLaw<PIDController<float>, float>); // the static_asserts above are the test
     }
 
+    TEST_CASE_TEMPLATE("limits that are not boxes read valid() false, and set_limits refuses them with nothing changed (#591)", T, float, double) {
+        const T    nan = damp::test::runtime_nan<T>();
+        const auto check = [nan](auto law, auto box_of) { // box_of(lim): the box to spoil
+            const auto held = law.limits();
+            CHECK(held.valid());
+            for (int k = 0; k < 2; ++k) {
+                auto lim = held;
+                if (k == 0) {
+                    box_of(lim).upper(0) = nan;
+                } else {
+                    box_of(lim).lower(0) = T{2};
+                    box_of(lim).upper(0) = T{1};
+                }
+                CHECK_FALSE(lim.valid());
+                CHECK_FALSE(law.set_limits(lim));
+                CHECK(box_of(held).lower(0) == box_of(law.limits()).lower(0));
+                CHECK(box_of(held).upper(0) == box_of(law.limits()).upper(0));
+            }
+        };
+        const auto actuator = [](auto&& lim) -> auto& { return lim.actuator; };
+        const auto rate = [](auto&& lim) -> auto& { return lim.actuator_rate; };
+        const auto disturbance = [](auto&& lim) -> auto& { return lim.disturbance; };
+        const auto parameters = [](auto&& lim) -> auto& { return lim.parameters; };
+        using Loop = typename Law<kPiLoop, T>::Dense;
+        check(typename Law<kSmc, T>::Dense{kSmc}, actuator);
+        check(typename Law<kStsmc, T>::Dense{kStsmc}, rate);
+        check(typename Law<kLeadLag, T>::Dense{kLeadLag}, rate);
+        check(SwitchedController<Loop, Loop, Loop, T>{Loop{kPiLoop}, Loop{kPiLoop}, Loop{kPiLoop}}, actuator);
+        check(InnovationDOB<T>{design::innovation_dob({.bandwidth = 700.0}, 1e-3)}, disturbance);
+        check(RLS<2, T>{design::rls<2>({.memory = 1.0, .p0 = 100.0}, 0.01)}, parameters);
+        check(FixedGainObserver{damp::as<T>(design::kalman(*discretize(StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}}, 0.01), design::KalmanNoise{.Q = 1e-4, .R = 1e-2}, design::InputDisturbance{.walk = 1e-2}))}, disturbance);
+    }
+
     TEST_CASE_TEMPLATE("every SISO law refuses a tick with a NaN or an infinite argument and runs on as if it had been held (#585)", T, float, double) {
         check_refuses_on_every_store<kPid, T>();
         check_refuses_on_every_store<kPidRaw, T>();
@@ -916,7 +968,7 @@ TEST_SUITE("Runtime contract") {
 // nonzeros of the design's matrices as constants of the type, every product masked by its zeros
 // (detail::sparse_mul); ::Tunable holds the same nonzeros as members; ::Dense holds every entry. RAM is Law ≤ ::Tunable ≤ ::Dense. ::Tunable and ::Dense retune (an LQ law's
 // set_gains(K) and set_gains(res), an observer's set_gains(M), refused on a Kalman design's, and
-// set_gains(res), an ESO's set_gains(res), an MPC's filter through its estimator), the Law never, and ::Tunable
+// set_gains(res), an ESO's set_gains(res), every SISO law's set_gains(res), an MPC's filter through its estimator), the Law never, and ::Tunable
 // refuses a gain that needs a nonzero where the design has an exact 0. An observer's three
 // spellings are the same for every kind of gain spec: a noise, poles, a gain given.
 // ---------------------------------------------------------------------------------------------
@@ -1013,6 +1065,13 @@ static_assert(ram_within<kKalmanSpring> && ram_within<kPlacedSpring> && ram_with
 static_assert(lq_retunes<kLqrAxes> && lq_retunes<kLqrSpring> && lq_retunes<kLqiSpring> && lq_retunes<kLqgSpring> && lq_retunes<kLqgiSpring> && lq_retunes<kLqgDistSpring>);
 static_assert(observer_retunes<kKalmanSpring> && observer_retunes<kPlacedSpring> && observer_retunes<kGivenSpring>);
 static_assert(redesign_retunes<kEsoChain>);
+
+// Every SISO law installs a redesign of its family (#558), on ::Tunable and ::Dense, not on the Law; tests/test_siso_redesign.cpp runs it.
+static_assert(redesign_retunes<kPid> && redesign_retunes<kPidRaw> && redesign_retunes<kIpd> && redesign_retunes<kPiSlewed> && redesign_retunes<kPidPoint>);
+static_assert(redesign_retunes<kPr> && redesign_retunes<kPrFaded> && redesign_retunes<kLeadLag> && redesign_retunes<kLeadLagFaded> && redesign_retunes<kRepetitive>);
+static_assert(redesign_retunes<kSmc> && redesign_retunes<kStsmc> && redesign_retunes<kEsc> && redesign_retunes<kAdrc> && redesign_retunes<kAdrc1>);
+static_assert(redesign_retunes<kChain> && redesign_retunes<kChainNested> && redesign_retunes<kScheduledPi::table>);
+static_assert(!Redesignable<Law<kSmith, float>::Tunable, result_t<kSmith>> && Redesignable<primary_t<Law<kSmith, float>::Tunable>, damp::remove_cvref_t<decltype(kSmith.pid)>>); // through its primary
 static_assert(FilterOfRetunable<Law<kMpcDistSpring, float>::Tunable> && FilterOfRetunable<Law<kMpcDistSpring, float>::Dense> && !FilterOfRetunable<Law<kMpcDistSpring, float>>);
 
 // The issue's two-axis LQR: ::Tunable holds K's 4 nonzeros, ::Dense all 8, the Law none.
