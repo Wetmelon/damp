@@ -172,7 +172,7 @@ TEST_SUITE("Unscented Kalman Filter") {
         CHECK(indefinite.last_status() == UpdateStatus::refused);
         UnscentedKalmanFilter<ConstantVelocity, double> coupled{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}, ColVec<2>{}, Matrix{{0.0, 1.0}, {1.0, 1.0}}};
         CHECK_FALSE(coupled.valid()); // a zero variance with a nonzero covariance
-        coupled.reset(ColVec<2>{}, Matrix<2, 2>::identity());
+        CHECK(coupled.reset(ColVec<2>{}, Matrix<2, 2>::identity()));
         CHECK(coupled.valid());
     }
 
@@ -184,11 +184,11 @@ TEST_SUITE("Unscented Kalman Filter") {
 
     TEST_CASE("set_state / reset") {
         UnscentedKalmanFilter<Stationary, double> ukf{};
-        ukf.set_state(ColVec{1.5, -2.0});
+        CHECK(ukf.set_state(ColVec{1.5, -2.0}));
         CHECK(ukf.state()[0] == doctest::Approx(1.5));
         CHECK(ukf.state()[1] == doctest::Approx(-2.0));
 
-        ukf.reset(ColVec{0.5, 7.0}, Matrix<2, 2>::identity() * 3.0);
+        CHECK(ukf.reset(ColVec{0.5, 7.0}, Matrix<2, 2>::identity() * 3.0));
         CHECK(ukf.state()[1] == doctest::Approx(7.0));
         CHECK(ukf.covariance()(0, 0) == doctest::Approx(3.0));
     }
@@ -221,7 +221,7 @@ TEST_SUITE("Unscented Kalman Filter") {
         CHECK(ukf.covariance_factor() == S0);
         CHECK(ukf.last_status() == UpdateStatus::ok);
         CHECK(ukf.nis() == T{0});
-        ukf.reset(ColVec<2, T>{}, Matrix<2, 2, T>::identity()); // elsewhere: the start stays
+        CHECK(ukf.reset(ColVec<2, T>{}, Matrix<2, 2, T>::identity())); // elsewhere: the start stays
         run(ukf);
         ukf.reset();
         CHECK(ukf.state() == x0);
@@ -237,7 +237,7 @@ TEST_SUITE("Unscented Kalman Filter") {
         //! A P₀ that did not factor: valid after a reset with one that does, and not again after reset().
         UnscentedKalmanFilter<Drift, T> unsure{Drift{}, Ts, noise, x0, Matrix<2, 2, T>{{T{1}, T{2}}, {T{2}, T{1}}}};
         CHECK_FALSE(unsure.valid());
-        unsure.reset(x0, P0);
+        CHECK(unsure.reset(x0, P0));
         CHECK(unsure.valid());
         unsure.reset();
         CHECK_FALSE(unsure.valid());
@@ -639,7 +639,7 @@ TEST_SUITE("Unscented Kalman Filter on the factor of its covariance") {
         CHECK((ukf.covariance_factor() - S_before).norm() == 0.0);
         ukf.update(Position{}, ColVec{0.0}, 1e-2);
         CHECK(ukf.last_status() == UpdateStatus::refused);
-        ukf.reset(ColVec<2>{}, Matrix<2, 2>::identity() * 1e-12); // a spread the model takes
+        CHECK(ukf.reset(ColVec<2>{}, Matrix<2, 2>::identity() * 1e-12)); // a spread the model takes
         CHECK(ukf.valid());
         ukf.predict(ColVec<1>{});
         CHECK(ukf.valid());

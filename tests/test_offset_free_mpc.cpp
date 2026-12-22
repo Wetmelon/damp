@@ -127,7 +127,7 @@ TEST_CASE("the disturbance limit clamps an MPC's disturbance estimate, and moves
 
     // The filter is the law's to restart, as the LQ laws' is, from an absolute estimate: the anchor stays.
     REQUIRE(controller.estimator.anchor_disturbance()(0) != 0.0);
-    controller.estimator.reset(ColVec{0.2, 0.0}, ColVec{0.05});
+    CHECK(controller.estimator.reset(ColVec{0.2, 0.0}, ColVec{0.05}));
     CHECK(controller.estimator.state_estimate()(0) == doctest::Approx(0.2).epsilon(1e-12));
     CHECK(controller.estimator.state_estimate()(1) == doctest::Approx(0.0).epsilon(1e-12));
     CHECK(controller.estimator.disturbance_estimate() == doctest::Approx(0.05).epsilon(1e-12));

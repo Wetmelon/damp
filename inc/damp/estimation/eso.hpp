@@ -753,18 +753,25 @@ public:
     [[nodiscard]] constexpr T last_command() const { return u_prev_; }
 
     /** @brief Sets the estimate, the innovation, and the last input to 0, and forgets the last status. */
-    constexpr void reset() { reset(ColVec<NX + 1, T>{}); }
+    constexpr void reset() { static_cast<void>(reset(ColVec<NX + 1, T>{})); } // zeros are finite
 
     /**
      * @brief Restarts the observer from the estimate `z0`, with the innovation and the last input at 0.
      *
      * A start from the first reading, [y₀, 0, 0], avoids the transient of a start from 0.
+     *
+     * @param z0 The estimate, as `state()` reports it.
+     * @return True when the observer restarted. False, with nothing changed, for an entry that is not finite.
      */
-    constexpr void reset(const ColVec<NX + 1, T>& z0) {
+    [[nodiscard]] constexpr bool reset(const ColVec<NX + 1, T>& z0) {
+        if (!detail::entries_finite(z0)) {
+            return false;
+        }
         z_ = z0;
         innov_ = ColVec<1, T>{};
         u_prev_ = T{0};
         last_status_ = UpdateStatus::ok;
+        return true;
     }
 
     // ---- gains --------------------------------------------------------------------------

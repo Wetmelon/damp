@@ -387,22 +387,33 @@ public:
     // ---- state --------------------------------------------------------------------------
 
     /** @brief Restarts the tracker from the design's InitialEstimate, or from 0 where it gave none. */
-    constexpr void reset() { reset(k_->x0); }
+    constexpr void reset() { static_cast<void>(reset(k_->x0)); } // a design refuses a start that is not finite
 
     /**
      * @brief Restarts the tracker from a position [counts] and a speed [counts/s].
      *
      * @param x0 The position, then the speed.
+     * @return True when the tracker restarted. False, with nothing changed, for an entry that is not finite.
      */
-    constexpr void reset(const ColVec<2, T>& x0) { reset(SplitReal<T>{x0[0]}, x0[1]); }
+    [[nodiscard]] constexpr bool reset(const ColVec<2, T>& x0) { return reset(SplitReal<T>{x0[0]}, x0[1]); }
 
-    /** @brief Restarts the tracker from an exact position [counts], such as one after homing, and a speed [counts/s]. */
-    constexpr void reset(const SplitReal<T>& pos, T speed) {
+    /**
+     * @brief Restarts the tracker from an exact position, such as one after homing, and a speed.
+     *
+     * @param pos   The position [counts].
+     * @param speed The speed [counts/s].
+     * @return True when the tracker restarted. False, with nothing changed, for a value that is not finite.
+     */
+    [[nodiscard]] constexpr bool reset(const SplitReal<T>& pos, T speed) {
+        if (!damp::isfinite(pos.frac) || !damp::isfinite(speed)) {
+            return false;
+        }
         meas_ = pos;
         est_ = pos;
         speed_ = speed;
         since_ = T{0};
         last_status_ = UpdateStatus::ok;
+        return true;
     }
 
     /** @brief Returns true when the tracker was built from a successful design. */

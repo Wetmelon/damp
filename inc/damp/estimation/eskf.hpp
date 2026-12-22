@@ -709,8 +709,15 @@ public:
      * hold a bias that has reached its limit.
      *
      * @param dx_new The error state.
+     * @return True when it is in force. False, with nothing changed, for an entry that is not finite.
      */
-    constexpr void set_error_state(const ColVec<NDX, T>& dx_new) { delta_x_ = dx_new; }
+    [[nodiscard]] constexpr bool set_error_state(const ColVec<NDX, T>& dx_new) {
+        if (!detail::entries_finite(dx_new)) {
+            return false;
+        }
+        delta_x_ = dx_new;
+        return true;
+    }
 
     /**
      * @brief Sets the error state to zero, after you have added it to the nominal state.
@@ -749,18 +756,22 @@ public:
     /**
      * @brief Replaces the error state and its covariance, and forgets the last status.
      *
-     * Use it to restart the filter, or after a propagation done outside it. The noise density stays. A
-     * covariance that is not positive semidefinite and finite does not compile when constant-evaluated. At run
-     * time `valid()` is false until a reset with one that is.
+     * Use it to restart the filter, or after a propagation done outside it. The noise density stays. A filter
+     * that was not `valid()` for the P0 it was built with is valid after it.
      *
      * @param dx0 The error state.
      * @param P0  Its covariance.
+     * @return True when the filter restarted. False, with nothing changed, for a dx0 with an entry that is not
+     *         finite, and for a P0 that is not symmetric, positive semidefinite, and finite.
      */
-    constexpr void reset(const ColVec<NDX, T>& dx0, const Matrix<NDX, NDX, T>& P0) {
-        delta_x_ = dx0;
+    [[nodiscard]] constexpr bool reset(const ColVec<NDX, T>& dx0, const Matrix<NDX, NDX, T>& P0) {
+        if (!detail::factorable_covariance(P0) || !set_error_state(dx0)) {
+            return false;
+        }
         P_ = P0;
-        covariance_valid_ = detail::runnable_covariance(P0);
+        covariance_valid_ = true;
         last_status_ = UpdateStatus::ok;
+        return true;
     }
 
     // ---- covariance, noise, and status --------------------------------------------------

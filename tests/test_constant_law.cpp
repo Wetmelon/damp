@@ -537,7 +537,7 @@ TEST_SUITE("Law of a constexpr design") {
         fixed.update(ColVec<1>{damp::test::runtime_inf<double>()});
         CHECK(fixed.last_status() == UpdateStatus::refused);
         CHECK(fixed.innovation()[0] == last);
-        fixed.reset(ColVec<2>{});
+        CHECK(fixed.reset(ColVec<2>{}));
         CHECK(fixed.innovation()[0] == 0.0);
     }
 

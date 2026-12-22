@@ -164,7 +164,7 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
 
         // Reset covariance (e.g., after significant disturbance)
         auto P_reset = Mat6d::identity() * 0.2;
-        eskf.reset(ColVec<6>{}, P_reset);
+        CHECK(eskf.reset(ColVec<6>{}, P_reset));
         CHECK(eskf.covariance()(0, 0) == doctest::Approx(0.2));
         CHECK(eskf.error_state()[0] == 0.0);
         CHECK(eskf.process_noise_density()(0, 0) == doctest::Approx(1e-6)); // Q_c stays
@@ -183,14 +183,14 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         // Hand-set a correction with an over-large attitude-error component.
         ColVec<6> dx{};
         dx[0] = 5.0; // unreasonably large attitude error [rad]
-        eskf.set_error_state(dx);
+        CHECK(eskf.set_error_state(dx));
         CHECK(static_cast<double>(eskf.error_state()[0]) == doctest::Approx(5.0));
 
         // Clamp the single component the way a caller would before injection.
         const double cap = 0.1;
         if (eskf.error_state()[0] > cap) {
             dx[0] = cap;
-            eskf.set_error_state(dx);
+            CHECK(eskf.set_error_state(dx));
         }
         CHECK(static_cast<double>(eskf.error_state()[0]) == doctest::Approx(cap));
 
@@ -657,7 +657,7 @@ TEST_CASE("ErrorStateKalmanFilter: valid(), last_status(), and an invalid filter
         CHECK_FALSE(bad_noise.valid());
         F bad_prior{ErrorStateKalmanFilterSpec<2, double>{.Qc = Matrix<2, 2>::identity(), .P0 = Matrix<2, 2>::identity() * bad}};
         CHECK_FALSE(bad_prior.valid());
-        bad_prior.reset(ColVec<2>{}, Matrix<2, 2>::identity());
+        CHECK(bad_prior.reset(ColVec<2>{}, Matrix<2, 2>::identity()));
         CHECK(bad_prior.valid());
     }
 

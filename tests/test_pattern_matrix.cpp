@@ -330,7 +330,7 @@ TEST_SUITE("ESKF on sparse Jacobians") {
         ErrorStateKalmanFilter<N, double> f{ErrorStateKalmanFilterSpec<N, double>{.Qc = Matrix<N, N>{}, .P0 = Matrix<N, N>::identity()}};
         ColVec<N>                         dx{};
         dx[ins_err::dv] = 2.0;
-        f.set_error_state(dx);
+        CHECK(f.set_error_state(dx));
         PatternMatrix<detail::kInsTransitionPattern, double> F{};
         F.at<ins_err::dp, ins_err::dv>() = 0.5;
         f.predict(F, 0.01);

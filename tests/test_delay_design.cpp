@@ -770,7 +770,7 @@ TEST_SUITE("Design on the delayed model") {
                 if (k == k0) {
                     s(2) = 0.2; // held from this period on
                     if (told) {
-                        law.estimator.reset(ColVec<4>{s(0), s(1), s(3), s(4)}, ColVec{0.2});
+                        CHECK(law.estimator.reset(ColVec<4>{s(0), s(1), s(3), s(4)}, ColVec{0.2}));
                     }
                 }
                 s = (truth.A * s) + (truth.B * ColVec<1>{u});

@@ -280,6 +280,12 @@ template<size_t N, typename T>
     return true;
 }
 
+/** @brief @p S the factor of @p P: false, with S not to be read, where P is not a covariance (symmetric_finite, then semidefinite_factor). */
+template<size_t N, typename T>
+[[nodiscard]] constexpr bool factor_covariance(const Matrix<N, N, T>& P, Matrix<N, N, T>& S) {
+    return symmetric_finite(P) && semidefinite_factor(P, S);
+}
+
 /**
  * @brief The factor a filter starts from: of @p P when it is a covariance; otherwise refused under
  *        constant evaluation, and the identity at run time
@@ -290,7 +296,7 @@ template<size_t N, typename T>
 template<size_t N, typename T>
 constexpr Matrix<N, N, T> covariance_factor_or_identity(const Matrix<N, N, T>& P) {
     Matrix<N, N, T> S{};
-    if (symmetric_finite(P) && semidefinite_factor(P, S)) {
+    if (factor_covariance(P, S)) {
         return S;
     }
     if (damp::is_constant_evaluated()) {
@@ -303,11 +309,11 @@ constexpr Matrix<N, N, T> covariance_factor_or_identity(const Matrix<N, N, T>& P
  * @brief Start a filter's factor from `P0`: @p S its factor and true when P₀ is a covariance;
  *        otherwise S the identity and false at run time, refused under constant evaluation
  *
- * What ExtendedKalmanFilter and UnscentedKalmanFilter do at construction and in reset(x0, P0).
+ * What ExtendedKalmanFilter and UnscentedKalmanFilter do at construction.
  */
 template<size_t N, typename T>
 [[nodiscard]] constexpr bool start_factor(const Matrix<N, N, T>& P0, Matrix<N, N, T>& S) {
-    if (symmetric_finite(P0) && semidefinite_factor(P0, S)) {
+    if (factor_covariance(P0, S)) {
         return true;
     }
     S = covariance_factor_or_identity(P0); // the identity at run time; a refusal when constant-evaluated
@@ -318,7 +324,7 @@ template<size_t N, typename T>
 template<size_t N, typename T>
 [[nodiscard]] constexpr bool factorable_covariance(const Matrix<N, N, T>& P) {
     Matrix<N, N, T> S{};
-    return symmetric_finite(P) && semidefinite_factor(P, S);
+    return factor_covariance(P, S);
 }
 
 /**

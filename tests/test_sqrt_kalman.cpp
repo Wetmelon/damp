@@ -883,7 +883,7 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
         CHECK_FALSE(untouched());
     }
 
-    TEST_CASE_TEMPLATE("a P₀ or a Q that is not a covariance: the identity, and a filter that is not valid, at run time", T, float, double) {
+    TEST_CASE_TEMPLATE("a filter built with a P₀ or a Q that is not a covariance starts at the identity, not valid(), at run time", T, float, double) {
         const auto            sys = chain_model<T>();
         const Matrix<3, 3, T> indefinite{{T{1}, T{2}, T{0}}, {T{2}, T{1}, T{0}}, {T{0}, T{0}, T{1}}};
         Matrix<3, 3, T>       not_finite = Matrix<3, 3, T>::identity();
@@ -893,11 +893,15 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
             KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> kf{sys, {.Q = chain_process_noise<T>(), .R = static_cast<T>(0.04)}, {}, bad};
             CHECK(gap(kf.covariance_factor(), Matrix<3, 3, T>::identity()) == 0.0);
             CHECK_FALSE(kf.valid());
-            kf.reset(ColVec<3, T>{}, Matrix<3, 3, T>::identity() * T{4});
+            CHECK(kf.reset(ColVec<3, T>{}, Matrix<3, 3, T>::identity() * T{4}));
             CHECK(gap(kf.covariance_factor(), Matrix<3, 3, T>::identity() * T{2}) == 0.0);
-            CHECK(kf.valid()); // a P₀ that factors: the model and the noise run
-            kf.reset(ColVec<3, T>{}, bad);
-            CHECK(gap(kf.covariance_factor(), Matrix<3, 3, T>::identity()) == 0.0);
+            CHECK(kf.valid());                          // a P₀ that factors: the model and the noise run
+            CHECK_FALSE(kf.reset(ColVec<3, T>{}, bad)); // refused, nothing changed
+            CHECK(gap(kf.covariance_factor(), Matrix<3, 3, T>::identity() * T{2}) == 0.0);
+            CHECK(kf.valid());
+            CHECK_FALSE(kf.reset(ColVec<3, T>{})); // the start's P₀ is the bad one
+            CHECK(kf.valid());
+            kf.reset(); // and reset() returns to it
             CHECK_FALSE(kf.valid());
 
             KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> quiet{sys, {.Q = bad, .R = static_cast<T>(0.04)}, {}, Matrix<3, 3, T>::zeros()};
@@ -905,7 +909,7 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
             quiet.predict(ColVec<1, T>{T{1}});
             CHECK(largest(quiet.covariance_factor()) == 0.0); // nothing added
             CHECK(all_finite(quiet.state()));
-            quiet.reset(ColVec<3, T>{}, Matrix<3, 3, T>::identity());
+            CHECK(quiet.reset(ColVec<3, T>{}, Matrix<3, 3, T>::identity()));
             CHECK_FALSE(quiet.valid()); // the noise is what failed: a reset does not mend it
         }
     }
@@ -932,7 +936,7 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
         rank_one(0, 1) = 2.0;
         rank_one(1, 0) = 2.0;
         rank_one(1, 1) = 4.0;
-        kf.reset(ColVec{1.0, 2.0, 3.0}, rank_one);
+        CHECK(kf.reset(ColVec{1.0, 2.0, 3.0}, rank_one));
         CHECK(gap(kf.covariance(), rank_one) <= 4.0 * eps<double>());
         CHECK(kf.covariance_factor()(1, 1) == 0.0);
         CHECK(kf.covariance_factor()(2, 2) == 0.0);
@@ -1006,7 +1010,7 @@ TEST_SUITE("KalmanFilter from a model and its noise, and valid()") {
         CHECK(plain.measurement_noise_covariance()(0, 0) == r);
         // The defaults are reset(x0, P0)'s: from there the two are one filter, to the rounding of
         // two inlined copies of the same ticks.
-        plain.reset(x0, P0);
+        CHECK(plain.reset(x0, P0));
         CHECK(within_ulps(plain.covariance_factor(), started.covariance_factor(), T{64}));
         for (int k = 0; k < 20; ++k) {
             const double       t = static_cast<double>(k);
@@ -1025,7 +1029,7 @@ TEST_SUITE("KalmanFilter from a model and its noise, and valid()") {
         REQUIRE(res.success);
         const ColVec<3, T> x0{static_cast<T>(0.2), static_cast<T>(-0.1), static_cast<T>(0.05)};
         KalmanFilter       from_design{res};
-        from_design.reset(x0, res.P);
+        CHECK(from_design.reset(x0, res.P));
         KalmanFilter from_model{damp::as<T>(sys), design::KalmanNoise<3, 1, T>{.Q = res.Q, .R = res.R}, x0, res.P};
         static_assert(std::is_same_v<decltype(from_model), decltype(from_design)>);
         CHECK(from_design.valid());
@@ -1301,11 +1305,11 @@ TEST_SUITE("ExtendedKalmanFilter on the factor of its covariance") {
         CHECK_FALSE(ekf.valid());
         CHECK(same_bits(ekf.state(), x_before));
         CHECK(same_bits(ekf.covariance_factor(), S_before));
-        ekf.reset(ColVec{0.0, 0.0}, Matrix<2, 2>::identity());
+        CHECK(ekf.reset(ColVec{0.0, 0.0}, Matrix<2, 2>::identity()));
         CHECK(ekf.valid());
     }
 
-    TEST_CASE("reset takes a singular P₀, and a P₀ that is not a covariance becomes the identity, not valid") {
+    TEST_CASE("reset takes a singular P₀, and refuses a P₀ that is not a covariance with nothing changed") {
         ExtendedKalmanFilter<DecayAndBias<double>, double> ekf{DecayAndBias<double>{}, 0.01, {.Q = Matrix<2, 2>::zeros()}, ColVec<2>{}, Matrix<2, 2>::zeros()};
         CHECK(largest(ekf.covariance()) == 0.0);
         ekf.predict(ColVec{1.0});
@@ -1313,12 +1317,12 @@ TEST_SUITE("ExtendedKalmanFilter on the factor of its covariance") {
         ekf.update(BiasedReading<double>{}, ColVec{2.0}, 0.5); // certain: the reading moves nothing
         REQUIRE(ekf.last_status() == UpdateStatus::ok);
         CHECK(ekf.state()[1] == 0.0);
-        ekf.reset(ColVec<2>{}, Matrix{{1.0, 2.0}, {2.0, 1.0}});
-        CHECK(gap(ekf.covariance(), Matrix<2, 2>::identity()) == 0.0);
-        CHECK_FALSE(ekf.valid());
-        ekf.update(BiasedReading<double>{}, ColVec{2.0}, 0.5); // an invalid filter takes nothing
-        CHECK(ekf.last_status() == UpdateStatus::refused);
-        ekf.reset(ColVec<2>{}, Matrix<2, 2>::identity());
+        const ColVec<2> kept = ekf.state();
+        CHECK_FALSE(ekf.reset(ColVec<2>{}, Matrix{{1.0, 2.0}, {2.0, 1.0}}));
+        CHECK(same_bits(ekf.state(), kept));
+        CHECK(largest(ekf.covariance()) == 0.0);
+        CHECK(ekf.valid());
+        CHECK(ekf.reset(ColVec<2>{}, Matrix<2, 2>::identity()));
         REQUIRE(ekf.valid());
         ekf.update(BiasedReading<double>{}, ColVec{2.0}, -0.5); // R is not a covariance
         CHECK(ekf.last_status() == UpdateStatus::refused);

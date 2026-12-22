@@ -177,7 +177,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
 
     TEST_CASE("update corrects without advancing time") {
         ESO<2, double> obs{design::eso<2>({.bandwidth = 100.0, .b0 = 1.0}, 1e-3)};
-        obs.reset(ColVec{1.0, 5.0, 2.0});
+        CHECK(obs.reset(ColVec{1.0, 5.0, 2.0}));
         obs.update(ColVec{1.0}); // zero innovation: nothing to correct, and no time passes
         CHECK(obs.state()[0] == 1.0);
         CHECK(obs.state()[1] == 5.0);
@@ -243,7 +243,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
     TEST_CASE("float at a large |y|: the innovation form leaves no DC bias in the estimates") {
         ESO<2, float> obs{design::eso<2>({.bandwidth = 40.0, .b0 = 20.0}, 1e-4)};
         const float   y = 1000.0f;
-        obs.reset(ColVec<3, float>{y, 0.0f, 0.0f});
+        CHECK(obs.reset(ColVec<3, float>{y, 0.0f, 0.0f}));
         double    v_sum = 0.0, f_sum = 0.0;
         const int N = 20000;
         for (int k = 0; k < N; ++k) {
@@ -278,7 +278,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
             }
             CHECK(obs.state()[1] == doctest::Approx(slope).epsilon(1e-9));
             CHECK(obs.state()[2] == doctest::Approx(0.0).scale(1.0).epsilon(1e-6));
-            obs.reset(ColVec{0.0, 0.0, 3.0});
+            REQUIRE(obs.reset(ColVec{0.0, 0.0, 3.0}));
             CHECK(obs.disturbance_estimate() == 0.0); // no input cancels f̂, which is in state()
         }
     }
@@ -368,7 +368,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
         const auto     res = design::eso<2>({.bandwidth = 50.0, .b0 = 1.0}, 1e-3);
         ESO<2, double> cold{res};
         ESO<2, double> warm{res};
-        warm.reset(ColVec{1.0, 0.0, 0.0});
+        CHECK(warm.reset(ColVec{1.0, 0.0, 0.0}));
         double cold_peak = 0.0, warm_peak = 0.0;
         for (int k = 0; k < 2000; ++k) {
             cold_peak = damp::max(cold_peak, damp::abs(cold.step(1.0, 0.0)[2]));

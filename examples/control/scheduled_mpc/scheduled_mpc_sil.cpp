@@ -64,7 +64,7 @@ struct Response {
 template<typename Mpc, typename Tick>
 [[nodiscard]] Response step_at(Mpc& law, Tick&& tick, double h0) {
     law.back_calculate(static_cast<float>(rest_at(h0).u(0))); // the valve where the tank rests
-    law.estimator.reset(ColVec{static_cast<float>(h0)});
+    (void)law.estimator.reset(ColVec{static_cast<float>(h0)});
     const auto sim = run([&](float r, float y) { return tick(law, r, y); }, [h0](double t) { return (t < t_step) ? h0 : h0 + step; }, h0, t_end);
     const auto info = analysis::step_info(sim, 0, {t_step, t_end}, h0 + step);
     return {.overshoot = info.overshoot, .settling = info.settling_time, .left = damp::abs(sim.reading.back()(0) - (h0 + step)), .success = sim.success};
@@ -121,7 +121,7 @@ int main() {
     // 2. Up past every boundary with a stop at the first, and back, with waves on the reading
     Law<level_table, float> law;
     law.back_calculate(static_cast<float>(rest_at(0.5).u(0)));
-    law.estimator.reset(ColVec{0.5F});
+    (void)law.estimator.reset(ColVec{0.5F});
     const double at_boundary = 0.5 * (level_table.points(0) + level_table.points(1));
     const auto   reference = [at_boundary](double t) { return (t < 100.0) ? 0.5 : (t < 300.0) ? at_boundary
                                                                             : (t < 900.0)     ? 2.0

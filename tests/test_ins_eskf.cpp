@@ -575,7 +575,7 @@ TEST_SUITE("INS ESKF (#26 PR4 InsNavigator)") {
         InsNavigator<double> nav(d, NavFrame::NED);
         InsState<double>     x{};
         x.q = Quaternion<double>::from_axis_angle(Vec3<double>{0.3, -0.5, 0.8}, 0.7).value();
-        nav.set_state(x);
+        CHECK(nav.set_state(x));
         const ImuSample<double> imu{.gyro = {0.11, -0.07, 0.23}, .accel = {0.4, -0.3, -9.7}};
         for (int k = 0; k < 50; ++k) {
             nav.predict(imu, 0.01);

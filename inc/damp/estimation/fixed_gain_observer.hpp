@@ -91,8 +91,7 @@ enum class ObserverSlot : uint8_t {
     observer_box,            ///< FixedGainObserver's box on d̂ (no disturbance model, a law's observer, or a `constexpr` design that bounds none)
     observer_box_about,      ///< FixedGainObserver's d̂ box less the anchor's d, which updates clamp into (no disturbance model, a law's observer, or no bound)
     observer_whitener,       ///< FixedGainObserver's whitener of the innovation (a gain placed or given, or a law's observer)
-    observer_reading,        ///< FixedGainObserver's record of the reading nis() reads (as observer_whitener)
-    observer_rejected,       ///< FixedGainObserver's NIS of the reading a gate rejected (as observer_whitener)
+    observer_reading,        ///< FixedGainObserver's record that log_likelihood() has a reading (as observer_whitener)
     observer_start,          ///< FixedGainObserver's x̂₀, which reset() returns to (a Law's, whose x̂₀ is a constant of the type)
     observer_start_absolute, ///< FixedGainObserver's record that x̂₀ is an InitialEstimate's, which set_operating_point leaves in place (no point, or on constants)
 };
@@ -108,13 +107,6 @@ enum class ObserverParts : uint8_t {
 /** @brief ObserverParts is a set of parts (detail/parts.hpp). */
 template<>
 inline constexpr bool is_parts<ObserverParts> = true;
-
-/** @brief The reading a FixedGainObserver's nis() reads: none since it was built or reset, the last one taken (its innovation()), or one a gate rejected (its NIS kept). */
-enum class WeighedReading : uint8_t {
-    none,     ///< No reading taken or rejected since the observer was built or reset: nis() and log_likelihood() are 0
-    taken,    ///< The last reading taken or rejected was taken: nis() whitens innovation()
-    rejected, ///< The last reading taken or rejected was rejected by a gate: nis() is the NIS it failed with
-};
 
 } // namespace detail
 
@@ -351,10 +343,8 @@ private:
     /** @brief W: a member, or constants of the type. */
     using Whitener = detail::maybe<kFitted, typename Store::Whitener, detail::ObserverSlot::observer_whitener>;
 
-    /** @brief The reading nis() reads. */
-    using Weighed = detail::maybe<kFitted, detail::WeighedReading, detail::ObserverSlot::observer_reading>;
-
-    using RejectedNis = detail::maybe<kFitted, T, detail::ObserverSlot::observer_rejected>; ///< The NIS of the reading a gate rejected
+    /** @brief Whether a reading was taken or rejected since the observer was built or reset. */
+    using Weighed = detail::maybe<kFitted, bool, detail::ObserverSlot::observer_reading>;
 
     /** @brief x̂₀ as stored, where a member. */
     using Start = detail::maybe<kStartHeld, ColVec<NX, T>, detail::ObserverSlot::observer_start>;
@@ -395,7 +385,7 @@ private:
     [[no_unique_address]] Store::Model sys_{};                   ///< The observer's model, [x; d]
     [[no_unique_address]] Store::Gain  M_{};                     ///< The innovation gain (zero when !valid_)
     ColVec<NX, T>                      x_{};                     ///< Estimate as stored: a deviation from the operating point about one, and from the anchor where it holds one
-    ColVec<NY, T>                      innov_{};                 ///< The last innovation y − C x̂ − D u the update took
+    ColVec<NY, T>                      innov_{};                 ///< The innovation y − C x̂ − D u of the last reading taken or rejected
     [[no_unique_address]] HeldInput    u_prev_{initial_input()}; ///< The input the plant holds, for the feedthrough: none where the design's D is 0
 
     /** @brief The anchor of the deviations (kAnchored). */
@@ -403,7 +393,7 @@ private:
 
     [[no_unique_address]] Point   point_{};                       ///< The operating point the deviations are about (a design that took one)
     UpdateStatus                  last_status_{UpdateStatus::ok}; ///< What the last measurement update did
-    [[no_unique_address]] Weighed weighed_{};                     ///< The reading nis() reads (an observer of a Kalman design)
+    [[no_unique_address]] Weighed weighed_{};                     ///< innov_ is a reading's, for log_likelihood() (an observer of a Kalman design)
 
     /** @brief Built from a successful discrete design or model; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
     [[no_unique_address]] detail::Validity<Store::checked> valid_{Store::constant};
@@ -411,7 +401,6 @@ private:
     [[no_unique_address]] Box           box_{};            ///< The box on d̂ (a dense observer with disturbance states, or a `constexpr` design's ::Tunable whose DisturbanceLimits bounds d̂)
     [[no_unique_address]] BoxAbout      box_about_{};      ///< The box on d̂ less the anchor's d, which each update clamps into (where a box is held, a `constexpr` design's Law too)
     [[no_unique_address]] Whitener      W_{};              ///< W, lower triangular, ‖W ν‖² the NIS (an observer of a Kalman design)
-    [[no_unique_address]] RejectedNis   rejected_nis_{};   ///< The NIS of the reading a gate rejected, which nis() reads until the next reading taken (as W)
     [[no_unique_address]] Start         x0_{};             ///< x̂₀ as stored, which reset() returns to (a dense observer of a design with an InitialEstimate)
     [[no_unique_address]] StartAbsolute start_absolute_{}; ///< x̂₀ is an InitialEstimate's, which set_operating_point leaves where it is (where the point moves)
 
@@ -546,7 +535,6 @@ public:
         if constexpr (kFitted) {
             W_ = damp::as<T>(detail::dense_of(other.W_));
             weighed_ = other.weighed_;
-            rejected_nis_ = static_cast<T>(other.rejected_nis_);
         }
     }
 
@@ -556,7 +544,7 @@ public:
      * @brief Propagates the estimate over one period with the input the plant receives over it.
      *
      * The input is not tested: one that is not finite makes the estimate not finite, and every reading after it is
-     * refused until a `reset(x0)`. Check it first, with damp::isfinite, where it can be.
+     * refused until a reset. Check it first, with damp::isfinite, where it can be.
      *
      * @param u_applied The input applied, with a measured disturbance after it.
      */
@@ -633,6 +621,26 @@ public:
     constexpr Estimate step(const ColVec<NY, T>& y, const ColVec<NU, T>& u) {
         predict(u);
         update(y, u);
+        return state();
+    }
+
+    /**
+     * @brief Runs one tick with the reading behind a gate: predicts with the last input, then corrects with the
+     *        reading unless its NIS passes the gate's threshold.
+     *
+     * When the gate rejects the reading the prediction stands, and `last_status()` is `rejected`. Only an observer of a
+     * Kalman design takes a gate.
+     *
+     * @param y    The reading taken now.
+     * @param u    The input applied over the period before it.
+     * @param gate The largest NIS taken, a χ² quantile for NY degrees of freedom, as `update(y, gate)` takes it.
+     * @return The estimate, as `state()` gives it.
+     */
+    constexpr Estimate step(const ColVec<NY, T>& y, const ColVec<NU, T>& u, const InnovationGate<T>& gate)
+        requires(kFitted)
+    {
+        predict(u);
+        update(y, u, gate);
         return state();
     }
 
@@ -746,10 +754,20 @@ public:
         }
     }
 
+    /** @brief Returns the model's sample time [s], the period of a `predict`. */
+    [[nodiscard]] constexpr T sample_time() const {
+        if constexpr (Store::constant) {
+            return Store::model.Ts;
+        } else {
+            return sys_.Ts;
+        }
+    }
+
     /**
-     * @brief Returns the innovation y − C·x̂ − D·u of the last reading that was taken.
+     * @brief Returns the innovation y − C·x̂ − D·u of the last reading taken or rejected.
      *
-     * It is 0 before the first, and a refused reading leaves it as it was.
+     * It is 0 before the first. A reading its gate rejects leaves its own here, the one that failed, and a
+     * refused reading leaves it as it was.
      */
     [[nodiscard]] constexpr const ColVec<NY, T>& innovation() const { return innov_; }
 
@@ -764,17 +782,14 @@ public:
     [[nodiscard]] constexpr T nis() const
         requires(kFitted)
     {
-        if (weighed_ == detail::WeighedReading::rejected) {
-            return rejected_nis_;
-        }
-        return (weighed_ == detail::WeighedReading::taken) ? nis_of(innov_) : T{0};
+        return nis_of(innov_); // 0 before any reading, as the innovation is
     }
 
     /** @brief Returns the Gaussian log-likelihood of the last reading taken or rejected, −½(NIS + log det S + NY·log 2π) (0 before any reading), formed on the call. */
     [[nodiscard]] constexpr T log_likelihood() const
         requires(kFitted)
     {
-        if (weighed_ == detail::WeighedReading::none) {
+        if (!weighed_) {
             return T{0};
         }
         const auto& W = detail::dense_of(W_);
@@ -797,14 +812,37 @@ public:
      *
      * Use it after a tick to clamp the estimate to a physical range or to wrap an angle. To restart the
      * observer, use `reset(x0)`.
+     *
+     * @param x_new The estimate, as `state()` reports it.
+     * @return True when it is in force. False, with nothing changed, for an entry that is not finite.
      */
-    constexpr void set_state(const ColVec<NX, T>& x_new) { x_ = stored(x_new); }
-
-    /** @brief Overwrites entry `i` of the estimate, as `state()` reports it. An index past the state changes nothing. */
-    constexpr void set_state(size_t i, T value) {
-        if (i < NX) {
-            x_[i] = value - offset_of(i);
+    [[nodiscard]] constexpr bool set_state(const ColVec<NX, T>& x_new) {
+        const ColVec<NX, T> x = stored(x_new);
+        if (!detail::entries_finite(x)) {
+            return false;
         }
+        x_ = x;
+        return true;
+    }
+
+    /**
+     * @brief Overwrites entry `i` of the estimate, as `state()` reports it.
+     *
+     * @param i     The entry's index.
+     * @param value Its value.
+     * @return True when it is in force. False, with nothing changed, for a value that is not finite and for an
+     *         index past the state.
+     */
+    [[nodiscard]] constexpr bool set_state(size_t i, T value) {
+        if (i >= NX) {
+            return false;
+        }
+        const T xi = value - offset_of(i);
+        if (!damp::isfinite(xi)) {
+            return false;
+        }
+        x_[i] = xi;
+        return true;
     }
 
     /**
@@ -820,10 +858,7 @@ public:
         } else {
             x_ = start_estimate();
         }
-        innov_ = ColVec<NY, T>{};
-        u_prev_ = start_input();
-        last_status_ = UpdateStatus::ok;
-        forget_nis();
+        forget();
     }
 
     /**
@@ -834,13 +869,14 @@ public:
      *
      * @param x0 The estimate of the model's states, as `state_estimate()` reports it.
      * @param d0 The estimate of the disturbance, as `disturbance_estimate()` reports it (default: 0).
+     * @return True when the observer restarted. False, with nothing changed, for an entry that is not finite.
      */
-    constexpr void reset(const ColVec<NXE, T>& x0, const ColVec<ND, T>& d0 = {}) {
-        x_ = stored(detail::stacked(x0, d0));
-        innov_ = ColVec<NY, T>{};
-        u_prev_ = start_input();
-        last_status_ = UpdateStatus::ok;
-        forget_nis();
+    [[nodiscard]] constexpr bool reset(const ColVec<NXE, T>& x0, const ColVec<ND, T>& d0 = {}) {
+        if (!set_state(detail::stacked(x0, d0))) {
+            return false;
+        }
+        forget();
+        return true;
     }
 
     // ---- gains --------------------------------------------------------------------------
@@ -1244,11 +1280,13 @@ private:
         return nis;
     }
 
-    /** @brief nis() and log_likelihood() to 0, as before any reading. */
-    constexpr void forget_nis() {
+    /** @brief Forgets the last input, the innovation, the last status, and with them the NIS, as every reset does. */
+    constexpr void forget() {
+        innov_ = ColVec<NY, T>{};
+        u_prev_ = start_input();
+        last_status_ = UpdateStatus::ok;
         if constexpr (kFitted) {
-            weighed_ = detail::WeighedReading::none;
-            rejected_nis_ = T{0};
+            weighed_ = false;
         }
     }
 
@@ -1297,20 +1335,18 @@ private:
                 last_status_ = UpdateStatus::refused; // the estimate stays where predict left it
                 return;
             }
+            innov_ = innovation; // a rejected reading's too: what nis() whitens
             if constexpr (kGated) {
-                const T nis = nis_of(innovation);
-                if (!(nis <= gate.max_nis)) {
-                    rejected_nis_ = nis;
-                    weighed_ = detail::WeighedReading::rejected;
+                if (!(nis_of(innovation) <= gate.max_nis)) {
+                    weighed_ = true;
                     last_status_ = UpdateStatus::rejected; // nothing of the estimate written
                     return;
                 }
             }
-            innov_ = innovation;
             xhat += M_ * innovation;
             last_status_ = UpdateStatus::ok;
             if constexpr (kFitted) {
-                weighed_ = detail::WeighedReading::taken; // the byte beside last_status_, which the compiler may store with it
+                weighed_ = true; // the byte beside last_status_, which the compiler may store with it
             }
         }
         if constexpr (kBoxed) {

@@ -108,7 +108,7 @@ TEST_CASE("FixedGainObserver runs design::kalman's fixed gain M; set_gains and r
     CHECK(x[0] != 0.0);
 
     CHECK_FALSE(sskf.set_gains(Matrix{{0.0}})); // a Kalman design's S, which its NIS reads, follows its gain: set_gains(res)
-    sskf.reset(ColVec{0.0});
+    CHECK(sskf.reset(ColVec{0.0}));
     CHECK(sskf.state()[0] == 0.0);
     FixedGainObserver open_loop{result.sys, Matrix{{0.0}}}; // a gain of your own, on the same model: no correction
     open_loop.predict(ColVec{0.0});
@@ -478,11 +478,11 @@ TEST_CASE("Kalman set_state clamps the estimate to a physical bound") {
     REQUIRE(kf.state()[0] < 0.0);
 
     if (kf.state()[0] < 0.0) {
-        kf.set_state(ColVec{0.0}); // clamp to physical floor
+        CHECK(kf.set_state(ColVec{0.0})); // clamp to physical floor
     }
     CHECK(kf.state()[0] == doctest::Approx(0.0));
 
-    kf.reset(ColVec{0.7}, Matrix{{2.0}});
+    CHECK(kf.reset(ColVec{0.7}, Matrix{{2.0}}));
     CHECK(kf.state()[0] == doctest::Approx(0.7));
     CHECK(kf.covariance()(0, 0) == doctest::Approx(2.0));
 }
@@ -561,7 +561,7 @@ TEST_CASE_TEMPLATE("KalmanFilter::innovation(): the model's own reading's, kept 
     kf.update(ColVec<1, T>{runtime_nan<T>()});
     CHECK(kf.last_status() == UpdateStatus::refused);
     CHECK(kf.innovation()[0] == kept);
-    kf.reset(ColVec<2, T>{}, Matrix<2, 2, T>::identity());
+    CHECK(kf.reset(ColVec<2, T>{}, Matrix<2, 2, T>::identity()));
     CHECK(kf.innovation()[0] == T{0});
 }
 

@@ -193,7 +193,7 @@ public:
         if (v == EncoderVerdict::Accepted) {
             tracker.update(reading, interval_); // refused only on a reading or interval that is not finite, which the gate does not accept
         } else if (v == EncoderVerdict::Resync) {
-            tracker.reset(reading, tracker.speed());
+            static_cast<void>(tracker.reset(reading, tracker.speed())); // the gate took the reading as finite, and the speed is the tracker's own
         }
         return v;
     }

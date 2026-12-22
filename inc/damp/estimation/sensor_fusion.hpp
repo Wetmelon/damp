@@ -1851,14 +1851,16 @@ public:
     /**
      * @brief Replaces the covariance of the error state, and forgets the last status.
      *
-     * With a matrix that is not positive semidefinite and finite, the filter is not valid() until it is given
-     * one that is.
-     *
      * @param P The covariance of the orientation's error [rad], then of the bias's error [rad/s].
+     * @return True when it is in force. False, with nothing changed, for a matrix that is not symmetric, positive
+     *         semidefinite, and finite.
      */
-    constexpr void set_covariance(const Matrix<NDX, NDX, T>& P) {
-        eskf_.reset(eskf_.error_state(), P);
+    [[nodiscard]] constexpr bool set_covariance(const Matrix<NDX, NDX, T>& P) {
+        if (!eskf_.reset(eskf_.error_state(), P)) {
+            return false;
+        }
         last_status_ = UpdateStatus::ok;
+        return true;
     }
     /**
      * @brief Replaces the covariance of the readings.
@@ -1885,16 +1887,15 @@ public:
      * @param b_g0 Gyroscope bias [rad/s].
      * @param P0   Covariance of the error state, as `set_covariance` takes it.
      * @return True when the filter restarted. False, with nothing changed, for a q0 with an entry that is not
-     *         finite or of norm 0, and for a bias with an entry that is not finite.
+     *         finite or of norm 0, for a bias with an entry that is not finite, and for a P0 `set_covariance` refuses.
      */
     [[nodiscard]] constexpr bool reset(const Quaternion<T>& q0, const Vec3<T>& b_g0, const Matrix<NDX, NDX, T>& P0) {
         const auto unit = detail::unit_attitude(q0);
-        if (!unit || !detail::entries_finite(b_g0)) {
+        if (!unit || !detail::entries_finite(b_g0) || !eskf_.reset(ColVec<NDX, T>{}, P0)) {
             return false;
         }
         q_nom_ = *unit;
         b_g_nom_ = b_g0;
-        eskf_.reset(ColVec<NDX, T>{}, P0);
         last_status_ = UpdateStatus::ok;
         return true;
     }

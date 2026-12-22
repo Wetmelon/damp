@@ -460,8 +460,8 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             Law<kOffsetFree, double>::Tunable moved;
             REQUIRE(moved.set_operating_point(kMoved));
             Law<kOffsetFreeMoved, double>::Tunable there;
-            moved.estimator.reset(kMoved.x); // the filter's estimate stayed at the old point's: both from the same absolute state
-            there.estimator.reset(kMoved.x);
+            CHECK(moved.estimator.reset(kMoved.x)); // the filter's estimate stayed at the old point's: both from the same absolute state
+            CHECK(there.estimator.reset(kMoved.x));
             there.back_calculate(kPoint.u(0));
             check_alike<double>(moved, there, p, reading);
         }
@@ -469,8 +469,8 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             Law<kOffsetFree, float>::Dense moved{kOffsetFree.as<float>()};
             REQUIRE(moved.set_operating_point(kMoved));
             Law<kOffsetFreeMoved, float>::Dense there{kOffsetFreeMoved.as<float>()};
-            moved.estimator.reset(kMoved.x.as<float>());
-            there.estimator.reset(kMoved.x.as<float>());
+            CHECK(moved.estimator.reset(kMoved.x.as<float>()));
+            CHECK(there.estimator.reset(kMoved.x.as<float>()));
             there.back_calculate(static_cast<float>(kPoint.u(0)));
             check_alike<float>(moved, there, Point<float>{kMoved}, [](const ColVec<2, float>& dx, const Point<float>& q) { return (kModel.C.as<float>() * dx) + q.y; });
         }

@@ -65,6 +65,8 @@ and [known limitations](docs/known_limitations.md)).
 - A limit's end, and a field of an `OperatingPoint` or a `RestTolerance`, takes a bare number for one input, state, or output: `design::ActuatorLimits{.lower = -24.0, .upper = 24.0}`, `design::OperatingPoint{.x = {1.0, 0.0}, .u = 2.0, .y = 1.0}` (#588).
 - `sim::AdaptiveOptions::t_eval` gives an adaptive solve's state at the times you list, as SciPy's `solve_ivp` does, in place of every step: `sim::adaptive_solve<sim::DP45>(f, x0, {0.0, 10.0}, {.t_eval = {0.0, 1.0, 5.0, 10.0}})` (#541).
 - `KalmanFilter::predict(u, Phi)` takes the transition of each period, dense or on a `PatternMatrix`, with an optional noise and input matrix of the period, so a linear model whose A changes at run time no longer needs an `ExtendedKalmanFilter` (#526).
+- `KalmanFilter`, `ExtendedKalmanFilter`, and `UnscentedKalmanFilter` take `reset(x0)`, a restart from an estimate with the P₀ of the filter's start (#589).
+- `KalmanFilter` and `FixedGainObserver` take a gate in `step(y, u, {.max_nis = 9.21F})`, and report their `sample_time()` (#590).
 
 ### Changed
 
@@ -77,6 +79,9 @@ and [known limitations](docs/known_limitations.md)).
 - **Breaking:** `SIMC`'s `.tau_c` left out is the loop's dead time, Skogestad's own choice, with a gain margin of about 3, where it was 0, the most aggressive tuning. Write `.tau_c = 0.0` to keep the old gains (#546).
 - **Breaking:** an `InputDelay` is what comes on top of the hold, in every design: 1 Ts for a loop ticked in a PWM interrupt, where the docs asked for 1.5 Ts. A design that types 1.5 Ts is now for 2 Ts in all.
 - `AMIGO` takes an `FOPDT` with no dead time, and `design::encoder_tracker` any bandwidth: neither is refused with a period too long for a continuous formula.
+- **Breaking:** the setters of an estimator's state, covariance, and start (`set_state`, `set_error_state`, `set_covariance`, `reset(x0)`, and `reset(x0, P0)`) are `[[nodiscard]] bool`, false with nothing changed for a value that is not finite or a covariance that is not one, where most took it or left the filter not `valid()` (#589).
+- **Breaking:** the `RecursiveEstimator` and `ResetsEstimate` concepts ask for that bool, and `RecursiveEstimator` for `reset(x0)` too: a filter of your own returns whether it restarted (#589).
+- `innovation()` on `KalmanFilter` and `FixedGainObserver` gives the innovation of a reading its gate rejects, as `nis()` does, where it kept the last one taken (#590).
 - **Breaking:** `design::adrc` places its sampled loop's poles at the exact image of the bandwidth ωc, where it applied the continuous PD gains to the sampled loop, so commands differ from before by up to a few percent; to keep the old poles, place them yourself with `design::state_feedback` on the chain, its `Poles`, `ObserverPoles`, and an `InputDisturbance` (#91).
 - **Breaking:** `design::adrc` returns a `StateFeedbackResult` that runs as `ADRC`, an alias of `StateFeedback` that takes only its designs, in place of `ADRCResult` and `ADRCController`: it retunes with `set_gains(design::adrc(…))`, reads its estimate with `state_estimate()` and `disturbance_estimate()` (f̂ / b₀), and its limits are a `StateFeedbackLimits` (#91).
 

@@ -348,7 +348,7 @@ TEST_SUITE("StateVariableFilter") {
         CHECK(f[0].x == before);
 
         StateVariableFilter<2, double> rest{res};
-        rest.reset({3.0, 5.0});
+        REQUIRE(rest.reset({3.0, 5.0}));
         rest.step({3.0}, {5.0});
         CHECK(rest[0].x == doctest::Approx(3.0));
         CHECK(rest[1].x == doctest::Approx(5.0));

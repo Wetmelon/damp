@@ -254,7 +254,7 @@ TEST_SUITE("FixedGainObserver") {
         REQUIRE(result.success);
 
         FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, double> observer(result);
-        observer.reset(ColVec{0.0, 0.0});
+        CHECK(observer.reset(ColVec{0.0, 0.0}));
 
         ColVec       x{1.0, -0.5}; // unknown true state
         const ColVec u{0.1};
@@ -474,10 +474,10 @@ TEST_SUITE("FixedGainObserver") {
 
         obs.step(ColVec{1.0}, {});
         // Force a non-physical estimate, then clamp it.
-        obs.set_state(ColVec{99.0, -99.0});
+        CHECK(obs.set_state(ColVec{99.0, -99.0}));
         CHECK(obs.state()(0, 0) == doctest::Approx(99.0));
 
-        obs.set_state(1, 0.0); // clamp the velocity component
+        CHECK(obs.set_state(1, 0.0)); // clamp the velocity component
         CHECK(obs.state()(1, 0) == doctest::Approx(0.0));
     }
 
@@ -498,11 +498,11 @@ TEST_SUITE("FixedGainObserver") {
             CHECK(within_ulps(obs.state(), x, T{64}, T{1}));                                                    // the anchor moved, the estimate did not
             CHECK(damp::detail::Access::at_command(obs)(2) == T{0});                                            // the anchor took d: its stored deviation is 0, written and read back
         }
-        obs.set_state(ColVec{static_cast<T>(0.6), static_cast<T>(-0.1), static_cast<T>(0.3)});
+        CHECK(obs.set_state(ColVec{static_cast<T>(0.6), static_cast<T>(-0.1), static_cast<T>(0.3)}));
         CHECK(within_ulps(obs.state_estimate(), ColVec{static_cast<T>(0.6), static_cast<T>(-0.1)}, T{64}, T{1}));
         CHECK(within_ulps(obs.disturbance_estimate(), static_cast<T>(0.3), T{64}, T{1}));
-        obs.set_state(1, T{0}); // one entry, in the same units
-        obs.set_state(7, T{5}); // past the state: nothing changes
+        CHECK(obs.set_state(1, T{0}));       // one entry, in the same units
+        CHECK_FALSE(obs.set_state(7, T{5})); // past the state: nothing changes
         CHECK(within_ulps(obs.state(), ColVec{static_cast<T>(0.6), T{0}, static_cast<T>(0.3)}, T{64}, T{1}));
     }
 }
@@ -661,25 +661,53 @@ TEST_SUITE("FixedGainObserver: DisturbanceLimits, NIS, and gate") {
         law.predict(u);
         dense.predict(u);
         const auto         held = law.state();
-        const auto         held_innovation = law.innovation();
         const ColVec<1, T> glitch{T{1}}; // a hundred standard deviations of the reading
         law.update(glitch, {.max_nis = static_cast<T>(6.63)});
         dense.update(glitch, u, {.max_nis = static_cast<T>(6.63)});
         CHECK(law.last_status() == UpdateStatus::rejected);
         CHECK(dense.last_status() == UpdateStatus::rejected);
         CHECK(law.state() == held);
-        CHECK(law.innovation() == held_innovation);
-        CHECK(law.nis() > static_cast<T>(6.63)); // the NIS that failed
+        CHECK(within_ulps(law.innovation(), ColVec<1, T>{T{1} - held(0)}, T{4}, T{1})); // the innovation that failed, as the NIS
+        CHECK(law.nis() > static_cast<T>(6.63));
         const ColVec<1, T> fine{law.state()(0)};
         law.update(fine, {.max_nis = static_cast<T>(6.63)});
         CHECK(law.last_status() == UpdateStatus::ok);
         CHECK(law.nis() <= static_cast<T>(6.63));
+        const auto rejected = dense.innovation();
         for (const T bad : {T{0}, T{-1}, runtime_nan<T>()}) {
             dense.update(fine, {.max_nis = bad});
             CHECK(dense.last_status() == UpdateStatus::refused);
         }
+        CHECK(dense.innovation() == rejected); // a refused reading leaves the last one
         dense.reset();
         CHECK(dense.nis() == T{0});
+    }
+
+    TEST_CASE_TEMPLATE("step(y, u, gate) is predict and the gated update, and a rejected reading leaves the prediction", T, float, double) {
+        Law<kBoxed, T>     law;
+        FixedGainObserver  dense{damp::as<T>(kBoxed)};
+        const ColVec<1, T> u{static_cast<T>(0.5)};
+        const auto         check = [&u](auto& obs) {
+            auto by_hand = obs;
+            for (const T y : {static_cast<T>(0.001), T{1}}) { // taken, then a glitch
+                const auto x = obs.step(ColVec<1, T>{y}, u, {.max_nis = static_cast<T>(6.63)});
+                by_hand.predict(u);
+                by_hand.update(ColVec<1, T>{y}, u, {.max_nis = static_cast<T>(6.63)});
+                CHECK(obs.last_status() == by_hand.last_status());
+                CHECK(within_ulps(x, by_hand.state(), T{4}, T{1}));
+            }
+            CHECK(obs.last_status() == UpdateStatus::rejected);
+        };
+        check(law);
+        check(dense);
+    }
+
+    TEST_CASE("sample_time() is the design's, on every store") {
+        CHECK(Law<kBoxed, float>{}.sample_time() == static_cast<float>(kBoxed.sys.Ts));
+        CHECK(Law<kBoxed, float>::Tunable{}.sample_time() == static_cast<float>(kBoxed.sys.Ts));
+        CHECK(FixedGainObserver{kBoxed}.sample_time() == kBoxed.sys.Ts);
+        CHECK(Law<kBoxed, float>::Recursive{}.sample_time() == static_cast<float>(kBoxed.sys.Ts));
+        CHECK(KalmanFilter{kBoxed}.sample_time() == kBoxed.sys.Ts);
     }
 
     TEST_CASE("a gain placed or given has no NIS and takes no gate: its type holds no whitener") {
@@ -731,16 +759,16 @@ TEST_SUITE("FixedGainObserver: DisturbanceLimits, NIS, and gate") {
     }
 
     TEST_CASE_TEMPLATE("nis() is formed when read: the update without a gate stores the innovation alone", T, float, double) {
-        // An observer of a Kalman design holds no more than one of a gain placed, of the same sizes, but the NIS of a
-        // reading a gate rejected: W is a constant of the type, and the plain update forms no NIS.
-        static_assert(sizeof(Law<kUnboxed, T>) <= sizeof(Law<kPlacedUnboxed, T>) + sizeof(T));
+        // An observer of a Kalman design holds no more than one of a gain placed, of the same sizes: W is a constant of
+        // the type, and the NIS of a reading taken or rejected is formed from its innovation.
+        static_assert(sizeof(Law<kUnboxed, T>) == sizeof(Law<kPlacedUnboxed, T>));
         FixedGainObserver  obs{damp::as<T>(kUnboxed)};
         const ColVec<1, T> u{T{0}};
         obs.predict(u);
         obs.update(ColVec<1, T>{static_cast<T>(0.002)});
         const T taken = obs.nis();
         CHECK(within_ulps(taken, static_cast<T>(nis_by_solve(kUnboxed, damp::as<double>(obs.innovation()))), T{64}));
-        obs.update(ColVec<1, T>{T{1}}, {.max_nis = static_cast<T>(6.63)}); // rejected: its NIS kept
+        obs.update(ColVec<1, T>{T{1}}, {.max_nis = static_cast<T>(6.63)}); // rejected: its innovation kept, which the NIS whitens
         REQUIRE(obs.last_status() == UpdateStatus::rejected);
         const T rejected = obs.nis();
         CHECK(rejected > static_cast<T>(6.63));
@@ -776,10 +804,10 @@ TEST_SUITE("FixedGainObserver: DisturbanceLimits, NIS, and gate") {
         Unboxed            clamped{damp::as<T>(kUnboxed)};
         const ColVec<1, T> u{T{0}};
         for (auto* o : {&plain, &clamped}) {
-            o->reset(ColVec<2, T>{}, ColVec<1, T>{T{1000}});
+            CHECK(o->reset(ColVec<2, T>{}, ColVec<1, T>{T{1000}}));
             o->anchor(ColVec<2, T>{}, u);
         }
-        boxed.reset(ColVec<2, T>{}, ColVec<1, T>{T{1000}});
+        CHECK(boxed.reset(ColVec<2, T>{}, ColVec<1, T>{T{1000}}));
         boxed.anchor(ColVec<2, T>{}, u);
         const Bounds<1, T> wide{.lower = {T{-1e6}}, .upper = {T{1e6}}};
         for (int k = 0; k < 200; ++k) {
@@ -960,18 +988,18 @@ TEST_SUITE("FixedGainObserver and KalmanFilter: the start, InitialEstimate and I
         CHECK(lopsided.status == design::DesignStatus::invalid_parameter);                                                             // not symmetric
         const auto fine = design::kalman(kStartCart.as<T>(), kStartNoise.as<T>(), design::InitialCovariance{.P0 = Matrix<2, 2, T>{}}); // P₀ = 0: known exactly
         CHECK(fine.success);
-        // reset(x0, P0) with a P₀ that is not symmetric leaves the filter not valid(), and reset() brings it back, on every store
+        // reset(x0, P0) refuses a P₀ that is not symmetric, on every store
         const Matrix<2, 2, T> lopsided_p{{T{1}, T{5}}, {T{0}, T{1}}};
-        const auto            back = [&](auto& kf) {
-            kf.reset(ColVec<2, T>{}, lopsided_p);
-            CHECK_FALSE(kf.valid());
-            kf.reset();
+        const auto            refuses = [&](auto& kf) {
+            const auto kept = kf.state();
+            CHECK_FALSE(kf.reset(ColVec<2, T>{}, lopsided_p));
+            CHECK(kf.state() == kept);
             CHECK(kf.valid());
         };
         typename Law<kStartBoth, T>::Recursive on_constants;
-        back(on_constants);
+        refuses(on_constants);
         KalmanFilter on_members{kStartBoth.as<T>()};
-        back(on_members);
+        refuses(on_members);
     }
 
     TEST_CASE_TEMPLATE("an observer built from a model and a gain starts from the x0 it was given, and reset() returns there; without one, 0", T, float, double) {

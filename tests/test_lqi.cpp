@@ -1272,7 +1272,7 @@ TEST_SUITE("Integrators on a share of the tracked outputs") {
             REQUIRE(law.set_operating_point(moved_op));
             law.reset();
             if constexpr (requires { law.estimator.reset(ColVec<2, T>{}); }) {
-                law.estimator.reset(damp::as<T>(moved_op.x));
+                CHECK(law.estimator.reset(damp::as<T>(moved_op.x)));
             }
             compare(law, hand, moved_op);
         };
