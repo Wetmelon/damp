@@ -799,9 +799,8 @@ namespace design {
  * `discretize(sys, Ts, design::InputDelay<N>{θ})` returns the model with them, and you design on it
  * like any other. `InputDelay{θ}` is `N = 1`. A loop ticked in a PWM interrupt, whose command takes
  * effect at the next period, waits one `Ts` for its computation: `InputDelay{kTs}`. The hold adds
- * half a period more, about 1.5 `Ts` in all, and a sampled model has the hold in it: leave it out of
- * θ. `design::pid`, `lead`, and `lag` fit a continuous loop, which has none, so give them the total,
- * `InputDelay<2>{1.5 * kTs}`. The library adds no delay of its own.
+ * half a period more, 1.5 `Ts` in all, and every design counts the hold itself, from the `Ts` it is
+ * given: leave it out of θ.
  *
  * @code
  * // A DC motor: x = [angle, speed], u = voltage, y = angle
@@ -811,9 +810,9 @@ namespace design {
  *     .B = Matrix{{0.0}, {200.0}},
  *     .C = Matrix{{1.0, 0.0}},
  * };
- * // An LQI whose voltage reaches the motor 1.5 ticks after the reading it answers
+ * // An LQI ticked in the PWM's interrupt: its voltage takes effect at the next period
  * constexpr auto kLqi = design::state_feedback(motor, kTs, design::LQRCost{.Q = diag(100.0, 0.01), .R = 0.1},
- *                                               design::IntegralAction{.Q = 1000.0}, design::InputDelay<2>{1.5 * kTs});
+ *                                               design::IntegralAction{.Q = 1000.0}, design::InputDelay{kTs});
  *
  * static constinit Law<kLqi, float> law;
  * float motor_tick(float angle_ref, const ColVec<2, float>& x) {

@@ -70,6 +70,17 @@ The `inline` matters. `Law` takes `kRes` by reference, as a template argument. W
 
 A delay is an option of a design on the continuous plant with `Ts`, not a parameter of the law's tick.
 
+**Passing `Ts` means a sample and hold at `Ts`.** Every design, `design::pid` included, works on the plant sampled that way, so the hold is already counted. Give only the delay that comes on top of it. `Ts` is the execution period, how often the law ticks.
+
+For a loop ticked in a PWM interrupt, the papers' 1.5 `Ts` splits in two:
+
+| Part | Delay | Where it goes |
+| --- | --- | --- |
+| Sample, compute, and wait for the timer to load the new duty | 1 `Ts` | You give it: `design::InputDelay{kTs}` |
+| The duty held until the next load, half a period on average | 0.5 `Ts` | In the design, from `Ts` |
+
+An up/down counter that samples and loads at both its peak and its valley has `Ts` at half the PWM period, and the same `InputDelay{kTs}`. A loop that samples at one end of the carrier and loads at the other, once per PWM period, waits half a `Ts`: `design::InputDelay{0.5 * kTs}`. A loop that writes its command in the tick that read the sensor, much faster than `Ts`, needs no `InputDelay`.
+
 **Input delay (`InputDelay`):**
 
 - `design::state_feedback(plant, Ts, cost, …, design::InputDelay<N>{θ})` takes it, and so do `kalman`, `observer`, `mhe`, and `mpc`.
@@ -79,7 +90,7 @@ A delay is an option of a design on the continuous plant with `Ts`, not a parame
 - An `MHE` holds them too, and its window reads them as known inputs, so its QP is the plant's size.
 - With an `InputDisturbance`, the disturbance adds to `u` on its way through the delay states, so the `MHE`'s window estimates the delay states too.
 - For a delay of many samples, use a slower `Ts` or a `SmithPredictor`.
-- `design::pid` takes it as the loop's delay, and its law holds no delay states: `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`, and `LoopShape` fits the loop behind it and certifies it sampled at `Ts`. A loop ticked in a PWM interrupt waits for its computation and the hold, about 1.5 `Ts`: `design::InputDelay<2>{1.5 * kTs}`. The library adds no delay of its own.
+- `design::pid` takes it as the loop's delay, and its law holds no delay states: `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`, and `LoopShape` fits and certifies the loop with it, sampled at `Ts`.
 - You can also build the delay into a discrete model, `discretize(sys, Ts, design::InputDelay<N>{θ})`, and design on it as on any plant. Its delay states are then part of the measured state, and its noise names `G`, because no noise drives the delay states.
 
 **Measurement delay (`OutputDelay`):**

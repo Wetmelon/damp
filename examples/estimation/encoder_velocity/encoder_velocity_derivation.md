@@ -95,10 +95,10 @@ e &= n - \hat\theta
 \hat\omega \leftarrow \hat\omega + k_i\,e\,\Delta t
 \end{aligned}
 ,\qquad
-k_p = 2\,\omega_n,\quad k_i = \omega_n^2
+k_p = \frac{1 - e^{-2\omega_n \Delta t}}{\Delta t} \approx 2\,\omega_n,\quad k_i = \left(\frac{1 - e^{-\omega_n \Delta t}}{\Delta t}\right)^2 \approx \omega_n^2
 ```
 
-`design::encoder_tracker` computes $`k_p, k_i`$ and certifies the loop at $`\Delta t`$ (stable while $`\omega_n\Delta t < 2\sqrt2 - 2 \approx 0.83`$; here 0.125 and 0.0125). With `InterpolatePosition`, `position()` is $`\hat\theta`$, which moves within a count; without it, the last count extrapolated by $`\hat\omega`$. The loop is type 2, so the speed estimate follows the shaft's through
+`design::encoder_tracker` computes $`k_p, k_i`$, which place the loop's double pole at $`-\omega_n`$ with a reading every $`\Delta t`$ (here $`\omega_n\Delta t`$ is 0.125 and 0.0125). With `InterpolatePosition`, `position()` is $`\hat\theta`$, which moves within a count; without it, the last count extrapolated by $`\hat\omega`$. The loop is type 2, so the speed estimate follows the shaft's through
 
 ```math
 \frac{\hat\omega(s)}{\dot\theta(s)} = H(s) = \frac{\omega_n^2}{(s + \omega_n)^2}

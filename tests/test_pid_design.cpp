@@ -25,6 +25,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "loop_poles.hpp"
 #include "nonfinite.hpp"
 
 using namespace damp;
@@ -33,7 +34,7 @@ using design::DesignStatus;
 
 namespace {
 
-/// The sample period of the designs whose rule is continuous: their gains do not depend on it.
+/// The sample period of the designs here, unless a test gives its own.
 constexpr double kTs = 0.01;
 
 /// s-plane pole whose ZOH image at Ts is the real z-plane pole z: s = ln(z)/Ts.
@@ -41,37 +42,18 @@ constexpr damp::complex<double> s_pole(double z, double Ts) {
     return {damp::log(z) / Ts, 0.0};
 }
 
-/// Closed-loop characteristic polynomial (highest power first) of b₀/(a₂ s² + a₁ s + a₀) under
-/// Kp + Kᵢ/s + Kd s/(1 + Tf s): s(1 + Tf s)(a₂ s² + a₁ s + a₀) + b₀(Kp s(1 + Tf s) + Kᵢ(1 + Tf s) + Kd s²).
-std::array<double, 5> pidf_closed_loop(const TransferFunction<1, 3>& plant, const design::PIDGains<double>& g) {
-    const double b0 = plant.num[0];
-    const double a2 = plant.den[0];
-    const double a1 = plant.den[1];
-    const double a0 = plant.den[2];
-    return {
-        a2 * g.Tf,
-        a2 + (a1 * g.Tf),
-        a1 + (a0 * g.Tf) + (b0 * ((g.Kp * g.Tf) + g.Kd)),
-        a0 + (b0 * (g.Kp + (g.Ki * g.Tf))),
-        b0 * g.Ki,
-    };
-}
-
-/// Monic (s² + 2ζω s + ω²)(s + ωᵢ)(s + ω_f).
-std::array<double, 5> placed_poly(double w, double zeta, double wi, double wf) {
-    const double c1 = (2.0 * zeta * w) + wi;
-    const double c2 = (w * w) + (2.0 * zeta * w * wi);
-    const double c3 = w * w * wi;
-    return {1.0, c1 + wf, c2 + (c1 * wf), c3 + (c2 * wf), c3 * wf};
-}
-
-/// The closed loop of the delivered gains (filter included) has the placed poles and the filter pole at −10ω.
-void check_placed(const TransferFunction<1, 3>& plant, const design::PIDGains<double>& g, double w, double zeta, double wi) {
-    const auto cl = pidf_closed_loop(plant, g);
-    const auto want = placed_poly(w, zeta, wi, 10.0 * w);
-    REQUIRE(cl[0] > 0.0);
-    for (size_t i = 0; i < 5; ++i) {
-        CHECK(cl[i] / cl[0] == doctest::Approx(want[i]).epsilon(1e-10));
+/// The closed loop at kTs has the placed poles, z = e^{s·kTs}, and the filter's at −10ω where @p filter_placed.
+void check_placed(const TransferFunction<1, 3>& plant, const design::PIDGains<double>& g, double w, double zeta, double wi, bool filter_placed = true) {
+    const auto                 res = design::PIDResult<double>{.gains = g, .Ts = kTs, .success = true, .status = DesignStatus::ok};
+    const std::complex<double> p = w * std::complex<double>{-zeta, std::sqrt(1.0 - (zeta * zeta))};
+    const auto                 sys = *plant.to_state_space();
+    CHECK(damp::test::loop_poles_miss(sys, res, {p}) < 1e-6); // a double pole splits by the root of the rounding
+    CHECK(damp::test::loop_poles_miss(sys, res, {std::conj(p)}) < 1e-6);
+    if (wi > 0.0) {
+        CHECK(damp::test::loop_poles_miss(sys, res, {-wi}) < 1e-9);
+    }
+    if (filter_placed) {
+        CHECK(damp::test::loop_poles_miss(sys, res, {-10.0 * w}) < 1e-9);
     }
 }
 
@@ -119,8 +101,8 @@ TEST_SUITE("PID Design - SIMC") {
     TEST_CASE("SIMC PI tuning") {
         constexpr auto result = design::pid(design::FOPDT{.K = 2.0, .L = 0.5, .tau = 3.0}, kTs, design::SIMC{.tau_c = 1.0, .mode = PIDMode::PI});
         static_assert(result.success);
-        // Kp = tau / (K * (tau_c + L)) = 3.0 / (2.0 * 1.5) = 1.0
-        CHECK(result.gains.Kp == doctest::Approx(1.0).epsilon(1e-12));
+        // Kp = tau / (K * (tau_c + L + Ts/2)) = 3.0 / (2.0 * 1.505)
+        CHECK(result.gains.Kp == doctest::Approx(3.0 / 3.01).epsilon(1e-12));
         CHECK(result.gains.Ki > 0.0);
         CHECK(result.gains.Kd == doctest::Approx(0.0));
         CHECK(result.Ts == kTs);
@@ -131,9 +113,9 @@ TEST_SUITE("PID Design - SIMC") {
         constexpr auto          pi = design::pid(plant, kTs, design::SIMC{.tau_c = 1.0});
         constexpr auto          pid = design::pid(plant, kTs, design::SIMC{.tau_c = 1.0, .mode = PIDMode::PID});
         CHECK(pi.gains.Kd == 0.0);
-        CHECK(pi.gains.Ki == doctest::Approx(1.0 / 3.0)); // Ti = min(τ, 4(τc + L)) = 3
+        CHECK(pi.gains.Ki == doctest::Approx(pi.gains.Kp / 3.0)); // Ti = min(τ, 4(τc + L)) = 3
         CHECK(pid.gains.Kp == doctest::Approx(pi.gains.Kp));
-        CHECK(pid.gains.Kd == doctest::Approx(pi.gains.Kp * 0.25));
+        CHECK(pid.gains.Kd == doctest::Approx(pi.gains.Kp * 0.5 * (0.5 + (0.5 * kTs)))); // the hold's half period in L
     }
 
     TEST_CASE("SIMC refuses a non-physical model with zero gains") {
@@ -145,9 +127,9 @@ TEST_SUITE("PID Design - SIMC") {
         CHECK(design::pid(design::FOPDT{.K = 1.0, .L = 1.0, .tau = 0.0}, kTs, design::SIMC{.tau_c = 1.0, .mode = PIDMode::P}).status == DesignStatus::invalid_parameter);
         CHECK(design::pid(design::FOPDT{.K = 1.0, .L = 0.1, .tau = -1.0}, kTs, design::SIMC{.tau_c = 0.1, .mode = PIDMode::P}).status == DesignStatus::invalid_parameter);
         CHECK(design::pid(design::FOPDT{.K = 1.0, .L = -0.05, .tau = 1.0}, kTs, design::SIMC{.tau_c = 0.1, .mode = PIDMode::PID}).status == DesignStatus::invalid_parameter);
-        CHECK(design::pid(design::FOPDT{.K = 1.0, .L = 0.5, .tau = 1.0}, kTs, design::SIMC{.tau_c = -0.5}).status == DesignStatus::invalid_parameter); // τc + L = 0
-        CHECK(design::pid(design::FOPDT{.K = 1.0, .L = 0.0, .tau = 1.0}, kTs, design::SIMC{.tau_c = 0.1}).success);                                    // L = 0 (delay-free plant) is valid
-        CHECK(design::pid(design::FOPDT{.K = -1.0, .L = 0.5, .tau = 2.0}, kTs, design::SIMC{.tau_c = 1.0}).gains.Kp < 0.0);                            // reverse-acting
+        CHECK(design::pid(design::FOPDT{.K = 1.0, .L = 0.5, .tau = 1.0}, kTs, design::SIMC{.tau_c = -0.51}).status == DesignStatus::invalid_parameter); // τc + L < 0
+        CHECK(design::pid(design::FOPDT{.K = 1.0, .L = 0.0, .tau = 1.0}, kTs, design::SIMC{.tau_c = 0.1}).success);                                     // L = 0 (delay-free plant) is valid
+        CHECK(design::pid(design::FOPDT{.K = -1.0, .L = 0.5, .tau = 2.0}, kTs, design::SIMC{.tau_c = 1.0}).gains.Kp < 0.0);                             // reverse-acting
     }
 
     TEST_CASE("a SIMC design deploys at run time") {
@@ -185,7 +167,7 @@ TEST_SUITE("PID Design - AMIGO") {
         const double     tau = std::sqrt((Ks * Ks * Ku * Ku) - 1.0) / wu;
         const double     L = (std::numbers::pi - std::atan(wu * tau)) / wu;
         const auto       from_relay = design::pid(design::Ultimate{.Ku = Ku, .Tu = Tu, .K = Ks}, kTs, design::AMIGO{});
-        const auto       from_model = design::pid(design::FOPDT{.K = Ks, .L = L, .tau = tau}, kTs, design::AMIGO{});
+        const auto       from_model = design::pid(design::FOPDT{.K = Ks, .L = L - (0.5 * kTs), .tau = tau}, kTs, design::AMIGO{}); // the relay's L has the hold in it
         REQUIRE(from_relay.success);
         REQUIRE(from_model.success);
         CHECK(from_model.gains.Kp == doctest::Approx(from_relay.gains.Kp).epsilon(1e-12));
@@ -211,7 +193,7 @@ TEST_SUITE("PID Design - AMIGO") {
         CHECK(design::pid(design::Ultimate{.Ku = 2.0, .Tu = 1.0}, kTs, design::AMIGO{}).status == DesignStatus::invalid_parameter);           // K not known
         CHECK(design::pid(design::Ultimate{.Ku = 1.0, .Tu = 1.0, .K = 1.0}, kTs, design::AMIGO{}).status == DesignStatus::invalid_parameter); // K·Ku ≤ 1
         CHECK(design::pid(design::Ultimate{.Ku = runtime_nan(), .Tu = 1.0, .K = 1.0}, kTs, design::AMIGO{}).status == DesignStatus::invalid_parameter);
-        CHECK(design::pid(design::FOPDT{.K = 1.0, .L = 0.0, .tau = 1.0}, kTs, design::AMIGO{}).status == DesignStatus::invalid_parameter); // the rule divides by L
+        CHECK(design::pid(design::FOPDT{.K = 1.0, .L = -0.01, .tau = 1.0}, kTs, design::AMIGO{}).status == DesignStatus::invalid_parameter);
         CHECK(design::pid(design::FOPDT{.K = 0.0, .L = 1.0, .tau = 1.0}, kTs, design::AMIGO{}).gains.Kp == 0.0);
     }
 }
@@ -324,12 +306,12 @@ TEST_SUITE("PID Design - LoopShape") {
         };
         constexpr double wc = 27650.638614364343;
         for (int k = 600; k <= 955; k += 5) {
-            const auto tuned = design::pid(sys, 1e-5, design::LoopShape{.wc = wc, .phase_margin = static_cast<double>(k) / 10.0}, design::SetpointWeights{.b = 1.0, .c = 0.0});
+            const auto tuned = design::pid(sys, 1e-7, design::LoopShape{.wc = wc, .phase_margin = static_cast<double>(k) / 10.0}, design::SetpointWeights{.b = 1.0, .c = 0.0});
             REQUIRE(tuned.success);
             CHECK(tuned.gains.Kp > 0.0);
         }
         // The direct fit needs Kp < 0 here: refused rather than returned.
-        const auto past = design::pid(sys, 1e-5, design::LoopShape{.wc = wc, .phase_margin = 96.0}, design::SetpointWeights{.b = 1.0, .c = 0.0});
+        const auto past = design::pid(sys, 1e-7, design::LoopShape{.wc = wc, .phase_margin = 96.0}, design::SetpointWeights{.b = 1.0, .c = 0.0});
         CHECK_FALSE(past.success);
         CHECK(past.status == DesignStatus::not_placeable);
     }
@@ -370,13 +352,14 @@ TEST_SUITE("PID Design - LoopShape") {
         CHECK(fast_g.gains.Kd == doctest::Approx(slow_g.gains.Kd / a).epsilon(1e-9));
         // Past the ultimate gain (Kp = (1 + ωc²)^{3/2} > 8) both copies are refused.
         CHECK(loop_shape(kLag3, {.wc = 1.75, .mode = PIDMode::P}).status == DesignStatus::not_stabilizable);
-        CHECK(loop_shape(fast, {.wc = 1750.0, .mode = PIDMode::P}).status == DesignStatus::not_stabilizable);
+        CHECK(design::pid(fast, kTs / a, design::LoopShape{.wc = 1750.0, .mode = PIDMode::P}).status == DesignStatus::not_stabilizable);
 
         // A float PI at ωc = 1000 rad/s on 1/(s+1) was refused above ωc ≈ 200 rad/s.
         constexpr StateSpace lag1f{.A = {{-1.0f}}, .B = {{1.0f}}, .C = {{1.0f}}};
         const auto           f = design::pid(lag1f, 1e-4f, design::LoopShape{.wc = 1000.0f, .mode = PIDMode::PI});
         REQUIRE(f.success);
-        CHECK(static_cast<double>(f.gains.Kp) == doctest::Approx(-0.5 + (std::sqrt(3.0) / 2.0 * 1000.0)).epsilon(1e-5));
+        CHECK(static_cast<double>(f.gains.Kp) == doctest::Approx(-0.5 + (std::sqrt(3.0) / 2.0 * 1000.0)).epsilon(2e-3)); // the continuous plant's, near it at ωc·Ts = 0.1
+        CHECK(design::loop_margins(lag1f, f).phase_margin == doctest::Approx(60.0f).epsilon(1e-3));
         // An R–L current loop 1000/(s + 100) at 1 kHz, in float.
         constexpr StateSpace rl{.A = {{-100.0f}}, .B = {{1000.0f}}, .C = {{1.0f}}};
         CHECK(design::pid(rl, 1e-5f, design::LoopShape{.wc = 6283.0f, .mode = PIDMode::PI}).success);
@@ -423,17 +406,17 @@ TEST_SUITE("PID Design - LoopShape") {
             for (const auto mode : {PIDMode::PD, PIDMode::PID}) {
                 const auto res = design::pid(type1, kTs, design::LoopShape{.wc = 1.0, .mode = mode}, design::DerivativeFilter{.Tf = Tf});
                 REQUIRE(res.success);
-                const auto L = res.gains.eval_fb(1.0) * (*eval_frf(type1, complex<double>{0.0, 1.0}))(0, 0);
-                CHECK(abs(L) == doctest::Approx(1.0).epsilon(1e-12));
-                CHECK(arg(L) * 180.0 / std::numbers::pi == doctest::Approx(-120.0).epsilon(1e-12));
+                const auto m = design::loop_margins(type1, res);
+                CHECK(m.gain_crossover == doctest::Approx(1.0).epsilon(1e-9));
+                CHECK(m.phase_margin == doctest::Approx(60.0).epsilon(1e-9));
             }
             const auto res = design::pid(kLag3, kTs, design::LoopShape{.wc = 1.0}, design::DerivativeFilter{.Tf = Tf});
             REQUIRE(res.success);
             const auto& g = res.gains;
             CHECK(g.Ki == doctest::Approx(g.Kp * g.Kp / (4.0 * g.Kd))); // Ti = 4 Td
-            const auto L = g.eval_fb(1.0) * (*eval_frf(kLag3, complex<double>{0.0, 1.0}))(0, 0);
-            CHECK(abs(L) == doctest::Approx(1.0).epsilon(1e-12));
-            CHECK(arg(L) * 180.0 / std::numbers::pi == doctest::Approx(-120.0).epsilon(1e-12));
+            const auto m = design::loop_margins(kLag3, res);
+            CHECK(m.gain_crossover == doctest::Approx(1.0).epsilon(1e-9));
+            CHECK(m.phase_margin == doctest::Approx(60.0).epsilon(1e-9));
         }
     }
 
@@ -499,13 +482,14 @@ TEST_SUITE("PID Design - LoopShape") {
         const auto b = design::pid(sys, kTs, design::LoopShape{.wc = 1.0, .phase_margin = 60.0, .mode = PIDMode::PID});
         REQUIRE(a.has_value());
         REQUIRE(b.success);
-        CHECK(a->Kp == doctest::Approx(b.gains.Kp));
-        CHECK(a->Ki == doctest::Approx(b.gains.Ki));
-        CHECK(a->Kd == doctest::Approx(b.gains.Kd));
+        // pidtune's are the continuous plant's, as MATLAB®'s; design::pid's are the held plant's, near them at ωc·Ts = 0.01
+        CHECK(a->Kp == doctest::Approx(b.gains.Kp).epsilon(2e-2));
+        CHECK(a->Ki == doctest::Approx(b.gains.Ki).epsilon(2e-2));
+        CHECK(a->Kd == doctest::Approx(b.gains.Kd).epsilon(2e-2));
         CHECK(a->tracking_time == 0.0);
         const auto deployed = matlab::c2d(*a, kTs);
         REQUIRE(deployed.success);
-        CHECK(deployed.gains.Kp == doctest::Approx(b.gains.Kp).epsilon(1e-14));
+        CHECK(deployed.gains.Kp == a->Kp);
         CHECK(deployed.Ts == kTs);
         CHECK_FALSE(matlab::pidtune(kLag3, 3.0).has_value()); // the PID needs Kp < 0 at ωc = 3: refused
     }
@@ -541,24 +525,25 @@ TEST_SUITE("PID Design - LoopShape") {
 }
 
 TEST_SUITE("PID Design - The loop's delay (InputDelay)") {
-    // A PI on a power-electronics loop ticked in the PWM interrupt: its delay is the computation
-    // and the hold, about 1.5 Ts, so it scales with the switching period (#359).
+    // A PI on a power-electronics loop ticked in the PWM interrupt: its command waits a period for the
+    // register's load, and the hold adds half a one, 1.5 Ts in all, which scales with the switching period (#359).
     constexpr design::FOPDT kCoilModel{.K = 10.0, .L = 0.0, .tau = 0.01};
 
-    /// SIMC with τc = θ on the coil behind θ = 1.5 Ts, the delay given as the design's InputDelay.
+    /// SIMC with τc = 1.5 Ts, the loop's whole delay, of which the InputDelay gives the wait and the design adds the hold.
     design::PIDResult<double> simc_at(double f_sw) {
         const double Ts = 1.0 / f_sw;
-        return design::pid(kCoilModel, Ts, design::SIMC{.tau_c = 1.5 * Ts}, design::InputDelay<2>{1.5 * Ts});
+        return design::pid(kCoilModel, Ts, design::SIMC{.tau_c = 1.5 * Ts}, design::InputDelay{Ts});
     }
 
     TEST_CASE("SIMC and AMIGO add the InputDelay to the FOPDT's dead time") {
         const double Ts = 1.0 / 20e3;
         const auto   delayed = simc_at(20e3);
-        const auto   in_L = design::pid(design::FOPDT{.K = 10.0, .L = 1.5 * Ts, .tau = 0.01}, Ts, design::SIMC{.tau_c = 1.5 * Ts});
+        const auto   in_L = design::pid(design::FOPDT{.K = 10.0, .L = Ts, .tau = 0.01}, Ts, design::SIMC{.tau_c = 1.5 * Ts});
         REQUIRE(delayed.success);
         REQUIRE(in_L.success);
         CHECK(delayed.gains.Kp == doctest::Approx(in_L.gains.Kp).epsilon(1e-12));
         CHECK(delayed.gains.Ki == doctest::Approx(in_L.gains.Ki).epsilon(1e-12));
+        CHECK(delayed.gains.Kp == doctest::Approx(0.01 / (10.0 * (1.5 * Ts + 1.5 * Ts))).epsilon(1e-12)); // τ/(K(τc + L)), L the wait and the hold
         // AMIGO adds it to a dead time of its own.
         const design::FOPDT plant{.K = 2.0, .L = 0.3, .tau = 3.0};
         const auto          amigo = design::pid(plant, kTs, design::AMIGO{}, design::InputDelay<2>{0.015});
@@ -587,62 +572,58 @@ TEST_SUITE("PID Design - The loop's delay (InputDelay)") {
         CHECK(coil_phase_margin(at20.gains.Kp, at20.gains.Ki, theta5) < 0.0); // unstable
     }
 
-    TEST_CASE_TEMPLATE("LoopShape fits the loop behind the delay, exact, and certifies it at Ts", T, float, double) {
+    TEST_CASE_TEMPLATE("LoopShape gives the margin asked for on the loop that runs, its delay and the hold counted", T, float, double) {
         // At 10 kHz, the crossover SIMC gives there with the margin of the table's matched rows.
-        constexpr StateSpace coil{.A = {{T{-100}}}, .B = {{T{1000}}}, .C = {{T{1}}}};
-        constexpr T          Ts = T{1} / T{10000};
-        constexpr T          theta = static_cast<T>(1.5) * Ts;
-        const auto           res = design::pid(coil, Ts, design::LoopShape<T>{.wc = T{3400}, .phase_margin = T{48}, .mode = PIDMode::PI}, design::InputDelay<2>{theta});
-        REQUIRE(res.success);
-        const auto L = coil_loop(static_cast<double>(res.gains.Kp), static_cast<double>(res.gains.Ki), 3400.0, static_cast<double>(theta));
-        CHECK(std::abs(L) == doctest::Approx(1.0).epsilon(std::is_same_v<T, float> ? 1e-4 : 1e-10));
-        CHECK(180.0 + (std::arg(L) * 180.0 / std::numbers::pi) == doctest::Approx(48.0).epsilon(std::is_same_v<T, float> ? 1e-4 : 1e-10));
-        // The 20 kHz crossover, run at 5 kHz: a PI cannot add the lead its delay would need.
-        constexpr T slow = T{1} / T{5000};
-        CHECK_FALSE(design::pid(coil, slow, design::LoopShape<T>{.wc = T{6860}, .phase_margin = T{48}, .mode = PIDMode::PI}, design::InputDelay<2>{static_cast<T>(1.5) * slow}).success);
-    }
-
-    TEST_CASE_TEMPLATE("a PI stable without the delay and unstable with it is refused, and passes at a lower crossover", T, float, double) {
-        // At 10 kHz, ωc = 6000 rad/s with 15° asked: the fit holds 15° on the continuous loop with
-        // the delay, and the hold and the sampled law take more than that. The same loop without the
-        // delay holds; with it, it is refused; at half the crossover it holds again.
         constexpr StateSpace           coil{.A = {{T{-100}}}, .B = {{T{1000}}}, .C = {{T{1}}}};
         constexpr T                    Ts = T{1} / T{10000};
-        const design::InputDelay<2, T> delay{static_cast<T>(1.5) * Ts};
-        const design::LoopShape<T>     fast{.wc = T{6000}, .phase_margin = T{15}, .mode = PIDMode::PI};
-        const design::LoopShape<T>     slower{.wc = T{3000}, .phase_margin = T{15}, .mode = PIDMode::PI};
-        CHECK(design::pid(coil, Ts, fast).success);
-        CHECK(design::pid(coil, Ts, fast, delay).status == DesignStatus::not_stabilizable);
-        CHECK(design::pid(coil, Ts, slower, delay).success);
-        // The continuous certificate, which leaves the hold out, would have passed the refused fit.
-        auto spec = design::detail::LoopSpec<T>{.wc = T{6000}, .phase_margin_deg = T{15}, .mode = PIDMode::PI};
-        spec.delay = delay.seconds;
-        CHECK(design::detail::loop_shape(coil, spec).success);
-        // A transfer function takes the delay as its realization does.
-        const TransferFunction<1, 2, T> tf{.num = {T{1000}}, .den = {T{1}, T{100}}};
-        CHECK(design::pid(tf, Ts, fast, delay).status == DesignStatus::not_stabilizable);
-        CHECK(design::pid(tf, Ts, slower, delay).success);
+        const design::InputDelay<1, T> wait{Ts};
+        for (const T wc : {T{800}, T{3400}, T{5000}}) {
+            CAPTURE(wc);
+            const auto res = design::pid(coil, Ts, design::LoopShape<T>{.wc = wc, .phase_margin = T{48}, .mode = PIDMode::PI}, wait);
+            REQUIRE(res.success);
+            const auto measured = design::loop_margins(coil, res, wait);
+            CHECK(static_cast<double>(measured.phase_margin) == doctest::Approx(48.0).epsilon(std::is_same_v<T, float> ? 2e-3 : 1e-8));
+            // A transfer function takes the delay as its realization does.
+            const auto from_tf = design::pid(TransferFunction<1, 2, T>{.num = {T{1000}}, .den = {T{1}, T{100}}}, Ts, design::LoopShape<T>{.wc = wc, .phase_margin = T{48}, .mode = PIDMode::PI}, wait);
+            CHECK(from_tf.gains.Kp == doctest::Approx(res.gains.Kp).epsilon(std::is_same_v<T, float> ? 1e-4 : 1e-10));
+        }
+        // The 20 kHz crossover, run at 5 kHz: a PI cannot add the lead its delay would need.
+        constexpr T slow = T{1} / T{5000};
+        CHECK(design::pid(coil, slow, design::LoopShape<T>{.wc = T{6860}, .phase_margin = T{48}, .mode = PIDMode::PI}, design::InputDelay<1, T>{slow}).status == DesignStatus::not_placeable);
     }
 
-    TEST_CASE("LoopShape certifies the sampled loop without a delay too: a crossover near Nyquist is refused") {
-        // 1/(s + 1) at 100 Hz: a PI at 250 rad/s (0.8 of Nyquist) with 20° is stable in continuous
-        // time and not at Ts, where the hold and the law's own phase take the margin.
-        const design::LoopShape<double> near_nyquist{.wc = 250.0, .phase_margin = 20.0, .mode = PIDMode::PI};
-        CHECK(design::detail::loop_shape(kLag1, design::detail::LoopSpec<double>{.wc = 250.0, .phase_margin_deg = 20.0, .mode = PIDMode::PI}).success);
-        CHECK(design::pid(kLag1, kTs, near_nyquist).status == DesignStatus::not_stabilizable);
+    TEST_CASE("a crossover near Nyquist that the hold leaves no margin at is refused, though the continuous loop has it") {
+        // 1/(s + 1) at 100 Hz: a PI at 250 rad/s (0.8 of Nyquist) with 60° is a stable continuous loop,
+        // and the hold alone takes 72° there.
+        const design::LoopShape<double> near_nyquist{.wc = 250.0, .phase_margin = 60.0, .mode = PIDMode::PI};
+        CHECK(design::detail::loop_shape(kLag1, design::detail::LoopSpec<double>{.wc = 250.0, .phase_margin_deg = 60.0, .mode = PIDMode::PI}).success);
+        CHECK(design::pid(kLag1, kTs, near_nyquist).status == DesignStatus::not_placeable);
         CHECK(design::pid(kLag1, kTs / 10.0, near_nyquist).success);
+        CHECK(design::pid(kLag1, kTs, design::LoopShape<double>{.wc = 330.0, .phase_margin = 20.0}).status == DesignStatus::invalid_parameter); // above Nyquist
     }
 }
 
 TEST_SUITE("PID Design - LoopShape on a relay test's ultimate point") {
     TEST_CASE("LoopShape on Ultimate is the fit at that point of the plant it came from") {
-        // 1/(s + 1)³ crosses −180° at ω = √3 with |P| = 1/8: Ku = 8, Tu = 2π/√3. The plant fit at
-        // ωc = √3 and the ultimate point's are one law.
-        const double wu = std::sqrt(3.0);
+        // 1/(s + 1)³, held over kTs as a relay test meets it, crosses −180° near ω = √3 with |P| near 1/8.
+        // The plant fit at that crossing and the ultimate point's are one law.
+        const auto held = [sys = *discretize(kLag3, kTs)](double w) {
+            const auto P = (*eval_frf(sys, damp::complex{std::cos(w * kTs), std::sin(w * kTs)}))(0, 0);
+            return std::complex<double>{P.real(), P.imag()};
+        };
+        double lo = 1.5;
+        double hi = 1.8;
+        for (int k = 0; k < 60; ++k) {
+            const double mid = 0.5 * (lo + hi);
+            (held(mid).imag() < 0.0 ? lo : hi) = mid; // the phase falls through −180°, where the imaginary part turns positive
+        }
+        const double wu = 0.5 * (lo + hi);
+        const double Ku = -1.0 / held(wu).real();
         const double Tu = 2.0 * std::numbers::pi / wu;
+        REQUIRE(std::abs(held(wu).imag()) < 1e-9);
         for (const double pm : {30.0, 45.0, 60.0}) {
             for (const double Tf : {0.0, 0.05}) {
-                const auto from_relay = design::pid(design::Ultimate{.Ku = 8.0, .Tu = Tu}, kTs, design::LoopShape{.phase_margin = pm}, design::DerivativeFilter{.Tf = Tf});
+                const auto from_relay = design::pid(design::Ultimate{.Ku = Ku, .Tu = Tu}, kTs, design::LoopShape{.phase_margin = pm}, design::DerivativeFilter{.Tf = Tf});
                 const auto from_plant = design::pid(kLag3, kTs, design::LoopShape{.wc = wu, .phase_margin = pm}, design::DerivativeFilter{.Tf = Tf});
                 REQUIRE(from_relay.success);
                 REQUIRE(from_plant.success);
@@ -659,14 +640,14 @@ TEST_SUITE("PID Design - LoopShape on a relay test's ultimate point") {
         constexpr double Tu = 0.8;
         const double     wu = 2.0 * std::numbers::pi / Tu;
         const double     pm = 45.0 * std::numbers::pi / 180.0;
-        const auto       res = design::pid(design::Ultimate{.Ku = Ku, .Tu = Tu}, kTs, design::LoopShape{.phase_margin = 45.0});
+        const auto       res = design::pid(design::Ultimate{.Ku = Ku, .Tu = Tu}, 1e-7, design::LoopShape{.phase_margin = 45.0}); // the continuous law's formula: Ts → 0
         REQUIRE(res.success);
-        CHECK(res.gains.Kp == doctest::Approx(Ku * std::cos(pm)).epsilon(1e-12));
+        CHECK(res.gains.Kp == doctest::Approx(Ku * std::cos(pm)).epsilon(1e-5));
         // ω Td − 1/(ω Ti) = tan φm with Ti = 4 Td
         const double Td = res.gains.Kd / res.gains.Kp;
         const double Ti = res.gains.Kp / res.gains.Ki;
         CHECK(Ti == doctest::Approx(4.0 * Td).epsilon(1e-12));
-        CHECK((wu * Td) - (1.0 / (wu * Ti)) == doctest::Approx(std::tan(pm)).epsilon(1e-12));
+        CHECK((wu * Td) - (1.0 / (wu * Ti)) == doctest::Approx(std::tan(pm)).epsilon(1e-5));
     }
 
     TEST_CASE("LoopShape on Ultimate refuses what the point cannot give") {
@@ -961,9 +942,10 @@ TEST_SUITE("PID Design - Double-integrator pole placement") {
         constexpr auto   plant = TransferFunction<1, 3>{.num = {1.0}, .den = {J, 0.0, 0.0}};
         constexpr auto   r = design::pid(plant, kTs, design::PolePlacement{.omega = w}).gains;
         static_assert(r.Ki == 0.0);
-        // J Tf s³ + J s² + (Kp Tf + Kd) s + Kp = J Tf (s + ω)²(s + 10ω)
-        CHECK(r.Tf == doctest::Approx(1.0 / (12.0 * w)));
-        CHECK(r.Kp == doctest::Approx(J * r.Tf * 10.0 * w * w * w));
+        // As Ts → 0 the gains are the continuous plant's: J Tf s³ + J s² + (Kp Tf + Kd) s + Kp = J Tf (s + ω)²(s + 10ω)
+        constexpr auto fast = design::pid(plant, 1e-6, design::PolePlacement{.omega = w}).gains;
+        CHECK(fast.Tf == doctest::Approx(1.0 / (12.0 * w)).epsilon(1e-3));
+        CHECK(fast.Kp == doctest::Approx(J * fast.Tf * 10.0 * w * w * w).epsilon(1e-3));
         CHECK(r.Ki == doctest::Approx(0.0));
         CHECK(r.c == doctest::Approx(0.0));
         CHECK(r.tracking_time == 0.0);
@@ -1007,8 +989,6 @@ TEST_SUITE("PID Design - Double-integrator pole placement") {
 
 TEST_SUITE("PID Design - PI Pole Placement (first-order plant)") {
 
-    // Plant 1/(a1 s + a0) under PI closes to a1 s² + (a0+Kp) s + Ki, i.e.
-    //   s² + 2ζω s + ω²  with  ω = √(Ki/a1),  ζ = (a0+Kp)/(2 a1 ω).
     TEST_CASE("places the closed-loop pole pair at omega_bw") {
         constexpr double a1 = 1.2e-3; // e.g. inductance L or inertia J
         constexpr double a0 = 4.0e-4; // e.g. resistance R or viscous b
@@ -1016,23 +996,26 @@ TEST_SUITE("PID Design - PI Pole Placement (first-order plant)") {
 
         const auto g = design::pid(TransferFunction<1, 2>{.num = {1.0}, .den = {a1, a0}}, 1e-4, design::PolePlacement{.omega = omega}).gains;
 
-        CHECK(g.Kp == doctest::Approx((2.0 * omega * a1) - a0));
-        CHECK(g.Ki == doctest::Approx(a1 * omega * omega));
         CHECK(g.tracking_time == 0.0);
-
-        const double omega_n = std::sqrt(g.Ki / a1);
-        const double zeta = (a0 + g.Kp) / (2.0 * a1 * omega_n);
-        CHECK(omega_n == doctest::Approx(omega)); // bandwidth as requested
-        CHECK(zeta == doctest::Approx(1.0));      // critically damped (default)
+        const StateSpace axis{.A = Matrix{{-a0 / a1}}, .B = Matrix{{1.0 / a1}}, .C = Matrix{{1.0}}};
+        const auto       res = design::pid(axis, 1e-4, design::PolePlacement{.omega = omega});
+        CHECK(g.Kp == doctest::Approx(res.gains.Kp).epsilon(1e-12));
+        CHECK(damp::test::loop_poles_miss(axis, res, {-omega, -omega}) < 1e-7); // critically damped (default)
+        // As Ts → 0, a1 s² + (a0 + Kp) s + Ki is a1 (s + ω)²
+        const auto fast = design::pid(axis, 1e-8, design::PolePlacement{.omega = omega}).gains;
+        CHECK(fast.Kp == doctest::Approx((2.0 * omega * a1) - a0).epsilon(1e-4));
+        CHECK(fast.Ki == doctest::Approx(a1 * omega * omega).epsilon(1e-4));
     }
 
     TEST_CASE("honors a non-unity damping ratio") {
-        constexpr double a1 = 5.0e-4, a0 = 0.0, omega = 300.0, zeta = 0.7;
-        const auto       g = design::pid(TransferFunction<1, 2>{.num = {1.0}, .den = {a1, a0}}, 1e-4, design::PolePlacement{.omega = omega, .zeta = zeta}).gains;
-        const double     omega_n = std::sqrt(g.Ki / a1);
-        const double     z = (a0 + g.Kp) / (2.0 * a1 * omega_n);
-        CHECK(omega_n == doctest::Approx(omega));
-        CHECK(z == doctest::Approx(zeta));
+        constexpr double a1 = 5.0e-4, omega = 300.0;
+        const StateSpace axis{.A = Matrix{{0.0}}, .B = Matrix{{1.0 / a1}}, .C = Matrix{{1.0}}};
+        for (const double zeta : {0.7, 1.5}) {
+            const auto                 res = design::pid(axis, 1e-3, design::PolePlacement{.omega = omega, .zeta = zeta});
+            const std::complex<double> root = std::sqrt(std::complex<double>{(zeta * zeta) - 1.0});
+            REQUIRE(res.success);
+            CHECK(damp::test::loop_poles_miss(axis, res, {-omega * (zeta - root), -omega * (zeta + root)}) < 1e-10);
+        }
     }
 
     // TF form: b0/(a1 s + a0) reduces to monic by dividing den by b0.

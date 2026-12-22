@@ -99,7 +99,8 @@ of both with the g++ at `CONFIG_GCC_FLOOR` in `tup.config` (`tools/gcc_floor_che
 
 - `damp::design::` — heavy CST synthesis only (not PWM-rate).
 - **Design calls:** the plant, `Ts` for a continuous one, and the spec (a cost, a gain spec, or a rule) are positional; everything else is a trailing pack of typed options, at most one per kind, refused at compile time otherwise.
-- **Delays:** a delay is a model of the plant, an `InputDelay<N>{θ}` or `OutputDelay<M>{θ}` option of the sampled design, never a parameter of a law's tick.
+- **`Ts`:** passing it means a sample and hold at `Ts`. A design computes its gains on the plant held over it, `design::pid`'s rules included, never from an s-plane formula deployed at `Ts`, and counts the hold itself. A new design that promises a pole or a margin gets a row in `tests/test_sampled_designs.cpp`.
+- **Delays:** a delay is what comes on top of the hold, a model of the plant, an `InputDelay<N>{θ}` or `OutputDelay<M>{θ}` option of the sampled design, never a parameter of a law's tick.
 - **Noise:** on a continuous plant `KalmanNoise{.Q, .R}` is a density and a variance, the continuous-discrete Kalman filter: the design integrates `.Q` over the period, and `.R` is each reading's variance, which no design scales by `Ts`.
 - **Ticks:** estimators `predict` / `update`, controllers `control`, and `step` is predict, update, control; a SISO law's `step(r, y)` is its whole tick. An estimator's `predict` and `update` return nothing (`last_status()` says what the update did), and its `step` returns the estimate. `back_calculate(u_sat, u_ff = {})` records the input applied, and `track(u, …)` replaces `step` while another source drives the plant.
 - **Limits:** a law's limits are `Bounds` from its design's options, read with `limits()` and set with `set_limits(lim)`, and the tick returns a command inside them.

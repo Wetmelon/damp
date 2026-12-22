@@ -80,9 +80,9 @@ struct InterpolatePosition {
 template<typename T = double>
 struct [[nodiscard]] EncoderTrackerResult {
     EncoderTrackerSpec<T> gains{};                     ///< Loop natural frequency ωn
-    T                     kp{};                        ///< Position correction gain 2·ωn [1/s]
-    T                     ki{};                        ///< Speed correction gain ωn² [1/s²]
-    T                     Ts{};                        ///< Period between readings, at which the loop is certified stable [s]
+    T                     kp{};                        ///< Position correction gain, about 2·ωn [1/s]
+    T                     ki{};                        ///< Speed correction gain, about ωn² [1/s²]
+    T                     Ts{};                        ///< Period between readings, at which the gains place the loop [s]
     ColVec<2, T>          x0{};                        ///< Initial state [position (counts), speed (counts/s)] from InitialEstimate (0 if omitted)
     bool                  interpolate_position{false}; ///< True when InterpolatePosition was passed
 
@@ -103,43 +103,36 @@ struct [[nodiscard]] EncoderTrackerResult {
 
 namespace detail {
 
-/**
- * @brief Whether the loop at ω_n is Schur stable with a reading every `Ts`: x = ω_n·Ts below
- *        2√2 − 2 ≈ 0.83
- *
- * Predict, then update, every Ts: the error [e_p; e_ω] runs on [[1 − 2x, (1 − 2x)·Ts], [−x²/Ts,
- * 1 − x²]], whose characteristic polynomial is z² − (2 − 2x − x²) z + (1 − 2x). Jury's test: P(1) = x²
- * > 0, |1 − 2x| < 1 for 0 < x < 1, and P(−1) = 4 − 4x − x² > 0 for x < 2√2 − 2.
- */
-template<typename T>
-[[nodiscard]] constexpr bool tracker_loop_stable(T natural_frequency, T Ts) {
-    const T x = natural_frequency * Ts;
-    return damp::finite_positive(x) && ((T{4} - (T{4} * x)) - (x * x)) > T{0};
-}
-
 /** @brief An EncoderTracker's loop: the members it holds, or the constants of a `constexpr` design's Law<kRes, T>. */
 template<typename T, Checked C = Checked::at_run_time>
 struct TrackerGainSet {
     static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
     T            natural_frequency{}; ///< [rad/s] ω_n
-    T            kp{};                ///< The speed loop's proportional gain, 2ω_n
-    T            ki{};                ///< Its integral gain, ω_n²
+    T            kp{};                ///< The speed loop's proportional gain, about 2ω_n
+    T            ki{};                ///< Its integral gain, about ω_n²
     T            Ts{};                ///< [s] The design's reading period, for set_gains
     bool         interpolate{false};  ///< position() returns the loop's estimate
     ColVec<2, T> x0{};                ///< The design's starting state, position [counts] then speed [counts/s], that reset() returns to
 };
 
-/** @brief The loop at @p natural_frequency with a reading every @p Ts, starting from @p x0, or nullopt for an ω_n that is not finite and positive or where it is unstable (tracker_loop_stable). */
+/**
+ * @brief The loop at @p natural_frequency with a reading every @p Ts, starting from @p x0, or nullopt for
+ *        an ω_n or a Ts that is not finite and positive
+ *
+ * Predict, then update, every Ts: the error in position and speed has the characteristic polynomial
+ * z² − (2 − kₚTs − kᵢTs²) z + (1 − kₚTs), a phase that integrates (sampled_pole_pair).
+ */
 template<Checked C = Checked::at_run_time, typename T>
 [[nodiscard]] constexpr damp::optional<TrackerGainSet<T, C>> tracker_gain_set(T natural_frequency, T Ts, bool interpolate, const ColVec<2, T>& x0 = ColVec<2, T>{}) {
-    if (!damp::finite_positive(natural_frequency) || !tracker_loop_stable(natural_frequency, Ts)) {
+    const auto pair = sampled_pole_pair(natural_frequency, T{1}, Ts);
+    if (!pair) {
         return damp::nullopt;
     }
     return TrackerGainSet<T, C>{
         .natural_frequency = natural_frequency,
-        .kp = T{2} * natural_frequency,
-        .ki = natural_frequency * natural_frequency,
+        .kp = pair->decay / Ts,
+        .ki = (pair->reach / Ts) / Ts,
         .Ts = Ts,
         .interpolate = interpolate,
         .x0 = x0
@@ -150,10 +143,10 @@ template<Checked C = Checked::at_run_time, typename T>
 
 namespace design {
 
-/** @brief The loop's stability under the designs' own detail: design::encoder_tracker certifies it as the tracker's set_gains does. */
+/** @brief The loop's gains under the designs' own detail: design::encoder_tracker forms them as the tracker's set_gains does. */
 namespace detail {
 
-using ::damp::detail::tracker_loop_stable;
+using ::damp::detail::tracker_gain_set;
 
 /** @brief The options design::encoder_tracker takes: the state it starts from, and whether position() interpolates. */
 using encoder_tracker_options = option_set<kind::InitialEstimate, kind::InterpolatePosition>;
@@ -161,8 +154,7 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
 } // namespace detail
 
 /**
- * @brief Designs an encoder PLL's gains from its natural frequency, and certifies the loop stable at the
- *        period between readings.
+ * @brief Designs an encoder PLL's gains from its natural frequency, with a reading every Ts.
  *
  * Designs an encoder tracker, which gives position and smoothed speed from absolute counts. Speed
  * comes from a second-order tracking loop on the reading, the encoder PLL, critically damped at its
@@ -172,11 +164,10 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
  * tick, with dt the time since the last tick, and `tracker.update(counts, dt)` on a reading, with dt
  * the time since the last reading.
  *
- * The gains are @f$k_p = 2\omega_n@f$ and @f$k_i = \omega_n^2@f$. The loop is type 2, so it has
- * no lag at constant speed. The speed estimate is the shaft speed through
- * @f$\omega_n^2 / (s + \omega_n)^2@f$, a delay of about @f$2 / \omega_n@f$. Run once per
- * reading at `Ts`, the loop is stable while @f$\omega_n T_s < 2\sqrt{2} - 2 \approx 0.83@f$. A
- * natural frequency of at most 0.5/Ts keeps it well damped.
+ * The loop is type 2, so it has no lag at constant speed. The speed estimate is the shaft speed through
+ * @f$\omega_n^2 / (s + \omega_n)^2@f$, a delay of about @f$2 / \omega_n@f$. The gains place the loop's
+ * double pole at @f$-\omega_n@f$ with a reading every `Ts`, at any natural frequency. One of at most
+ * 0.5/Ts leaves the loop room for a reading that comes a period late.
  *
  * @code
  * constexpr double kTs = 1e-4;
@@ -199,22 +190,19 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: `natural_frequency` is not finite and positive, or an `InitialEstimate` entry is
- *   not finite.
- * - `not_stabilizable`: the loop is unstable at this natural frequency, `ω_n·Ts ≥ 2√2 − 2`.
+ * - `invalid_parameter`: `natural_frequency` is not finite and positive, a gain it gives is not, or an
+ *   `InitialEstimate` entry is not finite.
  *
  * @par Algorithm
- * The tracker predicts, then updates, every Ts. With `x = ω_n·Ts`, the error in position and speed
- * evolves by
+ * The tracker predicts, then updates, every Ts, and the error in position and speed has the
+ * characteristic polynomial @f$z^2 - (2 - k_p T_s - k_i T_s^2) z + (1 - k_p T_s)@f$. Matched to
+ * @f$(z - e^{-\omega_n T_s})^2@f$,
  * @f[
- *   \begin{bmatrix} 1 - 2x & (1 - 2x) T_s \\ -x^2/T_s & 1 - x^2 \end{bmatrix},
+ *   k_p = \frac{1 - e^{-2\omega_n T_s}}{T_s},\qquad k_i = \frac{(1 - e^{-\omega_n T_s})^2}{T_s^2},
  * @f]
- * whose characteristic polynomial is @f$P(z) = z^2 - (2 - 2x - x^2) z + (1 - 2x)@f$. Jury's test
- * gives three conditions: @f$P(1) = x^2 > 0@f$, which always holds, @f$|1 - 2x| < 1@f$, which holds
- * for @f$0 < x < 1@f$, and @f$P(-1) = 4 - 4x - x^2 > 0@f$, which holds for
- * @f$x < 2\sqrt{2} - 2@f$. The last is the tightest.
+ * which tend to @f$2\omega_n@f$ and @f$\omega_n^2@f$ at a small @f$\omega_n T_s@f$.
  *
- * @see ODrive's encoder PLL (fw-v0.5.6): the same gains; it refuses Ts·kₚ ≥ 1.
+ * @see ODrive's encoder PLL (fw-v0.5.6), whose gains are the limits at a small ω_n·Ts
  */
 template<typename T, typename... Opts>
     requires damp::floating_point<T>
@@ -231,19 +219,18 @@ constexpr EncoderTrackerResult<T> encoder_tracker(const EncoderTrackerSpec<T>& s
         const auto o = detail::option<kind::InitialEstimate>(InitialEstimate<2, T>{}, opts...);
         x0 = ColVec<2, T>{static_cast<T>(o.values[0]), static_cast<T>(o.values[1])};
     }
-    if (!damp::finite_positive(spec.natural_frequency) || !damp::isfinite(x0(0)) || !damp::isfinite(x0(1))) {
+    constexpr bool kInterpolate = detail::option_count<kind::InterpolatePosition, Opts...> > 0;
+    const auto     loop = detail::tracker_gain_set(spec.natural_frequency, Ts, kInterpolate, x0);
+    if (!loop || !damp::finite_positive(loop->ki) || !damp::isfinite(x0(0)) || !damp::isfinite(x0(1))) {
         return detail::refused<Result>(DesignStatus::invalid_parameter);
-    }
-    if (!detail::tracker_loop_stable(spec.natural_frequency, Ts)) {
-        return detail::refused<Result>(DesignStatus::not_stabilizable);
     }
     Result out{
         .gains = spec,
-        .kp = T{2} * spec.natural_frequency,
-        .ki = spec.natural_frequency * spec.natural_frequency,
+        .kp = loop->kp,
+        .ki = loop->ki,
         .Ts = Ts,
         .x0 = x0,
-        .interpolate_position = detail::option_count<kind::InterpolatePosition, Opts...> > 0,
+        .interpolate_position = kInterpolate,
     };
     return detail::set_status(out, DesignStatus::ok);
 }
@@ -258,10 +245,9 @@ constexpr EncoderTrackerResult<T> encoder_tracker(const EncoderTrackerSpec<T>& s
  *
  * The position is the last reading, extrapolated by the speed estimate between readings,
  * @f$ \theta = \theta_{meas} + \omega\,t_{since} @f$. The speed comes from a second-order
- * tracking loop (the encoder PLL) on the reading, critically damped at the design's @f$\omega_n@f$:
- * @f$ k_p = 2\omega_n @f$, @f$ k_i = \omega_n^2 @f$. Choose @f$\omega_n@f$ above the bandwidth
- * of the speed loop by the usual cascade ratio, and at most 0.5/Ts. The design refuses
- * @f$\omega_n T_s \ge 0.83@f$, where the loop is unstable.
+ * tracking loop (the encoder PLL) on the reading, critically damped at the design's @f$\omega_n@f$.
+ * Choose @f$\omega_n@f$ above the bandwidth of the speed loop by the usual cascade ratio, and at most
+ * 0.5/Ts, which leaves room for a late reading.
  *
  * @code
  * constexpr double kTs = 1e-4;

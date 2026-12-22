@@ -44,24 +44,6 @@ template<size_t NX, typename T, size_t NW, size_t NV>
     return P ? damp::optional<Cplx>{(*P)(0, 0) + (sys.D(0, 0) * Cplx{cs, -sn})} : damp::nullopt;
 }
 
-/** @brief A continuous plant read through a filter, continuous or at the law's period: what a crossover is fitted on. */
-template<typename Plant, typename Filter>
-struct FilteredPlant {
-    const Plant&                              plant;  ///< The plant without the filter
-    const Filter&                             filter; ///< The filter's model
-    damp::remove_cvref_t<decltype(Plant::Ts)> Ts{0};  ///< [s] The plant's: continuous
-};
-
-/** @brief The filtered plant's response at ω, or nullopt where there is none: plant_response times the filter's, at s = jω or at z = e^{jωT_s}. */
-template<typename Plant, typename Filter, typename T>
-[[nodiscard]] constexpr damp::optional<damp::complex<T>> plant_response(const FilteredPlant<Plant, Filter>& sys, T w, T delay) {
-    using Cplx = damp::complex<T>;
-    const auto P = plant_response(sys.plant, w, delay);
-    const auto [sn, cs] = damp::sincos(w * sys.filter.Ts);
-    const auto F = damp::eval_frf(sys.filter, (sys.filter.Ts == T{0}) ? Cplx{T{0}, w} : Cplx{cs, sn});
-    return (P && F) ? damp::optional<Cplx>{*P * (*F)(0, 0)} : damp::nullopt;
-}
-
 /**
  * @brief The certificate of a SISO law's loop on the discrete plant @p sys: `stable(law)` holds
  *        for a law block from [r; y] to u (a result's to_state_space()) whose closed loop holds

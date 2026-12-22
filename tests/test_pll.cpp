@@ -4,6 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <cmath>
+#include <complex>
 #include <limits>
 #include <numbers>
 #include <type_traits>
@@ -66,9 +67,9 @@ TEST_SUITE("Single-Phase PLL") {
         static_assert(pll.frequency() == Fnom);
         static_assert(pll.phase() == TurnPhase<float>{});
 
-        CHECK(pll.loop_filter().gains().Kp == doctest::Approx(10.0f));
-        CHECK(pll.loop_filter().gains().Ki == doctest::Approx(100.0f));
-        CHECK(pll.loop_filter().gains().tracking_time == doctest::Approx(10.0f / 100.0f)); // T_t = T_i = Kp/Ki anti-windup
+        CHECK(pll.loop_filter().gains().Kp == doctest::Approx(10.0f).epsilon(0.01)); // as Ts → 0
+        CHECK(pll.loop_filter().gains().Ki == doctest::Approx(100.0f).epsilon(0.01));
+        CHECK(pll.loop_filter().gains().tracking_time == doctest::Approx(10.0f / 100.0f).epsilon(0.01)); // T_t = T_i = Kp/Ki anti-windup
         CHECK(pll.frequency() == doctest::Approx(Fnom));
         CHECK(pll.phase().turns() == 0.0f);
     }
@@ -239,8 +240,8 @@ TEST_SUITE("Three-Phase PLL") {
         ThreePhasePLL<float> pll{loop_at(Fnom)};
         // A faster loop, Kp = 40 and Ki = 1000 (the defaults are too slow to pull 5 Hz): ω_n = √(2000π), ζ = √(0.8π).
         REQUIRE(pll.set_gains({.frequency = Fnom, .natural_frequency = 79.26654595212022f, .damping = 1.5853309190424044f}));
-        CHECK(pll.loop_filter().gains().Kp == doctest::Approx(40.0f));
-        CHECK(pll.loop_filter().gains().Ki == doctest::Approx(1000.0f));
+        CHECK(pll.loop_filter().gains().Kp == doctest::Approx(40.0f).epsilon(0.02)); // as Ts → 0
+        CHECK(pll.loop_filter().gains().Ki == doctest::Approx(1000.0f).epsilon(0.02));
 
         float phase = 0.7f; // arbitrary input phase offset
         for (int i = 0; i < 20000; ++i) {
@@ -378,13 +379,21 @@ TEST_SUITE("A PLL's phase") {
 }
 
 TEST_SUITE("design::pll") {
-    TEST_CASE_TEMPLATE("the phase loop's ω_n and ζ give Kp = 2ζω_n/2π, Ki = ω_n²/2π, tracking time Kp/Ki, ±f/2 on the offset", T, float, double) {
+    TEST_CASE_TEMPLATE("the phase loop's poles are ω_n and ζ's at z = e^(s·Ts), its tracking time Kp/Ki, ±f/2 on the offset", T, float, double) {
         const T    f_nom = T{60};
         const auto res = design::pll({.frequency = f_nom, .natural_frequency = T{100}, .damping = static_cast<T>(0.707)}, static_cast<T>(1e-4));
         REQUIRE(res.success);
         const T two_pi = T{2} * std::numbers::pi_v<T>;
-        CHECK(damp::test::within_ulps(res.loop_filter.gains.Kp, T{2} * static_cast<T>(0.707) * T{100} / two_pi));
-        CHECK(damp::test::within_ulps(res.loop_filter.gains.Ki, T{100} * T{100} / two_pi));
+        // The phase error's polynomial, z² − (2 − P − Q) z + (1 − P), P = 2π Kp Ts and Q = 2π Ki Ts²
+        for (const T wn : {T{100}, T{3000}, T{12000}}) {
+            const auto                 fast = design::pll({.frequency = f_nom, .natural_frequency = wn, .damping = static_cast<T>(0.707)}, static_cast<T>(1e-4));
+            const double               P = static_cast<double>(two_pi * fast.loop_filter.gains.Kp) * 1e-4;
+            const double               Q = static_cast<double>(two_pi * fast.loop_filter.gains.Ki) * 1e-8;
+            const std::complex<double> z = std::exp(static_cast<double>(wn) * 1e-4 * std::complex<double>{-0.707, std::sqrt(1.0 - (0.707 * 0.707))});
+            REQUIRE(fast.success);
+            CHECK(P == doctest::Approx(1.0 - std::norm(z)).epsilon(1e-6));
+            CHECK(Q == doctest::Approx(std::norm(1.0 - z)).epsilon(1e-6));
+        }
         CHECK(damp::test::within_ulps(res.loop_filter.gains.tracking_time, res.loop_filter.gains.Kp / res.loop_filter.gains.Ki));
         CHECK(res.loop_filter.limits.actuator.upper(0) == T{30});
         CHECK(res.loop_filter.limits.actuator.lower(0) == T{-30});
@@ -437,11 +446,10 @@ TEST_SUITE("design::pll") {
         CHECK(design::pll({.frequency = 50.0, .natural_frequency = -1.0}, 1e-4).status == design::DesignStatus::invalid_parameter);
         CHECK(design::pll({.frequency = 50.0, .natural_frequency = 25.0, .damping = 0.0}, 1e-4).status == design::DesignStatus::invalid_parameter);
         CHECK(design::pll(loop_spec(50.0), 1e-4, design::FrequencyLimits{.lower = 55.0, .upper = 45.0}).status == design::DesignStatus::invalid_parameter);
-        // Sampled, the phase loop is stable to ω_n·Ts = 2√2 − 2 ≈ 0.83 at ζ = 1, and to 1/ζ on a stiff one.
-        CHECK(design::pll({.frequency = 50.0, .natural_frequency = 8200.0, .damping = 1.0}, 1e-4).success);
-        CHECK(design::pll({.frequency = 50.0, .natural_frequency = 8400.0, .damping = 1.0}, 1e-4).status == design::DesignStatus::not_stabilizable);
+        // A pair that oscillates at or above Nyquist is no sampled loop's
+        CHECK(design::pll({.frequency = 50.0, .natural_frequency = 34000.0, .damping = 0.1}, 1e-4).status == design::DesignStatus::invalid_parameter);
         ThreePhasePLL<double> running{design::pll(loop_spec(50.0), 1e-4)};
-        CHECK_FALSE(running.set_gains({.frequency = 50.0, .natural_frequency = 8400.0, .damping = 1.0}));
+        CHECK_FALSE(running.set_gains({.frequency = 50.0, .natural_frequency = 34000.0, .damping = 0.1}));
         ThreePhasePLL<double> bad{design::pll({.frequency = 50.0, .natural_frequency = -1.0}, 1e-4)};
         CHECK_FALSE(bad.valid());
         bad.step({1.0, -0.5, -0.5}, 1e-4);
@@ -534,7 +542,7 @@ TEST_SUITE("design::pll") {
         REQUIRE(pll.set_gains({.frequency = T{50}, .natural_frequency = T{50}, .damping = T{1}}));
         CHECK(pll.loop_filter().i_term() == held);
         CHECK(pll.gains().natural_frequency == T{50});
-        CHECK(damp::test::within_ulps(pll.loop_filter().gains().Ki, T{2500} / (T{2} * std::numbers::pi_v<T>)));
+        CHECK(damp::test::within_ulps(pll.loop_filter().gains().Ki, design::pll({.frequency = T{50}, .natural_frequency = T{50}, .damping = T{1}}, pll.loop_filter().sample_time()).loop_filter.gains.Ki));
         CHECK_FALSE(pll.set_gains({.frequency = T{50}, .natural_frequency = T{-1}}));
         CHECK(pll.gains().natural_frequency == T{50});
     }

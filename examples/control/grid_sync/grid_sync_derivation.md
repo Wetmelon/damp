@@ -20,7 +20,7 @@ Teaching notes for [`grid_sync_controller.hpp`](grid_sync_controller.hpp): a thr
 Objects:
 
 - `kPll = design::pll({.frequency, .natural_frequency, .damping}, kTs, design::FrequencyLimits{45, 55})`, deployed as `Law<kPll, float>`, a `ThreePhasePLL` on the design's constants.
-- `kCurrentPi = design::pid(design::Parallel{.Kp = ωc·L, .Ki = ωc·R}, kTs, design::ActuatorLimits{±100 V})`, deployed as `Law<kCurrentPi, float>` on each axis.
+- `kCurrentPi = design::pid(TransferFunction{.num = {1}, .den = {L, R}}, kTs, design::Poles{−ωc, −R/L}, design::ActuatorLimits{±100 V})`, deployed as `Law<kCurrentPi, float>` on each axis.
 - `GridCurrentLoop::step(v_abc, i_abc, i_ref)`, the tick, in float.
 
 ---
@@ -48,7 +48,7 @@ Locked, $`e_d = V`$ and $`e_q = 0`$, and a current with $`i_q = 0`$ is in phase 
 
 ## The current loop
 
-Each axis is $`1/(Ls + R)`$ once the tick feeds forward the grid's voltage $`e_{dq}`$, measured in the same frame, and the coupling $`\mp\omega L\,i`$. A PI with $`K_p = \omega_c L`$ and $`K_i = \omega_c R`$ cancels the pole at $`-R/L`$:
+Each axis is $`1/(Ls + R)`$ once the tick feeds forward the grid's voltage $`e_{dq}`$, measured in the same frame, and the coupling $`\mp\omega L\,i`$. A PI with its closed-loop poles at $`-\omega_c`$ and $`-R/L`$ cancels the pole at $`-R/L`$. Its gains are about $`K_p = \omega_c L`$ and $`K_i = \omega_c R`$, and `Poles` computes them on the filter held over $`T_s`$:
 
 ```math
 \frac{i}{i_\mathrm{ref}} = \frac{\omega_c}{s + \omega_c},
@@ -101,4 +101,4 @@ The sampled loop with its delay rises a little faster than the continuous one, 1
 | `inc/damp/filters/pll.hpp` | `design::pll`, `ThreePhasePLL`, `phase_after` |
 | `inc/damp/math/transforms.hpp` | `clarke_park_transform`, `inverse_park_clarke_transform` |
 | `inc/damp/math/turns.hpp` | `TurnPhase` |
-| `inc/damp/design/pid_design.hpp` | `design::pid`, `Parallel` |
+| `inc/damp/design/pid_design.hpp` | `design::pid`, `Poles` |

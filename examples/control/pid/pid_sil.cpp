@@ -36,6 +36,7 @@ namespace {
 
 constexpr Motor  motor = kMotors[kVariant];
 constexpr double tau_c = closed_loop_time(motor);
+constexpr double kHold = 0.5 * Ts; // [s] θ: how much a voltage held over the period lags one that is not
 
 constexpr double r_low = 50.0;   // [rad/s] the first step: Kp·50 = 7 V, inside the supply
 constexpr double r_high = 200.0; // [rad/s] the second: Kp·150 = 21 V asked of 12 V, 10 V to hold
@@ -99,7 +100,7 @@ void check_variant() {
     print_case({.name = fmt::format("{:.0f} V motor, r = {:.0f} rad/s", m.v_max, r), .value = res});
     // SIMC sets the same shape on every row: 63 % at L + θ + τ_c, no overshoot to speak of
     check(res.success, "a variant's simulation reaches the end");
-    check(damp::abs(res.t63 - (m.L + kLoopDelay + closed_loop_time(m))) <= 2.0 * Ts, "each variant reaches 63 % within two periods of its own L + theta + tau_c");
+    check(damp::abs(res.t63 - (m.L + kHold + closed_loop_time(m))) <= 2.0 * Ts, "each variant reaches 63 % within two periods of its own L + theta + tau_c");
     check(res.overshoot < 5.0, "each variant overshoots under 5 %");
 }
 
@@ -124,9 +125,9 @@ int main() {
 
     check(sim.success, "the simulation reaches the end");
     // SIMC's promise: with Tᵢ = τ the PI's zero cancels the motor's pole, and the setpoint response
-    // is about e^{−(L + θ)s}/(τ_c s + 1), θ the loop's delay, 63 % at L + θ + τ_c. The sample adds up
+    // is about e^{−(L + θ)s}/(τ_c s + 1), θ the hold's half period, 63 % at L + θ + τ_c. The sample adds up
     // to a period; the loop's phase margin, about 70°, leaves a few % of overshoot at most.
-    check(damp::abs(t63 - (motor.L + kLoopDelay + tau_c)) <= 2.0 * Ts, "the first step reaches 63 % within two periods of L + theta + tau_c");
+    check(damp::abs(t63 - (motor.L + kHold + tau_c)) <= 2.0 * Ts, "the first step reaches 63 % within two periods of L + theta + tau_c");
     check(low.overshoot < 5.0, "the first step overshoots under 5 %");
     // The second step asks for 21 V: the law's own clamp holds it at the supply, and the integral
     // holds against the clamp, so the law leaves it with nothing to unwind.

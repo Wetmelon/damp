@@ -336,7 +336,7 @@ TEST_SUITE("Loop margins") {
         REQUIRE(checked.success);
         const auto assumed = design::detail::fopdt_through_ultimate(point.K, point.Ku, point.Tu);
         REQUIRE(assumed.has_value());
-        const auto held = design::loop_margins(design::detail::fopdt_lag(*assumed), design::pid(point, kTs, design::AMIGO{}), design::InputDelay<64, T>{assumed->L});
+        const auto held = design::loop_margins(design::detail::fopdt_lag(*assumed), design::pid(point, kTs, design::AMIGO{}), design::InputDelay<64, T>{assumed->L - (kTs / T{2})}); // the relay ran through the hold, which the margins sample
         REQUIRE(held.success);
         CHECK(checked.margins.phase_margin == doctest::Approx(held.phase_margin).epsilon(tol<T>()));
         CHECK(checked.margins.Ms == doctest::Approx(held.Ms).epsilon(tol<T>()));

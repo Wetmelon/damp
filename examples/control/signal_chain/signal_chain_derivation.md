@@ -30,7 +30,7 @@ A first-order low-pass at $`f_c`$ lags by $`1/(2\pi f_c) = 32`$ ms at frequencie
 L' = L + \frac{1}{2\pi f_c} = 0.02 + 0.032 = 0.052 \text{ s}
 ```
 
-The design adds it to the `FOPDT`'s `.L`: `design::MeasurementFilter{kSmooth}` gives it the low-pass that the tick runs, so a change of `kCutoff` changes the filter and the gains together. SIMC then gives, with $`\theta = T_s/2`$ for the hold,
+The design adds it to the `FOPDT`'s `.L`: `design::MeasurementFilter{kSmooth}` gives it the low-pass that the tick runs, so a change of `kCutoff` changes the filter and the gains together. SIMC then gives, with $`\theta = T_s/2`$ for the hold, which the design adds too,
 
 ```math
 K_p = \frac{\tau}{K(\tau_c + L' + \theta)} = \frac{0.5}{0.1 \cdot 0.207} = 24.2 \text{ \%/bar}, \qquad T_i = \tau

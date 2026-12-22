@@ -199,16 +199,16 @@ TEST_SUITE("Smith Predictor") {
         CHECK(sp.pid.gains.Kp > 0.0);
         CHECK(sp.pid.gains.Ki > 0.0); // PI from SIMC
 
-        // SIMC on delay-free plant: Kp = tau / (K * tau_c). The packed PIDResult carries the
+        // SIMC on the delay-free plant, the hold's half period its dead time: Kp = tau / (K (tau_c + Ts/2)). The packed PIDResult carries the
         // continuous gains and Ts (the discrete Ki·Ts is the runtime's).
         const auto cont = design::pid(design::FOPDT{.K = K, .L = 0.0, .tau = tau}, Ts, design::SIMC{.tau_c = tau_c}).gains;
         CHECK(sp.pid.gains.Kp == doctest::Approx(cont.Kp));
         CHECK(sp.pid.gains.Ki == doctest::Approx(cont.Ki));
-        CHECK(sp.pid.gains.Kp == doctest::Approx(tau / (K * tau_c)));
+        CHECK(sp.pid.gains.Kp == doctest::Approx(tau / (K * (tau_c + (0.5 * Ts)))));
 
         // Without a rule: SIMC's PI with τ_c = τ, as the old τ_c ≤ 0 default.
         constexpr auto by_default = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<20>{L});
-        CHECK(by_default.pid.gains.Kp == doctest::Approx(tau / (K * tau)));
+        CHECK(by_default.pid.gains.Kp == doctest::Approx(tau / (K * (tau + (0.5 * Ts)))));
     }
 
     TEST_CASE("the design refuses a non-physical plant, a dead time in the model, and a delay past N·Ts") {

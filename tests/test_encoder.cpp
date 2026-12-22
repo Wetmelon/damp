@@ -373,38 +373,36 @@ TEST_SUITE("EncoderTracker") {
         CHECK(scale.distance_to(SplitReal<float>{31'999'999, 0.0F}) == doctest::Approx(-50e-9F));
     }
 
-    TEST_CASE_TEMPLATE("design::encoder_tracker: kp = 2 bw, ki = bw², certified at the reading period", T, float, double) {
+    TEST_CASE_TEMPLATE("design::encoder_tracker places its double pole at −ω_n with a reading every Ts, at any ω_n", T, float, double) {
         const auto res = design::encoder_tracker<T>({.natural_frequency = T{1000}}, static_cast<T>(1e-4), design::InitialEstimate<2, T>{{static_cast<T>(0.25), T{3}}});
         REQUIRE(res.success);
-        CHECK(res.kp == T{2000});
-        CHECK(res.ki == T{1000000});
+        CHECK(static_cast<double>(res.kp) == doctest::Approx((1.0 - std::exp(-0.2)) / 1e-4).epsilon(1e-6)); // 2ω_n and ω_n² as Ts → 0
+        CHECK(static_cast<double>(res.ki) == doctest::Approx(std::pow((1.0 - std::exp(-0.1)) / 1e-4, 2)).epsilon(1e-6));
         CHECK(res.x0(0) == static_cast<T>(0.25));
         CHECK_FALSE(res.interpolate_position);
         const auto rf = damp::as<float>(res);
         CHECK(rf.x0(1) == doctest::Approx(3.0F));
-        // The loop at a reading every Ts is stable while bw·Ts < 2√2 − 2 ≈ 0.83.
-        CHECK(design::encoder_tracker<T>({.natural_frequency = T{8000}}, static_cast<T>(1e-4)).success);
-        CHECK(design::encoder_tracker<T>({.natural_frequency = T{8300}}, static_cast<T>(1e-4)).status == design::DesignStatus::not_stabilizable);
         CHECK(design::encoder_tracker<T>({.natural_frequency = T{0}}, static_cast<T>(1e-4)).status == design::DesignStatus::invalid_parameter);
         CHECK(design::encoder_tracker<T>({.natural_frequency = T{100}}, T{0}).status == design::DesignStatus::invalid_sample_time);
     }
 
-    TEST_CASE("the loop's stability bound is where the design puts it") {
-        // Just inside 2√2 − 2 the error decays; just outside it grows.
-        for (const double x : {0.80, 0.86}) {
-            const double Ts = 1e-3;
-            const double bw = x / Ts;
-            const double kp = 2.0 * bw;
-            const double ki = bw * bw;
-            double       ep = 1.0;
-            double       ew = 0.0;
-            for (int k = 0; k < 2000; ++k) {
+    TEST_CASE("the loop decays as e^(−ω_n t) with a reading every Ts, past the 0.83 where the continuous gains diverge") {
+        const double Ts = 1e-3;
+        for (const double x : {0.1, 0.5, 0.86, 2.0}) {
+            CAPTURE(x);
+            const auto res = design::encoder_tracker({.natural_frequency = x / Ts}, Ts);
+            REQUIRE(res.success);
+            double ep = 1.0;
+            double ew = 0.0;
+            for (int k = 1; k <= 12; ++k) {
                 ep += ew * Ts;
                 const double d = ep;
-                ep -= kp * Ts * d;
-                ew -= ki * Ts * d;
+                ep -= res.kp * Ts * d;
+                ew -= res.ki * Ts * d;
             }
-            CHECK((std::abs(ep) < 1e-6) == (x < 0.8284));
+            // z² − 2 e^{−x} z + e^{−2x}: (c₀ + c₁ k) e^{−kx}, c₀ = 1
+            const double c1 = ((1.0 - (res.kp * Ts)) / std::exp(-x)) - 1.0;
+            CHECK(ep == doctest::Approx((1.0 + (12.0 * c1)) * std::exp(-12.0 * x)).epsilon(1e-6));
         }
     }
 
@@ -415,7 +413,6 @@ TEST_SUITE("EncoderTracker") {
         REQUIRE(obs.set_gains({.natural_frequency = 500.0}));
         CHECK(obs.gains().natural_frequency == 500.0);
         CHECK(obs.omega() == 5.0);
-        CHECK_FALSE(obs.set_gains({.natural_frequency = 9000.0})); // unstable at the design's Ts
         CHECK_FALSE(obs.set_gains({.natural_frequency = -1.0}));
         CHECK(obs.gains().natural_frequency == 500.0);
 

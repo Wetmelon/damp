@@ -36,11 +36,11 @@ inline constexpr double kHallCountsPerTurn = 42.0;
 inline constexpr double kHallNaturalFrequency = 100.0; // [rad/s]
 
 /**
- * @brief The encoder PLL on the absolute encoder: kₚ = 2ω_n, kᵢ = ω_n², a reading every kTs,
+ * @brief The encoder PLL on the absolute encoder: its double pole at −ω_n with a reading every kTs,
  *        its position the loop's sub-count estimate (InterpolatePosition)
  *
  * The tracker takes counts and gives counts and counts/s; the firmware scales them to turns or
- * radians. The design certifies the loop at kTs (ω_n·kTs = 0.125, stable below 0.83).
+ * radians. ω_n·kTs is 0.125, well under the 0.5 that leaves room for a late reading.
  */
 inline constexpr auto kTracker = design::encoder_tracker({.natural_frequency = kNaturalFrequency}, kTs, design::InterpolatePosition{});
 

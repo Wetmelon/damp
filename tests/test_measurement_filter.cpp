@@ -156,31 +156,26 @@ TEST_SUITE("Measurement filter") {
         // Beside an InputDelay, both add; a filter designed in another scalar converts.
         same(simc(1.0, 0.02, MeasurementFilter{kRc}, design::InputDelay<2>{1.5 * kTs}), simc(1.0, 0.02 + rc + (1.5 * kTs)));
         CHECK(simc(1.0, 0.02, MeasurementFilter{design::lowpass<1>({.cutoff = 5.0f}, 1e-3f)}).gains.Kp == doctest::Approx(simc(1.0, 0.02 + lowpass_delay(5.0, kTs)).gains.Kp).epsilon(1e-4));
-        // AMIGO needs a dead time, and the filter's is one.
+        // AMIGO takes it as one too.
         const design::FOPDT lag{.K = 1.0, .L = 0.0, .tau = 0.5};
-        CHECK(design::pid(lag, kTs, design::AMIGO{}).status == DesignStatus::invalid_parameter);
         same(design::pid(lag, kTs, design::AMIGO{}, MeasurementFilter{kRc}), design::pid(design::FOPDT{.K = 1.0, .L = rc, .tau = 0.5}, kTs, design::AMIGO{}));
     }
 
-    TEST_CASE("LoopShape fits the loop through the filter's exact response, sampled or continuous") {
+    TEST_CASE("LoopShape's crossover and margin are the loop's through the filter, sampled or continuous") {
         const design::LoopShape spec{.wc = kWc, .phase_margin = 50.0, .mode = PIDMode::PI};
-        const auto              check = [&](const auto& res, std::complex<double> F) {
+        const auto              check = [&](const auto& plant, const auto&... loop) {
+            const auto res = design::pid(plant, kTs, spec, loop...);
             REQUIRE(res.success);
-            const std::complex<double> s{0.0, kWc};
-            const auto                 L = (res.gains.Kp + (res.gains.Ki / s)) * (2.0 / (s + 2.0)) * F;
-            CHECK(std::abs(L) == doctest::Approx(1.0).epsilon(1e-10));
-            CHECK(180.0 + (std::arg(L) * 180.0 / std::numbers::pi) == doctest::Approx(50.0).epsilon(1e-10));
+            const auto measured = design::loop_margins(kLag<double>, res, loop...);
+            CHECK(measured.phase_margin == doctest::Approx(50.0).epsilon(1e-8));
+            CHECK(measured.gain_crossover == doctest::Approx(kWc).epsilon(1e-8));
         };
-        const std::complex<double> s{0.0, kWc};
-        const auto                 z = std::polar(1.0, -kWc * kTs); // z⁻¹
-        const auto                 taps = design::lowpass_2nd({.cutoff = 8.0}, kTs);
-        check(design::pid(kLag<double>, kTs, spec, MeasurementFilter{taps}), (taps.b0 + (taps.b1 * z) + (taps.b2 * z * z)) / (1.0 + (taps.a1 * z) + (taps.a2 * z * z)));
-        const double w0 = 2.0 * std::numbers::pi * 8.0;
-        check(design::pid(kLag<double>, kTs, spec, MeasurementFilter{design::lowpass_1st({.cutoff = 8.0})}), w0 / (s + w0));
+        check(kLag<double>, MeasurementFilter{design::lowpass_2nd({.cutoff = 8.0}, kTs)});
+        check(kLag<double>, MeasurementFilter{design::lowpass_1st({.cutoff = 8.0})});
         // The same on a transfer function, and behind an InputDelay.
         const TransferFunction tf{.num = {2.0}, .den = {1.0, 2.0}};
-        check(design::pid(tf, kTs, spec, MeasurementFilter{design::lowpass_1st({.cutoff = 8.0})}), w0 / (s + w0));
-        check(design::pid(tf, kTs, spec, design::InputDelay<2>{1.5 * kTs}, MeasurementFilter{design::lowpass_1st({.cutoff = 8.0})}), w0 / (s + w0) * std::exp(-s * 1.5 * kTs));
+        check(tf, MeasurementFilter{design::lowpass_1st({.cutoff = 8.0})});
+        check(tf, design::InputDelay<2>{1.5 * kTs}, MeasurementFilter{design::lowpass_1st({.cutoff = 8.0})});
     }
 
     TEST_CASE("on a discrete plant the crossover and the margin are the sampled loop's, through the filter") {
@@ -245,13 +240,12 @@ TEST_SUITE("Measurement filter") {
         CHECK(design::loop_margins(kLag<double>, lqg, filter).phase_margin < design::loop_margins(kLag<double>, lqg).phase_margin);
     }
 
-    TEST_CASE("a loop that the filter destabilizes is refused") {
-        // A PI at 6000 rad/s on a 10 kHz loop, 15° asked for: it holds unfiltered, and the filter's lag beside the
-        // hold's leaves nothing. The fit alone, continuous, has its 15°: the certificate counts the filter.
+    TEST_CASE("a margin that the filter's lag leaves no room for is refused") {
+        // A PI at 6000 rad/s on a 10 kHz loop, 45° asked for: it has them unfiltered, and the filter takes 50° more than a PI can give back.
         constexpr StateSpace    coil{.A = {{-100.0}}, .B = {{1000.0}}, .C = {{1.0}}};
-        const design::LoopShape fast{.wc = 6000.0, .phase_margin = 15.0, .mode = PIDMode::PI};
+        const design::LoopShape fast{.wc = 6000.0, .phase_margin = 45.0, .mode = PIDMode::PI};
         CHECK(design::pid(coil, 1e-4, fast).success);
-        CHECK(design::pid(coil, 1e-4, fast, MeasurementFilter{design::lowpass_1st({.cutoff = 800.0}, 1e-4)}).status == DesignStatus::not_stabilizable);
+        CHECK(design::pid(coil, 1e-4, fast, MeasurementFilter{design::lowpass_1st({.cutoff = 800.0}, 1e-4)}).status == DesignStatus::not_placeable);
     }
 
     TEST_CASE("what a design refuses in a filter") {
