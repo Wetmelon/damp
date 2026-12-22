@@ -64,6 +64,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::DisturbancePreview{}` on `design::mpc` lets a tick take its measured disturbance at each period of the horizon, `step(y_ref, d_ahead, m)`, so that the plan acts ahead of a road grade or a planned load (#454).
 - `design::MPCBrysonWeights{.y_max, .u_max, .du_max}` weighs a `design::mpc` by the largest acceptable value of each output's error, input, and move, the same design as the `MPCCost` it stands for (#521).
 - A limit's end, and a field of an `OperatingPoint` or a `RestTolerance`, takes a bare number for one input, state, or output: `design::ActuatorLimits{.lower = -24.0, .upper = 24.0}`, `design::OperatingPoint{.x = {1.0, 0.0}, .u = 2.0, .y = 1.0}` (#588).
+- A limit whose size is spelled, `ActuatorLimits<2>{.upper = {5.0}}`, does not compile with fewer entries than that: the others were 0, a limit nobody wrote (#588).
 - `sim::AdaptiveOptions::t_eval` gives an adaptive solve's state at the times you list, as SciPy's `solve_ivp` does, in place of every step: `sim::adaptive_solve<sim::DP45>(f, x0, {0.0, 10.0}, {.t_eval = {0.0, 1.0, 5.0, 10.0}})` (#541).
 - `KalmanFilter::predict(u, Phi)` takes the transition of each period, dense or on a `PatternMatrix`, with an optional noise and input matrix of the period, so a linear model whose A changes at run time no longer needs an `ExtendedKalmanFilter` (#526).
 - `KalmanFilter`, `ExtendedKalmanFilter`, and `UnscentedKalmanFilter` take `reset(x0)`, a restart from an estimate with the P₀ of the filter's start (#589).
