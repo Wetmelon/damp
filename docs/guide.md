@@ -182,12 +182,12 @@ Every law in these tables takes an `ActuatorLimits` and an `ActuatorRateLimits`,
 | `LQG` with a disturbance model | Output `y`, through a filter on `[x; d]` | On the controlled outputs | `demand`, `disturbance` | As the `LQG` |
 | `LQI` | State `x` | On the integrated outputs, or on the `TrackedOutputs` beside them | `integral`, `demand` | The integrators `ξ` take only the part of their step that leaves the command on the clamp (conditional integration), or unwind over the `IntegralAction`'s `.tracking_time` |
 | `LQGI` | Output `y`, through a filter, on `[x; d]` with a disturbance model | As the `LQI` | `integral`, `demand`, and `disturbance` with a disturbance model | As the `LQI`, and the filter runs on the clamped command |
-| `MPC` | State `x`, or output `y` through a filter | None (a regulator), or on the outputs of a `TrackedOutputs`, held or previewed | `output`, `state` | The limits are constraints of its QP, so it plans inside them. A filter runs on the applied input |
-| `MPC` with a disturbance model | Output `y`, through a filter on `[x; d]` | On the outputs that a `TrackedOutputs` or the disturbance model lists (every output where neither lists any), held or previewed | `output`, `state`, `disturbance` | As the `MPC` |
+| `MPC` | State `x`, or output `y` through a filter | None (a regulator), or on the outputs of a `TrackedOutputs`, held or previewed | `output`, `state`, `coupled` | The limits are constraints of its QP, so it plans inside them. A filter runs on the applied input |
+| `MPC` with a disturbance model | Output `y`, through a filter on `[x; d]` | On the outputs that a `TrackedOutputs` or the disturbance model lists (every output where neither lists any), held or previewed | `output`, `state`, `coupled`, `disturbance` | As the `MPC` |
 
 - A field of `limits()` that the law has no use for is empty: `integral` without integrators, or `disturbance` without a disturbance model.
 - With several inputs, `IntegralAction::paired_inputs` pairs each integrator with one input, so a clamp holds its own integrator alone and a free channel settles with no error.
-- On an `MPC`, the QP weights every output of the plant. `output` and `state` bound only the outputs that an `OutputLimits` lists and the states that a `StateLimits` lists, soft by default. `last_qp_status()` says how the last QP ended.
+- On an `MPC`, the QP weights every output of the plant. `output` and `state` bound only the outputs that an `OutputLimits` lists and the states that a `StateLimits` lists, soft by default. `coupled` bounds the combinations of a `CoupledLimits`, in the order of its rows. `last_qp_status()` says how the last QP ended.
 - An MPC's terminal ingredient (the DARE cost by default, an `InvariantSet`, or a `TerminalCost`) is part of the design. With an `InvariantSet`, `set_limits()` refuses a change of `actuator`, `actuator_rate`, or `output`, because the set was built for those limits.
 
 ### SISO laws
@@ -278,13 +278,14 @@ Each field of `limits()` comes from an option, and is in the units of what it bo
 | `demand` | `DemandLimit`, `DemandLimits` | What an LQ gain's outer terms ask of one state |
 | `disturbance` | `DisturbanceLimits` | The estimate `d̂`, in `d`'s units |
 | `output`, `state` | `OutputLimits`, `StateLimits` | The outputs and the states listed |
+| `coupled` | `CoupledLimits` | Linear combinations of an MPC's signals |
 | `optimum` | `OptimumLimits` | An extremum seeker's estimate `û` of its optimum |
 
 Two blocks that are not laws take limits the same way. `design::relay_test` takes an `ActuatorLimits`, which `RelayAutotuner` reads and sets. `design::pll` takes a `FrequencyLimits`, the band in Hz of the frequency it tracks, half the nominal frequency on either side when left out.
 
-A limit on a **state** or an **output** needs a prediction:
+A limit on a **state** or an **output**, or one that several inputs share, needs a prediction:
 
-- `design::mpc` takes an `OutputLimits` on any output and a `StateLimits` on any state, soft or hard.
+- `design::mpc` takes an `OutputLimits` on any output and a `StateLimits` on any state, soft or hard. Its `CoupledLimits` limits combinations: a budget that two actuators share, or the circle of a two-axis current as an octagon.
 - `design::mhe` takes a `StateLimits` on any of the plant's states, soft or hard, which `set_limits()` moves at run time.
 - An `ActionGovernor` goes around any law.
 

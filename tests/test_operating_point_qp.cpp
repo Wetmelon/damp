@@ -112,6 +112,19 @@ static_assert(kFarLate.success && kFarLateHand.success && kFarLateFiltered.succe
 static_assert(kFarMeasured.success && kFarMeasuredHand.success && kFarFiltered.success && kFarRegulator.success && kFarFree.success && kFarFreeHand.success);
 static_assert(kFarDelayed.success && kFarDelayedHand.success && kFarPushed.success && kFarPushedHand.success && kFarGearedFree.success && kFarGearedFreeHand.success);
 
+// Limits that couple the input, its rate and the reading, absolute about the point; by hand less what the
+// rows read there, 2 + 0.7 at kPoint and 4098 at kFar (ends that a float holds, so both round alike).
+constexpr design::CoupledLimits kCoupled{.Eu = Matrix{{1.0}, {1.0}}, .Edu = Matrix{{0.0}, {0.05}}, .Ey = Matrix{{1.0}, {0.0}}, .lower = {1.5, 0.75}, .upper = {4.5, 3.25}};
+constexpr design::CoupledLimits kCoupledHand{.Eu = kCoupled.Eu, .Edu = kCoupled.Edu, .Ey = kCoupled.Ey, .lower = {1.5 - 2.7, 0.75 - 2.0}, .upper = {4.5 - 2.7, 3.25 - 2.0}};
+constexpr design::CoupledLimits kFarCoupled{.Eu = kCoupled.Eu, .Edu = kCoupled.Edu, .Ey = kCoupled.Ey, .lower = {4097.0, 1.0}, .upper = {4098.0625, 2.5}};
+constexpr design::CoupledLimits kFarCoupledHand{.Eu = kCoupled.Eu, .Edu = kCoupled.Edu, .Ey = kCoupled.Ey, .lower = {-1.0, -1.0}, .upper = {0.0625, 0.5}};
+constexpr auto                  kMpcCoupled = design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, kInput, kRate, kCoupled, kPoint);
+constexpr auto                  kMpcCoupledHand = design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, kInputHand, kRate, kCoupledHand);
+constexpr auto                  kMpcCoupledMoved = design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, kInput, kRate, kCoupled, kMoved);
+constexpr auto                  kFarFreeCoupled = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kInput, kFarCoupled, kFar);
+constexpr auto                  kFarFreeCoupledHand = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kInputHand, kFarCoupledHand);
+static_assert(kMpcCoupled.success && kMpcCoupledHand.success && kMpcCoupledMoved.success && kFarFreeCoupled.success && kFarFreeCoupledHand.success);
+
 // The model the loops run on, in deviations from the point.
 constexpr auto kModel = *discretize(kCart, kTs);
 
@@ -281,6 +294,33 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         REQUIRE(hand.set_limits(lim_hand));
         CHECK(law.limits().output.upper(0) == 1.2f);
         check_measured<float>(law, hand);
+    }
+
+    TEST_CASE("CoupledLimits about a point are absolute, moves apart: the hand MPC's less the point, through set_limits and set_operating_point") {
+        {
+            Law<kMpcCoupled, float>     law;
+            Law<kMpcCoupledHand, float> hand;
+            check_measured<float>(law, hand);
+        }
+        Law<kMpcCoupled, double>::Dense     law{kMpcCoupled.as<double>()};
+        Law<kMpcCoupledHand, double>::Dense hand{kMpcCoupledHand.as<double>()};
+        CHECK(law.limits().coupled.upper == ColVec{4.5, 3.25});
+        check_measured<double>(law, hand);
+        auto lim = law.limits();
+        auto lim_hand = hand.limits();
+        lim.coupled.upper(0) = 3.5;
+        lim_hand.coupled.upper(0) = 3.5 - 2.7;
+        REQUIRE(law.set_limits(lim));
+        REQUIRE(hand.set_limits(lim_hand));
+        CHECK(law.limits().coupled.upper(0) == 3.5);
+        check_measured<double>(law, hand);
+
+        Law<kMpcCoupled, double>::Dense moved{kMpcCoupled.as<double>()};
+        REQUIRE(moved.set_operating_point(kMoved));
+        Law<kMpcCoupledMoved, double>::Dense there{kMpcCoupledMoved.as<double>()};
+        there.back_calculate(kPoint.u(0));
+        check_alike<double>(moved, there, Point<double>{kMoved}, [](const ColVec<2>& dx, const Point<double>& q) { return dx + q.x; });
+        CHECK(moved.limits().coupled.lower == ColVec{1.5, 0.75});
     }
 
     TEST_CASE("An offset-free MPC about a point: the filter's absolute readings and estimate, its d̂ learning the load") {
@@ -541,6 +581,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             check_far_spellings<kFarFree, kFarFreeHand, false, T>(previewed, previewed_hand, kFar);
             check_far_spellings<kFarFree, kFarFreeHand, false, T>(fed, fed_hand, kFar);
             check_far_spellings<kFarPushed, kFarPushedHand, false, T>(pushed, pushed_hand, kFar);
+            check_far_spellings<kFarFreeCoupled, kFarFreeCoupledHand, false, T>(held, held_hand, kFar);
         }
         SUBCASE("a reading geared 0.3 to the state: a target off the state's grid") {
             const T    geared_op = static_cast<T>(kFarGeared.y(0));

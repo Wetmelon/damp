@@ -253,7 +253,7 @@ TEST_SUITE("Refusals") {
         CHECK(detail::explicit_without_integer_inputs<Real>);
     }
 
-    TEST_CASE("an InvariantSet needs NC = NP, no StateLimits, and no IntegerInputs, and an MPC takes no Handover") {
+    TEST_CASE("an InvariantSet needs NC = NP, no StateLimits, no CoupledLimits, and no IntegerInputs, and an MPC takes no Handover") {
         CHECK(detail::invariant_set_given<Set>);
         CHECK(!detail::invariant_set_given<DareCost>);
         CHECK(!detail::invariant_set_given<>);
@@ -267,6 +267,10 @@ TEST_SUITE("Refusals") {
         CHECK(!detail::invariant_set_without_state_limits<Set, States>);
         CHECK(detail::invariant_set_without_state_limits<States>);
 
+        CHECK(detail::invariant_set_without_coupled_limits<Limits, Set>);
+        CHECK(!detail::invariant_set_without_coupled_limits<Set, CoupledLimits<1, double>>);
+        CHECK(detail::invariant_set_without_coupled_limits<CoupledLimits<1, double>, DareCost>);
+
         CHECK(detail::invariant_set_without_integer_inputs<Limits, Set>);
         CHECK(!detail::invariant_set_without_integer_inputs<Set, IntegerInputs<1>>);
         CHECK(detail::invariant_set_without_integer_inputs<IntegerInputs<1>, DareCost>);
@@ -278,6 +282,23 @@ TEST_SUITE("Refusals") {
 
         CHECK(detail::terminal_cost_fits<1, decltype(TerminalCost{.Qy = 2.0})>);
         CHECK(!detail::terminal_cost_fits<1, decltype(TerminalCost{.Qy = diag(2.0, 2.0)})>);
+    }
+
+    TEST_CASE("a CoupledLimits reads a signal, and its matrices and ends are of the plant's sizes") {
+        using Two = CoupledLimits<2, Matrix<2, 3>, Unset, Matrix<2, 1>>; // two limits on 3 inputs and an output
+        CHECK(detail::coupled_limits_sized<3, 1, Limits, Two>);
+        CHECK(!detail::coupled_limits_sized<2, 1, Two>);
+        CHECK(!detail::coupled_limits_sized<3, 2, Two>);
+        CHECK(!detail::coupled_limits_sized<3, 1, CoupledLimits<1, Matrix<2, 3>>>); // an end for one row of two
+        CHECK(!detail::coupled_limits_sized<3, 1, CoupledLimits<1, Unset, double>>);
+        CHECK(detail::coupled_limits_sized<1, 1, CoupledLimits<1, Unset, double>>); // a number: one limit on one input
+        CHECK(!detail::coupled_limits_sized<1, 1, CoupledLimits<1, int>>);
+        CHECK(detail::coupled_limits_sized<3, 1, Limits>);
+
+        CHECK(detail::coupled_limits_read<Two>);
+        CHECK(detail::coupled_limits_read<CoupledLimits<1, Unset, double>>);
+        CHECK(!detail::coupled_limits_read<Limits, CoupledLimits<>>);
+        CHECK(detail::coupled_limits_read<Limits>);
     }
 
     TEST_CASE("a HoldSteps gives a hold for each of the NC moves") {

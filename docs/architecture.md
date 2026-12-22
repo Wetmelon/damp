@@ -140,7 +140,7 @@ A pack keeps to one layout:
 ### The trailing pack
 
 - The rest is a trailing pack, recognized by type.
-- The option types are in `design/options.hpp`: `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `ActuatorLimits`, `ActuatorRateLimits`, `DemandLimit`, `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `TerminalCost`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, an RLS's `ParameterLimits` and `InitialEstimate`, and others.
+- The option types are in `design/options.hpp`: `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `ActuatorLimits`, `ActuatorRateLimits`, `DemandLimit`, `OutputLimits`, `StateLimits`, `CoupledLimits`, `DareCost`, `InvariantSet`, `TerminalCost`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, an RLS's `ParameterLimits` and `InitialEstimate`, and others.
 - A call takes at most one option of each kind, in any order, and refuses anything else at compile time.
 - A design lists the kinds it takes once in its header, `using fn_options = option_set<kind::…>;`.
   - Kinds that exclude each other are a group on the list, `one_of<kind::…>`: a call gives one of them at most, and each pair has its own refusal (two filter specs).
@@ -156,7 +156,7 @@ What the gain does not depend on is an option, not part of the cost.
   - An LQ law clamps its command and its move.
   - An MPC's QP carries rows for each, and the Δu rows only with an `ActuatorRateLimits`.
 - An LQ design bounds what its outer terms ask of a state with a `DemandLimit{.state, .outer, .lower, .upper}`, and nests several caps on that state with `DemandLimits{DemandLimit{…}, …}`, still one option of its kind.
-- An MPC's output and state limits are `OutputLimits{.outputs, .lower, .upper}` and `StateLimits{.states, .lower, .upper}`.
+- An MPC's output and state limits are `OutputLimits{.outputs, .lower, .upper}` and `StateLimits{.states, .lower, .upper}`, and its limits on combinations of signals are `CoupledLimits{.Eu, .Edu, .Ey, .lower, .upper}`, one per row.
 - An MPC's terminal ingredient is an `InvariantSet` or a `TerminalCost{.Qy}`.
   - With none, it is the DARE terminal cost, which `DareCost` spells.
   - The unconstrained loop is certified Schur stable whichever it is.
@@ -408,7 +408,7 @@ A design about an operating point takes a linearization as the plant, or a `desi
 | A reference y_ref | in y's units | y_ref − y_op, formed once, where a target or the integrators read an offset |
 | A planned trajectory (x*, u*) | absolute | less the point, where the state is a filter's deviation |
 | The command, `applied()` | absolute | absolute: u_op + δu is formed once, as the command |
-| `ActuatorLimits`, an MPC's `OutputLimits` and `StateLimits`, an MHE's `StateLimits`, a `DemandLimit` | absolute | the box as given, and where the tick or the QP reads a deviation the box less the point, formed where the limit or the point is set |
+| `ActuatorLimits`, an MPC's `OutputLimits`, `StateLimits`, and `CoupledLimits`, an MHE's `StateLimits`, a `DemandLimit` | absolute | the box as given, and where the tick or the QP reads a deviation the box less the point, formed where the limit or the point is set |
 | A disturbance estimate d̂, a move limit, x_ref and u_ref beside y_ref | a difference, with no point in it | the same |
 | A target's steady state | `equilibrium(y_ref, d)`: absolute, the offset added | nothing absolute: the tick takes its move from the point, `shift(y_ref − y_op, d)` |
 | A disturbance model's anchor (an MPC's filter, or one alone; an LQ law's filter holds none) | `anchor_state()`, `anchor_input()`: absolute, the point added on the call | its move from the point, as `SteadyStateTarget::anchor` hands it over |

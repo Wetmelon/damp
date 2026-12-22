@@ -184,16 +184,17 @@ inline constexpr bool solves_integer_inputs = S.nui == 0 || damp::is_same_v<Solv
  *
  * A solve may stop before it converges, and last_qp_status() is the only report of it: the tick
  * returns a command either way. A MaxIterations, Degenerate or Infeasible iterate is applied when the
- * outputs are soft (the default). It is the active set's minimizer over the limits it had taken in
- * when it stopped: the plan of a QP with the others left out, whose first move the boxes then clamp.
+ * outputs are soft (the default) and no coupled limit is hard. It is the active set's minimizer over
+ * the limits it had taken in when it stopped: the plan of a QP with the others left out, whose first move the boxes then clamp.
  * With every output and state row soft the QP always has a solution, so there Infeasible is single
  * precision's, of a row that hardly reaches the slack (design::OutputLimits). Holding the input
  * instead is the worse fallback on a loop that has to move. On a double integrator brought back from
  * outside its soft limits (NP = 30, NC = 10) with a budget of 12 iterations where a tick needs up to
  * 17, the applied iterates settle the loop at 1.4 times the converged Σy², and holding leaves the
- * input where the last solved tick put it: the output runs away. If any output or state softness is
+ * input where the last solved tick put it: the output runs away. If any output, state, or coupled softness is
  * 0 or a terminal set is present, the iterate is applied only when it is primal feasible; otherwise
- * the tick holds the last applied input. Holding the input does not make the predicted outputs or a
+ * the tick holds the last applied input, moved onto the hard coupled limits it is past
+ * (onto_coupled_limits). Holding the input does not make the predicted outputs or a
  * terminal set feasible, and a hard limit the plan rides at full input can read Infeasible in single
  * precision, the rounded state lying past what the input can still reach (2 of 300 ticks braking
  * onto a hard ceiling).
@@ -287,6 +288,7 @@ public:
     static constexpr size_t NDU = S.ndu;       ///< Inputs with move limits (an ActuatorRateLimits: NU; 0: none, no Δu rows)
     static constexpr size_t NYC = S.nyc;       ///< Outputs with bounds (an OutputLimits; 0: none)
     static constexpr size_t NXC = S.nxc;       ///< States with bounds (a StateLimits; 0: none)
+    static constexpr size_t NCL = S.ncl;       ///< Limits on combinations of signals (a CoupledLimits; 0: none)
     static constexpr size_t NUI = S.nui;       ///< Inputs that take integer values (an IntegerInputs; 0: none)
     static constexpr size_t NT_max = S.nt_max; ///< Terminal-set rows: the room of the design's InvariantSet<NT_max> (0: none)
 
@@ -447,7 +449,8 @@ private:
     };
     using Point = detail::maybe<kPoint, HeldPoint, detail::LqSlot::mpc_point>; ///< The operating point, where the design took one
 
-    static constexpr bool kPointOutput = estimated || NZ > 0 || NYC > 0; ///< The law reads the point's y: its filter's readings, y_ref in y's units, the rows of an OutputLimits
+    /** @brief The law reads the point's y: its filter's readings, y_ref in y's units, the rows of an OutputLimits, and those of a CoupledLimits with an output. */
+    static constexpr bool kPointOutput = estimated || NZ > 0 || NYC > 0 || S.nclp > NP;
 
     using MeasuredState = damp::conditional_t<estimated, detail::NoMeasuredState, ColVec<NXL, T>>;
     using HeldMap = detail::maybe<kSomeHeld, Matrix<NY, NREF, T>, detail::LqSlot::held_outputs>;
@@ -793,14 +796,16 @@ public:
     [[nodiscard]] constexpr Limits limits() const {
         const auto& c = art.constraints.limits;
         if constexpr (kDisturbanceLimit) {
-            return {actuator_box(art), c.actuator_rate, c.output, c.state, disturbance_lim_};
+            return {actuator_box(art), c.actuator_rate, c.output, c.state, c.coupled, disturbance_lim_};
         } else {
-            return {actuator_box(art), c.actuator_rate, c.output, c.state, Bounds<ND, T>{}};
+            return {actuator_box(art), c.actuator_rate, c.output, c.state, c.coupled, Bounds<ND, T>{}};
         }
     }
 
     /**
-     * @brief Change the limits on u, Δu, the outputs and states the design bounds (its OutputLimits and StateLimits; MATLAB®'s online constraints) and the disturbance estimate d̂ (design::MPCLimits)
+     * @brief Change the limits on u, Δu, the outputs and states the design bounds (its OutputLimits and
+     *        StateLimits; MATLAB®'s online constraints), the combinations of its CoupledLimits, and the
+     *        disturbance estimate d̂ (design::MPCLimits)
      *
      * The QP keeps its Hessian, constraint matrix, scaling and softness; the bound vector and the
      * fallback clamp take the new limits from the next control, and the next update clamps d̂
@@ -808,7 +813,7 @@ public:
      * Δu the whole steps. Refused (false, limits unchanged) when an end is NaN or ±Inf or a
      * lower end is above its upper one, for an integer input's with no integer in it or whose rate allows
      * less than a step a tick, on a design with a terminal invariant set, which was
-     * built for the design's u, Δu, output and state limits, when one of those is not the one in
+     * built for the design's u, Δu, output, and state limits, when one of those is not the one in
      * force, and on a `constexpr` design's Law and ::Tunable for a limit on u or d̂ that bounds
      * something where the design gave no ActuatorLimits or DisturbanceLimits: they hold no row and no clamp for it.
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
@@ -1010,7 +1015,11 @@ private:
     /** @brief The absolute limits @p lim as the QP @p a's rows read them about the point @p p: less the point (mpc_limits_about), themselves without one. */
     [[nodiscard]] static constexpr Limits about_point(const Limits& lim, const Artifacts& a, const Point& p) {
         if constexpr (kPoint) {
-            return detail::mpc_limits_about(lim, a.constraints.y_outputs, a.constraints.x_states, p.x, p.u, p.y);
+            ColVec<NCL, T> coupled_op{};
+            if constexpr (NCL > 0) {
+                coupled_op = a.coupling.at(p.u, p.y);
+            }
+            return detail::mpc_limits_about(lim, a.constraints.y_outputs, a.constraints.x_states, p.x, p.u, p.y, coupled_op);
         } else {
             static_cast<void>(a);
             static_cast<void>(p);
@@ -1377,6 +1386,13 @@ private:
                         shift_bounds(b, j, -du_ref(j) * inv_scale_u_(j)); // Δu₀ within its limit, the planned move in it
                     }
                 }
+                if constexpr (NPM > 0 && NCL > 0) {
+                    const ColVec<NCL, T> planned = art.coupling.Edu * du_ref; // Δu₀'s share of the coupled limits now, the planned move in it
+                    for (size_t g = 0; g < NCL; ++g) {
+                        b.lower(MpcRows<S>::coupled + g) -= planned(g) / art.coupling.scale(g);
+                        b.upper(MpcRows<S>::coupled + g) -= planned(g) / art.coupling.scale(g);
+                    }
+                }
 
                 // The default WarmStartActiveSetSolver caches chol(H) across ticks and
                 // seeds each solve with the previous active set; the artifacts' QP
@@ -1391,7 +1407,7 @@ private:
 
                 bool take = qp.status == QPStatus::Success || (kInteger && qp.success); // an integer plan of a search that stopped early meets every row
                 if (!take && (qp.status == QPStatus::MaxIterations || qp.status == QPStatus::Degenerate || qp.status == QPStatus::Infeasible)) {
-                    take = !hard_output_or_terminal() || qp_primal_feasible(qp.x, b);
+                    take = !hard_row() || qp_primal_feasible(qp.x, b);
                 }
                 ColVec<NU, T> du{};
                 if (take) {
@@ -1402,9 +1418,90 @@ private:
                         du += du_ref;
                     }
                 }
+                if constexpr (NCL > 0) {
+                    if (!take && (qp.status == QPStatus::MaxIterations || qp.status == QPStatus::Degenerate || qp.status == QPStatus::Infeasible)) { // finite data
+                        du = onto_coupled_limits(b, du_ref);
+                    }
+                }
                 return clamped(du);
             }
         }
+    }
+
+    /**
+     * @brief The input held on a tick without a plan, @p du_ref the plan's own move: the QP's rows of the
+     *        coupled limits now, on their bounds @p b, say what the next command may be, and the move is
+     *        the one from the input held onto the hard ones it is past, in the QP's units
+     *
+     * An input past a hard limit has to move, or the QP that starts from it stays infeasible: a budget
+     * that set_limits lowered by more than an ActuatorRateLimits allows in a tick. Each row past its end
+     * takes the shortest move onto it, whole steps on an integer input, in turn, for up to 8 passes over the
+     * rows (the method of alternating projections, whose error halves on each pass between two sides of an
+     * octagon). The clamp follows: the box on u, and the rate, which spreads a large move over ticks.
+     *
+     * @see "The method of successive projection for finding a common point of convex sets" (Bregman,
+     *      1965), Soviet Mathematics Doklady 6
+     */
+    template<size_t NPM>
+    [[nodiscard]] constexpr ColVec<NU, T> onto_coupled_limits(const Bounds<NI1, T>& b, const ColVec<NPM, T>& du_ref) const
+        requires(S.ncl > 0)
+    {
+        ColVec<NU, T> z{}; // the QP's first move: 0 less the planned one
+        if constexpr (NPM > 0) {
+            for (size_t j = 0; j < NU; ++j) {
+                z(j) = -du_ref(j) * inv_scale_u_(j);
+            }
+        }
+        constexpr T tol = T{32} * eps<T>();
+        bool        moved = true;
+        for (size_t pass = 0; pass < 8 && moved; ++pass) {
+            moved = false;
+            for (size_t g = 0; g < S.ncl; ++g) {
+                const size_t row = MpcRows<S>::coupled + g;
+                T            az{0};
+                T            size{0};
+                for (size_t j = 0; j < NU; ++j) {
+                    az += art.A_con.A(row, j) * z(j);
+                    size += art.A_con.A(row, j) * art.A_con.A(row, j);
+                }
+                const T over = az - b.upper(row);
+                const T under = az - b.lower(row);
+                T       past{0}; // how far past its end beyond the bound's own rounding, + the upper one
+                if (art.coupling.softness.upper(g) == T{0} && over > tol * (damp::abs(art.b_bound.upper(row)) + damp::abs(b.upper(row)))) {
+                    past = over;
+                } else if (art.coupling.softness.lower(g) == T{0} && under < -tol * (damp::abs(art.b_bound.lower(row)) + damp::abs(b.lower(row)))) {
+                    past = under;
+                }
+                if (past != T{0} && size > T{0}) {
+                    const T step = past / size;
+                    for (size_t j = 0; j < NU; ++j) {
+                        z(j) -= whole_step(art.A_con.A(row, j) * step, j);
+                    }
+                    moved = true;
+                }
+            }
+        }
+        ColVec<NU, T> du{};
+        for (size_t j = 0; j < NU; ++j) {
+            du(j) = z(j) * art.scale_u(j);
+        }
+        if constexpr (NPM > 0) {
+            du += du_ref;
+        }
+        return du;
+    }
+
+    /** @brief The step @p v on input @p j, away from 0 to a whole one where the input takes integers. */
+    [[nodiscard]] constexpr T whole_step(T v, size_t j) const {
+        if constexpr (kInteger) {
+            for (const size_t i : art.integer_inputs) {
+                if (i == j) {
+                    return (v > T{0}) ? -detail::integer_below(-v) : detail::integer_below(v);
+                }
+            }
+        }
+        static_cast<void>(j);
+        return v;
     }
 
     /**
@@ -1823,7 +1920,7 @@ private:
      * @brief The QP's bounds, both ends b_bound + B_map·x̃0
      *
      * design::mpc writes every limit as one two-sided row, whose state term moves both ends: the
-     * output and state rows' is B_map's, and the input rows' −u'_prev, read directly. The
+     * output, state, and coupled rows' is B_map's, and the input rows' −u'_prev, read directly. The
      * move rows and the slack's row have none. The terminal set's rows read @p xa_dev
      * and the target's output @p y_t and input @p u_t; the others read @p xa. About an operating
      * point every one is the deviation from it: the QP's rows are the limits less the point.
@@ -1890,7 +1987,8 @@ private:
         b.upper(row) = (hi >= sentinel / T{4}) ? sentinel : hi + sh;
     }
 
-    [[nodiscard]] constexpr bool hard_output_or_terminal() const {
+    /** @brief Whether the QP has a hard row beyond the boxes on u and Δu, which clamped() holds: a terminal set's, or a hard end of an output, state, or coupled limit. */
+    [[nodiscard]] constexpr bool hard_row() const {
         if (art.n_terminal > 0) {
             return true;
         }
@@ -1902,6 +2000,13 @@ private:
         for (size_t i = 0; i < NXC; ++i) {
             if (art.constraints.x_softness.hard(i)) {
                 return true;
+            }
+        }
+        if constexpr (NCL > 0) {
+            for (size_t g = 0; g < NCL; ++g) {
+                if (art.coupling.softness.hard(g)) {
+                    return true;
+                }
             }
         }
         return false;
@@ -1953,7 +2058,7 @@ private:
     // ---- limit helpers ------------------------------------------------------------------
 
     /**
-     * @brief @p lim's u, Δu, output and state limits into the QP of @p a (its bound rows, less the
+     * @brief @p lim's u, Δu, output, state, and coupled limits into the QP of @p a (its bound rows, less the
      *        point @p p about one, and its clamp), as set_limits takes them: false, nothing changed,
      *        for one that is not a box, that leaves an integer input no integer or no step, or that is
      *        not the design's on a design with an invariant set, which was built for them.
@@ -1973,7 +2078,13 @@ private:
         if (NUC == 0 && bounds_anything(lim.actuator)) {
             return false; // no row and no clamp to hold it
         }
-        const bool unchanged = same(lim.actuator, actuator_box(a)) && same(lim.actuator_rate, c.actuator_rate) && same(lim.output, c.output) && same(lim.state, c.state);
+        bool unchanged = same(lim.actuator, actuator_box(a)) && same(lim.actuator_rate, c.actuator_rate) && same(lim.output, c.output) && same(lim.state, c.state);
+        if constexpr (NCL > 0) {
+            if (!lim.coupled.valid()) {
+                return false;
+            }
+            unchanged = unchanged && same(lim.coupled, c.coupled);
+        }
         if (unchanged) {
             return true;
         }
@@ -1987,6 +2098,7 @@ private:
         c.actuator_rate = lim.actuator_rate;
         c.output = lim.output;
         c.state = lim.state;
+        c.coupled = lim.coupled;
         return true;
     }
 

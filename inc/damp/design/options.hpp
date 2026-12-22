@@ -84,6 +84,7 @@ struct ADRCGains {};             ///< ADRCGains: design::adrc's gains, the argum
 struct ESOGains {};              ///< ESOGains: design::eso's gains, the argument after the plant and Ts, never an option
 struct OutputLimits {};          ///< OutputLimits: bounds on an MPC's outputs
 struct StateLimits {};           ///< StateLimits: bounds on an MPC's or an MHE's states
+struct CoupledLimits {};         ///< CoupledLimits: bounds on combinations of an MPC's inputs, moves, and outputs
 struct Terminal {};              ///< DareCost, InvariantSet, or TerminalCost: an MPC's terminal cost or set (left out, the DARE cost)
 struct IntegerInputs {};         ///< IntegerInputs: the inputs of an MPC that take integer values
 struct HoldSteps {};             ///< HoldSteps: the periods an MPC holds each planned move
@@ -354,6 +355,8 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One OutputLimits lists every bounded output: OutputLimits{.outputs = {i, ...}, .lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::StateLimits>) {
         static_assert(N <= 1, "One StateLimits lists every bounded state: StateLimits{.states = {i, ...}, .lower = {...}, .upper = {...}}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::CoupledLimits>) {
+        static_assert(N <= 1, "One CoupledLimits holds every combination it limits, one per row: CoupledLimits{.Eu = Matrix{{1.0, 1.0}, {1.0, -1.0}}, .upper = {a, b}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::Terminal>) {
         static_assert(
             N <= 1,
@@ -708,6 +711,12 @@ consteval bool refuse_known_option() {
             option_of_kinds<Given, Kinds...>,
             "IntegerInputs lists the inputs that take integer values: an option of design::mpc, whose QP plans on the integers, not of this design. Round another "
             "law's command where it is applied, and record what went out with back_calculate "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
+        );
+    } else if constexpr (damp::is_same_v<K, kind::CoupledLimits>) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "CoupledLimits limits combinations of an MPC's inputs, moves, and outputs: an option of design::mpc, whose QP holds them, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::HoldSteps>) {

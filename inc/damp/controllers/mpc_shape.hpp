@@ -53,6 +53,8 @@ struct MpcShape {
     size_t ndu{0};             ///< Inputs with a move limit: nu with an ActuatorRateLimits (0: none)
     size_t nyc{0};             ///< Outputs with limits, an OutputLimits' (0: none)
     size_t nxc{0};             ///< States with limits, a StateLimits' (0: none)
+    size_t ncl{0};             ///< Limits on combinations of signals, a CoupledLimits' (0: none)
+    size_t nclp{0};            ///< Points of the horizon each of those holds at: nc, np, or np + 1 (detail::coupled_points; 0: none)
     size_t nui{0};             ///< Inputs that take integer values, an IntegerInputs' (0: none)
     size_t nh{0};              ///< Moves held as a HoldSteps says: nc with one (0: each for one period, the last to the horizon's end)
     size_t nt_max{0};          ///< Rows held for the terminal set, the room an `InvariantSet<N>` names (0: none)
