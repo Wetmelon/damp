@@ -50,7 +50,7 @@ template<size_t NX, typename T, size_t NW, size_t NV>
  */
 template<size_t NX, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr auto held_command_certificate(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys) {
-    return [held = held_command_model(sys)](const auto& law) { return holds_what_it_reads<HiddenModes::at_rest, 1>(held.A, held.B, held.C, law); };
+    return [held = held_command_model(sys)](const auto& law) { return holds_what_it_reads<HiddenModes::at_rest, 1, TimeDomain::discrete>(held.A, held.B, held.C, law); };
 }
 
 } // namespace damp::design::detail

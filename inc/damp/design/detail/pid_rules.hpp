@@ -570,8 +570,7 @@ template<typename Plant, typename T, typename Certificate>
 }
 
 /**
- * @brief The loop-shaping fit on @p sys, a SISO StateSpace or a FilteredPlant (loop_shape,
- *        loop_shape_sampled, loop_shape_deployed), the gains of sign @p first
+ * @brief The loop-shaping fit on @p sys, a SISO StateSpace (loop_shape, loop_shape_sampled), the gains of sign @p first
  *        tried before the other, each kept when @p stable certifies its closed loop
  */
 template<typename Plant, typename T, typename Certificate>
@@ -610,7 +609,7 @@ fit_certified(const Plant& sys, const LoopSpec<T>& spec, T first, const Certific
 /**
  * @brief The loop-shaping law on a continuous SISO plant: the crossover and phase margin of @p spec,
  *        certified on the continuous loop without a delay (matlab::pidtune's, which has no Ts;
- *        design::pid certifies the sampled loop, loop_shape_deployed)
+ *        design::pid certifies the sampled loop, loop_shape_sampled)
  *
  * Chooses C_fb(jω) so |C_fb P| = 1 and arg(C_fb P) = −π + PM (fit_to_response), the PID with
  * Tᵢ = 4T_d. For 1-DOF (b = c = 1) that frequency is spec.crossover. When b or c is not 1, the loop

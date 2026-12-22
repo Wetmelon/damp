@@ -96,7 +96,7 @@ enum class HiddenModes : bool {
  * The domain is the caller's to name, not read from the law's period: a design made on a device then
  * links the test of its own domain alone (stability::detail::poles_within, or poles_left_of).
  */
-template<HiddenModes Hidden, size_t NR, TimeDomain D = TimeDomain::discrete, size_t NX, size_t NU, size_t NZ, size_t NC, typename T>
+template<HiddenModes Hidden, size_t NR, TimeDomain D, size_t NX, size_t NU, size_t NZ, size_t NC, typename T>
 [[nodiscard]] constexpr bool holds_what_it_reads(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const Matrix<NZ, NX, T>& S, const StateSpace<NC, NR + NZ, NU, T>& law) {
     const auto stable = [](const auto& closed) {
         if constexpr (D == TimeDomain::discrete) {

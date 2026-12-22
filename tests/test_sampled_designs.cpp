@@ -34,6 +34,20 @@ constexpr double kTs = 1e-3;
 constexpr StateSpace kLag{.A = Matrix{{-20.0}}, .B = Matrix{{20.0}}, .C = Matrix{{1.0}}};
 constexpr StateSpace kAxis{.A = Matrix{{0.0, 1.0}, {0.0, -5.0}}, .B = Matrix{{0.0}, {50.0}}, .C = Matrix{{1.0, 0.0}}};
 
+/** One tick of an encoder tracker's error in position and speed, read off its runtime: a predict, then a reading at 0. */
+Matrix<2, 2> tracker_tick(const design::EncoderTrackerResult<double>& res) {
+    Matrix<2, 2> A{};
+    for (size_t j = 0; j < 2; ++j) {
+        EncoderTracker<double> tracker{res};
+        REQUIRE(tracker.reset(SplitReal<double>((j == 0) ? 1.0 : 0.0), (j == 0) ? 0.0 : 1.0));
+        tracker.predict(kTs);
+        tracker.update(SplitReal<double>(0.0), kTs);
+        A(0, j) = tracker.position().value();
+        A(1, j) = tracker.velocity();
+    }
+    return A;
+}
+
 } // namespace
 
 TEST_SUITE("Every design works on the plant held over Ts") {
@@ -58,6 +72,18 @@ TEST_SUITE("Every design works on the plant held over Ts") {
             }
 
             CHECK(loop_poles_miss(kLag, motor::current_loop_pi(0.05, 1.0, w, kTs), {-w, -20.0}) < 1e-9); // 1/(0.05 s + 1) is kLag
+
+            // A double pole's eigenvalues are known to about the square root of the roundoff.
+            const auto tracker = design::encoder_tracker({.bandwidth = w}, kTs, design::InterpolatePosition{});
+            REQUIRE(tracker.success);
+            CHECK(poles_miss(tracker_tick(tracker), {-w, -w}, kTs) < 1e-5);
+
+            // The PLL's phase error: z² − (2 − P − Q) z + (1 − P), P = 2π Kp Ts and Q = 2π Ki Ts²
+            const auto pll = design::pll({.frequency = 60.0, .omega_n = w, .damping = 0.8}, kTs);
+            REQUIRE(pll.success);
+            const double P = 2.0 * 3.14159265358979 * pll.loop_filter.gains.Kp * kTs;
+            const double Q = 2.0 * 3.14159265358979 * pll.loop_filter.gains.Ki * kTs * kTs;
+            CHECK(poles_miss(Matrix{{2.0 - P - Q, P - 1.0}, {1.0, 0.0}}, {pair, std::conj(pair)}, kTs) < 1e-9);
         }
     }
 
