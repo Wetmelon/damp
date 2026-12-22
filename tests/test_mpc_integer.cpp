@@ -223,6 +223,8 @@ constexpr auto       kHeater = design::mpc<12, 4>(
     kTank, kPeriod, design::MPCCost{.Qy = 1.0, .Rdu = diag(1.0, 2000.0), .Ru = diag(1.0, 0.0)}, design::ActuatorLimits{.lower = {0.0, 0.0}, .upper = {1.0, 3.0}},
     design::IntegerInputs{1}, design::TrackedOutputs{}
 );
+static_assert(kHeater.mpc.max_qp_iterations * damp::detail::relaxation_iterations<8, 8> == 25600); // the worst case IntegerInputs' page gives this design
+static_assert(decltype(kHeater.mpc)::NZ1 == 8 && decltype(kHeater.mpc)::NI1 == 8);
 
 /// Its law on an operating point off the integers, far from 0: Law<kRes, T> needs the design at namespace scope.
 constexpr design::OperatingPoint kFarPoint{.x = {4096.0, -4096.0}, .u = {4096.25, 4096.4}, .y = {4096.0, -4096.0}};

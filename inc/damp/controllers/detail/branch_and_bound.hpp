@@ -33,6 +33,10 @@ struct BranchNode {
     size_t               hint_count{0}; ///< How many sides `hint` holds
 };
 
+/** @brief The active-set changes a relaxation takes at most, on @p NV variables and @p NI two-sided rows with a box row per variable: 10·(3·NV + 2·NI). */
+template<size_t NV, size_t NI>
+inline constexpr size_t relaxation_iterations = 10 * (NV + (2 * (NI + NV)));
+
 /**
  * @brief What branch_and_bound() works in, too large for a tick's stack: the rows with a box row per variable
  *        below them, and the subproblems that wait. Nothing in it is kept from one search to the next.
@@ -70,7 +74,7 @@ struct BranchWorkspace {
  * @param rows        The constraint rows
  * @param b           Their bounds
  * @param is_integer  Which variables must be integers
- * @param max_nodes   The relaxations allowed
+ * @param max_nodes   The relaxations allowed, each of at most relaxation_iterations active-set changes
  * @param integer_tol Distance from an integer that counts as one
  * @return The best integer point, its cost, the relaxations solved, and the active sides of @p rows with
  *         their multipliers: side i the upper one of row i, NI + i its lower one. Where no integer point
@@ -94,7 +98,7 @@ constexpr ActiveSetResult<NV, NV, T> branch_and_bound(
     using Node = Workspace::Node;
     constexpr size_t NR = Workspace::NR;
     constexpr T      big = unbounded_bound<T>();
-    constexpr size_t max_iterations = 10 * (NV + (2 * NR));
+    constexpr size_t max_iterations = relaxation_iterations<NV, NI>;
     // Integral within integer_tol plus the roundoff of the value (a float relaxation on a bound
     // is off by its ulp). The cap keeps a half-integer fractional at any magnitude.
     constexpr T roundoff = static_cast<T>(8 * (NV + 1)) * eps<T>();
@@ -223,7 +227,7 @@ constexpr ActiveSetResult<NV, NV, T> branch_and_bound(
             // The parent's point meets the new bound within the slack tolerance, so nothing moved and the
             // same variable would be split again; or the path from it ran into near-dependent sides. From
             // the unconstrained minimizer the bound joins on the way, and the path is another one.
-            relaxed = gi_active_set(L, fs, sides, norms, max_iterations, node.hint, 0);
+            relaxed = gi_active_set(L, fs, sides, norms, max_iterations - relaxed.iterations, node.hint, 0); // the two within one relaxation's changes
         }
         relaxed.iterations = ++result.iterations;
         if (relaxed.status == QPStatus::NonFinite) {
