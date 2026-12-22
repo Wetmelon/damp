@@ -52,13 +52,13 @@ def main():
         ("tup", None, "every build", ""),
         (cxx, at_least(19, 0) if "clang" in cxx else at_least(13, 3), "every build", "COMPILER_PATH or CONFIG_CXX"),
         ("clang-format", None, "make format, which make starts with", ""),
-        ("clang++", at_least(19, 0), "clang-tests (the refusal cases too), the flag matrix, the -flto builds, the sketches' constexpr budget, the estimate fence", ""),
+        ("clang++", at_least(19, 0), "clang-tests (the refusal cases too), the flag matrix, the -flto builds, the sketches' constexpr budget, the estimate fence on x86-64-v3", ""),
         (cfg.get("GCC_FLOOR", "g++-13"), exactly("13.3"), "the g++ floor", "GCC_FLOOR"),
         ("arm-none-eabi-g++", exactly(table["gcc"]), "the codegen budget on GCC, pay for use, the estimate fence, the asm dumps", ""),
         (cfg.get("CODEGEN_CLANG19", "clang++-19"), exactly(table["clang19"]), "the codegen budget on clang 19", "CODEGEN_CLANG19"),
-        (cfg.get("CODEGEN_CLANG", "clang++"), exactly(table["clang"]), "the codegen budget on the newest clang", "CODEGEN_CLANG"),
-        (cfg.get("TI_ARM_CLANG", "tiarmclang"), exactly(table["tiarm"]), "codegen-release-check on a Cortex-R5F", "TI_ARM_CLANG"),
-        (cfg.get("TI_C29_CLANG", "c29clang"), exactly(table["c29"]), "codegen-release-check on a C29", "TI_C29_CLANG"),
+        (cfg.get("CODEGEN_CLANG", "clang++"), exactly(table["clang"]), "the codegen budget on the newest clang, the estimate fence on a Cortex-M7", "CODEGEN_CLANG"),
+        (cfg.get("TI_ARM_CLANG", "tiarmclang"), exactly(table["tiarm"]), "codegen-release-check on a Cortex-R5F, the estimate fence too", "TI_ARM_CLANG"),
+        (cfg.get("TI_C29_CLANG", "c29clang"), exactly(table["c29"]), "codegen-release-check on a C29, the estimate fence too", "TI_C29_CLANG"),
     ]
     optional = [
         ("llvm-mca", None, "the trig report's cycles", ""),

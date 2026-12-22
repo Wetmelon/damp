@@ -146,7 +146,10 @@ tup.rule(
 -- The estimate fence in each runtime's generated code (#174, #333), which tools/fence_check.py reads
 -- for make: g++'s last RTL dump (an empty asm leaves no trace in its assembly) and clang's assembly
 -- with line numbers. For x86-64-v3, where g++ once carried an estimate twice, on an x86-64 host, and
--- for a Cortex-M7. A missing compiler's dump is empty or says "skipped", and make names it.
+-- for a Cortex-M7, with the codegen budget's newest clang there (codegen/rules.lua). TI's compilers
+-- are in release-checks/codegen/. A missing compiler's dump is empty or says "skipped", and make
+-- names it.
+tup.include('codegen/rules.lua')
 local fence_flags = '-std=c++20 -O3 -ffast-math -march=x86-64-v3 -I../inc'
 local host_x86 = tup.getconfig('TUP_ARCH') == 'x86_64'
 
@@ -155,6 +158,7 @@ tup.rule(
     'sh ../tools/fence_dump.sh arm-none-eabi-g++ %o %f ' .. asm_cxxflags .. ' ' .. asm_includes,
     { 'build/fence_m7.rtl', '^build/fence_m7\\.s$' }
 )
+fence_rule(CODEGEN_CLANG, CODEGEN_M7, '..')
 if host_x86 then
     tup.rule(
         'fence/fence.cpp',
