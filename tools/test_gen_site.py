@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests of gen_site.py's own logic: which designs take each type, what is a spec, and how overloads merge into forms.
+"""Tests of gen_site.py's own logic: which designs take each type, what is a spec, how overloads merge into forms, and which name in the text links where.
 
 They need neither MrDocs nor markdown-it. Each builds a small library in the XML MrDocs writes (Xml) and reads it through
 gen_site's Corpus, so they check what the pages say of it, not of inc/damp.
@@ -72,6 +72,11 @@ class Xml:
     def alias(self, name: str, type_: str, brief: str = "", scope: str = "damp") -> None:
         doc = f"<doc><brief>{text(brief)}</brief></doc>" if brief else ""
         self.out.append(f"<typedef>{self.head(name, name, scope)}{doc}{type_xml(type_)}</typedef>")
+
+    def function(self, name: str, brief: str = "Does it.", scope: str = "damp", tag: str = "function", takes: str = "") -> None:
+        """A free function, of one parameter where @p takes gives its type, or with @p tag "variable" a constant."""
+        params = f"<params><param><name>x</name>{type_xml(takes)}</param></params>" if takes else ""
+        self.out.append(f"<{tag}>{self.head(name, f'{scope}.{name}', scope)}<doc><brief>{text(brief)}</brief></doc>{type_xml('double')}{params}</{tag}>")
 
     def design(self, name: str, params: str, brief: str = "", returns: str = "FixResult", **said: str) -> None:
         """An overload of design::@p name: its parameters as `Plant<T> sys, double Ts, Opts... opts`, the text of a @param by its
@@ -314,6 +319,194 @@ class Blocks(unittest.TestCase):
             page = gen_site.block_page("Fixtures", x.corpus(), "Blocks")[0]
         self.assertEqual(re.findall(r'<h2 id="(\w+)">(.*?)</h2>', page), [("TON", "plc::TON"), ("Latch", "Latch"), ("names", "Other names")])
         self.assertEqual(rows(page, "names"), [["plc::REAL", "float"], ["ResetLatch", "Names the latch in which reset wins."]])
+
+
+class Names(unittest.TestCase):
+    """A name in code goes to its page or its row, and no other word does."""
+
+    def setUp(self) -> None:
+        x = library()
+        x.design("notch", "Cost cost")
+        x.design("spline", "Cost cost", returns="SplineResult")
+        x.design("step", "Cost cost")
+        x.design("trim", "Cost observer")
+        x.design("observer", "Cost cost")
+        x.design("fix", "Cost cost")
+        x.record("Runner", fields=(), scope="damp", functions={"step": "Cost"})
+        x.alias("Jogger", "Runner<Fast>")
+        x.function("fractional_delay")
+        x.function("pick", scope="plc")
+        x.function("twin")
+        x.function("twin", scope="plc", takes="double")
+        x.function("kGravity", tag="variable")
+        self.c = x.corpus()
+        self.c.type_pages = {"Limits": "option.Limits.html", "Cost": "spec.Cost.html", "Runner": "runtime.Runner.html"}
+        self.index("Fixtures")
+
+    def index(self, *blocks: str) -> None:
+        with mock.patch.object(gen_site, "BLOCKS", {b: [HEADER.removeprefix("damp/")] for b in blocks}), mock.patch.object(gen_site, "matlab_functions", lambda c: {}), \
+                mock.patch.object(gen_site, "CATEGORIES", {"design": [("Fixtures", ["notch", "spline", "step", "trim", "observer", "fix"])], "runtime": [("Fixtures", ["Runner"])]}):
+            gen_site.index_rows(self.c, ["Runner"])
+
+    def page(self, name: str, here: str = "runtime.Other.html", **how: bool) -> str:
+        return re.sub(r"-\d+$", "", gen_site.name_page(name, here, self.c, **how))
+
+    def test_pages(self) -> None:
+        for name, page in (("design::notch", "design.notch.html"), ("design::step", "design.step.html"), ("Limits{}", "option.Limits.html"),
+                           ("design::Limits", "option.Limits.html"), ("damp::Runner", "runtime.Runner.html"), ("Jogger", "runtime.Runner.html#names"), ("notches", ""), ("sim::notch", ""), ("notch.step", "")):
+            self.assertEqual(self.page(name), page, name)
+
+    def test_rows(self) -> None:
+        for name, page in (("fractional_delay()", "block.fixtures.html#f-fractional-delay"), ("plc::pick", "block.fixtures.html#f-pick"), ("pick", "block.fixtures.html#f-pick"),
+                           ("plc::twin", "block.fixtures.html#f-twin"), ("twin", ""), ("kGravity", "block.fixtures.html#c-kGravity")):
+            self.assertEqual(self.page(name), page, name)
+
+    def test_two_rows(self) -> None:
+        """A name with a row on two pages goes to neither."""
+        self.index("Fixtures", "Others")
+        self.assertEqual([self.page(n) for n in ("plc::pick", "pick")], ["", ""])
+
+    def test_words(self) -> None:
+        """A word of another tool's is not the function, and one without an underscore only on a reference page."""
+        self.assertEqual(self.page("pick", foreign=True), "")
+        self.assertEqual(self.page("plc::pick", foreign=True), "block.fixtures.html#f-pick")
+        self.assertEqual(self.page("pick", prose=False), "")
+        self.assertEqual(self.page("fractional_delay", prose=False), "block.fixtures.html#f-fractional-delay")
+
+    def test_own_page(self) -> None:
+        self.assertEqual(self.page("design::notch", "design.notch.html"), "")
+        self.assertEqual(self.page("fractional_delay", "block.fixtures.html"), "")
+
+    def test_link_names(self) -> None:
+        row = r'<a href="block\.fixtures\.html#f-fractional-delay-\d+"><code>fractional_delay</code></a>'
+        for body, shown in (
+            ("<p>Use fractional_delay, then fractional_delay.</p>", rf"<p>Use {row}, then <code>fractional_delay</code>\.</p>"),
+            ("<p>MATLAB®'s <code>pick</code>.</p><p><code>pick</code></p>", r"<p>MATLAB®'s <code>pick</code>\.</p><p><a href=.*</a></p>"),
+            ('<h2 id="matlab">M</h2><p><code>pick</code></p><h2 id="see">S</h2><p><code>pick</code></p>', r'<h2 id="matlab">M</h2><p><code>pick</code></p><h2 id="see">S</h2><p><a href=.*</a></p>'),
+            ("<p>A notch, in fractional_delay.hpp.</p>", r"<p>A notch, in fractional_delay\.hpp\.</p>"),
+            ("<p>kGravity and kOther</p>", r'<p><a href="block\.fixtures\.html#c-kGravity"><code>kGravity</code></a> and kOther</p>'),
+            ("<p>its <code class=arg>notch</code> argument</p>", r"<p>its <code class=arg>notch</code> argument</p>"),
+            ('<table><tr><td data-l="Value"><code>pick</code></td></tr></table>', r'<table><tr><td data-l="Value"><code>pick</code></td></tr></table>'),
+            ('<p><a href="runtime.Other.html#f-1"><code>x</code></a></p>', r'<p><a href="#f-1"><code>x</code></a></p>'),
+        ):
+            self.assertRegex(gen_site.link_names(body, "runtime.Other.html", self.c, True), f"^{shown}$")
+
+
+class TopicTypes(unittest.TestCase):
+    def test_own(self) -> None:
+        """A type that several groups' designs take is on the page of the topic it is filed under, and on none where it is under no topic's name."""
+        x = library()
+        for n in ("one", "two", "three"):
+            x.design(n, "Cost cost")
+        c = x.corpus()
+        cats = {"design": [("A", ["one"]), ("B", ["two"]), ("C", ["three"])], "option": [("B", ["Noise"]), ("Shared", ["Limits"])], "spec": [("A", ["Cost"])], "runtime": [], "block": []}
+        takers = {"Noise": {"one": "", "two": "", "three": ""}, "Limits": {"one": "", "three": ""}, "Cost": {"one": "", "two": ""}}
+        with mock.patch.object(gen_site, "CATEGORIES", cats), mock.patch.object(gen_site, "GROUP_OF", {"A": "G", "B": "G", "C": "H"}), mock.patch.object(gen_site, "TOPIC_ORDER", {}):
+            tree = gen_site.nav_tree({n: gen_site.Design(n, c) for n in c.design_calls}, takers, c)
+        self.assertEqual({t.title: t.types for t in tree}, {"A": [("Specs", [("spec.Cost.html", "Cost")])], "B": [("Options", [("option.Noise.html", "Noise")]), ("Specs", [("spec.Cost.html", "Cost")])], "C": []})
+
+
+class Rows(unittest.TestCase):
+    def test_constants(self) -> None:
+        x = library()
+        x.function("kGravity", "Gives g.", tag="variable")
+        with mock.patch.object(gen_site, "BLOCKS", {"Fixtures": [HEADER.removeprefix("damp/")]}), mock.patch.object(gen_site, "file_brief", lambda h: ""):
+            page = gen_site.block_page("Fixtures", x.corpus(), "Blocks")[0]
+        self.assertEqual(rows(page, "constants"), [["kGravity", "Gives g."]])
+        self.assertIn('id="c-kGravity"', page)
+
+    def test_one_home(self) -> None:
+        """A free function of a header with several runtimes is on one page: the one its comment names, else the next the header
+        declares, else the first of its topic."""
+        x = library()
+        x.function("helper")
+        x.function("named", "Splits it for `Second`.")
+        x.record("First", fields=(), scope="damp", functions={"update": "Cost"})
+        x.function("late")
+        x.record("Second", fields=(), scope="damp", functions={"update": "Cost"})
+        x.function("last")
+        c = x.corpus()
+        fs = {f.findtext("name"): f for f in c.symbols_of(HEADER.removeprefix("damp/"), ("function",))}
+        self.assertEqual({n: gen_site.home_of(f, ["Second", "First"], c) for n, f in fs.items()}, {"helper": "First", "named": "Second", "late": "Second", "last": "Second"})
+        with mock.patch.object(gen_site, "CATEGORIES", {"runtime": [("Fixtures", ["First", "Second"])]}), mock.patch.object(gen_site, "BLOCKS", {}):
+            pages = {n: gen_site.runtime_page(n, c, {}, "Fixtures")[0].split('<h2 id="related">')[1] for n in ("First", "Second")}
+        self.assertEqual({n: [f for f in fs if f'id="f-{f}-' in page] for n, page in pages.items()}, {"First": ["helper", "last"], "Second": ["named", "late"]})
+        self.assertIn("named and late are on Second's page.", gen_site.plain_text(pages["First"]))
+
+
+class Notes(unittest.TestCase):
+    def test_note_of_several_types(self) -> None:
+        """A note that tells the types of a kind apart names all it is said of on each one's page, and one that does not names none."""
+        x = library()
+        x.design("one", "Cost cost, Opts... opts", Options="`RuleA`, `RuleB`: a RuleB's rate is per second")
+        x.design("two", "Cost cost, Opts... opts", Options="`RuleA`, `RuleB`: tunes it")
+        c = x.corpus()
+        self.assertEqual([gen_site.plain_text(gen_site.Design(n, c).notes_on("RuleA")) for n in ("one", "two")], ["RuleA and RuleB: A RuleB's rate is per second", "Tunes it"])
+
+
+class SpecCall(unittest.TestCase):
+    def call(self, x: Xml, name: str, cats: list[tuple[str, list[str]]], slots: dict[tuple[str, str], list[str]] = {}) -> str:
+        c = x.corpus()
+        designs = {n: gen_site.Design(n, c) for n in c.design_calls}
+        with mock.patch.object(gen_site, "CATEGORIES", {"design": cats}), mock.patch.object(gen_site, "SLOT_TYPES", slots), mock.patch.object(gen_site, "SPECS", {}), mock.patch.object(gen_site, "MORE", {"helper"}):
+            takers = gen_site.takers_of(designs, {n: Listed("") for n in designs}, LABELS)
+            return gen_site.spec_call(c.records[name][0], c, takers, designs, "Own")
+
+    def test_design(self) -> None:
+        """The first main design of the spec's own category, in its form with Ts."""
+        x = library()
+        for n in ("far", "helper", "near"):
+            x.design(n, "StateSpace sys, Cost cost, Opts... opts")
+            x.design(n, "StateSpace plant, double Ts, Cost cost, Opts... opts")
+        self.assertEqual(self.call(x, "Cost", [("Else", ["far"]), ("Own", ["helper", "near"])]), "constexpr auto kRes = design::near(sys, kTs, design::Cost{.a = …});")
+        self.assertEqual(self.call(x, "Limits", [("Own", ["near"])]), "")
+
+    def test_form(self) -> None:
+        """A rule goes with the form whose @param names it."""
+        x = library()
+        x.design("tune", "BandSpec band, double Ts, Rule rule", rule="Tuning rule, `RuleA`.")
+        x.design("tune", "StateSpace plant, double Ts, Rule rule", rule="Tuning rule, `RuleB`.")
+        got = [self.call(x, n, [("Own", ["tune"])], {("tune", "rule"): ["RuleA", "RuleB"]}) for n in ("RuleA", "RuleB")]
+        self.assertEqual(got, ["constexpr auto kRes = design::tune(band, kTs, design::RuleA{.a = …});", "constexpr auto kRes = design::tune(plant, kTs, design::RuleB{.a = …});"])
+
+
+class Comments(unittest.TestCase):
+    """What MrDocs would run together, a formula's lines and a numbered list, keeps its lines."""
+
+    def prepared(self, comment: str) -> str:
+        source = "/**\n" + "\n".join(f" * {ln}".rstrip() for ln in comment.split("\n")) + "\n */"
+        out = gen_site.formulas_and_numbers(source)
+        self.assertEqual(out.count("\n"), source.count("\n"))
+        return "\n".join(ln[3:] for ln in out.split("\n")[1:-1])
+
+    def test_formula(self) -> None:
+        self.assertEqual(self.prepared("The step:\n\n    a = b\n    c = d\n\nand on"), f"The step:\n@code\n    {gen_site.FORMULA}a = b\n    c = d\n@endcode\nand on")
+        for same in ("@code\nf();\n\n    g();\n\n@endcode", "@f[\n\n    a\n\n@f]", "- An item\n\n  goes on", "Text\n    indented at once", "- a\n\n    - b\n"):
+            self.assertEqual(self.prepared(same), same)
+
+    def test_numbers(self) -> None:
+        self.assertEqual(self.prepared("So:\n1. One\n   more\n2. Two\n   @f[ x @f]\n3. Three"), "So:\n- 1. One\n   more\n- 2. Two\n   @f[ x @f]\n- 3. Three")
+        for same in ("The gain is\n1. Otherwise it is", "It ends at\n0. Another\n2. More"):
+            self.assertEqual(self.prepared(same), same)
+
+    def block(self, xml: str) -> str:
+        return gen_site.block(gen_site.ET.fromstring(xml), library().corpus())
+
+    def test_shown(self) -> None:
+        items = lambda *ns: "<list><items>" + "".join(f"<listItem><blocks><paragraph>{text(n)}</paragraph></blocks></listItem>" for n in ns) + "</items></list>"  # noqa: E731
+        first, on, dashes = self.block(items("1. One", "2. Two")), self.block(items("3. Three")), self.block(items("1. One", "Two"))
+        self.assertEqual(first, "<ol class=plain><li><p>One</p></li><li><p>Two</p></li></ol>")
+        self.assertEqual(on, "<ol class=plain start=3><li><p>Three</p></li></ol>")
+        self.assertEqual(dashes, "<ul class=plain><li><p>1. One</p></li><li><p>Two</p></li></ul>")
+        self.assertEqual(gen_site.to_markdown(first + on), "1. One\n\n2. Two\n\n3. Three\n")
+        self.assertEqual(self.block(f"<code><literal>    {gen_site.FORMULA}a = b\n    c</literal></code>"), "<pre><code>a = b\nc</code></pre>")
+
+    def test_split_character(self) -> None:
+        """MrDocs breaks a line inside a character of a code block that holds the byte 85."""
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "reference.xml"
+            path.write_bytes("<mrdocs><literal>(Åström, — a\nb)</literal></mrdocs>".encode().replace(b"\xc3\x85", b"\xc3\n"))
+            self.assertEqual(gen_site.Corpus(path).root.findtext("literal"), "(Åström, — a\nb)")
 
 
 class BuiltFrom(unittest.TestCase):

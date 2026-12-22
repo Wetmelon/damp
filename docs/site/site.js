@@ -175,7 +175,7 @@
         const tree = document.getElementById("tree"), box = document.getElementById("qres");
         const all = (window.dampSearch || []).map(([href, name, where, about, more, known, tasks, also]) => ({
             href, name, where, about, known: known.split(" "), also: also.split(" "), low: name.toLowerCase(), // What an entry's kind adds to its fit: a name with no page, only its header on GitHub, comes after every one with, and a helper's type after a design.
-            kind: href.includes("/blob/") ? 100 : where === "Spec" || where === "Example" ? 1.5 : /^(block|runtime)\..*#/.test(href) ? 0.5 : 0, // a member after its page, before a page whose name only starts so
+            kind: href.includes("/blob/") ? 100 : where === "Spec" || where === "Example" || /^(option|spec)s\.html#/.test(href) ? 1.5 : /^(block|runtime)\..*#/.test(href) ? 0.5 : 0, // a member after its page, before a page whose name only starts so
             parts: name.replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase(), lede: about.toLowerCase(), tasks: tasks.toLowerCase(),
             text: `${about} ${where} ${more} ${tasks}`.toLowerCase(),
         }));

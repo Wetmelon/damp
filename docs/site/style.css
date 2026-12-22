@@ -217,7 +217,7 @@ mjx-container[display]{overflow-x:auto;overflow-y:hidden;padding-block:2px 10px}
 .ex a:hover{border-color:var(--red)}
 .ex b{font:600 15px "JetBrains Mono",monospace}
 .ex p{margin:4px 0 6px;font-size:14px}
-ul.plain{padding-left:20px}ul.plain li{margin:5px 0}
+:is(ul,ol).plain{padding-left:20px}:is(ul,ol).plain li{margin:5px 0}
 ul.takers{list-style:none;padding-left:0}ul.takers>li{margin:0 0 16px}ul.takers .who{margin:0 0 4px;font-weight:600}ul.takers .how{font-weight:400;color:var(--mute);margin-left:8px}ul.takers>li>p:not(.who){margin:4px 0 4px 16px}
 .adm{border-left:3px solid var(--rule);padding:2px 0 2px 14px;margin:12px 0}
 .adm>b{display:block;font-size:13px;color:var(--mute);font-weight:600}
