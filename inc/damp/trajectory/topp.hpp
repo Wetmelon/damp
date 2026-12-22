@@ -54,11 +54,11 @@ struct [[nodiscard]] ToppResult {
      * halvings; on it the acceleration is constant.
      */
     [[nodiscard]] constexpr TrajectoryState<T> path(T t) const {
+        if (success && t >= duration) {
+            return {.position = joints.length, .velocity = speed[NGrid - 1]};
+        }
         if (!success || t <= T{0}) {
             return {.velocity = speed[0]};
-        }
-        if (t >= duration) {
-            return {.position = joints.length, .velocity = speed[NGrid - 1]};
         }
         // The cell [k, k+1] holding t; k ≤ NGrid − 2.
         const size_t k = detail::segment_at<NGrid - 1>(NGrid - 1, t, [this](size_t j) { return time[j]; });

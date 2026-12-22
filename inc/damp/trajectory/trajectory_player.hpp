@@ -81,8 +81,9 @@ inline constexpr bool is_motion_state<damp::array<TrajectoryState<T>, N>, T> = t
 /**
  * @brief Requires a planned move that a Trajectory can play: `eval(t)` over [0, duration], `success`, and `status`.
  *
- * `eval(t)` returns a TrajectoryState, or an array of them, one for each joint of a path move. A profile
- * whose clock does not start at 0 (a spline's, on its knots) gives its first time with `start_time()`.
+ * `eval(t)` returns a TrajectoryState, or an array of them, one for each joint of a path move. From the end of the
+ * move on, it returns the position and the velocity that the move was asked for, bit for bit, also where the move is so short that its
+ * duration rounds to 0. A profile whose clock does not start at 0 (a spline's, on its knots) gives its first time with `start_time()`.
  */
 template<typename P>
 concept MotionProfile = damp::is_floating_point_v<damp::remove_cvref_t<decltype(damp::declval<const P&>().duration)>>

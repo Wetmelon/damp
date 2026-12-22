@@ -453,6 +453,69 @@ TEST_SUITE("trajectory") {
         check_random_moves<float>(curve);
     }
 
+    // Braking away the last digit of the speed takes longer than a short move has, so these were refused, or came round again (#691).
+    TEST_CASE_TEMPLATE("a start at the speed limit, to rounding, does not brake to it", T, float, double) {
+        const auto volatile_of = [](double x) {
+            volatile T v = static_cast<T>(x); // read at run time, or fast-math divides the speed and its limit alike
+            return v;
+        };
+        const T    v = volatile_of(0x1.b71c78p+8);
+        const auto lim = TrajectoryLimits<T>{volatile_of(0x1.b71c78p+8), volatile_of(0x1.77d4dp+10), volatile_of(0x1.725ffep+8), volatile_of(0x1.c8c6a6p+12)};
+        const T    from = volatile_of(-0x1.236418p+6);
+        const T    to = volatile_of(-0x1.23332ep+6);
+        for (const T past : {T(0), T(1), T(2), T(8), T(-1), T(-2)}) {
+            CAPTURE(past);
+            const auto p = design::scurve<T>({from, v * (T(1) + (past * eps<T>()))}, {to, v}, lim);
+            REQUIRE(p.success);
+            CHECK(p.duration == doctest::Approx((to - from) / v).epsilon(1e-4));
+            const auto back = design::scurve<T>({-from, -v * (T(1) + (past * eps<T>()))}, {-to, -v}, lim);
+            REQUIRE(back.success);
+            CHECK(back.duration == doctest::Approx((to - from) / v).epsilon(1e-4));
+        }
+        // One that is really past it brakes, so it is in a phase of its own before the cruise
+        const auto fast = design::scurve<T>({T(0), v * T(1.01)}, {T(200), v}, lim);
+        REQUIRE(fast.success);
+        CHECK(fast.count > 1);
+    }
+
+    TEST_CASE_TEMPLATE("a move on from the state commanded in any of its phases is planned", T, float, double) {
+        uint64_t   seed = 0x691ull;
+        const auto rnd = [&seed](double lo, double hi) {
+            seed = (seed * 6364136223846793005ull) + 1442695040888963407ull;
+            return lo + ((hi - lo) * (static_cast<double>(seed >> 11) / static_cast<double>(1ull << 53)));
+        };
+        for (int i = 0; i < 20000; ++i) {
+            CAPTURE(i);
+            const double              v = std::pow(10.0, rnd(-2.0, 3.0));
+            const double              a = v * std::pow(10.0, rnd(-1.0, 2.0));
+            const double              d = a * rnd(0.5, 1.5);
+            const double              j = a * std::pow(10.0, rnd(0.0, 2.0));
+            const TrajectoryLimits<T> lim{T(v), T(a), T(d), T(j)};
+            const auto                p = design::scurve(T(0), T(v * ((v / a) + (v / d) + (2.0 * a / j)) * rnd(1.0, 3.0)), lim);
+            REQUIRE(p.success);
+            const auto                  s = p.eval(p.duration * T(rnd(0.05, 0.9)));
+            const TrajectoryBoundary<T> now{s.position, s.velocity, s.acceleration};
+            CHECK(design::scurve(now, {p.end_position}, lim).success);
+            const T ahead = s.position + (lim.max_velocity * ((p.duration * T(std::pow(10.0, rnd(-5.0, -2.0)))) + (T(2) * damp::abs(s.acceleration) / lim.max_jerk)));
+            CHECK(design::scurve(now, {ahead, lim.max_velocity}, lim).success);
+        }
+    }
+
+    TEST_CASE("a move too short to take any time ends at its target") {
+        const TrajectoryLimits<float> lim{1.0f, 5.0f, 4.0f, 60.0f};
+        for (const float v : {0.0f, 0.5f, 1.0f}) {
+            CAPTURE(v);
+            const float to = std::nextafter(1000.0f, 2000.0f);
+            const auto  p = design::scurve<float>({1000.0f, v}, {to, v}, lim);
+            REQUIRE(p.success);
+            CHECK(p.eval(p.duration).position == to);
+            CHECK(p.eval(p.duration + 1.0f).position == to);
+            CHECK(p.eval(-1.0f).position == 1000.0f);
+            Trajectory move{p};
+            CHECK(move.step(1e-3f).position == ((p.duration > 1e-3f) ? p.eval(1e-3f).position : to));
+        }
+    }
+
     TEST_CASE("a float move far below 1 length unit is planned, not stepped") {
         const TrajectoryLimits<float> lim{1e-6f, 1e-5f, 1e-5f, 1e-4f};
         const auto                    trap = design::trapezoidal(0.0f, 1e-6f, lim);

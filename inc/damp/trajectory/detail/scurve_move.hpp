@@ -576,10 +576,29 @@ template<typename T>
     }};
 }
 
+/** @brief How far past a limit, over that limit, a state still is at it: what rounding makes of one that is. */
+template<typename T>
+inline constexpr T kAtLimit = T{32} * damp::eps<T>();
+
+/**
+ * @brief @p s with the speed that it settles at brought down to @p Vmax, where it is past that by no more than rounding
+ *
+ * A state in a cruise at max_velocity is such a one. The axis would have to brake for the last digit of its speed, for which a short
+ * move has no room.
+ */
+template<typename T>
+[[nodiscard]] constexpr ScurveState<T> at_limit(ScurveState<T> s, T Vmax) {
+    const T past = damp::abs(s.settled) - Vmax;
+    if (past > T{0} && past <= Vmax * kAtLimit<T>) {
+        s.settled = (s.settled < T{0}) ? -Vmax : Vmax;
+    }
+    return s;
+}
+
 /** @brief Whether the axis can both come to the state @p s and leave it again inside its limits. */
 template<typename T>
 [[nodiscard]] constexpr bool holds_state(const ScurveState<T>& s, T slow, T grow, T Vmax) {
-    const T slack = T{1} + (T{32} * damp::eps<T>());
+    const T slack = T{1} + kAtLimit<T>;
     const T v = s.v();
     const T a = damp::abs(s.a);
     const T lower = damp::min(slow, grow);
