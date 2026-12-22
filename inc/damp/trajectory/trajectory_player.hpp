@@ -107,9 +107,15 @@ concept MotionProfile = damp::is_floating_point_v<damp::remove_cvref_t<decltype(
  * const auto ref = move.step(static_cast<float>(kTs)); // each tick
  * @endcode
  *
- * To go somewhere else mid-move, plan from the commanded state and hand the result to `set_profile`:
- * `move.set_profile(design::scurve({.position = ref.position, .velocity = ref.velocity}, {.position = goal}, limits))`.
- * The new move starts at zero acceleration.
+ * To go somewhere else mid-move, plan from the state it commands now and hand the result to `set_profile`:
+ *
+ * @code
+ * const trajectory::TrajectoryBoundary<float> now{.position = ref.position, .velocity = ref.velocity, .acceleration = ref.acceleration};
+ * const bool taken = move.set_profile(design::scurve(now, {.position = goal}, limits)); // false: the old move plays on
+ * @endcode
+ *
+ * design::scurve takes the acceleration too, so nothing steps, on whatever tick the goal comes.
+ * design::trapezoidal takes the position and the velocity, and its acceleration steps as on any of its moves.
  *
  * @tparam Profile The planned move's type, deduced from it (see MotionProfile)
  */

@@ -15,6 +15,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::trapezoidal`, `design::scurve`, `design::min_jerk` and the other polynomials, and cubic and quintic splines plan a move at compile time or at start-up. `Trajectory` plays one on a clock, and `TrajectoryBank` brings several axes in together (#462).
 - `design::trapezoidal` and `design::scurve` brake within `max_deceleration` and speed up within `max_acceleration` on every ramp, one that stops and turns back included. A `TrapezoidalResult` holds its phases in `segments`, as a `ScurveResult` does (#499).
 - `design::scurve` takes an acceleration at both ends: it plans in the least time from the state an axis has to a position, a velocity, and an acceleration. A start past `max_velocity` eases its braking where that arrives sooner (#568).
+- `Trajectory::set_profile` with a `design::scurve` planned from the commanded state takes a new target on any tick, and the acceleration goes on without a step (#568).
 - `JerkLimitedAxis` follows a moving target online under velocity, acceleration, deceleration, and jerk limits, and `CamFollower` and `ElectronicGear` follow another axis (#463).
 - `design::input_shaper(mode, Ts, design::ZVD{})`, or `ZV`, `ZVDD`, or `EI`, filters a command so that a flexible mode is left at rest, and deploys as its `Law` (#463).
 - `design::cartesian_move` and `design::topp` plan a tool's path through your inverse kinematics under joint velocity and acceleration limits, slowed as a whole or time-optimal, and the move they give calls no inverse kinematics on the tick (#464).

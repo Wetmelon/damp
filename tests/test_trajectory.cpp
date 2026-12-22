@@ -1515,6 +1515,83 @@ TEST_SUITE("trajectory") {
         CHECK(p.eval(p.duration + T(0.1)).acceleration == T(0));
     }
 
+    /// The state a player commands now, as the start of the next move.
+    template<typename T>
+    TrajectoryBoundary<T> as_start(const TrajectoryState<T>& s) {
+        return {.position = s.position, .velocity = s.velocity, .acceleration = s.acceleration};
+    }
+
+    TEST_CASE_TEMPLATE("a target that changes on every tick moves the setpoint without a step, inside the limits", T, float, double) {
+        uint64_t   seed = 0x0711ull;
+        const auto rnd = [&seed](double lo, double hi) {
+            seed = (seed * 6364136223846793005ull) + 1442695040888963407ull;
+            return static_cast<T>(lo + ((hi - lo) * (static_cast<double>(seed >> 11) / static_cast<double>(1ull << 53))));
+        };
+        const T                     dt = T(1e-3);
+        const T                     slack = T(1) + (damp::is_same_v<T, float> ? T(1e-4) : T(1e-9));
+        const TrajectoryLimits<T>   lim{T(1), T(6), T(4), T(80)};
+        const TrajectoryBoundary<T> past{.velocity = T(1.5)};
+        const TrajectoryBoundary<T> not_finite{.position = damp::test::runtime_nan<T>()};
+
+        Trajectory move{design::scurve<T>({}, {.position = T(0.1)}, lim)};
+        auto       ref = move.eval(T(0));
+        for (int k = 0; k < 20000; ++k) {
+            CAPTURE(k);
+            const TrajectoryBoundary<T> target{.position = rnd(-0.3, 0.3), .velocity = rnd(-0.8, 0.8), .acceleration = rnd(-3.0, 3.0)};
+            const bool                  changes = k < 10000 || k % 40 == 0; // every tick, and then while each move is under way
+            if (changes) {
+                const auto p = design::scurve(as_start(ref), target, lim);
+                REQUIRE(move.set_profile(p));
+                CHECK(move.duration() == p.duration);
+            } else {
+                const T duration = move.duration();
+                const T time = move.time();
+                CHECK_FALSE(move.set_profile(design::scurve(as_start(ref), past, lim)));
+                CHECK_FALSE(move.set_profile(design::scurve(as_start(ref), not_finite, lim)));
+                CHECK(move.duration() == duration);
+                CHECK(move.time() == time);
+            }
+            const auto next = move.step(dt);
+            CHECK(damp::abs(next.acceleration - ref.acceleration) <= lim.max_jerk * dt * slack);
+            CHECK(damp::abs(next.velocity - ref.velocity) <= lim.max_acceleration * dt * slack);
+            CHECK(damp::abs(next.position - ref.position) <= lim.max_velocity * dt * slack + (T(4) * damp::numeric_limits<T>::epsilon()));
+            CHECK(damp::abs(next.velocity) <= lim.max_velocity * slack);
+            CHECK(damp::abs(next.acceleration) <= ((next.velocity * next.acceleration > T(0)) ? lim.max_acceleration : lim.max_deceleration) * slack);
+            ref = next;
+        }
+    }
+
+    TEST_CASE_TEMPLATE("a move planned again on its way to a stop is the rest of the same move", T, float, double) {
+        const TrajectoryLimits<T>   lim{T(1), T(6), T(4), T(80)};
+        const TrajectoryBoundary<T> end{.position = T(0.4)};
+        const auto                  p = design::scurve<T>({.velocity = T(-0.3), .acceleration = T(2)}, end, lim);
+        REQUIRE(p.success);
+        for (int k = 1; k < 100; ++k) {
+            CAPTURE(k);
+            const T    t = p.duration * T(k) / T(100);
+            const auto rest = design::scurve(as_start(p.eval(t)), end, lim);
+            REQUIRE(rest.success);
+            CHECK(rest.duration == doctest::Approx(p.duration - t).epsilon(damp::is_same_v<T, float> ? 2e-2 : 1e-5));
+        }
+    }
+
+    TEST_CASE_TEMPLATE("moves chained through states that accelerate join without a step", T, float, double) {
+        const TrajectoryLimits<T>           lim{T(1), T(6), T(4), T(80)};
+        const TrajectoryBoundary<T>         ends[] = {{T(0.1), T(0.5), T(2)}, {T(0.3), T(0.6), T(-1.5)}, {T(0.35), T(-0.2), T(-2)}, {T(0)}};
+        Trajectory<design::ScurveResult<T>> move{};
+        TrajectoryState<T>                  ref{};
+        for (const auto& end : ends) {
+            REQUIRE(move.set_profile(design::scurve(as_start(ref), end, lim)));
+            CHECK(move.eval(T(0)).acceleration == ref.acceleration);
+            while (!move.done()) {
+                ref = move.step(T(1e-3));
+            }
+            CHECK(ref.position == end.position);
+            CHECK(ref.velocity == end.velocity);
+            CHECK(ref.acceleration == end.acceleration);
+        }
+    }
+
     TEST_CASE("a move that starts away from its target brakes at max_deceleration to the stop") {
         const TrajectoryLimits<double> lim{1.0, 4.0, 1.0, 20.0}; // it slowed at 4
         const auto                     trap = design::trapezoidal({0.0, -1.0}, {2.0, 0.0}, lim);

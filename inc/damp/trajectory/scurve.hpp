@@ -171,7 +171,8 @@ template<typename T, size_t N>
  *
  * The position, the velocity, and the acceleration go on without a step, whatever the target is. Plan when the target
  * changes, not on every tick: at a moving target, a move planned again on its way there may miss the distance by its
- * rounding, and have to back up and come again.
+ * rounding, and have to back up and come again. A move that ends with a velocity or an acceleration needs its next target
+ * by its last tick, as the player holds that last state.
  *
  * @tparam T      Scalar type
  * @param start   Start position, velocity, and acceleration, each 0 where left out; one past a limit comes back under it first, as fast as the others let it

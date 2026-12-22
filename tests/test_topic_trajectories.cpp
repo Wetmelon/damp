@@ -38,10 +38,11 @@ float force(float position) { // each tick
     return pid.step(ref.position, position) + (static_cast<float>(kMass) * ref.acceleration);
 }
 
-// A new target at run time, planned from where the setpoint is: false, the old move playing on, if it cannot be planned
-bool go_to(float target) {
+// A new target on any tick, planned from the state the setpoint has, so its acceleration does not step.
+// False, the old move playing on, if the axis cannot reach the target inside its limits
+bool go_to(const TrajectoryBoundary<float>& target) {
     const auto now = profile.eval(profile.time());
-    return profile.set_profile(design::scurve({.position = now.position, .velocity = now.velocity}, {.position = target}, kStage.as<float>()));
+    return profile.set_profile(design::scurve({now.position, now.velocity, now.acceleration}, target, kStage.as<float>()));
 }
 
 // A target that moves as you go, such as a joystick's speed: one tick at a time, under the same limits
@@ -74,9 +75,20 @@ TEST_CASE("Topic example: trajectories") {
     CHECK(fastest <= 0.5f * 1.0001f);
     CHECK(profile.eval(profile.time()).position == doctest::Approx(0.2).epsilon(1e-5));
 
-    // A new target lands too, and one that is not finite is refused with the old move kept
-    REQUIRE(go_to(0.05f));
+    // A new target lands too, one that comes mid-move with no step, and one past the limits is refused with the old move kept
+    REQUIRE(go_to({.position = 0.05f}));
     CHECK(profile.eval(profile.duration()).position == doctest::Approx(0.05).epsilon(1e-4));
+    for (int n = 0; n < 40; ++n) {
+        (void)profile.step(static_cast<float>(kTs));
+    }
+    const auto before = profile.eval(profile.time());
+    CHECK(damp::abs(before.acceleration) > 1.0f);
+    REQUIRE(go_to({.position = 0.3f, .velocity = 0.2f, .acceleration = 1.0f}));
+    const auto after = profile.step(static_cast<float>(kTs));
+    CHECK(damp::abs(after.acceleration - before.acceleration) <= 40.0f * static_cast<float>(kTs) * 1.001f);
+    CHECK_FALSE(go_to({.position = 0.3f, .velocity = 0.6f}));
+    CHECK(profile.eval(profile.duration()).velocity == 0.2f);
+    CHECK(profile.eval(profile.duration()).acceleration == 1.0f);
 
     // The axis reaches the speed asked for and no more than its limit
     for (int n = 0; n < 2000; ++n) {
