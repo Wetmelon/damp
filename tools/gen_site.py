@@ -930,6 +930,16 @@ def targ_text(a: ET.Element) -> str:
     return "?"
 
 
+# An option's field that takes a braced list, or a bare number for one entry (design/detail/field.hpp): shown as the array it is.
+LIST_FIELD = re.compile(r"^(?:\w+::)*ListField<(.+), (\w+)>$")
+
+
+def is_list(v: ET.Element) -> bool:
+    """Whether a field is written as a braced list whose length is deduced: a C array, or a ListField."""
+    t = v.find("type")
+    return v.find("type/array") is not None or (t is not None and "ListField<" in name_text(t.find("named/name")))
+
+
 def type_text(t: ET.Element | None) -> str:
     """A type as written, with damp::type_identity_t<X> shown as X (it only stops deduction)."""
     if t is None:
@@ -941,6 +951,7 @@ def type_text(t: ET.Element | None) -> str:
             for wrapper in ("damp::type_identity_t<", "type_identity_t<"):
                 if s.startswith(wrapper) and s.endswith(">"):
                     s = s[len(wrapper):-1]
+            s = LIST_FIELD.sub(r"\2[\1]", s)
             return ("const " if c.find("isConst") is not None else "") + s
         if k in ("lValueReference", "rValueReference"):
             amp = "&" if k == "lValueReference" else "&&"
@@ -2091,9 +2102,9 @@ def option_call(rec: ET.Element, c: Corpus) -> str:
     spelling = option_spelling(rec, c) + NAMED_TARGS.get(rec.findtext("name") or "", "")
     if (listed := LISTED.get(rec.findtext("name") or "")) is not None:
         return f"{spelling}{{{listed}}}"
-    if len(fields) == 1 and fields[0].find("type/array") is not None:  # a list, its size deduced: ObserverPoles{…}
+    if len(fields) == 1 and is_list(fields[0]):  # a list, its size deduced: ObserverPoles{…}
         return spelling + "{…}"
-    return spelling + "{" + ", ".join(f".{v.findtext('name')} = {'{…}' if v.find('type/array') is not None else '…'}" for v in fields) + "}"
+    return spelling + "{" + ", ".join(f".{v.findtext('name')} = {'{…}' if is_list(v) else '…'}" for v in fields) + "}"
 
 
 def kind_types(kind: str, c: Corpus, labels: dict[str, str]) -> list[ET.Element]:

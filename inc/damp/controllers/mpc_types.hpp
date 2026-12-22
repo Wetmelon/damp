@@ -22,6 +22,7 @@
 #include "damp/controllers/mpc_shape.hpp" // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/detail/config.hpp"
+#include "damp/design/detail/field.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/qp_types.hpp"
 #include "damp/design/state_limits.hpp"
@@ -246,7 +247,8 @@ struct MPCBrysonWeights {
  * and 2 and leaves the others free. The indices are zero-based rows of `C`, as in a
  * `TrackedOutputs` and a disturbance model. `NYC` is deduced from `.outputs`, which lists at least
  * one output (`OutputLimits<0>` does not compile): leave the option out when no output is bounded.
- * An end left out is unbounded, and an output not listed adds no rows to the QP.
+ * An end on one output may be a bare number, `OutputLimits{.outputs = {0}, .upper = 1.02}`. An end
+ * left out is unbounded, and an output not listed adds no rows to the QP.
  *
  * The limits are soft by default. `softness.lower(i)` and `softness.upper(i)` say how readily each
  * end gives, finite and ≥ 0, and `1` when left out. `0` makes that end hard, and a larger value
@@ -283,6 +285,10 @@ struct OutputLimits {
 
     Softness<NYC, T> softness{}; ///< Softness per end [units of y], finite and ≥ 0, sized near upper − lower (0 = hard; default 1)
 };
+
+/** @brief OutputLimits{.outputs = {i, …}, …}: the count from the indices, and the scalar of the first field that is a number, a column, or a Softness (double with none). */
+template<size_t N, typename L = detail::FieldBraces<N>, typename U = detail::FieldBraces<N>, typename S = detail::FieldBraces<N>>
+OutputLimits(const size_t (&)[N], L = {}, U = {}, S = {}) -> OutputLimits<N, detail::first_scalar_t<detail::field_scalar_t<L>, detail::field_scalar_t<U>, detail::field_scalar_t<S>, double>>;
 
 /**
  * @struct CoupledLimits

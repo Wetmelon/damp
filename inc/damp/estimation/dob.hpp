@@ -207,11 +207,11 @@ template<typename T, typename... Opts>
 [[nodiscard]] constexpr Bounds<1, T> disturbance_box_of(const Opts&... opts) {
     using Given = option_t<kind::DisturbanceLimits, DisturbanceLimits<1, T>, Opts...>;
     if constexpr (Given::disturbances != 1) {
-        static_assert(Given::disturbances == 1, "A disturbance observer estimates one disturbance: DisturbanceLimits{.lower = {lo}, .upper = {hi}}, one entry at each end.");
+        static_assert(Given::disturbances == 1, "A disturbance observer estimates one disturbance: DisturbanceLimits{.lower = lo, .upper = hi}, one entry at each end.");
         return Bounds<1, T>{};
     } else {
         const auto o = option<kind::DisturbanceLimits>(DisturbanceLimits<1, T>{}, opts...);
-        return box_of<T>(o.lower, o.upper);
+        return limit_box<1, T>(o.lower, o.upper);
     }
 }
 

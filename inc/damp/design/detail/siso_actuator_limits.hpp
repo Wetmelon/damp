@@ -53,12 +53,12 @@ consteval void check_siso_options() {
     }
     if constexpr (option_count<kind::ActuatorLimits, Opts...> > 0) {
         static_assert(
-            option_t<kind::ActuatorLimits, void, Opts...>::inputs == 1, "This law has one input: ActuatorLimits{.lower = {lo}, .upper = {hi}}, one entry at each end."
+            option_t<kind::ActuatorLimits, void, Opts...>::inputs == 1, "This law has one input: ActuatorLimits{.lower = lo, .upper = hi}, one entry at each end."
         );
     }
     if constexpr (Options::template takes<kind::ActuatorRateLimits> && option_count<kind::ActuatorRateLimits, Opts...> > 0) {
         static_assert(
-            option_t<kind::ActuatorRateLimits, void, Opts...>::inputs == 1, "This law has one input: ActuatorRateLimits{.lower = {lo}, .upper = {hi}}, one entry at each end."
+            option_t<kind::ActuatorRateLimits, void, Opts...>::inputs == 1, "This law has one input: ActuatorRateLimits{.lower = lo, .upper = hi}, one entry at each end."
         );
     }
 }
@@ -69,7 +69,7 @@ template<typename Kind, typename T, typename... Opts>
     if constexpr (option_count<Kind, Opts...> > 0) {
         if constexpr (option_t<Kind, void, Opts...>::inputs == 1) { // more is refused by check_siso_options
             const auto o = the<Kind>(opts...);
-            return box_of<T>(o.lower, o.upper);
+            return limit_box<1, T>(o.lower, o.upper);
         }
     }
     (static_cast<void>(opts), ...);

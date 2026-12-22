@@ -79,7 +79,7 @@ static constexpr auto kRes = design::state_feedback(
     kTs,
     cost,
     design::IntegralAction{.Q = 80.0, .reference_weight = 0.0},
-    design::ActuatorLimits{.lower = {-1.2}, .upper = {1.2}}
+    design::ActuatorLimits{.lower = -1.2, .upper = 1.2}
 );
 
 // The LQI in single precision, its gains and limits constants of the type. A failed design does not compile.

@@ -121,7 +121,7 @@ template<size_t NX = 1, typename T = double>
 struct StateDerivative {
     static constexpr size_t states = NX;       ///< Number of state derivative entries
     using option_kind = kind::StateDerivative; ///< Design option kind
-    T values[NX] = {};                         ///< ẋ, one entry per state, in x's units per second
+    detail::ListField<NX, T> values{};         ///< ẋ, one entry per state, in x's units per second
 };
 
 /** @brief StateDerivative{0.0, 1.5}: NX from the list, the scalar from its first entry (double for an integer). */

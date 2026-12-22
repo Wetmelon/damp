@@ -223,14 +223,17 @@ What the gain does not depend on is an option, not part of the cost.
 - A weight an option's size comes from is a value, a scalar or a `Matrix`.
 - `KalmanNoise` deduces its sizes from its fields, and a disturbance model its walk's from `.walk`, beside its list.
 - A limit option's ends are flat, `.lower` and `.upper`, each unbounded when left out, as a `Bounds`' are.
-  - Vectors are written flat: `{-0.5}` for one channel.
+  - One entry is a bare number, `-0.5`, and several are a flat list, `{-0.5, -1.0}`.
   - A `DemandLimit`'s ends are scalars.
 - A box inside an option that is not a limit is `.limits` (`IntegralAction`, `AntiWindup`).
 - A list of indices is a C array: `DemandLimit::outer`, `TrackedOutputs::outputs`, `OutputLimits::outputs`, `StateLimits::states`, `IntegralAction::outputs`, and the disturbance models' `outputs`.
   - Its length is deduced from bare braces, which no class member's is.
   - The type with none listed (NZ = 0) is a specialization without the array.
 - A count is the number it says, and 0 never stands for every or for a default. A count that cannot be 0, `InnerTicks`, `QPIterations`, `LogStride`, and `LimitCycle`'s `.measure`, refuses it: a design with `invalid_parameter`, a simulation with `success` false (#555).
-- `ActuatorLimits`' and `ActuatorRateLimits`' ends are C arrays too, one entry per input.
+- A field with one entry per input, state, or output takes a bare number for one entry, `.upper = 24.0` or `.u = 2.0`, beside a braced list for several (#588).
+  - The guides that read both, and the fields that hold them, are in `design/detail/field.hpp`. A guide reads the fields by position, so a type whose fields only their names tell apart (`BrysonWeights`' `.x_max` and `.y_max`) takes braced lists alone.
+  - A list of indices stays in braces: `.outputs = {1}` is output 1, where `.outputs = 1` would read as one output.
+- `ActuatorLimits`' and `ActuatorRateLimits`' ends are C arrays too, one entry per input, but for one input.
   - An end left out starts at the other end's unbounded value (`detail::end_left_out`).
 - A design call in a Doxygen example or a doc passes the sample time as a named constant, `kTs`, never a bare literal between the plant and the spec.
 
