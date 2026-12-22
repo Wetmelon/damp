@@ -1507,8 +1507,8 @@ def write_for_assistants(bodies: dict[str, tuple[str, str]], tree: list[Topic], 
     # The rules first, then the docs, then each page without what only a reader of the method needs. A design's
     # Options are left out and each option's Designs kept: the same notes, once, from the option's side.
     skip = re.compile(r"^## (?:Output arguments|Errors|Algorithm|References|See also|Compare with MATLAB®|Examples?|Example call|Options|Build setup)\n.*?(?=^## |\Z)", re.M | re.S)
-    # Find a tool and the Guide are left out too, which llms.txt links: the tool rows restate the pages' ledes, and the Guide's narrative is in llms.md's rules and on the pages. So are the parts a law runs on (APART, the QP solvers).
-    order = [page for _, _, page in DOCS[:START_DOCS] if page not in ("examples.html", "find-a-tool.html", "guide.html")] + [page_file(k, n) for k in ("design", "option", "spec") for cat, ns in CATEGORIES[k] if cat not in LEFT_OUT for n in ns if n not in MORE | APART]
+    # Find a tool, the Guide, and Configuration are left out too, which llms.txt links: the tool rows restate the pages' ledes, and the Guide's narrative is in llms.md's rules and on the pages. So are the parts a law runs on (APART, the QP solvers).
+    order = [page for _, _, page in DOCS[:START_DOCS] if page not in ("examples.html", "find-a-tool.html", "guide.html", "configuration.html")] + [page_file(k, n) for k in ("design", "option", "spec") for cat, ns in CATEGORIES[k] if cat not in LEFT_OUT for n in ns if n not in MORE | APART]
     pages = "\n\n---\n\n".join(skip.sub("", md[f]).strip() for f in order) + "\n"
     head = (SITE / "llms.md").read_text(encoding="utf-8").replace("\r\n", "\n")
     words = lambda code: "".join(re.sub(r"//[^\n]*", "", code).split())  # noqa: E731: clang-format wraps the check's copy its own way
