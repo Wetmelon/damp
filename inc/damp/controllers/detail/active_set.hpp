@@ -730,12 +730,75 @@ constexpr ActiveSetResult<NV, KMAX, T> qp_finish(QPStatus status, const ActiveSe
     return result;
 }
 
+/** @brief What a solve does with the sides of its hint. */
+enum class HintUse : uint8_t {
+    order, ///< Tries them first, from the unconstrained minimizer: any sides will do
+    hold,  ///< Starts with them active: the active set of a solve that differs in other rows' bounds alone
+};
+
+/**
+ * @brief Start an iteration with the first @p count sides of @p hint active (HintUse::hold)
+ *
+ * The dual method goes on from any active set whose multipliers are nonnegative, at the minimizer on its
+ * face. That is the last point of a solve that a new row then cuts off, as a branch cuts off its
+ * parent's relaxation, so what is left are the few changes that row asks for. The factors are formed
+ * afresh, a triangular solve and a split per side, with no scan, ratio test, or step, and the multipliers
+ * from them: y − y₀ = Ñλ gives λ = R⁻¹Q(y − y₀).
+ *
+ * @return Whether the sides can be held. False leaves @p it at the unconstrained minimizer with none
+ *         active: a side is dependent on those before it, or a multiplier is negative past the dependence
+ *         floor of its terms, so the point is not a minimizer the method can go on from.
+ */
+template<size_t NV, size_t KMAX, typename T, typename Row, typename Factor, typename Sides>
+constexpr bool hold_sides(
+    const Factor&                       L,
+    const Sides&                        sides,
+    const damp::array<Row, KMAX>&       hint,
+    size_t                              count,
+    ActiveSetIterate<NV, KMAX, T, Row>& it,
+    damp::array<T, KMAX>&               length,
+    ColVec<KMAX, T>&                    beta
+) {
+    constexpr T dep_tol = dependence_tol<KMAX, T>();
+    bool        holds = count <= KMAX;
+    for (size_t a = 0; holds && a < count && a < KMAX; ++a) {
+        const ColVec<NV, T> v = L.forward(ColVec<NV, T>(-sides.normal(hint[a])));
+        const auto          split = it.normals.split(v);
+        const T             size = dot(v, v);
+        const T             free = dot(split.free, split.free);
+        holds = free > dep_tol * dep_tol * size;
+        if (holds) {
+            it.normals.append(split, free);
+        }
+        length[a] = damp::sqrt(size);
+        beta(a) = -sides.bound(hint[a]);
+        it.active[a] = hint[a];
+    }
+    if (holds) {
+        it.y = it.normals.nearest(it.y0, beta);
+        const ColVec<NV, T> moved = it.y - it.y0;
+        const auto          lam = it.normals.coefficients(it.normals.split(moved));
+        const T             floor = dep_tol * damp::sqrt(dot(moved, moved));
+        for (size_t a = 0; a < count; ++a) {
+            holds = holds && lam(a) * length[a] >= -floor;
+            it.lam[a] = damp::max(lam(a), T{0});
+        }
+    }
+    if (!holds) {
+        it.normals.k = 0;
+        it.y = it.y0;
+    }
+    it.x = L.backward(it.y);
+    return holds;
+}
+
 /**
  * @brief Goldfarb–Idnani dual active-set core with a pre-factored Hessian
  *
- * Shared by solve_qp() (cold: factors H per call, empty hint) and
+ * Shared by solve_qp() (cold: factors H per call, empty hint),
  * WarmStartActiveSetSolver (caches the factor and seeds the hint from the
- * previous solve).
+ * previous solve), and branch_and_bound() (one factor for every node, each
+ * started from its parent's active set).
  *
  * The method. From the unconstrained minimizer, each iteration picks a violated constraint p
  * and steps toward it along the part of H⁻¹nₚ that keeps the active constraints tight, in the
@@ -818,8 +881,10 @@ constexpr ActiveSetResult<NV, KMAX, T> qp_finish(QPStatus status, const ActiveSe
  * while any hinted side is violated, falling back to the full most-violated
  * scan — with a good hint (the previous solve's active set) the pick costs
  * O(hint·NV) instead of O(NI·NV). Any violated constraint is a valid pick, so
- * a stale or wrong hint affects speed, never correctness.
+ * a stale or wrong hint affects speed, never correctness. HintUse::hold starts with
+ * the hint's sides active instead (hold_sides), and orders the picks by them where they cannot be held.
  *
+ * @tparam Use  What the hint is for (HintUse)
  * @param L     The factor of H: HessianFactor, its substitutions multiplying by the reciprocals
  *              of its diagonal
  * @param f     The linear cost
@@ -839,7 +904,7 @@ constexpr ActiveSetResult<NV, KMAX, T> qp_finish(QPStatus status, const ActiveSe
  * @see "Accuracy and Stability of Numerical Algorithms" (Higham, 2002), ch. 12: iterative
  *      refinement in fixed precision
  */
-template<size_t NV, size_t NI, typename T, Sided S, size_t KMAX, typename Factor>
+template<HintUse Use = HintUse::order, size_t NV, size_t NI, typename T, Sided S, size_t KMAX, typename Factor>
 constexpr QPStatus gi_iterate(
     const Factor&                                                       L,
     const ColVec<NV, T>&                                                f,
@@ -885,6 +950,13 @@ constexpr QPStatus gi_iterate(
     it.y0 = -L.forward(f);
     y = y0;
     x = L.backward(y0);
+    if constexpr (Use == HintUse::hold) {
+        if (hold_sides(L, sides, hint, hint_count, it, length, beta)) {
+            for (size_t a = 0; a < hint_count; ++a) {
+                in_active[hint[a]] = true;
+            }
+        }
+    }
 
     while (true) {
         // With b, A and x finite and ‖x‖∞ inside the rows' limit, every slack below is finite.
@@ -1042,7 +1114,7 @@ constexpr QPStatus gi_iterate(
  * @brief The solve on @p sides: gi_iterate() from the unconstrained minimizer, and its result
  * @return The point, its active set by side and the status (ActiveSetResult)
  */
-template<size_t NV, size_t NI, typename T, Sided S, size_t KMAX, typename Factor>
+template<HintUse Use = HintUse::order, size_t NV, size_t NI, typename T, Sided S, size_t KMAX, typename Factor>
 constexpr ActiveSetResult<NV, KMAX, T> gi_active_set(
     const Factor&                                                 L,
     const ColVec<NV, T>&                                          f,
@@ -1053,7 +1125,7 @@ constexpr ActiveSetResult<NV, KMAX, T> gi_active_set(
     size_t                                                        hint_count
 ) {
     ActiveSetIterate<NV, KMAX, T, typename QPSides<NV, NI, T, S>::Row> it; // no braces: they would zero-fill the factors, which append() writes
-    const QPStatus                                                     status = gi_iterate(L, f, sides, rows, max_iterations, hint, hint_count, it);
+    const QPStatus                                                     status = gi_iterate<Use>(L, f, sides, rows, max_iterations, hint, hint_count, it);
     return qp_finish(status, it);
 }
 
@@ -1114,10 +1186,22 @@ template<size_t NV, size_t NI, typename T>
     return {.A = rows.A, .upper = b.upper, .lower = &b.lower, .lower_offset = &rows.lower_offset};
 }
 
-/**
- * @brief The minimizer of ½xᵀHx + fᵀx on A x ≤ b from H itself, factored here, with no hint: the
- *        solve of design::solve_qp and of ActiveSetSolver.
- */
+/** @brief The minimizer of ½xᵀHx + fᵀx on @p sides from H itself, factored here, with no hint, and its active sides. */
+template<size_t NV, size_t NI, typename T, Sided S>
+constexpr auto cold_active_set(const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const QPSides<NV, NI, T, S>& sides, size_t max_iterations) {
+    using Sides = QPSides<NV, NI, T, S>;
+    constexpr size_t KMAX = (NV < Sides::NS) ? NV : Sides::NS;
+    const auto       factor = factor_hessian(H);
+    if (!factor) {
+        ActiveSetResult<NV, KMAX, T> failed{};
+        failed.status = factor_failure(H);
+        return failed;
+    }
+    constexpr damp::array<typename Sides::Row, KMAX> no_hint{};
+    return gi_active_set(*factor, f, sides, QPRows<NI, T>::of(sides), max_iterations, no_hint, 0);
+}
+
+/** @brief The same solve on rows A x ≤ b, with a multiplier per row: design::solve_qp and ActiveSetSolver. */
 template<size_t NV, size_t NI, typename T>
 constexpr QPResult<NV, NI, T> cold_active_set(
     const Matrix<NV, NV, T>& H,
@@ -1126,24 +1210,18 @@ constexpr QPResult<NV, NI, T> cold_active_set(
     const ColVec<NI, T>&     b,
     size_t                   max_iterations
 ) {
-    const auto factor = factor_hessian(H);
-    if (!factor) {
-        QPResult<NV, NI, T> result{};
-        result.status = factor_failure(H);
-        return result;
-    }
-    using Sides = QPSides<NV, NI, T, Sided::one>;
-    const Sides                                                     sides{.A = A, .upper = b};
-    constexpr damp::array<typename Sides::Row, (NV < NI) ? NV : NI> no_hint{};
-    return gi_active_set(*factor, f, sides, QPRows<NI, T>::of(sides), max_iterations, no_hint, 0).template dense<NI>();
+    return cold_active_set(H, f, QPSides<NV, NI, T, Sided::one>{.A = A, .upper = b}, max_iterations).template dense<NI>();
 }
 
 } // namespace detail
 
-/** @brief What the one-shot solve design::solve_qp runs, under the designs' own detail. */
+/** @brief What the one-shot solves design::solve_qp and design::solve_miqp call, under the designs' own detail. */
 namespace design::detail {
 
 using ::damp::detail::cold_active_set;
+using ::damp::detail::factor_failure;
+using ::damp::detail::factor_hessian;
+using ::damp::detail::two_sided;
 
 } // namespace design::detail
 

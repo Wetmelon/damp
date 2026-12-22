@@ -1,0 +1,273 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+// IWYU pragma: private, include "damp/design/qp.hpp"
+
+/**
+ * @file branch_and_bound.hpp
+ * @brief The branch and bound of design::solve_miqp on a factored Hessian (detail::branch_and_bound)
+ */
+
+#include "damp/backend.hpp"
+#include "damp/controllers/detail/active_set.hpp"
+#include "damp/design/qp_types.hpp"
+#include "damp/math/math.hpp"
+#include "damp/matrix/matrix.hpp"
+#include "damp/toolbox/bounds.hpp"
+
+namespace damp {
+
+namespace detail {
+
+/**
+ * @brief constexpr floor for branch-and-bound bounds. A value at or past 1/ε in magnitude is
+ *        already an integer and is returned as is, as is a NaN: the long long cast never sees them.
+ */
+template<typename T>
+[[nodiscard]] constexpr T floor_scalar(T v) {
+    if (!damp::isfinite(v) || !(damp::abs(v) < T{1} / eps<T>())) {
+        return v;
+    }
+    T fl = static_cast<T>(static_cast<long long>(v));
+    if (fl > v) {
+        fl -= T{1};
+    }
+    return fl;
+}
+
+/** @brief constexpr round-to-nearest for integrality checks */
+template<typename T>
+[[nodiscard]] constexpr T round_scalar(T v) {
+    return floor_scalar(v + static_cast<T>(0.5));
+}
+
+/** @brief A subproblem of branch_and_bound() that waits its turn: the integers' box, and the active set to start from. */
+template<size_t NV, typename T, typename Row>
+struct BranchNode {
+    Bounds<NV, T>        box{};         ///< The box on the integer variables, as offsets from x₀
+    damp::array<Row, NV> hint{};        ///< The active sides of the relaxation it was split from
+    size_t               hint_count{0}; ///< How many sides `hint` holds
+};
+
+/**
+ * @brief The minimizer of ½xᵀHx + fᵀx on two-sided rows, with the marked variables integer, by
+ *        depth-first branch and bound on one factor of H
+ *
+ * design::solve_miqp has the method and its statuses. What the nodes share is formed once: the factor
+ * @p L, the rows with a two-sided row lᵥ ≤ xᵥ ≤ uᵥ per variable below them, and the rows' norms. A node
+ * writes its box into the bounds of those last rows, so a variable branched on both sides, or fixed
+ * (l = u), is one row. A node's solve starts with its parent's active sides held (HintUse::hold), whose
+ * bounds it shares: a variable is split where it is fractional, so on none of its own bounds.
+ *
+ * The search runs about x₀, the root relaxation rounded on the integer variables: each relaxation
+ * then sees an integer bound at the scale of its offset from x₀ rather than of x. In float a bound at
+ * 1e4 lies inside the active-set solver's slack tolerance ((NV+1)·64·ε of the row's magnitude) and
+ * would never bind.
+ *
+ * @tparam MaxNodes   Room for the subproblems that wait their turn
+ * @param L           The factor of @p H: HessianFactor, or another with its substitutions
+ * @param H           The Hessian
+ * @param f           The linear cost
+ * @param rows        The constraint rows
+ * @param b           Their bounds
+ * @param is_integer  Which variables must be integers
+ * @param max_nodes   The relaxations allowed
+ * @param integer_tol Distance from an integer that counts as one
+ * @return The best integer point, its cost, the relaxations solved, and the active sides of @p rows with
+ *         their multipliers: side i the upper one of row i, NI + i its lower one
+ */
+template<size_t MaxNodes, size_t NV, size_t NI, typename T, typename Factor>
+constexpr ActiveSetResult<NV, NV, T> branch_and_bound(
+    const Factor&                  L,
+    const Matrix<NV, NV, T>&       H,
+    const ColVec<NV, T>&           f,
+    const TwoSidedRows<NV, NI, T>& rows,
+    const Bounds<NI, T>&           b,
+    const damp::array<bool, NV>&   is_integer,
+    size_t                         max_nodes,
+    T                              integer_tol
+) {
+    constexpr size_t NR = NI + NV; // the rows, then a box row per variable
+    using Relaxation = ActiveSetResult<NV, NV, T>;
+    using Row = QPSides<NV, NR, T, Sided::two>::Row;
+    using Node = BranchNode<NV, T, Row>;
+    constexpr T      big = unbounded_bound<T>();
+    constexpr size_t max_iterations = 10 * (NV + (2 * NR));
+    // Integral within integer_tol plus the roundoff of the value (a float relaxation on a bound
+    // is off by its ulp). The cap keeps a half-integer fractional at any magnitude.
+    constexpr T roundoff = static_cast<T>(8 * (NV + 1)) * eps<T>();
+
+    Relaxation result{};
+    if (!damp::isfinite(integer_tol)) {
+        result.status = QPStatus::NonFinite; // a NaN tolerance could read every relaxation as integral
+        return result;
+    }
+
+    // The most fractional marked variable, or NV when x is integral.
+    const auto most_fractional = [&](const ColVec<NV, T>& x) {
+        size_t var = NV;
+        T      worst{0};
+        for (size_t v = 0; v < NV; ++v) {
+            const T frac = damp::abs(x(v) - round_scalar(x(v)));
+            if (is_integer[v] && frac > damp::max(worst, integer_tol + damp::min(roundoff * damp::abs(x(v)), T{0.25}))) {
+                worst = frac;
+                var = v;
+            }
+        }
+        return var;
+    };
+
+    // The rows with the boxes below them, unbounded until a branch tightens one.
+    TwoSidedRows<NV, NR, T> all{};
+    Bounds<NR, T>           bounds{};
+    for (size_t i = 0; i < NI; ++i) {
+        for (size_t v = 0; v < NV; ++v) {
+            all.A(i, v) = rows.A(i, v);
+        }
+        all.lower_offset(i) = rows.lower_offset(i);
+        bounds.lower(i) = b.lower(i);
+        bounds.upper(i) = b.upper(i);
+    }
+    for (size_t v = 0; v < NV; ++v) {
+        all.A(NI + v, v) = T{1};
+    }
+    const auto sides = two_sided(all, bounds);
+    const auto norms = QPRows<NR, T>::of(sides);
+
+    // The active sides of the caller's rows, the boxes' left out.
+    const auto on_rows = [](Relaxation relaxed) {
+        size_t kept = 0;
+        for (size_t a = 0; a < relaxed.active && a < NV; ++a) {
+            const size_t side = relaxed.rows[a];
+            if (side % NR < NI) {
+                relaxed.rows[kept] = (side < NR) ? side : (side - NV);
+                relaxed.lambda[kept] = relaxed.lambda[a];
+                ++kept;
+            }
+        }
+        relaxed.active = kept;
+        return relaxed;
+    };
+
+    Relaxation root = gi_active_set(L, f, sides, norms, max_iterations, damp::array<Row, NV>{}, 0);
+    root.iterations = 1;
+    result.iterations = 1;
+    if (!root.success) {
+        const bool proven = (root.status == QPStatus::NonFinite || root.status == QPStatus::Infeasible);
+        result.status = proven ? root.status : QPStatus::MaxIterations;
+        return result;
+    }
+    const size_t first = most_fractional(root.x);
+    if (first == NV) {
+        return on_rows(root);
+    }
+
+    // The problem in the offsets from x₀.
+    ColVec<NV, T> x0{};
+    for (size_t v = 0; v < NV; ++v) {
+        x0(v) = is_integer[v] ? round_scalar(root.x(v)) : T{0};
+    }
+    const ColVec<NV, T> fs{f + (H * x0)};
+    for (size_t i = 0; i < NI; ++i) {
+        T ax{0};
+        for (size_t v = 0; v < NV; ++v) {
+            ax += rows.A(i, v) * x0(v);
+        }
+        if (b.upper(i) < big / T{4}) {
+            bounds.upper(i) = b.upper(i) - ax;
+        }
+        if (b.lower(i) > -big / T{4}) {
+            bounds.lower(i) = b.lower(i) - (ax - (rows.lower_offset(i) * x0(NV - 1)));
+        }
+    }
+
+    damp::array<Node, MaxNodes> stack{};
+    size_t                      depth = 0;
+    bool                        truncated = false;
+
+    // Two children of a node: x ≤ ⌊value⌋ and x ≥ ⌊value⌋ + 1 on one variable, the nearer on top.
+    const auto branch = [&](const Node& node, const Relaxation& at, size_t var) {
+        if (depth + 2 > MaxNodes) {
+            truncated = true;
+            return;
+        }
+        Node down{.box = node.box};
+        for (size_t a = 0; a < at.active && a < NV; ++a) {
+            down.hint[a] = static_cast<Row>(at.rows[a]);
+        }
+        down.hint_count = at.active;
+        Node    up = down;
+        const T fl = floor_scalar(at.x(var));
+        down.box.upper(var) = fl;
+        up.box.lower(var) = fl + T{1};
+        const bool down_first = at.x(var) - fl < T{0.5};
+        stack[depth++] = down_first ? up : down;
+        stack[depth++] = down_first ? down : up;
+    };
+    root.x = root.x - x0;
+    branch(Node{}, root, first);
+
+    T best = big;
+    while (depth > 0 && result.iterations < max_nodes) {
+        const Node node = stack[--depth];
+        for (size_t v = 0; v < NV; ++v) {
+            bounds.lower(NI + v) = node.box.lower(v);
+            bounds.upper(NI + v) = node.box.upper(v);
+        }
+        Relaxation relaxed = gi_active_set<HintUse::hold>(L, fs, sides, norms, max_iterations, node.hint, node.hint_count);
+        if ((relaxed.success && relaxed.iterations == 0) || relaxed.status == QPStatus::Degenerate) {
+            // The parent's point meets the new bound within the slack tolerance, so nothing moved and the
+            // same variable would be split again; or the path from it ran into near-dependent sides. From
+            // the unconstrained minimizer the bound joins on the way, and the path is another one.
+            relaxed = gi_active_set(L, fs, sides, norms, max_iterations, node.hint, 0);
+        }
+        relaxed.iterations = ++result.iterations;
+        if (relaxed.status == QPStatus::NonFinite) {
+            return relaxed; // it holds no point
+        }
+        if (!relaxed.success) {
+            // Only a proven-infeasible relaxation prunes soundly; a budget or
+            // degeneracy stop leaves the subtree unexplored, so the result can no
+            // longer claim optimality (or infeasibility).
+            truncated = truncated || (relaxed.status != QPStatus::Infeasible);
+            continue;
+        }
+        if (relaxed.objective >= best) {
+            continue; // bound: cannot beat the incumbent
+        }
+        // Offsets from the integral x₀ keep integrality.
+        const size_t var = most_fractional(relaxed.x);
+        if (var < NV) {
+            branch(node, relaxed, var);
+        } else {
+            best = relaxed.objective;
+            result = on_rows(relaxed); // the new incumbent
+        }
+    }
+
+    truncated = truncated || (depth > 0);
+    if (!result.success) {
+        result.status = truncated ? QPStatus::MaxIterations : QPStatus::Infeasible;
+        return result;
+    }
+    // Anytime: the incumbent is a valid integer-feasible point even when
+    // the search was truncated (it just may not be proven optimal).
+    result.status = truncated ? QPStatus::MaxIterations : QPStatus::Success;
+    result.x = result.x + x0; // back from the offsets
+    result.objective = dot(result.x, ColVec<NV, T>((static_cast<T>(0.5) * (H * result.x)) + f));
+    return result;
+}
+
+} // namespace detail
+
+namespace design::detail {
+
+using ::damp::detail::branch_and_bound;
+
+} // namespace design::detail
+
+} // namespace damp

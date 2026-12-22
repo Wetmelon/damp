@@ -3,8 +3,10 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 
 #include "damp/backend.hpp"
@@ -745,6 +747,157 @@ TEST_CASE("MIQP proves infeasibility when no lattice point fits") {
     CHECK(mi.status == QPStatus::Infeasible);
 }
 
+TEST_CASE_TEMPLATE("MIQP agrees with an enumeration of the lattice on random problems (#486)", T, float, double) {
+    //! Every integer point of a box that holds the optimum, four of them wide per variable, against the search.
+    std::uint32_t seed = 7;
+    const auto    draw = [&seed] { // on [-1, 1], in sixteenths, exact in float
+        seed = (seed * 1664525U) + 1013904223U;
+        return static_cast<double>(static_cast<int>((seed >> 16U) % 33U) - 16) / 16.0;
+    };
+    constexpr size_t           NV = 4;
+    constexpr size_t           NI = (2 * NV) + 2; // a box, and two rows across it
+    const damp::array<bool, 4> all_int{true, true, true, true};
+    size_t                     solved = 0;
+    size_t                     infeasible = 0;
+    for (size_t n = 0; n < 300; ++n) {
+        Matrix<NV, NV> G{};
+        ColVec<NV>     c{};
+        Matrix<NI, NV> A{};
+        ColVec<NI>     b{};
+        for (size_t i = 0; i < NV; ++i) {
+            for (size_t j = 0; j < NV; ++j) {
+                G(i, j) = draw();
+            }
+            c(i) = 2.0 * draw();
+            A(i, i) = 1.0;
+            b(i) = 1.0;
+            A(NV + i, i) = -1.0;
+            b(NV + i) = 2.0;
+        }
+        for (size_t i = 2 * NV; i < NI; ++i) {
+            for (size_t j = 0; j < NV; ++j) {
+                A(i, j) = draw();
+            }
+            b(i) = (2.0 * draw()) - 1.03125; // past half of the sixteenths' products: no lattice point lies on the row
+            b(i) += 1.0 / 512.0;
+        }
+        const Matrix<NV, NV> H = (G * G.transpose()) + (0.25 * Matrix<NV, NV>::identity());
+        const ColVec<NV>     f{-(H * c)};
+
+        double best = std::numeric_limits<double>::max();
+        for (int k = 0; k < 256; ++k) {
+            const ColVec<NV> x{double((k & 3) - 2), double(((k >> 2) & 3) - 2), double(((k >> 4) & 3) - 2), double(((k >> 6) & 3) - 2)};
+            const ColVec<NI> slack{b - (A * x)};
+            if (mat::all_of(slack, [](double s) { return s >= 0.0; })) {
+                best = std::min(best, dot(x, ColVec<NV>((0.5 * (H * x)) + f)));
+            }
+        }
+
+        const auto mi = design::solve_miqp(damp::as<T>(H), ColVec<NV, T>{damp::as<T>(f)}, damp::as<T>(A), ColVec<NI, T>{damp::as<T>(b)}, all_int, 1000);
+        CAPTURE(n);
+        if (best == std::numeric_limits<double>::max()) {
+            CHECK(mi.status == QPStatus::Infeasible);
+            CHECK_FALSE(mi.success);
+            ++infeasible;
+            continue;
+        }
+        ++solved;
+        REQUIRE(mi.status == QPStatus::Success);
+        ColVec<NV> x{};
+        for (size_t v = 0; v < NV; ++v) {
+            x(v) = std::round(static_cast<double>(mi.x(v)));
+            CHECK(static_cast<double>(mi.x(v)) == doctest::Approx(x(v)).epsilon(1e-4));
+        }
+        CHECK(dot(x, ColVec<NV>((0.5 * (H * x)) + f)) == doctest::Approx(best).epsilon(1e-5)); // the cost of its point, in double: two may tie
+        CHECK(static_cast<double>(mi.objective) == doctest::Approx(best).epsilon(1e-3));
+        CHECK(mat::all_of(ColVec<NI>{b - (A * x)}, [](double s) { return s >= 0.0; }));
+    }
+    CHECK(solved > 100);
+    CHECK(infeasible > 10);
+}
+
+TEST_CASE_TEMPLATE("MIQP keeps its best point when the budget or the stack runs out", T, float, double) {
+    const auto                 H = Matrix<4, 4, T>::identity();
+    const ColVec<4, T>         f{static_cast<T>(-0.4), static_cast<T>(-1.4), static_cast<T>(-2.4), static_cast<T>(-3.4)};
+    const Matrix<1, 4, T>      A{{T{1}, T{1}, T{1}, T{1}}};
+    const ColVec<1, T>         b{static_cast<T>(5.5)};
+    const damp::array<bool, 4> all_int{true, true, true, true};
+    const auto                 full = design::solve_miqp(H, f, A, b, all_int, 1000);
+    REQUIRE(full.status == QPStatus::Success);
+
+    const auto none = design::solve_miqp(H, f, A, b, all_int, 1); // the root alone
+    CHECK(none.status == QPStatus::MaxIterations);
+    CHECK_FALSE(none.success);
+    CHECK(none.iterations == 1);
+
+    const auto some = design::solve_miqp(H, f, A, b, all_int, full.iterations - 1);
+    CHECK(some.status == QPStatus::MaxIterations);
+    CHECK(some.success);
+    CHECK(some.objective >= full.objective);
+
+    const auto shallow = design::solve_miqp<2>(H, f, A, b, all_int, 1000); // room for one split at a time
+    CHECK(shallow.status == QPStatus::MaxIterations);
+}
+
+TEST_CASE_TEMPLATE("branch and bound on a held factor and two-sided rows (#455)", T, float, double) {
+    //! What an MPC hands it: soft rows on a slack, lower limits, and its own factor.
+    const Matrix<3, 3, T>       H{{T{1}, static_cast<T>(0.25), T{0}}, {static_cast<T>(0.25), T{1}, T{0}}, {T{0}, T{0}, T{100}}};
+    const ColVec<3, T>          f{T{3}, T{3}, T{0}};
+    const TwoSidedRows<3, 2, T> rows{.A = {{T{1}, T{0}, T{0}}, {T{1}, T{1}, T{-1}}}, .lower_offset = {T{0}, T{-2}}}; // l − ε ≤ x₀ + x₁ ≤ u + ε
+    const Bounds<2, T>          b{.lower = {static_cast<T>(-0.5), static_cast<T>(-1.5)}, .upper = {T{4}, T{4}}};
+    const damp::array<bool, 3>  mask{true, true, false};
+    const auto                  factor = damp::detail::factor_hessian(H);
+    REQUIRE(factor);
+    const auto held = damp::detail::branch_and_bound<64>(*factor, H, f, rows, b, mask, 100, static_cast<T>(1e-6));
+    const auto one = design::solve_miqp(H, f, rows.one_sided(), rows.one_sided_bounds(b), mask, 100);
+    REQUIRE(held.success);
+    REQUIRE(one.success);
+    // By hand: x₀ ≥ −0.5 is x₀ = 0, and x₁ = −1 costs −2.5; x₁ = −2 would need ε = 0.5, for −4 + 12.5.
+    CHECK(held.x(0) == doctest::Approx(0.0));
+    CHECK(held.x(1) == doctest::Approx(-1.0));
+    CHECK(held.objective == doctest::Approx(-2.5));
+    CHECK(held.iterations == one.iterations);
+    const auto lambda = held.template dense<4>().lambda;
+    for (size_t s = 0; s < 4; ++s) {
+        CHECK(lambda(s) == doctest::Approx(static_cast<double>(one.lambda(s))).epsilon(1e-3));
+    }
+}
+
+TEST_CASE_TEMPLATE("a solve that starts with its hint's sides held ends where a cold one does (#455)", T, float, double) {
+    using detail::HintUse;
+    using Rows = TwoSidedRows<2, 3, T>;
+    const Matrix<2, 2, T> H{{T{2}, T{1}}, {T{1}, T{2}}};
+    const Rows            rows{.A = {{T{1}, T{0}}, {T{0}, T{1}}, {T{1}, T{1}}}};
+    const auto            factor = *detail::factor_hessian(H);
+    const auto            solve = [&]<HintUse Use>(const ColVec<2, T>& f, const Bounds<3, T>& b, const damp::array<std::uint8_t, 2>& hint, size_t count) {
+        const auto sides = detail::two_sided(rows, b);
+        return detail::gi_active_set<Use>(factor, f, sides, detail::QPRows<3, T>::of(sides), 100, hint, count);
+    };
+    const ColVec<2, T> f{T{-8}, T{-7}}; // the minimum at (3, 2)
+    const auto         same = [&](const Bounds<3, T>& b, const damp::array<std::uint8_t, 2>& hint, size_t count) {
+        const auto cold = solve.template operator()<HintUse::order>(f, b, hint, 0);
+        const auto held = solve.template operator()<HintUse::hold>(f, b, hint, count);
+        CHECK(held.status == cold.status);
+        CHECK(held.active == cold.active);
+        for (size_t v = 0; v < 2; ++v) {
+            CHECK(held.x(v) == doctest::Approx(static_cast<double>(cold.x(v))).epsilon(1e-5));
+        }
+        return held;
+    };
+    // The sides: 0 to 2 the rows' upper ones, 3 to 5 their lower ones.
+    const Bounds<3, T> box{.lower = {T{-1}, T{-1}, T{-9}}, .upper = {T{1}, T{1}, T{9}}};
+    CHECK(same(box, {0, 1}, 2).iterations == 0); // the optimum's own active set: no change
+    CHECK(same(box, {0}, 1).iterations == 1);    // a new limit joins
+
+    // Sides that cannot be held, one with a negative multiplier and one given twice: the solve is a cold one.
+    CHECK(same(box, {3, 1}, 2).success);
+    CHECK(same(box, {0, 0}, 2).success);
+
+    // Held sides that a new row cuts off: both leave. And held sides that no point meets the new row with.
+    CHECK(same({.lower = {T{-1}, T{-1}, T{-9}}, .upper = {T{1}, T{1}, T{0.5}}}, {0, 1}, 2).success);
+    CHECK(same({.lower = {T{-1}, T{-1}, T{3}}, .upper = {T{1}, T{1}, T{9}}}, {0, 1}, 2).status == QPStatus::Infeasible);
+}
+
 TEST_CASE_TEMPLATE("MIQP reports an H that is not positive definite as solve_qp does (#515)", T, float, double) {
     //! It returned MaxIterations, which reads as a search cut short.
     const Matrix<1, 2, T> A{{T{1}, T{1}}};
@@ -871,7 +1024,7 @@ TEST_CASE_TEMPLATE("every QP solver refuses a NaN or ±Inf in H, f, A or b and r
         each([](const auto& h, const auto& g, const auto& a, const auto& c) { return InteriorPointSolver{}(h, g, a, c, 50); });
         each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::solve_miqp(h, g, a, c, damp::array<bool, 2>{true, false}); });
 
-        // The equality form: a bad Aeq or beq reaches the paired rows.
+        // The equality form: a bad Aeq or beq reaches the rows.
         const Matrix<1, 2, T> Aeq{{T{1}, T{-1}}};
         CHECK(refused(design::solve_qp(H, f, A, b, Aeq, ColVec<1, T>{bad})));
         CHECK(refused(design::solve_qp(H, f, A, b, Matrix<1, 2, T>{{bad, T{-1}}}, ColVec<1, T>{T{0}})));
@@ -991,6 +1144,28 @@ TEST_CASE("float MIQP solves at 1e4, where a bound sits inside the relaxation's 
     CHECK(mi.status == QPStatus::Success);
     CHECK(mi.x(0) == 9999.0F);
     CHECK(mi.x(1) == 10000.0F);
+}
+
+TEST_CASE_TEMPLATE("MIQP solves a relaxation again from the start where its parent's active set leads nowhere (#455)", T, float, double) {
+    //! In float the parent's point met a new bound within the slack tolerance and stayed put, so the search
+    //! split the same variable until its stack was full: 139 relaxations, and no proof.
+    const Matrix<3, 3, T>      H3 = damp::as<T>(Matrix{{2.078125, 0.546875, -0.046875}, {0.546875, 0.78125, -0.328125}, {-0.046875, -0.328125, 2.078125}});
+    const Matrix<3, 3, T>      A3 = damp::as<T>(Matrix{{0.5, -0.375, 0.5}, {-1.0, -0.5, -0.875}, {-0.625, 0.375, 0.125}});
+    const damp::array<bool, 3> three{true, true, true};
+    const auto                 stayed = design::solve_miqp(H3, ColVec<3, T>{T{4}, T{-4}, T{-8}}, A3, ColVec<3, T>{T{0.25}, T{1.5}, T{2}}, three, 1000);
+    CHECK(stayed.status == QPStatus::Success);
+    CHECK(stayed.x(0) == doctest::Approx(0.0));
+    CHECK(stayed.x(1) == doctest::Approx(4.0));
+    CHECK(stayed.x(2) == doctest::Approx(3.0));
+    CHECK(stayed.iterations < 30);
+
+    //! And here it ended Degenerate, at a vertex in the origin of the offsets.
+    const Matrix<2, 2, T> H2 = damp::as<T>(Matrix{{1.140625, -0.40625}, {-0.40625, 1.078125}});
+    const Matrix<2, 2, T> A2{{T{0}, T{1}}, {T{0.625}, T{-0.75}}};
+    const auto            degenerate = design::solve_miqp(H2, ColVec<2, T>{T{6}, T{7}}, A2, ColVec<2, T>{T{0.625}, T{1.375}}, damp::array<bool, 2>{true, true}, 1000);
+    CHECK(degenerate.status == QPStatus::Success);
+    CHECK(degenerate.x(0) == doctest::Approx(-9.0));
+    CHECK(degenerate.x(1) == doctest::Approx(-9.0));
 }
 
 TEST_CASE("float MIQP does not take a half-integer at 1.5e5 as integral") {

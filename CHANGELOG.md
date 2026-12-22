@@ -81,6 +81,7 @@ and [known limitations](docs/known_limitations.md)).
 - A call without its `Ts`, its horizons, or its window, an EKF's or a UKF's `.Q` that doesn't fit its model, and a `Cascade` of laws at unmatched periods are refused with what to write, in place of `no matching function` or a bare status (#592).
 - A `Require` on `design::smith_predictor` costs the same whatever its delay: a `constexpr` one with 20 delay states fits g++'s default `-fconstexpr-ops-limit`, and one designed on a Cortex-M4F takes about half the flash (#646).
 - An MHE with active limits ticks in about a third of the time, a window of 10 with 6 active-set steps on the host, and an MPC with active limits a little faster: the active set holds the directions of the active limits alone (#500).
+- `design::solve_miqp` takes about half the time with 12 integers: it factors H once, and starts each relaxation from the active set of the one it was split from (#455, #486).
 
 ### Fixed
 

@@ -1042,9 +1042,9 @@ TEST_SUITE("NaN guards") {
     }
 
     TEST_CASE("branch-and-bound floor passes a NaN through instead of casting it") {
-        CHECK_FALSE(damp::isfinite(design::detail::floor_scalar(runtime_nan<double>())));
-        CHECK(design::detail::floor_scalar(2.5) == 2.0);
-        CHECK(design::detail::floor_scalar(-2.5) == -3.0);
+        CHECK_FALSE(damp::isfinite(damp::detail::floor_scalar(runtime_nan<double>())));
+        CHECK(damp::detail::floor_scalar(2.5) == 2.0);
+        CHECK(damp::detail::floor_scalar(-2.5) == -3.0);
     }
 
     TEST_CASE_TEMPLATE("observers built from a result with a non-finite sample time are invalid", T, float, double) {
