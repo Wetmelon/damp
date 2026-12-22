@@ -48,6 +48,16 @@ static constexpr auto kEqualTable = design::schedule({1.0, 2.0, 4.0}, [](double)
 static constexpr auto kAxisTwo = axis_mpc_at(2.0);
 static constexpr auto kHeldTable = design::schedule({1.0, 2.0, 4.0}, axis_mpc_at, design::SwitchHysteresis{.margin = 0.2});
 
+// The axis with its force and position limited together, u + 0.5·y ≤ 0.8, the same row in every design
+constexpr design::CoupledLimits kForceAndPosition{.Eu = 1.0, .Ey = 0.5, .upper = {0.8}};
+
+constexpr auto coupled_mpc_at(double p) {
+    return design::mpc<12, 4>(axis_at(p), kTs, design::MPCCost{.Qy = 10.0, .Rdu = 0.1}, kForce, kSlew, design::TrackedOutputs{}, kForceAndPosition);
+}
+
+static constexpr auto kCoupledTable = design::schedule({1.0, 2.0}, coupled_mpc_at);
+static constexpr auto kCoupledTwo = coupled_mpc_at(2.0);
+
 // The same axis through a Kalman filter, d̂ holding what the plant's input load adds
 constexpr auto offset_free_at(double p) {
     return design::mpc<12, 4>(
@@ -302,6 +312,29 @@ TEST_SUITE("Gain-scheduled MPC") {
             CHECK(within_ulps(tunable.step(T{1}, x), u, T{256}, T{1}));
             move_axis(x, T{2}, u);
         }
+    }
+
+    TEST_CASE_TEMPLATE("A table with coupled limits is the point's own design after a switch", T, double, float) {
+        static_assert(kCoupledTable.success);
+        Law<kCoupledTable, T> law;
+        Law<kCoupledTwo, T>   own;
+        ColVec<2, T>          x{};
+        T                     u{0};
+        for (int k = 0; k < 3; ++k) {
+            u = law.step(T{1}, x);
+            move_axis(x, T{1}, u);
+        }
+        own.back_calculate(u);
+        REQUIRE(law.set_schedule(T{2}));
+        CHECK(law.limits().coupled.upper(0) == static_cast<T>(0.8));
+        T highest{0};
+        for (int k = 0; k < 30; ++k) {
+            u = law.step(T{1}, x);
+            CHECK(within_ulps(own.step(T{1}, x), u, T{256}, T{1}));
+            highest = damp::max(highest, u + (static_cast<T>(0.5) * x(0)));
+            move_axis(x, T{2}, u);
+        }
+        CHECK(highest > static_cast<T>(0.75)); // the row binds
     }
 
     TEST_CASE_TEMPLATE("The limits in force and the rate limit hold across every switch", T, double, float) {

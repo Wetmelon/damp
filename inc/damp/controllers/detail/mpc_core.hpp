@@ -817,7 +817,8 @@ public:
      * into disturbance. On an integer input a limit on u becomes the integers inside it, and one on
      * Δu the whole steps. Refused (false, limits unchanged) when an end is NaN or ±Inf or a
      * lower end is above its upper one, for an integer input's with no integer in it or whose rate allows
-     * less than a step a tick, on a design with a terminal invariant set, which was
+     * less than a step a tick, for a hard coupled limit on the inputs alone that no input inside their
+     * limits meets, on a design with a terminal invariant set, which was
      * built for the design's u, Δu, output, and state limits, when one of those is not the one in
      * force, and on a `constexpr` design's Law and ::Tunable for a limit on u or d̂ that bounds
      * something where the design gave no ActuatorLimits or DisturbanceLimits: they hold no row and no clamp for it.
@@ -2159,7 +2160,8 @@ private:
     /**
      * @brief @p lim's u, Δu, output, state, and coupled limits into the QP of @p a (its bound rows, less the
      *        point @p p about one, and its clamp), as set_limits takes them: false, nothing changed,
-     *        for one that is not a box, that leaves an integer input no integer or no step, or that is
+     *        for one that is not a box, that leaves an integer input no integer or no step, that leaves a
+     *        hard coupled limit on the inputs no input to meet it (coupled_rows_meetable), or that is
      *        not the design's on a design with an invariant set, which was built for them.
      */
     [[nodiscard]] static constexpr bool take_limits(Artifacts& a, const Limits& given, const Point& p) {
@@ -2179,7 +2181,7 @@ private:
         }
         bool unchanged = same(lim.actuator, actuator_box(a)) && same(lim.actuator_rate, c.actuator_rate) && same(lim.output, c.output) && same(lim.state, c.state);
         if constexpr (NCL > 0) {
-            if (!lim.coupled.valid()) {
+            if (!lim.coupled.valid() || !detail::coupled_rows_meetable(a.coupling, about_point(lim, a, p))) {
                 return false;
             }
             unchanged = unchanged && same(lim.coupled, c.coupled);

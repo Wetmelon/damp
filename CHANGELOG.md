@@ -122,6 +122,7 @@ and [known limitations](docs/known_limitations.md)).
 - `Law<kRes, T>` of a `constexpr` MPC or MHE design that `kRes.as<T>()` refuses no longer compiles, as with every other design: it built into the firmware and its law was not `valid()` there (#559).
 - `design::mhe` gives the same estimate whatever unit each state is in, in float too: with two states whose units were 1e5 apart it was off by several standard deviations, and a soft `StateLimits` lost float's digits on a state in large numbers (#491).
 - `design::mhe` with noise on fewer channels than states runs however small Q/R is, where its QP failed or the design was refused at Q/R = 1e-8, and it now deploys in float, as does one with an `InputDisturbance` on a delayed input (#542).
+- `design::mpc` and `set_limits()` refuse a hard `CoupledLimits` row of inputs alone that no input inside the `ActuatorLimits` meets (`invalid_parameter`, or false), where the design succeeded and every tick's QP was infeasible, pinning the inputs at their limits (#717).
 
 ## [0.7.0] — 2026-12-21
 

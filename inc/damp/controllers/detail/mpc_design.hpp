@@ -1102,7 +1102,8 @@ constexpr DesignStatus mpc_unconstrained_loop(
 /**
  * @brief Why design::mpc refuses its data before any synthesis, or ok: a sample time that is not
  *        finite and positive, a feedthrough on an output the QP weighs or bounds (a coupled limit's
- *        too), weights or softness it does not accept, limits that are not boxes or list a signal twice, an integer
+ *        too), weights or softness it does not accept, limits that are not boxes or list a signal twice, a hard coupled
+ *        limit on the inputs that no input inside their box meets (coupled_rows_meetable), an integer
  *        input that is not the plant's, or that its limits leave no integer or no step, holds that
  *        are not the horizon's (holds_cover_horizon), or a QP budget of no iteration
  */
@@ -1144,8 +1145,8 @@ template<MpcShape S, size_t NX, typename T, size_t NW, size_t NV>
         return DesignStatus::invalid_parameter; // as set_limits: a NaN, infinite or inverted limit, one with no integer in it, or a rate of less than a step
     }
     if constexpr (S.ncl > 0) {
-        if (!lim.coupled.valid()) {
-            return DesignStatus::invalid_parameter;
+        if (!lim.coupled.valid() || !coupled_rows_meetable(coupling, lim)) {
+            return DesignStatus::invalid_parameter; // as set_limits: a hard row on the inputs that no input inside their box meets
         }
     }
     if (const DesignStatus bounds = mpc_signal_bounds_status<NX, NY>(constraints); bounds != DesignStatus::ok) {
@@ -1756,9 +1757,7 @@ constexpr MPCArtifacts<S, T> mpc_impl(
     }
     if constexpr (S.ncl > 0) {
         art.coupling = coupling;
-        if (plant.on) {
-            art.coupling.Edu = coupling.Edu * (T{1} / plant.Ts); // on the rate Δu/Ts, as R_Δu
-        }
+        art.coupling.Edu = coupling.Edu * (T{1} / sys.Ts); // on the rate Δu/Ts per second on every plant, as an ActuatorRateLimits (#717)
     }
     mpc_set_scales(art, constraints, integers);
     if constexpr (S.nh > 0) {
