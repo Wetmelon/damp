@@ -417,6 +417,138 @@ TEST_CASE("explicit MPC: soft output limits over a sweep of plants and weights, 
     }
 }
 
+namespace {
+
+/** @brief A plant, its soft design's limits and weight, and the range of the state it is solved over, drawn at random. */
+struct SoftDraw {
+    double ts{};
+    double rdu{};
+    double u_max{};
+    double y_max{};
+    double x0{};
+    double x1{};
+    double pole{};
+
+    explicit SoftDraw(Draw& draw)
+        : ts(0.1 * (1.2 + draw())), rdu(damp::pow(10.0, draw() - 1.0)), u_max(1.0 + (0.7 * draw())), y_max(1.0 + (0.4 * draw())), x0(1.5 + (0.5 * draw())), x1(1.0 + (0.5 * draw())), pole(0.9 + (0.1 * draw())) {}
+
+    [[nodiscard]] auto range() const {
+        return design::ExplicitRange{
+            .state = Bounds{.lower = ColVec{-x0, -x1}, .upper = ColVec{x0, x1}},
+            .input = Bounds{.lower = ColVec{-u_max}, .upper = ColVec{u_max}},
+            .reference = Bounds{.lower = ColVec{-1.0}, .upper = ColVec{1.0}},
+        };
+    }
+};
+
+/** @brief Checks that the drawn design at the horizons NP and NC is solved, and its law's command is the online MPC's, in double and in float. */
+template<size_t NP, size_t NC, size_t NR_max>
+void check_soft_design(const SoftDraw& d) {
+    const StateSpace plant{.A = Matrix{{1.0, d.ts}, {0.0, d.pole}}, .B = Matrix{{0.5 * d.ts * d.ts}, {d.ts}}, .C = Matrix{{1.0, 0.0}}, .Ts = d.ts};
+    const auto       res = design::mpc<NP, NC>(
+        plant,
+        design::MPCCost{.Rdu = d.rdu},
+        design::ActuatorLimits<1>{.lower = {-d.u_max}, .upper = {d.u_max}},
+        design::OutputLimits<1>{.outputs = {0}, .lower = {-d.y_max}, .upper = {d.y_max}},
+        design::TrackedOutputs{}
+    );
+    REQUIRE(res.success);
+    const auto ex = design::explicit_mpc<NR_max, 28>(res, d.range());
+    REQUIRE(ex.success);
+
+    MPC    online{res};
+    MPC    law{ex};
+    MPC    law_f{ex.template as<float>()};
+    Draw   draw{};
+    double worst = 0.0;
+    double worst_f = 0.0;
+    bool   inside = true;
+    for (size_t k = 0; k < 300; ++k) {
+        const ColVec x{d.x0 * draw(), d.x1 * draw()};
+        const ColVec u_prev{d.u_max * draw()};
+        const double r = draw();
+        online.back_calculate(u_prev);
+        law.back_calculate(u_prev);
+        law_f.back_calculate(damp::as<float>(u_prev));
+        online.update(x);
+        law.update(x);
+        law_f.update(damp::as<float>(x));
+        const double u = online.control(r);
+        worst = damp::max(worst, damp::abs(u - law.control(r)));
+        worst_f = damp::max(worst_f, damp::abs(u - static_cast<double>(law_f.control(static_cast<float>(r)))));
+        inside = inside && law.last_qp_status() == QPStatus::Success && law_f.last_qp_status() == QPStatus::Success;
+    }
+    CHECK(inside);
+    CHECK(worst <= 1e-9 * d.u_max);
+    CHECK(worst_f <= 1e-3 * d.u_max);
+}
+
+/** @brief The draw number @p k (from 0) of the sequence @p seed starts. */
+SoftDraw soft_draw(uint32_t seed, size_t k) {
+    Draw     draw{seed};
+    SoftDraw d{draw};
+    for (size_t i = 0; i < k; ++i) {
+        d = SoftDraw{draw};
+    }
+    return d;
+}
+
+} // namespace
+
+TEST_CASE("explicit MPC: random soft designs are solved, the online MPC's command in double and in float") {
+    // With 2 moves and the slack, 3 tight output rows hold the plant at rest on its limit, and every output row is
+    // then tight all over that region: rows whose p·s − q is rounding alone, which once read as facets (#615)
+    Draw draw{777U};
+    for (size_t k = 0; k < 60; ++k) {
+        CAPTURE(k);
+        const SoftDraw d{draw};
+        check_soft_design<8, 1, 64>(d);
+        check_soft_design<5, 2, 112>(d);
+    }
+}
+
+TEST_CASE("explicit MPC: soft designs with a facet LP at the edge of its proof are solved") {
+    check_soft_design<8, 1, 64>(soft_draw(999U, 82));     // a point that meets its rows to 1.3e-9 only
+    check_soft_design<5, 3, 176>(soft_draw(777U, 3));     // multipliers that bound the radius to 1e-8 only
+    check_soft_design<5, 3, 176>(soft_draw(12345U, 216)); // a facet infeasible by 1e-12, less than its certificate's rounding
+}
+
+TEST_CASE("explicit MPC: soft output limits at a short period, a region past every facet") {
+    // A limit on u takes a multiplier 1e-9 of an output's a step past the facet it starts at. Read as 0, the region
+    // past the facet was taken for the one before it and never found, and 0.3 % of the range lay in no region (#615)
+    for (const double ts : {0.02, 0.025}) {
+        for (const double u_max : {0.5, 0.7}) {
+            CAPTURE(ts);
+            CAPTURE(u_max);
+            const StateSpace plant{.A = Matrix{{1.0, ts}, {0.0, 1.0}}, .B = Matrix{{0.5 * ts * ts}, {ts}}, .C = Matrix{{1.0, 0.0}}, .Ts = ts};
+            const auto       res = design::mpc<5, 2>(
+                plant,
+                design::MPCCost{.Rdu = 0.05},
+                design::ActuatorLimits<1>{.lower = {-u_max}, .upper = {u_max}},
+                design::OutputLimits<1>{.outputs = {0}, .lower = {-0.85}, .upper = {0.85}},
+                design::TrackedOutputs{}
+            );
+            REQUIRE(res.success);
+            const auto ex = design::explicit_mpc<112, 28>(
+                res,
+                design::ExplicitRange{
+                    .state = Bounds{.lower = ColVec{-1.0, -1.0}, .upper = ColVec{1.0, 1.0}},
+                    .input = Bounds{.lower = ColVec{-u_max}, .upper = ColVec{u_max}},
+                    .reference = Bounds{.lower = ColVec{-1.0}, .upper = ColVec{1.0}},
+                }
+            );
+            REQUIRE(ex.success);
+            Draw   draw{};
+            size_t outside = 0;
+            for (size_t k = 0; k < 20000; ++k) {
+                const ColVec theta{draw(), draw(), u_max * draw(), draw()};
+                outside += (ex.regions.evaluate(theta).status != QPStatus::Success) ? 1U : 0U;
+            }
+            CHECK(outside == 0);
+        }
+    }
+}
+
 TEST_CASE("explicit MPC: the exploration's LP holds on rows that nearly coincide, and proves its answer") {
     // The largest t with x₁ ≥ 1 + t and x₁ ≤ 1.3 − t, a facet's LP of the soft design cut down to four rows, each
     // tilted by the rounding of a region's solve: 0.15. Pivots on entries of 1e-12 read 0.70 (#603).
