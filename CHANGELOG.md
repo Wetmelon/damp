@@ -46,6 +46,7 @@ and [known limitations](docs/known_limitations.md)).
 - An LQ law or an MPC with an `InputDelay` also takes `x_ref` on its whole delayed model, the plant's states and then the delay states, as `StateFeedforward` and `OutputInverse` give it, and follows a moving trajectory exactly where the plant's states alone leave an error in a transient (#235).
 - `design::MeasurementFilter{kLpf}` on `design::pid` puts the filter on the reading in the loop: `SIMC` and `AMIGO` take its lag as dead time, `LoopShape` and a `Require` the filter itself, and `design::loop_margins` measures any law on the output with it (#370).
 - `set_gains(res)` installs a redesign on `PRController`, `LeadLagController`, `SMCController`, `STSMCController`, `ExtremumSeekingController`, and `RepetitiveController`, as on a PID: the limits and the memory stay, and a failed design, another sample period, or other harmonics is refused with nothing changed (#558).
+- `design::lead`, `lag`, `lead_lag`, `adrc`, `pr`, `smc`, and `stsmc` take an `OperatingPoint`, as `design::pid` does, and the first four a linearization as the plant: the law reads and returns absolute values, and `set_operating_point(op)` moves it (#475).
 
 ### Changed
 

@@ -706,8 +706,8 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::OperatingPoint>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "OperatingPoint is an option of design::linearize, trim, relay_test, state_feedback, mpc, observer, kalman, mhe, state_feedforward and "
-            "output_inverse, and of the sampled simulations, not of this design: here the model is in deviations from its point, and so is the law "
+            "OperatingPoint is an option of design::linearize, trim, relay_test, state_feedback, mpc, pid, lead, lag, lead_lag, pr, smc, stsmc, adrc, smith_predictor, observer, kalman, mhe, "
+            "state_feedforward and output_inverse, and of the sampled simulations, not of this design: here the model is in deviations from its point, and so is the law "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::JacobianStep>) {

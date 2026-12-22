@@ -427,6 +427,7 @@ A design about an operating point takes a linearization as the plant, or a `desi
 
 - Everything a user passes in or reads out is absolute. A deviation is internal, under an internal name.
 - A law takes x or y, y_ref, and a planned trajectory in absolute units and returns u, within the limits its design was given.
+- A lead-lag, a PR, an SMC, and an STSMC read the error r − y alone, in which y_op cancels: they add u_op to their terms and hold y_op for `operating_point()`. The error form of a lead-lag and a PR, `step(e)` and `track(u, e)`, takes e as it is and u absolute. Every single-loop law but the ADRC, a PID included, holds its point in `detail::SisoCommand`, beside its limits.
 - An estimator takes the absolute reading and input, and `state()`, `step()`, and every estimate are the estimate itself: at rest at x_op, `state()` is x_op.
 - A limit is absolute in the design's options, in `limits()`, and in `set_limits(lim)`.
 - `set_operating_point(op)` takes the plant's point on every runtime, the type the design took, and `operating_point()` returns it. A runtime that holds no y_op returns .x and .u alone: an LQ law on a measured state, and the model inverses.
@@ -505,6 +506,7 @@ Every law and estimator about a point is checked against the hand-offset design:
 - `.x` and `.u` left out are 0. `.y` left out does not compile on a runtime that reads it: a filter's readings, y_ref in y's units, output limits.
 - A runtime whose model holds more than the plant places the point on it: u_op in each input delay state, y_op in each late reading's state, 0 for a measured disturbance's input (`detail::filter_point`).
 - The estimate, the limits, and the memory stay where they are. A target's offset moves with the point.
+- A single-loop law, an `ADRC` included, takes the point's `.u` and `.y` and reads none of its `.x`: an ADRC's states are the output and its derivatives, `[y_op, 0, …, 0]` at the point (`detail::chain_point`).
 - A point with an entry that is not finite is refused: false, nothing changed.
 - A `constexpr` design's `Law` has no `set_operating_point`: its point is a constant of the type.
 - A filter's sizes are its model's, which holds more than the plant with a delay or a measured disturbance. So its type names the plant its point is of: the `ObserverShape` of `design::ObserverResult` and of its runtimes holds the plant's states, inputs, and input delay states per input (`.nxp`, `.nup`, and `.nidp`), zeros for a design about none.

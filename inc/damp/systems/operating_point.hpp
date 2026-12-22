@@ -147,11 +147,16 @@ template<size_t NX, size_t NU, size_t NY, typename T>
     return mat::all_of(point.x, finite) && mat::all_of(point.u, finite) && mat::all_of(point.y, finite);
 }
 
+/** @brief Whether a point of @p GU inputs and @p GY outputs is one a single-loop law takes: `.u` one entry, or none for 0, and `.y` one. */
+template<size_t GU, size_t GY>
+inline constexpr bool loop_point_fits = GU <= 1 && GY == 1;
+
 } // namespace detail
 
-/** @brief A field left out, under the designs' own detail: OperatingPoint's deduction guides read it. */
+/** @brief A field left out, which OperatingPoint's deduction guides read, and the size of a loop's point, under the designs' own detail. */
 namespace design::detail {
 
+using ::damp::detail::loop_point_fits;
 using ::damp::detail::NotGiven;
 
 } // namespace design::detail

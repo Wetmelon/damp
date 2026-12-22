@@ -18,14 +18,17 @@
 #include "damp/controllers/detail/sliding_mode.hpp"
 #include "damp/design/actuator_limits.hpp" // IWYU pragma: export
 #include "damp/design/detail/siso_actuator_limits.hpp"
+#include "damp/design/detail/siso_point.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/parts.hpp"
 #include "damp/estimation/update_status.hpp" // IWYU pragma: export (last_status())
+#include "damp/holds.hpp"                    // IWYU pragma: export (STSMCController<float, void, Holds::point>)
 #include "damp/law.hpp"                      // IWYU pragma: export
 #include "damp/math/math.hpp"
+#include "damp/systems/operating_point.hpp" // IWYU pragma: export (operating_point() returns one)
 #include "damp/toolbox/bounds.hpp"
 
 namespace damp {
@@ -33,7 +36,7 @@ namespace damp {
 namespace design::detail {
 
 /** @brief The options design::stsmc takes. */
-using stsmc_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits>;
+using stsmc_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::OperatingPoint>;
 } // namespace design::detail
 
 namespace design {
@@ -97,21 +100,30 @@ struct STSMCSpec {
  *
  * @see "Strict Lyapunov Functions for the Super-Twisting Algorithm" (Moreno & Osorio, 2012),
  *      IEEE TAC
+ *
+ * @tparam T     Scalar type (default: double)
+ * @tparam Parts What the design holds beyond its gains and limits (damp::Holds): its operating point
  */
-template<typename T = double>
+template<typename T = double, Holds Parts = Holds::none>
 struct [[nodiscard]] STSMCResult {
+    static constexpr bool kPoint = detail::has(Parts, Holds::point); ///< The design is about an operating point
+    using Point = detail::maybe<kPoint, OperatingPoint<0, 1, 1, T>, detail::SisoSlot::siso_design_point>;
+
     STSMCGains<T>    gains{};                             ///< Controller gains k₁, k₂, λ, k_lin, and φ
     CommandLimits<T> limits{};                            ///< Initial limits on the command and command rate
     T                Ts{T{0}};                            ///< Fixed-rate tick sample period [s]
     bool             success{false};                      ///< True when status == DesignStatus::ok
     DesignStatus     status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
 
+    /** @brief The loop's input and output at the operating point, u_op and y_op, on a design about one (an OperatingPoint option) */
+    [[no_unique_address]] Point operating_point{};
+
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    constexpr STSMCResult<U> as() const {
+    constexpr STSMCResult<U, Parts> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -120,16 +132,21 @@ namespace detail {
 
 /** @brief The gains deployed at @p Ts with the ActuatorLimits and ActuatorRateLimits among `opts`: refused as design::stsmc documents. */
 template<typename T, typename... Opts>
-constexpr STSMCResult<T> stsmc_deployed(const STSMCGains<T>& gains, T Ts, const Opts&... opts) {
+constexpr STSMCResult<T, siso_parts<Opts...>> stsmc_deployed(const STSMCGains<T>& gains, T Ts, const Opts&... opts) {
+    using Result = STSMCResult<T, siso_parts<Opts...>>;
     check_siso_options<stsmc_options, Opts...>();
+    static_cast<void>(check_loop_point<Opts...>());
     const CommandLimits<T> limits{.actuator = siso_actuator_limits_of<T>(opts...), .actuator_rate = siso_actuator_rate_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {
-        return refused<STSMCResult<T>>(DesignStatus::invalid_sample_time);
+        return refused<Result>(DesignStatus::invalid_sample_time);
     }
     if (!limits.valid() || !stsmc_gain_set(gains.k1, gains.k2, gains.b0, gains.lambda, gains.k_lin, gains.phi, Ts)) {
-        return refused<STSMCResult<T>>(DesignStatus::invalid_parameter);
+        return refused<Result>(DesignStatus::invalid_parameter);
     }
-    STSMCResult<T> out{.gains = gains, .limits = limits, .Ts = Ts};
+    Result out{.gains = gains, .limits = limits, .Ts = Ts};
+    if (!take_loop_point(out, opts...)) {
+        return refused<Result>(DesignStatus::invalid_parameter);
+    }
     set_status(out, DesignStatus::ok);
     return out;
 }
@@ -180,6 +197,8 @@ constexpr STSMCResult<T> stsmc_deployed(const STSMCGains<T>& gains, T Ts, const 
  * - `ActuatorLimits`: clamps the command `step()` returns, and the integral state `v` holds against
  *   that clamp (conditional integration).
  * - `ActuatorRateLimits`: limits the command's rate, and `v` holds against that clamp too.
+ * - `OperatingPoint`: the loop's input and output where it works, `{.x = {}, .u, .y}`. The command is
+ *   `u_op` plus the super-twisting terms, and the limits are absolute.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
@@ -207,7 +226,7 @@ constexpr STSMCResult<T> stsmc_deployed(const STSMCGains<T>& gains, T Ts, const 
  * @see smc() for the first-order (boundary-layer) sliding-mode controller
  */
 template<typename T, typename... Opts>
-constexpr STSMCResult<T> stsmc(const STSMCSpec<T>& spec, T Ts, const Opts&... opts) {
+constexpr STSMCResult<T, detail::siso_parts<Opts...>> stsmc(const STSMCSpec<T>& spec, T Ts, const Opts&... opts) {
     const T    L = spec.disturbance_bound;
     const bool in_domain = damp::finite_positive(L) && damp::isfinite(spec.gain_margin) && spec.gain_margin >= T{1};
     const auto gains = in_domain ? STSMCGains<T>{
@@ -238,7 +257,7 @@ constexpr STSMCResult<T> stsmc(const STSMCSpec<T>& spec, T Ts, const Opts&... op
  * - `invalid_parameter`: `k1` or `k2` is not finite and positive, or `b0` is zero or not finite.
  */
 template<typename T, typename... Opts>
-constexpr STSMCResult<T> stsmc(const STSMCGains<T>& gains, T Ts, const Opts&... opts) {
+constexpr STSMCResult<T, detail::siso_parts<Opts...>> stsmc(const STSMCGains<T>& gains, T Ts, const Opts&... opts) {
     return detail::stsmc_deployed(gains, Ts, opts...);
 }
 
@@ -282,6 +301,12 @@ constexpr STSMCResult<T> stsmc(const STSMCGains<T>& gains, T Ts, const Opts&... 
  * tick. It preloads v so that the next tick, at the same s or the same r and y, returns u clamped
  * into `limits().actuator`.
  *
+ * @par Operating point
+ * A design about a point (an `OperatingPoint` option) gives a law whose command is `u_op` plus the super-twisting terms, so at
+ * rest at the point it is `u_op`. The command, the limits on it, `track`'s u, `back_calculate`'s arguments, and
+ * `last_command()` are absolute. The error e = r − y has no point: `y_op` cancels in it, so the law holds
+ * `y_op` for `operating_point()` alone.
+ *
  * | Member | What it is |
  * | --- | --- |
  * | step(r, y), step_sliding(s) | one tick, on the error or on your sliding variable |
@@ -293,6 +318,7 @@ constexpr STSMCResult<T> stsmc(const STSMCGains<T>& gains, T Ts, const Opts&... 
  * | integral_state() | the integral state v |
  * | last_command(), sample_time() | the last command; the sample period |
  * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
+ * | operating_point(), set_operating_point(op) | the point the law works about, u_op and y_op, on a design about one; moves it at run time |
  * | valid(), reset() | whether the law runs; clears v, the last error, and the last command |
  *
  * @par Algorithm
@@ -309,19 +335,23 @@ constexpr STSMCResult<T> stsmc(const STSMCGains<T>& gains, T Ts, const Opts&... 
  *               its `::Tunable` name it
  * @see "Strict Lyapunov Functions for the Super-Twisting Algorithm" (Moreno & Osorio, 2012), IEEE
  *      TAC, https://doi.org/10.1109/TAC.2012.2186179
+ * @tparam Parts What the law holds beyond its gains (damp::Holds; on its own members, a Law's design
+ *               says): `Holds::point`, it works about an operating point
  */
-template<typename T = float, typename Gains = void>
+template<typename T = float, typename Gains = void, Holds Parts = Holds::none>
 class STSMCController {
-    using Store = detail::gain_store_t<Gains, detail::STSMCGainSet<T>>; ///< The gains' storage
-    using GainSet = Store::Set;                                         ///< The set it holds: its type says which terms
-    static constexpr bool kHeld = !Store::constant;                     ///< The gains are members: set_gains changes them
-    using Fixed = detail::fixed_limits_t<Store>;                        ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
-    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;   ///< The limits are members: set_limits changes them
-    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;       ///< The command's limits held, and its record
-    static constexpr bool kLinear = GainSet::linear;                    ///< k_lin is held: the runtime's, or a design's with k_lin > 0
-    static constexpr bool kSmoothed = GainSet::smoothed;                ///< φ is held: the runtime's, or a design's with φ > 0
+    using Store = detail::gain_store_t<Gains, detail::STSMCGainSet<T, detail::SmcParts::layer | detail::SmcParts::linear, detail::SisoShape{.point = detail::has(Parts, Holds::point)}>>; ///< The gains' storage
+    using GainSet = Store::Set;                                                                                                                                                           ///< The set it holds: its type says which terms
+    static constexpr bool kHeld = !Store::constant;                                                                                                                                       ///< The gains are members: set_gains changes them
+    using Fixed = detail::fixed_limits_t<Store>;                                                                                                                                          ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
+    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                                                                                                     ///< The limits are members: set_limits changes them
+    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;                                                                                                                         ///< The command's limits held, and its record
+    static constexpr bool kLinear = GainSet::linear;                                                                                                                                      ///< k_lin is held: the runtime's, or a design's with k_lin > 0
+    static constexpr bool kSmoothed = GainSet::smoothed;                                                                                                                                  ///< φ is held: the runtime's, or a design's with φ > 0
 
-    template<typename, typename>
+    static constexpr bool kPoint = Command::holds_point; ///< The law works about an operating point
+
+    template<typename, typename, Holds>
     friend class STSMCController; // cross-precision converting ctor
 
     friend struct detail::Access; // the hooks Cascade and the composites read
@@ -361,7 +391,7 @@ public:
     /** @brief Runs a design in another scalar, converted to `T`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
-    constexpr STSMCController(const design::STSMCResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+    constexpr STSMCController(const design::STSMCResult<U, Parts>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : STSMCController(damp::as<T>(result)) {}
 
     /**
@@ -370,7 +400,7 @@ public:
      * A failed design, a gain out of its domain, or a limit that is not a box does not compile when
      * it is constant-evaluated. At run time it leaves `valid()` false, and both ticks return 0.
      */
-    constexpr STSMCController(const design::STSMCResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+    constexpr STSMCController(const design::STSMCResult<T, Parts>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : cmd_(result.limits.actuator, result.limits.actuator_rate, result.Ts) {
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
@@ -379,6 +409,7 @@ public:
             detail::refuse_failed_design(design::DesignStatus::invalid_sample_time);
         }
         valid_ = result.success && Command::admits(result.limits.actuator, result.limits.actuator_rate) && take(result.gains, result.Ts);
+        cmd_.start_about(result);
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a gain outside its domain, or a limit that is not a box
         }
@@ -387,7 +418,7 @@ public:
     /** @brief Copies a law, with its live state, from another scalar or from a `Law<kRes, T>`. */
     template<typename U, typename G>
         requires kHeld
-    constexpr explicit STSMCController(const STSMCController<U, G>& other)
+    constexpr explicit STSMCController(const STSMCController<U, G, Parts>& other)
         : v_(static_cast<T>(other.v_)),
           v_base_(static_cast<T>(other.v_base_)),
           e_prev_(static_cast<T>(other.e_prev_)),
@@ -591,12 +622,55 @@ public:
      */
     template<typename U>
         requires kHeld
-    [[nodiscard]] constexpr bool set_gains(const design::STSMCResult<U>& result) {
-        return detail::install_redesign(*this, damp::as<T>(result));
+    [[nodiscard]] constexpr bool set_gains(const design::STSMCResult<U, Parts>& result) {
+        const auto design = damp::as<T>(result);
+        if (!detail::install_redesign(*this, design)) {
+            return false;
+        }
+        if constexpr (kPoint) {
+            cmd_.set_point(detail::siso_point_of<T>(design));
+        }
+        return true;
     }
 
     /** @brief Returns the sample period Ts [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
+
+    // ---- operating point ----------------------------------------------------------------
+
+    /**
+     * @brief Returns the operating point the law works about: the loop's u_op and y_op, the design's
+     *        or the last one `set_operating_point` took.
+     *
+     * Present on a law whose design is about a point. The plant's x there is not the law's: it reads none of it.
+     */
+    [[nodiscard]] constexpr design::OperatingPoint<0, 1, 1, T> operating_point() const
+        requires kPoint
+    {
+        return cmd_.point().as_operating_point();
+    }
+
+    /**
+     * @brief Moves the law to another operating point, from the next tick on.
+     *
+     * @p op is the plant's point, as every runtime's `set_operating_point` takes it: the law takes
+     * its `.u`, 0 when left out, and its `.y`, and not its `.x`. The integral and the limits stay where
+     * they are, so at rest the command moves by the difference of the points' u. Refused (false,
+     * nothing changed) for an entry that is not finite. Absent on a `constexpr` design's
+     * `Law<kRes, T>`, whose point is a constant of the type, and on a law whose design took no point.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     */
+    template<size_t GX, size_t GU, size_t GY, typename U>
+        requires(kPoint && kHeld)
+    [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
+        const auto to = detail::siso_point_given<T>(op);
+        if (to) {
+            cmd_.set_point(*to);
+        }
+        return to.has_value();
+    }
 
 private:
     // ---- installing a design ------------------------------------------------------------
@@ -623,7 +697,7 @@ private:
         const T sign_s = sign_of(s);
         const T sqrt_s = damp::sqrt(abs_s);
 
-        const T          u_unsat = -(k_->g1 * proportional(s, sign_s, sqrt_s)) + v_;
+        const T          u_unsat = cmd_.absolute(-(k_->g1 * proportional(s, sign_s, sqrt_s)) + v_);
         const Clamped<T> u = cmd_.emit_with_side(u_unsat); // the move's box over T_s, then the input's
 
         // φ₂ = sign(s) + 3·k_lin·|s|^½·sign(s) + 2·k_lin²·s  (= classic sign(s) when k_lin = 0,
@@ -641,7 +715,7 @@ private:
     /** @brief track's memory at a finite @p s: v for a next tick at the same s that returns @p u clamped, and u the next move's base. */
     constexpr void preload(T u, T s) {
         const T sign_s = sign_of(s);
-        v_ = cmd_.saturate(u) + (k_->g1 * proportional(s, sign_s, damp::sqrt(damp::abs(s))));
+        v_ = cmd_.deviation(cmd_.saturate(u)) + (k_->g1 * proportional(s, sign_s, damp::sqrt(damp::abs(s))));
         v_base_ = v_;
         cmd_.hand_over(u);
     }
@@ -688,9 +762,9 @@ private:
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 };
 
-/** @brief Deduce the runtime from its design, keeping the result's scalar. */
-template<typename T>
-STSMCController(const design::STSMCResult<T>&) -> STSMCController<T>;
+/** @brief Deduce the runtime from its design, keeping the result's scalar and what it holds. */
+template<typename T, Holds Parts>
+STSMCController(const design::STSMCResult<T, Parts>&) -> STSMCController<T, void, Parts>;
 
 namespace detail {
 
@@ -700,16 +774,16 @@ namespace detail {
  *        sign, φ = 0, calls no smoothing. ::Tunable's set_gains refuses a k_lin or φ other than 0
  *        there; ::Dense takes them.
  */
-template<typename U>
-struct law_family<design::STSMCResult<U>> : gain_set_family {
+template<typename U, Holds Parts>
+struct law_family<design::STSMCResult<U, Parts>> : gain_set_family {
     template<const auto& Res, typename T, typename Gains>
-    using runtime = STSMCController<T, Gains>; ///< The runtime on a gain store
+    using runtime = STSMCController<T, Gains, Parts>; ///< The runtime on a gain store
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
         constexpr auto     d = damp::as<T>(Res);
         constexpr SmcParts kParts = part_if(Res.gains.k_lin != U{0}, SmcParts::linear) | part_if(Res.gains.phi != U{0}, SmcParts::layer);
-        return stsmc_gain_set<kParts, siso_shape_of(Res.limits)>(d.gains.k1, d.gains.k2, d.gains.b0, d.gains.lambda, d.gains.k_lin, d.gains.phi, d.Ts);
+        return stsmc_gain_set<kParts, siso_shape_of(Res)>(d.gains.k1, d.gains.k2, d.gains.b0, d.gains.lambda, d.gains.k_lin, d.gains.phi, d.Ts);
     }
 };
 

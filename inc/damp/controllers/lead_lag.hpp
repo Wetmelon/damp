@@ -43,9 +43,11 @@
 #include "damp/design/detail/sampled_loop.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/siso_actuator_limits.hpp"
+#include "damp/design/detail/siso_point.hpp"
 #include "damp/design/handover.hpp" // IWYU pragma: export
 #include "damp/design/margins.hpp"  // IWYU pragma: export
 #include "damp/design/options.hpp"
+#include "damp/design/plant_model.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
@@ -58,6 +60,7 @@
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/detail/law_block.hpp"
 #include "damp/systems/discretization.hpp"
+#include "damp/systems/operating_point.hpp" // IWYU pragma: export (operating_point() returns one)
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
 #include "damp/toolbox/bounds.hpp"
@@ -155,18 +158,20 @@ struct LeadLagSpec {
  * C(s) = Π K_i(s + z_i)/(s + p_i), section 0 first. LeadLagController runs each section by Tustin
  * at T_s, the map of a product being the product of the maps.
  *
- * A design with a design::Handover (`Holds::handover`) holds its fade time; without one the result
- * holds nothing for it.
+ * A design about an operating point (`Holds::point`) holds the loop's u_op and y_op, and one with a
+ * design::Handover (`Holds::handover`) its fade time; without them the result holds nothing for them.
  *
  * @tparam T     Scalar
  * @tparam NS    Sections in series (1: a lead or a lag; 2: design::lead_lag's lead, then its lag)
- * @tparam Parts What the design holds beyond its sections and limits (damp::Holds): its Handover's fade time
+ * @tparam Parts What the design holds beyond its sections and limits (damp::Holds): its operating point, its Handover's fade time
  */
 template<typename T = double, size_t NS = 1, Holds Parts = Holds::none>
 struct [[nodiscard]] LeadLagResult {
     static_assert(NS >= 1, "A lead-lag law has at least one section.");
     static constexpr size_t sections = NS;                                   ///< The first-order sections in series
     static constexpr bool   kHandover = detail::has(Parts, Holds::handover); ///< The design took a Handover
+    static constexpr bool   kPoint = detail::has(Parts, Holds::point);       ///< The design is about an operating point
+    using Point = detail::maybe<kPoint, OperatingPoint<0, 1, 1, T>, detail::SisoSlot::siso_design_point>;
     using FadeTime = detail::maybe<kHandover, T, detail::LeadLagSlot::lead_lag_design_fade>;
 
     damp::array<LeadLagGains<T>, NS> gains{};                             ///< Parameters (K, z, p) for each section in series, starting from the input
@@ -175,6 +180,9 @@ struct [[nodiscard]] LeadLagResult {
     bool                             success{false};                      ///< True when status == DesignStatus::ok
     DesignStatus                     status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
     [[no_unique_address]] FadeTime   fade_time{};                         ///< [s] Handover::fade_time, on a design that took a Handover
+
+    /** @brief The loop's input and output at the operating point, u_op and y_op, on a design about one (a linearization as the plant, or an OperatingPoint option) */
+    [[no_unique_address]] Point operating_point{};
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -234,7 +242,7 @@ private:
 namespace detail {
 
 /** @brief The options a lead-lag design takes: an InputDelay on a continuous plant alone (lead_lag_on_plant), and a Require on a plant alone. */
-using lead_lag_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::Handover, kind::InputDelay, kind::Require>;
+using lead_lag_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::Handover, kind::InputDelay, kind::OperatingPoint, kind::Require>;
 
 /** @brief The spec design::lead takes after the plant (and Ts). */
 using lead_spec = spec_set<kind::LeadSpec>;
@@ -274,17 +282,13 @@ consteval bool lead_lag_delay_fits() {
     return kSampled || !kDelayed;
 }
 
-/** @brief Whether a lead-lag design's options @p Opts take a Handover: its result and its law hold the fade. */
-template<typename... Opts>
-inline constexpr bool lead_lag_handover = option_count<kind::Handover, Opts...> > 0;
-
 /** @brief The result of a lead-lag design of @p NS sections with the options @p Opts. */
 template<typename T, size_t NS, typename... Opts>
-using lead_lag_result_t = LeadLagResult<T, NS, part_if(lead_lag_handover<Opts...>, Holds::handover)>;
+using lead_lag_result_t = LeadLagResult<T, NS, siso_parts<Opts...>>;
 
 /**
  * @brief A lead-lag design once its sections are placed and its options checked: @p sections
- *        deployed at @p Ts, refused when a section or a limit is out of its domain, or with a
+ *        deployed at @p Ts, about the loop's point among them, refused when a section, a limit, or the point is out of its domain, or with a
  *        Handover where the last section's pole is not at z = 0
  */
 template<size_t NS, typename T, typename... Opts>
@@ -296,6 +300,9 @@ template<size_t NS, typename T, typename... Opts>
     Result out{.Ts = Ts};
     out.limits.actuator = siso_actuator_limits_of<T>(opts...);           // unbounded without one
     out.limits.actuator_rate = siso_actuator_rate_limits_of<T>(opts...); // unbounded without one
+    if (!take_loop_point(out, opts...)) {
+        return refused<Result>(DesignStatus::invalid_parameter);
+    }
     for (size_t i = 0; i < NS; ++i) {
         out.gains[i] = LeadLagGains<T>{.K = sections[i].K, .z = sections[i].z, .p = sections[i].p};
         const bool in_domain = sections[i].ok && lead_lag_section_ok(sections[i].K, sections[i].z, sections[i].p);
@@ -306,7 +313,7 @@ template<size_t NS, typename T, typename... Opts>
     if (!out.limits.valid()) {
         return refused<Result>(DesignStatus::invalid_parameter);
     }
-    if constexpr (lead_lag_handover<Opts...>) {
+    if constexpr (Result::kHandover) {
         // A last section with memory of its output is preloaded by track(), exactly: a fade would have nothing to take
         const LeadLagGains<T>& last = out.gains[NS - 1];
         out.fade_time = static_cast<T>(the<kind::Handover>(opts...).fade_time); // finite_positive in T too
@@ -331,7 +338,7 @@ template<typename T, size_t NS, typename... Opts>
         "A lead-lag design from its spec or its gains alone is not fitted to a plant, so there is no loop for a Require to check: give it the plant, "
         "design::lead(plant, kTs, LeadSpec{...}, Require{...}), or measure its loop on one with design::loop_margins(plant, res)."
     );
-    if constexpr (kRequired || !lead_lag_delay_fits<Domain::plant, Opts...>()) {
+    if constexpr (kRequired || !lead_lag_delay_fits<Domain::plant, Opts...>() || !check_loop_point<Opts...>()) {
         return Result{}; // the message says why: nothing further
     } else {
         check_siso_options<lead_lag_options, Opts...>();
@@ -436,6 +443,14 @@ struct lead_lag_plant_traits<TransferFunction<NN, ND, T>> {
     static constexpr bool realized = true; ///< Realized in controllable form first
 };
 
+/** @brief A SISO linearization (design::linearize): its StateSpace, continuous with Ts, about its point where it has one. */
+template<LinearizedModel P>
+    requires(plant_inputs<P> == 1 && plant_outputs<P> == 1)
+struct lead_lag_plant_traits<P> {
+    using scalar = plant_scalar_t<P>;       ///< The plant's scalar
+    static constexpr bool realized = false; ///< Its StateSpace taken as it is
+};
+
 /** @brief Whether a lead-lag design takes the plant @p P, in the form with Ts (@p D, Domain::sampled) or without (Domain::plant). */
 template<typename P, Domain D>
 concept LeadLagPlant = requires { typename lead_lag_plant_traits<P>::scalar; } && (D == Domain::sampled || !lead_lag_plant_traits<P>::realized);
@@ -446,16 +461,17 @@ using lead_lag_plant_scalar_t = lead_lag_plant_traits<P>::scalar;
 
 /** @brief The result of a lead-lag design of @p NS sections on the plant @p P with the options @p Opts: with its margins where a Require is among them. */
 template<typename P, size_t NS, typename... Opts>
-using lead_lag_plant_result_t = required_t<lead_lag_result_t<lead_lag_plant_scalar_t<P>, NS, Opts...>, 1, lead_lag_plant_scalar_t<P>, Opts...>;
+using lead_lag_plant_result_t = required_t<LeadLagResult<lead_lag_plant_scalar_t<P>, NS, siso_plant_parts<P, Opts...>>, 1, lead_lag_plant_scalar_t<P>, Opts...>;
 
 /**
  * @brief A lead-lag design on the plant @p plant, with the spec @p spec of a kind @p Specs takes:
- *        the slot's message for another, and the TransferFunction's realization
+ *        the slot's message for another, the TransferFunction's realization, and the point the plant
+ *        carries or an OperatingPoint gives, refused as model_status does where a linearization is not at rest
  */
 template<typename Specs, size_t NS, Domain D, typename P, typename T, typename Spec, typename... Opts>
-[[nodiscard]] constexpr required_t<lead_lag_result_t<T, NS, Opts...>, 1, T, Opts...> lead_lag_plant_form(const P& plant, T Ts, const Spec& spec, const Opts&... opts) {
-    using Result = required_t<lead_lag_result_t<T, NS, Opts...>, 1, T, Opts...>;
-    if constexpr (!Specs::template check<Spec>() || !lead_lag_delay_fits<D, Opts...>()) {
+[[nodiscard]] constexpr lead_lag_plant_result_t<P, NS, Opts...> lead_lag_plant_form(const P& plant, T Ts, const Spec& spec, const Opts&... opts) {
+    using Result = lead_lag_plant_result_t<P, NS, Opts...>;
+    if constexpr (!Specs::template check<Spec>() || !lead_lag_delay_fits<D, Opts...>() || !check_siso_plant_point<P, Opts...>()) {
         static_cast<void>(plant);
         static_cast<void>(Ts);
         static_cast<void>(spec);
@@ -465,14 +481,26 @@ template<typename Specs, size_t NS, Domain D, typename P, typename T, typename S
         check_siso_options<lead_lag_options, Opts...>();
         const T    wc = static_cast<T>(spec.wc);
         const auto place = [&spec](T w) { return sections_of<T>(spec, w); };
+        if constexpr (PlantModel<P>) {
+            if (const DesignStatus st = model_status(plant); st != DesignStatus::ok) {
+                return refused<Result>(st);
+            }
+        }
+        const auto point = siso_plant_point<T>(plant, opts...);
+        if (!point_finite(point)) {
+            return refused<Result>(DesignStatus::invalid_parameter);
+        }
+        const auto fitted = [&](const auto& sys) {
+            return at_loop_point(point, [&](const auto&... at) { return required(sys, lead_lag_on_plant<NS>(sys, Ts, D, wc, place, at...), at...); }, opts...);
+        };
         if constexpr (!lead_lag_plant_traits<P>::realized) {
-            return required(plant, lead_lag_on_plant<NS>(plant, Ts, D, wc, place, opts...), opts...);
+            return fitted(plant_of(plant));
         } else {
             const auto sys = plant.to_state_space();
             if (!sys) {
                 return refused<Result>(DesignStatus::invalid_parameter); // den[0] = 0
             }
-            return required(*sys, lead_lag_on_plant<NS>(*sys, Ts, D, wc, place, opts...), opts...);
+            return fitted(*sys);
         }
     }
 }
@@ -523,6 +551,10 @@ template<typename Specs, size_t NS, Domain D, typename P, typename T, typename S
  * - `Require`: on a plant alone, on the loop the firmware runs, the plant sampled at the law's period
  *   with the `InputDelay`'s states. A design from its spec or its gains alone refuses it at compile
  *   time.
+ * - `OperatingPoint`: the loop's input and output where it works. The output is `u_op` plus the
+ *   sections' own, and the limits are absolute. A design from its spec or its gains, or on a
+ *   `TransferFunction`, has no states, so it takes `{.x = {}, .u, .y}`; a `StateSpace` takes the plant's
+ *   point, and a linearization as the plant carries its own.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
@@ -667,6 +699,10 @@ lead(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> T
  * - `Require`: on a plant alone, on the loop the firmware runs, the plant sampled at the law's period
  *   with the `InputDelay`'s states. A design from its spec or its gains alone refuses it at compile
  *   time.
+ * - `OperatingPoint`: the loop's input and output where it works. The output is `u_op` plus the
+ *   sections' own, and the limits are absolute. A design from its spec or its gains, or on a
+ *   `TransferFunction`, has no states, so it takes `{.x = {}, .u, .y}`; a `StateSpace` takes the plant's
+ *   point, and a linearization as the plant carries its own.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
@@ -828,6 +864,10 @@ lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts
  * - `Require`: on a plant alone, on the loop the firmware runs, the plant sampled at the law's period
  *   with the `InputDelay`'s states. A design from its spec or its gains alone refuses it at compile
  *   time.
+ * - `OperatingPoint`: the loop's input and output where it works. The output is `u_op` plus the
+ *   sections' own, and the limits are absolute. A design from its spec or its gains, or on a
+ *   `TransferFunction`, has no states, so it takes `{.x = {}, .u, .y}`; a `StateSpace` takes the plant's
+ *   point, and a linearization as the plant carries its own.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
@@ -996,6 +1036,13 @@ template<typename T = double, typename... Opts>
  * after a `back_calculate`, or the u a `track` handed over from. After construction and `reset()`
  * it is from 0.
  *
+ * @par Operating point
+ * A design about a point (a linearization as the plant, or an `OperatingPoint` option) gives a
+ * compensator whose output is `u_op` plus its sections' own, so at rest at the point it is `u_op`. The
+ * output, the limits, `track`'s u, `back_calculate`'s arguments, and `last_command()` are absolute, and
+ * the last section runs on the deviation from `u_op`. The error e = r − y has no point: `y_op` cancels in
+ * it, so `step(e)` and `step(r, y)` are the same tick, and `y_op` is held for `operating_point()` alone.
+ *
  * @par Handover
  * A `track` preloads the last section, so the next output is the input tracked. A last section
  * with its pole at `p = 2/Ts`, at the origin of the z-plane, holds no memory to preload: with a
@@ -1025,6 +1072,7 @@ template<typename T = double, typename... Opts>
  * | back_calculate(u_sat, u_ff) | records the output that went out, where a stage after the compensator clamped it |
  * | gains(), set_gains(g) | each section's K, z, and p (`design::LeadLagGains`); changes them at run time |
  * | set_gains(res) | installs another design of as many sections at the same sample period, and keeps the limits and the memory |
+ * | operating_point(), set_operating_point(op) | the point the compensator works about, u_op and y_op, on a design about one; moves it at run time |
  * | limits(), set_limits(lim) | the limits on the output and its move (`design::CommandLimits`); changes them at run time |
  * | last_command(), sample_time() | the last output; the sample period |
  * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
@@ -1038,7 +1086,7 @@ template<typename T = double, typename... Opts>
  * @tparam Gains Where the sections live: in the object (void, the default), or as `Law<kRes, T>`
  *               and its `::Tunable` name it
  * @tparam Parts What the law holds beyond its sections (damp::Holds; on its own members, a Law's
- *               design says): `Holds::handover`, the output after a `track` fades from the input
+ *               design says): `Holds::point`, it works about an operating point; `Holds::handover`, the output after a `track` fades from the input
  *               tracked (design::Handover)
  */
 template<typename T = float, size_t NS = 1, typename Gains = void, Holds Parts = Holds::none>
@@ -1047,7 +1095,7 @@ class LeadLagController {
 
     /** @brief The sections' storage. */
     using Store = detail::gain_store_t<
-        Gains, detail::LeadLagGainSet<T, NS, detail::SisoShape{}, detail::part_if(detail::has(Parts, Holds::handover), detail::LeadLagParts::handover)>>;
+        Gains, detail::LeadLagGainSet<T, NS, detail::SisoShape{.point = detail::has(Parts, Holds::point)}, detail::part_if(detail::has(Parts, Holds::handover), detail::LeadLagParts::handover)>>;
 
     using GainSet = Store::Set;                                   ///< The set it holds: its type says which terms
     using Fixed = detail::fixed_limits_t<Store>;                  ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
@@ -1056,6 +1104,7 @@ class LeadLagController {
     static constexpr bool kHeld = !Store::constant;                   ///< The sections are members: set_gains changes them
     static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>; ///< The limits are members: set_limits changes them
     static constexpr bool kHO = GainSet::handover;                    ///< The output after a track fades from the input tracked
+    static constexpr bool kPoint = Command::holds_point;              ///< The law works about an operating point
 
     /** @brief The handover's mismatch, where the design took a Handover. */
     using Fade = detail::maybe<
@@ -1116,6 +1165,7 @@ public:
         if constexpr (kHO && kHeld) {
             k_.set.fade = detail::fade_decay(result.Ts, result.fade_time);
         }
+        cmd_.start_about(result);
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a section out of its domain, or a limit that is not a box
         }
@@ -1206,7 +1256,7 @@ public:
         const T applied = u_sat - u_ff;
         const T last = cmd_.last();
         if (damp::abs(applied - last) > (T{4} * eps<T>() * (damp::abs(applied) + damp::abs(last)))) {
-            stages_[NS - 1].u_prev = applied;
+            stages_[NS - 1].u_prev = cmd_.deviation(applied);
         }
     }
 
@@ -1256,7 +1306,7 @@ public:
     /** @brief Returns the output of the last `step()`, or the one the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
-    /** @brief Clears every section's memory, the last output, and a handover's mismatch, and keeps the gains and the limits. The next move is from 0. */
+    /** @brief Clears every section's memory, the last output, and a handover's mismatch, and keeps the gains and the limits. The next move is from 0, or from the point's u about an operating point. */
     constexpr void reset() {
         for (size_t i = 0; i < NS; ++i) {
             stages_[i].reset();
@@ -1317,11 +1367,50 @@ public:
         if constexpr (kHO) {
             k_.set.fade = detail::fade_decay(design.Ts, design.fade_time);
         }
+        if constexpr (kPoint) {
+            cmd_.set_point(detail::siso_point_of<T>(design));
+        }
         return true;
     }
 
     /** @brief Returns the sample period Ts [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
+
+    // ---- operating point ----------------------------------------------------------------
+
+    /**
+     * @brief Returns the operating point the law works about: the loop's u_op and y_op, the design's
+     *        or the last one `set_operating_point` took.
+     *
+     * Present on a law whose design is about a point. The plant's x there is not the law's: it reads none of it.
+     */
+    [[nodiscard]] constexpr design::OperatingPoint<0, 1, 1, T> operating_point() const
+        requires kPoint
+    {
+        return cmd_.point().as_operating_point();
+    }
+
+    /**
+     * @brief Moves the law to another operating point, from the next tick on.
+     *
+     * @p op is the plant's point, as every runtime's `set_operating_point` takes it: the law takes
+     * its `.u`, 0 when left out, and its `.y`, and not its `.x`. Each section's memory and the limits stay where
+     * they are, so at rest the command moves by the difference of the points' u. Refused (false,
+     * nothing changed) for an entry that is not finite. Absent on a `constexpr` design's
+     * `Law<kRes, T>`, whose point is a constant of the type, and on a law whose design took no point.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     */
+    template<size_t GX, size_t GU, size_t GY, typename U>
+        requires(kPoint && kHeld)
+    [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
+        const auto to = detail::siso_point_given<T>(op);
+        if (to) {
+            cmd_.set_point(*to);
+        }
+        return to.has_value();
+    }
 
 private:
     // ---- installing a design ------------------------------------------------------------
@@ -1356,7 +1445,18 @@ private:
         const T v = into_last(e);
         auto&   last = stages_[NS - 1];
         const T own = last.raw(v, k_->sections[NS - 1].k);
-        if constexpr (kHO) {
+        if constexpr (kPoint) {
+            T u_unsat = cmd_.absolute(own);
+            T faded{0};
+            if constexpr (kHO) {
+                faded = fade_.carried(u_unsat, k_->fade);
+                u_unsat = u_unsat + faded;
+            }
+            const Clamped<T> u = cmd_.emit_with_side(u_unsat);
+            last.e_prev = v;
+            last.u_prev = (u.side == ClampSide::none) ? own : (cmd_.deviation(u.value) - faded); // its own output where no limit cut it: never to absolute units and back
+            return u.value;
+        } else if constexpr (kHO) {
             const T faded = fade_.carried(own, k_->fade);
             const T u = cmd_.emit(own + faded);
             last.e_prev = v;
@@ -1378,7 +1478,7 @@ private:
             v = stages_[i](v, k_->sections[i].k);
             ahead = stages_[i].raw(ahead, k_->sections[i].k);
         }
-        stages_[NS - 1].preload(v, ahead, cmd_.saturate(u), k_->sections[NS - 1].k);
+        stages_[NS - 1].preload(v, ahead, cmd_.deviation(cmd_.saturate(u)), k_->sections[NS - 1].k);
         cmd_.hand_over(u);
         if constexpr (kHO) {
             fade_.hand_over(cmd_.saturate(u));
@@ -1400,7 +1500,7 @@ private:
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 };
 
-/** @brief Deduce the runtime from its design, keeping the result's scalar, sections, and handover. */
+/** @brief Deduce the runtime from its design, keeping the result's scalar, its sections, and what it holds. */
 template<typename T, size_t NS, Holds Parts>
 LeadLagController(const design::LeadLagResult<T, NS, Parts>&) -> LeadLagController<T, NS, void, Parts>;
 
@@ -1418,7 +1518,7 @@ struct law_family<design::LeadLagResult<U, NS, Parts>> : gain_set_family {
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
         constexpr auto d = damp::as<T>(Res);
-        auto           set = lead_lag_gain_set<siso_shape_of(Res.limits), part_if(has(Parts, Holds::handover), LeadLagParts::handover)>(d.gains, d.Ts);
+        auto           set = lead_lag_gain_set<siso_shape_of(Res), part_if(has(Parts, Holds::handover), LeadLagParts::handover)>(d.gains, d.Ts);
         if constexpr (has(Parts, Holds::handover)) {
             if (set) {
                 set->fade = fade_decay(d.Ts, d.fade_time);

@@ -10,16 +10,19 @@
  * @file siso_command.hpp
  * @brief A one-input law's command: its limits (ActuatorLimits, ActuatorRateLimits), the clamp of each
  *        tick's command into them, and the record of the last command and of the input applied,
- *        the base of the next move, beside what its last tick did (TickStatus). Every SISO law holds one.
+ *        the base of the next move, beside what its last tick did (TickStatus), and the operating point the
+ *        command is about, where the design has one. Every SISO law holds one.
  */
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/law.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/update_status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/operating_point.hpp"
 #include "damp/toolbox/bounds.hpp"
 
 namespace damp {
@@ -30,6 +33,8 @@ enum class SisoSlot : uint8_t {
     siso_actuator,      ///< SisoCommand's box on u (a design without an ActuatorLimits)
     siso_actuator_rate, ///< SisoCommand's box on u's rate (a design without an ActuatorRateLimits)
     siso_move_base,     ///< SisoCommand's base of the next move (no move limit held)
+    siso_point,         ///< SisoCommand's operating point (a design about none, or one whose point is the type's)
+    siso_design_point,  ///< A SISO result's operating_point (a design about none)
 };
 
 } // namespace detail
@@ -59,13 +64,64 @@ namespace detail {
 struct SisoShape {
     bool    actuator{true};                ///< The ActuatorLimits' box on u
     bool    actuator_rate{true};           ///< The ActuatorRateLimits' box on u's rate, and its move a tick
+    bool    point{false};                  ///< The operating point the law works about: only on a design about one
     Checked checked{Checked::at_run_time}; ///< Where its design is checked: where its Law is declared, a `constexpr` design's, valid() true
 };
 
-/** @brief The shape of a `constexpr` design whose limits are @p lim (a SISO family's): the boxes that bound something, checked. */
-template<typename Limits>
-[[nodiscard]] constexpr SisoShape siso_shape_of(const Limits& lim) {
-    return {.actuator = bounds_anything(lim.actuator), .actuator_rate = bounds_anything(lim.actuator_rate), .checked = Checked::where_declared};
+/** @brief Whether the SISO design @p R is about an operating point: its result holds the loop's u_op and y_op. */
+template<typename R>
+inline constexpr bool siso_about_point = requires(const R& r) { r.operating_point.u(0); r.operating_point.y(0); };
+
+/** @brief The shape of the `constexpr` SISO design @p r: the boxes that bound something and its operating point, checked. */
+template<typename R>
+[[nodiscard]] constexpr SisoShape siso_shape_of(const R& r) {
+    return {
+        .actuator = bounds_anything(r.limits.actuator),
+        .actuator_rate = bounds_anything(r.limits.actuator_rate),
+        .point = siso_about_point<R>,
+        .checked = Checked::where_declared
+    };
+}
+
+/** @brief The operating point a SISO law works about: the loop's input and output there. */
+template<typename T>
+struct SisoPoint {
+    T u{T{0}}; ///< u_op, what the command adds to the law's own terms
+    T y{T{0}}; ///< y_op, what a law that reads r or y alone (a PID) takes them less
+
+    /** @brief The point as the user reads it back, `operating_point()`: a SISO law reads none of the plant's x. */
+    [[nodiscard]] constexpr design::OperatingPoint<0, 1, 1, T> as_operating_point() const {
+        return design::OperatingPoint<0, 1, 1, T>{.x = {}, .u = ColVec{u}, .y = ColVec{y}};
+    }
+};
+
+/** @brief The operating point of the SISO design @p r in the law's scalar @p T, u_op and y_op; the origin for a design about none. */
+template<typename T, typename R>
+[[nodiscard]] constexpr SisoPoint<T> siso_point_of(const R& r) {
+    if constexpr (siso_about_point<R>) {
+        return {.u = static_cast<T>(r.operating_point.u(0)), .y = static_cast<T>(r.operating_point.y(0))};
+    } else {
+        static_cast<void>(r);
+        return {};
+    }
+}
+
+/**
+ * @brief The plant's point @p op as a SISO law's `set_operating_point` takes it: its `.u`, 0 when left
+ *        out, and its `.y`, without which it does not compile; its `.x` unread. nullopt for an entry
+ *        that is not finite.
+ */
+template<typename T, size_t GX, size_t GU, size_t GY, typename U>
+[[nodiscard]] constexpr damp::optional<SisoPoint<T>> siso_point_given(const design::OperatingPoint<GX, GU, GY, U>& op) {
+    static_assert(loop_point_fits<GU, GY>, "A single-loop law's point is the loop's input and output: give .y, one entry, as linearize's point holds it, and .u one, or none for 0.");
+    if (!point_finite(op)) {
+        return damp::nullopt;
+    }
+    SisoPoint<T> point{.y = static_cast<T>(op.y(0))};
+    if constexpr (GU == 1) {
+        point.u = static_cast<T>(op.u(0));
+    }
+    return point;
 }
 
 /** @brief @p u inside @p law's limits on its command, where it reports them: what a composite's refused tick returns. */
@@ -208,6 +264,7 @@ struct ConstantSisoLimits {
             return Bounds<1, T>{};
         }
     }(); ///< An ESC's operating point's (OperatingPointLimits)
+    static constexpr SisoPoint<T> point = siso_point_of<T>(design); ///< The point a design about one works about, u_op and y_op
 };
 
 /** @brief Where a SISO law's limits are: members (void), the default. */
@@ -250,6 +307,11 @@ using fixed_limits_t = fixed_limits<Gains>::type;
  * what actuator_rate() reads back; an unbounded end (∓max(), the default) is never passed, so no sum
  * with it is formed.
  *
+ * About an operating point (SisoShape::point) it holds the point, and the limits, the last command,
+ * and the base stay absolute. The law hands @ref absolute of its own terms to @ref emit, and takes a
+ * command that comes from outside them (a clamp's, a track's) as its @ref deviation, formed once.
+ * Without a point both are the command as it is.
+ *
  * Its storage is the boxes @p Shape holds and the last command: the actuator box; the rate box per second,
  * its move at T_s and the base of the next move. A box @p Shape leaves out is no member and no clamp,
  * reads back unbounded, and set() refuses one that bounds something. The runtime holds both, and a
@@ -270,13 +332,15 @@ class SisoCommand {
     static constexpr bool kActuatorMember = Shape.actuator && !kFixed;  ///< The box on u is a member
     static constexpr bool kRateMember = Shape.actuator_rate && !kFixed; ///< The box on u's rate and its move are members
 
-    using Actuator = maybe<kActuatorMember, Bounds<1, T>, SisoSlot::siso_actuator>; ///< The box on u, where held as a member
-    using Rate = maybe<kRateMember, MoveLimit<1, T>, SisoSlot::siso_actuator_rate>; ///< The box on its rate and move, where held as a member
-    using Base = maybe<Shape.actuator_rate, T, SisoSlot::siso_move_base>;           ///< The base of the next move, where a move limit is held
+    using Actuator = maybe<kActuatorMember, Bounds<1, T>, SisoSlot::siso_actuator>;    ///< The box on u, where held as a member
+    using Rate = maybe<kRateMember, MoveLimit<1, T>, SisoSlot::siso_actuator_rate>;    ///< The box on its rate and move, where held as a member
+    using Base = maybe<Shape.actuator_rate, T, SisoSlot::siso_move_base>;              ///< The base of the next move, where a move limit is held
+    using Point = maybe<(Shape.point && !kFixed), SisoPoint<T>, SisoSlot::siso_point>; ///< The operating point, where held as a member
 
 public:
     static constexpr bool holds_actuator = Shape.actuator;           ///< The box on u is held
     static constexpr bool holds_actuator_rate = Shape.actuator_rate; ///< The box on u's rate is held
+    static constexpr bool holds_point = Shape.point;                 ///< The law works about an operating point
 
 private:
     // ---- members ------------------------------------------------------------------------
@@ -289,9 +353,10 @@ private:
      */
     [[no_unique_address]] Rate rate_{};
 
-    T                          last_{}; ///< The last command emitted, or the u the last hand_over recorded
-    [[no_unique_address]] Base base_{}; ///< u_prev: the base of the next move, where a move limit is held
-    TickStatus                 tick_{}; ///< What the last tick did
+    T                           last_{};  ///< The last command emitted, or the u the last hand_over recorded
+    [[no_unique_address]] Base  base_{};  ///< u_prev: the base of the next move, where a move limit is held
+    [[no_unique_address]] Point point_{}; ///< The operating point: none on a design about none, or where it is the type's
+    TickStatus                  tick_{};  ///< What the last tick did
 
 public:
     // ---- constructors -------------------------------------------------------------------
@@ -307,7 +372,8 @@ public:
 
     /**
      * @brief The same command in another scalar, at its law's period @p Ts in it: the limits (an
-     *        unbounded end stays one), the move box formed again at @p Ts, the last command and the base
+     *        unbounded end stays one), the move box formed again at @p Ts, the last command and the base,
+     *        and the operating point
      */
     template<typename U, SisoShape OtherShape, typename OtherFixed>
     constexpr SisoCommand(const SisoCommand<U, OtherShape, OtherFixed>& o, T Ts)
@@ -315,7 +381,12 @@ public:
           rate_(held_rate(damp::as<T>(o.actuator_rate()), Ts)),
           last_(static_cast<T>(o.last())),
           base_(held_base(static_cast<T>(o.base()))),
-          tick_(o.tick_) {}
+          tick_(o.tick_) {
+        if constexpr (Shape.point && !kFixed) {
+            const auto from = o.point();
+            point_ = {.u = static_cast<T>(from.u), .y = static_cast<T>(from.y)};
+        }
+    }
 
     // ---- limits -------------------------------------------------------------------------
 
@@ -377,6 +448,57 @@ public:
         actuator_ = held_actuator(actuator);
         rate_ = held_rate(actuator_rate, Ts);
         return true;
+    }
+
+    // ---- the operating point ------------------------------------------------------------
+
+    /** @brief The operating point the law works about: a member, or a constant of the type. */
+    [[nodiscard]] constexpr SisoPoint<T> point() const
+        requires(Shape.point)
+    {
+        if constexpr (kFixed) {
+            return Fixed::point;
+        } else {
+            return point_;
+        }
+    }
+
+    /** @brief Works about @p point from the next tick on; the limits, the last command, and the base stay where they are. */
+    constexpr void set_point(const SisoPoint<T>& point)
+        requires(Shape.point && !kFixed)
+    {
+        point_ = point;
+    }
+
+    /** @brief Installs the point of the design @p r, and starts at rest on it (nothing on a design about none). */
+    template<typename R>
+    constexpr void start_about(const R& r) {
+        if constexpr (Shape.point) {
+            if constexpr (!kFixed) {
+                point_ = siso_point_of<T>(r);
+            }
+            reset();
+        } else {
+            static_cast<void>(r);
+        }
+    }
+
+    /** @brief The law's own terms @p v as a command: plus u_op, a sum with the point and no cancellation; as they are without one. */
+    [[nodiscard]] constexpr T absolute(T v) const {
+        if constexpr (Shape.point) {
+            return v + point().u;
+        } else {
+            return v;
+        }
+    }
+
+    /** @brief The command @p u as the law's own terms make it up: less u_op, formed once; as it is without a point. */
+    [[nodiscard]] constexpr T deviation(T u) const {
+        if constexpr (Shape.point) {
+            return formed(u - point().u);
+        } else {
+            return u;
+        }
     }
 
     // ---- the arguments ------------------------------------------------------------------
@@ -490,9 +612,13 @@ public:
         }
     }
 
-    /** @brief Nothing emitted: the last command and the base @p start, where the law rests (u_op about an operating point, else 0). The limits stay. */
-    constexpr void reset(T start = T{0}) {
-        hand_over(start);
+    /** @brief Nothing emitted: the last command and the base where the law rests, u_op about an operating point, else 0. The limits and the point stay. */
+    constexpr void reset() {
+        if constexpr (Shape.point) {
+            hand_over(point().u);
+        } else {
+            hand_over(T{0});
+        }
         tick_.reset();
     }
 

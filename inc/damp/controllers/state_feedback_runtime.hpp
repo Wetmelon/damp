@@ -25,6 +25,34 @@
 #include "damp/law.hpp"   // IWYU pragma: export
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/core.hpp"
+#include "damp/systems/operating_point.hpp"
+
+namespace damp::detail {
+
+/**
+ * @brief The loop's point @p op on an ADRC's chain of @p N integrators, y⁽ⁿ⁾ = f + b₀u: its states are the
+ *        output and its derivatives, [y_op, 0, …, 0], at rest there; `.u` left out is 0
+ */
+template<size_t N, size_t GX, size_t GU, size_t GY, typename T>
+    requires(loop_point_fits<GU, GY>)
+[[nodiscard]] constexpr design::OperatingPoint<N, 1, 1, T> chain_point(const design::OperatingPoint<GX, GU, GY, T>& op) {
+    design::OperatingPoint<N, 1, 1, T> out{};
+    out.x(0) = op.y(0);
+    out.y = op.y;
+    if constexpr (GU == 1) {
+        out.u = op.u;
+    }
+    return out;
+}
+
+} // namespace damp::detail
+
+/** @brief The chain's point under the designs' own detail: design::adrc places it as set_operating_point does. */
+namespace damp::design::detail {
+
+using ::damp::detail::chain_point;
+
+} // namespace damp::design::detail
 
 namespace damp {
 
@@ -290,9 +318,28 @@ struct StateFeedback
     using Core::reset;
     using Core::set_gains;
     using Core::set_limits;
-    using Core::set_operating_point;
     using Core::state_estimate;
     using Core::valid;
+
+    /**
+     * @brief Moves the operating point to @p op, the plant's, from the next tick on, and keeps the gain, the absolute limits, and the memory.
+     *
+     * An `ADRC` takes the loop's `.u`, 0 when left out, and its `.y`: its states are the output and its
+     * derivatives, at rest at the point, so the plant's `.x` is not read. Refused (false, nothing changed) for an entry that is not finite.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     */
+    template<size_t GX, size_t GU, size_t GY, typename U>
+        requires requires(Core& core, const design::OperatingPoint<GX, GU, GY, U>& op) { core.set_operating_point(op); }
+    [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
+        if constexpr (S.family == LqFamily::adrc) {
+            static_assert(detail::loop_point_fits<GU, GY>, "An ADRC's point is the loop's input and output: .u one entry, or none for 0, and .y one.");
+            return Core::set_operating_point(detail::chain_point<S.nx>(op));
+        } else {
+            return Core::set_operating_point(op);
+        }
+    }
 
 private:
     friend Forms;

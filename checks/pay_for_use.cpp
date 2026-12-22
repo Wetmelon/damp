@@ -21,6 +21,8 @@ namespace {
 
 constexpr double kPi = std::numbers::pi;
 
+constexpr OperatingPoint kLoopPoint{.x = {}, .u = {1.0}, .y = {1.0}}; // the loop's, for the laws designed from a spec
+
 // ---- the designs, bare and with each option -----------------------------------------------
 
 constexpr auto pid_of(const auto&... opts) {
@@ -46,6 +48,7 @@ constexpr auto kPrInput = pr_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}})
 constexpr auto kPrRate = pr_of(ActuatorRateLimits{.lower = {-2e4}, .upper = {2e4}});
 constexpr auto kPrResonant = pr_of(AntiWindup{.limits = {.lower = -1.0, .upper = 1.0}});
 constexpr auto kPrHandover = pr_of(Handover{.fade_time = 0.01});
+constexpr auto kPrPoint = pr_of(kLoopPoint);
 
 constexpr auto lead_lag_of(const auto&... opts) {
     return lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3, opts...);
@@ -53,6 +56,7 @@ constexpr auto lead_lag_of(const auto&... opts) {
 constexpr auto kLeadLagBare = lead_lag_of();
 constexpr auto kLeadLagInput = lead_lag_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});
 constexpr auto kLeadLagRate = lead_lag_of(ActuatorRateLimits{.lower = {-10.0}, .upper = {10.0}});
+constexpr auto kLeadLagPoint = lead_lag_of(kLoopPoint);
 
 // A Handover only where the last section's pole is at z = 0 (p = 2/Ts): one such section, bare and with it.
 constexpr auto lead_lag_origin_of(const auto&... opts) {
@@ -67,6 +71,7 @@ constexpr auto smc_of(const auto&... opts) {
 constexpr auto kSmcBare = smc_of();
 constexpr auto kSmcInput = smc_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});
 constexpr auto kSmcRate = smc_of(ActuatorRateLimits{.lower = {-5.0}, .upper = {5.0}});
+constexpr auto kSmcPoint = smc_of(kLoopPoint);
 
 constexpr auto stsmc_of(const auto&... opts) {
     return stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, 1e-3, opts...);
@@ -74,6 +79,7 @@ constexpr auto stsmc_of(const auto&... opts) {
 constexpr auto kStsmcBare = stsmc_of();
 constexpr auto kStsmcInput = stsmc_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});
 constexpr auto kStsmcRate = stsmc_of(ActuatorRateLimits{.lower = {-10.0}, .upper = {10.0}});
+constexpr auto kStsmcPoint = stsmc_of(kLoopPoint);
 
 constexpr auto adrc_of(const auto&... opts) {
     return adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3, opts...);
@@ -81,6 +87,7 @@ constexpr auto adrc_of(const auto&... opts) {
 constexpr auto kAdrcBare = adrc_of();
 constexpr auto kAdrcInput = adrc_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});
 constexpr auto kAdrcRate = adrc_of(ActuatorRateLimits{.lower = {-50.0}, .upper = {50.0}});
+constexpr auto kAdrcPoint = adrc_of(kLoopPoint);
 
 constexpr auto esc_of(double lp_omega, const auto&... opts) {
     return esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = lp_omega}, 1e-3, opts...);
@@ -280,10 +287,12 @@ PFU_SISO(pr, input, kPrInput)
 PFU_SISO(pr, rate, kPrRate)
 PFU_SISO(pr, resonant, kPrResonant)
 PFU_SISO(pr, handover, kPrHandover)
+PFU_SISO(pr, point, kPrPoint)
 
 PFU_SISO(leadlag, bare, kLeadLagBare)
 PFU_SISO(leadlag, input, kLeadLagInput)
 PFU_SISO(leadlag, rate, kLeadLagRate)
+PFU_SISO(leadlag, point, kLeadLagPoint)
 
 PFU_SISO(leadlagorigin, bare, kLeadLagOriginBare)
 PFU_SISO(leadlagorigin, handover, kLeadLagOriginHandover)
@@ -291,14 +300,17 @@ PFU_SISO(leadlagorigin, handover, kLeadLagOriginHandover)
 PFU_SISO(smc, bare, kSmcBare)
 PFU_SISO(smc, input, kSmcInput)
 PFU_SISO(smc, rate, kSmcRate)
+PFU_SISO(smc, point, kSmcPoint)
 
 PFU_SISO(stsmc, bare, kStsmcBare)
 PFU_SISO(stsmc, input, kStsmcInput)
 PFU_SISO(stsmc, rate, kStsmcRate)
+PFU_SISO(stsmc, point, kStsmcPoint)
 
 PFU_SISO(adrc, bare, kAdrcBare)
 PFU_SISO(adrc, input, kAdrcInput)
 PFU_SISO(adrc, rate, kAdrcRate)
+PFU_SISO(adrc, point, kAdrcPoint)
 
 PFU_ESC(bare, kEscBare)
 PFU_ESC(input, kEscInput)
