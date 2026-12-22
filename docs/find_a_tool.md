@@ -213,6 +213,7 @@ These and the next topic are in `damp/motion_pack.hpp`, which `control.hpp` leav
 | Move a tool along a path under joint limits | `design::topp` in the least time, or `design::cartesian_move` with an S-curve along the path → `Trajectory` | [`coordinated_joints/`](../examples/motion/coordinated_joints/) |
 | Follow another axis: an electronic cam or a gear | `design::cam_profile` → `CamFollower`, or `ElectronicGear` | [`profile_gallery/`](../examples/motion/profile_gallery/) |
 | Stop a payload or a gantry from swinging after a move (input shaping) | `design::input_shaper` with a `design::ZVD` → `InputShaper` | [`input_shaper/`](../examples/motion/input_shaper/) |
+| Move a crane's load without a swing in the wind, or while it hoists | The load's path by `design::trajectory` and an LQR's `x_ref` and `u_ref`, or a `design::mpc` that takes only the target, over the cable's length by `design::schedule` | [`gantry_crane/`](../examples/motion/gantry_crane/) |
 
 ### Robot kinematics
 
