@@ -1757,9 +1757,7 @@ constexpr MPCArtifacts<S, T> mpc_impl(
     }
     if constexpr (S.ncl > 0) {
         art.coupling = coupling;
-        if (plant.on) {
-            art.coupling.Edu = coupling.Edu * (T{1} / plant.Ts); // on the rate Δu/Ts, as R_Δu
-        }
+        art.coupling.Edu = coupling.Edu * (T{1} / sys.Ts); // on the rate Δu/Ts per second on every plant, as an ActuatorRateLimits (#717)
     }
     mpc_set_scales(art, constraints, integers);
     if constexpr (S.nh > 0) {

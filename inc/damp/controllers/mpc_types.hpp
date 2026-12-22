@@ -244,8 +244,8 @@ struct OutputLimits {
  * What the rows read:
  * - `u` is the command, in the units of an `ActuatorLimits`. With an `InputDelay`, it is the command sent,
  *   not the input that arrives.
- * - `Δu` is the move as `MPCCost::Rdu` weighs it: the change per step on a discrete plant, and the rate
- *   `Δu / Ts` per second on a continuous one.
+ * - `Δu` is the move as its rate `Δu / Ts`, in u's units per second on every plant, as an
+ *   `ActuatorRateLimits` bounds it. A discrete plant's `Ts` is its period.
  * - `y` is the plant's output that the QP predicts, with the `d̂` of an output disturbance, as an
  *   `OutputLimits` bounds it. An output that `Ey` reads must have `D = 0`.
  *
@@ -291,7 +291,7 @@ struct CoupledLimits {
     static constexpr size_t listed = NCL;    ///< Number of combinations limited
 
     TEu  Eu{};  ///< What each limit reads of the inputs, one row per limit and one column per input (default: zero)
-    TEdu Edu{}; ///< What it reads of the moves, one column per input: Δu per step, the rate Δu/Ts on a continuous plant (default: zero)
+    TEdu Edu{}; ///< What it reads of the moves, one column per input: the rate Δu/Ts per second, on every plant (default: zero)
     TEy  Ey{};  ///< What it reads of the outputs, one column per output of the plant (default: zero)
 
     // An end left out keeps its default first entry, which detail::end_left_out reads as unbounded, and so does the softness.
@@ -710,7 +710,7 @@ struct MPCConstraintSet {
 template<size_t NCL, size_t NCLP, size_t NU, size_t NY, typename T>
 struct MPCCoupling {
     Matrix<NCL, NU, T> Eu{};       ///< On the inputs
-    Matrix<NCL, NU, T> Edu{};      ///< On the moves: per step in the QP, as the option gives it before the design reads its period
+    Matrix<NCL, NU, T> Edu{};      ///< On the moves per step in the QP: the option's, on the rate Δu/Ts, divided by Ts
     Matrix<NCL, NY, T> Ey{};       ///< On the outputs
     Softness<NCL, T>   softness{}; ///< Of each row's ends
     ColVec<NCL, T>     scale{};    ///< Each row's scale factor in the QP

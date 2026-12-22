@@ -98,7 +98,7 @@ struct DensePlan {
         for (size_t k = 0; k <= NP; ++k) {
             const ColVec<2> du = (k < NC) ? ColVec<2>{z(2 * k), z((2 * k) + 1)} : ColVec<2>{};
             u = u + du;
-            out.value[k] = (rows.Eu * u) + (rows.Edu * du) + (rows.Ey * (kPlant.C * x));
+            out.value[k] = (rows.Eu * u) + (rows.Edu * (du * (1.0 / kTs))) + (rows.Ey * (kPlant.C * x)); // a move as its rate per second
             if (k < NP) {
                 out.u[k] = u;
                 x = (kPlant.A * x) + (kPlant.B * u);
@@ -261,13 +261,13 @@ TEST_SUITE("MPC with coupled limits") {
         check_dense<T, 8, 3>(inputs, unlimited, Coupled<2>{.Eu = kInputs.Eu, .lower = {-0.6, -0.5}, .upper = {0.6, 0.5}}, tol);
 
         // moves alone: the sum of two moves
-        constexpr design::CoupledLimits kMoves{.Edu = Matrix{{1.0, 1.0}}, .lower = {-0.2}, .upper = {0.3}};
+        constexpr design::CoupledLimits kMoves{.Edu = Matrix{{1.0, 1.0}}, .lower = {-2.0}, .upper = {3.0}}; // per second
         const auto                      moves = design::mpc<8, 3>(kPlant, kCost, kBox, kMoves, design::TrackedOutputs{}, design::TerminalCost{});
         static_assert(decltype(moves)::shape.nclp == 3);
-        check_dense<T, 8, 3>(moves, unlimited, Coupled<1>{.Edu = kMoves.Edu, .lower = {-0.2}, .upper = {0.3}}, tol);
+        check_dense<T, 8, 3>(moves, unlimited, Coupled<1>{.Edu = kMoves.Edu, .lower = {-2.0}, .upper = {3.0}}, tol);
 
         // both: the period after the last move has the input without the move, a limit of its own
-        constexpr design::CoupledLimits kBoth{.Eu = Matrix{{0.5, 0.2}, {0.0, 1.0}}, .Edu = Matrix{{1.0, 0.0}, {0.0, -0.8}}, .lower = {-0.3, -0.4}, .upper = {0.3, 0.4}};
+        constexpr design::CoupledLimits kBoth{.Eu = Matrix{{0.5, 0.2}, {0.0, 1.0}}, .Edu = Matrix{{0.1, 0.0}, {0.0, -0.08}}, .lower = {-0.3, -0.4}, .upper = {0.3, 0.4}};
         const auto                      both = design::mpc<8, 3>(kPlant, kCost, kBox, kBoth, design::TrackedOutputs{}, design::TerminalCost{});
         static_assert(decltype(both)::shape.nclp == 8);
         check_dense<T, 8, 3>(both, unlimited, Coupled<2>{.Eu = kBoth.Eu, .Edu = kBoth.Edu, .lower = {-0.3, -0.4}, .upper = {0.3, 0.4}}, tol);
@@ -277,7 +277,7 @@ TEST_SUITE("MPC with coupled limits") {
         const double tol = std::is_same_v<T, float> ? 1e-4 : 1e-8;
         const auto   unlimited = design::mpc<8, 3>(kPlant, kCost, kBox, design::TrackedOutputs{}, design::TerminalCost{});
         const Matrix Eu{{1.0, 0.0}, {1.0, 1.0}, {0.0, 0.0}};
-        const Matrix Edu{{0.3, 0.0}, {0.0, 0.0}, {0.0, 0.0}};
+        const Matrix Edu{{0.03, 0.0}, {0.0, 0.0}, {0.0, 0.0}};
         const Matrix Ey{{0.8, -0.5}, {0.0, 0.0}, {1.0, -1.0}};
         const auto   res = design::mpc<8, 3>(
             kPlant, kCost, kBox, design::CoupledLimits{.Eu = Eu, .Edu = Edu, .Ey = Ey, .lower = {-0.5, -0.7, -0.4}, .upper = {0.5, 0.7, 0.4}}, design::TrackedOutputs{}, design::TerminalCost{}
@@ -309,13 +309,13 @@ TEST_SUITE("MPC with coupled limits") {
             MPC                              b{design::mpc<10, 4>(kTanks, kTs, kCost, kDelay, kHolds, design::TrackedOutputs{}, kLimits)};
             check_same_commands(a, b, 1e-8);
         }
-        // the moves: per second on a continuous plant, as an ActuatorRateLimits, and per step on a discrete one
+        // the moves: per second on every plant, as an ActuatorRateLimits (#717)
         {
             constexpr design::ActuatorRateLimits kRate{.lower = {-2.0, -1.0}, .upper = {3.0, 2.0}};
             MPC                                  a{design::mpc<10, 4>(kTanks, kTs, kCost, design::TrackedOutputs{}, design::CoupledLimits{.Edu = kOne, .lower = {-2.0, -1.0}, .upper = {3.0, 2.0}})};
             MPC                                  b{design::mpc<10, 4>(kTanks, kTs, kCost, design::TrackedOutputs{}, kRate)};
             check_same_commands(a, b, 1e-8);
-            MPC c{design::mpc<10, 4>(kPlant, kCost, design::TrackedOutputs{}, design::CoupledLimits{.Edu = kOne, .lower = {-0.2, -0.1}, .upper = {0.3, 0.2}})};
+            MPC c{design::mpc<10, 4>(kPlant, kCost, design::TrackedOutputs{}, design::CoupledLimits{.Edu = kOne, .lower = {-2.0, -1.0}, .upper = {3.0, 2.0}})};
             MPC d{design::mpc<10, 4>(kPlant, kCost, design::TrackedOutputs{}, kRate)};
             check_same_commands(c, d, 1e-8);
         }
