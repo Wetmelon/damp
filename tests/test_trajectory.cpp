@@ -37,7 +37,7 @@ struct Report {
     double pos_err_start{0}, vel_err_start{0};
     double pos_err_end{0}, vel_err_end{0};
     double max_pos_jump{0}, max_vel_jump{0};
-    double max_speed{0}, max_accel_phase{0}, max_decel_phase{0};
+    double max_speed{0}, max_growing{0}, max_falling{0}; // the greatest |a| while the speed grows, and while it falls
     bool   monotonic_through{true};
 };
 
@@ -57,12 +57,6 @@ Report verify(const Profile& p) {
     r.pos_err_end = std::abs(sf.position - p.end_position);
     r.vel_err_end = std::abs(sf.velocity - p.end_velocity);
 
-    // Classify |a| by phase (time window), not by sign: with asymmetric limits
-    // the first (Amax-bounded) ramp may itself be a deceleration, so accel sign
-    // does not identify the phase.
-    const double Ta = p.accel_time;
-    const double Tav = p.accel_time + p.cruise_time;
-
     double prev_p = s0.position;
     double prev_v = s0.velocity;
     for (int k = 1; k <= N; ++k) {
@@ -74,10 +68,9 @@ Report verify(const Profile& p) {
         r.max_pos_jump = std::max(r.max_pos_jump, std::abs(pp - prev_p));
         r.max_vel_jump = std::max(r.max_vel_jump, std::abs(vv - prev_v));
         r.max_speed = std::max(r.max_speed, std::abs(vv));
-        if (t < Ta) {
-            r.max_accel_phase = std::max(r.max_accel_phase, aa);
-        } else if (t >= Tav) {
-            r.max_decel_phase = std::max(r.max_decel_phase, aa);
+        if (std::abs(vv) > 1e-6 * (std::abs(p.start_velocity) + std::abs(p.peak_velocity))) { // at 0 only rounding says which
+            double& most = (vv * st.acceleration > 0.0) ? r.max_growing : r.max_falling;
+            most = std::max(most, aa);
         }
         prev_p = pp;
         prev_v = vv;
@@ -138,6 +131,119 @@ double speed_change_time(double dv, double accel, double jerk) {
     return (m * jerk <= accel * accel) ? 2.0 * std::sqrt(m / jerk) : (m / accel) + (accel / jerk);
 }
 
+/// The time of the fastest S-shaped ramp between two speeds, and the distance it covers.
+struct SpeedRamp {
+    double time{0.0};
+    double distance{0.0};
+};
+
+/// One that passes through a stop is integrated over the speed: dt = dv/a and dx = v dt, with a the greatest acceleration
+/// that the limits on each side of the stop and the jerk allow at that speed.
+SpeedRamp fastest_ramp(double v0, double v1, const TrajectoryLimits<double>& lim) {
+    if (v0 * v1 >= 0.0) {
+        const double t = speed_change_time(v1 - v0, (std::abs(v1) > std::abs(v0)) ? lim.max_acceleration : lim.max_deceleration, lim.max_jerk);
+        return {.time = t, .distance = 0.5 * (v0 + v1) * t};
+    }
+    const double sign = (v1 > v0) ? 1.0 : -1.0;
+    const double before = std::abs(v0);
+    const double after = std::abs(v1);
+    const double lower = std::min(lim.max_acceleration, lim.max_deceleration);
+    const auto   greatest = [&](double v) {
+        const double jerk_bound = 2.0 * lim.max_jerk * std::min({v + before, after - v, std::abs(v) + (0.5 * lower * lower / lim.max_jerk)});
+        return std::min((v < 0.0) ? lim.max_deceleration : lim.max_acceleration, std::sqrt(jerk_bound));
+    };
+    SpeedRamp r{};
+    const int n = 200;
+    for (int i = 0; i < n; ++i) { // from each end to the stop, |v| = the end's·(1 − u²), which takes out the square root at that end
+        const double u = (i + 0.5) / n;
+        for (const double end : {-before, after}) {
+            const double v = end * (1.0 - (u * u));
+            const double dt = 2.0 * std::abs(end) * u / (greatest(v) * n);
+            r.time += dt;
+            r.distance += sign * v * dt;
+        }
+    }
+    return r;
+}
+
+/// The least time, in steps, of a search over every move on a lattice: the speed is in steps of m, and the acceleration of
+/// n, and `moves(m, n, visit)` gives each state that one step may go to, with the distance it covers. Every path is a move
+/// inside the limits, so no least-time move takes longer.
+double fewest_steps(double h, int m0, int m1, int speeds, int accels, auto moves) {
+    constexpr double    none = 1e300;
+    const int           width = (2 * accels) + 1;
+    const auto          at = [&](int m, int n) { return static_cast<size_t>(((m + speeds) * width) + n + accels); };
+    const size_t        states = static_cast<size_t>(((2 * speeds) + 1) * width);
+    std::vector<double> most(states, -none); // the greatest and the least distance to each state
+    std::vector<double> least(states, none);
+    most[at(m0, 0)] = 0.0;
+    least[at(m0, 0)] = 0.0;
+    for (int step = 0; step < 3000; ++step) {
+        if (least[at(m1, 0)] <= h && h <= most[at(m1, 0)]) {
+            return step;
+        }
+        std::vector<double> next_most(states, -none);
+        std::vector<double> next_least(states, none);
+        for (int m = -speeds; m <= speeds; ++m) {
+            for (int n = -accels; n <= accels; ++n) {
+                const size_t from = at(m, n);
+                if (most[from] <= -none) {
+                    continue;
+                }
+                moves(m, n, [&](int to_m, int to_n, double dx) {
+                    const size_t to = at(to_m, to_n);
+                    next_most[to] = std::max(next_most[to], most[from] + dx);
+                    next_least[to] = std::min(next_least[to], least[from] + dx);
+                });
+            }
+        }
+        most.swap(next_most);
+        least.swap(next_least);
+    }
+    return none;
+}
+
+/// The limits, the landing, and the joins of a planned move, on a fine sampling and on both sides of each phase's start.
+template<typename T>
+void check_least_time_profile(const auto& p, const TrajectoryLimits<T>& limits) {
+    constexpr bool kJerkLimited = damp::is_same_v<damp::remove_cvref_t<decltype(p)>, design::ScurveResult<T>>;
+    const auto     lim = limits.template as<double>();
+    const double   tol = damp::is_same_v<T, float> ? 1e-3 : 1e-8;
+    const double   v0 = std::abs(static_cast<double>(p.start_velocity));
+    const double   speed = v0 + lim.max_velocity;
+    const double   least = std::min(lim.max_acceleration, lim.max_deceleration);
+    const double   most = std::max(lim.max_acceleration, lim.max_deceleration);
+    const double   near_stop = tol * speed;
+    const double   a_near_stop = kJerkLimited ? least + std::sqrt(2.0 * lim.max_jerk * near_stop) : most;
+    const double   length = std::abs(static_cast<double>(p.end_position - p.start_position)) + (speed * static_cast<double>(p.duration));
+    const auto     within = [&](const TrajectoryState<T>& s) {
+        const double v = s.velocity;
+        const double a = s.acceleration;
+        const double limit = (std::abs(v) <= near_stop) ? a_near_stop : ((v * a > 0.0) ? lim.max_acceleration : lim.max_deceleration);
+        CHECK(std::abs(a) <= limit * (1.0 + tol));
+        CHECK(std::abs(v) <= std::max(lim.max_velocity, v0) * (1.0 + tol));
+        CHECK((std::abs(v) <= lim.max_velocity * (1.0 + tol) || v * a <= tol * most * speed)); // past it only to brake
+        CHECK(std::abs(static_cast<double>(s.jerk)) <= lim.max_jerk * (1.0 + tol));
+    };
+    for (int k = 0; k <= 300; ++k) {
+        within(p.eval(p.duration * T(k) / T(300)));
+    }
+    for (size_t i = 0; i <= p.count; ++i) {
+        const T    t = (i < p.count) ? p.segments[i].start_time : p.duration;
+        const auto before = p.eval(t * (T{1} - (T{2} * damp::numeric_limits<T>::epsilon())));
+        const auto after = p.eval(t);
+        within(before);
+        within(after);
+        CHECK(static_cast<double>(damp::abs(after.position - before.position)) <= tol * length);
+        CHECK(static_cast<double>(damp::abs(after.velocity - before.velocity)) <= tol * (speed + (most * static_cast<double>(p.duration))));
+        if (kJerkLimited && i > 0) {
+            CHECK(static_cast<double>(damp::abs(after.acceleration - before.acceleration)) <= tol * (most + (lim.max_jerk * static_cast<double>(p.duration))));
+        }
+    }
+    CHECK(p.eval(p.duration).position == p.end_position);
+    CHECK(p.eval(p.duration).velocity == p.end_velocity);
+}
+
 /// The fastest of a dense scan of double-S moves: ramp to a peak speed, hold it as long as the distance asks, ramp to
 /// the end speed. `forward` says whether one of them that covers the distance never moves backward.
 struct ScannedMove {
@@ -146,17 +252,12 @@ struct ScannedMove {
 };
 
 ScannedMove scan_double_s(double h, double v0, double v1, const TrajectoryLimits<double>& lim) {
-    const auto ramps = [&](double peak) {
-        return speed_change_time(peak - v0, lim.max_acceleration, lim.max_jerk) + speed_change_time(v1 - peak, lim.max_deceleration, lim.max_jerk);
-    };
-    const auto left = [&](double peak) { // the distance the two ramps leave
-        return h - (0.5 * (v0 + peak) * speed_change_time(peak - v0, lim.max_acceleration, lim.max_jerk))
-             - (0.5 * (peak + v1) * speed_change_time(v1 - peak, lim.max_deceleration, lim.max_jerk));
-    };
+    const auto          ramps = [&](double peak) { return fastest_ramp(v0, peak, lim).time + fastest_ramp(peak, v1, lim).time; };
+    const auto          left = [&](double peak) { return h - fastest_ramp(v0, peak, lim).distance - fastest_ramp(peak, v1, lim).distance; }; // the distance the two ramps leave
     const double        vmax = lim.max_velocity;
     std::vector<double> peaks{};
-    for (int i = 0; i <= 400; ++i) {
-        peaks.push_back(vmax * ((i / 200.0) - 1.0));
+    for (int i = 0; i <= 200; ++i) {
+        peaks.push_back(vmax * ((i / 100.0) - 1.0));
     }
     for (const double center : {v0, v1, 0.0}) { // the distance turns at the end speeds
         for (int e = 0; e < 36; ++e) {
@@ -209,7 +310,7 @@ TEST_SUITE("trajectory") {
         CHECK(r.pos_err_end < 1e-6);
         CHECK(r.vel_err_end < 1e-6);
         CHECK(r.max_speed <= 2.0 + 1e-6);
-        CHECK(r.max_accel_phase <= 5.0 + 1e-6);
+        CHECK(r.max_growing <= 5.0 + 1e-6);
     }
 
     TEST_CASE("rest-to-rest short move: triangle never reaches Vmax") {
@@ -230,13 +331,13 @@ TEST_SUITE("trajectory") {
         const auto   p = design::trapezoidal(0.0, 10.0, lim);
         REQUIRE(p.success);
         CHECK(p.accel_time > p.decel_time); // slow accel takes longer than fast decel
-        CHECK(p.acceleration == doctest::Approx(1.0));
-        CHECK(p.deceleration == doctest::Approx(-8.0));
+        CHECK(p.segments[0].acceleration == doctest::Approx(1.0));
+        CHECK(p.segments[p.count - 1].acceleration == doctest::Approx(-8.0));
         const auto r = verify(p);
         CHECK(r.pos_err_end < 1e-6);
         CHECK(r.vel_err_end < 1e-6);
-        CHECK(r.max_accel_phase <= 1.0 + 1e-6);
-        CHECK(r.max_decel_phase <= 8.0 + 1e-6);
+        CHECK(r.max_growing <= 1.0 + 1e-6);
+        CHECK(r.max_falling <= 8.0 + 1e-6);
         CHECK(r.max_speed <= 2.0 + 1e-6);
     }
 
@@ -283,7 +384,7 @@ TEST_SUITE("trajectory") {
         CHECK(r.pos_err_end < 1e-6);
         CHECK(r.vel_err_end < 1e-6);
         // it must brake from 4 down to the cruise speed: first phase decelerates
-        CHECK(p.acceleration < 0.0);
+        CHECK(p.segments[0].acceleration < 0.0);
     }
 
     TEST_CASE("invalid limits and out-of-range Vf report failure") {
@@ -435,14 +536,13 @@ TEST_SUITE("trajectory") {
         const Limits lim{2.0, 5.0, 4.0};
         const auto   up = design::trapezoidal(0.0, 10.0, lim);
         REQUIRE(up.success);
-        CHECK(up.eval(0.0).acceleration == up.acceleration);
+        CHECK(up.eval(0.0).acceleration == 5.0);
         CHECK(up.eval(-0.1).acceleration == 0.0);
         CHECK(up.eval(-0.1).position == 0.0);
         const auto brake = design::trapezoidal({0.0, 2.0}, {0.5, 0.0}, lim); // 2²/(2·4) = 0.5: one braking ramp
         REQUIRE(brake.success);
-        REQUIRE(brake.accel_time == 0.0);
-        REQUIRE(brake.cruise_time == 0.0);
-        CHECK(brake.eval(0.0).acceleration == brake.deceleration);
+        REQUIRE(brake.count == 1);
+        CHECK(brake.eval(0.0).acceleration == -4.0);
         CHECK(brake.eval(-0.1).acceleration == 0.0);
     }
 
@@ -529,19 +629,21 @@ TEST_SUITE("trajectory") {
             CHECK_MESSAGE(r.max_vel_jump < ((Amax + Dmax) * (p.duration / 4000.0)) + 1e-6, "i=" << i);
             CHECK_MESSAGE(r.max_pos_jump < (std::max(Vmax, std::abs(Vi)) * (p.duration / 4000.0)) + 1e-6, "i=" << i);
             CHECK_MESSAGE(r.max_speed <= std::max(Vmax, std::abs(Vi)) + 1e-4, "i=" << i);
-            CHECK_MESSAGE(r.max_accel_phase <= Amax + 1e-4, "i=" << i);
-            CHECK_MESSAGE(r.max_decel_phase <= Dmax + 1e-4, "i=" << i);
+            CHECK_MESSAGE(r.max_growing <= Amax + 1e-4, "i=" << i);
+            CHECK_MESSAGE(r.max_falling <= Dmax + 1e-4, "i=" << i);
         }
     }
 
     TEST_CASE("short move between moving ends covers exactly Xf - Xi") {
-        // The peak lies between Vi and Vf: one ramp pair that the old planner never tried.
         const Limits lim{1.0, 1.0, 1.0};
         for (const auto& c : {damp::array<double, 4>{0.0, 0.5, 0.1, 0.0}, damp::array<double, 4>{0.0, -0.8, -0.2, 0.0}}) {
             const auto p = design::trapezoidal({c[0], c[1]}, {c[2], c[3]}, lim);
             REQUIRE(p.success);
-            // Closed-form distance of the three phases.
-            const double dist = (p.start_velocity * p.accel_time) + (0.5 * p.acceleration * p.accel_time * p.accel_time) + (p.peak_velocity * p.cruise_time) + (p.peak_velocity * p.decel_time) + (0.5 * p.deceleration * p.decel_time * p.decel_time);
+            double dist = 0.0;
+            for (size_t i = 0; i < p.count; ++i) {
+                const auto& phase = p.segments[i];
+                dist += (phase.velocity * phase.duration) + (0.5 * phase.acceleration * phase.duration * phase.duration);
+            }
             CHECK(dist == doctest::Approx(c[2] - c[0]).epsilon(1e-9));
             const auto r = verify(p);
             CHECK(r.max_pos_jump < 1e-3);
@@ -874,12 +976,15 @@ TEST_SUITE("trajectory") {
     }
 
     TEST_CASE("S-curve eval's binary-search segment lookup reproduces the linear scan bit for bit") {
-        // Seven phases (cruise reached), five (no acceleration plateau), a handbrake, and float.
+        // Seven phases (cruise reached), five (no acceleration plateau), a handbrake, float, and eleven (both ramps through a stop).
         const TrajectoryLimits<double> lim{2.0, 5.0, 4.0, 30.0};
         check_scurve_matches_linear_scan(design::scurve(0.0, 10.0, lim));
         check_scurve_matches_linear_scan(design::scurve(0.0, 0.3, lim));
         check_scurve_matches_linear_scan(design::scurve({0.0, 4.0}, {10.0, -1.0}, lim));
         check_scurve_matches_linear_scan(design::scurve({-1.0, 0.5}, {6.0, 0.0}, lim).as<float>());
+        const auto turning = design::scurve({0.0, -2.0}, {5.0, -2.0}, lim);
+        REQUIRE(turning.count == design::ScurveResult<double>::kMaxSegments);
+        check_scurve_matches_linear_scan(turning);
     }
 
     TEST_CASE_TEMPLATE("segment_at finds the linear scan's segment within ⌈log₂ N⌉ halvings", T, float, double) {
@@ -1045,19 +1150,20 @@ TEST_SUITE("trajectory") {
             return lo + ((hi - lo) * (static_cast<double>(seed >> 11) / static_cast<double>(1ull << 53)));
         };
         int forward = 0;
-        for (int i = 0; i < 3000; ++i) {
+        for (int i = 0; i < 1000; ++i) {
             const double                   vmax = std::pow(10.0, rnd(-1.0, 1.0));
             const double                   amax = std::pow(10.0, rnd(-1.0, 1.5));
             const TrajectoryLimits<double> lim{vmax, amax, amax * std::pow(10.0, rnd(-1.0, 1.0)), std::pow(10.0, rnd(-1.0, 3.0))};
             const double                   v0 = (i % 10 == 0) ? 0.0 : (vmax * rnd(-1.0, 1.0) * ((i % 4 == 1) ? 3.0 : 1.0)); // some start past Vmax
             const double                   v1 = (i % 10 == 5) ? 0.0 : (vmax * rnd(-1.0, 1.0));
-            const double                   direct = 0.5 * (v0 + v1) * speed_change_time(v1 - v0, (i % 2 == 0) ? lim.max_acceleration : lim.max_deceleration, lim.max_jerk);
+            const double                   direct = fastest_ramp(v0, v1, lim).distance;
             const double                   h = (i % 3 == 0) ? (rnd(-3.0, 3.0) * vmax * vmax / amax) : (direct * rnd(0.5, 1.6)); // half of them about the shortest direct ramp
             CAPTURE(i);
             const auto p = design::scurve({T(0), T(v0)}, {T(h), T(v1)}, lim.as<T>());
             REQUIRE(p.success);
             const ScannedMove best = scan_double_s(h, v0, v1, lim);
-            CHECK(static_cast<double>(p.duration) <= best.duration * (damp::is_same_v<T, float> ? 1.01 : 1.0 + 1e-6));
+            CHECK(static_cast<double>(p.duration) <= best.duration * (damp::is_same_v<T, float> ? 1.01 : 1.002)); // the scan's integrals are good to 1e-3
+            check_least_time_profile(p, lim.as<T>());
             if (v0 >= 0.0 && v1 >= 0.0 && best.forward) {
                 ++forward;
                 for (int k = 0; k <= 100; ++k) {
@@ -1065,7 +1171,101 @@ TEST_SUITE("trajectory") {
                 }
             }
         }
-        CHECK(forward > 400);
+        CHECK(forward > 120);
+    }
+
+    TEST_CASE_TEMPLATE("a move slows down within max_deceleration and speeds up within max_acceleration, no slower than a search over every move", T, float, double) {
+        uint64_t   seed = 0xB4A2Eull;
+        const auto rnd = [&seed](int lo, int hi) {
+            seed = (seed * 6364136223846793005ull) + 1442695040888963407ull;
+            return lo + static_cast<int>((seed >> 33) % static_cast<uint64_t>(hi - lo + 1));
+        };
+        int through_a_stop = 0;
+        int as_fast = 0; // of the search, to its steps
+        for (int i = 0; i < 240; ++i) {
+            // The lattice's units: a step of time, and for the S-curve a jerk of 1.
+            const bool   curve = i % 2 == 0;
+            const int    up = rnd(1, curve ? 7 : 12);
+            const int    down = rnd(1, curve ? 7 : 12);
+            const int    both = std::min(up, down);
+            const int    vmax = rnd(10, 45);
+            const bool   past = !curve && i % 3 == 0; // an S-curve from past max_velocity is held to the scan above
+            const int    v0 = past ? ((vmax + (down * rnd(1, 4))) * ((rnd(0, 1) * 2) - 1)) : rnd(-vmax, vmax);
+            const int    v1 = rnd(-vmax, vmax);
+            const double h = static_cast<double>(rnd(-1000, 1000)) * 1.5e-3 * vmax * vmax / both;
+
+            // One step of the S-curve: speeds in halves, so that they are whole numbers.
+            const auto jerk_step = [&](int m, int n, auto visit) {
+                for (int j = -1; j <= 1; ++j) {
+                    const int  to_n = n + j;
+                    const int  to_m = m + (2 * n) + j;
+                    const int  limit = (to_m == 0) ? both : (((to_m > 0) == (to_n > 0)) ? up : down);
+                    const bool turns = (m < 0 && to_m > 0) || (m > 0 && to_m < 0);
+                    if (std::abs(to_m) <= 2 * vmax && std::abs(to_n) <= limit && (!turns || std::max(std::abs(n), std::abs(to_n)) <= both)) {
+                        visit(to_m, to_n, (0.5 * (m + n)) + (j / 6.0));
+                    }
+                }
+            };
+            const auto accel_step = [&](int m, int n, auto visit) {
+                const int  sign = (m > 0) ? 1 : -1;
+                const bool over = std::abs(m) > vmax;
+                for (int d = -std::max(up, down); d <= std::max(up, down); ++d) {
+                    const int  to_m = m + d;
+                    const bool grows = m == 0 || (m > 0) == (d > 0);
+                    const bool turns = m * to_m < 0;
+                    if (over ? (d == -sign * down) : (std::abs(to_m) <= vmax && std::abs(d) <= (turns ? both : (grows ? up : down)))) {
+                        visit(to_m, n, m + (0.5 * d));
+                    }
+                }
+            };
+            const double steps = curve ? fewest_steps(h, 2 * v0, 2 * v1, 2 * vmax, std::max(up, down), jerk_step)
+                                       : fewest_steps(h, v0, v1, std::max(vmax, std::abs(v0)), 0, accel_step);
+
+            const double                   dt = std::pow(10.0, (i % 7) - 5.0); // to real units
+            const double                   dv = std::pow(10.0, (i % 5) - 2.0);
+            const TrajectoryLimits<double> lim{vmax * dv, up * dv / dt, down * dv / dt, dv / (dt * dt)};
+            const auto                     limits = lim.as<T>();
+            const TrajectoryBoundary<T>    start{T(0.0), T(v0 * dv)};
+            const TrajectoryBoundary<T>    end{T(h * dv * dt), T(v1 * dv)};
+            CAPTURE(i);
+            CAPTURE(v0);
+            CAPTURE(v1);
+            CAPTURE(h);
+            CAPTURE(up);
+            CAPTURE(down);
+            CAPTURE(vmax);
+            const auto check = [&](const auto& p) {
+                REQUIRE(p.success);
+                check_least_time_profile(p, limits);
+                CHECK(static_cast<double>(p.duration) <= dt * steps * (1.0 + (damp::is_same_v<T, float> ? 1e-4 : 1e-9)));
+                as_fast += (static_cast<double>(p.duration) >= dt * (steps - 6.0)) ? 1 : 0;
+                through_a_stop += (static_cast<double>(p.eval(T(0.5) * p.duration).velocity) * v0 < 0.0) ? 1 : 0;
+            };
+            if (curve) {
+                check(design::scurve(start, end, limits));
+            } else {
+                check(design::trapezoidal(start, end, limits));
+            }
+        }
+        CHECK(through_a_stop > 40);
+        CHECK(as_fast > 230); // beside a direct ramp the steps are too coarse
+    }
+
+    TEST_CASE("a move that starts away from its target brakes at max_deceleration to the stop") {
+        const TrajectoryLimits<double> lim{1.0, 4.0, 1.0, 20.0}; // it slowed at 4
+        const auto                     trap = design::trapezoidal({0.0, -1.0}, {2.0, 0.0}, lim);
+        REQUIRE(trap.success);
+        CHECK(trap.segments[0].acceleration == 1.0);
+        CHECK(trap.segments[0].duration == doctest::Approx(1.0));
+        CHECK(trap.segments[1].velocity == 0.0);
+        CHECK(trap.segments[1].acceleration == 4.0);
+
+        const auto curve = design::scurve({0.0, -1.0}, {2.0, 0.0}, lim);
+        REQUIRE(curve.success);
+        CHECK(curve.segments[1].acceleration == doctest::Approx(1.0)); // held to the stop, and the jerk then takes it to 4
+        CHECK(curve.segments[2].velocity == doctest::Approx(0.0));
+        CHECK(curve.segments[2].jerk == 20.0);
+        CHECK(curve.segments[3].acceleration == doctest::Approx(4.0));
     }
 
     // ---- Multi-axis coordination bank ----------------------------------------

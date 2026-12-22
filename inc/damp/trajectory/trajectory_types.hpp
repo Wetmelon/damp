@@ -30,14 +30,11 @@ using ::damp::detail::design_runs; ///< The core's check of a design a runtime i
  * @brief Sets the velocity, acceleration, deceleration, and jerk limits of one axis or joint, or of a tool along its path.
  *
  * max_acceleration holds where the axis speeds up and max_deceleration where it slows down,
- * whichever way it moves. A limit that a generator uses has no default: one left out is 0 and
- * refused. The generators use them as follows.
- * - design::trapezoidal and design::scurve: max_acceleration on the ramp to the cruise speed,
- *   max_deceleration on the ramp to the target. A move that starts away from its target brakes and
- *   turns back on the first ramp, so under max_acceleration.
- * - JerkLimitedAxis: each as the axis speeds up or slows down.
- * - design::cartesian_move and design::topp, for a joint: the lower of the two both ways, as a
- *   joint may speed up or slow down anywhere on the path.
+ * whichever way it moves, for design::trapezoidal, design::scurve, and JerkLimitedAxis alike. A limit
+ * that a generator uses has no default: one left out is 0 and refused.
+ *
+ * design::cartesian_move and design::topp hold a joint to the lower of the two both ways, as it may
+ * speed up or slow down anywhere on the path.
  *
  * Units are consistent with the caller's length unit LU: velocity LU/s,
  * acceleration LU/s², jerk LU/s³. Profile times (`Ta`, `duration`, and

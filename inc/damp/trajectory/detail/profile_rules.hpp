@@ -13,6 +13,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/math/math.hpp"
+#include "damp/matrix/matrix_traits.hpp" // eps
 #include "damp/trajectory/trajectory_types.hpp"
 
 namespace damp::design::detail {
@@ -70,16 +71,68 @@ template<size_t Held, typename T>
     return ok;
 }
 
-/** @brief The shorter of two candidate plans, the first on a tie (one that is not `ok` never wins). */
-template<typename Plan>
-[[nodiscard]] constexpr Plan faster(const Plan& a, const Plan& b) {
-    if (!a.ok) {
-        return b;
+/** @brief A move by the speed it peaks at. The changes of speed are held as they are, exact beside an end speed, where the distance goes by them. */
+template<typename T>
+struct PeakPlan {
+    T peak{0};      ///< Speed between the two ramps, signed
+    T to_peak{0};   ///< The peak less the start speed
+    T from_peak{0}; ///< The end speed less the peak
+    T cruise{0};    ///< Time at the peak [s]
+};
+
+/**
+ * @brief A move of the least time between two speeds, as a ramp to a peak, a cruise there, and a ramp from it.
+ *
+ * @p Axis gives the ramps and the peak of a move too short to cruise:
+ * - `ramp(from, to, change)`: the least-time ramp between two speeds, with its `time` and its signed `distance`;
+ * - `short_peak(move, dir, left)`: the plan that peaks short of max_velocity, on the side @p dir of the end speeds,
+ *   where the direct ramp leaves @p left of the distance.
+ *
+ * Why this is the least time: of all the moves that take a time T, one has the greatest speed at every instant,
+ * the fastest ramp from the start speed, max_velocity, and the fastest ramp to the end speed, joined as soon as
+ * the limits let them. It covers the greatest distance x⁺(T), and its mirror image the least, x⁻(T). Both start
+ * from the direct ramp's distance, the only one its time leaves, so the least time for a distance past that is the
+ * first T at which x⁺(T) reaches it, and for one short of it the first at which x⁻(T) does.
+ *
+ * As the peak leaves the end speeds, x⁺ falls at most until the peak passes 0 and rises from there on. So from the
+ * direct ramp's distance up it takes each value once, and one bisection finds the peak.
+ *
+ * That holds for a start within max_velocity. One past it brakes to max_velocity first: at one deceleration that is the
+ * same ramp, and what a jerk limit makes of it is ScurveAxis::short_peak's.
+ */
+template<typename Axis, typename T>
+struct LeastTimeMove {
+    Axis axis{};  ///< The axis's ramps
+    T    h{0};    ///< Distance, signed
+    T    Vi{0};   ///< Start speed
+    T    Vf{0};   ///< End speed
+    T    Vmax{0}; ///< Speed limit
+
+    /** @brief The plan that peaks @p m past @p base, without a cruise. */
+    [[nodiscard]] constexpr PeakPlan<T> peak_at(T base, T m) const { return {.peak = base + m, .to_peak = (base - Vi) + m, .from_peak = (Vf - base) - m}; }
+
+    /** @brief How far the two ramps of @p plan fall short of the distance. */
+    [[nodiscard]] constexpr T left(const PeakPlan<T>& plan) const {
+        return h - axis.ramp(Vi, plan.peak, plan.to_peak).distance - axis.ramp(plan.peak, Vf, plan.from_peak).distance;
     }
-    if (!b.ok) {
-        return a;
+
+    /** @brief The plan of the least time. */
+    [[nodiscard]] constexpr PeakPlan<T> fastest() const {
+        const PeakPlan<T> direct = peak_at(Vf, T{0});
+        const T           short_of = left(direct);
+        const T           reach = (damp::abs(Vi) + damp::abs(Vf)) * axis.ramp(Vi, Vf, Vf - Vi).time;
+        if (damp::abs(short_of) <= T{32} * damp::eps<T>() * (reach + damp::abs(h))) {
+            return direct; // one ramp covers the distance, to its rounding
+        }
+        const T     dir = (short_of > T{0}) ? T{1} : T{-1};
+        PeakPlan<T> cruising = peak_at(dir * Vmax, T{0});
+        const T     room = dir * left(cruising);
+        if (room >= T{0}) {
+            cruising.cruise = room / Vmax;
+            return cruising;
+        }
+        return axis.short_peak(*this, dir, short_of);
     }
-    return (a.duration() <= b.duration()) ? a : b;
-}
+};
 
 } // namespace damp::design::detail
