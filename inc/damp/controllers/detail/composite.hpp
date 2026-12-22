@@ -440,7 +440,7 @@ private:
 
 /**
  * @brief What a composite with a clamp of its own has beside its tick: the law, part 0, whose command it
- *        changes, the limits on the input the plant gets, and the record of the last one (Series, Sum)
+ *        changes, the limits on the input the plant gets, and the record of the last one (Series, Sum, ActuatorMap)
  *
  * The parts learn once a tick what the clamp cut off (@ref pending_): at the start of the next step, or with
  * back_calculate. Told of this clamp on the tick, and of a later one after it, a law with a tracking time would
@@ -658,10 +658,12 @@ inline constexpr size_t references_of = [] {
 template<typename R>
 concept observer_design = requires(const R& r) { r.pn_num; r.q_step; r.limits.disturbance; };
 
-/** @brief Whether the design @p R is of a law with one command: its back_calculate takes a number, and it is no observer. */
+/** @brief Whether the design @p R is of a law with one command: its back_calculate takes a number, and it is no observer. A law with its actuator's map has none to give: its command is in the actuator's unit. */
 template<typename R>
 inline constexpr bool one_command = [] {
-    if constexpr (requires(const R& r) { R::parts; r.law; }) {
+    if constexpr (requires(const R& r) { R::parts; r.map; }) {
+        return false;
+    } else if constexpr (requires(const R& r) { R::parts; r.law; }) {
         return one_command<damp::remove_cvref_t<decltype(damp::declval<const R&>().law)>>; // a composite's is its law's
     } else if constexpr (observer_design<R>) {
         return false;

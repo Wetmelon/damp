@@ -159,6 +159,7 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Or a time": ["Duration", "Times"],
     "Extra smoothing": ["SnapLimit"],
     "Limits": ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "CoupledLimits", "DisturbanceLimits", "DemandLimit", "DemandLimits", "ParameterLimits", "OptimumLimits", "FrequencyLimits"],
+    "Actuator": ["ActuatorCurve", "DeadZone"],
     "Terminal cost": ["Terminal"],
     "Closed loop": ["DrivenReferences", "InnerOutputs", "OuterOutputs", "InnerTicks"],
     "Plant": ["InputDelay", "OutputDelay", "MeasurementFilter", "MeasuredDisturbance", "DisturbancePreview", "OperatingPoint", "FixedInputs", "FixedStates", "JacobianStep", "StateDerivative", "RestTolerance"],
@@ -237,7 +238,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("LTI models", ["pade_delay_1st", "pade_delay_2nd"]),
         ("Nonlinear models", ["trim", "linearize"]),
         ("Model checks and reduction", ["minreal", "balanced_reduction", "eliminate_states", "balanced_realization", "hankel_singular_values"]),
-        ("Laws and limits", ["loop_margins", "schedule", "prefilter", "series", "augment", "feedforward"]),
+        ("Laws and limits", ["loop_margins", "schedule", "prefilter", "series", "augment", "feedforward", "actuator_map"]),
         ("Classical SISO", ["pid", "pr", "lead", "lag", "lead_lag", "adrc", "smith_predictor", "repetitive", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
         ("State feedback (MIMO)", ["state_feedback", "state_feedforward", "output_inverse", "close_loop", "discretize_lqr_cost"]),
         ("MPC", ["mpc", "explicit_mpc", "suggest_mpc_horizon", "maximal_invariant_set", "solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp"]),
@@ -259,7 +260,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Matrices and matrix operations", ["Matrix", "ColVec", "RowVec"]),
         ("LTI models", ["StateSpace", "TransferFunction", "ZPK"]),
         ("Nonlinear models", ["LuGre"]),
-        ("Laws and limits", ["Law", "Scheduled", "Prefilter", "Series", "Sum"]),
+        ("Laws and limits", ["Law", "Scheduled", "Prefilter", "Series", "Sum", "ActuatorMap"]),
         ("Classical SISO", ["PIDController", "PRController", "LeadLagController", "SmithPredictor", "RepetitiveController", "Cascade", "SwitchedController"]),
         ("State feedback (MIMO)", ["StateFeedback", "StateFeedforward", "OutputInverse"]),
         ("MPC", ["MPC", "PiecewiseAffineLaw", "WarmStartActiveSetSolver", "ActiveSetSolver", "AdmmSolver", "InteriorPointSolver"]),
@@ -289,6 +290,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     # An option's or a spec's category has the name of the topic whose designs take it, or a name of its own where several topics' do.
     "option": [
         ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "CoupledLimits", "DisturbanceLimits", "OptimumLimits", "ParameterLimits", "DemandLimit", "DemandLimits", "FrequencyLimits"]),
+        ("Actuators", ["ActuatorCurve", "DeadZone"]),
         ("Reference and handover", ["IntegralAction", "TrackedOutputs", "SetpointWeights", "Handover"]),
         ("Disturbances", ["InputDisturbance", "OutputDisturbance", "PlantDisturbance", "CustomDisturbance", "MeasuredDisturbance", "DisturbancePreview"]),
         ("Delays and filters in the loop", ["InputDelay", "OutputDelay", "MeasurementFilter"]),
@@ -347,7 +349,7 @@ TOPIC_ORDER = {
     "LTI models": ["StateSpace", "TransferFunction", "ZPK", "Conversions and connections", "Discretization", "Realizations and zeros"],
     "Nonlinear models": ["Dynamics, measurements, and friction", "LuGre", "trim", "linearize"],
     "Model checks and reduction": ["Stability tests", "minreal", "balanced_reduction", "eliminate_states"],
-    "Laws and limits": ["Law", "schedule", "Scheduled", "prefilter", "Prefilter", "series", "Series", "augment", "feedforward", "Sum", "Holds", "Bounds", "loop_margins", "Design reports and checksums", "Concepts: laws and estimators"],
+    "Laws and limits": ["Law", "schedule", "Scheduled", "prefilter", "Prefilter", "series", "Series", "augment", "feedforward", "Sum", "actuator_map", "ActuatorMap", "Holds", "Bounds", "loop_margins", "Design reports and checksums", "Concepts: laws and estimators"],
     "Embedded toolbox": ["Analog inputs and operator controls", "Scaling", "Lookup tables", "Thermistors", "Signal conditioning", "Edges, latches, and timers",
                          "Actuators", "IEC 61131-3 blocks", "Encoder decoding"],
 }
@@ -467,6 +469,7 @@ CATEGORY_NOTES = {
 TYPE_NOTES: dict[str, dict[str, str]] = {
     "option": {
         "Limits": "Bounds on the command and its slew rate, an MPC's constraints on outputs, states, and combinations of its signals, bounds on an estimate (a disturbance, an operating point, parameters, a frequency), and caps on what an LQ gain asks of one state.",
+        "Actuators": "What the actuator after a law does, inverted ahead of it: its gain curve and its dead zone.",
         "Reference and handover": "What a law holds at its reference (integral action, tracked outputs, a PID's setpoint weights), and the bumpless return after track().",
         "Disturbances": "Models of an unmeasured disturbance that a filter estimates, one of four per design, and a measured disturbance fed forward, now or over an MPC's horizon.",
         "Delays and filters in the loop": "The time from a reading to its command reaching the plant, the age of a late reading, and the filter on the reading, modeled in the sampled design.",
@@ -1504,8 +1507,8 @@ def write_for_assistants(bodies: dict[str, tuple[str, str]], tree: list[Topic], 
     # The rules first, then the docs, then each page without what only a reader of the method needs. A design's
     # Options are left out and each option's Designs kept: the same notes, once, from the option's side.
     skip = re.compile(r"^## (?:Output arguments|Errors|Algorithm|References|See also|Compare with MATLAB®|Examples?|Example call|Options|Build setup)\n.*?(?=^## |\Z)", re.M | re.S)
-    # Find a tool and the Guide are left out too, which llms.txt links: the tool rows restate the pages' ledes, and the Guide's narrative is in llms.md's rules and on the pages.
-    order = [page for _, _, page in DOCS[:START_DOCS] if page not in ("examples.html", "find-a-tool.html", "guide.html")] + [page_file(k, n) for k in ("design", "option", "spec") for cat, ns in CATEGORIES[k] if cat not in LEFT_OUT for n in ns if n not in MORE]
+    # Find a tool and the Guide are left out too, which llms.txt links: the tool rows restate the pages' ledes, and the Guide's narrative is in llms.md's rules and on the pages. So are the parts a law runs on (APART, the QP solvers).
+    order = [page for _, _, page in DOCS[:START_DOCS] if page not in ("examples.html", "find-a-tool.html", "guide.html")] + [page_file(k, n) for k in ("design", "option", "spec") for cat, ns in CATEGORIES[k] if cat not in LEFT_OUT for n in ns if n not in MORE | APART]
     pages = "\n\n---\n\n".join(skip.sub("", md[f]).strip() for f in order) + "\n"
     head = (SITE / "llms.md").read_text(encoding="utf-8").replace("\r\n", "\n")
     words = lambda code: "".join(re.sub(r"//[^\n]*", "", code).split())  # noqa: E731: clang-format wraps the check's copy its own way
