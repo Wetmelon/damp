@@ -34,6 +34,10 @@ concept state_law_result = requires { R::kReferences; R::kEstimated; };
 template<typename R>
 concept siso_law_result = !state_law_result<R> && (requires(const R& r) { r.limits.actuator; } || requires(const R& r) { r.pid.limits.actuator; });
 
+/** @brief Whether @p R is a Smith predictor's result: its packed PID, and the plant's model it runs with the delay and without it. */
+template<typename R>
+concept predictor_result = requires(const R& r) { r.pid.to_state_space(); r.a; r.b; r.b_fresh; r.b_stale; r.delay_samples; };
+
 /** @brief What a result is as an inner loop: no law, with no reference. */
 template<typename R>
 struct InnerLaw {

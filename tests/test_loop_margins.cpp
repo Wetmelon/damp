@@ -114,6 +114,19 @@ Matrix<N, N, double> random_loop(std::mt19937& rng, LoopForm form, double radius
     return A;
 }
 
+/// A Smith predictor's law with its delay among its states, which loop_margins measures as any SISO law's.
+template<typename Smith>
+struct DelayInStates {
+    struct Limits {
+        double actuator{0}; ///< What names a SISO law's result
+    };
+    Smith                        smith{};
+    Limits                       limits{};
+    bool                         success{true};
+    design::DesignStatus         status{design::DesignStatus::ok};
+    [[nodiscard]] constexpr auto to_state_space() const { return smith.to_state_space(); }
+};
+
 } // namespace
 
 TEST_SUITE("Loop margins") {
@@ -422,7 +435,8 @@ TEST_SUITE("Loop margins") {
         const auto smith = design::smith_predictor(model, static_cast<T>(0.1), delay, design::SIMC{.tau_c = T{2}}, design::ActuatorLimits{.lower = {T{0}}, .upper = {T{10}}}, req);
         const auto plain = design::smith_predictor(model, static_cast<T>(0.1), delay, design::SIMC{.tau_c = T{2}}, design::ActuatorLimits{.lower = {T{0}}, .upper = {T{10}}});
         REQUIRE(smith.success);
-        CHECK(smith.margins.phase_margin == design::loop_margins(design::detail::fopdt_lag(model), plain, delay).phase_margin);
+        CHECK(smith.margins.phase_margin == design::loop_margins(design::FOPDT{.K = model.K, .L = T{2}, .tau = model.tau}, plain).phase_margin);
+        CHECK(smith.margins.phase_margin == doctest::Approx(design::loop_margins(design::detail::fopdt_lag(model), plain, delay).phase_margin).epsilon(tol<T>())); // the plant's delay in states
         CHECK(smith.pid.gains.Kp == plain.pid.gains.Kp);
     }
 
@@ -525,6 +539,53 @@ TEST_SUITE("Loop margins") {
         }
         CHECK(wrong == 0);
         CHECK(compared > 1100);
+    }
+
+    TEST_CASE_TEMPLATE("a Smith predictor's delay in closed form gives the margins and the verdict of its delay in states, its own loop's poles counted", T, float, double) {
+        std::mt19937 rng{646};
+        const auto   draw = [&](double lo, double hi) { return std::uniform_real_distribution<double>(lo, hi)(rng); };
+        const T      Ts = static_cast<T>(0.1);
+        const double tol_margin = damp::is_same_v<T, float> ? 1e-3 : 1e-8;
+        int          held = 0;
+        int          lost = 0;
+        for (int k = 0; k < 80; ++k) {
+            const auto   model = design::FOPDT<T>{.K = static_cast<T>(draw(0.2, 3.0)), .L = T{0}, .tau = static_cast<T>(draw(0.2, 5.0))};
+            const double theta = (k % 4 == 0) ? 0.04 : (k % 4 == 1 ? 0.5 : draw(0.0, 0.8)); // under a period, whole periods, and between
+            const double kp = std::pow(10.0, draw(-0.7, 2.0)) / static_cast<double>(model.K);
+            const auto   gains = design::Parallel<T>{.Kp = static_cast<T>(kp), .Ki = static_cast<T>(k % 5 == 0 ? 0.0 : kp / draw(0.3, 5.0)), .Kd = static_cast<T>(k % 3 == 0 ? 0.05 * kp : 0.0)};
+            const auto   delay = design::InputDelay<8, T>{static_cast<T>(theta)};
+            const auto   res = design::smith_predictor(model, Ts, delay, gains);
+            REQUIRE(res.success);
+            const auto filter = design::MeasurementFilter{design::lowpass<1, T>({.cutoff = static_cast<T>(draw(1.0, 4.0))}, Ts)};
+            const auto off = design::FOPDT<T>{.K = model.K * static_cast<T>(draw(0.7, 1.4)), .L = static_cast<T>(theta * draw(0.6, 1.6)), .tau = model.tau * static_cast<T>(draw(0.7, 1.4))};
+
+            const auto states = DelayInStates<decltype(res)>{.smith = res};
+            const auto same = [&](const auto& closed_form, const auto& in_states) {
+                CAPTURE(k);
+                CHECK(closed_form.status == in_states.status);
+                (in_states.success ? held : lost) += 1;
+                if (!in_states.success || !closed_form.success) {
+                    return;
+                }
+                CHECK(closed_form.phase_margin == doctest::Approx(in_states.phase_margin).epsilon(tol_margin));
+                const T nyquist = static_cast<T>(0.999 * std::numbers::pi) / Ts;
+                if (closed_form.phase_crossover < nyquist && in_states.phase_crossover < nyquist) { // at π/Ts L is real, and the sign of its rounding says whether the grid sees a crossing there
+                    CHECK(closed_form.gain_margin_db == doctest::Approx(in_states.gain_margin_db).epsilon(tol_margin));
+                }
+                CHECK(closed_form.delay_margin == doctest::Approx(in_states.delay_margin).epsilon(tol_margin));
+                CHECK(closed_form.Ms == doctest::Approx(in_states.Ms).epsilon(tol_margin));
+                CHECK(closed_form.disk_margin == doctest::Approx(in_states.disk_margin).epsilon(tol_margin));
+                CHECK(closed_form.bandwidth == doctest::Approx(in_states.bandwidth).epsilon(tol_margin));
+            };
+            const auto lag = design::detail::fopdt_lag(model);
+            same(design::smith_predictor(model, Ts, delay, gains, design::Require{}).margins, design::loop_margins(lag, states, delay));
+            same(design::loop_margins(lag, res, delay), design::loop_margins(lag, states, delay));
+            same(design::loop_margins(lag, res, delay, filter), design::loop_margins(lag, states, delay, filter));
+            same(design::loop_margins(off, res), design::loop_margins(design::detail::fopdt_lag(off), states, design::InputDelay<16, T>{off.L})); // another delay than the predictor's
+            same(design::loop_margins(off, res, filter), design::loop_margins(design::detail::fopdt_lag(off), states, design::InputDelay<16, T>{off.L}, filter));
+        }
+        CHECK(held > 100);
+        CHECK(lost > 60);
     }
 
     TEST_CASE_TEMPLATE("a PR law on an FOPDT with dead time is held where its delay in states is: its resonance on the unit circle is no encirclement", T, float, double) {
