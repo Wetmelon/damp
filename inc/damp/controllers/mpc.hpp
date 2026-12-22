@@ -897,6 +897,14 @@ struct ExplicitMPCResult;
  * learns the load that the other source holds against. The next move then starts from u, so `Rdu`
  * and an `ActuatorRateLimits` shape the moves away from it. `track()` solves no QP.
  *
+ * @par An argument that is not finite
+ * One NaN or ±Inf in a reading, a reference or any step of a preview, d, or a reported input does
+ * not stay in the law, and `last_status()` is `UpdateStatus::refused` until the next good tick, for
+ * the application to decide what to do about the sensor. `control()` and `step()` solve no QP and
+ * hold the last input applied, inside the limits on `u`, with `last_qp_status()` `NonFinite`. A law
+ * with an estimator goes on commanding from the prediction where only the reading is refused.
+ * `track()` with a u that is not finite and `back_calculate()` record nothing.
+ *
  * @par A design that failed
  * A failed design does not compile when it is constant-evaluated. At run time it leaves `valid()`
  * false: `control()` holds the last input applied, and `last_qp_status()` is `Refused`.
@@ -959,7 +967,8 @@ struct ExplicitMPCResult;
  * | `disturbance_estimate()` | the estimate d̂ of the disturbance | a disturbance model |
  * | `estimator` | the `FixedGainObserver` that estimates the state. Retune it with `estimator.set_gains(M)`, restart it with `estimator.reset(x0)` | an estimator; an empty `NoEstimator` otherwise |
  * | `qp_solver()` | the solver, with its warm start. `qp_solver().reset()` drops that. An explicit MPC's is its `PiecewiseAffineLaw`, read only | except on the `Law` of a design with no limits, which solves no QP |
- * | `last_qp_status()` | how the last solve ended (`QPStatus`): `Success`; `MaxIterations`, the budget ran out; `Infeasible`; `Degenerate` or `NonFinite`, the numbers broke down; or `Refused`, a law with no design | Always |
+ * | `last_qp_status()` | how the last solve ended (`QPStatus`): `Success`; `MaxIterations`, the budget ran out; `Infeasible`; `Degenerate` or `NonFinite`, the numbers broke down or an argument of the tick was not finite; or `Refused`, a law with no design | Always |
+ * | `last_status()` | whether the last tick took its arguments (`UpdateStatus`): `ok`, or `refused` where one was not finite or the law is not `valid()` | Always |
  * | `last_iterations()` | the iterations of the last solve | Always |
  * | `last_cost()` | the QP's objective at the last solve | Always |
  * | `last_slack()` | how far the last solve relaxed the soft limits, 0 for not at all | Always |
@@ -1051,6 +1060,7 @@ public:
     using Core::last_iterations;
     using Core::last_qp_status;
     using Core::last_slack;
+    using Core::last_status;
     using Core::limits;
     using Core::operating_point;
     using Core::predict;
