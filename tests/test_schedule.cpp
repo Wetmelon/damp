@@ -458,6 +458,31 @@ TEST_SUITE("Gain scheduling") {
         CHECK(none.set_gains(kPiTable));
         CHECK(none.valid());
 
+        // the rule of every law (#716): it starts with the table's limits, and a running one refuses a table for another period
+        CHECK(none.limits().actuator.upper(0) == 10.0f);
+        const auto refuses_another_period = [](auto law, auto table) {
+            CAPTURE(law.sample_time());
+            const auto Ts = law.sample_time();
+            for (auto& d : table.designs) {
+                if constexpr (requires { d.Ts; }) {
+                    d.Ts *= 2.0;
+                } else {
+                    d.sys.Ts *= 2.0;
+                }
+            }
+            REQUIRE(law.valid());
+            const auto before = law.gains();
+            CHECK_FALSE(law.set_gains(table));
+            CHECK(law.sample_time() == Ts);
+            const auto after = law.gains();
+            CHECK(__builtin_memcmp(&after, &before, sizeof(after)) == 0);
+        };
+        refuses_another_period(tunable, kPiTable);
+        refuses_another_period(Law<kLqrTable, float>::Dense{kLqrTable}, kLqrTable);
+        refuses_another_period(Law<kLqiTable, float>::Dense{kLqiTable}, kLqiTable);
+        refuses_another_period(Law<kLqgiTable, float>::Dense{kLqgiTable}, kLqgiTable);
+        refuses_another_period(Law<kKalmanTable, float>::Dense{kKalmanTable}, kKalmanTable);
+
         // pay for use: the Law's table is in flash, ::Dense holds it in RAM
         static_assert(sizeof(Law<kPiTable, float>) < sizeof(Dense));
     }

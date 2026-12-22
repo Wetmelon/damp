@@ -373,6 +373,8 @@ No design can check the kind of a number given to it.
   - The concepts are `ReadsLimits` and `HoldsLimits`.
   - An MPC's `Law` keeps its QP data, and so its limits, in members.
 - Laws whose gains a user retunes take them with `gains()` and `set_gains(g)`, and another design at the same sample period with `set_gains(res)`, which keeps the limits and the memory. An RLS retunes its memory τ so.
+  - `detail::redesign_on` is the one rule of every `set_gains(res)`: a runtime that is not `valid()` starts on the design as one built from it, its limits included, and a running one refuses a design for another `sample_time()`.
+  - A law's period is its filter's model's or its integrators' step where it has one. Only the `::Dense` of an LQ law on the measured state without integrators, and of an ESO, holds it for this alone, one scalar.
 - A value that another estimator moves at run time, or that is model data and not a gain, has a named setter of its own, which refuses as `set_gains` does:
   - `PRController::set_frequency(f)` moves the resonance alone, and `gains()` reads it back. It takes Hz, as a PLL's `frequency()` gives it.
   - `ESKFOrientationFilter::set_measurement_noise(R)`, `set_accel_gate(gate)`, and `set_covariance(P)` replace the readings' noise, the accelerometer's magnitude gate, and the error covariance. An `InnovationGate` is held by no filter: each update or `step` takes its own.

@@ -232,13 +232,14 @@ namespace damp {
  * | `limits()`, `set_limits(lim)` | the limits in force (`design::StateFeedbackLimits`); changes them at run time. Refused (false, nothing changed) for an end that is NaN or ±Inf, a lower end above its upper one, or a demand limit this law cannot hold, and on a `::Tunable` for a limit its design left out | `limits()` always, `set_limits` except on a `Law<kRes, T>` |
  * | `gains()` | the gain K in force, dense, by value | Always |
  * | `set_gains(K)` | retunes K alone, and recomputes the integrators' anti-windup maps from it. Refused for an entry that is not finite, a K whose maps cannot be formed, on a `::Tunable` for a nonzero where the design has an exact 0, and on a law that is not `valid()` unless K is all it runs on | Except on a `Law<kRes, T>` |
- * | `set_gains(res)` | installs a redesign of the same shape: the gain, the estimator's model and gain, the target, and the tracking time. The limits and the memory stay. Refused for a failed or continuous result, an entry that is not finite, a negative tracking time, and on a `::Tunable` for a nonzero where the design has an exact 0 | Except on a `Law<kRes, T>` |
+ * | `set_gains(res)` | installs a redesign of the same shape: the gain, the estimator's model and gain, the target, and the tracking time. The limits and the memory stay, and a law that is not `valid()` starts on the design, limits included. Refused for a failed or continuous result, one for another `sample_time()` than a running law's, an entry that is not finite, a negative tracking time, and on a `::Tunable` for a nonzero where the design has an exact 0 | Except on a `Law<kRes, T>` |
  * | `operating_point()` | the plant's point the law runs about: .x and .u, and .y with an estimator | A design about a point |
  * | `set_operating_point(op)` | moves that point and keeps the gain, the absolute limits, and the memory. Refused for an entry that is not finite | A design about a point, except on a `Law<kRes, T>` |
  * | `state_estimate()` | the estimate x̂ of the plant's state | An estimator |
  * | `disturbance_estimate()` | the estimate d̂ of the disturbance | A disturbance model |
  * | `tracking_time()` | the integrators' back-calculation tracking time [s], 0 for conditional integration | Integrators |
  * | `reset()` | clears the integrators and the memory of the input applied, and returns the estimate to its start: the design's InitialEstimate, else 0 or the operating point, d̂ to 0. `estimator.reset(x0)` restarts the estimate elsewhere | Always |
+ * | `sample_time()` | the period of the law's design [s], 0 on a law built from a gain alone | Always |
  * | `valid()` | whether the law has a design it runs | Always |
  * | `K` | the gain on [x; ξ]: a `Matrix`, or on a `constexpr` design's `Law` its nonzeros, read as `K(i, j)` | Always |
  * | `integral` | the integrators, their state in `integral.xi` | Integrators |
@@ -314,6 +315,7 @@ struct StateFeedback
     using Core::operating_point;
     using Core::predict;
     using Core::reset;
+    using Core::sample_time;
     using Core::set_gains;
     using Core::set_limits;
     using Core::state_estimate;

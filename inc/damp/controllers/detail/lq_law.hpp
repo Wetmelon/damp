@@ -253,7 +253,8 @@ struct LqMatrices {
         }
     }(); ///< [s] The integrators' tracking time, IntegralAction::tracking_time (0 without integrators)
     static constexpr T    kTrackingShare = tracking_share(kIntegratorStep, kTrackingTime); ///< The share of a clamp's excess back-calculation takes back per tick, min(Ts/T_t, 1) (0: conditional integration)
-    static constexpr auto kRate = RateLimit(design.limits.actuator_rate, design.Ts);       ///< The move limit: its rate box per second and its box on one tick's move at T_s (empty without an ActuatorRateLimits)
+    static constexpr T    kPeriod = design.Ts;                                             ///< [s] The law's period
+    static constexpr auto kRate = MoveLimit(design.limits.actuator_rate, kPeriod);         ///< The move limit: its rate box per second and its box on one tick's move at T_s (empty without an ActuatorRateLimits)
     static constexpr T    kFadeDecay = [] {
         if constexpr (Design::kHandover) {
             return detail::fade_decay(design.Ts, design.fade_time);
@@ -396,6 +397,8 @@ struct LqStore : LqMatrices<Res, T> {
     using PointMap = Matrix<R, C, U>; ///< The reference's map of y, which moves y_ref at the point (nothing moves it on constants)
 
     // the scalars
+    template<typename>
+    using Period = TypeConstant<Matrices::kPeriod>; ///< The law's period: the design's on every store, as set_gains(res) refuses another
     template<typename U>
     using IntegratorStep = damp::conditional_t<constant, TypeConstant<Matrices::kIntegratorStep>, HeldValue<U>>; ///< The integrators' per-sample gain: a constant, or a member set_gains(res) replaces
     template<typename U>
@@ -415,7 +418,7 @@ struct LqStore : LqMatrices<Res, T> {
     template<size_t N, typename U>
     using DisturbanceBox = damp::conditional_t<constant, TypeConstant<Matrices::kDisturbanceBox>, HeldValue<Bounds<N, U>>>; ///< The box on d̂
     template<size_t N, typename U>
-    using RateBox = damp::conditional_t<constant, TypeConstant<Matrices::kRate>, HeldValue<RateLimit<N, U>>>; ///< The move limit: its rate per second, its move at T_s, and T_s
+    using RateBox = damp::conditional_t<constant, TypeConstant<Matrices::kRate>, HeldValue<MoveLimit<N, U>>>; ///< The move limit: its rate per second, and its move at T_s
 };
 
 } // namespace detail

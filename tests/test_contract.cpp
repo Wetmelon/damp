@@ -1499,6 +1499,84 @@ bool runs_from_its_type() {
 
 } // namespace
 
+namespace {
+
+inline constexpr auto kLqrSlewed = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::ActuatorRateLimits{.lower = {-50.0}, .upper = {50.0}});
+inline constexpr auto kLqiSlewed = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::IntegralAction{.Q = 1e2, .limits = {.lower = {-2.0}, .upper = {2.0}}}, design::ActuatorRateLimits{.lower = {-50.0}, .upper = {50.0}});
+inline constexpr auto kLqgDistBoxed = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2}, design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}});
+inline constexpr auto kKalmanBoxed = design::kalman(kSpringDelayed, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2}, design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}});
+
+/** @brief @p res as designed for twice its period, its filter's model with it. */
+template<typename R>
+constexpr R at_twice_the_period(R res) {
+    if constexpr (requires { res.Ts; }) {
+        res.Ts *= 2.0;
+    } else {
+        res.sys.Ts *= 2.0;
+    }
+    if constexpr (requires { res.observer.sys.Ts; }) {
+        res.observer.sys.Ts *= 2.0;
+    }
+    return res;
+}
+
+/** @brief Whether every limit of @p a is @p b's: none on a runtime that reports none. */
+template<typename L>
+bool same_limits(const L& a, const L& b) {
+    bool       same = true;
+    const auto box = [&same](const auto& p, const auto& q) { same = same && p.lower == q.lower && p.upper == q.upper; };
+    if constexpr (requires { a.limits(); }) {
+        const auto p = a.limits();
+        const auto q = b.limits();
+        if constexpr (requires { p.actuator; }) {
+            box(p.actuator, q.actuator);
+        }
+        if constexpr (requires { p.actuator_rate; }) {
+            box(p.actuator_rate, q.actuator_rate);
+        }
+        if constexpr (requires { p.integral; }) {
+            box(p.integral, q.integral);
+        }
+        if constexpr (requires { p.disturbance; }) {
+            box(p.disturbance, q.disturbance);
+        }
+    }
+    return same;
+}
+
+/** @brief set_gains(res) on @p Res's runtime with no design, and of a design for another period on a running one, on its members and its nonzeros. */
+template<const auto& Res, typename T>
+void check_redesign_rule() {
+    using Dense = Law<Res, T>::Dense;
+    static_assert(Res.success);
+    const Dense built{damp::as<T>(Res)};
+    Dense       none{};
+    REQUIRE_FALSE(none.valid());
+    REQUIRE(none.set_gains(Res)); // in the design's scalar, double
+    CHECK(none.valid());
+    CHECK(none.sample_time() == built.sample_time());
+    CHECK(none.sample_time() == detail::design_period<T>(Res));
+    CHECK(same_limits(none, built));
+
+    const auto refuses = [](auto law) {
+        const auto before = law;
+        CHECK_FALSE(law.set_gains(at_twice_the_period(Res)));
+        CHECK(law.valid());
+        CHECK(law.sample_time() == before.sample_time());
+        CHECK(same_limits(law, before));
+        if constexpr (requires { law.gains(); }) {
+            const auto now = law.gains();
+            const auto was = before.gains();
+            CHECK(__builtin_memcmp(&now, &was, sizeof(now)) == 0);
+        }
+        CHECK(law.set_gains(Res)); // its own period's is taken
+    };
+    refuses(built);
+    refuses(typename Law<Res, T>::Tunable{});
+}
+
+} // namespace
+
 TEST_SUITE("Runtime contract") {
     TEST_CASE("a law default-constructed is constant-initialized and not valid()") {
         CHECK_FALSE(idle_pid.valid());
@@ -1577,6 +1655,44 @@ TEST_SUITE("Runtime contract") {
         CHECK(runs_from_its_type<kLqgiSpring, T>());
         CHECK(runs_from_its_type<kLqgDistSpring, T>());
         CHECK(runs_from_its_type<kMpcDistSpring, T>());
+    }
+
+    TEST_CASE_TEMPLATE("set_gains(res) is one rule on every law and observer: with no design it starts on res, limits included, and a running one refuses another period (#716)", T, float, double) {
+        SUBCASE("PID") { check_redesign_rule<kPidRaw, T>(); }
+        SUBCASE("PI with a move limit") { check_redesign_rule<kPiSlewed, T>(); }
+        SUBCASE("PR") { check_redesign_rule<kPrFaded, T>(); }
+        SUBCASE("lead-lag") { check_redesign_rule<kLeadLag, T>(); }
+        SUBCASE("SMC") { check_redesign_rule<kSmc, T>(); }
+        SUBCASE("STSMC") { check_redesign_rule<kStsmc, T>(); }
+        SUBCASE("ESC") { check_redesign_rule<kEsc, T>(); }
+        SUBCASE("repetitive") { check_redesign_rule<kRepetitive, T>(); }
+        SUBCASE("ADRC") { check_redesign_rule<kAdrc1, T>(); }
+        SUBCASE("ADRC with a move limit") { check_redesign_rule<kAdrcSlewed, T>(); }
+        SUBCASE("LQR") { check_redesign_rule<kLqrSpring, T>(); }
+        SUBCASE("LQR with a move limit") { check_redesign_rule<kLqrSlewed, T>(); }
+        SUBCASE("LQI") { check_redesign_rule<kLqiSpring, T>(); }
+        SUBCASE("LQI with its integrators' limits and a move limit") { check_redesign_rule<kLqiSlewed, T>(); }
+        SUBCASE("LQG") { check_redesign_rule<kLqgSpring, T>(); }
+        SUBCASE("LQGI") { check_redesign_rule<kLqgiSpring, T>(); }
+        SUBCASE("LQG with a disturbance model and its limits") { check_redesign_rule<kLqgDistBoxed, T>(); }
+        SUBCASE("Kalman filter") { check_redesign_rule<kKalmanSpring, T>(); }
+        SUBCASE("Kalman filter with a disturbance model and its limits") { check_redesign_rule<kKalmanBoxed, T>(); }
+        SUBCASE("placed observer") { check_redesign_rule<kPlacedSpring, T>(); }
+        SUBCASE("ESO") { check_redesign_rule<kEsoChain, T>(); }
+        SUBCASE("DOB") { check_redesign_rule<kAugmentDob, T>(); }
+
+        // An LQI built without a design commands inside its design's limits, as a PID does.
+        typename Law<kLqiSpring, T>::Dense lqi;
+        REQUIRE(lqi.set_gains(kLqiSpring));
+        CHECK(damp::abs(lqi.step(T{1000}, ColVec<3, T>{})) == T{5});
+
+        // An LQR running on a gain alone has no period: the first design it takes gives it one, and its limits stay.
+        LQR lqr{damp::as<T>(kLqrSpring.K)};
+        CHECK(lqr.sample_time() == T{0});
+        REQUIRE(lqr.set_gains(kLqrSpring));
+        CHECK(lqr.sample_time() == static_cast<T>(kLqrSpring.Ts));
+        CHECK_FALSE(detail::bounds_anything(lqr.limits().actuator));
+        CHECK_FALSE(lqr.set_gains(at_twice_the_period(kLqrSpring)));
     }
 
     TEST_CASE_TEMPLATE("a set_gains that installs the whole law makes it valid; one that installs part of it does not", T, float, double) {

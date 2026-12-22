@@ -1417,8 +1417,8 @@ TEST_SUITE("LQ limits") {
     }
 
     TEST_CASE("an ActuatorRateLimits costs an LQ law its box and the move's, and the base of the move where it keeps no record") {
-        //! With the option a law holds the box (NU ends a side), the period its rate moves over and the
-        //! move a tick at that period, a second box formed where the limit or the period is set, so no
+        //! With the option a law holds the box (NU ends a side) and the
+        //! move a tick at the law's period, a second box formed where the limit is set, so no
         //! tick converts the rate (#219). An LQR, which keeps no record of its command, holds the base
         //! of its next move too; the others read it from the record they keep for their integrators,
         //! filter or delay states, and keep the feedforward in it for the move (the integrators take a
@@ -1436,7 +1436,7 @@ TEST_SUITE("LQ limits") {
         static constexpr auto kLqgiRate = design::state_feedback(plant(), kTs, kFree, kNoise, kIntegral, kRate);
         static constexpr auto kLqgDistRate = design::state_feedback(plant(), kTs, kFree, kNoise, design::InputDisturbance{.walk = 1.0}, kRate);
         static_assert(std::is_same_v<decltype(LQR{kLqr}), LQR<LqShape{.nx = 2, .nu = 1}, double>>);          // without: the type it was
-        constexpr size_t kBoxes = 5;                                                                         // the box, the period and the move's box, for one input
+        constexpr size_t kBoxes = 4;                                                                         // the box and the move's box, for one input: the law has its period either way
         static_assert(sizeof(LQR{kLqrRate}) == sizeof(LQR{kLqr}) + ((kBoxes + 1) * sizeof(double)));         // and the base of the move
         static_assert(sizeof(LQI{kLqiRate}) == sizeof(LQI{kLqi}) + ((kBoxes + 1) * sizeof(double)));         // and the feedforward
         static_assert(sizeof(LQG{kLqgRate}) == sizeof(LQG{kLqg}) + ((kBoxes + 1) * sizeof(double)));         // and the feedforward

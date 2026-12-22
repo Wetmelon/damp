@@ -1342,12 +1342,13 @@ public:
     /**
      * @brief Installs another table of the same type, in any scalar, at the scheduling variable in
      *        force: its gains, with the limits and the law's memory kept. A law that is not `valid()`
-     *        starts as one built from the table.
+     *        starts as one built from the table, with its limits.
      *
      * Absent on `Law<kTable, T>`, whose table is constants of the type.
      *
      * @return false, nothing changed, for a failed table, one with two points the runtime's scalar
-     *         does not tell apart, or gains the live law refuses
+     *         does not tell apart, one for another `sample_time()` than a running law's, or gains the
+     *         live law refuses
      */
     template<typename D, typename U>
         requires(!Table::constant && !kSelects && damp::is_same_v<detail::design_in<D, T>, Design>)
@@ -1358,6 +1359,9 @@ public:
         if (!Live::valid()) {
             *this = Scheduled(res);
             return Live::valid();
+        }
+        if (detail::design_period<T>(res.designs[0]) != Live::sample_time()) {
+            return false; // the points agree in theirs (same_rest)
         }
         const Held before = table_.value();
         const T    p = p_;

@@ -43,6 +43,7 @@ enum class LqSlot : uint8_t {
     mpc_target,           ///< MPC's steady-state target (a regulator without a disturbance: x = 0, u = 0)
     held_outputs,         ///< MPC's map from the reference to the target's outputs (every output held: y_ref is the QP's reference; none for a regulator)
     held_measured,        ///< The measured disturbance a filter's next predict holds (no filter, or no MeasuredDisturbance)
+    law_period,           ///< StateFeedbackCore's period (a filter's model holds it, or the integrators' step)
     actuator_rate,        ///< A law's move limit (no ActuatorRateLimits): StateFeedbackCore's, the MPC's move box
     mpc_integers,         ///< MPCArtifacts::integer_inputs (no IntegerInputs)
     mpc_move_starts,      ///< MPCArtifacts::move_starts (no HoldSteps)
@@ -162,23 +163,6 @@ struct AppliedRecord {
 
 /** @brief The applied-input record of a law that keeps none (no filter or integrators to feed): an empty type. */
 struct NoAppliedRecord {};
-
-/**
- * @brief A move limit as an LQ law holds it: the ActuatorRateLimits' box, per second, its move over
- *        the period each tick moves over (MoveLimit), and that period. The tick bounds the move by
- *        the move box, formed where the rate or the period is set.
- */
-template<size_t N, typename T>
-struct RateLimit {
-    MoveLimit<N, T> limit{};      ///< The limits on the command's rate, in u's units per second, and on one tick's move at the period (default unbounded)
-    T               period{T{0}}; ///< [s] The law's T_s, the design's (a set_gains redesign's from then on)
-
-    /** @brief Unbounded, at no period. */
-    constexpr RateLimit() = default;
-
-    /** @brief The rate box @p rate per second over the period @p Ts [s]. */
-    constexpr RateLimit(const Bounds<N, T>& rate, T Ts) : limit(rate, Ts), period(Ts) {}
-};
 
 /**
  * @brief A reference point (@p x_ref, @p u_ref) on a law's model: x*, then u* in each of its NID

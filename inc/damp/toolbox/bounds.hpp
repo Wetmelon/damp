@@ -469,8 +469,7 @@ template<size_t N, typename T>
  *        and limits() reads it back, and the box of one tick's move at the law's period
  *
  * The move box is move_box(rate, T_s), formed where the rate or the period changes: at design, in
- * set_limits, and where a law's period changes (an LQ law's redesign through set_gains, a law
- * converted to another scalar). The fixed-rate tick compares with it and adds it, with no product
+ * set_limits, and where a law is converted to another scalar. The fixed-rate tick compares with it and adds it, with no product
  * and no guard; a tick over a measured period (PIDController::step(r, y, dt)) forms its own with
  * move_bound. Both boxes are held, so limits() returns the rate exactly as it was set: the move box
  * is two values per input more than the rate alone. The SISO laws hold one in detail::SisoCommand,
@@ -530,11 +529,11 @@ private:
 public:
     /** @brief Its members, public, in declaration order: what law_crc walks in place of the class, whose members it cannot bind. */
     struct Values {
-        size_t                state{none}; ///< The state asked for
-        Bounds<C, T>          lim{};       ///< The caps' box
-        Flags                 outer{};     ///< Per cap, one flag per term it owns
-        bool                  usable{};    ///< The lists were read whole
-        decltype(DemandTerms::parent_) parent{}; ///< Per cap, the cap around it
+        size_t                         state{none}; ///< The state asked for
+        Bounds<C, T>                   lim{};       ///< The caps' box
+        Flags                          outer{};     ///< Per cap, one flag per term it owns
+        bool                           usable{};    ///< The lists were read whole
+        decltype(DemandTerms::parent_) parent{};    ///< Per cap, the cap around it
     };
 
     // ---- constructors -------------------------------------------------------------------
