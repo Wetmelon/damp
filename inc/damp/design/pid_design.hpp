@@ -141,11 +141,17 @@ struct Standard {
  * @struct SIMC
  * @brief Tunes a PID on an FOPDT model by Skogestad's internal-model rule, Kp = τ/(K(τc + L)) and Tᵢ = min(τ, 4(τc + L)), with the hold's half period in L.
  *
- * It has one tuning number, the closed-loop time constant @f$\tau_c@f$. @f$\tau_c = L@f$ is the
- * rule's own choice, tight control with good robustness, and a larger @f$\tau_c@f$ is slower and
- * more robust: 2 to 3 times L where the plant's gain or lag varies from unit to unit. The rule is a
- * continuous one, so the design adds to `L` the half period, Ts/2, by which a command held over `Ts`
- * lags one that is not. An `InputDelay` among the options adds to it too. The default mode is PI, and `PIDMode::P` drops the
+ * It has one tuning number, the closed-loop time constant @f$\tau_c@f$. Left out, `SIMC{}`, it is
+ * @f$\tau_c = L@f$, Skogestad's own choice, fast with good robustness: a gain margin of about 3 and a
+ * phase margin of about 60°, or 47° on a plant with a lag much longer than @f$8L@f$. A larger
+ * @f$\tau_c@f$ is slower and more robust: 2 to 3 times L where the plant's gain or lag varies from
+ * unit to unit. A smaller one is faster and less robust: `.tau_c = 0.0` has a gain margin of about 1.5.
+ *
+ * `L` is the loop's whole dead time here, as Skogestad counts it. The rule is a continuous one, so the
+ * design adds to the model's `L` the half period, Ts/2, by which a command held over `Ts` lags one that
+ * is not, and an `InputDelay` and a `MeasurementFilter` among the options add theirs. On a model with
+ * no dead time of its own that sum may be Ts/2 alone, and @f$\tau_c@f$ left out then asks for the fastest
+ * loop the period allows: give a `.tau_c` there. The default mode is PI, and `PIDMode::P` drops the
  * integral. `PIDMode::PD` and `PIDMode::PID` add a derivative gain @f$K_d = K_p L / 2@f$, which is
  * a dead-time heuristic and not part of SIMC.
  *
@@ -157,8 +163,9 @@ struct Standard {
 template<typename T = double>
 struct SIMC {
     using option_kind = kind::Rule; ///< A rule: the argument after the model and Ts, never a trailing option
-    T       tau_c{};                ///< Closed-loop time constant τc [s], with τc + L > 0
-    PIDMode mode{PIDMode::PI};      ///< Controller mode: P, PI (default), PD, or PID
+    // Left out, it keeps this mark, which detail::end_left_out reads: 0 is a τc a user may ask for.
+    T       tau_c{-damp::numeric_limits<T>::max()}; ///< Closed-loop time constant τc [s], with τc + L > 0; left out, L, the loop's whole dead time
+    PIDMode mode{PIDMode::PI};                      ///< Controller mode: P, PI (default), PD, or PID
 };
 
 /**
@@ -738,10 +745,17 @@ template<typename T>
     return (damp::finite_non_negative(L) && damp::finite_positive(Ts)) ? L + (Ts / T{2}) : L;
 }
 
-/** @brief SIMC on an FOPDT. */
+/** @brief The closed-loop time constant of @p rule: its τc, or the dead time @p L where it is left out. */
+template<typename T, typename U>
+[[nodiscard]] constexpr T simc_time_constant(const SIMC<U>& rule, T L) {
+    return end_left_out(rule.tau_c, -damp::numeric_limits<U>::max()) ? L : static_cast<T>(rule.tau_c);
+}
+
+/** @brief SIMC on an FOPDT: τc left out is the dead time the rule tunes on, the hold's half period in it. */
 template<typename T, typename U>
 [[nodiscard]] constexpr PIDTuning<T> tune(const FOPDT<T>& m, const SIMC<U>& rule, T Ts, const PIDOptions<T>& /*o*/) {
-    return simc_gains(m.K, held_dead_time<T>(m.L, Ts), m.tau, static_cast<T>(rule.tau_c), rule.mode);
+    const T L = held_dead_time<T>(m.L, Ts);
+    return simc_gains(m.K, L, m.tau, simc_time_constant(rule, L), rule.mode);
 }
 
 /** @brief AMIGO on an FOPDT. */
@@ -1054,7 +1068,8 @@ template<PlantModel P, typename Design, typename... Opts>
  * options do not compile.
  *
  * This overload tunes an `FOPDT`, @f$K e^{-L s} / (\tau s + 1)@f$, the model a step test fits. The
- * rule is `SIMC`, from the closed-loop time constant @f$\tau_c@f$, or `AMIGO`, which gives a PI.
+ * rule is `SIMC`, from the closed-loop time constant @f$\tau_c@f$, the loop's dead time where you leave it
+ * out, or `AMIGO`, which gives a PI.
  *
  * @code
  * constexpr double kTs = 0.5;
@@ -1139,8 +1154,10 @@ template<PlantModel P, typename Design, typename... Opts>
  * @f[
  *   K_p = \frac{\tau}{K(\tau_c + L)},\qquad T_i = \min\big(\tau,\, 4(\tau_c + L)\big) .
  * @f]
- * @f$\tau_c = L@f$ is the rule's own choice, tight control with good robustness. A larger
- * @f$\tau_c@f$ is slower and more robust. The derivative of its PD or PID, @f$K_d = K_p L / 2@f$, is a
+ * @f$L@f$ is the loop's whole dead time: the model's, the hold's half period, an `InputDelay`'s, and a
+ * `MeasurementFilter`'s. @f$\tau_c@f$ left out is that @f$L@f$, Skogestad's own choice (§3.4), so
+ * @f$K_p = \tau / (2 K L)@f$ and @f$T_i = \min(\tau, 8L)@f$. A larger @f$\tau_c@f$ is slower and more robust.
+ * The derivative of its PD or PID, @f$K_d = K_p L / 2@f$, is a
  * dead-time heuristic and not part of SIMC. AMIGO is the PI that Åström and Hägglund fitted to designs
  * which maximize the integral gain under a robustness constraint, @f$M_s \approx 1.4@f$:
  * @f[

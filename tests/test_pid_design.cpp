@@ -132,6 +132,64 @@ TEST_SUITE("PID Design - SIMC") {
         CHECK(design::pid(design::FOPDT{.K = -1.0, .L = 0.5, .tau = 2.0}, kTs, design::SIMC{.tau_c = 1.0}).gains.Kp < 0.0);                             // reverse-acting
     }
 
+    TEST_CASE_TEMPLATE("SIMC's τc left out is the dead time the rule tunes on, and 0 is 0", T, float, double) {
+        constexpr T    Ts = static_cast<T>(0.01);
+        constexpr auto same = [](const auto& a, const auto& b) { return a.success && b.success && a.gains.Kp == b.gains.Kp && a.gains.Ki == b.gains.Ki && a.gains.Kd == b.gains.Kd; };
+        // Constant-evaluated, so bit for bit: the model's L with the hold's half period, and an InputDelay's too.
+        constexpr design::FOPDT model{.K = T{2}, .L = static_cast<T>(0.5), .tau = T{3}};
+        constexpr T             L = model.L + (Ts / T{2});
+        static_assert(same(design::pid(model, Ts, design::SIMC{}), design::pid(model, Ts, design::SIMC{.tau_c = L})));
+        static_assert(same(design::pid(model, Ts, design::SIMC{.mode = PIDMode::PID}), design::pid(model, Ts, design::SIMC<T>{.tau_c = L, .mode = PIDMode::PID})));
+        constexpr T                        theta = static_cast<T>(0.03);
+        constexpr design::InputDelay<3, T> wait{theta};
+        static_assert(same(design::pid(model, Ts, design::SIMC{}, wait), design::pid(model, Ts, design::SIMC{.tau_c = (model.L + theta) + (Ts / T{2})}, wait)));
+        // The rule's scalar need not be the model's: left out in one is left out in the other.
+        static_assert(same(design::pid(model, Ts, design::SIMC<float>{}), design::pid(model, Ts, design::SIMC<double>{})));
+        // 0 is a τc: the rule at its most aggressive, Kp = τ/(K·L), twice the default's gain.
+        const auto fast = design::pid(model, Ts, design::SIMC{.tau_c = T{0}});
+        CHECK(fast.gains.Kp == doctest::Approx(model.tau / (model.K * L)));
+        CHECK(design::pid(model, Ts, design::SIMC{}).gains.Kp == doctest::Approx(fast.gains.Kp / T{2}));
+    }
+
+    TEST_CASE_TEMPLATE("SIMC with τc left out has the margins of Skogestad's Table 2", T, float, double) {
+        // (2003), §4: a gain margin of 3.14, a phase margin of 61.4°, and Ms = 1.59 where Tᵢ = τ (τ ≤ 8L), which go to 2.96, 46.9°, and 1.70
+        // on an integrator, whatever the L. Ts = L/100, so the sampled law is near his continuous one.
+        const auto check = [](T tau, double gm, double pm, double Ms) {
+            const design::FOPDT model{.K = T{2}, .L = T{1}, .tau = tau};
+            const T             Ts = static_cast<T>(0.01);
+            const auto          m = design::loop_margins(model, design::pid(model, Ts, design::SIMC{}));
+            REQUIRE(m.success);
+            CHECK(std::pow(10.0, static_cast<double>(m.gain_margin_db) / 20.0) == doctest::Approx(gm).epsilon(0.01));
+            CHECK(static_cast<double>(m.phase_margin) == doctest::Approx(pm).epsilon(0.01));
+            CHECK(static_cast<double>(m.Ms) == doctest::Approx(Ms).epsilon(0.01));
+        };
+        check(T{3}, 3.14, 61.4, 1.59);
+        check(T{8}, 3.14, 61.4, 1.59);
+        check(T{1000}, 2.96, 46.9, 1.70);
+    }
+
+    TEST_CASE_TEMPLATE("SIMC with τc left out on a model with no dead time: the hold's half period, or refused", T, float, double) {
+        const design::FOPDT model{.K = T{2}, .L = T{0}, .tau = T{3}};
+        const T             Ts = static_cast<T>(0.05);
+        const auto          res = design::pid(model, Ts, design::SIMC{});
+        REQUIRE(res.success);
+        CHECK(res.gains.Kp == doctest::Approx(model.tau / (model.K * Ts))); // τc + L = Ts/2 + Ts/2
+        CHECK(design::loop_margins(model, res).success);                    // the loop is stable
+        // With no period either there is nothing to tune on: refused, with zero gains.
+        const auto none = design::pid(model, T{0}, design::SIMC{});
+        CHECK(none.status == DesignStatus::invalid_sample_time);
+        CHECK(none.gains.Kp == T{0});
+        const auto rule = design::detail::simc_gains(model.K, T{0}, model.tau, T{0}, PIDMode::PI);
+        CHECK(rule.status == DesignStatus::invalid_parameter);
+        CHECK(rule.gains.Kp == T{0});
+        // A period so short that the gain overflows.
+        CHECK(design::pid(model, damp::numeric_limits<T>::min(), design::SIMC{}).status == DesignStatus::invalid_parameter);
+        // A τc that is not a number is given, not left out, and an L out of its domain is refused as with a τc.
+        CHECK(design::pid(design::FOPDT{.K = T{2}, .L = T{1}, .tau = T{3}}, Ts, design::SIMC{.tau_c = runtime_nan<T>()}).status == DesignStatus::invalid_parameter);
+        CHECK(design::pid(design::FOPDT{.K = T{2}, .L = T{-1}, .tau = T{3}}, Ts, design::SIMC{}).status == DesignStatus::invalid_parameter);
+        CHECK(design::pid(design::FOPDT{.K = T{2}, .L = runtime_nan<T>(), .tau = T{3}}, Ts, design::SIMC{}).status == DesignStatus::invalid_parameter);
+    }
+
     TEST_CASE("a SIMC design deploys at run time") {
         auto          result = design::pid(design::FOPDT{.K = 1.0, .L = 0.5, .tau = 2.0}, kTs, design::SIMC{.tau_c = 1.0});
         PIDController controller(result);

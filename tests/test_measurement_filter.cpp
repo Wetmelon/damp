@@ -156,6 +156,9 @@ TEST_SUITE("Measurement filter") {
         // Beside an InputDelay, both add; a filter designed in another scalar converts.
         same(simc(1.0, 0.02, MeasurementFilter{kRc}, design::InputDelay<2>{1.5 * kTs}), simc(1.0, 0.02 + rc + (1.5 * kTs)));
         CHECK(simc(1.0, 0.02, MeasurementFilter{design::lowpass<1>({.cutoff = 5.0f}, 1e-3f)}).gains.Kp == doctest::Approx(simc(1.0, 0.02 + lowpass_delay(5.0, kTs)).gains.Kp).epsilon(1e-4));
+        // SIMC's τc left out is the whole dead time, the filter's in it.
+        const design::FOPDT dead{.K = 1.0, .L = 0.02, .tau = 0.5};
+        same(design::pid(dead, kTs, design::SIMC{}, MeasurementFilter{kRc}), design::pid(dead, kTs, design::SIMC{.tau_c = 0.02 + rc + (0.5 * kTs)}, MeasurementFilter{kRc}));
         // AMIGO takes it as one too.
         const design::FOPDT lag{.K = 1.0, .L = 0.0, .tau = 0.5};
         same(design::pid(lag, kTs, design::AMIGO{}, MeasurementFilter{kRc}), design::pid(design::FOPDT{.K = 1.0, .L = rc, .tau = 0.5}, kTs, design::AMIGO{}));

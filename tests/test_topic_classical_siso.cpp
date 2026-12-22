@@ -33,12 +33,12 @@ struct StepLog {
 // The law, made at start-up from the log. The fit gives K, L, and τ, and the point the test started
 // from: 20 % and the temperature the oven rested at. Designed about that point, the PI reads the
 // temperature and returns the power as they are, absolute, and at the point it commands 20 %.
-// SIMC's τc = L is its tight setting, and the power is clamped to 0–100 %. A fit that failed has
+// SIMC{} is the rule's tight setting, τc = L, and the power is clamped to 0–100 %. A fit that failed has
 // K = 0, which the design refuses: the law is then not valid(), and returns 0, the heater off.
 PIController<float, Holds::point> oven_law(const StepLog& log) { // a PI about the step test's point
     const auto fit = design::fit_fopdt(log.t, log.u, log.y);
     return design::pid(
-        fit.model, kTs, design::SIMC{.tau_c = fit.model.L}, design::ActuatorLimits{.lower = {0.0f}, .upper = {100.0f}},
+        fit.model, kTs, design::SIMC{}, design::ActuatorLimits{.lower = {0.0f}, .upper = {100.0f}},
         fit.point
     );
 }
@@ -145,7 +145,7 @@ TEST_CASE("Topic example: classical SISO") {
     CHECK(held.last == doctest::Approx(70.0).epsilon(1e-4));
 
     // The same PI without its limits, clamped after it where it cannot see the clamp: it winds up.
-    PIController unclamped{design::pid(fit.model, kTs, design::SIMC{.tau_c = fit.model.L}, fit.point)};
+    PIController unclamped{design::pid(fit.model, kTs, design::SIMC{}, fit.point)};
     const Run    wound = run(unclamped);
     CHECK(wound.flat_out > 3 * held.flat_out);
     CHECK(wound.peak > 76.0); // 7 °C over

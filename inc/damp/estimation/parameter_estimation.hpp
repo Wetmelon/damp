@@ -117,7 +117,8 @@ using first_order_plant_estimator_options = rls_options;
  * `valid()` is true and `confidence()` is above your threshold. `model()` gives both as the
  * `FOPDT` that `design::pid` tunes on. The estimate has no dead time, so `L` is 0: tune with
  * `design::SIMC` and a closed-loop time constant `.tau_c` you choose, and give the loop's delay as
- * an `InputDelay`. Where the plant has a dead time you know, of a whole number of samples, the fit
+ * an `InputDelay`. Left out, `.tau_c` is that delay and the hold's half period, Ts/2, which is very
+ * fast where there is no delay. Where the plant has a dead time you know, of a whole number of samples, the fit
  * needs the input as the plant feels it: `estimator.update(y, line.step(u))`, with `line` a `Delay`
  * of that dead time, and the same `InputDelay` in the design. For a dead time you do not know, use a
  * biased relay test with `AMIGO`, or `design::fit_fopdt` on a recorded step.
@@ -331,8 +332,8 @@ public:
     /**
      * @brief Returns the plant as the model design::pid tunes on, `FOPDT{.K, .L = 0, .tau}`; K = 0 when not valid(), which design::pid refuses.
      *
-     * The estimate has no dead time, so `L` is 0: give `design::SIMC` a `.tau_c`, and the loop's delay as
-     * an `InputDelay`. Check confidence() before you tune on it.
+     * The estimate has no dead time, so `L` is 0: give `design::SIMC` a `.tau_c`, which left out counts
+     * only the loop's delay and the hold's half period, and the loop's delay as an `InputDelay`. Check confidence() before you tune on it.
      *
      * @code
      * if (estimator.valid() && estimator.confidence() > 0.9f) {

@@ -50,9 +50,8 @@ float test_tick(float y) {
 // started from, within the heater's range
 bool tune() {
     const auto                   fit = design::fit_fopdt(t_rec, u_rec, y_rec);
-    const design::SIMC           rule{.tau_c = fit.model.L};
     const design::ActuatorLimits heater{.lower = {0.0F}, .upper = {100.0F}};
-    return fit && pid.set_gains(design::pid(fit.model, static_cast<float>(kTs), rule, heater, fit.point));
+    return fit && pid.set_gains(design::pid(fit.model, static_cast<float>(kTs), design::SIMC{}, heater, fit.point));
 }
 
 // Then each tick: the PI on the heater
