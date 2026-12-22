@@ -100,7 +100,9 @@ end
 local plot_outputs = {
     encoder_velocity_sil = {
         'plots/estimation/encoder_velocity_absolute.html',
+        'plots/estimation/encoder_velocity_absolute_reversal.html',
         'plots/estimation/encoder_velocity_hall.html',
+        'plots/estimation/encoder_velocity_hall_reversal.html',
     },
     eskf_sil = {'plots/estimation/eskf_3d.html'},
     ins_navigator_sil = {'plots/estimation/ins_navigator_3d.html'},

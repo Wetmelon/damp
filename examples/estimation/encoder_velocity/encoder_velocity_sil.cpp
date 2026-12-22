@@ -18,17 +18,18 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "damp/control.hpp"
 #include "damp/simulation/plot_plotly.hpp"
+#include "damp/simulation/recorder.hpp"
+#include "damp/simulation/simulate.hpp"
+#include "damp/simulation/sweep.hpp"
 #include "encoder_velocity_estimator.hpp"
 #include "fmt/base.h"
 #include "fmt/core.h"
 #include "fmt/format.h"
-#include "plotlypp/figure.hpp"
-#include "plotlypp/layout/layout.hpp"
-#include "plotlypp/traces/scatter.hpp"
 
 using namespace damp;
 using namespace damp::examples_encoder_velocity;
@@ -46,8 +47,8 @@ struct Scenario {
     double                               freq;          // motion frequency [Hz]
     double                               lpf_tau;       // the low-pass's time constant [s]
     double                               band_over_lag; // the band on the tracker's rms speed error, over its lag
-    double                               zoom_half_s;   // half-width of the position-zoom panel [s]
-    const char*                          plot_file;
+    double                               zoom_half_s;   // half-width of the figure about a reversal [s]
+    const char*                          plot_name;     // the figures' names, <name>.html and <name>_reversal.html
 };
 
 struct Errors {
@@ -55,13 +56,26 @@ struct Errors {
     double reversal = 0.0; // the same near the reversals
 };
 
-std::vector<double> decimate(const std::vector<double>& v, std::size_t d) {
-    std::vector<double> out;
-    for (std::size_t i = 0; i < v.size(); i += d) {
-        out.push_back(v[i]);
+// An estimator's trace for the figures: x its position [turns], y its speed [turns/s], and its speed error recorded
+struct Trace {
+    sim::SimulationResult<1, 1, 1> run{};
+    sim::Recorder                  record{};
+
+    void sample(double t, double position, double speed) {
+        run.t.push_back(t);
+        run.x.push_back(ColVec{position});
+        run.y.push_back(ColVec{speed});
     }
-    return out;
-}
+    void sample(double t, double position, double speed, double true_speed) {
+        sample(t, position, speed);
+        record.at(t);
+        record("speed error [turns/s]", speed - true_speed);
+    }
+    [[nodiscard]] sim::Case<sim::SimulationResult<1, 1, 1>> named(const char* name) {
+        run.signals = record.take();
+        return {name, damp::move(run)};
+    }
+};
 
 bool run_scenario(const Scenario& s) {
     const double w = two_pi * s.freq;
@@ -83,11 +97,15 @@ bool run_scenario(const Scenario& s) {
     ExactDifferentiator levant{design::exact_differentiator({.second_derivative = static_cast<float>(2.0 * s.amplitude * w * w * cpr)}, Ts)};
     int64_t             count_prev = counts(0.0);
 
-    std::vector<double> ts, p_true, p_enc, p_trk, p_lev;
-    std::vector<double> v_true, v_lpf, v_trk, v_lev, e_lpf, e_trk, e_lev;
-    Errors              fd_err, lpf_err, trk_err, lev_err;
-    std::size_t         n = 0;
-    std::size_t         n_rev = 0;
+    // The figures: the whole run, about 2500 samples of it, and every tick about the first reversal
+    const double           t_rev = 1.0 / (4.0 * s.freq);
+    const plot::TimeWindow reversal_window{.start = t_rev - s.zoom_half_s, .end = t_rev + s.zoom_half_s};
+    const auto             stride = 1 + (steps / 2500);
+    Trace                  shaft, lpf_trace, trk_trace, lev_trace;
+
+    Errors      fd_err, lpf_err, trk_err, lev_err;
+    std::size_t n = 0;
+    std::size_t n_rev = 0;
 
     const auto add = [](Errors& e, double err, bool reversal) {
         e.sum += err * err;
@@ -111,18 +129,12 @@ bool run_scenario(const Scenario& s) {
         const double tv = static_cast<double>(tracker.speed()) / cpr;
         count_prev = count;
 
-        ts.push_back(t);
-        p_true.push_back(true_pos(t));
-        p_enc.push_back(static_cast<double>(count) / cpr);
-        p_trk.push_back(static_cast<double>(tracker.position().value()) / cpr);
-        p_lev.push_back(static_cast<double>(levant.value()) / cpr);
-        v_true.push_back(vt);
-        v_lpf.push_back(lp);
-        v_trk.push_back(tv);
-        v_lev.push_back(lv);
-        e_lpf.push_back(lp - vt);
-        e_trk.push_back(tv - vt);
-        e_lev.push_back(lv - vt);
+        if (k % stride == 0 || (t >= reversal_window.start && t <= reversal_window.end)) {
+            shaft.sample(t, true_pos(t), vt);
+            lpf_trace.sample(t, static_cast<double>(count) / cpr, lp, vt);
+            trk_trace.sample(t, static_cast<double>(tracker.position().value()) / cpr, tv, vt);
+            lev_trace.sample(t, static_cast<double>(levant.value()) / cpr, lv, vt);
+        }
 
         if (k >= settle) {
             const bool reversal = damp::abs(vt) < 0.15 * s.amplitude * w;
@@ -153,67 +165,14 @@ bool run_scenario(const Scenario& s) {
     const double lag_rms = damp::hypot(1.0 - h_re, h_im) * s.amplitude * w / damp::sqrt(2.0);
     fmt::print("  The tracker's lag alone (its design's ω_n²/(s + ω_n)² at {:.2f} Hz): {:.4f} turns/s rms\n", s.freq, lag_rms);
 
-    using namespace plotlypp;
-    const auto rev_idx = static_cast<std::ptrdiff_t>((1.0 / (4.0 * s.freq)) / kTs);
-    const auto half = static_cast<std::ptrdiff_t>(s.zoom_half_s / kTs);
-    const auto slice = [&](const std::vector<double>& v) { return std::vector<double>(v.begin() + (rev_idx - half), v.begin() + (rev_idx + half)); };
-    const auto tz = slice(ts);
-    const auto D = 1 + (steps / 2500);
-    const auto td = decimate(ts, D);
-
-    Figure fig;
-    fig.addTrace(Scatter().x(tz).y(slice(p_true)).mode({Scatter::Mode::Lines}).name("true position").legend("legend").line([](auto& ln) {
-        ln.color(plot::panel_color(0));
-    }));
-    fig.addTrace(Scatter().x(tz).y(slice(p_enc)).mode({Scatter::Mode::Lines}).name("encoder (counts)").legend("legend").line([](auto& ln) {
-        ln.color(plot::panel_color(1)).shape(Scatter::Line::Shape::Hv);
-    }));
-    fig.addTrace(Scatter().x(tz).y(slice(p_trk)).mode({Scatter::Mode::Lines}).name("EncoderTracker position()").legend("legend").line([](auto& ln) {
-        ln.color(plot::panel_color(2));
-    }));
-    fig.addTrace(Scatter().x(tz).y(slice(p_lev)).mode({Scatter::Mode::Lines}).name("Levant value()").legend("legend").line([](auto& ln) {
-        ln.color(plot::panel_color(3));
-    }));
-
-    fig.addTrace(Scatter().x(td).y(decimate(v_true, D)).mode({Scatter::Mode::Lines}).name("true speed").xaxis("x2").yaxis("y2").legend("legend2").line([](auto& ln) {
-        ln.color(plot::panel_color(0)).dash("dash");
-    }));
-    fig.addTrace(Scatter().x(td).y(decimate(v_lpf, D)).mode({Scatter::Mode::Lines}).name("low-passed difference").xaxis("x2").yaxis("y2").legend("legend2").line([](auto& ln) {
-        ln.color(plot::panel_color(1));
-    }));
-    fig.addTrace(Scatter().x(td).y(decimate(v_trk, D)).mode({Scatter::Mode::Lines}).name("EncoderTracker").xaxis("x2").yaxis("y2").legend("legend2").line([](auto& ln) {
-        ln.color(plot::panel_color(2));
-    }));
-    fig.addTrace(Scatter().x(td).y(decimate(v_lev, D)).mode({Scatter::Mode::Lines}).name("Levant").xaxis("x2").yaxis("y2").legend("legend2").line([](auto& ln) {
-        ln.color(plot::panel_color(3));
-    }));
-
-    fig.addTrace(Scatter().x(td).y(decimate(e_lpf, D)).mode({Scatter::Mode::Lines}).name("low-passed err").xaxis("x3").yaxis("y3").legend("legend3").line([](auto& ln) {
-        ln.color(plot::panel_color(0));
-    }));
-    fig.addTrace(Scatter().x(td).y(decimate(e_trk, D)).mode({Scatter::Mode::Lines}).name("EncoderTracker err").xaxis("x3").yaxis("y3").legend("legend3").line([](auto& ln) {
-        ln.color(plot::panel_color(1));
-    }));
-    fig.addTrace(Scatter().x(td).y(decimate(e_lev, D)).mode({Scatter::Mode::Lines}).name("Levant err").xaxis("x3").yaxis("y3").legend("legend3").line([](auto& ln) {
-        ln.color(plot::panel_color(2));
-    }));
-
-    const auto xd = plot::panel_x_domain();
-    auto       layout = Layout()
-                            .title([&](auto& t) { t.text(fmt::format("Encoder Velocity Estimation — {}", s.label)); })
-                            .xaxis(Layout::Xaxis().domain(xd).title([](auto& t) { t.text("Time (s) — zoom on a reversal"); }).anchor("y"))
-                            .yaxis(Layout::Yaxis().title([](auto& t) { t.text("Position (turns)"); }).domain({0.70, 1.0}))
-                            .xaxis(2, Layout::Xaxis().domain(xd).showticklabels(false).anchor("y2"))
-                            .yaxis(2, Layout::Yaxis().title([](auto& t) { t.text("Speed (turns/s)"); }).domain({0.37, 0.63}))
-                            .xaxis(3, Layout::Xaxis().domain(xd).matches("x2").title([](auto& t) { t.text("Time (s)"); }).anchor("y3"))
-                            .yaxis(3, Layout::Yaxis().title([](auto& t) { t.text("Speed error (turns/s)"); }).domain({0.0, 0.30}))
-                            .legend(plot::panel_legend(1.0))
-                            .legend(2, plot::panel_legend(0.63))
-                            .legend(3, plot::panel_legend(0.30))
-                            .height(1100);
-    fig.setLayout(damp::move(layout));
-    plot::write_html(fig, s.plot_file);
-    fmt::print("  Plot written to {}\n", s.plot_file);
+    const std::vector        runs{shaft.named("shaft"), lpf_trace.named("counts, low-passed difference"), trk_trace.named("EncoderTracker"), lev_trace.named("Levant")};
+    plot::SimulationPlotOpts opts{.names = {.x = {"position [turns]"}, .y = {"speed [turns/s]"}}, .events = {{.t = t_rev, .label = "reversal"}}};
+    const std::string        title = fmt::format("Encoder Velocity Estimation — {}", s.label);
+    plot::write_html(plot::plot_simulation(runs, title, opts), fmt::format("{}.html", s.plot_name));
+    opts.window = reversal_window;
+    opts.time_unit = plot::TimeUnit::Milliseconds;
+    plot::write_html(plot::plot_simulation(runs, title + ", about a reversal", opts), fmt::format("{}_reversal.html", s.plot_name));
+    fmt::print("  Plot written to {}.html\n", s.plot_name);
 
     // The bands (encoder_velocity_derivation.md, "What the SIL checks"): the tracker keeps the
     // speed error its design promises, the lag, within the share the counts' quantization adds
@@ -247,7 +206,7 @@ int main() {
 
     // The absolute encoder's counts are 0.02° apart, so its tracker's error is its lag; the hall
     // sensors' are 8.6° apart, and their quantization adds to it
-    const bool fine = run_scenario({"14-bit absolute, tracker at 1000 rad/s", kTracker, kCountsPerTurn, 0.25, 1.0, 3.0e-3, 1.25, 0.02, "plots/estimation/encoder_velocity_absolute.html"});
-    const bool hall = run_scenario({"6-state hall, 7 pole pairs (42 counts/turn), tracker at 100 rad/s", kHallTracker, kHallCountsPerTurn, 1.0, 0.5, 8.0e-3, 2.0, 0.15, "plots/estimation/encoder_velocity_hall.html"});
+    const bool fine = run_scenario({"14-bit absolute, tracker at 1000 rad/s", kTracker, kCountsPerTurn, 0.25, 1.0, 3.0e-3, 1.25, 0.02, "plots/estimation/encoder_velocity_absolute"});
+    const bool hall = run_scenario({"6-state hall, 7 pole pairs (42 counts/turn), tracker at 100 rad/s", kHallTracker, kHallCountsPerTurn, 1.0, 0.5, 8.0e-3, 2.0, 0.15, "plots/estimation/encoder_velocity_hall"});
     return (fine && hall) ? 0 : 1;
 }

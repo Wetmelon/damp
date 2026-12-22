@@ -71,6 +71,7 @@ and [known limitations](docs/known_limitations.md)).
 - `ExtendedKalmanFilter::step` and `UnscentedKalmanFilter::step` take an `InnovationGate` as their last argument (#540).
 - `LateReadings filter{ekf, Lookback<N>{}, h1, h2}` runs an `ExtendedKalmanFilter` or an `UnscentedKalmanFilter` whose readings may arrive late: `update_late(h, y, R, predicts_ago)` applies one at the time it was taken, up to N predicts back, and gives the estimate the filter would have had with every reading on time (#534).
 - `DelayedInsNavigator nav{InsNavigator{kDesign}, Lookback<10>{}, 0.02F}` applies a GNSS fix that arrives late at its epoch: each update takes the reading's age in seconds, `state()` stays the state now, and no tick runs the lookback again (#636).
+- `plot::plot_simulation` marks events with labelled lines across its rows, draws a time window of the runs, labels time in milliseconds, and leaves out a row the runs hold nothing for (#484).
 
 ### Changed
 

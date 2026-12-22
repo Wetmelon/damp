@@ -154,7 +154,9 @@ Levant's differentiator gets there model-free, with no bandwidth to tune, just a
 | Plot | Scenario |
 | ---- | -------- |
 | `plots/estimation/encoder_velocity_absolute.html` | 14-bit absolute |
+| `plots/estimation/encoder_velocity_absolute_reversal.html` | The same, the 40 ms about a reversal |
 | `plots/estimation/encoder_velocity_hall.html` | 42 counts a turn, hall |
+| `plots/estimation/encoder_velocity_hall_reversal.html` | The same, the 300 ms about a reversal |
 
 ---
 
