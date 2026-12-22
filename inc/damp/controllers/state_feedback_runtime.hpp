@@ -325,7 +325,7 @@ struct StateFeedback
      * @brief Moves the operating point to @p op, the plant's, from the next tick on, and keeps the gain, the absolute limits, and the memory.
      *
      * An `ADRC` takes the loop's `.u`, 0 when left out, and its `.y`: its states are the output and its
-     * derivatives, at rest at the point, so the plant's `.x` is not read. Refused (false, nothing changed) for an entry that is not finite.
+     * derivatives, at rest at the point, so the plant's `.x` moves nothing. Refused (false, nothing changed) for an entry that is not finite, an unused `.x`'s too.
      *
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
@@ -335,7 +335,7 @@ struct StateFeedback
     [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
         if constexpr (S.family == LqFamily::adrc) {
             static_assert(detail::loop_point_fits<GU, GY>, "An ADRC's point is the loop's input and output: .u one entry, or none for 0, and .y one.");
-            return Core::set_operating_point(detail::chain_point<S.nx>(op));
+            return detail::point_finite(op) && Core::set_operating_point(detail::chain_point<S.nx>(op)); // the plant's whole point, .x too, as every SISO law's
         } else {
             return Core::set_operating_point(op);
         }

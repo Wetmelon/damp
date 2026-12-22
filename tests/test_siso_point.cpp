@@ -167,6 +167,7 @@ void check_moved(LawType law, const Result& redesign) {
 
     CHECK_FALSE(law.set_operating_point(design::OperatingPoint{.x = {}, .u = {runtime_nan<float>()}, .y = {1.0f}}));
     CHECK_FALSE(law.set_operating_point(design::OperatingPoint{.x = {}, .u = {1.0f}, .y = {runtime_nan<float>()}}));
+    CHECK_FALSE(law.set_operating_point(design::OperatingPoint{.x = {runtime_nan<float>()}, .u = {1.0f}, .y = {1.0f}})); // the plant's x too, though no law here holds it (#724)
     CHECK(law.operating_point().u(0) == kOpF);
 
     CHECK(law.set_operating_point(design::OperatingPoint{.x = {9.0f}, .u = {kOpF - 2.0f}, .y = {kOpF + 16.0f}})); // the plant's: its x is not the law's
