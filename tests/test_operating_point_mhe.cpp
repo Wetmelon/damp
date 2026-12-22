@@ -143,8 +143,8 @@ TEST_SUITE("Operating point: MHE") {
             about.reset();
             hand.reset();
             CHECK(within_ulps(about.state(), hand.state() + kPoint.x, 1.0, 1.0)); // the point, the deviation window's 0
-            about.reset(ColVec{0.6, 0.1});
-            hand.reset(ColVec{0.1, 0.1});
+            REQUIRE(about.reset(ColVec{0.6, 0.1}));
+            REQUIRE(hand.reset(ColVec{0.1, 0.1}));
             check_mhe<double>(about, hand);
         }
         {
@@ -167,8 +167,8 @@ TEST_SUITE("Operating point: MHE") {
         // Both points are steady states of the model, so the two estimators are one on the same absolute data, whatever
         // the data: the readings, the inputs (the delay states with them), the arrival prior and the floor all move.
         const auto check_moved = [](auto moved, auto there, const auto& x0, int at) {
-            moved.reset(x0); // the same prior, absolute
-            there.reset(x0);
+            REQUIRE(moved.reset(x0)); // the same prior, absolute
+            REQUIRE(there.reset(x0));
             for (int k = 0; k < 60; ++k) {
                 if (k == at) {
                     REQUIRE(moved.set_operating_point(kHeldMoved));
@@ -214,8 +214,8 @@ TEST_SUITE("Operating point: MHE") {
                 ColVec<4, T> x0_hand = hand.state();
                 x0(0) = handed_over(p.x(0) + static_cast<T>(0.125));
                 x0_hand(0) = handed_over(x0(0) - p.x(0));
-                about.reset(x0);
-                hand.reset(x0_hand);
+                REQUIRE(about.reset(x0));
+                REQUIRE(hand.reset(x0_hand));
             }
             ColVec<2, T> dx{static_cast<T>(0.1), static_cast<T>(-0.4)}; // heading for the floor
             for (int k = 0; k < 200; ++k) {

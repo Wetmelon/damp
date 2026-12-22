@@ -80,6 +80,7 @@ and [known limitations](docs/known_limitations.md)).
 - A `constexpr` PID on an `FOPDT` with a `Require` takes about half the compile-time operations, so one with a `MeasurementFilter` too fits g++'s default `-fconstexpr-ops-limit` (#577).
 - A call without its `Ts`, its horizons, or its window, an EKF's or a UKF's `.Q` that doesn't fit its model, and a `Cascade` of laws at unmatched periods are refused with what to write, in place of `no matching function` or a bare status (#592).
 - A `Require` on `design::smith_predictor` costs the same whatever its delay: a `constexpr` one with 20 delay states fits g++'s default `-fconstexpr-ops-limit`, and one designed on a Cortex-M4F takes about half the flash (#646).
+- **Breaking:** `MHE::reset(x0)` is `[[nodiscard]] bool`, false with nothing changed for a state that is not finite, as `reset(x0, P0)` now is for that state or a P0 that is not symmetric, and `MHELimits` has `valid()` (#589, #591).
 - An MHE with active limits ticks in about a third of the time, a window of 10 with 6 active-set steps on the host, and an MPC with active limits a little faster: the active set holds the directions of the active limits alone (#500).
 - `design::solve_miqp` takes about half the time with 12 integers: it factors H once, and starts each relaxation from the active set of the one it was split from (#455, #486).
 

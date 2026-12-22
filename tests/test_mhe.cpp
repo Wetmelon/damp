@@ -131,7 +131,7 @@ TEST_CASE("example: tank-level estimator that cannot report a negative level") {
     const auto art = design::mhe<8>(tank, design::KalmanNoise{.Q = Q, .R = R}, limits);
     REQUIRE(art.success);
     MHE estimator{art};
-    estimator.reset(ColVec{0.5}); // prior for the first window
+    REQUIRE(estimator.reset(ColVec{0.5})); // prior for the first window
 
     // Reference: the equivalent (unconstrained) steady-state Kalman filter.
     StateSpace<1, 1, 1, double, 1, 1> tank_noise{};
@@ -299,7 +299,7 @@ TEST_CASE_TEMPLATE("An InitialEstimate starts an MHE, and reset() returns to it 
     const ColVec<1, T> start{static_cast<T>(0.5)};
     CHECK(a.state()(0) == start(0));
     CHECK(b.state()(0) == T{0}); // left out: 0, as before
-    b.reset(start);
+    REQUIRE(b.reset(start));
     const auto run = [&](size_t ticks) {
         for (size_t k = 0; k < ticks; ++k) {
             const T y = static_cast<T>((0.4 * damp::pow(0.9, static_cast<double>(k))) + noise(k));
@@ -318,7 +318,7 @@ TEST_CASE_TEMPLATE("An InitialEstimate starts an MHE, and reset() returns to it 
     CHECK(a.state()(0) == start(0));
     CHECK(b.state()(0) == T{0}); // left out: back to 0, as before
     CHECK(within_ulps(a.arrival_covariance()(0, 0), fresh.arrival_covariance()(0, 0), T{4}));
-    b.reset(start);
+    REQUIRE(b.reset(start));
     run(20);
 }
 
@@ -956,6 +956,10 @@ TEST_CASE_TEMPLATE("MHE set_limits moves a bound at run time and refuses one tha
     inverted.state.lower(0) = T{1};
     inverted.state.upper(0) = static_cast<T>(0.5);
     CHECK_FALSE(est.set_limits(inverted));
+    CHECK(before.valid()); // what set_limits asks, for the caller to ask first
+    CHECK_FALSE(nan_end.valid());
+    CHECK_FALSE(inf_end.valid());
+    CHECK_FALSE(inverted.valid());
     CHECK(est.limits().state.lower(0) == before.state.lower(0));
     CHECK(est.limits().state.upper(0) == before.state.upper(0));
     (void)est.step(y, {});
