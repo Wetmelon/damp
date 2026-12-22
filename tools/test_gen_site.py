@@ -40,22 +40,22 @@ def type_xml(t: str) -> str:
     scope, _, last = name.rpartition("::")
     prefix = f"<prefix><identifier><identifier>{scope}</identifier></identifier></prefix>" if scope else ""
     tag = "specialization" if args else "identifier"
-    return f"<type><named><name><{tag}><identifier>{last}</identifier>{prefix}" + (f"<templateArgs>{targs}</templateArgs>" if args else "") + f"</{tag}></name></named></type>"
+    return f"<type><named><name><{tag}><id>{last}</id><identifier>{last}</identifier>{prefix}" + (f"<templateArgs>{targs}</templateArgs>" if args else "") + f"</{tag}></name></named></type>"
 
 
 class Xml:
-    """A library in MrDocs' XML: namespaces damp, damp::design, and damp::design::detail, and the symbols a test adds."""
+    """A library in MrDocs' XML: namespaces damp, damp::design, damp::design::detail, and damp::plc, and the symbols a test adds."""
 
     def __init__(self) -> None:
         self.line = 0
-        self.out = [f"<namespace><name>{n}</name><id>{n}</id><parent>{p}</parent></namespace>" for n, p in (("damp", ""), ("design", "damp"), ("detail", "design"))]
+        self.out = [f"<namespace><name>{n}</name><id>{n}</id><parent>{p}</parent></namespace>" for n, p in (("damp", ""), ("design", "damp"), ("detail", "design"), ("plc", "damp"))]
 
     def head(self, name: str, id_: str, parent: str) -> str:
         self.line += 1
         return f"<name>{name}</name><id>{id_}</id><parent>{parent}</parent><loc><defLoc><shortPath>{HEADER}</shortPath><lineNumber>{self.line}</lineNumber></defLoc></loc>"
 
-    def record(self, name: str, kind: str = "", fields: tuple[str, ...] = ("a",), scope: str = "design", takes: tuple[str, ...] = ()) -> None:
-        """A type with its fields, of an option kind when @p kind names one, and a constructor from each type of @p takes."""
+    def record(self, name: str, kind: str = "", fields: tuple[str, ...] = ("a",), scope: str = "design", takes: tuple[str, ...] = (), functions: dict[str, str] = {}) -> None:
+        """A type with its fields, of an option kind when @p kind names one, a constructor from each type of @p takes, and @p functions, each of one argument."""
         ids: dict[str, list[str]] = {"variables": [], "typedefs": [], "functions": []}
         for f in fields:
             ids["variables"].append(f"{name}.{f}")
@@ -63,11 +63,15 @@ class Xml:
         if kind:
             ids["typedefs"].append(f"{name}.option_kind")
             self.out.append(f"<typedef>{self.head('option_kind', f'{name}.option_kind', name)}{type_xml('kind::' + kind)}</typedef>")
-        for i, t in enumerate(takes):
+        for i, (f, t) in enumerate([(name, t) for t in takes] + list(functions.items())):
             ids["functions"].append(f"{name}.{i}")
-            self.out.append(f"<function>{self.head(name, f'{name}.{i}', name)}<funcClass>constructor</funcClass><params><param><name>res</name>{type_xml(t)}</param></params></function>")
+            self.out.append(f"<function>{self.head(f, f'{name}.{i}', name)}<funcClass>{'constructor' if f == name else 'normal'}</funcClass><params><param><name>res</name>{type_xml(t)}</param></params></function>")
         members = "".join(f"<{k}>{' '.join(v)}</{k}>" for k, v in ids.items())
         self.out.append(f"<record>{self.head(name, name, scope)}<doc><brief>{text(f'Holds {name}.')}</brief></doc><interface><public>{members}</public></interface></record>")
+
+    def alias(self, name: str, type_: str, brief: str = "", scope: str = "damp") -> None:
+        doc = f"<doc><brief>{text(brief)}</brief></doc>" if brief else ""
+        self.out.append(f"<typedef>{self.head(name, name, scope)}{doc}{type_xml(type_)}</typedef>")
 
     def design(self, name: str, params: str, brief: str = "", returns: str = "FixResult", **said: str) -> None:
         """An overload of design::@p name: its parameters as `Plant<T> sys, double Ts, Opts... opts`, the text of a @param by its
@@ -249,7 +253,106 @@ class Overloads(unittest.TestCase):
                          {"Limits": ["On u"], "Noise": ["Without Ts: Per sample", "With Ts: A density"]})
 
 
+    def test_empty_pack(self) -> None:
+        """A pack that takes no option yet is in no call and has no row; one that takes some has both."""
+        x = library()
+        x.design("one", "Cost cost, double Ts, Opts... opts", opts="None yet")
+        for listed, call, args in (("", "design::one(cost, Ts)", ["cost", "Ts"]), ("kind::Limits", "design::one(cost, Ts, opts...)", ["cost", "Ts", "opts"])):
+            c = x.corpus()
+            c.lists = {"one": Listed(listed)}
+            d = gen_site.Design("one", c)
+            self.assertEqual((d.call(0), [r[0] for r in rows(design_page(d, listed), "inputs")]), (call, args))
+
+
+class Errors(unittest.TestCase):
+    """The Errors table has a row per status and form."""
+
+    def errors(self, *forms: tuple[str, str]) -> list[list[str]]:
+        x = library()
+        for params, said in forms:
+            x.design("one", params, Errors=said)
+        return rows(design_page(gen_site.Design("one", x.corpus())), "errors")
+
+    def test_twins(self) -> None:
+        """What both forms share, or the first alone says, names no form; what the forms say otherwise, and what the second adds, does."""
+        self.assertEqual(self.errors(("StateSpace<T> sys, Cost cost", "`period`: not discrete; `weights`: not finite; `model`: not finite"),
+                                     ("StateSpace<T> plant, double Ts, Cost cost", "`period`: not continuous; `model`: not finite; `overflow`: the sampled model")),
+                         [["period", "Without Ts", "Not discrete"], ["period", "With Ts", "Not continuous"], ["weights", "", "Not finite"], ["model", "", "Not finite"], ["overflow", "With Ts", "The sampled model"]])
+
+    def test_many_forms(self) -> None:
+        """Each form by its call, a pair's as one, and two notes of one form on one status in one row."""
+        self.assertEqual(self.errors(("BandSpec<T> band, double Ts, Opts... opts", "`number`: a band; `number`: a limit"),
+                                     ("StateSpace<T> plant, double Ts, Cost cost, Opts... opts", "`number`: a weight; `model`: not finite"),
+                                     ("StateSpace<T> sys, Cost cost, Opts... opts", "`number`: a period")),
+                         [["number", "one(band, Ts)", "A bandA limit"], ["number", "one(sys, Ts, cost)", "A weight"], ["number", "one(sys, cost)", "A period"], ["model", "one(sys, [Ts,] cost)", "Not finite"]])
+
+    def test_one_form(self) -> None:
+        """No Form column where no row needs it."""
+        self.assertEqual(self.errors(("Cost cost, double Ts", "`period`: not finite")), [["period", "Not finite"]])
+
+
+class Words(unittest.TestCase):
+    def test_capitalized(self) -> None:
+        for said, shown in (("not finite", "Not finite"), ("a PI at it", "A PI at it"), ("a <code>Limits</code>", "A <code>Limits</code>"), ("x over its length", "x over its length"), ("wc_max is", "wc_max is")):
+            self.assertEqual(gen_site.capitalized(f"<p>{said}</p>"), f"<p>{shown}</p>")
+
+    def test_table_labels(self) -> None:
+        """A cell's data-l, its heading on a phone, is plain text."""
+        self.assertIn('<td data-l="The f">1</td>', gen_site.table(["The <code>f</code>"], [["1"]]))
+
+
+class Blocks(unittest.TestCase):
+    def test_names(self) -> None:
+        """A type's heading has its namespace, and the aliases are listed but one whose type is computed."""
+        x = library()
+        x.record("TON", scope="plc")
+        x.record("Latch", scope="damp")
+        x.alias("REAL", "float", scope="plc")
+        x.alias("ResetLatch", "Latch<Reset>", brief="Names the latch in which reset wins")
+        x.alias("scalar_t", "detail::scalar_of<T>")
+        with mock.patch.object(gen_site, "BLOCKS", {"Fixtures": [HEADER.removeprefix("damp/")]}), mock.patch.object(gen_site, "file_brief", lambda h: ""):
+            page = gen_site.block_page("Fixtures", x.corpus(), "Blocks")[0]
+        self.assertEqual(re.findall(r'<h2 id="(\w+)">(.*?)</h2>', page), [("TON", "plc::TON"), ("Latch", "Latch"), ("names", "Other names")])
+        self.assertEqual(rows(page, "names"), [["plc::REAL", "float"], ["ResetLatch", "Names the latch in which reset wins."]])
+
+
 class BuiltFrom(unittest.TestCase):
+    def test_result_another_design_takes(self) -> None:
+        """design::mpc's result builds MPC though design::explicit_mpc takes it as its data."""
+        x = library()
+        x.record("MPCResult")
+        x.design("mpc", "Cost cost", returns="MPCResult<T>")
+        x.design("explicit_mpc", "MPCResult<T> ctrl")
+        d = gen_site.Design("mpc", x.corpus())
+        self.assertEqual(getattr(d.result(d.fs[0]), "tag", None), "record")
+
+    def test_law_without_a_runtime(self) -> None:
+        x = library()
+        x.design("one", "Cost cost")
+        x.design("two", "Cost cost", returns="SplineResult")
+        c = x.corpus()
+        c.law_results = {"FixResult"}
+        with mock.patch.object(gen_site, "WARNINGS", []) as warnings:
+            designs = {n: gen_site.Design(n, c) for n in c.design_calls}
+            gen_site.check_runs(designs, c)
+            self.assertEqual(warnings, ["design::one's result deploys as a Law, and no runtime lists the design"])
+            c.runs["one"] = ["Runner"]
+            warnings.clear()
+            gen_site.check_runs(designs, c)
+            self.assertEqual(warnings, [])
+
+    def test_runtimes_of_a_spec(self) -> None:
+        """A spec's page lists the runtimes that take it, in an array too, and by which function."""
+        x = library()
+        x.record("Runner", fields=(), scope="damp", takes=("design::BandSpec<T>",))
+        x.record("Setter", fields=(), scope="damp", functions={"set_gains": "damp::array<design::BandSpec<T>, NS>", "retune": "design::BandSpec<T>", "step": "Cost"})
+        c = x.corpus()
+        c.type_pages = {n: f"runtime.{n}.html" for n in ("Runner", "Setter")}
+        c.spec_runtimes = gen_site.runtimes_taking({"BandSpec"}, ["Runner", "Setter"], c)
+        self.assertEqual(c.spec_runtimes, {"BandSpec": {"Runner": [""], "Setter": ["set_gains", "retune"]}})
+        page = gen_site.type_page(c.records["BandSpec"][0], "", c, {}, {}, "Specs")[0].split('<h2 id="runtimes">')[1]
+        self.assertEqual([gen_site.plain_text(li) for li in re.findall(r"<li>(.*?)</li>", page)], ["Runner its constructor", "Setter its set_gains and retune"])
+
     def test_runtime_of_a_result(self) -> None:
         """A runtime runs the results its constructors take, but one of another size."""
         x = library()

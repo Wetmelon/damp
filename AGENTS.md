@@ -257,7 +257,7 @@ AI assistants read `llms.txt` (docs/site/llms.md: the rules for writing Damp cod
   - `@tparam` for each template argument the caller spells, shown under Input arguments.
   - `@return`, naming the result with `@ref`: Output arguments, with the result's fields.
   - `@par Options`, then a list with one item per option this design reads its own way, each starting with the option's name in code (`` `IntegralAction`: … ``). Only what differs on this design goes there; what an option means everywhere goes on the option. The note shows under that option on the design's page and on the option's page, its first word capitalized.
-  - `@par Errors`, then a list with one item per status, each starting with it in code (`` `bad_weights`: … ``).
+  - `@par Errors`, then a list with one item per status, each starting with it in code (`` `bad_weights`: … ``). The page gives a row to each status and form: a status the first overload lists stands for a later one that leaves it out, and one only a later overload lists is shown as that form's.
   - `@par Algorithm`, and `@see` for the papers (References). An `@see` that opens with a name of Damp's goes under See also instead, its names linked to their pages.
   - What a spec type means (its fields, their units, its time domain) goes on the spec type; the design says only what differs on it.
 - **A design function without options** (`design::notch`, `design::minreal`, `design::chirp`) follows the same conventions, without the Options. A `design::` function that is no use to a caller goes in `design::detail` instead of getting a page.
