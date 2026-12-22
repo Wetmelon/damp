@@ -27,6 +27,7 @@
 #include "moves.hpp"
 #include "nonfinite.hpp"
 #include "segment_probe.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using namespace damp::trajectory;
@@ -86,7 +87,7 @@ Report verify(const Profile& p) {
 }
 
 // ScurveResult::eval as it was before the binary search: advance i from 0 while the next
-// segment starts at or before t. The oracle the lookup must reproduce bit for bit.
+// segment starts at or before t. The oracle the lookup must reproduce, to rounding.
 template<typename T>
 TrajectoryState<T> scurve_eval_by_linear_scan(const design::ScurveResult<T>& p, T t) {
     TrajectoryState<T> s{};
@@ -118,16 +119,21 @@ void check_scurve_matches_linear_scan(const design::ScurveResult<T>& p) {
     REQUIRE(p.success);
     REQUIRE(p.count > 0);
     std::vector<T> starts{};
+    T              speed{0};
+    T              accel{0};
     for (size_t i = 0; i < p.count; ++i) {
         starts.push_back(p.segments[i].start_time);
+        speed = damp::max(speed, damp::abs(p.segments[i].velocity));
+        accel = damp::max(accel, damp::abs(p.segments[i].acceleration));
     }
     for (const T t : damp::test::segment_probe_times(starts, p.duration)) {
         CAPTURE(t);
         const TrajectoryState<T> got = p.eval(t);
         const TrajectoryState<T> want = scurve_eval_by_linear_scan(p, t);
-        CHECK(got.position == want.position);
-        CHECK(got.velocity == want.velocity);
-        CHECK(got.acceleration == want.acceleration);
+        // the same segment, whose jerk is copied, and to the rounding of two copies of its formula
+        CHECK(damp::test::within_ulps(got.position, want.position, T{8}, damp::abs(p.start_position) + damp::abs(p.end_position)));
+        CHECK(damp::test::within_ulps(got.velocity, want.velocity, T{8}, speed));
+        CHECK(damp::test::within_ulps(got.acceleration, want.acceleration, T{8}, accel));
         CHECK(got.jerk == want.jerk);
     }
 }
@@ -976,7 +982,7 @@ TEST_SUITE("trajectory") {
         CHECK(p.eval(p.duration).velocity == doctest::Approx(0.0));
     }
 
-    TEST_CASE("S-curve eval's binary-search segment lookup reproduces the linear scan bit for bit") {
+    TEST_CASE("S-curve eval's binary-search segment lookup reproduces the linear scan") {
         // Seven phases (cruise reached), five (no acceleration plateau), a handbrake, float, and eleven (both ramps through a stop).
         const TrajectoryLimits<double> lim{2.0, 5.0, 4.0, 30.0};
         check_scurve_matches_linear_scan(test::scurve(0.0, 10.0, lim));

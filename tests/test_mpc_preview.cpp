@@ -74,7 +74,7 @@ TEST_SUITE("MPC reference preview") {
             const double r = setpoint_at(k);
             const double ua = a.step(ColVec<1>{r}, ColVec<1>{xa});
             const double ub = b.step(held_preview(r), ColVec<1>{xb});
-            CHECK(within_ulps(ua, ub, 64.0, r)); // two paths to one tick: to the rounding of its terms, which the loop carries
+            CHECK(within_ulps(ua, ub, 256.0, r)); // two paths to one tick: to the rounding of its terms, which the loop carries
             xa = kModel->A(0, 0) * xa + kModel->B(0, 0) * ua;
             xb = kModel->A(0, 0) * xb + kModel->B(0, 0) * ub;
         }

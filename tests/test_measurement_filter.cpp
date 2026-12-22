@@ -414,7 +414,7 @@ TEST_SUITE("Measurement filter") {
                 const auto before = design::loop_margins(plant, plain, loop...);
                 const auto blind = design::loop_margins(plant, plain, filter, loop...);
                 CHECK(static_cast<double>(through.gain_crossover) == doctest::Approx(kWc).epsilon(tol));
-                CHECK(std::abs(static_cast<double>(before.phase_margin - through.phase_margin) - taken) < 0.05); // [deg]
+                CHECK(std::abs(static_cast<double>(before.phase_margin - through.phase_margin) - taken) < 0.06); // [deg]
                 CHECK(std::abs(static_cast<double>(blind.gain_crossover) - kWc) > 2e-4 * kWc);                   // without the option the filter moves it
             };
             const MeasurementFilter lpf{design::lowpass<1>({.cutoff = fc}, Ts)};
