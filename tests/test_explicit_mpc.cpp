@@ -375,6 +375,71 @@ TEST_CASE("explicit MPC: soft output limits, the slack in each region's map") {
     CHECK(worst_slack <= 1e-8);
 }
 
+TEST_CASE("explicit MPC: soft output limits over a sweep of plants and weights, the online MPC's command on each") {
+    // the horizon's output rows are nearly parallel, and the facet LPs' tableaus then hold rounding a pivot must not take (#603)
+    const auto check = [](double ts, double pole, double rdu) {
+        CAPTURE(ts);
+        CAPTURE(pole);
+        CAPTURE(rdu);
+        const StateSpace plant{.A = Matrix{{1.0, ts}, {0.0, pole}}, .B = Matrix{{0.5 * ts * ts}, {ts}}, .C = Matrix{{1.0, 0.0}}, .Ts = ts};
+        const auto       res = design::mpc<8, 1>(
+            plant,
+            design::MPCCost{.Rdu = rdu},
+            design::ActuatorLimits<1>{.lower = {-1.0}, .upper = {1.0}},
+            design::OutputLimits<1>{.outputs = {0}, .lower = {-1.2}, .upper = {1.2}},
+            design::TrackedOutputs{}
+        );
+        REQUIRE(res.success);
+        const auto ex = design::explicit_mpc<96, 24>(res, kSoftRange);
+        REQUIRE(ex.success);
+        MPC    online{res};
+        MPC    law{ex};
+        Draw   draw{};
+        double worst = 0.0;
+        for (size_t k = 0; k < 500; ++k) {
+            const ColVec x{1.5 * draw(), draw()};
+            const ColVec u_prev{draw()};
+            const double r = draw();
+            online.back_calculate(u_prev);
+            law.back_calculate(u_prev);
+            online.update(x);
+            law.update(x);
+            worst = damp::max(worst, damp::abs(online.control(r) - law.control(r)));
+        }
+        CHECK(worst <= 1e-8);
+    };
+    for (const double ts : {0.05, 0.1, 0.15, 0.2}) {
+        for (const double pole : {0.85, 0.95, 1.0}) {
+            for (const double rdu : {0.02, 0.1, 0.5}) {
+                check(ts, pole, rdu);
+            }
+        }
+    }
+}
+
+TEST_CASE("explicit MPC: the exploration's LP holds on rows that nearly coincide, and proves its answer") {
+    // The largest t with x₁ ≥ 1 + t and x₁ ≤ 1.3 − t, a facet's LP of the soft design cut down to four rows, each
+    // tilted by the rounding of a region's solve: 0.15. Pivots on entries of 1e-12 read 0.70 (#603).
+    constexpr Matrix A{
+        {9e-12, -1.0, 6e-16, -6e-15, 1.0},
+        {3e-12, -1.0, 2e-16, -2e-15, 1.0},
+        {-1.0, -0.1, -5e-18, 6e-17, 0.0},
+        {-1e-12, 1.0, -4e-17, 7e-16, 1.0},
+    };
+    constexpr ColVec b{-0.999999999988, -0.999999999995, -2.0, 1.3};
+    constexpr ColVec c{0.0, 0.0, 0.0, 0.0, 1.0};
+    constexpr auto   kAnswer = design::detail::lp_maximize(A, b, c);
+    static_assert(kAnswer.status == design::detail::LpStatus::optimal);
+    static_assert(damp::abs(kAnswer.value - 0.15) < 1e-9);
+    const auto answer = design::detail::lp_maximize(A, b, c);
+    CHECK(answer.status == design::detail::LpStatus::optimal);
+    CHECK(damp::abs(answer.value - 0.15) < 1e-9);
+
+    // x₁ ≤ 1.3 against x₁ ≥ 1.4: no point meets both
+    constexpr Matrix kApart{{0.0, -1.0, 1.0}, {0.0, 1.0, 1.0}};
+    static_assert(design::detail::lp_maximize(kApart, ColVec{-1.4, 1.3}, ColVec{0.0, 0.0, 1.0}).status == design::detail::LpStatus::infeasible);
+}
+
 TEST_CASE("explicit MPC: past its range the law takes the nearest region and says so") {
     const auto ex = design::explicit_mpc<64, 16>(tracking_design(), kTrackingRange);
     REQUIRE(ex.success);
