@@ -53,32 +53,29 @@ struct ScurveState {
  */
 template<typename T>
 struct ScurveRamp {
-    T    sign{1};       ///< Of the acceleration, after `unload`
-    T    shift_sign{1}; ///< 1 where the acceleration grows from the first hold to the second, −1 where it falls
-    T    unload{0};     ///< Time to bring an acceleration the other way to 0
-    T    rise{0};       ///< Time to the first hold
-    T    hold{0};       ///< Time at the first hold, 0 where the limit is never reached
-    T    shift{0};      ///< Time from the first hold to the second
-    T    late_hold{0};  ///< Time at the second hold
-    T    fall{0};       ///< Time back to acceleration 0
-    T    time{0};       ///< The whole ramp
-    T    distance{0};   ///< Covered by the whole ramp, signed
-    bool held{false};   ///< Whether that fall starts from a limit
+    T sign{1};       ///< Of the acceleration, after `unload`
+    T shift_sign{1}; ///< 1 where the acceleration grows from the first hold to the second, −1 where it falls
+    T unload{0};     ///< Time to bring an acceleration the other way to 0
+    T rise{0};       ///< Time to the first hold
+    T hold{0};       ///< Time at the first hold, 0 where the limit is never reached
+    T shift{0};      ///< Time from the first hold to the second
+    T late_hold{0};  ///< Time at the second hold
+    T fall{0};       ///< Time back to acceleration 0
+    T time{0};       ///< The whole ramp
+    T distance{0};   ///< Covered by the whole ramp, signed
 };
 
 /** @brief The greatest |a| of a ramp on one side of a stop, and the time it holds there. */
 template<typename T>
 struct ScurveTop {
-    T    a{0};
-    T    hold{0};
-    bool held{false};
+    T a{0};
+    T hold{0};
 
     /** @brief Without a limit the ramp would reach √@p square. */
     constexpr ScurveTop(T square, T limit) : a(damp::sqrt(square)) {
         if (a > limit) {
             hold = (square / limit) - limit;
             a = limit;
-            held = true;
         }
     }
 };
@@ -101,6 +98,54 @@ struct ScurveBend {
     T              to{0};
     ScurveState<T> near{}; ///< The end of the move on the line up
     ScurveState<T> far{};  ///< The other one
+};
+
+/** @brief A distance less the one that is wanted, and how fast it grows by the unknown that sets it. */
+template<typename T>
+struct ScurveMiss {
+    T value{0};
+    T slope{0};
+    T size{0}; ///< Of the terms that it is the difference of, for its rounding
+};
+
+/**
+ * @brief What a ramp covers by the speed that it ends at, in closed form, while one limit holds it
+ *
+ * Drawn out at max_jerk to acceleration 0 before its start, the ramp starts at some speed v₀, and its speed is
+ * symmetric about its mean. Its acceleration peaks at top = min(√(v − v₀), limit), so up to the speed v it takes
+ * (v − v₀)/top + top and covers that at (v₀ + v)/2. What is drawn out is a constant, which the difference of two
+ * distances leaves out.
+ */
+template<typename T>
+struct ScurveReach {
+    T gap{0};   ///< The speed that @p m counts from, less v₀
+    T limit{0}; ///< The greatest acceleration
+
+    /** @brief The acceleration that the ramp falls from, where it ends @p m past the speed counted from. */
+    [[nodiscard]] constexpr T top(T m) const { return damp::min(damp::sqrt(damp::max(gap + m, damp::numeric_limits<T>::min())), limit); }
+
+    /** @brief The distance up to the speed @p v, which is @p m past the one counted from, and its slope by v. */
+    [[nodiscard]] constexpr ScurveMiss<T> to(T v, T m) const {
+        const T half = static_cast<T>(0.5);
+        const T x = damp::max(gap + m, T{0});
+        const T a = top(m);
+        const T by_top = T{1} / a;
+        const T time = (x * by_top) + a;
+        return {.value = (v - (half * x)) * time, .slope = (v * by_top) + (half * a), .size = (damp::abs(v) + (half * x)) * time};
+    }
+};
+
+/** @brief A ramp's reach up to the speed @p turn, and past it, where the ramp passes a stop and changes its limit there. */
+template<typename T>
+struct ScurveSides {
+    ScurveReach<T> low{};
+    ScurveReach<T> high{};
+    T              turn{0}; ///< Counted as the reaches count, and not above 0 where there is only the high side
+
+    /** @brief The reach at @p m past the speed counted from. */
+    [[nodiscard]] constexpr const ScurveReach<T>& at(T m) const { return (m < turn) ? low : high; }
+    /** @brief How far the high side's distances are past the low side's, @p v being the speed counted from. */
+    [[nodiscard]] constexpr T step(T v) const { return (turn > T{0}) ? (high.to(v + turn, turn).value - low.to(v + turn, turn).value) : T{0}; }
 };
 
 /** @brief The ramps of a move between two states under acceleration limits, for LeastTimeMove. */
@@ -136,18 +181,61 @@ struct ScurveAxis {
         return {.time = to.time + from.time - (T{2} * plan.trim), .distance = to.distance + from.distance - (ends * plan.trim)};
     }
 
-    /** @brief The peak of a move without a cruise, by bisection on the distance its ramps leave. */
+    /**
+     * @brief The peak of a move without a cruise, where its ramps cover the distance
+     *
+     * From the peak 0 on, the distance grows with the peak. A ramp through a stop has two closed forms there, so the
+     * peaks at which one follows the other are tried first, and the solver then has a smooth distance.
+     */
     [[nodiscard]] constexpr PeakPlan<T> short_peak(const LeastTimeMove<ScurveAxis, T>& move, T dir, T /*left*/) const {
-        const T    base = (dir > T{0}) ? damp::max(move.Vi, move.Vf) : damp::min(move.Vi, move.Vf);
-        const T    room = damp::max(move.Vmax - (dir * base), T{0});
-        const auto at = [&](T u) { return move.peak_at(base, dir * room * u * u); }; // in u the distance is smooth at an end speed
-        const auto before = [&](T u) { return dir * move.left(at(u)) > T{0}; };
-
-        T u{1}; // the power of 2 next above it, down to 2⁻³¹, so that a short move at speed keeps its digits
-        for (const T shrink : {T{1} / T{65536}, T{1} / T{256}, T{1} / T{16}, T{0.25}, T{0.5}}) {
-            u = before(u * shrink) ? u : (u * shrink);
+        const T base = (dir > T{0}) ? damp::max(move.Vi, move.Vf) : damp::min(move.Vi, move.Vf);
+        const T v = dir * base;
+        const T short_by = dir * move.left(move.peak_at(base, T{0}));
+        if (!(short_by > T{0})) {
+            return move.peak_at(base, T{0});
         }
-        return at(first_past(before, before(u * T{0.5}) ? (u * T{0.5}) : T{0}, u));
+
+        const ScurveSides<T> first_side = sides(start.along(dir), v, slow, grow);
+        const ScurveSides<T> last_side = sides(end.along(dir), v, grow, slow);
+        const bool           in_order = first_side.turn < last_side.turn;
+
+        ScurveReach<T> one = first_side.at(T{0});
+        ScurveReach<T> two = last_side.at(T{0});
+        T              want = short_by + one.to(v, T{0}).value + two.to(v, T{0}).value;
+        const auto     miss = [&](T m) {
+            const ScurveMiss<T> a = one.to(v + m, m);
+            const ScurveMiss<T> b = two.to(v + m, m);
+            return ScurveMiss<T>{.value = (a.value + b.value) - want, .slope = a.slope + b.slope, .size = a.size + b.size};
+        };
+
+        T from{0}; // the peak is between the two, counted from base
+        T upto = damp::max(move.Vmax - v, T{0});
+        if (v < T{0}) {
+            ((miss(-v).value < T{0}) ? from : upto) = -v;
+        }
+        for (const bool is_first : {in_order, !in_order}) {
+            const ScurveSides<T>& side = is_first ? first_side : last_side;
+            if (side.turn > T{0} && side.turn < upto) {
+                if (miss(side.turn).value < T{0}) {
+                    (is_first ? one : two) = side.high;
+                    want += side.step(v);
+                    from = side.turn;
+                } else {
+                    upto = side.turn;
+                }
+            }
+        }
+
+        // In the root of what the peak has past `from` the distance is smooth at an end speed.
+        const T    most = damp::sqrt(upto - from);
+        const T    past = (v + from < T{0}) ? (upto - from) : peak_past(one, two, v + from, from, -miss(from).value);
+        const T    guess = damp::min(most, damp::sqrt(past));
+        const auto by_root = [&](T w) {
+            const ScurveMiss<T> at = miss(from + (w * w));
+            return ScurveMiss<T>{.value = at.value, .slope = T{2} * w * at.slope, .size = at.size};
+        };
+        const T w = solve(by_root, T{0}, most, guess);
+        return move.peak_at(base, dir * (from + (w * w)));
     }
 
     /**
@@ -211,7 +299,7 @@ private:
             s.a = T{0};
         }
         const T    lower = damp::min(slow, grow);
-        const bool past_stop = !(v < T{0}) || (s.a * s.a) + (T{2} * v) > lower * lower * (T{1} + (T{32} * damp::eps<T>())); // at it, to rounding
+        const bool past_stop = stop_is_past(v, s.a, lower);
         const bool goes_on = r.sign * joint > T{32} * damp::eps<T>() * (damp::abs(v) + to);
         if (!past_stop && goes_on && damp::abs(slow - grow) > T{0}) {
             const T            peak_line = damp::sqrt(T{2} * to);
@@ -226,7 +314,6 @@ private:
             r.shift_sign = (after.a > before.a) ? T{1} : T{-1};
             r.late_hold = after.hold;
             r.fall = one_line ? before.a : after.a;
-            r.held = one_line ? before.held : after.held;
             covered += part_distance(v, s.a, T{0}, at_stop, r.rise + r.hold + damp::max(before.a - at_stop, T{0}));
             covered += part_distance(T{0}, at_stop, to, T{0}, damp::max(after.a - at_stop, T{0}) + r.late_hold + r.fall);
         } else {
@@ -234,7 +321,6 @@ private:
             r.rise = damp::max(top.a - s.a, T{0});
             r.hold = top.hold;
             r.fall = top.a;
-            r.held = top.held;
             covered += part_distance(v, s.a, to, T{0}, r.rise + r.hold + r.fall);
         }
         r.time = r.unload + r.rise + r.hold + r.shift + r.late_hold + r.fall;
@@ -249,13 +335,63 @@ private:
         return (static_cast<T>(0.5) * (low + high) * (time + a0 + a1)) - (a0 * (low + (a0 * a0 / T{6}))) - (a1 * (high - (a1 * a1 / T{6})));
     }
 
-    /** @brief The first value from @p a to @p b where @p before no longer holds, or b: bisection to the scalar's rounding. */
-    [[nodiscard]] static constexpr T first_past(const auto& before, T a, T b) {
-        for (int it = 0; it < damp::numeric_limits<T>::digits + 1; ++it) {
-            const T mid = (a + b) * static_cast<T>(0.5);
-            (before(mid) ? a : b) = mid;
+    /** @brief Whether a ramp at the speed @p v and the acceleration @p a ≥ 0 is past its stop, or passes it above @p lower, the lower limit: at it, to rounding. */
+    [[nodiscard]] static constexpr bool stop_is_past(T v, T a, T lower) {
+        return !(v < T{0}) || (a * a) + (T{2} * v) > lower * lower * (T{1} + (T{32} * damp::eps<T>()));
+    }
+
+    /** @brief The closed forms of the ramp() from @p from, by its end speed counted from @p v. */
+    [[nodiscard]] static constexpr ScurveSides<T> sides(const ScurveState<T>& from, T v, T slow, T grow) {
+        const T    half = static_cast<T>(0.5);
+        const T    a = damp::max(from.a, T{0});
+        const T    speed = (from.a < T{0}) ? from.settled : from.v();
+        const T    lower = damp::min(slow, grow);
+        const T    gap = damp::max(detail::formed(v - from.settled) + (a * a), T{0});
+        const bool one_limit = stop_is_past(speed, a, lower) || !(damp::abs(slow - grow) > T{0});
+        const T    at_stop = one_limit ? T{0} : damp::min(lower, damp::sqrt((a * a) - (T{2} * speed)));
+        const T    lift = half * at_stop * at_stop;
+        const auto high = one_limit ? ScurveReach<T>{.gap = gap, .limit = grow} : ScurveReach<T>{.gap = v + lift, .limit = grow};
+        return {.low = {.gap = gap, .limit = slow}, .high = high, .turn = one_limit ? T{-1} : (lift - v)};
+    }
+
+    /**
+     * @brief At least the peak, past @p v ≥ 0, at which the ramps @p one and @p two cover @p short_by more than up to v
+     *
+     * Each is the answer for less than what the ramps cover, whose slope by the peak p is p/top + top/2 each: with top at
+     * its limit, with the first term left out, with √(2p) for the two, which they are never under, and with the first alone.
+     */
+    [[nodiscard]] static constexpr T peak_past(const ScurveReach<T>& one, const ScurveReach<T>& two, T v, T from, T short_by) {
+        const T tops = one.top(from) + two.top(from);
+        const T held = (T{2} * short_by) / ((T{1} / one.limit) + (T{1} / two.limit));
+        const T root = damp::cbrt(static_cast<T>(0.5304) * short_by);
+        const T by_limit = held / (v + damp::sqrt((v * v) + held));
+        T       past = damp::min(damp::min(by_limit, root * root), (T{2} * short_by) / tops);
+        if (short_by < T{2} * v * root) {
+            const T by_speed = short_by / (T{2} * v);
+            past = damp::min(past, by_speed * ((T{2} * damp::sqrt(damp::max(damp::min(one.gap, two.gap) + from, T{0}))) + by_speed));
         }
-        return b;
+        return past;
+    }
+
+    /**
+     * @brief Where @p miss passes 0 between @p below, on whose side it is negative, and @p above, from the guess @p x
+     *
+     * Newton's method, held between the two by a halving where a step would leave them. The steps are capped at half the
+     * digits of the scalar, which is enough even where the slope is 0 too. It takes 2 to 4 from peak_past().
+     */
+    [[nodiscard]] static constexpr T solve(const auto& miss, T below, T above, T x) {
+        for (int it = 0; it < damp::numeric_limits<T>::digits / 2; ++it) {
+            const ScurveMiss<T> at = miss(x);
+            ((at.value < T{0}) ? below : above) = x;
+            const T    next = x - (at.value / at.slope);
+            const bool inside = damp::isfinite(next) && (next - below) * (next - above) < T{0};
+            const bool there = damp::abs(at.value) <= T{8} * damp::eps<T>() * at.size;
+            x = inside ? next : (there ? x : ((below + above) * static_cast<T>(0.5)));
+            if (there) {
+                break;
+            }
+        }
+        return x;
     }
 
     /** @brief The bend on the side @p dir: at the end of a move that arrives with the acceleration along dir, or at the start of one that leaves against it. */
@@ -301,6 +437,23 @@ private:
     }
 
     /**
+     * @brief The greatest a at which the rate v + a² − a·top/2 passes 0, v being the speed that @p r counts from, or −1
+     *
+     * Where the limit holds that is a quadratic in a, and one in a² below it.
+     */
+    [[nodiscard]] static constexpr T rate_falls_to_0(const ScurveReach<T>& r, T v) {
+        const T    quarter = static_cast<T>(0.25) * r.limit;
+        const T    held = (quarter * quarter) - v;
+        const T    a = (held > T{0}) ? (quarter + damp::sqrt(held)) : T{-1};
+        const T    holds_from = (r.limit * r.limit) - r.gap; // a² there
+        const bool holds = a > T{0} && a * a >= holds_from;
+        const T    part = r.gap - (T{8} * v);
+        const T    root = (part * part) - (T{48} * v * v);
+        const T    square = (part > T{0} && root >= T{0}) ? ((part + damp::sqrt(root)) / T{6}) : T{-1};
+        return holds ? a : ((square > T{0} && square <= holds_from) ? damp::sqrt(square) : T{-1});
+    }
+
+    /**
      * @brief Where the first move of @p b to cover @p h has its lines meet, or −1 where none does
      *
      * From the direct ramp on, the lines meet at a falling a, and the time grows. By time, the distance grows at the
@@ -308,29 +461,61 @@ private:
      * rises after, so the distance rises, falls, and rises at most, and it is sought in the first rise and then in the rest.
      */
     [[nodiscard]] constexpr T first_bend(const ScurveBend<T>& b, T h, T tolerance) const {
-        const T             half = static_cast<T>(0.5);
-        const ScurveRamp<T> near = b.at_end ? ramp(b.near, b.near_change, b.floor, grow, slow) : ramp(b.near, b.near_change, b.floor, slow, grow);
-        const auto          far = [&](T a) {
-            const T joint = b.floor + (half * a * a);
-            return b.at_end ? ramp(b.far, far_change(b, a), joint, slow, grow) : ramp(b.far, far_change(b, a), joint, grow, slow);
+        const T              half = static_cast<T>(0.5);
+        const T              before = b.at_end ? slow : grow; // the far end's limits before and after its stop
+        const T              after = b.at_end ? grow : slow;
+        const ScurveRamp<T>  near = ramp(b.near, b.near_change, b.floor, after, before);
+        const ScurveRamp<T>  last_far = ramp(b.far, far_change(b, b.to), b.floor + (half * b.to * b.to), before, after);
+        const ScurveSides<T> far = sides(b.far, b.floor, before, after);
+        const T              step = far.step(b.floor);
+        const T              turn = damp::sqrt(damp::max(far.turn, T{0})); // the a there
+
+        const auto trimmed = [&](T a) { return ((T{2} * b.floor) + (a * a)) * a; };
+        const auto rate = [&](const ScurveReach<T>& r, T a) { return b.floor + (a * a) - (half * a * r.top(a * a)); };
+        const auto covers = [&](T a) { // but for a constant
+            const T               m = a * a;
+            const ScurveReach<T>& r = far.at(m);
+            return r.to(b.floor + m, m).value - ((m < far.turn) ? T{0} : step) - trimmed(a);
         };
-        const auto left = [&](T a, const ScurveRamp<T>& r) { return h - near.distance - r.distance + (((T{2} * b.floor) + (a * a)) * a); };
-        const auto short_of = [&](T a) { return left(a, far(a)) > T{0}; };
-        const auto first_rise = [&](T a) {
-            const ScurveRamp<T> r = far(a);
-            const bool          rises = b.floor + (a * a) - (half * a * r.fall) > T{0};
-            const bool          rate_falls = (T{4} * a * r.fall) > (r.fall * r.fall) + (r.held ? T{0} : (a * a));
-            return rises && rate_falls && left(a, r) > T{0};
+        const T    left_last = h - near.distance - last_far.distance + trimmed(b.to);
+        const T    wanted = left_last + covers(b.to);
+        const auto miss = [&](T a) {
+            const T               m = a * a;
+            const ScurveReach<T>& r = far.at(m);
+            return ScurveMiss<T>{
+                .value = covers(a) - wanted,
+                .slope = T{-2} * (T{1} - (a / r.top(m))) * rate(r, a),
+                .size = r.to(b.floor + m, m).size + damp::abs(trimmed(a)),
+            };
         };
+        const auto between = [&](T below, T miss_below, T above, T miss_above) { // from where the chord passes 0
+            return solve(miss, below, above, below + ((above - below) * (miss_below / (miss_below - miss_above))));
+        };
+
         const T most = damp::max(slow, grow);
         T       from = b.from;
-        if (b.floor < most * most / T{16} && first_rise(from)) { // the rate may fall below 0
-            from = first_past(first_rise, from, b.to);
-            if (left(from, far(from)) <= tolerance) {
-                return from;
+        T       miss_from = miss(from).value;
+        if (b.floor < most * most / T{16} && rate(far.at(from * from), from) > T{0}) { // the rate may fall below 0
+            T top = T{-1};
+            if (from > turn) {
+                const T a = rate_falls_to_0(far.high, b.floor);
+                top = (a < from && a > turn) ? a : T{-1};
+                top = (!(top > T{0}) && turn > T{0} && rate(far.low, turn) < T{0}) ? turn : top;
+            }
+            if (!(top > T{0}) && turn > T{0}) {
+                const T a = rate_falls_to_0(far.low, b.floor);
+                top = (a < damp::min(from, turn)) ? a : T{-1};
+            }
+            if (top > b.to) {
+                const T miss_top = miss(top).value;
+                if (miss_top >= -tolerance) {
+                    return (miss_top <= tolerance) ? top : between(from, miss_from, top, miss_top);
+                }
+                from = top;
+                miss_from = miss_top;
             }
         }
-        return (left(b.to, far(b.to)) > tolerance) ? T{-1} : first_past(short_of, from, b.to);
+        return (left_last > tolerance) ? T{-1} : between(from, miss_from, b.to, -left_last);
     }
 };
 

@@ -87,7 +87,8 @@ of both with the g++ at `CONFIG_GCC_FLOOR` in `tup.config` (`tools/gcc_floor_che
 `make` / `clang-format`.
 
 **Golden data** for the oracle tests: `tools/gen_oracle.py` writes
-`tests/oracle_cases.hpp` (SciPy; run by hand, `make` never calls Python for it).
+`tests/oracle_cases.hpp` (SciPy; run by hand, `make` never calls Python for it), and
+`tools/gen_move_oracle.py` writes `tests/move_oracle_cases.hpp` the same way (Ruckig's move times).
 
 ## Architecture (essentials)
 

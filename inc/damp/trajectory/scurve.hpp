@@ -174,6 +174,15 @@ template<typename T, size_t N>
  * rounding, and have to back up and come again. A move that ends with a velocity or an acceleration needs its next target
  * by its last tick, as the player holds that last state.
  *
+ * In float on a Cortex-M4F a plan takes about 6,000 cycles, and 9,200 at most in tests, 35 and 55 µs at 168 MHz: an
+ * estimate, from the instructions that it runs. The tick that plans pays for it, once for each axis. Where that is too
+ * long for the tick, plan in a slower task from the state that the axis will be commanded to some ticks from now, and
+ * hand the move over once those ticks have run:
+ *
+ * @code
+ * const auto then = move.eval(move.time() + (kAhead * dt)); // in the slower task, for `start`
+ * @endcode
+ *
  * @tparam T      Scalar type
  * @param start   Start position, velocity, and acceleration, each 0 where left out; one past a limit comes back under it first, as fast as the others let it
  * @param end     Target position, velocity, and acceleration, inside the limits
@@ -197,7 +206,7 @@ template<typename T, size_t N>
  *
  * The direct ramp from the start to the target covers one distance. For a longer one the velocity is raised, and for a
  * shorter one lowered: first by moves that leave the ramp at one jerk line and join it at another, whose acceleration does
- * not come to 0 between, and then by those with a peak. Bisection finds the first that covers the distance. That is the
+ * not come to 0 between, and then by those with a peak. The first that covers the distance is the
  * least time: of all the moves of a given length in time it has the greatest velocity at every instant, or the least, so
  * none covers the distance sooner. With an acceleration of one sign at both ends there can be times that no move takes,
  * between a direct ramp and one that comes to acceleration 0, and a distance missed before them takes a time after them.
@@ -205,9 +214,13 @@ template<typename T, size_t N>
  * A start past max_velocity brakes to it as hard as the limits let it, and one with its acceleration past its limit
  * brings that under it at max_jerk. Where its jerk cannot stop it in time, it passes max_velocity first.
  *
- * It runs in bounded time without allocation: at most about 100 evaluations of a ramp in float, so a target can plan with it.
+ * What a ramp covers is a closed form of the velocity that it ends at, by whether it holds its acceleration limit, so one
+ * equation gives the peak, or where the two jerk lines meet. Newton's method solves it from a bound above the answer, in
+ * 3 to 5 steps and held in a bracket. The steps are capped, at 12 in float and 26 in double, so a plan runs in bounded
+ * time, without allocation.
  *
- * @see "Jerk-limited Real-time Trajectory Generation with Arbitrary Target States" (Berscheid & Kröger, 2021), the problem
+ * @see "Jerk-limited Real-time Trajectory Generation with Arbitrary Target States" (Berscheid & Kröger, 2021), the problem, and the times that the tests compare with
+ * @see "On-Line Planning of Time-Optimal, Jerk-Limited Trajectories" (Haschke, Weitnauer & Ritter, 2008), §III, one equation for the peak by which ramps hold their limit
  * @see "On-Line Trajectory Generation in Robotic Systems" (Kröger, 2010)
  * @see "Trajectory Planning for Automatic Machines and Robots" (Biagiotti & Melchiorri, 2008), §3.4
  */

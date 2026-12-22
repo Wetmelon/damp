@@ -222,9 +222,10 @@ Trajectory(const Profile&) -> Trajectory<Profile>;
  * plays one plan on every axis, as on a gantry's two motors.
  *
  * @note Time-scaling scales the *boundary* velocities too, so an axis's nonzero
- *       final velocity becomes `Vf·kᵢ`. Coordinated moves are normally
+ *       final velocity becomes `Vf·kᵢ`, and an axis that is moving when the bank takes
+ *       its move steps to `Vi·kᵢ` on the first tick. Coordinated moves are normally
  *       rest-to-rest (Vi = Vf = 0), where this is exact; only the slowest axis
- *       retains a nonzero Vf unchanged.
+ *       keeps a nonzero Vi and Vf.
  *
  * @tparam NAxes          Number of axes
  * @tparam AxisTrajectory Per-axis runtime type (e.g. Trajectory<Profile>)
