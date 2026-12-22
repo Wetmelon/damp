@@ -44,7 +44,7 @@ inline constexpr std::size_t kPoints = 61;       // 90 to 150 Hz
 inline constexpr design::SteppedSineSpec<kPoints, double> kTable = [] {
     design::SteppedSineSpec<kPoints, double> spec{.amplitude = kTorque, .cycles_per_freq = 20, .settle_cycles = 30, .blocks = 2};
     for (std::size_t i = 0; i < kPoints; ++i) {
-        spec.frequencies_hz[i] = kFirstHz + (static_cast<double>(i) * kStepHz);
+        spec.frequencies[i] = kFirstHz + (static_cast<double>(i) * kStepHz);
     }
     return spec;
 }();
@@ -66,7 +66,7 @@ inline constexpr auto kResponse = design::frequency_response_estimator(kTable, k
         return {};
     }
     const ResonantMode<float>& mode = modes.modes[0];
-    return design::notch(design::ResonanceSpec<float>{.center = mode.frequency_hz, .Q = 1.0f / (8.0f * mode.zeta)}, static_cast<float>(kTs));
+    return design::notch(design::ResonanceSpec<float>{.center = mode.frequency, .Q = 1.0f / (8.0f * mode.zeta)}, static_cast<float>(kTs));
 }
 
 } // namespace damp::examples_resonance_notch

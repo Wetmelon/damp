@@ -103,7 +103,7 @@ TEST_SUITE("Workflow: design, result, runtime") {
     TEST_CASE("lqg + PR: both runtimes from their results, the PR on the tracking error") {
         const auto sys = make_plant(0.001);
         const auto lqg = design::state_feedback(sys, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = kR}, design::KalmanNoise{.Q = kQKf, .R = kRKf});
-        const auto pr = design::pr({.Kp = 0.0, .Ki = 10.0, .w0 = 2.0 * std::numbers::pi, .wc = 5.0}, 0.001);
+        const auto pr = design::pr({.Kp = 0.0, .Ki = 10.0, .frequency = 1.0, .bandwidth = 5.0}, 0.001);
         REQUIRE(lqg.success);
         REQUIRE(pr.success);
         CHECK(pr.as<float>().gains.Ki == doctest::Approx(10.0f));

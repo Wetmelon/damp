@@ -94,7 +94,7 @@ DrivenReferences(size_t (&&)[N]) -> DrivenReferences<N>;
  * constexpr auto kInner = design::close_loop(
  *     motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
  *
- * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
+ * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.crossover = 200.0, .mode = PIDMode::PI});
  * static constinit Cascade<Law<kSpeed, float>, Law<kCurrent, float>> cascade{design::InnerTicks{10}};
  * float current_tick(float w_ref, float w, float i) {
  *     return cascade.step(w_ref, w, i); // the speed loop on every 10th call, the current loop on each
@@ -145,7 +145,7 @@ InnerOutputs(size_t (&&)[N]) -> InnerOutputs<N>;
  * constexpr auto kInner = design::close_loop(
  *     motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
  *
- * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
+ * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.crossover = 200.0, .mode = PIDMode::PI});
  * static constinit Cascade<Law<kSpeed, float>, Law<kCurrent, float>> cascade{design::InnerTicks{10}};
  * float current_tick(float w_ref, float w, float i) {
  *     return cascade.step(w_ref, w, i); // the speed loop on every 10th call, the current loop on each
@@ -653,7 +653,7 @@ constexpr DesignStatus place_closed_point(
  * constexpr auto kInner = design::close_loop(
  *     motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
  *
- * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
+ * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.crossover = 200.0, .mode = PIDMode::PI});
  * @endcode
  *
  * @param plant Plant the inner law drives: a `StateSpace`, continuous or discrete at the inner law's period, or a linearization carrying its operating point.

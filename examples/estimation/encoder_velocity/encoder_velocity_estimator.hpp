@@ -28,12 +28,12 @@ inline constexpr double kTs = 1.0 / 8000.0; // [s]
 
 // A 14-bit absolute encoder, tracked at 1000 rad/s
 inline constexpr double kCountsPerTurn = 16384.0;
-inline constexpr double kNaturalFrequency = 1000.0; // [rad/s]
+inline constexpr double kBandwidth = 1000.0; // [rad/s]
 
 // The motor's hall sensors instead: 6 states an electrical turn, 7 pole pairs, 42 counts a turn.
 // Coarse counts need a slower loop: 100 rad/s.
 inline constexpr double kHallCountsPerTurn = 42.0;
-inline constexpr double kHallNaturalFrequency = 100.0; // [rad/s]
+inline constexpr double kHallBandwidth = 100.0; // [rad/s]
 
 /**
  * @brief The encoder PLL on the absolute encoder: its double pole at −ω_n with a reading every kTs,
@@ -42,9 +42,9 @@ inline constexpr double kHallNaturalFrequency = 100.0; // [rad/s]
  * The tracker takes counts and gives counts and counts/s; the firmware scales them to turns or
  * radians. ω_n·kTs is 0.125, well under the 0.5 that leaves room for a late reading.
  */
-inline constexpr auto kTracker = design::encoder_tracker({.natural_frequency = kNaturalFrequency}, kTs, design::InterpolatePosition{});
+inline constexpr auto kTracker = design::encoder_tracker({.bandwidth = kBandwidth}, kTs, design::InterpolatePosition{});
 
 /** @brief The same tracker on the hall sensors' 42 counts a turn, at 100 rad/s */
-inline constexpr auto kHallTracker = design::encoder_tracker({.natural_frequency = kHallNaturalFrequency}, kTs, design::InterpolatePosition{});
+inline constexpr auto kHallTracker = design::encoder_tracker({.bandwidth = kHallBandwidth}, kTs, design::InterpolatePosition{});
 
 } // namespace damp::examples_encoder_velocity

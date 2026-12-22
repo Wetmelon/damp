@@ -19,7 +19,7 @@ Teaching notes for [`grid_sync_controller.hpp`](grid_sync_controller.hpp): a thr
 
 Objects:
 
-- `kPll = design::pll({.frequency, .natural_frequency, .damping}, kTs, design::FrequencyLimits{45, 55})`, deployed as `Law<kPll, float>`, a `ThreePhasePLL` on the design's constants.
+- `kPll = design::pll({.frequency, .omega_n, .damping}, kTs, design::FrequencyLimits{45, 55})`, deployed as `Law<kPll, float>`, a `ThreePhasePLL` on the design's constants.
 - `kCurrentPi = design::pid(TransferFunction{.num = {1}, .den = {L, R}}, kTs, design::Poles{−ωc, −R/L}, design::ActuatorLimits{±100 V})`, deployed as `Law<kCurrentPi, float>` on each axis.
 - `GridCurrentLoop::step(v_abc, i_abc, i_ref)`, the tick, in float.
 

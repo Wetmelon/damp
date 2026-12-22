@@ -77,7 +77,7 @@ struct Pr {
     static constexpr T           Ts = static_cast<T>(1e-4);
     template<typename... O>
     static PRController<T> make(const O&... o) {
-        return PRController<T>{design::pr({.Kp = T{1}, .Ki = T{50}, .w0 = static_cast<T>(2.0 * kPi * 50.0), .wc = T{5}}, Ts, o...)};
+        return PRController<T>{design::pr({.Kp = T{1}, .Ki = T{50}, .frequency = T{50}, .bandwidth = T{5}}, Ts, o...)};
     }
 };
 
@@ -87,7 +87,7 @@ struct LeadLag {
     static constexpr T           Ts = static_cast<T>(1e-3);
     template<typename... O>
     static LeadLagController<T, 2> make(const O&... o) {
-        return LeadLagController<T, 2>{design::lead_lag({.phase_max = static_cast<T>(0.6), .wc = T{20}, .dc_gain_boost = T{10}}, Ts, o...)};
+        return LeadLagController<T, 2>{design::lead_lag({.phase_max = static_cast<T>(0.6), .crossover = T{20}, .dc_gain_boost = T{10}}, Ts, o...)};
     }
 };
 
@@ -119,9 +119,9 @@ struct Adrc {
     template<typename... O>
     static auto make(const O&... o) {
         if constexpr ((design::detail::option_count<design::kind::ActuatorRateLimits, O...> > 0)) {
-            return ADRC{design::adrc<1>({.wc = T{10}, .wo = T{50}, .b0 = T{2}}, Ts, o...)};
+            return ADRC{design::adrc<1>({.bandwidth = T{10}, .observer_bandwidth = T{50}, .b0 = T{2}}, Ts, o...)};
         } else {
-            return ADRC{design::adrc<1>({.wc = T{10}, .wo = T{50}, .b0 = T{2}}, Ts, o..., design::ActuatorRateLimits<1, T>{})};
+            return ADRC{design::adrc<1>({.bandwidth = T{10}, .observer_bandwidth = T{50}, .b0 = T{2}}, Ts, o..., design::ActuatorRateLimits<1, T>{})};
         }
     }
 };
@@ -373,11 +373,11 @@ TEST_SUITE("SISO move limits") {
         CHECK(pid.limits.actuator_rate.upper(0) == T{25}); // per second, as given
         CHECK(damp::as<double>(pid).limits.actuator_rate.lower(0) == -25.0);
         CHECK(design::pid(design::Parallel{.Kp = T{1}}, static_cast<T>(0.01), design::ActuatorRateLimits<1, T>{.upper = {runtime_nan<T>()}}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::pr({.Kp = T{1}, .Ki = T{1}, .w0 = T{100}}, static_cast<T>(1e-3), design::ActuatorRateLimits<1, T>{.lower = {runtime_nan<T>()}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pr({.Kp = T{1}, .Ki = T{1}, .frequency = T{16}}, static_cast<T>(1e-3), design::ActuatorRateLimits<1, T>{.lower = {runtime_nan<T>()}}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::lead_lag({.K = T{1}, .z = T{1}, .p = T{10}}, static_cast<T>(1e-3), design::ActuatorRateLimits<1, T>{.lower = {T{1}}, .upper = {T{-1}}}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::smc({.lambda = T{1}, .k = T{1}, .b0 = T{1}}, static_cast<T>(1e-3), design::ActuatorRateLimits<1, T>{.upper = {runtime_inf<T>()}}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::stsmc({.disturbance_bound = T{1}, .b0 = T{1}}, static_cast<T>(1e-3), design::ActuatorRateLimits<1, T>{.upper = {runtime_nan<T>()}}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::adrc<2>({.wc = T{10}, .wo = T{50}, .b0 = T{1}}, static_cast<T>(1e-3), design::ActuatorRateLimits<1, T>{.upper = {runtime_nan<T>()}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::adrc<2>({.bandwidth = T{10}, .observer_bandwidth = T{50}, .b0 = T{1}}, static_cast<T>(1e-3), design::ActuatorRateLimits<1, T>{.upper = {runtime_nan<T>()}}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::smith_predictor(design::FOPDT{.K = T{1}, .tau = T{2}}, static_cast<T>(0.1), design::InputDelay<10>{static_cast<T>(0.5)}, design::SIMC{.tau_c = T{1}}, design::ActuatorRateLimits<1, T>{.upper = {runtime_nan<T>()}}).status == design::DesignStatus::invalid_parameter);
     }
 

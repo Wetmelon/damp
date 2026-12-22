@@ -36,8 +36,8 @@ TEST_SUITE("harmonic_suppression") {
         // It had no limits and no back_calculate: a clamp after it wound every resonance up.
         const double w0 = 2.0 * pi * 50.0;
         const double Ts = 1e-4;
-        const auto   d = design::pr({.Kp = 0.0, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{1, 3}}, design::ActuatorLimits{.lower = {-0.1}, .upper = {0.1}});
-        const auto   open = design::pr({.Kp = 0.0, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{1, 3}});
+        const auto   d = design::pr({.Kp = 0.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, Ts, design::Harmonics{{1, 3}}, design::ActuatorLimits{.lower = {-0.1}, .upper = {0.1}});
+        const auto   open = design::pr({.Kp = 0.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, Ts, design::Harmonics{{1, 3}});
         REQUIRE(d.success);
         REQUIRE(open.success);
         PRController<double, 2> inside{d};
@@ -54,41 +54,40 @@ TEST_SUITE("harmonic_suppression") {
         CHECK(std::abs(inside.last_command()) <= 0.1);
         CHECK(peak <= 0.1 * 1.0001); // the resonators' sum stays inside the clamp
 
-        const auto inverted = design::pr({.Kp = 0.0, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{1, 3}}, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}});
+        const auto inverted = design::pr({.Kp = 0.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, Ts, design::Harmonics{{1, 3}}, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}});
         CHECK(inverted.status == design::DesignStatus::invalid_parameter);
         CHECK_FALSE(PRController<double, 2>{inverted}.valid());
     }
 
     TEST_CASE("the design validates the spec") {
-        const double w0 = 2.0 * pi * 50.0; // 50 Hz fundamental
-        const double Ts = 1.0 / 6000.0;    // 6 kHz loop
+        const double Ts = 1.0 / 6000.0; // 6 kHz loop
 
         SUBCASE("valid spec succeeds and tunes one resonator per harmonic") {
-            const auto d = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{1, 5, 7, 11}});
+            const auto d = design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, Ts, design::Harmonics{{1, 5, 7, 11}});
             CHECK(d.success);
             // Fundamental carries Kp; harmonics carry Kp = 0.
             CHECK(d.resonator(0).Kp == doctest::Approx(0.5));
             CHECK(d.resonator(1).Kp == doctest::Approx(0.0));
-            CHECK(d.resonator(3).w0 == doctest::Approx(w0 * 11.0));
+            CHECK(d.resonator(3).frequency == doctest::Approx(550.0));
         }
         SUBCASE("rejects non-positive Ts / frequency") {
-            CHECK_FALSE(design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0}, 0.0, design::Harmonics{{1, 5, 7, 11}}).success);
-            CHECK_FALSE(design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = -w0, .wc = 5.0}, Ts, design::Harmonics{{1, 5, 7, 11}}).success);
+            CHECK_FALSE(design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, 0.0, design::Harmonics{{1, 5, 7, 11}}).success);
+            CHECK_FALSE(design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = -50.0, .bandwidth = 5.0}, Ts, design::Harmonics{{1, 5, 7, 11}}).success);
         }
         SUBCASE("rejects a 0th harmonic and any harmonic at/above Nyquist") {
-            CHECK_FALSE(design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{1, 0}}).success);
+            CHECK_FALSE(design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, Ts, design::Harmonics{{1, 0}}).success);
             // 61st harmonic of 50 Hz = 3050 Hz > Nyquist (3 kHz).
-            CHECK_FALSE(design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{61}}).success);
+            CHECK_FALSE(design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, Ts, design::Harmonics{{61}}).success);
         }
         SUBCASE("rejects an order listed twice or out of increasing order") {
             //! Neither was checked: two resonators at the 5th doubled its gain, and an unsorted list
             //! took a clamp's excess from the resonators in an order nobody asked for.
-            const auto twice = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{1, 5, 5}});
-            const auto unsorted = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{5, 1, 7}});
+            const auto twice = design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, Ts, design::Harmonics{{1, 5, 5}});
+            const auto unsorted = design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, Ts, design::Harmonics{{5, 1, 7}});
             CHECK(twice.status == design::DesignStatus::invalid_parameter);
             CHECK(unsorted.status == design::DesignStatus::invalid_parameter);
-            CHECK(design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{5, 7}}).success); // no fundamental: fine
-            auto edited = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{1, 5, 7}});
+            CHECK(design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, Ts, design::Harmonics{{5, 7}}).success); // no fundamental: fine
+            auto edited = design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, Ts, design::Harmonics{{1, 5, 7}});
             edited.harmonics[2] = 5;
             const PRController<double, 3> refused{edited};
             CHECK_FALSE(refused.valid()); // a result edited by hand: its runtime checks the orders too
@@ -102,9 +101,8 @@ TEST_SUITE("harmonic_suppression") {
         // with vanishing steady-state error.
         const double fs = 10000.0;
         const double Ts = 1.0 / fs;
-        const double w0 = 2.0 * pi * 50.0;
 
-        const auto d = design::pr({.Kp = 0.0, .Ki = 500.0, .w0 = w0, .wc = 10.0}, Ts, design::Harmonics{{5, 7}});
+        const auto d = design::pr({.Kp = 0.0, .Ki = 500.0, .frequency = 50.0, .bandwidth = 10.0}, Ts, design::Harmonics{{5, 7}});
         REQUIRE(d.success);
         PRController<double, 2> sup(d);
 
@@ -129,15 +127,14 @@ TEST_SUITE("harmonic_suppression") {
 
     TEST_CASE("invalid design is inert (valid() false, finite output)") {
         const double            Ts = 1.0 / 6000.0;
-        const auto              d = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = -1.0, .wc = 5.0}, Ts, design::Harmonics{{5}});
+        const auto              d = design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = -1.0, .bandwidth = 5.0}, Ts, design::Harmonics{{5}});
         PRController<double, 1> sup(d);
         CHECK_FALSE(sup.valid());
     }
 
     TEST_CASE("float specialization compiles and runs") {
         const float Ts = 1.0f / 6000.0f;
-        const float w0 = 2.0f * 3.14159265f * 50.0f;
-        const auto  d = design::pr({.Kp = 0.5f, .Ki = 50.0f, .w0 = w0, .wc = 5.0f}, Ts, design::Harmonics{{1, 5}});
+        const auto  d = design::pr({.Kp = 0.5f, .Ki = 50.0f, .frequency = 50.0f, .bandwidth = 5.0f}, Ts, design::Harmonics{{1, 5}});
         REQUIRE(d.success);
         PRController<float, 2> sup(d);
         const float            u = sup.step(1.0f);
@@ -148,15 +145,14 @@ TEST_SUITE("harmonic_suppression") {
         // f0/fs = 5e-5: as Direct Form I sections the float resonators ran to Inf there, within 36 s
         // of a 0.01 sine at the fundamental.
         const float Ts = 1.0f / 20000.0f;
-        const float w50 = 2.0f * 3.14159265f * 50.0f;
         const float w1 = 2.0f * 3.14159265f;
-        const auto  d = design::pr({.Kp = 1.0f, .Ki = 100.0f, .w0 = w50, .wc = 5.0f}, Ts, design::Harmonics{{1, 3}});
+        const auto  d = design::pr({.Kp = 1.0f, .Ki = 100.0f, .frequency = 50.0f, .bandwidth = 5.0f}, Ts, design::Harmonics{{1, 3}});
         REQUIRE(d.success);
         PRController<float, 2>  bank(d);
         PRController<double, 2> ref(d.as<double>()); // the same design: the float numbers, in double
-        REQUIRE(bank.set_frequency(w1));
-        REQUIRE(ref.set_frequency(static_cast<double>(w1)));
-        CHECK(bank.gains().harmonic(bank.harmonics()[1]).w0 == doctest::Approx(3.0f * w1));
+        REQUIRE(bank.set_frequency(1.0f));
+        REQUIRE(ref.set_frequency(1.0));
+        CHECK(bank.gains().harmonic(bank.harmonics()[1]).frequency == doctest::Approx(3.0f));
 
         // For each of the two resonators, relative to the output: 8 ulps of ω₀ across a peak ω_c wide,
         // Q = ω₀/(2ω_c) with the 3rd harmonic the sharper, and the roundoff of the 2/c₂ ticks a
@@ -185,9 +181,8 @@ TEST_SUITE("harmonic_suppression") {
     }
 
     TEST_CASE("as<U>() converts the design result precision") {
-        const double w0 = 2.0 * pi * 50.0;
         const double Ts = 1.0 / 6000.0;
-        const auto   d = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{1, 5}});
+        const auto   d = design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, Ts, design::Harmonics{{1, 5}});
         const auto   df = damp::as<float>(d);
         CHECK(df.success);
         CHECK(df.gains.Kp == doctest::Approx(0.5f));
@@ -196,9 +191,8 @@ TEST_SUITE("harmonic_suppression") {
 
     TEST_CASE("harmonic suppressor is constexpr-evaluable") {
         constexpr bool ok = []() consteval {
-            const double            w0 = 2.0 * 3.14159265358979323846 * 50.0;
             const double            Ts = 1.0 / 6000.0;
-            const auto              d = design::pr({.Kp = 0.5, .Ki = 100.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{1, 5}});
+            const auto              d = design::pr({.Kp = 0.5, .Ki = 100.0, .frequency = 50.0, .bandwidth = 5.0}, Ts, design::Harmonics{{1, 5}});
             PRController<double, 2> sup(d);
             double                  u = 0.0;
             for (int k = 0; k < 5; ++k) {
@@ -213,10 +207,9 @@ TEST_SUITE("harmonic_suppression") {
     TEST_CASE("Kp is applied once, not per harmonic") {
         // HarmonicSuppressor read Kp off its fundamental's result and stripped the others'; the
         // folded design holds one Kp, so a bank with Kp = 1 is the bank with Kp = 0 plus e.
-        const double            w0 = 2.0 * pi * 50.0;
         const double            Ts = 1.0 / 10000.0;
-        PRController<double, 3> a(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = w0, .wc = 10.0}, Ts, design::Harmonics{{1, 3, 5}}));
-        PRController<double, 3> b(design::pr({.Kp = 0.0, .Ki = 100.0, .w0 = w0, .wc = 10.0}, Ts, design::Harmonics{{1, 3, 5}}));
+        PRController<double, 3> a(design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, Ts, design::Harmonics{{1, 3, 5}}));
+        PRController<double, 3> b(design::pr({.Kp = 0.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, Ts, design::Harmonics{{1, 3, 5}}));
         CHECK(a.gains().Kp == doctest::Approx(1.0));
         CHECK(a.step(1.0) - b.step(1.0) == doctest::Approx(1.0).epsilon(1e-12));
     }
@@ -224,11 +217,11 @@ TEST_SUITE("harmonic_suppression") {
     TEST_CASE("the fold: a bank is Kp·e plus a single-resonator PR at each harmonic, Ki/h at h·ω₀") {
         const double            w0 = 2.0 * pi * 50.0;
         const double            Ts = 1.0 / 10000.0;
-        const auto              gains = design::PRSpec<double>{.Kp = 0.8, .Ki = 120.0, .w0 = w0, .wc = 6.0};
+        const auto              gains = design::PRSpec<double>{.Kp = 0.8, .Ki = 120.0, .frequency = 50.0, .bandwidth = 6.0};
         PRController<double, 3> bank(design::pr(gains, Ts, design::Harmonics{{1, 5, 7}}));
-        PRController<double>    first(design::pr(gains, Ts));                                                     // Kp and the fundamental
-        PRController<double>    fifth(design::pr({.Kp = 0.0, .Ki = 120.0 / 5.0, .w0 = 5.0 * w0, .wc = 6.0}, Ts)); // the 5th alone
-        PRController<double>    seventh(design::pr({.Kp = 0.0, .Ki = 120.0, .w0 = w0, .wc = 6.0}, Ts, design::Harmonics{{7}}));
+        PRController<double>    first(design::pr(gains, Ts));                                                                     // Kp and the fundamental
+        PRController<double>    fifth(design::pr({.Kp = 0.0, .Ki = 120.0 / 5.0, .frequency = 5.0 * 50.0, .bandwidth = 6.0}, Ts)); // the 5th alone
+        PRController<double>    seventh(design::pr({.Kp = 0.0, .Ki = 120.0, .frequency = 50.0, .bandwidth = 6.0}, Ts, design::Harmonics{{7}}));
         REQUIRE(bank.valid());
         // A one-resonator bank at the fundamental is the plain law, tick for tick.
         PRController<double, 1> one(design::pr(gains, Ts, design::Harmonics{{1}}));
@@ -242,8 +235,7 @@ TEST_SUITE("harmonic_suppression") {
     }
 
     TEST_CASE("runtime step(r, y), reset, and conversion preserve the bank") {
-        const double w0 = 2.0 * pi * 50.0;
-        const auto   results = design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = w0, .wc = 10.0}, 1.0 / 10000.0, design::Harmonics{{1, 3, 5}});
+        const auto results = design::pr({.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 10.0}, 1.0 / 10000.0, design::Harmonics{{1, 3, 5}});
 
         PRController<double, 3> ctrl(results);
         CHECK(ctrl.step(1.0) != 0.0);
@@ -263,9 +255,8 @@ TEST_SUITE("harmonic_suppression") {
     }
 
     TEST_CASE("to_continuous_state_space / to_continuous_transfer_function DC gain is the fundamental Kp") {
-        const double w0 = 2.0 * pi * 50.0;
         const double Ts = 1.0 / 6000.0;
-        const auto   d = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{1, 5}});
+        const auto   d = design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, Ts, design::Harmonics{{1, 5}});
         REQUIRE(d.success);
         const auto ss = d.to_continuous_state_space();
         const auto tf = d.to_continuous_transfer_function();
@@ -278,27 +269,26 @@ TEST_SUITE("harmonic_suppression") {
     }
 
     TEST_CASE("a bank without the fundamental retunes each harmonic; a failed resonator fails the bank") {
-        const double            w0 = 2.0 * pi * 50.0;
         const double            Ts = 1.0 / 10000.0;
-        PRController<double, 2> bank(design::pr({.Kp = 0.0, .Ki = 100.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{5, 7}}));
+        PRController<double, 2> bank(design::pr({.Kp = 0.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 5.0}, Ts, design::Harmonics{{5, 7}}));
         REQUIRE(bank.valid());
-        REQUIRE(bank.set_frequency(2.0 * pi * 51.0));
-        CHECK(bank.gains().harmonic(bank.harmonics()[0]).w0 == doctest::Approx(2.0 * pi * 255.0));
-        CHECK(bank.gains().harmonic(bank.harmonics()[1]).w0 == doctest::Approx(2.0 * pi * 357.0));
+        REQUIRE(bank.set_frequency(51.0));
+        CHECK(bank.gains().harmonic(bank.harmonics()[0]).frequency == doctest::Approx(255.0));
+        CHECK(bank.gains().harmonic(bank.harmonics()[1]).frequency == doctest::Approx(357.0));
         // A fundamental that would push the 7th past Nyquist (5 kHz) leaves the whole bank alone.
-        CHECK_FALSE(bank.set_frequency(2.0 * pi * 800.0));
-        CHECK(bank.gains().harmonic(bank.harmonics()[0]).w0 == doctest::Approx(2.0 * pi * 255.0));
+        CHECK_FALSE(bank.set_frequency(800.0));
+        CHECK(bank.gains().harmonic(bank.harmonics()[0]).frequency == doctest::Approx(255.0));
 
         const double inf = runtime_inf();
         const double nan = runtime_nan();
-        const auto   bad_ki = design::pr({.Kp = 0.5, .Ki = inf, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{5, 7}});
+        const auto   bad_ki = design::pr({.Kp = 0.5, .Ki = inf, .frequency = 50.0, .bandwidth = 5.0}, Ts, design::Harmonics{{5, 7}});
         CHECK_FALSE(bad_ki.success);
         CHECK(bad_ki.status == design::DesignStatus::invalid_parameter);
-        CHECK_FALSE(design::pr({.Kp = nan, .Ki = 100.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{5, 7}}).success);
-        CHECK(design::pr({.Kp = 0.5, .Ki = 100.0, .w0 = w0, .wc = 5.0}, nan, design::Harmonics{{5, 7}}).status == design::DesignStatus::invalid_sample_time);
+        CHECK_FALSE(design::pr({.Kp = nan, .Ki = 100.0, .frequency = 50.0, .bandwidth = 5.0}, Ts, design::Harmonics{{5, 7}}).success);
+        CHECK(design::pr({.Kp = 0.5, .Ki = 100.0, .frequency = 50.0, .bandwidth = 5.0}, nan, design::Harmonics{{5, 7}}).status == design::DesignStatus::invalid_sample_time);
 
         // A hand-edited result whose resonator cannot run (the 0th harmonic) leaves the runtime invalid.
-        auto edited = design::pr({.Kp = 0.5, .Ki = 100.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{5, 7}});
+        auto edited = design::pr({.Kp = 0.5, .Ki = 100.0, .frequency = 50.0, .bandwidth = 5.0}, Ts, design::Harmonics{{5, 7}});
         edited.harmonics[1] = 0;
         PRController<double, 2> inert(edited);
         CHECK_FALSE(inert.valid());

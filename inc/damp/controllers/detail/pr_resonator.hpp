@@ -46,32 +46,33 @@ using ::damp::detail::PrSlot;
 namespace damp::detail {
 
 /**
- * @brief Pre-warped resonant frequency (2/Ts)·tan(ω₀Ts/2) that PRController discretizes at
+ * @brief Pre-warped resonant frequency tan(π·f·Ts)/(π·Ts) [Hz] that PRController discretizes at
  *
  * The bilinear map s → (2/Ts)(z−1)/(z+1) of a resonator rebuilt at this frequency places the
- * digital peak exactly on ω₀. Returns ω₀ unchanged when Ts is not positive or when ω₀ is at or
+ * digital peak exactly on @p f. Returns @p f unchanged when Ts is not positive or when it is at or
  * above Nyquist (tan has no finite value there).
  */
 template<typename T>
-[[nodiscard]] constexpr T pr_prewarped_w0(T w0, T Ts) {
-    const T half = w0 * Ts / T{2};
-    if (!damp::finite_positive(Ts) || !(half < damp::numbers::pi_v<T> / T{2})) {
-        return w0;
+[[nodiscard]] constexpr T pr_prewarped_frequency(T f, T Ts) {
+    const T cycles = f * Ts;
+    if (!damp::finite_positive(Ts) || !(cycles < T{0.5})) {
+        return f;
     }
-    return (T{2} / Ts) * damp::tan(half);
+    return damp::tan(damp::numbers::pi_v<T> * cycles) / (damp::numbers::pi_v<T> * Ts);
 }
 
 /**
- * @brief β = tan(ω₀Ts/2): the pre-warped resonant frequency of pr_prewarped_w0 over the Tustin factor 2/Ts
+ * @brief β = tan(ω₀Ts/2) = tan(π·f·Ts) for the resonant frequency @p f [Hz]: the pre-warped ω₀′ over the Tustin factor 2/Ts
  *
- * What PRController builds its coefficients from: the frequency of @ref pr_prewarped_w0 without
+ * What PRController builds its coefficients from: the frequency of @ref pr_prewarped_frequency without
  * the factor 2/Ts, whose square would swamp it in single precision. At or above Nyquist it is
  * ω₀Ts/2 itself, the frequency left unwarped there.
  */
 template<typename T>
-[[nodiscard]] constexpr T pr_tan_half_angle(T w0, T Ts) {
-    const T half = (w0 * Ts) / T{2};
-    return (half < (damp::numbers::pi_v<T> / T{2})) ? damp::tan(half) : half;
+[[nodiscard]] constexpr T pr_tan_half_angle(T f, T Ts) {
+    const T cycles = f * Ts;
+    const T half = damp::numbers::pi_v<T> * cycles;
+    return (cycles < T{0.5}) ? damp::tan(half) : half;
 }
 
 /** @brief The coefficients of a PRResonator: b̄₀, c₂ = 1 − ā₂ and κ = 1 + ā₁ + ā₂. */
@@ -86,8 +87,8 @@ struct PRCoefficients {
 };
 
 /**
- * @brief The coefficients of the resonant term R(s) of gain @p Ki at @p w0 with bandwidth @p wc,
- *        sampled at @p Ts, each a ratio of positive terms
+ * @brief The coefficients of the resonant term R(s) of gain @p Ki at @p f [Hz] with bandwidth
+ *        @p wc [rad/s], sampled at @p Ts, each a ratio of positive terms
  *
  * Tustin of R(s), s = k(z−1)/(z+1) with k = 2/Ts, at the pre-warped frequency
  * @f$\omega_0' = k\beta@f$, @f$\beta = \tan(\omega_0 T_s/2)@f$, so that the digital peak sits
@@ -108,9 +109,9 @@ struct PRCoefficients {
  * which finite() does not catch: the caller checks the design first (pr_resonance_ok).
  */
 template<typename T>
-[[nodiscard]] constexpr PRCoefficients<T> pr_coefficients(T Ki, T w0, T wc, T Ts) {
+[[nodiscard]] constexpr PRCoefficients<T> pr_coefficients(T Ki, T f, T wc, T Ts) {
     const T alpha = (wc * Ts) / T{2};
-    const T beta = pr_tan_half_angle(w0, Ts);
+    const T beta = pr_tan_half_angle(f, Ts);
     const T beta2 = beta * beta;
     const T den = T{1} + (T{2} * alpha) + beta2;
     if (!damp::finite_positive(den)) {
@@ -122,10 +123,10 @@ template<typename T>
     return PRCoefficients<T>{.b0 = b0, .c2 = c2, .kappa = kappa};
 }
 
-/** @brief Whether a resonance at @p w [rad/s] can be placed at `Ts`: finite, positive and below Nyquist π/Ts (the bilinear map folds one at or above it onto another frequency). */
+/** @brief Whether a resonance at @p f [Hz] can be placed at `Ts`: finite, positive and below Nyquist 1/(2·Ts) (the bilinear map folds one at or above it onto another frequency). */
 template<typename T>
-[[nodiscard]] constexpr bool pr_resonance_ok(T w, T Ts) {
-    return damp::finite_positive(w) && damp::finite_positive(Ts) && (w * Ts < damp::numbers::pi_v<T>);
+[[nodiscard]] constexpr bool pr_resonance_ok(T f, T Ts) {
+    return damp::finite_positive(f) && damp::finite_positive(Ts) && (f * Ts < T{0.5});
 }
 
 /**
@@ -243,15 +244,15 @@ private:
 /**
  * @brief The coefficients of every resonator of a PR bank: the h-th harmonic's resonant term,
  *        Kᵢ/h at h·ω₀, for each order h of @p orders, at the period @p Ts
- * @return The coefficients, or nullopt when Kp or Kᵢ is not finite, ω_c or the tracking time is
- *         below 0 or not finite, ω₀ or Ts is not finite and positive, an order is 0 or not above
+ * @return The coefficients, or nullopt when Kp or Kᵢ is not finite, the bandwidth or the tracking time is
+ *         below 0 or not finite, the frequency or Ts is not finite and positive, an order is 0 or not above
  *         the one before it (the orders are a set, listed in increasing order), a resonance is at
  *         or above Nyquist, or a coefficient overflows
  */
 template<typename T, size_t NH>
 [[nodiscard]] constexpr damp::optional<damp::array<PRCoefficients<T>, NH>>
-pr_bank_coefficients(T Kp, T Ki, T w0, T wc, T tracking_time, T Ts, const damp::array<size_t, NH>& orders) {
-    if (!damp::isfinite(Kp) || !damp::isfinite(Ki) || !damp::finite_positive(w0) || !damp::finite_non_negative(wc)
+pr_bank_coefficients(T Kp, T Ki, T frequency, T bandwidth, T tracking_time, T Ts, const damp::array<size_t, NH>& orders) {
+    if (!damp::isfinite(Kp) || !damp::isfinite(Ki) || !damp::finite_positive(frequency) || !damp::finite_non_negative(bandwidth)
         || !damp::finite_non_negative(tracking_time) || !damp::finite_positive(Ts)) {
         return damp::nullopt;
     }
@@ -264,10 +265,10 @@ pr_bank_coefficients(T Kp, T Ki, T w0, T wc, T tracking_time, T Ts, const damp::
             return damp::nullopt; // listed twice, or out of order: a set, increasing, so each resonance has one resonator and a clamp's excess one order
         }
         const T order = static_cast<T>(orders[i]);
-        if (!pr_resonance_ok(order * w0, Ts)) {
+        if (!pr_resonance_ok(order * frequency, Ts)) {
             return damp::nullopt;
         }
-        out[i] = pr_coefficients(Ki / order, order * w0, wc, Ts);
+        out[i] = pr_coefficients(Ki / order, order * frequency, bandwidth, Ts);
         if (!out[i].finite()) {
             return damp::nullopt;
         }
@@ -324,13 +325,13 @@ struct PRGainSet {
     static constexpr bool      handover = has(Parts, PRParts::handover);             ///< The handover's fade factor is held
     static constexpr SisoShape siso = Shape;                                         ///< The command's limits held, and whether the design was checked
 
-    T                                  Kp{T{0}};    ///< Proportional gain
-    T                                  Ki{T{0}};    ///< Resonant gain at ω₀
-    T                                  w0{T{0}};    ///< [rad/s] Resonant frequency, the fundamental's in a bank
-    T                                  wc{T{0}};    ///< [rad/s] Resonant-term bandwidth
-    T                                  Ts{T{0}};    ///< [s] The tick's period
-    damp::array<size_t, NH>            harmonics{}; ///< The harmonic order of each resonator
-    damp::array<PRCoefficients<T>, NH> res{};       ///< Each resonator's coefficients at T_s (inert until designed)
+    T                                  Kp{T{0}};        ///< Proportional gain
+    T                                  Ki{T{0}};        ///< Resonant gain at ω₀
+    T                                  frequency{T{0}}; ///< [Hz] Resonant frequency, the fundamental's in a bank
+    T                                  bandwidth{T{0}}; ///< [rad/s] Resonant-term bandwidth
+    T                                  Ts{T{0}};        ///< [s] The tick's period
+    damp::array<size_t, NH>            harmonics{};     ///< The harmonic order of each resonator
+    damp::array<PRCoefficients<T>, NH> res{};           ///< Each resonator's coefficients at T_s (inert until designed)
 
     /** @brief The tracking time and its share: none on a law designed with T_t = 0. */
     [[no_unique_address]] maybe<tracking, PRTracking<T>, PrSlot::pr_tracking> track{};
@@ -340,18 +341,18 @@ struct PRGainSet {
 };
 
 /**
- * @brief The gain set of Kp, Kᵢ, ω₀, ω_c and the tracking time at the period @p Ts for the
+ * @brief The gain set of Kp, Kᵢ, the frequency [Hz], the bandwidth [rad/s], and the tracking time at the period @p Ts for the
  *        harmonics @p orders, or nullopt as pr_bank_coefficients refuses them, or for a tracking
  *        time other than 0 where @p Parts leaves it out
  */
 template<PRParts Parts = PRParts::tracking | PRParts::resonant_limit, SisoShape Shape = SisoShape{}, typename T, size_t NH>
-[[nodiscard]] constexpr damp::optional<PRGainSet<T, NH, Parts, Shape>> pr_gain_set(T Kp, T Ki, T w0, T wc, T tracking_time, T Ts, const damp::array<size_t, NH>& orders) {
+[[nodiscard]] constexpr damp::optional<PRGainSet<T, NH, Parts, Shape>> pr_gain_set(T Kp, T Ki, T frequency, T bandwidth, T tracking_time, T Ts, const damp::array<size_t, NH>& orders) {
     using Set = PRGainSet<T, NH, Parts, Shape>;
-    const auto k = pr_bank_coefficients(Kp, Ki, w0, wc, tracking_time, Ts, orders);
+    const auto k = pr_bank_coefficients(Kp, Ki, frequency, bandwidth, tracking_time, Ts, orders);
     if (!k || (!Set::tracking && tracking_time != T{0})) {
         return damp::nullopt;
     }
-    Set set{.Kp = Kp, .Ki = Ki, .w0 = w0, .wc = wc, .Ts = Ts, .harmonics = orders, .res = *k};
+    Set set{.Kp = Kp, .Ki = Ki, .frequency = frequency, .bandwidth = bandwidth, .Ts = Ts, .harmonics = orders, .res = *k};
     if constexpr (Set::tracking) {
         set.track = {.tracking_time = tracking_time, .unwind = (tracking_time > T{0}) ? damp::min(Ts / tracking_time, T{1}) : T{0}};
     }
@@ -364,6 +365,6 @@ template<PRParts Parts = PRParts::tracking | PRParts::resonant_limit, SisoShape 
 namespace damp::design::detail {
 
 using ::damp::detail::pr_bank_coefficients;
-using ::damp::detail::pr_prewarped_w0;
+using ::damp::detail::pr_prewarped_frequency;
 
 } // namespace damp::design::detail

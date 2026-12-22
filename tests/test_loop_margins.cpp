@@ -226,7 +226,7 @@ TEST_SUITE("Loop margins") {
         const auto ms = analysis::norm_hinf(sensitivity_of(L));
         REQUIRE(ms.success);
         CHECK(static_cast<double>(m.Ms) == doctest::Approx(ms.gain).epsilon(tol<T>()));
-        CHECK(static_cast<double>(m.Ms_frequency) == doctest::Approx(ms.frequency).epsilon(std::is_same_v<T, float> ? 2e-2 : 1e-3));
+        CHECK(static_cast<double>(m.Ms_omega) == doctest::Approx(ms.omega).epsilon(std::is_same_v<T, float> ? 2e-2 : 1e-3));
         const auto summary = analysis::loop_metrics(L, analysis::geomspace(1e-3, 1e3, 200000));
         REQUIRE(summary.phase_margin.has_value());
         CHECK(static_cast<double>(m.phase_margin) == doctest::Approx(summary.phase_margin->first).epsilon(1e-4));
@@ -267,7 +267,7 @@ TEST_SUITE("Loop margins") {
     TEST_CASE_TEMPLATE("a sampled PID on a continuous plant: the margins of the discrete loop the firmware runs, as the host analysis reads them", T, float, double) {
         constexpr T kTs = static_cast<T>(0.01);
         const auto  plant = cubic<T>(T{3}, T{2}, T{0});
-        const auto  res = design::pid(plant, kTs, design::LoopShape{.wc = static_cast<T>(0.2), .phase_margin = T{50}, .mode = PIDMode::PI});
+        const auto  res = design::pid(plant, kTs, design::LoopShape{.crossover = static_cast<T>(0.2), .phase_margin = T{50}, .mode = PIDMode::PI});
         REQUIRE(res.success);
         const auto m = design::loop_margins(plant, res);
         REQUIRE(m.success);
@@ -317,18 +317,18 @@ TEST_SUITE("Loop margins") {
     TEST_CASE("design::Require refuses a PID whose loop misses a margin, and carries the margins it found") {
         constexpr double kTs = 0.01;
         constexpr auto   plant = cubic(3.0, 2.0, 0.0);
-        const auto       thin = design::pid(plant, kTs, design::LoopShape{.wc = 0.2, .phase_margin = 30.0, .mode = PIDMode::PI}, design::Require{.phase_margin = 45});
+        const auto       thin = design::pid(plant, kTs, design::LoopShape{.crossover = 0.2, .phase_margin = 30.0, .mode = PIDMode::PI}, design::Require{.phase_margin = 45});
         CHECK(thin.status == design::DesignStatus::margins_not_met);
         CHECK_FALSE(thin.success);
         CHECK(thin.margins.success);
         CHECK(thin.margins.phase_margin == doctest::Approx(30.0).epsilon(3e-2));
         CHECK(thin.gains.Kp > 0.0); // the design is there to read, refused
 
-        const auto ample = design::pid(plant, kTs, design::LoopShape{.wc = 0.2, .phase_margin = 60.0, .mode = PIDMode::PI}, design::Require{.phase_margin = 45, .gain_margin_db = 6, .Ms = 1.6});
+        const auto ample = design::pid(plant, kTs, design::LoopShape{.crossover = 0.2, .phase_margin = 60.0, .mode = PIDMode::PI}, design::Require{.phase_margin = 45, .gain_margin_db = 6, .Ms = 1.6});
         CHECK(ample.success);
         CHECK(ample.margins.meets(design::Require{.phase_margin = 45, .gain_margin_db = 6, .Ms = 1.6}));
         CHECK_FALSE(ample.margins.meets(design::Require{.Ms = 1.0}));
-        const auto peaky = design::pid(plant, kTs, design::LoopShape{.wc = 0.2, .phase_margin = 60.0, .mode = PIDMode::PI}, design::Require{.Ms = 1.05});
+        const auto peaky = design::pid(plant, kTs, design::LoopShape{.crossover = 0.2, .phase_margin = 60.0, .mode = PIDMode::PI}, design::Require{.Ms = 1.05});
         CHECK(peaky.status == design::DesignStatus::margins_not_met);
     }
 
@@ -338,7 +338,7 @@ TEST_SUITE("Loop margins") {
         volatile uint64_t bits = 0x7ff8000000000000ULL;
         const uint64_t    read = bits;
         const double      nan = std::bit_cast<double>(read);
-        const auto        rule = design::LoopShape{.wc = 0.2, .phase_margin = 60.0, .mode = PIDMode::PI};
+        const auto        rule = design::LoopShape{.crossover = 0.2, .phase_margin = 60.0, .mode = PIDMode::PI};
         CHECK(design::pid(plant, kTs, rule, design::Require{.phase_margin = nan}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::pid(plant, kTs, rule, design::Require{.phase_margin = 180.0}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::pid(plant, kTs, rule, design::Require{.gain_margin_db = -1.0}).status == design::DesignStatus::invalid_parameter);
@@ -354,7 +354,7 @@ TEST_SUITE("Loop margins") {
         const auto                   lqr = design::state_feedback(plant, kTs, cost, req);
         const auto                   lqi = design::state_feedback(plant, kTs, cost, design::IntegralAction{.Q = T{1}}, req);
         const auto                   lqg = design::state_feedback(plant, kTs, cost, design::KalmanNoise{.Q = Matrix<2, 2, T>::identity(), .R = Matrix<1, 1, T>{{static_cast<T>(0.01)}}}, req);
-        const auto                   adrc = design::adrc(TransferFunction<1, 3, T>{.num = {T{20}}, .den = {static_cast<T>(0.05), T{1}, T{0}}}, static_cast<T>(1e-3), design::ADRCGains{.wc = T{10}, .wo = T{50}}, req);
+        const auto                   adrc = design::adrc(TransferFunction<1, 3, T>{.num = {T{20}}, .den = {static_cast<T>(0.05), T{1}, T{0}}}, static_cast<T>(1e-3), design::ADRCGains{.bandwidth = T{10}, .observer_bandwidth = T{50}}, req);
         const auto                   mpc = design::mpc<10, 3>(plant, kTs, design::MPCCost{.Qy = Matrix<1, 1, T>{{T{2}}}, .Rdu = Matrix<1, 1, T>{{static_cast<T>(1.6)}}, .Ru = Matrix<1, 1, T>{{static_cast<T>(0.1)}}}, req);
         REQUIRE(lqr.success);
         REQUIRE(lqi.success);
@@ -372,7 +372,7 @@ TEST_SUITE("Loop margins") {
     TEST_CASE("a constexpr design checks its margins at compile time and deploys as its result, which pays nothing without a Require") {
         constexpr double      kTs = 0.01;
         static constexpr auto kPlant = cubic(3.0, 2.0, 0.0);
-        static constexpr auto kRule = design::LoopShape{.wc = 0.2, .phase_margin = 60.0, .mode = PIDMode::PI};
+        static constexpr auto kRule = design::LoopShape{.crossover = 0.2, .phase_margin = 60.0, .mode = PIDMode::PI};
         static constexpr auto kChecked = design::pid(kPlant, kTs, kRule, design::Require{.phase_margin = 45, .gain_margin_db = 6});
         static constexpr auto kPlain = design::pid(kPlant, kTs, kRule);
         static_assert(kChecked);
@@ -456,11 +456,11 @@ TEST_SUITE("Loop margins") {
         const design::Require        req{.phase_margin = 30, .gain_margin_db = 6};
         const auto                   motor = TransferFunction<1, 3, T>{.num = {T{50}}, .den = {T{1}, T{5}, T{0}}};
         const auto                   motor_ss = *motor.to_state_space();
-        const auto                   lead_spec = design::LeadSpec{.phase_max = static_cast<T>(0.8), .wc = T{20}};
+        const auto                   lead_spec = design::LeadSpec{.phase_max = static_cast<T>(0.8), .crossover = T{20}};
         const auto                   lead = design::lead(motor, kTs, lead_spec, req);
         const auto                   late = design::lead(motor, kTs, lead_spec, design::InputDelay<2, T>{static_cast<T>(1.5e-3)}, req);
-        const auto                   lag = design::lag(motor, kTs, design::LagSpec{.wc = T{5}, .dc_gain_boost = T{10}}, req);
-        const auto                   both = design::lead_lag(motor, kTs, design::LeadLagSpec{.phase_max = static_cast<T>(0.8), .wc = T{20}, .dc_gain_boost = T{10}}, req);
+        const auto                   lag = design::lag(motor, kTs, design::LagSpec{.crossover = T{5}, .dc_gain_boost = T{10}}, req);
+        const auto                   both = design::lead_lag(motor, kTs, design::LeadLagSpec{.phase_max = static_cast<T>(0.8), .crossover = T{20}, .dc_gain_boost = T{10}}, req);
         const StateSpace<2, 1, 1, T> sampled = discretize(motor_ss, kTs).sys;
         const auto                   on_discrete = design::lead(sampled, lead_spec, req);
         REQUIRE(lead.success);
@@ -471,8 +471,8 @@ TEST_SUITE("Loop margins") {
         CHECK(lead.margins.phase_margin == design::loop_margins(motor_ss, design::lead(motor, kTs, lead_spec)).phase_margin);
         CHECK(late.margins.delay_margin == design::loop_margins(motor_ss, design::lead(motor, kTs, lead_spec, design::InputDelay<2, T>{static_cast<T>(1.5e-3)}), design::InputDelay<2, T>{static_cast<T>(1.5e-3)}).delay_margin);
         CHECK(late.margins.delay_margin < lead.margins.delay_margin);
-        CHECK(lag.margins.phase_margin == design::loop_margins(motor_ss, design::lag(motor, kTs, design::LagSpec{.wc = T{5}, .dc_gain_boost = T{10}})).phase_margin);
-        CHECK(both.margins.Ms == design::loop_margins(motor_ss, design::lead_lag(motor, kTs, design::LeadLagSpec{.phase_max = static_cast<T>(0.8), .wc = T{20}, .dc_gain_boost = T{10}})).Ms);
+        CHECK(lag.margins.phase_margin == design::loop_margins(motor_ss, design::lag(motor, kTs, design::LagSpec{.crossover = T{5}, .dc_gain_boost = T{10}})).phase_margin);
+        CHECK(both.margins.Ms == design::loop_margins(motor_ss, design::lead_lag(motor, kTs, design::LeadLagSpec{.phase_max = static_cast<T>(0.8), .crossover = T{20}, .dc_gain_boost = T{10}})).Ms);
         CHECK(on_discrete.margins.phase_margin == design::loop_margins(sampled, design::lead(sampled, lead_spec)).phase_margin);
         CHECK(design::lead(motor, kTs, lead_spec, design::Require{.phase_margin = 89}).status == design::DesignStatus::margins_not_met);
 
@@ -647,7 +647,7 @@ TEST_SUITE("Loop margins") {
             CHECK(static_cast<double>(m.phase_crossover) == doctest::Approx(std::numbers::pi / 0.1));
             if (kp >= 8.0) { // the curve is closest to −1 at z = −1 too, where |S| = 1/(1 + L) and |S − 1/2| = (1 − L)/(2(1 + L))
                 CHECK(static_cast<double>(m.Ms) == doctest::Approx(1.0 / (1.0 - at_minus_one)).epsilon(tol<T>()));
-                CHECK(static_cast<double>(m.Ms_frequency) == doctest::Approx(std::numbers::pi / 0.1).epsilon(1e-3));
+                CHECK(static_cast<double>(m.Ms_omega) == doctest::Approx(std::numbers::pi / 0.1).epsilon(1e-3));
                 CHECK(static_cast<double>(m.disk_margin) == doctest::Approx(2.0 * (1.0 - at_minus_one) / (1.0 + at_minus_one)).epsilon(tol<T>()));
             }
 
@@ -701,7 +701,7 @@ TEST_SUITE("Loop margins") {
                 check_gain_margins(m, closed(lag, smith, delay), Ts, smith_loops);
             }
             const StateSpace<2, 1, 1, T> motor{.A = {{T{0}, T{1}}, {T{0}, -log_draw(-0.5, 1.0)}}, .B = {{T{0}}, {log_draw(-0.5, 1.0)}}, .C = {{T{1}, T{0}}}};
-            const auto                   lead = design::lead(motor, Ts, design::LeadSpec{.phase_max = static_cast<T>(draw(0.4, 1.0)), .wc = log_draw(-0.3, 1.0)});
+            const auto                   lead = design::lead(motor, Ts, design::LeadSpec{.phase_max = static_cast<T>(draw(0.4, 1.0)), .crossover = log_draw(-0.3, 1.0)});
             if (const auto m = design::loop_margins(motor, lead); m.success) {
                 check_gain_margins(m, closed(motor, lead, design::InputDelay<1, T>{}), Ts, lead_loops);
             }
@@ -745,7 +745,7 @@ TEST_SUITE("Loop margins") {
         const auto  lag = design::detail::fopdt_lag(model);
         const auto  delay = design::InputDelay<3, T>{model.L};
         for (const T kp : {T{1}, T{5}, T{10}, T{200}}) {
-            const auto res = design::pr({.Kp = kp, .Ki = T{100} * kp, .w0 = T{1000}, .wc = T{0}}, kTs);
+            const auto res = design::pr({.Kp = kp, .Ki = T{100} * kp, .frequency = T{160}, .bandwidth = T{0}}, kTs);
             REQUIRE(res.success);
             const auto counted = design::loop_margins(model, res);
             const auto states = design::loop_margins(lag, res, delay);

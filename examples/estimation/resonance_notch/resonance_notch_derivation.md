@@ -12,7 +12,7 @@ A structural resonance measured on the target with a stepped sine and the freque
 | ------ | ---- | ----- | ------- |
 | $`T_s`$ | `kTs` | $`0.25`$ ms | Loop period (4 kHz) |
 | $`A`$ | `kTorque` | $`0.1`$ N·m | The sweep's amplitude |
-| $`f_i`$ | `kTable.frequencies_hz` | $`90`$ to $`150`$ Hz, $`1`$ Hz apart | The band searched for the resonance, finer than its width |
+| $`f_i`$ | `kTable.frequencies` | $`90`$ to $`150`$ Hz, $`1`$ Hz apart | The band searched for the resonance, finer than its width |
 
 `kTable` is a `design::SteppedSineSpec<61, double>`, filled by a `constexpr` loop. Both `kSweep = design::stepped_sine(kTable, kTs)` and `kResponse = design::frequency_response_estimator(kTable, kTs)` read it, so the estimator's points are the generator's frequencies and it moves to the next one on the sample the generator does.
 

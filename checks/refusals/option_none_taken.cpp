@@ -9,8 +9,9 @@ struct Unknown {
     using option_kind = struct UnknownKind;
 };
 
-constexpr auto kEso = design::eso(kCart, kTs, design::ESOGains{.wo = 40.0, .b0 = 1.0}
+constexpr auto kEso = design::eso(kCart, kTs, design::ESOGains{.bandwidth = 40.0, .b0 = 1.0}
 #ifndef FIXED
-                                  , Unknown{}
+                                  ,
+                                  Unknown{}
 #endif
 );

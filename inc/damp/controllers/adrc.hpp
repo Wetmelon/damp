@@ -53,8 +53,8 @@ namespace design {
  * @brief Specifies a linear ADRC law by its controller bandwidth ωc, observer bandwidth ωo, and plant
  *        input gain b₀.
  *
- * Passed to `design::adrc`, for example `design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, kTs)`,
- * or on a plant, `design::adrc(plant, kTs, ADRCGains{.wc = 10.0, .wo = 50.0})`, where the order and a
+ * Passed to `design::adrc`, for example `design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 1.0}, kTs)`,
+ * or on a plant, `design::adrc(plant, kTs, ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0})`, where the order and a
  * `b0` left at 0 are the plant's. A law retunes with `set_gains(design::adrc(…))` of new gains.
  *
  * Choose @f$\omega_c@f$ as the closed loop's bandwidth, and @f$\omega_o@f$ 3 to 10 times faster,
@@ -66,13 +66,13 @@ namespace design {
  * @f$J@f$. Where @f$b_0@f$ differs from the plant's, the rest of @f$b u@f$ is part of @f$f@f$, which
  * the observer estimates: check how far it may differ in a SIL.
  *
- * @tparam T Scalar type (deduced from wc when the type is named)
+ * @tparam T Scalar type (deduced from bandwidth when the type is named)
  */
 template<typename T = double>
 struct ADRCGains {
-    using option_kind = kind::ADRCGains; ///< The spec of design::adrc on a plant, the argument after the plant and Ts, never an option
-    T                        wc{};       ///< Controller bandwidth ωc [rad/s], > 0: every pole of the sampled loop at e^(−ωc·Ts)
-    damp::type_identity_t<T> wo{};       ///< Observer bandwidth ωo [rad/s], > 0: every pole of the observer at e^(−ωo·Ts), as in design::eso
+    using option_kind = kind::ADRCGains;           ///< The spec of design::adrc on a plant, the argument after the plant and Ts, never an option
+    T                        bandwidth{};          ///< Controller bandwidth ωc [rad/s], > 0: every pole of the sampled loop at e^(−ωc·Ts)
+    damp::type_identity_t<T> observer_bandwidth{}; ///< Observer bandwidth ωo [rad/s], > 0: every pole of the observer at e^(−ωo·Ts), as in design::eso
 
     /**
      * @brief Plant input gain b₀ in y⁽ⁿ⁾ = f + b₀u, finite and nonzero (< 0 for a reverse-acting
@@ -146,10 +146,10 @@ template<size_t N, typename T, typename... Opts>
     Poles<N, T>             loop{};
     ObserverPoles<N + 1, T> observer{};
     for (size_t i = 0; i < N; ++i) {
-        loop.poles[i] = damp::complex<T>(-gains.wc);
+        loop.poles[i] = damp::complex<T>(-gains.bandwidth);
     }
     for (size_t i = 0; i < N + 1; ++i) {
-        observer.poles[i] = damp::complex<T>(-gains.wo);
+        observer.poles[i] = damp::complex<T>(-gains.observer_bandwidth);
     }
     const auto chain = adrc_chain<N>(gains.b0);
     const auto on_chain = [&](const auto&... kept) { return ::damp::design::state_feedback(chain, Ts, loop, observer, InputDisturbance{}, kept...); };
@@ -217,7 +217,7 @@ template<size_t N, typename T, typename... Opts>
     if (!damp::finite_positive(Ts)) {
         return refused<Result>(DesignStatus::invalid_sample_time);
     }
-    if (!damp::finite_positive(gains.wc) || !damp::finite_positive(gains.wo) || !invertible(gains.b0)) {
+    if (!damp::finite_positive(gains.bandwidth) || !damp::finite_positive(gains.observer_bandwidth) || !invertible(gains.b0)) {
         return refused<Result>(DesignStatus::invalid_parameter); // b₀ either sign, not 0, and 1/b₀ finite
     }
     const auto designed = adrc_state_feedback<N>(gains, Ts, opts...);
@@ -235,7 +235,7 @@ template<size_t N, typename P, typename T, typename Gains, typename... Opts>
 [[nodiscard]] constexpr auto adrc_on_plant(const P& plant, T Ts, const Gains& gains, const Opts&... opts) {
     using Result = adrc_result_t<N, T, Opts...>;
     using Out = required_t<Result, 1, T, Opts...>; // with a Require, the result and its margins on the plant
-    ADRCGains<T> g{.wc = static_cast<T>(gains.wc), .wo = static_cast<T>(gains.wo), .b0 = static_cast<T>(gains.b0)};
+    ADRCGains<T> g{.bandwidth = static_cast<T>(gains.bandwidth), .observer_bandwidth = static_cast<T>(gains.observer_bandwidth), .b0 = static_cast<T>(gains.b0)};
     if (const DesignStatus st = chain_gains(plant, Ts, g); st != DesignStatus::ok) {
         return Out{refused<Result>(st)};
     }
@@ -281,7 +281,7 @@ template<size_t N, typename P, typename T, typename Gains, typename... Opts>
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, kTs,
+ * constexpr auto kAdrc = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 1.0}, kTs,
  *                                       design::ActuatorLimits{.lower = {-2.5}, .upper = {2.5}});
  * static constinit Law<kAdrc, float> adrc; // each tick: u = adrc.step(r, y);
  * @endcode
@@ -317,7 +317,7 @@ template<size_t N, typename P, typename T, typename Gains, typename... Opts>
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: `wc` or `wo` is not finite and positive, `b0` is zero, subnormal, or not finite,
+ * - `invalid_parameter`: `bandwidth` or `observer_bandwidth` is not finite and positive, `b0` is zero, subnormal, or not finite,
  *   or a limit is not a box.
  * - Any status `design::state_feedback` gives on the chain with these options.
  *
@@ -385,7 +385,7 @@ constexpr auto adrc(const ADRCGains<T>& gains, const Opts&... opts) {
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kMotor = TransferFunction{.num = {20.0}, .den = {0.05, 1.0, 0.0}}; // 20/(s(0.05s + 1)): n = 2, b₀ = 400
- * constexpr auto kAdrc = design::adrc(kMotor, kTs, design::ADRCGains{.wc = 10.0, .wo = 50.0},
+ * constexpr auto kAdrc = design::adrc(kMotor, kTs, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0},
  *                                     design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
  * static constinit Law<kAdrc, float> adrc; // each tick: u = adrc.step(r, y);
  * @endcode
@@ -466,12 +466,12 @@ constexpr auto adrc(const P& plant, const Spec& gains = Spec{}, const Opts&... o
  * the output at r and cancels the estimate, so a constant load leaves no offset and the law needs
  * no integrator. `ADRC law{res.as<float>()}` takes only `design::adrc`'s result, and
  * `Law<kRes, float>` of a `constexpr` design is the same law on the design's nonzeros. The two gains
- * to tune are the bandwidths `wc` of the law and `wo` of the observer: a law retunes with
+ * to tune are the `bandwidth` of the law and the `observer_bandwidth`: a law retunes with
  * `set_gains(design::adrc(…))`, which keeps the estimate.
  *
  * @code
  * constexpr double kTs = 1e-3;
- * static constinit ADRC adrc{design::adrc<2>({.wc = 20.0, .wo = 100.0, .b0 = 5.0}, kTs).as<float>()};
+ * static constinit ADRC adrc{design::adrc<2>({.bandwidth = 20.0, .observer_bandwidth = 100.0, .b0 = 5.0}, kTs).as<float>()};
  * // each tick:
  * float u = adrc.step(r, y);
  * @endcode

@@ -60,7 +60,7 @@ namespace kind {
 struct ActuatorLimits {};        ///< ActuatorLimits: bounds on the control command
 struct ActuatorRateLimits {};    ///< ActuatorRateLimits: bounds on the command's rate
 struct DisturbanceLimits {};     ///< DisturbanceLimits: bounds on the disturbance estimate
-struct OperatingPointLimits {};  ///< OperatingPointLimits: bounds on an extremum-seeking controller's operating point
+struct OptimumLimits {};         ///< OptimumLimits: bounds on an extremum-seeking controller's estimate of the optimum
 struct DemandLimit {};           ///< DemandLimit or DemandLimits: bounds on what an LQ gain's outer terms ask of one state, one cap or nested caps
 struct IntegralAction {};        ///< IntegralAction: integral states on y_ref − y
 struct TrackedOutputs {};        ///< TrackedOutputs: the outputs held at y_ref
@@ -346,8 +346,8 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One ActuatorRateLimits bounds every input's move: ActuatorRateLimits{.lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::DisturbanceLimits>) {
         static_assert(N <= 1, "One DisturbanceLimits bounds every disturbance state: DisturbanceLimits{.lower = {...}, .upper = {...}}.");
-    } else if constexpr (damp::is_same_v<Kind, kind::OperatingPointLimits>) {
-        static_assert(N <= 1, "One OperatingPointLimits bounds the operating point: OperatingPointLimits{.lower = {lo}, .upper = {hi}}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::OptimumLimits>) {
+        static_assert(N <= 1, "One OptimumLimits bounds the estimate of the optimum: OptimumLimits{.lower = {lo}, .upper = {hi}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::OutputLimits>) {
         static_assert(N <= 1, "One OutputLimits lists every bounded output: OutputLimits{.outputs = {i, ...}, .lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::StateLimits>) {
@@ -620,10 +620,10 @@ consteval bool refuse_known_option() {
             "DisturbanceLimits bounds a disturbance estimate: an option of design::state_feedback, mpc, kalman, observer, and mhe with a disturbance model, and "
             "of design::adrc, dob, and innovation_dob, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
-    } else if constexpr (damp::is_same_v<K, kind::OperatingPointLimits>) {
+    } else if constexpr (damp::is_same_v<K, kind::OptimumLimits>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "OperatingPointLimits bounds an extremum-seeking law's operating point: an option of design::esc, not of this design "
+            "OptimumLimits bounds an extremum-seeking law's estimate of the optimum: an option of design::esc, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::DemandLimit>) {
@@ -1018,10 +1018,10 @@ struct AnyField {
  *        slot's default, which spec_set refuses with the slot's message
  *
  * Its fields take any value under the names the specs' fields have, in their order (LQRCost's Q,
- * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, Ru, and slack_weight, DOBSpec's
- * q_bandwidth, the lead-lag specs' phase_max, wc, dc_gain_boost, and margin_factor, ADRCGains' and
- * ESOGains' wo and b0, ArmPoseNoise's seven), each a value, a list, or a matrix literal in braces (AnyField), so
- * designated braces of any spec, and plain braces of up to 23 entries (a list of poles, in one
+ * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, Ru, and slack_weight, the
+ * lead-lag specs' phase_max, crossover, dc_gain_boost, and margin_factor, DOBSpec's bandwidth,
+ * ESOGains' bandwidth and b0, ADRCGains' observer_bandwidth between them, ArmPoseNoise's seven), each
+ * a value, a list, or a matrix literal in braces (AnyField), so designated braces of any spec, and plain braces of up to 23 entries (a list of poles, in one
  * pair of braces or two), reach that refusal rather than "no matching function". It is never
  * designed with.
  */
@@ -1035,12 +1035,12 @@ struct Unspelled {
     AnyField Rdu{};                ///< MPCCost's
     AnyField Ru{};                 ///< MPCCost's
     AnyField slack_weight{};       ///< MPCCost's
-    AnyField q_bandwidth{};        ///< DOBSpec's
     AnyField phase_max{};          ///< LeadSpec's and LeadLagSpec's
-    AnyField wc{};                 ///< LeadSpec's, LagSpec's, and LeadLagSpec's
+    AnyField crossover{};          ///< LeadSpec's, LagSpec's, and LeadLagSpec's
     AnyField dc_gain_boost{};      ///< LagSpec's and LeadLagSpec's
     AnyField margin_factor{};      ///< LagSpec's and LeadLagSpec's
-    AnyField wo{};                 ///< ADRCGains' and ESOGains'
+    AnyField bandwidth{};          ///< DOBSpec's, ADRCGains', and ESOGains'
+    AnyField observer_bandwidth{}; ///< ADRCGains'
     AnyField b0{};                 ///< ADRCGains' and ESOGains'
     AnyField angle_walk{};         ///< ArmPoseNoise's
     AnyField length_walk{};        ///< ArmPoseNoise's
@@ -1104,20 +1104,20 @@ struct spec_set {
         ) {
             static_assert(
                 takes<Spec>,
-                "A lead-lag design's spec, after the plant (and Ts), names its type: design::lead(plant, kTs, LeadSpec{.phase_max = ..., .wc = ...}), "
-                "lag(plant, kTs, LagSpec{.wc = ..., .dc_gain_boost = ...}), "
+                "A lead-lag design's spec, after the plant (and Ts), names its type: design::lead(plant, kTs, LeadSpec{.phase_max = ..., .crossover = ...}), "
+                "lag(plant, kTs, LagSpec{.crossover = ..., .dc_gain_boost = ...}), "
                 "lead_lag(plant, kTs, LeadLagSpec{...}). Bare braces name none (option_of_kinds<the argument given, kind::...>)."
             );
         } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::ADRCGains>> || damp::is_same_v<spec_set, spec_set<kind::ESOGains>>) {
             static_assert(
                 takes<Spec>,
-                "The gains, after the plant and Ts, name their type: design::adrc(plant, kTs, ADRCGains{.wc = ..., .wo = ...}), design::eso(plant, kTs, ESOGains{.wo = ...}), "
+                "The gains, after the plant and Ts, name their type: design::adrc(plant, kTs, ADRCGains{.bandwidth = ..., .observer_bandwidth = ...}), design::eso(plant, kTs, ESOGains{.bandwidth = ...}), "
                 "b0 left out for the plant's. Bare braces name none (option_of_kinds<the argument given, kind::...>)."
             );
         } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::DOBSpec>>) {
             static_assert(
                 takes<Spec>,
-                "design::dob's Q filter, after the plant (and Ts), names its type: DOBSpec{.q_bandwidth = ...}. "
+                "design::dob's Q filter, after the plant (and Ts), names its type: DOBSpec{.bandwidth = ...}. "
                 "Bare braces name none (option_of_kinds<the argument given, kind::DOBSpec>)."
             );
         } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::ArmPoseNoise>>) {

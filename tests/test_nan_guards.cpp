@@ -251,7 +251,7 @@ TEST_SUITE("NaN guards") {
         cascade.sections[1].b0 = big;
         CHECK(BiquadCascade<2, float>{cascade}.step(1.0f) == 0.0f);
 
-        auto eso = design::eso<1>({.wo = 40.0, .b0 = 2.0}, 1e-3);
+        auto eso = design::eso<1>({.bandwidth = 40.0, .b0 = 2.0}, 1e-3);
         REQUIRE(ESO<1, float>{eso}.valid());
         eso.L[1] = big;
         ESO<1, float> observer{eso};
@@ -266,9 +266,9 @@ TEST_SUITE("NaN guards") {
         filter.update(ColVec{1.0f});
         CHECK(filter.state()[0] == 0.0f);
 
-        auto tracker = design::encoder_tracker({.natural_frequency = 100.0}, 1e-4);
+        auto tracker = design::encoder_tracker({.bandwidth = 100.0}, 1e-4);
         REQUIRE(EncoderTracker<float>{tracker.as<float>()}.valid());
-        tracker.gains.natural_frequency = big;
+        tracker.gains.bandwidth = big;
         CHECK_FALSE(EncoderTracker<float>{tracker}.valid());
         CHECK_FALSE(MadgwickFilter<float>{design::madgwick({.beta = big})}.valid());
         CHECK_FALSE(MahonyFilter<float>{design::mahony({.Kp = big, .Ki = 0.0})}.valid());
@@ -340,7 +340,7 @@ TEST_SUITE("NaN guards") {
         //! Each refusal follows a good sample, so a path that leaves the status as it was fails.
         const T                  ts{static_cast<T>(1e-4)};
         const T                  two_pi = T{2} * numbers::pi_v<T>;
-        const design::PLLSpec<T> loop{.frequency = T{50}, .natural_frequency = T{100}, .damping = static_cast<T>(0.707)};
+        const design::PLLSpec<T> loop{.frequency = T{50}, .omega_n = T{100}, .damping = static_cast<T>(0.707)};
         const auto               wave = [&](int k, T shift) { return damp::cos((two_pi * T{50} * static_cast<T>(k) * ts) + shift); };
         const auto               refuses = [&](auto& pll, const auto& good, const auto& bad) {
             static_cast<void>(pll.step(good));
@@ -415,8 +415,8 @@ TEST_SUITE("NaN guards") {
 
     TEST_CASE_TEMPLATE("PR and lead-lag set_limits, set_gains and set_frequency refuse a NaN or an infinite value and change nothing", T, float, double) {
         const T                   Ts = static_cast<T>(1e-4);
-        PRController<T, 2>        pr{design::pr<T>({.Kp = T{1}, .Ki = T{10}, .w0 = T{314}, .wc = T{5}}, Ts, design::Harmonics{{1, 3}})};
-        LeadLagController<T, 2>   ll{design::lead_lag<T>({.phase_max = static_cast<T>(0.5), .wc = T{10}, .dc_gain_boost = T{5}}, Ts)};
+        PRController<T, 2>        pr{design::pr<T>({.Kp = T{1}, .Ki = T{10}, .frequency = T{50}, .bandwidth = T{5}}, Ts, design::Harmonics{{1, 3}})};
+        LeadLagController<T, 2>   ll{design::lead_lag<T>({.phase_max = static_cast<T>(0.5), .crossover = T{10}, .dc_gain_boost = T{5}}, Ts)};
         const design::PRGains<T>  pr_gains = pr.gains();
         const auto                ll_gains = ll.gains();
         const design::PRLimits<T> held{.actuator = {.lower = T{-1}, .upper = T{1}}};
@@ -431,11 +431,11 @@ TEST_SUITE("NaN guards") {
             CHECK_FALSE(pr.set_limits({.actuator = held.actuator, .resonant = {.lower = T{-1}, .upper = bad}}));
             CHECK_FALSE(ll.set_limits({.actuator = {.lower = bad, .upper = T{1}}}));
             CHECK_FALSE(ll.set_limits({.actuator = {.lower = T{-1}, .upper = bad}}));
-            for (int field = 0; field < 5; ++field) { // Kp, Ki, w0, wc, tracking_time
+            for (int field = 0; field < 5; ++field) { // Kp, Ki, frequency, bandwidth, tracking_time
                 auto g = pr_gains;
                 (field == 0 ? g.Kp : field == 1 ? g.Ki
-                                 : field == 2   ? g.w0
-                                 : field == 3   ? g.wc
+                                 : field == 2   ? g.frequency
+                                 : field == 3   ? g.bandwidth
                                                 : g.tracking_time)
                     = bad;
                 CHECK_FALSE(pr.set_gains(g));
@@ -452,7 +452,7 @@ TEST_SUITE("NaN guards") {
         }
         CHECK(bits_of(pr.limits().actuator.lower(0)) == bits_of(T{-1}));
         CHECK(bits_of(ll.limits().actuator.upper(0)) == bits_of(T{1}));
-        CHECK(bits_of(pr.gains().w0) == bits_of(pr_gains.w0));
+        CHECK(bits_of(pr.gains().frequency) == bits_of(pr_gains.frequency));
         CHECK(bits_of(pr.gains().Ki) == bits_of(pr_gains.Ki));
         CHECK(bits_of(ll.gains()[1].p) == bits_of(ll_gains[1].p));
         CHECK(damp::isfinite(pr.step(T{1})));
@@ -462,7 +462,7 @@ TEST_SUITE("NaN guards") {
     TEST_CASE_TEMPLATE("controllers built from a result with a non-finite sample time, pole, zero or gain are invalid", T, float, double) {
         const T ts{static_cast<T>(1e-3)};
         for (const T bad : non_finite<T>()) {
-            auto lead = design::lead({.phase_max = static_cast<T>(0.5), .wc = T{10}}, ts);
+            auto lead = design::lead({.phase_max = static_cast<T>(0.5), .crossover = T{10}}, ts);
             REQUIRE(lead.success);
             CHECK(LeadLagController<T>{lead}.valid());
             for (int field = 0; field < 3; ++field) { // Ts, z, p
@@ -475,7 +475,7 @@ TEST_SUITE("NaN guards") {
                 CHECK(c.step(T{1}, T{0}) == T{0});
             }
 
-            auto pr = design::pr(design::PRSpec<T>{.Kp = T{1}, .Ki = T{10}, .w0 = T{314}}, static_cast<T>(1e-4));
+            auto pr = design::pr(design::PRSpec<T>{.Kp = T{1}, .Ki = T{10}, .frequency = T{50}}, static_cast<T>(1e-4));
             REQUIRE(pr.success);
             pr.Ts = bad;
             CHECK_FALSE(PRController<T>{pr}.valid());
@@ -527,7 +527,7 @@ TEST_SUITE("NaN guards") {
         const T                      Ts = static_cast<T>(1e-3);
         SMCController<T>             smc{design::smc({.lambda = T{10}, .k = T{5}, .b0 = T{1}, .phi = static_cast<T>(0.5)}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
         STSMCController<T>           st{design::stsmc({.k1 = T{2}, .k2 = T{2}, .b0 = T{1}, .lambda = T{5}}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
-        const auto                   adrc_of = [&](T wc, T wo, T b0) { return design::adrc<2>({.wc = wc, .wo = wo, .b0 = b0}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}}); };
+        const auto                   adrc_of = [&](T wc, T wo, T b0) { return design::adrc<2>({.bandwidth = wc, .observer_bandwidth = wo, .b0 = b0}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}}); };
         ADRC                         adrc{adrc_of(T{10}, T{50}, T{2})};
         ExtremumSeekingController<T> esc{design::esc({.dither_amplitude = static_cast<T>(0.05), .dither_omega = T{250}, .gain = T{60}}, Ts, design::ActuatorLimits<1, T>{.lower = {T{-2}}, .upper = {T{2}}})};
         REQUIRE((smc.valid() && st.valid() && adrc.valid() && esc.valid()));
@@ -544,7 +544,7 @@ TEST_SUITE("NaN guards") {
         const auto lim = smc.limits();
         const T    v = st.integral_state();
         const auto z = adrc.disturbance_estimate();
-        const T    uhat = esc.operating_point();
+        const T    uhat = esc.optimum();
         const auto unchanged = [&] {
             const auto a = smc.gains();
             const auto b = st.gains();
@@ -555,7 +555,7 @@ TEST_SUITE("NaN guards") {
                 && bits_of(b.b0) == bits_of(st_g.b0) && bits_of(b.lambda) == bits_of(st_g.lambda) && bits_of(b.k_lin) == bits_of(st_g.k_lin) && bits_of(b.phi) == bits_of(st_g.phi)
                 && bits_of(c(0, 0)) == bits_of(adrc_K(0, 0)) && bits_of(c(0, 1)) == bits_of(adrc_K(0, 1))
                 && bits_of(st.integral_state()) == bits_of(v) && bits_of(adrc.disturbance_estimate()) == bits_of(z)
-                && bits_of(esc.operating_point()) == bits_of(uhat)
+                && bits_of(esc.optimum()) == bits_of(uhat)
                 && bits_of(smc.limits().actuator.upper(0)) == bits_of(lim.actuator.upper(0)) && bits_of(st.limits().actuator.lower(0)) == bits_of(lim.actuator.lower(0))
                 && bits_of(adrc_lim.actuator.upper(0)) == bits_of(lim.actuator.upper(0)) && bits_of(adrc_lim.actuator.lower(0)) == bits_of(lim.actuator.lower(0)) && bits_of(esc.limits().actuator.lower(0)) == bits_of(lim.actuator.lower(0));
         };
@@ -591,7 +591,7 @@ TEST_SUITE("NaN guards") {
                 (end == 0 ? e.actuator.lower(0) : e.actuator.upper(0)) = bad;
                 CHECK_FALSE(esc.set_limits(e));
                 auto o = esc.limits();
-                (end == 0 ? o.operating_point.lower(0) : o.operating_point.upper(0)) = bad;
+                (end == 0 ? o.optimum.lower(0) : o.optimum.upper(0)) = bad;
                 CHECK_FALSE(esc.set_limits(o));
                 CHECK(unchanged());
             }
@@ -664,10 +664,10 @@ TEST_SUITE("NaN guards") {
                 holds(law, on_error, [&](auto& l) { return tracked(l, bad, r); });
                 holds(law, on_error, [&](auto& l) { return tracked(l, u, bad); });
             };
-            on_error_alone(PRController<T>{damp::as<T>(design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 314.0, .wc = 5.0}, 1e-4))});
-            on_error_alone(LeadLagController<T, 2>{damp::as<T>(design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3))});
-            on_error_alone(RepetitiveController<24, T>{damp::as<T>(design::repetitive({.w0 = 314.159265, .gain = 0.5}, 1e-3))});
-            holds(RepetitiveController<24, T>{damp::as<T>(design::repetitive({.w0 = 314.159265, .gain = 0.5}, 1e-3))}, on_error, [&](auto& l) {
+            on_error_alone(PRController<T>{damp::as<T>(design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, 1e-4))});
+            on_error_alone(LeadLagController<T, 2>{damp::as<T>(design::lead_lag({.phase_max = 0.6, .crossover = 20.0, .dc_gain_boost = 10.0}, 1e-3))});
+            on_error_alone(RepetitiveController<24, T>{damp::as<T>(design::repetitive({.frequency = 50.0, .gain = 0.5}, 1e-3))});
+            holds(RepetitiveController<24, T>{damp::as<T>(design::repetitive({.frequency = 50.0, .gain = 0.5}, 1e-3))}, on_error, [&](auto& l) {
                 l.back_calculate(bad, u);
                 return l.last_command();
             });
@@ -779,7 +779,7 @@ TEST_SUITE("NaN guards") {
     }
 
     TEST_CASE_TEMPLATE("ADRC refuses a result with an entry that is not finite: its gain or its observer's", T, float, double) {
-        const auto good = design::adrc<1>({.wc = T{10}, .wo = T{40}, .b0 = T{2}}, static_cast<T>(1e-3));
+        const auto good = design::adrc<1>({.bandwidth = T{10}, .observer_bandwidth = T{40}, .b0 = T{2}}, static_cast<T>(1e-3));
         REQUIRE(good.success);
         REQUIRE(ADRC{good}.valid());
         for (const T bad : non_finite<T>()) {
@@ -798,12 +798,12 @@ TEST_SUITE("NaN guards") {
     TEST_CASE_TEMPLATE("ADRC and ESO on a plant refuse a b0 that is not finite rather than take the plant's", T, float, double) {
         const auto plant = TransferFunction{.num = {T{3}}, .den = {T{1}, T{2}, T{0}}}; // 3/(s(s + 2)): b₀ = 3
         const T    ts = static_cast<T>(1e-3);
-        REQUIRE(design::adrc(plant, ts, design::ADRCGains<T>{.wc = T{10}, .wo = T{40}, .b0 = T{0}}).success); // 0: the plant's
+        REQUIRE(design::adrc(plant, ts, design::ADRCGains<T>{.bandwidth = T{10}, .observer_bandwidth = T{40}, .b0 = T{0}}).success); // 0: the plant's
         for (const T bad : non_finite<T>()) {
-            const auto a = design::adrc(plant, ts, design::ADRCGains<T>{.wc = T{10}, .wo = T{40}, .b0 = bad});
+            const auto a = design::adrc(plant, ts, design::ADRCGains<T>{.bandwidth = T{10}, .observer_bandwidth = T{40}, .b0 = bad});
             CHECK_FALSE(a.success);
             CHECK(a.status == design::DesignStatus::invalid_parameter);
-            const auto e = design::eso(plant, ts, design::ESOGains<T>{.wo = T{40}, .b0 = bad});
+            const auto e = design::eso(plant, ts, design::ESOGains<T>{.bandwidth = T{40}, .b0 = bad});
             CHECK_FALSE(e.success);
             CHECK(e.status == design::DesignStatus::invalid_parameter);
         }
@@ -877,8 +877,8 @@ TEST_SUITE("NaN guards") {
         for (const T bad : non_finite<T>()) {
             for (const bool input : {false, true}) {
                 const T                          Ts = static_cast<T>(1e-3);
-                FrequencyResponseEstimator<1, T> sequential{design::frequency_response_estimator(design::SteppedSineSpec<1, T>{.frequencies_hz = {T{50}}, .cycles_per_freq = 3, .blocks = 3}, Ts)};
-                FrequencyResponseEstimator<1, T> bank{design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .freq_hz = T{50}}}}, Ts)};
+                FrequencyResponseEstimator<1, T> sequential{design::frequency_response_estimator(design::SteppedSineSpec<1, T>{.frequencies = {T{50}}, .cycles_per_freq = 3, .blocks = 3}, Ts)};
+                FrequencyResponseEstimator<1, T> bank{design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .frequency = T{50}}}}, Ts)};
                 REQUIRE(sequential.size() == 1);
                 for (int k = 0; k < 60; ++k) {
                     const T    s = damp::sin(w * static_cast<T>(k));
@@ -939,7 +939,7 @@ TEST_SUITE("NaN guards") {
         const T    Ts = static_cast<T>(0.01);
         StateSpace plant{.A = Matrix<1, 1, T>{{T{-1}}}, .B = Matrix<1, 1, T>{{T{1}}}, .C = Matrix<1, 1, T>{{T{1}}}};
         const auto kalman = design::kalman(plant, Ts, design::KalmanNoise{.Q = Matrix<1, 1, T>{{T{1}}}, .R = Matrix<1, 1, T>{{static_cast<T>(0.01)}}});
-        const auto eso = design::eso<1>({.wo = T{50}, .b0 = T{1}}, Ts);
+        const auto eso = design::eso<1>({.bandwidth = T{50}, .b0 = T{1}}, Ts);
         REQUIRE(kalman.success);
         REQUIRE(eso.success);
         const auto check = [](auto& filter, T bad, const auto& restart) {
@@ -1006,12 +1006,12 @@ TEST_SUITE("NaN guards") {
             CHECK(opt(design::SetpointWeights<T>{.c = bad}) == DesignStatus::invalid_parameter);
             CHECK(opt(design::AntiWindup<T>{.tracking_time = bad}) == DesignStatus::invalid_parameter);
             CHECK(opt(design::AntiWindup<T>{.limits = {.lower = bad, .upper = T{1}}}) == DesignStatus::invalid_parameter);
-            const design::PRSpec<T> resonant{.Kp = T{1}, .Ki = T{10}, .w0 = T{314}};
+            const design::PRSpec<T> resonant{.Kp = T{1}, .Ki = T{10}, .frequency = T{50}};
             CHECK(design::pr(resonant, static_cast<T>(1e-4), design::AntiWindup<T>{.tracking_time = bad}).status == DesignStatus::invalid_parameter);
             CHECK(design::pr(resonant, static_cast<T>(1e-4), design::AntiWindup<T>{.limits = {.lower = T{-1}, .upper = bad}}).status == DesignStatus::invalid_parameter);
             CHECK(opt(design::ActuatorLimits<1, T>{.lower = {T{-1}}, .upper = {bad}}) == DesignStatus::invalid_parameter);
             const StateSpace<1, 1, 1, T> lag{.A = {{T{-1}}}, .B = {{T{1}}}, .C = {{T{1}}}};
-            CHECK(design::pid(lag, ts, design::LoopShape<T>{.wc = bad}).status == DesignStatus::invalid_parameter);
+            CHECK(design::pid(lag, ts, design::LoopShape<T>{.crossover = bad}).status == DesignStatus::invalid_parameter);
             CHECK(design::pid(lag, ts, design::PolePlacement<T>{.omega = bad}).status == DesignStatus::invalid_parameter);
             CHECK(design::pid(lag, ts, design::PolePlacement<T>{.omega = T{2}, .zeta = bad}).status == DesignStatus::invalid_parameter);
             CHECK(design::pid(lag, ts, design::Poles{bad, T{-5}}).status == DesignStatus::invalid_parameter);
@@ -1049,12 +1049,12 @@ TEST_SUITE("NaN guards") {
 
     TEST_CASE_TEMPLATE("observers built from a result with a non-finite sample time are invalid", T, float, double) {
         for (const T bad : non_finite<T>()) {
-            auto eso = design::eso<1>({.wo = T{40}, .b0 = T{2}}, static_cast<T>(1e-3));
+            auto eso = design::eso<1>({.bandwidth = T{40}, .b0 = T{2}}, static_cast<T>(1e-3));
             REQUIRE(eso.success);
             eso.Ts = bad;
             CHECK_FALSE(ESO<1, T>{eso}.valid());
-            CHECK(design::eso<1>({.wo = T{40}, .b0 = T{2}}, bad).status == DesignStatus::invalid_sample_time);
-            CHECK(design::adrc<1>({.wc = T{10}, .wo = T{40}, .b0 = T{2}}, bad).status == DesignStatus::invalid_sample_time);
+            CHECK(design::eso<1>({.bandwidth = T{40}, .b0 = T{2}}, bad).status == DesignStatus::invalid_sample_time);
+            CHECK(design::adrc<1>({.bandwidth = T{10}, .observer_bandwidth = T{40}, .b0 = T{2}}, bad).status == DesignStatus::invalid_sample_time);
 
             const StateSpace<2, 1, 1, T> sys{
                 .A = {{T{1}, static_cast<T>(0.1)}, {T{0}, T{1}}},
@@ -1094,11 +1094,11 @@ TEST_SUITE("NaN guards") {
             CHECK(design::innovation_dob<T>({.bandwidth = T{50}}, Ts, design::InnovationDeadband<T>{.threshold = bad}).status == DesignStatus::invalid_parameter);
             CHECK(design::innovation_dob<T>({.bandwidth = T{50}}, Ts, design::DisturbanceLimits<1, T>{.lower = {bad}, .upper = {T{1}}}).status == DesignStatus::invalid_parameter);
             const StateSpace<1, 1, 1, T> plant{.A = Matrix<1, 1, T>{{T{-10}}}, .B = Matrix<1, 1, T>{{T{10}}}, .C = Matrix<1, 1, T>{{T{1}}}};
-            REQUIRE(design::dob(plant, Ts, design::DOBSpec{.q_bandwidth = T{100}}).success);
-            CHECK(design::dob(plant, Ts, design::DOBSpec{.q_bandwidth = bad}).status == DesignStatus::invalid_parameter);
+            REQUIRE(design::dob(plant, Ts, design::DOBSpec{.bandwidth = T{100}}).success);
+            CHECK(design::dob(plant, Ts, design::DOBSpec{.bandwidth = bad}).status == DesignStatus::invalid_parameter);
             auto broken = plant;
             broken.A(0, 0) = bad;
-            CHECK(design::dob(broken, Ts, design::DOBSpec{.q_bandwidth = T{100}}).status == DesignStatus::non_finite_model);
+            CHECK(design::dob(broken, Ts, design::DOBSpec{.bandwidth = T{100}}).status == DesignStatus::non_finite_model);
             const damp::array<T, 2> Bn{T{1}, static_cast<T>(0.5)};
             const damp::array<T, 2> An{T{1}, static_cast<T>(-0.9)};
             const damp::array<T, 1> Qn{static_cast<T>(0.1)};
@@ -1114,13 +1114,13 @@ TEST_SUITE("NaN guards") {
     TEST_CASE_TEMPLATE("a frequency-response estimator refuses a non-finite frequency or sample time", T, float, double) {
         const T Ts = static_cast<T>(1e-3);
         for (const T bad : non_finite<T>()) {
-            CHECK(design::frequency_response_estimator(design::SteppedSineSpec<2, T>{.frequencies_hz = {T{10}, bad}}, Ts).status == DesignStatus::invalid_parameter);
-            CHECK(design::frequency_response_estimator(design::SteppedSineSpec<1, T>{.frequencies_hz = {T{10}}}, bad).status == DesignStatus::invalid_sample_time);
-            CHECK(design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .freq_hz = bad}}}, Ts).status == DesignStatus::invalid_parameter);
-            CHECK(design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .freq_hz = T{10}}}}, bad).status == DesignStatus::invalid_sample_time);
+            CHECK(design::frequency_response_estimator(design::SteppedSineSpec<2, T>{.frequencies = {T{10}, bad}}, Ts).status == DesignStatus::invalid_parameter);
+            CHECK(design::frequency_response_estimator(design::SteppedSineSpec<1, T>{.frequencies = {T{10}}}, bad).status == DesignStatus::invalid_sample_time);
+            CHECK(design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .frequency = bad}}}, Ts).status == DesignStatus::invalid_parameter);
+            CHECK(design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .frequency = T{10}}}}, bad).status == DesignStatus::invalid_sample_time);
         }
-        CHECK(design::frequency_response_estimator(design::SteppedSineSpec<1, T>{.frequencies_hz = {T{10}}}, Ts).success);
-        CHECK(design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .freq_hz = T{10}}}}, Ts).success);
+        CHECK(design::frequency_response_estimator(design::SteppedSineSpec<1, T>{.frequencies = {T{10}}}, Ts).success);
+        CHECK(design::frequency_response_estimator(design::MultiSineSpec<1, T>{.tones = {{.amplitude = T{1}, .frequency = T{10}}}}, Ts).success);
     }
 
     TEST_CASE_TEMPLATE("INS and attitude steps hold on a non-finite dt", T, float, double) {
@@ -1342,27 +1342,27 @@ TEST_SUITE("NaN guards") {
     TEST_CASE_TEMPLATE("the encoder tracker, the error-state filter and the quadrature generators refuse a period that is not finite or is negative, and take 0 (#494)", T, float, double) {
         const T Ts = static_cast<T>(1e-3);
         for (const T bad : {-Ts, runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>()}) {
-            EncoderTracker<T> tracker{design::encoder_tracker({.natural_frequency = 100.0}, 1e-3)};
+            EncoderTracker<T> tracker{design::encoder_tracker({.bandwidth = 100.0}, 1e-3)};
             for (int k = 0; k < 200; ++k) {
                 tracker.predict(Ts);
                 tracker.update(SplitReal<T>{static_cast<T>(2 * k)}, Ts);
             }
             REQUIRE(tracker.last_status() == UpdateStatus::ok);
-            const T w = tracker.omega();
+            const T w = tracker.speed();
             const T position = tracker.position().value();
             tracker.predict(bad); // a NaN used to stay in the estimate, the next update reporting ok
             CHECK(tracker.last_status() == UpdateStatus::refused);
             CHECK(bits_of(tracker.position().value()) == bits_of(position));
             tracker.update(SplitReal<T>{T{400}}, bad);
             CHECK(tracker.last_status() == UpdateStatus::refused);
-            CHECK(bits_of(tracker.omega()) == bits_of(w));
+            CHECK(bits_of(tracker.speed()) == bits_of(w));
             tracker.update(SplitReal<T>{T{400}}, T{0}); // the reading is the position; over no time it corrects nothing
             CHECK(tracker.last_status() == UpdateStatus::ok);
             CHECK(tracker.position().value() == T{400});
-            CHECK(bits_of(tracker.omega()) == bits_of(w));
+            CHECK(bits_of(tracker.speed()) == bits_of(w));
             tracker.predict(Ts);
             tracker.update(SplitReal<T>{T{402}}, Ts);
-            CHECK(damp::isfinite(tracker.omega()));
+            CHECK(damp::isfinite(tracker.speed()));
 
             ErrorStateKalmanFilter<2, T> eskf{{}};
             const auto                   doubling = [](T) { return Matrix<2, 2, T>::identity() * T{2}; };
@@ -1489,11 +1489,11 @@ TEST_SUITE("NaN guards") {
         // x86 under -ffast-math reads NaN == 0 as true: a test sys.Ts != 0 took a NaN for continuous.
         StateSpace<2, 1, 1, T> plant{.A = {{T{0}, T{1}}, {T{-2}, T{-3}}}, .B = {{T{0}}, {T{1}}}, .C = {{T{1}, T{0}}}};
         const T                ts{static_cast<T>(0.01)};
-        REQUIRE(design::pid(plant, ts, design::LoopShape<T>{.wc = T{2}}).success);
+        REQUIRE(design::pid(plant, ts, design::LoopShape<T>{.crossover = T{2}}).success);
         REQUIRE(design::kalman(plant, ts, design::KalmanNoise{.Q = Matrix<2, 2, T>::identity(), .R = static_cast<T>(0.01)}).success);
         REQUIRE(design::state_feedback(plant, ts, design::LQRCost{.Q = Matrix<2, 2, T>::identity(), .R = {T{1}}}).success);
         plant.Ts = runtime_nan<T>();
-        CHECK(design::pid(plant, ts, design::LoopShape<T>{.wc = T{2}}).status == DesignStatus::invalid_sample_time);
+        CHECK(design::pid(plant, ts, design::LoopShape<T>{.crossover = T{2}}).status == DesignStatus::invalid_sample_time);
         CHECK(design::pid(plant, ts, design::PolePlacement<T>{.omega = T{2}}).status == DesignStatus::invalid_sample_time);
         CHECK(design::kalman(plant, ts, design::KalmanNoise{.Q = Matrix<2, 2, T>::identity(), .R = static_cast<T>(0.01)}).status == DesignStatus::invalid_sample_time);
         CHECK(design::state_feedback(plant, ts, design::LQRCost{.Q = Matrix<2, 2, T>::identity(), .R = {T{1}}}).status == DesignStatus::invalid_sample_time);
@@ -1631,8 +1631,8 @@ TEST_SUITE("NaN guards") {
             CHECK_FALSE(SmithPredictor<8, T>(PIController<T>{smith.pid}, by_hand).valid());
 
             CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, static_cast<T>(0.01), design::OperatingPoint{.x = {}, .u = {}, .y = {bad}}).success);
-            CHECK_FALSE(design::encoder_tracker<T>({.natural_frequency = bad}, ts).success);
-            CHECK_FALSE(design::encoder_tracker<T>({.natural_frequency = T{10}}, ts, design::InitialEstimate<2, T>{{bad, T{0}}}).success);
+            CHECK_FALSE(design::encoder_tracker<T>({.bandwidth = bad}, ts).success);
+            CHECK_FALSE(design::encoder_tracker<T>({.bandwidth = T{10}}, ts, design::InitialEstimate<2, T>{{bad, T{0}}}).success);
 
             CHECK(design::rls<1>({.memory = T{1}}, ts, design::ParameterLimits<1, T>{.lower = {T{0}}, .upper = {bad}}).status == DesignStatus::invalid_parameter);
             RLS<1, T>               rls{design::rls<1>({.memory = T{1}}, ts)};
@@ -1857,10 +1857,10 @@ TEST_SUITE("NaN guards") {
         const auto                    on_event = [](double, std::size_t m, const auto& x, const auto&, const auto& u) {
             return sim::HybridEventAction<1, 1>{.mode = m, .u = u, .x = x};
         };
-        const sim::EventSimConfig<> events{.log = sim::LogPolicy::EventsOnly};
-        const sim::EventSimConfig<> nan_stride{.log = sim::LogPolicy::FixedStride, .h_fine = runtime_nan<double>()};
-        const auto                  a = sim::simulate_piecewise_lti(plant, 0, ColVec{0.0}, ColVec{1.0}, {0.0, 1.0}, schedule, on_event, events);
-        const auto                  b = sim::simulate_piecewise_lti(plant, 0, ColVec{0.0}, ColVec{1.0}, {0.0, 1.0}, schedule, on_event, nan_stride);
+        const sim::HybridSimulationOptions<> events{.log = sim::LogPolicy::EventsOnly};
+        const sim::HybridSimulationOptions<> nan_stride{.log = sim::LogPolicy::FixedStride, .h_fine = runtime_nan<double>()};
+        const auto                           a = sim::simulate_piecewise_lti(plant, 0, ColVec{0.0}, ColVec{1.0}, {0.0, 1.0}, schedule, on_event, events);
+        const auto                           b = sim::simulate_piecewise_lti(plant, 0, ColVec{0.0}, ColVec{1.0}, {0.0, 1.0}, schedule, on_event, nan_stride);
         CHECK(b.t.size() == a.t.size());
     }
 

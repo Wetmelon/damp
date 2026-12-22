@@ -48,7 +48,7 @@ namespace damp::design {
  *
  * @code
  * constexpr double kTs = 1e-3; // [s]
- * constexpr auto kPid = design::pid(kPlant, kTs, design::LoopShape{.wc = 40.0, .phase_margin = 55.0},
+ * constexpr auto kPid = design::pid(kPlant, kTs, design::LoopShape{.crossover = 40.0, .phase_margin = 55.0},
  *                                   design::Require{.phase_margin = 45, .gain_margin_db = 6, .Ms = 1.6});
  * static_assert(kPid); // fails, and says margins_not_met, where the loop has less
  * static constinit Law<kPid, float> law;
@@ -88,8 +88,8 @@ struct LoopMargins {
     T gain_crossover{0}; ///< [rad/s] Where the phase margin is read
     T delay_margin{0};   ///< Extra delay the loop holds [s]: the lag 180° + ∠L that puts a crossover on −1, over its frequency, the smallest of the crossings
 
-    T Ms{0};           ///< Peak sensitivity max|S| = 1/min|1 + L|, linear: the inverse of the Nyquist curve's closest approach to −1
-    T Ms_frequency{0}; ///< [rad/s] Where |S| peaks
+    T Ms{0};       ///< Peak sensitivity max|S| = 1/min|1 + L|, linear: the inverse of the Nyquist curve's closest approach to −1
+    T Ms_omega{0}; ///< [rad/s] Where |S| peaks
 
     T disk_margin{0};         ///< Balanced disk margin α = 2/max|S − T|: what the loop holds of the gain and the phase varying together
     T disk_gain_margin_db{0}; ///< Gain margin the disk holds, either way [dB]: 20·log₁₀((2 + α)/(2 − α)); max() for α ≥ 2
@@ -409,8 +409,8 @@ template<typename T, typename F>
 /** @brief A peak of a function of frequency and where it is. */
 template<typename T>
 struct Peak {
-    T value{0};     ///< The peak
-    T frequency{0}; ///< [rad/s] Where it is
+    T value{0}; ///< The peak
+    T omega{0}; ///< [rad/s] Where it is
 };
 
 /**
@@ -459,15 +459,15 @@ template<typename T, typename G>
 /** @brief One channel's scan of the grid: its margins so far, its peaks, and the last point. */
 template<typename T>
 struct ChannelScan {
-    LoopMargins<T>   m{};               ///< The margins found so far
-    Peak<T>          sensitivity{};     ///< max |S| on the grid
-    Peak<T>          disk{};            ///< max |S − 1/2| on the grid
-    T                rise_frequency{0}; ///< [rad/s] Where the gain-rise margin is read
-    T                fall_frequency{0}; ///< [rad/s] Where the gain-fall margin is read
-    bool             banded{false};     ///< The bandwidth is found, or |S| started above 1/√2
-    damp::complex<T> last{};            ///< L at the last point
-    T                last_w{0};         ///< [rad/s] The last point
-    bool             started{false};    ///< A point has been seen
+    LoopMargins<T>   m{};            ///< The margins found so far
+    Peak<T>          sensitivity{};  ///< max |S| on the grid
+    Peak<T>          disk{};         ///< max |S − 1/2| on the grid
+    T                rise_omega{0};  ///< [rad/s] Where the gain-rise margin is read
+    T                fall_omega{0};  ///< [rad/s] Where the gain-fall margin is read
+    bool             banded{false};  ///< The bandwidth is found, or |S| started above 1/√2
+    damp::complex<T> last{};         ///< L at the last point
+    T                last_w{0};      ///< [rad/s] The last point
+    bool             started{false}; ///< A point has been seen
 };
 
 /** @brief |S| = 1/|1 + L| and |S − 1/2| = |1 − L|/(2|1 + L|) at the loop's value @p L; nullopt where 1 + L = 0. */
@@ -490,11 +490,11 @@ constexpr void gain_crossing(ChannelScan<T>& s, const damp::complex<T>& L, T w) 
     const T db = T{20} * damp::log10(g);
     if (db <= T{0} && -db < s.m.gain_margin_db) {
         s.m.gain_margin_db = -db; // a rise by 1/|L| reaches −1
-        s.rise_frequency = w;
+        s.rise_omega = w;
     }
     if (db >= T{0} && db < s.m.gain_reduction_margin_db) {
         s.m.gain_reduction_margin_db = db; // a fall by 1/|L| reaches −1
-        s.fall_frequency = w;
+        s.fall_omega = w;
     }
 }
 
@@ -576,7 +576,7 @@ constexpr void scan_point(ChannelScan<T>& s, const At& at, T w, const damp::comp
 template<typename T, typename At>
 [[nodiscard]] constexpr LoopMargins<T> finish_channel(ChannelScan<T> s, const At& at, T lo, T hi, T ratio) {
     const auto around = [&](const Peak<T>& p, auto pick) {
-        if (!(p.frequency > T{0})) {
+        if (!(p.omega > T{0})) {
             return p; // at ω = 0: nothing to refine
         }
         const auto g = [&](T x) -> damp::optional<T> {
@@ -584,18 +584,18 @@ template<typename T, typename At>
             const auto sx = l ? sensitivities(*l) : damp::nullopt;
             return sx ? damp::optional<T>{pick(*sx)} : damp::nullopt;
         };
-        return golden_max(g, damp::max(lo, p.frequency / ratio), damp::min(hi, p.frequency * ratio), p);
+        return golden_max(g, damp::max(lo, p.omega / ratio), damp::min(hi, p.omega * ratio), p);
     };
     const Peak<T>  ms = around(s.sensitivity, [](const damp::pair<T, T>& v) { return v.first; });
     const Peak<T>  dk = around(s.disk, [](const damp::pair<T, T>& v) { return v.second; });
     LoopMargins<T> m = s.m;
     m.Ms = ms.value;
-    m.Ms_frequency = ms.frequency;
+    m.Ms_omega = ms.omega;
     constexpr T kMax = damp::numeric_limits<T>::max();
     m.disk_margin = dk.value > T{0} ? T{1} / dk.value : kMax;
     m.disk_gain_margin_db = m.disk_margin < T{2} ? T{20} * damp::log10((T{2} + m.disk_margin) / (T{2} - m.disk_margin)) : kMax;
     m.disk_phase_margin = m.disk_margin < kMax ? T{2} * damp::atan(m.disk_margin / T{2}) * T{180} / damp::numbers::pi_v<T> : T{180};
-    m.phase_crossover = (m.gain_margin_db <= m.gain_reduction_margin_db) ? s.rise_frequency : s.fall_frequency;
+    m.phase_crossover = (m.gain_margin_db <= m.gain_reduction_margin_db) ? s.rise_omega : s.fall_omega;
     return m;
 }
 
@@ -695,7 +695,7 @@ template<size_t N, typename T, typename Loop>
         worst.delay_margin = damp::min(worst.delay_margin, c.delay_margin);
         if (c.Ms > worst.Ms) {
             worst.Ms = c.Ms;
-            worst.Ms_frequency = c.Ms_frequency;
+            worst.Ms_omega = c.Ms_omega;
         }
         if (c.disk_margin < worst.disk_margin) {
             worst.disk_margin = c.disk_margin;

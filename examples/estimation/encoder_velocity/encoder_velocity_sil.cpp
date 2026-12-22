@@ -108,7 +108,7 @@ bool run_scenario(const Scenario& s) {
         const double fd = static_cast<double>(fd_counts) / cpr;
         const double lp = static_cast<double>(lpf.step(fd_counts)) / cpr;
         const double lv = static_cast<double>(levant.step(static_cast<float>(count))) / cpr;
-        const double tv = static_cast<double>(tracker.omega()) / cpr;
+        const double tv = static_cast<double>(tracker.speed()) / cpr;
         count_prev = count;
 
         ts.push_back(t);
@@ -137,7 +137,7 @@ bool run_scenario(const Scenario& s) {
 
     const auto rms = [](double sum, std::size_t count) { return damp::sqrt(sum / static_cast<double>(count)); };
     fmt::print("--- {} ---\n", s.label);
-    fmt::print("  {:.0f} counts/turn ({:.2f}°/count), tracker at {:.0f} rad/s, motion {:.2f} turns at {:.2f} Hz, ~{:.2f} counts/sample peak\n", cpr, 360.0 / cpr, s.tracker.gains.natural_frequency, s.amplitude, s.freq, s.amplitude * w * kTs * cpr);
+    fmt::print("  {:.0f} counts/turn ({:.2f}°/count), tracker at {:.0f} rad/s, motion {:.2f} turns at {:.2f} Hz, ~{:.2f} counts/sample peak\n", cpr, 360.0 / cpr, s.tracker.gains.bandwidth, s.amplitude, s.freq, s.amplitude * w * kTs * cpr);
     fmt::print("  {:<26} {:>16} {:>18}\n", "estimator", "rms err [turns/s]", "near-reversal");
     fmt::print("  {:<26} {:>16.4f} {:>18.4f}\n", "raw finite difference", rms(fd_err.sum, n), rms(fd_err.reversal, n_rev));
     fmt::print("  {:<26} {:>16.4f} {:>18.4f}\n", "low-passed difference", rms(lpf_err.sum, n), rms(lpf_err.reversal, n_rev));
@@ -146,7 +146,7 @@ bool run_scenario(const Scenario& s) {
 
     // What the design promises: the speed estimate is the shaft's through H(s) = ω_n²/(s + ω_n)².
     // On a sinusoid at ω that leaves an error of |1 − H(jω)| of the speed, rms over the swing.
-    const double bw = s.tracker.gains.natural_frequency;
+    const double bw = s.tracker.gains.bandwidth;
     const double den = (bw * bw + w * w) * (bw * bw + w * w);
     const double h_re = (bw * bw * (bw * bw - w * w)) / den;
     const double h_im = (-2.0 * bw * bw * bw * w) / den;

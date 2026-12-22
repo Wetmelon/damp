@@ -90,7 +90,7 @@ int main() {
     const bool installed = response.done() && notch.set_gains(notch_for(before));
     const auto mode = modes.modes[0];
     fmt::print("{} points from {:.0f} to {:.0f} Hz in {:.1f} s; {} measured, coherence {:.4f} at the peak\n", kPoints, kFirstHz, kFirstHz + (static_cast<double>(kPoints - 1) * kStepHz), first.t.back(), response.valid_count(), static_cast<double>(peak.coherence));
-    fmt::print("Resonance: {:.1f} Hz (the axis's {:.1f}), zeta {:.4f} (the axis's {:.4f}), |G| {:.3f}\n", static_cast<double>(mode.frequency_hz), f_mode, static_cast<double>(mode.zeta), zeta_mode, static_cast<double>(mode.gain));
+    fmt::print("Resonance: {:.1f} Hz (the axis's {:.1f}), zeta {:.4f} (the axis's {:.4f}), |G| {:.3f}\n", static_cast<double>(mode.frequency), f_mode, static_cast<double>(mode.zeta), zeta_mode, static_cast<double>(mode.gain));
 
     // 2. The same sweep again through the notch, as the sketch's commands go; the same estimator measures that path
     excitation.reset();
@@ -104,17 +104,17 @@ int main() {
     const auto  after = highest(response.table());
     std::size_t at_mode = 0;
     for (std::size_t i = 0; i < kPoints; ++i) {
-        at_mode = (damp::abs(kTable.frequencies_hz[i] - f_mode) < 0.5) ? i : at_mode;
+        at_mode = (damp::abs(kTable.frequencies[i] - f_mode) < 0.5) ? i : at_mode;
     }
     const double cut_db = 20.0 * damp::log10(static_cast<double>(before[at_mode].magnitude / response.point(at_mode).magnitude));
-    fmt::print("Through the notch: the highest |G| {:.3f} at {:.0f} Hz, where it was {:.3f}; {:.1f} dB less at {:.0f} Hz\n", static_cast<double>(after.magnitude), static_cast<double>(after.freq_hz), static_cast<double>(peak.magnitude), cut_db, f_mode);
+    fmt::print("Through the notch: the highest |G| {:.3f} at {:.0f} Hz, where it was {:.3f}; {:.1f} dB less at {:.0f} Hz\n", static_cast<double>(after.magnitude), static_cast<double>(after.frequency), static_cast<double>(peak.magnitude), cut_db, f_mode);
 
     check(first.success && second.success, "both sweeps reach the end");
     check(response.done() && response.valid_count() == kPoints, "every point of the second sweep is measured");
     check(peak.coherence > 0.99f, "the first sweep's peak is measured with a coherence above 0.99");
     // The table is a hertz apart: the resonance is the point nearest the mode. Its damping comes from
     // the half-power width, read between points 1 Hz apart on a width of 2ζf = 7.2 Hz.
-    check(modes.success && damp::abs(static_cast<double>(mode.frequency_hz) - f_mode) <= kStepHz, "the resonance is found within a point of the axis's mode");
+    check(modes.success && damp::abs(static_cast<double>(mode.frequency) - f_mode) <= kStepHz, "the resonance is found within a point of the axis's mode");
     check(damp::abs(static_cast<double>(mode.zeta) / zeta_mode - 1.0) < 0.25, "its damping within 25 % of the axis's");
     check(installed, "the notch on it is designed and installed");
     // The notch is as deep as its center is near the mode, and four times as wide: the peak is gone,

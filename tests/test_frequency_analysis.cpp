@@ -317,7 +317,7 @@ TEST_SUITE("Analysis - Pole Analysis") {
 
         // Both poles should have natural frequency ≈ wn
         for (const auto& p : *info) {
-            CHECK(p.natural_freq == doctest::Approx(wn).epsilon(1e-6));
+            CHECK(p.omega_n == doctest::Approx(wn).epsilon(1e-6));
             CHECK(p.damping_ratio == doctest::Approx(zeta).epsilon(1e-6));
         }
     }
@@ -655,7 +655,7 @@ TEST_SUITE("Analysis - Sigma") {
         const auto hinf = analysis::norm_hinf(s);
         REQUIRE(hinf.success);
         CHECK(hinf.gain == doctest::Approx(1.0).epsilon(1e-12));
-        CHECK(hinf.frequency == 0.0);
+        CHECK(hinf.omega == 0.0);
     }
 }
 

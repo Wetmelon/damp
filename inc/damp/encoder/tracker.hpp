@@ -12,7 +12,7 @@
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr auto kTracker = design::encoder_tracker({.natural_frequency = 1000.0}, kTs);
+ * constexpr auto kTracker = design::encoder_tracker({.bandwidth = 1000.0}, kTs);
  * // EncoderTracker<float>; a failed design does not compile
  * static constinit EncoderTracker tracker{kTracker.as<float>()};
  * // each tick, dt after the last: tracker.predict(dt);
@@ -38,18 +38,18 @@ namespace design {
 
 /**
  * @struct EncoderTrackerSpec
- * @brief Sets an encoder tracking loop by its natural frequency, critically damped.
+ * @brief Sets an encoder tracking loop by its bandwidth, critically damped.
  *
  * Pass it to `design::encoder_tracker`. `EncoderTracker::gains()` and `set_gains()` read and retune
- * it at run time. The loop is critically damped, so ωn is also its double pole, at s = −ωn. It is not
- * a −3 dB bandwidth: the speed estimate's is about 0.64·ωn, and the position estimate's about 2.5·ωn.
- * ODrive calls the same number the encoder PLL's bandwidth.
+ * it at run time. The bandwidth ωn is the loop's double pole, at s = −ωn, as it is an ESO's poles and as
+ * ODrive's encoder PLL has it. It is not a −3 dB bandwidth: the speed estimate's is about 0.64·ωn, and the
+ * position estimate's about 2.5·ωn.
  *
- * @tparam T Scalar type (deduced from natural_frequency when the type is named)
+ * @tparam T Scalar type (deduced from bandwidth when the type is named)
  */
 template<typename T = double>
 struct EncoderTrackerSpec {
-    T natural_frequency{}; ///< Tracking loop's natural frequency ωn, its double pole [rad/s], finite and > 0 (larger is faster and noisier)
+    T bandwidth{}; ///< Bandwidth ωn of the tracking loop, its double pole [rad/s], finite and > 0 (larger is faster and noisier)
 
     /** @brief The same spec in another scalar. */
     template<typename U>
@@ -65,7 +65,7 @@ struct EncoderTrackerSpec {
  *
  * The estimate moves smoothly within a count instead of in one-count steps. Use it for a position
  * loop whose gain turns a one-count step into too much torque ripple. The estimate lags the shaft by
- * @f$a / \omega_{bw}^2@f$ while the shaft accelerates at @f$a@f$, with @f$\omega_{bw}@f$ the loop's
+ * @f$a / \speed_{bw}^2@f$ while the shaft accelerates at @f$a@f$, with @f$\speed_{bw}@f$ the loop's
  * bandwidth (`EncoderTrackerSpec`). Without this option, `position()` is the
  * last reading plus the speed estimate times the time since that reading.
  */
@@ -74,12 +74,12 @@ struct InterpolatePosition {
 };
 
 /**
- * @brief Design result for an encoder tracking loop: its natural frequency, its gains kₚ and kᵢ, its period,
+ * @brief Design result for an encoder tracking loop: its bandwidth, its gains kₚ and kᵢ, its period,
  *        its starting state, whether it interpolates position, and whether and why it failed.
  */
 template<typename T = double>
 struct [[nodiscard]] EncoderTrackerResult {
-    EncoderTrackerSpec<T> gains{};                     ///< Loop natural frequency ωn
+    EncoderTrackerSpec<T> gains{};                     ///< Loop bandwidth ωn
     T                     kp{};                        ///< Position correction gain, about 2·ωn [1/s]
     T                     ki{};                        ///< Speed correction gain, about ωn² [1/s²]
     T                     Ts{};                        ///< Period between readings, at which the gains place the loop [s]
@@ -108,29 +108,29 @@ template<typename T, Checked C = Checked::at_run_time>
 struct TrackerGainSet {
     static constexpr Checked checked = C; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
 
-    T            natural_frequency{}; ///< [rad/s] ω_n
-    T            kp{};                ///< The speed loop's proportional gain, about 2ω_n
-    T            ki{};                ///< Its integral gain, about ω_n²
-    T            Ts{};                ///< [s] The design's reading period, for set_gains
-    bool         interpolate{false};  ///< position() returns the loop's estimate
-    ColVec<2, T> x0{};                ///< The design's starting state, position [counts] then speed [counts/s], that reset() returns to
+    T            bandwidth{};        ///< [rad/s] ω_n
+    T            kp{};               ///< The speed loop's proportional gain, about 2ω_n
+    T            ki{};               ///< Its integral gain, about ω_n²
+    T            Ts{};               ///< [s] The design's reading period, for set_gains
+    bool         interpolate{false}; ///< position() returns the loop's estimate
+    ColVec<2, T> x0{};               ///< The design's starting state, position [counts] then speed [counts/s], that reset() returns to
 };
 
 /**
- * @brief The loop at @p natural_frequency with a reading every @p Ts, starting from @p x0, or nullopt for
+ * @brief The loop at @p bandwidth with a reading every @p Ts, starting from @p x0, or nullopt for
  *        an ω_n or a Ts that is not finite and positive
  *
  * Predict, then update, every Ts: the error in position and speed has the characteristic polynomial
  * z² − (2 − kₚTs − kᵢTs²) z + (1 − kₚTs), a phase that integrates (sampled_pole_pair).
  */
 template<Checked C = Checked::at_run_time, typename T>
-[[nodiscard]] constexpr damp::optional<TrackerGainSet<T, C>> tracker_gain_set(T natural_frequency, T Ts, bool interpolate, const ColVec<2, T>& x0 = ColVec<2, T>{}) {
-    const auto pair = sampled_pole_pair(natural_frequency, T{1}, Ts);
+[[nodiscard]] constexpr damp::optional<TrackerGainSet<T, C>> tracker_gain_set(T bandwidth, T Ts, bool interpolate, const ColVec<2, T>& x0 = ColVec<2, T>{}) {
+    const auto pair = sampled_pole_pair(bandwidth, T{1}, Ts);
     if (!pair) {
         return damp::nullopt;
     }
     return TrackerGainSet<T, C>{
-        .natural_frequency = natural_frequency,
+        .bandwidth = bandwidth,
         .kp = pair->decay / Ts,
         .ki = (pair->reach / Ts) / Ts,
         .Ts = Ts,
@@ -154,11 +154,11 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
 } // namespace detail
 
 /**
- * @brief Designs an encoder PLL's gains from its natural frequency, with a reading every Ts.
+ * @brief Designs an encoder PLL's gains from its bandwidth, with a reading every Ts.
  *
  * Designs an encoder tracker, which gives position and smoothed speed from absolute counts. Speed
  * comes from a second-order tracking loop on the reading, the encoder PLL, critically damped at its
- * natural frequency. Position is the last reading, extrapolated by the speed estimate between readings, or
+ * bandwidth. Position is the last reading, extrapolated by the speed estimate between readings, or
  * the loop's own estimate with `InterpolatePosition`. Deploy the result as
  * `EncoderTracker tracker{res.as<float>()}` or `Law<kRes, float>`. Call `tracker.predict(dt)` each
  * tick, with dt the time since the last tick, and `tracker.update(counts, dt)` on a reading, with dt
@@ -166,19 +166,19 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
  *
  * The loop is type 2, so it has no lag at constant speed. The speed estimate is the shaft speed through
  * @f$\omega_n^2 / (s + \omega_n)^2@f$, a delay of about @f$2 / \omega_n@f$. The gains place the loop's
- * double pole at @f$-\omega_n@f$ with a reading every `Ts`, at any natural frequency. One of at most
+ * double pole at @f$-\omega_n@f$ with a reading every `Ts`, at any bandwidth. One of at most
  * 0.5/Ts leaves the loop room for a reading that comes a period late.
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr auto kTracker = design::encoder_tracker({.natural_frequency = 1000.0}, kTs);
+ * constexpr auto kTracker = design::encoder_tracker({.bandwidth = 1000.0}, kTs);
  * // EncoderTracker<float>; a failed design does not compile
  * static constinit EncoderTracker tracker{kTracker.as<float>()};
  * // each tick, dt after the last: tracker.predict(dt);
  * // on a reading, dt_read after the last: tracker.update(counts, dt_read);
  * @endcode
  *
- * @param spec Tracking-loop natural frequency ωn [rad/s].
+ * @param spec Tracking-loop bandwidth ωn [rad/s].
  * @param Ts Period between encoder readings [s], finite and positive.
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return Design result (@ref EncoderTrackerResult) holding kₚ, kᵢ, the starting state, and status.
@@ -190,7 +190,7 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: `natural_frequency` is not finite and positive, a gain it gives is not, or an
+ * - `invalid_parameter`: `bandwidth` is not finite and positive, a gain it gives is not, or an
  *   `InitialEstimate` entry is not finite.
  *
  * @par Algorithm
@@ -220,7 +220,7 @@ constexpr EncoderTrackerResult<T> encoder_tracker(const EncoderTrackerSpec<T>& s
         x0 = ColVec<2, T>{static_cast<T>(o.values[0]), static_cast<T>(o.values[1])};
     }
     constexpr bool kInterpolate = detail::option_count<kind::InterpolatePosition, Opts...> > 0;
-    const auto     loop = detail::tracker_gain_set(spec.natural_frequency, Ts, kInterpolate, x0);
+    const auto     loop = detail::tracker_gain_set(spec.bandwidth, Ts, kInterpolate, x0);
     if (!loop || !damp::finite_positive(loop->ki) || !damp::isfinite(x0(0)) || !damp::isfinite(x0(1))) {
         return detail::refused<Result>(DesignStatus::invalid_parameter);
     }
@@ -249,7 +249,7 @@ constexpr auto encoder_tracker(const EncoderTrackerSpec<T>& spec, const Opts&...
  * @brief Tracks an encoder's position and smoothed speed from absolute counts.
  *
  * Call `predict(dt)` every control tick, and `update(counts, dt)` when a reading arrives, with `dt` the
- * time since the previous reading. `position()` and `omega()` read the estimate at any time.
+ * time since the previous reading. `position()` and `speed()` read the estimate at any time.
  *
  * The position is the last reading, extrapolated by the speed estimate between readings,
  * @f$ \theta = \theta_{meas} + \omega\,t_{since} @f$. The speed comes from a second-order
@@ -259,13 +259,13 @@ constexpr auto encoder_tracker(const EncoderTrackerSpec<T>& spec, const Opts&...
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr auto kTracker = design::encoder_tracker({.natural_frequency = 1000.0}, kTs);
+ * constexpr auto kTracker = design::encoder_tracker({.bandwidth = 1000.0}, kTs);
  * static constinit EncoderTracker tracker{kTracker.as<float>()};
  * // each control tick, dt after the last one:
  * tracker.predict(dt);
  * // on a reading, dt_reading after the last one:
  * tracker.update(counts, dt_reading);
- * const float speed = tracker.omega(); // counts/s
+ * const float speed = tracker.speed(); // counts/s
  * @endcode
  *
  * Readings are absolute counts in a SplitReal, which keeps a resolution below one count at any travel.
@@ -293,7 +293,7 @@ class EncoderTracker {
 
     SplitReal<T> meas_{};      ///< [counts] last reading
     SplitReal<T> est_{};       ///< [counts] velocity loop's internal position estimate
-    T            omega_{T{0}}; ///< [counts/s] smoothed speed
+    T            speed_{T{0}}; ///< [counts/s] smoothed speed
     T            since_{T{0}}; ///< [s] time since the last reading
 
     /** @brief Built from a successful design; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
@@ -317,11 +317,11 @@ public:
     constexpr EncoderTracker(const design::EncoderTrackerResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : meas_(design.x0(0)),
           est_(meas_),
-          omega_(design.x0(1)),
-          valid_(detail::design_runs(design.success, design.status, detail::tracker_gain_set(design.gains.natural_frequency, design.Ts, design.interpolate_position).has_value())) {
+          speed_(design.x0(1)),
+          valid_(detail::design_runs(design.success, design.status, detail::tracker_gain_set(design.gains.bandwidth, design.Ts, design.interpolate_position).has_value())) {
         if constexpr (kHeld) {
             k_.set = {
-                .natural_frequency = design.gains.natural_frequency,
+                .bandwidth = design.gains.bandwidth,
                 .kp = design.kp,
                 .ki = design.ki,
                 .Ts = design.Ts,
@@ -344,7 +344,7 @@ public:
             record(false);
             return;
         }
-        est_ += omega_ * dt;
+        est_ += speed_ * dt;
         since_ += dt;
     }
 
@@ -366,7 +366,7 @@ public:
         detail::correct_estimate(est_, [this, pos_meas, dt](SplitReal<T>& est) {
             const T delta = pos_meas - est;
             est += k_->kp * delta * dt;
-            omega_ += k_->ki * delta * dt;
+            speed_ += k_->ki * delta * dt;
         });
         meas_ = pos_meas;
         since_ = T{0};
@@ -378,11 +378,11 @@ public:
         if (k_->interpolate) {
             return est_;
         }
-        return meas_ + (omega_ * since_);
+        return meas_ + (speed_ * since_);
     }
 
     /** @brief Returns the smoothed speed [counts/s]. */
-    [[nodiscard]] constexpr T omega() const { return omega_; }
+    [[nodiscard]] constexpr T speed() const { return speed_; }
 
     // ---- state --------------------------------------------------------------------------
 
@@ -397,10 +397,10 @@ public:
     constexpr void reset(const ColVec<2, T>& x0) { reset(SplitReal<T>{x0[0]}, x0[1]); }
 
     /** @brief Restarts the tracker from an exact position [counts], such as one after homing, and a speed [counts/s]. */
-    constexpr void reset(const SplitReal<T>& pos, T omega) {
+    constexpr void reset(const SplitReal<T>& pos, T speed) {
         meas_ = pos;
         est_ = pos;
-        omega_ = omega;
+        speed_ = speed;
         since_ = T{0};
         last_status_ = UpdateStatus::ok;
     }
@@ -416,23 +416,23 @@ public:
 
     // ---- gains --------------------------------------------------------------------------
 
-    /** @brief Returns the natural frequency in force. */
-    [[nodiscard]] constexpr design::EncoderTrackerSpec<T> gains() const { return {.natural_frequency = k_->natural_frequency}; }
+    /** @brief Returns the bandwidth in force. */
+    [[nodiscard]] constexpr design::EncoderTrackerSpec<T> gains() const { return {.bandwidth = k_->bandwidth}; }
 
     /**
-     * @brief Changes the loop's natural frequency, with the position, the speed, and the state reset() returns to kept.
+     * @brief Changes the loop's bandwidth, with the position, the speed, and the state reset() returns to kept.
      *
      * The gains kₚ and kᵢ are computed again from it.
      *
-     * @param spec The new natural frequency.
+     * @param spec The new bandwidth.
      * @return True when it is in force. False, with nothing changed, on a tracker that is not valid() or for a
-     *         natural frequency that `design::encoder_tracker` would refuse at the design's Ts.
+     *         bandwidth that `design::encoder_tracker` would refuse at the design's Ts.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::EncoderTrackerSpec<T>& spec)
         requires kHeld
     {
-        const auto set = detail::tracker_gain_set<Store::Set::checked>(spec.natural_frequency, k_->Ts, k_->interpolate, k_->x0);
+        const auto set = detail::tracker_gain_set<Store::Set::checked>(spec.bandwidth, k_->Ts, k_->interpolate, k_->x0);
         if (!valid_ || !set) {
             return false;
         }
@@ -443,7 +443,7 @@ public:
     /**
      * @brief Installs another design, in any scalar, with the position and the speed kept.
      *
-     * It takes the natural frequency, whether `position()` interpolates, and the InitialEstimate that reset()
+     * It takes the bandwidth, whether `position()` interpolates, and the InitialEstimate that reset()
      * returns to. On a tracker that is not valid() it starts the tracker, as the constructor does.
      *
      * @param result The design, at the same Ts.
@@ -479,7 +479,7 @@ EncoderTracker(const design::EncoderTrackerResult<T>&) -> EncoderTracker<T>;
 
 namespace detail {
 
-/** @brief An encoder tracker's design deploys as EncoderTracker; ::Tunable's set_gains retunes the loop's natural frequency, the state kept. */
+/** @brief An encoder tracker's design deploys as EncoderTracker; ::Tunable's set_gains retunes the loop's bandwidth, the state kept. */
 template<typename U>
 struct law_family<design::EncoderTrackerResult<U>> : gain_set_family {
     template<const auto& Res, typename T, typename Gains>
@@ -488,7 +488,7 @@ struct law_family<design::EncoderTrackerResult<U>> : gain_set_family {
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
         return tracker_gain_set<Checked::where_declared>(
-            static_cast<T>(Res.gains.natural_frequency), static_cast<T>(Res.Ts), Res.interpolate_position, damp::as<T>(Res.x0)
+            static_cast<T>(Res.gains.bandwidth), static_cast<T>(Res.Ts), Res.interpolate_position, damp::as<T>(Res.x0)
         );
     }
 };

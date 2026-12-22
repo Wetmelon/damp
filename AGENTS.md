@@ -177,6 +177,8 @@ A runtime about a point works in deviations inside, and the user sees none of th
 - Descriptive English primary names (`design::state_feedback`); MATLAB-style aliases
   (`matlab::dlqr`) call through.
 - Results: `FooResult`. Runtime ticks: short `PascalCase` (`LQR`, `PIDController`).
+- A `frequency` is in Hz, always, and has no `_hz`. A quantity in rad/s is a `bandwidth`, a `crossover`, or an `omega…`. One name has one meaning, and an old name gets no alias. Symbols in formulas and prose stay (ω₀, ω_c).
+- What a design or a runtime is given is a `FooSpec`, never a `FooConfig`; a host simulation's settings are `FooOptions`.
 
 ### Code style
 

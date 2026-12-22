@@ -23,7 +23,7 @@ constexpr double     kDelay = kTs; // [s] from the reading to the PWM: one tick
 
 // Design: a PI with 60° of phase margin at 100 rad/s, the delay in its fit, the voltage within ±12 V
 constexpr auto kPi = design::pid(
-    kMotor, kTs, design::LoopShape{.wc = 100.0, .mode = PIDMode::PI}, design::InputDelay{kDelay},
+    kMotor, kTs, design::LoopShape{.crossover = 100.0, .mode = PIDMode::PI}, design::InputDelay{kDelay},
     design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}}
 );
 

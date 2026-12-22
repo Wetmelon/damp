@@ -119,12 +119,12 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 /**
  * @brief Holds the H∞ norm of a stable model, its peak gain over frequency, and the frequency of the peak.
  *
- * The true norm lies in [gain, (1 + 2·tol)·gain], and σ̄(G) equals @c gain at @c frequency.
+ * The true norm lies in [gain, (1 + 2·tol)·gain], and σ̄(G) equals @c gain at @c omega.
  */
 template<typename T = double>
 struct [[nodiscard]] HinfNormResult {
-    T    gain{0};        ///< ‖G‖∞ to the relative tolerance (a lower bound attained at frequency)
-    T    frequency{0};   ///< [rad/s] Where σ̄(G) peaks; the largest finite T when the peak is σ̄(D), approached as ω → ∞ (MATLAB®'s Inf)
+    T    gain{0};        ///< ‖G‖∞ to the relative tolerance (a lower bound attained at omega)
+    T    omega{0};       ///< [rad/s] Where σ̄(G) peaks; the largest finite T when the peak is σ̄(D), approached as ω → ∞ (MATLAB®'s Inf)
     bool success{false}; ///< false: A not stable, an eigenvalue or Cholesky solve failed, a pole nearer the boundary than the scalar resolves, or the iteration cap was reached
 };
 
@@ -380,7 +380,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
     const auto peak = hinf_peak(
         sys.A, sys.B, sys.C, sys.D, seeds, [&](T w) { return sigma_at_s(Cplx{T{0}, w}); }, largest_singular_value(sys.D), tol
     );
-    return {.gain = peak.gain, .frequency = peak.at_infinity ? std::numeric_limits<T>::max() : peak.omega, .success = peak.converged};
+    return {.gain = peak.gain, .omega = peak.at_infinity ? std::numeric_limits<T>::max() : peak.omega, .success = peak.converged};
 }
 
 /**
@@ -417,7 +417,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
     },
         sigma_at_s(Cplx{T{-1}, T{0}}), tol
     );
-    return {.gain = peak.gain, .frequency = (peak.at_infinity ? damp::numbers::pi_v<T> : theta_of(peak.omega)) / sys.Ts, .success = peak.converged};
+    return {.gain = peak.gain, .omega = (peak.at_infinity ? damp::numbers::pi_v<T> : theta_of(peak.omega)) / sys.Ts, .success = peak.converged};
 }
 
 } // namespace detail

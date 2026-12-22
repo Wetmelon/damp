@@ -23,7 +23,7 @@ constexpr double speed = 20000.0; // [counts/s] 2 counts per frame
 const double not_a_number = std::bit_cast<double>(std::uint64_t{0x7ff8000000000000});
 const double infinite = std::bit_cast<double>(std::uint64_t{0x7ff0000000000000});
 
-constexpr EncoderGateConfig<double> cfg{.tolerance = 4.0, .max_accel = 1e8, .stale_time = 1e-3, .resync_count = 3};
+constexpr EncoderGateSpec<double> cfg{.tolerance = 4.0, .max_accel = 1e8, .stale_time = 1e-3, .resync_count = 3};
 
 /// [counts] the true position at frame k, moving at constant speed from 1e9 counts out.
 SplitReal<double> truth(int k) {
@@ -33,7 +33,7 @@ SplitReal<double> truth(int k) {
 /// A gate and tracker locked onto the axis, k frames in.
 struct Locked {
     EncoderGate<double>    gate{cfg};
-    EncoderTracker<double> tracker{design::encoder_tracker({.natural_frequency = 500.0}, 1e-4)};
+    EncoderTracker<double> tracker{design::encoder_tracker({.bandwidth = 500.0}, 1e-4)};
     int                    k{0};
 
     Locked() {
@@ -56,7 +56,7 @@ TEST_SUITE("Encoder gate") {
 
     TEST_CASE("start-up: locks after resync_count consistent readings, then accepts") {
         EncoderGate<double>    gate{cfg};
-        EncoderTracker<double> tracker{design::encoder_tracker({.natural_frequency = 500.0}, 1e-4)};
+        EncoderTracker<double> tracker{design::encoder_tracker({.bandwidth = 500.0}, 1e-4)};
         CHECK_FALSE(gate.locked());
         CHECK(gate.update(tracker, truth(0), dt) == EncoderVerdict::Jump);
         CHECK(gate.update(tracker, truth(1), dt) == EncoderVerdict::Jump); // 2 counts: inside the window at ω = 0
@@ -77,7 +77,7 @@ TEST_SUITE("Encoder gate") {
             CHECK(l.feed(truth(l.k)) == EncoderVerdict::Accepted);
             CHECK(l.tracker.position() == truth(l.k - 1));
         }
-        CHECK(l.tracker.omega() == doctest::Approx(speed).epsilon(1e-3));
+        CHECK(l.tracker.speed() == doctest::Approx(speed).epsilon(1e-3));
         CHECK(l.gate.interval() == doctest::Approx(dt));
     }
 
@@ -87,7 +87,7 @@ TEST_SUITE("Encoder gate") {
         CHECK(l.feed(truth(l.k), /*valid=*/false) == EncoderVerdict::Invalid);
         CHECK(l.feed(SplitReal<double>{0, not_a_number}) == EncoderVerdict::Invalid);
         CHECK(l.feed(SplitReal<double>{0, infinite}) == EncoderVerdict::Invalid);
-        CHECK((l.tracker.position() - before) == doctest::Approx(l.tracker.omega() * 3.0 * dt)); // only extrapolated
+        CHECK((l.tracker.position() - before) == doctest::Approx(l.tracker.speed() * 3.0 * dt)); // only extrapolated
         // The next good reading is accepted against a prediction three frames out.
         CHECK(l.feed(truth(l.k)) == EncoderVerdict::Accepted);
         CHECK(l.gate.interval() == doctest::Approx(4 * dt));
@@ -103,7 +103,7 @@ TEST_SUITE("Encoder gate") {
             CHECK(l.feed(truth(l.k)) == EncoderVerdict::Accepted);
             CHECK(l.tracker.position() == truth(l.k - 1));
         }
-        CHECK(l.tracker.omega() == doctest::Approx(speed).epsilon(1e-2)); // speed undisturbed
+        CHECK(l.tracker.speed() == doctest::Approx(speed).epsilon(1e-2)); // speed undisturbed
     }
 
     TEST_CASE("glitches that do not agree with each other never resync") {
@@ -128,14 +128,14 @@ TEST_SUITE("Encoder gate") {
 
     TEST_CASE("a persistent jump resyncs after resync_count readings, keeping the speed") {
         Locked       l;
-        const double w = l.tracker.omega();
+        const double w = l.tracker.speed();
         const double offset = 5000.0; // the encoder was re-zeroed / slipped
         CHECK(l.feed(truth(l.k) + offset) == EncoderVerdict::Jump);
         CHECK(l.feed(truth(l.k) + offset) == EncoderVerdict::Jump);
         const SplitReal<double> confirmed = truth(l.k) + offset;
         CHECK(l.feed(confirmed) == EncoderVerdict::Resync);
         CHECK(l.tracker.position() == confirmed);
-        CHECK(l.tracker.omega() == w);
+        CHECK(l.tracker.speed() == w);
         CHECK(l.feed(truth(l.k) + offset) == EncoderVerdict::Accepted);
     }
 
@@ -183,7 +183,7 @@ TEST_SUITE("Encoder gate") {
         // Regression: EncoderTracker defaulted to double while the gate defaulted to float, so
         // gate.update(tracker, ...) did not compile with both written with their defaults.
         EncoderGate<>    gate{};
-        EncoderTracker<> tracker{design::encoder_tracker({.natural_frequency = 2000.0F}, 1e-4F)};
+        EncoderTracker<> tracker{design::encoder_tracker({.bandwidth = 2000.0F}, 1e-4F)};
         static_assert(std::is_same_v<EncoderTracker<>, EncoderTracker<float>>);
         const EncoderVerdict v = gate.update(tracker, SplitReal<float>(1.0F), 1e-3F);
         CHECK(v != EncoderVerdict::Accepted); // the first reading cannot pass an unlocked gate

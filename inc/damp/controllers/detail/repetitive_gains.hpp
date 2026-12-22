@@ -20,16 +20,16 @@
 namespace damp::detail {
 
 /**
- * @brief N = round(2π/(ω₀·Ts)), the samples per period of a fundamental @p w0 [rad/s] at @p Ts [s],
+ * @brief N = round(1/(f·Ts)), the samples per period of a fundamental @p frequency [Hz] at @p Ts [s],
  *        or 0 (an invalid period) when either is not finite and positive or the ratio overflows
  */
 template<typename T>
-[[nodiscard]] constexpr size_t repetitive_period(T w0, T Ts) {
+[[nodiscard]] constexpr size_t repetitive_period(T frequency, T Ts) {
     // finite_positive refuses NaN under -ffast-math too; the cap keeps the size_t cast defined.
-    if (!damp::finite_positive(w0) || !damp::finite_positive(Ts)) {
+    if (!damp::finite_positive(frequency) || !damp::finite_positive(Ts)) {
         return 0;
     }
-    const T ratio = (T{2} * damp::numbers::pi_v<T>) / (w0 * Ts);
+    const T ratio = T{1} / (frequency * Ts);
     if (!damp::isfinite(ratio) || !(ratio < static_cast<T>(damp::numeric_limits<size_t>::max() / 2))) {
         return 0;
     }

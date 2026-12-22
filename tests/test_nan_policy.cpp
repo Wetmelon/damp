@@ -213,7 +213,7 @@ TEST_SUITE("NaN/Inf policy") {
         PIDController<float, PIDMode::PID> pid{design::PIDResult<float>{}};
         PRController<float>                pr{design::PRResult<float>{}};
         LeadLagController<float>           lead{design::LeadLagResult<float>{}};
-        ADRC                               adrc{design::adrc<2>({.wc = 10.0f, .wo = 50.0f, .b0 = 0.0f}, 1e-3f)}; // b0 = 0: refused
+        ADRC                               adrc{design::adrc<2>({.bandwidth = 10.0f, .observer_bandwidth = 50.0f, .b0 = 0.0f}, 1e-3f)}; // b0 = 0: refused
         SMCController<float>               smc{design::SMCResult<float>{}};
         STSMCController<float>             stsmc{design::STSMCResult<float>{}};
         ExtremumSeekingController<float>   esc{design::ESCResult<float>{}};

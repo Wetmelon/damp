@@ -5,8 +5,9 @@
 // (controllers/lead_lag.hpp, asks_no_margins).
 #include "plants.hpp"
 
-constexpr auto kLead = design::lead(design::LeadSpec{.phase_max = 0.8, .wc = 20.0}, kTs
+constexpr auto kLead = design::lead(design::LeadSpec{.phase_max = 0.8, .crossover = 20.0}, kTs
 #ifndef FIXED
-                                    , design::Require{.phase_margin = 45}
+                                    ,
+                                    design::Require{.phase_margin = 45}
 #endif
 );

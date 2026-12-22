@@ -31,7 +31,7 @@ struct ZeroPoleGain {
  * @return 0, which no section takes, where there is none: an ωc or a T_s that is not finite and positive, or an ωc at or above Nyquist
  */
 template<typename T>
-[[nodiscard]] constexpr T placement_frequency(T wc, T Ts) {
+[[nodiscard]] constexpr T placement_omega(T wc, T Ts) {
     if (!damp::finite_positive(wc) || !damp::finite_positive(Ts) || !(wc * Ts < damp::numbers::pi_v<T>)) {
         return T{0};
     }

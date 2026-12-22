@@ -38,9 +38,9 @@
  * // run.y[k][0] is v_C, settling near 0.4 · 12 V; run.mode[k] is the switch at each sample
  * @endcode
  *
- * By default a run records a sample at each event. A config with `.log = LogPolicy::FixedStride`
+ * By default a run records a sample at each event. Options with `.log = LogPolicy::FixedStride`
  * and an `.h_fine` also records every `h_fine` inside the intervals, for a ripple's waveform:
- * `EventSimConfig{.log = LogPolicy::FixedStride, .h_fine = 1e-7}`. Write a long run of it with
+ * `HybridSimulationOptions{.log = LogPolicy::FixedStride, .h_fine = 1e-7}`. Write a long run of it with
  * `write_npy` rather than plotting it in HTML.
  *
  * @see Exact
@@ -72,7 +72,7 @@ enum class LogPolicy : std::uint8_t {
  * @brief Sets what a piecewise-LTI run records and how many events it takes at most.
  */
 template<typename T = double>
-struct EventSimConfig {
+struct HybridSimulationOptions {
     LogPolicy   log = LogPolicy::EventsOnly; ///< Sampling density
     T           h_fine = T{0};               ///< [s] The spacing of the samples inside an interval, with FixedStride; > 0
     std::size_t max_events = 1'000'000;      ///< Stop (success false) after this many events
@@ -186,25 +186,25 @@ template<size_t NX, size_t NU, size_t NY, typename T>
     const ColVec<NU, T>&                   u,
     T                                      t,
     T                                      t_next,
-    const EventSimConfig<T>&               config
+    const HybridSimulationOptions<T>&      options
 ) {
     const Exact<NX, T> exact{};
-    if (config.log != LogPolicy::FixedStride || !damp::finite_positive(config.h_fine)) {
+    if (options.log != LogPolicy::FixedStride || !damp::finite_positive(options.h_fine)) {
         x = exact_step(exact, sys.A, sys.B, x, u, t_next - t);
         return true;
     }
     // Fine samples at t + k·h_fine (no running-sum drift). Full fine steps
     // share one CachedZoh; a shorter final remainder uses Exact.
-    const auto zoh = CachedZoh<NX, NU, T>::from(sys.A, sys.B, config.h_fine);
+    const auto zoh = CachedZoh<NX, NU, T>::from(sys.A, sys.B, options.h_fine);
     if (!zoh.success) {
         return false; // the exponential failed (e^{A h} past the range of T): the maps would hold the state
     }
-    const std::size_t n_fine = step_count(t, t_next, config.h_fine);
+    const std::size_t n_fine = step_count(t, t_next, options.h_fine);
     T                 t_cursor = t;
     for (std::size_t k = 1; k <= n_fine; ++k) {
-        const T t_k = grid_time(t, t_next, config.h_fine, k, n_fine);
+        const T t_k = grid_time(t, t_next, options.h_fine, k, n_fine);
         const T h = t_k - t_cursor;
-        x = (k < n_fine || h == config.h_fine) ? zoh.step(x, u) : exact_step(exact, sys.A, sys.B, x, u, h);
+        x = (k < n_fine || h == options.h_fine) ? zoh.step(x, u) : exact_step(exact, sys.A, sys.B, x, u, h);
         t_cursor = t_k;
         if (k < n_fine) {
             push_sample(tr, t_cursor, x, output_of(sys, x, u), u, mode);
@@ -256,7 +256,7 @@ void record_after_event(
  * @param t_span    {t0, tf}
  * @param schedule  Next event time
  * @param on_event  Mode/input/state update at events
- * @param config    Logging and limits
+ * @param options   Logging and limits
  */
 template<
     size_t NModes,
@@ -274,7 +274,7 @@ HybridSimulationResult<NX, NU, NY, T> simulate_piecewise_lti(
     const damp::pair<T, T>&                    t_span,
     Schedule&&                                 schedule,
     OnEvent&&                                  on_event,
-    EventSimConfig<T>                          config = {}
+    HybridSimulationOptions<T>                 options = {}
 ) {
     HybridSimulationResult<NX, NU, NY, T> tr{};
     if (!detail::piecewise_run_valid(plant, mode0, t_span)) {
@@ -294,7 +294,7 @@ HybridSimulationResult<NX, NU, NY, T> simulate_piecewise_lti(
 
     std::size_t events = 0;
     while (t < tf) {
-        if (events >= config.max_events) {
+        if (events >= options.max_events) {
             tr.success = false;
             break;
         }
@@ -310,7 +310,7 @@ HybridSimulationResult<NX, NU, NY, T> simulate_piecewise_lti(
             break;
         }
 
-        if (!detail::advance_interval(tr, plant.modes[mode], mode, x, u, t, t_next, config)) {
+        if (!detail::advance_interval(tr, plant.modes[mode], mode, x, u, t, t_next, options)) {
             tr.success = false;
             break;
         }

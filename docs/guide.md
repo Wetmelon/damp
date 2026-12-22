@@ -220,7 +220,7 @@ Where there is nothing to hold, `back_calculate()` only sets the input that the 
 | Runtime | `gains()` |
 | --- | --- |
 | PID | The continuous `design::PIDGains` (`Kp`, `Ki`, `Kd`, `Tf`, `b`, `c`, `tracking_time`) |
-| `PRController` | `design::PRGains`, which carries the `tracking_time` too. `set_frequency()` sets ω₀ alone |
+| `PRController` | `design::PRGains`, which carries the `tracking_time` too. `set_frequency()` sets the resonant frequency alone, in Hz |
 | `LeadLagController` | A `design::LeadLagGains` per section |
 | `SMCController`, `STSMCController` | `design::SMCGains`, `design::STSMCGains` |
 | `RepetitiveController` | `design::RepetitiveGains`. `set_frequency()` moves its period to a fundamental that drifts, within its buffer: name one with room, `design::repetitive<MaxPeriod>(spec, Ts)`, to follow a frequency that drops |
@@ -278,7 +278,7 @@ Each field of `limits()` comes from an option, and is in the units of what it bo
 | `demand` | `DemandLimit`, `DemandLimits` | What an LQ gain's outer terms ask of one state |
 | `disturbance` | `DisturbanceLimits` | The estimate `d̂`, in `d`'s units |
 | `output`, `state` | `OutputLimits`, `StateLimits` | The outputs and the states listed |
-| `operating_point` | `OperatingPointLimits` | An extremum seeker's `û` |
+| `optimum` | `OptimumLimits` | An extremum seeker's estimate `û` of its optimum |
 
 Two blocks that are not laws take limits the same way. `design::relay_test` takes an `ActuatorLimits`, which `RelayAutotuner` reads and sets. `design::pll` takes a `FrequencyLimits`, the band in Hz of the frequency it tracks, half the nominal frequency on either side when left out.
 

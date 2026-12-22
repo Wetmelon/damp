@@ -377,8 +377,8 @@ namespace {
 constexpr double kFar = 4096.0;
 constexpr double kFarU = 512.0;
 constexpr auto   kFarLimits = design::ActuatorLimits{.lower = {kFarU - 1.0}, .upper = {kFarU + 1.0}};
-constexpr auto   kPiFar = design::pid(kLag, kTs, design::LoopShape{.wc = 3.0}, design::AntiWindup{.tracking_time = 0.3}, design::OperatingPoint{.x = {kFar}, .u = {kFarU}, .y = {kFar}});
-constexpr auto   kPiNear = design::pid(kLag, kTs, design::LoopShape{.wc = 3.0}, design::AntiWindup{.tracking_time = 0.3});
+constexpr auto   kPiFar = design::pid(kLag, kTs, design::LoopShape{.crossover = 3.0}, design::AntiWindup{.tracking_time = 0.3}, design::OperatingPoint{.x = {kFar}, .u = {kFarU}, .y = {kFar}});
+constexpr auto   kPiNear = design::pid(kLag, kTs, design::LoopShape{.crossover = 3.0}, design::AntiWindup{.tracking_time = 0.3});
 constexpr auto   kLqiFar = design::state_feedback(kCart, kTs, design::LQRCost{.Q = diag(4.0, 1.0), .R = 1.0}, design::IntegralAction{.Q = 2.0}, design::OperatingPoint{.x = {kFar, 0.0}, .u = {kFarU}, .y = {kFar}});
 
 constexpr auto kPiAbout = design::series(kPiFar, kHalf, kFarLimits); // a gain of 0.5: at the point the plant gets u_op all the same

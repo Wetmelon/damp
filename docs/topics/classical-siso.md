@@ -17,7 +17,7 @@ A PID starts from a model and a rule. The model is what a test gives you, and th
 | --- | --- |
 | A step test: an `FOPDT`, which [`design::fit_fopdt`](design.fit_fopdt.html) fits to the log | `SIMC{}`, tight control at a closed-loop time constant τc of the loop's dead time, `SIMC{.tau_c}` with a larger τc, slower and more robust, or `AMIGO` with nothing to choose |
 | A relay test: an `Ultimate`, from [`design::relay_test`](design.relay_test.html) | `LoopShape{.phase_margin}`, or `AMIGO` when the test also gave the static gain |
-| The plant, as a `StateSpace` or a `TransferFunction` | `LoopShape{.wc, .phase_margin}`, where the design certifies the loop as it runs |
+| The plant, as a `StateSpace` or a `TransferFunction` | `LoopShape{.crossover, .phase_margin}`, where the design certifies the loop as it runs |
 
 A `constexpr` design deploys as `static constinit Law<kRes, float> law;`, and the interrupt ticks `u = law.step(r, y)`. A design made at start-up, from a test the target ran, deploys as a `PIDController`, as in the example below. The folder [examples/control/pid](examples/control/pid/) runs one through a SIL, and its [derivation](examples/control/pid/pid_derivation.md) says where the bands it checks come from.
 

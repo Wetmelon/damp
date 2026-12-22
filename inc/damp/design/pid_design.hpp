@@ -195,7 +195,7 @@ struct AMIGO {
  *
  * The fit is on the loop the firmware runs: the plant sampled at `Ts` by a zero-order hold, with the
  * states of an `InputDelay`, closed with the law as its tick computes it, the filter of a
- * `DerivativeFilter` in it. So `.wc` and `.phase_margin` come out as asked at any `Ts`. A crossover
+ * `DerivativeFilter` in it. So `.crossover` and `.phase_margin` come out as asked at any `Ts`. A crossover
  * so near the Nyquist frequency that the hold and the delay leave no margin to give is refused with
  * `not_placeable`, and one at or above 0.99 of it with `invalid_parameter`. The closed loop is then
  * certified: every pole that the plant's output shows must be inside the unit circle, and a mode it
@@ -204,19 +204,19 @@ struct AMIGO {
  * With `SetpointWeights` other than 1, the crossover is raised so that the reference response keeps
  * the bandwidth of the 1-DOF design. A PID has @f$T_i = 4 T_d@f$.
  *
- * On a relay test's `Ultimate`, measured through the hold, the crossover is the ultimate frequency. Leave `.wc` at 0: another
+ * On a relay test's `Ultimate`, measured through the hold, the crossover is the ultimate frequency. Leave `.crossover` at 0: another
  * value is refused with `invalid_parameter`. The design moves the measured point onto the unit circle
  * at the phase margin, and the setpoint weights do not move the crossover. The loop is not certified,
  * because one point is all of the plant the design has. Use a PD or a PID there: a PI cannot add the
  * lead the point needs, and a P is K_u itself, on the stability boundary.
  *
  * @note Compare with MATLAB®'s pidtune(sys, type, wc, pidtuneOptions('PhaseMargin', pm)).
- * @tparam T Scalar type of wc (converted to the model's scalar type)
+ * @tparam T Scalar type of crossover (converted to the model's scalar type)
  */
 template<typename T = double>
 struct LoopShape {
     using option_kind = kind::Rule;               ///< A rule: the argument after the model and Ts, never a trailing option
-    T                        wc{};                ///< Crossover frequency ωc [rad/s], > 0; leave it at 0 (default) on an Ultimate, whose crossover is its ultimate frequency
+    T                        crossover{};         ///< Crossover ωc [rad/s], > 0; leave it at 0 (default) on an Ultimate, whose crossover is its ultimate frequency
     damp::type_identity_t<T> phase_margin{T{60}}; ///< Phase margin at the crossover [deg], in (0, 180); default 60
     PIDMode                  mode{PIDMode::PID};  ///< Controller mode: P, PI, PD, or PID (default)
 };
@@ -712,7 +712,7 @@ consteval bool pid_options_fit() {
 template<typename T, typename U>
 [[nodiscard]] constexpr LoopSpec<T> loop_spec_of(const LoopShape<U>& rule, const PIDOptions<T>& o) {
     return LoopSpec<T>{
-        .wc = static_cast<T>(rule.wc),
+        .crossover = static_cast<T>(rule.crossover),
         .phase_margin_deg = static_cast<T>(rule.phase_margin),
         .mode = rule.mode,
         .Tf = o.Tf,
@@ -1201,7 +1201,7 @@ pid(const FOPDT<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, const 
  * @brief Tunes a PID from a relay test's ultimate point by `LoopShape` or `AMIGO`, deployed at Ts.
  *
  * `LoopShape` moves the measured point @f$P(j\omega_u) = -1/K_u@f$ onto the unit circle at
- * @f$-180^\circ + \text{PM}@f$ with a PD or a PID. The crossover is the ultimate frequency, so `.wc`
+ * @f$-180^\circ + \text{PM}@f$ with a PD or a PID. The crossover is the ultimate frequency, so `.crossover`
  * stays 0. The loop is not certified, because one point is all of the plant the design has. `AMIGO`
  * recovers the FOPDT with that ultimate point and the static gain `.K` (> 0), then applies its PI
  * rule.
@@ -1226,7 +1226,7 @@ pid(const FOPDT<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, const 
  *
  * @par Errors
  * - `invalid_parameter`: an `Ultimate` whose `Ku` or `Tu` is not finite and positive, a nonzero
- *   `LoopShape` `.wc` on it, or `AMIGO` on one without `K` or with `K * Ku ≤ 1`.
+ *   `LoopShape` `.crossover` on it, or `AMIGO` on one without `K` or with `K * Ku ≤ 1`.
  * - `not_placeable`: a PI under `LoopShape` at an `Ultimate`, as it cannot add the phase lead the point
  *   needs.
  * - `not_stabilizable`: a P under `LoopShape` at an `Ultimate`. It is K_u itself, which puts the loop
@@ -1277,9 +1277,9 @@ pid(const Ultimate<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, con
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kLoop = design::pid(plant, kTs, design::LoopShape{.wc = 200.0});        // certified closed loop
+ * constexpr auto kLoop = design::pid(plant, kTs, design::LoopShape{.crossover = 200.0});        // certified closed loop
  * // the loop's delay
- * constexpr auto kPwm = design::pid(plant, kTs, design::LoopShape{.wc = 200.0}, design::InputDelay{kTs});
+ * constexpr auto kPwm = design::pid(plant, kTs, design::LoopShape{.crossover = 200.0}, design::InputDelay{kTs});
  * constexpr auto kPair = design::pid(plant, kTs, design::PolePlacement{.omega = 200.0}); // 1st- or 2nd-order plant
  * constexpr auto kZ = design::pid(plant, kTs, design::Poles{-200.0, -200.0});            // 1st-order plant, exact at Ts
  * @endcode
@@ -1296,11 +1296,11 @@ pid(const Ultimate<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, con
  * - `not_at_rest`: a linearization at a point where its model is not at rest.
  * - `output_offset`: a linearization about no operating point whose output at the origin is not 0.
  * - `invalid_parameter`: under `PolePlacement` or `Poles`, a plant with a finite zero, with `D` not 0,
- *   or with no path from u to y. Also a rule's number outside its domain: a `LoopShape` `wc ≤ 0` or a
- *   phase margin outside (0°, 180°), a `LoopShape` `wc` above 0.99 of the Nyquist frequency, a
+ *   or with no path from u to y. Also a rule's number outside its domain: a `LoopShape` `crossover ≤ 0` or a
+ *   phase margin outside (0°, 180°), a `LoopShape` `crossover` above 0.99 of the Nyquist frequency, a
  *   `PolePlacement` `omega ≤ 0`, `zeta ≤ 0`, or a pair that oscillates at or above it, or a `Poles` pole
  *   with Re(s) ≥ 0 or a complex one without its conjugate.
- * - `singular`: under `LoopShape`, the plant's response at `wc` does not exist or is 0. Under `Poles`,
+ * - `singular`: under `LoopShape`, the plant's response at `crossover` does not exist or is 0. Under `Poles`,
  *   the sampled plant's gain is 0.
  * - `not_placeable`: `LoopShape` cannot reach the crossover with gains of one sign, or `PolePlacement`
  *   needs `Kp ≤ 0` or `Kd < 0` (the plant is already faster or more damped than the poles you ask for,
@@ -1367,7 +1367,7 @@ pid(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const R
  * constexpr auto kInner = design::close_loop(
  *     motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
  *
- * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
+ * constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.crossover = 200.0, .mode = PIDMode::PI});
  * @endcode
  *
  * @param plant Discrete plant with one input and one output: a StateSpace with its Ts, or a ClosedLoopModel.
@@ -1378,7 +1378,7 @@ pid(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const R
  * @par Errors
  * - `invalid_sample_time`: the plant is continuous, and needs the overload that takes `Ts`.
  * - `non_finite_model`: an entry of the plant is not finite.
- * - `invalid_parameter`: a `LoopShape` `wc` above 0.99 of the Nyquist frequency π/Ts.
+ * - `invalid_parameter`: a `LoopShape` `crossover` above 0.99 of the Nyquist frequency π/Ts.
  * - `not_stabilizable`: the loop `LoopShape` fits is not stable on the modes the plant's output shows,
  *   or a mode the output does not show grows. A hidden mode that only integrates is not refused, such
  *   as a motor's angle behind a closed current loop whose outer law reads the speed.
@@ -1583,7 +1583,7 @@ template<typename T = double>
  * constexpr double zeta = design::damping_ratio_from_overshoot_percent(10.0); // 0.59
  * constexpr double pm = design::phase_margin_from_damping_ratio(zeta);        // 58.6 degrees
  * // plant: a continuous SISO StateSpace, its loop crossing at 40 rad/s with that margin
- * constexpr auto kPid = design::pid(plant, kTs, design::LoopShape{.wc = 40.0, .phase_margin = pm});
+ * constexpr auto kPid = design::pid(plant, kTs, design::LoopShape{.crossover = 40.0, .phase_margin = pm});
  * @endcode
  *
  * @param zeta Damping ratio ζ, finite and positive.

@@ -101,7 +101,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `ActuatorLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `ActuatorRateLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |  | ✓ | ✓ |
 | `DisturbanceLimits` |  |  |  |  |  |  | ✓ |  |  |  |
-| `OperatingPointLimits` |  |  |  |  |  |  |  | ✓ |  |  |
+| `OptimumLimits` |  |  |  |  |  |  |  | ✓ |  |  |
 | `MeasuredDisturbance` |  |  |  |  |  |  | ✓ |  |  |  |
 | `InputDelay` | ✓ |  | ✓ |  |  |  | ✓ |  |  |  |
 | `OutputDelay` |  |  |  |  |  |  | ✓ |  |  |  |

@@ -21,7 +21,7 @@
  * @code
  * using namespace damp;
  * constexpr double kTs = 1e-3;
- * constexpr auto kRes = design::eso<2>({.wo = 40.0, .b0 = 20.0}, kTs); // ω_o, b₀, then T_s
+ * constexpr auto kRes = design::eso<2>({.bandwidth = 40.0, .b0 = 20.0}, kTs); // ω_o, b₀, then T_s
  * static constinit ESO obs{kRes.as<float>()};
  *
  * // The ISR, with the reading and the input applied over the period before it
@@ -56,17 +56,17 @@ namespace design {
  * @struct ESOGains
  * @brief Tunes an extended-state observer by its bandwidth ωo and the plant's gain b₀.
  *
- * It is the input of `design::eso`, as in `design::eso<2>({.wo = 40.0, .b0 = 20.0}, Ts)`, and the
+ * It is the input of `design::eso`, as in `design::eso<2>({.bandwidth = 40.0, .b0 = 20.0}, Ts)`, and the
  * observer half of the gains `design::adrc` takes (ADRCGains), whose observer has the same poles. On a plant,
- * `design::eso(plant, Ts, ESOGains{.wo = 40.0})`, the order and a `b0` left at 0 are the plant's.
+ * `design::eso(plant, Ts, ESOGains{.bandwidth = 40.0})`, the order and a `b0` left at 0 are the plant's.
  *
- * @tparam T Scalar type (deduced from wo when the type is named)
+ * @tparam T Scalar type (deduced from bandwidth when the type is named)
  */
 template<typename T = double>
 struct ESOGains {
     using option_kind = kind::ESOGains; ///< The spec of design::eso on a plant, the argument after the plant and Ts, never an option
 
-    T wo{}; ///< Observer bandwidth ωo [rad/s], > 0: every observer pole is at −ωo
+    T bandwidth{}; ///< Observer bandwidth ωo [rad/s], > 0: every observer pole is at −ωo
 
     /**
      * @brief Plant high-frequency gain b₀ in y⁽ⁿ⁾ = f + b₀u, finite (< 0 for a reverse-acting plant; 0 for a
@@ -89,8 +89,8 @@ template<size_t NX, typename T = double>
 struct [[nodiscard]] ESOResult {
     static_assert(NX == 1 || NX == 2, "ESO supports 1st- and 2nd-order plants only");
 
-    T wo{}; ///< Observer bandwidth ωo [rad/s], placing all continuous poles at −ωo
-    T b0{}; ///< Plant high-frequency gain b₀ in y⁽ⁿ⁾ = f + b₀u
+    T bandwidth{}; ///< Observer bandwidth ωo [rad/s], placing all continuous poles at −ωo
+    T b0{};        ///< Plant high-frequency gain b₀ in y⁽ⁿ⁾ = f + b₀u
 
     ColVec<NX + 1, T> beta{}; ///< Continuous ESO gains β placing poles at −ωo (for analysis)
 
@@ -133,7 +133,7 @@ struct [[nodiscard]] ESOResult {
 namespace detail {
 
 /**
- * @brief Fill the discrete ESO of @p r (Φ, Γ, L) from its b0, wo, and Ts > 0: the ZOH model of
+ * @brief Fill the discrete ESO of @p r (Φ, Γ, L) from its b0, bandwidth, and Ts > 0: the ZOH model of
  *        the chain of integrators and the current-estimator gain with every pole at e^{−ω_o T_s}.
  *
  * Refuses (invalid_parameter) an ω_o T_s below eps of T, where λ is within an ulp of 1 and L ≈ 0
@@ -159,7 +159,7 @@ constexpr void discrete_eso(ESOResult<NX, T>& r) {
     const auto& d = *d_opt;
 
     const T h = r.Ts;
-    const T wo_h = r.wo * h;
+    const T wo_h = r.bandwidth * h;
     // Decided on ω_o T_s itself: under -ffast-math GCC 15 folds 1 − e^{−x} > 0 into x > 0, so a
     // test on m would pass while m rounds to 0.
     if (!(wo_h >= eps<T>())) {
@@ -329,7 +329,7 @@ template<typename P, typename Gains>
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kRes = design::eso<2>({.wo = 40.0, .b0 = 20.0}, kTs); // the gains, then Ts
+ * constexpr auto kRes = design::eso<2>({.bandwidth = 40.0, .b0 = 20.0}, kTs); // the gains, then Ts
  * static constinit ESO obs{kRes.as<float>()};
  *
  * // The ISR, with the reading and the input applied over the period before it
@@ -347,8 +347,8 @@ template<typename P, typename Gains>
  *
  * @par Errors
  * - `invalid_sample_time`: Ts is not finite and positive. This is checked first.
- * - `invalid_parameter`: the bandwidth `wo` is not finite and positive; `b0` is not finite; the product
- *   `wo * Ts` is below the machine epsilon of T, where the observer would never correct; or a gain does
+ * - `invalid_parameter`: `bandwidth` is not finite and positive; `b0` is not finite; the product
+ *   `bandwidth * Ts` is below the machine epsilon of T, where the observer would never correct; or a gain does
  *   not fit in T.
  *
  * @par Algorithm
@@ -390,7 +390,7 @@ constexpr ESOResult<NX, T> eso(const ESOGains<T>& gains, T Ts, const Opts&... op
     if (!damp::finite_positive(Ts)) {
         return detail::refused<ESOResult<NX, T>>(DesignStatus::invalid_sample_time);
     }
-    const T    wo = gains.wo;
+    const T    wo = gains.bandwidth;
     const T    b0 = gains.b0;
     const bool ok = damp::finite_positive(wo) && damp::isfinite(b0);
     if (!ok) {
@@ -413,7 +413,7 @@ constexpr ESOResult<NX, T> eso(const ESOGains<T>& gains, T Ts, const Opts&... op
     }
 
     ESOResult<NX, T> out{
-        .wo = wo,
+        .bandwidth = wo,
         .b0 = b0,
         .beta = beta,
         .success = true,
@@ -448,7 +448,7 @@ constexpr auto eso(const ESOGains<T>& gains, const Opts&... opts) {
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kMotor = TransferFunction{.num = {20.0}, .den = {0.05, 1.0, 0.0}}; // 20/(s(0.05s + 1)): n = 2, b₀ = 400
- * constexpr auto res = design::eso(kMotor, kTs, design::ESOGains{.wo = 40.0});
+ * constexpr auto res = design::eso(kMotor, kTs, design::ESOGains{.bandwidth = 40.0});
  * static constinit ESO obs{res.as<float>()};
  * @endcode
  *
@@ -478,7 +478,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
         (static_cast<void>(opts), ...);
         return Result{}; // the message says why: nothing further
     } else {
-        ESOGains<T> g{.wo = static_cast<T>(gains.wo), .b0 = static_cast<T>(gains.b0)};
+        ESOGains<T> g{.bandwidth = static_cast<T>(gains.bandwidth), .b0 = static_cast<T>(gains.b0)};
         if (const DesignStatus st = detail::chain_gains(plant, Ts, g); st != DesignStatus::ok) {
             detail::eso_options::check<Opts...>();
             return detail::refused<Result>(st);
@@ -545,7 +545,7 @@ struct ESOStore {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kRes = design::eso<2>({.wo = 40.0, .b0 = 20.0}, kTs);
+ * constexpr auto kRes = design::eso<2>({.bandwidth = 40.0, .b0 = 20.0}, kTs);
  * static constinit ESO obs{kRes.as<float>()}; // a failed design does not compile
  *
  * // Each tick, with the reading y and the input u_previous applied over the period before it

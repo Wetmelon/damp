@@ -21,7 +21,7 @@
  * constexpr double kTs = 1e-3;
  * constexpr auto   kMotor = TransferFunction{.num = {50.0}, .den = {1.0, 5.0, 0.0}}; // 50/(s(s + 5))
  * constexpr auto   kLoop = design::lead_lag(
- *     kMotor, kTs, design::LeadLagSpec{.phase_max = 0.8, .wc = 20.0, .dc_gain_boost = 10.0},
+ *     kMotor, kTs, design::LeadLagSpec{.phase_max = 0.8, .crossover = 20.0, .dc_gain_boost = 10.0},
  *     design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
  *
  * static constinit Law<kLoop, float> loop; // the lead, then the lag; each tick: u = loop.step(r, y);
@@ -117,7 +117,7 @@ template<typename T = double>
 struct LeadSpec {
     using option_kind = kind::LeadSpec; ///< The spec of design::lead, the argument after the plant (and Ts), never an option
     T phase_max{};                      ///< Maximum phase boost φmax [rad], in (0, π/2)
-    T wc{};                             ///< Target crossover frequency ωc where peak phase boost occurs [rad/s], > 0
+    T crossover{};                      ///< Target crossover ωc where peak phase boost occurs [rad/s], > 0
 };
 
 /**
@@ -130,7 +130,7 @@ struct LeadSpec {
 template<typename T = double>
 struct LagSpec {
     using option_kind = kind::LagSpec; ///< The spec of design::lag, the argument after the plant (and Ts), never an option
-    T wc{};                            ///< Target crossover frequency ωc to stay below [rad/s], > 0
+    T crossover{};                     ///< Target crossover ωc to stay below [rad/s], > 0
     T dc_gain_boost{};                 ///< DC gain boost factor, > 1 (e.g., 10 for +20 dB)
     T margin_factor{T{10}};            ///< Ratio ωc/z, how far the lag zero sits below the crossover, > 0 (default 10); a larger one lags less at ωc
 };
@@ -145,7 +145,7 @@ template<typename T = double>
 struct LeadLagSpec {
     using option_kind = kind::LeadLagSpec; ///< The spec of design::lead_lag, the argument after the plant (and Ts), never an option
     T phase_max{};                         ///< Lead section's maximum phase boost φmax [rad], in (0, π/2)
-    T wc{};                                ///< Target crossover frequency ωc [rad/s], > 0
+    T crossover{};                         ///< Target crossover ωc [rad/s], > 0
     T dc_gain_boost{};                     ///< Lag section's DC gain boost factor, > 1
     T margin_factor{T{10}};                ///< Ratio ωc/z, how far the lag zero sits below the crossover, > 0 (default 10)
 };
@@ -377,7 +377,7 @@ template<size_t NX, typename T, size_t NW, size_t NV>
  *
  * Fitted and certified on one model, the loop the firmware runs (filtered_model): the plant held over
  * T_s, or a discrete one as it is, with the states of an InputDelay and of a MeasurementFilter. The
- * sections are placed at the ω' that Tustin maps onto ωc (placement_frequency), so the law's response
+ * sections are placed at the ω' that Tustin maps onto ωc (placement_omega), so the law's response
  * at z = e^{jωc T_s} is theirs at jω', and the gain makes its product with the model's response there 1.
  * The gain takes the sign of the model's low-frequency gain first and the other only where it alone
  * holds the loop, closed with the law's tick (held_command_certificate, LeadLagResult::to_state_space).
@@ -397,7 +397,7 @@ lead_lag_on_plant(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, Domain domai
         return refused<Result>(model.status);
     }
     const T                          law_Ts = model.law.Ts;
-    const T                          w = placement_frequency(wc, law_Ts); // 0 for an ωc at or above Nyquist, which no section takes
+    const T                          w = placement_omega(wc, law_Ts); // 0 for an ωc at or above Nyquist, which no section takes
     damp::array<ZeroPoleGain<T>, NS> sections = place(w);
     for (size_t i = 0; i < NS; ++i) {
         if (!sections[i].ok) {
@@ -474,7 +474,7 @@ template<typename Specs, size_t NS, Domain D, typename P, typename T, typename S
         return Result{}; // the message says why: nothing further
     } else {
         check_siso_options<lead_lag_options, Opts...>();
-        const T    wc = static_cast<T>(spec.wc);
+        const T    wc = static_cast<T>(spec.crossover);
         const auto place = [&spec](T w) { return sections_of<T>(spec, w); };
         if constexpr (PlantModel<P>) {
             if (const DesignStatus st = model_status(plant); st != DesignStatus::ok) {
@@ -519,10 +519,10 @@ template<typename Specs, size_t NS, Domain D, typename P, typename T, typename S
  * constexpr double kTs = 1e-3;
  * // A motor's angle from its voltage, 50/(s(s + 5)): −166° at 20 rad/s, and the lead adds 46°
  * constexpr auto kMotor = TransferFunction{.num = {50.0}, .den = {1.0, 5.0, 0.0}};
- * constexpr auto kLead = design::lead(kMotor, kTs, design::LeadSpec{.phase_max = 0.8, .wc = 20.0},
+ * constexpr auto kLead = design::lead(kMotor, kTs, design::LeadSpec{.phase_max = 0.8, .crossover = 20.0},
  *                                     design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
  * static constinit Law<kLead, float> lead; // each tick: u = lead.step(r, y);
- * // Without the plant, a section of unit gain at ωc: design::lead({.phase_max = 0.8, .wc = 20.0}, kTs)
+ * // Without the plant, a section of unit gain at ωc: design::lead({.phase_max = 0.8, .crossover = 20.0}, kTs)
  * @endcode
  *
  * @param spec Desired phase boost φmax and target crossover frequency ωc.
@@ -577,7 +577,7 @@ template<typename Specs, size_t NS, Domain D, typename P, typename T, typename S
 template<typename T = double, typename... Opts>
     requires(!detail::design_option<T>)
 [[nodiscard]] constexpr detail::lead_lag_result_t<T, 1, Opts...> lead(const LeadSpec<T>& spec, T Ts, const Opts&... opts) {
-    return detail::lead_lag_deployed<T, 1>(detail::sections_of<T>(spec, detail::placement_frequency(spec.wc, Ts)), Ts, opts...);
+    return detail::lead_lag_deployed<T, 1>(detail::sections_of<T>(spec, detail::placement_omega(spec.crossover, Ts)), Ts, opts...);
 }
 
 /** @brief Refuses a call without `Ts`. */
@@ -600,7 +600,7 @@ constexpr auto lead(const LeadSpec<T>& spec, const Opts&... opts) {
  * not show growing.
  *
  * @code
- * constexpr auto kLoop = design::lead(discrete_plant, design::LeadSpec{.phase_max = 0.6, .wc = 200.0});
+ * constexpr auto kLoop = design::lead(discrete_plant, design::LeadSpec{.phase_max = 0.6, .crossover = 200.0});
  * @endcode
  *
  * @param plant Discrete SISO plant, a `StateSpace` with its `Ts`, which is the law's.
@@ -640,7 +640,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * @code
  * constexpr double kTs = 1e-4;
  * constexpr auto kLoop = design::lead(
- *     plant, kTs, design::LeadSpec{.phase_max = 0.6, .wc = 200.0},
+ *     plant, kTs, design::LeadSpec{.phase_max = 0.6, .crossover = 200.0},
  *     design::InputDelay{kTs});
  * @endcode
  *
@@ -688,7 +688,7 @@ lead(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> T
  * constexpr double kTs = 1e-3;
  * // A first-order plant, 2/(0.5s + 1): ten times its DC gain, crossing at 20 rad/s
  * constexpr auto kPlant = TransferFunction{.num = {2.0}, .den = {0.5, 1.0}};
- * constexpr auto kLag = design::lag(kPlant, kTs, design::LagSpec{.wc = 20.0, .dc_gain_boost = 10.0},
+ * constexpr auto kLag = design::lag(kPlant, kTs, design::LagSpec{.crossover = 20.0, .dc_gain_boost = 10.0},
  *                                   design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
  * static constinit Law<kLag, float> lag; // each tick: u = lag.step(r, y);
  * @endcode
@@ -742,7 +742,7 @@ lead(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> T
 template<typename T = double, typename... Opts>
     requires(!detail::design_option<T>)
 [[nodiscard]] constexpr detail::lead_lag_result_t<T, 1, Opts...> lag(const LagSpec<T>& spec, T Ts, const Opts&... opts) {
-    return detail::lead_lag_deployed<T, 1>(detail::sections_of<T>(spec, detail::placement_frequency(spec.wc, Ts)), Ts, opts...);
+    return detail::lead_lag_deployed<T, 1>(detail::sections_of<T>(spec, detail::placement_omega(spec.crossover, Ts)), Ts, opts...);
 }
 
 /** @brief Refuses a call without `Ts`. */
@@ -765,7 +765,7 @@ constexpr auto lag(const LagSpec<T>& spec, const Opts&... opts) {
  * not show growing.
  *
  * @code
- * constexpr auto kLoop = design::lag(discrete_plant, design::LagSpec{.wc = 200.0, .dc_gain_boost = 10.0});
+ * constexpr auto kLoop = design::lag(discrete_plant, design::LagSpec{.crossover = 200.0, .dc_gain_boost = 10.0});
  * @endcode
  *
  * @param plant Discrete SISO plant, a `StateSpace` with its `Ts`, which is the law's.
@@ -805,7 +805,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * @code
  * constexpr double kTs = 1e-4;
  * constexpr auto kLoop = design::lag(
- *     plant, kTs, design::LagSpec{.wc = 200.0, .dc_gain_boost = 10.0},
+ *     plant, kTs, design::LagSpec{.crossover = 200.0, .dc_gain_boost = 10.0},
  *     design::InputDelay{kTs});
  * @endcode
  *
@@ -864,12 +864,12 @@ lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts
  * // A motor's angle from its voltage, 50/(s(s + 5)): the lead's phase at 20 rad/s, the lag's gain below it
  * constexpr auto kMotor = TransferFunction{.num = {50.0}, .den = {1.0, 5.0, 0.0}};
  * constexpr auto kLoop = design::lead_lag(
- *     kMotor, kTs, design::LeadLagSpec{.phase_max = 0.8, .wc = 20.0, .dc_gain_boost = 10.0},
+ *     kMotor, kTs, design::LeadLagSpec{.phase_max = 0.8, .crossover = 20.0, .dc_gain_boost = 10.0},
  *     design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
  *
  * static constinit Law<kLoop, float> loop; // each tick: u = loop.step(r, y);
  * // Without the plant, the lead's gain at ωc is 1:
- * // design::lead_lag({.phase_max = 0.8, .wc = 20.0, .dc_gain_boost = 10.0}, kTs)
+ * // design::lead_lag({.phase_max = 0.8, .crossover = 20.0, .dc_gain_boost = 10.0}, kTs)
  * @endcode
  *
  * @param spec Lead phase boost φmax, crossover frequency ωc, lag DC gain boost, and margin factor.
@@ -938,7 +938,7 @@ lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts
 template<typename T = double, typename... Opts>
     requires(!detail::design_option<T>)
 [[nodiscard]] constexpr detail::lead_lag_result_t<T, 2, Opts...> lead_lag(const LeadLagSpec<T>& spec, T Ts, const Opts&... opts) {
-    return detail::lead_lag_deployed<T, 2>(detail::sections_of<T>(spec, detail::placement_frequency(spec.wc, Ts)), Ts, opts...);
+    return detail::lead_lag_deployed<T, 2>(detail::sections_of<T>(spec, detail::placement_omega(spec.crossover, Ts)), Ts, opts...);
 }
 
 /** @brief Refuses a call without `Ts`. */
@@ -962,7 +962,7 @@ constexpr auto lead_lag(const LeadLagSpec<T>& spec, const Opts&... opts) {
  *
  * @code
  * constexpr auto kLoop = design::lead_lag(
- *     discrete_plant, design::LeadLagSpec{.phase_max = 0.6, .wc = 200.0, .dc_gain_boost = 10.0});
+ *     discrete_plant, design::LeadLagSpec{.phase_max = 0.6, .crossover = 200.0, .dc_gain_boost = 10.0});
  * @endcode
  *
  * @param plant Discrete SISO plant, a `StateSpace` with its `Ts`, which is the law's.
@@ -1002,7 +1002,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * @code
  * constexpr double kTs = 1e-4;
  * constexpr auto kLoop = design::lead_lag(
- *     plant, kTs, design::LeadLagSpec{.phase_max = 0.6, .wc = 200.0, .dc_gain_boost = 10.0},
+ *     plant, kTs, design::LeadLagSpec{.phase_max = 0.6, .crossover = 200.0, .dc_gain_boost = 10.0},
  *     design::InputDelay{kTs});
  * @endcode
  *
@@ -1083,7 +1083,7 @@ constexpr auto lead_lag(const LeadLagGains<T>& gains, const Opts&... opts) {
  *
  * @code
  * constexpr double kTs = 1e-3;
- * static constinit LeadLagController ll{design::lead({.phase_max = 0.8, .wc = 100.0}, kTs).as<float>()};
+ * static constinit LeadLagController ll{design::lead({.phase_max = 0.8, .crossover = 100.0}, kTs).as<float>()};
  * // each tick:
  * float u = ll.step(r - y);
  * @endcode

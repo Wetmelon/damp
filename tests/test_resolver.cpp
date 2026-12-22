@@ -184,7 +184,7 @@ TEST_SUITE("Sin/cos decoding") {
 TEST_SUITE("EncoderTracker on decoded sin/cos") {
 
     TEST_CASE("converges to a static resolver angle") {
-        EncoderTracker<double> tracker{design::encoder_tracker({.natural_frequency = 1000.0}, 1e-4)}; // bw·dt = 0.1, the stable tracking regime
+        EncoderTracker<double> tracker{design::encoder_tracker({.bandwidth = 1000.0}, 1e-4)}; // bw·dt = 0.1, the stable tracking regime
         PhaseUnwrapper<double> unwrap;
         const double           theta = -1.2;
         for (int i = 0; i < 5000; ++i) {
@@ -192,11 +192,11 @@ TEST_SUITE("EncoderTracker on decoded sin/cos") {
             tracker.update(unwrap.update(decode_sincos(std::sin(theta), std::cos(theta)).frac), 1e-4);
         }
         CHECK(tracker.position().value() * two_pi == doctest::Approx(theta).epsilon(1e-3));
-        CHECK(std::abs(tracker.omega()) < 0.1);
+        CHECK(std::abs(tracker.speed()) < 0.1);
     }
 
     TEST_CASE("tracks a constant-speed ramp: speed and multi-turn position") {
-        EncoderTracker<double> tracker{design::encoder_tracker({.natural_frequency = 1000.0}, 1e-4)};
+        EncoderTracker<double> tracker{design::encoder_tracker({.bandwidth = 1000.0}, 1e-4)};
         PhaseUnwrapper<double> unwrap;
         const double           w = 300.0; // rad/s
         const double           dt = 1e-4;
@@ -206,7 +206,7 @@ TEST_SUITE("EncoderTracker on decoded sin/cos") {
             tracker.predict(dt);
             tracker.update(unwrap.update(decode_sincos(std::sin(theta), std::cos(theta)).frac), dt);
         }
-        CHECK(tracker.omega() * two_pi == doctest::Approx(w).epsilon(0.02));
+        CHECK(tracker.speed() * two_pi == doctest::Approx(w).epsilon(0.02));
         CHECK(tracker.position().value() == doctest::Approx(theta / two_pi).epsilon(0.02));
     }
 
@@ -215,7 +215,7 @@ TEST_SUITE("EncoderTracker on decoded sin/cos") {
         // unwrapping aliases here; counter + fine phase does not.
         const double           periods_per_s = 2048.0 * 50.0;
         const double           dt = 1e-4;
-        EncoderTracker<double> tracker{design::encoder_tracker({.natural_frequency = 2000.0}, 1e-4)};
+        EncoderTracker<double> tracker{design::encoder_tracker({.bandwidth = 2000.0}, 1e-4)};
         double                 p = 0.0; // [periods]
         for (int i = 0; i < 4000; ++i) {
             p += periods_per_s * dt;
@@ -225,12 +225,12 @@ TEST_SUITE("EncoderTracker on decoded sin/cos") {
             tracker.predict(dt);
             tracker.update(combine_quadrature(q, s.frac), dt);
         }
-        CHECK(tracker.omega() == doctest::Approx(periods_per_s).epsilon(1e-3));
+        CHECK(tracker.speed() == doctest::Approx(periods_per_s).epsilon(1e-3));
         CHECK(std::abs(tracker.position() - SplitReal<double>(p)) < 1e-3);
     }
 
     TEST_CASE("float tracker keeps sub-micro-turn resolution ten million turns out") {
-        EncoderTracker<float> tracker{design::encoder_tracker({.natural_frequency = 1000.0F}, 1e-4F)};
+        EncoderTracker<float> tracker{design::encoder_tracker({.bandwidth = 1000.0F}, 1e-4F)};
         const auto            start = SplitReal<float>{10'000'000, 0.0F};
         tracker.reset(start, 0.0F);
         // Step 1e-4 turns and hold: the tracker must see the step, not round it away.

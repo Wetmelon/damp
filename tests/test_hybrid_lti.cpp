@@ -174,8 +174,8 @@ TEST_SUITE("Hybrid piecewise LTI") {
             return act;
         };
 
-        EventSimConfig<> cfg_ev{.log = LogPolicy::EventsOnly};
-        EventSimConfig<> cfg_dense{.log = LogPolicy::FixedStride, .h_fine = Tp / 20.0};
+        HybridSimulationOptions<> cfg_ev{.log = LogPolicy::EventsOnly};
+        HybridSimulationOptions<> cfg_dense{.log = LogPolicy::FixedStride, .h_fine = Tp / 20.0};
 
         ColVec           x0{0.0};
         ColVec<1>        u0{Vin};
@@ -223,8 +223,8 @@ TEST_SUITE("Hybrid piecewise LTI") {
         const auto               on_event = [](double, std::size_t m, const auto& x, const auto&, const auto& u) {
             return HybridEventAction<1, 1>{.mode = m, .u = u, .x = x};
         };
-        EventSimConfig<> cfg{.log = LogPolicy::FixedStride, .h_fine = 0.1};
-        const auto       tr = simulate_piecewise_lti(plant, 0, ColVec{0.0}, ColVec{1.0}, {0.0, 1.0}, schedule, on_event, cfg);
+        HybridSimulationOptions<> cfg{.log = LogPolicy::FixedStride, .h_fine = 0.1};
+        const auto                tr = simulate_piecewise_lti(plant, 0, ColVec{0.0}, ColVec{1.0}, {0.0, 1.0}, schedule, on_event, cfg);
         CHECK(tr.t.size() == 11);
         CHECK(tr.x.back()(0) == doctest::Approx(1.0));
     }

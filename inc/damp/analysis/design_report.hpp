@@ -402,7 +402,7 @@ void margins(std::ostream& os, const std::string& indent, const design::LoopMarg
         os << indent << "input " << i << ": gain margin " << rounded(c.gain_margin_db) << " dB rising, " << rounded(c.gain_reduction_margin_db)
            << " dB falling (at " << rounded(c.phase_crossover) << " rad/s); phase margin " << rounded(c.phase_margin) << " deg (at "
            << rounded(c.gain_crossover) << " rad/s); delay margin " << rounded(c.delay_margin) << " s\n";
-        os << indent << "         Ms " << rounded(c.Ms) << " (at " << rounded(c.Ms_frequency) << " rad/s); disk margin " << rounded(c.disk_margin) << " ("
+        os << indent << "         Ms " << rounded(c.Ms) << " (at " << rounded(c.Ms_omega) << " rad/s); disk margin " << rounded(c.disk_margin) << " ("
            << rounded(c.disk_gain_margin_db) << " dB, " << rounded(c.disk_phase_margin) << " deg); bandwidth " << rounded(c.bandwidth) << " rad/s\n";
     }
 }

@@ -2,7 +2,7 @@
 
 Teaching notes for [`encoder_velocity_estimator.hpp`](encoder_velocity_estimator.hpp) /
 [`encoder_velocity_sketch.cpp`](encoder_velocity_sketch.cpp) / [`encoder_velocity_sil.cpp`](encoder_velocity_sil.cpp).
-Design path: `design::encoder_tracker({.natural_frequency = …}, kTs, design::InterpolatePosition{})` → `EncoderTracker tracker{kTracker.as<float>()}`, its scalar deduced from the design.
+Design path: `design::encoder_tracker({.bandwidth = …}, kTs, design::InterpolatePosition{})` → `EncoderTracker tracker{kTracker.as<float>()}`, its scalar deduced from the design.
 The SIL compares the deployed tracker with three other velocity estimators on whole encoder counts at an 8 kHz loop rate. The tracker takes and gives counts; the SIL reports turns and turns/s.
 
 ---
@@ -13,9 +13,9 @@ The SIL compares the deployed tracker with three other velocity estimators on wh
 | ------ | ---- | ----- | ------- |
 | $`\Delta t`$ | `kTs` | $`1/8000`$ s | Sample period (8 kHz current-loop rate), a reading every tick |
 | $`N_c`$ | `kCountsPerTurn` | $`16384`$ | A 14-bit absolute encoder's counts per turn |
-| $`\omega_n`$ | `kNaturalFrequency` | $`1000`$ rad/s | Its tracker's natural frequency |
+| $`\omega_n`$ | `kBandwidth` | $`1000`$ rad/s | Its tracker's bandwidth |
 | $`N_c`$ | `kHallCountsPerTurn` | $`42`$ | Hall sensors: 6 states an electrical turn, 7 pole pairs |
-| $`\omega_n`$ | `kHallNaturalFrequency` | $`100`$ rad/s | Their tracker's natural frequency |
+| $`\omega_n`$ | `kHallBandwidth` | $`100`$ rad/s | Their tracker's bandwidth |
 | $`A`$ | `amplitude` | scenario | Motion amplitude [turns] |
 | $`f`$ | `freq` | scenario | Motion frequency [Hz] |
 | $`\omega`$ | `w` | $`2\pi f`$ | Angular frequency [rad/s] of the sinusoid |

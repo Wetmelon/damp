@@ -32,7 +32,7 @@ double seek(const design::ESCResult<double>& art, Obj J, int steps) {
     for (int k = 0; k < steps; ++k) {
         u = esc.step(J(u));
     }
-    return esc.operating_point();
+    return esc.optimum();
 }
 
 /** @brief The angular frequency [rad/s] of @p hz: the cases were written in Hz, as the spec was. */
@@ -91,7 +91,7 @@ TEST_SUITE("esc") {
             u_star = 1.0 + 0.5 * (k * 1e-3); // drifts from 1.0 upward
             u = esc.step(-(u - u_star) * (u - u_star));
         }
-        CHECK(esc.operating_point() == doctest::Approx(u_star).epsilon(0.05)); // tracking, not lagging far
+        CHECK(esc.optimum() == doctest::Approx(u_star).epsilon(0.05)); // tracking, not lagging far
     }
 
     TEST_CASE("freezes the integrator on a degraded measurement") {
@@ -102,15 +102,15 @@ TEST_SUITE("esc") {
         for (int k = 0; k < 8000; ++k) {
             u = esc.step(5.0 - 0.5 * (u - 2.0) * (u - 2.0));
         }
-        const double held = esc.operating_point();
+        const double held = esc.optimum();
         // Now feed garbage with measurement_valid=false: û must not move.
         for (int k = 0; k < 2000; ++k) {
             u = esc.step(1e6 * std::sin(0.01 * k), false);
         }
-        CHECK(esc.operating_point() == doctest::Approx(held)); // frozen exactly
+        CHECK(esc.optimum() == doctest::Approx(held)); // frozen exactly
     }
 
-    TEST_CASE("MPPT wrapper clamps the operating point to its band") {
+    TEST_CASE("MPPT wrapper clamps the optimum to its band") {
         // Maximize a "power curve" peaking outside the allowed band -> clamp holds.
         const auto art = design::esc_mppt({.dither_amplitude = 0.02, .dither_omega = w(100.0), .gain = 200.0, .u_init = 0.5}, 1e-4, design::ActuatorLimits{.lower = {0.2}, .upper = {0.8}});
         REQUIRE(art.success);
@@ -119,8 +119,8 @@ TEST_SUITE("esc") {
         for (int k = 0; k < 20000; ++k) {
             u = esc.step(-(u - 1.5) * (u - 1.5)); // optimum at 1.5, above the 0.8 cap
         }
-        CHECK(esc.operating_point() <= 0.8 + 1e-6); // pinned at the upper limit
-        CHECK(esc.operating_point() > 0.7);         // and pushed up against it
+        CHECK(esc.optimum() <= 0.8 + 1e-6); // pinned at the upper limit
+        CHECK(esc.optimum() > 0.7);         // and pushed up against it
     }
 
     TEST_CASE("invalid design is inert; reset restores the initial point") {
@@ -133,7 +133,7 @@ TEST_SUITE("esc") {
             (void)esc.step(5.0 - 0.5 * (esc.input() - 2.0) * (esc.input() - 2.0));
         }
         esc.reset();
-        CHECK(esc.operating_point() == doctest::Approx(1.0)); // back to u_init
+        CHECK(esc.optimum() == doctest::Approx(1.0)); // back to u_init
         CHECK(esc.last_command() == esc.input());
     }
 
@@ -144,7 +144,7 @@ TEST_SUITE("esc") {
         for (int k = 0; k < 12000; ++k) {
             u = esc.step(5.0f - 0.5f * (u - 1.7f) * (u - 1.7f));
         }
-        CHECK(esc.operating_point() == doctest::Approx(1.7f).epsilon(0.05));
+        CHECK(esc.optimum() == doctest::Approx(1.7f).epsilon(0.05));
     }
 
     TEST_CASE("ESC is constexpr-evaluable") {
@@ -155,7 +155,7 @@ TEST_SUITE("esc") {
             for (int k = 0; k < 8000; ++k) {
                 u = esc.step(5.0 - 0.5 * (u - 1.0) * (u - 1.0));
             }
-            return esc.operating_point();
+            return esc.optimum();
         }();
         static_assert(u_opt > 0.9 && u_opt < 1.1, "ESC must converge at compile time");
         CHECK(u_opt == doctest::Approx(1.0).epsilon(0.05));
@@ -171,14 +171,14 @@ TEST_SUITE("esc") {
             (void)esc.step(0.0, false);
         }
         const double phase = std::fmod(2.0 * std::numbers::pi * 50.0 * 1e-3 * N, 2.0 * std::numbers::pi);
-        CHECK(esc.input() - esc.operating_point() == doctest::Approx(a * std::sin(phase)).epsilon(1e-9).scale(a));
+        CHECK(esc.input() - esc.optimum() == doctest::Approx(a * std::sin(phase)).epsilon(1e-9).scale(a));
 
         ExtremumSeekingController<float> escf(art.as<float>());
         float                            peak = 0.0f;
         for (int k = 1; k <= N; ++k) {
             (void)escf.step(0.0f, false);
             if (k > N - 100) { // last few cycles
-                peak = std::max(peak, std::abs(escf.input() - escf.operating_point()));
+                peak = std::max(peak, std::abs(escf.input() - escf.optimum()));
             }
         }
         CHECK(peak == doctest::Approx(0.1f).epsilon(1e-4));
@@ -197,7 +197,7 @@ TEST_SUITE("esc") {
             ua = a.step(fault ? 1e6 : J(ua), !fault); // sensor spike, flagged
             ub = b.step(J(ub), !fault);               // same flag, sane value
         }
-        CHECK(a.operating_point() == doctest::Approx(b.operating_point()).epsilon(1e-12));
+        CHECK(a.optimum() == doctest::Approx(b.optimum()).epsilon(1e-12));
     }
 
     TEST_CASE("ESC refuses NaN and negative corners, naming the cause") {
@@ -233,28 +233,28 @@ TEST_SUITE("esc") {
         const auto art = design::esc_mppt({.dither_amplitude = 0.02, .dither_omega = w(100.0), .gain = 200.0, .u_init = 2.0}, 1e-4, design::ActuatorLimits{.lower = {0.2}, .upper = {0.8}});
         REQUIRE(art.success);
         ExtremumSeekingController<double> esc(art);
-        CHECK(esc.operating_point() == 0.8); // u_init outside the box starts on it
+        CHECK(esc.optimum() == 0.8); // u_init outside the box starts on it
         auto lim = esc.limits();
         lim.actuator.upper(0) = 0.5; // a rail that moves
         REQUIRE(esc.set_limits(lim));
-        CHECK(esc.operating_point() == 0.5); // û moves inside at once
+        CHECK(esc.optimum() == 0.5); // û moves inside at once
         double u = esc.input();
         for (int k = 0; k < 2000; ++k) {
             u = esc.step(-(u - 1.5) * (u - 1.5));
             CHECK(u <= 0.5);
         }
-        CHECK(esc.operating_point() == 0.5);
+        CHECK(esc.optimum() == 0.5);
         esc.reset();
-        CHECK(esc.operating_point() == 0.5); // u_init into the box as it stands
+        CHECK(esc.optimum() == 0.5); // u_init into the box as it stands
     }
 
-    TEST_CASE("the operating point's own limit keeps the dither unclipped; set_limits refuses a limit that is not a box") {
+    TEST_CASE("the optimum's own limit keeps the dither unclipped; set_limits refuses a limit that is not a box") {
         const double a = 0.02;
         const auto   art = design::esc_mppt({.dither_amplitude = a, .dither_omega = w(100.0), .gain = 200.0, .u_init = 0.5}, 1e-4, design::ActuatorLimits{.lower = {0.2}, .upper = {0.8}});
         REQUIRE(art.success);
         ExtremumSeekingController<double> esc(art);
         auto                              lim = esc.limits();
-        lim.operating_point = {.lower = 0.2 + a, .upper = 0.8 - a}; // a dither's amplitude inside
+        lim.optimum = {.lower = 0.2 + a, .upper = 0.8 - a}; // a dither's amplitude inside
         REQUIRE(esc.set_limits(lim));
         double u = esc.input();
         double lo = 1.0;
@@ -266,25 +266,25 @@ TEST_SUITE("esc") {
                 hi = std::max(hi, u);
             }
         }
-        CHECK(esc.operating_point() == doctest::Approx(0.8 - a));
+        CHECK(esc.optimum() == doctest::Approx(0.8 - a));
         CHECK(hi - lo == doctest::Approx(2.0 * a).epsilon(1e-3)); // the whole dither, never clipped
 
         const double nan = runtime_nan();
         for (int end = 0; end < 4; ++end) {
             auto    bad = esc.limits();
-            double* ends[] = {&bad.actuator.lower(0), &bad.actuator.upper(0), &bad.operating_point.lower(0), &bad.operating_point.upper(0)};
+            double* ends[] = {&bad.actuator.lower(0), &bad.actuator.upper(0), &bad.optimum.lower(0), &bad.optimum.upper(0)};
             *ends[end] = nan;
             CHECK_FALSE(esc.set_limits(bad));
-            CHECK(esc.limits().operating_point.upper(0) == 0.8 - a);
+            CHECK(esc.limits().optimum.upper(0) == 0.8 - a);
             CHECK(esc.limits().actuator.upper(0) == 0.8);
         }
         auto inverted = esc.limits();
-        inverted.operating_point = {.lower = 0.7, .upper = 0.3};
+        inverted.optimum = {.lower = 0.7, .upper = 0.3};
         CHECK_FALSE(esc.set_limits(inverted));
-        CHECK(esc.operating_point() == doctest::Approx(0.8 - a)); // nothing changed
+        CHECK(esc.optimum() == doctest::Approx(0.8 - a)); // nothing changed
     }
 
-    TEST_CASE("track(u) starts the operating point from the input applied, with no stale gradient") {
+    TEST_CASE("track(u) starts the optimum from the input applied, with no stale gradient") {
         //! An operator drove the plant at 1.2 while the law was parked; without a handover it resumed
         //! at its old û and its old gradient.
         const auto art = design::esc({.dither_amplitude = 0.05, .dither_omega = w(40.0), .gain = 60.0, .lp_omega = w(8.0)}, 1e-3);
@@ -298,20 +298,20 @@ TEST_SUITE("esc") {
         for (int k = 0; k < 100; ++k) {
             esc.track(1.2);
         }
-        CHECK(esc.operating_point() == 1.2);
+        CHECK(esc.optimum() == 1.2);
         CHECK(esc.last_command() == 1.2);
         CHECK(esc.gradient() == 0.0);
         const double first = esc.step(5.0 - 0.5 * (1.2 - 2.0) * (1.2 - 2.0)); // the objective at the input applied
-        CHECK(esc.operating_point() == 1.2);                                  // the high-pass seeds: no gradient yet
+        CHECK(esc.optimum() == 1.2);                                          // the high-pass seeds: no gradient yet
         CHECK(damp::abs(first - 1.2) <= 0.05 + 1e-12);                        // u plus the dither
         u = first;
         for (int k = 0; k < 12000; ++k) {
             u = esc.step(5.0 - 0.5 * (u - 2.0) * (u - 2.0));
         }
-        CHECK(esc.operating_point() == doctest::Approx(2.0).epsilon(0.03)); // and seeks from there
+        CHECK(esc.optimum() == doctest::Approx(2.0).epsilon(0.03)); // and seeks from there
     }
 
-    TEST_CASE("back_calculate keeps the operating point where a clamp after the law left the input") {
+    TEST_CASE("back_calculate keeps the optimum where a clamp after the law left the input") {
         //! With no way to report a clamp downstream, û climbed past it until the whole dither sat
         //! above the clamp and the objective stopped answering.
         const auto art = design::esc_mppt({.dither_amplitude = 0.02, .dither_omega = w(100.0), .gain = 200.0, .u_init = 0.5}, 1e-4);
@@ -327,9 +327,9 @@ TEST_SUITE("esc") {
             told.back_calculate(ua);
             ub = damp::min(untold.step(objective(ub)), rail);
         }
-        CHECK(untold.operating_point() > rail);
-        CHECK(told.operating_point() <= rail);
-        CHECK(told.operating_point() >= rail - (2.0 * 0.02) - 1e-9); // within the dither's swing of it
+        CHECK(untold.optimum() > rail);
+        CHECK(told.optimum() <= rail);
+        CHECK(told.optimum() >= rail - (2.0 * 0.02) - 1e-9); // within the dither's swing of it
 
         //! An input applied as commanded changes nothing: the two are one run.
         ExtremumSeekingController<double> plain(art);
@@ -341,7 +341,7 @@ TEST_SUITE("esc") {
             ue = echoed.step(-(ue - 0.6) * (ue - 0.6));
             echoed.back_calculate(ue);
         }
-        CHECK(within_ulps(echoed.operating_point(), plain.operating_point(), 64.0, 1.0)); // two inlined copies of the tick: to rounding, carried over the run
+        CHECK(within_ulps(echoed.optimum(), plain.optimum(), 64.0, 1.0)); // two inlined copies of the tick: to rounding, carried over the run
 
         //! After track(u) the command that went out is u, not û + dither: reporting it applied as
         //! tracked moves nothing, where back_calculate read input() and pulled û by the dither.
@@ -352,7 +352,7 @@ TEST_SUITE("esc") {
         tracked.track(0.55);
         REQUIRE(tracked.input() != 0.55);
         tracked.back_calculate(0.55);
-        CHECK(tracked.operating_point() == 0.55);
+        CHECK(tracked.optimum() == 0.55);
     }
 
     TEST_CASE("Law of an extremum-seeking design runs the same law") {
@@ -404,7 +404,7 @@ TEST_SUITE("esc: set_gains") {
             ua = esc.step(peaked(ua));
             ub = same.step(peaked(ub));
         }
-        CHECK(esc.operating_point() == doctest::Approx(same.operating_point()).epsilon(1e-12));
+        CHECK(esc.optimum() == doctest::Approx(same.optimum()).epsilon(1e-12));
     }
 
     TEST_CASE("a new dither amplitude keeps û and the dither's phase: the input steps by Δa·sin φ") {
@@ -413,13 +413,13 @@ TEST_SUITE("esc: set_gains") {
         for (int k = 0; k < 37; ++k) { // partway into a dither period: sin φ away from 0
             u = esc.step(peaked(u));
         }
-        const double uhat = esc.operating_point();
+        const double uhat = esc.optimum();
         const double ripple = esc.input() - uhat; // a·sin φ
         REQUIRE(std::abs(ripple) > 1e-3);
         auto g = esc.gains();
         g.dither_amplitude = 0.01;
         REQUIRE(esc.set_gains(g));
-        CHECK(esc.operating_point() == uhat);                                                // no jump in û
+        CHECK(esc.optimum() == uhat);                                                        // no jump in û
         CHECK(esc.input() - uhat == doctest::Approx(ripple * (0.01 / 0.05)).epsilon(1e-12)); // the same phase, the new amplitude
         CHECK(esc.gains().dither_amplitude == 0.01);
     }
@@ -430,16 +430,16 @@ TEST_SUITE("esc: set_gains") {
         for (int k = 0; k < 4000; ++k) {
             u = esc.step(peaked(u));
         }
-        const double uhat = esc.operating_point();
+        const double uhat = esc.optimum();
         const auto   g = design::ESCGains<double>{.dither_amplitude = 0.04, .dither_omega = w(25.0), .gain = 80.0, .hp_omega = 0.0, .lp_omega = w(5.0)};
         REQUIRE(esc.set_gains(g));
-        CHECK(esc.operating_point() == uhat);
+        CHECK(esc.optimum() == uhat);
         CHECK(esc.gains().hp_omega == doctest::Approx(w(25.0) / 5.0)); // 0 is ω/5, as design::esc takes it
         CHECK(esc.gains().dither_omega == doctest::Approx(w(25.0)));
         for (int k = 0; k < 30000; ++k) {
             u = esc.step(peaked(u));
         }
-        CHECK(esc.operating_point() == doctest::Approx(2.3).epsilon(0.03)); // within ~3%, as from the design's gains
+        CHECK(esc.optimum() == doctest::Approx(2.3).epsilon(0.03)); // within ~3%, as from the design's gains
     }
 
     TEST_CASE("set_gains refuses a gain out of its domain and changes nothing") {
@@ -449,7 +449,7 @@ TEST_SUITE("esc: set_gains") {
             u = esc.step(peaked(u));
         }
         const auto   held = esc.gains();
-        const double uhat = esc.operating_point();
+        const double uhat = esc.optimum();
         const double input = esc.input();
         const double nan = runtime_nan();
         auto         bad = held;
@@ -474,7 +474,7 @@ TEST_SUITE("esc: set_gains") {
         CHECK(esc.gains().dither_omega == held.dither_omega);
         CHECK(esc.gains().gain == held.gain);
         CHECK(esc.gains().lp_omega == held.lp_omega);
-        CHECK(esc.operating_point() == uhat);
+        CHECK(esc.optimum() == uhat);
         CHECK(esc.input() == input);
 
         ExtremumSeekingController<double> inert; // no design: no T_s to compute the coefficients at
@@ -499,13 +499,13 @@ TEST_SUITE("ESC Law") {
             us = same.step(static_cast<float>(peaked(static_cast<double>(us))));
             CHECK(ul == doctest::Approx(us).epsilon(1e-5)); // two inlined copies of the tick may round differently under -ffast-math, and û integrates it
         }
-        //! set_gains takes a new dither and keeps the operating point; a negative amplitude is refused, nothing changed.
-        const float uhat = law.operating_point();
+        //! set_gains takes a new dither and keeps the optimum; a negative amplitude is refused, nothing changed.
+        const float uhat = law.optimum();
         auto        g = law.gains();
         g.dither_amplitude = 0.02f;
         REQUIRE(law.set_gains(g));
         CHECK(law.gains().dither_amplitude == 0.02f);
-        CHECK(law.operating_point() == uhat);
+        CHECK(law.optimum() == uhat);
         auto bad = g;
         bad.dither_amplitude = -1.0f;
         CHECK_FALSE(law.set_gains(bad));
@@ -514,7 +514,7 @@ TEST_SUITE("ESC Law") {
 
     TEST_CASE("Law<kRes, T> of a constexpr extremum-seeking design: the rotation, the filters' coefficients and k·Ts constants of the type") {
         //! The dither's amplitude and rotation, the demodulation's, the filters' coefficients, ±k·T_s,
-        //! û₀ and T_s are the type's: the Law stores only the operating point, the dither's phasor, the
+        //! û₀ and T_s are the type's: the Law stores only the optimum, the dither's phasor, the
         //! filters' memory and the limits, and it has no set_gains.
         static_assert(sizeof(Law<kSeek, float>) < sizeof(ExtremumSeekingController<float>));
         static_assert(!Retunable<Law<kSeek, float>>);
@@ -537,16 +537,16 @@ TEST_SUITE("ESC Law") {
         static_assert(ReadsLimits<Law<kSeek, float>> && !HoldsLimits<Law<kSeek, float>>);
         auto lim = law.limits();
         CHECK(lim.actuator.upper(0) == damp::numeric_limits<float>::max());
-        CHECK(lim.operating_point.upper(0) == damp::numeric_limits<float>::max());
+        CHECK(lim.optimum.upper(0) == damp::numeric_limits<float>::max());
         lim.actuator.upper(0) = 1.5f;
-        lim.operating_point.upper(0) = 1.5f;
+        lim.optimum.upper(0) = 1.5f;
         ExtremumSeekingController<float> held{kSeek};
         CHECK(held.set_limits(lim));
         // law = ExtremumSeekingController<float>{kSeek}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
         //! Its state carries over to a ::Dense, which retunes.
         Law<kSeek, float>::Dense copied{law};
         CHECK(copied.valid());
-        CHECK(copied.operating_point() == law.operating_point());
+        CHECK(copied.optimum() == law.optimum());
         CHECK(copied.input() == law.input());
         for (int k = 0; k < 100; ++k) {
             const float J = static_cast<float>(peaked(static_cast<double>(law.input())));

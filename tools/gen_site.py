@@ -158,7 +158,7 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Limits, for the least time": ["VelocityLimit", "AccelerationLimit", "DecelerationLimit", "JerkLimit"],
     "Or a time": ["Duration", "Times"],
     "Extra smoothing": ["SnapLimit"],
-    "Limits": ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "DemandLimit", "DemandLimits", "ParameterLimits", "OperatingPointLimits", "FrequencyLimits"],
+    "Limits": ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "DemandLimit", "DemandLimits", "ParameterLimits", "OptimumLimits", "FrequencyLimits"],
     "Terminal cost": ["Terminal"],
     "Closed loop": ["DrivenReferences", "InnerOutputs", "OuterOutputs", "InnerTicks"],
     "Plant": ["InputDelay", "OutputDelay", "MeasurementFilter", "MeasuredDisturbance", "OperatingPoint", "FixedInputs", "FixedStates", "JacobianStep", "StateDerivative", "RestTolerance"],
@@ -288,7 +288,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     ],
     # An option's or a spec's category has the name of the topic whose designs take it, or a name of its own where several topics' do.
     "option": [
-        ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "OperatingPointLimits", "ParameterLimits", "DemandLimit", "DemandLimits", "FrequencyLimits"]),
+        ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "OptimumLimits", "ParameterLimits", "DemandLimit", "DemandLimits", "FrequencyLimits"]),
         ("Reference and handover", ["IntegralAction", "TrackedOutputs", "SetpointWeights", "Handover"]),
         ("Disturbances", ["InputDisturbance", "OutputDisturbance", "PlantDisturbance", "CustomDisturbance", "MeasuredDisturbance"]),
         ("Delays and filters in the loop", ["InputDelay", "OutputDelay", "MeasurementFilter"]),
@@ -417,6 +417,7 @@ REDIRECTS = {
     "spec.SteppedSineConfig.html": "spec.SteppedSineSpec.html",
     "spec.FirstOrderPlantEstimatorConfig.html": "spec.FirstOrderPlantEstimatorSpec.html",
     "spec.ModeExtractorConfig.html": "spec.ModeExtractorSpec.html",
+    "option.OperatingPointLimits.html": "option.OptimumLimits.html",  # one name has one meaning (#586)
 }
 
 
@@ -2960,6 +2961,7 @@ DOCS = [  # The user docs written as pages, (title, source, page); the first STA
     ("Examples", "examples/README.md", "examples.html"),
     ("Configuration", "docs/configuration.md", "configuration.html"),
     ("CHANGELOG", "CHANGELOG.md", "changelog.html"),
+    ("Migrating to 0.8", "docs/migrating_0.8.md", "migrating-0.8.html"),
     ("Migrating to 0.7", "docs/migrating_0.7.md", "migrating-0.7.html"),
     ("Migrating to 0.6", "docs/migrating_0.6.md", "migrating-0.6.html"),
     ("Migrating to 0.5", "docs/migrating_0.5.md", "migrating-0.5.html"),

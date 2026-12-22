@@ -28,7 +28,7 @@ namespace design {
 template<typename T = double>
 struct Tone {
     T amplitude{T{0}}; ///< Peak of the sine [units of u], finite and ≥ 0 (default 0)
-    T freq_hz{T{0}};   ///< Frequency [Hz], finite and ≥ 0 (default 0)
+    T frequency{T{0}}; ///< Frequency [Hz], finite and ≥ 0 (default 0)
     T phase_rad{T{0}}; ///< Phase at time 0 [rad], finite (default 0)
 
     /** @brief Returns the same tone in another scalar. */
@@ -42,12 +42,12 @@ struct Tone {
  * @struct MultiSineSpec
  * @brief Sets the tones of a multi-sine: the amplitude, frequency, and phase of each.
  *
- * Each entry of `tones` is a `design::Tone{.amplitude, .freq_hz, .phase_rad}`: an amplitude ≥ 0 in the
+ * Each entry of `tones` is a `design::Tone{.amplitude, .frequency, .phase_rad}`: an amplitude ≥ 0 in the
  * command's units, a frequency ≥ 0 in Hz, and a phase at time 0 in radians. At least one amplitude must
  * be above 0. `design::with_schroeder_phases` sets the phases for a low peak.
  *
  * The number of tones comes from the braces:
- * `MultiSineSpec{.tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 0.5, .freq_hz = 20.0}}}`
+ * `MultiSineSpec{.tones = {{.amplitude = 1.0, .frequency = 10.0}, {.amplitude = 0.5, .frequency = 20.0}}}`
  * is a `MultiSineSpec<2, double>`. Tones spelled `design::Tone{…}` give their scalar too.
  *
  * @tparam NTones Number of tones (≥ 1)
@@ -55,7 +55,7 @@ struct Tone {
  */
 template<size_t NTones, typename T = double>
 struct MultiSineSpec {
-    static_assert(NTones >= 1, "MultiSineSpec lists at least one tone: MultiSineSpec{.tones = {{.amplitude = 1.0, .freq_hz = 10.0}}}.");
+    static_assert(NTones >= 1, "MultiSineSpec lists at least one tone: MultiSineSpec{.tones = {{.amplitude = 1.0, .frequency = 10.0}}}.");
 
     Tone<T> tones[NTones]{}; ///< The tones, NTones of them
 
@@ -67,7 +67,7 @@ struct MultiSineSpec {
             if (!damp::finite_non_negative(tone.amplitude)) {
                 return false;
             }
-            if (!damp::finite_non_negative(tone.freq_hz)) {
+            if (!damp::finite_non_negative(tone.frequency)) {
                 return false;
             }
             if (!damp::isfinite(tone.phase_rad)) {
@@ -134,7 +134,7 @@ struct [[nodiscard]] MultiSineResult {
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr design::MultiSineSpec kTones{
- *     .tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 0.5, .freq_hz = 20.0}}};
+ *     .tones = {{.amplitude = 1.0, .frequency = 10.0}, {.amplitude = 0.5, .frequency = 20.0}}};
  *
  * constexpr auto kSines = design::multi_sine(kTones, kTs);
  * static constinit MultiSine excitation{kSines.as<float>()}; // MultiSine<2, float>
@@ -166,7 +166,7 @@ constexpr MultiSineResult<NTones, T>
 multi_sine(const MultiSineSpec<NTones, T>& spec, T Ts = T{0}) {
     bool below_nyquist = true;
     for (size_t i = 0; i < NTones; ++i) {
-        below_nyquist = below_nyquist && (T{2} * spec.tones[i].freq_hz * Ts < T{1});
+        below_nyquist = below_nyquist && (T{2} * spec.tones[i].frequency * Ts < T{1});
     }
     MultiSineResult<NTones, T> result{.spec = spec, .Ts = Ts};
     return detail::set_status(result, detail::checked_status(damp::finite_non_negative(Ts), spec.valid() && below_nyquist));
@@ -183,7 +183,7 @@ multi_sine(const MultiSineSpec<NTones, T>& spec, T Ts = T{0}) {
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr design::MultiSineSpec kTones{
- *     .tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 1.0, .freq_hz = 20.0}}};
+ *     .tones = {{.amplitude = 1.0, .frequency = 10.0}, {.amplitude = 1.0, .frequency = 20.0}}};
  *
  * constexpr auto kSines = design::multi_sine(design::with_schroeder_phases(kTones), kTs);
  * @endcode
@@ -225,7 +225,7 @@ with_schroeder_phases(MultiSineSpec<NTones, T> spec) {
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr design::MultiSineSpec kTones{
- *     .tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 1.0, .freq_hz = 20.0}}};
+ *     .tones = {{.amplitude = 1.0, .frequency = 10.0}, {.amplitude = 1.0, .frequency = 20.0}}};
  *
  * constexpr auto kSines = design::schroeder_multi_sine(kTones, kTs);
  * static constinit MultiSine excitation{kSines.as<float>()}; // MultiSine<2, float>
@@ -268,7 +268,7 @@ schroeder_multi_sine(const MultiSineSpec<NTones, T>& spec, T Ts = T{0}) {
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr design::MultiSineSpec kTones{
- *     .tones = {{.amplitude = 1.0, .freq_hz = 10.0}, {.amplitude = 0.5, .freq_hz = 20.0}}};
+ *     .tones = {{.amplitude = 1.0, .frequency = 10.0}, {.amplitude = 0.5, .frequency = 20.0}}};
  *
  * constexpr auto kSines = design::multi_sine(kTones, kTs);
  * static constinit MultiSine excitation{kSines.as<float>()}; // MultiSine<2, float>
@@ -297,7 +297,7 @@ public:
             detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         for (size_t i = 0; i < NTones; ++i) {
-            step_[i] = damp::wrap_pi(T{2} * damp::numbers::pi_v<T> * spec_.tones[i].freq_hz * design.Ts);
+            step_[i] = damp::wrap_pi(T{2} * damp::numbers::pi_v<T> * spec_.tones[i].frequency * design.Ts);
         }
         reset();
     }
@@ -315,7 +315,7 @@ public:
         T       y = T{0};
         for (size_t i = 0; i < NTones; ++i) {
             const auto& tone = spec_.tones[i];
-            const T     omega_t = (T{2} * damp::numbers::pi_v<T> * tone.freq_hz * tc) + tone.phase_rad;
+            const T     omega_t = (T{2} * damp::numbers::pi_v<T> * tone.frequency * tc) + tone.phase_rad;
             y += tone.amplitude * damp::sin(omega_t);
         }
         return y;

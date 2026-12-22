@@ -51,7 +51,7 @@ static_assert(SisoController<PIDController<double>, double>);
 static_assert(SisoController<PIController<double>, double>);
 static_assert(SisoController<PDController<double>, double>);
 static_assert(SisoController<PController<float>, float>);
-inline constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3);
+inline constexpr auto kAdrc = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 1e-3);
 static_assert(SisoController<Law<kAdrc, float>::Dense, float>); // ADRC, an alias of StateFeedback
 static_assert(SisoController<SMCController<double>, double>);
 static_assert(SisoController<STSMCController<float>, float>);
@@ -265,7 +265,7 @@ TEST_CASE("fused step(y, u) equals the manual predict/update sequence") {
     }
 
     SUBCASE("ESO") {
-        const auto ed = design::eso<2>({.wo = 8.0, .b0 = 1.0}, Ts);
+        const auto ed = design::eso<2>({.bandwidth = 8.0, .b0 = 1.0}, Ts);
         REQUIRE(ed.success);
         ESO<2, double> fused{ed};
         ESO<2, double> manual{ed};

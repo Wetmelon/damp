@@ -95,7 +95,7 @@ namespace design {
  * @brief Sets a proportional-resonant controller's proportional gain, resonant gain, resonant
  *        frequency, and bandwidth.
  *
- * Give all four numbers: `design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = w, .wc = 10.0}, Ts)`. With
+ * Give all four numbers: `design::pr({.Kp = 1.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 10.0}, Ts)`. With
  * `design::Harmonics` among the options they describe the fundamental: the harmonic of order
  * @f$h@f$ gets the gain @f$K_i / h@f$ at @f$h\omega_0@f$, and `Kp` is applied once. How the resonant
  * terms respond to a clamp is not part of the linear law. An `AntiWindup` option sets it, as on
@@ -105,11 +105,11 @@ namespace design {
  */
 template<typename T = double>
 struct PRSpec {
-    static_assert(damp::is_floating_point_v<T>, "PRSpec's gains are floating-point: PRSpec{.Kp = 1.0, .Ki = 200.0, .w0 = 314.0, .wc = 10.0}.");
-    T                        Kp{}; ///< Proportional gain Kp, finite
-    damp::type_identity_t<T> Ki{}; ///< Resonant (integral) gain Kᵢ at ω₀, finite
-    damp::type_identity_t<T> w0{}; ///< Resonant frequency ω₀ [rad/s], > 0, the fundamental's in a bank: 2π·50 for a 50 Hz grid
-    damp::type_identity_t<T> wc{}; ///< Resonant bandwidth ωc [rad/s], ≥ 0; 0 is the ideal PR, and 5–15 rad/s is typical of a non-ideal one
+    static_assert(damp::is_floating_point_v<T>, "PRSpec's gains are floating-point: PRSpec{.Kp = 1.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 10.0}.");
+    T                        Kp{};        ///< Proportional gain Kp, finite
+    damp::type_identity_t<T> Ki{};        ///< Resonant (integral) gain Kᵢ at ω₀, finite
+    damp::type_identity_t<T> frequency{}; ///< Resonant frequency ω₀/2π [Hz], > 0, the fundamental's in a bank: 50 for a 50 Hz grid
+    damp::type_identity_t<T> bandwidth{}; ///< Resonant bandwidth ωc [rad/s], ≥ 0; 0 is the ideal PR, and 5–15 rad/s is typical of a non-ideal one
 };
 
 /**
@@ -124,10 +124,10 @@ struct PRSpec {
  */
 template<typename T = double>
 struct PRGains {
-    T Kp{}; ///< Proportional gain (finite)
-    T Ki{}; ///< Resonant (integral) gain (finite): the resonant term's gain at ω₀
-    T w0{}; ///< [rad/s] Resonant frequency, the fundamental's in a bank, e.g. 2π·50 for a 50 Hz grid (> 0)
-    T wc{}; ///< [rad/s] Resonant-term bandwidth (≥ 0); 0 = ideal PR, 5–15 rad/s typical non-ideal
+    T Kp{};        ///< Proportional gain (finite)
+    T Ki{};        ///< Resonant (integral) gain (finite): the resonant term's gain at ω₀
+    T frequency{}; ///< [Hz] Resonant frequency ω₀/2π, the fundamental's in a bank, e.g. 50 for a 50 Hz grid (> 0)
+    T bandwidth{}; ///< [rad/s] Resonant-term bandwidth (≥ 0); 0 = ideal PR, 5–15 rad/s typical non-ideal
 
     /**
      * @brief [s] Back-calculation tracking time T_t (≥ 0; AntiWindup::tracking_time): ΔR =
@@ -147,7 +147,7 @@ struct PRGains {
             return PRGains{};
         }
         const T order = static_cast<T>(h);
-        return PRGains{.Kp = T{0}, .Ki = Ki / order, .w0 = w0 * order, .wc = wc, .tracking_time = tracking_time};
+        return PRGains{.Kp = T{0}, .Ki = Ki / order, .frequency = frequency * order, .bandwidth = bandwidth, .tracking_time = tracking_time};
     }
 
     /**
@@ -157,15 +157,17 @@ struct PRGains {
      * Ideal (ω_c = 0): num = {Kp, Kᵢ, Kp·ω₀²}, den = {1, 0, ω₀²}.
      */
     [[nodiscard]] constexpr TransferFunction<3, 3, T> to_continuous_transfer_function() const {
-        if (wc > T{0}) {
+        const T w0 = T{2} * damp::numbers::pi_v<T> * frequency;
+        const T w0_sq = w0 * w0;
+        if (bandwidth > T{0}) {
             return TransferFunction<3, 3, T>{
-                .num = {Kp, T{2} * wc * (Kp + Ki), Kp * w0 * w0},
-                .den = {T{1}, T{2} * wc, w0 * w0},
+                .num = {Kp, T{2} * bandwidth * (Kp + Ki), Kp * w0_sq},
+                .den = {T{1}, T{2} * bandwidth, w0_sq},
             };
         }
         return TransferFunction<3, 3, T>{
-            .num = {Kp, Ki, Kp * w0 * w0},
-            .den = {T{1}, T{0}, w0 * w0},
+            .num = {Kp, Ki, Kp * w0_sq},
+            .den = {T{1}, T{0}, w0_sq},
         };
     }
 
@@ -176,9 +178,11 @@ struct PRGains {
      * row is [0, 2Kᵢω_c] (non-ideal) or [0, Kᵢ] (ideal).
      */
     [[nodiscard]] constexpr StateSpace<2, 1, 1, T> to_continuous_state_space() const {
-        const T c_res = (wc > T{0}) ? (T{2} * Ki * wc) : Ki;
+        const T w0 = T{2} * damp::numbers::pi_v<T> * frequency;
+        const T w0_sq = w0 * w0;
+        const T c_res = (bandwidth > T{0}) ? (T{2} * Ki * bandwidth) : Ki;
         return StateSpace{
-            .A = Matrix<2, 2, T>{{T{0}, T{1}}, {-w0 * w0, -T{2} * wc}},
+            .A = Matrix<2, 2, T>{{T{0}, T{1}}, {-w0_sq, -T{2} * bandwidth}},
             .B = Matrix<2, 1, T>{{T{0}}, {T{1}}},
             .C = Matrix<1, 2, T>{{T{0}, c_res}},
             .D = Matrix<1, 1, T>{{Kp}},
@@ -341,7 +345,7 @@ struct [[nodiscard]] PRResult {
         }
         return detail::error_law(bank<NH - 1>([this](size_t i) {
             PRGains<T> warped = resonator(i);
-            warped.w0 = detail::pr_prewarped_w0(warped.w0, Ts);
+            warped.frequency = detail::pr_prewarped_frequency(warped.frequency, Ts);
             return *discretize(warped.to_continuous_state_space(), Ts, DiscretizationMethod::Tustin);
         }));
     }
@@ -397,20 +401,19 @@ template<size_t NH, typename... Opts>
  * `PRController` from the result.
  *
  * Give all four numbers of the spec. The scalar type follows `Ts`, so a braced spec needs no
- * template argument: `design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = w, .wc = 10.0}, kTs)`. The ideal
+ * template argument: `design::pr({.Kp = 1.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 10.0}, kTs)`. The ideal
  * PR, @f$\omega_c = 0@f$, has its infinite gain only at @f$\omega_0@f$ and is fragile to a drift in
  * the grid's frequency. In practice, prefer a non-ideal PR with a few rad/s of @f$\omega_c@f$.
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr double kGrid = 2.0 * damp::numbers::pi_v<double> * 50.0; // 50 Hz [rad/s]
  * // 50 Hz grid current controller at 10 kHz, clamped to the bus, unwinding over 2 ms
- * constexpr auto kCurrent = design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = kGrid, .wc = 10.0}, kTs,
+ * constexpr auto kCurrent = design::pr({.Kp = 1.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 10.0}, kTs,
  *                                      design::ActuatorLimits{.lower = {-400.0}, .upper = {400.0}},
  *                                      design::AntiWindup{.tracking_time = 2e-3});
  * static constinit Law<kCurrent, float> current; // each tick: v = current.step(i_ref, i_meas);
  * // Fundamental plus 5th and 7th line harmonics, Kᵢ/h at h·ω₀
- * constexpr auto kBank = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = kGrid, .wc = 5.0}, kTs,
+ * constexpr auto kBank = design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, kTs,
  *                                   design::Harmonics{{1, 5, 7}});
  * @endcode
  *
@@ -487,7 +490,7 @@ constexpr PRResult<T, detail::pr_resonators<Opts...>, detail::siso_parts<Opts...
     const AntiWindup<T> windup = detail::anti_windup_of<T>(opts...); // T_t = 0 and unbounded without one
 
     Result out{
-        .gains = {.Kp = spec.Kp, .Ki = spec.Ki, .w0 = spec.w0, .wc = spec.wc, .tracking_time = windup.tracking_time},
+        .gains = {.Kp = spec.Kp, .Ki = spec.Ki, .frequency = spec.frequency, .bandwidth = spec.bandwidth, .tracking_time = windup.tracking_time},
         .harmonics = detail::pr_harmonics_of<Result::resonators>(opts...),
         .limits = {.actuator = detail::siso_actuator_limits_of<T>(opts...), .actuator_rate = detail::siso_actuator_rate_limits_of<T>(opts...), .resonant = windup.limits},
         .Ts = Ts,
@@ -499,7 +502,7 @@ constexpr PRResult<T, detail::pr_resonators<Opts...>, detail::siso_parts<Opts...
         }
     }
     const PRGains<T>& g = out.gains;
-    if (!detail::take_loop_point(out, opts...) || !out.limits.valid() || !detail::pr_bank_coefficients(g.Kp, g.Ki, g.w0, g.wc, g.tracking_time, Ts, out.harmonics)) {
+    if (!detail::take_loop_point(out, opts...) || !out.limits.valid() || !detail::pr_bank_coefficients(g.Kp, g.Ki, g.frequency, g.bandwidth, g.tracking_time, Ts, out.harmonics)) {
         return detail::refused<Result>(DesignStatus::invalid_parameter);
     }
     detail::set_status(out, DesignStatus::ok);
@@ -529,8 +532,7 @@ constexpr auto pr(const PRSpec<T>& spec, const Opts&... opts) {
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr double kGrid = 2.0 * damp::numbers::pi_v<double> * 50.0; // 50 Hz [rad/s]
- * static constinit PRController pr{design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = kGrid, .wc = 10.0}, kTs).as<float>()};
+ * static constinit PRController pr{design::pr({.Kp = 1.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 10.0}, kTs).as<float>()};
  * // each tick:
  * float u = pr.step(i_ref, i_meas);
  * @endcode
@@ -584,7 +586,7 @@ constexpr auto pr(const PRSpec<T>& spec, const Opts&... opts) {
  * | track(u, e), track(u, r, y) | in place of each `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command |
  * | gains(), set_gains(g) | the gains in force (`design::PRGains`); changes them at run time |
- * | set_frequency(w0) | changes the resonant frequency alone |
+ * | set_frequency(f) | changes the resonant frequency [Hz] alone |
  * | set_gains(res) | installs another design of `design::pr` at the same harmonics and sample period, and keeps the limits and the memory |
  * | limits(), set_limits(lim) | the limits on the command, its move, and the resonant terms (`design::PRLimits`); changes them at run time |
  * | resonant(), harmonics() | the sum of the resonant terms in the last command; the order of each resonator |
@@ -875,7 +877,7 @@ public:
 
     /** @brief Returns the gains in force: the design's, or the last ones `set_gains` or `set_frequency` took. */
     [[nodiscard]] constexpr design::PRGains<T> gains() const {
-        design::PRGains<T> g{.Kp = k_->Kp, .Ki = k_->Ki, .w0 = k_->w0, .wc = k_->wc, .tracking_time = T{0}};
+        design::PRGains<T> g{.Kp = k_->Kp, .Ki = k_->Ki, .frequency = k_->frequency, .bandwidth = k_->bandwidth, .tracking_time = T{0}};
         if constexpr (kTracking) {
             g.tracking_time = k_->track.tracking_time;
         }
@@ -886,8 +888,8 @@ public:
      * @brief Changes the gains, from the next tick on.
      *
      * Each resonator keeps its output and its increment, so the command does not jump. Refused
-     * (false, nothing changed) for a `Kp` or a `Ki` that is not finite, a `wc` or a `tracking_time`
-     * that is below 0 or not finite, a `w0` that is not finite and positive or that puts a
+     * (false, nothing changed) for a `Kp` or a `Ki` that is not finite, a `bandwidth` or a `tracking_time`
+     * that is below 0 or not finite, a `frequency` that is not finite and positive or that puts a
      * resonance at or above Nyquist, or a coefficient that overflows. A `Law<kRes, T>::Tunable`
      * also refuses a tracking time on a design without one. A `Law<kRes, T>`, whose gains are
      * constants of the type, has no `set_gains`.
@@ -902,23 +904,23 @@ public:
     }
 
     /**
-     * @brief Moves the resonance to @p w0, for a grid frequency that drifts.
+     * @brief Moves the resonance to @p frequency [Hz], for a grid frequency that drifts.
      *
-     * In a bank every harmonic moves with it. It is `set_gains` with `w0` alone changed. Refused
-     * (false, nothing changed) for a @p w0 that is not finite and positive, or one that puts a
+     * In a bank every harmonic moves with it. It is `set_gains` with `frequency` alone changed.
+     * Refused (false, nothing changed) for a @p frequency that is not finite and positive, or one that puts a
      * resonance at or above Nyquist: the bank is retuned whole or not at all.
      *
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
      *
-     * @param w0 The new resonant frequency [rad/s], a bank's fundamental
+     * @param frequency The new resonant frequency [Hz], a bank's fundamental, such as a PLL's `frequency()`
      * @return Whether the bank was retuned
      */
-    [[nodiscard]] constexpr bool set_frequency(T w0)
+    [[nodiscard]] constexpr bool set_frequency(T frequency)
         requires kHeld
     {
         design::PRGains<T> g = gains();
-        g.w0 = w0;
+        g.frequency = frequency;
         return take(g, k_->Ts, k_->harmonics);
     }
 
@@ -1003,7 +1005,7 @@ private:
      */
     [[nodiscard]] constexpr bool take(const design::PRGains<T>& g, T Ts, const damp::array<size_t, NH>& orders) {
         if constexpr (kHeld) {
-            auto set = detail::pr_gain_set<GainSet::parts, GainSet::siso>(g.Kp, g.Ki, g.w0, g.wc, g.tracking_time, Ts, orders);
+            auto set = detail::pr_gain_set<GainSet::parts, GainSet::siso>(g.Kp, g.Ki, g.frequency, g.bandwidth, g.tracking_time, Ts, orders);
             if (!set) {
                 return false;
             }
@@ -1169,7 +1171,7 @@ struct law_family<design::PRResult<U, NH, Parts>> : gain_set_family {
         constexpr auto    d = damp::as<T>(Res);
         constexpr PRParts kParts = part_if(Res.gains.tracking_time != U{0}, PRParts::tracking) | part_if(bounds_anything(Res.limits.resonant), PRParts::resonant_limit)
                                  | part_if(has(Parts, Holds::handover), PRParts::handover);
-        auto              set = pr_gain_set<kParts, siso_shape_of(Res)>(d.gains.Kp, d.gains.Ki, d.gains.w0, d.gains.wc, d.gains.tracking_time, d.Ts, d.harmonics);
+        auto              set = pr_gain_set<kParts, siso_shape_of(Res)>(d.gains.Kp, d.gains.Ki, d.gains.frequency, d.gains.bandwidth, d.gains.tracking_time, d.Ts, d.harmonics);
         if constexpr (has(Parts, Holds::handover)) {
             if (set) {
                 set->fade = fade_decay(d.Ts, d.fade_time);

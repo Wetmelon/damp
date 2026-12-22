@@ -635,7 +635,7 @@ TEST_CASE("ESKFResult::as<U>() conversion") {
 TEST_CASE("ErrorStateKalmanFilter: valid(), last_status(), and an invalid filter changes nothing") {
     using F = ErrorStateKalmanFilter<2, double>;
     const Matrix<2, 2> H2 = Matrix<2, 2>::identity();
-    F                  eskf{ErrorStateKalmanFilterConfig<2, double>{.Qc = Matrix<2, 2>::identity() * 1e-3, .P0 = Matrix<2, 2>::identity()}};
+    F                  eskf{ErrorStateKalmanFilterSpec<2, double>{.Qc = Matrix<2, 2>::identity() * 1e-3, .P0 = Matrix<2, 2>::identity()}};
     REQUIRE(eskf.valid());
     eskf.update_innovation(ColVec{0.5, 0.0}, H2, Matrix<2, 2>::identity());
     CHECK(eskf.last_status() == UpdateStatus::ok);
@@ -653,9 +653,9 @@ TEST_CASE("ErrorStateKalmanFilter: valid(), last_status(), and an invalid filter
     CHECK_FALSE(default_built.valid());
 
     for (const double bad : {runtime_nan(), -1.0}) {
-        const F bad_noise{ErrorStateKalmanFilterConfig<2, double>{.Qc = Matrix<2, 2>::identity() * bad, .P0 = Matrix<2, 2>::identity()}};
+        const F bad_noise{ErrorStateKalmanFilterSpec<2, double>{.Qc = Matrix<2, 2>::identity() * bad, .P0 = Matrix<2, 2>::identity()}};
         CHECK_FALSE(bad_noise.valid());
-        F bad_prior{ErrorStateKalmanFilterConfig<2, double>{.Qc = Matrix<2, 2>::identity(), .P0 = Matrix<2, 2>::identity() * bad}};
+        F bad_prior{ErrorStateKalmanFilterSpec<2, double>{.Qc = Matrix<2, 2>::identity(), .P0 = Matrix<2, 2>::identity() * bad}};
         CHECK_FALSE(bad_prior.valid());
         bad_prior.reset(ColVec<2>{}, Matrix<2, 2>::identity());
         CHECK(bad_prior.valid());

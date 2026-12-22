@@ -283,7 +283,7 @@ TEST_SUITE("PID Design - Margin helpers") {
 
 TEST_SUITE("PID Design - LoopShape") {
     TEST_CASE("PI at ωc on 1/(s+1)") {
-        const auto pi = design::pid(kLag1, kTs, design::LoopShape{.wc = 2.0, .phase_margin = 60.0, .mode = PIDMode::PI});
+        const auto pi = design::pid(kLag1, kTs, design::LoopShape{.crossover = 2.0, .phase_margin = 60.0, .mode = PIDMode::PI});
         REQUIRE(pi.success);
         CHECK(pi.gains.Kp > 0.0);
         CHECK(pi.gains.Ki > 0.0);
@@ -293,7 +293,7 @@ TEST_SUITE("PID Design - LoopShape") {
     }
 
     TEST_CASE("LoopShape takes the derivative filter and the 2-DOF weights from the options") {
-        const auto r = design::pid(kLag1, kTs, design::LoopShape{.wc = 2.0, .phase_margin = 70.0, .mode = PIDMode::PI}, design::DerivativeFilter{.Tf = 1e-3}, design::SetpointWeights{.b = 0.0, .c = 0.0});
+        const auto r = design::pid(kLag1, kTs, design::LoopShape{.crossover = 2.0, .phase_margin = 70.0, .mode = PIDMode::PI}, design::DerivativeFilter{.Tf = 1e-3}, design::SetpointWeights{.b = 0.0, .c = 0.0});
         REQUIRE(r.success);
         CHECK(r.gains.Tf == doctest::Approx(1e-3));
         CHECK(r.gains.b == doctest::Approx(0.0));
@@ -302,7 +302,7 @@ TEST_SUITE("PID Design - LoopShape") {
     }
 
     TEST_CASE("1-DOF LoopShape is unchanged by SetpointWeights{1, 1}") {
-        const design::LoopShape rule{.wc = 2.0, .phase_margin = 60.0, .mode = PIDMode::PI};
+        const design::LoopShape rule{.crossover = 2.0, .phase_margin = 60.0, .mode = PIDMode::PI};
         const auto              a = design::pid(kLag1, kTs, rule);
         const auto              b = design::pid(kLag1, kTs, rule, design::SetpointWeights{.b = 1.0, .c = 1.0});
         REQUIRE(a.success);
@@ -315,7 +315,7 @@ TEST_SUITE("PID Design - LoopShape") {
     TEST_CASE("I-P LoopShape matches 1-DOF T −3 dB") {
         constexpr StateSpace    sys = kLag1;
         constexpr double        wc = 2.0;
-        const design::LoopShape rule{.wc = wc, .phase_margin = 60.0, .mode = PIDMode::PI};
+        const design::LoopShape rule{.crossover = wc, .phase_margin = 60.0, .mode = PIDMode::PI};
         const auto              r1 = design::pid(sys, kTs, rule).gains;
         const auto              r0_res = design::pid(sys, kTs, rule, design::SetpointWeights{.b = 0.0, .c = 0.0});
         REQUIRE(r0_res.success);
@@ -364,12 +364,12 @@ TEST_SUITE("PID Design - LoopShape") {
         };
         constexpr double wc = 27650.638614364343;
         for (int k = 600; k <= 955; k += 5) {
-            const auto tuned = design::pid(sys, 1e-7, design::LoopShape{.wc = wc, .phase_margin = static_cast<double>(k) / 10.0}, design::SetpointWeights{.b = 1.0, .c = 0.0});
+            const auto tuned = design::pid(sys, 1e-7, design::LoopShape{.crossover = wc, .phase_margin = static_cast<double>(k) / 10.0}, design::SetpointWeights{.b = 1.0, .c = 0.0});
             REQUIRE(tuned.success);
             CHECK(tuned.gains.Kp > 0.0);
         }
         // The direct fit needs Kp < 0 here: refused rather than returned.
-        const auto past = design::pid(sys, 1e-7, design::LoopShape{.wc = wc, .phase_margin = 96.0}, design::SetpointWeights{.b = 1.0, .c = 0.0});
+        const auto past = design::pid(sys, 1e-7, design::LoopShape{.crossover = wc, .phase_margin = 96.0}, design::SetpointWeights{.b = 1.0, .c = 0.0});
         CHECK_FALSE(past.success);
         CHECK(past.status == DesignStatus::not_placeable);
     }
@@ -377,22 +377,22 @@ TEST_SUITE("PID Design - LoopShape") {
     TEST_CASE("LoopShape refuses a law that cannot realize the crossover with positive gains") {
         // 1/(s(s+1)) at ωc = 1 needs phase lead for 60°: a PI would need Ki < 0.
         constexpr StateSpace type1{.A = {{0.0, 1.0}, {0.0, -1.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
-        CHECK(loop_shape(type1, {.wc = 1.0, .mode = PIDMode::PI}).status == DesignStatus::not_placeable);
+        CHECK(loop_shape(type1, {.crossover = 1.0, .mode = PIDMode::PI}).status == DesignStatus::not_placeable);
         // 1/(s+1)² at ωc = 2: the PI fit had Ki < 0 and an unstable closed loop.
         constexpr StateSpace lag2{.A = {{-1.0, 1.0}, {0.0, -1.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
-        CHECK(loop_shape(lag2, {.wc = 2.0, .mode = PIDMode::PI}).status == DesignStatus::not_placeable);
+        CHECK(loop_shape(lag2, {.crossover = 2.0, .mode = PIDMode::PI}).status == DesignStatus::not_placeable);
         // 1/(s+1)³ at ωc = 3: every law needed Kp < 0.
-        CHECK(loop_shape(kLag3, {.wc = 3.0, .mode = PIDMode::PI}).status == DesignStatus::not_placeable);
-        CHECK(loop_shape(kLag3, {.wc = 3.0, .mode = PIDMode::PID}).status == DesignStatus::not_placeable);
+        CHECK(loop_shape(kLag3, {.crossover = 3.0, .mode = PIDMode::PI}).status == DesignStatus::not_placeable);
+        CHECK(loop_shape(kLag3, {.crossover = 3.0, .mode = PIDMode::PID}).status == DesignStatus::not_placeable);
         // 1/(s+1): a PD at ωc = 5 would need Kd < 0, a PID at ωc = 0.1 Kp < 0.
-        CHECK(loop_shape(kLag1, {.wc = 5.0, .mode = PIDMode::PD}).status == DesignStatus::not_placeable);
-        CHECK(loop_shape(kLag1, {.wc = 0.1, .mode = PIDMode::PID}).status == DesignStatus::not_placeable);
+        CHECK(loop_shape(kLag1, {.crossover = 5.0, .mode = PIDMode::PD}).status == DesignStatus::not_placeable);
+        CHECK(loop_shape(kLag1, {.crossover = 0.1, .mode = PIDMode::PID}).status == DesignStatus::not_placeable);
     }
 
     TEST_CASE("LoopShape refuses an unstable closed loop (P on 1/(s+1)³ above the ultimate frequency)") {
         // Kp = 1/|P(j3)| = 10^1.5 > 8, the ultimate gain of 1/(s+1)³.
-        CHECK(loop_shape(kLag3, {.wc = 3.0, .mode = PIDMode::P}).status == DesignStatus::not_stabilizable);
-        CHECK(loop_shape(kLag3, {.wc = 0.5, .mode = PIDMode::P}).success);
+        CHECK(loop_shape(kLag3, {.crossover = 3.0, .mode = PIDMode::P}).status == DesignStatus::not_stabilizable);
+        CHECK(loop_shape(kLag3, {.crossover = 0.5, .mode = PIDMode::P}).success);
     }
 
     TEST_CASE("LoopShape's certificate does not depend on the time unit") {
@@ -401,26 +401,26 @@ TEST_SUITE("PID Design - LoopShape") {
         // sampled loop is certified, so the fast copy is sampled a thousand times faster too.
         constexpr double     a = 1000.0;
         constexpr StateSpace fast{.A = {{-a, a, 0.0}, {0.0, -a, a}, {0.0, 0.0, -a}}, .B = {{0.0}, {0.0}, {a}}, .C = {{1.0, 0.0, 0.0}}};
-        const auto           slow_g = design::pid(kLag3, kTs, design::LoopShape{.wc = 0.5}, design::DerivativeFilter{.Tf = 0.2});
-        const auto           fast_g = design::pid(fast, kTs / a, design::LoopShape{.wc = 500.0}, design::DerivativeFilter{.Tf = 2e-4});
+        const auto           slow_g = design::pid(kLag3, kTs, design::LoopShape{.crossover = 0.5}, design::DerivativeFilter{.Tf = 0.2});
+        const auto           fast_g = design::pid(fast, kTs / a, design::LoopShape{.crossover = 500.0}, design::DerivativeFilter{.Tf = 2e-4});
         REQUIRE(slow_g.success);
         REQUIRE(fast_g.success);
         CHECK(fast_g.gains.Kp == doctest::Approx(slow_g.gains.Kp).epsilon(1e-9));
         CHECK(fast_g.gains.Ki == doctest::Approx(a * slow_g.gains.Ki).epsilon(1e-9));
         CHECK(fast_g.gains.Kd == doctest::Approx(slow_g.gains.Kd / a).epsilon(1e-9));
         // Past the ultimate gain (Kp = (1 + ωc²)^{3/2} > 8) both copies are refused.
-        CHECK(loop_shape(kLag3, {.wc = 1.75, .mode = PIDMode::P}).status == DesignStatus::not_stabilizable);
-        CHECK(design::pid(fast, kTs / a, design::LoopShape{.wc = 1750.0, .mode = PIDMode::P}).status == DesignStatus::not_stabilizable);
+        CHECK(loop_shape(kLag3, {.crossover = 1.75, .mode = PIDMode::P}).status == DesignStatus::not_stabilizable);
+        CHECK(design::pid(fast, kTs / a, design::LoopShape{.crossover = 1750.0, .mode = PIDMode::P}).status == DesignStatus::not_stabilizable);
 
         // A float PI at ωc = 1000 rad/s on 1/(s+1) was refused above ωc ≈ 200 rad/s.
         constexpr StateSpace lag1f{.A = {{-1.0f}}, .B = {{1.0f}}, .C = {{1.0f}}};
-        const auto           f = design::pid(lag1f, 1e-4f, design::LoopShape{.wc = 1000.0f, .mode = PIDMode::PI});
+        const auto           f = design::pid(lag1f, 1e-4f, design::LoopShape{.crossover = 1000.0f, .mode = PIDMode::PI});
         REQUIRE(f.success);
         CHECK(static_cast<double>(f.gains.Kp) == doctest::Approx(-0.5 + (std::sqrt(3.0) / 2.0 * 1000.0)).epsilon(2e-3)); // the continuous plant's, near it at ωc·Ts = 0.1
         CHECK(design::loop_margins(lag1f, f).phase_margin == doctest::Approx(60.0f).epsilon(1e-3));
         // An R–L current loop 1000/(s + 100) at 1 kHz, in float.
         constexpr StateSpace rl{.A = {{-100.0f}}, .B = {{1000.0f}}, .C = {{1.0f}}};
-        CHECK(design::pid(rl, 1e-5f, design::LoopShape{.wc = 6283.0f, .mode = PIDMode::PI}).success);
+        CHECK(design::pid(rl, 1e-5f, design::LoopShape{.crossover = 6283.0f, .mode = PIDMode::PI}).success);
     }
 
     TEST_CASE("LoopShape on a reverse-acting plant returns the negated gains") {
@@ -439,21 +439,21 @@ TEST_SUITE("PID Design - LoopShape") {
             CHECK(r.gains.Kp < 0.0);
             CHECK(PIDController<double>{r}.valid());
         };
-        check_negated(kLag1, rev1, {.wc = 2.0, .mode = PIDMode::P}, 1.0);
-        check_negated(kLag1, rev1, {.wc = 2.0, .mode = PIDMode::PI}, 1.0);
-        check_negated(kLag1, rev1, {.wc = 2.0, .mode = PIDMode::PID}, 1.0);
-        check_negated(kLag1, rev1, {.wc = 2.0, .mode = PIDMode::PI}, 0.0);  // the 2-DOF crossover search
-        check_negated(osc, rev_osc, {.wc = 2.0, .mode = PIDMode::PD}, 1.0); // the plant lags 162° at ωc = 2: the PD leads
-        check_negated(osc, rev_osc, {.wc = 2.0, .mode = PIDMode::PID}, 1.0);
+        check_negated(kLag1, rev1, {.crossover = 2.0, .mode = PIDMode::P}, 1.0);
+        check_negated(kLag1, rev1, {.crossover = 2.0, .mode = PIDMode::PI}, 1.0);
+        check_negated(kLag1, rev1, {.crossover = 2.0, .mode = PIDMode::PID}, 1.0);
+        check_negated(kLag1, rev1, {.crossover = 2.0, .mode = PIDMode::PI}, 0.0);  // the 2-DOF crossover search
+        check_negated(osc, rev_osc, {.crossover = 2.0, .mode = PIDMode::PD}, 1.0); // the plant lags 162° at ωc = 2: the PD leads
+        check_negated(osc, rev_osc, {.crossover = 2.0, .mode = PIDMode::PID}, 1.0);
 
         // A refusal mirrors too: 1/(s+1)³ at ωc = 3 is past the ultimate gain (P) and needs lead (PI).
         constexpr StateSpace<3, 1, 1> rev3{.A = kLag3.A, .B = kLag3.B, .C = {{-1.0, 0.0, 0.0}}};
-        CHECK(loop_shape(rev3, {.wc = 3.0, .mode = PIDMode::P}).status == DesignStatus::not_stabilizable);
-        CHECK(loop_shape(rev3, {.wc = 3.0, .mode = PIDMode::PI}).status == DesignStatus::not_placeable);
+        CHECK(loop_shape(rev3, {.crossover = 3.0, .mode = PIDMode::P}).status == DesignStatus::not_stabilizable);
+        CHECK(loop_shape(rev3, {.crossover = 3.0, .mode = PIDMode::PI}).status == DesignStatus::not_placeable);
     }
 
     TEST_CASE("LoopShape P meets the crossover: |Kp P(jωc)| = 1") {
-        const auto p = loop_shape(kLag1, {.wc = 2.0, .mode = PIDMode::P});
+        const auto p = loop_shape(kLag1, {.crossover = 2.0, .mode = PIDMode::P});
         REQUIRE(p.success);
         CHECK(p.gains.Kp == doctest::Approx(std::sqrt(5.0)));
     }
@@ -462,13 +462,13 @@ TEST_SUITE("PID Design - LoopShape") {
         constexpr StateSpace type1{.A = {{0.0, 1.0}, {0.0, -1.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
         for (const double Tf : {0.0, 0.1, 0.3}) {
             for (const auto mode : {PIDMode::PD, PIDMode::PID}) {
-                const auto res = design::pid(type1, kTs, design::LoopShape{.wc = 1.0, .mode = mode}, design::DerivativeFilter{.Tf = Tf});
+                const auto res = design::pid(type1, kTs, design::LoopShape{.crossover = 1.0, .mode = mode}, design::DerivativeFilter{.Tf = Tf});
                 REQUIRE(res.success);
                 const auto m = design::loop_margins(type1, res);
                 CHECK(m.gain_crossover == doctest::Approx(1.0).epsilon(1e-9));
                 CHECK(m.phase_margin == doctest::Approx(60.0).epsilon(1e-9));
             }
-            const auto res = design::pid(kLag3, kTs, design::LoopShape{.wc = 1.0}, design::DerivativeFilter{.Tf = Tf});
+            const auto res = design::pid(kLag3, kTs, design::LoopShape{.crossover = 1.0}, design::DerivativeFilter{.Tf = Tf});
             REQUIRE(res.success);
             const auto& g = res.gains;
             CHECK(g.Ki == doctest::Approx(g.Kp * g.Kp / (4.0 * g.Kd))); // Ti = 4 Td
@@ -480,14 +480,14 @@ TEST_SUITE("PID Design - LoopShape") {
 
     TEST_CASE("LoopShape refuses a non-finite or out-of-range spec") {
         const double nan = runtime_nan();
-        CHECK(loop_shape(kLag1, {.wc = 1.0, .phase_margin = nan}).status == DesignStatus::invalid_parameter);
-        CHECK(loop_shape(kLag1, {.wc = 1.0, .phase_margin = 0.0}).status == DesignStatus::invalid_parameter);
-        CHECK(loop_shape(kLag1, {.wc = 1.0, .phase_margin = 180.0}).status == DesignStatus::invalid_parameter);
-        CHECK(design::pid(kLag1, kTs, design::LoopShape{.wc = 1.0}, design::DerivativeFilter{.Tf = -0.1}).status == DesignStatus::invalid_parameter);
-        CHECK(loop_shape(kLag1, {.wc = nan}).status == DesignStatus::invalid_parameter);
-        CHECK(loop_shape(kLag1, {.wc = 0.0}).status == DesignStatus::invalid_parameter);
+        CHECK(loop_shape(kLag1, {.crossover = 1.0, .phase_margin = nan}).status == DesignStatus::invalid_parameter);
+        CHECK(loop_shape(kLag1, {.crossover = 1.0, .phase_margin = 0.0}).status == DesignStatus::invalid_parameter);
+        CHECK(loop_shape(kLag1, {.crossover = 1.0, .phase_margin = 180.0}).status == DesignStatus::invalid_parameter);
+        CHECK(design::pid(kLag1, kTs, design::LoopShape{.crossover = 1.0}, design::DerivativeFilter{.Tf = -0.1}).status == DesignStatus::invalid_parameter);
+        CHECK(loop_shape(kLag1, {.crossover = nan}).status == DesignStatus::invalid_parameter);
+        CHECK(loop_shape(kLag1, {.crossover = 0.0}).status == DesignStatus::invalid_parameter);
         constexpr StateSpace sampled{.A = {{0.9}}, .B = {{1.0}}, .C = {{1.0}}, .Ts = 0.01};
-        CHECK(loop_shape(sampled, {.wc = 1.0}).status == DesignStatus::invalid_sample_time);
+        CHECK(loop_shape(sampled, {.crossover = 1.0}).status == DesignStatus::invalid_sample_time);
     }
 
     TEST_CASE("LoopShape and PolePlacement accept a plant with noise channels") {
@@ -499,9 +499,9 @@ TEST_SUITE("PID Design - LoopShape") {
             .H = Matrix<1, 1>::identity(),
         };
         constexpr StateSpace plain{.A = noisy.A, .B = noisy.B, .C = noisy.C};
-        const auto           a = loop_shape(noisy, {.wc = 1.0});
+        const auto           a = loop_shape(noisy, {.crossover = 1.0});
         REQUIRE(a.success);
-        CHECK(a.gains.Kp == doctest::Approx(loop_shape(plain, {.wc = 1.0}).gains.Kp).epsilon(1e-14));
+        CHECK(a.gains.Kp == doctest::Approx(loop_shape(plain, {.crossover = 1.0}).gains.Kp).epsilon(1e-14));
         const auto p = design::pid(noisy, kTs, design::PolePlacement{.omega = 3.0});
         REQUIRE(p.success);
         CHECK(p.gains.Kp == doctest::Approx(design::pid(plain, kTs, design::PolePlacement{.omega = 3.0}).gains.Kp).epsilon(1e-14));
@@ -510,8 +510,8 @@ TEST_SUITE("PID Design - LoopShape") {
     TEST_CASE("LoopShape on a transfer function fits its realization") {
         constexpr TransferFunction<1, 3> tf{.num = {1.0}, .den = {1.0, 0.5, 1.0}};
         constexpr StateSpace             ss{.A = {{0.0, 1.0}, {-1.0, -0.5}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
-        const auto                       from_tf = loop_shape(tf, {.wc = 1.0});
-        const auto                       from_ss = loop_shape(ss, {.wc = 1.0});
+        const auto                       from_tf = loop_shape(tf, {.crossover = 1.0});
+        const auto                       from_ss = loop_shape(ss, {.crossover = 1.0});
         REQUIRE(from_tf.success);
         CHECK(from_tf.gains.Kp == doctest::Approx(from_ss.gains.Kp).epsilon(1e-12));
         CHECK(from_tf.gains.Ki == doctest::Approx(from_ss.gains.Ki).epsilon(1e-12));
@@ -537,7 +537,7 @@ TEST_SUITE("PID Design - LoopShape") {
             .D = Matrix{{0.0}},
         };
         const auto a = matlab::pidtune(sys, 1.0);
-        const auto b = design::pid(sys, kTs, design::LoopShape{.wc = 1.0, .phase_margin = 60.0, .mode = PIDMode::PID});
+        const auto b = design::pid(sys, kTs, design::LoopShape{.crossover = 1.0, .phase_margin = 60.0, .mode = PIDMode::PID});
         REQUIRE(a.has_value());
         REQUIRE(b.success);
         // pidtune's are the continuous plant's, as MATLAB®'s; design::pid's are the held plant's, near them at ωc·Ts = 0.01
@@ -637,27 +637,27 @@ TEST_SUITE("PID Design - The loop's delay (InputDelay)") {
         const design::InputDelay<1, T> wait{Ts};
         for (const T wc : {T{800}, T{3400}, T{5000}}) {
             CAPTURE(wc);
-            const auto res = design::pid(coil, Ts, design::LoopShape<T>{.wc = wc, .phase_margin = T{48}, .mode = PIDMode::PI}, wait);
+            const auto res = design::pid(coil, Ts, design::LoopShape<T>{.crossover = wc, .phase_margin = T{48}, .mode = PIDMode::PI}, wait);
             REQUIRE(res.success);
             const auto measured = design::loop_margins(coil, res, wait);
             CHECK(static_cast<double>(measured.phase_margin) == doctest::Approx(48.0).epsilon(std::is_same_v<T, float> ? 2e-3 : 1e-8));
             // A transfer function takes the delay as its realization does.
-            const auto from_tf = design::pid(TransferFunction<1, 2, T>{.num = {T{1000}}, .den = {T{1}, T{100}}}, Ts, design::LoopShape<T>{.wc = wc, .phase_margin = T{48}, .mode = PIDMode::PI}, wait);
+            const auto from_tf = design::pid(TransferFunction<1, 2, T>{.num = {T{1000}}, .den = {T{1}, T{100}}}, Ts, design::LoopShape<T>{.crossover = wc, .phase_margin = T{48}, .mode = PIDMode::PI}, wait);
             CHECK(from_tf.gains.Kp == doctest::Approx(res.gains.Kp).epsilon(std::is_same_v<T, float> ? 1e-4 : 1e-10));
         }
         // The 20 kHz crossover, run at 5 kHz: a PI cannot add the lead its delay would need.
         constexpr T slow = T{1} / T{5000};
-        CHECK(design::pid(coil, slow, design::LoopShape<T>{.wc = T{6860}, .phase_margin = T{48}, .mode = PIDMode::PI}, design::InputDelay<1, T>{slow}).status == DesignStatus::not_placeable);
+        CHECK(design::pid(coil, slow, design::LoopShape<T>{.crossover = T{6860}, .phase_margin = T{48}, .mode = PIDMode::PI}, design::InputDelay<1, T>{slow}).status == DesignStatus::not_placeable);
     }
 
     TEST_CASE("a crossover near Nyquist that the hold leaves no margin at is refused, though the continuous loop has it") {
         // 1/(s + 1) at 100 Hz: a PI at 250 rad/s (0.8 of Nyquist) with 60° is a stable continuous loop,
         // and the hold alone takes 72° there.
-        const design::LoopShape<double> near_nyquist{.wc = 250.0, .phase_margin = 60.0, .mode = PIDMode::PI};
-        CHECK(design::detail::loop_shape(kLag1, design::detail::LoopSpec<double>{.wc = 250.0, .phase_margin_deg = 60.0, .mode = PIDMode::PI}).success);
+        const design::LoopShape<double> near_nyquist{.crossover = 250.0, .phase_margin = 60.0, .mode = PIDMode::PI};
+        CHECK(design::detail::loop_shape(kLag1, design::detail::LoopSpec<double>{.crossover = 250.0, .phase_margin_deg = 60.0, .mode = PIDMode::PI}).success);
         CHECK(design::pid(kLag1, kTs, near_nyquist).status == DesignStatus::not_placeable);
         CHECK(design::pid(kLag1, kTs / 10.0, near_nyquist).success);
-        CHECK(design::pid(kLag1, kTs, design::LoopShape<double>{.wc = 330.0, .phase_margin = 20.0}).status == DesignStatus::invalid_parameter); // above Nyquist
+        CHECK(design::pid(kLag1, kTs, design::LoopShape<double>{.crossover = 330.0, .phase_margin = 20.0}).status == DesignStatus::invalid_parameter); // above Nyquist
     }
 }
 
@@ -682,7 +682,7 @@ TEST_SUITE("PID Design - LoopShape on a relay test's ultimate point") {
         for (const double pm : {30.0, 45.0, 60.0}) {
             for (const double Tf : {0.0, 0.05}) {
                 const auto from_relay = design::pid(design::Ultimate{.Ku = Ku, .Tu = Tu}, kTs, design::LoopShape{.phase_margin = pm}, design::DerivativeFilter{.Tf = Tf});
-                const auto from_plant = design::pid(kLag3, kTs, design::LoopShape{.wc = wu, .phase_margin = pm}, design::DerivativeFilter{.Tf = Tf});
+                const auto from_plant = design::pid(kLag3, kTs, design::LoopShape{.crossover = wu, .phase_margin = pm}, design::DerivativeFilter{.Tf = Tf});
                 REQUIRE(from_relay.success);
                 REQUIRE(from_plant.success);
                 CHECK(from_relay.gains.Kp == doctest::Approx(from_plant.gains.Kp).epsilon(1e-9));
@@ -710,7 +710,7 @@ TEST_SUITE("PID Design - LoopShape on a relay test's ultimate point") {
 
     TEST_CASE("LoopShape on Ultimate refuses what the point cannot give") {
         const design::Ultimate relay{.Ku = 5.0, .Tu = 0.8};
-        CHECK(design::pid(relay, kTs, design::LoopShape{.wc = 1.0}).status == DesignStatus::invalid_parameter); // the crossover is the point's
+        CHECK(design::pid(relay, kTs, design::LoopShape{.crossover = 1.0}).status == DesignStatus::invalid_parameter); // the crossover is the point's
         CHECK(design::pid(relay, kTs, design::LoopShape{.mode = PIDMode::PI}).status == DesignStatus::not_placeable);
         CHECK(design::pid(relay, kTs, design::LoopShape{.mode = PIDMode::P}).status == DesignStatus::not_stabilizable);
         CHECK(design::pid(relay, kTs, design::LoopShape{.mode = PIDMode::PD}).success);
@@ -816,7 +816,7 @@ TEST_SUITE("PID Design - Poles sampled at Ts") {
         const T                     one = T{1};
         const design::Poles         poles{static_cast<T>(-6.9), T{-12}};
         const design::PolePlacement pair{.omega = T{8}};
-        const design::LoopShape     shape{.wc = T{2}};
+        const design::LoopShape     shape{.crossover = T{2}};
         for (const T bad : {runtime_nan<T>(), damp::test::runtime_inf<T>()}) {
             const TransferFunction<1, 2, T> tf{.num = {bad}, .den = {one, one}};
             const TransferFunction<1, 2, T> tf_den{.num = {one}, .den = {one, bad}};
@@ -919,7 +919,7 @@ TEST_SUITE("PID Design - No seeded tracking time") {
         CHECK(design::pid(TransferFunction<1, 3>{.num = {1.0}, .den = {0.05, 0.0, 0.0}}, kTs, design::PolePlacement{.omega = 8.0, .omega_i = 1.0}).gains.tracking_time == 0.0);
         for (const double wc : {1.5, 2.0, 8.0}) { // below ωc = tan 30° the plant lags too little: C would need Kp < 0
             for (const auto mode : {PIDMode::PI, PIDMode::PID}) {
-                const auto g = loop_shape(kLag1, {.wc = wc, .mode = mode});
+                const auto g = loop_shape(kLag1, {.crossover = wc, .mode = mode});
                 REQUIRE(g.success);
                 REQUIRE(g.gains.Ki > 0.0);
                 CHECK(g.gains.tracking_time == 0.0);
@@ -1230,7 +1230,7 @@ TEST_SUITE("PID Design - Gains you have") {
         for (const double ts : {0.0, -0.01, runtime_nan()}) {
             CHECK(design::pid(design::Parallel{.Kp = 1.0}, ts).status == DesignStatus::invalid_sample_time);
             CHECK(design::pid(design::FOPDT{.K = 1.0, .L = 0.5, .tau = 2.0}, ts, design::SIMC{.tau_c = 1.0}).status == DesignStatus::invalid_sample_time);
-            CHECK(design::pid(kLag1, ts, design::LoopShape{.wc = 2.0}).status == DesignStatus::invalid_sample_time);
+            CHECK(design::pid(kLag1, ts, design::LoopShape{.crossover = 2.0}).status == DesignStatus::invalid_sample_time);
         }
     }
 

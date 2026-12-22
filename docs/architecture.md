@@ -368,7 +368,7 @@ No design can check the kind of a number given to it.
   - An MPC's `Law` keeps its QP data, and so its limits, in members.
 - Laws whose gains a user retunes take them with `gains()` and `set_gains(g)`, and another design at the same sample period with `set_gains(res)`, which keeps the limits and the memory. An RLS retunes its memory τ so.
 - A value that another estimator moves at run time, or that is model data and not a gain, has a named setter of its own, which refuses as `set_gains` does:
-  - `PRController::set_frequency(w0)` moves the resonance alone, and `gains()` reads it back. It takes rad/s: give it 2π times a PLL's frequency, which is in Hz.
+  - `PRController::set_frequency(f)` moves the resonance alone, and `gains()` reads it back. It takes Hz, as a PLL's `frequency()` gives it.
   - `ESKFOrientationFilter::set_measurement_noise(R)`, `set_accel_gate(gate)`, and `set_covariance(P)` replace a reading's noise, its gate, and the error covariance. A covariance that is not one leaves the filter not `valid()`.
 - A primitive has no design and no `gains()`: `Delay`, `SOGI`, `MSTOGI`, `MedianFilter`, `MovingAverage`, `Goertzel`, and `HarmonicAnalyzer`. A `Delay` takes its delay and a window its length when constructed, `Delay<16> d{3}`, or later from `set_delay(…)` and `set_window(n)`. An `NlmsFilter` has no design either: it learns its weights, and `set_gains(spec)` takes their number and the step size.
 

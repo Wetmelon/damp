@@ -31,7 +31,7 @@ constexpr double pi = std::numbers::pi_v<double>;
 /** A PLL at @p f_nom with the phase loop of Kp = 10, Ki = 100 (the PLLs' gains before design::pll): ω_n = √(200π), ζ = √(π/2). */
 template<typename T>
 constexpr design::PLLSpec<T> loop_spec(T f_nom) {
-    return {.frequency = f_nom, .natural_frequency = static_cast<T>(25.066282746310005), .damping = static_cast<T>(1.2533141373155001)};
+    return {.frequency = f_nom, .omega_n = static_cast<T>(25.066282746310005), .damping = static_cast<T>(1.2533141373155001)};
 }
 
 /** Its design on the input @p Input, the loop filter at a 10 kHz rate. */
@@ -239,7 +239,7 @@ TEST_SUITE("Three-Phase PLL") {
 
         ThreePhasePLL<float> pll{loop_at(Fnom)};
         // A faster loop, Kp = 40 and Ki = 1000 (the defaults are too slow to pull 5 Hz): ω_n = √(2000π), ζ = √(0.8π).
-        REQUIRE(pll.set_gains({.frequency = Fnom, .natural_frequency = 79.26654595212022f, .damping = 1.5853309190424044f}));
+        REQUIRE(pll.set_gains({.frequency = Fnom, .omega_n = 79.26654595212022f, .damping = 1.5853309190424044f}));
         CHECK(pll.loop_filter().gains().Kp == doctest::Approx(40.0f).epsilon(0.02)); // as Ts → 0
         CHECK(pll.loop_filter().gains().Ki == doctest::Approx(1000.0f).epsilon(0.02));
 
@@ -381,12 +381,12 @@ TEST_SUITE("A PLL's phase") {
 TEST_SUITE("design::pll") {
     TEST_CASE_TEMPLATE("the phase loop's poles are ω_n and ζ's at z = e^(s·Ts), its tracking time Kp/Ki, ±f/2 on the offset", T, float, double) {
         const T    f_nom = T{60};
-        const auto res = design::pll({.frequency = f_nom, .natural_frequency = T{100}, .damping = static_cast<T>(0.707)}, static_cast<T>(1e-4));
+        const auto res = design::pll({.frequency = f_nom, .omega_n = T{100}, .damping = static_cast<T>(0.707)}, static_cast<T>(1e-4));
         REQUIRE(res.success);
         const T two_pi = T{2} * std::numbers::pi_v<T>;
         // The phase error's polynomial, z² − (2 − P − Q) z + (1 − P), P = 2π Kp Ts and Q = 2π Ki Ts²
         for (const T wn : {T{100}, T{3000}, T{12000}}) {
-            const auto                 fast = design::pll({.frequency = f_nom, .natural_frequency = wn, .damping = static_cast<T>(0.707)}, static_cast<T>(1e-4));
+            const auto                 fast = design::pll({.frequency = f_nom, .omega_n = wn, .damping = static_cast<T>(0.707)}, static_cast<T>(1e-4));
             const double               P = static_cast<double>(two_pi * fast.loop_filter.gains.Kp) * 1e-4;
             const double               Q = static_cast<double>(two_pi * fast.loop_filter.gains.Ki) * 1e-8;
             const std::complex<double> z = std::exp(static_cast<double>(wn) * 1e-4 * std::complex<double>{-0.707, std::sqrt(1.0 - (0.707 * 0.707))});
@@ -403,7 +403,7 @@ TEST_SUITE("design::pll") {
         ThreePhasePLL<T> pll{res};
         CHECK(pll.valid());
         CHECK(pll.gains().frequency == f_nom);
-        CHECK(pll.gains().natural_frequency == T{100});
+        CHECK(pll.gains().omega_n == T{100});
         CHECK(pll.loop_filter().gains().Kp == res.loop_filter.gains.Kp);
 
         // Each runtime takes the design of its own input alone: another's settings would be dropped.
@@ -443,14 +443,14 @@ TEST_SUITE("design::pll") {
     TEST_CASE("design::pll refuses what does not run, and a PLL of a failed design is inert") {
         CHECK(design::pll(loop_spec(50.0), 0.0).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::pll(loop_spec(0.0), 1e-4).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::pll({.frequency = 50.0, .natural_frequency = -1.0}, 1e-4).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::pll({.frequency = 50.0, .natural_frequency = 25.0, .damping = 0.0}, 1e-4).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pll({.frequency = 50.0, .omega_n = -1.0}, 1e-4).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pll({.frequency = 50.0, .omega_n = 25.0, .damping = 0.0}, 1e-4).status == design::DesignStatus::invalid_parameter);
         CHECK(design::pll(loop_spec(50.0), 1e-4, design::FrequencyLimits{.lower = 55.0, .upper = 45.0}).status == design::DesignStatus::invalid_parameter);
         // A pair that oscillates at or above Nyquist is no sampled loop's
-        CHECK(design::pll({.frequency = 50.0, .natural_frequency = 34000.0, .damping = 0.1}, 1e-4).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pll({.frequency = 50.0, .omega_n = 34000.0, .damping = 0.1}, 1e-4).status == design::DesignStatus::invalid_parameter);
         ThreePhasePLL<double> running{design::pll(loop_spec(50.0), 1e-4)};
-        CHECK_FALSE(running.set_gains({.frequency = 50.0, .natural_frequency = 34000.0, .damping = 0.1}));
-        ThreePhasePLL<double> bad{design::pll({.frequency = 50.0, .natural_frequency = -1.0}, 1e-4)};
+        CHECK_FALSE(running.set_gains({.frequency = 50.0, .omega_n = 34000.0, .damping = 0.1}));
+        ThreePhasePLL<double> bad{design::pll({.frequency = 50.0, .omega_n = -1.0}, 1e-4)};
         CHECK_FALSE(bad.valid());
         bad.step({1.0, -0.5, -0.5}, 1e-4);
         CHECK(bad.phase() == TurnPhase<double>{});
@@ -458,7 +458,7 @@ TEST_SUITE("design::pll") {
     }
 
     TEST_CASE_TEMPLATE("a PLL whose nominal frequency is below its band starts, and restarts, at the band's lower end", T, float, double) {
-        const auto res = design::pll({.frequency = T{40}, .natural_frequency = T{60}}, static_cast<T>(1e-4), design::FrequencyLimits{.lower = T{45}, .upper = T{65}});
+        const auto res = design::pll({.frequency = T{40}, .omega_n = T{60}}, static_cast<T>(1e-4), design::FrequencyLimits{.lower = T{45}, .upper = T{65}});
         REQUIRE(res.success);
         PLL pll{res};
         CHECK(pll.frequency() == T{45});
@@ -470,11 +470,11 @@ TEST_SUITE("design::pll") {
 
     TEST_CASE("a PLL behind a washout refuses a frequency its forward-Euler step cannot run at") {
         //! The washout multiplies its state by 1 − ω·Ts: a low sogi_gain let a design past ω·Ts = 2, which never locked.
-        const auto at = [](double f) { return design::pll({.frequency = f, .natural_frequency = 300.0}, 1e-4, design::SinglePhase{.sogi_gain = 0.3}); };
+        const auto at = [](double f) { return design::pll({.frequency = f, .omega_n = 300.0}, 1e-4, design::SinglePhase{.sogi_gain = 0.3}); };
         CHECK(at(3300.0).status == design::DesignStatus::invalid_parameter);
         const auto res = at(2500.0);
         REQUIRE(res.success);
-        CHECK(design::pll({.frequency = 2500.0, .natural_frequency = 300.0}, 1e-4, design::SinglePhase{.sogi_gain = 0.3}, design::FrequencyLimits{.lower = 2000.0, .upper = 4000.0}).success); // held to 2865 Hz
+        CHECK(design::pll({.frequency = 2500.0, .omega_n = 300.0}, 1e-4, design::SinglePhase{.sogi_gain = 0.3}, design::FrequencyLimits{.lower = 2000.0, .upper = 4000.0}).success); // held to 2865 Hz
         PLL    pll{res};
         double theta = 0.0;
         for (size_t k = 0; k < 20000; ++k) {
@@ -488,7 +488,7 @@ TEST_SUITE("design::pll") {
         constexpr auto res = design::pll(loop_spec(T{50}), static_cast<T>(1e-4), design::FrequencyLimits{.lower = T{55}, .upper = T{45}});
         static_assert(res.status == design::DesignStatus::invalid_parameter);
         static_assert(!res.success);
-        static_assert(res.gains.frequency == T{0} && res.Ts == T{0} && res.gains.natural_frequency == T{0});
+        static_assert(res.gains.frequency == T{0} && res.Ts == T{0} && res.gains.omega_n == T{0});
         static_assert(res.loop_filter.gains.Kp == T{0} && res.loop_filter.gains.Ki == T{0});
         ThreePhasePLL<T> pll{design::pll(loop_spec(T{50}), static_cast<T>(1e-4), design::FrequencyLimits{.lower = T{55}, .upper = T{45}})};
         CHECK_FALSE(pll.valid());
@@ -539,16 +539,16 @@ TEST_SUITE("design::pll") {
             pll.step({T{1}, static_cast<T>(-0.4), static_cast<T>(-0.6)}, static_cast<T>(1e-4));
         }
         const T held = pll.loop_filter().i_term();
-        REQUIRE(pll.set_gains({.frequency = T{50}, .natural_frequency = T{50}, .damping = T{1}}));
+        REQUIRE(pll.set_gains({.frequency = T{50}, .omega_n = T{50}, .damping = T{1}}));
         CHECK(pll.loop_filter().i_term() == held);
-        CHECK(pll.gains().natural_frequency == T{50});
-        CHECK(damp::test::within_ulps(pll.loop_filter().gains().Ki, design::pll({.frequency = T{50}, .natural_frequency = T{50}, .damping = T{1}}, pll.loop_filter().sample_time()).loop_filter.gains.Ki));
-        CHECK_FALSE(pll.set_gains({.frequency = T{50}, .natural_frequency = T{-1}}));
-        CHECK(pll.gains().natural_frequency == T{50});
+        CHECK(pll.gains().omega_n == T{50});
+        CHECK(damp::test::within_ulps(pll.loop_filter().gains().Ki, design::pll({.frequency = T{50}, .omega_n = T{50}, .damping = T{1}}, pll.loop_filter().sample_time()).loop_filter.gains.Ki));
+        CHECK_FALSE(pll.set_gains({.frequency = T{50}, .omega_n = T{-1}}));
+        CHECK(pll.gains().omega_n == T{50});
     }
 
     TEST_CASE("a design this scalar cannot hold builds a PLL that is not valid(), as set_gains refuses it (#494)") {
-        const auto design = design::pll({.frequency = 50.0, .natural_frequency = 1e25}, 1e-26, design::PositiveSequence{});
+        const auto design = design::pll({.frequency = 50.0, .omega_n = 1e25}, 1e-26, design::PositiveSequence{});
         REQUIRE(design.success);
         DSOGIPLL<float> pll{design.as<float>()}; // Ki overflows to +Inf
         CHECK_FALSE(pll.valid());

@@ -1428,9 +1428,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
 /**
  * @brief Plant-aware PID tune at crossover ωc (MATLAB® pidtune spelling): a 60° PID, the continuous gains
  *
- * The fit of design::LoopShape{.wc = wc} on @p sys (design::detail::loop_shape), its continuous
+ * The fit of design::LoopShape{.crossover = wc} on @p sys (design::detail::loop_shape), its continuous
  * closed loop certified, as there is no Ts; nullopt where that refuses. design::pid(sys, Ts,
- * design::LoopShape{.wc = wc}) certifies the loop sampled at Ts instead, and refuses a crossover too
+ * design::LoopShape{.crossover = wc}) certifies the loop sampled at Ts instead, and refuses a crossover too
  * near the Nyquist frequency that this accepts. Deploy with matlab::c2d(*gains, Ts). The design's own spelling,
  * at Ts with the phase margin, the law, a filter, and the setpoint weights, is design::pid with
  * LoopShape.
@@ -1439,7 +1439,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
  */
 template<size_t NX, typename T = double>
 [[nodiscard]] constexpr damp::optional<design::PIDGains<T>> pidtune(const StateSpace<NX, 1, 1, T>& sys, T wc) noexcept {
-    const auto tuned = design::detail::loop_shape(sys, design::detail::LoopSpec<T>{.wc = wc});
+    const auto tuned = design::detail::loop_shape(sys, design::detail::LoopSpec<T>{.crossover = wc});
     if (!tuned.success) {
         return damp::nullopt;
     }
@@ -1884,7 +1884,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 
 /**
  * @brief MATLAB® alias for the H∞ system norm @c [ninf, fpeak] = hinfnorm(sys, tol).
- * @note Forwards to analysis::norm_hinf: ninf = gain, fpeak = frequency [rad/s]; an unstable
+ * @note Forwards to analysis::norm_hinf: ninf = gain, fpeak = omega [rad/s]; an unstable
  *       sys returns success = false. The default tol is 1e-12 (1e-6 for float), not MATLAB®'s 0.01.
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>

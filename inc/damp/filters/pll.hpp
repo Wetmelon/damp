@@ -10,7 +10,7 @@
  * @brief Phase-locked loops for grid and signal synchronization: design::pll → ThreePhasePLL,
  *        SinglePhasePLL, and DSOGIPLL.
  *
- * Every PLL takes the same design call, `design::pll({.frequency, .natural_frequency, .damping}, Ts, opts...)`:
+ * Every PLL takes the same design call, `design::pll({.frequency, .omega_n, .damping}, Ts, opts...)`:
  * the loop filter's PI from the phase loop's natural frequency and damping, about the frequency it
  * starts at. An option names the input it locks to, and each input has its own runtime.
  */
@@ -50,7 +50,7 @@ namespace design {
  * @code
  * constexpr double kTs = 1e-4;
  * constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // ωn [rad/s]: settles in about 0.1 s
- * constexpr auto   kPll = design::pll({.frequency = 50.0, .natural_frequency = kWn, .damping = 0.707}, kTs);
+ * constexpr auto   kPll = design::pll({.frequency = 50.0, .omega_n = kWn, .damping = 0.707}, kTs);
  * @endcode
  *
  * The loop filter is a PI from the per-unit phase error
@@ -64,9 +64,9 @@ namespace design {
  */
 template<typename T = double>
 struct PLLSpec {
-    T                        frequency{};         ///< Nominal frequency f [Hz], finite and > 0: the loop starts at it, and Δf is the offset from it
-    damp::type_identity_t<T> natural_frequency{}; ///< Linearized phase-loop natural frequency ωn [rad/s], finite and > 0
-    damp::type_identity_t<T> damping{T{1}};       ///< Linearized phase-loop damping ratio ζ, finite and > 0 (default 1)
+    T                        frequency{};   ///< Nominal frequency f [Hz], finite and > 0: the loop starts at it, and Δf is the offset from it
+    damp::type_identity_t<T> omega_n{};     ///< Linearized phase-loop natural frequency ωn [rad/s], finite and > 0
+    damp::type_identity_t<T> damping{T{1}}; ///< Linearized phase-loop damping ratio ζ, finite and > 0 (default 1)
 
     /** @brief The same spec in another scalar. */
     template<typename U>
@@ -83,7 +83,7 @@ struct PLLSpec {
 template<typename T = double>
     requires damp::is_arithmetic_v<T>
 PLLSpec(T) -> PLLSpec<detail::literal_scalar_t<T>>;
-/** @brief PLLSpec{.frequency = f, .natural_frequency = w}: the scalar is f's. */
+/** @brief PLLSpec{.frequency = f, .omega_n = w}: the scalar is f's. */
 template<typename T = double>
     requires damp::is_arithmetic_v<T>
 PLLSpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>) -> PLLSpec<detail::literal_scalar_t<T>>;
@@ -126,7 +126,7 @@ struct ThreePhase {
  * constexpr double kTs = 1e-4;
  * constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // ωn [rad/s]
  * constexpr auto   kPll = design::pll(
- *     {.frequency = 50.0, .natural_frequency = kWn}, kTs, design::SinglePhase{.integrator_leak = 0.5, .sogi_gain = 1.0});
+ *     {.frequency = 50.0, .omega_n = kWn}, kTs, design::SinglePhase{.integrator_leak = 0.5, .sogi_gain = 1.0});
  * @endcode
  */
 template<typename T = double>
@@ -165,7 +165,7 @@ SinglePhase(T, damp::type_identity_t<detail::literal_scalar_t<T>>) -> SinglePhas
  * constexpr double kTs = 1e-4;
  * constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // ωn [rad/s]
  * constexpr auto   kPll = design::pll(
- *     {.frequency = 50.0, .natural_frequency = kWn}, kTs, design::PositiveSequence{.reject_dc = true});
+ *     {.frequency = 50.0, .omega_n = kWn}, kTs, design::PositiveSequence{.reject_dc = true});
  * @endcode
  */
 template<typename T = double>
@@ -234,7 +234,7 @@ namespace detail {
  */
 template<typename T>
 [[nodiscard]] constexpr damp::optional<design::PIDGains<T>> pll_loop_gains(const design::PLLSpec<T>& spec, T Ts) {
-    const auto pair = sampled_pole_pair(spec.natural_frequency, spec.damping, Ts);
+    const auto pair = sampled_pole_pair(spec.omega_n, spec.damping, Ts);
     if (!pair) {
         return damp::nullopt;
     }
@@ -369,7 +369,7 @@ struct pll_result<T, Input<U>> {
  * @code
  * constexpr double kTs = 1e-4;
  * constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // ωn [rad/s]: settles in about 0.1 s
- * constexpr auto   kPll = design::pll({.frequency = 50.0, .natural_frequency = kWn, .damping = 0.707}, kTs);
+ * constexpr auto   kPll = design::pll({.frequency = 50.0, .omega_n = kWn, .damping = 0.707}, kTs);
  * static constinit Law<kPll, float> pll; // a ThreePhasePLL on the design's constants
  * // each tick: const auto i_dq = clarke_park_transform(i_abc, pll.step(v_abc)); // the currents in this sample's frame
  * @endcode
@@ -389,7 +389,7 @@ struct pll_result<T, Input<U>> {
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: `frequency`, `natural_frequency`, or `damping` is not finite and positive, or
+ * - `invalid_parameter`: `frequency`, `omega_n`, or `damping` is not finite and positive, or
  *   the pair they set oscillates at or above the Nyquist frequency;
  *   `FrequencyLimits` has an end that is not finite, a lower end that is not positive, or nothing
  *   between its ends; the nominal frequency is above the upper end, or above what the front end runs
@@ -716,7 +716,7 @@ private:
  * constexpr double kTs = 1e-4;
  * constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // ωn [rad/s]: settles in about 0.1 s
  * constexpr auto   kPll = design::pll(
- *     {.frequency = 50.0, .natural_frequency = kWn, .damping = 0.707}, kTs, design::SinglePhase{});
+ *     {.frequency = 50.0, .omega_n = kWn, .damping = 0.707}, kTs, design::SinglePhase{});
  *
  * static constinit Law<kPll, float> pll; // a SinglePhasePLL on the design's constants
  * // each tick: const TurnPhase<float> theta = pll.step(v); // this sample's phase
@@ -835,7 +835,7 @@ private:
  * @code
  * constexpr double kTs = 1e-4;
  * constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // ωn [rad/s]: settles in about 0.1 s
- * constexpr auto   kPll = design::pll({.frequency = 50.0, .natural_frequency = kWn, .damping = 0.707}, kTs);
+ * constexpr auto   kPll = design::pll({.frequency = 50.0, .omega_n = kWn, .damping = 0.707}, kTs);
  * static constinit Law<kPll, float> pll; // a ThreePhasePLL on the design's constants
  * // each tick: const auto theta = pll.step(v_abc);                // this sample's phase
  * //            const auto i_dq = clarke_park_transform(i_abc, theta); // its currents in the grid's frame
@@ -988,7 +988,7 @@ template<typename T = float>
  * constexpr double kTs = 1e-4;
  * constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // ωn [rad/s]: settles in about 0.1 s
  * constexpr auto   kPll = design::pll(
- *     {.frequency = 50.0, .natural_frequency = kWn, .damping = 0.707}, kTs, design::PositiveSequence{});
+ *     {.frequency = 50.0, .omega_n = kWn, .damping = 0.707}, kTs, design::PositiveSequence{});
  *
  * static constinit Law<kPll, float> pll; // a DSOGIPLL on the design's constants
  * // each tick: const TurnPhase<float> theta = pll.step(clarke_transform(v_abc)); // this sample's phase
@@ -1175,7 +1175,7 @@ struct law_family<design::PLLResult<U, Input>> : gain_set_family {
  * constexpr double kTs = 1e-4;
  * constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // ωn [rad/s]: settles in about 0.1 s
  * constexpr auto   kPll = design::pll(
- *     {.frequency = 50.0, .natural_frequency = kWn, .damping = 0.707}, kTs, design::SinglePhase{});
+ *     {.frequency = 50.0, .omega_n = kWn, .damping = 0.707}, kTs, design::SinglePhase{});
  *
  * static constinit PLL pll{kPll.as<float>()}; // a SinglePhasePLL<float>, whose gains set_gains changes
  * // each tick: const TurnPhase<float> theta = pll.step(v); // this sample's phase

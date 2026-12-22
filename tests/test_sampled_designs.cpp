@@ -51,7 +51,7 @@ TEST_SUITE("Every design works on the plant held over Ts") {
             REQUIRE(fed.success);
             CHECK(poles_miss(held.A - (held.B * fed.K), {pair, std::conj(pair)}, kTs) < 1e-9);
 
-            const auto adrc = design::adrc(kAxis, kTs, design::ADRCGains{.wc = w, .wo = 3.0 * w});
+            const auto adrc = design::adrc(kAxis, kTs, design::ADRCGains{.bandwidth = w, .observer_bandwidth = 3.0 * w});
             REQUIRE(adrc.success);
             for (const auto& z : adrc.e) {
                 CHECK(std::abs(z.real() - std::exp(-w * kTs)) < 1e-6);
@@ -79,7 +79,7 @@ TEST_SUITE("Every design works on the plant held over Ts") {
         const design::InputDelay wait{kTs};
         for (const double wc : {50.0, 200.0, 400.0}) {
             CAPTURE(wc);
-            const design::LoopShape spec{.wc = wc, .phase_margin = 45.0, .mode = PIDMode::PI};
+            const design::LoopShape spec{.crossover = wc, .phase_margin = 45.0, .mode = PIDMode::PI};
             CHECK(design::loop_margins(kLag, design::pid(kLag, kTs, spec)).phase_margin == doctest::Approx(45.0).epsilon(1e-8));
             CHECK(design::loop_margins(kLag, design::pid(kLag, kTs, spec, wait), wait).phase_margin == doctest::Approx(45.0).epsilon(1e-8));
             // The same design on the plant sampled first
@@ -126,9 +126,9 @@ TEST_SUITE("Every design works on the plant held over Ts") {
                     CHECK(held.gains[i].p == given.gains[i].p);
                 }
             };
-            each(design::LeadSpec<T>{.phase_max = static_cast<T>(0.6), .wc = wc}, [](const auto&... a) { return design::lead(a...); });
-            each(design::LagSpec<T>{.wc = wc, .dc_gain_boost = T{4}}, [](const auto&... a) { return design::lag(a...); });
-            each(design::LeadLagSpec<T>{.phase_max = static_cast<T>(0.6), .wc = wc, .dc_gain_boost = T{4}}, [](const auto&... a) { return design::lead_lag(a...); });
+            each(design::LeadSpec<T>{.phase_max = static_cast<T>(0.6), .crossover = wc}, [](const auto&... a) { return design::lead(a...); });
+            each(design::LagSpec<T>{.crossover = wc, .dc_gain_boost = T{4}}, [](const auto&... a) { return design::lag(a...); });
+            each(design::LeadLagSpec<T>{.phase_max = static_cast<T>(0.6), .crossover = wc, .dc_gain_boost = T{4}}, [](const auto&... a) { return design::lead_lag(a...); });
         }
     }
 
@@ -143,9 +143,9 @@ TEST_SUITE("Every design works on the plant held over Ts") {
                 const auto C = (*damp::eval_frf(damp::as<double>(res).to_state_space(), damp::complex<double>{std::cos(w * kTs), std::sin(w * kTs)}))(0, 0);
                 return std::complex<double>{C.real(), C.imag()};
             };
-            const auto lead = design::lead(design::LeadSpec<T>{.phase_max = phase_max, .wc = wc}, Ts);
-            const auto lag = design::lag(design::LagSpec<T>{.wc = wc, .dc_gain_boost = T{4}}, Ts);
-            const auto both = design::lead_lag(design::LeadLagSpec<T>{.phase_max = phase_max, .wc = wc, .dc_gain_boost = T{4}}, Ts);
+            const auto lead = design::lead(design::LeadSpec<T>{.phase_max = phase_max, .crossover = wc}, Ts);
+            const auto lag = design::lag(design::LagSpec<T>{.crossover = wc, .dc_gain_boost = T{4}}, Ts);
+            const auto both = design::lead_lag(design::LeadLagSpec<T>{.phase_max = phase_max, .crossover = wc, .dc_gain_boost = T{4}}, Ts);
             REQUIRE((lead.success && lag.success && both.success));
             const double w = x / kTs;
             CHECK(std::abs(at(lead, w)) == doctest::Approx(1.0).epsilon(tol));
@@ -166,16 +166,16 @@ TEST_SUITE("Every design works on the plant held over Ts") {
                     CHECK(test::within_ulps(alone.gains[i].p, fitted.gains[i].p, 8));
                 }
             };
-            placed_alike(lead, design::lead(plant, Ts, design::LeadSpec<T>{.phase_max = phase_max, .wc = wc}));
-            placed_alike(lag, design::lag(plant, Ts, design::LagSpec<T>{.wc = wc, .dc_gain_boost = T{4}}));
-            placed_alike(both, design::lead_lag(plant, Ts, design::LeadLagSpec<T>{.phase_max = phase_max, .wc = wc, .dc_gain_boost = T{4}}));
+            placed_alike(lead, design::lead(plant, Ts, design::LeadSpec<T>{.phase_max = phase_max, .crossover = wc}));
+            placed_alike(lag, design::lag(plant, Ts, design::LagSpec<T>{.crossover = wc, .dc_gain_boost = T{4}}));
+            placed_alike(both, design::lead_lag(plant, Ts, design::LeadLagSpec<T>{.phase_max = phase_max, .crossover = wc, .dc_gain_boost = T{4}}));
         }
 
         // At Nyquist and above it there is no such section, as on a plant.
         for (const T wc : {static_cast<T>(3.1416 / kTs), static_cast<T>(4.0 / kTs), static_cast<T>(7.0 / kTs)}) {
-            CHECK(design::lead(design::LeadSpec<T>{.phase_max = phase_max, .wc = wc}, Ts).status == design::DesignStatus::invalid_parameter);
-            CHECK(design::lag(design::LagSpec<T>{.wc = wc, .dc_gain_boost = T{4}}, Ts).status == design::DesignStatus::invalid_parameter);
-            CHECK(design::lead_lag(design::LeadLagSpec<T>{.phase_max = phase_max, .wc = wc, .dc_gain_boost = T{4}}, Ts).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::lead(design::LeadSpec<T>{.phase_max = phase_max, .crossover = wc}, Ts).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::lag(design::LagSpec<T>{.crossover = wc, .dc_gain_boost = T{4}}, Ts).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::lead_lag(design::LeadLagSpec<T>{.phase_max = phase_max, .crossover = wc, .dc_gain_boost = T{4}}, Ts).status == design::DesignStatus::invalid_parameter);
         }
         // Gains given are the section's as they are.
         const auto given = design::lead_lag(design::LeadLagGains<T>{.K = T{2}, .z = T{100}, .p = T{500}}, Ts);

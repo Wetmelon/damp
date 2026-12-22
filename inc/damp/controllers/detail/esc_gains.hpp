@@ -24,9 +24,9 @@ namespace detail {
 
 /** @brief Which of the extremum-seeking controller's optional members an Off stands in for (Off, maybe). */
 enum class EscSlot : uint8_t {
-    esc_operating_limit, ///< ExtremumSeekingController's box on û (a design without an OperatingPointLimits)
-    esc_low_pass_state,  ///< ExtremumSeekingController's low-pass state (a design at lp_omega = 0)
-    esc_low_pass,        ///< ESCGainSet's gradient low-pass (a design at lp_omega = 0)
+    esc_optimum_limit,  ///< ExtremumSeekingController's box on û (a design without an OptimumLimits)
+    esc_low_pass_state, ///< ExtremumSeekingController's low-pass state (a design at lp_omega = 0)
+    esc_low_pass,       ///< ESCGainSet's gradient low-pass (a design at lp_omega = 0)
 };
 
 } // namespace detail
@@ -56,7 +56,7 @@ template<typename T>
  *
  * The runtime holds all of them, the default. A `constexpr` design's Law<kRes, T> and its
  * ::Tunable take theirs from the design (esc_structure): a limit it leaves out (an ActuatorLimits or
- * OperatingPointLimits that bounds nothing, or none) is no clamp and no RAM, and set_limits refuses
+ * OptimumLimits that bounds nothing, or none) is no clamp and no RAM, and set_limits refuses
  * to add it; a low-pass corner at 0 is no filter (the gradient is the demodulated one), and
  * set_gains refuses one other than 0.
  */
@@ -64,8 +64,8 @@ struct ESCStructure {
     /** @brief The ActuatorLimits' box on the applied input (no move limit), and whether the design was checked. */
     SisoShape siso{.actuator = true, .actuator_rate = false, .checked = Checked::at_run_time};
 
-    bool operating_point{true}; ///< The OperatingPointLimits' box on û
-    bool low_pass{true};        ///< The gradient's low-pass: left out at lp_omega = 0
+    bool optimum{true};  ///< The OptimumLimits' box on û
+    bool low_pass{true}; ///< The gradient's low-pass: left out at lp_omega = 0
 };
 
 /** @brief The structure of the `constexpr` extremum-seeking design `r`: the limits it bounds, its low-pass where its corner is not 0, checked. */
@@ -74,7 +74,7 @@ template<typename Result>
     using U = damp::remove_cvref_t<decltype(r.gains.lp_omega)>;
     return {
         .siso = {.actuator = bounds_anything(r.limits.actuator), .actuator_rate = false, .checked = Checked::where_declared},
-        .operating_point = bounds_anything(r.limits.operating_point),
+        .optimum = bounds_anything(r.limits.optimum),
         .low_pass = r.gains.lp_omega != U{0},
     };
 }
@@ -103,14 +103,14 @@ struct ESCGainSet {
     T hp_omega{T{0}};         ///< [rad/s] The high-pass corner in force
     T direction{T{1}};        ///< +1 maximize, −1 minimize
     T demod_phase{T{0}};      ///< [rad] φ, the demodulation phase offset
-    T u_init{T{0}};           ///< The initial operating point û₀, which reset() returns to
+    T u_init{T{0}};           ///< The initial estimate û₀, which reset() returns to
     T Ts{T{0}};               ///< [s] The tick's period
     T hp_alpha{T{0}};         ///< The high-pass's coefficient at T_s
     T rot_c{T{1}};            ///< cos(ωT_s): the dither phasor's rotation per tick
     T rot_s{T{0}};            ///< sin(ωT_s)
     T demod_c{T{1}};          ///< cos φ
     T demod_s{T{0}};          ///< sin φ
-    T k_ts{T{0}};             ///< ±k·T_s: the operating point's step per unit gradient, signed by the direction
+    T k_ts{T{0}};             ///< ±k·T_s: û's step per unit gradient, signed by the direction
 
     [[no_unique_address]] maybe<S.low_pass, LowPass, EscSlot::esc_low_pass> lp{}; ///< The gradient low-pass: none where the structure leaves it out (lp_omega = 0)
 };

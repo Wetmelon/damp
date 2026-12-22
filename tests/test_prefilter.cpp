@@ -272,8 +272,8 @@ namespace {
 constexpr double kFar = 4096.0;
 constexpr double kFarU = 512.0;
 constexpr auto   kFarPoint = design::OperatingPoint{.x = {kFar, 0.0}, .u = {kFarU}, .y = {kFar}};
-constexpr auto   kPiFar = design::pid(kLag, kTs, design::LoopShape{.wc = 4.0}, design::OperatingPoint{.x = {kFar}, .u = {kFarU}, .y = {kFar}});
-constexpr auto   kPiNear = design::pid(kLag, kTs, design::LoopShape{.wc = 4.0});
+constexpr auto   kPiFar = design::pid(kLag, kTs, design::LoopShape{.crossover = 4.0}, design::OperatingPoint{.x = {kFar}, .u = {kFarU}, .y = {kFar}});
+constexpr auto   kPiNear = design::pid(kLag, kTs, design::LoopShape{.crossover = 4.0});
 constexpr auto   kLqiFar = design::state_feedback(kCart, kTs, design::LQRCost{.Q = diag(20.0, 1.0), .R = 0.1}, design::IntegralAction{.Q = 50.0}, kFarPoint);
 constexpr auto   kLqgiFar = design::state_feedback(kCart, kTs, design::LQRCost{.Q = diag(20.0, 1.0), .R = 0.1}, design::KalmanNoise{.Q = diag(1e-3, 1e-1), .R = 1e-4}, design::IntegralAction{.Q = 50.0}, kFarPoint);
 

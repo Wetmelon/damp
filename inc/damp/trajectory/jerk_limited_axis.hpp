@@ -30,16 +30,16 @@ struct AxisState {
 /**
  * @brief Sets how a JerkLimitedAxis goes to its target.
  *
- * A distance e from the target asks for the acceleration wc·e, so inside the limits the axis
- * follows as a first-order lag of time constant 1/wc.
+ * A distance e from the target asks for the acceleration ωc·e, so inside the limits the axis
+ * follows as a first-order lag of time constant 1/ωc, with ωc its bandwidth.
  */
 template<typename T = float>
 struct AxisGains {
-    T wc{T{0}};               ///< Bandwidth at which the axis follows its target [rad/s], > 0
+    T bandwidth{T{0}};        ///< Bandwidth ωc at which the axis follows its target [rad/s], > 0
     T min_deceleration{T{0}}; ///< Least deceleration toward a target of 0 [LU/s²], ≥ 0: a stop ends sooner than the lag's tail. 0, or left out, leaves the tail
 
-    /** @brief Returns true when wc is positive, min_deceleration is not negative, and both are finite. */
-    [[nodiscard]] constexpr bool valid() const { return damp::finite_positive(wc) && damp::finite_non_negative(min_deceleration); }
+    /** @brief Returns true when bandwidth is positive, min_deceleration is not negative, and both are finite. */
+    [[nodiscard]] constexpr bool valid() const { return damp::finite_positive(bandwidth) && damp::finite_non_negative(min_deceleration); }
 
     /** @brief Converts the gains to another scalar type. */
     template<typename U>
@@ -54,7 +54,7 @@ struct AxisGains {
  *
  * @code
  * constexpr trajectory::TrajectoryLimits<float> kLimits{.max_velocity = 1.0f, .max_acceleration = 2.0f, .max_deceleration = 4.0f, .max_jerk = 20.0f};
- * static constinit trajectory::JerkLimitedAxis axis{kLimits, 1e-3f, {.wc = 5.0f}};
+ * static constinit trajectory::JerkLimitedAxis axis{kLimits, 1e-3f, {.bandwidth = 5.0f}};
  * const float v = axis.step(stick); // every 1 ms: the velocity to command
  * @endcode
  *
@@ -184,7 +184,7 @@ public:
         // At rest the lag's own acceleration dies out with the distance, so there a least one holds; close to
         // any target the axis takes the greatest that still stops on it.
         const T least = (damp::abs(to.target) <= k_.rest) ? gains_.min_deceleration : T{0};
-        const T a = (to.distance <= k_.close) ? to.greatest : damp::max(gains_.wc * to.distance, least);
+        const T a = (to.distance <= k_.close) ? to.greatest : damp::max(gains_.bandwidth * to.distance, least);
         return select(advance(to, damp::min(a, to.greatest)), overrides, n);
     }
 

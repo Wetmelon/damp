@@ -399,7 +399,7 @@ concept ESKFPredictFn = requires(Fn&& fn, T dt) {
  * @tparam NDX Error-state size
  */
 template<size_t NDX, typename T = float>
-struct ErrorStateKalmanFilterConfig {
+struct ErrorStateKalmanFilterSpec {
     Matrix<NDX, NDX, T> Qc{Matrix<NDX, NDX, T>::identity()}; ///< Process-noise density on the rate of the error state (through G), positive semidefinite (default: the identity)
     Matrix<NDX, NDX, T> P0{Matrix<NDX, NDX, T>::identity()}; ///< Initial covariance of the error state, positive semidefinite (default: the identity)
 };
@@ -499,14 +499,14 @@ public:
      * A density or a covariance that is not positive semidefinite and finite does not compile when
      * constant-evaluated. At run time `valid()` is false and the filter changes nothing.
      *
-     * @param config The density Qc and the covariance P0, the fields you set named.
+     * @param spec The density Qc and the covariance P0, the fields you set named.
      */
-    constexpr explicit ErrorStateKalmanFilter(const ErrorStateKalmanFilterConfig<NDX, T>& config)
-        : P_(config.P0),
-          Qc_(symmetric_part(config.Qc)),
+    constexpr explicit ErrorStateKalmanFilter(const ErrorStateKalmanFilterSpec<NDX, T>& spec)
+        : P_(spec.P0),
+          Qc_(symmetric_part(spec.Qc)),
           q_is_diagonal_(is_diagonal(Qc_)),
           noise_valid_(detail::runnable_covariance(Qc_)),
-          covariance_valid_(detail::runnable_covariance(config.P0)) {}
+          covariance_valid_(detail::runnable_covariance(spec.P0)) {}
 
     /** @brief Constructs the same filter in another scalar, with its state, validity, and last status. */
     template<typename U>

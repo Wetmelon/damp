@@ -37,7 +37,7 @@ constexpr design::ActuatorLimits kLimits{.lower = {-10.0}, .upper = {10.0}};
 
 // A PR at 5 Hz, ticked at 1 kHz: a constant tracked u comes back short by about (ω₀·Ts)²·u = 1e-3·u without a Handover.
 constexpr double               kTsPr = 1e-3;
-constexpr design::PRSpec       kPrSpec{.Kp = 1.0, .Ki = 20.0, .w0 = kTwoPi * 5.0, .wc = 5.0};
+constexpr design::PRSpec       kPrSpec{.Kp = 1.0, .Ki = 20.0, .frequency = 5.0, .bandwidth = 5.0};
 constexpr auto                 kPrFaded = design::pr(kPrSpec, kTsPr, kHandover, kLimits);
 constexpr auto                 kPrPlain = design::pr(kPrSpec, kTsPr, kLimits);
 constexpr design::Harmonics<2> kOrders{{1, 3}};
@@ -97,7 +97,7 @@ TEST_SUITE("PR handover") {
         CHECK(std::abs(plain.step(1.0f, 0.25f) - 4.0f) > 1e-3f); // κ·u
         CHECK(faded.step(1.0f, 0.25f) == doctest::Approx(4.0f));
         auto g = faded.gains();
-        g.w0 = static_cast<float>(kTwoPi * 6.0);
+        g.frequency = 6.0f;
         CHECK(faded.set_gains(g));
         faded.track(4.0f, 1.0f, 0.25f);
         CHECK(faded.step(1.0f, 0.25f) == doctest::Approx(4.0f));
@@ -154,12 +154,12 @@ TEST_SUITE("Lead-lag handover") {
 
     TEST_CASE("Refused where the last section's pole is not at z = 0, or for a fade time not finite and positive") {
         constexpr auto kRefused = design::DesignStatus::invalid_parameter;
-        CHECK(design::lead({.phase_max = 0.6, .wc = 20.0}, kTsLl, kHandover).status == kRefused);
-        CHECK(design::lag({.wc = 20.0, .dc_gain_boost = 10.0}, kTsLl, kHandover).status == kRefused);
-        CHECK(design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, kTsLl, kHandover).status == kRefused);
+        CHECK(design::lead({.phase_max = 0.6, .crossover = 20.0}, kTsLl, kHandover).status == kRefused);
+        CHECK(design::lag({.crossover = 20.0, .dc_gain_boost = 10.0}, kTsLl, kHandover).status == kRefused);
+        CHECK(design::lead_lag({.phase_max = 0.6, .crossover = 20.0, .dc_gain_boost = 10.0}, kTsLl, kHandover).status == kRefused);
         CHECK(design::lead_lag({.K = 2.0, .z = 50.0, .p = 150.0}, kTsLl, kHandover).status == kRefused);
         CHECK(design::lead_lag(kAtOrigin, kTsLl, design::Handover{}).status == kRefused);
         CHECK(design::lead_lag(kAtOrigin, kTsLl, design::Handover{.fade_time = runtime_nan<double>()}).status == kRefused);
-        CHECK_FALSE(LeadLagController{design::lead({.phase_max = 0.6, .wc = 20.0}, kTsLl, kHandover)}.valid());
+        CHECK_FALSE(LeadLagController{design::lead({.phase_max = 0.6, .crossover = 20.0}, kTsLl, kHandover)}.valid());
     }
 }

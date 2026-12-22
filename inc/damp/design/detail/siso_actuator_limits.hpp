@@ -46,7 +46,7 @@ consteval void check_siso_options() {
     static_assert(
         !kPoint,
         "An extremum-seeking law finds its operating point itself, so it takes none to work about: "
-        "ESCSpec's u_init is where it starts, and OperatingPointLimits{.lower = {lo}, .upper = {hi}} its range."
+        "ESCSpec's u_init is where it starts, and OptimumLimits{.lower = {lo}, .upper = {hi}} its range."
     );
     if constexpr (!kIntegral && !kPoint) { // the rest, once that is refused with its own message
         Options::template check<Opts...>();
