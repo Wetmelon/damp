@@ -339,9 +339,9 @@ TEST_SUITE("MPC with integer inputs") {
             const T nearest = static_cast<T>(std::nearbyint(applied));
             law.back_calculate(ColVec<2, T>{T{0}, static_cast<T>(applied)});
             CHECK(law.step(up, x)(1) == nearest + T{1});
-            CHECK(law.applied()(1) == nearest + T{1});
+            CHECK(law.last_command()(1) == nearest + T{1});
             law.track(ColVec<2, T>{T{0}, static_cast<T>(applied)}, up, x);
-            CHECK(law.applied()(1) == static_cast<T>(applied)); // what the plant received, as it was
+            CHECK(law.last_command()(1) == static_cast<T>(applied)); // what the plant received, as it was
             CHECK(law.step(up, x)(1) == nearest + T{1});
         }
         //! Outside the limits: the one way back is the limit, whatever the rate

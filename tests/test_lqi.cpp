@@ -1223,7 +1223,7 @@ TEST_SUITE("Integrators on a share of the tracked outputs") {
             static_cast<void>(law.step(ColVec{0.8, 0.2}, ColVec{0.7, 0.2}));
             law.back_calculate(ColVec{0.2, 0.1});
             law.predict();
-            CHECK(law.applied()(0) == 0.2);
+            CHECK(law.last_command()(0) == 0.2);
         };
         run(paired(box, design::TrackedOutputs{{0, 1}}, design::IntegralAction{.Q = 5.0, .outputs = {0}}));
         run(paired(box, design::TrackedOutputs{{0, 1}}, design::IntegralAction{.Q = 5.0, .tracking_time = 0.1, .outputs = {0}}));

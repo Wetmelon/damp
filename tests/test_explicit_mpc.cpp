@@ -802,7 +802,7 @@ TEST_CASE("explicit MPC: a design at compile time deploys as Law<kRes, T>, its t
         CHECK(damp::abs(online.control() - u) <= 1e-4F);
         CHECK(tunable.control() == u); // the same table, held three ways
         CHECK(dense.control() == u);
-        const auto held = online.applied();
+        const auto held = online.last_command();
         law.back_calculate(held);
         tunable.back_calculate(held);
         dense.back_calculate(held);

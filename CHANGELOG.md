@@ -86,6 +86,8 @@ and [known limitations](docs/known_limitations.md)).
 - **Breaking:** an `InputDelay` is what comes on top of the hold, in every design: 1 Ts for a loop ticked in a PWM interrupt, where the docs asked for 1.5 Ts. A design that types 1.5 Ts is now for 2 Ts in all.
 - `AMIGO` takes an `FOPDT` with no dead time, and `design::encoder_tracker` any bandwidth: neither is refused with a period too long for a continuous formula.
 - **Breaking:** `set_gains(res)` follows one rule on every law, observer, and scheduled table. An LQ law, an observer, an ESO, or a table that runs refuses a design for another sample period, where it went on at the new one, and one with no design yet starts with the design's limits, where an LQ law's command was then unbounded (#716).
+- **Breaking:** the last command is `last_command()` on every law that keeps it: an LQ law's and an MPC's `applied()` has that name now, and reads what it did, and an LQR with an `ActuatorRateLimits` has it too ([migrating_0.8](docs/migrating_0.8.md)) (#590).
+- A `Cascade` or a `SwitchedController` of LQ laws about an operating point starts from its u, as one of SISO laws does (#590).
 - `sample_time()` is on every LQ law and on `ESO` (#716, #590).
 - **Breaking:** the setters of an estimator's state, covariance, and start (`set_state`, `set_error_state`, `set_covariance`, `reset(x0)`, and `reset(x0, P0)`) are `[[nodiscard]] bool`, false with nothing changed for a value that is not finite or a covariance that is not one, where most took it or left the filter not `valid()` (#589).
 - **Breaking:** the `RecursiveEstimator` and `ResetsEstimate` concepts ask for that bool, and `RecursiveEstimator` for `reset(x0)` too: a filter of your own returns whether it restarted (#589).

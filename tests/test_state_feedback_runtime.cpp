@@ -441,9 +441,7 @@ concept has_state_estimate = requires(const L& l) { l.state_estimate(); };
 template<typename L>
 concept has_disturbance_estimate = requires(const L& l) { l.disturbance_estimate(); };
 template<typename L>
-concept has_applied = requires(const L& l) { l.applied(); };
-template<typename L>
-concept has_last_command = requires(const L& l) { l.last_command(); }; // none on an LQ law: no tick reads it, applied() is the record
+concept has_last_command = requires(const L& l) { l.last_command(); }; // on a law that keeps its input: a plain LQR holds nothing
 template<typename L>
 concept has_integrators = requires(L l) { l.integral.xi; };
 template<typename L>
@@ -481,10 +479,10 @@ using Lqgi = decltype(LQGI{kLqgi});
 using LqgDist = decltype(LQG{kLqgDist});
 using LqgDistMeasured = decltype(LQG{kLqgDistMeasured});
 
-static_assert(!has_state_estimate<Lqr> && !has_applied<Lqr> && !has_integrators<Lqr> && !has_target<Lqr> && !has_estimator<Lqr> && !has_tracking_time<Lqr>);
-static_assert(has_target<LqrTrack> && has_target<LqrMeasured> && !has_integrators<LqrTrack> && !has_applied<LqrTrack>);
-static_assert(has_applied<LqrDelayed> && !has_last_command<LqrDelayed> && !has_state_estimate<LqrDelayed>); // it keeps the inputs still on their way
-static_assert(has_integrators<Lqi> && has_tracking_time<Lqi> && has_applied<Lqi> && !has_last_command<Lqi> && !has_state_estimate<Lqi> && has_target<Lqi> && has_target<LqiMeasured>);
+static_assert(!has_state_estimate<Lqr> && !has_last_command<Lqr> && !has_integrators<Lqr> && !has_target<Lqr> && !has_estimator<Lqr> && !has_tracking_time<Lqr>);
+static_assert(has_target<LqrTrack> && has_target<LqrMeasured> && !has_integrators<LqrTrack> && !has_last_command<LqrTrack> && has_last_command<LqrRate>);
+static_assert(has_last_command<LqrDelayed> && !has_state_estimate<LqrDelayed>); // it keeps the inputs still on their way
+static_assert(has_integrators<Lqi> && has_tracking_time<Lqi> && has_last_command<Lqi> && !has_state_estimate<Lqi> && has_target<Lqi> && has_target<LqiMeasured>);
 static_assert(has_state_estimate<Lqg> && has_estimator<Lqg> && !has_disturbance_estimate<Lqg> && !has_integrators<Lqg> && !has_target<Lqg> && has_target<LqgTrack>);
 static_assert(has_state_estimate<Lqgi> && has_integrators<Lqgi> && !has_disturbance_estimate<Lqgi> && has_target<Lqgi>);
 static_assert(has_state_estimate<LqgDist> && has_disturbance_estimate<LqgDist> && has_target<LqgDist> && !has_integrators<LqgDist> && !has_tracking_time<LqgDist>);

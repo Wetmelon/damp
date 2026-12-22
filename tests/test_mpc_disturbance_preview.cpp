@@ -326,7 +326,7 @@ TEST_SUITE("MPC with its measured disturbance ahead") {
             law.update(x);
             plan.x = law.state_estimate();
             plan.load = law.disturbance_estimate();
-            plan.u = law.applied();
+            plan.u = law.last_command();
             const double u = law.control(0.1, ahead_of<Law::DisturbancePreview>(plan.d));
             CHECK(law.last_qp_status() == QPStatus::Success);
             CHECK(std::abs(u - plan.command()) < 1e-6);
@@ -512,7 +512,7 @@ TEST_SUITE("MPC with its measured disturbance ahead") {
                 if (k % 10 == 9) {
                     held.track(static_cast<T>(0.1), before_d..., d, measured);
                     ahead.track(static_cast<T>(0.1), before_d..., constant, measured);
-                    CHECK(held.applied() == ahead.applied());
+                    CHECK(held.last_command() == ahead.last_command());
                     continue;
                 }
                 const T u = held.step(before_d..., d, measured);
@@ -567,7 +567,7 @@ TEST_SUITE("MPC with its measured disturbance ahead") {
             }
             CHECK(learned < 1e-4);
             CHECK(std::abs(x(0)) < 1e-4);
-            CHECK(std::abs(static_cast<double>(law.applied()) - 0.6) < 1e-3); // the input that holds 0 against the load
+            CHECK(std::abs(static_cast<double>(law.last_command()) - 0.6) < 1e-3); // the input that holds 0 against the load
             return peak;
         };
         constexpr damp::integral_constant<size_t, 12> every{};
@@ -626,7 +626,7 @@ TEST_SUITE("MPC with its measured disturbance ahead") {
                 d[j](0) = 0.1f * static_cast<float>((k + static_cast<int>(j)) % 4);
             }
             if (k % 3 == 2) { // a tick on one d is the one of the design without the option
-                without.back_calculate(law.applied());
+                without.back_calculate(law.last_command());
                 const float u = law.step(0.2f, d[0], x);
                 CHECK(within_ulps(u, without.step(0.2f, d[0], x), 64.0f, 1.0f));
                 static_cast<void>(dense.step(0.2f, d[0], x));

@@ -1002,7 +1002,7 @@ static_assert(sizeof(Law<kEsoChain, float>::Tunable) < sizeof(Law<kEsoChain, flo
 
 // ---------------------------------------------------------------------------------------------
 // A law with one input returns its command as a number (#376), as a SISO law does, in every
-// family and every spelling: control and step return T, applied() reads T, and back_calculate,
+// family and every spelling: control and step return T, last_command() reads T, and back_calculate,
 // track and u_ref take T. With more inputs the command is a ColVec<NU, T>.
 // ---------------------------------------------------------------------------------------------
 
@@ -1013,16 +1013,16 @@ inline constexpr auto kGainSpring = design::state_feedback(kSpring, design::Gain
 inline constexpr auto kMpcSpring = design::mpc<12, 3>(kSpring, design::MPCCost{.Rdu = 1.0}); // a regulator on the measured state
 inline constexpr auto kFeedforwardSpring = design::state_feedforward(kSpring);
 
-/** @brief A law that keeps the input applied: applied(). */
+/** @brief A law that keeps its last command: last_command(). */
 template<typename L>
-concept KeepsApplied = requires(const L& held) { held.applied(); };
+concept KeepsCommand = requires(const L& held) { held.last_command(); };
 
 /**
  * @brief A law that takes the input applied as a number, back_calculate(u_sat, u_ff), and reports
- *        it as one where it keeps it, applied() (a law with no memory has none)
+ *        it as one where it keeps it, last_command() (a law with no memory has none)
  */
 template<typename L, typename T>
-concept InputIsNumber = requires(L& l, T u) { l.back_calculate(u, u); } && (!KeepsApplied<L> || damp::is_same_v<decltype(damp::declval<const L&>().applied()), T>);
+concept InputIsNumber = requires(L& l, T u) { l.back_calculate(u, u); } && (!KeepsCommand<L> || damp::is_same_v<decltype(damp::declval<const L&>().last_command()), T>);
 
 /** @brief The command of @p L's step(args...), as a type. */
 template<typename L, typename... Args>
@@ -1046,7 +1046,7 @@ static_assert(single_input_on_contract<kLqgiSpring, float, float>);             
 static_assert(single_input_on_contract<kLqgDistSpring, float, float>);                                                                                                           // LQG with a disturbance model
 static_assert(single_input_on_contract<kMpcDistSpring, float, float>);                                                                                                           // MPC with a disturbance model
 static_assert(single_input_on_contract<kMpcSpring, F2>);                                                                                                                         // MPC on the measured state
-static_assert(KeepsApplied<Law<kLqiSpring, float>> && KeepsApplied<Law<kLqgSpring, float>> && KeepsApplied<Law<kMpcDistSpring, float>> && KeepsApplied<Law<kMpcSpring, float>>); // applied() is checked where it is
+static_assert(KeepsCommand<Law<kLqiSpring, float>> && KeepsCommand<Law<kLqgSpring, float>> && KeepsCommand<Law<kMpcDistSpring, float>> && KeepsCommand<Law<kMpcSpring, float>>); // last_command() is checked where it is
 static_assert(damp::is_same_v<step_t<Law<kPolesSpring, float>, F2>, float> && damp::is_same_v<step_t<Law<kGainSpring, float>, F2>, float>);                                      // Poles and Gain
 static_assert(damp::is_same_v<step_t<Law<kLqrAxes, float>, ColVec<4, float>>, ColVec<2, float>>);                                                                                // two inputs: a ColVec
 // Every form returns the same command: control, and the trajectory's forms with u_ref a number.
@@ -1502,6 +1502,7 @@ bool runs_from_its_type() {
 namespace {
 
 inline constexpr auto kLqrSlewed = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::ActuatorRateLimits{.lower = {-50.0}, .upper = {50.0}});
+inline constexpr auto kLqgAbout = design::state_feedback(kSpring, design::LQRCost{.Q = kQn * 1e4, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::TrackedOutputs{}, design::OperatingPoint{.x = {0.5, 0.0}, .u = {2.0}, .y = {0.5}});
 inline constexpr auto kLqiSlewed = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::IntegralAction{.Q = 1e2, .limits = {.lower = {-2.0}, .upper = {2.0}}}, design::ActuatorRateLimits{.lower = {-50.0}, .upper = {50.0}});
 inline constexpr auto kLqgDistBoxed = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2}, design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}});
 inline constexpr auto kKalmanBoxed = design::kalman(kSpringDelayed, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2}, design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}});
@@ -1655,6 +1656,40 @@ TEST_SUITE("Runtime contract") {
         CHECK(runs_from_its_type<kLqgiSpring, T>());
         CHECK(runs_from_its_type<kLqgDistSpring, T>());
         CHECK(runs_from_its_type<kMpcDistSpring, T>());
+    }
+
+    TEST_CASE_TEMPLATE("last_command() is the command on every law that keeps it, and what back_calculate reported after it on an LQ law and an MPC (#590)", T, float, double) {
+        const auto keeps = [](auto law, const auto& r, const auto& m, bool command_apart) {
+            const T u = law.step(r, m);
+            CHECK(u != T{0});
+            CHECK(law.last_command() == u);
+            law.back_calculate(u / T{2});
+            CHECK(law.last_command() == (command_apart ? u : u / T{2}));
+            const T next = law.step(r, m);
+            CHECK(law.last_command() == next);
+            law.track(static_cast<T>(0.25), r, m);
+            CHECK(law.last_command() == static_cast<T>(0.25));
+        };
+        const ColVec<3, T> x{static_cast<T>(0.01), T{0}, T{0}};
+        SUBCASE("LQI") { keeps(Law<kLqiSpring, T>{}, T{0}, x, false); }
+        SUBCASE("LQG with a disturbance model") { keeps(typename Law<kLqgDistSpring, T>::Tunable{}, static_cast<T>(0.01), T{0}, false); }
+        SUBCASE("MPC with a disturbance model") { keeps(Law<kMpcDistSpring, T>{}, static_cast<T>(0.01), T{0}, false); }
+        SUBCASE("ADRC") { keeps(Law<kAdrc1, T>{}, static_cast<T>(0.01), T{0}, true); }
+        SUBCASE("PID") { keeps(Law<kPidRaw, T>{}, static_cast<T>(0.01), T{0}, true); }
+        SUBCASE("LQR with a move limit") {
+            Law<kLqrSlewed, T> law;
+            const T            u = law.step(x);
+            CHECK(u != T{0});
+            CHECK(law.last_command() == u);
+            law.back_calculate(u / T{2});
+            CHECK(law.last_command() == u / T{2});
+        }
+        SUBCASE("a switch of LQG laws about a point rests at its u") {
+            using Lqg = Law<kLqgAbout, T>;
+            SwitchedController<Lqg, Lqg, Lqg, T> sw{Lqg{}, Lqg{}, Lqg{}};
+            CHECK(Lqg{}.last_command() == T{2});
+            CHECK(sw.last_command() == T{2});
+        }
     }
 
     TEST_CASE_TEMPLATE("set_gains(res) is one rule on every law and observer: with no design it starts on res, limits included, and a running one refuses another period (#716)", T, float, double) {

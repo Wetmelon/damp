@@ -347,7 +347,7 @@ TEST_SUITE("Pay for what you use") {
         }
 
         //! A state that is not finite moves nothing and says so, and the next tick runs.
-        const T held = law.applied();
+        const T held = law.last_command();
         const T u = law.step(T{1}, ColVec<2, T>{runtime_nan<T>(), T{0}});
         CHECK(law.last_qp_status() == QPStatus::NonFinite);
         CHECK(u == held);

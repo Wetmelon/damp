@@ -216,7 +216,6 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
                 const double applied_na = damp::clamp(no_aw.step(r, y_na), -umax, umax); // no_aw is not told about the clamp
                 with_aw.back_calculate(applied_aw);
                 CHECK(with_aw.last_command() == u_aw); // the command, not the input applied
-                CHECK(with_aw.applied() == applied_aw);
                 y_aw += (-y_aw + applied_aw) * Ts;
                 y_na += (-y_na + applied_na) * Ts;
             }
@@ -295,7 +294,6 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
             plant.step(u_hold, Ts);
         }
         CHECK(law.last_command() == u_hold);
-        CHECK(law.applied() == u_hold);
         CHECK(law.disturbance_estimate() == doctest::Approx(-u_hold).epsilon(1e-6)); // d̂ = −u at rest under u
         CHECK(law.step(plant.y, plant.y) == doctest::Approx(u_hold).epsilon(1e-6));  // at r = y, ẏ = 0: the law's own command is u
     }

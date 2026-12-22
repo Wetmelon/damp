@@ -419,16 +419,16 @@ struct StateFeedbackCore {
     static constexpr bool   kFolded = Store::constant && kTarget;          ///< The target is folded into a gain on [d̂; d; y_ref] (TargetFold): constants of the type
     static constexpr bool   kRecord = (NI > 0) || kEstimated || (NID > 0); ///< The law keeps the applied input
 
-    /** @brief The law reports its last command, last_command(): an ADRC, on the SISO contract (SisoLaw). */
-    static constexpr bool kReportsCommand = kRecord && S.family == LqFamily::adrc;
+    /** @brief The law keeps its last command beside the input applied: an ADRC, on the SISO contract (SisoLaw). */
+    static constexpr bool kKeepsCommand = kRecord && S.family == LqFamily::adrc;
 
     /** @brief K is all the law runs on: no filter, integrators, target, move limit (its period is a design's T_s), or handover fade. */
     static constexpr bool kGainOnly = !kEstimated && (NI == 0) && !kTarget && (NDU == 0) && !kHandover;
 
-    /** @brief The input applied, the feedforward where the move reads it, and the last command where the law reports it. */
+    /** @brief The input applied, the feedforward where the move reads it, and the last command where the law keeps it apart. */
     using Record = damp::conditional_t<
         kRecord,
-        detail::AppliedRecord<NU, T, part_if(NDU > 0, LqParts::applied_feedforward) | part_if(kReportsCommand, LqParts::last_command)>,
+        detail::AppliedRecord<NU, T, part_if(NDU > 0, LqParts::applied_feedforward) | part_if(kKeepsCommand, LqParts::last_command)>,
         detail::NoAppliedRecord>;
 
     // the matrices' stores
@@ -870,11 +870,24 @@ public:
 
     // ---- state --------------------------------------------------------------------------
 
-    /** @brief The input applied this period, which the next predict takes: the last command, or back_calculate's after it; a number on a law with one input, as the command. */
-    [[nodiscard]] constexpr decltype(auto) applied() const
-        requires kRecord
+    /**
+     * @brief The command of the last control or step, or the input the last track handed over from; a number on a law with one input
+     *
+     * A law keeps one record, of the input applied, which the next predict takes: its command, until a
+     * back_calculate reports another, which is then what this reads. An ADRC, on the SISO contract, keeps
+     * the command apart. A law whose only memory is its move limit's base keeps the input less its
+     * feedforward, and an LQR without one keeps nothing.
+     */
+    [[nodiscard]] constexpr decltype(auto) last_command() const
+        requires(kRecord || NDU > 0)
     {
-        return detail::held_command(applied_.applied);
+        if constexpr (kKeepsCommand) {
+            return detail::held_command(applied_.command);
+        } else if constexpr (kRecord) {
+            return detail::held_command(applied_.applied);
+        } else {
+            return detail::held_command(last_);
+        }
     }
 
     /**
@@ -885,13 +898,6 @@ public:
         requires kEstimated
     {
         return estimator.last_status();
-    }
-
-    /** @brief The command of the last control or step, or the input the last track handed over from; a number on a law with one input. */
-    [[nodiscard]] constexpr decltype(auto) last_command() const
-        requires kReportsCommand
-    {
-        return detail::held_command(applied_.command);
     }
 
     /** @brief The estimated plant state x̂ (absolute). */

@@ -119,7 +119,7 @@ TEST_SUITE("MPC held outputs") {
         CHECK(x(0) == doctest::Approx(t(0)).epsilon(1e-6));                    // the other where the target puts it
         CHECK(std::abs(x(0) - r) > 0.3);                                       // which is not r
         CHECK(law.disturbance_estimate() == doctest::Approx(w).epsilon(1e-6)); // the load found
-        CHECK(law.applied() == doctest::Approx(t(2)).epsilon(1e-6));           // and the input the target's
+        CHECK(law.last_command() == doctest::Approx(t(2)).epsilon(1e-6));      // and the input the target's
         CHECK(law.input_target() == doctest::Approx(t(2)).epsilon(1e-6));      // Ru's anchor, followed
         CHECK(law.last_qp_status() == QPStatus::Success);
     }
@@ -196,7 +196,7 @@ TEST_SUITE("MPC held outputs") {
             const ColVec<3> t = target_point(md.target, 0.7, w);
             CHECK(z(1) == doctest::Approx(0.7).epsilon(1e-9));
             CHECK(z(0) == doctest::Approx(t(0)).epsilon(1e-9));
-            CHECK(ml.applied() == doctest::Approx(t(2)).epsilon(1e-9));
+            CHECK(ml.last_command() == doctest::Approx(t(2)).epsilon(1e-9));
         }
     }
 
@@ -543,7 +543,7 @@ TEST_SUITE("MPC regulator") {
                 same[j] = r;
                 step[j] = (j < 4) ? r : ColVec<2, T>(r * static_cast<T>(1.5));
             }
-            const ColVec<2, T> u_prev = held.applied();
+            const ColVec<2, T> u_prev = held.last_command();
             const ColVec<2, T> u = held.step(r, y);
             const T            d = held.disturbance_estimate();
             const ColVec<2, T> xh = held.state_estimate();

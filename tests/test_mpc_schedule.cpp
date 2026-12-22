@@ -318,7 +318,7 @@ TEST_SUITE("Gain-scheduled MPC") {
         REQUIRE(law.set_schedule(T{2}));
         REQUIRE(dense.set_schedule(T{2}));
         REQUIRE(tunable.set_schedule(T{2}));
-        CHECK(law.applied() == u);
+        CHECK(law.last_command() == u);
         for (int k = 0; k < 30; ++k) {
             u = law.step(T{1}, x);
             CHECK(within_ulps(own.step(T{1}, x), u, T{256}, T{1}));
@@ -412,7 +412,7 @@ TEST_SUITE("Gain-scheduled MPC") {
         for (int k = 0; k < 40; ++k) {
             y = (static_cast<T>(0.9) * y) + (static_cast<T>(0.1) * (law.step(T{1}, y) + static_cast<T>(0.3)));
         }
-        const T expected = (static_cast<T>(0.9) * law.state_estimate()(0)) + (static_cast<T>(0.3) * (law.applied() + law.disturbance_estimate()));
+        const T expected = (static_cast<T>(0.9) * law.state_estimate()(0)) + (static_cast<T>(0.3) * (law.last_command() + law.disturbance_estimate()));
         REQUIRE(damp::abs(expected - law.state_estimate()(0)) > static_cast<T>(0.1)); // the plant moves under the new gain
         REQUIRE(law.set_schedule(T{3}));
         law.predict();
@@ -486,7 +486,7 @@ TEST_SUITE("Gain-scheduled MPC") {
         REQUIRE(law.set_schedule(T{3}));
         CHECK(law.operating_point().x(0) == x3);
         REQUIRE(three.estimator.reset(ColVec{one.state_estimate()(0) + (x1 - x3)}, one.disturbance_estimate()));
-        three.back_calculate(one.applied() + (u1 - u3));
+        three.back_calculate(one.last_command() + (u1 - u3));
         for (int k = 0; k < 15; ++k) {
             const T dy = static_cast<T>(-3.0 + (0.125 * (k % 5)));
             u = law.step(handed_over(x3 + T{1}), handed_over(x3 + dy));

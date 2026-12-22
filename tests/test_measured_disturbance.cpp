@@ -279,7 +279,7 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(x(1) == doctest::Approx(0.7).epsilon(1e-9));
         CHECK(law.disturbance_estimate() == doctest::Approx(w_unmeasured).epsilon(1e-7));
         CHECK(blind.disturbance_estimate() == doctest::Approx(w_measured + w_unmeasured).epsilon(1e-7));
-        CHECK(law.applied() == doctest::Approx(blind.applied()).epsilon(1e-7)); // the same steady input
+        CHECK(law.last_command() == doctest::Approx(blind.last_command()).epsilon(1e-7)); // the same steady input
     }
 
     TEST_CASE("an MPC with a KalmanNoise and a measured d, refused before, settles where the measured-state MPC does") {
@@ -304,7 +304,7 @@ TEST_SUITE("MeasuredDisturbance") {
         }
         CHECK(xf(1) == doctest::Approx(0.7).epsilon(1e-9));
         CHECK(Matrix<2, 1>(xf - xm).norm() < 1e-9);
-        CHECK(filtered.applied() == doctest::Approx(measured.applied()).epsilon(1e-9));
+        CHECK(filtered.last_command() == doctest::Approx(measured.last_command()).epsilon(1e-9));
         CHECK(std::abs(filtered.disturbance_estimate()) < 1e-9); // every load measured: nothing left to estimate
 
         //! With a part it does not measure, d̂ takes that part.
@@ -586,7 +586,7 @@ TEST_SUITE("MeasuredDisturbance") {
         // step's reading isn't kept: control() reads update()'s
         law.update(x);
         CHECK(law.control(r, ColVec<1>{w}) == doctest::Approx(p.u(0)).epsilon(1e-9));
-        CHECK(ctl.applied() == doctest::Approx(p.u(0)).epsilon(1e-9));
+        CHECK(ctl.last_command() == doctest::Approx(p.u(0)).epsilon(1e-9));
     }
 
     TEST_CASE("with a disturbance model, steady_state_target is under [d̂; d], the target of the LQG and the MPC") {
@@ -615,7 +615,7 @@ TEST_SUITE("MeasuredDisturbance") {
         }
         const auto p = target.equilibrium(ColVec{0.7}, ColVec<2>{law.disturbance_estimate(), 0.4});
         CHECK(Matrix<2, 1>(x - p.x).norm() < 1e-9);
-        CHECK(law.applied() == doctest::Approx(p.u(0)).epsilon(1e-9));
+        CHECK(law.last_command() == doctest::Approx(p.u(0)).epsilon(1e-9));
     }
 
     TEST_CASE("steady_state_target with an InputDelay: the laws' target on the delayed model, d on the plant, not the delay states") {

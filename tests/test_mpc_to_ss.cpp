@@ -201,7 +201,7 @@ LoopGap side_by_side(const Closed& cl, const Matrix<NX, NX>& A, const Matrix<NX,
     return gap;
 }
 
-/// The block's command at the runtime's own u_prev (applied(), before its step) and inputs [w; x]: the law's one tick.
+/// The block's command at the runtime's own u_prev (last_command(), before its step) and inputs [w; x]: the law's one tick.
 template<typename Block, size_t NW, size_t NXL>
 double block_at(const Block& c, const ColVec<1>& u_prev, const ColVec<NW>& w, const ColVec<NXL>& x) {
     return ((c.C * u_prev) + (c.D * damp::detail::stacked(w, x)))(0);
@@ -342,7 +342,7 @@ TEST_SUITE("MPC unconstrained law") {
         const auto gap = side_by_side(
             cl, kDouble.A, kDouble.B, kDouble.C, Matrix<2, 1>{}, [](size_t k) { return ColVec<1>{reference(k)}; },
             [&](const ColVec<1>& w, const ColVec<2>& x) {
-            const ColVec<1> u_prev = law.applied();
+            const ColVec<1> u_prev = law.last_command();
             const ColVec<1> u = law.step(w, x);
             free = free && unconstrained(law);
             tick.take(block_at(c, u_prev, w, x), u(0));
@@ -462,7 +462,7 @@ TEST_SUITE("MPC unconstrained law") {
         const auto gap = side_by_side(
             cl, lags.A, lags.B, lags.C, Matrix<2, 1>{}, [](size_t k) { return ColVec<1>{reference(k)}; },
             [&](const ColVec<1>& w, const ColVec<2>& x) {
-            const ColVec<1> u_prev = law.applied();
+            const ColVec<1> u_prev = law.last_command();
             const ColVec<1> u = law.step(w, x);
             free = free && unconstrained(law);
             tick.take(block_at(c, u_prev, w, x), u(0));
@@ -497,7 +497,7 @@ TEST_SUITE("MPC unconstrained law") {
             cl, kDouble.A, kDouble.B, kDouble.C, Matrix<2, 2>{{0.0, kDouble.B(0, 0)}, {0.0, kDouble.B(1, 0)}},
             [](size_t k) { return ColVec<2>{reference(k), (k < 15) ? 0.0 : 0.4}; },
             [&](const ColVec<2>& w, const ColVec<2>& x) {
-            const ColVec<1> u_prev = law.applied();
+            const ColVec<1> u_prev = law.last_command();
             const ColVec<1> u = law.step(ColVec<1>{w(0)}, ColVec<1>{w(1)}, x);
             free = free && unconstrained(law);
             tick.take(block_at(c, u_prev, w, x), u(0));
@@ -528,7 +528,7 @@ TEST_SUITE("MPC unconstrained law") {
         const auto rgap = side_by_side(
             rcl, kDouble.A, kDouble.B, kDouble.C, kDouble.B, [](size_t k) { return ColVec<1>{(k < 15) ? 0.0 : 0.4}; },
             [&](const ColVec<1>& d, const ColVec<2>& x) {
-            const ColVec<1> u_prev = regulator.applied();
+            const ColVec<1> u_prev = regulator.last_command();
             const ColVec<1> u = regulator.step(d, x);
             free = free && unconstrained(regulator);
             tick.take(block_at(rc, u_prev, d, x), u(0));
@@ -563,7 +563,7 @@ TEST_SUITE("MPC unconstrained law") {
         const auto gap = side_by_side(
             cl, truth.A, truth.B, truth.C, Matrix<4, 1>{}, [](size_t k) { return ColVec<1>{reference(k)}; },
             [&](const ColVec<1>& w, const ColVec<4>& z) {
-            const ColVec<1> u_prev = law.applied();
+            const ColVec<1> u_prev = law.last_command();
             const ColVec<1> u = law.step(w, ColVec<2>{z(0), z(1)}); // the plant's state: the law holds the delay states
             free = free && unconstrained(law);
             tick.take(block_at(c, u_prev, w, z), u(0));

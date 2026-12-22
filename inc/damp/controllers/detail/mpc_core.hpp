@@ -856,8 +856,8 @@ public:
         }
     }
 
-    /** @brief The input applied this period, which the next predict holds as the base of the next Δu: the last command, or back_calculate's after it; a number on a law with one input, as the command. */
-    [[nodiscard]] constexpr decltype(auto) applied() const { return detail::held_command(applied_.applied); }
+    /** @brief The last command, or after a back_calculate the input it reported: what the next predict holds as the base of the next Δu; a number on a law with one input. */
+    [[nodiscard]] constexpr decltype(auto) last_command() const { return detail::held_command(applied_.applied); }
     /** @brief The input target of the first move (physical units): the one set_input_target set, else the target's input the last control used (zero before it, u_op about an operating point); a number on a law with one input. */
     [[nodiscard]] constexpr decltype(auto) input_target() const { return detail::held_command(u_target_[0]); }
     /** @brief The input target of every move over the control horizon, as input_target(). */

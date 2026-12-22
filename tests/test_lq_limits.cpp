@@ -361,7 +361,7 @@ TEST_SUITE("LQ limits") {
         regulator.update(ColVec<1, T>{T{100}});
         const T u = regulator.control();
         CHECK(damp::abs(u) == static_cast<T>(kLimit));
-        CHECK(regulator.applied() == u); // what predict moves the filter on
+        CHECK(regulator.last_command() == u); // what predict moves the filter on
 
         // The LQG is its halves: the regulator's gain and limits, the filter's gain.
         CHECK(lqg_bound.limits.actuator.upper(0) == kLimit);

@@ -37,7 +37,7 @@ enum class LqSlot : uint8_t {
     design_point_map,     ///< StateFeedbackResult::reference_map (no point, or a reference with no offset at it)
     design_integrated,    ///< StateFeedbackResult::integrated_entries (no integrators, or one per reference)
     applied_feedforward,  ///< AppliedRecord's feedforward (a law that reads none: no move limit)
-    applied_command,      ///< AppliedRecord's last command (a law that reports none: all but ADRC)
+    applied_command,      ///< AppliedRecord's last command (a law whose last_command() reads the input applied: all but ADRC)
     disturbance_lim,      ///< StateFeedbackCore::disturbance_lim (no disturbance model)
     mpc_target_r,         ///< MPC's target per unit y_ref (a regulator: no y_ref)
     mpc_target,           ///< MPC's steady-state target (a regulator without a disturbance: x = 0, u = 0)
@@ -107,8 +107,8 @@ inline constexpr bool is_parts<LqParts> = true;
  * with what they asked for, which they hold themselves with the feedforward added
  * (LqIntegrators::asked), so the record keeps the feedforward only where a move limit's base, the
  * law's share u_sat − u_ff, reads it. The command itself is not kept: no tick reads it once the
- * applied input has replaced it, and only a law that reports it (LqParts::last_command, an ADRC on
- * the SISO contract) keeps it beside. A command is once a period: a second one moves from the first.
+ * applied input has replaced it, and a law's last_command() reads that input. Only an ADRC, on the
+ * SISO contract, keeps the command beside it (LqParts::last_command). A command is once a period: a second one moves from the first.
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006): back-calculation anti-windup
  * @see "Computer-Controlled Systems" (Åström & Wittenmark, 1997): the observer driven by the
@@ -117,7 +117,7 @@ inline constexpr bool is_parts<LqParts> = true;
  * @tparam NU Inputs
  * @tparam T  Scalar
  * @tparam Parts What it holds beyond the input applied: LqParts::applied_feedforward where the law reads the feedforward back (its move's base), reset by each command,
- *               and LqParts::last_command where it reports the command
+ *               and LqParts::last_command where it keeps the command apart
  */
 template<size_t NU, typename T, LqParts Parts = LqParts::applied_feedforward>
 struct AppliedRecord {

@@ -1110,7 +1110,7 @@ TEST_SUITE("Operating point designs") {
         Law<kLqgReg, float>::Dense filtered;
         REQUIRE(filtered.set_gains(kLqgReg.as<float>()));
         CHECK(within_ulps(filtered.estimator.state_estimate(), kPoint.x.as<float>(), 4.0f, 1.0f)); // the filter at the point
-        CHECK(within_ulps(filtered.applied(), 2.0f, 4.0f, 2.0f));                                  // the held input u_op
+        CHECK(within_ulps(filtered.last_command(), 2.0f, 4.0f, 2.0f));                             // the held input u_op
         CHECK(within_ulps(filtered.control(), 2.0f, 4.0f, 2.0f));
         //! A law that was valid keeps its memory through a redesign at the same point.
         Law<kLqr, double>::Dense running{kLqr};
