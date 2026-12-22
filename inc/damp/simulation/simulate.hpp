@@ -61,7 +61,8 @@
  * Each call returns a `SimulationResult`: the times, the states, the outputs, and the input the
  * plant received at every recorded step, and, for a sampled run, what each tick read and returned.
  * Its `success` is false when the run stopped short of tf: a period of 0 or less, an empty span, an
- * option out of its range, or a solver that failed. The sizes come from the arguments: NX from
+ * option out of its range, a solver with an `AdaptiveOptions::t_eval` (a simulation records the
+ * solver's steps), or a solver that failed. The sizes come from the arguments: NX from
  * x0, NY from what the output map returns, and NU from what the law returns.
  *
  * @par Sampled runs
@@ -431,6 +432,16 @@ struct [[nodiscard]] SimulationResult {
 
 namespace detail {
 
+/** @brief Returns whether @p solver records its steps, not the times of an `AdaptiveOptions::t_eval`. */
+template<typename Solver>
+[[nodiscard]] bool records_steps(const Solver& solver) {
+    if constexpr (requires { solver.options().t_eval; }) {
+        return solver.options().t_eval.empty();
+    } else {
+        return true;
+    }
+}
+
 /**
  * @brief The loop of every sampled simulation: ticks at t0 + k·Ts, each late by its jitter, their
  *        commands held from their arrival, and the plant integrated between one event and the next
@@ -456,7 +467,7 @@ std::size_t run_sampled(
     const Opts&... opts
 ) {
     const auto timing = sampled_timing<NU, T>(Ts, t_span, opts...);
-    if (!timing.valid) {
+    if (!timing.valid || !records_steps(solver)) {
         sim.success = false;
         return 0;
     }
@@ -608,7 +619,7 @@ SimulationResult<NX, NU, NY, T> simulate(
         sim.u.push_back(u_current);
     });
 
-    sim.success = sim_solver.solve(f, x0, t_span).success;
+    sim.success = detail::records_steps(solver) && sim_solver.solve(f, x0, t_span).success;
     return sim;
 }
 
@@ -733,7 +744,7 @@ SimulationResult<NX, NU, NY, T> simulate_state_feedback(
         sim.u.push_back(u_current);
     });
 
-    sim.success = sim_solver.solve(f, x0, t_span).success;
+    sim.success = detail::records_steps(solver) && sim_solver.solve(f, x0, t_span).success;
 
     return sim;
 }
@@ -791,7 +802,7 @@ SimulationResult<NX, NU, NY, T> simulate_lti(
         sim.u.push_back(u_current);
     });
 
-    sim.success = sim_solver.solve(f, x0, t_span).success;
+    sim.success = detail::records_steps(solver) && sim_solver.solve(f, x0, t_span).success;
     return sim;
 }
 

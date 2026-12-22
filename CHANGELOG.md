@@ -63,6 +63,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::DisturbancePreview{}` on `design::mpc` lets a tick take its measured disturbance at each period of the horizon, `step(y_ref, d_ahead, m)`, so that the plan acts ahead of a road grade or a planned load (#454).
 - `design::MPCBrysonWeights{.y_max, .u_max, .du_max}` weighs a `design::mpc` by the largest acceptable value of each output's error, input, and move, the same design as the `MPCCost` it stands for (#521).
 - A limit's end, and a field of an `OperatingPoint` or a `RestTolerance`, takes a bare number for one input, state, or output: `design::ActuatorLimits{.lower = -24.0, .upper = 24.0}`, `design::OperatingPoint{.x = {1.0, 0.0}, .u = 2.0, .y = 1.0}` (#588).
+- `sim::AdaptiveOptions::t_eval` gives an adaptive solve's state at the times you list, as SciPy's `solve_ivp` does, in place of every step: `sim::adaptive_solve<sim::DP45>(f, x0, {0.0, 10.0}, {.t_eval = {0.0, 1.0, 5.0, 10.0}})` (#541).
 
 ### Changed
 
@@ -92,6 +93,7 @@ and [known limitations](docs/known_limitations.md)).
 - **Breaking:** `MHE::reset(x0)` is `[[nodiscard]] bool`, false with nothing changed for a state that is not finite, as `reset(x0, P0)` now is for that state or a P0 that is not symmetric, and `MHELimits` has `valid()` (#589, #591).
 - An MHE with active limits ticks in about a third of the time, a window of 10 with 6 active-set steps on the host, and an MPC with active limits a little faster: the active set holds the directions of the active limits alone (#500).
 - `design::solve_miqp` takes about half the time with 12 integers: it factors H once, and starts each relaxation from the active set of the one it was split from (#455, #486).
+- `sim::FixedStepSolver` with `DP45` or `RK23` reuses each step's last stage, so a step costs one evaluation of f less and gives the same states (#541).
 
 ### Fixed
 
@@ -100,6 +102,7 @@ and [known limitations](docs/known_limitations.md)).
 - A NaN or ±Inf reading no longer pins an `LQGI` at a limit until `reset()`: its integrators hold for as long as its filter refuses the reading, on a plant with feedthrough too, and the law commands from the prediction (#585, #715).
 - A `FixedGainObserver` that holds its estimate about an `anchor`, as an offset-free MPC's does, predicts right on the first tick after a `set_gains(res)` with another model, where the old anchor's drift on the new model was left out (#457).
 - `RLS::reset(theta0)` refuses a `theta0` that is not finite and returns false with nothing changed. With `ParameterLimits`, a NaN became the lower limit. It is now `[[nodiscard]] bool` (#570).
+- `sim::AdaptiveStepSolver` with `DP45` or `RK23` sees a command or a mode that an event detector changes while it leaves the state alone, where the next step started from f before the change (#541).
 - `sim::smooth` gives a plant with a delay state (an `InputDelay`, an `OutputDelay`) the same estimate whatever order its states are in; with the delay state ahead of the states it drives, the smoothed delay state came out several times too large, with `success` true.
 - A PID about an operating point with an `ActuatorRateLimits` starts its first move from the point's u, as an LQ law does, where it ramped up from 0 after construction and `reset()`; `last_command()` reads the point's u there, on a `SmithPredictor` too.
 - `Cascade` and `SwitchedController` of laws about an operating point start from its u, where an inner command on its limit at the first tick wound the outer law toward 0.

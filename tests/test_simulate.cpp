@@ -821,3 +821,39 @@ TEST_CASE("corners are every end of a tolerance table, and a sweep names its wor
         CHECK(drawn[i].value.tau == again[i].value.tau);
     }
 }
+
+TEST_CASE("a simulation on DP45 holds each new command from its own step on") {
+    //! x' = u − x under u = 3(1 − x) held over 0.1 s: x⁺ = u + (x − u)e^(−0.1). A first stage kept from the step before is f under the old command.
+    const auto plant = [](const ColVec<1>& x, const ColVec<1>& u) { return ColVec<1>{u(0) - x(0)}; };
+    const auto read = [](const ColVec<1>& x) { return x; };
+    const auto held_exactly = [](const auto& run) {
+        REQUIRE(run.success);
+        REQUIRE(run.t.size() == 21);
+        for (std::size_t j = 1; j < run.t.size(); ++j) {
+            const double u = 3.0 * (1.0 - run.x[j - 1](0));
+            CHECK(run.x[j](0) == doctest::Approx(u + ((run.x[j - 1](0) - u) * damp::exp(-0.1))).epsilon(1e-7));
+        }
+    };
+    const FixedStepSolver solver(DP45<1>{}, 0.1);
+    held_exactly(simulate(plant, read, [](const ColVec<1>& y) { return ColVec{3.0 * (1.0 - y(0))}; }, solver, ColVec{0.0}, {0.0, 2.0}));
+    held_exactly(simulate_sampled(plant, read, [](double, const ColVec<1>& y) { return 3.0 * (1.0 - y(0)); }, solver, 0.1, ColVec{0.0}, {0.0, 2.0}));
+}
+
+TEST_CASE("a simulation refuses a solver with a t_eval, whose steps it records") {
+    const auto plant = [](const ColVec<1>& x, const ColVec<1>& u) { return ColVec<1>{u(0) - x(0)}; };
+    const auto read = [](const ColVec<1>& x) { return x; };
+    const auto law = [](const ColVec<1>& y) { return ColVec{1.0 - y(0)}; };
+    const auto tick = [](double, const ColVec<1>& y) { return 1.0 - y(0); };
+    const auto lti = StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}};
+
+    AdaptiveStepSolver solver(DP45<1>{}, AdaptiveOptions<1>{});
+    const auto         all_run = [&](bool expected) {
+        CHECK(simulate(plant, read, law, solver, ColVec{0.0}, {0.0, 0.2}).success == expected);
+        CHECK(simulate_state_feedback(plant, read, law, solver, ColVec{0.0}, {0.0, 0.2}).success == expected);
+        CHECK(simulate_lti(lti, law, solver, ColVec{0.0}, {0.0, 0.2}).success == expected);
+        CHECK(simulate_sampled(plant, read, tick, solver, 0.1, ColVec{0.0}, {0.0, 0.2}).success == expected);
+    };
+    all_run(true);
+    solver.set_options({.t_eval = {0.1}});
+    all_run(false);
+}

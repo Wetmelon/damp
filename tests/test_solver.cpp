@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "damp/analysis/analysis.hpp"
+#include "damp/analysis/linspace.hpp"
 #include "damp/backend.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
@@ -625,4 +626,251 @@ TEST_CASE_TEMPLATE("Dense output of DP45 and RK23 meets the step's ends and the 
     n = 0;
     (void)RK23<1, T>{}.evolve(counted, x0, T{0}, h);
     CHECK(n == 4);
+}
+
+namespace {
+
+template<typename T>
+T handed_over(double v) {
+    const volatile T x = static_cast<T>(v);
+    return x;
+}
+
+// A command some code outside f sets between steps: x' = u − x, u thrown over at x = ±0.5.
+template<typename T>
+struct Relay {
+    T    u{1};
+    void look(const ColVec<1, T>& x) { u = x(0) >= static_cast<T>(0.5) ? T{-1} : (x(0) <= static_cast<T>(-0.5) ? T{1} : u); }
+};
+
+// The relay thrown by a step callback and by an event detector that leaves the state alone: one trajectory.
+template<typename T, typename Solver>
+void check_relay(const Solver& plain, bool exact_steps) {
+    const ColVec<1, T> x0{T{0}};
+    Relay<T>           relay;
+    const auto         f = [&relay](T, const ColVec<1, T>& x) { return ColVec<1, T>{relay.u - x(0)}; };
+
+    Solver by_callback = plain;
+    by_callback.set_on_step([&](T, const ColVec<1, T>& x) { relay.look(x); });
+    const auto called = by_callback.solve(f, x0, {T{0}, T{6}});
+
+    relay = {};
+    Solver by_event = plain;
+    by_event.set_event_detector([&](T, const ColVec<1, T>& x) {
+        relay.look(x);
+        return damp::tuple<bool, ColVec<1, T>, bool>{false, x, false};
+    });
+    const auto detected = by_event.solve(f, x0, {T{0}, T{6}});
+
+    REQUIRE(called.success);
+    REQUIRE(detected.success);
+    REQUIRE(detected.size() == called.size());
+    CHECK(detected.nfev == called.nfev);
+    T u{1};
+    for (size_t i = 0; i < called.size(); ++i) {
+        CHECK(detected.t[i] == called.t[i]);
+        CHECK(detected.x[i](0) == called.x[i](0));
+        if (exact_steps && i > 0) { // each step is the exact response to the command thrown before it
+            const T h = called.t[i] - called.t[i - 1];
+            const T exact = u + ((called.x[i - 1](0) - u) * damp::exp(-h));
+            CHECK(damp::abs(called.x[i](0) - exact) < static_cast<T>(1e-5));
+        }
+        Relay<T> next{u};
+        next.look(called.x[i]);
+        u = next.u;
+    }
+}
+
+template<template<size_t, typename> class Method, typename T>
+void check_fixed_fsal() {
+    const size_t       s = kStagesPerStep<Method>;
+    const ColVec<2, T> x0{T{2}, T{0}};
+    const T            h = handed_over<T>(0.05);
+    const auto         run = fixed_solve<Method>(van_der_pol<T>, x0, {T{0}, T{4}}, h);
+    REQUIRE(run.success);
+    REQUIRE(run.size() == 81);
+    CHECK(run.nfev == 1 + (s * 80)); // f(t0, x0), then s a step
+
+    // The same states as the steps on their own, each with its first stage evaluated.
+    for (size_t i = 1; i < run.size(); ++i) {
+        const auto step = Method<2, T>{}.evolve(van_der_pol<T>, run.x[i - 1], run.t[i - 1], run.t[i] - run.t[i - 1]);
+        CHECK(damp::test::within_ulps(run.x[i], step.x));
+    }
+
+    // An event that replaces the state: the next step starts from f at the new one.
+    FixedStepSolver jumping(Method<2, T>{}, h);
+    size_t          n = 0;
+    jumping.set_event_detector([&](T, const ColVec<2, T>& x) {
+        const bool hit = ++n == 10;
+        return damp::tuple<bool, ColVec<2, T>, bool>{hit, hit ? x0 : x, false};
+    });
+    const auto jumped = jumping.solve(van_der_pol<T>, x0, {T{0}, T{4}});
+    REQUIRE(jumped.size() == run.size());
+    CHECK(jumped.nfev == (s + 1) * 80);
+    CHECK(damp::test::within_ulps(jumped.x[11], run.x[1], T{8}, T{2}));
+
+    check_relay<T>(FixedStepSolver(Method<1, T>{}, h), true);
+}
+
+// Every step starts from f at its own time. On these grids t + (t_next − t) rounds below t_next, so the last
+// stage of the step before is f an ulp early: across a jump of f at t_next, f before the jump.
+template<template<size_t, typename> class Method, typename T>
+void check_steps_start_on_their_time(T t0, T h) {
+    std::vector<T> seen;
+    const auto     f = [&seen](T t, const ColVec<1, T>& x) {
+        seen.push_back(t);
+        return ColVec<1, T>{-x(0)};
+    };
+    const auto run = fixed_solve<Method>(f, ColVec<1, T>{T{1}}, {t0, t0 + (T{4} * h)}, h);
+    REQUIRE(run.success);
+    for (size_t i = 0; i + 1 < run.size(); ++i) {
+        CHECK(std::find(seen.begin(), seen.end(), run.t[i]) != seen.end());
+    }
+}
+
+} // namespace
+
+TEST_CASE_TEMPLATE("FixedStepSolver reuses the last stage of RK23 and DP45: 3 and 6 evaluations of f per step", T, float, double) {
+    check_fixed_fsal<RK23, T>();
+    check_fixed_fsal<DP45, T>();
+}
+
+TEST_CASE("FixedStepSolver starts each step from f at that step's time") {
+    check_steps_start_on_their_time<DP45, double>(handed_over<double>(-0.08), handed_over<double>(0.5));
+    check_steps_start_on_their_time<RK23, double>(handed_over<double>(-0.04), handed_over<double>(0.25));
+    check_steps_start_on_their_time<DP45, float>(handed_over<float>(-0.41), handed_over<float>(0.91));
+    check_steps_start_on_their_time<RK23, float>(handed_over<float>(-0.08), handed_over<float>(0.33));
+}
+
+TEST_CASE_TEMPLATE("AdaptiveStepSolver starts afresh after an event detector that changes what f reads", T, float, double) {
+    // The detector switches the command and leaves the state: the next step once took f under the old command.
+    check_relay<T>(AdaptiveStepSolver(DP45<1, T>{}, AdaptiveOptions<1, T>{.max_step = static_cast<T>(0.1)}), false);
+    check_relay<T>(AdaptiveStepSolver(RK23<1, T>{}, AdaptiveOptions<1, T>{.max_step = static_cast<T>(0.1)}), false);
+}
+
+namespace {
+
+template<template<size_t, typename> class Method, typename T>
+void check_output_times() {
+    const ColVec<2, T> x0{T{1}, T{0}}; // x = cos t
+    const damp::pair   span{T{0}, T{3}};
+    AdaptiveOptions    options = tight_options(T{0});
+    const auto         steps = adaptive_solve<Method>(oscillator<T>, x0, span, options);
+    REQUIRE(steps.success);
+    REQUIRE(steps.size() > 5);
+
+    // Both ends, a time that is a step's own, and many times inside the steps
+    options.t_eval = {T{0}, steps.t[3]};
+    for (T t = static_cast<T>(1.01); t < T{3}; t += static_cast<T>(0.01)) {
+        options.t_eval.push_back(t);
+    }
+    options.t_eval.push_back(T{3});
+    AdaptiveStepSolver solver(Method<2, T>{}, options);
+    size_t             calls = 0;
+    const auto         run = solver.solve(oscillator<T>, x0, span);
+    REQUIRE(run.success);
+    CHECK(run.t == options.t_eval);
+    REQUIRE(run.x.size() == run.t.size());
+
+    // The steps do not depend on them, and a pair's dense output costs no evaluation.
+    CHECK(run.n_accepted == steps.n_accepted);
+    CHECK(run.n_rejected == steps.n_rejected);
+    if constexpr (kStagesPerStep<Method> > 0) {
+        CHECK(run.nfev == steps.nfev);
+    }
+    CHECK(run.x[0](0) == x0(0));
+    CHECK(run.x[1](0) == steps.x[3](0));
+    CHECK(run.x.back()(0) == steps.x.back()(0));
+    // As accurate as the steps themselves
+    const auto worst = [](const SolveResult<2, T>& r) {
+        T error{0};
+        for (const auto& [t, x] : r) {
+            error = damp::max(error, damp::max(damp::abs(x(0) - damp::cos(t)), damp::abs(x(1) + damp::sin(t))));
+        }
+        return error;
+    };
+    CHECK(worst(steps) < static_cast<T>(damp::is_same_v<T, float> ? 1e-3 : 1e-6));
+    CHECK(worst(run) < T{2} * worst(steps));
+
+    // The callbacks still see every step, and a solve stopped at the zero crossing π/2 gives the times before it.
+    solver.set_options([&] {
+        AdaptiveOptions<2, T> o = options;
+        o.t_eval = {static_cast<T>(0.5), static_cast<T>(1.5), T{2}};
+        return o;
+    }());
+    solver.set_on_step([&](T, const ColVec<2, T>&) { ++calls; });
+    solver.add_zero_crossing([](T, const ColVec<2, T>& x) { return x(0); });
+    solver.set_stop_condition([](T, const ColVec<2, T>& x) { return x(0) <= T{0}; });
+    const auto stopped = solver.solve(oscillator<T>, x0, span);
+    REQUIRE(stopped.success);
+    CHECK(calls == stopped.n_accepted);
+    CHECK(stopped.t == std::vector<T>{static_cast<T>(0.5), static_cast<T>(1.5)});
+}
+
+} // namespace
+
+TEST_CASE_TEMPLATE("t_eval gives the state at the times asked for, from the steps the solve takes anyway", T, float, double) {
+    check_output_times<DP45, T>();
+    check_output_times<RK23, T>();
+    check_output_times<TRBDF2, T>();
+}
+
+TEST_CASE("t_eval at an event gives the state after it, and a time in a step cut short the state before") {
+    // A ball dropped from 1 m is caught at impact and dropped again.
+    const auto         fall = [](double, const ColVec<2>& x) { return ColVec<2>{x(1), -9.81}; };
+    const double       impact = damp::sqrt(2.0 / 9.81);
+    AdaptiveOptions<2> options{.first_step = 0.6};
+    const auto         drop = [&] {
+        AdaptiveStepSolver solver(DP45<2>{}, options);
+        solver.add_zero_crossing([](double, const ColVec<2>& x) { return x(0); });
+        solver.set_event_detector([](double, const ColVec<2>& x) {
+            const bool hit = x(0) <= 0.0;
+            return damp::tuple<bool, ColVec<2>, bool>{hit, hit ? ColVec{1.0, 0.0} : x, false};
+        });
+        return solver.solve(fall, ColVec{1.0, 0.0}, {0.0, 0.8});
+    };
+    const auto   steps = drop();
+    const size_t k = static_cast<size_t>(std::find_if(steps.t.begin(), steps.t.end(), [&](double t) { return t > impact - 1e-6; }) - steps.t.begin());
+    REQUIRE(k < steps.size());
+    options.t_eval = {0.4, steps.t[k], steps.t[k] + 0.1};
+    const auto run = drop();
+    REQUIRE(run.success);
+    REQUIRE(run.size() == 3);
+    CHECK(run.x[0](0) == doctest::Approx(1.0 - (0.5 * 9.81 * 0.16)).epsilon(1e-9));
+    CHECK(run.x[1](0) == 1.0);
+    CHECK(run.x[2](0) == doctest::Approx(1.0 - (0.5 * 9.81 * 0.01)).epsilon(1e-9));
+}
+
+TEST_CASE_TEMPLATE("t_eval out of order, out of the span, or not finite fails the solve", T, float, double) {
+    const auto f = [](T, const ColVec<1, T>& x) { return ColVec<1, T>{-x(0)}; };
+    const auto solves = [&](std::vector<T> times) {
+        const auto run = adaptive_solve<DP45>(f, ColVec<1, T>{T{1}}, {T{0}, T{1}}, {.t_eval = times});
+        CHECK((run.success ? run.t == times : run.nfev == 0));
+        return run.success;
+    };
+    const T half = static_cast<T>(0.5);
+    CHECK(solves({T{0}, half, T{1}}));
+    CHECK(solves({half}));
+    CHECK_FALSE(solves({half, static_cast<T>(0.25)}));
+    CHECK_FALSE(solves({half, half}));
+    CHECK_FALSE(solves({static_cast<T>(-0.1), half}));
+    CHECK_FALSE(solves({half, static_cast<T>(1.1)}));
+    CHECK_FALSE(solves({runtime_nan<T>()}));
+    CHECK_FALSE(solves({half, runtime_nan<T>(), T{1}}));
+    CHECK_FALSE(solves({half, damp::test::runtime_inf<T>()}));
+    CHECK_FALSE(solves({-damp::test::runtime_inf<T>(), half}));
+}
+
+TEST_CASE("linspace ends exactly at end, so its times are a t_eval") {
+    const auto f = [](double, const ColVec<1, double>& x) { return ColVec<1, double>{-x(0)}; };
+    for (const double start : {0.0, 0.1, 0.3}) {
+        for (size_t n = 2; n < 60; ++n) {
+            const auto t = analysis::linspace(start, 1.0, n);
+            REQUIRE(t.size() == n);
+            CHECK(t.front() == start);
+            CHECK(t.back() == 1.0);
+            CHECK(adaptive_solve<DP45>(f, ColVec<1, double>{1.0}, {start, 1.0}, {.t_eval = t}).success);
+        }
+    }
+    CHECK(analysis::linspace(0.0, 1.0, 0).empty());
 }
