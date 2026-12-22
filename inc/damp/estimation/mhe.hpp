@@ -584,7 +584,7 @@ public:
           Ma_(result.M_a),
           S_(result.arrival_factor),
           arrival_scale_(detail::reading_noise_scale(result.reading_factor)),
-          valid_(result.success && result.limits.state.valid() && result.limits.disturbance.valid()) { // limits edited on the result are tested as set_limits tests them
+          valid_(result.success && result.limits.valid()) { // limits edited on the result are tested as set_limits tests them
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -750,10 +750,17 @@ public:
      *
      * The state is that of the design's model, as `state()` reports it: the input delay states are the inputs
      * applied before the restart.
+     *
+     * @param x0 The state of the design's model, as `state()` reports it.
+     * @return True when the estimator restarted. False, with nothing changed, for an entry that is not finite.
      */
-    constexpr void reset(const ColVec<NXK, T>& x0) {
+    [[nodiscard]] constexpr bool reset(const ColVec<NXK, T>& x0) {
+        if (!detail::entries_finite(deviation(x0))) {
+            return false;
+        }
         restart();
         seed(x0);
+        return true;
     }
 
     /**
@@ -766,11 +773,12 @@ public:
      *
      * @param x0 The state of the design's model, as `state()` reports it.
      * @param P0 Its covariance.
-     * @return True when it was taken. False, with nothing changed, on a design without a RecursiveArrival, on an
-     *         estimator that is not valid(), and for a covariance that is not finite or that does not factor.
+     * @return True when the estimator restarted. False, with nothing changed, on a design without a
+     *         RecursiveArrival, on an estimator that is not valid(), for an x0 with an entry that is not finite,
+     *         and for a P0 that is not finite, is not symmetric, or does not factor.
      */
     [[nodiscard]] constexpr bool reset(const ColVec<NXK, T>& x0, const Matrix<NXK, NXK, T>& P0) {
-        if (!valid_ || !art.recursive_arrival) {
+        if (!valid_ || !art.recursive_arrival || !detail::entries_finite(deviation(x0))) {
             return false;
         }
         Matrix<NXW, NXW, T> Pw{};
@@ -778,6 +786,9 @@ public:
             for (size_t c = 0; c < NXW; ++c) {
                 Pw(r, c) = P0(model_index(r), model_index(c)) / (art.scale_state(r) * art.scale_state(c));
             }
+        }
+        if (!detail::symmetric_finite(Pw)) {
+            return false; // the factor reads the lower triangle alone
         }
         T              largest{0};
         ColVec<NXW, T> size{};
@@ -828,7 +839,7 @@ public:
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
-        if (!lim.state.valid() || !lim.disturbance.valid() || (NDC == 0 && detail::bounds_anything(lim.disturbance))) {
+        if (!lim.valid() || (NDC == 0 && detail::bounds_anything(lim.disturbance))) {
             return false;
         }
         art.limits.state = lim.state;

@@ -317,6 +317,9 @@ struct MHELimits {
     Bounds<L.nxc, T> state{};       ///< Bounds on the constrained states listed by StateLimits
     Bounds<L.nd, T>  disturbance{}; ///< Hard QP bounds on the disturbance estimate d̂ across the window (in d's units; L.nd > 0)
 
+    /** @brief Whether each limit is a box: its ends finite, the lower at most the upper. */
+    [[nodiscard]] constexpr bool valid() const { return state.valid() && disturbance.valid(); }
+
     /** @brief The limits in another scalar (an unbounded end stays one). */
     template<typename U>
     [[nodiscard]] constexpr MHELimits<L, U> as() const {

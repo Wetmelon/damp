@@ -142,7 +142,7 @@ TEST_CASE("mhe with an InputDelay is design::kalman's filter on the same delayed
     //! Restarted with two inputs on their way and updated before any predict: the seed is the state
     //! now, so the delay states stay where they are until an input shifts them.
     const ColVec<4> x0{0.2, 0.1, 1.0, -0.5};
-    est.reset(x0);
+    REQUIRE(est.reset(x0));
     kf.reset(x0, kf_design.P);
     for (size_t k = 0; k < 8; ++k) {
         CAPTURE(k);
@@ -397,7 +397,7 @@ TEST_CASE_TEMPLATE("The window grows from the first sample: with no limit active
         MHE               recursive{damp::as<T>(design::mhe<8>(kCart, kTs, kCartNoise, design::RecursiveArrival{}))};
         FixedGainObserver observer{filter};
         KalmanFilter      kf{filter};
-        steady.reset(x0);
+        REQUIRE(steady.reset(x0));
         REQUIRE(recursive.reset(x0, P0));
         observer.reset(x0);
         kf.reset(x0, P0);
@@ -433,8 +433,8 @@ TEST_CASE("A window still filling holds the limits where it has a sample, and re
     REQUIRE(art.success);
     MHE a{art};
     MHE b{art, ActiveSetSolver{}};
-    a.reset(ColVec{0.05});
-    b.reset(ColVec{0.05});
+    REQUIRE(a.reset(ColVec{0.05}));
+    REQUIRE(b.reset(ColVec{0.05}));
     for (size_t k = 0; k < 12; ++k) {
         const ColVec y{-0.2};
         const double xa = a.step(y, {})(0);
@@ -488,7 +488,7 @@ TEST_CASE_TEMPLATE("A RecursiveArrival from an uncertain prior takes the reading
     //! The restart: the last estimate is the guess, unsure by 0.3 (P₀ = 0.1).
     const T last = a.state()(0);
     level = 0.25;
-    a.reset(ColVec{last}); // a restart: the window of the readings at 0.6 is forgotten
+    REQUIRE(a.reset(ColVec{last})); // a restart: the window of the readings at 0.6 is forgotten
     REQUIRE(b.reset(ColVec<1, T>{last}, Matrix<1, 1, T>{{static_cast<T>(0.1)}}));
     double restart_a = 0.0;
     double restart_b = 0.0;
@@ -509,9 +509,9 @@ TEST_CASE_TEMPLATE("reset(x0) restarts an MHE mid-run: the window forgotten, as 
             b.step(ColVec{static_cast<T>(0.6)}, ColVec{static_cast<T>(0.6)});
         }
         const ColVec<1, T> there{static_cast<T>(0.25)};
-        a.reset(there);
+        REQUIRE(a.reset(there));
         b.reset();
-        b.reset(there);
+        REQUIRE(b.reset(there));
         CHECK(a.state()(0) == there(0));
         for (size_t k = 0; k < 12; ++k) {
             const T xa = a.step(there, there)(0);
@@ -571,6 +571,64 @@ TEST_CASE_TEMPLATE("The arrival step refuses a reading or an input that is not f
     CHECK(est.state()(0) == T{0});
     REQUIRE(est.reset(ColVec<1, T>{T{1}}, Matrix<1, 1, T>{{T{4}}}));
     CHECK(static_cast<double>(est.arrival_covariance()(0, 0)) == doctest::Approx(4.0).epsilon(1e-3)); // P₀ + √ε·P₀
+}
+
+TEST_CASE_TEMPLATE("reset(x0) and reset(x0, P0) return false and change nothing for a state that is not finite or a P0 that is not a covariance (#589)", T, double, float) {
+    //! Each refused start on an estimator whose last update was refused, which then runs on as a twin left alone does.
+    const auto check = [](const auto& art, auto good) {
+        constexpr size_t      N = decltype(good)::rows();
+        const Matrix<N, N, T> P0 = Matrix<N, N, T>::identity();
+        MHE                   est{art};
+        for (size_t k = 0; k < 12; ++k) {
+            est.step(ColVec{static_cast<T>(noise(k))}, ColVec{static_cast<T>(0.3)});
+        }
+        est.update(ColVec{runtime_nan<T>()});
+        REQUIRE(est.last_status() == UpdateStatus::refused);
+        MHE twin = est;
+
+        for (const T bad : {runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>()}) {
+            for (size_t i = 0; i < N; ++i) {
+                auto x0 = good;
+                x0(i) = bad;
+                CHECK_FALSE(est.reset(x0));
+                CHECK_FALSE(est.reset(x0, P0));
+            }
+        }
+        Matrix<N, N, T> above = P0; // what the factor alone does not read
+        above(0, 1) = runtime_nan<T>();
+        CHECK_FALSE(est.reset(good, above));
+        above(0, 1) = static_cast<T>(0.5);
+        CHECK_FALSE(est.reset(good, above)); // not symmetric
+        Matrix<N, N, T> negative = P0;
+        negative(0, 0) = T{-1};
+        CHECK_FALSE(est.reset(good, negative));
+
+        CHECK(est.valid());
+        CHECK(est.last_status() == UpdateStatus::refused);
+        CHECK(est.last_qp_status() == twin.last_qp_status());
+        CHECK(est.last_arrival_status() == twin.last_arrival_status());
+        CHECK(est.arrival_covariance() == twin.arrival_covariance());
+        CHECK(est.state() == twin.state());
+        for (size_t k = 0; k < 20; ++k) { // past the refused reading, which the window holds at first
+            for (auto* each : {&est, &twin}) {
+                each->step(ColVec{static_cast<T>(0.1 + noise(k))}, ColVec{static_cast<T>(-0.2)});
+            }
+            CHECK(est.last_status() == twin.last_status());
+            CHECK(within_ulps(est.state(), twin.state(), T{64}, T{1}));
+        }
+        CHECK(est.last_status() == UpdateStatus::ok);
+
+        CHECK(est.reset(good));
+        CHECK(est.last_status() == UpdateStatus::ok);
+        CHECK(est.state() == good);
+        CHECK(est.reset(good, P0) == art.recursive_arrival);
+        CHECK(est.state() == good);
+    };
+    check(damp::as<T>(design::mhe<4>(kCart, kTs, kCartNoise)), ColVec<2, T>{T{1}, T{0}});
+    check(damp::as<T>(design::mhe<4>(kCart, kTs, kCartNoise, design::RecursiveArrival{})), ColVec<2, T>{T{1}, T{0}});
+    //! With a delay state, a disturbance, and an operating point, which x0 is absolute about.
+    const design::OperatingPoint point{.x = {0.5, 0.0}, .u = {0.0}, .y = {0.5}};
+    check(damp::as<T>(design::mhe<4>(kCart, kTs, kCartNoise, design::InputDelay{0.05}, design::InputDisturbance{.walk = 1e-2}, point, design::RecursiveArrival{})), ColVec<4, T>{T{1}, T{0}, T{0}, T{0}});
 }
 
 TEST_CASE("A delayed MHE deploys in float: the input's delay states cost the window nothing") {
@@ -814,8 +872,10 @@ TEST_CASE("A StateLimits lists the plant's states only, and MHELimits::disturban
     //! An end that is not finite, or a box upside down, is refused and changes nothing.
     auto bad = capped.limits();
     bad.disturbance.lower(0) = runtime_nan<double>();
+    CHECK_FALSE(bad.valid());
     CHECK_FALSE(capped.set_limits(bad));
     bad.disturbance.lower(0) = 0.5;
+    CHECK_FALSE(bad.valid());
     CHECK_FALSE(capped.set_limits(bad));
     CHECK(capped.limits().disturbance.upper(0) == 0.2);
     CHECK(capped.limits().disturbance.lower(0) == -damp::numeric_limits<double>::max());
