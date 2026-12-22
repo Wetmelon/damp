@@ -187,6 +187,22 @@ TEST_SUITE("snap limit") {
         CHECK(steady.duration == doctest::Approx(3.0).epsilon(1e-5));
     }
 
+    TEST_CASE_TEMPLATE("the average of an empty S-curve is the window at one speed", T, float, double) {
+        // The inner S-curve is empty where the distance is the speed times the window. It once never ended.
+        using Averaged = design::detail::AveragedMove<design::ScurveResult<T>, T>;
+        const TrajectoryLimits<T> lim{T(1), T(1), T(1), T(1)};
+        const Averaged            averaged{.move = design::scurve<T>({T(1), T(0.5)}, {T(1), T(0.5)}, lim), .window = T(0.125), .time = T(0.125)};
+        REQUIRE(averaged.move.success);
+        REQUIRE(averaged.move.count == 0);
+        design::SnapLimitedResult<T> p{.start_velocity = T(0.5)};
+        const auto                   at_end = design::detail::lay_out_average(p, averaged);
+        REQUIRE(at_end);
+        CHECK(p.count == 1);
+        CHECK(at_end->position == T(0.0625));
+        CHECK(at_end->velocity == T(0.5));
+        check_move<T>(design::scurve<T>({T(0), T(0.5)}, {T(0.0078125), T(0.5)}, {T(0.5), T(4), T(4), T(1)}, design::SnapLimit{.max_snap = 64.0}), {T(0), T(0.5)}, {T(0.0078125), T(0.5)}, {T(0.5), T(4), T(4), T(1)}, 64.0);
+    }
+
     TEST_CASE_TEMPLATE("a move it has no plan for is refused, and holds its start", T, float, double) {
         using enum design::DesignStatus;
         const TrajectoryLimits<T> lim{T(1), T(5), T(4), T(60)};

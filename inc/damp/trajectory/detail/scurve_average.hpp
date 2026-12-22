@@ -177,7 +177,7 @@ template<typename Profile, typename Move, typename T>
 [[nodiscard]] constexpr damp::optional<TrajectoryState<T>> lay_out_average(Profile& prof, const AveragedMove<Move, T>& averaged) {
     const Move&         move = averaged.move;
     const T             window = averaged.window;
-    WindowEdge<Move, T> lead{.move = &move, .left = (move.count > 0) ? move.segments[0].duration : T{0}};
+    WindowEdge<Move, T> lead{.move = &move, .left = (move.count > 0) ? move.segments[0].duration : damp::numeric_limits<T>::max()}; // an empty one is past from the start
     WindowEdge<Move, T> trail{.move = &move, .left = window, .waits = true};
     const T             rounding = T{8} * damp::eps<T>() * averaged.time;
 
@@ -185,9 +185,9 @@ template<typename Profile, typename Move, typename T>
     size_t                                           n = 0;
     seg.position = prof.start_position;
     seg.velocity = prof.start_velocity;
-    while (!trail.done()) {
+    for (size_t steps = 0; !trail.done(); ++steps) { // each brings one end of the window to its next phase at least
         const T step = damp::min(lead.left, trail.left);
-        if (!damp::isfinite(step) || n == Profile::kMaxSegments) {
+        if (!damp::isfinite(step) || n == Profile::kMaxSegments || steps > (2 * move.count) + 1) {
             return damp::nullopt;
         }
         const bool holds = !trail.waits && lead.phase == trail.phase && !(damp::abs(lead.jerk()) > T{0});
