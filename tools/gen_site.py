@@ -802,6 +802,7 @@ class Corpus:
         self.law_results = law_results()
         self.rows: dict[str, str] = {}  # a function, a constant, or an alias as code spells it (mat::solve, fractional_delay) -> its row on a page (index_rows)
         self.bare_rows: dict[str, str] = {}  # the last word of one (solve) -> its row, where no other has it
+        self.result_pages: dict[str, list[str]] = {}  # a design's result -> the pages of the designs that return it, the one it is named for first
         self.runtime_names: set[str] = set()  # the runtimes' and blocks' names, which prose spells as words too (Step, MPC)
 
     def scope(self, e: ET.Element) -> str:
@@ -1140,17 +1141,21 @@ NO_NAMES = {"a", "pre", "script", "button", "h1", "h2", "h3", "h4", "th", "b"}  
 
 def name_page(name: str, here: str, c: Corpus, prose: bool = True, foreign: bool = False) -> str:
     """The page or the row of a name in code on the page @p here, "" for none, or for one @p here shows itself. A lower-case word
-    without its namespace (expm) is a function's only where no member, field, or parameter has it, not where the text is about
-    another tool's names (@p foreign: MATLAB®'s `kalman`), and off the reference pages (@p prose false) only with an underscore."""
+    without its namespace (notch, expm) is a design's or a function's only where no member, field, or parameter has it, as step has (a
+    parameter named for a design, `observer`, is no doubt on a design's page), not where the text is about another tool's names
+    (@p foreign: MATLAB®'s `kalman`), and off the reference pages (@p prose false) only with an underscore."""
     bare = re.sub(r"(?:\{\}|\(\))$", "", name).removeprefix("damp::")
     last = bare.removeprefix("design::")
     if bare != last and last in c.design_fns:
         page = page_file("design", last)
     elif last in c.type_pages:
         page = c.type_pages[last]
+    elif pages := c.result_pages.get(last):
+        page = here if here in pages else f"{pages[0]}#returns"
     elif re.match(r"(?!k[A-Z])[a-z]\w*$", bare):
-        ours = not foreign and bare not in c.member_functions and bare not in c.values and (prose or "_" in bare)
-        page = c.bare_rows.get(bare, "") if ours else ""
+        design = bare in c.design_fns
+        ours = not foreign and bare not in c.member_functions and (bare not in c.values or design and here.startswith(("design.", "option.", "spec."))) and (prose or "_" in bare)
+        page = "" if not ours else page_file("design", bare) if design else c.bare_rows.get(bare, "")
     else:
         page = c.rows.get(bare) or c.bare_rows.get(bare, "")
     return "" if page.split("#")[0] == here else page
@@ -1210,6 +1215,28 @@ def link_names(body: str, here: str, c: Corpus, prose: bool) -> str:
                 t = "".join(s if j % 2 else PLAIN_NAME.sub(plain, s) for j, s in enumerate(re.split(r"(\\\(.*?\\\)|\\\[.*?\\\]|&\w+;|&#x?\w+;)", t)))
         out.append(t)
     return "".join(out)
+
+
+def jump_in_place(body: str) -> str:
+    """A design page's @p body with each link to an option or a spec the page lists sent to its entry there: an option's row under
+    Options, or the row of the argument a spec fills, which site.js opens and style.css flashes. An entry's own text does not link to
+    itself: its option's name is code alone, and the argument's row keeps the way to the spec's page."""
+    entry: dict[str, tuple[str, int, int]] = {}  # a type's page -> its entry's id, and where the entry starts and ends
+    for m in re.finditer(r'<details id="(opt-(\w+))">.*?</details>', body, re.S):
+        entry[f"option.{m.group(2)}.html"] = (m.group(1), m.start(), m.end())
+    for m in re.finditer(r'<tr><td data-l="Argument"><code id="(arg-\w+)">.*?</tr>', body, re.S):
+        for page in re.findall(r'href="(spec\.\w+\.html)"', m.group(0).split('<td data-l="Type">')[1].split("</td>")[0]):
+            entry.setdefault(page, (m.group(1), m.start(), m.end()))
+
+    def jump(m: re.Match[str]) -> str:
+        id_, start, end = entry.get(m.group(1), ("", 0, 0))
+        if not id_:
+            return m.group(0)
+        if start <= m.start() < end:
+            return m.group(2) if id_.startswith("opt-") else m.group(0)
+        return f'<a href="#{id_}">{m.group(2)}</a>'
+
+    return re.sub(r'<a href="((?:option|spec)\.\w+\.html)">(<code>.*?</code>)</a>', jump, body)
 
 
 def link_docs(body: str) -> str:
@@ -2236,7 +2263,7 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
             meaning = "".join(f"<p>{', '.join(form_label(lb) for lb in dict.fromkeys(lb for lb, _, x in uses if x == t))}: {t}</p>" for t in texts)
         else:
             meaning = texts[0] if texts else ""
-        rows.append([f'<code>{esc(n)}</code>', either([type_link(t, c) for t in slots[n]] if n in slots else [type_cell(t, c) for t in types]), meaning])
+        rows.append([f'<code id="arg-{esc(n)}">{esc(n)}</code>', either([type_link(t, c) for t in slots[n]] if n in slots else [type_cell(t, c) for t in types]), meaning])
     req = table(["Argument", "Type", "Meaning"], rows, "fields") if rows else ""
     section("inputs", "Input arguments", req, toc, body)
 
@@ -2686,8 +2713,8 @@ def constants_table(es: list[ET.Element], c: Corpus) -> str:
     return table(["Constant", "Meaning"], [[f'<code id="c-{esc(e.findtext("name"))}">{esc(spelled_name(e, c))}</code>', stopped(brief(e, c))] for e in es]) if es else ""
 
 
-def index_rows(c: Corpus, runtimes: list[str]) -> None:
-    """Fills c.rows and c.bare_rows: where each function, constant, and alias without a page of its own is shown."""
+def index_rows(c: Corpus, runtimes: list[str], designs: dict[str, "Design"]) -> None:
+    """Fills c.rows, c.bare_rows, and c.result_pages: where each function, constant, alias, and result without a page of its own is shown."""
     at: dict[str, set[str]] = {}
     last: dict[str, set[str]] = {}
 
@@ -2723,6 +2750,16 @@ def index_rows(c: Corpus, runtimes: list[str]) -> None:
             at.setdefault(f"matlab::{n}", set()).add(f"{MATLAB_PAGE}#{fn_anchor(f)}")
     c.rows = {n: next(iter(hs)) for n, hs in at.items() if len(hs) == 1}
     c.bare_rows = {n: next(iter(hs)) for n, hs in last.items() if len(hs) == 1}
+    order = [n for _, ns in CATEGORIES["design"] for n in ns]
+    for n in sorted(designs, key=order.index):
+        for name in {rec.findtext("name") or "" for f in designs[n].fs if (rec := designs[n].result(f)) is not None}:
+            if name not in c.type_pages:
+                c.result_pages.setdefault(name, []).append(page_file("design", n))
+    for t in c.root.iter("typedef"):  # KalmanResult, the ObserverResult of design::kalman
+        if c.scope(t) == "damp::design" and (m := RESULT.match(type_text(t.find("type")).removeprefix("design::"))) and m.group(1) in c.result_pages:
+            c.result_pages.setdefault(t.findtext("name") or "", list(c.result_pages[m.group(1)]))
+    for name, pages in c.result_pages.items():
+        pages.sort(key=lambda p: p != page_file("design", snake(name.removesuffix("Result"))))
 
 
 def runtime_page(name: str, c: Corpus, designs: dict[str, Design], cat: str) -> tuple[str, list[tuple[str, str]]]:
@@ -2982,6 +3019,7 @@ def full_lists(c: Corpus) -> list[tuple[str, str, tuple[str, list[tuple[str, str
     for e in reversed(list(c.by_id.values())):  # a function's or a constant's row, the first of its overloads'
         if "#" in (row := c.pages.get(e.findtext("id") or "", "")) and e.tag in ("function", "variable"):
             page_of[(header_of(e), e.findtext("name") or "")] = row
+    page_of |= {(header_of(x), n): f"{pages[0]}#returns" for n, pages in c.result_pages.items() for x in c.by_id.values() if x.tag in ("record", "typedef") and x.findtext("name") == n}
     page_of |= {("damp/matlab.hpp", n.removeprefix("matlab::")): row for n, row in c.rows.items() if n.startswith("matlab::")}
 
     def link(m: re.Match[str]) -> str:
@@ -3414,7 +3452,7 @@ def main() -> int:
             c.pages[r.findtext("id") or ""] = c.type_pages[r.findtext("name") or ""] = f"{page_file('runtime', n)}#{r.findtext('name')}"
     c.runtime_names = set(c.type_pages) - {r.findtext("name") for _, r in option_recs + spec_recs}
     designs = {d: Design(d, c) for d in c.design_calls}
-    index_rows(c, runtimes)
+    index_rows(c, runtimes, designs)
     TYPE_PAGES.update({n: row for n, row in (c.rows | c.bare_rows).items() if n not in TYPE_PAGES})
     # The runtimes each design's result builds.
     takes = {n: built_from(c.records[n][0], c) for n in runtimes}
@@ -3440,7 +3478,7 @@ def main() -> int:
         if file != ONE_PAGE:
             body = link_names(link_docs(body) if tab in SECTION_HOME else body, file, c, prose=tab in SECTION_HOME)
         if tab == "design":  # an option this page lists opens here; its "Read more" goes to its own page
-            body = re.sub(r'<a href="option\.(\w+)\.html">(?=<code>)', lambda m: f'<a href="#opt-{m.group(1)}">' if f'id="opt-{m.group(1)}"' in body else m.group(0), body)
+            body = jump_in_place(body)
         if file != ONE_PAGE:
             body = unique_ids(body)
             bodies[file] = (title, body)

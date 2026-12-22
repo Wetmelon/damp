@@ -334,6 +334,7 @@ class Names(unittest.TestCase):
         x.design("fix", "Cost cost")
         x.record("Runner", fields=(), scope="damp", functions={"step": "Cost"})
         x.alias("Jogger", "Runner<Fast>")
+        x.alias("CurveResult", "SplineResult", scope="design")
         x.function("fractional_delay")
         x.function("pick", scope="plc")
         x.function("twin")
@@ -344,15 +345,16 @@ class Names(unittest.TestCase):
         self.index("Fixtures")
 
     def index(self, *blocks: str) -> None:
+        designs = {n: gen_site.Design(n, self.c) for n in self.c.design_calls}
         with mock.patch.object(gen_site, "BLOCKS", {b: [HEADER.removeprefix("damp/")] for b in blocks}), mock.patch.object(gen_site, "matlab_functions", lambda c: {}), \
                 mock.patch.object(gen_site, "CATEGORIES", {"design": [("Fixtures", ["notch", "spline", "step", "trim", "observer", "fix"])], "runtime": [("Fixtures", ["Runner"])]}):
-            gen_site.index_rows(self.c, ["Runner"])
+            gen_site.index_rows(self.c, ["Runner"], designs)
 
     def page(self, name: str, here: str = "runtime.Other.html", **how: bool) -> str:
         return re.sub(r"-\d+$", "", gen_site.name_page(name, here, self.c, **how))
 
     def test_pages(self) -> None:
-        for name, page in (("design::notch", "design.notch.html"), ("design::step", "design.step.html"), ("Limits{}", "option.Limits.html"),
+        for name, page in (("design::notch", "design.notch.html"), ("notch", "design.notch.html"), ("notch()", "design.notch.html"), ("design::step", "design.step.html"), ("Limits{}", "option.Limits.html"),
                            ("design::Limits", "option.Limits.html"), ("damp::Runner", "runtime.Runner.html"), ("Jogger", "runtime.Runner.html#names"), ("notches", ""), ("sim::notch", ""), ("notch.step", "")):
             self.assertEqual(self.page(name), page, name)
 
@@ -367,29 +369,55 @@ class Names(unittest.TestCase):
         self.assertEqual([self.page(n) for n in ("plc::pick", "pick")], ["", ""])
 
     def test_words(self) -> None:
-        """A word of another tool's is not the function, and one without an underscore only on a reference page."""
-        self.assertEqual(self.page("pick", foreign=True), "")
-        self.assertEqual(self.page("plc::pick", foreign=True), "block.fixtures.html#f-pick")
-        self.assertEqual(self.page("pick", prose=False), "")
+        """A word that a member has is not the design, one that a parameter has is only on a design's page, and one of another tool's never."""
+        self.assertEqual(self.page("step"), "")
+        self.assertEqual(self.page("step", "design.notch.html"), "")
+        self.assertEqual(self.page("observer"), "")
+        self.assertEqual(self.page("observer", "design.notch.html"), "design.observer.html")
+        self.assertEqual(self.page("notch", foreign=True), "")
+        self.assertEqual(self.page("design::notch", foreign=True), "design.notch.html")
+        self.assertEqual(self.page("notch", prose=False), "")
         self.assertEqual(self.page("fractional_delay", prose=False), "block.fixtures.html#f-fractional-delay")
 
     def test_own_page(self) -> None:
         self.assertEqual(self.page("design::notch", "design.notch.html"), "")
         self.assertEqual(self.page("fractional_delay", "block.fixtures.html"), "")
 
+    def test_results(self) -> None:
+        """A result goes to the design it is named for, and nowhere from a page that shows it."""
+        self.assertEqual(self.page("SplineResult"), "design.spline.html#returns")
+        self.assertEqual(self.page("CurveResult"), "design.spline.html#returns")
+        self.assertEqual(self.c.result_pages["FixResult"][:2], ["design.fix.html", "design.notch.html"])
+        self.assertEqual(self.page("FixResult", "design.trim.html"), "")
+
     def test_link_names(self) -> None:
         row = r'<a href="block\.fixtures\.html#f-fractional-delay-\d+"><code>fractional_delay</code></a>'
         for body, shown in (
             ("<p>Use fractional_delay, then fractional_delay.</p>", rf"<p>Use {row}, then <code>fractional_delay</code>\.</p>"),
-            ("<p>MATLAB®'s <code>pick</code>.</p><p><code>pick</code></p>", r"<p>MATLAB®'s <code>pick</code>\.</p><p><a href=.*</a></p>"),
-            ('<h2 id="matlab">M</h2><p><code>pick</code></p><h2 id="see">S</h2><p><code>pick</code></p>', r'<h2 id="matlab">M</h2><p><code>pick</code></p><h2 id="see">S</h2><p><a href=.*</a></p>'),
+            ("<p>See <code>notch</code>.</p>", r'<p>See <a href="design\.notch\.html"><code>notch</code></a>\.</p>'),
+            ("<p>MATLAB®'s <code>notch</code>.</p><p><code>notch</code></p>", r"<p>MATLAB®'s <code>notch</code>\.</p><p><a href=.*</a></p>"),
+            ('<h2 id="matlab">M</h2><p><code>notch</code></p><h2 id="see">S</h2><p><code>notch</code></p>', r'<h2 id="matlab">M</h2><p><code>notch</code></p><h2 id="see">S</h2><p><a href=.*</a></p>'),
             ("<p>A notch, in fractional_delay.hpp.</p>", r"<p>A notch, in fractional_delay\.hpp\.</p>"),
             ("<p>kGravity and kOther</p>", r'<p><a href="block\.fixtures\.html#c-kGravity"><code>kGravity</code></a> and kOther</p>'),
             ("<p>its <code class=arg>notch</code> argument</p>", r"<p>its <code class=arg>notch</code> argument</p>"),
-            ('<table><tr><td data-l="Value"><code>pick</code></td></tr></table>', r'<table><tr><td data-l="Value"><code>pick</code></td></tr></table>'),
+            ('<table><tr><td data-l="Value"><code>notch</code></td></tr></table>', r'<table><tr><td data-l="Value"><code>notch</code></td></tr></table>'),
             ('<p><a href="runtime.Other.html#f-1"><code>x</code></a></p>', r'<p><a href="#f-1"><code>x</code></a></p>'),
         ):
             self.assertRegex(gen_site.link_names(body, "runtime.Other.html", self.c, True), f"^{shown}$")
+
+    def test_jump_in_place(self) -> None:
+        """An option or a spec the page lists opens there, from anywhere but its own entry."""
+        option, spec = ('<a href="{}.{}.html"><code>{}</code></a>'.format(k, n, n) for k, n in (("option", "Limits"), ("spec", "Cost")))
+        other = option.replace("Limits", "Noise")
+        entry = f'<details id="opt-Limits"><summary>L</summary><div class="body">{option} {spec} {other}</div></details>'
+        row = f'<tr><td data-l="Argument"><code id="arg-cost">cost</code></td><td data-l="Type">{spec}</td><td data-l="Meaning">{option}</td></tr>'
+        here = ('<a href="#opt-Limits"><code>Limits</code></a>', '<a href="#arg-cost"><code>Cost</code></a>')
+        self.assertEqual(gen_site.jump_in_place(f"<p>{option} {spec} {other}</p>{row}{entry}"),
+                         f"<p>{here[0]} {here[1]} {other}</p>" + row.replace(option, here[0]) + entry.replace(option, "<code>Limits</code>").replace(spec, here[1]))
+
+    def test_spec_row(self) -> None:
+        """A design's page gives each argument the id its specs' links go to."""
+        self.assertIn('<code id="arg-cost">cost</code>', design_page(gen_site.Design("notch", self.c)))
 
 
 class TopicTypes(unittest.TestCase):
