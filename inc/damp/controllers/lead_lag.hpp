@@ -50,8 +50,9 @@
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/parts.hpp"
-#include "damp/holds.hpp" // IWYU pragma: export (LeadLagController<float, 1, void, Holds::handover>)
-#include "damp/law.hpp"   // IWYU pragma: export
+#include "damp/estimation/update_status.hpp" // IWYU pragma: export (last_status())
+#include "damp/holds.hpp"                    // IWYU pragma: export (LeadLagController<float, 1, void, Holds::handover>)
+#include "damp/law.hpp"                      // IWYU pragma: export
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -1048,6 +1049,7 @@ template<typename T = double, typename... Opts>
  * | gains(), set_gains(g) | each section's K, z, and p (`design::LeadLagGains`); changes them at run time |
  * | limits(), set_limits(lim) | the limits on the output and its move (`design::LeadLagLimits`); changes them at run time |
  * | last_command(), sample_time() | the last output; the sample period |
+ * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
  * | valid(), reset() | whether the compensator runs; clears the sections, the last output, and a handover's mismatch |
  *
  * @see "Computer-Controlled Systems" (Åström & Wittenmark, 1997): the controller's recursion driven
@@ -1098,8 +1100,8 @@ class LeadLagController {
 
     damp::array<detail::LeadLagStage<T>, NS> stages_{}; ///< Each section's memory, in series
     [[no_unique_address]] Store              k_{};      ///< Each section's K, z, p, T_s, and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
-    Command                                  cmd_{};    ///< The output's limits and its move's (those held), the output step() returned or track() recorded, and the next move's base
     [[no_unique_address]] Fade               fade_{};   ///< The handover's mismatch: no storage without a Handover
+    [[no_unique_address]] Command            cmd_{};    ///< The output's limits and its move's (those held), the output step() returned or track() recorded, the next move's base, and the last tick's status
 
     /** @brief False when built from a design it refuses (step() returns 0); always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
     [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false};
@@ -1170,25 +1172,16 @@ public:
         if (!valid_) {
             return T{0};
         }
-        const T v = into_last(e);
-        auto&   last = stages_[NS - 1];
-        const T own = last.raw(v, k_->sections[NS - 1].k);
-        if constexpr (kHO) {
-            const T faded = fade_.carried(own, k_->fade);
-            const T u = cmd_.emit(own + faded);
-            last.e_prev = v;
-            last.u_prev = u - faded; // the recursion's share of the output: the fade is a feedforward
-            return u;
-        } else {
-            const T u = cmd_.emit(own);
-            last.e_prev = v;
-            last.u_prev = u;
-            return u;
-        }
+        return cmd_.takes(e) ? tick(e) : cmd_.held();
     }
 
     /** @brief Runs one tick on the reference @p r and the measurement @p y, as `step(r - y)`, the form a `Cascade` takes. */
-    [[nodiscard]] constexpr T step(T r, T y) { return step(r - y); }
+    [[nodiscard]] constexpr T step(T r, T y) {
+        if (!valid_) {
+            return T{0};
+        }
+        return cmd_.takes(r, y) ? tick(r - y) : cmd_.held();
+    }
 
     /**
      * @brief Takes the place of `step(e)` while another source drives the plant, so that the next
@@ -1205,24 +1198,17 @@ public:
      * @param e The compensator's input
      */
     constexpr void track(T u, T e) {
-        if (!valid_) {
-            return;
-        }
-        T v = e;     // the last section's input on this tick
-        T ahead = e; // and on the next one, at the same e
-        for (size_t i = 0; i + 1 < NS; ++i) {
-            v = stages_[i](v, k_->sections[i].k);
-            ahead = stages_[i].raw(ahead, k_->sections[i].k);
-        }
-        stages_[NS - 1].preload(v, ahead, cmd_.saturate(u), k_->sections[NS - 1].k);
-        cmd_.hand_over(u);
-        if constexpr (kHO) {
-            fade_.hand_over(cmd_.saturate(u));
+        if (valid_ && cmd_.takes(u, e)) {
+            follow(u, e);
         }
     }
 
     /** @brief Takes the place of `step(r, y)` while another source drives the plant, as `track(u, r - y)`. */
-    constexpr void track(T u, T r, T y) { track(u, r - y); }
+    constexpr void track(T u, T r, T y) {
+        if (valid_ && cmd_.takes(u, r, y)) {
+            follow(u, r - y);
+        }
+    }
 
     /**
      * @brief Records the output that went out, so that the last section does not wind up against a
@@ -1236,7 +1222,7 @@ public:
      * @param u_ff  What was added to the output before the clamp
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
-        if (!valid_) {
+        if (!valid_ || !cmd_.applied(u_sat, u_ff)) {
             return;
         }
         const T applied = u_sat - u_ff;
@@ -1244,7 +1230,6 @@ public:
         if (damp::abs(applied - last) > (T{4} * eps<T>() * (damp::abs(applied) + damp::abs(last)))) {
             stages_[NS - 1].u_prev = applied;
         }
-        cmd_.applied(u_sat, u_ff);
     }
 
     // ---- limits -------------------------------------------------------------------------
@@ -1279,6 +1264,16 @@ public:
      * design.
      */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
+
+    /**
+     * @brief Returns what the last tick did: `ok`, or `refused` where an argument was NaN or ±Inf.
+     *
+     * A refused tick changes nothing in the law, and `step` returns the last command, inside the
+     * limits in force. It stays `refused` until the next `step` or `track` that is taken, or
+     * `reset()`, and a `back_calculate` in between records nothing. A law that is not `valid()`
+     * reads `refused`.
+     */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return valid_ ? cmd_.status() : UpdateStatus::refused; }
 
     /** @brief Returns the output of the last `step()`, or the one the last `track()` recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
@@ -1351,6 +1346,40 @@ private:
     }
 
     // ---- the tick -----------------------------------------------------------------------
+
+    /** @brief One tick on a finite error @p e, or a compensator's input: the command. */
+    [[nodiscard]] constexpr T tick(T e) {
+        const T v = into_last(e);
+        auto&   last = stages_[NS - 1];
+        const T own = last.raw(v, k_->sections[NS - 1].k);
+        if constexpr (kHO) {
+            const T faded = fade_.carried(own, k_->fade);
+            const T u = cmd_.emit(own + faded);
+            last.e_prev = v;
+            last.u_prev = u - faded; // the recursion's share of the output: the fade is a feedforward
+            return u;
+        } else {
+            const T u = cmd_.emit(own);
+            last.e_prev = v;
+            last.u_prev = u;
+            return u;
+        }
+    }
+
+    /** @brief track's memory at a finite error @p e, or a compensator's input, and @p u the next move's base. */
+    constexpr void follow(T u, T e) {
+        T v = e;     // the last section's input on this tick
+        T ahead = e; // and on the next one, at the same e
+        for (size_t i = 0; i + 1 < NS; ++i) {
+            v = stages_[i](v, k_->sections[i].k);
+            ahead = stages_[i].raw(ahead, k_->sections[i].k);
+        }
+        stages_[NS - 1].preload(v, ahead, cmd_.saturate(u), k_->sections[NS - 1].k);
+        cmd_.hand_over(u);
+        if constexpr (kHO) {
+            fade_.hand_over(cmd_.saturate(u));
+        }
+    }
 
     /** @brief The sections before the last, one tick on `e`: the last section's input. */
     [[nodiscard]] constexpr T into_last(T e) {

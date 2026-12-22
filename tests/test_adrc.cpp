@@ -476,9 +476,8 @@ void run_axis(L& law, int steps, double* commands) {
 } // namespace
 
 TEST_SUITE("ADRC Law") {
-    TEST_CASE_TEMPLATE("Law<kRes, T>, ::Tunable, and ::Dense run the same commands, and a SisoLaw each", T, float, double) {
+    TEST_CASE_TEMPLATE("Law<kRes, T>, ::Tunable, and ::Dense run the same commands", T, float, double) {
         static_assert(kAxis.success && kOnMotor.success);
-        static_assert(SisoLaw<Law<kAxis, T>, T> && SisoLaw<typename Law<kAxis, T>::Tunable, T> && SisoLaw<typename Law<kAxis, T>::Dense, T>);
         static_assert(std::is_same_v<typename Law<kAxis, T>::Dense, decltype(ADRC{damp::as<T>(kAxis)})>);
         Law<kAxis, T>                   constant;
         typename Law<kAxis, T>::Tunable tunable;

@@ -20,7 +20,8 @@
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/parts.hpp"
-#include "damp/law.hpp" // IWYU pragma: export
+#include "damp/estimation/update_status.hpp" // IWYU pragma: export (last_status())
+#include "damp/law.hpp"                      // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/systems/transfer_function.hpp"
 #include "damp/toolbox/bounds.hpp"
@@ -258,6 +259,7 @@ constexpr SMCResult<T> smc(const SMCGains<T>& gains, T Ts, const Opts&... opts) 
  * | gains(), set_gains(g) | `lambda`, `k`, `b0`, and `phi` in force (`design::SMCGains`); changes them at run time |
  * | limits(), set_limits(lim) | the limits on the command and its move (`design::SMCLimits`); changes them at run time |
  * | last_command(), sample_time() | the last command; the sample period |
+ * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
  * | valid(), reset() | whether the law runs; clears the last error and the last command |
  *
  * @par Algorithm
@@ -303,10 +305,10 @@ class SMCController {
 
     // ---- members ------------------------------------------------------------------------
 
-    [[no_unique_address]] Store k_{};         ///< The gains, T_s, and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
-    Command                     cmd_{};       ///< The command's limits and its move's (those held), the command the last step() returned or track() recorded, and the next move's base
-    T                           e_prev_{};    ///< Previous error, for the backward-difference rate ė
-    bool                        first_{true}; ///< Seed e_prev_ on the first tick (no derivative kick)
+    [[no_unique_address]] Store   k_{};         ///< The gains, T_s, and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
+    T                             e_prev_{};    ///< Previous error, for the backward-difference rate ė
+    [[no_unique_address]] Command cmd_{};       ///< The command's limits and its move's (those held), the command the last step() returned or track() recorded, the next move's base, and the last tick's status
+    bool                          first_{true}; ///< Seed e_prev_ on the first tick (no derivative kick)
 
     /** @brief From the design's success flag; gates step(); always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
     [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false};
@@ -347,8 +349,8 @@ public:
     template<typename U, typename G>
         requires kHeld
     constexpr explicit SMCController(const SMCController<U, G>& other)
-        : cmd_(other.cmd_, static_cast<T>(other.sample_time())),
-          e_prev_(static_cast<T>(other.e_prev_)),
+        : e_prev_(static_cast<T>(other.e_prev_)),
+          cmd_(other.cmd_, static_cast<T>(other.sample_time())),
           first_(other.first_) {
         valid_ = other.valid_ && Command::admits(damp::as<T>(other.limits().actuator), damp::as<T>(other.limits().actuator_rate))
               && take(damp::as<T>(other.gains()), static_cast<T>(other.sample_time()));
@@ -368,6 +370,9 @@ public:
     [[nodiscard]] constexpr T step(T r, T y) {
         if (!valid_) {
             return T{0};
+        }
+        if (!cmd_.takes(r, y)) {
+            return cmd_.held();
         }
         const T error = r - y;
         const T s = (k_->lambda * error) + rate(error); // λ weights the error against its rate
@@ -392,7 +397,7 @@ public:
      * @param y Measurement
      */
     constexpr void track(T u, T r, T y) {
-        if (!valid_) {
+        if (!valid_ || !cmd_.takes(u, r, y)) {
             return;
         }
         static_cast<void>(rate(r - y));
@@ -408,7 +413,7 @@ public:
      * @param u_sat The input the plant received
      * @param u_ff  What was added to the law's command before the clamp
      */
-    constexpr void back_calculate(T u_sat, T u_ff = T{0}) { cmd_.applied(u_sat, u_ff); }
+    constexpr void back_calculate(T u_sat, T u_ff = T{0}) { static_cast<void>(cmd_.applied(u_sat, u_ff)); }
 
     // ---- limits -------------------------------------------------------------------------
 
@@ -445,6 +450,16 @@ public:
      * design.
      */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
+
+    /**
+     * @brief Returns what the last tick did: `ok`, or `refused` where an argument was NaN or ±Inf.
+     *
+     * A refused tick changes nothing in the law, and `step` returns the last command, inside the
+     * limits in force. It stays `refused` until the next `step` or `track` that is taken, or
+     * `reset()`, and a `back_calculate` in between records nothing. A law that is not `valid()`
+     * reads `refused`.
+     */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return valid_ ? cmd_.status() : UpdateStatus::refused; }
 
     /** @brief Clears the last error and the last command, and keeps the gains and the limits. The next move is from 0. */
     constexpr void reset() {

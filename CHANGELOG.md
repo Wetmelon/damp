@@ -57,10 +57,14 @@ and [known limitations](docs/known_limitations.md)).
 - **Breaking:** `design::adrc` returns a `StateFeedbackResult` that runs as `ADRC`, an alias of `StateFeedback` that takes only its designs, in place of `ADRCResult` and `ADRCController`: it retunes with `set_gains(design::adrc(…))`, reads its estimate with `state_estimate()` and `disturbance_estimate()` (f̂ / b₀), and its limits are a `StateFeedbackLimits` (#91).
 
 - An LQ law with a disturbance model (an LQG with an `InputDisturbance`, an ADRC) reads its filter's estimate as it is instead of moving an anchor each tick, and a `constexpr` design's Law folds d̂ into its target's gain: the LQG reference tick on a Cortex-M4F takes a third fewer instructions and cycles, and its filter holds no anchor in RAM.
+- **Breaking:** `SisoLaw` asks a law for `last_status()`, so a law of your own needs one to be a `SmithPredictor`'s primary, and `ADRC` cannot be one until it has it (#585).
+- `PIDController`'s `track(u, r, y, dt)` with a `dt` that is not finite and positive no longer records `u`: the tick is refused, as `step(r, y, dt)` is (#585).
+- `UpdateStatus` has its own header, `damp/estimation/update_status.hpp`; `control.hpp` and the headers that had it still bring it in (#512).
 
 ### Fixed
 
 - An S-curve plans on from a state commanded in or near a cruise in `float`, where a speed past its velocity limit by rounding alone was now and then refused, and a move too short to take any time ends at its target (#691).
+- A NaN or ±Inf reading, reference, or reported input no longer pins a PID, PR, or super-twisting law at a limit until `reset()`: every single-loop law refuses the tick, returns its last command, and says so with `last_status()` (#585).
 - `sim::smooth` gives a plant with a delay state (an `InputDelay`, an `OutputDelay`) the same estimate whatever order its states are in; with the delay state ahead of the states it drives, the smoothed delay state came out several times too large, with `success` true.
 - A PID about an operating point with an `ActuatorRateLimits` starts its first move from the point's u, as an LQ law does, where it ramped up from 0 after construction and `reset()`; `last_command()` reads the point's u there, on a `SmithPredictor` too.
 - `Cascade` and `SwitchedController` of laws about an operating point start from its u, where an inner command on its limit at the first tick wound the outer law toward 0.

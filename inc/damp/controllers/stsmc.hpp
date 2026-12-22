@@ -23,7 +23,8 @@
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/parts.hpp"
-#include "damp/law.hpp" // IWYU pragma: export
+#include "damp/estimation/update_status.hpp" // IWYU pragma: export (last_status())
+#include "damp/law.hpp"                      // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/toolbox/bounds.hpp"
 
@@ -313,6 +314,7 @@ constexpr STSMCResult<T> stsmc(const STSMCGains<T>& gains, T Ts, const Opts&... 
  * | limits(), set_limits(lim) | the limits on the command and its move (`design::STSMCLimits`); changes them at run time |
  * | integral_state() | the integral state v |
  * | last_command(), sample_time() | the last command; the sample period |
+ * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
  * | valid(), reset() | whether the law runs; clears v, the last error, and the last command |
  *
  * @par Algorithm
@@ -356,16 +358,18 @@ class STSMCController {
 
     [[no_unique_address]] Store k_{}; ///< The gains, T_s, and 1/T_s: members, or no storage on a constexpr design's Law<kRes, T>
 
+    T v_{T{0}};      ///< The integral state v
+    T v_base_{T{0}}; ///< v before the last tick added to it: what a clamp holds it back toward (the step is v − base)
+    T e_prev_{T{0}}; ///< Previous error, for the (r, y) form's backward difference
+
     /**
      * @brief The command's limits and its move's (those held), which the integral state holds against,
-     *        the command the last tick returned or track recorded, and the next move's base
+     *        the command the last tick returned or track recorded, the next move's base, and the last
+     *        tick's status
      */
-    Command cmd_{};
+    [[no_unique_address]] Command cmd_{};
 
-    T    v_{T{0}};      ///< The integral state v
-    T    v_base_{T{0}}; ///< v before the last tick added to it: what a clamp holds it back toward (the step is v − base)
-    T    e_prev_{T{0}}; ///< Previous error, for the (r, y) form's backward difference
-    bool first_{true};  ///< Seed e_prev_ on the first (r, y) tick
+    bool first_{true}; ///< Seed e_prev_ on the first (r, y) tick
 
     /** @brief From the design's success flag; gates both entry points; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
     [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false};
@@ -406,10 +410,10 @@ public:
     template<typename U, typename G>
         requires kHeld
     constexpr explicit STSMCController(const STSMCController<U, G>& other)
-        : cmd_(other.cmd_, static_cast<T>(other.sample_time())),
-          v_(static_cast<T>(other.v_)),
+        : v_(static_cast<T>(other.v_)),
           v_base_(static_cast<T>(other.v_base_)),
           e_prev_(static_cast<T>(other.e_prev_)),
+          cmd_(other.cmd_, static_cast<T>(other.sample_time())),
           first_(other.first_) {
         valid_ = other.valid_ && Command::admits(damp::as<T>(other.limits().actuator), damp::as<T>(other.limits().actuator_rate))
               && take(damp::as<T>(other.gains()), static_cast<T>(other.sample_time()));
@@ -430,25 +434,7 @@ public:
         if (!valid_) {
             return T{0};
         }
-        const T abs_s = damp::abs(s);
-        // sign(s), optionally smoothed inside |s| < φ to trade a little accuracy for less
-        // numerical chatter near s = 0; exact ±1 outside, so the full k₂ acts beyond the layer.
-        const T sign_s = sign_of(s);
-        const T sqrt_s = damp::sqrt(abs_s);
-
-        const T          u_unsat = -(k_->g1 * proportional(s, sign_s, sqrt_s)) + v_;
-        const Clamped<T> u = cmd_.emit_with_side(u_unsat); // the move's box over T_s, then the input's
-
-        // φ₂ = sign(s) + 3·k_lin·|s|^½·sign(s) + 2·k_lin²·s  (= classic sign(s) when k_lin = 0,
-        // keeping the k₁ = 1.5√L / k₂ = 1.1L formulas valid). Explicit-Euler integral.
-        T phi2 = sign_s;
-        if constexpr (kLinear) {
-            phi2 = sign_s + (T{3} * k_->k_lin * sqrt_s * sign_s) + (T{2} * k_->k_lin * k_->k_lin * s);
-        }
-        v_base_ = v_;
-        v_ += -k_->g2 * phi2 * k_->Ts; // explicit-Euler integral
-        detail::hold_against_clamp(v_, v_base_, u.side, u.value - u_unsat);
-        return u.value;
+        return cmd_.takes(s) ? slide(s) : cmd_.held();
     }
 
     /**
@@ -468,7 +454,7 @@ public:
         if (!valid_) {
             return T{0};
         }
-        return step_sliding(surface(r - y));
+        return cmd_.takes(r, y) ? slide(surface(r - y)) : cmd_.held();
     }
 
     /**
@@ -482,13 +468,10 @@ public:
      * @param s The sliding variable
      */
     constexpr void track_sliding(T u, T s) {
-        if (!valid_) {
+        if (!valid_ || !cmd_.takes(u, s)) {
             return;
         }
-        const T sign_s = sign_of(s);
-        v_ = cmd_.saturate(u) + (k_->g1 * proportional(s, sign_s, damp::sqrt(damp::abs(s))));
-        v_base_ = v_;
-        cmd_.hand_over(u);
+        preload(u, s);
     }
 
     /**
@@ -503,11 +486,11 @@ public:
      * @param y Measurement
      */
     constexpr void track(T u, T r, T y) {
-        if (!valid_) {
+        if (!valid_ || !cmd_.takes(u, r, y)) {
             return;
         }
         static_cast<void>(surface(r - y));
-        track_sliding(u, -(k_->lambda * (r - y))); // the next step's surface at this r and y: ė = 0
+        preload(u, -(k_->lambda * (r - y))); // the next step's surface at this r and y: ė = 0
     }
 
     /**
@@ -521,8 +504,9 @@ public:
      * @param u_ff  What was added to the law's command before the clamp
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
-        detail::hold_against_clamp(v_, v_base_, cmd_.side_after(u_sat, u_ff), u_sat - (cmd_.last() + u_ff));
-        cmd_.applied(u_sat, u_ff);
+        if (cmd_.applied(u_sat, u_ff)) {
+            detail::hold_against_clamp(v_, v_base_, cmd_.side_after(u_sat, u_ff), u_sat - (cmd_.last() + u_ff));
+        }
     }
 
     // ---- limits -------------------------------------------------------------------------
@@ -563,6 +547,16 @@ public:
      * design.
      */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
+
+    /**
+     * @brief Returns what the last tick did: `ok`, or `refused` where an argument was NaN or ±Inf.
+     *
+     * A refused tick changes nothing in the law, and `step` returns the last command, inside the
+     * limits in force. It stays `refused` until the next `step` or `track` that is taken, or
+     * `reset()`, and a `back_calculate` in between records nothing. A law that is not `valid()`
+     * reads `refused`.
+     */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return valid_ ? cmd_.status() : UpdateStatus::refused; }
 
     /** @brief Clears v, the last error, and the last command, and keeps the gains and the limits. The next move is from 0. */
     constexpr void reset() {
@@ -624,6 +618,37 @@ private:
     }
 
     // ---- the tick -----------------------------------------------------------------------
+
+    /** @brief One tick on a finite @p s: the command, then v's explicit-Euler step, held against what the clamp cut off. */
+    [[nodiscard]] constexpr T slide(T s) {
+        const T abs_s = damp::abs(s);
+        // sign(s), optionally smoothed inside |s| < φ to trade a little accuracy for less
+        // numerical chatter near s = 0; exact ±1 outside, so the full k₂ acts beyond the layer.
+        const T sign_s = sign_of(s);
+        const T sqrt_s = damp::sqrt(abs_s);
+
+        const T          u_unsat = -(k_->g1 * proportional(s, sign_s, sqrt_s)) + v_;
+        const Clamped<T> u = cmd_.emit_with_side(u_unsat); // the move's box over T_s, then the input's
+
+        // φ₂ = sign(s) + 3·k_lin·|s|^½·sign(s) + 2·k_lin²·s  (= classic sign(s) when k_lin = 0,
+        // keeping the k₁ = 1.5√L / k₂ = 1.1L formulas valid). Explicit-Euler integral.
+        T phi2 = sign_s;
+        if constexpr (kLinear) {
+            phi2 = sign_s + (T{3} * k_->k_lin * sqrt_s * sign_s) + (T{2} * k_->k_lin * k_->k_lin * s);
+        }
+        v_base_ = v_;
+        v_ += -k_->g2 * phi2 * k_->Ts; // explicit-Euler integral
+        detail::hold_against_clamp(v_, v_base_, u.side, u.value - u_unsat);
+        return u.value;
+    }
+
+    /** @brief track's memory at a finite @p s: v for a next tick at the same s that returns @p u clamped, and u the next move's base. */
+    constexpr void preload(T u, T s) {
+        const T sign_s = sign_of(s);
+        v_ = cmd_.saturate(u) + (k_->g1 * proportional(s, sign_s, damp::sqrt(damp::abs(s))));
+        v_base_ = v_;
+        cmd_.hand_over(u);
+    }
 
     /** @brief φ₁ = |s|^½·sign(s) + k_lin·s, the term k₁ multiplies; |s|^½·sign(s) alone on a law designed with the classic algorithm. */
     [[nodiscard]] constexpr T proportional(T s, T sign_s, T sqrt_s) const {

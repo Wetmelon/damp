@@ -41,22 +41,13 @@
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
+#include "damp/estimation/update_status.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/pattern_matrix.hpp"
 
 namespace damp {
-
-/**
- * @brief What an estimator's last update did, its last_status(): taken, refused, or
- *        rejected by a gate, with the estimate (and a filter's covariance) unchanged.
- */
-enum class [[nodiscard]] UpdateStatus : uint8_t {
-    ok,       ///< The reading was taken (or no update has run since the filter was built or reset)
-    refused,  ///< The filter not valid(), R not positive semidefinite, C P Cᵀ + R singular or past the scalar's range, or the reading not finite
-    rejected, ///< The reading failed its InnovationGate: its NIS passed the threshold, and the estimate and the covariance are unchanged
-};
 
 /**
  * @brief Rejects a reading whose normalized innovation squared, νᵀ S⁻¹ ν with S = C P Cᵀ + R, passes a threshold.
