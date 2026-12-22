@@ -37,9 +37,17 @@ local at_default = {}
 for _, f in ipairs(DEFAULT_BUDGET_TESTS) do
     at_default[f] = true
 end
+-- Built without -ffast-math, which would take out the rounding they look for: a memory kept as a
+-- difference from a far point (#626). test_v3 below has their -O3 -ffast-math build.
+local IEEE_TESTS = {'test_siso_point.cpp'}
+local is_ieee = {}
+for _, f in ipairs(IEEE_TESTS) do
+    is_ieee[f] = true
+end
 local raised_sources = {}
 for _, f in ipairs(tup.glob('*.cpp')) do
-    if not at_default[f:match('([^/\\]+)$')] then
+    local name = f:match('([^/\\]+)$')
+    if not at_default[name] and not is_ieee[name] then
         raised_sources[#raised_sources + 1] = f
     end
 end
@@ -47,6 +55,7 @@ end
 -- Compile all .cpp files in the tests directory
 objs = tup.foreach_rule(raised_sources, '^j^'..CXX..' -c %f '..TEST_CXXFLAGS..' '..INCLUDES..' '..WARNINGS..' -o %o', 'build/objs/%B.o')
 objs += tup.foreach_rule(DEFAULT_BUDGET_TESTS, '^j^'..CXX..' -c %f '..DEFAULT_BUDGET_CXXFLAGS..' '..INCLUDES..' '..WARNINGS..' -o %o', 'build/objs/%B.o')
+objs += tup.foreach_rule(IEEE_TESTS, '^j^'..CXX..' -c %f '..TEST_CXXFLAGS..' -fno-fast-math '..INCLUDES..' '..WARNINGS..' -o %o', 'build/objs/%B.o')
 
 -- A g++ build checks the DEFAULT_BUDGET_TESTS with clang at its default budget, as it checks the
 -- product sketches (examples/Tupfile.lua). Skipped (and passing) without clang++ 19+ on PATH.
@@ -82,7 +91,7 @@ tup.rule(objs, CXX..' '..TEST_CXXFLAGS..' '..TEST_LDFLAGS..' -static %f -o %o', 
 if HOST_X86 then
     local v3_sources = {
         'test_delayed_law.cpp', 'test_fixed_gain_observer.cpp', 'test_lqgi.cpp', 'test_lqg_offset_free.cpp', 'test_operating_point_design.cpp', 'test_operating_point_qp.cpp',
-        'test_operating_point_mhe.cpp', 'test_operating_point_inverse.cpp',
+        'test_operating_point_mhe.cpp', 'test_operating_point_inverse.cpp', 'test_siso_point.cpp',
         'test_kalman.cpp', 'test_sqrt_kalman.cpp', 'test_kalman_estimator.cpp', 'test_ekf.cpp', 'test_ukf.cpp', 'test_discrete_model.cpp', 'test_kalman_gate.cpp', 'test_kalman_time_varying.cpp',
         'test_eso.cpp', 'test_adrc.cpp', 'test_mhe.cpp', 'test_mhe_arrival.cpp', 'test_eskf.cpp', 'test_sensor_fusion.cpp', 'test_ins_eskf.cpp',
         'test_pll.cpp', 'test_sogi.cpp', 'test_encoder.cpp', 'test_differentiator.cpp', 'test_turns.cpp', 'test_rls.cpp', 'test_parameter_estimation.cpp',
