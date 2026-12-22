@@ -53,6 +53,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::series(law, filter, ActuatorLimits{…})` puts a filter on a law's command and the actuator's limits after it, and deploys as one `Law`: a notch, a low-pass, or a lead section after any law with one command, which does not wind up behind the clamp (#433).
 - `design::augment(law, terms..., ActuatorLimits{…})` adds a disturbance observer, a repetitive controller, a PR, or a lead-lag to a law's command behind one clamp, and deploys as one `Law` that winds none of its parts up (#432).
 - `reset(x)` on `FirstOrderSection`, `Biquad`, `BiquadCascade`, `LowPass`, and `FirFilter` starts the filter at rest on x, such as a sensor's first reading, with no start-up transient (#434).
+- `design::IntegerInputs{1}` on `design::mpc` makes the listed inputs take integer values, such as a relay or a number of stages beside a valve: each tick searches the integer plans within its `QPIterations`, and the command there is an exact integer inside the limits (#455).
 
 ### Changed
 

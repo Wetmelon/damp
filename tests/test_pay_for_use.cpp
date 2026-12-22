@@ -81,6 +81,7 @@ inline constexpr auto                  kMpcDistBare = design::mpc<10, 3>(kCart, 
 inline constexpr auto                  kMpcDistLoad = design::mpc<10, 3>(kCart, 0.01, design::MPCCost{}, kNoise, design::InputDisturbance{.walk = 1.0}, kLoad);
 inline constexpr auto                  kMpcBare = design::mpc<10, 3>(kCart, 0.01, design::MPCCost{}, design::TrackedOutputs{});
 inline constexpr auto                  kMpcBox = design::mpc<10, 3>(kCart, 0.01, design::MPCCost{}, design::TrackedOutputs{}, kBox);
+inline constexpr auto                  kMpcSteps = design::mpc<10, 3>(kCart, 0.01, design::MPCCost{}, design::TrackedOutputs{}, kBox, design::IntegerInputs{0});
 inline constexpr auto                  kMpcSoft = design::mpc<10, 3>(kCart, 0.01, design::MPCCost{}, design::TrackedOutputs{}, kBox, design::StateLimits{.states = {1}, .lower = {-0.4}, .upper = {0.4}});
 inline constexpr auto                  kMheBare = design::mhe<4>(kCart, 0.1, kNoise, design::InputDisturbance{.walk = 1.0});
 inline constexpr auto                  kMheLoad = design::mhe<4>(kCart, 0.1, kNoise, design::InputDisturbance{.walk = 1.0}, kLoad);
@@ -316,7 +317,8 @@ TEST_SUITE("Pay for what you use") {
         static_assert(sizeof(Bare) < sizeof(Box) && sizeof(Box) < sizeof(Law<kMpcSoft, T>));
         static_assert(sizeof(typename Bare::Dense) == sizeof(typename Box::Dense) && std::is_same_v<typename Bare::Dense, typename Box::Dense>); // the dense runtime holds u's rows, for set_limits
         static_assert(Law<kMpcDistBare, T>::NI1 == 0 && Law<kMpcDistBare, T>::Tunable::NI1 == 0 && Law<kMpcDistBare, T>::Dense::NI1 == 3);
-        static_assert(!requires(Bare& l) { l.qp_solver(); } && requires(Box& l) { l.qp_solver(); }); // no QP to solve: the first move is a gain on its gradient
+        static_assert(std::is_empty_v<decltype(kMpcBox.mpc.integer_inputs)> && !std::is_empty_v<decltype(kMpcSteps.mpc.integer_inputs)>); // without an IntegerInputs, no list held
+        static_assert(!requires(Bare& l) { l.qp_solver(); } && requires(Box& l) { l.qp_solver(); });                                      // no QP to solve: the first move is a gain on its gradient
         Bare law;
         refuses_left_out(law);
         typename Law<kMpcDistBare, T>::Tunable filtered;

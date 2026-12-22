@@ -381,10 +381,8 @@ constexpr QPResult<NV, NI, T> solve_qp_interior_point(
  * const auto answer = design::solve_miqp(H, f, A, b, damp::array<bool, 2>{true, true});
  * @endcode
  *
- * For integer moves in an `MPC`, wrap this function in a solver of your own that marks the moves Δu:
- * the Solver section of `MPC` gives the call the law makes. The design scales each input by the range
- * of its limits (the Algorithm of `design::mpc`), and a scaled move is no longer an integer: keep that
- * scale at 1, with unbounded limits on `u` or a range of exactly 1.
+ * For the inputs of an `MPC` that take integer values, give the design an `IntegerInputs`: the law then
+ * runs this search each tick.
  *
  * @note Compare with MATLAB®'s `mpc` with integer manipulated variables, and its `BranchBound`
  *       options.
@@ -403,7 +401,8 @@ constexpr QPResult<NV, NI, T> solve_qp_interior_point(
  *
  * @par Errors
  * - `QPStatus::MaxIterations`: the search stopped before it was complete. `success` is true when `x`
- *   holds an integer point. It is false when none was found.
+ *   holds an integer point. It is false when none was found, and `x` is then the first relaxation's
+ *   solution, whose marked variables are not integers.
  * - `QPStatus::Infeasible`: no integer point meets every constraint.
  * - `QPStatus::NotPositiveDefinite`: H did not factor.
  * - `QPStatus::NonFinite`: an entry of the data or `integer_tol` is NaN or ±Inf. `x`, `lambda`, and

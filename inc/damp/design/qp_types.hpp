@@ -235,6 +235,9 @@ namespace design {
  * the plan is feasible, and otherwise holds its input. An MHE takes the estimate the solve reached,
  * clamped into its hard limits.
  *
+ * With an `IntegerInputs`, an iteration is one relaxation of the branch and bound, a whole QP. A search
+ * that runs out of them applies the best integer plan it found.
+ *
  * A budget of 0 is refused with `DesignStatus::invalid_parameter`.
  */
 struct QPIterations {

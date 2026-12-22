@@ -391,7 +391,12 @@ namespace design {
  *   Algorithm).
  * - `QPIterations`: the QP's iteration budget each tick. Left out, it is ten times the sum of the
  *   moves, both ends of every limit over the horizon, the terminal rows, and two for the slack
- *   where there are output or state limits.
+ *   where there are output or state limits. With an `IntegerInputs` it counts relaxations, and is 16
+ *   for each integer move.
+ * - `IntegerInputs`: the listed inputs take integer values, and each tick searches the integer plans by
+ *   branch and bound. It goes with every other option but an `InvariantSet`, which does not compile
+ *   beside it. The steady state of `y_ref` that the plan is posed about, and an operating point's `u`,
+ *   need not be integers.
  * - `InputDelay`: the output cost is integrated exactly over each period, with the plant holding
  *   the older command until each input's switch. An MPC on the measured state takes the plant's
  *   state, `update(x)`, and holds the delay states itself, from the input `back_calculate()`
@@ -411,7 +416,8 @@ namespace design {
  *   `mpc(plant, Ts, …)`.
  * - `bad_index_lists`: a `TrackedOutputs`, a disturbance model, an `OutputLimits`, or a
  *   `StateLimits` lists an index out of range or twice, a list of every output is not in the plant's
- *   order, or a disturbance model lists an output that the `TrackedOutputs` beside it does not.
+ *   order, or a disturbance model lists an output that the `TrackedOutputs` beside it does not. An
+ *   `IntegerInputs` lists an input out of range or twice.
  * - `non_finite_model`: an entry of the plant, of `B_d`, or of `C_d` that is not finite.
  * - `bad_weights`: feedthrough on an output the QP weights or bounds. A weight (an `MPCCost`'s, or the `Qy` of a `TerminalCost`)
  *   that is not finite, symmetric, and positive semidefinite, or a `slack_weight` that is not finite
@@ -420,7 +426,8 @@ namespace design {
  *   `design::kalman` refuses.
  * - `invalid_parameter`: an `ActuatorLimits`, `ActuatorRateLimits`, `OutputLimits`, `StateLimits`,
  *   or `DisturbanceLimits` that is not a box (an end that is not finite, or a lower end above its
- *   upper one). `QPIterations{0}`. An `InvariantSet::target_margin` outside `(0, 1)`. With a `TerminalCost`, an
+ *   upper one). A limit that leaves an input of an `IntegerInputs` no integer, or a rate limit there
+ *   that allows less than a step a tick. `QPIterations{0}`. An `InvariantSet::target_margin` outside `(0, 1)`. With a `TerminalCost`, an
  *   input with no `Ru` whose first move reaches no output within `NP` steps. A pole of
  *   `ObserverPoles` or an entry of an `ObserverGain` that is not finite. An operating point or an
  *   `InitialEstimate` with an entry that is not finite.
@@ -457,8 +464,8 @@ namespace design {
  *   \tilde C = [\,C' \;\; 0 \;\; 0\,],
  * @f]
  * where the primes denote the scaled `B` and `C`. The design scales each input and output by the
- * range of its limits, the upper end less the lower where both are finite and 1 otherwise, so the
- * QP's conditioning does not depend on the units. The weights are carried onto the scaled signals
+ * range of its limits, the upper end less the lower where both are finite and 1 otherwise (and 1 on an
+ * input of an `IntegerInputs`), so the QP's conditioning does not depend on the units. The weights are carried onto the scaled signals
  * with the scales, so the cost is on the signals in their own units, and a limit that does not bind
  * leaves the law as it was. The slack is in those units too, and a disturbance is not scaled. The
  * horizon cost condenses into
@@ -935,6 +942,9 @@ struct ExplicitMPCResult;
  *
  * With any of the others the law also holds both sides of every limit as rows of their own.
  *
+ * A design with an `IntegerInputs` runs a branch and bound on its own active-set solver, and does not
+ * compile with another. A tick starts from the factor of H, and keeps nothing else from the last one.
+ *
  * The QP has `NZ1` variables, the `NC·NU` moves and one slack where there are output or state
  * limits, and `NI1` two-sided rows: one for each input and move limit over the `NC` moves, one for
  * each listed output or state at each step of the horizon, and the terminal set's. An iteration of
@@ -967,9 +977,9 @@ struct ExplicitMPCResult;
  * | `x_ref` in any form | the plant's states, or the whole model's: the plant's, then the delay states | the whole model's with an `InputDelay` |
  * | `track(u, …)` | in place of each `step` while another source drives the plant: its arguments, after the input applied u | beside each `step` |
  * | `predict()` | the time update with the input applied, which becomes the base of the next move | Always |
- * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff. The next move starts from it | Always |
+ * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff. The next move starts from it, or on an input of an `IntegerInputs` from the integer nearest it | Always |
  * | `applied()` | the input the next `predict()` uses: the last command, or the one `back_calculate` recorded after it | Always |
- * | `limits()`, `set_limits(lim)` | the limits in force (`design::MPCLimits`); changes them at run time. Refused (false, nothing changed) for an end that is NaN or ±Inf or a lower end above its upper one, on a `Law` or a `::Tunable` for a limit on `u` or d̂ that its design left out, and with an `InvariantSet` for a limit on `u`, `Δu`, outputs, or states other than the one in force | Always |
+ * | `limits()`, `set_limits(lim)` | the limits in force (`design::MPCLimits`); changes them at run time. On an input of an `IntegerInputs`, the limits on `u` are the integers inside those given. Refused (false, nothing changed) for an end that is NaN or ±Inf or a lower end above its upper one, for limits that leave such an input no integer or no whole step a tick, on a `Law` or a `::Tunable` for a limit on `u` or d̂ that its design left out, and with an `InvariantSet` for a limit on `u`, `Δu`, outputs, or states other than the one in force | Always |
  * | `operating_point()` | the plant's point the law runs about: .x, .u and .y | a design about a point |
  * | `set_operating_point(op)` | moves that point and keeps the absolute limits and the memory. Refused for an entry that is not finite, and with an `InvariantSet` | a design about a point, except on a `Law<kRes, T>` with an estimator |
  * | `set_input_target(u)` | sets the input `Ru` pulls toward, held or one per move. Refused for an entry that is not finite | Always |
@@ -978,10 +988,10 @@ struct ExplicitMPCResult;
  * | `state_estimate()` | the estimate of the model's state, with the delay states of an `InputDelay` after the plant's | an estimator |
  * | `disturbance_estimate()` | the estimate d̂ of the disturbance | a disturbance model |
  * | `estimator` | the `FixedGainObserver` that estimates the state. Retune it with `estimator.set_gains(M)`, restart it with `estimator.reset(x0)` | an estimator; an empty `NoEstimator` otherwise |
- * | `qp_solver()` | the solver, with its warm start. `qp_solver().reset()` drops that. An explicit MPC's is its `PiecewiseAffineLaw`, read only | except on the `Law` of a design with no limits, which solves no QP |
+ * | `qp_solver()` | the solver, with its warm start. `qp_solver().reset()` drops that. An explicit MPC's is its `PiecewiseAffineLaw`, read only | except on the `Law` of a design with no limits, which solves no QP, and with an `IntegerInputs` |
  * | `last_qp_status()` | how the last solve ended (`QPStatus`): `Success`; `MaxIterations`, the budget ran out; `Infeasible`; `Degenerate` or `NonFinite`, the numbers broke down or an argument of the tick was not finite; or `Refused`, a law with no design | Always |
  * | `last_status()` | whether the last tick took its arguments (`UpdateStatus`): `ok`, or `refused` where one was not finite or the law is not `valid()` | Always |
- * | `last_iterations()` | the iterations of the last solve | Always |
+ * | `last_iterations()` | the iterations of the last solve: with an `IntegerInputs`, the relaxations of its search | Always |
  * | `last_cost()` | the QP's objective at the last solve | Always |
  * | `last_slack()` | how far the last solve relaxed the soft limits, 0 for not at all | Always |
  * | `reset()` | returns the input applied to 0, or to the operating point's u, clears what the last solve reported, and returns the estimate to its start: the design's InitialEstimate, else 0 or the operating point, d̂ to 0. `estimator.reset(x0)` restarts the estimate elsewhere | Always |

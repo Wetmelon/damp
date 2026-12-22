@@ -140,6 +140,7 @@ constexpr auto kMpcBare = mpc_of();
 constexpr auto kMpcInput = mpc_of(ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
 constexpr auto kMpcRate = mpc_of(ActuatorRateLimits{.lower = {-2.0}, .upper = {2.0}});
 constexpr auto kMpcOutput = mpc_of(OutputLimits{.outputs = {0}, .upper = {1.5}});
+constexpr auto kMpcInteger = mpc_of(IntegerInputs{0});
 constexpr auto kMpcState = mpc_of(StateLimits{.states = {1}, .lower = {-0.4}, .upper = {0.4}});
 
 constexpr auto mpc_dist_of(const auto&... opts) {
@@ -349,6 +350,7 @@ PFU_TRACKING(mpc, input, kMpcInput)
 PFU_TRACKING(mpc, rate, kMpcRate)
 PFU_TRACKING(mpc, output, kMpcOutput)
 PFU_TRACKING(mpc, state, kMpcState)
+PFU_TRACKING(mpc, integer, kMpcInteger)
 
 PFU_OFFSET(mpc_dist, bare, kMpcDistBare)
 PFU_OFFSET(mpc_dist, input, kMpcDistInput)
