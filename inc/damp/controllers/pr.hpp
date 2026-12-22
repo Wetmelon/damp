@@ -563,6 +563,7 @@ constexpr PRResult<T, detail::pr_resonators<Opts...>, detail::part_if(detail::pr
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command |
  * | gains(), set_gains(g) | the gains in force (`design::PRGains`); changes them at run time |
  * | set_frequency(w0) | changes the resonant frequency alone |
+ * | set_gains(res) | installs another design of `design::pr` at the same harmonics and sample period, and keeps the limits and the memory |
  * | limits(), set_limits(lim) | the limits on the command, its move, and the resonant terms (`design::PRLimits`); changes them at run time |
  * | resonant(), harmonics() | the sum of the resonant terms in the last command; the order of each resonator |
  * | last_command(), sample_time() | the last command; the sample period |
@@ -806,8 +807,8 @@ public:
      * @brief Returns whether the law has a design it runs.
      *
      * False when default-constructed, and when built from a design it refuses: `step()` then
-     * returns 0. `set_gains` alone does not make it valid, since the sample period and the
-     * resonators come from a design.
+     * returns 0. `set_gains(g)` alone does not make it valid, since the sample period and the
+     * resonators come from a design; `set_gains(res)` does.
      */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
@@ -898,6 +899,32 @@ public:
     /** @brief Returns the order h of each resonator, of gain `Ki/h` at `h·ω₀`. */
     [[nodiscard]] constexpr const damp::array<size_t, NH>& harmonics() const { return k_->harmonics; }
 
+    /**
+     * @brief Installs another design of `design::pr` at the same harmonics, in any scalar, from the
+     *        next tick on: its gains, and its handover's fade where the law has one.
+     *
+     * The limits, each resonator's output and increment, and the last command stay, so the command
+     * does not jump. A law that is not `valid()`, such as one default-constructed, starts as one
+     * built from the design, with its limits and its sample period.
+     *
+     * @return false, nothing changed, for a failed design, one at other harmonics or another sample
+     *         period, or gains `set_gains(g)` refuses
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     */
+    template<typename U>
+        requires kHeld
+    [[nodiscard]] constexpr bool set_gains(const design::PRResult<U, NH, Parts>& result) {
+        const auto design = damp::as<T>(result);
+        if ((valid_ && !same_harmonics(design.harmonics)) || !detail::install_redesign(*this, design)) {
+            return false;
+        }
+        if constexpr (kHO) {
+            k_.set.fade = detail::fade_decay(design.Ts, design.fade_time);
+        }
+        return true;
+    }
+
     /** @brief Returns the sample period Ts [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
 
@@ -926,6 +953,15 @@ private:
             static_cast<void>(orders);
             return Store::ok; // checked once, when the type was formed: no trigonometry at start-up
         }
+    }
+
+    /** @brief Whether @p orders are the harmonics the bank resonates at: another list is another structure. */
+    [[nodiscard]] constexpr bool same_harmonics(const damp::array<size_t, NH>& orders) const {
+        bool same = true;
+        for (size_t i = 0; i < NH; ++i) {
+            same = same && orders[i] == k_->harmonics[i];
+        }
+        return same;
     }
 
     /**

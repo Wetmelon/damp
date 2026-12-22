@@ -218,9 +218,8 @@ static_assert(damp::constructible_from<SmithPredictor<16, float>, design::SmithP
 // members, so it retunes with set_gains where its ::Dense does. ::Dense is the family's runtime,
 // which any design of the same shape fits. RAM is Law ≤ ::Tunable ≤ ::Dense: every family's
 // ::Tunable has gains the Law drops, so the Law is strictly smaller, and ::Tunable is smaller than
-// the ::Dense where the structure leaves out a term (a PI, a Smith predictor's PI primary). The
-// repetitive and Smith runtimes have no set_gains (a repetitive period is a buffer size; a Smith
-// predictor retunes through its primary).
+// the ::Dense where the structure leaves out a term (a PI, a Smith predictor's PI primary). A Smith
+// predictor has no set_gains: it retunes through its primary.
 // ---------------------------------------------------------------------------------------------
 
 namespace {
@@ -969,7 +968,7 @@ TEST_SUITE("Runtime contract") {
 // nonzeros of the design's matrices as constants of the type, every product masked by its zeros
 // (detail::sparse_mul); ::Tunable holds the same nonzeros as members; ::Dense holds every entry. RAM is Law ≤ ::Tunable ≤ ::Dense. ::Tunable and ::Dense retune (an LQ law's
 // set_gains(K) and set_gains(res), an observer's set_gains(M), refused on a Kalman design's, and
-// set_gains(res), an ESO's set_gains(res), an MPC's filter through its estimator), the Law never, and ::Tunable
+// set_gains(res), an ESO's set_gains(res), every SISO law's set_gains(res), an MPC's filter through its estimator), the Law never, and ::Tunable
 // refuses a gain that needs a nonzero where the design has an exact 0. An observer's three
 // spellings are the same for every kind of gain spec: a noise, poles, a gain given.
 // ---------------------------------------------------------------------------------------------
@@ -1066,6 +1065,13 @@ static_assert(ram_within<kKalmanSpring> && ram_within<kPlacedSpring> && ram_with
 static_assert(lq_retunes<kLqrAxes> && lq_retunes<kLqrSpring> && lq_retunes<kLqiSpring> && lq_retunes<kLqgSpring> && lq_retunes<kLqgiSpring> && lq_retunes<kLqgDistSpring>);
 static_assert(observer_retunes<kKalmanSpring> && observer_retunes<kPlacedSpring> && observer_retunes<kGivenSpring>);
 static_assert(redesign_retunes<kEsoChain>);
+
+// Every SISO law installs a redesign of its family (#558), on ::Tunable and ::Dense, not on the Law; tests/test_siso_redesign.cpp runs it.
+static_assert(redesign_retunes<kPid> && redesign_retunes<kPidRaw> && redesign_retunes<kIpd> && redesign_retunes<kPiSlewed> && redesign_retunes<kPidPoint>);
+static_assert(redesign_retunes<kPr> && redesign_retunes<kPrFaded> && redesign_retunes<kLeadLag> && redesign_retunes<kLeadLagFaded> && redesign_retunes<kRepetitive>);
+static_assert(redesign_retunes<kSmc> && redesign_retunes<kStsmc> && redesign_retunes<kEsc> && redesign_retunes<kAdrc> && redesign_retunes<kAdrc1>);
+static_assert(redesign_retunes<kChain> && redesign_retunes<kChainNested> && redesign_retunes<kScheduledPi::table>);
+static_assert(!Redesignable<Law<kSmith, float>::Tunable, result_t<kSmith>> && Redesignable<primary_t<Law<kSmith, float>::Tunable>, damp::remove_cvref_t<decltype(kSmith.pid)>>); // through its primary
 static_assert(FilterOfRetunable<Law<kMpcDistSpring, float>::Tunable> && FilterOfRetunable<Law<kMpcDistSpring, float>::Dense> && !FilterOfRetunable<Law<kMpcDistSpring, float>>);
 
 // The issue's two-axis LQR: ::Tunable holds K's 4 nonzeros, ::Dense all 8, the Law none.

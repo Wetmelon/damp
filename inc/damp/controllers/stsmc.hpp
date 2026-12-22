@@ -288,6 +288,7 @@ constexpr STSMCResult<T> stsmc(const STSMCGains<T>& gains, T Ts, const Opts&... 
  * | track(u, r, y), track_sliding(u, s) | in place of each while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command |
  * | gains(), set_gains(g) | `k1`, `k2`, `b0`, `lambda`, `k_lin`, and `phi` in force (`design::STSMCGains`); changes them at run time |
+ * | set_gains(res) | installs another design of `design::stsmc` at the same sample period, and keeps the limits and the memory |
  * | limits(), set_limits(lim) | the limits on the command and its move (`design::CommandLimits`); changes them at run time |
  * | integral_state() | the integral state v |
  * | last_command(), sample_time() | the last command; the sample period |
@@ -520,8 +521,8 @@ public:
      * @brief Returns whether the law has a design it runs.
      *
      * False when default-constructed, and when built from a design it refuses: both ticks then
-     * return 0. `set_gains` alone does not make it valid, since the sample period comes from a
-     * design.
+     * return 0. `set_gains(g)` alone does not make it valid, since the sample period comes from a
+     * design; `set_gains(res)` does.
      */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
@@ -574,6 +575,24 @@ public:
         requires kHeld
     {
         return take(g, k_->Ts);
+    }
+
+    /**
+     * @brief Installs another design of `design::stsmc`, in any scalar, from the next tick on.
+     *
+     * The limits, v, the last error, and the last command stay. A law that is not `valid()`, such
+     * as one default-constructed, starts as one built from the design, with its limits and its
+     * sample period.
+     *
+     * @return false, nothing changed, for a failed design, one at another sample period, or gains
+     *         `set_gains(g)` refuses
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     */
+    template<typename U>
+        requires kHeld
+    [[nodiscard]] constexpr bool set_gains(const design::STSMCResult<U>& result) {
+        return detail::install_redesign(*this, damp::as<T>(result));
     }
 
     /** @brief Returns the sample period Ts [s]. */

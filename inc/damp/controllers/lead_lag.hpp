@@ -1024,6 +1024,7 @@ template<typename T = double, typename... Opts>
  * | track(u, e), track(u, r, y) | in place of each `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the output that went out, where a stage after the compensator clamped it |
  * | gains(), set_gains(g) | each section's K, z, and p (`design::LeadLagGains`); changes them at run time |
+ * | set_gains(res) | installs another design of as many sections at the same sample period, and keeps the limits and the memory |
  * | limits(), set_limits(lim) | the limits on the output and its move (`design::CommandLimits`); changes them at run time |
  * | last_command(), sample_time() | the last output; the sample period |
  * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
@@ -1237,8 +1238,8 @@ public:
      * @brief Returns whether the law has a design it runs.
      *
      * False when default-constructed, and when built from a design it refuses: `step()` then
-     * returns 0. `set_gains` alone does not make it valid, since the sample period comes from a
-     * design.
+     * returns 0. `set_gains(g)` alone does not make it valid, since the sample period comes from a
+     * design; `set_gains(res)` does.
      */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
@@ -1291,6 +1292,32 @@ public:
         requires kHeld
     {
         return take(g, k_->Ts);
+    }
+
+    /**
+     * @brief Installs another design with as many sections, in any scalar, from the next tick on:
+     *        its sections, and its handover's fade where the law has one.
+     *
+     * The limits, each section's memory, and the last output stay. A law that is not `valid()`, such
+     * as one default-constructed, starts as one built from the design, with its limits and its
+     * sample period.
+     *
+     * @return false, nothing changed, for a failed design, one at another sample period, or gains
+     *         `set_gains(g)` refuses
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     */
+    template<typename U>
+        requires kHeld
+    [[nodiscard]] constexpr bool set_gains(const design::LeadLagResult<U, NS, Parts>& result) {
+        const auto design = damp::as<T>(result);
+        if (!detail::install_redesign(*this, design)) {
+            return false;
+        }
+        if constexpr (kHO) {
+            k_.set.fade = detail::fade_decay(design.Ts, design.fade_time);
+        }
+        return true;
     }
 
     /** @brief Returns the sample period Ts [s]. */

@@ -455,6 +455,7 @@ constexpr ESCResult<T> esc_mppt(const ESCSpec<T>& spec, T Ts, const Opts&... opt
  * | track(u) | in place of `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | moves û by what a stage after the law cut off the input |
  * | gains(), set_gains(g) | the dither, the adaptation gain, and the filter corners (`design::ESCGains`); changes them at run time |
+ * | set_gains(res) | installs another design of `design::esc` at the same sample period, and keeps û, the limits, and the memory |
  * | limits(), set_limits(lim) | the limits on the input applied and on û (`design::ESCLimits`); changes them at run time |
  * | input(), operating_point(), gradient() | the input to apply; û; the gradient estimate |
  * | last_command(), sample_time() | the last input; the sample period |
@@ -717,7 +718,8 @@ public:
      * @brief Returns whether the law has a design it runs.
      *
      * False when default-constructed, and when built from a design it refuses: `step()` then holds
-     * û. `set_gains` alone does not make it valid, since the sample period comes from a design.
+     * û. `set_gains(g)` alone does not make it valid, since the sample period comes from a design;
+     * `set_gains(res)` does.
      */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
@@ -790,6 +792,32 @@ public:
         requires kHeld
     {
         return take(g, k_->direction, k_->demod_phase, k_->u_init, k_->Ts);
+    }
+
+    /**
+     * @brief Installs another design of `design::esc` or `design::esc_mppt`, in any scalar, from the
+     *        next tick on: its gains, its direction, its demodulation phase, and the û₀ that
+     *        `reset()` returns to.
+     *
+     * The limits, û, the dither's phase, and the filters' memory stay, so û does not jump. A
+     * law that is not `valid()`, such as one default-constructed, starts as one built from the
+     * design, with its limits and its sample period.
+     *
+     * @return false, nothing changed, for a failed design, one at another sample period, or gains
+     *         `set_gains(g)` refuses
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     */
+    template<typename U>
+        requires kHeld
+    [[nodiscard]] constexpr bool set_gains(const design::ESCResult<U>& result) {
+        const auto design = damp::as<T>(result);
+        const auto set = detail::esc_gain_set<kS>(design.gains, design.direction, design.demod_phase, design.u_init, design.Ts);
+        if (!set || !detail::install_redesign(*this, design)) {
+            return false;
+        }
+        k_.set = *set; // with the direction, φ, and û₀, which set_gains(g) leaves
+        return true;
     }
 
     /** @brief Returns the sample period Ts [s]. */
