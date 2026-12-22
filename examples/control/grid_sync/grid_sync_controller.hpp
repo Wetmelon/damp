@@ -43,12 +43,12 @@ inline constexpr double kCommandDelay = 1.5 * kTs; // [s] from the sample to the
 inline constexpr double kPllWn = 2.0 * numbers::pi_v<double> * 10.0; // [rad/s]
 inline constexpr auto   kPll = design::pll({.frequency = kGridHz, .natural_frequency = kPllWn, .damping = 0.707}, kTs, design::FrequencyLimits{.lower = 45.0, .upper = 55.0});
 
-// Each axis's current PI: Kp = ωc·L and Ki = ωc·R cancel the filter's pole at R/L, so the loop is
-// ωc/(s + ωc). At ωc = 2π·300 rad/s the 1.5-period delay costs 16° of phase at ωc. The PI's own share of
+// Each axis's current PI, on the filter 1/(L s + R) held over kTs: its poles at −ωc and at the filter's own,
+// −R/L, which the PI's zero cancels, so the loop is ωc/(s + ωc). At ωc = 2π·300 rad/s the 1.5-period delay costs 16° of phase at ωc. The PI's own share of
 // the command is held to ±100 V, its integral with it; the grid's voltage, fed forward, is the rest.
 inline constexpr double kWc = 2.0 * numbers::pi_v<double> * 300.0; // [rad/s]
 inline constexpr double kPiLimit = 100.0;                          // [V]
-inline constexpr auto   kCurrentPi = design::pid(design::Parallel{.Kp = kWc * kL, .Ki = kWc * kR}, kTs, design::ActuatorLimits{.lower = {-kPiLimit}, .upper = {kPiLimit}});
+inline constexpr auto   kCurrentPi = design::pid(TransferFunction{.num = {1.0}, .den = {kL, kR}}, kTs, design::Poles{-kWc, -kR / kL}, design::ActuatorLimits{.lower = {-kPiLimit}, .upper = {kPiLimit}});
 
 /**
  * @brief The converter's tick in float, as the firmware deploys it: the PLL on the grid's voltages, the

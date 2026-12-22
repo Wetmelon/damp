@@ -618,7 +618,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * constexpr double kTs = 1e-4;
  * constexpr auto kLoop = design::lead(
  *     plant, kTs, design::LeadSpec{.phase_max = 0.6, .wc = 200.0},
- *     design::InputDelay<2>{1.5 * kTs});
+ *     design::InputDelay{kTs});
  * @endcode
  *
  * @param plant Continuous SISO plant, a `StateSpace` or a `TransferFunction`.
@@ -761,7 +761,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * constexpr double kTs = 1e-4;
  * constexpr auto kLoop = design::lag(
  *     plant, kTs, design::LagSpec{.wc = 200.0, .dc_gain_boost = 10.0},
- *     design::InputDelay<2>{1.5 * kTs});
+ *     design::InputDelay{kTs});
  * @endcode
  *
  * @param plant Continuous SISO plant, a `StateSpace` or a `TransferFunction`.
@@ -844,8 +844,8 @@ lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts
  *   refuses the option there.
  * - `InputDelay`: on a continuous plant alone, the loop's delay θ in seconds, the design's alone:
  *   the law holds no delay states. The gain is fitted on @f$P(j\omega_c)e^{-j\omega_c\theta}@f$ and
- *   the loop certified on the plant sampled with the delay. A loop ticked in a PWM interrupt waits
- *   for its computation and the hold, about 1.5 `Ts`: `InputDelay<2>{1.5 * kTs}`. A design without a
+ *   the loop certified on the plant sampled with the delay. Give what comes on top of the hold, which
+ *   the certificate counts itself: `InputDelay{kTs}` for a loop ticked in a PWM interrupt. A design without a
  *   plant, or on a discrete one, refuses it at compile time.
  * - `Require`: on a plant alone, on the loop the firmware runs, the plant sampled at the law's period
  *   with the `InputDelay`'s states. A design from its spec or its gains alone refuses it at compile
@@ -933,7 +933,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  * constexpr double kTs = 1e-4;
  * constexpr auto kLoop = design::lead_lag(
  *     plant, kTs, design::LeadLagSpec{.phase_max = 0.6, .wc = 200.0, .dc_gain_boost = 10.0},
- *     design::InputDelay<2>{1.5 * kTs});
+ *     design::InputDelay{kTs});
  * @endcode
  *
  * @param plant Continuous SISO plant, a `StateSpace` or a `TransferFunction`.

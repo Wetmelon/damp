@@ -42,11 +42,11 @@ inline constexpr auto   kSmooth = design::lowpass<1>({.cutoff = kCutoff}, kTs);
  * @brief SIMC's PI on the pressure as the law reads it, behind the low-pass
  *
  * The MeasurementFilter puts the low-pass in the loop, its lag, about 1/(2π·fc), in the model's dead
- * time, and the InputDelay is the hold's half period. The law clamps and slews its own command, so its integral
+ * time, where the design also adds the hold's half period. The law clamps and slews its own command, so its integral
  * holds against both limits. The clamp leaves the valve room for the overlap the tick adds.
  */
 inline constexpr auto kPressurePi = design::pid(
-    kPressure, kTs, design::SIMC{.tau_c = 0.15}, design::MeasurementFilter{kSmooth}, design::InputDelay{0.5 * kTs},
+    kPressure, kTs, design::SIMC{.tau_c = 0.15}, design::MeasurementFilter{kSmooth},
     design::ActuatorLimits{.lower = {-(100.0 - kOverlap)}, .upper = {100.0 - kOverlap}},
     design::ActuatorRateLimits{.lower = {-400.0}, .upper = {400.0}}
 );

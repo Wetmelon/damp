@@ -32,13 +32,13 @@ P(s) = \frac{K\,e^{-Ls}}{\tau s + 1}
 
 `design::FOPDT{.K = m.K, .L = m.L, .tau = m.tau}` for a row `m`. The SIL integrates the same model: $`\tau\dot y = K u(t - L) - y`$.
 
-The bump test does not see the loop's own delay $`\theta`$, which the design takes as `design::InputDelay{kLoopDelay}`, written from the sample time. Here it is the hold's half period, $`\theta = T_s/2 = 5`$ ms, as the sketch writes its voltage in the tick that reads the speed. A loop ticked in a PWM interrupt, whose command takes effect at the next period, waits for its computation too: about $`1.5\,T_s`$, `design::InputDelay<2>{1.5 * Ts}`. SIMC adds $`\theta`$ to $`L`$.
+The loop holds each voltage for a period, so on average it reaches the motor $`\theta = T_s/2 = 5`$ ms late. The design adds that to $`L`$ itself, from the $`T_s`$ it is given. The sketch writes its voltage in the tick that reads the speed, so there is no other delay. A loop ticked in a PWM interrupt, whose command takes effect at the next period, waits one $`T_s`$ more, and gives the design `design::InputDelay{Ts}`: $`1.5\,T_s`$ in all.
 
 ---
 
 ## SIMC
 
-`speed_pi_for(m)` is `design::pid` on that model at `Ts` with `design::SIMC{.tau_c = closed_loop_time(m)}`, `design::InputDelay{kLoopDelay}`, and `design::ActuatorLimits{.lower = {-m.v_max}, .upper = {m.v_max}}`, with $`L + \theta`$ in place of $`L`$:
+`speed_pi_for(m)` is `design::pid` on that model at `Ts` with `design::SIMC{.tau_c = closed_loop_time(m)}` and `design::ActuatorLimits{.lower = {-m.v_max}, .upper = {m.v_max}}`, with $`L + \theta`$ in place of $`L`$:
 
 ```math
 K_p = \frac{\tau}{K(\tau_c + L)}, \qquad

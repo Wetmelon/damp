@@ -4,6 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <cmath>
+#include <complex>
 #include <limits>
 #include <numbers>
 
@@ -18,6 +19,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "loop_poles.hpp"
 #include "nonfinite.hpp"
 #include "ulps.hpp"
 
@@ -35,7 +37,7 @@ damp::motor::FOController<T> tuned_foc(damp::DirectQuadrature<T> Ldq, T R, T lam
 TEST_SUITE("FOC Controller") {
     constexpr float Ts = 1.0f / 8000.0f;
 
-    TEST_CASE_TEMPLATE("current_loop_pi is design::pid of Kp = ωL, Ki = ωR at every bandwidth", T, float, double) {
+    TEST_CASE_TEMPLATE("current_loop_pi cancels the axis's pole and puts the loop's at −ω, on the axis held over Ts", T, float, double) {
         const T Ld = T(200e-6);
         const T Lq = T(350e-6); // salient: Lq != Ld -> distinct gains
         const T R = T(0.5);
@@ -48,29 +50,32 @@ TEST_SUITE("FOC Controller") {
             REQUIRE(d.success);
             REQUIRE(q.success);
             CHECK(d.Ts == Ts_);
-            CHECK(d.gains.Kp == omega * Ld); // Kp = ω·L, Ki = ω·R per axis, exactly
-            CHECK(d.gains.Ki == omega * R);
-            CHECK(q.gains.Kp == omega * Lq);
-            CHECK(q.gains.Ki == omega * R);
+            const auto on = [&](T L, const auto& res) {
+                const damp::StateSpace axis{.A = damp::Matrix{{-static_cast<double>(R / L)}}, .B = damp::Matrix{{1.0 / static_cast<double>(L)}}, .C = damp::Matrix{{1.0}}};
+                return damp::test::loop_poles_miss(axis, res.template as<double>(), {-static_cast<double>(omega), -static_cast<double>(R / L)});
+            };
+            CHECK(on(Ld, d) < (std::is_same_v<T, float> ? 1e-4 : 1e-9));
+            CHECK(on(Lq, q) < (std::is_same_v<T, float> ? 1e-4 : 1e-9));
+            // Kp = ω·L, Ki = ω·R as Ts → 0, ODrive's formula
+            const auto fast = damp::motor::current_loop_pi(Ld, R, omega, T(1e-8));
+            CHECK(static_cast<double>(fast.gains.Kp) == doctest::Approx(static_cast<double>(omega * Ld)).epsilon(1e-3));
+            CHECK(static_cast<double>(fast.gains.Ki) == doctest::Approx(static_cast<double>(omega * R)).epsilon(1e-3));
             CHECK(d.gains.Kd == T(0));
             CHECK(d.gains.tracking_time == T(0)); // the integral holds against the voltage circle
-            // The PI zero at −Ki/Kp = −R/L cancels the plant pole.
-            CHECK(damp::test::within_ulps(d.gains.Ki / d.gains.Kp, R / Ld));
-            CHECK(damp::test::within_ulps(q.gains.Ki / q.gains.Kp, R / Lq));
         }
 
-        // The same design as design::pid of the gains spelled out.
+        // The same gains as design::pid places the two poles with.
         const T    omega = T(6000);
-        const auto spelled = damp::design::pid(damp::design::Parallel<T>{.Kp = omega * Ld, .Ki = omega * R}, Ts_);
+        const auto placed = damp::design::pid(damp::TransferFunction<1, 2, T>{.num = {T(1)}, .den = {Ld, R}}, Ts_, damp::design::Poles<2, T>{{-omega, -R / Ld}});
         const auto d = damp::motor::current_loop_pi(Ld, R, omega, Ts_);
-        CHECK(d.gains.Kp == spelled.gains.Kp);
-        CHECK(d.gains.Ki == spelled.gains.Ki);
+        CHECK(damp::test::within_ulps(d.gains.Kp, placed.gains.Kp, T(32)));
+        CHECK(damp::test::within_ulps(d.gains.Ki, placed.gains.Ki, T(32)));
 
         // Its options are design::pid's: an I-P keeps the gains and moves b.
         const auto ip = damp::motor::current_loop_pi(Ld, R, omega, Ts_, damp::design::SetpointWeights<T>{.b = T(0)});
         CHECK(ip.gains.b == T(0));
-        CHECK(ip.gains.Kp == d.gains.Kp);
-        CHECK(ip.gains.Ki == d.gains.Ki);
+        CHECK(damp::test::within_ulps(ip.gains.Kp, d.gains.Kp));
+        CHECK(damp::test::within_ulps(ip.gains.Ki, d.gains.Ki));
 
         // A pure inductance: Ki = 0, the loop ω/s.
         const auto bare = damp::motor::current_loop_pi(Ld, T(0), omega, Ts_);
@@ -90,7 +95,7 @@ TEST_SUITE("FOC Controller") {
         auto        foc = tuned_foc<float>({.d = Ld, .q = Lq}, R, 0.0f, omega, Ts);
         const auto  d = damp::motor::current_loop_pi(Ld, R, omega, Ts);
         CHECK(foc.d_axis().valid());
-        CHECK(foc.d_axis().gains().Kp == d.gains.Kp);
+        CHECK(damp::test::within_ulps(foc.d_axis().gains().Kp, d.gains.Kp));
         CHECK(foc.d_axis().sample_time() == Ts);
 
         // A slower loop on re-identified inductances: each PI takes its new gains.
@@ -140,8 +145,8 @@ TEST_SUITE("FOC Controller") {
         constexpr float omega = 6000.0f;
         constexpr auto  pair = damp::design::pid(damp::TransferFunction<1, 2, float>{.num = {1.0F}, .den = {L, R}}, Ts, damp::design::PolePlacement{.omega = omega, .zeta = 0.8f}, damp::design::SetpointWeights{.b = 0.0f});
         static_assert(pair.success);
-        CHECK(pair.gains.Kp == doctest::Approx((2.0f * 0.8f * omega * L) - R));
-        CHECK(pair.gains.Ki == doctest::Approx(L * omega * omega));
+        const std::complex<double> root = 6000.0 * std::complex<double>{-0.8, 0.6};
+        CHECK(damp::test::loop_poles_miss(damp::StateSpace{.A = damp::Matrix{{-2500.0}}, .B = damp::Matrix{{5000.0}}, .C = damp::Matrix{{1.0}}}, pair.as<double>(), {root, std::conj(root)}) < 1e-4);
         CHECK(pair.gains.b == 0.0f);
         auto foc = tuned_foc<float>({.d = L, .q = L}, R, 0.0f, omega, Ts);
         CHECK(foc.set_gains(pair, pair)); // a placed pair runs on the FOC's PIs
@@ -255,8 +260,7 @@ TEST_SUITE("FOC Controller") {
         REQUIRE(placed.success);
         const auto& res = placed.gains;
 
-        CHECK(res.Kp == doctest::Approx((2.0 * wbw * L) - R));
-        CHECK(res.Ki == doctest::Approx(L * wbw * wbw));
+        CHECK(damp::test::loop_poles_miss(damp::StateSpace{.A = damp::Matrix{{-R / L}}, .B = damp::Matrix{{1.0 / L}}, .C = damp::Matrix{{1.0}}}, placed, {-wbw, -wbw}) < 1e-7);
         CHECK(res.Kd == doctest::Approx(0.0));
         CHECK(res.tracking_time == 0.0); // no seed: the integral holds against a clamp
         CHECK(res.b == doctest::Approx(1.0));

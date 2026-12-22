@@ -819,7 +819,7 @@ template<typename T>
 /**
  * @brief 1 − e^{−x} over x, without the cancellation of 1 − e^{−x} at small |x|: x·f(x) is a
  *        first-order lag's step over a period, 1 − e^{−ω·Ts}, to working precision (design::pid's
- *        sampled placement, the DOB's and the PLL's per-sample gains)
+ *        placement, the DOB's per-sample gains, sampled_pole_pair)
  */
 template<typename T>
 [[nodiscard]] constexpr T one_minus_exp_neg_over_x(T x) {
@@ -838,6 +838,44 @@ template<typename T>
     return (T{1} - damp::exp(-x)) / x;
 }
 
+/** @brief A pair of s-plane poles sampled at a period, z₁ and z₂, as a loop's gains read them, each formed without the cancellation near z = 1 (sampled_pole_pair). */
+template<typename T>
+struct SampledPolePair {
+    T decay{}; ///< 1 − z₁z₂
+    T reach{}; ///< (1 − z₁)(1 − z₂)
+};
+
+/**
+ * @brief The roots of s² + 2ζω s + ω² at z = e^{s·Ts}: what a PI on a first-order plant sampled by a
+ *        zero-order hold, and a PLL or an encoder tracker, whose phase integrates, place their loop by
+ *
+ * A PI, its integral the backward-Euler one of the runtimes, closes the plant b/(z − a) with
+ * b·Kp = decay − (1 − a) and b·Kᵢ·Ts = reach, and a phase that integrates is a = 1. nullopt for an
+ * ω, a ζ, or a Ts that is not finite and positive, and for a pair whose damped frequency is at or
+ * above the Nyquist frequency, which no sampled loop has.
+ */
+template<typename T>
+[[nodiscard]] constexpr damp::optional<SampledPolePair<T>> sampled_pole_pair(T omega, T zeta, T Ts) {
+    const T x = omega * Ts;
+    const T damped = zeta * x;
+    if (!damp::finite_positive(omega) || !damp::finite_positive(zeta) || !damp::finite_positive(Ts) || !damp::finite_positive(x) || !damp::finite_positive(damped)) {
+        return damp::nullopt;
+    }
+    const auto step = [](T y) { return y * one_minus_exp_neg_over_x(y); }; // 1 − e^{−y}
+    const T    decay = step(T{2} * damped);
+    if (zeta < T{1}) {
+        const T turn = x * damp::sqrt((T{1} - zeta) * (T{1} + zeta));
+        if (!(turn < damp::numbers::pi_v<T>)) {
+            return damp::nullopt;
+        }
+        const T gone = step(damped);
+        const T half = damp::sin(turn / T{2});
+        return SampledPolePair<T>{.decay = decay, .reach = (gone * gone) + (T{4} * (T{1} - gone) * half * half)};
+    }
+    const T fast = zeta + damp::sqrt((zeta - T{1}) * (zeta + T{1})); // the poles at −ω·fast and −ω/fast
+    return SampledPolePair<T>{.decay = decay, .reach = step(x * fast) * step(x / fast)};
+}
+
 } // namespace detail
 
 /** @brief A first-order lag's step, all_finite, and invertible under the designs' own detail: the designs call them as the runtimes' set_gains do. */
@@ -846,6 +884,7 @@ namespace design::detail {
 using ::damp::detail::all_finite;
 using ::damp::detail::invertible; // design::adrc refuses a b₀ as a law refuses a divisor
 using ::damp::detail::one_minus_exp_neg_over_x;
+using ::damp::detail::sampled_pole_pair;
 
 } // namespace design::detail
 

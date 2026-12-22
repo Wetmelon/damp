@@ -146,7 +146,7 @@ TEST_SUITE("Estimator Laws") {
     TEST_CASE("a PLL's ::Tunable retunes its phase loop and its frequency limits") {
         static constinit Law<kSequence, float>::Tunable pll;
         REQUIRE(pll.set_gains({.frequency = 50.0f, .natural_frequency = 100.0f, .damping = 1.0f}));
-        CHECK(pll.loop_filter().gains().Kp == doctest::Approx(200.0 / (2.0 * kPi)));
+        CHECK(pll.loop_filter().gains().Kp == doctest::Approx(200.0 / (2.0 * kPi)).epsilon(0.02)); // 2ζω_n/2π as Ts → 0
         CHECK_FALSE(pll.set_gains({.frequency = 50.0f, .natural_frequency = -1.0f}));
         CHECK(pll.gains().natural_frequency == 100.0f);
         CHECK(pll.set_limits({.lower = 49.0f, .upper = 51.0f}));
@@ -203,7 +203,7 @@ TEST_SUITE("Estimator Laws") {
         CHECK(widest_gap<kTracker>(3000, tick) < 1e-2f); // counts/s, at 500 counts/s
         static constinit Law<kTracker, float>::Tunable tracker;
         CHECK(tracker.set_gains({.natural_frequency = 1000.0f}));
-        CHECK_FALSE(tracker.set_gains({.natural_frequency = 9000.0f})); // ω_n·Ts = 0.9: the loop is unstable
+        CHECK_FALSE(tracker.set_gains({.natural_frequency = -1.0f}));
         CHECK(tracker.gains().natural_frequency == 1000.0f);
     }
 

@@ -31,6 +31,7 @@
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
+#include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
 #include "damp/systems/zpk.hpp"
@@ -207,7 +208,6 @@ struct LoopSpec {
     T       b{T{1}};                 ///< Proportional setpoint weight
     T       c{T{1}};                 ///< Derivative setpoint weight
     T       Ts{T{0}};                ///< [s] The sampled law's period on a discrete plant; 0: the continuous law
-    T       delay{T{0}};             ///< [s] The loop's input delay θ on a continuous plant, in the fit as e^{−jωθ}; 0: none
 };
 
 /** @brief The spec's scalar domain: 0 < PM < 180°, Tf ≥ 0, b and c finite (ωc is the caller's to check). */
@@ -273,15 +273,15 @@ template<typename Plant>
     return (sys.Ts > T{0}) ? (static_cast<T>(0.99) * damp::numbers::pi_v<T> / sys.Ts) : damp::numeric_limits<T>::max();
 }
 
-/** @brief |T_yr(jω)|, T_yr = C_ff P/(1 + C_fb P) with P behind the input delay @p delay, or nullopt where P is missing or a closed-loop pole sits on jω. */
+/** @brief |T_yr(jω)|, T_yr = C_ff P/(1 + C_fb P), or nullopt where P is missing or a closed-loop pole sits on jω. */
 template<typename Plant, typename T>
 [[nodiscard]] constexpr damp::optional<T>
-tracking_mag(const Plant& sys, const PIDGains<T>& pid, T w, T delay) {
+tracking_mag(const Plant& sys, const PIDGains<T>& pid, T w) {
     using Cplx = damp::complex<T>;
     if (!(w > T{0})) {
         return damp::nullopt;
     }
-    const auto response = plant_response(sys, w, delay);
+    const auto response = plant_response(sys, w, T{0});
     if (!response) {
         return damp::nullopt;
     }
@@ -294,22 +294,22 @@ tracking_mag(const Plant& sys, const PIDGains<T>& pid, T w, T delay) {
     return damp::abs((pid_response(pid, w, sys.Ts, pid.b, pid.c) * P) / den);
 }
 
-/** @brief The −3 dB bandwidth of T_yr, P behind the input delay @p delay, by bisection on a log grid about @p w_hint, or nullopt if it has none there. */
+/** @brief The −3 dB bandwidth of T_yr, by bisection on a log grid about @p w_hint, or nullopt if it has none there. */
 template<typename Plant, typename T>
 [[nodiscard]] constexpr damp::optional<T>
-tracking_bandwidth(const Plant& sys, const PIDGains<T>& pid, T w_hint, T delay) {
+tracking_bandwidth(const Plant& sys, const PIDGains<T>& pid, T w_hint) {
     const T    w_ref = (w_hint > T{0}) ? w_hint : T{1};
-    const auto mag_dc = tracking_mag(sys, pid, w_ref * static_cast<T>(1e-3), delay);
+    const auto mag_dc = tracking_mag(sys, pid, w_ref * static_cast<T>(1e-3));
     if (!mag_dc || !(*mag_dc > T{0})) {
         return damp::nullopt;
     }
     const T thresh = *mag_dc / damp::sqrt(T{2});
     T       lo = w_ref * static_cast<T>(1e-3);
     T       hi = damp::min(w_ref * static_cast<T>(1e3), search_limit(sys));
-    auto    mag_hi = tracking_mag(sys, pid, hi, delay);
+    auto    mag_hi = tracking_mag(sys, pid, hi);
     for (int k = 0; k < 8 && sys.Ts == T{0} && mag_hi && (*mag_hi >= thresh); ++k) {
         hi *= T{4};
-        mag_hi = tracking_mag(sys, pid, hi, delay);
+        mag_hi = tracking_mag(sys, pid, hi);
         if (hi > (w_ref * static_cast<T>(1e6))) {
             return damp::nullopt;
         }
@@ -319,7 +319,7 @@ tracking_bandwidth(const Plant& sys, const PIDGains<T>& pid, T w_hint, T delay) 
     }
     for (int k = 0; k < 16; ++k) {
         const T    mid = damp::sqrt(lo * hi);
-        const auto m = tracking_mag(sys, pid, mid, delay);
+        const auto m = tracking_mag(sys, pid, mid);
         if (!m || (*m >= thresh)) {
             lo = mid;
         } else {
@@ -413,7 +413,7 @@ template<typename T>
 template<typename Plant, typename T>
 [[nodiscard]] constexpr PIDTuning<T>
 fit_at_crossover(const Plant& sys, const LoopSpec<T>& spec, T sigma) noexcept {
-    const auto P = plant_response(sys, spec.wc, spec.delay);
+    const auto P = plant_response(sys, spec.wc, T{0});
     if (!P) {
         return refused<PIDTuning<T>>(DesignStatus::singular);
     }
@@ -533,7 +533,7 @@ template<typename Plant, typename T, typename Certificate>
     PIDTuning<T> best = fitted;
     bool         scored = false;
     T            best_rel = T{0};
-    const auto   bw0 = tracking_bandwidth(sys, fitted.gains, spec.wc, spec.delay);
+    const auto   bw0 = tracking_bandwidth(sys, fitted.gains, spec.wc);
     if (bw0 && (target > T{0})) {
         best_rel = damp::abs(*bw0 - target) / target;
         scored = true;
@@ -547,7 +547,7 @@ template<typename Plant, typename T, typename Certificate>
         if (!r.success || !stable(r.gains)) {
             break;
         }
-        const auto bw = tracking_bandwidth(sys, r.gains, spec.wc, spec.delay);
+        const auto bw = tracking_bandwidth(sys, r.gains, spec.wc);
         if (!bw || !(target > T{0})) {
             break;
         }
@@ -600,7 +600,7 @@ fit_certified(const Plant& sys, const LoopSpec<T>& spec, T first, const Certific
     spec1.b = T{1};
     spec1.c = T{1};
     const auto one_dof = fit_at_crossover(sys, spec1, sigma);
-    auto       target = tracking_bandwidth(sys, one_dof.gains, spec.wc, spec.delay);
+    auto       target = tracking_bandwidth(sys, one_dof.gains, spec.wc);
     if (!target) {
         target = spec.wc;
     }
@@ -685,47 +685,6 @@ template<size_t NX, typename T, size_t NW, size_t NV>
     const auto low = damp::eval_frf(sys, damp::complex<T>{near_one, T{0}});
     const T    first = (low && (*low)(0, 0).real() < T{0}) ? T{-1} : T{1};
     return fit_certified(sys, spec, first, sampled_loop_certificate(sys));
-}
-
-/**
- * @brief The loop-shaping law on a continuous SISO plant deployed at a period: loop_shape's fit on
- *        P(jω)e^{−jωθ}, certified on the sampled loop
- *
- * The fit and the bandwidth match of the setpoint weights are loop_shape's, on the continuous law
- * and the plant behind the input delay θ = spec.delay, its exact phase −ωθ with no Padé term. The
- * certificate is of the loop the firmware runs (sampled_loop_certificate): @p sampled is the plant
- * discretized at the law's period, with the delay's states and the filter's (filtered_model), and the
- * law is the runtime's at that period. A loop that the delay or the sampling destabilizes is
- * refused, though its continuous loop without them is stable.
- *
- * With a filter on the reading, @p filter (NoFilter: none), the fit is on the plant's response times
- * the filter's (FilteredPlant), exact for a discrete filter too.
- *
- * Refused as loop_shape is, but for the certificate: not_stabilizable when the sampled loop is not.
- */
-template<size_t NX, typename T, size_t NW, size_t NV, size_t NS, size_t NWS, size_t NVS, typename Filter>
-[[nodiscard]] constexpr PIDTuning<T> loop_shape_deployed(
-    const damp::StateSpace<NX, 1, 1, T, NW, NV>&   sys,
-    const LoopSpec<T>&                             spec,
-    const damp::StateSpace<NS, 1, 1, T, NWS, NVS>& sampled,
-    const Filter&                                  filter
-) {
-    if (!damp::finite_positive(spec.wc) || !valid_loop_spec(spec) || !damp::finite_non_negative(spec.delay)) {
-        return pid_invalid<T>();
-    }
-    if (!damp::isfinite(sys.Ts) || sys.Ts != T{0} || !damp::finite_positive(sampled.Ts)) {
-        return refused<PIDTuning<T>>(DesignStatus::invalid_sample_time);
-    }
-    const auto modes = shown_modes(StateSpace<NX, 1, 1, T>{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D}, -spec.wc);
-    const auto shown = ::damp::ss2tf(modes.shown);
-    const T    first = (shown.num[NX] < T{0}) ? T{-1} : T{1}; // sign of num(0), den monic
-    const auto stable = sampled_loop_certificate(sampled);
-    if constexpr (damp::is_same_v<Filter, NoFilter>) {
-        return fit_certified(sys, spec, first, stable);
-    } else {
-        const auto model = damp::as<T>(reading_filter(filter.filter).sys);
-        return fit_certified(FilteredPlant{sys, model}, spec, first, stable);
-    }
 }
 
 /** @brief What a filter on the reading is to a loop well below its cutoff: a gain and a dead time. */
@@ -823,30 +782,33 @@ template<typename T>
 // ============================================================================
 
 /**
- * @brief The PI that places the closed-loop pair s² + 2ζω s + ω² of a first-order plant b₀/(a₁ s + a₀)
+ * @brief The PI that places the roots of s² + 2ζω s + ω², at z = e^{s·Ts}, on a first-order plant
+ *        b₀/(a₁ s + a₀) sampled at Ts by a zero-order hold
  *
  * A PI has two free gains, so it places exactly the two closed-loop poles of a first-order plant.
- * With the plant made monic by its gain, a₁′ = a₁/b₀, a₀′ = a₀/b₀, matching
- * @f$ s^2 + \frac{a_0'+K_p}{a_1'}s + \frac{K_i}{a_1'} @f$ to @f$ s^2 + 2\zeta\omega s + \omega^2 @f$ gives
- * @f[
- *   K_p = 2\zeta\omega a_1' - a_0', \qquad K_i = a_1'\,\omega^2 .
- * @f]
- * This is the kernel every loop in a motion cascade shares: (a₁, a₀) = (L, R) for a dq current
+ * Sampled, the plant is b/(z − a), and the runtime's own law, its integral the backward-Euler one,
+ * closes it with b·Kp = (1 − z₁z₂) − (1 − a) and b·Kᵢ·Ts = (1 − z₁)(1 − z₂) (sampled_pole_pair), the
+ * gains sampled_placement gives for the same two poles. This is the kernel every loop in a motion cascade shares: (a₁, a₀) = (L, R) for a dq current
  * axis, (J, b_visc) for a velocity loop. The setpoint weight b leaves the poles fixed and only moves
- * the reference→output zero (b = 1 PI on error, b = 0 I-P). ω is bounded by the sample rate: keep it
- * roughly an order of magnitude below it for the continuous placement to hold at Ts.
+ * the reference→output zero (b = 1 PI on error, b = 0 I-P).
  *
- * Refused with invalid_parameter if b₀ = 0, a₁/b₀ ≤ 0, ω ≤ 0, ζ ≤ 0, ωᵢ ≠ 0 (a PI has no third
- * pole) or a number is not finite; not_placeable if the placement needs K_p ≤ 0 (2ζω a₁′ ≤ a₀′: the
- * plant pole is already faster than the requested pair).
+ * Refused with invalid_sample_time for a Ts that is not finite and positive; invalid_parameter if
+ * b₀ = 0, a₁/b₀ ≤ 0, ω ≤ 0, ζ ≤ 0, ωᵢ ≠ 0 (a PI has no third pole), the pair is at or above
+ * Nyquist, or a number is not finite; not_placeable if the placement needs K_p ≤ 0 (the plant pole
+ * is already faster than the requested pair).
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §4.4 (setpoint weighting)
+ * @see "Digital Control of Dynamic Systems" (Franklin, Powell & Workman, 1998), §4.3 and §8.1: the
+ *      zero-order hold's plant, and z = e^{s·Ts}
  */
 template<typename T>
-[[nodiscard]] constexpr PIDTuning<T> pole_pair_pi(const TransferFunction<1, 2, T>& plant, T omega, T zeta, T omega_i) {
-    const T b0 = plant.num[0];
-    if (!valid_static_gain(b0) || !damp::finite_positive(omega) || !damp::finite_positive(zeta) || !damp::isfinite(omega_i)
-        || omega_i != T{0}) {
+[[nodiscard]] constexpr PIDTuning<T> pole_pair_pi(const TransferFunction<1, 2, T>& plant, T omega, T zeta, T omega_i, T Ts) {
+    if (!damp::finite_positive(Ts)) {
+        return refused<PIDTuning<T>>(DesignStatus::invalid_sample_time);
+    }
+    const T    b0 = plant.num[0];
+    const auto pair = sampled_pole_pair(omega, zeta, Ts);
+    if (!valid_static_gain(b0) || !pair || !damp::isfinite(omega_i) || omega_i != T{0}) {
         return pid_invalid<T>();
     }
     const T a1 = plant.den[0] / b0;
@@ -854,65 +816,144 @@ template<typename T>
     if (!damp::finite_positive(a1) || !damp::isfinite(a0)) {
         return pid_invalid<T>();
     }
-    const T Kp = (T{2} * zeta * omega * a1) - a0;
+    const T x = (a0 / a1) * Ts; // the sampled plant's pole is a = e^{−x}
+    const T held = one_minus_exp_neg_over_x(x);
+    const T b = (Ts / a1) * held;
+    const T Kp = (pair->decay - (x * held)) / b;
     if (!damp::finite_positive(Kp)) {
         return refused<PIDTuning<T>>(DesignStatus::not_placeable);
     }
-    return tuned(PIDGains<T>{.Kp = Kp, .Ki = a1 * omega * omega});
+    return tuned(PIDGains<T>{.Kp = Kp, .Ki = pair->reach / (b * Ts)});
+}
+
+/**
+ * @brief A second-order plant b₀/(a₂ s² + a₁ s + a₀) sampled at Ts by a zero-order hold, in
+ *        δ = (z − 1)/Ts: (b1 δ + b0)/(δ² + a1 δ + a0)
+ *
+ * δ tends to s as Ts → 0, and the coefficients to the continuous plant's, with b1 of about b0·Ts/2, so
+ * nothing here cancels at a fast rate as the coefficients in z do.
+ *
+ * @see "Digital Control and Estimation: A Unified Approach" (Middleton & Goodwin, 1990), ch. 3: the δ operator
+ */
+template<typename T>
+struct DeltaPlant {
+    T b1{}; ///< Numerator's δ
+    T b0{}; ///< Numerator's constant
+    T a1{}; ///< Denominator's δ
+    T a0{}; ///< Denominator's constant
+};
+
+/** @brief DeltaPlant of b₀/(s² + a₁ s + a₀) at @p Ts, or nullopt where it does not discretize. */
+template<typename T>
+[[nodiscard]] constexpr damp::optional<DeltaPlant<T>> delta_plant(T b0, T a1, T a0, T Ts) {
+    const Matrix<2, 2, T>        A{{T{0}, T{1}}, {-a0, -a1}};
+    const StateSpace<2, 2, 2, T> integral{.A = A, .B = Matrix<2, 2, T>::identity(), .C = Matrix<2, 2, T>::identity()};
+    const auto                   sampled = ::damp::discretize(integral, Ts); // B is ∫e^{As}ds over the period, S
+    if (!sampled) {
+        return damp::nullopt;
+    }
+    const Matrix<2, 2, T> S = sampled->B * (T{1} / Ts);
+    const Matrix<2, 2, T> Ad = A * S; // (Φ − I)/Ts, without forming Φ − I
+    const T               det = (S(0, 0) * S(1, 1)) - (S(0, 1) * S(1, 0));
+    return DeltaPlant<T>{.b1 = b0 * S(0, 1), .b0 = b0 * det, .a1 = -(Ad(0, 0) + Ad(1, 1)), .a0 = a0 * det};
 }
 
 /**
  * @brief The PD or PID that places the closed-loop poles of a second-order plant b₀/(a₂ s² + a₁ s + a₀)
+ *        sampled at Ts by a zero-order hold
  *
- * The derivative is filtered, K_d s/(1 + Tf s), and the filter pole is placed with the others:
- * with the plant made monic by its gain (a₂′, a₁′, a₀′ = a₂/b₀, a₁/b₀, a₀/b₀), a PID closes to
- * a₂′Tf s⁴ + (a₂′ + a₁′Tf) s³ + (a₁′ + a₀′Tf + K_p Tf + K_d) s² + (a₀′ + K_p + Kᵢ Tf) s + Kᵢ.
- * Matching a₂′Tf (s² + 2ζω s + ω²)(s + ωᵢ)(s + ω_f) = a₂′Tf (s⁴ + d₃ s³ + d₂ s² + d₁ s + d₀),
- * with the filter pole at ω_f = 10ω, gives
+ * In δ = (z − 1)/Ts the runtime's law is K_p + Kᵢ Ts + Kᵢ/δ + K_d δ/(Fδ + 1), F = Tf + Ts: the
+ * continuous law's form, with its backward-Euler integral and filter in Kᵢ Ts and F. On the plant
+ * (β₁δ + β₀)/(δ² + α₁δ + α₀) (DeltaPlant), with f = 1/F and
+ * N₂ = (K_p + Kᵢ Ts) + K_d f, N₁ = (K_p + Kᵢ Ts) f + Kᵢ, N₀ = Kᵢ f, the closed loop is
  * @f[
- *   \frac{1}{T_f} = d_3 - \frac{a_1'}{a_2'},\quad
- *   K_i = a_2' T_f d_0,\quad
- *   K_p = a_2' T_f d_1 - a_0' - K_i T_f,\quad
- *   K_d = a_2' T_f d_2 - a_1' - (a_0' + K_p) T_f ,
+ *   (\delta^2 + \alpha_1\delta + \alpha_0)(\delta + f)\,\delta + (\beta_1\delta + \beta_0)(N_2\delta^2 + N_1\delta + N_0),
  * @f]
- * and ωᵢ = 0 is the PD that places the pair and the filter pole alone. A rigid inertia 1/(J s²) is
- * `{.num = {1}, .den = {J, 0, 0}}`; a common load-holding choice is ωᵢ = ω/8. The derivative is on
- * the measurement (c = 0, no D kick on a reference step).
+ * matched to the product of δ − (e^{s·Ts} − 1)/Ts over the pair s² + 2ζω s + ω², the integrator's
+ * pole at −ωᵢ, and the filter's at −10ω: four linear equations in N₂, N₁, N₀, and f. ωᵢ = 0 is the
+ * PD, the same without the integrator's δ. A pair so fast that the filter's pole would need Tf < 0
+ * takes Tf = 0 and leaves that fourth pole where it falls, which must be inside the unit circle.
  *
- * Refused with invalid_parameter if b₀ = 0, a₂/b₀ ≤ 0, ω ≤ 0, ζ ≤ 0, ωᵢ < 0 or a number is not
- * finite; not_placeable if the placement needs K_p ≤ 0, K_d < 0 or Tf ≤ 0 (the plant is already
- * faster or more damped).
+ * A rigid inertia 1/(J s²) is `{.num = {1}, .den = {J, 0, 0}}`; a common load-holding choice is
+ * ωᵢ = ω/8. The derivative is on the measurement (c = 0, no D kick on a reference step).
+ *
+ * Refused with invalid_sample_time for a Ts that is not finite and positive; invalid_parameter if
+ * b₀ = 0, a₂/b₀ ≤ 0, ω ≤ 0, ζ ≤ 0, ωᵢ < 0, the pair is at or above Nyquist, or a number is not
+ * finite; not_placeable if the placement needs K_p ≤ 0 or K_d < 0, or leaves the fourth pole
+ * outside the unit circle (the plant is already faster or more damped, or the pair too fast for Ts).
  *
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), PD on 1/s²
  */
 template<typename T>
-[[nodiscard]] constexpr PIDTuning<T> pole_placement_pid(const TransferFunction<1, 3, T>& plant, T omega, T zeta, T omega_i) {
-    const T b0 = plant.num[0];
-    if (!valid_static_gain(b0) || !damp::finite_positive(omega) || !damp::finite_positive(zeta) || !damp::finite_non_negative(omega_i)) {
+[[nodiscard]] constexpr PIDTuning<T> pole_placement_pid(const TransferFunction<1, 3, T>& plant, T omega, T zeta, T omega_i, T Ts) {
+    if (!damp::finite_positive(Ts)) {
+        return refused<PIDTuning<T>>(DesignStatus::invalid_sample_time);
+    }
+    const T    gain = plant.num[0];
+    const auto pair = sampled_pole_pair(omega, zeta, Ts);
+    if (!valid_static_gain(gain) || !pair || !damp::finite_non_negative(omega_i)) {
         return pid_invalid<T>();
     }
-    const T a2 = plant.den[0] / b0;
-    const T a1 = plant.den[1] / b0;
-    const T a0 = plant.den[2] / b0;
-    if (!damp::finite_positive(a2) || !damp::isfinite(a1) || !damp::isfinite(a0)) {
+    const T lead = plant.den[0] / gain;
+    if (!damp::finite_positive(lead) || !damp::isfinite(plant.den[1] / gain) || !damp::isfinite(plant.den[2] / gain)) {
         return pid_invalid<T>();
     }
-    const T w = omega;
-    const T wi = omega_i;
-    const T wf = T{10} * w;
-    const T two_zw = T{2} * zeta * w;
-    // (s² + 2ζω s + ω²)(s + ωᵢ) = s³ + c₁ s² + c₂ s + c₃, then × (s + ω_f).
-    const T c1 = two_zw + wi;
-    const T c2 = (w * w) + (two_zw * wi);
-    const T c3 = w * w * wi;
-    const T inv_Tf = (c1 + wf) - (a1 / a2);
-    if (!damp::finite_positive(inv_Tf)) {
+    const auto sampled = delta_plant(T{1} / lead, plant.den[1] / plant.den[0], plant.den[2] / plant.den[0], Ts);
+    if (!sampled) {
+        return pid_invalid<T>();
+    }
+    const auto& p = *sampled;
+    const auto  root = [Ts](T w) { return w * one_minus_exp_neg_over_x(w * Ts); }; // (1 − e^{−w·Ts})/Ts: the pole at −w, in δ, negated
+    // The pair in δ: δ² + s1 δ + s0, 1 − z₁ + 1 − z₂ = decay + reach
+    const T    s1 = (pair->decay + pair->reach) / Ts;
+    const T    s0 = pair->reach / (Ts * Ts);
+    const T    wi = root(omega_i);
+    const bool integral = omega_i > T{0};
+
+    struct Match {
+        T miss{}; ///< The leading equation's residual: 0 where the loop is placed
+        T n[3]{}; ///< N₀, N₁, N₂ (a PD: the last two of them, from its constant up)
+    };
+    // The equations below the leading one give N for a filter's f and a fourth pole at −wf
+    const auto match = [&](T f, T wf) {
+        Match m{};
+        if (integral) {
+            const T c2 = s1 + wi; // (δ² + s1 δ + s0)(δ + wi) = δ³ + c2 δ² + c1 δ + c0
+            const T c1 = s0 + (s1 * wi);
+            const T c0 = s0 * wi;
+            m.n[0] = (c0 * wf) / p.b0;
+            m.n[1] = ((c0 + (c1 * wf)) - (p.b1 * m.n[0]) - (p.a0 * f)) / p.b0;
+            m.n[2] = ((c1 + (c2 * wf)) - p.a0 - (p.a1 * f) - (p.b1 * m.n[1])) / p.b0;
+            m.miss = (c2 + wf) - f - p.a1 - (p.b1 * m.n[2]);
+        } else {
+            m.n[1] = ((s0 * wf) - (p.a0 * f)) / p.b0;
+            m.n[2] = ((s0 + (s1 * wf)) - p.a0 - (p.a1 * f) - (p.b1 * m.n[1])) / p.b0;
+            m.miss = (s1 + wf) - f - p.a1 - (p.b1 * m.n[2]);
+        }
+        return m;
+    };
+    //! The residual is linear in f and in the fourth pole: its two values give the root.
+    T       wf = root(T{10} * omega);
+    const T at_wf = match(wf, wf).miss;
+    const T at_zero = match(T{0}, wf).miss;
+    T       f = wf * (at_zero / (at_zero - at_wf));
+    if (!(f * Ts <= T{1})) {
+        f = T{1} / Ts; // Tf = 0: the fourth pole falls where it may
+        const T with = match(f, wf).miss;
+        const T without = match(f, T{0}).miss;
+        wf = wf * (without / (without - with));
+        if (!(damp::abs(T{1} - (wf * Ts)) < T{1})) {
+            return refused<PIDTuning<T>>(DesignStatus::not_placeable);
+        }
+    }
+    if (!damp::finite_positive(f)) {
         return refused<PIDTuning<T>>(DesignStatus::not_placeable);
     }
-    const T Tf = T{1} / inv_Tf;
-    const T Ki = a2 * Tf * (c3 * wf);
-    const T Kp = (a2 * Tf * (c3 + (c2 * wf))) - a0 - (Ki * Tf);
-    const T Kd = (a2 * Tf * (c2 + (c1 * wf))) - a1 - ((a0 + Kp) * Tf);
+    const Match m = match(f, wf);
+    const T     Ki = m.n[0] / f;
+    const T     through = (m.n[1] - Ki) / f; // K_p + Kᵢ Ts
+    const T     Kp = through - (Ki * Ts);
+    const T     Kd = (m.n[2] - through) / f;
     if (!damp::finite_positive(Kp) || !damp::finite_non_negative(Kd)) {
         return refused<PIDTuning<T>>(DesignStatus::not_placeable);
     }
@@ -920,8 +961,8 @@ template<typename T>
     r.Kp = Kp;
     r.Ki = Ki;
     r.Kd = Kd;
-    r.c = T{0};                     // PI-D / PD on measurement
-    r.Tf = (Kd > T{0}) ? Tf : T{0}; // Kd = 0: the filter factor cancels from the loop
+    r.c = T{0};                                                   // PI-D / PD on measurement
+    r.Tf = (Kd > T{0}) ? damp::max((T{1} / f) - Ts, T{0}) : T{0}; // Kd = 0: the filter factor cancels from the loop
     return tuned(r);
 }
 

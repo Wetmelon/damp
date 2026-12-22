@@ -1,0 +1,101 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+/**
+ * @file test_sampled_designs.cpp
+ * @brief The one rule of `Ts`: a design given a period works on the plant held over it, so it delivers
+ *        the poles or the margin it promises at that period, slow ones included
+ *
+ * A design that copied an s-plane formula would pass at a fast Ts and fail here. A new design that
+ * promises a pole or a margin gets a row.
+ */
+
+#include <cmath>
+#include <complex>
+
+#include "damp/control.hpp"
+#include "damp/motor/foc.hpp"
+#include "doctest.h"
+#include "loop_poles.hpp"
+
+using namespace damp;
+using damp::test::loop_poles_miss;
+using damp::test::poles_miss;
+
+namespace {
+
+constexpr double kTs = 1e-3;
+
+constexpr StateSpace kLag{.A = Matrix{{-20.0}}, .B = Matrix{{20.0}}, .C = Matrix{{1.0}}};
+constexpr StateSpace kAxis{.A = Matrix{{0.0, 1.0}, {0.0, -5.0}}, .B = Matrix{{0.0}, {50.0}}, .C = Matrix{{1.0, 0.0}}};
+
+} // namespace
+
+TEST_SUITE("Every design works on the plant held over Ts") {
+    TEST_CASE("a pole asked for is the loop's, from a period of 0.05/ω to one of 0.6/ω") {
+        for (const double w : {50.0, 200.0, 600.0}) {
+            CAPTURE(w);
+            CHECK(loop_poles_miss(kLag, design::pid(kLag, kTs, design::Poles{-w, -1.5 * w}), {-w, -1.5 * w}) < 1e-9);
+            const std::complex<double> pair = w * std::complex<double>{-0.8, 0.6};
+            CHECK(loop_poles_miss(kLag, design::pid(kLag, kTs, design::PolePlacement{.omega = w, .zeta = 0.8}), {pair, std::conj(pair)}) < 1e-9);
+            CHECK(loop_poles_miss(kAxis, design::pid(kAxis, kTs, design::PolePlacement{.omega = w, .zeta = 0.8}), {pair, std::conj(pair)}) < 1e-8);
+            CHECK(loop_poles_miss(kAxis, design::pid(kAxis, kTs, design::PolePlacement{.omega = w, .zeta = 0.8, .omega_i = w / 8.0}), {pair, std::conj(pair), -w / 8.0}) < 1e-8);
+
+            const auto held = *discretize(kAxis, kTs);
+            const auto fed = design::state_feedback(kAxis, kTs, design::Poles{damp::complex{pair.real(), pair.imag()}, damp::complex{pair.real(), -pair.imag()}});
+            REQUIRE(fed.success);
+            CHECK(poles_miss(Matrix<2, 2>(held.A - (held.B * fed.K)), {pair, std::conj(pair)}, kTs) < 1e-9);
+
+            const auto adrc = design::adrc(kAxis, kTs, design::ADRCGains{.wc = w, .wo = 3.0 * w});
+            REQUIRE(adrc.success);
+            for (const auto& z : adrc.e) {
+                CHECK(std::abs(z.real() - std::exp(-w * kTs)) < 1e-6);
+            }
+
+            CHECK(loop_poles_miss(kLag, motor::current_loop_pi(0.05, 1.0, w, kTs), {-w, -20.0}) < 1e-9); // 1/(0.05 s + 1) is kLag
+        }
+    }
+
+    TEST_CASE("pid and state_feedback give one controller for one plant and the same poles") {
+        for (const double w : {50.0, 200.0, 600.0}) {
+            CAPTURE(w);
+            const auto fed = design::state_feedback(kLag, kTs, design::Poles{-w, -w}, design::IntegralAction{.Q = 1.0});
+            REQUIRE(fed.success);
+            const double Ki = std::abs(fed.K(0, 1));
+            for (const auto& pi : {design::pid(kLag, kTs, design::Poles{-w, -w}), design::pid(kLag, kTs, design::PolePlacement{.omega = w})}) {
+                REQUIRE(pi.success);
+                CHECK(pi.gains.Ki == doctest::Approx(Ki).epsilon(1e-6));
+                CHECK(pi.gains.Kp == doctest::Approx(fed.K(0, 0) - (Ki * kTs)).epsilon(1e-6)); // a PI's integral has this tick's error
+            }
+        }
+    }
+
+    TEST_CASE("a margin asked for is the loop's, a PWM's wait of one Ts included") {
+        const design::InputDelay wait{kTs};
+        for (const double wc : {50.0, 200.0, 400.0}) {
+            CAPTURE(wc);
+            const design::LoopShape spec{.wc = wc, .phase_margin = 45.0, .mode = PIDMode::PI};
+            CHECK(design::loop_margins(kLag, design::pid(kLag, kTs, spec)).phase_margin == doctest::Approx(45.0).epsilon(1e-8));
+            CHECK(design::loop_margins(kLag, design::pid(kLag, kTs, spec, wait), wait).phase_margin == doctest::Approx(45.0).epsilon(1e-8));
+            // The same design on the plant sampled first
+            CHECK(design::pid(kLag, kTs, spec).gains.Ki == doctest::Approx(design::pid(*discretize(kLag, kTs), spec).gains.Ki).epsilon(1e-9));
+            // The papers' form of the same loop, P(s) behind 1.5 Ts in all
+            const auto                 g = design::pid(kLag, kTs, spec, wait).gains;
+            const std::complex<double> s{0.0, wc};
+            const double               phase = std::arg((g.Kp + (g.Ki * kTs / (1.0 - std::exp(-s * kTs)))) * (20.0 / (s + 20.0)) * std::exp(-1.5 * kTs * s));
+            CHECK(180.0 + (phase * 180.0 / 3.14159265358979) == doctest::Approx(45.0).epsilon(2e-3));
+        }
+    }
+
+    TEST_CASE("SIMC's and AMIGO's dead time has the hold's half period, and a relay test's has it already") {
+        const design::FOPDT plant{.K = 1.0, .L = 0.02, .tau = 0.2};
+        const double        Ts = 0.01;
+        CHECK(design::pid(plant, Ts, design::SIMC{.tau_c = 0.02}).gains.Kp == doctest::Approx(0.2 / (0.02 + 0.02 + (0.5 * Ts))));
+        CHECK(design::pid(design::FOPDT{.K = 1.0, .L = 0.0, .tau = 0.2}, Ts, design::AMIGO{}).success); // the hold alone is a dead time
+        CHECK(design::pid(design::FOPDT{.K = 1.0, .L = -0.001, .tau = 0.2}, Ts, design::AMIGO{}).status == design::DesignStatus::invalid_parameter);
+        const design::Ultimate relay{.Ku = 4.0, .Tu = 2.0, .K = 1.0};
+        CHECK(design::pid(relay, Ts, design::AMIGO{}).gains.Kp == doctest::Approx(design::pid(relay, 2.0 * Ts, design::AMIGO{}).gains.Kp).epsilon(1e-14));
+    }
+}

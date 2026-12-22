@@ -19,7 +19,7 @@ A spindle's speed loop on a drive that weakens the motor's field above base spee
 | $`i_{max}`$ | `i_max` | $`20`$ A | The drive's current limit |
 | $`T_s`$ | `Ts` | $`1`$ ms | Control period (1 kHz) |
 | $`L`$ | `L` | $`2`$ ms | The current loop and the speed estimate, as a dead time |
-| $`\theta`$ | `kLoopDelay` | $`0.5`$ ms | The hold's half period |
+| $`\theta`$ | | $`0.5`$ ms | $`T_s/2`$, the hold's half period, which the design adds to $`L`$ |
 | $`\tau_c`$ | `tau_c` | $`8`$ ms | SIMC's closed-loop time constant, the same at every speed |
 
 ---
@@ -47,7 +47,7 @@ d = \begin{cases} b & |\omega_0| \le \omega_b \\ 2b & |\omega_0| > \omega_b \end
 
 ## The table
 
-`speed_pi_at(w)` is `design::pid` on `plant_at(w)` at `Ts` with `design::SIMC{.tau_c = tau_c}`, `design::InputDelay{kLoopDelay}`, and `design::ActuatorLimits{.lower = {-i_max}, .upper = {i_max}}`:
+`speed_pi_at(w)` is `design::pid` on `plant_at(w)` at `Ts` with `design::SIMC{.tau_c = tau_c}` and `design::ActuatorLimits{.lower = {-i_max}, .upper = {i_max}}`:
 
 ```math
 K_p = \frac{\tau}{K(\tau_c + L + \theta)} = \frac{J}{K_t(\omega_0)(\tau_c + L + \theta)}, \qquad
