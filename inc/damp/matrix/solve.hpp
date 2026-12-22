@@ -498,6 +498,95 @@ template<size_t N, size_t M, typename T>
     return detail::backward_solved(U.upper_triangle(), Y); // U X = Y
 }
 
+/**
+ * @brief (zI − A)⁻¹ B for a real A at a complex point z, or nullopt where z is an eigenvalue of A to
+ *        working precision; @p det, where given, is multiplied by det(zI − A), to a positive factor
+ *
+ * One point of a frequency response, which a design takes at hundreds of them: Gaussian elimination in
+ * place, with lu_decomposition()'s pivoting and floors. An entry is measured by |Re| + |Im|, within
+ * √2 of its magnitude and without a square root, and an exact zero below a pivot is skipped: a
+ * companion form, a chain of delays, and blocks in series are mostly zeros. A and P are read through
+ * their storage, as in forward_solved().
+ */
+template<size_t N, size_t M, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<N, M, damp::complex<T>>>
+resolvent_solved(const Matrix<N, N, T>& A, const Matrix<N, M, damp::complex<T>>& B, damp::complex<T> z, damp::complex<T>* det = nullptr) {
+    using Cplx = damp::complex<T>;
+    constexpr T                        rel = static_cast<T>(N) * T{64} * eps<T>();
+    damp::optional<Matrix<N, M, Cplx>> out{B};
+    Matrix<N, N, Cplx>                 P{};   // zI − A, then its upper triangle
+    Matrix<N, N, T>                    mag{}; // the size of the terms behind each entry of P
+    const T* const                     a = A.data();
+    Cplx* const                        p = P.data();
+    T* const                           m = mag.data();
+    Cplx* const                        x = out->data();
+    const auto                         size = [](const Cplx& v) { return damp::abs(v.real()) + damp::abs(v.imag()); };
+    T                                  total{0};
+    for (size_t k = 0; k < N * N; ++k) {
+        p[k] = (k % (N + 1) == 0) ? Cplx{z.real() - a[k], z.imag()} : Cplx{-a[k]};
+        m[k] = size(p[k]);
+        total += m[k];
+    }
+    if (!damp::isfinite(total)) {
+        return damp::nullopt; // an entry of A or z that is not finite
+    }
+    for (size_t i = 0; i < N; ++i) {
+        const T bound = T{16} * static_cast<T>(i + 1) * eps<T>();
+        size_t  row = N;
+        T       pivot{0};
+        for (size_t r = i; r < N; ++r) {
+            const T v = size(p[(r * N) + i]);
+            if (v > pivot && v > bound * m[(r * N) + i]) {
+                pivot = v;
+                row = r;
+            }
+        }
+        if (row == N || !damp::isfinite(pivot) || !(pivot > rel * m[(row * N) + i])) {
+            return damp::nullopt;
+        }
+        Cplx* const pi = p + (i * N);
+        if (row != i) {
+            for (size_t c = i; c < N; ++c) {
+                damp::swap(pi[c], p[(row * N) + c]);
+                damp::swap(m[(i * N) + c], m[(row * N) + c]);
+            }
+            for (size_t c = 0; c < M; ++c) {
+                damp::swap(x[(i * M) + c], x[(row * M) + c]);
+            }
+        }
+        if (det != nullptr) {
+            const Cplx d = *det * ((row != i) ? -pi[i] : pi[i]);
+            *det = d / damp::max(damp::abs(d.real()), damp::abs(d.imag())); // no product of many small pivots
+        }
+        for (size_t j = i + 1; j < N; ++j) {
+            Cplx* const pj = p + (j * N);
+            const T     v = size(pj[i]);
+            if (v == T{0} || (v > pivot && !(v > bound * m[(j * N) + i]))) {
+                continue; // a zero, or an entry of rounding larger than the pivot, taken as one
+            }
+            const Cplx factor = pj[i] / pi[i];
+            const T    growth = size(factor);
+            for (size_t c = i + 1; c < N; ++c) {
+                pj[c] -= factor * pi[c];
+                m[(j * N) + c] += growth * size(pi[c]);
+            }
+            for (size_t c = 0; c < M; ++c) {
+                x[(j * M) + c] -= factor * x[(i * M) + c];
+            }
+        }
+    }
+    for (size_t i = N; i-- > 0;) {
+        for (size_t c = 0; c < M; ++c) {
+            Cplx sum = x[(i * M) + c];
+            for (size_t j = i + 1; j < N; ++j) {
+                sum -= p[(i * N) + j] * x[(j * M) + c];
+            }
+            x[(i * M) + c] = sum / p[(i * N) + i];
+        }
+    }
+    return out;
+}
+
 } // namespace detail
 
 /**

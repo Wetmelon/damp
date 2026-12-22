@@ -321,6 +321,24 @@ TEST_SUITE("Measurement filter") {
         CHECK(std::abs(read.K(0, 2)) < 1e-9 * plain.K(0, 0));
     }
 
+    TEST_CASE("an FOPDT's loop with the filter has the same margins at compile time as at run time") {
+        // checks/default_budget/fopdt_margins.cpp holds this design to g++'s default budget (#577).
+        static constexpr auto kModel = design::FOPDT{.K = 0.1, .L = 0.02, .tau = 0.5};
+        static constexpr auto kPi = [](const auto& model) {
+            return design::pid(model, 0.01, design::SIMC{.tau_c = 0.15}, MeasurementFilter{design::lowpass<1>({.cutoff = 5.0}, 0.01)}, design::Require{.phase_margin = 45});
+        };
+        static constexpr auto kRes = kPi(kModel);
+        static_assert(kRes);
+        volatile double gain = kModel.K;
+        const auto      res = kPi(design::FOPDT{.K = gain, .L = kModel.L, .tau = kModel.tau});
+        REQUIRE(res.success);
+        CHECK(res.margins.phase_margin == doctest::Approx(kRes.margins.phase_margin).epsilon(1e-12));
+        CHECK(res.margins.gain_margin_db == doctest::Approx(kRes.margins.gain_margin_db).epsilon(1e-12));
+        CHECK(res.margins.delay_margin == doctest::Approx(kRes.margins.delay_margin).epsilon(1e-12));
+        CHECK(res.margins.Ms == doctest::Approx(kRes.margins.Ms).epsilon(1e-12));
+        CHECK(res.margins.bandwidth == doctest::Approx(kRes.margins.bandwidth).epsilon(1e-12));
+    }
+
     TEST_CASE("one cutoff sets the filter's taps and the law's gains, in constants of their Laws") {
         static constexpr auto kSlow = design::lowpass<1>({.cutoff = 5.0}, kTs);
         static constexpr auto kFast = design::lowpass<1>({.cutoff = 50.0}, kTs);

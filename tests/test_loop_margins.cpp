@@ -19,10 +19,10 @@
 #include "damp/analysis/analysis.hpp"
 #include "damp/analysis/disk_margin.hpp"
 #include "damp/control.hpp"
-#include "nonfinite.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
 
@@ -284,7 +284,7 @@ TEST_SUITE("Loop margins") {
         CHECK(design::pid(plant, kTs, rule, design::Require{.phase_margin = 180.0}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::pid(plant, kTs, rule, design::Require{.gain_margin_db = -1.0}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::pid(plant, kTs, rule, design::Require{.Ms = 0.0}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::pid(plant, kTs, rule, design::Require{.delay_margin = damp::test::runtime_inf()}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pid(plant, kTs, rule, design::Require{.delay_margin = damp::test::runtime_inf<double>()}).status == design::DesignStatus::invalid_parameter);
     }
 
     TEST_CASE_TEMPLATE("Require on every family: an LQR, an LQI, an LQG, an ADRC, and an MPC's unconstrained loop, each the free function's margins", T, float, double) {
@@ -507,10 +507,10 @@ TEST_SUITE("Loop margins") {
                 continue;
             }
             const design::detail::InputLoop<2, 1, 1, 2, T> loop{
-                .A = cplx(A),
+                .A = damp::as<T>(A),
                 .B = cplx(B),
                 .S = cplx(C),
-                .AK = cplx(AK),
+                .AK = damp::as<T>(AK),
                 .BK = cplx(BK),
                 .CK = cplx(CK),
                 .DK = cplx(DK),

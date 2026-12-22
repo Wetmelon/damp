@@ -67,6 +67,7 @@ and [known limitations](docs/known_limitations.md)).
 - A `LoopShape` PID and `stability::is_stable` on a discrete model judge a `float` loop's stability without an eigenvalue solver: the design takes 14 kB less flash on a Cortex-M4F at `-O2`, and a loop with states in unlike units is judged right closer to the unit circle (#576).
 - **Breaking:** `ESO::disturbance_estimate()` is in the units of the input, f̂/b₀, as every other estimator's is, so `u − d̂` cancels it; f̂ is the last entry of `state()` (#587).
 - **Breaking:** `disturbance_estimate()` is a number where there is one disturbance, on an LQG, an LQGI, an ADRC, an MPC, a `KalmanFilter`, and a `FixedGainObserver`: drop the `(0)`, and write `ColVec{est.disturbance_estimate()}` in code for any number of them (#587).
+- A `constexpr` PID on an `FOPDT` with a `Require` takes about half the compile-time operations, so one with a `MeasurementFilter` too fits g++'s default `-fconstexpr-ops-limit` (#577).
 
 ### Fixed
 

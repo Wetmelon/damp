@@ -117,11 +117,13 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - Every example sketch fits both defaults. The largest, the LQG of `cart_pole`, needs 3.3 M operations on g++. `make` checks each sketch against clang's default, and also `tests/test_linearize_design.cpp`, an LQG of that size on a compile-time `design::linearize`.
   - A design past a default needs the flag raised to the next power of two above its count.
   - Damp's own build sets `-fconstexpr-ops-limit=67108864` (2²⁶) on g++, and its tests set `-fconstexpr-steps=100000000` on clang.
-  - The table gives the smallest budget that compiles each design, measured with g++ 14.2 and clang 23 with `-ffast-math` ([#107](https://github.com/Wetmelon/damp/issues/107), [#342](https://github.com/Wetmelon/damp/issues/342), [#419](https://github.com/Wetmelon/damp/issues/419), [#452](https://github.com/Wetmelon/damp/issues/452)):
+  - The table gives the smallest budget that compiles each design, measured with g++ 14.2 and clang 23 with `-ffast-math` ([#107](https://github.com/Wetmelon/damp/issues/107), [#342](https://github.com/Wetmelon/damp/issues/342), [#419](https://github.com/Wetmelon/damp/issues/419), [#452](https://github.com/Wetmelon/damp/issues/452), [#577](https://github.com/Wetmelon/damp/issues/577)):
 
   | Design | g++ operations | clang steps |
   | --- | --- | --- |
   | PID by SIMC on an FOPDT | < 0.26 M | < 0.26 M |
+  | The same PID with a `Require` | 12 M | 1.9 M |
+  | The same PID with a `Require` and a first-order `MeasurementFilter` | 17 M | 2.4 M |
   | LQR, 2 states | 0.41 M | < 0.26 M |
   | LQI, 4 states, with `InputDelay<3>` and a `DemandLimit` (8 states with the integrator) | 7.5 M | 0.82 M |
   | MHE, 4 states, a window of 10 | 3.2 M | 0.39 M |
