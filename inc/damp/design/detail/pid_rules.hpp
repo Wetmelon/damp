@@ -79,8 +79,8 @@ template<typename T>
  * @f[
  *   K_p = \frac{\tau}{K(\tau_c + L)}, \qquad T_i = \min\big(\tau,\ 4(\tau_c + L)\big), \qquad K_i = K_p/T_i .
  * @f]
- * τ_c is the one tuning number: τ_c = L is the rule's own choice, tight control with good
- * robustness, and a larger τ_c is slower and more robust. The min keeps the integral fast enough
+ * τ_c is the one tuning number: τ_c = L is the rule's own choice, which design::pid gives where it is
+ * left out, tight control with good robustness, and a larger τ_c is slower and more robust. The min keeps the integral fast enough
  * to reject an input disturbance on a lag-dominant plant (τ ≫ L). P mode is the PI's Kp without
  * the integrator. The derivative of the PD and PID modes, K_d = K_p·L/2, is not SIMC's (which adds
  * τ_D = τ₂ only for a second-order plant): it is a dead-time heuristic, and 0 at L = 0.

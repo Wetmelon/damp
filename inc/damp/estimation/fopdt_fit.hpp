@@ -131,7 +131,7 @@ template<typename T, size_t N>
  * if (fit) {
  *     constexpr float kTs = 0.1f;
  *     // fit.model.K, .L, .tau
- *     const auto res = design::pid(fit.model, kTs, design::SIMC{.tau_c = fit.model.L}, fit.point);
+ *     const auto res = design::pid(fit.model, kTs, design::SIMC{}, fit.point);
  * }
  * @endcode
  *

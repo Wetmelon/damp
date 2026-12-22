@@ -209,6 +209,11 @@ TEST_SUITE("Smith Predictor") {
         // Without a rule: SIMC's PI with τ_c = τ, as the old τ_c ≤ 0 default.
         constexpr auto by_default = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<20>{L});
         CHECK(by_default.pid.gains.Kp == doctest::Approx(tau / (K * (tau + (0.5 * Ts)))));
+
+        // SIMC with τ_c left out: the dead time left in the primary's loop, the hold's half period, and none of the delay.
+        constexpr auto fastest = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<20>{L}, design::SIMC{});
+        constexpr auto half = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<20>{L}, design::SIMC{.tau_c = 0.5 * Ts});
+        static_assert(fastest.success && fastest.pid.gains.Kp == half.pid.gains.Kp && fastest.pid.gains.Ki == half.pid.gains.Ki);
     }
 
     TEST_CASE("the design refuses a non-physical plant, a dead time in the model, and a delay past N·Ts") {

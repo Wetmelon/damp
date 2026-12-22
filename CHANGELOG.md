@@ -50,6 +50,7 @@ and [known limitations](docs/known_limitations.md)).
 
 - **Breaking:** passing `Ts` to a design means a sample and hold at `Ts`, on every design alike: `LoopShape`, `PolePlacement`, `design::pll`, `design::encoder_tracker`, and `motor::current_loop_pi` compute their gains on the plant sampled that way, so the poles and the phase margin come out as asked at any `Ts`, where they were the continuous plant's.
 - **Breaking:** `SIMC` and `AMIGO` on an `FOPDT` add the hold's half period, Ts/2, to its dead time. Remove an `InputDelay{0.5 * Ts}` that stood for it.
+- **Breaking:** `SIMC`'s `.tau_c` left out is the loop's dead time, Skogestad's own choice, with a gain margin of about 3, where it was 0, the most aggressive tuning. Write `.tau_c = 0.0` to keep the old gains (#546).
 - **Breaking:** an `InputDelay` is what comes on top of the hold, in every design: 1 Ts for a loop ticked in a PWM interrupt, where the docs asked for 1.5 Ts. A design that types 1.5 Ts is now for 2 Ts in all.
 - `AMIGO` takes an `FOPDT` with no dead time, and `design::encoder_tracker` any natural frequency: neither is refused with a period too long for a continuous formula.
 - **Breaking:** `design::adrc` places its sampled loop's poles at the exact image of the bandwidth ωc, where it applied the continuous PD gains to the sampled loop, so commands differ from before by up to a few percent; to keep the old poles, place them yourself with `design::state_feedback` on the chain, its `Poles`, `ObserverPoles`, and an `InputDisturbance` (#91).

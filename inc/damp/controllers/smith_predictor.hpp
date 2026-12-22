@@ -332,7 +332,10 @@ constexpr SmithPredictorResult<T, N, part_if(option_count<kind::OperatingPoint, 
  * `FOPDT{.K, .tau}` and `InputDelay<N>{L}`, with @f$N \ge L / T_s@f$.
  *
  * The primary is `design::pid` on the delay-free model at `Ts`: the rule `SIMC`, or the gains you
- * have, `Parallel` or `Standard`. Each takes the PID's options after it. Anything else in the
+ * have, `Parallel` or `Standard`. Each takes the PID's options after it. The dead time that `SIMC` tunes on
+ * here is the hold's half period, Ts/2, as the predictor takes the delay θ out of the loop. So give it a
+ * `.tau_c`: θ is a good first value. Left out, it is Ts/2, the fastest loop the period allows, which a
+ * delay a few percent longer than its model can make unstable. Anything else in the
  * primary's place does not compile: `AMIGO`, which needs a dead time `L > 0`, another rule, or an
  * option given without a primary. The message says what the place takes.
  *
@@ -410,7 +413,7 @@ constexpr SmithPredictorResult<T, N, part_if(option_count<kind::OperatingPoint, 
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §7.5 (Smith predictor)
  * @see "Control of Dead-time Processes" (Normey-Rico & Camacho, 2007): internal stability of the
  *      Smith structure on unstable plants
- * @see design::SIMC — delay-free SIMC tuning (L = 0)
+ * @see design::SIMC — delay-free SIMC tuning (the hold's half period its only dead time)
  */
 template<typename T, size_t N, typename S, typename Primary, typename... Opts>
 constexpr detail::required_t<SmithPredictorResult<T, N, detail::part_if(detail::option_count<kind::OperatingPoint, Opts...> > 0, Holds::point)>, 1, T, Opts...> smith_predictor(
