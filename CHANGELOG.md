@@ -69,6 +69,7 @@ and [known limitations](docs/known_limitations.md)).
 - `KalmanFilter` and `FixedGainObserver` take a gate in `step(y, u, {.max_nis = 9.21F})`, and report their `sample_time()` (#590).
 - `ErrorStateKalmanFilter`, `ESKFOrientationFilter`, and every update of `InsNavigator` report `nis()` and `log_likelihood()` and take an `InnovationGate{.max_nis}` that rejects an outlier, and the two that form the innovation themselves give it as `innovation()` (#540).
 - `ExtendedKalmanFilter::step` and `UnscentedKalmanFilter::step` take an `InnovationGate` as their last argument (#540).
+- `LateReadings filter{ekf, Lookback<N>{}, h1, h2}` runs an `ExtendedKalmanFilter` or an `UnscentedKalmanFilter` whose readings may arrive late: `update_late(h, y, R, predicts_ago)` applies one at the time it was taken, up to N predicts back, and gives the estimate the filter would have had with every reading on time (#534).
 
 ### Changed
 
