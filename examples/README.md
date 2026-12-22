@@ -13,7 +13,8 @@ For a table of tasks and a map from MATLAB® names, see [Find a tool](../docs/fi
 | LQI with `ActuatorLimits` | `control/` | [`control/lqi/`](control/lqi/) |
 | Classical pendulum / PID / LQR | `control/` | [`control/cart_pole/`](control/cart_pole/) |
 | Vehicle driven by its sticks | `motion/` | [`motion/vehicle_teleop/`](motion/vehicle_teleop/) |
-| Crane that leaves its load still | `motion/` | [`motion/input_shaper/`](motion/input_shaper/) |
+| Crane that leaves its load still, open loop | `motion/` | [`motion/input_shaper/`](motion/input_shaper/) |
+| The same in the wind and while it hoists, by an LQR or an MPC | `motion/` | [`motion/gantry_crane/`](motion/gantry_crane/) |
 | Two motors on one line, in the least time | `motion/` | [`motion/coordinated_joints/`](motion/coordinated_joints/) |
 | IMU / INS / ESKF | `estimation/` | [`estimation/eskf/`](estimation/eskf/) |
 
@@ -69,7 +70,7 @@ Reference layout: `control/cart_pole/`.
 | ------ | -------- |
 | `control/` | Classic control examples (`cart_pole/`, `pid/`, `relay_autotune/`, …) and a grid-tied converter (`grid_sync/`) |
 | `estimation/` | `eskf/`, `ins_navigator/`, `encoder_velocity/`, `fo_plant_inertia/`, `joint_inertia/`, `resonance_notch/` |
-| `motion/` | `coordinated_joints/`, `input_shaper/`, `profile_gallery/`, `vehicle_teleop/` |
+| `motion/` | `coordinated_joints/`, `gantry_crane/`, `input_shaper/`, `profile_gallery/`, `vehicle_teleop/` |
 | `motor/` | `foc/` |
 | *(root)* | Shared helpers (`animate_3d.hpp`, `arduino_host.hpp`, `damp_profile.hpp`) and small utilities |
 
