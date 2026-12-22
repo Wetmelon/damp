@@ -1,4 +1,4 @@
-// expect-error: IntegralAction<damp::design::detail::Unset
+// expect-error: IntegralAction<damp::design::Unset
 // only-on: clang
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0

@@ -143,6 +143,23 @@ constexpr auto                   kLqrPushDelayFarHand = design::state_feedback(k
 static_assert(kLqrDelayFar.success && kLqrDelayFarHand.success && kLqgDelayFar.success && kLqgDelayFarHand.success && kLqrPushDelayFar.success && kLqrPushDelayFarHand.success);
 static_assert(kLqgFar.success && kLqgFarHand.success && kLqgRegFar.success && kLqgRegFarHand.success && kLqgDistFar.success && kLqgDistFarHand.success && kLqgiFar.success && kLqgiFarHand.success && kKfFar.success);
 
+// Two carts, each input pushing a little on the other's, the first on a spring that its input holds: both positions
+// tracked, the first integrated, the second held offset-free by the disturbance model (#567).
+constexpr StateSpace kCarts{
+    .A = Matrix{{0.0, 1.0, 0.0, 0.0}, {-0.25, 0.0, 0.0, 0.0}, {0.0, 0.0, 0.0, 1.0}, {0.0, 0.0, 0.0, 0.0}},
+    .B = Matrix{{0.0, 0.0}, {1.0, 0.0}, {0.0, 0.0}, {0.25, 1.0}},
+    .C = Matrix{{1.0, 0.0, 0.0, 0.0}, {0.0, 0.0, 1.0, 0.0}},
+};
+constexpr design::LQRCost          kCartsCost{.Q = diag(4.0, 0.5, 4.0, 0.5), .R = diag(0.2, 0.2)};
+constexpr design::KalmanNoise      kCartsNoise{.Q = diag(1e-4, 1e-2, 1e-4, 1e-2), .R = diag(1e-4, 1e-4)};
+constexpr design::TrackedOutputs   kCartsTracked{0, 1};
+constexpr design::IntegralAction   kCartsIntegral{.Q = 20.0, .outputs = {0}};
+constexpr design::InputDisturbance kCartsLoad{.outputs = {1}, .walk = diag(1e-2, 1e-2)};
+constexpr design::OperatingPoint   kCartsFar{.x = {4096.0, 0.0, 4096.0, 0.0}, .u = {2.0, 1.0}, .y = {4096.0, 4096.0}};
+constexpr auto                     kLqgiDistFar = design::state_feedback(kCarts, kTs, kCartsCost, kCartsNoise, kCartsTracked, kCartsIntegral, kCartsLoad, kCartsFar);
+constexpr auto                     kLqgiDistFarHand = design::state_feedback(kCarts, kTs, kCartsCost, kCartsNoise, kCartsTracked, kCartsIntegral, kCartsLoad);
+static_assert(kLqgiDistFar.success && kLqgiDistFarHand.success);
+
 // An InitialEstimate is absolute, as reset(x0) takes it: about kFar the hand-offset design's is its offset.
 constexpr design::InitialCovariance kStartP0{.P0 = Matrix{{0.5, 0.1}, {0.1, 0.25}}};
 constexpr auto                      kLqgDistFarStart = design::state_feedback(kCart, kTs, kWeights, kNoise, design::InputDisturbance{.walk = 1e-2}, kFar, design::InitialEstimate{4096.25, -0.5});
@@ -332,49 +349,64 @@ void check_far_stores(const Tick& tick, const HandTick& hand_tick) {
     }
 }
 
+/** @brief Each entry of @p v handed over. */
+template<size_t N>
+ColVec<N, float> handed_over(ColVec<N, float> v) {
+    for (size_t i = 0; i < N; ++i) {
+        v(i) = handed_over(v(i));
+    }
+    return v;
+}
+
 /**
- * @brief A law on a filter about kFar whose point moves at run time, a series of steps along the
- *        cart's positions as a law that follows far travel re-centres it, against the hand-offset
- *        law about kFar that never moves: the readings and r handed over, a load of 0.3 on the input
+ * @brief A law on a filter about the far point @p start whose point moves at run time, by @p move
+ *        every 50 ticks, as a law that follows far travel re-centres it, against the hand-offset law
+ *        about @p start that never moves: the readings and r, @p dr from the point, handed over, and
+ *        @p load on the input of @p plant, sampled
  *
- * Each move leaves the estimate absolute and where it was, d̂ untouched (it has no point), and the
- * command the one about kFar, so no move bumps it.
+ * @p move takes the point from one rest point to another. Each move leaves the estimate absolute
+ * and where it was, d̂ (it has no point) and the integrators untouched, and the command the one
+ * about @p start, so no move bumps it. The outputs then settle at r under the load.
  */
-template<typename Law, typename Hand>
-void check_moving_point(Law& law, Hand& hand) {
-    const float      u_op = static_cast<float>(kFar.u(0));
-    const float      y_far = static_cast<float>(kFar.y(0));
-    double           shift = 0.0; // the point's move from kFar, on x and y alike
-    ColVec<2, float> dx{-0.3f, 0.0f};
+template<typename Law, typename Hand, size_t NX, size_t NU, size_t NY>
+void check_moving_point(
+    Law& law, Hand& hand, const StateSpace<NX, NU, NY>& plant, const design::OperatingPoint<NX, NU, NY, double>& start, const design::OperatingPoint<NX, NU, NY, double>& move, const ColVec<NY, float>& dr,
+    const ColVec<NU, float>& load
+) {
+    const Matrix<NX, NX, float> A = damp::as<float>(plant.A);
+    const Matrix<NX, NU, float> B = damp::as<float>(plant.B);
+    const Matrix<NY, NX, float> C = damp::as<float>(plant.C);
+    const ColVec<NU, float>     u_far = damp::as<float>(start.u);
+    const ColVec<NY, float>     y_far = damp::as<float>(start.y);
+    const float                 u_scale = u_far(0);
+    auto                        point = start;
+    ColVec<NX, float>           dx{};
+    dx(0) = -0.3f;
     for (int k = 0; k < 400; ++k) {
         if (k % 50 == 49) {
-            shift += 0.5;
-            const ColVec<2, float> x_before = law.state_estimate();
-            const auto             d_before = [&] {
-                if constexpr (requires { law.disturbance_estimate(); }) {
-                    return law.disturbance_estimate();
-                } else {
-                    return ColVec<0, float>{};
-                }
-            }();
-            const design::OperatingPoint moved{.x = {4096.0 + shift, 0.0}, .u = {2.0}, .y = {4096.0 + shift}};
-            REQUIRE(law.set_operating_point(moved.as<float>()));
-            CHECK(within_ulps(law.state_estimate(), x_before, 1.0f)); // absolute and continuous: the stored deviation moved by the point's change, exactly
+            const Law before = law;
+            point = {.x = ColVec<NX>(point.x + move.x), .u = ColVec<NU>(point.u + move.u), .y = ColVec<NY>(point.y + move.y)};
+            REQUIRE(law.set_operating_point(damp::as<float>(point)));
+            CHECK(within_ulps(law.state_estimate(), before.state_estimate(), 1.0f)); // absolute and continuous: the stored deviation moved by the point's change, exactly
             if constexpr (requires { law.disturbance_estimate(); }) {
-                CHECK(law.disturbance_estimate()(0) == d_before(0)); // d̂ has no point: not touched
+                CHECK(law.disturbance_estimate() == before.disturbance_estimate()); // d̂ has no point: not touched
+            }
+            if constexpr (requires { law.integral.xi(0); }) {
+                CHECK(law.integral.xi(0) == before.integral.xi(0)); // nor has ξ
             }
         }
-        const float r = handed_over(y_far + 0.75f);
-        const float y = handed_over(dx(0) + y_far);
-        const float u = law.step(r, ColVec{y});
-        const float u_hand = hand.step(handed_over(r - y_far), ColVec{handed_over(y - y_far)}) + u_op;
-        // The moved law is the law about kFar, no bump at a move: after one the two hold their deviations at different
-        // magnitudes, so their rounding parts, to 2.5e-5 here; a move formed absolute and taken back was 1.8e-3.
-        CHECK(within_ulps(u, u_hand, 256.0f, u_op));
-        hand.back_calculate(ColVec{handed_over(u - u_op)}); // the input the plant took: the compensator alone would amplify the two laws' rounding apart
-        dx = ColVec<2, float>((kModel.A.as<float>() * dx) + (kModel.B.as<float>() * ColVec{u - u_op + 0.3f}));
+        const ColVec<NY, float> r = handed_over(ColVec<NY, float>(y_far + dr));
+        const ColVec<NY, float> y = handed_over(ColVec<NY, float>((C * dx) + y_far));
+        const ColVec<NU, float> u{law.step(r, y)};
+        const ColVec<NU, float> u_hand = ColVec<NU, float>{hand.step(handed_over(ColVec<NY, float>(r - y_far)), handed_over(ColVec<NY, float>(y - y_far)))} + u_far;
+        // The moved law is the law about the far point, no bump at a move: after one the two hold their deviations at
+        // different magnitudes, so their rounding parts, to 2.5e-5 on the cart; a move formed absolute and taken back was 1.8e-3.
+        CHECK(within_ulps(u, u_hand, 256.0f, u_scale));
+        hand.back_calculate(handed_over(ColVec<NU, float>(u - u_far))); // the input the plant took: the compensator alone would amplify the two laws' rounding apart
+        dx = ColVec<NX, float>((A * dx) + (B * ColVec<NU, float>(u - u_far + load)));
     }
-    CHECK(shift == 4.0);
+    CHECK(point.x(0) == start.x(0) + (8.0 * move.x(0)));
+    CHECK((ColVec<NY, float>(C * dx) - dr).norm() < 0.05f);
 }
 
 /**
@@ -1172,21 +1204,42 @@ TEST_SUITE("Operating point designs") {
         static_assert(detail::formed(2.5) == 2.5); // constant-evaluated: no fence, the value itself
     }
 
-    TEST_CASE("A point moved at run time in a series of steps far from 0 keeps the estimate absolute and continuous, d̂ untouched, and the command unbumped: an LQG with a disturbance model and an LQGI, float, ::Dense and ::Tunable") {
+    TEST_CASE("A point moved at run time in a series of steps far from 0 keeps the estimate absolute and continuous, d̂ untouched, and the command unbumped: an LQG with a disturbance model, an LQGI, and an LQGI with one, float, ::Dense and ::Tunable") {
+        const auto cart = [](auto& law, auto& hand) {
+            constexpr design::OperatingPoint move{.x = {0.5, 0.0}, .u = {0.0}, .y = {0.5}};
+            check_moving_point(law, hand, kModel, kFar, move, ColVec{0.75f}, ColVec{0.3f});
+        };
         {
             Law<kLqgDistFar, float>::Dense     law{kLqgDistFar.as<float>()};
             Law<kLqgDistFarHand, float>::Dense hand{kLqgDistFarHand.as<float>()};
-            check_moving_point(law, hand);
+            cart(law, hand);
         }
         {
             Law<kLqgDistFar, float>::Tunable     law;
             Law<kLqgDistFarHand, float>::Tunable hand;
-            check_moving_point(law, hand);
+            cart(law, hand);
         }
         {
             Law<kLqgiFar, float>::Dense     law{kLqgiFar.as<float>()};
             Law<kLqgiFarHand, float>::Dense hand{kLqgiFarHand.as<float>()};
-            check_moving_point(law, hand);
+            cart(law, hand);
+        }
+        //! With both, on the two carts: the first output integrated, the second offset-free through d̂ (#567). The first
+        //! cart's spring takes 0.125 more input per move, so the point's u moves too.
+        const auto carts = [](auto& law, auto& hand) {
+            constexpr auto                   model = *discretize(kCarts, kTs);
+            constexpr design::OperatingPoint move{.x = {0.5, 0.0, -0.25, 0.0}, .u = {0.125, -0.03125}, .y = {0.5, -0.25}};
+            check_moving_point(law, hand, model, kCartsFar, move, ColVec{0.75f, -0.5f}, ColVec{0.3f, -0.2f});
+        };
+        {
+            Law<kLqgiDistFar, float>::Dense     law{kLqgiDistFar.as<float>()};
+            Law<kLqgiDistFarHand, float>::Dense hand{kLqgiDistFarHand.as<float>()};
+            carts(law, hand);
+        }
+        {
+            Law<kLqgiDistFar, float>::Tunable     law;
+            Law<kLqgiDistFarHand, float>::Tunable hand;
+            carts(law, hand);
         }
     }
 
