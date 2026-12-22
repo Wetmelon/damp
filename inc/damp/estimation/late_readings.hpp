@@ -24,12 +24,13 @@
 namespace damp {
 
 /**
- * @brief Sets how many predicts back a late reading may reach, as `LateReadings` holds that many.
+ * @brief Sets how many steps back a late reading may reach, on `LateReadings` or `DelayedInsNavigator`.
  *
- * Take the longest latency of a sensor over the period of `predict`, rounded up: 10 for a fix up to 100 ms old
- * on a filter that predicts every 10 ms.
+ * Take the longest latency of a sensor over a step, rounded up. On `LateReadings` a step is a `predict`: 10 for a fix
+ * up to 100 ms old on a filter that predicts every 10 ms. On `DelayedInsNavigator` it is the length given beside it,
+ * which gathers many IMU samples: 10 for a fix up to 200 ms old in steps of 20 ms.
  *
- * @tparam N Predicts held, at least 1.
+ * @tparam N Steps held, at least 1.
  */
 template<size_t N>
     requires(N > 0)

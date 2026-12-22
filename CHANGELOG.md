@@ -70,6 +70,7 @@ and [known limitations](docs/known_limitations.md)).
 - `ErrorStateKalmanFilter`, `ESKFOrientationFilter`, and every update of `InsNavigator` report `nis()` and `log_likelihood()` and take an `InnovationGate{.max_nis}` that rejects an outlier, and the two that form the innovation themselves give it as `innovation()` (#540).
 - `ExtendedKalmanFilter::step` and `UnscentedKalmanFilter::step` take an `InnovationGate` as their last argument (#540).
 - `LateReadings filter{ekf, Lookback<N>{}, h1, h2}` runs an `ExtendedKalmanFilter` or an `UnscentedKalmanFilter` whose readings may arrive late: `update_late(h, y, R, predicts_ago)` applies one at the time it was taken, up to N predicts back, and gives the estimate the filter would have had with every reading on time (#534).
+- `DelayedInsNavigator nav{InsNavigator{kDesign}, Lookback<10>{}, 0.02F}` applies a GNSS fix that arrives late at its epoch: each update takes the reading's age in seconds, `state()` stays the state now, and no tick runs the lookback again (#636).
 
 ### Changed
 
