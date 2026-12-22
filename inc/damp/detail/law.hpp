@@ -352,15 +352,45 @@ template<const auto& Res>
 }
 
 /**
- * @brief Whether the Law of the design @p Res runs, for a runtime that keeps the design's data in
- *        members (MPC, MHE): a `constexpr` design only when it succeeded (a failed one does not
- *        compile, and the error names its status), one initialized at start-up always (valid()
- *        reports it).
+ * @brief The status of the successful `constexpr` design @p Res in the scalar @p T: ok, or why its
+ *        `.as<T>()` refuses it, as an MPC's and an MHE's can (converted_design_runs)
+ *
+ * In the design's own scalar nothing is converted, and nothing is computed.
  */
-template<const auto& Res>
+template<const auto& Res, typename T>
+[[nodiscard]] consteval design::DesignStatus converted_status() {
+    if constexpr (damp::is_same_v<damp::remove_cvref_t<decltype(damp::as<T>(Res))>, damp::remove_cvref_t<decltype(Res)>>) {
+        return Res.status;
+    } else {
+        return damp::as<T>(Res).status;
+    }
+}
+
+/**
+ * @brief Whether the design @p Res a Law runs in @p T is still one there: a `constexpr` design that
+ *        succeeded in its own scalar and that `.as<T>()` refuses does not compile
+ */
+template<const auto& Res, typename T>
+[[nodiscard]] consteval bool converted_design_runs() {
+    if constexpr (Res.success) { // a failed one has its own message (constant_design_runs)
+        static_assert(converted_status<Res, T>() == design::DesignStatus::ok,
+                      "Law<kRes, T>: kRes succeeded in its own scalar, and kRes.as<T>() refuses it, DesignStatus::singular: in T an MPC's Hessian does not "
+                      "factor, or an MHE's window factor loses more than half of the digits. Deploy it in the design's scalar, Law<kRes, double>, or design "
+                      "a better conditioned one: an MPC with a larger .Rdu or a shorter horizon, an MHE with noise on every state.");
+    }
+    return true;
+}
+
+/**
+ * @brief Whether the Law of the design @p Res runs in @p T, for a runtime that keeps the design's data
+ *        in members (MPC, MHE): a `constexpr` design only when it succeeded, in its own scalar and in
+ *        @p T (one that did not does not compile, and the error names its status), one initialized at
+ *        start-up always (valid() reports it).
+ */
+template<const auto& Res, typename T>
 [[nodiscard]] consteval bool member_law_runs() {
     if constexpr (constant_design<Res>) {
-        return constant_design_runs<Res>();
+        return constant_design_runs<Res>() && converted_design_runs<Res, T>();
     } else {
         return true;
     }

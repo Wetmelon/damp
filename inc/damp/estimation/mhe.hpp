@@ -218,7 +218,7 @@ namespace design {
  * - `not_detectable`: the readings do not detect the disturbance model's d: the rank of
  *   `[A − I, B_d; C, C_d]` is below NX + ND.
  * - `singular`: P∞ or the window Hessian is not positive definite; on `.as<U>()`, a window factor that
- *   keeps less than half of U's digits on some pivot.
+ *   keeps less than half of U's digits on some pivot, and `Law<kRes, U>` then does not compile.
  * - `not_converged`: the DARE of the arrival filter does not converge. That filter is the one
  *   `design::kalman` designs, and its other refusals come through as they are.
  * - `not_at_rest`: the plant is a linearization whose point is not an equilibrium of its model
@@ -336,7 +336,7 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  *   plant's states (`MheShape::holds_input_delay()` is false). Their shift holds no noise of its own, so
  *   the window weights it by the inverse of its small δ (see Algorithm). The window factor's pivots
  *   fall to about √ε of the Hessian's diagonal, and such a design does not deploy in float:
- *   `.as<float>()` is `singular`. A
+ *   `.as<float>()` is `singular`, and `Law<kRes, float>` does not compile. A
  *   load on the plant itself, `CustomDisturbance{.Bd = plant.B}` or a PlantDisturbance, leaves the delay
  *   states out of the QP.
  * - `StateLimits`: indexes the plant's states only. The delay states are commands already sent or

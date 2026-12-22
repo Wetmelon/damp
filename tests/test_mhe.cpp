@@ -570,7 +570,8 @@ TEST_CASE("MHE in its design's own scalar keeps the design: as<double>() of a do
     );
     static_assert(art.success);
     CHECK(art.as<double>().success);
-    CHECK_FALSE(art.as<float>().success); // the float deployment is still refused
+    CHECK_FALSE(art.as<float>().success);                                                          // the float deployment is still refused
+    static_assert(damp::detail::converted_status<art, float>() == design::DesignStatus::singular); // so Law<art, float> does not compile (#559)
     Law<art, double> law;
     CHECK(law.valid());
     CHECK(MHE{art.as<double>()}.valid());
