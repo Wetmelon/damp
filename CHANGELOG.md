@@ -48,6 +48,8 @@ and [known limitations](docs/known_limitations.md)).
 - `set_gains(res)` installs a redesign on `PRController`, `LeadLagController`, `SMCController`, `STSMCController`, `ExtremumSeekingController`, and `RepetitiveController`, as on a PID: the limits and the memory stay, and a failed design, another sample period, or other harmonics is refused with nothing changed (#558).
 - `design::lead`, `lag`, `lead_lag`, `adrc`, `pr`, `smc`, and `stsmc` take an `OperatingPoint`, as `design::pid` does, and the first four a linearization as the plant: the law reads and returns absolute values, and `set_operating_point(op)` moves it (#475).
 - `design::Unset` names the type of a field left out, so an `IntegralAction` with only `.integral_max` can be named in full, `IntegralAction<design::Unset, double, 0, double>`, as a template on clang needs (#547).
+- `design::prefilter(filter, law)` puts a filter on a law's reference, outside the feedback loop, and deploys as one `Law`: a low-pass, a biquad, or an FIR filter ahead of any SISO law, or of an LQ law or an MPC with one reference. A filter whose gain at DC isn't 1 is refused, as it would scale the setpoint (#434).
+- `reset(x)` on `FirstOrderSection`, `Biquad`, `BiquadCascade`, `LowPass`, and `FirFilter` starts the filter at rest on x, such as a sensor's first reading, with no start-up transient (#434).
 
 ### Changed
 

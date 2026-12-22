@@ -363,11 +363,11 @@ public:
         return part<Output>().last_command();
     }
 
-    /** @brief What the output part's last tick did: a composite's, where every argument of its tick reaches that part (an operator that keeps one from it says it itself). */
+    /** @brief What the output part's last tick did, `refused` on a composite that is not valid(): a composite's, where every argument of its tick reaches that part (an operator that keeps one from it says it itself). */
     [[nodiscard]] constexpr auto last_status() const
         requires(kOutput && ReportsUpdateStatus<OutputPart>)
     {
-        return part<Output>().last_status();
+        return valid() ? part<Output>().last_status() : UpdateStatus::refused;
     }
 
     /** @brief [s] The output part's sample period: what its move limit, a rate, moves over. */
@@ -380,6 +380,12 @@ public:
 protected:
     /** @brief The operator's data: members, or constants of a `constexpr` design's Law. */
     [[nodiscard]] constexpr const typename Store::Set& data() const { return *k_.operator->(); }
+    /** @brief The operator's data, for a setter of its own (an operating point) to change: members alone. */
+    [[nodiscard]] constexpr typename Store::Set& data()
+        requires kHeld
+    {
+        return k_.set;
+    }
 
 private:
     friend struct Access; // the hooks Cascade and the composites read
@@ -427,9 +433,22 @@ private:
     [[no_unique_address]] Valid valid_{false}; ///< The composite's design succeeded; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 };
 
+/** @brief The references the law of the design @p R takes: an LQ law's or an MPC's kReferences, 1 for a SISO law's, and 0 for anything else. */
+template<typename R>
+inline constexpr size_t references_of = [] {
+    if constexpr (requires { R::kReferences; }) {
+        return R::kReferences;
+    } else if constexpr (requires { typename law_dense<design_type<R>, double>::type; }) {
+        return SisoController<typename law_dense<design_type<R>, double>::type, double> ? size_t{1} : size_t{0};
+    } else {
+        return size_t{0};
+    }
+}();
+
 } // namespace detail
 
 namespace design::detail {
+using ::damp::detail::references_of;
 using ::damp::detail::set_composite_status;
 } // namespace design::detail
 

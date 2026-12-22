@@ -20,6 +20,8 @@
 #include "damp/controllers/detail/placed_design.hpp"
 #include "damp/controllers/explicit_mpc.hpp"
 #include "damp/controllers/mpc.hpp"
+#include "damp/controllers/pid.hpp"
+#include "damp/controllers/prefilter.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/detail/siso_point.hpp"
 #include "damp/design/detail/target_design.hpp"
@@ -169,6 +171,26 @@ TEST_SUITE("Refusals") {
         CHECK(detail::offset_shares_fit<2, 2, 1, Tracked, IntegralFirst, DisturbanceSecond>);
         CHECK(!detail::offset_shares_fit<2, 2, 1, TrackedFirst, IntegralFirst, DisturbanceSecond>);
         CHECK(detail::offset_shares_fit<2, 2, 0>); // nothing held
+    }
+
+    TEST_CASE("a prefilter takes a filter of one signal, and a law with one reference") {
+        using Section = BiquadResult<double>;
+        using Pid = PIDResult<double>;
+        CHECK(detail::prefilter_takes_filter<Section>);
+        CHECK(detail::prefilter_takes_filter<FirstOrderSectionResult<float>>);
+        CHECK(detail::prefilter_takes_filter<SecondOrderSectionsResult<2, double>>);
+        CHECK(detail::prefilter_takes_filter<LowPassResult<3, double>>);
+        CHECK(detail::prefilter_takes_filter<FirResult<8, float>>);
+        CHECK(!detail::prefilter_takes_filter<Pid>);
+
+        CHECK(detail::prefilter_takes_law<Pid>);
+        CHECK(detail::prefilter_takes_law<PrefilterResult<double, Section, Pid>>);
+        CHECK(!detail::prefilter_takes_law<Section>);
+        const damp::StateSpace axes{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .C = Matrix{{1.0, 0.0}, {0.0, 1.0}}};
+        const LQRCost          cost{.Q = diag(1.0, 1.0), .R = diag(1.0, 1.0)};
+        CHECK(!detail::prefilter_takes_law<decltype(state_feedback(axes, 0.01, cost))>);                   // no reference
+        CHECK(!detail::prefilter_takes_law<decltype(state_feedback(axes, 0.01, cost, TrackedOutputs{}))>); // two
+        CHECK(detail::prefilter_takes_law<decltype(state_feedback(axes, 0.01, cost, TrackedOutputs{{0}}))>);
     }
 
     TEST_CASE("an InvariantSet needs NC = NP and no StateLimits, and an MPC takes no Handover") {

@@ -340,6 +340,10 @@ template<const auto& Res>
         static_assert(Res.success,
                       "Law<kRes, T>: kRes failed, DesignStatus::not_schedulable: the designs of the schedule differ in more than their gains (their Ts, "
                       "limits, operating point, or the outputs their integrators read); failed_point names the first that differs from point 0.");
+    } else if constexpr (Res.status == bad_filter) {
+        static_assert(Res.success,
+                      "Law<kRes, T>: kRes failed, DesignStatus::bad_filter: the filter of a composite law is not stable, or its gain at DC is not 1 ahead of a law "
+                      "(design::prefilter), where it would scale the setpoint. Scale the filter's numerator to a gain of 1 at DC.");
     } else {
         static_assert(Res.success, "Law<kRes, T>: kRes failed.");
     }

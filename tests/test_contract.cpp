@@ -50,6 +50,7 @@
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/pr.hpp"
+#include "damp/controllers/prefilter.hpp"
 #include "damp/controllers/repetitive.hpp"
 #include "damp/controllers/scheduled.hpp"
 #include "damp/controllers/smc.hpp"
@@ -81,6 +82,8 @@
 #include "damp/estimation/update_status.hpp"
 #include "damp/filters/delay.hpp"
 #include "damp/filters/differentiator.hpp"
+#include "damp/filters/iir_design.hpp"
+#include "damp/filters/lowpass.hpp"
 #include "damp/filters/pll.hpp"
 #include "damp/filters/sogi.hpp"
 #include "damp/kinematics/serial_arm_pose.hpp"
@@ -243,8 +246,10 @@ inline constexpr auto kAdrc1 = design::adrc<1>({.wc = 10.0, .wo = 50.0, .b0 = 2.
 inline constexpr auto kAdrcSlewed = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}});
 inline constexpr auto kEsc = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = 2.0 * kPi * 8.0}, 1e-3);
 inline constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, design::InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
-inline constexpr auto kChain = test::chain(kPiLoop, kPidRaw, 0.5);                                              // a composite (#430) of two PIDs
-inline constexpr auto kChainNested = test::chain(kLeadLag, test::chain(detail::NoPart{}, kPiSlewed, 2.0), 0.5); // and of one within another, its outer part left out
+inline constexpr auto kChain = test::chain(kPiLoop, kPidRaw, 0.5);                                                  // a composite (#430) of two PIDs
+inline constexpr auto kChainNested = test::chain(kLeadLag, test::chain(detail::NoPart{}, kPiSlewed, 2.0), 0.5);     // and of one within another, its outer part left out
+inline constexpr auto kPrefiltered = design::prefilter(design::lowpass_2nd({.cutoff = 5.0}, 0.01), kPiSlewed);      // design::prefilter (#434)
+inline constexpr auto kPrefilteredPoint = design::prefilter(design::lowpass_1st({.cutoff = 5.0}, 0.01), kPidPoint); // on a law about a point
 
 /** @brief A law whose gains set_gains changes at run time: it takes back the gains it reports. */
 template<typename L>
@@ -286,6 +291,8 @@ static_assert(!Retunable<primary_t<Law<kSmith, float>>>); // the primary's gains
 
 static_assert(ram_ordered<kChain> && all_on_contract<kChain>); // a composite is a law as any
 static_assert(ram_ordered<kChainNested> && all_on_contract<kChainNested> && HoldsMoveLimit<Law<kChainNested, float>::Tunable, float>);
+static_assert(ram_ordered<kPrefiltered> && all_on_contract<kPrefiltered> && HoldsMoveLimit<Law<kPrefiltered, float>::Tunable, float>);
+static_assert(ram_ordered<kPrefilteredPoint> && all_on_contract<kPrefilteredPoint>);
 
 // The structure is the design's: a PI's Law and a Smith predictor's with a PI primary hold no derivative,
 // and a PID's Law no gain its design leaves out (T_f = 0, b and c at 1 or 0, T_t = 0).
@@ -889,6 +896,8 @@ TEST_SUITE("Runtime contract") {
         check_refuses_on_every_store<kSmc, T>();
         check_refuses_on_every_store<kStsmc, T>();
         check_refuses_on_every_store<kSmith, T>();
+        check_refuses_on_every_store<kPrefiltered, T>();
+        check_refuses_on_every_store<kPrefilteredPoint, T>();
         check_refuses<T>(PController<T>{design::pid(design::Parallel{.Kp = 2.0}, 0.01)});
         using Loop = Law<kPiLoop, T>;
         check_refuses<T>(SwitchedController<Loop, Loop, Loop, T>{});

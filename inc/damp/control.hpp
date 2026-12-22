@@ -110,6 +110,7 @@
 #include "damp/controllers/mpc_shape.hpp"              // IWYU pragma: export
 #include "damp/controllers/pid.hpp"                    // IWYU pragma: export
 #include "damp/controllers/pr.hpp"                     // IWYU pragma: export
+#include "damp/controllers/prefilter.hpp"              // IWYU pragma: export
 #include "damp/controllers/repetitive.hpp"             // IWYU pragma: export
 #include "damp/controllers/scheduled.hpp"              // IWYU pragma: export
 #include "damp/controllers/smc.hpp"                    // IWYU pragma: export

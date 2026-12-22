@@ -48,6 +48,7 @@ One table per topic, in the order of the site's sidebar. The page of each design
 | Goal | Use | Example |
 | --- | --- | --- |
 | Tune and run a PID loop (PID tuning, proportional-integral-derivative) from a step test, a relay test, or a model | `design::pid` → `PIDController`. The rule is `SIMC` or `AMIGO` on an `FOPDT`, `LoopShape` on an `Ultimate`, and `LoopShape`, `PolePlacement`, or `Poles` on a plant | [`pid/`](../examples/control/pid/) |
+| Smooth the setpoint ahead of a law (a prefilter, a setpoint filter, a reference filter, less overshoot on a step) | `design::prefilter(filter, law)` → `Law<kLoop, float>` | [`test_prefilter.cpp`](../tests/test_prefilter.cpp) |
 | Weight the setpoint in a PID: two degrees of freedom (2DOF), setpoint weighting, no derivative kick | `design::SetpointWeights` on `design::pid` | [`test_pid_design.cpp`](../tests/test_pid_design.cpp) |
 | Keep a PID's integral from winding up behind a clamp (integral windup, anti-windup, back calculation) | `design::ActuatorLimits` alone, or with `design::AntiWindup` to unwind by back-calculation | [`test_topic_classical_siso.cpp`](../tests/test_topic_classical_siso.cpp) |
 | Account for a filter on the reading in a PID's tuning (a low-pass ahead of the loop, its phase lag, an anti-alias RC) | `design::MeasurementFilter` on `design::pid` | [`test_measurement_filter.cpp`](../tests/test_measurement_filter.cpp) |

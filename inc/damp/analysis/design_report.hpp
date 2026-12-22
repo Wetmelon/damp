@@ -365,6 +365,7 @@ template<typename R, typename P, typename... Opts>
         case design::DesignStatus::non_finite_model: return "non_finite_model";
         case design::DesignStatus::margins_not_met: return "margins_not_met";
         case design::DesignStatus::not_schedulable: return "not_schedulable";
+        case design::DesignStatus::bad_filter: return "bad_filter";
     }
     return "unknown";
 }
