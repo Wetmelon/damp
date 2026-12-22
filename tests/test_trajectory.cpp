@@ -1774,4 +1774,42 @@ TEST_SUITE("trajectory") {
         TrajectoryBank<2, Trajectory<design::TrapezoidalResult<double>>> bank(axes);
         CHECK_FALSE(bank.valid());
     }
+
+    TEST_CASE_TEMPLATE("S-curve: a move planned again from a point on its way takes the time that was left (#568)", T, float, double) {
+        // What is left of a least-time move is one too, so this needs no search to compare with. At a target that
+        // moves, rounding may put the point just past the last chance to meet it, and the axis comes round again:
+        // there it is never sooner, and at a target at rest neither sooner nor later.
+        uint64_t   seed = 0x568ull;
+        const auto rnd = [&seed](double lo, double hi) {
+            seed = (seed * 6364136223846793005ull) + 1442695040888963407ull;
+            return lo + ((hi - lo) * (static_cast<double>(seed >> 11) / static_cast<double>(1ull << 53)));
+        };
+        const double tol = damp::is_same_v<T, float> ? 0.03 : 1e-4;
+        for (int i = 0; i < 500; ++i) {
+            CAPTURE(i);
+            const TrajectoryLimits<double> lim{rnd(0.5, 5.0), rnd(0.5, 10.0), rnd(0.5, 10.0), rnd(2.0, 200.0)};
+            const auto                     state = [&](double position) { // one the axis can both reach and leave
+                const double v = rnd(-lim.max_velocity, lim.max_velocity);
+                const double most = 0.98 * std::min({lim.max_acceleration, lim.max_deceleration, std::sqrt(2.0 * lim.max_jerk * (lim.max_velocity - std::abs(v)))});
+                return TrajectoryBoundary<T>{.position = T(position), .velocity = T(v), .acceleration = T(rnd(-most, most))};
+            };
+            const bool                  at_rest = i % 2 == 0;
+            const double                h = rnd(-10.0, 10.0);
+            const TrajectoryBoundary<T> target = at_rest ? TrajectoryBoundary<T>{.position = T(h)} : state(h);
+            const auto                  limits = lim.template as<T>();
+            const auto                  move = design::scurve(state(0.0), target, limits);
+            REQUIRE(move.success);
+            for (const double part : {0.13, 0.37, 0.61, 0.86}) {
+                CAPTURE(part);
+                const T    t = T(part) * move.duration;
+                const auto now = move.eval(t);
+                const auto rest = design::scurve({.position = now.position, .velocity = now.velocity, .acceleration = now.acceleration}, target, limits);
+                REQUIRE(rest.success);
+                CHECK(t + rest.duration >= move.duration * T(1.0 - tol));
+                if (at_rest) {
+                    CHECK(t + rest.duration <= move.duration * T(1.0 + tol));
+                }
+            }
+        }
+    }
 }
