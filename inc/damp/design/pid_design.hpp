@@ -745,12 +745,17 @@ template<typename T>
     return (damp::finite_non_negative(L) && damp::finite_positive(Ts)) ? L + (Ts / T{2}) : L;
 }
 
+/** @brief The closed-loop time constant of @p rule: its τc, or the dead time @p L where it is left out. */
+template<typename T, typename U>
+[[nodiscard]] constexpr T simc_time_constant(const SIMC<U>& rule, T L) {
+    return end_left_out(rule.tau_c, -damp::numeric_limits<U>::max()) ? L : static_cast<T>(rule.tau_c);
+}
+
 /** @brief SIMC on an FOPDT: τc left out is the dead time the rule tunes on, the hold's half period in it. */
 template<typename T, typename U>
 [[nodiscard]] constexpr PIDTuning<T> tune(const FOPDT<T>& m, const SIMC<U>& rule, T Ts, const PIDOptions<T>& /*o*/) {
     const T L = held_dead_time<T>(m.L, Ts);
-    const T tau_c = end_left_out(rule.tau_c, -damp::numeric_limits<U>::max()) ? L : static_cast<T>(rule.tau_c);
-    return simc_gains(m.K, L, m.tau, tau_c, rule.mode);
+    return simc_gains(m.K, L, m.tau, simc_time_constant(rule, L), rule.mode);
 }
 
 /** @brief AMIGO on an FOPDT. */

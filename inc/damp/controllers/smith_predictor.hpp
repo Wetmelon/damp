@@ -305,7 +305,9 @@ constexpr SmithPredictorResult<T, N, part_if(option_count<kind::OperatingPoint, 
     } else if constexpr (detail::is_pid_gain_form<Primary>) {
         return detail::smith_result<N>(design::pid(primary, Ts, opts...), model, seconds, Ts);
     } else {
-        return detail::smith_result<N>(design::pid(FOPDT<T>{.K = model.K, .L = T{0}, .tau = model.tau}, Ts, primary, opts...), model, seconds, Ts);
+        SIMC<T> rule{.mode = primary.mode};
+        rule.tau_c = simc_time_constant(primary, held_dead_time(seconds, Ts)); // left out, as design::pid on the plant with its delay would take it
+        return detail::smith_result<N>(design::pid(FOPDT<T>{.K = model.K, .L = T{0}, .tau = model.tau}, Ts, rule, opts...), model, seconds, Ts);
     }
 }
 
@@ -332,10 +334,9 @@ constexpr SmithPredictorResult<T, N, part_if(option_count<kind::OperatingPoint, 
  * `FOPDT{.K, .tau}` and `InputDelay<N>{L}`, with @f$N \ge L / T_s@f$.
  *
  * The primary is `design::pid` on the delay-free model at `Ts`: the rule `SIMC`, or the gains you
- * have, `Parallel` or `Standard`. Each takes the PID's options after it. The dead time that `SIMC` tunes on
- * here is the hold's half period, Ts/2, as the predictor takes the delay θ out of the loop. So give it a
- * `.tau_c`: θ is a good first value. Left out, it is Ts/2, the fastest loop the period allows, which a
- * delay a few percent longer than its model can make unstable. Anything else in the
+ * have, `Parallel` or `Standard`. Each takes the PID's options after it. `SIMC`'s `.tau_c` left out is the
+ * plant's dead time, θ and the hold's half period, Ts/2, as on `design::pid`. A smaller one is faster, as the
+ * predictor takes θ out of the loop, and tolerates less error in the modeled delay. Anything else in the
  * primary's place does not compile: `AMIGO`, which needs a dead time `L > 0`, another rule, or an
  * option given without a primary. The message says what the place takes.
  *

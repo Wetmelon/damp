@@ -210,10 +210,17 @@ TEST_SUITE("Smith Predictor") {
         constexpr auto by_default = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<20>{L});
         CHECK(by_default.pid.gains.Kp == doctest::Approx(tau / (K * (tau + (0.5 * Ts)))));
 
-        // SIMC with τ_c left out: the dead time left in the primary's loop, the hold's half period, and none of the delay.
-        constexpr auto fastest = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<20>{L}, design::SIMC{});
-        constexpr auto half = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<20>{L}, design::SIMC{.tau_c = 0.5 * Ts});
-        static_assert(fastest.success && fastest.pid.gains.Kp == half.pid.gains.Kp && fastest.pid.gains.Ki == half.pid.gains.Ki);
+        // SIMC with τ_c left out: the plant's dead time, the delay and the hold's half period, as design::pid takes it.
+        constexpr auto left_out = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<20>{L}, design::SIMC{});
+        constexpr auto given = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<20>{L}, design::SIMC{.tau_c = L + (0.5 * Ts)});
+        static_assert(left_out.success && left_out.pid.gains.Kp == given.pid.gains.Kp && left_out.pid.gains.Ki == given.pid.gains.Ki);
+
+        // It holds with a real delay half again the modeled one; the fastest loop the period allows does not at a tenth more.
+        const auto with_margin = [&](design::SIMC<double> rule, double extra) {
+            return design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<20>{L}, rule, design::Require{.delay_margin = extra});
+        };
+        CHECK(with_margin(design::SIMC{}, 0.5 * L).success);
+        CHECK(with_margin(design::SIMC{.tau_c = 0.5 * Ts}, 0.1 * L).status == design::DesignStatus::margins_not_met);
     }
 
     TEST_CASE("the design refuses a non-physical plant, a dead time in the model, and a delay past N·Ts") {
