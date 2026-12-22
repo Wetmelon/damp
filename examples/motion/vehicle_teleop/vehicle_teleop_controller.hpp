@@ -30,7 +30,7 @@ inline constexpr trajectory::TrajectoryLimits<float> kTravel{.max_velocity = 1.0
 inline constexpr trajectory::TrajectoryLimits<float> kYaw{.max_velocity = 1.0F, .max_acceleration = 4.0F, .max_deceleration = 4.0F, .max_jerk = 60.0F};
 
 // The axis closes on its stick at 8 rad/s, and stops at 0.8 full speeds a second at least
-inline constexpr trajectory::AxisGains<float> kGains{.wc = 8.0F, .min_deceleration = 0.8F};
+inline constexpr trajectory::AxisGains<float> kGains{.bandwidth = 8.0F, .min_deceleration = 0.8F};
 
 /** @brief A stick reading in [-1, 1] as a velocity: 8 % of dead zone at the center, then a soft curve; one that is not finite is centered. */
 [[nodiscard]] constexpr float shape_stick(float stick) {

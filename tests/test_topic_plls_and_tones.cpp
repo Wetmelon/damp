@@ -23,7 +23,7 @@ constexpr double kTs = 1e-4; // [s]
 // the grid's harmonics. The frequency is held in 45 to 55 Hz.
 constexpr double kWn = 2.0 * damp::numbers::pi_v<double> * 10.0; // [rad/s]
 constexpr auto   kPll = design::pll(
-    {.frequency = 50.0, .natural_frequency = kWn, .damping = 0.707}, kTs,
+    {.frequency = 50.0, .omega_n = kWn, .damping = 0.707}, kTs,
     design::FrequencyLimits{.lower = 45.0, .upper = 55.0}
 );
 

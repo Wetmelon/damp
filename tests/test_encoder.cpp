@@ -27,10 +27,10 @@ using namespace damp;
 
 namespace {
 
-/** A tracker of natural frequency @p bw [rad/s] certified at a reading every @p Ts, from @p x0 [counts, counts/s]. */
+/** A tracker of bandwidth @p bw [rad/s] certified at a reading every @p Ts, from @p x0 [counts, counts/s]. */
 template<typename T>
 EncoderTracker<T> tracker_at(T bw, T Ts = static_cast<T>(1e-4), ColVec<2, T> x0 = {}) {
-    return EncoderTracker<T>{design::encoder_tracker<T>({.natural_frequency = bw}, Ts, design::InitialEstimate<2, T>{{x0(0), x0(1)}})};
+    return EncoderTracker<T>{design::encoder_tracker<T>({.bandwidth = bw}, Ts, design::InitialEstimate<2, T>{{x0(0), x0(1)}})};
 }
 
 } // namespace
@@ -168,30 +168,30 @@ TEST_SUITE("EncoderTracker") {
         const ColVec x0{0.25, 12.5}; // [counts, counts/s]
         auto         obs = tracker_at(2000.0, 1e-4, x0);
         CHECK(obs.position().value() == doctest::Approx(0.25));
-        CHECK(obs.omega() == doctest::Approx(12.5));
+        CHECK(obs.speed() == doctest::Approx(12.5));
 
         // Default x0 leaves omega at 0
         auto zeroed = tracker_at(1000.0);
-        CHECK(zeroed.omega() == doctest::Approx(0.0));
+        CHECK(zeroed.speed() == doctest::Approx(0.0));
 
         // The design's InitialEstimate and reset() agree
-        EncoderTracker<double> from_cfg{design::encoder_tracker({.natural_frequency = 1500.0}, 1e-4, design::InitialEstimate{{-0.1, -3.0}})};
+        EncoderTracker<double> from_cfg{design::encoder_tracker({.bandwidth = 1500.0}, 1e-4, design::InitialEstimate{{-0.1, -3.0}})};
         CHECK(from_cfg.position().value() == doctest::Approx(-0.1));
-        CHECK(from_cfg.omega() == doctest::Approx(-3.0));
+        CHECK(from_cfg.speed() == doctest::Approx(-3.0));
 
         zeroed.reset(x0);
         CHECK(zeroed.position().value() == doctest::Approx(0.25));
-        CHECK(zeroed.omega() == doctest::Approx(12.5));
+        CHECK(zeroed.speed() == doctest::Approx(12.5));
     }
 
     TEST_CASE_TEMPLATE("reset() returns to the design's InitialEstimate, on members and on Law, and set_gains(res) installs another's", T, float, double) {
-        static constexpr auto kStart = design::encoder_tracker<T>({.natural_frequency = T{1000}}, T{1} / T{8192}, design::InitialEstimate<2, T>{{T{-2}, T{40}}});
-        static constexpr auto kZero = design::encoder_tracker<T>({.natural_frequency = T{1000}}, T{1} / T{8192});
+        static constexpr auto kStart = design::encoder_tracker<T>({.bandwidth = T{1000}}, T{1} / T{8192}, design::InitialEstimate<2, T>{{T{-2}, T{40}}});
+        static constexpr auto kZero = design::encoder_tracker<T>({.bandwidth = T{1000}}, T{1} / T{8192});
         const auto            run_and_reset = [](auto tracker) {
             tracker.predict(T{1} / T{64});
             tracker.update(SplitReal<T>{T{7}}, T{1} / T{64});
             tracker.reset();
-            return ColVec{tracker.position().value(), tracker.omega()};
+            return ColVec{tracker.position().value(), tracker.speed()};
         };
         CHECK(run_and_reset(EncoderTracker<T>{kStart}) == ColVec{T{-2}, T{40}});
         CHECK(run_and_reset(Law<kStart, T>{}) == ColVec{T{-2}, T{40}});
@@ -200,19 +200,19 @@ TEST_SUITE("EncoderTracker") {
         static_assert(sizeof(Law<kStart, T>) == sizeof(Law<kZero, T>));       // a constant of the type
 
         EncoderTracker<T> retuned{kZero};
-        REQUIRE(retuned.set_gains({.natural_frequency = T{500}})); // the spec keeps the state reset() returns to
+        REQUIRE(retuned.set_gains({.bandwidth = T{500}})); // the spec keeps the state reset() returns to
         retuned.reset();
-        CHECK(retuned.omega() == T{0});
+        CHECK(retuned.speed() == T{0});
         REQUIRE(retuned.set_gains(kStart)); // a design installs its own
         retuned.reset();
-        CHECK(retuned.omega() == T{40});
+        CHECK(retuned.speed() == T{40});
     }
 
     TEST_CASE("predict advances the position with seeded omega") {
         auto obs = tracker_at(2000.0, 1e-4, ColVec{0.0, 10.0}); // 10 counts/s
         obs.predict(0.01);                                      // 0.1 counts
         CHECK(obs.position().value() == doctest::Approx(0.1));
-        CHECK(obs.omega() == doctest::Approx(10.0));
+        CHECK(obs.speed() == doctest::Approx(10.0));
     }
 
     TEST_CASE("update tracks constant speed") {
@@ -227,7 +227,7 @@ TEST_SUITE("EncoderTracker") {
             obs.predict(dt);
             obs.update(SplitReal<double>(true_pos), dt);
         }
-        CHECK(obs.omega() == doctest::Approx(omega).epsilon(0.05));
+        CHECK(obs.speed() == doctest::Approx(omega).epsilon(0.05));
         CHECK(obs.position().value() == doctest::Approx(true_pos).epsilon(0.02));
     }
     TEST_CASE("position is the reading exactly; only speed is smoothed") {
@@ -243,13 +243,13 @@ TEST_SUITE("EncoderTracker") {
             mismatches += (obs.position() == reading) ? 0 : 1;
         }
         CHECK(mismatches == 0);
-        CHECK(obs.omega() < 2.0); // still converging — and the position never waited for it
+        CHECK(obs.speed() < 2.0); // still converging — and the position never waited for it
     }
 
     TEST_CASE("extrapolates the last reading by ω between readings") {
         auto obs = tracker_at(2000.0, 1e-4, ColVec{0.0, 10.0});
         obs.update(SplitReal<double>(0.25), 1e-4);
-        const double w = obs.omega();
+        const double w = obs.speed();
         for (int k = 0; k < 4; ++k) { // a 40 kHz current loop between 10 kHz readings
             obs.predict(2.5e-5);
         }
@@ -271,7 +271,7 @@ TEST_SUITE("EncoderTracker") {
             obs.update(SplitReal<double>(counts), dt);
             if (k > 5000) { // settled
                 worst_diff = std::max(worst_diff, std::abs(((turns - prev) / dt) - speed));
-                worst_obs = std::max(worst_obs, std::abs((obs.omega() / cpr) - speed));
+                worst_obs = std::max(worst_obs, std::abs((obs.speed() / cpr) - speed));
             }
             prev = turns;
         }
@@ -286,8 +286,8 @@ TEST_SUITE("EncoderTracker") {
         const double            dt = 1e-4;
         const double            speed = 100.0; // counts/s
         const ColVec<2, double> x0{0.0, speed};
-        EncoderTracker<double>  raw{design::encoder_tracker({.natural_frequency = 50.0}, dt, design::InitialEstimate{{x0(0), x0(1)}})};
-        EncoderTracker<double>  interp{design::encoder_tracker({.natural_frequency = 50.0}, dt, design::InitialEstimate{{x0(0), x0(1)}}, design::InterpolatePosition{})};
+        EncoderTracker<double>  raw{design::encoder_tracker({.bandwidth = 50.0}, dt, design::InitialEstimate{{x0(0), x0(1)}})};
+        EncoderTracker<double>  interp{design::encoder_tracker({.bandwidth = 50.0}, dt, design::InitialEstimate{{x0(0), x0(1)}}, design::InterpolatePosition{})};
         double                  worst_interp = 0.0;
         double                  worst_step = 0.0;
         double                  prev_interp = 0.0;
@@ -332,7 +332,7 @@ TEST_SUITE("EncoderTracker") {
             if (k < 10000) {
                 continue; // settle
             }
-            const double err = static_cast<double>(obs.omega()) - (rps * static_cast<double>(cpr)); // [counts/s]
+            const double err = static_cast<double>(obs.speed()) - (rps * static_cast<double>(cpr)); // [counts/s]
             const double phase = std::abs(static_cast<double>(AxisPosition<float>{obs.position(), cpr}.phase()));
             if (phase < 0.125) {
                 sq_near_zero += err * err;
@@ -374,7 +374,7 @@ TEST_SUITE("EncoderTracker") {
     }
 
     TEST_CASE_TEMPLATE("design::encoder_tracker places its double pole at −ω_n with a reading every Ts, at any ω_n", T, float, double) {
-        const auto res = design::encoder_tracker<T>({.natural_frequency = T{1000}}, static_cast<T>(1e-4), design::InitialEstimate<2, T>{{static_cast<T>(0.25), T{3}}});
+        const auto res = design::encoder_tracker<T>({.bandwidth = T{1000}}, static_cast<T>(1e-4), design::InitialEstimate<2, T>{{static_cast<T>(0.25), T{3}}});
         REQUIRE(res.success);
         CHECK(static_cast<double>(res.kp) == doctest::Approx((1.0 - std::exp(-0.2)) / 1e-4).epsilon(1e-6)); // 2ω_n and ω_n² as Ts → 0
         CHECK(static_cast<double>(res.ki) == doctest::Approx(std::pow((1.0 - std::exp(-0.1)) / 1e-4, 2)).epsilon(1e-6));
@@ -382,15 +382,15 @@ TEST_SUITE("EncoderTracker") {
         CHECK_FALSE(res.interpolate_position);
         const auto rf = damp::as<float>(res);
         CHECK(rf.x0(1) == doctest::Approx(3.0F));
-        CHECK(design::encoder_tracker<T>({.natural_frequency = T{0}}, static_cast<T>(1e-4)).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::encoder_tracker<T>({.natural_frequency = T{100}}, T{0}).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::encoder_tracker<T>({.bandwidth = T{0}}, static_cast<T>(1e-4)).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::encoder_tracker<T>({.bandwidth = T{100}}, T{0}).status == design::DesignStatus::invalid_sample_time);
     }
 
     TEST_CASE("the loop decays as e^(−ω_n t) with a reading every Ts, past the 0.83 where the continuous gains diverge") {
         const double Ts = 1e-3;
         for (const double x : {0.1, 0.5, 0.86, 2.0}) {
             CAPTURE(x);
-            const auto res = design::encoder_tracker({.natural_frequency = x / Ts}, Ts);
+            const auto res = design::encoder_tracker({.bandwidth = x / Ts}, Ts);
             REQUIRE(res.success);
             double ep = 1.0;
             double ew = 0.0;
@@ -406,22 +406,22 @@ TEST_SUITE("EncoderTracker") {
         }
     }
 
-    TEST_CASE("gains() and set_gains() retune the natural frequency, the state kept; update refuses a bad reading") {
+    TEST_CASE("gains() and set_gains() retune the bandwidth, the state kept; update refuses a bad reading") {
         auto obs = tracker_at(1000.0, 1e-4, ColVec{0.0, 5.0});
         CHECK(obs.valid());
-        CHECK(obs.gains().natural_frequency == 1000.0);
-        REQUIRE(obs.set_gains({.natural_frequency = 500.0}));
-        CHECK(obs.gains().natural_frequency == 500.0);
-        CHECK(obs.omega() == 5.0);
-        CHECK_FALSE(obs.set_gains({.natural_frequency = -1.0}));
-        CHECK(obs.gains().natural_frequency == 500.0);
+        CHECK(obs.gains().bandwidth == 1000.0);
+        REQUIRE(obs.set_gains({.bandwidth = 500.0}));
+        CHECK(obs.gains().bandwidth == 500.0);
+        CHECK(obs.speed() == 5.0);
+        CHECK_FALSE(obs.set_gains({.bandwidth = -1.0}));
+        CHECK(obs.gains().bandwidth == 500.0);
 
         obs.update(SplitReal<double>(0.1), 1e-4);
         REQUIRE(obs.last_status() == UpdateStatus::ok);
-        const double w = obs.omega();
+        const double w = obs.speed();
         obs.update(SplitReal<double>(0.2), -1e-4);
         CHECK(obs.last_status() == UpdateStatus::refused);
-        CHECK(obs.omega() == w);
+        CHECK(obs.speed() == w);
 
         EncoderTracker<double> none{};
         CHECK_FALSE(none.valid());

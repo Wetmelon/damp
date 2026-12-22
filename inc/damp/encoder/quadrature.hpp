@@ -31,7 +31,7 @@
  * @code
  * // A 2000-line encoder on a 16-bit hardware timer, 8000 counts a turn, read every tick
  * constexpr double                kTs = 1e-4; // [s]
- * static constinit EncoderTracker tracker{design::encoder_tracker({.natural_frequency = 500.0}, kTs).as<float>()};
+ * static constinit EncoderTracker tracker{design::encoder_tracker({.bandwidth = 500.0}, kTs).as<float>()};
  * uint16_t                        last_count = 0;
  * int64_t                         counts = 0;
  *
@@ -40,7 +40,7 @@
  *     last_count = timer_count;
  *     tracker.predict(static_cast<float>(kTs));
  *     tracker.update(SplitReal<float>{counts, 0.0f}, static_cast<float>(kTs));
- *     return tracker.omega() * 60.0f / 8000.0f; // counts/s → rpm
+ *     return tracker.speed() * 60.0f / 8000.0f; // counts/s → rpm
  * }
  * @endcode
  *

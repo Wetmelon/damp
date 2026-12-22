@@ -77,7 +77,7 @@ constexpr auto kShaper = design::input_shaper({.frequency = 5.0, .damping_ratio 
 
 static constinit CamFollower         follower{kCam.as<float>()};
 static constinit Law<kShaper, float> shaper;
-static constinit JerkLimitedAxis     axis{kLimits.as<float>(), 0.01F, {.wc = 5.0F}};
+static constinit JerkLimitedAxis     axis{kLimits.as<float>(), 0.01F, {.bandwidth = 5.0F}};
 
 constexpr auto path = LinearPath<float>{{0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F}};
 constexpr auto ik = [](const Vec3<float>& p) { return JointSolution<1, float>{.values = {p[0]}, .status = SolutionStatus::ok}; };

@@ -266,9 +266,9 @@ TEST_SUITE("NaN guards") {
         filter.update(ColVec{1.0f});
         CHECK(filter.state()[0] == 0.0f);
 
-        auto tracker = design::encoder_tracker({.natural_frequency = 100.0}, 1e-4);
+        auto tracker = design::encoder_tracker({.bandwidth = 100.0}, 1e-4);
         REQUIRE(EncoderTracker<float>{tracker.as<float>()}.valid());
-        tracker.gains.natural_frequency = big;
+        tracker.gains.bandwidth = big;
         CHECK_FALSE(EncoderTracker<float>{tracker}.valid());
         CHECK_FALSE(MadgwickFilter<float>{design::madgwick({.beta = big})}.valid());
         CHECK_FALSE(MahonyFilter<float>{design::mahony({.Kp = big, .Ki = 0.0})}.valid());
@@ -340,7 +340,7 @@ TEST_SUITE("NaN guards") {
         //! Each refusal follows a good sample, so a path that leaves the status as it was fails.
         const T                  ts{static_cast<T>(1e-4)};
         const T                  two_pi = T{2} * numbers::pi_v<T>;
-        const design::PLLSpec<T> loop{.frequency = T{50}, .natural_frequency = T{100}, .damping = static_cast<T>(0.707)};
+        const design::PLLSpec<T> loop{.frequency = T{50}, .omega_n = T{100}, .damping = static_cast<T>(0.707)};
         const auto               wave = [&](int k, T shift) { return damp::cos((two_pi * T{50} * static_cast<T>(k) * ts) + shift); };
         const auto               refuses = [&](auto& pll, const auto& good, const auto& bad) {
             static_cast<void>(pll.step(good));
@@ -1094,11 +1094,11 @@ TEST_SUITE("NaN guards") {
             CHECK(design::innovation_dob<T>({.bandwidth = T{50}}, Ts, design::InnovationDeadband<T>{.threshold = bad}).status == DesignStatus::invalid_parameter);
             CHECK(design::innovation_dob<T>({.bandwidth = T{50}}, Ts, design::DisturbanceLimits<1, T>{.lower = {bad}, .upper = {T{1}}}).status == DesignStatus::invalid_parameter);
             const StateSpace<1, 1, 1, T> plant{.A = Matrix<1, 1, T>{{T{-10}}}, .B = Matrix<1, 1, T>{{T{10}}}, .C = Matrix<1, 1, T>{{T{1}}}};
-            REQUIRE(design::dob(plant, Ts, design::DOBSpec{.q_bandwidth = T{100}}).success);
-            CHECK(design::dob(plant, Ts, design::DOBSpec{.q_bandwidth = bad}).status == DesignStatus::invalid_parameter);
+            REQUIRE(design::dob(plant, Ts, design::DOBSpec{.bandwidth = T{100}}).success);
+            CHECK(design::dob(plant, Ts, design::DOBSpec{.bandwidth = bad}).status == DesignStatus::invalid_parameter);
             auto broken = plant;
             broken.A(0, 0) = bad;
-            CHECK(design::dob(broken, Ts, design::DOBSpec{.q_bandwidth = T{100}}).status == DesignStatus::non_finite_model);
+            CHECK(design::dob(broken, Ts, design::DOBSpec{.bandwidth = T{100}}).status == DesignStatus::non_finite_model);
             const damp::array<T, 2> Bn{T{1}, static_cast<T>(0.5)};
             const damp::array<T, 2> An{T{1}, static_cast<T>(-0.9)};
             const damp::array<T, 1> Qn{static_cast<T>(0.1)};
@@ -1342,27 +1342,27 @@ TEST_SUITE("NaN guards") {
     TEST_CASE_TEMPLATE("the encoder tracker, the error-state filter and the quadrature generators refuse a period that is not finite or is negative, and take 0 (#494)", T, float, double) {
         const T Ts = static_cast<T>(1e-3);
         for (const T bad : {-Ts, runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>()}) {
-            EncoderTracker<T> tracker{design::encoder_tracker({.natural_frequency = 100.0}, 1e-3)};
+            EncoderTracker<T> tracker{design::encoder_tracker({.bandwidth = 100.0}, 1e-3)};
             for (int k = 0; k < 200; ++k) {
                 tracker.predict(Ts);
                 tracker.update(SplitReal<T>{static_cast<T>(2 * k)}, Ts);
             }
             REQUIRE(tracker.last_status() == UpdateStatus::ok);
-            const T w = tracker.omega();
+            const T w = tracker.speed();
             const T position = tracker.position().value();
             tracker.predict(bad); // a NaN used to stay in the estimate, the next update reporting ok
             CHECK(tracker.last_status() == UpdateStatus::refused);
             CHECK(bits_of(tracker.position().value()) == bits_of(position));
             tracker.update(SplitReal<T>{T{400}}, bad);
             CHECK(tracker.last_status() == UpdateStatus::refused);
-            CHECK(bits_of(tracker.omega()) == bits_of(w));
+            CHECK(bits_of(tracker.speed()) == bits_of(w));
             tracker.update(SplitReal<T>{T{400}}, T{0}); // the reading is the position; over no time it corrects nothing
             CHECK(tracker.last_status() == UpdateStatus::ok);
             CHECK(tracker.position().value() == T{400});
-            CHECK(bits_of(tracker.omega()) == bits_of(w));
+            CHECK(bits_of(tracker.speed()) == bits_of(w));
             tracker.predict(Ts);
             tracker.update(SplitReal<T>{T{402}}, Ts);
-            CHECK(damp::isfinite(tracker.omega()));
+            CHECK(damp::isfinite(tracker.speed()));
 
             ErrorStateKalmanFilter<2, T> eskf{{}};
             const auto                   doubling = [](T) { return Matrix<2, 2, T>::identity() * T{2}; };
@@ -1631,8 +1631,8 @@ TEST_SUITE("NaN guards") {
             CHECK_FALSE(SmithPredictor<8, T>(PIController<T>{smith.pid}, by_hand).valid());
 
             CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, static_cast<T>(0.01), design::OperatingPoint{.x = {}, .u = {}, .y = {bad}}).success);
-            CHECK_FALSE(design::encoder_tracker<T>({.natural_frequency = bad}, ts).success);
-            CHECK_FALSE(design::encoder_tracker<T>({.natural_frequency = T{10}}, ts, design::InitialEstimate<2, T>{{bad, T{0}}}).success);
+            CHECK_FALSE(design::encoder_tracker<T>({.bandwidth = bad}, ts).success);
+            CHECK_FALSE(design::encoder_tracker<T>({.bandwidth = T{10}}, ts, design::InitialEstimate<2, T>{{bad, T{0}}}).success);
 
             CHECK(design::rls<1>({.memory = T{1}}, ts, design::ParameterLimits<1, T>{.lower = {T{0}}, .upper = {bad}}).status == DesignStatus::invalid_parameter);
             RLS<1, T>               rls{design::rls<1>({.memory = T{1}}, ts)};

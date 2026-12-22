@@ -317,7 +317,7 @@ Every `matlab::` alias, grouped as MATLAB®'s documentation groups them, is on [
 | `medfilt1`, a median filter             | `MedianFilter<MaxN>{n}`, the median of the last `n` samples, which drops a spike shorter than half the window. |
 | `delayseq`, `dsp.Delay`, a delay line   | `Delay<MaxDelay>`, `set_delay(samples)` or `set_delay(seconds, Ts)`. For a delay in the plant, give the law's design an `InputDelay` or an `OutputDelay`. |
 | `dsp.LMSFilter`, `nlms`, `lms`, an adaptive filter, interference cancellation | `NlmsFilter<MaxTaps>`: a FIR that learns its weights so that its output follows the desired signal, and whose error is that signal without what the input explains. |
-| `srf`, SRF-PLL, dq-PLL, a grid PLL      | `ThreePhasePLL`, from `design::pll({.frequency, .natural_frequency, .damping}, Ts)`. |
+| `srf`, SRF-PLL, dq-PLL, a grid PLL      | `ThreePhasePLL`, from `design::pll({.frequency, .omega_n, .damping}, Ts)`. |
 | `dsogi`, `ddsrf`, DSOGI-PLL, DDSRF-PLL, a positive-sequence PLL | `DSOGIPLL`, from `design::pll(…, Ts, design::PositiveSequence{})`, which locks to the positive sequence of an unbalanced grid. |
 | SOGI-PLL, a single-phase PLL            | `SinglePhasePLL`, from `design::pll(…, Ts, design::SinglePhase{})`. |
 | `qsg`, a quadrature signal generator    | `SOGI`, or `MSTOGI` where the input has a DC offset: the signal band-passed about a frequency you give each tick, and the same signal 90° behind. |

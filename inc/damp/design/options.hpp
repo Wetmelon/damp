@@ -1018,10 +1018,10 @@ struct AnyField {
  *        slot's default, which spec_set refuses with the slot's message
  *
  * Its fields take any value under the names the specs' fields have, in their order (LQRCost's Q,
- * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, Ru, and slack_weight, DOBSpec's
- * q_bandwidth, the lead-lag specs' phase_max, crossover, dc_gain_boost, and margin_factor, ADRCGains' and
- * ESOGains' bandwidth and b0, ADRCGains' observer_bandwidth, ArmPoseNoise's seven), each a value, a list, or a matrix literal in braces (AnyField), so
- * designated braces of any spec, and plain braces of up to 23 entries (a list of poles, in one
+ * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, Ru, and slack_weight, the
+ * lead-lag specs' phase_max, crossover, dc_gain_boost, and margin_factor, DOBSpec's bandwidth,
+ * ESOGains' bandwidth and b0, ADRCGains' observer_bandwidth between them, ArmPoseNoise's seven), each
+ * a value, a list, or a matrix literal in braces (AnyField), so designated braces of any spec, and plain braces of up to 23 entries (a list of poles, in one
  * pair of braces or two), reach that refusal rather than "no matching function". It is never
  * designed with.
  */
@@ -1035,12 +1035,11 @@ struct Unspelled {
     AnyField Rdu{};                ///< MPCCost's
     AnyField Ru{};                 ///< MPCCost's
     AnyField slack_weight{};       ///< MPCCost's
-    AnyField q_bandwidth{};        ///< DOBSpec's
     AnyField phase_max{};          ///< LeadSpec's and LeadLagSpec's
     AnyField crossover{};          ///< LeadSpec's, LagSpec's, and LeadLagSpec's
     AnyField dc_gain_boost{};      ///< LagSpec's and LeadLagSpec's
     AnyField margin_factor{};      ///< LagSpec's and LeadLagSpec's
-    AnyField bandwidth{};          ///< ADRCGains' and ESOGains'
+    AnyField bandwidth{};          ///< DOBSpec's, ADRCGains', and ESOGains'
     AnyField observer_bandwidth{}; ///< ADRCGains'
     AnyField b0{};                 ///< ADRCGains' and ESOGains'
     AnyField angle_walk{};         ///< ArmPoseNoise's
@@ -1118,7 +1117,7 @@ struct spec_set {
         } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::DOBSpec>>) {
             static_assert(
                 takes<Spec>,
-                "design::dob's Q filter, after the plant (and Ts), names its type: DOBSpec{.q_bandwidth = ...}. "
+                "design::dob's Q filter, after the plant (and Ts), names its type: DOBSpec{.bandwidth = ...}. "
                 "Bare braces name none (option_of_kinds<the argument given, kind::DOBSpec>)."
             );
         } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::ArmPoseNoise>>) {

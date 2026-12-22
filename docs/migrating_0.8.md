@@ -29,3 +29,8 @@ These names changed and nothing else did: the units and the values are the same,
 | `.wc` of `design::LoopShape`, `LeadSpec`, `LagSpec`, and `LeadLagSpec` | `.crossover` |
 | `.wc` and `.wo` of `design::ADRCGains`, also as `res.adrc_gains` | `.bandwidth` and `.observer_bandwidth` |
 | `.wo` of `design::ESOGains` and `ESOResult` | `.bandwidth` |
+| `.q_bandwidth` of `design::DOBSpec` | `.bandwidth` |
+| `.natural_frequency` of `design::EncoderTrackerSpec` | `.bandwidth` |
+| `.natural_frequency` of `design::PLLSpec` | `.omega_n` |
+| `.wc` of `trajectory::AxisGains` | `.bandwidth` |
+| `tracker.omega()` on an `EncoderTracker` | `tracker.speed()`, in counts/s as before |

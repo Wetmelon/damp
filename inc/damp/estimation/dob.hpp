@@ -10,8 +10,8 @@
  * @brief Disturbance observers: Ohnishi's Pₙ⁻¹·Q disturbance observer (design::dob, DOB) and the
  *        innovation DOB on your own model's prediction (design::innovation_dob, InnovationDOB)
  *
- * Both take the design shape: `design::dob<NQ>(plant, Ts, design::DOBSpec{.q_bandwidth}, opts...)` on
- * the continuous nominal plant (or `(sys, design::DOBSpec{.q_bandwidth}, opts...)` on a discrete one),
+ * Both take the design shape: `design::dob<NQ>(plant, Ts, design::DOBSpec{.bandwidth}, opts...)` on
+ * the continuous nominal plant (or `(sys, design::DOBSpec{.bandwidth}, opts...)` on a discrete one),
  * and `design::innovation_dob({.bandwidth, .leak_time}, Ts, opts...)` in normal units, each with a
  * DisturbanceLimits that the runtime reads and moves with limits() / set_limits().
  *
@@ -19,7 +19,7 @@
  * using namespace damp;
  * constexpr double kTs = 1e-3;
  * constexpr StateSpace kPlant{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}}; // 10/(s + 10)
- * constexpr auto kDob = design::dob<2>(kPlant, kTs, design::DOBSpec{.q_bandwidth = 200.0});
+ * constexpr auto kDob = design::dob<2>(kPlant, kTs, design::DOBSpec{.bandwidth = 200.0});
  * static constinit DOB dob{kDob.as<float>()}; // a failed design does not compile
  *
  * float tick(float y, float u_command) {
@@ -320,17 +320,17 @@ constexpr auto innovation_dob(const InnovationDOBSpec<T>& spec, const Opts&... o
 
 /**
  * @struct DOBSpec
- * @brief Sets the Q filter of a disturbance observer, as in `DOBSpec{.q_bandwidth = 200.0}`.
+ * @brief Sets the Q filter of a disturbance observer, as in `DOBSpec{.bandwidth = 200.0}`.
  *
  * Q is NQ first-order low-pass sections in series, each with its pole at @f$p = e^{-\omega_q T_s}@f$ and
  * unity DC gain: @f$Q(z) = \left(\frac{1 - p}{1 - p z^{-1}}\right)^{NQ}@f$. NQ is the template argument
- * of `design::dob<NQ>`. The scalar is deduced from `q_bandwidth`, and the design converts it to
+ * of `design::dob<NQ>`. The scalar is deduced from `bandwidth`, and the design converts it to
  * the plant's.
  */
 template<typename T = double>
 struct DOBSpec {
     using option_kind = kind::DOBSpec; ///< Design option kind (`design::dob` spec)
-    T q_bandwidth{};                   ///< Corner frequency ωq of each Q-filter section [rad/s], finite and > 0
+    T bandwidth{};                     ///< Corner frequency ωq of each Q-filter section [rad/s], finite and > 0
 
     /** @brief The same spec in another scalar. */
     template<typename U>
@@ -339,7 +339,7 @@ struct DOBSpec {
     }
 };
 
-/** @brief DOBSpec{.q_bandwidth = w}: the scalar is w's, double for an integer (a guide, so clang deduces it inside a template too). */
+/** @brief DOBSpec{.bandwidth = w}: the scalar is w's, double for an integer (a guide, so clang deduces it inside a template too). */
 template<typename T = double>
     requires damp::is_arithmetic_v<T>
 DOBSpec(T) -> DOBSpec<detail::literal_scalar_t<T>>;
@@ -355,8 +355,8 @@ namespace detail {
  */
 template<typename T>
 [[nodiscard]] constexpr damp::optional<T> dob_step(const design::DOBSpec<T>& spec, T Ts) {
-    const T x = spec.q_bandwidth * Ts;
-    if (!damp::finite_positive(spec.q_bandwidth) || !damp::finite_positive(Ts) || !damp::finite_positive(x)) {
+    const T x = spec.bandwidth * Ts;
+    if (!damp::finite_positive(spec.bandwidth) || !damp::finite_positive(Ts) || !damp::finite_positive(x)) {
         return damp::nullopt;
     }
     return x * one_minus_exp_neg_over_x(x);
@@ -572,7 +572,7 @@ dob_with(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, const DOBSpec<T>& spe
     for (size_t n = 0; n < NQ; ++n) {
         gain *= *step;
     }
-    Result out = dob_from(Bn, An, damp::array<T, 1>{gain}, binomial_sections<NQ>(damp::exp(-spec.q_bandwidth * m.law.Ts)), *step);
+    Result out = dob_from(Bn, An, damp::array<T, 1>{gain}, binomial_sections<NQ>(damp::exp(-spec.bandwidth * m.law.Ts)), *step);
     out.gains = out.success ? spec : DOBSpec<T>{};
     out.Ts = m.law.Ts;
     out.limits = {box};
@@ -596,7 +596,7 @@ constexpr DOBResult<NX, NX + 1, 1, NQ + 1, T> dob_spec_of(const StateSpace<NX, 1
         (static_cast<void>(opts), ...);
         return DOBResult<NX, NX + 1, 1, NQ + 1, T>{}; // the message says why: nothing further
     } else {
-        return dob_with<NQ, D>(sys, Ts, DOBSpec<T>{static_cast<T>(spec.q_bandwidth)}, opts...);
+        return dob_with<NQ, D>(sys, Ts, DOBSpec<T>{static_cast<T>(spec.bandwidth)}, opts...);
     }
 }
 } // namespace detail
@@ -639,7 +639,7 @@ constexpr DOBResult<NX, NX + 1, 1, NQ + 1, T> dob_spec_of(const StateSpace<NX, 1
  * constexpr auto kDob = design::dob<2>(
  *     kPlant,
  *     kTs,
- *     design::DOBSpec{.q_bandwidth = 200.0},
+ *     design::DOBSpec{.bandwidth = 200.0},
  *     design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}});
  *
  * static constinit DOB dob{kDob.as<float>()};
@@ -656,7 +656,7 @@ constexpr DOBResult<NX, NX + 1, 1, NQ + 1, T> dob_spec_of(const StateSpace<NX, 1
  * @par Errors
  * - `invalid_sample_time`: the plant is not continuous, or Ts is not finite and positive.
  * - `non_finite_model`: an entry of the plant is not finite.
- * - `invalid_parameter`: `q_bandwidth` is not finite and positive; the plant has feedthrough (D ≠ 0); or
+ * - `invalid_parameter`: `bandwidth` is not finite and positive; the plant has feedthrough (D ≠ 0); or
  *   the DisturbanceLimits is not a box (an end is NaN or ±Inf, or the lower end is above the upper one).
  * - `singular`: the sampled plant has no causal inverse, as a leading coefficient is zero to rounding.
  * - `not_stabilizable`: a zero of the sampled plant is on or outside the unit circle, and would be a pole
@@ -1043,7 +1043,7 @@ InnovationDOB(const design::InnovationDOBResult<T>&) -> InnovationDOB<T>;
  * @code
  * constexpr double     kTs = 1e-3;
  * constexpr StateSpace kPlant{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}}; // 10/(s + 10)
- * constexpr auto kDob = design::dob<2>(kPlant, kTs, design::DOBSpec{.q_bandwidth = 200.0});
+ * constexpr auto kDob = design::dob<2>(kPlant, kTs, design::DOBSpec{.bandwidth = 200.0});
  * static constinit DOB dob{kDob.as<float>()}; // a failed design does not compile
  *
  * // Each tick, with the reading y and your controller's command

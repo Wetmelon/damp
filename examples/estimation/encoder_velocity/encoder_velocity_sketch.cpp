@@ -46,6 +46,6 @@ void loop() {
     tracker.predict(Ts);
     tracker.update(SplitReal<float>{read_encoder_counts(), 0.0f}, Ts);
     shaft_angle = tracker.position().value() * rad_per_count;
-    shaft_speed = tracker.omega() * rad_per_count;
+    shaft_speed = tracker.speed() * rad_per_count;
     delayMicroseconds(static_cast<int>(kTs * 1.0e6));
 }

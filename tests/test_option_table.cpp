@@ -379,8 +379,8 @@ constexpr bool specs_deduce_in_a_template() {
     constexpr ObserverPoles       filter_poles{T{-1}};
     constexpr ObserverJordanPoles filter_chain{.blocks = {JordanBlock{T{-1}, 2}}};
     constexpr ObserverGain        filter_gain{.M = kQ};
-    constexpr DOBSpec             q_filter{.q_bandwidth = T{200}};
-    constexpr PLLSpec             loop{.frequency = T{50}, .natural_frequency = 60.0, .damping = 0.75};
+    constexpr DOBSpec             q_filter{.bandwidth = T{200}};
+    constexpr PLLSpec             loop{.frequency = T{50}, .omega_n = 60.0, .damping = 0.75};
     constexpr TerminalCost        terminal{.Qy = kQ};
     constexpr ArmPoseNoise        arm{.angle_walk = T{1}, .angle_std = 0.5};
     return std::is_same_v<decltype(lq), const LQRCost<1, 1>> && std::is_same_v<decltype(lone), const LQRCost<2, 2, T>> && std::is_same_v<decltype(poles), const Poles<2, T>>
@@ -442,8 +442,8 @@ TEST_SUITE("Design options") {
         REQUIRE(mpc_d.success);
         CHECK(within_ulps(mpc_d.mpc.H, mpc_f.mpc.H, 64.0));
         //! The single-scalar specs.
-        const auto q_dob = dob<1>(kLag, 1e-3, DOBSpec{.q_bandwidth = 256.0});
-        const auto q_dob_f = dob<1>(kLag, 1e-3, DOBSpec{.q_bandwidth = 256.0f});
+        const auto q_dob = dob<1>(kLag, 1e-3, DOBSpec{.bandwidth = 256.0});
+        const auto q_dob_f = dob<1>(kLag, 1e-3, DOBSpec{.bandwidth = 256.0f});
         static_assert(std::is_same_v<decltype(q_dob), decltype(q_dob_f)>);
         REQUIRE(q_dob.success);
         CHECK(within_ulps(q_dob.q_step, q_dob_f.q_step, 64.0));

@@ -28,7 +28,7 @@ constexpr design::LQRCost     kCost{.Q = 1.0, .R = 1.0};
 
 constexpr auto kEso = design::eso(kPlant, kTs, design::ESOGains{.bandwidth = 100.0});
 constexpr auto kAdrc = design::adrc(kPlant, kTs, design::ADRCGains{.bandwidth = 20.0, .observer_bandwidth = 100.0});
-constexpr auto kDob = design::dob<1>(kPlant, kTs, design::DOBSpec{.q_bandwidth = 100.0});
+constexpr auto kDob = design::dob<1>(kPlant, kTs, design::DOBSpec{.bandwidth = 100.0});
 constexpr auto kInnovationDob = design::innovation_dob({.bandwidth = 100.0}, kTs);
 constexpr auto kKalman = design::kalman(kPlant, kTs, kNoise, design::InputDisturbance{.walk = 10.0});
 constexpr auto kObserver = design::observer(kPlant, kTs, design::ObserverPoles{-80.0, -100.0}, design::InputDisturbance{});

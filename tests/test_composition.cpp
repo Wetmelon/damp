@@ -514,8 +514,8 @@ struct ByHand {
 };
 
 // Estimators as parts, each beside a redesign: the outer part only has to be held and retuned here.
-constexpr auto pll_at(double natural_frequency, double leak) {
-    return design::pll({.frequency = 50.0, .natural_frequency = natural_frequency}, 1e-4, design::SinglePhase{.integrator_leak = leak});
+constexpr auto pll_at(double omega_n, double leak) {
+    return design::pll({.frequency = 50.0, .omega_n = omega_n}, 1e-4, design::SinglePhase{.integrator_leak = leak});
 }
 constexpr auto kOnPll = chain(pll_at(100.0, 0.0), kInnerPi, 0.5);
 constexpr auto kOnFll = chain(design::sogi_fll({.frequency = 50.0}, 1e-4), kInnerPi, 0.5);
@@ -646,7 +646,7 @@ TEST_SUITE("Composite laws") {
     TEST_CASE("a composite that holds an estimator takes a whole redesign, at the estimator's own period") {
         Law<kOnPll, float>::Tunable on_pll;
         CHECK(on_pll.set_gains(chain(pll_at(200.0, 3.0), kInnerPi, 0.75)));
-        CHECK(on_pll.outer().gains().natural_frequency == 200.0f);
+        CHECK(on_pll.outer().gains().omega_n == 200.0f);
         CHECK(on_pll.outer().input().integrator_leak == 3.0f);
         CHECK(on_pll.weight() == 0.75f);
 
