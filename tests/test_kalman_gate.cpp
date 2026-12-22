@@ -130,7 +130,16 @@ template<typename T>
 struct HeadingNoResidual {
     constexpr ColVec<1, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return ColVec{wrap_pi(x[0])}; }
 };
+// A residual that gives a finite innovation for any reading, as one that wraps may under -ffast-math.
+template<typename T>
+struct HeadingHidesNaN : Heading<T> {
+    constexpr ColVec<1, T> residual(const ColVec<1, T>& y, const ColVec<1, T>& y_hat) const {
+        const T apart = y[0] - y_hat[0];
+        return ColVec{damp::isfinite(apart) ? wrap_pi(apart) : T{1}};
+    }
+};
 static_assert(ResidualMeasurement<Heading<float>, 1, float>);
+static_assert(ResidualMeasurement<HeadingHidesNaN<float>, 1, float>);
 static_assert(!ResidualMeasurement<HeadingNoResidual<float>, 1, float>);
 
 template<typename T>
@@ -903,5 +912,27 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         CAPTURE(mag.past);
         CHECK(accel.holds(4.0));
         CHECK(mag.holds(4.0));
+    }
+
+    TEST_CASE_TEMPLATE("a reading that is not finite is refused, whatever its residual makes of it (#689)", T, float, double) {
+        const T               Ts = static_cast<T>(0.01);
+        const ColVec<2, T>    x0{static_cast<T>(0.1), T{0}};
+        const Matrix<2, 2, T> P0 = Matrix<2, 2, T>::identity();
+        const Matrix<1, 1, T> R{{static_cast<T>(1e-3)}};
+        const auto            check = [&](auto filter, const auto& reading) {
+            filter.update(reading, ColVec{static_cast<T>(0.2)}, R);
+            REQUIRE(filter.last_status() == UpdateStatus::ok);
+            const auto before = filter;
+            for (const T bad : {runtime_nan<T>(), damp::test::runtime_inf<T>()}) {
+                filter.update(reading, ColVec{bad}, R);
+                CHECK(filter.last_status() == UpdateStatus::refused);
+                CHECK(filter.state() == before.state());
+                CHECK(filter.covariance_factor() == before.covariance_factor());
+            }
+        };
+        check(ExtendedKalmanFilter{Cart<T>{}, Ts, {.Q = cart_density<T>()}, x0, P0}, Heading<T>{});
+        check(ExtendedKalmanFilter{Cart<T>{}, Ts, {.Q = cart_density<T>()}, x0, P0}, HeadingHidesNaN<T>{});
+        check(UnscentedKalmanFilter{Cart<T>{}, Ts, {.Q = cart_density<T>()}, x0, P0}, Heading<T>{});
+        check(UnscentedKalmanFilter{Cart<T>{}, Ts, {.Q = cart_density<T>()}, x0, P0}, HeadingHidesNaN<T>{});
     }
 }

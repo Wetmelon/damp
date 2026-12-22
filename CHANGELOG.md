@@ -115,6 +115,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
+- `ExtendedKalmanFilter` and `UnscentedKalmanFilter` refuse a NaN or ±Inf reading whatever its `residual` makes of it, and `wrap`, `wrap_pi`, and `wrap_two_pi` return one as it is, where clang 24 under `-ffast-math` folded it into a finite angle that the filter took (#689).
 - An S-curve plans on from a state commanded in or near a cruise in `float`, where a speed past its velocity limit by rounding alone was now and then refused, and a move too short to take any time ends at its target (#691).
 - `design::pid` refuses an `FOPDT` with `L < 0` beside an `InputDelay` or a `MeasurementFilter` too, whose delay added to it hid the sign (#578).
 - A NaN or ±Inf reading no longer pins an `LQGI` at a limit until `reset()`: its integrators hold for as long as its filter refuses the reading, on a plant with feedthrough too, and the law commands from the prediction (#585, #715).

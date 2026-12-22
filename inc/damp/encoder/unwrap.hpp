@@ -59,8 +59,12 @@ public:
      * @brief Advances by the shortest step to the phase `frac` [periods] and returns the position.
      *
      * Any representative of the phase gives the same position, to rounding: 0.75 is the phase −0.25.
+     * A phase that is not finite holds the position.
      */
     constexpr SplitReal<T> update(T frac) {
+        if (!damp::isfinite(frac)) {
+            return pos_;
+        }
         constexpr T half = static_cast<T>(0.5);
         pos_ += damp::wrap(frac - pos_.frac, -half, half);
         return pos_;
