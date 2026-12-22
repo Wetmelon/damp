@@ -162,8 +162,8 @@ int main() {
 
     // The moves: their limits, their ends, and what steps
     for (const Curve& c : moves) {
-        check(c.d[0].front() == 0.0 && damp::abs(c.d[0].back() - 1.0) < 1e-12, c.name + ": from 0 to 1 m");
-        check(damp::abs(c.d[1].back()) < 1e-12 && c.d[2].back() == 0.0, c.name + ": at rest after the move"); // a polynomial keeps a rounding of its end velocity
+        check(c.d[0].front() == 0.0 && c.d[0].back() == 1.0, c.name + ": from 0 to 1 m");
+        check(c.d[1].back() == 0.0 && c.d[2].back() == 0.0, c.name + ": at rest after the move");
     }
     for (const Curve& c : {moves[0], moves[1]}) {
         check(c.peak(1) <= 1.0 + 1e-12 && c.peak(2) <= 4.0 + 1e-12, c.name + ": within its velocity and acceleration limits");

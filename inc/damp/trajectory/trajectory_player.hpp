@@ -283,7 +283,8 @@ private:
             longest = damp::max(longest, axes_[i].duration());
         }
         for (size_t i = 0; i < NAxes; ++i) {
-            scale_[i] = (longest > value_type{0}) ? (axes_[i].duration() / longest) : value_type{1};
+            // The slowest is not divided: fast-math may multiply by a rounded 1/longest, and its end velocity would be off by that.
+            scale_[i] = (axes_[i].duration() < longest) ? (axes_[i].duration() / longest) : value_type{1};
         }
         this->restart(longest);
     }

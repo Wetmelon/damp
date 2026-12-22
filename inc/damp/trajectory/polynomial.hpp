@@ -36,6 +36,8 @@ struct [[nodiscard]] PolyTrajectoryResult {
 
     damp::array<T, kCoefficients> coeffs{};                            ///< c₀ … c_Order, by ascending power; a failed design keeps c₀, the start position, alone
     T                             duration{T{0}};                      ///< Length of the move [s]
+    T                             end_position{T{0}};                  ///< Target position [LU], or a failed design's start position
+    T                             end_velocity{T{0}};                  ///< Target velocity [LU/s]
     bool                          success{false};                      ///< status == DesignStatus::ok
     DesignStatus                  status{DesignStatus::not_converged}; ///< ok, or why the design failed
 
@@ -45,8 +47,8 @@ struct [[nodiscard]] PolyTrajectoryResult {
     /**
      * @brief Returns the position and its derivatives at time t.
      *
-     * Outside the move (t < 0, t ≥ duration) the jet is held at the boundary
-     * position and velocity; acceleration and higher derivatives are zero.
+     * Outside the move (t < 0, t ≥ duration) the position and the velocity are the ones that end was
+     * asked for, exactly, and the acceleration and higher derivatives are zero.
      *
      * @tparam NOut Number of derivatives to return (including position as 0).
      *              Default Order+1 returns the full polynomial jet (higher are 0).
@@ -54,8 +56,7 @@ struct [[nodiscard]] PolyTrajectoryResult {
     template<size_t NOut = Order + 1>
     [[nodiscard]] constexpr trajectory::Jet<NOut, T> eval_jet(T t) const {
         static_assert(NOut >= 1, "eval_jet needs NOut >= 1");
-        const bool outside = (t < T{0}) || (t >= duration);
-        return detail::held_outside(detail::polynomial_jet<NOut>(coeffs, damp::clamp(t, T{0}, duration)), outside);
+        return detail::held_outside(detail::polynomial_jet<NOut>(coeffs, damp::clamp(t, T{0}, duration)), t < T{0}, t >= duration, end_position, end_velocity);
     }
 
     /** @brief Returns the position, velocity, acceleration, and jerk at time t. */
@@ -69,6 +70,20 @@ struct [[nodiscard]] PolyTrajectoryResult {
         return detail::convert<T, U>(*this);
     }
 };
+
+namespace detail {
+
+/** @brief A refused polynomial move that holds its start position @p p0. */
+template<size_t Order, typename T>
+[[nodiscard]] constexpr PolyTrajectoryResult<Order, T> failed_poly(T p0, DesignStatus status) {
+    PolyTrajectoryResult<Order, T> p{};
+    p.coeffs[0] = p0;
+    p.end_position = p0;
+    detail::set_status(p, status);
+    return p;
+}
+
+} // namespace detail
 
 /**
  * @brief Designs the move from each end's position and derivatives, listed in a Jet.
@@ -108,20 +123,12 @@ template<size_t Order, typename T = double>
     constexpr size_t N = Order + 1;
     constexpr size_t D = N / 2;
 
-    PolyTrajectoryResult<Order, T> p{};
-    p.coeffs[0] = bc_start.d[0]; // a failed design holds the start position
-    p.duration = duration;
-    if (!damp::finite_positive(duration)) {
-        p.duration = T{0};
-        detail::set_status(p, DesignStatus::invalid_parameter);
-        return p;
-    }
+    bool ok = damp::finite_positive(duration);
     for (size_t k = 0; k < D; ++k) {
-        if (!damp::isfinite(bc_start.d[k]) || !damp::isfinite(bc_end.d[k])) {
-            p.duration = T{0};
-            detail::set_status(p, DesignStatus::invalid_parameter);
-            return p;
-        }
+        ok = ok && damp::isfinite(bc_start.d[k]) && damp::isfinite(bc_end.d[k]);
+    }
+    if (!ok) {
+        return detail::failed_poly<Order>(bc_start.d[0], DesignStatus::invalid_parameter);
     }
 
     // In u = t/T the derivative of order k is p⁽ᵏ⁾·Tᵏ, and the problem no longer depends on T.
@@ -146,23 +153,31 @@ template<size_t Order, typename T = double>
             r[n] += ((n - k) % 2 == 0) ? c : -c;
         }
     }
+    PolyTrajectoryResult<Order, T> p{};
+    p.duration = duration;
+    p.end_position = bc_end.d[0];
     const T per = T{1} / duration;
     T       scale{1}; // T⁻ⁱ
     for (size_t i = 0; i < N; ++i) {
-        T c = (i < D) ? low[i] : T{0};
-        for (size_t n = (i < D) ? D : i - D; n < D; ++n) { // r about u = 1 to r about 0
-            const T term = detail::binomial<T>(n, i - D) * r[n];
-            c += ((n - (i - D)) % 2 == 0) ? term : -term;
+        if (i < D) {
+            p.coeffs[i] = bc_start.d[i] / detail::factorial<T>(i); // as given, and not through the scaled time and back
+        } else {
+            T c{0};
+            for (size_t n = i - D; n < D; ++n) { // r about u = 1 to r about 0
+                const T term = detail::binomial<T>(n, i - D) * r[n];
+                c += ((n - (i - D)) % 2 == 0) ? term : -term;
+            }
+            p.coeffs[i] = c * scale;
         }
-        p.coeffs[i] = c * scale;
         if (!damp::finite_positive(scale) || !damp::isfinite(p.coeffs[i])) { // T⁻ⁱ is past the scalar's range
-            p.coeffs = {};
-            p.coeffs[0] = bc_start.d[0];
-            p.duration = T{0};
-            detail::set_status(p, DesignStatus::not_converged);
-            return p;
+            return detail::failed_poly<Order>(bc_start.d[0], DesignStatus::not_converged);
         }
         scale *= per;
+    }
+    if constexpr (D > 1) {
+        p.end_velocity = bc_end.d[1];
+    } else {
+        p.end_velocity = p.coeffs[1]; // a line has one velocity, and no condition for it
     }
     detail::set_status(p, DesignStatus::ok);
     return p;
@@ -188,10 +203,7 @@ template<size_t Order, typename T = double>
     static_assert(Order <= 7, "TrajectoryBoundary only carries p…jerk; use Jet for Order > 7");
     constexpr size_t D = (Order + 1) / 2;
     if (!detail::holds_boundary<D>(bc_start) || !detail::holds_boundary<D>(bc_end)) {
-        PolyTrajectoryResult<Order, T> p{};
-        p.coeffs[0] = bc_start.position;
-        detail::set_status(p, DesignStatus::invalid_parameter);
-        return p;
+        return detail::failed_poly<Order>(bc_start.position, DesignStatus::invalid_parameter);
     }
     return poly_trajectory<Order, T>(trajectory::as_jet<D>(bc_start), trajectory::as_jet<D>(bc_end), duration);
 }

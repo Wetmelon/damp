@@ -338,13 +338,13 @@ template<size_t NGrid, size_t NJoints, typename PathFn, typename IkFn, typename 
     // Forward: as fast as the next set allows. Each cell's time is exact under its constant s̈.
     T    x = damp::clamp(x_start, sets[0].lo, sets[0].hi);
     bool certified = true;
-    move.speed[0] = damp::sqrt(x);
+    move.speed[0] = speeds.start; // as given, which x is to its rounding
     for (size_t i = 0; i + 1 < NGrid; ++i) {
         const auto bands = Cells::cell_bands(move.joints, i, joint_limits);
         const T    next = Cells::fastest_next(bands, sets[i + 1], x);
         certified = certified && Cells::holds(bands, x, next);
         x = next;
-        move.speed[i + 1] = damp::sqrt(x);
+        move.speed[i + 1] = (i + 2 == NGrid) ? speeds.end : damp::sqrt(x);
         const T sum = move.speed[i] + move.speed[i + 1];
         move.time[i + 1] = move.time[i] + ((sum * Cells::kBig > T{2} * move.joints.cell) ? (T{2} * move.joints.cell / sum) : Cells::kBig);
     }
