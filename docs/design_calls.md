@@ -142,6 +142,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `Handover` | ✓ |  |
 | `OutputLimits` |  | ✓ |
 | `StateLimits` |  | ✓ |
+| `CoupledLimits` |  | ✓ |
 | `DareCost`, `InvariantSet`, or `TerminalCost` |  | ✓ |
 | `IntegerInputs` |  | ✓ |
 | `HoldSteps` |  | ✓ |

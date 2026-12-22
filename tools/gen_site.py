@@ -158,7 +158,7 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Limits, for the least time": ["VelocityLimit", "AccelerationLimit", "DecelerationLimit", "JerkLimit"],
     "Or a time": ["Duration", "Times"],
     "Extra smoothing": ["SnapLimit"],
-    "Limits": ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "DemandLimit", "DemandLimits", "ParameterLimits", "OptimumLimits", "FrequencyLimits"],
+    "Limits": ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "CoupledLimits", "DisturbanceLimits", "DemandLimit", "DemandLimits", "ParameterLimits", "OptimumLimits", "FrequencyLimits"],
     "Terminal cost": ["Terminal"],
     "Closed loop": ["DrivenReferences", "InnerOutputs", "OuterOutputs", "InnerTicks"],
     "Plant": ["InputDelay", "OutputDelay", "MeasurementFilter", "MeasuredDisturbance", "OperatingPoint", "FixedInputs", "FixedStates", "JacobianStep", "StateDerivative", "RestTolerance"],
@@ -288,7 +288,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     ],
     # An option's or a spec's category has the name of the topic whose designs take it, or a name of its own where several topics' do.
     "option": [
-        ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "OptimumLimits", "ParameterLimits", "DemandLimit", "DemandLimits", "FrequencyLimits"]),
+        ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "OutputLimits", "StateLimits", "CoupledLimits", "DisturbanceLimits", "OptimumLimits", "ParameterLimits", "DemandLimit", "DemandLimits", "FrequencyLimits"]),
         ("Reference and handover", ["IntegralAction", "TrackedOutputs", "SetpointWeights", "Handover"]),
         ("Disturbances", ["InputDisturbance", "OutputDisturbance", "PlantDisturbance", "CustomDisturbance", "MeasuredDisturbance"]),
         ("Delays and filters in the loop", ["InputDelay", "OutputDelay", "MeasurementFilter"]),
@@ -466,7 +466,7 @@ CATEGORY_NOTES = {
 # The same for each category of options and of specs, its lede on options.html and specs.html: many share a topic's name.
 TYPE_NOTES: dict[str, dict[str, str]] = {
     "option": {
-        "Limits": "Bounds on the command and its slew rate, an MPC's constraints on outputs and states, bounds on an estimate (a disturbance, an operating point, parameters, a frequency), and caps on what an LQ gain asks of one state.",
+        "Limits": "Bounds on the command and its slew rate, an MPC's constraints on outputs, states, and combinations of its signals, bounds on an estimate (a disturbance, an operating point, parameters, a frequency), and caps on what an LQ gain asks of one state.",
         "Reference and handover": "What a law holds at its reference (integral action, tracked outputs, a PID's setpoint weights), and the bumpless return after track().",
         "Disturbances": "Models of an unmeasured disturbance that a filter estimates, one of four per design, and a measured disturbance fed forward.",
         "Delays and filters in the loop": "The time from a reading to its command reaching the plant, the age of a late reading, and the filter on the reading, modeled in the sampled design.",

@@ -363,6 +363,7 @@ using steady_state_target_kinds = option_set<
     kind::Handover,
     kind::OutputLimits,
     kind::StateLimits,
+    kind::CoupledLimits,
     kind::Terminal,
     kind::QPIterations,
     kind::IntegerInputs,
@@ -773,8 +774,8 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
  *   `InvariantSet`, `TerminalCost`, `QPIterations`, `IntegerInputs`, `HoldSteps`: accepted and
  *   ignored, as it does not move the target.
  * - `OperatingPoint`: y_ref is in y's units and the target absolute.
- * - `ActuatorLimits`, `ActuatorRateLimits`, `OutputLimits`, `StateLimits`, `DisturbanceLimits`,
- *   `DemandLimit`: accepted and ignored. A limit does not bound the target: the law clamps its
+ * - `ActuatorLimits`, `ActuatorRateLimits`, `OutputLimits`, `StateLimits`, `CoupledLimits`,
+ *   `DisturbanceLimits`, `DemandLimit`: accepted and ignored. A limit does not bound the target: the law clamps its
  *   command, or its QP its plan, about the target.
  *
  * @par Errors

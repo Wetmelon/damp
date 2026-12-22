@@ -142,6 +142,7 @@ constexpr auto kMpcRate = mpc_of(ActuatorRateLimits{.lower = {-2.0}, .upper = {2
 constexpr auto kMpcOutput = mpc_of(OutputLimits{.outputs = {0}, .upper = {1.5}});
 constexpr auto kMpcInteger = mpc_of(IntegerInputs{0});
 constexpr auto kMpcHold = mpc_of(HoldSteps{2, 4}); // code of its own only under a Preview: Ru's target over each hold
+constexpr auto kMpcCoupled = mpc_of(CoupledLimits{.Eu = 1.0, .Ey = 0.5, .upper = {1.5}});
 constexpr auto kMpcState = mpc_of(StateLimits{.states = {1}, .lower = {-0.4}, .upper = {0.4}});
 
 constexpr auto mpc_dist_of(const auto&... opts) {
@@ -371,6 +372,7 @@ PFU_TRACKING(mpc, rate, kMpcRate)
 PFU_TRACKING(mpc, output, kMpcOutput)
 PFU_TRACKING(mpc, state, kMpcState)
 PFU_TRACKING(mpc, integer, kMpcInteger)
+PFU_TRACKING(mpc, coupled, kMpcCoupled)
 
 PFU_PREVIEW(mpc_preview, bare, kMpcBare)
 PFU_PREVIEW(mpc_preview, hold, kMpcHold)

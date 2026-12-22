@@ -136,19 +136,138 @@ template<size_t NP, size_t NH>
     return NH == 0 || left == 0;
 }
 
+/** @brief A matrix a CoupledLimits gives as a value of type @p V fits NCL rows of NS signals: left out, a Matrix of that size, or a floating-point number for one of each. */
+template<typename V, size_t NCL, size_t NS>
+inline constexpr bool coupled_matrix_fits = is_unset<V> || MatrixLikeOf<V, NCL, NS> || (NCL == 1 && NS == 1 && damp::is_floating_point_v<V>);
+
+/**
+ * @brief A CoupledLimits among @p Opts has a row in each matrix it gives for each entry of its ends, and a
+ *        column for each of the plant's NU inputs or NY outputs: true without one
+ */
+template<size_t NU, size_t NY, typename... Opts>
+inline constexpr bool coupled_limits_sized = [] {
+    if constexpr (option_count<kind::CoupledLimits, Opts...> == 0) {
+        return true;
+    } else {
+        using Given = option_t<kind::CoupledLimits, void, Opts...>;
+        return coupled_matrix_fits<decltype(Given::Eu), Given::listed, NU> && coupled_matrix_fits<decltype(Given::Edu), Given::listed, NU>
+            && coupled_matrix_fits<decltype(Given::Ey), Given::listed, NY>;
+    }
+}();
+
+/**
+ * @brief The points of the horizon the limits of a CoupledLimits among @p Opts hold at (MpcShape::nclp;
+ *        0 without one): the NP + 1 samples from now to the horizon's end where it reads an output, each
+ *        of the NC planned moves where it reads the inputs or the moves alone, and each of the NP periods
+ *        where it reads both, since the period after a move has the input without the move
+ */
+template<size_t NP, size_t NC, typename... Opts>
+inline constexpr size_t coupled_points = [] {
+    if constexpr (option_count<kind::CoupledLimits, Opts...> == 0) {
+        return size_t{0};
+    } else {
+        using Given = option_t<kind::CoupledLimits, void, Opts...>;
+        const bool both = !is_unset<decltype(Given::Eu)> && !is_unset<decltype(Given::Edu)>;
+        return !is_unset<decltype(Given::Ey)> ? NP + 1 : (both ? NP : NC);
+    }
+}();
+
+/** @brief A CoupledLimits among @p Opts reads some signal, one of its three matrices given: true without one. */
+template<typename... Opts>
+inline constexpr bool coupled_limits_read = [] {
+    if constexpr (option_count<kind::CoupledLimits, Opts...> == 0) {
+        return true;
+    } else {
+        using Given = option_t<kind::CoupledLimits, void, Opts...>;
+        return !is_unset<decltype(Given::Eu)> || !is_unset<decltype(Given::Edu)> || !is_unset<decltype(Given::Ey)>;
+    }
+}();
+
+/** @brief A CoupledLimits' matrix @p value as NCL × NS in T: zero where left out, or of another size (which check_mpc_options refuses). */
+template<size_t NCL, size_t NS, typename T, typename V>
+[[nodiscard]] constexpr Matrix<NCL, NS, T> coupled_matrix(const V& value) {
+    if constexpr (MatrixLikeOf<V, NCL, NS>) {
+        return damp::as<T>(value);
+    } else if constexpr (NCL == 1 && NS == 1 && damp::is_floating_point_v<V>) {
+        return Matrix<NCL, NS, T>{static_cast<T>(value)};
+    } else {
+        static_cast<void>(value);
+        return Matrix<NCL, NS, T>{};
+    }
+}
+
+/** @brief Whether row @p g of @p E reads any signal, an entry that is not 0. */
+template<size_t NCL, size_t NS, typename T>
+[[nodiscard]] constexpr bool row_reads(const Matrix<NCL, NS, T>& E, size_t g) {
+    bool any = false;
+    for (size_t c = 0; c < NS; ++c) {
+        any = any || E(g, c) != T{0};
+    }
+    return any;
+}
+
+/**
+ * @brief What the CoupledLimits among @p opts reads, on the plant's inputs and outputs in its scalar, no
+ *        rows without one. A softness left out is 1 on a row that reads an output and 0, hard, on one
+ *        of inputs and moves alone.
+ */
+template<size_t NP, size_t NC, size_t NU, size_t NY, typename T, typename... Opts>
+[[nodiscard]] constexpr auto coupling_of(const Opts&... opts) {
+    constexpr size_t                                             NCL = listed_by<kind::CoupledLimits, Opts...>;
+    MPCCoupling<NCL, coupled_points<NP, NC, Opts...>, NU, NY, T> out{};
+    if constexpr (NCL > 0) {
+        const auto given = the<kind::CoupledLimits>(opts...);
+        out.Eu = coupled_matrix<NCL, NU, T>(given.Eu);
+        out.Edu = coupled_matrix<NCL, NU, T>(given.Edu);
+        out.Ey = coupled_matrix<NCL, NY, T>(given.Ey);
+        using U = damp::remove_cvref_t<decltype(given.softness.lower(0))>;
+        constexpr U left_out = -damp::numeric_limits<U>::max();
+        if (end_left_out(given.softness.lower(0), left_out) && end_left_out(given.softness.upper(0), left_out)) {
+            for (size_t g = 0; g < NCL; ++g) {
+                out.softness.lower(g) = row_reads(out.Ey, g) ? T{1} : T{0};
+                out.softness.upper(g) = out.softness.lower(g);
+            }
+        } else {
+            out.softness = damp::as<T>(given.softness);
+        }
+    } else {
+        (static_cast<void>(opts), ...);
+    }
+    return out;
+}
+
+/**
+ * @brief The status of what a CoupledLimits reads: invalid_parameter for an entry that is not finite or a
+ *        row of zeros, bad_weights for a softness that is not finite and ≥ 0, else ok
+ */
+template<size_t NCL, size_t NCLP, size_t NU, size_t NY, typename T>
+[[nodiscard]] constexpr DesignStatus coupling_status(const MPCCoupling<NCL, NCLP, NU, NY, T>& c) {
+    const auto finite = [](T v) { return damp::isfinite(v); };
+    if (!mat::all_of(c.Eu, finite) || !mat::all_of(c.Edu, finite) || !mat::all_of(c.Ey, finite)) {
+        return DesignStatus::invalid_parameter;
+    }
+    for (size_t g = 0; g < NCL; ++g) {
+        if (!row_reads(c.Eu, g) && !row_reads(c.Edu, g) && !row_reads(c.Ey, g)) {
+            return DesignStatus::invalid_parameter;
+        }
+    }
+    return c.softness.valid() ? DesignStatus::ok : DesignStatus::bad_weights;
+}
+
 /**
  * @brief The limits among @p opts that the QP reads, as the design's set on the plant's NU inputs
  *        in its scalar `T`: the ActuatorLimits (none: unbounded; on an IntegerInputs' input the
  *        integers inside it), the ActuatorRateLimits (none: no move
- *        rows), the OutputLimits (none: no bounded output) and the StateLimits (none: no bounded
- *        state).
+ *        rows), the OutputLimits (none: no bounded output), the StateLimits (none: no bounded
+ *        state), and the ends of the CoupledLimits (none: no coupled limit; coupling_of has the rest).
  */
 template<size_t NU, typename T, typename... Opts>
 [[nodiscard]] constexpr auto constraint_set(const Opts&... opts) {
-    constexpr size_t                       NXC = listed_by<kind::StateLimits, Opts...>;
-    constexpr size_t                       NYC = listed_by<kind::OutputLimits, Opts...>;
-    constexpr size_t                       NDU = rate_limited_inputs<NU, Opts...>;
-    MPCConstraintSet<NU, NXC, NYC, T, NDU> out{};
+    constexpr size_t                            NXC = listed_by<kind::StateLimits, Opts...>;
+    constexpr size_t                            NYC = listed_by<kind::OutputLimits, Opts...>;
+    constexpr size_t                            NDU = rate_limited_inputs<NU, Opts...>;
+    constexpr size_t                            NCL = listed_by<kind::CoupledLimits, Opts...>;
+    MPCConstraintSet<NU, NXC, NYC, T, NDU, NCL> out{};
     out.limits.actuator = integers_inside(actuator_limits_of<NU, T>(opts...), integer_inputs_of(opts...));
     if constexpr (NDU > 0) {
         out.limits.actuator_rate = actuator_rate_limits_of<NU, T>(opts...);
@@ -164,6 +283,10 @@ template<size_t NU, typename T, typename... Opts>
         copy_listed(out.x_states, limits.states);
         out.limits.state = box_of<T>(limits.lower, limits.upper);
         out.x_softness = damp::as<T>(limits.softness);
+    }
+    if constexpr (NCL > 0) {
+        const auto limits = the<kind::CoupledLimits>(opts...);
+        out.limits.coupled = box_of<T>(limits.lower, limits.upper);
     }
     return out;
 }
@@ -237,8 +360,8 @@ constexpr Matrix<N, N, T> on_scaled_signal(const Matrix<N, N, T>& W, const ColVe
 }
 
 /** @brief The weights and softness design::mpc accepts: PSD weights (a TerminalCost's @p Qy_last too), a finite positive slack weight, every softness finite and ≥ 0. */
-template<size_t NU, size_t NY, typename T, size_t NYC, size_t NXC, size_t NDU>
-[[nodiscard]] constexpr bool mpc_weights_valid(const MPCStageCost<NU, NY, T>& w, const Matrix<NY, NY, T>& Qy_last, const MPCConstraintSet<NU, NXC, NYC, T, NDU>& c) {
+template<size_t NU, size_t NY, typename T, size_t NYC, size_t NXC, size_t NDU, size_t NCL>
+[[nodiscard]] constexpr bool mpc_weights_valid(const MPCStageCost<NU, NY, T>& w, const Matrix<NY, NY, T>& Qy_last, const MPCConstraintSet<NU, NXC, NYC, T, NDU, NCL>& c) {
     return mpc_weight_valid(w.Qy) && mpc_weight_valid(Qy_last) && mpc_weight_valid(w.Rdu) && mpc_weight_valid(w.Ru)
         && damp::isfinite(w.slack_weight) && w.slack_weight > T{0} && c.y_softness.valid() && c.x_softness.valid();
 }
@@ -248,8 +371,8 @@ template<size_t NU, size_t NY, typename T, size_t NYC, size_t NXC, size_t NDU>
  *        @p Qy_last) or bounds it (OutputLimits lists it). A NaN or ±Inf entry is nonzero, tested
  *        by its bits.
  */
-template<size_t NU, size_t NY, typename T, size_t NYC, size_t NXC, size_t NDU>
-[[nodiscard]] constexpr bool mpc_output_used(const MPCStageCost<NU, NY, T>& w, const Matrix<NY, NY, T>& Qy_last, const MPCConstraintSet<NU, NXC, NYC, T, NDU>& c, size_t r) {
+template<size_t NU, size_t NY, typename T, size_t NYC, size_t NXC, size_t NDU, size_t NCL>
+[[nodiscard]] constexpr bool mpc_output_used(const MPCStageCost<NU, NY, T>& w, const Matrix<NY, NY, T>& Qy_last, const MPCConstraintSet<NU, NXC, NYC, T, NDU, NCL>& c, size_t r) {
     const auto nonzero = [](T v) { return !damp::isfinite(v) || v != T{0}; };
     bool       used = false;
     for (size_t j = 0; j < NY; ++j) {
@@ -266,8 +389,8 @@ template<size_t NU, size_t NY, typename T, size_t NYC, size_t NXC, size_t NDU>
  *        model's or an output past the plant's, or one listed twice, invalid_parameter for a box that
  *        is not one, else ok.
  */
-template<size_t NX, size_t NY, size_t NU, size_t NYC, typename T, size_t NXC, size_t NDU>
-[[nodiscard]] constexpr DesignStatus mpc_signal_bounds_status(const MPCConstraintSet<NU, NXC, NYC, T, NDU>& c) {
+template<size_t NX, size_t NY, size_t NU, size_t NYC, typename T, size_t NXC, size_t NDU, size_t NCL>
+[[nodiscard]] constexpr DesignStatus mpc_signal_bounds_status(const MPCConstraintSet<NU, NXC, NYC, T, NDU, NCL>& c) {
     if (!indices_valid<NX>(c.x_states) || !indices_valid<NY>(c.y_outputs)) {
         return DesignStatus::bad_index_lists;
     }
@@ -435,15 +558,15 @@ constexpr void mpc_push_box_row(
  */
 template<MpcShape S, size_t NX, typename T, size_t NA, size_t NG>
 constexpr void mpc_terminal_rows(
-    const Matrix<S.ny, NX, T>&                            C,
-    const Matrix<S.nu, NX + S.nu, T>&                     K,
-    const ColVec<S.nu, T>&                                scale_u,
-    const ColVec<S.ny, T>&                                scale_y,
-    const MPCConstraintSet<S.nu, S.nxc, S.nyc, T, S.ndu>& c,
-    T                                                     target_margin,
-    T                                                     Ts,
-    Matrix<NG, NA, T>&                                    G0,
-    ColVec<NG, T>&                                        h0
+    const Matrix<S.ny, NX, T>&                                   C,
+    const Matrix<S.nu, NX + S.nu, T>&                            K,
+    const ColVec<S.nu, T>&                                       scale_u,
+    const ColVec<S.ny, T>&                                       scale_y,
+    const MPCConstraintSet<S.nu, S.nxc, S.nyc, T, S.ndu, S.ncl>& c,
+    T                                                            target_margin,
+    T                                                            Ts,
+    Matrix<NG, NA, T>&                                           G0,
+    ColVec<NG, T>&                                               h0
 ) {
     constexpr size_t NU = S.nu;
     constexpr size_t NY = S.ny;
@@ -965,29 +1088,34 @@ constexpr DesignStatus mpc_unconstrained_loop(
 
 /**
  * @brief Why design::mpc refuses its data before any synthesis, or ok: a sample time that is not
- *        finite and positive, a feedthrough on an output the QP weighs or bounds, weights or
- *        softness it does not accept, limits that are not boxes or list a signal twice, an integer
+ *        finite and positive, a feedthrough on an output the QP weighs or bounds (a coupled limit's
+ *        too), weights or softness it does not accept, limits that are not boxes or list a signal twice, an integer
  *        input that is not the plant's, or that its limits leave no integer or no step, holds that
  *        are not the horizon's (holds_cover_horizon), or a QP budget of no iteration
  */
 template<MpcShape S, size_t NX, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr DesignStatus mpc_data_status(
-    const StateSpace<NX, S.nu, S.ny, T, NW, NV>&          sys,
-    const MPCStageCost<S.nu, S.ny, T>&                    cost,
-    const Matrix<S.ny, S.ny, T>&                          Qy_last,
-    const MPCConstraintSet<S.nu, S.nxc, S.nyc, T, S.ndu>& constraints,
-    const damp::array<size_t, S.nui>&                     integers,
-    const damp::array<size_t, S.nh>&                      holds,
-    size_t                                                max_qp_iterations
+    const StateSpace<NX, S.nu, S.ny, T, NW, NV>&                 sys,
+    const MPCStageCost<S.nu, S.ny, T>&                           cost,
+    const Matrix<S.ny, S.ny, T>&                                 Qy_last,
+    const MPCConstraintSet<S.nu, S.nxc, S.nyc, T, S.ndu, S.ncl>& constraints,
+    const damp::array<size_t, S.nui>&                            integers,
+    const damp::array<size_t, S.nh>&                             holds,
+    const MPCCoupling<S.ncl, S.nclp, S.nu, S.ny, T>&             coupling,
+    size_t                                                       max_qp_iterations
 ) {
     constexpr size_t NU = S.nu;
     constexpr size_t NY = S.ny;
     if (!(sys.Ts > T{0}) || !damp::isfinite(sys.Ts)) {
         return DesignStatus::invalid_sample_time;
     }
+    if (const DesignStatus reads = coupling_status(coupling); reads != DesignStatus::ok) {
+        return reads;
+    }
     for (size_t r = 0; r < NY; ++r) {
+        const bool used = mpc_output_used(cost, Qy_last, constraints, r) || row_reads(coupling.Ey.transpose(), r);
         for (size_t c = 0; c < NU; ++c) {
-            if ((!damp::isfinite(sys.D(r, c)) || sys.D(r, c) != T{0}) && mpc_output_used(cost, Qy_last, constraints, r)) {
+            if ((!damp::isfinite(sys.D(r, c)) || sys.D(r, c) != T{0}) && used) {
                 return DesignStatus::bad_weights; // the prediction is y = C·x: no feedthrough (a NaN one either) on an output the QP weighs or bounds
             }
         }
@@ -1001,6 +1129,11 @@ template<MpcShape S, size_t NX, typename T, size_t NW, size_t NV>
     const auto& lim = constraints.limits;
     if (!lim.actuator.valid() || !lim.actuator_rate.valid() || !integer_steps_fit(lim.actuator_rate, sys.Ts, integers)) {
         return DesignStatus::invalid_parameter; // as set_limits: a NaN, infinite or inverted limit, one with no integer in it, or a rate of less than a step
+    }
+    if constexpr (S.ncl > 0) {
+        if (!lim.coupled.valid()) {
+            return DesignStatus::invalid_parameter;
+        }
     }
     if (const DesignStatus bounds = mpc_signal_bounds_status<NX, NY>(constraints); bounds != DesignStatus::ok) {
         return bounds;
@@ -1017,11 +1150,11 @@ template<MpcShape S, size_t NX, typename T, size_t NW, size_t NV>
 /**
  * @brief Sets the QP's scales from the limits (scale_from_range): each input's (1 on an integer one,
  *        whose moves the QP plans in whole steps), each listed
- *        output's (1 on an output no OutputLimits lists), each bounded state's, and the slack's from
- *        the softest row
+ *        output's (1 on an output no OutputLimits lists), each bounded state's, each coupled limit's,
+ *        and the slack's from the softest row
  */
 template<MpcShape S, typename T>
-constexpr void mpc_set_scales(MPCArtifacts<S, T>& art, const MPCConstraintSet<S.nu, S.nxc, S.nyc, T, S.ndu>& constraints, const damp::array<size_t, S.nui>& integers) {
+constexpr void mpc_set_scales(MPCArtifacts<S, T>& art, const MPCConstraintSet<S.nu, S.nxc, S.nyc, T, S.ndu, S.ncl>& constraints, const damp::array<size_t, S.nui>& integers) {
     constexpr size_t NU = S.nu;
     constexpr size_t NY = S.ny;
     constexpr size_t NYC = S.nyc;
@@ -1046,7 +1179,14 @@ constexpr void mpc_set_scales(MPCArtifacts<S, T>& art, const MPCConstraintSet<S.
     for (size_t k = 0; k < NYC; ++k) {
         scale_listed(k) = art.scale_y(constraints.y_outputs[k]);
     }
-    art.scale_slack = slack_scale(damp::max(softest_row(constraints.y_softness, scale_listed), softest_row(constraints.x_softness, art.scale_x)));
+    T softest = damp::max(softest_row(constraints.y_softness, scale_listed), softest_row(constraints.x_softness, art.scale_x));
+    if constexpr (S.ncl > 0) {
+        for (size_t g = 0; g < S.ncl; ++g) {
+            art.coupling.scale(g) = detail::scale_from_range(lim.coupled.lower(g), lim.coupled.upper(g));
+        }
+        softest = damp::max(softest, softest_row(art.coupling.softness, art.coupling.scale));
+    }
+    art.scale_slack = slack_scale(softest);
 }
 
 /** @brief The law's model on the QP's scaled signals, and the augmented model on x̃ = [x; u′_prev; d] it predicts on. */
@@ -1252,12 +1392,12 @@ constexpr DesignStatus mpc_dare_terminal(
  */
 template<MpcShape S, typename T, size_t NX, size_t NXA>
 constexpr void mpc_constraint_rows(
-    MPCArtifacts<S, T>&                                   art,
-    const MpcPred<S.np, S.nc, NXA, NX, S.nu, S.ny, T>&    pred,
-    const Matrix<NXA, NXA, T>&                            Aa,
-    const Matrix<NXA, S.nu, T>&                           Ba,
-    const damp::array<size_t, S.nc>&                      starts,
-    const MPCConstraintSet<S.nu, S.nxc, S.nyc, T, S.ndu>& constraints
+    MPCArtifacts<S, T>&                                          art,
+    const MpcPred<S.np, S.nc, NXA, NX, S.nu, S.ny, T>&           pred,
+    const Matrix<NXA, NXA, T>&                                   Aa,
+    const Matrix<NXA, S.nu, T>&                                  Ba,
+    const damp::array<size_t, S.nc>&                             starts,
+    const MPCConstraintSet<S.nu, S.nxc, S.nyc, T, S.ndu, S.ncl>& constraints
 ) {
     constexpr size_t NU = S.nu;
     constexpr size_t NY = S.ny;
@@ -1314,6 +1454,71 @@ constexpr void mpc_constraint_rows(
     detail::mpc_box_bounds(art, constraints.limits);
 }
 
+/**
+ * @brief Writes the rows of the coupled limits, E_u·u_k + E_Δu·Δu_k + E_y·y_k at each of their points k,
+ *        scaled, with their softness on the slack; their bounds are mpc_box_bounds'
+ *
+ * u_k is the input over period k, u_prev and the moves up to k; Δu_k the move made at k; and y_k the
+ * output at the sample that starts it, C·x̃ now (k = 0) and the prediction after. The points are the
+ * planned moves, or every one from now (coupled_points). A point that repeats the one before it, no move
+ * made and no output read, is left a row of zeros, which mpc_box_bounds leaves unbounded, and so is one
+ * no planned move reaches (an output alone now, or within a delay).
+ */
+template<MpcShape S, typename T, size_t NX, size_t NXA>
+constexpr void mpc_coupled_rows(
+    MPCArtifacts<S, T>&                                art,
+    const MpcPred<S.np, S.nc, NXA, NX, S.nu, S.ny, T>& pred,
+    const Matrix<S.ny, NXA, T>&                        Ca,
+    const damp::array<size_t, S.nc>&                   starts
+)
+    requires(S.ncl > 0)
+{
+    constexpr size_t NU = S.nu;
+    constexpr size_t NY = S.ny;
+    constexpr size_t NC = S.nc;
+    constexpr size_t NMOVES = NC * NU;
+    using R = MpcRows<S>;
+    const auto& E = art.coupling;
+    const auto  move_at = [&starts](size_t k) {
+        bool made = false;
+        for (const size_t start : starts) {
+            made = made || start == k;
+        }
+        return made;
+    };
+    for (size_t p = 0; p < S.nclp; ++p) {
+        const size_t k = (S.nclp > NC) ? p : starts[p];
+        const bool   move_now = move_at(k);
+        const bool   move_before = k > 0 && k < S.np && move_at(k - 1);
+        for (size_t g = 0; g < S.ncl; ++g) {
+            const bool reads_output = row_reads(E.Ey, g);
+            if (!move_now && !reads_output && !(move_before && row_reads(E.Eu, g) && row_reads(E.Edu, g))) {
+                continue; // the point before it again
+            }
+            const size_t row = R::coupled + (p * S.ncl) + g;
+            const T      unit = T{1} / E.scale(g);
+            for (size_t i = 0; i < NU; ++i) {
+                const T su = art.scale_u(i) * unit;
+                art.B_map(row - R::y, NX + i) = -E.Eu(g, i) * su;
+                for (size_t j = 0; j < NC && starts[j] <= k; ++j) {
+                    art.A_con.A(row, (j * NU) + i) = (E.Eu(g, i) + (starts[j] == k ? E.Edu(g, i) : T{0})) * su;
+                }
+            }
+            for (size_t r = 0; r < NY && reads_output; ++r) {
+                const T ey = E.Ey(g, r) * art.scale_y(r) * unit; // on the QP's scaled output
+                for (size_t c = 0; c < NXA; ++c) {
+                    art.B_map(row - R::y, c) -= ey * ((k == 0) ? Ca(r, c) : pred.Phi(((k - 1) * NY) + r, c));
+                }
+                for (size_t c = 0; c < NMOVES && k > 0; ++c) {
+                    art.A_con.A(row, c) += ey * pred.Gamma(((k - 1) * NY) + r, c);
+                }
+            }
+            art.A_con.A(row, NMOVES) = -E.softness.upper(g) * art.scale_slack * unit;
+            art.A_con.lower_offset(row) = -(E.softness.upper(g) + E.softness.lower(g)) * art.scale_slack * unit;
+        }
+    }
+}
+
 /** @brief Keeps the rows of the invariant set @p inv that constrain z as the QP's terminal rows; the rest bound the target alone (a design assumption). */
 template<MpcShape S, typename T, typename Set>
 constexpr void mpc_keep_terminal_rows(MPCArtifacts<S, T>& art, const Set& inv) {
@@ -1348,12 +1553,12 @@ constexpr void mpc_keep_terminal_rows(MPCArtifacts<S, T>& art, const Set& inv) {
  */
 template<MpcShape S, typename T, size_t NX>
 constexpr DesignStatus mpc_invariant_terminal(
-    MPCArtifacts<S, T>&                                   art,
-    const Matrix<NX, NX, T>&                              A,
-    const Matrix<NX, S.nu, T>&                            Bs,
-    const Matrix<S.ny, NX, T>&                            C,
-    const MPCConstraintSet<S.nu, S.nxc, S.nyc, T, S.ndu>& constraints,
-    T                                                     target_margin
+    MPCArtifacts<S, T>&                                          art,
+    const Matrix<NX, NX, T>&                                     A,
+    const Matrix<NX, S.nu, T>&                                   Bs,
+    const Matrix<S.ny, NX, T>&                                   C,
+    const MPCConstraintSet<S.nu, S.nxc, S.nyc, T, S.ndu, S.ncl>& constraints,
+    T                                                            target_margin
 ) {
     if (!damp::finite_positive(target_margin) || !(target_margin < T{1})) {
         return DesignStatus::invalid_parameter;
@@ -1398,16 +1603,17 @@ inline constexpr bool mpc_horizons = NC >= 1 && NC <= NP;
  */
 template<MpcShape S, size_t NX, typename T, size_t NW, size_t NV, size_t ND, size_t NXP>
 constexpr MPCArtifacts<S, T> mpc_impl(
-    const StateSpace<NX, S.nu, S.ny, T, NW, NV>&          sys,
-    const Matrix<NX, ND, T>&                              Bd,
-    const Matrix<S.ny, ND, T>&                            Cd,
-    const MPCStageCost<S.nu, S.ny, T>&                    cost,
-    const MPCConstraintSet<S.nu, S.nxc, S.nyc, T, S.ndu>& constraints,
-    const MPCTerminalChoice<S.ny, T>&                     terminal_option,
-    const damp::optional<size_t>&                         budget,
-    const damp::array<size_t, S.nui>&                     integers,
-    const damp::array<size_t, S.nh>&                      holds,
-    const MpcContinuousCost<NXP, S.nu, S.ny, ND, T>&      plant
+    const StateSpace<NX, S.nu, S.ny, T, NW, NV>&                 sys,
+    const Matrix<NX, ND, T>&                                     Bd,
+    const Matrix<S.ny, ND, T>&                                   Cd,
+    const MPCStageCost<S.nu, S.ny, T>&                           cost,
+    const MPCConstraintSet<S.nu, S.nxc, S.nyc, T, S.ndu, S.ncl>& constraints,
+    const MPCTerminalChoice<S.ny, T>&                            terminal_option,
+    const damp::optional<size_t>&                                budget,
+    const damp::array<size_t, S.nui>&                            integers,
+    const damp::array<size_t, S.nh>&                             holds,
+    const MPCCoupling<S.ncl, S.nclp, S.nu, S.ny, T>&             coupling,
+    const MpcContinuousCost<NXP, S.nu, S.ny, ND, T>&             plant
 ) {
     constexpr size_t NP = S.np;
     constexpr size_t NC = S.nc;
@@ -1438,8 +1644,14 @@ constexpr MPCArtifacts<S, T> mpc_impl(
     for (size_t i = 0; i < NT_max; ++i) {
         art.h_terminal(i) = unbounded_bound<T>();
     }
-    if (const DesignStatus data = mpc_data_status<S>(sys, cost, terminal_option.Qy, constraints, integers, holds, art.max_qp_iterations); data != DesignStatus::ok) {
+    if (const DesignStatus data = mpc_data_status<S>(sys, cost, terminal_option.Qy, constraints, integers, holds, coupling, art.max_qp_iterations); data != DesignStatus::ok) {
         return set_status(art, data);
+    }
+    if constexpr (S.ncl > 0) {
+        art.coupling = coupling;
+        if (plant.on) {
+            art.coupling.Edu = coupling.Edu * (T{1} / plant.Ts); // on the rate Δu/Ts, as R_Δu
+        }
     }
     mpc_set_scales(art, constraints, integers);
     if constexpr (S.nh > 0) {
@@ -1492,6 +1704,9 @@ constexpr MPCArtifacts<S, T> mpc_impl(
         }
     }
 
+    if constexpr (S.ncl > 0) {
+        mpc_coupled_rows(art, pred, Ca, starts);
+    }
     mpc_constraint_rows(art, pred, Aa, Ba, starts, constraints);
     if constexpr (NT_max > 0) {
         if (terminal.kind == MPCTerminal::invariant_set) {
@@ -1520,7 +1735,7 @@ template<typename Result, size_t ND, typename T>
             return refused<Result>(DesignStatus::invalid_parameter); // an end NaN or ±Inf, or a lower end above its upper one
         }
         const auto& c = out.mpc.constraints.limits;
-        out.limits = typename Result::Limits{c.actuator, c.actuator_rate, c.output, c.state, disturbance};
+        out.limits = typename Result::Limits{c.actuator, c.actuator_rate, c.output, c.state, c.coupled, disturbance};
     }
     return out;
 }
@@ -1532,8 +1747,8 @@ template<typename Result, size_t ND, typename T>
  */
 using mpc_options = option_set<
     kind::ActuatorLimits, kind::ActuatorRateLimits, one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>, kind::TrackedOutputs, kind::Disturbance,
-    kind::MeasuredDisturbance, kind::OutputLimits, kind::StateLimits, kind::DisturbanceLimits, kind::Terminal, kind::QPIterations, kind::IntegerInputs, kind::HoldSteps, kind::InputDelay,
-    kind::OutputDelay, kind::OperatingPoint, kind::InitialEstimate, kind::Require>;
+    kind::MeasuredDisturbance, kind::OutputLimits, kind::StateLimits, kind::CoupledLimits, kind::DisturbanceLimits, kind::Terminal, kind::QPIterations,
+    kind::IntegerInputs, kind::HoldSteps, kind::InputDelay, kind::OutputDelay, kind::OperatingPoint, kind::InitialEstimate, kind::Require>;
 
 /** @brief The options @p Opts hold no Handover, an LQ law's, which design::mpc refuses with its own message. */
 template<typename... Opts>
@@ -1551,6 +1766,10 @@ inline constexpr bool invariant_set_horizon = !invariant_set_given<Opts...> || N
 template<typename... Opts>
 inline constexpr bool invariant_set_without_state_limits = !invariant_set_given<Opts...> || option_count<kind::StateLimits, Opts...> == 0;
 
+/** @brief An InvariantSet among @p Opts stands without a CoupledLimits, which its rows do not cover: true without one. */
+template<typename... Opts>
+inline constexpr bool invariant_set_without_coupled_limits = !invariant_set_given<Opts...> || option_count<kind::CoupledLimits, Opts...> == 0;
+
 /** @brief An InvariantSet among @p Opts stands without an IntegerInputs, whose moves its terminal law does not make: true without one. */
 template<typename... Opts>
 inline constexpr bool invariant_set_without_integer_inputs = !invariant_set_given<Opts...> || option_count<kind::IntegerInputs, Opts...> == 0;
@@ -1560,7 +1779,8 @@ inline constexpr bool invariant_set_without_integer_inputs = !invariant_set_give
  *        NU inputs and NY outputs: a kind it does not take, one given twice, two filter specs and
  *        a TrackedOutputs beside a disturbance model are refused (mpc_options), with a
  *        message naming the spelling for the limits, the held outputs, the terminal ingredient
- *        and the QP budget, and so is an InvariantSet with NC < NP, a StateLimits, or an IntegerInputs, a
+ *        and the QP budget, and so is an InvariantSet with NC < NP, a StateLimits, a CoupledLimits, or an
+ *        IntegerInputs, a CoupledLimits of another size than the plant's or that reads nothing, a
  *        TerminalCost whose weight is not NY × NY, and a target that holds more outputs than NU
  *        (a regulator's under a measured d: every output), and a HoldSteps that does not give a hold for
  *        each of the NC moves.
@@ -1582,6 +1802,19 @@ constexpr void check_mpc_options() {
     static_assert(
         invariant_set_without_state_limits<Opts...>,
         "An InvariantSet's rows do not cover a StateLimits: bound an output that reads the state with OutputLimits{...}, or leave it out for the DARE terminal cost alone."
+    );
+    static_assert(
+        invariant_set_without_coupled_limits<Opts...>,
+        "An InvariantSet's rows do not cover a CoupledLimits: leave the InvariantSet out for the DARE terminal cost alone."
+    );
+    static_assert(
+        coupled_limits_sized<NU, NY, Opts...>,
+        "CoupledLimits limits one combination per row: .Eu and .Edu have a column for each input of the plant, .Ey one for each output, and .lower and .upper an entry for each row, "
+        "CoupledLimits{.Eu = Matrix{{1.0, 1.0}}, .upper = {5.0}} for one limit on two inputs."
+    );
+    static_assert(
+        coupled_limits_read<Opts...>,
+        "CoupledLimits limits a combination of the inputs (.Eu), the moves (.Edu), and the outputs (.Ey): give at least one, as a Matrix."
     );
     static_assert(
         invariant_set_without_integer_inputs<Opts...>,
@@ -1669,16 +1902,19 @@ template<size_t NY, typename Aim>
 /**
  * @brief The constraints @p c about the operating point @p point, on a law's model of @p NXL states
  *        (@p NID input delay states per input, each at u_op): the QP's rows in deviations from it
- *        (mpc_limits_about), as a design on deviations by hand would take them. Themselves without
- *        a point.
+ *        (mpc_limits_about), as a design on deviations by hand would take them, the coupled limits less
+ *        what @p coupling reads at it. Themselves without a point.
  */
-template<size_t NXL, size_t NID, size_t NU, size_t NXC, size_t NYC, typename T, size_t NDU, typename Point>
-[[nodiscard]] constexpr MPCConstraintSet<NU, NXC, NYC, T, NDU> constraints_about(const MPCConstraintSet<NU, NXC, NYC, T, NDU>& c, const Point& point) {
+template<size_t NXL, size_t NID, size_t NU, size_t NXC, size_t NYC, typename T, size_t NDU, size_t NCL, size_t NCLP, size_t NY, typename Point>
+[[nodiscard]] constexpr MPCConstraintSet<NU, NXC, NYC, T, NDU, NCL> constraints_about(
+    const MPCConstraintSet<NU, NXC, NYC, T, NDU, NCL>& c, const MPCCoupling<NCL, NCLP, NU, NY, T>& coupling, const Point& point
+) {
     if constexpr (has_point<Point>) {
-        MPCConstraintSet<NU, NXC, NYC, T, NDU> out = c;
-        out.limits = mpc_limits_about(c.limits, c.y_outputs, c.x_states, filter_point<NXL, NU, NID>(point).x, point.u, point.y);
+        MPCConstraintSet<NU, NXC, NYC, T, NDU, NCL> out = c;
+        out.limits = mpc_limits_about(c.limits, c.y_outputs, c.x_states, filter_point<NXL, NU, NID>(point).x, point.u, point.y, coupling.at(point.u, point.y));
         return out;
     } else {
+        static_cast<void>(coupling);
         static_cast<void>(point);
         return c;
     }
@@ -1751,21 +1987,22 @@ template<size_t NID, typename Filter, typename Point>
  *        TrackedOutputs @p held lists, else a regulator's (Absent), under the measured d.
  */
 template<
-    Domain D, size_t NP, size_t NC, size_t NT_max, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NYC, size_t NXC, size_t NDU, size_t NUI, size_t NH, size_t NM, typename Held,
-    typename Point = NoPoint, typename Delay = NoDelay>
+    Domain D, size_t NP, size_t NC, size_t NT_max, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NYC, size_t NXC, size_t NDU, size_t NUI, size_t NH,
+    size_t NCL, size_t NCLP, size_t NM, typename Held, typename Point = NoPoint, typename Delay = NoDelay>
 [[nodiscard]] constexpr auto mpc_measured(
-    const StateSpace<NX, NU, NY, T, NW, NV>&      sys,
-    T                                             Ts,
-    const MPCStageCost<NU, NY, T>&                weights,
-    const MPCConstraintSet<NU, NXC, NYC, T, NDU>& constraints,
-    const MPCTerminalChoice<NY, T>&               terminal,
-    const damp::optional<size_t>&                 budget,
-    const damp::array<size_t, NUI>&               integers,
-    const damp::array<size_t, NH>&                holds,
-    const MeasuredDisturbance<NX, NM, T>&         measured,
-    const Held&                                   held,
-    const Point&                                  point = Point{},
-    const Delay&                                  delay = Delay{}
+    const StateSpace<NX, NU, NY, T, NW, NV>&           sys,
+    T                                                  Ts,
+    const MPCStageCost<NU, NY, T>&                     weights,
+    const MPCConstraintSet<NU, NXC, NYC, T, NDU, NCL>& constraints,
+    const MPCTerminalChoice<NY, T>&                    terminal,
+    const damp::optional<size_t>&                      budget,
+    const damp::array<size_t, NUI>&                    integers,
+    const damp::array<size_t, NH>&                     holds,
+    const MPCCoupling<NCL, NCLP, NU, NY, T>&           coupling,
+    const MeasuredDisturbance<NX, NM, T>&              measured,
+    const Held&                                        held,
+    const Point&                                       point = Point{},
+    const Delay&                                       delay = Delay{}
 ) {
     constexpr size_t   NXL = NX + (input_delay_states<Delay> * NU); // the plant, then the delay states
     constexpr size_t   NID = input_delay_states<Delay>;
@@ -1781,6 +2018,8 @@ template<
         .ndu = NDU,
         .nyc = NYC,
         .nxc = NXC,
+        .ncl = NCL,
+        .nclp = NCLP,
         .nui = NUI,
         .nh = NH,
         .nt_max = NT_max,
@@ -1802,7 +2041,7 @@ template<
     const auto cost = mpc_continuous_cost<D>(sys, measured.Bd, Ts, input_delays_of<NU>(delay, Ts));
     const auto map = held_map_of<NY, T>(held);
     // about a point, on the deviations
-    out.mpc = mpc_impl<S>(m.law, *Bd, Matrix<NY, NM, T>{}, weights, constraints_about<NXL, NID>(constraints, point), terminal, budget, integers, holds, cost);
+    out.mpc = mpc_impl<S>(m.law, *Bd, Matrix<NY, NM, T>{}, weights, constraints_about<NXL, NID>(constraints, coupling, point), terminal, budget, integers, holds, coupling, cost);
     // on the QP's model, sampled once
     out.target = target_at<NID>(held_target<D>(sys, Ts, held, delay, *Bd, &m), point, map);
     out = set_status(out, first_failure(out.mpc.status, out.target.status, in_output_order<NY>(held) ? DesignStatus::ok : DesignStatus::bad_index_lists));
@@ -1823,24 +2062,26 @@ template<
  */
 template<
     Domain D, size_t NP, size_t NC, size_t NT_max, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Filter, typename Spec,
-    typename Held, size_t NYC, size_t NXC, size_t NDU, size_t NUI, size_t NH, size_t NM, typename Point = NoPoint, typename Delay = NoDelay, typename DisturbanceBox = Unset, typename Start = Unset>
+    typename Held, size_t NYC, size_t NXC, size_t NDU, size_t NUI, size_t NH, size_t NCL, size_t NCLP, size_t NM,
+    typename Point = NoPoint, typename Delay = NoDelay, typename DisturbanceBox = Unset, typename Start = Unset>
 [[nodiscard]] constexpr auto mpc_estimated_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&      sys,
-    T                                             Ts,
-    const MPCStageCost<NU, NY, T>&                weights,
-    const MPCConstraintSet<NU, NXC, NYC, T, NDU>& constraints,
-    const MPCTerminalChoice<NY, T>&               terminal,
-    const damp::optional<size_t>&                 budget,
-    const damp::array<size_t, NUI>&               integers,
-    const damp::array<size_t, NH>&                holds,
-    const Filter&                                 filter,
-    const Spec&                                   spec,
-    const Held&                                   held,
-    const MeasuredDisturbance<NX, NM, T>&         measured,
-    const Point&                                  point = Point{},
-    const Delay&                                  delay = Delay{},
-    const DisturbanceBox&                         disturbance_limits = DisturbanceBox{},
-    const Start&                                  start = Start{}
+    const StateSpace<NX, NU, NY, T, NW, NV>&           sys,
+    T                                                  Ts,
+    const MPCStageCost<NU, NY, T>&                     weights,
+    const MPCConstraintSet<NU, NXC, NYC, T, NDU, NCL>& constraints,
+    const MPCTerminalChoice<NY, T>&                    terminal,
+    const damp::optional<size_t>&                      budget,
+    const damp::array<size_t, NUI>&                    integers,
+    const damp::array<size_t, NH>&                     holds,
+    const MPCCoupling<NCL, NCLP, NU, NY, T>&           coupling,
+    const Filter&                                      filter,
+    const Spec&                                        spec,
+    const Held&                                        held,
+    const MeasuredDisturbance<NX, NM, T>&              measured,
+    const Point&                                       point = Point{},
+    const Delay&                                       delay = Delay{},
+    const DisturbanceBox&                              disturbance_limits = DisturbanceBox{},
+    const Start&                                       start = Start{}
 ) {
     constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>; // the disturbance model's, its walk checked by check_disturbance
     constexpr size_t NID = input_delay_states<Delay>;
@@ -1888,6 +2129,8 @@ template<
         .ndu = NDU,
         .nyc = NYC,
         .nxc = NXC,
+        .ncl = NCL,
+        .nclp = NCLP,
         .nui = NUI,
         .nh = NH,
         .nt_max = NT_max,
@@ -1901,16 +2144,16 @@ template<
     }
     //! The QP predicts and weighs every output of the law's model (and bounds the ones an OutputLimits lists), the estimate riding B_d and C_d, then the measured d riding its channel
     const auto         cost = mpc_continuous_cost<D>(sys, side_by_side(channels.Bd_c, measured.Bd), Ts, input_delays_of<NU>(in, Ts));
-    const auto         about = constraints_about<NXL, NID>(constraints, point); // about a point, on the deviations
+    const auto         about = constraints_about<NXL, NID>(constraints, coupling, point); // about a point, on the deviations
     Matrix<NXL, ND, T> Bd{};
     if constexpr (ND > 0) {
         Bd = mat::block<NXL, ND>(channels.Bd, 0, 0);
     }
     if constexpr (NM == 0) {
-        out.mpc = mpc_impl<S>(m.law, Bd, channels.Cd, weights, about, terminal, budget, integers, holds, cost);
+        out.mpc = mpc_impl<S>(m.law, Bd, channels.Cd, weights, about, terminal, budget, integers, holds, coupling, cost);
     } else {
         const Matrix<NXL, NM, T> Bm_law = mat::block<NXL, NM>(*Bm, 0, 0); // the law's model: before the late readings' delay states
-        out.mpc = mpc_impl<S>(m.law, side_by_side(Bd, Bm_law), side_by_side(channels.Cd, Matrix<NY, NM, T>{}), weights, about, terminal, budget, integers, holds, cost);
+        out.mpc = mpc_impl<S>(m.law, side_by_side(Bd, Bm_law), side_by_side(channels.Cd, Matrix<NY, NM, T>{}), weights, about, terminal, budget, integers, holds, coupling, cost);
     }
     //! On the filter's model: under d̂ with a disturbance model, and d; a late reading's delay states hold the steady output
     out.target = target_at<NID>(held_target<D>(sys, Ts, aim, delay, *Bm, &mf, share.corrected), point, map);
@@ -1939,6 +2182,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
     const auto       budget = qp_budget_of(opts...);
     const auto       integers = integer_inputs_of(opts...);
     const auto       holds = hold_steps_of<NC>(opts...);
+    const auto       coupling = coupling_of<NP, NC, NU, NY, T>(opts...);
     const auto       held = option<kind::TrackedOutputs>(detail::Absent{}, opts...); // none: a regulator
     const auto       measured = measured_of<NX, T>(opts...);
     const auto       disturbance_limits = option<kind::DisturbanceLimits>(Unset{}, opts...); // the filter's d̂, sized by its disturbance model
@@ -1947,10 +2191,10 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
             static_cast<void>(check_filter_spec_size<FilterOption, NX, NU, NY, NW, Opts...>());
         }
         static_cast<void>(point);
-        return mpc_measured<D, NP, NC, NT_max>(sys, Ts, weights, constraints, terminal, budget, integers, holds, measured, held); // the message says why: nothing further
+        return mpc_measured<D, NP, NC, NT_max>(sys, Ts, weights, constraints, terminal, budget, integers, holds, coupling, measured, held); // the message says why: nothing further
     } else if constexpr (kEstimated) {
         return mpc_estimated_design<D, NP, NC, NT_max>(
-            noise_model(sys), Ts, weights, constraints, terminal, budget, integers, holds, filter_spec_of<NX, NU, NY, T, NW, NV>(opts...),
+            noise_model(sys), Ts, weights, constraints, terminal, budget, integers, holds, coupling, filter_spec_of<NX, NU, NY, T, NW, NV>(opts...),
             option<kind::Disturbance>(detail::Absent{}, opts...), held, measured, point, delays_of(opts...), disturbance_limits, option<kind::InitialEstimate>(Unset{}, opts...)
         );
     } else {
@@ -1959,7 +2203,9 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
             "InitialEstimate starts the MPC's filter, which a filter spec (KalmanNoise, ObserverPoles or ObserverGain) gives: an MPC on the measured state estimates nothing."
         );
         static_cast<void>(disturbance_limits_of<0, T>(disturbance_limits)); // none without a disturbance model: one given does not compile
-        return mpc_measured<D, NP, NC, NT_max>(sys, Ts, weights, constraints, terminal, budget, integers, holds, measured, held, point, option<kind::InputDelay>(NoDelay{}, opts...));
+        return mpc_measured<D, NP, NC, NT_max>(
+            sys, Ts, weights, constraints, terminal, budget, integers, holds, coupling, measured, held, point, option<kind::InputDelay>(NoDelay{}, opts...)
+        );
     }
 }
 

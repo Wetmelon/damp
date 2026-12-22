@@ -144,7 +144,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - There, a type without a deduction guide deduces nothing from a designated field set to a literal, or to a constant declared outside the template ([llvm/llvm-project#114870](https://github.com/llvm/llvm-project/issues/114870)).
   - For example, `design::IntegralAction{.Q = 80.0}` there is `IntegralAction<>`, and the design does not compile.
   - `MPCCost` and `Bounds` fail in the same way. Name their types there: `MPCCost<double, double>{.Qy = 1.0, .Rdu = 0.1}`. An `MPCCost` that does not deduce is refused with a message that says so. It has no deduction guide, because a guide reads the fields in order and not by name: it could not tell `.Rdu = 0.1` from `.Qy = 0.1`.
-  - `OutputLimits` and `StateLimits` fail in the same way when an end is set to a `ColVec` declared outside the template. A `DemandLimit` whose ends are `float` literals stays `DemandLimit<M, double>`.
+  - `OutputLimits` and `StateLimits` fail in the same way when an end is set to a `ColVec` declared outside the template, and `CoupledLimits` when a matrix is set to one, or to a number. It is refused with a message that says so. A `DemandLimit` whose ends are `float` literals stays `DemandLimit<M, double>`.
   - A field computed in the template (`diag(1.0, 2.0)`, `Matrix{{…}}`, `2.0 * q`, or a local `ColVec`) deduces, and so does an index list in braces. A field set directly to a `ColVec{…}` literal does not on clang.
   - The types with deduction guides deduce: `KalmanNoise`, `LQRCost`, `Poles`, `ObserverPoles`, `ObserverGain`, `Gain`, `TerminalCost`, `DOBSpec`, `PLLSpec`, `StateVariableFilterSpec`, `MeasuredDisturbance`, `StateSpace`, `InputDelay`, `OutputDelay`, and the disturbance models with their `.walk` (`CustomDisturbance` too). So do the lists `TrackedOutputs{0, 2}`, the `.outputs` of a disturbance model, `Harmonics`, and `InitialEstimate`, in one pair of braces or two.
   - The guides of `CustomDisturbance` read its fields in order (`Bd`, `Cd`, `outputs`, `walk`), not by name. With two or more disturbances, a square `ND × ND` matrix right after `Bd` is the walk and any other shape is `Cd`, so `{.Bd = Bd, .walk = q}` deduces. With one disturbance, a `1 × 1` matrix there is `Cd` (the `D` of a SISO plant), and the walk is a scalar. A scalar walk deduces in every form. Name the type for a square `Cd` of two or more rows with neither a walk nor outputs, which only a design without a Kalman filter takes.
@@ -177,7 +177,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - A zero within `√ε` of the unit circle is refused, such as the −1 sampling zero of a ZOH-sampled double integrator.
   - A preview that is too short for a zero outside the circle is not refused. Check the result's `output_miss`, the largest output error for a unit step that enters at the end of the preview.
 - **MPC, state and output limits:**
-  - A `StateLimits` with an `InvariantSet` does not compile, because the rows of the set do not cover the states.
+  - A `StateLimits` or a `CoupledLimits` with an `InvariantSet` does not compile, because the rows of the set do not cover them.
   - In an MPC that runs on a filter, the bound holds on the prediction from the estimate. A load that the filter has not caught yet can carry the plant past it.
   - `set_limits` moves only the outputs and states that the design's `OutputLimits` and `StateLimits` list. To move one at run time, list it in the design. It may start unbounded.
   - A runtime type written by hand with either of these limits must give their counts and a solver sized for the extra rows. `MPC law{res}` and `Law<kRes, T>` size it for you.
@@ -188,6 +188,12 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - The design runs in `constexpr` within g++'s budget of 67 M operations up to about the tracking design of a double integrator with a control horizon of 2 and a move limit (21 regions on θ of 4 entries, about 37 M operations); a larger one runs at start-up, where its table is a member (`Law<kRes, T>::Dense`).
   - `Law<kRes, T>` of a `constexpr` design holds its table as a constant of the type, in flash, sized on the design's own regions and facets (the 21-region design: 5.6 KB of flash in float, 424 bytes of RAM for the rest of the law); `::Tunable` holds that table in RAM, and `::Dense` the design's room. The QP's data stay members on every spelling (#487).
   - The tick checks every facet of every region, each region's own count: the table's facets in all, the same for every θ, at most `NR_max × NF_max` dot products of the range's size plus one. On a Cortex-M4F (arm-none-eabi-g++ 14, -O2) the 21-region design's `Law<kRes, float>` tick is 204 instructions, about 310 cycles by `checks/cycle_guesser.py`'s static count, its loops counted once. A search tree (Tøndel, Johansen & Bemporad, 2003) would cut the lookup to the log of the regions.
+- **MPC, coupled limits (`CoupledLimits`):**
+  - The rows are linear, so a circle is a polygon. An octagon inside it gives up as much as 7.6 % of its radius, at the middle of each side.
+  - The QP holds them, and no clamp follows it as one follows an `ActuatorLimits`. A tick with no plan moves the input it holds onto the hard rows, as far as the `ActuatorRateLimits` allows in a tick, and `last_qp_status()` reports it. Until then the command is past the limit.
+  - A row on an output holds on the prediction, at the samples, as an `OutputLimits` does.
+  - Any `CoupledLimits` puts the slack in the QP, one variable more, also where every row is hard.
+  - An explicit MPC holds them inside its range. Past it (`QPStatus::OutsideRange`), its command is clamped only to the limits on `u` and `Δu`.
 - **MPC, integer inputs (`IntegerInputs`):**
   - The time of a tick varies with the search, and its worst case is `QPIterations` relaxations, each a whole QP. A plant whose inputs are all integers can need thousands to prove the best plan, and the law then applies the best one it has found.
   - Each tick's search starts afresh: it does not reuse the last tick's plan.
@@ -199,7 +205,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - The design's check of the poles is of the loop with no limit active, as it is for any `NC < NP`.
   - An `ActuatorRateLimits` allows each planned move one period's change, so the plan cannot ramp inside a hold, and with long holds it expects a slower actuator than the one it has.
 - **MPC, outputs with feedthrough:**
-  - The QP weights and predicts every output of the plant as `y = C·x`, so an output that it weights or bounds must have `D = 0` (`bad_weights` otherwise).
+  - The QP weights and predicts every output of the plant as `y = C·x`, so an output that it weights or bounds, or that a `CoupledLimits` reads, must have `D = 0` (`bad_weights` otherwise).
   - The filter can still read an output with feedthrough if the cost leaves it out: a zero row and column in `Qy` (and in the `Qy` of a `TerminalCost`), and no `OutputLimits` row.
   - `unconstrained_law()` is the law while no limit is active and `y_ref` is held. It leaves out a preview, an input target set at run time, and the filter, so its `x` and `d` are `x̂` and `d̂`. `to_state_space()` includes the filter.
 - **Measured disturbance (`MeasuredDisturbance`):**

@@ -376,6 +376,11 @@ namespace design {
  *   the output limits and its penalty, `MPCCost::slack_weight`, and `set_limits()` moves them at
  *   run time (`MPCLimits::state`). Beside an `InvariantSet`, whose rows do not cover the states,
  *   they do not compile.
+ * - `CoupledLimits`: limits on combinations of the inputs, the moves, and the outputs, such as a budget
+ *   that two actuators share. They are rows of the QP, hard where a row reads inputs and moves alone and
+ *   soft where it reads an output, and `set_limits()` moves them at run time (`MPCLimits::coupled`). They
+ *   are on `u` as the command and `y` as the QP predicts it, with `d̂` through `C_d`. Beside an
+ *   `InvariantSet`, whose rows do not cover them, they do not compile.
  * - `DisturbanceLimits`: clamps `d̂` before the target and the QP read it. `set_limits()` moves it
  *   at run time, with an `InvariantSet` too.
  * - `DareCost`, `InvariantSet`, `TerminalCost`: the terminal option, at most one. Left out, it is
@@ -384,14 +389,14 @@ namespace design {
  *   needs `Rdu + Ru ≻ 0`, and weights that see every mode on the unit circle (`bad_weights`
  *   otherwise). For example, with `Ru = 0` they do not see an input combination that moves no
  *   weighted output at steady state. An `InvariantSet` adds that cost's terminal set as hard rows,
- *   in room for `NT_max` of them, and needs `NC = NP` and no `StateLimits`. A `TerminalCost` opts
+ *   in room for `NT_max` of them, and needs `NC = NP`, no `StateLimits`, and no `CoupledLimits`. A `TerminalCost` opts
  *   out, which is MATLAB®'s default: its `Qy` (`MPCCost::Qy` when left out) weights the last step
  *   and nothing is weighted past it, so the loop is stable only if the horizon covers its settling.
  *   With any of them, the design certifies the loop the law closes while no limit is active (see
  *   Algorithm).
  * - `QPIterations`: the QP's iteration budget each tick. Left out, it is ten times the sum of the
  *   moves, both ends of every limit over the horizon, the terminal rows, and two for the slack
- *   where there are output or state limits. With an `IntegerInputs` it counts relaxations, and is 16
+ *   where there are output, state, or coupled limits. With an `IntegerInputs` it counts relaxations, and is 16
  *   for each integer move.
  * - `IntegerInputs`: the listed inputs take integer values, and each tick searches the integer plans by
  *   branch and bound. It goes with every other option but an `InvariantSet`, which does not compile
@@ -422,14 +427,15 @@ namespace design {
  *   order, or a disturbance model lists an output that the `TrackedOutputs` beside it does not. An
  *   `IntegerInputs` lists an input out of range or twice.
  * - `non_finite_model`: an entry of the plant, of `B_d`, or of `C_d` that is not finite.
- * - `bad_weights`: feedthrough on an output the QP weights or bounds. A weight (an `MPCCost`'s, or the `Qy` of a `TerminalCost`)
+ * - `bad_weights`: feedthrough on an output the QP weights or bounds, or that a `CoupledLimits` reads. A weight (an `MPCCost`'s, or the `Qy` of a `TerminalCost`)
  *   that is not finite, symmetric, and positive semidefinite, or a `slack_weight` that is not finite
  *   and positive. `Rdu + Ru` not positive definite under the DARE cost, or a mode on the unit
  *   circle that no weight sees. A negative or non-finite softness. A noise or a `.walk` that
  *   `design::kalman` refuses.
  * - `invalid_parameter`: an `ActuatorLimits`, `ActuatorRateLimits`, `OutputLimits`, `StateLimits`,
- *   or `DisturbanceLimits` that is not a box (an end that is not finite, or a lower end above its
- *   upper one). A limit that leaves an input of an `IntegerInputs` no integer, or a rate limit there
+ *   `CoupledLimits`, or `DisturbanceLimits` that is not a box (an end that is not finite, or a lower
+ *   end above its upper one). A matrix of a `CoupledLimits` with an entry that is not finite, or a row
+ *   of it that is 0 in all three. A limit that leaves an input of an `IntegerInputs` no integer, or a rate limit there
  *   that allows less than a step a tick. A `HoldSteps` with a hold of 0, or whose holds are not `NP`
  *   together. `QPIterations{0}`. An `InvariantSet::target_margin` outside `(0, 1)`. With a `TerminalCost`, an
  *   input with no `Ru` whose first move reaches no output within `NP` steps. A pole of
@@ -468,15 +474,16 @@ namespace design {
  *   \tilde C = [\,C' \;\; 0 \;\; 0\,],
  * @f]
  * where the primes denote the scaled `B` and `C`. The design scales each input and output by the
- * range of its limits, the upper end less the lower where both are finite and 1 otherwise (and 1 on an
- * input of an `IntegerInputs`), so the QP's conditioning does not depend on the units. The weights are carried onto the scaled signals
+ * range of its limits, and each row of a `CoupledLimits` by its own: the upper end less the lower
+ * where both are finite and 1 otherwise (and 1 on an input of an `IntegerInputs`), so the QP's
+ * conditioning does not depend on the units. The weights are carried onto the scaled signals
  * with the scales, so the cost is on the signals in their own units, and a limit that does not bind
  * leaves the law as it was. The slack is in those units too, and a disturbance is not scaled. The
  * horizon cost condenses into
  * @f$ \tfrac{1}{2} \zeta^\top H \zeta + f^\top \zeta @f$ over @f$ \zeta = [Z; \varepsilon] @f$,
  * with @f$ Z = [\Delta u_0; \dots; \Delta u_{NC-1}] @f$ and
  * @f$ f = [F_x \tilde x_0 - F_r y'_r - F_{ut} u'_t;\; 0] @f$. The hard limits on `u` and `Δu` and
- * the soft limits on outputs and states stack as two-sided rows, one per limit:
+ * the limits on outputs, states, and combinations stack as two-sided rows, one per limit:
  * @f$ A_{con} \zeta @f$ between @f$ b_{lower} + B_{map}\tilde x_0 @f$ and
  * @f$ b_{upper} + B_{map}\tilde x_0 @f$, each end with its own softness on `ε`. After the `NC`
  * moves the input is held (`Δu = 0`), which the augmented model carries. With a `HoldSteps`, each move
@@ -895,13 +902,14 @@ struct ExplicitMPCResult;
  * @par Limits
  * The limits are the design's, and `set_limits()` changes them at run time. The ones on `u` and
  * `Δu` are hard, and the command is clamped into them whatever the solver returns. The ones on
- * outputs and states are soft by default. A limit on d̂ (a `DisturbanceLimits`) is not in the QP:
+ * outputs and states are soft by default. The ones on combinations (a `CoupledLimits`) are hard on
+ * inputs and moves and soft with an output. A limit on d̂ (a `DisturbanceLimits`) is not in the QP:
  * `update()` clamps the estimate into it.
  *
  * `limits()` returns a `design::MPCLimits`, a `Bounds` for each kind, in physical units:
  * `actuator` on u, `actuator_rate` on u's rate per second (`Δu` within it times Ts), `output` on the
  * outputs the `OutputLimits` lists and `state` on the states the `StateLimits` lists, each in the
- * order of its list, and `disturbance` on d̂. A kind the design does not have is empty. To move one,
+ * order of its list, `coupled` on the rows of the `CoupledLimits`, and `disturbance` on d̂. A kind the design does not have is empty. To move one,
  * read them, change it, and set them all:
  * @code
  * auto lim = law.limits();
@@ -950,17 +958,19 @@ struct ExplicitMPCResult;
  * A design with an `IntegerInputs` runs a branch and bound on its own active-set solver, and does not
  * compile with another. A tick starts from the factor of H, and keeps nothing else from the last one.
  *
- * The QP has `NZ1` variables, the `NC·NU` moves and one slack where there are output or state
- * limits, and `NI1` two-sided rows: one for each input and move limit over the `NC` moves, one for
- * each listed output or state at each step of the horizon, and the terminal set's. An iteration of
+ * The QP has `NZ1` variables, the `NC·NU` moves and one slack where there are output, state, or
+ * coupled limits, and `NI1` two-sided rows: one for each input and move limit over the `NC` moves, one
+ * for each listed output or state at each step of the horizon, one for each coupled limit at each move,
+ * or at each step where it reads an output, and the terminal set's. An iteration of
  * the active set costs about `NZ1²` multiply-adds for its solves and `NI1·NZ1` to find a violated
  * row, and `QPIterations` caps the iterations: the budget sets a tick's worst case.
  *
  * A solve that runs out of iterations, or finds no solution, still gives a command, and
  * `last_qp_status()` reports it. With soft output and state limits, the default, the law applies
  * the last iterate: the plan under the limits it had taken in when it stopped. With a hard output
- * or state limit (a softness of 0) or an `InvariantSet`, it applies that plan only when it meets
- * every row, and otherwise holds the input applied last. Either way the command is inside the
+ * or state limit (a softness of 0), a hard `CoupledLimits`, or an `InvariantSet`, it applies that plan
+ * only when it meets every row, and otherwise holds the input applied last. An input held past a hard
+ * coupled limit moves onto it, as far as the limits on `Δu` allow in a tick. Either way the command is inside the
  * limits on `u` and `Δu`.
  *
  * A solver of your own is a type with the call `solver(H, f, A, b, max_iterations)` that returns a
@@ -1032,7 +1042,7 @@ public:
     static constexpr size_t NYM = Core::NYM; ///< The measurement m: the plant's state on the measured state, its outputs through a filter
     static constexpr size_t NM = Core::NM;   ///< Measured-disturbance inputs (0: none); through a filter, its inputs after u
     static constexpr size_t ND = Core::ND;   ///< Disturbance states the filter estimates (0: the measured state, or no disturbance model)
-    static constexpr size_t NZ1 = Core::NZ1; ///< QP decision size: the moves, then the slack of an OutputLimits or a StateLimits
+    static constexpr size_t NZ1 = Core::NZ1; ///< QP decision size: the moves, then the slack of an OutputLimits, a StateLimits, or a CoupledLimits
     static constexpr size_t NI1 = Core::NI1; ///< QP constraint rows, two-sided
     static_assert(
         ND == 0 || S.nz > 0,

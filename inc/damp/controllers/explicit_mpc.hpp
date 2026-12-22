@@ -261,7 +261,7 @@ struct ExplicitSizes {
     static constexpr size_t   NDM = S.ndm();               ///< [d̂; d]
     static constexpr size_t   NREF = S.nz;                 ///< y_ref
     static constexpr size_t   NTH = NXL + NU + NDM + NREF; ///< θ
-    static constexpr size_t   NS = (S.nyc + S.nxc > 0) ? 1 : 0;
+    static constexpr size_t   NS = (S.nyc + S.nxc + S.ncl > 0) ? 1 : 0;
     static constexpr size_t   NL = NU + NS; ///< The first move, then the slack
 };
 
@@ -346,7 +346,7 @@ template<typename R>
         }
     }
 
-    // each row's shift: −u'_prev on the u rows, B_map·x̃0 on the bounded y and x, B_map·x̃0_dev on the terminal set
+    // each row's shift: −u'_prev on the u rows, B_map·x̃0 on the bounded y and x and the coupled limits, B_map·x̃0_dev on the terminal set
     Matrix<NI1, NTH, T> shift{};
     for (size_t m = 0; m < Z::S.nc; ++m) {
         for (size_t j = 0; j < Z::S.nuc; ++j) {
@@ -489,8 +489,8 @@ template<typename R, typename Range>
  * const float u = law.step(r, y); // a lookup, the same command as the online MPC's
  * @endcode
  *
- * The law runs on the design's limits: `set_limits` refuses a change of the u, Δu, output, and state
- * limits. It takes a reference held over the horizon and Ru toward the target's input: a `Preview`
+ * The law runs on the design's limits: `set_limits` refuses a change of the u, Δu, output, state,
+ * and coupled limits. It takes a reference held over the horizon and Ru toward the target's input: a `Preview`
  * and a planned trajectory do not compile on it, and `set_input_target` refuses. A region is a fixed
  * set of active limits, so the regions grow in number with θ's size, the control horizon, and the
  * limits: practical for θ of about 6 to 8 entries, a control horizon of 1 to 3, and a few limits. A
