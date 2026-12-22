@@ -622,7 +622,9 @@ public:
     }
 
     /**
-     * @brief Runs one tick: predicts with the last input, then corrects with the reading.
+     * @brief Runs one tick, given the reading first and then the last input: predicts with the input, then corrects with the reading.
+     *
+     * With one input and one output, the two swapped compile too, so mind the order.
      *
      * @param y The reading taken now.
      * @param u The input applied over the period before it.

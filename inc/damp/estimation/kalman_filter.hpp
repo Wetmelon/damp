@@ -389,6 +389,35 @@ InitialCovariance(Matrix<N, N, T>) -> InitialCovariance<N, T>;
 
 namespace detail {
 
+/** @brief A process noise's .Q of the type @p Q is a nonlinear filter's: NX × NX, one row per state of its model, in the model's scalar. */
+template<typename Q, size_t NX, typename T>
+inline constexpr bool process_noise_fits = damp::convertible_to<const Q&, Matrix<NX, NX, T>>;
+
+/** @brief A .Q that does not fit (process_noise_fits). */
+template<size_t NX, typename T>
+struct MisfitQ {
+    /** @brief From any value that is not an NX × NX matrix of T. */
+    template<typename Q>
+        requires(!process_noise_fits<Q, NX, T>)
+    constexpr MisfitQ(const Q& /*Q*/) {} // NOLINT(google-explicit-constructor): implicit, so `{.Q = ...}` reaches the refusal
+};
+
+/** @brief `{.Q = ...}` with a Q that does not fit: what a nonlinear filter's refusing constructors take in its KalmanNoise's place, so one that fits never reaches them. */
+template<size_t NX, typename T>
+struct MisfitNoise {
+    MisfitQ<NX, T> Q; ///< The Q that does not fit
+};
+
+/** @brief Refuses, at compile time, a nonlinear filter's process noise that does not fit its model: @p Noise is a MisfitNoise. */
+template<typename Noise, size_t NX, typename T>
+consteval void refuse_misfit_noise() {
+    static_assert(
+        process_noise_fits<Noise, NX, T>,
+        "The filter's process noise .Q is NX x NX, a row and a column per state of the model, in the model's scalar: {.Q = diag(q1, ..., qNX)}, "
+        "with .as<float>() on a matrix of doubles for a model in float."
+    );
+}
+
 /** @brief The noise inputs a Kalman design reads: @p N (one per state, or per reading) when the plant declares none (@p NW = 0). */
 template<size_t N, size_t NW>
 inline constexpr size_t noise_inputs = (NW == 0) ? N : NW;
@@ -1282,7 +1311,9 @@ public:
     }
 
     /**
-     * @brief Runs one tick: predicts with the last input, then corrects with the model's own reading.
+     * @brief Runs one tick, given the reading first and then the last input: predicts with the input, then corrects with the model's own reading.
+     *
+     * With one input and one output, the two swapped compile too, so mind the order.
      *
      * When the reading is refused the prediction stands, and `last_status()` says so. A filter that is not
      * valid() returns the estimate as it was.

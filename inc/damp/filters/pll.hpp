@@ -445,6 +445,14 @@ template<typename T, typename... Opts>
     return detail::set_status(out, DesignStatus::ok);
 }
 
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto pll(const PLLSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return pll(spec, T{0}, opts...);
+}
+
 } // namespace design
 
 namespace detail {

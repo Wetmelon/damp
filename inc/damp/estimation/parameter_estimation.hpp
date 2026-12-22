@@ -186,6 +186,14 @@ constexpr FirstOrderPlantEstimatorResult<T> first_order_plant_estimator(const Fi
     return detail::set_status(out, DesignStatus::ok);
 }
 
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto first_order_plant_estimator(const FirstOrderPlantEstimatorSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return first_order_plant_estimator(spec, T{0}, opts...);
+}
+
 } // namespace design
 
 namespace detail {
@@ -618,6 +626,14 @@ constexpr ParameterDriftMonitorResult<T> parameter_drift_monitor(const Parameter
     }
     Result out{.gains = spec, .fast_weight = rates->fast, .slow_weight = rates->slow, .warmup = rates->warmup, .Ts = Ts};
     return detail::set_status(out, DesignStatus::ok);
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto parameter_drift_monitor(const ParameterDriftMonitorSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return parameter_drift_monitor(spec, T{0}, opts...);
 }
 
 } // namespace design

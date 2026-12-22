@@ -381,6 +381,14 @@ constexpr RelayTestResult<T> relay_test(const RelayTestSpec<T>& spec, T Ts, cons
     return detail::set_status(out, DesignStatus::ok);
 }
 
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto relay_test(const RelayTestSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return relay_test(spec, T{0}, opts...);
+}
+
 } // namespace design
 
 /** @brief Names the state of a relay test. */

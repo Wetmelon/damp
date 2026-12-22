@@ -56,6 +56,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
@@ -234,6 +235,13 @@ constexpr StateVariableFilterResult<T> state_variable_filter(const StateVariable
         return detail::refused<Result>(DesignStatus::not_converged);
     }
     return detail::set_status(r, DesignStatus::ok);
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double>
+constexpr auto state_variable_filter(const StateVariableFilterSpec<T>& spec) {
+    detail::refuse_without_ts<T>();
+    return state_variable_filter(spec, T{0});
 }
 
 } // namespace design

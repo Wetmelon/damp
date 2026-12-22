@@ -328,6 +328,7 @@ consteval void check_esc_options() {
  *      scheme without them
  */
 template<typename T, typename... Opts>
+    requires(!detail::design_option<T>)
 constexpr ESCResult<T> esc(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::check_esc_options<Opts...>();
     const ESCLimits<T> limits{.actuator = detail::siso_actuator_limits_of<T>(opts...), .operating_point = detail::siso_box_of<kind::OperatingPointLimits, T>(opts...)};
@@ -364,6 +365,14 @@ constexpr ESCResult<T> esc(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
     return out;
 }
 
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto esc(const ESCSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return esc(spec, T{0}, opts...);
+}
+
 /**
  * @brief Designs an extremum-seeking controller that maximizes a measured power by perturbing the
  *        operating point (a converter's duty cycle or reference voltage), deployed at Ts.
@@ -395,6 +404,7 @@ constexpr ESCResult<T> esc(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
  *   dither has fewer than 8 samples per period, or a coefficient overflows at `Ts`.
  */
 template<typename T, typename... Opts>
+    requires(!detail::design_option<T>)
 constexpr ESCResult<T> esc_mppt(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
     ESCSpec<T> mppt = spec;
     mppt.type = ExtremumType::Maximize;
@@ -402,6 +412,14 @@ constexpr ESCResult<T> esc_mppt(const ESCSpec<T>& spec, T Ts, const Opts&... opt
         mppt.lp_omega = spec.dither_omega / T{5};
     }
     return esc(mppt, Ts, opts...);
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto esc_mppt(const ESCSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return esc_mppt(spec, T{0}, opts...);
 }
 
 } // namespace design

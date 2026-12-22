@@ -31,6 +31,7 @@
 #include "damp/design/pid_design.hpp"
 #include "damp/design/tracked_outputs.hpp"
 #include "damp/detail/law.hpp"
+#include "damp/estimation/detail/mhe_design.hpp"
 #include "damp/estimation/eso.hpp"
 #include "damp/estimation/kalman_filter.hpp"
 #include "damp/estimation/observer.hpp"
@@ -341,5 +342,41 @@ TEST_SUITE("Refusals") {
         CHECK(MoveCall<PV, EV, Waypoints<3, double>, Times<4>>::fault == times_count);
         CHECK(MoveCall<PV, EV, Waypoints<3, double>, Duration<>>::fault == waypoints_no_times);
         CHECK(MoveCall<P, E, Waypoints<3, double>, V, A>::fault == waypoints_and_limits);
+    }
+
+    TEST_CASE("a sampled design's sample time is a number, right after its spec or its plant") {
+        CHECK(detail::gives_sample_time<double>);
+        CHECK(detail::gives_sample_time<float, Limits>);
+        CHECK(detail::gives_sample_time<int>); // `pid(gains, 1)`: the call that takes Ts converts it
+        CHECK(!detail::gives_sample_time<>);
+        CHECK(!detail::gives_sample_time<Limits>);
+        CHECK(!detail::gives_sample_time<Limits, double>);
+        CHECK(!detail::gives_sample_time<detail::Unspelled>);
+
+        CHECK(detail::pid_needs_ts<FOPDT<double>>);
+        CHECK(detail::pid_needs_ts<Ultimate<float>>);
+        CHECK(detail::pid_needs_ts<damp::TransferFunction<1, 2>>);
+        CHECK(detail::pid_needs_ts<Parallel<double>>);
+        CHECK(detail::pid_needs_ts<Standard<double>>);
+        CHECK(!detail::pid_needs_ts<damp::StateSpace<2, 1, 1>>); // a discrete one gives its own
+        CHECK(!detail::pid_needs_ts<double>);
+    }
+
+    TEST_CASE("an MPC's horizons and an MHE's window are given, 1 <= NC <= NP and NH >= 1") {
+        CHECK(detail::mpc_horizons<10, 5>);
+        CHECK(detail::mpc_horizons<1, 1>);
+        CHECK(!detail::mpc_horizons<10, 0>);
+        CHECK(!detail::mpc_horizons<0, 0>);
+        CHECK(!detail::mpc_horizons<5, 6>);
+        CHECK(detail::mhe_horizon<1>);
+        CHECK(!detail::mhe_horizon<0>);
+    }
+
+    TEST_CASE("a nonlinear filter's process noise is NX x NX in the model's scalar") {
+        CHECK(damp::detail::process_noise_fits<Matrix<2, 2>, 2, double>);
+        CHECK(damp::detail::process_noise_fits<double, 1, double>); // one state: a number
+        CHECK(!damp::detail::process_noise_fits<Matrix<3, 3>, 2, double>);
+        CHECK(!damp::detail::process_noise_fits<Matrix<2, 2>, 2, float>);
+        CHECK(!damp::detail::process_noise_fits<double, 2, double>);
     }
 }

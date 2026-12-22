@@ -682,6 +682,14 @@ constexpr SOGIFLLResult<T> sogi_fll(const SOGIFLLSpec<T>& spec, T Ts, const Opts
     return detail::set_status(out, DesignStatus::ok);
 }
 
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto sogi_fll(const SOGIFLLSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return sogi_fll(spec, T{0}, opts...);
+}
+
 } // namespace design
 
 /**

@@ -121,6 +121,7 @@ A pack keeps to one layout:
 - The spec after a plant (and `Ts`) names its type, one of the kinds its slot takes, with no default; bare braces do not compile, and the refusal names the kinds.
   - Each design lists its slot's kinds once, `using fn_spec = spec_set<kind::…>;`, beside its `option_set`, and bare braces reach the slot as `detail::Unspelled`, its default, which the check refuses.
   - A design with no plant whose spec comes first, before `Ts` (`innovation_dob`, `adrc`, `pr`, `lead_lag`, `smc`, `esc`, `repetitive`, …), takes its one spec type in bare braces, its scalar from `Ts`: `design::innovation_dob({.bandwidth = 50.0}, kTs)`.
+  - A design with no form without `Ts` has an overload that refuses a call without it, through `detail::refuse_without_ts`, so that the compiler says what is missing in place of `no matching function`.
 - `state_feedback`'s spec is `LQRCost{.Q, .R, .N}`, the cost of the LQ gain, `Poles{…}` for the gain placed there (`JordanPoles{.blocks, .objective, .objective_weight}` with the Jordan structure and the objective given), or `Gain{.K}` for one given.
 - A filter design's spec is its gain's, `observer(plant, kTs, spec)`:
   - `KalmanNoise{.Q, .R}` is a noise, and gives the Kalman gain.

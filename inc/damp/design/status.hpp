@@ -174,8 +174,9 @@ namespace detail {
  *
  * None is constexpr: reached under constant evaluation (`static constinit LQR law{res};` on a
  * failed design), the call is the compile error, and the compiler's "call to non-constexpr
- * function" line carries the function's name, e.g. design_refused::not_stabilizable(). At run
- * time each does nothing, as refuse_failed_design() does: Damp never faults.
+ * function" line carries the function's name, e.g. design_refused::not_stabilizable(). Its note
+ * quotes the line that declares it, so a comment there prints too. At run time each does nothing,
+ * as refuse_failed_design() does: Damp never faults.
  */
 namespace design_refused {
 
@@ -219,7 +220,7 @@ inline void not_placeable() noexcept {
  * form with Ts = 0, whichever plant it is given. A discrete plant's design takes no Ts,
  * fn(plant, spec, options…); a continuous plant's takes one above 0, fn(plant, Ts, spec, options…).
  */
-inline void invalid_sample_time() noexcept {
+inline void invalid_sample_time() noexcept { // a continuous plant takes a Ts above 0, fn(plant, kTs, spec, opts...), and a discrete one takes none
     refuse_failed_design();
 }
 
@@ -285,6 +286,11 @@ inline void margins_not_met() noexcept {
 
 /** @brief Refused: the designs of a schedule differ in more than their gains (sample period, limits, operating point, or integrated outputs). */
 inline void not_schedulable() noexcept {
+    refuse_failed_design();
+}
+
+/** @brief Refused: a Cascade whose outer law's period is not N times its inner law's, N the count of its InnerTicks (1 without one). */
+inline void periods_not_in_ratio_of_InnerTicks_N() noexcept { // the outer law's Ts is N times the inner law's: Cascade{outer, inner, design::InnerTicks{N}}
     refuse_failed_design();
 }
 

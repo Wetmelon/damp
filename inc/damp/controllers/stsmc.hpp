@@ -226,6 +226,7 @@ constexpr STSMCResult<T, siso_parts<Opts...>> stsmc_deployed(const STSMCGains<T>
  * @see smc() for the first-order (boundary-layer) sliding-mode controller
  */
 template<typename T, typename... Opts>
+    requires(!detail::design_option<T>)
 constexpr STSMCResult<T, detail::siso_parts<Opts...>> stsmc(const STSMCSpec<T>& spec, T Ts, const Opts&... opts) {
     const T    L = spec.disturbance_bound;
     const bool in_domain = damp::finite_positive(L) && damp::isfinite(spec.gain_margin) && spec.gain_margin >= T{1};
@@ -239,6 +240,14 @@ constexpr STSMCResult<T, detail::siso_parts<Opts...>> stsmc(const STSMCSpec<T>& 
                                    }
                                  : STSMCGains<T>{}; // refused below: k₁ = k₂ = 0
     return detail::stsmc_deployed(gains, Ts, opts...);
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto stsmc(const STSMCSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return stsmc(spec, T{0}, opts...);
 }
 
 /**
@@ -257,8 +266,17 @@ constexpr STSMCResult<T, detail::siso_parts<Opts...>> stsmc(const STSMCSpec<T>& 
  * - `invalid_parameter`: `k1` or `k2` is not finite and positive, or `b0` is zero or not finite.
  */
 template<typename T, typename... Opts>
+    requires(!detail::design_option<T>)
 constexpr STSMCResult<T, detail::siso_parts<Opts...>> stsmc(const STSMCGains<T>& gains, T Ts, const Opts&... opts) {
     return detail::stsmc_deployed(gains, Ts, opts...);
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto stsmc(const STSMCGains<T>& gains, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return stsmc(gains, T{0}, opts...);
 }
 
 } // namespace design

@@ -13,6 +13,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
@@ -455,6 +456,13 @@ constexpr FirResult<MaxTaps, T> fir(const FirSpec<T>& spec, T Ts) {
     return detail::fir_cycles<MaxTaps, T>(spec.taps, spec.cutoff * Ts, spec.type, spec.window, Ts);
 }
 
+/** @brief Refuses a call without `Ts`. */
+template<size_t MaxTaps, typename T = double>
+constexpr auto fir(const FirSpec<T>& spec) {
+    detail::refuse_without_ts<T>();
+    return fir<MaxTaps>(spec, T{0});
+}
+
 /**
  * @brief Designs a band-pass or a band-stop FIR from the two edges of its band.
  *
@@ -485,6 +493,13 @@ constexpr FirResult<MaxTaps, T> fir(const FirBandSpec<T>& spec, T Ts) {
         return detail::refused<FirResult<MaxTaps, T>>(DesignStatus::invalid_sample_time);
     }
     return detail::fir_cycles<MaxTaps, T>(spec.taps, spec.lower * Ts, spec.upper * Ts, spec.type, spec.window, Ts);
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<size_t MaxTaps, typename T = double>
+constexpr auto fir(const FirBandSpec<T>& spec) {
+    detail::refuse_without_ts<T>();
+    return fir<MaxTaps>(spec, T{0});
 }
 
 } // namespace design

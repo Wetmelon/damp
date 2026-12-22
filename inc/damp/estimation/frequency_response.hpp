@@ -26,6 +26,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/estimation/detail/estimate.hpp"
@@ -200,6 +201,13 @@ constexpr FrequencyResponseEstimatorResult<NFreq, T> frequency_response_estimato
     return detail::set_status(out, DesignStatus::ok);
 }
 
+/** @brief Refuses a call without `Ts`. */
+template<size_t NFreq, typename T>
+constexpr auto frequency_response_estimator(const SteppedSineSpec<NFreq, T>& table) {
+    detail::refuse_without_ts<T>();
+    return frequency_response_estimator(table, T{0});
+}
+
 /**
  * @brief Designs an estimator of a plant's frequency response at a multi-sine's tones, all at once, sampled every Ts.
  *
@@ -258,6 +266,13 @@ constexpr FrequencyResponseEstimatorResult<NTones, T> frequency_response_estimat
         out.block_samples[i] = *block;
     }
     return detail::set_status(out, DesignStatus::ok);
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<size_t NTones, typename T>
+constexpr auto frequency_response_estimator(const MultiSineSpec<NTones, T>& tones) {
+    detail::refuse_without_ts<T>();
+    return frequency_response_estimator(tones, T{0});
 }
 
 } // namespace design

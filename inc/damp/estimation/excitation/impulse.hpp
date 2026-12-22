@@ -12,6 +12,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
@@ -112,6 +113,13 @@ constexpr ImpulseResult<T> impulse(const ImpulseSpec<T>& spec, T Ts) {
     }
     Result out{.spec = spec, .width_samples = damp::max(*samples, size_t{1}), .Ts = Ts};
     return detail::set_status(out, DesignStatus::ok);
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double>
+constexpr auto impulse(const ImpulseSpec<T>& spec) {
+    detail::refuse_without_ts<T>();
+    return impulse(spec, T{0});
 }
 
 } // namespace design

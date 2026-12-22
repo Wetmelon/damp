@@ -27,8 +27,10 @@ stops the script: a row's marker would not hold for every column.
 Every option is spelled design::X (#363), so the matrices name the types bare, and the script fails
 on a `using option_kind = …;` declared in any namespace but damp::design.
 
-With no argument it checks the matrices and fails (exit 1) when one differs from the headers, or
-when a design's list is in no matrix; make runs it so. --write rewrites them.
+With no argument it checks the matrices and fails (exit 1) when one differs from the headers, when
+a design's list is in no matrix, or when the message that refuses an option elsewhere
+(refuse_known_option) does not name every design that takes it; make runs it so. --write rewrites
+the matrices.
 
 Usage (from repo root):
   python3 tools/option_table.py           # check
@@ -132,6 +134,19 @@ def outside_design() -> list[str]:
     return found
 
 
+REFUSAL = re.compile(r"if constexpr \(\s*((?:damp::is_same_v<K, kind::\w+>[\s|]*)+)\) \{\s*static_assert\((.*?)\n        \);", re.S)
+
+
+def unnamed(taken: dict[str, Listed]) -> list[str]:
+    """Each design that takes an option whose refusal elsewhere (refuse_known_option) does not name it among the designs that do."""
+    found = []
+    for tested, message in REFUSAL.findall(OPTIONS.read_text(encoding="utf-8")):
+        words = set(re.findall(r"\w+", message.replace("lead-lag designs", "lead_lag").replace("sampled simulations", "simulate_sampled")))
+        for kind in re.findall(r"kind::(\w+)", tested):
+            found += [f"{kind}: {design}" for design, listed in taken.items() if kind in listed and design not in words]
+    return found
+
+
 def groups(designs: list[str], taken: dict[str, Listed], rows: list[str]) -> list[list[str]]:
     """The groups of @p designs' table, each its kinds in row order: every design's, merged where they share a kind."""
     merged: list[set[str]] = []
@@ -190,6 +205,12 @@ def main() -> int:
     misplaced = outside_design()
     if misplaced:
         print("option_table: an option type is spelled design::X, so it is declared in namespace damp::design; these are not:\n  " + "\n  ".join(misplaced))
+        return 1
+
+    left_out = unnamed(taken)
+    if left_out:
+        print("option_table: refuse_known_option's message for an option (design/options.hpp) names the designs that take it; it leaves out:\n  "
+              + "\n  ".join(left_out))
         return 1
 
     doc = DOC.read_text(encoding="utf-8")

@@ -381,6 +381,7 @@ template<typename P, typename Gains>
  * @see design::adrc — this observer plus state feedback that cancels f̂
  */
 template<size_t NX, typename T, typename... Opts>
+    requires(!detail::design_option<T>)
 constexpr ESOResult<NX, T> eso(const ESOGains<T>& gains, T Ts, const Opts&... opts) {
     static_assert(NX == 1 || NX == 2, "ESO supports 1st- and 2nd-order plants only");
     detail::eso_options::check<Opts...>();
@@ -424,6 +425,14 @@ constexpr ESOResult<NX, T> eso(const ESOGains<T>& gains, T Ts, const Opts&... op
         return detail::refused<ESOResult<NX, T>>(out.status);
     }
     return out;
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<size_t NX, typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto eso(const ESOGains<T>& gains, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return eso<NX>(gains, T{0}, opts...);
 }
 
 /**
@@ -476,6 +485,14 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
         }
         return eso<detail::chain_plant<P>::order>(g, Ts, opts...);
     }
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<typename P, typename Spec = detail::Unspelled, typename... Opts>
+    requires detail::ChainPlant<P> && (!detail::gives_sample_time<Spec>)
+constexpr auto eso(const P& plant, const Spec& gains = Spec{}, const Opts&... opts) {
+    detail::refuse_without_ts<P, Spec, Opts...>();
+    return eso(plant, detail::chain_plant_scalar_t<P>{0}, gains, opts...);
 }
 
 } // namespace design
@@ -675,7 +692,9 @@ public:
     }
 
     /**
-     * @brief Runs one tick: predicts with the input `u`, then corrects with the reading `y`.
+     * @brief Runs one tick, given the reading first and then the last input: predicts with the input, then corrects with the reading.
+     *
+     * With one input and one output, the two swapped compile too, so mind the order.
      *
      * @param y The reading taken now.
      * @param u The input applied over the period before it.

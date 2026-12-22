@@ -573,8 +573,17 @@ template<typename Specs, size_t NS, Domain D, typename P, typename T, typename S
  * @see lag() for the lag dual; lead_lag() for a lead and a lag in series
  */
 template<typename T = double, typename... Opts>
+    requires(!detail::design_option<T>)
 [[nodiscard]] constexpr detail::lead_lag_result_t<T, 1, Opts...> lead(const LeadSpec<T>& spec, T Ts, const Opts&... opts) {
     return detail::lead_lag_deployed<T, 1>(detail::sections_of<T>(spec, spec.wc), Ts, opts...);
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto lead(const LeadSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return lead(spec, T{0}, opts...);
 }
 
 /**
@@ -720,8 +729,17 @@ lead(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> T
  * @see lead() for phase boost at crossover
  */
 template<typename T = double, typename... Opts>
+    requires(!detail::design_option<T>)
 [[nodiscard]] constexpr detail::lead_lag_result_t<T, 1, Opts...> lag(const LagSpec<T>& spec, T Ts, const Opts&... opts) {
     return detail::lead_lag_deployed<T, 1>(detail::sections_of<T>(spec, spec.wc), Ts, opts...);
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto lag(const LagSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return lag(spec, T{0}, opts...);
 }
 
 /**
@@ -895,8 +913,17 @@ lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), lag compensation
  */
 template<typename T = double, typename... Opts>
+    requires(!detail::design_option<T>)
 [[nodiscard]] constexpr detail::lead_lag_result_t<T, 2, Opts...> lead_lag(const LeadLagSpec<T>& spec, T Ts, const Opts&... opts) {
     return detail::lead_lag_deployed<T, 2>(detail::sections_of<T>(spec, spec.wc), Ts, opts...);
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto lead_lag(const LeadLagSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return lead_lag(spec, T{0}, opts...);
 }
 
 /**
@@ -1004,8 +1031,17 @@ lead_lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P
  *   or with a `fade_time` that is not finite and positive.
  */
 template<typename T = double, typename... Opts>
+    requires(!detail::design_option<T>)
 [[nodiscard]] constexpr detail::lead_lag_result_t<T, 1, Opts...> lead_lag(const LeadLagGains<T>& gains, T Ts, const Opts&... opts) {
     return detail::lead_lag_deployed<T, 1>({detail::ZeroPoleGain<T>{.K = gains.K, .z = gains.z, .p = gains.p, .ok = true}}, Ts, opts...);
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto lead_lag(const LeadLagGains<T>& gains, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return lead_lag(gains, T{0}, opts...);
 }
 
 } // namespace design
