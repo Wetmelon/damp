@@ -3,6 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <random>
@@ -23,6 +24,7 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_nan;
@@ -497,6 +499,105 @@ TEST_SUITE("placement in a given Jordan structure") {
             const T pole = (trial % 2 == 0) ? T{0} : T{0.5};
             CHECK(design::state_feedback(sys, JordanPoles<2, T>{.blocks = {{pole, 2}, {pole, 2}}}).success);
         }
+    }
+
+    TEST_CASE_TEMPLATE("The gain is the same in any units a power of two apart, and so is whether there is one (#543)", T, float, double) {
+        // Four states, two inputs, every state reached from both. Before, the same request in other units
+        // took another gain on most of these, and was refused in some units and placed in others.
+        std::mt19937 gen(543);
+        const auto   entry = [&gen] { return (static_cast<double>(gen() % 2001U) - 1000.0) / 1000.0; };
+        const auto   unit = [&gen] { return static_cast<int>(gen() % 27U) - 13; };
+        for (int trial = 0; trial < 200; ++trial) {
+            CAPTURE(trial);
+            // Dense, or a sampled chain of integrators x0 ← x1 ← x2 ← x3 with a little feedback.
+            const bool             chain = trial % 2 == 1;
+            const auto             domain = chain ? design::detail::TimeDomain::discrete : design::detail::TimeDomain::continuous;
+            StateSpace<4, 2, 4, T> sys{};
+            for (size_t i = 0; i < 4; ++i) {
+                for (size_t j = 0; j < 4; ++j) {
+                    const double link = (j == i + 1) ? 0.01 : 0.0;
+                    sys.A(i, j) = static_cast<T>(chain ? (((i == j) ? 1.0 : link) + (0.001 * entry())) : entry());
+                }
+                sys.B(i, 0) = static_cast<T>(chain ? ((i == 3) ? 0.01 : 0.0) : entry());
+                sys.B(i, 1) = static_cast<T>(chain ? ((i == 1) ? 0.01 : 0.0) : entry());
+            }
+            const auto pole = [&](double re, double im) {
+                return damp::complex<T>{static_cast<T>(chain ? 1.0 + (0.02 * re) : re), static_cast<T>(chain ? 0.02 * im : im)};
+            };
+            const PlacedPoles<4, T>         request = (trial % 4 < 2)
+                                                        ? PlacedPoles<4, T>{.poles = {pole(-1.0, 0.0), pole(-1.5, 0.0), pole(-2.0, 0.0), pole(-0.5, 0.0)}}
+                                                        : PlacedPoles<4, T>{.poles = {pole(-1.0, 0.7), pole(-1.0, -0.7), pole(-2.0, 0.0), pole(-0.5, 0.0)}};
+            damp::optional<Matrix<2, 4, T>> first{};
+            for (int turn = 0; turn < 4; ++turn) {
+                CAPTURE(turn);
+                PlacementUnits<4, 2> units{};
+                for (size_t i = 0; i < 4 && turn > 0; ++i) {
+                    units.states[i] = unit();
+                }
+                for (size_t c = 0; c < 2 && turn > 0; ++c) {
+                    units.inputs[c] = unit();
+                }
+                const auto pair = in_units(sys.A, sys.B, units);
+                const auto placed = place_gain(pair.A, pair.B, request, domain);
+                CHECK(placed.success);
+                const auto K = gain_in_plant_units(damp::optional<Matrix<2, 4, T>>(placed.K), units); // exact: powers of two
+                if (turn == 0) {
+                    first = K;
+                }
+                CHECK(damp::test::within_ulps(*K, *first));
+            }
+        }
+    }
+
+    TEST_CASE_TEMPLATE("Two blocks of two are placed whichever states the far units are given to (#543)", T, float, double) {
+        // The #496 plant. With the units given to some of the states the request was placed, and with the
+        // same units given to others the gain found had a norm near 10¹¹ and it was refused.
+        const Matrix Ac = {{0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 1.0, 0.0}, {0.3, -0.2, 0.7, 0.4}, {-0.5, 0.6, 0.1, -0.8}};
+        const Matrix Bc = {{0.0, 0.0}, {0.0, 0.0}, {1.0, 0.3}, {-0.2, 1.0}};
+        const Matrix S = {{1.0, 0.4, -0.7, 0.2}, {-0.3, 1.1, 0.5, 0.6}, {0.8, -0.2, 0.9, -0.5}, {0.1, 0.7, -0.4, 1.2}};
+        const auto   Si = mat::solve(S, Matrix<4, 4>::identity());
+        REQUIRE(Si);
+        const Matrix<4, 4> A0 = S * Ac * *Si;
+        const Matrix<4, 2> B0 = S * Bc;
+        for (const double far : {1.0, 1e2, 1e4, 1e6}) {
+            damp::array<size_t, 4>       order{0, 1, 2, 3};
+            const damp::array<double, 4> units{1.0, far, damp::sqrt(far), 1.0 / damp::sqrt(far)};
+            do {
+                CAPTURE(far);
+                CAPTURE(order[0]);
+                CAPTURE(order[1]);
+                CAPTURE(order[2]);
+                StateSpace<4, 2, 4, T> sys{.C = Matrix<4, 4, T>::identity(), .Ts = T{1}};
+                for (size_t i = 0; i < 4; ++i) {
+                    for (size_t j = 0; j < 4; ++j) {
+                        sys.A(i, j) = static_cast<T>(A0(i, j) * units[order[i]] / units[order[j]]);
+                    }
+                    sys.B(i, 0) = static_cast<T>(B0(i, 0) * units[order[i]]);
+                    sys.B(i, 1) = static_cast<T>(B0(i, 1) * units[order[i]]);
+                }
+                const auto placed = design::state_feedback(sys, JordanPoles<2, T>{.blocks = {{T{0.5}, 2}, {T{0.25}, 2}}});
+                CHECK(placed.success);
+                double size = 0.0; // ‖K‖ in the first units
+                for (size_t c = 0; c < 4; ++c) {
+                    size = std::hypot(size, static_cast<double>(placed.K(0, c)) * units[order[c]], static_cast<double>(placed.K(1, c)) * units[order[c]]);
+                }
+                CHECK(size < 100.0);
+            } while (std::next_permutation(order.begin(), order.end()));
+        }
+    }
+
+    TEST_CASE_TEMPLATE("A sampled chain of integrators keeps every digit of its gain with its poles near 1 (#543)", T, float, double) {
+        // On Φ = [1, h; 0, 1], Γ = [h²/2; h], poles at 1 − m: k₁ = m²/h² and k₂ = (2m − m²/2)/h, exact for
+        // powers of two. In float the first came out 10% off.
+        const T                 h = static_cast<T>(damp::pow(2.0, -13.0));
+        const T                 m = static_cast<T>(damp::pow(2.0, -10.0));
+        const Matrix<2, 2, T>   A{{T{1}, h}, {T{0}, T{1}}};
+        const Matrix<2, 1, T>   B{{h * h / T{2}}, {h}};
+        const PlacedPoles<2, T> request{.poles = {damp::complex<T>{T{1} - m}, damp::complex<T>{T{1} - m}}};
+        const auto              r = place_gain(A, B, request, design::detail::TimeDomain::discrete);
+        REQUIRE(r.success);
+        CHECK(damp::test::within_ulps(r.K(0, 0), T{64}));
+        CHECK(damp::test::within_ulps(r.K(0, 1), static_cast<T>(((T{2} * m) - (m * m / T{2})) / h)));
     }
 
     TEST_CASE("A structure is admitted by the pair's indices, chains of integrators in far units included (#496)") {

@@ -62,6 +62,11 @@ template<typename T, size_t N, typename U>
  * exact, and returns the gain in the plant's units. So a design in float places a plant whose
  * states or inputs differ in scale by 10⁶ or more, as one in double does.
  *
+ * The scales come from the plant and the poles, so the states' units do not decide whether the poles
+ * can be placed. In units that differ by powers of two the gain is the same one. In others (degrees for
+ * radians) a gain with one input is still the same to rounding, and one with several inputs, which
+ * the poles do not fix, comes out near it: the same poles, with their eigenvectors about as far apart.
+ *
  * @tparam N Number of listed poles
  * @tparam T Scalar type (converted to the plant's scalar if needed)
  */

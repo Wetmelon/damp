@@ -264,13 +264,16 @@ template<size_t NX, size_t NU, typename T>
 /**
  * @brief Single-input gain from the requested characteristic polynomial (Ackermann)
  *
- * K = e_nᵀ·𝒞⁻¹·φ(A), φ(s) = Π(s − pᵢ) with its real coefficients, 𝒞 the controllability
- * matrix; e_nᵀ𝒞⁻¹ is a solve with 𝒞ᵀ. The formula is evaluated in the time unit where ‖A‖ and
- * every |pᵢ| are at most 1 (A′ = A/α, pᵢ′ = pᵢ/α, K = α·K′), so the rank test on 𝒞′ does not
- * depend on the time unit. nullopt if 𝒞′ is numerically rank-deficient (mat::rank): a mode
- * that B reaches only below roundoff would need a gain of order 1/ε. The imaginary parts of φ's
- * coefficients are dropped, so a set that is not conjugate-closed gives a gain that misses it
- * (and fails matched_poles).
+ * @f$ K = e_n^T\,\mathcal{C}^{-1}\,\varphi(A) @f$ with @f$ \varphi(A) = \prod_i (A - p_i I) @f$ and
+ * 𝒞 the controllability matrix; @f$ e_n^T\mathcal{C}^{-1} @f$ is a solve with 𝒞ᵀ. All of it is evaluated
+ * about the mean c of A's diagonal and in the time unit where every entry and pole is at most 1,
+ * A′ = (A − c·I)/α and pᵢ′ = (pᵢ − c)/α, K = α·K′: the shift moves no entry of @f$ e_n^T\mathcal{C}^{-1} @f$,
+ * and the rank test on 𝒞′ does not depend on the time unit. On a sampled plant, A ≈ I + Ts·A_c with
+ * its poles near 1, that keeps the digits the powers of A and the coefficients of φ cancel: an ADRC's
+ * gains come out to a few ε, where they lost up to all of float's digits. nullopt if 𝒞′ is
+ * numerically rank-deficient (mat::rank): a mode that B reaches only below roundoff would need a gain
+ * of order 1/ε. The imaginary part of the product is dropped, so a set that is not conjugate-closed
+ * gives a gain that misses it (and fails matched_poles).
  *
  * @see "Der Entwurf linearer Regelungssysteme im Zustandsraum" (Ackermann, 1972)
  */
@@ -280,27 +283,25 @@ template<size_t NX, typename T>
     const Matrix<NX, 1, T>&                  B,
     const damp::array<damp::complex<T>, NX>& poles
 ) {
-    T alpha = A.norm();
+    using Cplx = damp::complex<T>;
+    T center{0};
     for (size_t i = 0; i < NX; ++i) {
-        alpha = damp::max(alpha, damp::abs(poles[i]));
+        center += A(i, i) / static_cast<T>(NX);
     }
-    if (!(alpha > T{0}) || !damp::isfinite(alpha)) {
-        alpha = T{1};
-    }
-    const T                               inv_alpha = T{1} / alpha;
-    const Matrix<NX, NX, T>               As = A * inv_alpha;
-    damp::array<damp::complex<T>, NX + 1> c{}; // monic φ′(s), highest power first
-    c[0] = damp::complex<T>{T{1}, T{0}};
+    Matrix<NX, NX, T> As = A;
+    T                 alpha{0};
     for (size_t i = 0; i < NX; ++i) {
-        const damp::complex<T> p = poles[i] * inv_alpha;
-        for (size_t k = i + 1; k > 0; --k) {
-            c[k] = c[k] - (p * c[k - 1]);
+        As(i, i) -= center;
+        alpha = damp::max(alpha, damp::abs(poles[i] - Cplx{center}));
+        for (size_t j = 0; j < NX; ++j) {
+            alpha = damp::max(alpha, damp::abs(As(i, j)));
         }
     }
-    Matrix<NX, NX, T> phi = Matrix<NX, NX, T>::identity(); // φ′(A′) by Horner
-    for (size_t k = 1; k <= NX; ++k) {
-        phi = Matrix<NX, NX, T>((As * phi) + (Matrix<NX, NX, T>::identity() * c[k].real()));
+    if (!damp::finite_positive(alpha)) {
+        alpha = T{1};
     }
+    const T inv_alpha = T{1} / alpha;
+    As = As * inv_alpha;
     const Matrix<NX, NX, T> Co = stability::controllability_matrix(As, B);
     if (mat::rank(Co) < NX) {
         return damp::nullopt;
@@ -311,7 +312,12 @@ template<size_t NX, typename T>
     if (!y) {
         return damp::nullopt;
     }
-    return Matrix<1, NX, T>((y->transpose() * phi) * alpha);
+    const Matrix<NX, NX, Cplx> Ac = damp::as<Cplx>(As);
+    Matrix<1, NX, Cplx>        row = damp::as<Cplx>(Matrix<1, NX, T>(y->transpose())); // yᵀ·φ′(A′), a factor at a time
+    for (size_t i = 0; i < NX; ++i) {
+        row = Matrix<1, NX, Cplx>((row * Ac) - (row * ((poles[i] - Cplx{center}) * inv_alpha)));
+    }
+    return Matrix<1, NX, T>(mat::transform(row, [](const Cplx& z) { return z.real(); }) * alpha);
 }
 
 /**
@@ -859,25 +865,11 @@ template<typename E, size_t NX, size_t NU, typename T>
     return out;
 }
 
-/** @brief The binary exponent of each column's largest entry in @p B: input c in the unit 2^e[c] of its largest entry. */
-template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr damp::array<int, NU> input_exponents(const Matrix<NX, NU, T>& B) {
-    damp::array<int, NU> e{};
-    for (size_t c = 0; c < NU; ++c) {
-        T peak{0};
-        for (size_t i = 0; i < NX; ++i) {
-            peak = damp::max(peak, damp::abs(B(i, c)));
-        }
-        e[c] = mat::detail::binary_exponent(peak);
-    }
-    return e;
-}
-
 /** @brief The units a placement works in: x = D·x̃ and u = S·ũ, with D = diag(2^states) and S = diag(2^−inputs). */
 template<size_t NX, size_t NU>
 struct PlacementUnits {
-    damp::array<int, NX> states{}; ///< The exponents of D, as reach_scaled_pair's
-    damp::array<int, NU> inputs{}; ///< The exponents of S⁻¹, as input_exponents'
+    damp::array<int, NX> states{}; ///< The exponents of D
+    damp::array<int, NU> inputs{}; ///< The exponents of S⁻¹
 };
 
 /** @brief (D⁻¹·A·D, D⁻¹·B·S): (A, B) in @p units, exact. */
@@ -907,70 +899,218 @@ template<size_t NX, size_t NU, typename T>
     return K;
 }
 
-/**
- * @brief (A, B) with each state in the unit of the strongest path that reaches it from an input, and
- *        each input in the unit of its largest entry
- *
- * A path is the product of its links, a link counted relative to ‖A − diag(A)‖∞, the largest
- * coupling, so no loop makes one stronger. The links that carry the inputs through the states are
- * then all of the size of the couplings, whatever units the states came in. Balancing A alone does
- * not do that for a chain of integrators, whose ends have no row or no column to balance against.
- * The diagonal reaches no other state, and on a sampled plant, A ≈ I + Ts·A_c, it would set the size
- * at 1 and inflate each state a link further from the inputs by 1/Ts. The scaling is by powers of
- * two, the radix, as in balancing, so it is exact.
- *
- * The placement decides the structure on this pair (admits_structure), and by default tests the
- * rank of B and places on it too (place_gain), so the units do not decide whether a plant is placed.
- *
- * @see "Balancing a Matrix for Calculation of Eigenvalues and Eigenvectors" (Parlett & Reinsch, 1969)
- */
+/** @brief K̃ = S⁻¹·K·D, the gain @p K on the plant in @p units: gain_in_plant_units back. */
 template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr stability::detail::BalancedPair<NX, NU, T> reach_scaled_pair(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B) {
-    stability::detail::BalancedPair<NX, NU, T> out{.B = B};
-    damp::array<bool, NX>                      reached{};
-    const auto                                 reach = [&](size_t i, int path) {
-        if (!reached[i] || path > out.e[i]) {
-            out.e[i] = path;
-            reached[i] = true;
-        }
-    };
-    const auto inputs = input_exponents(B);
-    for (size_t c = 0; c < NU; ++c) {
-        for (size_t i = 0; i < NX; ++i) {
-            out.B(i, c) = mat::detail::scale_by_pow2(B(i, c), -inputs[c]);
-            if (out.B(i, c) != T{0}) {
-                reach(i, mat::detail::binary_exponent(out.B(i, c)));
-            }
+[[nodiscard]] constexpr Matrix<NU, NX, T> gain_in_units(const Matrix<NU, NX, T>& K, const PlacementUnits<NX, NU>& units) {
+    Matrix<NU, NX, T> scaled{};
+    for (size_t r = 0; r < NU; ++r) {
+        for (size_t c = 0; c < NX; ++c) {
+            scaled(r, c) = mat::detail::scale_by_pow2(K(r, c), units.inputs[r] + units.states[c]);
         }
     }
-    T coupling{0}; // ‖A − diag(A)‖∞
+    return scaled;
+}
+
+/** @brief The exponent of a zero entry, or of a path that is not there: below any sum of the exponents of entries. */
+inline constexpr int kNoPath = -(1 << 28);
+
+/** @brief mat::detail::binary_exponent of @p x, kNoPath for 0. */
+template<typename T>
+[[nodiscard]] constexpr int path_exponent(T x) {
+    return (x == T{0}) ? kNoPath : mat::detail::binary_exponent(x);
+}
+
+/** @brief The path_exponent of each coupling of A, the link j → i at [i][j]; none on the diagonal, which reaches no other state. */
+template<size_t NX, typename T>
+[[nodiscard]] constexpr damp::array<damp::array<int, NX>, NX> coupling_links(const Matrix<NX, NX, T>& A) {
+    damp::array<damp::array<int, NX>, NX> links{};
     for (size_t i = 0; i < NX; ++i) {
-        T row{0};
         for (size_t j = 0; j < NX; ++j) {
-            row += (i == j) ? T{0} : damp::abs(A(i, j));
+            links[i][j] = (i == j) ? kNoPath : path_exponent(A(i, j));
         }
-        coupling = damp::max(coupling, row);
     }
-    const int size = mat::detail::binary_exponent(coupling);
-    for (size_t links = 1; links < NX; ++links) {
+    return links;
+}
+
+/**
+ * @brief The rate at which A's couplings feed each other: the largest mean exponent of a loop of
+ *        @p links, to the nearest integer, kNoPath where no loop closes (a chain of integrators)
+ *
+ * A change of the states' units cancels around a loop, so the rate is the plant's alone. By Karp's
+ * theorem it is @f$ \max_v \min_k (d_n(v) - d_k(v))/(n - k) @f$, with d_k(v) the strongest path of k links to v.
+ *
+ * @see "A characterization of the minimum cycle mean in a digraph" (Karp, 1978)
+ */
+template<size_t NX>
+[[nodiscard]] constexpr int loop_rate(const damp::array<damp::array<int, NX>, NX>& links) {
+    damp::array<damp::array<int, NX>, NX + 1> path{}; // path[k][v]: k links, from any state
+    for (size_t k = 1; k <= NX; ++k) {
+        path[k].fill(kNoPath);
         for (size_t i = 0; i < NX; ++i) {
             for (size_t j = 0; j < NX; ++j) {
-                if (reached[j] && i != j && A(i, j) != T{0}) {
-                    reach(i, out.e[j] + mat::detail::binary_exponent(A(i, j)) - size);
+                if (links[i][j] > kNoPath && path[k - 1][j] > kNoPath) {
+                    path[k][i] = damp::max(path[k][i], links[i][j] + path[k - 1][j]);
                 }
             }
         }
     }
-    return in_units(A, B, PlacementUnits<NX, NU>{.states = out.e, .inputs = inputs});
+    int rate = kNoPath;
+    for (size_t v = 0; v < NX; ++v) {
+        if (path[NX][v] == kNoPath) {
+            continue;
+        }
+        int mean = -kNoPath;
+        for (size_t k = 0; k < NX; ++k) {
+            if (path[k][v] > kNoPath) {
+                const int twice = 2 * static_cast<int>(NX - k);
+                const int sum = (2 * (path[NX][v] - path[k][v])) + (twice / 2); // sum/twice, rounded down, is the nearest integer
+                mean = damp::min(mean, (sum >= 0) ? (sum / twice) : -((twice - 1 - sum) / twice));
+            }
+        }
+        rate = damp::max(rate, mean);
+    }
+    return rate;
 }
 
-/** @brief The units of reach_scaled_pair(A, B), each state in the unit of the strongest path from an input, each input in its largest entry's. */
+/**
+ * @brief How far the poles are moved: the exponent of the mean distance from each of @p poles to
+ *        the entry of A's diagonal nearest to it that no other took, kNoPath for 0
+ *
+ * Neither depends on the states' units. On a chain of integrators, continuous or sampled, it is the
+ * bandwidth asked, in A's units of time.
+ */
+template<size_t NX, typename T>
+[[nodiscard]] constexpr int pole_rate(const Matrix<NX, NX, T>& A, const damp::array<damp::complex<T>, NX>& poles) {
+    damp::array<bool, NX> taken{};
+    T                     mean{0};
+    for (size_t i = 0; i < NX; ++i) {
+        size_t nearest = NX;
+        T      best{0};
+        for (size_t j = 0; j < NX; ++j) {
+            const T d = damp::abs(poles[i] - damp::complex<T>{A(j, j)});
+            if (!taken[j] && (nearest == NX || d < best)) {
+                nearest = j;
+                best = d;
+            }
+        }
+        taken[nearest] = true;
+        mean += best / static_cast<T>(NX);
+    }
+    return path_exponent(mean);
+}
+
+/**
+ * @brief The units a placement on (A, B) works in: each state in the unit of the strongest path that
+ *        reaches it from an input, each input in the unit of the largest entry of its column then
+ *
+ * A path is the product of its links, each relative to 2^rate, the larger of loop_rate and
+ * @p moved, the pole_rate of the poles to place. No loop then makes a path stronger, and the links
+ * that carry the inputs through the states are of the size of the distance the poles move, so the
+ * vectors of a chain of integrators, 1, λ, λ², …, are of one size whatever the bandwidth. Balancing A
+ * alone does not do that: the ends of a chain have no row or no column to balance against.
+ *
+ * The units come from the plant and the poles alone: other units of the states move every path to a
+ * state alike, so (A, B) in the units found is the same pair, bit for bit where the change is by powers of
+ * two, and so is the gain, in its units. After any other change the scales, powers of two so that
+ * they are exact, may differ by one, and a gain with several inputs is near the first and not equal
+ * to it: the scales weigh the eigenvectors it is free to choose.
+ *
+ * The inputs are taken one after another, each beside those whose states it also reaches, at the
+ * median of the scales that would make it as strong as they are at a state. So their units do not count
+ * either, but between inputs that share no state: nothing in the plant relates those, and a gain
+ * that couples them (a complex pair placed across them) follows their units.
+ *
+ * A state no input reaches is held to the unit in which it couples into the reached ones at the rate.
+ *
+ * @see "Balancing a Matrix for Calculation of Eigenvalues and Eigenvectors" (Parlett & Reinsch, 1969)
+ */
 template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr PlacementUnits<NX, NU> reach_units(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B) {
-    return {.states = reach_scaled_pair(A, B).e, .inputs = input_exponents(B)};
+[[nodiscard]] constexpr PlacementUnits<NX, NU> reach_units(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, int moved = kNoPath) {
+    const auto links = coupling_links(A);
+    const int  fastest = damp::max(loop_rate(links), moved);
+    const int  rate = (fastest > kNoPath) ? fastest : 0;
+
+    damp::array<damp::array<int, NX>, NU> path{}; // [c][i]: the strongest from input c to state i
+    for (size_t c = 0; c < NU; ++c) {
+        for (size_t i = 0; i < NX; ++i) {
+            path[c][i] = path_exponent(B(i, c));
+        }
+        for (size_t sweep = 1; sweep < NX; ++sweep) {
+            for (size_t i = 0; i < NX; ++i) {
+                for (size_t j = 0; j < NX; ++j) {
+                    if (path[c][j] > kNoPath && links[i][j] > kNoPath) {
+                        path[c][i] = damp::max(path[c][i], path[c][j] + links[i][j] - rate);
+                    }
+                }
+            }
+        }
+    }
+
+    PlacementUnits<NX, NU> out{};
+    out.states.fill(kNoPath);
+    damp::array<bool, NU> taken{};
+    for (size_t n = 0; n < NU; ++n) {
+        size_t next = NU;
+        int    scale = 0;
+        for (size_t c = 0; c < NU; ++c) {
+            damp::array<int, NX> beside{}; // the scales at which it is as strong as the inputs taken, in order
+            size_t               shared = 0;
+            for (size_t i = 0; i < NX && !taken[c]; ++i) {
+                if (path[c][i] > kNoPath && out.states[i] > kNoPath) {
+                    size_t at = shared++;
+                    for (; at > 0 && beside[at - 1] > out.states[i] - path[c][i]; --at) {
+                        beside[at] = beside[at - 1];
+                    }
+                    beside[at] = out.states[i] - path[c][i];
+                }
+            }
+            if (shared > 0) {
+                next = c;
+                scale = beside[(shared - 1) / 2];
+                break;
+            }
+            if (next == NU && !taken[c]) {
+                next = c; // shares no state with them: taken as it is, once no other does
+            }
+        }
+        taken[next] = true;
+        for (size_t i = 0; i < NX; ++i) {
+            if (path[next][i] > kNoPath) {
+                out.states[i] = damp::max(out.states[i], path[next][i] + scale);
+            }
+        }
+    }
+
+    damp::array<bool, NX> reached{};
+    for (size_t i = 0; i < NX; ++i) {
+        reached[i] = out.states[i] > kNoPath;
+    }
+    for (size_t sweep = 1; sweep < NX; ++sweep) {
+        for (size_t j = 0; j < NX; ++j) {
+            for (size_t i = 0; i < NX && !reached[j]; ++i) {
+                if (links[i][j] > kNoPath && out.states[i] > kNoPath) {
+                    const int held = out.states[i] + rate - links[i][j];
+                    out.states[j] = (out.states[j] > kNoPath) ? damp::min(out.states[j], held) : held;
+                }
+            }
+        }
+    }
+    for (size_t i = 0; i < NX; ++i) {
+        out.states[i] = (out.states[i] > kNoPath) ? out.states[i] : 0;
+    }
+    for (size_t c = 0; c < NU; ++c) {
+        int peak = kNoPath;
+        for (size_t i = 0; i < NX; ++i) {
+            if (B(i, c) != T{0}) {
+                peak = damp::max(peak, path_exponent(B(i, c)) - out.states[i]);
+            }
+        }
+        out.inputs[c] = (peak > kNoPath) ? peak : 0;
+    }
+    return out;
 }
 
-/** @brief admits_structure (below) on @p pair as it is, in the units the placement places in (place_eigenstructure), which may be the caller's, not the reach_scaled_pair. */
+/** @brief admits_structure (below) on @p pair as it is, in the units the placement places in (place_eigenstructure), which may be the caller's, not the reach_units of the pair. */
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr bool admits_structure(const stability::detail::BalancedPair<NX, NU, T>& pair, const damp::array<size_t, NU>& degrees) {
     if (degrees[0] == NX) {
@@ -1000,7 +1140,7 @@ template<size_t NX, size_t NU, typename T>
  * @f$ \rho_s @f$ of the staircase's steps give them, @f$ \kappa_1 + \dots + \kappa_j = \sum_s \min(\rho_s, j) @f$
  * (stability::detail::controllable_subspace), whatever the poles.
  *
- * Each rank is read against rounding, 4·NX·ε, on the reach_scaled_pair, so the states' and inputs'
+ * Each rank is read against rounding, 4·NX·ε, in the reach_units, so the states' and inputs'
  * units do not count. The independence of the eigenvectors cannot decide it: with units 10⁴ apart,
  * their rounding alone makes the vectors of an inadmissible structure independent (#496).
  *
@@ -1012,7 +1152,7 @@ template<size_t NX, size_t NU, typename T>
  */
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr bool admits_structure(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const damp::array<size_t, NU>& degrees) {
-    return admits_structure(reach_scaled_pair(A, B), degrees);
+    return admits_structure(in_units(A, B, reach_units(A, B)), degrees);
 }
 
 /** @brief Replaces column @p c of V by @p x in P = V⁻¹ (Sherman–Morrison). @return false, with P spoiled, where V would lose rank. */
@@ -1216,17 +1356,8 @@ struct PlacedBasis {
         }
     }
 
-    /** @brief κ_F(V) with each row (a state) scaled to unit length, so that the states' units do not count. */
-    [[nodiscard]] constexpr scalar_type_t<E> condition() const {
-        using T = scalar_type_t<E>;
-        T sum{0};
-        for (size_t i = 0; i < NX; ++i) {
-            const T row = mat::detail::scaled_norm2<T>(NX, [&](size_t c) { return damp::abs(V(i, c)); });
-            const T col = mat::detail::scaled_norm2<T>(NX, [&](size_t c) { return damp::abs(P(c, i)); });
-            sum += (row * col) * (row * col);
-        }
-        return damp::sqrt(static_cast<T>(NX) * sum);
-    }
+    /** @brief κ_F(V), in the units placed in, which already take the states' out of it: a state no vector holds beyond rounding counts as one. */
+    [[nodiscard]] constexpr scalar_type_t<E> condition() const { return V.norm() * P.norm(); }
 
     /** @brief Whether the columns are independent beyond rounding: 64·ε·condition() < 1. */
     [[nodiscard]] constexpr bool independent() const {
@@ -1547,14 +1678,14 @@ constexpr void search_eigenvectors(const SearchedObjective<NX, NU, E>& objective
  * @brief The gain that places @p request on (A, B); nullopt for a
  *        structure that cannot be placed
  *
- * Placed on (A, B) in @p units, x = D·x̃ and u = S·ũ, by default the reach_scaled_pair, and
+ * Placed on (A, B) in @p units, x = D·x̃ and u = S·ũ, by default the reach_units, and
  * returned in the plant's units, K = S·K̃·D⁻¹, exact for powers of two. In the plant's units, float
  * refused up to a third of the structures of random plants whose states' units were 10⁶ apart
  * (#510). A searched objective is still measured in the plant's units (SearchedObjective).
  *
  * The structure, refused where the pair does not admit the one given (admits_structure), and its
- * eigenvectors (choose_eigenstructure), or parameters drawn for it where those are dependent
- * (draw_parameters), turned apart (separate_eigenvectors), then searched for
+ * eigenvectors (choose_eigenstructure), or parameters drawn for it where those are dependent, or
+ * so nearly that half the digits go, κ_F(V) > 1/√ε (draw_parameters), turned apart (separate_eigenvectors), then searched for
  * the objective asked, if any. From there the search starts in a good basin: from the canonical
  * parameter (the first kernel vector of each pole) it stopped in local minima with κ(V) up to 4000
  * times the sweeps' on random plants with real poles.
@@ -1586,9 +1717,10 @@ template<typename E, size_t NX, size_t NU, typename T>
     PlacedBasis<NX, NU, E> basis{};
     s->assemble(s->k, basis.V, basis.W);
     const bool inverted = basis.invert();
-    if (!inverted || !basis.independent()) {
-        const bool drawn = given && draw_parameters(*s, basis, inverted ? basis.condition() : T{0});
-        if (!drawn && (!inverted || given)) {
+    const bool apart = inverted && basis.independent();
+    if (!apart || damp::sqrt(eps<T>()) * basis.condition() > T{1}) {
+        const bool drawn = NU > 1 && draw_parameters(*s, basis, inverted ? basis.condition() : T{0});
+        if (!apart && !drawn && (!inverted || given)) {
             return damp::nullopt; // dependent vectors: a mode the inputs do not reach, or a structure too close to inadmissible
         }
     }
@@ -1602,7 +1734,7 @@ template<typename E, size_t NX, size_t NU, typename T>
         }
         return any;
     }();
-    if (!chained && !(T{64} * eps<T>() * basis.V.norm() * basis.P.norm() < T{1})) {
+    if (!chained && !basis.independent()) {
         return damp::nullopt;
     }
     if (request.objective != JordanObjective::Separated) {
@@ -1645,13 +1777,15 @@ template<typename E, size_t NX, size_t NU, typename T>
  * place_eigenstructure in real arithmetic for a real spectrum, in complex otherwise. With one input
  * the gain is unique, so free poles that form a cluster (same_cluster), repeats included, whose
  * eigenvectors are nearly parallel, take the Ackermann gain first: in float it is 3 to 20 times
- * closer than the chain's. Either way falls back on the other where it misses the request. The result
- * is certified against the request on the plant as given, in @p domain (matched_poles). Its status is invalid_parameter for a request
+ * closer than the chain's. Either way falls back on the other where it misses the request. The result,
+ * back in the plant's units, is certified against the request in @p domain on the plant in @p units
+ * (matched_poles), whose tolerance and rounding follow the units: in the plant's own, they would decide
+ * which requests are certified. Its status is invalid_parameter for a request
  * that is none whatever the plant (a pole that is not finite, blocks that do not add up to the
  * poles, a weight outside [0, 1], or one with no search to weigh), singular for a rank-deficient B, not_placeable otherwise.
  *
  * Both ways place on (A, B) in @p units, and B's rank is read there, so a B of full rank does not
- * read as singular for its units alone. The units are reach_units(A, B) but where the caller knows
+ * read as singular for its units alone. The units are the reach_units but where the caller knows
  * them better: the current-form filter places on (A, C·A), whose states are in the units C reads
  * them in (with_innovation_gain), so a mode that A forgets is not taken for a state in a small unit.
  */
@@ -1675,7 +1809,7 @@ constexpr PlaceResult<NX, NU, T> place_gain(const Matrix<NX, NX, T>& A, const Ma
         given = given || request.chain[i] != 0;
     }
     const auto certified = [&](const damp::optional<Matrix<NU, NX, T>>& K) -> damp::optional<Result> {
-        const auto e = K ? matched_poles(A, B, *K, request.poles, domain) : damp::nullopt; // on the plant as given
+        const auto e = K ? matched_poles(pair.A, pair.B, gain_in_units(*K, units), request.poles, domain) : damp::nullopt;
         if (!e) {
             return damp::nullopt;
         }
@@ -1703,10 +1837,10 @@ constexpr PlaceResult<NX, NU, T> place_gain(const Matrix<NX, NX, T>& A, const Ma
     return refused<Result>(DesignStatus::not_placeable);
 }
 
-/** @brief place_gain in the reach_units of (A, B). */
+/** @brief place_gain in the reach_units of (A, B) and the poles. */
 template<size_t NX, size_t NU, typename T>
 constexpr PlaceResult<NX, NU, T> place_gain(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const PlacedPoles<NX, T>& request, TimeDomain domain) {
-    return place_gain(A, B, request, domain, reach_units(A, B));
+    return place_gain(A, B, request, domain, reach_units(A, B, pole_rate(A, request.poles)));
 }
 
 /** @brief z = e^{s·Ts} for one complex pole. */
