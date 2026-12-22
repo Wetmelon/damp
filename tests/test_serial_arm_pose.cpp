@@ -26,10 +26,6 @@ using design::LinkAttitude;
 
 namespace {
 
-// A reset that would keep a covariance the joints no longer have.
-template<typename F, typename X>
-concept StateOnlyReset = requires(F& f, const X& x) { f.reset(x); };
-
 constexpr design::AttitudeNoise<double> kImu{.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3};
 
 [[nodiscard]] constexpr DhChain<4, double> digger_chain() {
@@ -540,8 +536,8 @@ TEST_SUITE("SerialArmPoseFilter") {
                     qm[j] -= h;
                     auto fp = filt;
                     auto fm = filt;
-                    fp.set_state(qp);
-                    fm.set_state(qm);
+                    REQUIRE(fp.set_state(qp));
+                    REQUIRE(fm.set_state(qm));
                     H[j] = (fp.frames_world()[f].translation[0] - fm.frames_world()[f].translation[0]) / (2.0 * h);
                 }
                 const Matrix<4, 4, double> P = filt.covariance();
@@ -614,7 +610,6 @@ TEST_SUITE("SerialArmPoseFilter") {
 
         filt.reset(); // to the design's P₀, not an identity
         CHECK(filt.covariance()(0, 0) == doctest::Approx(9.0));
-        static_assert(!StateOnlyReset<SerialArmPoseFilter<1, double>, damp::array<double, 1>>);
     }
 
     TEST_CASE("the design refuses a bad chain, noise or attitude frame, and says which") {
@@ -719,9 +714,9 @@ TEST_SUITE("SerialArmPoseFilter") {
             auto mounts = filt.mounts();
             mounts[1].x() = bad;
             CHECK_FALSE(filt.set_mounts(mounts));
-            auto lost = filt;
-            lost.set_state({bad, T(0), T(0), T(0)});
-            CHECK_FALSE(lost.valid());
+            CHECK_FALSE(filt.set_state({bad, T(0), T(0), T(0)}));
+            CHECK(filt.valid());
+            CHECK(held());
         }
         filt.update_joint(4, T(0)); // no such joint
         CHECK(held());
@@ -743,15 +738,13 @@ TEST_SUITE("SerialArmPoseFilter") {
         CHECK(filt.state()[1] > rate_before + T(0.005));
         CHECK(damp::isfinite(filt.attitude().orientation()(0, 0)));
 
-        // A start that is not finite is not valid, and a reset recovers.
-        filt.reset({test::runtime_nan<T>()}, Matrix<4, 4, T>::identity(), Matrix<6, 6, T>::identity());
-        CHECK_FALSE(filt.valid());
-        filt.reset({}, Matrix<4, 4, T>::identity(), Matrix<6, 6, T>::identity());
+        // A reset forgets the last status.
+        CHECK(filt.reset({}, Matrix<4, 4, T>::identity(), Matrix<6, 6, T>::identity()));
         CHECK(filt.valid());
         CHECK(filt.last_status() == UpdateStatus::ok);
     }
 
-    TEST_CASE_TEMPLATE("an attitude covariance that is none stops the filter until a reset with one", T, float, double) {
+    TEST_CASE_TEMPLATE("a reset with an attitude covariance that is none is refused, and the filter runs on", T, float, double) {
         const auto                         res = design::serial_arm_pose(digger_chain(), ArmPoseNoise{}, LinkAttitude{.frame = 0, .noise = kImu});
         SerialArmPoseFilter                filt(res.template as<T>());
         const damp::array<T, 4>            q0{T(0.1), T(0.5), T(-1.0), T(-0.5)};
@@ -765,14 +758,12 @@ TEST_SUITE("SerialArmPoseFilter") {
             out[2].gyro[2] = T(1);
             return out;
         }();
-        filt.reset(q0, P0, P0_att * T(-1));
-        CHECK_FALSE(filt.valid());
-        filt.predict(imus, T(0.01));
-        CHECK(filt.last_status() == UpdateStatus::refused);
-        CHECK(filt.state()[1] == q0[1]);
-        CHECK(filt.covariance()(1, 1) == P0(1, 1));
-        filt.reset(q0, P0, P0_att);
+        CHECK_FALSE(filt.reset(q0, P0, P0_att * T(-1)));
         CHECK(filt.valid());
+        CHECK(filt.state()[1] == T(0));
+        CHECK(filt.attitude().covariance() == P0_att);
+        CHECK(filt.reset(q0, P0, P0_att));
+        CHECK(filt.state()[1] == q0[1]);
         filt.predict(imus, T(0.01));
         CHECK(filt.last_status() == UpdateStatus::ok);
 
@@ -791,7 +782,7 @@ TEST_SUITE("SerialArmPoseFilter") {
         // Without a LinkAttitude a reset takes none.
         SerialArmPoseFilter fixed(design::serial_arm_pose(digger_chain(), ArmPoseNoise{}).template as<T>());
         static_assert(!requires { fixed.reset(q0, P0, P0_att); });
-        fixed.reset(q0, P0);
+        CHECK(fixed.reset(q0, P0));
         CHECK(fixed.valid());
     }
 
