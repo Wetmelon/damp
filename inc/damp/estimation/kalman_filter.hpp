@@ -443,6 +443,9 @@ template<size_t ND, typename T = double>
 struct ObserverLimits {
     Bounds<ND, T> disturbance{}; ///< Bounds on the disturbance estimate d̂, in d's units (from DisturbanceLimits; unbounded without one)
 
+    /** @brief Whether the limit is a box: its ends finite, the lower at most the upper. */
+    [[nodiscard]] constexpr bool valid() const { return disturbance.valid(); }
+
     /** @brief The limits in another scalar (an unbounded end stays one). */
     template<typename U>
     [[nodiscard]] constexpr ObserverLimits<ND, U> as() const {
@@ -1461,7 +1464,7 @@ public:
     [[nodiscard]] constexpr bool set_limits(const design::ObserverLimits<ND, T>& lim)
         requires(!Store::constant)
     {
-        if (!lim.disturbance.valid() || (!kBoxHeld && detail::bounds_anything(lim.disturbance))) {
+        if (!lim.valid() || (!kBoxHeld && detail::bounds_anything(lim.disturbance))) {
             return false;
         }
         if constexpr (kBoxHeld) {

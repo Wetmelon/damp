@@ -186,6 +186,9 @@ template<typename T = double>
 struct RelayLimits {
     Bounds<1, T> actuator{}; ///< The command's box (ActuatorLimits; unbounded by default), which holds both relay levels
 
+    /** @brief Whether the limit is a box: its ends finite, the lower at most the upper. */
+    [[nodiscard]] constexpr bool valid() const { return actuator.valid(); }
+
     /** @brief Returns the limits in another scalar (an unbounded end stays one). */
     template<typename U>
     [[nodiscard]] constexpr RelayLimits<U> as() const {
@@ -362,12 +365,12 @@ constexpr RelayTestResult<T> relay_test(const RelayTestSpec<T>& spec, T Ts, cons
     const T            timeout = static_cast<T>(detail::option<kind::Timeout>(Timeout<T>{}, opts...).seconds);
     const Bounds<1, T> box = detail::siso_actuator_limits_of<T>(opts...);
     Result             out{
-        .relay = spec,
-        .operating_point = detail::relay_point_of<T>(opts...),
-        .cycle = {cycle.warmup, cycle.measure, static_cast<T>(cycle.period_tolerance)},
-        .timeout = timeout,
-        .limits = {box},
-        .Ts = Ts,
+                    .relay = spec,
+                    .operating_point = detail::relay_point_of<T>(opts...),
+                    .cycle = {cycle.warmup, cycle.measure, static_cast<T>(cycle.period_tolerance)},
+                    .timeout = timeout,
+                    .limits = {box},
+                    .Ts = Ts,
     };
     const bool relay_ok = damp::finite_positive(spec.amplitude) && damp::finite_non_negative(spec.amplitude_neg) && damp::finite_non_negative(spec.hysteresis);
     const bool point_ok = damp::isfinite(out.operating_point.y[0]) && damp::isfinite(out.operating_point.u[0]);

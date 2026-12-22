@@ -63,29 +63,6 @@ struct SMCGains {
 };
 
 /**
- * @struct SMCLimits
- * @brief Holds the limits of an SMC law: on its command and on the command's move.
- *
- * Unbounded by default. design::smc sets them from an ActuatorLimits and an ActuatorRateLimits among its
- * options, and the law reads and changes them at run time with SMCController::limits and
- * set_limits.
- */
-template<typename T = double>
-struct SMCLimits {
-    Bounds<1, T> actuator{};      ///< The command u [lower, upper]
-    Bounds<1, T> actuator_rate{}; ///< The command's rate [lower, upper], in u's units per second
-
-    /** @brief Whether every limit is a box: its ends finite, the lower at most the upper. */
-    [[nodiscard]] constexpr bool valid() const { return actuator.valid() && actuator_rate.valid(); }
-
-    /** @brief The same limits in another scalar. */
-    template<typename U>
-    [[nodiscard]] constexpr SMCLimits<U> as() const {
-        return detail::convert<T, U>(*this);
-    }
-};
-
-/**
  * @struct SMCResult
  * @brief Holds a sliding-mode design deployed at a sample period: the gains, the limits the law
  *        starts with, and Ts.
@@ -97,11 +74,11 @@ struct SMCLimits {
  */
 template<typename T = double>
 struct [[nodiscard]] SMCResult {
-    SMCGains<T>  gains{};                             ///< Controller gains λ, k, b₀, and φ
-    SMCLimits<T> limits{};                            ///< Initial limits on the command and command rate
-    T            Ts{T{0}};                            ///< Fixed-rate tick sample period [s]
-    bool         success{false};                      ///< True when status == DesignStatus::ok
-    DesignStatus status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
+    SMCGains<T>      gains{};                             ///< Controller gains λ, k, b₀, and φ
+    CommandLimits<T> limits{};                            ///< Initial limits on the command and command rate
+    T                Ts{T{0}};                            ///< Fixed-rate tick sample period [s]
+    bool             success{false};                      ///< True when status == DesignStatus::ok
+    DesignStatus     status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -210,11 +187,11 @@ struct [[nodiscard]] SMCResult {
 template<typename T, typename... Opts>
 constexpr SMCResult<T> smc(const SMCGains<T>& gains, T Ts, const Opts&... opts) {
     detail::check_siso_options<detail::smc_options, Opts...>();
-    const SMCLimits<T> limits{.actuator = detail::siso_actuator_limits_of<T>(opts...), .actuator_rate = detail::siso_actuator_rate_limits_of<T>(opts...)};
+    const CommandLimits<T> limits{.actuator = detail::siso_actuator_limits_of<T>(opts...), .actuator_rate = detail::siso_actuator_rate_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {
         return detail::refused<SMCResult<T>>(DesignStatus::invalid_sample_time);
     }
-    if (!limits.actuator.valid() || !limits.actuator_rate.valid() || !detail::smc_gain_set(gains.lambda, gains.k, gains.b0, gains.phi, Ts)) {
+    if (!limits.valid() || !detail::smc_gain_set(gains.lambda, gains.k, gains.b0, gains.phi, Ts)) {
         return detail::refused<SMCResult<T>>(DesignStatus::invalid_parameter);
     }
     SMCResult<T> out{.gains = gains, .limits = limits, .Ts = Ts};
@@ -257,7 +234,7 @@ constexpr SMCResult<T> smc(const SMCGains<T>& gains, T Ts, const Opts&... opts) 
  * | track(u, r, y) | in place of `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command |
  * | gains(), set_gains(g) | `lambda`, `k`, `b0`, and `phi` in force (`design::SMCGains`); changes them at run time |
- * | limits(), set_limits(lim) | the limits on the command and its move (`design::SMCLimits`); changes them at run time |
+ * | limits(), set_limits(lim) | the limits on the command and its move (`design::CommandLimits`); changes them at run time |
  * | last_command(), sample_time() | the last command; the sample period |
  * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
  * | valid(), reset() | whether the law runs; clears the last error and the last command |
@@ -418,7 +395,7 @@ public:
     // ---- limits -------------------------------------------------------------------------
 
     /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
-    [[nodiscard]] constexpr design::SMCLimits<T> limits() const { return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
+    [[nodiscard]] constexpr design::CommandLimits<T> limits() const { return {.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
 
     /**
      * @brief Changes the limits, from the next tick on.
@@ -431,7 +408,7 @@ public:
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const design::SMCLimits<T>& lim)
+    [[nodiscard]] constexpr bool set_limits(const design::CommandLimits<T>& lim)
         requires kLimitsHeld
     {
         return cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts);

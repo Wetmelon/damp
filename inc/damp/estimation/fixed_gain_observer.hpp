@@ -655,7 +655,7 @@ public:
     [[nodiscard]] constexpr bool set_limits(const design::ObserverLimits<ND, T>& lim)
         requires(!Store::constant)
     {
-        if (!lim.disturbance.valid() || (!kBoxHeld && detail::bounds_anything(lim.disturbance))) {
+        if (!lim.valid() || (!kBoxHeld && detail::bounds_anything(lim.disturbance))) {
             return false;
         }
         if constexpr (kBoxHeld) {

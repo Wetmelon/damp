@@ -384,7 +384,7 @@ A law's limits struct starts with `actuator`, and a design result holds the same
 | --- | --- |
 | `StateFeedbackLimits`, `MPCLimits` | `actuator`, then `actuator_rate`, …, `disturbance` (from `DisturbanceLimits`) |
 | `design::PIDLimits` | `actuator`, `actuator_rate`, and `integral`, on the I term in u's units, from `AntiWindup` |
-| One per SISO family | `actuator`, `actuator_rate` |
+| `design::CommandLimits` (SMC, STSMC, lead-lag, and `SwitchedController`) | `actuator`, `actuator_rate` |
 | PR's | Also `resonant`, its resonant sum in u's units, from `AntiWindup` |
 | ESC's | `actuator`, `operating_point` (from `OperatingPointLimits`) |
 | `MHELimits` | `state`, the bounds of the states its `StateLimits` lists, and `disturbance`, those of d̂ with a disturbance model, hard rows of the window |

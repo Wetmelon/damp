@@ -104,6 +104,9 @@ template<typename T = double>
 struct DOBLimits {
     Bounds<1, T> disturbance{}; ///< Clamp box applied to d̂ after each update (from DisturbanceLimits; unbounded by default)
 
+    /** @brief Whether the limit is a box: its ends finite, the lower at most the upper. */
+    [[nodiscard]] constexpr bool valid() const { return disturbance.valid(); }
+
     /** @brief The limits in another scalar (an unbounded end stays one). */
     template<typename U>
     [[nodiscard]] constexpr DOBLimits<U> as() const {

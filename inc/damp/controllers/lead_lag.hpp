@@ -148,29 +148,6 @@ struct LeadLagSpec {
 };
 
 /**
- * @struct LeadLagLimits
- * @brief Holds the limits of a lead-lag law: on its output and on the output's move.
- *
- * Unbounded by default. The design sets the ones a law starts with from its options (ActuatorLimits,
- * ActuatorRateLimits), and the law reads and changes them at run time with LeadLagController::limits
- * and LeadLagController::set_limits.
- */
-template<typename T = double>
-struct LeadLagLimits {
-    Bounds<1, T> actuator{};      ///< The output u [lower, upper]
-    Bounds<1, T> actuator_rate{}; ///< The output's rate [lower, upper], in its units per second
-
-    /** @brief Whether every limit is a box: its ends finite, the lower at most the upper. */
-    [[nodiscard]] constexpr bool valid() const { return actuator.valid() && actuator_rate.valid(); }
-
-    /** @brief The same limits in another scalar. */
-    template<typename U>
-    [[nodiscard]] constexpr LeadLagLimits<U> as() const {
-        return detail::convert<T, U>(*this);
-    }
-};
-
-/**
  * @struct LeadLagResult
  * @brief Holds a lead-lag design deployed at a sample period: its sections in series, the limits
  *        the law starts with, and Ts.
@@ -193,7 +170,7 @@ struct [[nodiscard]] LeadLagResult {
     using FadeTime = detail::maybe<kHandover, T, detail::LeadLagSlot::lead_lag_design_fade>;
 
     damp::array<LeadLagGains<T>, NS> gains{};                             ///< Parameters (K, z, p) for each section in series, starting from the input
-    LeadLagLimits<T>                 limits{};                            ///< Initial limits on the output and output rate
+    CommandLimits<T>                 limits{};                            ///< Initial limits on the output and output rate
     T                                Ts{};                                ///< Fixed-rate tick sample period [s]
     bool                             success{false};                      ///< True when status == DesignStatus::ok
     DesignStatus                     status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
@@ -326,7 +303,7 @@ template<size_t NS, typename T, typename... Opts>
             return refused<Result>(DesignStatus::invalid_parameter);
         }
     }
-    if (!out.limits.actuator.valid() || !out.limits.actuator_rate.valid()) {
+    if (!out.limits.valid()) {
         return refused<Result>(DesignStatus::invalid_parameter);
     }
     if constexpr (lead_lag_handover<Opts...>) {
@@ -1047,7 +1024,7 @@ template<typename T = double, typename... Opts>
  * | track(u, e), track(u, r, y) | in place of each `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the output that went out, where a stage after the compensator clamped it |
  * | gains(), set_gains(g) | each section's K, z, and p (`design::LeadLagGains`); changes them at run time |
- * | limits(), set_limits(lim) | the limits on the output and its move (`design::LeadLagLimits`); changes them at run time |
+ * | limits(), set_limits(lim) | the limits on the output and its move (`design::CommandLimits`); changes them at run time |
  * | last_command(), sample_time() | the last output; the sample period |
  * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
  * | valid(), reset() | whether the compensator runs; clears the sections, the last output, and a handover's mismatch |
@@ -1235,7 +1212,7 @@ public:
     // ---- limits -------------------------------------------------------------------------
 
     /** @brief Returns the limits in force: the design's, or the last ones `set_limits` took. */
-    [[nodiscard]] constexpr design::LeadLagLimits<T> limits() const { return design::LeadLagLimits<T>{.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
+    [[nodiscard]] constexpr design::CommandLimits<T> limits() const { return design::CommandLimits<T>{.actuator = cmd_.actuator(), .actuator_rate = cmd_.actuator_rate()}; }
 
     /**
      * @brief Changes the limits, from the next tick on.
@@ -1248,7 +1225,7 @@ public:
      * @note One context owns a law: call this between ticks, from the context that runs them
      *       (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const design::LeadLagLimits<T>& lim)
+    [[nodiscard]] constexpr bool set_limits(const design::CommandLimits<T>& lim)
         requires kLimitsHeld
     {
         return cmd_.set(lim.actuator, lim.actuator_rate, k_->Ts);

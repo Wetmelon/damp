@@ -514,6 +514,9 @@ struct FrequencyLimits {
     T lower{static_cast<T>(0.5)};              ///< Lower frequency bound [Hz], > 0 (default 0.5 Hz)
     T upper{damp::numeric_limits<T>::max()};   ///< Upper frequency bound [Hz] (default, and at most, the highest frequency the loop's front end can run at)
 
+    /** @brief Whether the limits are a band: its ends finite, the lower above 0 and below the upper. */
+    [[nodiscard]] constexpr bool valid() const { return damp::finite_positive(lower) && damp::isfinite(upper) && lower < upper; }
+
     /** @brief The same limits in another scalar: an end left out stays one. */
     template<typename U>
     [[nodiscard]] constexpr FrequencyLimits<U> as() const {
@@ -553,7 +556,7 @@ namespace detail {
  */
 template<typename T>
 [[nodiscard]] constexpr damp::optional<Bounds<1, T>> tracked_band(const design::FrequencyLimits<T>& limits, T frequency, T highest) {
-    if (!damp::finite_positive(limits.lower) || !damp::isfinite(limits.upper) || !damp::finite_positive(frequency) || !damp::finite_positive(highest)) {
+    if (!limits.valid() || !damp::finite_positive(frequency) || !damp::finite_positive(highest)) {
         return damp::nullopt;
     }
     const T upper = damp::min(limits.upper, highest);

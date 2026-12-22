@@ -60,6 +60,7 @@ and [known limitations](docs/known_limitations.md)).
 - **Breaking:** `SisoLaw` asks a law for `last_status()`, so a law of your own needs one to be a `SmithPredictor`'s primary, and `ADRC` cannot be one until it has it (#585).
 - `PIDController`'s `track(u, r, y, dt)` with a `dt` that is not finite and positive no longer records `u`: the tick is refused, as `step(r, y, dt)` is (#585).
 - `UpdateStatus` has its own header, `damp/estimation/update_status.hpp`; `control.hpp` and the headers that had it still bring it in (#512).
+- **Breaking:** `design::CommandLimits` holds the limits on a command and its move, for `SMCController`, `STSMCController`, `LeadLagController`, and `SwitchedController`: it replaces `SMCLimits`, `STSMCLimits`, `LeadLagLimits`, and `SwitchedLimits`. The limits of a DOB, an observer, an RLS, a relay test, an LQ law, and a frequency tracker say whether they are boxes with `valid()` too, as the others do (#591).
 
 ### Fixed
 
