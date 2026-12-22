@@ -2801,11 +2801,18 @@ def topic_cards() -> str:
     return "".join(f'<h3 id="{slug(group)}" class="grp"><a href="{group_file(group)}">{esc(group)}</a></h3>{cards_of(titles)}' for group, titles in TOPIC_GROUPS)
 
 
-def topic_intro(name: str) -> list[str]:
-    """A topic's or a group's overview on its page, under its note: the paragraphs of docs/topics/<slug>.md (Markdown inline), what
-    its pages are for and how they fit together."""
+def topic_intro(name: str) -> str:
+    """A topic's or a group's overview on its page, under its note: the paragraphs and the tables of docs/topics/<slug>.md (Markdown
+    inline), what its pages are for, which one to use, and how they fit together."""
     path = ROOT / "docs" / "topics" / f"{slug(name)}.md"
-    return [" ".join(p.split()) for p in path.read_text(encoding="utf-8").split("\n\n") if p.strip()] if path.exists() else []
+
+    def shown(text: str) -> str:
+        if not text.startswith("|"):
+            return f"<p>{md_inline(' '.join(text.split()))}</p>"
+        head, _, *rows = [[md_inline(c.strip()) for c in line.strip().strip("|").split("|")] for line in text.splitlines()]
+        return table(head, rows)
+
+    return "".join(shown(p.strip()) for p in path.read_text(encoding="utf-8").split("\n\n") if p.strip()) if path.exists() else ""
 
 
 def topic_example(name: str) -> str:
@@ -2820,7 +2827,7 @@ def group_page(group: str, designs: dict[str, "Design"], c: Corpus) -> tuple[str
     """A group's page: its note, its overview, its topics' cards, its own example if it has one, and each topic's note."""
     body = [f'<h1 class="title">{esc(group)}</h1>', f'<p class="lede">{esc(GROUP_NOTES[group])}</p>']
     toc: list[tuple[str, str]] = []
-    section("overview", "Overview", "".join(f"<p>{md_inline(text)}</p>" for text in topic_intro(group)), toc, body)  # under a heading, apart from the lede
+    section("overview", "Overview", topic_intro(group), toc, body)  # under a heading, apart from the lede
     section("topics", "Topics", cards_of(dict(TOPIC_GROUPS)[group]), toc, body)
     section("example", "Example", topic_example(group), toc, body)
     for t in dict(TOPIC_GROUPS)[group]:  # each topic's note; its example and its pages are on its own page
@@ -2839,7 +2846,7 @@ def topic_page(t: Topic, designs: dict[str, Design], c: Corpus) -> tuple[str, li
     cat, names = t.title, in_topic("design", t.title)
     body = [f'<h1 class="title">{esc(cat)}</h1>', f'<p class="lede">{esc(CATEGORY_NOTES[cat])}</p>']
     toc: list[tuple[str, str]] = []
-    section("overview", "Overview", "".join(f"<p>{md_inline(text)}</p>" for text in topic_intro(cat)), toc, body)  # under a heading, apart from the lede
+    section("overview", "Overview", topic_intro(cat), toc, body)  # under a heading, apart from the lede
 
     def rows(ns: list[str]) -> list[list[str]]:
         return [[f'<a href="{page_file("design", n)}"><code>{esc(n)}</code></a>', lede_sentence(designs[n])] for n in ns]

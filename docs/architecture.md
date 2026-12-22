@@ -350,76 +350,38 @@ No design can check the kind of a number given to it.
 
 ## Limits
 
-- A law's output limit is a `Bounds`, unbounded by default.
-- It is given as an `ActuatorLimits` among its design's options, and refused when it is not a box.
-- Every limit a law clamps into is a design option, so its `Law` holds only the ones given:
-  - `ActuatorLimits` and `ActuatorRateLimits`.
-  - An `IntegralAction`'s and an `AntiWindup`'s `.limits`.
-  - A `DemandLimit`.
-  - `DisturbanceLimits` on the d̂ of an LQG, an MPC, or a filter with a disturbance model, or a DOB's.
-  - An ESC's `OperatingPointLimits` ([#228](https://github.com/Wetmelon/damp/issues/228)).
+[The guide](guide.md#limits-and-anti-windup) has the contract every law follows, each law's limits and what it does behind a clamp, and the option each limit comes from. This section has the reasons, and what a new law owes.
+
+- Every limit a law clamps into is a design option, so its `Law` holds only the ones given, and an option left out costs no code and no RAM.
+- A limit is a `Bounds`, one type for every law, unbounded by default. One that is not a box is refused, by the design and by `set_limits` alike.
+- A limits struct starts with `actuator`, and a design result holds the same struct as `limits`, so the result, the runtime, and `set_limits(lim)` share one spelling.
+- A new law with memory gets all of it: `tests/test_contract.cpp` checks every SISO runtime against `SisoLaw` (`concepts.hpp`) and lists the gaps each still has.
 
 ### Reading and setting them
 
-- Every law (LQ, MPC, PID, and the other SISO laws) reads its run-time limits with `limits()` and sets them with `set_limits(lim)`.
-- `set_limits` refuses a limit that is not a box: it returns false and changes nothing.
-- On a `constexpr` design's `::Tunable`, it also refuses a limit its design left out.
-  - That `::Tunable` holds no code and no RAM for the limit, and reads it back unbounded.
-  - `::Dense` takes any limit its limits struct holds ([#221](https://github.com/Wetmelon/damp/issues/221)). An LQ law's move limit and its number of demand caps are part of its shape (`LqShape::ndu`, `LqShape::nc`): its `::Dense` holds a move limit only where the design took an `ActuatorRateLimits`, and nested caps only where it took a `DemandLimits`.
-- A `constexpr` design's `Law` reads its limits and has no `set_limits`: they are constants of the type, as its gains are.
+- `set_limits` on a `constexpr` design's `::Tunable` refuses a limit its design left out, because that `::Tunable` holds no code and no RAM for it.
+- `::Dense` takes any limit its limits struct holds ([#221](https://github.com/Wetmelon/damp/issues/221)). An LQ law's move limit and its number of demand caps are part of its shape (`LqShape::ndu`, `LqShape::nc`): its `::Dense` holds a move limit only where the design took an `ActuatorRateLimits`, and nested caps only where it took a `DemandLimits`.
+- A `constexpr` design's `Law` has no `set_limits`: its limits are constants of the type, as its gains are.
   - The concepts are `ReadsLimits` and `HoldsLimits`.
   - An MPC's `Law` keeps its QP data, and so its limits, in members.
-- Laws whose gains a user retunes take them with `gains()` and `set_gains(g)`, and another design at the same sample period with `set_gains(res)`, which keeps the limits and the memory.
+- Laws whose gains a user retunes take them with `gains()` and `set_gains(g)`, and another design at the same sample period with `set_gains(res)`, which keeps the limits and the memory. An RLS retunes its memory τ so.
 - A value that another estimator moves at run time, or that is model data and not a gain, has a named setter of its own, which refuses as `set_gains` does:
-  - `PRController::set_frequency(w0)` moves the resonance alone, to a PLL's frequency for example, and `gains()` reads it back;
+  - `PRController::set_frequency(w0)` moves the resonance alone, and `gains()` reads it back. It takes rad/s: give it 2π times a PLL's frequency, which is in Hz.
   - `ESKFOrientationFilter::set_measurement_noise(R)`, `set_accel_gate(gate)`, and `set_covariance(P)` replace a reading's noise, its gate, and the error covariance. A covariance that is not one leaves the filter not `valid()`.
 - A primitive has no design and no `gains()`: `Delay`, `SOGI`, `MSTOGI`, `MedianFilter`, `MovingAverage`, `Goertzel`, and `HarmonicAnalyzer`. A `Delay` takes its delay and a window its length when constructed, `Delay<16> d{3}`, or later from `set_delay(…)` and `set_window(n)`. An `NlmsFilter` has no design either: it learns its weights, and `set_gains(spec)` takes their number and the step size.
-- `Cascade` and `SmithPredictor` forward to the law they hold, and `SwitchedController` sets every law's.
 
-### The limits structs
+### A tick with an argument that is not finite
 
-A law's limits struct starts with `actuator`, and a design result holds the same struct as `limits`:
-
-| Struct | Fields |
-| --- | --- |
-| `StateFeedbackLimits`, `MPCLimits` | `actuator`, then `actuator_rate`, …, `disturbance` (from `DisturbanceLimits`) |
-| `design::PIDLimits` | `actuator`, `actuator_rate`, and `integral`, on the I term in u's units, from `AntiWindup` |
-| `design::CommandLimits` (SMC, STSMC, lead-lag, and `SwitchedController`) | `actuator`, `actuator_rate` |
-| PR's | Also `resonant`, its resonant sum in u's units, from `AntiWindup` |
-| ESC's | `actuator`, `operating_point` (from `OperatingPointLimits`) |
-| `MHELimits` | `state`, the bounds of the states its `StateLimits` lists, and `disturbance`, those of d̂ with a disturbance model, hard rows of the window |
-| `ObserverLimits` | `disturbance`, the box a filter's d̂ is clamped into after each update (`FixedGainObserver`, `KalmanFilter`) |
-| `RLSLimits` | `parameters`, the box its `ParameterLimits` gives |
-
-- The MHE reads and sets its limits the same way; `design::mhe` takes `kalman`'s disturbance models, and a `DisturbanceLimits` on d̂.
-- An RLS (`design::rls`) reads and sets its `RLSLimits` too, and retunes its memory τ with `gains()` and `set_gains(g)`.
-
-### The clamp and the law's memory
-
-- The tick returns a command inside its limits.
-- With nothing else set, the law's memory holds against that clamp: conditional integration, or an observer or internal model on the clamped command.
-- A clamp after the law is reported with `back_calculate`, to the same effect.
-- A new law with memory gets all of it: `tests/test_contract.cpp` checks every SISO runtime against `SisoLaw` (`concepts.hpp`) and lists the gaps each still has.
 - An LQ law or an MPC tests the command and the integrators' error it forms, once, before it writes any memory, and an MPC its arguments before its QP. A refused `step`'s time update stands, as the period passed.
 - A SISO law's tick with an argument that is not finite changes nothing, returns the last command inside the limits, and leaves `last_status()` `refused`: the check and the status are one class, `detail::TickStatus` (`controllers/detail/siso_command.hpp`), which reads each argument's own bits, since fast-math folds the error of a NaN with itself to 0.
 
 ### Move limits
 
-- A move limit is an `ActuatorRateLimits`, a rate in u's units per second.
-- Each runtime multiplies it by its period: T_s, or a measured dt.
+- A move limit is a rate per second, not per tick, so it means the same at any period. Each runtime multiplies it by its period: T_s, or a measured dt.
   - `detail::move_bound` does it, never overflowing, and keeps an unbounded end unbounded.
   - At T_s it is done once, where the limit or the period is set (`detail::MoveLimit`), never on a fixed-rate tick.
-- On an MPC, a move limit is rows of the QP.
-- On an LQ law and every SISO law but ESC, it is a clamp of the move from the input applied last tick, before the command's clamp.
-  - The ESC takes none, because it would clip the dither.
-  - The memory holds against the move clamp as against the command's.
-  - A SISO law's is `detail::SisoCommand`, which `back_calculate` and `track` move.
-
-### State and output limits
-
-- State and output limits are `design::mpc`'s (`OutputLimits`, `StateLimits`).
-- `design::mhe` takes a `StateLimits`, soft or hard as the MPC's.
-- An `ActionGovernor` puts them around any law.
+- The ESC takes none, because it would clip the dither.
+- A SISO law's move clamp is `detail::SisoCommand`, which `back_calculate` and `track` move.
 
 ## Operating point
 

@@ -14,7 +14,38 @@ For CMake, PlatformIO, the supported compilers, flags, and ETL, see [Build setup
 
 ## A first law
 
-[`examples/control/lqi/`](../examples/control/lqi/) is the example to copy first. It starts from a continuous `StateSpace` in the coordinates you measure and a sample time `kTs`. `design::state_feedback` designs the law, with an `IntegralAction{.Q}` and `ActuatorLimits`. The law deploys as `Law<kRes, float>`, ticks with `law.step(y_ref, x)`, and is checked by a host SIL that runs the same law.
+A PI on a motor's speed, tuned from a step test and ready for the interrupt:
+
+```cpp
+#include "damp/control.hpp"
+using namespace damp;
+
+static float read_speed() { return 0.0f; } // your encoder [rad/s]
+static void  write_volts(float /*u*/) {}   // your PWM [V]
+
+// A motor's speed from its voltage, as a step test fits it: 20 rad/s per volt, 20 ms of dead time, and a 0.2 s time constant
+constexpr double        kTs = 0.01; // [s] the time between two ticks
+constexpr design::FOPDT motor{.K = 20.0, .L = 0.02, .tau = 0.2};
+
+// A PI by the SIMC rule, its command clamped to the 12 V supply
+static constexpr auto kPi = design::pid(motor, kTs, design::SIMC{}, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+static constinit Law<kPi, float> pi;
+
+// Call it every kTs, from a timer interrupt, with the speed you want
+void speed_tick(float speed_ref) { write_volts(pi.step(speed_ref, read_speed())); }
+```
+
+- `design::pid` runs in the compiler. It takes the model, the sample time, a tuning rule, and then the options, in any order.
+- `Law<kPi, float>` holds the gains and the limits as constants, in flash. A design that fails does not compile.
+- `pi.step(r, y)` is the whole tick. It returns a voltage inside the limits, and its integral does not wind up while the command is clamped.
+
+Replace the three numbers of `motor` with your own step test's, or give the test's log to `design::fit_fopdt`. [`examples/control/pid/`](../examples/control/pid/) has this law with a simulation that checks it. The [`design::pid`](https://wetmelon.github.io/damp/design.pid.html) page has the other rules, for a relay test or a plant model, and the gains you already have.
+
+## State feedback
+
+Every design has the same shape. With a model of the plant's states, `design::state_feedback` takes the place of `design::pid`, and `step` takes the state.
+
+[`examples/control/lqi/`](../examples/control/lqi/) is the example to copy. It starts from a continuous `StateSpace` in the coordinates you measure and a sample time `kTs`. `design::state_feedback` designs the law, with an `IntegralAction{.Q}` and `ActuatorLimits`. The law deploys as `Law<kRes, float>`, ticks with `law.step(y_ref, x)`, and is checked by a host SIL that runs the same law.
 
 ```cpp
 #include "damp/control.hpp"

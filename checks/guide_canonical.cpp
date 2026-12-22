@@ -1,6 +1,6 @@
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// Keep in sync with the snippet under "A first law" in docs/getting_started.md.
+// Keep in sync with the snippet under "State feedback" in docs/getting_started.md.
 
 #include "damp/control.hpp"
 using namespace damp;
