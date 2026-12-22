@@ -13,6 +13,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/detail/field.hpp"
 #include "damp/design/options.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
@@ -78,15 +79,27 @@ struct Softness {
     }
 };
 
+namespace detail {
+
+/** @brief A Softness in hand: its scalar. */
+template<size_t N, typename T>
+struct FieldTraits<Softness<N, T>> {
+    static constexpr size_t size = N; ///< Entries
+    using scalar = T;                 ///< Scalar
+};
+
+} // namespace detail
+
 /**
  * @struct StateLimits
  * @brief Constrains the listed states over an MPC's horizon or an MHE's window, as soft constraints
  *        by default.
  *
- * `StateLimits{.states = {2}, .lower = {-0.26}, .upper = {0.26}}` bounds state 2 of the design's
+ * `StateLimits{.states = {2}, .lower = -0.26, .upper = 0.26}` bounds state 2 of the design's
  * model. The indices are zero-based, and a delayed model's delay states come after the plant's
  * states. `NXC` is deduced from `.states`, which lists at least one state (`StateLimits<0>` does
- * not compile). An end left out is unbounded, and a state not listed adds no rows to the QP.
+ * not compile), and an end on one state may be a bare number. An end left out is unbounded, and a
+ * state not listed adds no rows to the QP.
  *
  * The limits are soft by default, as with MATLAB®'s equal concern for relaxation. One slack
  * @f$ \varepsilon \ge 0 @f$, shared by every soft row of the QP, relaxes each row to
@@ -123,5 +136,9 @@ struct StateLimits {
 
     Softness<NXC, T> softness{}; ///< Softness per end [units of x], finite and ≥ 0, sized near upper − lower (0 = hard; default 1)
 };
+
+/** @brief StateLimits{.states = {i, …}, …}: the count from the indices, and the scalar of the first field that is a number, a column, or a Softness (double with none). */
+template<size_t N, typename L = detail::FieldBraces<N>, typename U = detail::FieldBraces<N>, typename S = detail::FieldBraces<N>>
+StateLimits(const size_t (&)[N], L = {}, U = {}, S = {}) -> StateLimits<N, detail::first_scalar_t<detail::field_scalar_t<L>, detail::field_scalar_t<U>, detail::field_scalar_t<S>, double>>;
 
 } // namespace damp::design

@@ -17,12 +17,12 @@ constexpr StateSpace plant{.A = {{0.0, 1.0}, {-1.0, -0.5}}, .B = {{0.0}, {1.0}},
 
 // State feedback with integral action and limits
 static constexpr auto kLqi = design::state_feedback(plant, kTs, design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1},
-    design::IntegralAction{.Q = 80.0}, design::ActuatorLimits{.lower = {-1.2}, .upper = {1.2}});
+    design::IntegralAction{.Q = 80.0}, design::ActuatorLimits{.lower = -1.2, .upper = 1.2});
 static constinit Law<kLqi, float> lqi; // each tick: u = lqi.step(y_ref, x);
 
 // PID from a first-order-plus-dead-time model and a tuning rule
 static constexpr auto kPid = design::pid(design::FOPDT{.K = 2.0, .L = 0.05, .tau = 0.8}, kTs,
-    design::SIMC{.tau_c = 0.1}, design::ActuatorLimits{.lower = {0.0}, .upper = {12.0}});
+    design::SIMC{.tau_c = 0.1}, design::ActuatorLimits{.lower = 0.0, .upper = 12.0});
 static constinit Law<kPid, float> pid; // each tick: u = pid.step(r, y);
 
 // State feedback on a Kalman filter's estimate, holding the output at y_ref
@@ -50,6 +50,7 @@ static constinit Law<kNotch, float> notch; // each sample: y = notch.step(x);
 - To fail the build when a loop loses robustness, give the design `design::Require{.phase_margin = 45, .gain_margin_db = 6, .Ms = 1.6}`: it is refused with `DesignStatus::margins_not_met` and carries `res.margins`. `design::loop_margins(plant, res)` gives the same margins for any law's result, on a step test's `FOPDT` too, its dead time exact. A design with no plant (gains, a spec alone) refuses a `Require`.
 - Put limits in the design, with `ActuatorLimits` and `ActuatorRateLimits`. The law then clamps its command, and its memory holds against the clamp. Rate limits are per second, not per tick. If a later stage clamps the command, report it with `law.back_calculate(u_sat)`.
 - Check readings, references, and reported inputs with `damp::isfinite` before the tick: a law does not, and a NaN stays in its memory until `reset()`. A law with a filter does skip a bad reading by itself: it commands from the prediction, and `law.last_status() == UpdateStatus::refused` says so. Decide what repeated refusals do to the plant.
+- A limit's end, or a field of an `OperatingPoint`, is a number for one input, state, or output, and a list for several: `ActuatorLimits{.lower = {-1.0, 0.0}, .upper = {1.0, 5.0}}`. A list of indices (`.outputs = {0}`) and `BrysonWeights`' fields are always in braces. In an `OperatingPoint`, write `.x = {}` for a field you skip before one you give.
 - A plain LQR or MPC is a regulator: `step(x)`. It takes a `y_ref` only with `TrackedOutputs`, an `IntegralAction`, or a disturbance model.
 - `step` returns a number when the law has one input, and a `ColVec` otherwise.
 - An estimator on its own takes `update(y)` with each reading, gives `state()`, and takes `predict(u)` with the input applied until the next reading. A law with an estimator does both in its `step`. `reset()` returns an estimator, or a law and its estimator, to its start: the design's `InitialEstimate` option (absolute, as `state()` reports it), else 0 or the operating point, and a Kalman filter's covariance to an `InitialCovariance`, else its steady state; a filter built from a model returns to the x0 and P0 it was built with, and the error-state Kalman filter's `reset()` clears its status alone. `reset(x0)` starts it elsewhere, and `reset(x0, P0)` a `KalmanFilter`, an `ExtendedKalmanFilter`, or an `UnscentedKalmanFilter`, with its covariance.

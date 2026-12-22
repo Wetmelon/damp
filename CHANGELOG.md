@@ -62,6 +62,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::schedule` takes `design::mpc` designs too: the law runs the design of the grid point nearest `set_schedule(p)`, with an optional `design::SwitchHysteresis`, and the input applied, the estimate, and the limits carry over each switch, whose designs a `Law` holds in flash with one QP in RAM (#457).
 - `design::DisturbancePreview{}` on `design::mpc` lets a tick take its measured disturbance at each period of the horizon, `step(y_ref, d_ahead, m)`, so that the plan acts ahead of a road grade or a planned load (#454).
 - `design::MPCBrysonWeights{.y_max, .u_max, .du_max}` weighs a `design::mpc` by the largest acceptable value of each output's error, input, and move, the same design as the `MPCCost` it stands for (#521).
+- A limit's end, and a field of an `OperatingPoint` or a `RestTolerance`, takes a bare number for one input, state, or output: `design::ActuatorLimits{.lower = -24.0, .upper = 24.0}`, `design::OperatingPoint{.x = {1.0, 0.0}, .u = 2.0, .y = 1.0}` (#588).
 
 ### Changed
 

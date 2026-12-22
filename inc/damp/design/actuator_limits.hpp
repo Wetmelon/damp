@@ -23,6 +23,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/lq_shape.hpp" // IWYU pragma: export (StateFeedbackLimits<LqShape{…}, T>)
+#include "damp/design/detail/field.hpp"
 #include "damp/design/options.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
@@ -37,8 +38,8 @@ namespace damp::design {
  * @brief Bounds the command u, per input.
  *
  * Without this option the inputs are unbounded, and an end left out is unbounded too. Write each
- * end as a flat brace list with one entry per input. The braces give the input count and the scalar
- * type: `ActuatorLimits{.lower = {-12.0}, .upper = {12.0}}` for one input,
+ * end as a number for one input, or as a flat brace list with one entry per input. The ends give the
+ * input count and the scalar type: `ActuatorLimits{.lower = -12.0, .upper = 12.0}` for one input,
  * `ActuatorLimits{.lower = {0.0, -1.0}, .upper = {40.0, 1.0}}` for two, or
  * `ActuatorLimits{.upper = {40.0, 1.0}}` for two bounded above alone. Entries of mixed types (such
  * as `{0, 1.5}`) need the count named, `ActuatorLimits<2>{...}`. A count other than the design's
@@ -48,7 +49,7 @@ namespace damp::design {
  * // A heater: the command, a duty cycle, stays in [0, 1]
  * constexpr double kTs = 1.0; // [s]
  * constexpr auto kHeat = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, kTs, design::SIMC{.tau_c = 4.0},
- *                                    design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}});
+ *                                    design::ActuatorLimits{.lower = 0.0, .upper = 1.0});
  * static constinit Law<kHeat, float>::Tunable heater; // ::Tunable holds its limits as members
  *
  * float heater_tick(float r, float y) {
@@ -80,16 +81,27 @@ struct ActuatorLimits {
     static constexpr size_t inputs = NU;      ///< Number of bounded inputs
     using option_kind = kind::ActuatorLimits; ///< Design option kind
     // An end left out keeps its default first entry, which detail::end_left_out reads as unbounded.
-    T lower[NU] = {damp::numeric_limits<T>::max()};  ///< Lowest command per input [units of u]; left out, unbounded
-    T upper[NU] = {-damp::numeric_limits<T>::max()}; ///< Highest command per input [units of u]; left out, unbounded
+    detail::ListField<NU, T> lower = {damp::numeric_limits<T>::max()};  ///< Lowest command per input [units of u]; left out, unbounded
+    detail::ListField<NU, T> upper = {-damp::numeric_limits<T>::max()}; ///< Highest command per input [units of u]; left out, unbounded
 };
+
+// From the ends, each a braced list, a number for one entry, or `{}` for zeros (detail/field.hpp): the
+// count, and the scalar both ends convert to.
+template<size_t N, typename SL = double, detail::LimitEnd<N> U = detail::NotGiven>
+ActuatorLimits(const SL (&)[N], U = {}) -> ActuatorLimits<N, detail::end_scalar_t<SL, U>>;
+template<size_t N, detail::LimitEnd<N> L = detail::NotGiven, typename SU = double>
+ActuatorLimits(L, const SU (&)[N]) -> ActuatorLimits<N, detail::end_scalar_t<SU, L>>;
+template<size_t N, typename SL = double, typename SU = SL>
+ActuatorLimits(const SL (&)[N], const SU (&)[N]) -> ActuatorLimits<N, damp::common_type_t<SL, SU>>;
+template<detail::FieldNumber L, detail::LimitEnd<1> U = detail::NotGiven>
+ActuatorLimits(L, U = {}) -> ActuatorLimits<1, detail::end_scalar_t<detail::field_scalar_t<L>, U>>;
 
 /**
  * @struct ActuatorRateLimits
  * @brief Bounds how fast the command moves, its slew rate, per input, in the input's units per second.
  *
  * The limit is a rate in continuous time, as the designs' weights and noise densities are and as a
- * `SlewLimiter`'s rates are: `ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}}` lets one input
+ * `SlewLimiter`'s rates are: `ActuatorRateLimits{.lower = -20.0, .upper = 20.0}` lets one input
  * move at most 20 units per second either way. Each tick bounds its move
  * @f$\Delta u = u_k - u_{k-1}@f$ to @f$[\text{lower}, \text{upper}] \cdot T_s@f$, or to the limits
  * times `dt` on a `PIDController::step(r, y, dt)`. At `Ts = 0.01 s` the example moves at most 0.2
@@ -99,15 +111,15 @@ struct ActuatorLimits {
  * // A heater whose duty cycle moves at most 0.05 per second either way, inside [0, 1]
  * constexpr double kTs = 1.0; // [s]
  * constexpr auto kHeat = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, kTs, design::SIMC{.tau_c = 4.0},
- *                                    design::ActuatorLimits{.lower = {0.0}, .upper = {1.0}},
- *                                    design::ActuatorRateLimits{.lower = {-0.05}, .upper = {0.05}});
+ *                                    design::ActuatorLimits{.lower = 0.0, .upper = 1.0},
+ *                                    design::ActuatorRateLimits{.lower = -0.05, .upper = 0.05});
  * static constinit Law<kHeat, float> heater;
  * float heater_tick(float r, float y) {
  *     return heater.step(r, y); // within 0.05 of the last command, and inside [0, 1]
  * }
  * @endcode
  *
- * The input count and the scalar come from the braces, as for `ActuatorLimits`. An end left out is
+ * The input count and the scalar come from the ends, as for `ActuatorLimits`. An end left out is
  * unbounded over any period. So is an end at or past `max()/4`, or one whose product with the
  * period would reach it, and no product overflows.
  *
@@ -145,9 +157,20 @@ struct ActuatorRateLimits {
     // A tick's move is the rate times the period, detail::move_bound; a SISO law's clamp is
     // detail::SisoCommand. An end left out keeps its default first entry, which
     // detail::end_left_out reads as unbounded.
-    T lower[NU] = {damp::numeric_limits<T>::max()};  ///< Lowest rate per input [units of u/s]; left out, unbounded
-    T upper[NU] = {-damp::numeric_limits<T>::max()}; ///< Highest rate per input [units of u/s]; left out, unbounded
+    detail::ListField<NU, T> lower = {damp::numeric_limits<T>::max()};  ///< Lowest rate per input [units of u/s]; left out, unbounded
+    detail::ListField<NU, T> upper = {-damp::numeric_limits<T>::max()}; ///< Highest rate per input [units of u/s]; left out, unbounded
 };
+
+// From the ends, each a braced list, a number for one entry, or `{}` for zeros (detail/field.hpp): the
+// count, and the scalar both ends convert to.
+template<size_t N, typename SL = double, detail::LimitEnd<N> U = detail::NotGiven>
+ActuatorRateLimits(const SL (&)[N], U = {}) -> ActuatorRateLimits<N, detail::end_scalar_t<SL, U>>;
+template<size_t N, detail::LimitEnd<N> L = detail::NotGiven, typename SU = double>
+ActuatorRateLimits(L, const SU (&)[N]) -> ActuatorRateLimits<N, detail::end_scalar_t<SU, L>>;
+template<size_t N, typename SL = double, typename SU = SL>
+ActuatorRateLimits(const SL (&)[N], const SU (&)[N]) -> ActuatorRateLimits<N, damp::common_type_t<SL, SU>>;
+template<detail::FieldNumber L, detail::LimitEnd<1> U = detail::NotGiven>
+ActuatorRateLimits(L, U = {}) -> ActuatorRateLimits<1, detail::end_scalar_t<detail::field_scalar_t<L>, U>>;
 
 /**
  * @struct DisturbanceLimits
@@ -157,8 +180,8 @@ struct ActuatorRateLimits {
  * sensor fault, a bad model) then does not wind up `d̂`, nor the target or the compensation that
  * uses it, as an integrator's limits keep `ξ` from winding up. The limits are an option and not
  * part of the tuning, because the filter's or the observer's gain is the same with or without them.
- * Write each end as a flat brace list with one entry per disturbance state, as in `ActuatorLimits`:
- * `DisturbanceLimits{.lower = {-2.0}, .upper = {2.0}}` for one.
+ * Write each end as a number for one disturbance state, or as a flat brace list with one entry per
+ * state, as in `ActuatorLimits`: `DisturbanceLimits{.lower = -2.0, .upper = 2.0}` for one.
  *
  * Without this option `d̂` is unbounded. The `Law` and the `::Tunable` of a `constexpr` LQ, MPC,
  * MHE, or filter design then hold no box and no clamp, and `set_limits()` refuses to add one. The
@@ -180,9 +203,20 @@ struct DisturbanceLimits {
     static constexpr size_t disturbances = ND;   ///< Number of bounded disturbance states
     using option_kind = kind::DisturbanceLimits; ///< Design option kind
     // An end left out keeps its default first entry, which detail::end_left_out reads as unbounded.
-    T lower[ND] = {damp::numeric_limits<T>::max()};  ///< Lowest estimate per disturbance state [units of d]; left out, unbounded
-    T upper[ND] = {-damp::numeric_limits<T>::max()}; ///< Highest estimate per disturbance state [units of d]; left out, unbounded
+    detail::ListField<ND, T> lower = {damp::numeric_limits<T>::max()};  ///< Lowest estimate per disturbance state [units of d]; left out, unbounded
+    detail::ListField<ND, T> upper = {-damp::numeric_limits<T>::max()}; ///< Highest estimate per disturbance state [units of d]; left out, unbounded
 };
+
+// From the ends, each a braced list, a number for one entry, or `{}` for zeros (detail/field.hpp): the
+// count, and the scalar both ends convert to.
+template<size_t N, typename SL = double, detail::LimitEnd<N> U = detail::NotGiven>
+DisturbanceLimits(const SL (&)[N], U = {}) -> DisturbanceLimits<N, detail::end_scalar_t<SL, U>>;
+template<size_t N, detail::LimitEnd<N> L = detail::NotGiven, typename SU = double>
+DisturbanceLimits(L, const SU (&)[N]) -> DisturbanceLimits<N, detail::end_scalar_t<SU, L>>;
+template<size_t N, typename SL = double, typename SU = SL>
+DisturbanceLimits(const SL (&)[N], const SU (&)[N]) -> DisturbanceLimits<N, damp::common_type_t<SL, SU>>;
+template<detail::FieldNumber L, detail::LimitEnd<1> U = detail::NotGiven>
+DisturbanceLimits(L, U = {}) -> DisturbanceLimits<1, detail::end_scalar_t<detail::field_scalar_t<L>, U>>;
 
 /**
  * @brief Holds the limits of a SISO law on its command and on the command's move.
@@ -261,9 +295,9 @@ namespace detail {
  *        other end's unbounded value (+max() on a lower end, −max() on an upper one), which no
  *        end of its own takes.
  *
- * The ends are C arrays, so that braces give their count, and a C array left out cannot start at
- * ∓max() for every count: its first entry carries the mark and the rest are zeros. A NaN entry is
- * not the mark, so the design still refuses it.
+ * The ends are ListFields, C arrays past one entry, so that braces give their count, and a C array
+ * left out cannot start at ∓max() for every count: its first entry carries the mark and the rest
+ * are zeros. A NaN entry is not the mark, so the design still refuses it.
  */
 template<typename U>
 [[nodiscard]] constexpr bool end_left_out(U first, U mark) {
@@ -281,9 +315,14 @@ template<typename T, size_t N, typename U>
     return damp::as<T>(Bounds<N, U>{.lower = lower, .upper = upper});
 }
 
-/** @brief The box of an actuator limit's @p lower and @p upper ends, in the scalar `T`: an end left out is unbounded, and Bounds::as keeps an unbounded end one. */
-template<typename T, size_t N, typename U>
-[[nodiscard]] constexpr Bounds<N, T> box_of(const U (&lower)[N], const U (&upper)[N]) {
+/**
+ * @brief The box of the ends @p lower and @p upper of an actuator limit on N entries, each a
+ *        ListField, in the scalar `T`: an end left out is unbounded, and Bounds::as keeps an
+ *        unbounded end one
+ */
+template<size_t N, typename T, typename Field>
+[[nodiscard]] constexpr Bounds<N, T> limit_box(const Field& lower, const Field& upper) {
+    using U = damp::remove_cvref_t<decltype(lower[0])>;
     using S = damp::conditional_t<damp::floating_point<U>, U, T>; // integer ends read as T
     const bool   has_lower = !end_left_out(lower[0], damp::numeric_limits<U>::max());
     const bool   has_upper = !end_left_out(upper[0], -damp::numeric_limits<U>::max());
@@ -306,12 +345,12 @@ template<typename Kind, size_t NU, typename T, typename Fallback, typename... Op
     if constexpr (Given::inputs != NU) {
         static_assert(
             Given::inputs == NU,
-            "ActuatorLimits and ActuatorRateLimits bound each input of the plant: one entry per input in each end given, .upper = {a, b} for two."
+            "ActuatorLimits and ActuatorRateLimits bound each input of the plant: one entry per input in each end given, .upper = {a, b} for two, a bare number for one input alone."
         );
         return Bounds<NU, T>{};
     } else {
         const auto o = option<Kind>(Fallback{}, opts...);
-        return box_of<T>(o.lower, o.upper);
+        return limit_box<NU, T>(o.lower, o.upper);
     }
 }
 
@@ -337,10 +376,10 @@ template<size_t ND, typename T, typename Given>
                       "or CustomDisturbance.");
         static_assert(
             ND == 0 || Given::disturbances == ND,
-            "DisturbanceLimits bounds each disturbance state: one entry per column of the disturbance model at each end given, .upper = {a, b} for two."
+            "DisturbanceLimits bounds each disturbance state: one entry per column of the disturbance model at each end given, .upper = {a, b} for two, a bare number for one alone."
         );
         if constexpr (ND > 0 && Given::disturbances == ND) {
-            return box_of<T>(given.lower, given.upper);
+            return limit_box<ND, T>(given.lower, given.upper);
         } else {
             return Bounds<ND, T>{};
         }

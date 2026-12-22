@@ -15,6 +15,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/detail/field.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
@@ -357,8 +358,8 @@ KalmanNoise(T, T) -> KalmanNoise<1, 1, T>;
  *
  * `KalmanFilter` (`Law<kRes, T>::Recursive`) starts from P₀, and its `reset()` returns to it, with
  * the estimate an InitialEstimate gives. Write it as `InitialCovariance{.P0 = diag(1.0, 0.1)}`: the
- * size comes from the matrix, one row per state of the filter's model, its delay and disturbance
- * states included, and a P₀ of another size does not compile. A P₀ that is not positive
+ * size comes from the matrix, or is 1 for a number, with one row per state of the filter's model, its
+ * delay and disturbance states included, and a P₀ of another size does not compile. A P₀ that is not positive
  * semidefinite and finite is refused with `DesignStatus::invalid_parameter`. Left out, P₀ is the
  * design's steady-state P.
  *
@@ -384,6 +385,9 @@ struct InitialCovariance {
 /** @brief InitialCovariance{.P0 = diag(1.0, 0.1)}: the size and the scalar from the matrix. */
 template<size_t N, typename T>
 InitialCovariance(Matrix<N, N, T>) -> InitialCovariance<N, T>;
+/** @brief InitialCovariance{.P0 = p}: one state, a scalar. */
+template<detail::FieldNumber P>
+InitialCovariance(P) -> InitialCovariance<1, detail::field_scalar_t<P>>;
 
 } // namespace design
 

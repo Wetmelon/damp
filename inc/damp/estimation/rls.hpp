@@ -38,7 +38,8 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/design/actuator_limits.hpp" // box_of
+#include "damp/design/actuator_limits.hpp" // limit_box
+#include "damp/design/detail/field.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
@@ -88,7 +89,7 @@ struct RLSGains {
  *
  * Use it for a bound the physics gives, such as a positive mass or a pole inside the unit circle.
  * An estimate from poorly excited data may not respect such a bound on its own. Write each end as
- * a flat brace list with one entry per parameter, as in `ActuatorLimits`:
+ * a number for one parameter, or as a flat brace list with one entry per parameter, as in `ActuatorLimits`:
  * `ParameterLimits{.lower = {0.0, -1.0}, .upper = {10.0, 1.0}}`. An end you leave out is unbounded,
  * and without this option `θ` is unbounded. The initial estimate `θ₀` is projected into the same
  * box. The runtime reads the box with `limits()` and moves it with `set_limits()`
@@ -101,9 +102,20 @@ struct ParameterLimits {
     static constexpr size_t parameters = NP;   ///< Number of bounded parameters
     using option_kind = kind::ParameterLimits; ///< Design option kind
     // An end left out keeps its default first entry, which detail::end_left_out reads as unbounded.
-    T lower[NP] = {damp::numeric_limits<T>::max()};  ///< Lower bound per parameter [units of θ]; unbounded if omitted
-    T upper[NP] = {-damp::numeric_limits<T>::max()}; ///< Upper bound per parameter [units of θ]; unbounded if omitted
+    detail::ListField<NP, T> lower = {damp::numeric_limits<T>::max()};  ///< Lower bound per parameter [units of θ]; unbounded if omitted
+    detail::ListField<NP, T> upper = {-damp::numeric_limits<T>::max()}; ///< Upper bound per parameter [units of θ]; unbounded if omitted
 };
+
+// From the ends, each a braced list, a number for one entry, or `{}` for zeros (detail/field.hpp): the
+// count, and the scalar both ends convert to.
+template<size_t N, typename SL = double, detail::LimitEnd<N> U = detail::NotGiven>
+ParameterLimits(const SL (&)[N], U = {}) -> ParameterLimits<N, detail::end_scalar_t<SL, U>>;
+template<size_t N, detail::LimitEnd<N> L = detail::NotGiven, typename SU = double>
+ParameterLimits(L, const SU (&)[N]) -> ParameterLimits<N, detail::end_scalar_t<SU, L>>;
+template<size_t N, typename SL = double, typename SU = SL>
+ParameterLimits(const SL (&)[N], const SU (&)[N]) -> ParameterLimits<N, damp::common_type_t<SL, SU>>;
+template<detail::FieldNumber L, detail::LimitEnd<1> U = detail::NotGiven>
+ParameterLimits(L, U = {}) -> ParameterLimits<1, detail::end_scalar_t<detail::field_scalar_t<L>, U>>;
 
 /**
  * @brief Runtime limits of a recursive least-squares estimator: the projection box applied to θ.
@@ -231,11 +243,11 @@ template<size_t NP, typename T, typename... Opts>
 [[nodiscard]] constexpr Bounds<NP, T> parameter_box_of(const Opts&... opts) {
     using Given = option_t<kind::ParameterLimits, ParameterLimits<NP, T>, Opts...>;
     if constexpr (Given::parameters != NP) {
-        static_assert(Given::parameters == NP, "ParameterLimits bounds each parameter: one entry per parameter in each end given, .upper = {a, b} for two.");
+        static_assert(Given::parameters == NP, "ParameterLimits bounds each parameter: one entry per parameter in each end given, .upper = {a, b} for two, a bare number for one alone.");
         return Bounds<NP, T>{};
     } else {
         const auto o = option<kind::ParameterLimits>(ParameterLimits<NP, T>{}, opts...);
-        return box_of<T>(o.lower, o.upper);
+        return limit_box<NP, T>(o.lower, o.upper);
     }
 }
 

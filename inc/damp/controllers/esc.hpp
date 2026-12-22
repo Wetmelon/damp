@@ -43,6 +43,7 @@
 #include "damp/controllers/detail/esc_gains.hpp"
 #include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
 #include "damp/design/actuator_limits.hpp"          // IWYU pragma: export
+#include "damp/design/detail/field.hpp"
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
@@ -124,7 +125,7 @@ struct ESCLimits {
  *
  * Each tick clamps û into these limits and into the `ActuatorLimits`, so the search stays inside the
  * band they give. To keep the dither from being clipped, set them inside the `ActuatorLimits` by the
- * dither's amplitude a on each side: `OptimumLimits{.lower = {lo + a}, .upper = {hi - a}}`.
+ * dither's amplitude a on each side: `OptimumLimits{.lower = lo + a, .upper = hi - a}`.
  * Where the two boxes do not overlap, the `ActuatorLimits` win.
  *
  * Without this option, a `constexpr` design's `Law` and its `::Tunable` hold no box for û, and clamp
@@ -138,9 +139,20 @@ struct OptimumLimits {
     static constexpr size_t inputs = N;      ///< Number of bounded inputs (must be 1)
     using option_kind = kind::OptimumLimits; ///< Design option kind
     // An end left out keeps its default first entry, which detail::end_left_out reads as unbounded.
-    T lower[N] = {damp::numeric_limits<T>::max()};  ///< Lower bound on û [units of u]; unbounded if omitted
-    T upper[N] = {-damp::numeric_limits<T>::max()}; ///< Upper bound on û [units of u]; unbounded if omitted
+    detail::ListField<N, T> lower = {damp::numeric_limits<T>::max()};  ///< Lower bound on û [units of u]; unbounded if omitted
+    detail::ListField<N, T> upper = {-damp::numeric_limits<T>::max()}; ///< Upper bound on û [units of u]; unbounded if omitted
 };
+
+// From the ends, each a braced list, a number for one entry, or `{}` for zeros (detail/field.hpp): the
+// count, and the scalar both ends convert to.
+template<size_t N, typename SL = double, detail::LimitEnd<N> U = detail::NotGiven>
+OptimumLimits(const SL (&)[N], U = {}) -> OptimumLimits<N, detail::end_scalar_t<SL, U>>;
+template<size_t N, detail::LimitEnd<N> L = detail::NotGiven, typename SU = double>
+OptimumLimits(L, const SU (&)[N]) -> OptimumLimits<N, detail::end_scalar_t<SU, L>>;
+template<size_t N, typename SL = double, typename SU = SL>
+OptimumLimits(const SL (&)[N], const SU (&)[N]) -> OptimumLimits<N, damp::common_type_t<SL, SU>>;
+template<detail::FieldNumber L, detail::LimitEnd<1> U = detail::NotGiven>
+OptimumLimits(L, U = {}) -> OptimumLimits<1, detail::end_scalar_t<detail::field_scalar_t<L>, U>>;
 
 /**
  * @struct ESCGains

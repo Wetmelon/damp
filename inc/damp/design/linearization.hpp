@@ -38,6 +38,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/detail/field.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
@@ -91,9 +92,9 @@ struct JacobianStep {
  * nothing.
  *
  * Entries are absolute, in x's units per second for `.drift` and in y's units for `.output`. The
- * counts come from flat brace lists or from `ColVec`s: `RestTolerance{.drift = {1e-6, 1e-6}}` for
- * two states, or `RestTolerance{.drift = {}, .output = {1e-3}}` for one output alone. A field left
- * out is 0, which leaves the bound alone. A count other than the model's states or outputs does not
+ * counts come from flat brace lists, numbers for one entry, or `ColVec`s:
+ * `RestTolerance{.drift = {1e-6, 1e-6}}` for two states, or
+ * `RestTolerance{.drift = {}, .output = 1e-3}` for one output alone. A field left out is 0, which leaves the bound alone. A count other than the model's states or outputs does not
  * compile, and neither does an `.output` on a trim without a measurement. An entry that is negative
  * or not finite is refused with `DesignStatus::invalid_parameter`.
  *
@@ -103,7 +104,7 @@ struct JacobianStep {
  * @code
  * // ẋ = (c + p) − c − x with c = 1e8: x = p rests, but c + p rounds at c's resolution, 1.5e-8 in double
  * const auto lin = design::linearize(
- *     f, design::OperatingPoint{.x = {0.3}, .u = {0.0}}, design::RestTolerance{.drift = {1e-7}});
+ *     f, design::OperatingPoint{.x = 0.3, .u = 0.0}, design::RestTolerance{.drift = 1e-7});
  * @endcode
  *
  * @note Compare with MATLAB®'s findop and python-control's find_operating_point, which take only
@@ -139,33 +140,16 @@ struct RestTolerance {
     }
 };
 
-// From braces, `RestTolerance{.drift = {…}, .output = {…}}`, and from ColVecs in hand, as an
-// OperatingPoint's guides take its fields: by position, one guide per list of fields in use, a
-// field left out ahead of a given one written `{}`. The first field given gives the scalar.
-
-/** @brief Sizes and scalar from the braces: the drift's. */
-template<size_t NX, typename SX>
-RestTolerance(const SX (&)[NX]) -> RestTolerance<NX, 0, detail::literal_scalar_t<SX>>;
-
-/** @brief Sizes and scalar from the braces: the drift's and the outputs'. */
-template<size_t NX, size_t NY, typename SX, typename SY>
+// Sizes and scalar from the fields, each a braced list, a number, a ColVec, or `{}`, by position, as an
+// OperatingPoint's. The first field given gives the scalar.
+template<detail::FieldValue VX = detail::NotGiven, detail::FieldValue VY = detail::NotGiven>
+RestTolerance(VX, VY = {}) -> RestTolerance<detail::field_size<VX>, detail::field_size<VY>, detail::first_scalar_t<detail::field_scalar_t<VX>, detail::field_scalar_t<VY>>>;
+template<size_t NX, typename SX, detail::FieldValue VY = detail::NotGiven>
+RestTolerance(const SX (&)[NX], VY = {}) -> RestTolerance<NX, detail::field_size<VY>, detail::literal_scalar_t<SX>>;
+template<detail::FieldValue VX = detail::NotGiven, size_t NY, typename SY>
+RestTolerance(VX, const SY (&)[NY]) -> RestTolerance<detail::field_size<VX>, NY, detail::first_scalar_t<detail::field_scalar_t<VX>, detail::literal_scalar_t<SY>>>;
+template<size_t NX, typename SX, size_t NY, typename SY>
 RestTolerance(const SX (&)[NX], const SY (&)[NY]) -> RestTolerance<NX, NY, detail::literal_scalar_t<SX>>;
-
-/** @brief Sizes and scalar from the braces: the outputs', with `.drift = {}`. */
-template<size_t NY, typename SY>
-RestTolerance(detail::NotGiven, const SY (&)[NY]) -> RestTolerance<0, NY, detail::literal_scalar_t<SY>>;
-
-/** @brief Sizes and scalar from ColVecs: the drift's. */
-template<size_t NX, typename T>
-RestTolerance(Matrix<NX, 1, T>) -> RestTolerance<NX, 0, T>;
-
-/** @brief Sizes and scalar from ColVecs: the drift's and the outputs'. */
-template<size_t NX, size_t NY, typename T>
-RestTolerance(Matrix<NX, 1, T>, Matrix<NY, 1, T>) -> RestTolerance<NX, NY, T>;
-
-/** @brief Sizes and scalar from ColVecs: the outputs', with `.drift = {}`. */
-template<size_t NY, typename T>
-RestTolerance(detail::NotGiven, Matrix<NY, 1, T>) -> RestTolerance<0, NY, T>;
 
 namespace detail {
 

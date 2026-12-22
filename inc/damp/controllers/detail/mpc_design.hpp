@@ -326,7 +326,7 @@ template<size_t NU, typename T, typename... Opts>
     }
     if constexpr (NCL > 0) {
         const auto limits = the<kind::CoupledLimits>(opts...);
-        out.limits.coupled = box_of<T>(limits.lower, limits.upper);
+        out.limits.coupled = limit_box<damp::remove_cvref_t<decltype(limits)>::listed, T>(limits.lower, limits.upper);
     }
     return out;
 }
