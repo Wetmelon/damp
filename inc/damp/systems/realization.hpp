@@ -284,6 +284,61 @@ template<size_t N, typename T>
     return Am;
 }
 
+/**
+ * @brief True when the modes @p Am and the basis @p X of the balanced @p Ab are as good as roundoff allows.
+ *
+ * @p E = X⁻¹·(A·X − X·A_modal) is what the similarity leaves over, so to first order E_ii is the
+ * error of mode i and E_ij/(λⱼ − λᵢ) that of mode j's vector along mode i's. An entry passes when it is
+ * at most √ε of the faster of its two modes, or, on an A whose modes no solve gives that well,
+ * at most 256·ε of the same product formed from magnitudes, |X⁻¹|·(|A|·|X| + |X|·|A_modal|).
+ *
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §7.2.2 (the condition of an eigenvalue)
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr bool modes_certified(
+    const Matrix<N, N, T>& Ab,
+    const Matrix<N, N, T>& X,
+    const Matrix<N, N, T>& Xinv,
+    const Matrix<N, N, T>& Am,
+    const Matrix<N, N, T>& E
+) {
+    damp::array<T, N> rate{}; // |λ|, to within √2
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            rate[i] = damp::max(rate[i], damp::abs(Am(i, j)));
+        }
+    }
+    const T tol = damp::sqrt(eps<T>());
+    bool    small = true;
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            small = small && damp::abs(E(i, j)) <= tol * damp::max(rate[i], rate[j]);
+        }
+    }
+    if (small) {
+        return true;
+    }
+    const auto magnitude = [](const Matrix<N, N, T>& M) {
+        Matrix<N, N, T> out{};
+        for (size_t i = 0; i < N; ++i) {
+            for (size_t j = 0; j < N; ++j) {
+                out(i, j) = damp::abs(M(i, j));
+            }
+        }
+        return out;
+    };
+    const Matrix<N, N, T> Xa = magnitude(X);
+    const Matrix<N, N, T> roundoff = magnitude(Xinv) * Matrix<N, N, T>((magnitude(Ab) * Xa) + (Xa * magnitude(Am)));
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            if (!(damp::abs(E(i, j)) <= T{256} * eps<T>() * roundoff(i, j))) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 } // namespace detail
 
 /**
@@ -300,7 +355,7 @@ template<size_t N, typename T>
  * (z = transform·x), MATLAB®'s T.
  *
  * The block structure is exact by construction, and the transform is certified by the
- * residual of A·X = X·A_modal. Close eigenvalues make X ill-conditioned, as in any modal
+ * residual of A·X = X·A_modal in balanced units, so the modes of a slow or a fast companion matrix keep their digits. Close eigenvalues make X ill-conditioned, as in any modal
  * decomposition.
  *
  * Statuses: DesignStatus::not_converged when the QR iteration does not deflate or the
@@ -321,7 +376,7 @@ constexpr StateTransformResult<NX, NU, NY, T, NW, NV> modal_form(const StateSpac
     StateTransformResult<NX, NU, NY, T, NW, NV> out{};
 
     //! Real Schur form of the balanced A: D⁻¹AD = Z·S·Zᵀ, D = diag(2^e).
-    const auto rs = mat::detail::real_schur(sys.A);
+    const auto rs = mat::detail::real_schur(sys.A, mat::detail::BalanceFor::balanced_units);
     if (!rs.success) {
         return detail::set_status(out, Status::not_converged);
     }
@@ -334,27 +389,33 @@ constexpr StateTransformResult<NX, NU, NY, T, NW, NV> modal_form(const StateSpac
         return detail::set_status(out, Status::singular); // defective: no modal form
     }
 
-    //! X = D·Z·V·W, W scaling each pair [m b; c m] to [σ ω; −ω σ] (column k+1 times ω/b).
-    Matrix<NX, NX, T>       X = mat::detail::balanced_basis(Z, e) * V;
-    const Matrix<NX, NX, T> Am = detail::modal_blocks(S, blocks, X);
-
-    //! Certify A·X = X·A_modal against the data's scale.
-    const Matrix<NX, NX, T> residual = (sys.A * X) - (X * Am);
-    const T                 scale = sys.A.norm() * X.norm();
-    if (!(residual.norm() <= static_cast<T>(256 * NX) * eps<T>() * scale)) {
+    //! X = D·X̃ with X̃ = Z·V·W, W scaling each pair [m b; c m] to [σ ω; −ω σ] (column k+1 times ω/b).
+    //! The solves and the certificate are on X̃ and D⁻¹AD: in A's own units the slow modes of a
+    //! companion matrix are below the roundoff of its largest entry.
+    Matrix<NX, NX, T>       Xb = Z * V;
+    const Matrix<NX, NX, T> Am = detail::modal_blocks(S, blocks, Xb);
+    const auto              Xb_lu = mat::lu_decomposition(Xb); // once, for the four
+    if (!Xb_lu) {
+        return detail::set_status(out, Status::singular);
+    }
+    damp::array<int, NX> down{}; // D⁻¹
+    for (size_t i = 0; i < NX; ++i) {
+        down[i] = -e[i];
+    }
+    const Matrix<NX, NX, T> Ab = mat::detail::balanced(sys.A, e);
+    const auto              Xb_inv = mat::detail::lu_solved(*Xb_lu, Matrix<NX, NX, T>::identity()); // the transform is a deliverable
+    const auto              E = mat::detail::lu_solved(*Xb_lu, Matrix<NX, NX, T>((Ab * Xb) - (Xb * Am)));
+    const auto              Bm = mat::detail::lu_solved(*Xb_lu, mat::detail::scaled_rows(sys.B, down));
+    const auto              Gm = mat::detail::lu_solved(*Xb_lu, mat::detail::scaled_rows(sys.G, down));
+    if (!Xb_inv || !E || !Bm || !Gm) {
+        return detail::set_status(out, Status::singular);
+    }
+    if (!detail::modes_certified(Ab, Xb, *Xb_inv, Am, *E)) {
         return detail::set_status(out, Status::not_converged);
     }
-    const auto X_lu = mat::lu_decomposition(X); // once, for the three
-    if (!X_lu) {
-        return detail::set_status(out, Status::singular);
-    }
-    const auto Xinv = mat::detail::lu_solved(*X_lu, Matrix<NX, NX, T>::identity()); // the transform is a deliverable
-    const auto Bm = mat::detail::lu_solved(*X_lu, sys.B);
-    const auto Gm = mat::detail::lu_solved(*X_lu, sys.G);
-    if (!Xinv || !Bm || !Gm) {
-        return detail::set_status(out, Status::singular);
-    }
-    out.transform = *Xinv;
+    const Matrix<NX, NX, T> X = mat::detail::scaled_rows(Xb, e);
+    const Matrix<NX, NX, T> Xinv = mat::detail::scaled_rows(Matrix<NX, NX, T>(Xb_inv->transpose()), down).transpose(); // X̃⁻¹·D⁻¹
+    out.transform = Xinv;
     out.sys = StateSpace{
         .A = Am,
         .B = *Bm,

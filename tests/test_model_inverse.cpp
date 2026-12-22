@@ -19,6 +19,7 @@
 #include "damp/systems/state_space.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
+#include "companion_rates.hpp"
 #include "doctest.h"
 #include "nonfinite.hpp"
 #include "ulps.hpp"
@@ -843,5 +844,45 @@ TEST_SUITE("Model inverse: the sampled forms and an input delay") {
         broken.A(1, 0) = runtime_nan();
         CHECK(design::output_inverse<12>(broken, 0.125).status == design::DesignStatus::non_finite_model);
         CHECK(design::state_feedforward(broken, 0.125).status == design::DesignStatus::non_finite_model);
+    }
+
+    TEST_CASE_TEMPLATE("output_inverse keeps its digits on a companion model with slow or fast zeros (#680)", T, float, double) {
+        // The model sampled as I + h·A, h = 2^(−6 − shift), with five zeros at the rate of its poles: the same model at every
+        // rate but for the units of its states, D = diag(2^(±shift·i))
+        const auto model = [](auto scalar, int shift, bool dual) {
+            using U = decltype(scalar);
+            constexpr double       zeros[6] = {1.0, 3.25, 5.25, 5.25, 3.25, 1.0}; // near a Butterworth filter's
+            const auto             A = damp::test::companion_at_rate<U>(shift);
+            StateSpace<6, 1, 1, U> sys{.A = Matrix<6, 6, U>::identity(), .B = {}, .C = {}, .Ts = U{1}};
+            for (size_t i = 0; i < 6; ++i) {
+                for (size_t j = 0; j < 6; ++j) {
+                    (dual ? sys.A(j, i) : sys.A(i, j)) += mat::detail::scale_by_pow2(A(i, j), -6 - shift);
+                }
+                const int at = (dual ? -shift : shift) * static_cast<int>(i);
+                (dual ? sys.B(i, 0) : sys.C(0, i)) = mat::detail::scale_by_pow2(static_cast<U>(zeros[i]), dual ? at : -at);
+            }
+            (dual ? sys.C(0, 5) : sys.B(5, 0)) = mat::detail::scale_by_pow2(U{1}, 5 * shift);
+            return sys;
+        };
+        const double tol = 16384.0 * static_cast<double>(eps<T>());
+        for (const bool dual : {false, true}) {
+            const auto ref = design::output_inverse<2>(model(double{}, 0, dual));
+            REQUIRE(ref.success);
+            for (const int shift : {-20, -10, 10, 20}) {
+                CAPTURE(shift);
+                CAPTURE(dual);
+                const auto res = design::output_inverse<2>(model(T{}, shift, dual));
+                REQUIRE(res.success);
+                const auto at_one = [&](T x, size_t i) { return mat::detail::scale_by_pow2(static_cast<double>(x), (dual ? shift : -shift) * static_cast<int>(i)); };
+                double     size = 0.0;
+                double     off = 0.0;
+                for (size_t i = 0; i < 6; ++i) {
+                    size = damp::max(size, damp::abs(ref.x_hold(i, 0)));
+                    off = damp::max(off, damp::abs(at_one(res.x_hold(i, 0), i) - ref.x_hold(i, 0)));
+                }
+                CHECK(off <= tol * size);
+                CHECK(damp::abs(static_cast<double>(res.u_hold(0, 0)) - ref.u_hold(0, 0)) <= tol * damp::abs(ref.u_hold(0, 0)));
+            }
+        }
     }
 }

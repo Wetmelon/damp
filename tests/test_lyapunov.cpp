@@ -15,6 +15,7 @@
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/state_space.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
+#include "companion_rates.hpp"
 #include "doctest.h"
 
 using namespace damp;
@@ -331,5 +332,105 @@ TEST_CASE_TEMPLATE("lyap does not depend on the overall scale of A and Q", T, fl
         const auto X = lyap(Matrix<2, 2, T>(A * s), Matrix<2, 2, T>(Q * s));
         REQUIRE(X.has_value());
         CHECK(Matrix<2, 2, T>(X.value() - X0.value()).norm() <= tol);
+    }
+}
+
+namespace {
+
+/// The largest |Xᵢⱼ − 2^(shift·(±(i + j) + 1))·X₁ᵢⱼ| over √(Xᵢᵢ·Xⱼⱼ): X at a rate of 2^shift against X₁ at 1 rad/s.
+template<typename T>
+double worst_at_rate(const Matrix<6, 6, T>& X, const Matrix<6, 6>& X1, int shift, bool dual) {
+    double worst = 0.0;
+    for (size_t i = 0; i < 6; ++i) {
+        for (size_t j = 0; j < 6; ++j) {
+            const int    ij = static_cast<int>(i + j);
+            const double at_one = mat::detail::scale_by_pow2(static_cast<double>(X(i, j)), -shift * ((dual ? -ij : ij) + 1));
+            worst = damp::max(worst, damp::abs(at_one - X1(i, j)) / damp::sqrt(X1(i, i) * X1(j, j)));
+        }
+    }
+    return worst;
+}
+
+} // namespace
+
+TEST_CASE_TEMPLATE("lyap and lyapunov_cholesky keep their digits on a slow or a fast companion matrix (#680)", T, float, double) {
+    const double tol = 4096.0 * static_cast<double>(eps<T>());
+    for (const int shift : {-20, -10, 10, 20}) {
+        if (damp::is_same_v<T, float> && (shift < -10 || shift > 10)) {
+            continue; // 2^(±220) is not a float
+        }
+        for (const bool dual : {false, true}) { // the controllability Gramian, and the observability Gramian on Aᵀ
+            CAPTURE(shift);
+            CAPTURE(dual);
+            const auto      A = [&]<typename U>(U, int at) { return dual ? Matrix<6, 6, U>(damp::test::companion_at_rate<U>(at).transpose()) : damp::test::companion_at_rate<U>(at); };
+            Matrix<6, 1>    B1{};
+            Matrix<6, 1, T> B{};
+            B1(dual ? 0 : 5, 0) = 1.0;
+            B(dual ? 0 : 5, 0) = mat::detail::scale_by_pow2(T{1}, shift * (dual ? 1 : 6));
+            const auto X1 = lyap(A(double{}, 0), Matrix<6, 6>(B1 * B1.transpose()));
+            REQUIRE(X1.has_value());
+
+            const auto X = lyap(A(T{}, shift), Matrix<6, 6, T>(B * B.transpose()));
+            REQUIRE(X.has_value());
+            CHECK(worst_at_rate(X.value(), X1.value(), shift, dual) <= tol);
+
+            const auto R = lyapunov_cholesky(A(T{}, shift), B);
+            REQUIRE(R.has_value());
+            CHECK(worst_at_rate(Matrix<6, 6, T>(R->transpose() * R.value()), X1.value(), shift, dual) <= tol);
+        }
+    }
+}
+
+TEST_CASE_TEMPLATE("dlyap keeps its digits on a sampled companion matrix with slow poles (#680)", T, float, double) {
+    // Aᵀ sampled as I + h·Aᵀ, h = 2^(−4 − shift): the same I + 2⁻⁴·A₁ᵀ at every rate, in the units D⁻¹
+    const auto sampled = [](auto scalar, int shift) {
+        using U = decltype(scalar);
+        Matrix<6, 6, U> Ad = Matrix<6, 6, U>::identity();
+        const auto      A = damp::test::companion_at_rate<U>(shift);
+        for (size_t i = 0; i < 6; ++i) {
+            for (size_t j = 0; j < 6; ++j) {
+                Ad(j, i) += mat::detail::scale_by_pow2(A(i, j), -4 - shift);
+            }
+        }
+        return Ad;
+    };
+    Matrix<6, 6> Q1{};
+    Q1(0, 0) = 1.0;
+    const auto X1 = dlyap(sampled(double{}, 0), Q1);
+    REQUIRE(X1.has_value());
+    const int       shift = damp::is_same_v<T, float> ? -8 : -20;
+    Matrix<6, 6, T> Q{};
+    Q(0, 0) = mat::detail::scale_by_pow2(T{1}, shift); // the shift worst_at_rate takes out
+    const auto X = dlyap(sampled(T{}, shift), Q);
+    REQUIRE(X.has_value());
+    CHECK(worst_at_rate(X.value(), X1.value(), shift, true) <= 4096.0 * static_cast<double>(eps<T>()));
+}
+
+TEST_CASE("lyap and lyapunov_cholesky are right or refuse on a nearly triangular matrix (#680)") {
+    // The entries below the diagonal are roundoff: X is that of the triangular matrix, which isolates its eigenvalues.
+    const Matrix triangular{{-10.0, 0.1, 1e6}, {0.0, -1e-3, 1e5}, {0.0, 0.0, -1e-2}};
+    Matrix       nearly = triangular;
+    nearly(1, 0) = 1e-22;
+    nearly(2, 0) = 1e-21;
+    nearly(2, 1) = 1e-23;
+    const Matrix B{{1.0}, {1.0}, {1.0}};
+    const Matrix Q = B * B.transpose();
+    const auto   X0 = lyap(triangular, Q);
+    REQUIRE(X0.has_value());
+    const auto off_by = [&](const Matrix<3, 3>& X) {
+        double worst = 0.0;
+        for (size_t i = 0; i < 3; ++i) {
+            for (size_t j = 0; j < 3; ++j) {
+                worst = damp::max(worst, damp::abs(X(i, j) - X0.value()(i, j)) / damp::sqrt(X0.value()(i, i) * X0.value()(j, j)));
+            }
+        }
+        return worst;
+    };
+    const auto X = lyap(nearly, Q);
+    REQUIRE(X.has_value());
+    CHECK(off_by(X.value()) <= 1e-9);
+    const auto R = lyapunov_cholesky(nearly, B);
+    if (R) {
+        CHECK(off_by(R->transpose() * R.value()) <= 1e-7);
     }
 }

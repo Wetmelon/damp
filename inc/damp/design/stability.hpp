@@ -59,7 +59,7 @@ enum class TimeDomain : uint8_t {
 /** @brief ‖D⁻¹·A_cl·D‖_F, D the scaling of mat::detail::balance_exponents: the scale of the roundoff of A_cl's poles, in no unit of the states'. */
 template<size_t NX, typename T>
 [[nodiscard]] constexpr T balanced_norm(const Matrix<NX, NX, T>& Acl) {
-    return mat::detail::balanced(Acl, mat::detail::balance_exponents(Acl, mat::detail::BalanceFor::eigenvalues)).norm();
+    return mat::detail::balanced(Acl, mat::detail::balance_exponents(Acl, mat::detail::BalanceFor::balanced_units)).norm();
 }
 
 /**

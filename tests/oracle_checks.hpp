@@ -857,7 +857,7 @@ void check_schur() {
     const double ne = static_cast<double>(N) * eps_of<T>();
     const auto   A = load<N, N, T>(C::A);
     const auto   r = mat::compute_eigenvalues(A);
-    const auto   e = mat::detail::real_schur(A, mat::detail::BalanceFor::eigenvalues).e;
+    const auto   e = mat::detail::real_schur(A, mat::detail::BalanceFor::balanced_units).e;
     const MD     Ab = dbl(mat::detail::balanced(A, e));
     MD           Z;
     for (size_t i = 0; i < N; ++i) {

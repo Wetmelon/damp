@@ -613,7 +613,7 @@ struct DiskSchur {
     DesignStatus         status{DesignStatus::not_converged}; ///< ok, singular (an eigenvalue on the unit circle), or not_converged
 
     /** @brief V = D·Z: Schur coordinates to the model's, column j the model-coordinate image of ζⱼ. */
-    constexpr Matrix<NX, NX, T> basis() const { return mat::detail::balanced_basis(Z, e); }
+    constexpr Matrix<NX, NX, T> basis() const { return mat::detail::scaled_rows(Z, e); }
 
     /** @brief V⁻¹ = Zᵀ·D⁻¹, exact: Z is orthogonal and D a diagonal of powers of two. */
     constexpr Matrix<NX, NX, T> inverse_basis() const {
@@ -651,7 +651,7 @@ struct DiskSchur {
 template<size_t NX, typename T>
 [[nodiscard]] constexpr DiskSchur<NX, T> disk_ordered_schur(const Matrix<NX, NX, T>& A) {
     DiskSchur<NX, T> out{};
-    const auto       rs = mat::detail::real_schur(A);
+    const auto       rs = mat::detail::real_schur(A, mat::detail::BalanceFor::balanced_units);
     if (!rs.success) {
         return out; // not_converged
     }
@@ -889,6 +889,13 @@ template<size_t NX, size_t NU, typename T>
     return miss;
 }
 
+/** @brief True when every entry of the maps the runtime of @p res multiplies by is finite. */
+template<size_t NX, size_t NU, size_t NP, typename T>
+[[nodiscard]] constexpr bool maps_finite(const OutputInverseResult<NX, NU, NP, T>& res) {
+    const auto finite = [](T v) { return damp::isfinite(v); };
+    return mat::all_of(res.x_hold, finite) && mat::all_of(res.u_hold, finite) && mat::all_of(res.x_preview, finite) && mat::all_of(res.u_preview, finite) && mat::all_of(res.zero_dynamics, finite) && mat::all_of(res.zero_preview, finite) && mat::all_of(res.u_zero, finite);
+}
+
 /** @brief The inverse's maps on one preview step l, per unit y*ₖ₊ₗ (assemble_inverse). */
 template<size_t NX, size_t NU, typename T>
 struct PreviewStep {
@@ -989,15 +996,18 @@ constexpr OutputInverseResult<NX, NU, NP, T> assemble_inverse(
             mat::block<NX, NU>(out.zero_preview, 0, NU * (l - 1)) = step.Gs;
         }
     }
-    const auto rest = mat::lu_solve(Matrix<NX, NX, T>(Matrix<NX, NX, T>::identity() - out.zero_dynamics), Gs_sum); // Σ
-    if (!rest) {
+    //! Σ = (I − A_zs)⁻¹·Gs = V·(I − T₁₁)⁻¹·V⁻¹·Gs: solved in Schur coordinates, as in the model's own
+    //! units a pivot is chosen by the states' units and loses the slow zeros.
+    const auto rest_schur = mat::lu_solve(Matrix<NX, NX, T>(Matrix<NX, NX, T>::identity() - T_lead), sch.to_schur(Gs_sum));
+    if (!rest_schur) {
         return refused<Result>(DesignStatus::singular);
     }
-    out.x_hold = Gx_sum + rest.value();
-    out.u_hold = Gu_sum - (K_dec * rest.value());
+    const Matrix<NX, NU, T> rest = partial_product(V, rest_schur.value(), 0, s);
+    out.x_hold = Gx_sum + rest;
+    out.u_hold = Gu_sum - (K_dec * rest);
     out.u_zero = -K_dec;
     const Matrix<NX, NU, T> first = mat::block<NX, NU>(out.zero_preview, 0, 0);
-    mat::block<NX, NU>(out.zero_preview, 0, 0) = first - rest.value(); // s about rest: −Σ·(y*ₖ₊₁ − y*ₖ)
+    mat::block<NX, NU>(out.zero_preview, 0, 0) = first - rest; // s about rest: −Σ·(y*ₖ₊₁ − y*ₖ)
     size_t r_max = 0;
     for (size_t i = 0; i < NU; ++i) {
         out.relative_degree[i] = dec.r[i];
@@ -1007,7 +1017,16 @@ constexpr OutputInverseResult<NX, NU, NP, T> assemble_inverse(
     if (out.unstable_zeros > 0) {
         out.output_miss = preview_miss(sys.A, Cz, dec.r, sch, Matrix<NX, NU, T>(mat::block<NX, NU>(out.x_preview, 0, NU * (NP - 2))), NP - 1 - r_max);
     }
-    if (!holds_steady_state(sys.A, sys.B, Cz, Dz, out.x_hold, out.u_hold)) {
+    if (!maps_finite(out)) {
+        return refused<Result>(DesignStatus::not_converged); // a map past the largest number
+    }
+    //! Certified in balanced units, where the norms do not hide a state in small units behind a large one.
+    damp::array<int, NX> down{}; // D⁻¹
+    for (size_t i = 0; i < NX; ++i) {
+        down[i] = -sch.e[i];
+    }
+    const Matrix<NU, NX, T> Cz_b = mat::detail::scaled_rows(Matrix<NX, NU, T>(Cz.transpose()), sch.e).transpose();
+    if (!holds_steady_state(mat::detail::balanced(sys.A, sch.e), mat::detail::scaled_rows(sys.B, down), Cz_b, Dz, mat::detail::scaled_rows(out.x_hold, down), out.u_hold)) {
         return refused<Result>(DesignStatus::not_converged);
     }
     return set_status(out, DesignStatus::ok);
@@ -1225,7 +1244,7 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  *   for a zero outside the unit circle is not refused: the design succeeds at any `output_miss`.
  *   Above 1, the trajectory misses a step by more than the step itself, so check it beside
  *   `success`.
- * - `not_converged`: the Schur form does not converge, or the inverse fails its steady-state
+ * - `not_converged`: the Schur form does not converge, a map overflows, or the inverse fails its steady-state
  *   certificate.
  * - `not_at_rest`: the plant is a linearization whose point is not an equilibrium of its model
  *   (`LinearizationResult::drift`). A reference held at `y_op` would return the point, where the
