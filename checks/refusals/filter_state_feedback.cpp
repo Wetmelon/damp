@@ -1,4 +1,4 @@
-// expect-error: MeasurementFilter puts the filter on the reading in the loop a PID is tuned on
+// expect-error: MeasurementFilter puts the filter on the reading in the loop a law is tuned on
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
 // A MeasurementFilter on a design that does not take one, which takes a continuous filter in its

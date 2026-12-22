@@ -26,6 +26,19 @@ struct ZeroPoleGain {
 };
 
 /**
+ * @brief The frequency (2/T_s)tan(ωc T_s/2) to place a section at, which Tustin at @p Ts maps onto @p wc:
+ *        the section that runs then has at ωc the phase and the gain the placed one has here
+ * @return 0, which no section takes, where there is none: an ωc or a T_s that is not finite and positive, or an ωc at or above Nyquist
+ */
+template<typename T>
+[[nodiscard]] constexpr T placement_frequency(T wc, T Ts) {
+    if (!damp::finite_positive(wc) || !damp::finite_positive(Ts) || !(wc * Ts < damp::numbers::pi_v<T>)) {
+        return T{0};
+    }
+    return (T{2} / Ts) * damp::tan(wc * Ts / T{2});
+}
+
+/**
  * @brief The lead section with its maximum phase advance @p phi_max [rad] at @p wc [rad/s] and unit gain there
  *
  * Places zero and pole symmetrically (in log-frequency) around ωc, so the maximum phase advance

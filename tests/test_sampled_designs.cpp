@@ -17,6 +17,8 @@
 
 #include "damp/control.hpp"
 #include "damp/motor/foc.hpp"
+
+#define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "loop_poles.hpp"
 
@@ -87,6 +89,96 @@ TEST_SUITE("Every design works on the plant held over Ts") {
             const double               phase = std::arg((g.Kp + (g.Ki * kTs / (1.0 - std::exp(-s * kTs)))) * (20.0 / (s + 20.0)) * std::exp(-1.5 * kTs * s));
             CHECK(180.0 + (phase * 180.0 / 3.14159265358979) == doctest::Approx(45.0).epsilon(2e-3));
         }
+    }
+
+    TEST_CASE_TEMPLATE("a lead, a lag, and a lead-lag cross at ωc from ωc·Ts = 0.01 to 1, through a delay and a filter too", T, float, double) {
+        const T      Ts = static_cast<T>(kTs);
+        const double tol = std::is_same_v<T, float> ? 2e-4 : 1e-6;
+        for (const double x : {0.01, 0.1, 0.5, 1.0}) {
+            CAPTURE(x);
+            const T                      wc = static_cast<T>(x / kTs);
+            const StateSpace<1, 1, 1, T> plant{.A = {{static_cast<T>(-0.2) * wc}}, .B = {{wc}}, .C = {{T{1}}}}; // its gain falls through ωc, so the loop crosses once
+            const auto                   sampled = *discretize(plant, Ts);
+            const auto                   crosses = [&](const auto& res, const auto&... loop) {
+                REQUIRE(res.success);
+                const auto measured = design::loop_margins(plant, res, loop...);
+                REQUIRE(measured.success);
+                CHECK(static_cast<double>(measured.gain_crossover / wc) == doctest::Approx(1.0).epsilon(tol));
+            };
+            const auto each = [&](const auto& spec, const auto& design) {
+                const T                         fc = static_cast<T>(2.9 * x / (2.0 * 3.14159265358979 * kTs)); // 2.9·ωc, below Nyquist at ωc·Ts = 1
+                const design::InputDelay        wait{Ts};
+                const design::MeasurementFilter lpf{design::lowpass<1>({.cutoff = fc}, Ts)};
+                const design::MeasurementFilter rc{design::lowpass_1st({.cutoff = fc})};
+                crosses(design(plant, Ts, spec));
+                crosses(design(plant, Ts, spec, wait), wait);
+                crosses(design(plant, Ts, spec, lpf), lpf);
+                crosses(design(plant, Ts, spec, wait, lpf), wait, lpf);
+                crosses(design(plant, Ts, spec, rc), rc);
+                // The plant sampled first is the same plant: the same sections.
+                const auto held = design(plant, Ts, spec, lpf);
+                const auto given = design(sampled, spec, lpf);
+                REQUIRE(given.success);
+                for (size_t i = 0; i < held.gains.size(); ++i) {
+                    CHECK(static_cast<double>(held.gains[i].K / given.gains[i].K) == doctest::Approx(1.0).epsilon(std::is_same_v<T, float> ? 1e-5 : 1e-12));
+                    CHECK(held.gains[i].z == given.gains[i].z);
+                    CHECK(held.gains[i].p == given.gains[i].p);
+                }
+            };
+            each(design::LeadSpec<T>{.phase_max = static_cast<T>(0.6), .wc = wc}, [](const auto&... a) { return design::lead(a...); });
+            each(design::LagSpec<T>{.wc = wc, .dc_gain_boost = T{4}}, [](const auto&... a) { return design::lag(a...); });
+            each(design::LeadLagSpec<T>{.phase_max = static_cast<T>(0.6), .wc = wc, .dc_gain_boost = T{4}}, [](const auto&... a) { return design::lead_lag(a...); });
+        }
+    }
+
+    TEST_CASE_TEMPLATE("without a plant, a lead peaks and has unit gain at ωc in the law that runs, from ωc·Ts = 0.01 to 1", T, float, double) {
+        const T      Ts = static_cast<T>(kTs);
+        const double tol = std::is_same_v<T, float> ? 1e-4 : 1e-9;
+        const T      phase_max = static_cast<T>(0.6);
+        for (const double x : {0.01, 0.1, 0.5, 1.0}) {
+            CAPTURE(x);
+            const T    wc = static_cast<T>(x / kTs);
+            const auto at = [&](const auto& res, double w) { // the law's response from r, in double: the test is of the gains
+                const auto C = (*damp::eval_frf(damp::as<double>(res).to_state_space(), damp::complex<double>{std::cos(w * kTs), std::sin(w * kTs)}))(0, 0);
+                return std::complex<double>{C.real(), C.imag()};
+            };
+            const auto lead = design::lead(design::LeadSpec<T>{.phase_max = phase_max, .wc = wc}, Ts);
+            const auto lag = design::lag(design::LagSpec<T>{.wc = wc, .dc_gain_boost = T{4}}, Ts);
+            const auto both = design::lead_lag(design::LeadLagSpec<T>{.phase_max = phase_max, .wc = wc, .dc_gain_boost = T{4}}, Ts);
+            REQUIRE((lead.success && lag.success && both.success));
+            const double w = x / kTs;
+            CHECK(std::abs(at(lead, w)) == doctest::Approx(1.0).epsilon(tol));
+            CHECK(std::arg(at(lead, w)) == doctest::Approx(0.6).epsilon(tol));
+            CHECK(std::arg(at(lead, 0.9 * w)) < std::arg(at(lead, w)));
+            CHECK(std::arg(at(lead, 1.1 * w)) < std::arg(at(lead, w)));
+            // The lag's zero is 10 times below ωc and its pole 40: (j10 + 1)/(j10 + 1/4) there.
+            const std::complex<double> lagging = std::complex<double>{1.0, 10.0} / std::complex<double>{0.25, 10.0};
+            CHECK(std::abs(at(lag, w) - lagging) < tol);
+            CHECK(std::abs(at(both, w) - (lagging * std::polar(1.0, 0.6))) < tol);
+
+            // The same spec gives the same sections with a plant.
+            const StateSpace<1, 1, 1, T> plant{.A = {{static_cast<T>(-0.2) * wc}}, .B = {{wc}}, .C = {{T{1}}}};
+            const auto                   placed_alike = [](const auto& alone, const auto& fitted) {
+                REQUIRE(fitted.success);
+                for (size_t i = 0; i < alone.gains.size(); ++i) {
+                    CHECK(alone.gains[i].z == fitted.gains[i].z);
+                    CHECK(alone.gains[i].p == fitted.gains[i].p);
+                }
+            };
+            placed_alike(lead, design::lead(plant, Ts, design::LeadSpec<T>{.phase_max = phase_max, .wc = wc}));
+            placed_alike(lag, design::lag(plant, Ts, design::LagSpec<T>{.wc = wc, .dc_gain_boost = T{4}}));
+            placed_alike(both, design::lead_lag(plant, Ts, design::LeadLagSpec<T>{.phase_max = phase_max, .wc = wc, .dc_gain_boost = T{4}}));
+        }
+
+        // At Nyquist and above it there is no such section, as on a plant.
+        for (const T wc : {static_cast<T>(3.1416 / kTs), static_cast<T>(4.0 / kTs), static_cast<T>(7.0 / kTs)}) {
+            CHECK(design::lead(design::LeadSpec<T>{.phase_max = phase_max, .wc = wc}, Ts).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::lag(design::LagSpec<T>{.wc = wc, .dc_gain_boost = T{4}}, Ts).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::lead_lag(design::LeadLagSpec<T>{.phase_max = phase_max, .wc = wc, .dc_gain_boost = T{4}}, Ts).status == design::DesignStatus::invalid_parameter);
+        }
+        // Gains given are the section's as they are.
+        const auto given = design::lead_lag(design::LeadLagGains<T>{.K = T{2}, .z = T{100}, .p = T{500}}, Ts);
+        CHECK((given.gains[0].K == T{2} && given.gains[0].z == T{100} && given.gains[0].p == T{500}));
     }
 
     TEST_CASE("SIMC's and AMIGO's dead time has the hold's half period, and a relay test's has it already") {

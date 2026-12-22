@@ -45,6 +45,7 @@ and [known limitations](docs/known_limitations.md)).
 - `examples/control/signal_chain/` runs the blocks around a law: ADC counts to units with wire-break detection, a low-pass, a PI with its slew limit, and a valve's dead zone (#371).
 - An LQ law or an MPC with an `InputDelay` also takes `x_ref` on its whole delayed model, the plant's states and then the delay states, as `StateFeedforward` and `OutputInverse` give it, and follows a moving trajectory exactly where the plant's states alone leave an error in a transient (#235).
 - `design::MeasurementFilter{kLpf}` on `design::pid` puts the filter on the reading in the loop: `SIMC` and `AMIGO` take its lag as dead time, `LoopShape` and a `Require` the filter itself, and `design::loop_margins` measures any law on the output with it (#370).
+- `design::lead`, `lag`, and `lead_lag` on a plant and `design::smith_predictor` take the `design::MeasurementFilter{kLpf}` too: the lead-lag designs set the gain so that the loop crosses at `wc` through the filter, and the predictor's delayed model has the filter's lag (#578).
 - `set_gains(res)` installs a redesign on `PRController`, `LeadLagController`, `SMCController`, `STSMCController`, `ExtremumSeekingController`, and `RepetitiveController`, as on a PID: the limits and the memory stay, and a failed design, another sample period, or other harmonics is refused with nothing changed (#558).
 - `design::lead`, `lag`, `lead_lag`, `adrc`, `pr`, `smc`, and `stsmc` take an `OperatingPoint`, as `design::pid` does, and the first four a linearization as the plant: the law reads and returns absolute values, and `set_operating_point(op)` moves it (#475).
 - `design::Unset` names the type of a field left out, so an `IntegralAction` with only `.integral_max` can be named in full, `IntegralAction<design::Unset, double, 0, double>`, as a template on clang needs (#547).
@@ -54,6 +55,7 @@ and [known limitations](docs/known_limitations.md)).
 ### Changed
 
 - **Breaking:** passing `Ts` to a design means a sample and hold at `Ts`, on every design alike: `LoopShape`, `PolePlacement`, `design::pll`, `design::encoder_tracker`, and `motor::current_loop_pi` compute their gains on the plant sampled that way, so the poles and the phase margin come out as asked at any `Ts`, where they were the continuous plant's.
+- **Breaking:** `design::lead`, `lag`, and `lead_lag` place their sections for the law sampled at `Ts`, with a plant or without one, and set the gain on the plant sampled that way, so the lead's phase peak and the loop's crossover are at `wc` at any `Ts`, where they were the continuous law's. A `wc` at or above the Nyquist frequency is refused with `invalid_parameter` (#578).
 - **Breaking:** `SIMC` and `AMIGO` on an `FOPDT` add the hold's half period, Ts/2, to its dead time. Remove an `InputDelay{0.5 * Ts}` that stood for it.
 - **Breaking:** `SIMC`'s `.tau_c` left out is the loop's dead time, Skogestad's own choice, with a gain margin of about 3, where it was 0, the most aggressive tuning. Write `.tau_c = 0.0` to keep the old gains (#546).
 - **Breaking:** an `InputDelay` is what comes on top of the hold, in every design: 1 Ts for a loop ticked in a PWM interrupt, where the docs asked for 1.5 Ts. A design that types 1.5 Ts is now for 2 Ts in all.
@@ -76,6 +78,7 @@ and [known limitations](docs/known_limitations.md)).
 ### Fixed
 
 - An S-curve plans on from a state commanded in or near a cruise in `float`, where a speed past its velocity limit by rounding alone was now and then refused, and a move too short to take any time ends at its target (#691).
+- `design::pid` refuses an `FOPDT` with `L < 0` beside an `InputDelay` or a `MeasurementFilter` too, whose delay added to it hid the sign (#578).
 - A NaN or ±Inf reading, reference, or reported input no longer pins a PID, PR, or super-twisting law at a limit until `reset()`: every single-loop law refuses the tick, returns its last command, and says so with `last_status()` (#585).
 - `sim::smooth` gives a plant with a delay state (an `InputDelay`, an `OutputDelay`) the same estimate whatever order its states are in; with the delay state ahead of the states it drives, the smoothed delay state came out several times too large, with `success` true.
 - A PID about an operating point with an `ActuatorRateLimits` starts its first move from the point's u, as an LQ law does, where it ramped up from 0 after construction and `reset()`; `last_command()` reads the point's u there, on a `SmithPredictor` too.

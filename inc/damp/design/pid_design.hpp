@@ -432,7 +432,7 @@ consteval void check_pid_options() {
     constexpr bool kRule = ((OptionOf<Opts, kind::Rule> || OptionOf<Opts, kind::GainSpec>) || ...);
     constexpr bool kLate = option_count<kind::OutputDelay, Opts...> > 0;
     constexpr bool kDelayed = kGains && (option_count<kind::InputDelay, Opts...> > 0);
-    constexpr bool kFiltered = kGains && (option_count<kind::MeasurementFilter, Opts...> > 0);
+    constexpr bool kFiltered = kGains && !reads_unfiltered<Opts...>;
     constexpr bool kPointed = kGains && (option_count<kind::OperatingPoint, Opts...> > 0);
     constexpr bool kRequired = kGains && !asks_no_margins<Opts...>;
     static_assert(
@@ -721,13 +721,41 @@ template<typename T, typename U>
     };
 }
 
+/** @brief The dead time @p L with @p more after it; an @p L to refuse as it is, which a delay added to it would hide */
+template<typename T>
+[[nodiscard]] constexpr T dead_time_with(T L, T more) {
+    return damp::finite_non_negative(L) ? L + more : L;
+}
+
 /**
  * @brief The dead time a continuous rule tunes on: the model's @p L and the half period, Ts/2, by which
  *        a command held over @p Ts lags one that is not; an @p L or a @p Ts to refuse as it is
  */
 template<typename T>
 [[nodiscard]] constexpr T held_dead_time(T L, T Ts) {
-    return (damp::finite_non_negative(L) && damp::finite_positive(Ts)) ? L + (Ts / T{2}) : L;
+    return damp::finite_positive(Ts) ? dead_time_with(L, Ts / T{2}) : L;
+}
+
+/**
+ * @brief Reads the FOPDT @p m through @p filter (NoFilter: as it is), as a loop at @p Ts well below the
+ *        filter's cutoff sees it: its gain at DC on K, and its low-frequency delay on L (filter_lag)
+ * @return ok; filter_status's; or invalid_parameter for a filter that no dead time stands for
+ */
+template<typename T, typename Filter>
+[[nodiscard]] constexpr DesignStatus read_through(FOPDT<T>& m, const Filter& filter, T Ts) {
+    if constexpr (!damp::is_same_v<Filter, NoFilter>) {
+        const auto model = reading_filter(filter.filter);
+        if (const DesignStatus st = filter_status(model, Ts); st != DesignStatus::ok) {
+            return st;
+        }
+        const auto lag = filter_lag(model.sys);
+        if (!lag) {
+            return DesignStatus::invalid_parameter;
+        }
+        m.K *= static_cast<T>(lag->gain);
+        m.L = dead_time_with(m.L, static_cast<T>(lag->delay));
+    }
+    return DesignStatus::ok;
 }
 
 /** @brief The closed-loop time constant of @p rule: its τc, or the dead time @p L where it is left out. */
@@ -771,7 +799,7 @@ template<typename T, typename U>
 
 /**
  * @brief SIMC or AMIGO on an FOPDT in its loop: the delay added to its dead time L, within the
- *        InputDelay's N·Ts, and the filter its gain at DC on K and its low-frequency delay on L (filter_lag)
+ *        InputDelay's N·Ts, and read through the filter (read_through)
  */
 template<typename T, typename Delay, typename Filter, typename Rule>
 [[nodiscard]] constexpr PIDTuning<T> tune(const LoopModel<FOPDT<T>, Delay, Filter>& m, const Rule& rule, T Ts, const PIDOptions<T>& o) {
@@ -781,19 +809,10 @@ template<typename T, typename Delay, typename Filter, typename Rule>
         if (!split_delay(theta, Ts, input_delay_states<Delay>)) {
             return pid_invalid<T>(); // negative, not finite, or longer than N·Ts
         }
-        seen.L += theta;
+        seen.L = dead_time_with(seen.L, theta);
     }
-    if constexpr (!damp::is_same_v<Filter, NoFilter>) {
-        const auto filter = reading_filter(m.filter.filter);
-        if (const DesignStatus st = filter_status(filter, Ts); st != DesignStatus::ok) {
-            return refused<PIDTuning<T>>(st);
-        }
-        const auto lag = filter_lag(filter.sys);
-        if (!lag) {
-            return pid_invalid<T>(); // no lag that a dead time stands for
-        }
-        seen.K *= static_cast<T>(lag->gain);
-        seen.L += static_cast<T>(lag->delay);
+    if (const DesignStatus st = read_through(seen, m.filter, Ts); st != DesignStatus::ok) {
+        return refused<PIDTuning<T>>(st);
     }
     return tune(seen, rule, Ts, o);
 }

@@ -110,8 +110,8 @@ struct LeadLagGains {
 /**
  * @brief Specifies a lead compensator by its peak phase boost and target crossover frequency.
  *
- * Without a plant, the lead's gain at ωc is 1, and the loop's gain is the one you set elsewhere. On
- * a plant, `design::lead(plant, kTs, LeadSpec{…})`, the gain makes the loop cross at ωc.
+ * Without a plant, the gain at ωc of the lead that runs is 1, and the loop's gain is the one you set
+ * elsewhere. On a plant, `design::lead(plant, kTs, LeadSpec{…})`, the gain makes the loop cross at ωc.
  */
 template<typename T = double>
 struct LeadSpec {
@@ -138,7 +138,7 @@ struct LagSpec {
 /**
  * @brief Specifies a lead and a lag in series at one crossover frequency.
  *
- * Without a plant, the lead's gain at ωc is 1. On a plant, `design::lead_lag(plant, kTs,
+ * Without a plant, the gain at ωc of the lead that runs is 1. On a plant, `design::lead_lag(plant, kTs,
  * LeadLagSpec{…})`, the gain makes the loop cross at ωc.
  */
 template<typename T = double>
@@ -241,8 +241,8 @@ private:
 
 namespace detail {
 
-/** @brief The options a lead-lag design takes: an InputDelay on a continuous plant alone (lead_lag_on_plant), and a Require on a plant alone. */
-using lead_lag_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::Handover, kind::InputDelay, kind::OperatingPoint, kind::Require>;
+/** @brief The options a lead-lag design takes: an InputDelay on a continuous plant alone (lead_lag_on_plant), and a MeasurementFilter and a Require on a plant alone. */
+using lead_lag_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::Handover, kind::InputDelay, kind::MeasurementFilter, kind::OperatingPoint, kind::Require>;
 
 /** @brief The spec design::lead takes after the plant (and Ts). */
 using lead_spec = spec_set<kind::LeadSpec>;
@@ -327,7 +327,7 @@ template<size_t NS, typename T, typename... Opts>
 
 /**
  * @brief A lead-lag design from its spec or its gains alone, once its sections are placed: the
- *        options checked (no InputDelay, with no plant to delay), then lead_lag_placed
+ *        options checked (no InputDelay, MeasurementFilter, or Require, with no loop to have them), then lead_lag_placed
  */
 template<typename T, size_t NS, typename... Opts>
 [[nodiscard]] constexpr lead_lag_result_t<T, NS, Opts...> lead_lag_deployed(const damp::array<ZeroPoleGain<T>, NS>& sections, T Ts, const Opts&... opts) {
@@ -338,7 +338,14 @@ template<typename T, size_t NS, typename... Opts>
         "A lead-lag design from its spec or its gains alone is not fitted to a plant, so there is no loop for a Require to check: give it the plant, "
         "design::lead(plant, kTs, LeadSpec{...}, Require{...}), or measure its loop on one with design::loop_margins(plant, res)."
     );
-    if constexpr (kRequired || !lead_lag_delay_fits<Domain::plant, Opts...>() || !check_loop_point<Opts...>()) {
+    constexpr bool kFiltered = !reads_unfiltered<Opts...>;
+    static_assert(
+        !kFiltered,
+        "A lead-lag design from its spec or its gains alone is not fitted to a plant, so there is no loop for a MeasurementFilter to lag: give it the plant, "
+        "design::lead(plant, kTs, LeadSpec{...}, MeasurementFilter{filter}), or measure its loop on one with it, "
+        "design::loop_margins(plant, res, MeasurementFilter{filter})."
+    );
+    if constexpr (kRequired || kFiltered || !lead_lag_delay_fits<Domain::plant, Opts...>() || !check_loop_point<Opts...>()) {
         return Result{}; // the message says why: nothing further
     } else {
         check_siso_options<lead_lag_options, Opts...>();
@@ -356,14 +363,10 @@ template<typename T, size_t NS>
     return c;
 }
 
-/**
- * @brief The sign of the plant's low-frequency gain, the loop gain's first sign: its response at
- *        a real s just right of the origin, or a real z just outside 1, 10⁻³·ωc away
- */
+/** @brief The sign of the discrete model's low-frequency gain, the loop gain's first sign: its response at a real z just outside 1, 10⁻³·ωc·T_s away */
 template<size_t NX, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr T low_frequency_sign(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T wc) {
-    const T    near = static_cast<T>(1e-3) * wc;
-    const auto low = damp::eval_frf(sys, damp::complex<T>{(sys.Ts == T{0}) ? near : (T{1} + (near * sys.Ts)), T{0}});
+    const auto low = damp::eval_frf(sys, damp::complex<T>{T{1} + (static_cast<T>(1e-3) * wc * sys.Ts), T{0}});
     return (low && (*low)(0, 0).real() < T{0}) ? T{-1} : T{1};
 }
 
@@ -372,50 +375,42 @@ template<size_t NX, typename T, size_t NW, size_t NV>
  *        gain set so that the loop crosses the unit circle at @p wc, and the loop sampled at the
  *        law's period certified
  *
- * On a continuous plant (@p domain sampled) the sections are placed at ωc and fitted to
- * P(jωc)e^{−jωcθ}, θ an InputDelay's, as the plant-free design places them. On a discrete one
- * (@p domain plant) they are placed at ω' = (2/T_s)tan(ωc T_s/2), which Tustin maps onto ωc, so
- * the law's response at e^{jωc T_s} is theirs at jω', and fitted to P(e^{jωc T_s}). The gain takes
- * the sign of the plant's low-frequency gain first and the other only where it alone holds the
- * loop: the plant sampled at T_s with the delay's states and its last command
- * (held_command_certificate), closed with the law's tick (LeadLagResult::to_state_space).
+ * Fitted and certified on one model, the loop the firmware runs (filtered_model): the plant held over
+ * T_s, or a discrete one as it is, with the states of an InputDelay and of a MeasurementFilter. The
+ * sections are placed at the ω' that Tustin maps onto ωc (placement_frequency), so the law's response
+ * at z = e^{jωc T_s} is theirs at jω', and the gain makes its product with the model's response there 1.
+ * The gain takes the sign of the model's low-frequency gain first and the other only where it alone
+ * holds the loop, closed with the law's tick (held_command_certificate, LeadLagResult::to_state_space).
  *
- * Refused with invalid_sample_time and bad_weights as sampled_model refuses the plant;
- * invalid_parameter for an ωc that is not finite and positive or, on a discrete plant, at or above
- * Nyquist, a spec out of its domain, or as lead_lag_placed refuses the sections; singular where
- * P(jωc) is missing or 0; not_stabilizable where neither sign holds the loop.
+ * Refused as filtered_model refuses the plant or the filter; invalid_parameter for an ωc that is not
+ * finite and positive or at or above Nyquist, a spec out of its domain, or as lead_lag_placed refuses
+ * the sections; singular where the model's response at ωc is missing or 0; not_stabilizable where
+ * neither sign holds the loop.
  */
 template<size_t NS, size_t NX, typename T, size_t NW, size_t NV, typename Place, typename... Opts>
 [[nodiscard]] constexpr lead_lag_result_t<T, NS, Opts...>
 lead_lag_on_plant(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, Domain domain, T wc, const Place& place, const Opts&... opts) {
     using Result = lead_lag_result_t<T, NS, Opts...>;
     const auto delay = option<kind::InputDelay>(NoDelay{}, opts...);
-    const auto model = sampled_model(sys, Ts, domain, delay); // refuses a delay outside [0, N·Ts]
+    const auto model = filtered_model(sys, (domain == Domain::plant) ? sys.Ts : Ts, domain, delay, filter_of(opts...)); // refuses a delay outside [0, N·Ts], and a filter at another period
     if (model.status != DesignStatus::ok) {
         return refused<Result>(model.status);
     }
-    const T law_Ts = model.law.Ts;
-    if (!damp::finite_positive(wc) || ((domain == Domain::plant) && !(wc * law_Ts < damp::numbers::pi_v<T>))) {
-        return refused<Result>(DesignStatus::invalid_parameter);
-    }
-    T theta{0};
-    if constexpr (option_count<kind::InputDelay, Opts...> > 0) {
-        theta = channel_seconds<T>(delay.seconds, 0);
-    }
-    const T                          w = (domain == Domain::plant) ? ((T{2} / law_Ts) * damp::tan(wc * law_Ts / T{2})) : wc;
+    const T                          law_Ts = model.law.Ts;
+    const T                          w = placement_frequency(wc, law_Ts); // 0 for an ωc at or above Nyquist, which no section takes
     damp::array<ZeroPoleGain<T>, NS> sections = place(w);
     for (size_t i = 0; i < NS; ++i) {
         if (!sections[i].ok) {
             return refused<Result>(DesignStatus::invalid_parameter);
         }
     }
-    const auto P = plant_response(sys, wc, theta);
+    const auto P = plant_response(model.law, wc);
     const T    gain = P ? damp::abs(sections_response(sections, w) * *P) : T{0};
     if (!damp::finite_positive(gain)) {
         return refused<Result>(DesignStatus::singular);
     }
     const auto holds = held_command_certificate(model.law);
-    const T    first = low_frequency_sign(sys, wc);
+    const T    first = low_frequency_sign(model.law, wc);
     const T    K0 = sections[0].K / gain;
     for (const T sign : damp::array<T, 2>{first, -first}) {
         sections[0].K = sign * K0;
@@ -545,12 +540,16 @@ template<typename Specs, size_t NS, Domain D, typename P, typename T, typename S
  *   `exp(−Ts/fade_time)` each tick. Any other last section is preloaded exactly, so the design
  *   refuses the option there.
  * - `InputDelay`: on a continuous plant alone, the loop's delay θ in seconds, the design's alone:
- *   the law holds no delay states. The gain is fitted on @f$P(j\omega_c)e^{-j\omega_c\theta}@f$ and
- *   the loop certified on the plant sampled with the delay. A design without a plant, or on a
- *   discrete one, refuses it at compile time.
+ *   the law holds no delay states. The gain is fitted and the loop certified on the plant sampled
+ *   with the delay. A design without a plant, or on a discrete one, refuses it at compile time.
+ * - `MeasurementFilter`: on a plant alone, the filter on the reading, in the loop. The gain is fitted on
+ *   the plant's response times the filter's at ωc, so the loop crosses there through the filter, and the
+ *   loop is certified with the filter's states. The sections stay where the spec places them, so the
+ *   phase the filter takes at ωc comes out of the margin: add it to a lead's `.phase_max`. A design from
+ *   its spec or its gains alone refuses it at compile time.
  * - `Require`: on a plant alone, on the loop the firmware runs, the plant sampled at the law's period
- *   with the `InputDelay`'s states. A design from its spec or its gains alone refuses it at compile
- *   time.
+ *   with the `InputDelay`'s states and the `MeasurementFilter`'s. A design from its spec or its gains
+ *   alone refuses it at compile time.
  * - `OperatingPoint`: the loop's input and output where it works. The output is `u_op` plus the
  *   sections' own, and the limits are absolute. A design from its spec or its gains, or on a
  *   `TransferFunction`, has no states, so it takes `{.x = {}, .u, .y}`; a `StateSpace` takes the plant's
@@ -558,16 +557,19 @@ template<typename Specs, size_t NS, Domain D, typename P, typename T, typename S
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: a spec field or limit is out of domain, a discrete coefficient
+ * - `invalid_parameter`: a spec field or limit is out of domain, ωc is at or above the Nyquist
+ *   frequency, a discrete coefficient
  *   overflows at `Ts`, or a `Handover` is given where the last section's pole is not at `p = 2/Ts` or
  *   with a `fade_time` that is not finite and positive.
  *
  * @par Algorithm
- * The zero and the pole sit symmetrically about ωc in log frequency:
+ * The zero and the pole sit symmetrically in log frequency about ω′, which Tustin at `Ts` maps onto ωc:
  * @f[
- *   \alpha = \frac{1 - \sin\varphi_{\max}}{1 + \sin\varphi_{\max}},\qquad z = \omega_c\sqrt{\alpha},\qquad
- *   p = \frac{\omega_c}{\sqrt{\alpha}},\qquad K = \frac{1}{\sqrt{\alpha}} .
+ *   \omega' = \frac{2}{T_s}\tan\frac{\omega_c T_s}{2},\qquad
+ *   \alpha = \frac{1 - \sin\varphi_{\max}}{1 + \sin\varphi_{\max}},\qquad z = \omega'\sqrt{\alpha},\qquad
+ *   p = \frac{\omega'}{\sqrt{\alpha}},\qquad K = \frac{1}{\sqrt{\alpha}} .
  * @f]
+ * So the lead that runs has its largest phase advance, and without a plant its gain of 1, at ωc.
  *
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), lead compensation
  * @see lag() for the lag dual; lead_lag() for a lead and a lag in series
@@ -575,7 +577,7 @@ template<typename Specs, size_t NS, Domain D, typename P, typename T, typename S
 template<typename T = double, typename... Opts>
     requires(!detail::design_option<T>)
 [[nodiscard]] constexpr detail::lead_lag_result_t<T, 1, Opts...> lead(const LeadSpec<T>& spec, T Ts, const Opts&... opts) {
-    return detail::lead_lag_deployed<T, 1>(detail::sections_of<T>(spec, spec.wc), Ts, opts...);
+    return detail::lead_lag_deployed<T, 1>(detail::sections_of<T>(spec, detail::placement_frequency(spec.wc, Ts)), Ts, opts...);
 }
 
 /** @brief Refuses a call without `Ts`. */
@@ -608,11 +610,13 @@ constexpr auto lead(const LeadSpec<T>& spec, const Opts&... opts) {
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is continuous (this form takes a discrete one), or `Ts` is not finite and positive.
+ *   Also a `MeasurementFilter` at another period, or a continuous one.
  * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a spec field or a limit is out of its domain, ωc is at or above the Nyquist frequency, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
- *   section's pole is not at `p = 2/Ts`).
- * - `singular`: the plant has a pole at @f$j\omega_c@f$, or no gain there.
+ *   section's pole is not at `p = 2/Ts`). Also a `MeasurementFilter` with an entry that is not finite;
+ *   one whose own design failed gives its status.
+ * - `singular`: the plant or the filter has a pole at @f$j\omega_c@f$, or no gain there.
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
  * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
  *   `Require` field out of its domain is `invalid_parameter`.
@@ -626,12 +630,12 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
 /**
  * @brief Designs a lead at Ts on a continuous plant, its gain set so that the loop crosses at ωc.
  *
- * With Ts, the plant is continuous, a SISO `StateSpace` or `TransferFunction`. The sections are
- * placed at ωc as without a plant, and their gain makes @f$C(j\omega_c)P(j\omega_c)@f$ cross the
- * unit circle, behind an `InputDelay`'s exact phase @f$e^{-j\omega_c\theta}@f$ where one is given.
- * The loop the firmware runs is certified: the plant sampled at `Ts` with the delay's states, closed
- * with the law's tick, so a crossover near the Nyquist frequency, where the hold and the delay take
- * the margin, is refused.
+ * With Ts, the plant is continuous, a SISO `StateSpace` or `TransferFunction`. It is sampled at `Ts` by a
+ * zero-order hold, with the states of an `InputDelay` and a `MeasurementFilter`, and the design is the
+ * form without `Ts` on that model: the loop the firmware runs crosses the unit circle at
+ * @f$z = e^{j\omega_c T_s}@f$ and is certified, so `design::loop_margins` measures the crossover asked for
+ * at any `Ts`. The sections are placed at @f$\omega' = (2/T_s)\tan(\omega_c T_s/2)@f$, which Tustin maps
+ * onto ωc.
  *
  * @code
  * constexpr double kTs = 1e-4;
@@ -648,12 +652,14 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is discrete (this form takes a continuous one), or `Ts` is not finite and positive.
+ *   Also a `MeasurementFilter` designed at another period.
  * - `non_finite_model`: an entry of the plant is not finite.
- * - `invalid_parameter`: a spec field or a limit is out of its domain, a discrete coefficient
+ * - `invalid_parameter`: a spec field or a limit is out of its domain, ωc is at or above the Nyquist frequency, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
  *   section's pole is not at `p = 2/Ts`).
- *   Also an `InputDelay` that is negative, not finite, or longer than its `N * Ts`.
- * - `singular`: the plant has a pole at @f$j\omega_c@f$, or no gain there.
+ *   Also an `InputDelay` that is negative, not finite, or longer than its `N * Ts`, or a
+ *   `MeasurementFilter` with an entry that is not finite; one whose own design failed gives its status.
+ * - `singular`: the plant or the filter has a pole at @f$j\omega_c@f$, or no gain there.
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
  * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
  *   `Require` field out of its domain is `invalid_parameter`.
@@ -702,12 +708,16 @@ lead(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> T
  *   `exp(−Ts/fade_time)` each tick. Any other last section is preloaded exactly, so the design
  *   refuses the option there.
  * - `InputDelay`: on a continuous plant alone, the loop's delay θ in seconds, the design's alone:
- *   the law holds no delay states. The gain is fitted on @f$P(j\omega_c)e^{-j\omega_c\theta}@f$ and
- *   the loop certified on the plant sampled with the delay. A design without a plant, or on a
- *   discrete one, refuses it at compile time.
+ *   the law holds no delay states. The gain is fitted and the loop certified on the plant sampled
+ *   with the delay. A design without a plant, or on a discrete one, refuses it at compile time.
+ * - `MeasurementFilter`: on a plant alone, the filter on the reading, in the loop. The gain is fitted on
+ *   the plant's response times the filter's at ωc, so the loop crosses there through the filter, and the
+ *   loop is certified with the filter's states. The sections stay where the spec places them, so the
+ *   phase the filter takes at ωc comes out of the margin: add it to a lead's `.phase_max`. A design from
+ *   its spec or its gains alone refuses it at compile time.
  * - `Require`: on a plant alone, on the loop the firmware runs, the plant sampled at the law's period
- *   with the `InputDelay`'s states. A design from its spec or its gains alone refuses it at compile
- *   time.
+ *   with the `InputDelay`'s states and the `MeasurementFilter`'s. A design from its spec or its gains
+ *   alone refuses it at compile time.
  * - `OperatingPoint`: the loop's input and output where it works. The output is `u_op` plus the
  *   sections' own, and the limits are absolute. A design from its spec or its gains, or on a
  *   `TransferFunction`, has no states, so it takes `{.x = {}, .u, .y}`; a `StateSpace` takes the plant's
@@ -715,14 +725,15 @@ lead(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> T
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: a spec field or limit is out of domain, a discrete coefficient
+ * - `invalid_parameter`: a spec field or limit is out of domain, ωc is at or above the Nyquist
+ *   frequency, a discrete coefficient
  *   overflows at `Ts`, or a `Handover` is given where the last section's pole is not at `p = 2/Ts` or
  *   with a `fade_time` that is not finite and positive.
  *
  * @par Algorithm
- * For the margin factor m and the DC gain boost β:
+ * For the margin factor m and the DC gain boost β, about ω′, which Tustin at `Ts` maps onto ωc:
  * @f[
- *   z = \frac{\omega_c}{m},\qquad p = \frac{z}{\beta},\qquad K = 1 .
+ *   \omega' = \frac{2}{T_s}\tan\frac{\omega_c T_s}{2},\qquad z = \frac{\omega'}{m},\qquad p = \frac{z}{\beta},\qquad K = 1 .
  * @f]
  *
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), lag compensation
@@ -731,7 +742,7 @@ lead(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> T
 template<typename T = double, typename... Opts>
     requires(!detail::design_option<T>)
 [[nodiscard]] constexpr detail::lead_lag_result_t<T, 1, Opts...> lag(const LagSpec<T>& spec, T Ts, const Opts&... opts) {
-    return detail::lead_lag_deployed<T, 1>(detail::sections_of<T>(spec, spec.wc), Ts, opts...);
+    return detail::lead_lag_deployed<T, 1>(detail::sections_of<T>(spec, detail::placement_frequency(spec.wc, Ts)), Ts, opts...);
 }
 
 /** @brief Refuses a call without `Ts`. */
@@ -764,11 +775,13 @@ constexpr auto lag(const LagSpec<T>& spec, const Opts&... opts) {
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is continuous (this form takes a discrete one), or `Ts` is not finite and positive.
+ *   Also a `MeasurementFilter` at another period, or a continuous one.
  * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a spec field or a limit is out of its domain, ωc is at or above the Nyquist frequency, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
- *   section's pole is not at `p = 2/Ts`).
- * - `singular`: the plant has a pole at @f$j\omega_c@f$, or no gain there.
+ *   section's pole is not at `p = 2/Ts`). Also a `MeasurementFilter` with an entry that is not finite;
+ *   one whose own design failed gives its status.
+ * - `singular`: the plant or the filter has a pole at @f$j\omega_c@f$, or no gain there.
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
  * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
  *   `Require` field out of its domain is `invalid_parameter`.
@@ -782,12 +795,12 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
 /**
  * @brief Designs a lag at Ts on a continuous plant, its gain set so that the loop crosses at ωc.
  *
- * With Ts, the plant is continuous, a SISO `StateSpace` or `TransferFunction`. The sections are
- * placed at ωc as without a plant, and their gain makes @f$C(j\omega_c)P(j\omega_c)@f$ cross the
- * unit circle, behind an `InputDelay`'s exact phase @f$e^{-j\omega_c\theta}@f$ where one is given.
- * The loop the firmware runs is certified: the plant sampled at `Ts` with the delay's states, closed
- * with the law's tick, so a crossover near the Nyquist frequency, where the hold and the delay take
- * the margin, is refused.
+ * With Ts, the plant is continuous, a SISO `StateSpace` or `TransferFunction`. It is sampled at `Ts` by a
+ * zero-order hold, with the states of an `InputDelay` and a `MeasurementFilter`, and the design is the
+ * form without `Ts` on that model: the loop the firmware runs crosses the unit circle at
+ * @f$z = e^{j\omega_c T_s}@f$ and is certified, so `design::loop_margins` measures the crossover asked for
+ * at any `Ts`. The sections are placed at @f$\omega' = (2/T_s)\tan(\omega_c T_s/2)@f$, which Tustin maps
+ * onto ωc.
  *
  * @code
  * constexpr double kTs = 1e-4;
@@ -804,12 +817,14 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is discrete (this form takes a continuous one), or `Ts` is not finite and positive.
+ *   Also a `MeasurementFilter` designed at another period.
  * - `non_finite_model`: an entry of the plant is not finite.
- * - `invalid_parameter`: a spec field or a limit is out of its domain, a discrete coefficient
+ * - `invalid_parameter`: a spec field or a limit is out of its domain, ωc is at or above the Nyquist frequency, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
  *   section's pole is not at `p = 2/Ts`).
- *   Also an `InputDelay` that is negative, not finite, or longer than its `N * Ts`.
- * - `singular`: the plant has a pole at @f$j\omega_c@f$, or no gain there.
+ *   Also an `InputDelay` that is negative, not finite, or longer than its `N * Ts`, or a
+ *   `MeasurementFilter` with an entry that is not finite; one whose own design failed gives its status.
+ * - `singular`: the plant or the filter has a pole at @f$j\omega_c@f$, or no gain there.
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
  * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
  *   `Require` field out of its domain is `invalid_parameter`.
@@ -875,13 +890,17 @@ lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts
  *   `exp(−Ts/fade_time)` each tick. Any other last section is preloaded exactly, so the design
  *   refuses the option there.
  * - `InputDelay`: on a continuous plant alone, the loop's delay θ in seconds, the design's alone:
- *   the law holds no delay states. The gain is fitted on @f$P(j\omega_c)e^{-j\omega_c\theta}@f$ and
- *   the loop certified on the plant sampled with the delay. Give what comes on top of the hold, which
- *   the certificate counts itself: `InputDelay{kTs}` for a loop ticked in a PWM interrupt. A design without a
+ *   the law holds no delay states. The gain is fitted and the loop certified on the plant sampled
+ *   with the delay. Give what comes on top of the hold, which the design counts itself: `InputDelay{kTs}` for a loop ticked in a PWM interrupt. A design without a
  *   plant, or on a discrete one, refuses it at compile time.
+ * - `MeasurementFilter`: on a plant alone, the filter on the reading, in the loop. The gain is fitted on
+ *   the plant's response times the filter's at ωc, so the loop crosses there through the filter, and the
+ *   loop is certified with the filter's states. The sections stay where the spec places them, so the
+ *   phase the filter takes at ωc comes out of the margin: add it to a lead's `.phase_max`. A design from
+ *   its spec or its gains alone refuses it at compile time.
  * - `Require`: on a plant alone, on the loop the firmware runs, the plant sampled at the law's period
- *   with the `InputDelay`'s states. A design from its spec or its gains alone refuses it at compile
- *   time.
+ *   with the `InputDelay`'s states and the `MeasurementFilter`'s. A design from its spec or its gains
+ *   alone refuses it at compile time.
  * - `OperatingPoint`: the loop's input and output where it works. The output is `u_op` plus the
  *   sections' own, and the limits are absolute. A design from its spec or its gains, or on a
  *   `TransferFunction`, has no states, so it takes `{.x = {}, .u, .y}`; a `StateSpace` takes the plant's
@@ -889,25 +908,29 @@ lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
- * - `invalid_parameter`: a spec field or limit is out of domain, a discrete coefficient
+ * - `invalid_parameter`: a spec field or limit is out of domain, ωc is at or above the Nyquist
+ *   frequency, a discrete coefficient
  *   overflows at `Ts`, or a `Handover` is given where the last section's pole is not at `p = 2/Ts` or
  *   with a `fade_time` that is not finite and positive.
  *
  * @par Algorithm
- * The lead's largest phase advance is at ωc, where its gain is 1. The lag's zero is the margin
- * factor m below ωc, and its DC gain is the boost β:
+ * The sections are placed at ω′, which Tustin at `Ts` maps onto ωc. The largest phase advance of the
+ * lead that runs is then at ωc, where its gain is 1. The lag's zero is the margin factor m below ω′,
+ * and its DC gain is the boost β:
  * @f[
+ *   \omega' = \frac{2}{T_s}\tan\frac{\omega_c T_s}{2},\qquad
  *   \alpha = \frac{1 - \sin\varphi_{\max}}{1 + \sin\varphi_{\max}},\qquad
- *   z_{\text{lead}} = \omega_c\sqrt{\alpha},\qquad p_{\text{lead}} = \frac{\omega_c}{\sqrt{\alpha}},\qquad
+ *   z_{\text{lead}} = \omega'\sqrt{\alpha},\qquad p_{\text{lead}} = \frac{\omega'}{\sqrt{\alpha}},\qquad
  *   K_{\text{lead}} = \frac{1}{\sqrt{\alpha}},
  * @f]
  * @f[
- *   z_{\text{lag}} = \frac{\omega_c}{m},\qquad p_{\text{lag}} = \frac{z_{\text{lag}}}{\beta},\qquad
+ *   z_{\text{lag}} = \frac{\omega'}{m},\qquad p_{\text{lag}} = \frac{z_{\text{lag}}}{\beta},\qquad
  *   K_{\text{lag}} = 1 .
  * @f]
- * On a plant the lead's gain is then scaled by @f$1/|C(j\omega_c)P(j\omega_c)|@f$, so the loop
- * crosses at @f$\omega_c@f$. `LeadLagController` runs each section by Tustin at `Ts`, as
- * `LeadLagResult::to_state_space()` does.
+ * `LeadLagController` runs each section by Tustin at `Ts`, as `LeadLagResult::to_state_space()` does. On a
+ * plant the lead's gain is scaled by @f$1/|C(z_c)P(z_c)|@f$ at
+ * @f$z_c = e^{j\omega_c T_s}@f$, with @f$P(z)@f$ the plant held over `Ts`, an `InputDelay` and a
+ * `MeasurementFilter` in it, so the loop crosses at @f$\omega_c@f$.
  *
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), lead compensation
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), lag compensation
@@ -915,7 +938,7 @@ lag(const P& plant, damp::type_identity_t<detail::lead_lag_plant_scalar_t<P>> Ts
 template<typename T = double, typename... Opts>
     requires(!detail::design_option<T>)
 [[nodiscard]] constexpr detail::lead_lag_result_t<T, 2, Opts...> lead_lag(const LeadLagSpec<T>& spec, T Ts, const Opts&... opts) {
-    return detail::lead_lag_deployed<T, 2>(detail::sections_of<T>(spec, spec.wc), Ts, opts...);
+    return detail::lead_lag_deployed<T, 2>(detail::sections_of<T>(spec, detail::placement_frequency(spec.wc, Ts)), Ts, opts...);
 }
 
 /** @brief Refuses a call without `Ts`. */
@@ -949,11 +972,13 @@ constexpr auto lead_lag(const LeadLagSpec<T>& spec, const Opts&... opts) {
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is continuous (this form takes a discrete one), or `Ts` is not finite and positive.
+ *   Also a `MeasurementFilter` at another period, or a continuous one.
  * - `non_finite_model`: an entry of the plant is not finite.
  * - `invalid_parameter`: a spec field or a limit is out of its domain, ωc is at or above the Nyquist frequency, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
- *   section's pole is not at `p = 2/Ts`).
- * - `singular`: the plant has a pole at @f$j\omega_c@f$, or no gain there.
+ *   section's pole is not at `p = 2/Ts`). Also a `MeasurementFilter` with an entry that is not finite;
+ *   one whose own design failed gives its status.
+ * - `singular`: the plant or the filter has a pole at @f$j\omega_c@f$, or no gain there.
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
  * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
  *   `Require` field out of its domain is `invalid_parameter`.
@@ -967,12 +992,12 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
 /**
  * @brief Designs a lead and a lag in series at Ts on a continuous plant, its gain set so that the loop crosses at ωc.
  *
- * With Ts, the plant is continuous, a SISO `StateSpace` or `TransferFunction`. The sections are
- * placed at ωc as without a plant, and their gain makes @f$C(j\omega_c)P(j\omega_c)@f$ cross the
- * unit circle, behind an `InputDelay`'s exact phase @f$e^{-j\omega_c\theta}@f$ where one is given.
- * The loop the firmware runs is certified: the plant sampled at `Ts` with the delay's states, closed
- * with the law's tick, so a crossover near the Nyquist frequency, where the hold and the delay take
- * the margin, is refused.
+ * With Ts, the plant is continuous, a SISO `StateSpace` or `TransferFunction`. It is sampled at `Ts` by a
+ * zero-order hold, with the states of an `InputDelay` and a `MeasurementFilter`, and the design is the
+ * form without `Ts` on that model: the loop the firmware runs crosses the unit circle at
+ * @f$z = e^{j\omega_c T_s}@f$ and is certified, so `design::loop_margins` measures the crossover asked for
+ * at any `Ts`. The sections are placed at @f$\omega' = (2/T_s)\tan(\omega_c T_s/2)@f$, which Tustin maps
+ * onto ωc.
  *
  * @code
  * constexpr double kTs = 1e-4;
@@ -989,12 +1014,14 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is discrete (this form takes a continuous one), or `Ts` is not finite and positive.
+ *   Also a `MeasurementFilter` designed at another period.
  * - `non_finite_model`: an entry of the plant is not finite.
- * - `invalid_parameter`: a spec field or a limit is out of its domain, a discrete coefficient
+ * - `invalid_parameter`: a spec field or a limit is out of its domain, ωc is at or above the Nyquist frequency, a discrete coefficient
  *   overflows at `Ts`, a `TransferFunction` has `den[0] = 0`, or a `Handover` is given (its last
  *   section's pole is not at `p = 2/Ts`).
- *   Also an `InputDelay` that is negative, not finite, or longer than its `N * Ts`.
- * - `singular`: the plant has a pole at @f$j\omega_c@f$, or no gain there.
+ *   Also an `InputDelay` that is negative, not finite, or longer than its `N * Ts`, or a
+ *   `MeasurementFilter` with an entry that is not finite; one whose own design failed gives its status.
+ * - `singular`: the plant or the filter has a pole at @f$j\omega_c@f$, or no gain there.
  * - `not_stabilizable`: neither sign of the gain holds the loop as it runs.
  * - `margins_not_met`: with a `Require`, the loop misses a margin it asks for (the result's `margins` say which); a
  *   `Require` field out of its domain is `invalid_parameter`.

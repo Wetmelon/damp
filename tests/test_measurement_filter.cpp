@@ -3,8 +3,8 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// design::MeasurementFilter: the filter on the reading in the loop that design::pid tunes and
-// design::loop_margins measures (#370), checked against the filter's own formulas and against its
+// design::MeasurementFilter: the filter on the reading in the loop that design::pid, the lead-lag
+// designs, and design::smith_predictor tune and design::loop_margins measures (#370, #578), checked against the filter's own formulas and against its
 // tick run beside the law's.
 
 #include <cmath>
@@ -82,6 +82,30 @@ double closed(const Res& res, const Model& read, int ticks) {
         x = (read.A * x) + (read.B * u);
     }
     return yf;
+}
+
+/// A motor's angle from its voltage, 4/(s(s + 1)), whose loop has room for a lead at kWc.
+template<typename T>
+constexpr StateSpace<2, 1, 1, T> kMotor{.A = {{T{0}, T{1}}, {T{0}, T{-1}}}, .B = {{T{0}}, {T{4}}}, .C = {{T{1}, T{0}}}};
+
+/// The process of the Smith predictor's cases, 1/(5s + 1) behind 2 s of dead time, at 10 Hz.
+constexpr double kSlowTs = 0.1;
+template<typename T>
+constexpr design::FOPDT<T> kProcess{.K = T{1}, .L = T{0}, .tau = T{5}};
+template<typename T>
+constexpr design::InputDelay<40, T> kDead{T{2}};
+
+/// The Smith predictor on kProcess with @p opts.
+template<typename T, typename... Opts>
+constexpr auto smith(const design::SIMC<T>& rule, const Opts&... opts) {
+    return design::smith_predictor(kProcess<T>, static_cast<T>(kSlowTs), kDead<T>, rule, opts...);
+}
+
+/// Its loop's margins on that process, read through @p loop's filter.
+template<typename Res, typename... Opts>
+constexpr auto smith_margins(const Res& res, const Opts&... loop) {
+    using T = decltype(res.Ts);
+    return design::loop_margins(StateSpace<1, 1, 1, T>{.A = {{T{-1} / T{5}}}, .B = {{T{1} / T{5}}}, .C = {{T{1}}}}, res, kDead<T>, loop...);
 }
 
 } // namespace
@@ -354,5 +378,187 @@ TEST_SUITE("Measurement filter") {
         static constinit Law<kSlowPi, float> law;
         static constinit Law<kSlow, float>   lpf;
         CHECK(law.step(1.0f, lpf.step(0.0f)) > 0.0f);
+    }
+
+    TEST_CASE_TEMPLATE("lead, lag, and lead_lag cross at ωc through the filter, whose phase there is all the margin loses", T, float, double) {
+        const T                        Ts = static_cast<T>(kTs);
+        const double                   tol = std::is_same_v<T, float> ? 1e-4 : 1e-8;
+        const auto                     sampled = *discretize(kMotor<T>, Ts);
+        const T                        wc = static_cast<T>(kWc);
+        const auto                     lead = design::LeadSpec<T>{.phase_max = T{1}, .wc = wc};
+        const auto                     both = design::LeadLagSpec<T>{.phase_max = T{1}, .wc = wc, .dc_gain_boost = T{10}};
+        const design::InputDelay<2, T> wait{static_cast<T>(1.5 * kTs)};
+        for (const double ratio : {30.0, 4.0, 2.0}) { // the cutoff over the crossover
+            CAPTURE(ratio);
+            const auto   fc = static_cast<T>(ratio * kWc / (2.0 * std::numbers::pi));
+            const double taken = std::atan(1.0 / ratio) * 180.0 / std::numbers::pi;
+            const auto   check = [&](const auto& plant, const auto& plain, const auto& res, const auto& filter, const auto&... loop) {
+                REQUIRE(res.success);
+                const auto through = design::loop_margins(plant, res, filter, loop...);
+                const auto before = design::loop_margins(plant, plain, loop...);
+                const auto blind = design::loop_margins(plant, plain, filter, loop...);
+                CHECK(static_cast<double>(through.gain_crossover) == doctest::Approx(kWc).epsilon(tol));
+                CHECK(std::abs(static_cast<double>(before.phase_margin - through.phase_margin) - taken) < 0.05); // [deg]
+                CHECK(std::abs(static_cast<double>(blind.gain_crossover) - kWc) > 2e-4 * kWc);                   // without the option the filter moves it
+            };
+            const MeasurementFilter lpf{design::lowpass<1>({.cutoff = fc}, Ts)};
+            const MeasurementFilter rc{design::lowpass_1st({.cutoff = fc})};
+            check(kMotor<T>, design::lead(kMotor<T>, Ts, lead), design::lead(kMotor<T>, Ts, lead, lpf), lpf);
+            check(kMotor<T>, design::lead(kMotor<T>, Ts, lead), design::lead(kMotor<T>, Ts, lead, rc), rc);
+            check(kMotor<T>, design::lead_lag(kMotor<T>, Ts, both, wait), design::lead_lag(kMotor<T>, Ts, both, lpf, wait), lpf, wait);
+            check(sampled, design::lead(sampled, lead), design::lead(sampled, lead, lpf), lpf);
+            const design::LagSpec<T> lag{.wc = wc, .dc_gain_boost = T{5}};
+            check(kLag<T>, design::lag(kLag<T>, Ts, lag), design::lag(kLag<T>, Ts, lag, lpf), lpf);
+            // The sections are where the spec puts them: only the loop's gain moves.
+            CHECK(design::lead(kMotor<T>, Ts, lead, lpf).gains[0].z == design::lead(kMotor<T>, Ts, lead).gains[0].z);
+        }
+    }
+
+    TEST_CASE("a lead's sign is the filtered plant's, its filter's gain part of the loop's") {
+        const design::LeadSpec lead{.phase_max = 1.0, .wc = kWc};
+        const double           rc = 1.0 / (4.0 * kWc);
+        const auto             plain = design::lead(kMotor<double>, kTs, lead, MeasurementFilter{TransferFunction{.num = {1.0}, .den = {rc, 1.0}}});
+        const auto             inverting = design::lead(kMotor<double>, kTs, lead, MeasurementFilter{TransferFunction{.num = {-2.0}, .den = {rc, 1.0}}}); // an inverting stage of gain 2
+        REQUIRE(plain.success);
+        REQUIRE(inverting.success);
+        CHECK(inverting.gains[0].K == doctest::Approx(-0.5 * plain.gains[0].K).epsilon(1e-12));
+    }
+
+    TEST_CASE("a Require on a lead or a Smith predictor fails where only the filter takes the margin") {
+        const design::LeadSpec  lead{.phase_max = 1.0, .wc = kWc};
+        const MeasurementFilter lpf{design::lowpass<1>({.cutoff = kCutoff}, kTs)};
+        const design::Require   margin{.phase_margin = 45};
+        CHECK(design::lead(kMotor<double>, kTs, lead, margin).success);
+        const auto short_of = design::lead(kMotor<double>, kTs, lead, margin, lpf);
+        CHECK(short_of.status == DesignStatus::margins_not_met);
+        CHECK(short_of.margins.phase_margin == design::loop_margins(kMotor<double>, design::lead(kMotor<double>, kTs, lead, lpf), lpf).phase_margin);
+        // Asked for in the lead, the filter's 34° come back.
+        CHECK(design::lead(kMotor<double>, kTs, design::LeadSpec{.phase_max = 1.4, .wc = kWc}, margin, lpf).success);
+
+        // At τc = 0.5 s, a filter whose lag of 4 s is several times that leaves a loop no dead time stands for.
+        const design::SIMC      fast{.tau_c = 0.5};
+        const MeasurementFilter slow{design::lowpass<1>({.cutoff = 1.0 / (2.0 * std::numbers::pi * 2.0)}, kSlowTs)};
+        const design::Require   robust{.Ms = 2.2};
+        CHECK(smith(fast, robust).success);
+        CHECK(smith(fast, robust, slow).status == DesignStatus::margins_not_met);
+    }
+
+    TEST_CASE_TEMPLATE("a Smith predictor designed with the filter keeps its margins as the cutoff comes down, and one designed without it does not", T, float, double) {
+        const T Ts = static_cast<T>(kSlowTs);
+        for (const auto& rule : {design::SIMC<T>{}, design::SIMC<T>{.tau_c = T{1}}}) {
+            const auto blind = smith<T>(rule);
+            const auto bare = smith_margins(blind);
+            REQUIRE(bare.success);
+            for (const double fc : {2.0, 0.5, 0.3}) { // [Hz]
+                CAPTURE(fc);
+                const MeasurementFilter lpf{design::lowpass<1>({.cutoff = static_cast<T>(fc)}, Ts)};
+                const auto              res = smith<T>(rule, lpf);
+                REQUIRE(res.success);
+                CHECK(static_cast<double>(res.delay) == doctest::Approx(2.0 + lowpass_delay(fc, kSlowTs)).epsilon(1e-5));
+                CHECK(static_cast<double>(res.K) == doctest::Approx(1.0).epsilon(1e-5));
+                const auto aware = smith_margins(res, lpf);
+                const auto unaware = smith_margins(blind, lpf);
+                REQUIRE(aware.success);
+                REQUIRE(unaware.success);
+                CHECK(aware.phase_margin > bare.phase_margin - T{1});
+                CHECK(aware.Ms < bare.Ms + static_cast<T>(0.01));
+                CHECK(unaware.phase_margin < aware.phase_margin);
+                CHECK(unaware.Ms > aware.Ms);
+                CHECK(smith<T>(rule, lpf, design::Require{.phase_margin = 40}).margins.phase_margin == aware.phase_margin);
+            }
+        }
+        // A FIR's delay is exact: the predictor on a plant that much later.
+        const MeasurementFilter fir{design::fir<20>({.taps = 11, .cutoff = T{1}}, Ts)};
+        const auto              res = smith<T>(design::SIMC<T>{.tau_c = T{2}}, fir);
+        const auto              later = design::smith_predictor(kProcess<T>, Ts, design::InputDelay<40, T>{static_cast<T>(2.5)}, design::SIMC<T>{.tau_c = T{2}});
+        CHECK(res.delay_samples == 25);
+        CHECK(static_cast<double>(res.pid.gains.Kp) == doctest::Approx(static_cast<double>(later.pid.gains.Kp)).epsilon(1e-5));
+    }
+
+    TEST_CASE("the predictor's delayed model follows the filtered reading of an exact plant") {
+        // The reading and the delayed model differ by what the filter adds. On a reference at 0.2 rad/s the filter's
+        // lag θ_f leaves ω·θ_f in a model without it, and (ω·θ_f)²/2 in the one that has it as a delay.
+        const auto   lpf = design::lowpass<1>({.cutoff = 0.5}, kSlowTs);
+        const double w = 0.2;
+        const auto   worst = [&](const auto& res) {
+            SmithPredictor<40, double> law{res};
+            LowPass                    filter{lpf};
+            const auto                 plant = *discretize(StateSpace<1, 1, 1>{.A = {{-0.2}}, .B = {{0.2}}, .C = {{1.0}}}, kSlowTs, kDead<double>);
+            auto                       x = decltype(plant.B)::zeros();
+            double                     gap = 0.0;
+            for (int k = 0; k < 1200; ++k) {
+                const double y = filter.step((plant.C * x)(0, 0));
+                gap = (k < 600) ? 0.0 : std::max(gap, std::abs(y - law.delayed_model_output()));
+                x = Matrix((plant.A * x) + (plant.B * law.step(std::sin(w * k * kSlowTs), y)));
+            }
+            return gap;
+        };
+        const design::SIMC rule{.tau_c = 2.0};
+        const double       lag = w * lowpass_delay(0.5, kSlowTs);
+        const double       with = worst(smith(rule, MeasurementFilter{lpf}));
+        const double       without = worst(smith(rule));
+        CHECK(without > 0.02);
+        CHECK(with < lag * without); // half that ratio, to the first order
+    }
+
+    TEST_CASE("what a Smith predictor and a lead refuse in a filter") {
+        const design::SIMC      rule{.tau_c = 2.0};
+        const design::LeadSpec  lead{.phase_max = 1.0, .wc = kWc};
+        const MeasurementFilter lpf{design::lowpass<1>({.cutoff = 0.5}, kSlowTs)};
+        const auto              both = [&](const auto& filter, DesignStatus want) {
+            CHECK(design::smith_predictor(kProcess<double>, kTs, design::InputDelay<4000>{2.0}, rule, MeasurementFilter{filter}).status == want);
+            CHECK(design::lead(kMotor<double>, kTs, lead, MeasurementFilter{filter}).status == want);
+        };
+        both(design::lowpass<1>({.cutoff = 5.0}, 2.0 * kTs), DesignStatus::invalid_sample_time);
+        both(design::lowpass<1>({.cutoff = 900.0}, kTs), DesignStatus::invalid_parameter);
+        both(StateSpace{.A = {{runtime_nan()}}, .B = {{1.0}}, .C = {{1.0}}}, DesignStatus::invalid_parameter);
+        both(StateSpace{.A = {{-1.0}}, .B = {{1.0}}, .C = {{1.0}}, .Ts = runtime_nan()}, DesignStatus::invalid_sample_time);
+
+        // On a discrete plant the filter runs at its period.
+        const auto sampled = *discretize(kMotor<double>, kTs);
+        CHECK(design::lead(sampled, lead, MeasurementFilter{design::lowpass<1>({.cutoff = 5.0})}).status == DesignStatus::invalid_sample_time);
+        CHECK(design::lead(sampled, lead, lpf).status == DesignStatus::invalid_sample_time);
+        CHECK(design::lead(kMotor<double>, lead, MeasurementFilter{design::lowpass<1>({.cutoff = 5.0})}).status == DesignStatus::invalid_sample_time);
+        // A filter with no gain at the crossover.
+        CHECK(design::lead(kMotor<double>, kTs, lead, MeasurementFilter{TransferFunction{.num = {0.0}, .den = {1.0, 1.0}}}).status == DesignStatus::singular);
+
+        // The predictor's N delay states hold the plant's delay and the filter's.
+        const auto held = [&](auto dead, const auto&... opts) { return design::smith_predictor(kProcess<double>, kSlowTs, dead, rule, opts...).status; };
+        CHECK(held(design::InputDelay<20>{2.0}) == DesignStatus::ok);
+        CHECK(held(design::InputDelay<20>{2.0}, lpf) == DesignStatus::invalid_parameter);
+        CHECK(held(design::InputDelay<24>{2.0}, lpf) == DesignStatus::ok);
+        CHECK(held(design::InputDelay<24>{-0.1}, lpf) == DesignStatus::invalid_parameter); // the filter's lag does not hide it
+        CHECK(held(design::InputDelay<24>{2.0}, MeasurementFilter{design::highpass_1st({.cutoff = 0.5}, kSlowTs)}) == DesignStatus::invalid_parameter);
+    }
+
+    TEST_CASE("a dead time below 0 is refused with a filter or a delay added to it, as without") {
+        const design::FOPDT negative{.K = 1.0, .L = -0.001, .tau = 0.5};
+        const design::SIMC  rule{.tau_c = 0.05};
+        CHECK(design::pid(negative, kTs, rule).status == DesignStatus::invalid_parameter);
+        CHECK(design::pid(negative, kTs, rule, MeasurementFilter{design::lowpass<1>({.cutoff = 5.0}, kTs)}).status == DesignStatus::invalid_parameter);
+        CHECK(design::pid(negative, kTs, rule, design::InputDelay<2>{2.0 * kTs}).status == DesignStatus::invalid_parameter);
+    }
+
+    TEST_CASE("gains you have, an operating point, and the Laws with the filter on a Smith predictor and a lead-lag") {
+        static constexpr auto kLpf = design::lowpass<1>({.cutoff = 0.5}, kSlowTs);
+        static constexpr auto kSmith = design::smith_predictor(
+            kProcess<double>, kSlowTs, design::InputDelay<8>{0.3}, design::Parallel{.Kp = 1.0, .Ki = 0.2}, MeasurementFilter{kLpf}, design::OperatingPoint{.x = {}, .u = {3.0}, .y = {20.0}}
+        );
+        static_assert(kSmith.success && kSmith.pid.gains.Kp == 1.0 && kSmith.delay > 0.3);
+        static constinit Law<kSmith, float> law;
+        static constinit Law<kLpf, float>   lpf;
+        float                               yf = 0.0f;
+        for (int k = 0; k < 200; ++k) {
+            yf = lpf.step(20.0f); // the filter fills to the point
+        }
+        CHECK(law.step(20.0f, yf) == doctest::Approx(3.0).epsilon(1e-5)); // at rest there: the point's u
+
+        static constexpr auto kLead = design::lead(kMotor<double>, kTs, design::LeadSpec{.phase_max = 1.0, .wc = kWc}, MeasurementFilter{design::lowpass<1>({.cutoff = 5.0}, kTs)});
+        static_assert(kLead.success);
+        // The filter costs neither law anything: the type without the option.
+        static_assert(std::is_same_v<std::remove_cv_t<decltype(kLead)>, design::LeadLagResult<double>>);
+        static_assert(std::is_same_v<decltype(smith(design::SIMC{.tau_c = 2.0}, MeasurementFilter{kLpf})), design::SmithPredictorResult<double, 40>>);
+        static constinit Law<kLead, float> lead;
+        CHECK(lead.step(1.0f, 0.0f) > 0.0f);
     }
 }

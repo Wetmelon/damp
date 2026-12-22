@@ -281,7 +281,7 @@ tracking_mag(const Plant& sys, const PIDGains<T>& pid, T w) {
     if (!(w > T{0})) {
         return damp::nullopt;
     }
-    const auto response = plant_response(sys, w, T{0});
+    const auto response = plant_response(sys, w);
     if (!response) {
         return damp::nullopt;
     }
@@ -413,7 +413,7 @@ template<typename T>
 template<typename Plant, typename T>
 [[nodiscard]] constexpr PIDTuning<T>
 fit_at_crossover(const Plant& sys, const LoopSpec<T>& spec, T sigma) noexcept {
-    const auto P = plant_response(sys, spec.wc, T{0});
+    const auto P = plant_response(sys, spec.wc);
     if (!P) {
         return refused<PIDTuning<T>>(DesignStatus::singular);
     }

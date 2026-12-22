@@ -105,7 +105,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `MeasuredDisturbance` |  |  |  |  |  |  | ✓ |  |  |
 | `InputDelay` | ✓ |  | ✓ |  |  |  | ✓ |  |  |
 | `OutputDelay` |  |  |  |  |  |  | ✓ |  |  |
-| `MeasurementFilter` | ✓ |  |  |  |  |  |  |  |  |
+| `MeasurementFilter` | ✓ |  | ✓ |  |  |  |  |  | ✓ |
 | `Handover` | ✓ | ✓ | ✓ |  |  |  | ✓ |  |  |
 | `DerivativeFilter` | ✓ |  |  |  |  |  |  |  | ✓ |
 | `SetpointWeights` | ✓ |  |  |  |  |  |  |  | ✓ |
@@ -117,8 +117,8 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `Require` | ✓ |  | ✓ |  |  |  | ✓ |  | ✓ |
 <!-- /option-matrix -->
 
-- `smith_predictor`'s column is the list of its primary's `design::pid` but the `InputDelay`, which is its own positional argument, and the `Handover`; its four-argument form forwards the rest to `design::pid`. Its `OperatingPoint` is the `FOPDT`'s, `{.u, .y}`, which a primary given as gains runs about too, and its `Require` its own, checked on the loop it runs and not forwarded to the primary.
-- `pid`'s `InputDelay` is the loop's delay: `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`, and `LoopShape` fits and certifies the loop behind it. Its `MeasurementFilter` is the filter on the reading, in the same loop.
+- `smith_predictor`'s column is the list of its primary's `design::pid` but the `InputDelay`, which is its own positional argument, and the `Handover`; its four-argument form forwards the rest to `design::pid`. Its `OperatingPoint` is the `FOPDT`'s, `{.u, .y}`, which a primary given as gains runs about too. Its `Require` and its `MeasurementFilter` are its own and not forwarded to the primary: the first is checked on the loop it runs, and the second goes in its delayed model.
+- `pid`'s `InputDelay` is the loop's delay: `SIMC` and `AMIGO` add it to the `FOPDT`'s `L`, and `LoopShape` fits and certifies the loop behind it. Its `MeasurementFilter` is the filter on the reading, in the same loop, as it is on `lead`, `lag`, and `lead_lag` on a plant; those from a spec or gains alone refuse it.
 - The `OperatingPoint` of `pr`, `smc`, `stsmc`, and the lead-lag designs is the loop's, `{.x = {}, .u, .y}`: the command is `u_op` plus the law's own terms, and y_op cancels in r − y. `lead`, `lag`, `lead_lag`, and `adrc` also take the point of a `StateSpace`, or a linearization as the plant. `pid` takes none with gains given as `Parallel` or `Standard`, and an ESC finds its own.
 
 ### LQ and MPC
