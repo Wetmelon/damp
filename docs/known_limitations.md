@@ -194,6 +194,10 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - An `ActuatorRateLimits` counts whole steps in one period, so it cannot say "one step in every five periods". A limit under one step a tick is refused. Plan with a longer `Ts`, or weigh the moves with `Rdu`.
   - The design's checks of stability and margins are those of the law without the integer condition. The loop may switch between two integers for good.
   - It does not go with an `InvariantSet`, another QP solver, or `design::explicit_mpc`.
+- **MPC, held moves (`HoldSteps`):**
+  - The holds start again from the present on every tick, so the last tick's plan moved on by one period is in general not a plan the next tick can make. With a hard output or state limit, a tick can then be `Infeasible` where a move at every period would not be. Keep those limits soft, the default.
+  - The design's check of the poles is of the loop with no limit active, as it is for any `NC < NP`.
+  - An `ActuatorRateLimits` allows each planned move one period's change, so the plan cannot ramp inside a hold, and with long holds it expects a slower actuator than the one it has.
 - **MPC, outputs with feedthrough:**
   - The QP weights and predicts every output of the plant as `y = C·x`, so an output that it weights or bounds must have `D = 0` (`bad_weights` otherwise).
   - The filter can still read an output with feedthrough if the cost leaves it out: a zero row and column in `Qy` (and in the `Qy` of a `TerminalCost`), and no `OutputLimits` row.

@@ -279,7 +279,7 @@ namespace design {
  * estimates what the model about the point leaves out. A linearization that failed is refused with
  * its own status.
  *
- * After the `NC` moves the input is held. With a `TerminalCost`, each input's first move has to
+ * After the `NC` moves the input is held, and a `HoldSteps` spreads the moves over the horizon. With a `TerminalCost`, each input's first move has to
  * reach a predicted output within `NP` steps, or the law would never use that input. A shorter
  * horizon is refused (`invalid_parameter`), such as `NP = 1` on a model with a one-sample delay. An
  * input with an `Ru` weight is exempt, since `Ru` steers it to its input target, as long as some
@@ -397,6 +397,9 @@ namespace design {
  *   branch and bound. It goes with every other option but an `InvariantSet`, which does not compile
  *   beside it. The steady state of `y_ref` that the plan is posed about, and an operating point's `u`,
  *   need not be integers.
+ * - `HoldSteps`: the periods each of the `NC` planned moves is held, `NP` together: a long horizon with
+ *   few moves (move blocking). It goes with every other option. With an `InvariantSet`, which needs
+ *   `NC = NP`, every hold is 1.
  * - `InputDelay`: the output cost is integrated exactly over each period, with the plant holding
  *   the older command until each input's switch. An MPC on the measured state takes the plant's
  *   state, `update(x)`, and holds the delay states itself, from the input `back_calculate()`
@@ -427,7 +430,8 @@ namespace design {
  * - `invalid_parameter`: an `ActuatorLimits`, `ActuatorRateLimits`, `OutputLimits`, `StateLimits`,
  *   or `DisturbanceLimits` that is not a box (an end that is not finite, or a lower end above its
  *   upper one). A limit that leaves an input of an `IntegerInputs` no integer, or a rate limit there
- *   that allows less than a step a tick. `QPIterations{0}`. An `InvariantSet::target_margin` outside `(0, 1)`. With a `TerminalCost`, an
+ *   that allows less than a step a tick. A `HoldSteps` with a hold of 0, or whose holds are not `NP`
+ *   together. `QPIterations{0}`. An `InvariantSet::target_margin` outside `(0, 1)`. With a `TerminalCost`, an
  *   input with no `Ru` whose first move reaches no output within `NP` steps. A pole of
  *   `ObserverPoles` or an entry of an `ObserverGain` that is not finite. An operating point or an
  *   `InitialEstimate` with an entry that is not finite.
@@ -475,7 +479,8 @@ namespace design {
  * the soft limits on outputs and states stack as two-sided rows, one per limit:
  * @f$ A_{con} \zeta @f$ between @f$ b_{lower} + B_{map}\tilde x_0 @f$ and
  * @f$ b_{upper} + B_{map}\tilde x_0 @f$, each end with its own softness on `ε`. After the `NC`
- * moves the input is held (`Δu = 0`), which the augmented model carries. Each tick the runtime
+ * moves the input is held (`Δu = 0`), which the augmented model carries. With a `HoldSteps`, each move
+ * enters the predictions at the period where the holds before it end. Each tick the runtime
  * solves the QP with the Goldfarb–Idnani active-set solver under its iteration budget.
  * `MPC law{res, AdmmSolver{}}` names another solver.
  *
@@ -638,8 +643,8 @@ struct MPCHorizonSuggestion {
  *
  * Suggests the prediction and control horizons, `NP` and `NC`, of a `design::mpc`. The prediction
  * horizon covers the settling time, and the control horizon is 20% of it. More moves than that
- * change the first move little, and make the QP larger. A very large `NP` means that `Ts` is
- * shorter than the plant needs: consider a slower tick.
+ * change the first move little, and make the QP larger. A `HoldSteps` spreads fewer moves over the same
+ * horizon. A very large `NP` means that `Ts` is shorter than the plant needs: consider a slower tick.
  *
  * This form takes the settling time. It is the one for a plant with no settling time of its own,
  * such as a double integrator or an unstable plant.
@@ -983,7 +988,7 @@ struct ExplicitMPCResult;
  * | `operating_point()` | the plant's point the law runs about: .x, .u and .y | a design about a point |
  * | `set_operating_point(op)` | moves that point and keeps the absolute limits and the memory. Refused for an entry that is not finite, and with an `InvariantSet` | a design about a point, except on a `Law<kRes, T>` with an estimator |
  * | `set_input_target(u)` | sets the input `Ru` pulls toward, held or one per move. Refused for an entry that is not finite | Always |
- * | `input_target()`, `input_target_preview()` | the input target of the first move; of each of the `NC` moves | Always |
+ * | `input_target()`, `input_target_preview()` | the input target of the first move; of each of the `NC` moves, over its hold with a `HoldSteps` | Always |
  * | `clear_input_target()` | undoes `set_input_target`: `Ru` pulls toward the target's input again | Always |
  * | `state_estimate()` | the estimate of the model's state, with the delay states of an `InputDelay` after the plant's | an estimator |
  * | `disturbance_estimate()` | the estimate d̂ of the disturbance | a disturbance model |

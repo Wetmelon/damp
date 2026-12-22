@@ -7,8 +7,8 @@
 
 /**
  * @file mpc_types.hpp
- * @brief The types of an MPC design: what it is given (MPCCost, OutputLimits, IntegerInputs, and the
- *        terminal options DareCost, TerminalCost, and InvariantSet), the limits its law takes at run time
+ * @brief The types of an MPC design: what it is given (MPCCost, OutputLimits, IntegerInputs,
+ *        HoldSteps, and the terminal options DareCost, TerminalCost, and InvariantSet), the limits its law takes at run time
  *        (MPCLimits), and what it hands its runtime (MPCArtifacts, MPCResult).
  *
  * The design is design::mpc and the runtime MPC (mpc.hpp), over detail/mpc_design.hpp and
@@ -284,6 +284,75 @@ template<size_t NUI>
 IntegerInputs(size_t (&&)[NUI]) -> IntegerInputs<NUI>;
 
 /**
+ * @struct HoldSteps
+ * @brief Holds each planned move of an MPC for a number of periods, so that a few moves cover a long
+ *        horizon.
+ *
+ * `HoldSteps{1, 1, 2, 6}` on `design::mpc<10, 4>` plans four moves over ten periods. The first two
+ * inputs are held for 1 period each, the third for 2, and the last for 6. The model predictive control
+ * literature calls this move blocking, or input blocking.
+ *
+ * There is one entry for each of the `NC` moves, and another count does not compile. Every entry is at
+ * least 1, and together they are `NP` (`DesignStatus::invalid_parameter` otherwise). Left out, each move
+ * is held for 1 period and the last to the end of the horizon, `HoldSteps{1, …, 1, NP − NC + 1}`.
+ *
+ * The time of a tick grows with the moves, and the horizon has to cover the loop's settling. Without this
+ * option the moves are all at the horizon's start, and the plan holds one input over the rest. Short
+ * holds first and longer ones later keep the plan free where the next command is decided, and still let it
+ * brake or turn back near the end.
+ *
+ * @code
+ * // A double integrator that has to stop at y_ref: 30 periods planned with 5 moves
+ * constexpr double     kTs = 0.1; // [s]
+ * constexpr StateSpace cart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+ * static constexpr auto kRes = design::mpc<30, 5>(
+ *     cart, kTs, design::MPCCost{.Qy = 10.0, .Rdu = 0.01},
+ *     design::HoldSteps{1, 2, 4, 8, 15},
+ *     design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}},
+ *     design::TrackedOutputs{});
+ * static constinit Law<kRes, float> law;
+ * @endcode
+ *
+ * The law still plans on every tick and applies the first input for one period, whatever its hold. The
+ * plan is that of an MPC with a move at every period, with the moves inside each hold left at 0:
+ *
+ * - `Rdu` weights each planned move once.
+ * - `Ru` weights the input over every period of its hold, up to the first period of the last one, where the
+ *   control horizon ends. An input target set for each move (`set_input_target()`) covers its hold. With a
+ *   `Preview`, the target's input at a move is the mean over its hold.
+ * - An `ActuatorRateLimits` is per period, and a planned move is made in one, so a longer hold does
+ *   not allow a larger move. The plan cannot ramp inside a hold.
+ * - An `OutputLimits` and a `StateLimits` hold at every period of the horizon, also inside a hold.
+ * - A `Preview` of `y_ref` has one value for each of the `NP` periods, as without it.
+ *
+ * An `InvariantSet` needs a free move at every period, `NC = NP`, where the only holds are 1 each.
+ * `design::explicit_mpc` takes the design, and gains the most: its regions grow in number with the moves,
+ * and the horizon adds rows but no moves.
+ *
+ * @note Compare with MATLAB®'s `mpc` control horizon given as a vector of block sizes, `m = [1 1 2 6]`.
+ * @see "Move blocking strategies in receding horizon control" (Cagienard, Grieder, Kerrigan & Morari,
+ *      2007), Journal of Process Control 17(6)
+ *
+ * @tparam NH Number of moves it gives a hold for: the design's `NC`
+ */
+template<size_t NH>
+struct HoldSteps {
+    using option_kind = kind::HoldSteps; ///< Design option kind
+    static constexpr size_t listed = NH; ///< Number of moves it gives a hold for
+    static_assert(NH > 0, "HoldSteps gives the periods each of the NC moves is held, summing to NP: HoldSteps{1, 1, 2, 6} on mpc<10, 4>; leave it out for 1 each and the last to the horizon's end.");
+
+    size_t steps[NH]{}; ///< Periods each planned move is held, in the plan's order, each at least 1 and `NP` together
+};
+
+/** @brief HoldSteps{1, 1, 2, 6}: NH from the entries, as IntegerInputs{…} takes its count. */
+template<typename I, typename... Rest>
+    requires(damp::is_integral_v<I> && (damp::is_integral_v<Rest> && ...))
+HoldSteps(I, Rest...) -> HoldSteps<1 + sizeof...(Rest)>;
+/** @brief HoldSteps{{1, 1, 2, 6}} and HoldSteps{.steps = {1, 1, 2, 6}}: NH from the braces. */
+template<size_t NH>
+HoldSteps(size_t (&&)[NH]) -> HoldSteps<NH>;
+
+/**
  * @struct DareCost
  * @brief Ends an MPC's horizon with the cost-to-go of its own Δu stage cost, from a DARE (the
  *        default).
@@ -492,6 +561,7 @@ struct [[nodiscard]] MPCArtifacts {
     using as_t = MPCArtifacts<S, U>;
 
     static_assert(S.nuc == 0 || S.nuc == S.nu, "An ActuatorLimits bounds every input, an end left out unbounded: the plant's NU, or none.");
+    static_assert(S.nh == 0 || S.nh == S.nc, "A HoldSteps holds every planned move: the shape's nc, or none.");
     static_assert(S.ndu == 0 || S.ndu == S.nu, "A move limit bounds every input: an ActuatorRateLimits on the plant's NU.");
 
     // the design's sizes, which its law_family reads
@@ -537,6 +607,9 @@ struct [[nodiscard]] MPCArtifacts {
     /** @brief The inputs that take integer values (IntegerInputs::inputs), where the design has any: at unit scale in the QP. */
     [[no_unique_address]] detail::maybe<(S.nui > 0), damp::array<size_t, S.nui>, detail::LqSlot::mpc_integers> integer_inputs{};
 
+    /** @brief The period of the horizon each planned move is made at, where a HoldSteps spaces them (detail::mpc_move_start). */
+    [[no_unique_address]] detail::maybe<(S.nh > 0), damp::array<size_t, S.nh>, detail::LqSlot::mpc_move_starts> move_starts{};
+
     size_t max_qp_iterations{}; ///< Per-tick QP iteration budget: active-set changes, or with integer inputs the relaxations of the branch and bound
 
     Matrix<NXL + S.nu, NXL + S.nu, T> P{};                                      ///< Terminal cost on z = [x − x_t; u′_prev − u′_t] (zero with a TerminalCost)
@@ -557,7 +630,7 @@ struct [[nodiscard]] MPCArtifacts {
     /** @brief The artifacts in another scalar; refused (singular) when H does not factor in it. */
     template<typename U>
     [[nodiscard]] constexpr as_t<U> as() const {
-        static_assert(detail::member_count<MPCArtifacts> == 26, "MPCArtifacts: a member added here needs a line in as<U>()");
+        static_assert(detail::member_count<MPCArtifacts> == 27, "MPCArtifacts: a member added here needs a line in as<U>()");
         as_t<U> out{
             .H = damp::as<U>(H),
             .F_x = damp::as<U>(F_x),
@@ -574,6 +647,7 @@ struct [[nodiscard]] MPCArtifacts {
             .scale_slack = static_cast<U>(scale_slack),
             .constraints = damp::as<U>(constraints),
             .integer_inputs = integer_inputs,
+            .move_starts = move_starts,
             .max_qp_iterations = max_qp_iterations,
             .P = damp::as<U>(P),
             .K_terminal = damp::as<U>(K_terminal),
@@ -614,6 +688,27 @@ struct MpcRows {
     static constexpr size_t x = y + (S.np * S.nyc);        ///< The bounded states
     static constexpr size_t terminal = x + (S.np * S.nxc); ///< The terminal set's rows (NI_box)
 };
+
+/** @brief The period of the horizon the QP @p art makes its planned move @p move at: that move's own number without a HoldSteps. */
+template<MpcShape S, typename T>
+[[nodiscard]] constexpr size_t mpc_move_start(const design::MPCArtifacts<S, T>& art, size_t move) {
+    if constexpr (S.nh > 0) {
+        return art.move_starts[move];
+    } else {
+        static_cast<void>(art);
+        return move;
+    }
+}
+
+/**
+ * @brief The periods over which Ru weighs the input the planned move @p move of the QP @p art leaves: those
+ *        of its hold, and 1 for the last move, at which the control horizon ends (1 for every move without a
+ *        HoldSteps)
+ */
+template<MpcShape S, typename T>
+[[nodiscard]] constexpr size_t mpc_weighed_periods(const design::MPCArtifacts<S, T>& art, size_t move) {
+    return (move + 1 < S.nc) ? mpc_move_start(art, move + 1) - mpc_move_start(art, move) : 1;
+}
 
 /** @brief The box on one tick's move of the QP @p art from its limits' rate @p rate: times the design's Ts, and on an integer input the whole steps inside it. */
 template<MpcShape S, typename T>
@@ -723,6 +818,8 @@ namespace detail {
 using ::damp::detail::mpc_box_bounds;
 using ::damp::detail::mpc_limits_about;
 using ::damp::detail::mpc_limits_shape;
+using ::damp::detail::mpc_move_start;
+using ::damp::detail::mpc_weighed_periods;
 using ::damp::detail::MpcRows;
 
 /**
@@ -998,7 +1095,7 @@ struct WithoutUnboundedRows<design::MPCResult<design::MPCArtifacts<S, T>, Estima
 private:
     /** @brief The QP @p art without its u rows. */
     [[nodiscard]] static constexpr Rowless rows_of(const Full& art) {
-        static_assert(member_count<Full> == 26, "MPCArtifacts: a member added here needs a line in WithoutUnboundedRows");
+        static_assert(member_count<Full> == 27, "MPCArtifacts: a member added here needs a line in WithoutUnboundedRows");
         Rowless out{
             .H = art.H,
             .F_x = art.F_x,
@@ -1019,6 +1116,7 @@ private:
                 .x_softness = art.constraints.x_softness,
             },
             .integer_inputs = art.integer_inputs,
+            .move_starts = art.move_starts,
             .max_qp_iterations = art.max_qp_iterations,
             .P = art.P,
             .K_terminal = art.K_terminal,

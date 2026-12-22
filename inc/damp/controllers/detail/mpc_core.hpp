@@ -1772,7 +1772,7 @@ private:
         } else {
             static_cast<void>(y_ref); // a regulator, or y_ref held: each step's reference is the target's output
         }
-        //! Ru's anchor at each move: the target's input for y_ref there (u_t moved by Nᵤ·(y_ref[jm] − y_ref[0])), or the input target set
+        //! Ru's anchor at each move: the target's input for y_ref there (u_t moved by Nᵤ·(y_ref − y_ref[0]), reference_at_move), or the input target set
         if (follow_target_ && (kHeld || NREF == 0)) {
             for (size_t jm = 0; jm < NC; ++jm) {
                 u_target_[jm] = input_target_of(u_t); // the target's input at every move: no deviation to weigh
@@ -1786,7 +1786,7 @@ private:
                     T du{0};
                     if constexpr (!kHeld && NREF > 0) {
                         for (size_t c = 0; c < NREF; ++c) {
-                            du += target_.target_y_ref(NXE + j, c) * (y_ref[jm](c) - y_ref[0](c));
+                            du += target_.target_y_ref(NXE + j, c) * (reference_at_move(y_ref, jm, c) - y_ref[0](c));
                         }
                     }
                     u_target_[jm](j) = point_plus_u(u_t(j) + du, j);
@@ -1798,6 +1798,25 @@ private:
             }
         }
         return ColVec<NMOVES, T>(f_z - (art.F_ut * ut_dev));
+    }
+
+    /**
+     * @brief Channel @p c of the preview @p y_ref at the planned move @p move, for Ru's anchor there:
+     *        y_ref[move], or with a HoldSteps its mean over the periods Ru weighs that move's input
+     *        (mpc_weighed_periods), which gives the gradient of the sum over them
+     */
+    [[nodiscard]] constexpr T reference_at_move(const Preview& y_ref, size_t move, size_t c) const {
+        if constexpr (S.nh > 0) {
+            const size_t from = detail::mpc_move_start(art, move);
+            const size_t count = detail::mpc_weighed_periods(art, move);
+            T            sum{0};
+            for (size_t k = from; k < from + count && k < NP; ++k) {
+                sum += y_ref[k](c);
+            }
+            return sum / static_cast<T>(count);
+        } else {
+            return y_ref[move](c);
+        }
     }
 
     /**

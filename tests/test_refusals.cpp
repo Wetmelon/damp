@@ -271,11 +271,20 @@ TEST_SUITE("Refusals") {
         CHECK(!detail::invariant_set_without_integer_inputs<Set, IntegerInputs<1>>);
         CHECK(detail::invariant_set_without_integer_inputs<IntegerInputs<1>, DareCost>);
 
+        CHECK(!detail::invariant_set_horizon<8, 3, Set, HoldSteps<3>>); // holds longer than 1 are fewer moves than periods
+
         CHECK(detail::mpc_without_handover<Limits, Set>);
         CHECK(!detail::mpc_without_handover<decltype(Handover{})>);
 
         CHECK(detail::terminal_cost_fits<1, decltype(TerminalCost{.Qy = 2.0})>);
         CHECK(!detail::terminal_cost_fits<1, decltype(TerminalCost{.Qy = diag(2.0, 2.0)})>);
+    }
+
+    TEST_CASE("a HoldSteps gives a hold for each of the NC moves") {
+        CHECK(detail::hold_steps_per_move<4, Limits, HoldSteps<4>>);
+        CHECK(!detail::hold_steps_per_move<4, Limits, HoldSteps<3>>);
+        CHECK(!detail::hold_steps_per_move<4, HoldSteps<10>>);
+        CHECK(detail::hold_steps_per_move<4, Limits>);
     }
 
     TEST_CASE("an explicit MPC's range is sized on its design") {

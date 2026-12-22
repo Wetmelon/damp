@@ -141,6 +141,7 @@ constexpr auto kMpcInput = mpc_of(ActuatorLimits{.lower = {-1.0}, .upper = {1.0}
 constexpr auto kMpcRate = mpc_of(ActuatorRateLimits{.lower = {-2.0}, .upper = {2.0}});
 constexpr auto kMpcOutput = mpc_of(OutputLimits{.outputs = {0}, .upper = {1.5}});
 constexpr auto kMpcInteger = mpc_of(IntegerInputs{0});
+constexpr auto kMpcHold = mpc_of(HoldSteps{2, 4}); // code of its own only under a Preview: Ru's target over each hold
 constexpr auto kMpcState = mpc_of(StateLimits{.states = {1}, .lower = {-0.4}, .upper = {0.4}});
 
 constexpr auto mpc_dist_of(const auto&... opts) {
@@ -219,6 +220,25 @@ constexpr auto                kInversePoint = output_inverse<3>(kLag, 0.01, kHel
     extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y_ref, float x0, float x1) {     \
         static constinit Law<res, float> law;                                                                 \
         return law.step(ColVec{y_ref}, ColVec{x0, x1});                                                       \
+    }
+
+// The reference over the horizon, a Preview of 6 periods.
+#define PFU_PREVIEW(family, option, res)                                                                             \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(const float* y_ref, float x0, float x1) { \
+        static constinit Law<res, float>::Tunable law;                                                               \
+        decltype(law)::Preview                    ahead{};                                                           \
+        for (size_t k = 0; k < ahead.size(); ++k) {                                                                  \
+            ahead[k] = ColVec{y_ref[k]};                                                                             \
+        }                                                                                                            \
+        return law.step(ahead, ColVec{x0, x1});                                                                      \
+    }                                                                                                                \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(const float* y_ref, float x0, float x1) {     \
+        static constinit Law<res, float> law;                                                                        \
+        decltype(law)::Preview           ahead{};                                                                    \
+        for (size_t k = 0; k < ahead.size(); ++k) {                                                                  \
+            ahead[k] = ColVec{y_ref[k]};                                                                             \
+        }                                                                                                            \
+        return law.step(ahead, ColVec{x0, x1});                                                                      \
     }
 
 #define PFU_OFFSET(family, option, res)                                                            \
@@ -351,6 +371,9 @@ PFU_TRACKING(mpc, rate, kMpcRate)
 PFU_TRACKING(mpc, output, kMpcOutput)
 PFU_TRACKING(mpc, state, kMpcState)
 PFU_TRACKING(mpc, integer, kMpcInteger)
+
+PFU_PREVIEW(mpc_preview, bare, kMpcBare)
+PFU_PREVIEW(mpc_preview, hold, kMpcHold)
 
 PFU_OFFSET(mpc_dist, bare, kMpcDistBare)
 PFU_OFFSET(mpc_dist, input, kMpcDistInput)
