@@ -126,12 +126,7 @@ int main() {
     line(shaped.t, shaped.sway, "with it", 0, false);
     line(lengths, without, "without the shaper", 1, true);
     line(lengths, with, "with it", 0, true);
-    fig.setLayout(Layout()
-                      .title([](auto& t) { t.text("Overhead crane: the load's sway, with and without an EI shaper"); })
-                      .xaxis(Layout::Xaxis().title([](auto& t) { t.text("Time (s)"); }).anchor("y"))
-                      .yaxis(Layout::Yaxis().title([](auto& t) { t.text("sway (m)"); }).domain({0.58, 1.0}))
-                      .xaxis(2, Layout::Xaxis().title([](auto& t) { t.text("Cable (m), the shaper designed at 5 m"); }).anchor("y2"))
-                      .yaxis(2, Layout::Yaxis().title([](auto& t) { t.text("sway left (cm)"); }).domain({0.0, 0.42})));
+    fig.setLayout(Layout().title([](auto& t) { t.text("Overhead crane: the load's sway, with and without an EI shaper"); }).xaxis(Layout::Xaxis().title([](auto& t) { t.text("Time (s)"); }).anchor("y")).yaxis(Layout::Yaxis().title([](auto& t) { t.text("sway (m)"); }).domain({0.58, 1.0})).xaxis(2, Layout::Xaxis().title([](auto& t) { t.text("Cable (m), the shaper designed at 5 m"); }).anchor("y2")).yaxis(2, Layout::Yaxis().title([](auto& t) { t.text("sway left (cm)"); }).domain({0.0, 0.42})));
     plot::write_html(fig, "plots/motion/input_shaper.html");
     return ok ? 0 : 1;
 }

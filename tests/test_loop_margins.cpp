@@ -287,12 +287,12 @@ TEST_SUITE("Loop margins") {
     }
 
     TEST_CASE_TEMPLATE("a PID on an FOPDT: its dead time's whole periods outside the loop's states give the margins the delay held in states gives", T, float, double) {
-        constexpr T  kTs = static_cast<T>(0.5);
-        const auto   model = design::FOPDT{.K = static_cast<T>(2.5), .L = static_cast<T>(4.3), .tau = T{30}};
-        const auto   rule = design::SIMC{.tau_c = static_cast<T>(4.3)};
-        const auto   checked = design::pid(model, kTs, rule, design::Require{.phase_margin = 45, .gain_margin_db = 6});
-        const auto   plain = design::pid(model, kTs, rule);
-        const auto   held = design::loop_margins(design::detail::fopdt_lag(model), plain, design::InputDelay<9, T>{model.L}); // 8.6 periods in 9 states
+        constexpr T kTs = static_cast<T>(0.5);
+        const auto  model = design::FOPDT{.K = static_cast<T>(2.5), .L = static_cast<T>(4.3), .tau = T{30}};
+        const auto  rule = design::SIMC{.tau_c = static_cast<T>(4.3)};
+        const auto  checked = design::pid(model, kTs, rule, design::Require{.phase_margin = 45, .gain_margin_db = 6});
+        const auto  plain = design::pid(model, kTs, rule);
+        const auto  held = design::loop_margins(design::detail::fopdt_lag(model), plain, design::InputDelay<9, T>{model.L}); // 8.6 periods in 9 states
         REQUIRE(checked.success);
         REQUIRE(held.success);
         CHECK(checked.margins.phase_margin == doctest::Approx(held.phase_margin).epsilon(tol<T>()));
@@ -312,7 +312,7 @@ TEST_SUITE("Loop margins") {
         const auto  pi_at = [&](T kp) { return design::pid(design::Parallel{.Kp = kp, .Ki = kp / T{3}}, kTs); };
         const auto  base = design::loop_margins(model, pi_at(static_cast<T>(0.1)));
         REQUIRE(base.success);
-        const T     critical = static_cast<T>(0.1) * static_cast<T>(std::pow(10.0, static_cast<double>(base.gain_margin_db) / 20.0));
+        const T critical = static_cast<T>(0.1) * static_cast<T>(std::pow(10.0, static_cast<double>(base.gain_margin_db) / 20.0));
         for (const T scale : {static_cast<T>(0.95), static_cast<T>(1.05)}) {
             const auto counted = design::loop_margins(model, pi_at(scale * critical));
             const auto states = design::loop_margins(lag, pi_at(scale * critical), design::InputDelay<50, T>{model.L});
@@ -344,17 +344,17 @@ TEST_SUITE("Loop margins") {
     }
 
     TEST_CASE_TEMPLATE("Require on a lead, a lag, a lead-lag, and a Smith predictor: each the free function's margins on its plant", T, float, double) {
-        constexpr T                 kTs = static_cast<T>(1e-3);
-        const design::Require       req{.phase_margin = 30, .gain_margin_db = 6};
-        const auto                  motor = TransferFunction<1, 3, T>{.num = {T{50}}, .den = {T{1}, T{5}, T{0}}};
-        const auto                  motor_ss = *motor.to_state_space();
-        const auto                  lead_spec = design::LeadSpec{.phase_max = static_cast<T>(0.8), .wc = T{20}};
-        const auto                  lead = design::lead(motor, kTs, lead_spec, req);
-        const auto                  late = design::lead(motor, kTs, lead_spec, design::InputDelay<2, T>{static_cast<T>(1.5e-3)}, req);
-        const auto                  lag = design::lag(motor, kTs, design::LagSpec{.wc = T{5}, .dc_gain_boost = T{10}}, req);
-        const auto                  both = design::lead_lag(motor, kTs, design::LeadLagSpec{.phase_max = static_cast<T>(0.8), .wc = T{20}, .dc_gain_boost = T{10}}, req);
+        constexpr T                  kTs = static_cast<T>(1e-3);
+        const design::Require        req{.phase_margin = 30, .gain_margin_db = 6};
+        const auto                   motor = TransferFunction<1, 3, T>{.num = {T{50}}, .den = {T{1}, T{5}, T{0}}};
+        const auto                   motor_ss = *motor.to_state_space();
+        const auto                   lead_spec = design::LeadSpec{.phase_max = static_cast<T>(0.8), .wc = T{20}};
+        const auto                   lead = design::lead(motor, kTs, lead_spec, req);
+        const auto                   late = design::lead(motor, kTs, lead_spec, design::InputDelay<2, T>{static_cast<T>(1.5e-3)}, req);
+        const auto                   lag = design::lag(motor, kTs, design::LagSpec{.wc = T{5}, .dc_gain_boost = T{10}}, req);
+        const auto                   both = design::lead_lag(motor, kTs, design::LeadLagSpec{.phase_max = static_cast<T>(0.8), .wc = T{20}, .dc_gain_boost = T{10}}, req);
         const StateSpace<2, 1, 1, T> sampled = discretize(motor_ss, kTs).sys;
-        const auto                  on_discrete = design::lead(sampled, lead_spec, req);
+        const auto                   on_discrete = design::lead(sampled, lead_spec, req);
         REQUIRE(lead.success);
         REQUIRE(late.success);
         REQUIRE(lag.success);

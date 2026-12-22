@@ -98,12 +98,7 @@ int main() {
         line(velocity[j], name, j, false);
         line(acceleration[j], name, j, true);
     }
-    fig.setLayout(Layout()
-                      .title([](auto& text) { text.text("Five-bar: to the line together, then along it in the least time"); })
-                      .xaxis(Layout::Xaxis().showticklabels(false).anchor("y"))
-                      .yaxis(Layout::Yaxis().title([](auto& text) { text.text("velocity (rad/s)"); }).domain({0.53, 1.0}))
-                      .xaxis(2, Layout::Xaxis().matches("x").title([](auto& text) { text.text("Time (s)"); }).anchor("y2"))
-                      .yaxis(2, Layout::Yaxis().title([](auto& text) { text.text("acceleration (rad/s²)"); }).domain({0.0, 0.47})));
+    fig.setLayout(Layout().title([](auto& text) { text.text("Five-bar: to the line together, then along it in the least time"); }).xaxis(Layout::Xaxis().showticklabels(false).anchor("y")).yaxis(Layout::Yaxis().title([](auto& text) { text.text("velocity (rad/s)"); }).domain({0.53, 1.0})).xaxis(2, Layout::Xaxis().matches("x").title([](auto& text) { text.text("Time (s)"); }).anchor("y2")).yaxis(2, Layout::Yaxis().title([](auto& text) { text.text("acceleration (rad/s²)"); }).domain({0.0, 0.47})));
     plot::write_html(fig, "plots/motion/coordinated_joints.html");
     return ok ? 0 : 1;
 }
