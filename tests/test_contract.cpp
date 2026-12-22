@@ -254,7 +254,7 @@ inline constexpr auto kPrefiltered = design::prefilter(design::lowpass_2nd({.cut
 inline constexpr auto kPrefilteredPoint = design::prefilter(design::lowpass_1st({.cutoff = 5.0}, 0.01), kPidPoint);                                                                                                                 // on a law about a point
 inline constexpr auto kSeries = design::series(kPiSlewed, design::notch({.center = 10.0, .Q = 1.0}, 0.01), design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}}); // design::series (#433)
 inline constexpr auto kSeriesPoint = design::series(kPidPoint, design::lowpass_1st({.cutoff = 5.0}, 0.01));                                                                                                                         // on a law about a point
-inline constexpr auto kAugmentDob = design::dob(StateSpace{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}}, 0.01, design::DOBSpec{.q_bandwidth = 20.0});
+inline constexpr auto kAugmentDob = design::dob(StateSpace{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}}, 0.01, design::DOBSpec{.bandwidth = 20.0});
 inline constexpr auto kSum = design::augment(kPiSlewed, kAugmentDob, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}}); // design::augment (#432)
 inline constexpr auto kSumPoint = design::augment(kPidPoint, kAugmentDob);                                                                                                                    // on a law about a point
 

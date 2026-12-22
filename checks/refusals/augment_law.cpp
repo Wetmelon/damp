@@ -4,7 +4,7 @@
 // Terms beside an MPC, which plans its inputs without them (design::detail::sum_takes_law).
 #include "plants.hpp"
 
-constexpr auto kTerm = design::pr(design::PRSpec{.Kp = 0.0, .Ki = 2.0, .w0 = 30.0}, kTs);
+constexpr auto kTerm = design::pr(design::PRSpec{.Kp = 0.0, .Ki = 2.0, .frequency = 5.0}, kTs);
 #ifdef FIXED
 constexpr auto kLaw = design::state_feedback(kCart, kTs, kCost, design::TrackedOutputs{});
 #else

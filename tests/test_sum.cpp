@@ -41,21 +41,21 @@ using damp::test::runtime_nan;
 namespace {
 
 constexpr double     kTs = 1e-3;
-constexpr double     kMains = 2.0 * damp::numbers::pi_v<double> * 50.0; // [rad/s]
+constexpr double     kMains = 50.0; // [Hz]
 constexpr StateSpace kPlant{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}};
 constexpr auto       kOne = design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}};
 
 constexpr auto pi_of = [](double tracking) { return design::pid(design::Parallel{.Kp = 2.0, .Ki = 30.0}, kTs, design::AntiWindup{.tracking_time = tracking}); };
 constexpr auto lqi_of = [](double tracking) { return design::state_feedback(kPlant, kTs, design::LQRCost{.Q = Matrix{{1.0}}, .R = 0.1}, design::IntegralAction{.Q = 100.0, .tracking_time = tracking}); };
-constexpr auto pr_of = [](double tracking) { return design::pr(design::PRSpec{.Kp = 0.0, .Ki = 40.0, .w0 = kMains, .wc = 1.0}, kTs, design::AntiWindup{.tracking_time = tracking}); };
+constexpr auto pr_of = [](double tracking) { return design::pr(design::PRSpec{.Kp = 0.0, .Ki = 40.0, .frequency = kMains, .bandwidth = 1.0}, kTs, design::AntiWindup{.tracking_time = tracking}); };
 
 constexpr auto kPi = pi_of(0.0);
 constexpr auto kLqi = lqi_of(0.0);
 constexpr auto kLqgi = design::state_feedback(kPlant, kTs, design::LQRCost{.Q = Matrix{{1.0}}, .R = 0.1}, design::KalmanNoise{.Q = Matrix{{1e-2}}, .R = 1e-4}, design::IntegralAction{.Q = 100.0});
-constexpr auto kDob = design::dob(kPlant, kTs, design::DOBSpec{.q_bandwidth = 200.0});
-constexpr auto kRep = design::repetitive<24>({.w0 = kMains, .gain = 0.5, .lead = 2e-3}, kTs, design::BinomialFilter{});
+constexpr auto kDob = design::dob(kPlant, kTs, design::DOBSpec{.bandwidth = 200.0});
+constexpr auto kRep = design::repetitive<24>({.frequency = kMains, .gain = 0.5, .lead = 2e-3}, kTs, design::BinomialFilter{});
 constexpr auto kPr = pr_of(0.0);
-constexpr auto kLag = design::lag(design::LagSpec{.wc = 20.0, .dc_gain_boost = 5.0}, kTs);
+constexpr auto kLag = design::lag(design::LagSpec{.crossover = 20.0, .dc_gain_boost = 5.0}, kTs);
 
 constexpr auto kPiDob = design::augment(kPi, kDob, kOne);
 constexpr auto kPiAll = design::augment(kPi, kPr, kDob, kRep, kOne, design::ActuatorRateLimits{.lower = {-200.0}, .upper = {200.0}});
@@ -66,9 +66,9 @@ static_assert(kPiDob && kPiAll && kLqiRep && kLqgiDob && kFree);
 static_assert(SisoLaw<Law<kPiAll, float>, float> && SisoLaw<Law<kPiAll, float>::Tunable, float> && SisoLaw<Law<kPiAll, float>::Dense, float>);
 
 // The refusals: another period, a limit that is no box, and a part's own failure, the law's first.
-static_assert(design::augment(kPi, design::dob(kPlant, 2e-3, design::DOBSpec{.q_bandwidth = 200.0})).status == design::DesignStatus::invalid_sample_time);
+static_assert(design::augment(kPi, design::dob(kPlant, 2e-3, design::DOBSpec{.bandwidth = 200.0})).status == design::DesignStatus::invalid_sample_time);
 static_assert(design::augment(kPi, kDob, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
-static_assert(design::augment(kPi, design::dob(kPlant, kTs, design::DOBSpec{.q_bandwidth = -1.0})).status == design::DesignStatus::invalid_parameter);
+static_assert(design::augment(kPi, design::dob(kPlant, kTs, design::DOBSpec{.bandwidth = -1.0})).status == design::DesignStatus::invalid_parameter);
 static_assert(design::augment(design::pid(design::Parallel{.Kp = 1.0}, -1.0), kDob).status == design::DesignStatus::invalid_sample_time);
 
 // The limits are the type's, and a limit left out is no RAM.
@@ -113,7 +113,7 @@ Held held_long(L loop, bool loaded, const Tick& tick) {
     for (int k = 0; k < 24000; ++k) {
         const bool out_of_reach = k > 200 && k < 20000;
         const T    r = (out_of_reach && !loaded) ? T{3} : T{0.5};
-        const T    d = static_cast<T>((0.3 * damp::sin(kMains * kTs * k)) - ((out_of_reach && loaded) ? 3.0 : 0.0));
+        const T    d = static_cast<T>((0.3 * damp::sin(2.0 * damp::numbers::pi_v<double> * kMains * kTs * k)) - ((out_of_reach && loaded) ? 3.0 : 0.0));
         const T    u = tick(loop, r, plant.y);
         const T    law = last_of<T>(loop.law());
         const T    term = last_of<T>(loop.template part<1>());
@@ -262,8 +262,8 @@ TEST_SUITE("Sum") {
         CHECK(law.set_limits(lim));
 
         const auto softer = design::pid(design::Parallel{.Kp = 1.0, .Ki = 1.0}, kTs, design::AntiWindup{.tracking_time = 0.0});
-        const auto slower = design::repetitive<24>({.w0 = 0.5 * kMains, .gain = 0.5, .lead = 2e-3}, kTs, design::BinomialFilter{}); // 40 samples
-        CHECK_FALSE(law.set_gains(design::augment(softer, kPr, kDob, slower)));                                                     // past the buffer
+        const auto slower = design::repetitive<24>({.frequency = 0.5 * kMains, .gain = 0.5, .lead = 2e-3}, kTs, design::BinomialFilter{}); // 40 samples
+        CHECK_FALSE(law.set_gains(design::augment(softer, kPr, kDob, slower)));                                                            // past the buffer
         CHECK(law.law().gains().Kp == T{2});
         CHECK(law.set_gains(design::augment(softer, kPr, kDob, kRep)));
         CHECK(law.law().gains().Kp == T{1});
@@ -304,8 +304,8 @@ constexpr double kFar = 4096.0;
 constexpr double kFarU = 512.0;
 constexpr auto   kAt = design::OperatingPoint{.x = {kFar}, .u = {kFarU}, .y = {kFar}};
 constexpr auto   kFarLimits = design::ActuatorLimits{.lower = {kFarU - 1.0}, .upper = {kFarU + 1.0}};
-constexpr auto   kPiAbout = design::augment(design::pid(kPlant, kTs, design::LoopShape{.wc = 30.0}, kAt), kPr, kDob, kFarLimits);
-constexpr auto   kPiNear = design::augment(design::pid(kPlant, kTs, design::LoopShape{.wc = 30.0}), kPr, kDob, kOne);
+constexpr auto   kPiAbout = design::augment(design::pid(kPlant, kTs, design::LoopShape{.crossover = 30.0}, kAt), kPr, kDob, kFarLimits);
+constexpr auto   kPiNear = design::augment(design::pid(kPlant, kTs, design::LoopShape{.crossover = 30.0}), kPr, kDob, kOne);
 constexpr auto   kFast = design::LQRCost{.Q = Matrix{{1.0}}, .R = 0.1};
 constexpr auto   kNoise = design::KalmanNoise{.Q = Matrix{{1e-2}}, .R = 1e-4};
 constexpr auto   kLqiAbout = design::augment(design::state_feedback(kPlant, kTs, kFast, design::IntegralAction{.Q = 100.0}, kAt), kRep, kFarLimits);

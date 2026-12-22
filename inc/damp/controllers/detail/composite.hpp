@@ -654,11 +654,17 @@ inline constexpr size_t references_of = [] {
     }
 }();
 
-/** @brief Whether the design @p R is of a law with one command: its back_calculate takes a number. */
+/** @brief A disturbance observer's design: its step(y, u) takes two numbers as a law's does, and is no law's. */
+template<typename R>
+concept observer_design = requires(const R& r) { r.pn_num; r.q_step; r.limits.disturbance; };
+
+/** @brief Whether the design @p R is of a law with one command: its back_calculate takes a number, and it is no observer. */
 template<typename R>
 inline constexpr bool one_command = [] {
     if constexpr (requires(const R& r) { R::parts; r.law; }) {
         return one_command<damp::remove_cvref_t<decltype(damp::declval<const R&>().law)>>; // a composite's is its law's
+    } else if constexpr (observer_design<R>) {
+        return false;
     } else if constexpr (requires { typename law_dense<design_type<R>, double>::type; }) {
         return requires(typename law_dense<design_type<R>, double>::type& law, double u) { law.back_calculate(u, u); };
     } else {

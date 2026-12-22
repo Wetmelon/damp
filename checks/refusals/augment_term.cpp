@@ -6,7 +6,7 @@
 
 constexpr auto kPid = design::pid(design::Parallel{.Kp = 1.0, .Ki = 2.0}, kTs);
 #ifdef FIXED
-constexpr auto kTerm = design::pr(design::PRSpec{.Kp = 0.0, .Ki = 2.0, .w0 = 30.0}, kTs);
+constexpr auto kTerm = design::pr(design::PRSpec{.Kp = 0.0, .Ki = 2.0, .frequency = 5.0}, kTs);
 #else
 constexpr auto kTerm = design::pid(design::Parallel{.Kp = 0.0, .Ki = 2.0}, kTs);
 #endif

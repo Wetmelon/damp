@@ -84,13 +84,9 @@ namespace detail {
 /** @brief The options design::augment takes. */
 using augment_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits>;
 
-/** @brief A disturbance observer's design, whose term is −d̂. */
-template<typename R>
-concept observer_term = requires(const R& r) { r.pn_num; r.q_step; r.limits.disturbance; };
-
 /** @brief Whether a sum takes the law @p R: one command and one reference, and neither an MPC, which plans over the actuator's range, nor an observer, whose step(y, u) is no law's. */
 template<typename R>
-inline constexpr bool sum_takes_law = one_command<R> && references_of<R> == 1 && !observer_term<R> && !requires(const R& r) { point_design(r).mpc; };
+inline constexpr bool sum_takes_law = one_command<R> && references_of<R> == 1 && !requires(const R& r) { point_design(r).mpc; };
 
 /** @brief A design that runs on the error, by step(e) and track(u, e), and about no operating point: a repetitive controller, a PR, or a lead-lag. */
 template<typename R>
@@ -106,7 +102,7 @@ inline constexpr bool error_term = [] {
 
 /** @brief Whether design::augment takes the terms @p Terms: one at least, each on the error or a disturbance observer, and one observer at most. */
 template<typename... Terms>
-inline constexpr bool augment_takes_terms = sizeof...(Terms) > 0 && ((error_term<Terms> || observer_term<Terms>) && ...) && (size_t{0} + ... + (observer_term<Terms> ? size_t{1} : size_t{0})) <= 1;
+inline constexpr bool augment_takes_terms = sizeof...(Terms) > 0 && ((error_term<Terms> || ::damp::detail::observer_design<Terms>) && ...) && (size_t{0} + ... + (::damp::detail::observer_design<Terms> ? size_t{1} : size_t{0})) <= 1;
 
 /** @brief Whether the law of the design @p R gives an observer beside it y at its operating point: it is about none, or it holds the point's one y (a law on a measured state holds no y). */
 template<typename R>
@@ -188,8 +184,8 @@ template<typename Inner, typename... Terms, typename Next, typename... Rest>
  * @code
  * constexpr double     kTs = 1e-3;
  * constexpr StateSpace kPlant{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}}; // 10/(s + 10)
- * constexpr auto       kDob = design::dob(kPlant, kTs, design::DOBSpec{.q_bandwidth = 200.0});
- * constexpr auto       kSpeed = design::pid(kPlant, kTs, design::LoopShape{.wc = 30.0});
+ * constexpr auto       kDob = design::dob(kPlant, kTs, design::DOBSpec{.bandwidth = 200.0});
+ * constexpr auto       kSpeed = design::pid(kPlant, kTs, design::LoopShape{.crossover = 30.0});
  * constexpr auto       kDrive = design::augment(kSpeed, kDob, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
  *
  * static constinit Law<kDrive, float> drive; // the designs and the limits are constants of the type
