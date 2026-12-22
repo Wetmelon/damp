@@ -21,6 +21,7 @@
 #include "damp/controllers/explicit_mpc.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/state_feedback.hpp"
+#include "damp/design/detail/siso_point.hpp"
 #include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/margins.hpp"
@@ -38,6 +39,7 @@
 #include "damp/filters/iir_design.hpp"
 #include "damp/law.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
 #include "damp/trajectory/trajectory_design.hpp"
@@ -207,6 +209,17 @@ TEST_SUITE("Refusals") {
         CHECK(!damp::detail::law_admissible<kContinuous>); // no sample time to run at
         CHECK(!damp::detail::constant_design<kStartUp>);
         CHECK(damp::detail::law_admissible<kStartUp>); // its runtime checks it, at run time
+    }
+
+    TEST_CASE("A single-loop law's point is the loop's: one y, one u or none, and no x where no plant has states") {
+        CHECK(damp::detail::loop_point_fits<1, 1>);
+        CHECK(damp::detail::loop_point_fits<0, 1>); // u left out is 0
+        CHECK(!damp::detail::loop_point_fits<1, 0>);
+        CHECK(!damp::detail::loop_point_fits<2, 1>);
+        CHECK(!damp::detail::loop_point_fits<1, 2>);
+        CHECK(detail::is_loop_point<OperatingPoint<0, 1, 1>>);
+        CHECK(!detail::is_loop_point<OperatingPoint<1, 1, 1>>);
+        CHECK(!detail::is_loop_point<OperatingPoint<0, 1, 0>>);
     }
 
     TEST_CASE("a covariance field with entries is required, one without is not") {

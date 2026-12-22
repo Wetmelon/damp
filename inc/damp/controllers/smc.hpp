@@ -15,14 +15,17 @@
 #include "damp/controllers/detail/sliding_mode.hpp"
 #include "damp/design/actuator_limits.hpp" // IWYU pragma: export
 #include "damp/design/detail/siso_actuator_limits.hpp"
+#include "damp/design/detail/siso_point.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/parts.hpp"
 #include "damp/estimation/update_status.hpp" // IWYU pragma: export (last_status())
+#include "damp/holds.hpp"                    // IWYU pragma: export (SMCController<float, void, Holds::point>)
 #include "damp/law.hpp"                      // IWYU pragma: export
 #include "damp/math/math.hpp"
+#include "damp/systems/operating_point.hpp" // IWYU pragma: export (operating_point() returns one)
 #include "damp/systems/transfer_function.hpp"
 #include "damp/toolbox/bounds.hpp"
 
@@ -31,7 +34,7 @@ namespace damp {
 namespace design::detail {
 
 /** @brief The options design::smc takes. */
-using smc_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits>;
+using smc_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::OperatingPoint>;
 } // namespace design::detail
 
 namespace design {
@@ -71,21 +74,28 @@ struct SMCGains {
  * and 1/φ when the gains are set. Use `.as<U>()` to deploy in another scalar.
  *
  * @tparam T Scalar type (default: double)
+ * @tparam Parts What the design holds beyond its gains and limits (damp::Holds): its operating point
  */
-template<typename T = double>
+template<typename T = double, Holds Parts = Holds::none>
 struct [[nodiscard]] SMCResult {
+    static constexpr bool kPoint = detail::has(Parts, Holds::point); ///< The design is about an operating point
+    using Point = detail::maybe<kPoint, OperatingPoint<0, 1, 1, T>, detail::SisoSlot::siso_design_point>;
+
     SMCGains<T>      gains{};                             ///< Controller gains λ, k, b₀, and φ
     CommandLimits<T> limits{};                            ///< Initial limits on the command and command rate
     T                Ts{T{0}};                            ///< Fixed-rate tick sample period [s]
     bool             success{false};                      ///< True when status == DesignStatus::ok
     DesignStatus     status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
 
+    /** @brief The loop's input and output at the operating point, u_op and y_op, on a design about one (an OperatingPoint option) */
+    [[no_unique_address]] Point operating_point{};
+
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief The same design in another scalar. */
     template<typename U>
-    constexpr SMCResult<U> as() const {
+    constexpr SMCResult<U, Parts> as() const {
         return detail::convert<T, U>(*this);
     }
 
@@ -158,6 +168,8 @@ struct [[nodiscard]] SMCResult {
  *   for the backward difference ė, so the clamp winds nothing up.
  * - `ActuatorRateLimits`: limits the command's rate, which turns the relay's jumps between `±k/b₀`
  *   into ramps.
+ * - `OperatingPoint`: the loop's input and output where it works, `{.x = {}, .u, .y}`. The command is
+ *   `u_op` plus the relay's share, and the limits are absolute.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
@@ -185,16 +197,21 @@ struct [[nodiscard]] SMCResult {
  *      textbook treatment of the surface and boundary-layer design
  */
 template<typename T, typename... Opts>
-constexpr SMCResult<T> smc(const SMCGains<T>& gains, T Ts, const Opts&... opts) {
+constexpr SMCResult<T, detail::siso_parts<Opts...>> smc(const SMCGains<T>& gains, T Ts, const Opts&... opts) {
+    using Result = SMCResult<T, detail::siso_parts<Opts...>>;
     detail::check_siso_options<detail::smc_options, Opts...>();
+    static_cast<void>(detail::check_loop_point<Opts...>());
     const CommandLimits<T> limits{.actuator = detail::siso_actuator_limits_of<T>(opts...), .actuator_rate = detail::siso_actuator_rate_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {
-        return detail::refused<SMCResult<T>>(DesignStatus::invalid_sample_time);
+        return detail::refused<Result>(DesignStatus::invalid_sample_time);
     }
     if (!limits.valid() || !detail::smc_gain_set(gains.lambda, gains.k, gains.b0, gains.phi, Ts)) {
-        return detail::refused<SMCResult<T>>(DesignStatus::invalid_parameter);
+        return detail::refused<Result>(DesignStatus::invalid_parameter);
     }
-    SMCResult<T> out{.gains = gains, .limits = limits, .Ts = Ts};
+    Result out{.gains = gains, .limits = limits, .Ts = Ts};
+    if (!detail::take_loop_point(out, opts...)) {
+        return detail::refused<Result>(DesignStatus::invalid_parameter);
+    }
     detail::set_status(out, DesignStatus::ok);
     return out;
 }
@@ -228,6 +245,12 @@ constexpr SMCResult<T> smc(const SMCGains<T>& gains, T Ts, const Opts&... opts) 
  * last tick: its last command, `u_sat − u_ff` after a `back_calculate`, or the u a `track` handed
  * over from. After construction and `reset()` it is from 0.
  *
+ * @par Operating point
+ * A design about a point (an `OperatingPoint` option) gives a law whose command is `u_op` plus the relay's share, so at
+ * rest at the point it is `u_op`. The command, the limits on it, `track`'s u, `back_calculate`'s arguments, and
+ * `last_command()` are absolute. The error e = r − y has no point: `y_op` cancels in it, so the law holds
+ * `y_op` for `operating_point()` alone.
+ *
  * | Member | What it is |
  * | --- | --- |
  * | step(r, y) | one tick at the design's sample period |
@@ -238,6 +261,7 @@ constexpr SMCResult<T> smc(const SMCGains<T>& gains, T Ts, const Opts&... opts) 
  * | limits(), set_limits(lim) | the limits on the command and its move (`design::CommandLimits`); changes them at run time |
  * | last_command(), sample_time() | the last command; the sample period |
  * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
+ * | operating_point(), set_operating_point(op) | the point the law works about, u_op and y_op, on a design about one; moves it at run time |
  * | valid(), reset() | whether the law runs; clears the last error and the last command |
  *
  * @par Algorithm
@@ -259,18 +283,22 @@ constexpr SMCResult<T> smc(const SMCGains<T>& gains, T Ts, const Opts&... opts) 
  *      https://doi.org/10.1109/TAC.1977.1101446
  * @see "Applied Nonlinear Control" (Slotine & Li, 1991), Prentice Hall, ch. 7: the surface and the
  *      boundary layer
+ * @tparam Parts What the law holds beyond its gains (damp::Holds; on its own members, a Law's design
+ *               says): `Holds::point`, it works about an operating point
  */
-template<typename T = float, typename Gains = void>
+template<typename T = float, typename Gains = void, Holds Parts = Holds::none>
 class SMCController {
-    using Store = detail::gain_store_t<Gains, detail::SMCGainSet<T>>; ///< The gains' storage
-    using GainSet = Store::Set;                                       ///< The set it holds: its type says which terms
-    static constexpr bool kHeld = !Store::constant;                   ///< The gains are members: set_gains changes them
-    static constexpr bool kLayer = GainSet::boundary_layer;           ///< A boundary layer is held: the runtime's, or a design's with φ > 0
-    using Fixed = detail::fixed_limits_t<Store>;                      ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
-    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>; ///< The limits are members: set_limits changes them
-    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;     ///< The command's limits held, and its record
+    using Store = detail::gain_store_t<Gains, detail::SMCGainSet<T, detail::SmcParts::layer, detail::SisoShape{.point = detail::has(Parts, Holds::point)}>>; ///< The gains' storage
+    using GainSet = Store::Set;                                                                                                                              ///< The set it holds: its type says which terms
+    static constexpr bool kHeld = !Store::constant;                                                                                                          ///< The gains are members: set_gains changes them
+    static constexpr bool kLayer = GainSet::boundary_layer;                                                                                                  ///< A boundary layer is held: the runtime's, or a design's with φ > 0
+    using Fixed = detail::fixed_limits_t<Store>;                                                                                                             ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
+    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                                                                        ///< The limits are members: set_limits changes them
+    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;                                                                                            ///< The command's limits held, and its record
 
-    template<typename, typename>
+    static constexpr bool kPoint = Command::holds_point; ///< The law works about an operating point
+
+    template<typename, typename, Holds>
     friend class SMCController; // cross-precision converting ctor
 
     friend struct detail::Access; // the hooks Cascade and the composites read
@@ -300,7 +328,7 @@ public:
     /** @brief Runs a design in another scalar, converted to `T`. */
     template<typename U>
         requires(!damp::is_same_v<U, T>)
-    constexpr SMCController(const design::SMCResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+    constexpr SMCController(const design::SMCResult<U, Parts>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : SMCController(damp::as<T>(result)) {}
 
     /**
@@ -309,7 +337,7 @@ public:
      * A failed design, a gain out of its domain, or a limit that is not a box does not compile when
      * it is constant-evaluated. At run time it leaves `valid()` false, and `step()` returns 0.
      */
-    constexpr SMCController(const design::SMCResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
+    constexpr SMCController(const design::SMCResult<T, Parts>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : cmd_(result.limits.actuator, result.limits.actuator_rate, result.Ts) {
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
@@ -318,6 +346,7 @@ public:
             detail::refuse_failed_design(design::DesignStatus::invalid_sample_time);
         }
         valid_ = result.success && Command::admits(result.limits.actuator, result.limits.actuator_rate) && take(result.gains, result.Ts);
+        cmd_.start_about(result);
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a gain outside its domain, or a limit that is not a box
         }
@@ -326,7 +355,7 @@ public:
     /** @brief Copies a law, with its live state, from another scalar or from a `Law<kRes, T>`. */
     template<typename U, typename G>
         requires kHeld
-    constexpr explicit SMCController(const SMCController<U, G>& other)
+    constexpr explicit SMCController(const SMCController<U, G, Parts>& other)
         : e_prev_(static_cast<T>(other.e_prev_)),
           cmd_(other.cmd_, static_cast<T>(other.sample_time())),
           first_(other.first_) {
@@ -361,7 +390,7 @@ public:
                 relay = damp::clamp(s * k_->layer.inv_phi, T{-1}, T{1});
             }
         }
-        return cmd_.emit(k_->relay * relay);
+        return cmd_.emit(cmd_.absolute(k_->relay * relay));
     }
 
     /**
@@ -489,12 +518,55 @@ public:
      */
     template<typename U>
         requires kHeld
-    [[nodiscard]] constexpr bool set_gains(const design::SMCResult<U>& result) {
-        return detail::install_redesign(*this, damp::as<T>(result));
+    [[nodiscard]] constexpr bool set_gains(const design::SMCResult<U, Parts>& result) {
+        const auto design = damp::as<T>(result);
+        if (!detail::install_redesign(*this, design)) {
+            return false;
+        }
+        if constexpr (kPoint) {
+            cmd_.set_point(detail::siso_point_of<T>(design));
+        }
+        return true;
     }
 
     /** @brief Returns the sample period Ts [s]. */
     [[nodiscard]] constexpr T sample_time() const { return k_->Ts; }
+
+    // ---- operating point ----------------------------------------------------------------
+
+    /**
+     * @brief Returns the operating point the law works about: the loop's u_op and y_op, the design's
+     *        or the last one `set_operating_point` took.
+     *
+     * Present on a law whose design is about a point. The plant's x there is not the law's: it reads none of it.
+     */
+    [[nodiscard]] constexpr design::OperatingPoint<0, 1, 1, T> operating_point() const
+        requires kPoint
+    {
+        return cmd_.point().as_operating_point();
+    }
+
+    /**
+     * @brief Moves the law to another operating point, from the next tick on.
+     *
+     * @p op is the plant's point, as every runtime's `set_operating_point` takes it: the law takes
+     * its `.u`, 0 when left out, and its `.y`, and not its `.x`. The error's memory and the limits stay where
+     * they are, so at rest the command moves by the difference of the points' u. Refused (false,
+     * nothing changed) for an entry that is not finite. Absent on a `constexpr` design's
+     * `Law<kRes, T>`, whose point is a constant of the type, and on a law whose design took no point.
+     *
+     * @note One context owns a law: call this between ticks, from the context that runs them
+     *       (docs/guide.md, "Who owns a law").
+     */
+    template<size_t GX, size_t GU, size_t GY, typename U>
+        requires(kPoint && kHeld)
+    [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
+        const auto to = detail::siso_point_given<T>(op);
+        if (to) {
+            cmd_.set_point(*to);
+        }
+        return to.has_value();
+    }
 
 private:
     // ---- installing a design ------------------------------------------------------------
@@ -530,9 +602,9 @@ private:
     [[nodiscard]] constexpr Bounds<1, T> actuator_move() const { return cmd_.actuator_move(); }
 };
 
-/** @brief Deduce the runtime from its design, keeping the result's scalar. */
-template<typename T>
-SMCController(const design::SMCResult<T>&) -> SMCController<T>;
+/** @brief Deduce the runtime from its design, keeping the result's scalar and what it holds. */
+template<typename T, Holds Parts>
+SMCController(const design::SMCResult<T, Parts>&) -> SMCController<T, void, Parts>;
 
 namespace detail {
 
@@ -541,15 +613,15 @@ namespace detail {
  *        relay, φ = 0, holds no boundary layer, and its branch is no code. ::Tunable's set_gains
  *        refuses a φ > 0 there; ::Dense takes one.
  */
-template<typename U>
-struct law_family<design::SMCResult<U>> : gain_set_family {
+template<typename U, Holds Parts>
+struct law_family<design::SMCResult<U, Parts>> : gain_set_family {
     template<const auto& Res, typename T, typename Gains>
-    using runtime = SMCController<T, Gains>; ///< The runtime on a gain store
+    using runtime = SMCController<T, Gains, Parts>; ///< The runtime on a gain store
     /** @brief The design's set. */
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
         constexpr auto d = damp::as<T>(Res);
-        return smc_gain_set<part_if(Res.gains.phi != U{0}, SmcParts::layer), siso_shape_of(Res.limits)>(d.gains.lambda, d.gains.k, d.gains.b0, d.gains.phi, d.Ts);
+        return smc_gain_set<part_if(Res.gains.phi != U{0}, SmcParts::layer), siso_shape_of(Res)>(d.gains.lambda, d.gains.k, d.gains.b0, d.gains.phi, d.Ts);
     }
 };
 

@@ -27,9 +27,11 @@
 #include "damp/design/detail/sampled_loop.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/siso_actuator_limits.hpp"
+#include "damp/design/detail/siso_point.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/margins.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
+#include "damp/design/plant_model.hpp"
 #include "damp/design/poles.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
@@ -38,6 +40,7 @@
 #include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
 
@@ -96,6 +99,7 @@ using adrc_options = option_set<
     kind::DisturbanceLimits,
     kind::Handover,
     kind::InitialEstimate,
+    kind::OperatingPoint,
     kind::Require>;
 
 /** @brief The spec design::adrc takes after a plant and Ts. */
@@ -134,7 +138,8 @@ struct adrc_result<StateFeedbackResult<S, T, Observer>> {
 
 /**
  * @brief The design of an ADRC of order @p N, on @p Opts: design::state_feedback's on the chain, at every pole −ωc
- *        and every observer pole −ωo; a Require is not passed on, since the chain is not the plant whose loop it checks
+ *        and every observer pole −ωo, about the loop's point among them placed on the chain (chain_point); a
+ *        Require is not passed on, since the chain is not the plant whose loop it checks
  */
 template<size_t N, typename T, typename... Opts>
 [[nodiscard]] constexpr auto adrc_state_feedback(const ADRCGains<T>& gains, T Ts, const Opts&... opts) {
@@ -147,7 +152,14 @@ template<size_t N, typename T, typename... Opts>
         observer.poles[i] = damp::complex<T>(-gains.wo);
     }
     const auto chain = adrc_chain<N>(gains.b0);
-    return call_without<kind::Require>([&](const auto&... kept) { return ::damp::design::state_feedback(chain, Ts, loop, observer, InputDisturbance{}, kept...); }, opts...);
+    const auto on_chain = [&](const auto&... kept) { return ::damp::design::state_feedback(chain, Ts, loop, observer, InputDisturbance{}, kept...); };
+    if constexpr (option_count<kind::OperatingPoint, Opts...> > 0) {
+        const auto at = chain_point<N>(loop_point<T>(opts...));
+        const auto about = [&](const auto&... kept) { return on_chain(kept..., at); };
+        return call_without<kind::Require>([&](const auto&... kept) { return call_without<kind::OperatingPoint>(about, kept...); }, opts...);
+    } else {
+        return call_without<kind::Require>(on_chain, opts...);
+    }
 }
 
 /** @brief The result of design::adrc of order @p N, in @p T, on @p Opts. */
@@ -168,6 +180,20 @@ consteval bool on_one_input() {
 template<typename... Opts>
 inline constexpr bool adrc_options_fit = adrc_options::known<Opts...> && adrc_options::unique<Opts...> && on_one_input<kind::ActuatorLimits, Opts...>()
                                       && on_one_input<kind::ActuatorRateLimits, Opts...>();
+
+/** @brief The plant @p P as design::adrc reads its order and b₀: a linearization's StateSpace, else itself. */
+template<typename P>
+struct adrc_plant {
+    using type = P; ///< A StateSpace or a TransferFunction
+};
+/** @brief A linearization's StateSpace. */
+template<LinearizedModel P>
+struct adrc_plant<P> {
+    using type = plant_t<P>; ///< Its Jacobians at its point
+};
+/** @brief adrc_plant's type. */
+template<typename P>
+using adrc_plant_t = adrc_plant<P>::type;
 
 /** @brief The order @p P gives an ADRC, at least 1; a plant of relative degree 0 does not compile. */
 template<typename P>
@@ -198,6 +224,34 @@ template<size_t N, typename T, typename... Opts>
     Result     out = rebuild_as<Result, T, T>(designed);
     out.adrc_gains = gains; // what the user reads back: the plant's b₀ where it was left at 0
     return out;
+}
+
+/**
+ * @brief design::adrc of order @p N on @p plant, a StateSpace or a TransferFunction, once its call
+ *        compiles: designed on the chain with the plant's b₀, then the loop on the plant sampled at Ts
+ *        certified, and its margins checked where a Require asks
+ */
+template<size_t N, typename P, typename T, typename Gains, typename... Opts>
+[[nodiscard]] constexpr auto adrc_on_plant(const P& plant, T Ts, const Gains& gains, const Opts&... opts) {
+    using Result = adrc_result_t<N, T, Opts...>;
+    using Out = required_t<Result, 1, T, Opts...>; // with a Require, the result and its margins on the plant
+    ADRCGains<T> g{.wc = static_cast<T>(gains.wc), .wo = static_cast<T>(gains.wo), .b0 = static_cast<T>(gains.b0)};
+    if (const DesignStatus st = chain_gains(plant, Ts, g); st != DesignStatus::ok) {
+        return Out{refused<Result>(st)};
+    }
+    const auto out = adrc_designed<N>(g, Ts, opts...);
+    if (!out.success) {
+        return Out{out};
+    }
+    const auto sys = *chain_realization(plant); // chain_gains refused a plant without one
+    const auto model = sampled_model(sys, Ts, Domain::sampled, delays_of(opts...));
+    if (model.status != DesignStatus::ok) {
+        return Out{refused<Result>(model.status)};
+    }
+    if (!held_command_certificate(model.law)(out.to_state_space())) {
+        return Out{refused<Result>(DesignStatus::not_stabilizable)};
+    }
+    return Out{required(sys, out, opts...)}; // the margins of the loop on the plant, behind its delays: not on the chain
 }
 
 } // namespace detail
@@ -257,6 +311,9 @@ template<size_t N, typename T, typename... Opts>
  * - `InitialEstimate`: starts the observer from the output and its derivatives (then the delay
  *   states of an `InputDelay` or an `OutputDelay`), and optionally the disturbance estimate,
  *   which `reset()` returns to.
+ * - `OperatingPoint`: the loop's input and output where it works, `{.x = {}, .u, .y}`. The chain is that of
+ *   the deviations: its states at the point are `[y_op, 0, …, 0]`, and @f$\hat f@f$ is 0 where `u_op` holds
+ *   `y_op`. Without one the observer finds `u_op` itself, as a load of `-u_op`.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
@@ -293,7 +350,7 @@ template<size_t NX, typename T, typename... Opts>
         "An ADRC designed without a plant has no loop for a Require to check: give it the plant, adrc(plant, Ts, ADRCGains{...}, Require{...}), or measure "
         "its loop on one with design::loop_margins(plant, res)."
     );
-    if constexpr (NX < 1 || !detail::adrc_options_fit<Opts...> || !detail::asks_no_margins<Opts...>) {
+    if constexpr (NX < 1 || !detail::adrc_options_fit<Opts...> || !detail::asks_no_margins<Opts...> || !detail::check_loop_point<Opts...>()) {
         static_cast<void>(gains);
         static_cast<void>(Ts);
         (static_cast<void>(opts), ...);
@@ -335,6 +392,8 @@ template<size_t NX, typename T, typename... Opts>
  * - `OutputDelay`: designs the observer on readings that arrive θ late, and certifies the law on the plant whose readings do.
  * - `Require`: checks the loop's margins on the plant itself, behind its delays (`design::loop_margins(plant, res)`), not on
  *   the chain the law is designed on, and returns the result with its `margins` (`WithMargins`).
+ * - `OperatingPoint`: as without a plant, the point of the `StateSpace`; a linearization as the plant
+ *   carries its own.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive, or the plant is discrete.
@@ -347,11 +406,12 @@ template<size_t NX, typename T, typename... Opts>
  *   `Require` field out of its domain is `invalid_parameter`.
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
-    requires detail::ChainPlant<P>
-[[nodiscard]] constexpr auto adrc(const P& plant, damp::type_identity_t<detail::chain_plant_scalar_t<P>> Ts, const Spec& gains = Spec{}, const Opts&... opts) {
-    using T = detail::chain_plant_scalar_t<P>;
-    constexpr bool   kFits = detail::adrc_spec::check<Spec>() && detail::adrc_order_fits<P>();
-    constexpr size_t kOrder = kFits ? detail::chain_plant<P>::order : 1;
+    requires detail::ChainPlant<detail::adrc_plant_t<P>>
+[[nodiscard]] constexpr auto adrc(const P& plant, damp::type_identity_t<detail::chain_plant_scalar_t<detail::adrc_plant_t<P>>> Ts, const Spec& gains = Spec{}, const Opts&... opts) {
+    using Chain = detail::adrc_plant_t<P>;
+    using T = detail::chain_plant_scalar_t<Chain>;
+    constexpr bool   kFits = detail::adrc_spec::check<Spec>() && detail::adrc_order_fits<Chain>() && detail::check_siso_plant_point<P, Opts...>();
+    constexpr size_t kOrder = kFits ? detail::chain_plant<Chain>::order : 1;
     if constexpr (!kFits) {
         static_cast<void>(plant);
         static_cast<void>(Ts);
@@ -360,28 +420,20 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
         return detail::required_t<detail::adrc_result_t<kOrder, T>, 1, T, Opts...>{}; // the message says why: nothing further
     } else {
         detail::check_siso_options<detail::adrc_options, Opts...>();
-        using Result = detail::adrc_result_t<kOrder, T, Opts...>;
-        using Out = detail::required_t<Result, 1, T, Opts...>; // with a Require, the result and its margins on the plant
         if constexpr (!detail::adrc_options_fit<Opts...>) {
-            return Out{}; // the message says why: nothing further
+            return detail::required_t<detail::adrc_result_t<kOrder, T, Opts...>, 1, T, Opts...>{}; // the message says why: nothing further
         } else {
-            ADRCGains<T> g{.wc = static_cast<T>(gains.wc), .wo = static_cast<T>(gains.wo), .b0 = static_cast<T>(gains.b0)};
-            if (const DesignStatus st = detail::chain_gains(plant, Ts, g); st != DesignStatus::ok) {
-                return Out{detail::refused<Result>(st)};
+            const auto point = detail::siso_plant_point<T>(plant, opts...);
+            if constexpr (!LinearizedModel<P>) {
+                return detail::at_loop_point(point, [&](const auto&... at) { return detail::adrc_on_plant<kOrder>(plant, Ts, gains, at...); }, opts...);
+            } else {
+                const auto on_model = [&](const auto&... at) { return detail::adrc_on_plant<kOrder>(detail::plant_of(plant), Ts, gains, at...); };
+                using Out = decltype(detail::at_loop_point(point, on_model, opts...));
+                if (const DesignStatus st = detail::model_status(plant); st != DesignStatus::ok) {
+                    return Out{detail::refused<Out>(st)};
+                }
+                return detail::at_loop_point(point, on_model, opts...);
             }
-            const auto out = detail::adrc_designed<kOrder>(g, Ts, opts...);
-            if (!out.success) {
-                return Out{out};
-            }
-            const auto sys = *detail::chain_realization(plant); // chain_gains refused a plant without one
-            const auto model = detail::sampled_model(sys, Ts, detail::Domain::sampled, detail::delays_of(opts...));
-            if (model.status != DesignStatus::ok) {
-                return Out{detail::refused<Result>(model.status)};
-            }
-            if (!detail::held_command_certificate(model.law)(out.to_state_space())) {
-                return Out{detail::refused<Result>(DesignStatus::not_stabilizable)};
-            }
-            return Out{detail::required(sys, out, opts...)}; // the margins of the loop on the plant, behind its delays: not on the chain
         }
     }
 }

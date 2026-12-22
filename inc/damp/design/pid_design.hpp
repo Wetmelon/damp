@@ -51,6 +51,7 @@
 #include "damp/design/detail/pid_rules.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/siso_actuator_limits.hpp"
+#include "damp/design/detail/siso_point.hpp"
 #include "damp/design/fopdt.hpp"              // IWYU pragma: export
 #include "damp/design/handover.hpp"           // IWYU pragma: export
 #include "damp/design/margins.hpp"            // IWYU pragma: export
@@ -315,7 +316,7 @@ using pid_result_t = PIDResult<T, part_if(has_point<Point>, Holds::point) | part
  *        OperatingPoint; NoPoint where they do not
  */
 template<typename T, typename... Opts>
-using pid_model_point_t = damp::conditional_t<(option_count<kind::OperatingPoint, Opts...> > 0), OperatingPoint<0, 1, 1, T>, NoPoint>;
+using pid_model_point_t = loop_point_t<T, Opts...>;
 
 /** @brief The model design::pid tunes on: a step or relay test's (an FOPDT, an Ultimate, or a TransferFunction), or a plant. */
 enum class PidModel : uint8_t {
@@ -340,42 +341,14 @@ consteval bool check_model_point() {
     if constexpr (M == PidModel::plant || option_count<kind::OperatingPoint, Opts...> == 0) { // a plant's point: check_point's
         return true;
     } else {
-        using Given = option_t<kind::OperatingPoint, void, Opts...>;
-        constexpr bool kStateless = Given::states == 0;
-        constexpr bool kSiso = Given::inputs <= 1 && Given::outputs <= 1;
-        constexpr bool kReads = !kSiso || Given::outputs == 1;
-        static_assert(
-            kStateless,
-            "A step test's model (an FOPDT, an Ultimate, or a TransferFunction) has no states: "
-            "its operating point is the loop's input and output where the test ran, OperatingPoint{.x = {}, .u = {u_op}, .y = {y_op}}, its .x empty."
-        );
-        static_assert(kSiso, "The point is the loop's: a PID has one input and one output, .u one entry and .y one.");
-        static_assert(
-            kReads,
-            "A PID reads the point's y (the reading and the reference less y_op), which a deviation model does not say: give .y, OperatingPoint{.x = {}, .u = {u_op}, .y = {y_op}}."
-        );
-        return kStateless && kSiso && kReads;
+        return check_loop_point<Opts...>();
     }
 }
 
 /** @brief The point a step test's model runs about, among @p opts (check_model_point's), in @p T: `.u` left out is 0; NoPoint where none is given. */
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr pid_model_point_t<T, Opts...> pid_model_point(const Opts&... opts) {
-    if constexpr (option_count<kind::OperatingPoint, Opts...> == 0) {
-        (static_cast<void>(opts), ...);
-        return NoPoint{};
-    } else {
-        using Given = option_t<kind::OperatingPoint, void, Opts...>;
-        const Given                given = the<kind::OperatingPoint>(opts...);
-        OperatingPoint<0, 1, 1, T> out{};
-        if constexpr (Given::inputs == 1) {
-            out.u = damp::as<T>(given.u);
-        }
-        if constexpr (Given::outputs == 1) {
-            out.y = damp::as<T>(given.y);
-        }
-        return out;
-    }
+    return loop_point<T>(opts...);
 }
 
 /**

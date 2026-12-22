@@ -45,8 +45,8 @@ consteval void check_siso_options() {
     constexpr bool kPoint = !Options::template takes<kind::OperatingPoint> && (option_count<kind::OperatingPoint, Opts...> > 0);
     static_assert(
         !kPoint,
-        "This law is designed from its gains or a spec, not on a plant, so it has no plant's operating point to work about: "
-        "design::pid on the plant's StateSpace with the OperatingPoint, or on its linearization, takes one."
+        "An extremum-seeking law finds its operating point itself, so it takes none to work about: "
+        "ESCSpec's u_init is where it starts, and OperatingPointLimits{.lower = {lo}, .upper = {hi}} its range."
     );
     if constexpr (!kIntegral && !kPoint) { // the rest, once that is refused with its own message
         Options::template check<Opts...>();
