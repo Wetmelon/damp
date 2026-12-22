@@ -145,7 +145,7 @@ TEST_SUITE("close_loop") {
             check_siso(lag, res, LeadLagController{res});
         }
         SUBCASE("PR") {
-            const auto res = design::pr(design::PRSpec<T>{.Kp = T{1}, .Ki = T{100}, .w0 = T{314}, .wc = T{5}}, Ts, design::Harmonics{1, 3});
+            const auto res = design::pr(design::PRSpec<T>{.Kp = T{1}, .Ki = T{100}, .frequency = T{50}, .bandwidth = T{5}}, Ts, design::Harmonics{1, 3});
             check_siso(lag, res, PRController{res});
         }
         SUBCASE("ADRC, first and second order") {
@@ -714,7 +714,7 @@ TEST_SUITE("close_loop") {
             CHECK(law.A.norm() + law.B.norm() + law.C.norm() + law.D.norm() == 0.0);
         };
         check(design::pid(design::Parallel{.Kp = 1.0, .Ki = 2.0}, 1e-3));
-        check(design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 300.0, .wc = 10.0}, 1e-3));
+        check(design::pr({.Kp = 1.0, .Ki = 200.0, .frequency = 48.0, .bandwidth = 10.0}, 1e-3));
         check(design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3));
         check(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 1.0}, 0.05, design::InputDelay<8>{0.2}));
     }

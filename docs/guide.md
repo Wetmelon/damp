@@ -220,7 +220,7 @@ Where there is nothing to hold, `back_calculate()` only sets the input that the 
 | Runtime | `gains()` |
 | --- | --- |
 | PID | The continuous `design::PIDGains` (`Kp`, `Ki`, `Kd`, `Tf`, `b`, `c`, `tracking_time`) |
-| `PRController` | `design::PRGains`, which carries the `tracking_time` too. `set_frequency()` sets ω₀ alone |
+| `PRController` | `design::PRGains`, which carries the `tracking_time` too. `set_frequency()` sets the resonant frequency alone, in Hz |
 | `LeadLagController` | A `design::LeadLagGains` per section |
 | `SMCController`, `STSMCController` | `design::SMCGains`, `design::STSMCGains` |
 | `RepetitiveController` | `design::RepetitiveGains`. `set_frequency()` moves its period to a fundamental that drifts, within its buffer: name one with room, `design::repetitive<MaxPeriod>(spec, Ts)`, to follow a frequency that drops |

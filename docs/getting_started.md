@@ -117,7 +117,7 @@ The `matlab::` namespace gives familiar MATLAB®-style names, not a drop-in Cont
 - [MATLAB® names](https://wetmelon.github.io/damp/matlab.html): the `matlab::` aliases by group, with what each returns.
 - [REFERENCE.md](../REFERENCE.md): every public name, and [design_calls.md](design_calls.md): the options each design takes.
 - [Known limitations](known_limitations.md) and [known issues](known_issues.md), compiler bugs included.
-- Upgrading: [from 0.6](migrating_0.7.md), [from 0.5](migrating_0.6.md), [from 0.4](migrating_0.5.md), and [from 0.3](migrating_0.4.md).
+- Upgrading: [from 0.7](migrating_0.8.md), [from 0.6](migrating_0.7.md), [from 0.5](migrating_0.6.md), [from 0.4](migrating_0.5.md), and [from 0.3](migrating_0.4.md).
 
 ## Build setup
 

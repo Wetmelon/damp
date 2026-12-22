@@ -5,7 +5,7 @@
 // asks_no_margins).
 #include "plants.hpp"
 
-constexpr auto kPr = design::pr(design::PRSpec{.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 5.0}, kTs
+constexpr auto kPr = design::pr(design::PRSpec{.Kp = 1.0, .Ki = 100.0, .frequency = 50.0, .bandwidth = 5.0}, kTs
 #ifndef FIXED
                                 , design::Require{.phase_margin = 45}
 #endif

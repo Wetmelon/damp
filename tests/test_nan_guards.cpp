@@ -415,7 +415,7 @@ TEST_SUITE("NaN guards") {
 
     TEST_CASE_TEMPLATE("PR and lead-lag set_limits, set_gains and set_frequency refuse a NaN or an infinite value and change nothing", T, float, double) {
         const T                   Ts = static_cast<T>(1e-4);
-        PRController<T, 2>        pr{design::pr<T>({.Kp = T{1}, .Ki = T{10}, .w0 = T{314}, .wc = T{5}}, Ts, design::Harmonics{{1, 3}})};
+        PRController<T, 2>        pr{design::pr<T>({.Kp = T{1}, .Ki = T{10}, .frequency = T{50}, .bandwidth = T{5}}, Ts, design::Harmonics{{1, 3}})};
         LeadLagController<T, 2>   ll{design::lead_lag<T>({.phase_max = static_cast<T>(0.5), .wc = T{10}, .dc_gain_boost = T{5}}, Ts)};
         const design::PRGains<T>  pr_gains = pr.gains();
         const auto                ll_gains = ll.gains();
@@ -431,11 +431,11 @@ TEST_SUITE("NaN guards") {
             CHECK_FALSE(pr.set_limits({.actuator = held.actuator, .resonant = {.lower = T{-1}, .upper = bad}}));
             CHECK_FALSE(ll.set_limits({.actuator = {.lower = bad, .upper = T{1}}}));
             CHECK_FALSE(ll.set_limits({.actuator = {.lower = T{-1}, .upper = bad}}));
-            for (int field = 0; field < 5; ++field) { // Kp, Ki, w0, wc, tracking_time
+            for (int field = 0; field < 5; ++field) { // Kp, Ki, frequency, bandwidth, tracking_time
                 auto g = pr_gains;
                 (field == 0 ? g.Kp : field == 1 ? g.Ki
-                                 : field == 2   ? g.w0
-                                 : field == 3   ? g.wc
+                                 : field == 2   ? g.frequency
+                                 : field == 3   ? g.bandwidth
                                                 : g.tracking_time)
                     = bad;
                 CHECK_FALSE(pr.set_gains(g));
@@ -452,7 +452,7 @@ TEST_SUITE("NaN guards") {
         }
         CHECK(bits_of(pr.limits().actuator.lower(0)) == bits_of(T{-1}));
         CHECK(bits_of(ll.limits().actuator.upper(0)) == bits_of(T{1}));
-        CHECK(bits_of(pr.gains().w0) == bits_of(pr_gains.w0));
+        CHECK(bits_of(pr.gains().frequency) == bits_of(pr_gains.frequency));
         CHECK(bits_of(pr.gains().Ki) == bits_of(pr_gains.Ki));
         CHECK(bits_of(ll.gains()[1].p) == bits_of(ll_gains[1].p));
         CHECK(damp::isfinite(pr.step(T{1})));
@@ -475,7 +475,7 @@ TEST_SUITE("NaN guards") {
                 CHECK(c.step(T{1}, T{0}) == T{0});
             }
 
-            auto pr = design::pr(design::PRSpec<T>{.Kp = T{1}, .Ki = T{10}, .w0 = T{314}}, static_cast<T>(1e-4));
+            auto pr = design::pr(design::PRSpec<T>{.Kp = T{1}, .Ki = T{10}, .frequency = T{50}}, static_cast<T>(1e-4));
             REQUIRE(pr.success);
             pr.Ts = bad;
             CHECK_FALSE(PRController<T>{pr}.valid());
@@ -664,10 +664,10 @@ TEST_SUITE("NaN guards") {
                 holds(law, on_error, [&](auto& l) { return tracked(l, bad, r); });
                 holds(law, on_error, [&](auto& l) { return tracked(l, u, bad); });
             };
-            on_error_alone(PRController<T>{damp::as<T>(design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 314.0, .wc = 5.0}, 1e-4))});
+            on_error_alone(PRController<T>{damp::as<T>(design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, 1e-4))});
             on_error_alone(LeadLagController<T, 2>{damp::as<T>(design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3))});
-            on_error_alone(RepetitiveController<24, T>{damp::as<T>(design::repetitive({.w0 = 314.159265, .gain = 0.5}, 1e-3))});
-            holds(RepetitiveController<24, T>{damp::as<T>(design::repetitive({.w0 = 314.159265, .gain = 0.5}, 1e-3))}, on_error, [&](auto& l) {
+            on_error_alone(RepetitiveController<24, T>{damp::as<T>(design::repetitive({.frequency = 50.0, .gain = 0.5}, 1e-3))});
+            holds(RepetitiveController<24, T>{damp::as<T>(design::repetitive({.frequency = 50.0, .gain = 0.5}, 1e-3))}, on_error, [&](auto& l) {
                 l.back_calculate(bad, u);
                 return l.last_command();
             });
@@ -1006,7 +1006,7 @@ TEST_SUITE("NaN guards") {
             CHECK(opt(design::SetpointWeights<T>{.c = bad}) == DesignStatus::invalid_parameter);
             CHECK(opt(design::AntiWindup<T>{.tracking_time = bad}) == DesignStatus::invalid_parameter);
             CHECK(opt(design::AntiWindup<T>{.limits = {.lower = bad, .upper = T{1}}}) == DesignStatus::invalid_parameter);
-            const design::PRSpec<T> resonant{.Kp = T{1}, .Ki = T{10}, .w0 = T{314}};
+            const design::PRSpec<T> resonant{.Kp = T{1}, .Ki = T{10}, .frequency = T{50}};
             CHECK(design::pr(resonant, static_cast<T>(1e-4), design::AntiWindup<T>{.tracking_time = bad}).status == DesignStatus::invalid_parameter);
             CHECK(design::pr(resonant, static_cast<T>(1e-4), design::AntiWindup<T>{.limits = {.lower = T{-1}, .upper = bad}}).status == DesignStatus::invalid_parameter);
             CHECK(opt(design::ActuatorLimits<1, T>{.lower = {T{-1}}, .upper = {bad}}) == DesignStatus::invalid_parameter);

@@ -235,11 +235,11 @@ inline constexpr auto kIpd = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, 
 inline constexpr auto kPiLoop = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
 inline constexpr auto kPidPoint = design::pid(StateSpace{.A = Matrix{{-2.0}}, .B = Matrix{{2.0}}, .C = Matrix{{1.0}}}, 0.01, design::LoopShape{.wc = 6.0}, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::OperatingPoint{.x = {0.5}, .u = {0.5}, .y = {0.5}}, design::Handover{.fade_time = 0.05}); // about a point, with a Handover (#475)
 inline constexpr auto kPiSlewed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-2.0}, .upper = {2.0}});                                                                                                    // 0.02 a tick
-inline constexpr auto kPr = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, design::Harmonics{{1, 5, 7}});
+inline constexpr auto kPr = design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, 1e-4, design::Harmonics{{1, 5, 7}});
 inline constexpr auto kLeadLag = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3);
-inline constexpr auto kPrFaded = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::Handover{.fade_time = 0.01}); // #522
-inline constexpr auto kLeadLagFaded = design::lead_lag({.K = 2.0, .z = 100.0, .p = 2.0 / 1e-3}, 1e-3, design::Handover{.fade_time = 0.01});                                                                   // its pole at z = 0 (#523)
-inline constexpr auto kRepetitive = design::repetitive({.w0 = 2.0 * kPi * 50.0, .gain = 0.5}, 1e-4, design::BinomialFilter{.half_width = 2});
+inline constexpr auto kPrFaded = design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, 1e-4, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::Handover{.fade_time = 0.01}); // #522
+inline constexpr auto kLeadLagFaded = design::lead_lag({.K = 2.0, .z = 100.0, .p = 2.0 / 1e-3}, 1e-3, design::Handover{.fade_time = 0.01});                                                                     // its pole at z = 0 (#523)
+inline constexpr auto kRepetitive = design::repetitive({.frequency = 50.0, .gain = 0.5}, 1e-4, design::BinomialFilter{.half_width = 2});
 inline constexpr auto kSmc = design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01);
 inline constexpr auto kStsmc = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, 1e-3);
 inline constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3);

@@ -47,8 +47,8 @@ constexpr design::ActuatorRateLimits kSlew{.lower = {-300.0}, .upper = {300.0}};
 
 constexpr auto kPi1 = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, kTs, kBox);
 constexpr auto kPi2 = design::pid(design::Parallel{.Kp = 1.0, .Ki = 30.0}, kTs, kWide);
-constexpr auto kPr1 = design::pr({.Kp = 0.5, .Ki = 20.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, kTs, design::Harmonics{{1, 5}}, kBox, kSlew, design::Handover{.fade_time = 0.01});
-constexpr auto kPr2 = design::pr({.Kp = 0.8, .Ki = 60.0, .w0 = 2.0 * kPi * 49.0, .wc = 3.0}, kTs, design::Harmonics{{1, 5}}, kWide, design::Handover{.fade_time = 0.05});
+constexpr auto kPr1 = design::pr({.Kp = 0.5, .Ki = 20.0, .frequency = 50.0, .bandwidth = 5.0}, kTs, design::Harmonics{{1, 5}}, kBox, kSlew, design::Handover{.fade_time = 0.01});
+constexpr auto kPr2 = design::pr({.Kp = 0.8, .Ki = 60.0, .frequency = 49.0, .bandwidth = 3.0}, kTs, design::Harmonics{{1, 5}}, kWide, design::Handover{.fade_time = 0.05});
 // The last section's pole is at z = 0, so a track() reaches the next command through the handover's fade alone.
 constexpr auto kLead1 = design::lead_lag({.K = 2.0, .z = 100.0, .p = 2.0 / kTs}, kTs, kBox, kSlew, design::Handover{.fade_time = 0.01});
 constexpr auto kLead2 = design::lead_lag({.K = 3.0, .z = 40.0, .p = 2.0 / kTs}, kTs, kWide, design::Handover{.fade_time = 0.05});
@@ -61,8 +61,8 @@ constexpr auto kStsmc2 = design::stsmc({.disturbance_bound = 6.0, .b0 = 2.0, .la
 constexpr auto kEsc1 = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = 50.0}, kTs, kBox);
 constexpr auto kEsc2 = design::esc({.dither_amplitude = 0.03, .dither_omega = 2.0 * kPi * 50.0, .gain = 90.0, .lp_omega = 70.0}, kTs, kWide);
 constexpr auto kEscTurned = design::esc({.dither_amplitude = 0.03, .dither_omega = 2.0 * kPi * 50.0, .gain = 90.0, .type = ExtremumType::Minimize, .lp_omega = 70.0, .u_init = 0.2, .demod_phase = 0.4}, kTs);
-constexpr auto kRep1 = design::repetitive<32>({.w0 = 2.0 * kPi * 50.0, .gain = 0.5, .q = 0.95}, kTs, design::BinomialFilter{.half_width = 2}); // N = 20
-constexpr auto kRep2 = design::repetitive<64>({.w0 = 2.0 * kPi * 40.0, .gain = 0.8, .q = 0.9, .lead = 2.0 * kTs}, kTs, design::BinomialFilter<8>{});
+constexpr auto kRep1 = design::repetitive<32>({.frequency = 50.0, .gain = 0.5, .q = 0.95}, kTs, design::BinomialFilter{.half_width = 2}); // N = 20
+constexpr auto kRep2 = design::repetitive<64>({.frequency = 40.0, .gain = 0.8, .q = 0.9, .lead = 2.0 * kTs}, kTs, design::BinomialFilter<8>{});
 
 static_assert(kPi1.success && kPi2.success && kPr1.success && kPr2.success && kLead1.success && kLead2.success && kTwo1.success && kTwo2.success);
 static_assert(kSmc1.success && kSmc2.success && kStsmc1.success && kStsmc2.success && kEsc1.success && kEsc2.success && kEscTurned.success && kRep1.success && kRep2.success);
@@ -128,7 +128,7 @@ std::array<T, 7> fields(const design::PIDGains<T>& g) {
 }
 template<typename T>
 std::array<T, 5> fields(const design::PRGains<T>& g) {
-    return {g.Kp, g.Ki, g.w0, g.wc, g.tracking_time};
+    return {g.Kp, g.Ki, g.frequency, g.bandwidth, g.tracking_time};
 }
 template<typename T, size_t NS>
 std::array<T, 3 * NS> fields(const damp::array<design::LeadLagGains<T>, NS>& g) {
@@ -338,9 +338,9 @@ TEST_SUITE("SISO redesign at run time") {
         for (int k = 0; k < 100; ++k) {
             (void)kTick<T>(law, k);
         }
-        refuses<T>(law, design::repetitive({.w0 = 2.0 * kPi * 25.0}, kTs));                                          // N = 40
-        refuses<T>(law, design::repetitive({.w0 = 2.0 * kPi * 50.0}, kTs, design::BinomialFilter{.half_width = 3})); // 3 taps
-        CHECK(law.set_gains(design::repetitive({.w0 = 2.0 * kPi * 40.0}, kTs)));                                     // N = 25, a scalar Q
+        refuses<T>(law, design::repetitive({.frequency = 25.0}, kTs));                                          // N = 40
+        refuses<T>(law, design::repetitive({.frequency = 50.0}, kTs, design::BinomialFilter{.half_width = 3})); // 3 taps
+        CHECK(law.set_gains(design::repetitive({.frequency = 40.0}, kTs)));                                     // N = 25, a scalar Q
         CHECK(law.gains().period == 25);
         CHECK(law.gains().q_half == 0);
     }

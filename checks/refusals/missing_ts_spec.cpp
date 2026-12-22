@@ -6,7 +6,7 @@
 #include "plants.hpp"
 
 #ifdef FIXED
-constexpr auto kPr = design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 314.0, .wc = 3.0}, kTs, design::AntiWindup{.tracking_time = 0.1});
+constexpr auto kPr = design::pr({.Kp = 1.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 3.0}, kTs, design::AntiWindup{.tracking_time = 0.1});
 #else
-constexpr auto kPr = design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 314.0, .wc = 3.0}, design::AntiWindup{.tracking_time = 0.1});
+constexpr auto kPr = design::pr({.Kp = 1.0, .Ki = 200.0, .frequency = 50.0, .bandwidth = 3.0}, design::AntiWindup{.tracking_time = 0.1});
 #endif

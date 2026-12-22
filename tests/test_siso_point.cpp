@@ -45,7 +45,7 @@ constexpr design::Handover           kFade{.fade_time = 0.05};
 constexpr design::LeadLagSpec  kSpec{.phase_max = 0.5, .wc = 4.0, .dc_gain_boost = 5.0};
 constexpr design::LeadLagGains kDeadbeat{.K = 6.0, .z = 20.0, .p = 2.0 / kTs}; // no memory to preload: the Handover's case
 constexpr design::ADRCGains    kAdrc{.wc = 4.0, .wo = 20.0};
-constexpr design::PRSpec       kPr{.Kp = 2.0, .Ki = 30.0, .w0 = 20.0, .wc = 0.5};
+constexpr design::PRSpec       kPr{.Kp = 2.0, .Ki = 30.0, .frequency = 3.2, .bandwidth = 0.5};
 constexpr design::SMCGains     kSmc{.lambda = 5.0, .k = 6.0, .b0 = 1.0, .phi = 4.0};
 constexpr design::STSMCSpec    kSta{.disturbance_bound = 4.0, .b0 = 1.0, .lambda = 5.0, .k_lin = 0.5, .phi = 0.5};
 
@@ -71,8 +71,8 @@ static_assert(kSmcFar.success && kSmcHand.success && kStaFar.success && kStaHand
 
 constexpr auto kSlowFar = design::lag({.wc = 2.0, .dc_gain_boost = 40.0}, kTs, kFar);
 constexpr auto kSlowHand = design::lag({.wc = 2.0, .dc_gain_boost = 40.0}, kTs);
-constexpr auto kPrSlowFar = design::pr({.Kp = 0.1, .Ki = 5.0, .w0 = 1.0, .wc = 0.02}, kTs, kFar);
-constexpr auto kPrSlowHand = design::pr({.Kp = 0.1, .Ki = 5.0, .w0 = 1.0, .wc = 0.02}, kTs);
+constexpr auto kPrSlowFar = design::pr({.Kp = 0.1, .Ki = 5.0, .frequency = 0.16, .bandwidth = 0.02}, kTs, kFar);
+constexpr auto kPrSlowHand = design::pr({.Kp = 0.1, .Ki = 5.0, .frequency = 0.16, .bandwidth = 0.02}, kTs);
 static_assert(kSlowFar.success && kSlowHand.success && kPrSlowFar.success && kPrSlowHand.success);
 
 // Pay for use: no point, the type it had.

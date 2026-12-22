@@ -41,7 +41,7 @@ constexpr auto kPidPoint = pid(StateSpace{.A = Matrix{{-2.0}}, .B = Matrix{{2.0}
 constexpr auto kPidModelPoint = pid(FOPDT{.K = 2.0, .L = 0.01, .tau = 0.1}, 0.001, SIMC{.tau_c = 0.02, .mode = PIDMode::PID}, OperatingPoint{.x = {}, .u = {1.0}, .y = {1.0}});
 
 constexpr auto pr_of(const auto&... opts) {
-    return pr({.Kp = 1.0, .Ki = 50.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, opts...);
+    return pr({.Kp = 1.0, .Ki = 50.0, .frequency = 50.0, .bandwidth = 5.0}, 1e-4, opts...);
 }
 constexpr auto kPrBare = pr_of();
 constexpr auto kPrInput = pr_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});

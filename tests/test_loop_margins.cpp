@@ -745,7 +745,7 @@ TEST_SUITE("Loop margins") {
         const auto  lag = design::detail::fopdt_lag(model);
         const auto  delay = design::InputDelay<3, T>{model.L};
         for (const T kp : {T{1}, T{5}, T{10}, T{200}}) {
-            const auto res = design::pr({.Kp = kp, .Ki = T{100} * kp, .w0 = T{1000}, .wc = T{0}}, kTs);
+            const auto res = design::pr({.Kp = kp, .Ki = T{100} * kp, .frequency = T{160}, .bandwidth = T{0}}, kTs);
             REQUIRE(res.success);
             const auto counted = design::loop_margins(model, res);
             const auto states = design::loop_margins(lag, res, delay);

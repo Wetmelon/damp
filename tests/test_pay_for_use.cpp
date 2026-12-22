@@ -60,7 +60,7 @@ constexpr design::ActuatorRateLimits<1> kRate{.lower = {-50.0}, .upper = {50.0}}
 inline constexpr auto kPidBare = design::pid(design::Parallel{.Kp = 2.0, .Ki = 40.0, .Kd = 0.01}, 0.001);
 inline constexpr auto kPidBox = design::pid(design::Parallel{.Kp = 2.0, .Ki = 40.0, .Kd = 0.01}, 0.001, kBox);
 inline constexpr auto kPidAll = design::pid(design::Parallel{.Kp = 2.0, .Ki = 40.0, .Kd = 0.01}, 0.001, kBox, kRate, design::AntiWindup{.limits = {.lower = -0.5, .upper = 0.5}});
-inline constexpr auto kPrBare = design::pr({.Kp = 1.0, .Ki = 50.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4);
+inline constexpr auto kPrBare = design::pr({.Kp = 1.0, .Ki = 50.0, .frequency = 50.0, .bandwidth = 5.0}, 1e-4);
 inline constexpr auto kLeadLagBare = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3);
 inline constexpr auto kSmcBare = design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01);
 inline constexpr auto kStsmcBare = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, 1e-3);

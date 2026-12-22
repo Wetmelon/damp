@@ -2960,6 +2960,7 @@ DOCS = [  # The user docs written as pages, (title, source, page); the first STA
     ("Examples", "examples/README.md", "examples.html"),
     ("Configuration", "docs/configuration.md", "configuration.html"),
     ("CHANGELOG", "CHANGELOG.md", "changelog.html"),
+    ("Migrating to 0.8", "docs/migrating_0.8.md", "migrating-0.8.html"),
     ("Migrating to 0.7", "docs/migrating_0.7.md", "migrating-0.7.html"),
     ("Migrating to 0.6", "docs/migrating_0.6.md", "migrating-0.6.html"),
     ("Migrating to 0.5", "docs/migrating_0.5.md", "migrating-0.5.html"),

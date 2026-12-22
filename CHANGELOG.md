@@ -55,6 +55,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Changed
 
+- **Breaking:** a `frequency` is in Hz: `design::PRSpec` and `design::RepetitiveSpec` take `.frequency` in Hz where `.w0` was in rad/s, `set_frequency` on their runtimes takes Hz, as a PLL's `frequency()` gives it, and the PR's `.wc` is `.bandwidth` ([migrating_0.8.md](docs/migrating_0.8.md)) (#586).
 - **Breaking:** passing `Ts` to a design means a sample and hold at `Ts`, on every design alike: `LoopShape`, `PolePlacement`, `design::pll`, `design::encoder_tracker`, and `motor::current_loop_pi` compute their gains on the plant sampled that way, so the poles and the phase margin come out as asked at any `Ts`, where they were the continuous plant's.
 - **Breaking:** `design::lead`, `lag`, and `lead_lag` place their sections for the law sampled at `Ts`, with a plant or without one, and set the gain on the plant sampled that way, so the lead's phase peak and the loop's crossover are at `wc` at any `Ts`, where they were the continuous law's. A `wc` at or above the Nyquist frequency is refused with `invalid_parameter` (#578).
 - **Breaking:** `SIMC` and `AMIGO` on an `FOPDT` add the hold's half period, Ts/2, to its dead time. Remove an `InputDelay{0.5 * Ts}` that stood for it.
