@@ -18,6 +18,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "jordan_blocks.hpp"
 #include "nonfinite.hpp"
 
 using namespace damp;
@@ -278,6 +279,23 @@ TEST_SUITE("Generalized Schur form") {
         CHECK(gram_error(f.S, f.S, A, A, f.Z) <= tol);
         CHECK(gram_error(f.S, f.P, A, B, f.Z) <= tol);
         CHECK(gram_error(f.P, f.P, B, B, f.Z) <= tol);
+    }
+
+    TEST_CASE_TEMPLATE("a pencil with several Jordan blocks at one eigenvalue converges (#543)", T, float, double) {
+        std::mt19937 gen(543);
+        for (const double lambda : {0.0, 0.5, -1.0}) {
+            CAPTURE(lambda);
+            for (int trial = 0; trial < 5000; ++trial) {
+                CAPTURE(trial);
+                const Matrix<6, 6>    B = damp::test::diagonally_heavy<6>(gen);
+                const Matrix<6, 6>    A = B * damp::test::repeated_jordan_blocks<6>(gen, 3, lambda);
+                const Matrix<6, 6, T> At = damp::as<T>(A);
+                const Matrix<6, 6, T> Bt = damp::as<T>(B);
+                CHECK(mat::generalized_eigenvalues(At, Bt).success);
+                const auto f = mat::detail::generalized_schur(At, Bt);
+                REQUIRE(f.success);
+            }
+        }
     }
 
     TEST_CASE_TEMPLATE("QZ keeps the form and its right vectors, and the ordering leads with |λ| < 1", T, float, double) {

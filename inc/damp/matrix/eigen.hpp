@@ -42,8 +42,9 @@
  * `compute_eigenvalues` balances A (a permutation that isolates the eigenvalues it exposes, then a
  * diagonal similarity by powers of two), brings it to a safe scale, reduces it to Hessenberg form
  * by Householder reflections, and runs Francis double-shift QR, deflating a subdiagonal entry by
- * the Ahues–Tisseur criterion. `symmetric_eigen` runs cyclic Jacobi rotations, which keep the
- * small eigenvalues of a positive definite matrix accurate relative to their own size.
+ * the Ahues–Tisseur criterion, or, where that stalls, by the roundoff of the reduction.
+ * `symmetric_eigen` runs cyclic Jacobi rotations, which keep the small eigenvalues of a positive
+ * definite matrix accurate relative to their own size.
  *
  * @see "Balancing a Matrix for Calculation of Eigenvalues and Eigenvectors" (Parlett & Reinsch, 1969)
  * @see "Matrix Computations" (Golub & Van Loan, 2013), §7.4–7.5 (Hessenberg reduction, Francis QR) and §8.5 (Jacobi)
@@ -57,7 +58,7 @@
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/core.hpp"
-#include "damp/matrix/decomposition.hpp" // full_qr, is_finite_entry, prescale_exponent
+#include "damp/matrix/decomposition.hpp" // full_qr, is_finite_entry, prescale_exponent, reduction_roundoff
 #include "damp/matrix/matrix_traits.hpp"
 #include "damp/matrix/solve.hpp" // lu_solve
 
@@ -727,6 +728,8 @@ constexpr SchurBlockEigenvalues<T> standardize_schur_block(Matrix<N, N, T>& H, M
  * schur_reduce brings into a range where a product of two cannot overflow; under -ffast-math a
  * local scale factor would not help, since the compiler folds (x·k)(y·k) back into x·y·k².
  *
+ * @param floor A subdiagonal entry at most this is also taken as zero: 0, or reduction_roundoff on
+ *              the second pass of schur_reduce
  * @return true if every eigenvalue deflated within the iteration budget.
  * @see EISPACK `hqr2`; Golub & Van Loan, "Matrix Computations" §7.5
  * @see "A New Deflation Criterion for the QR Algorithm" (Ahues & Tisseur, 1997), LAPACK Working Note 122
@@ -746,11 +749,13 @@ constexpr bool francis_qr(
     damp::array<T, N>& wr,
     damp::array<T, N>& wi,
     size_t             lo = 0,
-    size_t             hi = N - 1
+    size_t             hi = N - 1,
+    T                  floor = T{0}
 ) {
     constexpr T  eps = damp::eps<T>();
     constexpr T  smlnum = damp::numeric_limits<T>::min() * (static_cast<T>(N) / eps);
     constexpr T  quotient_guard = T{8} / damp::numeric_limits<T>::max(); // |x|·guard < |y| ⇒ |x/y| < max/8
+    const T      drop = damp::max(smlnum, floor);
     const size_t max_its = (30 * N) + 30;
     const int    first = static_cast<int>(lo);
 
@@ -775,7 +780,7 @@ constexpr bool francis_qr(
     // Ahues–Tisseur: may H(l, l−1) be taken as zero? Diagonal entries carry −t.
     const auto negligible = [&](int l, int last) {
         const T h = damp::abs(H(l, l - 1));
-        if (h <= smlnum) {
+        if (h <= drop) {
             return true;
         }
         const T hll = H(l, l) + t;
@@ -1055,7 +1060,11 @@ template<typename T, size_t N>
  * order. Without the prescale a block whose entries pass √max (1.8·10¹⁹ in float) returns an
  * infinite imaginary part, and one below √min a complex pair as a real double eigenvalue.
  *
- * @return true if every eigenvalue deflated within the iteration budget.
+ * An iteration that runs out of sweeps starts again from the Hessenberg form, now taking a
+ * subdiagonal entry within the reduction's own roundoff as the zero it stands for: see
+ * reduction_roundoff, which says which matrices need it.
+ *
+ * @return true if every eigenvalue deflated within the iteration budget of either pass.
  * @see LAPACK xGEEV (scaling A into [SMLNUM, BIGNUM] before xGEBAL and xHSEQR)
  */
 template<typename T, size_t N>
@@ -1071,7 +1080,16 @@ template<typename T, size_t N>
         const int sigma = schur_prescale_exponent(H, lo, hi);
         scale_entries(H, -sigma, lo, hi + 1);
         hessenberg_reduce(H, Z);
-        const bool ok = francis_qr(H, Z, wr, wi, lo, hi);
+        const Matrix<N, N, T> H0 = H;
+        const Matrix<N, N, T> Z0 = Z;
+        bool                  ok = francis_qr(H, Z, wr, wi, lo, hi);
+        if (!ok) {
+            H = H0;
+            Z = Z0;
+            const size_t n = hi - lo + 1;
+            const T      norm = detail::scaled_norm2<T>(n * n, [&](size_t k) { return damp::abs(H0(lo + (k / n), lo + (k % n))); });
+            ok = francis_qr(H, Z, wr, wi, lo, hi, reduction_roundoff(norm, n));
+        }
         scale_entries(H, sigma, lo, hi + 1);
         for (size_t i = lo; sigma != 0 && i <= hi; ++i) {
             wr[i] = scale_by_pow2(wr[i], sigma);
@@ -1434,8 +1452,10 @@ constexpr size_t reorder_schur(Matrix<M, M, T>& Tm, Matrix<M, M, T>& Z, Pred in_
  * eigenvalues it exposes, then a diagonal similarity by powers of two), brought to a safe scale,
  * reduced to Hessenberg form, and run through Francis double-shift QR; a 2×2 block deflates at once
  * through the cancellation-free quadratic. A subdiagonal entry deflates by the local Ahues–Tisseur
- * criterion, so no tolerance is taken. The Schur vectors are the real Schur basis Z of the balanced
- * matrix mapped back, x = D·x_b, and normalized to unit columns.
+ * criterion, so no tolerance is taken. Where that runs out of steps, as it can on a matrix with
+ * several Jordan blocks at one eigenvalue, a second pass from the Hessenberg form also deflates an
+ * entry within the roundoff of the reduction, n²·ε‖A‖. The Schur vectors are the real Schur basis Z
+ * of the balanced matrix mapped back, x = D·x_b, and normalized to unit columns.
  */
 template<size_t N, typename T = double>
     requires damp::is_floating_point_v<T> // the real Schur form: real A only

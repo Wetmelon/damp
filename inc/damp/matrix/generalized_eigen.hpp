@@ -53,7 +53,7 @@
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/core.hpp"
-#include "damp/matrix/decomposition.hpp" // full_qr, scale_entries
+#include "damp/matrix/decomposition.hpp" // full_qr, reduction_roundoff, scale_entries
 #include "damp/matrix/solve.hpp"         // lu_solve
 
 namespace damp {
@@ -534,11 +534,11 @@ constexpr void split_real_pair(Matrix<N, N, T>& A, Matrix<N, N, T>& B, Matrix<N,
 }
 
 /**
- * @brief QZ eigenvalues of the leading n×n block (2 ≤ n ≤ N) of the pencil (A, B), overwritten
+ * @brief QZ sweeps on the leading n×n block (2 ≤ n ≤ N) of a Hessenberg–triangular pencil (A, B), overwritten
  *
- * Hessenberg–triangular reduction, then QZ sweeps on the active window. A subdiagonal entry of
- * A deflates when it is at most ε(|a_{k−1,k−1}| + |a_kk|) (ε‖A‖_F when both are zero); a
- * diagonal entry of B at most n·ε·‖B‖_F is an infinite eigenvalue (chase_infinite_eigenvalue).
+ * A subdiagonal entry of A deflates when it is at most ε(|a_{k−1,k−1}| + |a_kk|) (ε‖A‖_F when
+ * both are zero), or at most @p floor; a diagonal entry of B at most n·ε·‖B‖_F is an infinite
+ * eigenvalue (chase_infinite_eigenvalue).
  * A converged 1×1 block gives a_hh/b_hh, a 2×2 block pencil_2x2_eigenvalues. Every tenth sweep
  * on the same eigenvalue is exceptional, and 30n + 30 sweeps in total bound the work. Without
  * @p z only the window is transformed and the eigenvalues are all that is kept. With it, A and B
@@ -549,18 +549,19 @@ constexpr void split_real_pair(Matrix<N, N, T>& A, Matrix<N, N, T>& B, Matrix<N,
  * @param z Right Schur vectors, accumulated onto what it holds, or null
  * @param lambda Eigenvalue at each position, valid where @p finite is set
  * @param finite Whether the eigenvalue at each position is finite
+ * @param floor 0, or reduction_roundoff on the second pass of qz_eigenvalues
  * @return true if every eigenvalue deflated within the budget
  */
 template<size_t N, typename T>
-constexpr bool qz_eigenvalues(
+constexpr bool qz_iterate(
     Matrix<N, N, T>&                  A,
     Matrix<N, N, T>&                  B,
     size_t                            n,
     damp::array<damp::complex<T>, N>& lambda,
     damp::array<bool, N>&             finite,
-    Matrix<N, N, T>*                  z = nullptr
+    Matrix<N, N, T>*                  z,
+    T                                 floor
 ) {
-    hessenberg_triangular(A, B, n, z);
     const T      a_norm = A.norm();
     const T      b_tol = static_cast<T>(n) * eps<T>() * B.norm();
     const size_t max_its = (30 * n) + 30;
@@ -575,7 +576,7 @@ constexpr bool qz_eigenvalues(
             if (local == T{0}) {
                 local = a_norm;
             }
-            if (damp::abs(A(l, l - 1)) <= eps<T>() * local) {
+            if (damp::abs(A(l, l - 1)) <= damp::max(floor, eps<T>() * local)) {
                 A(l, l - 1) = T{0};
                 break;
             }
@@ -619,6 +620,40 @@ constexpr bool qz_eigenvalues(
         }
     }
     return true;
+}
+
+/**
+ * @brief QZ eigenvalues of the leading n×n block (2 ≤ n ≤ N) of the pencil (A, B), overwritten
+ *
+ * Hessenberg–triangular reduction, then qz_iterate, whose parameters these are. As schur_reduce
+ * does, an iteration that runs out of sweeps starts again from the reduced pencil and also takes a
+ * subdiagonal entry of A within the reduction's roundoff as zero (reduction_roundoff): a pencil
+ * with several Jordan blocks at one eigenvalue splits there.
+ *
+ * @return true if every eigenvalue deflated within the budget of either pass
+ */
+template<size_t N, typename T>
+constexpr bool qz_eigenvalues(
+    Matrix<N, N, T>&                  A,
+    Matrix<N, N, T>&                  B,
+    size_t                            n,
+    damp::array<damp::complex<T>, N>& lambda,
+    damp::array<bool, N>&             finite,
+    Matrix<N, N, T>*                  z = nullptr
+) {
+    hessenberg_triangular(A, B, n, z);
+    const Matrix<N, N, T> A_start = A;
+    const Matrix<N, N, T> B_start = B;
+    const Matrix<N, N, T> Z_start = (z != nullptr) ? *z : Matrix<N, N, T>{};
+    if (qz_iterate(A, B, n, lambda, finite, z, T{0})) {
+        return true;
+    }
+    A = A_start;
+    B = B_start;
+    if (z != nullptr) {
+        *z = Z_start;
+    }
+    return qz_iterate(A, B, n, lambda, finite, z, reduction_roundoff(A_start.norm(), n));
 }
 
 /**
@@ -678,10 +713,10 @@ constexpr bool pencil_eigenvalues(
  */
 template<size_t N, typename T>
 struct GeneralizedSchur {
-    Matrix<N, N, T> S{};              ///< QᵀAZ/2^a, its largest entry of order one
-    Matrix<N, N, T> P{};              ///< QᵀBZ/2^b, its largest entry of order one
-    Matrix<N, N, T> Z{};              ///< Right Schur vectors, orthogonal
-    int             exponent{0};      ///< a − b: an eigenvalue of the pencil is 2^(a−b)·sᵢᵢ/pᵢᵢ
+    Matrix<N, N, T> S{};            ///< QᵀAZ/2^a, its largest entry of order one
+    Matrix<N, N, T> P{};            ///< QᵀBZ/2^b, its largest entry of order one
+    Matrix<N, N, T> Z{};            ///< Right Schur vectors, orthogonal
+    int             exponent{0};    ///< a − b: an eigenvalue of the pencil is 2^(a−b)·sᵢᵢ/pᵢᵢ
     bool            success{false}; ///< Every eigenvalue deflated within the budget, from finite input
 };
 
@@ -916,7 +951,8 @@ constexpr size_t order_inside_unit_circle(GeneralizedSchur<N, T>& f) {
  * @par Algorithm
  * Hessenberg–triangular reduction by reflections and rotations, then the implicit double-shift QZ
  * iteration; each infinite eigenvalue is chased to the bottom of the active block and deflated
- * there.
+ * there. An iteration that runs out of steps starts again and also deflates an entry within the
+ * roundoff of the reduction, as `mat::compute_eigenvalues` does.
  */
 template<size_t N, typename T = double>
     requires damp::is_floating_point_v<T> // the real QZ: real A and B only
