@@ -263,7 +263,8 @@ struct SeriesSet {
  *
  * @par About an operating point
  * The filter runs on the law's command less the point's u, so at the point the plant gets that u whatever
- * the filter's gain at DC is. The limits are absolute.
+ * the filter's gain at DC is. The limits are absolute. That deviation is the law's command less u_op, as no law gives its own:
+ * without fast-math it is right to half an ulp of u_op, times the filter's gain.
  *
  * `set_operating_point(op)` moves the law as its own `set_operating_point` does, and the filter keeps its
  * memory of the command less the point's u. A PID with its proportional part on r − y leaves that difference
