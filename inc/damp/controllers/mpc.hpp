@@ -438,7 +438,8 @@ namespace design {
  * - `invalid_parameter`: an `ActuatorLimits`, `ActuatorRateLimits`, `OutputLimits`, `StateLimits`,
  *   `CoupledLimits`, or `DisturbanceLimits` that is not a box (an end that is not finite, or a lower
  *   end above its upper one). A matrix of a `CoupledLimits` with an entry that is not finite, or a row
- *   of it that is 0 in all three. A limit that leaves an input of an `IntegerInputs` no integer, or a rate limit there
+ *   of it that is 0 in all three. A hard row of a `CoupledLimits` on the inputs alone that no input inside
+ *   the `ActuatorLimits` meets. A limit that leaves an input of an `IntegerInputs` no integer, or a rate limit there
  *   that allows less than a step a tick. A `HoldSteps` with a hold of 0, or whose holds are not `NP`
  *   together. `QPIterations{0}`. An `InvariantSet::target_margin` outside `(0, 1)`. With a `TerminalCost`, an
  *   input with no `Ru` whose first move reaches no output within `NP` steps. A pole of

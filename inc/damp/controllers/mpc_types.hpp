@@ -271,9 +271,10 @@ struct OutputLimits {
  * no point.
  *
  * An `InvariantSet` beside it does not compile, since the set's rows do not cover these. The design refuses
- * an end that is not finite, a lower end above its upper one, a matrix with an entry that is not finite, and
- * a row of zeros with `DesignStatus::invalid_parameter`, and a negative or non-finite softness with
- * `DesignStatus::bad_weights`.
+ * an end that is not finite, a lower end above its upper one, a matrix with an entry that is not finite, a
+ * row of zeros, and a hard row of inputs alone that no input inside the `ActuatorLimits` meets, such as
+ * `u₀ + u₁ ≥ 5` with each input within ±1, with `DesignStatus::invalid_parameter`, and a negative or
+ * non-finite softness with `DesignStatus::bad_weights`. `set_limits()` refuses the same limits.
  *
  * @note Compare with MATLAB®'s `setconstraint(mpcobj, E, F, G, V)`, whose rows are soft by default
  *       (`V = 1`). A lower and an upper end are two of its rows.
@@ -1076,6 +1077,73 @@ template<MpcShape L, typename T, size_t NXL, size_t NY>
     return out;
 }
 
+/** @brief How high a row of a coupled limit on the inputs reaches inside their box (coupled_reach). */
+template<typename T>
+struct CoupledReach {
+    T    value{0};    ///< The highest Σ eⱼ·uⱼ inside the box
+    T    terms{0};    ///< Σ |eⱼ·uⱼ| there, what the rounding of the sum is relative to
+    bool open{false}; ///< No bound: an input the row reads is unbounded on the side that raises it, or a term reaches max()/4
+};
+
+/** @brief How high row @p g of @p E, times @p sign (1, or −1 for how low), reaches inside the box @p u: each input at the end its entry's sign picks. */
+template<size_t NCL, size_t NU, typename T>
+[[nodiscard]] constexpr CoupledReach<T> coupled_reach(const Matrix<NCL, NU, T>& E, size_t g, T sign, const Bounds<NU, T>& u) {
+    constexpr T     unbounded = damp::numeric_limits<T>::max() / T{4};
+    CoupledReach<T> out{};
+    for (size_t j = 0; j < NU; ++j) {
+        const T e = sign * E(g, j);
+        if (e == T{0}) {
+            continue;
+        }
+        const T end = (e > T{0}) ? u.upper(j) : u.lower(j);
+        const T size = damp::abs(e);
+        out.open = out.open || damp::abs(end) >= unbounded || (size > T{1} && damp::abs(end) >= unbounded / size) || out.terms >= unbounded; // as move_bound's
+        if (!out.open) {
+            out.value += e * end;
+            out.terms += damp::abs(e * end);
+        }
+    }
+    return out;
+}
+
+/**
+ * @brief Whether some input inside the box on u of @p lim meets each hard end of each row of @p c (an
+ *        MPCCoupling) that reads the inputs alone, @p lim as the QP reads it (less the point about one:
+ *        mpc_limits_about)
+ *
+ * Over the box lo ≤ u ≤ hi a row e·u reaches up to Σ eⱼ·(hiⱼ where eⱼ > 0, else loⱼ), and down to the
+ * same sum with the ends swapped: the test is exact, and costs NU products an end. An end is met to
+ * (NU + 1)·ε of the terms, the rounding of the sum. A row that reads a move or an output can be met
+ * through what the box does not bound, and a soft end gives, so neither is tested. design::mpc refuses
+ * a row that fails with invalid_parameter, and set_limits with false: no command could meet it, so every
+ * tick's QP would be infeasible.
+ */
+template<MpcShape L, typename Coupling, typename T>
+    requires(L.ncl > 0)
+[[nodiscard]] constexpr bool coupled_rows_meetable(const Coupling& c, const design::MPCLimits<L, T>& lim) {
+    constexpr T unbounded = damp::numeric_limits<T>::max() / T{4};
+    constexpr T rounding = static_cast<T>(L.nu + 1) * eps<T>();
+    for (size_t g = 0; g < L.ncl; ++g) {
+        bool inputs_alone = true;
+        for (size_t j = 0; j < L.nu; ++j) {
+            inputs_alone = inputs_alone && c.Edu(g, j) == T{0};
+        }
+        for (size_t k = 0; k < c.Ey.cols(); ++k) {
+            inputs_alone = inputs_alone && c.Ey(g, k) == T{0};
+        }
+        const T    lower = lim.coupled.lower(g);
+        const T    upper = lim.coupled.upper(g);
+        const auto high = coupled_reach(c.Eu, g, T{1}, lim.actuator);
+        const auto low = coupled_reach(c.Eu, g, T{-1}, lim.actuator); // less how low it reaches
+        const bool lower_met = c.softness.lower(g) != T{0} || lower <= -unbounded || high.open || high.value >= lower - (rounding * (high.terms + damp::abs(lower)));
+        const bool upper_met = c.softness.upper(g) != T{0} || upper >= unbounded || low.open || -low.value <= upper + (rounding * (low.terms + damp::abs(upper)));
+        if (inputs_alone && !(lower_met && upper_met)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace detail
 
 namespace design {
@@ -1083,6 +1151,7 @@ namespace design {
 /** @brief The QP's box rows and the limits' sizes under the designs' own detail: design::mpc writes the rows as the runtime's set_limits does. */
 namespace detail {
 
+using ::damp::detail::coupled_rows_meetable;
 using ::damp::detail::mpc_box_bounds;
 using ::damp::detail::mpc_limits_about;
 using ::damp::detail::mpc_limits_shape;

@@ -555,9 +555,9 @@ TEST_SUITE("MPC with coupled limits") {
         );
         REQUIRE(res.success);
         const auto ex = design::explicit_mpc<32, 12>(res, design::ExplicitRange{
-                                                               .state = Bounds{.lower = ColVec{-1.5, -1.5}, .upper = ColVec{1.5, 1.5}},
-                                                               .input = Bounds{.lower = ColVec{-0.8, -0.8}, .upper = ColVec{0.8, 0.8}},
-                                                           });
+                                                              .state = Bounds{.lower = ColVec{-1.5, -1.5}, .upper = ColVec{1.5, 1.5}},
+                                                              .input = Bounds{.lower = ColVec{-0.8, -0.8}, .upper = ColVec{0.8, 0.8}},
+                                                          });
         CAPTURE(static_cast<int>(ex.status));
         REQUIRE(ex.success);
         MPC    online{res};
@@ -637,5 +637,54 @@ TEST_SUITE("MPC with coupled limits") {
         const auto           cost = design::MPCCost{.Qy = diag(1.0, 0.0)};
         CHECK(design::mpc<6, 2>(through, cost, design::CoupledLimits{.Ey = Matrix{{1.0, 0.0}}, .upper = {1.0}}).status == DesignStatus::ok);
         CHECK(design::mpc<6, 2>(through, cost, design::CoupledLimits{.Ey = Matrix{{0.0, 1.0}}, .upper = {1.0}}).status == DesignStatus::bad_weights);
+    }
+
+    TEST_CASE_TEMPLATE("a hard row of inputs alone that no input inside their limits meets is refused, by the design and by set_limits", T, double, float) {
+        using design::DesignStatus;
+        constexpr design::OperatingPoint point{.x = {0.0, 0.0}, .u = {0.25, 0.5}, .y = {0.0, 0.0}};
+        constexpr double                 wide = damp::numeric_limits<double>::max();
+
+        const auto plant = damp::as<T>(kPlant);
+        const auto status = [&](const auto& box, const auto& limits) { return design::mpc<6, 2>(plant, kCost, box, limits, design::TrackedOutputs{}).status; };
+        const auto about = [&](const auto& limits) { return design::mpc<6, 2>(plant, kCost, kBox, limits, design::TrackedOutputs{}, point); };
+        const auto sum_above = [](double lower) { return design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}}, .lower = {lower}}; };
+
+        // u₀ + u₁ ≥ 5 with each input within ±1 (#717): every tick's QP would be infeasible
+        CHECK(status(kBox, sum_above(5.0)) == DesignStatus::invalid_parameter);
+        CHECK(status(kBox, design::CoupledLimits{.Eu = Matrix{{0.5, -1.0}}, .upper = {-1.75}}) == DesignStatus::invalid_parameter);
+        CHECK(status(kBox, design::CoupledLimits{.Eu = Matrix{{0.5, -1.0}}, .upper = {-1.5}}) == DesignStatus::ok); // met at the corner (−1, 1) alone
+        CHECK(status(kBox, design::CoupledLimits{.Eu = Matrix{{0.1, 0.7}}, .lower = {0.8}}) == DesignStatus::ok);   // to the rounding of the sum, 0.7999999999999999 in double
+
+        // what the box does not settle: a soft end, a row with an output, and an input with no limit on the side the row needs
+        const design::Softness<1> hard{.lower = ColVec{0.0}, .upper = ColVec{0.0}};
+        CHECK(status(kBox, design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}}, .lower = {5.0}, .softness = {.lower = {1.0}, .upper = {1.0}}}) == DesignStatus::ok);
+        CHECK(status(kBox, design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}}, .Ey = Matrix{{1.0, 0.0}}, .lower = {5.0}, .softness = hard}) == DesignStatus::ok);
+        CHECK(status(design::ActuatorLimits{.lower = {-1.0, -1.0}, .upper = {1.0, wide}}, sum_above(5.0)) == DesignStatus::ok);
+        CHECK(status(design::ActuatorLimits{.lower = {-1.0, -wide}, .upper = {1.0, 1.0}}, sum_above(5.0)) == DesignStatus::invalid_parameter);
+
+        // about a point the limits are absolute, and the QP's less the point: met at u = (1, 1) alone
+        CHECK(about(sum_above(2.0)).status == DesignStatus::ok);
+        CHECK(about(sum_above(2.5)).status == DesignStatus::invalid_parameter);
+
+        // set_limits refuses the same, a lowered box or a raised end, and keeps the limits in force
+        const auto res = design::mpc<6, 2>(plant, kCost, kBox, sum_above(1.0), design::TrackedOutputs{});
+        const auto at_point = about(sum_above(1.0));
+        REQUIRE(res.success);
+        REQUIRE(at_point.success);
+        const auto refuses = [](auto law) {
+            auto lim = law.limits();
+            lim.coupled.lower(0) = T{5};
+            CHECK(!law.set_limits(lim));
+            lim.coupled.lower(0) = T{1};
+            lim.actuator.upper = ColVec{static_cast<T>(0.25), static_cast<T>(0.5)};
+            CHECK(!law.set_limits(lim));
+            CHECK(law.limits().actuator.upper == ColVec{T{1}, T{1}});
+            CHECK(law.limits().coupled.lower(0) == T{1});
+            lim.actuator.upper = ColVec{T{0.5}, T{0.5}};
+            CHECK(law.set_limits(lim)); // met at u = (0.5, 0.5) alone
+            CHECK(law.limits().actuator.upper == ColVec{T{0.5}, T{0.5}});
+        };
+        refuses(MPC{res});
+        refuses(MPC{at_point});
     }
 }

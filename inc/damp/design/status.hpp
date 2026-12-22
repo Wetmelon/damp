@@ -68,7 +68,8 @@ enum class [[nodiscard]] DesignStatus : uint8_t {
     invalid_sample_time,
     /**
      * @brief A scalar design input outside its domain: a cutoff outside (0, Nyquist), a
-     *        non-positive gain, time constant, damping, or bandwidth; a limit that is not a box.
+     *        non-positive gain, time constant, damping, or bandwidth; a limit that is not a box, or one no
+     *        command can meet.
      */
     invalid_parameter,
     /**
