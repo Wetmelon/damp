@@ -1300,6 +1300,17 @@ template<Reciprocals Recips, size_t N, size_t M, typename T>
     return X_called.has_value() && agree(*X_called, X_stored);
 }
 
+/** @brief A tick's solve: the factor with its pivots' reciprocals, then the sweeps on them, in one constant expression or at run time. */
+template<size_t N, size_t M, typename T>
+constexpr damp::optional<Matrix<N, M, T>> solved_by_reciprocals(const Matrix<N, N, T>& A, const Matrix<N, M, T>& B) {
+    Matrix<N, N, T>                  L{};
+    damp::array<scalar_type_t<T>, N> inv{};
+    if (!cholesky_lower<Reciprocals::kept>(A, L, inv)) {
+        return damp::nullopt;
+    }
+    return cholesky_swept<Reciprocals::kept>(L, inv, B);
+}
+
 template<size_t N, typename T>
 void check_positive_definite() {
     CAPTURE(N);
@@ -1311,11 +1322,11 @@ void check_positive_definite() {
     // The storage form under constant evaluation, against the operator() form at run time.
     constexpr auto L_constant = cholesky(positive_definite<N, T>());
     constexpr auto X_constant = cholesky_solve(positive_definite<N, T>(), right_side<N, 4, T>());
-    constexpr auto Xr_constant = mat::detail::cholesky_solve_by_reciprocals(positive_definite<N, T>(), right_side<N, 1, T>());
+    constexpr auto Xr_constant = solved_by_reciprocals(positive_definite<N, T>(), right_side<N, 1, T>());
     static_assert(L_constant.has_value() && X_constant.has_value() && Xr_constant.has_value());
     const auto L_run = cholesky(A);
     const auto X_run = cholesky_solve(A, handed_over(right_side<N, 4, T>()));
-    const auto Xr_run = mat::detail::cholesky_solve_by_reciprocals(A, handed_over(right_side<N, 1, T>()));
+    const auto Xr_run = solved_by_reciprocals(A, handed_over(right_side<N, 1, T>()));
     REQUIRE(L_run.has_value());
     REQUIRE(X_run.has_value());
     REQUIRE(Xr_run.has_value());

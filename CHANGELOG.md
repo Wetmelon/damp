@@ -67,6 +67,8 @@ and [known limitations](docs/known_limitations.md)).
 - `KalmanFilter::predict(u, Phi)` takes the transition of each period, dense or on a `PatternMatrix`, with an optional noise and input matrix of the period, so a linear model whose A changes at run time no longer needs an `ExtendedKalmanFilter` (#526).
 - `KalmanFilter`, `ExtendedKalmanFilter`, and `UnscentedKalmanFilter` take `reset(x0)`, a restart from an estimate with the P₀ of the filter's start (#589).
 - `KalmanFilter` and `FixedGainObserver` take a gate in `step(y, u, {.max_nis = 9.21F})`, and report their `sample_time()` (#590).
+- `ErrorStateKalmanFilter`, `ESKFOrientationFilter`, and every update of `InsNavigator` report `nis()` and `log_likelihood()` and take an `InnovationGate{.max_nis}` that rejects an outlier, and the two that form the innovation themselves give it as `innovation()` (#540).
+- `ExtendedKalmanFilter::step` and `UnscentedKalmanFilter::step` take an `InnovationGate` as their last argument (#540).
 
 ### Changed
 
@@ -100,6 +102,7 @@ and [known limitations](docs/known_limitations.md)).
 - An MHE with active limits ticks in about a third of the time, a window of 10 with 6 active-set steps on the host, and an MPC with active limits a little faster: the active set holds the directions of the active limits alone (#500).
 - `design::solve_miqp` takes about half the time with 12 integers: it factors H once, and starts each relaxation from the active set of the one it was split from (#455, #486).
 - `sim::FixedStepSolver` with `DP45` or `RK23` reuses each step's last stage, so a step costs one evaluation of f less and gives the same states (#541).
+- With a magnetometer, `ESKFOrientationFilter::last_status()` covers both sensors: it is `refused` or `rejected` when either reading was, where it gave the magnetometer's alone (#540).
 
 ### Fixed
 

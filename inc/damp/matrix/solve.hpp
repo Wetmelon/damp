@@ -244,7 +244,17 @@ constexpr void cholesky_swept_stored(const Matrix<N, N, T>& L, const damp::array
     }
 }
 
-/** @brief X with L Lᴴ X = B: L Y = B swept into X, then Lᴴ X = Y in place, reading L(j, i) for Lᴴ(i, j), built in its optional. */
+/**
+ * @brief X with L Lᴴ X = B: L Y = B swept into X, then Lᴴ X = Y in place, reading L(j, i) for Lᴴ(i, j), built in its optional
+ *
+ * A tick keeps the pivots' reciprocals, taken once with the factor, and the sweeps multiply by them
+ * instead of dividing twice per entry of X: N(N+1)/2 divisions in all, those of the factor itself,
+ * against N(N−1)/2 + 2·N·M, 6 against 93 for a Kalman gain of 15 states on 3 readings. The
+ * reciprocal rounds once more than a division, and a solve on the result compounds it: on a design
+ * (an MPC's closed form against its QP), it took the gap between two computations of one law from
+ * 10 to 164 ulps, past the Hessian's condition. A tick that solves once for a gain it applies
+ * (detail::joseph_gain) does not compound it, and trades each of those divisions for a multiply.
+ */
 template<Reciprocals Recips, size_t N, size_t M, typename T, typename R>
 [[nodiscard]] constexpr damp::optional<Matrix<N, M, T>> cholesky_swept(const Matrix<N, N, T>& L, const damp::array<R, N>& inv, const Matrix<N, M, T>& B) {
     damp::optional<Matrix<N, M, T>> out{damp::in_place, unfilled};
@@ -280,27 +290,6 @@ template<Reciprocals Recips, size_t N, size_t M, typename T, typename R>
         }
     }
     return out;
-}
-
-/**
- * @brief cholesky_solve() for a tick: the sweeps multiply by the pivots' reciprocals, taken once
- *        with the factor, instead of dividing twice per entry of X
- *
- * N(N+1)/2 divisions in all, those of the factor itself, against N(N−1)/2 + 2·N·M: 6 against 93
- * for a Kalman gain of 15 states on 3 readings. The reciprocal rounds once more than a division,
- * and a solve on the result compounds it: on a design (an MPC's closed form against its QP), it
- * took the gap between two computations of one law from 10 to 164 ulps, past the Hessian's
- * condition. A tick that solves once for a gain it applies (detail::joseph_update) does not
- * compound it, and trades each of those divisions for a multiply.
- */
-template<size_t N, size_t M, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<N, M, T>> cholesky_solve_by_reciprocals(const Matrix<N, N, T>& A, const Matrix<N, M, T>& B) {
-    Matrix<N, N, T>                  L{unfilled}; // its strict upper triangle is neither written nor read
-    damp::array<scalar_type_t<T>, N> inv{};
-    if (!cholesky_lower<Reciprocals::kept>(A, L, inv)) {
-        return damp::nullopt;
-    }
-    return cholesky_swept<Reciprocals::kept>(L, inv, B);
 }
 
 } // namespace detail
@@ -373,7 +362,7 @@ constexpr damp::optional<Matrix<N, M, T>> cholesky_solve(const Matrix<N, N, T>& 
     // L Y = B is swept into the result, then Lᴴ X = Y in place, reading L(j, i) for Lᴴ(i, j): one
     // N × M array, built in its optional, and no copy of L. Every pivot cholesky() accepts is
     // positive and finite, so neither sweep tests it again. Each entry is divided by its pivot; a
-    // tick's gain multiplies by the pivots' reciprocals instead (detail::cholesky_solve_by_reciprocals(),
+    // tick's gain multiplies by the pivots' reciprocals instead (detail::cholesky_swept(),
     // which says what that costs a design).
     Matrix<N, N, T>                  L{detail::unfilled}; // its strict upper triangle is neither written nor read
     damp::array<scalar_type_t<T>, N> inv{};
