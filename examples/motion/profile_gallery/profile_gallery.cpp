@@ -98,15 +98,8 @@ constexpr Jet<4, double> cycle(double turn) {
 }
 
 // The same cycle as a table for the firmware: 41 waypoints, joined by a periodic spline
-constexpr auto kCam = [] {
-    damp::array<double, 41> turns{};
-    damp::array<double, 41> lift{};
-    for (size_t i = 0; i < 41; ++i) {
-        turns[i] = static_cast<double>(i) / 40.0;
-        lift[i] = (i == 40) ? 0.0 : cycle(turns[i])[0];
-    }
-    return design::cam_profile(design::periodic_quintic_spline(turns, lift));
-}();
+constexpr auto kLift = design::sample_rise_law<41>([](double u, double h) { return cycloidal_rise(u, h); }, {0.4, 0.1, 0.4, 0.1});
+constexpr auto kCam = design::cam_profile(design::periodic_quintic_spline(kLift.leader, kLift.follower));
 static_assert(kCam);
 
 bool all_ok = true;
@@ -143,12 +136,12 @@ int main() {
         sample("modified_trapezoid_rise", -0.1, 1.1, [](double u) { return modified_trapezoid_rise(u); }),
     };
 
-    // The follower's tick, its leader at one turn a second: two turns, so the cycle's seam shows. A tick has no jerk: the table does
+    // The follower's tick, its leader at one turn a second: two turns, so the cycle's seam shows
     const CamFollower        follower{kCam};
     const std::vector<Curve> cams{
         sample("CamFollower", 0.0, 2.0, [&follower](double turn) {
         const auto s = follower.follow(turn, 1.0);
-        return Jet<4, double>{{s.position, s.velocity, s.acceleration, follower.profile().eval(turn).jerk()}};
+        return Jet<4, double>{{s.position, s.velocity, s.acceleration, s.jerk}};
     }),
         sample("cycloidal_rise, up and back", 0.0, 2.0, [](double turn) { return cycle(damp::wrap(turn, 0.0, 1.0)); }),
     };
@@ -162,8 +155,8 @@ int main() {
 
     // The moves: their limits, their ends, and what steps
     for (const Curve& c : moves) {
-        check(c.d[0].front() == 0.0 && damp::abs(c.d[0].back() - 1.0) < 1e-12, c.name + ": from 0 to 1 m");
-        check(damp::abs(c.d[1].back()) < 1e-12 && c.d[2].back() == 0.0, c.name + ": at rest after the move"); // a polynomial keeps a rounding of its end velocity
+        check(c.d[0].front() == 0.0 && c.d[0].back() == 1.0, c.name + ": from 0 to 1 m");
+        check(c.d[1].back() == 0.0 && c.d[2].back() == 0.0, c.name + ": at rest after the move");
     }
     for (const Curve& c : {moves[0], moves[1]}) {
         check(c.peak(1) <= 1.0 + 1e-12 && c.peak(2) <= 4.0 + 1e-12, c.name + ": within its velocity and acceleration limits");

@@ -64,9 +64,8 @@ int main() {
         }
         if (on_line) {
             const auto   point = kBar.forward({static_cast<double>(motors[0].position), static_cast<double>(motors[1].position)});
-            const double along = ((point.values[0] - kFrom[0]) * (kTo[0] - kFrom[0]) + (point.values[1] - kFrom[1]) * (kTo[1] - kFrom[1])) / kLine.length();
-            const auto   on = kLine(along);
-            off_line = damp::max(off_line, point ? damp::hypot(point.values[0] - on[0], point.values[1] - on[1]) : 1.0);
+            const double along = dot(point.values - kFrom, kTo - kFrom) / kLine.length();
+            off_line = damp::max(off_line, point ? (point.values - kLine(along)).norm() : 1.0);
             tool = point.values;
             ++drawing;
             at_limit += (damp::max(share(motors[0]), share(motors[1])) > 0.95) ? 1U : 0U;
@@ -86,7 +85,7 @@ int main() {
     check(arrival[0] == arrival[1], "together, they arrive on the same tick");
     check(step_error < 1e-5, "each position moves by its velocity, with no jump between the moves");
     check(off_line < 20e-6, "the tool stays within 20 um of the line");
-    check(damp::hypot(tool[0] - kTo[0], tool[1] - kTo[1]) < 5e-6, "the tool stops at the line's end");
+    check((tool - kTo).norm() < 5e-6, "the tool stops at the line's end");
     check(busy > 0.95, "a motor is at a limit nearly all along the line, as the least time needs");
 
     using namespace plotlypp;
@@ -99,12 +98,7 @@ int main() {
         line(velocity[j], name, j, false);
         line(acceleration[j], name, j, true);
     }
-    fig.setLayout(Layout()
-                      .title([](auto& text) { text.text("Five-bar: to the line together, then along it in the least time"); })
-                      .xaxis(Layout::Xaxis().showticklabels(false).anchor("y"))
-                      .yaxis(Layout::Yaxis().title([](auto& text) { text.text("velocity (rad/s)"); }).domain({0.53, 1.0}))
-                      .xaxis(2, Layout::Xaxis().matches("x").title([](auto& text) { text.text("Time (s)"); }).anchor("y2"))
-                      .yaxis(2, Layout::Yaxis().title([](auto& text) { text.text("acceleration (rad/s²)"); }).domain({0.0, 0.47})));
+    fig.setLayout(Layout().title([](auto& text) { text.text("Five-bar: to the line together, then along it in the least time"); }).xaxis(Layout::Xaxis().showticklabels(false).anchor("y")).yaxis(Layout::Yaxis().title([](auto& text) { text.text("velocity (rad/s)"); }).domain({0.53, 1.0})).xaxis(2, Layout::Xaxis().matches("x").title([](auto& text) { text.text("Time (s)"); }).anchor("y2")).yaxis(2, Layout::Yaxis().title([](auto& text) { text.text("acceleration (rad/s²)"); }).domain({0.0, 0.47})));
     plot::write_html(fig, "plots/motion/coordinated_joints.html");
     return ok ? 0 : 1;
 }

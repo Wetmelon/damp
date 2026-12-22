@@ -19,6 +19,7 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/segment.hpp"
+#include "damp/estimation/detail/estimate.hpp" // formed
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
@@ -45,6 +46,8 @@ struct [[nodiscard]] SplineResult {
     damp::array<T, NPts>                                  knots{};                             ///< When it passes each waypoint, as given
     damp::array<damp::array<T, kCoefficients>, kSegments> coeffs{};                            ///< Each segment's coefficients, by ascending power of t − knots[k]
     T                                                     duration{T{0}};                      ///< From the first knot to the last [s]
+    T                                                     end_position{T{0}};                  ///< The last waypoint [LU]
+    T                                                     end_velocity{T{0}};                  ///< Velocity there [LU/s]
     bool                                                  success{false};                      ///< status == DesignStatus::ok
     DesignStatus                                          status{DesignStatus::not_converged}; ///< ok, or why the design failed
 
@@ -60,8 +63,8 @@ struct [[nodiscard]] SplineResult {
     /**
      * @brief Returns the position and its derivatives at time t, on the clock of the knots.
      *
-     * Outside the move (before the first knot, or from the last on) the state is held at the boundary
-     * position and velocity; acceleration and higher derivatives are zero. A failed design holds
+     * Outside the move (before the first knot, or from the last on) the position and the velocity are the ones
+     * that end was asked for, exactly, and the acceleration and higher derivatives are zero. A failed design holds
      * its first waypoint. The segment is found by binary search over the knots, at
      * most ⌈log₂ kSegments⌉ halvings.
      *
@@ -74,10 +77,9 @@ struct [[nodiscard]] SplineResult {
             held[0] = coeffs[0][0];
             return held;
         }
-        const bool   outside = (t < start_time()) || (t >= end_time());
         const T      tc = damp::clamp(t, knots[0], knots[kSegments]);
         const size_t k = detail::segment_at<kSegments>(kSegments, tc, [this](size_t j) { return knots[j]; });
-        return detail::held_outside(detail::polynomial_jet<NOut>(coeffs[k], tc - knots[k]), outside);
+        return detail::held_outside(detail::polynomial_jet<NOut>(coeffs[k], tc - knots[k]), t < start_time(), t >= end_time(), end_position, end_velocity);
     }
 
     /** @brief Returns the position, velocity, acceleration, and jerk at time t. */
@@ -97,6 +99,7 @@ template<size_t NPts, size_t Order, typename T>
 [[nodiscard]] constexpr SplineResult<NPts, Order, T> failed_spline(T p0, DesignStatus status) {
     SplineResult<NPts, Order, T> sp{};
     sp.coeffs[0][0] = p0;
+    sp.end_position = p0;
     detail::set_status(sp, status);
     return sp;
 }
@@ -200,8 +203,10 @@ struct SplineSystem {
         const damp::array<T, NPts>& knots, const damp::array<T, NPts>& points, const Ends& first, const Ends& last
     ) {
         damp::array<T, kSegments> h{};
+        damp::array<T, kSegments> rise{}; // fenced, or fast-math spreads two far waypoints over the system, which loses their difference
         for (size_t k = 0; k < kSegments; ++k) {
             h[k] = knots[k + 1] - knots[k];
+            rise[k] = formed(points[k + 1] - points[k]);
         }
         const T    after_last = kPeriodic ? h[0] : h[kSegments - 1]; // the time the last knot's unknowns are in
         const auto clamp_end = [](Row& r, size_t m, T value, T unit) {
@@ -218,7 +223,7 @@ struct SplineSystem {
             }
         }
         for (size_t k = 0; k < kSegments; ++k) {
-            add_segment(h[k], points[k + 1] - points[k], (k + 1 < kSegments) ? h[k + 1] : after_last);
+            add_segment(h[k], rise[k], (k + 1 < kSegments) ? h[k + 1] : after_last);
             if (!eliminate(k)) {
                 return failed_spline<NPts, Order, T>(points[0], DesignStatus::singular);
             }
@@ -267,8 +272,8 @@ struct SplineSystem {
             x = own;
 
             auto& c = sp.coeffs[k];
-            T     top = points[k + 1] - points[k]; // the last coefficient: what the others leave of the rise
-            T     per{1};                          // h⁻ʲ
+            T     top = rise[k]; // the last coefficient: what the others leave of the rise
+            T     per{1};        // h⁻ʲ
             c[0] = points[k];
             for (size_t j = 1; j <= Order; ++j) {
                 const T in_u = (j < Order) ? x[(j < Order) ? j - 1 : 0] : top;
@@ -280,6 +285,13 @@ struct SplineSystem {
                 }
             }
         }
+        if constexpr (!kPeriodic) { // the start as given, and not through the scaled time and back
+            for (size_t m = 0; m < first.size(); ++m) {
+                sp.coeffs[0][m + 1] = first[m] / factorial<T>(m + 1);
+            }
+        }
+        sp.end_position = points[kSegments];
+        sp.end_velocity = kPeriodic ? sp.coeffs[0][1] : last[0];
         set_status(sp, DesignStatus::ok);
         return sp;
     }

@@ -265,6 +265,65 @@ TEST_SUITE("cam") {
         CHECK(samples.follower[8] == doctest::Approx(1.0));
     }
 
+    TEST_CASE_TEMPLATE("a whole cam cycle in one call: up, a dwell, back, and a dwell", T, float, double) {
+        const auto law = [](T u, T h) { return cycloidal_rise(u, h); };
+        const T    h = T(20);
+
+        const auto lift = design::sample_rise_law<73>(law, {T(150), T(30), T(120), T(60)}, h); // degrees, a waypoint every 5
+        const auto follower = [&](size_t i) { return lift.follower[i]; };
+        for (size_t i = 0; i < 73; ++i) {
+            CAPTURE(i);
+            CHECK(damp::abs(lift.leader[i] - static_cast<T>(5 * i)) <= T(360) * T(4) * eps<T>());
+            const T back = static_cast<T>(5 * i) - T(180);
+            const T want = (i <= 36) ? law(static_cast<T>(5 * i) / T(150), h).position() : h - law(back / T(120), h).position();
+            CHECK(damp::abs(follower(i) - want) <= T(64) * eps<T>() * h);
+        }
+        CHECK(follower(0) == T(0));
+        CHECK(follower(33) == h); // on the dwell
+        CHECK(follower(66) == T(0));
+        CHECK(follower(72) == T(0));
+
+        const auto cam = design::cam_profile(design::periodic_quintic_spline(lift.leader, lift.follower));
+        REQUIRE(cam.success);
+        CHECK(damp::abs(cam.eval(T(75)).position() - (T(0.5) * h)) < T(1e-3) * h);
+        CHECK(damp::abs(cam.eval(T(165)).position() - h) < T(1e-3) * h);
+
+        // Without dwells, and what is no cycle
+        const auto swing = design::sample_rise_law<9>(law, {T(1), T(0), T(1), T(0)});
+        CHECK(swing.follower[4] == T(1));
+        CHECK(swing.follower[8] == T(0));
+        for (const T bad : {T(0), T(-1), damp::test::runtime_nan<T>()}) {
+            CHECK_FALSE(design::periodic_cubic_spline(design::sample_rise_law<9>(law, {bad, T(1), T(1), T(1)}).leader, swing.follower).success);
+            CHECK_FALSE(design::periodic_cubic_spline(design::sample_rise_law<9>(law, {T(1), T(1), bad, T(1)}).leader, swing.follower).success);
+        }
+        CHECK_FALSE(design::periodic_cubic_spline(design::sample_rise_law<9>(law, {T(1), T(-1), T(1), T(1)}).leader, swing.follower).success);
+    }
+
+    TEST_CASE("the follower's jerk is its acceleration's rate, short of the leader's own jerk") {
+        const damp::array<double, 5> m{0.0, 0.25, 0.5, 0.75, 1.0};
+        const damp::array<double, 5> s{0.0, 0.5, 1.0, 0.5, 0.0};
+        CamFollower<5, 5, double>    f(design::cam_profile(design::periodic_quintic_spline(m, s)));
+        REQUIRE(f.valid());
+        REQUIRE(f.set_leader_map(-0.7, 0.2));
+        REQUIRE(f.set_follower_map(3.0, 0.5));
+
+        // A leader of constant jerk: position, velocity, and acceleration at time t
+        const auto check = [&f](double speed, double acceleration, double jerk) {
+            const auto at = [&](double t) {
+                return f.follow(0.37 + (speed * t) + (acceleration * t * t / 2.0) + (jerk * t * t * t / 6.0), speed + (acceleration * t) + (jerk * t * t / 2.0), acceleration + (jerk * t));
+            };
+            const double dt = 1e-5;
+            const double rate = (at(dt).acceleration - at(-dt).acceleration) / (2.0 * dt);
+            const double left_out = 3.0 * f.profile().eval((-0.7 * 0.37) + 0.2).velocity() * -0.7 * jerk; // k·f'·α·(the leader's jerk)
+            CHECK(std::abs(at(0.0).jerk) > 1.0);
+            CHECK(at(0.0).jerk + left_out == doctest::Approx(rate).epsilon(1e-6));
+        };
+        check(1.2, 0.0, 0.0);
+        check(-1.2, 0.0, 0.0);
+        check(1.2, -0.4, 0.0);
+        check(1.2, -0.4, 2.0);
+    }
+
     TEST_CASE("constexpr periodic cam + follower") {
         constexpr damp::array<double, 4> m{0.0, 0.3, 0.7, 1.0};
         constexpr damp::array<double, 4> s{0.0, 1.0, 0.5, 0.0};

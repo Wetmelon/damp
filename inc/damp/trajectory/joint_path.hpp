@@ -23,19 +23,28 @@
 namespace damp::trajectory {
 
 /**
- * @brief Gives the points of a straight line in space, for a path planner.
+ * @brief Gives the points of a straight line in space or in the plane, for a path planner.
+ *
+ * Its points are what your inverse kinematics takes: a Vec3, or a Vec2 for a planar machine such as a five-bar.
+ * The size and the scalar are deduced from the two ends:
+ *
+ * @code
+ * constexpr trajectory::LinearPath kInSpace{{0.5, -0.2, 0.25}, {0.3, 0.35, 0.3}};
+ * constexpr trajectory::LinearPath kInPlane{{-0.15, 0.30}, {0.15, 0.35}};
+ * @endcode
  *
  * A path is any callable from the arc length to a point, so an arc or a spline of your own goes in its place.
  *
  * @tparam T Scalar type
+ * @tparam N Coordinates of a point: 3, or 2 in the plane
  */
-template<typename T = double>
+template<typename T = double, size_t N = 3>
 struct LinearPath {
     /** @brief Constructs a path of length 0 at the origin. */
     constexpr LinearPath() = default;
     /** @brief Constructs the segment between two points. */
-    constexpr LinearPath(const Vec3<T>& start, const Vec3<T>& end) : start_(start) {
-        const Vec3<T> d = end - start;
+    constexpr LinearPath(const ColVec<N, T>& start, const ColVec<N, T>& end) : start_(start) {
+        const ColVec<N, T> d = end - start;
         length_ = d.norm();
         if (length_ > T{0}) {
             dir_ = d / length_;
@@ -43,15 +52,19 @@ struct LinearPath {
     }
 
     /** @brief Returns the point at arc length s. */
-    [[nodiscard]] constexpr Vec3<T> operator()(T s) const { return start_ + (dir_ * s); }
+    [[nodiscard]] constexpr ColVec<N, T> operator()(T s) const { return start_ + (dir_ * s); }
     /** @brief Returns the length of the segment. */
     [[nodiscard]] constexpr T length() const { return length_; }
 
 private:
-    Vec3<T> start_{};      // Starting point
-    Vec3<T> dir_{};        // Unit direction
-    T       length_{T{0}}; // Length of the normalized vector
+    ColVec<N, T> start_{};      // Starting point
+    ColVec<N, T> dir_{};        // Unit direction
+    T            length_{T{0}}; // Length of the normalized vector
 };
+
+/** @brief `LinearPath path{{x0, y0}, {x1, y1}}` deduces the plane or space, and the scalar, from the ends' entries, integers as double. */
+template<typename T, size_t N>
+LinearPath(const T (&)[N], const T (&)[N]) -> LinearPath<damp::conditional_t<damp::is_integral_v<T>, double, T>, N>;
 
 } // namespace damp::trajectory
 

@@ -15,7 +15,8 @@
  * To build a cam table, choose the waypoints of one cycle and join them with design::periodic_cubic_spline or
  * design::periodic_quintic_spline, so that nothing steps where the cycle repeats. design::cam_profile makes the
  * spline a cam. The rises (`cycloidal_rise`, `modified_sine_rise`, and the rest) are the textbook laws from one
- * dwell to the next, and design::sample_rise_law samples one into waypoints:
+ * dwell to the next, and design::sample_rise_law samples one into waypoints, or a whole cycle of a rise, a dwell,
+ * and a return:
  *
  * | Rise | Peak acceleration, for a unit rise | Where it meets a dwell |
  * | --- | --- | --- |
@@ -127,7 +128,7 @@ struct RiseSamples {
  * @param h           Height of the rise (default 1)
  * @return The waypoints, a @ref RiseSamples: all 0, which a spline refuses, for a rise length that is not positive and finite.
  */
-template<size_t NPts, typename T, typename Law>
+template<size_t NPts, damp::floating_point T, typename Law>
 [[nodiscard]] constexpr RiseSamples<NPts, T> sample_rise_law(
     Law law, T rise_length, T h = T{1}
 ) {
@@ -140,6 +141,46 @@ template<size_t NPts, typename T, typename Law>
         out.leader[i] = u * rise_length;
         out.follower[i] = law(u, h).position();
     }
+    return out;
+}
+
+/**
+ * @brief Samples a whole cycle: a rise, a dwell at its height, a return by the same law, and a dwell at 0.
+ *
+ * The waypoints are even over the cycle, and the last is 0 as the first is, so a periodic spline joins them.
+ *
+ * @code
+ * // Up in 0.4 of a turn, held for 0.1, back in 0.4, and down for 0.1
+ * constexpr auto kLift = design::sample_rise_law<41>([](double u, double h) { return trajectory::cycloidal_rise(u, h); }, {0.4, 0.1, 0.4, 0.1}, 0.02);
+ * constexpr auto kCam = design::cam_profile(design::periodic_quintic_spline(kLift.leader, kLift.follower));
+ * @endcode
+ *
+ * Choose @p NPts so that a waypoint falls where each stretch ends, as 41 does here. The spline rounds the law off
+ * where it meets a dwell, by less the closer the waypoints are.
+ *
+ * @tparam NPts Number of waypoints (≥ 2)
+ * @tparam Law  The type of @p law, deduced
+ * @param law     The rise, called as `law(u, h)` with u from 0 to 1, returning a trajectory::Jet
+ * @param lengths The leader's travel over the rise, the dwell at the height, the return, and the dwell at 0: the rise and the return > 0, a dwell ≥ 0
+ * @param h       Height of the rise (default 1)
+ * @return The waypoints, a @ref RiseSamples: all 0, which a spline refuses, for a length out of its range or not finite.
+ */
+template<size_t NPts, damp::floating_point T, typename Law>
+[[nodiscard]] constexpr RiseSamples<NPts, T> sample_rise_law(Law law, const T (&lengths)[4], damp::type_identity_t<T> h = T{1}) {
+    RiseSamples<NPts, T> out{};
+    const auto& [rise, high, back, low] = lengths;
+    const T down = rise + high; // where the return starts
+    const T cycle = down + back + low;
+    if (!damp::finite_positive(rise) || !damp::finite_non_negative(high) || !damp::finite_positive(back) || !damp::finite_non_negative(low)
+        || !damp::isfinite(cycle) || NPts < 2) {
+        return out;
+    }
+    for (size_t i = 0; i < NPts; ++i) {
+        const T x = cycle * (static_cast<T>(i) / static_cast<T>(NPts - 1));
+        out.leader[i] = x;
+        out.follower[i] = (x < down) ? law(damp::min(x / rise, T{1}), h).position() : (h - law(damp::min((x - down) / back, T{1}), h).position());
+    }
+    out.follower[NPts - 1] = out.follower[0]; // the cycle closes, whatever the lengths' sum rounds to
     return out;
 }
 
@@ -180,7 +221,7 @@ struct ElectronicGear {
      * @param theta     Leader position θ
      * @param theta_vel Leader velocity θ̇
      * @param theta_acc Leader acceleration θ̈ (default 0)
-     * @return The follower's position, velocity, and acceleration, its jerk 0
+     * @return The follower's position, velocity, and acceleration, its jerk 0, as it is at a constant leader acceleration
      */
     [[nodiscard]] constexpr TrajectoryState<T> follow(T theta, T theta_vel, T theta_acc = T{0}) const {
         const Jet<4, T> f = eval(theta);
@@ -439,14 +480,19 @@ template<typename T>
  * @ingroup trajectory
  * @brief Follows a leader through a cam table.
  *
- * `follow(theta, theta_vel)` returns the follower's position, velocity, and acceleration in time, for the law's
+ * `follow(theta, theta_vel)` returns the follower's position, velocity, acceleration, and jerk in time, for the law's
  * reference and its feedforward. `set_leader_map(α, φ)` shifts and scales the leader, and
  * `set_follower_map(k, o)` the follower, so one table serves several stations:
  * @f[
  *   q = k\, f(\alpha \theta + \varphi) + o,\quad
  *   \dot q = k f' \alpha \dot\theta,\quad
- *   \ddot q = k\bigl(f''(\alpha\dot\theta)^2 + f'\alpha\ddot\theta\bigr).
+ *   \ddot q = k\bigl(f''(\alpha\dot\theta)^2 + f'\alpha\ddot\theta\bigr),\quad
+ *   \dddot q = k\bigl(f'''(\alpha\dot\theta)^3 + 3 f''\alpha^2\dot\theta\ddot\theta\bigr).
  * @f]
+ *
+ * The jerk leaves out one term, @f$ k f'\alpha\dddot\theta @f$, as it does not read the leader's jerk. So it is exact
+ * at a constant leader speed, and at a constant leader acceleration given to `follow`. A leader that speeds up without
+ * its acceleration given is taken to run at its speed now, and the acceleration and the jerk leave out its share.
  *
  * @tparam NPts  Number of waypoints
  * @tparam Order Degree of the spline
@@ -488,7 +534,7 @@ public:
      * @param theta       Leader position θ
      * @param theta_vel   Leader velocity θ̇
      * @param theta_acc   Leader acceleration θ̈ (default 0)
-     * @return The follower's position, velocity, and acceleration in time, its jerk 0, which would need the leader's
+     * @return The follower's position, velocity, acceleration, and jerk in time, the jerk without the share of the leader's own
      */
     [[nodiscard]] constexpr TrajectoryState<T> follow(T theta, T theta_vel, T theta_acc = T{0}) const {
         const Jet<4, T> f = cam_.eval((leader_scale_ * theta) + leader_phase_); // in the leader parameter
@@ -498,6 +544,7 @@ public:
             .position = (follower_scale_ * f[0]) + follower_offset_,
             .velocity = follower_scale_ * f[1] * v,
             .acceleration = follower_scale_ * ((f[2] * v * v) + (f[1] * a)),
+            .jerk = follower_scale_ * v * ((f[3] * v * v) + (T{3} * f[2] * a)),
         };
     }
 

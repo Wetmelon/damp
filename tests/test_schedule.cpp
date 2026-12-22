@@ -306,7 +306,7 @@ TEST_SUITE("Gain scheduling") {
     }
 
     TEST_CASE_TEMPLATE("A scheduled PI about a moving far point is the hand-offset table, its I term taking back the move of u_op", T, double, float) {
-        Law<kPiFarTable, T> law;
+        Law<kPiFarTable, T>  law;
         Law<kPiNearTable, T> hand; // the same table without the point, ticked on the deviations
         REQUIRE(law.set_schedule(T{2}));
         REQUIRE(hand.set_schedule(T{2}));
@@ -364,7 +364,7 @@ TEST_SUITE("Gain scheduling") {
         Law<kKalmanNearTable, T> hand; // the same table without the point, ticked on the deviations
         REQUIRE(law.set_schedule(static_cast<T>(0.5)));
         REQUIRE(hand.set_schedule(static_cast<T>(0.5)));
-        const auto p = damp::as<T>(lq_point_at(0.5)); // the point is linear in p: the blend is the point at 0.5
+        const auto p = damp::as<T>(lq_point_at(0.5));                                                        // the point is linear in p: the blend is the point at 0.5
         static_assert(damp::is_same_v<decltype(law.operating_point()), design::OperatingPoint<1, 1, 1, T>>); // the plant's point, not the model's
         CHECK(within_ulps(law.operating_point().x(0), p.x(0), T{4}));
         CHECK(within_ulps(law.operating_point().u(0), p.u(0), T{4}));

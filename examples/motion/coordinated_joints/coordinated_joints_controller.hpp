@@ -34,14 +34,14 @@ inline constexpr trajectory::TrajectoryLimits kMotor{.max_velocity = 4.0, .max_a
 
 // Where the tool parks, and the line it draws [m]
 inline constexpr Vec2<double>           kPark{0.05, 0.25};
-inline constexpr Vec3<double>           kFrom{-0.15, 0.30, 0.0};
-inline constexpr Vec3<double>           kTo{0.15, 0.35, 0.0};
+inline constexpr Vec2<double>           kFrom{-0.15, 0.30};
+inline constexpr Vec2<double>           kTo{0.15, 0.35};
 inline constexpr trajectory::LinearPath kLine{kFrom, kTo};
 
 /** @brief Returns the motors' angles that put the tool at a point. */
-[[nodiscard]] constexpr auto motors_at(const Vec3<double>& p) { return kBar.inverse({p[0], p[1]}); }
+[[nodiscard]] constexpr auto motors_at(const Vec2<double>& p) { return kBar.inverse(p); }
 
-inline constexpr auto kParked = kBar.inverse(kPark);
+inline constexpr auto kParked = motors_at(kPark);
 inline constexpr auto kAtFrom = motors_at(kFrom);
 static_assert(kParked && kAtFrom, "the tool reaches both points");
 

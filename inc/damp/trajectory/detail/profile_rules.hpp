@@ -49,11 +49,22 @@ template<size_t NOut, size_t N, typename T>
     return b;
 }
 
-/** @brief @p jet held outside its move: the position and the velocity stay, and what is above them is 0. */
+/**
+ * @brief @p jet held outside its move, taken at the start where @p before and past the end where @p after: the position
+ *        and the velocity of that end stay, and what is above them is 0
+ *
+ * A polynomial in the time from its start is exact there and rounds at its end, by its terms, which are larger than what
+ * is left of them. A velocity left so would be held for good, so the end is the one the move was asked for, which its
+ * result stores.
+ */
 template<size_t N, typename T>
-[[nodiscard]] constexpr trajectory::Jet<N, T> held_outside(trajectory::Jet<N, T> jet, bool outside) {
+[[nodiscard]] constexpr trajectory::Jet<N, T> held_outside(trajectory::Jet<N, T> jet, bool before, bool after, T end_position, T end_velocity) {
+    jet[0] = after ? end_position : jet[0];
+    if constexpr (N > 1) {
+        jet[1] = after ? end_velocity : jet[1];
+    }
     for (size_t k = 2; k < N; ++k) {
-        jet[k] = outside ? T{0} : jet[k];
+        jet[k] = (before || after) ? T{0} : jet[k];
     }
     return jet;
 }
