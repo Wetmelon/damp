@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Generate tests/move_oracle_cases.hpp: the least times of Ruckig for moves from one position, velocity,
-and acceleration to another, which design::scurve is compared with.
+and acceleration to another, and the times that it brings several axes in together, which design::scurve is
+compared with.
 
 Run by hand (py -3 tools/gen_move_oracle.py on Windows, after py -3 -m pip install ruckig); the header
 is committed and make never calls Python. The seed is fixed.
@@ -17,20 +18,56 @@ from ruckig import InputParameter, Result, Ruckig, Trajectory
 
 OUT = pathlib.Path(__file__).resolve().parent.parent / "tests" / "move_oracle_cases.hpp"
 COUNT = 120
+GROUPS = 60
 
 
-def least_time(limits, start, end):
-    """Ruckig's duration, or None where it refuses the target."""
-    move = InputParameter(1)
-    move.max_velocity, move.max_acceleration, move.max_jerk = ([x] for x in limits)
-    move.current_position, move.current_velocity, move.current_acceleration = ([x] for x in start)
-    move.target_position, move.target_velocity, move.target_acceleration = ([x] for x in end)
-    planned = Trajectory(1)
+def shared_time(axes):
+    """Ruckig's duration for the axes together, each its limits, start, and end, or None where it refuses a target."""
+    limits, start, end = zip(*axes)
+    move = InputParameter(len(axes))
+    move.max_velocity, move.max_acceleration, move.max_jerk = (list(x) for x in zip(*limits))
+    move.current_position, move.current_velocity, move.current_acceleration = (list(x) for x in zip(*start))
+    move.target_position, move.target_velocity, move.target_acceleration = (list(x) for x in zip(*end))
+    planned = Trajectory(len(axes))
     try:
-        result = Ruckig(1).calculate(move, planned)
+        result = Ruckig(len(axes)).calculate(move, planned)
     except Exception:  # its own exception type, for a target outside the limits
         return None
     return planned.duration if result in (Result.Working, Result.Finished) else None
+
+
+def least_time(limits, start, end):
+    """Ruckig's duration for one axis, or None where it refuses the target."""
+    return shared_time([(limits, start, end)])
+
+
+def groups():
+    """Two to four axes each. Every second group has an axis with a time blocked past its least one: Ruckig takes longer than its slowest axis."""
+    rng = random.Random(682)
+    rows = []
+    while len(rows) < GROUPS:
+        axes = []
+        for _ in range(rng.randint(2, 4)):
+            v_max, a_max = round(10.0 ** rng.uniform(-0.3, 0.5), 2), round(10.0 ** rng.uniform(-0.3, 0.5), 2)
+            j_max = round(a_max * 10.0 ** rng.uniform(0.3, 1.3), 2)
+            v0, v1 = (round(rng.uniform(-0.8, 0.8) * v_max, 3) for _ in range(2))
+            a0, a1 = (round(rng.uniform(-0.9, 0.9) * min(a_max, math.sqrt(0.3 * j_max * v_max)), 3) for _ in range(2))
+            if rng.random() < 0.3:
+                v1 = a1 = 0.0
+            direct = 0.5 * (v0 + v1) * (abs(v1 - v0) / a_max + a_max / j_max)
+            axes.append(((v_max, a_max, j_max), (0.0, v0, a0), (round(direct + v_max * rng.uniform(-1.0, 1.0), 4), v1, a1)))
+        least = [least_time(*axis) for axis in axes]
+        if None in least:
+            continue
+        time = shared_time(axes)
+        if time is not None and (time > 1.001 * max(least)) == (len(rows) % 2 == 1):
+            rows.append((axes, time))
+    return rows
+
+
+def group_line(axes, time):
+    cells = ", ".join("{" + ", ".join(repr(x) for x in (*limits, *start[1:], *end)) + "}" for limits, start, end in axes)
+    return f"    {{{len(axes)}, {time!r}, {{{{{cells}}}}}}},"
 
 
 def cases():
@@ -72,6 +109,8 @@ def main():
         "",
         "#pragma once",
         "",
+        '#include "damp/backend.hpp"',
+        "",
         "struct MoveOracleCase {",
         "    double v_max, a_max, j_max, v0, a0, h, v1, a1, duration;",
         "};",
@@ -79,6 +118,20 @@ def main():
         "// clang-format off",
         "inline constexpr MoveOracleCase kMoveOracleCases[] = {",
         *(f"    {{{', '.join(repr(x) for x in row)}}}," for row in cases()),
+        "};",
+        "",
+        "/// Two to four axes that finish together, in the first time that each of them can take.",
+        "struct GroupOracleCase {",
+        "    struct Axis {",
+        "        double v_max{1.0}, a_max{1.0}, j_max{1.0}, v0{0.0}, a0{0.0}, h{0.0}, v1{0.0}, a1{0.0};",
+        "    };",
+        "    int    count;",
+        "    double duration;",
+        "    damp::array<Axis, 4> axes;",
+        "};",
+        "",
+        "inline constexpr GroupOracleCase kGroupOracleCases[] = {",
+        *(group_line(*row) for row in groups()),
         "};",
         "// clang-format on",
         "",
