@@ -205,9 +205,34 @@ TEST_SUITE("Recursive Least Squares") {
         CHECK(rls.state().theta[1] == 5.0);
         CHECK(rls.state().covariance(0, 0) == doctest::Approx(10.0)); // (√p₀)²
         CHECK_FALSE(rls.state().initialized);
-        rls.reset(ColVec{-1.0, 9.0});
+        CHECK(rls.reset(ColVec{-1.0, 9.0}));
         CHECK(rls.state().theta[0] == -1.0);
         CHECK(rls.state().theta[1] == 5.0);
+    }
+
+    TEST_CASE_TEMPLATE("A reset to a θ₀ that is not finite is refused, nothing changed, with ParameterLimits and without (#570)", T, float, double) {
+        const auto check = [](auto rls, auto nan, auto inf) { // the box turned a NaN into its lower limit
+            using S = decltype(nan);
+            rls.update(ColVec{S{T{1}}, S{T{0.5}}}, S{T{0.75}});
+            REQUIRE(rls.last_status() == UpdateStatus::ok);
+            const auto before = rls.state();
+            for (const S bad : {nan, inf}) {
+                CHECK_FALSE(rls.reset(ColVec{bad, S{T{1}}}));
+                CHECK_FALSE(rls.reset(ColVec{S{T{1}}, bad}));
+                CHECK(rls.state().theta == before.theta);
+                CHECK(rls.state().covariance == before.covariance);
+                CHECK(rls.state().initialized);
+            }
+            CHECK(rls.reset(decltype(before.theta){}));
+            CHECK_FALSE(rls.state().initialized);
+        };
+        const T    nan = test::runtime_nan<T>();
+        const T    inf = test::runtime_inf<T>();
+        const auto free = damp::as<T>(design::rls<2>({.p0 = 10.0}, kTs));
+        const auto boxed = damp::as<T>(design::rls<2>({.p0 = 10.0}, kTs, ParameterLimits{.lower = {-1.0, -1.0}, .upper = {5.0, 5.0}}));
+        check(RLS<2, T>{free}, nan, inf);
+        check(RLS<2, T>{boxed}, nan, inf);
+        check(RLS<2, damp::complex<T>>{free}, damp::complex<T>{T{0}, nan}, damp::complex<T>{inf, T{0}});
     }
 
     TEST_CASE("Scalar RLS reset restores the prior") {
@@ -215,7 +240,7 @@ TEST_SUITE("Recursive Least Squares") {
 
         rls.update(1.0, 2.0);
         REQUIRE(rls.last_status() == UpdateStatus::ok);
-        rls.reset(0.5);
+        REQUIRE(rls.reset(0.5));
         CHECK(rls.state().theta[0] == doctest::Approx(0.5));
         CHECK(rls.state().covariance(0, 0) == doctest::Approx(10.0));
     }
@@ -314,7 +339,7 @@ TEST_SUITE("Recursive Least Squares") {
 
     TEST_CASE("Scalar RLS zero regressor does not move theta") {
         RLS<1, double> rls(design::rls<1>({.p0 = 1.0}, kTs));
-        rls.reset(3.0);
+        REQUIRE(rls.reset(3.0));
         // phi = 0 ⇒ gain = 0; denom = λ > 0 so the sample is accepted but is not PE.
         rls.update(0.0, 99.0);
         REQUIRE(rls.last_status() == UpdateStatus::ok);

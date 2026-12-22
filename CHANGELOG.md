@@ -97,6 +97,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::pid` refuses an `FOPDT` with `L < 0` beside an `InputDelay` or a `MeasurementFilter` too, whose delay added to it hid the sign (#578).
 - A NaN or ±Inf reading no longer pins an `LQGI` at a limit until `reset()`: its integrators hold for as long as its filter refuses the reading, on a plant with feedthrough too, and the law commands from the prediction (#585, #715).
 - A `FixedGainObserver` that holds its estimate about an `anchor`, as an offset-free MPC's does, predicts right on the first tick after a `set_gains(res)` with another model, where the old anchor's drift on the new model was left out (#457).
+- `RLS::reset(theta0)` refuses a `theta0` that is not finite and returns false with nothing changed. With `ParameterLimits`, a NaN became the lower limit. It is now `[[nodiscard]] bool` (#570).
 - `sim::smooth` gives a plant with a delay state (an `InputDelay`, an `OutputDelay`) the same estimate whatever order its states are in; with the delay state ahead of the states it drives, the smoothed delay state came out several times too large, with `success` true.
 - A PID about an operating point with an `ActuatorRateLimits` starts its first move from the point's u, as an LQ law does, where it ramped up from 0 after construction and `reset()`; `last_command()` reads the point's u there, on a `SmithPredictor` too.
 - `Cascade` and `SwitchedController` of laws about an operating point start from its u, where an inner command on its limit at the first tick wound the outer law toward 0.
