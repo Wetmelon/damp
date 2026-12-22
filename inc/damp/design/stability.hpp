@@ -178,6 +178,60 @@ gramian_lyapunov(const Matrix<NX, NX, T>& A, const Matrix<NX, NX, T>& Q, bool di
     return discrete ? dlyap(A, Q) : lyap(A, Q);
 }
 
+/**
+ * @brief Whether every eigenvalue of @p A lies strictly inside the circle of radius @p radius about 0
+ *
+ * In double, by the eigenvalues; a computation that does not converge is a false.
+ *
+ * In float, by squaring, in double: the powers @f$ M_k = (A/r)^{2^k} @f$ fall to 0 where every
+ * eigenvalue is inside, so @f$ \|M_k\|_\infty < 1 @f$ proves it, and grow where one is outside, so
+ * @f$ |\operatorname{tr} M_k| > N @f$ disproves it: 2N here, past any rounding. A step k doubles the
+ * distance to the circle, so about log₂(1/δ) of them decide a pole δ from it, and one still
+ * undecided after 34 is on the circle to well within ε of a float: false. The products
+ * lose κ²·10⁻¹⁶, κ the conditioning of A's eigenvectors, where an eigenvalue computed in float is
+ * off by κ·10⁻⁷: closer to A's own for any κ under 10⁸, past which a float's eigenvalues hold no
+ * digit. A diagonal scaling of the states scales every term of a product alike, so a matrix out of
+ * balance costs a few steps and no accuracy. A double has no wider scalar to square in, and with
+ * poles clustered in companion form κ² costs it more than its eigenvalues do, so it keeps them.
+ *
+ * It is a few hundred bytes where the eigenvalue solver is several kilobytes per size, which is
+ * what a design made on a device links.
+ *
+ * @see "Normierte Ringe" (Gelfand, 1941): the spectral radius as @f$ \lim \|A^k\|^{1/k} @f$
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr bool poles_within(const Matrix<N, N, T>& A, T radius) {
+    if constexpr (damp::is_same_v<T, float>) {
+        constexpr int        kSquarings = damp::numeric_limits<float>::digits + 10;
+        Matrix<N, N, double> M = damp::as<double>(A) * (1.0 / static_cast<double>(radius));
+        for (int k = 0; k <= kSquarings; ++k) {
+            const double norm = mat::infinity_norm(M);
+            if (!damp::isfinite(norm)) {
+                return false; // an entry of A that is not finite, or powers that overflowed
+            }
+            if (norm < 1.0) {
+                return true;
+            }
+            if (damp::abs(M.trace()) > 2.0 * static_cast<double>(N)) {
+                return false;
+            }
+            M = Matrix<N, N, double>(M * M);
+        }
+        return false;
+    } else {
+        const auto eigen = mat::compute_eigenvalues(A);
+        if (!eigen.success) {
+            return false;
+        }
+        for (const auto& v : eigen.values) {
+            if (!(damp::abs(v) < radius)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
 /** @brief Orthonormal basis of the controllable subspace of (A, B) and its dimension. */
 template<size_t NX, typename T>
 struct ControllableSubspace {
@@ -186,6 +240,29 @@ struct ControllableSubspace {
     damp::array<size_t, NX> stairs{};        ///< the directions each stair adds, 0 past the last: the conjugate partition of the controllability indices
     bool                    converged{true}; ///< every SVD converged
 };
+
+/** @brief The SVD of @p W as the staircase reads it: of one column, its norm and its direction, which need no solver. */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr auto left_singular(const Matrix<NX, NU, T>& W) {
+    if constexpr (NU == 1) {
+        struct Column {
+            Matrix<NX, 1, T>  singular_U{};      ///< The unit column, 0 where W is
+            damp::array<T, 1> singular_values{}; ///< Its norm
+            bool              success{false};    ///< The norm is finite
+        } out;
+        const T norm = mat::detail::scaled_norm2<T>(NX, [&](size_t i) { return damp::abs(W(i, 0)); });
+        out.success = damp::isfinite(norm);
+        if (out.success && norm > T{0}) {
+            out.singular_values[0] = norm;
+            for (size_t i = 0; i < NX; ++i) {
+                out.singular_U(i, 0) = W(i, 0) / norm;
+            }
+        }
+        return out;
+    } else {
+        return mat::svd(W);
+    }
+}
 
 /**
  * @brief Controllable subspace by the block-Arnoldi staircase (the ctrbf construction).
@@ -228,7 +305,7 @@ controllable_subspace(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, T 
                 }
             }
         }
-        const auto s = mat::svd(W);
+        const auto s = left_singular(W);
         if (!s.success) {
             out.converged = false;
             return out;
@@ -581,7 +658,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *
  * Continuous (sys.Ts = 0): every eigenvalue of A has Re(λ) < 0. Discrete (sys.Ts > 0):
  * every eigenvalue has |λ| < 1. An eigenvalue computation that does not converge
- * reports unstable.
+ * reports unstable. A discrete model in float is judged in double, by squaring A, which is closer
+ * to A's own poles than eigenvalues computed in float.
  *
  * @param sys State-space model; only A and Ts are used
  * @return true if every pole is inside the domain's stability region
@@ -593,12 +671,15 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return false; // no time domain: no stability region
     }
+    if (sys.is_discrete()) {
+        return detail::poles_within(sys.A, T{1});
+    }
     const auto eigen = mat::compute_eigenvalues(sys.A);
     if (!eigen.success) {
         return false;
     }
     for (size_t i = 0; i < NX; ++i) {
-        if (sys.is_discrete() ? !(damp::abs(eigen.values[i]) < T{1}) : !(eigen.values[i].real() < T{0})) {
+        if (!(eigen.values[i].real() < T{0})) {
             return false;
         }
     }

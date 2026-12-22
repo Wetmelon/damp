@@ -644,7 +644,7 @@ template<size_t NX, typename T, size_t NW, size_t NV>
     const auto shown = modes.partial ? ::damp::ss2tf(modes.shown) : plant;
     const T    first = (shown.num[NX] < T{0}) ? T{-1} : T{1}; // sign of num(0), den monic
     return fit_certified(sys, spec, first, [&](const PIDGains<T>& g) {
-        return closed_loop_stable(plant, g) || (modes.partial && modes.hidden_rest() && closed_loop_stable(shown, g));
+        return closed_loop_stable(plant, g) || (modes.partial && hidden_rest<TimeDomain::continuous>(modes) && closed_loop_stable(shown, g));
     });
 }
 

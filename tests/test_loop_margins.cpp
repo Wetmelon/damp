@@ -7,10 +7,12 @@
 // host analysis (analysis::loop_metrics, disk_margin, norm_hinf) on the same loop, in float and
 // double.
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <limits>
 #include <numbers>
+#include <random>
 #include <type_traits>
 #include <vector>
 
@@ -63,6 +65,53 @@ StateSpace<NX, 1, 1, double> sensitivity_of(const StateSpace<NX, 1, 1, double>& 
 
 double db(double g) {
     return 20.0 * std::log10(g);
+}
+
+/** @brief The largest |λ| of A, by its eigenvalues. */
+template<size_t N>
+double spectral_radius(const Matrix<N, N, double>& A) {
+    const auto e = mat::compute_eigenvalues(A);
+    REQUIRE(e.success);
+    double r = 0.0;
+    for (const auto& v : e.values) {
+        r = std::max(r, std::hypot(v.real(), v.imag()));
+    }
+    return r;
+}
+
+/** @brief The matrices random_loop draws: the shapes a sampled closed loop takes. */
+enum class LoopForm {
+    dense,      ///< Entries of one size
+    slow,       ///< Near I, a loop sampled fast
+    non_normal, ///< Entries of 100 above the diagonal and 0.01 below it
+};
+
+/** @brief A random N × N of spectral radius @p radius, its states then scaled by powers of two, which move no eigenvalue. */
+template<size_t N>
+Matrix<N, N, double> random_loop(std::mt19937& rng, LoopForm form, double radius) {
+    std::normal_distribution<double> draw;
+    Matrix<N, N, double>             A{};
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            const double a = draw(rng);
+            if (form == LoopForm::dense) {
+                A(i, j) = a;
+            } else if (form == LoopForm::slow) {
+                A(i, j) = (i == j ? 1.0 : 0.0) + (1e-3 * a);
+            } else {
+                A(i, j) = a * (j > i ? 100.0 : (j == i ? 1.0 : 0.01));
+            }
+        }
+    }
+    A = A * (radius / spectral_radius(A));
+    for (size_t i = 0; i < N; ++i) {
+        const double unit = std::exp2(std::round(4.0 * draw(rng)));
+        for (size_t j = 0; j < N; ++j) {
+            A(i, j) *= unit;
+            A(j, i) /= unit;
+        }
+    }
+    return A;
 }
 
 } // namespace
@@ -375,5 +424,122 @@ TEST_SUITE("Loop margins") {
         REQUIRE(smith.success);
         CHECK(smith.margins.phase_margin == design::loop_margins(design::detail::fopdt_lag(model), plain, delay).phase_margin);
         CHECK(smith.pid.gains.Kp == plain.pid.gains.Kp);
+    }
+
+    TEST_CASE_TEMPLATE("the certificate's stability check agrees with the eigenvalues on random loops, stable and unstable, up to the unit circle", T, float, double) {
+        std::mt19937 rng{576};
+        const auto   agree = [&]<size_t N>(damp::integral_constant<size_t, N>, LoopForm form) {
+            for (const double distance : {0.3, 1e-2, 1e-3, 1e-4, 1e-5}) {
+                int wrong = 0;
+                for (int k = 0; k < 100; ++k) {
+                    const bool stable = k % 2 == 0;
+                    const auto A = damp::as<T>(random_loop<N>(rng, form, stable ? 1.0 - distance : 1.0 + distance));
+                    wrong += (stability::is_stable(StateSpace<N, 1, 1, T>{.A = A, .Ts = T{1}}) != stable) ? 1 : 0;
+                }
+                CAPTURE(N);
+                CAPTURE(distance);
+                CHECK(wrong == 0);
+            }
+        };
+        for (const LoopForm form : {LoopForm::dense, LoopForm::slow, LoopForm::non_normal}) {
+            agree(damp::integral_constant<size_t, 1>{}, form);
+            agree(damp::integral_constant<size_t, 3>{}, form);
+            agree(damp::integral_constant<size_t, 5>{}, form);
+            agree(damp::integral_constant<size_t, 8>{}, form);
+        }
+
+        //! Three poles 0.02 apart beside z = 1, in companion form: an ill-conditioned basis of eigenvectors.
+        for (const double last : {0.99, 1.01}) {
+            const double p1 = 0.95;
+            const double p2 = 0.97;
+            const auto   A = damp::as<T>(Matrix{{p1 + p2 + last, -((p1 * p2) + (p1 * last) + (p2 * last)), p1 * p2 * last}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}});
+            CHECK(stability::detail::poles_within(A, T{1}) == (last < 1.0));
+        }
+
+        //! On the circle is not inside it, but is inside one a little larger; a NaN is not stable, and no states are.
+        const Matrix<2, 2, T> turning{{T{0}, T{1}}, {T{-1}, T{0}}};
+        CHECK_FALSE(stability::detail::poles_within(Matrix<2, 2, T>{{T{1}, T{0}}, {T{0}, T{0.5}}}, T{1}));
+        CHECK_FALSE(stability::detail::poles_within(turning, T{1}));
+        CHECK(stability::detail::poles_within(turning, T{1} + (T{4} * std::numeric_limits<T>::epsilon())));
+        CHECK(stability::detail::poles_within(Matrix<0, 0, T>{}, T{1}));
+        static_assert(stability::detail::poles_within(Matrix<2, 2, T>{{T{0.5}, T{100}}, {T{0}, T{0.5}}}, T{1}));
+    }
+
+    TEST_CASE_TEMPLATE("the encirclement count of a loop with whole periods of delay agrees with the eigenvalues of its delay states, on random plants and laws, unstable ones too", T, float, double) {
+        using Cplx = damp::complex<T>;
+        std::mt19937                           rng{91};
+        std::normal_distribution<double>       draw;
+        std::uniform_real_distribution<double> angle{0.05, 2.5};
+        const auto                             cplx = [](const auto& M) { return damp::as<Cplx>(damp::as<T>(M)); };
+        int                                    compared = 0;
+        int                                    wrong = 0;
+        for (int k = 0; k < 1200; ++k) {
+            const double         w = angle(rng);
+            Matrix<2, 2, double> A{{0.9 * draw(rng), 0.9 * draw(rng)}, {0.9 * draw(rng), 0.9 * draw(rng)}};
+            Matrix<2, 2, double> AK{{0.9 * draw(rng), 0.9 * draw(rng)}, {0.9 * draw(rng), 0.9 * draw(rng)}};
+            if (k % 2 == 0) { // a law with a resonance on the unit circle, as design::pr's
+                A = Matrix{{0.95 * std::cos(1.1 * w), -0.95 * std::sin(1.1 * w)}, {0.95 * std::sin(1.1 * w), 0.95 * std::cos(1.1 * w)}};
+                AK = Matrix{{std::cos(w), -std::sin(w)}, {std::sin(w), std::cos(w)}};
+            }
+            const double               gain = std::exp((2.0 * draw(rng)) - 3.0);
+            const Matrix<2, 1, double> B{{draw(rng)}, {draw(rng)}};
+            const Matrix<1, 2, double> C{{draw(rng), draw(rng)}};
+            const Matrix<2, 1, double> BK{{draw(rng)}, {draw(rng)}};
+            const Matrix<1, 2, double> CK{{gain * draw(rng), gain * draw(rng)}};
+            const Matrix<1, 1, double> DK{{gain * draw(rng)}};
+
+            //! The same loop with its three periods of delay as states: [x; the law's; u(k−3), u(k−2), u(k−1)].
+            Matrix<7, 7, double>       closed{};
+            const Matrix<2, 2, double> read = BK * C;
+            for (size_t i = 0; i < 2; ++i) {
+                for (size_t j = 0; j < 2; ++j) {
+                    closed(i, j) = A(i, j);
+                    closed(2 + i, j) = read(i, j);
+                    closed(2 + i, 2 + j) = AK(i, j);
+                }
+                closed(i, 4) = B(i, 0);
+                closed(6, i) = DK(0, 0) * C(0, i);
+                closed(6, 2 + i) = CK(0, i);
+                closed(4 + i, 5 + i) = 1.0;
+            }
+            const double radius = spectral_radius(closed);
+            if (std::abs(radius - 1.0) < 1e-4) {
+                continue;
+            }
+            const design::detail::InputLoop<2, 1, 1, 2, T> loop{
+                .A = cplx(A),
+                .B = cplx(B),
+                .S = cplx(C),
+                .AK = cplx(AK),
+                .BK = cplx(BK),
+                .CK = cplx(CK),
+                .DK = cplx(DK),
+                .Ts = T{1},
+                .whole = 3
+            };
+            const auto closes = design::detail::closes_stable(loop);
+            if (closes) { // a grid point on the resonance itself, to rounding, leaves the loop uncounted
+                ++compared;
+                wrong += (*closes != (radius < 1.0)) ? 1 : 0;
+            }
+        }
+        CHECK(wrong == 0);
+        CHECK(compared > 1100);
+    }
+
+    TEST_CASE_TEMPLATE("a PR law on an FOPDT with dead time is held where its delay in states is: its resonance on the unit circle is no encirclement", T, float, double) {
+        constexpr T kTs = static_cast<T>(1e-4);
+        const auto  model = design::FOPDT{.K = T{1}, .L = static_cast<T>(3e-4), .tau = static_cast<T>(0.01)};
+        const auto  lag = design::detail::fopdt_lag(model);
+        const auto  delay = design::InputDelay<3, T>{model.L};
+        for (const T kp : {T{1}, T{5}, T{10}, T{200}}) {
+            const auto res = design::pr({.Kp = kp, .Ki = T{100} * kp, .w0 = T{1000}, .wc = T{0}}, kTs);
+            REQUIRE(res.success);
+            const auto counted = design::loop_margins(model, res);
+            const auto states = design::loop_margins(lag, res, delay);
+            CAPTURE(kp);
+            CHECK(counted.status == states.status);
+            CHECK(counted.success == (kp == T{5} || kp == T{10})); // at 1 the resonance's phase loses the loop, at 200 the dead time's
+        }
     }
 }

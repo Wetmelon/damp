@@ -89,22 +89,22 @@ These are estimates from the compiled code, not measurements on a board. Each ro
 
 | Design on the device | Level | Flash | Instructions in flash | Stack | Instructions executed |
 | -------------------- | ----- | ----- | --------------------- | ----- | --------------------- |
-| This example's PI, `tuned_pi(process)` | `-O2` | 2.6 kB | 661 | 0.25 kB | 510 |
-| | `-Os` | 3.7 kB | 1,021 | 0.59 kB | 1,800 |
-| With the `Require`, `tuned_pi(process, kMargins)` | `-O2` | 77.5 kB | 22,479 | 2.8 kB | 1.24 million |
-| | `-Os` | 62.7 kB | 18,702 | 2.8 kB | 2.58 million |
-| A PID by `LoopShape` on a second-order plant | `-O2` | 72.7 kB | 21,418 | 2.7 kB | 42,000 |
-| | `-Os` | 58.5 kB | 17,872 | 3.1 kB | 58,000 |
-| The same PID with a `Require` | `-O2` | 94.9 kB | 27,733 | 2.9 kB | 0.58 million |
-| | `-Os` | 72.2 kB | 21,955 | 2.9 kB | 1.26 million |
+| This example's PI, `tuned_pi(process)` | `-O2` | 3.9 kB | 1,143 | 0.48 kB | 1,500 |
+| | `-Os` | 3.7 kB | 1,104 | 0.59 kB | 1,800 |
+| With the `Require`, `tuned_pi(process, kMargins)` | `-O2` | 26.0 kB | 7,410 | 2.5 kB | 1.11 million |
+| | `-Os` | 21.3 kB | 6,289 | 2.4 kB | 1.90 million |
+| A PID by `LoopShape` on a second-order plant | `-O2` | 38.2 kB | 11,234 | 1.9 kB | 130,000 |
+| | `-Os` | 32.4 kB | 9,963 | 2.0 kB | 134,000 |
+| The same PID with a `Require` | `-O2` | 50.0 kB | 14,659 | 2.7 kB | 0.77 million |
+| | `-Os` | 40.1 kB | 12,392 | 2.4 kB | 1.18 million |
 
 - **Flash** is the code and constants of a program with only that call in it, the C library's math included, linked with `-Wl,--gc-sections` and newlib-nano. An application that already uses some of that code pays less.
-- **Stack** is the sum of the frames along the deepest call path.
+- **Stack** is the deepest the stack went in that run.
 - **Instructions executed** is a count from one run in an emulator (Unicorn's Cortex-M4), on one process per row. It is not a cycle count: a division or a square root takes 14 cycles, and flash wait states add to every row.
 - The flags are `-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -std=c++20 -ffast-math -fno-exceptions -fno-rtti -fno-threadsafe-statics -ffunction-sections -fdata-sections`.
 
 What to take from it:
 
 - The rule alone is a few hundred instructions. It fits in a control tick.
-- The margins are most of the cost: the loop is evaluated over a frequency grid, and its stability is read from an eigenvalue solve. More than a million instructions is several milliseconds at least on a 168 MHz part. That fits this loop's 50 ms period. In a faster loop, run the design in a background task and hand the result to the tick ([Who owns a law](../../../docs/guide.md#who-owns-a-law)).
+- The margins are most of the cost: the loop is evaluated over a frequency grid, and its stability is counted from the encirclements of −1. More than a million instructions is several milliseconds at least on a 168 MHz part. That fits this loop's 50 ms period. In a faster loop, run the design in a background task and hand the result to the tick ([Who owns a law](../../../docs/guide.md#who-owns-a-law)).
 - On a small part, leave the `Require` out of the device's call, and check the margins of the gains on the host that commissions the unit.
