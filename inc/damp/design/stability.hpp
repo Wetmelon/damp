@@ -44,6 +44,7 @@
 #include "damp/matrix/eigen.hpp"
 #include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/matrix/solve.hpp"
 #include "damp/matrix/svd.hpp"
 #include "damp/systems/state_space.hpp"
 
@@ -179,45 +180,68 @@ gramian_lyapunov(const Matrix<NX, NX, T>& A, const Matrix<NX, NX, T>& Q, bool di
 }
 
 /**
- * @brief Whether every eigenvalue of @p A lies strictly inside the circle of radius @p radius about 0
+ * @brief Whether the powers of @p M, squared in place, fall to 0: every eigenvalue of @p M lies inside
+ *        the unit circle
  *
- * In double, by the eigenvalues; a computation that does not converge is a false.
- *
- * In float, by squaring, in double: the powers @f$ M_k = (A/r)^{2^k} @f$ fall to 0 where every
- * eigenvalue is inside, so @f$ \|M_k\|_\infty < 1 @f$ proves it, and grow where one is outside, so
- * @f$ |\operatorname{tr} M_k| > N @f$ disproves it: 2N here, past any rounding. A step k doubles the
- * distance to the circle, so about log₂(1/δ) of them decide a pole δ from it, and one still
- * undecided after 34 is on the circle to well within ε of a float: false. The products
- * lose κ²·10⁻¹⁶, κ the conditioning of A's eigenvectors, where an eigenvalue computed in float is
- * off by κ·10⁻⁷: closer to A's own for any κ under 10⁸, past which a float's eigenvalues hold no
- * digit. A diagonal scaling of the states scales every term of a product alike, so a matrix out of
- * balance costs a few steps and no accuracy. A double has no wider scalar to square in, and with
- * poles clustered in companion form κ² costs it more than its eigenvalues do, so it keeps them.
+ * By squaring: @f$ M_k = M^{2^k} @f$ falls to 0 where every eigenvalue is inside, so
+ * @f$ \|M_k\|_\infty < 1 @f$ proves it, and grows where one is outside, so
+ * @f$ |\operatorname{tr} M_k| > N @f$ disproves it. Each is tested a factor of 2 past any rounding,
+ * at 1/2 and at 2N: the powers of a turn on the circle, a pole at j, come back to I, whose norm
+ * rounds to either side of 1. A step k doubles the distance to the circle, so about log₂(1/δ) of
+ * them decide a pole δ from it, and one still undecided after 43, where a double's own rounding
+ * decides, is on the circle: false. The products lose κ²·10⁻¹⁶, κ the conditioning of M's
+ * eigenvectors, where an eigenvalue computed in float is off by κ·10⁻⁷: closer to a float matrix's
+ * own for any κ under 10⁸, past which its eigenvalues hold no digit. A diagonal scaling of the states
+ * scales every term of a product alike, so a matrix out of balance costs a few steps and no accuracy.
  *
  * It is a few hundred bytes where the eigenvalue solver is several kilobytes per size, which is
  * what a design made on a device links.
  *
  * @see "Normierte Ringe" (Gelfand, 1941): the spectral radius as @f$ \lim \|A^k\|^{1/k} @f$
  */
+template<size_t N>
+[[nodiscard]] constexpr bool powers_vanish(Matrix<N, N, double>& M) {
+    constexpr int kSquarings = damp::numeric_limits<double>::digits - 10;
+    for (int k = 0; k <= kSquarings; ++k) {
+        const double norm = mat::infinity_norm(M);
+        if (!damp::isfinite(norm)) {
+            return false; // an entry that is not finite, or powers that overflowed
+        }
+        if (norm < 0.5) {
+            return true;
+        }
+        if (damp::abs(M.trace()) > 2.0 * static_cast<double>(N)) {
+            return false;
+        }
+        M = Matrix<N, N, double>(M * M);
+    }
+    return false;
+}
+
+/**
+ * @brief Whether every eigenvalue of @p A lies strictly inside the circle of radius @p radius about 0
+ *
+ * Up to two states, by the signs of the characteristic polynomial at r and at −r and the size of the
+ * determinant (Jury's test). Past two, in float, by squaring A/r in double (powers_vanish), and in
+ * double by the eigenvalues; a computation that does not converge is a false. A double has no wider
+ * scalar to square in, and with poles clustered in companion form κ² costs it more than its
+ * eigenvalues do, so it keeps them.
+ */
 template<size_t N, typename T>
 [[nodiscard]] constexpr bool poles_within(const Matrix<N, N, T>& A, T radius) {
-    if constexpr (damp::is_same_v<T, float>) {
-        constexpr int        kSquarings = damp::numeric_limits<float>::digits + 10;
+    if constexpr (N == 2) {
+        const auto   S = damp::as<double>(A);
+        const double r = static_cast<double>(radius);
+        const double bc = S(0, 1) * S(1, 0);
+        const double below = ((r - S(0, 0)) * (r - S(1, 1))) - bc; // (r − λ₁)(r − λ₂)
+        const double above = ((r + S(0, 0)) * (r + S(1, 1))) - bc; // (r + λ₁)(r + λ₂)
+        const double det = (S(0, 0) * S(1, 1)) - bc;
+        return damp::isfinite(below + above) && below > 0.0 && above > 0.0 && det < r * r;
+    } else if constexpr (N < 2) {
+        return mat::all_of(A, [radius](T a) { return damp::isfinite(a) && damp::abs(a) < radius; });
+    } else if constexpr (damp::is_same_v<T, float>) {
         Matrix<N, N, double> M = damp::as<double>(A) * (1.0 / static_cast<double>(radius));
-        for (int k = 0; k <= kSquarings; ++k) {
-            const double norm = mat::infinity_norm(M);
-            if (!damp::isfinite(norm)) {
-                return false; // an entry of A that is not finite, or powers that overflowed
-            }
-            if (norm < 1.0) {
-                return true;
-            }
-            if (damp::abs(M.trace()) > 2.0 * static_cast<double>(N)) {
-                return false;
-            }
-            M = Matrix<N, N, double>(M * M);
-        }
-        return false;
+        return powers_vanish(M);
     } else {
         const auto eigen = mat::compute_eigenvalues(A);
         if (!eigen.success) {
@@ -225,6 +249,61 @@ template<size_t N, typename T>
         }
         for (const auto& v : eigen.values) {
             if (!(damp::abs(v) < radius)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+/**
+ * @brief Whether every eigenvalue of @p A has a real part strictly below @p bound
+ *
+ * Up to two states, by the signs of the trace and the determinant. Past two, in double, by the
+ * eigenvalues, as poles_within, and in float by the bilinear map in double, which takes the left
+ * half-plane onto the unit disk for any h > 0, so that one LU solve leaves the rest to powers_vanish:
+ * @f[
+ *   M = (I - hS)^{-1}(I + hS),\qquad S = A - \text{bound}\cdot I,\qquad \mu = \frac{1 + h\lambda}{1 - h\lambda}.
+ * @f]
+ * h is @f$ \|S^{16}\|_\infty^{-1/16} @f$ down to a power of two, at most 1/|λ| of the fastest pole and
+ * near it whatever the units of the states. The norm of S itself is that of a companion form's
+ * largest coefficient, the cutoff to the power N, which would put each μ of a fast filter on the
+ * circle. A pole λ is then about 2h·|Re λ| from the circle, and one nearer the axis than about 10⁻¹²
+ * of the fastest is on it: false.
+ *
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §9.3: the Cayley transform
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr bool poles_left_of(const Matrix<N, N, T>& A, T bound) {
+    if constexpr (N == 2) {
+        const auto   S = damp::as<double>(A);
+        const double a = S(0, 0) - static_cast<double>(bound);
+        const double d = S(1, 1) - static_cast<double>(bound);
+        const double det = (a * d) - (S(0, 1) * S(1, 0));
+        return damp::isfinite(det) && damp::isfinite(a + d) && a + d < 0.0 && det > 0.0;
+    } else if constexpr (N < 2) {
+        return mat::all_of(A, [bound](T a) { return damp::isfinite(a) && a < bound; });
+    } else if constexpr (damp::is_same_v<T, float>) {
+        const auto                 I = Matrix<N, N, double>::identity();
+        const Matrix<N, N, double> S = damp::as<double>(A) - (static_cast<double>(bound) * I);
+        Matrix<N, N, double>       power = S;
+        for (int k = 0; k < 4; ++k) {
+            power = Matrix<N, N, double>(power * power);
+        }
+        const double norm = mat::infinity_norm(power);
+        if (!damp::finite_positive(norm)) {
+            return false; // an entry of A that is not finite, or every pole at the bound
+        }
+        const Matrix<N, N, double> hS = S * mat::detail::scale_by_pow2(1.0, -(mat::detail::binary_exponent(norm) >> 4) - 1);
+        auto                       M = mat::lu_solve(Matrix<N, N, double>(I - hS), Matrix<N, N, double>(I + hS));
+        return M && powers_vanish(*M); // no M: a pole at 1/h
+    } else {
+        const auto eigen = mat::compute_eigenvalues(A);
+        if (!eigen.success) {
+            return false;
+        }
+        for (const auto& v : eigen.values) {
+            if (!(v.real() < bound)) {
                 return false;
             }
         }
@@ -658,8 +737,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *
  * Continuous (sys.Ts = 0): every eigenvalue of A has Re(λ) < 0. Discrete (sys.Ts > 0):
  * every eigenvalue has |λ| < 1. An eigenvalue computation that does not converge
- * reports unstable. A discrete model in float is judged in double, by squaring A, which is closer
- * to A's own poles than eigenvalues computed in float.
+ * reports unstable. A model in float is judged in double, by squaring A, or its bilinear map where it
+ * is continuous, which is closer to A's own poles than eigenvalues computed in float.
  *
  * @param sys State-space model; only A and Ts are used
  * @return true if every pole is inside the domain's stability region
@@ -671,19 +750,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return false; // no time domain: no stability region
     }
-    if (sys.is_discrete()) {
-        return detail::poles_within(sys.A, T{1});
-    }
-    const auto eigen = mat::compute_eigenvalues(sys.A);
-    if (!eigen.success) {
-        return false;
-    }
-    for (size_t i = 0; i < NX; ++i) {
-        if (!(eigen.values[i].real() < T{0})) {
-            return false;
-        }
-    }
-    return true;
+    return sys.is_discrete() ? detail::poles_within(sys.A, T{1}) : detail::poles_left_of(sys.A, T{0});
 }
 
 /**

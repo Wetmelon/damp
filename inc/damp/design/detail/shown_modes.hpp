@@ -14,7 +14,6 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/stability.hpp"
-#include "damp/matrix/eigen.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/detail/law_block.hpp"
 #include "damp/systems/realization.hpp"
@@ -42,16 +41,7 @@ template<TimeDomain D, size_t NX, size_t NU, size_t NY, typename T>
     if constexpr (D == TimeDomain::discrete) {
         return stability::detail::poles_within(modes.hidden, T{1} + band);
     } else {
-        const auto eigen = mat::compute_eigenvalues(modes.hidden);
-        if (!eigen.success) {
-            return false;
-        }
-        for (const auto& v : eigen.values) {
-            if (!(v.real() <= band)) {
-                return false;
-            }
-        }
-        return true;
+        return modes.norm == T{0} || stability::detail::poles_left_of(modes.hidden, band); // a plant of integrators alone: each mode at 0
     }
 }
 
@@ -103,8 +93,8 @@ enum class HiddenModes : bool {
  *        @p D: every eigenvalue of the closed loop inside the stability boundary, or of the loop on
  *        the modes z shows where the others are ones @p Hidden takes
  *
- * The domain is the caller's to name, not read from the law's period: a discrete loop then links no
- * eigenvalue solver in float (stability::detail::poles_within).
+ * The domain is the caller's to name, not read from the law's period: a design made on a device then
+ * links the test of its own domain alone (stability::detail::poles_within, or poles_left_of).
  */
 template<HiddenModes Hidden, size_t NR, TimeDomain D = TimeDomain::discrete, size_t NX, size_t NU, size_t NZ, size_t NC, typename T>
 [[nodiscard]] constexpr bool holds_what_it_reads(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const Matrix<NZ, NX, T>& S, const StateSpace<NC, NR + NZ, NU, T>& law) {
