@@ -69,6 +69,7 @@ and [known limitations](docs/known_limitations.md)).
 - **Breaking:** `ESO::disturbance_estimate()` is in the units of the input, f̂/b₀, as every other estimator's is, so `u − d̂` cancels it; f̂ is the last entry of `state()` (#587).
 - **Breaking:** `disturbance_estimate()` is a number where there is one disturbance, on an LQG, an LQGI, an ADRC, an MPC, a `KalmanFilter`, and a `FixedGainObserver`: drop the `(0)`, and write `ColVec{est.disturbance_estimate()}` in code for any number of them (#587).
 - A `constexpr` PID on an `FOPDT` with a `Require` takes about half the compile-time operations, so one with a `MeasurementFilter` too fits g++'s default `-fconstexpr-ops-limit` (#577).
+- A call without its `Ts`, its horizons, or its window, an EKF's or a UKF's `.Q` that doesn't fit its model, and a `Cascade` of laws at unmatched periods are refused with what to write, in place of `no matching function` or a bare status (#592).
 
 ### Fixed
 

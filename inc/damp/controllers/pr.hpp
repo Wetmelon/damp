@@ -468,6 +468,7 @@ template<size_t NH, typename... Opts>
  *      (Zmood & Holmes, 2003), IEEE Trans. Power Electronics 18(3), doi:10.1109/TPEL.2003.810852
  */
 template<typename T = double, typename... Opts>
+    requires(!detail::design_option<T>)
 constexpr PRResult<T, detail::pr_resonators<Opts...>, detail::siso_parts<Opts...>> pr(const PRSpec<T>& spec, T Ts, const Opts&... opts) {
     constexpr bool kRequired = !detail::asks_no_margins<Opts...>;
     static_assert(
@@ -503,6 +504,14 @@ constexpr PRResult<T, detail::pr_resonators<Opts...>, detail::siso_parts<Opts...
     }
     detail::set_status(out, DesignStatus::ok);
     return out;
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto pr(const PRSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return pr(spec, T{0}, opts...);
 }
 
 } // namespace design

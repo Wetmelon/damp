@@ -171,14 +171,14 @@ public:
         return step_of<Trajectory::given, StateOf<X>>(None{}, x_ref, u_ref, ColVec<NM, T>{}, m);
     }
 
-    /** @brief Takes the place of step(m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
+    /** @brief Takes the place of step(m) while another source drives the plant: runs its predict() and update(m), then sets the memory from @p u, the input applied: the next command starts from it on a law with integrators or a design::Handover, and on an MPC. */
     constexpr void track(const ColVec<NU, T>& u, const Measurement& m)
         requires(!kR && !kD)
     {
         runtime().template tick_track<Trajectory::left_out, None>(u, None{}, None{}, None{}, ColVec<NM, T>{}, m);
     }
 
-    /** @brief Takes the place of step(x_ref, u_ref, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
+    /** @brief Takes the place of step(x_ref, u_ref, m) while another source drives the plant: runs its predict() and update(m), then sets the memory from @p u, the input applied: the next command starts from it on a law with integrators or a design::Handover, and on an MPC. */
     template<typename X = State>
     constexpr void track(const ColVec<NU, T>& u, const X& x_ref, const ColVec<NU, T>& u_ref, const Measurement& m)
         requires(!kR && !kD && Shape::template state_arg<X>)
@@ -193,22 +193,19 @@ public:
     // declaration's line, so the comment on it is the message.
 
     /** @brief Refuses a y_ref on a regulator. */
-    // a regulator takes no y_ref: to hold outputs at one, add design::TrackedOutputs{} to the design's options ({i, ...} for some of them)
     template<typename... A>
         requires(refused_reference<sizeof...(A), 1>)
-    constexpr Command control(const A&...) = delete;
+    constexpr Command control(const A&...) = delete; // a regulator takes no y_ref: to hold outputs at one, add design::TrackedOutputs{} to the design's options ({i, ...} for some of them)
 
     /** @brief Refuses a y_ref on a regulator. */
-    // a regulator takes no y_ref: to hold outputs at one, add design::TrackedOutputs{} to the design's options ({i, ...} for some of them)
     template<typename... A>
         requires(refused_reference<sizeof...(A), 2>)
-    constexpr Command step(const A&...) = delete;
+    constexpr Command step(const A&...) = delete; // a regulator takes no y_ref: to hold outputs at one, add design::TrackedOutputs{} to the design's options ({i, ...} for some of them)
 
     /** @brief Refuses a y_ref on a regulator. */
-    // a regulator takes no y_ref: to hold outputs at one, add design::TrackedOutputs{} to the design's options ({i, ...} for some of them)
     template<typename... A>
         requires(refused_reference<sizeof...(A), 3>)
-    constexpr void track(const A&...) = delete;
+    constexpr void track(const A&...) = delete; // a regulator takes no y_ref: to hold outputs at one, add design::TrackedOutputs{} to the design's options ({i, ...} for some of them)
 
     // ---- y_ref, no d --------------------------------------------------------------------
 
@@ -244,7 +241,7 @@ public:
         return step_of<Trajectory::given, StateOf<X>>(y_ref, x_ref, u_ref, ColVec<NM, T>{}, m);
     }
 
-    /** @brief Takes the place of step(y_ref, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
+    /** @brief Takes the place of step(y_ref, m) while another source drives the plant: runs its predict() and update(m), then sets the memory from @p u, the input applied: the next command starts from it on a law with integrators or a design::Handover, and on an MPC. */
     template<typename R = Reference>
     constexpr void track(const ColVec<NU, T>& u, const R& y_ref, const Measurement& m)
         requires(kR && !kD && Shape::template reference_arg<R>)
@@ -252,7 +249,7 @@ public:
         runtime().template tick_track<Trajectory::left_out, None>(u, y_ref, None{}, None{}, ColVec<NM, T>{}, m);
     }
 
-    /** @brief Takes the place of step(y_ref, x_ref, u_ref, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
+    /** @brief Takes the place of step(y_ref, x_ref, u_ref, m) while another source drives the plant: runs its predict() and update(m), then sets the memory from @p u, the input applied: the next command starts from it on a law with integrators or a design::Handover, and on an MPC. */
     template<typename R = Reference, typename X = State>
     constexpr void track(const ColVec<NU, T>& u, const R& y_ref, const X& x_ref, const ColVec<NU, T>& u_ref, const Measurement& m)
         requires(kR && !kD && Shape::template reference_arg<R> && Shape::template state_arg<X>)
@@ -292,14 +289,14 @@ public:
         return step_of<Trajectory::given, StateOf<X>>(None{}, x_ref, u_ref, d, m);
     }
 
-    /** @brief Takes the place of step(d, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
+    /** @brief Takes the place of step(d, m) while another source drives the plant: runs its predict() and update(m), then sets the memory from @p u, the input applied: the next command starts from it on a law with integrators or a design::Handover, and on an MPC. */
     constexpr void track(const ColVec<NU, T>& u, const ColVec<NM, T>& d, const Measurement& m)
         requires(!kR && kD)
     {
         runtime().template tick_track<Trajectory::left_out, None>(u, None{}, None{}, None{}, d, m);
     }
 
-    /** @brief Takes the place of step(x_ref, u_ref, d, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
+    /** @brief Takes the place of step(x_ref, u_ref, d, m) while another source drives the plant: runs its predict() and update(m), then sets the memory from @p u, the input applied: the next command starts from it on a law with integrators or a design::Handover, and on an MPC. */
     template<typename X = State>
     constexpr void track(const ColVec<NU, T>& u, const X& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const Measurement& m)
         requires(!kR && kD && Shape::template state_arg<X>)
@@ -341,7 +338,7 @@ public:
         return step_of<Trajectory::given, StateOf<X>>(y_ref, x_ref, u_ref, d, m);
     }
 
-    /** @brief Takes the place of step(y_ref, d, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
+    /** @brief Takes the place of step(y_ref, d, m) while another source drives the plant: runs its predict() and update(m), then sets the memory from @p u, the input applied: the next command starts from it on a law with integrators or a design::Handover, and on an MPC. */
     template<typename R = Reference>
     constexpr void track(const ColVec<NU, T>& u, const R& y_ref, const ColVec<NM, T>& d, const Measurement& m)
         requires(kR && kD && Shape::template reference_arg<R>)
@@ -349,7 +346,7 @@ public:
         runtime().template tick_track<Trajectory::left_out, None>(u, y_ref, None{}, None{}, d, m);
     }
 
-    /** @brief Takes the place of step(y_ref, x_ref, u_ref, d, m) while another source drives the plant: runs its predict() and update(m), then sets the memory so that the next command starts from @p u, the input applied. */
+    /** @brief Takes the place of step(y_ref, x_ref, u_ref, d, m) while another source drives the plant: runs its predict() and update(m), then sets the memory from @p u, the input applied: the next command starts from it on a law with integrators or a design::Handover, and on an MPC. */
     template<typename R = Reference, typename X = State>
     constexpr void track(const ColVec<NU, T>& u, const R& y_ref, const X& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const Measurement& m)
         requires(kR && kD && Shape::template reference_arg<R> && Shape::template state_arg<X>)

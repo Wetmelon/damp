@@ -310,6 +310,14 @@ constexpr InnovationDOBResult<T> innovation_dob(const InnovationDOBSpec<T>& spec
     return detail::set_status(out, DesignStatus::ok);
 }
 
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto innovation_dob(const InnovationDOBSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return innovation_dob(spec, T{0}, opts...);
+}
+
 /**
  * @struct DOBSpec
  * @brief Sets the Q filter of a disturbance observer, as in `DOBSpec{.q_bandwidth = 200.0}`.
@@ -1133,7 +1141,9 @@ public:
     // ---- the tick -----------------------------------------------------------------------
 
     /**
-     * @brief Runs one tick: estimates the disturbance from the reading, and returns the command to apply.
+     * @brief Runs one tick, given the reading first and then the command: estimates the disturbance, and returns the command to apply.
+     *
+     * The two swapped compile too, so mind the order.
      *
      * Apply the value it returns, as the next tick takes it for the plant's input. If a later stage changes it,
      * call `back_calculate`.

@@ -333,6 +333,7 @@ inline constexpr size_t repetitive_taps = [] {
  *      doi:10.1109/9.1274
  */
 template<size_t MaxPeriod = 0, typename T = double, typename... Opts>
+    requires(!detail::design_option<T>)
 constexpr RepetitiveResult<T, detail::repetitive_taps<Opts...>, MaxPeriod> repetitive(const RepetitiveSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::repetitive_options::check<Opts...>();
     constexpr size_t kTaps = detail::repetitive_taps<Opts...>;
@@ -358,6 +359,14 @@ constexpr RepetitiveResult<T, detail::repetitive_taps<Opts...>, MaxPeriod> repet
         gains.q_side[i - 1] = q * static_cast<scalar>(detail::binomial_tap(half, i));
     }
     return detail::repetitive_result<MaxPeriod>(gains, Ts, lead.has_value());
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<size_t MaxPeriod = 0, typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto repetitive(const RepetitiveSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return repetitive<MaxPeriod>(spec, T{0}, opts...);
 }
 
 } // namespace design

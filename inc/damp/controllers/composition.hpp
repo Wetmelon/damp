@@ -408,7 +408,7 @@ private:
     /** @brief A count of 0, or laws whose periods are not in its ratio (1 without InnerTicks), does not compile under constant evaluation. */
     constexpr void refuse_if_unpaced() const {
         if (!paced() && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // constant-evaluated: InnerTicks{0}, or an outer law not at N times the inner law's period
+            detail::design_refused::periods_not_in_ratio_of_InnerTicks_N(); // constant-evaluated: InnerTicks{0}, or an outer law not at N times the inner law's period
         }
     }
 };

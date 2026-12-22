@@ -196,6 +196,14 @@ constexpr ExactDifferentiatorResult<T> exact_differentiator(const ExactDifferent
     return detail::set_status(out, DesignStatus::ok);
 }
 
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto exact_differentiator(const ExactDifferentiatorSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return exact_differentiator(spec, T{0}, opts...);
+}
+
 } // namespace design
 
 /**

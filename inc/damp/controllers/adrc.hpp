@@ -342,6 +342,7 @@ template<size_t N, typename P, typename T, typename Gains, typename... Opts>
  * @see design::state_feedback, design::eso
  */
 template<size_t NX, typename T, typename... Opts>
+    requires(!detail::design_option<T>)
 [[nodiscard]] constexpr auto adrc(const ADRCGains<T>& gains, T Ts, const Opts&... opts) {
     static_assert(NX >= 1, "An ADRC's order NX is the plant's, at least 1: design::adrc<1> for a first-order plant, design::adrc<2> for a second-order one.");
     detail::check_siso_options<detail::adrc_options, Opts...>();
@@ -358,6 +359,14 @@ template<size_t NX, typename T, typename... Opts>
     } else {
         return detail::adrc_designed<NX>(gains, Ts, opts...);
     }
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<size_t NX, typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto adrc(const ADRCGains<T>& gains, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return adrc<NX>(gains, T{0}, opts...);
 }
 
 /**
@@ -436,6 +445,14 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
             }
         }
     }
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<typename P, typename Spec = detail::Unspelled, typename... Opts>
+    requires detail::ChainPlant<detail::adrc_plant_t<P>> && (!detail::gives_sample_time<Spec>)
+constexpr auto adrc(const P& plant, const Spec& gains = Spec{}, const Opts&... opts) {
+    detail::refuse_without_ts<P, Spec, Opts...>();
+    return adrc(plant, detail::chain_plant_scalar_t<detail::adrc_plant_t<P>>{0}, gains, opts...);
 }
 
 } // namespace design

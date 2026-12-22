@@ -197,6 +197,7 @@ struct [[nodiscard]] SMCResult {
  *      textbook treatment of the surface and boundary-layer design
  */
 template<typename T, typename... Opts>
+    requires(!detail::design_option<T>)
 constexpr SMCResult<T, detail::siso_parts<Opts...>> smc(const SMCGains<T>& gains, T Ts, const Opts&... opts) {
     using Result = SMCResult<T, detail::siso_parts<Opts...>>;
     detail::check_siso_options<detail::smc_options, Opts...>();
@@ -214,6 +215,14 @@ constexpr SMCResult<T, detail::siso_parts<Opts...>> smc(const SMCGains<T>& gains
     }
     detail::set_status(out, DesignStatus::ok);
     return out;
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto smc(const SMCGains<T>& gains, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return smc(gains, T{0}, opts...);
 }
 
 } // namespace design

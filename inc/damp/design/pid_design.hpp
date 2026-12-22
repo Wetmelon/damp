@@ -566,6 +566,18 @@ struct pid_model<TransferFunction<NN, ND, U>> : pid_model<void> {
     static constexpr bool   all_pole = NN == 1; ///< A plant whose form has no zero: num = {b₀}
 };
 
+/** @brief Whether design::pid takes @p Model only with Ts: a continuous model that is no PlantModel (an FOPDT, an Ultimate, a TransferFunction), or gains. */
+template<typename Model>
+inline constexpr bool pid_needs_ts = !PlantModel<Model> && (pid_model<Model>::fopdt || pid_model<Model>::ultimate || pid_model<Model>::plant);
+
+/** @brief Gains in parallel form. */
+template<typename T>
+inline constexpr bool pid_needs_ts<Parallel<T>> = true;
+
+/** @brief Gains in standard form. */
+template<typename T>
+inline constexpr bool pid_needs_ts<Standard<T>> = true;
+
 /**
  * @brief A model in its loop, behind design::pid's InputDelay and read through its MeasurementFilter,
  *        one or both: what SIMC, AMIGO, and LoopShape tune with them
@@ -1483,6 +1495,14 @@ template<typename T, typename... Opts>
         [&](const detail::PIDOptions<T>& /*o*/) { return detail::pid_gains_tuning(gains); },
         opts...
     );
+}
+
+/** @brief Refuses a model or gains without `Ts`: only a discrete plant gives its own. */
+template<typename Model, typename... Rest>
+    requires(detail::pid_needs_ts<Model> && !detail::gives_sample_time<Rest...>)
+constexpr auto pid(const Model& model, const Rest&... rest) {
+    detail::refuse_without_ts<Model, Rest...>();
+    return pid(model, 0, rest...);
 }
 
 /**

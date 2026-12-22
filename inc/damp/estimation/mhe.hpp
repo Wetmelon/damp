@@ -355,6 +355,17 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
     return detail::mhe_spec_of<detail::Domain::sampled, NH>(plant, Ts, noise, opts...);
 }
 
+/** @brief Refuses a call without its window, `mhe(plant, …)`. */
+template<size_t NH = 0, PlantModel P, typename Second = detail::Unspelled, typename Third = detail::Unspelled, typename... Opts>
+    requires(NH == 0)
+constexpr auto mhe(const P& /*plant*/, const Second& /*Ts or noise*/ = Second{}, const Third& /*noise or option*/ = Third{}, const Opts&... /*opts*/) {
+    static_assert(
+        detail::mhe_horizon<NH>,
+        "design::mhe takes its window as a template argument: design::mhe<NH>(plant, kTs, KalmanNoise{.Q = ..., .R = ...}, opts...), NH steps, at least 1."
+    );
+    return detail::Unspelled{};
+}
+
 } // namespace design
 
 /**
@@ -677,7 +688,9 @@ public:
     }
 
     /**
-     * @brief Runs one tick: predicts with the last input, then updates with the reading.
+     * @brief Runs one tick, given the reading first and then the last input: predicts with the input, then updates with the reading.
+     *
+     * With one input and one output, the two swapped compile too, so mind the order.
      *
      * @param y The reading taken now.
      * @param u The input applied over the period before it, with a measured disturbance after it.

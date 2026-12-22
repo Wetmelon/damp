@@ -382,6 +382,20 @@ public:
         static_assert(!discrete, "A discrete model gives its own sample time: UnscentedKalmanFilter ukf{DiscreteModel{f, kTs}, {.Q = Qd}}, without Ts.");
     }
 
+    /** @brief Refuses a process noise that is not NX × NX in the model's scalar. */
+    template<typename... Rest>
+        requires(!discrete)
+    constexpr UnscentedKalmanFilter(const Model& /*model*/, T /*Ts*/, const detail::MisfitNoise<NX, T>& /*noise*/, const Rest&... /*rest*/) {
+        detail::refuse_misfit_noise<detail::MisfitNoise<NX, T>, NX, T>();
+    }
+
+    /** @brief Refuses a process noise that is not NX × NX in the model's scalar. */
+    template<typename... Rest>
+        requires discrete
+    constexpr UnscentedKalmanFilter(const Model& /*model*/, const detail::MisfitNoise<NX, T>& /*noise*/, const Rest&... /*rest*/) {
+        detail::refuse_misfit_noise<detail::MisfitNoise<NX, T>, NX, T>();
+    }
+
     // ---- the tick -----------------------------------------------------------------------
 
     /**
@@ -839,6 +853,16 @@ UnscentedKalmanFilter(
     const damp::type_identity_t<Matrix<detail::model_shape<Model>::states, detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&,
     const damp::type_identity_t<UnscentedParams<typename detail::model_shape<Model>::scalar>>&
 ) -> UnscentedKalmanFilter<Model>;
+
+/** @brief Refuses a process noise that is not NX × NX in the model's scalar: deduced, for the constructor to say so. */
+template<typename Model, typename... Rest>
+UnscentedKalmanFilter(const Model&, typename detail::model_shape<Model>::scalar, const damp::type_identity_t<detail::MisfitNoise<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&, const Rest&...)
+    -> UnscentedKalmanFilter<Model>;
+
+/** @brief Refuses the same beside a discrete model. */
+template<typename Model, typename... Rest>
+    requires detail::declares_sample_time<Model>
+UnscentedKalmanFilter(const Model&, const damp::type_identity_t<detail::MisfitNoise<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&, const Rest&...) -> UnscentedKalmanFilter<Model>;
 
 /** @brief Deduce the filter from a discrete model, which gives its sample time: `UnscentedKalmanFilter ukf{DiscreteModel{f, kTs}, {.Q = Qd}}`. */
 template<typename Model>

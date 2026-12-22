@@ -546,6 +546,32 @@ inline constexpr bool starts_with_option = true;
 template<typename O, typename... Rest>
 inline constexpr bool starts_with_option<O, Rest...> = design_option<O>;
 
+/** @brief A call's arguments after its spec or its plant, @p Rest, start with its sample time, a number. */
+template<typename... Rest>
+inline constexpr bool gives_sample_time = false;
+
+/** @brief The first of them is a number. */
+template<typename First, typename... Rest>
+inline constexpr bool gives_sample_time<First, Rest...> = damp::is_arithmetic_v<First>;
+
+/**
+ * @brief Refuses, at compile time, a call of a sampled design without its sample time.
+ *
+ * A design that has no form without `Ts` calls it in an overload that takes the call without one:
+ * the compiler's "no matching function" would not say what is missing.
+ *
+ * @tparam T    The design's scalar or plant: the check waits for the call
+ * @tparam Rest The call's arguments after its spec or its plant
+ */
+template<typename T, typename... Rest>
+consteval void refuse_without_ts() {
+    static_assert(
+        gives_sample_time<Rest...>,
+        "The sample time is missing: Ts, in seconds, is the second argument, after the spec or the plant: "
+        "design::fn(spec, kTs, opts...), design::fn(plant, kTs, spec, opts...)."
+    );
+}
+
 /** @brief @p Opt is of one of the kinds @p Kinds, an option_set's entries: a kind, or a group's kinds (one_of). */
 template<typename Opt, typename... Kinds>
 inline constexpr bool option_of_kinds = (set_entry<Kinds>::template lists<Opt> || ...);
@@ -575,20 +601,20 @@ consteval bool refuse_known_option() {
     if constexpr (damp::is_same_v<K, kind::ActuatorLimits>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "ActuatorLimits bounds a law's command: an option of design::state_feedback, mpc, pid, pr, lead_lag, smc, stsmc, adrc, esc and relay_test, not of "
-            "this design; a PLL's frequency is bounded by FrequencyLimits (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+            "ActuatorLimits bounds a law's command: an option of design::state_feedback, mpc, pid, smith_predictor, pr, lead_lag, smc, stsmc, adrc, esc, "
+            "and relay_test, not of this design; a PLL's frequency is bounded by FrequencyLimits (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::ActuatorRateLimits>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "ActuatorRateLimits bounds a law's move: an option of design::state_feedback, mpc, pid, pr, lead_lag, smc, stsmc and adrc, not of this design "
+            "ActuatorRateLimits bounds a law's move: an option of design::state_feedback, mpc, pid, smith_predictor, pr, lead_lag, smc, stsmc, and adrc, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::DisturbanceLimits>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
             "DisturbanceLimits bounds a disturbance estimate: an option of design::state_feedback, mpc, kalman, observer, and mhe with a disturbance model, and "
-            "of design::dob and innovation_dob, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+            "of design::adrc, dob, and innovation_dob, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::OperatingPointLimits>) {
         static_assert(
@@ -605,7 +631,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::Handover>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "Handover fades a law's first command after track(): an option of design::state_feedback, design::pid, design::pr, and the lead-lag designs, not of "
+            "Handover fades a law's first command after track(): an option of design::state_feedback, adrc, pid, pr, and the lead-lag designs, not of "
             "this design (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::IntegralAction>) {
@@ -631,7 +657,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::MeasuredDisturbance>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "MeasuredDisturbance is an option of design::state_feedback, mpc, observer, kalman and mhe, not of this design "
+            "MeasuredDisturbance is an option of design::state_feedback, adrc, mpc, observer, kalman, and mhe, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::KalmanNoise> || damp::is_same_v<K, kind::ObserverPoles> || damp::is_same_v<K, kind::ObserverGain>) {
@@ -644,15 +670,15 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::InputDelay>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "InputDelay is an option of design::state_feedback, mpc, observer, kalman, mhe, state_feedforward, output_inverse, close_loop, pid, lead, lag and "
-            "lead_lag, not of this design. Another SISO law's dead time is its model's, or a Smith predictor's: "
+            "InputDelay is an option of design::state_feedback, adrc, mpc, observer, kalman, mhe, state_feedforward, output_inverse, close_loop, pid, lead, lag, "
+            "lead_lag, and loop_margins, and of the sampled simulations, not of this design. Another SISO law's dead time is its model's, or a Smith predictor's: "
             "design::smith_predictor(model, kTs, InputDelay<N>{L}, rule) (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::OutputDelay>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "OutputDelay is carried by a filter: an option of design::observer, kalman, mhe and close_loop, and of design::state_feedback and mpc with a "
-            "filter, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+            "OutputDelay is carried by a filter: an option of design::observer, kalman, mhe, adrc, close_loop, and loop_margins, and of design::state_feedback and "
+            "mpc with a filter, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::MeasurementFilter>) {
         static_assert(
@@ -676,13 +702,13 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::DerivativeFilter> || damp::is_same_v<K, kind::SetpointWeights>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "DerivativeFilter and SetpointWeights are options of design::pid, not of this design "
+            "DerivativeFilter and SetpointWeights are options of design::pid and smith_predictor, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::AntiWindup>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "AntiWindup is an option of design::pid and pr, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+            "AntiWindup is an option of design::pid, smith_predictor, and pr, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::RobustnessFilter>) {
         static_assert(
@@ -708,8 +734,8 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::InitialEstimate>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "InitialEstimate is an option of design::kalman, observer, mhe, rls, first_order_plant_estimator and encoder_tracker, and of state_feedback and mpc "
-            "with a filter, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+            "InitialEstimate is an option of design::kalman, observer, mhe, adrc, rls, first_order_plant_estimator, and encoder_tracker, and of state_feedback and "
+            "mpc with a filter, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::InitialCovariance>) {
         static_assert(

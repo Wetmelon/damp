@@ -454,6 +454,13 @@ constexpr SmithPredictorResult<T, N> smith_predictor(const FOPDT<T>& model, damp
     return smith_predictor(model, Ts, delay, SIMC<T>{.tau_c = model.tau, .mode = PIDMode::PI});
 }
 
+/** @brief Refuses a call without `Ts`. */
+template<typename T, size_t N, typename S, typename... Rest>
+constexpr auto smith_predictor(const FOPDT<T>& model, const InputDelay<N, S>& delay, const Rest&... rest) {
+    detail::refuse_without_ts<T, Rest...>();
+    return smith_predictor(model, T{0}, delay, rest...);
+}
+
 } // namespace design
 
 /**

@@ -1311,6 +1311,10 @@ constexpr DesignStatus mpc_invariant_terminal(
     return DesignStatus::ok;
 }
 
+/** @brief The horizons fit: 1 ≤ NC ≤ NP, NC 0 where the call left it out. */
+template<size_t NP, size_t NC>
+inline constexpr bool mpc_horizons = NC >= 1 && NC <= NP;
+
 /**
  * @brief design::mpc's QP on a discrete model of the law: its scales, the condensed cost and rows
  *        on the scaled signals, the terminal ingredient, and the certificate of the loop it closes
@@ -1339,7 +1343,7 @@ constexpr MPCArtifacts<S, T> mpc_impl(
     constexpr size_t NY = S.ny;
     constexpr size_t NT_max = S.nt_max;
     static_assert(NP >= 1, "Prediction horizon must be at least one step.");
-    static_assert(NC >= 1 && NC <= NP, "Control horizon must satisfy 1 <= NC <= NP.");
+    static_assert(mpc_horizons<NP, NC>, "Control horizon must satisfy 1 <= NC <= NP.");
     static_assert(NX == S.nxl() && ND == S.ndm(), "The QP's model is the law's, its disturbance channels [d̂; d].");
 
     constexpr size_t NXA = NX + NU + ND;

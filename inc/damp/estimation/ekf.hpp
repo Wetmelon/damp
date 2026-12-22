@@ -272,6 +272,20 @@ public:
         static_assert(!discrete, "A discrete model gives its own sample time: ExtendedKalmanFilter ekf{DiscreteModel{f, kTs}, {.Q = Qd}}, without Ts.");
     }
 
+    /** @brief Refuses a process noise that is not NX × NX in the model's scalar. */
+    template<typename... Rest>
+        requires(!discrete)
+    constexpr ExtendedKalmanFilter(const Model& /*model*/, T /*Ts*/, const detail::MisfitNoise<NX, T>& /*noise*/, const Rest&... /*rest*/) {
+        detail::refuse_misfit_noise<detail::MisfitNoise<NX, T>, NX, T>();
+    }
+
+    /** @brief Refuses a process noise that is not NX × NX in the model's scalar. */
+    template<typename... Rest>
+        requires discrete
+    constexpr ExtendedKalmanFilter(const Model& /*model*/, const detail::MisfitNoise<NX, T>& /*noise*/, const Rest&... /*rest*/) {
+        detail::refuse_misfit_noise<detail::MisfitNoise<NX, T>, NX, T>();
+    }
+
     // ---- the tick -----------------------------------------------------------------------
 
     /**
@@ -586,6 +600,16 @@ ExtendedKalmanFilter(
     const damp::type_identity_t<ColVec<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&,
     const damp::type_identity_t<Matrix<detail::model_shape<Model>::states, detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&
 ) -> ExtendedKalmanFilter<Model>;
+
+/** @brief Refuses a process noise that is not NX × NX in the model's scalar: deduced, for the constructor to say so. */
+template<typename Model, typename... Rest>
+ExtendedKalmanFilter(const Model&, typename detail::model_shape<Model>::scalar, const damp::type_identity_t<detail::MisfitNoise<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&, const Rest&...)
+    -> ExtendedKalmanFilter<Model>;
+
+/** @brief Refuses the same beside a discrete model. */
+template<typename Model, typename... Rest>
+    requires detail::declares_sample_time<Model>
+ExtendedKalmanFilter(const Model&, const damp::type_identity_t<detail::MisfitNoise<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&, const Rest&...) -> ExtendedKalmanFilter<Model>;
 
 /** @brief Deduce the filter from a discrete model, which gives its sample time: `ExtendedKalmanFilter ekf{DiscreteModel{f, kTs}, {.Q = Qd}}`. */
 template<typename Model>

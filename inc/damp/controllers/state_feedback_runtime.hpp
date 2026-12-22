@@ -193,10 +193,11 @@ namespace damp {
  * @par Handing over
  * While another source drives the plant (an operator, another law), call `track(u, …)` in place of
  * `step(…)`: the same arguments, after the input applied u. It runs the same `predict()` and
- * `update()`, then sets the memory that starts the next command from u. The integrators of an LQI
- * or an LQGI are preloaded, and an estimator predicts with u. A law with nothing to preload hands
- * over with its own command, unless its design took a `design::Handover`, which fades the
- * difference (docs/guide.md, "Bumpless transfer").
+ * `update()`, and an estimator predicts with u. The next command then starts from u on an LQI or an
+ * LQGI, whose integrators are preloaded inside their limits, and on any law whose design took a
+ * `design::Handover`, which fades the difference. An LQR and an LQG have nothing to preload: the next
+ * command is their own. An LQG with a disturbance model and an ADRC have learned the load, so their
+ * own command is near u once the plant is at a steady state (docs/guide.md, "Bumpless transfer").
  *
  * @par An argument that is not finite
  * One NaN or ±Inf in a reading, a reference, d, or a reported input does not stay in the law, and

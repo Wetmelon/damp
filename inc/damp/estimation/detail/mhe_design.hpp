@@ -359,6 +359,10 @@ template<typename Result, size_t NXW, size_t NUW, size_t NY, typename T>
     return set_status(art, DesignStatus::ok);
 }
 
+/** @brief The window spans a period: at least 1 step, 0 where the call left it out. */
+template<size_t NH>
+inline constexpr bool mhe_horizon = NH >= 1;
+
 /**
  * @brief design::mhe on the discrete @p model a filter design is on (mhe_filter_model(): the plant's
  *        own, or sampled_filter_model()'s, its delay states after the plant's, then a disturbance
@@ -382,7 +386,7 @@ template<MheShape S, size_t NXK, typename T, size_t NW, size_t NV>
     bool                                          recursive
 ) {
     using Result = MHEResult<S, T>;
-    static_assert(S.nh >= 1, "The estimation window must cover at least two states.");
+    static_assert(mhe_horizon<S.nh>, "The estimation window must cover at least two states.");
     static_assert(NXK == S.nxk(), "The model is the design's: the plant, its delay states, then d.");
     Result art{};
     art.limits.state = set.limits.state;

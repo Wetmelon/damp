@@ -235,6 +235,14 @@ constexpr EncoderTrackerResult<T> encoder_tracker(const EncoderTrackerSpec<T>& s
     return detail::set_status(out, DesignStatus::ok);
 }
 
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto encoder_tracker(const EncoderTrackerSpec<T>& spec, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return encoder_tracker(spec, T{0}, opts...);
+}
+
 } // namespace design
 
 /**

@@ -23,6 +23,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/detail/binomial.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law_family.hpp"
@@ -439,6 +440,13 @@ template<typename T = double, detail::ShaperSpec Shaper>
     result.Ts = Ts;
     detail::set_status(result, DesignStatus::ok);
     return result;
+}
+
+/** @brief Refuses a call without `Ts`. */
+template<typename T = double, detail::ShaperSpec Shaper>
+constexpr auto input_shaper(const FlexibleMode<T>& mode, const Shaper& shaper) {
+    detail::refuse_without_ts<T, Shaper>();
+    return input_shaper(mode, T{0}, shaper);
 }
 
 } // namespace damp::design

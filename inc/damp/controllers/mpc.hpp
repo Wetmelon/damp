@@ -590,6 +590,17 @@ template<size_t NP, size_t NC, PlantModel P, typename Cost = detail::Unspelled, 
     return detail::required(detail::plant_of(plant), detail::mpc_spec_of<detail::Domain::sampled, NP, NC>(plant, Ts, cost, opts...), opts...);
 }
 
+/** @brief Refuses a call without its two horizons, `mpc(plant, …)` or `mpc<NP>(plant, …)`. */
+template<size_t NP = 0, PlantModel P, typename Second = detail::Unspelled, typename Third = detail::Unspelled, typename... Opts>
+constexpr auto mpc(const P& /*plant*/, const Second& /*Ts or cost*/ = Second{}, const Third& /*cost or option*/ = Third{}, const Opts&... /*opts*/) {
+    static_assert(
+        detail::mpc_horizons<NP, 0>,
+        "design::mpc takes its horizons as template arguments: design::mpc<NP, NC>(plant, kTs, cost, opts...), NP steps of prediction and NC moves of control, "
+        "1 <= NC <= NP. design::suggest_mpc_horizon gives a pair from the settling time."
+    );
+    return detail::Unspelled{};
+}
+
 /**
  * @struct MPCHorizonSuggestion
  * @brief Holds the horizons `suggest_mpc_horizon` suggests for an MPC.

@@ -365,6 +365,14 @@ constexpr RLSResult<NP, T> rls(const RLSGains<T>& gains, T Ts, const Opts&... op
     }
 }
 
+/** @brief Refuses a call without `Ts`. */
+template<size_t NP, typename T = double, typename... Opts>
+    requires(!detail::gives_sample_time<Opts...>)
+constexpr auto rls(const RLSGains<T>& gains, const Opts&... opts) {
+    detail::refuse_without_ts<T, Opts...>();
+    return rls<NP>(gains, T{0}, opts...);
+}
+
 } // namespace design
 
 namespace detail {
