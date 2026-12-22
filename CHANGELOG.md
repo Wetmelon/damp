@@ -55,6 +55,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
+- `design::scurve` plans on from a state commanded in or near a cruise in `float`, where a speed past `max_velocity` by rounding alone was now and then refused, and a move too short to take any time ends at its target (#691).
 - `sim::smooth` gives a plant with a delay state (an `InputDelay`, an `OutputDelay`) the same estimate whatever order its states are in; with the delay state ahead of the states it drives, the smoothed delay state came out several times too large, with `success` true.
 - A PID about an operating point with an `ActuatorRateLimits` starts its first move from the point's u, as an LQ law does, where it ramped up from 0 after construction and `reset()`; `last_command()` reads the point's u there, on a `SmithPredictor` too.
 - `Cascade` and `SwitchedController` of laws about an operating point start from its u, where an inner command on its limit at the first tick wound the outer law toward 0.

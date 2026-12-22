@@ -87,16 +87,16 @@ struct [[nodiscard]] ScurveResult {
      */
     [[nodiscard]] constexpr TrajectoryState<T> eval(T t) const {
         TrajectoryState<T> s{};
-        if (t <= T{0} || count == 0 || !success) {
-            s.position = start_position;
-            s.velocity = start_velocity;
-            s.acceleration = (success && !(t < T{0}) && !(t > duration)) ? start_acceleration : T{0};
-            return s;
-        }
-        if (t >= duration) {
+        if (success && t >= duration) { // first, so that a move of no length in time ends too
             s.position = end_position;
             s.velocity = end_velocity;
             s.acceleration = (t > duration) ? T{0} : end_acceleration;
+            return s;
+        }
+        if (t <= T{0} || count == 0 || !success) {
+            s.position = start_position;
+            s.velocity = start_velocity;
+            s.acceleration = (success && !(t < T{0})) ? start_acceleration : T{0};
             return s;
         }
         const size_t i = detail::segment_at<kMaxSegments>(count, t, [this](size_t j) { return segments[j].start_time; });
@@ -188,8 +188,8 @@ scurve_problem(const trajectory::TrajectoryBoundary<T>& start, const trajectory:
     if (!holds_state(target, grow, slow, Vmax)) {
         return problem;
     }
-    problem.shed = detail::shed(ScurveState<T>::at(start.velocity / J, start.acceleration / J), slow, grow);
-    const auto axis = ScurveAxis<T>::between(problem.shed.state, target, grow, slow, Vmax);
+    problem.shed = detail::shed(at_limit(ScurveState<T>::at(start.velocity / J, start.acceleration / J), Vmax), slow, grow);
+    const auto axis = ScurveAxis<T>::between(problem.shed.state, at_limit(target, Vmax), grow, slow, Vmax);
     const T    rounding = T{4} * damp::eps<T>() * (damp::abs(start.position) + damp::abs(end.position)) / J;
     problem.times = ScurveTimes<T>::of(axis, (h / J) - problem.shed.distance, Vmax, rounding);
     problem.there = !(damp::abs(h) > T{0}) && !(damp::abs(start.velocity - end.velocity) > T{0}) && !(damp::abs(start.acceleration - end.acceleration) > T{0});
@@ -275,7 +275,7 @@ template<typename T>
  * The position, the velocity, and the acceleration go on without a step, whatever the target is. Plan when the target
  * changes, not on every tick: at a moving target, a move planned again on its way there may miss the distance by its
  * rounding, and have to back up and come again. A move that ends with a velocity or an acceleration needs its next target
- * by its last tick, as the player holds that last state. A `SnapLimit` ramps the jerk, which otherwise steps, for a machine that its steps excite. Several axes that are to finish together are planned in one call,
+ * by its last tick, as the player holds that last state. A start past max_velocity by rounding alone, as in a cruise, is at it. A `SnapLimit` ramps the jerk, which otherwise steps, for a machine that its steps excite. Several axes that are to finish together are planned in one call,
  * from an array of starts, one of targets, and one of limits.
  *
  * In float on a Cortex-M4F a plan takes about 6,000 cycles, and 9,200 at most in tests, 35 and 55 µs at 168 MHz: an
@@ -487,11 +487,11 @@ struct [[nodiscard]] SnapLimitedResult {
      * A failed design holds its start state. The segment is found by binary search over the segment starts, at most 4 halvings.
      */
     [[nodiscard]] constexpr TrajectoryState<T> eval(T t) const {
+        if (success && t >= duration) {
+            return {.position = end_position, .velocity = end_velocity};
+        }
         if (t <= T{0} || count == 0 || !success) {
             return {.position = start_position, .velocity = start_velocity};
-        }
-        if (t >= duration) {
-            return {.position = end_position, .velocity = end_velocity};
         }
         const size_t i = detail::segment_at<kMaxSegments>(count, t, [this](size_t j) { return segments[j].start_time; });
         return segments[i].state(t - segments[i].start_time);
