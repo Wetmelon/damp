@@ -7,9 +7,9 @@
 
 /**
  * @file mpc_types.hpp
- * @brief The types of an MPC design: what it is given (MPCCost, OutputLimits, CoupledLimits,
- *        IntegerInputs, HoldSteps, and the terminal options DareCost, TerminalCost, and InvariantSet),
- *        the limits its law takes at run time (MPCLimits), and what it hands its runtime (MPCArtifacts, MPCResult).
+ * @brief The types of an MPC design: what it is given (MPCCost, MPCBrysonWeights, OutputLimits,
+ *        CoupledLimits, IntegerInputs, HoldSteps, and the terminal options DareCost, TerminalCost, and InvariantSet), the limits its law takes at run time
+ *        (MPCLimits), and what it hands its runtime (MPCArtifacts, MPCResult).
  *
  * The design is design::mpc and the runtime MPC (mpc.hpp), over detail/mpc_design.hpp and
  * detail/mpc_core.hpp. The QP's box rows, which the design writes and the runtime's set_limits
@@ -107,7 +107,7 @@ using ::damp::detail::MPCTerminal;
  * The weights are on the signals in their own units: `Qy` per unit of `y` squared, `Rdu` and `Ru`
  * per unit of `u` squared. The limits do not scale them, so while no limit is active the law is the
  * same with the limits and without. To weight a signal as a fraction of its range `s`, divide the
- * weight by `s²`.
+ * weight by `s²`. `MPCBrysonWeights` does that from a tolerance on each signal.
  *
  * Their time base is the plant's. On a discrete plant they are per prediction step: `Qy` on each
  * sampled output, `Rdu` on each move `Δu`, `Ru` on each move's input. On a continuous plant,
@@ -161,6 +161,80 @@ struct MPCCost {
         );
         return {};
     }
+};
+
+namespace detail {
+
+/** @brief The first entry of a tolerance list the braces leave out, −max(), which no tolerance takes: mpc_tolerance_cost reads it as no tolerance. */
+template<typename T>
+inline constexpr T kNoTolerance = -damp::numeric_limits<T>::max();
+
+/** @brief The initializer of an MPCBrysonWeights' .y_max that the braces leave out: refused at compile time where it is used, as required_noise() refuses a KalmanNoise's Q or R. */
+template<typename T>
+[[nodiscard]] constexpr T required_output_tolerance() {
+    static_assert(
+        sizeof(T) == 0,
+        "MPCBrysonWeights' .y_max is required: the largest acceptable error of each output, +Inf for one left unweighted. "
+        "Give it, MPCBrysonWeights{.y_max = {...}, .du_max = {...}}."
+    );
+    return T{};
+}
+
+} // namespace detail
+
+/**
+ * @struct MPCBrysonWeights
+ * @brief Weights an MPC's cost by the largest acceptable value of each output's error and of each
+ *        input's distance from its target and move, by Bryson's rule.
+ *
+ * Each weight is one over its tolerance squared: `.y_max` gives
+ * @f$ Q_y = \mathrm{diag}(1/y_{max}^2) @f$, `.u_max` gives @f$ R_u = \mathrm{diag}(1/u_{max}^2) @f$,
+ * and `.du_max` gives @f$ R_{\Delta u} = \mathrm{diag}(1/\Delta u_{max}^2) @f$. It takes the place of
+ * an `MPCCost` in `design::mpc`:
+ * `mpc<30, 6>(plant, kTs, MPCBrysonWeights{.y_max = {0.02}, .u_max = {6.0}, .du_max = {50.0}}, opts...)`.
+ * The design is the one of the `MPCCost` with those weights, bit for bit, and `.slack_weight` is that
+ * cost's. These are weights, not limits: `ActuatorLimits` and `OutputLimits` bound the signals.
+ *
+ * `.y_max` is on each output's error, from `y_ref` or, on an output that holds none, from its value
+ * at the steady state. `.u_max` is on `u − u_t`, the input's distance from the steady input there.
+ * The time base of `.du_max` is that of `MPCCost::Rdu`: on a discrete plant it is the largest
+ * acceptable move per step, in `u`'s units, and on a continuous plant, `design::mpc(plant, kTs, …)`,
+ * the largest acceptable rate `Δu / Ts`, in `u`'s units per second.
+ *
+ * A tolerance of +∞ (`damp::numeric_limits<double>::infinity()`) means "don't care": its weight is
+ * 0. Every other one must be finite and positive, else the design returns
+ * `DesignStatus::bad_weights`. A `.u_max` or a `.du_max` left out is +∞ on every input. So `Rdu` is then 0,
+ * not the identity that `MPCCost` defaults to, which would be a tolerance of 1 in whatever units `u`
+ * has. The DARE terminal cost, the default, needs a finite `.u_max` or `.du_max` on every input, and
+ * without a `.u_max` the outputs with a finite `.y_max` must see every input at steady state
+ * (`bad_weights` otherwise). `.y_max` left out does not compile.
+ *
+ * The counts and the scalar come from the braces, as an `ActuatorLimits`' do: one entry per output
+ * and one per input. A count other than the plant's does not compile. A `TerminalCost` takes its own
+ * weight on the last step, or these outputs' weights when its `Qy` is left out.
+ *
+ * @see "Applied Optimal Control" (Bryson & Ho, 1975): the weights from the largest acceptable
+ *      values
+ * @see design::BrysonWeights, the same rule for `design::state_feedback`
+ * @note Compare with MATLAB®'s `mpc` `ScaleFactor`, which divides each signal by its span before the
+ *       weights apply.
+ * @tparam NY Number of outputs
+ * @tparam NU Number of inputs
+ * @tparam T  Scalar type (converted to the plant's scalar)
+ */
+template<size_t NY = 1, size_t NU = 1, typename T = double>
+struct MPCBrysonWeights {
+    using option_kind = kind::MPCCost;    ///< Design spec kind for design::mpc
+    static constexpr size_t outputs = NY; ///< Number of weighted outputs
+    static constexpr size_t inputs = NU;  ///< Number of weighted inputs
+    static_assert(damp::is_floating_point_v<T>, "A tolerance is a floating-point number: MPCBrysonWeights{.y_max = {0.02}, .u_max = {6.0}, .du_max = {50.0}}.");
+
+    // C arrays, so that braces give their counts. A list left out keeps its default first entry.
+    T y_max[NY] = {detail::required_output_tolerance<T>()}; ///< Largest acceptable error of each output [units of y]; +∞ for none; required
+    T u_max[NU] = {detail::kNoTolerance<T>};                ///< Largest acceptable distance of each input from its target [units of u]; +∞ for none (default: none)
+    T du_max[NU] = {detail::kNoTolerance<T>};               ///< Largest acceptable move of each input: per step [units of u], a rate on a continuous plant [units of u/s]; +∞ for none (default: none)
+
+    damp::type_identity_t<T> slack_weight{static_cast<T>(1.0e5)}; ///< Penalty ρ on the squared slack, as MPCCost::slack_weight (default 10⁵)
 };
 
 /**

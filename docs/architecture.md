@@ -128,7 +128,7 @@ A pack keeps to one layout:
   - `kalman(plant, kTs, noise)` is the same call, and `mhe` takes the noise too.
   - `ObserverPoles{p, …}` are the error poles, `ObserverJordanPoles{.blocks, …}` the same with the structure given.
   - `ObserverGain{.M}` is a gain given.
-- `mpc`'s spec is its cost, `MPCCost{.Qy, .Rdu, .Ru}`, each weight left out its default.
+- `mpc`'s spec is its cost, `MPCCost{.Qy, .Rdu, .Ru}`, each weight left out its default, or `MPCBrysonWeights{.y_max, .u_max, .du_max}`, the weights from tolerances.
 - A spec takes its sizes and scalar from its fields, and the design converts the scalar to the plant's, as it converts an option's.
 - A filter's result is one template, `ObserverResult<S, T, Spec, Init>`, its sizes one `ObserverShape`, the spec's kind in its type, and `Init` the start its options give (`InitialEstimate`, `InitialCovariance`).
   - `KalmanResult` is the Kalman kind.
