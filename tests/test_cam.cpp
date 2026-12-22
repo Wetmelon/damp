@@ -17,6 +17,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "moves.hpp"
 #include "nonfinite.hpp"
 
 using namespace damp;
@@ -57,7 +58,7 @@ TEST_SUITE("cam") {
         // Equal spacing on [0, 1]; first == last position for a closed cam.
         const damp::array<double, 5> m{0.0, 0.25, 0.5, 0.75, 1.0};
         const damp::array<double, 5> s{0.0, 0.4, 0.2, 0.6, 0.0};
-        const auto                   sp = design::periodic_cubic_spline(m, s);
+        const auto                   sp = design::periodic_spline<3>(m, s);
         REQUIRE(sp.success);
 
         for (size_t i = 0; i < 5; ++i) {
@@ -70,7 +71,7 @@ TEST_SUITE("cam") {
     TEST_CASE("periodic rejects open position (first != last)") {
         const damp::array<double, 3> m{0.0, 0.5, 1.0};
         const damp::array<double, 3> s{0.0, 1.0, 0.5}; // not closed
-        CHECK_FALSE(design::periodic_cubic_spline(m, s).success);
+        CHECK_FALSE(design::periodic_spline<3>(m, s).success);
     }
 
     TEST_CASE("two-point linear cam reproduces gearing") {
@@ -79,7 +80,7 @@ TEST_SUITE("cam") {
         // cam on [0,1] with s={0,2}, use clamped cubic (not periodic).
         const damp::array<double, 2> m{0.0, 1.0};
         const damp::array<double, 2> s{0.0, 2.0};
-        const auto                   sp = design::cubic_spline(m, s, {.velocity = 2.0}, {.velocity = 2.0}); // v=2 at ends
+        const auto                   sp = test::cubic_spline(m, s, {.velocity = 2.0}, {.velocity = 2.0}); // v=2 at ends
         REQUIRE(sp.success);
         const auto cam = design::cam_profile(sp);
         REQUIRE(cam.success);
@@ -100,7 +101,7 @@ TEST_SUITE("cam") {
     TEST_CASE("CamFollower chain rule matches finite differences") {
         const damp::array<double, 5> m{0.0, 0.25, 0.5, 0.75, 1.0};
         const damp::array<double, 5> s{0.0, 0.5, 1.0, 0.5, 0.0};
-        const auto                   cam = design::cam_profile(design::periodic_cubic_spline(m, s));
+        const auto                   cam = design::cam_profile(design::periodic_spline<3>(m, s));
         REQUIRE(cam.success);
         CamFollower<5, 3, double> f(cam);
 
@@ -126,7 +127,7 @@ TEST_SUITE("cam") {
 
         const damp::array<double, 5> m{0.0, 0.25, 0.5, 0.75, 1.0};
         const damp::array<double, 5> s{0.0, 0.4, 0.2, 0.6, 0.0};
-        const auto                   cam = design::cam_profile(design::periodic_cubic_spline(m, s));
+        const auto                   cam = design::cam_profile(design::periodic_spline<3>(m, s));
         REQUIRE(cam.success);
         CHECK(cam.eval(0.25).position() == doctest::Approx(cam.eval(1.25).position()).epsilon(1e-9));
         CHECK(cam.eval(0.75).position() == doctest::Approx(cam.eval(-0.25).position()).epsilon(1e-9));
@@ -135,7 +136,7 @@ TEST_SUITE("cam") {
     TEST_CASE_TEMPLATE("a cam on leader knots from 90 to 450 degrees is read in the leader's own angle", T, float, double) {
         const damp::array<T, 5> m{T(90), T(180), T(270), T(360), T(450)};
         const damp::array<T, 5> s{T(0), T(0.5), T(1), T(0.5), T(0)};
-        const auto              cam = design::cam_profile(design::periodic_cubic_spline(m, s));
+        const auto              cam = design::cam_profile(design::periodic_spline<3>(m, s));
         REQUIRE(cam.success);
         CHECK(cam.cycle == T(360));
         const T tol = T{256} * eps<T>();
@@ -283,7 +284,7 @@ TEST_SUITE("cam") {
         CHECK(follower(66) == T(0));
         CHECK(follower(72) == T(0));
 
-        const auto cam = design::cam_profile(design::periodic_quintic_spline(lift.leader, lift.follower));
+        const auto cam = design::cam_profile(design::periodic_spline<5>(lift.leader, lift.follower));
         REQUIRE(cam.success);
         CHECK(damp::abs(cam.eval(T(75)).position() - (T(0.5) * h)) < T(1e-3) * h);
         CHECK(damp::abs(cam.eval(T(165)).position() - h) < T(1e-3) * h);
@@ -293,16 +294,16 @@ TEST_SUITE("cam") {
         CHECK(swing.follower[4] == T(1));
         CHECK(swing.follower[8] == T(0));
         for (const T bad : {T(0), T(-1), damp::test::runtime_nan<T>()}) {
-            CHECK_FALSE(design::periodic_cubic_spline(design::sample_rise_law<9>(law, {bad, T(1), T(1), T(1)}).leader, swing.follower).success);
-            CHECK_FALSE(design::periodic_cubic_spline(design::sample_rise_law<9>(law, {T(1), T(1), bad, T(1)}).leader, swing.follower).success);
+            CHECK_FALSE(design::periodic_spline<3>(design::sample_rise_law<9>(law, {bad, T(1), T(1), T(1)}).leader, swing.follower).success);
+            CHECK_FALSE(design::periodic_spline<3>(design::sample_rise_law<9>(law, {T(1), T(1), bad, T(1)}).leader, swing.follower).success);
         }
-        CHECK_FALSE(design::periodic_cubic_spline(design::sample_rise_law<9>(law, {T(1), T(-1), T(1), T(1)}).leader, swing.follower).success);
+        CHECK_FALSE(design::periodic_spline<3>(design::sample_rise_law<9>(law, {T(1), T(-1), T(1), T(1)}).leader, swing.follower).success);
     }
 
     TEST_CASE("the follower's jerk is its acceleration's rate, short of the leader's own jerk") {
         const damp::array<double, 5> m{0.0, 0.25, 0.5, 0.75, 1.0};
         const damp::array<double, 5> s{0.0, 0.5, 1.0, 0.5, 0.0};
-        CamFollower<5, 5, double>    f(design::cam_profile(design::periodic_quintic_spline(m, s)));
+        CamFollower<5, 5, double>    f(design::cam_profile(design::periodic_spline<5>(m, s)));
         REQUIRE(f.valid());
         REQUIRE(f.set_leader_map(-0.7, 0.2));
         REQUIRE(f.set_follower_map(3.0, 0.5));
@@ -327,7 +328,7 @@ TEST_SUITE("cam") {
     TEST_CASE("constexpr periodic cam + follower") {
         constexpr damp::array<double, 4> m{0.0, 0.3, 0.7, 1.0};
         constexpr damp::array<double, 4> s{0.0, 1.0, 0.5, 0.0};
-        constexpr auto                   cam = design::cam_profile(design::periodic_cubic_spline(m, s));
+        constexpr auto                   cam = design::cam_profile(design::periodic_spline<3>(m, s));
         static_assert(cam.success);
         constexpr CamFollower<4, 3, double> f(cam);
         static_assert(f.valid());
@@ -339,7 +340,7 @@ TEST_SUITE("cam") {
     TEST_CASE("leader and follower maps on CamFollower") {
         const damp::array<double, 2> m{0.0, 1.0};
         const damp::array<double, 2> s{0.0, 1.0};
-        auto                         cam = design::cam_profile(design::cubic_spline(m, s, {.velocity = 1.0}, {.velocity = 1.0}));
+        auto                         cam = design::cam_profile(test::cubic_spline(m, s, {.velocity = 1.0}, {.velocity = 1.0}));
         CamFollower<2, 3, double>    f(cam);
         REQUIRE(f.set_leader_map(2.0, 0.0));   // α=2 → uses f at 2θ
         REQUIRE(f.set_follower_map(3.0, 0.5)); // 3 f + 0.5
@@ -378,7 +379,7 @@ TEST_SUITE("cam") {
     TEST_CASE("cam cycle is the spline span; a failed spline passes its status") {
         const damp::array<double, 5> m{0.0, 0.2, 0.4, 0.6, 0.8};
         const damp::array<double, 5> s{0.0, 0.5, 1.0, 0.5, 0.0};
-        const auto                   cam = design::cam_profile(design::periodic_cubic_spline(m, s));
+        const auto                   cam = design::cam_profile(design::periodic_spline<3>(m, s));
         REQUIRE(cam.success);
         CHECK(cam.cycle == doctest::Approx(0.8));
         // C² across the wrap: no position step where the table restarts.
@@ -386,7 +387,7 @@ TEST_SUITE("cam") {
 
         const damp::array<double, 3> open_m{0.0, 0.5, 1.0};
         const damp::array<double, 3> open_s{0.0, 1.0, 0.5};
-        const auto                   bad = design::cam_profile(design::periodic_cubic_spline(open_m, open_s));
+        const auto                   bad = design::cam_profile(design::periodic_spline<3>(open_m, open_s));
         CHECK_FALSE(bad.success);
         CamFollower<3, 3, double> held(bad);
         CHECK_FALSE(held.valid());
@@ -397,7 +398,7 @@ TEST_SUITE("cam") {
     TEST_CASE("a failed cam holds its first knot") {
         const damp::array<double, 3> m{0.0, 0.5, 1.0};
         const damp::array<double, 3> s{3.0, 1.0, 0.5}; // not closed
-        CamFollower<3, 3, double>    f(design::cam_profile(design::periodic_cubic_spline(m, s)));
+        CamFollower<3, 3, double>    f(design::cam_profile(design::periodic_spline<3>(m, s)));
         CHECK_FALSE(f.valid());
         CHECK(f.follow(0.7, 2.0, 1.0).position == 3.0);
         CHECK(f.follow(0.7, 2.0, 1.0).velocity == 0.0);
@@ -407,7 +408,7 @@ TEST_SUITE("cam") {
     TEST_CASE("a map that is not finite is refused, with the old one kept") {
         const damp::array<double, 5> m{0.0, 0.25, 0.5, 0.75, 1.0};
         const damp::array<double, 5> s{0.0, 0.5, 1.0, 0.5, 0.0};
-        CamFollower                  f{design::cam_profile(design::periodic_cubic_spline(m, s))};
+        CamFollower                  f{design::cam_profile(design::periodic_spline<3>(m, s))};
         const double                 before = f.follow(0.3, 1.0).position;
         CHECK_FALSE(f.set_leader_map(damp::test::runtime_nan<double>(), 0.0));
         CHECK_FALSE(f.set_follower_map(1.0, damp::test::runtime_inf<double>()));

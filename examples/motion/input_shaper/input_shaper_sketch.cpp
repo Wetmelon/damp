@@ -30,7 +30,7 @@ static constexpr int kSpeedPin = 9;
 static float read_target() { return 8.0F; }
 
 // The drive's speed input: ± full speed about half scale
-static int duty(float speed) { return static_cast<int>(127.5F * (1.0F + (speed / static_cast<float>(kTrolley.max_velocity)))); }
+static int duty(float speed) { return static_cast<int>(127.5F * (1.0F + (speed / static_cast<float>(kSpeed.max)))); }
 
 void setup() { pinMode(kSpeedPin, OUTPUT); }
 

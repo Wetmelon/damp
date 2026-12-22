@@ -18,6 +18,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "moves.hpp"
 
 using namespace damp;
 using namespace damp::trajectory;
@@ -33,13 +34,13 @@ template<typename T>
 
 /// Whether a state is an end held: its position and velocity as given, and nothing above them.
 template<typename T>
-[[nodiscard]] bool held(const TrajectoryState<T>& s, const TrajectoryBoundary<T>& end) {
+[[nodiscard]] bool held(const TrajectoryState<T>& s, const design::detail::MoveEnd<T>& end) {
     return s.position == end.position && s.velocity == end.velocity && s.acceleration == T{0} && s.jerk == T{0};
 }
 
 /// Whether it has the end's position and velocity, where the acceleration may still be the move's.
 template<typename T>
-[[nodiscard]] bool arrived(const TrajectoryState<T>& s, const TrajectoryBoundary<T>& end) {
+[[nodiscard]] bool arrived(const TrajectoryState<T>& s, const design::detail::MoveEnd<T>& end) {
     return s.position == end.position && s.velocity == end.velocity;
 }
 
@@ -49,7 +50,7 @@ struct Rounding {
     T position{};
     T velocity{};
 
-    Rounding(const TrajectoryBoundary<T>& start, const TrajectoryBoundary<T>& end, T duration, T terms) {
+    Rounding(const design::detail::MoveEnd<T>& start, const design::detail::MoveEnd<T>& end, T duration, T terms) {
         const T speed = (damp::abs(end.position - start.position) / duration) + damp::abs(start.velocity) + damp::abs(end.velocity);
         velocity = terms * eps<T>() * speed;
         position = (velocity * duration) + (T{8} * eps<T>() * (damp::abs(start.position) + damp::abs(end.position)));
@@ -58,7 +59,7 @@ struct Rounding {
 
 /// A move of one axis: held at both ends, bit for bit, by eval and by the player, and with no step beyond rounding onto its end.
 template<typename Profile, typename T>
-void check_ends(const std::string& planner, const Profile& p, const TrajectoryBoundary<T>& start, const TrajectoryBoundary<T>& end, T terms) {
+void check_ends(const std::string& planner, const Profile& p, const design::detail::MoveEnd<T>& start, const design::detail::MoveEnd<T>& end, T terms) {
     CAPTURE(planner);
     REQUIRE(p.success);
     Trajectory move{p};
@@ -99,28 +100,28 @@ void check_ends(const std::string& planner, const Profile& p, const TrajectoryBo
 
 /// One move of every planner of one axis, between two states, over a time or the least time under limits that suit it.
 template<typename T>
-void check_planners(const TrajectoryBoundary<T>& start, const TrajectoryBoundary<T>& end, T duration) {
+void check_planners(const design::detail::MoveEnd<T>& start, const design::detail::MoveEnd<T>& end, T duration) {
     CAPTURE(start.position);
     CAPTURE(end.position);
     CAPTURE(start.velocity);
     CAPTURE(end.velocity);
     CAPTURE(duration);
 
-    check_ends("polynomial of order 3", design::poly_trajectory<3, T>(start, end, duration), start, end, T{64});
-    check_ends("polynomial of order 5", design::poly_trajectory<5, T>(start, end, duration), start, end, T{256});
-    check_ends("polynomial of order 7", design::poly_trajectory<7, T>(start, end, duration), start, end, T{1024});
-    check_ends("polynomial of order 9", design::poly_trajectory<9, T>(as_jet<5>(start), as_jet<5>(end), duration), start, end, T{16384});
-    check_ends("polynomial of order 11", design::poly_trajectory<11, T>(as_jet<6>(start), as_jet<6>(end), duration), start, end, T{65536});
+    check_ends("polynomial of order 3", test::poly_trajectory<3, T>(start, end, duration), start, end, T{64});
+    check_ends("polynomial of order 5", test::poly_trajectory<5, T>(start, end, duration), start, end, T{256});
+    check_ends("polynomial of order 7", test::poly_trajectory<7, T>(start, end, duration), start, end, T{1024});
+    check_ends("polynomial of order 9", test::poly_trajectory<9, T>(as_jet<5>(start), as_jet<5>(end), duration), start, end, T{16384});
+    check_ends("polynomial of order 11", test::poly_trajectory<11, T>(as_jet<6>(start), as_jet<6>(end), duration), start, end, T{65536});
 
     // Through a waypoint, on a clock that does not start at 0, at even knots and at uneven ones
-    const TrajectoryBoundary<T> from{.velocity = start.velocity};
-    const TrajectoryBoundary<T> to{.velocity = end.velocity};
-    const T                     mid = start.position + (T(0.4) * (end.position - start.position));
+    const design::detail::MoveEnd<T> from{.velocity = start.velocity};
+    const design::detail::MoveEnd<T> to{.velocity = end.velocity};
+    const T                          mid = start.position + (T(0.4) * (end.position - start.position));
     for (const T u : {T(0.5), T(0.3)}) {
         const damp::array times{T(0.1) * duration, (T(0.1) + u) * duration, T(1.1) * duration};
         const damp::array points{start.position, mid, end.position};
-        check_ends("cubic_spline", design::cubic_spline(times, points, from, to), start, end, T{256});
-        check_ends("quintic_spline", design::quintic_spline(times, points, from, to), start, end, T{1024});
+        check_ends("cubic_spline", test::cubic_spline(times, points, from, to), start, end, T{256});
+        check_ends("quintic_spline", test::quintic_spline(times, points, from, to), start, end, T{1024});
     }
 
     const T                   speed = (T{2} * damp::abs(end.position - start.position) / duration) + (T{2} * (damp::abs(start.velocity) + damp::abs(end.velocity)));
@@ -130,9 +131,9 @@ void check_planners(const TrajectoryBoundary<T>& start, const TrajectoryBoundary
         .max_deceleration = T{6} * speed / duration,
         .max_jerk = T{80} * speed / (duration * duration)
     };
-    check_ends("trapezoidal", design::trapezoidal(start, end, limits), start, end, T{1024});
-    check_ends("scurve", design::scurve(start, end, limits), start, end, T{1024});
-    check_ends("scurve with a SnapLimit", design::scurve(start, end, limits, design::SnapLimit{.max_snap = limits.max_jerk * T{20} / duration}), start, end, T{4096});
+    check_ends("trapezoidal", test::trapezoidal(start, end, limits), start, end, T{1024});
+    check_ends("scurve", test::scurve(start, end, limits), start, end, T{1024});
+    check_ends("scurve with a SnapLimit", test::snap_limited(start, end, limits, limits.max_jerk * T{20} / duration), start, end, T{4096});
 }
 
 /// Whether a move, of one axis or a group's, reports its target at its duration and at any time after it, by eval and by the player.
@@ -156,9 +157,9 @@ void for_each_move(F&& f) {
     for (const auto& x : kEnds) {
         for (const T duration : {T(2e-3), T(0.9), T(600)}) {
             const T mean = (x[1] - x[0]) / duration;
-            f(TrajectoryBoundary<T>{x[0]}, TrajectoryBoundary<T>{x[1]}, duration);
-            f(TrajectoryBoundary<T>{x[0]}, TrajectoryBoundary<T>{x[1], T(0.7) * mean}, duration);
-            f(TrajectoryBoundary<T>{x[0], T(1.3) * mean}, TrajectoryBoundary<T>{x[1], T(-0.3) * mean}, duration);
+            f(design::detail::MoveEnd<T>{x[0]}, design::detail::MoveEnd<T>{x[1]}, duration);
+            f(design::detail::MoveEnd<T>{x[0]}, design::detail::MoveEnd<T>{x[1], T(0.7) * mean}, duration);
+            f(design::detail::MoveEnd<T>{x[0], T(1.3) * mean}, design::detail::MoveEnd<T>{x[1], T(-0.3) * mean}, duration);
         }
     }
 }
@@ -222,23 +223,23 @@ void check_path_ends(const Move& p, T start_speed, T end_speed) {
 TEST_SUITE("Move ends") {
 
     TEST_CASE_TEMPLATE("every planner's move holds the ends it was asked for, bit for bit", T, float, double) {
-        for_each_move<T>([](const TrajectoryBoundary<T>& start, const TrajectoryBoundary<T>& end, T duration) { check_planners(start, end, duration); });
+        for_each_move<T>([](const design::detail::MoveEnd<T>& start, const design::detail::MoveEnd<T>& end, T duration) { check_planners(start, end, duration); });
     }
 
     TEST_CASE("a move planned in double holds the ends' own float values") {
-        for_each_move<double>([](const TrajectoryBoundary<double>& start, const TrajectoryBoundary<double>& end, double duration) {
-            const TrajectoryBoundary<float> from{static_cast<float>(start.position), static_cast<float>(start.velocity)};
-            const TrajectoryBoundary<float> to{static_cast<float>(end.position), static_cast<float>(end.velocity)};
-            check_ends("polynomial of order 5", design::poly_trajectory<5>(start, end, duration).as<float>(), from, to, 256.0f);
-            check_ends("polynomial of order 7", design::poly_trajectory<7>(start, end, duration).as<float>(), from, to, 1024.0f);
+        for_each_move<double>([](const design::detail::MoveEnd<double>& start, const design::detail::MoveEnd<double>& end, double duration) {
+            const design::detail::MoveEnd<float> from{static_cast<float>(start.position), static_cast<float>(start.velocity)};
+            const design::detail::MoveEnd<float> to{static_cast<float>(end.position), static_cast<float>(end.velocity)};
+            check_ends("polynomial of order 5", test::poly_trajectory<5>(start, end, duration).as<float>(), from, to, 256.0f);
+            check_ends("polynomial of order 7", test::poly_trajectory<7>(start, end, duration).as<float>(), from, to, 1024.0f);
         });
     }
 
     TEST_CASE("the move of #618: a drive that follows the velocity stops") {
-        Trajectory t{design::min_jerk(0.0f, 500.0f, at_run_time(0.9f))};
+        Trajectory t{test::min_jerk(0.0f, 500.0f, at_run_time(0.9f))};
         CHECK(held(t.step(2.0f), {500.0f}));
         CHECK(held(t.step(100.0f), {500.0f}));
-        Trajectory snap{design::min_snap(0.0f, 500.0f, at_run_time(0.9f))};
+        Trajectory snap{test::min_snap(0.0f, 500.0f, at_run_time(0.9f))};
         CHECK(held(snap.step(2.0f), {500.0f}));
     }
 
@@ -252,8 +253,8 @@ TEST_SUITE("Move ends") {
             CHECK(held(p.eval(at_run_time(T(1.5))), {T(500), v}));
             CHECK(held(p.eval(at_run_time(T(-0.5))), {T(500), v}));
         };
-        check(design::periodic_cubic_spline(times, points));
-        check(design::periodic_quintic_spline(times, points));
+        check(design::periodic_spline<3>(times, points));
+        check(design::periodic_spline<5>(times, points));
     }
 
     TEST_CASE_TEMPLATE("a path's move holds the path's ends, at the speeds asked for", T, float, double) {
@@ -277,31 +278,31 @@ TEST_SUITE("Move ends") {
         int instant = 0;
         for (int i = 0; i < 20000; ++i) {
             CAPTURE(i);
-            const double                v = std::pow(10.0, rnd(-3.0, 3.0));
-            const double                a = v * std::pow(10.0, rnd(-1.0, 2.0));
-            const double                x = rnd(-1.0, 1.0) * std::pow(10.0, rnd(-2.0, 3.0));
-            const TrajectoryLimits<T>   lim{T(v), T(a), T(a * rnd(0.4, 1.6)), T(a * std::pow(10.0, rnd(-1.0, 2.0)))};
-            const T                     v0 = (i % 4 == 0) ? T(0) : ((i % 4 == 1) ? lim.max_velocity : T(v * rnd(-1.0, 1.0)));
-            const T                     v1 = (i % 3 == 0) ? v0 : ((i % 3 == 1) ? T(0) : T(v * rnd(-1.0, 1.0)));
-            const TrajectoryBoundary<T> start{T(x), v0};
-            const T                     h = (i % 2 == 0) ? (T(rnd(-8.0, 8.0)) * eps<T>() * damp::abs(start.position)) : T(rnd(-1.0, 1.0) * v * v / a);
-            const TrajectoryBoundary<T> end{start.position + h, v1};
-            const auto                  at = [&end](const TrajectoryState<T>& s) { return arrived(s, end); };
+            const double                     v = std::pow(10.0, rnd(-3.0, 3.0));
+            const double                     a = v * std::pow(10.0, rnd(-1.0, 2.0));
+            const double                     x = rnd(-1.0, 1.0) * std::pow(10.0, rnd(-2.0, 3.0));
+            const TrajectoryLimits<T>        lim{T(v), T(a), T(a * rnd(0.4, 1.6)), T(a * std::pow(10.0, rnd(-1.0, 2.0)))};
+            const T                          v0 = (i % 4 == 0) ? T(0) : ((i % 4 == 1) ? lim.max_velocity : T(v * rnd(-1.0, 1.0)));
+            const T                          v1 = (i % 3 == 0) ? v0 : ((i % 3 == 1) ? T(0) : T(v * rnd(-1.0, 1.0)));
+            const design::detail::MoveEnd<T> start{T(x), v0};
+            const T                          h = (i % 2 == 0) ? (T(rnd(-8.0, 8.0)) * eps<T>() * damp::abs(start.position)) : T(rnd(-1.0, 1.0) * v * v / a);
+            const design::detail::MoveEnd<T> end{start.position + h, v1};
+            const auto                       at = [&end](const TrajectoryState<T>& s) { return arrived(s, end); };
 
-            const auto trap = design::trapezoidal(start, end, lim);
-            const auto curve = design::scurve(start, end, lim);
+            const auto trap = test::trapezoidal(start, end, lim);
+            const auto curve = test::scurve(start, end, lim);
             CHECK(ends_at(trap, at));
             CHECK(ends_at(curve, at));
-            CHECK(ends_at(design::scurve(start, end, lim, design::SnapLimit{.max_snap = lim.max_jerk * T(std::pow(10.0, rnd(0.0, 3.0)))}), at));
+            CHECK(ends_at(test::snap_limited(start, end, lim, lim.max_jerk * T(std::pow(10.0, rnd(0.0, 3.0)))), at));
             instant += (!(curve.duration > T{0}) && damp::abs(h) > T{0}) ? 1 : 0;
 
             // Beside a longer move, which it waits for
-            const damp::array<TrajectoryBoundary<T>, 2> starts{start, {}};
-            const damp::array<TrajectoryBoundary<T>, 2> ends{end, {T(v * v / a)}};
-            const damp::array<TrajectoryLimits<T>, 2>   limits{lim, lim};
-            const auto                                  both = [&](const auto& s) { return arrived(s[0], ends[0]) && arrived(s[1], ends[1]); };
-            CHECK(ends_at(design::trapezoidal(starts, ends, limits), both));
-            CHECK(ends_at(design::scurve(starts, ends, limits), both));
+            const damp::array<design::detail::MoveEnd<T>, 2> starts{start, {}};
+            const damp::array<design::detail::MoveEnd<T>, 2> ends{end, {T(v * v / a)}};
+            const damp::array<TrajectoryLimits<T>, 2>        limits{lim, lim};
+            const auto                                       both = [&](const auto& s) { return arrived(s[0], ends[0]) && arrived(s[1], ends[1]); };
+            CHECK(ends_at(test::trapezoidal(starts, ends, limits), both));
+            CHECK(ends_at(test::scurve(starts, ends, limits), both));
         }
         CHECK(instant > 100);
     }
@@ -311,34 +312,6 @@ TEST_SUITE("Move ends") {
         CHECK(p.eval(0.0f).position == 2.0f);
         CHECK(p.eval(1.0f).position == 2.0f);
         CHECK(p.eval(-1.0f).position == 1.0f);
-    }
-
-    TEST_CASE_TEMPLATE("a bank ends each axis on its own target, the slowest at the velocity asked for", T, float, double) {
-        using Axis = Trajectory<design::PolyTrajectoryResult<5, T>>;
-        for (const T longest : {T(0.9), T(1.1), T(1.3), T(1.7)}) {
-            CAPTURE(longest);
-            const TrajectoryBoundary<T> moving{T(2), T(0.3)};
-            const damp::array<Axis, 5>  axes{
-                Axis{design::min_jerk(T(0), T(500), at_run_time(T(0.7)))},
-                Axis{design::min_jerk(T(3), T(-0.1), at_run_time(T(0.31)))},
-                Axis{design::poly_trajectory<5, T>({T(1)}, moving, at_run_time(longest))},
-                Axis{design::min_jerk(T(7), T(7.1), at_run_time(T(0.57)))},
-                Axis{design::min_jerk(T(7), T(7), at_run_time(T(0.11)))},
-            };
-            TrajectoryBank<5, Axis> bank{axes};
-            CHECK(bank.scale(2) == T(1));
-            (void)bank.step(T(0.5) * longest);
-            CHECK_FALSE(bank.done());
-            for (const T dt : {longest, T(100)}) {
-                const auto s = bank.step(dt);
-                CHECK(bank.done());
-                CHECK(held(s[0], {T(500)}));
-                CHECK(held(s[1], {T(-0.1)}));
-                CHECK(held(s[2], moving));
-                CHECK(held(s[3], {T(7.1)}));
-                CHECK(held(s[4], {T(7)}));
-            }
-        }
     }
 
     TEST_CASE_TEMPLATE("the standard cam rises end on their height, at rest", T, float, double) {

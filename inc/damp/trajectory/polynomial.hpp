@@ -7,7 +7,7 @@
 
 /**
  * @file polynomial.hpp
- * @brief Designs polynomial moves of a given duration: `design::min_accel`, `min_jerk`, `min_snap`, and `poly_trajectory`.
+ * @brief Plans polynomial moves of a given duration for design::trajectory, and the rises of a cam, `design::poly_rise`.
  *
  * A polynomial move takes the time you give it and has no limits: check its peaks against your axis's. For the
  * least time under limits, use trapezoidal.hpp or scurve.hpp.
@@ -83,29 +83,16 @@ template<size_t Order, typename T>
     return p;
 }
 
-} // namespace detail
-
 /**
- * @brief Designs the move from each end's position and derivatives, listed in a Jet.
+ * @brief The polynomial move of a given duration and any odd order up to 11, from the position and its derivatives at each end
  *
- * Plans a polynomial move of a given duration and any odd order up to 11, from the position and its
- * derivatives at each end. design::min_accel, min_jerk, and min_snap are its moves between rests.
- *
- * Each end gives (Order + 1)/2 conditions: position and velocity for a cubic (3), the acceleration too for a
- * quintic (5), the jerk for a septic (7), and the snap for a nonic (9).
- *
- * @tparam Order   Degree of the polynomial, odd, at most 11
- * @param bc_start The position and its derivatives at the start
- * @param bc_end   The position and its derivatives at the end
- * @param duration Length of the move [s], > 0
- * @return The planned move, a @ref PolyTrajectoryResult for a Trajectory to play.
- *
- * @par Errors
+ * Each end gives (Order + 1)/2 conditions: a position for a line (1), the velocity too for a cubic (3), the acceleration for a
+ * quintic (5), the jerk for a septic (7), the snap for a nonic (9), and on. Between two rests those are the moves of the least
+ * squared acceleration (3), jerk (5), and snap (7). What the design refuses:
  * - `invalid_parameter`: a duration that is not positive and finite, or a condition that is not finite or that the
  *   order cannot hold.
  * - `not_converged`: a duration so short or so long that the scalar cannot hold the coefficients.
  *
- * @par Algorithm
  * Solved in closed form in the normalized time @f$ u = t/T @f$: the start gives the first @f$ D = (Order+1)/2 @f$
  * Taylor coefficients, and the rest is @f$ u^D r(u) @f$, with r the Taylor series of what is left at
  * @f$ u = 1 @f$ times @f$ u^{-D} @f$. It is as accurate over a millisecond as over an hour.
@@ -177,7 +164,7 @@ template<size_t Order, typename T = double>
     if constexpr (D > 1) {
         p.end_velocity = bc_end.d[1];
     } else {
-        p.end_velocity = p.coeffs[1]; // a line has one velocity, and no condition for it
+        p.end_velocity = T{0}; // no condition gives a line's velocity past its end, so it stops there
     }
     detail::set_status(p, DesignStatus::ok);
     return p;
@@ -195,97 +182,20 @@ template<size_t Order, typename T = double>
  */
 template<size_t Order, typename T = double>
 [[nodiscard]] constexpr PolyTrajectoryResult<Order, T> poly_trajectory(
-    const trajectory::TrajectoryBoundary<T>& bc_start,
-    const trajectory::TrajectoryBoundary<T>& bc_end,
-    T                                        duration
+    const MoveEnd<T>& bc_start,
+    const MoveEnd<T>& bc_end,
+    T                 duration
 ) {
     static_assert(Order % 2 == 1, "Order must be odd");
-    static_assert(Order <= 7, "TrajectoryBoundary only carries p…jerk; use Jet for Order > 7");
+    static_assert(Order <= 7, "a MoveEnd stops at the jerk: pass a Jet for Order > 7");
     constexpr size_t D = (Order + 1) / 2;
     if (!detail::holds_boundary<D>(bc_start) || !detail::holds_boundary<D>(bc_end)) {
         return detail::failed_poly<Order>(bc_start.position, DesignStatus::invalid_parameter);
     }
-    return poly_trajectory<Order, T>(trajectory::as_jet<D>(bc_start), trajectory::as_jet<D>(bc_end), duration);
+    return poly_trajectory<Order, T>(detail::as_jet<D>(bc_start), detail::as_jet<D>(bc_end), duration);
 }
 
-/**
- * @brief Designs the minimum-jerk move between two positions at rest, in a given time.
- *
- * Designs the smoothest move there is in a given time, a quintic with the least integral of the jerk squared:
- * the velocity and the acceleration are 0 at both ends.
- *
- * @code
- * constexpr auto kMove = design::min_jerk(0.0, 0.2, 0.5); // 0 to 0.2 in 0.5 s
- * static constinit trajectory::Trajectory move{kMove.as<float>()};
- * @endcode
- *
- * @param from     Start position
- * @param to       Target position
- * @param duration Length of the move [s], > 0
- * @return The planned move, a @ref PolyTrajectoryResult for a Trajectory to play.
- *
- * @par Errors
- * - `invalid_parameter`: a duration that is not positive and finite, or a position that is not finite.
- * - `not_converged`: a duration so short or so long that the scalar cannot hold the coefficients.
- *
- * @see "The coordination of arm movements: an experimentally confirmed mathematical model" (Flash & Hogan, 1985)
- */
-template<typename T = double>
-[[nodiscard]] constexpr PolyTrajectoryResult<5, T> min_jerk(T from, T to, T duration) {
-    return poly_trajectory<5, T>(trajectory::TrajectoryBoundary<T>{from}, trajectory::TrajectoryBoundary<T>{to}, duration);
-}
-
-/**
- * @brief Designs the minimum-acceleration move between two positions at rest, in a given time.
- *
- * Designs a cubic with the least integral of the acceleration squared, which makes the least heat in a motor that drives an inertia.
- * Its acceleration steps at both ends.
- *
- * @code
- * constexpr auto kMove = design::min_accel(0.0, 0.2, 0.5); // 0 to 0.2 in 0.5 s
- * static constinit trajectory::Trajectory move{kMove.as<float>()};
- * @endcode
- *
- * @param from     Start position
- * @param to       Target position
- * @param duration Length of the move [s], > 0
- * @return The planned move, a @ref PolyTrajectoryResult for a Trajectory to play.
- *
- * @par Errors
- * - `invalid_parameter`: a duration that is not positive and finite, or a position that is not finite.
- * - `not_converged`: a duration so short or so long that the scalar cannot hold the coefficients.
- */
-template<typename T = double>
-[[nodiscard]] constexpr PolyTrajectoryResult<3, T> min_accel(T from, T to, T duration) {
-    return poly_trajectory<3, T>(trajectory::TrajectoryBoundary<T>{from}, trajectory::TrajectoryBoundary<T>{to}, duration);
-}
-
-/**
- * @brief Designs the minimum-snap move between two positions at rest, in a given time.
- *
- * Designs a septic with the least integral of the snap squared, whose jerk is 0 at both ends too: a multirotor's
- * torque follows the snap of its position.
- *
- * @code
- * constexpr auto kMove = design::min_snap(0.0, 0.2, 0.5); // 0 to 0.2 in 0.5 s
- * static constinit trajectory::Trajectory move{kMove.as<float>()};
- * @endcode
- *
- * @param from     Start position
- * @param to       Target position
- * @param duration Length of the move [s], > 0
- * @return The planned move, a @ref PolyTrajectoryResult for a Trajectory to play.
- *
- * @par Errors
- * - `invalid_parameter`: a duration that is not positive and finite, or a position that is not finite.
- * - `not_converged`: a duration so short or so long that the scalar cannot hold the coefficients.
- *
- * @see "Minimum snap trajectory generation and control for quadrotors" (Mellinger & Kumar, 2011)
- */
-template<typename T = double>
-[[nodiscard]] constexpr PolyTrajectoryResult<7, T> min_snap(T from, T to, T duration) {
-    return poly_trajectory<7, T>(trajectory::TrajectoryBoundary<T>{from}, trajectory::TrajectoryBoundary<T>{to}, duration);
-}
+} // namespace detail
 
 /**
  * @brief Designs the rise from 0 to a height, as its parameter goes from 0 to 1.
@@ -309,7 +219,7 @@ template<size_t Order, typename T = double>
     trajectory::Jet<D, T> start{};
     trajectory::Jet<D, T> end{};
     end.d[0] = h;
-    return poly_trajectory<Order, T>(start, end, T{1});
+    return detail::poly_trajectory<Order, T>(start, end, T{1});
 }
 
 } // namespace damp::design

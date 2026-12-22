@@ -19,6 +19,32 @@
 
 namespace damp::design::detail {
 
+/** @brief One end of one axis's move, as the solvers take it. */
+template<typename T>
+struct MoveEnd {
+    T position{0};
+    T velocity{0};
+    T acceleration{0};
+    T jerk{0};
+
+    /** @brief The first N of them, 0 past the jerk. */
+    template<size_t N>
+    [[nodiscard]] constexpr trajectory::Jet<N, T> as_jet() const {
+        const T               all[4] = {position, velocity, acceleration, jerk};
+        trajectory::Jet<N, T> j{};
+        for (size_t k = 0; k < damp::min(N, size_t{4}); ++k) {
+            j[k] = all[k];
+        }
+        return j;
+    }
+};
+
+/** @brief @p end as a jet of length N, as `end.as_jet<N>()`, for a template. */
+template<size_t N, typename T>
+[[nodiscard]] constexpr trajectory::Jet<N, T> as_jet(const MoveEnd<T>& end) {
+    return end.template as_jet<N>();
+}
+
 /** @brief k!, exact while it fits the mantissa of @p T. */
 template<typename T>
 [[nodiscard]] constexpr T factorial(size_t k) {
@@ -74,8 +100,8 @@ template<size_t N, typename T>
  *        order @p Held on, for which it has no condition
  */
 template<size_t Held, typename T>
-[[nodiscard]] constexpr bool holds_boundary(const trajectory::TrajectoryBoundary<T>& end) {
-    const auto d = trajectory::as_jet<4>(end);
+[[nodiscard]] constexpr bool holds_boundary(const MoveEnd<T>& end) {
+    const auto d = detail::as_jet<4>(end);
     bool       ok = true;
     for (size_t k = 0; k < 4; ++k) {
         ok = ok && damp::isfinite(d[k]) && (k < Held || !(damp::abs(d[k]) > T{0}));

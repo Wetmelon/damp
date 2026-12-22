@@ -19,8 +19,8 @@
 
 #include "damp/control.hpp"
 #include "damp/kinematics/five_bar.hpp"
-#include "damp/trajectory/scurve.hpp"
 #include "damp/trajectory/topp.hpp"
+#include "damp/trajectory/trajectory_design.hpp"
 
 namespace damp::examples_coordinated_joints {
 
@@ -29,8 +29,9 @@ inline constexpr double kTs = 1e-3; // [s]
 // The linkage [m]: two motors 100 mm apart
 inline constexpr kinematics::FiveBar kBar{design::five_bar(kinematics::FiveBarGeometry{.base_separation = 0.1, .proximal = 0.2, .distal = 0.3})};
 
-// Each motor's limits [rad/s, rad/s², rad/s³]
-inline constexpr trajectory::TrajectoryLimits kMotor{.max_velocity = 4.0, .max_acceleration = 40.0, .max_deceleration = 40.0, .max_jerk = 2000.0};
+// Each motor's limits [rad/s, rad/s²], and its jerk limit on the way to the line [rad/s³]
+inline constexpr trajectory::TrajectoryLimits kMotor{.max_velocity = 4.0, .max_acceleration = 40.0, .max_deceleration = 40.0};
+inline constexpr double                       kMotorJerk = 2000.0;
 
 // Where the tool parks, and the line it draws [m]
 inline constexpr Vec2<double>           kPark{0.05, 0.25};
@@ -45,19 +46,20 @@ inline constexpr auto kParked = motors_at(kPark);
 inline constexpr auto kAtFrom = motors_at(kFrom);
 static_assert(kParked && kAtFrom, "the tool reaches both points");
 
-// To the line's start: each motor in its own least time, and the bank slows the shorter move to the longer
-inline constexpr auto kLeft = design::scurve(kParked.values[0], kAtFrom.values[0], kMotor);
-inline constexpr auto kRight = design::scurve(kParked.values[1], kAtFrom.values[1], kMotor);
+// To the line's start: one S-curve for the two motors, each its share of it, under a limit for each
+inline constexpr auto kApproach = design::trajectory(
+    design::StartBoundary{ColVec{kParked.values[0], kParked.values[1]}}, design::EndBoundary{ColVec{kAtFrom.values[0], kAtFrom.values[1]}},
+    design::VelocityLimit{ColVec{kMotor.max_velocity, kMotor.max_velocity}}, design::AccelerationLimit{ColVec{kMotor.max_acceleration, kMotor.max_acceleration}},
+    design::JerkLimit{ColVec{kMotorJerk, kMotorJerk}}
+);
 
 // Along the line in the least time both motors allow
 inline constexpr auto kDraw = design::topp<64>(kLine, motors_at, kLine.length(), damp::array{kMotor, kMotor});
 
 /** @brief The two moves, one after the other. */
 struct Dispenser {
-    trajectory::TrajectoryBank<2, trajectory::Trajectory<design::ScurveResult<float>>> approach{
-        damp::array{trajectory::Trajectory{kLeft.as<float>()}, trajectory::Trajectory{kRight.as<float>()}}
-    };
-    Law<kDraw, float> draw; // its plan in flash
+    Law<kApproach, float> approach; // their plans in flash
+    Law<kDraw, float>     draw;
 
     /** @brief One tick: each motor's position, velocity, and acceleration. */
     constexpr damp::array<TrajectoryState<float>, 2> step() {

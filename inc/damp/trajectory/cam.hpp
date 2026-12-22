@@ -12,8 +12,8 @@
  * A cam follower tracks a function of the leader's position, not of time, as in packaging machines, flying shears,
  * and indexing tables. The leader is another axis, real or virtual, and may run backward.
  *
- * To build a cam table, choose the waypoints of one cycle and join them with design::periodic_cubic_spline or
- * design::periodic_quintic_spline, so that nothing steps where the cycle repeats. design::cam_profile makes the
+ * To build a cam table, choose the waypoints of one cycle and join them with design::periodic_spline, the
+ * cubic or the quintic one, so that nothing steps where the cycle repeats. design::cam_profile makes the
  * spline a cam. The rises (`cycloidal_rise`, `modified_sine_rise`, and the rest) are the textbook laws from one
  * dwell to the next, and design::sample_rise_law samples one into waypoints, or a whole cycle of a rise, a dwell,
  * and a return:
@@ -91,7 +91,7 @@ struct [[nodiscard]] CamProfileResult {
  * // The leader's turns, and the follower's position there: up, and back
  * constexpr damp::array kTurns{0.0, 0.25, 0.5, 0.75, 1.0};
  * constexpr damp::array kLift{0.0, 0.5, 1.0, 0.5, 0.0};
- * constexpr auto kCam = design::cam_profile(design::periodic_cubic_spline(kTurns, kLift));
+ * constexpr auto kCam = design::cam_profile(design::periodic_spline<3>(kTurns, kLift));
  *
  * static constinit Law<kCam, float> follower; // its table in flash
  * const auto ref = follower.follow(turns, turns_per_second); // each tick
@@ -156,7 +156,7 @@ template<size_t NPts, damp::floating_point T, typename Law>
  * @code
  * // Up in 0.4 of a turn, held for 0.1, back in 0.4, and down for 0.1
  * constexpr auto kLift = design::sample_rise_law<41>([](double u, double h) { return trajectory::cycloidal_rise(u, h); }, {0.4, 0.1, 0.4, 0.1}, 0.02);
- * constexpr auto kCam = design::cam_profile(design::periodic_quintic_spline(kLift.leader, kLift.follower));
+ * constexpr auto kCam = design::cam_profile(design::periodic_spline<5>(kLift.leader, kLift.follower));
  * @endcode
  *
  * Choose @p NPts so that a waypoint falls where each stretch ends, as 41 does here. The spline rounds the law off

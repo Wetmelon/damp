@@ -40,6 +40,7 @@
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
+#include "damp/trajectory/trajectory_design.hpp"
 #include "doctest.h"
 
 namespace {
@@ -260,5 +261,72 @@ TEST_SUITE("Refusals") {
         CHECK(!detail::filter_on_reading<PIDResult<double>, 2, Filtered>);
         CHECK(!detail::filter_on_reading<Lqr, 1, Filtered>); // it reads the state
         CHECK(detail::filter_on_reading<Lqr, 1>);
+    }
+
+    TEST_CASE("design::trajectory names the first thing that is wrong with a set of options") {
+        using enum detail::MoveFault;
+        using detail::MoveCall;
+        using P = StartBoundary<double>;
+        using PV = StartBoundary<double, double>;
+        using PVA = StartBoundary<double, double, double>;
+        using Ref = StartBoundary<damp::TrajectoryState<float>>;
+        using E = EndBoundary<double>;
+        using EV = EndBoundary<double, Zero>;
+        using EVA = EndBoundary<double, Zero, Zero>;
+        using Two = damp::ColVec<2>;
+        using V = VelocityLimit<double>;
+        using A = AccelerationLimit<double>;
+        using J = JerkLimit<double>;
+        using S = SnapLimit<double>;
+        using V2 = VelocityLimit<Two>;
+        using A2 = AccelerationLimit<Two>;
+
+        CHECK(MoveCall<P, E, V, A>::fault == none);
+        CHECK(MoveCall<J, E, A, PVA, V>::fault == none);
+        CHECK(MoveCall<PV, E, V, A, J, S>::fault == none);
+        CHECK(MoveCall<Ref, E, V, A>::fault == none); // a state gives what the move holds
+        CHECK(MoveCall<Ref, E, V, A, J, S>::fault == none);
+
+        CHECK(MoveCall<>::fault == no_end);
+        CHECK(MoveCall<P, V, A>::fault == no_end);
+        CHECK(MoveCall<E, V, A>::fault == no_end);
+        CHECK(MoveCall<StartBoundary<Two>, E, V, A>::fault == axes);
+        CHECK(MoveCall<P, EndBoundary<Two>, V, A>::fault == axes);
+        CHECK(MoveCall<StartBoundary<Two, damp::ColVec<3>>, EndBoundary<Two>, V, A>::fault == axes);
+        CHECK(MoveCall<StartBoundary<Zero>, E, V, A>::fault == axes);
+        CHECK(MoveCall<StartBoundary<const char*>, E, V, A>::fault == axes);
+        CHECK(MoveCall<StartBoundary<damp::TrajectoryState<float>, double>, E, V, A>::fault == axes); // a state is alone
+        CHECK(MoveCall<PV, EV, Waypoints<1, Two>, Times<3>>::fault == axes);
+
+        CHECK(MoveCall<P, E>::fault == no_timing);
+        CHECK(MoveCall<P, E, V, A, Duration<>>::fault == limits_and_time);
+        CHECK(MoveCall<P, E, V, Times<2>>::fault == limits_and_time);
+
+        CHECK(MoveCall<StartBoundary<Two>, EndBoundary<Two>, V2, A2>::fault == none);
+        CHECK(MoveCall<StartBoundary<Two>, EndBoundary<Two>, V, A>::fault == none);
+        CHECK(MoveCall<StartBoundary<Two>, EndBoundary<Two>, V, A2>::fault == limit_shapes);
+        CHECK(MoveCall<P, E, V2, A2>::fault == limit_shapes); // one axis
+        CHECK(MoveCall<StartBoundary<Two>, EndBoundary<Two>, VelocityLimit<damp::ColVec<3>>, AccelerationLimit<damp::ColVec<3>>>::fault == limit_shapes);
+
+        CHECK(MoveCall<P, E, V>::fault == skipped_limit);
+        CHECK(MoveCall<P, E, A, J>::fault == skipped_limit);
+        CHECK(MoveCall<P, E, V, J>::fault == skipped_limit);
+        CHECK(MoveCall<P, E, V, A, S>::fault == skipped_limit);
+        CHECK(MoveCall<P, E, V, DecelerationLimit<double>>::fault == skipped_limit);
+
+        CHECK(MoveCall<PVA, E, V, A>::fault == end_past_limits);
+        CHECK(MoveCall<PVA, E, V, A, J, S>::fault == end_past_limits);
+        CHECK(MoveCall<P, EndBoundary<double, double, double, double>, V, A, J>::fault == end_past_limits);
+
+        CHECK(MoveCall<P, E, Duration<>>::fault == none);
+        CHECK(MoveCall<PV, E, Duration<>>::fault == uneven_ends);
+        CHECK(MoveCall<Ref, EVA, Duration<>>::fault == none);
+        CHECK(MoveCall<Ref, EndBoundary<double, double, double, double, double>, Duration<>>::fault == order); // past what a state has
+        CHECK(MoveCall<PV, EV, Times<2>>::fault == none);
+        CHECK(MoveCall<PV, EV, Waypoints<3, double>, Times<5>>::fault == none);
+        CHECK(MoveCall<P, E, Waypoints<3, double>, Times<5>>::fault == order);
+        CHECK(MoveCall<PV, EV, Waypoints<3, double>, Times<4>>::fault == times_count);
+        CHECK(MoveCall<PV, EV, Waypoints<3, double>, Duration<>>::fault == waypoints_no_times);
+        CHECK(MoveCall<P, E, Waypoints<3, double>, V, A>::fault == waypoints_and_limits);
     }
 }

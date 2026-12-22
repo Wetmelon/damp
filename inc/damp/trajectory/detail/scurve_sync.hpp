@@ -8,7 +8,7 @@
 
 /**
  * @file scurve_sync.hpp
- * @brief The moves of one axis that take a given time, with which design::scurve brings several axes in together
+ * @brief The moves of one axis that take a given time, with which design::trajectory brings several axes in together
  *
  * In the units of scurve_move.hpp, where max_jerk is 1.
  */

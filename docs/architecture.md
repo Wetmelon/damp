@@ -101,7 +101,7 @@ A header's folder says whether a user has to ask for it.
 
 A pack keeps to one layout:
 
-- A folder, its include path, and its namespace have one name: `damp/trajectory/scurve.hpp`, `damp::trajectory`. The runtimes and the types are there, and the internals in its `detail`.
+- A folder, its include path, and its namespace have one name: `damp/trajectory/trajectory_player.hpp`, `damp::trajectory`. The runtimes and the types are there, and the internals in its `detail`.
 - The design calls, their results, options, and specs are in `damp::design::`, as the core's are. They take the same slots and options, and their results deploy the same way.
 - A pack calls down into the core, never the other way. `tools/detail_namespace_check.py` holds its layer.
 - A generic model or method is core even when a pack asked for it first: the friction models are in `systems/`. An estimator for one field, such as the arm-pose filter, is in its pack.

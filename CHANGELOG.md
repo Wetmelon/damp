@@ -12,13 +12,13 @@ and [known limitations](docs/known_limitations.md)).
 ### Added
 
 - The motion pack, `damp/motion_pack.hpp`, opt-in outside `control.hpp`: motion profiles in `damp::trajectory` and robot kinematics in `damp::kinematics`, with their design calls in `damp::design` (#467).
-- `design::trapezoidal`, `design::scurve`, `design::min_jerk` and the other polynomials, and cubic and quintic splines plan a move at compile time or at start-up. `Trajectory` plays one on a clock, and `TrajectoryBank` brings several axes in together (#462).
-- `design::trapezoidal` and `design::scurve` brake within `max_deceleration` and speed up within `max_acceleration` on every ramp, one that stops and turns back included. A `TrapezoidalResult` holds its phases in `segments`, as a `ScurveResult` does (#499).
-- `design::scurve` takes an acceleration at both ends: it plans in the least time from the state an axis has to a position, a velocity, and an acceleration. A start past `max_velocity` eases its braking where that arrives sooner (#568).
+- `design::trajectory(StartBoundary{…}, EndBoundary{…}, opts...)` plans a move of one axis or several, at compile time or at start-up: under a velocity and an acceleration limit it is trapezoidal, with a jerk limit an S-curve, both in the least time, and in a `Duration`, or through `Waypoints` at `Times`, a polynomial or a spline. `Trajectory` plays it on a clock (#462).
+- A move under limits brakes within its `DecelerationLimit` and speeds up within its `AccelerationLimit` on every ramp, one that stops and turns back included (#499).
+- An S-curve takes an acceleration at both ends: it plans in the least time from the state an axis has to a position, a velocity, and an acceleration. A start past its velocity limit eases its braking where that arrives sooner (#568).
 - `Law<kMove, float>` of a `constexpr` planned move, or of a cam, plays it from flash with only its clock, or its maps, in RAM, and `runtime_t<decltype(kMove), float>` names the player that holds the plan in RAM (#619).
-- `Trajectory::set_profile` with a `design::scurve` planned from the commanded state takes a new target on any tick, and the acceleration goes on without a step. A plan takes a capped number of steps, about 35 µs in `float` on a 168 MHz Cortex-M4F (#568).
-- `design::scurve(starts, targets, limits)`, or `design::trapezoidal` where the acceleration may step, plans several axes that finish together, each from its own position, velocity, and acceleration to its own target's, in the first time that all of them can take; one `Trajectory` plays them, and takes new targets on any tick (#682, #684).
-- `design::SnapLimit{.max_snap}` on `design::scurve` ramps the jerk instead of stepping it, for a machine that the steps excite: a move of 85 mm at 0.5 m/s takes the time of the usual 15-phase profile, and a short one 4 % more (#686).
+- `Trajectory::set_profile` with a move planned from the state commanded last, `StartBoundary{ref}`, takes a new target on any tick, and under a jerk limit the acceleration goes on without a step. A plan takes a capped number of steps, about 35 µs in `float` on a 168 MHz Cortex-M4F (#568).
+- Several axes go in a straight line from rest to rest, and from a moving start each on its own, in the first time that all of them can take; one `Trajectory` plays them, and takes new targets on any tick (#682, #684).
+- `design::SnapLimit` ramps an S-curve's jerk instead of stepping it, for the few machines that the steps excite: a move of 85 mm at 0.5 m/s takes the time of the usual 15-phase profile, and a short one 4 % more (#686).
 - `JerkLimitedAxis` follows a moving target online under velocity, acceleration, deceleration, and jerk limits, and `CamFollower` and `ElectronicGear` follow another axis (#463).
 - `design::input_shaper(mode, Ts, design::ZVD{})`, or `ZV`, `ZVDD`, or `EI`, filters a command so that a flexible mode is left at rest, and deploys as its `Law` (#463).
 - `design::cartesian_move` and `design::topp` plan a tool's path through your inverse kinematics under joint velocity and acceleration limits, slowed as a whole or time-optimal, and the move they give calls no inverse kinematics on the tick (#464).
@@ -55,7 +55,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
-- `design::scurve` plans on from a state commanded in or near a cruise in `float`, where a speed past `max_velocity` by rounding alone was now and then refused, and a move too short to take any time ends at its target (#691).
+- An S-curve plans on from a state commanded in or near a cruise in `float`, where a speed past its velocity limit by rounding alone was now and then refused, and a move too short to take any time ends at its target (#691).
 - `sim::smooth` gives a plant with a delay state (an `InputDelay`, an `OutputDelay`) the same estimate whatever order its states are in; with the delay state ahead of the states it drives, the smoothed delay state came out several times too large, with `success` true.
 - A PID about an operating point with an `ActuatorRateLimits` starts its first move from the point's u, as an LQ law does, where it ramped up from 0 after construction and `reset()`; `last_command()` reads the point's u there, on a `SmithPredictor` too.
 - `Cascade` and `SwitchedController` of laws about an operating point start from its u, where an inner command on its limit at the first tick wound the outer law toward 0.

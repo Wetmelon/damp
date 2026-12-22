@@ -7,7 +7,7 @@
 
 /**
  * @file spline.hpp
- * @brief Designs splines through waypoints at given times: `design::cubic_spline`, `quintic_spline`, and periodic ones.
+ * @brief Plans splines through waypoints at given times for design::trajectory, and designs the periodic ones of a cam, `design::periodic_spline`.
  *
  * A spline joins its waypoints with one polynomial per interval. A cubic's acceleration is continuous, and a
  * quintic's jerk and snap are too. A clamped spline starts and ends with the velocity you give, and a periodic one
@@ -297,28 +297,15 @@ struct SplineSystem {
     }
 };
 
-} // namespace detail
-
 /**
- * @brief Designs the spline of either order, with its derivatives given at both ends.
+ * @brief The spline of either order, 3 or 5, through @p points at @p times, with its derivatives given at both ends
  *
- * Designs a spline of either order through waypoints at given times: design::cubic_spline and
- * design::quintic_spline are its two orders by name.
- *
- * @tparam Order 3 (cubic) or 5 (quintic)
- * @param times    When it passes each waypoint [s], strictly increasing; `eval` is on this clock
- * @param points   The waypoints
- * @param start    Velocity at the first waypoint, and for a quintic the acceleration: at rest where left out. Its
- *                 position is the waypoint's, and is not given
- * @param end      The same at the last waypoint
- * @return The spline, a @ref SplineResult for a Trajectory to play.
- *
- * @par Errors
+ * @p start and @p end give the velocity there, and for a quintic the acceleration. Their positions are the waypoints', and are
+ * not given. What the design refuses:
  * - `invalid_parameter`: times that do not increase, an input that is not finite, or a derivative at an end that
  *   the order cannot hold.
  * - `singular` or `not_converged`: the scalar cannot hold the system or the coefficients.
  *
- * @par Algorithm
  * The coefficients solve one banded system, eliminated knot by knot with partial pivoting, so memory and time are
  * linear in the number of waypoints: a microcontroller can plan a long list at start-up.
  *
@@ -326,10 +313,9 @@ struct SplineSystem {
  */
 template<size_t Order, size_t NPts, typename T = double>
 [[nodiscard]] constexpr SplineResult<NPts, Order, T> spline(
-    const damp::array<T, NPts>&              times,
-    const damp::array<T, NPts>&              points,
-    const trajectory::TrajectoryBoundary<T>& start = trajectory::TrajectoryBoundary<T>{},
-    const trajectory::TrajectoryBoundary<T>& end = trajectory::TrajectoryBoundary<T>{}
+    const damp::array<T, NPts>& times,
+    const damp::array<T, NPts>& points,
+    const MoveEnd<T>& start, const MoveEnd<T>& end
 ) {
     static_assert(Order == 3 || Order == 5, "spline Order is 3 (cubic) or 5 (quintic)");
     constexpr size_t kEndRows = (Order - 1) / 2; // velocity, and acceleration for quintic
@@ -339,8 +325,8 @@ template<size_t Order, size_t NPts, typename T = double>
         return detail::failed_spline<NPts, Order, T>(points[0], DesignStatus::invalid_parameter);
     }
 
-    const auto               d_start = trajectory::as_jet<1 + kEndRows>(start);
-    const auto               d_end = trajectory::as_jet<1 + kEndRows>(end);
+    const auto               d_start = detail::as_jet<1 + kEndRows>(start);
+    const auto               d_end = detail::as_jet<1 + kEndRows>(end);
     damp::array<T, kEndRows> first{};
     damp::array<T, kEndRows> last{};
     for (size_t m = 0; m < kEndRows; ++m) {
@@ -350,78 +336,13 @@ template<size_t Order, size_t NPts, typename T = double>
     return detail::SplineSystem<NPts, Order, detail::SplineEnds::clamped, T>{}.solve(times, points, first, last);
 }
 
-/**
- * @brief Designs the cubic spline, with its velocity given at both ends.
- *
- * Designs a move that passes through waypoints at given times, with a continuous acceleration. Its jerk steps at
- * each waypoint: where that matters, use design::quintic_spline.
- *
- * @code
- * constexpr damp::array kTimes{0.0, 1.0, 2.5, 4.0};  // [s]
- * constexpr damp::array kPoints{0.0, 1.0, 0.5, 2.0};
- * constexpr auto kMove = design::cubic_spline(kTimes, kPoints);
- * static constinit trajectory::Trajectory move{kMove.as<float>()};
- * @endcode
- *
- * @param times    When it passes each waypoint [s], strictly increasing
- * @param points   The waypoints
- * @param start    Velocity at the first waypoint, at rest where left out
- * @param end      The same at the last waypoint
- * @return The spline, a @ref SplineResult for a Trajectory to play.
- *
- * @par Errors
- * - `invalid_parameter`: times that do not increase, an input that is not finite, or a derivative at an end that
- *   the order cannot hold.
- * - `singular` or `not_converged`: the scalar cannot hold the system or the coefficients.
- */
-template<size_t NPts, typename T = double>
-[[nodiscard]] constexpr SplineResult<NPts, 3, T> cubic_spline(
-    const damp::array<T, NPts>& times, const damp::array<T, NPts>& points,
-    const trajectory::TrajectoryBoundary<T>& start = trajectory::TrajectoryBoundary<T>{},
-    const trajectory::TrajectoryBoundary<T>& end = trajectory::TrajectoryBoundary<T>{}
-) {
-    return spline<3>(times, points, start, end);
-}
-
-/**
- * @brief Designs the quintic spline, with its velocity and acceleration given at both ends.
- *
- * Designs a move that passes through waypoints at given times, with a continuous jerk and snap. It swings wider
- * between uneven waypoints than design::cubic_spline does.
- *
- * @code
- * constexpr damp::array kTimes{0.0, 1.0, 2.5, 4.0};  // [s]
- * constexpr damp::array kPoints{0.0, 1.0, 0.5, 2.0};
- * constexpr auto kMove = design::quintic_spline(kTimes, kPoints);
- * static constinit trajectory::Trajectory move{kMove.as<float>()};
- * @endcode
- *
- * @param times    When it passes each waypoint [s], strictly increasing
- * @param points   The waypoints
- * @param start    Velocity and acceleration at the first waypoint, at rest where left out
- * @param end      The same at the last waypoint
- * @return The spline, a @ref SplineResult for a Trajectory to play.
- *
- * @par Errors
- * - `invalid_parameter`: times that do not increase, an input that is not finite, or a derivative at an end that
- *   the order cannot hold.
- * - `singular` or `not_converged`: the scalar cannot hold the system or the coefficients.
- */
-template<size_t NPts, typename T = double>
-[[nodiscard]] constexpr SplineResult<NPts, 5, T> quintic_spline(
-    const damp::array<T, NPts>& times, const damp::array<T, NPts>& points,
-    const trajectory::TrajectoryBoundary<T>& start = trajectory::TrajectoryBoundary<T>{},
-    const trajectory::TrajectoryBoundary<T>& end = trajectory::TrajectoryBoundary<T>{}
-) {
-    return spline<5>(times, points, start, end);
-}
+} // namespace detail
 
 /**
  * @brief Designs the periodic spline of either order.
  *
- * Designs a spline that repeats, for a cycle such as a cam's: design::periodic_cubic_spline and
- * design::periodic_quintic_spline are its two orders by name. A clamped spline would step in acceleration
- * at every turn.
+ * Designs a spline that repeats, for a cycle such as a cam's: `design::periodic_spline<3>(times, points)` is the cubic one, and
+ * `<5>` the quintic. The curve of a move, design::trajectory with Times, would step in acceleration at every turn.
  *
  * @tparam Order 3 (cubic) or 5 (quintic)
  * @param times   When it passes each waypoint, strictly increasing: seconds, or a cam's leader position
@@ -451,48 +372,6 @@ template<size_t Order, size_t NPts, typename T = double>
     }
 
     return detail::SplineSystem<NPts, Order, detail::SplineEnds::periodic, T>{}.solve(times, points, {}, {});
-}
-
-/**
- * @brief Designs the periodic cubic spline.
- *
- * Designs a cubic spline that repeats, for a cycle such as a cam's: its acceleration is continuous across the wrap.
- *
- * @param times   When it passes each waypoint, strictly increasing: seconds, or a cam's leader position
- * @param points  The waypoints, the last equal to the first
- * @param tol     How far the last may be from the first, relative to the largest waypoint (≥ 0)
- * @return The spline, a @ref SplineResult.
- *
- * @par Errors
- * - `invalid_parameter`: times that do not increase, an input that is not finite, or a last waypoint that is not the first.
- * - `singular` or `not_converged`: the scalar cannot hold the system or the coefficients.
- */
-template<size_t NPts, typename T = double>
-[[nodiscard]] constexpr SplineResult<NPts, 3, T> periodic_cubic_spline(
-    const damp::array<T, NPts>& times, const damp::array<T, NPts>& points, T tol = default_tol<T>()
-) {
-    return periodic_spline<3>(times, points, tol);
-}
-
-/**
- * @brief Designs the periodic quintic spline.
- *
- * Designs a quintic spline that repeats, for a cycle such as a cam's: its jerk and snap are continuous across the wrap.
- *
- * @param times   When it passes each waypoint, strictly increasing: seconds, or a cam's leader position
- * @param points  The waypoints, the last equal to the first
- * @param tol     How far the last may be from the first, relative to the largest waypoint (≥ 0)
- * @return The spline, a @ref SplineResult.
- *
- * @par Errors
- * - `invalid_parameter`: times that do not increase, an input that is not finite, or a last waypoint that is not the first.
- * - `singular` or `not_converged`: the scalar cannot hold the system or the coefficients.
- */
-template<size_t NPts, typename T = double>
-[[nodiscard]] constexpr SplineResult<NPts, 5, T> periodic_quintic_spline(
-    const damp::array<T, NPts>& times, const damp::array<T, NPts>& points, T tol = default_tol<T>()
-) {
-    return periodic_spline<5>(times, points, tol);
 }
 
 } // namespace damp::design

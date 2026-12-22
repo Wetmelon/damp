@@ -1,0 +1,14 @@
+// expect-error: goes from a StartBoundary to an EndBoundary
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// A move without a target (trajectory/trajectory_design.hpp, refuse_move).
+#include "damp/motion_pack.hpp"
+
+using namespace damp;
+using namespace damp::design;
+
+#ifdef FIXED
+constexpr auto kMove = design::trajectory(StartBoundary{0.0}, EndBoundary{0.2}, VelocityLimit{0.5}, AccelerationLimit{2.0});
+#else
+constexpr auto kMove = design::trajectory(StartBoundary{0.0}, VelocityLimit{0.5}, AccelerationLimit{2.0});
+#endif

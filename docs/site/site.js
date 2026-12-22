@@ -267,7 +267,7 @@
     const data = document.getElementById("build-data");
     if (data) {
         const D = JSON.parse(data.textContent);
-        const st = { form: 0, spec: 0, pick: D.groups.map(() => ""), on: new Set(), type: {} };
+        const st = { form: 0, spec: 0, pick: D.groups.map(() => ""), on: new Set(D.on || []), type: {} };
         const ctl = document.getElementById("bctl"), out = document.getElementById("bcall");
         const takes = k => D.forms[st.form].sampled || !(D.sampledOnly || []).includes(k); // a delay only where the form samples the plant
         const chosen = k => (st.on.has(k) || st.pick.includes(k)) && takes(k);

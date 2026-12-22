@@ -5,7 +5,7 @@
 
 /**
  * @file test_scurve_group.cpp
- * @brief design::scurve for several axes: they finish together, each from its own state to its own target, inside its limits (#682)
+ * @brief S-curves of several axes that move: they finish together, each from its own state to its own target, inside its limits (#682)
  */
 
 #include <algorithm>
@@ -24,6 +24,7 @@
 #include "doctest.h"
 #include "move_checks.hpp"
 #include "move_oracle_cases.hpp"
+#include "moves.hpp"
 #include "nonfinite.hpp"
 
 using namespace damp;
@@ -47,17 +48,17 @@ struct Random {
 
 template<size_t N, typename T>
 struct Axes {
-    damp::array<TrajectoryBoundary<T>, N> start{};
-    damp::array<TrajectoryBoundary<T>, N> end{};
-    damp::array<TrajectoryLimits<T>, N>   limits{};
+    damp::array<design::detail::MoveEnd<T>, N> start{};
+    damp::array<design::detail::MoveEnd<T>, N> end{};
+    damp::array<TrajectoryLimits<T>, N>        limits{};
 
-    auto plan() const { return design::scurve(start, end, limits); }
+    auto plan() const { return test::scurve(start, end, limits); }
 
     /// The longest of the axes' own least times.
     T longest() const {
         T time{0};
         for (size_t i = 0; i < N; ++i) {
-            const auto p = design::scurve(start[i], end[i], limits[i]);
+            const auto p = test::scurve(start[i], end[i], limits[i]);
             REQUIRE(p.success);
             time = damp::max(time, p.duration);
         }
@@ -93,10 +94,10 @@ Axes<N, T> any_axes(Random& rnd, bool to_rest) {
         const auto                     state = [&](double past) {
             const double speed = past * v * rnd(-1.0, 1.0);
             const double most = 0.98 * std::min(least, std::sqrt(2.0 * lim.max_jerk * std::max(0.0, v - std::abs(speed))));
-            return TrajectoryBoundary<double>{.velocity = speed, .acceleration = (rnd(0.0, 1.0) < 0.3) ? 0.0 : (past * most * rnd(-1.0, 1.0))};
+            return design::detail::MoveEnd<double>{.velocity = speed, .acceleration = (rnd(0.0, 1.0) < 0.3) ? 0.0 : (past * most * rnd(-1.0, 1.0))};
         };
-        const auto   start = (rnd(0.0, 1.0) < 0.2) ? TrajectoryBoundary<double>{} : state((rnd(0.0, 1.0) < 0.2) ? 1.8 : 1.0);
-        auto         end = (to_rest || rnd(0.0, 1.0) < 0.3) ? TrajectoryBoundary<double>{} : state(1.0);
+        const auto   start = (rnd(0.0, 1.0) < 0.2) ? design::detail::MoveEnd<double>{} : state((rnd(0.0, 1.0) < 0.2) ? 1.8 : 1.0);
+        auto         end = (to_rest || rnd(0.0, 1.0) < 0.3) ? design::detail::MoveEnd<double>{} : state(1.0);
         const double x = rnd(-1.0, 1.0) * v * pace;
         const double ramp = 0.5 * (start.velocity + end.velocity) * ((std::abs(end.velocity - start.velocity) / least) + (least / lim.max_jerk));
         end.position = x + ((rnd(0.0, 1.0) < 0.5) ? (ramp * rnd(0.6, 1.4)) : (rnd(-1.0, 1.0) * v * pace * rnd.decades(-3.0, 0.7))); // half of them about a direct ramp's
@@ -205,11 +206,11 @@ TEST_SUITE("S-curve group") {
     TEST_CASE_TEMPLATE("an axis blocks the times between a ramp that bends and one that comes round again", T, float, double) {
         // From 1 to 1.09 with an acceleration of 1 at both ends, over the distance of a direct ramp of about 0.1 s. A
         // longer one bends at most until 0.137 s, and after that the axis has to stop, go back, and come again.
-        const TrajectoryLimits<T>   lim{T(2), T(3), T(3), T(10)};
-        const TrajectoryLimits<T>   quick{T(1), T(1e3), T(1e3), T(1e6)};
-        const TrajectoryBoundary<T> from{.velocity = T(1), .acceleration = T(1)};
-        const TrajectoryBoundary<T> to{.position = T(0.1045), .velocity = T(1.09), .acceleration = T(1)};
-        const T                     own = design::scurve(from, to, lim).duration;
+        const TrajectoryLimits<T>        lim{T(2), T(3), T(3), T(10)};
+        const TrajectoryLimits<T>        quick{T(1), T(1e3), T(1e3), T(1e6)};
+        const design::detail::MoveEnd<T> from{.velocity = T(1), .acceleration = T(1)};
+        const design::detail::MoveEnd<T> to{.position = T(0.1045), .velocity = T(1.09), .acceleration = T(1)};
+        const T                          own = test::scurve(from, to, lim).duration;
         CHECK(own > T(0.075));
         CHECK(own < T(0.137));
         T   last = own;
@@ -229,17 +230,17 @@ TEST_SUITE("S-curve group") {
     }
 
     TEST_CASE_TEMPLATE("targets that change on any tick move no axis with a step", T, float, double) {
-        Random                                    rnd{};
-        const T                                   dt = T(1e-3);
-        const T                                   slack = T(1) + (damp::is_same_v<T, float> ? T(1e-4) : T(1e-9));
-        const damp::array<TrajectoryLimits<T>, 3> limits{{{T(1), T(6), T(4), T(80)}, {T(0.5), T(2), T(2), T(40)}, {T(2), T(9), T(12), T(300)}}};
-        damp::array<TrajectoryBoundary<T>, 3>     now{};
-        Trajectory                                move{design::scurve(now, damp::array<TrajectoryBoundary<T>, 3>{{{T(0.1)}, {T(-0.1)}, {T(0)}}}, limits)};
-        auto                                      ref = move.eval(T(0));
+        Random                                     rnd{};
+        const T                                    dt = T(1e-3);
+        const T                                    slack = T(1) + (damp::is_same_v<T, float> ? T(1e-4) : T(1e-9));
+        const damp::array<TrajectoryLimits<T>, 3>  limits{{{T(1), T(6), T(4), T(80)}, {T(0.5), T(2), T(2), T(40)}, {T(2), T(9), T(12), T(300)}}};
+        damp::array<design::detail::MoveEnd<T>, 3> now{};
+        Trajectory                                 move{test::scurve(now, damp::array<design::detail::MoveEnd<T>, 3>{{{T(0.1)}, {T(-0.1)}, {T(0)}}}, limits)};
+        auto                                       ref = move.eval(T(0));
         for (int k = 0; k < 6000; ++k) {
             CAPTURE(k);
             if (k < 2000 || k % 40 == 0) { // every tick, and then while each move is under way
-                damp::array<TrajectoryBoundary<T>, 3> to{};
+                damp::array<design::detail::MoveEnd<T>, 3> to{};
                 for (size_t i = 0; i < 3; ++i) {
                     now[i] = {.position = ref[i].position, .velocity = ref[i].velocity, .acceleration = ref[i].acceleration};
                     to[i] = {.position = T(rnd(-0.3, 0.3))};
@@ -248,7 +249,7 @@ TEST_SUITE("S-curve group") {
                         to[i].acceleration = T(rnd(-1.5, 1.5));
                     }
                 }
-                REQUIRE(move.set_profile(design::scurve(now, to, limits)));
+                REQUIRE(move.set_profile(test::scurve(now, to, limits)));
             }
             const auto next = move.step(dt);
             for (size_t i = 0; i < 3; ++i) {
@@ -263,29 +264,9 @@ TEST_SUITE("S-curve group") {
         }
     }
 
-    TEST_CASE_TEMPLATE("a bank plays the group's moves at their own pace", T, float, double) {
-        const TrajectoryLimits<T> lim{T(0.5), T(2), T(2), T(40)};
-        const Axes<2, T>          axes{{{{T(0), T(0.3)}, {T(0), T(0.3)}}}, {{{T(1)}, {T(0.2)}}}, {{lim, lim}}};
-        const auto                p = axes.plan();
-        check_group(p, axes);
-
-        const TrajectoryBank<2, Trajectory<design::ScurveResult<T>>> bank{damp::array{Trajectory{p.axes[0]}, Trajectory{p.axes[1]}}};
-        CHECK(bank.scale(0) == T(1));
-        CHECK(bank.scale(1) == T(1));
-        CHECK(bank.duration() == p.duration);
-        CHECK(bank.eval(T(0))[0].velocity == T(0.3));
-        CHECK(bank.eval(T(0))[1].velocity == T(0.3));
-
-        // Planned one by one, the bank slows the shorter move, and its start velocity with it
-        const TrajectoryBank<2, Trajectory<design::ScurveResult<T>>> scaled{
-            damp::array{Trajectory{design::scurve(axes.start[0], axes.end[0], lim)}, Trajectory{design::scurve(axes.start[1], axes.end[1], lim)}}
-        };
-        CHECK(scaled.eval(T(0))[1].velocity == doctest::Approx(0.08).epsilon(0.01));
-    }
-
     TEST_CASE_TEMPLATE("axes that do not move, or are there already", T, float, double) {
         const TrajectoryLimits<T> lim{T(1), T(5), T(4), T(60)};
-        const auto                three = [&](const TrajectoryBoundary<T>& start, const TrajectoryBoundary<T>& end) {
+        const auto                three = [&](const design::detail::MoveEnd<T>& start, const design::detail::MoveEnd<T>& end) {
             return Axes<3, T>{{{{T(2)}, start, {T(-1), T(0.2)}}}, {{{T(2)}, end, {T(0.5)}}}, {{lim, lim, lim}}};
         };
         // A resting axis beside a moving one stays where it is
@@ -300,12 +281,12 @@ TEST_SUITE("S-curve group") {
         }
         // One already at its target, but moving, has to come round to it again, and one a hair away has to go there
         for (const auto& [end, start] : {
-                 std::pair{TrajectoryBoundary<T>{T(7), T(0.4), T(0.5)}, TrajectoryBoundary<T>{T(7), T(0.4), T(0.5)}},
-                 std::pair{TrajectoryBoundary<T>{T(7), T(0.4)}, TrajectoryBoundary<T>{T(7), T(0.4)}},
-                 std::pair{TrajectoryBoundary<T>{T(7), T(-0.4)}, TrajectoryBoundary<T>{T(7), T(0.4)}},
-                 std::pair{TrajectoryBoundary<T>{T(7) * (T(1) + damp::numeric_limits<T>::epsilon())}, TrajectoryBoundary<T>{T(7)}},
-                 std::pair{TrajectoryBoundary<T>{T(7)}, TrajectoryBoundary<T>{T(7), T(1.7), T(-3)}}, // past max_velocity
-                 std::pair{TrajectoryBoundary<T>{T(7), T(1)}, TrajectoryBoundary<T>{T(7), T(-1)}},   // at it, both ways
+                 std::pair{design::detail::MoveEnd<T>{T(7), T(0.4), T(0.5)}, design::detail::MoveEnd<T>{T(7), T(0.4), T(0.5)}},
+                 std::pair{design::detail::MoveEnd<T>{T(7), T(0.4)}, design::detail::MoveEnd<T>{T(7), T(0.4)}},
+                 std::pair{design::detail::MoveEnd<T>{T(7), T(-0.4)}, design::detail::MoveEnd<T>{T(7), T(0.4)}},
+                 std::pair{design::detail::MoveEnd<T>{T(7) * (T(1) + damp::numeric_limits<T>::epsilon())}, design::detail::MoveEnd<T>{T(7)}},
+                 std::pair{design::detail::MoveEnd<T>{T(7)}, design::detail::MoveEnd<T>{T(7), T(1.7), T(-3)}}, // past max_velocity
+                 std::pair{design::detail::MoveEnd<T>{T(7), T(1)}, design::detail::MoveEnd<T>{T(7), T(-1)}},   // at it, both ways
              }) {
             const auto axes = three(start, end);
             check_group(axes.plan(), axes);
@@ -355,8 +336,8 @@ TEST_SUITE("S-curve group") {
 
     TEST_CASE("a constexpr group deploys as its Law, its plan in flash") {
         static constexpr TrajectoryLimits<double> kLimits{0.5, 2.0, 2.0, 40.0};
-        static constexpr auto                     kMoves = design::scurve(
-            damp::array<TrajectoryBoundary<double>, 2>{{{0.0, 0.3}, {0.0, 0.3}}}, damp::array<TrajectoryBoundary<double>, 2>{{{1.0}, {0.2}}}, damp::array{kLimits, kLimits}
+        static constexpr auto                     kMoves = test::scurve(
+            damp::array<design::detail::MoveEnd<double>, 2>{{{0.0, 0.3}, {0.0, 0.3}}}, damp::array<design::detail::MoveEnd<double>, 2>{{{1.0}, {0.2}}}, damp::array{kLimits, kLimits}
         );
         static_assert(kMoves.success);
         Law<kMoves, float> move;

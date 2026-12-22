@@ -7,7 +7,7 @@
 
 /**
  * @file trapezoidal.hpp
- * @brief Designs a trapezoidal move, `design::trapezoidal`: the least time under velocity and acceleration limits.
+ * @brief Plans a trapezoidal move for design::trajectory, the least time under velocity and acceleration limits.
  *
  * The acceleration steps at the ends of each phase. Where that excites the machine, scurve.hpp limits the jerk.
  */
@@ -183,7 +183,7 @@ struct TimedTrapezoid {
     T           time{0};
 };
 
-/** @brief A move of one axis as design::trapezoidal is asked for it. */
+/** @brief A move of one axis as design::trajectory is asked for it. */
 template<typename T>
 struct TrapezoidalProblem {
     LeastTimeMove<TrapezoidalAxis<T>, T> move{};
@@ -243,7 +243,7 @@ private:
 /** @brief The move between two states, or why there is none to plan. */
 template<typename T>
 [[nodiscard]] constexpr TrapezoidalProblem<T>
-trapezoidal_problem(const trajectory::TrajectoryBoundary<T>& start, const trajectory::TrajectoryBoundary<T>& end, const trajectory::TrajectoryLimits<T>& limits) {
+trapezoidal_problem(const MoveEnd<T>& start, const MoveEnd<T>& end, const trajectory::TrajectoryLimits<T>& limits) {
     TrapezoidalProblem<T> problem{};
     const T               h = end.position - start.position;
     const T               Vi = start.velocity;
@@ -259,7 +259,7 @@ trapezoidal_problem(const trajectory::TrajectoryBoundary<T>& start, const trajec
 
 /** @brief A move between two states that is not planned yet. */
 template<typename T>
-[[nodiscard]] constexpr TrapezoidalResult<T> unplanned_trapezoid(const trajectory::TrajectoryBoundary<T>& start, const trajectory::TrajectoryBoundary<T>& end) {
+[[nodiscard]] constexpr TrapezoidalResult<T> unplanned_trapezoid(const MoveEnd<T>& start, const MoveEnd<T>& end) {
     TrapezoidalResult<T> p{};
     p.start_position = start.position;
     p.start_velocity = start.velocity;
@@ -321,39 +321,16 @@ constexpr void plan_phases(TrapezoidalResult<T>& p, const TrapezoidalAxis<T>& ax
     p.duration = start_time;
     set_status(p, DesignStatus::ok);
 }
-} // namespace detail
 
 /**
- * @brief Designs the move between two states, each a position and a velocity.
+ * @brief The least-time move between two states, each a position and a velocity, under velocity and acceleration limits
  *
- * Plans a trapezoidal move, which speeds up, cruises, and slows down at the limits, to arrive in the least time.
- * Its acceleration steps, so where that excites the machine use design::scurve.
- *
- * @code
- * constexpr trajectory::TrajectoryLimits kLimits{.max_velocity = 0.5, .max_acceleration = 2.0, .max_deceleration = 2.0};
- * constexpr auto kMove = design::trapezoidal(0.0, 0.2, kLimits); // rest to rest
- *
- * static constinit trajectory::Trajectory move{kMove.as<float>()};
- * const auto ref = move.step(dt); // each tick
- * @endcode
- *
- * An end that moves gives its velocity: `design::trapezoidal({.position = 0.2, .velocity = 1.0}, {.position = 0.5}, kLimits)`.
- * The start may be faster than `max_velocity`, and the move then brakes to it first, or it may move away from the target,
- * and the move then stops and turns back. Several axes that are to finish together are planned in one call, from an array of
- * starts, one of targets, and one of limits.
- *
- * @tparam T      Scalar type
- * @param start   Start position and velocity, at rest where the velocity is left out
- * @param end     Target position and velocity, |velocity| ≤ max_velocity
- * @param limits  The axis's limits: max_velocity, max_acceleration, and max_deceleration
- * @return The planned move, a @ref TrapezoidalResult for a Trajectory to play.
- *
- * @par Errors
+ * The start may be faster than max_velocity, and the move then brakes to it first, or it may move away from the target,
+ * and the move then stops and turns back. What the design refuses:
  * - `invalid_parameter`: limits that are not valid(), an input that is not finite, a target velocity past
  *   max_velocity, or an acceleration or a jerk at an end, which this move has no condition for.
  * - `not_converged`: no plan passes the check that its phases join.
  *
- * @par Algorithm
  * The move ramps to a peak velocity, cruises there where the peak is ±max_velocity, and ramps to the target velocity.
  * A ramp brakes at max_deceleration while the speed falls and speeds up at max_acceleration while it grows, so one that
  * reverses the axis changes from one to the other as it stops.
@@ -367,9 +344,9 @@ constexpr void plan_phases(TrapezoidalResult<T>& p, const TrapezoidalAxis<T>& ax
  */
 template<typename T = double>
 [[nodiscard]] constexpr TrapezoidalResult<T> trapezoidal(
-    const trajectory::TrajectoryBoundary<T>& start,
-    const trajectory::TrajectoryBoundary<T>& end,
-    const trajectory::TrajectoryLimits<T>&   limits
+    const MoveEnd<T>&                      start,
+    const MoveEnd<T>&                      end,
+    const trajectory::TrajectoryLimits<T>& limits
 ) {
     TrapezoidalResult<T> p = detail::unplanned_trapezoid(start, end);
     const auto           problem = detail::trapezoidal_problem(start, end, limits);
@@ -382,28 +359,15 @@ template<typename T = double>
 }
 
 /**
- * @brief Designs the moves of several axes between two states each, all of one duration.
+ * @brief The moves of several axes between two states each, all of one duration
  *
  * It takes the first time that every axis can take, and plans each move for that time: every axis starts and ends in
  * exactly the position and velocity given, inside its own limits. A target at rest can take any longer time, so
  * the axes then arrive in the slowest one's least time.
  *
- * @code
- * trajectory::Trajectory move{design::trapezoidal(damp::array{now_x, now_y}, damp::array{to_x, to_y}, damp::array{kX, kY})};
- * const auto ref = move.step(dt); // each tick: ref[0] and ref[1]
- * @endcode
- *
  * One Trajectory plays the group, and `set_profile` hands it another on any tick, planned from the states commanded then.
  * The moves are also in `axes`, one TrapezoidalResult each.
  *
- * @tparam NAxes  Number of axes
- * @tparam T      Scalar type
- * @param starts  Each axis's start position and velocity
- * @param targets Each axis's target position and velocity, |velocity| ≤ its max_velocity
- * @param limits  Each axis's limits: max_velocity, max_acceleration, and max_deceleration
- * @return The planned moves, a @ref MoveGroupResult for a Trajectory to play.
- *
- * @par Algorithm
  * For several axes, each is planned in its least time first, and the longest is the first candidate. An axis takes a longer time
  * with a slower cruise, whose speed comes in closed form. One that is to pass its target at a speed may have times past its least
  * one that no move takes, as it has to stop, go back, and come again. Where the candidate is one of those, the first time after
@@ -412,9 +376,9 @@ template<typename T = double>
 template<size_t NAxes, typename T>
     requires(NAxes > 0)
 [[nodiscard]] constexpr MoveGroupResult<NAxes, TrapezoidalResult<T>> trapezoidal(
-    const damp::array<trajectory::TrajectoryBoundary<T>, NAxes>& starts,
-    const damp::array<trajectory::TrajectoryBoundary<T>, NAxes>& targets,
-    const damp::array<trajectory::TrajectoryLimits<T>, NAxes>&   limits
+    const damp::array<MoveEnd<T>, NAxes>&                      starts,
+    const damp::array<MoveEnd<T>, NAxes>&                      targets,
+    const damp::array<trajectory::TrajectoryLimits<T>, NAxes>& limits
 ) {
     damp::array<TrapezoidalResult<T>, NAxes>          axes{};
     damp::array<detail::TrapezoidalProblem<T>, NAxes> problems{};
@@ -428,15 +392,6 @@ template<size_t NAxes, typename T>
     });
 }
 
-/**
- * @brief Designs the move from rest at one position to rest at another.
- * @param from    Start position
- * @param to      Target position
- * @param limits  The axis's limits: max_velocity, max_acceleration, and max_deceleration
- */
-template<typename T = double>
-[[nodiscard]] constexpr TrapezoidalResult<T> trapezoidal(T from, T to, const trajectory::TrajectoryLimits<T>& limits) {
-    return trapezoidal<T>({.position = from}, {.position = to}, limits);
-}
+} // namespace detail
 
 } // namespace damp::design

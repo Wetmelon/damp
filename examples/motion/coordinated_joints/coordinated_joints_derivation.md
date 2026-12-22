@@ -6,13 +6,13 @@ Each motor is held to 4 rad/s and 40 rad/s², and to 2000 rad/s³ on the way to 
 
 ## To the line: arrive together
 
-The tool's path does not matter here, so each motor gets its own S-curve, `design::scurve`. The left motor has less to turn and would finish first, after $`T_1 = 0.25\,\mathrm{s}`$ against $`T_2 = 0.38\,\mathrm{s}`$. `TrajectoryBank` plays the shorter move slower, at $`k = T_1/T_2`$ of its speed:
+The tool's path does not matter here, so `design::trajectory` plans in the motors' angles. Alone, the left motor has less to turn and would finish first, after $`0.25\,\mathrm{s}`$ against $`0.38\,\mathrm{s}`$. Together, they take one S-curve $`s(t)`$ from 0 to the length $`L`$ of the line between the two pairs of angles, and each motor is its share of it:
 
 ```math
-q_1(t) = q_1^\star(kt), \qquad \dot q_1 = k\,\dot q_1^\star, \qquad \ddot q_1 = k^2\,\ddot q_1^\star
+q_i(t) = q_i(0) + \frac{\Delta q_i}{L}\,s(t)
 ```
 
-As $`k \le 1`$, the limits still hold, and both motors start and stop together.
+A limit of motor $`i`$ holds where $`s`$ keeps $`L/|\Delta q_i|`$ times that limit, and the S-curve is planned under the lower of the two. So the motor with more to turn runs at its own limits, the other one below its limits, and both start and stop together.
 
 ## Along the line: the least time
 
@@ -30,7 +30,7 @@ The acceleration steps where the limit in charge changes, as `design::topp` does
 
 Both moves are `constexpr`. The five-bar's inverse is in closed form, so planning the line fits clang's default budget. A `SerialArm`'s inverse iterates, and a line planned on it does not: plan that one at start-up.
 
-The line's plan is 1.6 kB in float, for 64 points of two motors. `Law<kDraw, float>` keeps it in flash, with 8 bytes of RAM for its clock. The two S-curves to the line's start are in RAM, 0.6 kB, as `TrajectoryBank` plays axes of one type.
+The line's plan is 1.6 kB in float, for 64 points of two motors. `Law<kDraw, float>` keeps it in flash, with 8 bytes of RAM for its clock. The move to the line's start deploys the same way.
 
 ## What the SIL shows
 

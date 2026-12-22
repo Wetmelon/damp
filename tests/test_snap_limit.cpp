@@ -5,7 +5,7 @@
 
 /**
  * @file test_snap_limit.cpp
- * @brief design::scurve with a SnapLimit: the ends asked for, every limit up to the snap, and how long the move takes (#686)
+ * @brief design::trajectory with a SnapLimit: the ends asked for, every limit up to the snap, and how long the move takes (#686)
  */
 
 #include <algorithm>
@@ -21,6 +21,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "moves.hpp"
 #include "nonfinite.hpp"
 
 using namespace damp;
@@ -40,7 +41,7 @@ struct Random {
 
 /// The ends, the joins, and the limits of a move, its phases evaluated in double. A start past max_velocity may stay past it until it is first inside.
 template<typename T>
-void check_move(const design::SnapLimitedResult<T>& p, const TrajectoryBoundary<T>& start, const TrajectoryBoundary<T>& end, const TrajectoryLimits<T>& limits, double max_snap) {
+void check_move(const design::SnapLimitedResult<T>& p, const design::detail::MoveEnd<T>& start, const design::detail::MoveEnd<T>& end, const TrajectoryLimits<T>& limits, double max_snap) {
     const double tol = damp::is_same_v<T, float> ? 3e-3 : 1e-10;
     const auto   lim = limits.template as<double>();
     REQUIRE(p.success);
@@ -106,21 +107,21 @@ TEST_SUITE("snap limit") {
         int    reversed = 0;
         for (int i = 0; i < 6000; ++i) {
             CAPTURE(i);
-            const double                   v = rnd.decades(-2.0, 2.0);
-            const double                   pace = rnd.decades(-2.0, 1.0);
-            const double                   a = v / pace * rnd.decades(-0.5, 1.0);
-            const TrajectoryLimits<double> lim{v, a, (i % 2 == 0) ? a : (a * rnd(0.4, 1.6)), a / pace * rnd.decades(0.0, 2.0)};
-            const double                   snap = lim.max_jerk / pace * rnd.decades(0.0, 2.5);
-            const bool                     rest = i % 3 == 0;
-            const double                   x = rnd(-1.0, 1.0) * v * pace;
-            const double                   h = rnd(-1.0, 1.0) * v * pace * rnd.decades(-4.0, 1.0);
-            const TrajectoryBoundary<T>    start{T(x), rest ? T(0) : T(v * rnd(-1.0, 1.0) * ((i % 7 == 0) ? 1.8 : 1.0))};
-            const TrajectoryBoundary<T>    end{T(x + h), (rest || i % 2 == 0) ? T(0) : T(v * rnd(-1.0, 1.0))};
-            const auto                     limits = lim.as<T>();
-            const auto                     p = design::scurve(start, end, limits, design::SnapLimit{.max_snap = snap});
+            const double                     v = rnd.decades(-2.0, 2.0);
+            const double                     pace = rnd.decades(-2.0, 1.0);
+            const double                     a = v / pace * rnd.decades(-0.5, 1.0);
+            const TrajectoryLimits<double>   lim{v, a, (i % 2 == 0) ? a : (a * rnd(0.4, 1.6)), a / pace * rnd.decades(0.0, 2.0)};
+            const double                     snap = lim.max_jerk / pace * rnd.decades(0.0, 2.5);
+            const bool                       rest = i % 3 == 0;
+            const double                     x = rnd(-1.0, 1.0) * v * pace;
+            const double                     h = rnd(-1.0, 1.0) * v * pace * rnd.decades(-4.0, 1.0);
+            const design::detail::MoveEnd<T> start{T(x), rest ? T(0) : T(v * rnd(-1.0, 1.0) * ((i % 7 == 0) ? 1.8 : 1.0))};
+            const design::detail::MoveEnd<T> end{T(x + h), (rest || i % 2 == 0) ? T(0) : T(v * rnd(-1.0, 1.0))};
+            const auto                       limits = lim.as<T>();
+            const auto                       p = test::snap_limited(start, end, limits, T(snap));
             check_move(p, start, end, limits, snap);
             reversed += (static_cast<double>(start.velocity) * h < 0.0) ? 1 : 0;
-            CHECK(p.duration >= design::scurve(start, end, limits).duration * T(0.999)); // no sooner than without the limit
+            CHECK(p.duration >= test::scurve(start, end, limits).duration * T(0.999)); // no sooner than without the limit
         }
         CHECK(reversed > 1000);
     }
@@ -130,7 +131,7 @@ TEST_SUITE("snap limit") {
         const TrajectoryLimits<double> lim{0.5, 5.0, 5.0, 100.0};
         for (const double h : {1e-6, 1e-5, 1e-4, 1e-3, 3e-3, 1e-2, 3e-2, 6e-2, 0.085, 0.1, 0.3, 1.0}) {
             CAPTURE(h);
-            const auto p = design::scurve(T(0), T(h), lim.as<T>(), design::SnapLimit{.max_snap = 5000.0});
+            const auto p = test::snap_limited(T(0), T(h), lim.as<T>(), 5000.0);
             check_move<T>(p, {}, {T(h)}, lim.as<T>(), 5000.0);
             const double ratio = static_cast<double>(p.duration) / fifteen_phases(h, 0.5, 5.0, 100.0, 5000.0);
             CHECK(ratio <= ((h >= 0.085) ? 1.0001 : 1.05));
@@ -146,7 +147,7 @@ TEST_SUITE("snap limit") {
             const double                   s = j * rnd.decades(-1.0, 3.0);
             const double                   h = rnd.decades(-5.0, 1.0);
             const TrajectoryLimits<double> any{1.0, a, a, j};
-            const auto                     p = design::scurve(T(0), T(h), any.as<T>(), design::SnapLimit{.max_snap = s});
+            const auto                     p = test::snap_limited(T(0), T(h), any.as<T>(), s);
             REQUIRE(p.success);
             worst = std::max(worst, static_cast<double>(p.duration) / fifteen_phases(h, 1.0, a, j, s));
         }
@@ -156,8 +157,8 @@ TEST_SUITE("snap limit") {
 
     TEST_CASE_TEMPLATE("the jerk ramps where a plain S-curve's steps, whose design stays as it was", T, float, double) {
         const TrajectoryLimits<T> lim{T(0.5), T(5), T(5), T(100)};
-        const auto                plain = design::scurve(T(0), T(0.2), lim);
-        const auto                p = design::scurve(T(0), T(0.2), lim, design::SnapLimit{.max_snap = 5000.0});
+        const auto                plain = test::scurve(T(0), T(0.2), lim);
+        const auto                p = test::snap_limited(T(0), T(0.2), lim, 5000.0);
         static_assert(std::is_same_v<decltype(plain), const design::ScurveResult<T>>);
         static_assert(std::is_same_v<decltype(p), const design::SnapLimitedResult<T>>);
         CHECK(plain.eval(T(0)).jerk == T(0));
@@ -174,15 +175,15 @@ TEST_SUITE("snap limit") {
 
     TEST_CASE_TEMPLATE("already there, or going on at one speed", T, float, double) {
         const TrajectoryLimits<T> lim{T(1), T(5), T(4), T(60)};
-        const design::SnapLimit   snap{.max_snap = 2000.0};
-        const auto                there = design::scurve<T>({T(2), T(0.5)}, {T(2), T(0.5)}, lim, snap);
+        const T                   snap = T(2000);
+        const auto                there = test::snap_limited<T>({T(2), T(0.5)}, {T(2), T(0.5)}, lim, snap);
         CHECK(there.success);
         CHECK(there.duration == T(0));
         CHECK(there.eval(T(0)).velocity == T(0.5));
-        const auto on = design::scurve<T>({T(0), T(0.5)}, {T(1), T(0.5)}, lim, snap); // it speeds up on the way
+        const auto on = test::snap_limited<T>({T(0), T(0.5)}, {T(1), T(0.5)}, lim, snap); // it speeds up on the way
         check_move<T>(on, {T(0), T(0.5)}, {T(1), T(0.5)}, lim, 2000.0);
         CHECK(on.duration < T(2));
-        const auto steady = design::scurve<T>({T(0), T(1)}, {T(3), T(1)}, lim, snap); // at max_velocity all the way
+        const auto steady = test::snap_limited<T>({T(0), T(1)}, {T(3), T(1)}, lim, snap); // at max_velocity all the way
         check_move<T>(steady, {T(0), T(1)}, {T(3), T(1)}, lim, 2000.0);
         CHECK(steady.duration == doctest::Approx(3.0).epsilon(1e-5));
     }
@@ -191,7 +192,7 @@ TEST_SUITE("snap limit") {
         // The inner S-curve is empty where the distance is the speed times the window. It once never ended.
         using Averaged = design::detail::AveragedMove<design::ScurveResult<T>, T>;
         const TrajectoryLimits<T> lim{T(1), T(1), T(1), T(1)};
-        const Averaged            averaged{.move = design::scurve<T>({T(1), T(0.5)}, {T(1), T(0.5)}, lim), .window = T(0.125), .time = T(0.125)};
+        const Averaged            averaged{.move = test::scurve<T>({T(1), T(0.5)}, {T(1), T(0.5)}, lim), .window = T(0.125), .time = T(0.125)};
         REQUIRE(averaged.move.success);
         REQUIRE(averaged.move.count == 0);
         design::SnapLimitedResult<T> p{.start_velocity = T(0.5)};
@@ -200,14 +201,14 @@ TEST_SUITE("snap limit") {
         CHECK(p.count == 1);
         CHECK(at_end->position == T(0.0625));
         CHECK(at_end->velocity == T(0.5));
-        check_move<T>(design::scurve<T>({T(0), T(0.5)}, {T(0.0078125), T(0.5)}, {T(0.5), T(4), T(4), T(1)}, design::SnapLimit{.max_snap = 64.0}), {T(0), T(0.5)}, {T(0.0078125), T(0.5)}, {T(0.5), T(4), T(4), T(1)}, 64.0);
+        check_move<T>(test::snap_limited<T>({T(0), T(0.5)}, {T(0.0078125), T(0.5)}, {T(0.5), T(4), T(4), T(1)}, 64.0), {T(0), T(0.5)}, {T(0.0078125), T(0.5)}, {T(0.5), T(4), T(4), T(1)}, 64.0);
     }
 
     TEST_CASE_TEMPLATE("a move it has no plan for is refused, and holds its start", T, float, double) {
         using enum design::DesignStatus;
         const TrajectoryLimits<T> lim{T(1), T(5), T(4), T(60)};
-        const auto                plan = [](const TrajectoryBoundary<T>& start, const TrajectoryBoundary<T>& end, const TrajectoryLimits<T>& limits, T snap) {
-            return design::scurve(start, end, limits, design::SnapLimit{.max_snap = snap});
+        const auto                plan = [](const design::detail::MoveEnd<T>& start, const design::detail::MoveEnd<T>& end, const TrajectoryLimits<T>& limits, T snap) {
+            return test::snap_limited(start, end, limits, T(snap));
         };
         REQUIRE(plan({T(1)}, {T(2)}, lim, T(2000)).success);
         const auto refused = [](const auto& p) {
@@ -228,9 +229,9 @@ TEST_SUITE("snap limit") {
         }
     }
 
-    TEST_CASE("a constexpr move deploys as its Law, its plan in flash, and plays in a bank") {
+    TEST_CASE("a constexpr move deploys as its Law, its plan in flash") {
         static constexpr TrajectoryLimits<double> kLimits{0.5, 5.0, 5.0, 100.0};
-        static constexpr auto                     kMove = design::scurve(0.0, 0.2, kLimits, design::SnapLimit{.max_snap = 5000.0});
+        static constexpr auto                     kMove = test::snap_limited(0.0, 0.2, kLimits, 5000.0);
         static_assert(kMove.success);
         Law<kMove, float> move;
         static_assert(sizeof(move) <= 4 * sizeof(float));
@@ -239,9 +240,5 @@ TEST_SUITE("snap limit") {
         }
         CHECK(move.step(1e-3f).position == 0.2f);
         CHECK(move.step(1e-3f).velocity == 0.0f);
-
-        const Trajectory                                                      axis{kMove.as<float>()};
-        const TrajectoryBank<2, Trajectory<design::SnapLimitedResult<float>>> bank{damp::array{axis, axis}};
-        CHECK(bank.duration() == static_cast<float>(kMove.duration));
     }
 }

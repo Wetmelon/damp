@@ -9,7 +9,7 @@
  * @file cartesian_move.hpp
  * @brief Plans a tool's move along a path under joint limits, slowed as a whole: `design::cartesian_move`.
  *
- * TrajectoryBank moves each joint on its own, and the tool goes where that takes it. This keeps the tool on the path.
+ * design::trajectory brings the joints in together, and the tool goes where that takes it. This keeps the tool on the path.
  * topp.hpp does too, in less time.
  */
 
@@ -172,7 +172,7 @@ template<size_t NGrid, size_t NJoints, typename PathFn, typename IkFn, typename 
 ) {
     CartesianMoveResult<NJoints, NGrid, T> move{};
     move.joints = detail::joint_path<NJoints, NGrid>(path, ik, length);
-    move.nominal = scurve(T{0}, length, path_limits);
+    move.nominal = detail::scurve<T>({}, {.position = length}, path_limits);
     if (!move.nominal.success) {
         detail::set_status(move, move.nominal.status);
         return move;
