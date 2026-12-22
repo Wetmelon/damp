@@ -37,7 +37,7 @@ enum class LqSlot : uint8_t {
     design_point_map,     ///< StateFeedbackResult::reference_map (no point, or a reference with no offset at it)
     design_integrated,    ///< StateFeedbackResult::integrated_entries (no integrators, or one per reference)
     applied_feedforward,  ///< AppliedRecord's feedforward (a law that reads none: no move limit)
-    applied_command,      ///< AppliedRecord's last command (the MPC, which holds the law's share of the input applied)
+    applied_command,      ///< AppliedRecord's last command (a law that reports none: all but ADRC)
     disturbance_lim,      ///< StateFeedbackCore::disturbance_lim (no disturbance model)
     mpc_target_r,         ///< MPC's target per unit y_ref (a regulator: no y_ref)
     mpc_target,           ///< MPC's steady-state target (a regulator without a disturbance: x = 0, u = 0)
@@ -57,7 +57,7 @@ enum class LqSlot : uint8_t {
     held_x,               ///< StateFeedbackCore::x_ (with an estimator: the state is not held)
     integral_lim,         ///< StateFeedbackCore::integral_lim (NI = 0)
     actuator_limit,       ///< StateFeedbackCore's box on u (a design without an ActuatorLimits)
-    held_command,         ///< StateFeedbackCore's last command on a law that keeps no applied record (a record kept)
+    held_command,         ///< StateFeedbackCore's base of the move limit on a law that keeps no applied record (no ActuatorRateLimits, or a record kept)
     demand_box,           ///< LqDemand's box less the operating point, on a limit held as a member (no point)
     handover,             ///< StateFeedbackCore's handover fade (no Handover)
     law_point_x,          ///< StateFeedbackCore's x_op (a filter holds it)
@@ -88,7 +88,7 @@ namespace detail {
 enum class LqParts : uint8_t {
     none = 0,                      ///< The base alone
     applied_feedforward = 1U << 0, ///< AppliedRecord's feedforward added outside the law, which a move limit's base reads back
-    last_command = 1U << 1,        ///< AppliedRecord's last command, which an LQ law's refused tick returns, and an ADRC's last_command() reports
+    last_command = 1U << 1,        ///< AppliedRecord's last command, which an ADRC's last_command() reports
 };
 
 /** @brief LqParts is a set of parts (detail/parts.hpp). */
@@ -105,9 +105,9 @@ inline constexpr bool is_parts<LqParts> = true;
  * (after the actuator's clamp, with any feedforward added outside it); its integrators compare it
  * with what they asked for, which they hold themselves with the feedforward added
  * (LqIntegrators::asked), so the record keeps the feedforward only where a move limit's base, the
- * law's share u_sat − u_ff, reads it. The command itself is kept beside it (LqParts::last_command)
- * where a refused tick returns it: the LQ laws, which hold no feedforward to take off the input
- * applied. A command is once a period: a second one moves from the first.
+ * law's share u_sat − u_ff, reads it. The command itself is not kept: no tick reads it once the
+ * applied input has replaced it, and only a law that reports it (LqParts::last_command, an ADRC on
+ * the SISO contract) keeps it beside. A command is once a period: a second one moves from the first.
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006): back-calculation anti-windup
  * @see "Computer-Controlled Systems" (Åström & Wittenmark, 1997): the observer driven by the
@@ -116,7 +116,7 @@ inline constexpr bool is_parts<LqParts> = true;
  * @tparam NU Inputs
  * @tparam T  Scalar
  * @tparam Parts What it holds beyond the input applied: LqParts::applied_feedforward where the law reads the feedforward back (its move's base), reset by each command,
- *               and LqParts::last_command where it keeps the command
+ *               and LqParts::last_command where it reports the command
  */
 template<size_t NU, typename T, LqParts Parts = LqParts::applied_feedforward>
 struct AppliedRecord {

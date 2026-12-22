@@ -21,9 +21,8 @@
 #include "damp/detail/access.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/parts.hpp"
-#include "damp/estimation/update_status.hpp" // IWYU pragma: export (last_status())
-#include "damp/holds.hpp"                    // IWYU pragma: export (SMCController<float, void, Holds::point>)
-#include "damp/law.hpp"                      // IWYU pragma: export
+#include "damp/holds.hpp" // IWYU pragma: export (SMCController<float, void, Holds::point>)
+#include "damp/law.hpp"   // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/systems/operating_point.hpp" // IWYU pragma: export (operating_point() returns one)
 #include "damp/systems/transfer_function.hpp"
@@ -269,7 +268,6 @@ constexpr auto smc(const SMCGains<T>& gains, const Opts&... opts) {
  * | set_gains(res) | installs another design of `design::smc` at the same sample period, and keeps the limits and the memory |
  * | limits(), set_limits(lim) | the limits on the command and its move (`design::CommandLimits`); changes them at run time |
  * | last_command(), sample_time() | the last command; the sample period |
- * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
  * | operating_point(), set_operating_point(op) | the point the law works about, u_op and y_op, on a design about one; moves it at run time |
  * | valid(), reset() | whether the law runs; clears the last error and the last command |
  *
@@ -387,9 +385,6 @@ public:
         if (!valid_) {
             return T{0};
         }
-        if (!cmd_.takes(r, y)) {
-            return cmd_.held();
-        }
         const T error = r - y;
         const T s = (k_->lambda * error) + rate(error); // λ weights the error against its rate
         // φ = 0: the hard relay. φ > 0: the saturation sat(s/φ), a linear ramp through |s| < φ.
@@ -413,7 +408,7 @@ public:
      * @param y Measurement
      */
     constexpr void track(T u, T r, T y) {
-        if (!valid_ || !cmd_.takes(u, r, y)) {
+        if (!valid_) {
             return;
         }
         static_cast<void>(rate(r - y));
@@ -429,7 +424,7 @@ public:
      * @param u_sat The input the plant received
      * @param u_ff  What was added to the law's command before the clamp
      */
-    constexpr void back_calculate(T u_sat, T u_ff = T{0}) { static_cast<void>(cmd_.applied(u_sat, u_ff)); }
+    constexpr void back_calculate(T u_sat, T u_ff = T{0}) { cmd_.applied(u_sat, u_ff); }
 
     // ---- limits -------------------------------------------------------------------------
 
@@ -466,16 +461,6 @@ public:
      * design; `set_gains(res)` does.
      */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
-
-    /**
-     * @brief Returns what the last tick did: `ok`, or `refused` where an argument was NaN or ±Inf.
-     *
-     * A refused tick changes nothing in the law, and `step` returns the last command, inside the
-     * limits in force. It stays `refused` until the next `step` or `track` that is taken, or
-     * `reset()`, and a `back_calculate` in between records nothing. A law that is not `valid()`
-     * reads `refused`.
-     */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return valid_ ? cmd_.status() : UpdateStatus::refused; }
 
     /** @brief Clears the last error and the last command, and keeps the gains and the limits. The next move is from 0. */
     constexpr void reset() {

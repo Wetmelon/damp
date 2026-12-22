@@ -47,10 +47,9 @@
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
-#include "damp/estimation/update_status.hpp" // IWYU pragma: export (last_status())
-#include "damp/law.hpp"                      // IWYU pragma: export
-#include "damp/math/math.hpp"                // damp::sin/cos, damp::clamp, numbers
-#include "damp/toolbox/bounds.hpp"           // Bounds
+#include "damp/law.hpp"            // IWYU pragma: export
+#include "damp/math/math.hpp"      // damp::sin/cos, damp::clamp, numbers
+#include "damp/toolbox/bounds.hpp" // Bounds
 
 namespace damp {
 
@@ -477,7 +476,6 @@ constexpr auto esc_mppt(const ESCSpec<T>& spec, const Opts&... opts) {
  * | limits(), set_limits(lim) | the limits on the input applied and on û (`design::ESCLimits`); changes them at run time |
  * | input(), optimum(), gradient() | the input to apply; û; the gradient estimate |
  * | last_command(), sample_time() | the last input; the sample period |
- * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
  * | valid(), reset() | whether the law runs; returns to û₀ with the filters cleared |
  *
  * @tparam T     Scalar type (default: float)
@@ -524,8 +522,7 @@ class ExtremumSeekingController {
     /** @brief False when built from a design it refuses (step() holds û); always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
     [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false};
 
-    bool               primed_{false}; ///< Whether hp_state_ has been seeded to the first objective
-    detail::TickStatus status_{};      ///< What the last tick did
+    bool primed_{false}; ///< Whether hp_state_ has been seeded to the first objective
 
 public:
     // ---- constructors -------------------------------------------------------------------
@@ -572,8 +569,7 @@ public:
           hp_state_(static_cast<T>(o.hp_state_)),
           grad_state_(detail::held_or_off<LowPassState>(static_cast<T>(o.low_pass_state()))),
           gradient_(static_cast<T>(o.gradient_)),
-          primed_(o.primed_),
-          status_(o.status_) {
+          primed_(o.primed_) {
         valid_ = o.valid_ && admits(damp::as<T>(o.limits()))
               && take(damp::as<T>(o.gains()), static_cast<T>(o.k_->direction), static_cast<T>(o.k_->demod_phase), static_cast<T>(o.k_->u_init), static_cast<T>(o.k_->Ts));
     }
@@ -603,9 +599,6 @@ public:
         }
         // A flagged sample is not evidence: keep it out of the filter states too,
         // or it reappears as a spurious gradient once measurements recover.
-        if (!status_.runs(!measurement_valid || damp::isfinite(objective))) {
-            return clamp_input(u_cmd_);
-        }
         if (!measurement_valid) {
             advance_dither();
             u_cmd_ = input();
@@ -655,7 +648,7 @@ public:
      * @param u The input applied to the plant
      */
     constexpr void track(T u) {
-        if (!valid_ || !status_.takes(u)) {
+        if (!valid_) {
             return;
         }
         uhat_ = within(u);
@@ -678,7 +671,7 @@ public:
      * @param u_ff  What was added to the input before the clamp
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
-        if (!valid_ || !status_.reports(u_sat, u_ff)) {
+        if (!valid_) {
             return;
         }
         const T asked = u_cmd_ + u_ff; // the command that went out, not input() recomputed: after track(u) that is u
@@ -741,17 +734,6 @@ public:
      */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /**
-     * @brief Returns what the last tick did: `ok`, or `refused` where an argument was NaN or ±Inf.
-     *
-     * A refused tick changes nothing in the law, the dither's phase included, and `step` returns
-     * the last input, inside the limits in force. An objective flagged as not valid is not read, so
-     * a NaN there refuses nothing. It stays `refused` until the next `step` or `track` that is
-     * taken, or `reset()`, and a `back_calculate` in between records nothing. A law that is not
-     * `valid()` reads `refused`.
-     */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return valid_ ? status_.last() : UpdateStatus::refused; }
-
     /** @brief Returns û to û₀, inside the limits in force, and clears the dither's phase and the filters. */
     constexpr void reset() {
         uhat_ = within(k_->u_init);
@@ -764,7 +746,6 @@ public:
         gradient_ = T{0};
         primed_ = false;
         u_cmd_ = input();
-        status_.reset();
     }
 
     // ---- gains --------------------------------------------------------------------------

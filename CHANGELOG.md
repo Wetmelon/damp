@@ -78,8 +78,6 @@ and [known limitations](docs/known_limitations.md)).
 
 - An LQ law with a disturbance model (an LQG with an `InputDisturbance`, an ADRC) reads its filter's estimate as it is instead of moving an anchor each tick, and a `constexpr` design's Law folds d̂ into its target's gain: the LQG reference tick on a Cortex-M4F takes a third fewer instructions and cycles, and its filter holds no anchor in RAM.
 - An LQ law's tick called without `x_ref` and `u_ref` builds no zeros for them: at `-Os` a `Law`'s LQI tick on a Cortex-M4F is about 30% fewer instructions, with no `memset` (#506).
-- **Breaking:** `SisoLaw` asks a law for `last_status()`, so a law of your own needs one to be a `SmithPredictor`'s primary (#585).
-- `PIDController`'s `track(u, r, y, dt)` with a `dt` that is not finite and positive no longer records `u`: the tick is refused, as `step(r, y, dt)` is (#585).
 - `UpdateStatus` has its own header, `damp/estimation/update_status.hpp`; `control.hpp` and the headers that had it still bring it in (#512).
 - **Breaking:** `design::CommandLimits` holds the limits on a command and its move, for `SMCController`, `STSMCController`, `LeadLagController`, and `SwitchedController`: it replaces `SMCLimits`, `STSMCLimits`, `LeadLagLimits`, and `SwitchedLimits`. The limits of a DOB, an observer, an RLS, a relay test, an LQ law, and a frequency tracker say whether they are boxes with `valid()` too, as the others do (#591).
 - A `LoopShape` PID and `stability::is_stable` on a discrete model judge a `float` loop's stability without an eigenvalue solver: the design takes 14 kB less flash on a Cortex-M4F at `-O2`, and a loop with states in unlike units is judged right closer to the unit circle (#576).
@@ -97,7 +95,7 @@ and [known limitations](docs/known_limitations.md)).
 
 - An S-curve plans on from a state commanded in or near a cruise in `float`, where a speed past its velocity limit by rounding alone was now and then refused, and a move too short to take any time ends at its target (#691).
 - `design::pid` refuses an `FOPDT` with `L < 0` beside an `InputDelay` or a `MeasurementFilter` too, whose delay added to it hid the sign (#578).
-- A NaN or ±Inf reading, reference, or reported input no longer pins a PID, PR, or super-twisting law at a limit until `reset()`: every single-loop law refuses the tick, returns its last command, and says so with `last_status()` (#585).
+- A NaN or ±Inf reading no longer pins an `LQGI` at a limit until `reset()`: its integrators hold for as long as its filter refuses the reading, on a plant with feedthrough too, and the law commands from the prediction (#585, #715).
 - A `FixedGainObserver` that holds its estimate about an `anchor`, as an offset-free MPC's does, predicts right on the first tick after a `set_gains(res)` with another model, where the old anchor's drift on the new model was left out (#457).
 - `sim::smooth` gives a plant with a delay state (an `InputDelay`, an `OutputDelay`) the same estimate whatever order its states are in; with the delay state ahead of the states it drives, the smoothed delay state came out several times too large, with `success` true.
 - A PID about an operating point with an `ActuatorRateLimits` starts its first move from the point's u, as an LQ law does, where it ramped up from 0 after construction and `reset()`; `last_command()` reads the point's u there, on a `SmithPredictor` too.
@@ -119,7 +117,6 @@ and [known limitations](docs/known_limitations.md)).
 - An LQ law built from a design whose filter has a matrix entry that is not finite is not `valid()`, as its filter is not; it used to run on that filter.
 - `StateVariableFilter` no longer biases a plant identified from its command and its output: `f.step({y}, {u})` takes the command as held over the period and the output as moving between its samples, where the pole came out about 3% low. Signals passed together, `f.step({a, b})`, are all measured ones, so their filtered values shift by about half a period from before.
 - `design::state_variable_filter` computed in float holds every coefficient to rounding with the corner far below the sample rate, where its smallest came out 18% off at 2 Hz and 1 kHz; a design made in double and converted was right already (#579).
-- A NaN or ±Inf reading, measured state, reference, measured disturbance, or reported input no longer pins an `LQI` or an `LQGI` at a limit, nor stays in an `LQR`, `LQG`, `ADRC`, or `MPC`: the tick is refused with the last command inside the limits, and `last_status()`, new on each, says so (#585).
 - `discretize` and `mat::expm` computed in float agree with double to about 1e-5 on a plant whose entries are far apart in size, such as ω² beside 1, where an entry was off by up to 2e-3 (#584).
 - `discretize` and `mat::expm` computed in float are right on a plant whose time constant is about a million sample periods or more, whose Bd came out at half its value (#584).
 - `Law<kRes, T>` of a `constexpr` MPC or MHE design that `kRes.as<T>()` refuses no longer compiles, as with every other design: it built into the firmware and its law was not `valid()` there (#559).

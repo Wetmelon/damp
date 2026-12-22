@@ -102,7 +102,7 @@ constexpr float kOpF = 4096.0f;
 /** @brief @p far's command is @p hand's about u_op, to @p ulps of u_op. */
 bool agrees(float far, float hand, float ulps) { return within_ulps(far, kOpF + hand, ulps, kOpF); }
 
-/** @brief The two laws through one run, the far one on absolute values: free and clamped ticks, a track, a clamp after the law, a refused tick, and a reset. */
+/** @brief The two laws through one run, the far one on absolute values: free and clamped ticks, a track, a clamp after the law, and a reset. */
 template<typename Far, typename Hand>
 void check_run(Far far, Hand hand, float ulps = 4.0f) {
     CHECK(far.last_command() == kOpF);
@@ -138,12 +138,6 @@ void check_run(Far far, Hand hand, float ulps = 4.0f) {
         far.back_calculate(handed_over(std::fmin(u, kOpF + 0.25f)));
         hand.back_calculate(handed_over(std::fmin(du, 0.25f)));
     }
-    run(30, 0.5f, 0.25f);
-
-    const float held = far.last_command(); // a missed reading holds the last command, absolute
-    CHECK(far.step(kOpF, runtime_nan<float>()) == held);
-    CHECK(far.last_status() == UpdateStatus::refused);
-    static_cast<void>(hand.step(0.0f, runtime_nan<float>()));
     run(30, 0.5f, 0.25f);
 
     far.reset();

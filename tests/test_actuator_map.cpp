@@ -253,7 +253,7 @@ TEST_SUITE("Actuator map") {
         CHECK(law.limits().actuator.upper(0) == static_cast<T>(0.6)); // the last ones set
     }
 
-    TEST_CASE_TEMPLATE("a hand-over starts from the actuator's command, and a refused tick leaves the law", T, float, double) {
+    TEST_CASE_TEMPLATE("a hand-over starts from the actuator's command", T, float, double) {
         const auto check = [](auto law) {
             const T y = static_cast<T>(0.1);
             for (const T u : {static_cast<T>(0.45), static_cast<T>(-0.9)}) {
@@ -263,13 +263,6 @@ TEST_SUITE("Actuator map") {
             }
             law.track(T{5}, y, y); // past the limit
             CHECK(static_cast<double>(law.step(y, y)) == doctest::Approx(1.0).epsilon(1e-4));
-            const T sent = law.last_command();
-            CHECK(law.step(runtime_nan<T>(), y) == sent);
-            CHECK(law.last_status() == UpdateStatus::refused);
-            law.track(runtime_nan<T>(), y, y);
-            CHECK(law.last_status() == UpdateStatus::refused);
-            CHECK(static_cast<double>(law.step(y, y)) == doctest::Approx(static_cast<double>(sent)).epsilon(1e-4));
-            CHECK(law.last_status() == UpdateStatus::ok);
             law.reset();
             CHECK(law.step(y, y) == T{0});
         };

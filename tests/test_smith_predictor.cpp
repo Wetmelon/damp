@@ -19,7 +19,6 @@
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
-#include "damp/estimation/update_status.hpp"
 #include "damp/filters/delay.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -116,7 +115,6 @@ struct ProportionalPrimary {
 
     [[nodiscard]] constexpr bool valid() const { return true; }
 
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return UpdateStatus::ok; }
 
     constexpr void reset() { u_cmd = 0.0; }
 };

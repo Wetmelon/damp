@@ -15,7 +15,7 @@
  * | Role                     | Per-tick shape                    | Examples                          |
  * |--------------------------|-----------------------------------|-----------------------------------|
  * | SisoController           | `u = step(r, y)`, `back_calculate(u_sat, u_ff)` | PID, ADRC, SMC, lead-lag, PR      |
- * | SisoLaw                  | SisoController + `limits()` (and `set_limits()` but on a `constexpr` design's Law), `track(u, r, y)`, `last_command()`, `valid()`, `last_status()` | PID, PR, lead-lag, SMC, STSMC, ADRC, Smith, SwitchedController |
+ * | SisoLaw                  | SisoController + `limits()` (and `set_limits()` but on a `constexpr` design's Law), `track(u, r, y)`, `last_command()`, `valid()` | PID, PR, lead-lag, SMC, STSMC, ADRC, Smith, SwitchedController |
  * | FeedbackRuntime          | `update(m)`, `predict()`, `back_calculate(u)` | LQR, LQI, LQG, LQGI, MPC (lifecycle) |
  * | FeedbackLaw              | FeedbackRuntime + `control(y_ref)`, `step(y_ref, m)`, `track(u, y_ref, m)` | LQI, LQGI, LQR/LQG/MPC with TrackedOutputs, LQG/MPC with a disturbance model |
  * | StateEstimator           | `x̂ = step(y, u)`, `state()`       | FixedGainObserver (fixed gain), KalmanFilter (recursive), MHE, ESO |
@@ -137,30 +137,28 @@ concept ReportsValidity = requires(const C& c) {
 };
 
 /**
- * @brief A law or an estimator that reports what its last tick or measurement update did: last_status()
+ * @brief An estimator, or a law that runs on one, that reports what its last measurement update did: last_status()
  *
- * An UpdateStatus: taken, or refused with the memory or the estimate unchanged. It is the one place
- * an outcome is read: an estimator's update returns nothing, and a law's refused step returns its last
- * command.
+ * An UpdateStatus: the reading taken, or refused or rejected with the estimate left as predicted. It is
+ * the one place an outcome is read: an estimator's update returns nothing. A law tests none of its
+ * arguments, so one without a filter has no last_status().
  */
 template<typename E>
 concept ReportsUpdateStatus = requires(const E& e) { e.last_status(); };
 
 /**
  * @brief The whole SISO runtime contract: a SisoController that reads its limits, tracks, reports
- *        its command, says whether it runs, and says whether its last tick was taken
+ *        its command, and says whether it runs
  *
  * Every spelling meets it: the runtime and a `constexpr` design's ::Tunable hold their limits too
- * (HoldsLimits), and its Law reads them as constants of the type. A tick with an argument that is
- * NaN or ±Inf changes nothing, returns the last command inside the limits, and leaves last_status()
- * `refused` until a tick that is taken. tests/test_contract.cpp checks
+ * (HoldsLimits), and its Law reads them as constants of the type. tests/test_contract.cpp checks
  * every SISO runtime against it, and lists each gap a law still has. Two runtimes are outside it,
  * checked there on the parts they have: ExtremumSeekingController, an optimizer with no reference,
  * tracks with track(u), and RepetitiveController, an add-on clamped with the law it adds to, holds
  * no limits.
  */
 template<typename C, typename T>
-concept SisoLaw = SisoController<C, T> && ReadsLimits<C> && SisoTracking<C, T> && ReportsCommand<C, T> && ReportsValidity<C> && ReportsUpdateStatus<C>;
+concept SisoLaw = SisoController<C, T> && ReadsLimits<C> && SisoTracking<C, T> && ReportsCommand<C, T> && ReportsValidity<C>;
 
 /**
  * @brief An estimator restarted from an estimate and its covariance: reset(x0, P0), the covariance

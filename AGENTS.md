@@ -131,7 +131,8 @@ The narrative behind each line, and the vocabulary types: [docs/architecture.md]
   - every limit it clamps into is a design option;
   - its memory holds against its clamp and against one reported with `back_calculate`;
   - `set_limits` refuses a limit that is not a box (false, nothing changed);
-  - a tick with an argument that is not finite changes nothing, returns the last command inside the limits, and leaves `last_status()` `refused` (`detail::TickStatus`);
+  - it tests none of its arguments for NaN or ±Inf, which is the application's job (docs/guide.md, "Tick"); a state filter tests its own reading;
+  - time goes on through a reading it refuses, a law's filter's or one flagged as not valid: the filter predicts, the delay states and a dither move, and only what would read it, such as an integrator, holds (`tests/test_law_bad_reading.cpp`);
   - gains a user retunes go through `gains()` / `set_gains(g)`, and a redesign through `set_gains(res)`, on `detail::install_redesign`.
 - A new estimator, or a new option of one, gets the whole estimator contract, which `tests/test_estimator_contract.cpp` checks on every store and every pair of options: a row in its family's table, or a family of its own (the start, `reset()`, `reset(x0)`, `set_operating_point`, `set_gains(res)`, a scalar conversion, a NaN reading, the stores' agreement, and pay for use).
 - A move limit is multiplied by the period where the limit or the period is set, never on a fixed-rate tick.

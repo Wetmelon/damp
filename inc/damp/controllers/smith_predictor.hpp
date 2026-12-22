@@ -81,7 +81,6 @@
 #include "damp/detail/law.hpp"
 #include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
-#include "damp/estimation/update_status.hpp" // IWYU pragma: export (last_status())
 #include "damp/filters/detail/ring.hpp"
 #include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
@@ -550,7 +549,6 @@ constexpr auto smith_predictor(const FOPDT<T>& model, const InputDelay<N, S>& de
  * | primary() | the primary controller |
  * | model_output(), delayed_model_output() | ŷ, the model's output without the delay; ŷ_d, with it |
  * | last_command(), sample_time() | the last command; the primary's sample period |
- * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
  * | valid(), reset() | whether the design and the primary run; clears the models (at rest at the point, about one), the commands, and the primary |
  *
  * @tparam N        Delay states: the longest delay it holds, in samples, the `N` of the
@@ -594,7 +592,6 @@ private:
     T                           y_hat_{T{0}};     ///< ŷ: the delay-free model's output, less y_op about a point
     T                           y_delayed_{T{0}}; ///< ŷ_d: the delayed model's output, what the measurement matches when the model is exact, less y_op about a point
     T                           u_cmd_{T{0}};     ///< The command the last step() returned, or the input track() recorded
-    detail::TickStatus          status_{};        ///< What the last tick did
 
     /** @brief Design succeeded, d ≤ N, the model finite, and b ≠ 0; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
     [[no_unique_address]] detail::Validity<GainSet::checked> valid_{false};
@@ -665,7 +662,6 @@ public:
           y_hat_(static_cast<T>(detail::Access::model_states(other).y_hat)),
           y_delayed_(static_cast<T>(detail::Access::model_states(other).y_delayed)),
           u_cmd_(static_cast<T>(other.last_command())) {
-        static_cast<void>(status_.runs(other.last_status() == UpdateStatus::ok));
         for (size_t i = 0; i < N + 1; ++i) {
             ring_[i] = static_cast<T>(detail::Access::commands_in_flight(other)[i]);
         }
@@ -695,9 +691,6 @@ public:
         if (!valid_) {
             return T{0};
         }
-        if (!status_.takes(r, y)) {
-            return detail::saturated_by(primary_, u_cmd_);
-        }
         const T u = primary_.step(r, predicted(y));
         advance(u);
         u_cmd_ = u;
@@ -717,7 +710,7 @@ public:
      * @param y Measurement
      */
     constexpr void track(T u, T r, T y) {
-        if (!valid_ || !status_.takes(u, r, y)) {
+        if (!valid_) {
             return;
         }
         advance(u);
@@ -739,7 +732,7 @@ public:
      * @see "Advanced PID Control" (Åström & Hägglund, 2006), §7.5
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
-        if (!valid_ || !status_.reports(u_sat, u_ff)) {
+        if (!valid_) {
             return;
         }
         const T applied = from_point(u_sat);
@@ -793,7 +786,6 @@ public:
         y_hat_ = T{0};
         y_delayed_ = T{0};
         u_cmd_ = primary_.last_command(); // at rest: 0, or u_op about a point
-        status_.reset();
     }
 
     /**
@@ -802,16 +794,6 @@ public:
      * False when default-constructed, and when built from a failed design: `step()` then returns 0.
      */
     [[nodiscard]] constexpr bool valid() const { return valid_ && primary_.valid(); }
-
-    /**
-     * @brief Returns what the last tick did: `ok`, or `refused` where an argument was NaN or ±Inf.
-     *
-     * A refused tick changes nothing in the primary or in the models, and `step` returns the last
-     * command, inside the limits in force. It stays `refused` until the next `step` or `track` that
-     * is taken, or `reset()`, and a `back_calculate` in between records nothing. A predictor that
-     * is not `valid()` reads `refused`.
-     */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return valid() ? status_.last() : UpdateStatus::refused; }
 
     /** @brief Returns ŷ, the output of the model without the delay, in y's units (y_op at rest about a point). */
     [[nodiscard]] constexpr T model_output() const { return to_point(y_hat_); }

@@ -368,11 +368,11 @@ public:
         return part<Output>().last_command();
     }
 
-    /** @brief What the output part's last tick did, `refused` on a composite that is not valid(): a composite's, where every argument of its tick reaches that part (an operator that keeps one from it says it itself). */
-    [[nodiscard]] constexpr auto last_status() const
+    /** @brief What the output part's filter did with the last reading, on a law that runs on one. */
+    [[nodiscard]] constexpr UpdateStatus last_status() const
         requires(kOutput && ReportsUpdateStatus<OutputPart>)
     {
-        return valid() ? part<Output>().last_status() : UpdateStatus::refused;
+        return part<Output>().last_status();
     }
 
     /** @brief [s] The output part's sample period: what its move limit, a rate, moves over. */
@@ -462,7 +462,7 @@ protected:
     static constexpr bool kSiso = SisoController<Inner, T>;                                  ///< The law's tick is step(r, y)
     static constexpr bool kPoint = requires(const Inner& in) { in.operating_point().u(0); }; ///< The law is about an operating point
 
-    [[no_unique_address]] Command cmd_{};          ///< The limits, the last input returned, and the last tick's status
+    [[no_unique_address]] Command cmd_{};          ///< The limits, and the last input returned
     bool                          pending_{false}; ///< The parts have not learned what became of their last commands
 
 public:
@@ -485,13 +485,11 @@ public:
     /** @brief The input of the last step, or the one the last track recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
-    /** @brief What the last tick did: refused where an argument was NaN or ±Inf, by the operator or by a part that refuses its own, and on a law that is not valid(). */
-    [[nodiscard]] constexpr UpdateStatus last_status() const {
-        bool ok = this->valid() && cmd_.status() == UpdateStatus::ok;
-        [&]<size_t... I>(damp::index_sequence<I...> /*parts*/) {
-            ok = (ok && ... && took(this->template part<I>()));
-        }(damp::make_index_sequence<N>{});
-        return ok ? UpdateStatus::ok : UpdateStatus::refused;
+    /** @brief What the law's filter did with the last reading, on a law that runs on one. */
+    [[nodiscard]] constexpr UpdateStatus last_status() const
+        requires ReportsUpdateStatus<Inner>
+    {
+        return law().last_status();
     }
 
     /** @brief [s] The sample period. */
@@ -499,7 +497,8 @@ public:
 
     /** @brief Record the input the plant received, where a stage after the limits changed it: the parts learn of both clamps at once. */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
-        if (this->valid() && cmd_.applied(u_sat, u_ff)) {
+        if (this->valid()) {
+            cmd_.applied(u_sat, u_ff);
             tell(u_sat, u_ff);
         }
     }
@@ -561,16 +560,6 @@ protected:
         }
     }
 
-    /** @brief Whether the tick on @p x runs, kept as its status: every one finite on a SISO law, and always on an LQ law's own reading, which it refuses itself. */
-    template<typename... X>
-    [[nodiscard]] constexpr bool takes(const X&... x) {
-        if constexpr (kSiso && (damp::convertible_to<X, T> && ...)) {
-            return cmd_.takes(x...);
-        } else {
-            return cmd_.takes();
-        }
-    }
-
     /** @brief The input @p u less the operating point's, formed once; as it is without a point. */
     [[nodiscard]] constexpr T deviation(T u) const {
         if constexpr (kPoint) {
@@ -591,17 +580,6 @@ protected:
 
 private:
     friend struct Access; // the hooks Cascade and the composites read
-
-    /** @brief Whether @p part took its last tick, true for one that does not say. */
-    template<typename P>
-    [[nodiscard]] static constexpr bool took(const P& part) {
-        if constexpr (ReportsUpdateStatus<P>) {
-            return part.last_status() == UpdateStatus::ok;
-        } else {
-            static_cast<void>(part);
-            return true;
-        }
-    }
 
     /** @brief The operator's report, which leaves nothing pending. */
     constexpr void tell(T u_sat, T u_ff) {

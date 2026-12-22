@@ -373,10 +373,12 @@ No design can check the kind of a number given to it.
   - `ESKFOrientationFilter::set_measurement_noise(R)`, `set_accel_gate(gate)`, and `set_covariance(P)` replace a reading's noise, its gate, and the error covariance. A covariance that is not one leaves the filter not `valid()`.
 - A primitive has no design and no `gains()`: `Delay`, `SOGI`, `MSTOGI`, `MedianFilter`, `MovingAverage`, `Goertzel`, and `HarmonicAnalyzer`. A `Delay` takes its delay and a window its length when constructed, `Delay<16> d{3}`, or later from `set_delay(…)` and `set_window(n)`. An `NlmsFilter` has no design either: it learns its weights, and `set_gains(spec)` takes their number and the step size.
 
-### A tick with an argument that is not finite
+### A reading that is not finite
 
-- An LQ law or an MPC tests the command and the integrators' error it forms, once, before it writes any memory, and an MPC its arguments before its QP. A refused `step`'s time update stands, as the period passed.
-- A SISO law's tick with an argument that is not finite changes nothing, returns the last command inside the limits, and leaves `last_status()` `refused`: the check and the status are one class, `detail::TickStatus` (`controllers/detail/siso_command.hpp`), which reads each argument's own bits, since fast-math folds the error of a NaN with itself to 0.
+- A law tests none of its arguments. Checking readings, references, and reported inputs is the application's job ([guide](guide.md#tick)): a test on every tick of every law costs each of them, a PID about 10 instructions of its 41 on a Cortex-M4F, for what only the application can answer.
+- A state filter tests its own reading, by its bits, and refuses one that is not finite ([#187](https://github.com/Wetmelon/damp/issues/187)). `last_status()` says so on the filter, on a law that runs on one, and on a composite of such a law. A law without a filter has no `last_status()`.
+- **Time goes on through a refused reading.** The period passed for the plant, so it passes in the law: the filter predicts, the delay states move, a `back_calculate` counts, and the command comes from the prediction. Only what would read the reading holds: an LQGI's integrators take no error over that period, whatever input was applied (`LqIntegrators::integrate`). An extremum seeker told that its objective is not valid moves its dither on in the same way.
+- A PID's measured `dt` that is not finite and positive says that no known period passed, so that tick holds the state and returns the last command.
 
 ### Move limits
 

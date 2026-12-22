@@ -10,8 +10,7 @@
  * @file siso_command.hpp
  * @brief A one-input law's command: its limits (ActuatorLimits, ActuatorRateLimits), the clamp of each
  *        tick's command into them, and the record of the last command and of the input applied,
- *        the base of the next move, beside what its last tick did (TickStatus), and the operating point the
- *        command is about, where the design has one. Every SISO law holds one.
+ *        the base of the next move, and the operating point the command is about, where the design has one. Every SISO law holds one.
  */
 
 #include "damp/backend.hpp"
@@ -19,7 +18,6 @@
 #include "damp/detail/access.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/estimation/detail/estimate.hpp"
-#include "damp/estimation/update_status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/operating_point.hpp"
@@ -124,62 +122,6 @@ template<typename T, size_t GX, size_t GU, size_t GY, typename U>
     return point;
 }
 
-/** @brief @p u inside @p law's limits on its command, where it reports them: what a composite's refused tick returns. */
-template<typename T, typename L>
-[[nodiscard]] constexpr T saturated_by(const L& law, T u) {
-    if constexpr (requires { law.limits().actuator.saturate(u); }) {
-        return law.limits().actuator.saturate(u);
-    } else {
-        static_cast<void>(law);
-        return u;
-    }
-}
-
-/**
- * @brief What a law's last tick did, its last_status(), and the one check of every tick's arguments
- *        (#585): a NaN or ±Inf among them refuses the tick
- *
- * A refused tick changes nothing in the law and returns its last command, clamped into the limits in
- * force. Taken into an integral, a NaN would stay there: under -ffast-math the clamp turns it into a
- * limit, which the integral then holds for good.
- *
- * takes() reads each argument's own bits. One test of the error r − y, which the law forms anyway,
- * would not do: where a caller holds the reference at the reading, step(y, y), -ffast-math folds
- * y − y to 0 (g++ after its own fence too), and a NaN reading passes for a good one.
- *
- * A back_calculate belongs to the tick before it (reports()): after a refused one it records nothing,
- * as that command's clamp was reported on its own tick, and it leaves the status refused for the
- * caller to read after both.
- */
-class TickStatus {
-public:
-    /** @brief Whether the tick runs, @p ok, kept as its status. */
-    [[nodiscard]] constexpr bool runs(bool ok) {
-        last_ = ok ? UpdateStatus::ok : UpdateStatus::refused;
-        return ok;
-    }
-
-    /** @brief Whether the tick on @p x runs: every one finite, by its bits. */
-    template<typename... X>
-    [[nodiscard]] constexpr bool takes(X... x) {
-        return runs((damp::isfinite(x) && ...));
-    }
-
-    /** @brief Whether a back_calculate(@p u_sat, @p u_ff) is recorded: both finite, and the tick before it not refused. */
-    template<typename T>
-    [[nodiscard]] constexpr bool reports(T u_sat, T u_ff) {
-        return last_ == UpdateStatus::ok && takes(u_sat, u_ff);
-    }
-
-    /** @brief The last tick's status. */
-    [[nodiscard]] constexpr UpdateStatus last() const { return last_; }
-
-    /** @brief No tick has run. */
-    constexpr void reset() { last_ = UpdateStatus::ok; }
-
-private:
-    UpdateStatus last_{UpdateStatus::ok}; ///< Taken, or refused
-};
 
 /** @brief Whether @p law runs: its valid(), or true for a law without one. */
 template<typename L>
@@ -356,7 +298,6 @@ private:
     T                           last_{};  ///< The last command emitted, or the u the last hand_over recorded
     [[no_unique_address]] Base  base_{};  ///< u_prev: the base of the next move, where a move limit is held
     [[no_unique_address]] Point point_{}; ///< The operating point: none on a design about none, or where it is the type's
-    TickStatus                  tick_{};  ///< What the last tick did
 
 public:
     // ---- constructors -------------------------------------------------------------------
@@ -380,8 +321,7 @@ public:
         : actuator_(held_actuator(damp::as<T>(o.actuator()))),
           rate_(held_rate(damp::as<T>(o.actuator_rate()), Ts)),
           last_(static_cast<T>(o.last())),
-          base_(held_base(static_cast<T>(o.base()))),
-          tick_(o.tick_) {
+          base_(held_base(static_cast<T>(o.base()))) {
         if constexpr (Shape.point && !kFixed) {
             const auto from = o.point();
             point_ = {.u = static_cast<T>(from.u), .y = static_cast<T>(from.y)};
@@ -501,26 +441,6 @@ public:
         }
     }
 
-    // ---- the arguments ------------------------------------------------------------------
-
-    /** @brief Whether the tick on @p x runs, every one finite, kept as its status; where it does not, the law returns held() and changes nothing (TickStatus). */
-    template<typename... X>
-    [[nodiscard]] constexpr bool takes(X... x) {
-        return tick_.takes(x...);
-    }
-
-    /** @brief takes(@p x) over a measured period @p dt [s], finite and positive too. */
-    template<typename... X>
-    [[nodiscard]] constexpr bool takes_over(T dt, X... x) {
-        return tick_.runs(damp::finite_positive(dt) && (damp::isfinite(x) && ...));
-    }
-
-    /** @brief What the last tick did. */
-    [[nodiscard]] constexpr UpdateStatus status() const { return tick_.last(); }
-
-    /** @brief What a refused tick returns: the last command, clamped into the actuator box in force. */
-    [[nodiscard]] constexpr T held() const { return saturate(last_); }
-
     // ---- the command --------------------------------------------------------------------
 
     /** @brief @p u clamped into the actuator box alone: what a track hands over from, the move's base being u itself. */
@@ -573,6 +493,9 @@ public:
     /** @brief The last command emitted, or the u the last hand_over recorded. */
     [[nodiscard]] constexpr T last() const { return last_; }
 
+    /** @brief The last command, clamped into the actuator box in force: what a tick of no period returns. */
+    [[nodiscard]] constexpr T held() const { return saturate(last_); }
+
     /** @brief u_prev: the base of the next move, the law's share of the input applied last tick (the last command where no move limit is held). */
     [[nodiscard]] constexpr T base() const {
         if constexpr (Shape.actuator_rate) {
@@ -589,19 +512,14 @@ public:
      */
     [[nodiscard]] constexpr ClampSide side_after(T u_sat, T u_ff) const { return with_side(u_sat, last_ + u_ff).side; }
 
-    /**
-     * @brief A clamp after the law: @p u_sat went out, @p u_ff of it added outside the law, so the
-     *        next move is from u_sat − u_ff
-     * @return Whether it was recorded: false, nothing changed, where either is not finite or the tick before it was refused
-     */
-    [[nodiscard]] constexpr bool applied(T u_sat, T u_ff) {
-        if (!tick_.reports(u_sat, u_ff)) {
-            return false;
-        }
+    /** @brief A clamp after the law: @p u_sat went out, @p u_ff of it added outside the law, so the next move is from u_sat − u_ff. */
+    constexpr void applied(T u_sat, T u_ff) {
         if constexpr (Shape.actuator_rate) {
             base_ = u_sat - u_ff;
+        } else {
+            static_cast<void>(u_sat);
+            static_cast<void>(u_ff);
         }
-        return true;
     }
 
     /** @brief Another source applied @p u (a track): the last command, and the base of the first move after it. */
@@ -619,7 +537,6 @@ public:
         } else {
             hand_over(T{0});
         }
-        tick_.reset();
     }
 
 private:

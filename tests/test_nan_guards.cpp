@@ -610,172 +610,33 @@ TEST_SUITE("NaN guards") {
         CHECK(damp::isfinite(adrc.step(T{1}, T{0})));
     }
 
-    TEST_CASE_TEMPLATE("the laws' other tick forms refuse a NaN or an infinite argument and hold (#585)", T, float, double) {
-        // step(r, y) and track(u, r, y) of every law: tests/test_contract.cpp.
-        const T r = static_cast<T>(0.4);
-        const T y = static_cast<T>(0.1);
-        const T u = static_cast<T>(0.2);
+    //! A law tests none of its arguments (docs/guide.md, "Tick"). What a PID takes beside them, a measured period and an I term, it tests.
+    TEST_CASE_TEMPLATE("a PID holds on a measured period that is not finite and positive, inside the limits in force", T, float, double) {
+        PIDController<T> pid{damp::as<T>(design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01, design::DerivativeFilter{.Tf = 0.02}, design::AntiWindup{.tracking_time = 0.1}))};
+        const T          dt = static_cast<T>(0.012);
+        const T          y = static_cast<T>(0.1);
+        const T          sent = pid.step(T{1}, y, dt);
+        const T          i_term = pid.i_term();
+        for (const T bad : {runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>(), T{0}, -dt}) {
+            CHECK(bits_of(pid.step(T{1}, y, bad)) == bits_of(sent));
+            pid.back_calculate(T{0}); // no period passed: nothing for it to give back
+            CHECK(bits_of(pid.i_term()) == bits_of(i_term));
 
-        // One held tick: @p refused, then @p good on the law and on a twin that skipped it, the same to a few ulps.
-        const auto holds = [](auto law, auto good, auto refused) {
-            for (int k = 0; k < 10; ++k) {
-                good(law, k);
-            }
-            CHECK(law.last_status() == UpdateStatus::ok);
-            auto    twin = law;
-            const T before = law.last_command();
-            CHECK(bits_of(static_cast<T>(refused(law))) == bits_of(before));
-            CHECK(bits_of(static_cast<T>(law.last_command())) == bits_of(before));
-            CHECK(law.last_status() == UpdateStatus::refused);
-            for (int k = 10; k < 40; ++k) {
-                good(law, k);
-                good(twin, k);
-                CHECK(law.last_status() == UpdateStatus::ok);
-                CHECK(static_cast<double>(law.last_command()) == doctest::Approx(static_cast<double>(twin.last_command())).epsilon(256.0 * static_cast<double>(eps<T>())));
-            }
-        };
-        const auto tracked = [](auto& law, auto... args) {
-            law.track(args...);
-            return law.last_command();
-        };
-        const auto wave = [](int k) { return static_cast<T>(std::sin(0.3 * k)); };
+            PIDController<T> tracked = pid;
+            tracked.track(y, T{1}, y, bad); // u is known, whatever the clock said
+            CHECK(tracked.last_command() == y);
+            CHECK(bits_of(tracked.i_term()) == bits_of(i_term));
 
-        const PIDController<T> pid{damp::as<T>(design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::DerivativeFilter{.Tf = 0.02}, design::AntiWindup{.tracking_time = 0.1}))};
-        const T                dt = static_cast<T>(0.012);
-        const auto             timed = [&](auto& law, int k) { static_cast<void>(law.step(wave(k), y, dt)); };
-        for (const T bad : {runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>()}) {
-            holds(pid, timed, [&](auto& law) { return law.step(bad, y, dt); });
-            holds(pid, timed, [&](auto& law) { return law.step(r, bad, dt); });
-            holds(pid, timed, [&](auto& law) { return law.step(r, y, bad); });
-            holds(pid, timed, [&](auto& law) { return tracked(law, bad, r, y, dt); });
-            holds(pid, timed, [&](auto& law) { return tracked(law, u, bad, y, dt); });
-            holds(pid, timed, [&](auto& law) { return tracked(law, u, r, bad, dt); });
-            holds(pid, timed, [&](auto& law) { return tracked(law, u, r, y, bad); });
-
-            PIDController<T> leaked = pid;
-            leaked.set_i_term(u);
-            leaked.set_i_term(bad);
-            CHECK(leaked.i_term() == u);
-
-            // The error forms, and the super-twisting law's on s.
-            const auto on_error = [&](auto& law, int k) { static_cast<void>(law.step(wave(k))); };
-            const auto on_error_alone = [&](const auto& law) {
-                holds(law, on_error, [&](auto& l) { return l.step(bad); });
-                holds(law, on_error, [&](auto& l) { return tracked(l, bad, r); });
-                holds(law, on_error, [&](auto& l) { return tracked(l, u, bad); });
-            };
-            on_error_alone(PRController<T>{damp::as<T>(design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, 1e-4))});
-            on_error_alone(LeadLagController<T, 2>{damp::as<T>(design::lead_lag({.phase_max = 0.6, .crossover = 20.0, .dc_gain_boost = 10.0}, 1e-3))});
-            on_error_alone(RepetitiveController<24, T>{damp::as<T>(design::repetitive({.frequency = 50.0, .gain = 0.5}, 1e-3))});
-            holds(RepetitiveController<24, T>{damp::as<T>(design::repetitive({.frequency = 50.0, .gain = 0.5}, 1e-3))}, on_error, [&](auto& l) {
-                l.back_calculate(bad, u);
-                return l.last_command();
-            });
-            const STSMCController<T> stsmc{damp::as<T>(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, 1e-3))};
-            const auto               sliding = [&](auto& law, int k) { static_cast<void>(law.step_sliding(wave(k))); };
-            holds(stsmc, sliding, [&](auto& l) { return l.step_sliding(bad); });
-            holds(stsmc, sliding, [&](auto& l) {
-                l.track_sliding(bad, r);
-                return l.last_command();
-            });
-            holds(stsmc, sliding, [&](auto& l) {
-                l.track_sliding(u, bad);
-                return l.last_command();
-            });
-
-            // The optimizer: a NaN objective is refused, unless it is flagged as not measured, which the law does not read.
-            ExtremumSeekingController<T> esc{damp::as<T>(design::esc({.dither_amplitude = 0.05, .dither_omega = 250.0, .gain = 60.0, .lp_omega = 50.0}, 1e-3))};
-            const auto                   seek = [&](auto& law, int k) { static_cast<void>(law.step(wave(k))); };
-            holds(esc, seek, [&](auto& l) { return l.step(bad); });
-            holds(esc, seek, [&](auto& l) { return tracked(l, bad); });
-            holds(esc, seek, [&](auto& l) {
-                l.back_calculate(bad);
-                return l.last_command();
-            });
-            CHECK(damp::isfinite(esc.step(bad, false)));
-            CHECK(esc.last_status() == UpdateStatus::ok);
+            pid.set_i_term(bad);
+            pid.set_i_term(i_term);
+            CHECK(damp::isfinite(pid.step(T{1}, y, dt)));
+            pid.reset();
+            CHECK(bits_of(pid.step(T{1}, y, dt)) == bits_of(sent));
         }
-    }
-
-    TEST_CASE_TEMPLATE("Cascade and SwitchedController refuse a NaN or an infinite argument for their laws, and hold (#585)", T, float, double) {
-        const PIController<T> pi{damp::as<T>(design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}))};
-        const PIController<T> slow{damp::as<T>(design::pid(design::Parallel{.Kp = 0.5, .Ki = 1.0}, 0.03))};
-        const T               y = static_cast<T>(0.1);
-        const T               u = static_cast<T>(0.2);
-        const auto            ref = [](int k) { return static_cast<T>(0.4 * std::sin(0.3 * k)); };
-
-        using Loops = Cascade<PIController<T>, PIController<T>, T>;
-        const auto tracks = [](Loops& c, T a, T b, T d, T e) {
-            c.track(a, b, d, e);
-            return c.last_command();
-        };
-        for (const T bad : {runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>()}) {
-            const auto held = [&](auto refused, int ticks) { // the refused tick lands on an outer tick or on an inner one alone
-                Loops law{slow, pi, design::InnerTicks{3}};
-                REQUIRE(law.valid());
-                for (int k = 0; k < ticks; ++k) {
-                    static_cast<void>(law.step(ref(k), y, y));
-                }
-                Loops twin = law;
-                CHECK(refused(law) == twin.last_command());
-                CHECK(law.last_status() == UpdateStatus::refused);
-                law.back_calculate(u / T{2}); // the refused tick's: not learned
-                for (int k = ticks; k < ticks + 20; ++k) {
-                    CHECK(static_cast<double>(law.step(ref(k), y, y)) == doctest::Approx(static_cast<double>(twin.step(ref(k), y, y))).epsilon(256.0 * static_cast<double>(eps<T>())));
-                    CHECK(law.last_status() == UpdateStatus::ok);
-                }
-            };
-            for (const int ticks : {9, 10}) {
-                held([&](Loops& c) { return c.step(bad, y, y); }, ticks);
-                held([&](Loops& c) { return c.step(y, bad, y); }, ticks);
-                held([&](Loops& c) { return c.step(y, y, bad); }, ticks);
-                held([&](Loops& c) { return c.step(bad, bad, y); }, ticks);
-                held([&](Loops& c) { return tracks(c, bad, y, y, y); }, ticks);
-                held([&](Loops& c) { return tracks(c, u, bad, y, y); }, ticks);
-                held([&](Loops& c) { return tracks(c, u, y, bad, y); }, ticks);
-                held([&](Loops& c) { return tracks(c, u, y, y, bad); }, ticks);
-                held([&](Loops& c) { c.back_calculate(bad); return c.last_command(); }, ticks);
-            }
-
-            // A law switched in on a refused tick is still handed over on the next one.
-            SwitchedController<PIController<T>, PIController<T>, PIController<T>, T> sw{pi, pi, slow};
-            static_cast<void>(sw.step(y + u, y));
-            const T before = sw.last_command();
-            sw.set_mode(SwitchMode::Backup);
-            CHECK(sw.step(bad, y) == before);
-            CHECK(sw.last_status() == UpdateStatus::refused);
-            CHECK(static_cast<double>(sw.step(y + u, y)) == doctest::Approx(static_cast<double>(before)).epsilon(16.0 * static_cast<double>(eps<T>())));
-
-            // An experiment's command from outside.
-            sw.set_mode(SwitchMode::Experiment);
-            sw.inject(u);
-            CHECK(sw.last_status() == UpdateStatus::ok);
-            sw.inject(bad);
-            CHECK(sw.last_status() == UpdateStatus::refused);
-            CHECK(sw.last_command() == u);
-        }
-    }
-
-    TEST_CASE_TEMPLATE("a refused tick returns the last command inside the limits in force (#585)", T, float, double) {
-        const T                      nan = runtime_nan<T>();
-        PIController<T>              pi{damp::as<T>(design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01))};
-        ExtremumSeekingController<T> esc{damp::as<T>(design::esc({.dither_amplitude = 0.05, .dither_omega = 250.0, .gain = 60.0, .u_init = 1.0}, 1e-3))};
-        CHECK(pi.step(nan, T{0}) == T{0}); // before any tick
-        CHECK(pi.step(T{2}, T{0}) > T{4});
-        auto lim = pi.limits();
+        auto lim = pid.limits();
         lim.actuator = {.lower = T{-1}, .upper = T{1}};
-        REQUIRE(pi.set_limits(lim));
-        CHECK(pi.step(T{2}, nan) == T{1});
-        CHECK(pi.last_command() > T{4}); // the memory as it was
-        auto seek = esc.limits();
-        seek.actuator = {.lower = T{0}, .upper = static_cast<T>(0.5)};
-        REQUIRE(esc.set_limits(seek));
-        CHECK(esc.step(nan) == static_cast<T>(0.5));
-
-        // A law that runs no design is not refusing a reading, but says it did not take it.
-        PIDController<T> none{};
-        CHECK(none.step(T{1}, T{0}) == T{0});
-        CHECK(none.last_status() == UpdateStatus::refused);
+        REQUIRE(pid.set_limits(lim));
+        CHECK(pid.step(T{1}, y, runtime_nan<T>()) == T{1});
     }
 
     TEST_CASE_TEMPLATE("ADRC refuses a result with an entry that is not finite: its gain or its observer's", T, float, double) {

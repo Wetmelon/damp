@@ -503,24 +503,24 @@ static_assert(controls_with<LqgDistMeasured, V1, V1> && controls_with<LqgDistMea
 TEST_SUITE("StateFeedback") {
     TEST_CASE("each LQ law's Law holds its kind's and what its option keeps, and no more than its ::Tunable") {
         //! Relations, not sizes, so they hold on any target and through a change to every law's members
-        //! (#274). A bare LQR's Law holds its measured state, the last command, and last_status(). An option adds what it keeps between
-        //! ticks: a delay state, the input applied where the law kept no record of it, in a record
-        //! the feedforward a move's base is read with (#219), a handover's mismatch and flag; a tracked output, a measured disturbance or a
+        //! (#274). A bare LQR's Law holds its measured state alone. An option adds what it keeps between
+        //! ticks: a delay state, the input applied where the law kept no record of it, the base of a
+        //! move (#219) or, in a record, the feedforward it is read with, a handover's mismatch and flag; a tracked output, a measured disturbance or a
         //! placed gain add constants of the type, nothing. The flag shares padding where there is some.
-        static_assert(sizeof(Law<kLqr, float>) == sizeof(ColVec<2, float>) + sizeof(ColVec<1, float>) + sizeof(float)); // the state, the last command, and last_status() in a word
+        static_assert(sizeof(Law<kLqr, float>) == sizeof(ColVec<2, float>));
         sizes_are<kLqr>();
         sizes_are<kLqrTrack, kLqr>();
         sizes_are<kLqrDelayed, kLqr, 2>();
         sizes_are<kLqrMeasured, kLqr>();
         sizes_are<kLqrTrackMeasured, kLqr>();
-        sizes_are<kLqrRate, kLqr>(); // the last command is the base of the move
-        sizes_are<kLqrFaded, kLqr, 1>();
+        sizes_are<kLqrRate, kLqr, 1>();
+        sizes_are<kLqrFaded, kLqr, 2>();
         sizes_are<kLqrPlaced, kLqr>();
         sizes_are<kLqi>();
         sizes_are<kLqiDelayed, kLqi, 1>();
         sizes_are<kLqiMeasured, kLqi>();
         sizes_are<kLqiRate, kLqi, 1>();
-        sizes_are<kLqiFaded, kLqi, 1>();
+        sizes_are<kLqiFaded, kLqi, 2>();
         sizes_are<kLqg>();
         sizes_are<kLqgTrack, kLqg>();
         sizes_are<kLqgDelayed, kLqg, 1>();

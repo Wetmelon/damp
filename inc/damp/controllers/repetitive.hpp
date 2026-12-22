@@ -59,7 +59,6 @@
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
-#include "damp/estimation/update_status.hpp" // IWYU pragma: export (last_status())
 #include "damp/filters/detail/ring.hpp"
 #include "damp/law.hpp"                        // IWYU pragma: export
 #include "damp/math/math.hpp"                  // damp::finite_positive
@@ -449,7 +448,6 @@ template<size_t M2, typename T, size_t M>
  * | set_gains(res) | installs another design that fits the buffer, at the same sample period, and keeps what was learned |
  * | set_frequency(f) | moves the period to the fundamental f [Hz] |
  * | last_command(), sample_time() | the last correction; the sample period |
- * | last_status() | whether the last tick was taken, or refused for a NaN or ±Inf argument |
  * | valid(), reset() | whether it runs a design; clears what was learned |
  *
  * @tparam MaxPeriod Size of the buffer [samples]: at least N plus the filter's half-width
@@ -486,7 +484,6 @@ private:
     T                                   e_last_{};     ///< The error the last step() stored
     T                                   u_cmd_{};      ///< The correction the last step() returned
 
-    detail::TickStatus status_{}; ///< What the last tick did
 
     /** @brief A design it runs; always true, in no storage, on a `constexpr` design's Law and ::Tunable. */
     [[no_unique_address]] detail::Validity<GainSet::checked> valid_{false};
@@ -530,7 +527,6 @@ public:
           write_idx_(other.write_idx_),
           e_last_(static_cast<T>(other.e_last_)),
           u_cmd_(static_cast<T>(other.u_cmd_)),
-          status_(other.status_),
           valid_(other.valid_) {
         for (size_t i = 0; i < MaxPeriod; ++i) {
             mem_[i] = static_cast<T>(other.mem_[i]);
@@ -549,9 +545,6 @@ public:
     [[nodiscard]] constexpr T step(T e) {
         if (!valid_) {
             return T{0};
-        }
-        if (!status_.takes(e)) {
-            return u_cmd_;
         }
         const size_t n = k_->gains.period;
 
@@ -585,7 +578,7 @@ public:
      *              command
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
-        if (!valid_ || !status_.reports(u_sat, u_ff)) {
+        if (!valid_) {
             return;
         }
         const T      asked = u_cmd_ + u_ff;
@@ -611,7 +604,8 @@ public:
      * @param e The error, which is not learned
      */
     constexpr void track(T u, T e) {
-        if (!valid_ || !status_.takes(u, e)) { // e is not learned: the add-on is not driving the plant
+        static_cast<void>(e); // not learned: the add-on is not driving the plant
+        if (!valid_) {
             return;
         }
         mem_[write_idx_] = filtered(k_->gains.period);
@@ -633,7 +627,6 @@ public:
         write_idx_ = 0;
         e_last_ = T{0};
         u_cmd_ = T{0};
-        status_.reset();
     }
 
     // ---- gains --------------------------------------------------------------------------
@@ -723,16 +716,6 @@ public:
      * the buffer: `step()` then returns 0.
      */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
-
-    /**
-     * @brief Returns what the last tick did: `ok`, or `refused` where an argument was NaN or ±Inf.
-     *
-     * A refused tick changes nothing in the controller, its place in the period included, and
-     * `step` returns the last correction. It stays `refused` until the next `step` or `track` that
-     * is taken, or `reset()`, and a `back_calculate` in between records nothing. A controller that
-     * is not `valid()` reads `refused`.
-     */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return valid_ ? status_.last() : UpdateStatus::refused; }
 
 private:
     // ---- installing a design ------------------------------------------------------------

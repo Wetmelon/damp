@@ -199,15 +199,12 @@ namespace damp {
  * command is their own. An LQG with a disturbance model and an ADRC have learned the load, so their
  * own command is near u once the plant is at a steady state (docs/guide.md, "Bumpless transfer").
  *
- * @par An argument that is not finite
- * One NaN or ±Inf in a reading, a reference, d, or a reported input does not stay in the law, and
- * `last_status()` is `UpdateStatus::refused` until the next good tick, for the application to
- * decide what to do about the sensor. `control()` and `step()` return the last command, inside the
- * limits in force (0 before any, or the operating point's input), and the integrators hold. A law
- * with an estimator goes on commanding from the prediction where only the reading is refused.
- * `track()` with a u that is not finite and `back_calculate()` record nothing. The test is on the
- * command and the integrators' error, so an entry the gain does not read does not refuse a tick,
- * and finite arguments whose sum overflows do.
+ * @par A reading that is not finite
+ * The law does not test its arguments: check readings, references, and reported inputs for NaN and ±Inf
+ * before the tick (`damp::isfinite`). A filter does test its own reading. One it refuses costs the law
+ * that reading alone, and time goes on: the filter predicts, the command comes from the prediction, the
+ * integrators hold for that tick, and `last_status()` is `UpdateStatus::refused` until the next reading
+ * it takes.
  *
  * @par A design that failed
  * A failed design, or a continuous one, does not compile when it is constant-evaluated, and the
@@ -229,7 +226,7 @@ namespace damp {
  * | `track(u, …)` | in place of each `step` while another source drives the plant: its arguments, after the input applied u | Beside each `step` |
  * | `predict()` | the time update with the input applied: the integrators, the estimator, and the delay states | Always |
  * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff | Always |
- * | `last_status()` | whether the last tick took its arguments (`UpdateStatus`): `ok`, or `refused` where one was not finite or the law is not `valid()` | Always |
+ * | `last_status()` | what the filter did with the last reading (`UpdateStatus`): `ok`, or `refused` where it was not finite | an estimator |
  * | `applied()` | the input the next `predict()` uses: the last command, or the one `back_calculate` recorded after it | A law that keeps it: with integrators, an estimator, or delay states |
  * | `last_command()` | the command of the last `control()` or `step()`, or the input the last `track()` handed over from, as every SISO law reports it | `ADRC` |
  * | `limits()`, `set_limits(lim)` | the limits in force (`design::StateFeedbackLimits`); changes them at run time. Refused (false, nothing changed) for an end that is NaN or ±Inf, a lower end above its upper one, or a demand limit this law cannot hold, and on a `::Tunable` for a limit its design left out | `limits()` always, `set_limits` except on a `Law<kRes, T>` |

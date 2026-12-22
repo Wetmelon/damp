@@ -221,43 +221,12 @@ TEST_SUITE("Sum") {
             }
             CHECK(law.last_command() == u);
             CHECK(static_cast<double>(law.step(y, y, own...)) == doctest::Approx(static_cast<double>(expected)).epsilon(1e-3));
-            const T sent = law.last_command();
-            law.track(runtime_nan<T>(), y, y, own...);
-            CHECK(law.last_status() == UpdateStatus::refused);
-            CHECK(law.last_command() == sent);
-            CHECK(damp::isfinite(law.step(y, y, own...)));
-            CHECK(law.last_status() == UpdateStatus::ok);
         };
         const T u = static_cast<T>(0.6);
         check(Law<kPiDob, T>{}, u, u);
         check(Law<kPiDob, T>{}, T{5}, T{1});
         check(Law<kPiAll, T>{}, u, u);
         check(Law<kLqiRep, T>{}, u, u, ColVec<1, T>{static_cast<T>(0.1)});
-    }
-
-    TEST_CASE_TEMPLATE("a refused tick leaves every part, and gives the last input inside the limits", T, float, double) {
-        typename Law<kPiAll, T>::Tunable law;
-        typename Law<kPiAll, T>::Tunable alone;
-        for (int k = 0; k < 60; ++k) {
-            const T r = static_cast<T>(0.02 * k);
-            CHECK(law.step(r, T{0}) == alone.step(r, T{0}));
-            const T sent = law.last_command();
-            CHECK(law.step(runtime_nan<T>(), T{0}) == sent);
-            CHECK(law.step(T{0}, runtime_nan<T>()) == sent);
-            CHECK(law.last_status() == UpdateStatus::refused);
-            law.back_calculate(T{0}); // of a refused tick: nothing
-        }
-
-        Law<kLqiRep, T> lqi; // the law and the term each refuse their own reading
-        const T         nan = runtime_nan<T>();
-        const auto      refuses = [&](T y, T x) {
-            CHECK(damp::isfinite(lqi.step(T{1}, y, ColVec<1, T>{x})));
-            CHECK(lqi.last_status() == UpdateStatus::refused);
-            CHECK(damp::isfinite(lqi.step(T{1}, T{0}, ColVec<1, T>{})));
-            CHECK(lqi.last_status() == UpdateStatus::ok);
-        };
-        refuses(nan, T{0});
-        refuses(T{0}, nan);
     }
 
     TEST_CASE_TEMPLATE("the limits are the sum's, in rate too, and set_gains takes a redesign whole", T, float, double) {
@@ -286,7 +255,6 @@ TEST_SUITE("Sum") {
         typename Law<kPiDob, T>::Dense started; // no design yet: it starts with the design's limits, as a PID does
         CHECK_FALSE(started.valid());
         CHECK(started.step(T{1}, T{0}) == T{0});
-        CHECK(started.last_status() == UpdateStatus::refused);
         CHECK(started.set_gains(kPiDob));
         CHECK(started.step(T{3}, T{0}) == T{1});
     }
@@ -390,9 +358,6 @@ TEST_SUITE("Sum") {
             law.track(u, y, y);
             CHECK(static_cast<double>(law.step(y, y)) == doctest::Approx(0.6).epsilon(1e-5));
             CHECK(static_cast<double>(law.step(y, y)) == doctest::Approx(0.6).epsilon(1e-5));
-            law.track(u, runtime_nan<T>(), y);
-            CHECK(law.last_status() == UpdateStatus::refused);
-            CHECK(damp::isfinite(law.step(y, y)));
         };
         check(Law<kPiGain, T>{});
         check(Law<kPiShaped, T>{});
@@ -403,9 +368,9 @@ TEST_SUITE("Sum") {
         CHECK(law.step(static_cast<T>(0.1), static_cast<T>(0.1)) == T{0.5} * static_cast<T>(0.1));
         CHECK_FALSE(law.set_gains(design::feedforward(runtime_nan<double>(), kPi)));
 
-        Law<kLqgiGain, T> lqgi; // which refuses a bad r itself: the feedforward holds
+        Law<kLqgiGain, T> lqgi; // whose filter refuses a bad reading, and the composite says so
         static_cast<void>(lqgi.step(T{1}, T{0}));
-        CHECK(damp::isfinite(lqgi.step(runtime_nan<T>(), T{0})));
+        CHECK(damp::isfinite(lqgi.step(T{1}, runtime_nan<T>())));
         CHECK(lqgi.last_status() == UpdateStatus::refused);
         CHECK(damp::isfinite(lqgi.step(T{1}, T{0})));
         CHECK(lqgi.last_status() == UpdateStatus::ok);
