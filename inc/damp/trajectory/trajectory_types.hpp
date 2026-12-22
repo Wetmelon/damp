@@ -212,4 +212,23 @@ struct TrajectoryBoundary {
     }
 };
 
+/*
+ * Free forms of the member templates, for a template, where the member call needs `.template`, as
+ * mat::block and damp::as are. Call them qualified.
+ */
+
+/** @brief Returns one end of a move as a jet of length N, as `end.as_jet<N>()` does, for a template. */
+template<size_t N, typename T>
+[[nodiscard]] constexpr Jet<N, T> as_jet(const TrajectoryBoundary<T>& end) {
+    return end.template as_jet<N>();
+}
+
+/** @brief Returns a planned move's position and its first N − 1 derivatives at time t, as `profile.eval_jet<N>(t)` does, for a template. */
+template<size_t N, typename Profile, typename T>
+[[nodiscard]] constexpr auto eval_jet(const Profile& profile, T t)
+    requires requires { profile.template eval_jet<N>(t); }
+{
+    return profile.template eval_jet<N>(t);
+}
+
 } // namespace damp::trajectory

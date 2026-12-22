@@ -67,7 +67,7 @@ struct [[nodiscard]] CamProfileResult {
     [[nodiscard]] constexpr trajectory::Jet<4, T> eval(T theta) const {
         const T first = spline.start_time();
         const T x = first + damp::wrap(theta - first, T{0}, cycle);
-        return spline.template eval_jet<4>((x < spline.end_time()) ? x : first); // a sum that rounds to the end is the next cycle's start
+        return trajectory::eval_jet<4>(spline, (x < spline.end_time()) ? x : first); // a sum that rounds to the end is the next cycle's start
     }
 
     /** @brief Converts to another scalar type. */

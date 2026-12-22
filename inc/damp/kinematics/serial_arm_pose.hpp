@@ -498,6 +498,8 @@ public:
           Qc_(damp::as<T>(design.Qc)),
           R_joint_(damp::as<T>(design.R_joint)),
           R_position_(static_cast<T>(design.R_position)),
+          q0_(q0),
+          P0_(damp::as<T>(design.P0)),
           design_valid_(detail::design_runs(design.success, design.status) && arm_.valid() && detail::all_finite(Qc_)),
           start_valid_(detail::all_finite(q0) && detail::runnable_covariance(P_)) {
         if constexpr (kAttitude) {
@@ -516,8 +518,6 @@ public:
             axis_z_[j] = c;
         }
         hold_limits(q_);
-        q0_ = q_;
-        P0_ = damp::as<T>(design.P0);
     }
 
     /** @brief Constructs the same filter in another scalar, with its state and last status. */
@@ -878,7 +878,7 @@ private:
     ColVec<N, T>    Qc_{};         ///< The process noise's diagonal
     ColVec<N, T>    R_joint_{};    ///< Variance of each joint's own reading, 0 for none
     T               R_position_{}; ///< Variance of a position reading, 0 for none
-    Joints          q0_{};         ///< The joints at construction, which reset() returns to
+    Joints          q0_{};         ///< The joints given at construction, which reset() returns to; not clamped, since a clamp may turn a NaN into a limit
     ColVec<N, T>    P0_{};         ///< The design's P₀, its diagonal
     Joints          axis_y_{};     ///< sin α: joint j's axis in its child's frame, y
     Joints          axis_z_{};     ///< cos α: and z
