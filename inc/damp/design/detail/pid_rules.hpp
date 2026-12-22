@@ -201,7 +201,7 @@ template<typename T>
 /** @brief What a LoopShape asks of the loop, with the options it reads: the derivative filter and the setpoint weights. */
 template<typename T>
 struct LoopSpec {
-    T       wc{};                    ///< [rad/s] Loop crossover ωc (the 1-DOF design's)
+    T       crossover{};             ///< [rad/s] Loop crossover ωc (the 1-DOF design's)
     T       phase_margin_deg{T{60}}; ///< [deg] Phase margin at the crossover, in (0, 180)
     PIDMode mode{PIDMode::PID};      ///< P / PI / PD / PID
     T       Tf{T{0}};                ///< [s] Derivative filter (0: none)
@@ -330,7 +330,7 @@ tracking_bandwidth(const Plant& sys, const PIDGains<T>& pid, T w_hint) {
 }
 
 /**
- * @brief The law of @p spec with C(jω) = e^{j(−π + PM)}/P(jω), from the plant's response P at ω = spec.wc
+ * @brief The law of @p spec with C(jω) = e^{j(−π + PM)}/P(jω), from the plant's response P at ω = spec.crossover
  *
  * The loop C·P then crosses the unit circle at ω with the phase margin PM: the plant's point at ω
  * is moved onto the unit circle at −π + PM. With the ultimate point P(jω_u) = −1/K_u this is the
@@ -365,11 +365,11 @@ template<typename T>
     const auto [s, c] = damp::sincos(want);
     const T     Cr = c / mag_P;
     const T     Ci = s / mag_P;
-    const auto  f = pid_factors(spec.wc, spec.Tf, spec.Ts);
+    const auto  f = pid_factors(spec.crossover, spec.Tf, spec.Ts);
     const T     gr = f.derivative.real();
     const T     gi = f.derivative.imag();
-    const T     inv_h = (spec.Ts == T{0}) ? spec.wc : (T{1} / -f.integral.imag()); // 1/|h_i|
-    const T     lean = f.integral.real() * inv_h;                                  // h_r/|h_i|
+    const T     inv_h = (spec.Ts == T{0}) ? spec.crossover : (T{1} / -f.integral.imag()); // 1/|h_i|
+    const T     lean = f.integral.real() * inv_h;                                         // h_r/|h_i|
     const T     alpha = Cr + (Ci * lean);
     const T     beta = gr + (gi * lean);
     PIDGains<T> res{};
@@ -406,14 +406,14 @@ template<typename T>
 }
 
 /**
- * @brief fit_to_response at spec.wc with every gain of sign σ = ±1
+ * @brief fit_to_response at spec.crossover with every gain of sign σ = ±1
  *
  * σ = −1 fits σ·P and negates the gains: the loop C·P is the same.
  */
 template<typename Plant, typename T>
 [[nodiscard]] constexpr PIDTuning<T>
 fit_at_crossover(const Plant& sys, const LoopSpec<T>& spec, T sigma) noexcept {
-    const auto P = plant_response(sys, spec.wc);
+    const auto P = plant_response(sys, spec.crossover);
     if (!P) {
         return refused<PIDTuning<T>>(DesignStatus::singular);
     }
@@ -529,25 +529,25 @@ template<typename Plant, typename T, typename Certificate>
     T                  target,
     T                  sigma
 ) noexcept {
-    T            w = spec.wc;
+    T            w = spec.crossover;
     PIDTuning<T> best = fitted;
     bool         scored = false;
     T            best_rel = T{0};
-    const auto   bw0 = tracking_bandwidth(sys, fitted.gains, spec.wc);
+    const auto   bw0 = tracking_bandwidth(sys, fitted.gains, spec.crossover);
     if (bw0 && (target > T{0})) {
         best_rel = damp::abs(*bw0 - target) / target;
         scored = true;
     }
-    const T wmin = spec.wc / T{4};
-    const T wmax = damp::min(spec.wc * T{64}, search_limit(sys));
+    const T wmin = spec.crossover / T{4};
+    const T wmax = damp::min(spec.crossover * T{64}, search_limit(sys));
     for (int i = 0; i < 8; ++i) {
         LoopSpec<T> s = spec;
-        s.wc = w;
+        s.crossover = w;
         const auto r = fit_at_crossover(sys, s, sigma);
         if (!r.success || !stable(r.gains)) {
             break;
         }
-        const auto bw = tracking_bandwidth(sys, r.gains, spec.wc);
+        const auto bw = tracking_bandwidth(sys, r.gains, spec.crossover);
         if (!bw || !(target > T{0})) {
             break;
         }
@@ -600,9 +600,9 @@ fit_certified(const Plant& sys, const LoopSpec<T>& spec, T first, const Certific
     spec1.b = T{1};
     spec1.c = T{1};
     const auto one_dof = fit_at_crossover(sys, spec1, sigma);
-    auto       target = tracking_bandwidth(sys, one_dof.gains, spec.wc);
+    auto       target = tracking_bandwidth(sys, one_dof.gains, spec.crossover);
     if (!target) {
-        target = spec.wc;
+        target = spec.crossover;
     }
     return raise_loop_for_tracking(sys, stable, spec, fitted, *target, sigma);
 }
@@ -613,9 +613,9 @@ fit_certified(const Plant& sys, const LoopSpec<T>& spec, T first, const Certific
  *        design::pid certifies the sampled loop, loop_shape_deployed)
  *
  * Chooses C_fb(jω) so |C_fb P| = 1 and arg(C_fb P) = −π + PM (fit_to_response), the PID with
- * Tᵢ = 4T_d. For 1-DOF (b = c = 1) that frequency is spec.wc. When b or c is not 1, the loop
+ * Tᵢ = 4T_d. For 1-DOF (b = c = 1) that frequency is spec.crossover. When b or c is not 1, the loop
  * crossover is raised so the tracking map T_yr = C_ff P/(1 + C_fb P) has the same −3 dB bandwidth
- * as the 1-DOF design at spec.wc; the search keeps the closest match and steps by at most 2×.
+ * as the 1-DOF design at spec.crossover; the search keeps the closest match and steps by at most 2×.
  *
  * The gains share one sign. The sign of the plant's low-frequency gain num(0) is tried first, so a
  * reverse-acting plant gets K_p, Kᵢ, K_d ≤ 0 (the fit on −P is the negated fit on P), and the
@@ -633,14 +633,14 @@ fit_certified(const Plant& sys, const LoopSpec<T>& spec, T first, const Certific
  */
 template<size_t NX, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr PIDTuning<T> loop_shape(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys, const LoopSpec<T>& spec) noexcept {
-    if (!damp::finite_positive(spec.wc) || !valid_loop_spec(spec)) {
+    if (!damp::finite_positive(spec.crossover) || !valid_loop_spec(spec)) {
         return pid_invalid<T>();
     }
     if (!damp::isfinite(sys.Ts) || sys.Ts != T{0}) {
         return refused<PIDTuning<T>>(DesignStatus::invalid_sample_time);
     }
     const auto plant = ::damp::ss2tf(sys);
-    const auto modes = shown_modes(StateSpace<NX, 1, 1, T>{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D}, -spec.wc);
+    const auto modes = shown_modes(StateSpace<NX, 1, 1, T>{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D}, -spec.crossover);
     const auto shown = modes.partial ? ::damp::ss2tf(modes.shown) : plant;
     const T    first = (shown.num[NX] < T{0}) ? T{-1} : T{1}; // sign of num(0), den monic
     return fit_certified(sys, spec, first, [&](const PIDGains<T>& g) {
@@ -677,11 +677,11 @@ template<size_t NX, typename T, size_t NW, size_t NV>
  */
 template<size_t NX, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr PIDTuning<T> loop_shape_sampled(const damp::StateSpace<NX, 1, 1, T, NW, NV>& sys, LoopSpec<T> spec) {
-    if (!damp::finite_positive(spec.wc) || !valid_loop_spec(spec) || spec.wc > search_limit(sys)) {
+    if (!damp::finite_positive(spec.crossover) || !valid_loop_spec(spec) || spec.crossover > search_limit(sys)) {
         return pid_invalid<T>();
     }
     spec.Ts = sys.Ts;
-    const T    near_one = T{1} + (static_cast<T>(1e-3) * spec.wc * sys.Ts);
+    const T    near_one = T{1} + (static_cast<T>(1e-3) * spec.crossover * sys.Ts);
     const auto low = damp::eval_frf(sys, damp::complex<T>{near_one, T{0}});
     const T    first = (low && (*low)(0, 0).real() < T{0}) ? T{-1} : T{1};
     return fit_certified(sys, spec, first, sampled_loop_certificate(sys));
@@ -759,7 +759,7 @@ template<size_t NF, typename T, size_t NW, size_t NV>
  * (not_placeable), and a P is K_u itself, the loop on the stability boundary (not_stabilizable):
  * the useful laws are a PD and a PID.
  *
- * Refused with invalid_parameter if K_u or T_u is not finite and positive, spec.wc is not 0 (the
+ * Refused with invalid_parameter if K_u or T_u is not finite and positive, spec.crossover is not 0 (the
  * crossover is the ultimate frequency), PM ∉ (0°, 180°), Tf < 0 or a number is not finite.
  *
  * @see "Automatic tuning of simple regulators with specifications on phase and amplitude margins"
@@ -767,13 +767,13 @@ template<size_t NF, typename T, size_t NW, size_t NV>
  */
 template<typename T>
 [[nodiscard]] constexpr PIDTuning<T> loop_shape_ultimate(T Ku, T Tu, LoopSpec<T> spec) noexcept {
-    if (!damp::finite_positive(Ku) || !damp::finite_positive(Tu) || spec.wc != T{0} || !valid_loop_spec(spec)) {
+    if (!damp::finite_positive(Ku) || !damp::finite_positive(Tu) || spec.crossover != T{0} || !valid_loop_spec(spec)) {
         return pid_invalid<T>();
     }
     if (spec.mode == PIDMode::P) {
         return refused<PIDTuning<T>>(DesignStatus::not_stabilizable); // K_u: the loop at the ultimate point
     }
-    spec.wc = (T{2} * damp::numbers::pi_v<T>) / Tu;
+    spec.crossover = (T{2} * damp::numbers::pi_v<T>) / Tu;
     return fit_to_response(damp::complex<T>{-T{1} / Ku, T{0}}, spec);
 }
 

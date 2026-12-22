@@ -31,7 +31,7 @@ constexpr auto kPi = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, kTs, de
 constexpr auto kPiRetuned = design::pid(design::Parallel{.Kp = 2.001, .Ki = 5.0}, kTs, design::ActuatorLimits{.lower = {0.0}, .upper = {100.0}});
 
 // A first-order lag 1/(s + 1), and the same lag sampled at 0.1 s
-constexpr StateSpace kLag{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}};
+constexpr StateSpace                        kLag{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}};
 constexpr StateSpace<1, 1, 1, double, 1, 1> kSampled{.A = Matrix{{0.9}}, .B = Matrix{{0.1}}, .C = Matrix{{1.0}}, .Ts = 0.1};
 
 constexpr auto kLqr = design::state_feedback(kSampled, design::LQRCost{.Q = 1.0, .R = 1.0});
@@ -54,8 +54,8 @@ constexpr auto       kMpc = design::mpc<10, 3>(
 );
 
 // A PI shaped on the lag, without and with a Require, which carries its margins
-constexpr auto kShaped = design::pid(kLag, kTs, design::LoopShape{.wc = 2.0, .phase_margin = 60.0});
-constexpr auto kRequired = design::pid(kLag, kTs, design::LoopShape{.wc = 2.0, .phase_margin = 60.0}, design::Require{.phase_margin = 30});
+constexpr auto kShaped = design::pid(kLag, kTs, design::LoopShape{.crossover = 2.0, .phase_margin = 60.0});
+constexpr auto kRequired = design::pid(kLag, kTs, design::LoopShape{.crossover = 2.0, .phase_margin = 60.0}, design::Require{.phase_margin = 30});
 
 /** @brief The bytes law_crc covers, built by hand as its Doxygen says. */
 struct Bytes {

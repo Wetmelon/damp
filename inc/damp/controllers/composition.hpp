@@ -70,7 +70,7 @@ namespace damp {
  * // The closed current loop, i held at its reference and ω read, sampled at one tick in 10
  * static constexpr auto kInner = design::close_loop(kMotor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1},
  *                                                   design::InnerTicks{10});
- * static constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.wc = 300.0, .mode = PIDMode::PI}); // at 1 ms
+ * static constexpr auto kSpeed = design::pid(kInner, design::LoopShape{.crossover = 300.0, .mode = PIDMode::PI}); // at 1 ms
  * static constinit Cascade<Law<kSpeed, float>, Law<kCurrent, float>> cascade{design::InnerTicks{10}};
  * // each tick of the current loop: v = cascade.step(w_ref, w, i);
  * @endcode

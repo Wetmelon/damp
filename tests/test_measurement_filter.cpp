@@ -113,7 +113,7 @@ constexpr auto smith_margins(const Res& res, const Opts&... loop) {
 TEST_SUITE("Measurement filter") {
     TEST_CASE_TEMPLATE("a PI designed with the filter keeps its phase margin as the cutoff comes down, and one designed without it does not", T, float, double) {
         constexpr T Ts = static_cast<T>(kTs);
-        const auto  spec = design::LoopShape<T>{.wc = static_cast<T>(kWc), .phase_margin = T{60}, .mode = PIDMode::PI};
+        const auto  spec = design::LoopShape<T>{.crossover = static_cast<T>(kWc), .phase_margin = T{60}, .mode = PIDMode::PI};
         const auto  blind = design::pid(kLag<T>, Ts, spec);
         REQUIRE(blind.success);
         T last_ki{0};
@@ -189,7 +189,7 @@ TEST_SUITE("Measurement filter") {
     }
 
     TEST_CASE("LoopShape's crossover and margin are the loop's through the filter, sampled or continuous") {
-        const design::LoopShape spec{.wc = kWc, .phase_margin = 50.0, .mode = PIDMode::PI};
+        const design::LoopShape spec{.crossover = kWc, .phase_margin = 50.0, .mode = PIDMode::PI};
         const auto              check = [&](const auto& plant, const auto&... loop) {
             const auto res = design::pid(plant, kTs, spec, loop...);
             REQUIRE(res.success);
@@ -208,7 +208,7 @@ TEST_SUITE("Measurement filter") {
     TEST_CASE("on a discrete plant the crossover and the margin are the sampled loop's, through the filter") {
         const auto plant = *discretize(kLag<double>, kTs);
         const auto lpf = design::lowpass<1>({.cutoff = kCutoff}, kTs);
-        const auto res = design::pid(plant, design::LoopShape{.wc = kWc, .phase_margin = 55.0, .mode = PIDMode::PI}, MeasurementFilter{lpf}, design::Require{.phase_margin = 54});
+        const auto res = design::pid(plant, design::LoopShape{.crossover = kWc, .phase_margin = 55.0, .mode = PIDMode::PI}, MeasurementFilter{lpf}, design::Require{.phase_margin = 54});
         REQUIRE(res.success);
         CHECK(res.margins.phase_margin == doctest::Approx(55.0).epsilon(1e-6));
         CHECK(res.margins.gain_crossover == doctest::Approx(kWc).epsilon(1e-6));
@@ -236,7 +236,7 @@ TEST_SUITE("Measurement filter") {
 
     TEST_CASE("a Require and loop_margins measure the loop with the filter in it") {
         const MeasurementFilter filter{design::lowpass<1>({.cutoff = kCutoff}, kTs)};
-        const design::LoopShape spec{.wc = kWc, .phase_margin = 60.0, .mode = PIDMode::PI};
+        const design::LoopShape spec{.crossover = kWc, .phase_margin = 60.0, .mode = PIDMode::PI};
         const auto              res = design::pid(kLag<double>, kTs, spec, filter, design::Require{.phase_margin = 58});
         REQUIRE(res.success);
         CHECK(res.margins.phase_margin == design::loop_margins(kLag<double>, res, filter).phase_margin);
@@ -270,13 +270,13 @@ TEST_SUITE("Measurement filter") {
     TEST_CASE("a margin that the filter's lag leaves no room for is refused") {
         // A PI at 6000 rad/s on a 10 kHz loop, 45° asked for: it has them unfiltered, and the filter takes 50° more than a PI can give back.
         constexpr StateSpace    coil{.A = {{-100.0}}, .B = {{1000.0}}, .C = {{1.0}}};
-        const design::LoopShape fast{.wc = 6000.0, .phase_margin = 45.0, .mode = PIDMode::PI};
+        const design::LoopShape fast{.crossover = 6000.0, .phase_margin = 45.0, .mode = PIDMode::PI};
         CHECK(design::pid(coil, 1e-4, fast).success);
         CHECK(design::pid(coil, 1e-4, fast, MeasurementFilter{design::lowpass_1st({.cutoff = 800.0}, 1e-4)}).status == DesignStatus::not_placeable);
     }
 
     TEST_CASE("what a design refuses in a filter") {
-        const design::LoopShape spec{.wc = kWc, .phase_margin = 50.0, .mode = PIDMode::PI};
+        const design::LoopShape spec{.crossover = kWc, .phase_margin = 50.0, .mode = PIDMode::PI};
         const auto              both = [&](const auto& filter, DesignStatus want) {
             CHECK(simc(1.0, 0.02, MeasurementFilter{filter}).status == want);
             CHECK(design::pid(kLag<double>, kTs, spec, MeasurementFilter{filter}).status == want);
@@ -385,8 +385,8 @@ TEST_SUITE("Measurement filter") {
         const double                   tol = std::is_same_v<T, float> ? 1e-4 : 1e-8;
         const auto                     sampled = *discretize(kMotor<T>, Ts);
         const T                        wc = static_cast<T>(kWc);
-        const auto                     lead = design::LeadSpec<T>{.phase_max = T{1}, .wc = wc};
-        const auto                     both = design::LeadLagSpec<T>{.phase_max = T{1}, .wc = wc, .dc_gain_boost = T{10}};
+        const auto                     lead = design::LeadSpec<T>{.phase_max = T{1}, .crossover = wc};
+        const auto                     both = design::LeadLagSpec<T>{.phase_max = T{1}, .crossover = wc, .dc_gain_boost = T{10}};
         const design::InputDelay<2, T> wait{static_cast<T>(1.5 * kTs)};
         for (const double ratio : {30.0, 4.0, 2.0}) { // the cutoff over the crossover
             CAPTURE(ratio);
@@ -407,7 +407,7 @@ TEST_SUITE("Measurement filter") {
             check(kMotor<T>, design::lead(kMotor<T>, Ts, lead), design::lead(kMotor<T>, Ts, lead, rc), rc);
             check(kMotor<T>, design::lead_lag(kMotor<T>, Ts, both, wait), design::lead_lag(kMotor<T>, Ts, both, lpf, wait), lpf, wait);
             check(sampled, design::lead(sampled, lead), design::lead(sampled, lead, lpf), lpf);
-            const design::LagSpec<T> lag{.wc = wc, .dc_gain_boost = T{5}};
+            const design::LagSpec<T> lag{.crossover = wc, .dc_gain_boost = T{5}};
             check(kLag<T>, design::lag(kLag<T>, Ts, lag), design::lag(kLag<T>, Ts, lag, lpf), lpf);
             // The sections are where the spec puts them: only the loop's gain moves.
             CHECK(design::lead(kMotor<T>, Ts, lead, lpf).gains[0].z == design::lead(kMotor<T>, Ts, lead).gains[0].z);
@@ -415,7 +415,7 @@ TEST_SUITE("Measurement filter") {
     }
 
     TEST_CASE("a lead's sign is the filtered plant's, its filter's gain part of the loop's") {
-        const design::LeadSpec lead{.phase_max = 1.0, .wc = kWc};
+        const design::LeadSpec lead{.phase_max = 1.0, .crossover = kWc};
         const double           rc = 1.0 / (4.0 * kWc);
         const auto             plain = design::lead(kMotor<double>, kTs, lead, MeasurementFilter{TransferFunction{.num = {1.0}, .den = {rc, 1.0}}});
         const auto             inverting = design::lead(kMotor<double>, kTs, lead, MeasurementFilter{TransferFunction{.num = {-2.0}, .den = {rc, 1.0}}}); // an inverting stage of gain 2
@@ -425,7 +425,7 @@ TEST_SUITE("Measurement filter") {
     }
 
     TEST_CASE("a Require on a lead or a Smith predictor fails where only the filter takes the margin") {
-        const design::LeadSpec  lead{.phase_max = 1.0, .wc = kWc};
+        const design::LeadSpec  lead{.phase_max = 1.0, .crossover = kWc};
         const MeasurementFilter lpf{design::lowpass<1>({.cutoff = kCutoff}, kTs)};
         const design::Require   margin{.phase_margin = 45};
         CHECK(design::lead(kMotor<double>, kTs, lead, margin).success);
@@ -433,7 +433,7 @@ TEST_SUITE("Measurement filter") {
         CHECK(short_of.status == DesignStatus::margins_not_met);
         CHECK(short_of.margins.phase_margin == design::loop_margins(kMotor<double>, design::lead(kMotor<double>, kTs, lead, lpf), lpf).phase_margin);
         // Asked for in the lead, the filter's 34° come back.
-        CHECK(design::lead(kMotor<double>, kTs, design::LeadSpec{.phase_max = 1.4, .wc = kWc}, margin, lpf).success);
+        CHECK(design::lead(kMotor<double>, kTs, design::LeadSpec{.phase_max = 1.4, .crossover = kWc}, margin, lpf).success);
 
         // At τc = 0.5 s, a filter whose lag of 4 s is several times that leaves a loop no dead time stands for.
         const design::SIMC      fast{.tau_c = 0.5};
@@ -503,7 +503,7 @@ TEST_SUITE("Measurement filter") {
 
     TEST_CASE("what a Smith predictor and a lead refuse in a filter") {
         const design::SIMC      rule{.tau_c = 2.0};
-        const design::LeadSpec  lead{.phase_max = 1.0, .wc = kWc};
+        const design::LeadSpec  lead{.phase_max = 1.0, .crossover = kWc};
         const MeasurementFilter lpf{design::lowpass<1>({.cutoff = 0.5}, kSlowTs)};
         const auto              both = [&](const auto& filter, DesignStatus want) {
             CHECK(design::smith_predictor(kProcess<double>, kTs, design::InputDelay<4000>{2.0}, rule, MeasurementFilter{filter}).status == want);
@@ -553,7 +553,7 @@ TEST_SUITE("Measurement filter") {
         }
         CHECK(law.step(20.0f, yf) == doctest::Approx(3.0).epsilon(1e-5)); // at rest there: the point's u
 
-        static constexpr auto kLead = design::lead(kMotor<double>, kTs, design::LeadSpec{.phase_max = 1.0, .wc = kWc}, MeasurementFilter{design::lowpass<1>({.cutoff = 5.0}, kTs)});
+        static constexpr auto kLead = design::lead(kMotor<double>, kTs, design::LeadSpec{.phase_max = 1.0, .crossover = kWc}, MeasurementFilter{design::lowpass<1>({.cutoff = 5.0}, kTs)});
         static_assert(kLead.success);
         // The filter costs neither law anything: the type without the option.
         static_assert(std::is_same_v<std::remove_cv_t<decltype(kLead)>, design::LeadLagResult<double>>);

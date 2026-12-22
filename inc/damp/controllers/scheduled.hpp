@@ -24,11 +24,11 @@
 #include "damp/detail/law.hpp"
 #include "damp/detail/law_family.hpp"
 #include "damp/detail/masked_gains.hpp"
-#include "damp/law.hpp" // IWYU pragma: export
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman_filter.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/operating_point.hpp"
@@ -389,8 +389,11 @@ struct filter_schedule {
     [[nodiscard]] static constexpr gains_t<T> blend(const gains_t<T>& a, const gains_t<T>& b, T t) {
         gains_t<T> g{};
         g.model = {
-            .A = lerp_entries(a.model.A, b.model.A, t), .B = lerp_entries(a.model.B, b.model.B, t), .C = lerp_entries(a.model.C, b.model.C, t),
-            .D = lerp_entries(a.model.D, b.model.D, t), .Ts = a.model.Ts
+            .A = lerp_entries(a.model.A, b.model.A, t),
+            .B = lerp_entries(a.model.B, b.model.B, t),
+            .C = lerp_entries(a.model.C, b.model.C, t),
+            .D = lerp_entries(a.model.D, b.model.D, t),
+            .Ts = a.model.Ts
         };
         g.M = lerp_entries(a.M, b.M, t);
         if constexpr (NW > 0) {
@@ -562,11 +565,11 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
     using Design = design::StateFeedbackResult<S, U, Observer>; ///< The point's design
 
 
-    static constexpr size_t NI = S.ni;                 ///< Integrators
-    static constexpr size_t NXL = S.nxl();             ///< The law's model: the columns of K before the integrators'
-    static constexpr size_t NU = S.nu;                 ///< Inputs
-    static constexpr size_t NK = S.nk();               ///< K's columns
-    static constexpr bool   kTarget = Design::kTarget; ///< The law has a steady-state target
+    static constexpr size_t NI = S.ni;                    ///< Integrators
+    static constexpr size_t NXL = S.nxl();                ///< The law's model: the columns of K before the integrators'
+    static constexpr size_t NU = S.nu;                    ///< Inputs
+    static constexpr size_t NK = S.nk();                  ///< K's columns
+    static constexpr bool   kTarget = Design::kTarget;    ///< The law has a steady-state target
     static constexpr bool   kFilter = Design::kEstimated; ///< The law runs a filter (LQG, LQGI)
 
     using FilterSchedule = lq_filter_schedule<Observer>::type; ///< The filter's table, or none
@@ -825,7 +828,7 @@ using ::damp::detail::schedule_family;
  * constexpr double kTs = 1e-4; // [s]
  * // A PI per speed, each designed on the current loop's plant at that speed
  * static constexpr auto kTable = design::schedule({0.0, 500.0, 1000.0}, [](double w) {
- *     return design::pid(current_loop_at(w), kTs, design::LoopShape{.wc = 2000.0});
+ *     return design::pid(current_loop_at(w), kTs, design::LoopShape{.crossover = 2000.0});
  * });
  * static constinit Law<kTable, float> law; // the table in flash, the gains in force in RAM
  *

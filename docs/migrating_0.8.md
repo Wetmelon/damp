@@ -19,3 +19,13 @@ A `frequency` is in Hz, always. A quantity in rad/s is a `bandwidth`, a `crossov
 | **Unit:** `design::repetitive({.w0 = 2.0 * pi * 50.0}, kTs)` | `design::repetitive({.frequency = 50.0}, kTs)` |
 | **Unit:** `rc.set_frequency(2.0f * pi * pll.frequency())` on a `RepetitiveController` | `rc.set_frequency(pll.frequency())` |
 | `gains().wc` on a `PRController`, `res.gains.wc` | `gains().bandwidth`, `res.gains.bandwidth`, in rad/s as before |
+
+## One name has one meaning
+
+These names changed and nothing else did: the units and the values are the same, and an old name does not compile.
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `.wc` of `design::LoopShape`, `LeadSpec`, `LagSpec`, and `LeadLagSpec` | `.crossover` |
+| `.wc` and `.wo` of `design::ADRCGains`, also as `res.adrc_gains` | `.bandwidth` and `.observer_bandwidth` |
+| `.wo` of `design::ESOGains` and `ESOResult` | `.bandwidth` |

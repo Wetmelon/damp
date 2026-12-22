@@ -72,7 +72,7 @@ ColVec<2> unstable_adrc_run() {
     p.B(1, 0) = 1.0;
     p.C(0, 0) = 1.0;
     const auto d = discretize(p, Ts).value();
-    ADRC       law{damp::as<T>(design::adrc<2>({.wc = 20.0, .wo = 100.0, .b0 = 1.0}, Ts))};
+    ADRC       law{damp::as<T>(design::adrc<2>({.bandwidth = 20.0, .observer_bandwidth = 100.0, .b0 = 1.0}, Ts))};
     ColVec<2>  z{};
     for (int k = 0; k < 2000; ++k) {
         const T u = law.step(static_cast<T>(0.3), static_cast<T>(ColVec<1>(d.C * z)(0)));
@@ -93,21 +93,21 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         constexpr double Ts = 1e-3;
         const double     m = 1.0 - std::exp(-wc * Ts);
 
-        const auto first = design::adrc<1>({.wc = wc, .wo = wo, .b0 = b0}, Ts);
+        const auto first = design::adrc<1>({.bandwidth = wc, .observer_bandwidth = wo, .b0 = b0}, Ts);
         REQUIRE(first.success);
         CHECK(first.K(0, 0) == doctest::Approx(m / (b0 * Ts)).epsilon(1e-12));
-        const auto eso1 = design::eso<1>({.wo = wo, .b0 = b0}, Ts);
+        const auto eso1 = design::eso<1>({.bandwidth = wo, .b0 = b0}, Ts);
         CHECK(first.observer.M(0, 0) == doctest::Approx(eso1.L(0)).epsilon(1e-12));
         CHECK(first.observer.M(1, 0) * b0 == doctest::Approx(eso1.L(1)).epsilon(1e-12)); // d = f / b0
 
-        const auto second = design::adrc<2>({.wc = wc, .wo = wo, .b0 = b0}, Ts);
+        const auto second = design::adrc<2>({.bandwidth = wc, .observer_bandwidth = wo, .b0 = b0}, Ts);
         REQUIRE(second.success);
         CHECK(second.K(0, 0) == doctest::Approx(m * m / (b0 * Ts * Ts)).epsilon(1e-9));
         CHECK(second.K(0, 1) == doctest::Approx(((2.0 * m) - (0.5 * m * m)) / (b0 * Ts)).epsilon(1e-9));
         for (const auto& z : second.e) {
             CHECK(z.real() == doctest::Approx(1.0 - m).epsilon(1e-6));
         }
-        const auto eso2 = design::eso<2>({.wo = wo, .b0 = b0}, Ts);
+        const auto eso2 = design::eso<2>({.bandwidth = wo, .b0 = b0}, Ts);
         for (size_t i = 0; i < 2; ++i) {
             CHECK(second.observer.M(i, 0) == doctest::Approx(eso2.L(i)).epsilon(1e-9));
         }
@@ -119,7 +119,7 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
 
     TEST_CASE("any order: NX = 3 places every pole at e^(−wc·Ts) and holds a triple integrator against a load") {
         constexpr double Ts = 1e-3;
-        const auto       res = design::adrc<3>({.wc = 6.0, .wo = 30.0, .b0 = 2.0}, Ts);
+        const auto       res = design::adrc<3>({.bandwidth = 6.0, .observer_bandwidth = 30.0, .b0 = 2.0}, Ts);
         REQUIRE(res.success);
         for (const auto& z : res.e) {
             CHECK(z.abs() == doctest::Approx(std::exp(-6.0 * Ts)).epsilon(1e-4));
@@ -144,7 +144,7 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
 
     TEST_CASE_TEMPLATE("a first-order law tracks and rejects a constant load, its disturbance estimate the load over b0", T, float, double) {
         const T Ts = static_cast<T>(1e-3);
-        ADRC    law{design::adrc<1>({.wc = T{20}, .wo = T{80}, .b0 = T{2}}, Ts)};
+        ADRC    law{design::adrc<1>({.bandwidth = T{20}, .observer_bandwidth = T{80}, .b0 = T{2}}, Ts)};
         Lag     plant{.b = 2.0, .d = 0.6};
         for (int k = 0; k < 4000; ++k) {
             const T u = law.step(T{1}, static_cast<T>(plant.y));
@@ -158,7 +158,7 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
 
     TEST_CASE("a second-order law: the double integrator tracks with a load step, and a faster observer takes a smaller hit") {
         const auto run = [](double wo) {
-            ADRC             law{design::adrc<2>({.wc = 10.0, .wo = wo, .b0 = 1.0}, 1e-3)};
+            ADRC             law{design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = wo, .b0 = 1.0}, 1e-3)};
             DoubleIntegrator plant{};
             double           worst = 0.0;
             for (int k = 0; k < 6000; ++k) {
@@ -174,7 +174,7 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
 
     TEST_CASE("settling scales with wc, and a b0 off by 2x still tracks and rejects") {
         const auto settle = [](double wc, double b_plant) {
-            ADRC             law{design::adrc<2>({.wc = wc, .wo = 8.0 * wc, .b0 = 1.0}, 1e-3)};
+            ADRC             law{design::adrc<2>({.bandwidth = wc, .observer_bandwidth = 8.0 * wc, .b0 = 1.0}, 1e-3)};
             DoubleIntegrator plant{.b = b_plant, .d = 0.2};
             int              last_out = 0;
             for (int k = 0; k < 10000; ++k) {
@@ -193,7 +193,7 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
     }
 
     TEST_CASE("a reverse-acting plant: b0 < 0 is taken, and the law tracks") {
-        ADRC law{design::adrc<1>({.wc = 20.0, .wo = 80.0, .b0 = -2.0}, 1e-3)};
+        ADRC law{design::adrc<1>({.bandwidth = 20.0, .observer_bandwidth = 80.0, .b0 = -2.0}, 1e-3)};
         Lag  plant{.b = -2.0, .d = 0.3};
         for (int k = 0; k < 4000; ++k) {
             plant.step(law.step(1.0, plant.y), 1e-3);
@@ -205,8 +205,8 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
     TEST_CASE("saturation and back_calculate: the observer runs on the input applied, and recovers") {
         const double Ts = 5e-4;
         const double umax = 0.25; // ẏ = −y + u at r = 1 needs u = 1: the loop saturates hard
-        ADRC         with_aw{design::adrc<1>({.wc = 20.0, .wo = 80.0, .b0 = 1.0}, Ts)};
-        ADRC         no_aw{design::adrc<1>({.wc = 20.0, .wo = 80.0, .b0 = 1.0}, Ts)};
+        ADRC         with_aw{design::adrc<1>({.bandwidth = 20.0, .observer_bandwidth = 80.0, .b0 = 1.0}, Ts)};
+        ADRC         no_aw{design::adrc<1>({.bandwidth = 20.0, .observer_bandwidth = 80.0, .b0 = 1.0}, Ts)};
         double       y_aw = 0.0;
         double       y_na = 0.0;
         const auto   run = [&](double r, int steps) {
@@ -228,7 +228,7 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
     }
 
     TEST_CASE("ActuatorLimits: the command inside them, the observer on the clamped command; a limit that is not a box is refused") {
-        const auto res = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, 1e-3, design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}});
+        const auto res = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 1.0}, 1e-3, design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}});
         REQUIRE(res.success);
         ADRC             law{res};
         DoubleIntegrator plant{};
@@ -239,13 +239,13 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         }
         CHECK(plant.y == doctest::Approx(1.0).epsilon(1e-3));
         CHECK(law.limits().actuator.upper(0) == 0.5);
-        CHECK(design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, 1e-3, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 1.0}, 1e-3, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
     }
 
     TEST_CASE("the options it gains from the LQ runtime: a measured load fed forward, a bound on d̂, a start, a handover, and late readings") {
         constexpr double Ts = 1e-3;
         //! A measured load d on ÿ = u + d, B_d on the chain's states [y, ẏ]: fed forward, so the observer has nothing left to estimate.
-        const auto fed = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, Ts, design::MeasuredDisturbance{Matrix{{0.0}, {1.0}}});
+        const auto fed = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 1.0}, Ts, design::MeasuredDisturbance{Matrix{{0.0}, {1.0}}});
         REQUIRE(fed.success);
         ADRC             law{fed};
         DoubleIntegrator plant{.d = 0.4};
@@ -256,7 +256,7 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         CHECK(std::abs(law.disturbance_estimate()) < 1e-6);
 
         //! A bound on d̂: a load past it leaves an offset, d̂ held at the bound.
-        ADRC             bounded{design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, Ts, design::DisturbanceLimits{.lower = {-0.2}, .upper = {0.2}})};
+        ADRC             bounded{design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 1.0}, Ts, design::DisturbanceLimits{.lower = {-0.2}, .upper = {0.2}})};
         DoubleIntegrator loaded{.d = -0.4};
         for (int k = 0; k < 4000; ++k) {
             loaded.step(damp::clamp(bounded.step(1.0, loaded.y), -0.3, 0.3), Ts);
@@ -265,13 +265,13 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         CHECK(bounded.disturbance_estimate() == doctest::Approx(-0.2)); // d = −0.4, held at the lower end
 
         //! A start, which reset() returns to: the output and its rate, d̂ left at 0.
-        ADRC started{design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, Ts, design::InitialEstimate{{0.5, 0.0}})};
+        ADRC started{design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 1.0}, Ts, design::InitialEstimate{{0.5, 0.0}})};
         static_cast<void>(started.step(1.0, 0.0));
         started.reset();
         CHECK(started.state_estimate()(0) == doctest::Approx(0.5));
 
         //! A Handover, and readings 2 ms late: the loop holds.
-        const auto late = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, Ts, design::Handover{.fade_time = 0.05}, design::OutputDelay<2>{0.002});
+        const auto late = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 1.0}, Ts, design::Handover{.fade_time = 0.05}, design::OutputDelay<2>{0.002});
         REQUIRE(late.success);
         ADRC             delayed{late};
         DoubleIntegrator held{};
@@ -287,7 +287,7 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
 
     TEST_CASE("track runs the observer on the input applied: the first step is the law's own command on a current estimate") {
         const double     Ts = 1e-3;
-        ADRC             law{design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, Ts)};
+        ADRC             law{design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 1.0}, Ts)};
         DoubleIntegrator plant{.b = 1.0, .d = -0.4};
         const double     u_hold = 0.4; // an operator holds the plant at rest against the load
         for (int k = 0; k < 4000; ++k) {
@@ -302,44 +302,44 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
 
     TEST_CASE("set_gains(res) installs a redesign at new bandwidths and keeps the estimate") {
         const double Ts = 1e-3;
-        ADRC         law{design::adrc<1>({.wc = 20.0, .wo = 80.0, .b0 = 1.0}, Ts)};
+        ADRC         law{design::adrc<1>({.bandwidth = 20.0, .observer_bandwidth = 80.0, .b0 = 1.0}, Ts)};
         Lag          plant{.d = 0.2};
         for (int k = 0; k < 3000; ++k) {
             plant.step(law.step(0.5, plant.y), Ts);
         }
         const auto before = law.disturbance_estimate();
-        REQUIRE(law.set_gains(design::adrc<1>({.wc = 30.0, .wo = 120.0, .b0 = 1.0}, Ts)));
+        REQUIRE(law.set_gains(design::adrc<1>({.bandwidth = 30.0, .observer_bandwidth = 120.0, .b0 = 1.0}, Ts)));
         CHECK(law.disturbance_estimate() == before);
-        CHECK(law.gains()(0, 0) == doctest::Approx(design::adrc<1>({.wc = 30.0, .wo = 120.0, .b0 = 1.0}, Ts).K(0, 0)));
-        CHECK_FALSE(law.set_gains(design::adrc<1>({.wc = -1.0, .wo = 120.0, .b0 = 1.0}, Ts))); // a refused design: nothing changed
+        CHECK(law.gains()(0, 0) == doctest::Approx(design::adrc<1>({.bandwidth = 30.0, .observer_bandwidth = 120.0, .b0 = 1.0}, Ts).K(0, 0)));
+        CHECK_FALSE(law.set_gains(design::adrc<1>({.bandwidth = -1.0, .observer_bandwidth = 120.0, .b0 = 1.0}, Ts))); // a refused design: nothing changed
         CHECK(law.valid());
     }
 
     TEST_CASE("set_gains(res) of a new b0 at rest does not move the command: d̂ is in u's units, so the command that holds the load stays") {
         //! The old ADRCController held f̂ = b0·d̂ and shifted it on a new b0; d̂ itself is the command at rest, u = −d̂, under any b0.
         const double Ts = 1e-3;
-        ADRC         law{design::adrc<1>({.wc = 20.0, .wo = 80.0, .b0 = 1.0}, Ts)};
+        ADRC         law{design::adrc<1>({.bandwidth = 20.0, .observer_bandwidth = 80.0, .b0 = 1.0}, Ts)};
         Lag          plant{.b = 1.5, .d = 0.2};
         for (int k = 0; k < 6000; ++k) {
             plant.step(law.step(0.5, plant.y), Ts);
         }
         const double u_rest = law.last_command();
-        REQUIRE(law.set_gains(design::adrc<1>({.wc = 20.0, .wo = 80.0, .b0 = 1.5}, Ts)));
+        REQUIRE(law.set_gains(design::adrc<1>({.bandwidth = 20.0, .observer_bandwidth = 80.0, .b0 = 1.5}, Ts)));
         const double u_next = law.step(0.5, plant.y);
         CHECK(u_next == doctest::Approx(u_rest).epsilon(1e-6));
     }
 
     TEST_CASE_TEMPLATE("refusals: Ts, the bandwidths, and b0", T, float, double) {
         const T ts = static_cast<T>(1e-3);
-        CHECK(design::adrc<1>({.wc = T{10}, .wo = T{40}, .b0 = T{2}}, runtime_nan<T>()).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::adrc<1>({.wc = T{10}, .wo = T{40}, .b0 = T{2}}, T{0}).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::adrc<1>({.wc = T{10}, .wo = T{40}, .b0 = T{2}}, -ts).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::adrc<1>({.bandwidth = T{10}, .observer_bandwidth = T{40}, .b0 = T{2}}, runtime_nan<T>()).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::adrc<1>({.bandwidth = T{10}, .observer_bandwidth = T{40}, .b0 = T{2}}, T{0}).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::adrc<1>({.bandwidth = T{10}, .observer_bandwidth = T{40}, .b0 = T{2}}, -ts).status == design::DesignStatus::invalid_sample_time);
         for (const T bad : {runtime_nan<T>(), runtime_inf<T>(), T{0}, -T{1}}) {
-            CHECK(design::adrc<2>({.wc = bad, .wo = T{40}, .b0 = T{2}}, ts).status == design::DesignStatus::invalid_parameter);
-            CHECK(design::adrc<2>({.wc = T{10}, .wo = bad, .b0 = T{2}}, ts).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::adrc<2>({.bandwidth = bad, .observer_bandwidth = T{40}, .b0 = T{2}}, ts).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::adrc<2>({.bandwidth = T{10}, .observer_bandwidth = bad, .b0 = T{2}}, ts).status == design::DesignStatus::invalid_parameter);
         }
         for (const T bad : {runtime_nan<T>(), runtime_inf<T>(), T{0}, damp::numeric_limits<T>::denorm_min()}) {
-            const auto refused = design::adrc<2>({.wc = T{10}, .wo = T{40}, .b0 = bad}, ts);
+            const auto refused = design::adrc<2>({.bandwidth = T{10}, .observer_bandwidth = T{40}, .b0 = bad}, ts);
             CHECK(refused.status == design::DesignStatus::invalid_parameter);
             ADRC law{refused};
             CHECK_FALSE(law.valid());
@@ -353,7 +353,7 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         constexpr double     b0 = 2.5;
         constexpr double     Ts = 1e-3;
         constexpr StateSpace chain{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix<2, 1>{{0.0}, {b0}}, .C = Matrix{{1.0, 0.0}}};
-        const auto           adrc = design::adrc<2>({.wc = wc, .wo = wo, .b0 = b0}, Ts);
+        const auto           adrc = design::adrc<2>({.bandwidth = wc, .observer_bandwidth = wo, .b0 = b0}, Ts);
         const auto           lqg = design::state_feedback(chain, Ts, design::Poles{-wc, -wc}, design::ObserverPoles{-wo, -wo, -wo}, design::InputDisturbance{});
         REQUIRE(adrc.success);
         REQUIRE(lqg.success);
@@ -378,32 +378,32 @@ TEST_SUITE("ADRC on a plant") {
     TEST_CASE_TEMPLATE("design::adrc on a TransferFunction or a StateSpace: the order and b0 are the plant's", T, float, double) {
         const T    Ts = static_cast<T>(1e-3);
         const auto motor = TransferFunction{.num = {T{20}}, .den = {static_cast<T>(0.05), T{1}, T{0}}}; // 20/(s(0.05s + 1)): n = 2, b0 = 400
-        const auto res = design::adrc(motor, Ts, design::ADRCGains<T>{.wc = T{10}, .wo = T{50}});
+        const auto res = design::adrc(motor, Ts, design::ADRCGains<T>{.bandwidth = T{10}, .observer_bandwidth = T{50}});
         static_assert(std::is_same_v<decltype(res), const decltype(design::adrc<2>(design::ADRCGains<T>{}, Ts))>);
         REQUIRE(res.success);
-        const auto same = design::adrc<2>(design::ADRCGains<T>{.wc = T{10}, .wo = T{50}, .b0 = T{400}}, Ts);
+        const auto same = design::adrc<2>(design::ADRCGains<T>{.bandwidth = T{10}, .observer_bandwidth = T{50}, .b0 = T{400}}, Ts);
         CHECK(res.K(0, 1) == doctest::Approx(same.K(0, 1)).epsilon(1e-5));
         CHECK(res.observer.M(2, 0) == doctest::Approx(same.observer.M(2, 0)).epsilon(1e-5));
         //! The result records what it was designed from: the bandwidths given, and the plant's b0 for the one left at 0.
-        CHECK(res.adrc_gains.wc == T{10});
-        CHECK(res.adrc_gains.wo == T{50});
+        CHECK(res.adrc_gains.bandwidth == T{10});
+        CHECK(res.adrc_gains.observer_bandwidth == T{50});
         CHECK(static_cast<double>(res.adrc_gains.b0) == doctest::Approx(400.0).epsilon(1e-5));
         CHECK(same.adrc_gains.b0 == T{400});
-        CHECK(damp::as<float>(res).adrc_gains.wc == 10.0F);
+        CHECK(damp::as<float>(res).adrc_gains.bandwidth == 10.0F);
 
         //! A first-order StateSpace, 2/(s + 1): n = 1, b0 = CB = 2.
         const auto lag = StateSpace{.A = Matrix<1, 1, T>{{T{-1}}}, .B = Matrix<1, 1, T>{{T{2}}}, .C = Matrix<1, 1, T>{{T{1}}}, .D = Matrix<1, 1, T>{{T{0}}}};
-        const auto first = design::adrc(lag, Ts, design::ADRCGains<T>{.wc = T{20}, .wo = T{100}});
+        const auto first = design::adrc(lag, Ts, design::ADRCGains<T>{.bandwidth = T{20}, .observer_bandwidth = T{100}});
         REQUIRE(first.success);
-        CHECK(first.K(0, 0) == design::adrc<1>(design::ADRCGains<T>{.wc = T{20}, .wo = T{100}, .b0 = T{2}}, Ts).K(0, 0));
+        CHECK(first.K(0, 0) == design::adrc<1>(design::ADRCGains<T>{.bandwidth = T{20}, .observer_bandwidth = T{100}, .b0 = T{2}}, Ts).K(0, 0));
         //! A b0 given is the law's, a deliberate mismatch included.
-        CHECK(design::adrc(lag, Ts, design::ADRCGains<T>{.wc = T{20}, .wo = T{100}, .b0 = T{3}}).K(0, 0) == design::adrc<1>(design::ADRCGains<T>{.wc = T{20}, .wo = T{100}, .b0 = T{3}}, Ts).K(0, 0));
+        CHECK(design::adrc(lag, Ts, design::ADRCGains<T>{.bandwidth = T{20}, .observer_bandwidth = T{100}, .b0 = T{3}}).K(0, 0) == design::adrc<1>(design::ADRCGains<T>{.bandwidth = T{20}, .observer_bandwidth = T{100}, .b0 = T{3}}, Ts).K(0, 0));
     }
 
     TEST_CASE("design::adrc on a plant runs the plant: a step settles, and a loop it does not hold is refused") {
         constexpr double kTs = 1e-3;
         const auto       motor = StateSpace{.A = Matrix{{0.0, 1.0}, {0.0, -20.0}}, .B = Matrix{{0.0}, {400.0}}, .C = Matrix{{1.0, 0.0}}, .D = Matrix{{0.0}}}; // 20/(s(0.05s + 1))
-        const auto       res = design::adrc(motor, kTs, design::ADRCGains{.wc = 10.0, .wo = 50.0});
+        const auto       res = design::adrc(motor, kTs, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0});
         REQUIRE(res.success);
         ADRC       law{res};
         const auto sampled = *discretize(motor, kTs);
@@ -416,13 +416,13 @@ TEST_SUITE("ADRC on a plant") {
         }
         CHECK(y == doctest::Approx(1.0).epsilon(1e-3));
         //! A b0 of the wrong sign turns the loop's feedback positive.
-        CHECK(design::adrc(motor, kTs, design::ADRCGains{.wc = 10.0, .wo = 50.0, .b0 = -400.0}).status == design::DesignStatus::not_stabilizable);
+        CHECK(design::adrc(motor, kTs, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = -400.0}).status == design::DesignStatus::not_stabilizable);
     }
 
     TEST_CASE("design::adrc on a plant with an InputDelay: designed on the delayed chain, certified on the delayed plant (#546)") {
         constexpr double kTs = 1e-3;
         const auto       motor = TransferFunction{.num = {20.0}, .den = {0.05, 1.0, 0.0}};
-        const auto       res = design::adrc(motor, kTs, design::ADRCGains{.wc = 10.0, .wo = 50.0}, design::InputDelay<3>{0.0025});
+        const auto       res = design::adrc(motor, kTs, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0}, design::InputDelay<3>{0.0025});
         REQUIRE(res.success);
         static_assert(std::remove_cvref_t<decltype(res)>::kInputDelays == 3);
         //! The law holds the plant whose input arrives 2.5 ms late: the plant behind the delay in the loop.
@@ -442,24 +442,24 @@ TEST_SUITE("ADRC on a plant") {
         constexpr double kTs = 1e-3;
         //! Two states whose CB is not 0: its relative degree is 1, not its order 2.
         const auto fast = StateSpace{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0}, {1.0}}, .C = Matrix{{1.0, 1.0}}, .D = Matrix{{0.0}}};
-        CHECK(design::adrc(fast, kTs, design::ADRCGains{.wc = 10.0, .wo = 50.0}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::adrc(fast, kTs, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0}).status == design::DesignStatus::invalid_parameter);
         const auto through = StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}, .D = Matrix{{0.5}}};
-        CHECK(design::adrc(through, kTs, design::ADRCGains{.wc = 10.0, .wo = 50.0}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::adrc(through, kTs, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0}).status == design::DesignStatus::invalid_parameter);
         const auto sampled = *discretize(StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}, .D = Matrix{{0.0}}}, kTs);
-        CHECK(design::adrc(sampled, kTs, design::ADRCGains{.wc = 10.0, .wo = 50.0}).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, 1.0}}, runtime_nan(), design::ADRCGains{.wc = 10.0, .wo = 50.0}).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, runtime_nan()}}, kTs, design::ADRCGains{.wc = 10.0, .wo = 50.0}).status == design::DesignStatus::non_finite_model);
-        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, 1.0}}, kTs, design::ADRCGains{.wc = -1.0, .wo = 50.0}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::adrc(sampled, kTs, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0}).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, 1.0}}, runtime_nan(), design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0}).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, runtime_nan()}}, kTs, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0}).status == design::DesignStatus::non_finite_model);
+        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, 1.0}}, kTs, design::ADRCGains{.bandwidth = -1.0, .observer_bandwidth = 50.0}).status == design::DesignStatus::invalid_parameter);
         //! A b0 that is not finite is refused rather than taken from the plant.
-        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, 1.0}}, kTs, design::ADRCGains{.wc = 10.0, .wo = 50.0, .b0 = runtime_nan()}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, 1.0}}, kTs, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = runtime_nan()}).status == design::DesignStatus::invalid_parameter);
     }
 }
 
 namespace {
 
-inline constexpr auto kAxis = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
+inline constexpr auto kAxis = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 1e-3, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
 inline constexpr auto kMotor = TransferFunction{.num = {20.0}, .den = {0.05, 1.0, 0.0}};
-inline constexpr auto kOnMotor = design::adrc(kMotor, 1e-3, design::ADRCGains{.wc = 10.0, .wo = 50.0}, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+inline constexpr auto kOnMotor = design::adrc(kMotor, 1e-3, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0}, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
 
 /** @brief @p law on the double integrator ÿ = 2u − 0.3 for @p steps ticks of 1 ms, its references a square wave: the commands it returns. */
 template<typename T, typename L>

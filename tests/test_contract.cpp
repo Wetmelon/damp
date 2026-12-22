@@ -233,18 +233,18 @@ inline constexpr auto kPid = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, 
 inline constexpr auto kPidRaw = design::pid(design::Parallel{.Kp = 2.0, .Ki = 40.0, .Kd = 0.01}, 0.001, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});                                                               // T_f = 0, b = c = 1, T_t = 0: no member
 inline constexpr auto kIpd = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01, design::DerivativeFilter{.Tf = 0.02}, design::SetpointWeights{.b = 0.0, .c = 0.0}, design::AntiWindup{.tracking_time = 0.4}); // b = c = 0: no member
 inline constexpr auto kPiLoop = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
-inline constexpr auto kPidPoint = design::pid(StateSpace{.A = Matrix{{-2.0}}, .B = Matrix{{2.0}}, .C = Matrix{{1.0}}}, 0.01, design::LoopShape{.wc = 6.0}, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::OperatingPoint{.x = {0.5}, .u = {0.5}, .y = {0.5}}, design::Handover{.fade_time = 0.05}); // about a point, with a Handover (#475)
-inline constexpr auto kPiSlewed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-2.0}, .upper = {2.0}});                                                                                                    // 0.02 a tick
+inline constexpr auto kPidPoint = design::pid(StateSpace{.A = Matrix{{-2.0}}, .B = Matrix{{2.0}}, .C = Matrix{{1.0}}}, 0.01, design::LoopShape{.crossover = 6.0}, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::OperatingPoint{.x = {0.5}, .u = {0.5}, .y = {0.5}}, design::Handover{.fade_time = 0.05}); // about a point, with a Handover (#475)
+inline constexpr auto kPiSlewed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-2.0}, .upper = {2.0}});                                                                                                           // 0.02 a tick
 inline constexpr auto kPr = design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, 1e-4, design::Harmonics{{1, 5, 7}});
-inline constexpr auto kLeadLag = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3);
+inline constexpr auto kLeadLag = design::lead_lag({.phase_max = 0.6, .crossover = 20.0, .dc_gain_boost = 10.0}, 1e-3);
 inline constexpr auto kPrFaded = design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, 1e-4, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::Handover{.fade_time = 0.01}); // #522
 inline constexpr auto kLeadLagFaded = design::lead_lag({.K = 2.0, .z = 100.0, .p = 2.0 / 1e-3}, 1e-3, design::Handover{.fade_time = 0.01});                                                                     // its pole at z = 0 (#523)
 inline constexpr auto kRepetitive = design::repetitive({.frequency = 50.0, .gain = 0.5}, 1e-4, design::BinomialFilter{.half_width = 2});
 inline constexpr auto kSmc = design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01);
 inline constexpr auto kStsmc = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, 1e-3);
-inline constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3);
-inline constexpr auto kAdrc1 = design::adrc<1>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
-inline constexpr auto kAdrcSlewed = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}});
+inline constexpr auto kAdrc = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 1e-3);
+inline constexpr auto kAdrc1 = design::adrc<1>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 1e-3, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
+inline constexpr auto kAdrcSlewed = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 1e-3, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}});
 inline constexpr auto kEsc = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = 2.0 * kPi * 8.0}, 1e-3);
 inline constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, design::InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
 inline constexpr auto kChain = test::chain(kPiLoop, kPidRaw, 0.5);                                                                                                                                                                  // a composite (#430) of two PIDs
@@ -1018,7 +1018,7 @@ inline constexpr auto kLqgDistSpring = design::state_feedback(kSpringDelayed, de
 inline constexpr auto kKalmanSpring = design::kalman(kSpringDelayed, design::KalmanNoise{.Q = kQn, .R = 1e-4});
 inline constexpr auto kPlacedSpring = design::observer(kSpring, design::ObserverPoles{0.9, 0.92});
 inline constexpr auto kGivenSpring = design::observer(kSpring, design::ObserverGain{.M = kPlacedSpring.M});
-inline constexpr auto kEsoChain = design::eso<2>({.wo = 50.0, .b0 = 2.0}, 1e-3);
+inline constexpr auto kEsoChain = design::eso<2>({.bandwidth = 50.0, .b0 = 2.0}, 1e-3);
 inline constexpr auto kMpcDistSpring = design::mpc<12, 3>(kSpringDelayed, design::MPCCost{.Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
 
 /** @brief An LQ law that retunes its gain: it takes back the K it reports. */
@@ -1371,12 +1371,12 @@ TEST_SUITE("Runtime contract") {
         CHECK(kf.valid());
 
         Law<kEsoChain, float>::Tunable eso;
-        CHECK(eso.set_gains(design::eso<2>({.wo = 80.0, .b0 = 3.0}, 1e-3))); // a new ω_o and b₀ keep the chain's zeros
+        CHECK(eso.set_gains(design::eso<2>({.bandwidth = 80.0, .b0 = 3.0}, 1e-3))); // a new ω_o and b₀ keep the chain's zeros
         CHECK(eso.valid());
-        auto unfit = design::eso<2>({.wo = 80.0, .b0 = 3.0}, 1e-3);
+        auto unfit = design::eso<2>({.bandwidth = 80.0, .b0 = 3.0}, 1e-3);
         unfit.Phi(2, 0) = 1e-3;
         CHECK(!eso.set_gains(unfit));
-        unfit = design::eso<2>({.wo = 80.0, .b0 = 3.0}, 1e-3);
+        unfit = design::eso<2>({.bandwidth = 80.0, .b0 = 3.0}, 1e-3);
         unfit.L[0] = damp::test::runtime_nan<double>();
         CHECK(!eso.set_gains(unfit));
 

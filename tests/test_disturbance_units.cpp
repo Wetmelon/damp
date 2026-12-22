@@ -26,8 +26,8 @@ constexpr StateSpace kStep = *discretize(kPlant, kTs);
 constexpr design::KalmanNoise kNoise{.Q = 1.0, .R = 1e-4};
 constexpr design::LQRCost     kCost{.Q = 1.0, .R = 1.0};
 
-constexpr auto kEso = design::eso(kPlant, kTs, design::ESOGains{.wo = 100.0});
-constexpr auto kAdrc = design::adrc(kPlant, kTs, design::ADRCGains{.wc = 20.0, .wo = 100.0});
+constexpr auto kEso = design::eso(kPlant, kTs, design::ESOGains{.bandwidth = 100.0});
+constexpr auto kAdrc = design::adrc(kPlant, kTs, design::ADRCGains{.bandwidth = 20.0, .observer_bandwidth = 100.0});
 constexpr auto kDob = design::dob<1>(kPlant, kTs, design::DOBSpec{.q_bandwidth = 100.0});
 constexpr auto kInnovationDob = design::innovation_dob({.bandwidth = 100.0}, kTs);
 constexpr auto kKalman = design::kalman(kPlant, kTs, kNoise, design::InputDisturbance{.walk = 10.0});

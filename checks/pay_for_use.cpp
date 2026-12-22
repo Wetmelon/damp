@@ -36,7 +36,7 @@ constexpr auto kPidFilter = pid_of(DerivativeFilter{.Tf = 0.002});
 constexpr auto kPidWeights = pid_of(SetpointWeights{.b = 0.5, .c = 0.0});
 constexpr auto kPidHandover = pid_of(Handover{.fade_time = 0.1});
 // About a point: a plant's, LoopShape's gains of the bare one's structure (K_p, K_i, K_d, b = c = 1, no filter).
-constexpr auto kPidPoint = pid(StateSpace{.A = Matrix{{-2.0}}, .B = Matrix{{2.0}}, .C = Matrix{{1.0}}}, 0.001, LoopShape{.wc = 20.0}, OperatingPoint{.x = {1.0}, .u = {1.0}, .y = {1.0}});
+constexpr auto kPidPoint = pid(StateSpace{.A = Matrix{{-2.0}}, .B = Matrix{{2.0}}, .C = Matrix{{1.0}}}, 0.001, LoopShape{.crossover = 20.0}, OperatingPoint{.x = {1.0}, .u = {1.0}, .y = {1.0}});
 // About a step test's point: an FOPDT's, SIMC's gains of the bare one's structure.
 constexpr auto kPidModelPoint = pid(FOPDT{.K = 2.0, .L = 0.01, .tau = 0.1}, 0.001, SIMC{.tau_c = 0.02, .mode = PIDMode::PID}, OperatingPoint{.x = {}, .u = {1.0}, .y = {1.0}});
 
@@ -51,7 +51,7 @@ constexpr auto kPrHandover = pr_of(Handover{.fade_time = 0.01});
 constexpr auto kPrPoint = pr_of(kLoopPoint);
 
 constexpr auto lead_lag_of(const auto&... opts) {
-    return lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3, opts...);
+    return lead_lag({.phase_max = 0.6, .crossover = 20.0, .dc_gain_boost = 10.0}, 1e-3, opts...);
 }
 constexpr auto kLeadLagBare = lead_lag_of();
 constexpr auto kLeadLagInput = lead_lag_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});
@@ -82,7 +82,7 @@ constexpr auto kStsmcRate = stsmc_of(ActuatorRateLimits{.lower = {-10.0}, .upper
 constexpr auto kStsmcPoint = stsmc_of(kLoopPoint);
 
 constexpr auto adrc_of(const auto&... opts) {
-    return adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3, opts...);
+    return adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 1e-3, opts...);
 }
 constexpr auto kAdrcBare = adrc_of();
 constexpr auto kAdrcInput = adrc_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});

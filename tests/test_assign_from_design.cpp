@@ -45,12 +45,12 @@ constexpr double kTs = 1e-3;
 
 // Double designs, deployed in float below with no .as<float>().
 constexpr auto kPid = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, kTs);
-constexpr auto kEso = design::eso<2>({.wo = 50.0, .b0 = 1.0}, kTs);
+constexpr auto kEso = design::eso<2>({.bandwidth = 50.0, .b0 = 1.0}, kTs);
 constexpr auto kSmc = design::smc({.lambda = 10.0, .k = 8.0, .b0 = 1.0}, kTs);
 constexpr auto kStsmc = design::stsmc({.disturbance_bound = 4.0, .b0 = 1.0, .lambda = 10.0}, kTs);
 constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 0.5}, kTs, design::InputDelay<8>{0.005});
 constexpr auto kPr = design::pr({.Kp = 0.0, .Ki = 10.0, .frequency = 50.0, .bandwidth = 6.0}, kTs);
-constexpr auto kLead = design::lead({.phase_max = 0.6, .wc = 20.0}, kTs);
+constexpr auto kLead = design::lead({.phase_max = 0.6, .crossover = 20.0}, kTs);
 constexpr auto kEsc = design::esc({.dither_amplitude = 0.1, .dither_omega = 2.0 * std::numbers::pi * 50.0, .gain = 20.0}, kTs);
 constexpr auto kRep = design::repetitive({.frequency = 50.0}, kTs);
 constexpr auto kLowPass = design::lowpass<2>({.cutoff = 50.0}, kTs);

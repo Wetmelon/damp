@@ -94,8 +94,8 @@ inline constexpr auto kLqgDistLate = design::state_feedback(plant(), kTs, kW, kN
 inline constexpr auto kLqgDistMeasured = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, design::MeasuredDisturbance{kLoad});
 inline constexpr auto kLqgDistRate = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, kRate);
 inline constexpr auto kLqgDistFaded = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, kFade);
-inline constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, kTs);
-inline constexpr auto kAdrcDelayed = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, kTs, design::InputDelay{kTs}, kRate);
+inline constexpr auto kAdrc = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, kTs);
+inline constexpr auto kAdrcDelayed = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, kTs, design::InputDelay{kTs}, kRate);
 
 template<const auto& kRes>
 using Res = damp::remove_cvref_t<decltype(kRes)>;

@@ -42,9 +42,9 @@ constexpr design::ActuatorLimits     kLimitsHand{.lower = {-8.0}, .upper = {4.0}
 constexpr design::ActuatorRateLimits kRate{.lower = {-400.0}, .upper = {400.0}}; // 4 a tick, on the move: no point in it
 constexpr design::Handover           kFade{.fade_time = 0.05};
 
-constexpr design::LeadLagSpec  kSpec{.phase_max = 0.5, .wc = 4.0, .dc_gain_boost = 5.0};
+constexpr design::LeadLagSpec  kSpec{.phase_max = 0.5, .crossover = 4.0, .dc_gain_boost = 5.0};
 constexpr design::LeadLagGains kDeadbeat{.K = 6.0, .z = 20.0, .p = 2.0 / kTs}; // no memory to preload: the Handover's case
-constexpr design::ADRCGains    kAdrc{.wc = 4.0, .wo = 20.0};
+constexpr design::ADRCGains    kAdrc{.bandwidth = 4.0, .observer_bandwidth = 20.0};
 constexpr design::PRSpec       kPr{.Kp = 2.0, .Ki = 30.0, .frequency = 3.2, .bandwidth = 0.5};
 constexpr design::SMCGains     kSmc{.lambda = 5.0, .k = 6.0, .b0 = 1.0, .phi = 4.0};
 constexpr design::STSMCSpec    kSta{.disturbance_bound = 4.0, .b0 = 1.0, .lambda = 5.0, .k_lin = 0.5, .phi = 0.5};
@@ -55,8 +55,8 @@ constexpr auto kFadeFar = design::lead_lag(kDeadbeat, kTs, kLimits, kFade, kFar)
 constexpr auto kFadeHand = design::lead_lag(kDeadbeat, kTs, kLimitsHand, kFade);
 constexpr auto kAdrcFar = design::adrc(kHeat, kTs, kAdrc, kLimits, kRate, kFarState);
 constexpr auto kAdrcHand = design::adrc(kHeat, kTs, kAdrc, kLimitsHand, kRate);
-constexpr auto kAdrcLateFar = design::adrc<2>({.wc = 4.0, .wo = 20.0, .b0 = 2.0}, kTs, kLimits, design::InputDelay<2>{0.015}, kFar);
-constexpr auto kAdrcLateHand = design::adrc<2>({.wc = 4.0, .wo = 20.0, .b0 = 2.0}, kTs, kLimitsHand, design::InputDelay<2>{0.015});
+constexpr auto kAdrcLateFar = design::adrc<2>({.bandwidth = 4.0, .observer_bandwidth = 20.0, .b0 = 2.0}, kTs, kLimits, design::InputDelay<2>{0.015}, kFar);
+constexpr auto kAdrcLateHand = design::adrc<2>({.bandwidth = 4.0, .observer_bandwidth = 20.0, .b0 = 2.0}, kTs, kLimitsHand, design::InputDelay<2>{0.015});
 constexpr auto kPrFar = design::pr(kPr, kTs, kLimits, kRate, kFade, kFar);
 constexpr auto kPrHand = design::pr(kPr, kTs, kLimitsHand, kRate, kFade);
 constexpr auto kPrTtFar = design::pr(kPr, kTs, kLimits, design::AntiWindup{.tracking_time = 0.05}, kFar);
@@ -69,8 +69,8 @@ static_assert(kLeadLagFar.success && kLeadLagHand.success && kFadeFar.success &&
 static_assert(kAdrcLateFar.success && kAdrcLateHand.success && kPrFar.success && kPrHand.success && kPrTtFar.success && kPrTtHand.success);
 static_assert(kSmcFar.success && kSmcHand.success && kStaFar.success && kStaHand.success);
 
-constexpr auto kSlowFar = design::lag({.wc = 2.0, .dc_gain_boost = 40.0}, kTs, kFar);
-constexpr auto kSlowHand = design::lag({.wc = 2.0, .dc_gain_boost = 40.0}, kTs);
+constexpr auto kSlowFar = design::lag({.crossover = 2.0, .dc_gain_boost = 40.0}, kTs, kFar);
+constexpr auto kSlowHand = design::lag({.crossover = 2.0, .dc_gain_boost = 40.0}, kTs);
 constexpr auto kPrSlowFar = design::pr({.Kp = 0.1, .Ki = 5.0, .frequency = 0.16, .bandwidth = 0.02}, kTs, kFar);
 constexpr auto kPrSlowHand = design::pr({.Kp = 0.1, .Ki = 5.0, .frequency = 0.16, .bandwidth = 0.02}, kTs);
 static_assert(kSlowFar.success && kSlowHand.success && kPrSlowFar.success && kPrSlowHand.success);
@@ -271,9 +271,9 @@ TEST_SUITE("SISO laws about an operating point") {
         CHECK(kAdrcLateFar.operating_point.x(0) == kOp); // the chain's own states: the output, then its rate
         CHECK(kAdrcLateFar.operating_point.x(1) == 0.0);
 
-        const auto on_tf = design::lead(kHeatTf, kTs, design::LeadSpec{.phase_max = 0.5, .wc = 4.0}, kFar);
+        const auto on_tf = design::lead(kHeatTf, kTs, design::LeadSpec{.phase_max = 0.5, .crossover = 4.0}, kFar);
         const auto adrc_tf = design::adrc(kHeatTf, kTs, kAdrc, kFar);
-        const auto lag = design::lag({.wc = 4.0, .dc_gain_boost = 5.0}, kTs, kFar);
+        const auto lag = design::lag({.crossover = 4.0, .dc_gain_boost = 5.0}, kTs, kFar);
         const auto required = design::lead_lag(kHeat, kTs, kSpec, design::Require{.phase_margin = 10.0}, kFarState);
         REQUIRE(on_tf.success);
         REQUIRE(adrc_tf.success);
@@ -298,7 +298,7 @@ TEST_SUITE("SISO laws about an operating point") {
         const auto moving = design::linearize(Cubic{}, design::OperatingPoint{.x = {2.0}, .u = {7.0}});
         REQUIRE(at_rest.success);
 
-        const auto lead = design::lead(at_rest, kTs, design::LeadSpec{.phase_max = 0.5, .wc = 20.0});
+        const auto lead = design::lead(at_rest, kTs, design::LeadSpec{.phase_max = 0.5, .crossover = 20.0});
         const auto adrc = design::adrc(at_rest, kTs, kAdrc);
         const auto adrc_margins = design::adrc(at_rest, kTs, kAdrc, design::Require{.phase_margin = 10.0});
         REQUIRE(lead.success);
@@ -311,7 +311,7 @@ TEST_SUITE("SISO laws about an operating point") {
         CHECK(lead_law.step(2.0f, 2.0f) == doctest::Approx(8.0f));
         CHECK(adrc_law.step(2.0f, 2.0f) == doctest::Approx(8.0f));
 
-        CHECK(refused_as(design::lead(moving, kTs, design::LeadSpec{.phase_max = 0.5, .wc = 20.0}), design::DesignStatus::not_at_rest));
+        CHECK(refused_as(design::lead(moving, kTs, design::LeadSpec{.phase_max = 0.5, .crossover = 20.0}), design::DesignStatus::not_at_rest));
         CHECK(refused_as(design::adrc(moving, kTs, kAdrc), design::DesignStatus::not_at_rest));
         CHECK(refused_as(design::adrc(moving, kTs, kAdrc, design::Require{.phase_margin = 10.0}), design::DesignStatus::not_at_rest));
     }

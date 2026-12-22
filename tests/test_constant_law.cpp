@@ -668,7 +668,7 @@ TEST_SUITE("Law of a constexpr design") {
 
 TEST_SUITE("The other runtimes on a constexpr design") {
     TEST_CASE("ESO: the same estimate, and a chain of integrators' zeros cost nothing (and its ones, on Law)") {
-        static constexpr auto kEso = design::eso<2>({.wo = 50.0, .b0 = 2.0}, 0.001);
+        static constexpr auto kEso = design::eso<2>({.bandwidth = 50.0, .b0 = 2.0}, 0.001);
         REQUIRE(kEso.success);
         static_assert(sizeof(Law<kEso, float>) < sizeof(Law<kEso, float>::Tunable));
         static_assert(sizeof(Law<kEso, float>::Tunable) < sizeof(Law<kEso, float>::Dense));
@@ -691,7 +691,7 @@ TEST_SUITE("The other runtimes on a constexpr design") {
     }
 
     TEST_CASE("ADRC: the same commands, its observer on constants (Law<kRes, T>; Law<kRes, T>::Tunable holds its maps as members)") {
-        static constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 0.001);
+        static constexpr auto kAdrc = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 0.001);
         REQUIRE(kAdrc.success);
         static_assert(sizeof(Law<kAdrc, float>) < sizeof(Law<kAdrc, float>::Dense));
         Law<kAdrc, double>::Dense held{kAdrc};
@@ -753,11 +753,11 @@ TEST_SUITE("The other runtimes on a constexpr design") {
     }
 
     TEST_CASE("a design initialized at start-up deploys as ::Dense, members that can be replaced, on these too") {
-        static const auto kEsoAtInit = design::eso<1>({.wo = 50.0, .b0 = 2.0}, 0.001);
+        static const auto kEsoAtInit = design::eso<1>({.bandwidth = 50.0, .b0 = 2.0}, 0.001);
         static_assert(!detail::constant_design<kEsoAtInit>);
         Law<kEsoAtInit, float>::Dense law{kEsoAtInit.as<float>()};
         CHECK(law.valid());
-        law = ESO{design::eso<1>({.wo = 80.0, .b0 = 2.0}, 0.001).as<float>()};
+        law = ESO{design::eso<1>({.bandwidth = 80.0, .b0 = 2.0}, 0.001).as<float>()};
         CHECK(law.valid());
     }
 }

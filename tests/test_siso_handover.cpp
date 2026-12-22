@@ -154,12 +154,12 @@ TEST_SUITE("Lead-lag handover") {
 
     TEST_CASE("Refused where the last section's pole is not at z = 0, or for a fade time not finite and positive") {
         constexpr auto kRefused = design::DesignStatus::invalid_parameter;
-        CHECK(design::lead({.phase_max = 0.6, .wc = 20.0}, kTsLl, kHandover).status == kRefused);
-        CHECK(design::lag({.wc = 20.0, .dc_gain_boost = 10.0}, kTsLl, kHandover).status == kRefused);
-        CHECK(design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, kTsLl, kHandover).status == kRefused);
+        CHECK(design::lead({.phase_max = 0.6, .crossover = 20.0}, kTsLl, kHandover).status == kRefused);
+        CHECK(design::lag({.crossover = 20.0, .dc_gain_boost = 10.0}, kTsLl, kHandover).status == kRefused);
+        CHECK(design::lead_lag({.phase_max = 0.6, .crossover = 20.0, .dc_gain_boost = 10.0}, kTsLl, kHandover).status == kRefused);
         CHECK(design::lead_lag({.K = 2.0, .z = 50.0, .p = 150.0}, kTsLl, kHandover).status == kRefused);
         CHECK(design::lead_lag(kAtOrigin, kTsLl, design::Handover{}).status == kRefused);
         CHECK(design::lead_lag(kAtOrigin, kTsLl, design::Handover{.fade_time = runtime_nan<double>()}).status == kRefused);
-        CHECK_FALSE(LeadLagController{design::lead({.phase_max = 0.6, .wc = 20.0}, kTsLl, kHandover)}.valid());
+        CHECK_FALSE(LeadLagController{design::lead({.phase_max = 0.6, .crossover = 20.0}, kTsLl, kHandover)}.valid());
     }
 }

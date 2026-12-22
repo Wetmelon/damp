@@ -52,8 +52,8 @@ constexpr auto kPr2 = design::pr({.Kp = 0.8, .Ki = 60.0, .frequency = 49.0, .ban
 // The last section's pole is at z = 0, so a track() reaches the next command through the handover's fade alone.
 constexpr auto kLead1 = design::lead_lag({.K = 2.0, .z = 100.0, .p = 2.0 / kTs}, kTs, kBox, kSlew, design::Handover{.fade_time = 0.01});
 constexpr auto kLead2 = design::lead_lag({.K = 3.0, .z = 40.0, .p = 2.0 / kTs}, kTs, kWide, design::Handover{.fade_time = 0.05});
-constexpr auto kTwo1 = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, kTs, kBox);
-constexpr auto kTwo2 = design::lead_lag({.phase_max = 0.9, .wc = 35.0, .dc_gain_boost = 4.0}, kTs, kWide);
+constexpr auto kTwo1 = design::lead_lag({.phase_max = 0.6, .crossover = 20.0, .dc_gain_boost = 10.0}, kTs, kBox);
+constexpr auto kTwo2 = design::lead_lag({.phase_max = 0.9, .crossover = 35.0, .dc_gain_boost = 4.0}, kTs, kWide);
 constexpr auto kSmc1 = design::smc({.lambda = 20.0, .k = 1.0, .b0 = 1.0, .phi = 20.0}, kTs, kBox, kSlew);
 constexpr auto kSmc2 = design::smc({.lambda = 35.0, .k = 2.0, .b0 = 1.5, .phi = 30.0}, kTs, kWide);
 constexpr auto kStsmc1 = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, kTs, kBox, kSlew);

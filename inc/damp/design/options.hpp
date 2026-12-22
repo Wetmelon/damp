@@ -1019,8 +1019,8 @@ struct AnyField {
  *
  * Its fields take any value under the names the specs' fields have, in their order (LQRCost's Q,
  * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, Ru, and slack_weight, DOBSpec's
- * q_bandwidth, the lead-lag specs' phase_max, wc, dc_gain_boost, and margin_factor, ADRCGains' and
- * ESOGains' wo and b0, ArmPoseNoise's seven), each a value, a list, or a matrix literal in braces (AnyField), so
+ * q_bandwidth, the lead-lag specs' phase_max, crossover, dc_gain_boost, and margin_factor, ADRCGains' and
+ * ESOGains' bandwidth and b0, ADRCGains' observer_bandwidth, ArmPoseNoise's seven), each a value, a list, or a matrix literal in braces (AnyField), so
  * designated braces of any spec, and plain braces of up to 23 entries (a list of poles, in one
  * pair of braces or two), reach that refusal rather than "no matching function". It is never
  * designed with.
@@ -1037,10 +1037,11 @@ struct Unspelled {
     AnyField slack_weight{};       ///< MPCCost's
     AnyField q_bandwidth{};        ///< DOBSpec's
     AnyField phase_max{};          ///< LeadSpec's and LeadLagSpec's
-    AnyField wc{};                 ///< LeadSpec's, LagSpec's, and LeadLagSpec's
+    AnyField crossover{};          ///< LeadSpec's, LagSpec's, and LeadLagSpec's
     AnyField dc_gain_boost{};      ///< LagSpec's and LeadLagSpec's
     AnyField margin_factor{};      ///< LagSpec's and LeadLagSpec's
-    AnyField wo{};                 ///< ADRCGains' and ESOGains'
+    AnyField bandwidth{};          ///< ADRCGains' and ESOGains'
+    AnyField observer_bandwidth{}; ///< ADRCGains'
     AnyField b0{};                 ///< ADRCGains' and ESOGains'
     AnyField angle_walk{};         ///< ArmPoseNoise's
     AnyField length_walk{};        ///< ArmPoseNoise's
@@ -1104,14 +1105,14 @@ struct spec_set {
         ) {
             static_assert(
                 takes<Spec>,
-                "A lead-lag design's spec, after the plant (and Ts), names its type: design::lead(plant, kTs, LeadSpec{.phase_max = ..., .wc = ...}), "
-                "lag(plant, kTs, LagSpec{.wc = ..., .dc_gain_boost = ...}), "
+                "A lead-lag design's spec, after the plant (and Ts), names its type: design::lead(plant, kTs, LeadSpec{.phase_max = ..., .crossover = ...}), "
+                "lag(plant, kTs, LagSpec{.crossover = ..., .dc_gain_boost = ...}), "
                 "lead_lag(plant, kTs, LeadLagSpec{...}). Bare braces name none (option_of_kinds<the argument given, kind::...>)."
             );
         } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::ADRCGains>> || damp::is_same_v<spec_set, spec_set<kind::ESOGains>>) {
             static_assert(
                 takes<Spec>,
-                "The gains, after the plant and Ts, name their type: design::adrc(plant, kTs, ADRCGains{.wc = ..., .wo = ...}), design::eso(plant, kTs, ESOGains{.wo = ...}), "
+                "The gains, after the plant and Ts, name their type: design::adrc(plant, kTs, ADRCGains{.bandwidth = ..., .observer_bandwidth = ...}), design::eso(plant, kTs, ESOGains{.bandwidth = ...}), "
                 "b0 left out for the plant's. Bare braces name none (option_of_kinds<the argument given, kind::...>)."
             );
         } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::DOBSpec>>) {

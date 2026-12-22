@@ -370,12 +370,12 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
 
         //! NX = 1
         {
-            const auto adrc_res = design::adrc<1>({.wc = wc, .wo = wo, .b0 = b0}, Ts);
+            const auto adrc_res = design::adrc<1>({.bandwidth = wc, .observer_bandwidth = wo, .b0 = b0}, Ts);
             REQUIRE(adrc_res.success);
             const double k = m / (b0 * Ts);
             CHECK(adrc_res.K(0, 0) == doctest::Approx(k).epsilon(1e-12));
             ADRC           law{adrc_res};
-            ESO<1, double> eso{design::eso<1>({.wo = wo, .b0 = b0}, Ts)};
+            ESO<1, double> eso{design::eso<1>({.bandwidth = wo, .b0 = b0}, Ts)};
             double         x = 0.0;
             double         worst = 0.0;
             for (int k_tick = 0; k_tick < 3000; ++k_tick) {
@@ -393,7 +393,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
 
         //! NX = 2
         {
-            const auto adrc_res = design::adrc<2>({.wc = wc, .wo = wo, .b0 = b0}, Ts);
+            const auto adrc_res = design::adrc<2>({.bandwidth = wc, .observer_bandwidth = wo, .b0 = b0}, Ts);
             REQUIRE(adrc_res.success);
             const double k1 = m * m / (b0 * Ts * Ts);
             const double k2 = ((2.0 * m) - (0.5 * m * m)) / (b0 * Ts);
@@ -405,7 +405,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
             REQUIRE(loop.success);
             CHECK(loop.values[0].real() == doctest::Approx(1.0 - m).epsilon(1e-6)); // the hand gain's loop: a double pole at λ
             ADRC           law{adrc_res};
-            ESO<2, double> eso{design::eso<2>({.wo = wo, .b0 = b0}, Ts)};
+            ESO<2, double> eso{design::eso<2>({.bandwidth = wo, .b0 = b0}, Ts)};
             ColVec<2>      x{};
             double         worst = 0.0;
             for (int k = 0; k < 3000; ++k) {

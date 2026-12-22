@@ -25,7 +25,7 @@ using damp::test::runtime_nan;
 
 namespace {
 
-constexpr auto                 kEso2 = design::eso<2>({.wo = 50.0, .b0 = 2.0}, 1e-3);
+constexpr auto                 kEso2 = design::eso<2>({.bandwidth = 50.0, .b0 = 2.0}, 1e-3);
 static constinit ESO<2, float> kObs2{kEso2};
 
 /// Coefficients of (z − λ)ⁿ, highest power first.
@@ -56,7 +56,7 @@ struct DoubleIntegrator {
 
 TEST_SUITE("Extended State Observer (ESO)") {
     TEST_CASE("1st-order binomial β") {
-        constexpr auto r = design::eso<1>({.wo = 20.0, .b0 = 1.0}, 1e-3);
+        constexpr auto r = design::eso<1>({.bandwidth = 20.0, .b0 = 1.0}, 1e-3);
         static_assert(r.success);
         CHECK(r.beta[0] == doctest::Approx(40.0).epsilon(1e-12));
         CHECK(r.beta[1] == doctest::Approx(400.0).epsilon(1e-12));
@@ -66,7 +66,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
     }
 
     TEST_CASE("2nd-order binomial β") {
-        constexpr auto r = design::eso<2>({.wo = 20.0, .b0 = 1.0}, 1e-3);
+        constexpr auto r = design::eso<2>({.bandwidth = 20.0, .b0 = 1.0}, 1e-3);
         static_assert(r.success);
         CHECK(r.beta[0] == doctest::Approx(60.0).epsilon(1e-12));
         CHECK(r.beta[1] == doctest::Approx(1200.0).epsilon(1e-12));
@@ -77,7 +77,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
         const double h = 1e-3, wo = 50.0, b0 = 2.0;
         const double l = damp::exp(-wo * h), m = 1.0 - l;
 
-        const auto r1 = design::eso<1>({.wo = wo, .b0 = b0}, h);
+        const auto r1 = design::eso<1>({.bandwidth = wo, .b0 = b0}, h);
         REQUIRE(r1.success);
         CHECK(r1.Phi(0, 1) == doctest::Approx(h));
         CHECK(r1.Gamma[0] == doctest::Approx(b0 * h));
@@ -85,7 +85,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
         CHECK(r1.L[0] == doctest::Approx(1.0 - (l * l)));
         CHECK(r1.L[1] == doctest::Approx(m * m / h));
 
-        const auto r2 = design::eso<2>({.wo = wo, .b0 = b0}, h);
+        const auto r2 = design::eso<2>({.bandwidth = wo, .b0 = b0}, h);
         REQUIRE(r2.success);
         CHECK(r2.Phi(0, 2) == doctest::Approx(0.5 * h * h));
         CHECK(r2.Phi(1, 2) == doctest::Approx(h));
@@ -99,8 +99,8 @@ TEST_SUITE("Extended State Observer (ESO)") {
 
     TEST_CASE("design::adrc's observer is this ESO: the same poles, its disturbance in u's units") {
         constexpr double wo = 50.0, b0 = 2.0, Ts = 1e-3;
-        const auto       a = design::adrc<2>({.wc = 10.0, .wo = wo, .b0 = b0}, Ts);
-        const auto       e = design::eso<2>({.wo = wo, .b0 = b0}, Ts);
+        const auto       a = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = wo, .b0 = b0}, Ts);
+        const auto       e = design::eso<2>({.bandwidth = wo, .b0 = b0}, Ts);
         REQUIRE(a.success);
         REQUIRE(e.success);
         for (size_t i = 0; i < 2; ++i) {
@@ -116,7 +116,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
         const double h = 1e-3, b0 = 20.0, d = -3.5;
 
         SUBCASE("NX = 2") {
-            ESO<2, double>   obs{design::eso<2>({.wo = 100.0, .b0 = b0}, h)};
+            ESO<2, double>   obs{design::eso<2>({.bandwidth = 100.0, .b0 = b0}, h)};
             DoubleIntegrator p{.y = 0.2, .v = -0.1};
             double           u = 0.0;
             for (int k = 0; k < 6000; ++k) {
@@ -131,7 +131,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
         }
 
         SUBCASE("NX = 1") {
-            ESO<1, double> obs{design::eso<1>({.wo = 100.0, .b0 = b0}, h)};
+            ESO<1, double> obs{design::eso<1>({.bandwidth = 100.0, .b0 = b0}, h)};
             double         y = 0.2, u = 0.0;
             for (int k = 0; k < 6000; ++k) {
                 (void)obs.step(y, u);
@@ -146,7 +146,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
 
     TEST_CASE("a plant-gain error lands in f̂, and the estimate is f̂/b₀") {
         const double     h = 1e-3, b0 = 20.0, b = 26.0, d = -3.5, u = 0.5;
-        ESO<2, double>   obs{design::eso<2>({.wo = 100.0, .b0 = b0}, h)};
+        ESO<2, double>   obs{design::eso<2>({.bandwidth = 100.0, .b0 = b0}, h)};
         DoubleIntegrator p{};
         for (int k = 0; k < 6000; ++k) {
             (void)obs.step(p.y, u);
@@ -158,7 +158,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
 
     TEST_CASE("predict coasts through missed samples") {
         const double     h = 1e-3, a = 2.0;
-        ESO<2, double>   obs{design::eso<2>({.wo = 100.0, .b0 = 1.0}, h)};
+        ESO<2, double>   obs{design::eso<2>({.bandwidth = 100.0, .b0 = 1.0}, h)};
         DoubleIntegrator p{};
         for (int k = 0; k < 3000; ++k) {
             (void)obs.step(p.y, 0.0);
@@ -176,7 +176,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
     }
 
     TEST_CASE("update corrects without advancing time") {
-        ESO<2, double> obs{design::eso<2>({.wo = 100.0, .b0 = 1.0}, 1e-3)};
+        ESO<2, double> obs{design::eso<2>({.bandwidth = 100.0, .b0 = 1.0}, 1e-3)};
         obs.reset(ColVec{1.0, 5.0, 2.0});
         obs.update(ColVec{1.0}); // zero innovation: nothing to correct, and no time passes
         CHECK(obs.state()[0] == 1.0);
@@ -185,7 +185,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
     }
 
     TEST_CASE("the low-latency ISR order matches the fused step") {
-        const auto     res = design::eso<2>({.wo = 100.0, .b0 = 2.0}, 1e-3);
+        const auto     res = design::eso<2>({.bandwidth = 100.0, .b0 = 2.0}, 1e-3);
         ESO<2, double> fused{res};
         ESO<2, double> isr{res};
         double         y = 0.1, u = 0.0;
@@ -201,7 +201,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
     }
 
     TEST_CASE("first tick is L y when z and u are zero") {
-        const auto     res = design::eso<2>({.wo = 40.0, .b0 = 1.5}, 1e-3);
+        const auto     res = design::eso<2>({.bandwidth = 40.0, .b0 = 1.5}, 1e-3);
         ESO<2, double> obs{res};
         const double   y = 0.4;
         const auto&    z = obs.step(y, 0.0);
@@ -211,7 +211,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
     }
 
     TEST_CASE("back_calculate then step(y) matches step(y, u)") {
-        const auto     res = design::eso<1>({.wo = 80.0, .b0 = 1.0}, 5e-4);
+        const auto     res = design::eso<1>({.bandwidth = 80.0, .b0 = 1.0}, 5e-4);
         ESO<1, double> a{res};
         ESO<1, double> b{res};
         const double   y = 0.25, u = 0.1;
@@ -225,7 +225,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
     }
 
     TEST_CASE("predict then update equals fused step") {
-        const auto     res = design::eso<2>({.wo = 40.0, .b0 = 1.0}, 1e-3);
+        const auto     res = design::eso<2>({.bandwidth = 40.0, .b0 = 1.0}, 1e-3);
         ESO<2, double> fused{res};
         ESO<2, double> manual{res};
         for (int k = 0; k < 40; ++k) {
@@ -241,7 +241,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
     }
 
     TEST_CASE("float at a large |y|: the innovation form leaves no DC bias in the estimates") {
-        ESO<2, float> obs{design::eso<2>({.wo = 40.0, .b0 = 20.0}, 1e-4)};
+        ESO<2, float> obs{design::eso<2>({.bandwidth = 40.0, .b0 = 20.0}, 1e-4)};
         const float   y = 1000.0f;
         obs.reset(ColVec<3, float>{y, 0.0f, 0.0f});
         double    v_sum = 0.0, f_sum = 0.0;
@@ -261,7 +261,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
 
         SUBCASE("negative b0") {
             const double     b0 = -5.0, d = 1.5, u = 0.4;
-            ESO<2, double>   obs{design::eso<2>({.wo = 100.0, .b0 = b0}, h)};
+            ESO<2, double>   obs{design::eso<2>({.bandwidth = 100.0, .b0 = b0}, h)};
             DoubleIntegrator p{};
             for (int k = 0; k < 6000; ++k) {
                 (void)obs.step(p.y, u);
@@ -272,7 +272,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
 
         SUBCASE("b0 = 0 with no input differentiates y") {
             const double   slope = 3.0;
-            ESO<2, double> obs{design::eso<2>({.wo = 100.0, .b0 = 0.0}, h)};
+            ESO<2, double> obs{design::eso<2>({.bandwidth = 100.0, .b0 = 0.0}, h)};
             for (int k = 0; k < 6000; ++k) {
                 (void)obs.step(slope * h * k, 0.0);
             }
@@ -284,18 +284,18 @@ TEST_SUITE("Extended State Observer (ESO)") {
     }
 
     TEST_CASE("invalid knobs fail closed") {
-        CHECK(design::eso<1>({.wo = 0.0, .b0 = 1.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::eso<2>({.wo = -10.0, .b0 = 1.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::eso<1>({.wo = 10.0, .b0 = runtime_inf()}, 1e-3).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::eso<1>({.wo = 10.0, .b0 = runtime_nan()}, 1e-3).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::eso<2>({.wo = 10.0, .b0 = 1.0}, -1e-3).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::eso<1>({.wo = 10.0, .b0 = 1.0}, runtime_nan()).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::eso<1>({.bandwidth = 0.0, .b0 = 1.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::eso<2>({.bandwidth = -10.0, .b0 = 1.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::eso<1>({.bandwidth = 10.0, .b0 = runtime_inf()}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::eso<1>({.bandwidth = 10.0, .b0 = runtime_nan()}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::eso<2>({.bandwidth = 10.0, .b0 = 1.0}, -1e-3).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::eso<1>({.bandwidth = 10.0, .b0 = 1.0}, runtime_nan()).status == design::DesignStatus::invalid_sample_time);
         //! Ts first, as design::adrc and every other design check it.
-        CHECK(design::eso<1>({.wo = 0.0, .b0 = 1.0}, -1e-3).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::adrc<1>({.wc = 1.0, .wo = 0.0, .b0 = 1.0}, -1e-3).status == design::eso<1>({.wo = 0.0, .b0 = 1.0}, -1e-3).status);
-        CHECK_FALSE(design::eso<1>({.wo = runtime_inf(), .b0 = 1.0}, 1e-3).success);
+        CHECK(design::eso<1>({.bandwidth = 0.0, .b0 = 1.0}, -1e-3).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::adrc<1>({.bandwidth = 1.0, .observer_bandwidth = 0.0, .b0 = 1.0}, -1e-3).status == design::eso<1>({.bandwidth = 0.0, .b0 = 1.0}, -1e-3).status);
+        CHECK_FALSE(design::eso<1>({.bandwidth = runtime_inf(), .b0 = 1.0}, 1e-3).success);
 
-        ESO<1, double> bad{design::eso<1>({.wo = 0.0, .b0 = 1.0}, 1e-3)};
+        ESO<1, double> bad{design::eso<1>({.bandwidth = 0.0, .b0 = 1.0}, 1e-3)};
         CHECK_FALSE(bad.valid());
         CHECK(bad.step(1.0, 1.0)[0] == 0.0);
         CHECK(bad.disturbance_estimate() == 0.0);
@@ -303,32 +303,32 @@ TEST_SUITE("Extended State Observer (ESO)") {
 
     TEST_CASE("gains that T cannot represent are refused, not reported as success") {
         const auto bad = design::DesignStatus::invalid_parameter;
-        CHECK(design::eso<2>({.wo = 1e150, .b0 = 1.0}, 1e-3).status == bad);          // ω_o³ overflows
-        CHECK(design::eso<2, float>({.wo = 1e13f, .b0 = 1.0f}, 1e-3f).status == bad); // ω_o³ overflows float
-        CHECK(design::eso<2>({.wo = 1.0, .b0 = 1.0}, 1e-200).status == bad);          // λ = 1, h² underflows
-        CHECK(design::eso<2>({.wo = 1e-20, .b0 = 1.0}, 1e-3).status == bad);          // λ = 1: L = 0 never corrects
-        CHECK(design::eso<2, float>({.wo = 1.0f, .b0 = 1.0f}, 1e-9f).status == bad);  // λ = 1 in float
-        CHECK(design::eso<2>({.wo = 1e200, .b0 = 1.0}, 1e-200).status == bad);        // L₂ overflows through h²
-        CHECK(design::eso<1>({.wo = 1e6, .b0 = 1.0}, 1.0).success);                   // deadbeat is fine
+        CHECK(design::eso<2>({.bandwidth = 1e150, .b0 = 1.0}, 1e-3).status == bad);          // ω_o³ overflows
+        CHECK(design::eso<2, float>({.bandwidth = 1e13f, .b0 = 1.0f}, 1e-3f).status == bad); // ω_o³ overflows float
+        CHECK(design::eso<2>({.bandwidth = 1.0, .b0 = 1.0}, 1e-200).status == bad);          // λ = 1, h² underflows
+        CHECK(design::eso<2>({.bandwidth = 1e-20, .b0 = 1.0}, 1e-3).status == bad);          // λ = 1: L = 0 never corrects
+        CHECK(design::eso<2, float>({.bandwidth = 1.0f, .b0 = 1.0f}, 1e-9f).status == bad);  // λ = 1 in float
+        CHECK(design::eso<2>({.bandwidth = 1e200, .b0 = 1.0}, 1e-200).status == bad);        // L₂ overflows through h²
+        CHECK(design::eso<1>({.bandwidth = 1e6, .b0 = 1.0}, 1.0).success);                   // deadbeat is fine
     }
 
     TEST_CASE("a Ts of 0, once the continuous design, is refused and leaves the runtime invalid") {
-        CHECK(design::eso<2>({.wo = 40.0, .b0 = 1.0}, 0.0).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::eso<1>({.wo = 40.0, .b0 = 1.0}, runtime_inf()).status == design::DesignStatus::invalid_sample_time);
-        auto obs = ESO<2, double>(design::eso<2>({.wo = 40.0, .b0 = 1.0}, 0.0));
+        CHECK(design::eso<2>({.bandwidth = 40.0, .b0 = 1.0}, 0.0).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::eso<1>({.bandwidth = 40.0, .b0 = 1.0}, runtime_inf()).status == design::DesignStatus::invalid_sample_time);
+        auto obs = ESO<2, double>(design::eso<2>({.bandwidth = 40.0, .b0 = 1.0}, 0.0));
         CHECK_FALSE(obs.valid());
         CHECK(obs.step(1.0, 0.5)[0] == 0.0);
         CHECK(obs.output() == 0.0);
     }
 
     TEST_CASE("ESOResult::as and converting ctor") {
-        constexpr auto ok = design::eso<1>({.wo = 20.0, .b0 = 1.5}, 1e-3);
+        constexpr auto ok = design::eso<1>({.bandwidth = 20.0, .b0 = 1.5}, 1e-3);
         static_assert(ok.success);
         constexpr auto ok_f = ok.as<float>();
         static_assert(ok_f.success);
-        CHECK(ok_f.wo == doctest::Approx(static_cast<float>(ok.wo)));
+        CHECK(ok_f.bandwidth == doctest::Approx(static_cast<float>(ok.bandwidth)));
 
-        constexpr auto bad = design::eso<1>({.wo = -20.0, .b0 = 1.0}, 1e-3);
+        constexpr auto bad = design::eso<1>({.bandwidth = -20.0, .b0 = 1.0}, 1e-3);
         static_assert(!bad.success);
         static_assert(!bad.as<float>().success);
 
@@ -351,7 +351,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
     }
 
     TEST_CASE("reset clears the observer state") {
-        const auto     res = design::eso<1>({.wo = 40.0, .b0 = 1.0}, 1e-3);
+        const auto     res = design::eso<1>({.bandwidth = 40.0, .b0 = 1.0}, 1e-3);
         ESO<1, double> obs{res};
         for (int k = 0; k < 50; ++k) {
             (void)obs.step(0.3, 0.1);
@@ -365,7 +365,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
     }
 
     TEST_CASE("reset(z0) starts on the measurement with no transient") {
-        const auto     res = design::eso<2>({.wo = 50.0, .b0 = 1.0}, 1e-3);
+        const auto     res = design::eso<2>({.bandwidth = 50.0, .b0 = 1.0}, 1e-3);
         ESO<2, double> cold{res};
         ESO<2, double> warm{res};
         warm.reset(ColVec{1.0, 0.0, 0.0});
@@ -383,8 +383,8 @@ TEST_SUITE("Extended State Observer (ESO)") {
             const double Ts = 1e-3;
             const double lambda = damp::exp(-woTs);
             CAPTURE(woTs);
-            const auto r1 = design::eso<1>({.wo = woTs / Ts, .b0 = 2.0}, Ts);
-            const auto r2 = design::eso<2>({.wo = woTs / Ts, .b0 = 2.0}, Ts);
+            const auto r1 = design::eso<1>({.bandwidth = woTs / Ts, .b0 = 2.0}, Ts);
+            const auto r2 = design::eso<2>({.bandwidth = woTs / Ts, .b0 = 2.0}, Ts);
             const auto c1 = ::damp::detail::leverrier(r1.error_dynamics()).den;
             const auto c2 = ::damp::detail::leverrier(r2.error_dynamics()).den;
             const auto e1 = repeated_root_poly<2>(lambda);
@@ -396,9 +396,9 @@ TEST_SUITE("Extended State Observer (ESO)") {
                 CHECK(c2[i] == doctest::Approx(e2[i]).epsilon(1e-12).scale(1.0));
             }
         }
-        constexpr auto rc = design::eso<2>({.wo = 10.0, .b0 = 50.0}, 0.0); // once the continuous design, its maps zero
+        constexpr auto rc = design::eso<2>({.bandwidth = 10.0, .b0 = 50.0}, 0.0); // once the continuous design, its maps zero
         static_assert(!rc.success && rc.status == design::DesignStatus::invalid_sample_time);
-        constexpr auto rd = design::eso<2>({.wo = 10.0, .b0 = 50.0}, 1e-3);
+        constexpr auto rd = design::eso<2>({.bandwidth = 10.0, .b0 = 50.0}, 1e-3);
         static_assert(rd.L(0) > 0.0 && rd.L(0) < 1.0);
     }
 }

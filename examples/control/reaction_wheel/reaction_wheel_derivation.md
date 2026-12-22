@@ -134,7 +134,7 @@ All designs share the plant above and take `motor_limits`, $`|u| \le u_{\max}`$:
 | Family | Library path | Notes |
 | ------ | ------------ | ----- |
 | Cascade PI | `design::pid(…, Ts, PolePlacement{.omega}, …)` on $`b_u/s`$ then $`1/s`$, deployed as `Cascade<Law<angle_pi, float>, Law<rate_pi, float>>` | Industry default on a rate-capable axis; the sketch's law |
-| ADRC | `design::adrc<2>({.wc = 8, .wo = 40, .b0 = b_u}, Ts, motor_limits)` | Treats $`\ddot\theta = f + b_0 u`$: gravity and any torque are $`f`$ |
+| ADRC | `design::adrc<2>({.bandwidth = 8, .observer_bandwidth = 40, .b0 = b_u}, Ts, motor_limits)` | Treats $`\ddot\theta = f + b_0 u`$: gravity and any torque are $`f`$ |
 | SMC / STSMC | `design::smc({.lambda, .k, .b0, .phi}, Ts, motor_limits)` / `design::stsmc({.disturbance_bound, .b0, .lambda}, Ts, motor_limits)` | Sliding on $`e,\dot e`$ (ST continuous $`u`$) |
 | Placed | `design::state_feedback(plant, Ts, design::Poles{-8.0, -12.0}, motor_limits)` | An LQ law placed at s-plane poles: the discrete gain on the ZOH model |
 | LQR | `design::state_feedback(plant, Ts, lqr_cost, motor_limits)` | The same call, weighted |

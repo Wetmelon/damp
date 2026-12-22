@@ -48,7 +48,7 @@ namespace damp::design {
  *
  * @code
  * constexpr double kTs = 1e-3; // [s]
- * constexpr auto kPid = design::pid(kPlant, kTs, design::LoopShape{.wc = 40.0, .phase_margin = 55.0},
+ * constexpr auto kPid = design::pid(kPlant, kTs, design::LoopShape{.crossover = 40.0, .phase_margin = 55.0},
  *                                   design::Require{.phase_margin = 45, .gain_margin_db = 6, .Ms = 1.6});
  * static_assert(kPid); // fails, and says margins_not_met, where the loop has less
  * static constinit Law<kPid, float> law;

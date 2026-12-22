@@ -54,19 +54,19 @@ constexpr design::ActuatorLimits  kLimits{.lower = {kLow}, .upper = {kHigh}};
 constexpr design::ActuatorLimits  kLimitsHand{.lower = {kLow - 4096.0}, .upper = {kHigh - 4096.0}};
 constexpr design::SetpointWeights kWeights{.b = 0.5, .c = 0.0}; // b ≠ 1: the P term reads b·(r − y_op) − (y − y_op), which the absolute b·r − y is not
 
-constexpr auto kPiFar = design::pid(kHeat, kTs, design::LoopShape{.wc = 4.0, .mode = PIDMode::PI}, kWeights, kLimits, kFar);
-constexpr auto kPiHand = design::pid(kHeat, kTs, design::LoopShape{.wc = 4.0, .mode = PIDMode::PI}, kWeights, kLimitsHand);
-constexpr auto kPidFar = design::pid(kHeat, kTs, design::LoopShape{.wc = 4.0}, design::DerivativeFilter{.Tf = 0.02}, kWeights, kLimits, kFar);
-constexpr auto kPidHand = design::pid(kHeat, kTs, design::LoopShape{.wc = 4.0}, design::DerivativeFilter{.Tf = 0.02}, kWeights, kLimitsHand);
-constexpr auto kPdFar = design::pid(kHeat, kTs, design::LoopShape{.wc = 4.0, .phase_margin = 100.0, .mode = PIDMode::PD}, design::DerivativeFilter{.Tf = 0.02}, kLimits, kFar);
-constexpr auto kPdHand = design::pid(kHeat, kTs, design::LoopShape{.wc = 4.0, .phase_margin = 100.0, .mode = PIDMode::PD}, design::DerivativeFilter{.Tf = 0.02}, kLimitsHand);
+constexpr auto kPiFar = design::pid(kHeat, kTs, design::LoopShape{.crossover = 4.0, .mode = PIDMode::PI}, kWeights, kLimits, kFar);
+constexpr auto kPiHand = design::pid(kHeat, kTs, design::LoopShape{.crossover = 4.0, .mode = PIDMode::PI}, kWeights, kLimitsHand);
+constexpr auto kPidFar = design::pid(kHeat, kTs, design::LoopShape{.crossover = 4.0}, design::DerivativeFilter{.Tf = 0.02}, kWeights, kLimits, kFar);
+constexpr auto kPidHand = design::pid(kHeat, kTs, design::LoopShape{.crossover = 4.0}, design::DerivativeFilter{.Tf = 0.02}, kWeights, kLimitsHand);
+constexpr auto kPdFar = design::pid(kHeat, kTs, design::LoopShape{.crossover = 4.0, .phase_margin = 100.0, .mode = PIDMode::PD}, design::DerivativeFilter{.Tf = 0.02}, kLimits, kFar);
+constexpr auto kPdHand = design::pid(kHeat, kTs, design::LoopShape{.crossover = 4.0, .phase_margin = 100.0, .mode = PIDMode::PD}, design::DerivativeFilter{.Tf = 0.02}, kLimitsHand);
 static_assert(kPiFar.success && kPiHand.success && kPidFar.success && kPidHand.success && kPdFar.success && kPdHand.success);
 
 // AntiWindup::limits about the point are absolute, the bounds of u_op + I: the hand-offset design's are those less u_op.
 constexpr design::AntiWindup kIntegralFar{.limits = {.lower = {4090.0}, .upper = {4097.0}}};
 constexpr design::AntiWindup kIntegralHand{.limits = {.lower = {4090.0 - 4096.0}, .upper = {4097.0 - 4096.0}}};
-constexpr auto               kPiClampedFar = design::pid(kHeat, kTs, design::LoopShape{.wc = 4.0, .mode = PIDMode::PI}, kWeights, kLimits, kIntegralFar, kFar);
-constexpr auto               kPiClampedHand = design::pid(kHeat, kTs, design::LoopShape{.wc = 4.0, .mode = PIDMode::PI}, kWeights, kLimitsHand, kIntegralHand);
+constexpr auto               kPiClampedFar = design::pid(kHeat, kTs, design::LoopShape{.crossover = 4.0, .mode = PIDMode::PI}, kWeights, kLimits, kIntegralFar, kFar);
+constexpr auto               kPiClampedHand = design::pid(kHeat, kTs, design::LoopShape{.crossover = 4.0, .mode = PIDMode::PI}, kWeights, kLimitsHand, kIntegralHand);
 static_assert(kPiClampedFar.success && kPiClampedHand.success);
 
 // Pay for use: no point, no Handover, the type it had.
@@ -191,8 +191,8 @@ TEST_SUITE("PID about an operating point") {
 
     TEST_CASE("A move limit about the point: the first move is from u_op, at construction and after reset()") {
         static constexpr design::ActuatorRateLimits kRate{.lower = {-50.0}, .upper = {50.0}}; // 0.5 a tick
-        static constexpr auto                       kFarMove = design::pid(kHeat, kTs, design::LoopShape{.wc = 4.0, .mode = PIDMode::PI}, kRate, kFar);
-        static constexpr auto                       kHandMove = design::pid(kHeat, kTs, design::LoopShape{.wc = 4.0, .mode = PIDMode::PI}, kRate);
+        static constexpr auto                       kFarMove = design::pid(kHeat, kTs, design::LoopShape{.crossover = 4.0, .mode = PIDMode::PI}, kRate, kFar);
+        static constexpr auto                       kHandMove = design::pid(kHeat, kTs, design::LoopShape{.crossover = 4.0, .mode = PIDMode::PI}, kRate);
         const auto                                  check = [](auto law) {
             Law<kHandMove, float> hand;
             for (int run = 0; run < 2; ++run) {
@@ -237,7 +237,7 @@ TEST_SUITE("PID about an operating point") {
     TEST_CASE_TEMPLATE("Moving the point or the setpoint weight c at rest is no step to the derivative", T, float, double) {
         const auto at = [](double y_op, double c) {
             return damp::as<T>(design::pid(
-                kHeat, kTs, design::LoopShape{.wc = 4.0}, design::DerivativeFilter{.Tf = 0.02}, design::SetpointWeights{.b = 1.0, .c = c},
+                kHeat, kTs, design::LoopShape{.crossover = 4.0}, design::DerivativeFilter{.Tf = 0.02}, design::SetpointWeights{.b = 1.0, .c = c},
                 design::OperatingPoint{.x = {y_op}, .u = {2.0}, .y = {y_op}}
             ));
         };
@@ -270,7 +270,7 @@ TEST_SUITE("PID about an operating point") {
     TEST_CASE_TEMPLATE("set_gains(res) of a redesign at another point keeps the integral's limits absolute, as set_operating_point does", T, float, double) {
         const auto at = [](double u_op) {
             return design::pid(
-                kHeat, kTs, design::LoopShape{.wc = 4.0, .mode = PIDMode::PI}, design::AntiWindup{.limits = {.lower = {-1.0}, .upper = {1.0}}},
+                kHeat, kTs, design::LoopShape{.crossover = 4.0, .mode = PIDMode::PI}, design::AntiWindup{.limits = {.lower = {-1.0}, .upper = {1.0}}},
                 design::OperatingPoint{.x = {0.0}, .u = {u_op}, .y = {0.0}}
             );
         };
@@ -300,7 +300,7 @@ TEST_SUITE("PID about an operating point") {
         const auto h = [](const ColVec<1>& x, const ColVec<1>& /*u*/) { return ColVec{x(0)}; };
         const auto lin = design::linearize(f, h, design::OperatingPoint{.x = {20.0}, .u = {20.0}});
         REQUIRE(lin.success);
-        const auto res = design::pid(lin, kTs, design::LoopShape{.wc = 4.0, .mode = PIDMode::PI});
+        const auto res = design::pid(lin, kTs, design::LoopShape{.crossover = 4.0, .mode = PIDMode::PI});
         static_assert(std::remove_cvref_t<decltype(res)>::kPoint);
         REQUIRE(res.success);
         CHECK(res.operating_point.u(0) == 20.0);
@@ -308,9 +308,9 @@ TEST_SUITE("PID about an operating point") {
         PIController law{res};
         CHECK(law.step(20.0, 20.0) == doctest::Approx(20.0));
         const auto moving = design::linearize(f, h, design::OperatingPoint{.x = {20.0}, .u = {25.0}});
-        CHECK(design::pid(moving, kTs, design::LoopShape{.wc = 4.0, .mode = PIDMode::PI}).status == design::DesignStatus::not_at_rest);
+        CHECK(design::pid(moving, kTs, design::LoopShape{.crossover = 4.0, .mode = PIDMode::PI}).status == design::DesignStatus::not_at_rest);
         const double nan = runtime_nan<double>();
-        CHECK(design::pid(kHeat, kTs, design::LoopShape{.wc = 4.0}, design::OperatingPoint{.x = {nan}, .u = {1.0}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pid(kHeat, kTs, design::LoopShape{.crossover = 4.0}, design::OperatingPoint{.x = {nan}, .u = {1.0}}).status == design::DesignStatus::invalid_parameter);
     }
 }
 

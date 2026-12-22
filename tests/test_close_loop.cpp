@@ -149,10 +149,10 @@ TEST_SUITE("close_loop") {
             check_siso(lag, res, PRController{res});
         }
         SUBCASE("ADRC, first and second order") {
-            const auto first = design::adrc<1>(design::ADRCGains<T>{.wc = T{100}, .wo = T{400}, .b0 = T{400}}, Ts);
+            const auto first = design::adrc<1>(design::ADRCGains<T>{.bandwidth = T{100}, .observer_bandwidth = T{400}, .b0 = T{400}}, Ts);
             check_siso(lag, first, ADRC{first});
             const auto inertia = damp::as<T>(StateSpace{.A = Matrix{{0.0, 1.0}, {0.0, -5.0}}, .B = Matrix{{0.0}, {300.0}}, .C = Matrix{{1.0, 0.0}}});
-            const auto second = design::adrc<2>(design::ADRCGains<T>{.wc = T{40}, .wo = T{200}, .b0 = T{300}}, Ts);
+            const auto second = design::adrc<2>(design::ADRCGains<T>{.bandwidth = T{40}, .observer_bandwidth = T{200}, .b0 = T{300}}, Ts);
             check_siso(inertia, second, ADRC{second});
         }
         SUBCASE("Smith predictor, its delay 2.4 periods") {
@@ -318,7 +318,7 @@ TEST_SUITE("close_loop") {
         constexpr double kFit = std::is_same_v<T, float> ? 1e-2 : 1e-9;
 
         for (const PIDMode mode : {PIDMode::PI, PIDMode::PID}) {
-            const auto outer = design::pid(kInner, design::LoopShape{.wc = 300.0, .phase_margin = 60.0, .mode = mode}, design::DerivativeFilter{.Tf = 5e-4});
+            const auto outer = design::pid(kInner, design::LoopShape{.crossover = 300.0, .phase_margin = 60.0, .mode = mode}, design::DerivativeFilter{.Tf = 5e-4});
             REQUIRE(outer.status == design::DesignStatus::ok);
             CHECK(static_cast<double>(outer.Ts) == doctest::Approx(1e-3));
             const auto [margin, size] = loop_at(kInner.to_state_space(), outer.to_state_space(), 300.0);
@@ -353,22 +353,22 @@ TEST_SUITE("close_loop") {
 
     TEST_CASE("setpoint weights, a reverse-acting loop, Poles and the refusals of the discrete form") {
         const auto inner = design::close_loop(motor<double>(), current_pi<double>(), design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
-        const auto one = design::pid(inner, design::LoopShape{.wc = 100.0, .mode = PIDMode::PI});
-        const auto weighted = design::pid(inner, design::LoopShape{.wc = 100.0, .mode = PIDMode::PI}, design::SetpointWeights{.b = 0.3});
+        const auto one = design::pid(inner, design::LoopShape{.crossover = 100.0, .mode = PIDMode::PI});
+        const auto weighted = design::pid(inner, design::LoopShape{.crossover = 100.0, .mode = PIDMode::PI}, design::SetpointWeights{.b = 0.3});
         REQUIRE(one.success);
         REQUIRE(weighted.success);
         CHECK(weighted.gains.Kp > one.gains.Kp); // the crossover raised for the reference's bandwidth
 
         auto reverse = inner.to_state_space();
         reverse.C = -1.0 * reverse.C;
-        const auto flipped = design::pid(reverse, design::LoopShape{.wc = 100.0, .mode = PIDMode::PI});
+        const auto flipped = design::pid(reverse, design::LoopShape{.crossover = 100.0, .mode = PIDMode::PI});
         REQUIRE(flipped.success);
         CHECK(flipped.gains.Kp == doctest::Approx(-one.gains.Kp));
 
         // At a fast period the sampled fit is the continuous one.
         const StateSpace lag{.A = Matrix{{-10.0}}, .B = Matrix{{20.0}}, .C = Matrix{{1.0}}};
-        const auto       c = design::pid(lag, 1e-6, design::LoopShape{.wc = 50.0, .phase_margin = 120.0}, design::DerivativeFilter{.Tf = 1e-3});
-        const auto       d = design::pid(*discretize(lag, 1e-6), design::LoopShape{.wc = 50.0, .phase_margin = 120.0}, design::DerivativeFilter{.Tf = 1e-3});
+        const auto       c = design::pid(lag, 1e-6, design::LoopShape{.crossover = 50.0, .phase_margin = 120.0}, design::DerivativeFilter{.Tf = 1e-3});
+        const auto       d = design::pid(*discretize(lag, 1e-6), design::LoopShape{.crossover = 50.0, .phase_margin = 120.0}, design::DerivativeFilter{.Tf = 1e-3});
         REQUIRE(c.success);
         REQUIRE(d.success);
         CHECK(d.gains.Kp == doctest::Approx(c.gains.Kp).epsilon(1e-3));
@@ -382,10 +382,10 @@ TEST_SUITE("close_loop") {
         CHECK(pd.gains.Kp == doctest::Approx(pc.gains.Kp));
         CHECK(pd.gains.Ki == doctest::Approx(pc.gains.Ki));
 
-        CHECK(design::pid(lag, design::LoopShape{.wc = 50.0}).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::pid(*discretize(lag, 1e-2), design::LoopShape{.wc = 400.0}).status == design::DesignStatus::invalid_parameter); // past Nyquist, 314 rad/s
+        CHECK(design::pid(lag, design::LoopShape{.crossover = 50.0}).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::pid(*discretize(lag, 1e-2), design::LoopShape{.crossover = 400.0}).status == design::DesignStatus::invalid_parameter); // past Nyquist, 314 rad/s
         const auto refused = design::close_loop(motor<double>(), current_pi<double>(), design::InnerOutputs{7}, design::OuterOutputs{1});
-        CHECK(design::pid(refused, design::LoopShape{.wc = 50.0}).status == design::DesignStatus::bad_index_lists); // the model's own status
+        CHECK(design::pid(refused, design::LoopShape{.crossover = 50.0}).status == design::DesignStatus::bad_index_lists); // the model's own status
     }
 
     TEST_CASE_TEMPLATE("an outer PID leaves a mode its reading does not show, unless it grows", T, double, float) {
@@ -412,7 +412,7 @@ TEST_SUITE("close_loop") {
             const StateSpace<3, 1, 1, T> mixed{.A = mix * shaft.A * mix.transpose(), .B = mix * shaft.B, .C = shaft.C * mix.transpose()};
             for (const double wc : {20.0, 200.0, 400.0}) {
                 CAPTURE(wc);
-                const auto rule = design::LoopShape{.wc = wc, .mode = PIDMode::PI};
+                const auto rule = design::LoopShape{.crossover = wc, .mode = PIDMode::PI};
                 const auto outer = design::pid(inner, rule);
                 const auto two = design::pid(alone, rule);
                 REQUIRE(two.status == design::DesignStatus::ok);
@@ -423,7 +423,7 @@ TEST_SUITE("close_loop") {
             }
             // The continuous form, from the voltage to the speed.
             const StateSpace<2, 1, 1, T> two_state{.A = motor<T>().A, .B = motor<T>().B, .C = {{T{0}, T{1}}}};
-            const auto                   rule = design::LoopShape{.wc = 100.0, .mode = PIDMode::PI};
+            const auto                   rule = design::LoopShape{.crossover = 100.0, .mode = PIDMode::PI};
             const auto                   two = design::pid(two_state, static_cast<T>(1e-3F), rule);
             REQUIRE(two.status == design::DesignStatus::ok);
             for (const auto& plant : {shaft, mixed}) {
@@ -436,10 +436,10 @@ TEST_SUITE("close_loop") {
         }
         // A mode the reading shows is the law's to hold, and so is a loop unstable on what it reads.
         const auto unstable = damp::as<T>(StateSpace{.A = Matrix{{0.0, 1.0, 0.0}, {0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}, {0.0}}, .C = Matrix{{1.0, 0.0, 0.0}}});
-        CHECK(design::pid(unstable, static_cast<T>(1e-3F), design::LoopShape{.wc = 10.0, .mode = PIDMode::P}).status != design::DesignStatus::ok);
-        CHECK(design::pid(*discretize(unstable, static_cast<T>(1e-3F)), design::LoopShape{.wc = 10.0, .mode = PIDMode::P}).status != design::DesignStatus::ok);
-        CHECK(design::pid(unstable, static_cast<T>(1e-3F), design::LoopShape{.wc = 10.0, .mode = PIDMode::PD}).status == design::DesignStatus::ok);
-        CHECK(design::pid(*discretize(unstable, static_cast<T>(1e-3F)), design::LoopShape{.wc = 10.0, .mode = PIDMode::PD}).status == design::DesignStatus::ok);
+        CHECK(design::pid(unstable, static_cast<T>(1e-3F), design::LoopShape{.crossover = 10.0, .mode = PIDMode::P}).status != design::DesignStatus::ok);
+        CHECK(design::pid(*discretize(unstable, static_cast<T>(1e-3F)), design::LoopShape{.crossover = 10.0, .mode = PIDMode::P}).status != design::DesignStatus::ok);
+        CHECK(design::pid(unstable, static_cast<T>(1e-3F), design::LoopShape{.crossover = 10.0, .mode = PIDMode::PD}).status == design::DesignStatus::ok);
+        CHECK(design::pid(*discretize(unstable, static_cast<T>(1e-3F)), design::LoopShape{.crossover = 10.0, .mode = PIDMode::PD}).status == design::DesignStatus::ok);
     }
 
     TEST_CASE("a slow loop at a short period is not refused in float, where one period barely moves the angle") {
@@ -477,7 +477,7 @@ TEST_SUITE("close_loop") {
         CHECK(run(MPC{mpc}) == doctest::Approx(1.0).epsilon(1e-2));
 
         // A closed loop is the plant of the next one.
-        const auto speed = design::pid(inner, design::LoopShape{.wc = 200.0, .mode = PIDMode::PI});
+        const auto speed = design::pid(inner, design::LoopShape{.crossover = 200.0, .mode = PIDMode::PI});
         CHECK(design::close_loop(inner, speed).status == design::DesignStatus::ok);
     }
 
@@ -492,7 +492,7 @@ TEST_SUITE("close_loop") {
         const auto outer = design::close_loop(servo, current_pi<T>(), design::InnerOutputs{0}, design::OuterOutputs{2}, design::InnerTicks{10});
         REQUIRE(outer.status == design::DesignStatus::ok);
         CHECK(worst_error<1>(servo, outer, on_output<T>(PIDController{current_pi<T>()})) < 5.0 * kTol<T>);
-        CHECK(design::pid(outer, design::LoopShape{.wc = 50.0, .mode = PIDMode::PD}).status == design::DesignStatus::ok);
+        CHECK(design::pid(outer, design::LoopShape{.crossover = 50.0, .mode = PIDMode::PD}).status == design::DesignStatus::ok);
         // A law that reads it has to hold it.
         CHECK(design::close_loop(servo, p_law(T{-1}), design::InnerOutputs{2}).status == design::DesignStatus::not_stabilizable);
 
@@ -548,11 +548,11 @@ TEST_SUITE("close_loop") {
         CHECK(design::close_loop(plant, design::pid(design::Parallel{.Kp = 1.0}, 0.01)).operating_point.u[0] == doctest::Approx(2.75));
 
         // design::pid takes the linearization as its StateSpace, with Ts.
-        const auto tuned = design::pid(plant, 0.01, design::LoopShape{.wc = 5.0, .mode = PIDMode::PI});
+        const auto tuned = design::pid(plant, 0.01, design::LoopShape{.crossover = 5.0, .mode = PIDMode::PI});
         REQUIRE(tuned.success);
-        CHECK(tuned.gains.Kp == design::pid(plant.to_state_space(), 0.01, design::LoopShape{.wc = 5.0, .mode = PIDMode::PI}).gains.Kp);
+        CHECK(tuned.gains.Kp == design::pid(plant.to_state_space(), 0.01, design::LoopShape{.crossover = 5.0, .mode = PIDMode::PI}).gains.Kp);
         const auto moving = design::linearize(f, h, design::OperatingPoint{.x = ColVec{1.0}, .u = ColVec{0.0}});
-        CHECK(design::pid(moving, 0.01, design::LoopShape{.wc = 5.0, .mode = PIDMode::PI}).status == design::DesignStatus::not_at_rest);
+        CHECK(design::pid(moving, 0.01, design::LoopShape{.crossover = 5.0, .mode = PIDMode::PI}).status == design::DesignStatus::not_at_rest);
         CHECK(design::close_loop(moving, design::pid(design::Parallel{.Kp = 1.0}, 0.01)).status == design::DesignStatus::not_at_rest);
 
         // An outer LQG at the point commands the point.
@@ -604,7 +604,7 @@ TEST_SUITE("close_loop") {
         CHECK(worst < kTol<T>);
 
         // A PID designed on the linearization is about its point too: at rest its integrator is 0, and r = y_op.
-        const auto tuned = design::pid(plant, Ts, design::LoopShape{.wc = T{1}, .mode = PIDMode::PI});
+        const auto tuned = design::pid(plant, Ts, design::LoopShape{.crossover = T{1}, .mode = PIDMode::PI});
         static_assert(decltype(tuned)::kPoint);
         const auto on_pid = design::close_loop(plant, tuned);
         REQUIRE(on_pid.status == design::DesignStatus::ok);
@@ -715,7 +715,7 @@ TEST_SUITE("close_loop") {
         };
         check(design::pid(design::Parallel{.Kp = 1.0, .Ki = 2.0}, 1e-3));
         check(design::pr({.Kp = 1.0, .Ki = 200.0, .frequency = 48.0, .bandwidth = 10.0}, 1e-3));
-        check(design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3));
+        check(design::lead_lag({.phase_max = 0.6, .crossover = 20.0, .dc_gain_boost = 10.0}, 1e-3));
         check(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 1.0}, 0.05, design::InputDelay<8>{0.2}));
     }
 
