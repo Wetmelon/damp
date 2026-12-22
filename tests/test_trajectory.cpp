@@ -701,8 +701,8 @@ TEST_SUITE("trajectory") {
         const double tol = 8.0 * static_cast<double>(damp::eps<T>()) * largest * static_cast<double>(Order);
         for (int i = 0; i < 20; ++i) {
             const double u = static_cast<double>(i) / 20.0;
-            const auto   got = p.template eval_jet<3>(static_cast<T>(u * duration));
-            const auto   want = unit.template eval_jet<3>(u);
+            const auto   got = trajectory::eval_jet<3>(p, static_cast<T>(u * duration));
+            const auto   want = trajectory::eval_jet<3>(unit, u);
             for (size_t k = 0; k < 3; ++k) {
                 CAPTURE(u);
                 CAPTURE(k);

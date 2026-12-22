@@ -193,7 +193,7 @@ template<size_t Order, typename T = double>
         detail::set_status(p, DesignStatus::invalid_parameter);
         return p;
     }
-    return poly_trajectory<Order, T>(bc_start.template as_jet<D>(), bc_end.template as_jet<D>(), duration);
+    return poly_trajectory<Order, T>(trajectory::as_jet<D>(bc_start), trajectory::as_jet<D>(bc_end), duration);
 }
 
 /**

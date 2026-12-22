@@ -327,8 +327,8 @@ template<size_t Order, size_t NPts, typename T = double>
         return detail::failed_spline<NPts, Order, T>(points[0], DesignStatus::invalid_parameter);
     }
 
-    const auto               d_start = start.template as_jet<1 + kEndRows>();
-    const auto               d_end = end.template as_jet<1 + kEndRows>();
+    const auto               d_start = trajectory::as_jet<1 + kEndRows>(start);
+    const auto               d_end = trajectory::as_jet<1 + kEndRows>(end);
     damp::array<T, kEndRows> first{};
     damp::array<T, kEndRows> last{};
     for (size_t m = 0; m < kEndRows; ++m) {

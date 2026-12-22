@@ -62,7 +62,7 @@ template<size_t N, typename T>
  */
 template<size_t Held, typename T>
 [[nodiscard]] constexpr bool holds_boundary(const trajectory::TrajectoryBoundary<T>& end) {
-    const auto d = end.template as_jet<4>();
+    const auto d = trajectory::as_jet<4>(end);
     bool       ok = true;
     for (size_t k = 0; k < 4; ++k) {
         ok = ok && damp::isfinite(d[k]) && (k < Held || !(damp::abs(d[k]) > T{0}));
