@@ -1125,7 +1125,7 @@ TEST_SUITE("trajectory") {
 
     TEST_CASE_TEMPLATE("S-curve between equal forward speeds goes forward, at the trapezoid's time plus its jerk phases at most", T, float, double) {
         const TrajectoryLimits<T> lim{T(2), T(2), T(2), T(10)};
-        for (const double h : {1e-4, 1e-3, 0.01, 0.1, 0.5, 2.0, 20.0}) {
+        for (const double h : {1e-5, 1e-4, 1e-3, 0.01, 0.1, 0.5, 2.0, 20.0}) {
             for (const double v : {0.0, 0.1, 1.0, 2.0}) {
                 CAPTURE(h);
                 CAPTURE(v);

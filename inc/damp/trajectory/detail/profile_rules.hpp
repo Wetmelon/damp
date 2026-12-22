@@ -12,6 +12,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/estimation/detail/estimate.hpp" // formed
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
 #include "damp/trajectory/trajectory_types.hpp"
@@ -108,8 +109,15 @@ struct LeastTimeMove {
     T    Vf{0};   ///< End speed
     T    Vmax{0}; ///< Speed limit
 
-    /** @brief The plan that peaks @p m past @p base, without a cruise. */
-    [[nodiscard]] constexpr PeakPlan<T> peak_at(T base, T m) const { return {.peak = base + m, .to_peak = (base - Vi) + m, .from_peak = (Vf - base) - m}; }
+    /**
+     * @brief The plan that peaks @p m past @p base, without a cruise
+     *
+     * A short move's @p m is far below the rounding of its speeds. The differences are fenced, or fast-math takes
+     * the changes of speed from the rounded peak, which has lost it (clang does), and the ramps miss the distance.
+     */
+    [[nodiscard]] constexpr PeakPlan<T> peak_at(T base, T m) const {
+        return {.peak = base + m, .to_peak = detail::formed(base - Vi) + m, .from_peak = detail::formed(Vf - base) - m};
+    }
 
     /** @brief How far the two ramps of @p plan fall short of the distance. */
     [[nodiscard]] constexpr T left(const PeakPlan<T>& plan) const {
