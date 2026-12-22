@@ -208,10 +208,12 @@ struct ActiveNormals {
      * The minimizer of the QP with the active constraints ñₐᵀy = βₐ held as equalities, from the
      * factors alone: the free part of y₀, and the part along the active normals that meets them.
      *
-     * A free part within the roundoff of y₀, (KMAX+1)·ε of its largest entry, is 0. Where the active
-     * normals span ℝ^NV or y₀ lies in their span, nothing else is left of it, and the point would be off
-     * by the roundoff of y₀ where it should meet its rows to the roundoff of its own terms: at a point
-     * of 0, a vertex of limits at 0, no row would be met.
+     * A free part within the roundoff of y₀, (KMAX+1)·ε of its largest entry, is 0 wherever it is within
+     * the roundoff of its own terms (drop_roundoff). Where the active normals span ℝ^NV or y₀ lies in
+     * their span, nothing else is left of it, and the point would be off by the roundoff of y₀ where it
+     * should meet its rows to the roundoff of its own terms: at a point of 0, a vertex of limits at 0, no
+     * row would be met. An entry the active normals barely reach keeps its digits, however small beside
+     * y₀: it can be a real part of the answer.
      *
      * @see "Numerical Optimization" (Nocedal & Wright, 2006), §16.2: the minimizer on a set of active
      *      constraints
@@ -230,7 +232,7 @@ struct ActiveNormals {
             left = damp::max(left, damp::abs(y(i)));
         }
         if (left <= roundoff * largest) {
-            y = ColVec<NV, T>{};
+            drop_roundoff(y, y0, largest);
         }
         add_range(y, beta);
         return y;
@@ -244,6 +246,32 @@ struct ActiveNormals {
     }
 
 private:
+    /**
+     * @brief Zeroes each entry of the free part @p y of @p y0 within the roundoff of its own terms
+     *
+     * Entry i of y₀ − Qᵀ(Q·y₀) is y₀ᵢ less, for each of the k rows, Qⱼᵢ times the row's dot product with
+     * y, whose terms sum to at most ‖y₀‖ ≤ √NV·max|y₀| (@p largest): its roundoff is at most
+     * @f[
+     *   (NV + k + 1)\,\varepsilon \Big(|y_{0,i}| + \sqrt{NV}\,\max|y_0| \sum_j |Q_{ji}|\Big).
+     * @f]
+     * An entry past it is a real part of the answer, which the active normals barely reach: one they do
+     * not reach at all is y₀ᵢ itself, exact.
+     */
+    constexpr void drop_roundoff(ColVec<NV, T>& y, const ColVec<NV, T>& y0, T largest) const {
+        constexpr T  root_nv = damp::sqrt(static_cast<T>(NV));
+        const size_t n = (k < KMAX) ? k : KMAX; // provable index bound for the optimizer
+        const T      tol = static_cast<T>(NV + n + 1) * eps<T>();
+        const T      dot_terms = root_nv * largest;
+        for (size_t i = 0; i < NV; ++i) {
+            T reach{0};
+            for (size_t j = 0; j < n; ++j) {
+                reach += damp::abs(Q(j, i));
+            }
+            const bool unresolved = damp::abs(y(i)) <= tol * (damp::abs(y0(i)) + (dot_terms * reach));
+            y(i) = unresolved ? T{0} : y(i);
+        }
+    }
+
     /**
      * @brief @p y plus QᵀR⁻ᵀ·@p rhs
      *

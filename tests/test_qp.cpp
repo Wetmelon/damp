@@ -170,6 +170,35 @@ EnumeratedQP enumerate_qp(const Matrix<4, 4, float>& H, const ColVec<4, float>& 
     return best;
 }
 
+/**
+ * @brief Solves min ½‖x‖² − pull·Σ x_held − Σ x_free with each held variable ≤ 0: x is 0 on the NH held
+ *        variables and 1 on the others, which rows past the held ones bound at 2, inactive.
+ */
+template<size_t NV, size_t NH, size_t NI, typename T>
+auto held_beside_free(T pull) {
+    ColVec<NV, T>     f{};
+    Matrix<NI, NV, T> A{};
+    ColVec<NI, T>     b{};
+    for (size_t i = 0; i < NV; ++i) {
+        f(i) = (i < NH) ? -pull : T{-1};
+    }
+    for (size_t i = 0; i < NI; ++i) {
+        A(i, i) = T{1};
+        b(i) = (i < NH) ? T{0} : T{2};
+    }
+    return design::solve_qp(Matrix<NV, NV, T>::identity(), f, A, b);
+}
+
+/// Whether @p res is Success at 0 on the first NH entries and 1 on the others, to @p tol.
+template<size_t NH, typename Result, typename T>
+bool held_at_zero_free_at_one(const Result& res, T tol) {
+    bool ok = res.status == QPStatus::Success;
+    for (size_t i = 0; i < res.x.rows(); ++i) {
+        ok = ok && damp::abs(res.x(i) - ((i < NH) ? T{0} : T{1})) <= tol;
+    }
+    return ok;
+}
+
 } // namespace
 
 TEST_CASE("solve_qp reproduces the MATLAB® quadprog example") {
@@ -327,6 +356,29 @@ TEST_CASE_TEMPLATE("solve_qp meets a row through a heavily weighted slack", T, f
     CHECK(static_cast<double>(res.lambda(0)) == doctest::Approx(1.0e5 + 1.5).epsilon(lambda_tol));
     CHECK(static_cast<double>(res.lambda(1)) == doctest::Approx(1.0e5).epsilon(lambda_tol));
     CHECK(res.lambda(2) == T{0});
+}
+
+TEST_CASE_TEMPLATE("solve_qp keeps a free part far below the pull on a variable held at its limit (#714)", T, float, double) {
+    //! The minimizer on the active face zeroed a free part within (KMAX + 1)·ε of y₀'s largest entry,
+    //! and solve_qp returned Success at x = 0: from a pull of 10⁷ in float on two variables, of 10⁶ on
+    //! sixteen with a row each, and of 10¹⁶ in double. No normal reaches a free variable, so it keeps
+    //! its 1 to its own roundoff, whatever the pull.
+    const T tol = T{4} * eps<T>();
+    for (const T pull : {T{1} / (T{4} * eps<T>()), T{8} / eps<T>()}) {
+        CHECK(held_at_zero_free_at_one<1>(held_beside_free<2, 1, 1>(pull), tol));
+        CHECK(held_at_zero_free_at_one<2>(held_beside_free<3, 2, 2>(pull), tol));
+        CHECK(held_at_zero_free_at_one<1>(held_beside_free<16, 1, 16>(pull), tol));
+
+        // A row x₀ + t·x₁ ≤ 0 that reaches the free variable a little takes t·pull from it, here 1 %.
+        const T    tilt = T{1} / (T{100} * pull);
+        const auto tilted = design::solve_qp(Matrix<2, 2, T>::identity(), ColVec{-pull, T{-1}}, Matrix{{T{1}, tilt}}, ColVec{T{0}});
+        const auto t = static_cast<double>(tilt);
+        const auto free = 1.0 - ((t * (static_cast<double>(pull) + t)) / (1.0 + (t * t)));
+        const auto dtol = static_cast<double>(tol);
+        CHECK(tilted.status == QPStatus::Success);
+        CHECK(std::fabs(static_cast<double>(tilted.x(1)) - free) <= dtol);
+        CHECK(std::fabs(static_cast<double>(tilted.x(0)) + (t * free)) <= dtol * t); // the row met to its own terms
+    }
 }
 
 TEST_CASE_TEMPLATE("the factors of the active normals hold them through adds and drops", T, float, double) {
