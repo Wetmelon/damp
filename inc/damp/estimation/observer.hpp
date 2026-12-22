@@ -472,7 +472,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * - `non_finite_model`: an entry of the model or of a measured channel is not finite.
  * - `not_placeable`: the poles are on a mode the readings do not observe, a disturbance model's d among
  *   them, or a complex pole comes without its conjugate. With ObserverJordanPoles, also more blocks at a
- *   pole than readings, or a structure the plant does not admit.
+ *   pole than readings, or a structure the plant does not admit. Also when the gain misses the poles by
+ *   more than 5 % for rounding, as it can where the plant's modes are many decades apart or the readings
+ *   barely show one: leave the fast modes out of the model, or design in double.
  * - `singular`: poles on a plant whose C is rank-deficient.
  * - `not_stabilizable`: the error dynamics (I − M·C)·A of a given gain are not Schur stable on the whole
  *   model.

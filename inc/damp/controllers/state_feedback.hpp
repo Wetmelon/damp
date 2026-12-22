@@ -631,7 +631,9 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  * - `not_placeable`: `Poles` on a mode the input does not reach, or a complex pole without its
  *   conjugate. `JordanPoles` that ask for more blocks at a pole than inputs, or a structure the
  *   plant does not admit. `ObserverPoles` whose placement fails, as it does when the readings do
- *   not detect a disturbance model's states.
+ *   not detect a disturbance model's states. Also `Poles`, `JordanPoles`, or `ObserverPoles` that the
+ *   gain misses by more than 5 % for rounding, as it can where the plant's modes are many decades
+ *   apart or an input barely reaches one: leave the fast modes out of the model, or design in double.
  * - `invalid_parameter`: an entry of `Poles`, `ObserverPoles`, a `Gain`, or an `ObserverGain` that
  *   is not finite. `JordanPoles` or `ObserverJordanPoles` whose blocks do not add up to the poles
  *   placed, whose `.objective_weight` is outside `[0, 1]`, or whose weight is below 1 with the

@@ -100,9 +100,10 @@ template<size_t NX, typename T>
 }
 
 /**
- * @brief The current-form gain of the placed predictor gain @p out.L: A M = L, or, on a
- *        numerically singular A, M placed on (A, C A) or else A⁺ L, with L = A M; e = eig((I − M C) A)
- *        either way (see place_filter_gain).
+ * @brief The current-form gain of the placed predictor gain @p out.L: A M = L, or, where that solve
+ *        loses the poles, as on a numerically singular A, M placed on (A, C A) or else A⁺ L, with
+ *        L = A M; e = eig((I − M C) A), certified against the request (matched_poles) in every case
+ *        (see place_filter_gain).
  */
 template<size_t NX, size_t NY, typename T>
 [[nodiscard]] constexpr PlacedFilterGain<NX, NY, T> with_innovation_gain(
@@ -112,22 +113,27 @@ template<size_t NX, size_t NY, typename T>
     const PlacedPoles<NX, T>&   placed
 ) {
     //! eig((I − M C) A) = eig(Aᵀ − (C A)ᵀ Mᵀ), so Mᵀ is a state-feedback gain for (Aᵀ, (C A)ᵀ).
-    const Matrix<NX, NX, T>           At = A.transpose();
-    const Matrix<NX, NY, T>           CAt = Matrix<NY, NX, T>(C * A).transpose();
-    damp::optional<Matrix<NX, NY, T>> M{};
+    const Matrix<NX, NX, T> At = A.transpose();
+    const Matrix<NX, NY, T> CAt = Matrix<NY, NX, T>(C * A).transpose();
+    //! The states in the units C reads them in: A's forgetting in C A is dynamics, not a unit.
+    const auto units = reach_units(At, Matrix<NX, NY, T>(C.transpose()), pole_rate(At, placed.poles));
+    const auto pair = in_units(At, CAt, units);
+    const auto certified = [&](const Matrix<NY, NX, T>& gain) { return matched_poles(pair.A, pair.B, gain_in_units(gain, units), placed.poles, TimeDomain::discrete); };
+    bool       solved = false;
     if (solvable_for_innovation_gain(A)) {
-        M = mat::solve(A, out.L); // (I − M C) A = A⁻¹ (A − L C) A: the placed poles
-    }
-    if (M) {
-        out.M = *M;
-        if (const auto e = stability::closed_loop_poles(At, CAt, Matrix<NY, NX, T>(M->transpose()))) {
-            out.e = *e; // the runtime's error poles; zero when the eigenvalues do not converge
+        if (const auto M = mat::solve(A, out.L)) { // (I − M C) A = A⁻¹ (A − L C) A: the placed poles
+            if (const auto e = certified(M->transpose())) {
+                out.M = *M;
+                out.e = *e;
+                solved = true;
+            }
         }
-    } else {
-        //! A numerically singular: place M directly, never dividing by A. A's (near) null space
-        //! is (nearly) unobservable through C A: those modes stay at (near) z = 0.
-        //! The states in the units C reads them in: A's forgetting in C A is dynamics, not a unit.
-        const auto        direct = place_gain(At, CAt, placed, TimeDomain::discrete, reach_units(At, Matrix<NX, NY, T>(C.transpose()), pole_rate(At, placed.poles)));
+    }
+    if (!solved) {
+        //! A numerically singular, or near enough that the solve lost the poles: place M directly,
+        //! never dividing by A. A's (near) null space is (nearly) unobservable through C A: those
+        //! modes stay at (near) z = 0.
+        const auto        direct = place_gain(At, CAt, placed, TimeDomain::discrete, units);
         Matrix<NY, NX, T> Mt = direct.K;
         DesignStatus      status = direct.status;
         out.e = direct.e;
@@ -142,7 +148,7 @@ template<size_t NX, size_t NY, typename T>
                 const bool              solves = Matrix<NX, NY, T>((A * M_L) - out.L).norm() <= tol;
                 const Matrix<NY, NX, T> from_L = M_L.transpose();
                 if (solves) {
-                    if (const auto e = matched_poles(At, CAt, from_L, placed.poles, TimeDomain::discrete)) {
+                    if (const auto e = certified(from_L)) {
                         Mt = from_L;
                         out.e = *e;
                         status = DesignStatus::ok;

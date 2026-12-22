@@ -440,6 +440,76 @@ TEST_SUITE("pole_placement") {
         CHECK((!res.success || res.is_stable()));
     }
 
+    TEST_CASE_TEMPLATE("a gain whose loop misses the request is refused, however large it is (#639)", T, float, double) {
+        // x₀' = −x₀ whatever the inputs do. The gain found reached it through rounding, with ‖K‖ near 10¹⁶
+        // in double, and the loop kept the pole at −1 with one more anywhere: both within the room ‖K‖ left.
+        const StateSpace unreached{
+            .A = Matrix<4, 4, T>{{T{-1}, T{0}, T{0}, T{0}}, {T{-1}, T{0}, T{0}, T{-3}}, {T{-1}, T{0}, T{0}, T{0}}, {T{0}, T{0}, T{0}, T{0}}},
+            .B = Matrix<4, 2, T>{{T{0}, T{0}}, {T{0}, T{1}}, {T{2}, T{2}}, {T{-2}, T{0}}},
+            .C = Matrix<4, 4, T>::identity()
+        };
+        CHECK(design::state_feedback(unreached, design::Poles{-2.0, -2.0, -2.0, -0.75}).status == design::DesignStatus::not_placeable);
+
+        // One slow mode beside two fast ones: the gain it needs is below the last digit of theirs. The loop
+        // left it at −1 where −2 was the slowest asked, and put the others at −4 ± j.
+        const T          fast = damp::is_same_v<T, double> ? static_cast<T>(3e5) : static_cast<T>(3e4);
+        const StateSpace stiff{.A = Matrix<3, 3, T>::diagonal({T{-1}, -fast, T{-3} * fast}), .B = Matrix<3, 1, T>{{T{1}}, {T{1}}, {T{1}}}, .C = Matrix<3, 3, T>::identity()};
+        const auto       slow = design::state_feedback(stiff, design::Poles{-2.0, -3.0, -4.0});
+        CHECK(slow.status == design::DesignStatus::not_placeable);
+        CHECK(slow.K.norm() == T{0});
+    }
+
+    TEST_CASE_TEMPLATE("a sound loop is placed though A - B K does not hold its poles (#639)", T, float, double) {
+        // Three modes, one that the input reaches 10⁷ times less (10³ in float) than the others. In the modes K is
+        // exact, K_i = Π(λ_i − p_j) / (b_i Π(λ_i − λ_j)), and the loop's poles follow it to rounding. Formed
+        // in x, A − B·K rounds by ε‖B‖‖K‖, and its eigenvalues are off by more than the certificate allows.
+        const double                 weak = damp::is_same_v<T, double> ? 1e-7 : 1e-3;
+        const damp::array<double, 3> modes{-1.0, -1.25, -0.5};
+        const damp::array<double, 3> reach{weak, 1.0, 1.0};
+        const damp::array<double, 3> asked{-2.0, -2.5, -3.0};
+        const Matrix                 S = {{1.0, 0.5, 0.25}, {-0.25, 1.0, 0.5}, {0.5, -0.5, 1.0}};
+        const auto                   Si = mat::solve(S, Matrix<3, 3>::identity());
+        REQUIRE(Si);
+        Matrix<1, 3> modal{};
+        for (size_t i = 0; i < 3; ++i) {
+            modal(0, i) = 1.0 / reach[i];
+            for (size_t j = 0; j < 3; ++j) {
+                modal(0, i) *= (modes[i] - asked[j]) / ((i == j) ? 1.0 : (modes[i] - modes[j]));
+            }
+        }
+        const Matrix<1, 3> exact = modal * *Si;
+        const Matrix<3, 3> A = S * Matrix<3, 3>::diagonal(modes) * *Si;
+        const Matrix<3, 1> B = S * Matrix<3, 1>{{reach[0]}, {reach[1]}, {reach[2]}};
+        const StateSpace   sys{.A = damp::as<T>(A), .B = damp::as<T>(B), .C = Matrix<3, 3, T>::identity()};
+        const auto         res = design::state_feedback(sys, design::Poles{asked[0], asked[1], asked[2]});
+        REQUIRE(res.success);
+        CHECK((damp::as<double>(res.K) - exact).norm() < 0.01 * exact.norm());
+    }
+
+    TEST_CASE_TEMPLATE("a loop meets the request where its response does (#639)", T, float, double) {
+        using C = damp::complex<T>;
+        const auto continuous = [](const damp::array<C, 2>& found, const damp::array<C, 2>& asked) { return design::detail::meets_request(found, asked, design::detail::TimeDomain::continuous); };
+        const auto discrete = [](const damp::array<C, 2>& found, const damp::array<C, 2>& asked) { return design::detail::meets_request(found, asked, design::detail::TimeDomain::discrete); };
+        const auto at = [](double re, double im = 0.0) { return C{static_cast<T>(re), static_cast<T>(im)}; };
+        // A slow pole on its own speed, however fast its neighbor, and about z = 1 as about s = 0.
+        CHECK(continuous({at(-1.02), at(-1000.0)}, {at(-1.0), at(-1000.0)}));
+        CHECK_FALSE(continuous({at(-1.1), at(-1000.0)}, {at(-1.0), at(-1000.0)}));
+        CHECK_FALSE(continuous({at(-1.0), at(-1100.0)}, {at(-1.0), at(-1000.0)}));
+        CHECK(discrete({at(-0.00102), at(-0.5)}, {at(-0.001), at(-0.5)}));
+        CHECK_FALSE(discrete({at(-0.0011), at(-0.5)}, {at(-0.001), at(-0.5)}));
+        // Two poles at one place, spread by √ε as rounding spreads them, a deadbeat pair included.
+        const double spread = 2.0 * damp::sqrt(static_cast<double>(damp::eps<T>())) * 64.0;
+        CHECK(continuous({at(-1.0, spread), at(-1.0, -spread)}, {at(-1.0), at(-1.0)}));
+        CHECK(discrete({at(-1.0, spread), at(-1.0, -spread)}, {at(-1.0), at(-1.0)}));
+        CHECK_FALSE(discrete({at(-1.0), at(-0.5)}, {at(-1.0), at(-1.0)}));
+        // A lightly damped pair on its size, not on its damping alone.
+        CHECK(continuous({at(-0.012, 10.0), at(-0.012, -10.0)}, {at(-0.01, 10.0), at(-0.01, -10.0)}));
+        CHECK_FALSE(continuous({at(-0.01, 10.5), at(-0.01, -10.5)}, {at(-0.01, 10.0), at(-0.01, -10.0)}));
+        // Integrators asked for.
+        CHECK(continuous({at(0.0), at(-1.0)}, {at(0.0), at(-1.0)}));
+        CHECK(continuous({at(0.0), at(0.0)}, {at(0.0), at(0.0)}));
+    }
+
     TEST_CASE("a non-finite pole is refused") {
         const Matrix A = {{0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 1.0, 0.0}, {0.0, 0.0, 0.0, 1.0}, {1.0, 2.0, 3.0, 4.0}};
         const Matrix B = {{0.0, 0.0}, {1.0, 0.0}, {0.0, 0.0}, {0.0, 1.0}};

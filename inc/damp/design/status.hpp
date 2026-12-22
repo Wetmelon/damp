@@ -58,7 +58,7 @@ enum class [[nodiscard]] DesignStatus : uint8_t {
      *        integral action, a weight or noise entry that is not finite.
      */
     bad_weights,
-    /** @brief Pole placement cannot assign the requested spectrum. */
+    /** @brief Pole placement cannot assign the requested spectrum, or rounding moves the loop's poles away from it. */
     not_placeable,
     /**
      * @brief Ts ≤ 0 or non-finite, Ts given for an already-discrete plant, or no design for this
