@@ -210,13 +210,13 @@ public:
     template<size_t I, typename KS, typename Z, size_t NO>
     constexpr void command(ColVec<NU, T>& asked, ColVec<NU, T>& u, T u_a, const KS& K, const Z& z, const ColVec<NO, T>& target_outer) const {
         static_cast<void>(target_outer);
+        // K·z once, for both branches: with a copy in each, g++ -Os makes it a call and keeps z's pieces in memory for it (#506)
+        asked(I) = u_a - detail::store_row_times<I, detail::every_column<NK>>(K, z);
         if (terms_.state >= NX) { // no limit set: a branch on the law's configuration, never on its data
-            asked(I) = u_a - detail::store_row_times<I, detail::every_column<NK>>(K, z);
             u(I) = asked(I);
             return;
         }
         if constexpr (NC > 1) {
-            asked(I) = u_a - detail::store_row_times<I, detail::every_column<NK>>(K, z);
             ColVec<NC, T> demand{};
             for (size_t c = 0; c < NC; ++c) {
                 demand(c) = -detail::store_row_times<I, kTermColumns>(K, OwnTerms<Z>{&z, &terms_, c}) * gains_.inv_k_s(I);
@@ -224,7 +224,6 @@ public:
             u(I) = asked(I) + (gains_.k_s(I) * nested_excess(demand, box(), terms_));
         } else {
             const T outer = detail::store_row_times<I, kTermColumns>(K, OuterTerms<Z>{&z, &terms_});
-            asked(I) = u_a - detail::store_row_times<I, detail::every_column<NK>>(K, z);
             const T demand = -outer * gains_.inv_k_s(I);
             u(I) = asked(I) + (gains_.k_s(I) * (box().saturate(demand) - demand));
         }

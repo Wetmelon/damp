@@ -60,6 +60,7 @@ and [known limitations](docs/known_limitations.md)).
 - **Breaking:** `design::adrc` returns a `StateFeedbackResult` that runs as `ADRC`, an alias of `StateFeedback` that takes only its designs, in place of `ADRCResult` and `ADRCController`: it retunes with `set_gains(design::adrc(…))`, reads its estimate with `state_estimate()` and `disturbance_estimate()` (f̂ / b₀), and its limits are a `StateFeedbackLimits` (#91).
 
 - An LQ law with a disturbance model (an LQG with an `InputDisturbance`, an ADRC) reads its filter's estimate as it is instead of moving an anchor each tick, and a `constexpr` design's Law folds d̂ into its target's gain: the LQG reference tick on a Cortex-M4F takes a third fewer instructions and cycles, and its filter holds no anchor in RAM.
+- An LQ law's tick called without `x_ref` and `u_ref` builds no zeros for them: at `-Os` a `Law`'s LQI tick on a Cortex-M4F is about 30% fewer instructions, with no `memset` (#506).
 - **Breaking:** `SisoLaw` asks a law for `last_status()`, so a law of your own needs one to be a `SmithPredictor`'s primary (#585).
 - `PIDController`'s `track(u, r, y, dt)` with a `dt` that is not finite and positive no longer records `u`: the tick is refused, as `step(r, y, dt)` is (#585).
 - `UpdateStatus` has its own header, `damp/estimation/update_status.hpp`; `control.hpp` and the headers that had it still bring it in (#512).
