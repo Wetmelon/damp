@@ -109,6 +109,7 @@ and [known limitations](docs/known_limitations.md)).
 - `make` reads the estimate fence in clang's code for a Cortex-M7 too, and `make codegen-release-check` in TI's compilers' for a Cortex-R5F and a C29 (#493).
 - The estimate fence check counts a tick's fences, so one that runs two fenced updates no longer passes with one of them gone (#610).
 - `constexpr` designs with an `OutputDelay` or a `CustomDisturbance` and `design::mhe` need fewer compile-time operations, up to 17% fewer for an MPC with both, with bit-identical results (#438).
+- The configuration page compares the fast trig's accuracy, size, and estimated cycles with CMSIS-DSP, SLEEF, and CORE-MATH ([#488](https://github.com/Wetmelon/damp/issues/488)).
 
 ### Fixed
 
