@@ -162,6 +162,44 @@ inline constexpr size_t kMarginRefineSteps = 48; ///< Cap on the Illinois or gol
         && damp::finite_non_negative(req.delay_margin) && damp::finite_positive(req.Ms) && damp::finite_non_negative(req.disk_margin);
 }
 
+/** @brief A law that reads its plant as it is: no model of its own among what it reads. */
+struct NoPredictor {};
+
+/**
+ * @brief What a Smith predictor adds to its primary's reading, ŷ − ŷ_d = E(z) u, its delay a power of
+ *        z and not states
+ *
+ * @f[
+ *   E(z) = \frac{b - b_{\mathrm{fresh}} z^{-d} - b_{\mathrm{stale}} z^{-d-1}}{z - a}
+ * @f]
+ * It is formed on 1 − z^{−d}, which keeps its digits at low frequency, where the two models agree and
+ * the primary's integral multiplies their difference.
+ */
+template<typename T>
+struct PredictedReading {
+    using Cplx = damp::complex<T>; ///< The response's scalar
+
+    T      a{0};       ///< The models' pole
+    T      b{0};       ///< The delay-free model's gain on u_k
+    T      b_fresh{0}; ///< The delayed model's gain on u_{k−d}
+    T      b_stale{0}; ///< Its gain on u_{k−d−1}
+    size_t whole{0};   ///< d, the delay's whole periods
+
+    /** @brief E at @p z, @p held z⁻¹ and @p late z^{−d}. */
+    [[nodiscard]] constexpr Cplx at(Cplx z, Cplx held, Cplx late) const {
+        const Cplx one{T{1}, T{0}};
+        const Cplx moved = ((one - late) * b_fresh) + ((one - (late * held)) * b_stale);
+        return (moved + ((b - b_fresh) - b_stale)) / (z - a);
+    }
+};
+
+/** @brief What the winding count reads of a loop beside L (InputLoop::at_polar). */
+template<typename T>
+struct OpenLoop {
+    damp::complex<T> det{T{1}, T{0}}; ///< det(I − A/z) of the plant times the law's, to a positive factor
+    T                inner{0};        ///< |C E|, a predictor's own loop, which its delay turns as the plant's turns L; 0 on another law
+};
+
 /**
  * @brief The loop at a law's plant inputs as a function of frequency: the plant x⁺ = A x + B u (ẋ on
  *        a continuous loop), what the law reads of it, z = S x + F u, and the law's feedback path K
@@ -171,10 +209,17 @@ inline constexpr size_t kMarginRefineSteps = 48; ///< Cap on the Illinois or gol
  * discrete reading is taken before the tick's command, so a feedthrough is of the command before,
  * and d whole periods of input delay that the plant does not hold as states (`whole`, an FOPDT's
  * dead time) multiply it. On a continuous loop z = jω, the feedthrough is F, and d is 0.
+ *
+ * A Smith predictor's K is in closed form too: with C its primary's response, which A_K to D_K then
+ * are, and E its models' (PredictedReading), u = C (y + E u) gives @f$ K = C/(1 - C E) @f$.
+ *
+ * @tparam Own What the law adds to its reading from its own commands: NoPredictor, or a PredictedReading
  */
-template<size_t NX, size_t NU, size_t NZ, size_t NC, typename T>
+template<size_t NX, size_t NU, size_t NZ, size_t NC, typename T, typename Own = NoPredictor>
 struct InputLoop {
     using Cplx = damp::complex<T>; ///< The response's scalar
+
+    static constexpr bool kPredicts = !damp::is_same_v<Own, NoPredictor>; ///< The law is a Smith predictor's
 
     Matrix<NX, NX, T>    A{};      ///< The plant's A
     Matrix<NX, NU, Cplx> B{};      ///< The plant's B
@@ -187,43 +232,55 @@ struct InputLoop {
     T                    Ts{0};    ///< The law's period (0: a continuous loop)
     size_t               whole{0}; ///< Whole periods of input delay the plant does not hold as states, z^{−whole} (0 on a continuous loop)
 
+    [[no_unique_address]] Own own{}; ///< What the law adds to its reading, a predictor's
+
     /** @brief L(ω), NU × NU, or nullopt where ω is a pole of the plant or of the law. */
     [[nodiscard]] constexpr damp::optional<Matrix<NU, NU, Cplx>> at(T w) const {
         if (Ts != T{0}) {
-            return at_polar(T{1}, T{1}, w * Ts);
+            return at_polar(T{1}, T{1}, T{1}, w * Ts);
         }
-        return response(Cplx{T{0}, w}, Cplx{T{1}, T{0}}, Cplx{T{1}, T{0}}, nullptr);
+        const Cplx one{T{1}, T{0}};
+        return response(Cplx{T{0}, w}, one, one, one, nullptr);
     }
 
     /**
      * @brief L at z = r·e^{jθ} on a discrete loop, NU × NU, or nullopt where z is a pole of the
-     *        plant or of the law; @p fade is r^{−whole}, and @p open, where given, is multiplied by
-     *        det(I − A/z)·det(I − AK/z), to a positive factor
+     *        plant or of the law; @p fade is r^{−whole}, @p own_fade the same of a predictor's whole periods,
+     *        and @p open, where given, is what the winding count reads beside L
      */
-    [[nodiscard]] constexpr damp::optional<Matrix<NU, NU, Cplx>> at_polar(T r, T fade, T theta, Cplx* open = nullptr) const {
+    [[nodiscard]] constexpr damp::optional<Matrix<NU, NU, Cplx>> at_polar(T r, T fade, T own_fade, T theta, OpenLoop<T>* open = nullptr) const {
         const auto [sn, cs] = damp::sincos(theta);
-        Cplx late{T{1}, T{0}};
-        if (whole > 0) {
-            const auto [sd, cd] = damp::sincos(theta * static_cast<T>(whole));
-            late = Cplx{fade * cd, -fade * sd};
+        const auto delayed = [&](size_t periods, T faded) { // z^{−periods}
+            if (periods == 0) {
+                return Cplx{T{1}, T{0}};
+            }
+            const auto [sd, cd] = damp::sincos(theta * static_cast<T>(periods));
+            return Cplx{faded * cd, -faded * sd};
+        };
+        const Cplx late = delayed(whole, fade);
+        Cplx       own_late = late;
+        if constexpr (kPredicts) {
+            if (own.whole != whole) {
+                own_late = delayed(own.whole, own_fade);
+            }
         }
-        return response(Cplx{r * cs, r * sn}, Cplx{cs / r, -sn / r}, late, open);
+        return response(Cplx{r * cs, r * sn}, Cplx{cs / r, -sn / r}, late, own_late, open);
     }
 
 private:
     /** @brief (zI − M)⁻¹ R, or nullopt where z is an eigenvalue of M; @p open, where given, is multiplied by det(I − M/z), to a positive factor, @p held z⁻¹. */
     template<size_t N, size_t K>
-    [[nodiscard]] static constexpr damp::optional<Matrix<N, K, Cplx>> resolved(const Matrix<N, N, T>& M, const Matrix<N, K, Cplx>& R, Cplx z, Cplx held, Cplx* open) {
+    [[nodiscard]] static constexpr damp::optional<Matrix<N, K, Cplx>> resolved(const Matrix<N, N, T>& M, const Matrix<N, K, Cplx>& R, Cplx z, Cplx held, OpenLoop<T>* open) {
         if (open != nullptr) {
             for (size_t i = 0; i < N; ++i) {
-                *open = *open * held; // det(I − M/z) = z⁻ᴺ·det(zI − M)
+                open->det = open->det * held; // det(I − M/z) = z⁻ᴺ·det(zI − M)
             }
         }
-        return mat::detail::resolvent_solved(M, R, z, open);
+        return mat::detail::resolvent_solved(M, R, z, open != nullptr ? &open->det : nullptr);
     }
 
-    /** @brief L at the point @p z, the command before held as @p held (z⁻¹) and the delay's whole periods as @p late (z^{−whole}); @p open as at_polar's. */
-    [[nodiscard]] constexpr damp::optional<Matrix<NU, NU, Cplx>> response(Cplx z, Cplx held, Cplx late, Cplx* open) const {
+    /** @brief L at the point @p z, the command before held as @p held (z⁻¹) and the plant's whole periods of delay as @p late (z^{−whole}), a predictor's as @p own_late; @p open as at_polar's. */
+    [[nodiscard]] constexpr damp::optional<Matrix<NU, NU, Cplx>> response(Cplx z, Cplx held, Cplx late, Cplx own_late, OpenLoop<T>* open) const {
         Matrix<NZ, NU, Cplx> G = F * held;
         if constexpr (NX > 0) {
             const auto X = resolved(A, B, z, held, open);
@@ -233,13 +290,31 @@ private:
             G = G + (S * (*X));
         }
         G = G * late;
-        Matrix<NU, NU, Cplx> KG = DK * G;
+        Matrix<NZ, NU, Cplx> in = G; // what goes through the law's block: the reading, or 1 for a predictor's C
+        if constexpr (kPredicts) {
+            static_assert(NU == 1 && NZ == 1, "A predictor's law has one reading and one command.");
+            in(0, 0) = Cplx{T{1}, T{0}};
+        }
+        Matrix<NU, NU, Cplx> KG = DK * in;
         if constexpr (NC > 0) {
-            const auto Y = resolved(AK, Matrix<NC, NU, Cplx>(BK * G), z, held, open);
+            const auto Y = resolved(AK, Matrix<NC, NU, Cplx>(BK * in), z, held, open);
             if (!Y) {
                 return damp::nullopt;
             }
             KG = KG + (CK * (*Y));
+        }
+        if constexpr (kPredicts) {
+            const Cplx inner = KG(0, 0) * own.at(z, held, own_late);
+            const Cplx back = Cplx{T{1}, T{0}} - inner;
+            const T    size = damp::max(damp::abs(back.real()), damp::abs(back.imag()));
+            if (!damp::finite_positive(size)) {
+                return damp::nullopt; // a pole of the predictor
+            }
+            if (open != nullptr) { // the primary's poles are in det already: now the models' a, and the loop the primary closes on them
+                open->det = open->det * (Cplx{T{1}, T{0}} - (held * own.a)) * (back / size);
+                open->inner = damp::abs(inner);
+            }
+            KG(0, 0) = (KG(0, 0) * G(0, 0)) / back;
         }
         return Matrix<NU, NU, Cplx>(-KG);
     }
@@ -423,6 +498,17 @@ constexpr void gain_crossing(ChannelScan<T>& s, const damp::complex<T>& L, T w) 
     }
 }
 
+/** @brief The peaks of a channel with its |S| and |S − 1/2| at @p w, @p st (sensitivities; none on a closed-loop pole). */
+template<typename T>
+constexpr void peak_point(ChannelScan<T>& s, const damp::optional<damp::pair<T, T>>& st, T w) {
+    if (st && st->first > s.sensitivity.value) {
+        s.sensitivity = Peak<T>{st->first, w};
+    }
+    if (st && st->second > s.disk.value) {
+        s.disk = Peak<T>{st->second, w};
+    }
+}
+
 /**
  * @brief One grid point of channel @p i, its loop @p L at @p w: the crossings since the last point,
  *        each refined on @p at (the channel's loop at a frequency), and the peaks
@@ -434,12 +520,7 @@ constexpr void scan_point(ChannelScan<T>& s, const At& at, T w, const damp::comp
         return; // a closed-loop pole on the contour: no point here
     }
     const T kBand = T{1} / damp::sqrt(T{2});
-    if (st->first > s.sensitivity.value) {
-        s.sensitivity = Peak<T>{st->first, w};
-    }
-    if (st->second > s.disk.value) {
-        s.disk = Peak<T>{st->second, w};
-    }
+    peak_point(s, st, w);
     if (!s.started) {
         s.banded = !(st->first < kBand); // |S| starts above 1/√2: feedback attenuates at no frequency of the grid
     } else {
@@ -520,7 +601,13 @@ template<typename T, typename At>
 
 /**
  * @brief The margins of the loop @p loop (InputLoop) at each of its N inputs, on kMarginGridPoints
- *        frequencies log-spaced over the kMarginGridDecades up to @p w_hi, and at ω = 0
+ *        frequencies log-spaced over the kMarginGridDecades up to @p w_hi, at ω = 0, and on a
+ *        discrete loop at @p w_hi, z = −1
+ *
+ * L is real at z = −1, so a negative one is a crossing of the negative real axis, which the sign of
+ * Im L, all rounding there, does not show: a pole leaves the unit circle at −1 at that gain. The
+ * grid's last point is then √ε short of w_hi, near enough to leave no crossover between the two and
+ * far enough for Im L to have its sign.
  *
  * Between two points of the grid a gain crossover (|L| crossing 1), a crossing of the negative real
  * axis (Im L changing sign with Re L < 0 there), and the bandwidth are each found by the Illinois
@@ -546,25 +633,26 @@ template<size_t N, typename T, typename Loop>
         return L ? channel_loops<N, T>(*L) : damp::nullopt;
     };
 
-    //! ω = 0: a real L, on the negative axis a gain crossing, and the peaks' value there.
-    if (const auto dc = loops_at(T{0})) {
-        for (size_t i = 0; i < N; ++i) {
-            const Cplx L = (*dc)[i];
+    //! A real L, at ω = 0 and at z = −1: on the negative axis a gain crossing, and the peaks' value there.
+    const auto real_point = [&](T w) {
+        const auto c = loops_at(w);
+        for (size_t i = 0; c && i < N; ++i) {
+            const Cplx L = (*c)[i];
             if (L.real() < T{0}) {
-                gain_crossing(scans[i], Cplx{L.real(), T{0}}, T{0});
+                gain_crossing(scans[i], Cplx{L.real(), T{0}}, w);
             }
-            if (const auto st = sensitivities(L)) {
-                scans[i].sensitivity = Peak<T>{st->first, T{0}};
-                scans[i].disk = Peak<T>{st->second, T{0}};
-            }
+            peak_point(scans[i], sensitivities(L), w);
         }
-    }
+    };
+    real_point(T{0});
 
     constexpr T ratio = static_cast<T>(damp::pow(10.0, kMarginGridDecades / static_cast<double>(kMarginGridPoints - 1)));
     const T     w_lo = w_hi * static_cast<T>(damp::pow(10.0, -static_cast<double>(kMarginGridDecades)));
+    const bool  sampled = loop.Ts != T{0};
+    const T     w_end = sampled ? w_hi * (T{1} - damp::sqrt(eps<T>())) : w_hi;
     T           w_k = w_lo;
     for (size_t k = 0; k < kMarginGridPoints; ++k, w_k *= ratio) {
-        const T    w = (k + 1 == kMarginGridPoints) ? w_hi : w_k;
+        const T    w = (k + 1 == kMarginGridPoints) ? w_end : w_k;
         const auto c = loops_at(w);
         if (!c) {
             continue; // a pole on the contour: no point here
@@ -576,6 +664,9 @@ template<size_t N, typename T, typename Loop>
             };
             scan_point(scans[i], at, w, (*c)[i]);
         }
+    }
+    if (sampled) {
+        real_point(w_hi);
     }
 
     LoopMarginsResult<N, T> out{};
@@ -633,31 +724,44 @@ inline constexpr size_t kDeadPeriods = 1048576;      ///< Longest dead time, in 
  * outside the circle, so the closed loop is stable where f does not wind. The determinants cancel
  * the poles of 1 + L: neither those outside the circle, an unstable plant's, nor those on it, a
  * law's integrator or resonance, turn f, and none is counted. The solves of L give them. A mode
- * that L does not show is still among the λᵢ. The radius,
+ * that L does not show is still among the λᵢ. A Smith predictor's determinant is its primary's times
+ * (1 − a/z)(1 − C E), its models' pole and the loop the primary closes on them, its delay among that
+ * loop's poles, so f counts every pole of the whole loop, the predictor's own included, though none
+ * of the delay is a state. The second model repeats the pole a, which has to be inside. The radius,
  * @f$ r = 1 + 64\varepsilon @f$, puts a law's integrator inside the contour, so no indentation is
  * needed, and holds a closed-loop pole within 64ε of the unit circle as stable. The winding is
  * twice the phase f gains from θ = 0 to π, f real at both ends. The steps are log-spaced in θ,
- * 32 a decade from r − 1 to π; where |L| > 1/2 at either end of a step the delay's z^{−d} turns
- * 1 + L by d·Δθ, and the step is cut so that it turns at most π/8, and a step over which f turns
+ * 32 a decade from r − 1 to π; where |L| > 1/2, or a predictor's |C E|, at either end of a step the
+ * delay's z^{−d} turns f by d·Δθ, and the step is cut so that it turns at most π/8, and a step over which f turns
  * more than a quarter turn is halved until it does not: past a pole at a distance δ from the
  * circle the steps shrink to about δ, so which side of the circle it is on is read, not guessed.
  *
  * @see "Feedback Systems" (Åström & Murray, 2008), §9.2 (the Nyquist criterion and the argument principle)
  */
-template<size_t NX, size_t NU, size_t NZ, size_t NC, typename T>
-[[nodiscard]] constexpr damp::optional<bool> closes_stable(const InputLoop<NX, NU, NZ, NC, T>& loop) {
+template<size_t NX, size_t NU, size_t NZ, size_t NC, typename T, typename Own>
+[[nodiscard]] constexpr damp::optional<bool> closes_stable(const InputLoop<NX, NU, NZ, NC, T, Own>& loop) {
     using Cplx = damp::complex<T>;
     struct Point {
         Cplx f{};          ///< f at a point of the contour, to a positive factor
-        bool large{false}; ///< |L| > 1/2 there
+        bool large{false}; ///< |L| > 1/2 there, or a predictor's own loop is
     };
     constexpr T pi = damp::numbers::pi_v<T>;
     constexpr T beyond = T{64} * eps<T>();
     constexpr T r = T{1} + beyond;
-    const T     fade = damp::exp(-static_cast<T>(loop.whole) * beyond); // r^{−whole}
-    const auto  point_at = [&](T theta) -> damp::optional<Point> {
-        Cplx       open{T{1}, T{0}};
-        const auto L = loop.at_polar(r, fade, theta, &open);
+    const auto  faded = [](size_t periods) { return damp::exp(-static_cast<T>(periods) * beyond); }; // r^{−periods}
+    const T     fade = faded(loop.whole);
+    T           own_fade{1};
+    size_t      longest = loop.whole;
+    if constexpr (InputLoop<NX, NU, NZ, NC, T, Own>::kPredicts) {
+        if (!(damp::abs(loop.own.a) < T{1})) {
+            return false; // the delay-free model's pole, which the loop drives and does not hold
+        }
+        own_fade = faded(loop.own.whole);
+        longest = damp::max(longest, loop.own.whole);
+    }
+    const auto point_at = [&](T theta) -> damp::optional<Point> {
+        OpenLoop<T> open{};
+        const auto  L = loop.at_polar(r, fade, own_fade, theta, &open);
         if (!L) {
             return damp::nullopt;
         }
@@ -666,14 +770,14 @@ template<size_t NX, size_t NU, size_t NZ, size_t NC, typename T>
         if (!damp::finite_positive(size)) {
             return damp::nullopt;
         }
-        return Point{.f = (back / size) * open, .large = damp::abs((*L)(0, 0)) > T{0.5}};
+        return Point{.f = (back / size) * open.det, .large = damp::abs((*L)(0, 0)) > T{0.5} || open.inner > T{0.5}};
     };
     auto prev = point_at(T{0});
     if (!prev) {
         return damp::nullopt;
     }
     constexpr T grid = static_cast<T>(damp::pow(10.0, 1.0 / 32.0) - 1.0); // of θ: 32 steps a decade
-    const T     late = loop.whole > 0 ? (pi / T{8}) / static_cast<T>(loop.whole) : pi;
+    const T     late = longest > 0 ? (pi / T{8}) / static_cast<T>(longest) : pi;
     T           theta{0};
     T           step = beyond;
     T           turned{0};
@@ -744,23 +848,59 @@ template<typename R, size_t NZ, size_t NX, size_t NU, size_t NY, typename T>
     return out;
 }
 
+/** @brief A law as its loop's response takes it (loop_law): a block of states from [r; z] to u, and what it adds to its reading (InputLoop's Own). */
+template<typename Block, typename Own>
+struct LoopLaw {
+    Block                     block{}; ///< The result's to_state_space(), or a predictor's primary's
+    [[no_unique_address]] Own own{};   ///< NoPredictor, or a predictor's PredictedReading
+};
+
+/** @brief The law of the design @p res for its loop's response: its block, or a Smith predictor's primary and its models in closed form, whatever its delay. */
+template<typename R>
+[[nodiscard]] constexpr auto loop_law(const R& res) {
+    if constexpr (predictor_result<R>) {
+        using T = damp::remove_cvref_t<decltype(res.a)>;
+        LoopLaw<damp::remove_cvref_t<decltype(res.pid.to_state_space())>, PredictedReading<T>> out{
+            .block = res.pid.to_state_space(),
+            .own = {.a = res.a, .b = res.b, .b_fresh = res.b_fresh, .b_stale = res.b_stale, .whole = res.delay_samples},
+        };
+        out.block.Ts = res.Ts;
+        return out;
+    } else {
+        return LoopLaw<damp::remove_cvref_t<decltype(res.to_state_space())>, NoPredictor>{.block = res.to_state_space()};
+    }
+}
+
+/** @brief The block of the law of @p res with every state it has, which a certificate by eigenvalues closes: @p law's own. */
+template<typename R, typename Block>
+[[nodiscard]] constexpr const Block& all_states(const R& /*res*/, const LoopLaw<Block, NoPredictor>& law) {
+    return law.block;
+}
+
+/** @brief A Smith predictor's block with every state it has, its models and its delay among them. */
+template<typename R, typename Block, typename T>
+[[nodiscard]] constexpr auto all_states(const R& res, const LoopLaw<Block, PredictedReading<T>>& /*law*/) {
+    return res.to_state_space();
+}
+
 /** @brief What margins_of_loop knows of its plant by its form. */
 enum class LoopPlant : uint8_t {
     any, ///< Nothing: it may feed the command through, or have modes its reading does not show
-    lag, ///< An FOPDT's sampled lag: no feedthrough, and no mode at rest that its reading does not show
+    lag, ///< An FOPDT's sampled lag, a filter after it on a predictor's: no feedthrough, and no mode at rest that its reading does not show
 };
 
 /**
- * @brief The margins of the law @p law (a result's to_state_space(), its first NR inputs its
- *        references) on the plant @p sys at the law's period, broken at the plant's inputs
+ * @brief The margins of the design @p res, its law @p law (loop_law, its first NR inputs its
+ *        references), on the plant @p sys at the law's period, broken at the plant's inputs
  *
  * The law reads the plant's state where @p R reads its model's state (InnerLaw::reads_state), else
  * every output. Refused with not_stabilizable where the closed loop does not hold what the law
  * reads (holds_what_it_reads), and with invalid_parameter where a continuous loop reads an output
  * with a feedthrough, which forms an algebraic loop.
  */
-template<typename R, LoopPlant Plant = LoopPlant::any, size_t NX, size_t NU, size_t NY, size_t NC, size_t NB, typename T>
-[[nodiscard]] constexpr LoopMarginsResult<NU, T> margins_of_loop(const StateSpace<NX, NU, NY, T>& sys, const StateSpace<NC, NB, NU, T>& law, size_t whole = 0) {
+template<LoopPlant Plant = LoopPlant::any, typename R, size_t NX, size_t NU, size_t NY, size_t NC, size_t NB, typename T, typename Own>
+[[nodiscard]] constexpr LoopMarginsResult<NU, T>
+margins_of_loop(const StateSpace<NX, NU, NY, T>& sys, const R& res, const LoopLaw<StateSpace<NC, NB, NU, T>, Own>& loop_block, size_t whole = 0) {
     using Out = LoopMarginsResult<NU, T>;
     using Cplx = damp::complex<T>;
     constexpr size_t NR = InnerLaw<R>::references;
@@ -768,9 +908,10 @@ template<typename R, LoopPlant Plant = LoopPlant::any, size_t NX, size_t NU, siz
     const auto       readings = loop_readings<R, NZ>(sys);
     const auto&      S = readings.S;
     const auto&      F = readings.F;
+    const auto&      law = loop_block.block;
     const bool       continuous = law.Ts == T{0};
 
-    const InputLoop<NX, NU, NZ, NC, T> loop{
+    const InputLoop<NX, NU, NZ, NC, T, Own> loop{
         .A = sys.A,
         .B = damp::as<Cplx>(sys.B),
         .S = damp::as<Cplx>(S),
@@ -781,12 +922,15 @@ template<typename R, LoopPlant Plant = LoopPlant::any, size_t NX, size_t NU, siz
         .DK = damp::as<Cplx>(Matrix<NU, NZ, T>(mat::block<NU, NZ>(law.D, 0, NR))),
         .Ts = law.Ts,
         .whole = whole,
+        .own = loop_block.own,
     };
 
     //! Nominal stability: the closed loop, the last command a state where a reading feeds it through;
-    //! with whole periods of delay outside the plant's states, the encirclements of −1.
-    bool stable = false;
-    if (whole > 0) {
+    //! with whole periods of delay outside the plant's states, or a predictor's on an FOPDT, the
+    //! encirclements of −1.
+    constexpr bool kCounted = Plant == LoopPlant::lag && predictor_result<R>;
+    bool           stable = false;
+    if (kCounted || whole > 0) {
         if constexpr (NU == 1) {
             const auto closes = closes_stable(loop);
             if (!closes) {
@@ -809,7 +953,7 @@ template<typename R, LoopPlant Plant = LoopPlant::any, size_t NX, size_t NU, siz
         stable = holds_what_it_reads<HiddenModes::at_rest, NR>(sys.A, sys.B, S, law);
     } else { // a SISO law's own certificate (held_command_certificate), so its design and its margins share one
         const auto held = held_command_model(StateSpace<NX, NU, NZ, T>{.A = sys.A, .B = sys.B, .C = S, .D = F, .Ts = law.Ts});
-        stable = holds_what_it_reads<HiddenModes::at_rest, NR>(held.A, held.B, held.C, law);
+        stable = holds_what_it_reads<HiddenModes::at_rest, NR>(held.A, held.B, held.C, all_states(res, loop_block));
     }
     if (!stable) {
         return refused<Out>(DesignStatus::not_stabilizable);
@@ -844,19 +988,20 @@ template<typename R, size_t NX, size_t NU, size_t NY, typename T, size_t NW, siz
     if (!res.success) {
         return refused<Out>(res.status);
     }
-    const auto law = res.to_state_space();
-    if (law.Ts == T{0}) {
+    const auto law = loop_law(res);
+    const T    Ts = law.block.Ts;
+    if (Ts == T{0}) {
         constexpr bool kSampled = option_count<kind::InputDelay, Opts...> + option_count<kind::OutputDelay, Opts...> + option_count<kind::MeasurementFilter, Opts...> > 0;
         if (kSampled || sys.Ts != T{0}) {
             return refused<Out>(DesignStatus::invalid_sample_time);
         }
-        return margins_of_loop<R>(StateSpace<NX, NU, NY, T>{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts}, law);
+        return margins_of_loop(StateSpace<NX, NU, NY, T>{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts}, res, law);
     }
-    const auto sampled = plant_at_inner_period(sys, law.Ts, opts...);
+    const auto sampled = plant_at_inner_period(sys, Ts, opts...);
     if (sampled.status != DesignStatus::ok) {
         return refused<Out>(sampled.status);
     }
-    return margins_of_loop<R>(sampled.law, law);
+    return margins_of_loop(sampled.law, res, law);
 }
 
 /** @brief The result a design with the options @p Opts returns for its result @p R on a plant of @p NU inputs: WithMargins with a Require among them, else R. */
@@ -961,8 +1106,8 @@ template<typename R, typename T, typename Filter = NoFilter>
     if (!res.success) {
         return refused<Out>(res.status);
     }
-    const auto law = res.to_state_space();
-    const T    Ts = law.Ts;
+    const auto law = loop_law(res);
+    const T    Ts = law.block.Ts;
     if (!damp::finite_positive(Ts) || !damp::finite_non_negative(dead) || !damp::finite_positive(model.tau) || !damp::isfinite(model.K)) {
         return refused<Out>(DesignStatus::invalid_parameter);
     }
@@ -976,13 +1121,13 @@ template<typename R, typename T, typename Filter = NoFilter>
     }
     const T fraction = damp::min(damp::max(dead - (whole * Ts), T{0}), Ts);
     if constexpr (damp::is_same_v<Filter, NoFilter>) {
-        return margins_of_loop<R, LoopPlant::lag>(sampled_lag(model, Ts, fraction), law, static_cast<size_t>(whole));
+        return margins_of_loop<LoopPlant::lag>(sampled_lag(model, Ts, fraction), res, law, static_cast<size_t>(whole));
     } else {
         const auto sampled = filtered_model<Feedthrough::none>(fopdt_lag(model), Ts, Domain::sampled, InputDelay<1, T>{fraction}, filter);
         if (sampled.status != DesignStatus::ok) {
             return refused<Out>(sampled.status);
         }
-        return margins_of_loop<R>(sampled.law, law, static_cast<size_t>(whole));
+        return margins_of_loop<predictor_result<R> ? LoopPlant::lag : LoopPlant::any>(sampled.law, res, law, static_cast<size_t>(whole));
     }
 }
 
@@ -1091,7 +1236,11 @@ consteval bool check_fopdt_margins() {
  * @f$ S = (I + L)^{-1} @f$. Between two frequencies, a gain crossover (|L| crossing 1), a crossing
  * of the negative real axis, and the bandwidth (|S| rising past 1/√2) are found by bisection on
  * log ω, at most 48 steps each, and the peaks of |S| and |S − 1/2| are refined by golden-section
- * search about their grid points. Each margin is the smallest over the crossings: the gain margins
+ * search about their grid points. At z = −1, π/Ts on a sampled loop, L is real as at ω = 0, and a
+ * negative one is a crossing too: the gain that takes a closed-loop pole out at −1. The delay states
+ * of a Smith predictor are none of A_K's: its law is @f$ K = C/(1 - C E) @f$, C its primary's
+ * response and E its models', the delay's whole periods a factor @f$ z^{-d} @f$ of E, so a long
+ * delay costs no more. Each margin is the smallest over the crossings: the gain margins
  * the factors that bring a real-axis crossing to −1, the phase margin 180° − |∠L| at a crossover
  * (the closed loop is stable, so the smallest change of phase, lag or lead, that puts L on −1), and
  * the delay margin the lag that does, 180° + ∠L, over its crossover. The disk margin is the balanced
@@ -1164,7 +1313,8 @@ template<PlantModel P, typename R, typename... Opts>
  * a step, and halved where the count turns more than a quarter turn. The phases of the plant's and
  * the law's determinants, which the loop's own solves give, are counted with 1 + L, so their poles
  * cancel, a law's integrator or resonance on the unit circle too, and the closed loop is stable
- * where the count is 0. The walk evaluates the loop at most 32768 times, and a dead
+ * where the count is 0. A Smith predictor's determinant has the loop its primary closes on its own
+ * models, so a pole that only the predictor holds is counted too. The walk evaluates the loop at most 32768 times, and a dead
  * time of more than 2²⁰ periods is refused.
  *
  * @param model The FOPDT the law closes on, a step test's fit: its K, its L, and its τ.

@@ -399,8 +399,8 @@ constexpr SmithPredictorResult<T, N, part_if(option_count<kind::OperatingPoint, 
  *   the models run on the command less `u_op`: `step(r, y)`, the limits, `model_output()`, and
  *   `operating_point()` are absolute, and at rest at the point the command is `u_op`.
  * - `Require`: the predictor's own, never its primary's: on the loop it runs, the model K/(τs + 1)
- *   sampled at `Ts` behind the delay's N states and read through the `MeasurementFilter`, closed with
- *   the primary and both models. It can
+ *   sampled at `Ts` behind the delay, exact, and read through the `MeasurementFilter`, closed with
+ *   the primary and both models, as `design::loop_margins` on an `FOPDT` measures it. It can
  *   hold less than the primary's loop on the delay-free model, as the predictor takes the delay out
  *   of the feedback only where its model's matches the plant's.
  *
@@ -466,7 +466,8 @@ constexpr detail::required_t<SmithPredictorResult<T, N, detail::part_if(detail::
     if constexpr (detail::asks_no_margins<Opts...>) {
         return res;
     } else {
-        return detail::required(detail::fopdt_lag(model), res, delay, opts...); // the loop the predictor runs, its delay in N states and its filter's
+        const T dead = detail::channel_seconds<T>(delay.seconds, 0); // the plant's own, without the filter's
+        return detail::required_by<1, T>(res, [&] { return detail::margins_on_fopdt(model, dead, res, detail::filter_of(opts...)); }, opts...);
     }
 }
 

@@ -464,7 +464,7 @@ TEST_SUITE("Measurement filter") {
                 CHECK(aware.Ms < bare.Ms + static_cast<T>(0.01));
                 CHECK(unaware.phase_margin < aware.phase_margin);
                 CHECK(unaware.Ms > aware.Ms);
-                CHECK(smith<T>(rule, lpf, design::Require{.phase_margin = 40}).margins.phase_margin == aware.phase_margin);
+                CHECK(smith<T>(rule, lpf, design::Require{.phase_margin = 40}).margins.phase_margin == doctest::Approx(aware.phase_margin).epsilon(damp::is_same_v<T, float> ? 1e-4 : 1e-9));
             }
         }
         // A FIR's delay is exact: the predictor on a plant that much later.

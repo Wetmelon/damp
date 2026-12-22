@@ -21,6 +21,7 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "loop_poles.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::loop_poles_miss;
@@ -161,8 +162,8 @@ TEST_SUITE("Every design works on the plant held over Ts") {
             const auto                   placed_alike = [](const auto& alone, const auto& fitted) {
                 REQUIRE(fitted.success);
                 for (size_t i = 0; i < alone.gains.size(); ++i) {
-                    CHECK(alone.gains[i].z == fitted.gains[i].z);
-                    CHECK(alone.gains[i].p == fitted.gains[i].p);
+                    CHECK(test::within_ulps(alone.gains[i].z, fitted.gains[i].z, 8)); // two inlined copies of one formula
+                    CHECK(test::within_ulps(alone.gains[i].p, fitted.gains[i].p, 8));
                 }
             };
             placed_alike(lead, design::lead(plant, Ts, design::LeadSpec<T>{.phase_max = phase_max, .wc = wc}));
