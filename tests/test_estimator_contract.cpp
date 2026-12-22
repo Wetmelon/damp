@@ -52,6 +52,16 @@
  * for bit against a fresh copy, asserts that the filter has no copy in another scalar (6), and
  * checks that a P0 that is not a covariance leaves it not valid(), after reset() too, until a
  * reset(x0, P0) with one that is.
+ *
+ * The SerialArmPoseFilter is built from its design and the joints' start, on one store with its
+ * parts deduced. Its table meets a LinkAttitude or none and ImuMounts or none, each on an arm of
+ * revolute joints and on one with a prismatic joint. Each case checks 1, 2, 3, and 6 on the joints,
+ * P, the rates, and the attitude filter's state, 7 on a gyro, a dt, a joint's reading, and a
+ * position, and that joints that are not finite leave it not valid(), after reset() too, until a
+ * reset with ones that are. 9 is checked with the other families'. Three do not apply: it takes no
+ * operating point (4), since its joints' rates come from the gyros and not from a model's
+ * linearization, no set_gains(res) (5), since it computes its gains on the tick, and it has one
+ * store (8).
  */
 
 #include <cstddef>
@@ -70,10 +80,14 @@
 #include "damp/estimation/kalman_filter.hpp"
 #include "damp/estimation/mhe.hpp"
 #include "damp/estimation/observer.hpp"
+#include "damp/estimation/sensor_fusion.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/estimation/ukf.hpp"
+#include "damp/kinematics/serial_arm.hpp"
+#include "damp/kinematics/serial_arm_pose.hpp"
 #include "damp/law.hpp"
 #include "damp/math/complex.hpp"
+#include "damp/math/geometry.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
@@ -1013,6 +1027,201 @@ void check_model_contract() {
     check_model_case<C, double>();
 }
 
+// ---------------------------------------------------------------------------------------------
+// The arm's pose filter: built from its design and the joints' start, on one store
+// ---------------------------------------------------------------------------------------------
+
+/** @brief The options of an arm-pose design: each axis on or off. */
+struct ArmAxes {
+    bool attitude = false; ///< A LinkAttitude on the frame after the first joint
+    bool mounts = false;   ///< ImuMounts, each IMU turned from its link's frame
+};
+
+// Every combination of the two, each run on both arms: the second joint's type is no part of the filter's.
+constexpr ArmAxes kArmAxes[] = {
+    {false, false},
+    {true, false},
+    {false, true},
+    {true, true},
+};
+
+/** @brief Whether every option of @p a is among @p b's. */
+constexpr bool within(const ArmAxes& a, const ArmAxes& b) {
+    return (!a.attitude || b.attitude) && (!a.mounts || b.mounts);
+}
+
+/** @brief A swing and a boom, or with @p telescope a swing and a stroke along its axis. */
+constexpr kinematics::DhChain<2, double> arm_chain(bool telescope) {
+    kinematics::DhChain<2, double> chain{};
+    chain.joints[0] = {.a = 0.5, .alpha = 1.25, .d = 1.0, .lower = -3.0, .upper = 3.0};
+    chain.joints[1] = {.a = 2.0, .alpha = 0.0, .d = 0.0, .lower = -1.5, .upper = 1.5};
+    if (telescope) {
+        chain.joints[1].type = kinematics::JointType::prismatic;
+    }
+    return chain;
+}
+
+/** @brief The arm-pose filter of a design with the options of its case. */
+struct ArmPose {
+    template<ArmAxes A>
+    struct Case {
+        static constexpr ArmAxes axes = A;
+
+        static constexpr auto design(bool telescope) {
+            const auto                 chain = arm_chain(telescope);
+            const design::ArmPoseNoise noise{.angle_walk = 0.05, .length_walk = 0.02, .initial_angle_std = 0.2, .initial_length_std = 0.1, .angle_std = 0.01, .length_std = 0.005, .position_std = 0.03};
+            const design::LinkAttitude link{.frame = 1, .noise = design::AttitudeNoise{.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3}};
+            const design::ImuMounts    mounts{Quaternion<double>{}, *Quaternion<double>::from_axis_angle({0.0, 0.0, 1.0}, 0.5), *Quaternion<double>::from_axis_angle({1.0, 0.0, 0.0}, -0.25)};
+            if constexpr (A.attitude && A.mounts) {
+                return design::serial_arm_pose(chain, noise, link, mounts);
+            } else if constexpr (A.attitude) {
+                return design::serial_arm_pose(chain, noise, link);
+            } else if constexpr (A.mounts) {
+                return design::serial_arm_pose(chain, noise, mounts);
+            } else {
+                return design::serial_arm_pose(chain, noise);
+            }
+        }
+
+        template<typename T>
+        using Filter = decltype(kinematics::SerialArmPoseFilter{damp::as<T>(design(false))});
+        static constexpr size_t sizes[] = {sizeof(Filter<float>), sizeof(Filter<double>)};
+        static_assert(!MovesPoint<Filter<float>> && !Redesigns<Filter<float>, decltype(design(false))>);       // 4, 5
+        static_assert(CopiesOnto<Filter<double>, Filter<float>> && CopiesOnto<Filter<float>, Filter<double>>); // 6
+
+        /** @brief reset(q0, P0), and with an attitude its covariance too. */
+        template<typename T>
+        static void restart(Filter<T>& e, const damp::array<T, 2>& q0, const Matrix<2, 2, T>& P0) {
+            if constexpr (A.attitude) {
+                e.reset(q0, P0, Matrix<6, 6, T>::identity());
+            } else {
+                e.reset(q0, P0);
+            }
+        }
+    };
+};
+
+/** @brief The IMUs' samples of tick @p k, each handed over. */
+template<typename T>
+damp::array<ImuSample<T>, 3> arm_imus(int k) {
+    damp::array<ImuSample<T>, 3> imus{};
+    for (size_t i = 0; i < 3; ++i) {
+        for (size_t a = 0; a < 3; ++a) {
+            imus[i].gyro[a] = handed_over(static_cast<T>((0.02 * static_cast<double>(k % 5)) - (0.03 * static_cast<double>(i + a))));
+        }
+        imus[i].accel = Vec3<T>{handed_over(static_cast<T>(0.3)), handed_over(static_cast<T>(-0.2)), handed_over(static_cast<T>(9.8))};
+    }
+    return imus;
+}
+
+/** @brief @p n ticks of an arm filter: the IMUs, a reading of each joint, and the tool's position. */
+template<typename T, typename E>
+void ticks_arm(E& e, int n = 30) {
+    for (int k = 0; k < n; ++k) {
+        e.predict(arm_imus<T>(k), handed_over(static_cast<T>(kTs)));
+        CHECK(e.last_status() == UpdateStatus::ok);
+        e.update_joint(static_cast<size_t>(k % 2), handed_over(static_cast<T>(0.3)));
+        CHECK(e.last_status() == UpdateStatus::ok);
+        e.update_position(2, Vec3<T>{handed_over(T{1}), handed_over(T{0.5}), handed_over(T{1.5})});
+        CHECK(e.last_status() == UpdateStatus::ok);
+    }
+}
+
+/** @brief Whether @p a and @p b hold the same estimate to @p ulps, 0 for bit for bit: the joints, their rates, P, and the attitude filter's state. */
+template<typename C, typename E, typename T = damp::remove_cvref_t<decltype(damp::declval<const E&>().state()[0])>>
+bool same_arm(const E& a, const E& b, damp::type_identity_t<T> ulps) {
+    bool same = a.valid() == b.valid() && within_ulps(a.covariance(), b.covariance(), ulps, T{1});
+    for (size_t j = 0; j < 2; ++j) {
+        same = same && within_ulps(a.state()[j], b.state()[j], ulps, T{1}) && within_ulps(a.joint_rates()[j], b.joint_rates()[j], ulps, T{1});
+    }
+    if constexpr (C::axes.attitude) {
+        same = same && within_ulps(a.attitude().covariance(), b.attitude().covariance(), ulps, T{1}) && within_ulps(a.attitude().gyro_bias(), b.attitude().gyro_bias(), ulps, T{1});
+        for (size_t i = 0; i < 4; ++i) {
+            same = same && within_ulps(a.attitude().orientation()(i, 0), b.attitude().orientation()(i, 0), ulps, T{1});
+        }
+    }
+    return same;
+}
+
+/** @brief 1, 2, 3, 6, and 7 on an arm's filter, and a start that is not finite, in @p T; @p U is the other scalar. */
+template<typename C, typename T, typename U>
+void check_arm_case(bool telescope) {
+    using Filter = typename C::template Filter<T>;
+    const auto              res = C::design(telescope);
+    const damp::array<T, 2> q0{T{0.25}, T{-0.5}};
+    Filter                  e{res, q0};
+    const Filter            fresh = e;
+    // 1. Fresh: the joints it was built with, and the design's P0.
+    CHECK(e.valid());
+    CHECK(e.last_status() == UpdateStatus::ok);
+    CHECK(e.state() == q0);
+    CHECK(e.covariance() == diag(damp::as<T>(res.P0)));
+    if constexpr (C::axes.attitude) {
+        CHECK(e.attitude().covariance() == damp::as<T>(res.attitude.filter.P0));
+    }
+    // 2. reset() after ticks: what a fresh filter gives.
+    ticks_arm<T>(e);
+    CHECK_FALSE(same_arm<C>(e, fresh, T{4}));
+    e.reset();
+    CHECK(same_arm<C>(e, fresh, T{0}));
+    CHECK(e.last_status() == UpdateStatus::ok);
+    // 3. A reset elsewhere, then reset(): the design's start, not the last one's.
+    const Matrix<2, 2, T> P1 = Matrix<2, 2, T>::identity();
+    C::template restart<T>(e, {T{0.5}, T{0.75}}, P1);
+    CHECK(e.state() == damp::array<T, 2>{T{0.5}, T{0.75}});
+    CHECK(e.covariance() == P1);
+    ticks_arm<T>(e, 5);
+    e.reset();
+    CHECK(same_arm<C>(e, fresh, T{0}));
+    // 6. A copy in the other scalar carries the estimate and the start.
+    ticks_arm<T>(e, 5);
+    typename C::template Filter<U>       copy{e};
+    const typename C::template Filter<U> built{res, damp::array<U, 2>{U{0.25}, U{-0.5}}};
+    using Lower = damp::conditional_t<(sizeof(U) < sizeof(T)), U, T>;
+    CHECK(copy.valid());
+    CHECK(same_arm<C>(damp::as<Lower>(copy), damp::as<Lower>(e), Lower{4}));
+    copy.reset();
+    CHECK(same_arm<C>(damp::as<Lower>(copy), damp::as<Lower>(built), Lower{4}));
+    // 7. A NaN gyro, dt, joint reading, or position is refused: the estimate, P, and valid() kept.
+    const Filter before = e;
+    const T      nan = runtime_nan<T>();
+    const auto   refused = [&](auto feed) {
+        feed();
+        CHECK(e.last_status() == UpdateStatus::refused);
+        CHECK(same_arm<C>(e, before, T{0}));
+        e = before;
+    };
+    for (size_t i = 0; i < 3; ++i) {
+        auto imus = arm_imus<T>(0);
+        imus[i].gyro[i] = nan;
+        refused([&] { e.predict(imus, static_cast<T>(kTs)); });
+    }
+    refused([&] { e.predict(arm_imus<T>(0), nan); });
+    refused([&] { e.update_joint(0, nan); });
+    refused([&] { e.update_joint(1, nan); });
+    refused([&] { e.update_position(2, Vec3<T>{T{1}, T{0.5}, nan}); });
+    // Joints that are not finite: not valid(), nor after reset(); a reset with ones that are is.
+    for (const damp::array<T, 2>& bad : {damp::array<T, 2>{nan, T{0}}, damp::array<T, 2>{T{0}, nan}}) {
+        Filter unsure{res, bad};
+        CHECK_FALSE(unsure.valid());
+        unsure.reset();
+        CHECK_FALSE(unsure.valid());
+        C::template restart<T>(unsure, q0, P1);
+        CHECK(unsure.valid());
+        ticks_arm<T>(unsure, 5);
+    }
+}
+
+/** @brief An arm filter's case in float and double, on the arm of revolute joints and on the one with a stroke. */
+template<typename C>
+void check_arm_contract() {
+    for (const bool telescope : {false, true}) {
+        CAPTURE(telescope);
+        check_arm_case<C, float, double>(telescope);
+        check_arm_case<C, double, float>(telescope);
+    }
+}
+
 using KalmanObservers = cases_of<Observer<Spec::kalman>, kPairwise>;
 using PlacedObservers = cases_of<Observer<Spec::poles>, kCovering>;
 using GivenObservers = cases_of<Observer<Spec::gain>, kCovering>;
@@ -1025,6 +1234,7 @@ using LqgiFilters = cases_of<Loop<LawKind::lqgi>, kUnloaded>;
 using MpcFilters = cases_of<Loop<LawKind::mpc>, kCovering>;
 using ExtendedFilters = cases_of<FromModel<Nonlinear::extended>, kModelAxes>;
 using UnscentedFilters = cases_of<FromModel<Nonlinear::unscented>, kModelAxes>;
+using ArmPoseFilters = cases_of<ArmPose, kArmAxes>;
 
 } // namespace
 
@@ -1064,6 +1274,9 @@ TEST_CASE_TEMPLATE_APPLY(extended_filter, ExtendedFilters);
 TEST_CASE_TEMPLATE_DEFINE("The estimator contract: UnscentedKalmanFilter, on each model and reading", C, unscented_filter) { check_model_contract<C>(); }
 TEST_CASE_TEMPLATE_APPLY(unscented_filter, UnscentedFilters);
 
+TEST_CASE_TEMPLATE_DEFINE("The estimator contract: SerialArmPoseFilter, every combination of options, with and without a stroke", C, arm_pose_filter) { check_arm_contract<C>(); }
+TEST_CASE_TEMPLATE_APPLY(arm_pose_filter, ArmPoseFilters);
+
 TEST_CASE("The estimator contract: a store with an option left out is no larger than with it") {
     check_pays_for_use(static_cast<KalmanObservers*>(nullptr));
     check_pays_for_use(static_cast<PlacedObservers*>(nullptr));
@@ -1075,4 +1288,5 @@ TEST_CASE("The estimator contract: a store with an option left out is no larger 
     check_pays_for_use(static_cast<LqgFilters*>(nullptr));
     check_pays_for_use(static_cast<LqgiFilters*>(nullptr));
     check_pays_for_use(static_cast<MpcFilters*>(nullptr));
+    check_pays_for_use(static_cast<ArmPoseFilters*>(nullptr));
 }
