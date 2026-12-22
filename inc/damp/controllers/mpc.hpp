@@ -456,7 +456,7 @@ namespace design {
  * - `not_detectable`: the readings do not detect the disturbance model's augmented states, with a
  *   `KalmanNoise`.
  * - `not_placeable`: `ObserverPoles` whose placement fails, as it does when the readings do not
- *   detect a disturbance model's states.
+ *   detect a disturbance model's states, or that the gain misses by more than 5 % for rounding.
  * - `not_converged`: the terminal cost's DARE does not converge. The set of an `InvariantSet` does
  *   not fit its `NT_max` rows, is not closed within 32 iterations, or is empty. The target's
  *   least-squares solve does not converge. The eigenvalues of an `ObserverGain`'s error dynamics do

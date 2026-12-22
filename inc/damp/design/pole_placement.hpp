@@ -201,16 +201,76 @@ template<size_t NX, typename T>
 }
 
 /**
+ * @brief The share by which a placed loop may miss its request (meets_request): 5%
+ *
+ * Nearly every random placement in double is within 0.1% or past 10%. In float, and on a very stiff
+ * plant, the misses fill the range between.
+ */
+template<typename T>
+inline constexpr T kPlacedShare = static_cast<T>(0.05);
+
+/**
+ * @brief The loop with its poles at @p found responds as the one with them at @p asked, within kPlacedShare
+ *
+ * With @f$ \varphi @f$ the loop's characteristic polynomial and @f$ \varphi^\star @f$ the requested one,
+ * @f$ |\varphi/\varphi^\star - 1| @f$ on the stability boundary, at two frequencies of each requested pole:
+ * the imaginary part and the rate |p|. A pole apart from the others is then judged on its miss
+ * relative to its distance to the boundary, in continuous time or in discrete time alike: the poles are
+ * given about s = 0 or z = 1, so a pole near z = 1 is judged on z − 1. Poles that are repeated or close
+ * need no rule of their own: rounding spreads m of them by ε^{1/m} and leaves their polynomial, and so the
+ * loop's response, as it was. A factor s − p counts as at least a tenth of |p|: the damping of a pole below
+ * ζ = 0.1 is judged on the pole's size, as rounding moves it by a share of that.
+ *
+ * @param found  The loop's poles about s = 0 or z = 1, in the order of @p asked
+ * @param asked  The requested poles about s = 0 or z = 1
+ * @param domain Which of the two
+ */
+template<size_t NX, typename T>
+[[nodiscard]] constexpr bool meets_request(const damp::array<damp::complex<T>, NX>& found, const damp::array<damp::complex<T>, NX>& asked, TimeDomain domain) {
+    using Cplx = damp::complex<T>;
+    for (const Cplx& pole : asked) {
+        for (const T rate : {damp::abs(pole.imag()), damp::abs(pole)}) {
+            const T    chord = damp::min(rate, T{2}); // of the unit circle, from z = 1
+            const Cplx s = (domain == TimeDomain::discrete) ? Cplx{-chord * chord / T{2}, chord * damp::sqrt(T{1} - (chord * chord / T{4}))} : Cplx{T{0}, rate};
+            Cplx       loop{T{1}};
+            Cplx       request{T{1}};
+            for (size_t k = 0; k < NX; ++k) {
+                const T size = damp::max(damp::abs(s - asked[k]), damp::abs(asked[k]) / T{10});
+                if (size > T{0}) { // 0 for an integrator asked for, at its own frequency
+                    loop *= (s - found[k]) / size;
+                    request *= (s - asked[k]) / size;
+                }
+            }
+            const T miss = damp::abs(loop - request);
+            if (!damp::isfinite(miss) || miss > kPlacedShare<T>) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/**
  * @brief Certificate: eig(A − B·K) matches the requested poles
  *
- * Each requested pole claims the nearest unclaimed eigenvalue, which must lie within
- * 64·NX·ε^{1/(m+1)}·(‖A‖ + ‖B‖‖K‖), m the number of requested poles in its cluster (same_cluster,
- * itself included): a repeat, or poles too close for the eigensolver to tell apart from one. The
- * exponent leaves room for the ε^{1/m} spread of a Jordan chain of order m and for an
- * ill-conditioned eigenvector basis; a gain that misses the spectrum, an eigensolver that does
- * not converge, or a non-finite gain fails. That room can reach past the stability boundary, so an
- * eigenvalue claimed by a stable pole must also be stable, farther inside than the roundoff of
- * computing it (stability_band).
+ * Each requested pole claims the nearest unclaimed eigenvalue, and three tests hold it to the request:
+ *
+ * - The miss is one that rounding explains: within 64·NX·ε^{1/(m+1)}·(‖A‖ + ‖B‖‖K‖), m the number of
+ *   requested poles in its cluster (same_cluster, itself included): a repeat, or poles too close for the
+ *   eigensolver to tell apart from one. The exponent leaves room for the ε^{1/m} spread of a Jordan
+ *   chain of order m and for an ill-conditioned eigenvector basis.
+ * - An eigenvalue claimed by a stable pole is stable, farther inside than the roundoff of computing it
+ *   (stability_band), as that room can reach past the stability boundary.
+ * - The loop is the one asked for to a few percent (meets_request), as that room grows with ‖K‖: a mode
+ *   that B reaches only by rounding, or one far slower than the plant's fastest, could otherwise come
+ *   out anywhere (#639). Nor may ε‖B‖‖K‖, what the last digit of B·K moves the loop by, pass that share
+ *   of the fastest rate asked for: a gain that size meets a request by chance.
+ *
+ * The eigenvalues are those of A − B·K as it is formed. Its rounding is that of B·K, which can move the
+ * poles of a sound loop with a large gain, so where they miss they are computed once more, from
+ * Qᵀ(A − c·I)Q − R(K·Q) with B = QR and c the mean of A's diagonal: the gain is then in the first NU rows
+ * alone, which balancing scales down, and the poles of a fast-sampled loop keep their digits about z = 1.
+ * A gain that misses both ways, an eigensolver that does not converge, or a non-finite gain fails.
  *
  * @return the eigenvalues, which are the placed loop's poles, or damp::nullopt when they miss
  */
@@ -222,43 +282,64 @@ template<size_t NX, size_t NU, typename T>
     const damp::array<damp::complex<T>, NX>& poles,
     TimeDomain                               domain
 ) {
-    const Matrix<NX, NX, T> Acl = A - (B * K);
-    const auto              ev = mat::compute_eigenvalues(Acl);
-    if (!ev.success) {
-        return damp::nullopt;
-    }
-    const T size = A.norm() + (B.norm() * K.norm());
-    if (!damp::isfinite(size)) {
-        return damp::nullopt;
-    }
-    const T               band = stability_band(Acl, domain);
-    damp::array<bool, NX> claimed{};
+    using Placed = damp::array<damp::complex<T>, NX>;
+    const T moved = B.norm() * K.norm();
+    const T size = A.norm() + moved;
+    const T rest = (domain == TimeDomain::discrete) ? T{1} : T{0}; // z = 1 or s = 0
+    Placed  asked{};
+    T       rate{0};
     for (size_t i = 0; i < NX; ++i) {
-        size_t m = 0;
-        for (size_t j = 0; j < NX; ++j) {
-            if (same_cluster(poles[j], poles[i])) {
-                ++m;
-            }
-        }
-        const T tol = T{64} * static_cast<T>(NX) * size * damp::exp(damp::log(eps<T>()) / static_cast<T>(m + 1));
-        size_t  best = NX;
-        T       best_d = T{0};
-        for (size_t j = 0; j < NX; ++j) {
-            const T d = damp::abs(damp::complex<T>(ev.values[j]) - poles[i]);
-            if (!claimed[j] && (best == NX || d < best_d)) {
-                best = j;
-                best_d = d;
-            }
-        }
-        if (best == NX || !(best_d <= tol)) {
+        asked[i] = poles[i] - rest;
+        rate = damp::max(rate, damp::abs(asked[i]));
+    }
+    if (!damp::isfinite(size) || (rate > T{0} && eps<T>() * moved > kPlacedShare<T> * rate)) {
+        return damp::nullopt; // the last digit of B·K alone moves the loop by that much
+    }
+    const auto certified = [&](const Matrix<NX, NX, T>& loop, T center) -> damp::optional<Placed> { // loop = A − B·K − center·I, in some basis
+        const auto ev = mat::compute_eigenvalues(loop);
+        if (!ev.success) {
             return damp::nullopt;
         }
-        if (stability_margin(poles[i], domain) > T{0} && !(stability_margin(damp::complex<T>(ev.values[best]), domain) > band)) {
-            return damp::nullopt; // a stable pole asked, an unstable loop: within the tolerance and no use
+        const T               band = stability_band(loop, domain);
+        Placed                achieved{};
+        Placed                found{}; // about rest, in the order of the request
+        damp::array<bool, NX> claimed{};
+        for (size_t i = 0; i < NX; ++i) {
+            size_t m = 0;
+            size_t best = NX;
+            T      best_d = T{0};
+            for (size_t j = 0; j < NX; ++j) {
+                m += static_cast<size_t>(same_cluster(poles[j], poles[i]));
+                const auto at = ev.values[j] + (center - rest);
+                const T    d = damp::abs(at - asked[i]);
+                if (!claimed[j] && (best == NX || d < best_d)) {
+                    best = j;
+                    best_d = d;
+                    found[i] = at;
+                }
+            }
+            const T tol = T{64} * static_cast<T>(NX) * size * damp::exp(damp::log(eps<T>()) / static_cast<T>(m + 1));
+            if (best == NX || !(best_d <= tol)) {
+                return damp::nullopt;
+            }
+            achieved[best] = ev.values[best] + center;
+            if (stability_margin(poles[i], domain) > T{0} && !(stability_margin(achieved[best], domain) > band)) {
+                return damp::nullopt; // a stable pole asked, an unstable loop: within the tolerance and no use
+            }
+            claimed[best] = true;
         }
-        claimed[best] = true;
+        return meets_request(found, asked, domain) ? damp::optional<Placed>(achieved) : damp::nullopt;
+    };
+    if (const auto e = certified(Matrix<NX, NX, T>(A - (B * K)), T{0})) {
+        return e;
     }
-    return ev.values;
+    const auto        qr = mat::full_qr(B);
+    const T           center = A.trace() / static_cast<T>(NX);
+    Matrix<NX, NX, T> centered = A;
+    for (size_t i = 0; i < NX; ++i) {
+        centered(i, i) -= center;
+    }
+    return certified(Matrix<NX, NX, T>((qr.Q.transpose() * centered * qr.Q) - (qr.R * (K * qr.Q))), center);
 }
 
 /**
@@ -1967,7 +2048,7 @@ constexpr PlaceResult<NX, NU, T> given_gain_on(const Matrix<NX, NX, T>& A, const
  *
  * Status: invalid_parameter if a pole is non-finite; not_placeable if the spectrum cannot
  * be assigned (an uncontrollable mode, a pole without its conjugate) or the
- * achieved poles miss the request; singular if B is rank-deficient.
+ * achieved poles miss the request by more than 5% (matched_poles); singular if B is rank-deficient.
  *
  * @param sys   Plant; only A and B are used
  * @param poles Desired closed-loop eigenvalues, adjacent conjugate pairs

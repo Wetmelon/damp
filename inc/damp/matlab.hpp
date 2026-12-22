@@ -1063,6 +1063,8 @@ constexpr design::PlaceResult<NX, NU, T> acker(
  *
  * As in MATLAB®, a pole repeated more than rank(B) times is refused (not_placeable), with one input
  * any repeat: acker places that one, and design::state_feedback's Poles{…} a repeat of any length.
+ * Where MATLAB® warns that the poles are more than 10% off the request, this refuses past 5%, with the
+ * same status.
  *
  * @param A State matrix
  * @param B Input matrix
