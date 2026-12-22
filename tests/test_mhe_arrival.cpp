@@ -598,10 +598,10 @@ TEST_CASE("A delayed MHE deploys in float: the input's delay states cost the win
     CHECK(design::mhe<8>(kCart, kTs, kCartNoise, design::InputDelay<3>{0.25}).as<float>().success);
     CHECK(design::mhe<8>(kCart, kTs, kCartNoise, design::OutputDelay{0.05}).as<float>().success);
 
-    //! An InputDisturbance rides u through the input's delay states, whose shift the window weights by 1/δ: refused.
+    //! An InputDisturbance rides u through the input's delay states, which the window then estimates: it deploys too.
     const auto rides = design::mhe<8>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, design::InputDelay{kTs});
     REQUIRE(rides.success);
-    CHECK(rides.as<float>().status == design::DesignStatus::singular);
+    CHECK(rides.as<float>().success);
 }
 
 TEST_CASE("Law<kRes, T> of a constexpr design::mhe with a delay and a RecursiveArrival is its MHE") {
@@ -712,7 +712,7 @@ TEST_CASE("Each disturbance model is design::kalman's, through the same checks, 
 
 TEST_CASE("An offset-free MHE with delays and a measured disturbance is design::kalman's filter on the same model") {
     //! An InputDisturbance rides u through the input's delay states, so they hold u + d: the window
-    //! estimates them, with no noise of their own, and the design does not deploy in float.
+    //! estimates them, with no noise of their own, and the design deploys in float all the same.
     {
         const auto art = design::mhe<16>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, design::InputDelay<2>{0.15});
         REQUIRE(art.success);
@@ -721,7 +721,10 @@ TEST_CASE("An offset-free MHE with delays and a measured disturbance is design::
         MHE          est{art};
         KalmanFilter kf{design::kalman(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, design::InputDelay<2>{0.15})};
         CHECK(worst_gap(est, kf, ColVec<5>{0.1, 0.0, 0.0, 0.0, 0.4}, kSettle) < 10.0 * damp::sqrt(eps<double>())); // 8e-8: the delay states' shift weighted by 1/δ
-        CHECK(art.as<float>().status == design::DesignStatus::singular);
+        MHE          est_f{art.as<float>()};
+        KalmanFilter again{design::kalman(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, design::InputDelay<2>{0.15})};
+        CHECK(est_f.valid());
+        CHECK(worst_gap(est_f, again, ColVec<5>{0.1, 0.0, 0.0, 0.0, 0.4}, kSettle) < 1e-3);
     }
     //! A load on the plant itself, CustomDisturbance{.Bd = B}, leaves them held: the window the
     //! plant's and d's, and a float deployment.
@@ -805,7 +808,7 @@ TEST_CASE("A StateLimits lists the plant's states only, and MHELimits::disturban
     const auto from_design = design::mhe<10>(kCart, kTs, kCartLoadNoise, speed, design::InputDisturbance{.walk = 1e-2}, design::DisturbanceLimits{.upper = {0.2}});
     REQUIRE(from_design.success);
     CHECK(MHE{from_design}.limits().disturbance.upper(0) == 0.2);
-    CHECK(from_design.b_bound.upper(Art::NIB) == 0.2);
+    CHECK(from_design.b_bound.upper(Art::NIB) * from_design.scale_state(Art::NXW - 1) == 0.2); // in the unit the window holds d in
     CHECK(design::mhe<10>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, design::DisturbanceLimits{.lower = {0.5}, .upper = {0.2}}).status == design::DesignStatus::invalid_parameter);
 
     //! An end that is not finite, or a box upside down, is refused and changes nothing.

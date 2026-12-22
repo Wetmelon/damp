@@ -42,7 +42,7 @@
  * A larger one lets it go more readily.
  *
  * The QP is fixed-size and allocation-free. Its Hessian and constraint rows are constant, and only the
- * gradient changes with the data. The warm-started active-set solver solves it: at steady state the
+ * gradient and the bounds change with the data. The warm-started active-set solver solves it: at steady state the
  * active set barely changes between ticks, so a solve takes a few iterations. The QP carries rows for
  * the listed states, and for d̂ with a disturbance model (skipped until a limit bounds it). With neither
  * it has none, and the solve is the unconstrained minimum. The arrival mean is the a-priori prediction of
@@ -218,7 +218,7 @@ namespace design {
  * - `not_detectable`: the readings do not detect the disturbance model's d: the rank of
  *   `[A − I, B_d; C, C_d]` is below NX + ND.
  * - `singular`: P∞ or the window Hessian is not positive definite; on `.as<U>()`, a window factor that
- *   keeps less than half of U's digits on some pivot, and `Law<kRes, U>` then does not compile.
+ *   does not hold in U, as where the noise leaves two states known to be equal, and `Law<kRes, U>` then does not compile.
  * - `not_converged`: the DARE of the arrival filter does not converge. That filter is the one
  *   `design::kalman` designs, and its other refusals come through as they are.
  * - `not_at_rest`: the plant is a linearization whose point is not an equilibrium of its model
@@ -242,11 +242,15 @@ namespace design {
  * unconstrained estimator agrees with that Kalman filter.
  *
  * The noise enters through the plant's G and H, as in `design::kalman`. The window's weights are the
- * inverses of @f$G Q G^\top + \delta_q I@f$ and @f$H R H^\top + \delta_r I@f$, each
- * @f$\delta = \sqrt{\varepsilon_{\mathrm{mach}}}\,\max_i W_{ii}@f$ of its own matrix W, with
+ * inverses of @f$G Q G^\top@f$ and @f$H R H^\top@f$, each with a small variance added to its diagonal,
+ * about @f$\sqrt{\varepsilon_{\mathrm{mach}}}@f$ of the state's or the reading's own, with
  * @f$\varepsilon_{\mathrm{mach}}@f$ the machine epsilon. The matrix @f$G Q G^\top@f$ is singular
  * whenever the noise drives fewer channels than states: a G with fewer columns than rows, or the delay
- * states of a model with its delay built in, which get no noise. The δ keeps the window solvable.
+ * states of a model with its delay built in, which get no noise. What is added keeps the window solvable.
+ *
+ * The window holds each state in a unit near its standard deviation in P∞ (`MHEResult::scale_state`), so
+ * the estimate does not depend on the units of the plant's states, in float either. The QP's unknowns are
+ * the moves of the window states from those the model reaches from the prior with no process noise.
  *
  * The arrival mean is the a-priori prediction of the window's start. Each tick advances it by one
  * Kalman step over the sample leaving the window,
@@ -256,9 +260,9 @@ namespace design {
  *
  * One slack @f$\varepsilon \ge 0@f$, shared by every soft row, relaxes each to
  * @f$x_i \le x_{\max,i} + V_i \varepsilon@f$, with @f$V_i@f$ the end's softness. A violation v costs
- * @f$\rho_\varepsilon (v / V_i)^2@f$. The QP scales each row by its state's range, and the slack to
- * match. That conditions the QP and leaves its minimizer where it was. The Hessian and the constraint
- * rows are constant, and only the gradient changes with the data. At steady state the active set
+ * @f$\rho_\varepsilon (v / V_i)^2@f$. The QP scales the slack to
+ * match the states' units, which leaves its minimizer where it was. The Hessian and the constraint
+ * rows are constant, and only the gradient and the bounds change with the data. At steady state the active set
  * barely changes between ticks, so a solve takes a few iterations.
  *
  * @note Compare with MATLAB®'s nlmhe / nlmheMultistage restricted to the linear case, with
@@ -333,12 +337,9 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  *   ẋ = Ax + B_d d + Gw, ḋ = w_d (Van Loan, cross terms included). A late reading holds d as it was
  *   when the reading was taken. With an InputDelay, an InputDisturbance adds d to u on its way through
  *   the delay, so the delay states hold u + d and are not known. The window estimates them after the
- *   plant's states (`MheShape::holds_input_delay()` is false). Their shift holds no noise of its own, so
- *   the window weights it by the inverse of its small δ (see Algorithm). The window factor's pivots
- *   fall to about √ε of the Hessian's diagonal, and such a design does not deploy in float:
- *   `.as<float>()` is `singular`, and `Law<kRes, float>` does not compile. A
- *   load on the plant itself, `CustomDisturbance{.Bd = plant.B}` or a PlantDisturbance, leaves the delay
- *   states out of the QP.
+ *   plant's states (`MheShape::holds_input_delay()` is false), which makes the QP larger. A load on the
+ *   plant itself, `CustomDisturbance{.Bd = plant.B}` or a PlantDisturbance, leaves the delay states out of
+ *   it.
  * - `StateLimits`: indexes the plant's states only. The delay states are commands already sent or
  *   readings already taken, with no physical limits, and an index past the plant's states is refused
  *   (`invalid_parameter`).
@@ -482,8 +483,6 @@ class MHE {
     static constexpr bool   kPoint = Shape.about_point(); ///< It runs about an operating point
     static constexpr size_t NXL = Shape.nxl();            ///< The plant's states, then the input delay states: the late readings' first state on the model
 
-    using HeldLimits = design::MHELimits<detail::mhe_held_limits_shape<Shape>, T>; ///< The limits it holds: d̂'s where it has rows
-
 public:
     /** @brief The design it runs. */
     using Result = design::MHEResult<Shape, T>;
@@ -514,11 +513,10 @@ private:
 
     /** @brief The operating point on the design's model: x_op with u_op in each input delay state, y_op in each late reading's, and 0 on d; u_op then 0 on a measured d; y_op; and the plant's own. */
     struct HeldPoint {
-        ColVec<NXK, T>                        x{};      ///< x_op on the model
-        ColVec<NUT, T>                        u{};      ///< [u_op; 0]
-        ColVec<NY, T>                         y{};      ///< y_op
-        design::OperatingPoint<NX, NU, NY, T> plant{};  ///< The plant's point, as the design or set_operating_point gave it
-        HeldLimits                            limits{}; ///< The limits in force as the window reads them, less x_op: formed where the limits or the point are set (hold_limits)
+        ColVec<NXK, T>                        x{};     ///< x_op on the model
+        ColVec<NUT, T>                        u{};     ///< [u_op; 0]
+        ColVec<NY, T>                         y{};     ///< y_op
+        design::OperatingPoint<NX, NU, NY, T> plant{}; ///< The plant's point, as the design or set_operating_point gave it
     };
     using Point = detail::maybe<kPoint, HeldPoint, detail::MheSlot::mhe_point>; ///< The operating point, where the design took one
 
@@ -530,7 +528,7 @@ private:
     detail::HessianFactor<NXW, T>     start_{}; ///< The factor of the block of H of the window's first state with a sample (refactor)
     [[no_unique_address]] HeldHessian H_{};     ///< H, for a solver that factors it itself
 
-    // the window
+    // the window, its states in the design's units (MHEResult::scale_state)
     damp::array<ColVec<NY, T>, NH + 1> ys_{};    ///< The readings of the window's samples as they arrived, the newest last (deviations about a point)
     damp::array<ColVec<NUW, T>, NH>    us_{};    ///< The inputs the window reads over each interval, [u; d; v], the newest last
     ColVec<NV, T>                      z_{};     ///< The window states of the last solve, the oldest first
@@ -592,8 +590,8 @@ public:
         }
         if constexpr (kPoint) {
             point_ = model_point(result.operating_point);
-            point_.limits = detail::mhe_limits_about(art.limits, art.states, point_.x);
         }
+        hold_limits();
         seed(start_estimate()); // the design's start, its deviation from the point formed once (deviation): else 0, the window's 0 at the point
         if (valid_) {
             prepare(); // what the solver reads that no tick changes, where the estimator is built
@@ -652,14 +650,15 @@ public:
         if (!at_seed) {
             v_ = shifted(v_, u_held_);
         }
-        const auto qp = solve_window();
+        const ColVec<NV, T> free = noise_free();
+        const auto          qp = solve_window(free);
         last_qp_status_ = qp.status;
         last_iterations_ = qp.iterations;
         const bool solved = (qp.status == QPStatus::Success) || (qp.status == QPStatus::MaxIterations);
         last_status_ = solved ? UpdateStatus::ok : UpdateStatus::refused;
         if (solved) {
             for (size_t v = 0; v < NV; ++v) {
-                z_(v) = qp.x(v);
+                z_(v) = free(v) + qp.x(v);
             }
             if constexpr (Result::NS > 0) {
                 last_slack_ = qp.x(NV) * art.scale_slack; // back to the states' own units
@@ -761,8 +760,8 @@ public:
      * @brief Restarts the estimator from a state and its covariance, on a design with a RecursiveArrival.
      *
      * Call it before the first step with the uncertainty of the first guess, or after an event that moved the
-     * state by an unknown amount. The covariance then propagates from there. It is taken as P₀ + δ·I, with
-     * δ = √ε times its largest diagonal entry, as the design takes its noise. The rows and columns of an
+     * state by an unknown amount. The covariance then propagates from there. It is taken with √ε of
+     * each diagonal entry added to it, or √ε of the largest against P∞ where the entry is 0, as the design takes its noise. The rows and columns of an
      * InputDelay's states are not read, since the inputs applied are known.
      *
      * @param x0 The state of the design's model, as `state()` reports it.
@@ -777,10 +776,18 @@ public:
         Matrix<NXW, NXW, T> Pw{};
         for (size_t r = 0; r < NXW; ++r) { // a covariance: the same about any point
             for (size_t c = 0; c < NXW; ++c) {
-                Pw(r, c) = P0(model_index(r), model_index(c));
+                Pw(r, c) = P0(model_index(r), model_index(c)) / (art.scale_state(r) * art.scale_state(c));
             }
         }
-        const auto S = mat::cholesky(detail::window_covariance(Pw));
+        T              largest{0};
+        ColVec<NXW, T> size{};
+        for (size_t i = 0; i < NXW; ++i) {
+            largest = damp::max(largest, Pw(i, i));
+        }
+        for (size_t i = 0; i < NXW; ++i) {
+            size(i) = (Pw(i, i) > T{0}) ? Pw(i, i) : largest; // a state P₀ holds as known: the largest, in the window's units
+        }
+        const auto S = mat::cholesky(detail::with_variance_floor(Pw, size));
         if (!S) {
             return false;
         }
@@ -890,10 +897,11 @@ public:
         const ColVec<NXK, T> dx = detail::formed(ColVec<NXK, T>(point_.x - next.x)); // each move formed first: fast-math would add the points to the window and take them back
         const ColVec<NUT, T> du = detail::formed(ColVec<NUT, T>(point_.u - next.u));
         const ColVec<NY, T>  dy = detail::formed(ColVec<NY, T>(point_.y - next.y));
+        const ColVec<NXW, T> dc = window_part(dx);
         for (size_t k = 0; k <= NH; ++k) {
             ys_[k] += dy;
             for (size_t i = 0; i < NXW; ++i) {
-                z_((k * NXW) + i) += dx(model_index(i));
+                z_((k * NXW) + i) += dc(i);
             }
         }
         for (size_t k = 0; k < NH; ++k) {
@@ -904,8 +912,8 @@ public:
                 us_[k](NUT + i) += dx(NX + i);
             }
         }
-        x_bar_ += window_part(dx);
-        c_last_ += window_part(dx);
+        x_bar_ += dc;
+        c_last_ += dc;
         for (size_t i = 0; i < NXD; ++i) {
             v_(i) += dx(NX + i);
         }
@@ -944,7 +952,15 @@ public:
      */
     constexpr UpdateStatus last_arrival_status() const { return arrival_status_; }
     /** @brief Returns the covariance of the window's first state in the arrival cost: the steady-state one, or with a RecursiveArrival the propagated one. */
-    constexpr Matrix<NXW, NXW, T> arrival_covariance() const { return detail::covariance_of_factor(S_); }
+    constexpr Matrix<NXW, NXW, T> arrival_covariance() const {
+        Matrix<NXW, NXW, T> P = detail::covariance_of_factor(S_);
+        for (size_t r = 0; r < NXW; ++r) {
+            for (size_t c = 0; c < NXW; ++c) {
+                P(r, c) *= art.scale_state(r) * art.scale_state(c);
+            }
+        }
+        return P;
+    }
     /** @brief Returns the QP's solver, writable in place, with its settings and its warm start. */
     [[nodiscard]] constexpr auto& qp_solver() {
         if constexpr (kHoldsFactor) {
@@ -1110,15 +1126,16 @@ private:
 
     /**
      * @brief The window's QP, or NotPositiveDefinite without a solve while the Hessian of the samples
-     *        it holds does not factor
+     *        it holds does not factor. Its unknowns are the window's moves from @p free (noise_free).
      */
-    [[nodiscard]] constexpr auto solve_window() {
-        const auto solve = [this] {
+    [[nodiscard]] constexpr auto solve_window(const ColVec<NV, T>& free) {
+        const auto solve = [this, &free] {
+            const Bounds<NI, T> b = bounds_from(free);
             if constexpr (kHoldsFactor) {
                 prepare();
-                return qp_.solve(detail::WindowSolve<NXW, NH, NZ1, T>{art.window, start_, empty_}, gradient(), detail::two_sided(art.A_con, art.b_bound), art.max_qp_iterations);
+                return qp_.solve(detail::WindowSolve<NXW, NH, NZ1, T>{art.window, start_, empty_}, gradient(free), detail::two_sided(art.A_con, b), art.max_qp_iterations);
             } else {
-                return qp_.solve(H_, gradient(), art.A_con, art.b_bound, art.max_qp_iterations);
+                return qp_.solve(H_, gradient(free), art.A_con, b, art.max_qp_iterations);
             }
         };
         if (!factors_) {
@@ -1152,35 +1169,69 @@ private:
         return true;
     }
 
-    /** @brief The QP gradient from the samples in the ring buffers and the prior of the first of them (the Hessian and the rows are constant; none on ε, nor on a state without a sample). */
-    constexpr ColVec<NZ1, T> gradient() const {
+    /**
+     * @brief The window's states with no process noise: the prior of the first one with a sample, then
+     *        A x + B u over the inputs. 0 in those before it.
+     *
+     * The QP's unknowns are the moves from these states. In absolute states the gradient holds Q⁻¹B u and
+     * AᵀQ⁻¹B u beside the readings' CᵀR⁻¹y, and Q⁻¹ is up to 1/√ε of the noise that a state without its own
+     * is given: their rounding hid the readings where Q/R is small. On the moves the process terms are 0,
+     * and the gradient is the readings' alone.
+     */
+    constexpr ColVec<NV, T> noise_free() const {
+        ColVec<NV, T>  z{};
+        ColVec<NXW, T> x = x_bar_;
+        for (size_t k = empty_; k <= NH; ++k) {
+            if (k > empty_) {
+                x = (art.A * x) + (art.Ap_u * us_[k - 1]);
+            }
+            for (size_t i = 0; i < NXW; ++i) {
+                z((k * NXW) + i) = x(i);
+            }
+        }
+        return z;
+    }
+
+    /** @brief The QP gradient at @p free (noise_free): what each reading in the window leaves of the state it is of there (none on ε, nor on a state without a sample). */
+    constexpr ColVec<NZ1, T> gradient(const ColVec<NV, T>& free) const {
         ColVec<NZ1, T> f{};
         for (size_t k = empty_; k <= NH; ++k) {
-            const auto gy = art.M_cy * reading_of(k);
-            for (size_t i = 0; i < NXW; ++i) {
-                f((k * NXW) + i) -= gy(i);
+            const ColVec<NXW, T> x = window_part_of(free, k);
+            ColVec<NY, T>        left = reading_of(k);
+            for (size_t i = 0; i < NY; ++i) {
+                left(i) -= reads(k, i) ? read_of(x, i) : T{0}; // one still on its way says nothing
             }
-        }
-        for (size_t k = empty_; k < NH; ++k) {
-            const auto gu_next = art.M_qu * us_[k];
-            const auto gu_curr = art.M_aqu * us_[k];
+            const auto gy = art.M_cy * left;
             for (size_t i = 0; i < NXW; ++i) {
-                f((k * NXW) + i) += gu_curr(i);
-                f(((k + 1) * NXW) + i) -= gu_next(i);
+                f((k * NXW) + i) = -gy(i);
             }
-        }
-        const auto ga = Ma_ * x_bar_;
-        for (size_t i = 0; i < NXW; ++i) {
-            f((empty_ * NXW) + i) -= ga(i);
         }
         return f;
+    }
+
+    /** @brief The rows' bounds on the moves from @p free (noise_free): each less its state there. An unbounded end, at the scalar's largest number, stays there. */
+    constexpr Bounds<NI, T> bounds_from(const ColVec<NV, T>& free) const {
+        Bounds<NI, T> b = art.b_bound;
+        const auto    less = [&b](size_t row, T x) {
+            b.lower(row) -= x;
+            b.upper(row) -= x;
+        };
+        for (size_t k = empty_; k <= NH; ++k) {
+            for (size_t j = 0; j < NXC; ++j) {
+                less((k * NXC) + j, free((k * NXW) + art.states[j]));
+            }
+            for (size_t i = 0; i < NDC; ++i) {
+                less(Result::NIB + (k * NDC) + i, free((k * NXW) + (NXW - ND) + i));
+            }
+        }
+        return b;
     }
 
     /** @brief The window's state one period after the last estimate, held to the hard limits: A ĉ + B [u; d; v]. */
     constexpr ColVec<NXW, T> predicted(const ColVec<NUW, T>& uw) const {
         ColVec<NXW, T> c = (art.A * c_last_) + (art.Ap_u * uw);
         if constexpr (NXC > 0 || NDC > 0) {
-            clamp_hard(c, window_limits());
+            clamp_hard(c);
         }
         return c;
     }
@@ -1211,20 +1262,20 @@ private:
     /** @brief A window state's index on the design's model (detail::mhe_model_index). */
     [[nodiscard]] static constexpr size_t model_index(size_t c) { return detail::mhe_model_index<Shape>(c); }
 
-    /** @brief The window's part of a state on the design's model: the plant's, then the late readings'. */
-    static constexpr ColVec<NXW, T> window_part(const ColVec<NXK, T>& x) {
+    /** @brief The window's part of a state on the design's model, in the window's units: the plant's, then the late readings'. */
+    constexpr ColVec<NXW, T> window_part(const ColVec<NXK, T>& x) const {
         ColVec<NXW, T> c{};
         for (size_t i = 0; i < NXW; ++i) {
-            c(i) = x(model_index(i));
+            c(i) = x(model_index(i)) / art.scale_state(i);
         }
         return c;
     }
 
-    /** @brief The state on the design's model from the window's part @p c, the input delay states @p v, and the late readings' @p late. */
-    static constexpr ColVec<NXK, T> assemble(const ColVec<NXW, T>& c, const ColVec<NXD, T>& v, const ColVec<NXR, T>& late) {
+    /** @brief The state on the design's model from the window's part @p c, in the window's units, the input delay states @p v, and the late readings' @p late. */
+    constexpr ColVec<NXK, T> assemble(const ColVec<NXW, T>& c, const ColVec<NXD, T>& v, const ColVec<NXR, T>& late) const {
         ColVec<NXK, T> x{};
         for (size_t i = 0; i < NXW; ++i) {
-            x(model_index(i)) = c(i);
+            x(model_index(i)) = c(i) * art.scale_state(i);
         }
         for (size_t i = 0; i < NXD; ++i) {
             x(NX + i) = v(i);
@@ -1235,14 +1286,17 @@ private:
         return x;
     }
 
-    /** @brief Window state @p k of the last solve, the window's part. */
-    constexpr ColVec<NXW, T> window_part_of_z(size_t k) const {
+    /** @brief Window state @p k of the window's states @p z. */
+    static constexpr ColVec<NXW, T> window_part_of(const ColVec<NV, T>& z, size_t k) {
         ColVec<NXW, T> c{};
         for (size_t i = 0; i < NXW; ++i) {
-            c(i) = z_((k * NXW) + i);
+            c(i) = z((k * NXW) + i);
         }
         return c;
     }
+
+    /** @brief Window state @p k of the last solve, the window's part. */
+    constexpr ColVec<NXW, T> window_part_of_z(size_t k) const { return window_part_of(z_, k); }
 
     /** @brief The reading of output @p i the window has of its state @p c: C's row. */
     [[nodiscard]] constexpr T read_of(const ColVec<NXW, T>& c, size_t i) const {
@@ -1364,25 +1418,18 @@ private:
 
     // ---- the limits it holds ------------------------------------------------------------
 
-    /** @brief The limits in force as the window reads them: less x_op on the listed states about a point (held: hold_limits), themselves without one. */
-    [[nodiscard]] constexpr HeldLimits window_limits() const {
-        if constexpr (kPoint) {
-            return point_.limits;
-        } else {
-            return art.limits;
-        }
-    }
-
     /**
-     * @brief The limits in force into the window: its rows, and about a point the limits less x_op
-     *        that the ticks clamp into, formed here, where the limits or the point are set
-     *        (mhe_limits_about leaves an unbounded end unbounded, which no tick should test).
+     * @brief The limits in force into the window's rows, in its units and about a point less x_op: formed
+     *        here, where the limits or the point are set, and what the ticks clamp into (clamp_hard). The
+     *        last window state's rows always hold them.
      */
     constexpr void hold_limits() {
+        const size_t empty = damp::min(empty_, NH);
         if constexpr (kPoint) {
-            point_.limits = detail::mhe_limits_about(art.limits, art.states, point_.x);
+            detail::mhe_box_bounds(art, detail::mhe_limits_about(art.limits, art.states, point_.x), empty);
+        } else {
+            detail::mhe_box_bounds(art, art.limits, empty);
         }
-        detail::mhe_box_bounds(art, window_limits(), empty_);
     }
 
     /** @brief The rows of the window's first state with a sample, new as the window grows, bounded as the state's after it: the same limits, scaled already. */
@@ -1397,20 +1444,22 @@ private:
         take(Result::NIB + (empty_ * NDC), NDC);
     }
 
-    /** @brief Hold the listed states of a window state @p c to their hard ends (softness 0), and d to its bounds, @p lim the limits as the window reads them (window_limits). */
-    constexpr void clamp_hard(ColVec<NXW, T>& c, const HeldLimits& lim) const {
+    /** @brief Hold the listed states of a window state @p c to their hard ends (softness 0), and d to its bounds: the last window state's rows, which are every one's (hold_limits). */
+    constexpr void clamp_hard(ColVec<NXW, T>& c) const {
         for (size_t j = 0; j < NXC; ++j) {
-            T& x = c(art.states[j]);
+            const size_t row = (NH * NXC) + j;
+            T&           x = c(art.states[j]);
             if (art.softness.lower(j) == T{0}) {
-                x = damp::max(x, lim.state.lower(j));
+                x = damp::max(x, art.b_bound.lower(row));
             }
             if (art.softness.upper(j) == T{0}) {
-                x = damp::min(x, lim.state.upper(j));
+                x = damp::min(x, art.b_bound.upper(row));
             }
         }
         for (size_t i = 0; i < NDC; ++i) {
-            T& d = c(NXW - ND + i);
-            d = damp::min(damp::max(d, lim.disturbance.lower(i)), lim.disturbance.upper(i));
+            const size_t row = Result::NIB + (NH * NDC) + i;
+            T&           d = c(NXW - ND + i);
+            d = damp::min(damp::max(d, art.b_bound.lower(row)), art.b_bound.upper(row));
         }
     }
 
@@ -1421,10 +1470,9 @@ private:
      *        iterations by more. A soft end holds for some ε, so the estimate is left as the QP gave it.
      */
     constexpr void hold_hard_limits() {
-        const HeldLimits lim = window_limits();
         for (size_t k = 0; k <= NH; ++k) {
             ColVec<NXW, T> c = window_part_of_z(k);
-            clamp_hard(c, lim);
+            clamp_hard(c);
             for (size_t i = 0; i < NXW; ++i) {
                 z_((k * NXW) + i) = c(i);
             }

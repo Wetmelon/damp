@@ -41,7 +41,7 @@ namespace detail {
 using ::damp::detail::mhe_box_bounds;
 using ::damp::detail::mhe_limits_about;
 using ::damp::detail::mhe_model_index;
-using ::damp::detail::window_covariance;
+using ::damp::detail::with_variance_floor;
 
 /** @brief The options design::mhe takes after the noise: limits on states and on d̂, a QP budget, the delays, a disturbance model, a measured disturbance, the arrival's recursion, an operating point, and a start. */
 using mhe_options = option_set<
@@ -100,8 +100,8 @@ constexpr DesignStatus mhe_limits_status(const MHEStateSet<NXC, T>& set) {
 /**
  * @brief The window's model: the states it estimates (the plant's, then the late readings', then a
  *        disturbance model's), its inputs (u, the measured d, then the input delay states it
- *        reads), its reading, and the noise on them as covariances, before the window regularizes
- *        them (window_covariance).
+ *        reads), its reading, and the noise on them as covariances, before the design regularizes
+ *        them (with_variance_floor).
  */
 template<size_t NXW, size_t NUW, size_t NY, typename T>
 struct MHEWindow {
@@ -167,8 +167,8 @@ template<MheShape S, size_t NXK, typename T, size_t NW, size_t NV>
  *
  * The model carries each reading on its way in delay states: the first loads the reading taken
  * during the period before, the others shift it on. A shift holds no noise, and neither does the
- * first state of a reading taken at a sample, C·x of an earlier state. As unknowns the window would
- * weigh them by 1/δ, and the design would not deploy in float. So the window has none of them: a
+ * first state of a reading taken at a sample, C·x of an earlier state. As unknowns they would
+ * cost the QP and say nothing more. So the window has none of them: a
  * reading taken at a sample reads C at the state it was taken at, d samples before it arrives, and
  * one taken within a period reads the delay state it loaded, which holds the noise of the part of
  * the period before it, one sample less before it arrives. The slot of that state on an output with
@@ -182,11 +182,6 @@ template<MheShape S, size_t NXK, typename T, size_t NW, size_t NV>
 template<size_t ND, size_t NXW, size_t NUW, size_t NY, typename T>
 [[nodiscard]] constexpr MHEWindow<NXW, NUW, NY, T> read_where_taken(MHEWindow<NXW, NUW, NY, T> w, const damp::array<DelaySplit<T>, NY>& out_delays) {
     constexpr size_t slot = NXW - ND - NY; // the first late-reading state of each output
-    T                w_max{0};
-    for (size_t r = 0; r < NXW; ++r) {
-        const bool idle = r >= slot && r < slot + NY && !(out_delays[r - slot].fraction > T{0});
-        w_max = idle ? w_max : damp::max(w_max, w.process(r, r));
-    }
     for (size_t i = 0; i < NY; ++i) {
         const bool part = out_delays[i].fraction > T{0};
         w.reading_lag[i] = out_delays[i].whole;
@@ -203,7 +198,7 @@ template<size_t ND, size_t NXW, size_t NUW, size_t NY, typename T>
             for (size_t c = 0; c < NUW; ++c) {
                 w.B(slot + i, c) = T{0};
             }
-            w.process(slot + i, slot + i) = w_max; // at the scale of the others, so the window's δ stays theirs
+            w.process(slot + i, slot + i) = T{1}; // any variance: nothing reads it, and the window holds it in its own unit
         }
     }
     for (size_t i = 0; i < NY; ++i) {
@@ -212,6 +207,62 @@ template<size_t ND, size_t NXW, size_t NUW, size_t NY, typename T>
         }
     }
     return w;
+}
+
+/**
+ * @brief A variance of each state of the window @p w, in the state's own units: what its noise
+ *        gives it in a sample, or for a state with no noise of its own what the states that drive it give
+ *        it. One that no noise reaches takes the size that would show, beside the noise, in the states it
+ *        drives and the readings of it. 1 for a state nothing reads.
+ *
+ * It sizes the noise the design adds to a noise-free state. A size read from the other states' noise
+ * alone would depend on the units.
+ */
+template<size_t NXW, size_t NUW, size_t NY, typename T>
+[[nodiscard]] constexpr ColVec<NXW, T> window_noise_size(const MHEWindow<NXW, NUW, NY, T>& w) {
+    ColVec<NXW, T> size{}; // the standard deviations
+    for (size_t i = 0; i < NXW; ++i) {
+        size(i) = damp::sqrt(w.process(i, i));
+    }
+    for (size_t pass = 1; pass < NXW; ++pass) { // from the states that drive it
+        const ColVec<NXW, T> from = size;
+        for (size_t i = 0; i < NXW; ++i) {
+            for (size_t j = 0; from(i) == T{0} && j < NXW; ++j) {
+                size(i) += damp::abs(w.A(i, j)) * from(j);
+            }
+        }
+    }
+    for (size_t pass = 0; pass < NXW; ++pass) { // from the states it drives, and the readings
+        const ColVec<NXW, T> from = size;
+        for (size_t i = 0; i < NXW; ++i) {
+            if (from(i) > T{0}) {
+                continue;
+            }
+            T shows{0}; // in standard deviations per unit of the state
+            for (size_t j = 0; j < NXW; ++j) {
+                shows += (from(j) > T{0}) ? (damp::abs(w.A(j, i)) / from(j)) : T{0};
+            }
+            for (size_t k = 0; k < NY; ++k) {
+                shows += (w.measurement(k, k) > T{0}) ? (damp::abs(w.C(k, i)) / damp::sqrt(w.measurement(k, k))) : T{0};
+            }
+            size(i) = (shows > T{0}) ? (T{1} / shows) : T{0};
+        }
+    }
+    for (size_t i = 0; i < NXW; ++i) {
+        size(i) = (size(i) > T{0}) ? (size(i) * size(i)) : T{1};
+    }
+    return size;
+}
+
+/** @brief D⁻¹·@p M·D′, D = diag(2^@p row) and D′ = diag(2^@p col): exact. */
+template<size_t N, size_t M, typename T>
+[[nodiscard]] constexpr Matrix<N, M, T> in_units(Matrix<N, M, T> m, const damp::array<int, N>& row, const damp::array<int, M>& col) {
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < M; ++j) {
+            m(i, j) = mat::detail::scale_by_pow2(m(i, j), col[j] - row[i]);
+        }
+    }
+    return m;
 }
 
 /**
@@ -258,13 +309,13 @@ template<typename Result>
 }
 
 /**
- * @brief The rows of the window QP, at every window state: on the listed states, scaled by their
- *        range, and the slack ε = s_ε·ε′, lower/s_i − (V⁻s_ε/s_i)ε′ ≤ x_i/s_i ≤
- *        upper/s_i + (V⁺s_ε/s_i)ε′, which is lower − V⁻ε ≤ x_i ≤ upper + V⁺ε; on a disturbance
- *        model's d, hard, lower ≤ d_i ≤ upper; then −ε′ ≤ 0. None without a StateLimits or a
- *        disturbance model, and the rows on d̂ unbounded (skipped) without a DisturbanceLimits,
- *        until set_limits bounds them. The scales come first: each listed state's range s_i, and
- *        the slack's s_ε, which the slack's cost reads too (form_window_factor).
+ * @brief The rows of the window QP, at every window state, each on one window state x_i/s_i, s_i its
+ *        unit (scale_state): on the listed states, with the slack ε = s_ε·ε′,
+ *        lower/s_i − (V⁻s_ε/s_i)ε′ ≤ x_i/s_i ≤ upper/s_i + (V⁺s_ε/s_i)ε′, which is
+ *        lower − V⁻ε ≤ x_i ≤ upper + V⁺ε; on a disturbance model's d, hard,
+ *        lower/s_i ≤ d_i/s_i ≤ upper/s_i; then −ε′ ≤ 0. None without a StateLimits or a disturbance
+ *        model, and the rows on d̂ unbounded (skipped) without a DisturbanceLimits, until set_limits
+ *        bounds them. The slack's s_ε comes first, which its cost reads too (form_window_factor).
  */
 template<typename Result>
 constexpr void mhe_rows(Result& art) {
@@ -273,17 +324,18 @@ constexpr void mhe_rows(Result& art) {
     constexpr size_t ND = Result::shape.nd;
     constexpr size_t NDC = Result::shape.ndc;
     constexpr size_t NH = Result::shape.nh;
+    ColVec<NXC, T>   units{};
     for (size_t j = 0; j < NXC; ++j) {
-        art.scale_x(j) = scale_from_range(art.limits.state.lower(j), art.limits.state.upper(j));
+        units(j) = art.scale_state(art.states[j]);
     }
-    art.scale_slack = slack_scale(softest_row(art.softness, art.scale_x)); // the slack's cost and its rows both read it
+    art.scale_slack = slack_scale(softest_row(art.softness, units)); // the slack's cost and its rows both read it
     if constexpr (NXC > 0) {
         for (size_t k = 0; k <= NH; ++k) {
             for (size_t j = 0; j < NXC; ++j) {
                 const size_t col = (k * Result::NXW) + art.states[j];
                 const size_t row = (k * NXC) + j;
-                art.A_con.A(row, col) = T{1} / art.scale_x(j);
-                const T unit = art.scale_slack / art.scale_x(j); // x ≤ upper + V·ε, scaled
+                art.A_con.A(row, col) = T{1};
+                const T unit = art.scale_slack / units(j); // x ≤ upper + V·ε, scaled
                 art.A_con.A(row, Result::NV) = -art.softness.upper(j) * unit;
                 art.A_con.lower_offset(row) = -(art.softness.upper(j) + art.softness.lower(j)) * unit;
             }
@@ -302,31 +354,78 @@ constexpr void mhe_rows(Result& art) {
 }
 
 /**
- * @brief The window QP of @p art on the window's model `w`: its weights, the arrival filter, the
- *        gradient maps, the factors a RecursiveArrival runs on, the rows on the listed states and on
- *        d̂ with their scales (mhe_rows), and the window's factor (form_window_factor).
+ * @brief The window QP of @p art on the window's model `w`: the arrival filter, the units the window
+ *        holds its states in, then on those the weights, the gradient map, the factors a
+ *        RecursiveArrival runs on, the rows on the listed states and on d̂ (mhe_rows), and the window's
+ *        factor (form_window_factor).
+ *
+ * The unit of a state is the power of two at or below its standard deviation in P∞, so the QP's
+ * unknowns and the blocks of its Hessian do not depend on the plant's units, nor does the floor
+ * that regularizes a state without noise (with_variance_floor): √ε of its own size (window_noise_size) in
+ * the filter, and on the window's weight also √ε of the largest noise, each in the state's unit.
  */
 template<typename Result, size_t NXW, size_t NUW, size_t NY, typename T>
-[[nodiscard]] constexpr Result mhe_window(Result art, const MHEWindow<NXW, NUW, NY, T>& w) {
-    // Weights: W_q = Q⁻¹, W_r = R⁻¹, W_a = P∞⁻¹ (steady-state Kalman covariance), on the noise
-    // as it reaches the window's states and the outputs.
-    const Matrix<NXW, NXW, T> Q_process = window_covariance(w.process);
-    const Matrix<NY, NY, T>   R_measurement = window_covariance(w.measurement);
-    const auto                Wq = mat::solve(Q_process, Matrix<NXW, NXW, T>::identity());
-    const auto                Wr = mat::solve(R_measurement, Matrix<NY, NY, T>::identity());
-    if (!Wq || !Wr) {
-        return set_status(art, DesignStatus::bad_weights); // a zero or indefinite covariance
+[[nodiscard]] constexpr Result mhe_window(Result art, MHEWindow<NXW, NUW, NY, T> w) {
+    T    w_max{0};
+    T    r_max{0};
+    bool variances = true;
+    for (size_t i = 0; i < NXW; ++i) {
+        variances &= damp::finite_non_negative(w.process(i, i));
+        w_max = damp::max(w_max, w.process(i, i));
     }
+    for (size_t i = 0; i < NY; ++i) {
+        variances &= damp::finite_non_negative(w.measurement(i, i));
+        r_max = damp::max(r_max, w.measurement(i, i));
+    }
+    if (!variances || !damp::finite_positive(w_max) || !damp::finite_positive(r_max)) {
+        return set_status(art, DesignStatus::bad_weights); // a zero covariance, or one with a negative variance
+    }
+    ColVec<NY, T> r_size{};
+    for (size_t i = 0; i < NY; ++i) {
+        r_size(i) = (w.measurement(i, i) > T{0}) ? w.measurement(i, i) : r_max;
+    }
+    w.process = with_variance_floor(w.process, window_noise_size(w));
+    w.measurement = with_variance_floor(w.measurement, r_size);
 
+    // The arrival filter, on the plant's units, and from its P∞ the window's units.
     const StateSpace<NXW, NUW, NY, T, NXW, NY> sys_noise{.A = w.A, .B = w.B, .C = w.C, .Ts = w.Ts};
-    const auto                                 kf = kalman(sys_noise, KalmanNoise{.Q = Q_process, .R = R_measurement});
+    auto                                       kf = kalman(sys_noise, KalmanNoise{.Q = w.process, .R = w.measurement});
     if (!kf.success) {
         return set_status(art, kf.status);
     }
+    damp::array<int, NXW>           unit{};
+    constexpr damp::array<int, NUW> input{}; // the inputs and the readings stay in the plant's units
+    constexpr damp::array<int, NY>  reading{};
+    for (size_t i = 0; i < NXW; ++i) {
+        unit[i] = mat::detail::binary_exponent(damp::sqrt(damp::max(kf.P(i, i), T{0})));
+        art.scale_state(i) = mat::detail::scale_by_pow2(T{1}, unit[i]);
+    }
+    damp::array<int, NXW> inverse{};
+    for (size_t i = 0; i < NXW; ++i) {
+        inverse[i] = -unit[i];
+    }
+    w.A = in_units(w.A, unit, unit);
+    w.B = in_units(w.B, unit, input);
+    w.C = in_units(w.C, reading, unit);
+    w.process = in_units(w.process, unit, inverse);
+    kf.P = in_units(kf.P, unit, inverse);
+    kf.M = in_units(kf.M, unit, reading);
+
+    // Weights: W_q = Q⁻¹, W_r = R⁻¹, W_a = P∞⁻¹ (steady-state Kalman covariance), on the noise
+    // as it reaches the window's states and the outputs.
+    T w_top{0};
+    for (size_t i = 0; i < NXW; ++i) {
+        w_top = damp::max(w_top, w.process(i, i));
+    }
+    const auto Wq = mat::solve(with_variance_floor(w.process, filled_vector<NXW>(w_top)), Matrix<NXW, NXW, T>::identity());
+    const auto Wr = mat::solve(w.measurement, Matrix<NY, NY, T>::identity());
+    if (!Wq || !Wr) {
+        return set_status(art, DesignStatus::bad_weights); // an indefinite covariance
+    }
     const auto Wa = mat::solve(kf.P, Matrix<NXW, NXW, T>::identity());
     const auto S_inf = mat::cholesky(kf.P);
-    const auto Gamma = mat::cholesky(Q_process);
-    const auto Lr = mat::cholesky(R_measurement);
+    const auto Gamma = mat::cholesky(w.process);
+    const auto Lr = mat::cholesky(w.measurement);
     if (!Wa || !S_inf || !Gamma || !Lr) {
         return set_status(art, DesignStatus::singular);
     }
@@ -334,12 +433,10 @@ template<typename Result, size_t NXW, size_t NUW, size_t NY, typename T>
     art.reading_lag = w.reading_lag;
     art.part_period = w.part_period;
 
-    // Gradient maps for the runtime.
+    // The weights, and the gradient map for the runtime.
     art.M_a = T{2} * *Wa;
     art.M_q = T{2} * *Wq;
     art.M_cy = T{2} * (w.C.transpose() * *Wr);
-    art.M_qu = T{2} * (*Wq * w.B);
-    art.M_aqu = T{2} * (w.A.transpose() * (*Wq * w.B));
 
     // Arrival prior: one steady-state Kalman step over the sample leaving the window.
     art.Ap_x = w.A * (Matrix<NXW, NXW, T>::identity() - (kf.M * w.C));

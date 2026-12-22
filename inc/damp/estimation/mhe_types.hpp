@@ -203,42 +203,23 @@ constexpr Matrix<Result::NZ1, Result::NZ1, T> mhe_hessian(const Result& art, con
 }
 
 /**
- * @brief Whether the window factor of design @p art holds in the scalar @p U it is converted to,
- *        @p out: each block's pivots against U's precision, and the first state's block factored in U
+ * @brief Whether the window factor of a design holds in the scalar it was converted to, @p out: the blocks
+ *        converted from the design's factor have finite pivots, and the first state's, which the runtime
+ *        factors on each new arrival weight, factors with the design's
  *
- * The runtime eliminates the window from the newest state back (WindowFactor). Its substitutions
- * carry each state's weight through Fₖ = Lₖ⁻¹WA into the state before it, so a pivot Lₖ(i,i)² far
- * below H's diagonal entry at that place, W + AᵀWA + Vₖ, is what is left of a weight the rounding of U
- * carries: U's error relative to that pivot is about ε_U·H(i,i)/Lₖ(i,i)². The test asks for
- * Lₖ(i,i)² ≥ √ε_U·H(i,i), at least half of U's digits on every block. It is measured on the
- * design's own factor, and holds the noise-free directions a G with fewer channels than states
- * leaves (weighted by 1/√ε_T, pivots near √ε_T of their diagonal) out of float, while a small Q/R
- * on every channel, whose blocks are W plus little, deploys. The first state's block, which the
- * runtime factors on each new arrival weight, must factor in U with the design's weight.
- *
- * H itself is not asked to factor in U: no tick of the default solver forms it, and its elimination
- * as written, AᵀWA − FᵀF, cancels what the runtime's product form keeps.
+ * A state without noise weighs up to 1/√ε times the others, and the runtime's sums never put that weight
+ * beside what a reading says: the information Πₖ is formed as a product (WindowFactor), and the gradient on
+ * the moves from the noise-free states (MHE::noise_free). So a wide spread of weights costs no digits, and
+ * neither does an H that does not factor in that scalar, which no tick of the default solver forms.
  */
-template<typename U, typename Result, typename Deployed>
-[[nodiscard]] constexpr bool mhe_factor_holds(const Result& art, const Deployed& out) {
-    using T = Result::scalar;
-    using Block = Matrix<Result::NXW, Result::NXW, T>;
-    constexpr size_t N = Result::NXW;
-    const T          tol = damp::sqrt(static_cast<T>(eps<U>()));
-    const Block      AtWA = art.A.transpose() * Block(art.M_q * art.A);
-    for (size_t k = 1; k <= Result::shape.nh; ++k) {
-        const Block V = mhe_readings_weight(art, k);
-        const auto& L = art.window.later[k - 1].L;
-        const auto& inv = out.window.later[k - 1].inv_diag;
-        for (size_t i = 0; i < N; ++i) {
-            const T h = art.M_q(i, i) + V(i, i) + ((k < Result::shape.nh) ? AtWA(i, i) : T{0});
-            if (L(i, i) * L(i, i) < tol * h || !damp::finite_positive(inv(i))) { // both finite: the design factored them
-                return false;
-            }
+template<typename Deployed>
+[[nodiscard]] constexpr bool mhe_factor_holds(const Deployed& out) {
+    for (const auto& block : out.window.later) {
+        if (!mat::all_of(block.inv_diag, [](auto v) { return damp::finite_positive(v); })) {
+            return false;
         }
     }
-    using UBlock = Matrix<N, N, U>;
-    return factor_hessian(UBlock(out.M_a + out.window.information[0])).has_value();
+    return factor_hessian(Matrix<Deployed::NXW, Deployed::NXW, typename Deployed::scalar>(out.M_a + out.window.information[0])).has_value();
 }
 
 } // namespace detail
@@ -349,12 +330,13 @@ struct MHELimits {
  * @brief Moving-horizon estimator design: the window QP's data, which `design::mhe` forms and `damp::MHE`
  *        runs on.
  *
- * The factor of the Hessian (`window`), the constraint rows, and the gradient maps are constant. Each
- * tick the runtime rebuilds only the gradient, from its measurement and input ring buffers.
+ * The factor of the Hessian (`window`) and the constraint rows are constant. Each tick the runtime
+ * forms only the gradient and the bounds, from its measurement and input ring buffers.
  * `set_limits()` rewrites the bound vector, and `hessian()` forms the Hessian on the call. The QP's
  * variables are the NH + 1 window states and, with a StateLimits, the slack ε of its soft rows. Use
- * `.as<float>()` for embedded deployment: an unbounded end stays unbounded, and a window whose factor
- * keeps less than half of float's digits on some pivot is refused (`singular`). The default solver
+ * `.as<float>()` for embedded deployment: an unbounded end stays unbounded, and a window whose first
+ * block, the arrival's weight with what the readings say, does not factor in float is refused
+ * (`singular`). The default solver
  * runs on that factor and never forms H, so a design whose H does not factor in float can deploy; an
  * MHE on `ActiveSetSolver` or `InteriorPointSolver`, which factor H alone, checks H in its own scalar
  * where it is built, and is not `valid()` where H does not factor (a `constexpr` one does not compile).
@@ -369,6 +351,12 @@ struct MHELimits {
  * InputDisturbance, which adds d to u on its way through the delay. The delay states are then not
  * known, and the window estimates them after the plant's states (InputDelayStates::estimated).
  * `MHE::state()` is the whole model's state, [x; v; late readings; d].
+ *
+ * The window holds each of its states in a unit of its own, `scale_state`, the power of two at or below
+ * its standard deviation in P∞, and every matrix here is on those units: `A` is D⁻¹AD, `C` is CD, and
+ * `arrival_factor` the factor of D⁻¹P∞D⁻¹, D = diag(scale_state). The estimate then has the same digits
+ * whatever units the plant's states are in. Inputs, readings, `limits`, `softness`, and
+ * `initial_estimate` are in the plant's units, and so is all that the runtime takes and reports.
  *
  * About an operating point (a linearization as the plant, or an OperatingPoint option) the window is
  * the deviation model's: the QP works in deviations from the point, and its rows on the listed states
@@ -415,15 +403,13 @@ struct [[nodiscard]] MHEResult {
     using StartGiven = detail::maybe<S.about_point(), bool, detail::MheSlot::mhe_start_absolute>;
 
     // the QP's rows
-    TwoSidedRows<NZ1, NI, T> A_con{};   ///< Constraint rows: the scaled listed states, with −V·scale_slack/scale_x on the scaled ε for each end, then d̂ (hard), then −ε ≤ 0
+    TwoSidedRows<NZ1, NI, T> A_con{};   ///< Constraint rows: the listed states, with −V·scale_slack/scale_state on the scaled ε for each end, then d̂ (hard), then −ε ≤ 0
     Bounds<NI, T>            b_bound{}; ///< The rows' scaled bounds: the listed states', d̂'s, then 0 for the slack (an unbounded end is a sentinel)
 
-    // the gradient maps
-    Matrix<NXW, NXW, T>  M_a{};   ///< Arrival gradient map 2·P∞⁻¹
-    Matrix<NXW, NXW, T>  M_q{};   ///< Process weight map 2·Q⁻¹ (used by hessian())
-    Matrix<NXW, S.ny, T> M_cy{};  ///< Measurement gradient map 2·CᵀR⁻¹
-    Matrix<NXW, NUW, T>  M_qu{};  ///< Process gradient map 2·Q⁻¹B (next window state)
-    Matrix<NXW, NUW, T>  M_aqu{}; ///< Process gradient map 2·AᵀQ⁻¹B (current window state)
+    // the weights and the gradient map
+    Matrix<NXW, NXW, T>  M_a{};  ///< Arrival weight 2·P∞⁻¹
+    Matrix<NXW, NXW, T>  M_q{};  ///< Process weight 2·Q⁻¹ (used by hessian())
+    Matrix<NXW, S.ny, T> M_cy{}; ///< Measurement gradient map 2·CᵀR⁻¹
 
     // the arrival prior's step, and the window's model
     Matrix<NXW, NXW, T>  Ap_x{}; ///< Arrival-prior update, prior term: A(I − M·C), M the innovation gain
@@ -442,7 +428,7 @@ struct [[nodiscard]] MHEResult {
     HeldLimits                 limits{};       ///< The limits in force: the design's, or the last set_limits
     damp::array<size_t, S.nxc> states{};       ///< Constrained plant state indices (from StateLimits::states)
     Softness<S.nxc, T>         softness{};     ///< Per-bound softness values for limits.state (0 = hard)
-    ColVec<S.nxc, T>           scale_x{};      ///< Scaling factors for constrained states (bound range, or 1)
+    ColVec<NXW, T>             scale_state{};  ///< Unit the window holds each of its states in, a power of two: physical x = scale_state × window x
     T                          scale_slack{1}; ///< Slack variable scaling factor (physical ε = scale_slack × QP slack)
 
     // the solve, and the outcome
@@ -470,18 +456,16 @@ struct [[nodiscard]] MHEResult {
     /** @brief The Hessian H of the window's QP, the window full and its arrival weighted by P∞⁻¹ (positive definite), 2ρ_ε·scale_slack² on the scaled ε: formed on the call, as the estimator holds its factor by blocks and never H. */
     constexpr Matrix<NZ1, NZ1, T> hessian() const { return detail::mhe_hessian(*this, M_a, 0); }
 
-    /** @brief The design in another scalar; refused (singular) when its window factor loses more than half of that scalar's digits, and never in its own scalar, where the design certified it. The factors are converted, not refactored. */
+    /** @brief The design in another scalar; refused (singular) when its window factor does not hold in that scalar (detail::mhe_factor_holds), and never in its own scalar, where the design certified it. The factors are converted, not refactored. */
     template<typename U>
     [[nodiscard]] constexpr as_t<U> as() const {
-        static_assert(detail::member_count<MHEResult> == 30, "MHEResult: a member added here needs a line in as<U>()");
+        static_assert(detail::member_count<MHEResult> == 28, "MHEResult: a member added here needs a line in as<U>()");
         as_t<U> out{
             .A_con = damp::as<U>(A_con),
             .b_bound = damp::as<U>(b_bound),
             .M_a = damp::as<U>(M_a),
             .M_q = damp::as<U>(M_q),
             .M_cy = damp::as<U>(M_cy),
-            .M_qu = damp::as<U>(M_qu),
-            .M_aqu = damp::as<U>(M_aqu),
             .Ap_x = damp::as<U>(Ap_x),
             .Ap_y = damp::as<U>(Ap_y),
             .Ap_u = damp::as<U>(Ap_u),
@@ -494,7 +478,7 @@ struct [[nodiscard]] MHEResult {
             .limits = damp::as<U>(limits),
             .states = states,
             .softness = damp::as<U>(softness),
-            .scale_x = ColVec<S.nxc, U>{damp::as<U>(scale_x)},
+            .scale_state = ColVec<NXW, U>{damp::as<U>(scale_state)},
             .scale_slack = static_cast<U>(scale_slack),
             .max_qp_iterations = max_qp_iterations,
             .recursive_arrival = recursive_arrival,
@@ -508,12 +492,8 @@ struct [[nodiscard]] MHEResult {
             out.operating_point = damp::as<U>(operating_point);
             out.start_absolute = start_absolute;
         }
-        //! The design certified its factor in its own scalar. Noise on fewer channels than states
-        //! weights the noise-free directions by 1/√ε_T: the rounding of U would then hide what the
-        //! readings say, on a factor converted from the design's too (detail::mhe_factor_holds).
-        //! In the design's own scalar the factor is copied, and the design's certificate stands: the
-        //! test, at √ε of that scalar, would refuse the pivots of those directions it certified.
-        if (out.success && !damp::is_same_v<U, T> && !detail::mhe_factor_holds<U>(*this, out)) {
+        //! In the design's own scalar the factor is copied, and the design's certificate stands.
+        if (out.success && !damp::is_same_v<U, T> && !detail::mhe_factor_holds(out)) {
             out.success = false;
             out.status = DesignStatus::singular;
         }
@@ -538,14 +518,12 @@ struct WithoutUnboundedRows<design::MHEResult<S, T>> {
 
     /** @brief The design @p res without its rows on d̂. */
     [[nodiscard]] static constexpr Result of(const Design& res) {
-        static_assert(member_count<Design> == 30, "MHEResult: a member added here needs a line in WithoutUnboundedRows");
+        static_assert(member_count<Design> == 28, "MHEResult: a member added here needs a line in WithoutUnboundedRows");
         const bool bounded = bounds_anything(res.limits.disturbance);
         Result     out{
             .M_a = res.M_a,
             .M_q = res.M_q,
             .M_cy = res.M_cy,
-            .M_qu = res.M_qu,
-            .M_aqu = res.M_aqu,
             .Ap_x = res.Ap_x,
             .Ap_y = res.Ap_y,
             .Ap_u = res.Ap_u,
@@ -558,7 +536,7 @@ struct WithoutUnboundedRows<design::MHEResult<S, T>> {
             .limits = {.state = res.limits.state},
             .states = res.states,
             .softness = res.softness,
-            .scale_x = res.scale_x,
+            .scale_state = res.scale_state,
             .scale_slack = res.scale_slack,
             .max_qp_iterations = res.max_qp_iterations,
             .recursive_arrival = res.recursive_arrival,
@@ -585,7 +563,7 @@ struct WithoutUnboundedRows<design::MHEResult<S, T>> {
 
 /**
  * @brief Write the box rows of the window QP's bounds from @p lim with the design's scales:
- *        the listed states', then d̂'s (unscaled), at every window
+ *        the listed states', then d̂'s, each over its state's unit, at every window
  *        state. The design writes the first, set_limits each one after. The first @p empty window
  *        states, which a window still filling holds no sample at, are left unbounded.
  */
@@ -598,8 +576,14 @@ constexpr void mhe_box_bounds(design::MHEResult<S, T>& art, const typename desig
     constexpr Limits none{};
     Limits           scaled = lim;
     for (size_t j = 0; j < NXC; ++j) { // the divisions once, not per window state
-        scaled.state.upper(j) = scaled_bound(lim.state.upper(j), art.scale_x(j));
-        scaled.state.lower(j) = scaled_bound(lim.state.lower(j), art.scale_x(j));
+        const T unit = art.scale_state(art.states[j]);
+        scaled.state.upper(j) = scaled_bound(lim.state.upper(j), unit);
+        scaled.state.lower(j) = scaled_bound(lim.state.lower(j), unit);
+    }
+    for (size_t i = 0; i < NDC; ++i) {
+        const T unit = art.scale_state(S.nxw() - S.nd + i);
+        scaled.disturbance.upper(i) = scaled_bound(lim.disturbance.upper(i), unit);
+        scaled.disturbance.lower(i) = scaled_bound(lim.disturbance.lower(i), unit);
     }
     for (size_t k = 0; k <= S.nh; ++k) {
         const auto& box = (k < empty) ? none : scaled;
@@ -630,17 +614,17 @@ template<MheShape L, typename T, size_t NXS>
 }
 
 /**
- * @brief The window's covariance W + δ I, δ = √ε·max diag(W): invertible when W is singular
- *        (noise on fewer channels than states, the input delay states an InputDisturbance rides, which
- *        hold no noise of their own). The design takes its noise so, and MHE::reset(x0, P0) its P₀.
+ * @brief The covariance @p W with √ε of a variance @p v of each state added to its diagonal: invertible when
+ *        W is singular (noise on fewer channels than states, the input delay states an InputDisturbance
+ *        rides, which hold no noise of their own), and the same in any units when each v is in its state's.
+ *        The design takes its noise so, and MHE::reset(x0, P0) its P₀.
  */
 template<size_t N, typename T>
-constexpr Matrix<N, N, T> window_covariance(const Matrix<N, N, T>& W) {
-    T w_max{0};
+constexpr Matrix<N, N, T> with_variance_floor(Matrix<N, N, T> W, const ColVec<N, T>& v) {
     for (size_t i = 0; i < N; ++i) {
-        w_max = damp::max(w_max, damp::abs(W(i, i)));
+        W(i, i) += damp::sqrt(eps<T>()) * v(i);
     }
-    return W + (Matrix<N, N, T>::identity() * (damp::sqrt(eps<T>()) * w_max));
+    return W;
 }
 
 /**

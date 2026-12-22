@@ -110,6 +110,8 @@ and [known limitations](docs/known_limitations.md)).
 - `discretize` and `mat::expm` computed in float agree with double to about 1e-5 on a plant whose entries are far apart in size, such as ω² beside 1, where an entry was off by up to 2e-3 (#584).
 - `discretize` and `mat::expm` computed in float are right on a plant whose time constant is about a million sample periods or more, whose Bd came out at half its value (#584).
 - `Law<kRes, T>` of a `constexpr` MPC or MHE design that `kRes.as<T>()` refuses no longer compiles, as with every other design: it built into the firmware and its law was not `valid()` there (#559).
+- `design::mhe` gives the same estimate whatever unit each state is in, in float too: with two states whose units were 1e5 apart it was off by several standard deviations, and a soft `StateLimits` lost float's digits on a state in large numbers (#491).
+- `design::mhe` with noise on fewer channels than states runs however small Q/R is, where its QP failed or the design was refused at Q/R = 1e-8, and it now deploys in float, as does one with an `InputDisturbance` on a delayed input (#542).
 
 ## [0.7.0] — 2026-12-21
 
