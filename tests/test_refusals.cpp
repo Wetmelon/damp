@@ -21,9 +21,12 @@
 #include "damp/controllers/explicit_mpc.hpp"
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/pid.hpp"
+#include "damp/controllers/pr.hpp"
 #include "damp/controllers/prefilter.hpp"
+#include "damp/controllers/repetitive.hpp"
 #include "damp/controllers/series.hpp"
 #include "damp/controllers/state_feedback.hpp"
+#include "damp/controllers/sum.hpp"
 #include "damp/design/detail/siso_point.hpp"
 #include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"
@@ -35,6 +38,7 @@
 #include "damp/design/tracked_outputs.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/estimation/detail/mhe_design.hpp"
+#include "damp/estimation/dob.hpp"
 #include "damp/estimation/eso.hpp"
 #include "damp/estimation/kalman_filter.hpp"
 #include "damp/estimation/observer.hpp"
@@ -194,6 +198,33 @@ TEST_SUITE("Refusals") {
         CHECK(detail::prefilter_takes_law<decltype(state_feedback(axes, 0.01, cost, TrackedOutputs{{0}}))>);
     }
 
+    TEST_CASE("an augment takes a law with one command and one reference, and terms on the error or one observer") {
+        const damp::StateSpace lag{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}};
+        const auto             cost = LQRCost{.Q = Matrix{{1.0}}, .R = 1.0};
+        const auto             at = OperatingPoint{.x = {2.0}, .u = {2.0}, .y = {2.0}};
+        using Pid = PIDResult<double>;
+        using Dob = decltype(dob(lag, 0.01, DOBSpec{.bandwidth = 20.0}));
+        using Rep = decltype(repetitive({.frequency = 5.0}, 0.01));
+        using Pr = decltype(pr(PRSpec{.Kp = 0.0, .Ki = 1.0, .frequency = 5.0}, 0.01));
+        CHECK(detail::sum_takes_law<Pid>);
+        CHECK(detail::sum_takes_law<SumResult<double, Pid, Dob>>);
+        CHECK(detail::sum_takes_law<decltype(state_feedback(lag, 0.01, cost, TrackedOutputs{}))>);
+        CHECK(!detail::sum_takes_law<decltype(state_feedback(lag, 0.01, cost))>); // a regulator has no reference
+        CHECK(!detail::sum_takes_law<Dob>);
+
+        CHECK(detail::augment_takes_terms<Dob, Rep, Pr>);
+        CHECK(detail::augment_takes_terms<Pr, Pr>);
+        CHECK(!detail::augment_takes_terms<>);
+        CHECK(!detail::augment_takes_terms<Dob, Dob>);
+        CHECK(!detail::augment_takes_terms<Pid>);
+        CHECK(!detail::augment_takes_terms<decltype(pr(PRSpec{.Kp = 0.0, .Ki = 1.0, .frequency = 5.0}, 0.01, at))>); // the law alone is about a point
+
+        CHECK(detail::sum_point_known<Pid>);
+        CHECK(detail::sum_point_known<decltype(pid(lag, 0.01, LoopShape{.crossover = 3.0}, at))>);
+        CHECK(detail::sum_point_known<decltype(state_feedback(lag, 0.01, cost, TrackedOutputs{}))>);
+        CHECK(!detail::sum_point_known<decltype(state_feedback(lag, 0.01, cost, IntegralAction{.Q = 1.0}, at))>); // it holds x and u alone
+    }
+
     TEST_CASE("a series takes a law with one command, and a filter of one signal") {
         using Section = BiquadResult<double>;
         using Pid = PIDResult<double>;
@@ -205,6 +236,7 @@ TEST_SUITE("Refusals") {
         CHECK(detail::one_command<PrefilterResult<double, Section, Pid>>);
         CHECK(detail::one_command<SeriesResult<double, Pid, Section>>);
         CHECK(!detail::one_command<Section>);
+        CHECK(!detail::one_command<decltype(dob(damp::StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}}, 0.01, DOBSpec{.bandwidth = 20.0}))>); // step(y, u) is no law's
         const damp::StateSpace one{.A = Matrix{{-1.0, 0.0}, {1.0, -2.0}}, .B = Matrix{{1.0}, {0.0}}, .C = Matrix{{0.0, 1.0}}};
         const damp::StateSpace two{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .C = Matrix{{1.0, 0.0}}};
         CHECK(detail::one_command<decltype(state_feedback(one, 0.01, LQRCost{.Q = diag(1.0, 1.0), .R = 1.0}))>); // a regulator too

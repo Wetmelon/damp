@@ -40,6 +40,7 @@
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/stsmc.hpp"
+#include "damp/controllers/sum.hpp"
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/close_loop.hpp"
 #include "damp/design/detail/target_design.hpp"
@@ -141,6 +142,7 @@ static_assert(takes_exactly<detail::repetitive_options, kind::RobustnessFilter>)
 static_assert(takes_exactly<detail::smc_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::OperatingPoint>);
 static_assert(takes_exactly<detail::stsmc_options, kind::ActuatorLimits, kind::ActuatorRateLimits, kind::OperatingPoint>);
 static_assert(takes_exactly<detail::series_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
+static_assert(takes_exactly<detail::augment_options, kind::ActuatorLimits, kind::ActuatorRateLimits>);
 static_assert(takes_exactly<
               detail::adrc_options,
               kind::InputDelay,

@@ -1,0 +1,361 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+/**
+ * @file test_sum.cpp
+ * @brief design::augment (#432): a disturbance observer, a repetitive controller, or a PR beside a law, behind one clamp that winds none of them up
+ */
+
+#include "damp/backend.hpp"
+#include "damp/concepts.hpp"
+#include "damp/controllers/lead_lag.hpp"
+#include "damp/controllers/lqi.hpp"
+#include "damp/controllers/pid.hpp"
+#include "damp/controllers/pr.hpp"
+#include "damp/controllers/prefilter.hpp"
+#include "damp/controllers/repetitive.hpp"
+#include "damp/controllers/series.hpp"
+#include "damp/controllers/state_feedback.hpp"
+#include "damp/controllers/sum.hpp"
+#include "damp/design/anti_windup.hpp"
+#include "damp/design/pid_design.hpp"
+#include "damp/design/status.hpp"
+#include "damp/estimation/dob.hpp"
+#include "damp/estimation/update_status.hpp"
+#include "damp/filters/iir_design.hpp"
+#include "damp/math/math.hpp"
+#include "damp/matrix/matrix.hpp"
+#include "damp/systems/discretization.hpp"
+#include "damp/systems/operating_point.hpp"
+#include "damp/systems/state_space.hpp"
+
+#define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
+#include "doctest.h"
+#include "nonfinite.hpp"
+
+using namespace damp;
+using damp::test::runtime_nan;
+
+namespace {
+
+constexpr double     kTs = 1e-3;
+constexpr double     kMains = 50.0; // [Hz]
+constexpr StateSpace kPlant{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}};
+constexpr auto       kOne = design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}};
+
+constexpr auto pi_of = [](double tracking) { return design::pid(design::Parallel{.Kp = 2.0, .Ki = 30.0}, kTs, design::AntiWindup{.tracking_time = tracking}); };
+constexpr auto lqi_of = [](double tracking) { return design::state_feedback(kPlant, kTs, design::LQRCost{.Q = Matrix{{1.0}}, .R = 0.1}, design::IntegralAction{.Q = 100.0, .tracking_time = tracking}); };
+constexpr auto pr_of = [](double tracking) { return design::pr(design::PRSpec{.Kp = 0.0, .Ki = 40.0, .frequency = kMains, .bandwidth = 1.0}, kTs, design::AntiWindup{.tracking_time = tracking}); };
+
+constexpr auto kPi = pi_of(0.0);
+constexpr auto kLqi = lqi_of(0.0);
+constexpr auto kLqgi = design::state_feedback(kPlant, kTs, design::LQRCost{.Q = Matrix{{1.0}}, .R = 0.1}, design::KalmanNoise{.Q = Matrix{{1e-2}}, .R = 1e-4}, design::IntegralAction{.Q = 100.0});
+constexpr auto kDob = design::dob(kPlant, kTs, design::DOBSpec{.bandwidth = 200.0});
+constexpr auto kRep = design::repetitive<24>({.frequency = kMains, .gain = 0.5, .lead = 2e-3}, kTs, design::BinomialFilter{});
+constexpr auto kPr = pr_of(0.0);
+constexpr auto kLag = design::lag(design::LagSpec{.crossover = 20.0, .dc_gain_boost = 5.0}, kTs);
+
+constexpr auto kPiDob = design::augment(kPi, kDob, kOne);
+constexpr auto kPiAll = design::augment(kPi, kPr, kDob, kRep, kOne, design::ActuatorRateLimits{.lower = {-200.0}, .upper = {200.0}});
+constexpr auto kLqiRep = design::augment(kLqi, kRep, kOne);
+constexpr auto kLqgiDob = design::augment(kLqgi, kDob, kOne);
+constexpr auto kFree = design::augment(kPi, kDob);
+static_assert(kPiDob && kPiAll && kLqiRep && kLqgiDob && kFree);
+static_assert(SisoLaw<Law<kPiAll, float>, float> && SisoLaw<Law<kPiAll, float>::Tunable, float> && SisoLaw<Law<kPiAll, float>::Dense, float>);
+
+// The refusals: another period, a limit that is no box, and a part's own failure, the law's first.
+static_assert(design::augment(kPi, design::dob(kPlant, 2e-3, design::DOBSpec{.bandwidth = 200.0})).status == design::DesignStatus::invalid_sample_time);
+static_assert(design::augment(kPi, kDob, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
+static_assert(design::augment(kPi, design::dob(kPlant, kTs, design::DOBSpec{.bandwidth = -1.0})).status == design::DesignStatus::invalid_parameter);
+static_assert(design::augment(design::pid(design::Parallel{.Kp = 1.0}, -1.0), kDob).status == design::DesignStatus::invalid_sample_time);
+
+// The limits are the type's, and a limit left out is no RAM.
+static_assert(sizeof(Law<kPiDob, float>) == sizeof(Law<kFree, float>));
+static_assert(sizeof(Law<kFree, float>::Tunable) < sizeof(Law<kPiDob, float>::Tunable));
+
+/** @brief The plant y' = −10·y + 10·(u + d), held over kTs. */
+template<typename T>
+struct Plant {
+    T              y{0};
+    constexpr void run(T u) {
+        const T a = static_cast<T>(damp::exp(-10.0 * kTs));
+        y = (a * y) + ((T{1} - a) * u);
+    }
+};
+
+/** @brief What a long clamp did: the largest command of the law and of the first term at its end, their move over its second half, and the squared error after it. */
+struct Held {
+    double law{0.0};
+    double term{0.0};
+    double drift{0.0};
+    double after{0.0};
+};
+
+/** @brief The last command of @p part, 0 for one that reports none (an LQ law, an observer). */
+template<typename T, typename P>
+T last_of(const P& part) {
+    if constexpr (ReportsCommand<P, T>) {
+        return part.last_command();
+    } else {
+        return T{0};
+    }
+}
+
+/** @brief @p loop for 20 s out of reach, by its reference (or a disturbance past the actuator where @p loaded), then at 0.5 for 4 s, under a 50 Hz disturbance. */
+template<typename T, typename L, typename Tick>
+Held held_long(L loop, bool loaded, const Tick& tick) {
+    Plant<T> plant;
+    Held     out;
+    T        mid{0};
+    T        mid_term{0};
+    for (int k = 0; k < 24000; ++k) {
+        const bool out_of_reach = k > 200 && k < 20000;
+        const T    r = (out_of_reach && !loaded) ? T{3} : T{0.5};
+        const T    d = static_cast<T>((0.3 * damp::sin(2.0 * damp::numbers::pi_v<double> * kMains * kTs * k)) - ((out_of_reach && loaded) ? 3.0 : 0.0));
+        const T    u = tick(loop, r, plant.y);
+        const T    law = last_of<T>(loop.law());
+        const T    term = last_of<T>(loop.template part<1>());
+        if (k == 9960) { // whole periods of 50 Hz before the end
+            mid = law;
+            mid_term = term;
+        }
+        if (k == 19960) {
+            out.law = static_cast<double>(damp::abs(law));
+            out.term = static_cast<double>(damp::abs(term));
+            out.drift = static_cast<double>(damp::max(damp::abs(law - mid), damp::abs(term - mid_term)));
+        }
+        out.after += (k >= 20000) ? static_cast<double>((r - plant.y) * (r - plant.y)) * kTs : 0.0;
+        plant.run(u + d);
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_SUITE("Sum") {
+    TEST_CASE_TEMPLATE("unclamped it is its parts added by hand, on every spelling", T, float, double) {
+        const auto run = [](auto law) {
+            typename Law<kPi, T>::Dense  pi{damp::as<T>(kPi)};
+            typename Law<kPr, T>::Dense  pr{damp::as<T>(kPr)};
+            typename Law<kDob, T>::Dense dob{damp::as<T>(kDob)};
+            double                       worst = 0.0;
+            for (int k = 0; k < 500; ++k) {
+                const T r = static_cast<T>((k % 200 < 100) ? 0.2 : -0.1);
+                const T y = static_cast<T>(0.15 * damp::sin(0.031 * k));
+                const T hand = dob.step(y, pi.step(r, y) + pr.step(r - y));
+                worst = damp::max(worst, static_cast<double>(damp::abs(law.step(r, y) - hand)));
+            }
+            return worst;
+        };
+        static constexpr auto kSum = design::augment(kPi, kPr, kDob, design::ActuatorLimits{.lower = {-100.0}, .upper = {100.0}});
+        const double          tol = 4096.0 * static_cast<double>(eps<T>()); // the observer's inverse has a gain of 100 on y
+        CHECK(run(Law<kSum, T>{}) <= tol);
+        CHECK(run(typename Law<kSum, T>::Tunable{}) <= tol);
+        CHECK(run(typename Law<kSum, T>::Dense{damp::as<T>(kSum)}) <= tol);
+    }
+
+    TEST_CASE_TEMPLATE("held on the clamp for long no part winds up, and none drifts against another", T, float, double) {
+        const auto by_y = [](auto& loop, T r, T y) { return loop.step(r, y); };
+        const auto by_x = [](auto& loop, T r, T y) { return loop.step(r, y, ColVec<1, T>{y}); };
+        const auto check = [](const Held& held, double law, double after) {
+            CHECK(held.law < law);
+            CHECK(held.term < 3.0);
+            CHECK(held.drift < 0.5);
+            CHECK(held.after < after);
+        };
+        for (const double tracking : {0.0, kTs, 0.05}) { // at Ts, two parts that each took the whole excess grow without end
+            CAPTURE(tracking);
+            const auto pi = pi_of(tracking);
+            const auto lqi = lqi_of(tracking);
+            // Unreachable by the reference: the proportional part is 4 there.
+            check(held_long<T>(Sum{damp::as<T>(design::augment(pi, kDob, kOne))}, false, by_y), 6.0, 0.05);
+            check(held_long<T>(Sum{damp::as<T>(design::augment(pi, kRep, kOne))}, false, by_y), 6.0, 0.05);
+            check(held_long<T>(Sum{damp::as<T>(design::augment(pi, pr_of(tracking), kOne))}, false, by_y), 6.0, 0.05);
+            check(held_long<T>(Sum{damp::as<T>(design::augment(pi, pr_of(tracking), kRep, kDob, kOne))}, false, by_y), 6.0, 0.05);
+            check(held_long<T>(Sum{damp::as<T>(design::augment(lqi, kRep, kOne))}, false, by_x), 12.0, 0.05);
+            // Unreachable by the disturbance: what the observer adds, 3 past the limit, is not the law's to unwind.
+            check(held_long<T>(Sum{damp::as<T>(design::augment(pi, kDob, kOne))}, true, by_y), 7.0, 0.4);
+            check(held_long<T>(Sum{damp::as<T>(design::augment(lqi, kDob, kOne))}, true, by_x), 12.0, 0.4);
+        }
+    }
+
+    TEST_CASE_TEMPLATE("the observer and an estimator in the law take the input the plant got, after a later clamp too", T, float, double) {
+        Law<kLqgiDob, T> loop;
+        Plant<T>         plant;
+        for (int k = 0; k < 3000; ++k) {
+            const T u = damp::clamp(loop.step(T{3}, plant.y), T{-0.5}, T{0.5}); // tighter than its own
+            loop.back_calculate(u);
+            plant.run(u + static_cast<T>(-0.2));
+        }
+        CHECK(static_cast<double>(loop.template part<1>().disturbance_estimate()) == doctest::Approx(-0.2).epsilon(0.01));
+        CHECK(damp::abs(loop.law().state_estimate()(0) - plant.y) < static_cast<T>(0.05)); // the disturbance is the only thing it is not told
+
+        Law<kPiDob, T> fed;
+        Law<kPiDob, T> alone;
+        CHECK(fed.step(T{0}, T{0}) == alone.step(T{0}, T{0}));
+        fed.back_calculate(T{0}, T{0}); // nothing was cut
+        CHECK(damp::abs(fed.step(T{0}, T{0}) - alone.step(T{0}, T{0})) <= T{8} * eps<T>());
+    }
+
+    TEST_CASE_TEMPLATE("a hand-over starts from u, clamped into the limits", T, float, double) {
+        const auto check = [](auto law, T u, T expected, const auto&... own) {
+            const T y = static_cast<T>(0.1);
+            for (int k = 0; k < 200; ++k) {
+                law.track(u, y, y, own...); // no error: the integral adds nothing on the next tick
+            }
+            CHECK(law.last_command() == u);
+            CHECK(static_cast<double>(law.step(y, y, own...)) == doctest::Approx(static_cast<double>(expected)).epsilon(1e-3));
+            const T sent = law.last_command();
+            law.track(runtime_nan<T>(), y, y, own...);
+            CHECK(law.last_status() == UpdateStatus::refused);
+            CHECK(law.last_command() == sent);
+            CHECK(damp::isfinite(law.step(y, y, own...)));
+            CHECK(law.last_status() == UpdateStatus::ok);
+        };
+        const T u = static_cast<T>(0.6);
+        check(Law<kPiDob, T>{}, u, u);
+        check(Law<kPiDob, T>{}, T{5}, T{1});
+        check(Law<kPiAll, T>{}, u, u);
+        check(Law<kLqiRep, T>{}, u, u, ColVec<1, T>{static_cast<T>(0.1)});
+    }
+
+    TEST_CASE_TEMPLATE("a refused tick leaves every part, and gives the last input inside the limits", T, float, double) {
+        typename Law<kPiAll, T>::Tunable law;
+        typename Law<kPiAll, T>::Tunable alone;
+        for (int k = 0; k < 60; ++k) {
+            const T r = static_cast<T>(0.02 * k);
+            CHECK(law.step(r, T{0}) == alone.step(r, T{0}));
+            const T sent = law.last_command();
+            CHECK(law.step(runtime_nan<T>(), T{0}) == sent);
+            CHECK(law.step(T{0}, runtime_nan<T>()) == sent);
+            CHECK(law.last_status() == UpdateStatus::refused);
+            law.back_calculate(T{0}); // of a refused tick: nothing
+        }
+
+        Law<kLqiRep, T> lqi; // the law and the term each refuse their own reading
+        const T         nan = runtime_nan<T>();
+        const auto      refuses = [&](T y, T x) {
+            CHECK(damp::isfinite(lqi.step(T{1}, y, ColVec<1, T>{x})));
+            CHECK(lqi.last_status() == UpdateStatus::refused);
+            CHECK(damp::isfinite(lqi.step(T{1}, T{0}, ColVec<1, T>{})));
+            CHECK(lqi.last_status() == UpdateStatus::ok);
+        };
+        refuses(nan, T{0});
+        refuses(T{0}, nan);
+    }
+
+    TEST_CASE_TEMPLATE("the limits are the sum's, in rate too, and set_gains takes a redesign whole", T, float, double) {
+        typename Law<kPiAll, T>::Tunable law;
+        T                                last{0};
+        for (int k = 0; k < 60; ++k) {
+            const T u = law.step((k % 20 < 10) ? T{3} : T{-3}, T{0});
+            CHECK(damp::abs(u) <= T{1});
+            CHECK(damp::abs(u - last) <= static_cast<T>(0.2) + (T{4} * eps<T>())); // 200 per second over 1 ms
+            last = u;
+        }
+        auto lim = law.limits();
+        lim.actuator.upper(0) = runtime_nan<T>();
+        CHECK_FALSE(law.set_limits(lim));
+        lim.actuator.upper(0) = static_cast<T>(0.5);
+        CHECK(law.set_limits(lim));
+
+        const auto softer = design::pid(design::Parallel{.Kp = 1.0, .Ki = 1.0}, kTs, design::AntiWindup{.tracking_time = 0.0});
+        const auto slower = design::repetitive<24>({.frequency = 0.5 * kMains, .gain = 0.5, .lead = 2e-3}, kTs, design::BinomialFilter{}); // 40 samples
+        CHECK_FALSE(law.set_gains(design::augment(softer, kPr, kDob, slower)));                                                            // past the buffer
+        CHECK(law.law().gains().Kp == T{2});
+        CHECK(law.set_gains(design::augment(softer, kPr, kDob, kRep)));
+        CHECK(law.law().gains().Kp == T{1});
+        CHECK(law.limits().actuator.upper(0) == static_cast<T>(0.5));
+
+        typename Law<kPiDob, T>::Dense started; // no design yet: it starts with the design's limits, as a PID does
+        CHECK_FALSE(started.valid());
+        CHECK(started.step(T{1}, T{0}) == T{0});
+        CHECK(started.last_status() == UpdateStatus::refused);
+        CHECK(started.set_gains(kPiDob));
+        CHECK(started.step(T{3}, T{0}) == T{1});
+    }
+
+    TEST_CASE_TEMPLATE("it nests in a prefilter and a series, and a series is its law", T, float, double) {
+        static constexpr auto kSmooth = design::lowpass_1st({.cutoff = 20.0}, kTs);
+        static constexpr auto kOuter = design::prefilter(kSmooth, kPiDob);
+        static constexpr auto kAfter = design::series(design::augment(kPi, kRep), kSmooth, kOne);
+        static constexpr auto kInner = design::augment(design::series(kPi, kSmooth), kLag, kDob, kOne);
+        const auto            settles = [](auto loop) {
+            static_assert(SisoLaw<decltype(loop), T>);
+            Plant<T> plant;
+            for (int k = 0; k < 6000; ++k) {
+                plant.run(loop.step((k < 2000) ? T{3} : T{0.5}, plant.y));
+            }
+            CHECK(static_cast<double>(plant.y) == doctest::Approx(0.5).epsilon(0.01));
+        };
+        settles(Law<kOuter, T>{});
+        settles(Law<kAfter, T>{});
+        settles(Law<kInner, T>{});
+    }
+}
+
+// ---- about an operating point ----------------------------------------------------------
+
+namespace {
+
+constexpr double kFar = 4096.0;
+constexpr double kFarU = 512.0;
+constexpr auto   kAt = design::OperatingPoint{.x = {kFar}, .u = {kFarU}, .y = {kFar}};
+constexpr auto   kFarLimits = design::ActuatorLimits{.lower = {kFarU - 1.0}, .upper = {kFarU + 1.0}};
+constexpr auto   kPiAbout = design::augment(design::pid(kPlant, kTs, design::LoopShape{.crossover = 30.0}, kAt), kPr, kDob, kFarLimits);
+constexpr auto   kPiNear = design::augment(design::pid(kPlant, kTs, design::LoopShape{.crossover = 30.0}), kPr, kDob, kOne);
+constexpr auto   kFast = design::LQRCost{.Q = Matrix{{1.0}}, .R = 0.1};
+constexpr auto   kNoise = design::KalmanNoise{.Q = Matrix{{1e-2}}, .R = 1e-4};
+constexpr auto   kLqiAbout = design::augment(design::state_feedback(kPlant, kTs, kFast, design::IntegralAction{.Q = 100.0}, kAt), kRep, kFarLimits);
+constexpr auto   kLqgiAbout = design::augment(design::state_feedback(kPlant, kTs, kFast, kNoise, design::IntegralAction{.Q = 100.0}, kAt), kDob, kFarLimits);
+static_assert(kPiAbout && kPiNear && kLqiAbout && kLqgiAbout);
+
+/** @brief A value handed over at run time, as a sensor's or an operator's is. */
+template<typename T>
+T handed_over(T v) {
+    volatile T held = v;
+    return held;
+}
+
+/** @brief The worst difference of the laws @p far about the point and @p near on the deviations, in ulps of the point's u. */
+template<typename T, typename Far, typename Near, typename Tick>
+double ulps_apart(Far far, Near near, const Tick& tick) {
+    double worst = 0.0;
+    for (int k = 0; k < 500; ++k) {
+        const T      dr = (k % 200 < 100) ? T{0.5} : T{-0.25};
+        const T      dy = static_cast<T>(k % 64) / T{256}; // exact at the point's resolution, in float too
+        const double about = static_cast<double>(tick(far, handed_over(static_cast<T>(kFar) + dr), handed_over(static_cast<T>(kFar) + dy))) - kFarU;
+        worst = damp::max(worst, damp::abs(about - static_cast<double>(tick(near, dr, dy))));
+    }
+    return worst / (kFarU * static_cast<double>(eps<T>()));
+}
+
+} // namespace
+
+TEST_SUITE("Sum") {
+    TEST_CASE_TEMPLATE("about a far point it is the sum on the deviations, rests at the point's u, and moves with it", T, float, double) {
+        const auto by_y = [](auto& law, T r, T y) { return law.step(r, y); };
+        const auto by_x = [](auto& law, T r, T y) { return law.step(r, y, ColVec<1, T>{y}); };
+        CHECK(ulps_apart<T>(Law<kPiAbout, T>{}, Law<kPiNear, T>{}, by_y) <= 256.0);
+        CHECK(ulps_apart<T>(Law<kLqiAbout, T>{}, Law<kLqiRep, T>{}, by_x) <= 256.0);
+        CHECK(ulps_apart<T>(Law<kLqgiAbout, T>{}, Law<kLqgiDob, T>{}, by_y) <= 256.0);
+
+        typename Law<kPiAbout, T>::Tunable law;
+        const T                            r = static_cast<T>(kFar);
+        CHECK(law.last_command() == static_cast<T>(kFarU));
+        CHECK(law.step(r, r) == static_cast<T>(kFarU));
+        static_cast<void>(law.step(r + T{1}, r));
+        law.reset();
+        CHECK(law.step(r, r) == static_cast<T>(kFarU));
+
+        CHECK(law.set_limits({}));
+        auto to = design::OperatingPoint{.x = {2048.0}, .u = {100.0}, .y = {2048.0}};
+        CHECK(law.set_operating_point(to));
+        CHECK(law.operating_point().u(0) == T{100});
+        CHECK(law.step(T{2048}, T{2048}) == T{100});
+        to.u(0) = runtime_nan<double>();
+        CHECK_FALSE(law.set_operating_point(to));
+    }
+}

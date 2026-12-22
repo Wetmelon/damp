@@ -58,6 +58,7 @@
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/stsmc.hpp"
+#include "damp/controllers/sum.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/model_inverse.hpp"
 #include "damp/design/pid_design.hpp"
@@ -253,6 +254,9 @@ inline constexpr auto kPrefiltered = design::prefilter(design::lowpass_2nd({.cut
 inline constexpr auto kPrefilteredPoint = design::prefilter(design::lowpass_1st({.cutoff = 5.0}, 0.01), kPidPoint);                                                                                                                 // on a law about a point
 inline constexpr auto kSeries = design::series(kPiSlewed, design::notch({.center = 10.0, .Q = 1.0}, 0.01), design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}}); // design::series (#433)
 inline constexpr auto kSeriesPoint = design::series(kPidPoint, design::lowpass_1st({.cutoff = 5.0}, 0.01));                                                                                                                         // on a law about a point
+inline constexpr auto kAugmentDob = design::dob(StateSpace{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}}, 0.01, design::DOBSpec{.bandwidth = 20.0});
+inline constexpr auto kSum = design::augment(kPiSlewed, kAugmentDob, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}}); // design::augment (#432)
+inline constexpr auto kSumPoint = design::augment(kPidPoint, kAugmentDob);                                                                                                                    // on a law about a point
 
 /** @brief A law whose gains set_gains changes at run time: it takes back the gains it reports. */
 template<typename L>
@@ -298,6 +302,8 @@ static_assert(ram_ordered<kPrefiltered> && all_on_contract<kPrefiltered> && Hold
 static_assert(ram_ordered<kPrefilteredPoint> && all_on_contract<kPrefilteredPoint>);
 static_assert(ram_ordered<kSeries> && all_on_contract<kSeries> && HoldsMoveLimit<Law<kSeries, float>::Tunable, float>);
 static_assert(ram_ordered<kSeriesPoint> && all_on_contract<kSeriesPoint>);
+static_assert(ram_ordered<kSum> && all_on_contract<kSum> && HoldsMoveLimit<Law<kSum, float>::Tunable, float>);
+static_assert(ram_ordered<kSumPoint> && all_on_contract<kSumPoint>);
 
 // The structure is the design's: a PI's Law and a Smith predictor's with a PI primary hold no derivative,
 // and a PID's Law no gain its design leaves out (T_f = 0, b and c at 1 or 0, T_t = 0).
@@ -905,6 +911,8 @@ TEST_SUITE("Runtime contract") {
         check_refuses_on_every_store<kPrefilteredPoint, T>();
         check_refuses_on_every_store<kSeries, T>();
         check_refuses_on_every_store<kSeriesPoint, T>();
+        check_refuses_on_every_store<kSum, T>();
+        check_refuses_on_every_store<kSumPoint, T>();
         check_refuses<T>(PController<T>{design::pid(design::Parallel{.Kp = 2.0}, 0.01)});
         using Loop = Law<kPiLoop, T>;
         check_refuses<T>(SwitchedController<Loop, Loop, Loop, T>{});

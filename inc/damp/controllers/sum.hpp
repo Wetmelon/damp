@@ -1,0 +1,508 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+/**
+ * @file sum.hpp
+ * @brief Terms added to a law's command, behind one clamp: design::augment → design::SumResult → Sum
+ */
+
+#include "damp/backend.hpp"
+#include "damp/concepts.hpp"
+#include "damp/controllers/detail/composite.hpp"
+#include "damp/controllers/detail/siso_command.hpp"
+#include "damp/design/actuator_limits.hpp" // IWYU pragma: export (limits() returns a CommandLimits)
+#include "damp/design/detail/siso_actuator_limits.hpp"
+#include "damp/design/options.hpp"
+#include "damp/design/status.hpp"
+#include "damp/detail/law.hpp"
+#include "damp/detail/law_family.hpp"
+#include "damp/estimation/detail/estimate.hpp"
+#include "damp/estimation/update_status.hpp" // IWYU pragma: export (last_status())
+#include "damp/law.hpp"                      // IWYU pragma: export
+#include "damp/math/math.hpp"
+
+namespace damp {
+
+namespace design {
+
+/**
+ * @brief Holds a law's design, the designs of the terms added to its command, and the limits on the sum, checked together.
+ *
+ * It deploys as a `Law`, as each of its parts does.
+ *
+ * @tparam T     The law's scalar
+ * @tparam Inner The law's design
+ * @tparam Terms The terms' designs
+ */
+template<typename T, typename Inner, typename... Terms>
+struct [[nodiscard]] SumResult {
+    static constexpr size_t parts = 1 + sizeof...(Terms);               ///< The law and the terms
+    static constexpr size_t kReferences = detail::references_of<Inner>; ///< The reference r
+
+    Inner                 law{};                                   ///< The law's design
+    damp::tuple<Terms...> terms{};                                 ///< The terms' designs, in the call's order
+    CommandLimits<T>      limits{};                                ///< The limits on the sum, the input the plant gets
+    T                     Ts{};                                    ///< [s] The sample period of every part
+    bool                  success{false};                          ///< status == DesignStatus::ok
+    DesignStatus          status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+
+    /** @brief True when the design succeeded (success). */
+    [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /** @brief The law's design, part 0, or the I-th term's, from 1. */
+    template<size_t I>
+        requires(I < parts)
+    [[nodiscard]] constexpr const auto& part() const {
+        if constexpr (I == 0) {
+            return law;
+        } else {
+            return damp::get<I - 1>(terms);
+        }
+    }
+
+    /** @brief The same design in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr auto as() const {
+        return [&]<size_t... I>(damp::index_sequence<I...> /*terms*/) {
+            SumResult<U, decltype(damp::as<U>(law)), decltype(damp::as<U>(damp::get<I>(terms)))...> out{
+                .law = damp::as<U>(law),
+                .terms = {damp::as<U>(damp::get<I>(terms))...},
+                .limits = damp::as<U>(limits),
+                .Ts = static_cast<U>(Ts)
+            };
+            return detail::set_composite_status(out, status); // a filter may lose its poles in U
+        }(damp::make_index_sequence<sizeof...(Terms)>{});
+    }
+};
+
+namespace detail {
+
+/** @brief The options design::augment takes. */
+using augment_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits>;
+
+/** @brief Whether a sum takes the law @p R: one command and one reference, and neither an MPC, which plans over the actuator's range, nor an observer, whose step(y, u) is no law's. */
+template<typename R>
+inline constexpr bool sum_takes_law = one_command<R> && references_of<R> == 1 && !requires(const R& r) { point_design(r).mpc; };
+
+/** @brief A design that runs on the error, by step(e) and track(u, e), and about no operating point: a repetitive controller, a PR, or a lead-lag. */
+template<typename R>
+inline constexpr bool error_term = [] {
+    if constexpr (requires(const R& r) { r.gains.lead_samples; }) {
+        return true; // its runtime's buffer needs the design itself
+    } else if constexpr (one_command<R> && !siso_about_point<R>) {
+        return requires(typename law_dense<design_type<R>, double>::type& law, double e) { law.step(e); law.track(e, e); };
+    } else {
+        return false;
+    }
+}();
+
+/** @brief Whether design::augment takes the terms @p Terms: one at least, each on the error or a disturbance observer, and one observer at most. */
+template<typename... Terms>
+inline constexpr bool augment_takes_terms = sizeof...(Terms) > 0 && ((error_term<Terms> || ::damp::detail::observer_design<Terms>) && ...) && (size_t{0} + ... + (::damp::detail::observer_design<Terms> ? size_t{1} : size_t{0})) <= 1;
+
+/** @brief Whether the law of the design @p R gives an observer beside it y at its operating point: it is about none, or it holds the point's one y (a law on a measured state holds no y). */
+template<typename R>
+inline constexpr bool sum_point_known = [] {
+    using Point = damp::remove_cvref_t<decltype(point_design(damp::declval<const R&>()))>;
+    using Runtime = law_dense<design_type<Point>, double>::type;
+    if constexpr (requires(const Runtime& held) { held.operating_point(); }) {
+        return decltype(damp::declval<const Runtime&>().operating_point().y)::rows() == 1;
+    } else {
+        return true;
+    }
+}();
+
+/** @brief design::augment's split of its trailing arguments: the terms, @p terms so far, up to the first option, and then the design. */
+template<typename Inner, typename... Terms, typename... Opts>
+[[nodiscard]] constexpr auto augment_with(const Inner& law, const damp::tuple<Terms...>& terms, const Opts&... opts) {
+    constexpr bool kLaw = sum_takes_law<Inner>;
+    constexpr bool kTerms = augment_takes_terms<Terms...>;
+    static_assert(
+        kLaw,
+        "design::augment(law, terms..., opts...) takes a law with one command and one reference first: a SISO law's design, or an LQ law's of a plant "
+        "with one input and one tracked output. An MPC plans its inputs without the terms' share."
+    );
+    static_assert(
+        kTerms,
+        "design::augment(law, terms..., opts...) adds terms that run beside the law: one disturbance observer (design::dob), and any number that run on the error, "
+        "a repetitive controller, a PR, or a lead-lag about no operating point."
+    );
+    check_siso_options<augment_options, Opts...>();
+    if constexpr (kLaw && kTerms) {
+        constexpr bool kPoint = (error_term<Terms> && ...) || sum_point_known<Inner>;
+        static_assert(
+            kPoint,
+            "A disturbance observer beside a law about an operating point reads y less the point's, which the law has to hold: "
+            "a SISO law does, and an LQ law with a filter (KalmanNoise) on a plant with one output. An LQ law on a measured state holds x and u alone."
+        );
+        using T = damp::remove_cvref_t<decltype(law_period(law))>;
+        SumResult<T, Inner, Terms...> out{
+            .law = law,
+            .terms = terms,
+            .limits = {.actuator = siso_actuator_limits_of<T>(opts...), .actuator_rate = siso_actuator_rate_limits_of<T>(opts...)},
+            .Ts = law_period(law)
+        };
+        const bool one_period = [&]<size_t... I>(damp::index_sequence<I...> /*terms*/) {
+            return (same_period(damp::get<I>(terms).Ts, out.Ts) && ...);
+        }(damp::make_index_sequence<sizeof...(Terms)>{});
+        return set_composite_status(out, !out.limits.valid() ? DesignStatus::invalid_parameter : (one_period ? DesignStatus::ok : DesignStatus::invalid_sample_time));
+    } else {
+        return SumResult<double, Inner>{}; // the message says why: nothing further
+    }
+}
+
+/** @brief The next argument is a term: it joins @p terms. */
+template<typename Inner, typename... Terms, typename Next, typename... Rest>
+    requires(!design_option<Next>)
+[[nodiscard]] constexpr auto augment_with(const Inner& law, const damp::tuple<Terms...>& terms, const Next& next, const Rest&... rest) {
+    return [&]<size_t... I>(damp::index_sequence<I...> /*terms*/) {
+        return augment_with(law, damp::tuple<Terms..., Next>{damp::get<I>(terms)..., next}, rest...);
+    }(damp::make_index_sequence<sizeof...(Terms)>{});
+}
+
+} // namespace detail
+
+/**
+ * @brief Designs a law with terms added to its command, a disturbance observer or terms on the error, ahead of the actuator's limits.
+ *
+ * Adds terms that run beside a law to its command, u = u_fb(r, y) + Σ uᵢ, and clamps the sum. A disturbance
+ * observer (`design::dob`) adds the estimate of a disturbance at the plant's input, with its sign changed. A
+ * repetitive controller, a PR, or a lead-lag adds its output on the error r − y, such as a PR at a harmonic
+ * that a PID leaves. No part winds up behind the clamp, and none takes up what another one pushes.
+ *
+ * The law has one command and one reference: a SISO law, or an LQ law of a plant with one input and one
+ * tracked output. An MPC is refused, as it plans its inputs over the actuator's range without the terms'
+ * share, and so is a second law with an integral, such as a PID as a term: how two integrals of one error
+ * share a command is not determined.
+ *
+ * Each term is in the feedback loop, so it changes the law's margins, and the design does not check them.
+ *
+ * @code
+ * constexpr double     kTs = 1e-3;
+ * constexpr StateSpace kPlant{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}}; // 10/(s + 10)
+ * constexpr auto       kDob = design::dob(kPlant, kTs, design::DOBSpec{.bandwidth = 200.0});
+ * constexpr auto       kSpeed = design::pid(kPlant, kTs, design::LoopShape{.crossover = 30.0});
+ * constexpr auto       kDrive = design::augment(kSpeed, kDob, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+ *
+ * static constinit Law<kDrive, float> drive; // the designs and the limits are constants of the type
+ * float u = drive.step(r, y);                // each period: the PID, the observer, the clamp on their sum
+ * @endcode
+ *
+ * @par Options
+ * - `ActuatorLimits`: the actuator's, on the sum. Give them here and not to the parts.
+ * - `ActuatorRateLimits`: the actuator's, on the sum.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: a term is designed at another sample period than the law.
+ * - `invalid_parameter`: a limit is not a box.
+ * - Any status of the law's design or a term's that failed, the law's first.
+ *
+ * @par Algorithm
+ * With @f$v@f$ the input that went out and @f$e = v - \sum u_i@f$ what the clamp cut off, a term on the
+ * error is told of the part of @f$e@f$ that takes its own command toward 0, and by no more than takes it
+ * there. The law is told the same way, with its rest, 0 or the operating point's u, or @f$v@f$ where that is
+ * farther, in place of 0. At least one part has room for the correction, so the sum comes back to the limit.
+ *
+ * Told of all of @f$e@f$, each part would take the others' excess for its own. Two parts with short tracking
+ * times then correct the sum twice over, which grows without bound, or drift apart, one up and the other
+ * down, for as long as the clamp lasts. The observer is told the plant's input instead, which its estimate
+ * needs, and so is an estimator in the law.
+ *
+ * @param law  The design of the law, with one command and one reference
+ * @param rest The designs of the terms, at the law's sample period, then the options, in any order, at most one of each kind
+ * @return A @ref SumResult, which holds the designs and the limits
+ */
+template<typename Inner, typename... Rest>
+[[nodiscard]] constexpr auto augment(const Inner& law, const Rest&... rest) {
+    return detail::augment_with(law, damp::tuple<>{}, rest...);
+}
+
+} // namespace design
+
+namespace detail {
+
+/** @brief What a sum reads of its design beside its parts: its period. */
+template<typename T, SisoShape Siso = SisoShape{}>
+struct SumSet {
+    static constexpr SisoShape siso = Siso;            ///< The limits held
+    static constexpr Checked   checked = Siso.checked; ///< Where its design is checked: where_declared for a `constexpr` design's Law, whose valid() is true
+
+    T Ts{}; ///< [s] The sample period
+
+    /** @brief The set of the design @p res. */
+    template<typename R>
+    [[nodiscard]] static constexpr damp::optional<SumSet> of(const R& res) {
+        return SumSet{.Ts = static_cast<T>(res.Ts)};
+    }
+};
+
+/** @brief A sum's term is a disturbance observer. The rest run on the error. */
+template<typename P>
+concept ObserverTerm = requires(const P& term) { term.disturbance_estimate(); };
+
+} // namespace detail
+
+/**
+ * @brief Runs a law and the terms added to its command, behind one clamp, as `design::augment` designs them.
+ *
+ * Call it as you call the law: `step(r, y)`. Where the law does not read y itself, as an LQ law that reads
+ * the state, y comes first and the law's own reading after it: `step(r, y, x)`.
+ *
+ * @code
+ * static constinit Law<kDrive, float> drive; // kDrive = design::augment(kSpeed, kDob, design::ActuatorLimits{…})
+ * float u = drive.step(r, y);                // each period: the input for the plant, inside the limits
+ * @endcode
+ *
+ * | Member | What it is |
+ * | --- | --- |
+ * | step(r, y), step(r, y, m) | one tick: the law, the terms, then the limits on their sum |
+ * | track(u, r, y), track(u, r, y, m) | in place of `step` while another source drives the plant |
+ * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the limits changed it |
+ * | limits(), set_limits(lim) | the limits on the sum; the law's own are `law().limits()` |
+ * | last_command(), last_status() | the last input returned, and whether the last tick was taken |
+ * | operating_point(), set_operating_point(op) | the law's point, and moves it |
+ * | valid(), sample_time() | whether every part runs; their sample period |
+ * | reset() | every part at rest |
+ * | set_gains(res) | installs another design of the same parts, or nothing |
+ * | law(), `part<I>()` | the law; the I-th term, from 1, with its own functions, such as an observer's estimate |
+ *
+ * @par Anti-windup
+ * The parts learn once a tick what the clamp cut off, at the start of the next `step` or with
+ * `back_calculate`. Between the two, `law().i_term()` still shows the integral before that.
+ *
+ * @par Handing over
+ * With `track(u, …)` the law tracks what the terms leave of u, so the next `step` at the same arguments
+ * starts from u. A term on the error starts from 0, and a repetitive controller then adds the correction it
+ * had learned. A disturbance observer keeps estimating while another source drives the plant.
+ *
+ * @par About an operating point
+ * The law alone adds the point's u. A disturbance observer runs on u and y less the point's. The limits are
+ * absolute, and `set_operating_point(op)` moves the input by the difference of the points' u at once.
+ *
+ * @par A NaN or infinite argument
+ * On a SISO law it refuses the tick: every part keeps its memory, and `step` returns the last input, inside
+ * the limits. An LQ law refuses it itself, and each term that reads it holds its last output.
+ *
+ * @see design::augment
+ *
+ * @tparam T     Scalar type, float or double
+ * @tparam Store Where the designs and the limits live, set by `Law<kRes, T>` or deduced from the design
+ * @tparam N     The number of parts, the law and its terms
+ */
+template<typename T, typename Store, size_t N>
+class Sum : public detail::ClampedComposite<Sum<T, Store, N>, T, Store, N> {
+    using Core = detail::ClampedComposite<Sum, T, Store, N>;
+    friend Core; // its report() and rest()
+    using Core::cmd_;
+    using Inner = Core::Inner; ///< The law
+
+    /** @brief The law reads @p M alone after r: its tick is not one of y and M, as a PID's step(r, y, dt) is. */
+    template<typename M>
+    static constexpr bool kOwnReading = requires(Inner& in, T r, const M& m) { in.step(r, m); } && !requires(Inner& in, T r, const M& m) { in.step(r, r, m); };
+
+    // ---- members ------------------------------------------------------------------------
+
+    damp::array<T, N> asked_{}; ///< Each part's last command, the law's first
+
+public:
+    // ---- constructors -------------------------------------------------------------------
+
+    /** @brief Constructs the law of a `constexpr` design, whose type holds it; one without a design is not `valid()`. */
+    constexpr Sum() { rest(); }
+
+    /** @brief Constructs the law from its design. A failed one does not compile when constant-evaluated, and at run time leaves the law not `valid()`. */
+    template<detail::composite_result R>
+    constexpr Sum(const R& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : Core(result) {
+        rest();
+    }
+
+    // ---- the tick -----------------------------------------------------------------------
+
+    /**
+     * @brief Runs one tick, the law, the terms, and the limits on their sum, and returns the input for the plant.
+     *
+     * @param r The reference
+     * @param y The reading
+     * @return The input, inside the limits; 0 on a law that is not `valid()`
+     */
+    [[nodiscard]] constexpr T step(T r, T y)
+        requires requires(Inner& in) { in.step(r, y); }
+    {
+        return tick(r, y, y);
+    }
+
+    /** @brief Runs one tick on a law that does not read y: @p y for the terms, then the law's own reading @p m, such as the state x. */
+    template<typename M>
+        requires(kOwnReading<M>)
+    [[nodiscard]] constexpr T step(T r, T y, const M& m) {
+        return tick(r, y, m);
+    }
+
+    /**
+     * @brief Takes the place of `step(r, y)` while another source drives the plant, so that the next input
+     *        starts from @p u.
+     *
+     * @param u The input applied to the plant
+     * @param r The reference
+     * @param y The reading
+     */
+    constexpr void track(T u, T r, T y)
+        requires requires(Inner& in) { in.track(u, r, y); }
+    {
+        follow(u, r, y, y);
+    }
+
+    /** @brief Takes the place of `step(r, y, m)` while another source drives the plant. */
+    template<typename M>
+        requires(kOwnReading<M>)
+    constexpr void track(T u, T r, T y, const M& m) {
+        follow(u, r, y, m);
+    }
+
+    // ---- parts --------------------------------------------------------------------------
+
+    using Core::law;
+
+private:
+    // ---- the tick's parts ---------------------------------------------------------------
+
+    /** @brief One tick on the reading @p y for the terms, and @p m for the law. */
+    template<typename M>
+    [[nodiscard]] constexpr T tick(T r, T y, const M& m) {
+        if (!this->valid()) {
+            return T{0};
+        }
+        if (!this->takes(r, y, m)) {
+            return cmd_.held();
+        }
+        this->settle();
+        asked_[0] = law().step(r, m);
+        each_term([&](auto& term, T& asked) {
+            if constexpr (detail::ObserverTerm<damp::remove_cvref_t<decltype(term)>>) {
+                asked = term.step(about(y), T{0});
+            } else {
+                asked = term.step(r - y);
+            }
+        });
+        this->pending_ = true;
+        return cmd_.emit(total());
+    }
+
+    /** @brief track's tick: the terms on the error from 0, the observer as it is, and the law on what they leave of @p u. */
+    template<typename M>
+    constexpr void follow(T u, T r, T y, const M& m) {
+        if (!this->valid()) {
+            return;
+        }
+        const bool ok = this->takes(y, m) && cmd_.takes(u, r);
+        if (Core::kSiso && !ok) {
+            return;
+        }
+        this->settle();
+        if (!ok) {
+            law().track(u, r, m); // the law refuses it, and runs its time update
+            return;
+        }
+        asked_[0] = cmd_.saturate(u);
+        each_term([&](auto& term, T& asked) {
+            if constexpr (detail::ObserverTerm<damp::remove_cvref_t<decltype(term)>>) {
+                asked = term.step(about(y), T{0});
+            } else {
+                asked = T{0};
+                term.track(asked, r - y);
+            }
+            asked_[0] -= asked;
+        });
+        law().track(asked_[0], r, m);
+        cmd_.hand_over(u);
+        tell_parts(u, T{0}, T{0});
+    }
+
+    /** @brief @p on(term, its command) for each term. */
+    template<typename On>
+    constexpr void each_term(const On& on) {
+        [&]<size_t... I>(damp::index_sequence<I...> /*terms*/) {
+            const auto one = [&](auto&& term, T& asked) { on(term, asked); };
+            (one(this->template part<I + 1>(), asked_[I + 1]), ...);
+        }(damp::make_index_sequence<N - 1>{});
+    }
+
+    /** @brief y less the operating point's y, formed once; as it is without a point. */
+    [[nodiscard]] constexpr T about(T y) const {
+        if constexpr (Core::kPoint) {
+            return detail::formed(y - law().operating_point().y(0));
+        } else {
+            return y;
+        }
+    }
+
+    // ---- anti-windup --------------------------------------------------------------------
+
+    /** @brief The parts' commands together, before the limits. */
+    [[nodiscard]] constexpr T total() const {
+        T sum = asked_[0];
+        for (size_t i = 1; i < N; ++i) {
+            sum += asked_[i];
+        }
+        return sum;
+    }
+
+    /** @brief Tells the parts that the plant received @p u_sat, @p u_ff of it added after the sum: what a clamp cut off, past the rounding of the sum. */
+    constexpr void report(T u_sat, T u_ff) {
+        const T sum = total();
+        const T cut = (u_sat - u_ff) - sum;
+        const T tol = T{4} * eps<T>() * (damp::abs(u_sat) + damp::abs(u_ff) + damp::abs(sum));
+        tell_parts(u_sat, u_sat - u_ff, (damp::abs(cut) > tol) ? cut : T{0});
+    }
+
+    /** @brief Tells the parts of @p u_sat, and each of its part of @p cut, off a sum of which @p sent went out (design::augment, Algorithm). */
+    constexpr void tell_parts(T u_sat, T sent, T cut) {
+        const T at = this->absolute(T{0});
+        law().back_calculate(u_sat, u_sat - asked_[0] - toward(cut, damp::min(at, sent) - asked_[0], damp::max(at, sent) - asked_[0]));
+        each_term([&](auto& term, T asked) {
+            if constexpr (detail::ObserverTerm<damp::remove_cvref_t<decltype(term)>>) {
+                term.back_calculate(this->deviation(u_sat));
+            } else {
+                term.back_calculate(asked + toward(cut, -asked, -asked)); // its own command, cut: what the others add is not its concern
+            }
+        });
+    }
+
+    /** @brief @p cut, as far as it goes down to @p lower or up to @p upper. */
+    [[nodiscard]] static constexpr T toward(T cut, T lower, T upper) { return damp::clamp(cut, damp::min(lower, T{0}), damp::max(upper, T{0})); }
+
+    /** @brief The record of a law that has run no tick: the input at rest, 0 or the operating point's u. */
+    constexpr void rest() {
+        asked_ = {};
+        asked_[0] = this->absolute(T{0});
+        cmd_.hand_over(asked_[0]);
+    }
+};
+
+/** @brief Deduce the runtime from its design, keeping the result's scalar. */
+template<typename T, typename Inner, typename... Terms>
+Sum(const design::SumResult<T, Inner, Terms...>&)
+    -> Sum<T, detail::dense_composite_store_t<design::SumResult<T, Inner, Terms...>, T, detail::SumSet<T>>, 1 + sizeof...(Terms)>;
+
+namespace detail {
+
+/** @brief A law with terms added to its command deploys as Sum. */
+template<typename U, typename Inner, typename... Terms>
+struct law_family<design::SumResult<U, Inner, Terms...>> : composite_family {
+    template<const auto& Res, typename T, typename Gains>
+    using runtime = Sum<T, composite_store_t<Res, T, Gains, SumSet<T>>, 1 + sizeof...(Terms)>; ///< The runtime on a gain store
+    /** @brief The period, on the design's limits. */
+    template<const auto& Res, typename T>
+    [[nodiscard]] static constexpr auto gain_set() {
+        return SumSet<T, siso_shape_of(Res)>::of(Res);
+    }
+};
+
+} // namespace detail
+
+} // namespace damp
