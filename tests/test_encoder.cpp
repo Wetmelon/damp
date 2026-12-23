@@ -22,6 +22,7 @@
 #include "damp/matrix/colvec.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
 
@@ -427,5 +428,29 @@ TEST_SUITE("EncoderTracker") {
         CHECK_FALSE(none.valid());
         none.update(SplitReal<double>(0.1), 1e-4);
         CHECK(none.last_status() == UpdateStatus::refused);
+    }
+
+    TEST_CASE("QuadratureDecoder, PhaseUnwrapper, and EncoderTracker tick in a constant expression") {
+        static_assert([] {
+            QuadratureDecoder decoder{QuadMode::X4};
+            static_cast<void>(decoder.update(false, false));
+            static_cast<void>(decoder.update(true, false));
+            const int32_t two = decoder.update(true, true);
+            decoder.index(true);
+            return (two == 2 || two == -2) && decoder.position() == 0;
+        }());
+        static_assert([] {
+            PhaseUnwrapper<double> unwrap;
+            static_cast<void>(unwrap.update(0.4));
+            return test::within_ulps(unwrap.update(-0.4).value(), 0.6); // forward across the seam
+        }());
+        static_assert([] {
+            EncoderTracker<double> tracker{design::encoder_tracker({.bandwidth = 500.0}, 1e-3)};
+            for (int k = 1; k <= 60; ++k) {
+                tracker.predict(1e-3);
+                tracker.update(SplitReal<double>{k, 0.0}, 1e-3); // a count a tick
+            }
+            return damp::abs(tracker.velocity() - 1000.0) < 1.0;
+        }());
     }
 }

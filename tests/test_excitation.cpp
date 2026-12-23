@@ -17,6 +17,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
 
@@ -475,5 +476,63 @@ TEST_SUITE("Excitation Impulse / Step / Schroeder") {
         }
         CHECK(worst < 0.05);
         CHECK(c.time() == doctest::Approx(10.0f).epsilon(1e-6));
+    }
+
+    TEST_CASE("every test signal ticks in a constant expression, on its clock and at a time given") {
+        static constexpr double kTs = 0.01;
+        static_assert([] {
+            Chirp chirp{design::chirp(design::ChirpSpec{.amplitude = 2.0, .start_frequency = 1.0, .end_frequency = 5.0, .duration = 0.05}, kTs)};
+            while (!chirp.done()) {
+                if (damp::abs(chirp.step()) > 2.0) {
+                    return false;
+                }
+            }
+            return chirp.step() == 0.0 && damp::abs(chirp.step(0.02)) <= 2.0;
+        }());
+        static_assert([] {
+            Impulse impulse{design::impulse(design::ImpulseSpec{.amplitude = 3.0, .width = 2.0 * kTs}, kTs)};
+            return impulse.step() == 3.0 && impulse.step() == 3.0 && impulse.step() == 0.0;
+        }());
+        static_assert([] {
+            MultiSine    tones{design::multi_sine(design::MultiSineSpec{.tones = {{.amplitude = 1.0, .frequency = 1.0}, {.amplitude = 0.5, .frequency = 2.0}}}, kTs)};
+            const double first = tones.step();
+            return test::within_ulps(first, tones.step(0.0)) && damp::abs(tones.step()) <= 1.5;
+        }());
+        static_assert([] {
+            PRBS   prbs{design::prbs(design::PRBSSpec{.amplitude = 1.0, .lfsr_order = 5, .clock_period = kTs, .seed = 0x1U}, kTs)};
+            double sum = 0.0;
+            for (int k = 0; k < 31; ++k) {
+                sum += prbs.step();
+            }
+            return damp::abs(sum) == 1.0 && damp::abs(prbs.step(0.05)) == 1.0; // a maximal sequence: one more of one level than of the other
+        }());
+        static_assert([] {
+            Ramp ramp{design::ramp(design::RampSpec{.target = -1.0, .rate = 10.0, .hold_at_end = 0.2}, kTs)};
+            static_cast<void>(ramp.step());
+            return ramp.step() < 0.0 && ramp.step(0.15) == -1.0;
+        }());
+        static_assert([] {
+            Step step{design::step(design::StepSpec{.amplitude = 1.5, .min_hold = 2.0 * kTs, .max_hold = 1.0, .settle_rate_tol = 0.01}, kTs)};
+            int  ticks = 0;
+            for (; !step.done() && ticks < 100; ++ticks) {
+                static_cast<void>(step.step());
+                step.observe(1.0); // the output rests
+            }
+            return step.settled() && ticks < 100;
+        }());
+        static_assert([] {
+            StepTrain train{design::step_train(design::StepTrainSpec{.amplitude = 2.0, .hold = kTs, .cycles = 2}, kTs)};
+            return train.step() == 2.0 && train.step() == -2.0 && train.step(0.5 * kTs) == 2.0;
+        }());
+        static_assert([] {
+            SteppedSine sine{design::stepped_sine(design::SteppedSineSpec{.frequencies = {10.0, 20.0}, .amplitude = 1.5, .cycles_per_freq = 1}, kTs)};
+            int         ticks = 0;
+            for (; !sine.done(); ++ticks) {
+                if (damp::abs(sine.step()) > 1.5) {
+                    return false;
+                }
+            }
+            return ticks == 10 + 5;
+        }());
     }
 }

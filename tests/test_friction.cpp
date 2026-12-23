@@ -217,4 +217,14 @@ TEST_SUITE("Friction") {
             CHECK(f.step(T(-1000), T(1e-3)) == doctest::Approx(-force).epsilon(1e-5));
         }
     }
+
+    TEST_CASE("LuGre ticks in a constant expression") {
+        static_assert([] {
+            LuGre<double> friction{guide};
+            for (int k = 0; k < 200; ++k) {
+                static_cast<void>(friction.step(0.05, 1e-3));
+            }
+            return damp::abs(friction.force() - stribeck_force(guide, 0.05)) < 1e-3 * guide.Fs;
+        }());
+    }
 }

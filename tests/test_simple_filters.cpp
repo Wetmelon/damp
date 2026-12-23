@@ -112,4 +112,14 @@ TEST_SUITE("Simple filters") {
         cf.step(1.02, 0.0, 0.01);
         CHECK(cf.value() == doctest::Approx(1.02));
     }
+
+    TEST_CASE("MedianFilter ticks in a constant expression") {
+        static_assert([] {
+            MedianFilter<3, double> median{3};
+            for (const double x : {1.0, 1.0, 9.0}) {
+                static_cast<void>(median.step(x));
+            }
+            return median.step(1.0) == 1.0; // the spike never comes through
+        }());
+    }
 }

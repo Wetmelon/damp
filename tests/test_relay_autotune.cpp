@@ -247,4 +247,22 @@ TEST_SUITE("Relay Autotune Runtime") {
         REQUIRE(out.status == RelayAutotuneStatus::Done);
         CHECK(out.Ks == doctest::Approx(K).epsilon(0.15));
     }
+
+    TEST_CASE("RelayAutotuner ticks in a constant expression") {
+        static_assert([] {
+            constexpr double Ts = 0.05;
+            RelayAutotuner   tuner{design::relay_test({.amplitude = 1.0, .hysteresis = 0.02}, Ts, design::LimitCycle<double>{.warmup = 1, .measure = 2, .period_tolerance = 0.2})};
+            double           lag = 0.0; // an integrator behind a lag of 0.5 s
+            double           y = 0.0;
+            for (int k = 0; k < 600; ++k) {
+                const auto out = tuner.step(y);
+                if (out.status == RelayAutotuneStatus::Done || out.status == RelayAutotuneStatus::Failed) {
+                    return out.status == RelayAutotuneStatus::Done;
+                }
+                y += Ts * lag;
+                lag += (Ts / 0.5) * (out.u - lag);
+            }
+            return false;
+        }());
+    }
 } // TEST_SUITE

@@ -11,6 +11,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
 
@@ -362,5 +363,30 @@ TEST_SUITE("Tier-2 IO appliances") {
         tick(false);
         CHECK(on); // single false sample didn't flip it
         CHECK_FALSE(changed);
+    }
+
+    TEST_CASE("every IO block ticks in a constant expression") {
+        static constexpr RangeMonitor<double> kNe43{{.valid = {.lower = 0.5, .upper = 4.5}, .fault = {.lower = 0.25, .upper = 4.75}}};
+        static constexpr auto                 kPercent = two_point_cal(0.5, 0.0, 4.5, 100.0);
+        static_assert([] {
+            io::AnalogInput<double> input{kPercent, kNe43};
+            const bool              scaled = test::within_ulps(input.step(2.5), 50.0) && input.valid();
+            static_cast<void>(input.step(0.1));
+            return scaled && input.faulted();
+        }());
+        static_assert([] {
+            io::RedundantAnalogPair<double> pair{io::AnalogInput<double>{kPercent, kNe43}, io::AnalogInput<double>{kPercent, kNe43}, AnalogCrossMode::SameSlope, 2.0};
+            return pair.step(2.5, 2.5).agree() && pair.step(2.5, 0.1).status == AnalogCrossStatus::ChannelAOnly;
+        }());
+        static_assert([] {
+            io::AxisInput<double> axis{AffineCal<double>{1.0, 0.0}, 0.1, 1.0, 1.0};
+            return axis.step(0.05) == 0.0 && test::within_ulps(axis.step(-1.0), -1.0);
+        }());
+        static_assert([] {
+            io::Button<int> button{2, 5}; // in ticks
+            button.step(true, 1);
+            button.step(true, 1);
+            return button.down() && button.pressed();
+        }());
     }
 }

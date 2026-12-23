@@ -299,4 +299,18 @@ TEST_SUITE("FIR") {
         }
         CHECK(std::abs(g) < 1e-5f); // DC null
     }
+
+    TEST_CASE("NlmsFilter ticks in a constant expression") {
+        static_assert([] {
+            NlmsFilter<2, double> nlms;
+            if (!nlms.set_gains({.taps = 1, .step_size = 1.0})) {
+                return false;
+            }
+            for (int k = 0; k < 8; ++k) {
+                const double x = (k % 2 == 0) ? 1.0 : -1.0;
+                static_cast<void>(nlms.step(x, 0.5 * x));
+            }
+            return damp::abs(nlms.coefficient(0) - 0.5) < 1e-6;
+        }());
+    }
 }

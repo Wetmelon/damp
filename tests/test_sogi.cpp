@@ -433,6 +433,20 @@ TEST_CASE("MSTOGI runtime - simple per-call frequency interface") {
     CHECK(q_amp == doctest::Approx(1.0f).epsilon(0.05f));
 }
 
+TEST_CASE("SOGI and MSTOGI tick in a constant expression") {
+    static constexpr auto track = [](auto generator) {
+        double worst = 0.0;
+        for (int k = 0; k < 500; ++k) {
+            const double x = damp::cos(2.0 * std::numbers::pi * k / 100.0); // 50 Hz at 5 kHz
+            const auto   pair = generator.step(x, {.frequency = 50.0, .gain = 1.414}, 2e-4);
+            worst = (k >= 400) ? damp::max(worst, damp::abs(pair.first - x)) : 0.0;
+        }
+        return worst < 0.1; // settled on the tone
+    };
+    static_assert(track(SOGI<double>{}));
+    static_assert(track(MSTOGI<double>{}));
+}
+
 TEST_SUITE("sogi_fll") {
     TEST_CASE("locks onto a tone offset from the initial guess") {
         const double fs = 2000.0, dt = 1.0 / fs;

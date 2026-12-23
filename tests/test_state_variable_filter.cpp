@@ -354,4 +354,17 @@ TEST_SUITE("StateVariableFilter") {
         CHECK(rest[1].x == doctest::Approx(5.0));
         CHECK(std::abs(rest[1].dx) < 1e-9);
     }
+
+    TEST_CASE("StateVariableFilter ticks in a constant expression, with every signal sampled and with one held") {
+        static_assert([] {
+            StateVariableFilter<2, double> filter{state_variable_filter({.cutoff = 50.0}, 1e-3)};
+            for (int k = 0; k < 100; ++k) {
+                static_cast<void>(filter.step(ColVec<2, double>{1e-3 * k, 1.0}));
+            }
+            const bool sampled = damp::abs(filter[0].dx - 1.0) < 1e-6 && damp::abs(filter[1].x - 1.0) < 1e-6;
+            static_cast<void>(filter.step(ColVec<1, double>{0.1}, ColVec<1, double>{1.0}));
+            static_cast<void>(filter.step(ColVec<1, double>{0.101}, {1.0}));
+            return sampled && damp::abs(filter[1].x - 1.0) < 1e-6;
+        }());
+    }
 }
