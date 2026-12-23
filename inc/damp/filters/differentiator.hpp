@@ -51,9 +51,10 @@
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/estimation/detail/estimate.hpp"
-#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
-#include "damp/law.hpp"                        // IWYU pragma: export
-#include "damp/math/math.hpp"                  // damp::sqrt, damp::abs, damp::sgn
+#include "damp/estimation/detail/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp" // IWYU pragma: export
+#include "damp/law.hpp"                      // IWYU pragma: export
+#include "damp/math/math.hpp"                // damp::sqrt, damp::abs, damp::sgn
 
 namespace damp {
 

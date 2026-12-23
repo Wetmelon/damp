@@ -125,7 +125,7 @@ constexpr auto impulse(const ImpulseSpec<T>& spec) {
 } // namespace design
 
 /**
- * @ingroup discrete_controllers
+ * @ingroup identification
  * @brief Generates an impulse, a rectangular pulse of a set height and width, then 0.
  *
  * Call `step()` once per tick: it returns the height for the design's `width_samples` ticks, then 0.

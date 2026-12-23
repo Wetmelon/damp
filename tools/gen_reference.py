@@ -22,6 +22,7 @@ CATS = [
     # --- Runtime (generic) ---
     ("controllers", "Runtime controllers"),
     ("estimation",  "Observers & estimators"),
+    ("identification", "Identification on target"),
     ("filters",     "Filters & signal conditioning"),
     # --- Shared helpers (public core; full packs deferred) ---
     ("trajectory",  "Trajectories (motion pack, opt-in)"),

@@ -22,7 +22,7 @@
  *   a compensator (run it on the reference speed and add its force as feedforward). It is also a
  *   Dynamics model ż = f(z, v), for design::linearize, the EKF, and the simulators.
  *
- * design::fit_friction (estimation/friction_identification.hpp) finds the static part of the parameters from measurements.
+ * design::fit_friction (identification/friction.hpp) finds the static part of the parameters from measurements.
  *
  * @see "A New Model for Control of Systems with Friction" (Canudas de Wit, Olsson, Åström,
  *      Lischinsky, 1995), IEEE TAC 40(3), doi:10.1109/9.376053

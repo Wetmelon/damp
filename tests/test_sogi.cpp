@@ -9,7 +9,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/model_result.hpp"
 #include "damp/design/status.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/filters/sogi.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"

@@ -201,7 +201,7 @@ stepped_sine(const SteppedSineSpec<NFreq, T>& spec, T Ts) {
 } // namespace design
 
 /**
- * @ingroup discrete_controllers
+ * @ingroup identification
  * @brief Generates a stepped sine, which runs a sine at one frequency after another from a table.
  *
  * Call `step()` once per tick: it returns the sine's value, and 0 once the last frequency is over.

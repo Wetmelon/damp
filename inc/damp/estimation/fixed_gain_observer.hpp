@@ -70,9 +70,11 @@
 #include "damp/detail/masked_gains.hpp"
 #include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
+#include "damp/estimation/innovation_gate.hpp" // IWYU pragma: export
 #include "damp/estimation/kalman_filter.hpp"   // design::ObserverResult, the designs the observer runs; KalmanFilter, Law<kRes, T>::Recursive
 #include "damp/estimation/observer_shape.hpp"  // IWYU pragma: export
-#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
+#include "damp/estimation/update_status.hpp"   // IWYU pragma: export
 #include "damp/law.hpp"                        // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"

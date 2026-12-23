@@ -62,9 +62,11 @@
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/detail/estimate.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/eskf.hpp"
+#include "damp/estimation/innovation_gate.hpp" // IWYU pragma: export
 #include "damp/estimation/ins_mechanization.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp" // IWYU pragma: export
 #include "damp/math/geometry.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"

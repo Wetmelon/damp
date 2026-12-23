@@ -16,7 +16,7 @@
 #include "damp/encoder/quadrature.hpp"
 #include "damp/encoder/tracker.hpp"
 #include "damp/encoder/unwrap.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/math/split_real.hpp"
 #include "damp/math/turns.hpp"
 #include "damp/matrix/colvec.hpp"

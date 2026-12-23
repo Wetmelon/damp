@@ -257,7 +257,7 @@ schroeder_multi_sine(const MultiSineSpec<NTones, T>& spec, T Ts = T{0}) {
 } // namespace design
 
 /**
- * @ingroup discrete_controllers
+ * @ingroup identification
  * @brief Generates a multi-sine, a sum of sines whose amplitudes, frequencies, and phases you choose.
  *
  * Call `step()` once per tick. The signal does not end, so `done()` is false and you decide when to

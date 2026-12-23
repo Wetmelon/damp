@@ -126,34 +126,35 @@
 #include "damp/law_crc.hpp"                            // IWYU pragma: export
 
 // --- Core design-is-deploy estimators ---------------------------------------
-#include "damp/estimation/delayed_ins.hpp"           // IWYU pragma: export
-#include "damp/estimation/dob.hpp"                   // IWYU pragma: export
-#include "damp/estimation/ekf.hpp"                   // IWYU pragma: export
-#include "damp/estimation/eskf.hpp"                  // IWYU pragma: export
-#include "damp/estimation/eso.hpp"                   // IWYU pragma: export
-#include "damp/estimation/fixed_gain_observer.hpp"   // IWYU pragma: export
-#include "damp/estimation/ins_eskf.hpp"              // IWYU pragma: export
-#include "damp/estimation/ins_mechanization.hpp"     // IWYU pragma: export
-#include "damp/estimation/kalman.hpp"                // IWYU pragma: export
-#include "damp/estimation/late_readings.hpp"         // IWYU pragma: export
-#include "damp/estimation/mhe.hpp"                   // IWYU pragma: export
-#include "damp/estimation/mhe_shape.hpp"             // IWYU pragma: export
-#include "damp/estimation/navigation.hpp"            // IWYU pragma: export
-#include "damp/estimation/observer.hpp"              // IWYU pragma: export
-#include "damp/estimation/observer_shape.hpp"        // IWYU pragma: export
-#include "damp/estimation/rls.hpp"                   // IWYU pragma: export
-#include "damp/estimation/sensor_fusion.hpp"         // IWYU pragma: export
-#include "damp/estimation/state_variable_filter.hpp" // IWYU pragma: export
-#include "damp/estimation/ukf.hpp"                   // IWYU pragma: export
-#include "damp/estimation/update_status.hpp"         // IWYU pragma: export
+#include "damp/estimation/delayed_ins.hpp"         // IWYU pragma: export
+#include "damp/estimation/dob.hpp"                 // IWYU pragma: export
+#include "damp/estimation/ekf.hpp"                 // IWYU pragma: export
+#include "damp/estimation/eskf.hpp"                // IWYU pragma: export
+#include "damp/estimation/eso.hpp"                 // IWYU pragma: export
+#include "damp/estimation/fixed_gain_observer.hpp" // IWYU pragma: export
+#include "damp/estimation/innovation_gate.hpp"     // IWYU pragma: export
+#include "damp/estimation/ins_eskf.hpp"            // IWYU pragma: export
+#include "damp/estimation/ins_mechanization.hpp"   // IWYU pragma: export
+#include "damp/estimation/kalman.hpp"              // IWYU pragma: export
+#include "damp/estimation/late_readings.hpp"       // IWYU pragma: export
+#include "damp/estimation/mhe.hpp"                 // IWYU pragma: export
+#include "damp/estimation/mhe_shape.hpp"           // IWYU pragma: export
+#include "damp/estimation/navigation.hpp"          // IWYU pragma: export
+#include "damp/estimation/observer.hpp"            // IWYU pragma: export
+#include "damp/estimation/observer_shape.hpp"      // IWYU pragma: export
+#include "damp/estimation/sensor_fusion.hpp"       // IWYU pragma: export
+#include "damp/estimation/ukf.hpp"                 // IWYU pragma: export
+#include "damp/estimation/update_status.hpp"       // IWYU pragma: export
 
 // --- Identification on target (excitation, experiments, grey-box fits) ------
-#include "damp/estimation/excitation.hpp"              // IWYU pragma: export
-#include "damp/estimation/fopdt_fit.hpp"               // IWYU pragma: export
-#include "damp/estimation/frequency_response.hpp"      // IWYU pragma: export
-#include "damp/estimation/friction_identification.hpp" // IWYU pragma: export
-#include "damp/estimation/parameter_estimation.hpp"    // IWYU pragma: export
-#include "damp/estimation/relay_autotune.hpp"          // IWYU pragma: export
+#include "damp/identification/excitation.hpp"            // IWYU pragma: export
+#include "damp/identification/fopdt_fit.hpp"             // IWYU pragma: export
+#include "damp/identification/frequency_response.hpp"    // IWYU pragma: export
+#include "damp/identification/friction.hpp"              // IWYU pragma: export
+#include "damp/identification/parameter_estimation.hpp"  // IWYU pragma: export
+#include "damp/identification/relay_autotune.hpp"        // IWYU pragma: export
+#include "damp/identification/rls.hpp"                   // IWYU pragma: export
+#include "damp/identification/state_variable_filter.hpp" // IWYU pragma: export
 
 // --- Filters, phase-locked loops + fixed-step ODE integrators ---------------
 #include "damp/filters/filters.hpp"       // IWYU pragma: export

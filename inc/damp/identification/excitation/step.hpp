@@ -137,7 +137,7 @@ step(const StepSpec<T>& spec, T Ts) {
 } // namespace design
 
 /**
- * @ingroup discrete_controllers
+ * @ingroup identification
  * @brief Generates a single step of a command, held for a set time or until the plant's output settles.
  *
  * Call `step()` once per tick: it returns the level until the step ends, then 0. When the design has a

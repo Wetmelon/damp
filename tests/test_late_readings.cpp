@@ -11,10 +11,11 @@
 #include <cstddef>
 
 #include "damp/backend.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/late_readings.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/estimation/ukf.hpp"
+#include "damp/estimation/update_status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/dynamics.hpp"

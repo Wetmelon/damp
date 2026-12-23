@@ -31,12 +31,12 @@ consteval int fence_site() {
 #include "damp/estimation/ins_eskf.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/mhe.hpp"
-#include "damp/estimation/rls.hpp"
 #include "damp/estimation/sensor_fusion.hpp"
 #include "damp/estimation/ukf.hpp"
 #include "damp/filters/differentiator.hpp"
 #include "damp/filters/pll.hpp"
 #include "damp/filters/sogi.hpp"
+#include "damp/identification/rls.hpp"
 #include "damp/kinematics/serial_arm_pose.hpp"
 
 using namespace damp;

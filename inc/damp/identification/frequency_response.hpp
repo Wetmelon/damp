@@ -30,8 +30,8 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/estimation/detail/estimate.hpp"
-#include "damp/estimation/excitation/multi_sine.hpp"   // IWYU pragma: export
-#include "damp/estimation/excitation/stepped_sine.hpp" // IWYU pragma: export
+#include "damp/identification/excitation/multi_sine.hpp"   // IWYU pragma: export
+#include "damp/identification/excitation/stepped_sine.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 
 namespace damp {

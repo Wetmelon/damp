@@ -19,7 +19,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/estimation/detail/continuous_noise.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/dynamics.hpp"

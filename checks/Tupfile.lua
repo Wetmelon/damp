@@ -20,6 +20,7 @@ local damp_dirs = {
     '../inc/damp/design',
     '../inc/damp/encoder',
     '../inc/damp/estimation',
+    '../inc/damp/identification',
     '../inc/damp/filters',
     '../inc/damp/kinematics',
     '../inc/damp/math',

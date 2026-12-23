@@ -10,8 +10,8 @@
 #include <numbers>
 
 #include "damp/design/status.hpp"
-#include "damp/estimation/rls.hpp"
-#include "damp/estimation/state_variable_filter.hpp"
+#include "damp/identification/rls.hpp"
+#include "damp/identification/state_variable_filter.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"

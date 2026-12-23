@@ -9,9 +9,9 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
-#include "damp/estimation/excitation.hpp"
-#include "damp/estimation/frequency_response.hpp"
 #include "damp/filters/spectral.hpp"
+#include "damp/identification/excitation.hpp"
+#include "damp/identification/frequency_response.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"

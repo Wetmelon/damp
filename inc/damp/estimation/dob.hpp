@@ -38,8 +38,9 @@
 #include "damp/detail/law.hpp"
 #include "damp/detail/parts.hpp"
 #include "damp/estimation/detail/estimate_box.hpp"
-#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
-#include "damp/law.hpp"                        // IWYU pragma: export
+#include "damp/estimation/detail/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp" // IWYU pragma: export
+#include "damp/law.hpp"                      // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"

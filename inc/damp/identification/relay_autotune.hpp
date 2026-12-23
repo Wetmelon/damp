@@ -34,7 +34,7 @@
  * Example: a relay test on a plant, then the phase-margin PID at the point it found.
  * @code
  * #include "damp/backend.hpp"
- * #include "damp/estimation/relay_autotune.hpp"
+ * #include "damp/identification/relay_autotune.hpp"
  * #include "damp/design/pid_design.hpp"
  *
  * using namespace damp;

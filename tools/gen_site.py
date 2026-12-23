@@ -92,7 +92,7 @@ DATA_TYPES = {"StateSpace", "TransferFunction", "ZPK", "Matrix", "ColVec"}
 CORE_TYPES = ["Matrix", "ColVec", "RowVec", "StateSpace", "TransferFunction", "ZPK"]
 
 # A public type with member functions in one of these folders is a runtime, and needs its place in CATEGORIES["runtime"].
-RUNTIME_DIRS = {"controllers", "estimation", "filters", "design"}
+RUNTIME_DIRS = {"controllers", "estimation", "identification", "filters", "design"}
 
 # The pages of small blocks, several types and functions each: title -> the headers it shows. Every header of BLOCK_DIRS is
 # on one, unless all it holds are runtimes. A runtime's page shows the free functions of its own header.

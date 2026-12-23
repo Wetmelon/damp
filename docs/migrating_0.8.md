@@ -47,3 +47,14 @@ These names changed and nothing else did: the units and the values are the same,
 | `EncoderGateConfig`, `ErrorStateKalmanFilterConfig` | `EncoderGateSpec`, `ErrorStateKalmanFilterSpec` |
 | `UnscentedParams`, `AdmmSettings`, `kinematics::IkSettings` | `UnscentedSpec`, `AdmmSpec`, `kinematics::IkSpec` |
 | `sim::EventSimConfig` | `sim::HybridSimulationOptions` |
+
+## Identification has a folder of its own
+
+Code that includes `damp/control.hpp` does not change, and neither does a name or a namespace. A header included by name moved:
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `damp/estimation/excitation.hpp`, `damp/estimation/excitation/…` | `damp/identification/excitation.hpp`, `damp/identification/excitation/…` |
+| `damp/estimation/frequency_response.hpp`, `parameter_estimation.hpp`, `relay_autotune.hpp`, `rls.hpp`, `state_variable_filter.hpp`, `fopdt_fit.hpp` | The same names in `damp/identification/` |
+| `damp/estimation/friction_identification.hpp` | `damp/identification/friction.hpp` |
+| `damp/estimation/sqrt_covariance.hpp`, for `UpdateStatus` or `InnovationGate` | `damp/estimation/update_status.hpp`, `damp/estimation/innovation_gate.hpp`. The rest was internal, and is in `detail/` |

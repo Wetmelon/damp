@@ -6,7 +6,7 @@
 #pragma once
 
 /**
- * @file damp/estimation/state_variable_filter.hpp
+ * @file damp/identification/state_variable_filter.hpp
  * @brief Filters a signal and gives its first and second derivatives without differentiating: design::state_variable_filter and its runtime
  *
  * Physical parameters usually sit in an equation with derivatives in it, e.g. a belt
@@ -59,7 +59,8 @@
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
-#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
+#include "damp/estimation/detail/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"

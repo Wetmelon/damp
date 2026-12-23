@@ -11,7 +11,7 @@
  *        moved from its model, and gates new estimates before they are used.
  *
  * The identification here is grey-box: the model's structure is known physics, and its parameters
- * are not. `FirstOrderPlantEstimator` runs recursive least squares (`estimation/rls.hpp`) on the
+ * are not. `FirstOrderPlantEstimator` runs recursive least squares (`identification/rls.hpp`) on the
  * exact ZOH-discrete form of a first-order plant, then gives its gain K and time constant τ in
  * physical units, with `confidence()`, how far the data has shrunk the covariance. `model()` hands
  * them to `design::pid` as an `FOPDT`. A parameter that drifts slowly through known dynamics, such
@@ -46,9 +46,10 @@
 #include "damp/design/status.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
-#include "damp/estimation/rls.hpp"             // IWYU pragma: export
-#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
-#include "damp/law.hpp"                        // IWYU pragma: export
+#include "damp/estimation/detail/sqrt_covariance.hpp"
+#include "damp/estimation/update_status.hpp" // IWYU pragma: export
+#include "damp/identification/rls.hpp"       // IWYU pragma: export
+#include "damp/law.hpp"                      // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 

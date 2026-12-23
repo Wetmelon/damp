@@ -11,7 +11,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
-#include "damp/estimation/excitation.hpp"
+#include "damp/identification/excitation.hpp"
 #include "damp/math/math.hpp"
 #include "nonfinite.hpp"
 

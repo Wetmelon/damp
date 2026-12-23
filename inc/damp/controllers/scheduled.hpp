@@ -29,9 +29,9 @@
 #include "damp/detail/law_family.hpp"
 #include "damp/detail/masked_gains.hpp"
 #include "damp/estimation/detail/estimate.hpp"
+#include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman_filter.hpp"
-#include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
