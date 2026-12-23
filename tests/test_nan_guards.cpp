@@ -417,7 +417,7 @@ TEST_SUITE("NaN guards") {
     TEST_CASE_TEMPLATE("PR and lead-lag set_limits, set_gains and set_frequency refuse a NaN or an infinite value and change nothing", T, float, double) {
         const T                   Ts = static_cast<T>(1e-4);
         PRController<T, 2>        pr{design::pr<T>({.Kp = T{1}, .Ki = T{10}, .frequency = T{50}, .bandwidth = T{5}}, Ts, design::Harmonics{{1, 3}})};
-        LeadLagController<T, 2>   ll{design::lead_lag<T>({.phase_max = static_cast<T>(0.5), .crossover = T{10}, .dc_gain_boost = T{5}}, Ts)};
+        LeadLagController<T, 2>   ll{design::lead_lag<T>({.phase_boost = T{30}, .crossover = T{10}, .dc_gain_boost = T{5}}, Ts)};
         const design::PRGains<T>  pr_gains = pr.gains();
         const auto                ll_gains = ll.gains();
         const design::PRLimits<T> held{.actuator = {.lower = T{-1}, .upper = T{1}}};
@@ -463,7 +463,7 @@ TEST_SUITE("NaN guards") {
     TEST_CASE_TEMPLATE("controllers built from a result with a non-finite sample time, pole, zero or gain are invalid", T, float, double) {
         const T ts{static_cast<T>(1e-3)};
         for (const T bad : non_finite<T>()) {
-            auto lead = design::lead({.phase_max = static_cast<T>(0.5), .crossover = T{10}}, ts);
+            auto lead = design::lead({.phase_boost = T{30}, .crossover = T{10}}, ts);
             REQUIRE(lead.success);
             CHECK(LeadLagController<T>{lead}.valid());
             for (int field = 0; field < 3; ++field) { // Ts, z, p

@@ -87,7 +87,7 @@ struct ESCSpec {
     T            hp_omega{T{0}};               ///< High-pass corner frequency [rad/s], ≥ 0, normally below dither_omega; 0 (default) selects dither_omega / 5
     T            lp_omega{T{0}};               ///< Gradient low-pass corner frequency [rad/s], ≥ 0; 0 (default) is no low-pass
     T            u_init{T{0}};                 ///< Initial estimate û₀ of the optimum [units of u], finite (default 0)
-    T            demod_phase{T{0}};            ///< Demodulation phase φ [rad]: the plant's phase lag at the dither, from u to the measured J, less the high-pass's lead; finite (default 0)
+    T            demodulation_phase{T{0}};     ///< Demodulation phase φ [deg]: the plant's phase lag at the dither, from u to the measured J, less the high-pass's lead; finite (default 0)
 };
 
 /**
@@ -191,7 +191,7 @@ struct ESCGains {
 template<typename T = double>
 struct [[nodiscard]] ESCResult {
     ESCGains<T>  gains{};                             ///< Dither, adaptation gain, and filter corners (with default hp_omega resolved)
-    T            demod_phase{};                       ///< Demodulation phase offset φ [rad], for the plant's phase lag
+    T            demodulation_phase{};                ///< Demodulation phase φ [deg], for the plant's phase lag
     T            direction{T{1}};                     ///< Search sign: +1 to maximize, −1 to minimize
     T            u_init{};                            ///< Initial estimate û₀ of the optimum
     ESCLimits<T> limits{};                            ///< Initial limits on the applied input and on û
@@ -295,8 +295,8 @@ consteval void check_esc_options() {
  *   that the ripple costs little at the extremum. It stays on the input once converged.
  * - `gain`: the gradient estimate is about @f$(\partial J/\partial u)\,(a/2)@f$, and û moves at
  *   k times it. Keep û's move over one dither period small against `dither_amplitude`.
- * - `demod_phase`: where the plant lags at ω, that lag, from the input to the measured J, less the
- *   high-pass's lead @f$\arctan(\omega_h/\omega)@f$, about 0.2 rad at the default corner. The
+ * - `demodulation_phase`: where the plant lags at ω, that lag, from the input to the measured J, less the
+ *   high-pass's lead @f$\arctan(\omega_h/\omega)@f$, about 11° at the default corner. The
  *   estimate scales with the cosine of the error, and changes sign past 90°.
  *
  * @param spec Dither amplitude a and frequency ω, adaptation gain k, search direction, filter corners, initial estimate û₀, and demodulation phase φ.
@@ -349,7 +349,7 @@ constexpr ESCResult<T> esc(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
     const bool in_domain = damp::finite_positive(spec.dither_amplitude) && damp::finite_positive(spec.dither_omega)
                         && damp::finite_positive(spec.gain) && damp::finite_non_negative(spec.hp_omega)
                         && damp::finite_non_negative(spec.lp_omega) && damp::isfinite(spec.u_init)
-                        && damp::isfinite(spec.demod_phase) && limits.valid();
+                        && damp::isfinite(spec.demodulation_phase) && limits.valid();
     if (!in_domain) {
         return detail::refused<ESCResult<T>>(DesignStatus::invalid_parameter);
     }
@@ -362,14 +362,14 @@ constexpr ESCResult<T> esc(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
             .hp_omega = (spec.hp_omega > T{0}) ? spec.hp_omega : omega / T{5},
             .lp_omega = spec.lp_omega,
         },
-        .demod_phase = spec.demod_phase,
+        .demodulation_phase = spec.demodulation_phase,
         .direction = (spec.type == ExtremumType::Maximize) ? T{1} : T{-1},
         .u_init = spec.u_init,
         .limits = limits,
         .Ts = Ts,
     };
     // The runtime's own check: a dither of 8 samples per period at least, and coefficients that do not overflow.
-    if (!detail::esc_gain_set(out.gains, out.direction, out.demod_phase, out.u_init, Ts)) {
+    if (!detail::esc_gain_set(out.gains, out.direction, out.demodulation_phase, out.u_init, Ts)) {
         return detail::refused<ESCResult<T>>(DesignStatus::invalid_parameter); // empty, as every refusal
     }
     detail::set_status(out, DesignStatus::ok);
@@ -561,7 +561,7 @@ public:
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
-        valid_ = result.success && admits(result.limits) && take(result.gains, result.direction, result.demod_phase, result.u_init, result.Ts);
+        valid_ = result.success && admits(result.limits) && take(result.gains, result.direction, result.demodulation_phase, result.u_init, result.Ts);
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // gains out of their domain, or a limit that is not a box
         }
@@ -583,7 +583,7 @@ public:
           gradient_(static_cast<T>(o.gradient_)),
           primed_(o.primed_) {
         valid_ = o.valid_ && admits(damp::as<T>(o.limits()))
-              && take(damp::as<T>(o.gains()), static_cast<T>(o.k_->direction), static_cast<T>(o.k_->demod_phase), static_cast<T>(o.k_->u_init), static_cast<T>(o.k_->Ts));
+              && take(damp::as<T>(o.gains()), static_cast<T>(o.k_->direction), static_cast<T>(o.k_->demodulation_phase), static_cast<T>(o.k_->u_init), static_cast<T>(o.k_->Ts));
     }
 
     // ---- the tick -----------------------------------------------------------------------
@@ -802,7 +802,7 @@ public:
     [[nodiscard]] constexpr bool set_gains(const design::ESCGains<T>& g)
         requires kHeld
     {
-        return take(g, k_->direction, k_->demod_phase, k_->u_init, k_->Ts);
+        return take(g, k_->direction, k_->demodulation_phase, k_->u_init, k_->Ts);
     }
 
     /**
@@ -823,7 +823,7 @@ public:
         requires kHeld
     [[nodiscard]] constexpr bool set_gains(const design::ESCResult<U>& result) {
         const auto design = damp::as<T>(result);
-        const auto set = detail::esc_gain_set<kS>(design.gains, design.direction, design.demod_phase, design.u_init, design.Ts);
+        const auto set = detail::esc_gain_set<kS>(design.gains, design.direction, design.demodulation_phase, design.u_init, design.Ts);
         if (!set || !detail::install_redesign(*this, design)) {
             return false;
         }
@@ -843,13 +843,13 @@ private:
     }
 
     /**
-     * @brief Store the gains @p g with the design's @p direction, @p demod_phase, and @p u_init at
+     * @brief Store the gains @p g with the design's @p direction, @p demodulation_phase, and @p u_init at
      *        the period @p Ts when they are in their domain; nothing changed otherwise. On a
      *        `constexpr` design's Law<kRes, T>, whose gains are the type's, whether they are.
      */
-    [[nodiscard]] constexpr bool take(const design::ESCGains<T>& g, T direction, T demod_phase, T u_init, T Ts) {
+    [[nodiscard]] constexpr bool take(const design::ESCGains<T>& g, T direction, T demodulation_phase, T u_init, T Ts) {
         if constexpr (kHeld) {
-            const auto set = detail::esc_gain_set<kS>(g, direction, demod_phase, u_init, Ts);
+            const auto set = detail::esc_gain_set<kS>(g, direction, demodulation_phase, u_init, Ts);
             if (!set) {
                 return false;
             }
@@ -858,7 +858,7 @@ private:
         } else {
             static_cast<void>(g);
             static_cast<void>(direction);
-            static_cast<void>(demod_phase);
+            static_cast<void>(demodulation_phase);
             static_cast<void>(u_init);
             static_cast<void>(Ts);
             return Store::ok; // checked once, when the type was formed: no trigonometry at start-up
@@ -960,7 +960,7 @@ struct law_family<design::ESCResult<U>> : gain_set_family {
     template<const auto& Res, typename T>
     [[nodiscard]] static constexpr auto gain_set() {
         constexpr auto d = damp::as<T>(Res);
-        return esc_gain_set<esc_structure(Res)>(d.gains, d.direction, d.demod_phase, d.u_init, d.Ts);
+        return esc_gain_set<esc_structure(Res)>(d.gains, d.direction, d.demodulation_phase, d.u_init, d.Ts);
     }
 };
 

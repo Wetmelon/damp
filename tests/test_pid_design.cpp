@@ -654,7 +654,7 @@ TEST_SUITE("PID Design - The loop's delay (InputDelay)") {
         // 1/(s + 1) at 100 Hz: a PI at 250 rad/s (0.8 of Nyquist) with 60° is a stable continuous loop,
         // and the hold alone takes 72° there.
         const design::LoopShape<double> near_nyquist{.crossover = 250.0, .phase_margin = 60.0, .mode = PIDMode::PI};
-        CHECK(design::detail::loop_shape(kLag1, design::detail::LoopSpec<double>{.crossover = 250.0, .phase_margin_deg = 60.0, .mode = PIDMode::PI}).success);
+        CHECK(design::detail::loop_shape(kLag1, design::detail::LoopSpec<double>{.crossover = 250.0, .phase_margin = 60.0, .mode = PIDMode::PI}).success);
         CHECK(design::pid(kLag1, kTs, near_nyquist).status == DesignStatus::not_placeable);
         CHECK(design::pid(kLag1, kTs / 10.0, near_nyquist).success);
         CHECK(design::pid(kLag1, kTs, design::LoopShape<double>{.crossover = 330.0, .phase_margin = 20.0}).status == DesignStatus::invalid_parameter); // above Nyquist

@@ -80,7 +80,7 @@ struct FrequencyPoint {
     T omega{};        ///< Frequency (rad/s)
     T magnitude{};    ///< Magnitude (absolute)
     T magnitude_db{}; ///< Magnitude (dB)
-    T phase_deg{};    ///< Phase (degrees)
+    T phase{};        ///< Phase (degrees)
 };
 
 /**
@@ -161,16 +161,16 @@ struct [[nodiscard]] BodeResult {
  * Given wrapped phase samples (typically in [-180, 180]), produces a
  * continuous phase trajectory by adding/subtracting 360 deg at jumps.
  *
- * @param phase_deg Wrapped phase samples in degrees
+ * @param phase Wrapped phase samples in degrees
  * @return Unwrapped phase samples in degrees
  */
 template<typename T>
-[[nodiscard]] constexpr std::vector<T> unwrap_phase_deg(const std::vector<T>& phase_deg) {
-    if (phase_deg.empty()) {
+[[nodiscard]] constexpr std::vector<T> unwrap_phase(const std::vector<T>& phase) {
+    if (phase.empty()) {
         return {};
     }
 
-    std::vector<T> unwrapped = phase_deg;
+    std::vector<T> unwrapped = phase;
     for (size_t i = 1; i < unwrapped.size(); ++i) {
         const T delta = unwrapped[i] - unwrapped[i - 1];
         // Range-reduce to nearest equivalent increment in [-180, 180).
@@ -252,9 +252,9 @@ template<typename T>
     std::vector<T> wrapped_phase;
     wrapped_phase.reserve(result.points.size());
     for (const auto& pt : result.points) {
-        wrapped_phase.push_back(pt.phase_deg);
+        wrapped_phase.push_back(pt.phase);
     }
-    const auto unwrapped = unwrap_phase_deg(wrapped_phase);
+    const auto unwrapped = unwrap_phase(wrapped_phase);
 
     damp::optional<damp::pair<T, T>> smallest{};
     for (size_t i = 1; i < result.points.size(); ++i) {
@@ -294,9 +294,9 @@ template<typename T>
     std::vector<T> wrapped_phase;
     wrapped_phase.reserve(result.points.size());
     for (const auto& pt : result.points) {
-        wrapped_phase.push_back(pt.phase_deg);
+        wrapped_phase.push_back(pt.phase);
     }
-    const auto unwrapped = unwrap_phase_deg(wrapped_phase);
+    const auto unwrapped = unwrap_phase(wrapped_phase);
 
     damp::optional<damp::pair<T, T>> smallest{};
     for (size_t i = 1; i < result.points.size(); ++i) {
@@ -724,7 +724,7 @@ template<size_t Nnum, size_t Nden, typename T>
 template<typename T = double>
 struct NicholsPoint {
     T omega{};        ///< Frequency (rad/s)
-    T phase_deg{};    ///< Open-loop phase (degrees)
+    T phase{};        ///< Open-loop phase (degrees)
     T magnitude_db{}; ///< Open-loop magnitude (dB)
 };
 
@@ -743,7 +743,7 @@ struct [[nodiscard]] NicholsResult {
  *
  * Copies @f$(\phi(\omega),\,|G|_{\mathrm{dB}}(\omega))@f$ from each Bode sample.
  * Phase is left as stored on the Bode result (typically principal value in
- * @f$[-180, 180]@f$); unwrap with unwrap_phase_deg if a continuous locus is needed.
+ * @f$[-180, 180]@f$); unwrap with unwrap_phase if a continuous locus is needed.
  *
  * @param bode BodeResult from analysis::bode()
  * @return NicholsResult with the same frequency samples
@@ -757,7 +757,7 @@ constexpr NicholsResult<T> nichols(const BodeResult<T>& bode) {
     for (const auto& pt : bode.points) {
         NicholsPoint<T> np{};
         np.omega = pt.omega;
-        np.phase_deg = pt.phase_deg;
+        np.phase = pt.phase;
         np.magnitude_db = pt.magnitude_db;
         result.points.push_back(np);
     }
@@ -941,7 +941,7 @@ struct [[nodiscard]] ImpedanceResult {
         damp::complex<T> Z{};            ///< Complex impedance
         T                magnitude{};    ///< |Z| (ohms)
         T                magnitude_db{}; ///< |Z| in dB
-        T                phase_deg{};    ///< Phase of Z (degrees)
+        T                phase{};        ///< Phase of Z (degrees)
     };
     std::vector<Point> points; ///< The impedance at each frequency of the grid
 };
@@ -997,7 +997,7 @@ struct [[nodiscard]] MiddlebrookResult {
      * Phase margin at the 0 dB crossing of T_m.
      * Positive degrees = stable.
      *
-     * @return {phase_margin_deg, frequency} or nullopt
+     * @return {phase_margin, frequency} or nullopt
      */
     [[nodiscard]] constexpr damp::optional<damp::pair<T, T>> phase_margin() const {
         return minor_loop_gain.phase_margin();
@@ -1064,7 +1064,7 @@ constexpr ImpedanceResult<T> impedance_from_admittance(
             continue; // admittance zero on the contour — skip
         }
         const FrequencyPoint<T> p = detail::frequency_point(w, *Z_opt);
-        result.points.push_back({w, *Z_opt, p.magnitude, p.magnitude_db, p.phase_deg});
+        result.points.push_back({w, *Z_opt, p.magnitude, p.magnitude_db, p.phase});
     }
     return result;
 }
@@ -1100,7 +1100,7 @@ constexpr ImpedanceResult<T> impedance(
         }
         const Cplx              Z = (*G_opt)(0, 0);
         const FrequencyPoint<T> p = detail::frequency_point(w, Z);
-        result.points.push_back({w, Z, p.magnitude, p.magnitude_db, p.phase_deg});
+        result.points.push_back({w, Z, p.magnitude, p.magnitude_db, p.phase});
     }
     return result;
 }

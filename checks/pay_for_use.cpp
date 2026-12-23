@@ -51,7 +51,7 @@ constexpr auto kPrHandover = pr_of(Handover{.fade_time = 0.01});
 constexpr auto kPrPoint = pr_of(kLoopPoint);
 
 constexpr auto lead_lag_of(const auto&... opts) {
-    return lead_lag({.phase_max = 0.6, .crossover = 20.0, .dc_gain_boost = 10.0}, 1e-3, opts...);
+    return lead_lag({.phase_boost = 35.0, .crossover = 20.0, .dc_gain_boost = 10.0}, 1e-3, opts...);
 }
 constexpr auto kLeadLagBare = lead_lag_of();
 constexpr auto kLeadLagInput = lead_lag_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});

@@ -80,6 +80,25 @@ TEST_SUITE("esc") {
         CHECK(u_opt == doctest::Approx(u_star).epsilon(0.05));
     }
 
+    TEST_CASE("the demodulation phase, in degrees, undoes the plant's lag at the dither") {
+        // J is read 12 ticks late, 12·360/25 = 172.8° of the 40 Hz dither. Less the high-pass's lead of 11.3°, that is 161.5°.
+        const double u_star = 2.3;
+        const auto   seek_late = [&](double phase) {
+            ExtremumSeekingController<double> esc(design::esc({.dither_amplitude = 0.05, .dither_omega = w(40.0), .gain = 30.0, .lp_omega = w(8.0), .u_init = 2.0, .demodulation_phase = phase}, 1e-3));
+            double                            late[12];
+            double                            u = esc.input();
+            std::fill(std::begin(late), std::end(late), -0.5 * (u - u_star) * (u - u_star));
+            for (int k = 0; k < 12000; ++k) {
+                const double J = late[k % 12];
+                late[k % 12] = -0.5 * (u - u_star) * (u - u_star);
+                u = esc.step(J);
+            }
+            return esc.optimum();
+        };
+        CHECK(std::abs(seek_late(161.5) - u_star) < 0.05);
+        CHECK(std::abs(seek_late(0.0) - u_star) > 0.5); // the gradient's sign is wrong: û leaves the optimum
+    }
+
     TEST_CASE("tracks a slowly drifting optimum") {
         // u*(t) ramps; the ESC should follow it (online optimization, not one-shot).
         const auto art = design::esc({.dither_amplitude = 0.05, .dither_omega = w(40.0), .gain = 80.0, .type = ExtremumType::Maximize, .lp_omega = w(8.0)}, 1e-3);

@@ -129,7 +129,7 @@ TEST_SUITE("Frequency response estimator") {
             double ph_a = 0.0;
             discrete_siso_frf(sys_d, kTable.frequencies[i], mag_a, ph_a);
             CHECK(frf.point(i).magnitude == doctest::Approx(mag_a).epsilon(0.03));
-            CHECK(frf.point(i).phase_rad == doctest::Approx(ph_a).epsilon(0.05));
+            CHECK(frf.point(i).phase == doctest::Approx(damp::rad2deg(ph_a)).epsilon(0.05));
             CHECK(frf.point(i).coherence == doctest::Approx(1.0).epsilon(1e-6));
         }
     }
@@ -164,7 +164,7 @@ TEST_SUITE("Frequency response estimator") {
             double ph_a = 0.0;
             discrete_siso_frf(sys_d, kTones.tones[i].frequency, mag_a, ph_a);
             CHECK(frf.point(i).magnitude == doctest::Approx(mag_a).epsilon(0.05));
-            CHECK(frf.point(i).phase_rad == doctest::Approx(ph_a).epsilon(0.08));
+            CHECK(frf.point(i).phase == doctest::Approx(damp::rad2deg(ph_a)).epsilon(0.08));
         }
     }
 
@@ -211,8 +211,8 @@ TEST_SUITE("Frequency response estimator") {
 
     TEST_CASE("margins_from_frf finds the gain margin from wrapped measured phase") {
         // L = 2 / (s (s+1) (s+2)): phase −180° at ω = √2 with |L| = 1/3 → GM = 9.54 dB.
-        // Measured phase is atan2-wrapped to (−π, π], so it jumps from −π to +π
-        // at the crossover instead of passing through −π.
+        // Measured phase is atan2-wrapped to (−180°, 180°], so it jumps from −180° to +180°
+        // at the crossover instead of passing through −180°.
         constexpr std::size_t             Nf = 60;
         damp::array<FrfPoint<double>, Nf> table{};
         const double                      two_pi = 2.0 * damp::numbers::pi_v<double>;
@@ -220,15 +220,15 @@ TEST_SUITE("Frequency response estimator") {
             const double w = 0.2 + 0.05 * static_cast<double>(i);
             const double mag = 2.0 / (w * damp::sqrt(1.0 + w * w) * damp::sqrt(4.0 + w * w));
             const double ph = -damp::numbers::pi_v<double> / 2.0 - damp::atan(w) - damp::atan(w / 2.0);
-            table[i] = {w / two_pi, mag, damp::atan2(damp::sin(ph), damp::cos(ph)), 1.0, true};
+            table[i] = {w / two_pi, mag, damp::rad2deg(damp::atan2(damp::sin(ph), damp::cos(ph))), 1.0, true};
         }
         const auto m = design::margins_from_frf(table);
         REQUIRE(m.has_gain_margin);
         CHECK(m.gain_margin_db == doctest::Approx(20.0 * damp::log10(3.0)).epsilon(0.02));
         CHECK(m.phase_crossover_frequency * two_pi == doctest::Approx(damp::sqrt(2.0)).epsilon(0.02));
         REQUIRE(m.has_phase_margin);
-        CHECK(m.phase_margin_deg > 0.0);
-        CHECK(m.phase_margin_deg < 90.0);
+        CHECK(m.phase_margin > 0.0);
+        CHECK(m.phase_margin < 90.0);
     }
 
     TEST_CASE("margins_from_frf reports a negative phase margin for an unstable loop") {
@@ -241,11 +241,11 @@ TEST_SUITE("Frequency response estimator") {
             const double w = 0.5 + 0.025 * static_cast<double>(i);
             const double mag = 10.0 / (w * damp::sqrt(1.0 + w * w) * damp::sqrt(4.0 + w * w));
             const double ph = -damp::numbers::pi_v<double> / 2.0 - damp::atan(w) - damp::atan(w / 2.0);
-            table[i] = {w / two_pi, mag, damp::atan2(damp::sin(ph), damp::cos(ph)), 1.0, true};
+            table[i] = {w / two_pi, mag, damp::rad2deg(damp::atan2(damp::sin(ph), damp::cos(ph))), 1.0, true};
         }
         const auto m = design::margins_from_frf(table);
         REQUIRE(m.has_phase_margin);
-        CHECK(m.phase_margin_deg == doctest::Approx(-12.997).epsilon(0.01));
+        CHECK(m.phase_margin == doctest::Approx(-12.997).epsilon(0.01));
         CHECK(m.gain_crossover_frequency * two_pi == doctest::Approx(1.8022).epsilon(0.01));
     }
 
@@ -295,7 +295,7 @@ TEST_SUITE("Frequency response estimator") {
             for (std::size_t i = 0; i < 3; ++i) {
                 REQUIRE(frf.point(i).valid);
                 CHECK(static_cast<double>(frf.point(i).magnitude) == doctest::Approx(static_cast<double>(at_zero.point(i).magnitude)).epsilon(2e-3));
-                CHECK(static_cast<double>(frf.point(i).phase_rad) == doctest::Approx(static_cast<double>(at_zero.point(i).phase_rad)).epsilon(2e-3));
+                CHECK(static_cast<double>(frf.point(i).phase) == doctest::Approx(static_cast<double>(at_zero.point(i).phase)).epsilon(2e-3));
             }
         }
     }
@@ -324,7 +324,7 @@ TEST_SUITE("Frequency response estimator") {
         const damp::complex<double> G = damp::complex<double>{1.0 - a, 0.0}
                                       / (damp::complex<double>{std::cos(w), std::sin(w)} - damp::complex<double>{a, 0.0});
         CHECK(frf.point(0).magnitude == doctest::Approx(damp::abs(G)).epsilon(2e-3));
-        CHECK(frf.point(0).phase_rad == doctest::Approx(damp::arg(G)).epsilon(5e-3));
+        CHECK(frf.point(0).phase == doctest::Approx(damp::rad2deg(damp::arg(G))).epsilon(5e-3));
         CHECK(frf.point(0).coherence == doctest::Approx(1.0f).epsilon(1e-3));
     }
 
@@ -366,7 +366,7 @@ TEST_SUITE("Mode extractor") {
             double       mag = 0.0;
             double       ph = 0.0;
             second_order_analytic(wn, zeta, f, mag, ph);
-            table[i] = FrfPoint<double>{f, mag, ph, 1.0, true};
+            table[i] = FrfPoint<double>{f, mag, damp::rad2deg(ph), 1.0, true};
         }
 
         const auto modes = design::extract_modes<2>(table);
@@ -426,12 +426,12 @@ TEST_SUITE("Mode extractor") {
             const double f = 1.0 + static_cast<double>(i) * 2.0; // 1..39 Hz
             const double w = 2.0 * damp::numbers::pi_v<double> * f;
             const double mag = K / (w * tau);
-            table[i] = {f, mag, -damp::numbers::pi_v<double> / 2.0, 1.0, true};
+            table[i] = {f, mag, -90.0, 1.0, true};
         }
         const auto m = design::margins_from_frf(table);
         REQUIRE(m.has_phase_margin);
         // PM = 180 + (-90) = 90°
-        CHECK(m.phase_margin_deg == doctest::Approx(90.0).epsilon(0.05));
+        CHECK(m.phase_margin == doctest::Approx(90.0).epsilon(0.05));
         const double f_c_expect = (K / tau) / (2.0 * damp::numbers::pi_v<double>);
         CHECK(m.gain_crossover_frequency == doctest::Approx(f_c_expect).epsilon(0.15));
     }

@@ -40,9 +40,9 @@ TEST_SUITE("Disk margin") {
         CHECK(dm.gain_low == doctest::Approx(0.6272780305506032).epsilon(1e-9));
         CHECK(dm.gain_high == doctest::Approx(1.5941894204747362).epsilon(1e-9));
         CHECK_FALSE(dm.gain_high_unbounded);
-        CHECK(dm.phase_margin_deg == doctest::Approx(25.801709378449843).epsilon(1e-8));
+        CHECK(dm.phase_margin == doctest::Approx(25.801709378449843).epsilon(1e-8));
         //! σ = 0: φ = 2·atan(α/2), and the gain interval is symmetric in dB.
-        CHECK(dm.phase_margin_deg == doctest::Approx(2.0 * std::atan(dm.alpha / 2.0) * 180.0 / std::numbers::pi));
+        CHECK(dm.phase_margin == doctest::Approx(2.0 * std::atan(dm.alpha / 2.0) * 180.0 / std::numbers::pi));
         CHECK(dm.gain_low * dm.gain_high == doctest::Approx(1.0));
     }
 
@@ -52,14 +52,14 @@ TEST_SUITE("Disk margin") {
         CHECK(s1.gain_low == doctest::Approx(0.7131925611415784).epsilon(1e-9));
         CHECK(s1.gain_low == doctest::Approx(1.0 / (1.0 + s1.alpha)));
         CHECK(s1.gain_high == doctest::Approx(1.6726487953488132).epsilon(1e-9));
-        CHECK(s1.phase_margin_deg == doctest::Approx(23.199416378802606).epsilon(1e-8));
+        CHECK(s1.phase_margin == doctest::Approx(23.199416378802606).epsilon(1e-8));
 
         const auto sm = matlab::diskmargin(make_loop(), -0.5);
         CHECK(sm.skew == -0.5);
         CHECK(sm.alpha == doctest::Approx(0.47822106443826895).epsilon(1e-9));
         CHECK(sm.gain_low == doctest::Approx(0.5728472913176694).epsilon(1e-9));
         CHECK(sm.gain_high == doctest::Approx(1.5431585266290901).epsilon(1e-9));
-        CHECK(sm.phase_margin_deg == doctest::Approx(27.0822395726329).epsilon(1e-8));
+        CHECK(sm.phase_margin == doctest::Approx(27.0822395726329).epsilon(1e-8));
     }
 
     TEST_CASE("an integrator loop tolerates any gain increase and 90° of phase; an unstable loop has no margin") {
@@ -70,7 +70,7 @@ TEST_SUITE("Disk margin") {
         CHECK(dm.alpha == doctest::Approx(2.0));
         CHECK(dm.gain_low == doctest::Approx(0.0).scale(1.0));
         CHECK((dm.gain_high_unbounded || dm.gain_high > 1e6));
-        CHECK(dm.phase_margin_deg == doctest::Approx(90.0));
+        CHECK(dm.phase_margin == doctest::Approx(90.0));
 
         //! k = 250: s³ + 10s² + 10s + 260 fails Routh (10·10 < 260).
         const auto unstable = analysis::disk_margin(make_loop(250.0));
@@ -126,7 +126,7 @@ TEST_SUITE("Disk margin") {
             CHECK(dm.alpha == doctest::Approx(c.alpha).epsilon(1e-10));
             CHECK(dm.omega == doctest::Approx(c.omega).epsilon(1e-8));
             CHECK(dm.gain_low * dm.gain_high == doctest::Approx(1.0));
-            CHECK(dm.phase_margin_deg == doctest::Approx(2.0 * std::atan(dm.alpha / 2.0) * 180.0 / std::numbers::pi));
+            CHECK(dm.phase_margin == doctest::Approx(2.0 * std::atan(dm.alpha / 2.0) * 180.0 / std::numbers::pi));
         }
     }
 
@@ -143,7 +143,7 @@ TEST_SUITE("Disk margin") {
         CHECK(lat.channel[0].alpha == doctest::Approx(0.4580925477415598).epsilon(1e-9));
         CHECK(lat.channel[0].omega == doctest::Approx(1.9550269042822883).epsilon(1e-5));
         CHECK(lat.channel[1].alpha == doctest::Approx(2.0));
-        CHECK(lat.channel[1].phase_margin_deg == doctest::Approx(90.0));
+        CHECK(lat.channel[1].phase_margin == doctest::Approx(90.0));
     }
 
     TEST_CASE("loop-at-a-time: spinning satellite, each loop broken with the other closed") {
@@ -163,7 +163,7 @@ TEST_SUITE("Disk margin") {
         for (const auto& ch : lat.channel) {
             CHECK(ch.alpha == doctest::Approx(2.0).epsilon(1e-12));
             CHECK((ch.gain_high_unbounded || ch.gain_high > 1e6));
-            CHECK(ch.phase_margin_deg == doctest::Approx(90.0));
+            CHECK(ch.phase_margin == doctest::Approx(90.0));
         }
 
         const auto skewed = matlab::diskmargin(satellite(2.0), 0.0);

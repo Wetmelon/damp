@@ -713,7 +713,7 @@ template<typename T, typename U>
 [[nodiscard]] constexpr LoopSpec<T> loop_spec_of(const LoopShape<U>& rule, const PIDOptions<T>& o) {
     return LoopSpec<T>{
         .crossover = static_cast<T>(rule.crossover),
-        .phase_margin_deg = static_cast<T>(rule.phase_margin),
+        .phase_margin = static_cast<T>(rule.phase_margin),
         .mode = rule.mode,
         .Tf = o.Tf,
         .b = o.b,

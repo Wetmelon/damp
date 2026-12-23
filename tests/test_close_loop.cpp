@@ -756,7 +756,7 @@ TEST_SUITE("close_loop") {
         };
         check(design::pid(design::Parallel{.Kp = 1.0, .Ki = 2.0}, 1e-3));
         check(design::pr({.Kp = 1.0, .Ki = 200.0, .frequency = 48.0, .bandwidth = 10.0}, 1e-3));
-        check(design::lead_lag({.phase_max = 0.6, .crossover = 20.0, .dc_gain_boost = 10.0}, 1e-3));
+        check(design::lead_lag({.phase_boost = 35.0, .crossover = 20.0, .dc_gain_boost = 10.0}, 1e-3));
         check(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 1.0}, 0.05, design::InputDelay<8>{0.2}));
     }
 

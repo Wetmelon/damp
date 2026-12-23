@@ -29,7 +29,7 @@ namespace analysis {
  *
  * The loop stays stable for every multiplicative perturbation f of L inside the disk
  * D(α, σ) = { (1 + (1−σ)δ/2) / (1 − (1+σ)δ/2) : |δ| < α }: gain variations in
- * [gain_low, gain_high] and phase variations of ± phase_margin_deg, also applied together.
+ * [gain_low, gain_high] and phase variations of ± phase_margin, also applied together.
  */
 template<typename T = double>
 struct [[nodiscard]] DiskMarginResult {
@@ -38,7 +38,7 @@ struct [[nodiscard]] DiskMarginResult {
     T    gain_low{1};                ///< Smallest gain factor tolerated (linear, ≥ 0)
     T    gain_high{1};               ///< Largest gain factor tolerated (linear); the largest finite T when gain_high_unbounded
     bool gain_high_unbounded{false}; ///< The gain can grow without bound (MATLAB®'s Inf)
-    T    phase_margin_deg{0};        ///< Phase variation tolerated, ± degrees
+    T    phase_margin{0};            ///< Phase variation tolerated, ± degrees
     T    omega{0};                   ///< [rad/s] Where |S + (σ−1)/2| peaks; the largest finite T when the peak is approached as ω → ∞
     bool stable{false};              ///< Nominal closed loop (unity negative feedback) stable
     bool success{false};             ///< The margin was computed: stable, and the peak of |S + (σ−1)/2| converged
@@ -103,7 +103,7 @@ constexpr DiskMarginResult<T> disk_margin_from_peak(const HinfNormResult<T>& pea
     out.gain_high = out.gain_high_unbounded ? std::numeric_limits<T>::max() : (T{2} + (a * (T{1} - skew))) / den_high;
     const T den_phase = T{4} + (a * a * (T{1} - (skew * skew)));
     const T cos_phi = den_phase > T{0} ? damp::clamp((T{4} - (a * a * (T{1} + (skew * skew)))) / den_phase, T{-1}, T{1}) : T{-1};
-    out.phase_margin_deg = damp::acos(cos_phi) * T{180} / damp::numbers::pi_v<T>;
+    out.phase_margin = damp::acos(cos_phi) * T{180} / damp::numbers::pi_v<T>;
     return out;
 }
 

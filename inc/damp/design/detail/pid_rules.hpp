@@ -201,19 +201,19 @@ template<typename T>
 /** @brief What a LoopShape asks of the loop, with the options it reads: the derivative filter and the setpoint weights. */
 template<typename T>
 struct LoopSpec {
-    T       crossover{};             ///< [rad/s] Loop crossover ωc (the 1-DOF design's)
-    T       phase_margin_deg{T{60}}; ///< [deg] Phase margin at the crossover, in (0, 180)
-    PIDMode mode{PIDMode::PID};      ///< P / PI / PD / PID
-    T       Tf{T{0}};                ///< [s] Derivative filter (0: none)
-    T       b{T{1}};                 ///< Proportional setpoint weight
-    T       c{T{1}};                 ///< Derivative setpoint weight
-    T       Ts{T{0}};                ///< [s] The sampled law's period on a discrete plant; 0: the continuous law
+    T       crossover{};         ///< [rad/s] Loop crossover ωc (the 1-DOF design's)
+    T       phase_margin{T{60}}; ///< [deg] Phase margin at the crossover, in (0, 180)
+    PIDMode mode{PIDMode::PID};  ///< P / PI / PD / PID
+    T       Tf{T{0}};            ///< [s] Derivative filter (0: none)
+    T       b{T{1}};             ///< Proportional setpoint weight
+    T       c{T{1}};             ///< Derivative setpoint weight
+    T       Ts{T{0}};            ///< [s] The sampled law's period on a discrete plant; 0: the continuous law
 };
 
 /** @brief The spec's scalar domain: 0 < PM < 180°, Tf ≥ 0, b and c finite (ωc is the caller's to check). */
 template<typename T>
 [[nodiscard]] constexpr bool valid_loop_spec(const LoopSpec<T>& spec) {
-    return damp::finite_positive(spec.phase_margin_deg) && (spec.phase_margin_deg < T{180}) && damp::finite_non_negative(spec.Tf)
+    return damp::finite_positive(spec.phase_margin) && (spec.phase_margin < T{180}) && damp::finite_non_negative(spec.Tf)
         && damp::isfinite(spec.b) && damp::isfinite(spec.c);
 }
 
@@ -361,7 +361,7 @@ template<typename T>
     if (!damp::finite_positive(mag_P)) {
         return refused<PIDTuning<T>>(DesignStatus::singular);
     }
-    const T want = -pi + (spec.phase_margin_deg * pi / T{180}) - damp::arg(P);
+    const T want = -pi + (spec.phase_margin * pi / T{180}) - damp::arg(P);
     const auto [s, c] = damp::sincos(want);
     const T     Cr = c / mag_P;
     const T     Ci = s / mag_P;

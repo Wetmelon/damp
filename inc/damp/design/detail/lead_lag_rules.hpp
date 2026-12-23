@@ -39,25 +39,25 @@ template<typename T>
 }
 
 /**
- * @brief The lead section with its maximum phase advance @p phi_max [rad] at @p wc [rad/s] and unit gain there
+ * @brief The lead section with its peak phase boost @p phase_boost [deg] at @p wc [rad/s] and unit gain there
  *
- * Places zero and pole symmetrically (in log-frequency) around ωc, so the maximum phase advance
- * is exactly at ωc:
+ * Places zero and pole symmetrically (in log-frequency) around ωc, so the peak boost φ is exactly
+ * at ωc:
  *
- *     α = (1 − sin φ_max) / (1 + sin φ_max),   z = ωc √α,   p = ωc / √α
+ *     α = (1 − sin φ) / (1 + sin φ),   z = ωc √α,   p = ωc / √α
  *
  * with α = z/p < 1, and K = 1/√α so |C(jωc)| = K·√α = 1: phase boost without shifting the
  * gain-crossover frequency.
  *
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), lead compensation
- * @return The section; none for φ_max outside (0, π/2) or an ωc that is not finite and positive
+ * @return The section; none for a boost outside (0°, 90°) or an ωc that is not finite and positive
  */
 template<typename T>
-[[nodiscard]] constexpr ZeroPoleGain<T> lead_section(T phi_max, T wc) {
-    if (!damp::finite_positive(phi_max) || !(phi_max < damp::numbers::pi_v<T> / T{2}) || !damp::finite_positive(wc)) {
+[[nodiscard]] constexpr ZeroPoleGain<T> lead_section(T phase_boost, T wc) {
+    if (!damp::finite_positive(phase_boost) || !(phase_boost < T{90}) || !damp::finite_positive(wc)) {
         return {};
     }
-    const T s = damp::sin(phi_max);
+    const T s = damp::sin(damp::deg2rad(phase_boost));
     const T alpha = (T{1} - s) / (T{1} + s);
     const T sqrt_alpha = damp::sqrt(alpha);
     return ZeroPoleGain<T>{.K = T{1} / sqrt_alpha, .z = wc * sqrt_alpha, .p = wc / sqrt_alpha, .ok = true};

@@ -353,7 +353,7 @@ template<size_t N, typename T>
 
 /** @brief The phase margin at a crossover where the loop is @p L [deg]: the smallest change of phase, lag or lead, that puts L on −1, 180° − |∠L|. */
 template<typename T>
-[[nodiscard]] constexpr T phase_margin_deg(const damp::complex<T>& L) {
+[[nodiscard]] constexpr T phase_margin(const damp::complex<T>& L) {
     return T{180} - damp::abs(damp::arg(L) * T{180} / damp::numbers::pi_v<T>);
 }
 
@@ -537,7 +537,7 @@ constexpr void scan_point(ChannelScan<T>& s, const At& at, T w, const damp::comp
             const T    wc = root_between(mag, s.last_w, w, m_last, damp::abs(L) - T{1});
             const auto Lc = at(wc);
             if (Lc) {
-                const T pm = phase_margin_deg(*Lc);
+                const T pm = phase_margin(*Lc);
                 if (pm < s.m.phase_margin) {
                     s.m.phase_margin = pm;
                     s.m.gain_crossover = wc;

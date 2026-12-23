@@ -97,20 +97,20 @@ struct ESCGainSet {
         T alpha{T{1}}; ///< ω_cT_s/(1 + ω_cT_s): the coefficient at T_s
     };
 
-    T dither_amplitude{T{0}}; ///< a, the dither's amplitude (input units)
-    T dither_omega{T{0}};     ///< [rad/s] ω, the dither's frequency
-    T gain{T{0}};             ///< k, the adaptation (integrator) gain
-    T hp_omega{T{0}};         ///< [rad/s] The high-pass corner in force
-    T direction{T{1}};        ///< +1 maximize, −1 minimize
-    T demod_phase{T{0}};      ///< [rad] φ, the demodulation phase offset
-    T u_init{T{0}};           ///< The initial estimate û₀, which reset() returns to
-    T Ts{T{0}};               ///< [s] The tick's period
-    T hp_alpha{T{0}};         ///< The high-pass's coefficient at T_s
-    T rot_c{T{1}};            ///< cos(ωT_s): the dither phasor's rotation per tick
-    T rot_s{T{0}};            ///< sin(ωT_s)
-    T demod_c{T{1}};          ///< cos φ
-    T demod_s{T{0}};          ///< sin φ
-    T k_ts{T{0}};             ///< ±k·T_s: û's step per unit gradient, signed by the direction
+    T dither_amplitude{T{0}};   ///< a, the dither's amplitude (input units)
+    T dither_omega{T{0}};       ///< [rad/s] ω, the dither's frequency
+    T gain{T{0}};               ///< k, the adaptation (integrator) gain
+    T hp_omega{T{0}};           ///< [rad/s] The high-pass corner in force
+    T direction{T{1}};          ///< +1 maximize, −1 minimize
+    T demodulation_phase{T{0}}; ///< [deg] φ, the demodulation phase
+    T u_init{T{0}};             ///< The initial estimate û₀, which reset() returns to
+    T Ts{T{0}};                 ///< [s] The tick's period
+    T hp_alpha{T{0}};           ///< The high-pass's coefficient at T_s
+    T rot_c{T{1}};              ///< cos(ωT_s): the dither phasor's rotation per tick
+    T rot_s{T{0}};              ///< sin(ωT_s)
+    T demod_c{T{1}};            ///< cos φ
+    T demod_s{T{0}};            ///< sin φ
+    T k_ts{T{0}};               ///< ±k·T_s: û's step per unit gradient, signed by the direction
 
     [[no_unique_address]] maybe<S.low_pass, LowPass, EscSlot::esc_low_pass> lp{}; ///< The gradient low-pass: none where the structure leaves it out (lp_omega = 0)
 };
@@ -128,10 +128,10 @@ struct ESCGainSet {
  *         the low-pass corner is not 0 where the structure @p S leaves the low-pass out
  */
 template<ESCStructure S = ESCStructure{}, typename T, typename Gains>
-[[nodiscard]] constexpr damp::optional<ESCGainSet<T, S>> esc_gain_set(const Gains& g, T direction, T demod_phase, T u_init, T Ts) {
+[[nodiscard]] constexpr damp::optional<ESCGainSet<T, S>> esc_gain_set(const Gains& g, T direction, T demodulation_phase, T u_init, T Ts) {
     const bool in_domain = damp::finite_positive(g.dither_amplitude) && damp::finite_positive(g.dither_omega) && damp::finite_positive(g.gain)
                         && damp::finite_non_negative(g.hp_omega) && damp::finite_non_negative(g.lp_omega) && damp::finite_positive(Ts)
-                        && damp::isfinite(direction) && damp::isfinite(demod_phase) && damp::isfinite(u_init);
+                        && damp::isfinite(direction) && damp::isfinite(demodulation_phase) && damp::isfinite(u_init);
     if (!in_domain || !(g.dither_omega * Ts <= damp::numbers::pi_v<T> / T{4}) || (!S.low_pass && g.lp_omega != T{0})) {
         return damp::nullopt;
     }
@@ -141,15 +141,16 @@ template<ESCStructure S = ESCStructure{}, typename T, typename Gains>
         .gain = g.gain,
         .hp_omega = (g.hp_omega > T{0}) ? g.hp_omega : (g.dither_omega / T{5}),
         .direction = direction,
-        .demod_phase = demod_phase,
+        .demodulation_phase = demodulation_phase,
         .u_init = u_init,
         .Ts = Ts,
     };
     set.hp_alpha = esc_lpf_alpha(set.hp_omega, Ts);
     set.rot_c = damp::cos(g.dither_omega * Ts);
     set.rot_s = damp::sin(g.dither_omega * Ts);
-    set.demod_c = damp::cos(demod_phase);
-    set.demod_s = damp::sin(demod_phase);
+    const T phi = damp::deg2rad(demodulation_phase);
+    set.demod_c = damp::cos(phi);
+    set.demod_s = damp::sin(phi);
     set.k_ts = direction * g.gain * Ts;
     bool finite = damp::isfinite(set.hp_alpha) && damp::isfinite(set.k_ts);
     if constexpr (S.low_pass) {

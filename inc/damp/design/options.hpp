@@ -1041,7 +1041,7 @@ struct option_set {
  *
  * Its fields take any value under the names the specs' fields have, in their order (LQRCost's Q,
  * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, and Ru, the tolerances of BrysonWeights and
- * MPCBrysonWeights, MPCCost's slack_weight, the lead-lag specs' phase_max, crossover,
+ * MPCBrysonWeights, MPCCost's slack_weight, the lead-lag specs' phase_boost, crossover,
  * dc_gain_boost, and margin_factor, DOBSpec's bandwidth, ESOGains' bandwidth and b0, ADRCGains'
  * observer_bandwidth between them, ArmPoseNoise's seven),
  * each a value, a list, or a matrix literal in braces (AnyField), so designated braces of any spec,
@@ -1062,7 +1062,7 @@ struct Unspelled {
     AnyField u_max{};              ///< BrysonWeights' and MPCBrysonWeights'
     AnyField du_max{};             ///< MPCBrysonWeights'
     AnyField slack_weight{};       ///< MPCCost's and MPCBrysonWeights'
-    AnyField phase_max{};          ///< LeadSpec's and LeadLagSpec's
+    AnyField phase_boost{};        ///< LeadSpec's and LeadLagSpec's
     AnyField crossover{};          ///< LeadSpec's, LagSpec's, and LeadLagSpec's
     AnyField dc_gain_boost{};      ///< LagSpec's and LeadLagSpec's
     AnyField margin_factor{};      ///< LagSpec's and LeadLagSpec's
@@ -1132,7 +1132,7 @@ struct spec_set {
         ) {
             static_assert(
                 takes<Spec>,
-                "A lead-lag design's spec, after the plant (and Ts), names its type: design::lead(plant, kTs, LeadSpec{.phase_max = ..., .crossover = ...}), "
+                "A lead-lag design's spec, after the plant (and Ts), names its type: design::lead(plant, kTs, LeadSpec{.phase_boost = ..., .crossover = ...}), "
                 "lag(plant, kTs, LagSpec{.crossover = ..., .dc_gain_boost = ...}), "
                 "lead_lag(plant, kTs, LeadLagSpec{...}). Bare braces name none (option_of_kinds<the argument given, kind::...>)."
             );

@@ -10,5 +10,5 @@ constexpr design::OperatingPoint kPoint{.x = {}, .u = {0.4}, .y = {48.0}};
 #else
 constexpr design::OperatingPoint kPoint{.x = {}, .u = {0.4}};
 #endif
-constexpr auto kRes = design::lead({.phase_max = 0.8, .crossover = 20.0}, kTs, kPoint);
+constexpr auto kRes = design::lead({.phase_boost = 45.0, .crossover = 20.0}, kTs, kPoint);
 static_assert(kRes.Ts >= 0.0);

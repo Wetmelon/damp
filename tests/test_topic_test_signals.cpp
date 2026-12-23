@@ -50,7 +50,7 @@ float excite(float speed) {
     return u;
 }
 // Once frf.done(): each frf.table()[i] holds the speed's response to the voltage at the table's
-// frequency, .magnitude in (rad/s)/V and .phase_rad, and .coherence, near 1, says the reading is clean.
+// frequency, .magnitude in (rad/s)/V and .phase in degrees, and .coherence, near 1, says the reading is clean.
 // [end]
 
 } // namespace
@@ -81,7 +81,7 @@ TEST_CASE("Topic example: test signals") {
         REQUIRE(p.valid);
         CHECK(static_cast<double>(p.frequency) == doctest::Approx(kTable.frequencies[i]));
         CHECK(static_cast<double>(p.magnitude) == doctest::Approx(std::abs(G)).epsilon(1e-3));
-        CHECK(static_cast<double>(p.phase_rad) == doctest::Approx(std::arg(G)).epsilon(1e-3));
+        CHECK(static_cast<double>(p.phase) == doctest::Approx(rad2deg(std::arg(G))).epsilon(1e-3));
         CHECK(static_cast<double>(p.coherence) > 0.999);
     }
     CHECK(std::abs(u - 6.0) < 0.1); // the sine ends near 0, on the level the ramp still holds

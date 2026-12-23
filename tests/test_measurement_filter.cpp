@@ -401,8 +401,8 @@ TEST_SUITE("Measurement filter") {
         const double                   tol = std::is_same_v<T, float> ? 1e-4 : 1e-8;
         const auto                     sampled = *discretize(kMotor<T>, Ts);
         const T                        wc = static_cast<T>(kWc);
-        const auto                     lead = design::LeadSpec<T>{.phase_max = T{1}, .crossover = wc};
-        const auto                     both = design::LeadLagSpec<T>{.phase_max = T{1}, .crossover = wc, .dc_gain_boost = T{10}};
+        const auto                     lead = design::LeadSpec<T>{.phase_boost = T{57}, .crossover = wc};
+        const auto                     both = design::LeadLagSpec<T>{.phase_boost = T{57}, .crossover = wc, .dc_gain_boost = T{10}};
         const design::InputDelay<2, T> wait{static_cast<T>(1.5 * kTs)};
         for (const double ratio : {30.0, 4.0, 2.0}) { // the cutoff over the crossover
             CAPTURE(ratio);
@@ -431,7 +431,7 @@ TEST_SUITE("Measurement filter") {
     }
 
     TEST_CASE("a lead's sign is the filtered plant's, its filter's gain part of the loop's") {
-        const design::LeadSpec lead{.phase_max = 1.0, .crossover = kWc};
+        const design::LeadSpec lead{.phase_boost = 57.0, .crossover = kWc};
         const double           rc = 1.0 / (4.0 * kWc);
         const auto             plain = design::lead(kMotor<double>, kTs, lead, MeasurementFilter{TransferFunction{.num = {1.0}, .den = {rc, 1.0}}});
         const auto             inverting = design::lead(kMotor<double>, kTs, lead, MeasurementFilter{TransferFunction{.num = {-2.0}, .den = {rc, 1.0}}}); // an inverting stage of gain 2
@@ -441,7 +441,7 @@ TEST_SUITE("Measurement filter") {
     }
 
     TEST_CASE("a Require on a lead or a Smith predictor fails where only the filter takes the margin") {
-        const design::LeadSpec  lead{.phase_max = 1.0, .crossover = kWc};
+        const design::LeadSpec  lead{.phase_boost = 57.0, .crossover = kWc};
         const MeasurementFilter lpf{design::lowpass<1>({.cutoff = kCutoff}, kTs)};
         const design::Require   margin{.phase_margin = 45};
         CHECK(design::lead(kMotor<double>, kTs, lead, margin).success);
@@ -449,7 +449,7 @@ TEST_SUITE("Measurement filter") {
         CHECK(short_of.status == DesignStatus::margins_not_met);
         CHECK(short_of.margins.phase_margin == design::loop_margins(kMotor<double>, design::lead(kMotor<double>, kTs, lead, lpf), lpf).phase_margin);
         // Asked for in the lead, the filter's 34° come back.
-        CHECK(design::lead(kMotor<double>, kTs, design::LeadSpec{.phase_max = 1.4, .crossover = kWc}, margin, lpf).success);
+        CHECK(design::lead(kMotor<double>, kTs, design::LeadSpec{.phase_boost = 80.0, .crossover = kWc}, margin, lpf).success);
 
         // At τc = 0.5 s, a filter whose lag of 4 s is several times that leaves a loop no dead time stands for.
         const design::SIMC      fast{.tau_c = 0.5};
@@ -519,7 +519,7 @@ TEST_SUITE("Measurement filter") {
 
     TEST_CASE("what a Smith predictor and a lead refuse in a filter") {
         const design::SIMC      rule{.tau_c = 2.0};
-        const design::LeadSpec  lead{.phase_max = 1.0, .crossover = kWc};
+        const design::LeadSpec  lead{.phase_boost = 57.0, .crossover = kWc};
         const MeasurementFilter lpf{design::lowpass<1>({.cutoff = 0.5}, kSlowTs)};
         const auto              both = [&](const auto& filter, DesignStatus want) {
             CHECK(design::smith_predictor(kProcess<double>, kTs, design::InputDelay<4000>{2.0}, rule, MeasurementFilter{filter}).status == want);
@@ -569,7 +569,7 @@ TEST_SUITE("Measurement filter") {
         }
         CHECK(law.step(20.0f, yf) == doctest::Approx(3.0).epsilon(1e-5)); // at rest there: the point's u
 
-        static constexpr auto kLead = design::lead(kMotor<double>, kTs, design::LeadSpec{.phase_max = 1.0, .crossover = kWc}, MeasurementFilter{design::lowpass<1>({.cutoff = 5.0}, kTs)});
+        static constexpr auto kLead = design::lead(kMotor<double>, kTs, design::LeadSpec{.phase_boost = 57.0, .crossover = kWc}, MeasurementFilter{design::lowpass<1>({.cutoff = 5.0}, kTs)});
         static_assert(kLead.success);
         // The filter costs neither law anything: the type without the option.
         static_assert(std::is_same_v<std::remove_cv_t<decltype(kLead)>, design::LeadLagResult<double>>);

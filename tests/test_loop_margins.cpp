@@ -219,7 +219,7 @@ TEST_SUITE("Loop margins") {
         const auto dm = analysis::disk_margin(L);
         REQUIRE(dm.success);
         CHECK(static_cast<double>(m.disk_margin) == doctest::Approx(dm.alpha).epsilon(tol<T>()));
-        CHECK(static_cast<double>(m.disk_phase_margin) == doctest::Approx(dm.phase_margin_deg).epsilon(tol<T>()));
+        CHECK(static_cast<double>(m.disk_phase_margin) == doctest::Approx(dm.phase_margin).epsilon(tol<T>()));
         CHECK(static_cast<double>(m.disk_gain_margin_db) == doctest::Approx(db(dm.gain_high)).epsilon(tol<T>()));
 
         //! Ms = ‖S‖∞, the host's to its tolerance; the classical margins on a dense grid, interpolated.
@@ -456,11 +456,11 @@ TEST_SUITE("Loop margins") {
         const design::Require        req{.phase_margin = 30, .gain_margin_db = 6};
         const auto                   motor = TransferFunction<1, 3, T>{.num = {T{50}}, .den = {T{1}, T{5}, T{0}}};
         const auto                   motor_ss = *motor.to_state_space();
-        const auto                   lead_spec = design::LeadSpec{.phase_max = static_cast<T>(0.8), .crossover = T{20}};
+        const auto                   lead_spec = design::LeadSpec{.phase_boost = T{45}, .crossover = T{20}};
         const auto                   lead = design::lead(motor, kTs, lead_spec, req);
         const auto                   late = design::lead(motor, kTs, lead_spec, design::InputDelay<2, T>{static_cast<T>(1.5e-3)}, req);
         const auto                   lag = design::lag(motor, kTs, design::LagSpec{.crossover = T{5}, .dc_gain_boost = T{10}}, req);
-        const auto                   both = design::lead_lag(motor, kTs, design::LeadLagSpec{.phase_max = static_cast<T>(0.8), .crossover = T{20}, .dc_gain_boost = T{10}}, req);
+        const auto                   both = design::lead_lag(motor, kTs, design::LeadLagSpec{.phase_boost = T{45}, .crossover = T{20}, .dc_gain_boost = T{10}}, req);
         const StateSpace<2, 1, 1, T> sampled = discretize(motor_ss, kTs).sys;
         const auto                   on_discrete = design::lead(sampled, lead_spec, req);
         REQUIRE(lead.success);
@@ -472,7 +472,7 @@ TEST_SUITE("Loop margins") {
         CHECK(late.margins.delay_margin == design::loop_margins(motor_ss, design::lead(motor, kTs, lead_spec, design::InputDelay<2, T>{static_cast<T>(1.5e-3)}), design::InputDelay<2, T>{static_cast<T>(1.5e-3)}).delay_margin);
         CHECK(late.margins.delay_margin < lead.margins.delay_margin);
         CHECK(lag.margins.phase_margin == design::loop_margins(motor_ss, design::lag(motor, kTs, design::LagSpec{.crossover = T{5}, .dc_gain_boost = T{10}})).phase_margin);
-        CHECK(both.margins.Ms == design::loop_margins(motor_ss, design::lead_lag(motor, kTs, design::LeadLagSpec{.phase_max = static_cast<T>(0.8), .crossover = T{20}, .dc_gain_boost = T{10}})).Ms);
+        CHECK(both.margins.Ms == design::loop_margins(motor_ss, design::lead_lag(motor, kTs, design::LeadLagSpec{.phase_boost = T{45}, .crossover = T{20}, .dc_gain_boost = T{10}})).Ms);
         CHECK(on_discrete.margins.phase_margin == design::loop_margins(sampled, design::lead(sampled, lead_spec)).phase_margin);
         CHECK(design::lead(motor, kTs, lead_spec, design::Require{.phase_margin = 89}).status == design::DesignStatus::margins_not_met);
 
@@ -764,7 +764,7 @@ TEST_SUITE("Loop margins") {
                 check_gain_margins(m, closed(lag, smith, delay), Ts, smith_loops);
             }
             const StateSpace<2, 1, 1, T> motor{.A = {{T{0}, T{1}}, {T{0}, -log_draw(-0.5, 1.0)}}, .B = {{T{0}}, {log_draw(-0.5, 1.0)}}, .C = {{T{1}, T{0}}}};
-            const auto                   lead = design::lead(motor, Ts, design::LeadSpec{.phase_max = static_cast<T>(draw(0.4, 1.0)), .crossover = log_draw(-0.3, 1.0)});
+            const auto                   lead = design::lead(motor, Ts, design::LeadSpec{.phase_boost = static_cast<T>(draw(23.0, 57.0)), .crossover = log_draw(-0.3, 1.0)});
             if (const auto m = design::loop_margins(motor, lead); m.success) {
                 check_gain_margins(m, closed(motor, lead, design::InputDelay<1, T>{}), Ts, lead_loops);
             }

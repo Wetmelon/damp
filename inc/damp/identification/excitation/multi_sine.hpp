@@ -29,7 +29,7 @@ template<typename T = double>
 struct Tone {
     T amplitude{T{0}}; ///< Peak of the sine [units of u], finite and ≥ 0 (default 0)
     T frequency{T{0}}; ///< Frequency [Hz], finite and ≥ 0 (default 0)
-    T phase_rad{T{0}}; ///< Phase at time 0 [rad], finite (default 0)
+    T phase{T{0}};     ///< Phase at time 0 [deg], finite (default 0)
 
     /** @brief Returns the same tone in another scalar. */
     template<typename U>
@@ -42,8 +42,8 @@ struct Tone {
  * @struct MultiSineSpec
  * @brief Sets the tones of a multi-sine: the amplitude, frequency, and phase of each.
  *
- * Each entry of `tones` is a `design::Tone{.amplitude, .frequency, .phase_rad}`: an amplitude ≥ 0 in the
- * command's units, a frequency ≥ 0 in Hz, and a phase at time 0 in radians. At least one amplitude must
+ * Each entry of `tones` is a `design::Tone{.amplitude, .frequency, .phase}`: an amplitude ≥ 0 in the
+ * command's units, a frequency ≥ 0 in Hz, and a phase at time 0 in degrees. At least one amplitude must
  * be above 0. `design::with_schroeder_phases` sets the phases for a low peak.
  *
  * The number of tones comes from the braces:
@@ -70,7 +70,7 @@ struct MultiSineSpec {
             if (!damp::finite_non_negative(tone.frequency)) {
                 return false;
             }
-            if (!damp::isfinite(tone.phase_rad)) {
+            if (!damp::isfinite(tone.phase)) {
                 return false;
             }
             if (tone.amplitude > T{0}) {
@@ -196,7 +196,7 @@ multi_sine(const MultiSineSpec<NTones, T>& spec, T Ts = T{0}) {
  * @par Algorithm
  * In the order of the table, the tone @f$n = 1, \dots, N@f$ gets the phase
  * @f[
- *   \varphi_n = -\pi\,\frac{n\,(n - 1)}{N},
+ *   \varphi_n = -180^\circ\,\frac{n\,(n - 1)}{N},
  * @f]
  * so the first tone's is 0.
  *
@@ -209,8 +209,8 @@ with_schroeder_phases(MultiSineSpec<NTones, T> spec) {
     const T inv_n = T{1} / static_cast<T>(NTones);
     for (size_t k = 0; k < NTones; ++k) {
         const T kk = static_cast<T>(k);
-        // n = k+1: φ = −π n (n−1) / N = −π (k+1) k / N
-        spec.tones[k].phase_rad = -damp::numbers::pi_v<T> * (kk + T{1}) * kk * inv_n;
+        // n = k+1: φ = −180° n (n−1) / N = −180° (k+1) k / N
+        spec.tones[k].phase = -T{180} * (kk + T{1}) * kk * inv_n;
     }
     return spec;
 }
@@ -292,12 +292,16 @@ public:
 
     /** @brief Constructs the generator from its design: a failed one does not compile when constant-evaluated, and at run time step() returns 0 and done() is true. */
     constexpr MultiSine(const design::MultiSineResult<NTones, T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : spec_(design.spec), valid_(design.success) {
+        : valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         for (size_t i = 0; i < NTones; ++i) {
-            step_[i] = damp::wrap_pi(T{2} * damp::numbers::pi_v<T> * spec_.tones[i].frequency * design.Ts);
+            const auto& tone = design.spec.tones[i];
+            amplitude_[i] = tone.amplitude;
+            omega_[i] = T{2} * damp::numbers::pi_v<T> * tone.frequency;
+            start_[i] = damp::wrap_pi(damp::deg2rad(tone.phase));
+            step_[i] = damp::wrap_pi(omega_[i] * design.Ts);
         }
         reset();
     }
@@ -314,9 +318,7 @@ public:
         const T tc = damp::max(t, T{0});
         T       y = T{0};
         for (size_t i = 0; i < NTones; ++i) {
-            const auto& tone = spec_.tones[i];
-            const T     omega_t = (T{2} * damp::numbers::pi_v<T> * tone.frequency * tc) + tone.phase_rad;
-            y += tone.amplitude * damp::sin(omega_t);
+            y += amplitude_[i] * damp::sin((omega_[i] * tc) + start_[i]);
         }
         return y;
     }
@@ -331,7 +333,7 @@ public:
         // [−π, π), less than a turn: one compare and one add of 2π wrap it (detail::wrap_once).
         T y = T{0};
         for (size_t i = 0; i < NTones; ++i) {
-            y += spec_.tones[i].amplitude * damp::sin(phase_[i]);
+            y += amplitude_[i] * damp::sin(phase_[i]);
             phase_[i] = detail::wrap_once(phase_[i] + step_[i], -damp::numbers::pi_v<T>, damp::numbers::pi_v<T>);
         }
         return y;
@@ -350,16 +352,16 @@ public:
 
     /** @brief Restarts every tone from its phase at time 0. */
     constexpr void reset() {
-        for (size_t i = 0; i < NTones; ++i) {
-            phase_[i] = damp::wrap_pi(spec_.tones[i].phase_rad);
-        }
+        phase_ = start_;
     }
 
 private:
-    design::MultiSineSpec<NTones, T> spec_{};       ///< The tones
-    damp::array<T, NTones>           phase_{};      ///< Tone phases at the next step() [rad]
-    damp::array<T, NTones>           step_{};       ///< Phase advance per step(), 2π·f·Ts wrapped [rad]
-    bool                             valid_{false}; ///< Built from a successful design
+    damp::array<T, NTones> amplitude_{};  ///< Peak of each tone [units of u]
+    damp::array<T, NTones> omega_{};      ///< Each tone's 2π·f [rad/s]
+    damp::array<T, NTones> start_{};      ///< Tone phases at time 0, in [−π, π) [rad]
+    damp::array<T, NTones> phase_{};      ///< Tone phases at the next step() [rad]
+    damp::array<T, NTones> step_{};       ///< Phase advance per step(), 2π·f·Ts wrapped [rad]
+    bool                   valid_{false}; ///< Built from a successful design
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
