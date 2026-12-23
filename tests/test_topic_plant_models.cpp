@@ -3,7 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The example on the site's page of the group "Models", which walks its three topics: tools/gen_site.py
+// The example on the site's page of the group "Plant models", which walks its three topics: tools/gen_site.py
 // shows the lines between the markers, and the checks after them hold what its comments say.
 
 #include <cmath>
