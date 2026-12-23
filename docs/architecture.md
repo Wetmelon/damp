@@ -57,7 +57,7 @@ One `design::state_feedback(plant, kTs, spec, opts...)` call, from the call site
 flowchart TD
     subgraph design["Design time: at compile time or start-up"]
         call["design::state_feedback(plant, kTs, spec, opts...)"] --> slot
-        slot["Spec slot<br/>state_feedback_spec_of · spec_set&lt;kind::GainSpec&gt;"]
+        slot["Spec slot<br/>state_feedback_spec_of · spec_set&lt;kind::GainSpec, kind::BrysonWeights&gt;"]
         slot --> checks["Option checks<br/>state_feedback_design_of · option_set::check"]
         checks --> read["Options read by kind<br/>state_feedback_counted · option&lt;kind::X&gt;(fallback, opts...)"]
         read --> model["Model, sampled once<br/>designed → sampled_model: ZOH and the delay states"]
@@ -79,7 +79,7 @@ flowchart TD
 | Stage | Where | What it does | Refuses, or reports |
 | --- | --- | --- | --- |
 | The call | `design::state_feedback`, two overloads (`controllers/state_feedback.hpp`) | Without `Ts`, designs in the plant's own domain (`Domain::plant`); with `Ts`, samples a continuous plant (`Domain::sampled`). The spec defaults to `detail::Unspelled`. | |
-| Spec slot | `detail::state_feedback_spec_of`, `state_feedback_spec = spec_set<kind::GainSpec>` | Sizes an `LQRCost` to the plant (`lq_cost_size`), forms one from `BrysonWeights` (`bryson_cost`), or passes `Poles`, `JordanPoles`, or a `Gain` on as the gain spec. | An argument of no listed kind, bare braces included; a cost of the wrong size. |
+| Spec slot | `detail::state_feedback_spec_of`, `state_feedback_spec = spec_set<kind::GainSpec, kind::BrysonWeights>` | Sizes an `LQRCost` to the plant (`lq_cost_size`), forms one from `BrysonWeights` (`bryson_cost`), or passes `Poles`, `JordanPoles`, or a `Gain` on as the gain spec. | An argument of no listed kind, bare braces included; a cost of the wrong size. |
 | Option checks | `detail::state_feedback_design_of`, `state_feedback_options = option_set<…>` | Checks the pack as a set, then against the model: `check_delays`, `check_filtered`, `check_disturbance`, `check_point`, `check_integrated`, `check_held_outputs`, `gain_spec_sized`, and `filter_spec_sized`. | A spec given again among the options, a number, a kind not listed (`refuse_option` names it), a kind given twice, two of a `one_of` group, a size that does not fit. A refused call returns an empty result after its `static_assert`, so a misuse prints one error. |
 | Options read by kind | `detail::state_feedback_counted` | Finds each option by its kind, `option<kind::X>(fallback, opts...)` and `the<kind::X>(opts...)`, so the pack's order does not matter. Counts `NI`, `NDU`, and `NC`, collects one `detail::StateFeedbackLimits`, and turns an `IntegralAction` into `Integrators`. | `bad_index_lists` for an integrated output out of range or listed twice. |
 | Model | `detail::designed` → `sampled_model` (`design/detail/sampled_model.hpp`) | Samples the plant at `Ts` with a zero-order hold (`discretize`) and appends the delay states, once: the law, the filter, and the target use the same model. | `invalid_sample_time`; `not_converged` for a model that overflows within one period. |
@@ -128,13 +128,14 @@ A pack keeps to one layout:
   - `kalman(plant, kTs, noise)` is the same call, and `mhe` takes the noise too.
   - `ObserverPoles{p, …}` are the error poles, `ObserverJordanPoles{.blocks, …}` the same with the structure given.
   - `ObserverGain{.M}` is a gain given.
-- `mpc`'s spec is its cost, `MPCCost{.Qy, .Rdu, .Ru}`, each weight left out its default, or `MPCBrysonWeights{.y_max, .u_max, .du_max}`, the weights from tolerances.
+- `mpc`'s spec is its cost, `MPCCost{.Qy, .Rdu, .Ru}`, each weight left out its default, or `BrysonWeights{.y_max, .u_max, .du_max}`, the weights from tolerances.
+  - It is the type `state_feedback` takes, of a kind of its own that both slots list. A list left out weighs nothing on either. Each design refuses the list its cost has no weight for: `.x_max` on `mpc`, and `.du_max` on `state_feedback`.
 - A spec takes its sizes and scalar from its fields, and the design converts the scalar to the plant's, as it converts an option's.
 - A filter's result is one template, `ObserverResult<S, T, Spec, Init>`, its sizes one `ObserverShape`, the spec's kind in its type, and `Init` the start its options give (`InitialEstimate`, `InitialCovariance`).
   - `KalmanResult` is the Kalman kind.
   - It is the only kind with Q, R, and P, and with a `Law<kRes, T>::Recursive`.
-- An MPC's result is `MPCResult<Law, Estimator, Target>`: its QP `MPCArtifacts<S, T>` carries the law's sizes as one `MpcShape`, which `MPC<S, T, Estimator, Solver>` takes too, and its limits are an `MPCLimits` on the limits' sizes alone (`MpcShape{.nu = 1, .nyc = 1}`).
-- An MHE's result is `MHEResult<S, T>`, its sizes one `MheShape`, which `MHE<S, T, Solver>` takes too, and its limits are an `MHELimits` on the limits' sizes alone (`MheShape{.nxc = 1}`).
+- An MPC's result is `MPCResult<Law, Estimator, Target>`: its QP `MPCArtifacts<S, T>` carries the law's sizes as one `MpcShape`, which `MPC<S, T, Estimator, Solver>` takes too, and its limits are stored in a `detail::MPCLimits` on the limits' sizes alone (`MpcShape{.nu = 1, .nyc = 1}`).
+- An MHE's result is `MHEResult<S, T>`, its sizes one `MheShape`, which `MHE<S, T, Solver>` takes too, and its limits are stored in a `detail::MHELimits` on the limits' sizes alone (`MheShape{.nxc = 1}`).
 - A design on a plant has two overloads, `fn(sys, …, opts...)` and `fn(plant, Ts, …, opts...)`.
 
 ### The trailing pack
@@ -365,12 +366,12 @@ No design can check the kind of a number given to it.
 - A limit has one spelling, its option: the design call takes it, `set_limits(opts...)` takes it at run time, and a getter per kind returns it, `actuator_limits()` a `design::ActuatorLimits` ([#701](https://github.com/Wetmelon/damp/issues/701)).
   - A kind left out of `set_limits` stays, and the call is all or nothing.
   - The struct that stores a law's limits, and its result's `.limits`, is in a `detail` namespace (`detail::PIDLimits`). Another law of the library reads it whole through `detail::Access`, and `design/detail/limit_options.hpp` puts the options on it. `make option-table-check` fails on a public limits struct that is no option.
-  - The MPC and the MHE still read and set one struct, `limits()` and `set_limits(lim)`, until they move too.
+  - What an option of a QP's limits holds beside its ends is the design's: the list and the softness of an `OutputLimits` or a `StateLimits`, and the matrices and the softness of a `CoupledLimits`. The getter returns it, and `set_limits` refuses another (`same_rows`, private to `MPC` and `MHE`). An MPC and an MHE have rows for the limits their design gave alone, so on their `::Dense` too a kind left out does not compile, except on `u` and `d̂`.
 - A new law with memory gets all of it: `tests/test_contract.cpp` checks every SISO runtime against `SisoLaw` (`concepts.hpp`) and lists the gaps each still has.
 
 ### Reading and setting them
 
-- `set_limits` on a `constexpr` design's `::Tunable` refuses a limit its design left out, because that `::Tunable` holds no code and no RAM for it: at compile time where it takes the options, and on an MPC and an MHE at run time.
+- `set_limits` on a `constexpr` design's `::Tunable` does not compile for a limit its design left out, because that `::Tunable` holds no code and no RAM for it.
 - `::Dense` takes any limit its design takes ([#221](https://github.com/Wetmelon/damp/issues/221)). An LQ law's move limit and its number of demand caps are part of its shape (`LqShape::ndu`, `LqShape::nc`): its `::Dense` holds a move limit only where the design took an `ActuatorRateLimits`, and nested caps only where it took a `DemandLimits`.
 - A `constexpr` design's `Law` has no `set_limits`: its limits are constants of the type, as its gains are.
   - The concepts are `ReadsLimits`, a law with `actuator_limits()`, and `HoldsLimits`, one whose `set_limits` takes it back.

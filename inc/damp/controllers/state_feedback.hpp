@@ -374,23 +374,31 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
 }
 
 /** @brief The kinds design::state_feedback's spec takes: LQRCost, BrysonWeights, Poles, or Gain, by its type. */
-using state_feedback_spec = spec_set<kind::GainSpec>;
+using state_feedback_spec = spec_set<kind::GainSpec, kind::BrysonWeights>;
 
 /**
- * @brief BrysonWeights sized to the plant: a tolerance per state (or per output) and per input. A
- *        compile error otherwise, the sizes its template arguments.
+ * @brief BrysonWeights @p Weights sized to the plant: a tolerance per state (or per output) and per input,
+ *        and none on the moves, which an LQ gain's cost does not weigh. A compile error otherwise, the
+ *        sizes its template arguments.
  */
-template<size_t kStates, size_t kInputs, size_t kOutputs, size_t kStatesGiven, size_t kInputsGiven, size_t kOutputsGiven>
+template<typename Weights, size_t kStates, size_t kInputs, size_t kOutputs, size_t kStatesGiven, size_t kInputsGiven, size_t kOutputsGiven>
 consteval bool bryson_size() {
-    if constexpr (kStatesGiven == 0 && kOutputsGiven == 0) {
-        return false; // neither .x_max nor .y_max: BrysonWeights' own message says so
+    if constexpr (!bryson_spelled<Weights>()) {
+        return false; // the message says why
     } else {
+        constexpr bool moves = bryson_weighs_moves<Weights>;
         constexpr bool states = kOutputsGiven > 0 || kStatesGiven == kStates;
         constexpr bool outputs = kOutputsGiven == 0 || kOutputsGiven == kOutputs;
+        constexpr bool inputs = kInputsGiven == 0 || kInputsGiven == kInputs;
+        static_assert(
+            !moves,
+            "BrysonWeights::du_max weighs the moves of the command, which design::mpc's cost does and an LQ gain's does not: "
+            "leave it out here. An ActuatorRateLimits bounds how fast the command moves."
+        );
         static_assert(states, "BrysonWeights::x_max lists one tolerance per state of the plant (the comparison: the plant's states == the entries given).");
         static_assert(outputs, "BrysonWeights::y_max lists one tolerance per output of the plant (the comparison: the plant's outputs == the entries given).");
-        static_assert(kInputsGiven == kInputs, "BrysonWeights::u_max lists one tolerance per input of the plant (the comparison: the plant's inputs == the entries given).");
-        return states && outputs && kInputsGiven == kInputs;
+        static_assert(inputs, "BrysonWeights::u_max lists one tolerance per input of the plant (the comparison: the plant's inputs == the entries given).");
+        return !moves && states && outputs && inputs;
     }
 }
 
@@ -421,7 +429,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
             return state_feedback_design_of<D>(sys, Ts, damp::as<T>(spec), LQGain{}, opts...);
         }
     } else if constexpr (is_bryson<Spec>) {
-        if constexpr (!bryson_floating<Spec> || !bryson_size<NX, NU, plant_outputs<P>, Spec::states, Spec::inputs, Spec::outputs>()) {
+        if constexpr (!bryson_size<Spec, NX, NU, plant_outputs<P>, Spec::states, Spec::inputs, Spec::outputs>()) {
             static_cast<void>(sys);
             static_cast<void>(Ts);
             (static_cast<void>(opts), ...);

@@ -27,6 +27,12 @@ constexpr auto limit_of(const L& law) {
         return law.actuator_rate_limits();
     } else if constexpr (damp::is_same_v<K, kind::IntegralLimits>) {
         return law.integral_limits();
+    } else if constexpr (damp::is_same_v<K, kind::OutputLimits>) {
+        return law.output_limits();
+    } else if constexpr (damp::is_same_v<K, kind::StateLimits>) {
+        return law.state_limits();
+    } else if constexpr (damp::is_same_v<K, kind::CoupledLimits>) {
+        return law.coupled_limits();
     } else if constexpr (damp::is_same_v<K, kind::DisturbanceLimits>) {
         return law.disturbance_limits();
     } else if constexpr (damp::is_same_v<K, kind::DemandLimit>) {
@@ -133,32 +139,6 @@ bool unbound_command(L& law) {
         taken = law.set_limits(design::ActuatorRateLimits<>{}) && taken;
     }
     return taken;
-}
-
-// ---- the limits of any law --------------------------------------------------------------
-// An MPC reads and takes its limits as one struct until stage 3 of #701: these go then.
-
-/** @p law's limits on its command. */
-template<typename L>
-auto actuator_limits(const L& law) {
-    if constexpr (requires { law.actuator_limits(); }) {
-        return law.actuator_limits();
-    } else {
-        const auto box = law.limits().actuator;
-        return design::ActuatorLimits<1, damp::remove_cvref_t<decltype(box.lower(0))>>{.lower = box.lower(0), .upper = box.upper(0)};
-    }
-}
-
-/** @p law's limits set to @p opts, the others kept. */
-template<typename L, typename... Options>
-bool set_limits(L& law, const Options&... opts) {
-    if constexpr (requires { law.actuator_limits(); }) {
-        return law.set_limits(opts...);
-    } else {
-        auto lim = law.limits();
-        (detail::lay_over(lim, opts), ...);
-        return law.set_limits(lim);
-    }
 }
 
 } // namespace damp::test

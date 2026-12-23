@@ -428,10 +428,10 @@ TEST_SUITE("MPC with coupled limits") {
         }
         CHECK(largest > 4.999); // the budget binds
 
-        auto lim = law.limits();
-        lim.coupled.upper(0) = T{2};
+        auto lim = law.coupled_limits();
+        lim.upper[0] = T{2};
         REQUIRE(law.set_limits(lim));
-        CHECK(law.limits().coupled.upper(0) == T{2});
+        CHECK(law.coupled_limits().upper[0] == T{2});
         for (int k = 0; k < 7; ++k) {
             const T total = tick(); // 3 over, 0.4 a tick from both: no plan meets it for 7 ticks
             CHECK(law.last_qp_status() == QPStatus::Infeasible);
@@ -443,20 +443,20 @@ TEST_SUITE("MPC with coupled limits") {
         }
 
         // an end that starts unbounded, and what set_limits refuses
-        lim.coupled.upper(0) = damp::numeric_limits<T>::max();
+        lim.upper[0] = damp::numeric_limits<T>::max();
         REQUIRE(law.set_limits(lim));
         for (int k = 0; k < 30; ++k) {
             tick();
         }
         CHECK(before(0) + before(1) > T{6});
         auto bad = lim;
-        bad.coupled.lower(0) = T{3};
-        bad.coupled.upper(0) = T{2};
+        bad.lower[0] = T{3};
+        bad.upper[0] = T{2};
         CHECK(!law.set_limits(bad));
-        bad.coupled.lower(0) = runtime_nan<T>();
+        bad.lower[0] = runtime_nan<T>();
         CHECK(!law.set_limits(bad));
-        CHECK(law.limits().coupled.upper(0) == lim.coupled.upper(0));
-        CHECK(law.limits().coupled.lower(0) == T{0});
+        CHECK(law.coupled_limits().upper[0] == lim.upper[0]);
+        CHECK(law.coupled_limits().lower[0] == T{0});
     }
 
     TEST_CASE_TEMPLATE("a tick without a plan moves the input held onto an octagon that shrank around it", T, double, float) {
@@ -616,7 +616,7 @@ TEST_SUITE("MPC with coupled limits") {
 
         constexpr auto kPlain = design::mpc<6, 2>(kTanks, kTs, kCost);
         static_assert(std::is_empty_v<decltype(kPlain.mpc.coupling)> && std::is_empty_v<decltype(kPlain.limits.coupled)>);
-        static_assert(sizeof(design::MPCLimits<MpcShape{.nu = 1}, float>) == sizeof(Bounds<1, float>) + (4 * sizeof(Bounds<0, float>)));
+        static_assert(sizeof(detail::MPCLimits<MpcShape{.nu = 1}, float>) == sizeof(Bounds<1, float>) + (4 * sizeof(Bounds<0, float>)));
     }
 
     TEST_CASE("the design refuses a row that reads nothing, data that is not finite, and an end or a softness out of its domain") {
@@ -673,17 +673,18 @@ TEST_SUITE("MPC with coupled limits") {
         REQUIRE(res.success);
         REQUIRE(at_point.success);
         const auto refuses = [](auto law) {
-            auto lim = law.limits();
-            lim.coupled.lower(0) = T{5};
-            CHECK(!law.set_limits(lim));
-            lim.coupled.lower(0) = T{1};
-            lim.actuator.upper = ColVec{static_cast<T>(0.25), static_cast<T>(0.5)};
-            CHECK(!law.set_limits(lim));
-            CHECK(law.limits().actuator.upper == ColVec{T{1}, T{1}});
-            CHECK(law.limits().coupled.lower(0) == T{1});
-            lim.actuator.upper = ColVec{T{0.5}, T{0.5}};
-            CHECK(law.set_limits(lim)); // met at u = (0.5, 0.5) alone
-            CHECK(law.limits().actuator.upper == ColVec{T{0.5}, T{0.5}});
+            auto row = law.coupled_limits();
+            row.lower[0] = T{5};
+            CHECK(!law.set_limits(row));
+            auto box = law.actuator_limits();
+            box.upper[0] = static_cast<T>(0.25);
+            box.upper[1] = static_cast<T>(0.5);
+            CHECK(!law.set_limits(box));
+            CHECK((law.actuator_limits().upper[0] == T{1} && law.actuator_limits().upper[1] == T{1}));
+            CHECK(law.coupled_limits().lower[0] == T{1});
+            box.upper[0] = T{0.5};
+            CHECK(law.set_limits(box)); // met at u = (0.5, 0.5) alone
+            CHECK((law.actuator_limits().upper[0] == T{0.5} && law.actuator_limits().upper[1] == T{0.5}));
         };
         refuses(MPC{res});
         refuses(MPC{at_point});
@@ -734,8 +735,8 @@ TEST_SUITE("MPC with coupled limits") {
         const auto res = design::mpc<6, 2>(plant, kCost, kSlack, kBox, design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}, {1.0, 1.0}}, .lower = {-1.0, -wide}, .upper = {wide, 1.0}}, design::TrackedOutputs{});
         REQUIRE(res.success);
         MPC  law{res};
-        auto lim = law.limits();
-        lim.coupled.lower(0) = T{1.5};
+        auto lim = law.coupled_limits();
+        lim.lower[0] = T{1.5};
         CHECK(law.set_limits(lim));
         static_cast<void>(law.step(ColVec<2, T>{}, ColVec<2, T>{}));
         CHECK(law.last_qp_status() == QPStatus::Infeasible);

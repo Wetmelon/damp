@@ -182,15 +182,15 @@ Every law in these tables takes an `ActuatorLimits` and an `ActuatorRateLimits`,
 | `LQG` with a disturbance model | Output `y`, through a filter on `[x; d]` | On the controlled outputs | `DemandLimit`, `DisturbanceLimits` | As the `LQG` |
 | `LQI` | State `x` | On the integrated outputs, or on the `TrackedOutputs` beside them | `IntegralLimits`, `DemandLimit` | The integrators `ξ` take only the part of their step that leaves the command on the clamp (conditional integration), or unwind over the `IntegralAction`'s `.tracking_time` |
 | `LQGI` | Output `y`, through a filter, on `[x; d]` with a disturbance model | As the `LQI` | `IntegralLimits`, `DemandLimit`, and `DisturbanceLimits` with a disturbance model | As the `LQI`, and the filter runs on the clamped command |
-| `MPC` | State `x`, or output `y` through a filter | None (a regulator), or on the outputs of a `TrackedOutputs`, held or previewed | `output`, `state`, `coupled` | The limits are constraints of its QP, so it plans inside them. A filter runs on the applied input |
-| `MPC` with a disturbance model | Output `y`, through a filter on `[x; d]` | On the outputs that a `TrackedOutputs` or the disturbance model lists (every output where neither lists any), held or previewed | `output`, `state`, `coupled`, `disturbance` | As the `MPC` |
+| `MPC` | State `x`, or output `y` through a filter | None (a regulator), or on the outputs of a `TrackedOutputs`, held or previewed | `OutputLimits`, `StateLimits`, `CoupledLimits` | The limits are constraints of its QP, so it plans inside them. A filter runs on the applied input |
+| `MPC` with a disturbance model | Output `y`, through a filter on `[x; d]` | On the outputs that a `TrackedOutputs` or the disturbance model lists (every output where neither lists any), held or previewed | The `MPC`'s, and `DisturbanceLimits` | As the `MPC` |
 
-- An LQ law sets each limit as the option of its name in the table, and a law without integrators or without a disturbance model has no such limit. An `MPC` still reads and sets its limits as one struct, `limits()` and `set_limits(lim)`, whose fields the table names.
+- Each law sets a limit as the option of its name in the table, and a law without integrators or without a disturbance model has no such limit ([Limits and anti-windup](#limits-and-anti-windup)).
 - `IntegralLimits` on an LQ law bounds the integrators `ξ` themselves, one entry per integrator, in the error's units times seconds, as `IntegralAction{.limits}` does in the design call.
 - `law.set_limits(design::DemandLimit<1>{})` turns the demand limit off.
 - With several inputs, `IntegralAction::paired_inputs` pairs each integrator with one input, so a clamp holds its own integrator alone and a free channel settles with no error.
-- On an `MPC`, the QP weights every output of the plant. `output` and `state` bound only the outputs that an `OutputLimits` lists and the states that a `StateLimits` lists, soft by default. `coupled` bounds the combinations of a `CoupledLimits`, in the order of its rows. `last_qp_status()` says how the last QP ended.
-- An MPC's terminal ingredient (the DARE cost by default, an `InvariantSet`, or a `TerminalCost`) is part of the design. With an `InvariantSet`, `set_limits()` refuses a change of `actuator`, `actuator_rate`, or `output`, because the set was built for those limits.
+- On an `MPC`, the QP weights every output of the plant. An `OutputLimits` and a `StateLimits` bound only the outputs and the states that they list, soft by default. A `CoupledLimits` bounds combinations, one for each of its rows. `last_qp_status()` says how the last QP ended.
+- An MPC's terminal ingredient (the DARE cost by default, an `InvariantSet`, or a `TerminalCost`) is part of the design. With an `InvariantSet`, `set_limits()` refuses a change of its `ActuatorLimits`, `ActuatorRateLimits`, or `OutputLimits`, because the set was built for those limits.
 
 ### SISO laws
 
@@ -241,7 +241,7 @@ Where there is nothing to hold, `back_calculate()` only sets the input that the 
 
 | Runtime | Limits | What they bound |
 | --- | --- | --- |
-| `MHE` | `design::MHELimits`: `state`, `disturbance` | The states its `StateLimits` lists, soft or hard, and `d̂` as hard rows of the window |
+| `MHE` | `StateLimits`, `DisturbanceLimits` | The states its `StateLimits` lists, soft or hard, and `d̂` as hard rows of the window |
 | `FixedGainObserver`, `KalmanFilter` with a disturbance model | `DisturbanceLimits` | `d̂`, clamped after each update |
 | `DOB`, `InnovationDOB` | `DisturbanceLimits` | `d̂` alone: the command a `DOB` returns is not clamped, and its estimate takes the input reported |
 | `RLS` | `ParameterLimits` | The parameters |
@@ -260,30 +260,30 @@ Every law follows the same contract:
   - The input applied last tick is the last command, `u_sat − u_ff` after a `back_calculate()`, or the `u` of a `track()`. After construction and after `reset()` it is 0, or the point's `u` on a design about an operating point.
   - The command is then clamped into the actuator limit, which wins where the two do not meet. An MPC has both as rows of its QP instead.
   - The law's memory holds against it as against the actuator limit.
-- **At run time**, set a limit with the option its design takes: `law.set_limits(design::ActuatorLimits{.lower = -0.8f, .upper = 0.8f});`. Every law and estimator does but an MPC and an MHE.
+- **At run time**, set a limit with the option its design takes: `law.set_limits(design::ActuatorLimits{.lower = -0.8f, .upper = 0.8f});`. Every law and estimator does.
   - It takes one option or several, in any order, and keeps the limits that the call leaves out. An end left out is unbounded.
   - It refuses a limit that is not a box: it returns `false`, and of several options it takes none.
   - A getter for each kind returns the limit in force as that option. To move one end, change it there: `auto lim = law.actuator_limits(); lim.upper = 0.5f; law.set_limits(lim);`.
-  - An MPC and an MHE take their limits as one struct: `auto l = law.limits(); l.actuator = {…}; law.set_limits(l);`.
+  - An option of an MPC's or an MHE's that holds more than its ends (the list and the softness of an `OutputLimits` or a `StateLimits`, the matrices of a `CoupledLimits`) keeps the rest as designed. Its getter returns the whole option, and `set_limits()` returns `false` for one with another list, softness, or matrix.
   - A design's result holds the limits its law starts with, `res.limits`.
   - A `constexpr` design's `Law<kRes, T>` holds its limits as constants of the type, with no `set_limits()`. An MPC's `Law` keeps them in RAM with its QP data.
 - **A limit the design leaves out costs nothing** on a `constexpr` design's `Law<kRes, T>` and its `::Tunable`: no clamp in the tick and no RAM.
-  - Its getter reads it back unbounded, and the `::Tunable`'s `set_limits()` of it does not compile. An MPC's and an MHE's returns `false`.
-  - For a law that must gain a limit at run time, use `::Dense`. It holds every limit that its design takes, unbounded until set. An LQ law's move limit is part of its design: give an `ActuatorRateLimits` where a retune may need one. A design made at startup deploys as `::Dense` too.
+  - Its getter reads it back unbounded, and the `::Tunable`'s `set_limits()` of it does not compile.
+  - For a law that must gain a limit at run time, use `::Dense`. It holds every limit that its design takes, unbounded until set. An LQ law's move limit is part of its design, and so are an MPC's and an MHE's limits but those on `u` and `d̂`: give the option where a retune may need one, its ends left out. A design made at startup deploys as `::Dense` too.
 
-A limit is in the units of what it bounds. A getter returns it, or on an MPC and an MHE a field of `limits()`:
+A limit is in the units of what it bounds. A getter returns it:
 
-| Getter, or field | Option | What it bounds |
+| Getter | Option | What it bounds |
 | --- | --- | --- |
-| `actuator_limits()`, `actuator` | `ActuatorLimits` | The command `u` |
-| `actuator_rate_limits()`, `actuator_rate` | `ActuatorRateLimits` | The rate of `u`, per second |
+| `actuator_limits()` | `ActuatorLimits` | The command `u` |
+| `actuator_rate_limits()` | `ActuatorRateLimits` | The rate of `u`, per second |
 | `integral_limits()` on a PID | `AntiWindup{.limits}`, and `IntegralLimits` in `set_limits()` | The I term, in `u`'s units |
 | `integral_limits()` on an LQI or an LQGI | `IntegralAction{.limits}`, and `IntegralLimits` in `set_limits()` | `ξ ≈ ∫e·dt`, per integrator |
 | `integral_limits()` on a PR | `AntiWindup{.limits}`, and `IntegralLimits` in `set_limits()` | The sum of a PR's resonant terms, in `u`'s units |
 | `demand_limit()` | `DemandLimit`, `DemandLimits` | What an LQ gain's outer terms ask of one state |
-| `disturbance_limits()`, `disturbance` | `DisturbanceLimits` | The estimate `d̂`, in `d`'s units |
-| `output`, `state` | `OutputLimits`, `StateLimits` | The outputs and the states listed |
-| `coupled` | `CoupledLimits` | Linear combinations of an MPC's signals |
+| `disturbance_limits()` | `DisturbanceLimits` | The estimate `d̂`, in `d`'s units |
+| `output_limits()`, `state_limits()` | `OutputLimits`, `StateLimits` | The outputs and the states listed |
+| `coupled_limits()` | `CoupledLimits` | Linear combinations of an MPC's signals |
 | `optimum_limits()` | `OptimumLimits` | An extremum seeker's estimate `û` of its optimum |
 
 Two blocks that are not laws take limits the same way. `design::relay_test` takes an `ActuatorLimits`, which `RelayAutotuner` reads and sets with `actuator_limits()` and `set_limits()`. `design::pll` takes a `FrequencyLimits`, the band in Hz of the frequency it tracks, half the nominal frequency on either side when left out, read with `frequency_limits()`.
@@ -308,7 +308,7 @@ A `DemandLimit` among an LQ design's options is not one of these:
 - The state-feedback laws and the MPC also take a reference state and input, `control(y_ref, x_ref, u_ref)` and `step(y_ref, x_ref, u_ref, y)`. The law's clamp covers the whole command.
 - With an `InputDelay`, `x_ref` may also be the whole delayed model's: the plant's states, then the inputs of the last `N` ticks, newest first. A `StateFeedforward` or an `OutputInverse` designed with the same delay works on that state, and the law then follows a moving trajectory exactly. With the plant's states alone, the law takes `u_ref` for each input still on its way, which is exact only at a steady state.
 - With a `MeasuredDisturbance`, `d` comes after the reference and its feedforward: `control(y_ref, x_ref, u_ref, d)` and `step(y_ref, x_ref, u_ref, d, x)`. A regulator, which has no `y_ref`, takes `control(d)` and `step(d, x)`. An MPC designed with a `DisturbancePreview` also takes `d` at each period of its horizon in the same place.
-- An MPC poses its QP about `(x_ref, u_ref)` and carries that point on the model over the horizon, as the LQ gain does. Its `output` and `state` limits stay on the absolute outputs and states. If a limit should move with the reference, move it at run time with `set_limits()`.
+- An MPC poses its QP about `(x_ref, u_ref)` and carries that point on the model over the horizon, as the LQ gain does. Its limits on outputs and states stay on the absolute outputs and states. If a limit should move with the reference, move it at run time with `set_limits()`.
 - A feedforward added *outside* the law is `u_ff`. Pass it to `back_calculate(u_sat, u_ff)`, so that the law does not take it for saturation.
 - An MPC takes a constant `y_ref` or a `Preview` of it, with a target for each step, and `Ru` weights the input from the target's. `set_input_target()` replaces the target's input, and `clear_input_target()` restores it.
 

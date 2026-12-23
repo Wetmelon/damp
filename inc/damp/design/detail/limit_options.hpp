@@ -24,9 +24,10 @@
  * - public, `set_limits(opts...)`, which is set_limit_options<Kinds>(*this, opts...) with the kinds
  *   the law holds.
  *
- * limit_member names the storage's member of each kind, and lay_over puts an option on it. An option
- * that holds more than one box (an index list, a softness) takes an overload of lay_over of its own, as
- * DemandLimit does, and demand_option is its getter's.
+ * limit_member names the storage's member of each kind, and lay_over puts an option on it. A demand
+ * limit takes an overload of lay_over of its own, and demand_option is its getter's. What another option
+ * holds beside its box (an index list, a softness, the rows of a CoupledLimits) stays the design's: such
+ * a law has, private, `same_rows(option)`, which refuses another.
  */
 
 #include "damp/backend.hpp"
@@ -104,9 +105,15 @@ template<size_t N, typename T, typename Field>
     return damp::as<T>(box);
 }
 
-/** @brief The entries of a limit option at each end: its count, the first template argument of each. */
+/** @brief The entries of a limit option at each end: what it lists (a CoupledLimits' rows), or its count, the first template argument of the others. */
 template<typename Option>
-inline constexpr size_t limit_entries = 0;
+inline constexpr size_t limit_entries = [] {
+    if constexpr (requires { Option::listed; }) {
+        return Option::listed;
+    } else {
+        return size_t{0};
+    }
+}();
 /** @brief The count of ActuatorLimits<N, T> and the like. */
 template<template<size_t, typename> class Option, size_t N, typename T>
 inline constexpr size_t limit_entries<Option<N, T>> = N;
@@ -144,6 +151,12 @@ template<typename Kind, typename Limits>
         return lim.disturbance;
     } else if constexpr (damp::is_same_v<Kind, kind::DemandLimit>) {
         return lim.demand;
+    } else if constexpr (damp::is_same_v<Kind, kind::OutputLimits>) {
+        return lim.output;
+    } else if constexpr (damp::is_same_v<Kind, kind::StateLimits>) {
+        return lim.state;
+    } else if constexpr (damp::is_same_v<Kind, kind::CoupledLimits>) {
+        return lim.coupled;
     } else if constexpr (damp::is_same_v<Kind, kind::OptimumLimits>) {
         return lim.optimum;
     } else if constexpr (damp::is_same_v<Kind, kind::FrequencyLimits>) {
@@ -292,7 +305,7 @@ inline constexpr bool limits_fit = ((limit_entries<Opts> == box_size<damp::remov
  * one of another size (limits_fit).
  *
  * @tparam Kinds The option_set of the limits the law has
- * @return false, nothing changed, where take_limits refuses them
+ * @return false, nothing changed, where take_limits refuses them, or an option's list, softness, or rows are not the design's
  */
 template<typename Kinds, typename L, typename... Opts>
 [[nodiscard]] constexpr bool set_limit_options(L& law, const Opts&... opts) {
@@ -301,7 +314,8 @@ template<typename Kinds, typename L, typename... Opts>
         static_assert(
             limits_held<L, Opts...>,
             "This law has no place for a limit of this kind: its design left the option out, so its Law and ::Tunable hold none, or the law has no such term (a P's integral). "
-            "Give the limit in the design call, or run the ::Dense, which holds every limit that the design takes."
+            "Give the limit in the design call, or run the ::Dense, which holds the limits that a design leaves out. An MPC's and an MHE's ::Dense holds those on u and on the disturbance alone: "
+            "give its limit on a rate, an output, a state, or a combination in the design call, its ends left out where they are set later."
         );
         auto           lim = Access::limits(law);
         constexpr bool kFit = limits_fit<decltype(lim), Opts...>;
@@ -309,6 +323,9 @@ template<typename Kinds, typename L, typename... Opts>
                       "A limit given to set_limits has one entry for each that the law bounds, at each end given: .upper = {a, b} for two, a bare number for one alone. "
                       "A demand limit has as many caps as the design's.");
         if constexpr (kFit) {
+            if (!(Access::same_rows(law, opts) && ...)) {
+                return false;
+            }
             (lay_over(lim, opts), ...);
             return Access::take_limits(law, lim);
         }

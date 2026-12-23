@@ -7,7 +7,7 @@
 
 /**
  * @file mhe_types.hpp
- * @brief The types of an MHE design: the window's factor, the limits (MHELimits), the arrival cost
+ * @brief The types of an MHE design: the window's factor, the limits it holds, the arrival cost
  *        (RecursiveArrival), and what the design hands its runtime (MHEResult)
  *
  * The design is design::mhe and the runtime MHE (mhe.hpp), over detail/mhe_design.hpp.
@@ -54,6 +54,34 @@ using ::damp::detail::MheSlot;
 namespace damp {
 
 namespace detail {
+
+/**
+ * @brief The limits of an MHE as it holds them, in physical units: on the states its StateLimits lists,
+ *        in its order, and with a disturbance model on the disturbance estimate d̂. Unbounded by default,
+ *        and empty where the estimator has none.
+ *
+ * Its shape names the sizes of the limits alone (mhe_limits_shape, mhe_held_limits_shape).
+ *
+ * @tparam L The limits' sizes, an MheShape of which it reads `nxc` and `nd`
+ * @tparam T Scalar type
+ */
+template<MheShape L, typename T = double>
+struct MHELimits {
+    Bounds<L.nxc, T> state{};       ///< On the states the StateLimits lists
+    Bounds<L.nd, T>  disturbance{}; ///< On the disturbance estimate d̂, in d's units: hard rows at every window state (DisturbanceLimits)
+
+    /** @brief Whether each limit is a box: its ends finite, the lower at most the upper. */
+    [[nodiscard]] constexpr bool valid() const { return state.valid() && disturbance.valid(); }
+
+    /** @brief The limits in another scalar (an unbounded end stays one). */
+    template<typename U>
+    [[nodiscard]] constexpr MHELimits<L, U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+/** @brief The kinds of limits an MHE takes at run time, its design's. */
+using mhe_limit_kinds = option_set<design::kind::StateLimits, design::kind::DisturbanceLimits>;
 
 /**
  * @brief The factor of the window's Hessian, what of it no tick changes: H = G Gᵀ, eliminated from
@@ -229,6 +257,7 @@ namespace design::detail {
 using ::damp::detail::mhe_factor_holds;
 using ::damp::detail::mhe_hessian;
 using ::damp::detail::mhe_readings_weight;
+using ::damp::detail::MHELimits;
 using ::damp::detail::WindowFactor;
 
 } // namespace design::detail
@@ -286,44 +315,6 @@ namespace design {
  */
 struct RecursiveArrival {
     using option_kind = kind::ArrivalCost; ///< Design option kind
-};
-
-/**
- * @brief Runtime limits of a moving-horizon estimator: bounds on the states its StateLimits lists, in
- *        physical units and in the order of StateLimits::states, and with a disturbance model bounds
- *        on the disturbance estimate d̂, in d's units.
- *
- * An end left out is unbounded, and a field the estimator does not have is empty. To move one limit,
- * read them all, change it, and set them, as on an MPC (`MPCLimits::state`):
- * `auto l = mhe.limits(); l.state.lower(0) = …; mhe.set_limits(l);`. The softness, the weights, and the
- * QP budget stay as designed. The limits the runtime starts with are in `MHEResult::limits`.
- *
- * The field `disturbance` bounds the load the estimate takes, as `StateFeedbackLimits::disturbance`
- * and `MPCLimits::disturbance` do, and is unbounded without a DisturbanceLimits. Those two clamp d̂
- * after the observer's update. The window instead holds the bounds as hard rows on d at every window
- * state, so the estimate of x is the one that fits the readings with d̂ inside its bounds.
- *
- * Its shape names the sizes of the limits alone, the rest of the estimator's shape left out: the
- * `limits()` of an MHE with one bounded state is an `MHELimits<MheShape{.nxc = 1}, float>` whatever
- * its horizon, so the `Law` and the `::Dense` of one design take the same limits.
- *
- * @tparam L The limits' sizes, an MheShape of which it reads `nxc` (the design's StateLimits; 0: state
- *           empty) and `nd` (its disturbance model's states; 0: disturbance empty)
- * @tparam T Scalar type
- */
-template<MheShape L, typename T = double>
-struct MHELimits {
-    Bounds<L.nxc, T> state{};       ///< Bounds on the constrained states listed by StateLimits
-    Bounds<L.nd, T>  disturbance{}; ///< Hard QP bounds on the disturbance estimate d̂ across the window (in d's units; L.nd > 0)
-
-    /** @brief Whether each limit is a box: its ends finite, the lower at most the upper. */
-    [[nodiscard]] constexpr bool valid() const { return state.valid() && disturbance.valid(); }
-
-    /** @brief The limits in another scalar (an unbounded end stays one). */
-    template<typename U>
-    [[nodiscard]] constexpr MHELimits<L, U> as() const {
-        return detail::convert<T, U>(*this);
-    }
 };
 
 /**
@@ -395,7 +386,7 @@ struct [[nodiscard]] MHEResult {
     static constexpr size_t NDB = S.ndc * (S.nh + 1); ///< Rows on d̂, two-sided and hard, at every window state
     static constexpr size_t NI = NIB + NDB + NS;      ///< QP constraint rows: the box rows, the rows on d̂, then ε ≥ 0
 
-    using HeldLimits = MHELimits<detail::mhe_held_limits_shape<S>, T>; ///< Its limits: the bounded states', and d̂'s where it has rows on it
+    using HeldLimits = detail::MHELimits<detail::mhe_held_limits_shape<S>, T>; ///< Its limits: the bounded states', and d̂'s where it has rows on it
 
     /** @brief The operating point, where the design took one. */
     using Point = detail::maybe<S.about_point(), OperatingPoint<S.nx, S.nu, S.ny, T>, detail::MheSlot::mhe_point>;
@@ -451,6 +442,8 @@ struct [[nodiscard]] MHEResult {
     /** @brief About a point: true where initial_estimate is an InitialEstimate's, which set_operating_point leaves where it is; false where the estimator starts from the point, wherever it is. */
     [[no_unique_address]] StartGiven start_absolute{};
 
+    T Ts{0}; ///< Sample time of the design [s]: one reading, and one input held, per period
+
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
@@ -460,7 +453,7 @@ struct [[nodiscard]] MHEResult {
     /** @brief The design in another scalar; refused (singular) when its window factor does not hold in that scalar (detail::mhe_factor_holds), and never in its own scalar, where the design certified it. The factors are converted, not refactored. */
     template<typename U>
     [[nodiscard]] constexpr as_t<U> as() const {
-        static_assert(detail::member_count<MHEResult> == 28, "MHEResult: a member added here needs a line in as<U>()");
+        static_assert(detail::member_count<MHEResult> == 29, "MHEResult: a member added here needs a line in as<U>()");
         as_t<U> out{
             .A_con = damp::as<U>(A_con),
             .b_bound = damp::as<U>(b_bound),
@@ -488,6 +481,7 @@ struct [[nodiscard]] MHEResult {
             .reading_lag = reading_lag,
             .part_period = part_period,
             .initial_estimate = damp::as<U>(initial_estimate),
+            .Ts = static_cast<U>(Ts),
         };
         if constexpr (S.about_point()) {
             out.operating_point = damp::as<U>(operating_point);
@@ -519,7 +513,7 @@ struct WithoutUnboundedRows<design::MHEResult<S, T>> {
 
     /** @brief The design @p res without its rows on d̂. */
     [[nodiscard]] static constexpr Result of(const Design& res) {
-        static_assert(member_count<Design> == 28, "MHEResult: a member added here needs a line in WithoutUnboundedRows");
+        static_assert(member_count<Design> == 29, "MHEResult: a member added here needs a line in WithoutUnboundedRows");
         const bool bounded = bounds_anything(res.limits.disturbance);
         Result     out{
             .M_a = res.M_a,
@@ -548,6 +542,7 @@ struct WithoutUnboundedRows<design::MHEResult<S, T>> {
             .operating_point = res.operating_point,
             .initial_estimate = res.initial_estimate,
             .start_absolute = res.start_absolute,
+            .Ts = res.Ts,
         };
         for (size_t row = 0; row < Result::NI; ++row) {
             const size_t from = (row < Design::NIB) ? row : (row + Design::NDB); // the listed states' rows, then the slack's
@@ -606,7 +601,7 @@ constexpr void mhe_box_bounds(design::MHEResult<S, T>& art, const typename desig
  *        refuses, reads no point.
  */
 template<MheShape L, typename T, size_t NXS>
-[[nodiscard]] constexpr design::MHELimits<L, T> mhe_limits_about(const design::MHELimits<L, T>& lim, const damp::array<size_t, L.nxc>& states, const ColVec<NXS, T>& x_op) {
+[[nodiscard]] constexpr MHELimits<L, T> mhe_limits_about(const MHELimits<L, T>& lim, const damp::array<size_t, L.nxc>& states, const ColVec<NXS, T>& x_op) {
     ColVec<L.nxc, T> listed{};
     for (size_t j = 0; j < L.nxc; ++j) {
         listed(j) = (states[j] < NXS) ? x_op(states[j]) : T{0};

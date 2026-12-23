@@ -715,7 +715,7 @@ TEST_SUITE("LQ limits") {
         CHECK(static_cast<double>(y) == doctest::Approx(1.0).epsilon(1e-3));
     }
 
-    TEST_CASE("an LQ law's move limit is in its limits() only with the option, and set_limits moves it or refuses a bad one") {
+    TEST_CASE("an LQ law has a rate limit only with the option, and set_limits moves it or refuses a bad one") {
         LQR rated{design::state_feedback(plant(), kTs, kFree, kRate)};
         LQR plain{design::state_feedback(plant(), kTs, kFree)};
         static_assert(std::is_same_v<decltype(rated.actuator_rate_limits()), design::ActuatorRateLimits<1>> && !detail::limits_held<decltype(plain), design::ActuatorRateLimits<>>);
@@ -1502,21 +1502,15 @@ TEST_SUITE("LQ limits") {
         REQUIRE(lqr.control() > 0.1);
         REQUIRE(law.control() > 0.1);
 
-        auto lq_lim = lqr.actuator_limits();
-        auto mpc_lim = law.limits();
-        lq_lim = {.lower = -0.1, .upper = 0.1};
-        mpc_lim.actuator = {.lower = -0.1, .upper = 0.1};
-        REQUIRE(lqr.set_limits(lq_lim));
-        REQUIRE(law.set_limits(mpc_lim));
+        REQUIRE(lqr.set_limits(design::ActuatorLimits{.lower = -0.1, .upper = 0.1}));
+        REQUIRE(law.set_limits(design::ActuatorLimits{.lower = -0.1, .upper = 0.1}));
         CHECK(lqr.control() == 0.1);
         CHECK(law.control() == doctest::Approx(0.1).epsilon(1e-12));
         CHECK(law.last_qp_status() == QPStatus::Success);
 
-        lq_lim = {.lower = 0.1, .upper = -0.1};
-        mpc_lim.actuator = {.lower = 0.1, .upper = -0.1};
-        CHECK_FALSE(lqr.set_limits(lq_lim));
-        CHECK_FALSE(law.set_limits(mpc_lim));
+        CHECK_FALSE(lqr.set_limits(design::ActuatorLimits{.lower = 0.1, .upper = -0.1}));
+        CHECK_FALSE(law.set_limits(design::ActuatorLimits{.lower = 0.1, .upper = -0.1}));
         CHECK(lqr.actuator_limits().upper[0] == 0.1);
-        CHECK(law.limits().actuator.upper(0) == 0.1);
+        CHECK(law.actuator_limits().upper[0] == 0.1);
     }
 }

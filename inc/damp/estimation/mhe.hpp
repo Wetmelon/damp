@@ -65,8 +65,8 @@
  * @f$ y_k = C x_k + C_d d_k @f$, and the walk of d weighted by the inverse of the disturbance
  * model's `.walk` as the plant's process noise is by Q's, so a reading the model of x
  * does not explain moves d̂ rather than x̂. Unconstrained, the estimate is design::kalman's filter
- * on [x; d] with the same options; a DisturbanceLimits bounds d̂, hard, and MHELimits::disturbance
- * moves it at run time.
+ * on [x; d] with the same options; a DisturbanceLimits bounds d̂, hard, and set_limits moves it at
+ * run time.
  *
  * Feedthrough is not supported (D = 0), matching the MPC. Bounds use the
  * `numeric_limits` sentinels (never infinity; -ffinite-math-only).
@@ -181,8 +181,8 @@ namespace design {
  *   whose residuals are counted in standard deviations of their noise. A violation of V/100 in the
  *   state's units, with V the end's softness, costs about as much as one reading 3σ off. A soft limit
  *   therefore holds against noise, but gives way to a run of readings that disagree with it (a sensor
- *   offset, or a limit set wrong). `MHE::set_limits()` moves the bounds at run time
- *   (`MHELimits::state`, in the order of `states`). Left out, the QP has no rows on the states.
+ *   offset, or a limit set wrong). `MHE::set_limits()` moves the bounds at run time.
+ *   Left out, the QP has no rows on the states.
  * - `QPIterations`: left out, the budget is ten times the sum of the QP's variables and the ends of its
  *   rows.
  * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: makes the
@@ -194,7 +194,7 @@ namespace design {
  *   compile.
  * - `DisturbanceLimits`: holds d̂ inside hard rows at every window state. An LQG and an MPC clamp d̂
  *   after the update; here the estimate of x is the one that fits the readings with d̂ inside its
- *   bounds. `MHE::set_limits()` moves them (`MHELimits::disturbance`). Left out, the `Law<kRes, T>` of
+ *   bounds. `MHE::set_limits()` moves them. Left out, the `Law<kRes, T>` of
  *   a `constexpr` design carries no rows for d̂, and its `::Dense` carries them unbounded until
  *   `set_limits` bounds them.
  * - `MeasuredDisturbance`: the runtime takes the known d after u, `step(y, [u; d])`.
@@ -425,8 +425,8 @@ constexpr auto mhe(const P& /*plant*/, const Second& /*Ts or noise*/ = Second{},
  * last_status() is refused, and the window moves on with the prediction as its last state.
  *
  * @par Limits
- * limits() and set_limits() read and move the bounds on the listed states and on d̂ at run time
- * (design::MHELimits), and last_slack() reports how far the last solve relaxed the soft ones. After each
+ * state_limits() and disturbance_limits() return the bounds on the listed states and on d̂ as the design's options, and
+ * set_limits() takes them at run time, one or both. last_slack() reports how far the last solve relaxed the soft ones. After each
  * update the window is projected onto its hard ends (a softness of 0, and d̂'s bounds), which it can
  * leave by a little through rounding on an active bound, or through a solve cut short by the iteration
  * budget. A soft end is left as the QP gave it.
@@ -449,7 +449,7 @@ constexpr auto mhe(const P& /*plant*/, const Second& /*Ts or noise*/ = Second{},
  * About an operating point (a design on a linearization, or with an OperatingPoint option) the window
  * works in deviations from the point, and everything the estimator takes or reports is absolute:
  * `predict` and `step` take the absolute input, `update` and `step` the absolute reading, and `state()`,
- * `state_estimate()`, `window_state()`, `reset(x0)`, `limits()`, and `set_limits()` are absolute. On the
+ * `state_estimate()`, `window_state()`, `reset(x0)`, `state_limits()`, and `set_limits()` are absolute. On the
  * model the point is u_op in each input delay state, y_op in each late reading's, and 0 on d. The
  * estimate starts at the design's InitialEstimate, which is absolute too, or else at the point, and
  * returns there after `reset()`. `set_operating_point(op)` moves the point and keeps the window's data
@@ -488,8 +488,7 @@ public:
     /** @brief The design it runs. */
     using Result = design::MHEResult<Shape, T>;
 
-    using Limits = design::MHELimits<detail::mhe_limits_shape<Shape>, T>; ///< What limits() returns and set_limits() takes
-    static constexpr MheShape shape = Shape;                              ///< The design's sizes and parts
+    static constexpr MheShape shape = Shape; ///< The design's sizes and parts
 
     static constexpr size_t NV = Result::NV;   ///< Window states
     static constexpr size_t NZ1 = Result::NZ1; ///< QP decision variables
@@ -503,6 +502,14 @@ public:
     static constexpr size_t NUW = Result::NUW; ///< Inputs the window reads, [u; d; v]
 
 private:
+    friend struct detail::Access; // the limits as it holds them, limits(), take_limits(lim), holds_limit, and same_rows
+
+    using Limits = detail::MHELimits<detail::mhe_limits_shape<Shape>, T>; ///< The limits in force, those on d̂ unbounded where it holds none
+
+    /** @brief Whether the estimator has rows for a limit of the option kind @p Kind: on the states its design lists, and on d̂ but on the Law of a `constexpr` design without a DisturbanceLimits. */
+    template<typename Kind>
+    static constexpr bool holds_limit = (damp::is_same_v<Kind, design::kind::StateLimits> && NXC > 0) || (damp::is_same_v<Kind, design::kind::DisturbanceLimits> && NDC > 0);
+
     static constexpr bool kHoldsFactor = damp::is_same_v<Solver, WarmStartActiveSetSolver>; ///< The default solver runs on the window's own factor (detail::WindowFactor), any other factors H itself
 
     static constexpr bool kLate = NXR > 0; ///< It reads late readings, an OutputDelay's, whose delay states the window's states carry
@@ -867,37 +874,39 @@ public:
 
     // ---- limits -------------------------------------------------------------------------
 
-    /**
-     * @brief Changes the limits on the listed states and on the disturbance, from the next step.
-     *
-     * The states' limits are in the order of the design's `StateLimits::states`, and keep the design's
-     * softness. Those on the disturbance are hard.
-     *
-     * @param lim The new limits, a design::MHELimits: read `limits()`, change an end, and pass it back.
-     * @return True when they are in force. False, with nothing changed, for an end that is NaN or ±Inf or a lower
-     *         end above its upper one, and, on a `constexpr` design's `Law<kRes, T>`, for a limit on the
-     *         disturbance where the design gave no DisturbanceLimits.
-     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
-     */
-    [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
-        if (!lim.valid() || (NDC == 0 && detail::bounds_anything(lim.disturbance))) {
-            return false;
-        }
-        art.limits.state = lim.state;
-        if constexpr (NDC > 0) {
-            art.limits.disturbance = lim.disturbance;
-        }
-        hold_limits();
-        return true;
+    /** @brief Returns the limits on the listed states in force, as the design's option, with its list and softness. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::StateLimits<NXC, T> state_limits() const
+        requires(NXC > 0)
+    {
+        using Option = design::StateLimits<NXC, T>;
+        return detail::listed_option<Option>(limits(), &Option::states, art.states, art.softness);
     }
 
-    /** @brief Returns the limits in force: the design's, or those of the last `set_limits`. */
-    [[nodiscard]] constexpr Limits limits() const {
-        Limits out{.state = art.limits.state};
-        if constexpr (NDC > 0) {
-            out.disturbance = art.limits.disturbance;
-        }
-        return out;
+    /** @brief Returns the limits on the disturbance estimate in force, in its units. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::DisturbanceLimits<ND, T> disturbance_limits() const
+        requires(ND > 0)
+    {
+        return detail::limit_option<design::DisturbanceLimits<ND, T>>(limits());
+    }
+
+    /**
+     * @brief Changes the limits given, from the next step, and keeps the others.
+     *
+     * It takes the options that the design takes, `StateLimits` and `DisturbanceLimits`: one or both, in any
+     * order. An end left out is unbounded. To move one end, change it on what the getter returns:
+     * `auto lim = mhe.state_limits(); lim.lower(0) = 0.1f;`. The `.states` and the `.softness` of a
+     * `StateLimits` are the design's, and the limits on the disturbance are hard. A limit that the design
+     * left out does not compile. `::Dense` takes one on the disturbance.
+     *
+     * @param opts The limits to change.
+     * @return True when they are in force. False, with nothing changed, for an end that is NaN or ±Inf, a lower
+     *         end above its upper one, or a list or a softness other than the design's.
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    template<typename... Opts>
+        requires(sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return detail::set_limit_options<detail::mhe_limit_kinds>(*this, opts...);
     }
 
     // ---- operating point ----------------------------------------------------------------
@@ -979,6 +988,9 @@ public:
     }
 
     // ---- status and the solver ----------------------------------------------------------
+
+    /** @brief Returns the sample time of the design [s], or 0 on an estimator without one. */
+    [[nodiscard]] constexpr T sample_time() const { return art.Ts; }
 
     /** @brief Returns true when the estimator was built from a successful design. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
@@ -1504,6 +1516,39 @@ private:
 
     // ---- the limits it holds ------------------------------------------------------------
 
+    /** @brief The limits in force as the estimator holds them: the design's, or the last set_limits' (detail::Access). */
+    [[nodiscard]] constexpr Limits limits() const {
+        Limits out{.state = art.limits.state};
+        if constexpr (NDC > 0) {
+            out.disturbance = art.limits.disturbance;
+        }
+        return out;
+    }
+
+    /** @brief Puts @p lim in force, or refuses it: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const Limits& lim) {
+        if (!lim.valid() || (NDC == 0 && detail::bounds_anything(lim.disturbance))) {
+            return false;
+        }
+        art.limits.state = lim.state;
+        if constexpr (NDC > 0) {
+            art.limits.disturbance = lim.disturbance;
+        }
+        hold_limits();
+        return true;
+    }
+
+    /** @brief Whether the list and the softness of the limit option @p o are the design's, which the QP's rows were built for (set_limits). */
+    template<typename Option>
+    [[nodiscard]] constexpr bool same_rows(const Option& o) const {
+        if constexpr (damp::is_same_v<typename Option::option_kind, design::kind::StateLimits>) {
+            return detail::same_listed(art.states, art.softness, o.states, o.softness);
+        } else {
+            static_cast<void>(o);
+            return true;
+        }
+    }
+
     /**
      * @brief The limits in force into the window's rows, in its units and about a point less x_op: formed
      *        here, where the limits or the point are set, and what the ticks clamp into (clamp_hard). The
@@ -1650,7 +1695,7 @@ inline constexpr MheShape mhe_law_shape = with_disturbance_rows(design_t<Res>::s
  *        point, and its start are members, which set_limits and set_operating_point rewrite
  *
  * Its one structure is its limit on d̂: a `constexpr` design with a disturbance model and no
- * DisturbanceLimits gives a Law with no rows on d̂, whose set_limits refuses to add one. ::Dense,
+ * DisturbanceLimits gives a Law with no rows on d̂, whose set_limits does not compile with one. ::Dense,
  * and the Law of a design made at start-up, hold them.
  */
 template<MheShape S, typename U>

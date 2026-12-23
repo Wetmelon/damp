@@ -1266,7 +1266,8 @@ struct NoActivePoint {};
  * - the input applied, from which the next move starts, so the command moves by what the new
  *   design's plan asks, inside the limits on `u` and its rate;
  * - the filter's estimate of the state, and an input target set;
- * - the limits in force, a `set_limits` included, and the solver's warm start.
+ * - the limits in force, a `set_limits` included, and the solver's warm start. The softness is the design's in force, which the getter
+ *   returns with the limits: after a switch between designs of another softness, read the option again before you set it.
  *
  * The estimate of a disturbance, d̂, moves on a switch. It holds what the model leaves out of the
  * plant, and the next model leaves out something else, so the law takes the d̂ with which that model
@@ -1292,7 +1293,7 @@ struct NoActivePoint {};
  * | `schedule()` | the scheduling variable in force, clamped to the grid: point 0's until the first `set_schedule` |
  * | `active_point()` | the index of the grid point whose design runs (a table of `design::mpc` designs) |
  * | `set_gains(table)` | installs another table of the same type, at the scheduling variable in force (`::Tunable` and `::Dense`, and not of an MPC's) |
- * | the unscheduled law's | the tick, `track`, `back_calculate`, the limits and `set_limits`, and the rest, except its `set_gains`: the gains are the table's |
+ * | the unscheduled law's | the tick, `track`, `back_calculate`, the limits and their getters, and the rest, except its `set_gains`: the gains are the table's |
  *
  * `Law<kTable, T>` holds the table as constants of the type, in flash, and runs a `::Tunable` of the
  * union of the points' structures, the gains in force in RAM: an MPC's table holds every design's QP

@@ -514,6 +514,7 @@ template<MheShape S, size_t NXK, typename T, size_t NW, size_t NV>
     if (!damp::finite_positive(model.Ts)) {
         return set_status(art, DesignStatus::invalid_sample_time); // a discrete plant here; a continuous one takes mhe(plant, Ts, …)
     }
+    art.Ts = model.Ts;
     if (const DesignStatus st = filter_model_status(model, noise.Q, noise.R); st != DesignStatus::ok) {
         return set_status(art, st);
     }

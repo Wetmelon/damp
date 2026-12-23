@@ -881,7 +881,7 @@ TEST_CASE("An offset-free MHE with delays and a measured disturbance is design::
     }
 }
 
-TEST_CASE("A StateLimits lists the plant's states only, and MHELimits::disturbance bounds d̂ at every window state, hard") {
+TEST_CASE("A StateLimits lists the plant's states only, and set_limits' DisturbanceLimits bounds d̂ at every window state, hard") {
     //! d is the window's last state, never a StateLimits': index 2 is refused, as a delay state's.
     const design::StateLimits<1> on_d{.states = {2}, .lower = {-0.1}};
     CHECK(design::mhe<8>(kCart, kTs, kCartLoadNoise, on_d, design::InputDisturbance{.walk = 1e-2}).status == design::DesignStatus::bad_index_lists);
@@ -898,12 +898,12 @@ TEST_CASE("A StateLimits lists the plant's states only, and MHELimits::disturban
     REQUIRE(model);
     MHE    free{art};
     MHE    capped{art};
-    auto   lim = capped.limits();
+    auto   lim = capped.disturbance_limits();
     double highest = -1.0;
-    lim.disturbance.upper(0) = 0.2; // half the load
+    lim.upper[0] = 0.2; // half the load
     REQUIRE(capped.set_limits(lim));
-    CHECK(capped.limits().disturbance.upper(0) == 0.2);
-    CHECK(capped.limits().state.upper(0) == 1.0);
+    CHECK(capped.disturbance_limits().upper[0] == 0.2);
+    CHECK(capped.state_limits().upper[0] == 1.0);
     ColVec<2> x_true{0.0, 0.0};
     for (size_t k = 0; k < 80; ++k) {
         const double u = 0.3 * damp::sin(0.7 * static_cast<double>(k));
@@ -923,20 +923,18 @@ TEST_CASE("A StateLimits lists the plant's states only, and MHELimits::disturban
     //! A DisturbanceLimits in the design gives the same estimator.
     const auto from_design = design::mhe<10>(kCart, kTs, kCartLoadNoise, speed, design::InputDisturbance{.walk = 1e-2}, design::DisturbanceLimits{.upper = {0.2}});
     REQUIRE(from_design.success);
-    CHECK(MHE{from_design}.limits().disturbance.upper(0) == 0.2);
+    CHECK(MHE{from_design}.disturbance_limits().upper[0] == 0.2);
     CHECK(from_design.b_bound.upper(Art::NIB) * from_design.scale_state(Art::NXW - 1) == 0.2); // in the unit the window holds d in
     CHECK(design::mhe<10>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, design::DisturbanceLimits{.lower = {0.5}, .upper = {0.2}}).status == design::DesignStatus::invalid_parameter);
 
     //! An end that is not finite, or a box upside down, is refused and changes nothing.
-    auto bad = capped.limits();
-    bad.disturbance.lower(0) = runtime_nan<double>();
-    CHECK_FALSE(bad.valid());
+    auto bad = capped.disturbance_limits();
+    bad.lower[0] = runtime_nan<double>();
     CHECK_FALSE(capped.set_limits(bad));
-    bad.disturbance.lower(0) = 0.5;
-    CHECK_FALSE(bad.valid());
+    bad.lower[0] = 0.5;
     CHECK_FALSE(capped.set_limits(bad));
-    CHECK(capped.limits().disturbance.upper(0) == 0.2);
-    CHECK(capped.limits().disturbance.lower(0) == -damp::numeric_limits<double>::max());
+    CHECK(capped.disturbance_limits().upper[0] == 0.2);
+    CHECK(capped.disturbance_limits().lower[0] == -damp::numeric_limits<double>::max());
 }
 
 TEST_CASE("Law<kRes, T> of a constexpr offset-free design::mhe, with a delay and a RecursiveArrival, is its MHE") {
@@ -950,9 +948,9 @@ TEST_CASE("Law<kRes, T> of a constexpr offset-free design::mhe, with a delay and
     MHE                           plain{kOffsetFreeLawRes.as<float>()};
     CHECK(law.valid());
     CHECK(constant.valid());
-    auto lim = law.limits();
-    lim.disturbance.lower(0) = -0.5; // the sensor's offset is at most half a unit either way
-    lim.disturbance.upper(0) = 0.5;
+    auto lim = law.disturbance_limits();
+    lim.lower[0] = -0.5; // the sensor's offset is at most half a unit either way
+    lim.upper[0] = 0.5;
     REQUIRE(law.set_limits(lim));
     REQUIRE(plain.set_limits(lim));
     for (size_t k = 0; k < 30; ++k) {

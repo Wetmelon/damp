@@ -136,8 +136,6 @@ def outside_design() -> list[str]:
 
 LIMITS_STRUCT = re.compile(r"^\s*struct\s+(?:\[\[nodiscard\]\]\s+)?(\w+Limits)\b(?!.*;)")
 LIMITS_WAITING = {  # each a limits struct that is no option yet: what retires it (#701)
-    "MPCLimits": "stage 3 of #701",
-    "MHELimits": "stage 3 of #701",
     "DemandLimits": "stage 4 of #701",
     "TrajectoryLimits": "part 4 of #701, the motion pack",
 }

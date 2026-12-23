@@ -98,11 +98,9 @@ concept SisoController = damp::is_floating_point_v<T> && requires(C c, T r, T y,
  * @brief A law whose limits on its command are read with actuator_limits(), as the design's option
  *        `ActuatorLimits`: every law's, a `constexpr` design's Law<kRes, T>'s too, whose limits are
  *        constants of the type
- *
- * The matrix laws read theirs with limits() until they have the getters too (#701, stages 2 and 3).
  */
 template<typename C>
-concept ReadsLimits = requires(const C& held) { held.actuator_limits(); } || requires(const C& held) { held.limits(); };
+concept ReadsLimits = requires(const C& held) { held.actuator_limits(); };
 
 /**
  * @brief A law whose limits are changed at run time with set_limits(opts...), which takes the
@@ -115,12 +113,9 @@ concept ReadsLimits = requires(const C& held) { held.actuator_limits(); } || req
  * its gains are.
  */
 template<typename C>
-concept HoldsLimits = ReadsLimits<C>
-                   && (requires(C c, const C& held) {
-                          { c.set_limits(held.actuator_limits()) } -> damp::convertible_to<bool>;
-                      } || requires(C c, const C& held) {
-                          { c.set_limits(held.limits()) } -> damp::convertible_to<bool>; // the matrix laws, until #701's stages 2 and 3
-                      });
+concept HoldsLimits = ReadsLimits<C> && requires(C c, const C& held) {
+    { c.set_limits(held.actuator_limits()) } -> damp::convertible_to<bool>;
+};
 
 /**
  * @brief A SISO law that hands over without a bump: track(u, r, y) in place of step(r, y) while

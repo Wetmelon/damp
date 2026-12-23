@@ -149,7 +149,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | A filter on the reading, in the loop | `MeasurementFilter{filter design}` | |
 | The fade after `track` | `Handover` | |
 | Margins a design must have | `Require` | |
-| Weights from tolerances | `BrysonWeights`, on `mpc` too (#702) | `MPCBrysonWeights` |
+| Weights from tolerances | `BrysonWeights`, on `mpc` too: `.x_max` or `.y_max`, `.u_max`, and on `mpc` `.du_max`; one left out weighs nothing (#702) | `MPCBrysonWeights` |
 | Weights on the setpoint | `SetpointWeights` (whether `IntegralAction::reference_weight` is the same, #701) | |
 | An outlier gate | `InnovationGate`, the update's argument after the reading and its R | |
 | How readily a limit gives | `softness`, per end, on `OutputLimits`, `StateLimits`, and `CoupledLimits` | `softness` as a width (`DeadZone`'s is `step_width`) |
@@ -157,7 +157,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | What the last update did | `last_status()`, an `UpdateStatus`: `ok`, `refused`, or `rejected`, on the filters and the laws that run on one | a status enum per family |
 | A reading or an argument that is not finite | A law's tick does not check its arguments: that is the application's job, as the guide says. A filter refuses a reading that is not finite (#187), and time still propagates: the filter predicts, the delay states move on, and an LQGI's integrators hold on a reading its filter refused (#705) | a check of the tick's arguments in a law |
 | Whether it can run | `valid()` | |
-| Limits | `set_limits(opts...)` with the design's options, the kinds left out kept, false and nothing changed when refused; a getter per kind, `actuator_limits()` (#701; `design/detail/limit_options.hpp`). MPC and MHE: `limits()` and `set_limits(lim)` until its stage 3 | a public limits struct per law |
+| Limits | `set_limits(opts...)` with the design's options, the kinds left out kept, false and nothing changed when refused; a getter per kind, `actuator_limits()` (#701; `design/detail/limit_options.hpp`). What an MPC's or an MHE's option holds beside its ends (a list, a softness, rows) is the design's, and another is refused. | a public limits struct per law |
 | Gains | `gains()`, `set_gains(g)`, and `set_gains(res)` for a redesign | |
 | The input applied | `back_calculate(u_sat, u_ff = {})`, and `track(u, …)` while another source drives the plant | |
 | The last command | `last_command()` (#590) | `applied()` |

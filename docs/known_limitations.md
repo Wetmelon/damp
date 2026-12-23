@@ -72,7 +72,7 @@ During 0.x, a release may rename or change the API with no deprecation cycle (se
 All laws share one contract ([guide](guide.md#limits-and-anti-windup)), with these gaps:
 
 - On a mode switch, `SwitchedController` starts a law that has no `track(u, r, y)` (a `SisoController` that is not a `SisoLaw`) from its reset state.
-- The disturbance estimate has a limit on an LQG, an MPC, or a filter (`design::kalman`, `design::observer`) with a disturbance model, on an `MHE`, and on both DOBs: a `DisturbanceLimits` among the design's options, or `set_limits()` of one at run time (on an MPC and an MHE, `limits().disturbance`). An `ESO`'s estimate has none.
+- The disturbance estimate has a limit on an LQG, an MPC, or a filter (`design::kalman`, `design::observer`) with a disturbance model, on an `MHE`, and on both DOBs: a `DisturbanceLimits` among the design's options, or `set_limits()` of one at run time. An `ESO`'s estimate has none.
 - The integral state of `STSMCController` holds against its `ActuatorLimits` and `ActuatorRateLimits`, but has no limit of its own.
 - A `DemandLimit` is a heuristic on the gain. It has no stability certificate while it binds.
 - Behind a filter that rings, such as a low-pass with a Q above 1, the input of a `design::series` swings off its limit for as long as the clamp lasts if the law's tracking time is short. Give the law a tracking time of `Q/(π·f_c)` or more, or none ([#720](https://github.com/Wetmelon/damp/issues/720)).
@@ -188,7 +188,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
 - **MPC, state and output limits:**
   - A `StateLimits` or a `CoupledLimits` with an `InvariantSet` does not compile, because the rows of the set do not cover them.
   - In an MPC that runs on a filter, the bound holds on the prediction from the estimate. A load that the filter has not caught yet can carry the plant past it.
-  - `set_limits` moves only the outputs and states that the design's `OutputLimits` and `StateLimits` list. To move one at run time, list it in the design. It may start unbounded.
+  - `set_limits` moves only the ends of the design's `OutputLimits`, `StateLimits`, and `CoupledLimits`. Another list, softness, or matrix is refused. To move a limit at run time, list it in the design. It may start unbounded.
   - A runtime type written by hand with either of these limits must give their counts and a solver sized for the extra rows. `MPC law{res}` and `Law<kRes, T>` size it for you.
 - **Explicit MPC (`design::explicit_mpc`):**
   - The regions grow in number with the range's entries, the control horizon, and the limits: it suits a range of about 6 to 8 entries, a control horizon of 1 to 3, and a few limits.

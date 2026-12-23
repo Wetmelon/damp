@@ -422,9 +422,9 @@ template<typename T>
     requires damp::is_floating_point_v<T>
 Gain(T) -> Gain<1, 1, T>;
 
-/** @brief The spec of a law's gain: LQRCost for the LQ gain, Poles for a placed one, a Gain for one given. The spec is an argument, never an option. */
+/** @brief The spec of a law's gain: LQRCost or BrysonWeights for the LQ gain, Poles for a placed one, a Gain for one given. The spec is an argument, never an option. */
 template<typename W>
-concept GainSpec = OptionOf<W, kind::GainSpec>;
+concept GainSpec = OptionOf<W, kind::GainSpec> || OptionOf<W, kind::BrysonWeights>;
 
 /** @brief The spec of a law's filter: a KalmanNoise for the Kalman gain, ObserverPoles for a placed one, an ObserverGain for one given. */
 template<typename F>

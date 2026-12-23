@@ -471,9 +471,9 @@ TEST_CASE_TEMPLATE("AdmmSolver runs an MPC with a soft output limit in a few hun
             CAPTURE(k);
             if (move_limits && k % 10 == 0) {
                 const auto leg = static_cast<size_t>((k / 10) % 5);
-                auto       limits = exact.limits();
-                limits.actuator.lower(0) = ends[2 * leg];
-                limits.actuator.upper(0) = ends[(2 * leg) + 1];
+                auto       limits = exact.actuator_limits();
+                limits.lower[0] = ends[2 * leg];
+                limits.upper[0] = ends[(2 * leg) + 1];
                 REQUIRE(exact.set_limits(limits));
                 REQUIRE(admm.set_limits(limits));
             }

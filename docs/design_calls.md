@@ -34,7 +34,7 @@ u = law.step(r, y);                                            // the tick
 - The spec after a plant (and `Ts`) names its type, from the kinds its slot takes, with no default:
   - `state_feedback`: `LQRCost{.Q, .R}`, `BrysonWeights{.x_max or .y_max, .u_max}`, `Poles{…}`, `JordanPoles{.blocks, .objective, .objective_weight}`, or `Gain{.K}`.
   - `observer`: `KalmanNoise{.Q, .R}`, `ObserverPoles{…}`, `ObserverJordanPoles{.blocks, …}`, or `ObserverGain{.M}`; `kalman` and `mhe`: `KalmanNoise`.
-  - `mpc`: `MPCCost{.Qy, .Rdu, .Ru}`, `MPCCost{}` for its defaults, or `MPCBrysonWeights{.y_max, .u_max, .du_max}`. A weight left out ahead of another is written `{}`.
+  - `mpc`: `MPCCost{.Qy, .Rdu, .Ru}`, `MPCCost{}` for its defaults, or `BrysonWeights{.y_max, .u_max, .du_max}`. A weight left out ahead of another is written `{}`.
   - `pid`: a rule, `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`, or `Poles`; `dob`: `DOBSpec`; `serial_arm_pose`, after the arm's chain: `ArmPoseNoise`.
 - Bare braces there name no type and do not compile, and the refusal names the kinds the slot takes ([#343](https://github.com/Wetmelon/damp/issues/343)).
 - A spec takes its sizes and scalar from its fields, so it names no size, and the design converts the scalar to the plant's, as it converts an option's. A disturbance model and a `MeasuredDisturbance` are the exceptions: they take the plant's scalar, and another does not compile.
@@ -78,7 +78,7 @@ u = law.step(r, y);                                            // the tick
 - `Law<kRes, T>::Tunable` has the same structure with its values as members, which `set_gains` and `set_limits` retune within it.
 - `Law<kRes, T>::Dense` is the family's runtime on dense members, which any design of the same shape fits.
 - A design made at start-up deploys as `Law<kRes, T>::Dense law{kRes.as<T>()};`, and its `Law` is refused, with a message that names `::Dense`.
-- An MPC and an MHE keep their QP data and limits in members on every spelling. Their `Law` has the QP's rows for the limits its design gave: without an `ActuatorLimits` an MPC's has none for u, and without a `DisturbanceLimits` an MHE's has none for d̂, and its `set_limits` refuses to add one ([#227](https://github.com/Wetmelon/damp/issues/227)).
+- An MPC and an MHE keep their QP data and limits in members on every spelling. Their `Law` has the QP's rows for the limits its design gave: without an `ActuatorLimits` an MPC's has none for u, and without a `DisturbanceLimits` an MHE's has none for d̂, and its `set_limits` with one does not compile ([#227](https://github.com/Wetmelon/damp/issues/227)).
 - [law.hpp](../inc/damp/law.hpp) lists each family's structure, and each runtime's header documents its own `Law`.
 
 ## Option matrices

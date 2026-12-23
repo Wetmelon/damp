@@ -24,8 +24,8 @@
  * `Bounds` does not hold.
  *
  * A design's result holds its limits as `Bounds`, the box that its `ActuatorLimits`,
- * `OutputLimits`, or `StateLimits` option gave, and so do the `limits()` of an MPC and an MHE. A clamp of your own on a vector, a saturation channel by channel, is
- * `saturate(x)`, and `contains(x)` tests whether every channel is inside.
+ * `OutputLimits`, or `StateLimits` option gave. A clamp of your own on a vector, a saturation
+ * channel by channel, is `saturate(x)`, and `contains(x)` tests whether every channel is inside.
  *
  * @par Example
  * @code

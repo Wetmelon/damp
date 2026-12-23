@@ -56,12 +56,12 @@ What stays a type parameter is what is a type: the scalar `T`, the estimator (`O
 | `detail::MPCCore<…17…>` | `detail::MPCCore<S, T, Estimator, Solver>` |
 | `design::MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU, NUC>` | `design::MPCArtifacts<S, T>` |
 | `design::MPCResult<Law, Estimator, Target, NID, NH, NYP>` | `design::MPCResult<Law, Estimator, Target>` (`nid`, `nz`, and the point from `Law::shape`) |
-| `design::MPCLimits<NU, NXC, NYC, T, ND, NDU>` | `design::MPCLimits<L, T>`, `L` the limits' sizes alone (`detail::mpc_limits_shape<S>`) |
+| `design::MPCLimits<NU, NXC, NYC, T, ND, NDU>` | `detail::MPCLimits<L, T>` (#701), `L` the limits' sizes alone (`detail::mpc_limits_shape<S>`) |
 | `design::StateFeedbackLimits<NX, NU, T, NI, ND, NDU, NC>` | `detail::StateFeedbackLimits<L, T>`, `L` the limits' sizes alone (`detail::lq_limits_shape<S>`) |
 | `MPC<2, 1, 1, 10, 4, 0, float>` | `MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nz = 1}, float>` |
 | `MHE<NX, NU, NY, NH, T, NXC, NID, NOD, NM, ND, Delay, Solver, Parts, NDC>` | `MHE<S, T, Solver>` |
 | `design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM, ND, Delay, Parts, NDC>` | `design::MHEResult<S, T>` |
-| `design::MHELimits<NXC, T, ND>` | `design::MHELimits<L, T>`, `L` the limits' sizes alone (`detail::mhe_limits_shape<S>`) |
+| `design::MHELimits<NXC, T, ND>` | `detail::MHELimits<L, T>` (#701), `L` the limits' sizes alone (`detail::mhe_limits_shape<S>`) |
 | `MHE<2, 1, 1, 8, float>` | `MHE<MheShape{.nx = 2, .nu = 1, .ny = 1, .nh = 8}, float>` |
 
 The derived sizes the core computes today (`NXL`, `NIn`, `NM`, `NR`, `NZT`, …) become members of the shape where they depend on it alone, and stay in the core where they read the estimator's traits.

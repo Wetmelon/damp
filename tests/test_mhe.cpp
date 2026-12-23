@@ -974,8 +974,8 @@ TEST_CASE_TEMPLATE("MHE set_limits moves a bound at run time and refuses one tha
     const auto art = damp::as<T>(design::mhe<6>(kTank, design::KalmanNoise{.Q = 1e-4, .R = 2.5e-3}, kHardLevel));
     REQUIRE(art.success);
     MHE est{art};
-    CHECK(est.limits().state.lower(0) == T{0});
-    CHECK(est.limits().state.upper(0) == damp::numeric_limits<T>::max());
+    CHECK(est.state_limits().lower[0] == T{0});
+    CHECK(est.state_limits().upper[0] == damp::numeric_limits<T>::max());
     const ColVec<1, T> y{static_cast<T>(-0.1)};
     for (size_t k = 0; k < 30; ++k) {
         (void)est.step(y, {});
@@ -984,36 +984,32 @@ TEST_CASE_TEMPLATE("MHE set_limits moves a bound at run time and refuses one tha
     CHECK(est.state()(0) < static_cast<T>(1e-6));
 
     //! Not a box: refused, and nothing changes.
-    const auto before = est.limits();
+    const auto before = est.state_limits();
     auto       nan_end = before;
-    nan_end.state.lower(0) = runtime_nan<T>();
+    nan_end.lower(0) = runtime_nan<T>();
     CHECK_FALSE(est.set_limits(nan_end));
     auto inf_end = before;
-    inf_end.state.upper(0) = runtime_inf<T>();
+    inf_end.upper(0) = runtime_inf<T>();
     CHECK_FALSE(est.set_limits(inf_end));
     auto inverted = before;
-    inverted.state.lower(0) = T{1};
-    inverted.state.upper(0) = static_cast<T>(0.5);
+    inverted.lower(0) = T{1};
+    inverted.upper(0) = static_cast<T>(0.5);
     CHECK_FALSE(est.set_limits(inverted));
-    CHECK(before.valid()); // what set_limits asks, for the caller to ask first
-    CHECK_FALSE(nan_end.valid());
-    CHECK_FALSE(inf_end.valid());
-    CHECK_FALSE(inverted.valid());
-    CHECK(est.limits().state.lower(0) == before.state.lower(0));
-    CHECK(est.limits().state.upper(0) == before.state.upper(0));
+    CHECK(est.state_limits().lower[0] == before.lower(0));
+    CHECK(est.state_limits().upper[0] == before.upper(0));
     (void)est.step(y, {});
     CHECK(est.state()(0) >= T{0});
 
     //! Nor one edited onto the result.
     auto edited = art;
-    edited.limits.state = inverted.state;
+    edited.limits.state = {.lower = inverted.lower, .upper = inverted.upper};
     CHECK_FALSE(MHE{edited}.valid());
 
     //! The floor moved to −0.03, above where the readings pull the level (−0.06): it holds there.
     auto lower = before;
-    lower.state.lower(0) = static_cast<T>(-0.03);
+    lower.lower(0) = static_cast<T>(-0.03);
     REQUIRE(est.set_limits(lower));
-    CHECK(est.limits().state.lower(0) == static_cast<T>(-0.03));
+    CHECK(est.state_limits().lower[0] == static_cast<T>(-0.03));
     for (size_t k = 0; k < 30; ++k) {
         (void)est.step(y, {});
     }
@@ -1022,7 +1018,7 @@ TEST_CASE_TEMPLATE("MHE set_limits moves a bound at run time and refuses one tha
 
     //! Unbounded: the estimate goes where the readings put it.
     auto open = before;
-    open.state.lower(0) = -damp::numeric_limits<T>::max();
+    open.lower(0) = -damp::numeric_limits<T>::max();
     REQUIRE(est.set_limits(open));
     for (size_t k = 0; k < 40; ++k) {
         (void)est.step(y, {});
@@ -1031,8 +1027,7 @@ TEST_CASE_TEMPLATE("MHE set_limits moves a bound at run time and refuses one tha
 
     //! A design without a StateLimits has no state limits to move.
     MHE free{damp::as<T>(design::mhe<6>(kTank, design::KalmanNoise{.Q = 1e-4, .R = 2.5e-3}))};
-    static_assert(damp::is_same_v<typename decltype(free)::Limits, design::MHELimits<MheShape{}, T>>);
-    CHECK(free.set_limits({}));
+    static_assert(!detail::limits_held<decltype(free), design::StateLimits<1, T>> && detail::limits_held<decltype(est), design::StateLimits<1, T>>);
 }
 
 TEST_CASE("Law<kRes, T> of a constexpr design::mhe is its MHE, sized by the design") {
@@ -1055,7 +1050,7 @@ TEST_CASE("Law<kRes, T> of a constexpr design::mhe is its MHE, sized by the desi
         CHECK(x_law(0) == doctest::Approx(x_plain(0)).epsilon(1e-5)); // the same runtime on the same design (to rounding: two inlined copies)
         CHECK(x_law(0) >= 0.0F);
     }
-    CHECK(law.limits().state.lower(0) == 0.0F);
+    CHECK(law.state_limits().lower[0] == 0.0F);
 }
 
 TEST_CASE("The rows on d̂ leave a design only where they bound nothing (#494)") {

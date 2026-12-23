@@ -7,9 +7,9 @@
 
 /**
  * @file mpc_types.hpp
- * @brief The types of an MPC design: what it is given (MPCCost, MPCBrysonWeights, OutputLimits,
- *        CoupledLimits, IntegerInputs, HoldSteps, and the terminal options DareCost, TerminalCost, and InvariantSet), the limits its law takes at run time
- *        (MPCLimits), and what it hands its runtime (MPCArtifacts, MPCResult).
+ * @brief The types of an MPC design: what it is given (MPCCost, OutputLimits,
+ *        CoupledLimits, IntegerInputs, HoldSteps, and the terminal options DareCost, TerminalCost, and InvariantSet), the limits its law holds
+ *        (detail::MPCLimits), and what it hands its runtime (MPCArtifacts, MPCResult).
  *
  * The design is design::mpc and the runtime MPC (mpc.hpp), over detail/mpc_design.hpp and
  * detail/mpc_core.hpp. The QP's box rows, which the design writes and the runtime's set_limits
@@ -57,6 +57,40 @@ enum class MPCTerminal : uint8_t {
 template<MpcShape S>
 inline constexpr MpcShape mpc_limits_shape = MpcShape{.nu = S.nu, .nd = S.nd, .ndu = S.ndu, .nyc = S.nyc, .nxc = S.nxc, .ncl = S.ncl};
 
+/**
+ * @brief The limits of an MPC as it holds them, in physical units: on u, on Δu as a rate, on the outputs
+ *        its OutputLimits lists, on the states its StateLimits lists, on the rows of its CoupledLimits,
+ *        and on the disturbance estimate d̂. Unbounded by default, and empty where the law has none.
+ *
+ * Its shape names the sizes of the limits alone (mpc_limits_shape), so the Law and the ::Dense of one
+ * design hold the same type.
+ *
+ * @tparam L The limits' sizes, an MpcShape of which it reads `nu`, `ndu`, `nyc`, `nxc`, `ncl`, and `nd`
+ * @tparam T Scalar type
+ */
+template<MpcShape L, typename T = double>
+struct MPCLimits {
+    Bounds<L.nu, T>  actuator{};      ///< On the command (ActuatorLimits)
+    Bounds<L.ndu, T> actuator_rate{}; ///< On u's rate, per second: Δu within them times Ts (ActuatorRateLimits)
+    Bounds<L.nyc, T> output{};        ///< On the outputs the OutputLimits lists, in its order
+    Bounds<L.nxc, T> state{};         ///< On the states the StateLimits lists, in its order
+
+    /** @brief On the rows of the CoupledLimits (no member to use, and no room, without one). */
+    [[no_unique_address]] detail::maybe<(L.ncl > 0), Bounds<L.ncl, T>, detail::LqSlot::mpc_coupled_limits> coupled{};
+
+    Bounds<L.nd, T> disturbance{}; ///< On the disturbance estimate d̂, in d's units (DisturbanceLimits)
+
+    /** @brief The limits in another scalar (an unbounded end stays one). */
+    template<typename U>
+    [[nodiscard]] constexpr MPCLimits<L, U> as() const {
+        return detail::convert<T, U>(*this);
+    }
+};
+
+/** @brief The kinds of limits an MPC takes at run time, its design's. */
+using mpc_limit_kinds = option_set<
+    design::kind::ActuatorLimits, design::kind::ActuatorRateLimits, design::kind::OutputLimits, design::kind::StateLimits, design::kind::CoupledLimits, design::kind::DisturbanceLimits>;
+
 /** @brief The shape @p s with @p nuc inputs bounded: an MPC's u rows on every input, or on none. */
 [[nodiscard]] constexpr MpcShape with_bounded_inputs(MpcShape s, size_t nuc) {
     s.nuc = nuc;
@@ -83,6 +117,7 @@ namespace design {
 namespace detail {
 
 using ::damp::detail::mpc_bounded_shape;
+using ::damp::detail::MPCLimits;
 using ::damp::detail::MPCTerminal;
 
 } // namespace detail
@@ -105,7 +140,7 @@ using ::damp::detail::MPCTerminal;
  * The weights are on the signals in their own units: `Qy` per unit of `y` squared, `Rdu` and `Ru`
  * per unit of `u` squared. The limits do not scale them, so while no limit is active the law is the
  * same with the limits and without. To weight a signal as a fraction of its range `s`, divide the
- * weight by `s²`. `MPCBrysonWeights` does that from a tolerance on each signal.
+ * weight by `s²`. `BrysonWeights` does that from a tolerance on each signal.
  *
  * Their time base is the plant's. On a discrete plant they are per prediction step: `Qy` on each
  * sampled output, `Rdu` on each move `Δu`, `Ru` on the input at every step of the horizon, the ones over
@@ -178,77 +213,6 @@ struct SlackWeight {
     T weight{static_cast<T>(1.0e5)}; ///< Weight on the squared slack, finite and > 0 (default 10⁵)
 };
 
-namespace detail {
-
-/** @brief The first entry of a tolerance list the braces leave out, −max(), which no tolerance takes: mpc_tolerance_cost reads it as no tolerance. */
-template<typename T>
-inline constexpr T kNoTolerance = -damp::numeric_limits<T>::max();
-
-/** @brief The initializer of an MPCBrysonWeights' .y_max that the braces leave out: refused at compile time where it is used, as required_noise() refuses a KalmanNoise's Q or R. */
-template<typename T>
-[[nodiscard]] constexpr T required_output_tolerance() {
-    static_assert(
-        sizeof(T) == 0,
-        "MPCBrysonWeights' .y_max is required: the largest acceptable error of each output, +Inf for one left unweighted. "
-        "Give it, MPCBrysonWeights{.y_max = {...}, .du_max = {...}}."
-    );
-    return T{};
-}
-
-} // namespace detail
-
-/**
- * @struct MPCBrysonWeights
- * @brief Weights an MPC's cost by the largest acceptable value of each output's error and of each
- *        input's distance from its target and move, by Bryson's rule.
- *
- * Each weight is one over its tolerance squared: `.y_max` gives
- * @f$ Q_y = \mathrm{diag}(1/y_{max}^2) @f$, `.u_max` gives @f$ R_u = \mathrm{diag}(1/u_{max}^2) @f$,
- * and `.du_max` gives @f$ R_{\Delta u} = \mathrm{diag}(1/\Delta u_{max}^2) @f$. It takes the place of
- * an `MPCCost` in `design::mpc`:
- * `mpc<30, 6>(plant, kTs, MPCBrysonWeights{.y_max = {0.02}, .u_max = {6.0}, .du_max = {50.0}}, opts...)`.
- * The design is the one of the `MPCCost` with those weights, bit for bit. These are weights, not limits: `ActuatorLimits` and `OutputLimits` bound the signals.
- *
- * `.y_max` is on each output's error, from `y_ref` or, on an output that holds none, from its value
- * at the steady state. `.u_max` is on `u − u_t`, the input's distance from the steady input there.
- * The time base of `.du_max` is that of `MPCCost::Rdu`: on a discrete plant it is the largest
- * acceptable move per step, in `u`'s units, and on a continuous plant, `design::mpc(plant, kTs, …)`,
- * the largest acceptable rate `Δu / Ts`, in `u`'s units per second.
- *
- * A tolerance of +∞ (`damp::numeric_limits<double>::infinity()`) means "don't care": its weight is
- * 0. Every other one must be finite and positive, else the design returns
- * `DesignStatus::bad_weights`. A `.u_max` or a `.du_max` left out is +∞ on every input. So `Rdu` is then 0,
- * not the identity that `MPCCost` defaults to, which would be a tolerance of 1 in whatever units `u`
- * has. The DARE terminal cost, the default, needs a finite `.u_max` or `.du_max` on every input, and
- * without a `.u_max` the outputs with a finite `.y_max` must see every input at steady state
- * (`bad_weights` otherwise). `.y_max` left out does not compile.
- *
- * The counts and the scalar come from the braces, as an `ActuatorLimits`' do: one entry per output
- * and one per input. A count other than the plant's does not compile. A `TerminalCost` takes its own
- * weight on the last step, or these outputs' weights when its `Qy` is left out.
- *
- * @see "Applied Optimal Control" (Bryson & Ho, 1975): the weights from the largest acceptable
- *      values
- * @see design::BrysonWeights, the same rule for `design::state_feedback`
- * @note Compare with MATLAB®'s `mpc` `ScaleFactor`, which divides each signal by its span before the
- *       weights apply.
- * @tparam NY Number of outputs
- * @tparam NU Number of inputs
- * @tparam T  Scalar type (converted to the plant's scalar)
- */
-template<size_t NY = 1, size_t NU = 1, typename T = double>
-struct MPCBrysonWeights {
-    using option_kind = kind::MPCCost;    ///< Design spec kind for design::mpc
-    static constexpr size_t outputs = NY; ///< Number of weighted outputs
-    static constexpr size_t inputs = NU;  ///< Number of weighted inputs
-    static_assert(damp::is_floating_point_v<T>, "A tolerance is a floating-point number: MPCBrysonWeights{.y_max = {0.02}, .u_max = {6.0}, .du_max = {50.0}}.");
-
-    // C arrays, so that braces give their counts. A list left out keeps its default first entry.
-    T y_max[NY] = {detail::required_output_tolerance<T>()}; ///< Largest acceptable error of each output [units of y]; +∞ for none; required
-    T u_max[NU] = {detail::kNoTolerance<T>};                ///< Largest acceptable distance of each input from its target [units of u]; +∞ for none (default: none)
-    T du_max[NU] = {detail::kNoTolerance<T>};               ///< Largest acceptable move of each input: per step [units of u], a rate on a continuous plant [units of u/s]; +∞ for none (default: none)
-};
-
 /**
  * @struct OutputLimits
  * @brief Constrains the listed plant outputs over an MPC's whole horizon, as soft constraints by
@@ -271,8 +235,9 @@ struct MPCBrysonWeights {
  * works, and the range itself is a good first value: the default `1` suits a range between 0.1 and
  * 1000 (`Softness` gives the reasons).
  *
- * A listed output with both ends left out still has its rows, so `set_limits()` can bound it at run
- * time (`MPCLimits::output`, in the order of `.outputs`). An index out of range or listed twice is
+ * At run time, the law's `set_limits()` takes this option, and `output_limits()` returns it. It moves the ends:
+ * `.outputs` and `.softness` are the design's, and an option with others is refused. A listed output with both ends
+ * left out still has its rows, so its limits can be given at run time. An index out of range or listed twice is
  * refused with `DesignStatus::bad_index_lists`, and an end that is not finite, or a lower end above
  * its upper one, with `DesignStatus::invalid_parameter`. A negative or non-finite softness is refused with
  * `DesignStatus::bad_weights`.
@@ -357,8 +322,9 @@ OutputLimits(const size_t (&)[N], L = {}, U = {}, S = {}) -> OutputLimits<N, det
  * below the input applied), the law moves the input it holds onto the hard rows, as far as the
  * `ActuatorRateLimits` allows in a tick.
  *
- * `set_limits()` moves the ends at run time (`MPCLimits::coupled`, in the order of the rows), so a limit can
- * start unbounded. About an operating point the limits are on the absolute signals, except `Δu`, which has
+ * At run time, the law's `set_limits()` takes this option, and `coupled_limits()` returns it, with all three matrices.
+ * It moves the ends, so a limit can start unbounded: the matrices and the softness are the design's, and an option
+ * with others is refused. About an operating point the limits are on the absolute signals, except `Δu`, which has
  * no point.
  *
  * An `InvariantSet` beside it does not compile, since the set's rows do not cover these. The design refuses
@@ -451,7 +417,7 @@ struct CoupledLimits {
  * and up to two waiting subproblems for each integer move.
  *
  * On a listed input:
- * - A limit of an `ActuatorLimits` that is not an integer is the next one inside it, and `limits()`
+ * - A limit of an `ActuatorLimits` that is not an integer is the next one inside it, and `actuator_limits()`
  *   reports that one. An interval with no integer in it is refused (`invalid_parameter`).
  * - An `ActuatorRateLimits` allows the whole steps that fit in a period, its rate times `Ts`. An end
  *   that is not 0 but allows less than one step is refused (`invalid_parameter`), since the input
@@ -708,8 +674,8 @@ TerminalCost(TQ) -> TerminalCost<TQ>;
  * with `NC < NP`, since the stability argument needs a free move at every step, or one with a
  * `StateLimits` or a `CoupledLimits`, whose rows the set does not cover. A `target_margin` outside `(0, 1)` is refused
  * with `DesignStatus::invalid_parameter`. At run time, `set_limits()` refuses a change of the
- * limits the set was built for: `actuator`, `actuator_rate`, and `output`. The `disturbance` limit
- * of an MPC with a disturbance model still moves.
+ * limits the set was built for: `ActuatorLimits`, `ActuatorRateLimits`, and `OutputLimits`. The `DisturbanceLimits`
+ * of an MPC with a disturbance model still move.
  *
  * @see "Linear Systems with State and Control Constraints: The Theory and Application of Maximal
  *      Output Admissible Sets" (Gilbert & Tan, 1991)
@@ -727,50 +693,6 @@ struct InvariantSet {
     );
 
     T target_margin{static_cast<T>(0.05)}; ///< Fraction of each input/output limit half-range kept clear by tracked targets, in (0, 1) (default 0.05)
-};
-
-/**
- * @brief Holds the limits an MPC takes at run time (MATLAB®'s online constraints), in physical
- *        units: on u, on Δu, on the outputs its `OutputLimits` lists, on the states its
- *        `StateLimits` lists, on the combinations of its `CoupledLimits`, and on the disturbance
- *        estimate d̂.
- *
- * A field left out is unbounded, and one the law does not have is empty.
- *
- * The softness, the terminal ingredient, and the QP budget stay as designed. `auto l =
- * mpc.limits(); l.output.upper(0) = …; mpc.set_limits(l);` changes one, as on an LQ law
- * (StateFeedbackLimits, whose fields start and end the same way). output.lower(i) and
- * state.lower(i) are the bounds of the i-th output and state their option lists, and coupled.lower(i)
- * that of the i-th row of the CoupledLimits.
- *
- * Its shape names the sizes of the limits alone, the rest of the law's shape left out: the
- * `limits()` of an MPC on one input with one bounded output is an
- * `MPCLimits<MpcShape{.nu = 1, .nyc = 1}, float>` whatever its horizons, so the `Law` and the
- * `::Dense` of one design take the same limits.
- *
- * @tparam L The limits' sizes, an MpcShape of which it reads `nu` (the inputs), `ndu` (with an
- *           ActuatorRateLimits; 0: actuator_rate empty), `nyc` (the design's OutputLimits; 0: output
- *           empty), `nxc` (its StateLimits; 0: state empty), `ncl` (its CoupledLimits; 0: coupled
- *           empty), and `nd` (the filter's disturbance states; 0: disturbance empty)
- * @tparam T Scalar type
- */
-template<MpcShape L, typename T = double>
-struct MPCLimits {
-    Bounds<L.nu, T>  actuator{};      ///< Bounds on the command (ActuatorLimits)
-    Bounds<L.ndu, T> actuator_rate{}; ///< Bounds on u's rate, per second: Δu within them times Ts (ActuatorRateLimits; L.ndu > 0)
-    Bounds<L.nyc, T> output{};        ///< Bounds on the outputs the design's OutputLimits lists
-    Bounds<L.nxc, T> state{};         ///< Bounds on the states the design's StateLimits lists
-
-    /** @brief Bounds on the combinations of the design's CoupledLimits, a Bounds<L.ncl, T> (L.ncl > 0; no member to use, and no room, without one). */
-    [[no_unique_address]] detail::maybe<(L.ncl > 0), Bounds<L.ncl, T>, detail::LqSlot::mpc_coupled_limits> coupled{};
-
-    Bounds<L.nd, T> disturbance{}; ///< Limits on the disturbance estimate d̂, in d's units (L.nd > 0)
-
-    /** @brief The limits in another scalar (an unbounded end stays one). */
-    template<typename U>
-    [[nodiscard]] constexpr MPCLimits<L, U> as() const {
-        return detail::convert<T, U>(*this);
-    }
 };
 
 namespace detail {
@@ -1013,6 +935,73 @@ struct [[nodiscard]] MPCArtifacts {
 
 namespace detail {
 
+/** @brief A matrix a CoupledLimits gives as a value of type @p V fits NCL rows of NS signals: left out, a Matrix of that size, or a floating-point number for one of each. */
+template<typename V, size_t NCL, size_t NS>
+inline constexpr bool coupled_matrix_fits = damp::is_same_v<V, design::Unset> || MatrixLikeOf<V, NCL, NS> || (NCL == 1 && NS == 1 && damp::is_floating_point_v<V>);
+
+/**
+ * @brief A CoupledLimits among @p Opts has a row in each matrix it gives for each entry of its ends, and a
+ *        column for each of the plant's NU inputs or NY outputs: true without one
+ */
+template<size_t NU, size_t NY, typename... Opts>
+inline constexpr bool coupled_limits_sized = [] {
+    if constexpr (option_count<design::kind::CoupledLimits, Opts...> == 0) {
+        return true;
+    } else {
+        using Given = option_t<design::kind::CoupledLimits, void, Opts...>;
+        return coupled_matrix_fits<decltype(Given::Eu), Given::listed, NU> && coupled_matrix_fits<decltype(Given::Edu), Given::listed, NU>
+            && coupled_matrix_fits<decltype(Given::Ey), Given::listed, NY>;
+    }
+}();
+
+/** @brief A CoupledLimits' matrix @p value as NCL × NS in T: zero where left out, or of another size (which check_mpc_options refuses). */
+template<size_t NCL, size_t NS, typename T, typename V>
+constexpr Matrix<NCL, NS, T> coupled_matrix(const V& value) {
+    if constexpr (MatrixLikeOf<V, NCL, NS>) {
+        return damp::as<T>(value);
+    } else if constexpr (NCL == 1 && NS == 1 && damp::is_floating_point_v<V>) {
+        return Matrix<NCL, NS, T>{static_cast<T>(value)};
+    } else {
+        static_cast<void>(value);
+        return Matrix<NCL, NS, T>{};
+    }
+}
+
+/** @brief Whether row @p g of @p E reads any signal, an entry that is not 0. */
+template<size_t NCL, size_t NS, typename T>
+[[nodiscard]] constexpr bool row_reads(const Matrix<NCL, NS, T>& E, size_t g) {
+    bool any = false;
+    for (size_t c = 0; c < NS; ++c) {
+        any = any || E(g, c) != T{0};
+    }
+    return any;
+}
+
+/**
+ * @brief What the CoupledLimits @p given reads as an MPCCoupling, @p Coupling, on the plant's inputs and outputs in its scalar T, the moves
+ *        per second as the option has them. A softness left out is 1 on a row that reads an output and
+ *        0, hard, on one of inputs and moves alone.
+ */
+template<typename Coupling, size_t NU, size_t NY, typename T, typename Given>
+[[nodiscard]] constexpr Coupling coupled_rows(const Given& given) {
+    constexpr size_t NCL = Given::listed;
+    Coupling         out{};
+    out.Eu = coupled_matrix<NCL, NU, T>(given.Eu);
+    out.Edu = coupled_matrix<NCL, NU, T>(given.Edu);
+    out.Ey = coupled_matrix<NCL, NY, T>(given.Ey);
+    using U = damp::remove_cvref_t<decltype(given.softness.lower(0))>;
+    constexpr U left_out = -damp::numeric_limits<U>::max();
+    if (end_left_out(given.softness.lower(0), left_out) && end_left_out(given.softness.upper(0), left_out)) {
+        for (size_t g = 0; g < NCL; ++g) {
+            out.softness.lower(g) = row_reads(out.Ey, g) ? T{1} : T{0};
+            out.softness.upper(g) = out.softness.lower(g);
+        }
+    } else {
+        out.softness = damp::as<T>(given.softness);
+    }
+    return out;
+}
+
 /**
  * @brief The first row of each block of the QP's box rows of an MPC of the shape @p S, two-sided:
  *        Δu (with an ActuatorRateLimits, S.ndu > 0; none without), then u over the control horizon
@@ -1071,7 +1060,7 @@ template<MpcShape S, typename T>
  * break it.
  */
 template<MpcShape S, typename T, MpcShape L>
-constexpr void mpc_box_bounds(design::MPCArtifacts<S, T>& art, const design::MPCLimits<L, T>& lim) {
+constexpr void mpc_box_bounds(design::MPCArtifacts<S, T>& art, const MPCLimits<L, T>& lim) {
     static_assert(
         L.nu == S.nu && L.ndu == S.ndu && L.nyc == S.nyc && L.nxc == S.nxc && L.ncl == S.ncl,
         "The limits are the law's: a box on each input, move, bounded output, bounded state, and coupled limit."
@@ -1148,8 +1137,8 @@ constexpr void mpc_box_bounds(design::MPCArtifacts<S, T>& art, const design::MPC
  *        refuses, reads no point. design::mpc's QP bounds and the runtime's set_limits.
  */
 template<MpcShape L, typename T, size_t NXL, size_t NY>
-[[nodiscard]] constexpr design::MPCLimits<L, T> mpc_limits_about(
-    const design::MPCLimits<L, T>&    lim,
+[[nodiscard]] constexpr MPCLimits<L, T> mpc_limits_about(
+    const MPCLimits<L, T>&            lim,
     const damp::array<size_t, L.nyc>& outputs,
     const damp::array<size_t, L.nxc>& states,
     const ColVec<NXL, T>&             x_op,
@@ -1167,7 +1156,7 @@ template<MpcShape L, typename T, size_t NXL, size_t NY>
     for (size_t k = 0; k < NXC; ++k) {
         x_listed(k) = (states[k] < NXL) ? x_op(states[k]) : T{0};
     }
-    design::MPCLimits<L, T> out{
+    MPCLimits<L, T> out{
         bounds_less(lim.actuator, u_op), lim.actuator_rate, bounds_less(lim.output, y_listed), bounds_less(lim.state, x_listed), lim.coupled, lim.disturbance
     };
     if constexpr (L.ncl > 0) {
@@ -1236,7 +1225,7 @@ template<size_t NCL, size_t NU, typename T>
  */
 template<MpcShape L, typename Coupling, typename T>
     requires(L.ncl > 0)
-[[nodiscard]] constexpr bool coupled_rows_meetable(const Coupling& c, const design::MPCLimits<L, T>& lim) {
+[[nodiscard]] constexpr bool coupled_rows_meetable(const Coupling& c, const MPCLimits<L, T>& lim) {
     constexpr T unbounded = damp::numeric_limits<T>::max() / T{4};
     constexpr T rounding = static_cast<T>(L.nu + 1) * eps<T>();
     for (size_t g = 0; g < L.ncl; ++g) {
@@ -1260,6 +1249,8 @@ namespace design {
 /** @brief The QP's box rows and the limits' sizes under the designs' own detail: design::mpc writes the rows as the runtime's set_limits does. */
 namespace detail {
 
+using ::damp::detail::coupled_limits_sized;
+using ::damp::detail::coupled_rows;
 using ::damp::detail::coupled_rows_meetable;
 using ::damp::detail::mpc_box_bounds;
 using ::damp::detail::mpc_limits_about;
@@ -1268,6 +1259,7 @@ using ::damp::detail::mpc_move_start;
 using ::damp::detail::mpc_weighed_periods;
 using ::damp::detail::MpcRows;
 using ::damp::detail::reads_inputs_alone;
+using ::damp::detail::row_reads;
 
 /**
  * @brief The first move's gain while no row of the QP is active, scaled: Δu′₀ = −K·z on
@@ -1345,14 +1337,14 @@ struct [[nodiscard]] MPCResult {
     static constexpr size_t NZ = shape.nz;                ///< Outputs held at y_ref (0: a regulator)
     static constexpr size_t kReferences = NZ;             ///< Number of y_ref reference channels (0 for a regulator)
 
-    using Limits = MPCLimits<detail::mpc_limits_shape<shape>, T>; ///< Runtime limits struct type returned by limits()
+    using Limits = detail::MPCLimits<detail::mpc_limits_shape<shape>, T>; ///< The limits as the law holds them
     using Point = detail::maybe<kPoint, OperatingPoint<shape.nx, shape.nu, shape.ny, T>, detail::LqSlot::mpc_point>;
     using PointMap = detail::maybe<kPoint && (NZ > 0), Matrix<NZ, shape.ny, T>, detail::LqSlot::mpc_point_map>;
 
     Law                             mpc{};                               ///< The condensed Δu QP on the law's model (MPCArtifacts), its rows built for the limits (less the operating point about one)
     [[no_unique_address]] Estimator observer{};                          ///< Observer design result (ObserverResult) matching the selected filter option, or empty NoEstimator for measured states
     Target                          target{};                            ///< Steady-state target maps from y_ref and d to (x_t, u_t), absolute about an operating point through its offset
-    Limits                          limits{};                            ///< Initial runtime limits: actuator, actuator_rate, output, state, and disturbance in physical units (unbounded on a failed design)
+    Limits                          limits{};                            ///< The limits the law starts with, in physical units: actuator, actuator_rate, output, state, coupled, and disturbance (unbounded on a failed design)
     bool                            success{false};                      ///< True when status == DesignStatus::ok
     DesignStatus                    status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
     [[no_unique_address]] Point     operating_point{};                   ///< The plant's operating point, about which the runtime works in absolute units (on a design about an operating point)

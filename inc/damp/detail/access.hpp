@@ -26,6 +26,7 @@
  * | `refit(...)`, `refit_filter(...)` | Scheduled, moving the estimate of an MPC's filter onto another design's model, through the MPC |
  * | `take_prepared(...)` | an MPC's QP (TickSolver), giving its warm-started solver another design's factor and rows |
  * | `limits()`, `take_limits(lim)`, `holds_limit<Kind>` | set_limits(opts...) (design/detail/limit_options.hpp), and the laws that run others, on a law's limits as it stores them |
+ * | `same_rows(option)` | set_limits(opts...), on a limit option with a list, a softness, or rows, which are the design's (MPC, MHE) |
  * | `actuator_move()` | Cascade and the composites, on a SISO law's move limit |
  * | `model_pole()`, `model_gain()`, `model_gains()`, `delay_samples()`, `commands_in_flight()`, `ring_head()`, `model_states()` | SmithPredictor's converting constructor |
  *
@@ -121,6 +122,18 @@ struct Access {
     template<typename L, typename Limits>
     [[nodiscard]] static constexpr bool take_limits(L& law, const Limits& lim) {
         return law.take_limits(lim);
+    }
+
+    /** @brief Whether what the limit option @p o holds beside its box, a list, a softness, or rows, is what the law's design has: its same_rows(o), or true for a law whose limits are boxes alone. */
+    template<typename L, typename Option>
+    [[nodiscard]] static constexpr bool same_rows(const L& law, const Option& o) {
+        if constexpr (requires { law.same_rows(o); }) {
+            return law.same_rows(o);
+        } else {
+            static_cast<void>(law);
+            static_cast<void>(o);
+            return true;
+        }
     }
 
     /** @brief Whether the law @p L gives the box on one tick's move, actuator_move(). */
