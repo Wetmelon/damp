@@ -1,7 +1,7 @@
 // expect-error: a ColVec with an entry per axis
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// A target of another number of axes than the start (trajectory/trajectory_design.hpp, refuse_move).
+// A target of another number of axes than the start (trajectory/detail/move_design.hpp, refuse_move).
 #include "damp/motion_pack.hpp"
 
 using namespace damp;

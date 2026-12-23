@@ -1,7 +1,7 @@
 // expect-error: one time for each waypoint
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// A time short of the points (trajectory/trajectory_design.hpp, refuse_move).
+// A time short of the points (trajectory/detail/move_design.hpp, refuse_move).
 #include "damp/motion_pack.hpp"
 
 using namespace damp;

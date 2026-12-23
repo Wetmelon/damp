@@ -1,7 +1,7 @@
 // expect-error: needs to know when
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// A move with neither limits nor a time (trajectory/trajectory_design.hpp, refuse_move).
+// A move with neither limits nor a time (trajectory/detail/move_design.hpp, refuse_move).
 #include "damp/motion_pack.hpp"
 
 using namespace damp;

@@ -1,7 +1,7 @@
 // expect-error: A MeasurementFilter is on one reading, which the law reads
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// loop_margins with a MeasurementFilter and a law that reads the state (design/margins.hpp,
+// loop_margins with a MeasurementFilter and a law that reads the state (design/detail/margins_design.hpp,
 // filter_on_reading).
 #include "plants.hpp"
 

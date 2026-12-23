@@ -1,7 +1,7 @@
 // expect-error: the limits are all numbers
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// A limit along the line beside one for each axis (trajectory/trajectory_design.hpp, refuse_move).
+// A limit along the line beside one for each axis (trajectory/detail/move_design.hpp, refuse_move).
 #include "damp/motion_pack.hpp"
 
 using namespace damp;
