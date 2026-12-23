@@ -794,7 +794,7 @@ def lyap_float_policy(c, A0, discrete):
     """Run float only while every Bartels–Stewart pivot clears lyap's documented refusal band with room.
 
     lyap() / dlyap() refuse a pivot λᵢ + λ̄ⱼ (λᵢλ̄ⱼ − 1) at or below 64·n·ε times smax
-    (smax² + 1), smax the largest entry of the Schur form (lyapunov.hpp).
+    (smax² + 1), smax the largest entry of the Schur form (lyapunov_design.hpp).
     """
     if not c["float_ok"]:
         return
