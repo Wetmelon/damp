@@ -565,15 +565,13 @@ TEST_CASE("with an InvariantSet set_limits refuses a change of the QP's limits: 
     ColVec       x{0.5, 0.8}; // a fast approach the set keeps feasible
     const ColVec r{0.9};
 
-    auto lim = law.limits();
-    lim.actuator = {.lower = -0.8, .upper = 0.8};
-    CHECK_FALSE(law.set_limits(lim));
-    CHECK(law.limits().actuator.upper(0) == 1.0);
-    lim = law.limits();
-    lim.output = {.lower = -1.0, .upper = 0.9};
-    CHECK_FALSE(law.set_limits(lim));
-    CHECK(law.limits().output.upper(0) == 1.0);
-    CHECK(law.set_limits(law.limits()));
+    CHECK_FALSE(law.set_limits(design::ActuatorLimits{.lower = -0.8, .upper = 0.8}));
+    CHECK(law.actuator_limits().upper[0] == 1.0);
+    auto position = law.output_limits();
+    position.upper(0) = 0.9;
+    CHECK_FALSE(law.set_limits(position));
+    CHECK(law.output_limits().upper[0] == 1.0);
+    CHECK(law.set_limits(law.actuator_limits(), law.output_limits()));
     for (size_t k = 0; k < 30; ++k) {
         const auto u = law.step(r, x);
         CHECK(law.last_qp_status() == QPStatus::Success);

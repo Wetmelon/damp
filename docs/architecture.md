@@ -133,8 +133,8 @@ A pack keeps to one layout:
 - A filter's result is one template, `ObserverResult<S, T, Spec, Init>`, its sizes one `ObserverShape`, the spec's kind in its type, and `Init` the start its options give (`InitialEstimate`, `InitialCovariance`).
   - `KalmanResult` is the Kalman kind.
   - It is the only kind with Q, R, and P, and with a `Law<kRes, T>::Recursive`.
-- An MPC's result is `MPCResult<Law, Estimator, Target>`: its QP `MPCArtifacts<S, T>` carries the law's sizes as one `MpcShape`, which `MPC<S, T, Estimator, Solver>` takes too, and its limits are an `MPCLimits` on the limits' sizes alone (`MpcShape{.nu = 1, .nyc = 1}`).
-- An MHE's result is `MHEResult<S, T>`, its sizes one `MheShape`, which `MHE<S, T, Solver>` takes too, and its limits are an `MHELimits` on the limits' sizes alone (`MheShape{.nxc = 1}`).
+- An MPC's result is `MPCResult<Law, Estimator, Target>`: its QP `MPCArtifacts<S, T>` carries the law's sizes as one `MpcShape`, which `MPC<S, T, Estimator, Solver>` takes too, and its limits are stored in a `detail::MPCLimits` on the limits' sizes alone (`MpcShape{.nu = 1, .nyc = 1}`).
+- An MHE's result is `MHEResult<S, T>`, its sizes one `MheShape`, which `MHE<S, T, Solver>` takes too, and its limits are stored in a `detail::MHELimits` on the limits' sizes alone (`MheShape{.nxc = 1}`).
 - A design on a plant has two overloads, `fn(sys, …, opts...)` and `fn(plant, Ts, …, opts...)`.
 
 ### The trailing pack
@@ -365,12 +365,12 @@ No design can check the kind of a number given to it.
 - A limit has one spelling, its option: the design call takes it, `set_limits(opts...)` takes it at run time, and a getter per kind returns it, `actuator_limits()` a `design::ActuatorLimits` ([#701](https://github.com/Wetmelon/damp/issues/701)).
   - A kind left out of `set_limits` stays, and the call is all or nothing.
   - The struct that stores a law's limits, and its result's `.limits`, is in a `detail` namespace (`detail::PIDLimits`). Another law of the library reads it whole through `detail::Access`, and `design/detail/limit_options.hpp` puts the options on it. `make option-table-check` fails on a public limits struct that is no option.
-  - The MPC and the MHE still read and set one struct, `limits()` and `set_limits(lim)`, until they move too.
+  - What an option of a QP's limits holds beside its ends is the design's: the list and the softness of an `OutputLimits` or a `StateLimits`, and the matrices and the softness of a `CoupledLimits`. The getter returns it, and `set_limits` refuses another (`same_rows`, private to `MPC` and `MHE`). An MPC and an MHE have rows for the limits their design gave alone, so on their `::Dense` too a kind left out does not compile, except on `u` and `d̂`.
 - A new law with memory gets all of it: `tests/test_contract.cpp` checks every SISO runtime against `SisoLaw` (`concepts.hpp`) and lists the gaps each still has.
 
 ### Reading and setting them
 
-- `set_limits` on a `constexpr` design's `::Tunable` refuses a limit its design left out, because that `::Tunable` holds no code and no RAM for it: at compile time where it takes the options, and on an MPC and an MHE at run time.
+- `set_limits` on a `constexpr` design's `::Tunable` does not compile for a limit its design left out, because that `::Tunable` holds no code and no RAM for it.
 - `::Dense` takes any limit its design takes ([#221](https://github.com/Wetmelon/damp/issues/221)). An LQ law's move limit and its number of demand caps are part of its shape (`LqShape::ndu`, `LqShape::nc`): its `::Dense` holds a move limit only where the design took an `ActuatorRateLimits`, and nested caps only where it took a `DemandLimits`.
 - A `constexpr` design's `Law` has no `set_limits`: its limits are constants of the type, as its gains are.
   - The concepts are `ReadsLimits`, a law with `actuator_limits()`, and `HoldsLimits`, one whose `set_limits` takes it back.

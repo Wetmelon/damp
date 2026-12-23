@@ -277,14 +277,13 @@ TEST_SUITE("Pay for what you use") {
         static_assert(sizeof(typename Law<kMpcDistBare, T>::Tunable) < sizeof(typename Law<kMpcDistLoad, T>::Tunable));
         static_assert(sizeof(typename Law<kMpcDistBare, T>::Dense) == sizeof(typename Law<kMpcDistLoad, T>::Dense));
         CHECK(kMpcDistLoad.limits.disturbance.upper(0) == 0.5);
+        static_assert(!detail::limits_held<typename Law<kMpcDistBare, T>::Tunable, design::DisturbanceLimits<>>); // set_limits with one does not compile
         typename Law<kMpcDistBare, T>::Tunable mpc;
-        auto                                   mlim = mpc.limits();
-        mlim.disturbance = {.lower = T{-1}, .upper = T{1}};
-        CHECK_FALSE(mpc.set_limits(mlim));
+        CHECK(mpc.disturbance_limits().upper[0] == max);
         typename Law<kMpcDistBare, T>::Dense mpc_dense{damp::as<T>(kMpcDistBare)};
-        CHECK(mpc_dense.set_limits(mlim));
+        CHECK(mpc_dense.set_limits(design::DisturbanceLimits{.lower = T{-1}, .upper = T{1}}));
         typename Law<kMpcDistLoad, T>::Tunable mpc_load;
-        CHECK(mpc_load.limits().disturbance.upper(0) == static_cast<T>(0.5));
+        CHECK(mpc_load.disturbance_limits().upper[0] == static_cast<T>(0.5));
     }
 
     TEST_CASE_TEMPLATE("an MPC's ActuatorLimits are structure on its Law, and the soft rows' slack on every spelling", T, float, double) {
@@ -344,12 +343,9 @@ TEST_SUITE("Pay for what you use") {
         static_assert(std::is_same_v<typename Bare::Tunable, Bare>);
         Bare law;
         Load held;
-        auto lim = law.limits();
-        CHECK(law.set_limits(lim)); // unbounded again: nothing added
-        lim.disturbance = {.lower = T{-1}, .upper = T{1}};
-        CHECK_FALSE(law.set_limits(lim));
-        CHECK(law.limits().disturbance.upper(0) == damp::numeric_limits<T>::max());
-        CHECK(held.limits().disturbance.upper(0) == T{0.5});
+        static_assert(!detail::limits_held<Bare, design::DisturbanceLimits<>>); // set_limits with one does not compile
+        CHECK(law.disturbance_limits().upper[0] == damp::numeric_limits<T>::max());
+        CHECK(held.disturbance_limits().upper[0] == T{0.5});
         typename Bare::Dense dense{damp::as<T>(kMheBare)};
         //! With no limit to meet the Law is the ::Dense.
         for (int k = 0; k < 40; ++k) {
@@ -359,7 +355,7 @@ TEST_SUITE("Pay for what you use") {
             static_cast<void>(held.step(y, u));
             CHECK(damp::abs(held.disturbance_estimate()) <= T{0.5});
         }
-        CHECK(dense.set_limits(lim));
+        CHECK(dense.set_limits(design::DisturbanceLimits{.lower = T{-1}, .upper = T{1}}));
     }
 
     TEST_CASE_TEMPLATE("an ESC's OptimumLimits and its low-pass are structure", T, float, double) {

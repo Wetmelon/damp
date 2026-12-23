@@ -167,7 +167,7 @@ private:
  * the move limits, and the first of a plan that costs the least of every one there is, to @p tol. The
  * plant takes the command with a push, so the loop keeps moving.
  */
-template<typename L, typename T = typename std::remove_cvref_t<decltype(std::declval<L>().limits().actuator.lower)>::value_type>
+template<typename L, typename T = typename std::remove_cvref_t<decltype(std::declval<L>().last_command())>::value_type>
 void against_every_plan(L& law, const Oracle& all, double tol, int ticks = 60) {
     ColVec<2> x = all.x_op;
     ColVec<2> u_prev = all.u_op;
@@ -258,9 +258,9 @@ TEST_SUITE("MPC with integer inputs") {
         }
         SUBCASE("limits moved at run time, between the integers too") {
             MPC  law{damp::as<T>(designed(kTwoLevel))};
-            auto lim = law.limits();
-            lim.actuator.lower(1) = static_cast<T>(-1.5);
-            lim.actuator.upper(1) = static_cast<T>(2.5);
+            auto lim = law.actuator_limits();
+            lim.lower[1] = static_cast<T>(-1.5);
+            lim.upper[1] = static_cast<T>(2.5);
             REQUIRE(law.set_limits(lim));
             against_every_plan(law, Oracle{.u = {.lower = {-2.0, -1.0}, .upper = {2.0, 2.0}}}, tol);
         }
@@ -287,15 +287,19 @@ TEST_SUITE("MPC with integer inputs") {
         }
     }
 
-    TEST_CASE("limits() reports the integers inside a limit, a rate as given, and what leaves no integer or no step is refused") {
+    TEST_CASE("actuator_limits() reports the integers inside a limit, a rate as given, and what leaves no integer or no step is refused") {
         using design::DesignStatus;
         const auto between = designed(design::ActuatorLimits{.lower = {-1.5, -1.7}, .upper = {1.5, 2.6}}, design::ActuatorRateLimits{.lower = {-5.0, -14.0}, .upper = {5.0, 14.0}});
         REQUIRE(between.success);
         CHECK(between.limits.actuator.lower == ColVec{-1.5, -1.0}); // the continuous input's as given
         CHECK(between.limits.actuator.upper == ColVec{1.5, 2.0});
-        MPC law{between};
-        CHECK(law.limits().actuator.upper == ColVec{1.5, 2.0});
-        CHECK(law.limits().actuator_rate.upper == ColVec{5.0, 14.0});
+        MPC        law{between};
+        const auto in_force = [&] {
+            const auto box = law.actuator_limits();
+            const auto rate = law.actuator_rate_limits();
+            return box.upper[0] == 1.5 && box.upper[1] == 2.0 && rate.upper[0] == 5.0 && rate.upper[1] == 14.0;
+        };
+        CHECK(in_force());
 
         CHECK(designed(design::ActuatorLimits{.lower = {-1.0, 0.2}, .upper = {1.0, 0.8}}).status == DesignStatus::invalid_parameter);                // no integer
         CHECK(designed(kLevels, design::ActuatorRateLimits{.lower = {-5.0, -9.0}, .upper = {5.0, 9.0}}).status == DesignStatus::invalid_parameter);  // 0.9 of a step
@@ -305,17 +309,12 @@ TEST_SUITE("MPC with integer inputs") {
         CHECK(design::mpc<4, 2>(kPlant, kWeights, design::IntegerInputs{2}).status == DesignStatus::bad_index_lists);
         CHECK(design::mpc<4, 2>(kPlant, kWeights, design::IntegerInputs{1, 1}).status == DesignStatus::bad_index_lists);
 
-        const auto refused = [&](auto change) {
-            auto lim = law.limits();
-            change(lim);
-            const bool taken = law.set_limits(lim);
-            CHECK(law.limits().actuator.upper == ColVec{1.5, 2.0});
-            CHECK(law.limits().actuator_rate.upper == ColVec{5.0, 14.0});
-            return !taken;
-        };
-        CHECK(refused([](auto& l) { l.actuator = {.lower = {-1.5, 0.2}, .upper = {1.5, 0.8}}; }));
-        CHECK(refused([](auto& l) { l.actuator_rate.upper(1) = 9.0; }));
-        CHECK(refused([](auto& l) { l.actuator.upper(1) = runtime_nan(); }));
+        const auto refused = [&](const auto& lim) { return !law.set_limits(lim) && in_force(); };
+        CHECK(refused(design::ActuatorLimits{.lower = {-1.5, 0.2}, .upper = {1.5, 0.8}}));
+        auto slow = law.actuator_rate_limits();
+        slow.upper[1] = 9.0;
+        CHECK(refused(slow));
+        CHECK(refused(design::ActuatorLimits{.upper = {1.5, runtime_nan()}}));
 
         //! A limit a rounding error under an integer is that integer: 290 per second over 0.1 s, and the ulp under 30
         const auto rounded = designed(design::ActuatorLimits{.lower = {-1.0, -30.0}, .upper = {1.0, 30.0 * (1.0 - 1e-16)}}, design::ActuatorRateLimits{.lower = {-5.0, -290.0}, .upper = {5.0, 290.0}});
@@ -333,11 +332,11 @@ TEST_SUITE("MPC with integer inputs") {
         CHECK(damp::detail::integer_below(handed_over(T{30} * (T{1} - eps<T>()))) == T{30});
 
         MPC  law{damp::as<T>(designed(design::ActuatorLimits{.lower = {-1.0, 1e-17}, .upper = {1.0, 3.0}}))};
-        auto lim = law.limits();
-        CHECK(lim.actuator.lower(1) == T{0});
-        lim.actuator.lower(1) = static_cast<T>(1e-17);
+        auto lim = law.actuator_limits();
+        CHECK(lim.lower[1] == T{0});
+        lim.lower[1] = static_cast<T>(1e-17);
         CHECK(law.set_limits(lim));
-        CHECK(law.limits().actuator.lower(1) == T{0});
+        CHECK(law.actuator_limits().lower[1] == T{0});
     }
 
     TEST_CASE("IntegerInputs lists its inputs as TrackedOutputs does, and needs one") {

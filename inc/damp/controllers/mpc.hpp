@@ -273,7 +273,7 @@ namespace design {
  * About an operating point, from a linearization or from an `OperatingPoint` option, the model is
  * the deviation from the point. The runtime forms the deviations itself, and everything the law
  * takes or reports is absolute: the state or the readings, `y_ref` and a `Preview`, the command,
- * the limits (the options, `limits()` and `set_limits()`), the target, the input target, and
+ * the limits (the options, their getters, and `set_limits()`), the target, the input target, and
  * `back_calculate()`. A planned trajectory `(x_ref, u_ref)` is a difference from the target beside
  * `y_ref`, and absolute on a regulator. A regulator holds the point itself, and a disturbance model
  * estimates what the model about the point leaves out. A linearization that failed is refused with
@@ -325,8 +325,7 @@ namespace design {
  *   Left out, `u` is unbounded.
  * - `ActuatorRateLimits`: hard limits `Δu ∈ [lower, upper]·Ts` over the control horizon, so the
  *   plan is one a slew-limited actuator can follow, and a clamp on the move applied. The first move
- *   is from the held input `u_prev`. `set_limits()` changes them the same way
- *   (`MPCLimits::actuator_rate`).
+ *   is from the held input `u_prev`. `set_limits()` changes them the same way.
  * - `KalmanNoise`: the law runs on a steady-state Kalman filter's estimate of the state, as
  *   `design::kalman` designs it with the same options, and takes the outputs, `update(y)`. With a
  *   disturbance model the filter estimates `d` too.
@@ -371,17 +370,17 @@ namespace design {
  * - `OutputLimits`: limits on the listed outputs over the whole prediction horizon, soft by
  *   default. They are on the absolute outputs the QP predicts, as MATLAB®'s are on the plant's. A
  *   limit that should follow the reference (a speed window around the commanded speed) is moved at
- *   run time with `set_limits()` (`MPCLimits::output`). With a disturbance model the predicted
+ *   run time with `set_limits()`. With a disturbance model the predicted
  *   outputs carry `d̂` through `C_d`.
  * - `StateLimits`: limits on the listed predicted states over the whole prediction horizon, soft by
  *   default: a lean, a speed, or a temperature the law must keep within bounds without tracking it.
  *   A soft limit gives by its softness times `ε`, in the state's own units. They share the slack of
  *   the output limits and its price, a `SlackWeight`, and `set_limits()` moves them at
- *   run time (`MPCLimits::state`). Beside an `InvariantSet`, whose rows do not cover the states,
+ *   run time. Beside an `InvariantSet`, whose rows do not cover the states,
  *   they do not compile.
  * - `CoupledLimits`: limits on combinations of the inputs, the moves, and the outputs, such as a budget
  *   that two actuators share. They are rows of the QP, hard where a row reads inputs and moves alone and
- *   soft where it reads an output, and `set_limits()` moves them at run time (`MPCLimits::coupled`). They
+ *   soft where it reads an output, and `set_limits()` moves them at run time. They
  *   are on `u` as the command and `y` as the QP predicts it, with `d̂` through `C_d`. Beside an
  *   `InvariantSet`, whose rows do not cover them, they do not compile.
  * - `DisturbanceLimits`: clamps `d̂` before the target and the QP read it. `set_limits()` moves it
@@ -923,18 +922,22 @@ struct ExplicitMPCResult;
  * inputs and moves and soft with an output. A limit on d̂ (a `DisturbanceLimits`) is not in the QP:
  * `update()` clamps the estimate into it.
  *
- * `limits()` returns a `design::MPCLimits`, a `Bounds` for each kind, in physical units:
- * `actuator` on u, `actuator_rate` on u's rate per second (`Δu` within it times Ts), `output` on the
- * outputs the `OutputLimits` lists and `state` on the states the `StateLimits` lists, each in the
- * order of its list, `coupled` on the rows of the `CoupledLimits`, and `disturbance` on d̂. A kind the design does not have is empty. To move one,
- * read them, change it, and set them all:
+ * `set_limits()` takes the options that the design takes, one or more of `ActuatorLimits`,
+ * `ActuatorRateLimits`, `OutputLimits`, `StateLimits`, `CoupledLimits`, and `DisturbanceLimits`. The kinds left out stay as
+ * they are, and an end left out of an option is unbounded. A getter for each kind returns the option in force. To move
+ * one end, read the option, change it, and set it:
  * @code
- * auto lim = law.limits();
- * lim.actuator.upper(0) = 0.4f; // a weaker supply
+ * auto lim = law.actuator_limits();
+ * lim.upper[0] = 0.4f; // a weaker supply
  * if (!law.set_limits(lim)) {
  *     // refused, and nothing changed: the table below says when
  * }
  * @endcode
+ *
+ * The rows of the QP are the design's, and `set_limits()` moves their ends alone. The list of an `OutputLimits` or a `StateLimits`,
+ * the matrices of a `CoupledLimits`, and the softness of each stay as designed: the getter returns them with the
+ * ends, and `set_limits()` refuses an option with others. An option written anew therefore repeats the design's
+ * softness where that is not the default.
  *
  * @par Operating point
  * A design on a linearization, or with an `OperatingPoint` option, runs in absolute units: the
@@ -1010,7 +1013,11 @@ struct ExplicitMPCResult;
  * | `predict()` | the time update with the input applied, which becomes the base of the next move | Always |
  * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff. The next move starts from it, or on an input of an `IntegerInputs` from the integer nearest it | Always |
  * | `last_command()` | the command of the last `control()` or `step()`, or the input the last `track()` handed over from; after a `back_calculate`, the input it reported, which the next `predict()` uses | Always |
- * | `limits()`, `set_limits(lim)` | the limits in force (`design::MPCLimits`); changes them at run time. On an input of an `IntegerInputs`, the limits on `u` are the integers inside those given. Refused (false, nothing changed) for an end that is NaN or ±Inf or a lower end above its upper one, for limits that leave such an input no integer or no whole step a tick, for a hard row of a `CoupledLimits` on inputs alone that no input inside their limits meets (each row alone), on a `Law` or a `::Tunable` for a limit on `u` or d̂ that its design left out, and with an `InvariantSet` for a limit on `u`, `Δu`, outputs, or states other than the one in force | Always |
+ * | `actuator_limits()` | the limits on `u` in force, as the design's option. On an input of an `IntegerInputs`, they are the integers inside those given | Always |
+ * | `actuator_rate_limits()`, `output_limits()`, `state_limits()`, `coupled_limits()` | the limits of each other kind in force, as the design's option with its list, its rows, and its softness | the option among the design's |
+ * | `disturbance_limits()` | the limits on d̂ in force | a disturbance model |
+ * | `set_limits(opts...)` | changes the limits given, and keeps the others. Refused as a whole (false, nothing changed) for an end that is NaN or ±Inf or a lower end above its upper one, for another list, matrix, or softness than the design's, for limits that leave an input of an `IntegerInputs` no integer or no whole step a tick, for a hard row of a `CoupledLimits` on inputs alone that no input inside their limits meets (each row alone), and with an `InvariantSet` for a limit on `u`, `Δu`, outputs, or states other than the one in force. A kind the design left out does not compile, but on `::Dense` those on `u` and d̂ do | Always |
+ * | `sample_time()` | the sample time of the design | Always |
  * | `operating_point()` | the plant's point the law runs about: .x, .u and .y | a design about a point |
  * | `set_operating_point(op)` | moves that point and keeps the absolute limits and the memory. Refused for an entry that is not finite, and with an `InvariantSet` | a design about a point, except on a `Law<kRes, T>` with an estimator |
  * | `set_input_target(u)` | sets the input `Ru` pulls toward, held or one per move. Refused for an entry that is not finite | Always |
@@ -1108,9 +1115,13 @@ public:
     using Forms::step;
     using Forms::track;
 
+    using Core::actuator_limits;
+    using Core::actuator_rate_limits;
     using Core::back_calculate;
     using Core::clear_input_target;
+    using Core::coupled_limits;
     using Core::disturbance_estimate;
+    using Core::disturbance_limits;
     using Core::estimator;
     using Core::input_target;
     using Core::input_target_preview;
@@ -1120,23 +1131,28 @@ public:
     using Core::last_qp_status;
     using Core::last_slack;
     using Core::last_status;
-    using Core::limits;
     using Core::operating_point;
+    using Core::output_limits;
     using Core::predict;
     using Core::qp_solver;
     using Core::reset;
+    using Core::sample_time;
     using Core::set_input_target;
     using Core::set_limits;
     using Core::set_operating_point;
     using Core::state_estimate;
+    using Core::state_limits;
     using Core::valid;
 
 private:
     friend Forms;
-    friend struct detail::Access; // regime(), take_regime(), refit_filter()
+    friend struct detail::Access; // the limits as it holds them, regime(), take_regime(), refit_filter()
 
+    using Core::holds_limit;
+    using Core::limits;
     using Core::refit_filter;
     using Core::regime;
+    using Core::take_limits;
     using Core::take_regime;
 
     /** @brief The online design of the explicit @p result, failed where the regions were not found. */
@@ -1208,7 +1224,7 @@ inline constexpr MpcShape mpc_law_shape = with_bounded_inputs(Res.mpc.shape, bou
  *        `law.estimator.set_gains(res.observer)`
  *
  * On both, a `constexpr` design without an ActuatorLimits has no u rows and no clamp on u, as one
- * without a DisturbanceLimits has no box on d̂, and set_limits refuses to add either; ::Dense holds
+ * without a DisturbanceLimits has no box on d̂, and set_limits with either does not compile; ::Dense holds
  * both. On the measured state that is the one structure, so the ::Tunable is the Law.
  */
 template<typename Art, typename Observer, typename Target>

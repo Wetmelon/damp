@@ -364,7 +364,7 @@ TEST_SUITE("Gain-scheduled MPC") {
         }
         own.back_calculate(u);
         REQUIRE(law.set_schedule(T{2}));
-        CHECK(law.limits().coupled.upper(0) == static_cast<T>(0.8));
+        CHECK(law.coupled_limits().upper[0] == static_cast<T>(0.8));
         T highest{0};
         for (int k = 0; k < 30; ++k) {
             u = law.step(T{1}, x);
@@ -377,10 +377,11 @@ TEST_SUITE("Gain-scheduled MPC") {
 
     TEST_CASE_TEMPLATE("The limits in force and the rate limit hold across every switch", T, double, float) {
         Law<kAxisTable, T> law;
-        auto               lim = law.limits();
-        lim.actuator.upper(0) = static_cast<T>(0.7); // moved at run time: every design takes it
-        lim.actuator_rate.upper(0) = T{2};           // 0.2 a tick
-        REQUIRE(law.set_limits(lim));
+        auto               lim = law.actuator_limits();
+        auto               rate = law.actuator_rate_limits();
+        lim.upper[0] = static_cast<T>(0.7); // moved at run time: every design takes it
+        rate.upper[0] = T{2};               // 0.2 a tick
+        REQUIRE(law.set_limits(lim, rate));
         ColVec<2, T> x{};
         T            last{0};
         T            highest{0};
@@ -388,8 +389,8 @@ TEST_SUITE("Gain-scheduled MPC") {
         for (int k = 0; k < 80; ++k) {
             const T gain = static_cast<T>(1 << ((k / 3) % 3));
             REQUIRE(law.set_schedule(gain));
-            CHECK(law.limits().actuator.upper(0) == static_cast<T>(0.7));
-            CHECK(law.limits().actuator_rate.upper(0) == T{2});
+            CHECK(law.actuator_limits().upper[0] == static_cast<T>(0.7));
+            CHECK(law.actuator_rate_limits().upper[0] == T{2});
             const T u = law.step((k < 40) ? T{3} : T{-3}, x);
             CHECK(law.last_qp_status() == QPStatus::Success);
             CHECK(u - last <= static_cast<T>(0.2) + tol);
@@ -623,8 +624,8 @@ TEST_SUITE("Gain-scheduled MPC") {
 
     TEST_CASE_TEMPLATE("A limit moved at run time is about the new design's point after a switch", T, double, float) {
         Law<kTankTable, T> law;
-        auto               lim = law.limits();
-        lim.actuator.upper(0) = static_cast<T>(2.5);
+        auto               lim = law.actuator_limits();
+        lim.upper[0] = static_cast<T>(2.5);
         REQUIRE(law.set_limits(lim));
         REQUIRE(law.set_schedule(T{9})); // whose u_op is 3
         law.back_calculate(static_cast<T>(2.4));
@@ -676,8 +677,8 @@ TEST_SUITE("Gain-scheduled MPC") {
             move_axis(z, gain, u);
         }
         CHECK(damp::abs(z(0)) < static_cast<T>(0.01));
-        auto lim = set.limits();
-        lim.actuator.upper(0) = static_cast<T>(0.5);
+        auto lim = set.actuator_limits();
+        lim.upper[0] = static_cast<T>(0.5);
         CHECK_FALSE(set.set_limits(lim)); // each design's set was built for its limits
 
         static constexpr auto bare_two = kBareTable.designs[1];

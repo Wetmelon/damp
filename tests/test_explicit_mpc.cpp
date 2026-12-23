@@ -710,11 +710,11 @@ TEST_CASE("explicit MPC: the limits and the input target are the regions', fixed
     const auto ex = design::explicit_mpc<64, 16>(tracking_design(), kTrackingRange);
     REQUIRE(ex.success);
     MPC  law{ex};
-    auto lim = law.limits();
+    auto lim = law.actuator_limits();
     CHECK(law.set_limits(lim)); // the limits in force: nothing changes
-    lim.actuator.upper = ColVec{0.4};
+    lim.upper[0] = 0.4;
     CHECK_FALSE(law.set_limits(lim));
-    CHECK(law.limits().actuator.upper(0) == 0.5);
+    CHECK(law.actuator_limits().upper[0] == 0.5);
     CHECK_FALSE(law.set_input_target(0.1));
 }
 

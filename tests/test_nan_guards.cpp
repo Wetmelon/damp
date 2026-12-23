@@ -1842,8 +1842,6 @@ TEST_SUITE("NaN guards") {
         MPC        of_law{damp::as<T>(mpc_dist)};
         const auto lq_before = detail::Access::limits(lq);
         const auto of_before = of.disturbance_limits();
-        const auto mpc_before = law.limits();
-        const auto mpc_dist_before = of_law.limits();
         for (const T bad : non_finite<T>()) {
             for (const T end : {bad, -bad}) {
                 CHECK_FALSE(lq.set_limits(design::ActuatorLimits{.upper = end}));
@@ -1857,17 +1855,17 @@ TEST_SUITE("NaN guards") {
                 auto o = of_before;
                 o.lower = end;
                 CHECK_FALSE(of.set_limits(o));
-                auto m = mpc_before;
-                m.actuator.upper(0) = end;
+                auto m = law.actuator_limits();
+                m.upper[0] = end;
                 CHECK_FALSE(law.set_limits(m));
-                m = mpc_before;
-                m.actuator_rate.lower(0) = end;
-                CHECK_FALSE(law.set_limits(m));
-                m = mpc_before;
-                m.output.upper(0) = end;
-                CHECK_FALSE(law.set_limits(m));
-                auto om = mpc_dist_before;
-                om.disturbance.upper(0) = end;
+                auto mr = law.actuator_rate_limits();
+                mr.lower[0] = end;
+                CHECK_FALSE(law.set_limits(mr));
+                auto my = law.output_limits();
+                my.upper(0) = end;
+                CHECK_FALSE(law.set_limits(my));
+                auto om = of_law.disturbance_limits();
+                om.upper[0] = end;
                 CHECK_FALSE(of_law.set_limits(om));
             }
         }
@@ -1876,10 +1874,10 @@ TEST_SUITE("NaN guards") {
         CHECK(lq.integral_limits().upper[0] == lq_before.integral.upper(0));
         CHECK(lq.demand_limit().state == lq_before.demand.state);
         CHECK(of.disturbance_limits().lower[0] == of_before.lower[0]);
-        CHECK(law.limits().actuator.upper(0) == T{1});
-        CHECK(law.limits().actuator_rate.lower(0) == T{-5});
-        CHECK(law.limits().output.upper(0) == T{2});
-        CHECK(of_law.limits().disturbance.upper(0) == mpc_dist_before.disturbance.upper(0));
+        CHECK(law.actuator_limits().upper[0] == T{1});
+        CHECK(law.actuator_rate_limits().lower[0] == T{-5});
+        CHECK(law.output_limits().upper[0] == T{2});
+        CHECK(of_law.disturbance_limits().upper[0] == damp::numeric_limits<T>::max());
         static_cast<void>(law.step(ColVec<1, T>{T{1}}, ColVec<2, T>{}));
         CHECK(law.last_qp_status() == QPStatus::Success);
     }

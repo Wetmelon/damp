@@ -176,25 +176,6 @@ template<size_t NP, size_t NH>
     return NH == 0 || left == 0;
 }
 
-/** @brief A matrix a CoupledLimits gives as a value of type @p V fits NCL rows of NS signals: left out, a Matrix of that size, or a floating-point number for one of each. */
-template<typename V, size_t NCL, size_t NS>
-inline constexpr bool coupled_matrix_fits = is_unset<V> || MatrixLikeOf<V, NCL, NS> || (NCL == 1 && NS == 1 && damp::is_floating_point_v<V>);
-
-/**
- * @brief A CoupledLimits among @p Opts has a row in each matrix it gives for each entry of its ends, and a
- *        column for each of the plant's NU inputs or NY outputs: true without one
- */
-template<size_t NU, size_t NY, typename... Opts>
-inline constexpr bool coupled_limits_sized = [] {
-    if constexpr (option_count<kind::CoupledLimits, Opts...> == 0) {
-        return true;
-    } else {
-        using Given = option_t<kind::CoupledLimits, void, Opts...>;
-        return coupled_matrix_fits<decltype(Given::Eu), Given::listed, NU> && coupled_matrix_fits<decltype(Given::Edu), Given::listed, NU>
-            && coupled_matrix_fits<decltype(Given::Ey), Given::listed, NY>;
-    }
-}();
-
 /**
  * @brief The points of the horizon the limits of a CoupledLimits among @p Opts hold at (MpcShape::nclp;
  *        0 without one): the NP + 1 samples from now to the horizon's end where it reads an output, each
@@ -223,57 +204,15 @@ inline constexpr bool coupled_limits_read = [] {
     }
 }();
 
-/** @brief A CoupledLimits' matrix @p value as NCL × NS in T: zero where left out, or of another size (which check_mpc_options refuses). */
-template<size_t NCL, size_t NS, typename T, typename V>
-[[nodiscard]] constexpr Matrix<NCL, NS, T> coupled_matrix(const V& value) {
-    if constexpr (MatrixLikeOf<V, NCL, NS>) {
-        return damp::as<T>(value);
-    } else if constexpr (NCL == 1 && NS == 1 && damp::is_floating_point_v<V>) {
-        return Matrix<NCL, NS, T>{static_cast<T>(value)};
-    } else {
-        static_cast<void>(value);
-        return Matrix<NCL, NS, T>{};
-    }
-}
-
-/** @brief Whether row @p g of @p E reads any signal, an entry that is not 0. */
-template<size_t NCL, size_t NS, typename T>
-[[nodiscard]] constexpr bool row_reads(const Matrix<NCL, NS, T>& E, size_t g) {
-    bool any = false;
-    for (size_t c = 0; c < NS; ++c) {
-        any = any || E(g, c) != T{0};
-    }
-    return any;
-}
-
-/**
- * @brief What the CoupledLimits among @p opts reads, on the plant's inputs and outputs in its scalar, no
- *        rows without one. A softness left out is 1 on a row that reads an output and 0, hard, on one
- *        of inputs and moves alone.
- */
+/** @brief What the CoupledLimits among @p opts reads, on the plant's inputs and outputs in its scalar (coupled_rows): no rows without one. */
 template<size_t NP, size_t NC, size_t NU, size_t NY, typename T, typename... Opts>
 [[nodiscard]] constexpr auto coupling_of(const Opts&... opts) {
-    constexpr size_t                                             NCL = listed_by<kind::CoupledLimits, Opts...>;
-    MPCCoupling<NCL, coupled_points<NP, NC, Opts...>, NU, NY, T> out{};
-    if constexpr (NCL > 0) {
-        const auto given = the<kind::CoupledLimits>(opts...);
-        out.Eu = coupled_matrix<NCL, NU, T>(given.Eu);
-        out.Edu = coupled_matrix<NCL, NU, T>(given.Edu);
-        out.Ey = coupled_matrix<NCL, NY, T>(given.Ey);
-        using U = damp::remove_cvref_t<decltype(given.softness.lower(0))>;
-        constexpr U left_out = -damp::numeric_limits<U>::max();
-        if (end_left_out(given.softness.lower(0), left_out) && end_left_out(given.softness.upper(0), left_out)) {
-            for (size_t g = 0; g < NCL; ++g) {
-                out.softness.lower(g) = row_reads(out.Ey, g) ? T{1} : T{0};
-                out.softness.upper(g) = out.softness.lower(g);
-            }
-        } else {
-            out.softness = damp::as<T>(given.softness);
-        }
+    if constexpr (listed_by<kind::CoupledLimits, Opts...> > 0) {
+        return coupled_rows<MPCCoupling<listed_by<kind::CoupledLimits, Opts...>, coupled_points<NP, NC, Opts...>, NU, NY, T>, NU, NY, T>(the<kind::CoupledLimits>(opts...));
     } else {
         (static_cast<void>(opts), ...);
+        return MPCCoupling<0, 0, NU, NY, T>{};
     }
-    return out;
 }
 
 /**

@@ -1821,3 +1821,158 @@ TEST_SUITE("Runtime contract") {
         CHECK(smc.valid());
     }
 }
+
+// ---- the limits of the laws and the estimator that solve a QP ---------------------------
+// An MPC's and an MHE's limit options hold more than a box (a list, a softness, the rows of a
+// CoupledLimits), which is the design's: a getter returns it whole, and set_limits refuses another (#701).
+
+namespace {
+
+constexpr double     kQpTs = 0.05; // [s]
+constexpr StateSpace kQpPlant{.A = Matrix{{-0.2, 1.0}, {0.0, -0.5}}, .B = Matrix{{0.0, 0.1}, {1.0, 0.5}}, .C = Matrix{{1.0, 0.0}, {0.0, 1.0}}};
+constexpr double     kQpFar = 4096.0; // the operating point's states and inputs: a float holds 0.0005 there
+
+/** An MPC with every kind of limit, about a point at @p op on each signal, or about none. */
+template<typename... Point>
+constexpr auto mpc_with_every_limit(double op, const Point&... point) {
+    return design::mpc<8, 3>(
+        kQpPlant, kQpTs, design::MPCCost{.Qy = diag(4.0, 1.0), .Rdu = diag(0.1, 0.1), .Ru = diag(0.01, 0.01)},
+        design::KalmanNoise{.Q = diag(0.1, 0.1), .R = diag(0.01, 0.01)}, design::OutputDisturbance{.walk = diag(0.1, 0.1)},
+        design::ActuatorLimits{.lower = {op - 1.0, op - 1.0}, .upper = {op + 1.0, op + 1.0}}, design::ActuatorRateLimits{.lower = {-5.0, -7.0}, .upper = {5.0, 7.0}},
+        design::OutputLimits{.outputs = {1, 0}, .lower = {op - 2.0, op - 3.0}, .upper = {op + 2.0, op + 3.0}, .softness = {.lower = {0.3, 0.7}, .upper = {0.3, 0.0}}},
+        design::StateLimits{.states = {1}, .lower = op - 1.0, .upper = op + 1.0},
+        design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}, {1.0, -1.0}}, .Edu = Matrix{{0.0, 0.0}, {0.1, 0.3}}, .lower = {(2.0 * op) - 1.7, -1.5}, .upper = {(2.0 * op) + 1.7, 1.5}},
+        design::DisturbanceLimits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}}, point...
+    );
+}
+constexpr auto kQpEvery = mpc_with_every_limit(0.0);
+constexpr auto kQpEveryFar = mpc_with_every_limit(kQpFar, design::OperatingPoint{.x = {kQpFar, kQpFar}, .u = {kQpFar, kQpFar}, .y = {kQpFar, kQpFar}});
+constexpr auto kQpMhe = design::mhe<4>(
+    kQpPlant, kQpTs, design::KalmanNoise{.Q = diag(0.1, 0.1), .R = diag(0.01, 0.01)}, design::OutputDisturbance{.walk = diag(0.1, 0.1)},
+    design::StateLimits{.states = {1, 0}, .lower = {-1.0, -2.0}, .upper = {1.0, 2.0}, .softness = {.lower = {0.3, 1.0}, .upper = {0.3, 0.0}}},
+    design::DisturbanceLimits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}}
+);
+static_assert(kQpEvery.success && kQpEveryFar.success && kQpMhe.success);
+
+/** The option @p limit with each end moved in by @p by. */
+template<typename Option>
+Option tightened(Option limit, double by) {
+    using T = std::remove_cvref_t<decltype(limit.upper[0])>;
+    for (size_t i = 0; i < detail::limit_entries<Option>; ++i) {
+        limit.lower[i] += static_cast<T>(by);
+        limit.upper[i] -= static_cast<T>(by);
+    }
+    return limit;
+}
+
+template<typename L>
+concept ReadsRateLimits = requires(const L& law) { law.actuator_rate_limits(); };
+template<typename L>
+concept ReadsOutputLimits = requires(const L& law) { law.output_limits(); };
+template<typename L>
+concept ReadsStateLimits = requires(const L& law) { law.state_limits(); };
+template<typename L>
+concept ReadsCoupledLimits = requires(const L& law) { law.coupled_limits(); };
+template<typename L>
+concept ReadsStorage = requires(const L& law) { law.limits(); };
+
+} // namespace
+
+TEST_SUITE("set_limits on the QP laws") {
+    TEST_CASE_TEMPLATE("An MPC takes each of its design's kinds, near and far from a point", T, float, double) {
+        const auto check = [](const auto& law) {
+            test::check_limits(
+                law, tightened(law.actuator_limits(), 0.25), tightened(law.actuator_rate_limits(), 0.25), tightened(law.output_limits(), 0.25), tightened(law.state_limits(), 0.25),
+                tightened(law.coupled_limits(), 0.25), tightened(law.disturbance_limits(), 0.25)
+            );
+            CHECK(law.sample_time() == static_cast<T>(kQpTs));
+        };
+        check(Law<kQpEvery, T>{});
+        check(typename Law<kQpEvery, T>::Dense{damp::as<T>(kQpEvery)});
+        check(Law<kQpEveryFar, T>{});
+        check(typename Law<kQpEveryFar, T>::Dense{damp::as<T>(kQpEveryFar)});
+        CHECK(typename Law<kQpEvery, T>::Dense{}.sample_time() == T{0});
+    }
+
+    TEST_CASE_TEMPLATE("Its limits set back as read leave the command as it was, far from the point too", T, float, double) {
+        Law<kQpEveryFar, T> law;
+        Law<kQpEveryFar, T> read_back;
+        const ColVec<2, T>  y{static_cast<T>(kQpFar + 0.5), static_cast<T>(kQpFar - 0.25)};
+        const ColVec<2, T>  r{static_cast<T>(kQpFar + 1.5), static_cast<T>(kQpFar)};
+        for (int k = 0; k < 10; ++k) {
+            REQUIRE(read_back.set_limits(read_back.actuator_limits(), read_back.output_limits(), read_back.state_limits(), read_back.coupled_limits()));
+            CHECK(law.step(r, y) == read_back.step(r, y));
+        }
+    }
+
+    TEST_CASE_TEMPLATE("Another list, softness, or row than an MPC's design has is refused, and nothing changes", T, float, double) {
+        Law<kQpEvery, T> law;
+        const auto       refused = [&](const auto& other) {
+            const auto before = law.actuator_limits();
+            const bool taken = law.set_limits(other) || law.set_limits(tightened(before, 0.25), other);
+            return !taken && test::same_ends(law.actuator_limits(), before);
+        };
+
+        const auto y = law.output_limits();
+        CHECK((y.outputs[0] == 1 && y.outputs[1] == 0));
+        CHECK((y.softness.lower == ColVec{static_cast<T>(0.3), static_cast<T>(0.7)} && y.softness.upper(1) == T{0}));
+        auto other_list = y;
+        other_list.outputs[0] = 0;
+        other_list.outputs[1] = 1;
+        CHECK(refused(other_list));
+        for (const T soft : {T{0}, T{1}, test::runtime_nan<T>()}) {
+            auto other_softness = y;
+            other_softness.softness.lower(1) = soft;
+            CHECK(refused(other_softness));
+        }
+
+        auto x = law.state_limits();
+        CHECK((x.states[0] == 1 && x.softness.lower(0) == T{1}));
+        x.states[0] = 0;
+        CHECK(refused(x));
+
+        // The rows as the design call spells them: a matrix left out, or a number of the design's scalar.
+        const Matrix Eu{{1.0, 1.0}, {1.0, -1.0}};
+        const Matrix Edu{{0.0, 0.0}, {0.1, 0.3}};
+        CHECK(law.set_limits(design::CoupledLimits{.Eu = Eu, .Edu = Edu, .lower = {-1.7, -1.5}, .upper = {1.5, 1.25}}));
+        CHECK((law.coupled_limits().upper[0] == T{1.5} && law.coupled_limits().upper[1] == T{1.25}));
+        CHECK(refused(design::CoupledLimits{.Eu = Eu, .lower = {-1.7, -1.5}, .upper = {1.5, 1.25}}));
+        CHECK(refused(design::CoupledLimits{.Eu = Eu, .Edu = Edu, .Ey = Matrix{{0.0, 0.0}, {0.0, 0.5}}, .upper = {1.5, 1.25}}));
+        CHECK(refused(design::CoupledLimits{.Eu = Eu, .Edu = Matrix{{0.0, 0.0}, {0.1, 0.301}}, .upper = {1.5, 1.25}}));
+        CHECK(refused(design::CoupledLimits{.Eu = Eu, .Edu = Edu, .upper = {1.5, 1.25}, .softness = {}})); // the design's rows are hard
+        auto rows = law.coupled_limits();
+        rows.Eu(1, 0) = test::runtime_nan<T>();
+        CHECK(refused(rows));
+    }
+
+    TEST_CASE_TEMPLATE("An MHE takes its two kinds, and refuses another list or softness", T, float, double) {
+        const auto check = [](const auto& estimator) { test::check_limits(estimator, tightened(estimator.state_limits(), 0.25), tightened(estimator.disturbance_limits(), 0.25)); };
+        check(Law<kQpMhe, T>{});
+        check(typename Law<kQpMhe, T>::Dense{damp::as<T>(kQpMhe)});
+
+        Law<kQpMhe, T> estimator;
+        CHECK(estimator.sample_time() == static_cast<T>(kQpTs));
+        auto x = estimator.state_limits();
+        CHECK((x.states[0] == 1 && x.states[1] == 0 && x.softness.upper(1) == T{0}));
+        x.softness.upper(1) = T{1};
+        CHECK_FALSE(estimator.set_limits(x));
+        x = estimator.state_limits();
+        x.states[0] = 0;
+        x.states[1] = 1;
+        CHECK_FALSE(estimator.set_limits(x));
+        CHECK(test::same_ends(estimator.state_limits(), Law<kQpMhe, T>{}.state_limits()));
+    }
+
+    TEST_CASE("What each spelling of a QP's Law has rows for, set_limits' question at compile time") {
+        static constexpr auto kBare = design::mpc<8, 3>(kQpPlant, kQpTs, design::MPCCost{.Qy = {}, .Rdu = {}, .Ru = diag(0.01, 0.01)}, design::TrackedOutputs{});
+        using Fixed = Law<kBare, float>;
+        using Dense = Fixed::Dense;
+        static_assert(!detail::limits_held<Fixed, design::ActuatorLimits<2>> && detail::limits_held<Dense, design::ActuatorLimits<2>>);
+        static_assert(!detail::limits_held<Dense, design::ActuatorRateLimits<2>> && !detail::limits_held<Dense, design::OutputLimits<1>> && !detail::limits_held<Dense, design::StateLimits<1>>);
+        static_assert(!detail::limits_held<Dense, design::CoupledLimits<1, Matrix<1, 2>>> && !detail::limits_held<Dense, design::DisturbanceLimits<>>);
+        static_assert(!ReadsRateLimits<Dense> && !ReadsOutputLimits<Dense> && !ReadsStateLimits<Dense> && !ReadsCoupledLimits<Dense>);
+        static_assert(ReadsRateLimits<Law<kQpEvery, float>> && ReadsOutputLimits<Law<kQpEvery, float>> && ReadsStateLimits<Law<kQpMhe, float>> && ReadsCoupledLimits<Law<kQpEvery, float>>);
+        static_assert(!ReadsStorage<Dense> && !ReadsStorage<Law<kQpEvery, float>> && !ReadsStorage<Law<kQpMhe, float>>); // the storage is not the user's
+        CHECK(Fixed{}.actuator_limits().upper[1] == damp::numeric_limits<float>::max());
+    }
+}

@@ -113,13 +113,13 @@ TEST_CASE("the disturbance limit clamps an MPC's disturbance estimate, and moves
         }
         return worst;
     };
-    auto lim = controller.limits();
-    CHECK(lim.disturbance.upper(0) == damp::numeric_limits<double>::max()); // unbounded by default
-    lim.disturbance = {.lower = -0.1, .upper = 0.1};
+    auto lim = controller.disturbance_limits();
+    CHECK(lim.upper[0] == damp::numeric_limits<double>::max()); // unbounded by default
+    lim = {.lower = -0.1, .upper = 0.1};
     REQUIRE(controller.set_limits(lim));
     CHECK(hold() <= 0.1);
     CHECK(controller.disturbance_estimate() == 0.1);
-    lim.disturbance.upper(0) = 1.0;
+    lim.upper[0] = 1.0;
     REQUIRE(controller.set_limits(lim));
     static_cast<void>(hold());
     CHECK(controller.disturbance_estimate() == doctest::Approx(d_load).epsilon(1e-3));
@@ -839,15 +839,11 @@ TEST_SUITE("offset-free MPC terminal") {
 
         //! The set was built for the QP's limits, not d̂'s: set_limits moves the disturbance limit and
         //! refuses a change of the others, changing nothing then.
-        auto lim = law.limits();
-        lim.disturbance = {.lower = -0.1, .upper = 0.1};
-        REQUIRE(law.set_limits(lim));
-        CHECK(law.limits().disturbance.upper(0) == 0.1);
-        lim.disturbance = {.lower = -0.05, .upper = 0.05};
-        lim.actuator = {.lower = -0.8, .upper = 0.8};
-        CHECK_FALSE(law.set_limits(lim));
-        CHECK(law.limits().disturbance.upper(0) == 0.1);
-        CHECK(law.limits().actuator.upper(0) == 1.0);
+        REQUIRE(law.set_limits(design::DisturbanceLimits{.lower = -0.1, .upper = 0.1}));
+        CHECK(law.disturbance_limits().upper[0] == 0.1);
+        CHECK_FALSE(law.set_limits(design::DisturbanceLimits{.lower = -0.05, .upper = 0.05}, design::ActuatorLimits{.lower = -0.8, .upper = 0.8}));
+        CHECK(law.disturbance_limits().upper[0] == 0.1);
+        CHECK(law.actuator_limits().upper[0] == 1.0);
         for (size_t k = 0; k < 50; ++k) {
             static_cast<void>(law.step(r, ColVec<1>{x(0)}));
             x = plant_step(x, law.last_command() + 0.2);

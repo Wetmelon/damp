@@ -275,9 +275,9 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             Law<kMpc, double>::Dense     law{kMpc.as<double>()};
             Law<kMpcHand, double>::Dense hand{kMpcHand.as<double>()};
             check_measured<double>(law, hand);
-            CHECK(law.limits().actuator.lower(0) == kLow); // absolute, as the design gave them
-            CHECK(law.limits().output.upper(0) == 1.6);
-            CHECK(law.limits().state.lower(0) == 0.1);
+            CHECK(law.actuator_limits().lower[0] == kLow); // absolute, as the design gave them
+            CHECK(law.output_limits().upper[0] == 1.6);
+            CHECK(law.state_limits().lower[0] == 0.1);
             CHECK(kMpc.limits.actuator.upper(0) == kHigh);
             CHECK(within_ulps(kMpc.mpc.b_bound.lower, kMpcHand.mpc.b_bound.lower, 4.0, 1.0)); // the QP's rows: the limits less the point
             CHECK(within_ulps(kMpc.mpc.b_bound.upper, kMpcHand.mpc.b_bound.upper, 4.0, 1.0));
@@ -288,15 +288,17 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
     TEST_CASE("set_limits takes absolute limits about a point: the hand MPC with them less the point") {
         Law<kMpc, float>::Dense     law{kMpc.as<float>()};
         Law<kMpcHand, float>::Dense hand{kMpcHand.as<float>()};
-        auto                        lim = law.limits();
-        auto                        lim_hand = hand.limits();
-        lim.output.upper(0) = 1.2f;
-        lim_hand.output.upper(0) = 1.2f - 0.7f;
-        lim.actuator.upper(0) = 3.0f;
-        lim_hand.actuator.upper(0) = 1.0f;
-        REQUIRE(law.set_limits(lim));
-        REQUIRE(hand.set_limits(lim_hand));
-        CHECK(law.limits().output.upper(0) == 1.2f);
+        auto                        output = law.output_limits();
+        auto                        output_hand = hand.output_limits();
+        auto                        input = law.actuator_limits();
+        auto                        input_hand = hand.actuator_limits();
+        output.upper(0) = 1.2f;
+        output_hand.upper(0) = 1.2f - 0.7f;
+        input.upper[0] = 3.0f;
+        input_hand.upper[0] = 1.0f;
+        REQUIRE(law.set_limits(output, input));
+        REQUIRE(hand.set_limits(output_hand, input_hand));
+        CHECK(law.output_limits().upper[0] == 1.2f);
         check_measured<float>(law, hand);
     }
 
@@ -308,15 +310,15 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         }
         Law<kMpcCoupled, double>::Dense     law{kMpcCoupled.as<double>()};
         Law<kMpcCoupledHand, double>::Dense hand{kMpcCoupledHand.as<double>()};
-        CHECK(law.limits().coupled.upper == ColVec{4.5, 3.25});
+        CHECK((law.coupled_limits().upper[0] == 4.5 && law.coupled_limits().upper[1] == 3.25));
         check_measured<double>(law, hand);
-        auto lim = law.limits();
-        auto lim_hand = hand.limits();
-        lim.coupled.upper(0) = 3.5;
-        lim_hand.coupled.upper(0) = 3.5 - 2.7;
+        auto lim = law.coupled_limits();
+        auto lim_hand = hand.coupled_limits();
+        lim.upper[0] = 3.5;
+        lim_hand.upper[0] = 3.5 - 2.7;
         REQUIRE(law.set_limits(lim));
         REQUIRE(hand.set_limits(lim_hand));
-        CHECK(law.limits().coupled.upper(0) == 3.5);
+        CHECK(law.coupled_limits().upper[0] == 3.5);
         check_measured<double>(law, hand);
 
         Law<kMpcCoupled, double>::Dense moved{kMpcCoupled.as<double>()};
@@ -324,7 +326,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         Law<kMpcCoupledMoved, double>::Dense there{kMpcCoupledMoved.as<double>()};
         there.back_calculate(kPoint.u(0));
         check_alike<double>(moved, there, Point<double>{kMoved}, [](const ColVec<2>& dx, const Point<double>& q) { return dx + q.x; });
-        CHECK(moved.limits().coupled.lower == ColVec{1.5, 0.75});
+        CHECK((moved.coupled_limits().lower[0] == 1.5 && moved.coupled_limits().lower[1] == 0.75));
     }
 
     TEST_CASE("An offset-free MPC about a point: the filter's absolute readings and estimate, its d̂ learning the load") {
@@ -454,7 +456,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             Law<kMpcMoved, double>::Dense there{kMpcMoved.as<double>()};
             there.back_calculate(kPoint.u(0)); // the law designed there starts from its own u_op: both from the same input applied
             check_alike<double>(moved, there, p, state);
-            CHECK(moved.limits().actuator.lower(0) == kLow);
+            CHECK(moved.actuator_limits().lower[0] == kLow);
         }
         {
             Law<kOffsetFree, double>::Tunable moved;

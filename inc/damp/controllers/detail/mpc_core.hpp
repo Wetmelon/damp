@@ -231,7 +231,7 @@ inline constexpr bool takes_disturbance_preview = S.nmp > 0;
  * - FixedGainObserver (the filter's fixed gain, design::observer's): the measurement is the plant's
  *   outputs; the observer reconstructs the state. With a disturbance model the estimator holds
  *   deviations from the steady-state target, re-anchored each tick on the reference now
- *   (SteadyStateTarget), and the law is offset-free. update clamps d̂ into MPCLimits::disturbance
+ *   (SteadyStateTarget), and the law is offset-free. update clamps d̂ into its DisturbanceLimits
  *   (unbounded by default), so a load past it (a wall the plant is held against) does not wind d̂
  *   and the target up. Without one the QP is posed about the target of the reference without a
  *   disturbance. A measured disturbance is the filter's known input after u: control records it and
@@ -334,7 +334,7 @@ public:
     /** @brief d̂'s box, where held. */
     using DisturbanceLim = detail::maybe<kDisturbanceLimit, Bounds<ND, T>, detail::LqSlot::disturbance_lim>;
 
-    using Limits = design::MPCLimits<detail::mpc_limits_shape<S>, T>; ///< What limits() returns and set_limits() takes
+    using Limits = detail::MPCLimits<detail::mpc_limits_shape<S>, T>; ///< The limits as the law holds them
 
     /** @brief A design it is built from: the QP and the target, and @p Observer, the estimator's design (NoEstimator without one). */
     template<typename Observer>
@@ -799,7 +799,81 @@ public:
 
     // ---- limits -------------------------------------------------------------------------
 
-    /** @brief The limits in force (the design's, or the last set_limits). */
+    /** @brief Whether the law has rows or a clamp for a limit of the option kind @p Kind: those its design gave, and on a runtime that is not a `constexpr` design's Law those on u and d̂ too. */
+    template<typename Kind>
+    static constexpr bool holds_limit = (damp::is_same_v<Kind, design::kind::ActuatorLimits> && NUC > 0) || (damp::is_same_v<Kind, design::kind::ActuatorRateLimits> && NDU > 0)
+                                     || (damp::is_same_v<Kind, design::kind::OutputLimits> && NYC > 0) || (damp::is_same_v<Kind, design::kind::StateLimits> && NXC > 0)
+                                     || (damp::is_same_v<Kind, design::kind::CoupledLimits> && NCL > 0) || (damp::is_same_v<Kind, design::kind::DisturbanceLimits> && kDisturbanceLimit);
+
+    /** @brief The limits on the command in force; unbounded on a law without an ActuatorLimits. */
+    [[nodiscard]] constexpr design::ActuatorLimits<NU, T> actuator_limits() const { return detail::limit_option<design::ActuatorLimits<NU, T>>(limits()); }
+
+    /** @brief The limits on the command's rate in force, per second. */
+    [[nodiscard]] constexpr design::ActuatorRateLimits<NU, T> actuator_rate_limits() const
+        requires(NDU > 0)
+    {
+        return detail::limit_option<design::ActuatorRateLimits<NU, T>>(limits());
+    }
+
+    /** @brief The limits on the outputs in force, with the design's list and softness. */
+    [[nodiscard]] constexpr auto output_limits() const
+        requires(NYC > 0)
+    {
+        using Option = design::OutputLimits<NYC, T>;
+        return detail::listed_option<Option>(limits(), &Option::outputs, art.constraints.y_outputs, art.constraints.y_softness);
+    }
+
+    /** @brief The limits on the states in force, with the design's list and softness. */
+    [[nodiscard]] constexpr auto state_limits() const
+        requires(NXC > 0)
+    {
+        using Option = design::StateLimits<NXC, T>;
+        return detail::listed_option<Option>(limits(), &Option::states, art.constraints.x_states, art.constraints.x_softness);
+    }
+
+    /** @brief The limits on the combinations in force, with the design's rows and softness: Edu per second, to rounding. */
+    [[nodiscard]] constexpr auto coupled_limits() const
+        requires(NCL > 0)
+    {
+        auto o = detail::limit_option<design::CoupledLimits<NCL, Matrix<NCL, NU, T>, Matrix<NCL, NU, T>, Matrix<NCL, NY, T>, T>>(limits());
+        o.Eu = art.coupling.Eu;
+        o.Edu = art.coupling.Edu * art.Ts; // held per step
+        o.Ey = art.coupling.Ey;
+        o.softness = art.coupling.softness;
+        return o;
+    }
+
+    /** @brief The limits on the disturbance estimate d̂ in force; unbounded on a law without a DisturbanceLimits. */
+    [[nodiscard]] constexpr design::DisturbanceLimits<ND, T> disturbance_limits() const
+        requires(ND > 0)
+    {
+        return detail::limit_option<design::DisturbanceLimits<ND, T>>(limits());
+    }
+
+    /**
+     * @brief Change the limits of the design's kinds given in @p opts (MATLAB®'s online constraints), and
+     *        keep the others
+     *
+     * The QP keeps its Hessian, constraint matrix, scaling and softness; the bound vector and the
+     * fallback clamp take the new limits from the next control, and the next update clamps d̂
+     * into its own. On an integer input a limit on u becomes the integers inside it, and one on
+     * Δu the whole steps. Refused (false, limits unchanged) when an end is NaN or ±Inf or a
+     * lower end is above its upper one, for another list, softness, or coupled row than the design's
+     * (same_rows), for an integer input's with no integer in it or whose rate allows
+     * less than a step a tick, for a hard coupled limit on the inputs alone that no input inside their
+     * limits meets (each row alone: rows that conflict with one another, which the design refuses, are
+     * taken here), and on a design with a terminal invariant set, which was
+     * built for the design's u, Δu, output, and state limits, when one of those is not the one in
+     * force. A kind the law has no rows and no clamp for (holds_limit) does not compile.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    template<typename... Opts>
+        requires(sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return detail::set_limit_options<detail::mpc_limit_kinds>(*this, opts...);
+    }
+
+    /** @brief The limits in force as the law holds them: the design's, or the last set_limits' (detail::Access). */
     [[nodiscard]] constexpr Limits limits() const {
         const auto& c = art.constraints.limits;
         if constexpr (kDisturbanceLimit) {
@@ -809,31 +883,35 @@ public:
         }
     }
 
-    /**
-     * @brief Change the limits on u, Δu, the outputs and states the design bounds (its OutputLimits and
-     *        StateLimits; MATLAB®'s online constraints), the combinations of its CoupledLimits, and the
-     *        disturbance estimate d̂ (design::MPCLimits)
-     *
-     * The QP keeps its Hessian, constraint matrix, scaling and softness; the bound vector and the
-     * fallback clamp take the new limits from the next control, and the next update clamps d̂
-     * into disturbance. On an integer input a limit on u becomes the integers inside it, and one on
-     * Δu the whole steps. Refused (false, limits unchanged) when an end is NaN or ±Inf or a
-     * lower end is above its upper one, for an integer input's with no integer in it or whose rate allows
-     * less than a step a tick, for a hard coupled limit on the inputs alone that no input inside their
-     * limits meets (each row alone: rows that conflict with one another, which the design refuses, are
-     * taken here), on a design with a terminal invariant set, which was
-     * built for the design's u, Δu, output, and state limits, when one of those is not the one in
-     * force, and on a `constexpr` design's Law and ::Tunable for a limit on u or d̂ that bounds
-     * something where the design gave no ActuatorLimits or DisturbanceLimits: they hold no row and no clamp for it.
-     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
-     */
-    [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
-        if (!lim.disturbance.valid() || (ND > 0 && !kDisturbanceLimit && detail::bounds_anything(lim.disturbance)) || !take_limits(art, lim, point_)) {
+    /** @brief Puts @p lim in force, or refuses it: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const Limits& lim) {
+        if (!lim.disturbance.valid() || (ND > 0 && !kDisturbanceLimit && detail::bounds_anything(lim.disturbance)) || !limits_into(art, lim, point_)) {
             return false;
         }
         move_ = move_of(art);
         take_disturbance_limits(lim.disturbance);
         return true;
+    }
+
+    /** @brief Whether the list, the softness, and the rows of the limit option @p o are the design's, which the QP's rows were built for (set_limits). */
+    template<typename Option>
+    [[nodiscard]] constexpr bool same_rows(const Option& o) const {
+        using Kind = Option::option_kind;
+        if constexpr (damp::is_same_v<Kind, design::kind::OutputLimits>) {
+            return detail::same_listed(art.constraints.y_outputs, art.constraints.y_softness, o.outputs, o.softness);
+        } else if constexpr (damp::is_same_v<Kind, design::kind::StateLimits>) {
+            return detail::same_listed(art.constraints.x_states, art.constraints.x_softness, o.states, o.softness);
+        } else if constexpr (damp::is_same_v<Kind, design::kind::CoupledLimits>) {
+            constexpr bool kSized = detail::coupled_limits_sized<NU, NY, Option>;
+            static_assert(kSized, "The CoupledLimits given to set_limits has the design's rows: .Eu and .Edu with a column for each input of the plant, and .Ey one for each output.");
+            const auto& held = art.coupling;
+            const auto  given = detail::coupled_rows<damp::remove_cvref_t<decltype(held)>, NU, NY, T>(o);
+            return detail::same_entries(held.Eu, given.Eu) && detail::same_entries(Matrix<NCL, NU, T>(held.Edu * art.Ts), given.Edu) && detail::same_entries(held.Ey, given.Ey)
+                && detail::same_entries(held.softness.lower, given.softness.lower) && detail::same_entries(held.softness.upper, given.softness.upper);
+        } else {
+            static_cast<void>(o);
+            return true;
+        }
     }
 
     // ---- state --------------------------------------------------------------------------
@@ -877,6 +955,9 @@ public:
     {
         return estimator.last_status();
     }
+
+    /** @brief The sample time of the design, 0 on a law with no design. */
+    [[nodiscard]] constexpr T sample_time() const { return art.Ts; }
 
     /** @brief False when default-constructed (no design) and when built from a failed design: control holds the last input, last_qp_status() Refused. */
     [[nodiscard]] constexpr bool valid() const { return art.success; }
@@ -1026,7 +1107,7 @@ public:
         const Limits lim = limits();
         point_ = next.point;
         art = next.art;
-        static_cast<void>(take_limits(art, lim, point_)); // never refused: boxes this law already held, and with an invariant set the design's own
+        static_cast<void>(limits_into(art, lim, point_)); // never refused: boxes this law already held, and with an invariant set the design's own
         if constexpr (requires { qp_.take(next.qp); }) {
             qp_.take(next.qp);
         } else {
@@ -1162,7 +1243,7 @@ private:
             a.success = false;
             a.status = result.status;
         }
-        if (a.success && !take_limits(a, result.limits, p)) {
+        if (a.success && !limits_into(a, result.limits, p)) {
             a.success = false; // limits edited on the result into ones the law cannot take
             a.status = design::DesignStatus::invalid_parameter;
         }
@@ -2240,7 +2321,7 @@ private:
      *        hard coupled limit on the inputs no input to meet it (coupled_rows_meetable), or that is
      *        not the design's on a design with an invariant set, which was built for them.
      */
-    [[nodiscard]] static constexpr bool take_limits(Artifacts& a, const Limits& given, const Point& p) {
+    [[nodiscard]] static constexpr bool limits_into(Artifacts& a, const Limits& given, const Point& p) {
         const auto& lim = whole_limits(a, given);
         if constexpr (kInteger) {
             if (!detail::integer_steps_fit(lim.actuator_rate, a.Ts, a.integer_inputs)) {

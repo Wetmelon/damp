@@ -210,10 +210,8 @@ TEST_SUITE("ActuatorRateLimits per second") {
         CHECK(bound >= 2); // the rate bound the first moves
 
         //! At run time, a slower rate: the rows and the clamp take it times T_s.
-        auto lim = law.limits();
-        lim.actuator_rate = {.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)}; // 0.05 a tick
-        REQUIRE(law.set_limits(lim));
-        CHECK(law.limits().actuator_rate.upper(0) == static_cast<T>(0.5));
+        REQUIRE(law.set_limits(design::ActuatorRateLimits{.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)})); // 0.05 a tick
+        CHECK(law.actuator_rate_limits().upper[0] == static_cast<T>(0.5));
         bound = 0;
         for (int k = 0; k < 60; ++k) {
             const T u = law.step(ColVec<1, T>{T{-1}}, x);
@@ -302,15 +300,13 @@ TEST_SUITE("ActuatorRateLimits per second") {
         REQUIRE(pid.valid());
         for (const T bad : {nan, inf, -inf}) {
             CHECK_FALSE(lq.set_limits(design::ActuatorRateLimits{.upper = bad}));
-            auto m = qp.limits();
-            m.actuator_rate.lower(0) = bad;
-            CHECK_FALSE(qp.set_limits(m));
+            CHECK_FALSE(qp.set_limits(design::ActuatorRateLimits{.lower = bad}));
             auto p = pid.actuator_rate_limits();
             p.upper = bad;
             CHECK_FALSE(pid.set_limits(p));
         }
         CHECK(lq.actuator_rate_limits().upper[0] == T{2}); // nothing changed
-        CHECK(qp.limits().actuator_rate.lower(0) == T{-2});
+        CHECK(qp.actuator_rate_limits().lower[0] == T{-2});
         CHECK(pid.actuator_rate_limits().upper[0] == T{2});
     }
 

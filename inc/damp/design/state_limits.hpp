@@ -14,13 +14,16 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/detail/field.hpp"
+#include "damp/design/detail/limit_options.hpp"
 #include "damp/design/options.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/core.hpp"
 
-namespace damp::design {
+namespace damp {
+
+namespace design {
 
 /**
  * @struct Softness
@@ -113,8 +116,10 @@ struct FieldTraits<Softness<N, T>> {
  * works, and the range itself is a good first value: the default `1` suits a range between 0.1 and
  * 1000 (`Softness` gives the reasons).
  *
- * A listed state with both ends left out still has its rows, so `set_limits()` can bound it at run
- * time, in the order of `.states`. An index out of range or listed twice is refused with
+ * At run time, `set_limits()` of the law or the estimator takes this option, and `state_limits()`
+ * returns it. It moves the ends: `.states` and `.softness` are the design's, and an option with others
+ * is refused. A listed state with both ends left out still has its rows, so its limits can be given at
+ * run time. An index out of range or listed twice is refused with
  * `DesignStatus::bad_index_lists`, and an end that is not finite, or a lower end above its upper
  * one, with `DesignStatus::invalid_parameter`. A
  * negative or non-finite softness is refused with `DesignStatus::bad_weights`.
@@ -141,4 +146,44 @@ struct StateLimits {
 template<size_t N, typename L = detail::FieldBraces<N>, typename U = detail::FieldBraces<N>, typename S = detail::FieldBraces<N>>
 StateLimits(const size_t (&)[N], L = {}, U = {}, S = {}) -> StateLimits<N, detail::first_scalar_t<detail::field_scalar_t<L>, detail::field_scalar_t<U>, detail::field_scalar_t<S>, double>>;
 
-} // namespace damp::design
+} // namespace design
+
+namespace detail {
+
+/** @brief Whether @p given has the entries of @p held, to the rounding of a product and a quotient by the sample time: a NaN or an Inf is another entry. */
+template<size_t R, size_t C, typename T>
+[[nodiscard]] constexpr bool same_entries(const Matrix<R, C, T>& held, const Matrix<R, C, T>& given) {
+    bool same = true;
+    for (size_t r = 0; r < R; ++r) {
+        for (size_t c = 0; c < C; ++c) {
+            same = same && damp::isfinite(given(r, c)) && damp::abs(given(r, c) - held(r, c)) <= T{4} * eps<T>() * damp::abs(held(r, c));
+        }
+    }
+    return same;
+}
+
+/** @brief Whether a limit option's list @p given and its softness @p soft are those its design has, @p held and @p held_soft, in the design's order (set_limits, detail::Access::same_rows). */
+template<size_t N, typename T, typename U>
+[[nodiscard]] constexpr bool same_listed(const damp::array<size_t, N>& held, const design::Softness<N, T>& held_soft, const size_t (&given)[N], const design::Softness<N, U>& soft) {
+    bool same = true;
+    for (size_t i = 0; i < N; ++i) {
+        same = same && given[i] == held[i];
+    }
+    const auto s = damp::as<T>(soft);
+    return same && same_entries(held_soft.lower, s.lower) && same_entries(held_soft.upper, s.upper);
+}
+
+/** @brief The limit option @p Option of its kind's box in the storage @p lim, with the list @p held (into its @p list) and the softness @p soft of its design: what set_limits takes back as it is. */
+template<typename Option, typename Limits, size_t N, typename T>
+[[nodiscard]] constexpr Option listed_option(const Limits& lim, size_t (Option::*list)[N], const damp::array<size_t, N>& held, const design::Softness<N, T>& soft) {
+    Option o = limit_option<Option>(lim);
+    for (size_t i = 0; i < N; ++i) {
+        (o.*list)[i] = held[i];
+    }
+    o.softness = soft;
+    return o;
+}
+
+} // namespace detail
+
+} // namespace damp

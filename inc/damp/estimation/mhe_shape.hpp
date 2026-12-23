@@ -109,7 +109,7 @@ namespace detail {
 /**
  * @brief The sizes of the limits of an MHE of the shape @p S: its bounded states and its disturbance
  *        states, the rest left out, so that the estimators whose limits have the same sizes (the Law and
- *        the ::Dense of one design) take the same MHELimits.
+ *        the ::Dense of one design) hold the same MHELimits.
  */
 template<MheShape S>
 inline constexpr MheShape mhe_limits_shape = MheShape{.nd = S.nd, .nxc = S.nxc};

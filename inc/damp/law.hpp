@@ -66,7 +66,7 @@ namespace damp {
  *
  * `::Tunable` refuses a gain that needs a term or a nonzero the design does not have: the setter
  * returns false and nothing changes. A limit the design left out reads back unbounded, and setting it
- * does not compile (on an MPC and an MHE, `set_limits` returns false). `::Dense` takes them all: a
+ * does not compile. `::Dense` takes them all, but for the limits an MPC or an MHE has as rows of its QP: a
  * PI can become a PID, `K` can gain a nonzero, and a limit left out can be set.
  *
  * A zero that comes from the model stays a zero in any redesign on that model. A zero that a weight
@@ -108,15 +108,14 @@ namespace damp {
  * @par What each design deploys as
  * `set_gains(g)` takes the gains or the spec, and `set_gains(res)` a redesign of the same shape.
  * `set_limits(opts...)` takes the options that limit the law, one or more, and keeps the others.
- * `set_limits(lim)` of an MPC and an MHE takes them all, in the struct that `limits()` returns.
  *
  * | Design | Runtime | Retuned on `::Tunable` with |
  * | --- | --- | --- |
  * | `design::state_feedback` | `StateFeedback`, with its gain, its target's maps, and its estimator on the design's nonzeros | `set_gains(K)` for the gain alone, `set_gains(res)`, `set_limits(opts...)` |
- * | `design::mpc` | `MPC`. Its QP data are members on every spelling, with rows on `u` only where the design bounds `u`. Its estimator is on the design's nonzeros | `set_limits(lim)`, which the `Law` has too, and `law.estimator.set_gains(M)` |
+ * | `design::mpc` | `MPC`. Its QP data are members on every spelling, with rows on `u` only where the design bounds `u`. Its estimator is on the design's nonzeros | `set_limits(opts...)`, which the `Law` has too, and `law.estimator.set_gains(M)` |
  * | `design::explicit_mpc` | `MPC` with its `PiecewiseAffineLaw` in place of the QP solver. The `Law` holds the table as a constant of the type, sized on the design's own regions, facets, and hyperplanes, and its estimator on the design's nonzeros; `::Tunable` holds both as members, and `::Dense` the table with its room | `law.estimator.set_gains(M)`: the limits are the regions', fixed |
  * | `design::observer`, `design::kalman` | `FixedGainObserver`. With a `KalmanNoise`, `Law<kRes, T>::Recursive` is the `KalmanFilter` of the same model and noise, and does not compile for a gain placed or given | `set_gains(M)`, `set_gains(res)` |
- * | `design::mhe` | `MHE`. Its QP data are members, with rows on d̂ only where the design bounds it. Its `::Tunable` is its `Law` | `set_limits(lim)` |
+ * | `design::mhe` | `MHE`. Its QP data are members, with rows on d̂ only where the design bounds it. Its `::Tunable` is its `Law` | `set_limits(opts...)` |
  * | `design::eso` | `ESO` | `set_gains(res)` |
  * | `design::state_feedforward`, `design::output_inverse` | `StateFeedforward`, `OutputInverse` | `set_gains(res)` |
  * | `design::pid` | `PIDController`, in the narrowest mode its gains need. `Kp`, `Tf`, and `tracking_time` at 0, and `b` and `c` at 0 or 1, are no member and no code. `::Dense` is the full PID | `set_gains(g)`, `set_limits(opts...)` |
@@ -195,7 +194,7 @@ struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::law_runtime<Res, 
  *
  * Its QP data are members that set_limits rewrites, so its ::Tunable is this Law. Its one structure
  * is its limits: a `constexpr` design that leaves out the limit on u (an MPC's ActuatorLimits) or on
- * d̂ (an MHE's DisturbanceLimits) gives a Law without its rows, whose set_limits refuses to add it
+ * d̂ (an MHE's DisturbanceLimits) gives a Law without its rows, whose set_limits does not compile with it
  * and which is then not its ::Dense.
  */
 template<const auto& Res, typename T>

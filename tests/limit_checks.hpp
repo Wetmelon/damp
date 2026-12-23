@@ -27,6 +27,12 @@ constexpr auto limit_of(const L& law) {
         return law.actuator_rate_limits();
     } else if constexpr (damp::is_same_v<K, kind::IntegralLimits>) {
         return law.integral_limits();
+    } else if constexpr (damp::is_same_v<K, kind::OutputLimits>) {
+        return law.output_limits();
+    } else if constexpr (damp::is_same_v<K, kind::StateLimits>) {
+        return law.state_limits();
+    } else if constexpr (damp::is_same_v<K, kind::CoupledLimits>) {
+        return law.coupled_limits();
     } else if constexpr (damp::is_same_v<K, kind::DisturbanceLimits>) {
         return law.disturbance_limits();
     } else if constexpr (damp::is_same_v<K, kind::DemandLimit>) {

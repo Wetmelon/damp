@@ -132,11 +132,11 @@ TEST_SUITE("Operating point: MHE") {
             MHE about{kMhe};
             MHE hand{kMheHand};
             check_mhe<double>(about, hand);
-            CHECK(about.limits().state.lower(0) == 0.3);
-            auto lim = about.limits();
-            auto lim_hand = hand.limits();
-            lim.state.lower(0) = 0.35;
-            lim_hand.state.lower(0) = 0.35 - 0.5;
+            CHECK(about.state_limits().lower[0] == 0.3);
+            auto lim = about.state_limits();
+            auto lim_hand = hand.state_limits();
+            lim.lower[0] = 0.35;
+            lim_hand.lower[0] = 0.35 - 0.5;
             REQUIRE(about.set_limits(lim));
             REQUIRE(hand.set_limits(lim_hand));
             check_mhe<double>(about, hand);

@@ -64,8 +64,8 @@ namespace damp::design {
  *
  * How a design applies the limits is on that design's page: an LQ law or a PID clamps its command,
  * and an MPC's QP constrains it. At run time, `set_limits()` of a law takes this option and
- * `actuator_limits()` returns it; an MPC takes it in a struct (`MPCLimits::actuator`). Use
- * `back_calculate()` to report a stage that clamps after the law.
+ * `actuator_limits()` returns it. Use `back_calculate()` to report a stage that clamps after the
+ * law.
  * Every design refuses an end that is NaN or ±Inf, or a lower end above its upper one, with
  * `DesignStatus::invalid_parameter`. `design::relay_test` also refuses limits that clip a relay
  * level.
@@ -132,7 +132,7 @@ ActuatorLimits(L, U = {}) -> ActuatorLimits<1, detail::end_scalar_t<detail::fiel
  * `NC * NU` rows on Δu, and an LQ law the clamp and the record of `u_prev`. Without it, an MPC
  * shapes its moves with `MPCCost::Rdu` alone. A limit given but left unbounded keeps the rows and
  * the clamp, so that `set_limits()` can change it at run time, in the same units per second: it takes
- * this option, and `actuator_rate_limits()` returns it (an MPC's is `MPCLimits::actuator_rate`).
+ * this option, and `actuator_rate_limits()` returns it.
  *
  * A SISO law's `::Dense` runtime always holds a move limit, unbounded without one. It costs two
  * comparisons a tick, and RAM for the box and `u_prev`. The `Law` of a `constexpr` design holds one only when
@@ -232,9 +232,8 @@ IntegralLimits(L, U = {}) -> IntegralLimits<1, detail::end_scalar_t<detail::fiel
  * dense runtime, `Law<kRes, T>::Dense`, always holds a box, unbounded at first, that `set_limits()`
  * can change. On a filter (`design::kalman`, `design::observer`) both its runtimes clamp:
  * `FixedGainObserver` and the recursive `KalmanFilter`, whose covariance the clamp leaves as it is.
- * `set_limits()` of an LQ law, a filter, a DOB, and an InnovationDOB takes this option, and
- * `disturbance_limits()` returns it. An MPC and an MHE take it in a struct
- * (`MPCLimits::disturbance`, `MHELimits::disturbance`).
+ * `set_limits()` of a law, a filter, an MHE, a DOB, and an InnovationDOB takes this option, and
+ * `disturbance_limits()` returns it.
  *
  * An LQ, MPC, MHE, or filter design without a disturbance model does not compile with this option, and
  * neither does a design with a count other than its disturbance states (1 on a DOB or an InnovationDOB). Every design
