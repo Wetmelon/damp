@@ -240,7 +240,7 @@ struct [[nodiscard]] SerialArmPoseResult {
 
     /** @brief Converts the design to another scalar type. */
     template<typename U>
-    [[nodiscard]] constexpr SerialArmPoseResult<N, U, kParts> as() const {
+    constexpr SerialArmPoseResult<N, U, kParts> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -563,7 +563,7 @@ public:
         }
     }
     /** @brief Returns what the last predict or update did: taken, or refused (a reading that is not finite or has no noise, or a filter that is not valid()). */
-    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+    constexpr UpdateStatus last_status() const { return last_status_; }
 
     /** @brief Returns the arm. */
     [[nodiscard]] constexpr const SerialArm<N, T>& arm() const { return arm_; }
@@ -883,7 +883,7 @@ private:
     }
 
     /** @brief Component @p axis of ∂p_f/∂q (update_position), from the world frames @p fw. */
-    [[nodiscard]] constexpr Matrix<1, N, T> position_row(const Frames& fw, size_t frame, size_t axis) const {
+    constexpr Matrix<1, N, T> position_row(const Frames& fw, size_t frame, size_t axis) const {
         Matrix<1, N, T> H{};
         const Vec3<T>   pf = fw[frame].translation;
         size_t          pinned = 0; // the joints below the attitude's frame turn the base

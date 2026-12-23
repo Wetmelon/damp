@@ -1442,7 +1442,7 @@ private:
      * @brief The state the estimator starts from and reset() returns to: the design's InitialEstimate, absolute,
      *        which set_operating_point leaves where it is; else 0, or the point about one, wherever it is now.
      */
-    [[nodiscard]] constexpr ColVec<NXK, T> start_estimate() const {
+    constexpr ColVec<NXK, T> start_estimate() const {
         if constexpr (kPoint) {
             return art.start_absolute ? art.initial_estimate : point_.x;
         } else {
@@ -1458,7 +1458,7 @@ private:
      * that is not finite. Before the first sample it is the seed's: P₀, taken over the same period, or P∞, which
      * is a prediction's already.
      */
-    [[nodiscard]] constexpr Matrix<NXW, NXW, T> estimate_factor() const {
+    constexpr Matrix<NXW, NXW, T> estimate_factor() const {
         Matrix<NXW, NXW, T> S = S_;
         ColVec<NXW, T>      none{}; // the covariance alone: no estimate moves
         for (size_t k = empty_; k <= NH; ++k) {

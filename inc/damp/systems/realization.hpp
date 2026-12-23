@@ -262,7 +262,7 @@ template<size_t N, typename T>
  *        [σ ω; −ω σ] by scaling column k+1 of @p X by ω/b
  */
 template<size_t N, typename T>
-[[nodiscard]] constexpr Matrix<N, N, T> modal_blocks(const Matrix<N, N, T>& S, const SchurBlocks<N>& blocks, Matrix<N, N, T>& X) {
+constexpr Matrix<N, N, T> modal_blocks(const Matrix<N, N, T>& S, const SchurBlocks<N>& blocks, Matrix<N, N, T>& X) {
     Matrix<N, N, T> Am{};
     for (size_t k = 0; k < blocks.count; ++k) {
         const size_t i = blocks.start[k];

@@ -722,7 +722,7 @@ template<typename T>
  * @return ok; filter_status's; or bad_filter for a filter that no dead time stands for
  */
 template<typename T, typename Filter>
-[[nodiscard]] constexpr DesignStatus read_through(FOPDT<T>& m, const Filter& filter, T Ts) {
+constexpr DesignStatus read_through(FOPDT<T>& m, const Filter& filter, T Ts) {
     if constexpr (!damp::is_same_v<Filter, NoFilter>) {
         const auto model = reading_filter(filter.filter);
         if (const DesignStatus st = filter_status(model, Ts); st != DesignStatus::ok) {

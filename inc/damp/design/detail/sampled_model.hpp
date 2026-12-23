@@ -236,7 +236,7 @@ template<typename... Opts>
  *         finite; invalid_sample_time for a discrete one at another period; else ok
  */
 template<typename Sys, typename T>
-[[nodiscard]] constexpr DesignStatus filter_status(const ReadingFilter<Sys>& model, T Ts) {
+constexpr DesignStatus filter_status(const ReadingFilter<Sys>& model, T Ts) {
     if (model.status != DesignStatus::ok) {
         return model.status;
     }

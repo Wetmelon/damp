@@ -740,7 +740,7 @@ struct MPCCoupling {
     ColVec<NCL, T>     scale{};    ///< Each row's scale factor in the QP
 
     /** @brief The rows at the input @p u and the output @p y, at rest: what a limit about an operating point is less. */
-    [[nodiscard]] constexpr ColVec<NCL, T> at(const ColVec<NU, T>& u, const ColVec<NY, T>& y) const { return ColVec<NCL, T>((Eu * u) + (Ey * y)); }
+    constexpr ColVec<NCL, T> at(const ColVec<NU, T>& u, const ColVec<NY, T>& y) const { return ColVec<NCL, T>((Eu * u) + (Ey * y)); }
 
     /** @brief The rows in another scalar. */
     template<typename U>

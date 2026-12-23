@@ -87,7 +87,7 @@ struct [[nodiscard]] SplineResult {
 
     /** @brief Converts the spline to another scalar type. */
     template<typename U>
-    [[nodiscard]] constexpr SplineResult<NPts, Order, damp::remove_const_t<U>> as() const {
+    constexpr SplineResult<NPts, Order, damp::remove_const_t<U>> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -96,7 +96,7 @@ namespace detail {
 
 /** @brief A refused spline that holds its first waypoint @p p0. */
 template<size_t NPts, size_t Order, typename T>
-[[nodiscard]] constexpr SplineResult<NPts, Order, T> failed_spline(T p0, DesignStatus status) {
+constexpr SplineResult<NPts, Order, T> failed_spline(T p0, DesignStatus status) {
     SplineResult<NPts, Order, T> sp{};
     sp.coeffs[0][0] = p0;
     sp.end_position = p0;
@@ -199,7 +199,7 @@ struct SplineSystem {
     }
 
     /** @brief The spline through @p points at @p knots, its derivatives 1 … (Order − 1)/2 at the ends @p first and @p last where they are clamped. */
-    [[nodiscard]] constexpr SplineResult<NPts, Order, T> solve(
+    constexpr SplineResult<NPts, Order, T> solve(
         const damp::array<T, NPts>& knots, const damp::array<T, NPts>& points, const Ends& first, const Ends& last
     ) {
         damp::array<T, kSegments> h{};
@@ -312,7 +312,7 @@ struct SplineSystem {
  * @see "Trajectory Planning for Automatic Machines and Robots" (Biagiotti & Melchiorri, 2008), §4.4
  */
 template<size_t Order, size_t NPts, typename T = double>
-[[nodiscard]] constexpr SplineResult<NPts, Order, T> spline(
+constexpr SplineResult<NPts, Order, T> spline(
     const damp::array<T, NPts>& times,
     const damp::array<T, NPts>& points,
     const MoveEnd<T>& start, const MoveEnd<T>& end
@@ -357,7 +357,7 @@ template<size_t Order, size_t NPts, typename T = double>
  * @see "Trajectory Planning for Automatic Machines and Robots" (Biagiotti & Melchiorri, 2008), §4.4
  */
 template<size_t Order, size_t NPts, typename T = double>
-[[nodiscard]] constexpr SplineResult<NPts, Order, T> periodic_spline(
+constexpr SplineResult<NPts, Order, T> periodic_spline(
     const damp::array<T, NPts>& times, const damp::array<T, NPts>& points, T tol = default_tol<T>()
 ) {
     static_assert(Order == 3 || Order == 5, "periodic_spline Order is 3 (cubic) or 5 (quintic)");

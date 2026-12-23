@@ -392,7 +392,7 @@ template<const auto& Res>
  * In the design's own scalar nothing is converted, and nothing is computed.
  */
 template<const auto& Res, typename T>
-[[nodiscard]] consteval design::DesignStatus converted_status() {
+consteval design::DesignStatus converted_status() {
     if constexpr (damp::is_same_v<damp::remove_cvref_t<decltype(damp::as<T>(Res))>, damp::remove_cvref_t<decltype(Res)>>) {
         return Res.status;
     } else {

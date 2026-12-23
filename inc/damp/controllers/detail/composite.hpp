@@ -393,7 +393,7 @@ public:
     }
 
     /** @brief What the output part's filter did with the last reading, on a law that runs on one. */
-    [[nodiscard]] constexpr UpdateStatus last_status() const
+    constexpr UpdateStatus last_status() const
         requires(kOutput && ReportsUpdateStatus<OutputPart>)
     {
         return part<Output>().last_status();
@@ -532,7 +532,7 @@ public:
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
     /** @brief What the law's filter did with the last reading, on a law that runs on one. */
-    [[nodiscard]] constexpr UpdateStatus last_status() const
+    constexpr UpdateStatus last_status() const
         requires ReportsUpdateStatus<Inner>
     {
         return law().last_status();

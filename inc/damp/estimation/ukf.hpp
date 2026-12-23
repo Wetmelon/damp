@@ -270,7 +270,7 @@ private:
         const H& h; ///< The reading's function
 
         template<size_t N>
-        [[nodiscard]] constexpr ColVec<N, T> operator()(const ColVec<N, T>& a, const ColVec<N, T>& b) const {
+        constexpr ColVec<N, T> operator()(const ColVec<N, T>& a, const ColVec<N, T>& b) const {
             return h.residual(a, b);
         }
     };

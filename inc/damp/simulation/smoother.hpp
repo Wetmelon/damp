@@ -76,7 +76,7 @@ concept unscented_filter = requires(const F& f) { f.params(); };
 
 /** @brief The lower-triangular factor of W Wᵀ + E Eᵀ, W read in full. */
 template<size_t N, size_t M, typename T>
-[[nodiscard]] Matrix<N, N, T> factor_of(Matrix<N, N, T> W, Matrix<N, M, T> E) {
+Matrix<N, N, T> factor_of(Matrix<N, N, T> W, Matrix<N, M, T> E) {
     detail::triangularize<detail::FactorShape::dense>(W, E);
     return W;
 }
@@ -133,7 +133,7 @@ void fold_null_columns(Matrix<N, N, T>& L, Matrix<R, N, T>& D) {
 
 /** @brief X with X L = D for a lower-triangular L of fold_null_columns(); a column whose pivot is not usable_pivot() is 0, the direction L does not span. */
 template<size_t R, size_t N, typename T>
-[[nodiscard]] Matrix<R, N, T> divide_by_lower(const Matrix<R, N, T>& D, const Matrix<N, N, T>& L) {
+Matrix<R, N, T> divide_by_lower(const Matrix<R, N, T>& D, const Matrix<N, N, T>& L) {
     Matrix<R, N, T> X{};
     for (size_t jj = N; jj-- > 0;) {
         if (!usable_pivot(L, jj)) {
@@ -152,7 +152,7 @@ template<size_t R, size_t N, typename T>
 
 /** @brief X with X Lᵀ = B for a lower-triangular L, guarded as divide_by_lower(). */
 template<size_t R, size_t N, typename T>
-[[nodiscard]] Matrix<R, N, T> divide_by_upper(const Matrix<R, N, T>& B, const Matrix<N, N, T>& L) {
+Matrix<R, N, T> divide_by_upper(const Matrix<R, N, T>& B, const Matrix<N, N, T>& L) {
     Matrix<R, N, T> X{};
     for (size_t j = 0; j < N; ++j) {
         if (!usable_pivot(L, j)) {
@@ -171,7 +171,7 @@ template<size_t R, size_t N, typename T>
 
 /** @brief One step of @p filter's model from @p x with the input @p u: f(x, u) on a discrete model, else the filter's RK4 step. */
 template<typename Filter, size_t NX, size_t NU, typename T>
-[[nodiscard]] ColVec<NX, T> model_step(const Filter& filter, const ColVec<NX, T>& x, const ColVec<NU, T>& u) {
+ColVec<NX, T> model_step(const Filter& filter, const ColVec<NX, T>& x, const ColVec<NU, T>& u) {
     if constexpr (Filter::discrete) {
         return ColVec<NX, T>(filter.model()(x, u));
     } else {
@@ -339,7 +339,7 @@ template<typename Filter, size_t NU, typename T, typename Readings, size_t NX>
 
 /** @brief The backward pass: the smoothed estimates and covariances from the forward pass's @p steps, at the period @p Ts. */
 template<size_t NX, typename T>
-[[nodiscard]] SmoothingResult<NX, T> smooth_backward(const std::vector<SmoothingStep<NX, T>>& steps, T Ts) {
+SmoothingResult<NX, T> smooth_backward(const std::vector<SmoothingStep<NX, T>>& steps, T Ts) {
     const size_t           N = steps.size();
     SmoothingResult<NX, T> out{};
     out.t.resize(N);

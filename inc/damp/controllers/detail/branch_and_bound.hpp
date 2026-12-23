@@ -297,7 +297,7 @@ public:
     }
 
     /** @brief The tick's solve, inside @p b, in at most @p max_nodes relaxations, in the room @p work. H is the one prepare() took: a design's, which factors. */
-    [[nodiscard]] constexpr ActiveSetResult<NV, NV, T> solve(
+    constexpr ActiveSetResult<NV, NV, T> solve(
         IntegerSearch<NV, NI, NB, T>& work, const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const TwoSidedRows<NV, NI, T>& rows, const Bounds<NI, T>& b, size_t max_nodes
     ) const {
         constexpr T tol = damp::sqrt(eps<T>());

@@ -65,7 +65,7 @@ namespace damp::design {
  * - `invalid_parameter`: a link or a stroke that is not positive, or a value that is not finite.
  */
 template<typename T>
-[[nodiscard]] constexpr SerialArmResult<4, T> scara_arm(const kinematics::ScaraGeometry<T>& g) {
+constexpr SerialArmResult<4, T> scara_arm(const kinematics::ScaraGeometry<T>& g) {
     if (!damp::finite_positive(g.link1) || !damp::finite_positive(g.link2) || !damp::finite_positive(g.z_stroke)) {
         return detail::refused<SerialArmResult<4, T>>(DesignStatus::invalid_parameter);
     }

@@ -1348,7 +1348,7 @@ private:
     }
 
     /** @brief The estimate the observer starts from and reset() returns to, as stored less the anchor: the design's x̂₀ less the point, else 0. */
-    [[nodiscard]] constexpr ColVec<NX, T> start_estimate() const {
+    constexpr ColVec<NX, T> start_estimate() const {
         if constexpr (kStartHeld) {
             return x0_;
         } else {

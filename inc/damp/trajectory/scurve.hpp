@@ -105,7 +105,7 @@ struct [[nodiscard]] ScurveResult {
 
     /** @brief Converts the profile to another scalar type, to plan in double and run in float. */
     template<typename U>
-    [[nodiscard]] constexpr ScurveResult<damp::remove_const_t<U>> as() const {
+    constexpr ScurveResult<damp::remove_const_t<U>> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -199,7 +199,7 @@ scurve_problem(const MoveEnd<T>& start, const MoveEnd<T>& end, const trajectory:
 
 /** @brief A move between two states that is not planned yet. */
 template<typename T>
-[[nodiscard]] constexpr ScurveResult<T> unplanned_scurve(const MoveEnd<T>& start, const MoveEnd<T>& end) {
+constexpr ScurveResult<T> unplanned_scurve(const MoveEnd<T>& start, const MoveEnd<T>& end) {
     ScurveResult<T> prof{};
     prof.start_position = start.position;
     prof.start_velocity = start.velocity;
@@ -282,7 +282,7 @@ template<typename T>
  * @see "Trajectory Planning for Automatic Machines and Robots" (Biagiotti & Melchiorri, 2008), §3.4
  */
 template<typename T = double>
-[[nodiscard]] constexpr ScurveResult<T> scurve(
+constexpr ScurveResult<T> scurve(
     const MoveEnd<T>&                      start,
     const MoveEnd<T>&                      end,
     const trajectory::TrajectoryLimits<T>& limits
@@ -320,7 +320,7 @@ template<typename T = double>
  */
 template<size_t NAxes, typename T>
     requires(NAxes > 0)
-[[nodiscard]] constexpr MoveGroupResult<NAxes, ScurveResult<T>> scurve(
+constexpr MoveGroupResult<NAxes, ScurveResult<T>> scurve(
     const damp::array<MoveEnd<T>, NAxes>&                      starts,
     const damp::array<MoveEnd<T>, NAxes>&                      targets,
     const damp::array<trajectory::TrajectoryLimits<T>, NAxes>& limits
@@ -415,7 +415,7 @@ struct [[nodiscard]] SnapLimitedResult {
 
     /** @brief Converts the profile to another scalar type, to plan in double and run in float. */
     template<typename U>
-    [[nodiscard]] constexpr SnapLimitedResult<damp::remove_const_t<U>> as() const {
+    constexpr SnapLimitedResult<damp::remove_const_t<U>> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -465,7 +465,7 @@ template<typename T>
  * @see "FIR filters for online trajectory planning with time- and frequency-domain specifications" (Biagiotti & Melchiorri, 2012), the average of an S-curve as a snap-limited move
  */
 template<typename T>
-[[nodiscard]] constexpr SnapLimitedResult<T> snap_limited(const MoveEnd<T>& start, const MoveEnd<T>& end, const trajectory::TrajectoryLimits<T>& limits, T max_snap) {
+constexpr SnapLimitedResult<T> snap_limited(const MoveEnd<T>& start, const MoveEnd<T>& end, const trajectory::TrajectoryLimits<T>& limits, T max_snap) {
     SnapLimitedResult<T> prof{};
     prof.start_position = start.position;
     prof.start_velocity = start.velocity;

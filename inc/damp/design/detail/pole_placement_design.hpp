@@ -901,7 +901,7 @@ template<size_t NX, size_t NU, typename T>
 
 /** @brief K̃ = S⁻¹·K·D, the gain @p K on the plant in @p units: gain_in_plant_units back. */
 template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr Matrix<NU, NX, T> gain_in_units(const Matrix<NU, NX, T>& K, const PlacementUnits<NX, NU>& units) {
+constexpr Matrix<NU, NX, T> gain_in_units(const Matrix<NU, NX, T>& K, const PlacementUnits<NX, NU>& units) {
     Matrix<NU, NX, T> scaled{};
     for (size_t r = 0; r < NU; ++r) {
         for (size_t c = 0; c < NX; ++c) {

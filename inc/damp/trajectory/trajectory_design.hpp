@@ -745,7 +745,7 @@ template<MoveProfile kProfile, EntryKind kLimits, size_t N, typename T>
 
 /** @brief The moves of @p axes as one, which holds each axis at its start, `refused(i, status)`, where one of them failed. */
 template<size_t N, typename Profile>
-[[nodiscard]] constexpr MoveGroupResult<N, Profile> joined(const damp::array<Profile, N>& axes, const auto& refused) {
+constexpr MoveGroupResult<N, Profile> joined(const damp::array<Profile, N>& axes, const auto& refused) {
     MoveGroupResult<N, Profile> group{.axes = axes, .duration = axes[0].duration};
     DesignStatus                status = DesignStatus::ok;
     for (const Profile& axis : axes) {

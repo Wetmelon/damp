@@ -618,7 +618,7 @@ template<typename T, typename At>
  * fields are the worst over the channels. Its stability is the caller's.
  */
 template<size_t N, typename T, typename Loop>
-[[nodiscard]] constexpr LoopMarginsResult<N, T> margins_over(const Loop& loop, T w_hi) {
+constexpr LoopMarginsResult<N, T> margins_over(const Loop& loop, T w_hi) {
     using Cplx = damp::complex<T>;
     constexpr T                    kMax = damp::numeric_limits<T>::max();
     damp::array<ChannelScan<T>, N> scans{};
@@ -899,7 +899,7 @@ enum class LoopPlant : uint8_t {
  * with a feedthrough, which forms an algebraic loop.
  */
 template<LoopPlant Plant = LoopPlant::any, typename R, size_t NX, size_t NU, size_t NY, size_t NC, size_t NB, typename T, typename Own>
-[[nodiscard]] constexpr LoopMarginsResult<NU, T>
+constexpr LoopMarginsResult<NU, T>
 margins_of_loop(const StateSpace<NX, NU, NY, T>& sys, const R& res, const LoopLaw<StateSpace<NC, NB, NU, T>, Own>& loop_block, size_t whole = 0) {
     using Out = LoopMarginsResult<NU, T>;
     using Cplx = damp::complex<T>;
@@ -983,7 +983,7 @@ margins_of_loop(const StateSpace<NX, NU, NY, T>& sys, const R& res, const LoopLa
  * and with margins_of_loop's statuses.
  */
 template<typename R, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr LoopMarginsResult<NU, T> margins_on_plant(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const R& res, const Opts&... opts) {
+constexpr LoopMarginsResult<NU, T> margins_on_plant(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const R& res, const Opts&... opts) {
     using Out = LoopMarginsResult<NU, T>;
     if (!res.success) {
         return refused<Out>(res.status);
@@ -1101,7 +1101,7 @@ template<typename T>
  * kDeadPeriods periods, and with margins_of_loop's statuses.
  */
 template<typename R, typename T, typename Filter = NoFilter>
-[[nodiscard]] constexpr LoopMarginsResult<1, T> margins_on_fopdt(const FOPDT<T>& model, T dead, const R& res, const Filter& filter = {}) {
+constexpr LoopMarginsResult<1, T> margins_on_fopdt(const FOPDT<T>& model, T dead, const R& res, const Filter& filter = {}) {
     using Out = LoopMarginsResult<1, T>;
     if (!res.success) {
         return refused<Out>(res.status);
@@ -1335,7 +1335,7 @@ template<PlantModel P, typename R, typename... Opts>
  *      time delay, a fraction of a period among its states
  */
 template<typename T, typename R, typename... Opts>
-[[nodiscard]] constexpr LoopMarginsResult<1, T> loop_margins(const FOPDT<T>& model, const R& res, const Opts&... opts) {
+constexpr LoopMarginsResult<1, T> loop_margins(const FOPDT<T>& model, const R& res, const Opts&... opts) {
     if constexpr (!detail::check_fopdt_margins<T, R, Opts...>()) {
         static_cast<void>(model);
         static_cast<void>(res);

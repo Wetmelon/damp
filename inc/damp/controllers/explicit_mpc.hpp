@@ -136,7 +136,7 @@ struct PiecewiseAffineLaw {
     }
 
     /** @brief The law at @p theta: the map of the region it lies in, or of the nearest one. */
-    [[nodiscard]] constexpr PiecewiseAffineResult<NL, T> evaluate(const ColVec<NTH, T>& theta) const {
+    constexpr PiecewiseAffineResult<NL, T> evaluate(const ColVec<NTH, T>& theta) const {
         PiecewiseAffineResult<NL, T> out{};
         if (regions == 0 || !mat::all_of(theta, [](T v) { return damp::isfinite(v); })) {
             out.status = (regions == 0) ? QPStatus::Refused : QPStatus::NonFinite;

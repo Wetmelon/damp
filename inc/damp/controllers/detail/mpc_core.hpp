@@ -951,7 +951,7 @@ public:
      * @brief What the filter did with the last reading: ok, or refused where it was not finite. The law
      *        then plans from the filter's prediction
      */
-    [[nodiscard]] constexpr UpdateStatus last_status() const
+    constexpr UpdateStatus last_status() const
         requires estimated
     {
         return estimator.last_status();
@@ -1403,7 +1403,7 @@ private:
     }
 
     /** @brief @p u, an input or a move, with the nearest integers on the integer inputs. */
-    [[nodiscard]] constexpr ColVec<NU, T> rounded(ColVec<NU, T> u) const
+    constexpr ColVec<NU, T> rounded(ColVec<NU, T> u) const
         requires(kInteger)
     {
         for (const size_t j : art.integer_inputs) {
@@ -1568,7 +1568,7 @@ private:
      *      1965), Soviet Mathematics Doklady 6
      */
     template<size_t NPM>
-    [[nodiscard]] constexpr ColVec<NU, T> onto_coupled_limits(const Bounds<NI1, T>& b, const ColVec<NPM, T>& du_ref) const
+    constexpr ColVec<NU, T> onto_coupled_limits(const Bounds<NI1, T>& b, const ColVec<NPM, T>& du_ref) const
         requires(S.ncl > 0)
     {
         ColVec<NU, T> z{}; // the QP's first move: 0 less the planned one

@@ -130,7 +130,7 @@ template<typename Profile, typename T>
  * @p lay_out writes the phases of one axis's move into its profile, `lay_out(i, profile, move)`, and returns whether they hold.
  */
 template<typename Problem, typename Profile, size_t NAxes>
-[[nodiscard]] constexpr MoveGroupResult<NAxes, Profile> plan_group(const damp::array<Problem, NAxes>& problems, const damp::array<Profile, NAxes>& axes, const auto& lay_out) {
+constexpr MoveGroupResult<NAxes, Profile> plan_group(const damp::array<Problem, NAxes>& problems, const damp::array<Profile, NAxes>& axes, const auto& lay_out) {
     MoveGroupResult<NAxes, Profile> group{.axes = axes};
     group.status = DesignStatus::ok;
     for (size_t i = 0; i < NAxes; ++i) {

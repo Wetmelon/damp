@@ -77,7 +77,7 @@ struct [[nodiscard]] CamProfileResult {
 
     /** @brief Converts to another scalar type. */
     template<typename U>
-    [[nodiscard]] constexpr CamProfileResult<NPts, Order, damp::remove_const_t<U>> as() const {
+    constexpr CamProfileResult<NPts, Order, damp::remove_const_t<U>> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -104,7 +104,7 @@ struct [[nodiscard]] CamProfileResult {
  * A failed spline's status, as it is. The cam then holds the spline's first waypoint.
  */
 template<size_t NPts, size_t Order, typename T>
-[[nodiscard]] constexpr CamProfileResult<NPts, Order, T> cam_profile(const SplineResult<NPts, Order, T>& sp) {
+constexpr CamProfileResult<NPts, Order, T> cam_profile(const SplineResult<NPts, Order, T>& sp) {
     CamProfileResult<NPts, Order, T> cam{};
     cam.spline = sp;
     cam.cycle = sp.duration;

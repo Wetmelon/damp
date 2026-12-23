@@ -220,7 +220,7 @@ template<size_t ND, size_t NXW, size_t NUW, size_t NY, typename T>
  * alone would depend on the units.
  */
 template<size_t NXW, size_t NUW, size_t NY, typename T>
-[[nodiscard]] constexpr ColVec<NXW, T> window_noise_size(const MHEWindow<NXW, NUW, NY, T>& w) {
+constexpr ColVec<NXW, T> window_noise_size(const MHEWindow<NXW, NUW, NY, T>& w) {
     ColVec<NXW, T> size{}; // the standard deviations
     for (size_t i = 0; i < NXW; ++i) {
         size(i) = damp::sqrt(w.process(i, i));
@@ -262,7 +262,7 @@ template<size_t NXW, size_t NUW, size_t NY, typename T>
  *        weight reaches nothing.
  */
 template<size_t NXW, size_t NUW, size_t NY, typename T>
-[[nodiscard]] constexpr ColVec<NY, T> reading_noise_size(const MHEWindow<NXW, NUW, NY, T>& w, const ColVec<NXW, T>& x_size) {
+constexpr ColVec<NY, T> reading_noise_size(const MHEWindow<NXW, NUW, NY, T>& w, const ColVec<NXW, T>& x_size) {
     ColVec<NY, T> size{};
     for (size_t i = 0; i < NY; ++i) {
         T seen{0}; // a standard deviation
@@ -277,7 +277,7 @@ template<size_t NXW, size_t NUW, size_t NY, typename T>
 
 /** @brief D⁻¹·@p M·D′, D = diag(2^@p row) and D′ = diag(2^@p col): exact. */
 template<size_t N, size_t M, typename T>
-[[nodiscard]] constexpr Matrix<N, M, T> in_units(Matrix<N, M, T> m, const damp::array<int, N>& row, const damp::array<int, M>& col) {
+constexpr Matrix<N, M, T> in_units(Matrix<N, M, T> m, const damp::array<int, N>& row, const damp::array<int, M>& col) {
     for (size_t i = 0; i < N; ++i) {
         for (size_t j = 0; j < M; ++j) {
             m(i, j) = mat::detail::scale_by_pow2(m(i, j), col[j] - row[i]);
@@ -490,7 +490,7 @@ inline constexpr bool mhe_horizon = NH >= 1;
  *                         in its C on the input delay states)
  */
 template<MheShape S, size_t NXK, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr MHEResult<S, T> mhe_on_model(
+constexpr MHEResult<S, T> mhe_on_model(
     const StateSpace<NXK, S.nu, S.ny, T, NW, NV>& model,
     const KalmanNoise<NW, NV, T>&                 noise,
     const damp::optional<Matrix<NXK, S.nm, T>>&   Bm,

@@ -87,7 +87,7 @@ struct [[nodiscard]] FiveBarResult {
 
     /** @brief Converts to another scalar type. */
     template<typename U>
-    [[nodiscard]] constexpr FiveBarResult<U> as() const {
+    constexpr FiveBarResult<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -179,7 +179,7 @@ public:
      * @return The end-effector. `out_of_reach`: the linkage does not close. `invalid`: not
      *         valid(), or an angle is not finite.
      */
-    [[nodiscard]] constexpr Solution<Vec2<T>, T> forward(const damp::array<T, 2>& angles, Assembly assembly = Assembly::up) const {
+    constexpr Solution<Vec2<T>, T> forward(const damp::array<T, 2>& angles, Assembly assembly = Assembly::up) const {
         return linkage(angles, assembly).tool;
     }
 
@@ -192,7 +192,7 @@ public:
      * result is then ill-conditioned, or zero where |det A| is rounding, and
      * @ref near_singular reports it. Zero where the linkage does not close, too.
      */
-    [[nodiscard]] constexpr Matrix<2, 2, T> jacobian(const damp::array<T, 2>& angles, Assembly assembly = Assembly::up) const {
+    constexpr Matrix<2, 2, T> jacobian(const damp::array<T, 2>& angles, Assembly assembly = Assembly::up) const {
         Matrix<2, 2, T> J{};
         const Linkage   at = linkage(angles, assembly);
         const T         det = at.det();
@@ -275,7 +275,7 @@ private:
     }
 
     /** @brief The point at @p ra from @p a and @p rb from @p b, on the left of the line from a to b or on its right; out_of_reach where there is none. */
-    [[nodiscard]] static constexpr Solution<Vec2<T>, T> circles_meet(const Vec2<T>& a, T ra, const Vec2<T>& b, T rb, bool on_left) {
+    static constexpr Solution<Vec2<T>, T> circles_meet(const Vec2<T>& a, T ra, const Vec2<T>& b, T rb, bool on_left) {
         const T dx = b[0] - a[0];
         const T dy = b[1] - a[1];
         const T dist2 = (dx * dx) + (dy * dy);
@@ -313,7 +313,7 @@ namespace damp::design {
  *   motors so far apart that no point is in reach of both arms.
  */
 template<typename T>
-[[nodiscard]] constexpr FiveBarResult<T> five_bar(const kinematics::FiveBarGeometry<T>& geometry) {
+constexpr FiveBarResult<T> five_bar(const kinematics::FiveBarGeometry<T>& geometry) {
     FiveBarResult<T> result{};
     result.geometry = geometry;
     const bool closes = geometry.valid() && geometry.base_separation < T{2} * (geometry.proximal + geometry.distal);

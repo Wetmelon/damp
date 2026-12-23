@@ -560,7 +560,7 @@ template<size_t NP, size_t NX, size_t NU, typename T>
  *        D = diag(2^@p e), so no state in small units hides behind a large one
  */
 template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr Matrix<NX + NU, NX + NU, T> rest_system(
+constexpr Matrix<NX + NU, NX + NU, T> rest_system(
     const Matrix<NX, NX, T>&    A,
     const Matrix<NX, NU, T>&    B,
     const Matrix<NU, NX, T>&    Cz,
@@ -780,7 +780,7 @@ template<size_t NX, size_t NU, typename T>
  * whose terms are of h·A's size. A_z less its unstable part would cancel a large zero's digits.
  */
 template<size_t NX, typename T>
-[[nodiscard]] constexpr Matrix<NX, NX, T> stable_dynamics(const Matrix<NX, NX, T>& Az, const DiskSchur<NX, T>& sch, const Matrix<NX, NX, T>& P) {
+constexpr Matrix<NX, NX, T> stable_dynamics(const Matrix<NX, NX, T>& Az, const DiskSchur<NX, T>& sch, const Matrix<NX, NX, T>& P) {
     if (sch.stable == NX) {
         return Az;
     }

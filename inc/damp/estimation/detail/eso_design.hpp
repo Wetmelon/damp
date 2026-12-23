@@ -188,7 +188,7 @@ template<size_t NN, size_t ND, typename T>
  *         plant whose relative degree is not its order, so that no b₀ is the plant's; else ok
  */
 template<typename P, typename Spec>
-[[nodiscard]] constexpr DesignStatus chain_spec(const P& plant, chain_plant_scalar_t<P> Ts, Spec& g) {
+constexpr DesignStatus chain_spec(const P& plant, chain_plant_scalar_t<P> Ts, Spec& g) {
     using T = chain_plant_scalar_t<P>;
     const auto sys = chain_realization(plant);
     if (!sys) {

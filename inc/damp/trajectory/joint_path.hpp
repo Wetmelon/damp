@@ -53,7 +53,7 @@ struct LinearPath {
 
     // The end is a member, as start + direction·length misses it by rounding (#618).
     /** @brief Returns the point at arc length s, which from the length on is the end, bit for bit. */
-    [[nodiscard]] constexpr ColVec<N, T> operator()(T s) const { return (s >= length_) ? end_ : ColVec<N, T>(start_ + (dir_ * s)); }
+    constexpr ColVec<N, T> operator()(T s) const { return (s >= length_) ? end_ : ColVec<N, T>(start_ + (dir_ * s)); }
     /** @brief Returns the length of the segment. */
     [[nodiscard]] constexpr T length() const { return length_; }
 

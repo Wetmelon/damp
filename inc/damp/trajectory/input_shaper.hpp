@@ -333,7 +333,7 @@ struct [[nodiscard]] InputShaperResult {
 
     /** @brief Converts the design to another scalar type. */
     template<typename U>
-    [[nodiscard]] constexpr InputShaperResult<damp::remove_const_t<U>> as() const {
+    constexpr InputShaperResult<damp::remove_const_t<U>> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -384,7 +384,7 @@ struct [[nodiscard]] InputShaperResult {
  * @see "Minimizing Structural Vibrations with Input Shaping" (Convolve, Inc., 1995), NASA CR-189439, the conditions of an EI with any number of humps, https://ntrs.nasa.gov/citations/19950024365
  */
 template<typename T = double, detail::ShaperSpec Shaper>
-[[nodiscard]] constexpr InputShaperResult<T> input_shaper(const FlexibleMode<T>& mode, T Ts, const Shaper& shaper) {
+constexpr InputShaperResult<T> input_shaper(const FlexibleMode<T>& mode, T Ts, const Shaper& shaper) {
     static_assert(Shaper::impulses <= InputShaperResult<T>::kMaxImpulses);
     InputShaperResult<T> result{};
     const T              damping = mode.damping_ratio;
