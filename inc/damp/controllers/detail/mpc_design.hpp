@@ -1660,6 +1660,31 @@ constexpr void mpc_preview_maps(
     }
 }
 
+/**
+ * @brief Puts the DARE terminal cost about the last reference a Preview gives, not the first: its term on
+ *        the last step's reference, into F_r
+ *
+ * The cost-to-go is on z_N from the steady state it goes to, and after the horizon that is the one of the
+ * last y_ref given, held from there on. The QP is posed about the steady state of y_ref[0], so the move
+ * between the two, [N_x; N_u]·(y_ref[NP − 1] − y_ref[0]) = @p steady_y per unit of it, enters the gradient as
+ * −2·Γ_zᵀ·P·[N_x; N_u]. The last step's columns of F_r take it, which the tick multiplies by that move
+ * already: nothing where y_ref is held. P is zero with a TerminalCost, whose weight on the last output is
+ * about its own reference.
+ */
+template<MpcShape S, typename T, size_t NX, size_t NXA, size_t NMOVES>
+constexpr void mpc_terminal_reference(MPCArtifacts<S, T>& art, const MpcTerminalMap<NX, S.nu, NXA, NMOVES, T>& map, const Matrix<NX + S.nu, S.ny, T>& steady_y) {
+    Matrix<NX + S.nu, S.ny, T> target_z = steady_y; // per unit of the scaled reference, its input scaled as the terminal cost reads it
+    for (size_t c = 0; c < S.ny; ++c) {
+        for (size_t i = 0; i < NX + S.nu; ++i) {
+            target_z(i, c) *= art.scale_y(c);
+        }
+        for (size_t j = 0; j < S.nu; ++j) {
+            target_z(NX + j, c) /= art.scale_u(j);
+        }
+    }
+    mat::block<NMOVES, S.ny>(art.F_r, 0, (S.np - 1) * S.ny) += T{2} * (map.Gamma_z.transpose() * (art.P * target_z));
+}
+
 /** @brief Keeps the rows of the invariant set @p inv that constrain z as the QP's terminal rows; the rest bound the target alone (a design assumption). */
 template<MpcShape S, typename T, typename Set>
 constexpr void mpc_keep_terminal_rows(MPCArtifacts<S, T>& art, const Set& inv) {
@@ -1740,8 +1765,9 @@ inline constexpr bool mpc_horizons = NC >= 1 && NC <= NP;
  * weights are per second. @p Bd and @p Cd are the disturbance channels (ND: the estimated, then the
  * measured ones). The steps refuse in order: the data (mpc_data_status), a first move no output
  * sees, a weight the sampling makes non-finite, the terminal DARE, the terminal set, and the loop
- * (mpc_unconstrained_loop). @p steady_d is the target per unit measured d on the law's model, where a
- * DisturbancePreview reads it (no columns without one).
+ * (mpc_unconstrained_loop). @p steady_y is the target per unit of each output's reference on the law's
+ * model (steady_state_of_outputs), and @p steady_d per unit measured d, where a DisturbancePreview reads
+ * it (no columns without one).
  */
 template<MpcShape S, size_t NX, typename T, size_t NW, size_t NV, size_t ND, size_t NXP>
 constexpr MPCArtifacts<S, T> mpc_impl(
@@ -1756,6 +1782,7 @@ constexpr MPCArtifacts<S, T> mpc_impl(
     const damp::array<size_t, S.nh>&                             holds,
     const MPCCoupling<S.ncl, S.nclp, S.nu, S.ny, T>&             coupling,
     const MpcContinuousCost<NXP, S.nu, S.ny, ND, T>&             plant,
+    const Matrix<NX + S.nu, S.ny, T>&                            steady_y,
     const Matrix<NX + S.nu, S.nmp, T>&                           steady_d
 ) {
     constexpr size_t NP = S.np;
@@ -1862,6 +1889,9 @@ constexpr MPCArtifacts<S, T> mpc_impl(
         mpc_preview_maps(art, Aa, model.Cs, steady_d, map, by_period, plant.on);
     } else {
         static_cast<void>(steady_d);
+    }
+    if constexpr (S.nz > 0) {
+        mpc_terminal_reference(art, map, steady_y); // last: the preview's maps read F_r as the output cost's
     }
     if constexpr (Art::NS > 0) {
         art.A_con.A(Art::NI, NMOVES) = T{-1}; // −ε ≤ 0
@@ -2131,13 +2161,25 @@ template<size_t NID, typename Filter, typename Point>
     }
 }
 
-/** @brief The target @p target_d per unit of the last NM of its disturbance channels, the measured ones, on the law's model of NXL states: a late reading's delay states left out. */
-template<size_t NXL, size_t NU, size_t NM, size_t NXT, size_t NDM, typename T>
-[[nodiscard]] constexpr Matrix<NXL + NU, NM, T> measured_steady_state(const Matrix<NXT, NDM, T>& target_d) {
-    Matrix<NXL + NU, NM, T> out{};
-    mat::block<NXL, NM>(out, 0, 0) = mat::block<NXL, NM>(target_d, 0, NDM - NM);
-    mat::block<NU, NM>(out, NXL, 0) = mat::block<NU, NM>(target_d, NXT - NU, NDM - NM);
+/** @brief The last N columns of the target's map @p target, of its measured disturbances or its references, on the law's model of NXL states: a late reading's delay states left out. */
+template<size_t NXL, size_t NU, size_t N, size_t NXT, size_t NC, typename T>
+[[nodiscard]] constexpr Matrix<NXL + NU, N, T> steady_state_on_law(const Matrix<NXT, NC, T>& target) {
+    Matrix<NXL + NU, N, T> out{};
+    mat::block<NXL, N>(out, 0, 0) = mat::block<NXL, N>(target, 0, NC - N);
+    mat::block<NU, N>(out, NXL, 0) = mat::block<NU, N>(target, NXT - NU, NC - N);
     return out;
+}
+
+/** @brief The target per unit of the reference on each output, on the law's model: @p target_y_ref on the outputs it holds, which @p held (held_map_of) picks, 0 on the others. */
+template<size_t NXL, size_t NU, size_t NXT, size_t NREF, size_t NY, typename T>
+[[nodiscard]] constexpr Matrix<NXL + NU, NY, T> steady_state_of_outputs(const Matrix<NXT, NREF, T>& target_y_ref, const Matrix<NREF, NY, T>& held) {
+    if constexpr (NREF > 0) {
+        return steady_state_on_law<NXL, NU, NREF>(target_y_ref) * held;
+    } else {
+        static_cast<void>(target_y_ref);
+        static_cast<void>(held);
+        return {}; // a regulator: no reference
+    }
 }
 
 /**
@@ -2207,7 +2249,7 @@ template<
     // about a point, on the deviations
     out.mpc = mpc_impl<S>(
         m.law, *Bd, Matrix<NY, NM, T>{}, weights, constraints_about<NXL, NID>(constraints, coupling, point), terminal, budget, integers, holds, coupling, cost,
-        measured_steady_state<NXL, NU, NMP>(out.target.target_d)
+        steady_state_of_outputs<NXL, NU>(out.target.target_y_ref, map), steady_state_on_law<NXL, NU, NMP>(out.target.target_d)
     );
     out = set_status(out, first_failure(out.mpc.status, out.target.status, in_output_order<NY>(held) ? DesignStatus::ok : DesignStatus::bad_index_lists));
     place_at_point<NID>(out, point, map, constraints.limits);
@@ -2317,12 +2359,13 @@ template<
     }
     //! On the filter's model: under d̂ with a disturbance model, and d; a late reading's delay states hold the steady output
     out.target = target_at<NID>(held_target<D>(sys, Ts, aim, delay, *Bm, &mf, share.corrected, &on_filter), point, map);
-    const auto steady_d = measured_steady_state<NXL, NU, NMP>(out.target.target_d);
+    const auto steady_y = steady_state_of_outputs<NXL, NU>(out.target.target_y_ref, map);
+    const auto steady_d = steady_state_on_law<NXL, NU, NMP>(out.target.target_d);
     if constexpr (NM == 0) {
-        out.mpc = mpc_impl<S>(m.law, Bd, channels.Cd, weights, about, terminal, budget, integers, holds, coupling, cost, steady_d);
+        out.mpc = mpc_impl<S>(m.law, Bd, channels.Cd, weights, about, terminal, budget, integers, holds, coupling, cost, steady_y, steady_d);
     } else {
         const Matrix<NXL, NM, T> Bm_law = mat::block<NXL, NM>(*Bm, 0, 0); // the law's model: before the late readings' delay states
-        out.mpc = mpc_impl<S>(m.law, side_by_side(Bd, Bm_law), side_by_side(channels.Cd, Matrix<NY, NM, T>{}), weights, about, terminal, budget, integers, holds, coupling, cost, steady_d);
+        out.mpc = mpc_impl<S>(m.law, side_by_side(Bd, Bm_law), side_by_side(channels.Cd, Matrix<NY, NM, T>{}), weights, about, terminal, budget, integers, holds, coupling, cost, steady_y, steady_d);
     }
     out = set_status(out, first_failure(kf.status, share.status, out.target.status, out.mpc.status, in_output_order<NY>(aim) ? DesignStatus::ok : DesignStatus::bad_index_lists));
     place_at_point<NID>(out, point, map, constraints.limits);

@@ -77,6 +77,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Changed
 
+- **Breaking:** an MPC given a `Preview` of `y_ref` puts its terminal cost and an `InvariantSet` about the last value, held after the horizon, where they were about the first and a short horizon pulled the plan back toward it. The commands of every law that is given a preview change (#673).
 - **Breaking:** an MPC's `Ru` weighs the input at every step of the horizon, where the last move's was weighed once however long it is held. The commands of a design with an `Ru` and `NC < NP` change (#726).
 - **Breaking:** a `frequency` is in Hz: `design::PRSpec` and `design::RepetitiveSpec` take `.frequency` in Hz where `.w0` was in rad/s, `set_frequency` on their runtimes takes Hz, as a PLL's `frequency()` gives it, and the PR's `.wc` is `.bandwidth` ([migrating_0.8.md](docs/migrating_0.8.md)) (#586).
 - **Breaking:** a quantity has one name and one unit: a phase is in degrees (a lead's `.phase_boost`, an ESC's `.demodulation_phase`, and the `.phase` of a tone and an `FrfPoint`, which were in radians), a pair of poles is `.omega_n` and `.damping_ratio`, and a filter's corner its `.cutoff`. `design::adrc` and `design::eso` take an `ADRCSpec` and an `ESOSpec`; the table is in [migrating_0.8.md](docs/migrating_0.8.md) (#708).

@@ -241,7 +241,6 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - The output and state limits stay absolute. To make one follow the reference, move it with `set_limits()` each tick, which recomputes the bound vector of the QP.
 - **MPC, stability:**
   - The design certifies the loop with no limit active (`not_stabilizable` otherwise). An active limit leaves that region. On an unstable plant, only an `InvariantSet` keeps the constrained loop stable and its QP feasible.
-  - With a `Preview` of `y_ref`, the DARE terminal cost and an `InvariantSet` stay about the steady state of its first value, so a short horizon pulls the plan's end back toward the present reference. Let `NP` cover the settling time, or use a `TerminalCost`.
   - The default DARE terminal cost needs `RΔu + Ru` positive definite, and a cost that weights every mode on the unit circle. An input combination that moves no weighted output at steady state while `Ru = 0` (possible with more inputs than weighted outputs) is refused (`bad_weights`), because the cost would let it drift. A `TerminalCost` design is refused in the same way.
 - **MPC, a QP that does not finish:**
   - With a hard output or state limit, or a terminal set, an iterate that ends `MaxIterations`, `Degenerate`, or `Infeasible` and is not primal feasible is not applied. The law holds the last applied input, which does not make the outputs or the terminal set feasible again.

@@ -685,8 +685,8 @@ TerminalCost(TQ) -> TerminalCost<TQ>;
  * `DesignStatus::not_converged`. Make this design at initialization: constant-evaluated, it exceeds
  * GCC's default `-fconstexpr-ops-limit`.
  *
- * The rows are hard, and the target is the steady state of `y_ref[0]`, under the last value of a
- * `DisturbancePreview`. The QP is then feasible only
+ * The rows are hard, and the target is the steady state of `y_ref`, of its last value with a `Preview`,
+ * and under the last value of a `MeasuredPreview`. The QP is then feasible only
  * from states that can reach the set within `NP` steps for that target. A reference step outside
  * that region makes every tick `Infeasible`, and the runtime holds its input. Size `NP` for the
  * range of your references.

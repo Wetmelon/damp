@@ -877,13 +877,15 @@ struct ExplicitMPCResult;
  * The declarations under Object functions name the types and sizes of the forms: `Command` is the
  * command, `T` or `ColVec<NU, T>`; `R` is `y_ref`, a `Reference` or a `Preview`; `X` is `x_ref`, a
  * `State` or a `ModelState`; `D` is the measured disturbance `d`, a `ColVec<NM, T>` or a
- * `DisturbancePreview`; `NM` is that of the measured disturbance `d`; and `NIn` is that of
+ * `MeasuredPreview`; `NM` is that of the measured disturbance `d`; and `NIn` is that of
  * the measurement `m`, the state on the measured state or the outputs through a filter (`NYM`).
  *
  * @par Reference
  * With `TrackedOutputs` or a disturbance model, the law takes `y_ref` and holds those outputs at
  * it. `y_ref` is one value per output, held over the horizon, or a `Preview`: the reference at each
- * of the `NP` steps ahead. Without either, the law is a regulator and takes no `y_ref`.
+ * of the `NP` steps ahead. The last one is held after the horizon: the terminal cost, and the rows of an
+ * `InvariantSet`, are about its steady state. Without a list of outputs or a disturbance model, the law is
+ * a regulator and takes no `y_ref`.
  *
  * `x_ref` and `u_ref` feed a planned trajectory forward. Beside `y_ref` they are a difference,
  * which adds to the target's steady state. On a regulator they are the trajectory itself. The plan

@@ -448,7 +448,7 @@ TEST_SUITE("MPC with held moves") {
         CAPTURE(held);
         CAPTURE(start);
         CHECK(held < 1.15 * every);
-        CHECK(start > 2.5 * held);
+        CHECK(start > 1.7 * held);
     }
 
     TEST_CASE("held moves of an integer input: the best of every integer plan") {

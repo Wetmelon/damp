@@ -334,7 +334,7 @@ TEST_SUITE("MPC with its measured disturbance ahead") {
         CHECK(std::abs(law.disturbance_estimate() - 0.2) < 1e-6); // so d̂ is the load alone
     }
 
-    TEST_CASE("the DARE terminal cost is about the steady state of the last d: the plan of a horizon seven times as long") {
+    TEST_CASE("the DARE terminal cost is about the steady state of the last d and the last y_ref: the plan of a horizon seven times as long") {
         //! With P about the steady state under d_0, the plan would end in a pull toward an input and a
         //! state that the plant leaves: the commands below are then off by up to 0.02.
         for (const double Ru : {0.0, 0.3}) {
@@ -375,6 +375,20 @@ TEST_SUITE("MPC with its measured disturbance ahead") {
                 const double u = from(res, d);
                 CHECK(std::abs(u - from(twice, longer)) < 1e-9);
                 CHECK(std::abs(u - free_command<56>(x, u_before, u_last, r, d, Ru)) < 2e-5);
+
+                // a preview of y_ref beside it, at r for the last periods or not
+                const auto both = [&](const auto& design, const auto& d_values) {
+                    MPC law{design};
+                    law.back_calculate(u_before);
+                    law.predict();
+                    law.back_calculate(u_last);
+                    typename decltype(law)::Preview y_ref{};
+                    for (size_t k = 0; k < y_ref.size(); ++k) {
+                        y_ref[k](0) = r + (0.1 * static_cast<double>(damp::min(k, d.size() - 1)));
+                    }
+                    return law.step(y_ref, ahead_of<typename decltype(law)::MeasuredPreview>(d_values), x);
+                };
+                CHECK(std::abs(both(res, d) - both(twice, longer)) < 1e-9);
             }
         }
     }

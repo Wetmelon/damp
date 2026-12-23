@@ -421,13 +421,14 @@ TEST_SUITE("MPC unconstrained law") {
         CHECK(settle(-damp::numeric_limits<double>::max()) == doctest::Approx(near).epsilon(1e-8)); // unbounded: not scaled
     }
 
-    TEST_CASE("without the target, the block in absolute coordinates misses the terminal cost's and Ru's pull: exact only with a TerminalCost and no Ru") {
-        //! The default terminal cost and Ru are posed about the target: in absolute coordinates the
-        //! r gain is the QP's reference columns alone, and the loop settles off r.
-        const auto dare = design::mpc<15, 5>(kDouble, weights(), kLoose, design::TrackedOutputs{});
+    TEST_CASE("without the target, the block in absolute coordinates misses Ru's pull: exact only with no Ru, and with a TerminalCost under a d") {
+        //! Ru is posed about the target: in absolute coordinates the r gain is the QP's reference columns
+        //! alone, the terminal cost's among them, and a loop that needs an input at rest settles off r.
+        const auto mass = discretize(kDampedMass, kTs).sys;
+        const auto dare = design::mpc<15, 5>(mass, weights(), kLoose, design::TrackedOutputs{});
         REQUIRE(dare.success);
-        const auto old_dc = analysis::dcgain(closed<1>(absolute_block(dare.mpc), kDouble.A, kDouble.B, kDouble.C, Matrix<2, 0>{}));
-        const auto new_dc = analysis::dcgain(closed<1>(dare.unconstrained_law(), kDouble.A, kDouble.B, kDouble.C, Matrix<2, 0>{}));
+        const auto old_dc = analysis::dcgain(closed<1>(absolute_block(dare.mpc), mass.A, mass.B, mass.C, Matrix<2, 0>{}));
+        const auto new_dc = analysis::dcgain(closed<1>(dare.unconstrained_law(), mass.A, mass.B, mass.C, Matrix<2, 0>{}));
         REQUIRE(old_dc.has_value());
         REQUIRE(new_dc.has_value());
         MESSAGE("DC gain r → y: without the target ", (*old_dc)(0, 0), ", with it ", (*new_dc)(0, 0));

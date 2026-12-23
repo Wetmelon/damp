@@ -578,7 +578,8 @@ public:
      * the design is offset-free (re-anchoring the estimator on it), under the measured one
      * otherwise. Each step's reference on the outputs is y_ref there, or the target's output for it
      * when the target holds fewer than every output, and each move's input target the target's
-     * input for y_ref there, unless set_input_target set one. An input delay of d periods does not
+     * input for y_ref there, unless set_input_target set one. The terminal cost and an InvariantSet's
+     * rows are about the steady state of the last, y_ref[NP − 1], which is held after the horizon. An input delay of d periods does not
      * shift the preview: y_ref[j] is the reference of step j + 1 as given, and the moves reach the
      * outputs from step d + 1, so the plan starts d periods ahead of a change the preview shows
      * (the first d steps are already decided by the inputs on their way).
@@ -1413,6 +1414,9 @@ private:
                 if constexpr (d_moves.rows() > 0 && Artifacts::NIX > 0) {
                     move_bounds(b, d_moves);
                 }
+                if constexpr (NT_max > 0 && NREF > 0 && damp::is_same_v<Ref, Preview>) {
+                    move_terminal_set(b, ColVec<NREF, T>(y_ref[NP - 1] - y_ref[0]));
+                }
                 if constexpr (NPM > 0 && NDU > 0) {
                     for (size_t j = 0; j < NU; ++j) {
                         shift_bounds(b, j, -du_ref(j) * inv_scale_u_(j)); // Δu₀ within its limit, the planned move in it
@@ -2120,6 +2124,32 @@ private:
                 }
                 b.upper(R::terminal + row) += sh;
             }
+        }
+    }
+
+    /**
+     * @brief The terminal set's rows moved to the steady state of the last reference of a Preview, @p move from
+     *        the first, about which the QP is posed: z_N and q = [y_t; u_t] both by the target's move
+     */
+    constexpr void move_terminal_set(Bounds<NI1, T>& b, const ColVec<NREF, T>& move) const
+        requires(NT_max > 0 && NREF > 0)
+    {
+        const ColVec<NXE + NU, T> target = target_.target_y_ref * move;
+        const ColVec<NXL, T>      dx = detail::leading<NXL>(target);
+        const ColVec<NY, T>       dy = art.C * dx;
+        for (size_t row = 0; row < art.n_terminal; ++row) {
+            T sh{0};
+            for (size_t i = 0; i < NXL; ++i) {
+                sh += art.G_terminal(row, i) * dx(i);
+            }
+            for (size_t j = 0; j < NU; ++j) {
+                const T du = target(NXE + j);
+                sh += ((art.G_terminal(row, NXL + j) * inv_scale_u_(j)) - art.G_terminal_target(row, NY + j)) * du;
+            }
+            for (size_t i = 0; i < NY; ++i) {
+                sh -= art.G_terminal_target(row, i) * dy(i);
+            }
+            b.upper(MpcRows<S>::terminal + row) += sh;
         }
     }
 
