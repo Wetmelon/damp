@@ -201,7 +201,8 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - The rows are linear, so a circle is a polygon. An octagon inside it gives up as much as 7.6 % of its radius, at the middle of each side.
   - The QP holds them, and no clamp follows it as one follows an `ActuatorLimits`. A tick with no plan moves the input it holds onto the hard rows, as far as the `ActuatorRateLimits` allows in a tick, and `last_qp_status()` reports it. Until then the command is past the limit.
   - A row on an output holds on the prediction, at the samples, as an `OutputLimits` does.
-  - The design and `set_limits()` refuse a hard row of inputs alone that no input inside the `ActuatorLimits` meets, but they test each row alone. Hard rows that each meet the box but that no input meets together are accepted, and every tick's QP then reads `Infeasible`.
+  - The design refuses hard rows of inputs alone that no input inside the `ActuatorLimits` meets together. `set_limits()` tests each row alone, so it takes rows that conflict only with one another, and every tick's QP then reads `Infeasible`.
+  - Both take an input of an `IntegerInputs` as continuous there, so a row that only values between two integers meet is accepted, and reads `Infeasible` on every tick.
   - Any `CoupledLimits` puts the slack in the QP, one variable more, also where every row is hard.
   - An explicit MPC holds them inside its range. Past it (`QPStatus::OutsideRange`), its command is clamped only to the limits on `u` and `Δu`.
 - **MPC, integer inputs (`IntegerInputs`):**

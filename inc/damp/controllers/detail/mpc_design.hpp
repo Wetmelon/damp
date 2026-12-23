@@ -28,6 +28,7 @@
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
 #include "damp/design/pole_placement.hpp"
+#include "damp/design/qp.hpp"
 #include "damp/design/qp_types.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/stability.hpp"
@@ -1239,6 +1240,64 @@ constexpr void mpc_set_scales(MPCArtifacts<S, T>& art, const MPCConstraintSet<S.
     art.scale_slack = slack_scale(softest);
 }
 
+/**
+ * @brief Whether some input inside the box on u meets every hard row of the coupled limits @p coupling that
+ *        reads the inputs alone, together: false only where the rows are proved to conflict
+ *
+ * Each row alone against the box is coupled_rows_meetable's, which set_limits shares. Two rows can each
+ * meet the box and leave no input for both, and every tick's QP would be infeasible. The test is the QP of
+ * the input nearest 0 under the rows and the box, whose active-set method ends Infeasible with a Farkas
+ * certificate, and which takes an input without a limit too. It is posed in the QP's scales
+ * (mpc_set_scales, from the @p art), each end moved out by the rounding of its row, so rows that meet at a
+ * point, and one whose two ends are equal, pass.
+ */
+template<MpcShape S, MpcShape L, typename T>
+    requires(S.ncl > 1)
+[[nodiscard]] constexpr bool coupled_rows_compatible(const MPCArtifacts<S, T>& art, const MPCLimits<L, T>& lim) {
+    constexpr size_t        NU = S.nu;
+    constexpr size_t        ROWS = NU + S.ncl;
+    constexpr T             rounding = T{16} * static_cast<T>(ROWS) * eps<T>();
+    constexpr T             unbounded = damp::numeric_limits<T>::max() / T{4}; // an end this far bounds nothing, as scaled_bound has it
+    const auto&             E = art.coupling;
+    Matrix<2 * ROWS, NU, T> A{};
+    ColVec<2 * ROWS, T>     b = ColVec<2 * ROWS, T>::constant(unbounded_bound<T>());
+    const auto              end = [&](size_t row, T bound, T terms) {
+        if (damp::abs(bound) < unbounded) {
+            b(row) = bound + (rounding * (terms + damp::abs(bound)));
+        }
+    };
+    ColVec<NU, T> size{}; // of each scaled input inside its box, what a row's rounding is relative to
+    for (size_t j = 0; j < NU; ++j) {
+        const T hi = scaled_bound(lim.actuator.upper(j), art.scale_u(j));
+        const T lo = scaled_bound(lim.actuator.lower(j), art.scale_u(j));
+        A(j, j) = T{1};
+        A(ROWS + j, j) = T{-1};
+        end(j, hi, T{0});
+        end(ROWS + j, -lo, T{0});
+        const T far = damp::max(damp::abs(hi), damp::abs(lo));
+        size(j) = (far < unbounded) ? far : T{0};
+    }
+    for (size_t g = 0; g < S.ncl; ++g) {
+        if (!reads_inputs_alone(E, g)) {
+            continue; // met through a move or an output, which the box does not bound
+        }
+        T terms{0};
+        for (size_t j = 0; j < NU; ++j) {
+            const T e = E.Eu(g, j) * art.scale_u(j) / E.scale(g);
+            A(NU + g, j) = e;
+            A(ROWS + NU + g, j) = -e;
+            terms += damp::abs(e) * size(j);
+        }
+        if (E.softness.upper(g) == T{0}) {
+            end(NU + g, scaled_bound(lim.coupled.upper(g), E.scale(g)), terms);
+        }
+        if (E.softness.lower(g) == T{0}) {
+            end(ROWS + NU + g, -scaled_bound(lim.coupled.lower(g), E.scale(g)), terms);
+        }
+    }
+    return solve_qp(Matrix<NU, NU, T>::identity(), ColVec<NU, T>{}, A, b).status != QPStatus::Infeasible;
+}
+
 /** @brief The law's model on the QP's scaled signals, and the augmented model on x̃ = [x; u′_prev; d] it predicts on. */
 template<size_t NX, size_t NU, size_t NY, size_t ND, typename T>
 struct MpcScaledModel {
@@ -1822,6 +1881,11 @@ constexpr MPCArtifacts<S, T> mpc_impl(
         art.coupling.Edu = coupling.Edu * (T{1} / sys.Ts); // on the rate Δu/Ts per second on every plant, as an ActuatorRateLimits (#717)
     }
     mpc_set_scales(art, constraints, integers);
+    if constexpr (S.ncl > 1) {
+        if (!coupled_rows_compatible(art, constraints.limits)) {
+            return set_status(art, DesignStatus::invalid_parameter); // hard rows on the inputs that each meet their box, and no input meets together
+        }
+    }
     if constexpr (S.nh > 0) {
         for (size_t j = 1; j < NC; ++j) {
             art.move_starts[j] = art.move_starts[j - 1] + holds[j - 1];

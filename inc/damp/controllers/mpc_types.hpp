@@ -354,8 +354,11 @@ OutputLimits(const size_t (&)[N], L = {}, U = {}, S = {}) -> OutputLimits<N, det
  * An `InvariantSet` beside it does not compile, since the set's rows do not cover these. The design refuses
  * an end that is not finite, a lower end above its upper one, a matrix with an entry that is not finite, a
  * row of zeros, and a hard row of inputs alone that no input inside the `ActuatorLimits` meets, such as
- * `u₀ + u₁ ≥ 5` with each input within ±1, with `DesignStatus::invalid_parameter`, and a negative or
- * non-finite softness with `DesignStatus::bad_weights`. `set_limits()` refuses the same limits.
+ * `u₀ + u₁ ≥ 5` with each input within ±1, with `DesignStatus::invalid_parameter`, and so does it hard rows of
+ * inputs alone that conflict there, such as `u₀ + u₁ ≥ 1.5` beside `u₀ + u₁ ≤ 1`. A negative or
+ * non-finite softness is refused with `DesignStatus::bad_weights`. `set_limits()` refuses the same limits, but it
+ * tests each row alone: rows that conflict only with one another are in force, and `last_qp_status()` then reads
+ * `Infeasible`.
  *
  * @note Compare with MATLAB®'s `setconstraint(mpcobj, E, F, G, V)`, whose rows are soft by default
  *       (`V = 1`). A lower and an upper end are two of its rows.
@@ -1165,6 +1168,20 @@ template<MpcShape L, typename T, size_t NXL, size_t NY>
     return out;
 }
 
+/** @brief Whether row @p g of the coupled limits @p c (an MPCCoupling) reads the inputs alone: no move and no output. */
+template<typename Coupling>
+[[nodiscard]] constexpr bool reads_inputs_alone(const Coupling& c, size_t g) {
+    using T = damp::remove_cvref_t<decltype(c.scale(0))>;
+    bool alone = true;
+    for (size_t j = 0; j < c.Edu.cols(); ++j) {
+        alone = alone && c.Edu(g, j) == T{0};
+    }
+    for (size_t k = 0; k < c.Ey.cols(); ++k) {
+        alone = alone && c.Ey(g, k) == T{0};
+    }
+    return alone;
+}
+
 /** @brief How high a row of a coupled limit on the inputs reaches inside their box (coupled_reach). */
 template<typename T>
 struct CoupledReach {
@@ -1204,7 +1221,8 @@ template<size_t NCL, size_t NU, typename T>
  * (NU + 1)·ε of the terms, the rounding of the sum. A row that reads a move or an output can be met
  * through what the box does not bound, and a soft end gives, so neither is tested. design::mpc refuses
  * a row that fails with invalid_parameter, and set_limits with false: no command could meet it, so every
- * tick's QP would be infeasible.
+ * tick's QP would be infeasible. Rows that each meet the box and that no input meets together pass here:
+ * the design tests them together too (coupled_rows_compatible), with a QP that no tick's set_limits solves.
  */
 template<MpcShape L, typename Coupling, typename T>
     requires(L.ncl > 0)
@@ -1212,20 +1230,13 @@ template<MpcShape L, typename Coupling, typename T>
     constexpr T unbounded = damp::numeric_limits<T>::max() / T{4};
     constexpr T rounding = static_cast<T>(L.nu + 1) * eps<T>();
     for (size_t g = 0; g < L.ncl; ++g) {
-        bool inputs_alone = true;
-        for (size_t j = 0; j < L.nu; ++j) {
-            inputs_alone = inputs_alone && c.Edu(g, j) == T{0};
-        }
-        for (size_t k = 0; k < c.Ey.cols(); ++k) {
-            inputs_alone = inputs_alone && c.Ey(g, k) == T{0};
-        }
         const T    lower = lim.coupled.lower(g);
         const T    upper = lim.coupled.upper(g);
         const auto high = coupled_reach(c.Eu, g, T{1}, lim.actuator);
         const auto low = coupled_reach(c.Eu, g, T{-1}, lim.actuator); // less how low it reaches
         const bool lower_met = c.softness.lower(g) != T{0} || lower <= -unbounded || high.open || high.value >= lower - (rounding * (high.terms + damp::abs(lower)));
         const bool upper_met = c.softness.upper(g) != T{0} || upper >= unbounded || low.open || -low.value <= upper + (rounding * (low.terms + damp::abs(upper)));
-        if (inputs_alone && !(lower_met && upper_met)) {
+        if (reads_inputs_alone(c, g) && !(lower_met && upper_met)) {
             return false;
         }
     }
@@ -1246,6 +1257,7 @@ using ::damp::detail::mpc_limits_shape;
 using ::damp::detail::mpc_move_start;
 using ::damp::detail::mpc_weighed_periods;
 using ::damp::detail::MpcRows;
+using ::damp::detail::reads_inputs_alone;
 
 /**
  * @brief The first move's gain while no row of the QP is active, scaled: Δu′₀ = −K·z on

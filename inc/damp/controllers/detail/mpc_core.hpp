@@ -820,7 +820,8 @@ public:
      * Δu the whole steps. Refused (false, limits unchanged) when an end is NaN or ±Inf or a
      * lower end is above its upper one, for an integer input's with no integer in it or whose rate allows
      * less than a step a tick, for a hard coupled limit on the inputs alone that no input inside their
-     * limits meets, on a design with a terminal invariant set, which was
+     * limits meets (each row alone: rows that conflict with one another, which the design refuses, are
+     * taken here), on a design with a terminal invariant set, which was
      * built for the design's u, Δu, output, and state limits, when one of those is not the one in
      * force, and on a `constexpr` design's Law and ::Tunable for a limit on u or d̂ that bounds
      * something where the design gave no ActuatorLimits or DisturbanceLimits: they hold no row and no clamp for it.

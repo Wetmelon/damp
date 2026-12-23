@@ -438,8 +438,8 @@ namespace design {
  * - `invalid_parameter`: an `ActuatorLimits`, `ActuatorRateLimits`, `OutputLimits`, `StateLimits`,
  *   `CoupledLimits`, or `DisturbanceLimits` that is not a box (an end that is not finite, or a lower
  *   end above its upper one). A matrix of a `CoupledLimits` with an entry that is not finite, or a row
- *   of it that is 0 in all three. A hard row of a `CoupledLimits` on the inputs alone that no input inside
- *   the `ActuatorLimits` meets. A limit that leaves an input of an `IntegerInputs` no integer, or a rate limit there
+ *   of it that is 0 in all three. Hard rows of a `CoupledLimits` on the inputs alone that no input inside
+ *   the `ActuatorLimits` meets, one alone or all together. A limit that leaves an input of an `IntegerInputs` no integer, or a rate limit there
  *   that allows less than a step a tick. A `HoldSteps` with a hold of 0, or whose holds are not `NP`
  *   together. `QPIterations{0}`. An `InvariantSet::target_margin` outside `(0, 1)`. With a `TerminalCost`, an
  *   input with no `Ru` whose first move reaches no output within `NP` steps. A pole of
@@ -1010,7 +1010,7 @@ struct ExplicitMPCResult;
  * | `predict()` | the time update with the input applied, which becomes the base of the next move | Always |
  * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff. The next move starts from it, or on an input of an `IntegerInputs` from the integer nearest it | Always |
  * | `last_command()` | the command of the last `control()` or `step()`, or the input the last `track()` handed over from; after a `back_calculate`, the input it reported, which the next `predict()` uses | Always |
- * | `limits()`, `set_limits(lim)` | the limits in force (`design::MPCLimits`); changes them at run time. On an input of an `IntegerInputs`, the limits on `u` are the integers inside those given. Refused (false, nothing changed) for an end that is NaN or ±Inf or a lower end above its upper one, for limits that leave such an input no integer or no whole step a tick, on a `Law` or a `::Tunable` for a limit on `u` or d̂ that its design left out, and with an `InvariantSet` for a limit on `u`, `Δu`, outputs, or states other than the one in force | Always |
+ * | `limits()`, `set_limits(lim)` | the limits in force (`design::MPCLimits`); changes them at run time. On an input of an `IntegerInputs`, the limits on `u` are the integers inside those given. Refused (false, nothing changed) for an end that is NaN or ±Inf or a lower end above its upper one, for limits that leave such an input no integer or no whole step a tick, for a hard row of a `CoupledLimits` on inputs alone that no input inside their limits meets (each row alone), on a `Law` or a `::Tunable` for a limit on `u` or d̂ that its design left out, and with an `InvariantSet` for a limit on `u`, `Δu`, outputs, or states other than the one in force | Always |
  * | `operating_point()` | the plant's point the law runs about: .x, .u and .y | a design about a point |
  * | `set_operating_point(op)` | moves that point and keeps the absolute limits and the memory. Refused for an entry that is not finite, and with an `InvariantSet` | a design about a point, except on a `Law<kRes, T>` with an estimator |
  * | `set_input_target(u)` | sets the input `Ru` pulls toward, held or one per move. Refused for an entry that is not finite | Always |
