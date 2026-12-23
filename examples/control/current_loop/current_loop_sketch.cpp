@@ -26,8 +26,8 @@ using namespace damp::examples_current_loop;
 
 static constexpr int kBridgePin = 9;
 
-// The explicit MPC in float: its regions constants of the type, in flash; its filter on the
-// design's nonzeros
+// The explicit MPC in float: its regions, scales, and limits constants of the type, in flash; its
+// filter on the design's nonzeros
 static constinit Law<kExplicit, float> law;
 static constexpr float                 kCurrentA = 5.0f;
 

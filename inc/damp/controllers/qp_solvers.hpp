@@ -21,6 +21,7 @@
 #include "damp/controllers/detail/interior_point.hpp"
 #include "damp/design/qp_types.hpp" // IWYU pragma: export
 #include "damp/detail/access.hpp"
+#include "damp/detail/law.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -127,7 +128,9 @@ struct ActiveSetSolver {
  *      (Goldfarb & Idnani, 1983), Mathematical Programming 27, https://doi.org/10.1007/BF02591962
  */
 struct WarmStartActiveSetSolver {
-    template<size_t NV, size_t NI, typename T = double>
+    template<
+        size_t NV, size_t NI, typename T = double, typename Factor = detail::HeldValue<detail::HessianFactor<NV, T>>,
+        typename Rows = detail::HeldValue<detail::QPRows<NI, T>>>
         requires damp::is_floating_point_v<T>
     class On;
 };
@@ -137,8 +140,10 @@ struct WarmStartActiveSetSolver {
  *
  * @tparam NV Variables
  * @tparam NI Rows: two-sided ones for solve_active_set(), rows aᵀx ≤ b for operator()
+ * @tparam Factor Where the factor of H lives: a member, or on the Law of a `constexpr` design a constant of the type
+ * @tparam Rows   Where the norms of the rows live, as Factor
  */
-template<size_t NV, size_t NI, typename T>
+template<size_t NV, size_t NI, typename T, typename Factor, typename Rows>
     requires damp::is_floating_point_v<T>
 class WarmStartActiveSetSolver::On {
 public:
@@ -188,7 +193,7 @@ public:
         return prepare(H, detail::two_sided(rows, free));
     }
 
-    /** @brief Forgets the last active set, the factor of H, and the rows (call it when H or A changes). */
+    /** @brief Forgets the last active set, and the factor of H and the rows where they are members (call it when H or A changes). */
     constexpr void reset() {
         factored_ = false;
         warm_.reset();
@@ -203,17 +208,19 @@ private:
             failed.status = detail::factor_failure(H);
             return failed;
         }
-        return warm_.solve(factor_, f, sides, max_iterations);
+        return warm_.solve(factor_.value(), f, sides, max_iterations);
     }
 
     /** @brief prepare(), on the rows of @p sides. */
     template<detail::Sided S>
     [[nodiscard]] constexpr bool prepare(const Matrix<NV, NV, T>& H, const detail::QPSides<NV, NI, T, S>& sides) {
-        if (!factored_) {
-            auto factor = detail::factor_hessian(H);
-            if (factor) {
-                factor_ = damp::move(*factor); // moved: a copy's self-assignment test is not constant on a constinit law
-                factored_ = true;
+        if constexpr (!Factor::constant) {
+            if (!factored_) {
+                const auto factor = detail::factor_hessian(H);
+                if (factor) {
+                    factor_ = Factor{*factor}; // moved in: a copy's self-assignment test is not constant on a constinit law
+                    factored_ = true;
+                }
             }
         }
         warm_.prepare(sides);
@@ -234,9 +241,11 @@ private:
     friend struct detail::Access; // take_prepared()
 
 private:
-    detail::HessianFactor<NV, T> factor_{}; // cached chol(H), with its diagonal's reciprocals
-    detail::WarmStart<NV, NI, T> warm_{};   // the last active set, and what the scan reads of A
-    bool                         factored_{false};
+    using Factored = detail::Validity<Factor::constant ? detail::Checked::where_declared : detail::Checked::at_run_time>;
+
+    [[no_unique_address]] Factor       factor_{}; // cached chol(H), with its diagonal's reciprocals
+    detail::WarmStart<NV, NI, T, Rows> warm_{};   // the last active set, and what the scan reads of A
+    [[no_unique_address]] Factored     factored_{};
 };
 
 /**
@@ -905,6 +914,17 @@ namespace detail {
  */
 template<typename Policy>
 inline constexpr bool factors_hessian_alone = damp::is_same_v<Policy, ActiveSetSolver> || damp::is_same_v<Policy, InteriorPointSolver>;
+
+/**
+ * @brief The policy WarmStartActiveSetSolver on the QP of a `constexpr` design's Law: @p Factor, the factor
+ *        of H, and @p Rows, the norms of the rows, are constants of the type, so the solver holds its last
+ *        active set alone
+ */
+template<const auto& Factor, const auto& Rows>
+struct PreparedActiveSet {
+    template<size_t NV, size_t NI, typename T>
+    using On = WarmStartActiveSetSolver::On<NV, NI, T, TypeConstant<Factor>, TypeConstant<Rows>>; ///< The solver, sized
+};
 
 /** @brief The solver of @p Policy on @p NV variables and @p N rows: its On, or itself where it has none. */
 template<typename Policy, size_t NV, size_t N, typename T>

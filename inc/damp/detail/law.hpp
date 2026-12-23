@@ -417,7 +417,7 @@ template<const auto& Res, typename T>
 
 /**
  * @brief Whether the Law of the design @p Res runs in @p T, for a runtime that keeps the design's data
- *        in members (MPC, MHE): a `constexpr` design only when it succeeded, in its own scalar and in
+ *        in members (MHE): a `constexpr` design only when it succeeded, in its own scalar and in
  *        @p T (one that did not does not compile, and the error names its status), one initialized at
  *        start-up always (valid() reports it).
  */
@@ -499,7 +499,7 @@ template<typename Base, typename T, typename D>
  * @p Base reads its gains from the family's store on constants (ConstantGainSet, or for the matrix
  * families the design's nonzeros, ConstMatrix): they take no RAM, sit in flash and fold into the
  * tick, and its set_gains is absent because there is nothing to set. So are its limits, read
- * as any law's and with no set_limits (an MPC's, whose QP data are members, excepted). Its memory is
+ * as any law's and with no set_limits (an MPC's, whose limits in force are members, excepted). Its memory is
  * members. The design's checks are Law<kRes, T>'s own, which derives from it, so a failed design
  * does not compile.
  */

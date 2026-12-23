@@ -1497,7 +1497,7 @@ constexpr void mpc_constraint_rows(
             }
         }
     }
-    detail::mpc_box_bounds(art, constraints.limits);
+    detail::mpc_box_bounds(art.b_bound, art, constraints.limits);
 }
 
 /**

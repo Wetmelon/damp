@@ -446,7 +446,8 @@ inline constexpr auto explicit_table = explicit_fitted_t<Res, T>::fitted(damp::a
  *        a `constexpr` design holds the table as a constant of the type, in flash, sized on the
  *        design's own region, facet, and hyperplane counts, and its filter on the design's nonzeros, as the
  *        online MPC's Law does; ::Tunable holds both as members, the table in the same room, and
- *        ::Dense the design's table with its room. The QP's data are members on every spelling.
+ *        ::Dense the design's table with its room. So are the few numbers of the QP that its tick reads,
+ *        the limits among them, which its regions were solved for: constants of the type on the Law.
  */
 template<typename Mpc, typename Regions>
 struct law_family<design::ExplicitMPCResult<Mpc, Regions>> {
@@ -460,9 +461,11 @@ struct law_family<design::ExplicitMPCResult<Mpc, Regions>> {
     template<const auto& Res, typename T>
     using tunable = MPC<Art::shape, T, typename filter_on_design<explicit_online<Res>, T, Observer, Storage::members>::type, explicit_fitted_t<Res, T>>;
 
-    /** @brief The same, the table and the filter's nonzeros constants of the type. */
+    /** @brief The same, the table, the QP's data, and the filter's nonzeros constants of the type. */
     template<const auto& Res, typename T>
-    using constant = MPC<Art::shape, T, typename filter_on_design<explicit_online<Res>, T, Observer, Storage::constants>::type, TypeConstant<explicit_table<Res, T>>>;
+    using constant = MPC<
+        Art::shape, T, typename filter_on_design<explicit_online<Res>, T, Observer, Storage::constants>::type, TypeConstant<explicit_table<Res, T>>,
+        MpcConstants<Res, T, tunable<Res, T>>>;
 };
 
 } // namespace detail

@@ -479,8 +479,8 @@ using inner_of = damp::remove_cvref_t<decltype(damp::declval<L&>().inner())>;
 static_assert(damp::is_same_v<inner_of<Law<kPair, float>::Dense>, Law<kInnerPi, float>::Dense>);
 static_assert(damp::is_same_v<outer_of<inner_of<Law<kNested, float>::Dense>>, Law<kOuterLqr, float>::Dense>);
 static_assert(damp::is_same_v<Law<kNested, float>::Dense, decltype(Chain{kNested.as<float>()})>); // what a result alone deduces
-static_assert(damp::is_same_v<outer_of<Law<kOnMpc, float>>, Law<kOuterMpc, float>::Runtime> && damp::is_same_v<outer_of<Law<kOnMpc, float>::Dense>, Law<kOuterMpc, float>::Dense>);
-static_assert(sizeof(outer_of<Law<kOnMpc, float>>) < sizeof(Law<kOuterMpc, float>::Dense)); // no rows for the limit the part leaves out, inside a composite too
+static_assert(damp::is_same_v<outer_of<Law<kOnMpc, float>::Dense>, Law<kOuterMpc, float>::Dense>);
+static_assert(sizeof(outer_of<Law<kOnMpc, float>>) < sizeof(Law<kOuterMpc, float>::Dense)); // its QP in flash, and no rows for the limit it leaves out, inside a composite too
 
 // An operator with a clamp of its own has no output part: it holds a limit unless it says otherwise,
 // whatever its first part holds, so a Cascade around it looks for saturation.
