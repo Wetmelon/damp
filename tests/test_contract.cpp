@@ -1358,7 +1358,9 @@ static_assert(ReportsLastUpdate<ParameterDriftMonitor<float>> && GainRetunable<P
 // governor's polyhedron its limits, and no get_ prefix.
 static_assert(!NamesGain<InnovationDOB<float>> && requires(const InnovationDOB<float>& d) { d.innovation_weight(); });
 static_assert(!NamesGain<FirstOrderPlantEstimator<float>> && requires(const FirstOrderPlantEstimator<float>& e) { e.steady_state_gain(); });
-static_assert(HoldsLimits<ActionGovernor<2, 1, float>> && !SetsBounds<ActionGovernor<2, 1, float>>);
+static_assert(!SetsBounds<ActionGovernor<2, 1, float>> && requires(ActionGovernor<2, 1, float>& g) {
+    { g.set_limits(g.limits()) } -> damp::same_as<bool>;
+});
 static_assert(requires(const Delay<4, float>& d) {
     { d.delay_samples() } -> std::same_as<size_t>;
 });
@@ -1873,8 +1875,6 @@ template<typename L>
 concept ReadsStateLimits = requires(const L& law) { law.state_limits(); };
 template<typename L>
 concept ReadsCoupledLimits = requires(const L& law) { law.coupled_limits(); };
-template<typename L>
-concept ReadsStorage = requires(const L& law) { law.limits(); };
 
 } // namespace
 
@@ -1972,7 +1972,7 @@ TEST_SUITE("set_limits on the QP laws") {
         static_assert(!detail::limits_held<Dense, design::CoupledLimits<1, Matrix<1, 2>>> && !detail::limits_held<Dense, design::DisturbanceLimits<>>);
         static_assert(!ReadsRateLimits<Dense> && !ReadsOutputLimits<Dense> && !ReadsStateLimits<Dense> && !ReadsCoupledLimits<Dense>);
         static_assert(ReadsRateLimits<Law<kQpEvery, float>> && ReadsOutputLimits<Law<kQpEvery, float>> && ReadsStateLimits<Law<kQpMhe, float>> && ReadsCoupledLimits<Law<kQpEvery, float>>);
-        static_assert(!ReadsStorage<Dense> && !ReadsStorage<Law<kQpEvery, float>> && !ReadsStorage<Law<kQpMhe, float>>); // the storage is not the user's
+        static_assert(!ShowsStorage<Dense> && !ShowsStorage<Law<kQpEvery, float>> && !ShowsStorage<Law<kQpMhe, float>>); // the storage is not the user's
         CHECK(Fixed{}.actuator_limits().upper[1] == damp::numeric_limits<float>::max());
     }
 }
