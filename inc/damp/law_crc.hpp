@@ -12,8 +12,7 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/detail/convert.hpp"
-#include "damp/math/complex.hpp"
+#include "damp/detail/named_constant.hpp"
 #include "damp/matrix/matrix.hpp"
 
 namespace damp {
@@ -64,58 +63,6 @@ struct Crc32 {
         c.byte(data[i]);
     }
     return c.value();
-}
-
-template<typename V>
-constexpr void feed_constants(Crc32& crc, const V& v);
-
-/** @brief feed_constants of each member of an aggregate, in order: what with_members calls. */
-struct FeedMembers {
-    Crc32* crc{nullptr}; ///< The CRC fed
-
-    /** @brief Feeds each member. */
-    template<typename... M>
-    constexpr void operator()(const M&... m) const {
-        (feed_constants(*crc, m), ...);
-    }
-};
-
-/**
- * @brief Feeds @p v's bytes as law_crc defines them: a floating-point number its bit pattern, a
- *        matrix its size and then its entries row by row, an array and a complex number each part
- *        in order, a struct each member in declaration order, and any other scalar its value
- */
-template<typename V>
-constexpr void feed_constants(Crc32& crc, const V& v) {
-    if constexpr (damp::is_floating_point_v<V>) {
-        static_assert(sizeof(V) == 4 || sizeof(V) == 8, "law_crc: a floating-point value of 4 or 8 bytes, float or double");
-        if constexpr (sizeof(V) == 4) {
-            crc.little_endian(damp::bit_cast<uint32_t>(v), 4);
-        } else {
-            crc.little_endian(damp::bit_cast<uint64_t>(v), 8);
-        }
-    } else if constexpr (damp::is_integral_v<V> || __is_enum(V)) {
-        crc.little_endian(static_cast<uint64_t>(static_cast<uint32_t>(v)), 4);
-    } else if constexpr (damp::is_complex_v<V>) {
-        feed_constants(crc, v.real());
-        feed_constants(crc, v.imag());
-    } else if constexpr (MatrixLike<V>) {
-        crc.little_endian(V::rows(), 4);
-        crc.little_endian(V::cols(), 4);
-        for (size_t i = 0; i < V::rows(); ++i) {
-            for (size_t j = 0; j < V::cols(); ++j) {
-                feed_constants(crc, v(i, j));
-            }
-        }
-    } else if constexpr (ArrayParts<V>::value) {
-        for (size_t i = 0; i < ArrayParts<V>::size; ++i) {
-            feed_constants(crc, v[i]);
-        }
-    } else if constexpr (requires { v.law_values(); }) {
-        feed_constants(crc, v.law_values()); // a class whose members are private names them
-    } else {
-        detail::with_members(v, FeedMembers{&crc});
-    }
 }
 
 /** @brief The CRC of @p res in @p T, with the count of bytes it covers: law_crc's, which the design report prints beside it. */

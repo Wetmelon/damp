@@ -120,6 +120,10 @@ def decl(code):
         s = l.strip()
         if not s or s.startswith("//"):
             continue
+        # An alias template a user names as a type (PatternMatrix, ConstMatrix, Vec3), not a computed one (design_t).
+        m = re.match(r"using ([A-Z]\w*) =", s)
+        if m and i > 0:
+            return ("type", m.group(1), i)
         if s.startswith("#") or s.startswith("namespace") or s.startswith("using"):
             return None  # file-level / namespace brief, not a public entity
         # Consume template parameter headers (possibly line-wrapped) and requires-

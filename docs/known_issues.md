@@ -1,6 +1,6 @@
 # Known issues
 
-Compiler bugs, and compiler behavior, that change the results of code built with Damp or stop it from building. Each entry gives the compilers and flags, what goes wrong, what Damp does about it, and what your own code needs. Last checked 2026-12-22. For the scope limits of the library itself, see [known_limitations.md](known_limitations.md).
+Compiler bugs, and compiler behavior, that change the results of code built with Damp or stop it from building. Each entry gives the compilers and flags, what goes wrong, what Damp does about it, and what your own code needs. Last checked 2026-12-23. For the scope limits of the library itself, see [known_limitations.md](known_limitations.md).
 
 | Issue | Compilers | Damp | Your code |
 | --- | --- | --- | --- |
@@ -10,6 +10,7 @@ Compiler bugs, and compiler behavior, that change the results of code built with
 | Vectorizer wrong code | GCC 15.1 and 15.2, `-O3 -ffast-math` | Worked around | Possible |
 | Fused multiply-add and fast-math folds | Any FMA target | Written for it | Exact comparisons break |
 | Internal error on a computed alias argument | GCC 13.2 and 13.3 | Worked around | Possible with a shape in an alias |
+| Two files' constants of one name | GCC 14 | Worked around after 0.7.0 | Affected in a template on `const auto&` |
 
 ## `pow(0, y)` folded to 0
 
@@ -113,4 +114,28 @@ template<In S> using Alias = Box<Out{S.b ? S.a : 0u}>; // GCC 13: internal compi
 template<typename R> struct Traits { static constexpr In shape{1, 2}; };
 template<typename R> Alias<Traits<R>::shape> f(R);
 int main() {}
+```
+
+## Two files' constants of one name
+
+A template on `const auto&` that takes a `static constexpr` object is a specialization of its own in each file, since each file has its own object. GCC 14 gives the template's functions and constants external linkage anyway, under a name that holds the object's name and not its value. Where two files each have a `static constexpr` object of one name, the linker then keeps one file's copy for both, and nothing warns. With Damp 0.7.0 and earlier, two files that each name their design `kRes` can both run the first one's gains.
+
+- **Compilers:** GCC 14.2, the one 14.x tested, on `x86_64-w64-mingw32`, Debian, and `arm-none-eabi`. GCC 11.5, 12.5, 13.2, 13.3, 15.2, 15.3, 16.2, and trunk (`17.0.0 20261212`) are unaffected, and so is clang.
+- **Trigger:** A function or a constant of the template that is not inlined: almost all of them at `-O0`, the larger ones at `-Os`, and a few at `-O2`. An anonymous namespace does not help.
+- **Damp:** Worked around after 0.7.0 ([#774](https://github.com/Wetmelon/damp/issues/774)). `Law<kRes, T>`, `PatternMatrix<kF, T>`, and `ConstMatrix<kA>` name your object with a digest of its type and its numbers, so two designs have two names, and two copies of one design share their code. With 0.7.0, give each design its own name (`kPitchRes`, `kYawRes`), or put each in a namespace with a name of its own.
+- **Your code:** A template of your own on `const auto&` is affected. Give each file's object its own name, or take the object by value, `template<Design Res>`, whose name then holds its numbers: this needs a type with public members alone.
+- **Upstream:** GCC 15 is correct. Not reported for GCC 14 yet.
+
+```cpp
+// gain.hpp
+struct Design { double Kp; };
+template<const auto& Res> struct Gain { double step(double e) const { return Res.Kp * e; } };
+
+// a.cpp
+static constexpr Design kRes{10.0};
+double tick_a(double e) { return Gain<kRes>{}.step(e); }
+
+// b.cpp
+static constexpr Design kRes{1000.0};
+double tick_b(double e) { return Gain<kRes>{}.step(e); } // GCC 14 at -O0, linked after a.cpp: 10·e
 ```

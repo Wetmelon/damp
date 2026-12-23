@@ -530,9 +530,9 @@ TEST_SUITE("design::observer: one call for every filter gain") {
         static_assert(sizeof(kPlacedCart) == sizeof(kGivenCart));
         //! The recursive filter of a Kalman design, on its constants; for the others a name that does
         //! not compile where it is used, and says why (detail::NoRecursiveFilter).
-        static_assert(std::is_same_v<Law<kKalmanCart, float>::Recursive, KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float, damp::detail::ConstantKalman<kKalmanCart, float>>>);
-        static_assert(std::is_same_v<Law<kPlacedCart, float>::Recursive, damp::detail::NoRecursiveFilter<kPlacedCart>>);
-        static_assert(std::is_same_v<Law<kGivenCart, float>::Recursive, damp::detail::NoRecursiveFilter<kGivenCart>>);
+        static_assert(std::is_same_v<Law<kKalmanCart, float>::Recursive, KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float, damp::detail::ConstantKalman<damp::detail::law_named<kKalmanCart, float>(), float>>>);
+        static_assert(std::is_same_v<Law<kPlacedCart, float>::Recursive, damp::detail::NoRecursiveFilter<damp::detail::law_named<kPlacedCart, float>()>>);
+        static_assert(std::is_same_v<Law<kGivenCart, float>::Recursive, damp::detail::NoRecursiveFilter<damp::detail::law_named<kGivenCart, float>()>>);
         //! The same three spellings for every kind, the same estimate.
         Law<kGivenCart, double>::Tunable  law;
         Law<kGivenCart, double>           folded;

@@ -432,8 +432,8 @@ static_assert(std::is_same_v<Law<kLqgDistDelayed, double>::Dense, decltype(LQG{k
 static_assert(std::is_same_v<runtime_t<decltype(kLqr)>, Law<kLqr, float>::Dense>);
 static_assert(std::is_same_v<runtime_t<decltype(kLqgi), double>, decltype(LQGI{kLqgi})>);
 static_assert(std::is_same_v<runtime_t<decltype(kLqgDistDelayed), float>, Law<kLqgDistDelayed, float>::Dense>);
-static_assert(std::is_base_of_v<StateFeedback<LqShape{.nx = 2, .nu = 1}, NoEstimator, float, detail::LqStore<kLqr, float, detail::Storage::members>>, Law<kLqr, float>::Tunable>); // on the design's nonzeros, as members
-static_assert(std::is_base_of_v<StateFeedback<LqShape{.nx = 2, .nu = 1}, NoEstimator, float, detail::LqStore<kLqr, float, detail::Storage::constants>>, Law<kLqr, float>>);        // on the design's constants
+static_assert(std::is_base_of_v<StateFeedback<LqShape{.nx = 2, .nu = 1}, NoEstimator, float, detail::LqStore<detail::law_named<kLqr, float>(), float, detail::Storage::members>>, Law<kLqr, float>::Tunable>); // on the design's nonzeros, as members
+static_assert(std::is_base_of_v<StateFeedback<LqShape{.nx = 2, .nu = 1}, NoEstimator, float, detail::LqStore<detail::law_named<kLqr, float>(), float, detail::Storage::constants>>, Law<kLqr, float>>);        // on the design's constants
 
 // What the law has follows from its design: a data member it does not carry is an empty type, a function does not compile.
 template<typename L>

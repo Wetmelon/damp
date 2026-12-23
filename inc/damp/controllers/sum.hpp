@@ -19,6 +19,7 @@
 #include "damp/design/detail/siso_actuator_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/detail/convert.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/detail/law_family.hpp"
 #include "damp/estimation/detail/estimate.hpp"
@@ -340,6 +341,10 @@ template<typename Inner, typename Forward, typename... Opts>
 } // namespace design
 
 namespace detail {
+
+/** @brief A sum's members, counted by hand, since the count by braces is ambiguous on a tuple of one term: with_members does not compile on another number. */
+template<typename T, typename Inner, typename... Terms>
+inline constexpr size_t member_count<design::SumResult<T, Inner, Terms...>> = 6;
 
 /** @brief What a sum reads of its design beside its parts: its period. */
 template<typename T, SisoShape Siso = SisoShape{}>

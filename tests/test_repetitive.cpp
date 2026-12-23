@@ -483,7 +483,7 @@ TEST_SUITE("Repetitive Law") {
         //! The structure is the buffer the design's period needs: the Law is the runtime of that
         //! buffer, its design checked where it is declared (valid() is true, no flag), and ::Dense is
         //! the runtime of that buffer. Both retune within it (set_gains, set_frequency).
-        static_assert(std::is_base_of_v<RepetitiveController<202, float, 2, detail::ConstantGainSet<kBinomial, float>>, Law<kBinomial, float>>);
+        static_assert(std::is_base_of_v<RepetitiveController<202, float, 2, detail::ConstantGainSet<detail::law_named<kBinomial, float>(), float>>, Law<kBinomial, float>>);
         static_assert(std::is_same_v<Law<kBinomial, float>::Dense, RepetitiveController<202, float, 2>>);
         static_assert(sizeof(Law<kBinomial, float>::Tunable) <= sizeof(Law<kBinomial, float>::Dense));
         // law = kBinomial.as<float>(); // ill-formed: nothing is assigned to it (Law::operator=)

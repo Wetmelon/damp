@@ -19,15 +19,19 @@
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
+#include "damp/controllers/pid.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
+#include "damp/design/margins.hpp"
 #include "damp/design/model_inverse.hpp"
+#include "damp/design/pid_design.hpp"
 #include "damp/design/tracked_outputs.hpp"
 #include "damp/detail/law.hpp"
 #include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/eso.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
+#include "damp/estimation/sensor_fusion.hpp"
 #include "damp/estimation/update_status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
@@ -55,8 +59,9 @@ constexpr StateSpace<2, 1, 1, double, 2, 1> mass_spring() {
     return s; // G = I, H = I by default
 }
 
-inline constexpr auto kPlant = *discretize(mass_spring(), kTs);
-inline constexpr auto kDelayed = *discretize(mass_spring(), kTs, design::InputDelay{kTs}); // [x; u(k−1)]
+inline constexpr auto       kPlant = *discretize(mass_spring(), kTs);
+inline constexpr StateSpace kLag{.A = {{-1.0}}, .B = {{1.0}}, .C = {{1.0}}};
+inline constexpr auto       kDelayed = *discretize(mass_spring(), kTs, design::InputDelay{kTs}); // [x; u(k−1)]
 
 inline constexpr Matrix kQ2{{1e3, 0.0}, {0.0, 1.0}};
 inline constexpr Matrix kQ3{{1e3, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 0.0}};
@@ -184,7 +189,7 @@ TEST_SUITE("ConstMatrix") {
     }
 
     TEST_CASE("it is the store a Law holds a design's matrix in: its ones need no multiply, and it multiplies a matrix") {
-        static_assert(std::is_same_v<ConstMatrix<kSparse>, detail::OnDesign<kSparse, detail::Storage::constants>>);
+        static_assert(std::is_same_v<ConstMatrix<kSparse>, detail::OnDesign<detail::named<kSparse>(), detail::Storage::constants>>);
         static_assert(ConstMatrix<kSparse>::constant && ConstMatrix<kSparse>::NV == 4); // 0.5, −1, 2, and 3: the 1 is no value
         static_assert(ConstMatrix<kSparse>::pattern(0, 0) == PatternEntry::one);
         static constexpr Matrix<4, 2, double> kM{{1.0, 2.0}, {3.0, 4.0}, {5.0, 6.0}, {7.0, 8.0}};
@@ -193,6 +198,33 @@ TEST_SUITE("ConstMatrix") {
         static constexpr Matrix kF{{1.0F, 0.1F}, {0.0F, 1.0F}};
         static constexpr Matrix kP{{2.0F, 0.5F}, {0.5F, 1.0F}};
         CHECK(test::within_ulps(quadratic_form(ConstMatrix<kF>{}, kP), quadratic_form(kF, kP), 4.0F)); // F P Fᵀ, as a filter takes it
+    }
+}
+
+TEST_SUITE("A design's name in its Law") {
+    // Two files' kRes must have two names (#774); checks/law_twins/ runs two such files.
+    TEST_CASE("it holds the design's type and every number, and not the object's identity alone") {
+        static constexpr auto kGain = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, kTs);
+        static constexpr auto kSame = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, kTs);
+        static constexpr auto kNext = design::pid(design::Parallel{.Kp = 2.0000000000000004, .Ki = 5.0}, kTs); // an ulp away
+        static_assert(detail::constant_digest<kGain> == detail::constant_digest<kSame>);
+        static_assert(detail::constant_digest<kGain> != detail::constant_digest<kNext>);
+        static_assert(&detail::law_named<kGain, float>() != &kGain && detail::law_named<kGain, float>().gains.Kp == 2.0);
+        // One set of numbers in two types: the attitude's filter and the angle's
+        static constexpr auto kAttitude = design::complementary({.tau = 0.5});
+        static constexpr auto kAngle = design::complementary({.tau = 0.5}, design::ScalarEstimate{});
+        static_assert(detail::constant_digest<kAttitude> != detail::constant_digest<kAngle>);
+        // The margins of a Require are not in the name: no Law reads them
+        static constexpr auto kPlain = design::pid(kLag, kTs, design::LoopShape{.crossover = 2.0});
+        static constexpr auto kChecked = design::pid(kLag, kTs, design::LoopShape{.crossover = 2.0}, design::Require{.phase_margin = 30.0});
+        static_assert(std::is_same_v<decltype(detail::law_named<kChecked, float>()), decltype(detail::law_named<kPlain, float>())>);
+    }
+
+    TEST_CASE("a design made at start-up has no numbers to name it by, and names its ::Dense") {
+        const volatile double kp = 2.0; // measured when the program starts
+        static const auto     kStarted = design::pid(design::Parallel{.Kp = static_cast<double>(kp), .Ki = 5.0}, kTs);
+        static_assert(&detail::law_named<kStarted, float>() == &kStarted);
+        static_assert(std::is_same_v<Law<kStarted, float>::Dense, PIDController<float>>);
     }
 }
 

@@ -1376,7 +1376,7 @@ public:
      * @param R Covariance of the reading's noise, positive semidefinite. A row with no variance is a perfect measurement.
      */
     template<const auto& Pattern, size_t NY2>
-    constexpr void update(const ColVec<NY2, T>& y, const PatternMatrix<Pattern, T>& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R) {
+    constexpr void update(const ColVec<NY2, T>& y, const detail::PatternMatrix<Pattern, T>& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R) {
         correct_reading(y, C, R, detail::NoGate{});
     }
 
@@ -1384,7 +1384,7 @@ public:
     template<const auto& Pattern, size_t NY2>
     constexpr void update(
         const ColVec<NY2, T>&                             y,
-        const PatternMatrix<Pattern, T>&                  C,
+        const detail::PatternMatrix<Pattern, T>&          C,
         const Matrix<NY2, NU, T>&                         D,
         const damp::type_identity_t<Matrix<NY2, NY2, T>>& R
     ) {
