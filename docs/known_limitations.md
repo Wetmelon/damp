@@ -43,7 +43,7 @@ During 0.x, a release may rename or change the API with no deprecation cycle (se
 - Every disturbance reaches a late reading exactly, with the value it had when the reading was taken.
 - An estimated `d` reaches a late reading as a state of the plant held over each period, through its `B_d` and `C_d` (through `u` for an `InputDisturbance`).
 - A `MeasuredDisturbance` reaches a late reading through the motion of the plant under `d`.
-- On a plant with an input delay, an `InputDisturbance` enters through the delay states, so its random walk moves `x` only through them. This is exact for a delay of one sample or more. For a shorter delay, it leaves out the part of the last period after the switch.
+- On a plant with an input delay, an `InputDisturbance` enters through the delay states, so its random walk moves `x` only through them, and not within a period. This is an approximation, for a whole sample as for a fraction. On a servo axis read to 10⁻⁴ rad, the estimate's error is within 0.001 % of the best filter's. It matters where the sensor is far more precise than the load moves the plant in a period (24 % more error in the speed, read to 10⁻⁶ rad), or where the reading sees `u` directly (`D ≠ 0`).
 
 **MHE with delays:**
 
