@@ -1696,7 +1696,7 @@ AllMarginResult<T> allmargin(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const s
 /**
  * @brief Disk margin of a SISO loop.
  * @note Forwards to analysis::disk_margin. Compare with MATLAB®'s DM = diskmargin(L, sigma):
- *       DiskMargin = alpha, GainMargin = [gain_low gain_high], PhaseMargin = ±phase_margin_deg,
+ *       DiskMargin = alpha, GainMargin = [gain_low gain_high], PhaseMargin = ±phase_margin,
  *       Frequency = frequency.
  */
 template<size_t NX, size_t NW, size_t NV, typename T>

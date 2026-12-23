@@ -152,7 +152,7 @@ TEST_SUITE("Analysis - Bode Response") {
         CHECK(bw.value() == doctest::Approx(1.0).epsilon(0.05));
 
         // Phase at DC should be ~0°
-        CHECK(result.points[0].phase_deg == doctest::Approx(0.0).epsilon(1.0));
+        CHECK(result.points[0].phase == doctest::Approx(0.0).epsilon(1.0));
     }
 
     TEST_CASE("Second-order system Bode response") {
@@ -351,7 +351,7 @@ TEST_SUITE("Analysis - Pole Analysis") {
 TEST_SUITE("Analysis - Unwrapped Margins and Discrete Bode") {
     TEST_CASE("Phase unwrap removes 180-degree discontinuity") {
         std::vector<double> wrapped{170.0, 179.0, -179.0, -170.0};
-        auto                unwrapped = analysis::unwrap_phase_deg(wrapped);
+        auto                unwrapped = analysis::unwrap_phase(wrapped);
 
         REQUIRE(unwrapped.size() == wrapped.size());
         CHECK(unwrapped[0] == doctest::Approx(170.0));
@@ -555,13 +555,13 @@ TEST_SUITE("Analysis - Nichols") {
         REQUIRE(nc.points.size() == bd.points.size());
         for (size_t i = 0; i < nc.points.size(); ++i) {
             CHECK(nc.points[i].omega == doctest::Approx(bd.points[i].omega));
-            CHECK(nc.points[i].phase_deg == doctest::Approx(bd.points[i].phase_deg));
+            CHECK(nc.points[i].phase == doctest::Approx(bd.points[i].phase));
             CHECK(nc.points[i].magnitude_db == doctest::Approx(bd.points[i].magnitude_db));
         }
 
         // DC: |G|=1 → 0 dB, phase → 0°
         CHECK(nc.points.front().magnitude_db == doctest::Approx(0.0).epsilon(0.1));
-        CHECK(nc.points.front().phase_deg == doctest::Approx(0.0).epsilon(1.0));
+        CHECK(nc.points.front().phase == doctest::Approx(0.0).epsilon(1.0));
     }
 
     TEST_CASE("Nichols from BodeResult conversion") {
@@ -764,7 +764,7 @@ TEST_SUITE("Analysis - Contour pole skip (optional FRF)") {
         for (const auto& pt : bd.points) {
             CHECK(damp::isfinite(pt.magnitude));
             CHECK(damp::isfinite(pt.magnitude_db));
-            CHECK(damp::isfinite(pt.phase_deg));
+            CHECK(damp::isfinite(pt.phase));
         }
     }
 

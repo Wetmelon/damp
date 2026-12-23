@@ -640,8 +640,8 @@ TEST_SUITE("SerialArmPoseFilter") {
         CHECK(design::serial_arm_pose(telescope, ArmPoseNoise{.length_walk = 5.0}).status == DesignStatus::bad_weights);
         const auto mm = design::serial_arm_pose(telescope, ArmPoseNoise{.angle_walk = 0.02, .length_walk = 5.0, .initial_angle_std = 0.1, .initial_length_std = 10.0, .angle_std = 0.01, .length_std = 0.5});
         REQUIRE(mm.success);
-        CHECK(mm.Qc[0] == doctest::Approx(0.02 * 0.02));
-        CHECK(mm.Qc[3] == doctest::Approx(25.0));
+        CHECK(mm.Q[0] == doctest::Approx(0.02 * 0.02));
+        CHECK(mm.Q[3] == doctest::Approx(25.0));
         CHECK(mm.P0[0] == doctest::Approx(0.01));
         CHECK(mm.P0[3] == doctest::Approx(100.0));
         CHECK(mm.R_joint[0] == doctest::Approx(1e-4));

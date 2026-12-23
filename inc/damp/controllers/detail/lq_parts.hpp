@@ -69,7 +69,7 @@ enum class LqSlot : uint8_t {
     law_integrated,       ///< StateFeedbackCore's entries of y_ref the integrators read (no integrators, or one per reference)
     law_point,            ///< StateFeedbackCore's operating point (a design about no point)
     target_offset,        ///< A steady-state target's [x_t; u_t] at the operating point (a target about no point)
-    design_adrc_gains,    ///< StateFeedbackResult's ωc, ωo, and b₀ (a design of another family than design::adrc's)
+    design_adrc_spec,     ///< StateFeedbackResult's ωc, ωo, and b₀ (a design of another family than design::adrc's)
 };
 
 } // namespace detail

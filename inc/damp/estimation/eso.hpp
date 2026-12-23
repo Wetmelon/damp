@@ -54,18 +54,18 @@ namespace damp {
 namespace design {
 
 /**
- * @struct ESOGains
+ * @struct ESOSpec
  * @brief Tunes an extended-state observer by its bandwidth ωo and the plant's gain b₀.
  *
  * It is the input of `design::eso`, as in `design::eso<2>({.bandwidth = 40.0, .b0 = 20.0}, Ts)`, and the
- * observer half of the gains `design::adrc` takes (ADRCGains), whose observer has the same poles. On a plant,
- * `design::eso(plant, Ts, ESOGains{.bandwidth = 40.0})`, the order and a `b0` left at 0 are the plant's.
+ * observer half of what `design::adrc` takes (ADRCSpec), whose observer has the same poles. On a plant,
+ * `design::eso(plant, Ts, ESOSpec{.bandwidth = 40.0})`, the order and a `b0` left at 0 are the plant's.
  *
  * @tparam T Scalar type (deduced from bandwidth when the type is named)
  */
 template<typename T = double>
-struct ESOGains {
-    using option_kind = kind::ESOGains; ///< The spec of design::eso on a plant, the argument after the plant and Ts, never an option
+struct ESOSpec {
+    using option_kind = kind::ESOSpec; ///< The spec of design::eso on a plant, the argument after the plant and Ts, never an option
 
     T bandwidth{}; ///< Observer bandwidth ωo [rad/s], > 0: every observer pole is at −ωo
 
@@ -196,7 +196,7 @@ constexpr void discrete_eso(ESOResult<NX, T>& r) {
 using eso_options = option_set<>;
 
 /** @brief The spec design::eso takes after a plant and Ts. */
-using eso_spec = spec_set<kind::ESOGains>;
+using eso_spec = spec_set<kind::ESOSpec>;
 
 /**
  * @brief What an ESO or an ADRC reads of its plant @p P, the chain y⁽ⁿ⁾ = f + b₀u it is taken as:
@@ -282,15 +282,15 @@ template<size_t NN, size_t ND, typename T>
 }
 
 /**
- * @brief Readies the gains @p g of an ESO or an ADRC on @p plant at @p Ts: its `b0` the plant's
+ * @brief Readies the spec @p g of an ESO or an ADRC on @p plant at @p Ts: its `b0` the plant's
  *        where left at 0
  * @return plant_status's for the plant's realization at Ts (invalid_sample_time for a discrete one
  *         or a Ts that is not finite and positive, bad_weights for an entry that is not finite);
  *         invalid_parameter for a `b0` that is not finite, a TransferFunction with den[0] = 0, or a
  *         plant whose relative degree is not its order, so that no b₀ is the plant's; else ok
  */
-template<typename P, typename Gains>
-[[nodiscard]] constexpr DesignStatus chain_gains(const P& plant, chain_plant_scalar_t<P> Ts, Gains& g) {
+template<typename P, typename Spec>
+[[nodiscard]] constexpr DesignStatus chain_spec(const P& plant, chain_plant_scalar_t<P> Ts, Spec& g) {
     using T = chain_plant_scalar_t<P>;
     const auto sys = chain_realization(plant);
     if (!sys) {
@@ -322,7 +322,7 @@ template<typename P, typename Gains>
  * with the measurement, and `step` does both.
  *
  * The estimate is [ŷ, f̂] for NX = 1 and [ŷ, ẏ, f̂] for NX = 2, with every observer pole at
- * @f$-\omega_o@f$. On a plant, `eso(plant, Ts, ESOGains{…})`, the order and @f$b_0@f$ are the
+ * @f$-\omega_o@f$. On a plant, `eso(plant, Ts, ESOSpec{…})`, the order and @f$b_0@f$ are the
  * plant's. The continuous design's gains β (binomial) are in the result for analysis. Only plant
  * orders NX = 1 and NX = 2 are supported, as in linear ADRC. The observer never divides by b₀. A negative
  * b₀ is a reverse-acting plant, which `design::adrc` takes too, and b₀ = 0 with u = 0 is a plain
@@ -330,7 +330,7 @@ template<typename P, typename Gains>
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kRes = design::eso<2>({.bandwidth = 40.0, .b0 = 20.0}, kTs); // the gains, then Ts
+ * constexpr auto kRes = design::eso<2>({.bandwidth = 40.0, .b0 = 20.0}, kTs); // the spec, then Ts
  * static constinit ESO obs{kRes.as<float>()};
  *
  * // The ISR, with the reading and the input applied over the period before it
@@ -341,7 +341,7 @@ template<typename P, typename Gains>
  * @endcode
  *
  * @tparam NX The plant's order n: 1 or 2, another does not compile. The observer estimates NX + 1 states.
- * @param gains The observer bandwidth ωo [rad/s] and the plant's high-frequency gain b₀.
+ * @param spec The observer bandwidth ωo [rad/s] and the plant's high-frequency gain b₀.
  * @param Ts The runtime's sample period [s], finite and positive.
  * @param opts No option yet: the pack keeps the shape every design shares, and an option given here does not compile.
  * @return The design, an @ref ESOResult, with β, Φ, Γ, L, and the status.
@@ -383,7 +383,7 @@ template<typename P, typename Gains>
  */
 template<size_t NX, typename T, typename... Opts>
     requires(!detail::design_option<T>)
-constexpr ESOResult<NX, T> eso(const ESOGains<T>& gains, T Ts, const Opts&... opts) {
+constexpr ESOResult<NX, T> eso(const ESOSpec<T>& spec, T Ts, const Opts&... opts) {
     static_assert(NX == 1 || NX == 2, "ESO supports 1st- and 2nd-order plants only");
     detail::eso_options::check<Opts...>();
     (static_cast<void>(opts), ...);
@@ -391,8 +391,8 @@ constexpr ESOResult<NX, T> eso(const ESOGains<T>& gains, T Ts, const Opts&... op
     if (!damp::finite_positive(Ts)) {
         return detail::refused<ESOResult<NX, T>>(DesignStatus::invalid_sample_time);
     }
-    const T    wo = gains.bandwidth;
-    const T    b0 = gains.b0;
+    const T    wo = spec.bandwidth;
+    const T    b0 = spec.b0;
     const bool ok = damp::finite_positive(wo) && damp::isfinite(b0);
     if (!ok) {
         return detail::refused<ESOResult<NX, T>>(DesignStatus::invalid_parameter);
@@ -431,9 +431,9 @@ constexpr ESOResult<NX, T> eso(const ESOGains<T>& gains, T Ts, const Opts&... op
 /** @brief Refuses a call without `Ts`. */
 template<size_t NX, typename T = double, typename... Opts>
     requires(!detail::gives_sample_time<Opts...>)
-constexpr auto eso(const ESOGains<T>& gains, const Opts&... opts) {
+constexpr auto eso(const ESOSpec<T>& spec, const Opts&... opts) {
     detail::refuse_without_ts<T, Opts...>();
-    return eso<NX>(gains, T{0}, opts...);
+    return eso<NX>(spec, T{0}, opts...);
 }
 
 /**
@@ -442,20 +442,20 @@ constexpr auto eso(const ESOGains<T>& gains, const Opts&... opts) {
  *
  * The plant is the chain @f$y^{(n)} = f + b_0 u@f$ it acts as: a `StateSpace` of n states, its
  * @f$b_0 = C A^{n-1} B@f$, or a `TransferFunction` of relative degree n, its @f$b_0@f$ the ratio of
- * the leading coefficients. So the order is deduced, and a `b0` left at 0 in the gains is the
+ * the leading coefficients. So the order is deduced, and a `b0` left at 0 in the spec is the
  * plant's; one given is used as given, a deliberate mismatch included. The rest of the plant's
  * dynamics is the disturbance the observer estimates. A plant of another order does not compile.
  *
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kMotor = TransferFunction{.num = {20.0}, .den = {0.05, 1.0, 0.0}}; // 20/(s(0.05s + 1)): n = 2, b₀ = 400
- * constexpr auto res = design::eso(kMotor, kTs, design::ESOGains{.bandwidth = 40.0});
+ * constexpr auto res = design::eso(kMotor, kTs, design::ESOSpec{.bandwidth = 40.0});
  * static constinit ESO obs{res.as<float>()};
  * @endcode
  *
  * @param plant Continuous SISO plant, a `StateSpace` of 1 or 2 states or a `TransferFunction` of relative degree 1 or 2.
  * @param Ts The runtime's sample period [s], finite and positive.
- * @param gains `ESOGains`, its type named: the bandwidth ωo, and `b0` left at 0 for the plant's.
+ * @param spec `ESOSpec`, its type named: the bandwidth ωo, and `b0` left at 0 for the plant's.
  * @param opts None: an option does not compile.
  * @return The design, an @ref ESOResult of the plant's order, with β, Φ, Γ, L, and the status.
  *
@@ -468,19 +468,19 @@ constexpr auto eso(const ESOGains<T>& gains, const Opts&... opts) {
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
     requires detail::ChainPlant<P>
-[[nodiscard]] constexpr auto eso(const P& plant, damp::type_identity_t<detail::chain_plant_scalar_t<P>> Ts, const Spec& gains = Spec{}, const Opts&... opts) {
+[[nodiscard]] constexpr auto eso(const P& plant, damp::type_identity_t<detail::chain_plant_scalar_t<P>> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
     using T = detail::chain_plant_scalar_t<P>;
     constexpr bool kFits = detail::eso_spec::check<Spec>() && detail::chain_order_fits<P>();
     using Result = ESOResult<kFits ? detail::chain_plant<P>::order : 1, T>;
     if constexpr (!kFits) {
         static_cast<void>(plant);
         static_cast<void>(Ts);
-        static_cast<void>(gains);
+        static_cast<void>(spec);
         (static_cast<void>(opts), ...);
         return Result{}; // the message says why: nothing further
     } else {
-        ESOGains<T> g{.bandwidth = static_cast<T>(gains.bandwidth), .b0 = static_cast<T>(gains.b0)};
-        if (const DesignStatus st = detail::chain_gains(plant, Ts, g); st != DesignStatus::ok) {
+        ESOSpec<T> g{.bandwidth = static_cast<T>(spec.bandwidth), .b0 = static_cast<T>(spec.b0)};
+        if (const DesignStatus st = detail::chain_spec(plant, Ts, g); st != DesignStatus::ok) {
             detail::eso_options::check<Opts...>();
             return detail::refused<Result>(st);
         }
@@ -491,9 +491,9 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
 /** @brief Refuses a call without `Ts`. */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
     requires detail::ChainPlant<P> && (!detail::gives_sample_time<Spec>)
-constexpr auto eso(const P& plant, const Spec& gains = Spec{}, const Opts&... opts) {
+constexpr auto eso(const P& plant, const Spec& spec = Spec{}, const Opts&... opts) {
     detail::refuse_without_ts<P, Spec, Opts...>();
-    return eso(plant, detail::chain_plant_scalar_t<P>{0}, gains, opts...);
+    return eso(plant, detail::chain_plant_scalar_t<P>{0}, spec, opts...);
 }
 
 } // namespace design

@@ -690,7 +690,7 @@ plotlypp::Figure plot_bode(
     for (const auto& pt : bode.points) {
         omega.push_back(static_cast<double>(pt.omega));
         mag_db.push_back(static_cast<double>(pt.magnitude_db));
-        phase_deg.push_back(static_cast<double>(pt.phase_deg));
+        phase_deg.push_back(static_cast<double>(pt.phase));
     }
 
     auto mag_trace = Scatter()
@@ -1229,10 +1229,10 @@ plotlypp::Figure nicholsplot(const analysis::NicholsResult<T>& nich, const std::
     phase_deg.reserve(nich.points.size());
     mag_db.reserve(nich.points.size());
     for (const auto& p : nich.points) {
-        phase_deg.push_back(static_cast<double>(p.phase_deg));
+        phase_deg.push_back(static_cast<double>(p.phase));
         mag_db.push_back(static_cast<double>(p.magnitude_db));
     }
-    phase_deg = analysis::unwrap_phase_deg(phase_deg); // continuous through −180°, where the chart matters
+    phase_deg = analysis::unwrap_phase(phase_deg); // continuous through −180°, where the chart matters
 
     Figure fig;
     // M-grid first so the locus draws on top

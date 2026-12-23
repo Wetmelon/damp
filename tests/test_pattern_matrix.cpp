@@ -246,7 +246,7 @@ TEST_SUITE("ESKF on sparse Jacobians") {
     /// The same run on the sparse and the dense paths, comparing the whole state after every step.
     template<const auto& HPattern, size_t NY>
     void check_run(const Matrix<N, N>& Q) {
-        const ErrorStateKalmanFilterSpec<N, double> config{.Qc = Q, .P0 = spd<N>(0.7)};
+        const ErrorStateKalmanFilterSpec<N, double> config{.Q = Q, .P0 = spd<N>(0.7)};
         ErrorStateKalmanFilter<N, double>           sparse{config};
         ErrorStateKalmanFilter<N, double>           dense{config};
         double                                      worst = 0.0;
@@ -310,7 +310,7 @@ TEST_SUITE("ESKF on sparse Jacobians") {
 
         Matrix<N, N> lopsided = Matrix<N, N>::identity() * 1e-3;
         lopsided(1, 2) = 4e-4; // stored asymmetry: the dense path scrubs it, and so does this one
-        const ErrorStateKalmanFilterSpec<N, double> config{.Qc = lopsided, .P0 = Matrix<N, N>::identity()};
+        const ErrorStateKalmanFilterSpec<N, double> config{.Q = lopsided, .P0 = Matrix<N, N>::identity()};
         ErrorStateKalmanFilter<N, double>           f{config};
         f.predict(PatternMatrix<detail::kInsResetPattern, double>{}, 1.0); // F = I over 1 s: P gains the symmetrized Q_c
         CHECK(f.covariance()(1, 2) == doctest::Approx(2e-4));
@@ -319,7 +319,7 @@ TEST_SUITE("ESKF on sparse Jacobians") {
 
     TEST_CASE("a measurement that cannot be solved leaves the filter as it was") {
         static constexpr auto                 kP = SparsityPattern<1, N>{}.unit_diagonal(0, 0, 1);
-        ErrorStateKalmanFilterSpec<N, double> config{.Qc = Matrix<N, N>{}, .P0 = Matrix<N, N>{}};
+        ErrorStateKalmanFilterSpec<N, double> config{.Q = Matrix<N, N>{}, .P0 = Matrix<N, N>{}};
         ErrorStateKalmanFilter<N, double>     f{config};
         const ColVec<N>                       dx0{};
         const Matrix<N, N>                    before = f.covariance();
@@ -330,7 +330,7 @@ TEST_SUITE("ESKF on sparse Jacobians") {
     }
 
     TEST_CASE("the δx not yet injected is carried through F and the update") {
-        ErrorStateKalmanFilter<N, double> f{ErrorStateKalmanFilterSpec<N, double>{.Qc = Matrix<N, N>{}, .P0 = Matrix<N, N>::identity()}};
+        ErrorStateKalmanFilter<N, double> f{ErrorStateKalmanFilterSpec<N, double>{.Q = Matrix<N, N>{}, .P0 = Matrix<N, N>::identity()}};
         ColVec<N>                         dx{};
         dx[ins_err::dv] = 2.0;
         CHECK(f.set_error_state(dx));

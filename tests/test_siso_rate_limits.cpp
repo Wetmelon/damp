@@ -87,7 +87,7 @@ struct LeadLag {
     static constexpr T           Ts = static_cast<T>(1e-3);
     template<typename... O>
     static LeadLagController<T, 2> make(const O&... o) {
-        return LeadLagController<T, 2>{design::lead_lag({.phase_max = static_cast<T>(0.6), .crossover = T{20}, .dc_gain_boost = T{10}}, Ts, o...)};
+        return LeadLagController<T, 2>{design::lead_lag({.phase_boost = T{35}, .crossover = T{20}, .dc_gain_boost = T{10}}, Ts, o...)};
     }
 };
 

@@ -52,15 +52,15 @@ constexpr auto kPr2 = design::pr({.Kp = 0.8, .Ki = 60.0, .frequency = 49.0, .ban
 // The last section's pole is at z = 0, so a track() reaches the next command through the handover's fade alone.
 constexpr auto kLead1 = design::lead_lag({.K = 2.0, .z = 100.0, .p = 2.0 / kTs}, kTs, kBox, kSlew, design::Handover{.fade_time = 0.01});
 constexpr auto kLead2 = design::lead_lag({.K = 3.0, .z = 40.0, .p = 2.0 / kTs}, kTs, kWide, design::Handover{.fade_time = 0.05});
-constexpr auto kTwo1 = design::lead_lag({.phase_max = 0.6, .crossover = 20.0, .dc_gain_boost = 10.0}, kTs, kBox);
-constexpr auto kTwo2 = design::lead_lag({.phase_max = 0.9, .crossover = 35.0, .dc_gain_boost = 4.0}, kTs, kWide);
+constexpr auto kTwo1 = design::lead_lag({.phase_boost = 35.0, .crossover = 20.0, .dc_gain_boost = 10.0}, kTs, kBox);
+constexpr auto kTwo2 = design::lead_lag({.phase_boost = 50.0, .crossover = 35.0, .dc_gain_boost = 4.0}, kTs, kWide);
 constexpr auto kSmc1 = design::smc({.lambda = 20.0, .k = 1.0, .b0 = 1.0, .phi = 20.0}, kTs, kBox, kSlew);
 constexpr auto kSmc2 = design::smc({.lambda = 35.0, .k = 2.0, .b0 = 1.5, .phi = 30.0}, kTs, kWide);
 constexpr auto kStsmc1 = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, kTs, kBox, kSlew);
 constexpr auto kStsmc2 = design::stsmc({.disturbance_bound = 6.0, .b0 = 2.0, .lambda = 9.0}, kTs, kWide);
-constexpr auto kEsc1 = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = 50.0}, kTs, kBox);
-constexpr auto kEsc2 = design::esc({.dither_amplitude = 0.03, .dither_omega = 2.0 * kPi * 50.0, .gain = 90.0, .lp_omega = 70.0}, kTs, kWide);
-constexpr auto kEscTurned = design::esc({.dither_amplitude = 0.03, .dither_omega = 2.0 * kPi * 50.0, .gain = 90.0, .type = ExtremumType::Minimize, .lp_omega = 70.0, .u_init = 0.2, .demod_phase = 0.4}, kTs);
+constexpr auto kEsc1 = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lowpass_omega = 50.0}, kTs, kBox);
+constexpr auto kEsc2 = design::esc({.dither_amplitude = 0.03, .dither_omega = 2.0 * kPi * 50.0, .gain = 90.0, .lowpass_omega = 70.0}, kTs, kWide);
+constexpr auto kEscTurned = design::esc({.dither_amplitude = 0.03, .dither_omega = 2.0 * kPi * 50.0, .gain = 90.0, .type = ExtremumType::Minimize, .lowpass_omega = 70.0, .u_init = 0.2, .demodulation_phase = 23.0}, kTs);
 constexpr auto kRep1 = design::repetitive<32>({.frequency = 50.0, .gain = 0.5, .q = 0.95}, kTs, design::BinomialFilter{.half_width = 2}); // N = 20
 constexpr auto kRep2 = design::repetitive<64>({.frequency = 40.0, .gain = 0.8, .q = 0.9, .lead = 2.0 * kTs}, kTs, design::BinomialFilter<8>{});
 
@@ -150,7 +150,7 @@ std::array<T, 6> fields(const design::STSMCGains<T>& g) {
 }
 template<typename T>
 std::array<T, 5> fields(const design::ESCGains<T>& g) {
-    return {g.dither_amplitude, g.dither_omega, g.gain, g.hp_omega, g.lp_omega};
+    return {g.dither_amplitude, g.dither_omega, g.gain, g.highpass_omega, g.lowpass_omega};
 }
 template<typename T, size_t M>
 std::array<T, 7> fields(const design::RepetitiveGains<T, M>& g) {
@@ -317,7 +317,7 @@ TEST_SUITE("SISO redesign at run time") {
         CHECK(worst<T>(law, built, 0, 200) <= kTol<T>);
 
         auto spoiled = kEscTurned; // the design's own fields are checked with its gains: all of it, or nothing
-        spoiled.demod_phase = damp::test::runtime_nan<double>();
+        spoiled.demodulation_phase = damp::test::runtime_nan<double>();
         refuses<T>(law, spoiled);
     }
 

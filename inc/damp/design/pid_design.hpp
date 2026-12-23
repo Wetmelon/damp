@@ -223,11 +223,11 @@ struct LoopShape {
 
 /**
  * @struct PolePlacement
- * @brief Places the closed-loop poles of a first- or second-order plant in closed form: the roots of s² + 2ζω·s + ω² and, with ωᵢ > 0, the integrator's pole at −ωᵢ.
+ * @brief Places the closed-loop poles of a first- or second-order plant in closed form: the roots of s² + 2ζωn·s + ωn² and, with ωᵢ > 0, the integrator's pole at −ωᵢ.
  *
  * On a first-order plant @f$b_0 / (a_1 s + a_0)@f$, a PI places the pair, and @f$\omega_i@f$ must be
  * 0. On a second-order plant @f$b_0 / (a_2 s^2 + a_1 s + a_0)@f$, a PD places the pair and its
- * derivative filter's pole at @f$-10\omega@f$. With @f$\omega_i > 0@f$ a PID places the integrator's
+ * derivative filter's pole at @f$-10\omega_n@f$. With @f$\omega_i > 0@f$ a PID places the integrator's
  * pole too. The derivative is on the measurement (`c = 0`), unless a `SetpointWeights` sets both
  * weights. The rule sets the derivative filter itself, so it takes no `DerivativeFilter`.
  *
@@ -236,14 +236,14 @@ struct LoopShape {
  * than about a seventh of the sample rate, in rad/s over Hz, leaves no room for the derivative filter:
  * its time constant is 0, and its pole falls where the others leave it.
  *
- * @tparam T Scalar type of omega (converted to the model's scalar type)
+ * @tparam T Scalar type of omega_n (converted to the model's scalar type)
  */
 template<typename T = double>
 struct PolePlacement {
-    using option_kind = kind::Rule;         ///< A rule: the argument after the model and Ts, never a trailing option
-    T                        omega{};       ///< Natural frequency ω of the placed pole pair [rad/s], > 0
-    damp::type_identity_t<T> zeta{T{1}};    ///< Damping ratio ζ of the pole pair, > 0; 1 (default) gives critical damping
-    damp::type_identity_t<T> omega_i{T{0}}; ///< The integrator's pole at −ωᵢ [rad/s], ≥ 0, on a second-order plant only; 0 (default) gives a PD there
+    using option_kind = kind::Rule;               ///< A rule: the argument after the model and Ts, never a trailing option
+    T                        omega_n{};           ///< Natural frequency ωn of the placed pole pair [rad/s], > 0
+    damp::type_identity_t<T> damping_ratio{T{1}}; ///< Damping ratio ζ of the pole pair, > 0; 1 (default) gives critical damping
+    damp::type_identity_t<T> omega_i{T{0}};       ///< The integrator's pole at −ωᵢ [rad/s], ≥ 0, on a second-order plant only; 0 (default) gives a PD there
 };
 
 // ============================================================================
@@ -713,7 +713,7 @@ template<typename T, typename U>
 [[nodiscard]] constexpr LoopSpec<T> loop_spec_of(const LoopShape<U>& rule, const PIDOptions<T>& o) {
     return LoopSpec<T>{
         .crossover = static_cast<T>(rule.crossover),
-        .phase_margin_deg = static_cast<T>(rule.phase_margin),
+        .phase_margin = static_cast<T>(rule.phase_margin),
         .mode = rule.mode,
         .Tf = o.Tf,
         .b = o.b,
@@ -869,13 +869,13 @@ tune(const LoopModel<TransferFunction<NN, ND, T>, Delay, Filter>& m, const LoopS
 /** @brief PolePlacement on a first-order transfer function: the PI. */
 template<typename T, typename U>
 [[nodiscard]] constexpr PIDTuning<T> tune(const TransferFunction<1, 2, T>& tf, const PolePlacement<U>& rule, T Ts, const PIDOptions<T>& /*o*/) {
-    return pole_pair_pi(tf, static_cast<T>(rule.omega), static_cast<T>(rule.zeta), static_cast<T>(rule.omega_i), Ts);
+    return pole_pair_pi(tf, static_cast<T>(rule.omega_n), static_cast<T>(rule.damping_ratio), static_cast<T>(rule.omega_i), Ts);
 }
 
 /** @brief PolePlacement on a second-order transfer function: the PD or PID. */
 template<typename T, typename U>
 [[nodiscard]] constexpr PIDTuning<T> tune(const TransferFunction<1, 3, T>& tf, const PolePlacement<U>& rule, T Ts, const PIDOptions<T>& /*o*/) {
-    return pole_placement_pid(tf, static_cast<T>(rule.omega), static_cast<T>(rule.zeta), static_cast<T>(rule.omega_i), Ts);
+    return pole_placement_pid(tf, static_cast<T>(rule.omega_n), static_cast<T>(rule.damping_ratio), static_cast<T>(rule.omega_i), Ts);
 }
 
 /** @brief PolePlacement on a StateSpace: its all-pole transfer function. */
@@ -1281,7 +1281,7 @@ pid(const Ultimate<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, con
  * constexpr auto kLoop = design::pid(plant, kTs, design::LoopShape{.crossover = 200.0});        // certified closed loop
  * // the loop's delay
  * constexpr auto kPwm = design::pid(plant, kTs, design::LoopShape{.crossover = 200.0}, design::InputDelay{kTs});
- * constexpr auto kPair = design::pid(plant, kTs, design::PolePlacement{.omega = 200.0}); // 1st- or 2nd-order plant
+ * constexpr auto kPair = design::pid(plant, kTs, design::PolePlacement{.omega_n = 200.0}); // 1st- or 2nd-order plant
  * constexpr auto kZ = design::pid(plant, kTs, design::Poles{-200.0, -200.0});            // 1st-order plant, exact at Ts
  * @endcode
  *
@@ -1299,7 +1299,7 @@ pid(const Ultimate<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, con
  * - `invalid_parameter`: under `PolePlacement` or `Poles`, a plant with a finite zero, with `D` not 0,
  *   or with no path from u to y. Also a rule's number outside its domain: a `LoopShape` `crossover ≤ 0` or a
  *   phase margin outside (0°, 180°), a `LoopShape` `crossover` above 0.99 of the Nyquist frequency, a
- *   `PolePlacement` `omega ≤ 0`, `zeta ≤ 0`, or a pair that oscillates at or above it, or a `Poles` pole
+ *   `PolePlacement` `omega_n ≤ 0`, `damping_ratio ≤ 0`, or a pair that oscillates at or above it, or a `Poles` pole
  *   with Re(s) ≥ 0 or a complex one without its conjugate.
  * - `singular`: under `LoopShape`, the plant's response at `crossover` does not exist or is 0. Under `Poles`,
  *   the sampled plant's gain is 0.
@@ -1332,9 +1332,9 @@ pid(const Ultimate<T>& model, damp::type_identity_t<T> Ts, const Rule& rule, con
  *   z = e^{s T_s},
  * @f]
  * and match the closed loop to them, on the same sampled plant and law, so the placement is exact at
- * `Ts`. `PolePlacement`'s are the roots of @f$s^2 + 2\zeta\omega s + \omega^2@f$. On a first-order plant
+ * `Ts`. `PolePlacement`'s are the roots of @f$s^2 + 2\zeta\omega_n s + \omega_n^2@f$. On a first-order plant
  * that is a PI. On a second-order plant it is a PD or a PID, with the derivative filter's pole at
- * @f$-10\omega@f$ and the integrator's at @f$-\omega_i@f$.
+ * @f$-10\omega_n@f$ and the integrator's at @f$-\omega_i@f$.
  *
  * @note Compare with MATLAB®'s pidtune(sys, type, wc) for LoopShape (matlab::pidtune).
  * @see "Automatic tuning of simple regulators with specifications on phase and amplitude margins"
@@ -1422,7 +1422,7 @@ pid(const P& plant, const Rule& rule, const Opts&... opts) {
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kInertia = design::pid(TransferFunction{.num = {1.0}, .den = {0.05, 0.0, 0.0}}, kTs,
- *                                       design::PolePlacement{.omega = 8.0, .omega_i = 1.0});
+ *                                       design::PolePlacement{.omega_n = 8.0, .omega_i = 1.0});
  * @endcode
  *
  * @param tf Continuous plant transfer function num(s)/den(s).
@@ -1537,7 +1537,7 @@ constexpr auto pid(const Model& model, const Rest&... rest) {
  * constexpr double kTs = 1e-3;
  * constexpr double zeta = design::damping_ratio_from_overshoot_percent(5.0); // 0.69
  * // plant: a continuous first- or second-order SISO StateSpace
- * constexpr auto kPid = design::pid(plant, kTs, design::PolePlacement{.omega = 40.0, .zeta = zeta});
+ * constexpr auto kPid = design::pid(plant, kTs, design::PolePlacement{.omega_n = 40.0, .damping_ratio = zeta});
  * @endcode
  *
  * @param overshoot_percent Overshoot of a step response in percent, at least 0 and below 100: 10 for 10 %.
@@ -1587,7 +1587,7 @@ template<typename T = double>
  * constexpr auto kPid = design::pid(plant, kTs, design::LoopShape{.crossover = 40.0, .phase_margin = pm});
  * @endcode
  *
- * @param zeta Damping ratio ζ, finite and positive.
+ * @param damping_ratio Damping ratio ζ, finite and positive.
  * @return Phase margin [degrees], below 90. A ζ that is not finite and positive gives 0, which the rules refuse.
  *
  * @par Algorithm
@@ -1599,17 +1599,17 @@ template<typename T = double>
  * loses no digits at a large @f$\zeta@f$.
  */
 template<typename T = double>
-[[nodiscard]] constexpr T phase_margin_from_damping_ratio(T zeta) {
+[[nodiscard]] constexpr T phase_margin_from_damping_ratio(T damping_ratio) {
     constexpr T pi = damp::numbers::pi_v<T>;
 
-    if (!damp::finite_positive(zeta)) {
+    if (!damp::finite_positive(damping_ratio)) {
         return T{0};
     }
 
-    const T z2 = zeta * zeta;
+    const T z2 = damping_ratio * damping_ratio;
     // √(1+4ζ⁴) − 2ζ² rewritten without the subtraction.
     const T inner = T{1} / (damp::sqrt(T{1} + (T{4} * z2 * z2)) + (T{2} * z2));
-    const T pm_rad = damp::atan2(T{2} * zeta, damp::sqrt(inner));
+    const T pm_rad = damp::atan2(T{2} * damping_ratio, damp::sqrt(inner));
     return pm_rad * T{180} / pi;
 }
 

@@ -41,7 +41,7 @@ Run run(double cable, bool shaped, bool turn_back = false) {
     // x: the trolley's position and speed, and the cable's angle and rate
     const auto crane = [cable](const ColVec<4>& x, const ColVec<1>& u) {
         const double a = (u(0) - x(1)) / kDriveLag;
-        const double w = 2.0 * numbers::pi_v<double> * swing_frequency(cable);
+        const double w = swing_omega(cable);
         return ColVec{x(1), a, x(3), -(((kGravity * damp::sin(x(2))) + (a * damp::cos(x(2)))) / cable) - (2.0 * kDamping * w * x(3))};
     };
     TrolleyCommand trolley{};
@@ -61,7 +61,7 @@ Run run(double cable, bool shaped, bool turn_back = false) {
 
     // The most over two swings, from 1 s after the last command, when the drive has settled
     const double settled = out.ended + 1.0;
-    const double angle = analysis::error_info(sim, analysis::StateIndex{2}, {settled, settled + (2.0 / swing_frequency(cable))}, 0.0).worst;
+    const double angle = analysis::error_info(sim, analysis::StateIndex{2}, {settled, settled + (4.0 * numbers::pi_v<double> / swing_omega(cable))}, 0.0).worst;
     out.left = (sim.success && taken) ? cable * damp::sin(angle) : 1e3;
     out.rest = sim.x.back()(0);
     out.t = sim.t;
@@ -87,7 +87,7 @@ int main() {
     const Run  back = run(kCable, true, true);
     const Run  back_bare = run(kCable, false, true);
     const auto delay = static_cast<double>(kShaper.max_delay()) * kTs;
-    fmt::print("A load on {:.0f} m of cable swings at {:.3f} Hz. The trolley goes {:.0f} m.\n", kCable, swing_frequency(kCable), static_cast<double>(kTarget));
+    fmt::print("A load on {:.0f} m of cable swings at {:.3f} Hz. The trolley goes {:.0f} m.\n", kCable, swing_omega(kCable) / (2.0 * numbers::pi_v<double>), static_cast<double>(kTarget));
     fmt::print("  without the shaper: the command ends at {:.2f} s, and the load sways {:.1f} cm\n", bare.ended, 100.0 * bare.left);
     fmt::print("  with it:            at {:.2f} s, and {:.1f} cm\n", shaped.ended, 100.0 * shaped.left);
     fmt::print("  turned back to 2 m at 4 s: {:.1f} cm, against {:.1f} cm without it, and the trolley rests at {:.4f} m\n", 100.0 * back.left, 100.0 * back_bare.left, back.rest);
@@ -100,7 +100,7 @@ int main() {
     for (double cable = 2.0; cable <= 10.01; cable += 0.5) {
         const double b = run(cable, false).left;
         const double s = run(cable, true).left;
-        fmt::print("  {:4.1f} m   {:.3f} Hz  {:5.1f} cm  {:5.2f} cm  {:5.1f} %\n", cable, swing_frequency(cable), 100.0 * b, 100.0 * s, 100.0 * s / b);
+        fmt::print("  {:4.1f} m   {:.3f} Hz  {:5.1f} cm  {:5.2f} cm  {:5.1f} %\n", cable, swing_omega(cable) / (2.0 * numbers::pi_v<double>), 100.0 * b, 100.0 * s, 100.0 * s / b);
         lengths.push_back(cable);
         without.push_back(100.0 * b);
         with.push_back(100.0 * s);

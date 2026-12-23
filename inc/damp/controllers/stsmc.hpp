@@ -73,7 +73,7 @@ struct STSMCGains {
  * @brief Specifies a super-twisting controller by the bound L on the matched disturbance's rate, |ḋ| ≤ L.
  *
  * Passed to `design::stsmc`, which computes the gains by a standard sufficient choice (Levant;
- * Moreno and Osorio), @f$k_1 = 1.5\sqrt{L}@f$ and @f$k_2 = 1.1 L@f$, both multiplied by `gain_margin`:
+ * Moreno and Osorio), @f$k_1 = 1.5\sqrt{L}@f$ and @f$k_2 = 1.1 L@f$, both multiplied by `gain_factor`:
  * `design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, Ts)`.
  *
  * The law runs on @f$\dot s = b_0 u + d@f$, with @f$b_0@f$ the plant's input gain, and divides its
@@ -89,7 +89,7 @@ struct STSMCSpec {
     damp::type_identity_t<T> lambda{};            ///< Slope λ of step(r, y)'s surface [1/s], ≥ 0; 0 when you pass s to step_sliding(s) yourself
     damp::type_identity_t<T> k_lin{};             ///< Linear gain k_lin of the generalized algorithm, ≥ 0; 0 (default) is the classic algorithm
     damp::type_identity_t<T> phi{};               ///< Smoothed-sign half-width φ, ≥ 0; 0 (default) is the true sign
-    damp::type_identity_t<T> gain_margin{T{1}};   ///< Robustness multiplier on both k₁ and k₂, ≥ 1 (default 1)
+    damp::type_identity_t<T> gain_factor{T{1}};   ///< Factor on both k₁ and k₂, for robustness to model error, ≥ 1 (default 1)
 };
 
 /**
@@ -170,7 +170,7 @@ constexpr STSMCResult<T, siso_parts<Opts...>> stsmc_deployed(const STSMCGains<T>
  *
  * This overload takes the bound @f$L@f$ and sets @f$k_1 = 1.5\sqrt{L}@f$ and @f$k_2 = 1.1 L@f$, a
  * standard sufficient choice (Levant; Moreno and Osorio). It multiplies both by the spec's
- * `gain_margin`, at least 1, for robustness to model error. The scalar type follows `Ts` in both
+ * `gain_factor`, at least 1, for robustness to model error. The scalar type follows `Ts` in both
  * overloads, so braces need no template argument. An option other than one `ActuatorLimits` and one
  * `ActuatorRateLimits`, each on one input, does not compile.
  *
@@ -187,7 +187,7 @@ constexpr STSMCResult<T, siso_parts<Opts...>> stsmc_deployed(const STSMCGains<T>
  * static constinit Law<kSt, float> st; // each tick: u = st.step(r, y);
  * @endcode
  *
- * @param spec Bound L on |ḋ|, plant input gain b₀, surface slope λ [1/s], linear gain k_lin, smoothed-sign half-width φ, and gain margin.
+ * @param spec Bound L on |ḋ|, plant input gain b₀, surface slope λ [1/s], linear gain k_lin, smoothed-sign half-width φ, and gain factor.
  * @param Ts Controller sample period [s], finite and positive.
  * @param opts Trailing options, in any order, at most one of each kind.
  * @return Design result (@ref STSMCResult) holding the gains, initial limits, and sample period Ts.
@@ -202,7 +202,7 @@ constexpr STSMCResult<T, siso_parts<Opts...>> stsmc_deployed(const STSMCGains<T>
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
  * - `invalid_parameter`: `disturbance_bound` is not finite and positive, `b0` is zero or not finite,
- *   `gain_margin` is below 1 or not finite, `lambda`, `k_lin`, or `phi` is negative or not finite, a
+ *   `gain_factor` is below 1 or not finite, `lambda`, `k_lin`, or `phi` is negative or not finite, a
  *   coefficient (`k1/b0`, `k2/b0`, `1/Ts`) overflows, or an `ActuatorLimits` or `ActuatorRateLimits`
  *   is not a box.
  *
@@ -228,10 +228,10 @@ template<typename T, typename... Opts>
     requires(!detail::design_option<T>)
 constexpr STSMCResult<T, detail::siso_parts<Opts...>> stsmc(const STSMCSpec<T>& spec, T Ts, const Opts&... opts) {
     const T    L = spec.disturbance_bound;
-    const bool in_domain = damp::finite_positive(L) && damp::isfinite(spec.gain_margin) && spec.gain_margin >= T{1};
+    const bool in_domain = damp::finite_positive(L) && damp::isfinite(spec.gain_factor) && spec.gain_factor >= T{1};
     const auto gains = in_domain ? STSMCGains<T>{
-                                       .k1 = spec.gain_margin * static_cast<T>(1.5) * damp::sqrt(L),
-                                       .k2 = spec.gain_margin * static_cast<T>(1.1) * L,
+                                       .k1 = spec.gain_factor * static_cast<T>(1.5) * damp::sqrt(L),
+                                       .k2 = spec.gain_factor * static_cast<T>(1.1) * L,
                                        .b0 = spec.b0,
                                        .lambda = spec.lambda,
                                        .k_lin = spec.k_lin,

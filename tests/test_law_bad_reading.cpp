@@ -191,7 +191,7 @@ constexpr auto kLqgLoad = design::state_feedback(kPlant, kTs, kCost, kNoise, kLo
 constexpr auto kLqgLoadFar = design::state_feedback(kPlant, kTs, kCost, kNoise, kLoad, kInput, kFar);
 constexpr auto kLqgPushed = design::state_feedback(kPlant, kTs, kCost, kNoise, kTracked, kPush, kInput);
 constexpr auto kLqgLate = design::state_feedback(kPlant, kTs, kCost, kNoise, kLoad, kInput, kLate);
-constexpr auto kAdrc = design::adrc(kPlant, kTs, design::ADRCGains{.bandwidth = 5.0, .observer_bandwidth = 25.0}, kInput);
+constexpr auto kAdrc = design::adrc(kPlant, kTs, design::ADRCSpec{.bandwidth = 5.0, .observer_bandwidth = 25.0}, kInput);
 
 } // namespace
 

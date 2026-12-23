@@ -54,8 +54,8 @@ inline constexpr StateSpace plant{
 inline constexpr double w_rate = 25.0; // [rad/s] inner rate-loop bandwidth
 inline constexpr double w_angle = 5.0; // [rad/s] outer angle-loop bandwidth
 
-inline constexpr auto rate_pi = design::pid(TransferFunction{.num = {b_u}, .den = {1.0, 0.0}}, Ts, design::PolePlacement{.omega = w_rate}, motor_limits);
-inline constexpr auto angle_pi = design::pid(TransferFunction{.num = {1.0}, .den = {1.0, 0.0}}, Ts, design::PolePlacement{.omega = w_angle}, design::ActuatorLimits{.lower = {-w_cmd_max}, .upper = {w_cmd_max}});
+inline constexpr auto rate_pi = design::pid(TransferFunction{.num = {b_u}, .den = {1.0, 0.0}}, Ts, design::PolePlacement{.omega_n = w_rate}, motor_limits);
+inline constexpr auto angle_pi = design::pid(TransferFunction{.num = {1.0}, .den = {1.0, 0.0}}, Ts, design::PolePlacement{.omega_n = w_angle}, design::ActuatorLimits{.lower = {-w_cmd_max}, .upper = {w_cmd_max}});
 
 // Light-model SISO on θ
 inline constexpr auto adrc = design::adrc<2>({.bandwidth = 8.0, .observer_bandwidth = 40.0, .b0 = b_u}, Ts, motor_limits); // ω_c, ω_o, b₀

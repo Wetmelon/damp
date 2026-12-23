@@ -45,7 +45,7 @@ template<typename T = float>
 struct FrfPoint {
     T    frequency{T{0}}; ///< Frequency [Hz]
     T    magnitude{T{0}}; ///< |G(jω)| [units of y per unit of u]
-    T    phase_rad{T{0}}; ///< arg(G) [rad]
+    T    phase{T{0}};     ///< arg(G) [deg], from −180 to 180
     T    coherence{T{0}}; ///< Coherence γ², from 0 to 1; 0 is also a point measured over one block, which shows none
     bool valid{false};    ///< True once the point is measured: false until then, when the input had no power at f, and when a sample was not finite
 
@@ -399,7 +399,7 @@ struct FrfSums {
         const T gre = syu_re / suu;
         const T gim = syu_im / suu;
         p.magnitude = damp::hypot(gre, gim);
-        p.phase_rad = damp::atan2(gim, gre);
+        p.phase = damp::rad2deg(damp::atan2(gim, gre));
         const T num = (syu_re * syu_re) + (syu_im * syu_im);
         const T den = suu * syy;
         if (blocks >= 2 && den > T{0}) { // one block: γ² ≡ 1 by Cauchy–Schwarz, not a measurement
@@ -417,7 +417,7 @@ struct FrfSums {
  *
  * Call `push(u, y)` once per tick with the input applied and the output measured. `table()` then
  * holds one `FrfPoint` per frequency: `.frequency`, `.magnitude` (|G|, in units of y per unit of u),
- * `.phase_rad`, `.coherence` (γ², near 1 where the output follows the input), and `.valid`. Pass it
+ * `.phase`, `.coherence` (γ², near 1 where the output follows the input), and `.valid`. Pass it
  * to `design::extract_modes` for the resonances, or to `design::margins_from_frf` for the margins of
  * an open loop.
  *
@@ -606,9 +606,9 @@ enum class FrfFeatureKind : uint8_t {
 template<typename T = float>
 struct ResonantMode {
     FrfFeatureKind kind{FrfFeatureKind::Peak}; ///< Peak or valley
-    T              omega_n{T{0}};              ///< Frequency of the extremum [rad/s], one of the table's
+    T              omega_n{T{0}};              ///< Natural frequency of the extremum [rad/s], one of the table's
     T              frequency{T{0}};            ///< The same frequency [Hz]
-    T              zeta{T{0}};                 ///< Damping ratio ζ from the bandwidth, from 0 to 1; 0 when it is not estimated
+    T              damping_ratio{T{0}};        ///< Damping ratio ζ from the bandwidth, from 0 to 1; 0 when it is not estimated
     T              gain{T{0}};                 ///< |G| there: the peak's height or the valley's depth
     bool           valid{false};               ///< True for an extremum found
 
@@ -631,11 +631,11 @@ namespace design {
  */
 template<typename T = float>
 struct ModeExtractorSpec {
-    T    min_peak_gain{T{0}};      ///< Smallest |G| of a peak that is kept (default 0)
-    T    max_valley_gain{T{0}};    ///< Largest |G| of a valley that is kept; 0 (default) is no limit
-    T    min_prominence{T{0}};     ///< Least difference in |G| between an extremum and each of its two neighbors (default 0)
-    T    min_coherence{T{0}};      ///< Least coherence γ² of an extremum and of its two neighbors, up to 1; 0 (default) does not check it
-    bool require_valid_zeta{true}; ///< Whether an extremum whose bandwidth the table does not show is dropped (default true); false keeps it, with ζ = 0
+    T    min_peak_gain{T{0}};         ///< Smallest |G| of a peak that is kept (default 0)
+    T    max_valley_gain{T{0}};       ///< Largest |G| of a valley that is kept; 0 (default) is no limit
+    T    min_prominence{T{0}};        ///< Least difference in |G| between an extremum and each of its two neighbors (default 0)
+    T    min_coherence{T{0}};         ///< Least coherence γ² of an extremum and of its two neighbors, up to 1; 0 (default) does not check it
+    bool require_damping_ratio{true}; ///< Whether an extremum whose bandwidth the table does not show is dropped (default true); false keeps it, with ζ = 0
 };
 
 /**
@@ -694,7 +694,7 @@ struct [[nodiscard]] FrfFeatureResult {
  */
 template<typename T = float>
 struct FrfMargins {
-    T    phase_margin_deg{T{0}};          ///< Phase margin at the gain crossover [deg], from −180 to 180; negative on an unstable closed loop
+    T    phase_margin{T{0}};              ///< Phase margin at the gain crossover [deg], from −180 to 180; negative on an unstable closed loop
     T    gain_crossover_frequency{T{0}};  ///< Frequency where |L| falls through 1 [Hz]
     T    gain_margin_db{T{0}};            ///< Gain margin at the phase crossover [dB]; positive when |L| is below 1 there
     T    phase_crossover_frequency{T{0}}; ///< Frequency where the phase crosses −180° [Hz]
@@ -845,16 +845,16 @@ template<size_t NFreq, typename T>
     }
 
     if (f_lo && f_hi && *f_hi > *f_lo) {
-        mode.zeta = (*f_hi - *f_lo) / (T{2} * p.frequency);
-        if (mode.zeta < T{0}) {
-            mode.zeta = T{0};
+        mode.damping_ratio = (*f_hi - *f_lo) / (T{2} * p.frequency);
+        if (mode.damping_ratio < T{0}) {
+            mode.damping_ratio = T{0};
         }
-        if (mode.zeta > T{1}) {
-            mode.zeta = T{1};
+        if (mode.damping_ratio > T{1}) {
+            mode.damping_ratio = T{1};
         }
         mode.valid = true;
-    } else if (!spec.require_valid_zeta) {
-        mode.zeta = T{0};
+    } else if (!spec.require_damping_ratio) {
+        mode.damping_ratio = T{0};
         mode.valid = true;
     }
     return mode;
@@ -914,7 +914,7 @@ constexpr ModeExtractorResult<MaxModes, T> extract_extrema(
  * the gain of each. Use them to place a `design::notch`, for example. The table is the one a
  * `FrequencyResponseEstimator` measured, its frequencies in ascending order. Each resonance is a
  * `ResonantMode`: its frequency `.frequency` (and `.omega_n` in rad/s), its damping ratio
- * `.zeta`, its peak `.gain` (|G| there), and `.valid`.
+ * `.damping_ratio`, its peak `.gain` (|G| there), and `.valid`.
  *
  * @code
  * // frf: a FrequencyResponseEstimator whose table is measured, at kTs
@@ -923,7 +923,7 @@ constexpr ModeExtractorResult<MaxModes, T> extract_extrema(
  *     // A notch on the strongest resonance, as wide as its half-power band 2ζf: Q = 1/(2ζ)
  *     const ResonantMode<float>& mode = modes.modes[0];
  *     const auto notch = design::notch(
- *         design::ResonanceSpec<float>{.center = mode.frequency, .Q = 1.0f / (2.0f * mode.zeta)},
+ *         design::ResonanceSpec<float>{.center = mode.frequency, .Q = 1.0f / (2.0f * mode.damping_ratio)},
  *         static_cast<float>(kTs));
  * }
  * @endcode
@@ -965,7 +965,7 @@ constexpr ModeExtractorResult<MaxModes, T> extract_modes(
  * @code
  * // frf is a FrequencyResponseEstimator<41> whose table is measured
  * const auto valleys = design::extract_valleys<2>(frf.table(), {.max_valley_gain = 0.2f}); // at most 2 of 41 points
- * // if (valleys.success): valleys.modes[0].frequency, .zeta and .gain are the deepest one's
+ * // if (valleys.success): valleys.modes[0].frequency, .damping_ratio and .gain are the deepest one's
  * @endcode
  *
  * An anti-resonance is a point whose |G| is below its left neighbor's and not above its right one's. Its
@@ -1042,7 +1042,7 @@ constexpr FrfFeatureResult<MaxPeaks, MaxValleys, T> extract_frf_features(
  * @code
  * // frf is a FrequencyResponseEstimator<41> whose table holds the open loop
  * const auto margins = design::margins_from_frf(frf.table());
- * // if (margins.has_phase_margin): margins.phase_margin_deg, at margins.gain_crossover_frequency
+ * // if (margins.has_phase_margin): margins.phase_margin, at margins.gain_crossover_frequency
  * @endcode
  *
  * Each margin is read at the first crossing in the table. The phases may be wrapped into one turn:
@@ -1070,12 +1070,12 @@ template<size_t NFreq, typename T = float>
         return m;
     }
 
-    const T pi = damp::numbers::pi_v<T>;
+    const auto fold = [](T deg) { return damp::wrap(deg, T{-180}, T{180}); }; // into [−180°, 180°)
     // Linear interpolation parameter of `level` between a and b (a ≠ b by the crossing test).
     const auto lerp_t = [](T a, T b, T level) { return (b != a) ? ((level - a) / (b - a)) : T{0}; };
 
     // Unwrapped phase of the previous valid bin; atan2-wrapped measurements jump
-    // ±2π near −180°, exactly where the phase crossover sits.
+    // ±360° near −180°, exactly where the phase crossover sits.
     T ph_a = T{0};
     for (size_t i = 1; i < NFreq; ++i) {
         const auto& a = table[i - 1];
@@ -1084,31 +1084,31 @@ template<size_t NFreq, typename T = float>
             continue;
         }
         if (i == 1 || !table[i - 2].valid) {
-            ph_a = a.phase_rad;
+            ph_a = a.phase;
         }
-        const T ph_b = ph_a + damp::wrap_pi(b.phase_rad - a.phase_rad);
+        const T ph_b = ph_a + fold(b.phase - a.phase);
 
         // Gain crossover: |G| from ≥1 to <1
         if (!m.has_phase_margin && a.magnitude >= T{1} && b.magnitude < T{1}) {
             const T t = lerp_t(a.magnitude, b.magnitude, T{1});
-            const T ph = damp::wrap_pi(ph_a + t * (ph_b - ph_a));
+            const T ph = fold(ph_a + t * (ph_b - ph_a));
             m.gain_crossover_frequency = a.frequency + t * (b.frequency - a.frequency);
-            // 180° + ∠L folded into (−180°, 180°] (wrap_pi folds into [−π, π), hence the negations).
-            m.phase_margin_deg = -(T{180} / pi) * damp::wrap_pi(-(pi + ph));
+            // 180° + ∠L folded into (−180°, 180°] (fold gives [−180°, 180°), hence the negations).
+            m.phase_margin = -fold(-(T{180} + ph));
             m.has_phase_margin = true;
         }
 
-        // Phase crossover: unwrapped phase crosses −π (modulo 2π) between a and b.
+        // Phase crossover: unwrapped phase crosses −180° (modulo 360°) between a and b.
         if (!m.has_gain_margin) {
-            // Shift both so a lies in (−π, π]: the step (< π) can then only
-            // cross −π going down or +π (≡ −π) going up.
-            const T    shift = ph_a - damp::wrap_pi(ph_a);
+            // Shift both so a lies in (−180°, 180°]: the step (< 180°) can then only
+            // cross −180° going down or +180° (≡ −180°) going up.
+            const T    shift = ph_a - fold(ph_a);
             const T    pa = ph_a - shift;
             const T    pb = ph_b - shift;
-            const bool down = (pb <= -pi);
-            const bool up = (pa < pi && pb >= pi);
+            const bool down = (pb <= T{-180});
+            const bool up = (pa < T{180} && pb >= T{180});
             if (down || up) {
-                const T t = lerp_t(pa, pb, down ? -pi : pi);
+                const T t = lerp_t(pa, pb, down ? T{-180} : T{180});
                 const T mag = a.magnitude + t * (b.magnitude - a.magnitude);
                 m.phase_crossover_frequency = a.frequency + t * (b.frequency - a.frequency);
                 if (mag > T{0}) {

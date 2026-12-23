@@ -143,7 +143,7 @@ TEST_SUITE("FOC Controller") {
         constexpr float L = 200e-6f;
         constexpr float R = 0.5f;
         constexpr float omega = 6000.0f;
-        constexpr auto  pair = damp::design::pid(damp::TransferFunction<1, 2, float>{.num = {1.0F}, .den = {L, R}}, Ts, damp::design::PolePlacement{.omega = omega, .zeta = 0.8f}, damp::design::SetpointWeights{.b = 0.0f});
+        constexpr auto  pair = damp::design::pid(damp::TransferFunction<1, 2, float>{.num = {1.0F}, .den = {L, R}}, Ts, damp::design::PolePlacement{.omega_n = omega, .damping_ratio = 0.8f}, damp::design::SetpointWeights{.b = 0.0f});
         static_assert(pair.success);
         const std::complex<double> root = 6000.0 * std::complex<double>{-0.8, 0.6};
         CHECK(damp::test::loop_poles_miss(damp::StateSpace{.A = damp::Matrix{{-2500.0}}, .B = damp::Matrix{{5000.0}}, .C = damp::Matrix{{1.0}}}, pair.as<double>(), {root, std::conj(root)}) < 1e-4);
@@ -256,7 +256,7 @@ TEST_SUITE("FOC Controller") {
         const double L = 250e-6;
         const double R = 0.35;
         const double wbw = 1500.0;
-        const auto   placed = damp::design::pid(damp::TransferFunction<1, 2>{.num = {1.0}, .den = {L, R}}, 1e-4, damp::design::PolePlacement{.omega = wbw}); // zeta=1, b=1 defaults
+        const auto   placed = damp::design::pid(damp::TransferFunction<1, 2>{.num = {1.0}, .den = {L, R}}, 1e-4, damp::design::PolePlacement{.omega_n = wbw}); // zeta=1, b=1 defaults
         REQUIRE(placed.success);
         const auto& res = placed.gains;
 
@@ -276,7 +276,7 @@ TEST_SUITE("FOC Controller") {
         CHECK(placed.limits.integral.upper(0) == inf);
 
         // The setpoint weight propagates for the I-P structure.
-        CHECK(damp::design::pid(damp::TransferFunction<1, 2>{.num = {1.0}, .den = {L, R}}, 1e-4, damp::design::PolePlacement{.omega = wbw}, damp::design::SetpointWeights{.b = 0.0}).gains.b == doctest::Approx(0.0));
+        CHECK(damp::design::pid(damp::TransferFunction<1, 2>{.num = {1.0}, .den = {L, R}}, 1e-4, damp::design::PolePlacement{.omega_n = wbw}, damp::design::SetpointWeights{.b = 0.0}).gains.b == doctest::Approx(0.0));
     }
 
     TEST_CASE("a SetpointWeights among current_loop_pi's options selects PI vs I-P") {

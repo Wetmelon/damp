@@ -32,11 +32,11 @@ inline constexpr design::VelocityLimit     kSpeed{1.0}; // [m/s]
 inline constexpr design::AccelerationLimit kAccel{0.5}; // [m/s²]
 inline constexpr design::JerkLimit         kJerk{2.0};  // [m/s³]
 
-/** @brief Returns the frequency a load on a cable this long [m] swings at [Hz]. */
-[[nodiscard]] constexpr double swing_frequency(double cable) { return damp::sqrt(kGravity / cable) / (2.0 * numbers::pi_v<double>); }
+/** @brief Returns the natural frequency a load on a cable this long [m] swings at [rad/s]. */
+[[nodiscard]] constexpr double swing_omega(double cable) { return damp::sqrt(kGravity / cable); }
 
 // At most 5 % of the swing over a band of frequencies, as the hoist changes the cable's length
-inline constexpr auto kShaper = design::input_shaper({.frequency = swing_frequency(kCable), .damping_ratio = kDamping}, kTs, design::EI{.tolerance = 0.05});
+inline constexpr auto kShaper = design::input_shaper({.omega_n = swing_omega(kCable), .damping_ratio = kDamping}, kTs, design::EI{.tolerance = 0.05});
 
 /** @brief The trolley's command: an S-curve to the target, its speed shaped on the way to the drive. */
 struct TrolleyCommand {

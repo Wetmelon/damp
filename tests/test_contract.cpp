@@ -236,7 +236,7 @@ inline constexpr auto kPiLoop = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.
 inline constexpr auto kPidPoint = design::pid(StateSpace{.A = Matrix{{-2.0}}, .B = Matrix{{2.0}}, .C = Matrix{{1.0}}}, 0.01, design::LoopShape{.crossover = 6.0}, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::OperatingPoint{.x = {0.5}, .u = {0.5}, .y = {0.5}}, design::Handover{.fade_time = 0.05}); // about a point, with a Handover (#475)
 inline constexpr auto kPiSlewed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::ActuatorRateLimits{.lower = {-2.0}, .upper = {2.0}});                                                                                                           // 0.02 a tick
 inline constexpr auto kPr = design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, 1e-4, design::Harmonics{{1, 5, 7}});
-inline constexpr auto kLeadLag = design::lead_lag({.phase_max = 0.6, .crossover = 20.0, .dc_gain_boost = 10.0}, 1e-3);
+inline constexpr auto kLeadLag = design::lead_lag({.phase_boost = 35.0, .crossover = 20.0, .dc_gain_boost = 10.0}, 1e-3);
 inline constexpr auto kPrFaded = design::pr({.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0}, 1e-4, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}}, design::Handover{.fade_time = 0.01}); // #522
 inline constexpr auto kLeadLagFaded = design::lead_lag({.K = 2.0, .z = 100.0, .p = 2.0 / 1e-3}, 1e-3, design::Handover{.fade_time = 0.01});                                                                     // its pole at z = 0 (#523)
 inline constexpr auto kRepetitive = design::repetitive({.frequency = 50.0, .gain = 0.5}, 1e-4, design::BinomialFilter{.half_width = 2});
@@ -245,7 +245,7 @@ inline constexpr auto kStsmc = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.
 inline constexpr auto kAdrc = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 1e-3);
 inline constexpr auto kAdrc1 = design::adrc<1>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 1e-3, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
 inline constexpr auto kAdrcSlewed = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 1e-3, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}});
-inline constexpr auto kEsc = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = 2.0 * kPi * 8.0}, 1e-3);
+inline constexpr auto kEsc = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lowpass_omega = 2.0 * kPi * 8.0}, 1e-3);
 inline constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, design::InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
 inline constexpr auto kChain = test::chain(kPiLoop, kPidRaw, 0.5);                                                                                                                                                                  // a composite (#430) of two PIDs
 inline constexpr auto kChainNested = test::chain(kLeadLag, test::chain(detail::NoPart{}, kPiSlewed, 2.0), 0.5);                                                                                                                     // and of one within another, its outer part left out
@@ -666,7 +666,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(aided.last_status() == UpdateStatus::ok);
 
         // A navigator whose error filter runs but whose position R is not a covariance.
-        Navigator bad_r{ErrorStateKalmanFilterSpec<kInsErrorDim, float>{.Qc = ins.Qc.as<float>(), .P0 = ins.P0.as<float>()}, Matrix<3, 3, float>::identity() * nan, NavFrame::ENU};
+        Navigator bad_r{ErrorStateKalmanFilterSpec<kInsErrorDim, float>{.Q = ins.Q.as<float>(), .P0 = ins.P0.as<float>()}, Matrix<3, 3, float>::identity() * nan, NavFrame::ENU};
         REQUIRE(bad_r.filter().valid());
         REQUIRE_FALSE(bad_r.valid());
         bad_r.update_position(Vec3<float>{});
@@ -740,7 +740,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(inert.last_status() == UpdateStatus::refused);
 
         // StateVariableFilter: a sample with a NaN in any channel is refused whole, every channel held.
-        StateVariableFilter<2, T> svf{design::state_variable_filter({.corner = 20.0}, 1e-3)};
+        StateVariableFilter<2, T> svf{design::state_variable_filter({.cutoff = 20.0}, 1e-3)};
         for (int k = 0; k < 10; ++k) {
             svf.step(ColVec<2, T>{static_cast<T>(k), static_cast<T>(2 * k)});
         }

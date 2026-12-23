@@ -362,9 +362,9 @@ static_assert(std::is_same_v<detail::lead_spec, detail::spec_set<kind::LeadSpec>
 static_assert(detail::lead_spec::takes<LeadSpec<>> && detail::lag_spec::takes<LagSpec<>> && detail::lead_lag_spec::takes<LeadLagSpec<>>);
 static_assert(!detail::lead_spec::takes<LagSpec<>> && !detail::lag_spec::takes<LeadLagSpec<>> && !detail::lead_lag_spec::takes<LeadSpec<>> && !detail::lead_spec::takes<detail::Unspelled>);
 static_assert(!detail::lead_lag_options::takes<kind::LeadSpec> && !detail::lead_lag_options::takes<kind::LagSpec> && !detail::lead_lag_options::takes<kind::LeadLagSpec>);
-static_assert(std::is_same_v<detail::adrc_spec, detail::spec_set<kind::ADRCGains>> && std::is_same_v<detail::eso_spec, detail::spec_set<kind::ESOGains>>); // on a plant
-static_assert(detail::adrc_spec::takes<ADRCGains<>> && detail::eso_spec::takes<ESOGains<>> && !detail::adrc_spec::takes<ESOGains<>> && !detail::eso_spec::takes<detail::Unspelled>);
-static_assert(!detail::adrc_options::takes<kind::ADRCGains> && !detail::eso_options::takes<kind::ESOGains>);
+static_assert(std::is_same_v<detail::adrc_spec, detail::spec_set<kind::ADRCSpec>> && std::is_same_v<detail::eso_spec, detail::spec_set<kind::ESOSpec>>); // on a plant
+static_assert(detail::adrc_spec::takes<ADRCSpec<>> && detail::eso_spec::takes<ESOSpec<>> && !detail::adrc_spec::takes<ESOSpec<>> && !detail::eso_spec::takes<detail::Unspelled>);
+static_assert(!detail::adrc_options::takes<kind::ADRCSpec> && !detail::eso_options::takes<kind::ESOSpec>);
 static_assert(detail::state_feedback_spec::takes<LQRCost<2, 1>> && detail::state_feedback_spec::takes<BrysonWeights<2, 1>> && detail::state_feedback_spec::takes<Poles<2>> && detail::state_feedback_spec::takes<Gain<1, 2>>);
 static_assert(std::is_same_v<detail::serial_arm_pose_spec, detail::spec_set<kind::ArmPoseNoise>>); // after the chain
 static_assert(detail::serial_arm_pose_spec::takes<ArmPoseNoise<>> && !detail::serial_arm_pose_spec::takes<detail::Unspelled> && !detail::serial_arm_pose_spec::takes<LinkAttitude<>>);
@@ -400,7 +400,7 @@ constexpr bool specs_deduce_in_a_template() {
     constexpr ObserverJordanPoles filter_chain{.blocks = {JordanBlock{T{-1}, 2}}};
     constexpr ObserverGain        filter_gain{.M = kQ};
     constexpr DOBSpec             q_filter{.bandwidth = T{200}};
-    constexpr PLLSpec             loop{.frequency = T{50}, .omega_n = 60.0, .damping = 0.75};
+    constexpr PLLSpec             loop{.frequency = T{50}, .omega_n = 60.0, .damping_ratio = 0.75};
     constexpr TerminalCost        terminal{.Qy = kQ};
     constexpr ArmPoseNoise        arm{.angle_walk = T{1}, .angle_std = 0.5};
     return std::is_same_v<decltype(lq), const LQRCost<1, 1>> && std::is_same_v<decltype(lone), const LQRCost<2, 2, T>> && std::is_same_v<decltype(poles), const Poles<2, T>>

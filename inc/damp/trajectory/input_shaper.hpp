@@ -43,7 +43,7 @@ namespace damp::design {
  */
 template<typename T = double>
 struct FlexibleMode {
-    T frequency{T{0}};     ///< Natural frequency fₙ [Hz] (> 0)
+    T omega_n{T{0}};       ///< Natural frequency ωn [rad/s] (> 0): √(k/m) of a mass on a spring, √(g/L) of a load on a cable
     T damping_ratio{T{0}}; ///< Damping ratio ζ ∈ [0, 1): 0, left out, is an undamped mode
 };
 
@@ -345,7 +345,7 @@ struct [[nodiscard]] InputShaperResult {
  * swinging payload or a flexible gantry, at rest at the end of a move.
  *
  * @code
- * constexpr auto kShaper = design::input_shaper({.frequency = 2.0, .damping_ratio = 0.05}, kTs, design::ZVD{});
+ * constexpr auto kShaper = design::input_shaper({.omega_n = 12.0, .damping_ratio = 0.05}, kTs, design::ZVD{});
  * static constinit Law<kShaper, float> shaper;
  *
  * shaper.reset(position);                   // once: a shaper of an absolute position starts there
@@ -355,14 +355,14 @@ struct [[nodiscard]] InputShaperResult {
  * The shaped command reaches a constant target exactly. Each impulse falls on the nearest sample.
  *
  * @tparam T      Scalar type
- * @param mode    The mode: its natural frequency [Hz] and its damping ratio
+ * @param mode    The mode: its natural frequency [rad/s] and its damping ratio
  * @param Ts      Sample time of the command [s], at most half a period of the mode
  * @param shaper  The sequence: `ZV{}`, `ZVD{}`, `ZVDD{}`, or `EI{.tolerance = V}`
  * @return The design, an @ref InputShaperResult with amplitudes that sum to 1 and delays in whole samples.
  *
  * @par Errors
  * - `invalid_sample_time`: a Ts that is not positive and finite.
- * - `invalid_parameter`: a frequency, a damping ratio, or a tolerance outside its range, or a half period under one sample.
+ * - `invalid_parameter`: a natural frequency, a damping ratio, or a tolerance outside its range, or a half period under one sample.
  *   An `EI`'s tolerance is in its range up to half the mode's overshoot, K/2.
  * - `not_converged`: the impulses of an `EI` were not found, or leave more than its tolerance.
  *
@@ -388,15 +388,14 @@ template<typename T = double, detail::ShaperSpec Shaper>
     static_assert(Shaper::impulses <= InputShaperResult<T>::kMaxImpulses);
     InputShaperResult<T> result{};
     const T              damping = mode.damping_ratio;
-    const bool           in_domain = damp::finite_positive(mode.frequency) && damp::finite_non_negative(damping) && (damping < T{1});
+    const bool           in_domain = damp::finite_positive(mode.omega_n) && damp::finite_non_negative(damping) && (damping < T{1});
     const DesignStatus   inputs = detail::checked_status(damp::finite_positive(Ts), in_domain);
     if (inputs != DesignStatus::ok) {
         return detail::refused<InputShaperResult<T>>(inputs);
     }
 
-    const T wn = T{2} * damp::numbers::pi_v<T> * mode.frequency;
     const T root = damp::sqrt(T{1} - (damping * damping));
-    const T wd = wn * root;
+    const T wd = mode.omega_n * root;
     const T half_period = damp::numbers::pi_v<T> / wd; // Td/2
 
     // Under one sample the impulses fall on the same one; past 2³¹ a delay no longer fits a 32-bit size_t.
@@ -489,7 +488,7 @@ using ::damp::detail::ShaperSet;    ///< The set they are
  * `step(command)` returns the shaped command each tick. The Law of a `constexpr` design sizes its delay line
  * from the design's longest delay:
  * @code
- * static constexpr auto kShaper = design::input_shaper({.frequency = 2.0, .damping_ratio = 0.05}, kTs, design::ZVD{});
+ * static constexpr auto kShaper = design::input_shaper({.omega_n = 12.0, .damping_ratio = 0.05}, kTs, design::ZVD{});
  * static constinit Law<kShaper, float> shaper;
  * @endcode
  * A design made at start-up, or a mode that moves, names the longest delay it may have:

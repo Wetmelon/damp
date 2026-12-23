@@ -262,14 +262,14 @@ constexpr ESKFResult<kInsErrorDim, kInsMeasDim, T> ins_eskf(const InsNoise<T>& n
     }
 
     Result r{};
-    r.Qc = Matrix<kInsErrorDim, kInsErrorDim, T>::zeros();
+    r.Q = Matrix<kInsErrorDim, kInsErrorDim, T>::zeros();
     r.P0 = Matrix<kInsErrorDim, kInsErrorDim, T>::zeros();
     r.R = Matrix<kInsMeasDim, kInsMeasDim, T>::zeros();
     for (size_t i = 0; i < 3; ++i) {
-        r.Qc(ins_err::dtheta + i, ins_err::dtheta + i) = T{0.5} * noise.gyro_density * noise.gyro_density;
-        r.Qc(ins_err::dv + i, ins_err::dv + i) = T{0.5} * noise.accel_density * noise.accel_density;
-        r.Qc(ins_err::dbg + i, ins_err::dbg + i) = noise.gyro_bias_walk * noise.gyro_bias_walk;
-        r.Qc(ins_err::dba + i, ins_err::dba + i) = noise.accel_bias_walk * noise.accel_bias_walk;
+        r.Q(ins_err::dtheta + i, ins_err::dtheta + i) = T{0.5} * noise.gyro_density * noise.gyro_density;
+        r.Q(ins_err::dv + i, ins_err::dv + i) = T{0.5} * noise.accel_density * noise.accel_density;
+        r.Q(ins_err::dbg + i, ins_err::dbg + i) = noise.gyro_bias_walk * noise.gyro_bias_walk;
+        r.Q(ins_err::dba + i, ins_err::dba + i) = noise.accel_bias_walk * noise.accel_bias_walk;
 
         r.P0(ins_err::dtheta + i, ins_err::dtheta + i) = noise.initial_attitude_std * noise.initial_attitude_std;
         r.P0(ins_err::dv + i, ins_err::dv + i) = noise.initial_velocity_std * noise.initial_velocity_std;
@@ -1029,7 +1029,7 @@ public:
      * A matrix that is not positive semidefinite and finite does not compile when constant-evaluated. At run
      * time the navigator is not valid().
      *
-     * @param spec       Process-noise density Qc on the rate of the error state, and its initial covariance P0.
+     * @param spec       Process-noise density Q on the rate of the error state, and its initial covariance P0.
      * @param R_position Covariance of a position reading [m²], the default of `update_position`.
      * @param frame      Navigation frame, which sets the direction of gravity and the heading (default: NED).
      * @param g          Magnitude of gravity [m/s²] (default: 9.80665).

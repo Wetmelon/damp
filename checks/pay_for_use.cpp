@@ -51,7 +51,7 @@ constexpr auto kPrHandover = pr_of(Handover{.fade_time = 0.01});
 constexpr auto kPrPoint = pr_of(kLoopPoint);
 
 constexpr auto lead_lag_of(const auto&... opts) {
-    return lead_lag({.phase_max = 0.6, .crossover = 20.0, .dc_gain_boost = 10.0}, 1e-3, opts...);
+    return lead_lag({.phase_boost = 35.0, .crossover = 20.0, .dc_gain_boost = 10.0}, 1e-3, opts...);
 }
 constexpr auto kLeadLagBare = lead_lag_of();
 constexpr auto kLeadLagInput = lead_lag_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.0}});
@@ -89,8 +89,8 @@ constexpr auto kAdrcInput = adrc_of(ActuatorLimits{.lower = {-3.0}, .upper = {3.
 constexpr auto kAdrcRate = adrc_of(ActuatorRateLimits{.lower = {-50.0}, .upper = {50.0}});
 constexpr auto kAdrcPoint = adrc_of(kLoopPoint);
 
-constexpr auto esc_of(double lp_omega, const auto&... opts) {
-    return esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = lp_omega}, 1e-3, opts...);
+constexpr auto esc_of(double lowpass_omega, const auto&... opts) {
+    return esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lowpass_omega = lowpass_omega}, 1e-3, opts...);
 }
 constexpr auto kEscBare = esc_of(0.0); // no gradient low-pass
 constexpr auto kEscInput = esc_of(0.0, ActuatorLimits{.lower = {0.0}, .upper = {1.0}});

@@ -386,15 +386,15 @@ TEST_SUITE("Excitation Impulse / Step / Schroeder") {
         CHECK(st.time() < 1.0);
     }
 
-    TEST_CASE("Schroeder phases: first tone 0, second -2π/N") {
+    TEST_CASE("Schroeder phases: first tone 0, second -360°/N") {
         design::MultiSineSpec<4, double> cfg{};
         for (std::size_t i = 0; i < 4; ++i) {
             cfg.tones[i] = {1.0, 1.0 + static_cast<double>(i), 0.0};
         }
         cfg = design::with_schroeder_phases(cfg);
-        CHECK(cfg.tones[0].phase_rad == doctest::Approx(0.0).epsilon(1e-12));
-        // n=2: −π * 2 * 1 / 4 = −π/2
-        CHECK(cfg.tones[1].phase_rad == doctest::Approx(-0.5 * damp::numbers::pi_v<double>).epsilon(1e-12));
+        CHECK(cfg.tones[0].phase == doctest::Approx(0.0).epsilon(1e-12));
+        // n=2: −180° * 2 * 1 / 4 = −90°
+        CHECK(cfg.tones[1].phase == doctest::Approx(-90.0).epsilon(1e-12));
 
         design::MultiSineSpec<4, double> cfg2{};
         for (std::size_t i = 0; i < 4; ++i) {
@@ -402,7 +402,7 @@ TEST_SUITE("Excitation Impulse / Step / Schroeder") {
         }
         const auto s = design::schroeder_multi_sine(cfg2);
         CHECK(s.success);
-        CHECK(s.spec.tones[0].phase_rad == doctest::Approx(0.0));
+        CHECK(s.spec.tones[0].phase == doctest::Approx(0.0));
         // The Schroeder helper carries the step() clock like multi_sine.
         CHECK(design::schroeder_multi_sine(cfg2, 0.01).Ts == 0.01);
         CHECK_FALSE(design::schroeder_multi_sine(cfg2, -0.01).success);

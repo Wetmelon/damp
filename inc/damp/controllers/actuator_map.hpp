@@ -42,12 +42,12 @@ template<size_t N, typename T>
 struct ActuatorInverse {
     static constexpr size_t points = N; ///< The curve's points
 
-    ColVec<N, T> command{};  ///< The curve's commands times sign, increasing
-    ColVec<N, T> output{};   ///< What the actuator gives at each, increasing
-    T            sign{T{1}}; ///< −1 where the output falls as the command rises
-    T            lower{};    ///< The dead zone's lower edge, ≤ 0
-    T            upper{};    ///< Its upper edge, ≥ 0
-    T            softness{}; ///< The softness of the step across it, ≥ 0
+    ColVec<N, T> command{};    ///< The curve's commands times sign, increasing
+    ColVec<N, T> output{};     ///< What the actuator gives at each, increasing
+    T            sign{T{1}};   ///< −1 where the output falls as the command rises
+    T            lower{};      ///< The dead zone's lower edge, ≤ 0
+    T            upper{};      ///< Its upper edge, ≥ 0
+    T            step_width{}; ///< How wide the step across it is, ≥ 0
 
     /** @brief The same in another scalar. */
     template<typename U>
@@ -57,7 +57,7 @@ struct ActuatorInverse {
 
     /** @brief Whether every number is finite, both columns increase strictly, and the dead zone holds 0. */
     [[nodiscard]] constexpr bool valid() const {
-        bool ok = damp::isfinite(lower) && lower <= T{0} && damp::finite_non_negative(upper) && damp::finite_non_negative(softness);
+        bool ok = damp::isfinite(lower) && lower <= T{0} && damp::finite_non_negative(upper) && damp::finite_non_negative(step_width);
         for (size_t i = 0; i < N; ++i) {
             ok = ok && damp::isfinite(command[i]) && damp::isfinite(output[i]) && (i == 0 || (command[i] > command[i - 1] && output[i] > output[i - 1]));
         }
@@ -93,7 +93,7 @@ struct ActuatorInverse {
         if constexpr (N > 0) {
             x = sign * between(output, command, v);
         }
-        return (softness > T{0}) ? inverse_deadband_soft(x, (x > T{0}) ? upper : lower, softness) : inverse_deadband(x, lower, upper);
+        return (step_width > T{0}) ? inverse_deadband_soft(x, (x > T{0}) ? upper : lower, step_width) : inverse_deadband(x, lower, upper);
     }
 
     /** @brief What the actuator gives at the command @p u: inside the dead zone, what the curve gives at 0. */
@@ -164,19 +164,19 @@ ActuatorCurve(C (&&)[N], O (&&)[N]) -> ActuatorCurve<N, damp::conditional_t<damp
  * friction. A positive command goes out raised by `.upper`, a negative one lowered by `.lower`, and 0 goes out as 0.
  *
  * The command then jumps across the zone each time the law's changes sign, which wears an actuator that rests
- * near 0 under a noisy law. A `.softness` above 0 makes the jump a smooth step, about that wide: within it
+ * near 0 under a noisy law. A `.step_width` above 0 makes the jump a smooth step, about that wide: within it
  * the actuator gives less than the law asks for. Far from 0 the command comes short of the edge's whole step
- * by about softness²/(2x²) of it at x past the edge: at the end of a curve to 1.0 past an edge at 0.2, with a
- * softness of 0.05, 1.19975. The limits are the actuator's all the same, 1.2.
+ * by about w²/(2x²) of it at x past the edge, w the width: at the end of a curve to 1.0 past an edge at 0.2, with a
+ * width of 0.05, 1.19975. The limits are the actuator's all the same, 1.2.
  *
  * @tparam T The edges' scalar
  */
 template<typename T = double>
 struct DeadZone {
-    using option_kind = kind::DeadZone;  ///< Design option kind
-    T                        lower{};    ///< The lower edge, in the actuator's unit, ≤ 0 (0 when left out)
-    T                        upper{};    ///< The upper edge, in the actuator's unit, ≥ 0 (0 when left out)
-    damp::type_identity_t<T> softness{}; ///< How wide the step across it is, in the actuator's unit (0: a jump)
+    using option_kind = kind::DeadZone;    ///< Design option kind
+    T                        lower{};      ///< The lower edge, in the actuator's unit, ≤ 0 (0 when left out)
+    T                        upper{};      ///< The upper edge, in the actuator's unit, ≥ 0 (0 when left out)
+    damp::type_identity_t<T> step_width{}; ///< How wide the step across it is, in the actuator's unit (0: a jump)
 };
 
 /**
@@ -254,7 +254,7 @@ template<typename T, typename... Opts>
         const auto& zone = the<kind::DeadZone>(opts...);
         out.lower = static_cast<T>(zone.lower);
         out.upper = static_cast<T>(zone.upper);
-        out.softness = static_cast<T>(zone.softness);
+        out.step_width = static_cast<T>(zone.step_width);
     }
     (static_cast<void>(opts), ...);
     return out;

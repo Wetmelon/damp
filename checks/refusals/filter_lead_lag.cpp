@@ -5,7 +5,7 @@
 // (controllers/lead_lag.hpp, reads_unfiltered).
 #include "plants.hpp"
 
-constexpr auto kLead = design::lead(design::LeadSpec{.phase_max = 0.8, .crossover = 20.0}, kTs
+constexpr auto kLead = design::lead(design::LeadSpec{.phase_boost = 45.0, .crossover = 20.0}, kTs
 #ifndef FIXED
                                     ,
                                     design::MeasurementFilter{design::lowpass<1>({.cutoff = 5.0}, kTs)}

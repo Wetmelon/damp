@@ -224,7 +224,7 @@ struct [[nodiscard]] SerialArmPoseResult {
     using Mounts = detail::maybe<detail::has(kParts, ArmPoseParts::mounts), damp::array<Quaternion<T>, N + 1>, detail::ArmPoseSlot::mounts>; ///< The IMUs' orientations, or nothing
 
     kinematics::DhChain<N, T> chain{};      ///< The arm
-    ColVec<N, T>              Qc{};         ///< Process-noise density on each joint's rate, the diagonal of Q_c, which each tick integrates over its dt
+    ColVec<N, T>              Q{};          ///< Process-noise density on each joint's rate, the diagonal of Q, which each tick integrates over its dt
     ColVec<N, T>              P0{};         ///< Variance of each joint's start, the diagonal of P₀, which reset() returns to
     ColVec<N, T>              R_joint{};    ///< Variance of one encoder or length reading of each joint (0: none)
     T                         R_position{}; ///< Variance of one position reading, per axis (0: none)
@@ -338,7 +338,7 @@ template<size_t N, typename T, typename Spec = detail::Unspelled, typename... Op
             const T    walk = revolute ? noise.angle_walk : noise.length_walk;
             const T    start = revolute ? noise.initial_angle_std : noise.initial_length_std;
             const T    reading = revolute ? noise.angle_std : noise.length_std;
-            r.Qc[j] = walk * walk;
+            r.Q[j] = walk * walk;
             r.P0[j] = start * start;
             r.R_joint[j] = reading * reading;
         }
@@ -498,7 +498,7 @@ public:
         : arm_(design::serial_arm(damp::as<T>(design.chain))),
           q_(q0),
           P_(diag(damp::as<T>(design.P0))),
-          Qc_(damp::as<T>(design.Qc)),
+          Qc_(damp::as<T>(design.Q)),
           R_joint_(damp::as<T>(design.R_joint)),
           R_position_(static_cast<T>(design.R_position)),
           q0_(q0),

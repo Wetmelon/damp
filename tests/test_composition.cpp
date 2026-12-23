@@ -76,8 +76,8 @@ TEST_SUITE("Cascade and SwitchedController") {
         constexpr StateSpace             fast{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}};
         constexpr StateSpace             slow{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}};
         // The inner command rests on its upper limit, so the first tick tells the outer law that it was held.
-        const auto inner = design::pid(fast, Ts, design::PolePlacement{.omega = 100.0}, op, design::ActuatorLimits{.lower = {-40.0}, .upper = {20.0}});
-        const auto outer = design::pid(slow, Ts, design::PolePlacement{.omega = 10.0}, op, design::AntiWindup{.tracking_time = 0.01});
+        const auto inner = design::pid(fast, Ts, design::PolePlacement{.omega_n = 100.0}, op, design::ActuatorLimits{.lower = {-40.0}, .upper = {20.0}});
+        const auto outer = design::pid(slow, Ts, design::PolePlacement{.omega_n = 10.0}, op, design::AntiWindup{.tracking_time = 0.01});
         REQUIRE(inner.success);
         REQUIRE(outer.success);
         Cascade<PIDController<double, PIDMode::PID, void, Holds::point>, PIDController<double, PIDMode::PID, void, Holds::point>, double> cas{outer, inner};

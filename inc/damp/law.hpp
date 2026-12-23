@@ -125,7 +125,7 @@ namespace damp {
  * | `design::adrc` | `StateFeedback` under the name `ADRC`, as `design::state_feedback`'s with a placed filter and an `InputDisturbance` | `set_gains(res)`, `set_limits(lim)` |
  * | `design::smith_predictor` | `SmithPredictor`, its primary the design's PID in its narrowest mode. `::Dense` has a full PID | `primary().set_gains(g)`, `set_limits(lim)` |
  * | `design::repetitive` | `RepetitiveController`, on a buffer of the design's period, or the larger one it names | `set_gains(g)`, `set_frequency(f)`, within the buffer |
- * | `design::esc`, `design::esc_mppt` | `ExtremumSeekingController`, without a low-pass at `lp_omega = 0` | `set_gains(g)`, `set_limits(lim)` |
+ * | `design::esc`, `design::esc_mppt` | `ExtremumSeekingController`, without a low-pass at `lowpass_omega = 0` | `set_gains(g)`, `set_limits(lim)` |
  * | `design::pll` | `PLL` of the input the design names | `set_gains(g)`, `set_gains(res)`, `set_limits(lim)` |
  * | `design::sogi_fll` | `SOGIFLL` | `set_gains(g)`, `set_gains(res)`, `set_limits(lim)` |
  * | `design::encoder_tracker`, `design::exact_differentiator` | `EncoderTracker`, `ExactDifferentiator` | `set_gains(g)`, `set_gains(res)` |

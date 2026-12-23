@@ -73,7 +73,7 @@ static constinit Trajectory spline{
 
 // One of each other generator: a cam, an online axis, a shaper and the two path planners.
 constexpr auto kCam = design::cam_profile(design::periodic_spline<3>(damp::array<double, 4>{0.0, 0.3, 0.7, 1.0}, damp::array<double, 4>{0.0, 1.0, 0.5, 0.0}));
-constexpr auto kShaper = design::input_shaper({.frequency = 5.0, .damping_ratio = 0.05}, 1e-2, design::ZVD{});
+constexpr auto kShaper = design::input_shaper({.omega_n = 30.0, .damping_ratio = 0.05}, 1e-2, design::ZVD{});
 
 static constinit CamFollower         follower{kCam.as<float>()};
 static constinit Law<kShaper, float> shaper;

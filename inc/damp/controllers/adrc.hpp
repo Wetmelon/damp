@@ -7,8 +7,8 @@
 
 /**
  * @file adrc.hpp
- * @brief Active Disturbance Rejection Control: design::adrc(plant, Ts, ADRCGains{…}, opts...) or
- *        design::adrc<NX>(ADRCGains{…}, Ts, opts...) → a StateFeedbackResult → ADRC, an alias of
+ * @brief Active Disturbance Rejection Control: design::adrc(plant, Ts, ADRCSpec{…}, opts...) or
+ *        design::adrc<NX>(ADRCSpec{…}, Ts, opts...) → a StateFeedbackResult → ADRC, an alias of
  *        StateFeedback
  *
  * Linear ADRC: an extended-state observer (ESO) estimates the plant output, its derivatives, and
@@ -49,13 +49,13 @@ namespace damp {
 namespace design {
 
 /**
- * @struct ADRCGains
+ * @struct ADRCSpec
  * @brief Specifies a linear ADRC law by its controller bandwidth ωc, observer bandwidth ωo, and plant
  *        input gain b₀.
  *
  * Passed to `design::adrc`, for example `design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 1.0}, kTs)`,
- * or on a plant, `design::adrc(plant, kTs, ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0})`, where the order and a
- * `b0` left at 0 are the plant's. A law retunes with `set_gains(design::adrc(…))` of new gains.
+ * or on a plant, `design::adrc(plant, kTs, ADRCSpec{.bandwidth = 10.0, .observer_bandwidth = 50.0})`, where the order and a
+ * `b0` left at 0 are the plant's. A law retunes with `set_gains(design::adrc(…))` at new bandwidths.
  *
  * Choose @f$\omega_c@f$ as the closed loop's bandwidth, and @f$\omega_o@f$ 3 to 10 times faster,
  * so that the estimate settles before the law acts on it; a faster observer passes more of the
@@ -69,8 +69,8 @@ namespace design {
  * @tparam T Scalar type (deduced from bandwidth when the type is named)
  */
 template<typename T = double>
-struct ADRCGains {
-    using option_kind = kind::ADRCGains;           ///< The spec of design::adrc on a plant, the argument after the plant and Ts, never an option
+struct ADRCSpec {
+    using option_kind = kind::ADRCSpec;            ///< The spec of design::adrc on a plant, the argument after the plant and Ts, never an option
     T                        bandwidth{};          ///< Controller bandwidth ωc [rad/s], > 0: every pole of the sampled loop at e^(−ωc·Ts)
     damp::type_identity_t<T> observer_bandwidth{}; ///< Observer bandwidth ωo [rad/s], > 0: every pole of the observer at e^(−ωo·Ts), as in design::eso
 
@@ -80,9 +80,9 @@ struct ADRCGains {
      */
     damp::type_identity_t<T> b0{};
 
-    /** @brief The same gains in another scalar. */
+    /** @brief The same spec in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr ADRCGains<U> as() const {
+    [[nodiscard]] constexpr ADRCSpec<U> as() const {
         return detail::convert<T, U>(*this);
     }
 };
@@ -103,7 +103,7 @@ using adrc_options = option_set<
     kind::Require>;
 
 /** @brief The spec design::adrc takes after a plant and Ts. */
-using adrc_spec = spec_set<kind::ADRCGains>;
+using adrc_spec = spec_set<kind::ADRCSpec>;
 
 /**
  * @brief The chain y⁽ⁿ⁾ = f + b₀u that an ADRC of order @p N is designed on, as a StateSpace: the
@@ -142,16 +142,16 @@ struct adrc_result<StateFeedbackResult<S, T, Observer>> {
  *        Require is not passed on, since the chain is not the plant whose loop it checks
  */
 template<size_t N, typename T, typename... Opts>
-[[nodiscard]] constexpr auto adrc_state_feedback(const ADRCGains<T>& gains, T Ts, const Opts&... opts) {
+[[nodiscard]] constexpr auto adrc_state_feedback(const ADRCSpec<T>& spec, T Ts, const Opts&... opts) {
     Poles<N, T>             loop{};
     ObserverPoles<N + 1, T> observer{};
     for (size_t i = 0; i < N; ++i) {
-        loop.poles[i] = damp::complex<T>(-gains.bandwidth);
+        loop.poles[i] = damp::complex<T>(-spec.bandwidth);
     }
     for (size_t i = 0; i < N + 1; ++i) {
-        observer.poles[i] = damp::complex<T>(-gains.observer_bandwidth);
+        observer.poles[i] = damp::complex<T>(-spec.observer_bandwidth);
     }
-    const auto chain = adrc_chain<N>(gains.b0);
+    const auto chain = adrc_chain<N>(spec.b0);
     const auto on_chain = [&](const auto&... kept) { return ::damp::design::state_feedback(chain, Ts, loop, observer, InputDisturbance{}, kept...); };
     if constexpr (option_count<kind::OperatingPoint, Opts...> > 0) {
         const auto at = chain_point<N>(loop_point<T>(opts...));
@@ -164,7 +164,7 @@ template<size_t N, typename T, typename... Opts>
 
 /** @brief The result of design::adrc of order @p N, in @p T, on @p Opts. */
 template<size_t N, typename T, typename... Opts>
-using adrc_result_t = adrc_result<damp::remove_cvref_t<decltype(adrc_state_feedback<N>(damp::declval<const ADRCGains<T>&>(), T{}, damp::declval<const Opts&>()...))>>::type;
+using adrc_result_t = adrc_result<damp::remove_cvref_t<decltype(adrc_state_feedback<N>(damp::declval<const ADRCSpec<T>&>(), T{}, damp::declval<const Opts&>()...))>>::type;
 
 /** @brief The limit of the kind @p Kind among @p Opts is on one input, or there is none. */
 template<typename Kind, typename... Opts>
@@ -212,17 +212,17 @@ consteval bool adrc_order_fits() {
  *        tagged, or refused for a Ts, a bandwidth, or a b₀ out of its domain
  */
 template<size_t N, typename T, typename... Opts>
-[[nodiscard]] constexpr adrc_result_t<N, T, Opts...> adrc_designed(const ADRCGains<T>& gains, T Ts, const Opts&... opts) {
+[[nodiscard]] constexpr adrc_result_t<N, T, Opts...> adrc_designed(const ADRCSpec<T>& spec, T Ts, const Opts&... opts) {
     using Result = adrc_result_t<N, T, Opts...>;
     if (!damp::finite_positive(Ts)) {
         return refused<Result>(DesignStatus::invalid_sample_time);
     }
-    if (!damp::finite_positive(gains.bandwidth) || !damp::finite_positive(gains.observer_bandwidth) || !invertible(gains.b0)) {
+    if (!damp::finite_positive(spec.bandwidth) || !damp::finite_positive(spec.observer_bandwidth) || !invertible(spec.b0)) {
         return refused<Result>(DesignStatus::invalid_parameter); // b₀ either sign, not 0, and 1/b₀ finite
     }
-    const auto designed = adrc_state_feedback<N>(gains, Ts, opts...);
+    const auto designed = adrc_state_feedback<N>(spec, Ts, opts...);
     Result     out = rebuild_as<Result, T, T>(designed);
-    out.adrc_gains = gains; // what the user reads back: the plant's b₀ where it was left at 0
+    out.adrc_spec = spec; // what the user reads back: the plant's b₀ where it was left at 0
     return out;
 }
 
@@ -231,19 +231,19 @@ template<size_t N, typename T, typename... Opts>
  *        compiles: designed on the chain with the plant's b₀, then the loop on the plant sampled at Ts
  *        certified, and its margins checked where a Require asks
  */
-template<size_t N, typename P, typename T, typename Gains, typename... Opts>
-[[nodiscard]] constexpr auto adrc_on_plant(const P& plant, T Ts, const Gains& gains, const Opts&... opts) {
+template<size_t N, typename P, typename T, typename Spec, typename... Opts>
+[[nodiscard]] constexpr auto adrc_on_plant(const P& plant, T Ts, const Spec& spec, const Opts&... opts) {
     using Result = adrc_result_t<N, T, Opts...>;
     using Out = required_t<Result, 1, T, Opts...>; // with a Require, the result and its margins on the plant
-    ADRCGains<T> g{.bandwidth = static_cast<T>(gains.bandwidth), .observer_bandwidth = static_cast<T>(gains.observer_bandwidth), .b0 = static_cast<T>(gains.b0)};
-    if (const DesignStatus st = chain_gains(plant, Ts, g); st != DesignStatus::ok) {
+    ADRCSpec<T> g{.bandwidth = static_cast<T>(spec.bandwidth), .observer_bandwidth = static_cast<T>(spec.observer_bandwidth), .b0 = static_cast<T>(spec.b0)};
+    if (const DesignStatus st = chain_spec(plant, Ts, g); st != DesignStatus::ok) {
         return Out{refused<Result>(st)};
     }
     const auto out = adrc_designed<N>(g, Ts, opts...);
     if (!out.success) {
         return Out{out};
     }
-    const auto sys = *chain_realization(plant); // chain_gains refused a plant without one
+    const auto sys = *chain_realization(plant); // chain_spec refused a plant without one
     const auto model = sampled_model(sys, Ts, Domain::sampled, delays_of(opts...));
     if (model.status != DesignStatus::ok) {
         return Out{refused<Result>(model.status)};
@@ -268,15 +268,15 @@ template<size_t N, typename P, typename T, typename Gains, typename... Opts>
  * every pole at @f$-\omega_c@f$, cancels @f$\hat f@f$. Use it on a plant you know only by its order
  * and its input's gain @f$b_0@f$, where a PID would need a model to tune: a constant load leaves no
  * offset, with no integrator. The template argument `NX` is the plant's order; on a plant,
- * `adrc(plant, Ts, ADRCGains{…})`, the order and @f$b_0@f$ are the plant's, and the loop is
+ * `adrc(plant, Ts, ADRCSpec{…})`, the order and @f$b_0@f$ are the plant's, and the loop is
  * certified as it runs. Choose @f$\omega_c@f$ as the closed loop's bandwidth and @f$\omega_o@f$ 3 to
- * 10 times faster; `ADRCGains` says more. Deploy as `Law<kRes, T>` or `ADRC law{res}`.
+ * 10 times faster; `ADRCSpec` says more. Deploy as `Law<kRes, T>` or `ADRC law{res}`.
  *
  * The design is `design::state_feedback` on the chain, sampled at `Ts`, with `Poles` at
  * @f$-\omega_c@f$, `ObserverPoles` at @f$-\omega_o@f$, and an `InputDisturbance`, whose estimate is
  * @f$\hat f / b_0@f$: the result is a `StateFeedbackResult`, and its law runs on the same runtime as an
  * LQG, under the name `ADRC`, which takes no other design. `to_state_space()` is the law as a block
- * from [r; y] to u, which `design::close_loop` and the margins close on a plant. The scalar type follows `Ts`, so braced gains need
+ * from [r; y] to u, which `design::close_loop` and the margins close on a plant. The scalar type follows `Ts`, so a braced spec needs
  * no template argument.
  *
  * @code
@@ -290,10 +290,10 @@ template<size_t N, typename P, typename T, typename Gains, typename... Opts>
  * sign, so @f$y^{(n)} = f - \hat f + u_0@f$ whatever it is.
  *
  * @tparam NX Plant order n, at least 1.
- * @param gains Controller bandwidth ωc [rad/s], observer bandwidth ωo [rad/s], and plant input gain b₀.
+ * @param spec Controller bandwidth ωc [rad/s], observer bandwidth ωo [rad/s], and plant input gain b₀.
  * @param Ts Controller sample period [s], finite and positive.
  * @param opts Trailing options, in any order, at most one of each kind.
- * @return A @ref StateFeedbackResult of the family `LqFamily::adrc`: the gain, the observer, the target that cancels f̂, and the gains it was designed from, `adrc_gains`.
+ * @return A @ref StateFeedbackResult of the family `LqFamily::adrc`: the gain, the observer, the target that cancels f̂, and the spec it was designed from, `adrc_spec`.
  *
  * @par Options
  * - `ActuatorLimits`: clamps the command `step()` returns. The observer runs on the clamped command,
@@ -322,7 +322,7 @@ template<size_t N, typename P, typename T, typename Gains, typename... Opts>
  * - Any status `design::state_feedback` gives on the chain with these options.
  *
  * A `Require` does not compile here: without a plant there is no loop to check. Give the plant,
- * `adrc(plant, Ts, ADRCGains{…}, Require{…})`, or measure the loop with `design::loop_margins(plant, res)`.
+ * `adrc(plant, Ts, ADRCSpec{…}, Require{…})`, or measure the loop with `design::loop_margins(plant, res)`.
  *
  * @par Algorithm
  * The chain's states are the output and its first n − 1 derivatives,
@@ -343,30 +343,30 @@ template<size_t N, typename P, typename T, typename Gains, typename... Opts>
  */
 template<size_t NX, typename T, typename... Opts>
     requires(!detail::design_option<T>)
-[[nodiscard]] constexpr auto adrc(const ADRCGains<T>& gains, T Ts, const Opts&... opts) {
+[[nodiscard]] constexpr auto adrc(const ADRCSpec<T>& spec, T Ts, const Opts&... opts) {
     static_assert(NX >= 1, "An ADRC's order NX is the plant's, at least 1: design::adrc<1> for a first-order plant, design::adrc<2> for a second-order one.");
     detail::check_siso_options<detail::adrc_options, Opts...>();
     static_assert(
         detail::asks_no_margins<Opts...>,
-        "An ADRC designed without a plant has no loop for a Require to check: give it the plant, adrc(plant, Ts, ADRCGains{...}, Require{...}), or measure "
+        "An ADRC designed without a plant has no loop for a Require to check: give it the plant, adrc(plant, Ts, ADRCSpec{...}, Require{...}), or measure "
         "its loop on one with design::loop_margins(plant, res)."
     );
     if constexpr (NX < 1 || !detail::adrc_options_fit<Opts...> || !detail::asks_no_margins<Opts...> || !detail::check_loop_point<Opts...>()) {
-        static_cast<void>(gains);
+        static_cast<void>(spec);
         static_cast<void>(Ts);
         (static_cast<void>(opts), ...);
         return detail::adrc_result_t<(NX < 1 ? 1 : NX), T>{}; // the message says why: nothing further
     } else {
-        return detail::adrc_designed<NX>(gains, Ts, opts...);
+        return detail::adrc_designed<NX>(spec, Ts, opts...);
     }
 }
 
 /** @brief Refuses a call without `Ts`. */
 template<size_t NX, typename T = double, typename... Opts>
     requires(!detail::gives_sample_time<Opts...>)
-constexpr auto adrc(const ADRCGains<T>& gains, const Opts&... opts) {
+constexpr auto adrc(const ADRCSpec<T>& spec, const Opts&... opts) {
     detail::refuse_without_ts<T, Opts...>();
-    return adrc<NX>(gains, T{0}, opts...);
+    return adrc<NX>(spec, T{0}, opts...);
 }
 
 /**
@@ -375,9 +375,9 @@ constexpr auto adrc(const ADRCGains<T>& gains, const Opts&... opts) {
  *
  * The plant is the chain @f$y^{(n)} = f + b_0 u@f$ it acts as: a `StateSpace` of n states, its
  * @f$b_0 = C A^{n-1} B@f$, or a `TransferFunction` of relative degree n, its @f$b_0@f$ the ratio of
- * the leading coefficients. So the order is deduced, and a `b0` left at 0 in the gains is the
+ * the leading coefficients. So the order is deduced, and a `b0` left at 0 in the spec is the
  * plant's; one given is used as given, a deliberate mismatch included. The law is the one the
- * form without a plant designs with those gains, on the chain, and the loop the firmware runs is
+ * form without a plant designs with that spec, on the chain, and the loop the firmware runs is
  * certified: the plant sampled at `Ts`, behind its delays, closed with the law's tick
  * (`to_state_space()`), every pole that the plant's output shows inside the unit circle. A plant
  * known only by its order and b₀ is the chain itself, the `TransferFunction` @f$b_0 / s^n@f$.
@@ -385,16 +385,16 @@ constexpr auto adrc(const ADRCGains<T>& gains, const Opts&... opts) {
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kMotor = TransferFunction{.num = {20.0}, .den = {0.05, 1.0, 0.0}}; // 20/(s(0.05s + 1)): n = 2, b₀ = 400
- * constexpr auto kAdrc = design::adrc(kMotor, kTs, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0},
+ * constexpr auto kAdrc = design::adrc(kMotor, kTs, design::ADRCSpec{.bandwidth = 10.0, .observer_bandwidth = 50.0},
  *                                     design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
  * static constinit Law<kAdrc, float> adrc; // each tick: u = adrc.step(r, y);
  * @endcode
  *
  * @param plant Continuous SISO plant, a `StateSpace` of n states and relative degree n, or a `TransferFunction` of relative degree n.
  * @param Ts Controller sample period [s], finite and positive.
- * @param gains `ADRCGains`, its type named: the bandwidths ωc and ωo, and `b0` left at 0 for the plant's.
+ * @param spec `ADRCSpec`, its type named: the bandwidths ωc and ωo, and `b0` left at 0 for the plant's.
  * @param opts Trailing options, in any order, at most one of each kind.
- * @return A @ref StateFeedbackResult of the family `LqFamily::adrc`, of the plant's order, its `adrc_gains` with the plant's b₀ where it was left at 0.
+ * @return A @ref StateFeedbackResult of the family `LqFamily::adrc`, of the plant's order, its `adrc_spec` with the plant's b₀ where it was left at 0.
  *
  * @par Options
  * - `InputDelay`: designs the law on the chain whose input arrives θ late, and certifies it on the plant behind the same delay.
@@ -416,7 +416,7 @@ constexpr auto adrc(const ADRCGains<T>& gains, const Opts&... opts) {
  */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
     requires detail::ChainPlant<detail::adrc_plant_t<P>>
-[[nodiscard]] constexpr auto adrc(const P& plant, damp::type_identity_t<detail::chain_plant_scalar_t<detail::adrc_plant_t<P>>> Ts, const Spec& gains = Spec{}, const Opts&... opts) {
+[[nodiscard]] constexpr auto adrc(const P& plant, damp::type_identity_t<detail::chain_plant_scalar_t<detail::adrc_plant_t<P>>> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
     using Chain = detail::adrc_plant_t<P>;
     using T = detail::chain_plant_scalar_t<Chain>;
     constexpr bool   kFits = detail::adrc_spec::check<Spec>() && detail::adrc_order_fits<Chain>() && detail::check_siso_plant_point<P, Opts...>();
@@ -424,7 +424,7 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
     if constexpr (!kFits) {
         static_cast<void>(plant);
         static_cast<void>(Ts);
-        static_cast<void>(gains);
+        static_cast<void>(spec);
         (static_cast<void>(opts), ...);
         return detail::required_t<detail::adrc_result_t<kOrder, T>, 1, T, Opts...>{}; // the message says why: nothing further
     } else {
@@ -434,9 +434,9 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
         } else {
             const auto point = detail::siso_plant_point<T>(plant, opts...);
             if constexpr (!LinearizedModel<P>) {
-                return detail::at_loop_point(point, [&](const auto&... at) { return detail::adrc_on_plant<kOrder>(plant, Ts, gains, at...); }, opts...);
+                return detail::at_loop_point(point, [&](const auto&... at) { return detail::adrc_on_plant<kOrder>(plant, Ts, spec, at...); }, opts...);
             } else {
-                const auto on_model = [&](const auto&... at) { return detail::adrc_on_plant<kOrder>(detail::plant_of(plant), Ts, gains, at...); };
+                const auto on_model = [&](const auto&... at) { return detail::adrc_on_plant<kOrder>(detail::plant_of(plant), Ts, spec, at...); };
                 using Out = decltype(detail::at_loop_point(point, on_model, opts...));
                 if (const DesignStatus st = detail::model_status(plant); st != DesignStatus::ok) {
                     return Out{detail::refused<Out>(st)};
@@ -450,9 +450,9 @@ template<typename P, typename Spec = detail::Unspelled, typename... Opts>
 /** @brief Refuses a call without `Ts`. */
 template<typename P, typename Spec = detail::Unspelled, typename... Opts>
     requires detail::ChainPlant<detail::adrc_plant_t<P>> && (!detail::gives_sample_time<Spec>)
-constexpr auto adrc(const P& plant, const Spec& gains = Spec{}, const Opts&... opts) {
+constexpr auto adrc(const P& plant, const Spec& spec = Spec{}, const Opts&... opts) {
     detail::refuse_without_ts<P, Spec, Opts...>();
-    return adrc(plant, detail::chain_plant_scalar_t<detail::adrc_plant_t<P>>{0}, gains, opts...);
+    return adrc(plant, detail::chain_plant_scalar_t<detail::adrc_plant_t<P>>{0}, spec, opts...);
 }
 
 } // namespace design

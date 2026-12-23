@@ -2,8 +2,10 @@
 
 Version 0.8 is not released yet. This page gives the old spelling and the new one, by topic. The [CHANGELOG](../CHANGELOG.md) has every entry, and [design_calls.md](design_calls.md) has the options of each design. If you are upgrading from 0.6, start with [migrating_0.7.md](migrating_0.7.md).
 
-Check these first. The unit changed with the name, so a value carried over compiles and **means another frequency**:
+Check these first. The unit changed with the name, so a value carried over compiles and **means another frequency or another phase**:
 
+- `.phase_boost` of `design::LeadSpec` and `LeadLagSpec`, `.demodulation_phase` of `design::ESCSpec`, and `.phase` of `design::Tone` and `SteppedSineSpec` are in degrees, where `.phase_max`, `.demod_phase`, and `.phase_rad` were in radians: multiply the old value by 180/π. Braces without the names, as in `LeadSpec{0.8, 20.0}`, compile with no change at all;
+- `.phase` of `FrfPoint` reads in degrees, where `.phase_rad` was in radians;
 - `.frequency` of `design::PRSpec`, `design::PRGains`, and `design::RepetitiveSpec` is in Hz, where `.w0` was in rad/s: divide the old value by 2π;
 - `set_frequency(f)` on a `PRController` and a `RepetitiveController` takes Hz under the name it had, so an old call in rad/s still compiles. Give it a PLL's `frequency()` as it is, without the 2π.
 
@@ -20,18 +22,37 @@ A `frequency` is in Hz, always. A quantity in rad/s is a `bandwidth`, a `crossov
 | **Unit:** `rc.set_frequency(2.0f * pi * pll.frequency())` on a `RepetitiveController` | `rc.set_frequency(pll.frequency())` |
 | `gains().wc` on a `PRController`, `res.gains.wc` | `gains().bandwidth`, `res.gains.bandwidth`, in rad/s as before |
 
+## A phase is in degrees
+
+A phase is in degrees, always, as a phase margin is. An angle stays in radians: a joint's, an attitude, and the angle a tone is at now, from `phase()` on a `Goertzel` and a `SOGIFLL`. A PLL's `phase()` is a `TurnPhase` as before.
+
+| 0.7 | 0.8 |
+| --- | --- |
+| **Unit:** `design::LeadSpec{.phase_max = pi / 4.0, .wc = 20.0}`, and `LeadLagSpec` | `design::LeadSpec{.phase_boost = 45.0, .crossover = 20.0}` |
+| **Unit:** `.demod_phase` of `design::ESCSpec` and `ESCResult` | `.demodulation_phase` |
+| **Unit:** `.phase_rad` of `design::Tone`, `design::SteppedSineSpec`, and `FrfPoint` | `.phase` |
+| `.phase_margin_deg` of `FrfMargins` and `analysis::DiskMarginResult` | `.phase_margin`, in degrees as before |
+| `.phase_deg` of a Bode, a Nichols, and an impedance point | `.phase`, in degrees as before |
+| `analysis::unwrap_phase_deg(phases)` | `analysis::unwrap_phase(phases)`, in degrees as before |
+
 ## One name has one meaning
 
-These names changed and nothing else did: the units and the values are the same, and an old name does not compile.
+These names changed and nothing else did: the units and the values are the same, and an old name does not compile. A pair of poles is an `omega_n`, in rad/s, and a `damping_ratio`, and a filter's corner is a `cutoff`, in Hz.
 
 | 0.7 | 0.8 |
 | --- | --- |
 | `.wc` of `design::LoopShape`, `LeadSpec`, `LagSpec`, and `LeadLagSpec` | `.crossover` |
-| `.wc` and `.wo` of `design::ADRCGains`, also as `res.adrc_gains` | `.bandwidth` and `.observer_bandwidth` |
-| `.wo` of `design::ESOGains` and `ESOResult` | `.bandwidth` |
+| `design::ADRCGains{.wc, .wo, .b0}`, also as `res.adrc_gains` | `design::ADRCSpec{.bandwidth, .observer_bandwidth, .b0}`, `res.adrc_spec` |
+| `design::ESOGains{.wo, .b0}`, and `.wo` of `ESOResult` | `design::ESOSpec{.bandwidth, .b0}`, `.bandwidth` |
 | `.q_bandwidth` of `design::DOBSpec` | `.bandwidth` |
 | `.natural_frequency` of `design::EncoderTrackerSpec` | `.bandwidth` |
-| `.natural_frequency` of `design::PLLSpec` | `.omega_n` |
+| `.natural_frequency` and `.damping` of `design::PLLSpec` | `.omega_n` and `.damping_ratio` |
+| `.omega` and `.zeta` of `design::PolePlacement` | `.omega_n` and `.damping_ratio` |
+| `.zeta` of `ResonantMode`, `.require_valid_zeta` of `design::ModeExtractorSpec` | `.damping_ratio`, `.require_damping_ratio` |
+| `.corner` of `design::StateVariableFilterSpec` | `.cutoff`, in Hz as before |
+| `.hp_omega` and `.lp_omega` of `design::ESCSpec` and `ESCGains` | `.highpass_omega` and `.lowpass_omega`, in rad/s as before |
+| `.gain_margin` of `design::STSMCSpec` | `.gain_factor` |
+| `.Qc` of `ErrorStateKalmanFilterConfig` and `design::ESKFResult` | `.Q`, the same density |
 | `tracker.omega()` on an `EncoderTracker` | `tracker.velocity()`, in counts/s as before |
 | `seek.operating_point()` on an `ExtremumSeekingController` | `seek.optimum()` |
 | `design::OperatingPointLimits` | `design::OptimumLimits` |

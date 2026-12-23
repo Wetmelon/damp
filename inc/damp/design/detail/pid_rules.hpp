@@ -201,19 +201,19 @@ template<typename T>
 /** @brief What a LoopShape asks of the loop, with the options it reads: the derivative filter and the setpoint weights. */
 template<typename T>
 struct LoopSpec {
-    T       crossover{};             ///< [rad/s] Loop crossover ωc (the 1-DOF design's)
-    T       phase_margin_deg{T{60}}; ///< [deg] Phase margin at the crossover, in (0, 180)
-    PIDMode mode{PIDMode::PID};      ///< P / PI / PD / PID
-    T       Tf{T{0}};                ///< [s] Derivative filter (0: none)
-    T       b{T{1}};                 ///< Proportional setpoint weight
-    T       c{T{1}};                 ///< Derivative setpoint weight
-    T       Ts{T{0}};                ///< [s] The sampled law's period on a discrete plant; 0: the continuous law
+    T       crossover{};         ///< [rad/s] Loop crossover ωc (the 1-DOF design's)
+    T       phase_margin{T{60}}; ///< [deg] Phase margin at the crossover, in (0, 180)
+    PIDMode mode{PIDMode::PID};  ///< P / PI / PD / PID
+    T       Tf{T{0}};            ///< [s] Derivative filter (0: none)
+    T       b{T{1}};             ///< Proportional setpoint weight
+    T       c{T{1}};             ///< Derivative setpoint weight
+    T       Ts{T{0}};            ///< [s] The sampled law's period on a discrete plant; 0: the continuous law
 };
 
 /** @brief The spec's scalar domain: 0 < PM < 180°, Tf ≥ 0, b and c finite (ωc is the caller's to check). */
 template<typename T>
 [[nodiscard]] constexpr bool valid_loop_spec(const LoopSpec<T>& spec) {
-    return damp::finite_positive(spec.phase_margin_deg) && (spec.phase_margin_deg < T{180}) && damp::finite_non_negative(spec.Tf)
+    return damp::finite_positive(spec.phase_margin) && (spec.phase_margin < T{180}) && damp::finite_non_negative(spec.Tf)
         && damp::isfinite(spec.b) && damp::isfinite(spec.c);
 }
 
@@ -361,7 +361,7 @@ template<typename T>
     if (!damp::finite_positive(mag_P)) {
         return refused<PIDTuning<T>>(DesignStatus::singular);
     }
-    const T want = -pi + (spec.phase_margin_deg * pi / T{180}) - damp::arg(P);
+    const T want = -pi + (spec.phase_margin * pi / T{180}) - damp::arg(P);
     const auto [s, c] = damp::sincos(want);
     const T     Cr = c / mag_P;
     const T     Ci = s / mag_P;
@@ -801,12 +801,12 @@ template<typename T>
  *      zero-order hold's plant, and z = e^{s·Ts}
  */
 template<typename T>
-[[nodiscard]] constexpr PIDTuning<T> pole_pair_pi(const TransferFunction<1, 2, T>& plant, T omega, T zeta, T omega_i, T Ts) {
+[[nodiscard]] constexpr PIDTuning<T> pole_pair_pi(const TransferFunction<1, 2, T>& plant, T omega_n, T damping_ratio, T omega_i, T Ts) {
     if (!damp::finite_positive(Ts)) {
         return refused<PIDTuning<T>>(DesignStatus::invalid_sample_time);
     }
     const T    b0 = plant.num[0];
-    const auto pair = sampled_pole_pair(omega, zeta, Ts);
+    const auto pair = sampled_pole_pair(omega_n, damping_ratio, Ts);
     if (!valid_static_gain(b0) || !pair || !damp::isfinite(omega_i) || omega_i != T{0}) {
         return pid_invalid<T>();
     }
@@ -884,12 +884,12 @@ template<typename T>
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), PD on 1/s²
  */
 template<typename T>
-[[nodiscard]] constexpr PIDTuning<T> pole_placement_pid(const TransferFunction<1, 3, T>& plant, T omega, T zeta, T omega_i, T Ts) {
+[[nodiscard]] constexpr PIDTuning<T> pole_placement_pid(const TransferFunction<1, 3, T>& plant, T omega_n, T damping_ratio, T omega_i, T Ts) {
     if (!damp::finite_positive(Ts)) {
         return refused<PIDTuning<T>>(DesignStatus::invalid_sample_time);
     }
     const T    gain = plant.num[0];
-    const auto pair = sampled_pole_pair(omega, zeta, Ts);
+    const auto pair = sampled_pole_pair(omega_n, damping_ratio, Ts);
     if (!valid_static_gain(gain) || !pair || !damp::finite_non_negative(omega_i)) {
         return pid_invalid<T>();
     }
@@ -932,7 +932,7 @@ template<typename T>
         return m;
     };
     //! The residual is linear in f and in the fourth pole: its two values give the root.
-    T       wf = root(T{10} * omega);
+    T       wf = root(T{10} * omega_n);
     const T at_wf = match(wf, wf).miss;
     const T at_zero = match(T{0}, wf).miss;
     T       f = wf * (at_zero / (at_zero - at_wf));

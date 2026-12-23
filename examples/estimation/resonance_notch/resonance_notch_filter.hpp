@@ -66,7 +66,7 @@ inline constexpr auto kResponse = design::frequency_response_estimator(kTable, k
         return {};
     }
     const ResonantMode<float>& mode = modes.modes[0];
-    return design::notch(design::ResonanceSpec<float>{.center = mode.frequency, .Q = 1.0f / (8.0f * mode.zeta)}, static_cast<float>(kTs));
+    return design::notch(design::ResonanceSpec<float>{.center = mode.frequency, .Q = 1.0f / (8.0f * mode.damping_ratio)}, static_cast<float>(kTs));
 }
 
 } // namespace damp::examples_resonance_notch

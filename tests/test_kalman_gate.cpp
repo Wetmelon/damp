@@ -594,7 +594,7 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         const double          tol = std::is_same_v<T, float> ? 2e-4 : 1e-11;
 
         const auto check = [&](const auto& jacobian) {
-            ErrorStateKalmanFilter<6, T> eskf{{.Qc = Matrix<6, 6, T>::identity() * static_cast<T>(1e-3), .P0 = P0}};
+            ErrorStateKalmanFilter<6, T> eskf{{.Q = Matrix<6, 6, T>::identity() * static_cast<T>(1e-3), .P0 = P0}};
             CHECK(eskf.nis() == T{0});
             CHECK(eskf.log_likelihood() == T{0});
             // the second reading stacks on the first's correction, which is not injected
@@ -624,7 +624,7 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         mat::at<1, 2>(Hp) = T{1};
         const InnovationGate<T> gate{.max_nis = static_cast<T>(9.21)};
         const auto              check = [&](const auto& H) {
-            ErrorStateKalmanFilter<6, T> gated{{.Qc = Matrix<6, 6, T>::identity(), .P0 = full_covariance<T>()}};
+            ErrorStateKalmanFilter<6, T> gated{{.Q = Matrix<6, 6, T>::identity(), .P0 = full_covariance<T>()}};
             ErrorStateKalmanFilter<6, T> plain = gated;
             const ColVec<2, T>           good{static_cast<T>(0.1), static_cast<T>(-0.2)};
             gated.update_innovation(good, H, R, gate);
@@ -664,7 +664,7 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         const Matrix<3, 3, T>        F{{T{1}, static_cast<T>(dt), T{0}}, {T{0}, T{1}, T{0}}, {T{0}, T{0}, T{1}}};
         const Matrix<2, 3, T>        H{{T{1}, T{0}, T{1}}, {T{0}, T{1}, T{0}}};
         const Matrix<2, 2, T>        R{{static_cast<T>(0.09), T{0}}, {T{0}, static_cast<T>(0.04)}};
-        ErrorStateKalmanFilter<3, T> eskf{{.Qc = Matrix<3, 3, T>{{T{0}, T{0}, T{0}}, {T{0}, static_cast<T>(0.2), T{0}}, {T{0}, T{0}, static_cast<T>(0.01)}}}};
+        ErrorStateKalmanFilter<3, T> eskf{{.Q = Matrix<3, 3, T>{{T{0}, T{0}, T{0}}, {T{0}, static_cast<T>(0.2), T{0}}, {T{0}, T{0}, static_cast<T>(0.01)}}}};
         Noise                        noise;
         double                       e[3] = {noise.normal(noise.engine), noise.normal(noise.engine), noise.normal(noise.engine)}; // P0 = I
         const auto                   walk = [&] { for (size_t i = 0; i < 3; ++i) { e[i] += half[i] * noise.normal(noise.engine); } };

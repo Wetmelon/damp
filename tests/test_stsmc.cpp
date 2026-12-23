@@ -59,15 +59,15 @@ TEST_SUITE("stsmc") {
             CHECK(r.gains.k1 == doctest::Approx(1.5 * std::sqrt(4.0)));
             CHECK(r.gains.k2 == doctest::Approx(1.1 * 4.0));
         }
-        SUBCASE("gain_margin scales both gains") {
-            const auto r = design::stsmc({.disturbance_bound = 4.0, .b0 = 1.0, .gain_margin = 2.0}, 1e-3);
+        SUBCASE("gain_factor scales both gains") {
+            const auto r = design::stsmc({.disturbance_bound = 4.0, .b0 = 1.0, .gain_factor = 2.0}, 1e-3);
             CHECK(r.gains.k1 == doctest::Approx(2.0 * 1.5 * std::sqrt(4.0)));
             CHECK(r.gains.k2 == doctest::Approx(2.0 * 1.1 * 4.0));
         }
         SUBCASE("rejects bad specs") {
             CHECK_FALSE(design::stsmc({.disturbance_bound = 0.0, .b0 = 1.0}, 1e-3).success);                     // L <= 0
             CHECK_FALSE(design::stsmc({.disturbance_bound = 4.0, .b0 = 1.0, .k_lin = -1.0}, 1e-3).success);      // kl < 0
-            CHECK_FALSE(design::stsmc({.disturbance_bound = 4.0, .b0 = 1.0, .gain_margin = 0.5}, 1e-3).success); // margin < 1
+            CHECK_FALSE(design::stsmc({.disturbance_bound = 4.0, .b0 = 1.0, .gain_factor = 0.5}, 1e-3).success); // margin < 1
         }
         SUBCASE("the direct-gain form validates") {
             CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2, .b0 = 1.0}, 1e-3).success);
@@ -255,7 +255,7 @@ TEST_SUITE("stsmc") {
 
         const double nan = runtime_nan();
         CHECK(design::stsmc({.disturbance_bound = nan, .b0 = 1.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .gain_margin = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .gain_factor = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = -5.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2, .b0 = 1.0, .lambda = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
