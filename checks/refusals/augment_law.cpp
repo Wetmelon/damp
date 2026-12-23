@@ -8,6 +8,6 @@ constexpr auto kTerm = design::pr(design::PRSpec{.Kp = 0.0, .Ki = 2.0, .frequenc
 #ifdef FIXED
 constexpr auto kLaw = design::state_feedback(kCart, kTs, kCost, design::TrackedOutputs{});
 #else
-constexpr auto kLaw = design::mpc<10, 2>(kCart, kTs, design::MPCCost{.Rdu = 0.1}, design::TrackedOutputs{});
+constexpr auto kLaw = design::mpc<10, 2>(kCart, kTs, design::MPCCost{.Qy = {}, .Rdu = 0.1}, design::TrackedOutputs{});
 #endif
 constexpr auto kLoop = design::augment(kLaw, kTerm);

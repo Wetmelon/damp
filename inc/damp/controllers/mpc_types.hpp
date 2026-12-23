@@ -89,8 +89,7 @@ using ::damp::detail::MPCTerminal;
 
 /**
  * @struct MPCCost
- * @brief Weights an MPC's output error, its moves, and each input's distance from its target, and
- *        sets the penalty on the soft limits' slack.
+ * @brief Weights an MPC's output error, its moves, and each input's distance from its target.
  *
  * `MPCCost{}` is the default cost on any plant: the identity for `Qy` and `Rdu`, and zero for `Ru`.
  * `MPCCost{.Qy = diag(20.0, 1.0), .Rdu = 1.6}` weights two outputs and one input. A weight is a
@@ -99,11 +98,9 @@ using ::damp::detail::MPCTerminal;
  * `NU × NU`, and another size does not compile) and converts it to the plant's scalar. Write a
  * scalar without braces: `.Rdu = {1.6}` carries no type and does not compile.
  *
- * The weights' types are deduced by the aggregate itself, which reads each field by name. Unlike
- * `LQRCost`, `MPCCost` has no deduction guides: a guide reads the fields in order, and could not
- * tell `.Rdu = 0.1` from `.Qy = 0.1`. Inside a template, Clang deduces nothing from a weight set to
- * a literal or a constant (llvm/llvm-project#114870). The call then does not compile, with a
- * message that says so. Name the types there: `MPCCost<double, double>{.Qy = 1.0, .Rdu = 0.1}`.
+ * Give the weights in the order `Qy`, `Rdu`, `Ru`, and stop where the rest keep their defaults. Write `{}` for one left
+ * out ahead of another, `MPCCost{.Qy = {}, .Rdu = 0.1}`: it is that weight's default, not 0. The call does not compile
+ * without it. The price of a soft limit is an option, `SlackWeight`.
  *
  * The weights are on the signals in their own units: `Qy` per unit of `y` squared, `Rdu` and `Ru`
  * per unit of `u` squared. The limits do not scale them, so while no limit is active the law is the
@@ -135,34 +132,50 @@ using ::damp::detail::MPCTerminal;
  * @tparam TQy  Type of Qy: Matrix or scalar (Unset = identity)
  * @tparam TRdu Type of Rdu: Matrix or scalar (Unset = identity)
  * @tparam TRu  Type of Ru: Matrix or scalar (Unset = zero)
- * @tparam T    Scalar type of slack_weight
- * @note Compare with MATLAB®'s `mpc` `Weights.OV`, `Weights.MVRate`, `Weights.MV`, and
- *       `Weights.ECR`.
+ * @note Compare with MATLAB®'s `mpc` `Weights.OV`, `Weights.MVRate`, and `Weights.MV`.
  */
-template<typename TQy = Unset, typename TRdu = Unset, typename TRu = Unset, typename T = double>
+template<typename TQy = Unset, typename TRdu = Unset, typename TRu = Unset>
 struct MPCCost {
     using option_kind = kind::MPCCost; ///< Design spec kind for design::mpc
 
-    TQy  Qy{};                                ///< Output-error weight, NY × NY or a scalar for one output: per step, per second on a continuous plant (default: identity)
-    TRdu Rdu{};                               ///< Move weight on Δu, NU × NU or a scalar for one input: per step, on the rate Δu/Ts per second on a continuous plant (default: identity)
-    TRu  Ru{};                                ///< Weight on u − u_t, the input's deviation from its target, NU × NU or a scalar: per step, per second on a continuous plant (default: 0)
-    T    slack_weight{static_cast<T>(1.0e5)}; ///< Penalty ρ on the squared slack: a violation v with softness V costs ρ·(v/V)²; finite and > 0, not scaled by Ts (default 10⁵)
+    TQy  Qy{};  ///< Output-error weight, NY × NY or a scalar for one output: per step, per second on a continuous plant (default: identity)
+    TRdu Rdu{}; ///< Move weight on Δu, NU × NU or a scalar for one input: per step, on the rate Δu/Ts per second on a continuous plant (default: identity)
+    TRu  Ru{};  ///< Weight on u − u_t, the input's deviation from its target, NU × NU or a scalar: per step, per second on a continuous plant (default: 0)
+};
 
-    /**
-     * @brief Refuses a conversion to an MPCCost of other weight types, which only clang's deduction
-     *        asks for: inside a template it deduces nothing from a weight set to a literal or a
-     *        constant, and passes that MPCCost where the one its fields give was deduced
-     */
-    template<typename OQy, typename ORdu, typename ORu, typename OT>
-    constexpr operator MPCCost<OQy, ORdu, ORu, OT>() const { // NOLINT(google-explicit-constructor): implicit, so clang's conversion reaches the message
-        static_assert(
-            sizeof(OQy) == 0,
-            "Inside a template, clang deduces nothing from an MPCCost's weight set to a literal or a constant (llvm/llvm-project#114870): "
-            "name the weights' types there, design::MPCCost<double, double>{.Qy = 1.0, .Rdu = 0.1} (design::Unset for one left out before one given), "
-            "or compute the weight in the template (diag(1.0, 2.0))."
-        );
-        return {};
-    }
+// The fields' types, in order. The compiler's own deduction reads them by name, but clang's drops a weight set to a literal
+// inside a template (llvm/llvm-project#114870), and the design then ran on its default (#751). With these a weight given
+// after a gap reaches Unset's constructor, which does not compile and says what to write.
+MPCCost() -> MPCCost<>;
+template<typename TQy = Unset>
+MPCCost(TQy) -> MPCCost<TQy>;
+template<typename TQy = Unset, typename TRdu = Unset>
+MPCCost(TQy, TRdu) -> MPCCost<TQy, TRdu>;
+template<typename TQy = Unset, typename TRdu = Unset, typename TRu = Unset>
+MPCCost(TQy, TRdu, TRu) -> MPCCost<TQy, TRdu, TRu>;
+
+/**
+ * @struct SlackWeight
+ * @brief Prices the violation of an MPC's soft limits against the rest of its cost.
+ *
+ * Every soft limit of the design shares one slack ε, whose square costs this weight: a limit of softness V that is passed
+ * by v costs weight·(v/V)². A larger one lets the limits give less. The default, 10⁵, suits weights near 1 on signals of
+ * ordinary size. It is not scaled by `Ts`, and a design whose limits are all hard does not read it. One that is not
+ * finite and positive is refused with `DesignStatus::bad_weights`.
+ *
+ * @code
+ * constexpr auto kSoft = design::mpc<20, 5>(plant, kTs, design::MPCCost{.Qy = 50.0, .Rdu = 0.1},
+ *                                           design::OutputLimits{.outputs = {0}, .upper = 1.0}, design::SlackWeight{1e6});
+ * @endcode
+ *
+ * @note Compare with MATLAB®'s `mpc` `Weights.ECR`.
+ * @tparam T Scalar type (converted to the plant's)
+ */
+template<typename T = double>
+struct SlackWeight {
+    using option_kind = kind::SlackWeight; ///< Design option kind
+
+    T weight{static_cast<T>(1.0e5)}; ///< Weight on the squared slack, finite and > 0 (default 10⁵)
 };
 
 namespace detail {
@@ -194,8 +207,7 @@ template<typename T>
  * and `.du_max` gives @f$ R_{\Delta u} = \mathrm{diag}(1/\Delta u_{max}^2) @f$. It takes the place of
  * an `MPCCost` in `design::mpc`:
  * `mpc<30, 6>(plant, kTs, MPCBrysonWeights{.y_max = {0.02}, .u_max = {6.0}, .du_max = {50.0}}, opts...)`.
- * The design is the one of the `MPCCost` with those weights, bit for bit, and `.slack_weight` is that
- * cost's. These are weights, not limits: `ActuatorLimits` and `OutputLimits` bound the signals.
+ * The design is the one of the `MPCCost` with those weights, bit for bit. These are weights, not limits: `ActuatorLimits` and `OutputLimits` bound the signals.
  *
  * `.y_max` is on each output's error, from `y_ref` or, on an output that holds none, from its value
  * at the steady state. `.u_max` is on `u − u_t`, the input's distance from the steady input there.
@@ -235,8 +247,6 @@ struct MPCBrysonWeights {
     T y_max[NY] = {detail::required_output_tolerance<T>()}; ///< Largest acceptable error of each output [units of y]; +∞ for none; required
     T u_max[NU] = {detail::kNoTolerance<T>};                ///< Largest acceptable distance of each input from its target [units of u]; +∞ for none (default: none)
     T du_max[NU] = {detail::kNoTolerance<T>};               ///< Largest acceptable move of each input: per step [units of u], a rate on a continuous plant [units of u/s]; +∞ for none (default: none)
-
-    damp::type_identity_t<T> slack_weight{static_cast<T>(1.0e5)}; ///< Penalty ρ on the squared slack, as MPCCost::slack_weight (default 10⁵)
 };
 
 /**
@@ -253,7 +263,7 @@ struct MPCBrysonWeights {
  *
  * The limits are soft by default. `softness.lower(i)` and `softness.upper(i)` say how readily each
  * end gives, finite and ≥ 0, and `1` when left out. `0` makes that end hard, and a larger value
- * relaxes it more readily than the others. One slack `ε`, with the penalty `MPCCost::slack_weight`,
+ * relaxes it more readily than the others. One slack `ε`, with the penalty `SlackWeight`,
  * relaxes every soft row by its softness times `ε`, in the output's own units. A limit that is too
  * tight then degrades the plan instead of making the QP infeasible. Where outputs of very different
  * sizes share the slack (a speed in rpm and an angle in rad), give each a softness about its range.
@@ -339,7 +349,7 @@ OutputLimits(const size_t (&)[N], L = {}, U = {}, S = {}) -> OutputLimits<N, det
  * soft, as an `OutputLimits` is. A disturbance then cannot make the QP infeasible through an output. Give
  * `.softness` to choose for every row: `0` is hard, and a larger value gives more readily, in the row's own
  * units. An end left out of a `.softness` is `1`, as in an `OutputLimits`. The soft rows share the slack of the `OutputLimits` and the `StateLimits`, and its penalty,
- * `MPCCost::slack_weight`. A softness near the row's range, `upper − lower`, is a good first value (`Softness`
+ * `SlackWeight`. A softness near the row's range, `upper − lower`, is a good first value (`Softness`
  * gives the reasons).
  *
  * The law clamps its command into an `ActuatorLimits` on every tick, but it holds these limits through its

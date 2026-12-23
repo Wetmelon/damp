@@ -62,7 +62,7 @@ constexpr auto kPiTracking = design::pid(design::Parallel{.Kp = 3.0, .Ki = 4.0},
 constexpr auto kLqi = design::state_feedback(kCart, kTs, design::LQRCost{.Q = diag(4.0, 1.0), .R = 1.0}, design::IntegralAction{.Q = 2.0});
 constexpr auto kLqiFast = design::state_feedback(kCart, kTs, design::LQRCost{.Q = diag(4.0, 1.0), .R = 1.0}, design::IntegralAction{.Q = 2.0, .tracking_time = kTs});
 constexpr auto kLqgi = design::state_feedback(kCart, kTs, design::LQRCost{.Q = diag(4.0, 1.0), .R = 1.0}, design::KalmanNoise{.Q = diag(1e-3, 1e-1), .R = 1e-4}, design::IntegralAction{.Q = 2.0});
-constexpr auto kMpc = design::mpc<10, 2>(kCart, kTs, design::MPCCost{.Rdu = 0.1}, design::TrackedOutputs{});
+constexpr auto kMpc = design::mpc<10, 2>(kCart, kTs, design::MPCCost{.Qy = {}, .Rdu = 0.1}, design::TrackedOutputs{});
 
 constexpr auto kPiNotch = design::series(kPi, kNotch, kOne);
 constexpr auto kPiTrackingLead = design::series(kPiTracking, kLead, kOne, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}});

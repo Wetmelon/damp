@@ -380,7 +380,7 @@ TEST_SUITE("Delay per channel and on the measurement") {
     TEST_CASE("MPC counts an output delay's dead time: a horizon the move cannot reach is refused, the suggestion covers it") {
         constexpr StateSpace lag{.A = {{0.9}}, .B = {{0.1}}, .C = {{1.0}}, .Ts = kTs};
         constexpr auto       model = discretize(lag, kTs, design::OutputDelay<5>{5.0 * kTs}).value();
-        design::MPCCost      w{.Rdu = 0.05};
+        design::MPCCost      w{.Qy = {}, .Rdu = 0.05};
         //! The reach check is the plain cost's (TerminalCost); the terminal cost, the default, sees past NP.
         CHECK(design::mpc<5, 2>(model, w, design::TrackedOutputs{}, design::TerminalCost{}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::mpc<6, 2>(model, w, design::TrackedOutputs{}, design::TerminalCost{}).success);

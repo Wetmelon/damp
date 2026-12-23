@@ -367,6 +367,7 @@ using steady_state_target_kinds = option_set<
     kind::Terminal,
     kind::QPIterations,
     kind::IntegerInputs,
+    kind::SlackWeight,
     kind::HoldSteps,
     kind::DisturbancePreview,
     kind::OperatingPoint,

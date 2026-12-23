@@ -1451,7 +1451,7 @@ TEST_SUITE("LQ limits") {
 
     TEST_CASE("an LQ law's limits and an MPC's are read and set the same way, and both bind from the next tick") {
         constexpr StateSpace double_integrator{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
-        design::MPCCost      w{.Rdu = 0.05};
+        design::MPCCost      w{.Qy = {}, .Rdu = 0.05};
         const auto           lq = design::state_feedback(double_integrator, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = {0.01}});
         const auto           mpc = design::mpc<20, 8>(double_integrator, w); // a regulator, as the LQR is: control()
         REQUIRE(lq.success);

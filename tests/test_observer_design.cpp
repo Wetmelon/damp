@@ -505,7 +505,7 @@ TEST_SUITE("design::observer: one call for every filter gain") {
         CHECK(lqg_dist.valid());
 
         //! An MPC's filter.
-        const auto mpc = design::mpc<10, 2>(kCart, kTs, design::MPCCost{.Rdu = 1.0}, design::ObserverGain{.M = kPlacedCart.M});
+        const auto mpc = design::mpc<10, 2>(kCart, kTs, design::MPCCost{.Qy = {}, .Rdu = 1.0}, design::ObserverGain{.M = kPlacedCart.M});
         REQUIRE(mpc.success);
         CHECK(mpc.observer.M == kPlacedCart.M);
         MPC law{mpc};

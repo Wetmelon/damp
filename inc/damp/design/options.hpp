@@ -93,6 +93,7 @@ struct IntegerInputs {};         ///< IntegerInputs: the inputs of an MPC that t
 struct HoldSteps {};             ///< HoldSteps: the periods an MPC holds each planned move
 struct SwitchHysteresis {};      ///< SwitchHysteresis: how far past a boundary a table of MPC designs switches
 struct DisturbancePreview {};    ///< DisturbancePreview: an MPC's tick takes its measured disturbance over the horizon
+struct SlackWeight {};           ///< SlackWeight: the price of an MPC's soft limits
 struct QPIterations {};          ///< QPIterations: a QP's iteration limit per tick
 struct Rule {};                  ///< SIMC, AMIGO, LoopShape, or PolePlacement: a PID's tuning rule, the argument after the model (and Ts), never an option
 struct DerivativeFilter {};      ///< DerivativeFilter: a PID's derivative filter
@@ -181,23 +182,24 @@ InitialEstimate(T (&&)[NP]) -> InitialEstimate<NP, T>;
  *
  * Deduction gives it, so a call that leaves `.Q` out, `IntegralAction{.integral_max = 0.004}`, never writes it.
  * A type that is named in full does: `IntegralAction<Unset, double, 0, double>`, and
- * `MPCCost<Unset, double>{.Rdu = 0.1}` for the default `.Qy`.
+ * `MPCCost<Unset, double>` for the default `.Qy`.
  *
- * Bare braces in a field whose type is its value's reach the converting constructor, which does
- * not compile and says what to write instead.
+ * Bare braces in a field whose type is its value's, and an `MPCCost`'s weight given after one left out,
+ * reach the converting constructor, which does not compile and says what to write instead.
  */
 struct Unset {
     /** @brief Constructs the value of a field left out. */
     constexpr Unset() = default;
 
-    /** @brief Refuses bare braces at compile time, and says to write a value or name the struct. */
+    /** @brief Refuses at compile time a value whose type was not deduced, and says what to write. */
     template<typename U>
     constexpr Unset(const U& value) { // NOLINT(google-explicit-constructor): implicit, so bare braces reach the message
         static_cast<void>(value);
         static_assert(
             sizeof(U) == 0,
             "This field's type comes from its value, and bare braces carry none: write the weight as a scalar or a Matrix "
-            "(80.0, diag(1.0, 2.0), Matrix<2, 2>{...})."
+            "(80.0, diag(1.0, 2.0), Matrix<2, 2>{...}). On an MPCCost, write {} for a weight left out ahead of one given: "
+            "MPCCost{.Qy = {}, .Rdu = 0.1}."
         );
     }
 };
@@ -368,6 +370,8 @@ consteval void at_most_one() {
             "One terminal option: none or DareCost{} for the DARE cost, InvariantSet<N>{.target_margin = ...} for that cost and its set, or "
             "TerminalCost{.Qy = ...} for the plain cost."
         );
+    } else if constexpr (damp::is_same_v<Kind, kind::SlackWeight>) {
+        static_assert(N <= 1, "One SlackWeight prices every soft limit: SlackWeight{1e6}.");
     } else if constexpr (damp::is_same_v<Kind, kind::QPIterations>) {
         static_assert(N <= 1, "One QP budget: QPIterations{n}.");
     } else if constexpr (damp::is_same_v<Kind, kind::IntegerInputs>) {
@@ -728,6 +732,12 @@ consteval bool refuse_known_option() {
             "CoupledLimits limits combinations of an MPC's inputs, moves, and outputs: an option of design::mpc, whose QP holds them, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
+    } else if constexpr (damp::is_same_v<K, kind::SlackWeight>) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "SlackWeight prices the soft limits of an MPC: an option of design::mpc, not of this design "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
+        );
     } else if constexpr (damp::is_same_v<K, kind::HoldSteps>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
@@ -1041,11 +1051,11 @@ struct option_set {
  *
  * Its fields take any value under the names the specs' fields have, in their order (LQRCost's Q,
  * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, and Ru, the tolerances of BrysonWeights and
- * MPCBrysonWeights, MPCCost's slack_weight, the lead-lag specs' phase_boost, crossover,
+ * MPCBrysonWeights, the lead-lag specs' phase_boost, crossover,
  * dc_gain_boost, and margin_factor, DOBSpec's bandwidth, ESOSpec's bandwidth and b0, ADRCSpec's
  * observer_bandwidth between them, ArmPoseNoise's seven),
  * each a value, a list, or a matrix literal in braces (AnyField), so designated braces of any spec,
- * and plain braces of up to 27 entries (a list of poles, in one pair of braces or two), reach that
+ * and plain braces of up to 26 entries (a list of poles, in one pair of braces or two), reach that
  * refusal rather than "no matching function". It is never designed with.
  */
 struct Unspelled {
@@ -1061,7 +1071,6 @@ struct Unspelled {
     AnyField y_max{};              ///< BrysonWeights' and MPCBrysonWeights'
     AnyField u_max{};              ///< BrysonWeights' and MPCBrysonWeights'
     AnyField du_max{};             ///< MPCBrysonWeights'
-    AnyField slack_weight{};       ///< MPCCost's and MPCBrysonWeights'
     AnyField phase_boost{};        ///< LeadSpec's and LeadLagSpec's
     AnyField crossover{};          ///< LeadSpec's, LagSpec's, and LeadLagSpec's
     AnyField dc_gain_boost{};      ///< LagSpec's and LeadLagSpec's

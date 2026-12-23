@@ -48,7 +48,7 @@ constexpr auto kSmooth = design::lowpass_2nd({.cutoff = 1.0}, kTs);
 constexpr auto kPi = design::pid(design::Parallel{.Kp = 4.0, .Ki = 12.0}, kTs, design::ActuatorLimits{.lower = {-20.0}, .upper = {20.0}});
 constexpr auto kLqi = design::state_feedback(kCart, kTs, design::LQRCost{.Q = diag(20.0, 1.0), .R = 0.1}, design::IntegralAction{.Q = 50.0});
 constexpr auto kLqgi = design::state_feedback(kCart, kTs, design::LQRCost{.Q = diag(20.0, 1.0), .R = 0.1}, design::KalmanNoise{.Q = diag(1e-3, 1e-1), .R = 1e-4}, design::IntegralAction{.Q = 50.0});
-constexpr auto kMpc = design::mpc<10, 2>(kCart, kTs, design::MPCCost{.Rdu = 0.1}, design::TrackedOutputs{});
+constexpr auto kMpc = design::mpc<10, 2>(kCart, kTs, design::MPCCost{.Qy = {}, .Rdu = 0.1}, design::TrackedOutputs{});
 
 constexpr auto kOnPi = design::prefilter(kPi, kSmooth);
 constexpr auto kZeroOut = design::prefilter(kPi, design::lowpass_1st({.cutoff = 12.0 / 4.0 / (2.0 * 3.14159265358979)}, kTs)); // the filter's pole on the PI's zero, at Ki/Kp

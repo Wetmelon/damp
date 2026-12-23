@@ -93,8 +93,8 @@ using Options = option_set<kind::ActuatorLimits, kind::TrackedOutputs, detail::o
 constexpr auto kGood = state_feedback(kCart, kTs, LQRCost{.Q = diag(10.0, 1.0), .R = 0.1});
 constexpr auto kGoodFloat = state_feedback(kCart.as<float>(), 0.01f, LQRCost{.Q = diag(10.0f, 1.0f), .R = 0.1f});
 constexpr auto kFailed = state_feedback(kCart, kTs, LQRCost{.Q = diag(10.0, 1.0), .R = -0.1});
-constexpr auto kPlans = mpc<8, 2>(kCart, 0.1, MPCCost{.Rdu = 0.1}, TrackedOutputs{});
-constexpr auto kFreeMoves = mpc<20, 4>(kCart, 0.1, MPCCost{.Rdu = 1e-9}, TrackedOutputs{}); // a long horizon and moves that cost next to nothing: H holds what tells them apart past float's digits
+constexpr auto kPlans = mpc<8, 2>(kCart, 0.1, MPCCost{.Qy = {}, .Rdu = 0.1}, TrackedOutputs{});
+constexpr auto kFreeMoves = mpc<20, 4>(kCart, 0.1, MPCCost{.Qy = {}, .Rdu = 1e-9}, TrackedOutputs{}); // a long horizon and moves that cost next to nothing: H holds what tells them apart past float's digits
 constexpr auto kWindow = mhe<2>(kCart, 0.1, Noise{.Q = diag(0.1, 0.1), .R = 1e-4});
 
 /// Two states of one pole under one noise: P∞ holds them equal past float's digits.

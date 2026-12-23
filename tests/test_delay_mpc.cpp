@@ -173,8 +173,8 @@ void check_measured_laws(double theta) {
     }
     CHECK(tb.worst < 1e-4);
 
-    design::MPCCost<double, double> w{.Qy = 1e4, .Rdu = 1e-4}; // named: clang deduces nothing here (llvm/llvm-project#114870)
-    const auto                      mpc = design::mpc<20 + N, 5>(model, w, design::TrackedOutputs{});
+    design::MPCCost w{.Qy = 1e4, .Rdu = 1e-4};
+    const auto      mpc = design::mpc<20 + N, 5>(model, w, design::TrackedOutputs{});
     REQUIRE(mpc.success);
     MPC              planner{mpc};
     Truth<NS>        c{truth};
@@ -220,8 +220,8 @@ void check_output_laws(double theta) {
     }
     CHECK(tb.worst < 1e-4);
 
-    design::MPCCost<double, double> w{.Qy = 1e3, .Rdu = 1e-4}; // named: clang deduces nothing here (llvm/llvm-project#114870)
-    const auto                      mpc_dist = design::mpc<20 + N, 5>(model, w, noise, design::InputDisturbance{.walk = 1e-2});
+    design::MPCCost w{.Qy = 1e3, .Rdu = 1e-4};
+    const auto      mpc_dist = design::mpc<20 + N, 5>(model, w, noise, design::InputDisturbance{.walk = 1e-2});
     REQUIRE(mpc_dist.success);
     MPC       planner{mpc_dist};
     Truth<NS> c{truth};

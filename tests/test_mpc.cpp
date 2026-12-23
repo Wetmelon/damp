@@ -63,7 +63,7 @@ static_assert(
 
 /// The move weight @p rdu, the position weighted by the default Qy = 1.
 auto move_weight(double rdu) {
-    design::MPCCost w{.Rdu = rdu};
+    design::MPCCost w{.Qy = {}, .Rdu = rdu};
     return w;
 }
 
@@ -832,8 +832,7 @@ TEST_CASE("mpc rejects invalid plants") {
     CHECK(!design::mpc<5, 5>(feedthrough, design::MPCCost{}, design::TrackedOutputs{}).success);
 
     // Non-positive slack penalty cannot keep the Hessian PD.
-    design::MPCCost weights{.slack_weight = 0.0};
-    CHECK(!design::mpc<5, 5>(double_integrator, weights, design::TrackedOutputs{}).success);
+    CHECK(design::mpc<5, 5>(double_integrator, design::MPCCost{}, design::SlackWeight{0.0}, design::TrackedOutputs{}).status == design::DesignStatus::bad_weights);
 }
 
 TEST_CASE("mpc is constexpr") {
@@ -897,7 +896,7 @@ TEST_CASE("MPC through a filter without a disturbance: update(y) on the outputs,
     //! design::mpc with a KalmanNoise and no disturbance model: the filter reconstructs the state
     //! from the position alone and the QP is posed about the target of r. The plant starts away
     //! from the filter's estimate, so the filter has to find it, and then the loop settles on r.
-    static constexpr auto kRes = design::mpc<15, 5>(double_integrator, design::MPCCost{.Rdu = 0.05}, design::KalmanNoise{.Q = diag(1e-4, 1e-4), .R = 1e-4}, design::TrackedOutputs{});
+    static constexpr auto kRes = design::mpc<15, 5>(double_integrator, design::MPCCost{.Qy = {}, .Rdu = 0.05}, design::KalmanNoise{.Q = diag(1e-4, 1e-4), .R = 1e-4}, design::TrackedOutputs{});
     static_assert(kRes.success);
     MPC law{kRes};
     using Filtered = decltype(law);
@@ -926,7 +925,7 @@ TEST_CASE("MPC through a filter without a disturbance: update(y) on the outputs,
 TEST_CASE("MPC through a filter with neither a TrackedOutputs nor a disturbance model is a regulator: step(y)") {
     //! The noise alone: the regulator of the measured state, through the filter. It takes no r,
     //! brings an unknown state to rest at 0, and its Law on constants gives the same commands.
-    static constexpr auto kRes = design::mpc<15, 5>(double_integrator, design::MPCCost{.Rdu = 0.05}, design::KalmanNoise{.Q = diag(1e-4, 1e-4), .R = 1e-4});
+    static constexpr auto kRes = design::mpc<15, 5>(double_integrator, design::MPCCost{.Qy = {}, .Rdu = 0.05}, design::KalmanNoise{.Q = diag(1e-4, 1e-4), .R = 1e-4});
     static_assert(kRes.success);
     MPC law{kRes};
     using Regulator = decltype(law);
@@ -1167,7 +1166,7 @@ TEST_CASE("an MPC's move limit is in its limits() only with an ActuatorRateLimit
 }
 
 TEST_CASE("Law<kRes, float>::Tunable of a constexpr MPC with an ActuatorRateLimits is the runtime's law") {
-    static constexpr auto kRated = design::mpc<10, 4>(double_integrator, design::MPCCost{.Rdu = 0.05}, design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}}, design::ActuatorRateLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::TrackedOutputs{}); // 0.1 a tick
+    static constexpr auto kRated = design::mpc<10, 4>(double_integrator, design::MPCCost{.Qy = {}, .Rdu = 0.05}, design::ActuatorLimits<1>{.lower = {-0.5}, .upper = {0.5}}, design::ActuatorRateLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::TrackedOutputs{}); // 0.1 a tick
     static_assert(kRated.success);
     static constinit Law<kRated, float>::Tunable at_start{};
     Law<kRated, float>::Tunable                  law{};

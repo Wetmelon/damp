@@ -59,8 +59,9 @@ constexpr design::ActuatorRateLimits kRate{.lower = {-6.0}, .upper = {6.0}}; // 
 constexpr design::OutputLimits       kPosition{.outputs = {0}, .lower = {-0.6}, .upper = {0.3}};
 constexpr design::StateLimits        kSpeed{.states = {1}, .lower = {-0.5}, .upper = {0.4}};
 constexpr design::CoupledLimits      kPower{.Eu = 0.5, .Ey = Matrix{{0.0, 1.0}}, .lower = {-0.7}, .upper = {0.5}};
-constexpr design::MPCCost            kCost{.Qy = diag(1.0, 0.2), .Rdu = 0.02, .Ru = 0.05, .slack_weight = 100.0};
-constexpr design::MPCCost            kMoveCost{.Rdu = 0.1};
+constexpr design::MPCCost            kCost{.Qy = diag(1.0, 0.2), .Rdu = 0.02, .Ru = 0.05};
+constexpr design::SlackWeight        kSlack{100.0};
+constexpr design::MPCCost            kMoveCost{.Qy = {}, .Rdu = 0.1};
 
 /// A short horizon as a constant, with the position's limits, and with no limit at all.
 inline constexpr auto kLimited = design::mpc<6, 3>(kPlant, kMoveCost, kInput, kPosition, design::TrackedOutputs{0}, kMeasured, kAhead);
@@ -215,7 +216,7 @@ Preview ahead_of(const damp::array<double, N>& values) {
 }
 
 const auto plan_design = [](const auto&... opts) {
-    const auto res = design::mpc<kNP, 4>(kPlant, kCost, kHolds, kInput, kRate, kPosition, kSpeed, kPower, design::TerminalCost{}, kMeasured, kAhead, opts...);
+    const auto res = design::mpc<kNP, 4>(kPlant, kCost, kSlack, kHolds, kInput, kRate, kPosition, kSpeed, kPower, design::TerminalCost{}, kMeasured, kAhead, opts...);
     REQUIRE(res.success);
     return res;
 };

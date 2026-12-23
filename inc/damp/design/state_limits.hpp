@@ -108,7 +108,7 @@ struct FieldTraits<Softness<N, T>> {
  * whatever the distance between the limits. @f$ V_i @f$ is the end's `Softness`, finite and ≥ 0:
  * `softness.lower(i)` for the lower end and `softness.upper(i)` for the upper one. `0` makes that
  * end hard, and a larger value relaxes it more readily than the others. @f$ \rho_\varepsilon @f$ is
- * the design's slack penalty: `MPCCost::slack_weight` in `design::mpc` (10⁵ by default), and 10⁵ in
+ * the design's slack penalty: a `SlackWeight` in `design::mpc` (10⁵ by default), and 10⁵ in
  * `design::mhe`. At the default slack weight, a softness of 0.001 to 10 times the signal's range `upper − lower`
  * works, and the range itself is a good first value: the default `1` suits a range between 0.1 and
  * 1000 (`Softness` gives the reasons).

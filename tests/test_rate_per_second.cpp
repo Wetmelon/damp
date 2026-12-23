@@ -190,8 +190,8 @@ TEST_SUITE("ActuatorRateLimits per second") {
     }
 
     TEST_CASE_TEMPLATE("an MPC's Δu rows are the rate times T_s; it moves at most that a tick, and set_limits rewrites the rows the same way", T, float, double) {
-        design::MPCCost<double, double> w{.Qy = 1.0, .Rdu = 0.05};                                                                                                                          // named: clang deduces nothing here (llvm/llvm-project#114870)
-        const auto                      res = design::mpc<20, 8>(kDoubleIntegrator, w, design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}}, per_second(2.0), design::TrackedOutputs{}); // 0.2 a tick
+        design::MPCCost w{.Qy = 1.0, .Rdu = 0.05};                                                                                                                          // named: clang deduces nothing here (llvm/llvm-project#114870)
+        const auto      res = design::mpc<20, 8>(kDoubleIntegrator, w, design::ActuatorLimits{.lower = {-0.5}, .upper = {0.5}}, per_second(2.0), design::TrackedOutputs{}); // 0.2 a tick
         REQUIRE(res.success);
         CHECK(res.limits.actuator_rate.upper(0) == 2.0);                  // per second, as given
         CHECK(res.mpc.constraints.limits.actuator_rate.lower(0) == -2.0); // the QP's copy too

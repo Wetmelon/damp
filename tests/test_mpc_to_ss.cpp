@@ -58,7 +58,7 @@ constexpr design::ActuatorRateLimits kLooseMoves{.lower = {-20.0 / kTs}, .upper 
 
 /// The move weight, and Ru pulling the input toward the target's.
 auto weights() {
-    return design::MPCCost{.Rdu = 0.05, .Ru = 0.2};
+    return design::MPCCost{.Qy = {}, .Rdu = 0.05, .Ru = 0.2};
 }
 
 /// The runs' length.
@@ -404,7 +404,7 @@ TEST_SUITE("MPC unconstrained law") {
         //! sets the range y is scaled by, and last_slack() reports it.
         constexpr StateSpace plant{.A = {{0.9}}, .B = {{0.1}}, .C = {{1.0}}, .Ts = kTs};
         const auto           settle = [&](double lower) {
-            const auto res = design::mpc<10, 3>(plant, design::MPCCost{.Rdu = 0.1, .slack_weight = 100.0}, design::TrackedOutputs{}, design::OutputLimits{.outputs = {0}, .lower = {lower}, .upper = {1.0}});
+            const auto res = design::mpc<10, 3>(plant, design::MPCCost{.Qy = {}, .Rdu = 0.1}, design::SlackWeight{100.0}, design::TrackedOutputs{}, design::OutputLimits{.outputs = {0}, .lower = {lower}, .upper = {1.0}});
             REQUIRE(res.success);
             MPC    law{res};
             double x = 0.0;
@@ -438,7 +438,7 @@ TEST_SUITE("MPC unconstrained law") {
         //! A TerminalCost and no Ru: the target is an equilibrium of the plain cost, whose
         //! gradient is then zero there, so the absolute form is the same law: both blocks agree,
         //! a measured d's column too.
-        const auto plain = design::mpc<15, 5>(kDouble, design::MPCCost{.Rdu = 0.05}, kLoose, design::MeasuredDisturbance{kDouble.B}, design::TrackedOutputs{}, design::TerminalCost{});
+        const auto plain = design::mpc<15, 5>(kDouble, design::MPCCost{.Qy = {}, .Rdu = 0.05}, kLoose, design::MeasuredDisturbance{kDouble.B}, design::TrackedOutputs{}, design::TerminalCost{});
         REQUIRE(plain.success);
         const double kappa = hessian_condition(plain.mpc); // the ulps two computations of the law agree to
         const auto   a = absolute_block(plain.mpc);

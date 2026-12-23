@@ -69,6 +69,13 @@ These names changed and nothing else did: the units and the values are the same,
 | `UnscentedParams`, `AdmmSettings`, `kinematics::IkSettings` | `UnscentedSpec`, `AdmmSpec`, `kinematics::IkSpec` |
 | `sim::EventSimConfig` | `sim::HybridSimulationOptions` |
 
+## An MPC's cost
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `MPCCost{.Rdu = 0.1}`, `MPCCost{.Qy = 1.0, .Ru = 0.5}` | `MPCCost{.Qy = {}, .Rdu = 0.1}`, `MPCCost{.Qy = 1.0, .Rdu = {}, .Ru = 0.5}`: `{}` is the weight's default |
+| `MPCCost{.Qy = 1.0, .Rdu = 0.1, .slack_weight = 1e6}` | `MPCCost{.Qy = 1.0, .Rdu = 0.1}`, and `SlackWeight{1e6}` among the options |
+
 ## Identification has a folder of its own
 
 Code that includes `damp/control.hpp` does not change, and neither does a name or a namespace. A header included by name moved:

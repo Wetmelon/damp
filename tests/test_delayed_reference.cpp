@@ -228,7 +228,7 @@ TEST_SUITE("Delayed reference") {
         static constexpr auto                             kModel = *discretize(kPair, kTs, kEach);
         static constexpr auto                             kFf = design::state_feedforward(kPair, kTs, kEach);
         static constexpr auto                             kLqr = design::state_feedback(kPair, kTs, design::LQRCost{.Q = Matrix{{20.0, 0.0}, {0.0, 20.0}}, .R = Matrix{{0.1, 0.0}, {0.0, 0.1}}}, kEach);
-        static constexpr auto                             kPairMpc = design::mpc<10, 3>(kPair, kTs, design::MPCCost{.Rdu = Matrix{{0.01, 0.0}, {0.0, 0.01}}}, kEach);
+        static constexpr auto                             kPairMpc = design::mpc<10, 3>(kPair, kTs, design::MPCCost{.Qy = {}, .Rdu = Matrix{{0.01, 0.0}, {0.0, 0.01}}}, kEach);
         const auto                                        tick = [](auto& law, const auto& x_ref, const auto& u_ref, const auto& x, size_t) { return law.step(x_ref, u_ref, x); };
         check_follows<T>(follow<T, 2>(Law<kLqr, T>{}, kModel, Law<kFf, T>{}, tick));
         check_follows<T>(follow<T, 2>(MPC{damp::as<T>(kPairMpc)}, kModel, Law<kFf, T>{}, tick));

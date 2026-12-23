@@ -511,7 +511,7 @@ TEST_SUITE("Law of a constexpr design") {
         static_assert(ReadsInnovation<Law<kPlaced, float>> && ReadsInnovation<Law<kPlaced, float>::Tunable> && ReadsInnovation<Law<kPlaced, float>::Dense>);
 
         //! A law through a filter: an LQG's estimator and an MPC's.
-        static constexpr auto kMpc = design::mpc<12, 3>(kDelayed, design::MPCCost{.Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4});
+        static constexpr auto kMpc = design::mpc<12, 3>(kDelayed, design::MPCCost{.Qy = {}, .Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4});
         static_assert(ReadsInnovation<decltype(Law<kLqg, float>::estimator)> && ReadsInnovation<decltype(Law<kLqg, float>::Tunable::estimator)>);
         static_assert(ReadsInnovation<decltype(Law<kLqg, float>::Dense::estimator)> && ReadsInnovation<decltype(Law<kMpc, float>::estimator)>);
         static_assert(ReadsInnovation<decltype(Law<kMpc, float>::Tunable::estimator)>);
@@ -736,7 +736,7 @@ TEST_SUITE("The other runtimes on a constexpr design") {
     }
 
     TEST_CASE("MPC with a disturbance model: the same commands, its filter on the design's nonzeros (members, or constants on Law) and its QP unchanged") {
-        static constexpr auto kMpcDist = design::mpc<12, 3>(kDelayed, design::MPCCost{.Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
+        static constexpr auto kMpcDist = design::mpc<12, 3>(kDelayed, design::MPCCost{.Qy = {}, .Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
         REQUIRE(kMpcDist.success);
         static_assert(sizeof(Law<kMpcDist, float>) < sizeof(Law<kMpcDist, float>::Tunable));
         static_assert(sizeof(Law<kMpcDist, float>::Tunable) < sizeof(Law<kMpcDist, float>::Dense));

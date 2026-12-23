@@ -34,7 +34,7 @@ u = law.step(r, y);                                            // the tick
 - The spec after a plant (and `Ts`) names its type, from the kinds its slot takes, with no default:
   - `state_feedback`: `LQRCost{.Q, .R}`, `BrysonWeights{.x_max or .y_max, .u_max}`, `Poles{…}`, `JordanPoles{.blocks, .objective, .objective_weight}`, or `Gain{.K}`.
   - `observer`: `KalmanNoise{.Q, .R}`, `ObserverPoles{…}`, `ObserverJordanPoles{.blocks, …}`, or `ObserverGain{.M}`; `kalman` and `mhe`: `KalmanNoise`.
-  - `mpc`: `MPCCost{.Qy, .Rdu, …}`, `MPCCost{}` for its defaults, or `MPCBrysonWeights{.y_max, .u_max, .du_max}`.
+  - `mpc`: `MPCCost{.Qy, .Rdu, .Ru}`, `MPCCost{}` for its defaults, or `MPCBrysonWeights{.y_max, .u_max, .du_max}`. A weight left out ahead of another is written `{}`.
   - `pid`: a rule, `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`, or `Poles`; `dob`: `DOBSpec`; `serial_arm_pose`, after the arm's chain: `ArmPoseNoise`.
 - Bare braces there name no type and do not compile, and the refusal names the kinds the slot takes ([#343](https://github.com/Wetmelon/damp/issues/343)).
 - A spec takes its sizes and scalar from its fields, so it names no size, and the design converts the scalar to the plant's, as it converts an option's. A disturbance model and a `MeasuredDisturbance` are the exceptions: they take the plant's scalar, and another does not compile.
@@ -149,6 +149,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `IntegerInputs` |  | ✓ |
 | `HoldSteps` |  | ✓ |
 | `DisturbancePreview` |  | ✓ |
+| `SlackWeight` |  | ✓ |
 | `QPIterations` |  | ✓ |
 | `InitialEstimate` | ✓ | ✓ |
 | `OperatingPoint` | ✓ | ✓ |

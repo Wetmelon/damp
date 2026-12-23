@@ -296,7 +296,7 @@ TEST_SUITE("Input delay: a model of the plant") {
     }
 
     TEST_CASE("offset-free LQG and MPC on the model hold the true delayed plant at r under a load; the delay-blind designs overshoot") {
-        constexpr design::MPCCost           w{.Rdu = 10.0}; // per step: Qy = 1
+        constexpr design::MPCCost           w{.Qy = {}, .Rdu = 10.0}; // per step: Qy = 1
         constexpr design::ActuatorLimits<1> c{.lower = {0.0}, .upper = {40.0}};
         constexpr design::InputDisturbance  load{.walk = 0.1}; // the heat loss's walk, per step
         const auto                          lqg_blind = design::state_feedback(*kPlain, kLq, kNoise, load);

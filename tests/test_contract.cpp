@@ -921,7 +921,7 @@ inline constexpr auto kKalmanSpring = design::kalman(kSpringDelayed, design::Kal
 inline constexpr auto kPlacedSpring = design::observer(kSpring, design::ObserverPoles{0.9, 0.92});
 inline constexpr auto kGivenSpring = design::observer(kSpring, design::ObserverGain{.M = kPlacedSpring.M});
 inline constexpr auto kEsoChain = design::eso<2>({.bandwidth = 50.0, .b0 = 2.0}, 1e-3);
-inline constexpr auto kMpcDistSpring = design::mpc<12, 3>(kSpringDelayed, design::MPCCost{.Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
+inline constexpr auto kMpcDistSpring = design::mpc<12, 3>(kSpringDelayed, design::MPCCost{.Qy = {}, .Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
 
 /** @brief An LQ law that retunes its gain: it takes back the K it reports. */
 template<typename L>
@@ -1010,7 +1010,7 @@ namespace {
 
 inline constexpr auto kPolesSpring = design::state_feedback(kSpring, design::Poles{0.9, 0.92});
 inline constexpr auto kGainSpring = design::state_feedback(kSpring, design::Gain{.K = kPolesSpring.K});
-inline constexpr auto kMpcSpring = design::mpc<12, 3>(kSpring, design::MPCCost{.Rdu = 1.0}); // a regulator on the measured state
+inline constexpr auto kMpcSpring = design::mpc<12, 3>(kSpring, design::MPCCost{.Qy = {}, .Rdu = 1.0}); // a regulator on the measured state
 inline constexpr auto kFeedforwardSpring = design::state_feedforward(kSpring);
 
 /** @brief A law that keeps its last command: last_command(). */
@@ -1098,10 +1098,10 @@ inline constexpr auto   kFormsSf = design::state_feedback(kSpring, design::LQRCo
 inline constexpr auto   kFormsSfR = design::state_feedback(kSpring, design::LQRCost{.Q = kQn * 1e4, .R = 1e-2}, design::TrackedOutputs{});
 inline constexpr auto   kFormsSfD = design::state_feedback(kSpring, design::LQRCost{.Q = kQn * 1e4, .R = 1e-2}, design::MeasuredDisturbance{kLoadSpring});
 inline constexpr auto   kFormsSfRD = design::state_feedback(kSpring, design::LQRCost{.Q = kQn * 1e4, .R = 1e-2}, design::TrackedOutputs{}, design::MeasuredDisturbance{kLoadSpring});
-inline constexpr auto   kFormsMpc = design::mpc<12, 3>(kSpring, design::MPCCost{.Rdu = 1.0});
-inline constexpr auto   kFormsMpcR = design::mpc<12, 3>(kSpring, design::MPCCost{.Rdu = 1.0}, design::TrackedOutputs{});
-inline constexpr auto   kFormsMpcD = design::mpc<12, 3>(kSpring, design::MPCCost{.Rdu = 1.0}, design::MeasuredDisturbance{kLoadSpring});
-inline constexpr auto   kFormsMpcRD = design::mpc<12, 3>(kSpring, design::MPCCost{.Rdu = 1.0}, design::TrackedOutputs{}, design::MeasuredDisturbance{kLoadSpring});
+inline constexpr auto   kFormsMpc = design::mpc<12, 3>(kSpring, design::MPCCost{.Qy = {}, .Rdu = 1.0});
+inline constexpr auto   kFormsMpcR = design::mpc<12, 3>(kSpring, design::MPCCost{.Qy = {}, .Rdu = 1.0}, design::TrackedOutputs{});
+inline constexpr auto   kFormsMpcD = design::mpc<12, 3>(kSpring, design::MPCCost{.Qy = {}, .Rdu = 1.0}, design::MeasuredDisturbance{kLoadSpring});
+inline constexpr auto   kFormsMpcRD = design::mpc<12, 3>(kSpring, design::MPCCost{.Qy = {}, .Rdu = 1.0}, design::TrackedOutputs{}, design::MeasuredDisturbance{kLoadSpring});
 static_assert(kFormsSf.success && kFormsSfR.success && kFormsSfD.success && kFormsSfRD.success);
 static_assert(kFormsMpc.success && kFormsMpcR.success && kFormsMpcD.success && kFormsMpcRD.success);
 

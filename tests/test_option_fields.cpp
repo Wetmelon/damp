@@ -265,7 +265,7 @@ TEST_SUITE("Option fields") {
         CHECK(lqg.operating_point.y(0) == 1.0);
 
         const auto mpc = design::mpc<8, 2>(
-            kMotor, kTs, design::MPCCost{.Rdu = 0.1}, design::ActuatorLimits{.upper = 24.0}, design::OutputLimits{.outputs = {0}, .upper = 1.02},
+            kMotor, kTs, design::MPCCost{.Qy = {}, .Rdu = 0.1}, design::ActuatorLimits{.upper = 24.0}, design::OutputLimits{.outputs = {0}, .upper = 1.02},
             design::StateLimits{.states = {1}, .lower = -30.0}
         );
         REQUIRE(mpc.success);
