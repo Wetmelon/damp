@@ -52,6 +52,22 @@ TEST_SUITE("trig") {
         CHECK(damp::sin(100.0) == doctest::Approx(std::sin(100.0)).epsilon(kEpsD));
     }
 
+    TEST_CASE("sin and cos in double are within 4e-16 of a long double reference, and cos(0) is 1") {
+        CHECK(damp::cos(0.0) == 1.0);
+        CHECK(damp::sincos(0.0).cos == 1.0);
+        double worst_sin = 0.0;
+        double worst_cos = 0.0;
+        for (int i = -40000; i <= 40000; ++i) {
+            const double      x = i * 0x1.4p-12; // ±12.2 rad: eight half-turns
+            const long double lx = static_cast<long double>(x);
+            const auto [s, c] = damp::sincos(x);
+            worst_sin = std::fmax(worst_sin, static_cast<double>(std::fabs(static_cast<long double>(s) - std::sin(lx))));
+            worst_cos = std::fmax(worst_cos, static_cast<double>(std::fabs(static_cast<long double>(c) - std::cos(lx))));
+        }
+        CHECK(worst_sin <= 2.5e-16); // 1e-15 and 3e-15 with a rounded first coefficient (#677)
+        CHECK(worst_cos <= 4e-16);
+    }
+
     TEST_CASE("sincos double - matches sin and cos") {
         for (double x : {0.0, 0.5, 1.0, 1.5, 2.0, -0.7, 100.0}) {
             auto [s, c] = damp::sincos(x);
@@ -178,26 +194,21 @@ TEST_SUITE("trig") {
         }
     }
 
-    TEST_CASE("asin is within 2.1e-7 and acos within 5e-7 absolute on [-1, 1]") {
-        // Newer Clang under -ffast-math on x86 loses accuracy near |x| = 1 (seen on 23 at 0.9998;
-        // Clang 19 and strict 23 hold the bounds). No assoc_barrier in the kernel changes it.
-#if defined(__clang__) && (__clang_major__ > 19) && defined(__FAST_MATH__) && defined(__x86_64__)
-        constexpr double limit_asin = 1.5e-6;
-        constexpr double limit_acos = 1.5e-6;
-#else
-        constexpr double limit_asin = 2.1e-7; // 2.04e-7 and 4.83e-7 over every float
-        constexpr double limit_acos = 5e-7;
-#endif
+    TEST_CASE("asin is within 2.1e-7 and acos within 4.6e-7 absolute on [-1, 1]") {
         double worst_asin = 0.0;
         double worst_acos = 0.0;
         for (int i = 0; i <= 20000; ++i) {
-            const float  x = static_cast<float>(-1.0 + (static_cast<double>(i) * 1e-4));
-            const double xd = static_cast<double>(x);
+            // Through a volatile: where fast-math sees -1 + d, it takes 1 - |x| as d and skips x's own rounding (Clang 23)
+            volatile float point = static_cast<float>(-1.0 + (static_cast<double>(i) * 1e-4));
+            const float    x = point;
+            const double   xd = static_cast<double>(x);
             worst_asin = std::fmax(worst_asin, std::fabs(static_cast<double>(damp::asin(x)) - std::asin(xd)));
             worst_acos = std::fmax(worst_acos, std::fabs(static_cast<double>(damp::acos(x)) - std::acos(xd)));
         }
-        CHECK(worst_asin <= limit_asin);
-        CHECK(worst_acos <= limit_acos);
+        CHECK(worst_asin <= 2.1e-7); // 2.04e-7 and 4.52e-7 over every float
+        CHECK(worst_acos <= 4.6e-7);
+        CHECK(damp::acos(1.0f) == 0.0f);
+        CHECK(damp::acos(-1.0f) == std::numbers::pi_v<float>);
     }
 
     TEST_CASE("isfinite sees NaN and Inf that arrive at run time, under -ffast-math") {
@@ -465,11 +476,11 @@ TEST_SUITE("trig") {
             CHECK(std::fabs(damp::sin(x) - std::sin(x)) <= tol);
             CHECK(std::fabs(damp::cos(x) - std::cos(x)) <= tol);
         }
-        // Past 2⁵⁰ half-turns: a multiple of π with n's parity (cos_poly(0) is 1 − 7e-16).
+        // Past 2⁵⁰ half-turns: a multiple of π with n's parity.
         for (const double x : {0x1p60, -0x1p60, 1e300}) {
             const auto [s, c] = damp::sincos(x);
             CHECK(s == 0.0);
-            CHECK(std::fabs(std::fabs(c) - 1.0) <= 1e-15);
+            CHECK(std::fabs(c) == 1.0);
         }
         // Double π split: the low word is π − HI (it was fl(π) − HI, worth n·1.2e-16 per half-turn).
         CHECK(std::fabs(damp::sin(1000.0) - std::sin(1000.0)) <= 1e-15);

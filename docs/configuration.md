@@ -58,7 +58,7 @@ Absolute error, the largest and then the mean, over |x| ≤ 2π (one turn for `s
 | `atan2` | 4.2e-7, 6.2e-8 | 4.4e-7, 7.3e-8 | 3.2e-7, 5.4e-8 | 1.5e-7, 3.4e-8 | 1.2e-7, 3.4e-8 |
 | `atan` | 2.5e-7, 4.6e-8 | — | 1.7e-7, 4.5e-8 | 6.3e-8, 3.0e-8 | 6.0e-8, 3.0e-8 |
 | `asin` | 2.0e-7, 3.7e-8 | — | 1.6e-7, 2.6e-8 | 6.2e-8, 1.3e-8 | 6.0e-8, 1.2e-8 |
-| `acos` | 4.8e-7, 9.2e-8 | — | 3.1e-7, 5.3e-8 | 1.4e-7, 3.5e-8 | 1.2e-7, 3.5e-8 |
+| `acos` | 4.5e-7, 6.8e-8 | — | 3.1e-7, 5.3e-8 | 1.4e-7, 3.5e-8 | 1.2e-7, 3.5e-8 |
 
 The same errors in ulp:
 
@@ -71,7 +71,7 @@ The same errors in ulp:
 | `atan2` | 4.4, 0.58 | 5.3, 0.73 | 2.8, 0.41 | 1.0, 0.25 | 0.50, 0.25 |
 | `atan` | 4.2, 0.40 | — | 2.8, 0.39 | 0.97, 0.25 | 0.50, 0.25 |
 | `asin` | 3.3, 0.75 | — | 2.5, 0.45 | 0.77, 0.25 | 0.50, 0.25 |
-| `acos` | 5.5, 0.78 | — | 1.3, 0.38 | 0.68, 0.25 | 0.50, 0.25 |
+| `acos` | 2.5, 0.54 | — | 1.3, 0.38 | 0.68, 0.25 | 0.50, 0.25 |
 
 Damp's sin and cos, and CMSIS-DSP's, bound the absolute error. Where the result is itself tiny, next to a multiple of π for sin and halfway between two for cos, the same error is a great many ulp. Out to |x| ≤ 2.5e4 rad, Damp's sin stays within 1.4e-7 and its cos within 2.5e-7, SLEEF's and CORE-MATH's keep their bounds, and CMSIS-DSP's reach 1.8e-3: wrap the angle before you call them.
 
@@ -86,7 +86,7 @@ Linked size in bytes, code and tables, on a Cortex-M4F / a Cortex-M7, each funct
 | `atan2` | 244 / 208 | 488 / 488 | 704 / 580 | 1256 / 1252 | 5252 / 1972 | 832 / 832 |
 | `atan` | 180 / 184 | — | 216 / 228 | 888 / 888 | 2848 / 472 | 472 / 472 |
 | `asin` | 160 / 152 | — | 248 / 248 | 488 / 460 | 4872 / 1380 | 969 / 969 |
-| `acos` | 156 / 144 | — | 260 / 268 | 532 / 528 | 4948 / 1396 | 1053 / 1053 |
+| `acos` | 168 / 156 | — | 260 / 268 | 532 / 528 | 4948 / 1396 | 1053 / 1053 |
 
 Estimated cycles on the same two cores, on the slowest of 41 inputs across the domain (|x| ≤ 10 for `atan`):
 
@@ -99,7 +99,7 @@ Estimated cycles on the same two cores, on the slowest of 41 inputs across the d
 | `atan2` | 71 / 75 | 119 / 145 | 100 / 132 | 251 / 306 | 3322 / 301 | 158 / 195 |
 | `atan` | 59 / 66 | — | 62 / 72 | 220 / 266 | 3127 / 240 | 92 / 119 |
 | `asin` | 53 / 59 | — | 49 / 72 | 125 / 161 | 2805 / 208 | 139 / 180 |
-| `acos` | 50 / 58 | — | 54 / 69 | 133 / 177 | 2814 / 202 | 110 / 159 |
+| `acos` | 52 / 51 | — | 54 / 69 | 133 / 177 | 2814 / 202 | 110 / 159 |
 
 - Need a more accurate sine and cosine? `damp::sincos_turns` is three times closer than `damp::sincos` for a few cycles more, on every backend but the C29's.
 - CMSIS-DSP's sin, cos, and `arm_sin_cos_f32` (which takes degrees) share one 2 kB table, and SLEEF's sin, cos, and sincos one 1.7 kB table that reduces an angle of any size, so a second function costs less than its row says.
