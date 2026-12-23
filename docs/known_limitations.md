@@ -79,7 +79,7 @@ All laws share one contract ([guide](guide.md#limits-and-anti-windup)), with the
 
 **Units:**
 
-- An integrator limit is in the units of the state it bounds: the I term in the command's units on a PID, and `ξ ≈ ∫e·dt` on the LQ laws, both in `integral_limits()`.
+- An `IntegralLimits` is in the command's units on every law, one range per input. On an LQ law with fewer integrators than inputs, one integrator moves several inputs' shares together, so a share can stay past its range.
 - An `ActuatorRateLimits` is a rate per second, like the rates of a `SlewLimiter`. An MPC, the LQ laws, and every SISO law but the ESC take one. On an ESC, a move limit would clip its dither.
 - The law multiplies the rate by `Ts` for each tick, or by the measured `dt` on `PIDController::step(r, y, dt)`.
 
@@ -159,7 +159,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - The guides of `MPCCost` read `Qy`, `Rdu`, and `Ru` in order. Write `{}` for one left out ahead of another, `MPCCost{.Qy = {}, .Rdu = 0.1}`. It does not compile without.
   - The guides of `LQRCost` also read `Q`, `R`, and `N` in order, and tell them apart by their shapes. A lone `.Q` or `.R` is square, so it sets both sizes, `NX = NU`. On a plant with as many states as inputs, `LQRCost{.R = R}` is therefore the cost with `Q` zero. On any other plant, give both or name the type: `LQRCost<3, 2>{.R = R}`.
   - `ActuatorLimits` and `ActuatorRateLimits` deduce everywhere on both compilers. Their ends are C arrays, so the braces give the count and the scalar, even in `ActuatorLimits{.upper = {kUpper, kUpper}}`.
-  - In a template on clang, declare the others outside it and pass them in, which works with every field: `constexpr design::IntegralAction kIntegral{.Q = 80.0, .paired_inputs = {1}};`. Or name their types there: `IntegralAction<double>{.Q = 80.0}`, with a list of outputs its length too (`IntegralAction<double, double, 1>{.Q = 80.0, .outputs = {1}}`), `IntegralAction<design::Unset, double, 0, double>{.integral_max = 0.004}`, and `DemandLimit<2, float>{…}`.
+  - In a template on clang, declare the others outside it and pass them in, which works with every field: `constexpr design::IntegralAction kIntegral{.Q = 80.0, .paired_inputs = {1}};`. Or name their types there: `IntegralAction<double>{.Q = 80.0}`, with a list of outputs its length too (`IntegralAction<double, 1>{.Q = 80.0, .outputs = {1}}`), `IntegralAction<design::Unset, 0, double>{.integral_max = 0.004}`, and `DemandLimit<2, float>{…}`.
   - GCC deduces all of them.
 - **Recursive filters, covariance in float:**
   - `KalmanFilter`, `ExtendedKalmanFilter`, and `UnscentedKalmanFilter` carry the triangular factor `S` of their covariance (`P = S Sᵀ`, `estimation/detail/sqrt_covariance.hpp`). In `float`, it holds a prior 10¹² times the variance of a reading.

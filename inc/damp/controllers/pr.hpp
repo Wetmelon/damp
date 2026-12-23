@@ -370,7 +370,7 @@ private:
 namespace detail {
 
 /** @brief The options design::pr takes. An IntegralAction is an LQ design's: check_siso_options refuses it with its own message. */
-using pr_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::AntiWindup, kind::Harmonics, kind::Handover, kind::OperatingPoint>;
+using pr_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::IntegralLimits, kind::AntiWindup, kind::Harmonics, kind::Handover, kind::OperatingPoint>;
 
 /** @brief The resonators a PR design's options give: as many as a Harmonics lists, else 1. */
 template<typename... Opts>
@@ -432,11 +432,12 @@ template<size_t NH, typename... Opts>
  * - `ActuatorLimits`: clamps the command `step()` returns, and the resonators hold against that
  *   clamp.
  * - `ActuatorRateLimits`: limits the command's rate, and the resonators hold against that clamp too.
+ * - `IntegralLimits`: clamps the resonant terms' sum. The limits must contain 0, because a resonant
+ *   term has no constant part. A bound the oscillation reaches clips it, so set it beyond the
+ *   amplitude the law needs in steady state: it guards against the resonators winding up in an open
+ *   loop or a fault.
  * - `AntiWindup`: acts on the resonant terms. Its tracking time is `PRGains::tracking_time`, which
- *   `set_gains()` retunes, and its `.limits` clamp the resonant terms' sum (`PRLimits::resonant`).
- *   Those limits must contain 0, because a resonant term has no constant part. A bound the
- *   oscillation reaches clips it, so set it beyond the amplitude the law needs in steady state: it
- *   guards against the resonators winding up in an open loop or a fault.
+ *   `set_gains()` retunes.
  * - `Harmonics`: gives one resonator per listed order (`PRResult::harmonics`), and the spec's gains
  *   are the fundamental's.
  * - `Handover`: after a `track(u, r, y)`, the first command is `u` clamped into the actuator
@@ -446,7 +447,7 @@ template<size_t NH, typename... Opts>
  *   tracked, and the fade takes the step to the next one.
  * - `OperatingPoint`: the loop's input and output where it works, `{.x = {}, .u, .y}`. The resonators
  *   hold no constant, so `u_op` passes beside them, and the command's limits are absolute. The
- *   `AntiWindup`'s bound the resonators' sum alone, without `u_op`.
+ *   `IntegralLimits` bound the resonators' sum alone, without `u_op`.
  *
  * @par Errors
  * - `invalid_sample_time`: `Ts` is not finite and positive.
@@ -492,12 +493,11 @@ constexpr PRResult<T, detail::pr_resonators<Opts...>, detail::siso_parts<Opts...
     if (!damp::finite_positive(Ts)) {
         return detail::refused<Result>(DesignStatus::invalid_sample_time);
     }
-    const AntiWindup<T> windup = detail::anti_windup_of<T>(opts...); // T_t = 0 and unbounded without one
 
     Result out{
-        .gains = {.Kp = spec.Kp, .Ki = spec.Ki, .frequency = spec.frequency, .bandwidth = spec.bandwidth, .tracking_time = windup.tracking_time},
+        .gains = {.Kp = spec.Kp, .Ki = spec.Ki, .frequency = spec.frequency, .bandwidth = spec.bandwidth, .tracking_time = detail::tracking_time_of<T>(opts...)},
         .harmonics = detail::pr_harmonics_of<Result::resonators>(opts...),
-        .limits = {.actuator = detail::siso_actuator_limits_of<T>(opts...), .actuator_rate = detail::siso_actuator_rate_limits_of<T>(opts...), .resonant = windup.limits},
+        .limits = {.actuator = detail::siso_actuator_limits_of<T>(opts...), .actuator_rate = detail::siso_actuator_rate_limits_of<T>(opts...), .resonant = detail::siso_integral_limits_of<T>(opts...)},
         .Ts = Ts,
     };
     if constexpr (Result::kHandover) {
@@ -543,7 +543,7 @@ constexpr auto pr(const PRSpec<T>& spec, const Opts&... opts) {
  * @endcode
  *
  * @par Limits and anti-windup
- * The sum of the resonant terms is clamped into `integral_limits()` (`AntiWindup::limits`), then
+ * The sum of the resonant terms is clamped into `integral_limits()` (`IntegralLimits`), then
  * the command's move into `actuator_rate_limits()` times Ts, then the command into
  * `actuator_limits()`.
  *
@@ -659,7 +659,7 @@ class PRController {
 
     damp::array<detail::PRResonator<T>, NH> res_{};     ///< One resonant section's memory per harmonic
     [[no_unique_address]] Store             k_{};       ///< The gains, harmonics, T_s, and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
-    [[no_unique_address]] ResonantLimit     res_lim_{}; ///< The resonant terms' sum's limits, in u's units (AntiWindup::limits; unbounded by default): none where the design leaves them out
+    [[no_unique_address]] ResonantLimit     res_lim_{}; ///< The resonant terms' sum's limits, in u's units (IntegralLimits; unbounded by default): none where the design leaves them out
     [[no_unique_address]] Fade              fade_{};    ///< The handover's mismatch: no storage without a Handover
     [[no_unique_address]] Command           cmd_{};     ///< The command's limits and its move's (those held), the last command step() returned or track() recorded, the next move's base, and the last tick's status
 

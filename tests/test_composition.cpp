@@ -255,7 +255,7 @@ TEST_SUITE("Cascade and SwitchedController") {
     }
 
     TEST_CASE("SwitchedController limits: the active law's command limits, set on every law; refused when not a box") {
-        const auto gains = design::pid(design::Parallel{.Kp = 2.0, .Ki = 10.0}, 0.01, design::AntiWindup{.limits = {.lower = -5.0, .upper = 5.0}});
+        const auto gains = design::pid(design::Parallel{.Kp = 2.0, .Ki = 10.0}, 0.01, design::IntegralLimits{.lower = -5.0, .upper = 5.0});
         using PI = PIController<double>;
         SMCController<double>                                     smc{design::smc({.lambda = 10.0, .k = 50.0, .b0 = 1.0}, 0.01)};
         SwitchedController<PI, PI, SMCController<double>, double> sw{PI{gains}, PI{gains}, smc};

@@ -9,15 +9,17 @@
  * @file actuator_limits.hpp
  * @brief ActuatorLimits and ActuatorRateLimits, the limits on a law's command and on its move, trailing
  *        options of design::state_feedback, design::mpc and the SISO designs (ActuatorLimits of
- *        design::esc, design::pll and design::relay_test too); DisturbanceLimits, the limits on a
- *        disturbance estimate, of design::state_feedback, design::mpc, design::innovation_dob and
- *        design::dob; and IntegralLimits, the limits on a law's integral, which its set_limits takes
+ *        design::esc, design::pll and design::relay_test too); IntegralLimits, the limits on the
+ *        integral's share of the command, of design::state_feedback, design::pid, and design::pr; and
+ *        DisturbanceLimits, the limits on a disturbance estimate, of design::state_feedback, design::mpc,
+ *        design::innovation_dob, and design::dob
  *
- * Both matrix design families read them the same way, actuator_limits_of<NU, T>(opts...) and
- * actuator_rate_limits_of<NU, T>(opts...): the box among the options on the plant's inputs in its
- * scalar, unbounded without one; the SISO designs read their one input's with
- * siso_actuator_limits_of and siso_actuator_rate_limits_of (design/detail/siso_actuator_limits.hpp). What
- * each does with it is the design's (ActuatorLimits, ActuatorRateLimits).
+ * Both matrix design families read them the same way, actuator_limits_of<NU, T>(opts...),
+ * actuator_rate_limits_of<NU, T>(opts...), and integral_limits_of<NU, T>(opts...): the box among the options
+ * on the plant's inputs in its scalar, unbounded without one; the SISO designs read their one input's with
+ * siso_actuator_limits_of, siso_actuator_rate_limits_of, and siso_integral_limits_of
+ * (design/detail/siso_actuator_limits.hpp). What each does with it is the design's (ActuatorLimits,
+ * ActuatorRateLimits, IntegralLimits).
  */
 
 #include "damp/backend.hpp"
@@ -71,8 +73,8 @@ namespace damp::design {
  * level.
  *
  * The other limits are options of their own: `ActuatorRateLimits` for the command's rate,
- * `DemandLimit` for what an LQ gain's outer terms ask of one state, `IntegralAction::limits` for LQ
- * integrators, and `OutputLimits` and `StateLimits` for an MPC.
+ * `IntegralLimits` for the integral's share of it, `DemandLimit` for what an LQ gain's outer terms ask of
+ * one state, and `OutputLimits` and `StateLimits` for an MPC.
  *
  * @note Compare with MATLAB®'s mpc object's ManipulatedVariables Min/Max.
  */
@@ -172,22 +174,18 @@ ActuatorRateLimits(L, U = {}) -> ActuatorRateLimits<1, detail::end_scalar_t<deta
 
 /**
  * @struct IntegralLimits
- * @brief Bounds the integral term of a law: a PID's I term and a PR's resonant sum in the command's units,
- *        and an LQ law's integrators ξ in their own.
+ * @brief Bounds the integral's own share of the command, per input, in the command's units.
  *
- * `set_limits()` of a PID, a Smith predictor, a PR, an LQI, and an LQGI takes it, and
- * `integral_limits()` returns it. A PID's and a PR's term is clamped into the new limits at once, and an
- * LQ law's integrators at the next `predict()`. A tighter range than the `ActuatorLimits` leaves the other
- * terms their share of the command. The count and the scalar come from the ends, as for
+ * The share is what the law's integral adds to the command: a PID's I term, a PR's resonant sum, or
+ * @f$-K_\xi\,\xi@f$ of an LQ law with an `IntegralAction`. A range tighter than the `ActuatorLimits`
+ * leaves the other terms their part of the command. About an operating point it is the share alone,
+ * without `u_op`. Give one range per input. The count and the scalar come from the ends, as for
  * `ActuatorLimits`, and an end left out is unbounded.
  *
- * On an LQI or an LQGI it has one entry per integrator, not per input. It bounds the integrators' state
- * @f$\xi \approx \int (y_{\mathrm{ref}} - y)\,dt@f$ itself, in the error's units times seconds, as
- * `IntegralAction::limits` does in the design call. Their share of the command is @f$-K_\xi \xi@f$, so for
- * a share of at most @f$s@f$ with one integrator and one input, give @f$\pm s / |K_\xi|@f$.
- *
- * The design calls give the range that the law starts with as `AntiWindup{.limits = {...}}`, and an LQ
- * design's as `IntegralAction{.limits = {...}}`.
+ * `design::pid`, `pr`, and `state_feedback` take it, and `design::smith_predictor` for its primary PID. At
+ * run time `set_limits()` takes it, and `integral_limits()` returns it. A PID's and a PR's term is clamped
+ * into new limits at once, and an LQ law's integrators at the next `predict()`, before the next
+ * command.
  *
  * @code
  * // A drive hot after a long pull: the integral may hold at most 60 % of the command
@@ -195,14 +193,33 @@ ActuatorRateLimits(L, U = {}) -> ActuatorRateLimits<1, detail::end_scalar_t<deta
  *     return pid.set_limits(design::IntegralLimits{.lower = -0.6f, .upper = 0.6f}); // the other limits stay
  * }
  * @endcode
+ *
+ * @par On an LQ law
+ * After the integrators' step, what their share is past the range comes off `ξ` through the map the
+ * anti-windup uses, @f$(\partial u / \partial \xi)^{+}@f$. A new gain keeps the range, since it is not
+ * a range on `ξ`. With one integrator and one input, a share of at most `s` is `ξ` within
+ * @f$\pm s / |K_\xi|@f$.
+ *
+ * With as many integrators as inputs, each input's share is inside its range at every command, and an
+ * input inside its own keeps its share. With fewer integrators than inputs, one integrator moves
+ * several inputs' shares together: the law then holds the share nearest the ranges in least squares,
+ * which can stay past one. There `IntegralAction::paired_inputs` holds the paired inputs' ranges first.
+ * With `.paired_inputs` a share at its limit holds its own integrator, so another channel settles without
+ * error, as at a clamp of the command.
+ *
+ * @par Errors
+ * Every design refuses an end that is NaN or ±Inf, or a lower end above its upper one, with
+ * `DesignStatus::invalid_parameter`. `design::pr` also refuses limits that do not hold 0, as its terms have
+ * no constant part. `set_limits()` refuses the same, false and nothing changed. On `design::state_feedback`
+ * without an `IntegralAction` the option does not compile.
  */
 template<size_t NU = 1, typename T = double>
 struct IntegralLimits {
-    static constexpr size_t inputs = NU;      ///< Number of integral terms bounded: one, or an LQ law's integrators
+    static constexpr size_t inputs = NU;      ///< Number of inputs whose integral share is bounded
     using option_kind = kind::IntegralLimits; ///< Design option kind
     // detail::end_left_out reads an end left out as unbounded.
-    detail::EndField<NU, T> lower = detail::no_end<NU, T>(damp::numeric_limits<T>::max());  ///< Lowest integral term [units of u; of ξ on an LQ law]; left out, unbounded
-    detail::EndField<NU, T> upper = detail::no_end<NU, T>(-damp::numeric_limits<T>::max()); ///< Highest integral term [units of u; of ξ on an LQ law]; left out, unbounded
+    detail::EndField<NU, T> lower = detail::no_end<NU, T>(damp::numeric_limits<T>::max());  ///< Lowest share of the integral per input [units of u]; left out, unbounded
+    detail::EndField<NU, T> upper = detail::no_end<NU, T>(-damp::numeric_limits<T>::max()); ///< Highest share of the integral per input [units of u]; left out, unbounded
 };
 
 // From the ends, each a braced list, a number for one entry, or `{}` for zeros (detail/field.hpp): the
@@ -269,7 +286,7 @@ using lq_limit_kinds = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits
 
 /**
  * @brief The limits of an LQ law as its design's result holds them: on its command, on the command's rate,
- *        on its integrators, on what its gain's outer terms ask of one state, and on its disturbance estimate.
+ *        on its integrators' share of it, on what its gain's outer terms ask of one state, and on its disturbance estimate.
  *
  * A field left out is unbounded (the demand limit is off), and a field for something the law does not have
  * is empty. StateFeedback reads them as the options ActuatorLimits, ActuatorRateLimits, IntegralLimits,
@@ -287,7 +304,7 @@ template<LqShape L, typename T = double>
 struct StateFeedbackLimits {
     Bounds<L.nu, T>                   actuator{};      ///< Command bounds (from ActuatorLimits)
     Bounds<L.ndu, T>                  actuator_rate{}; ///< Bounds on the command's rate, in u's units per second (from ActuatorRateLimits; L.ndu > 0)
-    Bounds<L.ni, T>                   integral{};      ///< Bounds on the integrators ξ (from IntegralAction::limits; L.ni > 0)
+    Bounds<(L.ni > 0 ? L.nu : 0), T>  integral{};      ///< Bounds on the integrators' share of the command, −K_ξ·ξ, in u's units (from IntegralLimits; L.ni > 0)
     DemandTerms<L.nx + L.ni, T, L.nc> demand{};        ///< Limit on what the outer terms ask of one state (from DemandLimit or DemandLimits; off by default)
     Bounds<L.nd, T>                   disturbance{};   ///< Bounds on the disturbance estimate d̂, in d's units (from DisturbanceLimits; L.nd > 0)
 
@@ -324,7 +341,7 @@ template<typename Kind, size_t NU, typename T, typename Fallback, typename... Op
     if constexpr (Given::inputs != NU) {
         static_assert(
             Given::inputs == NU,
-            "ActuatorLimits and ActuatorRateLimits bound each input of the plant: one entry per input in each end given, .upper = {a, b} for two, a bare number for one input alone."
+            "ActuatorLimits, ActuatorRateLimits, and IntegralLimits bound each input of the plant: one entry per input in each end given, .upper = {a, b} for two, a bare number for one input alone."
         );
         return Bounds<NU, T>{};
     } else {
@@ -337,6 +354,12 @@ template<typename Kind, size_t NU, typename T, typename Fallback, typename... Op
 template<size_t NU, typename T, typename... Opts>
 [[nodiscard]] constexpr Bounds<NU, T> actuator_limits_of(const Opts&... opts) {
     return actuator_box_of<kind::ActuatorLimits, NU, T, ActuatorLimits<NU, T>>(opts...);
+}
+
+/** @brief The IntegralLimits among @p opts on the integral's share of each of the plant's NU inputs, in its scalar @p T (none: unbounded). */
+template<size_t NU, typename T, typename... Opts>
+[[nodiscard]] constexpr Bounds<NU, T> integral_limits_of(const Opts&... opts) {
+    return actuator_box_of<kind::IntegralLimits, NU, T, IntegralLimits<NU, T>>(opts...);
 }
 
 /**

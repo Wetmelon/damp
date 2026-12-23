@@ -39,8 +39,9 @@ namespace detail {
  *
  * StateFeedbackCore ticks it: predict integrates (integrate) and moves the command asked with ξ
  * (move_asked), and track preloads ξ (preload). What it needs of the law comes as arguments: the
- * gain's store, whose integrator columns are ∂u/∂ξ = −K, the input applied, and the law's box on ξ
- * (StateFeedbackLimits::integral), which it clamps into where the store bounds the integrators.
+ * gain's store, whose integrator columns are ∂u/∂ξ = −K, the input applied, and the range of the
+ * integrators' share of the command, ∂u/∂ξ·ξ (StateFeedbackLimits::integral), which it holds where the
+ * store bounds the integrators (hold_share).
  * It installs a design's integral action itself (admits, take), and re-forms its maps from a gain
  * set_gains(K) takes (take_gain).
  *
@@ -162,7 +163,7 @@ public:
      * law's own command at the new ξ is no clamp, and an excess is what the command at the new ξ
      * is past the clamp. Left at the old ξ's, it read a report of the new ξ's command as a clamp
      * of ∂u/∂ξ·Δξ, which held part of a conditional step, and a back-calculation took the old
-     * excess back again (#403). Δξ is the move ξ made, after its limits; with one input and one
+     * excess back again (#403). Δξ is the move ξ made, its share's range held; with one input and one
      * integrator its command's move is one multiply. step() and track() leave it out
      * (StateFeedbackCore::time_update): their control replaces the command asked. @p K is the
      * law's gain.
@@ -172,13 +173,13 @@ public:
     }
 
     /**
-     * @brief Integrate the held error less the applied input's feedthrough Ci·D·u, into the
-     *        integrators' limits, against a clamp (the input and move limits, the demand limit, or
+     * @brief Integrate the held error less the applied input's feedthrough Ci·D·u, the share of the
+     *        command held in its range (hold_share), against a clamp (the input and move limits, the demand limit, or
      *        one back_calculate reported): the integrators take the part of their step h·e whose
      *        push on each input that input's excess leaves, never more than the push and never
      *        against it (conditional integration), or with a tracking time T_t > 0
      *        the whole step, less min(Ts/T_t, 1) of the excess through (∂u/∂ξ)⁺ (back-calculation,
-     *        design::IntegralAction::tracking_time)
+     *        design::AntiWindup)
      *
      * The excess is the applied input less the command asked (with any feedforward a
      * back_calculate reported): negative where a clamp cut input j off from above, positive from
@@ -198,36 +199,74 @@ public:
      *
      * @param K       The law's gain, whose integrator columns are ∂u/∂ξ = −K
      * @param applied The input applied over the period: back_calculate's, else the last command
-     * @param box     The law's box on ξ, which it clamps into where the store bounds the integrators
+     * @param range   The range of ∂u/∂ξ·ξ, per input, which it holds where the store bounds the integrators
      * @param read    False where the law's filter refused the reading the error is of: the integrators
      *                take no error over the period, whatever input was applied, and still give back an excess
      */
-    constexpr void integrate(const KStore& K, const ColVec<NU, T>& applied, const Bounds<NI, T>& box, bool read = true) {
+    constexpr void integrate(const KStore& K, const ColVec<NU, T>& applied, const Bounds<NU, T>& range, bool read = true) {
         const ColVec<NI, T> fed(Ci_u * applied); // no code where D = 0 on a `constexpr` design's Law: the product is masked
         const ColVec<NI, T> err = read ? ColVec<NI, T>(e - fed) : ColVec<NI, T>{};
         const T             h = step.value();
         if constexpr (TrackingTime::constant) {
             if constexpr (TrackingTime::value() > T{0}) { // the design's choice: the other is no code
-                unwind_against_clamp(applied, err, h, box);
+                unwind_against_clamp(applied, err, h);
             } else {
-                integrate_within_clamp(K, applied, err, h, box);
+                integrate_within_clamp(K, applied, err, h);
             }
         } else if (tracking_time_.value() > T{0}) {
-            unwind_against_clamp(applied, err, h, box);
+            unwind_against_clamp(applied, err, h);
         } else {
-            integrate_within_clamp(K, applied, err, h, box);
+            integrate_within_clamp(K, applied, err, h);
         }
-        e = fed; // the period's error taken: a predict before the next control integrates 0, as point_error()'s start
+        hold_share(K, range); // held or not: a range narrowed at run time pulls ξ in
+        e = fed;              // the period's error taken: a predict before the next control integrates 0, as point_error()'s start
     }
 
     /**
      * @brief Preload the integrators for a track: ξ moved through (∂u/∂ξ)⁺ so the command before the
      *        clamps is @p from, exactly with at least as many integrators as inputs, the least-squares ξ
-     *        with fewer, then clamped into the law's box @p box
+     *        with fewer, then their share of the command held in its range @p range (hold_share)
      */
-    constexpr void preload(const ColVec<NU, T>& from, const Bounds<NI, T>& box) {
-        const ColVec<NI, T> toward = xi + (unwind * ColVec<NU, T>(from - asked));
-        xi = clamped(toward, box);
+    constexpr void preload(const KStore& K, const ColVec<NU, T>& from, const Bounds<NU, T>& range) {
+        xi += ColVec<NI, T>(unwind * ColVec<NU, T>(from - asked));
+        hold_share(K, range);
+    }
+
+    /**
+     * @brief Move ξ so that the integrators' share of the command, w = ∂u/∂ξ·ξ, is in its range
+     *        @p range, per input (design::IntegralLimits), where the store bounds the integrators
+     *
+     * What the share is past the range, c = sat(w) − w, comes off ξ through a map the anti-windup has:
+     * @f[ \xi \leftarrow \xi + \left(\tfrac{\partial u}{\partial \xi}\right)^{+} c. @f]
+     * - With at least as many integrators as inputs, ∂u/∂ξ·(∂u/∂ξ)⁺ = I: the share lands on the range
+     *   on each input past it, and the others' shares stay.
+     * - With fewer, the integrators cannot move one input's share alone: the share is the one nearest
+     *   sat(w) in least squares that they can make, which can stay past a range.
+     * - With integrators paired with inputs, each input's c comes off its own integrator first, over
+     *   (∂u/∂ξ)ⱼᵢ, so an integrator whose input's share is inside its range keeps its step. That moves the
+     *   other inputs' shares by the gain's cross terms, so (∂u/∂ξ)⁺ then takes what is still past a range:
+     *   the pairing's map alone, repeated each tick, leaves the range by those terms, and grows without
+     *   bound where they outweigh the pairing's own.
+     *
+     * c is formed as the clamp of 0 into [lower − w, upper − w], so it is an exact 0 where the range does
+     * not bind, also where a multiply-add fuses w's product into the difference: a range that never binds
+     * leaves ξ as it is, bit for bit. No division and nothing kept: a new gain, or a new range, holds from
+     * the next call on.
+     */
+    constexpr void hold_share(const KStore& K, const Bounds<NU, T>& range) {
+        if constexpr (Store::integral_limited) {
+            if constexpr (Pairing::constant) {
+                if constexpr (Pairing::value()) {
+                    take_past_range(K, paired, range);
+                }
+            } else if (pairing_.value()) {
+                take_past_range(K, paired, range);
+            }
+            take_past_range(K, unwind, range);
+        } else {
+            static_cast<void>(K);
+            static_cast<void>(range);
+        }
     }
 
     // ---- the design ---------------------------------------------------------------------
@@ -309,9 +348,20 @@ public:
 private:
     // ---- the anti-windup ----------------------------------------------------------------
 
+    /** @brief What the integrators' share of the command is past @p range, taken off ξ through @p map, (∂u/∂ξ)⁺ or the pairing's (hold_share). */
+    template<typename Map>
+    constexpr void take_past_range(const KStore& K, const Map& map, const Bounds<NU, T>& range) {
+        const ColVec<NU, T> share = command_move(K, xi);
+        ColVec<NU, T>       cut{};
+        for (size_t j = 0; j < NU; ++j) {
+            cut(j) = damp::max(range.lower(j) - share(j), damp::min(range.upper(j) - share(j), T{0}));
+        }
+        xi += ColVec<NI, T>(map * cut);
+    }
+
     /**
      * @brief Back-calculation: the integrators advance by h·e and take back min(Ts/T_t, 1) of the
-     *        excess, the applied input less the command asked, through (∂u/∂ξ)⁺, into their limits
+     *        excess, the applied input less the command asked, through (∂u/∂ξ)⁺
      *
      * The excess is the last command's, asked at the ξ before this predict; predict() then moves
      * the command asked with ξ (move_asked). A second predict before the next control takes back
@@ -320,8 +370,8 @@ private:
      * predict's step, so the command rests on the limit, where the old excess taken again put it
      * as far past the limit's other side.
      */
-    constexpr void unwind_against_clamp(const ColVec<NU, T>& applied, const ColVec<NI, T>& err, T h, const Bounds<NI, T>& box) {
-        xi = clamped(ColVec<NI, T>((xi + (h * err)) + (tracking_share_.value() * excess_taken(applied))), box); // a limit narrowed at run time pulls ξ in
+    constexpr void unwind_against_clamp(const ColVec<NU, T>& applied, const ColVec<NI, T>& err, T h) {
+        xi = ColVec<NI, T>((xi + (h * err)) + (tracking_share_.value() * excess_taken(applied)));
     }
 
     /**
@@ -397,7 +447,7 @@ private:
      *      (Walgama & Sternby, 1993): the conditioning in several inputs, each one's realizable
      *      input, and the windup one saturation leaves on the others
      */
-    constexpr void integrate_within_clamp(const KStore& K, const ColVec<NU, T>& applied, const ColVec<NI, T>& err, T h, const Bounds<NI, T>& box) {
+    constexpr void integrate_within_clamp(const KStore& K, const ColVec<NU, T>& applied, const ColVec<NI, T>& err, T h) {
         if constexpr (Pairing::constant) {
             if constexpr (Pairing::value()) { // the design's pairing, or its lack: the other is no code
                 hold_paired(applied, ColVec<NI, T>(h * err));
@@ -409,7 +459,6 @@ private:
         } else {
             clip_per_input(K, applied, ColVec<NI, T>(h * err));
         }
-        xi = clamped(xi, box); // held or not: a limit narrowed at run time pulls ξ in
     }
 
     /**
@@ -471,16 +520,6 @@ private:
             }
         } else {
             return pairing_.value() ? excess_paired(applied) : excess_in_xi(applied);
-        }
-    }
-
-    /** @brief @p v clamped into the law's box @p box where the store bounds the integrators, else @p v itself. */
-    static constexpr ColVec<NI, T> clamped(const ColVec<NI, T>& v, const Bounds<NI, T>& box) {
-        if constexpr (Store::integral_limited) {
-            return box.saturate(v);
-        } else {
-            static_cast<void>(box);
-            return v;
         }
     }
 

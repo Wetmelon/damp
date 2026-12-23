@@ -73,12 +73,13 @@ constexpr auto plant = StateSpace{
 constexpr auto cost = design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1};
 
 // Discretize the plant and the cost, add an integrator on the position, and clamp the force to ±1.2 N.
-// reference_weight = 0 leaves out the y_ref feedforward: its step would ask for more than 1.2 N.
+// SetpointWeights{.b = 0} leaves out the y_ref feedforward: its step would ask for more than 1.2 N.
 static constexpr auto kRes = design::state_feedback(
     plant,
     kTs,
     cost,
-    design::IntegralAction{.Q = 80.0, .reference_weight = 0.0},
+    design::IntegralAction{.Q = 80.0},
+    design::SetpointWeights{.b = 0.0},
     design::ActuatorLimits{.lower = -1.2, .upper = 1.2}
 );
 

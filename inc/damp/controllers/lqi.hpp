@@ -55,11 +55,11 @@ using LQIResult = StateFeedbackResult<S, T, NoEstimator>;
  *
  * The integrators ξ accumulate `y_ref − Ci·y`, with y the plant's output at the state x. The law is
  * `u = u* − K·[x − x*; ξ]`, where `(x*, u*)` is the steady state for `y_ref` at the design's
- * `IntegralAction::reference_weight`. `predict()` advances ξ, so it has to run every tick. A
+ * `SetpointWeights::b`, 1 without one. `predict()` advances ξ, so it has to run every tick. A
  * planned trajectory goes after `y_ref`: `step(y_ref, x_ref, u_ref, x)`.
  *
- * `predict()` holds the integrators against the clamps on the command and on its move, and ξ stays
- * inside `IntegralAction::limits`. Call `back_calculate(u_sat)` before it where a stage after the
+ * `predict()` holds the integrators against the clamps on the command and on its move, and their share of the
+ * command, `−K_ξ·ξ`, in the design's `IntegralLimits`. Call `back_calculate(u_sat)` before it where a stage after the
  * law clamps. With several inputs, `IntegralAction::paired_inputs` pairs each integrator with
  * one input, so a clamp holds its own integrator alone.
  *
@@ -72,7 +72,7 @@ using LQIResult = StateFeedbackResult<S, T, NoEstimator>;
  *
  * `track(u, …)` preloads ξ so that `control` at this state would return u, clamped into the
  * actuator limits. That is exact with at least as many integrators as inputs, and the nearest
- * command to u with fewer. ξ is then clamped into its own limits. A `design::Handover` fades what
+ * command to u with fewer. The share of ξ is then held in the `IntegralLimits`. A `design::Handover` fades what
  * the preload leaves.
  *
  * @note Compare with MATLAB®'s `lqi`.

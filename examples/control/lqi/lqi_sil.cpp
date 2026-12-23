@@ -29,7 +29,7 @@ static constinit Law<lqi, float> law;
 
 // The counterexample: the same plant, cost and integrator, no ActuatorLimits. Its force is clamped
 // after the law, which never hears of it, so its integrator charges on the force it asked for.
-static constexpr auto                  unlimited = design::state_feedback(plant, Ts, cost, design::IntegralAction{.Q = 80.0, .reference_weight = 0.0});
+static constexpr auto                  unlimited = design::state_feedback(plant, Ts, cost, design::IntegralAction{.Q = 80.0}, design::SetpointWeights{.b = 0.0});
 static constinit Law<unlimited, float> windup;
 
 namespace {

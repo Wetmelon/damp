@@ -43,7 +43,8 @@ constexpr design::MPCCost     kMpc{.Qy = 40.0, .Rdu = 0.01, .Ru = 0.1};
 
 constexpr design::MeasuredDisturbance kPush{.Bd = Matrix{{0.0}, {1.0}}};
 constexpr design::InputDisturbance    kLoad{.walk = 1e-2};
-constexpr design::IntegralAction      kIntegral{.Q = 20.0, .reference_weight = 0.0}; // y_ref is the integrators' alone: x_ref and u_ref are the trajectory itself
+constexpr design::IntegralAction      kIntegral{.Q = 20.0};
+constexpr design::SetpointWeights     kIntegralAlone{.b = 0.0}; // y_ref is the integrators' alone: x_ref and u_ref are the trajectory itself
 constexpr design::InputDelay<2>       kFractional{1.5 * kTs};
 constexpr design::InputDelay<2>       kWhole{2.0 * kTs};
 
@@ -124,12 +125,12 @@ void check_laws() {
 
     // the measured state
     static constexpr auto kLqr = design::state_feedback(kLags, kTs, kCost, Delay);
-    static constexpr auto kLqi = design::state_feedback(kLags, kTs, kCost, kIntegral, Delay);
+    static constexpr auto kLqi = design::state_feedback(kLags, kTs, kCost, kIntegral, kIntegralAlone, Delay);
     check_stores<kLqr, T>(kModel, ff, [](auto& law, const auto& x_ref, const auto& u_ref, const auto& x, size_t) { return law.step(x_ref, u_ref, x); });
     check_stores<kLqi, T>(kModel, ff, [&](auto& law, const auto& x_ref, const auto& u_ref, const auto& x, size_t) { return law.step(y_of(x_ref), x_ref, u_ref, x); });
     // through a filter
     static constexpr auto kLqg = design::state_feedback(kLags, kTs, kCost, kNoise, Delay);
-    static constexpr auto kLqgi = design::state_feedback(kLags, kTs, kCost, kNoise, kIntegral, Delay);
+    static constexpr auto kLqgi = design::state_feedback(kLags, kTs, kCost, kNoise, kIntegral, kIntegralAlone, Delay);
     check_stores<kLqg, T>(kModel, ff, [&](auto& law, const auto& x_ref, const auto& u_ref, const auto& x, size_t) { return law.step(x_ref, u_ref, y_of(x)); });
     check_stores<kLqgi, T>(kModel, ff, [&](auto& law, const auto& x_ref, const auto& u_ref, const auto& x, size_t) { return law.step(y_of(x_ref), x_ref, u_ref, y_of(x)); });
     // beside y_ref a difference from the target: each delay state's is r there, on a disturbance model's too
@@ -237,7 +238,7 @@ TEST_SUITE("Delayed reference") {
     TEST_CASE_TEMPLATE("a law follows on after a track along the trajectory: an LQI, an LQG with a disturbance model, and an MPC", T, float, double) {
         static constexpr auto kModel = *discretize(kLags, kTs, kFractional);
         static constexpr auto kFf = design::state_feedforward(kLags, kTs, kFractional);
-        static constexpr auto kLqi = design::state_feedback(kLags, kTs, kCost, kIntegral, kFractional);
+        static constexpr auto kLqi = design::state_feedback(kLags, kTs, kCost, kIntegral, kIntegralAlone, kFractional);
         static constexpr auto kLoaded = design::state_feedback(kLags, kTs, kCost, kNoise, kLoad, kFractional);
         static constexpr auto kMpcLoaded = design::mpc<10, 3>(kLags, kTs, kMpc, kNoise, kLoad, kFractional);
         // An operator sends u* for the first 100 ticks.

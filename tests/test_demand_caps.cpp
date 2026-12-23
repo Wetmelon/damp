@@ -50,24 +50,25 @@ constexpr StateSpace kPushed{
     .C = kBalancer.C,
 };
 
-constexpr design::LQRCost        kCost{.Q = Matrix{{4.0, 0.0, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 50.0, 0.0}, {0.0, 0.0, 0.0, 1.0}}, .R = 1.0};
-constexpr design::ActuatorLimits kTorque{.lower = {-6.0}, .upper = {6.0}};
-constexpr design::IntegralAction kIntegral{.Q = 200.0, .reference_weight = 0.0}; // no feedforward: the law is u = −K·[x; ξ]
-constexpr design::IntegralAction kFedIntegral{.Q = 200.0};                       // with feedforward; named: in a template clang deduces nothing from .Q (llvm/llvm-project#114870)
-constexpr double                 kLean = 0.26;                                   // [rad] 15°
-constexpr double                 kShare = 0.14;                                  // [rad] 8°
-constexpr design::DemandLimit    kLeanCap{.state = 2, .outer = {0, 1, 4}, .lower = -kLean, .upper = kLean};
-constexpr design::DemandLimit    kShareCap{.state = 2, .outer = {4}, .lower = -kShare, .upper = kShare};
+constexpr design::LQRCost         kCost{.Q = Matrix{{4.0, 0.0, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 50.0, 0.0}, {0.0, 0.0, 0.0, 1.0}}, .R = 1.0};
+constexpr design::ActuatorLimits  kTorque{.lower = {-6.0}, .upper = {6.0}};
+constexpr design::IntegralAction  kIntegral{.Q = 200.0};
+constexpr design::SetpointWeights kIntegralAlone{.b = 0.0}; // no feedforward: the law is u = −K·[x; ξ]
+constexpr design::IntegralAction  kFedIntegral{.Q = 200.0}; // with feedforward; named: in a template clang deduces nothing from .Q (llvm/llvm-project#114870)
+constexpr double                  kLean = 0.26;             // [rad] 15°
+constexpr double                  kShare = 0.14;            // [rad] 8°
+constexpr design::DemandLimit     kLeanCap{.state = 2, .outer = {0, 1, 4}, .lower = -kLean, .upper = kLean};
+constexpr design::DemandLimit     kShareCap{.state = 2, .outer = {4}, .lower = -kShare, .upper = kShare};
 
-constexpr auto kNested = design::state_feedback(kBalancer, kTs, kCost, kTorque, design::DemandLimits{kShareCap, kLeanCap}, kIntegral);
-constexpr auto kSingle = design::state_feedback(kBalancer, kTs, kCost, kTorque, kLeanCap, kIntegral);
+constexpr auto kNested = design::state_feedback(kBalancer, kTs, kCost, kTorque, design::DemandLimits{kShareCap, kLeanCap}, kIntegral, kIntegralAlone);
+constexpr auto kSingle = design::state_feedback(kBalancer, kTs, kCost, kTorque, kLeanCap, kIntegral, kIntegralAlone);
 static_assert(kNested.success && kSingle.success);
 
-// The workaround of #254: the lean cap, and ξ boxed where its share of the lean is 0.14, read off the
-// first design's gain. The limits do not enter the Riccati equation, so the gain is the same.
+// The workaround of #254: the lean cap, and the integrator's share of u bounded where its share of the
+// lean is 0.14, k_θ times that, read off the first design's gain. The limits do not enter the Riccati equation, so the gain is the same.
 constexpr auto kBoxed = [] {
-    const double xi = damp::abs(kSingle.state_gain()(0, 2)) * kShare / damp::abs(kSingle.integral_gain()(0, 0));
-    return design::state_feedback(kBalancer, kTs, kCost, kTorque, kLeanCap, design::IntegralAction{.Q = 200.0, .limits = {.lower = {-xi}, .upper = {xi}}, .reference_weight = 0.0});
+    const double share = damp::abs(kSingle.state_gain()(0, 2)) * kShare;
+    return design::state_feedback(kBalancer, kTs, kCost, kTorque, kLeanCap, kIntegral, kIntegralAlone, design::IntegralLimits{.lower = -share, .upper = share});
 }();
 static_assert(kBoxed.success);
 
@@ -166,14 +167,14 @@ constexpr design::OperatingPoint kFar{.x = {4096.0, 0.0, 4096.0, 0.0}, .u = {2.0
 constexpr auto                   kFarNested = design::state_feedback(
     kBalancer, kTs, kCost,
     design::DemandLimits{design::DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower = 4095.75, .upper = 4096.25}, design::DemandLimit{.state = 2, .outer = {4}, .lower = 4095.875, .upper = 4096.125}},
-    kIntegral, kFar
+    kIntegral, kIntegralAlone, kFar
 );
 constexpr auto kHandNested = design::state_feedback(
     kBalancer, kTs, kCost,
     design::DemandLimits{design::DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower = -0.25, .upper = 0.25}, design::DemandLimit{.state = 2, .outer = {4}, .lower = -0.125, .upper = 0.125}},
-    kIntegral
+    kIntegral, kIntegralAlone
 );
-constexpr auto kHandFree = design::state_feedback(kBalancer, kTs, kCost, kIntegral);
+constexpr auto kHandFree = design::state_feedback(kBalancer, kTs, kCost, kIntegral, kIntegralAlone);
 static_assert(kFarNested.success && kHandNested.success && kHandFree.success);
 
 /** @brief A value handed over as a sensor's would be: through a volatile, out of the compiler's sight. */
@@ -291,10 +292,10 @@ TEST_SUITE("Nested demand caps") {
     }
 
     TEST_CASE("DemandLimits: one cap is the DemandLimit, caps are held innermost first, and a Law holds them in no storage") {
-        static constexpr auto kOne = design::state_feedback(kBalancer, kTs, kCost, kTorque, design::DemandLimits{kLeanCap}, kIntegral);
+        static constexpr auto kOne = design::state_feedback(kBalancer, kTs, kCost, kTorque, design::DemandLimits{kLeanCap}, kIntegral, kIntegralAlone);
         static_assert(damp::is_same_v<decltype(kOne), decltype(kSingle)>);
         static_assert(sizeof(Law<kNested, float>) == sizeof(Law<kSingle, float>)); // constants of the type
-        static constexpr auto kFlipped = design::state_feedback(kBalancer, kTs, kCost, kTorque, design::DemandLimits{kLeanCap, kShareCap}, kIntegral);
+        static constexpr auto kFlipped = design::state_feedback(kBalancer, kTs, kCost, kTorque, design::DemandLimits{kLeanCap, kShareCap}, kIntegral, kIntegralAlone);
         const auto            limits = detail::Access::limits(Law<kFlipped, float>{}).demand;
         CHECK(limits.lim.lower(0) == static_cast<float>(-kShare)); // the share's cap first, whatever the order given
         CHECK(limits.lim.upper(1) == static_cast<float>(kLean));
@@ -318,7 +319,7 @@ TEST_SUITE("Nested demand caps") {
     }
 
     TEST_CASE("DemandLimits refuses caps that overlap in part, caps on two states, and a cap a DemandLimit would refuse") {
-        const auto status = [](const auto& caps) { return design::state_feedback(kBalancer, kTs, kCost, caps, kIntegral).status; };
+        const auto status = [](const auto& caps) { return design::state_feedback(kBalancer, kTs, kCost, caps, kIntegral, kIntegralAlone).status; };
         CHECK(status(design::DemandLimits{design::DemandLimit{.state = 2, .outer = {0, 1}}, design::DemandLimit{.state = 2, .outer = {1, 4}}}) == design::DesignStatus::invalid_parameter);
         CHECK(status(design::DemandLimits{design::DemandLimit{.state = 2, .outer = {0, 4}}, design::DemandLimit{.state = 1, .outer = {0}}}) == design::DesignStatus::invalid_parameter);
         CHECK(status(design::DemandLimits{kLeanCap, design::DemandLimit{.state = 2, .outer = {4, 4}}}) == design::DesignStatus::invalid_parameter);

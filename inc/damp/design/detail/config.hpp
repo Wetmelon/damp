@@ -49,28 +49,6 @@ template<typename TQ, typename TE>
     }
 }
 
-/** @brief The scalar of a weight's value; double left out. */
-template<typename V>
-struct scalar_of {
-    using type = V; ///< A scalar is its own
-};
-
-/** @brief Left out. */
-template<>
-struct scalar_of<Unset> {
-    using type = double; ///< The default scalar
-};
-
-/** @brief A Matrix: its element. */
-template<size_t R, size_t C, typename T>
-struct scalar_of<Matrix<R, C, T>> {
-    using type = T; ///< The element type
-};
-
-/** @brief The scalar of a weight's value. */
-template<typename V>
-using scalar_of_t = scalar_of<V>::type;
-
 /** @brief A weight's value that is an N × N matrix: a square Matrix of that size, or a floating-point scalar for N = 1. */
 template<typename V, size_t N>
 concept SquareWeight = MatrixLikeOf<V, N, N> || (N == 1 && damp::is_floating_point_v<V>);

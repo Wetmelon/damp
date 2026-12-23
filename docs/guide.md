@@ -148,7 +148,7 @@ When readings arrive at no fixed interval, the right gain depends on the time si
 Both can hold an output at `y_ref`. They differ in what a load or a model error does to it.
 
 - **TrackedOutputs + LQR / LQG / MPC** uses the model's steady-state maps $`x^* = N_x y_{\mathrm{ref}}`$ and $`u^* = N_u y_{\mathrm{ref}}`$, the design's target (`res.target`). It is offset-free only if the model is right and there is no unmodeled load. An MPC weights every output, and pulls the ones that `y_ref` does not name toward $`C x^*`$.
-- **LQI / LQGI** adds an integrator on $`y_{\mathrm{ref}} - C_i y`$ beside the same feedforward. `.reference_weight` scales the feedforward: 1 by default, 0 for the integrators alone (MATLAB®'s `lqi`), or a value between for a softer step. The output settles at `y_ref` at any weight. The integrator takes out a constant disturbance and a constant model error. Use this when the plant will not match the design model.
+- **LQI / LQGI** adds an integrator on $`y_{\mathrm{ref}} - C_i y`$ beside the same feedforward. A `SetpointWeights{.b}` scales the feedforward: 1 by default, 0 for the integrators alone (MATLAB®'s `lqi`), or a value between for a softer step. The output settles at `y_ref` at any weight. The integrator takes out a constant disturbance and a constant model error. Use this when the plant will not match the design model.
 - **LQG / MPC with a disturbance model** estimates a disturbance, and moves the steady-state target with the estimate to hold `y_ref`. It does the same job as LQI when a disturbance model fits the plant. Use the MPC when the actuator or output limits are active.
 - **Some of each:** `TrackedOutputs{{0, 1}}` names the outputs that `y_ref` holds, at most one per input. An `IntegralAction` or a disturbance model beside it acts on all of them, or on the ones in its own `.outputs`:
 
@@ -180,15 +180,15 @@ Every law in these tables takes an `ActuatorLimits` and an `ActuatorRateLimits`,
 | `LQR` | State `x` | None (a regulator), or on the outputs of a `TrackedOutputs` | `DemandLimit` | Nothing to hold but an `InputDelay`'s delay states, which take the clamped command |
 | `LQG` | Output `y`, through a filter | None (a regulator), or on the outputs of a `TrackedOutputs` | `DemandLimit` | The filter and the delay states run on the clamped command |
 | `LQG` with a disturbance model | Output `y`, through a filter on `[x; d]` | On the controlled outputs | `DemandLimit`, `DisturbanceLimits` | As the `LQG` |
-| `LQI` | State `x` | On the integrated outputs, or on the `TrackedOutputs` beside them | `IntegralLimits`, `DemandLimit` | The integrators `ξ` take only the part of their step that leaves the command on the clamp (conditional integration), or unwind over the `IntegralAction`'s `.tracking_time` |
+| `LQI` | State `x` | On the integrated outputs, or on the `TrackedOutputs` beside them | `IntegralLimits`, `DemandLimit` | The integrators `ξ` take only the part of their step that leaves the command on the clamp (conditional integration), or unwind over an `AntiWindup`'s `.tracking_time` |
 | `LQGI` | Output `y`, through a filter, on `[x; d]` with a disturbance model | As the `LQI` | `IntegralLimits`, `DemandLimit`, and `DisturbanceLimits` with a disturbance model | As the `LQI`, and the filter runs on the clamped command |
 | `MPC` | State `x`, or output `y` through a filter | None (a regulator), or on the outputs of a `TrackedOutputs`, held or previewed | `OutputLimits`, `StateLimits`, `CoupledLimits` | The limits are constraints of its QP, so it plans inside them. A filter runs on the applied input |
 | `MPC` with a disturbance model | Output `y`, through a filter on `[x; d]` | On the outputs that a `TrackedOutputs` or the disturbance model lists (every output where neither lists any), held or previewed | The `MPC`'s, and `DisturbanceLimits` | As the `MPC` |
 
 - Each law sets a limit as the option of its name in the table, and a law without integrators or without a disturbance model has no such limit ([Limits and anti-windup](#limits-and-anti-windup)).
-- `IntegralLimits` on an LQ law bounds the integrators `ξ` themselves, one entry per integrator, in the error's units times seconds, as `IntegralAction{.limits}` does in the design call.
+- `IntegralLimits` on an LQ law bounds the integrators' share of the command, $`-K_\xi \xi`$, one entry per input, as it bounds a PID's I term. With fewer integrators than inputs a share can stay past its range.
 - `law.set_limits(design::DemandLimit<1>{})` turns the demand limit off.
-- With several inputs, `IntegralAction::paired_inputs` pairs each integrator with one input, so a clamp holds its own integrator alone and a free channel settles with no error.
+- With several inputs, `IntegralAction::paired_inputs` pairs each integrator with one input, so a clamp, or a share at its limit, holds its own integrator alone and a free channel settles with no error.
 - On an `MPC`, the QP weights every output of the plant. An `OutputLimits` and a `StateLimits` bound only the outputs and the states that they list, soft by default. A `CoupledLimits` bounds combinations, one for each of its rows. `last_qp_status()` says how the last QP ended.
 - An MPC's terminal ingredient (the DARE cost by default, an `InvariantSet`, or a `TerminalCost`) is part of the design. With an `InvariantSet`, `set_limits()` refuses a change of its `ActuatorLimits`, `ActuatorRateLimits`, or `OutputLimits`, because the set was built for those limits.
 
@@ -252,7 +252,7 @@ Every law follows the same contract:
 
 - **The actuator limit** is a `Bounds` (`{.lower = -12.0, .upper = 12.0}`), unbounded by default. Every law that has one takes it among its design's options, as `design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}}`. A limit that is not a box (an end not finite, or lower above upper) is refused.
 - **The tick returns a command inside its limits**, and the law's memory holds against that clamp with nothing else to set.
-  - An integral does not run on behind the clamp.
+  - An integral does not run on behind the clamp. By default it takes only the part of its step that leaves the command at the clamp. With a `design::AntiWindup{.tracking_time}`, on a PID, a PR, and an LQ law with integrators, it unwinds by back-calculation instead.
   - An observer or an internal model takes the clamped command as the input applied.
 - **A clamp after the law** is reported with `back_calculate(u_sat, u_ff = {})`. `u_sat` is what the plant received, and `u_ff` is what was added to the law's command before the clamp. The law's memory holds against that clamp the same way. With a filter between the law and the clamp, `design::series` does the reporting, with other controllers added to the command, `design::augment` does, and with a feedforward of the reference, `design::feedforward` does. Where the clamp is in another unit, behind an actuator's dead zone or curve, `design::actuator_map` does.
 - **The move limit** is a `design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}}`, a rate in `u`'s units per second.
@@ -277,9 +277,7 @@ A limit is in the units of what it bounds. A getter returns it:
 | --- | --- | --- |
 | `actuator_limits()` | `ActuatorLimits` | The command `u` |
 | `actuator_rate_limits()` | `ActuatorRateLimits` | The rate of `u`, per second |
-| `integral_limits()` on a PID | `AntiWindup{.limits}`, and `IntegralLimits` in `set_limits()` | The I term, in `u`'s units |
-| `integral_limits()` on an LQI or an LQGI | `IntegralAction{.limits}`, and `IntegralLimits` in `set_limits()` | `ξ ≈ ∫e·dt`, per integrator |
-| `integral_limits()` on a PR | `AntiWindup{.limits}`, and `IntegralLimits` in `set_limits()` | The sum of a PR's resonant terms, in `u`'s units |
+| `integral_limits()` | `IntegralLimits` | The integral's own share of `u`, per input: a PID's I term, the sum of a PR's resonant terms, or $`-K_\xi \xi`$ on an LQI or an LQGI. About an operating point it is without `u_op` |
 | `demand_limit()` | `DemandLimit`, `DemandLimits` | What an LQ gain's outer terms ask of one state |
 | `disturbance_limits()` | `DisturbanceLimits` | The estimate `d̂`, in `d`'s units |
 | `output_limits()`, `state_limits()` | `OutputLimits`, `StateLimits` | The outputs and the states listed |
@@ -298,7 +296,7 @@ A `DemandLimit` among an LQ design's options is not one of these:
 
 - It bounds what the gain's outer terms ask of a state, with the gain read as a cascade. An example is the lean that a balancing robot's position and integral terms ask for.
 - `DemandLimits` nests several caps on that state, the integral's share of the lean inside the whole for example.
-- The integrators hold against it as against the `ActuatorLimits`, or unwind with a `tracking_time`.
+- The integrators hold against it as against the `ActuatorLimits`, or unwind with an `AntiWindup`.
 - It is a heuristic on the gain: nothing certifies the loop while this clamp is active.
 - [demand_lim.md](demand_lim.md) derives it, with its limits and the published work nearest to it.
 
@@ -368,7 +366,7 @@ Whether the first `step()` after it returns `u` depends on the law. One with an 
 | --- | --- | --- |
 | `PIDController`, `PIController` | The integral, preloaded at this `r` and `y`, the setpoint weight `b` included, then clamped into the integral limits | `u` |
 | `STSMCController` | The integral state `v`, preloaded by `track(u, r, y)` or `track_sliding(u, s)` | `u` |
-| `LQI`, `LQGI` | `ξ`, preloaded through `(∂u/∂ξ)⁺`, the back-calculation map, then clamped into `IntegralAction::limits` | `u` with as many integrators as inputs, and the least-squares nearest with fewer |
+| `LQI`, `LQGI` | `ξ`, preloaded through `(∂u/∂ξ)⁺`, the back-calculation map, then their share held in the `IntegralLimits` | `u` with as many integrators as inputs, and the least-squares nearest with fewer |
 | `LeadLagController` | The last section's memory, preloaded by `track(u, r, y)` or `track(u, e)`. The sections before it run on the error | `u`. A last section with its pole at `z = 0` (`p = 2/Ts`) has no memory to preload, and returns its own output, or `u` with a `Handover` |
 | `PRController` | The resonators run on the error, then the first one's output is shifted to give `u` | Continues a `u` at the resonance. A resonator holds no constant: a constant `u` comes back short by `κ·u`, with `κ ≈ (ω₀·Ts)²`, or exactly with a `Handover` |
 | `SmithPredictor` | Both models run on `u`, and the primary law tracks `u` at the prediction | As its primary law |

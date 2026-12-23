@@ -36,7 +36,7 @@ namespace detail {
  *        which is the predictor's own positional argument. The Require and the MeasurementFilter are the
  *        predictor's; it forwards the others to design::pid and its check.
  */
-using smith_predictor_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::MeasurementFilter, kind::OperatingPoint, kind::Require>;
+using smith_predictor_options = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::IntegralLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::MeasurementFilter, kind::OperatingPoint, kind::Require>;
 
 /** @brief Whether @p P is a PID in gains you have (Parallel, Standard), which design::pid takes in place of a model and a rule. */
 template<typename P>

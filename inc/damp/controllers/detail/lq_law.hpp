@@ -225,7 +225,7 @@ struct LqMatrices {
         }
     }(); ///< The demand limit's box as the tick clamps into it: its ends, absolute, less the operating point's x on its state about one
     static constexpr auto kActuatorBox = design.limits.actuator;            ///< The box on u (unbounded without an ActuatorLimits)
-    static constexpr auto kIntegralBox = design.limits.integral;            ///< The box on the integrators (unbounded without an IntegralAction's limits)
+    static constexpr auto kIntegralBox = design.limits.integral;            ///< The range of the integrators' share of u (unbounded without an IntegralLimits)
     static constexpr auto kDisturbanceBox = design.limits.disturbance;      ///< The box on d̂ (unbounded without a DisturbanceLimits)
     static constexpr bool kActuatorLimited = bounds_anything(kActuatorBox); ///< The design bounds u: an ActuatorLimits that bounds something
     static constexpr bool kIntegralLimited = [] {
@@ -234,7 +234,7 @@ struct LqMatrices {
         } else {
             return false;
         }
-    }(); ///< The design bounds its integrators: an IntegralAction with limits that bound something
+    }(); ///< The design bounds its integrators' share of u: an IntegralLimits that bounds something
     static constexpr bool kDisturbanceLimited = bounds_anything(kDisturbanceBox); ///< The design bounds d̂: a DisturbanceLimits that bounds something
 
     // the scalars
@@ -251,7 +251,7 @@ struct LqMatrices {
         } else {
             return T{0};
         }
-    }(); ///< [s] The integrators' tracking time, IntegralAction::tracking_time (0 without integrators)
+    }(); ///< [s] The integrators' tracking time, AntiWindup::tracking_time (0 without integrators)
     static constexpr T    kTrackingShare = tracking_share(kIntegratorStep, kTrackingTime); ///< The share of a clamp's excess back-calculation takes back per tick, min(Ts/T_t, 1) (0: conditional integration)
     static constexpr T    kPeriod = design.Ts;                                             ///< [s] The law's period
     static constexpr auto kRate = MoveLimit(design.limits.actuator_rate, kPeriod);         ///< The move limit: its rate box per second and its box on one tick's move at T_s (empty without an ActuatorRateLimits)
@@ -322,7 +322,7 @@ struct LqMatrices {
  * K, the integrated outputs and their feedthrough, and the target's maps hold no entry that is
  * exactly 0 in the design, so a term the design does not have (a delay state's column, a decoupled
  * axis) is no code and no storage under any floating-point flags. A limit it leaves out (an
- * ActuatorLimits, an IntegralAction's limits, a DisturbanceLimits, a DemandLimit) is none either.
+ * ActuatorLimits, an IntegralLimits, a DisturbanceLimits, a DemandLimit) is none either.
  *
  * As constants nothing of it takes RAM, and an entry of exactly 1 needs no multiply. As members,
  * set_gains replaces the values within the structure and set_limits moves the limits the design
@@ -341,7 +341,7 @@ struct LqStore : LqMatrices<Res, T> {
     static constexpr Checked checked = Checked::where_declared;                   ///< The design was checked where the Law is declared: valid() is true
     static constexpr bool    feedforward = Matrices::kFeedforward;                ///< The target takes y_ref
     static constexpr bool    actuator_limited = Matrices::kActuatorLimited;       ///< The box on u is held
-    static constexpr bool    integral_limited = Matrices::kIntegralLimited;       ///< The box on the integrators is held
+    static constexpr bool    integral_limited = Matrices::kIntegralLimited;       ///< The range of the integrators' share of u is held
     static constexpr bool    disturbance_limited = Matrices::kDisturbanceLimited; ///< The box on d̂ is held
 
     // the gain and the integrators
@@ -414,7 +414,7 @@ struct LqStore : LqMatrices<Res, T> {
     template<size_t N, typename U>
     using ActuatorBox = damp::conditional_t<constant, TypeConstant<Matrices::kActuatorBox>, HeldValue<Bounds<N, U>>>; ///< The box on u: a constant, or a member set_limits moves
     template<size_t N, typename U>
-    using IntegralBox = damp::conditional_t<constant, TypeConstant<Matrices::kIntegralBox>, HeldValue<Bounds<N, U>>>; ///< The box on the integrators
+    using IntegralBox = damp::conditional_t<constant, TypeConstant<Matrices::kIntegralBox>, HeldValue<Bounds<N, U>>>; ///< The range of the integrators' share of u
     template<size_t N, typename U>
     using DisturbanceBox = damp::conditional_t<constant, TypeConstant<Matrices::kDisturbanceBox>, HeldValue<Bounds<N, U>>>; ///< The box on d̂
     template<size_t N, typename U>

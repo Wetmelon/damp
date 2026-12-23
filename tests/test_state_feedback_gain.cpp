@@ -201,9 +201,10 @@ TEST_SUITE("State feedback given: Gain{.K}") {
     }
 
     TEST_CASE("with an IntegralAction K covers the integrators, its last columns, and the anti-windup map is formed from it") {
-        const design::IntegralAction integral{.Q = 80.0, .tracking_time = 0.05};
-        const auto                   lq = design::state_feedback(kCart, kTs, kWeights, integral, kLimits);
-        const auto                   given = design::state_feedback(kCart, kTs, design::Gain{.K = lq.K}, integral, kLimits);
+        const design::IntegralAction integral{.Q = 80.0};
+        const design::AntiWindup     unwind{.tracking_time = 0.05};
+        const auto                   lq = design::state_feedback(kCart, kTs, kWeights, integral, unwind, kLimits);
+        const auto                   given = design::state_feedback(kCart, kTs, design::Gain{.K = lq.K}, integral, unwind, kLimits);
         REQUIRE(lq.success);
         REQUIRE(given.success);
         static_assert(same_type<decltype(given), decltype(lq)>);

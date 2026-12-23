@@ -720,9 +720,10 @@ TEST_SUITE("MeasuredDisturbance") {
         //! An LQI's pack: its target holds the outputs it integrates at r, under a measured d too, here x₂ of the two, so its
         //! IntegralAction moves the target as a TrackedOutputs would and is read, not ignored. Without it the plant's two
         //! outputs are more than its one input: steady_state_target(kLagsC, kTs, load, late) does not compile.
-        const design::IntegralAction action{.Q = 10.0, .tracking_time = 0.1, .outputs = {1}};
-        const auto                   lqi_tg = design::detail::steady_state_target(kLagsC, kTs, action, load, late, u_lim, du_lim, demand);
-        const auto                   lqi = design::state_feedback(kLagsC, kTs, kWeights, action, load, late, u_lim, du_lim, demand);
+        const design::IntegralAction action{.Q = 10.0, .outputs = {1}};
+        const design::AntiWindup     unwind{.tracking_time = 0.1};
+        const auto                   lqi_tg = design::detail::steady_state_target(kLagsC, kTs, action, unwind, load, late, u_lim, du_lim, demand);
+        const auto                   lqi = design::state_feedback(kLagsC, kTs, kWeights, action, unwind, load, late, u_lim, du_lim, demand);
         REQUIRE(lqi_tg.success);
         REQUIRE(lqi.success);
         static_assert(std::is_same_v<decltype(lqi_tg), const decltype(lqi.target)>);

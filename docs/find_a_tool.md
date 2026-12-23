@@ -54,7 +54,7 @@ One table per topic, in the order of the site's sidebar. The page of each design
 | Add a feedforward of the setpoint to a PID or an LQ law, a static gain or a filter (feedforward plus feedback, a faster step), behind one clamp | `design::feedforward(law, 1.0 / kPlantGain, ActuatorLimits{…})` → `Law<kDrive, float>` | [`test_sum.cpp`](../tests/test_sum.cpp) |
 | Invert a valve's or another actuator's dead zone and gain curve after a law (deadband compensation, linearize an actuator, a flow-to-current table), with the limits and the anti-windup in the actuator's unit | `design::actuator_map(law, ActuatorCurve{…}, DeadZone{…}, ActuatorLimits{…})` → `Law<kValve, float>` | [`test_actuator_map.cpp`](../tests/test_actuator_map.cpp) |
 | Weight the setpoint in a PID: two degrees of freedom (2DOF), setpoint weighting, no derivative kick | `design::SetpointWeights` on `design::pid` | [`test_pid_design.cpp`](../tests/test_pid_design.cpp) |
-| Keep a PID's integral from winding up behind a clamp (integral windup, anti-windup, back calculation) | `design::ActuatorLimits` alone, or with `design::AntiWindup` to unwind by back-calculation | [`test_topic_classical_siso.cpp`](../tests/test_topic_classical_siso.cpp) |
+| Keep an integral from winding up behind a clamp, on a PID, a PR, or an LQI (integral windup, anti-windup, back calculation) | `design::ActuatorLimits` alone, or with `design::AntiWindup` to unwind by back-calculation. `design::IntegralLimits` bounds the integral's share of the command (integrator limits) | [`test_topic_classical_siso.cpp`](../tests/test_topic_classical_siso.cpp) |
 | Account for a filter on the reading in a loop's tuning (a low-pass ahead of the loop, its phase lag, an anti-alias RC) | `design::MeasurementFilter` on `design::pid`, `lead`, `lag`, `lead_lag`, or `smith_predictor` | [`test_measurement_filter.cpp`](../tests/test_measurement_filter.cpp) |
 | Shape a loop with a lead or a lag compensator, crossing at a frequency (loop shaping) | `design::lead`, `design::lag`, or `design::lead_lag` → `LeadLagController` | [`test_lead_lag.cpp`](../tests/test_lead_lag.cpp) |
 | Track a sine reference or reject a grid harmonic (grid current, stationary frame, proportional-resonant) | `design::pr` → `PRController`, with `design::Harmonics{1, 5, 7}` for more than one | [`test_pr.cpp`](../tests/test_pr.cpp) |
@@ -364,7 +364,7 @@ Keep the plant as a `StateSpace` (or `matlab::ss` / `tf`), and discretize it wit
 
 - For integral action, add `design::IntegralAction{.Q}`, with its own weight on the integrators. The design builds the augmented plant.
 - For actuator saturation, add `design::ActuatorLimits{.lower, .upper}`, and for a slew limit `design::ActuatorRateLimits{.lower, .upper}`.
-- The law clamps to these limits and holds its integrators against them. With a `.tracking_time` in the `IntegralAction`, the integrators unwind by back-calculation instead.
+- The law clamps to these limits and holds its integrators against them. With an `AntiWindup{.tracking_time}` among the options, the integrators unwind by back-calculation instead, as a PID's integral does.
 - If a stage after the law clamps the command, report it with `back_calculate()`.
 - The same options bound an MPC's `u` and `Δu` over its horizon, beside its `OutputLimits` and `StateLimits`.
 

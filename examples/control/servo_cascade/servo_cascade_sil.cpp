@@ -130,7 +130,7 @@ int main() {
     // The two differ by the RK4 step's error alone, about 1e-8 rad.
     check(small.peak_ref < i_max && small.peak_v < v_max, "the small step clamps neither loop");
     check(gap < 1e-6, "the cascade on the motor follows the closed-loop model to 1e-6 rad");
-    // The integrator alone takes the angle to y_ref (reference_weight 0): no overshoot, 2 % in
+    // The integrator alone takes the angle to y_ref (setpoint weight 0): no overshoot, 2 % in
     // about 90 ms.
     check(small.overshoot < 1.0, "the small step overshoots under 1 %");
     check(small.settling < 0.15, "and settles within 2 % in under 0.15 s");

@@ -39,7 +39,7 @@ The PI reads output 0, the current. The outer law reads output 1, the angle. The
 design::state_feedback(current_loop,
                        design::BrysonWeights{.y_max = {0.1}, .u_max = {i_max}},
                        design::KalmanNoise{.Q = diag(0.0, 1e-2, 0.0, 0.0, 0.0), .R = kEncoderStep * kEncoderStep / 12.0},
-                       design::IntegralAction{.integral_max = 0.002, .reference_weight = 0.0},
+                       design::IntegralAction{.integral_max = 0.002}, design::SetpointWeights{.b = 0.0},
                        design::ActuatorLimits{.lower = {-i_max}, .upper = {i_max}})
 ```
 
@@ -47,7 +47,7 @@ The model is already discrete at 1 ms, so the call takes no `Ts`.
 
 - **Cost.** Bryson's rule on the output and the input: 0.1 rad of angle error costs as much as $`i_{max}`$ of current.
 - **Filter.** The law reads only the encoder, so a Kalman filter estimates the model's five states. The process noise is on the speed alone, the load torque's. The reading's variance is the encoder's quantization, $`q^2/12`$ for a 12-bit count $`q = 2\pi/4096`$.
-- **Integrator.** It holds the angle under a constant load. With `reference_weight = 0` the integrator alone takes the angle to $`y_{\mathrm{ref}}`$, as MATLAB®'s `lqi` does, so a step does not overshoot.
+- **Integrator.** It holds the angle under a constant load. With a `SetpointWeights` of `b = 0` the integrator alone takes the angle to $`y_{\mathrm{ref}}`$, as MATLAB®'s `lqi` does, so a step does not overshoot.
 - **Limit.** The current reference is clamped to $`\pm i_{max}`$, and the integrator holds against the clamp.
 
 ## What the SIL shows

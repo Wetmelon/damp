@@ -769,7 +769,7 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
      * @brief Install @p g on @p live, all or none: K through its set_gains(K), which re-forms the
      *        integrators' maps, the target's maps, and the filter's model and gain, its estimate
      *        kept; then ξ moved through the new (∂u/∂ξ)⁺ so that K_ξ·ξ is what it was, exactly with
-     *        at least as many integrators as inputs, and clamped into the integrators' box
+     *        at least as many integrators as inputs, and held in the range of its IntegralLimits
      *
      * With ∂u/∂ξ = −K_ξ and unwind = (∂u/∂ξ)⁺ of the new gain, ξ' = ξ + unwind·(K_ξ' − K_ξ)·ξ gives
      * −K_ξ'·ξ' = −K_ξ·ξ wherever −K_ξ' has full row rank.
@@ -812,7 +812,8 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
         if constexpr (NI > 0) {
             const ColVec<NI, T> xi = live.integral.xi;
             const ColVec<NU, T> moved((mat::block<NU, NI>(g.K, 0, NXL) - mat::block<NU, NI>(before, 0, NXL)) * xi); // (K_ξ' − K_ξ)·ξ
-            live.integral.xi = Access::limits(live).integral.saturate(ColVec<NI, T>(xi + (live.integral.unwind * moved)));
+            live.integral.xi = ColVec<NI, T>(xi + (live.integral.unwind * moved));
+            live.integral.hold_share(live.K, Access::limits(live).integral);
         }
         if constexpr (Design::kPoint) {
             static_cast<void>(live.set_operating_point(g.point)); // finite: checked above. The target's offset is formed again from the new maps about the new point

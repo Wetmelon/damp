@@ -164,7 +164,7 @@ What the gain does not depend on is an option, not part of the cost.
 - An MPC's QP budget is a `QPIterations`.
 - An MPC's input target is the runtime's, `set_input_target`; otherwise Ru is measured from the target's input.
 - An option carries its own numbers, so the cost is the same with or without it:
-  - `IntegralAction{.Q, .limits, .tracking_time, .reference_weight, .outputs, .paired_inputs}` carries the integrators' cost and limits, the share of y_ref they leave to the feedforward, and the input each one holds against.
+  - `IntegralAction{.Q, .outputs, .paired_inputs}` carries the integrators' cost, the outputs they integrate, and the input each one holds against. How much of `u` they may supply is an `IntegralLimits`, how they unwind an `AntiWindup`, and the share of y_ref they leave to the feedforward a `SetpointWeights`, each the option a PID takes for the same thing.
   - `KalmanNoise{.Q, .R}` carries the noise, Kalman's letters for the covariances: `.Q` the process noise's, a density on a continuous plant (the design integrates it over the period), and `.R` each sample's readings', a variance with no Ts scaling (`damp::reading_variance` from a noise density). The two are different kinds of number on a continuous plant: [Noise](#noise) gives the reasons. Both are required: no value stands for one left out.
   - A disturbance model carries d's random walk, `.walk`, which a Kalman filter reads, so the same noise passes to a design with a disturbance model or without one.
   - `InputDelay<N>{θ}` and `OutputDelay<M>{θ}` carry the delays.
@@ -180,7 +180,7 @@ What the gain does not depend on is an option, not part of the cost.
   - The counts are checked at compile time. The indices are values, so one that is not tracked or that both list is `DesignStatus::bad_index_lists`.
 - Without a `TrackedOutputs`, the tracked outputs are the ones the `IntegralAction` or the disturbance model lists, every output where it lists none. With both, every output is tracked, in y's order.
 - The target is feedforward: u = u* − K·(x − x*). Integrators and a disturbance model add to it and take out what the model misses.
-- An `IntegralAction`'s `reference_weight` scales the feedforward, 1 by default. It is folded into the target's map at design time. At 0 the integrators hold y_ref alone (MATLAB®'s `lqi`), and a `constexpr` design's `Law` holds nothing for it. Where only some of the tracked outputs are integrated, what it leaves out is the share those integrators can supply, so every output still settles at y_ref. It is a field of the `IntegralAction` because only integrators take out the offset a weight other than 1 leaves.
+- A `SetpointWeights{.b}` beside an `IntegralAction` scales the feedforward, 1 by default. It is folded into the target's map at design time. At 0 the integrators hold y_ref alone (MATLAB®'s `lqi`), and a `constexpr` design's `Law` holds nothing for it. Where only some of the tracked outputs are integrated, what it leaves out is the share those integrators can supply, so every output still settles at y_ref. It is a PID's `b`: on a plant that is an integrator the two laws are the same at any weight, and on another the LQ law also adds `b` times the input that holds y_ref. Without an `IntegralAction` it does not compile, because only integrators take out the offset a weight other than 1 leaves, and a `.c` other than 1 is refused, because an LQ law has no derivative of y_ref.
 - A target holds at most one output per input.
 - With none of these, the law is a regulator and takes no y_ref, and an MPC runs as an LQR.
 - An MPC's QP weighs every plant output: the held ones toward y_ref, the others toward the target's values.
@@ -212,8 +212,8 @@ What the gain does not depend on is an option, not part of the cost.
 - The rule sits in the spec's slot: `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`, or `Poles`.
 - A rule on a model it cannot use is refused at compile time.
 - Gains you have, `Parallel` or `Standard`, take the place of both the model and the rule.
-- Its options are `ActuatorLimits` (one input), `DerivativeFilter{.Tf}`, `SetpointWeights{.b, .c}`, and `AntiWindup{.tracking_time, .limits}`.
-- `AntiWindup`'s `.limits` is the integral term's clamp, in u's units.
+- Its options are `ActuatorLimits` (one input), `DerivativeFilter{.Tf}`, `SetpointWeights{.b, .c}`, `IntegralLimits`, and `AntiWindup{.tracking_time}`.
+- `IntegralLimits` is the clamp on the integral's own share of u, one meaning on every law with an integral: a PID's I term, a PR's resonant sum, and −K_ξ·ξ on an LQ law, without u_op about an operating point. An LQ law holds it on ξ through the map its anti-windup has, (∂u/∂ξ)⁺, so a new gain needs nothing formed again.
 
 ### How an option is spelled
 
@@ -226,7 +226,7 @@ What the gain does not depend on is an option, not part of the cost.
 - A limit option's ends are flat, `.lower` and `.upper`, each unbounded when left out, as a `Bounds`' are.
   - One entry is a bare number, `-0.5`, and several are a flat list, `{-0.5, -1.0}`.
   - A `DemandLimit`'s ends are scalars.
-- A box inside an option that is not a limit is `.limits` (`IntegralAction`, `AntiWindup`).
+- A box inside an option that is not a limit is `.limits`.
 - A list of indices is a C array: `DemandLimit::outer`, `TrackedOutputs::outputs`, `OutputLimits::outputs`, `StateLimits::states`, `IntegralAction::outputs`, and the disturbance models' `outputs`.
   - Its length is deduced from bare braces, which no class member's is.
   - The type with none listed (NZ = 0) is a specialization without the array.

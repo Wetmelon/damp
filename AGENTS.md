@@ -129,8 +129,8 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | **Limits** | | |
 | The command's range | `ActuatorLimits{.lower, .upper}`, in the design call and in `set_limits` (#701) | `PIDLimits`, `PRLimits`, `ESCLimits`, `SMCLimits`, `STSMCLimits`, `LeadLagLimits`, `SwitchedLimits`, `CommandLimits` (#613), `StateFeedbackLimits`, `MPCLimits`, and `RelayLimits` (#701) |
 | The command's rate | `ActuatorRateLimits{.lower, .upper}`, in u's units per second | the same structs |
-| The integrators' range | `IntegralLimits{.lower, .upper}`, in the command's units (#701) | `AntiWindup::limits`, `IntegralAction::limits` |
-| Anti-windup's tracking time | `AntiWindup{.tracking_time}`, on PID, PR, and LQ (#701) | `IntegralAction::tracking_time` |
+| The integrators' range | `IntegralLimits{.lower, .upper}`: the integral's own share of the command, in its units, a range per input, without u_op | `AntiWindup::limits`, `IntegralAction::limits` |
+| Anti-windup's tracking time | `AntiWindup{.tracking_time}`, on PID, PR, and LQ | `IntegralAction::tracking_time` |
 | The disturbance estimate's range | `DisturbanceLimits` | `ObserverLimits`, `DOBLimits` (#701) |
 | An output's range | `OutputLimits` | `MPCLimits` (#701) |
 | A state's range | `StateLimits`: an LQ law clamps the state's reference (`.outer`), an MPC and an MHE hold it in the plan or the window (`.softness`) (#701) | `DemandLimit`, `DemandLimits`, `MPCLimits`, `MHELimits` (#701) |
@@ -150,7 +150,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | The fade after `track` | `Handover` | |
 | Margins a design must have | `Require` | |
 | Weights from tolerances | `BrysonWeights`, on `mpc` too: `.x_max` or `.y_max`, `.u_max`, and on `mpc` `.du_max`; one left out weighs nothing (#702) | `MPCBrysonWeights` |
-| Weights on the setpoint | `SetpointWeights` (whether `IntegralAction::reference_weight` is the same, #701) | |
+| Weights on the setpoint | `SetpointWeights`: a PID's `.b` and `.c`, and on an LQ law with integrators `.b`, the share of y_ref's feedforward | `IntegralAction::reference_weight` |
 | An outlier gate | `InnovationGate`, the update's argument after the reading and its R | |
 | How readily a limit gives | `softness`, per end, on `OutputLimits`, `StateLimits`, and `CoupledLimits` | `softness` as a width (`DeadZone`'s is `step_width`) |
 | **Run time** | | |

@@ -21,7 +21,7 @@ Numbers in [`lqi_controller.hpp`](lqi_controller.hpp): $`m = 1\,\mathrm{kg}`$, $
 
 ```cpp
 design::state_feedback(plant, Ts, design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1},
-                       design::IntegralAction{.Q = 80.0, .reference_weight = 0.0},
+                       design::IntegralAction{.Q = 80.0}, design::SetpointWeights{.b = 0.0},
                        design::ActuatorLimits{.lower = {-u_max}, .upper = {u_max}})
 ```
 
@@ -33,7 +33,7 @@ With `ActuatorLimits` the law clamps its command, and its integrator sees the cl
 
 Clamped outside the law, the integrator never hears of the clamp. It charges on the force the law asked for, about $`\int (y_{\mathrm{ref}} - y)\,dt`$ over the whole rise, and only an error of the other sign past $`y_{\mathrm{ref}}`$ discharges it: windup. A clamp that has to sit after the law (a driver's own limit) is reported with `law.back_calculate(u_sat)` before the next tick, to the same effect.
 
-An `IntegralAction` alone also feeds $`y_{\mathrm{ref}}`$ forward through the model's steady state, which answers a step faster. Here that step asks for more force than the actuator has: the feedforward keeps the command on the limit longer, and the step overshoots by 6.5 %. `.reference_weight = 0` leaves the reference to the integrator, as MATLAB®'s `lqi` does.
+An `IntegralAction` alone also feeds $`y_{\mathrm{ref}}`$ forward through the model's steady state, which answers a step faster. Here that step asks for more force than the actuator has: the feedforward keeps the command on the limit longer, and the step overshoots by 6.5 %. `SetpointWeights{.b = 0.0}` leaves the reference to the integrator, as MATLAB®'s `lqi` does.
 
 LQR with `TrackedOutputs` would hold $`y_{\mathrm{ref}}`$ only if the model and the plant match and nothing loads the input. LQI is the path when they will not.
 

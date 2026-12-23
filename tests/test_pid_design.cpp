@@ -1278,7 +1278,7 @@ TEST_SUITE("PID Design - Options and deploy") {
         constexpr auto res = design::pid(
             design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1},
             0.01,
-            design::AntiWindup{.tracking_time = 0.2, .limits = {.lower = -3.0, .upper = 4.0}},
+            design::IntegralLimits{.lower = -3.0, .upper = 4.0}, design::AntiWindup{.tracking_time = 0.2},
             design::SetpointWeights{.b = 0.4, .c = 0.0},
             design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}},
             design::DerivativeFilter{.Tf = 0.02}
@@ -1316,7 +1316,7 @@ TEST_SUITE("PID Design - Options and deploy") {
         CHECK(refused(design::SetpointWeights{.c = nan}) == DesignStatus::invalid_parameter);
         CHECK(refused(design::AntiWindup{.tracking_time = -1.0}) == DesignStatus::invalid_parameter);
         CHECK(refused(design::AntiWindup{.tracking_time = nan}) == DesignStatus::invalid_parameter);
-        CHECK(refused(design::AntiWindup{.limits = {.lower = 0.5, .upper = -0.5}}) == DesignStatus::invalid_parameter);
+        CHECK(refused(design::IntegralLimits{.lower = 0.5, .upper = -0.5}) == DesignStatus::invalid_parameter);
         CHECK(refused(design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}}) == DesignStatus::invalid_parameter);
         CHECK(refused(design::ActuatorLimits{.lower = {nan}, .upper = {1.0}}) == DesignStatus::invalid_parameter);
         CHECK(refused(design::ActuatorLimits{.lower = {0.0}, .upper = {0.0}}) == DesignStatus::ok); // pinned, not refused

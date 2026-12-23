@@ -446,7 +446,7 @@ TEST_SUITE("PR Controller") {
         const double Ts = 1e-4;
         const double w0 = 2.0 * std::numbers::pi * 50.0;
         const auto   spec = design::PRSpec<double>{.Kp = 0.5, .Ki = 200.0, .frequency = 50.0, .bandwidth = 5.0};
-        const auto   res = design::pr(spec, Ts, design::AntiWindup{.limits = {.lower = -0.5, .upper = 0.5}});
+        const auto   res = design::pr(spec, Ts, design::IntegralLimits{.lower = -0.5, .upper = 0.5});
         REQUIRE(res.success);
         CHECK(res.limits.resonant.upper(0) == 0.5);
         CHECK(res.gains.tracking_time == 0.0);
@@ -455,7 +455,7 @@ TEST_SUITE("PR Controller") {
 
         // An open loop: the error at ω₀ winds the resonators up toward Kᵢ = 200 of it, and the limits stop them.
         PRController<T>    pr{damp::as<T>(res)};
-        PRController<T, 3> bank{damp::as<T>(design::pr(spec, Ts, design::Harmonics{{1, 5, 7}}, design::AntiWindup{.limits = {.lower = -0.5, .upper = 0.5}}))};
+        PRController<T, 3> bank{damp::as<T>(design::pr(spec, Ts, design::Harmonics{{1, 5, 7}}, design::IntegralLimits{.lower = -0.5, .upper = 0.5}))};
         REQUIRE(bank.valid());
         T peak{0};
         T bank_peak{0};
@@ -482,8 +482,8 @@ TEST_SUITE("PR Controller") {
         CHECK(wide.integral_limits().upper[0] == static_cast<double>(static_cast<T>(0.1)));
 
         // A box without 0 is refused: a resonant term has no constant part.
-        CHECK(design::pr(spec, Ts, design::AntiWindup{.limits = {.lower = 0.1, .upper = 1.0}}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::pr(spec, Ts, design::AntiWindup{.limits = {.lower = 1.0, .upper = -1.0}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pr(spec, Ts, design::IntegralLimits{.lower = 0.1, .upper = 1.0}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pr(spec, Ts, design::IntegralLimits{.lower = 1.0, .upper = -1.0}).status == design::DesignStatus::invalid_parameter);
         lim = {.lower = static_cast<T>(0.1), .upper = T{1}};
         CHECK_FALSE(pr.set_limits(lim));
         CHECK(pr.integral_limits().upper[0] == static_cast<T>(0.1)); // nothing changed
@@ -498,7 +498,7 @@ TEST_SUITE("PR Controller") {
         CHECK(damp::abs(tracked.resonant() - bound) <= slack);
 
         // A back-calculation past the lower limit stops there too.
-        PRController<T> unwinding{damp::as<T>(design::pr(spec, Ts, design::AntiWindup{.tracking_time = Ts, .limits = {.lower = -0.5, .upper = 0.5}}))};
+        PRController<T> unwinding{damp::as<T>(design::pr(spec, Ts, design::IntegralLimits{.lower = -0.5, .upper = 0.5}, design::AntiWindup{.tracking_time = Ts}))};
         const T         u = unwinding.step(T{1});
         unwinding.back_calculate(u - T{10});
         CHECK(damp::abs(unwinding.resonant() + bound) <= slack);

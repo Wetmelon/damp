@@ -30,7 +30,7 @@ namespace damp::design::detail {
  *        `Options`: of its kinds, one of each, and an ActuatorLimits or an ActuatorRateLimits with one
  *        entry at each end
  *
- * An option of another kind, a second one of a kind or a limit on two inputs does not compile,
+ * An option of another kind, a second one of a kind, or a limit on two inputs does not compile,
  * each with its message. On a law that takes an AntiWindup (pid, pr) an IntegralAction, the LQ
  * designs' integrators, is refused with a message that names the AntiWindup in its place.
  */
@@ -39,8 +39,8 @@ consteval void check_siso_options() {
     constexpr bool kIntegral = Options::template takes<kind::AntiWindup> && (option_count<kind::IntegralAction, Opts...> > 0);
     static_assert(
         !kIntegral,
-        "This law's memory is a term of its command, in u's units (a PID's I term, a PR's resonators): "
-        "AntiWindup{.tracking_time = ..., .limits = {...}} sets how it meets a clamp. IntegralAction is an LQ design's."
+        "This law's integral is a term of its own (a PID's I term, a PR's resonators), so it takes no IntegralAction, which adds integrators to an LQ law. "
+        "IntegralLimits{.lower = lo, .upper = hi} bounds the term, and AntiWindup{.tracking_time = ...} sets how it meets a clamp, on both."
     );
     constexpr bool kPoint = !Options::template takes<kind::OperatingPoint> && (option_count<kind::OperatingPoint, Opts...> > 0);
     static_assert(
@@ -60,6 +60,9 @@ consteval void check_siso_options() {
         static_assert(
             option_t<kind::ActuatorRateLimits, void, Opts...>::inputs == 1, "This law has one input: ActuatorRateLimits{.lower = lo, .upper = hi}, one entry at each end."
         );
+    }
+    if constexpr (Options::template takes<kind::IntegralLimits> && option_count<kind::IntegralLimits, Opts...> > 0) {
+        static_assert(option_t<kind::IntegralLimits, void, Opts...>::inputs == 1, "This law has one input: IntegralLimits{.lower = lo, .upper = hi}, one entry at each end.");
     }
 }
 
@@ -86,6 +89,12 @@ template<typename T, typename... Opts>
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr Bounds<1, T> siso_actuator_rate_limits_of(const Opts&... opts) {
     return siso_box_of<kind::ActuatorRateLimits, T>(opts...);
+}
+
+/** @brief The IntegralLimits among @p opts on the law's integral term, in its scalar @p T (none: unbounded). */
+template<typename T, typename... Opts>
+[[nodiscard]] constexpr Bounds<1, T> siso_integral_limits_of(const Opts&... opts) {
+    return siso_box_of<kind::IntegralLimits, T>(opts...);
 }
 
 } // namespace damp::design::detail

@@ -116,9 +116,7 @@ TEST_SUITE("Handover") {
 
         //! At a reference weight of 0 the first command is still u (ξ integrates the error the track
         //! held, zero), and the next moves by the integrators' step of the new error, not a jump.
-        auto action = kIntegral;
-        action.reference_weight = 0.0;
-        LQI moved{design::state_feedback(plant(), kTs, kWeights, action)};
+        LQI moved{design::state_feedback(plant(), kTs, kWeights, kIntegral, design::SetpointWeights{.b = 0.0})};
         x = ColVec<2>{u, 0.0};
         for (int k = 0; k < 50; ++k) {
             moved.track(ColVec<1>{u}, r, x);
@@ -170,10 +168,10 @@ TEST_SUITE("Handover") {
     }
 
     TEST_CASE("with fewer integrators than inputs the preload is the least-squares one, and a Handover fades what it leaves without the integrators reading it as saturation") {
-        constexpr design::LQRCost<2, 2>  weights{.Q = kQ, .R = Matrix{{1.0, 0.0}, {0.0, 2.0}}};
-        constexpr design::IntegralAction unwinding{.Q = 80.0, .tracking_time = 0.05}; // back-calculation: an excess would move ξ at once
-        const auto                       plain = design::state_feedback(two_forces(), kTs, weights, unwinding);
-        const auto                       faded = design::state_feedback(two_forces(), kTs, weights, unwinding, kHandover);
+        constexpr design::LQRCost<2, 2> weights{.Q = kQ, .R = Matrix{{1.0, 0.0}, {0.0, 2.0}}};
+        constexpr design::AntiWindup    unwinding{.tracking_time = 0.05}; // back-calculation: an excess would move ξ at once
+        const auto                      plain = design::state_feedback(two_forces(), kTs, weights, kIntegral, unwinding);
+        const auto                      faded = design::state_feedback(two_forces(), kTs, weights, kIntegral, unwinding, kHandover);
         REQUIRE(plain.success);
         REQUIRE(faded.success);
         const auto   sampled = discretize(two_forces(), kTs).value();

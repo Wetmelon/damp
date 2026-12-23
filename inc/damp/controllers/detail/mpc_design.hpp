@@ -21,6 +21,7 @@
 #include "damp/design/actuator_limits.hpp"
 #include "damp/design/bryson_weights.hpp"
 #include "damp/design/detail/config.hpp"
+#include "damp/design/detail/disturbance_design.hpp"
 #include "damp/design/detail/sampled_model.hpp"
 #include "damp/design/detail/target_design.hpp"
 #include "damp/design/disturbance.hpp"

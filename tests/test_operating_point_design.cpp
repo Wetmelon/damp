@@ -64,8 +64,8 @@ constexpr auto kLqrHand = design::state_feedback(kCart, kTs, kWeights, design::A
 constexpr auto kLqrZero = design::state_feedback(kCart, kTs, kWeights, design::ActuatorLimits{.lower = {kLow}, .upper = {kHigh}}, design::OperatingPoint{.x = {0.0, 0.0}, .u = {0.0}});
 constexpr auto kLqrNone = design::state_feedback(kCart, kTs, kWeights, design::ActuatorLimits{.lower = {kLow}, .upper = {kHigh}});
 
-constexpr auto kLqi = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0, .tracking_time = 0.05}, design::ActuatorLimits{.lower = {kLow}, .upper = {kHigh}}, kPoint);
-constexpr auto kLqiHand = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0, .tracking_time = 0.05}, design::ActuatorLimits{.lower = {kLow - 2.0}, .upper = {kHigh - 2.0}});
+constexpr auto kLqi = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0}, design::AntiWindup{.tracking_time = 0.05}, design::ActuatorLimits{.lower = {kLow}, .upper = {kHigh}}, kPoint);
+constexpr auto kLqiHand = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0}, design::AntiWindup{.tracking_time = 0.05}, design::ActuatorLimits{.lower = {kLow - 2.0}, .upper = {kHigh - 2.0}});
 
 constexpr design::KalmanNoise kNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = 1e-4};
 constexpr auto                kLqg = design::state_feedback(kCart, kTs, kWeights, kNoise, design::TrackedOutputs{{0}}, design::ActuatorLimits{.lower = {kLow}, .upper = {kHigh}}, kPoint);
@@ -79,8 +79,8 @@ static_assert(kLqr.success && kLqrHand.success && kLqrZero.success && kLqi.succe
 constexpr design::InputDelay<2> kDelay{0.015};
 constexpr auto                  kLqrDelay = design::state_feedback(kCart, kTs, kWeights, kDelay, design::ActuatorLimits{.lower = {kLow}, .upper = {kHigh}}, kPoint);
 constexpr auto                  kLqrDelayHand = design::state_feedback(kCart, kTs, kWeights, kDelay, design::ActuatorLimits{.lower = {kLow - 2.0}, .upper = {kHigh - 2.0}});
-constexpr auto                  kLqiDelay = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0, .tracking_time = 0.05}, kDelay, design::ActuatorLimits{.lower = {kLow}, .upper = {kHigh}}, kPoint);
-constexpr auto                  kLqiDelayHand = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0, .tracking_time = 0.05}, kDelay, design::ActuatorLimits{.lower = {kLow - 2.0}, .upper = {kHigh - 2.0}});
+constexpr auto                  kLqiDelay = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0}, design::AntiWindup{.tracking_time = 0.05}, kDelay, design::ActuatorLimits{.lower = {kLow}, .upper = {kHigh}}, kPoint);
+constexpr auto                  kLqiDelayHand = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0}, design::AntiWindup{.tracking_time = 0.05}, kDelay, design::ActuatorLimits{.lower = {kLow - 2.0}, .upper = {kHigh - 2.0}});
 static_assert(kLqrDelay.success && kLqrDelayHand.success && kLqiDelay.success && kLqiDelayHand.success);
 
 // The filter, the target and the regulators that compose by hand what the laws above hold.
@@ -664,7 +664,7 @@ TEST_SUITE("Operating point designs") {
     }
 
     TEST_CASE("set_operating_point moves the point, the gains and the limits kept: the law designed at the new point") {
-        static constexpr auto      kThere = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0, .tracking_time = 0.05}, design::ActuatorLimits{.lower = {kLow}, .upper = {kHigh}}, kOther);
+        static constexpr auto      kThere = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0}, design::AntiWindup{.tracking_time = 0.05}, design::ActuatorLimits{.lower = {kLow}, .upper = {kHigh}}, kOther);
         Law<kLqi, double>::Dense   moved{kLqi};
         Law<kThere, double>::Dense there{kThere};
         Law<kLqi, double>::Tunable tunable;
@@ -711,7 +711,7 @@ TEST_SUITE("Operating point designs") {
     TEST_CASE("The linearization as the plant is the StateSpace with its point as an option; a failed one is refused") {
         static constexpr auto f = [](const ColVec<2>& x, const ColVec<1>& u) { return ColVec{x(1), u(0) - 2.0}; }; // the slope's pull of 2
         static constexpr auto lin = design::linearize(f, [](const ColVec<2>& x, const ColVec<1>& /*u*/) { return ColVec{x(0) + 0.2}; }, design::OperatingPoint{.x = {0.5, 0.0}, .u = {2.0}});
-        static constexpr auto from_lin = design::state_feedback(lin, kTs, kWeights, design::IntegralAction{.Q = 20.0, .tracking_time = 0.05}, design::ActuatorLimits{.lower = {kLow}, .upper = {kHigh}});
+        static constexpr auto from_lin = design::state_feedback(lin, kTs, kWeights, design::IntegralAction{.Q = 20.0}, design::AntiWindup{.tracking_time = 0.05}, design::ActuatorLimits{.lower = {kLow}, .upper = {kHigh}});
         static_assert(from_lin.success);
         CHECK(within_ulps(from_lin.K, kLqi.K, 1e9)); // the Jacobians are central differences
         CHECK(within_ulps(from_lin.operating_point.y, kPoint.y, 8.0));
@@ -1026,7 +1026,7 @@ TEST_SUITE("Operating point designs") {
     TEST_CASE("set_gains(res) installs a redesign at a new point: its target and its filter's point, as the law designed there") {
         static constexpr auto kLqgThere = design::state_feedback(kCart, kTs, kWeights, kNoise, design::TrackedOutputs{{0}}, design::ActuatorLimits{.lower = {kLow}, .upper = {kHigh}}, kOther);
         static constexpr auto kLqgDistThere = design::state_feedback(kCart, kTs, kWeights, kNoise, kLoad, design::ActuatorLimits{.lower = {kLow}, .upper = {kHigh}}, kOther);
-        static constexpr auto kLqiThere = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0, .tracking_time = 0.05}, design::ActuatorLimits{.lower = {kLow}, .upper = {kHigh}}, kOther);
+        static constexpr auto kLqiThere = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0}, design::AntiWindup{.tracking_time = 0.05}, design::ActuatorLimits{.lower = {kLow}, .upper = {kHigh}}, kOther);
         const auto            tick_both = [](auto& moved, auto& there, double r) {
             moved.reset();
             there.reset();

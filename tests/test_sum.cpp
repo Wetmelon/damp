@@ -48,7 +48,7 @@ constexpr StateSpace kPlant{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matr
 constexpr auto       kOne = design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}};
 
 constexpr auto pi_of = [](double tracking) { return design::pid(design::Parallel{.Kp = 2.0, .Ki = 30.0}, kTs, design::AntiWindup{.tracking_time = tracking}); };
-constexpr auto lqi_of = [](double tracking) { return design::state_feedback(kPlant, kTs, design::LQRCost{.Q = Matrix{{1.0}}, .R = 0.1}, design::IntegralAction{.Q = 100.0, .tracking_time = tracking}); };
+constexpr auto lqi_of = [](double tracking) { return design::state_feedback(kPlant, kTs, design::LQRCost{.Q = Matrix{{1.0}}, .R = 0.1}, design::IntegralAction{.Q = 100.0}, design::AntiWindup{.tracking_time = tracking}); };
 constexpr auto pr_of = [](double tracking) { return design::pr(design::PRSpec{.Kp = 0.0, .Ki = 40.0, .frequency = kMains, .bandwidth = 1.0}, kTs, design::AntiWindup{.tracking_time = tracking}); };
 
 constexpr auto kPi = pi_of(0.0);
