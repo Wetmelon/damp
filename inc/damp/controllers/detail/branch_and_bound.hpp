@@ -33,6 +33,24 @@ struct BranchNode {
     size_t               hint_count{0}; ///< How many sides `hint` holds
 };
 
+/** @brief The active-set changes a relaxation takes at most, on @p NV variables and @p NI two-sided rows with a box row per variable: 10·(3·NV + 2·NI). */
+template<size_t NV, size_t NI>
+inline constexpr size_t relaxation_iterations = 10 * (NV + (2 * (NI + NV)));
+
+/**
+ * @brief What branch_and_bound() works in, too large for a tick's stack: the rows with a box row per variable
+ *        below them, and the subproblems that wait. Nothing in it is kept from one search to the next.
+ */
+template<size_t MaxNodes, size_t NV, size_t NI, typename T>
+struct BranchWorkspace {
+    static constexpr size_t NR = NI + NV; ///< The rows, then a box row per variable
+    using Row = QPSides<NV, NR, T, Sided::two>::Row;
+    using Node = BranchNode<NV, T, Row>;
+
+    TwoSidedRows<NV, NR, T>     rows{};  ///< The caller's rows, then the identity
+    damp::array<Node, MaxNodes> stack{}; ///< The subproblems, the next one last
+};
+
 /**
  * @brief The minimizer of ½xᵀHx + fᵀx on two-sided rows, with the marked variables integer, by
  *        depth-first branch and bound on one factor of H
@@ -49,13 +67,14 @@ struct BranchNode {
  * would never bind.
  *
  * @tparam MaxNodes   Room for the subproblems that wait their turn
+ * @param work        Room for the search, a law's member or a design's local; what it holds is overwritten
  * @param L           The factor of @p H: HessianFactor, or another with its substitutions
  * @param H           The Hessian
  * @param f           The linear cost
  * @param rows        The constraint rows
  * @param b           Their bounds
  * @param is_integer  Which variables must be integers
- * @param max_nodes   The relaxations allowed
+ * @param max_nodes   The relaxations allowed, each of at most relaxation_iterations active-set changes
  * @param integer_tol Distance from an integer that counts as one
  * @return The best integer point, its cost, the relaxations solved, and the active sides of @p rows with
  *         their multipliers: side i the upper one of row i, NI + i its lower one. Where no integer point
@@ -63,21 +82,23 @@ struct BranchNode {
  */
 template<size_t MaxNodes, size_t NV, size_t NI, typename T, typename Factor>
 constexpr ActiveSetResult<NV, NV, T> branch_and_bound(
-    const Factor&                  L,
-    const Matrix<NV, NV, T>&       H,
-    const ColVec<NV, T>&           f,
-    const TwoSidedRows<NV, NI, T>& rows,
-    const Bounds<NI, T>&           b,
-    const damp::array<bool, NV>&   is_integer,
-    size_t                         max_nodes,
-    T                              integer_tol
+    BranchWorkspace<MaxNodes, NV, NI, T>& work,
+    const Factor&                         L,
+    const Matrix<NV, NV, T>&              H,
+    const ColVec<NV, T>&                  f,
+    const TwoSidedRows<NV, NI, T>&        rows,
+    const Bounds<NI, T>&                  b,
+    const damp::array<bool, NV>&          is_integer,
+    size_t                                max_nodes,
+    T                                     integer_tol
 ) {
-    constexpr size_t NR = NI + NV; // the rows, then a box row per variable
+    using Workspace = BranchWorkspace<MaxNodes, NV, NI, T>;
     using Relaxation = ActiveSetResult<NV, NV, T>;
-    using Row = QPSides<NV, NR, T, Sided::two>::Row;
-    using Node = BranchNode<NV, T, Row>;
+    using Row = Workspace::Row;
+    using Node = Workspace::Node;
+    constexpr size_t NR = Workspace::NR;
     constexpr T      big = unbounded_bound<T>();
-    constexpr size_t max_iterations = 10 * (NV + (2 * NR));
+    constexpr size_t max_iterations = relaxation_iterations<NV, NI>;
     // Integral within integer_tol plus the roundoff of the value (a float relaxation on a bound
     // is off by its ulp). The cap keeps a half-integer fractional at any magnitude.
     constexpr T roundoff = static_cast<T>(8 * (NV + 1)) * eps<T>();
@@ -103,8 +124,8 @@ constexpr ActiveSetResult<NV, NV, T> branch_and_bound(
     };
 
     // The rows with the boxes below them, unbounded until a branch tightens one.
-    TwoSidedRows<NV, NR, T> all{};
-    Bounds<NR, T>           bounds{};
+    TwoSidedRows<NV, NR, T>& all = work.rows;
+    Bounds<NR, T>            bounds{};
     for (size_t i = 0; i < NI; ++i) {
         for (size_t v = 0; v < NV; ++v) {
             all.A(i, v) = rows.A(i, v);
@@ -167,9 +188,9 @@ constexpr ActiveSetResult<NV, NV, T> branch_and_bound(
         }
     }
 
-    damp::array<Node, MaxNodes> stack{};
-    size_t                      depth = 0;
-    bool                        truncated = false;
+    damp::array<Node, MaxNodes>& stack = work.stack;
+    size_t                       depth = 0;
+    bool                         truncated = false;
 
     // Two children of a node: x ≤ ⌊value⌋ and x ≥ ⌊value⌋ + 1 on one variable, the nearer on top.
     const auto branch = [&](const Node& node, const Relaxation& at, size_t var) {
@@ -206,7 +227,7 @@ constexpr ActiveSetResult<NV, NV, T> branch_and_bound(
             // The parent's point meets the new bound within the slack tolerance, so nothing moved and the
             // same variable would be split again; or the path from it ran into near-dependent sides. From
             // the unconstrained minimizer the bound joins on the way, and the path is another one.
-            relaxed = gi_active_set(L, fs, sides, norms, max_iterations, node.hint, 0);
+            relaxed = gi_active_set(L, fs, sides, norms, max_iterations - relaxed.iterations, node.hint, 0); // the two within one relaxation's changes
         }
         relaxed.iterations = ++result.iterations;
         if (relaxed.status == QPStatus::NonFinite) {
@@ -245,6 +266,10 @@ constexpr ActiveSetResult<NV, NV, T> branch_and_bound(
     return result;
 }
 
+/** @brief The room a tick's search of an MPC with an IntegerInputs works in: @p NB of its NV variables are integers, and twice NB subproblems and two more can wait. */
+template<size_t NV, size_t NI, size_t NB, typename T>
+using IntegerSearch = BranchWorkspace<(2 * NB) + 2, NV, NI, T>;
+
 /**
  * @brief The solver of an MPC with an IntegerInputs: branch_and_bound() on a kept factor of H, on NV
  *        variables, of which @p NB are integers, and NI two-sided rows
@@ -252,7 +277,8 @@ constexpr ActiveSetResult<NV, NV, T> branch_and_bound(
  * It stands where detail::TickSolver does on another MPC, and keeps the factor and which variables are
  * integers from one tick to the next. Its x holds exact integers on those: the solver's are within its
  * tolerance of them. Where the search stopped with no integer point, they are the root relaxation's,
- * rounded.
+ * rounded. The law keeps the room for the search (IntegerSearch) beside it, so sizeof counts it, and a
+ * table of designs (design::schedule) holds the factors alone.
  *
  * The tolerance is √ε, above what a float relaxation leaves on a variable that no row pins, since a
  * smaller one splits on the roundoff. Twice NB subproblems and two more have room to wait: a search
@@ -261,8 +287,6 @@ constexpr ActiveSetResult<NV, NV, T> branch_and_bound(
 template<size_t NV, size_t NI, size_t NB, typename T>
 class IntegerSolver {
 public:
-    static constexpr size_t MaxNodes = (2 * NB) + 2; ///< Room for the subproblems that wait their turn
-
     /** @brief Factor @p H, and take which variables are integers. */
     constexpr void prepare(const Matrix<NV, NV, T>& H, const damp::array<bool, NV>& is_integer) {
         is_integer_ = is_integer;
@@ -272,12 +296,12 @@ public:
         }
     }
 
-    /** @brief The tick's solve, inside @p b, in at most @p max_nodes relaxations. H is the one prepare() took: a design's, which factors. */
+    /** @brief The tick's solve, inside @p b, in at most @p max_nodes relaxations, in the room @p work. H is the one prepare() took: a design's, which factors. */
     [[nodiscard]] constexpr ActiveSetResult<NV, NV, T> solve(
-        const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const TwoSidedRows<NV, NI, T>& rows, const Bounds<NI, T>& b, size_t max_nodes
+        IntegerSearch<NV, NI, NB, T>& work, const Matrix<NV, NV, T>& H, const ColVec<NV, T>& f, const TwoSidedRows<NV, NI, T>& rows, const Bounds<NI, T>& b, size_t max_nodes
     ) const {
         constexpr T tol = damp::sqrt(eps<T>());
-        auto        result = branch_and_bound<MaxNodes>(factor_, H, f, rows, b, is_integer_, max_nodes, tol);
+        auto        result = branch_and_bound(work, factor_, H, f, rows, b, is_integer_, max_nodes, tol);
         for (size_t v = 0; v < NV; ++v) {
             result.x(v) = is_integer_[v] ? round_scalar(result.x(v)) : result.x(v);
         }
@@ -294,6 +318,7 @@ private:
 namespace design::detail {
 
 using ::damp::detail::branch_and_bound;
+using ::damp::detail::BranchWorkspace;
 
 } // namespace design::detail
 

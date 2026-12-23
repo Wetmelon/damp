@@ -158,7 +158,7 @@ TEST_SUITE("Operating point: MHE") {
                 about.step(dy + p.y, ColVec{2.1});
                 hand.step(dy, ColVec{0.1});
                 CHECK(within_ulps(about.state_estimate(), hand.state_estimate() + p.x, 1024.0, 1.0));
-                CHECK(within_ulps(about.disturbance_estimate(), hand.disturbance_estimate(), 1024.0, 1.0)); // d has no point
+                CHECK(within_ulps(ColVec{about.disturbance_estimate()}, ColVec{hand.disturbance_estimate()}, 1024.0, 1.0)); // d has no point
             }
         }
     }

@@ -441,8 +441,9 @@ constexpr QPResult<NV, NI, T> solve_miqp(
         result.status = detail::factor_failure(H);
         return result;
     }
-    const Bounds<NI, T> bounds{.upper = b};
-    return detail::branch_and_bound<MaxNodes>(*factor, H, f, TwoSidedRows<NV, NI, T>{.A = A}, bounds, is_integer, max_nodes, integer_tol).template dense<NI>();
+    const Bounds<NI, T>                          bounds{.upper = b};
+    detail::BranchWorkspace<MaxNodes, NV, NI, T> work{};
+    return detail::branch_and_bound(work, *factor, H, f, TwoSidedRows<NV, NI, T>{.A = A}, bounds, is_integer, max_nodes, integer_tol).template dense<NI>();
 }
 
 } // namespace damp::design

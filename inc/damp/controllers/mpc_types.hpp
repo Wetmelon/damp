@@ -428,6 +428,14 @@ struct CoupledLimits {
  * `QPStatus::MaxIterations`. With none found, it rounds the plan of the QP without the integer
  * condition, or holds the input where a hard output or state limit refuses that plan.
  *
+ * The worst case of a tick is the relaxations times the changes of the active set each may take,
+ * `10·(3n + 2m)` for a QP with `n` variables (the moves, and the slack of soft limits) and `m` rows. The
+ * design above has 8 variables, 8 rows, and 64 relaxations, so its bound is 64·400 = 25,600 changes. The
+ * same design without `IntegerInputs` stops at 240. Size the tick on the bound, or lower `QPIterations`.
+ *
+ * The law holds the room for the search as a member, so `sizeof` counts it: a copy of the QP's rows
+ * and up to two waiting subproblems for each integer move.
+ *
  * On a listed input:
  * - A limit of an `ActuatorLimits` that is not an integer is the next one inside it, and `limits()`
  *   reports that one. An interval with no integer in it is refused (`invalid_parameter`).

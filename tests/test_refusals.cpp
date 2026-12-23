@@ -46,6 +46,7 @@
 #include "damp/estimation/dob.hpp"
 #include "damp/estimation/eso.hpp"
 #include "damp/estimation/kalman_filter.hpp"
+#include "damp/estimation/mhe.hpp"
 #include "damp/estimation/observer.hpp"
 #include "damp/filters/differentiator.hpp"
 #include "damp/filters/fir.hpp"
@@ -92,8 +93,15 @@ using Options = option_set<kind::ActuatorLimits, kind::TrackedOutputs, detail::o
 constexpr auto kGood = state_feedback(kCart, kTs, LQRCost{.Q = diag(10.0, 1.0), .R = 0.1});
 constexpr auto kGoodFloat = state_feedback(kCart.as<float>(), 0.01f, LQRCost{.Q = diag(10.0f, 1.0f), .R = 0.1f});
 constexpr auto kFailed = state_feedback(kCart, kTs, LQRCost{.Q = diag(10.0, 1.0), .R = -0.1});
-constexpr auto kContinuous = state_feedback(kCart, LQRCost{.Q = diag(10.0, 1.0), .R = 0.1});
-const auto     kStartUp = state_feedback(kCart, kTs, LQRCost{.Q = diag(10.0, 1.0), .R = 0.1});
+constexpr auto kPlans = mpc<8, 2>(kCart, 0.1, MPCCost{.Rdu = 0.1}, TrackedOutputs{});
+constexpr auto kFreeMoves = mpc<20, 4>(kCart, 0.1, MPCCost{.Rdu = 1e-9}, TrackedOutputs{}); // a long horizon and moves that cost next to nothing: H holds what tells them apart past float's digits
+constexpr auto kWindow = mhe<2>(kCart, 0.1, Noise{.Q = diag(0.1, 0.1), .R = 1e-4});
+
+/// Two states of one pole under one noise: P∞ holds them equal past float's digits.
+constexpr damp::StateSpace<2, 1, 1, double, 1, 1> kAlike{.A = {{0.9, 0.0}, {0.0, 0.9}}, .B = {{0.1}, {0.1}}, .C = {{1.0, 0.0}}, .G = {{1.0}, {1.0}}, .Ts = 0.1};
+constexpr auto                                    kTwins = mhe<2>(kAlike, KalmanNoise{.Q = 1e-3, .R = 2.5e-3});
+constexpr auto                                    kContinuous = state_feedback(kCart, LQRCost{.Q = diag(10.0, 1.0), .R = 0.1});
+const auto                                        kStartUp = state_feedback(kCart, kTs, LQRCost{.Q = diag(10.0, 1.0), .R = 0.1});
 
 } // namespace
 
@@ -372,6 +380,23 @@ TEST_SUITE("Refusals") {
         CHECK(!damp::detail::law_admissible<kContinuous>); // no sample time to run at
         CHECK(!damp::detail::constant_design<kStartUp>);
         CHECK(damp::detail::law_admissible<kStartUp>); // its runtime checks it, at run time
+    }
+
+    TEST_CASE("a Law in another scalar is of a design that its .as<T>() still takes: an MPC's Hessian and an MHE's arrival weight factor there") {
+        using damp::detail::converted_status;
+        CHECK(converted_status<kGood, double>() == DesignStatus::ok); // nothing converted
+        CHECK(converted_status<kGood, float>() == DesignStatus::ok);  // gains have nothing to factor
+        CHECK(converted_status<kGoodFloat, double>() == DesignStatus::ok);
+        CHECK(converted_status<kFailed, double>() == DesignStatus::bad_weights);
+        CHECK(converted_status<kFailed, float>() == DesignStatus::bad_weights); // it keeps its own cause
+        CHECK(converted_status<kPlans, float>() == DesignStatus::ok);
+        CHECK(kFreeMoves.success);
+        CHECK(converted_status<kFreeMoves, double>() == DesignStatus::ok);
+        CHECK(converted_status<kFreeMoves, float>() == DesignStatus::singular);
+        CHECK(converted_status<kWindow, float>() == DesignStatus::ok);
+        CHECK(kTwins.success);
+        CHECK(converted_status<kTwins, double>() == DesignStatus::ok);
+        CHECK(converted_status<kTwins, float>() == DesignStatus::singular);
     }
 
     TEST_CASE("A single-loop law's point is the loop's: one y, one u or none, and no x where no plant has states") {

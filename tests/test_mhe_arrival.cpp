@@ -522,6 +522,63 @@ TEST_CASE_TEMPLATE("reset(x0) restarts an MHE mid-run: the window forgotten, as 
     }
 }
 
+TEST_CASE_TEMPLATE("set_state(x) moves an MHE's estimate as it moves the Kalman filter's, the covariance kept (#725)", T, double, float) {
+    //! Both arrivals from an uncertain start, the estimate moved after an update or after a predict, before the
+    //! window is full, once it is, and before the first sample. A covariance left at P₀ would follow the
+    //! readings alone.
+    const Matrix<2, 2, T> P0 = Matrix<2, 2, T>::identity() * T{100};
+    const auto            filter = damp::as<T>(design::kalman(kCart, kTs, kCartNoise));
+    const double          tol = (sizeof(T) == 4) ? 2e-3 : 1e-6; // as while the window grows
+    const auto            model = discretize(kCart, kTs).value();
+    for (const bool after_predict : {false, true}) {
+        CAPTURE(after_predict);
+        MHE               steady{damp::as<T>(design::mhe<8>(kCart, kTs, kCartNoise))};
+        MHE               recursive{damp::as<T>(design::mhe<8>(kCart, kTs, kCartNoise, design::RecursiveArrival{}))};
+        FixedGainObserver observer{filter};
+        KalmanFilter      kf{filter};
+        REQUIRE(recursive.reset(ColVec<2, T>{}, P0));
+        REQUIRE(kf.reset(ColVec<2, T>{}, P0));
+        const auto move = [&](size_t k) {
+            for (const size_t at : {size_t{0}, size_t{4}, size_t{5}, size_t{20}}) {
+                if (k == at) {
+                    const ColVec<2, T> jump{T{1}, static_cast<T>(-0.5)};
+                    CHECK(steady.set_state(steady.state() + jump));
+                    CHECK(observer.set_state(observer.state() + jump));
+                    CHECK(recursive.set_state(recursive.state() + jump));
+                    CHECK(kf.set_state(kf.state() + jump));
+                    CHECK(steady.state() == steady.state_estimate());
+                }
+            }
+        };
+        ColVec<2> x_true{0.0, 0.1};
+        for (size_t k = 0; k < 40; ++k) {
+            CAPTURE(k);
+            const double u = 0.3 * damp::sin(0.7 * static_cast<double>(k));
+            x_true = (model.A * x_true) + (model.B * ColVec<1>{u});
+            const ColVec<1, T> v{static_cast<T>(u)};
+            const ColVec<1, T> y{static_cast<T>(x_true(0) + (0.3 * noise(k)))};
+            const auto         all = [&](auto tick) {
+                tick(steady);
+                tick(recursive);
+                tick(observer);
+                tick(kf);
+            };
+            all([&](auto& est) { est.predict(v); });
+            if (after_predict) {
+                move(k);
+            }
+            all([&](auto& est) { est.update(y); });
+            if (!after_predict) {
+                move(k);
+            }
+            REQUIRE(steady.last_qp_status() == QPStatus::Success);
+            REQUIRE(recursive.last_qp_status() == QPStatus::Success);
+            CHECK(static_cast<double>((steady.state() - observer.state()).norm()) < tol);
+            CHECK(static_cast<double>((recursive.state() - kf.state()).norm()) < tol);
+        }
+    }
+}
+
 TEST_CASE_TEMPLATE("The arrival step refuses a reading or an input that is not finite, and the estimator recovers once it leaves the window", T, double, float) {
     for (const bool recursive : {false, true}) {
         CAPTURE(recursive);
@@ -701,8 +758,8 @@ TEST_CASE_TEMPLATE("An offset-free MHE is design::kalman's filter on [x; d] with
         MHE          est{damp::as<T>(art)};
         KalmanFilter kf{kf_design};
         CHECK(worst_gap(est, kf, load, kSettle) < band);
-        CHECK(damp::abs(static_cast<double>(est.disturbance_estimate()(0)) - 0.4) < 0.05); // offset-free: d̂ finds the load
-        CHECK(est.disturbance_estimate()(0) == est.state()(2));
+        CHECK(damp::abs(static_cast<double>(est.disturbance_estimate()) - 0.4) < 0.05); // offset-free: d̂ finds the load
+        CHECK(est.disturbance_estimate() == est.state()(2));
 
         //! state() is the whole model, [x; d]; state_estimate() its states without d, as FixedGainObserver's.
         static_assert(damp::is_same_v<decltype(est.state_estimate()), ColVec<2, T>>);
@@ -858,9 +915,9 @@ TEST_CASE("A StateLimits lists the plant's states only, and MHELimits::disturban
             highest = damp::max(highest, capped.window_state(w)(2));
         }
     }
-    CHECK(highest <= 0.2);                                           // held at every window state
-    CHECK(capped.disturbance_estimate()(0) == doctest::Approx(0.2)); // on its bound
-    CHECK(free.disturbance_estimate()(0) > 0.3);                     // where the readings put it without the bound
+    CHECK(highest <= 0.2);                                        // held at every window state
+    CHECK(capped.disturbance_estimate() == doctest::Approx(0.2)); // on its bound
+    CHECK(free.disturbance_estimate() > 0.3);                     // where the readings put it without the bound
 
     //! A DisturbanceLimits in the design gives the same estimator.
     const auto from_design = design::mhe<10>(kCart, kTs, kCartLoadNoise, speed, design::InputDisturbance{.walk = 1e-2}, design::DisturbanceLimits{.upper = {0.2}});
@@ -906,7 +963,7 @@ TEST_CASE("Law<kRes, T> of a constexpr offset-free design::mhe, with a delay and
         CHECK(law.state()(0) == doctest::Approx(x_plain(0)).epsilon(1e-5));
         CHECK(law.state()(1) == u); // the delay state: the input applied
         CHECK(law.state()(0) >= 0.0F);
-        CHECK(damp::abs(law.disturbance_estimate()(0)) <= 0.5F);
+        CHECK(damp::abs(law.disturbance_estimate()) <= 0.5F);
     }
 }
 
@@ -928,12 +985,12 @@ TEST_CASE("An offset-free MHE's update and predict are step split, and predict h
         CHECK(split.last_qp_status() == QPStatus::Success);
         CHECK(within_ulps(split.state(), x_fused, 64.0, x_fused.norm() + 1.0));
 
-        const double d_hat = split.disturbance_estimate()(0);
+        const double d_hat = split.disturbance_estimate();
         const double u = (-0.8 * split.state()(0)) - (1.2 * split.state()(1)) - d_hat;
         split.predict(ColVec<1>{u});
         const ColVec<3> predicted = (model.A * x_fused) + (model.B * ColVec<1>{u});
         CHECK(within_ulps(split.state(), predicted, 64.0, (model.A.norm() * x_fused.norm()) + damp::abs(u) + 1.0));
-        CHECK(split.disturbance_estimate()(0) == d_hat);                                // d's walk has no mean: the prediction holds d̂
+        CHECK(split.disturbance_estimate() == d_hat);                                   // d's walk has no mean: the prediction holds d̂
         CHECK(split.state_estimate() == ColVec<2>{split.state()(0), split.state()(1)}); // the prediction's x, d left out
 
         x_true = (model.A * x_true) + (model.B * ColVec<1>{u});

@@ -205,7 +205,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - Any `CoupledLimits` puts the slack in the QP, one variable more, also where every row is hard.
   - An explicit MPC holds them inside its range. Past it (`QPStatus::OutsideRange`), its command is clamped only to the limits on `u` and `Δu`.
 - **MPC, integer inputs (`IntegerInputs`):**
-  - The time of a tick varies with the search, and its worst case is `QPIterations` relaxations, each a whole QP. A plant whose inputs are all integers can need thousands to prove the best plan, and the law then applies the best one it has found.
+  - The time of a tick varies with the search, and its worst case is `QPIterations` relaxations, each a whole QP of at most `10·(3n + 2m)` active-set changes for `n` variables and `m` rows: 25,600 changes for one integer input beside a valve over 4 moves, against 240 without the integer condition. A plant whose inputs are all integers can need thousands to prove the best plan, and the law then applies the best one it has found.
   - Each tick's search starts afresh: it does not reuse the last tick's plan.
   - An `ActuatorRateLimits` counts whole steps in one period, so it cannot say "one step in every five periods". A limit under one step a tick is refused. Plan with a longer `Ts`, or weigh the moves with `Rdu`.
   - The design's checks of stability and margins are those of the law without the integer condition. The loop may switch between two integers for good.

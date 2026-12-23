@@ -254,6 +254,26 @@ template<size_t NXW, size_t NUW, size_t NY, typename T>
     return size;
 }
 
+/**
+ * @brief A variance of each reading of the window @p w, in the reading's own units: its noise, or for a
+ *        reading taken as exact (R of 0) what the sizes @p x_size of the states it sees
+ *        (window_noise_size) make of it, (Σ_c |C(i, c)|·√x_size(c))². 1 for one that sees no state, whose
+ *        weight reaches nothing.
+ */
+template<size_t NXW, size_t NUW, size_t NY, typename T>
+[[nodiscard]] constexpr ColVec<NY, T> reading_noise_size(const MHEWindow<NXW, NUW, NY, T>& w, const ColVec<NXW, T>& x_size) {
+    ColVec<NY, T> size{};
+    for (size_t i = 0; i < NY; ++i) {
+        T seen{0}; // a standard deviation
+        for (size_t c = 0; c < NXW; ++c) {
+            seen += damp::abs(w.C(i, c)) * damp::sqrt(x_size(c));
+        }
+        const T of_states = (seen > T{0}) ? (seen * seen) : T{1};
+        size(i) = (w.measurement(i, i) > T{0}) ? w.measurement(i, i) : of_states;
+    }
+    return size;
+}
+
 /** @brief D⁻¹·@p M·D′, D = diag(2^@p row) and D′ = diag(2^@p col): exact. */
 template<size_t N, size_t M, typename T>
 [[nodiscard]] constexpr Matrix<N, M, T> in_units(Matrix<N, M, T> m, const damp::array<int, N>& row, const damp::array<int, M>& col) {
@@ -362,7 +382,8 @@ constexpr void mhe_rows(Result& art) {
  * The unit of a state is the power of two at or below its standard deviation in P∞, so the QP's
  * unknowns and the blocks of its Hessian do not depend on the plant's units, nor does the floor
  * that regularizes a state without noise (with_variance_floor): √ε of its own size (window_noise_size) in
- * the filter, and on the window's weight also √ε of the largest noise, each in the state's unit.
+ * the filter, and on the window's weight also √ε of the largest noise, each in the state's unit. A reading
+ * taken as exact gets √ε of what the states it sees are worth in its own units (reading_noise_size).
  */
 template<typename Result, size_t NXW, size_t NUW, size_t NY, typename T>
 [[nodiscard]] constexpr Result mhe_window(Result art, MHEWindow<NXW, NUW, NY, T> w) {
@@ -380,12 +401,9 @@ template<typename Result, size_t NXW, size_t NUW, size_t NY, typename T>
     if (!variances || !damp::finite_positive(w_max) || !damp::finite_positive(r_max)) {
         return set_status(art, DesignStatus::bad_weights); // a zero covariance, or one with a negative variance
     }
-    ColVec<NY, T> r_size{};
-    for (size_t i = 0; i < NY; ++i) {
-        r_size(i) = (w.measurement(i, i) > T{0}) ? w.measurement(i, i) : r_max;
-    }
-    w.process = with_variance_floor(w.process, window_noise_size(w));
-    w.measurement = with_variance_floor(w.measurement, r_size);
+    const ColVec<NXW, T> x_size = window_noise_size(w);
+    w.measurement = with_variance_floor(w.measurement, reading_noise_size(w, x_size));
+    w.process = with_variance_floor(w.process, x_size);
 
     // The arrival filter, on the plant's units, and from its P∞ the window's units.
     const StateSpace<NXW, NUW, NY, T, NXW, NY> sys_noise{.A = w.A, .B = w.B, .C = w.C, .Ts = w.Ts};

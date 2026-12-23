@@ -947,8 +947,9 @@ TEST_CASE_TEMPLATE("branch and bound on a held factor and two-sided rows (#455)"
     const damp::array<bool, 3>  mask{true, true, false};
     const auto                  factor = damp::detail::factor_hessian(H);
     REQUIRE(factor);
-    const auto held = damp::detail::branch_and_bound<64>(*factor, H, f, rows, b, mask, 100, static_cast<T>(1e-6));
-    const auto one = design::solve_miqp(H, f, rows.one_sided(), rows.one_sided_bounds(b), mask, 100);
+    damp::detail::BranchWorkspace<64, 3, 2, T> work{};
+    const auto                                 held = damp::detail::branch_and_bound(work, *factor, H, f, rows, b, mask, 100, static_cast<T>(1e-6));
+    const auto                                 one = design::solve_miqp(H, f, rows.one_sided(), rows.one_sided_bounds(b), mask, 100);
     REQUIRE(held.success);
     REQUIRE(one.success);
     // By hand: x₀ ≥ −0.5 is x₀ = 0, and x₁ = −1 costs −2.5; x₁ = −2 would need ε = 0.5, for −4 + 12.5.
@@ -956,6 +957,12 @@ TEST_CASE_TEMPLATE("branch and bound on a held factor and two-sided rows (#455)"
     CHECK(held.x(1) == doctest::Approx(-1.0));
     CHECK(held.objective == doctest::Approx(-2.5));
     CHECK(held.iterations == one.iterations);
+    // A law's room is a member, so a search starts on what the last one left there.
+    const Bounds<2, T> other{.lower = {static_cast<T>(-3.5), static_cast<T>(-4.5)}, .upper = {static_cast<T>(-1.2), T{4}}};
+    REQUIRE(damp::detail::branch_and_bound(work, *factor, H, ColVec<3, T>{T{1}, T{-2}, T{0}}, rows, other, mask, 100, static_cast<T>(1e-6)).success);
+    const auto again = damp::detail::branch_and_bound(work, *factor, H, f, rows, b, mask, 100, static_cast<T>(1e-6));
+    CHECK(again.x == held.x);
+    CHECK(again.iterations == held.iterations);
     const auto lambda = held.template dense<4>().lambda;
     for (size_t s = 0; s < 4; ++s) {
         CHECK(lambda(s) == doctest::Approx(static_cast<double>(one.lambda(s))).epsilon(1e-3));

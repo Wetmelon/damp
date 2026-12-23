@@ -318,7 +318,9 @@ TEST_SUITE("Pay for what you use") {
         static_assert(sizeof(typename Bare::Dense) == sizeof(typename Box::Dense) && std::is_same_v<typename Bare::Dense, typename Box::Dense>); // the dense runtime holds u's rows, for set_limits
         static_assert(Law<kMpcDistBare, T>::NI1 == 0 && Law<kMpcDistBare, T>::Tunable::NI1 == 0 && Law<kMpcDistBare, T>::Dense::NI1 == 3);
         static_assert(std::is_empty_v<decltype(kMpcBox.mpc.integer_inputs)> && !std::is_empty_v<decltype(kMpcSteps.mpc.integer_inputs)>); // without an IntegerInputs, no list held
-        static_assert(!requires(Bare& l) { l.qp_solver(); } && requires(Box& l) { l.qp_solver(); });                                      // no QP to solve: the first move is a gain on its gradient
+        using Steps = Law<kMpcSteps, T>;
+        static_assert(sizeof(Steps) >= sizeof(damp::detail::IntegerSearch<Steps::NZ1, Steps::NI1, 3, T>) + sizeof(T) * Steps::NZ1 * Steps::NZ1); // its branch and bound works in the law, beside the factor, not on the stack
+        static_assert(!requires(Bare& l) { l.qp_solver(); } && requires(Box& l) { l.qp_solver(); });                                             // no QP to solve: the first move is a gain on its gradient
         Bare law;
         refuses_left_out(law);
         typename Law<kMpcDistBare, T>::Tunable filtered;
@@ -377,7 +379,7 @@ TEST_SUITE("Pay for what you use") {
             const ColVec<1, T> u{static_cast<T>(0.1 * (k % 5))};
             CHECK(within_ulps(law.step(y, u), dense.step(y, u), T{4096}, T{1}));
             static_cast<void>(held.step(y, u));
-            CHECK(damp::abs(held.disturbance_estimate()(0)) <= T{0.5});
+            CHECK(damp::abs(held.disturbance_estimate()) <= T{0.5});
         }
         CHECK(dense.set_limits(lim));
     }
