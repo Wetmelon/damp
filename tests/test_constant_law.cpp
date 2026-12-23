@@ -76,7 +76,7 @@ inline constexpr design::MeasuredDisturbance kLoad{.Bd = Matrix{{0.0}, {0.0}, {0
 inline constexpr auto                        kFoldLqr = design::state_feedback(kServo, kServoTs, kServoCost, design::TrackedOutputs{});
 inline constexpr auto                        kFoldLoad = design::state_feedback(kServo, kServoTs, kServoCost, design::TrackedOutputs{}, kLoad, design::InputDelay<2>{0.0015});
 inline constexpr auto                        kFoldLqi = design::state_feedback(
-    kServo, kServoTs, kServoCost, design::IntegralAction{.Q = 50.0}, design::InputDelay<2>{0.0015}, design::DemandLimit{.state = 0, .outer = {2, 3, 4}, .lower = -0.5, .upper = 0.5}
+    kServo, kServoTs, kServoCost, design::IntegralAction{.Q = 50.0}, design::InputDelay<2>{0.0015}, design::StateLimits{.states = {0}, .outer = {2, 3, 4}, .lower = -0.5, .upper = 0.5}
 );
 
 // Every family, with and without the delay state.

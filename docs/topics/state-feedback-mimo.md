@@ -22,7 +22,7 @@ The options pick the kind of law:
 
 `StateFeedback` is the one runtime of every kind, and `LQR`, `LQI`, `LQG`, and `LQGI` are its names for each. The [Guide](guide.html#lqr-with-trackedoutputs-or-lqi) compares the three ways to hold `y_ref`, and its [table of state-space laws](guide.html#state-space-laws) lists what each kind reads and limits. The filter's noise and poles are those of [Kalman filters and observers](topic.kalman-filters-and-observers.html).
 
-Every kind takes the same limits and delays as options: `ActuatorLimits`, `ActuatorRateLimits`, and a `DemandLimit` on what the outer terms ask of one state, and `InputDelay` or `OutputDelay` for a plant whose command or reading arrives late. The law clamps into its limits and its integrators hold against the clamp ([Limits and anti-windup](guide.html#limits-and-anti-windup)).
+Every kind takes the same limits and delays as options: `ActuatorLimits`, `ActuatorRateLimits`, and a `StateLimits` on the reference of one state, which the gain's outer terms ask for, and `InputDelay` or `OutputDelay` for a plant whose command or reading arrives late. The law clamps into its limits and its integrators hold against the clamp ([Limits and anti-windup](guide.html#limits-and-anti-windup)).
 
 The rest of the topic feeds a law and builds on it:
 

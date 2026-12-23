@@ -696,7 +696,7 @@ TEST_SUITE("MeasuredDisturbance") {
         REQUIRE(own.success);
 
         //! The pack of an LQG with a disturbance model: its filter, its limits, a demand limit and a handover beside the target's options.
-        const design::DemandLimit demand{.state = 1, .outer = {0}, .lower = -1.0, .upper = 1.0};
+        const design::StateLimits demand{.states = {1}, .outer = {0}, .lower = -1.0, .upper = 1.0};
         const design::Handover    fade{.fade_time = 0.2};
         const auto                of_tg = design::detail::steady_state_target(kLagsC, kTs, kNoise, u_lim, dm, du_lim, load, demand, late, fade, reading);
         const auto                of = design::state_feedback(kLagsC, kTs, kWeights, kNoise, u_lim, dm, du_lim, load, demand, late, fade, reading);

@@ -22,7 +22,7 @@ u = law.step(r, y);
 - `design::schedule(points, design_fn)` calls `design_fn` at each point and keeps every result. The points are a C array, so a braced list deduces their number and scalar, as a list of indices does elsewhere. It is a combinator, not a design on a plant: it takes no plant and no `Ts`, and has no `fn(plant, Ts, …)` form. Its one option, `SwitchHysteresis`, is for a table of MPC designs.
 - The result, `ScheduleResult<Design, NP, U>`, holds the points, the NP designs, `success`, `status`, and `failed_point`, the index of the point that failed (NP when none did). `.as<V>()` converts every design.
 - One type for every design falls out of C++: `design_fn` returns one type, so every point has the same sizes and the same options' kinds. What can differ at run time is checked at the call: a failed point fails the table with its status and its index, and points that are not finite and strictly increasing fail it with `invalid_parameter`.
-- What a law holds beside its gains (its sample period, its limits, a demand limit's caps, the outputs `y_ref` holds and its integrators read) must be the same at every point. A table where it is not fails with the new `DesignStatus::not_schedulable`, and `failed_point` names the first point that differs from point 0. The operating point may differ from point to point (below).
+- What a law holds beside its gains (its sample period, its limits, a `StateLimits`' state and terms, the outputs `y_ref` holds and its integrators read) must be the same at every point. A table where it is not fails with the new `DesignStatus::not_schedulable`, and `failed_point` names the first point that differs from point 0. The operating point may differ from point to point (below).
 - Points that collide in the runtime's scalar (1 and 1 + 1e-9 in float) fail `.as<float>()` with `invalid_parameter` at the point, leave a runtime in that scalar not `valid()`, and do not compile as `Law<kTable, float>`: their segment would have no span.
 
 ### On the tick, or before it
@@ -36,7 +36,7 @@ Piecewise linear in `p` between neighbouring grid points, and clamped outside th
 | Family | What is blended | What must be equal at every point |
 | --- | --- | --- |
 | `design::pid` | `PIDGains`: Kp, Ki, Kd, Tf, b, c, and the tracking time; u_op and y_op | Ts, the limits, the handover |
-| LQ laws (LQR, LQI, LQG, LQGI) | K, the target's maps from y_ref and d, a filter's model and gain, and the operating point | Ts, the limits (a demand limit's caps too), the integrated outputs and their feedthrough, the tracking time, the pairing, the reference's map of y |
+| LQ laws (LQR, LQI, LQG, LQGI) | K, the target's maps from y_ref and d, a filter's model and gain, and the operating point | Ts, the limits (a `StateLimits`' state and terms too), the integrated outputs and their feedthrough, the tracking time, the pairing, the reference's map of y |
 | `design::kalman`, `design::observer` | the model A, B, C, D, the gain M, a Kalman observer's whitener W (its NIS), and the operating point | Ts, the box on d̂, the start (about no point) |
 
 An interpolated LQR or Kalman gain between grid points is not the optimal gain there; the grid's spacing sets how far from it the law runs. That is the price every gain-scheduling scheme pays, and a denser grid is the remedy.

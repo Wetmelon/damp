@@ -157,7 +157,7 @@ BUILDER_ROWS: dict[str, list[str]] = {
     "Limits, for the least time": ["VelocityLimit", "AccelerationLimit", "DecelerationLimit", "JerkLimit"],
     "Or times of your own": ["Times", "Waypoints"],
     "Extra smoothing": ["SnapLimit"],
-    "Limits": ["ActuatorLimits", "ActuatorRateLimits", "IntegralLimits", "OutputLimits", "StateLimits", "CoupledLimits", "DisturbanceLimits", "DemandLimit", "DemandLimits", "ParameterLimits", "OptimumLimits", "FrequencyLimits"],
+    "Limits": ["ActuatorLimits", "ActuatorRateLimits", "IntegralLimits", "OutputLimits", "StateLimits", "CoupledLimits", "DisturbanceLimits", "ParameterLimits", "OptimumLimits", "FrequencyLimits"],
     "Actuator": ["ActuatorCurve", "DeadZone"],
     "Terminal cost": ["Terminal"],
     "Closed loop": ["DrivenReferences", "InnerOutputs", "OuterOutputs", "InnerTicks"],
@@ -288,7 +288,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     ],
     # An option's or a spec's category has the name of the topic whose designs take it, or a name of its own where several topics' do.
     "option": [
-        ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "IntegralLimits", "OutputLimits", "StateLimits", "CoupledLimits", "DisturbanceLimits", "OptimumLimits", "ParameterLimits", "DemandLimit", "DemandLimits", "FrequencyLimits"]),
+        ("Limits", ["ActuatorLimits", "ActuatorRateLimits", "IntegralLimits", "OutputLimits", "StateLimits", "CoupledLimits", "DisturbanceLimits", "OptimumLimits", "ParameterLimits", "FrequencyLimits"]),
         ("Actuators", ["ActuatorCurve", "DeadZone"]),
         ("Reference and handover", ["IntegralAction", "TrackedOutputs", "SetpointWeights", "Handover"]),
         ("Disturbances", ["InputDisturbance", "OutputDisturbance", "PlantDisturbance", "CustomDisturbance", "MeasuredDisturbance", "DisturbancePreview"]),

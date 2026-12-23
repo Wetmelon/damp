@@ -248,7 +248,7 @@ template<size_t NU, typename T, typename... Opts>
     }
     if constexpr (NXC > 0) {
         const auto limits = the<kind::StateLimits>(opts...);
-        copy_listed(out.x_states, limits.states);
+        copy_states(out.x_states, limits);
         out.limits.state = box_of<T>(limits.lower, limits.upper);
         out.x_softness = damp::as<T>(limits.softness);
     }
@@ -1971,6 +1971,7 @@ constexpr void check_mpc_options() {
         "Handover is an LQ law's: an offset added outside the QP would break its constraints. An MPC hands over from the input track() holds, the base of its first move."
     );
     if constexpr (mpc_without_handover<Opts...>) {
+        check_planned_states<Opts...>();
         mpc_options::check<Opts...>(); // a kind it does not take, a kind given twice, two filters, y_ref held two ways
     }
     check_held_outputs<NU, NY, 0, Opts...>(); // the target's: at most NU held

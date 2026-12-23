@@ -18,7 +18,8 @@
  * A guide reads the fields by position, not by name, and one guide switches off the compiler's own
  * deduction by name. So a type takes guides only where position tells its fields apart: the two ends
  * of a limit have one size, and an OperatingPoint writes `{}` for a field it skips. Fields sized by
- * a list of indices ahead of them take one guide, with FieldBraces for the braces (StateLimits).
+ * a list of indices ahead of them take one guide, with FieldBraces for the braces (OutputLimits), and
+ * one more per list that may follow the first (StateLimits::outer).
  */
 
 #include "damp/backend.hpp"

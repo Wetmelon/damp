@@ -89,7 +89,7 @@ flowchart TD
 | Result | `StateFeedbackResult<Shape, T, Observer>` (`controllers/state_feedback_types.hpp`) | The design's outputs, then its parts (each empty where the options leave it out), then the runtime's starting limits, a `detail::StateFeedbackLimits` on the limits' sizes alone (`LqShape{.nx = 2, .nu = 1}` for an LQR on two states). Its shape names the filter's disturbance states (`LqShape::nd`), which it checks against `Observer`'s. `.as<U>()` converts it member by member (`detail::convert`). | `status`, the first failure. |
 | `Law` | `law.hpp`, `detail::law_family` registered in `controllers/state_feedback_runtime.hpp` | `Law<kRes, T>` runs `StateFeedback` on `LqStore<Res, T, Storage::constants>`, `::Tunable` on `LqStore<Res, T, Storage::members>`, and `::Dense` on `held_gains_t<S.nc>`. | A failed or continuous `constexpr` design, where the `Law` is declared; a design made at start-up has no `Law` (`detail::StartUpLaw`) and deploys as `::Dense`. |
 | Runtime | `StateFeedback<S, Est, T, Store>`, its guides, and `detail::StateFeedbackCore` | Deduces everything from the result. The core holds the gain, the filter, the target, and the point, and composes its parts; `detail::TickForms` gives the tick forms. | `LQR`, `LQI`, `LQG`, and `LQGI` refuse another kind's design (`lq_design_of`); constructing from a failed design under constant evaluation (`refuse_failed_design`). |
-| Tick | `controllers/detail/state_feedback_core.hpp` | `time_update` (the integrators integrate, the filter predicts), `update(m)`, then `control_at`: the law u = u_a − K·z, the demand limit (`LqDemand::command`), the handover's mismatch, the move clamp, the actuator clamp, and the record of the input applied (`emit`). | `valid()`: a refused design commands 0. |
+| Tick | `controllers/detail/state_feedback_core.hpp` | `time_update` (the integrators integrate, the filter predicts), `update(m)`, then `control_at`: the law u = u_a − K·z, the limit on a state's reference (`LqDemand::command`), the handover's mismatch, the move clamp, the actuator clamp, and the record of the input applied (`emit`). | `valid()`: a refused design commands 0. |
 
 ## Core and domain packs
 
@@ -141,7 +141,7 @@ A pack keeps to one layout:
 ### The trailing pack
 
 - The rest is a trailing pack, recognized by type.
-- The option types are in `design/options.hpp`: `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `ActuatorLimits`, `ActuatorRateLimits`, `DemandLimit`, `OutputLimits`, `StateLimits`, `CoupledLimits`, `DareCost`, `InvariantSet`, `TerminalCost`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `DisturbancePreview`, `Handover`, an RLS's `ParameterLimits` and `InitialEstimate`, and others.
+- The option types are in `design/options.hpp`: `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `ActuatorLimits`, `ActuatorRateLimits`, `OutputLimits`, `StateLimits`, `CoupledLimits`, `DareCost`, `InvariantSet`, `TerminalCost`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `DisturbancePreview`, `Handover`, an RLS's `ParameterLimits` and `InitialEstimate`, and others.
 - A call takes at most one option of each kind, in any order, and refuses anything else at compile time.
 - A design lists the kinds it takes once in its header, `using fn_options = option_set<kind::…>;`.
   - Kinds that exclude each other are a group on the list, `one_of<kind::…>`: a call gives one of them at most, and each pair has its own refusal (two filter specs).
@@ -156,7 +156,7 @@ What the gain does not depend on is an option, not part of the cost.
 - The limits on u and on its rate (per second) are `ActuatorLimits{.lower, .upper}` and `ActuatorRateLimits{.lower, .upper}` in both families.
   - An LQ law clamps its command and its move.
   - An MPC's QP carries rows for each, and the Δu rows only with an `ActuatorRateLimits`.
-- An LQ design bounds what its outer terms ask of a state with a `DemandLimit{.state, .outer, .lower, .upper}`, and nests several caps on that state with `DemandLimits{DemandLimit{…}, …}`, still one option of its kind.
+- `StateLimits` keeps a state inside a range on every design that can. An LQ design clamps the state's reference, needs `.outer`, the terms that ask for the state, and takes one state. An MPC and an MHE hold the state itself, with a `.softness`, and refuse `.outer`.
 - An MPC's output and state limits are `OutputLimits{.outputs, .lower, .upper}` and `StateLimits{.states, .lower, .upper}`, and its limits on combinations of signals are `CoupledLimits{.Eu, .Edu, .Ey, .lower, .upper}`, one per row.
 - An MPC's terminal ingredient is an `InvariantSet` or a `TerminalCost{.Qy}`.
   - With none, it is the DARE terminal cost, which `DareCost` spells.
@@ -217,17 +217,16 @@ What the gain does not depend on is an option, not part of the cost.
 
 ### How an option is spelled
 
-- Every option is `design::`, as the spec before it and the result after it: `design::ActuatorLimits{…}`, `design::InputDelay{θ}`, `design::OperatingPoint{…}`, `design::DemandLimit{…}`.
+- Every option is `design::`, as the spec before it and the result after it: `design::ActuatorLimits{…}`, `design::InputDelay{θ}`, `design::OperatingPoint{…}`, `design::StateLimits{…}`.
   - A type is `design::` when it exists for a design call: its spec, its options, its result, and the limits structs a result hands its law. The plant (`StateSpace`, `TransferFunction`), the math it is written in (`Matrix`, `Bounds`), and the runtimes are `damp::`.
-  - A type keeps its one name where something else takes it too: `discretize(sys, kTs, design::InputDelay{θ})`, `law.set_operating_point(design::OperatingPoint{…})`, `law.set_limits(design::DemandLimit{…})`.
+  - A type keeps its one name where something else takes it too: `discretize(sys, kTs, design::InputDelay{θ})`, `law.set_operating_point(design::OperatingPoint{…})`, `law.set_limits(design::StateLimits{…})`.
   - [tools/option_table.py](../tools/option_table.py) fails on an option type declared outside `damp::design`.
 - A weight an option's size comes from is a value, a scalar or a `Matrix`.
 - `KalmanNoise` deduces its sizes from its fields, and a disturbance model its walk's from `.walk`, beside its list.
 - A limit option's ends are flat, `.lower` and `.upper`, each unbounded when left out, as a `Bounds`' are.
   - One entry is a bare number, `-0.5`, and several are a flat list, `{-0.5, -1.0}`.
-  - A `DemandLimit`'s ends are scalars.
 - A box inside an option that is not a limit is `.limits`.
-- A list of indices is a C array: `DemandLimit::outer`, `TrackedOutputs::outputs`, `OutputLimits::outputs`, `StateLimits::states`, `IntegralAction::outputs`, and the disturbance models' `outputs`.
+- A list of indices is a C array: `TrackedOutputs::outputs`, `OutputLimits::outputs`, `StateLimits::states`, `IntegralAction::outputs`, and the disturbance models' `outputs`.
   - Its length is deduced from bare braces, which no class member's is.
   - The type with none listed (NZ = 0) is a specialization without the array.
 - A count is the number it says, and 0 never stands for every or for a default. A count that cannot be 0, `InnerTicks`, `QPIterations`, `LogStride`, and `LimitCycle`'s `.measure`, refuses it: a design with `invalid_parameter`, a simulation with `success` false (#555).
@@ -372,7 +371,7 @@ No design can check the kind of a number given to it.
 ### Reading and setting them
 
 - `set_limits` on a `constexpr` design's `::Tunable` does not compile for a limit its design left out, because that `::Tunable` holds no code and no RAM for it.
-- `::Dense` takes any limit its design takes ([#221](https://github.com/Wetmelon/damp/issues/221)). An LQ law's move limit and its number of demand caps are part of its shape (`LqShape::ndu`, `LqShape::nc`): its `::Dense` holds a move limit only where the design took an `ActuatorRateLimits`, and nested caps only where it took a `DemandLimits`.
+- `::Dense` takes any limit its design takes ([#221](https://github.com/Wetmelon/damp/issues/221)). An LQ law's move limit is part of its shape (`LqShape::ndu`): its `::Dense` holds one only where the design took an `ActuatorRateLimits`.
 - A `constexpr` design's `Law` has no `set_limits`: its limits are constants of the type, as its gains are.
   - The concepts are `ReadsLimits`, a law with `actuator_limits()`, and `HoldsLimits`, one whose `set_limits` takes it back.
   - An MPC's `Law` keeps its QP data, and so its limits, in members.
@@ -422,7 +421,7 @@ A design about an operating point takes a linearization as the plant, or a `desi
 | A reference y_ref | in y's units | y_ref − y_op, formed once, where a target or the integrators read an offset |
 | A planned trajectory (x*, u*) | absolute | less the point, where the state is a filter's deviation |
 | The command, `last_command()` | absolute | absolute: u_op + δu is formed once, as the command |
-| `ActuatorLimits`, an MPC's `OutputLimits`, `StateLimits`, and `CoupledLimits`, an MHE's `StateLimits`, a `DemandLimit` | absolute | the box as given, and where the tick or the QP reads a deviation the box less the point, formed where the limit or the point is set |
+| `ActuatorLimits`, an MPC's `OutputLimits`, `StateLimits`, and `CoupledLimits`, an MHE's and an LQ law's `StateLimits` | absolute | the box as given, and where the tick or the QP reads a deviation the box less the point, formed where the limit or the point is set |
 | A disturbance estimate d̂, a move limit, x_ref and u_ref beside y_ref | a difference, with no point in it | the same |
 | A target's steady state | `equilibrium(y_ref, d)`: absolute, the offset added | nothing absolute: the tick takes its move from the point, `shift(y_ref − y_op, d)` |
 | A disturbance model's anchor (an MPC's filter, or one alone; an LQ law's filter holds none) | `anchor_state()`, `anchor_input()`: absolute, the point added on the call | its move from the point, as `SteadyStateTarget::anchor` hands it over |
@@ -440,8 +439,8 @@ A design about an operating point takes a linearization as the plant, or a `desi
 - A map that would multiply a value of the point's size runs on the difference. `StateFeedforward` forms x* − x_op before B⁺(A − I) multiplies it, and `OutputInverse` forms y* − y_op before X_h and U_h do. B⁺(A − I)·x* and B⁺(A − I)·x_op taken apart each round at the point's size.
 - `step()` and `state()` return by value where the stored state is a deviation (a point, or a disturbance model's anchor), and by const reference otherwise: an LQ law's filter on a disturbance model, with no point, returns by reference.
 - With a disturbance model, `state()` is [x̂; d̂]: `state_estimate()`, then `disturbance_estimate()`, the anchor and the point added. It does not move when the anchor does. `MHE::state()` is the same vector.
-- A limit the tick reads as a deviation is shifted once, where the limit or the point is set: the design's constants, the constructor, `set_limits`, `set_operating_point`, and `set_gains(res)`. `detail::bounds_less` shifts an MPC's and an MHE's boxes, and `detail::demand_box_about` an LQ law's `DemandLimit`. An MPC's QP holds the shifted rows, and an MHE holds its shifted box beside the point.
-- A `DemandLimit`'s ends are values of the state it limits, and the law holds them less x_op on that state. A reference that moves that state's own target moves the box with it, as without a point.
+- A limit the tick reads as a deviation is shifted once, where the limit or the point is set: the design's constants, the constructor, `set_limits`, `set_operating_point`, and `set_gains(res)`. `detail::bounds_less` shifts an MPC's and an MHE's boxes, and `detail::demand_box_about` an LQ law's `StateLimits`. An MPC's QP holds the shifted rows, and an MHE holds its shifted box beside the point.
+- The ends of an LQ law's `StateLimits` are values of the state it limits, and the law holds them less x_op on that state. The clamp is on the whole reference of the state: a target or an `x_ref` that moves it is added as a deviation from the point.
 - A `constexpr` design's `Law` holds the point, a target's offset, and a shifted box as constants of the type, and an entry at 0 is no code.
 
 ### Why each difference is formed once

@@ -89,7 +89,7 @@ using LQGResult = StateFeedbackResult<S, T, KalmanResult<ObserverShape{.nx = S.n
  * @tparam T     Scalar
  * @tparam Store Where the matrices live (in the object by default)
  */
-template<LqShape S, typename Est, typename T, typename Store = detail::held_gains_t<S.nc>>
+template<LqShape S, typename Est, typename T, typename Store = detail::HeldGains>
     requires(S.ni == 0 && S.family == LqFamily::state_feedback && detail::runs_filter<Est>)
 using LQG = StateFeedback<S, Est, T, Store>;
 

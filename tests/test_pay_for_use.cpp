@@ -5,7 +5,7 @@
 
 // Pay only for what you use (#221, #228): on a `constexpr` design's Law<kRes, T> and its Law,
 // an option the design leaves out is structure. A limit it leaves out (ActuatorLimits, ActuatorRateLimits,
-// a PID's or PR's AntiWindup::limits, an LQ law's IntegralAction::limits, DemandLimit and
+// a PID's or PR's AntiWindup::limits, an LQ law's IntegralAction::limits, StateLimits and
 // DisturbanceLimits, an ESC's OptimumLimits) holds no RAM and no code; its getter reads it
 // back unbounded, and a Law's set_limits refuses to add it, false and nothing changed. Law's
 // limits are constants of the type, as its gains are: it has no set_limits. ::Dense holds every
@@ -223,10 +223,10 @@ TEST_SUITE("Pay for what you use") {
         dense_takes(typename Law<kLqrBare, T>::Dense{damp::as<T>(kLqrBare)});
         static_assert(!detail::limits_held<typename Law<kLqiBare, T>::Tunable, design::IntegralLimits<>>);
         CHECK(lqi.integral_limits().upper[0] == max);
-        //! A DemandLimit the design leaves out is a constant of the type: one given to its Law does not compile.
-        static_assert(!detail::limits_held<Bare, design::DemandLimit<1>> && detail::limits_held<typename Law<kLqrBare, T>::Dense, design::DemandLimit<1>>);
+        //! A StateLimits the design leaves out is a constant of the type: one given to its Law does not compile.
+        static_assert(!detail::limits_held<Bare, design::StateLimits<1>> && detail::limits_held<typename Law<kLqrBare, T>::Dense, design::StateLimits<1>>);
         typename Law<kLqrBare, T>::Dense dense{damp::as<T>(kLqrBare)};
-        CHECK(dense.set_limits(design::DemandLimit{.state = 1, .outer = {0}, .lower = static_cast<T>(-0.3), .upper = static_cast<T>(0.3)}));
+        CHECK(dense.set_limits(design::StateLimits{.states = {1}, .outer = {0}, .lower = static_cast<T>(-0.3), .upper = static_cast<T>(0.3)}));
         //! The Law with an ActuatorLimits moves it.
         typename Law<kLqrBox, T>::Tunable boxed;
         REQUIRE(boxed.set_limits(design::ActuatorLimits{.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)}));

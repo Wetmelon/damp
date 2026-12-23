@@ -497,7 +497,7 @@ constexpr auto adrc(const P& plant, const Spec& spec = Spec{}, const Opts&... op
  * @tparam T     Scalar
  * @tparam Store Where the matrices live (in the object by default)
  */
-template<LqShape S, typename Est, typename T, typename Store = detail::held_gains_t<S.nc>>
+template<LqShape S, typename Est, typename T, typename Store = detail::HeldGains>
     requires(S.family == LqFamily::adrc && S.ni == 0 && detail::runs_filter<Est>)
 using ADRC = StateFeedback<S, Est, T, Store>;
 

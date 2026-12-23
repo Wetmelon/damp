@@ -4,7 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // Reference tick (#506): the balancer's LQI as most calls tick it, on its reference alone: no
-// x_ref or u_ref, and no DemandLimit. The tick builds no zero for what the call left out.
+// x_ref or u_ref, and no StateLimits. The tick builds no zero for what the call left out.
 
 #include "balancer.hpp"
 #include "damp/controllers/lqi.hpp"

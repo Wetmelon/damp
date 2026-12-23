@@ -106,7 +106,7 @@ namespace damp {
  * | step(r, y_outer, y_inner) | one tick: the outer law, then the inner law on its command |
  * | track(u, r, y_outer, y_inner) | in place of `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the cascade clamped the command |
- * | actuator_limits(), actuator_rate_limits(), integral_limits(), disturbance_limits(), demand_limit() | the inner law's limits, those it has |
+ * | actuator_limits(), actuator_rate_limits(), integral_limits(), disturbance_limits(), state_limits() | the inner law's limits, those it has |
  * | set_limits(opts...) | changes the inner law's limits given, and keeps the others |
  * | last_command(), valid(), reset() | the last command; whether both laws run; resets both |
  * | inner_ticks() | the inner ticks per outer tick, `design::InnerTicks::per_outer_tick` |
@@ -310,10 +310,10 @@ public:
     }
 
     /** @brief Returns the inner law's limit on what its gain's outer terms ask of one state, on an LQ law. */
-    [[nodiscard]] constexpr auto demand_limit() const
-        requires requires(const Inner& in) { in.demand_limit(); }
+    [[nodiscard]] constexpr auto state_limits() const
+        requires requires(const Inner& in) { in.state_limits(); }
     {
-        return inner_.demand_limit();
+        return inner_.state_limits();
     }
 
     /**

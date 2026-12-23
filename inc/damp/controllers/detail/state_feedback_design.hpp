@@ -505,7 +505,6 @@ template<
         .nm = NM,
         .ndu = L.ndu,
         .nyp = point_outputs<Point>,
-        .nc = L.nc,
         .parts = part_if(!is_unset<Fade>, Holds::handover),
     };
     using Result = StateFeedbackResult<kShape, T, Estimator>;

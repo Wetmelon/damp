@@ -24,10 +24,10 @@
  * - public, `set_limits(opts...)`, which is set_limit_options<Kinds>(*this, opts...) with the kinds
  *   the law holds.
  *
- * limit_member names the storage's member of each kind, and lay_over puts an option on it. A demand
- * limit takes an overload of lay_over of its own, and demand_option is its getter's. What another option
+ * limit_member names the storage's member of each kind, and lay_over puts an option on it. What an option
  * holds beside its box (an index list, a softness, the rows of a CoupledLimits) stays the design's: such
- * a law has, private, `same_rows(option)`, which refuses another.
+ * a law has, private, `same_rows(option)`, which refuses another. An LQ law's StateLimits brings its state and
+ * its outer terms with it, so it takes an overload of lay_over of its own (design/state_limits.hpp).
  */
 
 #include "damp/backend.hpp"
@@ -117,12 +117,6 @@ inline constexpr size_t limit_entries = [] {
 /** @brief The count of ActuatorLimits<N, T> and the like. */
 template<template<size_t, typename> class Option, size_t N, typename T>
 inline constexpr size_t limit_entries<Option<N, T>> = N;
-/** @brief A DemandLimit's one cap: its first argument counts its outer terms. */
-template<size_t M, typename T>
-inline constexpr size_t limit_entries<design::DemandLimit<M, T>> = 1;
-/** @brief The caps of a DemandLimits. */
-template<size_t K, size_t M, typename T>
-inline constexpr size_t limit_entries<design::DemandLimits<K, M, T>> = K;
 
 /** @brief The channels of the box @p Box. */
 template<typename Box>
@@ -130,9 +124,6 @@ inline constexpr size_t box_size = 0;
 /** @brief The channels of a Bounds<N, T>. */
 template<size_t N, typename T>
 inline constexpr size_t box_size<Bounds<N, T>> = N;
-/** @brief The caps of a demand limit's DemandTerms<N, T, C>. */
-template<size_t N, typename T, size_t C>
-inline constexpr size_t box_size<DemandTerms<N, T, C>> = C;
 
 /** @brief The member of a storage @p lim that holds the limit of the option kind @p Kind: one line per kind. */
 template<typename Kind, typename Limits>
@@ -149,12 +140,14 @@ template<typename Kind, typename Limits>
         }
     } else if constexpr (damp::is_same_v<Kind, kind::DisturbanceLimits>) {
         return lim.disturbance;
-    } else if constexpr (damp::is_same_v<Kind, kind::DemandLimit>) {
-        return lim.demand;
     } else if constexpr (damp::is_same_v<Kind, kind::OutputLimits>) {
         return lim.output;
     } else if constexpr (damp::is_same_v<Kind, kind::StateLimits>) {
-        return lim.state;
+        if constexpr (requires { lim.demand; }) {
+            return lim.demand; // an LQ law's is on the state's reference
+        } else {
+            return lim.state;
+        }
     } else if constexpr (damp::is_same_v<Kind, kind::CoupledLimits>) {
         return lim.coupled;
     } else if constexpr (damp::is_same_v<Kind, kind::OptimumLimits>) {
@@ -193,66 +186,6 @@ template<typename Limits, typename Option>
 constexpr void lay_over(Limits& lim, const Option& o) {
     auto& box = limit_member<typename Option::option_kind>(lim);
     box = limit_box<limit_entries<Option>, damp::remove_cvref_t<decltype(box.lower(0))>>(o.lower, o.upper);
-}
-
-/**
- * @brief The demand limit @p terms as the option an LQ law's getter returns: a DemandLimit for one cap, a
- *        DemandLimits, innermost first, for more
- *
- * Each `.outer` has a place for every one of the N terms: the cap's own list, in order, then `none` in the
- * places left over, which lay_over reads as no term. A limit that is off is one whose state is left out.
- */
-template<size_t N, typename T, size_t C>
-[[nodiscard]] constexpr auto demand_option(const DemandTerms<N, T, C>& terms) {
-    constexpr size_t none = DemandTerms<N, T, C>::none;
-    const auto       cap = [&](size_t c) {
-        design::DemandLimit<N, T> d{};
-        size_t                    listed = 0;
-        for (size_t j = 0; j < N; ++j) {
-            d.outer[j] = none;
-        }
-        for (size_t j = 0; j < N; ++j) {
-            if (terms.state != none && terms.outer(c, j)) {
-                d.outer[listed++] = j;
-            }
-        }
-        d.state = terms.state;
-        d.lower = terms.lim.lower(c);
-        d.upper = terms.lim.upper(c);
-        return d;
-    };
-    if constexpr (C == 1) {
-        return cap(0);
-    } else {
-        return [&]<size_t... I>(damp::index_sequence<I...>) { return design::DemandLimits(cap(I)...); }(damp::make_index_sequence<C>{});
-    }
-}
-
-/**
- * @brief Puts the caps @p d on the demand limit in the storage @p lim, or turns it off, where each cap
- *        leaves out its state and both ends (DemandLimit<1>{})
- *
- * The places of an `.outer` after its first that hold `none` list no term (demand_option). A list the law
- * cannot use, or a cap with an end and no state, leaves the storage's limit unusable, which take_limits refuses.
- */
-template<typename Limits, size_t C, size_t M, typename U>
-constexpr void lay_over(Limits& lim, const design::DemandLimits<C, M, U>& d) {
-    using Terms = damp::remove_cvref_t<decltype(lim.demand)>;
-    auto listed = d;
-    bool off = true;
-    for (auto& cap : listed.caps) {
-        off = off && cap.state == Terms::none && end_left_out(cap.lower, -damp::numeric_limits<U>::max()) && end_left_out(cap.upper, damp::numeric_limits<U>::max());
-        while (cap.terms > 1 && cap.outer[cap.terms - 1] == Terms::none) {
-            --cap.terms;
-        }
-    }
-    lim.demand = off ? Terms{} : Terms(listed);
-}
-
-/** @brief Puts the demand limit @p d on the storage @p lim, as the one cap of a DemandLimits. */
-template<typename Limits, size_t M, typename U>
-constexpr void lay_over(Limits& lim, const design::DemandLimit<M, U>& d) {
-    lay_over(lim, design::DemandLimits(d));
 }
 
 // ---- the limits of a law that another law runs -------------------------------------------
@@ -321,7 +254,7 @@ template<typename Kinds, typename L, typename... Opts>
         constexpr bool kFit = limits_fit<decltype(lim), Opts...>;
         static_assert(kFit || !limits_held<L, Opts...>, // one the law does not hold has its own message, above
                       "A limit given to set_limits has one entry for each that the law bounds, at each end given: .upper = {a, b} for two, a bare number for one alone. "
-                      "A demand limit has as many caps as the design's.");
+                      "An LQ law's StateLimits lists one state.");
         if constexpr (kFit) {
             if (!(Access::same_rows(law, opts) && ...)) {
                 return false;

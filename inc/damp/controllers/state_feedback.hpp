@@ -55,6 +55,7 @@
 #include "damp/design/plant_model.hpp"
 #include "damp/design/pole_placement.hpp"
 #include "damp/design/setpoint_weights.hpp" // IWYU pragma: export
+#include "damp/design/state_limits.hpp"     // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/design/tracked_outputs.hpp" // IWYU pragma: export
 #include "damp/estimation/kalman.hpp"
@@ -212,7 +213,7 @@ using state_feedback_options = option_set<
     kind::ActuatorLimits,
     kind::ActuatorRateLimits,
     kind::DisturbanceLimits,
-    kind::DemandLimit,
+    kind::StateLimits,
     kind::Handover,
     kind::OperatingPoint,
     kind::InitialEstimate,
@@ -270,7 +271,6 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     constexpr bool   kFilter = (FilterSpec<Opts> || ...);
     constexpr size_t NI = integrator_count<Opts...>();
     constexpr size_t NDU = rate_limited_inputs<NU, Opts...>;
-    constexpr size_t NC = demand_cap_count<Opts...>();
     const auto       filter = [&] {
         if constexpr (kFilter) {
             return filter_spec_of<NX, NU, NY, T, NW, NV>(opts...);
@@ -289,9 +289,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         kFilter || option_count<kind::InitialEstimate, Opts...> == 0,
         "InitialEstimate starts the law's filter, which a filter spec (KalmanNoise, ObserverPoles or ObserverGain) gives: a law on the measured state estimates nothing."
     );
-    detail::StateFeedbackLimits<LqShape{.nx = NX, .nu = NU, .ni = NI, .ndu = NDU, .nc = NC}, T> limits{
+    detail::StateFeedbackLimits<LqShape{.nx = NX, .nu = NU, .ni = NI, .ndu = NDU}, T> limits{
         .actuator = actuator_limits_of<NU, T>(opts...),
-        .demand = demand_terms_of<DemandTerms<NX + NI, T, NC>>(opts...), // its outer terms may be the integrators
+        .demand = demand_terms_of<NX + NI, T>(opts...), // its outer terms may be the integrators
     };
     if constexpr (NDU > 0) {
         limits.actuator_rate = actuator_rate_limits_of<NU, T>(opts...);
@@ -571,10 +571,9 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   the same without it (docs/guide.md, "Limits and anti-windup").
  * - `ActuatorRateLimits`: clamps the command's move from `u_prev`, the law's share of the input
  *   applied last tick. That is `u_sat − u_ff` from `back_calculate()`, else the last command.
- * - `DemandLimit`: limits what the outer terms ask of one state. `.outer` lists those terms by
- *   index, the plant states and then the integrators. The ends are values of that state, absolute
- *   about an operating point as the `ActuatorLimits` are. The gain is the same without it.
- *   `DemandLimits` in its place nests several caps on one state, the smallest clamped first.
+ * - `StateLimits`: clamps the reference of one state, `x*` and what the gain's outer terms ask for on
+ *   top of it. `.outer` lists those terms by index, the plant states and then the integrators, and is
+ *   needed. The state can overshoot its reference and pass the limits. The gain is the same without it.
  * - `IntegralAction`: adds an integrator on each output it lists, `ξ += Ts·(y_ref − Ci·y)` with
  *   `y = C·x + D·u`. The law is then an LQI, or an LQGI with a filter. Its list is some of the
  *   tracked outputs, or every one when left out. Without a `TrackedOutputs` or a disturbance model,

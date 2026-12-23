@@ -345,7 +345,7 @@ template<size_t NY, typename T, typename Aim, typename Action, typename Model>
  *        design::mpc, in their groups, so a law's pack fits its target. The model features (a
  *        disturbance model, TrackedOutputs, MeasuredDisturbance, the delays) make the target, and
  *        so does an IntegralAction's list of outputs, the ones an LQI's target holds at 0 under a
- *        measured d; the rest (a filter spec and its InitialEstimate, the limits, an AntiWindup, DemandLimit,
+ *        measured d; the rest (a filter spec and its InitialEstimate, the limits, an AntiWindup,
  *        Handover, an MPC's terminal option, QP budget, integer inputs, held moves, and DisturbancePreview, a Require)
  *        leave it as it is and are ignored.
  */
@@ -363,7 +363,6 @@ using steady_state_target_kinds = option_set<
     kind::ActuatorLimits,
     kind::ActuatorRateLimits,
     kind::DisturbanceLimits,
-    kind::DemandLimit,
     kind::Handover,
     kind::OutputLimits,
     kind::StateLimits,
@@ -789,7 +788,7 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
  *   ignored, as it does not move the target.
  * - `OperatingPoint`: y_ref is in y's units and the target absolute.
  * - `ActuatorLimits`, `ActuatorRateLimits`, `OutputLimits`, `StateLimits`, `CoupledLimits`,
- *   `DisturbanceLimits`, `DemandLimit`: accepted and ignored. A limit does not bound the target: the law clamps its
+ *   `DisturbanceLimits`, `StateLimits`: accepted and ignored. A limit does not bound the target: the law clamps its
  *   command, or its QP its plan, about the target.
  *
  * @par Errors

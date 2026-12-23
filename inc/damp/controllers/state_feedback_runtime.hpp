@@ -100,7 +100,7 @@ namespace damp {
  * | `design::adrc`'s: placed poles on a chain of integrators, its estimator on [x; d] | `ADRC` | y | the output, held without offset through the target under d̂ |
  *
  * A `MeasuredDisturbance`, an `InputDelay`, an `OutputDelay` (with an estimator), `ActuatorLimits`,
- * `ActuatorRateLimits`, a `DemandLimit`, or a `Handover` adds to any kind and leaves it that kind.
+ * `ActuatorRateLimits`, a `StateLimits`, or a `Handover` adds to any kind and leaves it that kind.
  *
  * What a design does not have is not there to call: the function does not compile, and the data
  * member is an empty type with no storage.
@@ -161,8 +161,8 @@ namespace damp {
  *
  * @par Limits
  * The command is clamped into the `ActuatorLimits`, and its move into the `ActuatorRateLimits`. A
- * `DemandLimit` bounds what the outer terms ask of one state, and `DemandLimits` nests several caps
- * on it. The integrators' share of the command, `−K_ξ·ξ`, is held in the `IntegralLimits`, and d̂ is
+ * `StateLimits` clamps the reference of one state, which the gain's outer terms ask for. The
+ * integrators' share of the command, `−K_ξ·ξ`, is held in the `IntegralLimits`, and d̂ is
  * clamped into the `DisturbanceLimits`. A limit the design leaves out is
  * unbounded. `set_limits()` changes them at run time and takes the design's own options, one or more, and
  * a getter per kind returns the option in force (docs/guide.md, "Limits and anti-windup"):
@@ -172,7 +172,7 @@ namespace damp {
  * | `ActuatorLimits` | `actuator_limits()` | the command u, per input | any design |
  * | `ActuatorRateLimits` | `actuator_rate_limits()` | the command's rate, per input, in u's units per second | an `ActuatorRateLimits` |
  * | `IntegralLimits` | `integral_limits()` | the integrators' share of u, `−K_ξ·ξ`, per input, without u_op | integrators |
- * | `DemandLimit`, or `DemandLimits` with as many caps as the design's | `demand_limit()` | what the outer terms ask of one state; `DemandLimit<1>{}` turns it off | any design but `design::adrc`'s |
+ * | `StateLimits`, with its `.outer` | `state_limits()` | the reference of one state; `StateLimits{.states = {2}}`, with no more, turns it off | any design but `design::adrc`'s |
  * | `DisturbanceLimits` | `disturbance_limits()` | the disturbance estimate d̂, in d's units | a disturbance model |
  *
  * The kinds left out of the call stay as they are, and to move one end, change it on what the getter
@@ -227,8 +227,8 @@ namespace damp {
  * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff | Always |
  * | `last_status()` | what the filter did with the last reading (`UpdateStatus`): `ok`, or `refused` where it was not finite | an estimator |
  * | `last_command()` | the command of the last `control()` or `step()`, or the input the last `track()` handed over from. After a `back_calculate` it is the input reported, which the next `predict()` uses, but on an `ADRC`, which keeps its command as every SISO law does | A law that keeps it: with integrators, an estimator, delay states, or an `ActuatorRateLimits` (less its feedforward where that limit is all) |
- * | `actuator_limits()`, `actuator_rate_limits()`, `integral_limits()`, `demand_limit()`, `disturbance_limits()` | the limits in force, each as the design's option, absolute about an operating point | As the table under Limits says |
- * | `set_limits(opts...)` | changes the limits given from the next tick on, and keeps the others. Refused as a whole (false, nothing changed) for an end that is NaN or ±Inf, a lower end above its upper one, or a demand limit this law cannot hold. One that the design of a `::Tunable` left out does not compile | Except on a `Law<kRes, T>` |
+ * | `actuator_limits()`, `actuator_rate_limits()`, `integral_limits()`, `state_limits()`, `disturbance_limits()` | the limits in force, each as the design's option, absolute about an operating point | As the table under Limits says |
+ * | `set_limits(opts...)` | changes the limits given from the next tick on, and keeps the others. Refused as a whole (false, nothing changed) for an end that is NaN or ±Inf, a lower end above its upper one, or a `StateLimits` this law cannot hold. One that the design of a `::Tunable` left out does not compile | Except on a `Law<kRes, T>` |
  * | `gains()` | the gain K in force, dense, by value: an `ADRC`'s too, whose `ADRCSpec` is its design's `adrc_spec` | Always |
  * | `set_gains(K)` | retunes K alone, and recomputes the integrators' anti-windup maps from it. Refused for an entry that is not finite, a K whose maps cannot be formed, on a `::Tunable` for a nonzero where the design has an exact 0, and on a law that is not `valid()` unless K is all it runs on | Except on a `Law<kRes, T>` |
  * | `set_gains(res)` | installs a redesign of the same shape: the gain, the estimator's model and gain, the target, and the tracking time. The limits and the memory stay, and a law that is not `valid()` starts on the design, limits included. Refused for a failed or continuous result, one for another `sample_time()` than a running law's, an entry that is not finite, a negative tracking time, and on a `::Tunable` for a nonzero where the design has an exact 0 | Except on a `Law<kRes, T>` |
@@ -252,13 +252,13 @@ namespace damp {
  *
  * @tparam S     The sizes and parts (LqShape): states, inputs, integrators, outputs, held outputs,
  *               input delay states, the filter's disturbance states (Est's), measured disturbances,
- *               move limits, the operating point's outputs, demand caps, and a Handover's fade
+ *               move limits, the operating point's outputs, and a Handover's fade
  * @tparam Est   The estimator: a FixedGainObserver, or NoEstimator on the measured state
  * @tparam T     Scalar
  * @tparam Store Where the matrices live: in the object, dense (the default), or on a `constexpr`
  *               design's nonzeros, as `Law<kRes, T>` and its `::Tunable` name it
  */
-template<LqShape S, typename Est = NoEstimator, typename T = float, typename Store = detail::held_gains_t<S.nc>>
+template<LqShape S, typename Est = NoEstimator, typename T = float, typename Store = detail::HeldGains>
 struct StateFeedback
     : private detail::StateFeedbackCore<S, Est, T, Store>,
       public detail::TickForms<StateFeedback<S, Est, T, Store>, typename detail::StateFeedbackCore<S, Est, T, Store>::TickShape> {
@@ -306,10 +306,10 @@ struct StateFeedback
 
     using Core::actuator_limits;
     using Core::actuator_rate_limits;
-    using Core::demand_limit;
     using Core::disturbance_limits;
     using Core::integral_limits;
     using Core::set_limits;
+    using Core::state_limits;
 
     using Core::back_calculate;
     using Core::disturbance_estimate;
@@ -388,7 +388,7 @@ private:
 
 /** @brief StateFeedback law{res}: the sizes, scalar, filter, and target of design::state_feedback's result. */
 template<LqShape S, typename T, typename Observer>
-StateFeedback(const design::StateFeedbackResult<S, T, Observer>&) -> StateFeedback<S, detail::lq_estimator_t<Observer, T>, T, detail::held_gains_t<S.nc>>;
+StateFeedback(const design::StateFeedbackResult<S, T, Observer>&) -> StateFeedback<S, detail::lq_estimator_t<Observer, T>, T, detail::HeldGains>;
 
 /** @brief StateFeedback law{K}: the sizes of a gain matrix, on the measured state. */
 template<size_t NU, size_t NX, typename T>
@@ -411,7 +411,7 @@ struct law_family<design::StateFeedbackResult<S, U, Observer>> {
     template<typename T, typename Est, typename Store>
     using with = StateFeedback<S, Est, T, Store>; ///< StateFeedback with the filter @p Est on the store @p Store
     template<const auto& Res, typename T>
-    using dense = with<T, lq_estimator_t<Observer, T>, held_gains_t<S.nc>>; ///< On dense members
+    using dense = with<T, lq_estimator_t<Observer, T>, HeldGains>; ///< On dense members
     template<const auto& Res, typename T>
     using tunable = with<T, typename filter_on_design<Res, T, Observer, Storage::members>::type, LqStore<Res, T, Storage::members>>; ///< On the design's nonzeros, as members
     template<const auto& Res, typename T>
@@ -534,7 +534,6 @@ template<LQKind Kind>
     s.ni = integral ? ni : 0;
     s.nz = integral ? ni : 0;
     s.nd = 0;
-    s.nc = 1; // the refusal's store holds one cap (LQKindRefused)
     s.family = (Kind == LQKind::adrc) ? LqFamily::adrc : LqFamily::state_feedback;
     return s;
 }

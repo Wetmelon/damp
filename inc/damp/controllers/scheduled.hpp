@@ -222,23 +222,6 @@ template<size_t N, typename T>
     return a.lower == b.lower && a.upper == b.upper;
 }
 
-/**
- * @brief Whether two demand limits are the same: the state, each cap's box, its own terms, and the
- *        cap around it. What a limit takes of K is formed again from the gain in force, so a table
- *        whose limits are the same blends only K.
- */
-template<size_t N, typename T, size_t C>
-[[nodiscard]] constexpr bool same_demand(const DemandTerms<N, T, C>& a, const DemandTerms<N, T, C>& b) {
-    bool same = a.state == b.state && same_box(a.lim, b.lim);
-    for (size_t c = 0; c < C; ++c) {
-        same = same && a.parent(c) == b.parent(c);
-        for (size_t j = 0; j < N; ++j) {
-            same = same && a.own(c, j) == b.own(c, j);
-        }
-    }
-    return same;
-}
-
 /** @brief a + t·(b − a), entry by entry: where a and b are equal, a exactly. */
 template<typename V, typename T>
 [[nodiscard]] constexpr V lerp_entries(const V& a, const V& b, T t) {
@@ -696,14 +679,14 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
     }
 
     /**
-     * @brief Whether @p a and @p b agree in their sample period, their limits (a demand limit's
-     *        caps too), the outputs y_ref holds and the integrated ones, their tracking time, their
+     * @brief Whether @p a and @p b agree in their sample period, their limits (a StateLimits'
+     *        state and terms too), the outputs y_ref holds and the integrated ones, their tracking time, their
      *        pairing, their handover, and their filter's (filter_schedule::same_rest)
      */
     [[nodiscard]] static constexpr bool same_rest(const Design& a, const Design& b) {
         bool same = a.Ts == b.Ts && same_box(a.limits.actuator, b.limits.actuator) && same_box(a.limits.actuator_rate, b.limits.actuator_rate)
                  && same_box(a.limits.integral, b.limits.integral) && same_box(a.limits.disturbance, b.limits.disturbance)
-                 && same_demand(a.limits.demand, b.limits.demand);
+                 && a.limits.demand.same(b.limits.demand);
         if constexpr (Design::kIntegral) {
             same = same && a.integral.Ci == b.integral.Ci && a.integral.Ci_x == b.integral.Ci_x && a.integral.Ci_u == b.integral.Ci_u
                 && a.integral.step == b.integral.step && a.tracking_time == b.tracking_time
@@ -1170,7 +1153,7 @@ concept schedule_switches = selected_design<Design> || sizeof...(Opts) == 0;
  * - `invalid_parameter`: a point is not finite, or not above the one before it, or a
  *   SwitchHysteresis's margin is not finite, negative, or not below half the gap under a point.
  * - `not_schedulable`: a design differs from point 0's in more than its gains: its sample period,
- *   its limits (a demand limit's caps too), its handover, the outputs `y_ref` holds or its integrators read, the
+ *   its limits (a StateLimits' state and terms too), its handover, the outputs `y_ref` holds or its integrators read, the
  *   outputs or states an MPC's limits list, its integer inputs, a filter's start about no point, or a
  *   filter's point on its model that no plant's point places there (its delay states not at the
  *   point's u and its late readings' not at its y).

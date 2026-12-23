@@ -113,7 +113,7 @@ constexpr auto lqr_of(const auto&... opts) {
 constexpr auto kLqrBare = lqr_of();
 constexpr auto kLqrInput = lqr_of(ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
 constexpr auto kLqrRate = lqr_of(ActuatorRateLimits{.lower = {-2.0}, .upper = {2.0}});
-constexpr auto kLqrDemand = lqr_of(DemandLimit{.state = 1, .outer = {0}, .lower = -0.3, .upper = 0.3});
+constexpr auto kLqrDemand = lqr_of(StateLimits{.states = {1}, .outer = {0}, .lower = -0.3, .upper = 0.3});
 constexpr auto kLqrHandover = lqr_of(Handover{.fade_time = 0.1});
 constexpr auto kLqrPoint = lqr_of(OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}}); // a point: x − x_op and u_op + δu
 

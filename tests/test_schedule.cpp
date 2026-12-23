@@ -111,7 +111,7 @@ constexpr StateSpace<2, 1, 1, double, 2, 1> axis_at(double p) {
 }
 
 constexpr auto capped_at(double p, double cap) {
-    return design::state_feedback(axis_at(p), design::LQRCost{.Q = Matrix{{4.0, 0.0}, {0.0, 1.0}}, .R = 1.0}, design::DemandLimit{.state = 1, .outer = {0}, .lower = -cap, .upper = cap});
+    return design::state_feedback(axis_at(p), design::LQRCost{.Q = Matrix{{4.0, 0.0}, {0.0, 1.0}}, .R = 1.0}, design::StateLimits{.states = {1}, .outer = {0}, .lower = -cap, .upper = cap});
 }
 
 static constexpr auto kCappedTable = design::schedule({0.0, 1.0}, [](double p) { return capped_at(p, 0.5); });

@@ -1848,10 +1848,10 @@ TEST_SUITE("NaN guards") {
                 CHECK_FALSE(lq.set_limits(design::ActuatorLimits{.lower = end}));
                 CHECK_FALSE(lq.set_limits(design::ActuatorRateLimits{.lower = end}));
                 CHECK_FALSE(lq.set_limits(design::IntegralLimits{.upper = end}));
-                CHECK_FALSE(lq.set_limits(design::DemandLimit{.state = 1, .outer = {0}, .lower = end, .upper = T{1}}));
-                CHECK_FALSE(lq.set_limits(design::DemandLimit{.state = 1, .outer = {0}, .lower = T{-1}, .upper = end}));
+                CHECK_FALSE(lq.set_limits(design::StateLimits{.states = {1}, .outer = {0}, .lower = end, .upper = T{1}}));
+                CHECK_FALSE(lq.set_limits(design::StateLimits{.states = {1}, .outer = {0}, .lower = T{-1}, .upper = end}));
                 //! A demand limit's box went through as<T>(), which reads an infinite end as unbounded, before it was tested: the design took one.
-                CHECK(design::state_feedback(plant, weights, design::DemandLimit{.state = 1, .outer = {0}, .lower = -1.0, .upper = static_cast<double>(end)}).status == DesignStatus::invalid_parameter);
+                CHECK(design::state_feedback(plant, weights, design::StateLimits{.states = {1}, .outer = {0}, .lower = -1.0, .upper = static_cast<double>(end)}).status == DesignStatus::invalid_parameter);
                 auto o = of_before;
                 o.lower = end;
                 CHECK_FALSE(of.set_limits(o));
@@ -1872,7 +1872,7 @@ TEST_SUITE("NaN guards") {
         CHECK(lq.actuator_limits().upper[0] == lq_before.actuator.upper(0));
         CHECK(lq.actuator_rate_limits().lower[0] == T{-5});
         CHECK(lq.integral_limits().upper[0] == lq_before.integral.upper(0));
-        CHECK(lq.demand_limit().state == lq_before.demand.state);
+        CHECK(lq.state_limits().states[0] == lq_before.demand.state);
         CHECK(of.disturbance_limits().lower[0] == of_before.lower[0]);
         CHECK(law.actuator_limits().upper[0] == T{1});
         CHECK(law.actuator_rate_limits().lower[0] == T{-5});

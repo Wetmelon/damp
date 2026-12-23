@@ -4,11 +4,12 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // Reference tick (#307): the balancer's LQG with a disturbance model, its 9-state filter on 4
-// readings (#301), with a DemandLimit on the lean (#300), as Law<kRes, float>, stepped about a
+// readings (#301), with a StateLimits on the lean (#300), as Law<kRes, float>, stepped about a
 // reference point.
 
-#include "balancer.hpp"
 #include "damp/controllers/lqg.hpp"
+
+#include "balancer.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/toolbox/bounds.hpp"
 
@@ -18,7 +19,7 @@ using namespace damp::design;
 
 constexpr auto kLqg = state_feedback(
     codegen::kBalancer, codegen::kTs, codegen::kCost, codegen::kNoise, CustomDisturbance{.Bd = codegen::kLoads, .outputs = {0}, .walk = codegen::kLoadWalk}, InputDelay<3>{codegen::kDelay},
-    DemandLimit{.state = 2, .outer = {0, 1}, .lower = -0.26, .upper = 0.26}, codegen::kTorque
+    StateLimits{.states = {2}, .outer = {0, 1}, .lower = -0.26, .upper = 0.26}, codegen::kTorque
 );
 
 } // namespace
