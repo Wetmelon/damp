@@ -50,50 +50,60 @@ template<typename T, typename S>
 /// From rest to rest, in a time given.
 template<typename T>
 [[nodiscard]] constexpr design::PolyTrajectoryResult<3, T> min_accel(T from, T to, T duration) {
-    return design::trajectory(design::StartBoundary{from, design::kZero}, design::EndBoundary{to, design::kZero}, design::Duration{duration});
+    return design::trajectory(design::StartBoundary{from, design::kZero}, design::EndBoundary{to, design::kZero}, design::Times{duration});
 }
 template<typename T>
 [[nodiscard]] constexpr design::PolyTrajectoryResult<5, T> min_jerk(T from, T to, T duration) {
     return design::trajectory(
-        design::StartBoundary{from, design::kZero, design::kZero}, design::EndBoundary{to, design::kZero, design::kZero}, design::Duration{duration}
+        design::StartBoundary{from, design::kZero, design::kZero}, design::EndBoundary{to, design::kZero, design::kZero}, design::Times{duration}
     );
 }
 template<typename T>
 [[nodiscard]] constexpr design::PolyTrajectoryResult<7, T> min_snap(T from, T to, T duration) {
     return design::trajectory(
         design::StartBoundary{from, design::kZero, design::kZero, design::kZero}, design::EndBoundary{to, design::kZero, design::kZero, design::kZero},
-        design::Duration{duration}
+        design::Times{duration}
     );
 }
 
-/// A move's own points and times, its ends and the points between them apart.
-template<size_t N, typename T>
-[[nodiscard]] constexpr auto through(const damp::array<T, N>& times, const damp::array<T, N>& points, const auto& start, const auto& end) {
-    if constexpr (N == 2) {
-        return design::trajectory(start, end, design::Times{times});
-    } else {
-        damp::array<T, N - 2> between{};
-        for (size_t i = 0; i + 2 < N; ++i) {
-            between[i] = points[i + 1];
-        }
-        return design::trajectory(start, design::Waypoints{between}, end, design::Times{times});
-    }
-}
-template<size_t N, typename T>
-[[nodiscard]] constexpr design::SplineResult<N, 3, T>
-cubic_spline(const damp::array<T, N>& times, const damp::array<T, N>& points, const MoveEnd<T>& start = {}, const MoveEnd<T>& end = {}) {
-    return through(times, points, design::StartBoundary{points[0], start.velocity}, design::EndBoundary{points[N - 1], end.velocity});
-}
-template<size_t N, typename T>
-[[nodiscard]] constexpr design::SplineResult<N, 5, T>
-quintic_spline(const damp::array<T, N>& times, const damp::array<T, N>& points, const MoveEnd<T>& start = {}, const MoveEnd<T>& end = {}) {
-    return through(times, points, design::StartBoundary{points[0], start.velocity, start.acceleration}, design::EndBoundary{points[N - 1], end.velocity, end.acceleration});
-}
-
+/// The spline through points at times, the first of them its start's. design::trajectory makes the same one, but for two points, which
+/// it joins by a polynomial, and for a start at another time than 0, which it does not take.
 template<size_t Order, size_t N, typename T>
 [[nodiscard]] constexpr design::SplineResult<N, Order, T>
 spline(const damp::array<T, N>& times, const damp::array<T, N>& points, const MoveEnd<T>& start = {}, const MoveEnd<T>& end = {}) {
     return design::detail::spline<Order>(times, points, start, end);
+}
+template<size_t N, typename T>
+[[nodiscard]] constexpr auto through(const damp::array<T, N>& times, const damp::array<T, N>& points, const auto& start, const auto& end) {
+    damp::array<T, N - 2> between{};
+    damp::array<T, N - 1> arrivals{};
+    for (size_t i = 0; i + 1 < N; ++i) {
+        arrivals[i] = times[i + 1];
+        if (i + 2 < N) {
+            between[i] = points[i + 1];
+        }
+    }
+    return design::trajectory(start, end, design::Waypoints{between}, design::Times{arrivals});
+}
+template<size_t N, typename T>
+[[nodiscard]] constexpr design::SplineResult<N, 3, T>
+cubic_spline(const damp::array<T, N>& times, const damp::array<T, N>& points, const MoveEnd<T>& start = {}, const MoveEnd<T>& end = {}) {
+    if constexpr (N > 2) {
+        if (times[0] == T{0}) {
+            return through(times, points, design::StartBoundary{points[0], start.velocity}, design::EndBoundary{points[N - 1], end.velocity});
+        }
+    }
+    return test::spline<3>(times, points, start, end);
+}
+template<size_t N, typename T>
+[[nodiscard]] constexpr design::SplineResult<N, 5, T>
+quintic_spline(const damp::array<T, N>& times, const damp::array<T, N>& points, const MoveEnd<T>& start = {}, const MoveEnd<T>& end = {}) {
+    if constexpr (N > 2) {
+        if (times[0] == T{0}) {
+            return through(times, points, design::StartBoundary{points[0], start.velocity, start.acceleration}, design::EndBoundary{points[N - 1], end.velocity, end.acceleration});
+        }
+    }
+    return test::spline<5>(times, points, start, end);
 }
 
 } // namespace damp::test

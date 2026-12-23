@@ -63,7 +63,7 @@ TEST_SUITE("Trajectory design") {
     TEST_CASE_TEMPLATE("the limits given pick the profile, and the options may come in any order", T, float, double) {
         const damp::trajectory::TrajectoryLimits<T> lim{T(0.5), T(2), T(1), T(40)};
         const auto                                  trapezoid = design::trajectory(StartBoundary{T(0.1), T(0.2)}, EndBoundary{T(0.6)}, kSpeed, kAccel, kBrake);
-        const auto                                  curve = design::trajectory(kJerk, kBrake, EndBoundary{T(0.6)}, kAccel, StartBoundary{T(0.1), T(0.2), T(0.5)}, kSpeed);
+        const auto                                  curve = design::trajectory(StartBoundary{T(0.1), T(0.2), T(0.5)}, EndBoundary{T(0.6)}, kJerk, kBrake, kAccel, kSpeed);
         const auto                                  smooth = design::trajectory(StartBoundary{T(0.1), T(0.2)}, EndBoundary{T(0.6)}, kSpeed, kAccel, kBrake, kJerk, SnapLimit{5000.0});
         static_assert(std::is_same_v<decltype(trapezoid), const TrapezoidalResult<T>>);
         static_assert(std::is_same_v<decltype(curve), const ScurveResult<T>>);
@@ -92,10 +92,10 @@ TEST_SUITE("Trajectory design") {
             design::trajectory(StartBoundary{ref}, EndBoundary{T(0.6)}, kSpeed, kAccel), design::trajectory(StartBoundary{T(0.1), T(0.2)}, EndBoundary{T(0.6)}, kSpeed, kAccel), 1e-15
         );
         // in a time given, the other end says how much of it
-        const auto quintic = design::trajectory(StartBoundary{ref}, EndBoundary{T(0.6), kZero, kZero}, Duration{0.8});
+        const auto quintic = design::trajectory(StartBoundary{ref}, EndBoundary{T(0.6), kZero, kZero}, Times{0.8});
         static_assert(std::is_same_v<decltype(quintic), const PolyTrajectoryResult<5, T>>);
         CHECK(quintic.eval_jet(T(0))[2] == doctest::Approx(1.0));
-        static_assert(std::is_same_v<decltype(design::trajectory(StartBoundary{ref}, EndBoundary{ref}, Duration{0.8})), PolyTrajectoryResult<5, T>>);
+        static_assert(std::is_same_v<decltype(design::trajectory(StartBoundary{ref}, EndBoundary{ref}, Times{0.8})), PolyTrajectoryResult<5, T>>);
 
         // a snap limit has no plan for a start that speeds up, and says so
         CHECK(design::trajectory(StartBoundary{ref}, EndBoundary{T(0.6)}, kSpeed, kAccel, kJerk, SnapLimit{5000.0}).status == DesignStatus::invalid_parameter);
@@ -104,7 +104,7 @@ TEST_SUITE("Trajectory design") {
     }
 
     TEST_CASE_TEMPLATE("in a given time, what the ends give is the order of the curve", T, float, double) {
-        const auto line = design::trajectory(StartBoundary{T(0)}, EndBoundary{T(0.2)}, Duration{0.8});
+        const auto line = design::trajectory(StartBoundary{T(0)}, EndBoundary{T(0.2)}, Times{0.8});
         static_assert(std::is_same_v<decltype(line), const PolyTrajectoryResult<1, T>>);
         CHECK(line.eval(T(0.4)).position == doctest::Approx(0.1));
         CHECK(line.eval(T(0.4)).velocity == doctest::Approx(0.25));
@@ -112,46 +112,90 @@ TEST_SUITE("Trajectory design") {
             CHECK(line.eval(t).position == T(0.2));
             CHECK(line.eval(t).velocity == T(0));
         }
-        static_assert(std::is_same_v<decltype(design::trajectory(StartBoundary{T(0), kZero}, EndBoundary{T(1), kZero}, Duration{1.0})), PolyTrajectoryResult<3, T>>);
-        static_assert(std::is_same_v<decltype(design::trajectory(StartBoundary{T(0), 0, 0, 0}, EndBoundary{T(1), 0, 0, 0}, Duration{1.0})), PolyTrajectoryResult<7, T>>);
+        static_assert(std::is_same_v<decltype(design::trajectory(StartBoundary{T(0), kZero}, EndBoundary{T(1), kZero}, Times{1.0})), PolyTrajectoryResult<3, T>>);
+        static_assert(std::is_same_v<decltype(design::trajectory(StartBoundary{T(0), 0, 0, 0}, EndBoundary{T(1), 0, 0, 0}, Times{1.0})), PolyTrajectoryResult<7, T>>);
 
         // through the snap at both ends: a load that a trolley's acceleration carries by its fourth derivative
-        const auto nonic = design::trajectory(StartBoundary{T(0), 0, 0, 0, 0}, EndBoundary{T(1), T(1.5), T(-2), T(3), T(20)}, Duration{1.0});
+        const auto nonic = design::trajectory(StartBoundary{T(0), 0, 0, 0, 0}, EndBoundary{T(1), T(1.5), T(-2), T(3), T(20)}, Times{1.0});
         static_assert(std::is_same_v<decltype(nonic), const PolyTrajectoryResult<9, T>>);
         REQUIRE(nonic.success);
         const auto near_end = nonic.template eval_jet<5>(T(1) - T(1e-6));
         CHECK(near_end[1] == doctest::Approx(1.5).epsilon(1e-3));
         CHECK(near_end[3] == doctest::Approx(3.0).epsilon(1e-2));
         CHECK(near_end[4] == doctest::Approx(20.0).epsilon(1e-2));
-        CHECK(design::trajectory(StartBoundary{T(0)}, EndBoundary{T(1)}, Duration{0.0}).status == DesignStatus::invalid_parameter);
-        CHECK(design::trajectory(StartBoundary{T(0)}, EndBoundary{T(1)}, Duration{damp::test::runtime_nan<T>()}).status == DesignStatus::invalid_parameter);
+        CHECK(design::trajectory(StartBoundary{T(0)}, EndBoundary{T(1)}, Times{0.0}).status == DesignStatus::invalid_parameter);
+        CHECK(design::trajectory(StartBoundary{T(0)}, EndBoundary{T(1)}, Times{damp::test::runtime_nan<T>()}).status == DesignStatus::invalid_parameter);
     }
 
     TEST_CASE_TEMPLATE("waypoints are passed at their times, on one axis and on two", T, float, double) {
-        const auto one = design::trajectory(StartBoundary{T(0), kZero}, Waypoints{0.3, 0.1}, EndBoundary{T(0.5), T(0.2)}, Times{0.5, 1.0, 1.4, 2.0});
+        const auto one = design::trajectory(StartBoundary{T(0), kZero}, EndBoundary{T(0.5), T(0.2)}, Waypoints{0.3, 0.1}, Times{0.5, 0.9, 1.5});
         static_assert(std::is_same_v<decltype(one), const SplineResult<4, 3, T>>);
         REQUIRE(one.success);
-        CHECK(one.eval(T(1)).position == doctest::Approx(0.3));
-        CHECK(one.eval(T(1.4)).position == doctest::Approx(0.1));
+        CHECK(one.eval(T(0.5)).position == doctest::Approx(0.3));
+        CHECK(one.eval(T(0.9)).position == doctest::Approx(0.1));
 
         const auto two = design::trajectory(
-            StartBoundary{ColVec{T(0), T(1)}, kZero, kZero}, Waypoints{ColVec{0.3, 1.2}, ColVec{0.1, 1.5}}, EndBoundary{ColVec{0.5, 1.0}, kZero, kZero}, Times{0.5, 1.0, 1.4, 2.0}
+            StartBoundary{ColVec{T(0), T(1)}, kZero, kZero}, EndBoundary{ColVec{0.5, 1.0}, kZero, kZero}, Waypoints{ColVec{0.3, 1.2}, ColVec{0.1, 1.5}}, Times{0.5, 0.9, 1.5}
         );
         static_assert(std::is_same_v<decltype(two), const MoveGroupResult<2, SplineResult<4, 5, T>>>);
         REQUIRE(two.success);
-        damp::trajectory::Trajectory player{two}; // its clock starts at 0, at the first of the times
+        damp::trajectory::Trajectory player{two};
         CHECK(player.eval(T(0))[1].position == T(1));
         CHECK(player.eval(T(0.5))[0].position == doctest::Approx(0.3));
         CHECK(player.eval(T(0.9))[1].position == doctest::Approx(1.5));
         CHECK(player.eval(T(1.5))[0].position == T(0.5));
 
         const damp::array<double, 2> points{0.3, 0.1};
-        const damp::array<double, 4> times{0.5, 1.0, 1.4, 2.0};
-        check_same(one, design::trajectory(StartBoundary{T(0), kZero}, Waypoints{points}, EndBoundary{T(0.5), T(0.2)}, Times{times}), 1e-15);
+        const damp::array<double, 3> times{0.5, 0.9, 1.5};
+        check_same(one, design::trajectory(StartBoundary{T(0), kZero}, EndBoundary{T(0.5), T(0.2)}, Waypoints{points}, Times{times}), 1e-15);
 
-        const auto back = design::trajectory(StartBoundary{T(0), kZero}, Waypoints{0.3, 0.1}, EndBoundary{T(0.5), kZero}, Times{0.5, 1.0, 1.0, 2.0});
+        const auto back = design::trajectory(StartBoundary{T(0), kZero}, EndBoundary{T(0.5), kZero}, Waypoints{0.3, 0.1}, Times{0.5, 0.5, 1.5});
         CHECK(back.status == DesignStatus::invalid_parameter);
         CHECK(back.eval(T(1)).position == T(0));
+        CHECK(design::trajectory(StartBoundary{T(0), kZero}, EndBoundary{T(0.5), kZero}, Waypoints{0.3}, Times{0.0, 1.0}).status == DesignStatus::invalid_parameter); // at the start's time
+    }
+
+    TEST_CASE_TEMPLATE("axes that move stop where they are under a limit along the line, and take no target off it", T, float, double) {
+        const auto check_stop = [](const auto& start, const ColVec<2, T>& here, const ColVec<2, T>& v, const auto&... limits) {
+            const auto stop = design::trajectory(start, EndBoundary{here}, limits...);
+            REQUIRE(stop.success);
+            damp::trajectory::Trajectory player{stop};
+            const double                 speed = std::hypot(static_cast<double>(v[0]), static_cast<double>(v[1]));
+            const double                 tol = std::is_same_v<T, float> ? 1e-5 : 1e-12;
+            double                       last = speed;
+            double                       farthest = 0.0;
+            for (int k = 0; k <= 200; ++k) {
+                const auto   at = player.eval(stop.duration * static_cast<T>(k) / T(200));
+                const double dx = static_cast<double>(at[0].position - here[0]);
+                const double dy = static_cast<double>(at[1].position - here[1]);
+                const double now = ((static_cast<double>(at[0].velocity) * static_cast<double>(v[0])) + (static_cast<double>(at[1].velocity) * static_cast<double>(v[1]))) / speed;
+                REQUIRE(std::abs((dx * static_cast<double>(v[1])) - (dy * static_cast<double>(v[0]))) <= tol * speed);      // on the line it moved along
+                REQUIRE(std::hypot(static_cast<double>(at[0].velocity), static_cast<double>(at[1].velocity)) <= 1.0 + tol); // under the number
+                REQUIRE(std::abs(now - last) <= (5.0 * static_cast<double>(stop.duration) / 200.0) + tol);                  // and its acceleration
+                last = now;
+                farthest = std::max(farthest, std::hypot(dx, dy));
+            }
+            CHECK(farthest > 0.5 * speed * speed / 5.0 * 0.99); // no shorter than its brakes allow
+            const auto end = player.eval(stop.duration);
+            CHECK(end[0].position == here[0]);
+            CHECK(end[1].position == here[1]);
+            CHECK(end[0].velocity == T(0));
+        };
+        const ColVec<2, T> here{T(0.3), T(-0.2)};
+        const ColVec<2, T> v{T(0.1), T(0.05)};
+        check_stop(StartBoundary{here, v}, here, v, VelocityLimit{1.0}, AccelerationLimit{5.0});
+        check_stop(StartBoundary{here, v}, here, v, VelocityLimit{1.0}, AccelerationLimit{5.0}, JerkLimit{50.0});
+        check_stop(StartBoundary{here, v, ColVec<2, T>{T(-1), T(-0.5)}}, here, v, VelocityLimit{1.0}, AccelerationLimit{5.0}, JerkLimit{50.0}); // on its brakes already
+
+        // At rest there is nothing to do, and a target off the line the axes move along needs a limit for each.
+        const auto stay = design::trajectory(StartBoundary{here}, EndBoundary{here}, VelocityLimit{1.0}, AccelerationLimit{5.0}, JerkLimit{50.0});
+        CHECK(stay.success);
+        CHECK(stay.duration == T(0));
+        const ColVec<2, T> there{T(0.3), T(0.4)};
+        CHECK(design::trajectory(StartBoundary{here, v}, EndBoundary{there}, VelocityLimit{1.0}, AccelerationLimit{5.0}).status == DesignStatus::invalid_parameter);
+        CHECK(design::trajectory(StartBoundary{here, v}, EndBoundary{there}, VelocityLimit{ColVec{1.0, 1.0}}, AccelerationLimit{ColVec{5.0, 5.0}}).success);
+        const ColVec<2, T> bad{T(0.1), damp::test::runtime_nan<T>()};
+        CHECK(design::trajectory(StartBoundary{here, bad}, EndBoundary{here}, VelocityLimit{1.0}, AccelerationLimit{5.0}).status == DesignStatus::invalid_parameter);
     }
 
     TEST_CASE_TEMPLATE("from rest to rest, several axes go in a straight line, under a limit along it or one for each", T, float, double) {
@@ -282,12 +326,12 @@ TEST_SUITE("Trajectory design") {
             refused(design::trajectory(StartBoundary{a}, EndBoundary{b}, VelocityLimit{bad}, kAccel, kJerk), T(1));
             refused(design::trajectory(StartBoundary{a}, EndBoundary{b}, VelocityLimit{ColVec{T(1), T(1)}}, AccelerationLimit{ColVec{T(1), bad}}), T(1));
             refused(design::trajectory(StartBoundary{a}, EndBoundary{ColVec{T(2), T(1)}}, VelocityLimit{ColVec{T(1), bad}}, AccelerationLimit{ColVec{T(1), T(1)}}), T(1)); // of an axis that stays
-            refused(design::trajectory(StartBoundary{a}, EndBoundary{b}, Duration{bad}), T(1));
+            refused(design::trajectory(StartBoundary{a}, EndBoundary{b}, Times{bad}), T(1));
         }
         for (const T bad : {nan, inf}) {
             refused(design::trajectory(StartBoundary{a}, EndBoundary{ColVec{bad, T(3)}}, kSpeed, kAccel, kJerk), T(1));
             refused(design::trajectory(StartBoundary{a}, EndBoundary{ColVec{bad, T(3)}}, VelocityLimit{b}, AccelerationLimit{b}), T(1));
-            refused(design::trajectory(StartBoundary{a}, EndBoundary{ColVec{bad, T(3)}}, Duration{1.0}), T(1));
+            refused(design::trajectory(StartBoundary{a}, EndBoundary{ColVec{bad, T(3)}}, Times{1.0}), T(1));
             refused(design::trajectory(StartBoundary{a, ColVec{bad, T(0)}}, EndBoundary{b}, kSpeed, kAccel, kJerk), T(1));
             refused(design::trajectory(StartBoundary{a, ColVec{bad, T(0)}}, EndBoundary{b}, VelocityLimit{b}, AccelerationLimit{b}, JerkLimit{b}), T(1));
         }

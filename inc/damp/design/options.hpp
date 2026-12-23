@@ -128,16 +128,15 @@ struct Require {};               ///< Require: the margins a law's loop must hav
 struct ArmPoseNoise {};          ///< ArmPoseNoise: design::serial_arm_pose's noise, the argument after the chain, never an option
 struct LinkAttitude {};          ///< LinkAttitude: an attitude filter on one link of an arm-pose filter
 struct ImuMounts {};             ///< ImuMounts: each IMU's orientation on its link in an arm-pose filter
-struct StartBoundary {};         ///< StartBoundary: the state a planned move starts from
-struct EndBoundary {};           ///< EndBoundary: the state it ends in
+struct StartBoundary {};         ///< StartBoundary: the state a planned move starts from, design::trajectory's first argument, never an option
+struct EndBoundary {};           ///< EndBoundary: the state it ends in, its second one
 struct Waypoints {};             ///< Waypoints: the points it passes between
 struct VelocityLimit {};         ///< VelocityLimit: the velocity limit of a planned move
 struct AccelerationLimit {};     ///< AccelerationLimit: its acceleration limit
 struct DecelerationLimit {};     ///< DecelerationLimit: its acceleration limit where it slows down
 struct JerkLimit {};             ///< JerkLimit: its jerk limit, which makes it an S-curve
 struct SnapLimit {};             ///< SnapLimit: its snap limit, which smooths the S-curve further
-struct Duration {};              ///< Duration: the time a planned move takes
-struct Times {};                 ///< Times: when a planned move passes each of its points
+struct Times {};                 ///< Times: when a planned move passes each of its points after the start
 
 } // namespace kind
 
@@ -859,11 +858,12 @@ consteval bool refuse_known_option() {
     } else if constexpr (
         damp::is_same_v<K, kind::StartBoundary> || damp::is_same_v<K, kind::EndBoundary> || damp::is_same_v<K, kind::Waypoints> || damp::is_same_v<K, kind::VelocityLimit>
         || damp::is_same_v<K, kind::AccelerationLimit> || damp::is_same_v<K, kind::DecelerationLimit> || damp::is_same_v<K, kind::JerkLimit>
-        || damp::is_same_v<K, kind::SnapLimit> || damp::is_same_v<K, kind::Duration> || damp::is_same_v<K, kind::Times>
+        || damp::is_same_v<K, kind::SnapLimit> || damp::is_same_v<K, kind::Times>
     ) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "The boundaries, the waypoints, the motion limits, a Duration, and Times are options of design::trajectory, not of this design "
+            "The motion limits, Waypoints, and Times are options of design::trajectory, not of this design, and a StartBoundary and an EndBoundary are its "
+            "first two arguments: design::trajectory(StartBoundary{...}, EndBoundary{...}, opts...) "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::ArmPoseNoise>) {

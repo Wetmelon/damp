@@ -8,7 +8,7 @@ using namespace damp;
 using namespace damp::design;
 
 #ifdef FIXED
-constexpr auto kMove = design::trajectory(StartBoundary{0.0}, EndBoundary{0.2}, Duration{0.8});
+constexpr auto kMove = design::trajectory(StartBoundary{0.0}, EndBoundary{0.2}, Times{0.8});
 #else
 constexpr auto kMove = design::trajectory(StartBoundary{0.0}, EndBoundary{0.2});
 #endif

@@ -310,9 +310,8 @@ static_assert(std::is_same_v<detail::first_order_plant_estimator_options, detail
 static_assert(takes_exactly<detail::parameter_drift_monitor_options>);
 static_assert(takes_exactly<detail::serial_arm_pose_options, kind::LinkAttitude, kind::ImuMounts>);
 static_assert(takes_exactly<
-              detail::trajectory_options, kind::StartBoundary, kind::EndBoundary, kind::Waypoints, kind::VelocityLimit, kind::AccelerationLimit, kind::DecelerationLimit,
-              kind::JerkLimit, kind::SnapLimit, kind::Duration, kind::Times>);
-static_assert(detail::trajectory_options::excludes<kind::Duration, kind::Times>);
+              detail::trajectory_options, kind::Waypoints, kind::Times, kind::VelocityLimit, kind::AccelerationLimit, kind::DecelerationLimit,
+              kind::JerkLimit, kind::SnapLimit>);
 
 // ---------------------------------------------------------------------------------------------
 // Nonlinear models

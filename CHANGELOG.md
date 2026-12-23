@@ -12,7 +12,7 @@ and [known limitations](docs/known_limitations.md)).
 ### Added
 
 - The motion pack, `damp/motion_pack.hpp`, opt-in outside `control.hpp`: motion profiles in `damp::trajectory` and robot kinematics in `damp::kinematics`, with their design calls in `damp::design` (#467).
-- `design::trajectory(StartBoundary{…}, EndBoundary{…}, opts...)` plans a move of one axis or several, at compile time or at start-up: under a velocity and an acceleration limit it is trapezoidal, with a jerk limit an S-curve, both in the least time, and in a `Duration`, or through `Waypoints` at `Times`, a polynomial or a spline. `Trajectory` plays it on a clock (#462).
+- `design::trajectory(StartBoundary{…}, EndBoundary{…}, opts...)` plans a move of one axis or several, at compile time or at start-up: under a velocity and an acceleration limit it is trapezoidal, with a jerk limit an S-curve, both in the least time, and at `Times` of your own a polynomial, or a spline through `Waypoints`. `Trajectory` plays it on a clock (#462).
 - A move under limits brakes within its `DecelerationLimit` and speeds up within its `AccelerationLimit` on every ramp, one that stops and turns back included (#499).
 - An S-curve takes an acceleration at both ends: it plans in the least time from the state an axis has to a position, a velocity, and an acceleration. A start past its velocity limit eases its braking where that arrives sooner (#568).
 - `Law<kMove, float>` of a `constexpr` planned move, or of a cam, plays it from flash with only its clock, or its maps, in RAM, and `runtime_t<decltype(kMove), float>` names the player that holds the plan in RAM (#619).

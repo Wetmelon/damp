@@ -88,9 +88,9 @@ constexpr auto                      kTrapezoid = design::trajectory(kFrom, kTo, 
 constexpr auto                      kScurve = design::trajectory(kFrom, kTo, kSpeed, kAccel, design::JerkLimit{40.0});
 
 // The smoothest curves in that time: at rest up to the acceleration (minimum jerk), and up to the jerk (minimum snap)
-constexpr design::Duration kTime{kScurve.duration};
-constexpr auto             kMinJerk = design::trajectory(design::StartBoundary{0.0, 0.0, 0.0}, design::EndBoundary{1.0, 0.0, 0.0}, kTime);
-constexpr auto             kMinSnap = design::trajectory(design::StartBoundary{0.0, 0.0, 0.0, 0.0}, design::EndBoundary{1.0, 0.0, 0.0, 0.0}, kTime);
+constexpr design::Times kTime{kScurve.duration};
+constexpr auto          kMinJerk = design::trajectory(design::StartBoundary{0.0, 0.0, 0.0}, design::EndBoundary{1.0, 0.0, 0.0}, kTime);
+constexpr auto          kMinSnap = design::trajectory(design::StartBoundary{0.0, 0.0, 0.0, 0.0}, design::EndBoundary{1.0, 0.0, 0.0, 0.0}, kTime);
 static_assert(kTrapezoid && kScurve && kMinJerk && kMinSnap);
 
 /** The cam's cycle: up in 0.4 of a turn, a dwell of 0.1, back in 0.4, and a dwell of 0.1. */

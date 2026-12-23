@@ -66,9 +66,9 @@ constexpr design::AccelerationLimit kAccel{4.0};
 
 static constinit Trajectory trapezoid{design::trajectory(kFrom, kTo, kSpeed, kAccel).as<float>()};
 static constinit Trajectory scurve{design::trajectory(kFrom, kTo, kSpeed, kAccel, design::JerkLimit{40.0}).as<float>()};
-static constinit Trajectory quintic{design::trajectory(design::StartBoundary{0.0, 0.0, 0.0}, design::EndBoundary{1.0, 0.0, 0.0}, design::Duration{1.0}).as<float>()};
+static constinit Trajectory quintic{design::trajectory(design::StartBoundary{0.0, 0.0, 0.0}, design::EndBoundary{1.0, 0.0, 0.0}, design::Times{1.0}).as<float>()};
 static constinit Trajectory spline{
-    design::trajectory(design::StartBoundary{0.0, 0.0}, design::Waypoints{0.3}, design::EndBoundary{1.0, 0.0}, design::Times{0.0, 0.5, 1.0}).as<float>()
+    design::trajectory(design::StartBoundary{0.0, 0.0}, design::EndBoundary{1.0, 0.0}, design::Waypoints{0.3}, design::Times{0.5, 1.0}).as<float>()
 };
 
 // One of each other generator: a cam, an online axis, a shaper and the two path planners.

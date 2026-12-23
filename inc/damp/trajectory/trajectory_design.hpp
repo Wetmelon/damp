@@ -174,7 +174,7 @@ template<typename T, size_t K, typename... D>
  */
 template<typename... D>
 struct StartBoundary : detail::Boundary<D...> {
-    using option_kind = kind::StartBoundary; ///< Design option kind
+    using option_kind = kind::StartBoundary; ///< The start of design::trajectory, its first argument, never an option
 
     /** @brief Constructs the start from its position and derivatives, in order, or from one state. */
     constexpr explicit StartBoundary(const D&... d) : detail::Boundary<D...>{typename detail::Boundary<D...>::Entries(d...)} {}
@@ -192,7 +192,7 @@ StartBoundary(const D&...) -> StartBoundary<D...>;
  */
 template<typename... D>
 struct EndBoundary : detail::Boundary<D...> {
-    using option_kind = kind::EndBoundary; ///< Design option kind
+    using option_kind = kind::EndBoundary; ///< The end of design::trajectory, its second argument, never an option
 
     /** @brief Constructs the end from its position and derivatives, in order, or from one state. */
     constexpr explicit EndBoundary(const D&... d) : detail::Boundary<D...>{typename detail::Boundary<D...>::Entries(d...)} {}
@@ -300,33 +300,22 @@ struct SnapLimit {
 };
 
 /**
- * @brief Sets how long a move takes, in place of limits.
+ * @brief Sets when a move passes each of its Waypoints and arrives at its end, in place of limits.
  *
- * The move is then the smoothest curve between its ends, a polynomial. Nothing limits its velocity or acceleration: a
- * shorter time makes them larger.
+ * Count the times from the start of the move. `Times{0.8}` is a move of 0.8 s, and `Times{0.4, 0.7, 1.2}` passes two
+ * Waypoints and arrives at 1.2 s. A damp::array of them does too, `Times{times}`.
  *
- * @tparam T Scalar type, which the design converts to the move's
- */
-template<typename T = double>
-struct Duration {
-    using option_kind = kind::Duration; ///< Design option kind
-
-    T seconds{0}; ///< Length of the move [s], > 0
-};
-
-/**
- * @brief Sets when a move passes each of its points, in place of limits: the start, each of its Waypoints, and the end.
+ * The move is then the smoothest curve through its points: a polynomial between two ends, and a spline through Waypoints.
+ * Nothing limits its velocity or acceleration: shorter times make them larger.
  *
- * Write it as `Times{0.0, 0.4, 0.7, 1.2}`, or `Times{times}` from a damp::array. The curve is a spline.
- *
- * @tparam N Number of times, deduced: the waypoints and the two ends
+ * @tparam N Number of times, deduced: one per waypoint, then the end's
  * @tparam T Scalar type, which the design converts to the move's
  */
 template<size_t N, typename T = double>
 struct Times {
     using option_kind = kind::Times; ///< Design option kind
 
-    damp::array<T, N> seconds{}; ///< One time per point [s], increasing; the first is the player's 0
+    damp::array<T, N> seconds{}; ///< One time per point after the start [s], from the start on: > 0, and increasing
 };
 template<typename T, typename... Rest>
     requires damp::is_arithmetic_v<T>
@@ -336,10 +325,24 @@ Times(damp::array<T, N>) -> Times<N, T>;
 
 namespace detail {
 
-/** @brief The options design::trajectory takes. */
+/** @brief The options design::trajectory takes, after the move's two ends. */
 using trajectory_options = option_set<
-    kind::StartBoundary, kind::EndBoundary, kind::Waypoints, kind::VelocityLimit, kind::AccelerationLimit, kind::DecelerationLimit, kind::JerkLimit,
-    kind::SnapLimit, one_of<kind::Duration, kind::Times>>;
+    kind::Waypoints, kind::Times, kind::VelocityLimit, kind::AccelerationLimit, kind::DecelerationLimit, kind::JerkLimit, kind::SnapLimit>;
+
+template<typename E>
+inline constexpr bool is_start = false;
+template<typename... D>
+inline constexpr bool is_start<StartBoundary<D...>> = true;
+template<typename E>
+inline constexpr bool is_end = false;
+template<typename... D>
+inline constexpr bool is_end<EndBoundary<D...>> = true;
+
+/** @brief Whether a call of design::trajectory with the arguments @p Args has its two ends first, the start and then the end. */
+template<typename... Args>
+inline constexpr bool ends_first = false;
+template<typename Start, typename End, typename... Opts>
+inline constexpr bool ends_first<Start, End, Opts...> = is_start<Start> && is_end<End>;
 
 /** @brief Which least-time profile a call's limits give. */
 enum class MoveProfile : uint8_t { trapezoidal,
@@ -349,7 +352,6 @@ enum class MoveProfile : uint8_t { trapezoidal,
 /** @brief What is wrong with a call of design::trajectory whose options are each of a kind that it takes. */
 enum class MoveFault : uint8_t {
     none,
-    no_end,               ///< A StartBoundary or an EndBoundary is missing
     axes,                 ///< An entry of a kind or a size that the start's position does not go with
     limit_shapes,         ///< Numbers and ColVecs among the limits
     no_timing,            ///< Neither limits nor a time
@@ -359,8 +361,7 @@ enum class MoveFault : uint8_t {
     uneven_ends,          ///< In a given time, ends of different derivatives
     order,                ///< In a given time, more derivatives than a polynomial or a spline is there for
     waypoints_and_limits, ///< No planner is there for them
-    waypoints_no_times,   ///< A Duration alone does not say when each is passed
-    times_count           ///< Not one time per point
+    times_count           ///< Not one time per point after the start
 };
 
 /** @brief No Waypoints. */
@@ -397,14 +398,12 @@ struct LimitValue<O> {
     static constexpr size_t axes = Entry::axes;
 };
 
-/** @brief What a call of design::trajectory asks for, read from its options' types. */
-template<typename... Opts>
+/** @brief What a call of design::trajectory asks for, read from the types of its two ends and its options. */
+template<typename Start, typename End, typename... Opts>
 struct MoveCall {
     template<typename Kind>
     static constexpr bool gives = option_count<Kind, Opts...> > 0;
 
-    using Start = option_t<kind::StartBoundary, StartBoundary<>, Opts...>;
-    using End = option_t<kind::EndBoundary, EndBoundary<>, Opts...>;
     using Via = option_t<kind::Waypoints, NoWaypoints, Opts...>;
     using Position = MotionEntry<typename PositionEntry<typename Start::Entries>::type>;
     using T = typename Position::scalar;
@@ -418,7 +417,8 @@ struct MoveCall {
     // what it goes by
     static constexpr size_t kLimits = (size_t{0} + ... + (LimitValue<Opts>::is_limit ? size_t{1} : size_t{0}));
     static constexpr bool   kLimited = kLimits > 0;
-    static constexpr bool   kTimed = gives<kind::Duration> || gives<kind::Times>;
+    static constexpr bool   kTimed = gives<kind::Times>;
+    static constexpr bool   kVia = kPoints > 2;                                                            ///< The move passes waypoints
     static constexpr bool   kNumbers = ((!LimitValue<Opts>::is_limit || LimitValue<Opts>::number) && ...); ///< The limits are along the line
 
     static constexpr MoveProfile kProfile = gives<kind::SnapLimit> ? MoveProfile::snap_limited : (gives<kind::JerkLimit> ? MoveProfile::scurve : MoveProfile::trapezoidal);
@@ -429,9 +429,7 @@ struct MoveCall {
 
     /** @brief The first thing that is wrong with it. */
     static constexpr MoveFault fault = [] {
-        if constexpr (!gives<kind::StartBoundary> || !gives<kind::EndBoundary>) {
-            return MoveFault::no_end;
-        } else if constexpr (
+        if constexpr (
             Position::kind == EntryKind::unknown || Position::kind == EntryKind::zero || !Start::template fits<kAxes> || !End::template fits<kAxes> || !waypoints_fit<Via, kAxes>
         ) {
             return MoveFault::axes;
@@ -447,19 +445,17 @@ struct MoveCall {
                 return MoveFault::skipped_limit;
             } else if constexpr ((!Start::is_state && Start::given > kHolds) || (!End::is_state && End::given > kHolds)) {
                 return MoveFault::end_past_limits;
-            } else if constexpr (waypoint_count<Via> > 0) {
+            } else if constexpr (kVia) {
                 return MoveFault::waypoints_and_limits;
             } else {
                 return MoveFault::none;
             }
         } else if constexpr (!Start::is_state && !End::is_state && Start::given != End::given) {
             return MoveFault::uneven_ends;
-        } else if constexpr (gives<kind::Duration> && waypoint_count<Via> > 0) {
-            return MoveFault::waypoints_no_times;
-        } else if constexpr (gives<kind::Times> && kTimes != kPoints) {
+        } else if constexpr (kTimes + 1 != kPoints) {
             return MoveFault::times_count;
         } else if constexpr (
-            (gives<kind::Times> && kConditions != 2 && kConditions != 3) || kConditions > 6 || (Start::is_state && !End::is_state && End::given > 4)
+            (kVia && kConditions != 2 && kConditions != 3) || kConditions > 6 || (Start::is_state && !End::is_state && End::given > 4)
             || (End::is_state && !Start::is_state && Start::given > 4)
         ) {
             return MoveFault::order;
@@ -473,9 +469,6 @@ struct MoveCall {
 template<MoveFault kFault>
 consteval void refuse_move() {
     static_assert(
-        kFault != MoveFault::no_end, "design::trajectory goes from a StartBoundary to an EndBoundary: give both, StartBoundary{position, velocity, ...} and EndBoundary{position, ...}."
-    );
-    static_assert(
         kFault != MoveFault::axes,
         "design::trajectory: every entry of the boundaries and waypoints is a number for one axis, or a ColVec with an entry per axis for "
         "several, as the start's position is. kZero fits any, after a position."
@@ -485,10 +478,10 @@ consteval void refuse_move() {
     );
     static_assert(
         kFault != MoveFault::no_timing,
-        "design::trajectory needs to know when: limits for the least time, VelocityLimit{...} and AccelerationLimit{...}, or a "
-        "Duration{...} or Times{...} for a time of your own."
+        "design::trajectory needs to know when: limits for the least time, VelocityLimit{...} and AccelerationLimit{...}, or "
+        "Times{...} of your own."
     );
-    static_assert(kFault != MoveFault::limits_and_time, "design::trajectory takes limits, for the least time, or a Duration or Times, and not both.");
+    static_assert(kFault != MoveFault::limits_and_time, "design::trajectory takes limits, for the least time, or Times, and not both.");
     static_assert(
         kFault != MoveFault::skipped_limit,
         "design::trajectory: a limit needs those below it, a VelocityLimit and an AccelerationLimit, then a JerkLimit, then a SnapLimit. "
@@ -504,14 +497,13 @@ consteval void refuse_move() {
     );
     static_assert(
         kFault != MoveFault::order,
-        "design::trajectory: a Duration takes a position and up to five derivatives at each end, four where one end is a state, and Times take a position and a "
-        "velocity, a cubic spline, or an acceleration too, a quintic one."
+        "design::trajectory: in a given time each end takes a position and up to five derivatives, four where one end is a state. With Waypoints it takes a "
+        "position and a velocity, for a cubic spline, or an acceleration too, for a quintic one."
     );
     static_assert(
         kFault != MoveFault::waypoints_and_limits, "design::trajectory: Waypoints go with Times. Under limits, plan a move to each point, or give design::topp the path."
     );
-    static_assert(kFault != MoveFault::waypoints_no_times, "design::trajectory: with Waypoints give Times, one for each point, the two ends included, in place of the Duration.");
-    static_assert(kFault != MoveFault::times_count, "design::trajectory: Times has one time for each point: the start, each waypoint, and the end.");
+    static_assert(kFault != MoveFault::times_count, "design::trajectory: Times has one time for each waypoint, then the end's, all counted from the start.");
 }
 
 /** @brief A jet of one end as the least-time solvers take it. */
@@ -559,33 +551,38 @@ template<typename T, typename... Opts>
 /** @brief The straight line between the two ends of a move on N axes: each axis's share of a step along it, and its length. */
 template<size_t N, typename T>
 struct MoveLine {
-    damp::array<T, N> share{}; ///< Of unit length, or 0 where the ends are one point
+    damp::array<T, N> share{}; ///< Of unit length, or 0 without a direction: two ends at one point, both at rest
     T                 length{0};
-    bool              finite{true}; ///< Whether every position is: a maximum may drop a NaN under fast-math
+    bool              pointed{false}; ///< Whether it has a direction
+    bool              finite{true};   ///< Whether every position is: a maximum may drop a NaN under fast-math
 
     [[nodiscard]] static constexpr MoveLine between(const damp::array<MoveEnd<T>, N>& starts, const damp::array<MoveEnd<T>, N>& ends) {
         MoveLine          line{};
         damp::array<T, N> rise{};
-        T                 largest{0};
         for (size_t i = 0; i < N; ++i) {
             rise[i] = formed(ends[i].position - starts[i].position);
             line.finite = line.finite && damp::isfinite(rise[i]);
-            largest = damp::max(largest, damp::abs(rise[i]));
         }
-        if (!line.finite || !(largest > T{0})) {
-            return line;
+        line.length = line.point(rise);
+        // Two ends at one point have no line between them: the axes brake on the one they move along, and come back on it.
+        for (T MoveEnd<T>::* rate : {&MoveEnd<T>::velocity, &MoveEnd<T>::acceleration}) {
+            for (const auto* at : {&starts, &ends}) {
+                if (line.pointed) {
+                    return line;
+                }
+                line.point(each_of(*at, rate));
+            }
         }
-        T squares{0};
-        for (size_t i = 0; i < N; ++i) {
-            rise[i] /= largest;
-            squares += rise[i] * rise[i];
-        }
-        const T norm = damp::sqrt(squares);
-        for (size_t i = 0; i < N; ++i) {
-            line.share[i] = rise[i] / norm;
-        }
-        line.length = largest * norm;
         return line;
+    }
+
+    /** @brief One field of every axis's end. */
+    [[nodiscard]] static constexpr damp::array<T, N> each_of(const damp::array<MoveEnd<T>, N>& all, T MoveEnd<T>::* field) {
+        damp::array<T, N> out{};
+        for (size_t i = 0; i < N; ++i) {
+            out[i] = all[i].*field;
+        }
+        return out;
     }
 
     /** @brief What @p value, one entry per axis, is along the line, or nothing where more than @p slack of it is off the line. */
@@ -600,6 +597,32 @@ struct MoveLine {
             }
         }
         return sum;
+    }
+
+private:
+    /** @brief Takes the direction of @p step, one entry per axis. @return Its length, 0 with nothing changed where it is 0 or not finite */
+    constexpr T point(damp::array<T, N> step) {
+        T largest{0};
+        for (const T& entry : step) {
+            if (!damp::isfinite(entry)) {
+                return T{0};
+            }
+            largest = damp::max(largest, damp::abs(entry));
+        }
+        if (!(largest > T{0})) {
+            return T{0};
+        }
+        T squares{0};
+        for (T& entry : step) {
+            entry /= largest;
+            squares += entry * entry;
+        }
+        const T norm = damp::sqrt(squares);
+        for (size_t i = 0; i < N; ++i) {
+            share[i] = step[i] / norm;
+        }
+        pointed = true;
+        return largest * norm;
     }
 };
 
@@ -666,13 +689,6 @@ template<MoveProfile kProfile, EntryKind kLimits, size_t N, typename T>
     using Limits = trajectory::TrajectoryLimits<T>;
 
     const auto line = MoveLine<N, T>::between(starts, ends);
-    const auto of_each = [](const damp::array<MoveEnd<T>, N>& all, T MoveEnd<T>::* field) {
-        damp::array<T, N> out{};
-        for (size_t i = 0; i < N; ++i) {
-            out[i] = all[i].*field;
-        }
-        return out;
-    };
 
     MoveEnd<T> from{};
     MoveEnd<T> to{.position = line.length};
@@ -680,10 +696,10 @@ template<MoveProfile kProfile, EntryKind kLimits, size_t N, typename T>
     T          snap = snaps[0];
     if constexpr (kLimits == EntryKind::number) {
         const T    slack = damp::sqrt(damp::eps<T>());
-        const auto v0 = line.along(of_each(starts, &MoveEnd<T>::velocity), slack * along.max_velocity);
-        const auto v1 = line.along(of_each(ends, &MoveEnd<T>::velocity), slack * along.max_velocity);
-        const auto a0 = line.along(of_each(starts, &MoveEnd<T>::acceleration), slack * along.max_acceleration);
-        const auto a1 = line.along(of_each(ends, &MoveEnd<T>::acceleration), slack * along.max_acceleration);
+        const auto v0 = line.along(line.each_of(starts, &MoveEnd<T>::velocity), slack * along.max_velocity);
+        const auto v1 = line.along(line.each_of(ends, &MoveEnd<T>::velocity), slack * along.max_velocity);
+        const auto a0 = line.along(line.each_of(starts, &MoveEnd<T>::acceleration), slack * along.max_acceleration);
+        const auto a1 = line.along(line.each_of(ends, &MoveEnd<T>::acceleration), slack * along.max_acceleration);
         if (v0 && v1 && a0 && a1) {
             from = {.position = T{0}, .velocity = *v0, .acceleration = *a0};
             to = {.position = line.length, .velocity = *v1, .acceleration = *a1};
@@ -746,8 +762,8 @@ template<size_t N, typename Profile>
 }
 
 /** @brief The move of a call in the least time that its limits allow. */
-template<typename Call, typename... Opts>
-[[nodiscard]] constexpr auto limited_move(const Opts&... opts) {
+template<typename Call, typename Start, typename End, typename... Opts>
+[[nodiscard]] constexpr auto limited_move(const Start& start, const End& end, const Opts&... opts) {
     using T = typename Call::T;
     constexpr size_t N = Call::N;
     constexpr size_t kRead = (Call::kProfile == MoveProfile::trapezoidal) ? 2 : 3; // a snap-limited move refuses an acceleration that a state has
@@ -757,8 +773,8 @@ template<typename Call, typename... Opts>
     damp::array<trajectory::TrajectoryLimits<T>, N> limits{};
     damp::array<T, N>                               snaps{};
     for (size_t i = 0; i < N; ++i) {
-        starts[i] = detail::move_end(detail::end_on<T, kRead>(the<kind::StartBoundary>(opts...), i));
-        ends[i] = detail::move_end(detail::end_on<T, kRead>(the<kind::EndBoundary>(opts...), i));
+        starts[i] = detail::move_end(detail::end_on<T, kRead>(start, i));
+        ends[i] = detail::move_end(detail::end_on<T, kRead>(end, i));
         limits[i] = detail::limits_on<T>(i, opts...);
         snaps[i] = detail::snap_on<T>(i, opts...);
     }
@@ -770,13 +786,13 @@ template<typename Call, typename... Opts>
 }
 
 /** @brief The points of a call on the axis @p i, its two ends included. */
-template<typename Call, typename... Opts>
-[[nodiscard]] constexpr damp::array<typename Call::T, Call::kPoints> points_on(size_t i, const Opts&... opts) {
+template<typename Call, typename Start, typename End, typename... Opts>
+[[nodiscard]] constexpr damp::array<typename Call::T, Call::kPoints> points_on(size_t i, const Start& start, const End& end, const Opts&... opts) {
     using T = typename Call::T;
     damp::array<T, Call::kPoints> points{};
-    points[0] = detail::end_on<T, 1>(the<kind::StartBoundary>(opts...), i)[0];
-    points[Call::kPoints - 1] = detail::end_on<T, 1>(the<kind::EndBoundary>(opts...), i)[0];
-    if constexpr (Call::kPoints > 2) {
+    points[0] = detail::end_on<T, 1>(start, i)[0];
+    points[Call::kPoints - 1] = detail::end_on<T, 1>(end, i)[0];
+    if constexpr (Call::kVia) {
         const auto& via = the<kind::Waypoints>(opts...);
         for (size_t k = 0; k + 2 < Call::kPoints; ++k) {
             points[k + 1] = detail::entry_on<T>(via.points[k], i);
@@ -786,26 +802,26 @@ template<typename Call, typename... Opts>
 }
 
 /** @brief The curve of a call in the time that it gives. */
-template<typename Call, typename... Opts>
-[[nodiscard]] constexpr auto timed_move(const Opts&... opts) {
+template<typename Call, typename Start, typename End, typename... Opts>
+[[nodiscard]] constexpr auto timed_move(const Start& start, const End& end, const Opts&... opts) {
     using T = typename Call::T;
     constexpr size_t K = Call::kConditions;
     constexpr size_t kOrder = (2 * K) - 1;
 
     const auto curve = [&](size_t i) {
-        const auto start = detail::end_on<T, K>(the<kind::StartBoundary>(opts...), i);
-        const auto end = detail::end_on<T, K>(the<kind::EndBoundary>(opts...), i);
-        if constexpr (Call::template gives<kind::Times>) {
-            const auto&                   given = the<kind::Times>(opts...);
+        const auto  from = detail::end_on<T, K>(start, i);
+        const auto  to = detail::end_on<T, K>(end, i);
+        const auto& given = the<kind::Times>(opts...);
+        if constexpr (Call::kVia) {
             damp::array<T, Call::kPoints> times{};
-            for (size_t k = 0; k < Call::kPoints; ++k) {
-                times[k] = static_cast<T>(given.seconds[k]);
+            for (size_t k = 1; k < Call::kPoints; ++k) {
+                times[k] = static_cast<T>(given.seconds[k - 1]);
             }
-            const MoveEnd<T> first{.velocity = start.velocity(), .acceleration = start.acceleration()};
-            const MoveEnd<T> last{.velocity = end.velocity(), .acceleration = end.acceleration()};
-            return detail::spline<kOrder>(times, detail::points_on<Call>(i, opts...), first, last);
+            const MoveEnd<T> first{.velocity = from.velocity(), .acceleration = from.acceleration()};
+            const MoveEnd<T> last{.velocity = to.velocity(), .acceleration = to.acceleration()};
+            return detail::spline<kOrder>(times, detail::points_on<Call>(i, start, end, opts...), first, last);
         } else {
-            return detail::poly_trajectory<kOrder, T>(start, end, static_cast<T>(the<kind::Duration>(opts...).seconds));
+            return detail::poly_trajectory<kOrder, T>(from, to, static_cast<T>(given.seconds[0]));
         }
     };
     if constexpr (Call::kAxes == 0) {
@@ -817,11 +833,11 @@ template<typename Call, typename... Opts>
             axes[i] = curve(i);
         }
         return detail::joined(axes, [&](size_t i, DesignStatus status) {
-            const T start = detail::end_on<T, 1>(the<kind::StartBoundary>(opts...), i)[0];
-            if constexpr (Call::template gives<kind::Times>) {
-                return detail::failed_spline<Call::kPoints, kOrder, T>(start, status);
+            const T held = detail::end_on<T, 1>(start, i)[0];
+            if constexpr (Call::kVia) {
+                return detail::failed_spline<Call::kPoints, kOrder, T>(held, status);
             } else {
-                return detail::failed_poly<kOrder>(start, status);
+                return detail::failed_poly<kOrder>(held, status);
             }
         });
     }
@@ -852,8 +868,8 @@ template<typename Call, typename... Opts>
  * | and a JerkLimit | an S-curve, whose acceleration ramps |
  * | and a SnapLimit | an S-curve smoothed further, which few machines need |
  *
- * With a Duration, what each end gives picks the curve: a position alone is a line, a velocity too a cubic, an
- * acceleration too a quintic, which leaves and arrives smoothly, and a jerk too a septic. With Waypoints and Times the same
+ * With Times, what each end gives picks the curve: a position alone is a line, a velocity too a cubic, an
+ * acceleration too a quintic, which leaves and arrives smoothly, and a jerk too a septic. With Waypoints the same
  * ends give a cubic or a quintic spline.
  *
  * @par Several axes
@@ -870,8 +886,10 @@ template<typename Call, typename... Opts>
  * }
  * @endcode
  *
- * Under a JerkLimit the position, the velocity, and the acceleration go on without a step. Several axes that move need a limit for
- * each, and then all arrive together, on a path that is not straight. Plan when the target changes, not on every tick: at a
+ * Under a JerkLimit the position, the velocity, and the acceleration go on without a step. Several axes that move toward another
+ * point than the new target need a ColVec limit, one for each, and then all arrive together, on a path that is not straight.
+ * Under limits along the line that call is refused, as no straight line leaves in another direction than the axes move in. To stop,
+ * give the position they are at as the target: they brake along the line they move on, and come back to it. Plan when the target changes, not on every tick: at a
  * moving target, a move planned again on its way may miss it by rounding, and have to back up and come again.
  *
  * In float on a Cortex-M4F an S-curve takes about 6,000 cycles to plan for one axis, and 9,200 at most in tests, 35 and 55 µs at
@@ -879,13 +897,14 @@ template<typename Call, typename... Opts>
  * task from the state that the axis will be commanded to some ticks from now, `move.eval(move.time() + (kAhead * dt))`,
  * and hand the move over once those ticks have run.
  *
- * @param opts Where the move goes and when: a StartBoundary, an EndBoundary, and limits, a Duration, or Times, in any order, at most one of each kind
+ * @param start Where the move starts, and how fast: a position, under limits the velocity too, and with a JerkLimit the acceleration, that
+ *              the axis has. One past a limit comes back under it first
+ * @param end   The target, inside the limits. Its velocity and acceleration are 0 where left out
+ * @param opts  When: limits, or Times, and the Waypoints that go with Times, in any order, at most one of each kind
  * @return The planned move, for a Trajectory to play. For one axis it is a @ref TrapezoidalResult, a @ref ScurveResult, a
  *         @ref SnapLimitedResult, a @ref PolyTrajectoryResult, or a @ref SplineResult, and for several a @ref MoveGroupResult of them.
  *
  * @par Options
- * - `StartBoundary`: a position, and under limits the velocity, and with a JerkLimit the acceleration, that the axis has. One past a limit comes back under it first.
- * - `EndBoundary`: the target, inside the limits. Its velocity and acceleration are 0 where left out.
  * - `Waypoints`: with Times, each passed at its own.
  * - `DecelerationLimit`: the AccelerationLimit's where left out.
  *
@@ -906,21 +925,32 @@ template<typename Call, typename... Opts>
  * @see "Jerk-limited Real-time Trajectory Generation with Arbitrary Target States" (Berscheid & Kröger, 2021), the S-curve's problem, and the times that the tests compare with
  * @see "On-Line Planning of Time-Optimal, Jerk-Limited Trajectories" (Haschke, Weitnauer & Ritter, 2008), §III, one equation for the peak by which ramps hold their limit
  */
-template<typename... Opts>
-[[nodiscard]] constexpr auto trajectory(const Opts&... opts) {
+template<typename... S, typename... E, typename... Opts>
+[[nodiscard]] constexpr auto trajectory(const StartBoundary<S...>& start, const EndBoundary<E...>& end, const Opts&... opts) {
     using Known = detail::trajectory_options;
     Known::check<Opts...>();
     if constexpr (Known::numberless<Opts...> && Known::known<Opts...> && Known::unique<Opts...> && Known::apart<Opts...>) { // one error per misuse
-        using Call = detail::MoveCall<Opts...>;
+        using Call = detail::MoveCall<StartBoundary<S...>, EndBoundary<E...>, Opts...>;
         detail::refuse_move<Call::fault>();
         if constexpr (Call::fault == detail::MoveFault::none) {
             if constexpr (Call::kLimited) {
-                return detail::limited_move<Call>(opts...);
+                return detail::limited_move<Call>(start, end, opts...);
             } else {
-                return detail::timed_move<Call>(opts...);
+                return detail::timed_move<Call>(start, end, opts...);
             }
         }
     }
+}
+
+/** @brief Refuses a call that does not start with the move's two ends. */
+template<typename... Args>
+    requires(!detail::ends_first<Args...>)
+constexpr auto trajectory(const Args&... /*args*/) {
+    static_assert(
+        detail::ends_first<Args...>,
+        "design::trajectory goes from a StartBoundary to an EndBoundary, its first two arguments: "
+        "design::trajectory(StartBoundary{position, velocity, ...}, EndBoundary{position, ...}, opts...)."
+    );
 }
 
 } // namespace damp::design
