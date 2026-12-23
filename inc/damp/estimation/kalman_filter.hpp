@@ -1940,7 +1940,7 @@ private:
             last_status_ = UpdateStatus::refused;
             return;
         }
-        last_status_ = on_estimate<Reading::other>(innovation, C, detail::reading_noise_factor(R), gate); // an R that is not a covariance: fail closed
+        last_status_ = on_estimate<Reading::other>(innovation, C, detail::tick_noise_factor(R), gate); // an R that is not a covariance: fail closed
     }
 
     /**

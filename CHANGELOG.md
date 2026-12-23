@@ -191,6 +191,7 @@ and [known limitations](docs/known_limitations.md)).
 - A `KalmanFilter` copied with its type deduced, `KalmanFilter b = a;`, keeps the scalar of the filter it copies, where a `double` one became a `float` filter.
 - An `InputDisturbance` beside an `OutputDelay` alone left out of the filter's noise what the load's walk does to the plant within a period. The gain hardly moves with an ordinary encoder, and by up to 21 % with a far more precise sensor.
 - `design::mhe` refuses (`singular`) a design whose full window its estimator could not solve, mostly in `float` with a late reading. It reported success and `valid()`, and the estimator then refused every reading once its window was full.
+- A `design::kalman` that succeeds gives a `KalmanFilter` that is `valid()`: rounding left the design's `P` indefinite in about 1.5 % of random `float` designs, with the gain right and the recursive filter dead. A singular `Q` or `R` that rounding made slightly indefinite is now taken too, by the design and the filter alike.
 
 ## [0.7.0] — 2026-12-21
 

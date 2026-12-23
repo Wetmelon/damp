@@ -776,7 +776,7 @@ private:
                 return;
             }
         }
-        const auto noise = detail::reading_noise_factor(R);
+        const auto noise = detail::tick_noise_factor(R);
         if (!noise.valid) {
             last_status_ = UpdateStatus::refused; // R is not a covariance
             return;

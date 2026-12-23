@@ -636,7 +636,7 @@ private:
                 return;
             }
         }
-        const auto noise = detail::reading_noise_factor(R); // an R that is not a covariance is refused below
+        const auto noise = detail::tick_noise_factor(R); // an R that is not a covariance is refused below
         last_status_ = detail::correct_estimate(x_, [this, &h, y, &noise, &gate](ColVec<NX, T>& xhat) {
             const ColVec<NY, T> nu = detail::measurement_residual(h, y, ColVec<NY, T>(h(xhat, u_)));
             if constexpr (PatternMeasurement<H, NX, NU, NY, T>) {

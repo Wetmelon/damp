@@ -21,7 +21,8 @@
  *
  * | Step | Function | Method |
  * | --- | --- | --- |
- * | P₀, Q, R → factor | semidefinite_factor(), process_noise_factor(), reading_noise_factor() | Cholesky that takes a zero pivot; P₀ and Q once at construction |
+ * | P₀, Q, R → factor | factor_covariance(), process_noise_factor(), reading_noise_factor() | Cholesky that takes a zero pivot, and a P that only rounding makes indefinite; once, where each is set |
+ * | R of a tick → factor | tick_noise_factor() | the same Cholesky, on R as it is |
  * | A P Aᵀ + G Q Gᵀ | sqrt_time_update() | Householder triangularization of [A S, G Q½], in S's own storage |
  * | (I − K C) P | sqrt_measurement_update() | Carlson's triangular update, one whitened scalar reading at a time |
  * | (I − K C) P, C S given | sqrt_measurement_update_on_factor() | the same, on a reading already on the factor (the UKF's) |
@@ -255,10 +256,33 @@ template<size_t N, typename T>
     return true;
 }
 
-/** @brief @p S the factor of @p P: false, with S not to be read, where P is not a covariance (symmetric_finite, then semidefinite_factor). */
+/**
+ * @brief @p P with each variance raised by N·256·ε of itself, what is taken where P does not factor as it is
+ *
+ * semidefinite_factor() takes the states in their own order, without pivoting. On a P of rank 2 or more with
+ * dependent states, a pivot that should be 0 can come out as a few eps, and the column divided by it
+ * then leaves a later variance negative by far more than its rounding: about 1 % of the singular
+ * covariances @f$ V V^\top @f$ of three states or more, in float and in double. Raising the variances
+ * lifts every eigenvalue of the correlation matrix by N·256·ε, so a P that rounding made indefinite factors
+ * and one that is indefinite does not. It is relative to each state's own variance, whatever the units,
+ * and a state known exactly keeps its 0. The size is the one the Riccati solvers take for a weight's
+ * rounding (is_psd()), which they measure on the largest variance.
+ */
+template<size_t N, typename T>
+constexpr Matrix<N, N, T> with_raised_variances(Matrix<N, N, T> P) {
+    for (size_t i = 0; i < N; ++i) {
+        P(i, i) += static_cast<T>(N) * T{256} * eps<T>() * P(i, i);
+    }
+    return P;
+}
+
+/**
+ * @brief @p S the factor of @p P: false, with S not to be read, where P is not a covariance (symmetric_finite,
+ *        then semidefinite_factor of P, or where only rounding makes it indefinite, with_raised_variances)
+ */
 template<size_t N, typename T>
 [[nodiscard]] constexpr bool factor_covariance(const Matrix<N, N, T>& P, Matrix<N, N, T>& S) {
-    return symmetric_finite(P) && semidefinite_factor(P, S);
+    return symmetric_finite(P) && (semidefinite_factor(P, S) || semidefinite_factor(with_raised_variances(P), S));
 }
 
 /**
@@ -477,7 +501,7 @@ template<size_t NX, size_t NW, typename T>
 [[nodiscard]] constexpr bool process_noise_factor(const Matrix<NX, NW, T>& G, const Matrix<NW, NW, T>& Q, Matrix<NX, noise_factor_columns<NX, NW>, T>& Gamma) {
     Matrix<NW, NW, T> Lq{};
     const bool        finite_G = mat::all_of(G, [](T v) { return damp::isfinite(v); });
-    if (!finite_G || !symmetric_finite(Q) || !semidefinite_factor(Q, Lq)) {
+    if (!finite_G || !factor_covariance(Q, Lq)) {
         return false;
     }
     Matrix<NX, NW, T> GL = G * Lq;
@@ -494,7 +518,7 @@ template<size_t NX, size_t NW, typename T>
 /**
  * @brief A factor Γ of the process noise on the state, Γ Γᵀ = G Q Gᵀ, for sqrt_time_update()
  *
- * Q is factored by semidefinite_factor(), so a singular Q is taken as it is: a noise input with no
+ * Q is factored by factor_covariance(), so a singular Q is taken as it is: a noise input with no
  * variance, or a model whose G has zero rows for its delay states. With fewer noise inputs
  * than states Γ is G Q½, NX × NW and dense. Otherwise it is triangularized once to NX × NX lower
  * triangular, which is all the time update reads and costs it a third less.
@@ -737,15 +761,22 @@ struct [[nodiscard]] ReadingNoiseFactor {
     }
 };
 
-/** @brief The factor of a reading's noise covariance R (positive semidefinite; only its lower triangle is read), or an invalid one when R is indefinite or not finite. */
+/** @brief The factor of a covariance R given on the tick (positive semidefinite; only its lower triangle is read), or an invalid one when R is indefinite or not finite. */
 template<size_t NY, typename T>
-constexpr ReadingNoiseFactor<NY, T> reading_noise_factor(const Matrix<NY, NY, T>& R) {
+constexpr ReadingNoiseFactor<NY, T> tick_noise_factor(const Matrix<NY, NY, T>& R) {
     ReadingNoiseFactor<NY, T> out{.L = Matrix<NY, NY, T>(unfilled)};
     out.valid = semidefinite_factor(R, out.L, out.scale.inv_pivot); // the reciprocals the factorization took
     if (out.valid) {                                                // L is written then, and only then
         out.scale.perfect_end = perfect_rows_end(out.L);
     }
     return out;
+}
+
+/** @brief The factor of the covariance R of a model's own reading, taken once where R is set: tick_noise_factor(), and where only rounding makes R indefinite, of with_raised_variances. */
+template<size_t NY, typename T>
+constexpr ReadingNoiseFactor<NY, T> reading_noise_factor(const Matrix<NY, NY, T>& R) {
+    const auto out = tick_noise_factor(R);
+    return out.valid ? out : tick_noise_factor(with_raised_variances(R));
 }
 
 /**
@@ -1322,11 +1353,17 @@ template<size_t N, typename T>
 
 } // namespace damp::detail
 
-/** @brief design::kalman refuses an innovation covariance that the observer's whitener does not factor. */
+/** @brief design::kalman refuses what its runtimes do not factor, and forms a covariance on its factor as they do. */
 namespace damp::design::detail {
 
-using ::damp::detail::factorable_covariance; // design::kalman refuses an InitialCovariance that is not a covariance
+using ::damp::detail::covariance_of_factor;
+using ::damp::detail::factor_covariance;
+using ::damp::detail::factorable_covariance; // a noise or an InitialCovariance that is not a covariance
+using ::damp::detail::FactorShape;
 using ::damp::detail::innovation_whitener;
+using ::damp::detail::semidefinite_factor;
+using ::damp::detail::times_factor_in_place;
+using ::damp::detail::triangularize;
 
 } // namespace damp::design::detail
 

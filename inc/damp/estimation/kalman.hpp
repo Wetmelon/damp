@@ -146,16 +146,17 @@ namespace design {
  * - `non_finite_model`: an entry of A, B, C, D, G, or H is not finite. With a disturbance model, also
  *   a B_d or C_d that is not finite, and with a MeasuredDisturbance, a B_d that is not finite.
  * - `bad_weights`: an entry of Q or R is not finite; Q or R is not symmetric and positive
- *   semidefinite; or the process noise leaves a mode on the unit circle unexcited (GQGᵀ does not reach
- *   it, such as a constant bias with no noise on it), which has no stabilizing filter. With a
- *   disturbance model, also a `walk` that is not positive definite.
+ *   semidefinite, to the rounding of its own entries; or the process noise leaves a mode on the unit
+ *   circle unexcited (GQGᵀ does not reach it, such as a constant bias with no noise on it), which has no
+ *   stabilizing filter. With a disturbance model, also a `walk` that is not positive definite.
  * - `not_detectable`: (A, C) is not detectable, so no gain stabilizes the filter; or the readings do not
  *   detect the disturbance model's d. The rank of `[A − I, B_d; C, C_d]`, on the filter's model before d,
  *   is then below that model's states plus ND.
  * - `singular`: the innovation covariance S = C·P·Cᵀ + H·R·Hᵀ, which the gain inverts, is singular, or
  *   its Cholesky factor's inverse, which the runtimes whiten each reading with for the NIS, is not
  *   finite. A singular R alone is accepted: a reading, or a combination of readings, with no noise of its own.
- * - `not_converged`: the DARE does not converge.
+ * - `not_converged`: the DARE does not converge, or its P is indefinite and an error pole so near the unit
+ *   circle that rounding hides whether the filter settles.
  * - `invalid_parameter`: the operating point has an entry that is not finite, or the DisturbanceLimits is
  *   not a box (an end is NaN or ±Inf, or the lower end is above the upper one). An InitialEstimate
  *   entry that is not finite, or an InitialCovariance that is not positive semidefinite and finite.
@@ -178,6 +179,11 @@ namespace design {
  * @f]
  * The innovation gain is then @f$M = P C^\top (C P C^\top + H R H^\top)^{-1}@f$ (MATLAB®'s Mx, the
  * current-form gain), and the predictor gain is L = A·M (MATLAB®'s L).
+ *
+ * A success gives a filter that runs: Q, R, and P each factor, as the recursive KalmanFilter needs them to.
+ * The DARE's P is right to the rounding of its largest entry, which can leave a much smaller variance
+ * negative, in `float` most of all. P is then the steady-state covariance of the filter with this gain,
+ * summed on its Cholesky factor, where rounding cannot make it indefinite. M and L are the same either way.
  *
  * The solve is the control-form `dare` on the dual, P = dare(Aᵀ, Cᵀ, GQGᵀ, HRHᵀ). Use `dare` with that
  * dual only when you need P alone, and this design when you need the estimator's gains.
@@ -276,7 +282,8 @@ template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
  * - `invalid_parameter`: `discretize` refuses the delay: it is negative, not finite, or longer than N
  *   samples.
  * - `non_finite_model`: an entry of A, B, C, D, G, or H is not finite.
- * - `bad_weights`: an entry of the noise is not finite.
+ * - `bad_weights`: an entry of the noise is not finite, or the noise per step comes out indefinite. In
+ *   `float` it can, on a plant with entries hundreds of times 1/Ts: design it in `double`.
  * - `not_converged`: the model overflows within one period.
  *
  * @note Compare with MATLAB®'s kalmd(sys, Qn, Rn, Ts), which passes Rn/Ts as the
