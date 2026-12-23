@@ -737,9 +737,10 @@ struct [[nodiscard]] StateSpaceZPKResult {
  * @param sys SISO plant (NU = NY = 1)
  * @return The factored model, with its number of finite zeros
  */
-template<size_t NX, typename T = double, size_t NW = 0, size_t NV = 0>
-    requires damp::is_floating_point_v<T>
-constexpr StateSpaceZPKResult<NX, T> to_zpk(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
+template<SisoModel Sys>
+constexpr StateSpaceZPKResult<Sys::states, typename Sys::scalar> to_zpk(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     StateSpaceZPKResult<NX, T> art{};
 
     if constexpr (NX == 0) {
@@ -795,9 +796,11 @@ constexpr StateSpaceZPKResult<NX, T> to_zpk(const StateSpace<NX, 1, 1, T, NW, NV
  * @note Compare with MATLAB®'s ss2tf, or tf(ss_sys).
  * @see "Computation of zeros of linear multivariable systems" (Emami-Naeini & Van Dooren, 1982)
  */
-template<size_t NX, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr TransferFunction<NX + 1, NX + 1, T>
-to_transfer_function(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
+template<SisoModel Sys>
+[[nodiscard]] constexpr TransferFunction<Sys::states + 1, Sys::states + 1, typename Sys::scalar>
+to_transfer_function(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     const StateSpaceZPKResult<NX, T> factors = to_zpk(sys);
     if (!factors.success) {
         return detail::ss_to_tf_full(StateSpace{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D, .Ts = sys.Ts});
@@ -825,9 +828,9 @@ to_transfer_function(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
  * @brief Converts a SISO state-space model to a transfer function, as `to_transfer_function` does.
  * @note Compare with MATLAB®'s ss2tf.
  */
-template<size_t NX, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr TransferFunction<NX + 1, NX + 1, T>
-ss2tf(const StateSpace<NX, 1, 1, T, NW, NV>& sys) {
+template<SisoModel Sys>
+[[nodiscard]] constexpr TransferFunction<Sys::states + 1, Sys::states + 1, typename Sys::scalar>
+ss2tf(const Sys& sys) {
     return to_transfer_function(sys);
 }
 

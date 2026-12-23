@@ -212,7 +212,7 @@ constexpr auto closed_inner_loop(
     constexpr size_t NR = InnerLaw<R>::references;
     constexpr size_t NY = plant_outputs<P>;
     constexpr size_t NXS = plant_states<P> + delay_states<decltype(delays_of(opts...)), NU, NY>;
-    using Result = DiscretizationResult<NXS + NC, NF, NM, T>;
+    using Result = DiscretizationResult<StateSpace<NXS + NC, NF, NM, T>>;
     const auto sampled = plant_at_inner_period(plant, law.Ts, opts...);
     if (sampled.status != DesignStatus::ok) {
         return refused<Result>(sampled.status);

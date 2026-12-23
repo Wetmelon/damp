@@ -181,6 +181,14 @@ template<size_t N, size_t K, typename T>
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
     requires damp::is_floating_point_v<T>
 struct StateSpace {
+    using scalar = T; ///< Scalar type
+
+    static constexpr size_t states = NX;             ///< Number of states
+    static constexpr size_t inputs = NU;             ///< Number of control inputs
+    static constexpr size_t outputs = NY;            ///< Number of outputs
+    static constexpr size_t process_noises = NW;     ///< Number of process noise inputs (0: none declared)
+    static constexpr size_t measurement_noises = NV; ///< Number of measurement noise inputs (0: none declared)
+
     Matrix<NX, NX, T> A{}; ///< State dynamics matrix
     Matrix<NX, NU, T> B{}; ///< Control input matrix
     Matrix<NY, NX, T> C{}; ///< Output matrix
@@ -208,6 +216,49 @@ struct StateSpace {
     // Tested finite first: under -ffast-math x86 reads NaN == 0 as true.
     [[nodiscard]] constexpr bool is_continuous() const { return damp::isfinite(Ts) && Ts == T{0}; }
 };
+
+namespace detail {
+
+/** @brief True for a StateSpace. */
+template<typename S>
+inline constexpr bool is_state_space_v = false;
+
+/** @brief True for a StateSpace. */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+inline constexpr bool is_state_space_v<StateSpace<NX, NU, NY, T, NW, NV>> = true;
+
+} // namespace detail
+
+/**
+ * @brief Takes any `StateSpace`, whatever its sizes and scalar: what the functions on a linear model take.
+ *
+ * A function on a model takes `const Sys&` with `StateSpaceModel Sys`, and reads the sizes from the type: `Sys::states`,
+ * `Sys::inputs`, `Sys::outputs`, `Sys::process_noises`, `Sys::measurement_noises`, and `Sys::scalar`. A design takes a
+ * `design::PlantModel`, which is one of these or a linearization.
+ */
+template<typename Sys>
+concept StateSpaceModel = detail::is_state_space_v<Sys>;
+
+/** @brief Takes a `StateSpace` of one input and one output, of any order and scalar. */
+template<typename Sys>
+concept SisoModel = StateSpaceModel<Sys> && Sys::inputs == 1 && Sys::outputs == 1;
+
+namespace detail {
+
+/** @brief @p Sys in the scalar @p U, as its as<U>() returns it. */
+template<StateSpaceModel Sys, typename U>
+using model_as = StateSpace<Sys::states, Sys::inputs, Sys::outputs, U, Sys::process_noises, Sys::measurement_noises>;
+
+/** @brief A StateSpace of @p Sys's scalar and noise inputs with NX states, NU inputs, and NY outputs. */
+template<StateSpaceModel Sys, size_t NX, size_t NU = Sys::inputs, size_t NY = Sys::outputs>
+using resized_model = StateSpace<NX, NU, NY, typename Sys::scalar, Sys::process_noises, Sys::measurement_noises>;
+
+/** @brief The StateSpace that @p Sys1 and @p Sys2 connect into: the states and the noise inputs of both, with NU inputs and NY outputs. */
+template<StateSpaceModel Sys1, StateSpaceModel Sys2, size_t NU, size_t NY>
+using connected_model = StateSpace<
+    Sys1::states + Sys2::states, NU, NY, typename Sys1::scalar, Sys1::process_noises + Sys2::process_noises, Sys1::measurement_noises + Sys2::measurement_noises>;
+
+} // namespace detail
 
 /**
  * @brief Sizes and scalar type from the braces: `StateSpace{.A = {{…}}, .B = {{…}}, .C = {{…}}}`,
@@ -318,10 +369,10 @@ StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NY, N
  *
  * @note Compare with MATLAB®'s evalfr and freqresp at a single complex point.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::optional<Matrix<NY, NU, damp::complex<T>>>
-eval_frf(const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::complex<T> s) {
-    using Cplx = damp::complex<T>;
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::optional<Matrix<Sys::outputs, Sys::inputs, damp::complex<typename Sys::scalar>>>
+eval_frf(const Sys& sys, damp::complex<typename Sys::scalar> s) {
+    using Cplx = damp::complex<typename Sys::scalar>;
     auto X_opt = mat::detail::resolvent_solved(sys.A, damp::as<Cplx>(sys.B), s);
     if (!X_opt) {
         return damp::nullopt;
@@ -348,27 +399,22 @@ eval_frf(const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::complex<T> s) {
  * @return The connected model, or an empty optional where the sample times differ
  * @note Compare with MATLAB®'s series(sys1, sys2), which is also `sys2 * sys1`.
  */
-template<
-    size_t NX1, size_t NU1, size_t NY1, size_t NW1, size_t NV1,
-    size_t NX2, size_t NU2, size_t NY2, size_t NW2, size_t NV2,
-    typename T>
-    requires(NY1 == NU2)
-[[nodiscard]] constexpr auto series(
-    const StateSpace<NX1, NU1, NY1, T, NW1, NV1>& sys1,
-    const StateSpace<NX2, NU2, NY2, T, NW2, NV2>& sys2
-) -> damp::optional<StateSpace<NX1 + NX2, NU1, NY2, T, NW1 + NW2, NV1 + NV2>> {
+template<StateSpaceModel Sys1, StateSpaceModel Sys2>
+    requires damp::is_same_v<typename Sys1::scalar, typename Sys2::scalar> && (Sys1::outputs == Sys2::inputs)
+[[nodiscard]] constexpr auto series(const Sys1& sys1, const Sys2& sys2) -> damp::optional<detail::connected_model<Sys1, Sys2, Sys1::inputs, Sys2::outputs>> {
     if (!detail::same_sample_time(sys1.Ts, sys2.Ts)) {
         return damp::nullopt;
     }
 
-    constexpr size_t n1 = NX1;
-    constexpr size_t n2 = NX2;
-    constexpr size_t m = NU1;
-    constexpr size_t p = NY2;
-    constexpr size_t nw1 = NW1;
-    constexpr size_t nw2 = NW2;
-    constexpr size_t nv1 = NV1;
-    constexpr size_t nv2 = NV2;
+    using T = Sys1::scalar;
+    constexpr size_t n1 = Sys1::states;
+    constexpr size_t n2 = Sys2::states;
+    constexpr size_t m = Sys1::inputs;
+    constexpr size_t p = Sys2::outputs;
+    constexpr size_t nw1 = Sys1::process_noises;
+    constexpr size_t nw2 = Sys2::process_noises;
+    constexpr size_t nv1 = Sys1::measurement_noises;
+    constexpr size_t nv2 = Sys2::measurement_noises;
 
     Matrix<n1 + n2, n1 + n2, T>   A{};
     Matrix<n1 + n2, m, T>         B{};
@@ -404,27 +450,22 @@ template<
  * @return The connected model, or an empty optional where the sample times differ
  * @note Compare with MATLAB®'s parallel(sys1, sys2), which is also `sys1 + sys2`.
  */
-template<
-    size_t NX1, size_t NU1, size_t NY1, size_t NW1, size_t NV1,
-    size_t NX2, size_t NU2, size_t NY2, size_t NW2, size_t NV2,
-    typename T>
-    requires(NU1 == NU2) && (NY1 == NY2)
-[[nodiscard]] constexpr auto parallel(
-    const StateSpace<NX1, NU1, NY1, T, NW1, NV1>& sys1,
-    const StateSpace<NX2, NU2, NY2, T, NW2, NV2>& sys2
-) -> damp::optional<StateSpace<NX1 + NX2, NU1, NY1, T, NW1 + NW2, NV1 + NV2>> {
+template<StateSpaceModel Sys1, StateSpaceModel Sys2>
+    requires damp::is_same_v<typename Sys1::scalar, typename Sys2::scalar> && (Sys1::inputs == Sys2::inputs) && (Sys1::outputs == Sys2::outputs)
+[[nodiscard]] constexpr auto parallel(const Sys1& sys1, const Sys2& sys2) -> damp::optional<detail::connected_model<Sys1, Sys2, Sys1::inputs, Sys1::outputs>> {
     if (!detail::same_sample_time(sys1.Ts, sys2.Ts)) {
         return damp::nullopt;
     }
 
-    constexpr size_t n1 = NX1;
-    constexpr size_t n2 = NX2;
-    constexpr size_t m = NU1;
-    constexpr size_t p = NY1;
-    constexpr size_t nw1 = NW1;
-    constexpr size_t nw2 = NW2;
-    constexpr size_t nv1 = NV1;
-    constexpr size_t nv2 = NV2;
+    using T = Sys1::scalar;
+    constexpr size_t n1 = Sys1::states;
+    constexpr size_t n2 = Sys2::states;
+    constexpr size_t m = Sys1::inputs;
+    constexpr size_t p = Sys1::outputs;
+    constexpr size_t nw1 = Sys1::process_noises;
+    constexpr size_t nw2 = Sys2::process_noises;
+    constexpr size_t nv1 = Sys1::measurement_noises;
+    constexpr size_t nv2 = Sys2::measurement_noises;
 
     Matrix<n1 + n2, n1 + n2, T>   A{};
     Matrix<n1 + n2, m, T>         B{};
@@ -471,27 +512,22 @@ template<
  *
  * @note Compare with MATLAB®'s feedback(sys1, sys2), negative feedback.
  */
-template<
-    size_t NX1, size_t NU1, size_t NY1, size_t NW1, size_t NV1,
-    size_t NX2, size_t NU2, size_t NY2, size_t NW2, size_t NV2,
-    typename T>
-    requires(NY1 == NU2) && (NU1 == NY2)
-[[nodiscard]] constexpr auto feedback(
-    const StateSpace<NX1, NU1, NY1, T, NW1, NV1>& sys1,
-    const StateSpace<NX2, NU2, NY2, T, NW2, NV2>& sys2
-) -> damp::optional<StateSpace<NX1 + NX2, NU1, NY1, T, NW1 + NW2, NV1 + NV2>> {
+template<StateSpaceModel Sys1, StateSpaceModel Sys2>
+    requires damp::is_same_v<typename Sys1::scalar, typename Sys2::scalar> && (Sys1::outputs == Sys2::inputs) && (Sys1::inputs == Sys2::outputs)
+[[nodiscard]] constexpr auto feedback(const Sys1& sys1, const Sys2& sys2) -> damp::optional<detail::connected_model<Sys1, Sys2, Sys1::inputs, Sys1::outputs>> {
     if (!detail::same_sample_time(sys1.Ts, sys2.Ts)) {
         return damp::nullopt;
     }
 
-    constexpr size_t n1 = NX1;
-    constexpr size_t n2 = NX2;
-    constexpr size_t m = NU1;
-    constexpr size_t p = NY1;
-    constexpr size_t nw1 = NW1;
-    constexpr size_t nw2 = NW2;
-    constexpr size_t nv1 = NV1;
-    constexpr size_t nv2 = NV2;
+    using T = Sys1::scalar;
+    constexpr size_t n1 = Sys1::states;
+    constexpr size_t n2 = Sys2::states;
+    constexpr size_t m = Sys1::inputs;
+    constexpr size_t p = Sys1::outputs;
+    constexpr size_t nw1 = Sys1::process_noises;
+    constexpr size_t nw2 = Sys2::process_noises;
+    constexpr size_t nv1 = Sys1::measurement_noises;
+    constexpr size_t nv2 = Sys2::measurement_noises;
 
     Matrix<n1 + n2, n1 + n2, T>   A{};
     Matrix<n1 + n2, m, T>         B{};
@@ -548,8 +584,8 @@ template<
  * @brief Closes K around the last outputs and inputs of P, the lower linear fractional transformation.
  *
  * Closes the measured / controlled channels of a MIMO plant while the disturbance → performance
- * channels stay open for analysis. @p P maps [w; u] → [z; y]: its last NYK inputs are the controls
- * u, its last NUK outputs the measurements y, the rest the exogenous inputs w and performance
+ * channels stay open for analysis. @p P maps [w; u] → [z; y]: its last inputs are the controls u, as many as
+ * K has outputs, its last outputs the measurements y, as many as K has inputs, the rest the exogenous inputs w and performance
  * outputs z. @p K maps y → u, and the result maps w → z:
  * @f[
  *   F_l(P, K) = P_{11} + P_{12} K (I - P_{22} K)^{-1} P_{21}.
@@ -562,7 +598,7 @@ template<
  * Returns @c nullopt if sample times differ or the loop is ill-posed: @f$ I - D_{22} D_K @f$
  * singular, or so close to it that @f$ \|W\|_F (\|I\|_F + \|\,|D_{22}|\,|D_K|\,\|_F) @f$
  * (entrywise magnitudes), its condition relative to the terms that form it, reaches
- * 1/(64·NUK·eps).
+ * 1/(64·n·eps), n the number of measurements.
  *
  * Noise: @f$ G = \mathrm{blkdiag}(G_P, G_K) @f$; H is the exact map of P's and K's measurement
  * noise to z. Their paths into the states around the loop are not representable in the (G, H)
@@ -573,28 +609,28 @@ template<
  * @see "Multivariable Feedback Control" (Skogestad & Postlethwaite, 2005), Appendix A.7
  *
  * @param P Generalized plant, inputs [w; u], outputs [z; y]
- * @param K Controller, NUK measurements in, NYK controls out
- * @return The closed loop w → z (NXP + NXK states), or @c nullopt as above
+ * @param K Controller, the measurements y in, the controls u out
+ * @return The closed loop w → z, on the states of both, or @c nullopt as above
  */
-template<
-    size_t NXP, size_t NUP, size_t NYP, size_t NWP, size_t NVP,
-    size_t NXK, size_t NUK, size_t NYK, size_t NWK, size_t NVK,
-    typename T>
-    requires(NUK <= NYP) && (NYK <= NUP)
-[[nodiscard]] constexpr auto lft(
-    const StateSpace<NXP, NUP, NYP, T, NWP, NVP>& P,
-    const StateSpace<NXK, NUK, NYK, T, NWK, NVK>& K
-) -> damp::optional<StateSpace<NXP + NXK, NUP - NYK, NYP - NUK, T, NWP + NWK, NVP + NVK>> {
+template<StateSpaceModel Plant, StateSpaceModel Controller>
+    requires damp::is_same_v<typename Plant::scalar, typename Controller::scalar> && (Controller::inputs <= Plant::outputs) && (Controller::outputs <= Plant::inputs)
+[[nodiscard]] constexpr auto lft(const Plant& P, const Controller& K)
+    -> damp::optional<detail::connected_model<Plant, Controller, Plant::inputs - Controller::outputs, Plant::outputs - Controller::inputs>> {
     if (!detail::same_sample_time(P.Ts, K.Ts)) {
         return damp::nullopt;
     }
 
-    constexpr size_t nx = NXP;
-    constexpr size_t nk = NXK;
-    constexpr size_t nw = NUP - NYK; // exogenous inputs
-    constexpr size_t nu = NYK;       // controls
-    constexpr size_t nz = NYP - NUK; // performance outputs
-    constexpr size_t ny = NUK;       // measurements
+    using T = Plant::scalar;
+    constexpr size_t nx = Plant::states;
+    constexpr size_t nk = Controller::states;
+    constexpr size_t nu = Controller::outputs; // controls
+    constexpr size_t ny = Controller::inputs;  // measurements
+    constexpr size_t nw = Plant::inputs - nu;  // exogenous inputs
+    constexpr size_t nz = Plant::outputs - ny; // performance outputs
+    constexpr size_t NWP = Plant::process_noises;
+    constexpr size_t NVP = Plant::measurement_noises;
+    constexpr size_t NWK = Controller::process_noises;
+    constexpr size_t NVK = Controller::measurement_noises;
 
     const Matrix<nx, nu, T>  B2 = mat::block<nx, nu>(P.B, 0, nw);
     const Matrix<nz, nx, T>  C1 = mat::block<nz, nx>(P.C, 0, 0);
@@ -652,16 +688,10 @@ template<
  *
  * @return The connected model, or an empty optional where the sample times differ
  */
-template<
-    size_t NX1, size_t NU1, size_t NY1, size_t NW1, size_t NV1,
-    size_t NX2, size_t NU2, size_t NY2, size_t NW2, size_t NV2,
-    typename T>
-    requires(NU1 == NU2) && (NY1 == NY2)
-[[nodiscard]] constexpr auto subtract(
-    const StateSpace<NX1, NU1, NY1, T, NW1, NV1>& sys1,
-    const StateSpace<NX2, NU2, NY2, T, NW2, NV2>& sys2
-) -> damp::optional<StateSpace<NX1 + NX2, NU1, NY1, T, NW1 + NW2, NV1 + NV2>> {
-    StateSpace<NX2, NU2, NY2, T, NW2, NV2> negated = sys2; // −y₂: C, D, and H change sign
+template<StateSpaceModel Sys1, StateSpaceModel Sys2>
+    requires damp::is_same_v<typename Sys1::scalar, typename Sys2::scalar> && (Sys1::inputs == Sys2::inputs) && (Sys1::outputs == Sys2::outputs)
+[[nodiscard]] constexpr auto subtract(const Sys1& sys1, const Sys2& sys2) -> damp::optional<detail::connected_model<Sys1, Sys2, Sys1::inputs, Sys1::outputs>> {
+    Sys2 negated = sys2; // −y₂: C, D, and H change sign
     negated.C = -sys2.C;
     negated.D = -sys2.D;
     negated.H = -sys2.H;
@@ -671,14 +701,6 @@ template<
 // --- Operators (MATLAB®-compatible; return optional like the free functions) ---
 
 namespace detail {
-
-/** @brief True for a StateSpace. */
-template<typename S>
-inline constexpr bool is_state_space_v = false;
-
-/** @brief True for a StateSpace. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-inline constexpr bool is_state_space_v<StateSpace<NX, NU, NY, T, NW, NV>> = true;
 
 /** @brief An operand of the StateSpace operators: a system, or the optional one an earlier operator returned. */
 template<typename S>
@@ -782,16 +804,14 @@ template<typename T = double>
  * @return The channel's model, or an empty optional where @p iy or @p iu is out of range
  * @note Compare with MATLAB®'s `sys(iy + 1, iu + 1)`, whose indices count from 1.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::optional<StateSpace<NX, 1, 1, T, NW, NV>> select(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    size_t                                   iy,
-    size_t                                   iu
-) {
-    if (iy >= NY || iu >= NU) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::optional<detail::resized_model<Sys, Sys::states, 1, 1>> select(const Sys& sys, size_t iy, size_t iu) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NV = Sys::measurement_noises;
+    if (iy >= Sys::outputs || iu >= Sys::inputs) {
         return damp::nullopt;
     }
-    StateSpace<NX, 1, 1, T, NW, NV> out{};
+    detail::resized_model<Sys, NX, 1, 1> out{};
     out.A = sys.A;
     out.G = sys.G;
     out.Ts = sys.Ts;
@@ -840,15 +860,19 @@ template<size_t NY, typename T, size_t NF>
  * measurement noise into the states through B is not representable in the (G, H) split and is
  * dropped (as in feedback).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NF>
-[[nodiscard]] constexpr damp::optional<StateSpace<NX, 1, NY, T, NW, NV>> mix(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    size_t                                   iu,
-    T                                        path_gain,
-    const damp::array<SsFeed<T>, NF>&        feeds
+template<StateSpaceModel Sys, size_t NF>
+[[nodiscard]] constexpr damp::optional<detail::resized_model<Sys, Sys::states, 1>> mix(
+    const Sys&                                           sys,
+    size_t                                               iu,
+    typename Sys::scalar                                 path_gain,
+    const damp::array<SsFeed<typename Sys::scalar>, NF>& feeds
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NY = Sys::outputs;
+    constexpr size_t NV = Sys::measurement_noises;
+    using T = Sys::scalar;
     const auto gains = detail::feed_gains<NY>(feeds);
-    if (iu >= NU || !gains) {
+    if (iu >= Sys::inputs || !gains) {
         return damp::nullopt;
     }
     const damp::array<T, NY>& kvec = *gains;
@@ -875,7 +899,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
         }
     }
 
-    StateSpace<NX, 1, NY, T, NW, NV> out{};
+    detail::resized_model<Sys, NX, 1> out{};
     out.A = sys.A;
     out.G = sys.G;
     out.Ts = sys.Ts;
@@ -900,30 +924,30 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
 }
 
 /** @brief Scales one input by the path gain, `mix` with no output fed forward. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr auto mix(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    size_t                                   iu,
-    T                                        path_gain = T{1}
-) {
-    return mix(sys, iu, path_gain, damp::array<SsFeed<T>, 0>{});
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr auto mix(const Sys& sys, size_t iu, typename Sys::scalar path_gain = 1) {
+    return mix(sys, iu, path_gain, damp::array<SsFeed<typename Sys::scalar>, 0>{});
 }
 
 /**
  * @brief Combines a model's outputs into one, y = Σ αⱼ·yⱼ.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NT>
+template<StateSpaceModel Sys, size_t NT>
     requires(NT > 0)
-[[nodiscard]] constexpr damp::optional<StateSpace<NX, NU, 1, T, NW, NV>> mix_outputs(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const damp::array<SsFeed<T>, NT>&        terms
+[[nodiscard]] constexpr damp::optional<detail::resized_model<Sys, Sys::states, Sys::inputs, 1>> mix_outputs(
+    const Sys&                                           sys,
+    const damp::array<SsFeed<typename Sys::scalar>, NT>& terms
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NV = Sys::measurement_noises;
+    using T = Sys::scalar;
     for (size_t t = 0; t < NT; ++t) {
-        if (terms[t].iy >= NY) {
+        if (terms[t].iy >= Sys::outputs) {
             return damp::nullopt;
         }
     }
-    StateSpace<NX, NU, 1, T, NW, NV> out{};
+    detail::resized_model<Sys, NX, NU, 1> out{};
     out.A = sys.A;
     out.B = sys.B;
     out.G = sys.G;
@@ -954,12 +978,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
  * @f$ H_{out} - D_{out} k H_{loop} / (1 + k D_{loop}) @f$.
  * Returns @c nullopt if A, B, or Ts differ, or the loop is ill-posed (as feedback).
  */
-template<size_t NX, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::optional<StateSpace<NX, 1, 1, T, NW, NV>> feedback_read(
-    const StateSpace<NX, 1, 1, T, NW, NV>& G_loop,
-    const StateSpace<NX, 1, 1, T, NW, NV>& G_out,
-    T                                      k = T{1}
-) {
+template<SisoModel Sys>
+[[nodiscard]] constexpr damp::optional<Sys> feedback_read(const Sys& G_loop, const Sys& G_out, typename Sys::scalar k = 1) {
+    using T = Sys::scalar;
     if (!(G_loop.A == G_out.A) || !(G_loop.B == G_out.B) || !detail::same_sample_time(G_loop.Ts, G_out.Ts)) {
         return damp::nullopt; // not one realization read through two outputs
     }
@@ -970,7 +991,7 @@ template<size_t NX, typename T, size_t NW, size_t NV>
     const T inv = T{1} / (T{1} + (k * G_loop.D(0, 0)));
     const T Dout = G_out.D(0, 0);
     auto    out = *cl;
-    for (size_t j = 0; j < NX; ++j) {
+    for (size_t j = 0; j < Sys::states; ++j) {
         out.C(0, j) = G_out.C(0, j) - Dout * inv * k * G_loop.C(0, j);
     }
     out.D(0, 0) = Dout * inv;
@@ -981,9 +1002,9 @@ template<size_t NX, typename T, size_t NW, size_t NV>
 namespace detail {
 
 /** @brief Whether every entry of @p sys is finite: A, B, C, D, G, and H. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr bool finite_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
-    const auto finite = [](T v) { return damp::isfinite(v); };
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr bool finite_model(const Sys& sys) {
+    const auto finite = [](typename Sys::scalar v) { return damp::isfinite(v); };
     return mat::all_of(sys.A, finite) && mat::all_of(sys.B, finite) && mat::all_of(sys.C, finite) && mat::all_of(sys.D, finite)
         && mat::all_of(sys.G, finite) && mat::all_of(sys.H, finite);
 }
@@ -993,6 +1014,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 namespace design::detail {
 using ::damp::detail::finite_model;
 using ::damp::detail::is_state_space_v;
+using ::damp::detail::model_as;
+using ::damp::detail::resized_model;
 using ::damp::detail::same_sample_time;
 } // namespace design::detail
 

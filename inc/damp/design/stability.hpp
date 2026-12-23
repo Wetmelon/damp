@@ -603,8 +603,10 @@ template<TimeDomain D, size_t NX, size_t NU, typename T>
  * @return W_c (NX × NX), or damp::nullopt if A is not stable, the solve is singular, or Ts gives no
  *         time domain (negative or not finite).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> controllability_gramian(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::optional<Matrix<Sys::states, Sys::states, typename Sys::scalar>> controllability_gramian(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return damp::nullopt; // no time domain
     }
@@ -629,8 +631,10 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @return W_o (NX × NX), or damp::nullopt if A is not stable, the solve is singular, or Ts gives no
  *         time domain (negative or not finite).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::optional<Matrix<NX, NX, T>> observability_gramian(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::optional<Matrix<Sys::states, Sys::states, typename Sys::scalar>> observability_gramian(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return damp::nullopt; // no time domain
     }
@@ -691,8 +695,8 @@ template<size_t NX, size_t NY, typename T = double>
  * @param sys State-space model; only A and B are used
  * @return true if (A, B) is controllable
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr bool is_controllable(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr bool is_controllable(const Sys& sys) {
     return is_controllable(sys.A, sys.B);
 }
 
@@ -704,8 +708,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @param sys State-space model; only A and C are used
  * @return true if (A, C) is observable
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr bool is_observable(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr bool is_observable(const Sys& sys) {
     return is_observable(sys.A, sys.C);
 }
 
@@ -727,8 +731,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @param sys State-space model; only A, B and Ts are used
  * @return true if (A, B) is stabilizable
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr bool is_stabilizable(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr bool is_stabilizable(const Sys& sys) {
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return false; // no time domain: no stability region
     }
@@ -749,8 +753,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *
  * @note Compare with MATLAB®'s isstable(sys).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr bool is_stable(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr bool is_stable(const Sys& sys) {
+    using T = Sys::scalar;
     if (!sys.is_discrete() && !sys.is_continuous()) {
         return false; // no time domain: no stability region
     }
@@ -768,8 +773,10 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @param sys State-space model; only A and Ts are used
  * @return Stability margin (positive = stable, negative = unstable)
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr T stability_margin(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr typename Sys::scalar stability_margin(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     const auto eigen = mat::compute_eigenvalues(sys.A);
     if (!eigen.success || (!sys.is_discrete() && !sys.is_continuous())) {
         return T{-1}; // negative margin signals "not provably stable"; also no time domain

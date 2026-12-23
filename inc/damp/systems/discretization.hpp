@@ -82,16 +82,18 @@ enum class DiscretizationMethod {
  * @c value() does not compile when constant-evaluated and returns the zero model at run time,
  * as Damp's optional does: nothing faults.
  *
- * @tparam NX Number of states
- * @tparam NU Number of inputs
- * @tparam NY Number of outputs
- * @tparam T  Scalar type
- * @tparam NW Number of process-noise inputs
- * @tparam NV Number of measurement-noise inputs
+ * A member that holds one writes the model's type out:
+ * @code
+ * struct Plant {
+ *     DiscretizationResult<StateSpace<2, 1, 1>> sampled{}; // two states, one input, and one output
+ * };
+ * @endcode
+ *
+ * @tparam Sys The model's type, a `StateSpace`
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
+template<StateSpaceModel Sys>
 struct [[nodiscard]] DiscretizationResult {
-    using value_type = StateSpace<NX, NU, NY, T, NW, NV>; ///< The model type, as std::optional::value_type
+    using value_type = Sys; ///< The model type, as std::optional::value_type
 
     value_type sys{}; ///< The model (zero when refused)
 
@@ -99,8 +101,8 @@ struct [[nodiscard]] DiscretizationResult {
     design::DesignStatus status{design::DesignStatus::not_converged}; ///< ok, or why the model was refused
 
     template<typename U>
-    constexpr DiscretizationResult<NX, NU, NY, U, NW, NV> as() const {
-        return detail::convert<T, U>(*this);
+    constexpr DiscretizationResult<detail::model_as<Sys, U>> as() const {
+        return detail::convert<typename Sys::scalar, U>(*this);
     }
 
     /** @brief True when the model was produced (success). */
@@ -141,9 +143,9 @@ struct [[nodiscard]] DiscretizationResult {
 namespace detail {
 
 /** @brief A successful DiscretizationResult holding @p sys. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretized(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
-    return DiscretizationResult<NX, NU, NY, T, NW, NV>{sys, true, design::DesignStatus::ok};
+template<StateSpaceModel Sys>
+constexpr DiscretizationResult<Sys> discretized(const Sys& sys) {
+    return DiscretizationResult<Sys>{sys, true, design::DesignStatus::ok};
 }
 
 /**
@@ -152,8 +154,9 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretized(const StateSpa
  * damp::exp saturates at the largest finite value instead of returning ∞, so an exponential
  * that overflowed holds that value; it counts as not finite here.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr bool finite_dynamics(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr bool finite_dynamics(const Sys& sys) {
+    using T = Sys::scalar;
     const auto finite = [](T v) { return damp::isfinite(v) && damp::abs(v) < damp::numeric_limits<T>::max(); };
     return mat::all_of(sys.A, finite) && mat::all_of(sys.B, finite) && mat::all_of(sys.G, finite);
 }
@@ -162,8 +165,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @brief Whether a sampled @p sys holds no overflow: its dynamics finite and below the overflow
  *        bound (finite_dynamics, as a saturated exponential is), and C, D, and H finite.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr bool unsaturated_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr bool unsaturated_model(const Sys& sys) {
+    using T = Sys::scalar;
     const auto finite = [](T v) { return damp::isfinite(v); };
     return finite_dynamics(sys) && mat::all_of(sys.C, finite) && mat::all_of(sys.D, finite) && mat::all_of(sys.H, finite);
 }
@@ -178,11 +182,13 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *
  * @see "Feedback Control of Dynamic Systems" (Franklin et al., 2015), §8.3
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr StateSpace<NX, NU, NY, T, NW, NV> discretize_forward_euler_impl(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr Sys discretize_forward_euler_impl(
+    const Sys&           sys,
+    typename Sys::scalar Ts
 ) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     // A_d = I + A·Ts, B_d = B·Ts; C/D unchanged. Scale G like B when NW > 0.
     return StateSpace{
         .A = Matrix<NX, NX, T>::identity() + (sys.A * Ts),
@@ -227,11 +233,15 @@ constexpr Matrix<NX, NC, T> leading_rows_block(const Matrix<N, N, T>& M, size_t 
  * @see "Computing integrals involving the matrix exponential" (Van Loan, 1978)
  * @see "Feedback Control of Dynamic Systems" (Franklin et al., 2015), §8.3
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-[[nodiscard]] constexpr damp::optional<StateSpace<NX, NU, NY, T, NW, NV>> discretize_zoh_impl(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::optional<Sys> discretize_zoh_impl(
+    const Sys&           sys,
+    typename Sys::scalar Ts
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NW = Sys::process_noises;
+    using T = Sys::scalar;
     constexpr size_t N = NX + NU + NW;
     Matrix<N, N, T>  M{};
     for (size_t i = 0; i < NX; ++i) {
@@ -315,13 +325,15 @@ template<typename T>
  * @return Discretized state-space system; refused with DesignStatus::singular if L is singular,
  *         DesignStatus::invalid_parameter if ω₀ is negative or not finite, or ω₀Ts ≥ π
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize_tustin_impl(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    T                                        prewarp_omega = T{0}
+template<StateSpaceModel Sys>
+constexpr DiscretizationResult<Sys> discretize_tustin_impl(
+    const Sys&           sys,
+    typename Sys::scalar Ts,
+    typename Sys::scalar prewarp_omega = 0
 ) {
-    using Result = DiscretizationResult<NX, NU, NY, T, NW, NV>;
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
+    using Result = DiscretizationResult<Sys>;
     const auto period = tustin_period(Ts, prewarp_omega);
     if (!period) {
         return refused<Result>(design::DesignStatus::invalid_parameter);
@@ -408,14 +420,15 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize_tustin_impl(
  * @param prewarp_omega [rad/s] Tustin pre-warp frequency; 0 (default) for the plain bilinear map
  * @return The discrete model and its status, read like an optional (`*r`, `r->A`, `if (r)`)
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    DiscretizationMethod                     method = DiscretizationMethod::ZOH,
-    T                                        prewarp_omega = T{0}
+template<StateSpaceModel Sys>
+constexpr DiscretizationResult<Sys> discretize(
+    const Sys&           sys,
+    typename Sys::scalar Ts,
+    DiscretizationMethod method = DiscretizationMethod::ZOH,
+    typename Sys::scalar prewarp_omega = 0
 ) {
-    using Result = DiscretizationResult<NX, NU, NY, T, NW, NV>;
+    using T = Sys::scalar;
+    using Result = DiscretizationResult<Sys>;
     using design::DesignStatus;
     if (!damp::finite_positive(Ts)) {
         return detail::refused<Result>(DesignStatus::invalid_sample_time);
@@ -482,12 +495,16 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> discretize(
  * @param Ts             New sample time [s], finite and positive
  * @return The model at the new rate and its status, read like an optional (`*r`, `r->A`, `if (r)`)
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> resample(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    damp::type_identity_t<T>                 Ts
+template<StateSpaceModel Sys>
+constexpr DiscretizationResult<Sys> resample(
+    const Sys&           sys,
+    typename Sys::scalar Ts
 ) {
-    using Result = DiscretizationResult<NX, NU, NY, T, NW, NV>;
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NW = Sys::process_noises;
+    using T = Sys::scalar;
+    using Result = DiscretizationResult<Sys>;
     if (!finite_positive(sys.Ts) || !finite_positive(Ts)) {
         return detail::refused<Result>(design::DesignStatus::invalid_sample_time);
     }
@@ -532,8 +549,10 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> resample(
 namespace detail {
 
 /** @brief The continuous model whose forward Euler step at sys.Ts is @p sys: A = (A_d − I)/Ts, B = B_d/Ts, G = G_d/Ts. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateSpace<NX, NU, NY, T, NW, NV> undiscretize_forward_euler_impl(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr Sys undiscretize_forward_euler_impl(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    using T = Sys::scalar;
     const T rate = T{1} / sys.Ts;
     return StateSpace{
         .A = (sys.A - Matrix<NX, NX, T>::identity()) * rate,
@@ -552,8 +571,12 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @return The model, or nullopt when the logarithm fails (an eigenvalue of A_d on the closed negative
  *         real axis, which has no real logarithm, or a Schur form that does not converge)
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr damp::optional<StateSpace<NX, NU, NY, T, NW, NV>> undiscretize_zoh_impl(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
+template<StateSpaceModel Sys>
+[[nodiscard]] constexpr damp::optional<Sys> undiscretize_zoh_impl(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NW = Sys::process_noises;
+    using T = Sys::scalar;
     constexpr size_t N = NX + NU + NW;
     Matrix<N, N, T>  M = Matrix<N, N, T>::identity();
     mat::block<NX, NX>(M, 0, 0) = sys.A;
@@ -586,9 +609,12 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @return The model; refused with singular when P is (A_d has an eigenvalue at z = −1, which the
  *         bilinear map sends to infinity), invalid_parameter for a pre-warp frequency it refuses
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> undiscretize_tustin_impl(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T prewarp_omega) {
-    using Result = DiscretizationResult<NX, NU, NY, T, NW, NV>;
+template<StateSpaceModel Sys>
+constexpr DiscretizationResult<Sys> undiscretize_tustin_impl(const Sys& sys, typename Sys::scalar prewarp_omega) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NY = Sys::outputs;
+    using T = Sys::scalar;
+    using Result = DiscretizationResult<Sys>;
     const auto period = tustin_period(sys.Ts, prewarp_omega);
     if (!period) {
         return refused<Result>(design::DesignStatus::invalid_parameter);
@@ -655,13 +681,13 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> undiscretize_tustin_impl(c
  * @param prewarp_omega [rad/s] Tustin pre-warp frequency the model was discretized with; 0 (default) for none
  * @return The continuous model and its status, read like an optional (`*r`, `r->A`, `if (r)`)
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> undiscretize(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    DiscretizationMethod                     method = DiscretizationMethod::ZOH,
-    damp::type_identity_t<T>                 prewarp_omega = T{0}
+template<StateSpaceModel Sys>
+constexpr DiscretizationResult<Sys> undiscretize(
+    const Sys&           sys,
+    DiscretizationMethod method = DiscretizationMethod::ZOH,
+    typename Sys::scalar prewarp_omega = 0
 ) {
-    using Result = DiscretizationResult<NX, NU, NY, T, NW, NV>;
+    using Result = DiscretizationResult<Sys>;
     using design::DesignStatus;
     if (!damp::finite_positive(sys.Ts)) {
         return detail::refused<Result>(DesignStatus::invalid_sample_time); // a continuous model, or no time domain
@@ -708,10 +734,15 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> undiscretize(
  * @param sys Discrete model (Ts > 0)
  * @return Model of order L·NX at sample time sys.Ts / L
  */
-template<size_t L, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+template<size_t L, StateSpaceModel Sys>
     requires(L >= 1)
-[[nodiscard]] constexpr StateSpace<NX * L, NU, NY, T, NW, NV> upsample(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
-    StateSpace<NX * L, NU, NY, T, NW, NV> out{};
+[[nodiscard]] constexpr detail::resized_model<Sys, Sys::states * L> upsample(const Sys& sys) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    constexpr size_t NW = Sys::process_noises;
+    using T = Sys::scalar;
+    detail::resized_model<Sys, NX * L> out{};
     out.G = Matrix<NX * L, NW, T>{}; // not the square default identity: no noise on the chained copies
     mat::block<NX, NX>(out.A, 0, NX * (L - 1)) = sys.A;
     for (size_t i = 1; i < L; ++i) {
@@ -1241,15 +1272,20 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * channel needs the continuous plant and ZOH, and costs two exponentials per distinct switch time
  * besides the plant's own.
  */
-template<size_t NID, size_t NOD, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr DiscretizationResult<NX + (NID * NU) + (NOD * NY), NU, NY, T, NW, NV> discretize_delayed(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    const damp::array<DelaySplit<T>, NU>&    inputs,
-    const damp::array<DelaySplit<T>, NY>&    outputs,
-    DiscretizationMethod                     method
+template<size_t NID, size_t NOD, StateSpaceModel Sys>
+constexpr DiscretizationResult<detail::resized_model<Sys, Sys::states + (NID * Sys::inputs) + (NOD * Sys::outputs)>> discretize_delayed(
+    const Sys&                                                         sys,
+    typename Sys::scalar                                               Ts,
+    const damp::array<DelaySplit<typename Sys::scalar>, Sys::inputs>&  inputs,
+    const damp::array<DelaySplit<typename Sys::scalar>, Sys::outputs>& outputs,
+    DiscretizationMethod                                               method
 ) {
-    using Result = DiscretizationResult<NX + (NID * NU) + (NOD * NY), NU, NY, T, NW, NV>;
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
+    constexpr size_t NW = Sys::process_noises;
+    using T = Sys::scalar;
+    using Result = DiscretizationResult<detail::resized_model<Sys, NX + (NID * NU) + (NOD * NY)>>;
     using design::DesignStatus;
     using Response = PeriodResponse<NX, NU, NW, T>;
     damp::array<Response, NY> readings{};
@@ -1285,17 +1321,20 @@ constexpr DiscretizationResult<NX + (NID * NU) + (NOD * NY), NU, NY, T, NW, NV> 
 }
 
 /** @brief discretize_delayed from the delays as InputDelay and OutputDelay hold them: invalid_parameter if one is refused. */
-template<size_t NID, size_t NOD, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename SI, typename SO>
-constexpr DiscretizationResult<NX + (NID * NU) + (NOD * NY), NU, NY, T, NW, NV> discretize_with_delays(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    const SI&                                input_seconds,
-    const SO&                                output_seconds,
-    DiscretizationMethod                     method
+template<size_t NID, size_t NOD, StateSpaceModel Sys, typename SI, typename SO>
+constexpr DiscretizationResult<detail::resized_model<Sys, Sys::states + (NID * Sys::inputs) + (NOD * Sys::outputs)>> discretize_with_delays(
+    const Sys&           sys,
+    typename Sys::scalar Ts,
+    const SI&            input_seconds,
+    const SO&            output_seconds,
+    DiscretizationMethod method
 ) {
+    constexpr size_t NX = Sys::states;
+    constexpr size_t NU = Sys::inputs;
+    constexpr size_t NY = Sys::outputs;
     static_assert(channel_delays<SI, NU>, "InputDelay's seconds: a scalar for every input, or a ColVec<NU> with one per input");
     static_assert(channel_delays<SO, NY>, "OutputDelay's seconds: a scalar for every output, or a ColVec<NY> with one per output");
-    using Result = DiscretizationResult<NX + (NID * NU) + (NOD * NY), NU, NY, T, NW, NV>;
+    using Result = DiscretizationResult<detail::resized_model<Sys, NX + (NID * NU) + (NOD * NY)>>;
     if (!damp::finite_positive(Ts)) {
         return refused<Result>(design::DesignStatus::invalid_sample_time);
     }
@@ -1384,13 +1423,14 @@ using ::damp::detail::DelaySplit;
  *
  * @return The model and its status, read like an optional (`*r`, `r->A`, `if (r)`)
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0, size_t N = 1, typename S = T>
-constexpr DiscretizationResult<NX + (N * NU), NU, NY, T, NW, NV> discretize(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    design::InputDelay<N, S>                 delay, // any scalar: design::InputDelay<N>{θ} is double, on a float plant too
-    DiscretizationMethod                     method = DiscretizationMethod::ZOH
+template<StateSpaceModel Sys, size_t N, typename S>
+constexpr DiscretizationResult<detail::resized_model<Sys, Sys::states + (N * Sys::inputs)>> discretize(
+    const Sys&               sys,
+    typename Sys::scalar     Ts,
+    design::InputDelay<N, S> delay, // any scalar: design::InputDelay<N>{θ} is double, on a float plant too
+    DiscretizationMethod     method = DiscretizationMethod::ZOH
 ) {
+    using T = Sys::scalar;
     return detail::discretize_with_delays<N, 0>(sys, Ts, delay.seconds, T{0}, method);
 }
 
@@ -1434,13 +1474,14 @@ constexpr DiscretizationResult<NX + (N * NU), NU, NY, T, NW, NV> discretize(
  *
  * @return The model and its status, read like an optional (`*r`, `r->A`, `if (r)`)
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0, size_t N = 1, typename S = T>
-constexpr DiscretizationResult<NX + (N * NY), NU, NY, T, NW, NV> discretize(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    design::OutputDelay<N, S>                delay,
-    DiscretizationMethod                     method = DiscretizationMethod::ZOH
+template<StateSpaceModel Sys, size_t N, typename S>
+constexpr DiscretizationResult<detail::resized_model<Sys, Sys::states + (N * Sys::outputs)>> discretize(
+    const Sys&                sys,
+    typename Sys::scalar      Ts,
+    design::OutputDelay<N, S> delay,
+    DiscretizationMethod      method = DiscretizationMethod::ZOH
 ) {
+    using T = Sys::scalar;
     return detail::discretize_with_delays<0, N>(sys, Ts, T{0}, delay.seconds, method);
 }
 
@@ -1460,13 +1501,13 @@ constexpr DiscretizationResult<NX + (N * NY), NU, NY, T, NW, NV> discretize(
  * @note Compare with MATLAB®'s c2d on a model with InputDelay and OutputDelay, then absorbDelay.
  * @return The model and its status, read like an optional (`*r`, `r->A`, `if (r)`)
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0, size_t NID = 1, typename SI = T, size_t NOD = 1, typename SO = T>
-constexpr DiscretizationResult<NX + (NID * NU) + (NOD * NY), NU, NY, T, NW, NV> discretize(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    design::InputDelay<NID, SI>              input_delay,
-    design::OutputDelay<NOD, SO>             output_delay,
-    DiscretizationMethod                     method = DiscretizationMethod::ZOH
+template<StateSpaceModel Sys, size_t NID, typename SI, size_t NOD, typename SO>
+constexpr DiscretizationResult<detail::resized_model<Sys, Sys::states + (NID * Sys::inputs) + (NOD * Sys::outputs)>> discretize(
+    const Sys&                   sys,
+    typename Sys::scalar         Ts,
+    design::InputDelay<NID, SI>  input_delay,
+    design::OutputDelay<NOD, SO> output_delay,
+    DiscretizationMethod         method = DiscretizationMethod::ZOH
 ) {
     return detail::discretize_with_delays<NID, NOD>(sys, Ts, input_delay.seconds, output_delay.seconds, method);
 }

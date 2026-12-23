@@ -139,6 +139,15 @@ Code that includes `damp/control.hpp` does not change, and neither does a name o
 | --- | --- |
 | `template<const auto& P> void fill(PatternMatrix<P, float>& F)` | `template<typename Sparse> void fill(Sparse& F)`, with `Sparse::pattern` for the pattern |
 
+## A result that holds a model is named by the model's type
+
+A call does not change. Only code that writes one of these types out does, such as a member that holds the result.
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `DiscretizationResult<2, 1, 1>`, and `StateScaling`, `StateTransformResult`, `StaircaseFormResult`, `design::BalancedRealizationResult`, and `design::MinimalRealizationResult` | `DiscretizationResult<StateSpace<2, 1, 1>>`, and the same for each |
+| `design::BalancedReductionResult<2, 1, 1>`, a model reduced to two states | `design::BalancedReductionResult<2, StateSpace<3, 1, 1>>`, with the type of the model it was reduced from |
+
 ## The weights and the noise per step are the design's own step
 
 `design::discretize_lqr_cost`, `design::discretize_process_noise`, and `LQRCostResult` are gone. A design at `Ts` takes the continuous cost or noise as it is and integrates it over the period.

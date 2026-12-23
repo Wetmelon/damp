@@ -78,14 +78,17 @@ class Xml:
         params = f"<params><param><name>x</name>{type_xml(takes)}</param></params>" if takes else ""
         self.out.append(f"<{tag}>{self.head(name, f'{scope}.{name}', scope)}<doc><brief>{text(brief)}</brief></doc>{type_xml('double')}{params}</{tag}>")
 
-    def design(self, name: str, params: str, brief: str = "", returns: str = "FixResult", **said: str) -> None:
+    def design(self, name: str, params: str, brief: str = "", returns: str = "FixResult", concepts: dict[str, str] = {}, **said: str) -> None:
         """An overload of design::@p name: its parameters as `Plant<T> sys, double Ts, Opts... opts`, the text of a @param by its
-        name, and the items of an @par list by its title, Errors=\"`bad`: why; `worse`: why\"."""
+        name, and the items of an @par list by its title, Errors=\"`bad`: why; `worse`: why\". @p concepts constrains its
+        type parameters by name, {"Sys": "StateSpaceModel"}."""
         ps = [p.rsplit(" ", 1) for p in re.split(r",\s*(?![^<]*>)", params)]
         items = lambda s: "".join(f"<listItem><blocks><paragraph>{text(x.strip())}</paragraph></blocks></listItem>" for x in s.split(";"))  # noqa: E731
         sections = "".join(f"<heading>{text(k)}</heading><list><items>{items(v)}</items></list>" for k, v in said.items() if k in gen_site.SECTIONS)
         docs = "".join(f"<param><name>{n}</name>{text(said[n])}</param>" for _, n in ps if n in said)
-        self.out.append(f"<function>{self.head(name, f'{name}-{self.line}', 'design')}<returnType>{type_xml(returns)}</returnType>"
+        tps = "".join(f"<type><name>{n}</name><keyKind>class</keyKind><constraint><identifier><identifier>{k}</identifier></identifier></constraint></type>" for n, k in concepts.items())
+        template = f"<template><params>{tps}</params></template>" if tps else ""
+        self.out.append(f"<function>{self.head(name, f'{name}-{self.line}', 'design')}{template}<returnType>{type_xml(returns)}</returnType>"
                         f"<doc><document><paragraph>{text(brief or f'Designs {name}.')}</paragraph>{sections}</document><brief>{text(brief or f'Designs {name}.')}</brief><params>{docs}</params></doc>"
                         f"<params>{''.join(f'<param><name>{n}</name>{type_xml(t)}</param>' for t, n in ps)}</params></function>")
 
@@ -261,6 +264,16 @@ class Overloads(unittest.TestCase):
         self.assertEqual([d.call(i) for i in range(2)], ["design::one(StateSpace<1, T> sys, double Ts)", "design::one(StateSpace<2, T> sys, double Ts)"])
         self.assertEqual(rows(design_page(d), "inputs")[0][:2], ["sys", "StateSpace<1, T> or StateSpace<2, T>"])
         self.assertEqual(self.warnings, [])
+
+    def test_model_argument(self) -> None:
+        """A model's argument, `const Sys& sys` with StateSpaceModel Sys, shows as a StateSpace, a number in its scalar in words, and the concept in the declaration."""
+        x = library()
+        x.design("one", "Sys sys, Sys::scalar tol", concepts={"Sys": "StateSpaceModel"})
+        x.design("one", "BandSpec<T> sys, T tol")
+        d = gen_site.Design("one", x.corpus())
+        self.assertEqual([d.call(i) for i in range(2)], ["design::one(state_space, tol)", "design::one(band_spec, tol)"], "a scalar is no clash")
+        self.assertEqual([r[:2] for r in rows(design_page(d), "inputs")], [["state_space", "StateSpace"], ["band_spec", "BandSpec<T>"], ["tol", "the model's scalar or T"]])
+        self.assertTrue(gen_site.declaration(d.fs[0], "design::one").startswith("template<StateSpaceModel Sys>\n"))
 
     def test_same_line_warned(self) -> None:
         x = library()

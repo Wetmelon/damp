@@ -768,6 +768,8 @@ class Corpus:
         text = re.sub(rb"([\xc2-\xef]|[\xe0-\xef][\x80-\xbf])\n", lambda m: m.group(1) + b"\x85", xml.read_bytes()).decode("utf-8")
         self.root = ET.fromstring(text.replace(SPACE, " ").replace(LBRACKET, "["))
         join_split_notes(self.root)
+        for f in self.root.iter("function"):
+            name_models(f)
         self.by_id: dict[str, ET.Element] = {}
         for e in self.root.iter():
             i = e.find("id")
@@ -970,15 +972,39 @@ def is_pack(p: ET.Element) -> bool:
     return p.find("type/*/isPackExpansion") is not None
 
 
+def tparam_concept(tp: ET.Element) -> str:
+    """The public concept that constrains a type parameter, `StateSpaceModel` of `StateSpaceModel Sys`; empty for none, or a detail:: one."""
+    named = tp.find("constraint")
+    name = name_text(named) if named is not None else ""
+    return "" if "detail::" in name else name
+
+
+# The concepts of a function on a linear model, whose argument a page shows as the type a caller passes: StateSpace for `const Sys& sys`.
+MODEL_CONCEPTS = {"StateSpaceModel", "SisoModel"}
+MODEL_SCALAR = "the model's scalar"
+
+
+def name_models(f: ET.Element) -> None:
+    """Marks the parameters of function @p f that are a model (`const Sys&`) or in its scalar (`typename Sys::scalar`) with what
+    arg_type and bare_type show of them, as the type alone does not say what Sys is."""
+    models = {tp.findtext("name") for tp in f.findall("template/params/type") if tparam_concept(tp) in MODEL_CONCEPTS}
+    for p in f.findall("params/param") if models else []:
+        t = re.sub(r"^const |&+$", "", type_text(p.find("type")))
+        if t in models:
+            p.set("shown", "StateSpace")
+        elif t.endswith("::scalar") and t.removesuffix("::scalar") in models:
+            p.set("shown", MODEL_SCALAR)
+
+
 def tparam_text(tp: ET.Element) -> str:
-    """A template parameter as declared: `size_t NQ = 1`, `typename T`, `typename... Opts`, `template<size_t, typename> class Method`.
+    """A template parameter as declared: `size_t NQ = 1`, `typename T`, `StateSpaceModel Sys`, `typename... Opts`, `template<size_t, typename> class Method`.
     A default a user never writes, a detail:: name, is left out of a type's (`typename Spec`, the spec not given) and
     shown as computed on a value's."""
     dots = "..." if tp.find("isParameterPack") is not None else ""
     if tp.tag == "template":
         kind = "template<" + ", ".join(tparam_text(t) for t in tp.findall("params/*")) + "> class"
     else:
-        kind = (tp.findtext("keyKind") or "typename") if tp.tag == "type" else type_text(tp.find("type"))
+        kind = (tparam_concept(tp) or tp.findtext("keyKind") or "typename") if tp.tag == "type" else type_text(tp.find("type"))
     s = f"{kind}{dots} {tp.findtext('name') or ''}".strip()
     d = tp.find("default")
     if d is not None and len(d):
@@ -1043,7 +1069,9 @@ def param_text(p: ET.Element) -> str:
 
 
 def bare_type(p: ET.Element) -> str:
-    """A parameter's type as a bare name: StateSpace for `const StateSpace<NX, NU, NY, T, NW, NV>&`."""
+    """A parameter's type as a bare name: StateSpace for `const StateSpace<NX, NU, NY, T, NW, NV>&` or `const Sys&`, T for a model's scalar."""
+    if shown := p.get("shown"):
+        return "T" if shown == MODEL_SCALAR else shown
     t = type_text(p.find("type")).replace("const ", "").replace("&", "").replace("...", "")
     while re.search(r"<[^<>]*>", t):
         t = re.sub(r"<[^<>]*>", "", t)
@@ -2018,6 +2046,8 @@ def result_doc(rec: ET.Element, c: Corpus) -> str:
 
 def arg_type(p: ET.Element) -> str:
     """A parameter's type as Input arguments shows it: without const, &, and a detail:: spelling."""
+    if shown := p.get("shown"):
+        return shown
     t = type_text(p.find("type"))
     t = re.sub(r"^const ", "", t)
     t = re.sub(r"&+(\.\.\.)?$", r"\1", t)
@@ -2069,7 +2099,7 @@ def stopped(html_: str) -> str:
 
 def type_cell(t: str, c: Corpus) -> str:
     """An argument's type, linked to the page of the type it names (InnovationDOBSpec<T> to spec.InnovationDOBSpec.html); words, not a type, stay out of code."""
-    if t == DISPLAY_TYPES["detail::plant_scalar_t<P>"]:
+    if t in (DISPLAY_TYPES["detail::plant_scalar_t<P>"], MODEL_SCALAR):
         return esc(t)
     if m := re.fullmatch(r"template argument, (.+?)(?:, default (.+))?", t):
         return f"template argument, <code>{esc(m.group(1))}</code>" + (f", default <code>{esc(m.group(2))}</code>" if m.group(2) else "")

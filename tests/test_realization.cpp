@@ -467,7 +467,7 @@ TEST_SUITE("Similarity, canonical and staircase forms (ss2ss, canon companion, c
             return StateSpace<5, 1, 1>{.A = Q * J * Q, .B = {{1.0}, {2.0}, {3.0}, {1.0}, {2.0}}, .C = {{1.0, 0.75, 0.5, 0.25, 0.0}}};
         };
         const auto dc_gain = [](const StateSpace<5, 1, 1>& s) { return -(s.C * *mat::lu_solve(s.A, s.B))(0, 0); };
-        const auto check = [&](const StateSpace<5, 1, 1>& sys, const StateTransformResult<5, 1, 1>& form) {
+        const auto check = [&](const StateSpace<5, 1, 1>& sys, const StateTransformResult<StateSpace<5, 1, 1>>& form) {
             if (form.success) {
                 CHECK(dc_gain(form.sys) == doctest::Approx(dc_gain(sys)).epsilon(1e-7));
             } else {

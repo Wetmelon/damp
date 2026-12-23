@@ -77,6 +77,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Changed
 
+- **Breaking:** the functions on a linear model take one `StateSpaceModel Sys` in place of six sizes, and a result that holds a model is named by its type, `DiscretizationResult<StateSpace<2, 1, 1>>`; the calls do not change.
 - **Breaking:** an MPC given a `Preview` of `y_ref` puts its terminal cost and an `InvariantSet` about the last value, held after the horizon, where they were about the first and a short horizon pulled the plan back toward it. The commands of every law that is given a preview change (#673).
 - **Breaking:** an MPC's `Ru` weighs the input at every step of the horizon, where the last move's was weighed once however long it is held. The commands of a design with an `Ru` and `NC < NP` change (#726).
 - **Breaking:** a `frequency` is in Hz: `design::PRSpec` and `design::RepetitiveSpec` take `.frequency` in Hz where `.w0` was in rad/s, `set_frequency` on their runtimes takes Hz, as a PLL's `frequency()` gives it, and the PR's `.wc` is `.bandwidth` ([migrating_0.8.md](docs/migrating_0.8.md)) (#586).
