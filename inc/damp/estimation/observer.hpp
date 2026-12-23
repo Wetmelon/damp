@@ -315,13 +315,13 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Filter, typename Spec, typename Delay>
 [[nodiscard]] constexpr auto filter_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const Filter&                                                            filter,
-    const Spec&                                                              spec,
-    const Delay&                                                             delay,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
-    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                        channels = nullptr
+    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
+    T                                                                Ts,
+    const Filter&                                                    filter,
+    const Spec&                                                      spec,
+    const Delay&                                                     delay,
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr,
+    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                channels = nullptr
 ) {
     if constexpr (OptionOf<Filter, kind::KalmanNoise>) {
         return kalman_design<D>(sys, Ts, filter, spec, delay, model, channels);

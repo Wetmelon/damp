@@ -234,46 +234,44 @@ inline constexpr size_t filter_states = NX + delay_states<Delay, NU, NY> + ND;
  * @brief The filter's model a design on @p sys with @p spec and @p delay estimates on, as
  *        kalman_design builds it: the plant, its delay states, then the disturbance's, with the noise
  *        inputs G the Kalman design gives it (none of the noise is read here). On readings that
- *        arrive late, a disturbance model's d reaches each as it was when the reading was taken (on_late_readings).
+ *        arrive late, a disturbance model's d reaches each as it was when the reading was taken (model_channels).
  *        @p model is the model of @p sys with @p delay when the caller has sampled it already
  *        (sampled_model(sys, Ts, D, delay)), else null, and @p channels a disturbance model's
  *        channels on it when the caller has worked them out (model_channels), else null.
  */
 template<Domain D, size_t ND, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay>
 [[nodiscard]] constexpr auto placed_filter_model(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const Spec&                                                              spec,
-    const Delay&                                                             delay,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
-    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                        channels = nullptr
+    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
+    T                                                                Ts,
+    const Spec&                                                      spec,
+    const Delay&                                                     delay,
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr,
+    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                channels = nullptr
 ) {
-    constexpr size_t                      NXK = NX + delay_states<Delay, NU, NY> + ND;
-    constexpr size_t                      NWK = placed_noise_inputs<D, ND, NX, NU, NY, NW, Delay>;
-    SampledModel<NXK, NU, NY, T, NWK, NV> out{};
     if constexpr (ND == 0) {
         static_cast<void>(spec);
         static_cast<void>(channels); // no disturbance model: no channels
-        const auto m = (model != nullptr) ? *model : sampled_model(sys, Ts, D, delay);
+        constexpr size_t                                         NXE = NX + delay_states<Delay, NU, NY>;
+        constexpr size_t                                         NWK = placed_noise_inputs<D, 0, NX, NU, NY, NW, Delay>;
+        AugmentedFilterModel<NX, NXE, NU, NY, 0, T, NW, NV, NWK> out{};
+        const auto                                               m = (model != nullptr) ? *model : sampled_model(sys, Ts, D, delay);
         out.status = m.status;
         if (m.status != DesignStatus::ok) {
             return out;
         }
-        out.law = StateSpace<NXK, NU, NY, T, NWK, NV>{.A = m.law.A, .B = m.law.B, .C = m.law.C, .D = m.law.D, .H = sys.H, .Ts = (D == Domain::plant) ? sys.Ts : Ts};
+        out.law = {.A = m.law.A, .B = m.law.B, .C = m.law.C, .D = m.law.D, .H = sys.H, .Ts = m.law.Ts};
         if constexpr (D == Domain::plant) {
-            out.law.G = m.law.G;
+            out.law.G = sys.G;
         } else {
-            out.law.G = Matrix<NXK, NWK, T>{};
+            out.law.G = Matrix<NXE, NWK, T>{};
             for (size_t i = 0; i < NWK; ++i) {
                 out.law.G(i, i) = T{1}; // the plant's, then a late reading's: kalman_sampled's
             }
         }
+        return out;
     } else {
-        const auto am = augmented_filter_model<D>(sys, Ts, spec, delay, model, channels); // the model kalman_design adds its noise to
-        out.status = am.status;
-        out.law = am.law;
+        return augmented_filter_model<D>(sys, Ts, spec, delay, model, channels); // the model kalman_design adds its noise to
     }
-    return out;
 }
 
 /** @brief The index in the model of state @p c of the core [x; late readings; d]: the core skips the @p NVS input delay states after the plant's @p NX. */
@@ -360,13 +358,13 @@ constexpr Matrix<NR, NC, T> on_core(const Matrix<NXR, NK, T>& X, const Matrix<NV
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NP, typename Spec, typename Delay = NoDelay>
 [[nodiscard]] constexpr auto placed_filter_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const PlacedPoles<NP, T>&                                                placed,
-    const Spec&                                                              spec,
-    const Delay&                                                             delay = Delay{},
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
-    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                        channels = nullptr
+    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
+    T                                                                Ts,
+    const PlacedPoles<NP, T>&                                        placed,
+    const Spec&                                                      spec,
+    const Delay&                                                     delay = Delay{},
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr,
+    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                channels = nullptr
 ) {
     constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
     static_assert(ND <= NY, "Estimating ND disturbances needs at least ND independent readings (ND <= NY).");
@@ -429,13 +427,13 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NXG, typename Spec, typename Delay = NoDelay>
 [[nodiscard]] constexpr auto given_filter_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const Matrix<NXG, NY, T>&                                                M,
-    const Spec&                                                              spec,
-    const Delay&                                                             delay = Delay{},
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
-    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                        channels = nullptr
+    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
+    T                                                                Ts,
+    const Matrix<NXG, NY, T>&                                        M,
+    const Spec&                                                      spec,
+    const Delay&                                                     delay = Delay{},
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr,
+    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                channels = nullptr
 ) {
     constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
     static_assert(ND <= NY, "Estimating ND disturbances needs at least ND independent readings (ND <= NY).");

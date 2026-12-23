@@ -173,7 +173,7 @@ template<size_t NU, typename T>
 template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, size_t NW, size_t NV, size_t NZ>
 [[nodiscard]] constexpr damp::optional<LQRCost<NZ + NI, NU, T>> delayed_cost(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,   // continuous
-    const StateSpace<NZ, NU, NY, T, NW, NV>& model, // discretize(sys, Ts, design::InputDelay<N>{θ})
+    const StateSpace<NZ, NU, NY, T>&         model, // sampled_model(sys, Ts, Domain::sampled, InputDelay<N>{θ})
     const damp::array<DelaySplit<T>, NU>&    inputs,
     const Matrix<NI, NY, T>&                 Ci,
     const LQRCost<NX, NU, T>&                w,

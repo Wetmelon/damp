@@ -1354,6 +1354,7 @@ namespace design::detail {
 using ::damp::detail::channel_delay_splits;
 using ::damp::detail::channel_delays;
 using ::damp::detail::channel_seconds;
+using ::damp::detail::DelayedModel;
 using ::damp::detail::discretize_zoh_impl;
 
 } // namespace design::detail

@@ -277,10 +277,8 @@ struct FilterModel {
  *   (late_reading_noise); the input's delay states and the older readings take none. The
  *   measurement noise is the reading's as it arrives.
  *
- * With a delay, @p model is the delayed model when the caller has sampled it already
- * (sampled_model(sys, Ts, Domain::sampled, delay), as a law's design has for its own), else null:
- * it is sampled here. Without one the model is the ZOH of A and B alone, G left out of the
- * exponential, which can round otherwise than a design's sampling of sys: @p model is not read.
+ * @p model is that model when the caller has sampled it already (sampled_model(sys, Ts,
+ * Domain::sampled, delay), as a law's design has for its own), else null: it is sampled here.
  *
  * @return The model and its noise; status invalid_sample_time for a discrete plant or a Ts that
  *         is not finite and positive, sampled_model()'s or discretize's refusal of the plant or
@@ -288,54 +286,32 @@ struct FilterModel {
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay = NoDelay>
 [[nodiscard]] constexpr auto sampled_filter_model(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const KalmanNoise<NW, NV, T>&                                            noise,
-    const Delay&                                                             delay = Delay{},
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr
+    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
+    T                                                                Ts,
+    const KalmanNoise<NW, NV, T>&                                    noise,
+    const Delay&                                                     delay = Delay{},
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr
 ) {
     constexpr size_t NXE = NX + delay_states<Delay, NU, NY>;
-    if constexpr (damp::is_same_v<Delay, NoDelay>) {
-        static_cast<void>(model);
-        using Model = FilterModel<NX, NU, NY, T, NX, NV>;
-        if (!damp::isfinite(sys.Ts) || sys.Ts != T{0} || !damp::finite_positive(Ts)) {
-            return Model{.status = DesignStatus::invalid_sample_time}; // one discretization, at a valid Ts
-        }
-        if (!finite_model(sys)) {
-            return Model{.status = DesignStatus::non_finite_model}; // G too, which the noise's discretization reads
-        }
-        const auto plant_d = ::damp::discretize(StateSpace{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D}, Ts);
-        if (!plant_d) {
-            return Model{.status = plant_d.status}; // an overflow
-        }
+    constexpr bool   kLate = output_delay_states<Delay> > 0;
+    using Model = FilterModel<NXE, NU, NY, T, kLate ? NXE : NX, NV>;
+    const auto m = (model != nullptr) ? *model : sampled_model(sys, Ts, Domain::sampled, delay);
+    if (m.status != DesignStatus::ok) {
+        return Model{.status = m.status};
+    }
+    Model out{.sys = {.A = m.law.A, .B = m.law.B, .C = m.law.C, .D = m.law.D, .H = sys.H, .Ts = Ts}, .noise = {.Q = {}, .R = noise.R}};
+    if constexpr (!kLate) {
         const auto Qd = noise_per_step(sys.A, sys.G, noise.Q, Ts);
         if (!Qd) {
             return Model{.status = DesignStatus::bad_weights}; // a non-finite noise entry
         }
-        return Model{
-            .sys = {.A = plant_d->A, .B = plant_d->B, .C = sys.C, .D = sys.D, .G = Matrix<NX, NX, T>::identity(), .H = sys.H, .Ts = Ts},
-            .noise = {.Q = *Qd, .R = noise.R},
-        };
-    } else if constexpr (OptionOf<Delay, kind::InputDelay>) {
-        using Model = FilterModel<NXE, NU, NY, T, NX, NV>;
-        const auto m = (model != nullptr) ? *model : sampled_model(sys, Ts, Domain::sampled, delay);
-        if (m.status != DesignStatus::ok) {
-            return Model{.status = m.status};
-        }
-        const auto Qd = noise_per_step(sys.A, sys.G, noise.Q, Ts);
-        if (!Qd) {
-            return Model{.status = DesignStatus::bad_weights}; // a non-finite noise entry
-        }
-        Model out{.sys = {.A = m.law.A, .B = m.law.B, .C = m.law.C, .D = m.law.D, .H = sys.H, .Ts = Ts}, .noise = {.Q = *Qd, .R = noise.R}};
         out.sys.G = Matrix<NXE, NX, T>{};
         mat::block<NX, NX>(out.sys.G, 0, 0) = Matrix<NX, NX, T>::identity();
-        return out;
+        out.noise.Q = *Qd;
     } else {
-        using Model = FilterModel<NXE, NU, NY, T, NXE, NV>;
-        const auto m = (model != nullptr) ? *model : sampled_model(sys, Ts, Domain::sampled, delay);
         const auto outputs = channel_delay_splits<NY>(delay.output.seconds, Ts, output_delay_states<Delay>);
-        if (m.status != DesignStatus::ok || !outputs) {
-            return Model{.status = (m.status != DesignStatus::ok) ? m.status : DesignStatus::invalid_parameter};
+        if (!outputs) {
+            return Model{.status = DesignStatus::invalid_parameter};
         }
         damp::array<size_t, NX> row{};
         for (size_t i = 0; i < NX; ++i) {
@@ -345,26 +321,25 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
         if (!Q) {
             return Model{.status = DesignStatus::bad_weights}; // a non-finite noise entry
         }
-        return Model{
-            .sys = {.A = m.law.A, .B = m.law.B, .C = m.law.C, .D = m.law.D, .G = Matrix<NXE, NXE, T>::identity(), .H = sys.H, .Ts = Ts},
-            .noise = {.Q = *Q, .R = noise.R},
-        };
+        out.sys.G = Matrix<NXE, NXE, T>::identity();
+        out.noise.Q = *Q;
     }
+    return out;
 }
 
 /**
  * @brief The sampled-data Kalman design on a continuous plant (see kalman(sys, Ts, noise)): the
  *        filter DARE on sampled_filter_model()'s model and noise, discretize(sys, Ts) or, with
  *        @p delay, discretize(sys, Ts, delay), so the filter carries the delay states. @p model
- *        is the delayed model when the caller has sampled it already, else null.
+ *        is that model when the caller has sampled it already, else null.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay = NoDelay>
 [[nodiscard]] constexpr auto kalman_sampled(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const KalmanNoise<NW, NV, T>&                                            noise,
-    const Delay&                                                             delay = Delay{},
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr
+    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
+    T                                                                Ts,
+    const KalmanNoise<NW, NV, T>&                                    noise,
+    const Delay&                                                     delay = Delay{},
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr
 ) {
     const auto m = sampled_filter_model(sys, Ts, noise, delay, model);
     using Result = decltype(kalman_plain(m.sys, m.noise));
@@ -493,13 +468,13 @@ constexpr auto with_operating_point(
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay = NoDelay>
 [[nodiscard]] constexpr auto disturbance_filter_model(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const KalmanNoise<NW, NV, T>&                                            noise,
-    const Spec&                                                              spec,
-    const Delay&                                                             delay = Delay{},
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
-    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                        channels = nullptr
+    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
+    T                                                                Ts,
+    const KalmanNoise<NW, NV, T>&                                    noise,
+    const Spec&                                                      spec,
+    const Delay&                                                     delay = Delay{},
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr,
+    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                channels = nullptr
 ) {
     constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
     static_assert(ND <= NY, "Estimating ND disturbances needs at least ND independent readings (ND <= NY).");
@@ -512,7 +487,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     if (am.status != DesignStatus::ok) {
         return Model{.status = am.status}; // the plant, Ts, or the delay; a CustomDisturbance's B_d or C_d not finite: before the detectability test reads it
     }
-    if (const DesignStatus st = filter_model_status(am.plant, noise.Q, noise.R); st != DesignStatus::ok) {
+    if (const DesignStatus st = filter_model_status(sys, noise.Q, noise.R); st != DesignStatus::ok) {
         return Model{.status = st}; // before the detectability test reads C
     }
     const auto& ch = am.channels;
@@ -552,16 +527,14 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
             }
         } else {
             //! A late reading also holds the noise up to when it was taken: [x; d] from it, the
-            //! readings on x, and on d through C_d where d is held (an InputDisturbance's rides u).
+            //! readings on x, and on d through C_d (none for an InputDisturbance, whose d rides u).
             const auto outputs = channel_delay_splits<NY>(delay.output.seconds, Ts, output_delay_states<Delay>);
             if (!outputs) {
                 return Model{.status = DesignStatus::invalid_parameter};
             }
             Matrix<NY, NA, T> R{};
             mat::block<NY, NX>(R, 0, 0) = sys.C;
-            if constexpr (held_on_late_readings<Spec, Delay>) {
-                mat::block<NY, ND>(R, 0, NX) = am.given.Cd;
-            }
+            mat::block<NY, ND>(R, 0, NX) = ch.Cd_c;
             damp::array<size_t, NA> row{};
             for (size_t i = 0; i < NA; ++i) {
                 row[i] = (i < NX) ? i : (i - NX + NXE);
@@ -586,13 +559,13 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay = NoDelay>
 [[nodiscard]] constexpr auto kalman_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const KalmanNoise<NW, NV, T>&                                            noise,
-    const Spec&                                                              spec,
-    const Delay&                                                             delay = Delay{},
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
-    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                        channels = nullptr
+    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
+    T                                                                Ts,
+    const KalmanNoise<NW, NV, T>&                                    noise,
+    const Spec&                                                      spec,
+    const Delay&                                                     delay = Delay{},
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>* model = nullptr,
+    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                channels = nullptr
 ) {
     constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
     if constexpr (ND == 0) {

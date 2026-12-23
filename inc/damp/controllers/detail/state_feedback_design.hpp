@@ -74,11 +74,11 @@ template<size_t NU, typename T>
  */
 template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI>
 [[nodiscard]] constexpr Result law_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&   sys,
-    T                                          Ts,
-    const LQRCost<NX, NU, T>&                  w,
-    const Integrators<NI, NY, T>&              integ,
-    const SampledModel<NX, NU, NY, T, NW, NV>* model = nullptr
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
+    T                                        Ts,
+    const LQRCost<NX, NU, T>&                w,
+    const Integrators<NI, NY, T>&            integ,
+    const SampledModel<NX, NU, NY, T>*       model = nullptr
 ) {
     const auto& Ci = integ.Ci;
     if (!input_weight_valid(w.R, (D == Domain::plant) && NI == 0 && sys.is_continuous())) {
@@ -136,12 +136,12 @@ template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T,
  */
 template<typename Result, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t N, typename S, size_t NI>
 [[nodiscard]] constexpr Result delayed_law_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&              sys,
-    T                                                     Ts,
-    const InputDelay<N, S>&                               delay,
-    const LQRCost<NX, NU, T>&                             w,
-    const Integrators<NI, NY, T>&                         integ,
-    const SampledModel<NX + (N * NU), NU, NY, T, NW, NV>* model = nullptr
+    const StateSpace<NX, NU, NY, T, NW, NV>&      sys,
+    T                                             Ts,
+    const InputDelay<N, S>&                       delay,
+    const LQRCost<NX, NU, T>&                     w,
+    const Integrators<NI, NY, T>&                 integ,
+    const SampledModel<NX + (N * NU), NU, NY, T>* model = nullptr
 ) {
     const auto& Ci = integ.Ci;
     if (!input_weight_valid(w.R, false)) {
@@ -177,38 +177,30 @@ template<typename Result, size_t NX, size_t NU, size_t NY, typename T, size_t NW
  *        (law_design) or on the model with the input delay states of @p delay
  *        (delayed_law_design), or the gain placed at @p gain's poles or given as @p gain on the
  *        same model (placed_or_given_law_design); with the integrators @p integ (NI > 0). @p model
- *        is the model of @p sys with @p delay, sampled_model(sys, Ts, D, delay): the law's, unless a
- *        late reading's delay states set it apart, and the law then samples its own.
+ *        is the model of @p sys with @p delay, sampled_model(sys, Ts, D, delay), which holds the law's
+ *        (law_model).
  */
 template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, typename Delay, typename LawGain>
 [[nodiscard]] constexpr Result gain_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const LQRCost<NX, NU, T>&                                                w,
-    const Integrators<NI, NY, T>&                                            integ,
-    const Delay&                                                             delay,
-    const LawGain&                                                           gain,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>& model
+    const StateSpace<NX, NU, NY, T, NW, NV>&                         sys,
+    T                                                                Ts,
+    const LQRCost<NX, NU, T>&                                        w,
+    const Integrators<NI, NY, T>&                                    integ,
+    const Delay&                                                     delay,
+    const LawGain&                                                   gain,
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>& model
 ) {
     using In = damp::remove_cvref_t<decltype(input_delay_of(delay))>;
-    const auto* law_model = [&] {
-        if constexpr (damp::is_same_v<In, Delay>) {
-            return &model;
-        } else {
-            static_cast<void>(model);
-            return static_cast<const SampledModel<NX + delay_states<In, NU, NY>, NU, NY, T, NW, NV>*>(nullptr);
-        }
-    }();
+    const auto law = law_model(sys, Ts, model, delay);
     if constexpr (!damp::is_same_v<LawGain, LQGain>) {
         static_cast<void>(w); // placed at its poles or given: the weights are the LQ gain's
-        return placed_or_given_law_design<Result, D, NI>(sys, Ts, gain, integ.Ci, input_delay_of(delay), law_model);
+        return placed_or_given_law_design<Result, D, NI>(sys, Ts, gain, integ.Ci, input_delay_of(delay), &law);
     } else if constexpr (damp::is_same_v<In, NoDelay>) {
         static_cast<void>(gain);
-        static_cast<void>(delay);
-        return law_design<Result, D>(sys, Ts, w, integ, law_model); // a late reading leaves the gain the plant's: only the filter carries it
+        return law_design<Result, D>(sys, Ts, w, integ, &law); // a late reading leaves the gain the plant's: only the filter carries it
     } else {
         static_cast<void>(gain);
-        return delayed_law_design<Result>(sys, Ts, input_delay_of(delay), w, integ, law_model); // a delay only on the sampled form: check_delays
+        return delayed_law_design<Result>(sys, Ts, input_delay_of(delay), w, integ, &law); // a delay only on the sampled form: check_delays
     }
 }
 
@@ -227,14 +219,14 @@ template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T,
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, size_t NM, typename Delay, size_t NS>
 [[nodiscard]] constexpr held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T> measured_target(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
-    T                                                                        Ts,
-    const Spec&                                                              spec,
-    const damp::optional<Matrix<NX + delay_states<Delay, NU, NY>, NM, T>>&   Bm,
-    const Delay&                                                             delay,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>& model,
-    const Matrix<NS, NY, T>&                                                 corrected,
-    const channels_t<Spec, Delay, NX, NU, NY, T, NW>&                        channels
+    const StateSpace<NX, NU, NY, T, NW, NV>&                               sys,
+    T                                                                      Ts,
+    const Spec&                                                            spec,
+    const damp::optional<Matrix<NX + delay_states<Delay, NU, NY>, NM, T>>& Bm,
+    const Delay&                                                           delay,
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T>&       model,
+    const Matrix<NS, NY, T>&                                               corrected,
+    const channels_t<Spec, Delay, NX, NU, NY, T, NW>&                      channels
 ) {
     if (!Bm) {
         return refused<held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T>>(DesignStatus::non_finite_model); // a non-finite B_d
@@ -490,9 +482,9 @@ template<
     constexpr bool kHeld = DisturbanceModel<OffsetFree> || OptionOf<Track, kind::TrackedOutputs>; // y_ref is the target's
     constexpr bool kTarget = kHeld || (NM > 0);                                                   // a measured d moves every law's target
     const auto     spec = target_spec_of(offset_free, track);
-    const auto     m = sampled_model(sys, Ts, D, delay);               // the law's, the filter's and the target's model, sampled once
-    const auto     channels = model_channels(spec, sys, m, Ts, delay); // the disturbance model's on it, the filter's and the target's
-    const auto     Bm = measured_channel<D>(sys, Ts, measured, delay); // d on the model, none on the input's delay states
+    const auto     m = sampled_model(sys, Ts, D, delay);                  // the law's, the filter's and the target's model, sampled once
+    const auto     channels = model_channels<D>(spec, sys, m, Ts, delay); // the disturbance model's on it, the filter's and the target's
+    const auto     Bm = measured_channel<D>(sys, Ts, measured, delay);    // d on the model, none on the input's delay states
     const auto     estimator = designed_filter<D>(sys, Ts, filter, spec, delay, m, channels, Bm, point, start);
     using Estimator = damp::remove_cvref_t<decltype(estimator)>;
     constexpr size_t  NZ = kHeld ? target_outputs<damp::remove_cvref_t<decltype(spec)>, NY> : 0;
