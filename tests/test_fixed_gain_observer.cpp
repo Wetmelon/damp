@@ -835,7 +835,7 @@ TEST_SUITE("FixedGainObserver: DisturbanceLimits, NIS, and gate") {
         CHECK(within_ulps(clamped.state(), plain.state()));
     }
 
-    TEST_CASE_TEMPLATE("the box on d̂ holds at its absolute end while the anchor moves, and limits() reads it as set", T, float, double) {
+    TEST_CASE_TEMPLATE("the box on d̂ holds at its absolute end while the anchor moves, and disturbance_limits() reads it as set", T, float, double) {
         // A load of 2 the box holds at 0.5, the anchor moved to the estimate each tick, as a law moves it.
         FixedGainObserver  dense{damp::as<T>(kBoxed)};
         Law<kBoxed, T>     law;

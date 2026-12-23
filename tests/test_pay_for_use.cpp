@@ -96,25 +96,19 @@ inline constexpr auto                  kSmithSplit = design::smith_predictor(des
  */
 template<typename L>
 void refuses_left_out(L& law) {
-    const auto lim = test::actuator_limits(law);
+    const auto lim = law.actuator_limits();
     using T = std::remove_cvref_t<decltype(lim.upper[0])>;
     constexpr T max = damp::numeric_limits<T>::max();
     CHECK(lim.upper[0] == max);
     CHECK(lim.lower[0] == -max);
-    if constexpr (requires { law.actuator_limits(); }) {
-        static_assert(!detail::limits_held<L, design::ActuatorLimits<>> && !detail::limits_held<L, design::ActuatorRateLimits<>>);
-    } else {                               // an MPC, until stage 3 of #701: at run time, nothing changed
-        CHECK(test::set_limits(law, lim)); // unbounded again: nothing added
-        CHECK_FALSE(test::set_limits(law, design::ActuatorLimits{.lower = T{-1}, .upper = T{1}}));
-        CHECK(test::actuator_limits(law).upper[0] == max);
-    }
+    static_assert(!detail::limits_held<L, design::ActuatorLimits<>> && !detail::limits_held<L, design::ActuatorRateLimits<>>);
 }
 
 /** @brief The ::Dense of the same design takes the limit its Law refuses. */
 template<typename D>
 void dense_takes(D dense) {
-    REQUIRE(test::set_limits(dense, design::ActuatorLimits{.lower = -1.0, .upper = 1.0}));
-    CHECK(static_cast<double>(test::actuator_limits(dense).upper[0]) == 1.0);
+    REQUIRE(dense.set_limits(design::ActuatorLimits{.lower = -1.0, .upper = 1.0}));
+    CHECK(static_cast<double>(dense.actuator_limits().upper[0]) == 1.0);
 }
 
 } // namespace

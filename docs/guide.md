@@ -260,7 +260,7 @@ Every law follows the same contract:
   - The input applied last tick is the last command, `u_sat − u_ff` after a `back_calculate()`, or the `u` of a `track()`. After construction and after `reset()` it is 0, or the point's `u` on a design about an operating point.
   - The command is then clamped into the actuator limit, which wins where the two do not meet. An MPC has both as rows of its QP instead.
   - The law's memory holds against it as against the actuator limit.
-- **At run time**, set a limit with the option its design takes: `law.set_limits(design::ActuatorLimits{.lower = -0.8f, .upper = 0.8f});`. Every law and estimator does but an MPC and an MHE.
+- **At run time**, set a limit with the option its design takes: `law.set_limits(design::ActuatorLimits{.lower = -0.8f, .upper = 0.8f});`. Every law and estimator does.
   - It takes one option or several, in any order, and keeps the limits that the call leaves out. An end left out is unbounded.
   - It refuses a limit that is not a box: it returns `false`, and of several options it takes none.
   - A getter for each kind returns the limit in force as that option. To move one end, change it there: `auto lim = law.actuator_limits(); lim.upper = 0.5f; law.set_limits(lim);`.
@@ -273,15 +273,15 @@ Every law follows the same contract:
 
 A limit is in the units of what it bounds. A getter returns it:
 
-| Getter, or field | Option | What it bounds |
+| Getter | Option | What it bounds |
 | --- | --- | --- |
-| `actuator_limits()`, `actuator` | `ActuatorLimits` | The command `u` |
-| `actuator_rate_limits()`, `actuator_rate` | `ActuatorRateLimits` | The rate of `u`, per second |
+| `actuator_limits()` | `ActuatorLimits` | The command `u` |
+| `actuator_rate_limits()` | `ActuatorRateLimits` | The rate of `u`, per second |
 | `integral_limits()` on a PID | `AntiWindup{.limits}`, and `IntegralLimits` in `set_limits()` | The I term, in `u`'s units |
 | `integral_limits()` on an LQI or an LQGI | `IntegralAction{.limits}`, and `IntegralLimits` in `set_limits()` | `ξ ≈ ∫e·dt`, per integrator |
 | `integral_limits()` on a PR | `AntiWindup{.limits}`, and `IntegralLimits` in `set_limits()` | The sum of a PR's resonant terms, in `u`'s units |
 | `demand_limit()` | `DemandLimit`, `DemandLimits` | What an LQ gain's outer terms ask of one state |
-| `disturbance_limits()`, `disturbance` | `DisturbanceLimits` | The estimate `d̂`, in `d`'s units |
+| `disturbance_limits()` | `DisturbanceLimits` | The estimate `d̂`, in `d`'s units |
 | `output_limits()`, `state_limits()` | `OutputLimits`, `StateLimits` | The outputs and the states listed |
 | `coupled_limits()` | `CoupledLimits` | Linear combinations of an MPC's signals |
 | `optimum_limits()` | `OptimumLimits` | An extremum seeker's estimate `û` of its optimum |

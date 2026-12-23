@@ -75,6 +75,7 @@ These names changed and nothing else did: the units and the values are the same,
 | --- | --- |
 | `MPCCost{.Rdu = 0.1}`, `MPCCost{.Qy = 1.0, .Ru = 0.5}` | `MPCCost{.Qy = {}, .Rdu = 0.1}`, `MPCCost{.Qy = 1.0, .Rdu = {}, .Ru = 0.5}`: `{}` is the weight's default |
 | `MPCCost{.Qy = 1.0, .Rdu = 0.1, .slack_weight = 1e6}` | `MPCCost{.Qy = 1.0, .Rdu = 0.1}`, and `SlackWeight{1e6}` among the options |
+
 ## A law's limits are its design's options
 
 `set_limits` takes the options that the design call takes, one or more, and keeps the limits that the call leaves out. A getter for each kind returns the option in force. The structs that carried them (`PIDLimits`, `PRLimits`, `ESCLimits`, `SMCLimits`, `STSMCLimits`, `LeadLagLimits`, `SwitchedLimits`, `DOBLimits`, `RLSLimits`, `RelayLimits`, `StateFeedbackLimits`, `ObserverLimits`, `MPCLimits`, and `MHELimits`) are gone, and so is `limits()`. `res.limits` of a design's result stays.
@@ -92,7 +93,6 @@ These names changed and nothing else did: the units and the values are the same,
 | `pll.limits()`, and on a `SOGIFLL` | `pll.frequency_limits()` |
 | `foc.set_limits(d, q)` with a `PIDLimits` for each axis | `foc.set_limits(design::ActuatorLimits{…}, design::ActuatorLimits{…})`, one option for each axis a call |
 | `set_limits` returns false for a limit that a `::Tunable`'s design left out | It does not compile. Give the limit in the design, or use `::Dense`, which on an MPC and an MHE takes those on `u` and `d̂` |
-
 
 ## Identification has a folder of its own
 
