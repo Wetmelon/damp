@@ -1,7 +1,7 @@
 // expect-error: BrysonWeights::du_max weighs the moves of the command
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// A tolerance on the moves on an LQ gain, whose cost has none (controllers/state_feedback.hpp, bryson_size) (#702).
+// A tolerance on the moves on an LQ gain, whose cost has none (controllers/detail/state_feedback_design.hpp, bryson_size) (#702).
 #include "plants.hpp"
 
 #ifdef FIXED

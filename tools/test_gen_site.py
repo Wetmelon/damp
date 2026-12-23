@@ -183,6 +183,15 @@ class Takers(unittest.TestCase):
             self.assertIn("<b>&lt;damp/filters/fir.hpp&gt;</b>", page)
             self.assertNotIn("fir_types", page)
 
+    def test_types_header_in_a_block(self) -> None:
+        """A block page that lists a public header and its types header opens with the public one's brief alone."""
+        x = library()
+        with mock.patch.object(gen_site, "BLOCKS", {"Fixtures": ["design/riccati.hpp", "design/riccati_types.hpp"]}):
+            page = gen_site.block_page("Fixtures", x.corpus(), "Blocks")[0]
+        lede = re.search(r'<p class="lede">(.*?)</p>', page, re.S).group(1)
+        self.assertIn(gen_site.md_inline(gen_site.file_brief("design/riccati.hpp")), lede)
+        self.assertNotIn("DareMethod", lede)
+
     def test_pages_checked(self) -> None:
         """check_takers warns of a type a design's page links as an argument or an option whose page leaves the design out."""
         pages = {

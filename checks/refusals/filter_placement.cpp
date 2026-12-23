@@ -2,7 +2,7 @@
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
 // A MeasurementFilter beside a pole placement, whose plant has no states for it
-// (design/pid_design.hpp, tunes_through_filter).
+// (design/detail/pid_tuning.hpp, tunes_through_filter).
 #include "plants.hpp"
 
 constexpr auto kPid = design::pid(kCart, kTs, design::PolePlacement{.omega_n = 5.0}

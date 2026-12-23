@@ -2,7 +2,7 @@
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
 // An option that needs another: InitialEstimate on a law without a filter
-// (controllers/state_feedback.hpp).
+// (controllers/detail/state_feedback_design.hpp).
 #include "plants.hpp"
 
 #ifdef FIXED

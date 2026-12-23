@@ -1,7 +1,7 @@
 // expect-error: IntegralLimits, AntiWindup, and SetpointWeights act on a law's integrators
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// An option on an LQ law's integrators, on a law that has none (controllers/state_feedback.hpp,
+// An option on an LQ law's integrators, on a law that has none (controllers/detail/state_feedback_design.hpp,
 // integral_options_apply).
 #include "plants.hpp"
 

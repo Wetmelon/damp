@@ -2,7 +2,7 @@
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
 // A MeasurementFilter on a lead from its spec alone, which has no plant whose loop holds it
-// (controllers/lead_lag.hpp, reads_unfiltered).
+// (controllers/detail/lead_lag_design.hpp, reads_unfiltered).
 #include "plants.hpp"
 
 constexpr auto kLead = design::lead(design::LeadSpec{.phase_boost = 45.0, .crossover = 20.0}, kTs
