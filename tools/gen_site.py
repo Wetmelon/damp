@@ -239,10 +239,10 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Model checks and reduction", ["minreal", "balanced_reduction", "eliminate_states", "balanced_realization", "hankel_singular_values"]),
         ("Laws and limits", ["loop_margins", "schedule", "prefilter", "series", "augment", "feedforward", "actuator_map"]),
         ("Classical SISO", ["pid", "pr", "lead", "lag", "lead_lag", "adrc", "smith_predictor", "repetitive", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio"]),
-        ("State feedback (MIMO)", ["state_feedback", "state_feedforward", "output_inverse", "close_loop", "discretize_lqr_cost"]),
+        ("State feedback (MIMO)", ["state_feedback", "state_feedforward", "output_inverse", "close_loop"]),
         ("MPC", ["mpc", "explicit_mpc", "suggest_mpc_horizon", "maximal_invariant_set", "solve_qp", "solve_qp_admm", "solve_qp_interior_point", "solve_miqp"]),
         ("Nonlinear", ["smc", "stsmc", "esc", "esc_mppt"]),
-        ("Kalman filters and observers", ["kalman", "observer", "mhe", "eso", "dob", "innovation_dob", "encoder_tracker", "exact_differentiator", "discretize_process_noise"]),
+        ("Kalman filters and observers", ["kalman", "observer", "mhe", "eso", "dob", "innovation_dob", "encoder_tracker", "exact_differentiator"]),
         ("Attitude and navigation", ["complementary", "mahony", "madgwick", "eskf_imu", "eskf_marg", "ins_eskf"]),
         ("First order", ["lowpass_1st", "highpass_1st", "to_coeffs"]),
         ("Biquads and cascades", ["lowpass_2nd", "highpass_2nd", "notch", "bandpass", "lowpass", "highpass", "peaking", "lowshelf", "highshelf", "allpass", "second_order_sections"]),
@@ -324,9 +324,8 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
 # The design functions the sidebar folds under More functions, at the end of their topic: helpers, conversions, and variants of a
 # main design. What a topic is for stays at its top level.
 MORE = {
-    "discretize_lqr_cost", "suggest_mpc_horizon", "maximal_invariant_set",
+    "suggest_mpc_horizon", "maximal_invariant_set",
     "esc_mppt", "damping_ratio_from_overshoot_percent", "phase_margin_from_damping_ratio",
-    "discretize_process_noise",
     "peaking", "lowshelf", "highshelf", "allpass", "second_order_sections", "to_coeffs",
     "sogi", "mstogi",
     "extract_frf_features", "extract_modes", "extract_valleys", "margins_from_frf",
@@ -366,7 +365,6 @@ PLAIN_NAMES = {
 SLOT_TYPES = {
     ("pid", "rule"): ["SIMC", "AMIGO", "LoopShape", "PolePlacement", "Poles"],
     ("smith_predictor", "primary"): ["SIMC", "Parallel", "Standard"],
-    ("discretize_lqr_cost", "cost"): ["LQRCost"],
     ("input_shaper", "shaper"): ["ZV", "ZVD", "ZVDD", "EI"],
 }
 # The sidebar's and the topic index's groups, in the order a new user meets them: each topic of CATEGORIES["design"] in

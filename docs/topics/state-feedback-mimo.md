@@ -32,4 +32,3 @@ The rest of the topic feeds a law and builds on it:
 | The state and the input that make the outputs follow a previewed reference | [`design::output_inverse`](design.output_inverse.html), in the same example |
 | An outer law designed on a closed inner loop, as in a cascade | [`design::close_loop`](design.close_loop.html), in the [servo cascade example](https://github.com/Wetmelon/damp/tree/main/examples/control/servo_cascade): a position LQGI on a motor's closed current loop |
 | Two SISO laws run as a cascade, at one period or with the inner one several times per outer tick | [`Cascade`](runtime.Cascade.html), with `InnerTicks` |
-| The weights per step of a continuous cost, the ones a design at `Ts` uses | [`design::discretize_lqr_cost`](design.discretize_lqr_cost.html) |

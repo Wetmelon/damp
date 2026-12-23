@@ -165,7 +165,7 @@ What the gain does not depend on is an option, not part of the cost.
 - An MPC's input target is the runtime's, `set_input_target`; otherwise Ru is measured from the target's input.
 - An option carries its own numbers, so the cost is the same with or without it:
   - `IntegralAction{.Q, .limits, .tracking_time, .reference_weight, .outputs, .paired_inputs}` carries the integrators' cost and limits, the share of y_ref they leave to the feedforward, and the input each one holds against.
-  - `KalmanNoise{.Q, .R}` carries the noise, Kalman's letters for the covariances: `.Q` the process noise's, a density on a continuous plant (`design::discretize_process_noise` integrates one over a period), and `.R` each sample's readings', a variance with no Ts scaling (`damp::reading_variance` from a noise density). The two are different kinds of number on a continuous plant: [Noise](#noise) gives the reasons. Both are required: no value stands for one left out.
+  - `KalmanNoise{.Q, .R}` carries the noise, Kalman's letters for the covariances: `.Q` the process noise's, a density on a continuous plant (the design integrates it over the period), and `.R` each sample's readings', a variance with no Ts scaling (`damp::reading_variance` from a noise density). The two are different kinds of number on a continuous plant: [Noise](#noise) gives the reasons. Both are required: no value stands for one left out.
   - A disturbance model carries d's random walk, `.walk`, which a Kalman filter reads, so the same noise passes to a design with a disturbance model or without one.
   - `InputDelay<N>{θ}` and `OutputDelay<M>{θ}` carry the delays.
   - `MeasurementFilter{kLpf}` carries the filter on a SISO law's reading, by its own design result, so that its cutoff is written once.
@@ -283,7 +283,7 @@ y_k = C x(t_k) + D u_k + H v_k,\quad E[v_k v_k^\top] = R
 
 - `.Q` is a density, in (units of w)²·s, because the plant integrates w between readings.
   - White noise has no value at an instant, only an integral: over t seconds it has covariance Q·t.
-  - The design integrates it over one period through the dynamics (Van Loan, `design::discretize_process_noise`), so the same Q gives the same filter at any rate. The caller never multiplies it by Ts.
+  - The design integrates it over one period through the dynamics (Van Loan), so the same Q gives the same filter at any rate. The caller never multiplies it by Ts.
   - From a one-sided amplitude density N in units/√Hz, Q = N²/2.
 - `.R` is a variance, in (units of y)², because a reading is one number taken at an instant.
   - Its noise has passed the sensor's own filter before the firmware gets it. A reading that scatters by 10 mV has R = 1e-4 V² at 1 kHz and at 10 kHz.
@@ -300,7 +300,7 @@ Neither field takes the other's kind, since each would need a model the design d
 - A covariance per step for Q on a continuous plant would be redone at each rate, and has the wrong shape.
   - What w adds to the state over a period is a full NX × NX covariance, not an NW × NW one on the inputs of G: the dynamics correlate the states within the period.
   - Q·Ts is only its first-order term. A double integrator's position takes Ts³/3 of the velocity's noise.
-  - The two steps by hand are `discretize(plant, kTs)` and `design::discretize_process_noise`, then the discrete form. The continuous form also folds a delay and a disturbance's walk into the period's noise.
+  - The continuous form also folds a delay and a disturbance's walk into the period's noise.
 
 No design can check the kind of a number given to it.
 

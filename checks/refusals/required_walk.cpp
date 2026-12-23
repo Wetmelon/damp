@@ -1,7 +1,7 @@
 // expect-error: A Kalman filter on [x; d] reads d's random walk from the disturbance model
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// A disturbance model without the walk its Kalman filter reads (design/disturbance.hpp).
+// A disturbance model without the walk its Kalman filter reads (design/detail/disturbance_design.hpp).
 #include "plants.hpp"
 
 #ifdef FIXED

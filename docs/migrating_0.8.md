@@ -104,3 +104,12 @@ Code that includes `damp/control.hpp` does not change, and neither does a name o
 | `damp/estimation/frequency_response.hpp`, `parameter_estimation.hpp`, `relay_autotune.hpp`, `rls.hpp`, `state_variable_filter.hpp`, `fopdt_fit.hpp` | The same names in `damp/identification/` |
 | `damp/estimation/friction_identification.hpp` | `damp/identification/friction.hpp` |
 | `damp/estimation/sqrt_covariance.hpp`, for `UpdateStatus` or `InnovationGate` | `damp/estimation/update_status.hpp`, `damp/estimation/innovation_gate.hpp`. The rest was internal, and is in `detail/` |
+
+## The weights and the noise per step are the design's own step
+
+`design::discretize_lqr_cost`, `design::discretize_process_noise`, and `LQRCostResult` are gone. A design at `Ts` takes the continuous cost or noise as it is and integrates it over the period.
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `discretize(plant, kTs)` and `design::discretize_lqr_cost(plant, kTs, cost)`, then a design on the two | `design::state_feedback(plant, kTs, cost)`, or `design::mpc` |
+| `discretize(plant, kTs)` and `design::discretize_process_noise(A, G, Qc, kTs)`, then a design on the two | `design::kalman(plant, kTs, design::KalmanNoise{.Q = Qc, .R = R})`, or `design::observer`, `design::mhe`, or an EKF or a UKF on the continuous model. The result's `.Q` is the covariance per step |

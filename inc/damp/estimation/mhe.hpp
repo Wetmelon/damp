@@ -290,7 +290,7 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  * The window is that of `design::mhe` on `discretize(plant, Ts)`, with an InputDelay, an OutputDelay,
  * or both, and it reads the noise as `design::kalman(plant, Ts, …)` does. The process noise Q is a
  * power spectral density, the intensity of the white noise w in ẋ = Ax + Bu + Gw. The design
- * integrates it over the period (Van Loan, `discretize_process_noise`), so the same Q means the same
+ * integrates it over the period (Van Loan), so the same Q means the same
  * at any rate. The measurement noise R is the variance of one reading, never scaled by Ts. With no
  * limit active, the estimate is that of `design::kalman(plant, Ts, noise, …)`'s filter with the same
  * delays and disturbance model, delay states included.

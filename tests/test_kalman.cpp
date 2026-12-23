@@ -798,9 +798,9 @@ constexpr StateSpace<2, 1, 1, double, 1, 1> make_continuous_oscillator() {
 }
 } // namespace
 
-TEST_CASE("discretize_process_noise: Van Loan against SciPy, the double integrator, and Ts → 0") {
+TEST_CASE("the noise a continuous plant's design adds per step: Van Loan against SciPy, the double integrator, and Ts → 0") {
     constexpr auto sys = make_continuous_oscillator();
-    constexpr auto Qd = design::discretize_process_noise(sys.A, sys.G, Matrix{{0.3}}, 0.1).value();
+    constexpr auto Qd = design::detail::noise_per_step(sys.A, sys.G, Matrix{{0.3}}, 0.1).value();
     static_assert(Qd(0, 1) == Qd(1, 0)); // symmetrized
 
     //! scipy.linalg.expm on [−A GQGᵀ; 0 Aᵀ]·Ts
@@ -813,28 +813,28 @@ TEST_CASE("discretize_process_noise: Van Loan against SciPy, the double integrat
     const Matrix G_di{{0.0}, {1.0}};
     const double Ts = 0.05;
     const double q = 4.0;
-    const auto   Qd_di = design::discretize_process_noise(A_di, G_di, Matrix<1, 1>{{q}}, Ts).value();
+    const auto   Qd_di = design::detail::noise_per_step(A_di, G_di, Matrix<1, 1>{{q}}, Ts).value();
     CHECK(Qd_di(0, 0) == doctest::Approx(q * Ts * Ts * Ts / 3.0).epsilon(1e-12));
     CHECK(Qd_di(0, 1) == doctest::Approx(q * Ts * Ts / 2.0).epsilon(1e-12));
     CHECK(Qd_di(1, 1) == doctest::Approx(q * Ts).epsilon(1e-12));
 
     //! Short period: Qd → G Qc Gᵀ Ts, the error first order in Ts.
     const double Ts_small = 1e-5;
-    const auto   Qd_small = design::discretize_process_noise(sys.A, sys.G, Matrix{{0.3}}, Ts_small).value();
+    const auto   Qd_small = design::detail::noise_per_step(sys.A, sys.G, Matrix{{0.3}}, Ts_small).value();
     CHECK(Qd_small(1, 1) == doctest::Approx(0.3 * Ts_small).epsilon(1e-4));
     CHECK(damp::abs(Qd_small(0, 0)) < 1e-4 * 0.3 * Ts_small);
 
     //! Float: the same construction at single precision.
-    constexpr auto Qd_f = design::discretize_process_noise(sys.A.as<float>(), sys.G.as<float>(), Matrix{{0.3f}}, 0.1f).value();
+    constexpr auto Qd_f = design::detail::noise_per_step(sys.A.as<float>(), sys.G.as<float>(), Matrix{{0.3f}}, 0.1f).value();
     CHECK(Qd_f(1, 1) == doctest::Approx(2.8361612946555551e-02).epsilon(1e-5));
 }
 
-TEST_CASE_TEMPLATE("discretize_process_noise keeps a fast stable mode", T, float, double) {
+TEST_CASE_TEMPLATE("the noise per step keeps a fast stable mode", T, float, double) {
     //! A = [[−1, 1], [0, −40]], G = Qc = I, Ts = 1. One exponential of the Van Loan block holds
     //! e^{40} and its product cancels: Qd₀₁ came out −0.0057 in double and −1048576 in float.
     //! Reference: SciPy quad_vec of ∫₀^Ts e^{At} e^{Aᵀt} dt.
     const Matrix<2, 2, T> A{{T{-1}, T{1}}, {T{0}, T{-40}}};
-    const auto            Qd = design::discretize_process_noise(A, Matrix<2, 2, T>::identity(), Matrix<2, 2, T>::identity(), T{1});
+    const auto            Qd = design::detail::noise_per_step(A, Matrix<2, 2, T>::identity(), Matrix<2, 2, T>::identity(), T{1});
     REQUIRE(Qd.has_value());
     const double tol = std::is_same_v<T, float> ? 1e-4 : 1e-10;
     CHECK(static_cast<double>((*Qd)(0, 0)) == doctest::Approx(0.432592747514223).epsilon(tol));
@@ -916,7 +916,7 @@ TEST_CASE("kalman(sys, Ts, noise) is the discrete design on the ZOH plant, the V
 
         const auto       zoh = discretize(StateSpace{.A = sys.A, .B = sys.B, .C = sys.C}, Ts, DiscretizationMethod::ZOH);
         const StateSpace sys_d{.A = zoh->A, .B = zoh->B, .C = sys.C, .D = sys.D, .G = Matrix<2, 2>::identity(), .H = sys.H, .Ts = Ts};
-        const auto       by_hand = design::kalman(sys_d, design::KalmanNoise{.Q = design::discretize_process_noise(sys.A, sys.G, Qc, Ts).value(), .R = sigma2});
+        const auto       by_hand = design::kalman(sys_d, design::KalmanNoise{.Q = design::detail::noise_per_step(sys.A, sys.G, Qc, Ts).value(), .R = sigma2});
         REQUIRE(by_hand.success);
         for (size_t i = 0; i < 2; ++i) {
             CHECK(res.M(i, 0) == doctest::Approx(by_hand.M(i, 0)).epsilon(1e-12));

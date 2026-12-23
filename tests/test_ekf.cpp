@@ -235,7 +235,7 @@ TEST_SUITE("Extended Kalman Filter") {
         const Matrix<2, 2>                       Qc = Matrix<2, 2>::diagonal({0.0, 0.3}); // noise on the rate only: singular
         ExtendedKalmanFilter<Oscillator, double> ekf{osc, Ts, {.Q = Qc}, ColVec<2>{}, Matrix<2, 2>::zeros()};
         ekf.predict(ColVec{0.0});
-        const auto exact = design::discretize_process_noise(osc.A, Matrix<2, 2>::identity(), Qc, Ts);
+        const auto exact = design::detail::noise_per_step(osc.A, Matrix<2, 2>::identity(), Qc, Ts);
         REQUIRE(exact);
         // The trapezoid's leading error; the next term is about (Ts/2)·‖A‖ = 0.1 of it.
         const Matrix<2, 2> A2 = osc.A * osc.A;
