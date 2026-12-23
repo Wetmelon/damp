@@ -229,7 +229,10 @@ namespace detail {
 
 /**
  * @brief cholesky_lower() under constant evaluation: the same recursion, the same arithmetic in the
- *        same order, read and written through the storage of @p A and @p L
+ *        same order, read and written through the storage of @p A and @p L, but for the products with
+ *        the zeros a row of @p A starts with, which L keeps
+ *
+ * The Hessian of an MHE's window is block tridiagonal, and most of its factorization is those products.
  *
  * g++'s constant evaluator inlines nothing and counts every call, and operator()'s cost a design's
  * factorizations more than the arithmetic. At run time GCC makes better code of the operator()
@@ -240,15 +243,21 @@ namespace detail {
 template<Reciprocals Recips, size_t N, typename T>
 [[nodiscard]] constexpr bool cholesky_lower_stored(const Matrix<N, N, T>& A, Matrix<N, N, T>& L, damp::array<scalar_type_t<T>, N>& inv) {
     using real_t = scalar_type_t<T>;
-    const T* const a = A.data();
-    T* const       lp = L.data();
+    const T* const         a = A.data();
+    T* const               lp = L.data();
+    damp::array<size_t, N> first{}; // where each row of A starts, past its leading zeros, and so L's
     for (size_t i = 0; i < N; ++i) {
         const T* const arow = a + (i * N);
         T* const       lrow = lp + (i * N);
-        for (size_t j = 0; j < i; ++j) {
+        size_t         start = 0;
+        for (; start < i && is_finite_entry(arow[start]) && arow[start] == T{0}; ++start) { // finite first: under -ffast-math, x86 reads NaN == 0 as true
+            lrow[start] = T{0};
+        }
+        first[i] = start;
+        for (size_t j = start; j < i; ++j) {
             const T* const ljrow = lp + (j * N);
             T              sum = arow[j];
-            for (size_t k = 0; k < j; ++k) {
+            for (size_t k = damp::max(start, first[j]); k < j; ++k) {
                 if constexpr (damp::is_floating_point_v<T>) { // a real entry is its own conjugate: no call
                     sum -= lrow[k] * ljrow[k];
                 } else {
@@ -259,7 +268,7 @@ template<Reciprocals Recips, size_t N, typename T>
         }
         T      sum = arow[i];
         real_t mag = damp::abs(arow[i]);
-        for (size_t k = 0; k < i; ++k) {
+        for (size_t k = start; k < i; ++k) {
             if constexpr (damp::is_floating_point_v<T>) {
                 sum -= lrow[k] * lrow[k];
             } else {

@@ -469,6 +469,9 @@ template<typename Result, size_t NXW, size_t NUW, size_t NY, typename T>
 
     mhe_rows(art);
 
+    // chol(H) too, which the window's own factor implies in exact arithmetic but not to its rounding: of random
+    // float windows far out of scale, a quarter of those that its factor takes and chol(H) refuses gave an estimate
+    // more than 1 % off the window's exact answer, against 3 % of those that both take (#660).
     if (!form_window_factor(art) || !mat::cholesky(art.hessian())) {
         return set_status(art, DesignStatus::singular);
     }
