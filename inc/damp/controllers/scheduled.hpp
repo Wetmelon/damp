@@ -17,6 +17,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/composite.hpp"
 #include "damp/controllers/detail/schedule_tables.hpp"
 #include "damp/controllers/scheduled_types.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
@@ -95,7 +96,7 @@ concept schedule_switches = selected_design<Design> || sizeof...(Opts) == 0;
  * @endcode
  *
  * @param points    The scheduling variable at each grid point, finite and strictly increasing, as a
- *                  braced list: `{0.0, 500.0, 1000.0}`
+ *                  braced list: `{0.0, 500.0, 1000.0}`. The table holds it in the designs' scalar.
  * @param design_fn The design at a point: a callable that takes the point and returns a design
  * @param opts      Trailing options, in any order, at most one of each kind: a SwitchHysteresis, on a
  *                  table of `design::mpc` designs
@@ -118,7 +119,8 @@ concept schedule_switches = selected_design<Design> || sizeof...(Opts) == 0;
  */
 template<typename U, size_t NP, typename F, typename... Opts>
 [[nodiscard]] constexpr auto schedule(const U (&points)[NP], F&& design_fn, const Opts&... opts) {
-    using Design = damp::remove_cvref_t<decltype(design_fn(points[0]))>;
+    using P = damp::conditional_t<damp::is_integral_v<U>, double, U>; // {0, 500, 1000} are numbers too
+    using Design = damp::remove_cvref_t<decltype(design_fn(static_cast<P>(points[0])))>;
     static_assert(detail::schedulable_design<Design>,
                   "design::schedule: this design has no scheduled law. The designs scheduled are design::pid, design::state_feedback, "
                   "design::observer, design::kalman, and design::mpc. An explicit MPC's regions are one design's: schedule the design::mpc it is made from.");
@@ -126,10 +128,11 @@ template<typename U, size_t NP, typename F, typename... Opts>
     static_assert(detail::schedule_switches<Design, Opts...>,
                   "design::schedule: a SwitchHysteresis is for a table of design::mpc designs, whose law switches from one to the next. The gains of this design "
                   "are interpolated between grid points, with no switch to hold: leave it out.");
-    ScheduleResult<Design, NP, U> res{};
+    using T = detail::design_scalar_t<Design>;
+    ScheduleResult<Design, NP, T> res{};
     for (size_t i = 0; i < NP; ++i) {
-        res.points(i) = points[i];
-        res.designs[i] = design_fn(points[i]);
+        res.points(i) = static_cast<T>(points[i]);
+        res.designs[i] = design_fn(static_cast<P>(points[i]));
     }
     const auto fail = [&res](size_t i, DesignStatus status) {
         res.success = false;
@@ -137,8 +140,8 @@ template<typename U, size_t NP, typename F, typename... Opts>
         res.failed_point = i;
         return res;
     };
-    res.hysteresis = static_cast<U>(detail::option<kind::SwitchHysteresis>(SwitchHysteresis{}, opts...).margin);
-    if (const size_t i = detail::grid_failure<U>(res.points, res.hysteresis); i < NP) {
+    res.hysteresis = static_cast<T>(detail::option<kind::SwitchHysteresis>(SwitchHysteresis{}, opts...).margin);
+    if (const size_t i = detail::grid_failure<T>(res.points, res.hysteresis); i < NP) {
         return fail(i, DesignStatus::invalid_parameter);
     }
     for (size_t i = 0; i < NP; ++i) {

@@ -749,13 +749,15 @@ using ::damp::detail::references_of;
 using ::damp::detail::set_composite_status;
 using ::damp::detail::siso_about_point;
 
-/** @brief The sample period of the law's design @p r: an MPC's its QP's, and a table's its designs'. */
+/** @brief The sample period of the design @p r: an MPC's its QP's, a filter's its model's, and a table's its designs'. */
 template<typename R>
 [[nodiscard]] constexpr auto law_period(const R& r) {
     if constexpr (requires { r.Ts; }) {
         return r.Ts;
     } else if constexpr (requires { r.mpc.Ts; }) {
         return r.mpc.Ts;
+    } else if constexpr (requires { r.sys.Ts; }) {
+        return r.sys.Ts;
     } else {
         return law_period(r.designs[0]);
     }
@@ -771,11 +773,14 @@ constexpr void check_map_last() {
     );
 }
 
-/** @brief Whether the periods @p a and @p b [s] are one, to the rounding of the coarser of their two scalars. */
-template<typename A, typename B>
-[[nodiscard]] constexpr bool same_period(A a, B b) {
-    const B tol = B{8} * damp::max(eps<B>(), static_cast<B>(eps<A>())) * b;
-    return damp::abs(static_cast<B>(a) - b) <= tol;
+/** @brief The scalar of the design @p R, its sample period's, which its runtime is deduced in. */
+template<typename R>
+using design_scalar_t = damp::remove_cvref_t<decltype(law_period(damp::declval<const R&>()))>;
+
+/** @brief Whether the periods @p a and @p b [s] are one, to rounding. */
+template<typename T>
+[[nodiscard]] constexpr bool same_period(T a, damp::type_identity_t<T> b) {
+    return damp::abs(a - b) <= T{8} * eps<T>() * b;
 }
 } // namespace design::detail
 

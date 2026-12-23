@@ -130,7 +130,7 @@ inline constexpr bool sum_point_known = [] {
 /** @brief The sum of @p law and @p terms under the limits in @p opts: the periods and the limits checked, then @p own, the design call's own check. */
 template<typename Inner, typename... Terms, typename... Opts>
 [[nodiscard]] constexpr auto sum_of(const Inner& law, const damp::tuple<Terms...>& terms, DesignStatus own, const Opts&... opts) {
-    using T = damp::remove_cvref_t<decltype(law_period(law))>;
+    using T = design_scalar_t<Inner>;
     SumResult<T, Inner, Terms...> out{
         .law = law,
         .terms = terms,
@@ -325,7 +325,7 @@ template<typename Inner, typename Forward, typename... Opts>
             "a SISO law does, and an LQ law with a filter (KalmanNoise) on a plant with one output. An LQ law on a measured state holds x and u alone."
         );
         if constexpr (damp::is_arithmetic_v<Forward>) {
-            using T = damp::remove_cvref_t<decltype(detail::law_period(law))>;
+            using T = detail::design_scalar_t<Inner>;
             const T         gain = static_cast<T>(ff);
             FirResult<1, T> tap{.b = {gain}, .n_taps = 1, .Ts = detail::law_period(law)}; // a filter with one tap
             static_cast<void>(detail::set_status(tap, damp::isfinite(gain) ? DesignStatus::ok : DesignStatus::invalid_parameter));

@@ -148,6 +148,8 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
+- `Cascade cascade{outer, inner}` and `SwitchedController` run in the scalar of their laws, where they took `float` and two laws in `double` did not compile. Two laws in two scalars are refused with a message.
+- `design::schedule` holds its points in its designs' scalar: a table of designs in `float` deduces a law in `float`, and integer points, `{0, 500, 1000}`, compile.
 - On g++ 14, two files that each name their design `kRes` each run their own: the second law could run the first file's gains, with no warning, most of all at `-O0` (#774).
 - `set_operating_point` on an `ADRC` refuses a point whose `.x` is not finite, as the other SISO laws do (#724).
 - `design::schedule` refuses a table whose designs hold `y_ref` on different outputs (`not_schedulable`), LQ laws and MPCs alike, where it compared only their number unless the designs were about an operating point. A design's result lists the outputs as `target.outputs`, so the `law_crc` of one with a `y_ref` changes (#666).

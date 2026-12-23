@@ -75,7 +75,7 @@ static_assert(kPiNotch && kPiTrackingLead && kPiFree && kLqiNotch && kLqgiHalf &
 
 // The refusals: a gain at DC that is 0 or below, a filter that is not stable, another period, a limit that is no box, and a part's own failure first.
 static_assert(design::series(kPi, design::FirResult<4, double>{.b = {0.5, 0.5, 0.5, 0.5}, .n_taps = 4, .Ts = kTs, .success = true, .status = design::DesignStatus::ok}));
-static_assert(design::series(kPi, design::lowpass_2nd(design::SecondOrderSpec{.cutoff = 4.0F}, 0.01F)));
+static_assert(design::series(kPi, design::lowpass_2nd(design::SecondOrderSpec{.cutoff = 4.0F}, 0.01F))); // a filter in float beside a law in double: the Law runs both in its own scalar
 static_assert(design::series(kPi, design::highpass_1st({.cutoff = 1.0}, kTs)).status == design::DesignStatus::bad_filter);
 static_assert(design::series(kPi, design::FirResult<3, double>{.b = {0.3, -0.2, -0.1}, .n_taps = 3, .Ts = kTs, .success = true, .status = design::DesignStatus::ok}).status == design::DesignStatus::bad_filter);
 static_assert(design::series(kPi, section_of(-0.1, 0.0, -0.9)).status == design::DesignStatus::bad_filter); // a sign inversion

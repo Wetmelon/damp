@@ -335,7 +335,7 @@ template<typename Inner, typename... Opts>
     );
     detail::check_siso_options<detail::actuator_map_options, Opts...>();
     if constexpr (kLaw && kMap) {
-        using T = damp::remove_cvref_t<decltype(detail::law_period(law))>;
+        using T = detail::design_scalar_t<Inner>;
         const auto map = detail::actuator_inverse<T>(opts...);
 
         ActuatorMapResult<T, Inner, decltype(map)::points> out{

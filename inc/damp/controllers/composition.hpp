@@ -118,11 +118,16 @@ namespace damp {
  *
  * @tparam Outer The outer controller, a SISO controller
  * @tparam Inner The inner controller, a SISO controller
- * @tparam T     Scalar type (default: float)
+ * @tparam T     Scalar type (default: the laws', which have to run in one)
  */
-template<typename Outer, typename Inner, typename T = float>
+template<typename Outer, typename Inner, typename T = detail::law_scalar_t<Outer>>
     requires SisoController<Outer, T> && SisoController<Inner, T>
 class Cascade {
+    static_assert(
+        detail::laws_run_in<T, Outer, Inner>,
+        "A Cascade runs its two laws in one scalar: give it both in the same one, such as Law<kOuter, float> and Law<kInner, float>, or runtimes built from outer.as<float>() and inner.as<float>()."
+    );
+
     // ---- members ------------------------------------------------------------------------
 
     Outer  outer_{};       ///< The outer law, ticked once per inner_ticks() ticks of the inner
@@ -484,11 +489,16 @@ enum class SwitchMode : uint8_t {
  * @tparam Normal     The normal controller
  * @tparam Experiment The controller that runs the experiment
  * @tparam Backup     The controller to fall back on
- * @tparam T          Scalar type (default: float)
+ * @tparam T          Scalar type (default: the laws', which have to run in one)
  */
-template<typename Normal, typename Experiment, typename Backup, typename T = float>
+template<typename Normal, typename Experiment, typename Backup, typename T = detail::law_scalar_t<Normal>>
     requires SisoController<Normal, T> && SisoController<Experiment, T> && SisoController<Backup, T>
 class SwitchedController {
+    static_assert(
+        detail::laws_run_in<T, Normal, Experiment, Backup>,
+        "A SwitchedController runs its three laws in one scalar: give it all three in the same one, such as Law<kNormal, float>, Law<kTest, float>, and Law<kBackup, float>."
+    );
+
     // ---- members ------------------------------------------------------------------------
 
     Normal     normal_{};                 ///< The normal law
