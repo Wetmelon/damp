@@ -342,7 +342,7 @@ No design can check the kind of a number given to it.
 - A law with one input returns its command as a number, as a SISO law does: `float u = law.step(r, x);`.
   - `last_command()` reads a number too, and u, u_ref, and `back_calculate` take one.
   - A one-entry y_ref, d, or m takes a number, as a `ColVec<1>` does.
-- An MPC takes a value for each period of its horizon in the place of a held one, a `Preview` of y_ref and, with a `DisturbancePreview` option, a `DisturbancePreview` of d. It is the same argument of the same form, and its type says which.
+- An MPC takes a value for each period of its horizon in the place of a held one, a `Preview` of y_ref and, with a `DisturbancePreview` option, a `MeasuredPreview` of d. The first entry of a `Preview` is y_ref at sample 1, and that of a `MeasuredPreview` is d from now on. It is the same argument of the same form, and its type says which.
   - With more inputs the command is a `ColVec<NU, T>`.
 
 ### Handing over

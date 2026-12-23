@@ -61,7 +61,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::HoldSteps{1, 1, 2, 6}` on `design::mpc<10, 4>` holds each planned move for that many periods (move blocking), so a few moves cover a long horizon and the tick solves a small QP (#454).
 - `design::CoupledLimits{.Eu, .Edu, .Ey, .lower, .upper}` on `design::mpc` limits combinations of the inputs, moves, and outputs, such as a power budget that two actuators share or a two-axis current inside an octagon, and `set_limits()` moves them at run time (`MPCLimits::coupled`) (#454).
 - `design::schedule` takes `design::mpc` designs too: the law runs the design of the grid point nearest `set_schedule(p)`, with an optional `design::SwitchHysteresis`, and the input applied, the estimate, and the limits carry over each switch, whose designs a `Law` holds in flash with one QP in RAM (#457).
-- `design::DisturbancePreview{}` on `design::mpc` lets a tick take its measured disturbance at each period of the horizon, `step(y_ref, d_ahead, m)`, so that the plan acts ahead of a road grade or a planned load (#454).
+- `design::DisturbancePreview{}` on `design::mpc` lets a tick take its measured disturbance at each period of the horizon, `step(y_ref, d_ahead, m)` with a `MeasuredPreview`, so that the plan acts ahead of a road grade or a planned load (#454).
 - `design::MPCBrysonWeights{.y_max, .u_max, .du_max}` weighs a `design::mpc` by the largest acceptable value of each output's error, input, and move, the same design as the `MPCCost` it stands for (#521).
 - A limit's end, and a field of an `OperatingPoint` or a `RestTolerance`, takes a bare number for one input, state, or output: `design::ActuatorLimits{.lower = -24.0, .upper = 24.0}`, `design::OperatingPoint{.x = {1.0, 0.0}, .u = 2.0, .y = 1.0}` (#588).
 - A limit whose size is spelled, `ActuatorLimits<2>{.upper = {5.0}}`, does not compile with fewer entries than that: the others were 0, a limit nobody wrote (#588).
@@ -77,6 +77,8 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Changed
 
+- **Breaking:** an MPC given a `Preview` of `y_ref` puts its terminal cost and an `InvariantSet` about the last value, held after the horizon, where they were about the first and a short horizon pulled the plan back toward it. The commands of every law that is given a preview change (#673).
+- **Breaking:** an MPC's `Ru` weighs the input at every step of the horizon, where the last move's was weighed once however long it is held. The commands of a design with an `Ru` and `NC < NP` change (#726).
 - **Breaking:** a `frequency` is in Hz: `design::PRSpec` and `design::RepetitiveSpec` take `.frequency` in Hz where `.w0` was in rad/s, `set_frequency` on their runtimes takes Hz, as a PLL's `frequency()` gives it, and the PR's `.wc` is `.bandwidth` ([migrating_0.8.md](docs/migrating_0.8.md)) (#586).
 - **Breaking:** a quantity has one name and one unit: a phase is in degrees (a lead's `.phase_boost`, an ESC's `.demodulation_phase`, and the `.phase` of a tone and an `FrfPoint`, which were in radians), a pair of poles is `.omega_n` and `.damping_ratio`, and a filter's corner its `.cutoff`. `design::adrc` and `design::eso` take an `ADRCSpec` and an `ESOSpec`; the table is in [migrating_0.8.md](docs/migrating_0.8.md) (#708).
 - **Breaking:** one name has one meaning, with every unit as it was: a `.wc` is a `.crossover` or a `.bandwidth`, a `.wo`, a `.q_bandwidth`, and an encoder tracker's `.natural_frequency` a `.bandwidth`, a PLL's `.omega_n`, a peak in rad/s `.omega`, and a frequency in Hz has no `_hz`. `EncoderTracker::velocity()` is the velocity in counts/s, `UnscentedParams`, `AdmmSettings`, and `kinematics::IkSettings` are `UnscentedSpec`, `AdmmSpec`, and `kinematics::IkSpec`, and an extremum seeker's estimate is `optimum()`, bounded by `design::OptimumLimits`; the table is in [migrating_0.8.md](docs/migrating_0.8.md) (#586).
@@ -127,6 +129,7 @@ and [known limitations](docs/known_limitations.md)).
 
 - `set_operating_point` on an `ADRC` refuses a point whose `.x` is not finite, as the other SISO laws do (#724).
 - `design::schedule` refuses a table whose designs hold `y_ref` on different outputs (`not_schedulable`), LQ laws and MPCs alike, where it compared only their number unless the designs were about an operating point. A design's result lists the outputs as `target.outputs`, so the `law_crc` of one with a `y_ref` changes (#666).
+- A loop at rest under a table of `design::mpc` designs with a disturbance model stays there when the law switches design: the estimate moves onto the next model with the motion it predicts kept, where the old d̂ took the output off by 3 % on a lag whose gain the table brackets (#718).
 - `ExtendedKalmanFilter` and `UnscentedKalmanFilter` refuse a NaN or ±Inf reading whatever its `residual` makes of it, and `wrap`, `wrap_pi`, and `wrap_two_pi` return one as it is, where clang 24 under `-ffast-math` folded it into a finite angle that the filter took (#689).
 - `hypot`, a complex `abs`, and the norms no longer overflow on GCC 17 under `-ffast-math`, which squares before it divides, nor do the QZ and Schur solvers, so `design::state_feedback` in float with `Q = 0` on an unstable plant is no longer refused there (#690).
 - An S-curve plans on from a state commanded in or near a cruise in `float`, where a speed past its velocity limit by rounding alone was now and then refused, and a move too short to take any time ends at its target (#691).
@@ -169,7 +172,7 @@ and [known limitations](docs/known_limitations.md)).
 - An MPC with an `IntegerInputs` holds the room for its search in the law, so `sizeof` counts it and its tick takes about a third of the stack: 18 KB in place of 49 KB on the host for 30 moves of 3 inputs, 2 of them integers (#725).
 - A limit on an input of an `IntegerInputs` that is within rounding of 0 is 0: a lower one of 1e-17 became 1 (#725).
 - `design::mhe` with noise on fewer channels than states runs however small Q/R is, where its QP failed or the design was refused at Q/R = 1e-8, and it now deploys in float, as does one with an `InputDisturbance` on a delayed input (#542).
-- `design::mpc` and `set_limits()` refuse a hard `CoupledLimits` row of inputs alone that no input inside the `ActuatorLimits` meets (`invalid_parameter`, or false), where the design succeeded and every tick's QP was infeasible, pinning the inputs at their limits (#717).
+- `design::mpc` and `set_limits()` refuse a hard `CoupledLimits` row of inputs alone that no input inside the `ActuatorLimits` meets (`invalid_parameter`, or false), and the design hard rows that each meet it and not together (#732), where the design succeeded and every tick's QP was infeasible, pinning the inputs at their limits (#717).
 - A `KalmanFilter` copied with its type deduced, `KalmanFilter b = a;`, keeps the scalar of the filter it copies, where a `double` one became a `float` filter.
 
 ## [0.7.0] — 2026-12-21

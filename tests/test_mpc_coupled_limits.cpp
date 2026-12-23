@@ -687,4 +687,56 @@ TEST_SUITE("MPC with coupled limits") {
         refuses(MPC{res});
         refuses(MPC{at_point});
     }
+
+    TEST_CASE_TEMPLATE("hard rows of inputs alone that each meet the box and not together are refused by the design", T, double, float) {
+        using design::DesignStatus;
+        constexpr double wide = damp::numeric_limits<double>::max();
+        const auto       plant = damp::as<T>(kPlant);
+        const auto       status = [&](const auto&... opts) { return design::mpc<6, 2>(plant, kCost, design::TrackedOutputs{}, opts...).status; };
+
+        // u₀ + u₁ ≥ 1.5 beside u₀ + u₁ ≤ 1 (#732), with the box or without one
+        const design::CoupledLimits conflict{.Eu = Matrix{{1.0, 1.0}, {1.0, 1.0}}, .lower = {1.5, -wide}, .upper = {wide, 1.0}};
+        CHECK(status(kBox, conflict) == DesignStatus::invalid_parameter);
+        CHECK(status(conflict) == DesignStatus::invalid_parameter);
+        // three rows, two of which always meet: a triangle that closes at 0.4
+        const auto triangle = [](double side) {
+            return design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}, {-1.0, 0.0}, {0.0, -1.0}}, .upper = {-side, 0.2, 0.2}};
+        };
+        CHECK(status(kBox, triangle(0.5)) == DesignStatus::invalid_parameter);
+        CHECK(status(kBox, triangle(0.3)) == DesignStatus::ok);
+        CHECK(status(kBox, triangle(0.4)) == DesignStatus::ok); // met at (−0.2, −0.2) alone
+        // the box is a side too: u₀ + u₁ ≥ 1.5 needs both inputs above 0.5, and u₁ ≤ 0.4 does not meet it there
+        const auto cornered = [](double top) { return design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}, {0.0, 3.0}}, .lower = {1.5, -wide}, .upper = {wide, 3.0 * top}}; };
+        CHECK(status(kBox, cornered(0.4)) == DesignStatus::invalid_parameter);
+        CHECK(status(kBox, cornered(0.5)) == DesignStatus::ok); // at (1, 0.5) alone
+        CHECK(status(cornered(0.4)) == DesignStatus::ok);       // with no box, u₀ goes further
+        // two equations cross at a point
+        CHECK(status(kBox, design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}, {1.0, -1.0}}, .lower = {0.7, 0.1}, .upper = {0.7, 0.1}}) == DesignStatus::ok);
+        CHECK(status(kBox, design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}, {1.0, -1.0}}, .lower = {1.7, 1.1}, .upper = {1.7, 1.1}}) == DesignStatus::invalid_parameter);
+
+        // a soft end gives, and a row with a move is not the inputs' alone
+        CHECK(status(kBox, design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}, {1.0, 1.0}}, .lower = {1.5, -wide}, .upper = {wide, 1.0}, .softness = {.lower = {0.0, 0.0}, .upper = {0.0, 1.0}}}) == DesignStatus::ok);
+        CHECK(status(kBox, design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}, {1.0, 1.0}}, .Edu = Matrix{{0.0, 0.0}, {0.1, 0.0}}, .lower = {1.5, -wide}, .upper = {wide, 1.0}}) == DesignStatus::ok);
+
+        // about a point the limits are absolute; and inputs far from 0 in units far apart
+        const design::OperatingPoint point{.x = {0.0, 0.0}, .u = {0.25, 0.5}, .y = {0.0, 0.0}};
+        CHECK(status(kBox, conflict, point) == DesignStatus::invalid_parameter);
+        CHECK(status(kBox, triangle(0.3), point) == DesignStatus::ok);
+        const design::ActuatorLimits far{.lower = {1000.0, 0.0}, .upper = {1001.0, 0.002}};
+        const auto                   sum = [](double lower, double upper) {
+            return design::CoupledLimits{.Eu = Matrix{{1.0, 1000.0}, {1.0, -1000.0}}, .lower = {lower, -wide}, .upper = {wide, upper}};
+        };
+        CHECK(status(far, sum(1002.5, 998.4)) == DesignStatus::invalid_parameter); // the two need 1000·u₁ ≥ 2.05
+        CHECK(status(far, sum(1002.5, 998.6)) == DesignStatus::ok);                // and here 1.95
+
+        // set_limits tests each row alone, and the tick then says what the QP says
+        const auto res = design::mpc<6, 2>(plant, kCost, kBox, design::CoupledLimits{.Eu = Matrix{{1.0, 1.0}, {1.0, 1.0}}, .lower = {-1.0, -wide}, .upper = {wide, 1.0}}, design::TrackedOutputs{});
+        REQUIRE(res.success);
+        MPC  law{res};
+        auto lim = law.limits();
+        lim.coupled.lower(0) = T{1.5};
+        CHECK(law.set_limits(lim));
+        static_cast<void>(law.step(ColVec<2, T>{}, ColVec<2, T>{}));
+        CHECK(law.last_qp_status() == QPStatus::Infeasible);
+    }
 }

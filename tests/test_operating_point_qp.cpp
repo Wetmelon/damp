@@ -552,7 +552,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
 
         // The same push ahead over the horizon: a disturbance has no point, so both laws take it as it is.
         const auto ahead_of = [](auto& l, int k) {
-            typename std::remove_cvref_t<decltype(l)>::DisturbancePreview d{};
+            typename std::remove_cvref_t<decltype(l)>::MeasuredPreview d{};
             for (size_t j = 0; j < d.size(); ++j) {
                 d[j] = ColVec{handed_over(static_cast<T>(0.1) * static_cast<T>(((k + static_cast<int>(j)) / 30) % 2))};
             }

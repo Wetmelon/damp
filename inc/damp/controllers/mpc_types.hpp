@@ -111,7 +111,8 @@ using ::damp::detail::MPCTerminal;
  * weight by `s²`. `MPCBrysonWeights` does that from a tolerance on each signal.
  *
  * Their time base is the plant's. On a discrete plant they are per prediction step: `Qy` on each
- * sampled output, `Rdu` on each move `Δu`, `Ru` on each move's input. On a continuous plant,
+ * sampled output, `Rdu` on each move `Δu`, `Ru` on the input at every step of the horizon, the ones over
+ * which the plan holds it included. On a continuous plant,
  * `design::mpc(plant, kTs, …)`, they are per second: `Qy` and `Ru` weight the output error and the
  * input deviation integrated over time, and `Rdu` weights the input rate `Δu / Ts`. A change of
  * `Ts` then keeps their meaning.
@@ -353,8 +354,11 @@ OutputLimits(const size_t (&)[N], L = {}, U = {}, S = {}) -> OutputLimits<N, det
  * An `InvariantSet` beside it does not compile, since the set's rows do not cover these. The design refuses
  * an end that is not finite, a lower end above its upper one, a matrix with an entry that is not finite, a
  * row of zeros, and a hard row of inputs alone that no input inside the `ActuatorLimits` meets, such as
- * `u₀ + u₁ ≥ 5` with each input within ±1, with `DesignStatus::invalid_parameter`, and a negative or
- * non-finite softness with `DesignStatus::bad_weights`. `set_limits()` refuses the same limits.
+ * `u₀ + u₁ ≥ 5` with each input within ±1, with `DesignStatus::invalid_parameter`, and so does it hard rows of
+ * inputs alone that conflict there, such as `u₀ + u₁ ≥ 1.5` beside `u₀ + u₁ ≤ 1`. A negative or
+ * non-finite softness is refused with `DesignStatus::bad_weights`. `set_limits()` refuses the same limits, but it
+ * tests each row alone: rows that conflict only with one another are in force, and `last_qp_status()` then reads
+ * `Infeasible`.
  *
  * @note Compare with MATLAB®'s `setconstraint(mpcobj, E, F, G, V)`, whose rows are soft by default
  *       (`V = 1`). A lower and an upper end are two of its rows.
@@ -512,9 +516,9 @@ IntegerInputs(size_t (&&)[NUI]) -> IntegerInputs<NUI>;
  * plan is that of an MPC with a move at every period, with the moves inside each hold left at 0:
  *
  * - `Rdu` weights each planned move once.
- * - `Ru` weights the input over every period of its hold, up to the first period of the last one, where the
- *   control horizon ends. An input target set for each move (`set_input_target()`) covers its hold. With a
- *   `Preview`, the target's input at a move is the mean over its hold.
+ * - `Ru` weights the input at every period of its hold, the last one's to the end of the horizon. An input
+ *   target set for each move (`set_input_target()`) covers its hold. With a `Preview`, the target's input at
+ *   a move is the mean over its hold.
  * - An `ActuatorRateLimits` is per period, and a planned move is made in one, so a longer hold does
  *   not allow a larger move. The plan cannot ramp inside a hold.
  * - An `OutputLimits` and a `StateLimits` hold at every period of the horizon, also inside a hold.
@@ -552,11 +556,11 @@ HoldSteps(size_t (&&)[NH]) -> HoldSteps<NH>;
  * @brief Lets an MPC take its measured disturbance for each period of the horizon, where you know it
  *        ahead, such as a road grade or a planned load.
  *
- * It goes beside a `MeasuredDisturbance`, and does not compile without one. The law then takes a
- * `DisturbancePreview` in place of `d`, on every form of `control`, `step`, and `track`. That is
+ * It goes beside a `MeasuredDisturbance`, and does not compile without one. The law then takes its
+ * `MeasuredPreview` in place of `d`, on every form of `control`, `step`, and `track`. That is
  * `law.step(y_ref, d_ahead, m)`, where `d_ahead` is an array of `NP` values of `d`. The value `d_ahead[k]`
  * acts over period `k`, from sample `k` to sample `k + 1`, so `d_ahead[0]` is the `d` a tick takes
- * without a preview.
+ * without a preview. A `Preview` of `y_ref` starts a sample later, at sample 1.
  *
  * @code
  * // A car that knows the grade of the road ahead: x = the speed, u = the drive force per mass
@@ -684,8 +688,8 @@ TerminalCost(TQ) -> TerminalCost<TQ>;
  * `DesignStatus::not_converged`. Make this design at initialization: constant-evaluated, it exceeds
  * GCC's default `-fconstexpr-ops-limit`.
  *
- * The rows are hard, and the target is the steady state of `y_ref[0]`, under the last value of a
- * `DisturbancePreview`. The QP is then feasible only
+ * The rows are hard, and the target is the steady state of `y_ref`, of its last value with a `Preview`,
+ * and under the last value of a `MeasuredPreview`. The QP is then feasible only
  * from states that can reach the set within `NP` steps for that target. A reference step outside
  * that region makes every tick `Infeasible`, and the runtime holds its input. Size `NP` for the
  * range of your references.
@@ -1027,13 +1031,12 @@ template<MpcShape S, typename T>
 }
 
 /**
- * @brief The periods over which Ru weighs the input the planned move @p move of the QP @p art leaves: those
- *        of its hold, and 1 for the last move, at which the control horizon ends (1 for every move without a
- *        HoldSteps)
+ * @brief The periods over which Ru weighs the input the planned move @p move of the QP @p art leaves: every
+ *        one it is held, the last move's to the end of the horizon
  */
 template<MpcShape S, typename T>
 [[nodiscard]] constexpr size_t mpc_weighed_periods(const design::MPCArtifacts<S, T>& art, size_t move) {
-    return (move + 1 < S.nc) ? mpc_move_start(art, move + 1) - mpc_move_start(art, move) : 1;
+    return ((move + 1 < S.nc) ? mpc_move_start(art, move + 1) : S.np) - mpc_move_start(art, move);
 }
 
 /** @brief The box on one tick's move of the QP @p art from its limits' rate @p rate: times the design's Ts, and on an integer input the whole steps inside it. */
@@ -1165,6 +1168,20 @@ template<MpcShape L, typename T, size_t NXL, size_t NY>
     return out;
 }
 
+/** @brief Whether row @p g of the coupled limits @p c (an MPCCoupling) reads the inputs alone: no move and no output. */
+template<typename Coupling>
+[[nodiscard]] constexpr bool reads_inputs_alone(const Coupling& c, size_t g) {
+    using T = damp::remove_cvref_t<decltype(c.scale(0))>;
+    bool alone = true;
+    for (size_t j = 0; j < c.Edu.cols(); ++j) {
+        alone = alone && c.Edu(g, j) == T{0};
+    }
+    for (size_t k = 0; k < c.Ey.cols(); ++k) {
+        alone = alone && c.Ey(g, k) == T{0};
+    }
+    return alone;
+}
+
 /** @brief How high a row of a coupled limit on the inputs reaches inside their box (coupled_reach). */
 template<typename T>
 struct CoupledReach {
@@ -1204,7 +1221,8 @@ template<size_t NCL, size_t NU, typename T>
  * (NU + 1)·ε of the terms, the rounding of the sum. A row that reads a move or an output can be met
  * through what the box does not bound, and a soft end gives, so neither is tested. design::mpc refuses
  * a row that fails with invalid_parameter, and set_limits with false: no command could meet it, so every
- * tick's QP would be infeasible.
+ * tick's QP would be infeasible. Rows that each meet the box and that no input meets together pass here:
+ * the design tests them together too (coupled_rows_compatible), with a QP that no tick's set_limits solves.
  */
 template<MpcShape L, typename Coupling, typename T>
     requires(L.ncl > 0)
@@ -1212,20 +1230,13 @@ template<MpcShape L, typename Coupling, typename T>
     constexpr T unbounded = damp::numeric_limits<T>::max() / T{4};
     constexpr T rounding = static_cast<T>(L.nu + 1) * eps<T>();
     for (size_t g = 0; g < L.ncl; ++g) {
-        bool inputs_alone = true;
-        for (size_t j = 0; j < L.nu; ++j) {
-            inputs_alone = inputs_alone && c.Edu(g, j) == T{0};
-        }
-        for (size_t k = 0; k < c.Ey.cols(); ++k) {
-            inputs_alone = inputs_alone && c.Ey(g, k) == T{0};
-        }
         const T    lower = lim.coupled.lower(g);
         const T    upper = lim.coupled.upper(g);
         const auto high = coupled_reach(c.Eu, g, T{1}, lim.actuator);
         const auto low = coupled_reach(c.Eu, g, T{-1}, lim.actuator); // less how low it reaches
         const bool lower_met = c.softness.lower(g) != T{0} || lower <= -unbounded || high.open || high.value >= lower - (rounding * (high.terms + damp::abs(lower)));
         const bool upper_met = c.softness.upper(g) != T{0} || upper >= unbounded || low.open || -low.value <= upper + (rounding * (low.terms + damp::abs(upper)));
-        if (inputs_alone && !(lower_met && upper_met)) {
+        if (reads_inputs_alone(c, g) && !(lower_met && upper_met)) {
             return false;
         }
     }
@@ -1246,6 +1257,7 @@ using ::damp::detail::mpc_limits_shape;
 using ::damp::detail::mpc_move_start;
 using ::damp::detail::mpc_weighed_periods;
 using ::damp::detail::MpcRows;
+using ::damp::detail::reads_inputs_alone;
 
 /**
  * @brief The first move's gain while no row of the QP is active, scaled: Δu′₀ = −K·z on

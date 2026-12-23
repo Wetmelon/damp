@@ -438,8 +438,8 @@ namespace design {
  * - `invalid_parameter`: an `ActuatorLimits`, `ActuatorRateLimits`, `OutputLimits`, `StateLimits`,
  *   `CoupledLimits`, or `DisturbanceLimits` that is not a box (an end that is not finite, or a lower
  *   end above its upper one). A matrix of a `CoupledLimits` with an entry that is not finite, or a row
- *   of it that is 0 in all three. A hard row of a `CoupledLimits` on the inputs alone that no input inside
- *   the `ActuatorLimits` meets. A limit that leaves an input of an `IntegerInputs` no integer, or a rate limit there
+ *   of it that is 0 in all three. Hard rows of a `CoupledLimits` on the inputs alone that no input inside
+ *   the `ActuatorLimits` meets, one alone or all together. A limit that leaves an input of an `IntegerInputs` no integer, or a rate limit there
  *   that allows less than a step a tick. A `HoldSteps` with a hold of 0, or whose holds are not `NP`
  *   together. `QPIterations{0}`. An `InvariantSet::target_margin` outside `(0, 1)`. With a `TerminalCost`, an
  *   input with no `Ru` whose first move reaches no output within `NP` steps. A pole of
@@ -877,13 +877,15 @@ struct ExplicitMPCResult;
  * The declarations under Object functions name the types and sizes of the forms: `Command` is the
  * command, `T` or `ColVec<NU, T>`; `R` is `y_ref`, a `Reference` or a `Preview`; `X` is `x_ref`, a
  * `State` or a `ModelState`; `D` is the measured disturbance `d`, a `ColVec<NM, T>` or a
- * `DisturbancePreview`; `NM` is that of the measured disturbance `d`; and `NIn` is that of
+ * `MeasuredPreview`; `NM` is that of the measured disturbance `d`; and `NIn` is that of
  * the measurement `m`, the state on the measured state or the outputs through a filter (`NYM`).
  *
  * @par Reference
  * With `TrackedOutputs` or a disturbance model, the law takes `y_ref` and holds those outputs at
  * it. `y_ref` is one value per output, held over the horizon, or a `Preview`: the reference at each
- * of the `NP` steps ahead. Without either, the law is a regulator and takes no `y_ref`.
+ * of the `NP` steps ahead. The last one is held after the horizon: the terminal cost, and the rows of an
+ * `InvariantSet`, are about its steady state. Without a list of outputs or a disturbance model, the law is
+ * a regulator and takes no `y_ref`.
  *
  * `x_ref` and `u_ref` feed a planned trajectory forward. Beside `y_ref` they are a difference,
  * which adds to the target's steady state. On a regulator they are the trajectory itself. The plan
@@ -899,9 +901,14 @@ struct ExplicitMPCResult;
  *
  * With a `MeasuredDisturbance`, each tick takes d, holds it over the horizon, and gives it to the
  * estimator at the next `predict()`. With a `DisturbancePreview` among the design's options, a
- * tick also takes the law's `DisturbancePreview` in place of d: an array of `NP` values, where entry k acts
+ * tick also takes a `MeasuredPreview` in place of d: an array of `NP` values, where entry k acts
  * from sample k to sample k + 1, and entry 0 is the d of a tick without one. The last value is held after
  * the horizon, and the estimator takes entry 0.
+ *
+ * The two previews start one sample apart: `Preview` entry 0 is `y_ref` at sample 1, the first output a
+ * move reaches, and `MeasuredPreview` entry 0 is d from sample 0, now. From one timeline with the present
+ * at n, entry k of the first is r(n + k + 1), and of the second d(n + k). On a continuous plant, whose
+ * cost is integrated over each period, entry k of both covers period k.
  *
  * @par Input target
  * `Ru` pulls each input toward the input that holds `y_ref`. `set_input_target(u)` sets another
@@ -997,13 +1004,13 @@ struct ExplicitMPCResult;
  * | `control(y_ref)`, `step(y_ref, m)` | the law holding `y_ref`, held or a `Preview` | outputs held at `y_ref` (`NZ > 0`) |
  * | `control(y_ref, x_ref, u_ref)`, `step(y_ref, x_ref, u_ref, m)` | the same about a planned trajectory, a difference from the target's steady state | outputs held at `y_ref` |
  * | `control([y_ref,] [x_ref, u_ref,] d)`, `step([y_ref,] [x_ref, u_ref,] d, m)` | each form under the measured disturbance d | a `MeasuredDisturbance` (`NM > 0`), in place of the forms without d |
- * | d in any form | its value now, held over the horizon, or a `DisturbancePreview`: its value at each of the `NP` periods | a preview with a `DisturbancePreview` among the design's options |
+ * | d in any form | its value now, held over the horizon, or a `MeasuredPreview`: its value at each of the `NP` periods | a preview with a `DisturbancePreview` among the design's options |
  * | `x_ref` in any form | the plant's states, or the whole model's: the plant's, then the delay states | the whole model's with an `InputDelay` |
  * | `track(u, …)` | in place of each `step` while another source drives the plant: its arguments, after the input applied u | beside each `step` |
  * | `predict()` | the time update with the input applied, which becomes the base of the next move | Always |
  * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff. The next move starts from it, or on an input of an `IntegerInputs` from the integer nearest it | Always |
  * | `last_command()` | the command of the last `control()` or `step()`, or the input the last `track()` handed over from; after a `back_calculate`, the input it reported, which the next `predict()` uses | Always |
- * | `limits()`, `set_limits(lim)` | the limits in force (`design::MPCLimits`); changes them at run time. On an input of an `IntegerInputs`, the limits on `u` are the integers inside those given. Refused (false, nothing changed) for an end that is NaN or ±Inf or a lower end above its upper one, for limits that leave such an input no integer or no whole step a tick, on a `Law` or a `::Tunable` for a limit on `u` or d̂ that its design left out, and with an `InvariantSet` for a limit on `u`, `Δu`, outputs, or states other than the one in force | Always |
+ * | `limits()`, `set_limits(lim)` | the limits in force (`design::MPCLimits`); changes them at run time. On an input of an `IntegerInputs`, the limits on `u` are the integers inside those given. Refused (false, nothing changed) for an end that is NaN or ±Inf or a lower end above its upper one, for limits that leave such an input no integer or no whole step a tick, for a hard row of a `CoupledLimits` on inputs alone that no input inside their limits meets (each row alone), on a `Law` or a `::Tunable` for a limit on `u` or d̂ that its design left out, and with an `InvariantSet` for a limit on `u`, `Δu`, outputs, or states other than the one in force | Always |
  * | `operating_point()` | the plant's point the law runs about: .x, .u and .y | a design about a point |
  * | `set_operating_point(op)` | moves that point and keeps the absolute limits and the memory. Refused for an entry that is not finite, and with an `InvariantSet` | a design about a point, except on a `Law<kRes, T>` with an estimator |
  * | `set_input_target(u)` | sets the input `Ru` pulls toward, held or one per move. Refused for an entry that is not finite | Always |
@@ -1044,11 +1051,13 @@ public:
     /** @brief y_ref held over the horizon: a ColVec, one value per held output in braces, or a scalar for one; a tick takes a Preview of the NP steps in its place. */
     using Reference = Core::Reference;
 
-    using Preview = Core::Preview;           ///< The reference at steps 1 … NP
-    using InputPreview = Core::InputPreview; ///< The input target per move
+    /** @brief The reference at steps 1 … NP. Entry 0 is y_ref at sample 1, the end of the period that a MeasuredPreview's entry 0 covers; on a continuous plant it is y_ref over that period. */
+    using Preview = Core::Preview;
 
-    /** @brief The measured disturbance at each period 0 … NP − 1 of the horizon, entry k acting from sample k to k + 1: what a tick takes in place of d on a design with a DisturbancePreview. */
-    using DisturbancePreview = Core::DisturbancePreview;
+    /** @brief The measured disturbance at each period 0 … NP − 1 of the horizon, entry k acting from sample k to k + 1: what a tick takes in place of d on a design with a DisturbancePreview. Entry 0 acts from now on, a sample before a Preview's, which is y_ref at sample 1. */
+    using MeasuredPreview = Core::MeasuredPreview;
+
+    using InputPreview = Core::InputPreview; ///< The input target per move
 
     using InputTarget = Core::InputTarget; ///< The input target: held, braced, scalar, or per move
 
@@ -1124,8 +1133,9 @@ public:
 
 private:
     friend Forms;
-    friend struct detail::Access; // regime(), take_regime()
+    friend struct detail::Access; // regime(), take_regime(), refit_filter()
 
+    using Core::refit_filter;
     using Core::regime;
     using Core::take_regime;
 

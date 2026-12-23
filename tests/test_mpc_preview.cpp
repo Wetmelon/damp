@@ -157,6 +157,101 @@ TEST_SUITE("MPC reference preview") {
         CHECK(as_given < 0.5 * shifted); // about 11 against 29: the shifted run lags the step by d periods
     }
 
+    TEST_CASE("the terminal cost is about the last reference: the plan of a horizon twice as long") {
+        // with a move at every period, the command does not depend on where the horizon ends once the reference holds:
+        // the cost-to-go stands for the rest. One output of two is held, on a filter with a disturbance model.
+        constexpr StateSpace plant{.A = Matrix{{0.0, 1.0}, {-2.0, -0.6}}, .B = Matrix{{0.0}, {1.5}}, .C = Matrix{{0.0, 1.0}, {1.0, 0.0}}};
+        const auto           check = [&](const auto& design_at) {
+            const auto once = design_at(damp::integral_constant<std::size_t, 6>{});
+            const auto twice = design_at(damp::integral_constant<std::size_t, 12>{});
+            REQUIRE(once.success);
+            REQUIRE(twice.success);
+            MPC                           a{once};
+            MPC                           b{twice};
+            typename decltype(a)::Preview ra{};
+            typename decltype(b)::Preview rb{};
+            for (int k = 0; k < 25; ++k) {
+                CAPTURE(k);
+                for (std::size_t j = 0; j < 12; ++j) {
+                    const double r = 0.3 * std::sin(0.9 * (k + static_cast<double>(damp::min(j, std::size_t{5}))));
+                    ra[damp::min(j, std::size_t{5})](0) = r;
+                    rb[j](0) = r;
+                }
+                const ColVec y{0.2 * std::cos(0.4 * k), 0.1 * k};
+                const double u = a.step(ra, y);
+                CHECK(std::abs(u - b.step(rb, y)) < 1e-9);
+                b.back_calculate(u);
+            }
+        };
+        for (const double ru : {0.0, 0.3}) {
+            CAPTURE(ru);
+            const design::MPCCost          cost{.Qy = diag(0.1, 1.0), .Rdu = 0.02, .Ru = ru};
+            const design::KalmanNoise      noise{.Q = diag(1e-3, 1e-3), .R = diag(1e-3, 1e-3)};
+            const design::InputDisturbance load{.outputs = {1}, .walk = 0.1};
+            check([&]<std::size_t N>(damp::integral_constant<std::size_t, N>) { return design::mpc<N, N>(plant, 0.1, cost, design::TrackedOutputs{{1}}); });
+            check([&]<std::size_t N>(damp::integral_constant<std::size_t, N>) {
+                return design::mpc<N, N>(
+                    discretize(plant, 0.1).value(), cost, noise, load
+                );
+            });
+        }
+    }
+
+    TEST_CASE("a short horizon follows a reference it sees as well as a long one") {
+        constexpr StateSpace  cart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+        const auto            model = discretize(cart, 0.1).value();
+        const design::MPCCost cost{.Qy = 10.0, .Rdu = 0.01}; // outside the template, where clang deduces its fields
+        const auto            error = [&]<std::size_t N>(damp::integral_constant<std::size_t, N>) {
+            const auto res = design::mpc<N, N>(cart, 0.1, cost, design::TrackedOutputs{});
+            REQUIRE(res.success);
+            MPC       law{res};
+            ColVec<2> x{};
+            double    sum = 0.0;
+            for (int k = 0; k < 100; ++k) {
+                typename decltype(law)::Preview ahead{};
+                for (std::size_t j = 0; j < N; ++j) {
+                    ahead[j](0) = (k + static_cast<int>(j) >= 30) ? 1.0 : 0.0; // a step at sample 30
+                }
+                x = (model.A * x) + (model.B * ColVec{law.step(ahead, x)});
+                const double e = x(0) - ((k >= 30) ? 1.0 : 0.0);
+                sum += e * e;
+            }
+            return sum;
+        };
+        const double six = error(damp::integral_constant<std::size_t, 6>{});
+        const double sixteen = error(damp::integral_constant<std::size_t, 16>{});
+        CHECK(six < 1.15 * sixteen); // 0.97 against 0.89, where it was 2.84 against 1.08 about the first reference
+    }
+
+    TEST_CASE("an InvariantSet's rows are about the last reference: a preview is feasible where that reference held is") {
+        // the limits do not read the reference, so the feasible set of a tick is the terminal target's alone
+        constexpr StateSpace plant{.A = Matrix{{1.0, 0.5}, {0.0, 1.0}}, .B = Matrix{{0.125}, {0.5}}, .C = Matrix{{1.0, 0.0}}, .Ts = 0.5};
+        const auto           res = design::mpc<3, 3>(
+            plant, design::MPCCost{.Qy = 1.0, .Rdu = 0.1}, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}},
+            design::OutputLimits{.outputs = {0}, .lower = {-3.0}, .upper = {3.0}}, design::InvariantSet<96>{}, design::TrackedOutputs{}
+        );
+        REQUIRE(res.success);
+        int feasible = 0;
+        int infeasible = 0;
+        for (int i = -5; i <= 5; ++i) {
+            for (int j = -5; j <= 5; ++j) {
+                const ColVec x{0.5 * i, 0.35 * j};
+                const double last = -1.2;
+                CAPTURE(i);
+                CAPTURE(j);
+                MPC                     told{res};
+                MPC                     held{res};
+                decltype(told)::Preview ahead{ColVec{1.5}, ColVec{0.3}, ColVec{last}};
+                static_cast<void>(told.step(ahead, x));
+                static_cast<void>(held.step(last, x));
+                CHECK((told.last_qp_status() == QPStatus::Success) == (held.last_qp_status() == QPStatus::Success));
+                (held.last_qp_status() == QPStatus::Success ? feasible : infeasible) += 1;
+            }
+        }
+        CHECK(feasible > 20);
+        CHECK(infeasible > 20);
+    }
+
     TEST_CASE("per-move input targets: a constant preview equals the single target, and a ramp differs") {
         const auto art = plain_design(0.5);
         PlainMpc   one{art};
@@ -181,10 +276,11 @@ TEST_SUITE("MPC reference preview") {
         const double u_ramp = ramp.control(ColVec{60.0});
         CHECK(within_ulps(u_one, u_same, 64.0, 60.0)); // two paths to one target: to the rounding of the terms
         CHECK(u_ramp != u_one);                        // the later targets reach the first move through the shared Δu
-        // The map itself, on the scaled input: move i's column collects 2·Ru·40² from every move j ≥ i.
+        // The map itself, on the scaled input: move i's column collects 2·Ru·40² from every move j ≥ i, for each period it is held.
         for (std::size_t i = 0; i < NC; ++i) {
             for (std::size_t j = 0; j < NC; ++j) {
-                CHECK(within_ulps(art.mpc.F_ut(i, j), (j >= i) ? 2.0 * 0.5 : 0.0));
+                const auto periods = static_cast<double>((j + 1 < NC) ? 1 : NP - NC + 1);
+                CHECK(within_ulps(art.mpc.F_ut(i, j), (j >= i) ? 2.0 * 0.5 * periods : 0.0));
             }
         }
     }

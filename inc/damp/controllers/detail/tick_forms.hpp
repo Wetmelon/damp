@@ -66,10 +66,10 @@ enum class Trajectory : uint8_t {
  * @tparam Parts      What the ticks take: TickParts::reference, a reference y_ref (none: a regulator)
  * @tparam Reference_ What a held y_ref converts to: ColVec<NR, T>, or MPC's Reference
  * @tparam Preview_   The reference over a horizon a tick takes in its place (void: none)
- * @tparam DisturbancePreview_ The measured disturbance over a horizon a tick takes in the place of d (void: none)
+ * @tparam MeasuredPreview_ The measured disturbance over a horizon a tick takes in the place of d (void: none)
  */
 template<
-    typename T, size_t NU, size_t NXR, size_t NXM, size_t NM, size_t NIn, TickParts Parts, typename Reference_, typename Preview_ = void, typename DisturbancePreview_ = void>
+    typename T, size_t NU, size_t NXR, size_t NXM, size_t NM, size_t NIn, TickParts Parts, typename Reference_, typename Preview_ = void, typename MeasuredPreview_ = void>
 struct TickShape {
     using Scalar = T;                                                         ///< The scalar
     using Reference = Reference_;                                             ///< A held y_ref, and what a braced y_ref is
@@ -95,14 +95,14 @@ struct TickShape {
 
     using Disturbance = ColVec<NM, T>; ///< d now, and what a braced d is
 
-    /** @brief What a tick takes as d: its value now or what converts to one, or the law's DisturbancePreview. */
+    /** @brief What a tick takes as d: its value now or what converts to one, or the law's MeasuredPreview. */
     template<typename D>
-    static constexpr bool disturbance_arg = damp::is_same_v<D, DisturbancePreview_> || damp::convertible_to<const D&, Disturbance>;
+    static constexpr bool disturbance_arg = damp::is_same_v<D, MeasuredPreview_> || damp::convertible_to<const D&, Disturbance>;
 
-    /** @brief A call's @p d as the runtime takes it: a DisturbancePreview or a Disturbance itself (no copy), else the Disturbance it converts to. */
+    /** @brief A call's @p d as the runtime takes it: a MeasuredPreview or a Disturbance itself (no copy), else the Disturbance it converts to. */
     template<typename D>
     [[nodiscard]] static constexpr decltype(auto) disturbance_of(const D& d) {
-        if constexpr (damp::is_same_v<D, DisturbancePreview_> || damp::is_same_v<D, Disturbance>) {
+        if constexpr (damp::is_same_v<D, MeasuredPreview_> || damp::is_same_v<D, Disturbance>) {
             return (d);
         } else {
             return to_disturbance(d);
@@ -129,7 +129,7 @@ private:
  * and x_ref and u_ref one each where the call gave none: the type says so, and the tick builds, adds,
  * and tests no zeros. X is the type of x_ref, a State or, on a law with input delay states, a
  * ModelState: one form takes either, and a braced x_ref is a State. d is its value
- * now, a ColVec, or on a law with a preview of it the DisturbancePreview. The runtime keeps them
+ * now, a ColVec, or on a law with a preview of it the MeasuredPreview. The runtime keeps them
  * private and names this base a friend.
  *
  * The command is command_t: a number on a law with one input, as a SISO law's, and a ColVec

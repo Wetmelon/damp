@@ -5,8 +5,8 @@
 
 // Gain-scheduled MPC (#457): design::schedule on design::mpc designs. The checks of the table, a table of
 // equal designs against the plain law, the law after a switch against the point's own with the same memory,
-// the limits and the rate limit across a switch, the hysteresis, the operating point and d̂ carried over,
-// and what a table refuses.
+// the limits and the rate limit across a switch, the hysteresis, the operating point carried over, the
+// estimate moved onto the next model with the motion kept, and what a table refuses.
 
 #include <cstddef>
 
@@ -76,6 +76,29 @@ static constexpr auto kLagTable = design::schedule({1.0, 3.0}, [](double p) {
     return design::mpc<10, 3>(lag_at(p), design::MPCCost{.Qy = 1.0, .Rdu = 0.1}, design::KalmanNoise{.Q = 1e-3, .R = 1e-3}, design::InputDisturbance{.walk = 0.1});
 });
 
+// The lag's d̂ on the reading, through a disturbance matrix of the plant's own that reaches the reading too, and beside a disturbance that is measured
+static constexpr auto kLagOutputTable = design::schedule({1.0, 3.0}, [](double p) {
+    return design::mpc<10, 3>(lag_at(p), design::MPCCost{.Qy = 1.0, .Rdu = 0.1}, design::KalmanNoise{.Q = 1e-3, .R = 1e-3}, design::OutputDisturbance{.walk = 0.1});
+});
+static constexpr auto kLagPlantTable = design::schedule({1.0, 3.0}, [](double p) {
+    const StateSpace<1, 1, 1, double, 1, 1> sys{.A = Matrix{{0.9}}, .B = Matrix{{0.1 * p}}, .C = Matrix{{1.0}}, .G = Matrix{{0.1}}, .H = Matrix{{0.5}}, .Ts = kTs};
+    return design::mpc<10, 3>(sys, design::MPCCost{.Qy = 1.0, .Rdu = 0.1}, design::KalmanNoise{.Q = 1e-3, .R = 1e-3}, design::PlantDisturbance{.walk = 0.1});
+});
+static constexpr auto kLagMeasuredTable = design::schedule({1.0, 3.0}, [](double p) {
+    return design::mpc<10, 3>(
+        lag_at(p), design::MPCCost{.Qy = 1.0, .Rdu = 0.1}, design::KalmanNoise{.Q = 1e-3, .R = 1e-3}, design::InputDisturbance{.walk = 0.1}, design::MeasuredDisturbance{.Bd = Matrix{{0.05 * p}}}
+    );
+});
+
+// A motor whose speed is read and whose current is not, the friction the scheduling variable: the current at rest moves
+// with it, so no d̂ alone holds the loop at rest on the next model
+constexpr auto motor_mpc_at(double friction) {
+    const StateSpace<2, 1, 1> motor{.A = Matrix{{-0.5 * friction, 2.0}, {-1.0, -5.0}}, .B = Matrix{{0.0}, {5.0}}, .C = Matrix{{1.0, 0.0}}};
+    return design::mpc<12, 3>(
+        motor, kTs, design::MPCCost{.Qy = 1.0, .Rdu = 0.1}, design::KalmanNoise{.Q = diag(1e-3, 1e-3), .R = 1e-4}, design::InputDisturbance{.walk = 1.0}, design::InputDelay<1>{kTs}
+    );
+}
+
 // The lag about a point far from 0 that moves with the grid point, and each point's design by hand, on the
 // deviations from it, its limits less u_op
 constexpr double far_x(double p) { return 4096.0 + (2.0 * p); }
@@ -84,7 +107,8 @@ constexpr double far_u(double p) { return 24.0 + p; }
 template<typename... Point>
 constexpr auto far_mpc_at(double p, double u_op, const Point&... point) {
     return design::mpc<10, 3>(
-        lag_at(p), design::MPCCost{.Qy = 1.0, .Rdu = 0.1}, design::ActuatorLimits{.lower = {20.0 - u_op}, .upper = {32.0 - u_op}}, design::KalmanNoise{.Q = 1e-3, .R = 1e-3},
+        lag_at(p), design::MPCCost<double, double>{.Qy = 1.0, .Rdu = 0.1}, // named: clang drops the weights here (#751)
+        design::ActuatorLimits{.lower = {20.0 - u_op}, .upper = {32.0 - u_op}}, design::KalmanNoise{.Q = 1e-3, .R = 1e-3},
         design::InputDisturbance{.walk = 0.1}, point...
     );
 }
@@ -379,44 +403,143 @@ TEST_SUITE("Gain-scheduled MPC") {
         CHECK(within_ulps(highest, static_cast<T>(0.7), T{8})); // the plan itself runs at the new limit, not the clamp alone
     }
 
-    TEST_CASE_TEMPLATE("At rest a switch leaves the command where it is, and d̂ and the estimate with it", T, double, float) {
-        Law<kLoadTable, T> law;
-        ColVec<2, T>       x{};
-        T                  u{0};
-        for (int k = 0; k < 400; ++k) { // a load of 0.3 on the input, held at y_ref = 1
-            u = law.step(T{1}, x(0));
-            move_axis(x, T{1}, u + static_cast<T>(0.3));
-        }
-        REQUIRE(damp::abs(x(0) - T{1}) < static_cast<T>(1e-3));
-        REQUIRE(damp::abs(u + static_cast<T>(0.3)) < static_cast<T>(2e-3));
-        const auto estimate = law.state_estimate();
-        const auto load = law.disturbance_estimate();
-        REQUIRE(law.set_schedule(T{3}));
-        CHECK(law.active_point() == 1);
-        CHECK(law.state_estimate() == estimate);
-        CHECK(law.disturbance_estimate() == load);
-        // d̂ is at the input, so the load is the same one under the new gain: the loop stays at rest
-        for (int k = 0; k < 50; ++k) {
-            const T next = law.step(T{1}, x(0));
-            CHECK(damp::abs(next - u) < static_cast<T>(4e-3));
-            move_axis(x, T{3}, next + static_cast<T>(0.3));
-        }
-        CHECK(damp::abs(x(0) - T{1}) < static_cast<T>(2e-3));
+    TEST_CASE_TEMPLATE("A loop at rest stays there when a switch changes the model and not the plant: d̂ moves onto the next model", T, double, float) {
+        // the issue's numbers (#718): a plant of gain 1.9 at rest at y = 1 under u = 1/1.9, which a model of gain 1
+        // reads with d̂ = 1 − u and one of gain 3 with d̂ = 1/3 − u
+        const auto at_rest = [](auto law, bool stays_on_x) {
+            constexpr T kGain = static_cast<T>(0.19);
+            const T     tol = T{1000} * eps<T>();
+            T           y{0};
+            T           u{0};
+            for (int k = 0; k < 400; ++k) {
+                u = law.step(T{1}, y);
+                y = (static_cast<T>(0.9) * y) + (kGain * u);
+            }
+            REQUIRE(damp::abs(y - T{1}) < tol);
+            const T x = law.state_estimate()(0);
+            const T d = law.disturbance_estimate();
+            for (const T p : {T{3}, T{1}, T{3}}) {
+                REQUIRE(law.set_schedule(p));
+                for (int k = 0; k < 20; ++k) {
+                    const T next = law.step(T{1}, y);
+                    CHECK(damp::abs(next - u) < tol);
+                    y = (static_cast<T>(0.9) * y) + (kGain * next);
+                    CHECK(damp::abs(y - T{1}) < tol);
+                }
+            }
+            CHECK(damp::abs(law.disturbance_estimate() - d) > static_cast<T>(0.05)); // it moved, and x̂ with it only where d̂ is not on the plant's input alone
+            CHECK((damp::abs(law.state_estimate()(0) - x) < tol) == stays_on_x);
+            return law.disturbance_estimate();
+        };
+        const T d_input = at_rest(Law<kLagTable, T>{}, true);
+        CHECK(damp::abs(d_input - static_cast<T>((1.0 / 3.0) - (1.0 / 1.9))) < T{2000} * eps<T>());
+        CHECK(damp::abs(at_rest(typename Law<kLagTable, T>::Dense{kLagTable.as<T>()}, true) - d_input) < T{2000} * eps<T>());
+        CHECK(damp::abs(at_rest(typename Law<kLagTable, T>::Tunable{}, true) - d_input) < T{2000} * eps<T>());
+        const T d_output = at_rest(Law<kLagOutputTable, T>{}, false); // y less the next model's output at rest, 3·u
+        CHECK(damp::abs(d_output - static_cast<T>(1.0 - (3.0 / 1.9))) < T{4000} * eps<T>());
+        static_cast<void>(at_rest(Law<kLagPlantTable, T>{}, false));
     }
 
-    TEST_CASE_TEMPLATE("The filter's next prediction is the new model's, from the estimate the switch keeps", T, double, float) {
-        // the lag's input at rest moves with its gain, so the target the filter holds as its anchor is no steady
-        // state of the next model: the prediction has to be A·x̂ + B·(u + d̂) all the same
-        Law<kLagTable, T> law;
-        T                 y{0};
-        for (int k = 0; k < 40; ++k) {
-            y = (static_cast<T>(0.9) * y) + (static_cast<T>(0.1) * (law.step(T{1}, y) + static_cast<T>(0.3)));
+    TEST_CASE_TEMPLATE("A switch keeps the motion and the reading the last model predicted, in motion too", T, double, float) {
+        // before the switch the next prediction less the estimate, and the reading at both; after it the same
+        const auto keeps = [](auto& law, const auto& table, const auto& input) {
+            const auto now = table.designs[0].observer.sys;
+            const auto next = table.designs[1].observer.sys;
+            const auto predicted = [&](const auto& model) {
+                const auto z = damp::as<double>(law.estimator.state());
+                const auto z_next = model.A * z + model.B * damp::as<double>(input);
+                return ColVec{(model.C * z)(0) + (model.D * damp::as<double>(input))(0), z_next(0) - z(0)};
+            };
+            const auto before = predicted(now);
+            CHECK(damp::abs(before(1)) > 0.004); // in motion
+            REQUIRE(damp::abs(predicted(next)(1) - before(1)) > 0.004);
+            REQUIRE(law.set_schedule(T{3}));
+            const auto after = predicted(next);
+            CHECK(damp::abs(after(0) - before(0)) < 500.0 * static_cast<double>(eps<T>()));
+            CHECK(damp::abs(after(1) - before(1)) < 500.0 * static_cast<double>(eps<T>()));
+        };
+        Law<kLagTable, T>         on_input;
+        Law<kLagOutputTable, T>   on_output;
+        Law<kLagMeasuredTable, T> beside_measured;
+        T                         y[3]{};
+        const T                   d = static_cast<T>(0.4);
+        for (int k = 0; k < 3; ++k) {
+            const T u[] = {on_input.step(T{1}, y[0]), on_output.step(T{1}, y[1]), beside_measured.step(T{1}, d, y[2])};
+            for (int i = 0; i < 3; ++i) {
+                y[i] = (static_cast<T>(0.9) * y[i]) + (static_cast<T>(0.1) * (u[i] + static_cast<T>(0.3)));
+            }
         }
-        const T expected = (static_cast<T>(0.9) * law.state_estimate()(0)) + (static_cast<T>(0.3) * (law.last_command() + law.disturbance_estimate()));
-        REQUIRE(damp::abs(expected - law.state_estimate()(0)) > static_cast<T>(0.1)); // the plant moves under the new gain
+        keeps(on_input, kLagTable, ColVec{on_input.last_command()});
+        keeps(on_output, kLagOutputTable, ColVec{on_output.last_command()});
+        keeps(beside_measured, kLagMeasuredTable, ColVec{beside_measured.last_command(), d}); // the d the filter's next predict holds
+
+        // the estimate the filter then predicts is the one the last model would have: the anchor's drift is the next model's
+        Law<kLagTable, T> law;
+        T                 z{0};
+        for (int k = 0; k < 5; ++k) {
+            z = (static_cast<T>(0.9) * z) + (static_cast<T>(0.1) * (law.step(T{1}, z) + static_cast<T>(0.3)));
+        }
+        const T expected = (static_cast<T>(0.9) * law.state_estimate()(0)) + (static_cast<T>(0.1) * (law.last_command() + law.disturbance_estimate()));
         REQUIRE(law.set_schedule(T{3}));
         law.predict();
         CHECK(within_ulps(law.state_estimate()(0), expected, T{32}, T{1}));
+    }
+
+    TEST_CASE_TEMPLATE("A state that is not read and rests elsewhere on the next model moves with d̂, and so does an input on its way, which holds d̂", T, double, float) {
+        const auto table = design::schedule({1.0, 3.0}, motor_mpc_at);
+        REQUIRE(table.success);
+        Scheduled    law{table.template as<T>()};
+        const T      tol = T{4000} * eps<T>();
+        ColVec<2, T> x{}; // the speed and the current, on the friction of the first design
+        T            held{0};
+        const auto   sys = damp::as<T>(table.designs[0].observer.sys);
+        const auto   move = [&](T u) {
+            const ColVec<2, T> next{(sys.A(0, 0) * x(0)) + (sys.A(0, 1) * x(1)) + (sys.A(0, 2) * held), (sys.A(1, 0) * x(0)) + (sys.A(1, 1) * x(1)) + (sys.A(1, 2) * held)};
+            x = next;
+            held = u; // one period late
+        };
+        T u{0};
+        for (int k = 0; k < 400; ++k) {
+            u = law.step(T{1}, x(0));
+            move(u);
+        }
+        REQUIRE(damp::abs(x(0) - T{1}) < tol);
+        const auto before = law.state_estimate();
+        const T    load = law.disturbance_estimate();
+        REQUIRE(law.set_schedule(T{3}));
+        const auto after = law.state_estimate();
+        CHECK(damp::abs(after(0) - before(0)) < tol);
+        CHECK(after(1) - before(1) > static_cast<T>(0.4));                                    // the current that carries three times the friction
+        CHECK(damp::abs((after(2) - before(2)) - (law.disturbance_estimate() - load)) < tol); // the delay state is u + d on its way
+        for (int k = 0; k < 40; ++k) {
+            u = law.step(T{1}, x(0));
+            move(u);
+            CHECK(damp::abs(x(0) - T{1}) < tol);
+        }
+    }
+
+    TEST_CASE_TEMPLATE("A switch before the first reading leaves the estimate the application gave, and d̂ at 0", T, double, float) {
+        // the tank started at rest at 9, far from point 0's design at 1, as the first set_schedule finds it
+        Law<kTankFilterTable, T> law;
+        for (int run = 0; run < 2; ++run) { // and again after a reset
+            REQUIRE(law.set_schedule(T{1}));
+            law.back_calculate(T{3});
+            REQUIRE(law.estimator.reset(ColVec{T{9}}));
+            REQUIRE(law.set_schedule(T{9}));
+            CHECK(law.active_point() == 2);
+            CHECK(law.state_estimate()(0) == T{9});
+            CHECK(law.disturbance_estimate() == T{0});
+            T h{9};
+            for (int k = 0; k < 20; ++k) {
+                h = move_tank(h, law.step(T{9}, h));
+                CHECK(damp::abs(h - T{9}) < static_cast<T>(1e-4));
+            }
+            h = T{4}; // taught another plant's d̂ before the reset
+            for (int k = 0; k < 5; ++k) {
+                static_cast<void>(law.step(T{9}, h));
+            }
+            CHECK(damp::abs(law.disturbance_estimate()) > static_cast<T>(0.01));
+        }
     }
 
     TEST_CASE_TEMPLATE("A filter's set_gains(res) of another model predicts on it from the same estimate, whatever its anchor", T, double, float) {
@@ -485,8 +608,12 @@ TEST_SUITE("Gain-scheduled MPC") {
         }
         REQUIRE(law.set_schedule(T{3}));
         CHECK(law.operating_point().x(0) == x3);
-        REQUIRE(three.estimator.reset(ColVec{one.state_estimate()(0) + (x1 - x3)}, one.disturbance_estimate()));
-        three.back_calculate(one.last_command() + (u1 - u3));
+        // the estimate and the input stay, less the new point, and d̂ is the one that gives the same motion about it
+        const T x_dev = one.state_estimate()(0) + (x1 - x3);
+        const T u_dev = one.last_command() + (u1 - u3);
+        const T motion = static_cast<T>(0.1) * ((one.last_command() + one.disturbance_estimate()) - one.state_estimate()(0));
+        REQUIRE(three.estimator.reset(ColVec{x_dev}, ColVec{((motion + (static_cast<T>(0.1) * x_dev)) / static_cast<T>(0.3)) - u_dev}));
+        three.back_calculate(u_dev);
         for (int k = 0; k < 15; ++k) {
             const T dy = static_cast<T>(-3.0 + (0.125 * (k % 5)));
             u = law.step(handed_over(x3 + T{1}), handed_over(x3 + dy));

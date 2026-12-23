@@ -374,11 +374,11 @@ public:
     using InputPreview = damp::array<ColVec<NU, T>, NC>;
 
     /** @brief The measured disturbance over the prediction horizon, one value per period, the first acting now (MATLAB's `md` with preview). */
-    using DisturbancePreview = damp::array<ColVec<NM, T>, NP>;
+    using MeasuredPreview = damp::array<ColVec<NM, T>, NP>;
 
-    /** @brief Whether a tick's d is a DisturbancePreview, its type @p D. */
+    /** @brief Whether a tick's d is a MeasuredPreview, its type @p D. */
     template<typename D>
-    static constexpr bool kDisturbanceAhead = NM > 0 && damp::is_same_v<D, DisturbancePreview>;
+    static constexpr bool kDisturbanceAhead = NM > 0 && damp::is_same_v<D, MeasuredPreview>;
 
     /**
      * @brief A reference held over the prediction horizon: one value per output the target holds
@@ -410,8 +410,8 @@ public:
             : value(ColVec<NREF, T>{static_cast<T>(held_values)...}) {}
     };
 
-    /** @brief What the ticks take, the forms of detail::TickForms: y_ref a Reference or what converts to one (held), or a Preview; d its value now, or a DisturbancePreview. */
-    using TickShape = detail::TickShape<T, NU, NX, NXL, NM, NYM, detail::part_if(NZ > 0, detail::TickParts::reference), Reference, Preview, DisturbancePreview>;
+    /** @brief What the ticks take, the forms of detail::TickForms: y_ref a Reference or what converts to one (held), or a Preview; d its value now, or a MeasuredPreview. */
+    using TickShape = detail::TickShape<T, NU, NX, NXL, NM, NYM, detail::part_if(NZ > 0, detail::TickParts::reference), Reference, Preview, MeasuredPreview>;
 
     /**
      * @brief An input target over the control horizon, weighted by Ru in place of the target's
@@ -534,10 +534,8 @@ public:
      *        else the last command): the base of the next Δu and the estimator's predict.
      */
     constexpr void predict() {
-        if constexpr (kHeldMeasured) {
-            estimator.predict(detail::stacked(applied_.applied, measured_)); // the measured d the last control took, held over the period
-        } else if constexpr (estimated) {
-            estimator.predict(applied_.applied);
+        if constexpr (estimated) {
+            estimator.predict(filter_input());
         } else if constexpr (NID > 0) {
             //! The delay states [v(k−1); …; v(k−NID)] move a period on: the input the plant just received is the newest.
             for (size_t b = NID - 1; b > 0; --b) {
@@ -580,17 +578,18 @@ public:
      * the design is offset-free (re-anchoring the estimator on it), under the measured one
      * otherwise. Each step's reference on the outputs is y_ref there, or the target's output for it
      * when the target holds fewer than every output, and each move's input target the target's
-     * input for y_ref there, unless set_input_target set one. An input delay of d periods does not
+     * input for y_ref there, unless set_input_target set one. The terminal cost and an InvariantSet's
+     * rows are about the steady state of the last, y_ref[NP − 1], which is held after the horizon. An input delay of d periods does not
      * shift the preview: y_ref[j] is the reference of step j + 1 as given, and the moves reach the
      * outputs from step d + 1, so the plan starts d periods ahead of a change the preview shows
      * (the first d steps are already decided by the inputs on their way).
      *
-     * A DisturbancePreview in place of @p d is posed about the steady state of its first value, the one
+     * A MeasuredPreview in place of @p d is posed about the steady state of its first value, the one
      * acting now, which the filter takes too. Its moves from it add to the gradient and to the bounds
      * (MPCDisturbancePreview), and to each move's input target: so a preview of one value is the tick on it.
      *
      * @param y_ref  Reference on the outputs the target holds: held (ColVec<NREF>), or a Preview
-     * @param d_ahead Measured disturbance (NM > 0; nothing otherwise): held over the horizon (ColVec<NM>), or a DisturbancePreview
+     * @param d_ahead Measured disturbance (NM > 0; nothing otherwise): held over the horizon (ColVec<NM>), or a MeasuredPreview
      * @return Input command u (clamped to the configured u and Δu boxes)
      */
     template<typename Ref, typename D>
@@ -639,7 +638,7 @@ public:
      * @param y_ref     Reference on the outputs the target holds: held (ColVec<NREF>), or a Preview
      * @param x_ref The planned state now, on the plant's states (the delay states take u_ref) or on the law's whole model; the plan carries it on the model
      * @param u_ref The planned input, held over the horizon
-     * @param d_ahead Measured disturbance (NM > 0; nothing otherwise): held over the horizon (ColVec<NM>), or a DisturbancePreview
+     * @param d_ahead Measured disturbance (NM > 0; nothing otherwise): held over the horizon (ColVec<NM>), or a MeasuredPreview
      * @return Input command u (clamped to the configured u and Δu boxes)
      */
     template<typename Ref, size_t NXR, typename D>
@@ -688,7 +687,7 @@ public:
     /**
      * @brief One tick: predict(), update(y), then the move.
      * @param y_ref Reference on the outputs the target holds: held (ColVec<NREF>), or a Preview
-     * @param d Measured disturbance (NM > 0; nothing otherwise): held over the horizon (ColVec<NM>), or a DisturbancePreview
+     * @param d Measured disturbance (NM > 0; nothing otherwise): held over the horizon (ColVec<NM>), or a MeasuredPreview
      * @param y The measurement: the plant's outputs with an estimator, the state without
      * @return Input command u (clamped to the configured u and Δu boxes)
      */
@@ -728,7 +727,7 @@ public:
         track(u, y_ref, ColVec<NX, T>{}, ColVec<NU, T>{}, d, y);
     }
 
-    /** @brief In place of step(@p y_ref, @p x_ref, @p u_ref, @p d, @p y), the feedforward form: track(@p u, @p y_ref, @p d, @p y) with the filter anchored about the planned point. Of a DisturbancePreview it reads the first value. */
+    /** @brief In place of step(@p y_ref, @p x_ref, @p u_ref, @p d, @p y), the feedforward form: track(@p u, @p y_ref, @p d, @p y) with the filter anchored about the planned point. Of a MeasuredPreview it reads the first value. */
     template<typename Ref, size_t NXR, typename D>
     constexpr void track(const ColVec<NU, T>& u, const Ref& y_ref, const ColVec<NXR, T>& x_ref, const ColVec<NU, T>& u_ref, const D& d_ahead, const ColVec<NYM, T>& y) {
         const ColVec<NM, T>& d = disturbance_now(d_ahead);
@@ -821,7 +820,8 @@ public:
      * Δu the whole steps. Refused (false, limits unchanged) when an end is NaN or ±Inf or a
      * lower end is above its upper one, for an integer input's with no integer in it or whose rate allows
      * less than a step a tick, for a hard coupled limit on the inputs alone that no input inside their
-     * limits meets, on a design with a terminal invariant set, which was
+     * limits meets (each row alone: rows that conflict with one another, which the design refuses, are
+     * taken here), on a design with a terminal invariant set, which was
      * built for the design's u, Δu, output, and state limits, when one of those is not the one in
      * force, and on a `constexpr` design's Law and ::Tunable for a limit on u or d̂ that bounds
      * something where the design gave no ActuatorLimits or DisturbanceLimits: they hold no row and no clamp for it.
@@ -1018,8 +1018,9 @@ public:
      *
      * It is a copy: nothing is condensed or factored. The memory is absolute and stays: the input
      * applied, from which the next move starts, the measured state with its delay states, the filter's
-     * estimate, an input target set, and the solver's last active set, a hint for the next solve. So do
-     * the limits in force: where a set_limits moved them, the new QP's rows are written from them.
+     * estimate (which refit_filter has moved onto the next model where it holds a d̂), an input target
+     * set, and the solver's last active set, a hint for the next solve. So do the limits in force: where
+     * a set_limits moved them, the new QP's rows are written from them.
      */
     constexpr void take_regime(const Regime& next) {
         const Limits lim = limits();
@@ -1037,6 +1038,24 @@ public:
         inv_scale_y_ = next.inv_scale_y;
         if constexpr (estimated && kPoint) {
             static_cast<void>(estimator.set_operating_point(operating_point())); // finite: a design's
+        }
+    }
+
+    /**
+     * @brief Ahead of take_regime(@p next) and of the filter's next model @p model: the filter's estimate
+     *        moved so that the next model predicts the same motion under the input applied, as the loop's
+     *        plant did not change with the design (FixedGainObserver::refit, whose @p inverse is the
+     *        next model's)
+     */
+    template<typename Model, typename Inverse>
+    constexpr void refit_filter(const Regime& next, const Model& model, const Inverse& inverse)
+        requires(ND > 0)
+    {
+        if constexpr (kPoint) {
+            const design::OperatingPoint<NX, NU, NY, T> at{detail::leading<NX>(next.point.x), next.point.u, next.point.y};
+            detail::Access::refit(estimator, model, filter_input(), inverse, at);
+        } else {
+            detail::Access::refit(estimator, model, filter_input(), inverse);
         }
     }
 
@@ -1283,6 +1302,15 @@ private:
         }
     }
 
+    /** @brief What the filter's next predict holds: the input applied, with the measured disturbance the last control took after it. */
+    [[nodiscard]] constexpr decltype(auto) filter_input() const {
+        if constexpr (kHeldMeasured) {
+            return detail::stacked(applied_.applied, measured_);
+        } else {
+            return (applied_.applied);
+        }
+    }
+
     /** @brief The input the next move is from: the input applied itself (no copy), or with integer inputs the integer nearest it on those. */
     [[nodiscard]] constexpr decltype(auto) held_input() const {
         if constexpr (kInteger) {
@@ -1320,7 +1348,7 @@ private:
      * formed by its caller from what the law took absolute (law_state, steady, reference_at), and
      * the held input comes less u_op here. No absolute state or target is formed on the way.
      *
-     * A DisturbancePreview @p d_ahead moves the plan by its moves from the value now, which @p dq holds.
+     * A MeasuredPreview @p d_ahead moves the plan by its moves from the value now, which @p dq holds.
      *
      * A planned move @p du_ref (planned_move; no entries: none) is free: the QP's first move is what u
      * moves beyond it, from the held input with it added, and the limit on Δu₀ comes less it.
@@ -1386,6 +1414,9 @@ private:
                 Bounds<NI1, T> b = bounds(xa, xa_dev, y_t, u_t); // the terminal set's target about the point
                 if constexpr (d_moves.rows() > 0 && Artifacts::NIX > 0) {
                     move_bounds(b, d_moves);
+                }
+                if constexpr (NT_max > 0 && NREF > 0 && damp::is_same_v<Ref, Preview>) {
+                    move_terminal_set(b, ColVec<NREF, T>(y_ref[NP - 1] - y_ref[0]));
                 }
                 if constexpr (NPM > 0 && NDU > 0) {
                     for (size_t j = 0; j < NU; ++j) {
@@ -1724,12 +1755,12 @@ private:
         }
     }
 
-    /** @brief The measured disturbance acting now: @p d held over the horizon itself, or a DisturbancePreview's first value. */
+    /** @brief The measured disturbance acting now: @p d held over the horizon itself, or a MeasuredPreview's first value. */
     template<typename D>
     [[nodiscard]] static constexpr const ColVec<NM, T>& disturbance_now(const D& d) {
         if constexpr (kDisturbanceAhead<D>) {
             static_assert(
-                !(kExplicit && sizeof(D) > 0), "An explicit MPC's regions are solved for a d held over the horizon: its law takes no DisturbancePreview. Run the online MPC for one."
+                !(kExplicit && sizeof(D) > 0), "An explicit MPC's regions are solved for a d held over the horizon: its law takes no MeasuredPreview. Run the online MPC for one."
             );
             static_assert(
                 kExplicit || detail::takes_disturbance_preview<S>,
@@ -1741,7 +1772,7 @@ private:
         }
     }
 
-    /** @brief The moves of the measured disturbance from its value now, at periods 1 … NP − 1 of a DisturbancePreview @p d; no entries for a d held over the horizon. */
+    /** @brief The moves of the measured disturbance from its value now, at periods 1 … NP − 1 of a MeasuredPreview @p d; no entries for a d held over the horizon. */
     template<typename D>
     [[nodiscard]] static constexpr auto disturbance_moves(const D& d) {
         if constexpr (kDisturbanceAhead<D> && detail::takes_disturbance_preview<S>) {
@@ -1892,7 +1923,7 @@ private:
      * the disturbance model does not, under d̂) is thus asked for where the target puts it, never at
      * y_ref, which would pull against the target's input.
      *
-     * The moves @p d_moves of a DisturbancePreview (disturbance_moves; none for a d held) add their own
+     * The moves @p d_moves of a MeasuredPreview (disturbance_moves; none for a d held) add their own
      * share, and move each move's input target to the target's input under the d there.
      */
     template<typename Ref, size_t NDA>
@@ -1957,8 +1988,8 @@ private:
 
     /**
      * @brief The previewed signal @p value, a function of the period, at the planned move @p move, for
-     *        Ru's anchor there: its value at that period, or with a HoldSteps its mean over the periods Ru
-     *        weighs that move's input (mpc_weighed_periods), which gives the gradient of the sum over them
+     *        Ru's anchor there: its mean over the periods Ru weighs that move's input (mpc_weighed_periods),
+     *        which gives the gradient of the sum over them, and so its value there for a hold of one period
      */
     template<typename Signal>
     [[nodiscard]] constexpr T value_at_move(const Signal& value, size_t move) const {
@@ -1970,6 +2001,16 @@ private:
                 sum += value(k);
             }
             return sum / static_cast<T>(count);
+        } else if constexpr (NC < NP) {
+            if (move + 1 < NC) {
+                return value(move); // held one period
+            }
+            constexpr T per_period = T{1} / static_cast<T>(NP - NC + 1); // the last move, to the horizon's end
+            T           sum{0};
+            for (size_t k = NC - 1; k < NP; ++k) {
+                sum += value(k);
+            }
+            return sum * per_period;
         } else {
             return value(move);
         }
@@ -2039,7 +2080,7 @@ private:
 
     /**
      * @brief The bounds @p b of the rows that read the state moved by its free response to @p d_moves, the
-     *        moves of a DisturbancePreview: e_{k+1} = A·e_k + B_d·δd_k from e_1 = 0, δd the move of d from
+     *        moves of a MeasuredPreview: e_{k+1} = A·e_k + B_d·δd_k from e_1 = 0, δd the move of d from
      *        its value now, simulated on the law's model
      *
      * The rows at sample k + 1 are those of the limited outputs and states there, and of the coupled limits
@@ -2084,6 +2125,32 @@ private:
                 }
                 b.upper(R::terminal + row) += sh;
             }
+        }
+    }
+
+    /**
+     * @brief The terminal set's rows moved to the steady state of the last reference of a Preview, @p move from
+     *        the first, about which the QP is posed: z_N and q = [y_t; u_t] both by the target's move
+     */
+    constexpr void move_terminal_set(Bounds<NI1, T>& b, const ColVec<NREF, T>& move) const
+        requires(NT_max > 0 && NREF > 0)
+    {
+        const ColVec<NXE + NU, T> target = target_.target_y_ref * move;
+        const ColVec<NXL, T>      dx = detail::leading<NXL>(target);
+        const ColVec<NY, T>       dy = art.C * dx;
+        for (size_t row = 0; row < art.n_terminal; ++row) {
+            T sh{0};
+            for (size_t i = 0; i < NXL; ++i) {
+                sh += art.G_terminal(row, i) * dx(i);
+            }
+            for (size_t j = 0; j < NU; ++j) {
+                const T du = target(NXE + j);
+                sh += ((art.G_terminal(row, NXL + j) * inv_scale_u_(j)) - art.G_terminal_target(row, NY + j)) * du;
+            }
+            for (size_t i = 0; i < NY; ++i) {
+                sh -= art.G_terminal_target(row, i) * dy(i);
+            }
+            b.upper(MpcRows<S>::terminal + row) += sh;
         }
     }
 

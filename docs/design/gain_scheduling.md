@@ -49,7 +49,7 @@ Linear interpolation keeps the gains continuous in `p`, so a `p` that moves cont
 - LQ with integral action: the integrators hold ξ = ∫e, so a new K_ξ would move the command by ΔK_ξ·ξ. After each blend, ξ moves through (∂u/∂ξ)⁺ of the new gain, the map back-calculation already uses, so that K_ξ·ξ is what it was: exactly with at least as many integrators as inputs, least-squares with fewer, then clamped into the integrators' box.
 - The state feedback and the target's feedforward move with the table, as they should: the plant at the new `p` needs another steady input.
 
-A filter moves no state on a switch: the estimate stays where it is, and only the next prediction and correction change. A Kalman observer's whitener W, which `nis()` and a gate read, is blended too: lower triangular with a positive diagonal at both ends, so between them, and the factor of some covariance between the points'. The envelope's W has a place for each point's, since it is the factor of the sum of their covariances.
+A filter moves no state on a blend: the estimate stays where it is, and only the next prediction and correction change. An MPC's, whose model a switch replaces at once, does (below). A Kalman observer's whitener W, which `nis()` and a gate read, is blended too: lower triangular with a positive diagonal at both ends, so between them, and the factor of some covariance between the points'. The envelope's W has a place for each point's, since it is the factor of the sum of their covariances.
 
 ### About moving operating points
 
@@ -86,7 +86,7 @@ The QPs of two designs have no useful blend. The mean of two Hessians is one, bu
 | --- | --- |
 | The QP: H and its factor, the gradient's maps, the rows with their softness, the scales, the iteration budget, the terminal rows | The input applied, the base of the next move, absolute |
 | The target's maps from y_ref and [d̂; d] | An input target set by hand, absolute |
-| The filter's model and gain | The estimate of the state, absolute, and d̂ |
+| The filter's model and gain, and with a disturbance model its estimate [x̂; d̂], moved onto the next model | Without one the estimate of the state, absolute |
 | The operating point | The limits in force, absolute, a `set_limits` included, and the box on d̂ |
 | | The solver's last active set, a hint for the next solve |
 
@@ -94,7 +94,22 @@ The limits are the law's, as in the other tables, so they must be the same at ev
 
 **The handover.** An MPC plans moves from the input applied, so there is no memory to convert as an integrator's ξ is. The first command after a switch is that input plus the new design's first move, and the QP holds the limits on `u` and on its rate as on any tick. There is no jump other than the one the new plan asks for. `SwitchedController`'s way, a `track(u, …)` on the law switched in, gives the same first move. It needs every law, and through a filter every filter, to run on each tick.
 
-**The filter.** There is one filter, and a switch retargets it as an LQG's table does. The filter of an offset-free MPC holds its estimate as a deviation from the last steady-state target, a steady state of the old model and in general not of the new one. The switch therefore gives the anchor the drift it has on the new model, (A₂ − A₁)·a + (B₂ − B₁)·u_a. Without it the next prediction would be wrong by that amount. The same term was missing from an anchored `FixedGainObserver`'s `set_gains(res)`, and is there now.
+**The filter.** There is one filter, and a switch retargets it.
+
+Its d̂ is what the model in force leaves out of the plant, so it fits that model alone. A plant of gain 1.9 at rest at y = 1 under u = 0.526 reads d̂ = 0.474 on a model of gain 1 and d̂ = −0.193 on one of gain 3. A d̂ kept across the switch took u to 0.389 in one tick, and y left 1 by 2.9 % until the filter had learned the other one (#718). The switch therefore moves [x̂; d̂] so that the next model predicts the same motion x̂⁺ − x̂ and the same reading ŷ as the last one, from the input applied:
+
+$$\begin{bmatrix} A_2 - I & B_{d,2} \\ C_2 & C_{d,2} \end{bmatrix} \begin{bmatrix} \Delta \hat x \\ \Delta \hat d \end{bmatrix} = \begin{bmatrix} (A_1 - A_2)\hat x + (B_{d,1} - B_{d,2})\hat d + (B_1 - B_2)u \\ (C_1 - C_2)\hat x + (C_{d,1} - C_{d,2})\hat d + (D_1 - D_2)u \end{bmatrix}$$
+
+- The matrix has full column rank on every design with a disturbance model: it is the rank condition of offset-free control, which the design checks. The table holds its pseudoinverse for each point, so a switch multiplies and solves nothing.
+- With a load at the input of a plant whose gain moves, x̂ stays and d̂ alone moves. With an `OutputDisturbance` both do. So they do with an `InputDelay`, whose delay states hold u + d, and on a motor whose friction moves and whose current is not read: the current at rest is another one on the next model. Moving d̂ alone leaves a bump of 6 % there, as keeping it did.
+- The steady state of the next model is not used, as it would put the acceleration of a loop in motion into d̂.
+- With fewer disturbances than readings there are more equations than unknowns, and the switch takes their least squares.
+- An estimate that no reading has corrected yet stays where it is. At start-up the first `set_schedule` often goes from point 0 to the plant's own point, and the model of point 0 has nothing to say about the plant there.
+- The plant is taken not to have changed at the switch. It has not where the variable crosses the middle between two points. Where the plant jumps by the whole gap with the variable, the old d̂ was the better one, and the filter learns it again: on the lag, from gain 1 to 3 at once under a load of 0.3, 0.20 of error at the peak against 0.16.
+
+An LQG's or an LQGI's table keeps its d̂. Its model is a blend that moves with the variable, as the plant does, so d̂ goes on holding the load alone. With the same correction on every blend, d̂ takes back what the schedule knows of the plant: on the lag, its gain swept from 1 to 3 in 40 ticks under a load of 0.3 at the input, the peak error is 0.032 against 0.022 with five grid points, and with an `OutputDisturbance` and two points 0.137 against 0.077.
+
+The filter of an offset-free MPC holds its estimate as a deviation from the last steady-state target, a steady state of the old model and in general not of the new one. A switch gives the anchor the drift it has on the new model, (A₂ − A₁)·a + (B₂ − B₁)·u_a. Without it the next prediction would be wrong by that amount. The same term was missing from an anchored `FixedGainObserver`'s `set_gains(res)`, and is there now.
 
 **Storage.** One law is in RAM, and a switch copies a regime into it from the table, which is constants of the type in flash. The alternative is a law per point, each in RAM, with the others tracking. For a table of 4 designs in float with 2 states, `NP = 10`, `NC = 4`, a limit on u, its rate, and the output (18 rows and a slack), on a Cortex-M4F with arm-none-eabi-g++ 14 at `-O2`:
 
@@ -104,7 +119,7 @@ The limits are the law's, as in the other tables, so they must be the same at ev
 | `Law<kTable, float>` | 1548 B | 1712 B | 6.0 KB, 6.7 KB with the filter |
 | Four laws, the others tracking | 6160 B | 6560 B | |
 
-A law in RAM also has its initial value in flash, on every row. The tick that switches copies 1484 bytes in this case, 371 words. It factors nothing and divides by nothing, unless a `set_limits` has moved a limit, and its stack is under 130 bytes per frame. The other ticks compare p with the boundaries. When the QP's matrices of an MPC's `Law` become constants (#487), a law can read the regime in place, and the RAM falls to what `set_limits` and the solver write.
+A law in RAM also has its initial value in flash, on every row. The tick that switches copies 1484 bytes in this case, 371 words. It factors nothing and divides by nothing, unless a `set_limits` has moved a limit, and its stack is under 130 bytes per frame. With a disturbance model the switch adds the products that move [x̂; d̂], and the table 36 bytes for each point. The other ticks compare p with the boundaries. When the QP's matrices of an MPC's `Law` become constants (#487), a law can read the regime in place, and the RAM falls to what `set_limits` and the solver write.
 
 **Every feature of `design::mpc`** goes in a table, since each regime is a whole design: a `Preview`, a planned trajectory, an `IntegerInputs`, a `HoldSteps`, and an `InvariantSet`. A set makes the plan feasible under its own design alone, and a switch may leave the state outside the next one. An explicit MPC is refused: its regions replace the QP, and its law holds them as one constant of the type.
 

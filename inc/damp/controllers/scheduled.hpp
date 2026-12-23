@@ -34,7 +34,9 @@
 #include "damp/estimation/kalman_filter.hpp"
 #include "damp/law.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
+#include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/matrix/solve.hpp"
 #include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/toolbox/bounds.hpp"
@@ -821,24 +823,56 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
 
 // ---- the MPC ------------------------------------------------------------------------------
 
-/** @brief What a switch puts in force on the live MPC: the QP with its solver prepared, the target's maps, and the point (MPCCore::Regime), and its filter's model and gain where it has one. */
-template<typename Qp, typename Filter>
+/** @brief No disturbance model: a switch leaves the filter's estimate where it is. */
+struct NoRefit {};
+
+/** @brief What a switch puts in force on the live MPC: the QP with its solver prepared, the target's maps, and the point (MPCCore::Regime), its filter's model and gain where it has one, and what moves the estimate onto that model. */
+template<typename Qp, typename Filter, typename Refit>
 struct MpcRegime {
     Qp                           qp{};     ///< The QP's side: MPCCore::Regime
     [[no_unique_address]] Filter filter{}; ///< The filter's model and gain (empty on the measured state)
+    [[no_unique_address]] Refit  refit{};  ///< The model's motion_inverse (empty without a disturbance model)
 };
+
+/**
+ * @brief The [x̂; d̂] per unit of motion and reading, [x̂⁺ − x̂; ŷ], on a filter's model @p m whose last
+ *        @p ND states are the disturbances: the pseudoinverse of [A − I, B_d; C, C_d], which
+ *        FixedGainObserver::refit multiplies on a switch
+ *
+ * The matrix has full column rank where the design succeeded, so its QR gives it. 0, which leaves the
+ * estimate where it is, where the scalar T loses that rank.
+ */
+template<size_t ND, size_t NX, size_t NU, size_t NY, typename T>
+[[nodiscard]] constexpr Matrix<NX, NX - ND + NY, T> motion_inverse(const StateSpace<NX, NU, NY, T>& m) {
+    constexpr size_t        NXE = NX - ND;
+    Matrix<NXE + NY, NX, T> motion{};
+    mat::block<NXE, NX>(motion, 0, 0) = Matrix<NXE, NX, T>(mat::block<NXE, NX>(m.A, 0, 0));
+    for (size_t i = 0; i < NXE; ++i) {
+        motion(i, i) -= T{1};
+    }
+    mat::block<NY, NX>(motion, NXE, 0) = m.C;
+    const auto qr = mat::qr_decompose(motion);
+    const auto inverse = mat::solve(qr.R.upper_triangle(), Matrix<NX, NXE + NY, T>(qr.Q.transpose()));
+    return inverse ? *inverse : Matrix<NX, NXE + NY, T>{};
+}
 
 /**
  * @brief An MPC's table: one design's QP at a time is in force, since a blend of two QPs is no
  *        design's. A switch replaces the QP, the target's maps, the point, and the filter's model
- *        and gain, each formed with the table; the input applied, the estimate, and the limits in
- *        force are absolute and stay.
+ *        and gain, each formed with the table; the input applied and the limits in force are
+ *        absolute and stay, and so does the estimate, but where the filter holds a d̂: then [x̂; d̂]
+ *        moves so that the next model predicts the motion the last one did (FixedGainObserver::refit).
+ *
+ * An LQ law's table does not move it: its filter's model is blended, and moves as the plant does with
+ * the variable, where this one jumps halfway between two grid points, at which the plant does not.
  */
 template<typename Qp, typename Observer, typename Target>
 struct schedule_family<design::MPCResult<Qp, Observer, Target>> {
     using Design = design::MPCResult<Qp, Observer, Target>; ///< The point's design
     using T = Qp::scalar;                                   ///< Its scalar
     static constexpr bool selects = true;                   ///< One design at a time is in force
+
+    static constexpr size_t kDisturbances = Design::shape.nd; ///< The disturbances its filter estimates (0: none, or no filter)
 
     using FilterSchedule = lq_filter_schedule<Observer>::type; ///< The filter's model and gain, or none
 
@@ -883,20 +917,29 @@ struct schedule_family<design::MPCResult<Qp, Observer, Target>> {
     template<typename Live>
     [[nodiscard]] static constexpr auto regime_of(const Design& d) {
         const auto qp = Access::regime(Live(design_for<Live, T>(d)));
-        if constexpr (Design::kEstimated) {
-            return MpcRegime<damp::remove_cvref_t<decltype(qp)>, typename FilterSchedule::template gains_t<T>>{qp, FilterSchedule::template gains_of<T>(d.observer)};
+        using QpRegime = damp::remove_cvref_t<decltype(qp)>;
+        if constexpr (kDisturbances > 0) {
+            const auto filter = FilterSchedule::template gains_of<T>(d.observer);
+            const auto refit = motion_inverse<kDisturbances>(filter.model);
+            return MpcRegime<QpRegime, damp::remove_cvref_t<decltype(filter)>, damp::remove_cvref_t<decltype(refit)>>{qp, filter, refit};
+        } else if constexpr (Design::kEstimated) {
+            return MpcRegime<QpRegime, typename FilterSchedule::template gains_t<T>, NoRefit>{qp, FilterSchedule::template gains_of<T>(d.observer), {}};
         } else {
-            return MpcRegime<damp::remove_cvref_t<decltype(qp)>, NoFilterSchedule>{qp, {}};
+            return MpcRegime<QpRegime, NoFilterSchedule, NoRefit>{qp, {}, {}};
         }
     }
 
-    /** @brief Put @p next in force on @p live, all or none: the filter's model and gain, its estimate kept, then the QP, the target's maps, and the point. */
+    /** @brief Put @p next in force on @p live, all or none: the estimate moved onto the next model where it holds a d̂, the filter's model and gain, then the QP, the target's maps, and the point. */
     template<typename Live, typename Regime>
     [[nodiscard]] static constexpr bool install(Live& live, const Regime& next) {
         if constexpr (Design::kEstimated) {
-            if (!FilterSchedule::install(live.estimator, next.filter)) {
+            if (!FilterSchedule::admits(live.estimator, next.filter)) {
                 return false; // it admits every point's: the envelope's structure, or dense
             }
+            if constexpr (kDisturbances > 0) {
+                Access::refit_filter(live, next.qp, next.filter.model, next.refit); // before the model and the point it is read on go
+            }
+            static_cast<void>(FilterSchedule::install(live.estimator, next.filter)); // admitted above: it takes
         }
         Access::take_regime(live, next.qp);
         return true;
@@ -1098,7 +1141,8 @@ concept schedule_switches = selected_design<Design> || sizeof...(Opts) == 0;
  * and a filter keeping its estimate absolute. The designs scheduled are `design::pid`,
  * `design::state_feedback` (an LQR, an LQI, an LQG, or an LQGI), `design::observer`, `design::kalman`,
  * and `design::mpc`. A filter's table blends its model A, B, C, D and its gain, and its estimate stays
- * where it is on a change of schedule.
+ * where it is on a change of schedule, but for an MPC's with a disturbance model, which moves onto the
+ * model switched to.
  *
  * The QPs of two MPC designs have no blend that is a design, so the law of a table of `design::mpc`
  * runs one of them at a time, that of the grid point nearest the variable. `set_schedule(p)` switches
@@ -1210,8 +1254,8 @@ struct NoActivePoint {};
  * u's units, which a change of gains leaves as it is. An LQ law's integrators hold ξ = ∫e, so after
  * each blend ξ moves through the new gain's (∂u/∂ξ)⁺ to keep K_ξ·ξ, their share of the command, as
  * it was. The state feedback and the target's feedforward move with the table, as the plant does.
- * A filter's model and gain move with it too, and its estimate stays where it is: only the next
- * prediction and correction change. A Kalman design's observer blends the whitener its `nis()` reads.
+ * A filter's model and gain move with it too, and its estimate stays where it is, d̂ included, as the
+ * model moves with the plant: only the next prediction and correction change. A Kalman design's observer blends the whitener its `nis()` reads.
  *
  * @par A table of MPC designs
  * The law runs the design of the grid point nearest p, and `set_schedule(p)` switches it where p
@@ -1221,8 +1265,21 @@ struct NoActivePoint {};
  * remembers is in the plant's own units and stays:
  * - the input applied, from which the next move starts, so the command moves by what the new
  *   design's plan asks, inside the limits on `u` and its rate;
- * - the estimate of the state and of the disturbance, d̂, and an input target set;
+ * - the filter's estimate of the state, and an input target set;
  * - the limits in force, a `set_limits` included, and the solver's warm start.
+ *
+ * The estimate of a disturbance, d̂, moves on a switch. It holds what the model leaves out of the
+ * plant, and the next model leaves out something else, so the law takes the d̂ with which that model
+ * predicts the same motion and the same reading as the last one did, from the input applied. A loop at
+ * rest stays at rest, and one in motion keeps the motion the filter saw. The state's estimate moves
+ * with it where d̂ alone cannot do that: with an `OutputDisturbance`, with an input's delay states, which
+ * hold u + d̂, and where a state that is not measured rests elsewhere on the next model. The law takes
+ * the plant not to have changed at the switch, as it has not where the variable crosses the middle
+ * between two points. A plant that does jump with the variable, such as a gear shift, is learned by d̂
+ * again. With fewer disturbances than readings, no estimate may match both the motion and every
+ * reading, and the law takes the closest. A d̂ past its `DisturbanceLimits` is clamped at the next update.
+ * Before the first reading, and after a reset, a switch leaves the estimate as it was given. Where you start
+ * the filter with a d̂ of your own, `estimator.reset(x0, d0)`, call `set_schedule(p)` first.
  *
  * The tick that switches costs the copy, and its QP starts from the last active set, whose rows mean
  * the same in every design. `active_point()` is the point whose design runs. A point or a filter's gain set by hand lasts until the next switch. With
