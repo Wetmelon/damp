@@ -30,7 +30,6 @@ using damp::test::runtime_nan;
 
 namespace {
 
-constexpr double                 kTwoPi = 6.283185307179586;
 constexpr double                 kFade = 0.05;
 constexpr design::Handover       kHandover{.fade_time = kFade};
 constexpr design::ActuatorLimits kLimits{.lower = {-10.0}, .upper = {10.0}};

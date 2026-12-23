@@ -69,11 +69,8 @@ constexpr StateSpace kLag1{.A = {{-1.0}}, .B = {{1.0}}, .C = {{1.0}}};
 /// 1/(s + 1)³: ultimate frequency √3, ultimate gain 8.
 constexpr StateSpace kLag3{.A = {{-1.0, 1.0, 0.0}, {0.0, -1.0, 1.0}, {0.0, 0.0, -1.0}}, .B = {{0.0}, {0.0}, {1.0}}, .C = {{1.0, 0.0, 0.0}}};
 
-
-/// R–L current loop, 1/(L s + R) with R = 0.1 Ω and L = 1 mH: 1000/(s + 100), its FOPDT K = 10, τ = 10 ms.
-constexpr StateSpace kCoil{.A = {{-100.0}}, .B = {{1000.0}}, .C = {{1.0}}};
-
-/// The loop (Kp + Kᵢ/s)·P(jω)·e^{−jωθ} of a PI on kCoil, continuous, the delay exact (std:: as the oracle).
+/// The loop (Kp + Kᵢ/s)·P(jω)·e^{−jωθ} of a PI, continuous, the delay exact (std:: as the oracle), on an R–L
+/// current loop P = 1/(L s + R), R = 0.1 Ω and L = 1 mH: 1000/(s + 100), its FOPDT K = 10, τ = 10 ms.
 std::complex<double> coil_loop(double Kp, double Ki, double w, double theta) {
     const std::complex<double> s{0.0, w};
     return (Kp + (Ki / s)) * (1000.0 / (s + 100.0)) * std::exp(-s * theta);
