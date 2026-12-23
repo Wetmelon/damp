@@ -29,6 +29,10 @@
 
 namespace damp::design::detail {
 
+/** @brief A bare number. */
+template<typename V>
+concept FieldNumber = damp::is_arithmetic_v<V>;
+
 /** @brief A list of one entry, which `{x}` and a bare `x` both give. */
 template<typename T>
 struct OneEntry {
@@ -47,6 +51,45 @@ struct OneEntry {
 template<size_t N, typename T>
 using ListField = damp::conditional_t<N == 1, OneEntry<T>, T[N]>;
 
+/** @brief @p T, for each index of a list. */
+template<size_t /*I*/, typename T>
+using entry_t = T;
+
+/**
+ * @brief The end of a limit on several entries, which braces fill whole or not at all: an array would take a list
+ *        shorter than it, where the size is spelled, and set the rest to 0, a limit that nobody wrote
+ */
+template<typename T, typename Indices>
+struct EndList;
+template<typename T, size_t... I>
+struct EndList<T, damp::index_sequence<I...>> {
+    T entries[sizeof...(I)]{}; ///< The entries
+
+    constexpr EndList(entry_t<I, T>... v) : entries{v...} {} // NOLINT(google-explicit-constructor): the field's braces
+
+    /** @brief Refuses a list with too few entries, and a bare number. */
+    template<FieldNumber... V>
+        requires(sizeof...(V) > 0 && sizeof...(V) < sizeof...(I))
+    constexpr EndList(V... /*v*/) { // NOLINT(google-explicit-constructor): the braces' conversion
+        static_assert(sizeof...(V) == sizeof...(I), "A limit's end has one entry for each input, state, or parameter that it bounds: .lower = {...} with as many as the option's size.");
+    }
+
+    /** @brief The entry @p i, as an array's. */
+    [[nodiscard]] constexpr const T& operator[](size_t i) const { return entries[i]; }
+    /** @brief The entry @p i, writable. */
+    [[nodiscard]] constexpr T& operator[](size_t i) { return entries[i]; }
+};
+
+/** @brief A limit's end, .lower or .upper: a ListField whose list is whole. */
+template<size_t N, typename T>
+using EndField = damp::conditional_t<N == 1, OneEntry<T>, EndList<T, damp::make_index_sequence<N>>>;
+
+/** @brief An end left out, @p mark on every entry (end_left_out). */
+template<size_t N, typename T>
+[[nodiscard]] constexpr EndField<N, T> no_end(T mark) {
+    return [mark]<size_t... I>(damp::index_sequence<I...>) { return EndField<N, T>{(static_cast<void>(I), mark)...}; }(damp::make_index_sequence<N>{});
+}
+
 /**
  * @brief A field left out ahead of one given, written `{}`: `OperatingPoint{.x = {}, .u = {…}}`; and
  *        the fields after the last one given
@@ -58,10 +101,6 @@ struct NotGiven {
         return ColVec<0, T>{};
     }
 };
-
-/** @brief A bare number. */
-template<typename V>
-concept FieldNumber = damp::is_arithmetic_v<V>;
 
 /** @brief What a guide takes for a field that is no braced list: a number, a column in hand, or NotGiven. */
 template<typename V>

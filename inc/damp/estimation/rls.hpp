@@ -101,9 +101,9 @@ template<size_t NP = 1, typename T = double>
 struct ParameterLimits {
     static constexpr size_t parameters = NP;   ///< Number of bounded parameters
     using option_kind = kind::ParameterLimits; ///< Design option kind
-    // An end left out keeps its default first entry, which detail::end_left_out reads as unbounded.
-    detail::ListField<NP, T> lower = {damp::numeric_limits<T>::max()};  ///< Lower bound per parameter [units of θ]; unbounded if omitted
-    detail::ListField<NP, T> upper = {-damp::numeric_limits<T>::max()}; ///< Upper bound per parameter [units of θ]; unbounded if omitted
+    // detail::end_left_out reads an end left out as unbounded.
+    detail::EndField<NP, T> lower = detail::no_end<NP, T>(damp::numeric_limits<T>::max());  ///< Lower bound per parameter [units of θ]; unbounded if omitted
+    detail::EndField<NP, T> upper = detail::no_end<NP, T>(-damp::numeric_limits<T>::max()); ///< Upper bound per parameter [units of θ]; unbounded if omitted
 };
 
 // From the ends, each a braced list, a number for one entry, or `{}` for zeros (detail/field.hpp): the

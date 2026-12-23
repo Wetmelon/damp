@@ -80,9 +80,9 @@ template<size_t NU = 1, typename T = double>
 struct ActuatorLimits {
     static constexpr size_t inputs = NU;      ///< Number of bounded inputs
     using option_kind = kind::ActuatorLimits; ///< Design option kind
-    // An end left out keeps its default first entry, which detail::end_left_out reads as unbounded.
-    detail::ListField<NU, T> lower = {damp::numeric_limits<T>::max()};  ///< Lowest command per input [units of u]; left out, unbounded
-    detail::ListField<NU, T> upper = {-damp::numeric_limits<T>::max()}; ///< Highest command per input [units of u]; left out, unbounded
+    // detail::end_left_out reads an end left out as unbounded.
+    detail::EndField<NU, T> lower = detail::no_end<NU, T>(damp::numeric_limits<T>::max());  ///< Lowest command per input [units of u]; left out, unbounded
+    detail::EndField<NU, T> upper = detail::no_end<NU, T>(-damp::numeric_limits<T>::max()); ///< Highest command per input [units of u]; left out, unbounded
 };
 
 // From the ends, each a braced list, a number for one entry, or `{}` for zeros (detail/field.hpp): the
@@ -155,10 +155,9 @@ struct ActuatorRateLimits {
     static constexpr size_t inputs = NU;          ///< Number of rate-limited inputs
     using option_kind = kind::ActuatorRateLimits; ///< Design option kind
     // A tick's move is the rate times the period, detail::move_bound; a SISO law's clamp is
-    // detail::SisoCommand. An end left out keeps its default first entry, which
-    // detail::end_left_out reads as unbounded.
-    detail::ListField<NU, T> lower = {damp::numeric_limits<T>::max()};  ///< Lowest rate per input [units of u/s]; left out, unbounded
-    detail::ListField<NU, T> upper = {-damp::numeric_limits<T>::max()}; ///< Highest rate per input [units of u/s]; left out, unbounded
+    // detail::SisoCommand. detail::end_left_out reads an end left out as unbounded.
+    detail::EndField<NU, T> lower = detail::no_end<NU, T>(damp::numeric_limits<T>::max());  ///< Lowest rate per input [units of u/s]; left out, unbounded
+    detail::EndField<NU, T> upper = detail::no_end<NU, T>(-damp::numeric_limits<T>::max()); ///< Highest rate per input [units of u/s]; left out, unbounded
 };
 
 // From the ends, each a braced list, a number for one entry, or `{}` for zeros (detail/field.hpp): the
@@ -202,9 +201,9 @@ template<size_t ND = 1, typename T = double>
 struct DisturbanceLimits {
     static constexpr size_t disturbances = ND;   ///< Number of bounded disturbance states
     using option_kind = kind::DisturbanceLimits; ///< Design option kind
-    // An end left out keeps its default first entry, which detail::end_left_out reads as unbounded.
-    detail::ListField<ND, T> lower = {damp::numeric_limits<T>::max()};  ///< Lowest estimate per disturbance state [units of d]; left out, unbounded
-    detail::ListField<ND, T> upper = {-damp::numeric_limits<T>::max()}; ///< Highest estimate per disturbance state [units of d]; left out, unbounded
+    // detail::end_left_out reads an end left out as unbounded.
+    detail::EndField<ND, T> lower = detail::no_end<ND, T>(damp::numeric_limits<T>::max());  ///< Lowest estimate per disturbance state [units of d]; left out, unbounded
+    detail::EndField<ND, T> upper = detail::no_end<ND, T>(-damp::numeric_limits<T>::max()); ///< Highest estimate per disturbance state [units of d]; left out, unbounded
 };
 
 // From the ends, each a braced list, a number for one entry, or `{}` for zeros (detail/field.hpp): the
@@ -293,11 +292,7 @@ namespace detail {
 /**
  * @brief Whether a limit option's end was left out: its first entry still holds its default, the
  *        other end's unbounded value (+max() on a lower end, −max() on an upper one), which no
- *        end of its own takes.
- *
- * The ends are ListFields, C arrays past one entry, so that braces give their count, and a C array
- * left out cannot start at ∓max() for every count: its first entry carries the mark and the rest
- * are zeros. A NaN entry is not the mark, so the design still refuses it.
+ *        end of its own takes (no_end). A NaN entry is not the mark, so the design still refuses it.
  */
 template<typename U>
 [[nodiscard]] constexpr bool end_left_out(U first, U mark) {
@@ -317,7 +312,7 @@ template<typename T, size_t N, typename U>
 
 /**
  * @brief The box of the ends @p lower and @p upper of an actuator limit on N entries, each a
- *        ListField, in the scalar `T`: an end left out is unbounded, and Bounds::as keeps an
+ *        EndField, in the scalar `T`: an end left out is unbounded, and Bounds::as keeps an
  *        unbounded end one
  */
 template<size_t N, typename T, typename Field>

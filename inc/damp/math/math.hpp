@@ -115,6 +115,8 @@ template<typename T>
  */
 template<typename T>
 constexpr T hypot(T x, T y) {
+    // Do not take √(x² + y²) where it is in range and this form otherwise, as norm2 does: g++ 16.2 at -O3 -ffast-math
+    // -march=x86-64-v3 then gives a wrong complex SVD, unless with -fno-tree-slp-vectorize (#692).
     const T ax = damp::abs(x);
     const T ay = damp::abs(y);
     const auto [lo, hi] = damp::minmax(ax, ay);

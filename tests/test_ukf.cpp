@@ -386,7 +386,9 @@ struct CovarianceFormUkf {
         return X;
     }
 
-    void predict(const ColVec<1, T>& u_new) {
+    // Out of line, so that fast-math works on the x and the P that were stored: inlined into a run, GCC 16 carries them
+    // twice and corrects one from the other, which the library's filters fence (detail::correct_estimate).
+    [[gnu::noinline]] void predict(const ColVec<1, T>& u_new) {
         const auto X = points(Matrix<N, N, T>(P + half_q));
         if (failed || !X) {
             failed = true;
@@ -409,7 +411,7 @@ struct CovarianceFormUkf {
     }
 
     template<typename H, size_t NY>
-    bool update(const H& h, const ColVec<NY, T>& y, const Matrix<NY, NY, T>& R) {
+    [[gnu::noinline]] bool update(const H& h, const ColVec<NY, T>& y, const Matrix<NY, NY, T>& R) {
         const auto X = points(P);
         if (failed || !X) {
             failed = true;
