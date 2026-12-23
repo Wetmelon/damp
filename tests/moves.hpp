@@ -66,7 +66,8 @@ template<typename T>
     );
 }
 
-/// The spline through points at times, the first of them its start's: design::trajectory's, but for two points, which it joins by a polynomial.
+/// The spline through points at times, the first of them its start's. design::trajectory makes the same one, but for two points, which
+/// it joins by a polynomial, and for a start at another time than 0, which it does not take.
 template<size_t Order, size_t N, typename T>
 [[nodiscard]] constexpr design::SplineResult<N, Order, T>
 spline(const damp::array<T, N>& times, const damp::array<T, N>& points, const MoveEnd<T>& start = {}, const MoveEnd<T>& end = {}) {
@@ -77,7 +78,7 @@ template<size_t N, typename T>
     damp::array<T, N - 2> between{};
     damp::array<T, N - 1> arrivals{};
     for (size_t i = 0; i + 1 < N; ++i) {
-        arrivals[i] = times[i + 1] - times[0];
+        arrivals[i] = times[i + 1];
         if (i + 2 < N) {
             between[i] = points[i + 1];
         }
@@ -87,20 +88,22 @@ template<size_t N, typename T>
 template<size_t N, typename T>
 [[nodiscard]] constexpr design::SplineResult<N, 3, T>
 cubic_spline(const damp::array<T, N>& times, const damp::array<T, N>& points, const MoveEnd<T>& start = {}, const MoveEnd<T>& end = {}) {
-    if constexpr (N == 2) {
-        return test::spline<3>(times, points, start, end);
-    } else {
-        return through(times, points, design::StartBoundary{points[0], start.velocity}, design::EndBoundary{points[N - 1], end.velocity});
+    if constexpr (N > 2) {
+        if (times[0] == T{0}) {
+            return through(times, points, design::StartBoundary{points[0], start.velocity}, design::EndBoundary{points[N - 1], end.velocity});
+        }
     }
+    return test::spline<3>(times, points, start, end);
 }
 template<size_t N, typename T>
 [[nodiscard]] constexpr design::SplineResult<N, 5, T>
 quintic_spline(const damp::array<T, N>& times, const damp::array<T, N>& points, const MoveEnd<T>& start = {}, const MoveEnd<T>& end = {}) {
-    if constexpr (N == 2) {
-        return test::spline<5>(times, points, start, end);
-    } else {
-        return through(times, points, design::StartBoundary{points[0], start.velocity, start.acceleration}, design::EndBoundary{points[N - 1], end.velocity, end.acceleration});
+    if constexpr (N > 2) {
+        if (times[0] == T{0}) {
+            return through(times, points, design::StartBoundary{points[0], start.velocity, start.acceleration}, design::EndBoundary{points[N - 1], end.velocity, end.acceleration});
+        }
     }
+    return test::spline<5>(times, points, start, end);
 }
 
 } // namespace damp::test
