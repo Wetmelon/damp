@@ -2330,12 +2330,12 @@ template<
  *        the QP's and the target's channels after the estimated ones: [d̂; d], so d̂ estimates
  *        what d does not account for. A tick takes d over the horizon on NMP inputs (a
  *        DisturbancePreview: every one; 0: none). d̂ runs within @p disturbance_limits (a DisturbanceLimits;
- *        Unset for none).
+ *        Absent for none).
  */
 template<
     Domain D, size_t NP, size_t NC, size_t NT_max, size_t NMP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Filter, typename Spec,
     typename Held, size_t NYC, size_t NXC, size_t NDU, size_t NUI, size_t NH, size_t NCL, size_t NCLP, size_t NM,
-    typename Point = NoPoint, typename Delay = NoDelay, typename DisturbanceBox = Unset, typename Start = Unset>
+    typename Point = NoPoint, typename Delay = NoDelay, typename DisturbanceBox = Absent, typename Start = Absent>
 [[nodiscard]] constexpr auto mpc_estimated_design(
     const StateSpace<NX, NU, NY, T, NW, NV>&           sys,
     T                                                  Ts,
@@ -2448,7 +2448,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
     constexpr bool kKalman = option_count<kind::KalmanNoise, Opts...> > 0; // a Kalman filter reads a disturbance model's walk
     constexpr bool kModelFits = check_delays<D, Opts...>() && check_filtered<kEstimated ? LawFilter::held : LawFilter::none, Opts...>()
                              && check_disturbance<NX, NU, NY, T, NW, NV, kKalman ? Walk::read : Walk::unread, Opts...>();
-    using FilterOption = option_t<kind::ObserverGain, option_t<kind::ObserverPoles, Unset, Opts...>, Opts...>;
+    using FilterOption = option_t<kind::ObserverGain, option_t<kind::ObserverPoles, Absent, Opts...>, Opts...>;
     constexpr bool   kFilterCount = filter_spec_sized<FilterOption, NX, NU, NY, NW, Opts...>; // ObserverPoles' count, an ObserverGain's size
     constexpr size_t NT_max = terminal_rows<Opts...>;
     const auto       constraints = constraint_set<NU, T>(opts...);
@@ -2457,10 +2457,10 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
     const auto       integers = integer_inputs_of(opts...);
     const auto       holds = hold_steps_of<NC>(opts...);
     const auto       coupling = coupling_of<NP, NC, NU, NY, T>(opts...);
-    const auto       held = option<kind::TrackedOutputs>(detail::Absent{}, opts...); // none: a regulator
+    const auto       held = option<kind::TrackedOutputs>(Absent{}, opts...); // none: a regulator
     const auto       measured = measured_of<NX, T>(opts...);
     constexpr size_t NMP = (option_count<kind::DisturbancePreview, Opts...> > 0) ? damp::remove_cvref_t<decltype(measured)>::inputs : 0; // d over the horizon
-    const auto       disturbance_limits = option<kind::DisturbanceLimits>(Unset{}, opts...);                                             // the filter's d̂, sized by its disturbance model
+    const auto       disturbance_limits = option<kind::DisturbanceLimits>(Absent{}, opts...);                                            // the filter's d̂, sized by its disturbance model
     if constexpr (!kModelFits || !kFilterCount) {
         if constexpr (kModelFits) {
             static_cast<void>(check_filter_spec_size<FilterOption, NX, NU, NY, NW, Opts...>());
@@ -2470,7 +2470,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
     } else if constexpr (kEstimated) {
         return mpc_estimated_design<D, NP, NC, NT_max, NMP>(
             noise_model(sys), Ts, weights, constraints, terminal, budget, integers, holds, coupling, filter_spec_of<NX, NU, NY, T, NW, NV>(opts...),
-            option<kind::Disturbance>(detail::Absent{}, opts...), held, measured, point, delays_of(opts...), disturbance_limits, option<kind::InitialEstimate>(Unset{}, opts...)
+            option<kind::Disturbance>(Absent{}, opts...), held, measured, point, delays_of(opts...), disturbance_limits, option<kind::InitialEstimate>(Absent{}, opts...)
         );
     } else {
         static_assert(
