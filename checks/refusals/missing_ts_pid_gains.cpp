@@ -1,7 +1,7 @@
 // expect-error: The sample time is missing
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// A PID's own gains without their Ts, an option after them (design/pid_design.hpp, pid_needs_ts).
+// A PID's own gains without their Ts, an option after them (design/detail/pid_tuning.hpp, pid_needs_ts).
 #include "plants.hpp"
 
 constexpr design::ActuatorLimits kLimits{.lower = {-1.0}, .upper = {1.0}};

@@ -1,7 +1,7 @@
 // expect-error: IntegralAction::outputs lists one output per integrator
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
-// An IntegralAction whose outputs and integrators differ in count (controllers/state_feedback.hpp).
+// An IntegralAction whose outputs and integrators differ in count (controllers/detail/state_feedback_design.hpp).
 #include "plants.hpp"
 
 #ifdef FIXED

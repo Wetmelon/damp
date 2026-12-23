@@ -2,7 +2,7 @@
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
 // A Require on a lead from its spec alone, which has no plant to check its loop on
-// (controllers/lead_lag.hpp, asks_no_margins).
+// (controllers/detail/lead_lag_design.hpp, asks_no_margins).
 #include "plants.hpp"
 
 constexpr auto kLead = design::lead(design::LeadSpec{.phase_boost = 45.0, .crossover = 20.0}, kTs

@@ -129,7 +129,7 @@ BLOCKS: dict[str, list[str]] = {
     "Realizations and zeros": ["systems/realization.hpp", "systems/zeros.hpp"],
     "Dynamics, measurements, and friction": ["systems/model_concepts.hpp", "systems/dynamics.hpp", "systems/friction.hpp"],
     "Concepts: laws and estimators": ["concepts.hpp"],
-    "Riccati and Lyapunov equations": ["design/riccati.hpp", "design/lyapunov.hpp"],
+    "Riccati and Lyapunov equations": ["design/riccati.hpp", "design/riccati_types.hpp", "design/lyapunov.hpp"],
     "Stability tests": ["design/stability.hpp"],
     "Frequency response and margins": ["analysis/frequency.hpp", "analysis/disk_margin.hpp", "analysis/sensitivity.hpp", "analysis/norms.hpp", "analysis/poles.hpp"],
     "Time response and metrics": ["analysis/time_response.hpp", "analysis/run_metrics.hpp", "analysis/linspace.hpp"],
@@ -2865,7 +2865,7 @@ def block_page(title: str, c: Corpus, cat: str) -> tuple[str, list[tuple[str, st
     """A page of small blocks: each type of its headers with its fields and functions, then the enums and the free functions."""
     heads = "".join(f'<span>Header <a href="{GITHUB}/blob/main/inc/{h}"><b>&lt;{h}&gt;</b></a></span>' for h in dict.fromkeys(public_header(f"damp/{h}") for h in BLOCKS[title]))
     symbols = block_symbols(title, c)
-    body = [f'<h1 class="title">{esc(title)}</h1>', f'<p class="lede">{md_inline(" ".join(file_brief(h) for h in BLOCKS[title]))}</p>',
+    body = [f'<h1 class="title">{esc(title)}</h1>', f'<p class="lede">{md_inline(block_brief(title))}</p>',
             f'<div class="meta">{heads}<span>Category <b>{esc(cat)}</b></span></div>']
     files = [r for h in BLOCKS[title] if (r := c.file_docs.get(file_doc_name(h))) is not None]
     toc: list[tuple[str, str]] = []
@@ -2938,6 +2938,11 @@ def file_brief(header: str) -> str:
     comment line, the next tag, or the comment's end, on its own line or on the brief's last."""
     m = re.search(r"@file[^\n]*\n\s*\*\s*@brief\s+(.*?)\s*(?:\*/|\n\s*\*\s*(?:\n|/|@))",(INC / "damp" / header).read_text(encoding="utf-8").replace("\r\n", "\n"), re.S)
     return stopped(re.sub(r"\s*\n\s*\*\s*", " ", m.group(1)).strip()) if m else ""
+
+
+def block_brief(title: str) -> str:
+    """What a BLOCKS entry's headers do, a brief each; a types header beside its public one (riccati_types.hpp) adds its types alone."""
+    return " ".join(file_brief(h) for h in BLOCKS[title] if not (h.endswith("_types.hpp") and h.replace("_types.hpp", ".hpp") in BLOCKS[title]))
 
 
 def split_first_sentence(text: str) -> tuple[str, str]:
@@ -3216,7 +3221,7 @@ def topic_page(t: Topic, designs: dict[str, Design], c: Corpus) -> tuple[str, li
     def listed(id_: str, title: str, head: str, rs: list[list[str]]) -> None:
         section(id_, title, table([head, "What it does"], rs, "cat") if rs else "", toc, body)
 
-    blocks_ = [[f'<a href="{page_file("block", n)}">{esc(n)}</a>', md_inline(" ".join(file_brief(h) for h in BLOCKS[n]))] for n in in_topic("block", cat)]
+    blocks_ = [[f'<a href="{page_file("block", n)}">{esc(n)}</a>', md_inline(block_brief(n))] for n in in_topic("block", cat)]
     if not (example := topic_example(cat)):
         warn(f"{cat}: no example of its own (tests/test_topic_{slug(cat).replace('-', '_')}.cpp)")
     section("example", "Example", example, toc, body)
@@ -3307,7 +3312,7 @@ def search_data(tree: list[Topic], designs: dict[str, Design], c: Corpus, option
             add(page_file(kind, r.findtext("name") or ""), r.findtext("name") or "", SECTION_TITLES[kind][:-1], brief(r, c))
     functions(more=True)
     for title in BLOCKS:
-        add(page_file("block", title), title, next(c for c, ns in CATEGORIES["block"] if title in ns), " ".join(file_brief(h) for h in BLOCKS[title]))
+        add(page_file("block", title), title, next(c for c, ns in CATEGORIES["block"] if title in ns), block_brief(title))
     def once(page: str, name: str) -> bool:  # an overloaded name once per page, at its first row
         if (page, name) in seen:
             return False
