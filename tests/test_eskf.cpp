@@ -63,7 +63,7 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
     TEST_CASE("predict G=I path matches F (P + Qc dt/2) F^T + Qc dt/2") {
         auto                              P0 = Mat6d::identity() * 0.2;
         auto                              Qc = Mat6d::identity() * 1e-3;
-        ErrorStateKalmanFilter<6, double> eskf{{.Qc = Qc, .P0 = P0}};
+        ErrorStateKalmanFilter<6, double> eskf{{.Q = Qc, .P0 = P0}};
         Mat6d                             F = Mat6d::identity();
         F(0, 0) = 0.99;
         F(0, 3) = -0.01;
@@ -93,9 +93,9 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         Qc(0, 1) = 0.0;
         const Mat6d                       P0 = Mat6d::identity() * 0.2;
         const Mat6d                       sym = (Qc + Qc.t()) * 0.5;
-        ErrorStateKalmanFilter<6, double> by_identity{{.Qc = Qc, .P0 = P0}};
-        ErrorStateKalmanFilter<6, double> by_minus{{.Qc = Qc, .P0 = P0}};
-        ErrorStateKalmanFilter<6, double> by_pattern{{.Qc = Qc, .P0 = P0}};
+        ErrorStateKalmanFilter<6, double> by_identity{{.Q = Qc, .P0 = P0}};
+        ErrorStateKalmanFilter<6, double> by_minus{{.Q = Qc, .P0 = P0}};
+        ErrorStateKalmanFilter<6, double> by_pattern{{.Q = Qc, .P0 = P0}};
         REQUIRE(by_identity.valid());
         CHECK(by_identity.process_noise_density() == sym);
         const double dt = 0.01;
@@ -112,7 +112,7 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         }
         // A symmetric Q_c is kept as it is, to the bit.
         const Matrix<3, 3> Qs{{2.0, 0.3, -0.1}, {0.3, 1.0, 0.2}, {-0.1, 0.2, 3.0}};
-        CHECK(ErrorStateKalmanFilter<3, double>{{.Qc = Qs, .P0 = Matrix<3, 3>::identity()}}.process_noise_density() == Qs);
+        CHECK(ErrorStateKalmanFilter<3, double>{{.Q = Qs, .P0 = Matrix<3, 3>::identity()}}.process_noise_density() == Qs);
     }
 
     TEST_CASE_TEMPLATE("the dense update and the update on H's pattern give the same gain and covariance", T, float, double) {
@@ -130,8 +130,8 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         const Matrix<3, 6, T>        H = Hp.dense();
         const Matrix<3, 3, T>        R = Matrix<3, 3, T>::identity() * T(0.09);
         const ColVec<3, T>           nu{T(0.05), T(-0.02), T(0.01)};
-        ErrorStateKalmanFilter<6, T> dense{{.Qc = Matrix<6, 6, T>::identity(), .P0 = P0}};
-        ErrorStateKalmanFilter<6, T> sparse{{.Qc = Matrix<6, 6, T>::identity(), .P0 = P0}};
+        ErrorStateKalmanFilter<6, T> dense{{.Q = Matrix<6, 6, T>::identity(), .P0 = P0}};
+        ErrorStateKalmanFilter<6, T> sparse{{.Q = Matrix<6, 6, T>::identity(), .P0 = P0}};
         dense.update_innovation(nu, H, R);
         REQUIRE(dense.last_status() == UpdateStatus::ok);
         sparse.update_innovation(nu, Hp, R);
@@ -151,7 +151,7 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         auto P0 = Mat6d::identity() * 0.1; // Initial covariance
         auto Q = Mat6d::identity() * 1e-6; // Process noise (gyro drift)
 
-        ErrorStateKalmanFilter<6, double> eskf{{.Qc = Q, .P0 = P0}};
+        ErrorStateKalmanFilter<6, double> eskf{{.Q = Q, .P0 = P0}};
 
         CHECK(eskf.covariance()(0, 0) == doctest::Approx(0.1));
         CHECK(eskf.process_noise_density()(0, 0) == doctest::Approx(1e-6));
@@ -161,7 +161,7 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         auto P0 = Mat6d::identity() * 0.1;
         auto Q = Mat6d::identity() * 1e-6;
 
-        ErrorStateKalmanFilter<6, double> eskf{{.Qc = Q, .P0 = P0}};
+        ErrorStateKalmanFilter<6, double> eskf{{.Q = Q, .P0 = P0}};
 
         // Reset covariance (e.g., after significant disturbance)
         auto P_reset = Mat6d::identity() * 0.2;
@@ -179,7 +179,7 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         // hook.
         auto                              P0 = Mat6d::identity() * 0.1;
         auto                              Q = Mat6d::identity() * 1e-6;
-        ErrorStateKalmanFilter<6, double> eskf{{.Qc = Q, .P0 = P0}};
+        ErrorStateKalmanFilter<6, double> eskf{{.Q = Q, .P0 = P0}};
 
         // Hand-set a correction with an over-large attitude-error component.
         ColVec<6> dx{};
@@ -204,7 +204,7 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         auto P0 = Mat6d::identity() * 0.1;
         auto Q = Mat6d::identity() * 1e-6;
 
-        ErrorStateKalmanFilter<6, double> eskf{{.Qc = Q, .P0 = P0}};
+        ErrorStateKalmanFilter<6, double> eskf{{.Q = Q, .P0 = P0}};
 
         double dt = 0.01; // 10 ms
 
@@ -244,7 +244,7 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         auto Q = Mat6d::identity() * 1e-6;
         auto R = Mat6d::identity() * 0.01;
 
-        ErrorStateKalmanFilter<6, double> eskf{{.Qc = Q, .P0 = P0}};
+        ErrorStateKalmanFilter<6, double> eskf{{.Q = Q, .P0 = P0}};
 
         // Measurements: accelerometer and magnetometer
         constexpr double g = 9.81;
@@ -284,7 +284,7 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         auto Q = Mat6d::identity() * 1e-6;
         auto R = Mat6d::identity() * 0.01;
 
-        ErrorStateKalmanFilter<6, double> eskf{{.Qc = Q, .P0 = P0}};
+        ErrorStateKalmanFilter<6, double> eskf{{.Q = Q, .P0 = P0}};
 
         // Simulated scenario: nominal attitude is tilted, sensors say upright
         // This simulates a gyro drift that caused attitude error
@@ -331,7 +331,7 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         auto Q = Mat6d::identity() * 1e-7;
         auto R = Mat6d::identity() * 0.001;
 
-        ErrorStateKalmanFilter<6, double> eskf{{.Qc = Q, .P0 = P0}};
+        ErrorStateKalmanFilter<6, double> eskf{{.Q = Q, .P0 = P0}};
 
         double dt = 0.01;
 
@@ -390,7 +390,7 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
     TEST_CASE("ESKF predict carries an uninjected error mean through F") {
         // δx after an update but before injection is the error mean; predict must
         // propagate it with F, or the next update stacks on a stale correction.
-        ErrorStateKalmanFilter<2, double> eskf{{.Qc = Matrix<2, 2>::identity() * 1e-3, .P0 = Matrix<2, 2>::identity()}};
+        ErrorStateKalmanFilter<2, double> eskf{{.Q = Matrix<2, 2>::identity() * 1e-3, .P0 = Matrix<2, 2>::identity()}};
 
         const Matrix H{{0.0, 1.0}};
         eskf.update_innovation(ColVec{0.5}, H, Matrix<1, 1>{0.1});
@@ -413,7 +413,7 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         const Matrix<3, 3, T>        F{{T{1}, static_cast<T>(0.1), T{0}}, {T{0}, T{1}, static_cast<T>(0.1)}, {T{0}, T{0}, static_cast<T>(0.98)}};
         const Matrix<3, 3, T>        G{{T{1}, T{0}, T{0}}, {static_cast<T>(0.5), T{1}, T{0}}, {T{0}, T{0}, T{2}}};
         const Matrix<3, 3, T>        Qc{{static_cast<T>(0.3), static_cast<T>(0.01), T{0}}, {static_cast<T>(0.01), static_cast<T>(0.2), T{0}}, {T{0}, T{0}, static_cast<T>(0.1)}};
-        ErrorStateKalmanFilter<3, T> by_fn{{.Qc = Qc, .P0 = Matrix<3, 3, T>::identity()}};
+        ErrorStateKalmanFilter<3, T> by_fn{{.Q = Qc, .P0 = Matrix<3, 3, T>::identity()}};
         by_fn.update_innovation(ColVec{T{0.5}}, Matrix<1, 3, T>{{T{1}, T{0}, T{0}}}, Matrix<1, 1, T>{static_cast<T>(0.1)});
         REQUIRE(by_fn.last_status() == UpdateStatus::ok);
         ErrorStateKalmanFilter<3, T> by_f = by_fn;
@@ -445,7 +445,7 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
 
     TEST_CASE("ESKF reset_error_state keeps P exactly symmetric") {
         const Matrix                      P{{2.3, 0.37, -0.19}, {0.37, 1.7, 0.29}, {-0.19, 0.29, 0.93}};
-        ErrorStateKalmanFilter<3, double> eskf{{.Qc = Matrix<3, 3>::identity(), .P0 = P}};
+        ErrorStateKalmanFilter<3, double> eskf{{.Q = Matrix<3, 3>::identity(), .P0 = P}};
         const Vec3<double>                dth{0.031, -0.017, 0.043};
         Matrix<3, 3>                      G = detail::attitude_reset_jacobian(dth);
         G(0, 2) += 0.013; // generic (non-attitude) reset coupling
@@ -474,7 +474,7 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         const Matrix<6, 6, T>                                P0 = Matrix<6, 6, T>::identity();
         PatternMatrix<detail::kAttitudeTransitionPattern, T> F{}; // the identity: no coupling
         for (const T dt : {static_cast<T>(0.005), static_cast<T>(0.01), static_cast<T>(0.02)}) {
-            ErrorStateKalmanFilter<6, T> eskf{{.Qc = Qc, .P0 = P0}};
+            ErrorStateKalmanFilter<6, T> eskf{{.Q = Qc, .P0 = P0}};
             eskf.predict(F, dt);
             for (size_t i = 0; i < 6; ++i) {
                 CHECK(eskf.covariance()(i, i) == doctest::Approx(static_cast<double>(T{1} + (Qc(i, i) * dt))).epsilon(static_cast<double>(8 * eps<T>())));
@@ -482,8 +482,8 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         }
 
         // Ten ticks that jitter by ±20 % add what ten even ticks add over the same time.
-        ErrorStateKalmanFilter<6, T> even{{.Qc = Qc, .P0 = P0}};
-        ErrorStateKalmanFilter<6, T> jittered{{.Qc = Qc, .P0 = P0}};
+        ErrorStateKalmanFilter<6, T> even{{.Q = Qc, .P0 = P0}};
+        ErrorStateKalmanFilter<6, T> jittered{{.Q = Qc, .P0 = P0}};
         for (int k = 0; k < 10; ++k) {
             even.predict(F, static_cast<T>(0.01));
             jittered.predict(F, static_cast<T>((k % 2 == 0) ? 0.008 : 0.012));
@@ -493,7 +493,7 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         }
 
         // A dt that is not finite or is negative changes nothing, and is refused.
-        ErrorStateKalmanFilter<6, T> held{{.Qc = Qc, .P0 = P0}};
+        ErrorStateKalmanFilter<6, T> held{{.Q = Qc, .P0 = P0}};
         for (const T bad : {T{-1}, runtime_nan<T>(), runtime_inf<T>()}) {
             held.predict(F, bad);
             held.predict([](T) { return ErrorStateJacobian<T, 6>{.F = Matrix<6, 6, T>::identity() * T{2}, .G = Matrix<6, 6, T>::identity()}; }, bad);
@@ -525,7 +525,7 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
     }
 
     TEST_CASE_TEMPLATE("an innovation that is not finite is refused, δx and P bit for bit", T, float, double) {
-        ErrorStateKalmanFilter<2, T>  eskf{{.Qc = Matrix<2, 2, T>::identity(), .P0 = Matrix<2, 2, T>::identity()}};
+        ErrorStateKalmanFilter<2, T>  eskf{{.Q = Matrix<2, 2, T>::identity(), .P0 = Matrix<2, 2, T>::identity()}};
         const Matrix<1, 2, T>         H{{T{1}, T{0}}};
         PatternMatrix<kOneReading, T> Hp{};
         mat::at<0, 0>(Hp) = T{1};
@@ -562,9 +562,9 @@ TEST_CASE("design::eskf_marg matches expected covariances") {
     constexpr double sg2 = gyro_density * gyro_density / 2.0; // a one-sided amplitude density: half its square
     constexpr double sbg2 = gyro_bias_walk * gyro_bias_walk;
     for (size_t i = 0; i < 3; ++i) {
-        CHECK(result.Qc(i, i) == doctest::Approx(sg2).epsilon(1e-12));
-        CHECK(result.Qc(i + 3, i + 3) == doctest::Approx(sbg2).epsilon(1e-12));
-        CHECK(result.Qc(i, i + 3) == 0.0);
+        CHECK(result.Q(i, i) == doctest::Approx(sg2).epsilon(1e-12));
+        CHECK(result.Q(i + 3, i + 3) == doctest::Approx(sbg2).epsilon(1e-12));
+        CHECK(result.Q(i, i + 3) == 0.0);
     }
 
     // The readings' variances, with no Ts scaling.
@@ -596,8 +596,8 @@ TEST_CASE("design::eskf_imu matches expected covariances (NY=3)") {
     static_assert(result.success);
 
     constexpr double expected_accel_var = accel_std * accel_std;
-    CHECK(result.Qc(0, 0) == doctest::Approx(gyro_density * gyro_density / 2.0).epsilon(1e-12));
-    CHECK(result.Qc(3, 3) == doctest::Approx(gyro_bias_walk * gyro_bias_walk).epsilon(1e-12));
+    CHECK(result.Q(0, 0) == doctest::Approx(gyro_density * gyro_density / 2.0).epsilon(1e-12));
+    CHECK(result.Q(3, 3) == doctest::Approx(gyro_bias_walk * gyro_bias_walk).epsilon(1e-12));
     CHECK(doctest::Approx(result.R(0, 0)).epsilon(1e-10) == expected_accel_var);
     CHECK(doctest::Approx(result.R(2, 2)).epsilon(1e-10) == expected_accel_var);
     CHECK(result.R.rows() == 3);
@@ -606,7 +606,7 @@ TEST_CASE("design::eskf_imu matches expected covariances (NY=3)") {
 
     // A float design from a float noise struct.
     constexpr auto in_float = design::eskf_imu(design::AttitudeNoise<float>{.gyro_density = 0.01F, .accel_std = 1.0F});
-    static_assert(damp::is_same_v<damp::remove_cvref_t<decltype(in_float.Qc(0, 0))>, float> && in_float.success);
+    static_assert(damp::is_same_v<damp::remove_cvref_t<decltype(in_float.Q(0, 0))>, float> && in_float.success);
 }
 
 TEST_CASE("design::eskf_imu / eskf_marg refuse a reading with no noise, and a noise that is not finite") {
@@ -629,14 +629,14 @@ TEST_CASE("ESKFResult::as<U>() conversion") {
     static_assert(eskf_f.success);
     static_assert(eskf_f.status == design::DesignStatus::ok);
     CHECK(eskf_f.success);
-    CHECK(eskf_f.Qc(0, 0) > 0.0f);
+    CHECK(eskf_f.Q(0, 0) > 0.0f);
     CHECK(eskf_f.R(0, 0) > 0.0f);
 }
 
 TEST_CASE("ErrorStateKalmanFilter: valid(), last_status(), and an invalid filter changes nothing") {
     using F = ErrorStateKalmanFilter<2, double>;
     const Matrix<2, 2> H2 = Matrix<2, 2>::identity();
-    F                  eskf{ErrorStateKalmanFilterSpec<2, double>{.Qc = Matrix<2, 2>::identity() * 1e-3, .P0 = Matrix<2, 2>::identity()}};
+    F                  eskf{ErrorStateKalmanFilterSpec<2, double>{.Q = Matrix<2, 2>::identity() * 1e-3, .P0 = Matrix<2, 2>::identity()}};
     REQUIRE(eskf.valid());
     eskf.update_innovation(ColVec{0.5, 0.0}, H2, Matrix<2, 2>::identity());
     CHECK(eskf.last_status() == UpdateStatus::ok);
@@ -654,9 +654,9 @@ TEST_CASE("ErrorStateKalmanFilter: valid(), last_status(), and an invalid filter
     CHECK_FALSE(default_built.valid());
 
     for (const double bad : {runtime_nan(), -1.0}) {
-        const F bad_noise{ErrorStateKalmanFilterSpec<2, double>{.Qc = Matrix<2, 2>::identity() * bad, .P0 = Matrix<2, 2>::identity()}};
+        const F bad_noise{ErrorStateKalmanFilterSpec<2, double>{.Q = Matrix<2, 2>::identity() * bad, .P0 = Matrix<2, 2>::identity()}};
         CHECK_FALSE(bad_noise.valid());
-        F bad_prior{ErrorStateKalmanFilterSpec<2, double>{.Qc = Matrix<2, 2>::identity(), .P0 = Matrix<2, 2>::identity() * bad}};
+        F bad_prior{ErrorStateKalmanFilterSpec<2, double>{.Q = Matrix<2, 2>::identity(), .P0 = Matrix<2, 2>::identity() * bad}};
         CHECK_FALSE(bad_prior.valid());
         CHECK(bad_prior.reset(ColVec<2>{}, Matrix<2, 2>::identity()));
         CHECK(bad_prior.valid());

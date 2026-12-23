@@ -354,7 +354,7 @@ TEST_SUITE("Loop margins") {
         const auto                   lqr = design::state_feedback(plant, kTs, cost, req);
         const auto                   lqi = design::state_feedback(plant, kTs, cost, design::IntegralAction{.Q = T{1}}, req);
         const auto                   lqg = design::state_feedback(plant, kTs, cost, design::KalmanNoise{.Q = Matrix<2, 2, T>::identity(), .R = Matrix<1, 1, T>{{static_cast<T>(0.01)}}}, req);
-        const auto                   adrc = design::adrc(TransferFunction<1, 3, T>{.num = {T{20}}, .den = {static_cast<T>(0.05), T{1}, T{0}}}, static_cast<T>(1e-3), design::ADRCGains{.bandwidth = T{10}, .observer_bandwidth = T{50}}, req);
+        const auto                   adrc = design::adrc(TransferFunction<1, 3, T>{.num = {T{20}}, .den = {static_cast<T>(0.05), T{1}, T{0}}}, static_cast<T>(1e-3), design::ADRCSpec{.bandwidth = T{10}, .observer_bandwidth = T{50}}, req);
         const auto                   mpc = design::mpc<10, 3>(plant, kTs, design::MPCCost{.Qy = Matrix<1, 1, T>{{T{2}}}, .Rdu = Matrix<1, 1, T>{{static_cast<T>(1.6)}}, .Ru = Matrix<1, 1, T>{{static_cast<T>(0.1)}}}, req);
         REQUIRE(lqr.success);
         REQUIRE(lqi.success);

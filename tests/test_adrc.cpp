@@ -376,32 +376,32 @@ TEST_SUITE("ADRC on a plant") {
     TEST_CASE_TEMPLATE("design::adrc on a TransferFunction or a StateSpace: the order and b0 are the plant's", T, float, double) {
         const T    Ts = static_cast<T>(1e-3);
         const auto motor = TransferFunction{.num = {T{20}}, .den = {static_cast<T>(0.05), T{1}, T{0}}}; // 20/(s(0.05s + 1)): n = 2, b0 = 400
-        const auto res = design::adrc(motor, Ts, design::ADRCGains<T>{.bandwidth = T{10}, .observer_bandwidth = T{50}});
-        static_assert(std::is_same_v<decltype(res), const decltype(design::adrc<2>(design::ADRCGains<T>{}, Ts))>);
+        const auto res = design::adrc(motor, Ts, design::ADRCSpec<T>{.bandwidth = T{10}, .observer_bandwidth = T{50}});
+        static_assert(std::is_same_v<decltype(res), const decltype(design::adrc<2>(design::ADRCSpec<T>{}, Ts))>);
         REQUIRE(res.success);
-        const auto same = design::adrc<2>(design::ADRCGains<T>{.bandwidth = T{10}, .observer_bandwidth = T{50}, .b0 = T{400}}, Ts);
+        const auto same = design::adrc<2>(design::ADRCSpec<T>{.bandwidth = T{10}, .observer_bandwidth = T{50}, .b0 = T{400}}, Ts);
         CHECK(res.K(0, 1) == doctest::Approx(same.K(0, 1)).epsilon(1e-5));
         CHECK(res.observer.M(2, 0) == doctest::Approx(same.observer.M(2, 0)).epsilon(1e-5));
         //! The result records what it was designed from: the bandwidths given, and the plant's b0 for the one left at 0.
-        CHECK(res.adrc_gains.bandwidth == T{10});
-        CHECK(res.adrc_gains.observer_bandwidth == T{50});
-        CHECK(static_cast<double>(res.adrc_gains.b0) == doctest::Approx(400.0).epsilon(1e-5));
-        CHECK(same.adrc_gains.b0 == T{400});
-        CHECK(damp::as<float>(res).adrc_gains.bandwidth == 10.0F);
+        CHECK(res.adrc_spec.bandwidth == T{10});
+        CHECK(res.adrc_spec.observer_bandwidth == T{50});
+        CHECK(static_cast<double>(res.adrc_spec.b0) == doctest::Approx(400.0).epsilon(1e-5));
+        CHECK(same.adrc_spec.b0 == T{400});
+        CHECK(damp::as<float>(res).adrc_spec.bandwidth == 10.0F);
 
         //! A first-order StateSpace, 2/(s + 1): n = 1, b0 = CB = 2.
         const auto lag = StateSpace{.A = Matrix<1, 1, T>{{T{-1}}}, .B = Matrix<1, 1, T>{{T{2}}}, .C = Matrix<1, 1, T>{{T{1}}}, .D = Matrix<1, 1, T>{{T{0}}}};
-        const auto first = design::adrc(lag, Ts, design::ADRCGains<T>{.bandwidth = T{20}, .observer_bandwidth = T{100}});
+        const auto first = design::adrc(lag, Ts, design::ADRCSpec<T>{.bandwidth = T{20}, .observer_bandwidth = T{100}});
         REQUIRE(first.success);
-        CHECK(first.K(0, 0) == design::adrc<1>(design::ADRCGains<T>{.bandwidth = T{20}, .observer_bandwidth = T{100}, .b0 = T{2}}, Ts).K(0, 0));
+        CHECK(first.K(0, 0) == design::adrc<1>(design::ADRCSpec<T>{.bandwidth = T{20}, .observer_bandwidth = T{100}, .b0 = T{2}}, Ts).K(0, 0));
         //! A b0 given is the law's, a deliberate mismatch included.
-        CHECK(design::adrc(lag, Ts, design::ADRCGains<T>{.bandwidth = T{20}, .observer_bandwidth = T{100}, .b0 = T{3}}).K(0, 0) == design::adrc<1>(design::ADRCGains<T>{.bandwidth = T{20}, .observer_bandwidth = T{100}, .b0 = T{3}}, Ts).K(0, 0));
+        CHECK(design::adrc(lag, Ts, design::ADRCSpec<T>{.bandwidth = T{20}, .observer_bandwidth = T{100}, .b0 = T{3}}).K(0, 0) == design::adrc<1>(design::ADRCSpec<T>{.bandwidth = T{20}, .observer_bandwidth = T{100}, .b0 = T{3}}, Ts).K(0, 0));
     }
 
     TEST_CASE("design::adrc on a plant runs the plant: a step settles, and a loop it does not hold is refused") {
         constexpr double kTs = 1e-3;
         const auto       motor = StateSpace{.A = Matrix{{0.0, 1.0}, {0.0, -20.0}}, .B = Matrix{{0.0}, {400.0}}, .C = Matrix{{1.0, 0.0}}, .D = Matrix{{0.0}}}; // 20/(s(0.05s + 1))
-        const auto       res = design::adrc(motor, kTs, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0});
+        const auto       res = design::adrc(motor, kTs, design::ADRCSpec{.bandwidth = 10.0, .observer_bandwidth = 50.0});
         REQUIRE(res.success);
         ADRC       law{res};
         const auto sampled = *discretize(motor, kTs);
@@ -414,13 +414,13 @@ TEST_SUITE("ADRC on a plant") {
         }
         CHECK(y == doctest::Approx(1.0).epsilon(1e-3));
         //! A b0 of the wrong sign turns the loop's feedback positive.
-        CHECK(design::adrc(motor, kTs, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = -400.0}).status == design::DesignStatus::not_stabilizable);
+        CHECK(design::adrc(motor, kTs, design::ADRCSpec{.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = -400.0}).status == design::DesignStatus::not_stabilizable);
     }
 
     TEST_CASE("design::adrc on a plant with an InputDelay: designed on the delayed chain, certified on the delayed plant (#546)") {
         constexpr double kTs = 1e-3;
         const auto       motor = TransferFunction{.num = {20.0}, .den = {0.05, 1.0, 0.0}};
-        const auto       res = design::adrc(motor, kTs, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0}, design::InputDelay<3>{0.0025});
+        const auto       res = design::adrc(motor, kTs, design::ADRCSpec{.bandwidth = 10.0, .observer_bandwidth = 50.0}, design::InputDelay<3>{0.0025});
         REQUIRE(res.success);
         static_assert(std::remove_cvref_t<decltype(res)>::kInputDelays == 3);
         //! The law holds the plant whose input arrives 2.5 ms late: the plant behind the delay in the loop.
@@ -440,16 +440,16 @@ TEST_SUITE("ADRC on a plant") {
         constexpr double kTs = 1e-3;
         //! Two states whose CB is not 0: its relative degree is 1, not its order 2.
         const auto fast = StateSpace{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0}, {1.0}}, .C = Matrix{{1.0, 1.0}}, .D = Matrix{{0.0}}};
-        CHECK(design::adrc(fast, kTs, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::adrc(fast, kTs, design::ADRCSpec{.bandwidth = 10.0, .observer_bandwidth = 50.0}).status == design::DesignStatus::invalid_parameter);
         const auto through = StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}, .D = Matrix{{0.5}}};
-        CHECK(design::adrc(through, kTs, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::adrc(through, kTs, design::ADRCSpec{.bandwidth = 10.0, .observer_bandwidth = 50.0}).status == design::DesignStatus::invalid_parameter);
         const auto sampled = *discretize(StateSpace{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}, .D = Matrix{{0.0}}}, kTs);
-        CHECK(design::adrc(sampled, kTs, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0}).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, 1.0}}, runtime_nan(), design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0}).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, runtime_nan()}}, kTs, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0}).status == design::DesignStatus::non_finite_model);
-        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, 1.0}}, kTs, design::ADRCGains{.bandwidth = -1.0, .observer_bandwidth = 50.0}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::adrc(sampled, kTs, design::ADRCSpec{.bandwidth = 10.0, .observer_bandwidth = 50.0}).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, 1.0}}, runtime_nan(), design::ADRCSpec{.bandwidth = 10.0, .observer_bandwidth = 50.0}).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, runtime_nan()}}, kTs, design::ADRCSpec{.bandwidth = 10.0, .observer_bandwidth = 50.0}).status == design::DesignStatus::non_finite_model);
+        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, 1.0}}, kTs, design::ADRCSpec{.bandwidth = -1.0, .observer_bandwidth = 50.0}).status == design::DesignStatus::invalid_parameter);
         //! A b0 that is not finite is refused rather than taken from the plant.
-        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, 1.0}}, kTs, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = runtime_nan()}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::adrc(TransferFunction{.num = {1.0}, .den = {1.0, 1.0}}, kTs, design::ADRCSpec{.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = runtime_nan()}).status == design::DesignStatus::invalid_parameter);
     }
 }
 
@@ -457,7 +457,7 @@ namespace {
 
 inline constexpr auto kAxis = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 1e-3, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
 inline constexpr auto kMotor = TransferFunction{.num = {20.0}, .den = {0.05, 1.0, 0.0}};
-inline constexpr auto kOnMotor = design::adrc(kMotor, 1e-3, design::ADRCGains{.bandwidth = 10.0, .observer_bandwidth = 50.0}, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
+inline constexpr auto kOnMotor = design::adrc(kMotor, 1e-3, design::ADRCSpec{.bandwidth = 10.0, .observer_bandwidth = 50.0}, design::ActuatorLimits{.lower = {-12.0}, .upper = {12.0}});
 
 /** @brief @p law on the double integrator ÿ = 2u − 0.3 for @p steps ticks of 1 ms, its references a square wave: the commands it returns. */
 template<typename T, typename L>

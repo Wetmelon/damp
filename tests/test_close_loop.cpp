@@ -149,10 +149,10 @@ TEST_SUITE("close_loop") {
             check_siso(lag, res, PRController{res});
         }
         SUBCASE("ADRC, first and second order") {
-            const auto first = design::adrc<1>(design::ADRCGains<T>{.bandwidth = T{100}, .observer_bandwidth = T{400}, .b0 = T{400}}, Ts);
+            const auto first = design::adrc<1>(design::ADRCSpec<T>{.bandwidth = T{100}, .observer_bandwidth = T{400}, .b0 = T{400}}, Ts);
             check_siso(lag, first, ADRC{first});
             const auto inertia = damp::as<T>(StateSpace{.A = Matrix{{0.0, 1.0}, {0.0, -5.0}}, .B = Matrix{{0.0}, {300.0}}, .C = Matrix{{1.0, 0.0}}});
-            const auto second = design::adrc<2>(design::ADRCGains<T>{.bandwidth = T{40}, .observer_bandwidth = T{200}, .b0 = T{300}}, Ts);
+            const auto second = design::adrc<2>(design::ADRCSpec<T>{.bandwidth = T{40}, .observer_bandwidth = T{200}, .b0 = T{300}}, Ts);
             check_siso(inertia, second, ADRC{second});
         }
         SUBCASE("Smith predictor, its delay 2.4 periods") {

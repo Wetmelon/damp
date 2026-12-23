@@ -187,7 +187,7 @@ struct AttitudeNoise {
  * @brief Error-state Kalman filter design: the process-noise density, the readings' covariance, the
  *        initial covariance, and whether and why it failed.
  *
- * It runs on @ref ESKFOrientationFilter, @ref InsNavigator, or @ref ErrorStateKalmanFilter. Qc is a density
+ * It runs on @ref ESKFOrientationFilter, @ref InsNavigator, or @ref ErrorStateKalmanFilter. Q is a density
  * on the rate of the error state, not a covariance per step: each predict integrates it over its own dt,
  * so the result holds no sample time. Use `.as<float>()` for embedded deployment. A runtime built from a
  * failed design does not compile when constant-evaluated, and the error names `status`. At run time it is
@@ -198,7 +198,7 @@ struct AttitudeNoise {
  */
 template<size_t NDX, size_t NY, typename T = double>
 struct [[nodiscard]] ESKFResult {
-    Matrix<NDX, NDX, T> Qc{};                                    ///< Process-noise density on the rate of the error state, which predict integrates over each dt
+    Matrix<NDX, NDX, T> Q{};                                     ///< Process-noise density on the rate of the error state, which predict integrates over each dt
     Matrix<NY, NY, T>   R{};                                     ///< Covariance of one sample's readings
     Matrix<NDX, NDX, T> P0{};                                    ///< Initial covariance of the error state
     bool                success{false};                          ///< True when status == DesignStatus::ok
@@ -261,7 +261,7 @@ constexpr ESKFResult<6, NY, T> eskf_attitude_design(const AttitudeNoise<T>& nois
     const T accel_var = noise.accel_std * noise.accel_std;
     const T att0 = noise.initial_attitude_std * noise.initial_attitude_std;
     const T b0 = noise.initial_gyro_bias_std * noise.initial_gyro_bias_std;
-    result.Qc = attitude_bias_density(noise.gyro_density, noise.gyro_bias_walk);
+    result.Q = attitude_bias_density(noise.gyro_density, noise.gyro_bias_walk);
     result.P0 = Matrix<6, 6, T>::zeros();
     result.R = Matrix<NY, NY, T>::zeros();
     for (size_t i = 0; i < 3; ++i) {
@@ -404,16 +404,16 @@ concept ESKFPredictFn = requires(Fn&& fn, T dt) {
 /**
  * @brief Gives an ErrorStateKalmanFilter its process-noise density and its initial covariance.
  *
- * Use it without a design: `ErrorStateKalmanFilter<15, float> eskf{{.Qc = Qc, .P0 = P0}}`. Qc is a density
+ * Use it without a design: `ErrorStateKalmanFilter<15, float> eskf{{.Q = Q, .P0 = P0}}`. Q is a density
  * on the rate of the error state (through G), and each predict integrates it over its own dt. A covariance
- * Q per step of a fixed Ts is the density Q/Ts to first order. The filter runs on the symmetric part of
- * Qc.
+ * per step of a fixed Ts is the density of that over Ts to first order. The filter runs on the symmetric
+ * part of Q.
  *
  * @tparam NDX Error-state size
  */
 template<size_t NDX, typename T = float>
 struct ErrorStateKalmanFilterSpec {
-    Matrix<NDX, NDX, T> Qc{Matrix<NDX, NDX, T>::identity()}; ///< Process-noise density on the rate of the error state (through G), positive semidefinite (default: the identity)
+    Matrix<NDX, NDX, T> Q{Matrix<NDX, NDX, T>::identity()};  ///< Process-noise density on the rate of the error state (through G), as KalmanNoise's on a continuous plant, positive semidefinite (default: the identity)
     Matrix<NDX, NDX, T> P0{Matrix<NDX, NDX, T>::identity()}; ///< Initial covariance of the error state, positive semidefinite (default: the identity)
 };
 
@@ -432,7 +432,7 @@ struct ErrorStateKalmanFilterSpec {
  * - Add the error to the nominal state, and call `reset_error_state`.
  *
  * @code
- * ErrorStateKalmanFilter<6, float> eskf{{.Qc = Qc, .P0 = P0}}; // or eskf{res}, from an ESKFResult
+ * ErrorStateKalmanFilter<6, float> eskf{{.Q = Q, .P0 = P0}}; // or eskf{res}, from an ESKFResult
  * // each sample:
  * const Matrix<6, 6, float> F = error_transition(x_nom, imu, dt);
  * x_nom = integrate(x_nom, imu, dt);
@@ -448,7 +448,7 @@ struct ErrorStateKalmanFilterSpec {
  * For an attitude from an IMU, ESKFOrientationFilter does all of this, and for a position and a velocity
  * too, InsNavigator. Use this class for another error state.
  *
- * The process noise Qc is a density on the rate of the error state, and each predict integrates it over
+ * The process noise Q is a density on the rate of the error state, and each predict integrates it over
  * its own dt. The noise added therefore follows the time that passed, through a dt that jitters or a missed
  * sample.
  *
@@ -465,7 +465,7 @@ struct ErrorStateKalmanFilterSpec {
  * not yet injected, ν is what you passed less H·δx.
  *
  * @par Validity
- * `valid()` is false for a filter built from a failed design, or with a Qc or a P₀ that is not positive
+ * `valid()` is false for a filter built from a failed design, or with a Q or a P₀ that is not positive
  * semidefinite and finite. None of these compiles when constant-evaluated. At run time the filter then
  * changes nothing, and refuses every update. The covariance is checked where it is set, not after each
  * tick.
@@ -522,11 +522,11 @@ public:
      * A density or a covariance that is not positive semidefinite and finite does not compile when
      * constant-evaluated. At run time `valid()` is false and the filter changes nothing.
      *
-     * @param spec The density Qc and the covariance P0, the fields you set named.
+     * @param spec The density Q and the covariance P0, the fields you set named.
      */
     constexpr explicit ErrorStateKalmanFilter(const ErrorStateKalmanFilterSpec<NDX, T>& spec)
         : P_(spec.P0),
-          Qc_(symmetric_part(spec.Qc)),
+          Qc_(symmetric_part(spec.Q)),
           q_is_diagonal_(is_diagonal(Qc_)),
           noise_valid_(detail::runnable_covariance(Qc_)),
           covariance_valid_(detail::runnable_covariance(spec.P0)) {}
@@ -555,7 +555,7 @@ public:
     template<typename U, size_t NY>
     constexpr ErrorStateKalmanFilter(const design::ESKFResult<NDX, NY, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : P_(damp::as<T>(result.P0)),
-          Qc_(symmetric_part(damp::as<T>(result.Qc))),
+          Qc_(symmetric_part(damp::as<T>(result.Q))),
           q_is_diagonal_(is_diagonal(Qc_)),
           noise_valid_(detail::design_runs(result.success, result.status) && detail::runnable_covariance(Qc_)),
           covariance_valid_(detail::runnable_covariance(P_)) {}

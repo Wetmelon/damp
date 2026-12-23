@@ -44,7 +44,8 @@ namespace design {
  *        input gain b₀, and boundary-layer thickness φ.
  *
  * Passed to `design::smc`, stored in `SMCResult::gains`, and retuned at run time with
- * `SMCController::gains()` and `set_gains()`. SMC has no gain formula: you choose `lambda` and `k`,
+ * `SMCController::gains()` and `set_gains()`: the design takes the gains the runtime holds, so there is
+ * no `SMCSpec`. SMC has no gain formula: you choose `lambda` and `k`,
  * and `design::smc` says how. Give each number by name:
  * `design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0, .phi = 0.05}, Ts)`.
  *

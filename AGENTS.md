@@ -144,7 +144,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | The operating point | `design::OperatingPoint{.x, .u, .y}`, in the design call and in `set_operating_point(op)` | |
 | An unmeasured disturbance | `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | |
 | A measured disturbance | `MeasuredDisturbance`, its inputs `NM` in every family | |
-| Noise | `KalmanNoise{.Q, .R}`, on the linear and the nonlinear filters | |
+| Noise | `KalmanNoise{.Q, .R}`, on the linear and the nonlinear filters, and `.Q` on the error-state filter's spec and results | `Qc` |
 | Where an estimator starts | `InitialEstimate`, `InitialCovariance` | |
 | A filter on the reading, in the loop | `MeasurementFilter{filter design}` | |
 | The fade after `track` | `Handover` | |
@@ -152,6 +152,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | Weights from tolerances | `BrysonWeights`, on `mpc` too (#702) | `MPCBrysonWeights` |
 | Weights on the setpoint | `SetpointWeights` (whether `IntegralAction::reference_weight` is the same, #701) | |
 | An outlier gate | `InnovationGate`, the update's argument after the reading and its R | |
+| How readily a limit gives | `softness`, per end, on `OutputLimits`, `StateLimits`, and `CoupledLimits` | `softness` as a width (`DeadZone`'s is `step_width`) |
 | **Run time** | | |
 | What the last update did | `last_status()`, an `UpdateStatus`: `ok`, `refused`, or `rejected`, on the filters and the laws that run on one | a status enum per family |
 | A reading or an argument that is not finite | A law's tick does not check its arguments: that is the application's job, as the guide says. A filter refuses a reading that is not finite (#187), and time still propagates: the filter predicts, the delay states move on, and an LQGI's integrators hold on a reading its filter refused (#705) | a check of the tick's arguments in a law |
@@ -170,7 +171,8 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | A pair of poles | `omega_n`, in rad/s, and `damping_ratio`; where every pole is at one place, a `bandwidth` | `omega`, `zeta`, `damping` |
 | A filter's corner | `cutoff`, in Hz; beside a rate in rad/s of the same spec, `highpass_omega` and `lowpass_omega` | `corner`, `hp_omega`, `lp_omega` |
 | A phase | `phase…`, in degrees: `phase_margin`, `phase_boost`, `demodulation_phase` | a `_deg` or `_rad` suffix, `phase_max`, `demod_phase` |
-| What a design is given | `FooSpec`, and a host simulation's settings `FooOptions` (#663) | `FooConfig` |
+| What a design is given | `FooSpec`, and a host simulation's settings `FooOptions` (#663). A `FooGains` is what a runtime holds, which `gains()` and `set_gains(g)` pass, also where the design takes it as it is (`PIDGains`, `SMCGains`) | `FooConfig`, `ADRCGains`, `ESOGains` |
+| A loop's margins | `gain_margin_db`, `phase_margin`, `delay_margin`: read off the loop, or asked for with `Require` | `gain_margin` as a factor on the gains (`STSMCSpec`'s is `gain_factor`) |
 | The time units of a number the user gives | A limit is the hardware's, in SI on every plant: a rate per second on a discrete plant too (`ActuatorRateLimits`, a `CoupledLimits` row on the moves, #717). A weight or a noise follows the model's time domain: per second on a continuous plant (a density for `KalmanNoise::Q`), per step on a discrete one, as x⁺ = Ax + Bu is. `KalmanNoise::R` is each reading's variance on both | a limit per step |
 
 ### Designs and laws
@@ -242,7 +244,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
 - Results: `FooResult`. Runtime ticks: short `PascalCase` (`LQR`, `PIDController`).
 - A `frequency` is in Hz, always, and has no `_hz`. A quantity in rad/s is a `bandwidth`, a `crossover`, or an `omega…`. A natural frequency beside a damping ratio is `omega_n`, in rad/s, and the ratio `damping_ratio`; where every pole is at one place, as on an ESO, an ADRC, or an encoder tracker, it is a `bandwidth`. A filter's corner is its `cutoff`, in Hz. One name has one meaning, and an old name gets no alias. Symbols in formulas and prose stay (ω₀, ω_c).
 - A phase is in degrees, always, and has no `_deg`: a margin, a boost, a Bode point, a tone's start. The conversion to radians is done once, in the design or where the runtime sets it, never on the tick. An angle is in radians: a joint's, an attitude, and the angle a running tone is at, which goes into a sine (`Goertzel::phase()`, `SOGIFLL::phase()`), or it is a `TurnPhase`, as a PLL's.
-- What a design or a runtime is given is a `FooSpec`, never a `FooConfig`; a host simulation's settings are `FooOptions`.
+- What a design or a runtime is given is a `FooSpec`, never a `FooConfig`, and never a `FooGains` unless a runtime holds it; a host simulation's settings are `FooOptions`.
 
 ### Code style
 

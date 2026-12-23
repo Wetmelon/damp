@@ -326,7 +326,7 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | [`design::repetitive`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `repetitive<MaxPeriod>(spec, kTs, opts...)` | `RepetitiveController` | [controllers/repetitive.hpp](../inc/damp/controllers/repetitive.hpp) |
 | [`design::smc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `smc(gains, kTs, opts...)` | `SMCController` | [controllers/smc.hpp](../inc/damp/controllers/smc.hpp) |
 | [`design::stsmc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `stsmc(spec, kTs, opts...)`, `stsmc(gains, kTs, opts...)` | `STSMCController` | [controllers/stsmc.hpp](../inc/damp/controllers/stsmc.hpp) |
-| [`design::adrc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `adrc(plant, kTs, ADRCGains{…}, opts...)`, `adrc<NX>(gains, kTs, opts...)` | `ADRC` (`StateFeedback`) | [controllers/adrc.hpp](../inc/damp/controllers/adrc.hpp) |
+| [`design::adrc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `adrc(plant, kTs, ADRCSpec{…}, opts...)`, `adrc<NX>(spec, kTs, opts...)` | `ADRC` (`StateFeedback`) | [controllers/adrc.hpp](../inc/damp/controllers/adrc.hpp) |
 | [`design::esc`, `esc_mppt`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `esc(spec, kTs, opts...)` | `ExtremumSeekingController` | [controllers/esc.hpp](../inc/damp/controllers/esc.hpp) |
 | [`design::smith_predictor`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `smith_predictor(model, kTs, InputDelay<N>{θ}, primary, opts...)` | `SmithPredictor` | [controllers/smith_predictor.hpp](../inc/damp/controllers/smith_predictor.hpp) |
 | [`design::prefilter`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `prefilter(law, filter)` | `Prefilter` | [controllers/prefilter.hpp](../inc/damp/controllers/prefilter.hpp) |
@@ -343,7 +343,7 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | [`design::observer`](../REFERENCE.md#observers--estimators) | `observer(plant, kTs, spec, opts...)` | `FixedGainObserver`; with a noise also `KalmanFilter` (`Law<kRes, T>::Recursive`) | [estimation/observer.hpp](../inc/damp/estimation/observer.hpp), [estimation/fixed_gain_observer.hpp](../inc/damp/estimation/fixed_gain_observer.hpp) |
 | [`design::kalman`](../REFERENCE.md#observers--estimators) | `kalman(plant, kTs, noise, opts...)` | `FixedGainObserver`, `KalmanFilter` | [estimation/kalman.hpp](../inc/damp/estimation/kalman.hpp) |
 | [`design::mhe`](../REFERENCE.md#observers--estimators) | `mhe<NH>(plant, kTs, noise, opts...)` | `MHE` | [estimation/mhe.hpp](../inc/damp/estimation/mhe.hpp) |
-| [`design::eso`](../REFERENCE.md#observers--estimators) | `eso(plant, kTs, ESOGains{…})`, `eso<NX>(gains, kTs)` | `ESO` | [estimation/eso.hpp](../inc/damp/estimation/eso.hpp) |
+| [`design::eso`](../REFERENCE.md#observers--estimators) | `eso(plant, kTs, ESOSpec{…})`, `eso<NX>(spec, kTs)` | `ESO` | [estimation/eso.hpp](../inc/damp/estimation/eso.hpp) |
 | [`design::rls`](../REFERENCE.md#observers--estimators) | `rls<NP>(gains, kTs, opts...)` | `RLS` | [identification/rls.hpp](../inc/damp/identification/rls.hpp) |
 | [`design::first_order_plant_estimator`](../REFERENCE.md#observers--estimators) | `first_order_plant_estimator(spec, kTs, opts...)` | `FirstOrderPlantEstimator` | [identification/parameter_estimation.hpp](../inc/damp/identification/parameter_estimation.hpp) |
 | [`design::dob`](../REFERENCE.md#observers--estimators) | `dob<NQ>(plant, kTs, spec, opts...)` | `DOB` | [estimation/dob.hpp](../inc/damp/estimation/dob.hpp) |

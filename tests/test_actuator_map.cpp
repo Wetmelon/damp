@@ -70,11 +70,11 @@ static_assert(status_of(design::ActuatorCurve{.command = {0.0, 2.0, 1.0}, .outpu
 static_assert(status_of(kCurve, kOverlap, design::ActuatorLimits{.lower = {-1.2}, .upper = {1.2}}) == design::DesignStatus::ok); // its ends, the overlap added
 static_assert(status_of(kCurve, kOverlap, design::ActuatorLimits{.lower = {-1.2}, .upper = {1.3}}) == kBad);
 static_assert(status_of(kCurve, design::ActuatorLimits{.lower = {-1.1}, .upper = {1.0}}) == kBad);
-constexpr design::DeadZone kSoft{.lower = -0.2, .upper = 0.2, .softness = 0.05};
+constexpr design::DeadZone kSoft{.lower = -0.2, .upper = 0.2, .step_width = 0.05};
 static_assert(status_of(kCurve, kSoft, design::ActuatorLimits{.lower = {-1.2}, .upper = {1.2}}) == design::DesignStatus::ok); // the same ends, 1.19975 at most asked for
 static_assert(status_of(kCurve, kSoft, design::ActuatorLimits{.lower = {-1.2}, .upper = {1.3}}) == kBad);
 static_assert(status_of(design::DeadZone{.lower = 0.1, .upper = 0.2}) == kBad);
-static_assert(status_of(design::DeadZone{.lower = -0.1, .upper = 0.2, .softness = -1.0}) == kBad);
+static_assert(status_of(design::DeadZone{.lower = -0.1, .upper = 0.2, .step_width = -1.0}) == kBad);
 static_assert(status_of(kOverlap, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}}) == kBad);
 static_assert(design::actuator_map(design::pid(design::Parallel{.Kp = 1.0}, -1.0), kCurve).status == design::DesignStatus::invalid_sample_time);
 static_assert(design::actuator_map(kPi, design::ActuatorCurve{.command = {0.0, 1.0, 1.0 + 1e-12}, .output = {0.0, 1.0, 2.0}}));
@@ -156,7 +156,7 @@ TEST_SUITE("Actuator map") {
         CHECK(open.output_at(static_cast<T>(0.1)) == T{30});
 
         // A soft step across the zone is continuous through 0, and full past it.
-        const auto soft = damp::as<T>(design::actuator_map(kPi, design::DeadZone{.lower = -10.0, .upper = 5.0, .softness = 0.1})).map;
+        const auto soft = damp::as<T>(design::actuator_map(kPi, design::DeadZone{.lower = -10.0, .upper = 5.0, .step_width = 0.1})).map;
         CHECK(damp::abs(soft.command_for(static_cast<T>(0.001)) - soft.command_for(static_cast<T>(-0.001))) < static_cast<T>(0.2));
         CHECK(static_cast<double>(soft.command_for(T{20})) == doctest::Approx(25.0).epsilon(1e-4));
         CHECK(static_cast<double>(soft.command_for(T{-20})) == doctest::Approx(-30.0).epsilon(1e-4));

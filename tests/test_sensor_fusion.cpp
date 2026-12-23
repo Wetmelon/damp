@@ -911,8 +911,8 @@ TEST_SUITE("Sensor Fusion Filters") {
     TEST_CASE("the IMU noise densities are required: one given as 0 designs, and its covariance is 0 (#550)") {
         const auto d = design::eskf_imu({.gyro_density = 0.0, .accel_std = 0.3});
         CHECK(d.success);
-        CHECK(d.Qc(0, 0) == 0.0);
+        CHECK(d.Q(0, 0) == 0.0);
         const auto n = design::eskf_imu({.gyro_density = 0.004, .accel_std = 0.3});
-        CHECK(n.Qc(0, 0) == doctest::Approx(0.004 * 0.004 / 2.0)); // a one-sided density N: intensity N²/2
+        CHECK(n.Q(0, 0) == doctest::Approx(0.004 * 0.004 / 2.0)); // a one-sided density N: intensity N²/2
     }
 } // TEST_SUITE

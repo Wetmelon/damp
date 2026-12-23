@@ -44,7 +44,7 @@ constexpr design::Handover           kFade{.fade_time = 0.05};
 
 constexpr design::LeadLagSpec  kSpec{.phase_boost = 30.0, .crossover = 4.0, .dc_gain_boost = 5.0};
 constexpr design::LeadLagGains kDeadbeat{.K = 6.0, .z = 20.0, .p = 2.0 / kTs}; // no memory to preload: the Handover's case
-constexpr design::ADRCGains    kAdrc{.bandwidth = 4.0, .observer_bandwidth = 20.0};
+constexpr design::ADRCSpec     kAdrc{.bandwidth = 4.0, .observer_bandwidth = 20.0};
 constexpr design::PRSpec       kPr{.Kp = 2.0, .Ki = 30.0, .frequency = 3.2, .bandwidth = 0.5};
 constexpr design::SMCGains     kSmc{.lambda = 5.0, .k = 6.0, .b0 = 1.0, .phi = 4.0};
 constexpr design::STSMCSpec    kSta{.disturbance_bound = 4.0, .b0 = 1.0, .lambda = 5.0, .k_lin = 0.5, .phi = 0.5};

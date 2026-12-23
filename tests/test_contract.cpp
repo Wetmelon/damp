@@ -666,7 +666,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(aided.last_status() == UpdateStatus::ok);
 
         // A navigator whose error filter runs but whose position R is not a covariance.
-        Navigator bad_r{ErrorStateKalmanFilterSpec<kInsErrorDim, float>{.Qc = ins.Qc.as<float>(), .P0 = ins.P0.as<float>()}, Matrix<3, 3, float>::identity() * nan, NavFrame::ENU};
+        Navigator bad_r{ErrorStateKalmanFilterSpec<kInsErrorDim, float>{.Q = ins.Q.as<float>(), .P0 = ins.P0.as<float>()}, Matrix<3, 3, float>::identity() * nan, NavFrame::ENU};
         REQUIRE(bad_r.filter().valid());
         REQUIRE_FALSE(bad_r.valid());
         bad_r.update_position(Vec3<float>{});

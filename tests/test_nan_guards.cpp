@@ -660,12 +660,12 @@ TEST_SUITE("NaN guards") {
     TEST_CASE_TEMPLATE("ADRC and ESO on a plant refuse a b0 that is not finite rather than take the plant's", T, float, double) {
         const auto plant = TransferFunction{.num = {T{3}}, .den = {T{1}, T{2}, T{0}}}; // 3/(s(s + 2)): b₀ = 3
         const T    ts = static_cast<T>(1e-3);
-        REQUIRE(design::adrc(plant, ts, design::ADRCGains<T>{.bandwidth = T{10}, .observer_bandwidth = T{40}, .b0 = T{0}}).success); // 0: the plant's
+        REQUIRE(design::adrc(plant, ts, design::ADRCSpec<T>{.bandwidth = T{10}, .observer_bandwidth = T{40}, .b0 = T{0}}).success); // 0: the plant's
         for (const T bad : non_finite<T>()) {
-            const auto a = design::adrc(plant, ts, design::ADRCGains<T>{.bandwidth = T{10}, .observer_bandwidth = T{40}, .b0 = bad});
+            const auto a = design::adrc(plant, ts, design::ADRCSpec<T>{.bandwidth = T{10}, .observer_bandwidth = T{40}, .b0 = bad});
             CHECK_FALSE(a.success);
             CHECK(a.status == design::DesignStatus::invalid_parameter);
-            const auto e = design::eso(plant, ts, design::ESOGains<T>{.bandwidth = T{40}, .b0 = bad});
+            const auto e = design::eso(plant, ts, design::ESOSpec<T>{.bandwidth = T{40}, .b0 = bad});
             CHECK_FALSE(e.success);
             CHECK(e.status == design::DesignStatus::invalid_parameter);
         }

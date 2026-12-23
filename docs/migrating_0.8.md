@@ -42,8 +42,8 @@ These names changed and nothing else did: the units and the values are the same,
 | 0.7 | 0.8 |
 | --- | --- |
 | `.wc` of `design::LoopShape`, `LeadSpec`, `LagSpec`, and `LeadLagSpec` | `.crossover` |
-| `.wc` and `.wo` of `design::ADRCGains`, also as `res.adrc_gains` | `.bandwidth` and `.observer_bandwidth` |
-| `.wo` of `design::ESOGains` and `ESOResult` | `.bandwidth` |
+| `design::ADRCGains{.wc, .wo, .b0}`, also as `res.adrc_gains` | `design::ADRCSpec{.bandwidth, .observer_bandwidth, .b0}`, `res.adrc_spec` |
+| `design::ESOGains{.wo, .b0}`, and `.wo` of `ESOResult` | `design::ESOSpec{.bandwidth, .b0}`, `.bandwidth` |
 | `.q_bandwidth` of `design::DOBSpec` | `.bandwidth` |
 | `.natural_frequency` of `design::EncoderTrackerSpec` | `.bandwidth` |
 | `.natural_frequency` and `.damping` of `design::PLLSpec` | `.omega_n` and `.damping_ratio` |
@@ -51,6 +51,8 @@ These names changed and nothing else did: the units and the values are the same,
 | `.zeta` of `ResonantMode`, `.require_valid_zeta` of `design::ModeExtractorSpec` | `.damping_ratio`, `.require_damping_ratio` |
 | `.corner` of `design::StateVariableFilterSpec` | `.cutoff`, in Hz as before |
 | `.hp_omega` and `.lp_omega` of `design::ESCSpec` and `ESCGains` | `.highpass_omega` and `.lowpass_omega`, in rad/s as before |
+| `.gain_margin` of `design::STSMCSpec` | `.gain_factor` |
+| `.Qc` of `ErrorStateKalmanFilterConfig` and `design::ESKFResult` | `.Q`, the same density |
 | `tracker.omega()` on an `EncoderTracker` | `tracker.velocity()`, in counts/s as before |
 | `seek.operating_point()` on an `ExtremumSeekingController` | `seek.optimum()` |
 | `design::OperatingPointLimits` | `design::OptimumLimits` |

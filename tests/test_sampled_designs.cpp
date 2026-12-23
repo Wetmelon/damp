@@ -65,7 +65,7 @@ TEST_SUITE("Every design works on the plant held over Ts") {
             REQUIRE(fed.success);
             CHECK(poles_miss(held.A - (held.B * fed.K), {pair, std::conj(pair)}, kTs) < 1e-9);
 
-            const auto adrc = design::adrc(kAxis, kTs, design::ADRCGains{.bandwidth = w, .observer_bandwidth = 3.0 * w});
+            const auto adrc = design::adrc(kAxis, kTs, design::ADRCSpec{.bandwidth = w, .observer_bandwidth = 3.0 * w});
             REQUIRE(adrc.success);
             for (const auto& z : adrc.e) {
                 CHECK(std::abs(z.real() - std::exp(-w * kTs)) < 1e-6);
