@@ -171,6 +171,18 @@ class Takers(unittest.TestCase):
         self.assertEqual(re.findall(r'href="design\.(\w+)\.html"', limits), ["one"])
         self.assertIn("On one only", limits)
 
+    def test_header_to_include(self) -> None:
+        """A type's page shows the header a user includes: for a private one, the one its IWYU pragma names."""
+        x = library()
+        x.design("one", "BandSpec<T> band, double Ts")
+        for declared in ("damp/filters/fir_types.hpp", "damp/filters/fir.hpp"):
+            c = x.corpus()
+            rec = c.records["BandSpec"][0]
+            rec.find("loc/defLoc/shortPath").text = declared
+            page = gen_site.type_page(rec, "", c, {}, {}, "Specs")[0]
+            self.assertIn("<b>&lt;damp/filters/fir.hpp&gt;</b>", page)
+            self.assertNotIn("fir_types", page)
+
     def test_pages_checked(self) -> None:
         """check_takers warns of a type a design's page links as an argument or an option whose page leaves the design out."""
         pages = {
