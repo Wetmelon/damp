@@ -7,7 +7,7 @@
 
 /**
  * @file trim.hpp
- * @brief Trim: the operating point where a nonlinear model rests (design-time)
+ * @brief Finds the operating point where a nonlinear model rests, at design time: design::trim.
  *
  * design::trim finds x and u where ẋ = f(x, u) is 0 (or a given ẋ), with some states and inputs
  * held at known values and some outputs y = h(x, u) at targets: the point design::linearize then
@@ -54,7 +54,7 @@ struct FixedStates {
     size_t states[N]{};                    ///< Indices of the states held at the point's values, each once
 };
 
-/** @brief No state fixed: no list. */
+/** @brief Holds no state: no list. */
 template<>
 struct FixedStates<0> {
     static constexpr size_t listed = 0;    ///< Number of fixed state indices
@@ -87,7 +87,7 @@ struct FixedInputs {
     size_t inputs[N]{};                    ///< Indices of the inputs held at the point's values, each once
 };
 
-/** @brief No input fixed: no list. */
+/** @brief Holds no input: no list. */
 template<>
 struct FixedInputs<0> {
     static constexpr size_t listed = 0;    ///< Number of fixed input indices
@@ -132,9 +132,7 @@ StateDerivative(P, Rest...) -> StateDerivative<1 + sizeof...(Rest), damp::condit
 template<size_t NX, typename T>
 StateDerivative(T (&&)[NX]) -> StateDerivative<NX, T>;
 
-/**
- * @brief Result of `design::trim`: the operating point it reached, iteration count, and status.
- */
+/** @brief Holds what `design::trim` found: the operating point it reached, its iteration count, and its status. */
 template<size_t NX, size_t NU, size_t NY, typename T = double>
 struct [[nodiscard]] TrimResult {
     OperatingPoint<NX, NU, NY, T> operating_point{};                   ///< x and u found, and y = h(x, u) there (no y without h); the last iterate where the status is not_converged

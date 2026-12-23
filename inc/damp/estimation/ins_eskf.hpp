@@ -178,14 +178,14 @@ namespace design {
 template<typename T = double>
 struct InsNoise {
     /**
-     * @brief White noise of the gyroscope, the datasheet's one-sided amplitude density [rad/s/√Hz], ≥ 0
-     *        (required): √2 times Kalibr's or the Allan deviation at 1 s
+     * @brief Gives the gyroscope's white noise, the datasheet's one-sided amplitude density
+     *        [rad/s/√Hz], ≥ 0 (required): √2 times Kalibr's or the Allan deviation at 1 s.
      */
     T gyro_density = detail::required_density<T, detail::DensityField::gyro>();
 
     /**
-     * @brief White noise of the accelerometer, the datasheet's one-sided amplitude density [m/s²/√Hz], ≥ 0
-     *        (required): √2 times Kalibr's or the Allan deviation at 1 s
+     * @brief Gives the accelerometer's white noise, the datasheet's one-sided amplitude density
+     *        [m/s²/√Hz], ≥ 0 (required): √2 times Kalibr's or the Allan deviation at 1 s.
      */
     T accel_density = detail::required_density<T, detail::DensityField::accel>();
 

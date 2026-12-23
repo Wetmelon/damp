@@ -493,8 +493,8 @@ using ::damp::detail::plant_noise;
 
 /**
  * @struct ObserverResult
- * @brief A filter design: its discrete model, the innovation gain M, the predictor gain L = A·M, the
- *        error poles, and for a Kalman gain the noise and the steady-state covariance P.
+ * @brief Holds a filter design: its discrete model, the innovation gain M, the predictor gain L =
+ *        A·M, the error poles, and for a Kalman gain the noise and the steady-state covariance P.
  *
  * `design::observer` and `design::kalman` return it, and it is the filter half of a
  * `design::state_feedback` or `design::mpc` design with a filter. Its type holds the kind of the gain
@@ -547,10 +547,10 @@ struct [[nodiscard]] ObserverResult {
     static constexpr bool                kPoint = S.about_point(); ///< The design runs about an operating point
     static constexpr detail::FilterStart kStart = Init;            ///< What the runtime starts from beyond 0 and P
 
-    /** @brief The steady-state Kalman gain: the noise and P are stored. */
+    /** @brief Says whether the gain is the steady-state Kalman gain: where it is, the noise and P are stored. */
     static constexpr bool kKalman = damp::is_same_v<Spec, kind::KalmanNoise>;
 
-    /** @brief The plant the point is of: its states, its inputs, and its input delay states per input (zeros without a point). */
+    /** @brief Names the plant the point is of: its states, its inputs, and its input delay states per input (zeros without a point). */
     static constexpr detail::PointPlant kPlant = detail::point_plant(S);
 
     // the fields' types: each empty where the design has no such field
@@ -572,7 +572,7 @@ struct [[nodiscard]] ObserverResult {
     /** @brief P₀, or none. */
     using StartCovariance = detail::maybe<kKalman && has(Init, detail::FilterStart::covariance), Matrix<NX, NX, T>, detail::KalmanSlot::filter_start_cov>;
 
-    /** @brief The design in another scalar: as<U>()'s type. */
+    /** @brief Names the design in another scalar: as<U>()'s type. */
     template<typename U>
     using as_t = ObserverResult<S, U, Spec, Init>;
 
@@ -582,8 +582,8 @@ struct [[nodiscard]] ObserverResult {
     Matrix<NX, NY, T>                  L{};   ///< Predictor gain A·M (MATLAB®'s L): x̂(k+1|k) = A·x̂(k|k−1) + B·u + L·(y − C·x̂(k|k−1) − D·u)
 
     /**
-     * @brief Innovation gain, the current form's (MATLAB®'s Mx, dlqe's M): x̂(k|k) = x̂(k|k−1) + M·(y − C·x̂(k|k−1) − D·u).
-     *        A Kalman gain is P·Cᵀ·(C·P·Cᵀ + H·R·Hᵀ)⁻¹.
+     * @brief Holds the innovation gain, the current form's (MATLAB®'s Mx, dlqe's M): x̂(k|k) =
+     *        x̂(k|k−1) + M·(y − C·x̂(k|k−1) − D·u). A Kalman gain is P·Cᵀ·(C·P·Cᵀ + H·R·Hᵀ)⁻¹.
      */
     Matrix<NX, NY, T> M{};
 
@@ -593,16 +593,19 @@ struct [[nodiscard]] ObserverResult {
     DesignStatus                      status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the reason the design failed
 
     /**
-     * @brief The operating point on the filter's model before the disturbance: x_op, then u_op in each input delay state, and
-     *        y_op in each late reading's (empty without a point).
+     * @brief Holds the operating point on the filter's model before the disturbance: x_op, then
+     *        u_op in each input delay state, and y_op in each late reading's (empty without a
+     *        point).
      */
     [[no_unique_address]] Point operating_point{};
 
     detail::ObserverLimits<ND, T> limits{}; ///< The box the runtime clamps d̂ into after each update (from DisturbanceLimits; unbounded without one)
 
     /**
-     * @brief The estimate the runtime starts from and reset() returns to, an InitialEstimate's, less the operating point's x on
-     *        the model before d: [x̂₀ − x_op; d̂₀] (empty without one: the runtime starts from 0, the point's x about one).
+     * @brief Holds the estimate the runtime starts from and reset() returns to, an
+     *        InitialEstimate's, less the operating point's x on the model before d:
+     *        [x̂₀ − x_op; d̂₀] (empty without one: the runtime starts from 0, the point's x about
+     *        one).
      */
     [[no_unique_address]] Start x0{};
 
@@ -624,7 +627,7 @@ struct [[nodiscard]] ObserverResult {
         return true;
     }
 
-    /** @brief The same design in the scalar `U`: `res.as<float>()` for the embedded runtime. */
+    /** @brief Returns the same design in the scalar `U`: `res.as<float>()` for the embedded runtime. */
     template<typename U>
     [[nodiscard]] constexpr as_t<U> as() const {
         return detail::convert<T, U>(*this);
@@ -644,8 +647,8 @@ struct [[nodiscard]] ObserverResult {
 };
 
 /**
- * @brief The steady-state Kalman filter's design: ObserverResult of the Kalman kind, design::kalman's
- *        result (and design::observer's with a KalmanNoise)
+ * @brief Names the steady-state Kalman filter's design: ObserverResult of the Kalman kind,
+ *        design::kalman's result (and design::observer's with a KalmanNoise).
  */
 template<ObserverShape S, typename T = double, detail::FilterStart Init = detail::FilterStart::none>
 using KalmanResult = ObserverResult<S, T, kind::KalmanNoise, Init>;
@@ -1039,8 +1042,8 @@ struct KalmanFilter {
     static constexpr size_t NXE = NX - ND; ///< The model's states before the disturbance: the plant's, then its delay states
 
     /**
-     * @brief What step() and state() return: the estimate the filter holds, by const reference, or
-     *        about an operating point its absolute value, formed on the call.
+     * @brief Names what step() and state() return: the estimate the filter holds, by const
+     *        reference, or about an operating point its absolute value, formed on the call.
      */
     using Estimate = damp::conditional_t<Store::point, ColVec<NX, T>, const ColVec<NX, T>&>;
 

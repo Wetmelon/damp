@@ -576,7 +576,7 @@ struct PatternMatrix {
 
     static constexpr const Pattern& pattern = P; ///< The pattern
 
-    /** @brief Whether the values are constants of the type: no storage, nothing to set. */
+    /** @brief Says whether the values are constants of the type: no storage, nothing to set. */
     static constexpr bool constant = detail::is_constant_values<Values>;
 
     [[no_unique_address]] Values values{}; ///< The values, by row: members (one unused number when there are none), or constants of the type in no storage

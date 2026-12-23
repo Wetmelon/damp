@@ -7,8 +7,9 @@
 
 /**
  * @file pr.hpp
- * @brief The proportional-resonant law: design::pr(spec, Ts, opts...) → design::PRResult →
- *        PRController, one resonance or a bank of them at harmonics of a fundamental
+ * @brief Designs and runs the proportional-resonant law: design::pr(spec, Ts, opts...) →
+ *        design::PRResult → PRController, one resonance or a bank of them at harmonics of a
+ *        fundamental.
  *
  * @defgroup pr_controller Proportional-Resonant Controller
  * @brief Proportional-resonant control of AC references and disturbances, at one frequency or at
@@ -166,8 +167,8 @@ struct PRGains {
     T bandwidth{}; ///< [rad/s] Resonant-term bandwidth (≥ 0); 0 = ideal PR, 5–15 rad/s typical non-ideal
 
     /**
-     * @brief [s] Back-calculation tracking time T_t (≥ 0; AntiWindup::tracking_time): ΔR =
-     *        min(Ts/T_t, 1)(u_sat − (u + u_ff)); 0: the resonant terms hold against a clamp
+     * @brief Sets the back-calculation tracking time T_t [s] (≥ 0; AntiWindup::tracking_time): ΔR =
+     *        min(Ts/T_t, 1)(u_sat − (u + u_ff)); 0: the resonant terms hold against a clamp.
      */
     T tracking_time{};
 
@@ -177,7 +178,7 @@ struct PRGains {
         return detail::convert<T, U>(*this);
     }
 
-    /** @brief The resonant term at the harmonic @p h of ω₀: Kᵢ/h at h·ω₀, no proportional term (the zero law for h = 0). */
+    /** @brief Returns the resonant term at the harmonic @p h of ω₀: Kᵢ/h at h·ω₀, no proportional term (the zero law for h = 0). */
     [[nodiscard]] constexpr PRGains harmonic(size_t h) const {
         if (h == 0) {
             return PRGains{};
@@ -306,7 +307,7 @@ struct [[nodiscard]] PRResult {
         return detail::convert<T, U>(*this);
     }
 
-    /** @brief The continuous law of resonator `i`: its harmonic's resonant term, and Kp on the first. */
+    /** @brief Returns the continuous law of resonator @p i: its harmonic's resonant term, and Kp on the first. */
     [[nodiscard]] constexpr PRGains<T> resonator(size_t i) const {
         PRGains<T> g = gains.harmonic(harmonics[i]);
         g.Kp = (i == 0) ? gains.Kp : T{0};
@@ -314,7 +315,8 @@ struct [[nodiscard]] PRResult {
     }
 
     /**
-     * @brief Continuous-time state-space of the law, Kp + Σ R_h(s): the resonators in parallel
+     * @brief Returns the continuous-time state-space model of the law, Kp + Σ R_h(s): the
+     *        resonators in parallel.
      *
      * State dimension 2·NH, resonator i in states 2i and 2i + 1. A failed design is the zero system.
      */
@@ -325,7 +327,11 @@ struct [[nodiscard]] PRResult {
         return bank<NH - 1>([this](size_t i) { return resonator(i).to_continuous_state_space(); });
     }
 
-    /** @brief Continuous-time transfer function of the law: closed form for one resonator, of @ref to_continuous_state_space for a bank. A failed design has the numerator 0. */
+    /**
+     * @brief Returns the continuous-time transfer function of the law: closed form for one
+     *        resonator, of @ref to_continuous_state_space for a bank. A failed design has the
+     *        numerator 0.
+     */
     [[nodiscard]] constexpr TransferFunction<(2 * NH) + 1, (2 * NH) + 1, T> to_continuous_transfer_function() const {
         if constexpr (NH == 1) {
             if (success) {

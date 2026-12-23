@@ -155,8 +155,8 @@ struct Law {
 };
 
 /**
- * @brief Law<kRes, T> of a design made at start-up: refused where it is constructed, with a message
- *        that names `Law<kRes, T>::Dense`, the runtime it runs as
+ * @brief Refuses a design made at start-up where the Law is constructed, with a message that names
+ *        `Law<kRes, T>::Dense`, the runtime it runs as.
  *
  * It has no structure and no constants to fold (detail::StartUpLaw): deploy it as
  * `Law<kRes, T>::Dense law{kRes.as<T>()};`.
@@ -166,8 +166,8 @@ template<const auto& Res, typename T>
 struct Law<Res, T> : detail::StartUpLaw<Res, typename detail::law_dense<Res, T>::type>, detail::law_extras<Res, T>::type {};
 
 /**
- * @brief Law<kRes, T> of a `constexpr` design: its family's runtime on the design's structure, its
- *        gains and limits constants of the type, in flash and folded into the tick
+ * @brief Runs a `constexpr` design as its family's runtime on the design's structure, its gains and
+ *        limits constants of the type, in flash and folded into the tick.
  *
  * What the structure is, and what set_gains and set_limits retune on `::Tunable`, is the family's
  * (detail::law_family). A failed or continuous design, one with a gain outside its domain in T or
@@ -177,7 +177,7 @@ struct Law<Res, T> : detail::StartUpLaw<Res, typename detail::law_dense<Res, T>:
 template<const auto& Res, typename T>
     requires(detail::law_design<Res, T> && detail::constant_design<Res> && !detail::member_law_design<Res>)
 struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::law_runtime<Res, T, detail::Storage::constants>::type, T>, detail::law_extras<Res, T>::type {
-    /** @brief The same structure, its values members: set_gains and set_limits within it. */
+    /** @brief Holds the values of the same structure as members, which set_gains and set_limits change within it. */
     using Tunable = detail::TunableLaw<Res, typename detail::law_runtime<Res, T, detail::Storage::members>::type, T, typename detail::law_extras<Res, T>::type>;
 
     using Dense = detail::law_dense<Res, T>::type; ///< The runtime on dense members, every term held: the type of a member a redesign assigns
@@ -188,9 +188,9 @@ struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::law_runtime<Res, 
 };
 
 /**
- * @brief Law<kRes, T> of a design whose data stay members on every spelling (an MPC on the measured
- *        state, an MHE): its runtime, which one of the same type assigned replaces. A `constexpr`
- *        design that failed, or that `.as<T>()` refuses, does not compile, and the error names its status.
+ * @brief Runs a design whose data stay members on every spelling (an MPC on the measured state, an
+ *        MHE): one of the same type assigned replaces it. A `constexpr` design that failed, or that
+ *        `.as<T>()` refuses, does not compile, and the error names its status.
  *
  * Its QP data are members that set_limits rewrites, so its ::Tunable is this Law. Its one structure
  * is its limits: a `constexpr` design that leaves out the limit on u (an MPC's ActuatorLimits) or on
@@ -200,7 +200,7 @@ struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::law_runtime<Res, 
 template<const auto& Res, typename T>
     requires(detail::law_design<Res, T> && detail::member_law_design<Res>)
 struct Law<Res, T> : detail::law_runtime<Res, T, detail::Storage::members>::type {
-    /** @brief The runtime it is: ::Dense, or that without the rows of a limit the design leaves out. */
+    /** @brief Names the runtime that this Law is: ::Dense, or that without the rows of a limit the design leaves out. */
     using Runtime = detail::law_runtime<Res, T, detail::Storage::members>::type;
 
     using Dense = detail::law_dense<Res, T>::type;    ///< The runtime the design runs as, every limit's rows held

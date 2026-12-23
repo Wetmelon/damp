@@ -7,8 +7,8 @@
 
 /**
  * @file pid.hpp
- * @brief The PID runtime, PIDController, and what it is built from: design::PIDGains,
- *        design::PIDResult (designed by design::pid, design/pid_design.hpp)
+ * @brief Runs a PID, PIDController, and defines what it is built from: design::PIDGains and
+ *        design::PIDResult (designed by design::pid, design/pid_design.hpp).
  */
 
 

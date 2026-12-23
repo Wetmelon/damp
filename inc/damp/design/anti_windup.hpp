@@ -7,8 +7,8 @@
 
 /**
  * @file anti_windup.hpp
- * @brief AntiWindup: how a law's integral term meets a clamp, among the options of design::pid,
- *        design::pr, and design::state_feedback
+ * @brief Sets how a law's integral term meets a clamp: AntiWindup, among the options of
+ *        design::pid, design::pr, and design::state_feedback.
  */
 
 #include "damp/backend.hpp"

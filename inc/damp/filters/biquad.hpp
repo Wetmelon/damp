@@ -161,7 +161,7 @@ struct [[nodiscard]] SecondOrderSectionsResult {
         return out;
     }
 
-    /** @brief The filter as a discrete state-space block: the sections in series, two states each. */
+    /** @brief Returns the filter as a discrete state-space block: the sections in series, two states each. */
     [[nodiscard]] constexpr StateSpace<2 * NS, 1, 1, T> to_state_space() const {
         auto out = chain<NS - 1>();
         out.Ts = Ts;

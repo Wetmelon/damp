@@ -7,7 +7,8 @@
 
 /**
  * @file lqi.hpp
- * @brief The linear-quadratic regulator with integral action: LQI, the StateFeedback of design::state_feedback with an IntegralAction, and LQIResult
+ * @brief Runs the linear-quadratic regulator with integral action: LQI, the StateFeedback of
+ *        design::state_feedback with an IntegralAction, and LQIResult.
  *
  * design::state_feedback(plant, [Ts,] LQRCost{.Q, .R, .N}, IntegralAction{.Q[, .outputs = {i, …}][, .paired_inputs = {j, …}]}[, InputDelay<N>{θ}])
  * (state_feedback.hpp) → LQIResult → LQI; an IntegralAction that lists no outputs integrates every one.

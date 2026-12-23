@@ -223,8 +223,8 @@ template<typename TB, size_t NB, typename TA, size_t NA>
 }
 
 /**
- * @brief MATLAB®'s fir1(n, Wn): a window-method FIR of order @p n, n + 1 taps, at the cutoff
- *        @p Wn on (0, 1), 1 the Nyquist frequency
+ * @brief Designs a window-method FIR of order @p n, n + 1 taps (MATLAB®'s fir1(n, Wn)): its cutoff
+ *        @p Wn is on (0, 1), 1 the Nyquist frequency.
  *
  * MATLAB®'s convention for design::fir: the order, not the taps, and the cutoff over Nyquist,
  * 2·f_c·Ts, not in Hz. A Highpass of odd order takes the next even one when it fits MaxTaps, as
@@ -246,8 +246,9 @@ constexpr design::FirResult<MaxTaps, T> fir1(
 }
 
 /**
- * @brief MATLAB®'s fir1(n, [Wn_lo Wn_hi]): a Bandpass or Bandstop of order @p n, the band on
- *        (0, 1) with 1 the Nyquist frequency; a Bandstop of odd order takes the next even one
+ * @brief Designs a Bandpass or Bandstop FIR of order @p n (MATLAB®'s fir1(n, [Wn_lo Wn_hi])): its
+ *        band is on (0, 1), 1 the Nyquist frequency, and a Bandstop of odd order takes the next
+ *        even one.
  * @note Compare with MATLAB®'s b = fir1(n, [w1 w2], ftype, window).
  */
 template<size_t MaxTaps, typename T = double>
@@ -515,7 +516,7 @@ constexpr DiscretizationResult<Nden - 1, 1, 1, T> c2d(
 }
 
 /**
- * @brief MATLAB® d2d: resample a ZOH-discrete model to a new sample time
+ * @brief Resamples a ZOH-discrete model to a new sample time (MATLAB®'s d2d).
  * @note Forwards to damp::resample. Compare with MATLAB®'s d2d(sys, Ts) (ZOH method).
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
@@ -527,7 +528,7 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> d2d(
 }
 
 /**
- * @brief MATLAB® d2c: the continuous model a discrete one samples
+ * @brief Returns the continuous model a discrete one samples (MATLAB®'s d2c).
  * @note Forwards to damp::undiscretize. Compare with MATLAB®'s d2c(sysd, method) and
  *       d2cOptions('PrewarpFrequency', w0).
  */
@@ -541,7 +542,7 @@ constexpr DiscretizationResult<NX, NU, NY, T, NW, NV> d2c(
 }
 
 /**
- * @brief MATLAB® upsample: sys(z) → sys(zᴸ) at Ts / L
+ * @brief Upsamples a discrete model, sys(z) → sys(zᴸ) at Ts / L (MATLAB®'s upsample).
  * @note Forwards to damp::upsample. Compare with MATLAB®'s upsample(sys, L); L is a template argument here.
  */
 template<size_t L, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
@@ -551,7 +552,7 @@ template<size_t L, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 }
 
 /**
- * @brief MATLAB® prescale: diagonal state scaling that balances A, B, and C
+ * @brief Balances A, B, and C by a diagonal scaling of the state (MATLAB®'s prescale).
  * @note Forwards to damp::balance_states, the ssbal-style balance. MATLAB®'s prescale(sys)
  *       chooses its factors over a frequency band; both return a scaled model and the scaling.
  */
@@ -561,7 +562,7 @@ constexpr StateScaling<NX, NU, NY, T, NW, NV> prescale(const StateSpace<NX, NU, 
 }
 
 /**
- * @brief MATLAB® ssbal: diagonal state balancing of [A B; C 0]
+ * @brief Balances [A B; C 0] by a diagonal scaling of the state (MATLAB®'s ssbal).
  * @note Forwards to damp::balance_states. Compare with MATLAB®'s [sysb, T] = ssbal(sys): T = diag(1 / scale()).
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
@@ -570,7 +571,8 @@ constexpr StateScaling<NX, NU, NY, T, NW, NV> ssbal(const StateSpace<NX, NU, NY,
 }
 
 /**
- * @brief MATLAB® canon(sys) / canon(sys, 'modal'): real modal canonical form and its transform
+ * @brief Returns a model's real modal canonical form and its transform (MATLAB®'s canon(sys) and
+ *        canon(sys, 'modal')).
  * @note Forwards to damp::modal_form; MATLAB®'s default form is 'modal'.
  *       Compare with MATLAB®'s [csys, T] = canon(sys, 'modal'): csys = result.sys, T = result.transform.
  */
@@ -580,7 +582,8 @@ constexpr StateTransformResult<NX, NU, NY, T, NW, NV> canon(const StateSpace<NX,
 }
 
 /**
- * @brief MATLAB® canon(sys, type): 'modal' or 'companion' canonical form and its transform
+ * @brief Returns a model's 'modal' or 'companion' canonical form and its transform (MATLAB®'s
+ *        canon(sys, type)).
  * @note Forwards to damp::modal_form or damp::companion_form (SISO only); any other type, or
  *       'companion' on a MIMO model, is refused with DesignStatus::invalid_parameter.
  *       Compare with MATLAB®'s [csys, T] = canon(sys, type).
@@ -601,7 +604,7 @@ canon(const StateSpace<NX, NU, NY, T, NW, NV>& sys, std::string_view type) {
 }
 
 /**
- * @brief MATLAB® ss2ss(sys, T): the model in the state z = T·x
+ * @brief Returns the model in the state z = T·x (MATLAB®'s ss2ss(sys, T)).
  * @note Forwards to damp::similarity_transform. Compare with MATLAB®'s ss2ss(sys, T).
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
@@ -611,7 +614,8 @@ ss2ss(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NX, NX, T>& tra
 }
 
 /**
- * @brief MATLAB® ctrbf(A, B, C): controllability staircase form, its orthogonal transform, and rank
+ * @brief Returns a model's controllability staircase form, its orthogonal transform, and its rank
+ *        (MATLAB®'s ctrbf(A, B, C)).
  * @note Forwards to damp::controllability_staircase. Compare with MATLAB®'s
  *       [Abar, Bbar, Cbar, T, k] = ctrbf(A, B, C): result.sys, result.transform, result.rank = sum(k).
  */
@@ -621,7 +625,8 @@ constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> ctrbf(const StateSpace<NX, 
 }
 
 /**
- * @brief MATLAB® obsvf(A, B, C): observability staircase form, its orthogonal transform, and rank
+ * @brief Returns a model's observability staircase form, its orthogonal transform, and its rank
+ *        (MATLAB®'s obsvf(A, B, C)).
  * @note Forwards to damp::observability_staircase. Compare with MATLAB®'s
  *       [Abar, Bbar, Cbar, T, k] = obsvf(A, B, C): result.sys, result.transform, result.rank = sum(k).
  */
@@ -631,7 +636,8 @@ constexpr StaircaseFormResult<NX, NU, NY, T, NW, NV> obsvf(const StateSpace<NX, 
 }
 
 /**
- * @brief MATLAB® tzero(sys): the finite invariant zeros of a model with any number of inputs and outputs
+ * @brief Finds the finite invariant zeros of a model with any number of inputs and outputs
+ *        (MATLAB®'s tzero(sys)).
  * @note Forwards to damp::transmission_zeros. Compare with MATLAB®'s z = tzero(sys):
  *       result.zeros[0 .. result.n_zeros).
  */
@@ -641,7 +647,7 @@ constexpr TransmissionZerosResult<NX, T> tzero(const StateSpace<NX, NU, NY, T, N
 }
 
 /**
- * @brief MATLAB® thiran: fractional-delay all-pass of order N for a delay tau at Ts
+ * @brief Returns a fractional-delay all-pass of order N for a delay tau at Ts (MATLAB®'s thiran).
  * @note Forwards to damp::fractional_delay. Compare with MATLAB®'s thiran(tau, Ts), which
  *       chooses N = ⌈tau/Ts⌉; here N is a template argument.
  */
@@ -723,7 +729,8 @@ template<size_t M, size_t N, typename T>
 }
 
 /**
- * @brief MATLAB® short alias for the Moore–Penrose pseudoinverse: an optional, empty when the SVD fails.
+ * @brief Computes the Moore–Penrose pseudoinverse (MATLAB®'s pinv): an optional, empty when the SVD
+ *        fails.
  * @note Compare with MATLAB®'s pinv(A) (which returns NaN for a non-finite A).
  */
 template<size_t M, size_t N, typename T>
@@ -732,7 +739,8 @@ template<size_t M, size_t N, typename T>
 }
 
 /**
- * @brief MATLAB® short alias for an orthonormal null-space basis: an optional, empty when the SVD fails.
+ * @brief Computes an orthonormal null-space basis (MATLAB®'s null): an optional, empty when the SVD
+ *        fails.
  *
  * Holds a mat::NullSpace whose trailing `dim` columns are the kernel basis
  * (MATLAB®'s null returns those columns directly as an N×dim matrix).
@@ -1131,7 +1139,8 @@ constexpr design::LQRResult<NX, NU, T> dlqr(
 }
 
 /**
- * @brief Sampled-data LQR from a continuous plant: ZOH dynamics + Van Loan cost (MATLAB®'s lqrd)
+ * @brief Designs a sampled-data LQR from a continuous plant: ZOH dynamics and a Van Loan cost
+ *        (MATLAB®'s lqrd).
  * @note Forwards to design::state_feedback(sys, Ts, w). Compare with MATLAB®'s lqrd(A, B, Q, R, Ts, N).
  */
 template<size_t NX, size_t NU, typename T = double>
@@ -1428,7 +1437,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
 }
 
 /**
- * @brief Plant-aware PID tune at crossover ωc (MATLAB® pidtune spelling): a 60° PID, the continuous gains
+ * @brief Tunes a PID on the plant @p sys at the crossover ωc (MATLAB®'s pidtune): a 60° PID, the
+ *        continuous gains.
  *
  * The fit of design::LoopShape{.crossover = wc} on @p sys (design::detail::loop_shape), its continuous
  * closed loop certified, as there is no Ts; nullopt where that refuses. design::pid(sys, Ts,
@@ -1449,7 +1459,7 @@ template<size_t NX, typename T = double>
 }
 
 /**
- * @brief MATLAB®-style c2d of a continuous PID: the design at @p Ts that PIDController runs
+ * @brief Discretizes a continuous PID (MATLAB®'s c2d): the design at @p Ts that PIDController runs.
  *
  * The gains of @p gains, their filter, setpoint weights, and tracking time, at the sample period
  * @p Ts with unbounded limits (a result's `limits`, or the runtime's set_limits, bounds them):
@@ -1558,7 +1568,8 @@ template<size_t NX, size_t NW, size_t NV, typename T>
 }
 
 /**
- * @brief Transient characteristics of a signal: analysis::response_info
+ * @brief Measures the transient characteristics of a signal (MATLAB®'s lsiminfo):
+ *        analysis::response_info.
  *
  * @param y         Output samples
  * @param t         Matching time samples

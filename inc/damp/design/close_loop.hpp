@@ -7,7 +7,8 @@
 
 /**
  * @file close_loop.hpp
- * @brief design::close_loop: a designed inner law closed on its plant, as the plant of an outer design
+ * @brief Closes a designed inner law on its plant, as the plant of an outer design:
+ *        design::close_loop.
  *
  * The result, ClosedLoopModel, is a PlantModel, so design::pid, design::state_feedback and design::mpc
  * take it in their form without Ts. The inner law enters through its result's to_state_space().
@@ -221,10 +222,10 @@ struct [[nodiscard]] ClosedLoopModel {
     /** @brief The closed inner loop, the model an outer design runs on. */
     [[nodiscard]] constexpr const StateSpace<NX, NU, NY, T>& to_state_space() const { return loop; }
 
-    /** @brief True on a success: close_loop refuses a plant whose point is not at rest. */
+    /** @brief Returns true on a success: close_loop refuses a plant whose point is not at rest. */
     [[nodiscard]] constexpr bool at_rest() const { return success; }
 
-    /** @brief True on a success: close_loop refuses a linearization about no point whose output there is not 0. */
+    /** @brief Returns true on a success: close_loop refuses a linearization about no point whose output there is not 0. */
     [[nodiscard]] constexpr bool reads_zero() const { return success; }
 };
 

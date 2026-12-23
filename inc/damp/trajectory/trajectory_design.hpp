@@ -30,7 +30,7 @@ namespace damp::design {
 /** @brief Stands for 0 on every axis, however many a move has: the type of kZero. */
 struct Zero {};
 
-/** @brief A velocity or an acceleration of 0 on every axis: `StartBoundary{p, kZero}` starts at rest. */
+/** @brief Gives a velocity or an acceleration of 0 on every axis: `StartBoundary{p, kZero}` starts at rest. */
 inline constexpr Zero kZero{};
 
 namespace detail {

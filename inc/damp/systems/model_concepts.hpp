@@ -26,7 +26,8 @@
 namespace damp {
 
 /**
- * @brief Continuous-time nonlinear dynamics ẋ = f(x, u): a callable returning ẋ as a ColVec<NX, T>.
+ * @brief Models continuous-time nonlinear dynamics, ẋ = f(x, u): a callable returning ẋ as a
+ *        ColVec<NX, T>.
  *
  * A lambda, a function, or a struct with operator(). The same object is the model of
  * design::linearize (A and B at an operating point), of ExtendedKalmanFilter and
@@ -59,7 +60,7 @@ concept Dynamics = requires(const F& f, const ColVec<NX, T>& x, const ColVec<NU,
 };
 
 /**
- * @brief Nonlinear measurement y = h(x, u): a callable returning y as a ColVec<NY, T>.
+ * @brief Models a nonlinear measurement, y = h(x, u): a callable returning y as a ColVec<NY, T>.
  *
  * The sensor model of design::linearize (C and D) and of the EKF and UKF measurement updates.
  * A model may provide its Jacobians through a member jacobian(x, u) returning
@@ -86,7 +87,7 @@ struct MeasurementJacobian {
 };
 
 /**
- * @brief Dynamics that provide their own Jacobians: f.jacobian(x, u) → DynamicsJacobian.
+ * @brief Provides a Dynamics' own Jacobians: f.jacobian(x, u) → DynamicsJacobian.
  *
  * A model whose jacobian(x, u) returns anything else is a compile error in the consumers,
  * not a silent fall-back to central differences.
@@ -105,8 +106,8 @@ concept declares_sample_time = requires(const F& f) { f.sample_time(); };
 } // namespace detail
 
 /**
- * @brief Discrete-time nonlinear dynamics xₖ₊₁ = f(xₖ, uₖ): a Dynamics whose member sample_time() gives
- *        the period of one step.
+ * @brief Models discrete-time nonlinear dynamics, xₖ₊₁ = f(xₖ, uₖ): a Dynamics whose member
+ *        sample_time() gives the period of one step.
  *
  * The call is that of a Dynamics, and the member says which the model is. ExtendedKalmanFilter and
  * UnscentedKalmanFilter take such a model as it is, one evaluation per `predict`, with the period it gives
@@ -121,8 +122,8 @@ concept DiscreteDynamics = Dynamics<F, NX, NU, T> && requires(const F& f) {
 };
 
 /**
- * @brief A Measurement whose jacobian(x, u) returns C = ∂h/∂x as an NY × NX PatternMatrix: zeros
- *        and ones known at compile time, the other entries computed at (x, u)
+ * @brief Returns C = ∂h/∂x from a Measurement's jacobian(x, u) as an NY × NX PatternMatrix: zeros
+ *        and ones known at compile time, the other entries computed at (x, u).
  *
  * The EKF's update then has no term for a zero and no multiply for a one. A consumer that needs
  * D = ∂h/∂u (design::linearize) takes it by central differences.
@@ -132,15 +133,15 @@ concept PatternMeasurement = Measurement<H, NX, NU, NY, T> && requires(const H& 
     requires detail::pattern_matrix_of<damp::remove_cvref_t<decltype(h.jacobian(x, u))>, NY, NX, T>;
 };
 
-/** @brief A Measurement that provides its own Jacobians: h.jacobian(x, u) → MeasurementJacobian. */
+/** @brief Provides a Measurement's own Jacobians: h.jacobian(x, u) → MeasurementJacobian. */
 template<typename H, size_t NX, size_t NU, size_t NY, typename T>
 concept AnalyticMeasurement = Measurement<H, NX, NU, NY, T> && requires(const H& h, const ColVec<NX, T>& x, const ColVec<NU, T>& u) {
     { h.jacobian(x, u) } -> damp::convertible_to<MeasurementJacobian<NX, NU, NY, T>>;
 };
 
 /**
- * @brief A Measurement that forms its own innovation: h.residual(y, y_hat) → the reading's y less the
- *        predicted y_hat, as a ColVec<NY, T>
+ * @brief Forms a Measurement's own innovation: h.residual(y, y_hat) → the reading's y less the
+ *        predicted y_hat, as a ColVec<NY, T>.
  *
  * For a reading that wraps, a heading or a bearing, where y − ŷ near ±π is off by 2π. The
  * ExtendedKalmanFilter and UnscentedKalmanFilter updates take the innovation from it, and the UKF

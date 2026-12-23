@@ -342,8 +342,8 @@ template<size_t NX, size_t NY, typename T, typename... Opts>
 } // namespace detail
 
 /**
- * @brief Result of nonlinear operating-point linearization: Jacobians A, B, C, D, operating point,
- *        drift ẋ = f(x_op, u_op), and status.
+ * @brief Holds the linearization of a nonlinear model about an operating point: the Jacobians A, B,
+ *        C, and D, the point, the drift ẋ = f(x_op, u_op), and the status.
  *
  * Near the operating point the nonlinear model is
  * @f$\dot x \approx \text{drift} + A(x - x_{op}) + B(u - u_{op})@f$. A design on the linearization
@@ -404,8 +404,9 @@ struct [[nodiscard]] LinearizationResult {
     }
 
     /**
-     * @brief Whether the point is an equilibrium of the model: each |driftᵢ| within the rounding of
-     *        the terms that form ẋᵢ there, or within the RestTolerance linearize was given
+     * @brief Returns whether the point is an equilibrium of the model: each |driftᵢ| within the
+     *        rounding of the terms that form ẋᵢ there, or within the RestTolerance linearize was
+     *        given.
      *
      * The test is relative to the data, as design::trim's certificate is: |driftᵢ| ≤ 128·(NX + NU)·ε·sᵢ,
      * with sᵢ = Σⱼ |Aᵢⱼ|·max(|xⱼ|, 1) + Σⱼ |Bᵢⱼ|·max(|uⱼ|, 1) the size of the terms of ẋᵢ at the
@@ -444,9 +445,9 @@ struct [[nodiscard]] LinearizationResult {
     }
 
     /**
-     * @brief Whether y = h(x, u) at the point is 0 to the rounding of the terms that form it, or
-     *        within the RestTolerance linearize was given: what a design on a linearization about
-     *        no point needs, since its law reads y as it is
+     * @brief Returns whether y = h(x, u) at the point is 0 to the rounding of the terms that form
+     *        it, or within the RestTolerance linearize was given: what a design on a linearization
+     *        about no point needs, since its law reads y as it is.
      *
      * Each |yᵢ| ≤ max(128·(NX + NU)·ε·sᵢ, `rest_tolerance.output[i]`), with
      * sᵢ = Σⱼ |Cᵢⱼ|·max(|xⱼ|, 1) + Σⱼ |Dᵢⱼ|·max(|uⱼ|, 1), the bound at_rest() holds the drift to.

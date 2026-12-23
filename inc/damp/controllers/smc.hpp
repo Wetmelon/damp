@@ -7,7 +7,8 @@
 
 /**
  * @file smc.hpp
- * @brief Sliding-mode control: design::smc(gains, Ts, opts...) → SMCResult → SMCController.
+ * @brief Designs and runs sliding-mode control: design::smc(gains, Ts, opts...) → SMCResult →
+ *        SMCController.
  */
 
 #include "damp/backend.hpp"

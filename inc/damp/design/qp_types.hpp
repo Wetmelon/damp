@@ -144,7 +144,10 @@ struct [[nodiscard]] ActiveSetResult {
     damp::array<size_t, KMAX> rows{};                          ///< Their indices, the first `active` entries
     damp::array<T, KMAX>      lambda{};                        ///< Their multipliers, λ ≥ 0
 
-    /** @brief The same solve with a multiplier per row, zero off the active set: QPResult<NV, NI, T>; on two-sided rows, dense<2 * NI>() has one per side. */
+    /**
+     * @brief Returns the same solve with a multiplier per row, zero off the active set:
+     *        QPResult<NV, NI, T>; on two-sided rows, dense<2 * NI>() has one per side.
+     */
     template<size_t NI>
     constexpr QPResult<NV, NI, T> dense() const {
         QPResult<NV, NI, T> out{};
@@ -187,7 +190,7 @@ struct TwoSidedRows {
     Matrix<NI, NV, T> A{};            ///< The rows, as the upper sides read them
     ColVec<NI, T>     lower_offset{}; ///< What the lower sides' coefficients on the last variable have over −A(i, last): 0 for a plain row
 
-    /** @brief The lower side of row @p i on the last variable: lower_offset(i) − A(i, last). */
+    /** @brief Returns the lower side of row @p i on the last variable: lower_offset(i) − A(i, last). */
     [[nodiscard]] constexpr T lower_last(size_t i) const { return lower_offset(i) - A(i, NV - 1); }
 
     /** @brief The rows in another scalar. */
@@ -196,7 +199,7 @@ struct TwoSidedRows {
         return detail::convert<T, U>(*this);
     }
 
-    /** @brief Both sides as rows aᵀz ≤ b: row i the upper side of row i, row NI + i its lower side. */
+    /** @brief Returns both sides as rows aᵀz ≤ b: row i the upper side of row i, row NI + i its lower side. */
     constexpr Matrix<2 * NI, NV, T> one_sided() const {
         Matrix<2 * NI, NV, T> out{};
         for (size_t i = 0; i < NI; ++i) {

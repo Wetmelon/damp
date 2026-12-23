@@ -50,7 +50,8 @@
 
 /**
  * @defgroup discrete_estimators Discrete estimators
- * @brief Discrete-time observers: FixedGainObserver, Kalman, the extended-state observer (ESO).
+ * @brief Estimates a discrete plant's state from its readings: FixedGainObserver, Kalman, and the
+ *        extended-state observer (ESO).
  */
 
 /**

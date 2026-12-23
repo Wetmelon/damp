@@ -175,14 +175,14 @@ struct JordanPoles {
     JordanBlock<T> blocks[NB]{}; ///< Jordan blocks whose sizes sum to the placed pole count
 
     /**
-     * @brief What the free eigenvectors of several inputs are spent on: Separated (default, as
+     * @brief Says what the free eigenvectors of several inputs are spent on: Separated (default, as
      *        Poles), or a search for the lowest ConditionNumber or DepartureFromNormality.
      */
     JordanObjective objective{JordanObjective::Separated};
 
     /**
-     * @brief Weight w of the searched objective against (1 − w)·‖K‖², in [0, 1]: at 1 (default) the
-     *        gain's size is not penalized, at 0 only the gain's size counts.
+     * @brief Weights the searched objective by w against (1 − w)·‖K‖², w in [0, 1]: at 1 (default)
+     *        the gain's size is not penalized, at 0 only the gain's size counts.
      */
     T objective_weight{1};
 };

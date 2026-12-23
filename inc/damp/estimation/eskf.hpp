@@ -7,7 +7,8 @@
 
 /**
  * @file eskf.hpp
- * @brief Error-state Kalman filter (ESKF) for attitude: its designs and its runtime
+ * @brief Estimates an attitude with an error-state Kalman filter (ESKF): its designs and its
+ *        runtime.
  *
  * Indirect (error-state) filter: the estimator tracks a small correction δx
  * while the full nominal state (quaternion, biases) is integrated outside the
@@ -164,8 +165,9 @@ template<typename T, DensityField F>
 template<typename T = double>
 struct AttitudeNoise {
     /**
-     * @brief White noise of the gyroscope, the datasheet's rate noise density N, a one-sided amplitude density
-     *        [rad/s/√Hz], ≥ 0 (required): √2 times Kalibr's or the Allan deviation at 1 s
+     * @brief Gives the gyroscope's white noise, the datasheet's rate noise density N, a one-sided
+     *        amplitude density [rad/s/√Hz], ≥ 0 (required): √2 times Kalibr's or the Allan
+     *        deviation at 1 s.
      */
     T gyro_density = detail::required_density<T, detail::DensityField::gyro>();
 
@@ -184,8 +186,8 @@ struct AttitudeNoise {
 
 /**
  * @struct ESKFResult
- * @brief Error-state Kalman filter design: the process-noise density, the readings' covariance, the
- *        initial covariance, and whether and why it failed.
+ * @brief Holds an error-state Kalman filter design: the process-noise density, the readings'
+ *        covariance, the initial covariance, and whether and why it failed.
  *
  * It runs on @ref ESKFOrientationFilter, @ref InsNavigator, or @ref ErrorStateKalmanFilter. Q is a density
  * on the rate of the error state, not a covariance per step: each predict integrates it over its own dt,

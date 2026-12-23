@@ -7,8 +7,8 @@
 
 /**
  * @file qp.hpp
- * @brief Dense convex quadratic programming: Goldfarb–Idnani dual active-set
- *        solver over the library's fixed-size matrices.
+ * @brief Solves dense convex quadratic programs: the Goldfarb–Idnani dual active-set solver over
+ *        the library's fixed-size matrices.
  *
  * Solves the strictly convex QP
  * @f[

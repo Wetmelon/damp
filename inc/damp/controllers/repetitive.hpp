@@ -148,7 +148,11 @@ struct RepetitiveGains {
         return dc;
     }
 
-    /** @brief Whether the tuning runs: N ≥ 2, 0 < k_rc ≤ 2, q₀ > 0, the output tap's window in the past, and a filter that does not amplify (DC gain ≤ 1, to the rounding of its taps' sum). */
+    /**
+     * @brief Returns whether the tuning runs: N ≥ 2, 0 < k_rc ≤ 2, q₀ > 0, the output tap's window
+     *        in the past, and a filter that does not amplify (DC gain ≤ 1, to the rounding of its
+     *        taps' sum).
+     */
     [[nodiscard]] constexpr bool valid() const {
         if (period < 2) {
             return false;

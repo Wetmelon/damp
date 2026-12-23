@@ -7,7 +7,8 @@
 
 /**
  * @file pid_design.hpp
- * @brief design::pid: a PID from a tuning rule on a model, or from gains you have, deployed at Ts
+ * @brief Designs a PID from a tuning rule on a model, or from gains you have, deployed at Ts:
+ *        design::pid.
  *
  * @defgroup pid_design PID Design
  * @brief One design call: design::pid(model, Ts, rule, opts...) → PIDResult → PIDController

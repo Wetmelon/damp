@@ -132,10 +132,10 @@ struct [[nodiscard]] ScheduleResult {
     T                       hysteresis{0};                       ///< How far past the boundary between two points a table of MPC designs switches (a SwitchHysteresis; 0: at the boundary)
 
     /**
-     * @brief The table with its points and every design in another scalar: failed with
+     * @brief Returns the table with its points and every design in another scalar: failed with
      *        `invalid_parameter` at the first point that is not finite in U or not above the one
-     *        before it there, two points U does not tell apart, and with a design's own status where
-     *        its `as<U>()` refuses it, as an MPC's whose Hessian does not factor in U
+     *        before it there, two points U does not tell apart, and with a design's own status
+     *        where its `as<U>()` refuses it, as an MPC's whose Hessian does not factor in U.
      */
     template<typename U>
     constexpr ScheduleResult<damp::remove_cvref_t<decltype(damp::as<U>(damp::declval<const Design&>()))>, NP, U> as() const {

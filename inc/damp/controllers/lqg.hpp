@@ -7,7 +7,9 @@
 
 /**
  * @file lqg.hpp
- * @brief The linear-quadratic Gaussian law: LQG, the StateFeedback of design::state_feedback with a filter (a KalmanNoise, ObserverPoles, or an ObserverGain), with or without a disturbance model, and LQGResult
+ * @brief Runs the linear-quadratic Gaussian law: LQG, the StateFeedback of design::state_feedback
+ *        with a filter (a KalmanNoise, ObserverPoles, or an ObserverGain), with or without a
+ *        disturbance model, and LQGResult.
  *
  * design::state_feedback(plant, [Ts,] LQRCost{.Q, .R, .N}, KalmanNoise{.Q, .R}[, TrackedOutputs{{i, …}} or a disturbance model][, InputDelay<N>{θ}])
  * (state_feedback.hpp) → LQGResult → LQG. With an InputDelay the filter carries the inputs still on their way.

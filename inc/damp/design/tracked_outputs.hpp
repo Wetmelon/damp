@@ -7,7 +7,7 @@
 
 /**
  * @file tracked_outputs.hpp
- * @brief The outputs a law holds at y_ref: the TrackedOutputs option
+ * @brief Picks the outputs a law holds at y_ref: the TrackedOutputs option.
  */
 
 #include "damp/backend.hpp"
@@ -79,7 +79,7 @@ struct TrackedOutputs {
     size_t outputs[NZ]{};                     ///< Zero-based indices of the measured outputs held at y_ref, each once; y_ref follows their order (left out: every measured output)
 };
 
-/** @brief Every measured output held at y_ref: no list. */
+/** @brief Holds every measured output at y_ref: no list. */
 template<>
 struct TrackedOutputs<0> {
     static constexpr size_t listed = 0;       ///< None: every measured output

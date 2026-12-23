@@ -47,7 +47,7 @@ struct StdMathFallback {
      */
     static damp::pair<T, T> sincos(T x) { return {std::sin(x), std::cos(x)}; }
 
-    /** @brief {sin(2πt), cos(2πt)}, t in turns: \<cmath\> has none, so Damp's own kernel. */
+    /** @brief Returns {sin(2πt), cos(2πt)}, t in turns: \<cmath\> has none, so Damp's own kernel. */
     static damp::pair<T, T> sincos_turns(T t) {
         const auto sc = detail::sincos_turns(t);
         return {sc.sin, sc.cos};

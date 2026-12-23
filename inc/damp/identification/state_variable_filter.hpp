@@ -97,8 +97,8 @@ template<typename T = double>
 StateVariableFilterSpec(T) -> StateVariableFilterSpec<detail::literal_scalar_t<T>>;
 
 /**
- * @brief State-variable filter design: the filter's discrete model at Ts, which every signal shares, and
- *        whether and why the design failed.
+ * @brief Holds the design of a state-variable filter: the filter's discrete model at Ts, which
+ *        every signal shares, and whether and why the design failed.
  * @tparam T Scalar type.
  */
 template<typename T = double>

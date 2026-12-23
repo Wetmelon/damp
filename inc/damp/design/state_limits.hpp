@@ -7,9 +7,9 @@
 
 /**
  * @file state_limits.hpp
- * @brief StateLimits, the limits on a model's states: a trailing option of design::mpc and design::mhe,
- *        soft by default in both, and of design::state_feedback, whose law clamps the state's reference;
- *        and Softness, how far a soft limit gives, in a StateLimits and an OutputLimits
+ * @brief Limits a model's states: StateLimits, a trailing option of design::mpc and design::mhe,
+ *        soft by default in both, and of design::state_feedback, whose law clamps the state's
+ *        reference; and Softness, how far a soft limit gives, in a StateLimits and an OutputLimits.
  */
 
 #include "damp/backend.hpp"
@@ -225,7 +225,10 @@ struct StateLimits {
     // An array, so bare braces give NXC.
     size_t states[NXC]{}; ///< Zero-based indices of the model states it bounds, each once (one on an LQ law)
 
-    /** @brief The gain's terms that ask for the state, on an LQ law alone: indices of the plant's states 0 … NX − 1, then of the integrators. */
+    /**
+     * @brief Lists the gain's terms that ask for the state, on an LQ law alone: indices of the
+     *        plant's states 0 … NX − 1, then of the integrators.
+     */
     detail::OuterTerms<NO> outer = detail::no_outer_terms<NO>();
 
     /** @brief Lower bound per listed state [units of x], relaxed by softness.lower in a QP (default: unbounded). */

@@ -7,9 +7,9 @@
 
 /**
  * @file observer.hpp
- * @brief The filter design call, design::observer(plant, [Ts,] spec, opts…): the FixedGainObserver
- *        on the model the options build, its gain the steady-state Kalman gain of a KalmanNoise,
- *        placed at ObserverPoles, or given as an ObserverGain
+ * @brief Designs a filter, design::observer(plant, [Ts,] spec, opts…): the FixedGainObserver on the
+ *        model the options build, its gain the steady-state Kalman gain of a KalmanNoise, placed at
+ *        ObserverPoles, or given as an ObserverGain.
  *
  * One call, the gain spec positional, the options those of every filter design (a disturbance
  * model, a measured disturbance, the delays, a box on the disturbance's estimate). design::kalman(plant,
@@ -128,8 +128,9 @@ struct ObserverJordanPoles {
     JordanBlock<T> blocks[NB]{}; ///< The Jordan blocks; their sizes add up to the number of error poles placed
 
     /**
-     * @brief What the freedom of several readings is spent on: Separated (the default, as ObserverPoles
-     *        places), or a search for the lowest ConditionNumber or DepartureFromNormality.
+     * @brief Says what the freedom of several readings is spent on: Separated (the default, as
+     *        ObserverPoles places), or a search for the lowest ConditionNumber or
+     *        DepartureFromNormality.
      */
     JordanObjective objective{JordanObjective::Separated};
 
@@ -203,8 +204,8 @@ struct ObserverGain {
     static_assert(damp::is_floating_point_v<T>, "An ObserverGain's M is a Matrix of floating-point entries, or one floating-point number.");
 
     /**
-     * @brief The innovation gain of the current form (MATLAB®'s Mx), one row per state of the filter's
-     *        model and one column per reading: x̂ ← x̂ + M(y − C·x̂ − D·u).
+     * @brief Gives the innovation gain of the current form (MATLAB®'s Mx), one row per state of the
+     *        filter's model and one column per reading: x̂ ← x̂ + M(y − C·x̂ − D·u).
      */
     Matrix<NX, NY, T> M{};
 };
@@ -554,8 +555,8 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  * @return The design, an @ref ObserverResult of the spec's kind, on the discretized plant, its delay states, and d.
  *
  * @par Options
- * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: the d of a
- *   disturbance model other than an InputDisturbance is a state of the plant held over the period.
+ * - `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: d is a state of the plant held over the
+ *   period.
  * - `InputDelay`: the filter is on `discretize(plant, Ts, design::InputDelay<N>{θ})`: the plant, then the
  *   delay states v(k−1) … v(k−N) of the inputs still on their way. A Kalman or placed M is zero on their
  *   rows, as predict shifts the applied input in and the readings do not correct it, and their error poles

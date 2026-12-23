@@ -521,7 +521,7 @@ public:
         (void)detail::design_runs(cam.success, cam.status);
     }
 
-    /** @brief Not API: how a Law<kRes, T> starts. Its table is the type's, so the design is not read, and nothing converts it at run time. */
+    /** @brief Starts a Law<kRes, T>, whose table is the type's, so the design is not read, and nothing converts it at run time. Not API. */
     template<typename U>
         requires(Table::constant)
     constexpr explicit CamFollower(const design::CamProfileResult<NPts, Order, U>& /*design*/) {}

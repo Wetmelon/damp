@@ -26,8 +26,8 @@
 namespace damp::motor {
 
 /**
- * @brief The PI of an R–L current loop 1/(L s + R) at the bandwidth ω_c, on the plant sampled at
- *        `Ts`: its zero cancels the plant's pole, and the closed loop's pole is at −ω_c
+ * @brief Designs the PI of an R–L current loop 1/(L s + R) at the bandwidth ω_c, on the plant
+ *        sampled at `Ts`: its zero cancels the plant's pole, and the closed loop's pole is at −ω_c.
  *
  * The internal-model current controller of Harnefors and Nee, designed on the R–L plant held over
  * `Ts`, a = e^{−R·Ts/L}: with w = (1 − e^{−ω_c·Ts})/Ts, Kᵢ = w·R and Kp = w·L·x/(e^x − 1), x = R·Ts/L.
@@ -135,7 +135,8 @@ struct DqCommand {
 };
 
 /**
- * @brief dq current regulator: PI + decoupling FF → clamped Vdq.
+ * @brief Regulates a machine's dq current: a PI per axis and a decoupling feedforward, to a clamped
+ *        Vdq.
  *
  * Park / inv-Park and modulation stay on the machine adapter. Each axis's PI is a design::pid
  * design on that axis's 1/(L s + R), current_loop_pi(L, R, ω_c, Ts) or any rule: set_gains
@@ -270,7 +271,7 @@ public:
     // ---- gains --------------------------------------------------------------------------
 
     /**
-     * @brief Retune both axes from new designs, current_loop_pi on a re-identified L or R or at
+     * @brief Retunes both axes from new designs, current_loop_pi on a re-identified L or R or at
      *        another bandwidth: each PI takes its design's gains with set_gains, its integral and
      *        limits kept. The feedforward's own L, R, and λ are set_model's.
      *
@@ -295,16 +296,16 @@ public:
         return true;
     }
 
-    /** @brief The d axis's current PI: its gains(), its limits, i_term(), and valid(). */
+    /** @brief Returns the d axis's current PI: its gains(), its limits, i_term(), and valid(). */
     [[nodiscard]] constexpr const PIController<T>& d_axis() const { return d_; }
 
-    /** @brief The q axis's current PI, the same. */
+    /** @brief Returns the q axis's current PI, the same. */
     [[nodiscard]] constexpr const PIController<T>& q_axis() const { return q_; }
 
     // ---- limits -------------------------------------------------------------------------
 
     /**
-     * @brief Move one limit of each axis's PI: PIController::set_limits on each, both or neither
+     * @brief Moves one limit of each axis's PI: PIController::set_limits on each, both or neither.
      *
      * @param d The d axis's limit: an ActuatorLimits, an ActuatorRateLimits, or an IntegralLimits
      * @param q The q axis's
@@ -330,8 +331,8 @@ public:
     constexpr void set_plant_inversion(bool on) { plant_inversion_ff_ = on; }
 
     /**
-     * @brief The R–L–λ the feedforward reads, re-identified: the decoupling terms and the plant
-     *        inversion take them from the next step (the PIs are retuned with set_gains)
+     * @brief Sets the R–L–λ the feedforward reads, re-identified: the decoupling terms and the
+     *        plant inversion take them from the next step (the PIs are retuned with set_gains).
      *
      * @param Ldq    [H] dq inductances
      * @param R      [ohm] phase resistance

@@ -7,8 +7,9 @@
 
 /**
  * @file measurement_filter.hpp
- * @brief MeasurementFilter: the filter between the plant's reading and the law, among the options of
- *        design::pid, the lead-lag designs, design::smith_predictor, and design::loop_margins
+ * @brief Puts a filter between the plant's reading and the law: MeasurementFilter, among the
+ *        options of design::pid, the lead-lag designs, design::smith_predictor, and
+ *        design::loop_margins.
  */
 
 #include "damp/backend.hpp"

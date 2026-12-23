@@ -61,10 +61,10 @@ struct MpcShape {
     size_t nt_max{0};          ///< Rows held for the terminal set, the room an `InvariantSet<N>` names (0: none)
     Holds  parts{Holds::none}; ///< What the law holds beyond its QP: `Holds::point`, an operating point (an OperatingPoint, or a linearization as the plant)
 
-    /** @brief The law's model: the plant's states, then the input delay states. */
+    /** @brief Returns the states of the law's model: the plant's, then the input delay states. */
     [[nodiscard]] constexpr size_t nxl() const { return nx + (nid * nu); }
 
-    /** @brief The disturbance channels [d̂; d] of the QP and the target: the nd estimated, then the nm measured. */
+    /** @brief Returns the disturbance channels [d̂; d] of the QP and the target: the nd estimated, then the nm measured. */
     [[nodiscard]] constexpr size_t ndm() const { return nd + nm; }
 
     /** @brief Whether the law runs about an operating point. */

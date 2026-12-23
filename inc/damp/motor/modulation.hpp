@@ -87,7 +87,7 @@ enum class PwmScheme : uint8_t {
 };
 
 /**
- * @brief Result of a duty-map: half-bridge duties plus an over-modulation flag
+ * @brief Holds what a duty map returns: the half-bridge duties and an over-modulation flag.
  * @ingroup modulation
  *
  * The duties are always a usable command (clamped to [0, 1]); is_clipped reports

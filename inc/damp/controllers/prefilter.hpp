@@ -7,7 +7,7 @@
 
 /**
  * @file prefilter.hpp
- * @brief A filter on a law's reference: design::prefilter → design::PrefilterResult → Prefilter
+ * @brief Filters a law's reference: design::prefilter → design::PrefilterResult → Prefilter.
  */
 
 #include "damp/backend.hpp"

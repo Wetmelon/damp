@@ -7,7 +7,7 @@
 
 /**
  * @file state_feedback_runtime.hpp
- * @brief StateFeedback: the runtime of every LQ design, and the Law that names it
+ * @brief Runs every LQ design: StateFeedback, and the Law that names it.
  *
  * design::state_feedback(plant, [Ts,] spec, opts...) (state_feedback.hpp) → StateFeedbackResult
  * → StateFeedback, whichever options the design took. LQR, LQI, LQG, and LQGI (lqr.hpp, lqi.hpp,

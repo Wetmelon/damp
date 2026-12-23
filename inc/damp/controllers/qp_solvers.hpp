@@ -8,8 +8,8 @@
 
 /**
  * @file qp_solvers.hpp
- * @brief The QP solvers an MPC's or an MHE's tick runs on: the warm-started active set, their
- *        default, and the stateless active set, ADMM, and interior-point ones that take its place.
+ * @brief Solves the QP of an MPC's or an MHE's tick: the warm-started active set, their default,
+ *        and the stateless active set, ADMM, and interior-point solvers that take its place.
  *
  * Each solves the strictly convex QP of design/qp.hpp, min ½xᵀHx + fᵀx on A x ≤ b, as an object: one
  * that keeps a factor or a warm start keeps it from one tick to the next. design::solve_qp and the
@@ -267,7 +267,7 @@ struct AdmmSpec {
     bool   adapt_rho{true};                      ///< Whether the solve adapts the penalties, ρ and the binding rows' weight, every adapt_every iterations; false keeps rho as given (default true)
 };
 
-/** @brief No settings given: AdmmSpec's defaults in the scalar of the QP solved (`AdmmSolver{}`). */
+/** @brief Stands for no settings given: AdmmSpec's defaults in the scalar of the QP solved (`AdmmSolver{}`). */
 template<>
 struct AdmmSpec<void> {};
 

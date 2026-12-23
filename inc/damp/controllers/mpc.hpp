@@ -7,10 +7,11 @@
 
 /**
  * @file mpc.hpp
- * @brief Constrained linear MPC: condensed-QP synthesis (`design::mpc`) and the fixed-budget
- *        runtime `damp::MPC`, on the measured state or through a filter (Kalman, placed at ObserverPoles or given an ObserverGain), offset-free
- *        with a disturbance model, with a DARE terminal cost by default, an opt-in
- *        Gilbert–Tan positively invariant terminal set, and its unconstrained loop certified.
+ * @brief Designs and runs constrained linear MPC: a condensed QP (`design::mpc`) and the
+ *        fixed-budget runtime `damp::MPC`, on the measured state or through a filter (Kalman,
+ *        placed at ObserverPoles or given an ObserverGain), offset-free with a disturbance model,
+ *        with a DARE terminal cost by default, an opt-in Gilbert–Tan positively invariant terminal
+ *        set, and its unconstrained loop certified.
  *
  * Finite-horizon constrained control of a discrete-time plant
  * @f$ x_{k+1} = A x_k + B u_k + B_d d_k,\; y_k = C x_k @f$, where
@@ -1056,13 +1057,25 @@ class MPC
     // detail::MPCCore's comment says how the QP is posed and how a design about a point is formed.
 
 public:
-    /** @brief y_ref held over the horizon: a ColVec, one value per held output in braces, or a scalar for one; a tick takes a Preview of the NP steps in its place. */
+    /**
+     * @brief Holds y_ref over the horizon: a ColVec, one value per held output in braces, or a
+     *        scalar for one; a tick takes a Preview of the NP steps in its place.
+     */
     using Reference = Core::Reference;
 
-    /** @brief The reference at steps 1 … NP. Entry 0 is y_ref at sample 1, the end of the period that a MeasuredPreview's entry 0 covers; on a continuous plant it is y_ref over that period. */
+    /**
+     * @brief Gives y_ref at steps 1 … NP. Entry 0 is y_ref at sample 1, the end of the period that
+     *        a MeasuredPreview's entry 0 covers; on a continuous plant it is y_ref over that
+     *        period.
+     */
     using Preview = Core::Preview;
 
-    /** @brief The measured disturbance at each period 0 … NP − 1 of the horizon, entry k acting from sample k to k + 1: what a tick takes in place of d on a design with a DisturbancePreview. Entry 0 acts from now on, a sample before a Preview's, which is y_ref at sample 1. */
+    /**
+     * @brief Gives the measured disturbance at each period 0 … NP − 1 of the horizon, entry k
+     *        acting from sample k to k + 1: what a tick takes in place of d on a design with a
+     *        DisturbancePreview. Entry 0 acts from now on, a sample before a Preview's, which is
+     *        y_ref at sample 1.
+     */
     using MeasuredPreview = Core::MeasuredPreview;
 
     using InputPreview = Core::InputPreview; ///< The input target per move

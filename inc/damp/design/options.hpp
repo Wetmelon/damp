@@ -7,7 +7,7 @@
 
 /**
  * @file options.hpp
- * @brief Trailing design options recognized by their kind: at most one of each kind, in any
+ * @brief Recognizes a design's trailing options by their kind: at most one of each kind, in any
  *        order, each with its default when absent.
  *
  * A design call takes its model features as a trailing pack, `fn(sys, …, opts...)`. Each option
@@ -53,8 +53,9 @@
 namespace damp::design {
 
 /**
- * @brief The kinds of trailing design option: the tag each option type names as its option_kind.
- *        Each tag's comment starts with the option types of the kind, as a call spells them.
+ * @brief Names the kinds of trailing design option: the tag each option type gives as its
+ *        option_kind. Each tag's comment starts with the option types of the kind, as a call spells
+ *        them.
  */
 namespace kind {
 
@@ -107,10 +108,10 @@ struct ParameterLimits {};       ///< ParameterLimits: the bounds an RLS keeps i
 struct InitialEstimate {};       ///< InitialEstimate: the estimate a recursive estimator starts from
 struct InitialCovariance {};     ///< InitialCovariance: the error covariance a recursive Kalman filter starts from
 struct InnovationDeadband {};    ///< InnovationDeadband: the size below which an InnovationDOB ignores an innovation
-struct ComplementaryEstimate {}; ///< ScalarEstimate or OrientationEstimate: what a complementary filter estimates
+struct ComplementaryEstimate {}; ///< OrientationEstimate or ScalarEstimate: what a complementary filter estimates
 struct ReferenceFrame {};        ///< ReferenceFrame: the navigation frame, NED or ENU, an orientation filter estimates in
 struct FrequencyLimits {};       ///< FrequencyLimits: the frequency band a SOGI-FLL or a PLL tracks in
-struct PLLInput {};              ///< SinglePhase, ThreePhase, or PositiveSequence: the signal a PLL locks to
+struct PLLInput {};              ///< ThreePhase, SinglePhase, or PositiveSequence: the signal a PLL locks to
 struct InterpolatePosition {};   ///< InterpolatePosition: an EncoderTracker's position() returns its loop's sub-count estimate
 struct OperatingPoint {};        ///< OperatingPoint: the point a model is linearized or trimmed about, a relay test oscillates about, or a design works about
 struct JacobianStep {};          ///< JacobianStep: the relative step of a central-difference Jacobian
@@ -205,7 +206,7 @@ struct Unset {
     }
 };
 
-/** @brief An option of the kind `Kind`: a type that names it, `using option_kind = Kind;`. */
+/** @brief Names the kind `Kind` as its own, which makes it an option of that kind: `using option_kind = Kind;`. */
 template<typename O, typename Kind>
 concept OptionOf = requires { typename damp::remove_cvref_t<O>::option_kind; } && damp::is_same_v<typename damp::remove_cvref_t<O>::option_kind, Kind>;
 

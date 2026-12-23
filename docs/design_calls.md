@@ -235,10 +235,10 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 | `InitialEstimate` | ✓ | ✓ | ✓ |  | ✓ | ✓ |  |  |  |  |  |  | ✓ |  |  |  |  |
 | `InitialCovariance` | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | `InnovationDeadband` |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |  |
-| `ScalarEstimate` or `OrientationEstimate` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |
+| `OrientationEstimate` or `ScalarEstimate` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |
 | `ReferenceFrame` |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ | ✓ | ✓ |  |
 | `FrequencyLimits` |  |  |  |  |  |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |
-| `SinglePhase`, `ThreePhase`, or `PositiveSequence` |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |
+| `ThreePhase`, `SinglePhase`, or `PositiveSequence` |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |
 | `InterpolatePosition` |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |
 | `OperatingPoint` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |
 | `LimitCycle` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |

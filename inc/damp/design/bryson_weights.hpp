@@ -111,7 +111,7 @@ struct BrysonWeights {
 
 // One with neither .x_max nor .y_max is refused where a design reads it (bryson_spelled), not here: the
 // compiler forms BrysonWeights<> while it deduces the counts of a single list.
-/** @brief BrysonWeights with a list left out, whose member is empty: every one a design takes. */
+/** @brief Weights a cost with one of the lists left out, whose member is empty: every BrysonWeights a design takes. */
 template<size_t NX, size_t NU, typename T, size_t NY, size_t NDU>
     requires(NX == 0 || NU == 0 || NY == 0 || NDU == 0)
 struct BrysonWeights<NX, NU, T, NY, NDU> {

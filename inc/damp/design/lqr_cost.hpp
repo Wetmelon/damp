@@ -7,7 +7,8 @@
 
 /**
  * @file lqr_cost.hpp
- * @brief LQRCost, the quadratic cost of an LQ design: design::state_feedback's spec
+ * @brief Weights the states and the inputs of an LQ design: LQRCost, its quadratic cost, which is
+ *        design::state_feedback's spec.
  */
 
 #include "damp/backend.hpp"

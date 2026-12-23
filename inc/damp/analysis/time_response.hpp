@@ -457,7 +457,7 @@ template<typename T>
 
 } // namespace detail
 
-/** @brief The band a response settles into, about its final value, in the measures that take one: `{.fraction = 0.05}`. */
+/** @brief Sets the band a response settles into, about its final value, in the measures that take one: `{.fraction = 0.05}`. */
 template<typename T = double>
 struct SettlingBand {
     T fraction{static_cast<T>(0.02)}; ///< Its half-width, a fraction of the change (step_info) or of the peak error (response_info) (default 0.02: ±2 %)

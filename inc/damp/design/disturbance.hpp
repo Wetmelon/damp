@@ -7,7 +7,9 @@
 
 /**
  * @file disturbance.hpp
- * @brief The disturbance a design models: InputDisturbance, OutputDisturbance, PlantDisturbance, or CustomDisturbance; and a MeasuredDisturbance, one it is given
+ * @brief Models the disturbances on a design's plant: InputDisturbance, OutputDisturbance,
+ *        PlantDisturbance, or CustomDisturbance for one it estimates, and MeasuredDisturbance for
+ *        one it is given.
  *
  * A disturbance model is the disturbance option of design::observer (and design::kalman),
  * design::mhe, and design::state_feedback and design::mpc with a filter: ND
@@ -144,8 +146,9 @@ struct InputDisturbance {
     size_t outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once (left out: every tracked output)
 
     /**
-     * @brief Random walk q of d (ND × ND, positive definite): (units of u)²/s on a continuous plant, per
-     *        step on a discrete one. A Kalman filter's design does not compile without it.
+     * @brief Sets the random walk q of d (ND × ND, positive definite): (units of u)²/s on a
+     *        continuous plant, per step on a discrete one. A Kalman filter's design does not
+     *        compile without it.
      */
     Matrix<NDW, NDW, T> walk{};
 };
@@ -156,8 +159,9 @@ struct InputDisturbance<0, NDW, T> {
     using option_kind = kind::Disturbance; ///< Design option kind
 
     /**
-     * @brief Random walk q of d (ND × ND, positive definite): (units of u)²/s on a continuous plant, per
-     *        step on a discrete one. A Kalman filter's design does not compile without it.
+     * @brief Sets the random walk q of d (ND × ND, positive definite): (units of u)²/s on a
+     *        continuous plant, per step on a discrete one. A Kalman filter's design does not
+     *        compile without it.
      */
     Matrix<NDW, NDW, T> walk{};
 };
@@ -233,8 +237,9 @@ struct OutputDisturbance {
     size_t outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once (left out: every tracked output)
 
     /**
-     * @brief Random walk q of d (ND × ND, positive definite): (units of y)²/s on a continuous plant, per
-     *        step on a discrete one. A Kalman filter's design does not compile without it.
+     * @brief Sets the random walk q of d (ND × ND, positive definite): (units of y)²/s on a
+     *        continuous plant, per step on a discrete one. A Kalman filter's design does not
+     *        compile without it.
      */
     Matrix<NDW, NDW, T> walk{};
 };
@@ -245,8 +250,9 @@ struct OutputDisturbance<0, NDW, T> {
     using option_kind = kind::Disturbance; ///< Design option kind
 
     /**
-     * @brief Random walk q of d (ND × ND, positive definite): (units of y)²/s on a continuous plant, per
-     *        step on a discrete one. A Kalman filter's design does not compile without it.
+     * @brief Sets the random walk q of d (ND × ND, positive definite): (units of y)²/s on a
+     *        continuous plant, per step on a discrete one. A Kalman filter's design does not
+     *        compile without it.
      */
     Matrix<NDW, NDW, T> walk{};
 };
@@ -302,8 +308,9 @@ struct PlantDisturbance {
     size_t outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once (left out: every tracked output)
 
     /**
-     * @brief Random walk q of d (ND × ND, positive definite): (units of d)²/s on a continuous plant, per
-     *        step on a discrete one. A Kalman filter's design does not compile without it.
+     * @brief Sets the random walk q of d (ND × ND, positive definite): (units of d)²/s on a
+     *        continuous plant, per step on a discrete one. A Kalman filter's design does not
+     *        compile without it.
      */
     Matrix<NDW, NDW, T> walk{};
 };
@@ -314,8 +321,9 @@ struct PlantDisturbance<0, NDW, T> {
     using option_kind = kind::Disturbance; ///< Design option kind
 
     /**
-     * @brief Random walk q of d (ND × ND, positive definite): (units of d)²/s on a continuous plant, per
-     *        step on a discrete one. A Kalman filter's design does not compile without it.
+     * @brief Sets the random walk q of d (ND × ND, positive definite): (units of d)²/s on a
+     *        continuous plant, per step on a discrete one. A Kalman filter's design does not
+     *        compile without it.
      */
     Matrix<NDW, NDW, T> walk{};
 };
@@ -388,8 +396,9 @@ struct CustomDisturbance {
     size_t outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once (left out: every tracked output)
 
     /**
-     * @brief Random walk q of d (ND × ND, positive definite): (units of d)²/s on a continuous plant, per
-     *        step on a discrete one. A Kalman filter's design does not compile without it.
+     * @brief Sets the random walk q of d (ND × ND, positive definite): (units of d)²/s on a
+     *        continuous plant, per step on a discrete one. A Kalman filter's design does not
+     *        compile without it.
      */
     Matrix<NDW, NDW, T> walk{};
 };
@@ -404,8 +413,9 @@ struct CustomDisturbance<NX, NY, ND, 0, T, NDW> {
     Matrix<NY, ND, T>       Cd{};          ///< C_d (NY × ND): how d enters the readings directly (left out: zero)
 
     /**
-     * @brief Random walk q of d (ND × ND, positive definite): (units of d)²/s on a continuous plant, per
-     *        step on a discrete one. A Kalman filter's design does not compile without it.
+     * @brief Sets the random walk q of d (ND × ND, positive definite): (units of d)²/s on a
+     *        continuous plant, per step on a discrete one. A Kalman filter's design does not
+     *        compile without it.
      */
     Matrix<NDW, NDW, T> walk{};
 };
@@ -522,7 +532,10 @@ template<typename T>
     requires damp::is_floating_point_v<T>
 MeasuredDisturbance(T) -> MeasuredDisturbance<1, 1, T>;
 
-/** @brief A disturbance model with states: InputDisturbance, OutputDisturbance, PlantDisturbance, or CustomDisturbance (every one but Absent). */
+/**
+ * @brief Models a disturbance with states: InputDisturbance, OutputDisturbance, PlantDisturbance,
+ *        or CustomDisturbance (every one but Absent).
+ */
 template<typename S>
 concept DisturbanceModel = OptionOf<S, kind::Disturbance> && !damp::is_same_v<damp::remove_cvref_t<S>, detail::Absent>;
 
@@ -538,7 +551,10 @@ inline constexpr bool disturbance_fits<CustomDisturbance<NXD, NYD, ND, NZ, U, ND
 
 } // namespace detail
 
-/** @brief A disturbance model on a plant of NX states and NY outputs in T: a CustomDisturbance of those sizes and scalar, or one that takes the plant's own. */
+/**
+ * @brief Models a disturbance on a plant of NX states and NY outputs in T: a CustomDisturbance of
+ *        those sizes and scalar, or one that takes the plant's own.
+ */
 template<typename S, size_t NX, size_t NY, typename T>
 concept DisturbanceModelFor = DisturbanceModel<S> && detail::disturbance_fits<damp::remove_cvref_t<S>, NX, NY, T>;
 

@@ -7,9 +7,9 @@
 
 /**
  * @file adrc.hpp
- * @brief Active Disturbance Rejection Control: design::adrc(plant, Ts, ADRCSpec{…}, opts...) or
- *        design::adrc<NX>(ADRCSpec{…}, Ts, opts...) → a StateFeedbackResult → ADRC, an alias of
- *        StateFeedback
+ * @brief Designs and runs active disturbance rejection control: design::adrc(plant, Ts,
+ *        ADRCSpec{…}, opts...) or design::adrc<NX>(ADRCSpec{…}, Ts, opts...) → a
+ *        StateFeedbackResult → ADRC, an alias of StateFeedback.
  *
  * Linear ADRC: an extended-state observer (ESO) estimates the plant output, its derivatives, and
  * the total disturbance f on the model y⁽ⁿ⁾ = f + b₀u, and state feedback on that estimate cancels

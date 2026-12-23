@@ -43,25 +43,27 @@ enum class [[nodiscard]] EncoderVerdict : uint8_t {
 template<typename T = float>
 struct EncoderGateSpec {
     /**
-     * @brief Deviation from the prediction that is always allowed [counts]: quantization, noise, and the
-     *        error of the velocity estimate over a reading interval. A value that is not positive (0 is the
-     *        default) or not finite turns the jump check off.
+     * @brief Sets the deviation from the prediction that is always allowed [counts]: quantization,
+     *        noise, and the error of the velocity estimate over a reading interval. A value that is
+     *        not positive (0 is the default) or not finite turns the jump check off.
      */
     T tolerance{T{0}};
     /**
-     * @brief Largest acceleration of the axis [counts/s²]. The window widens by ½·a·t² with the time t since
-     *        the last accepted reading, so it opens across dropped readings. A value that is not positive (0
-     *        is the default) or not finite does not widen it.
+     * @brief Sets the largest acceleration of the axis [counts/s²]. The window widens by ½·a·t²
+     *        with the time t since the last accepted reading, so it opens across dropped readings.
+     *        A value that is not positive (0 is the default) or not finite does not widen it.
      */
     T max_accel{T{0}};
     /**
-     * @brief Longest time without an accepted reading [s] (default 0.01). Past it the gate raises the stale
-     *        fault and unlocks. A value that is not positive or not finite turns the fault off.
+     * @brief Sets the longest time without an accepted reading [s] (default 0.01). Past it the gate
+     *        raises the stale fault and unlocks. A value that is not positive or not finite turns
+     *        the fault off.
      */
     T stale_time{static_cast<T>(0.01)};
     /**
-     * @brief Consecutive readings, each consistent with the last, that confirm a new position (default 4):
-     *        at start-up, after a jump that persists, and after the stale fault. 1 takes the first reading.
+     * @brief Sets how many readings in a row, each consistent with the last, confirm a new position
+     *        (default 4): at start-up, after a jump that persists, and after the stale fault. 1
+     *        takes the first reading.
      */
     uint16_t resync_count{4};
 

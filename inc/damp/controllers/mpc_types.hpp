@@ -7,9 +7,10 @@
 
 /**
  * @file mpc_types.hpp
- * @brief The types of an MPC design: what it is given (MPCCost, OutputLimits,
- *        CoupledLimits, IntegerInputs, HoldSteps, and the terminal options DareCost, TerminalCost, and InvariantSet), the limits its law holds
- *        (detail::MPCLimits), and what it hands its runtime (MPCArtifacts, MPCResult).
+ * @brief Defines the types of an MPC design: what it is given (MPCCost, OutputLimits,
+ *        CoupledLimits, IntegerInputs, HoldSteps, and the terminal options DareCost, TerminalCost,
+ *        and InvariantSet), the limits its law holds (detail::MPCLimits), and what it hands its
+ *        runtime (MPCArtifacts, MPCResult).
  *
  * The design is design::mpc and the runtime MPC (mpc.hpp), over detail/mpc_design.hpp and
  * detail/mpc_core.hpp. The QP's box rows, which the design writes and the runtime's set_limits
@@ -803,7 +804,7 @@ struct MPCDisturbancePreview {
  */
 template<MpcShape S, typename T = double>
 struct [[nodiscard]] MPCArtifacts {
-    /** @brief The artifacts in another scalar: as<U>()'s type. */
+    /** @brief Names the artifacts in another scalar: as<U>()'s type. */
     template<typename U>
     using as_t = MPCArtifacts<S, U>;
 
@@ -854,13 +855,13 @@ struct [[nodiscard]] MPCArtifacts {
     ColVec<S.nxc, T> scale_x{};      ///< Scale factors of the bounded states
     T                scale_slack{1}; ///< The slack's scale factor: ε is this times the QP's
 
-    /** @brief The limits in force: the design's, or the last set_limits (the runtime's clamp). */
+    /** @brief Holds the limits in force: the design's, or the last set_limits (the runtime's clamp). */
     detail::MPCConstraintSet<S.nuc, S.nxc, S.nyc, T, S.ndu, S.ncl> constraints{};
 
     /** @brief What the coupled limits read, where a CoupledLimits gave some. */
     [[no_unique_address]] detail::maybe<(S.ncl > 0), detail::MPCCoupling<S.ncl, S.nclp, S.nu, S.ny, T>, detail::LqSlot::mpc_coupling> coupling{};
 
-    /** @brief The inputs that take integer values (IntegerInputs::inputs), where the design has any: at unit scale in the QP. */
+    /** @brief Lists the inputs that take integer values (IntegerInputs::inputs), where the design has any: at unit scale in the QP. */
     [[no_unique_address]] detail::maybe<(S.nui > 0), damp::array<size_t, S.nui>, detail::LqSlot::mpc_integers> integer_inputs{};
 
     /** @brief The period of the horizon each planned move is made at, where a HoldSteps spaces them (detail::mpc_move_start). */
@@ -1294,9 +1295,9 @@ template<MpcShape S, typename T>
 
 /**
  * @struct MPCResult
- * @brief An MPC design: the condensed QP, the estimator when there is one, the steady-state
- *        target the runtime poses the QP about, and the limits the law starts with; consumed by
- *        damp::MPC
+ * @brief Holds an MPC design, which damp::MPC runs: the condensed QP, the estimator when there is
+ *        one, the steady-state target the runtime poses the QP about, and the limits the law starts
+ *        with.
  *
  * The runtime starts from `limits`, as an LQ law starts from `StateFeedbackResult::limits`. Limits
  * edited on the result before it is deployed rewrite the QP's bounds as `set_limits()` does. Limits
@@ -1373,8 +1374,8 @@ struct [[nodiscard]] MPCResult {
     }
 
     /**
-     * @brief The unconstrained receding-horizon law as a discrete controller block: state u_prev,
-     *        inputs [y_ref; d; x], output u
+     * @brief Returns the unconstrained receding-horizon law as a discrete controller block: state
+     *        u_prev, inputs [y_ref; d; x], output u.
      *
      * While no row of the QP is active its minimizer is linear in its data, and the runtime poses
      * it about the steady-state target (x_t, u_t) of y_ref and d: with y_ref held over the horizon the

@@ -7,7 +7,8 @@
 
 /**
  * @file fopdt.hpp
- * @brief The first-order-plus-dead-time model: what a step test fits and design::pid tunes on
+ * @brief Models a plant as a first-order lag plus a dead time: what a step test fits and
+ *        design::pid tunes on.
  *
  * `design::fit_fopdt` fits one to a recorded step, and `FirstOrderPlantEstimator::model()` gives one
  * online. `design::pid` tunes a PID on it with SIMC or AMIGO.

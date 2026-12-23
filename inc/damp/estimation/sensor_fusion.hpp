@@ -274,7 +274,8 @@ template<typename... Opts>
 
 /**
  * @struct ComplementaryResult
- * @brief Design result for a complementary filter: crossover time constant τ and status.
+ * @brief Holds a complementary filter design: its crossover time constant τ, and whether and why it
+ *        failed.
  *
  * Both `ComplementaryFilter<T>` (orientation) and `ComplementaryFilter<T, T>` (one scalar) are built
  * from it. A filter built from a failed design does not compile when constant-evaluated, and the
@@ -389,7 +390,7 @@ struct MadgwickGains {
 
 /**
  * @struct MadgwickResult
- * @brief Madgwick filter design: its gain β, and whether and why it failed.
+ * @brief Holds a Madgwick filter design: its gain β, and whether and why it failed.
  *
  * A runtime built from a failed design does not compile when constant-evaluated, and the error names
  * `status`. At run time it is not `valid()`.
@@ -524,7 +525,7 @@ struct MahonyGains {
 
 /**
  * @struct MahonyResult
- * @brief Mahony filter design: its gains Kp and Ki, and whether and why it failed.
+ * @brief Holds a Mahony filter design: its gains Kp and Ki, and whether and why it failed.
  *
  * A runtime built from a failed design does not compile when constant-evaluated, and the error names
  * `status`. At run time it is not `valid()`.

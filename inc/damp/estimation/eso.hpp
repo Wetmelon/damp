@@ -7,7 +7,7 @@
 
 /**
  * @file eso.hpp
- * @brief Extended-state observer: design::eso → ESOResult → ESO
+ * @brief Designs and runs an extended-state observer: design::eso → ESOResult → ESO.
  *
  * The Han–Gao ESO for the SISO chain y⁽ⁿ⁾ = f + b₀ u. It estimates the output, its
  * derivatives, and the lumped disturbance f (model error, load, unknown input). ADRC is
@@ -74,7 +74,8 @@ struct ESOSpec {
 };
 
 /**
- * @brief Extended-state observer design: the continuous gains β and the discrete ESO at Ts.
+ * @brief Holds an extended-state observer design: the continuous gains β and the discrete ESO at
+ *        Ts.
  *
  * The runtime ticks @f$\bar z_k = \Phi \hat z_{k-1} + \Gamma u_{k-1}@f$, then
  * @f$\hat z_k = \bar z_k + L (y_k - \bar z_{k,0})@f$. Use `.as<U>()` to convert to another scalar, such
@@ -114,7 +115,10 @@ struct [[nodiscard]] ESOResult {
         return E;
     }
 
-    /** @brief The observer as a discrete state-space block from [u; y] to the estimate ẑ(k|k): the output's, its derivative's (NX = 2), then the disturbance's. */
+    /**
+     * @brief Returns the observer as a discrete state-space block from [u; y] to the estimate
+     *        ẑ(k|k): the output's, its derivative's (NX = 2), then the disturbance's.
+     */
     [[nodiscard]] constexpr StateSpace<NX + 1, 2, NX + 1, T> to_state_space() const {
         Matrix<1, NX + 1, T> C{};
         C(0, 0) = T{1};

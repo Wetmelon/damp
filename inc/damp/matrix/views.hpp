@@ -91,7 +91,7 @@ public:
         return mat_ptr->data()[(i * N) + i];
     }
 
-    /** @brief Not API: entry (r, c) of the diagonal matrix, 0 off the diagonal, so the view reads as a matrix. */
+    /** @brief Returns entry (r, c) of the diagonal matrix, 0 off the diagonal, so the view reads as a matrix. Not API. */
     [[nodiscard]] constexpr value_type operator()(size_t r, size_t c) const {
         if (r == c) {
             return static_cast<value_type>(mat_ptr->data()[(r * N) + r]);
@@ -279,12 +279,12 @@ public:
     /** @brief Returns entry c of the row, as `r(c)` does. */
     [[nodiscard]] constexpr auto& operator[](size_t c) const { return (*this)(c); }
 
-    /** @brief Not API: entry c, whatever the row index, so the view reads as a 1 × Cols matrix. */
+    /** @brief Returns entry c, whatever the row index, so the view reads as a 1 × Cols matrix. Not API. */
     [[nodiscard]] constexpr auto& operator()(size_t /*r*/, size_t c) {
         return operator()(c);
     }
 
-    /** @brief Not API: entry c, whatever the row index, so the view reads as a 1 × Cols matrix. */
+    /** @brief Returns entry c, whatever the row index, so the view reads as a 1 × Cols matrix. Not API. */
     [[nodiscard]] constexpr auto& operator()(size_t /*r*/, size_t c) const {
         return operator()(c);
     }
@@ -415,12 +415,12 @@ public:
     /** @brief Returns entry r of the column, as `c(r)` does. */
     [[nodiscard]] constexpr auto& operator[](size_t r) const { return (*this)(r); }
 
-    /** @brief Not API: entry r, whatever the column index, so the view reads as a Rows × 1 matrix. */
+    /** @brief Returns entry r, whatever the column index, so the view reads as a Rows × 1 matrix. Not API. */
     [[nodiscard]] constexpr auto& operator()(size_t r, size_t /*c*/) {
         return operator()(r);
     }
 
-    /** @brief Not API: entry r, whatever the column index, so the view reads as a Rows × 1 matrix. */
+    /** @brief Returns entry r, whatever the column index, so the view reads as a Rows × 1 matrix. Not API. */
     [[nodiscard]] constexpr auto& operator()(size_t r, size_t /*c*/) const {
         return operator()(r);
     }

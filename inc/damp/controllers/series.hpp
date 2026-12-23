@@ -7,7 +7,8 @@
 
 /**
  * @file series.hpp
- * @brief A filter on a law's command, and the actuator's limits after it: design::series → design::SeriesResult → Series
+ * @brief Filters a law's command, and holds the actuator's limits after the filter: design::series
+ *        → design::SeriesResult → Series.
  */
 
 #include "damp/backend.hpp"
