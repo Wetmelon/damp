@@ -349,7 +349,7 @@ public:
         asked_ = absolute(still);
         filtered_ = u;
         law().track(asked_, m...);
-        part_filter().reset(still);
+        static_cast<void>(part_filter().reset(still)); // the arguments are the application's to check
         cmd_.hand_over(u);
         pending_ = true; // the plant got u, not the command the law tracked
     }

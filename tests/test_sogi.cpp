@@ -18,6 +18,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
 
@@ -518,7 +519,8 @@ TEST_SUITE("sogi_fll") {
         for (int k = 0; k < 3000; ++k) {
             fll.step(std::sin(2.0 * std::numbers::pi * 58.0 * (k / 2000.0)));
         }
-        fll.reset(50.0);
+        REQUIRE(fll.reset(50.0));
+        CHECK_FALSE(fll.reset(damp::test::runtime_nan<double>()));
         CHECK(fll.frequency() == doctest::Approx(50.0));
         CHECK(fll.amplitude() == doctest::Approx(0.0));
     }

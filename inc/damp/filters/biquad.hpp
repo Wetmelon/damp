@@ -491,11 +491,17 @@ public:
      *
      * Use it to start a sensor's filter on its first reading. A filter with a pole at z = 1 has no such rest,
      * and starts from an output of 0.
+     *
+     * @return True when it restarted. False, with nothing changed, for a value that is not finite.
      */
-    constexpr void reset(T x) {
+    [[nodiscard]] constexpr bool reset(T x) {
+        if (!damp::isfinite(x)) {
+            return false;
+        }
         reset();
         x1_ = x;
         y1_ = x * detail::dc_gain(k_->b_dc, k_->a_dc);
+        return true;
     }
 
     /** @brief Returns the last output, y[n−1] of the delay line. */
@@ -758,11 +764,17 @@ public:
      *
      * Use it to start a sensor's filter on its first reading. A filter with a pole at z = 1 has no such rest,
      * and starts from an output of 0.
+     *
+     * @return True when it restarted. False, with nothing changed, for a value that is not finite.
      */
-    constexpr void reset(T x) {
+    [[nodiscard]] constexpr bool reset(T x) {
+        if (!damp::isfinite(x)) {
+            return false;
+        }
         [&]<size_t... I>(damp::index_sequence<I...> /*sections*/) {
-            ((section<I>().reset(x), x = section<I>().last_output()), ...); // each rests on the output of the one before it
+            ((static_cast<void>(section<I>().reset(x)), x = section<I>().last_output()), ...); // each rests on the output of the one before it
         }(damp::make_index_sequence<NSections>{});
+        return true;
     }
 
     // ---- gains --------------------------------------------------------------------------

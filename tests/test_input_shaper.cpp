@@ -183,7 +183,8 @@ TEST_SUITE("input_shaper") {
     TEST_CASE("unity DC gain: a seeded shaper passes a constant command from the first sample") {
         const auto               art = design::input_shaper({.frequency = 3.0, .damping_ratio = 0.1}, 1e-3, design::ZVD{});
         InputShaper<800, double> shaper(art);
-        shaper.reset(2.5);
+        REQUIRE(shaper.reset(2.5));
+        CHECK_FALSE(shaper.reset(damp::test::runtime_nan<double>())); // the delay line as it was
         for (int k = 0; k < 2000; ++k) {
             REQUIRE(shaper.step(2.5) == doctest::Approx(2.5)); // steady command unaffected
         }
@@ -379,7 +380,7 @@ TEST_SUITE("input_shaper") {
         constexpr auto kShaper = design::input_shaper({.frequency = 5.0, .damping_ratio = 0.05}, 1e-3, design::ZVD{});
         static_assert(kShaper.success);
         InputShaper<kShaper.max_delay()> shaper{kShaper.as<float>()}; // the design sizes the buffer
-        shaper.reset(2.0f);
+        REQUIRE(shaper.reset(2.0f));
         CHECK(shaper.set_gains(design::input_shaper({.frequency = 6.0f, .damping_ratio = 0.05f}, 1e-3f, design::ZVD{})));
         CHECK(shaper.step(2.0f) == doctest::Approx(2.0f));
         CHECK_FALSE(shaper.set_gains(design::input_shaper({.frequency = 4.0f, .damping_ratio = 0.05f}, 1e-3f, design::ZVD{}))); // longer than the buffer

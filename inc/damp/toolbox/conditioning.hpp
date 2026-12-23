@@ -276,10 +276,14 @@ public:
         init_ = false;
     }
 
-    /** @brief Sets the output to @p y, so the next call ramps from it (a bumpless start). */
-    constexpr void reset(T y) {
+    /** @brief Sets the output to @p y, so the next call ramps from it (a bumpless start): false, with nothing changed, for one that is not finite. */
+    [[nodiscard]] constexpr bool reset(T y) {
+        if (!damp::isfinite(y)) {
+            return false;
+        }
         y_ = y;
         init_ = true;
+        return true;
     }
 
 private:

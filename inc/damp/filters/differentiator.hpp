@@ -336,15 +336,23 @@ public:
     /** @brief Returns what the last step did with its sample: taken, or refused and both estimates held. */
     constexpr UpdateStatus last_status() const { return last_status_; }
 
+    /** @brief Restarts both estimates from 0, and clears the last status. */
+    constexpr void reset() { static_cast<void>(reset(T{0})); } // 0 is finite
+
     /**
-     * @brief Restarts the estimates from a known value and derivative, each 0 when left out, and clears the last status.
+     * @brief Restarts the estimates from a known value and derivative, and clears the last status.
      * @param value0      Estimate of the signal to start from, such as its first measurement.
-     * @param derivative0 Estimate of its derivative to start from.
+     * @param derivative0 Estimate of its derivative to start from (default: 0).
+     * @return True when it restarted. False, with nothing changed, for one that is not finite.
      */
-    constexpr void reset(T value0 = T{0}, T derivative0 = T{0}) {
+    [[nodiscard]] constexpr bool reset(T value0, T derivative0 = T{0}) {
+        if (!damp::isfinite(value0) || !damp::isfinite(derivative0)) {
+            return false;
+        }
         z0_ = value0;
         z1_ = derivative0;
         last_status_ = UpdateStatus::ok;
+        return true;
     }
 
 private:

@@ -162,7 +162,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | The last command | `last_command()` (#590) | MPC's `applied()` (#707) |
 | The period | `sample_time()` (#590) | |
 | The point | `operating_point()`, and `set_operating_point(op)`, false and nothing changed when refused | |
-| An estimator's state | `reset()`, `reset(x0)`, `reset(x0, P0)`, and `set_state(x)`, false and nothing changed when refused (#589) | a setter that returns nothing |
+| An estimator's or a filter's state | `reset()`, `reset(x0)`, `reset(x0, P0)`, and `set_state(x)`, false and nothing changed when refused (#589) | a setter that returns nothing |
 | The disturbance estimate | `disturbance_estimate()`, in the input's units, a number for one disturbance (#587) | |
 | **Names and units** | | |
 | A frequency | `frequency`, in Hz (#663) | a `_hz` suffix, a `frequency` in rad/s |

@@ -143,12 +143,22 @@ public:
         return true;
     }
 
-    /** @brief Puts the axis at a state, at rest at 0 where left out or not finite. */
-    constexpr void reset(const AxisState<T>& state = {}) {
-        const bool finite = damp::isfinite(state.velocity) && damp::isfinite(state.acceleration);
-        x_ = finite ? state : AxisState<T>{};
+    /** @brief Puts the axis at rest at 0. */
+    constexpr void reset() { static_cast<void>(reset(AxisState<T>{})); } // zeros are finite
+
+    /**
+     * @brief Puts the axis at a state.
+     *
+     * @return True when it restarted. False, with nothing changed, for a state that is not finite.
+     */
+    [[nodiscard]] constexpr bool reset(const AxisState<T>& state) {
+        if (!damp::isfinite(state.velocity) || !damp::isfinite(state.acceleration)) {
+            return false;
+        }
+        x_ = state;
         last_jerk_ = T{0};
         override_active_ = false;
+        return true;
     }
 
     // ---- the tick -----------------------------------------------------------------------

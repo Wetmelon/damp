@@ -297,7 +297,7 @@ public:
             return;
         }
         law().track(u, r, m...);
-        filter().reset(about(r));
+        static_cast<void>(filter().reset(about(r))); // the arguments are the application's to check
     }
 
     /** @brief Records the input the plant received, and what was added to the command before the clamp, as the law's own `back_calculate` does. */

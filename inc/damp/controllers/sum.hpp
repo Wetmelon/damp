@@ -590,7 +590,7 @@ private:
             if constexpr (detail::ObserverTerm<Term>) {
                 asked = term.step(about(y), T{0});
             } else if constexpr (detail::FeedforwardTerm<Term>) {
-                term.reset(about(r));
+                static_cast<void>(term.reset(about(r))); // the arguments are the application's to check
                 asked = term.step(about(r));
             } else {
                 asked = T{0};

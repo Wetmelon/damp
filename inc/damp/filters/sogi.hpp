@@ -765,7 +765,7 @@ public:
                 k_.set = *set;
             }
         }
-        reset(design.gains.frequency);
+        static_cast<void>(reset(design.gains.frequency)); // a failed design may have none
     }
 
     // ---- the tick -----------------------------------------------------------------------
@@ -806,13 +806,21 @@ public:
     }
 
     /** @brief Clears the resonator and the last status, and restarts at the design's frequency. */
-    constexpr void reset() { reset(k_->gains.frequency); }
+    constexpr void reset() { static_cast<void>(reset(k_->gains.frequency)); } // a design's is finite
 
-    /** @brief Clears the resonator and the last status, and restarts at @p frequency [Hz], clamped into the band. */
-    constexpr void reset(T frequency) {
+    /**
+     * @brief Clears the resonator and the last status, and restarts at @p frequency [Hz], clamped into the band.
+     *
+     * @return True when it restarted. False, with nothing changed, for a frequency that is not finite.
+     */
+    [[nodiscard]] constexpr bool reset(T frequency) {
+        if (!damp::isfinite(frequency)) {
+            return false;
+        }
         x_ = ColVec<2, T>{};
         last_status_ = UpdateStatus::ok;
         frequency_ = valid_ ? into_band(frequency) : frequency;
+        return true;
     }
 
     // ---- gains --------------------------------------------------------------------------

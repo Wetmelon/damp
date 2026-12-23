@@ -209,8 +209,14 @@ public:
     /** @brief Clears the delay lines and keeps the coefficients. */
     constexpr void reset() { cascade_.reset(); }
 
-    /** @brief Starts the filter at rest on a constant input @p x: a step(x) returns @p x, with no transient. Use it to start on a sensor's first reading. */
-    constexpr void reset(T x) { cascade_.reset(x); }
+    /**
+     * @brief Starts the filter at rest on a constant input @p x: a step(x) returns @p x, with no transient.
+     *
+     * Use it to start on a sensor's first reading.
+     *
+     * @return True when it restarted. False, with nothing changed, for a value that is not finite.
+     */
+    [[nodiscard]] constexpr bool reset(T x) { return cascade_.reset(x); }
 
     /** @brief Returns the last output, what the last step(x) returned. */
     [[nodiscard]] constexpr T last_output() const { return cascade_.last_output(); }

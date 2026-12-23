@@ -35,6 +35,7 @@
 #include "ulps.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
 using damp::test::runtime_nan;
 
 namespace {
@@ -218,8 +219,12 @@ TEST_SUITE("Prefilter") {
         const auto rests = [](auto filter, T gain) {
             const T x = static_cast<T>(37.7);
             static_cast<void>(filter.step(T{-5}));
-            filter.reset(x);
+            REQUIRE(filter.reset(x));
             for (int k = 0; k < 50; ++k) {
+                CHECK(damp::abs(filter.step(x) - (gain * x)) <= T{8} * eps<T>() * x);
+            }
+            for (const T bad : {runtime_nan<T>(), runtime_inf<T>()}) { // refused, and at rest as it was
+                CHECK_FALSE(filter.reset(bad));
                 CHECK(damp::abs(filter.step(x) - (gain * x)) <= T{8} * eps<T>() * x);
             }
             filter.reset();
@@ -233,7 +238,7 @@ TEST_SUITE("Prefilter") {
         rests(FirstOrderSection{damp::as<T>(design::highpass_1st({.cutoff = 1.0}, kTs))}, T{0});
         rests(FirFilter{design::FirResult<3, T>{.b = {T{0.25}, T{0.5}, T{0.5}}, .n_taps = 3, .Ts = static_cast<T>(kTs), .success = true, .status = design::DesignStatus::ok}}, T{1.25});
         FirstOrderSection<T> integrator{design::FirstOrderSectionResult<T>{.b0 = T{1}, .b1 = T{0}, .a1 = T{-1}, .Ts = static_cast<T>(kTs)}}; // a pole at z = 1: no rest
-        integrator.reset(T{3});
+        REQUIRE(integrator.reset(T{3}));
         CHECK(integrator.last_output() == T{0});
     }
 }
