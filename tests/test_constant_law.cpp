@@ -651,8 +651,8 @@ TEST_SUITE("Law of a constexpr design") {
             static_assert(sizeof(on_constants) < sizeof(held));
             compare(on_constants, held, 1e-12);
             CHECK(on_constants.model().A(0, 1) == kKalman.sys.A(0, 1));
-            CHECK(on_constants.process_noise_covariance()(1, 1) == kKalman.Q(1, 1));
-            CHECK(on_constants.measurement_noise_covariance()(0, 0) == kKalman.R(0, 0));
+            CHECK(on_constants.process_noise()(1, 1) == kKalman.Q(1, 1));
+            CHECK(on_constants.measurement_noise()(0, 0) == kKalman.R(0, 0));
 
             // A reading of another C and R runs dense, the same on both.
             const Matrix C2{{0.0, 1.0, 0.0}};

@@ -114,7 +114,7 @@ TEST_SUITE("Unscented Kalman Filter") {
         // The UKF (no Jacobian) must land on the same measurement manifold as
         // the EKF does from the same prior (range ≈ 5).
         const ColVec                              y{5.0};
-        UnscentedKalmanFilter<Stationary, double> ukf{Stationary{}, 0.01, {.Q = Matrix<2, 2>::identity() * 1e-4}, ColVec{2.5, 4.5}};
+        UnscentedKalmanFilter<Stationary, double> ukf{Stationary{}, 0.01, {.Q = Matrix<2, 2>::identity() * 1e-4}, design::InitialEstimate{2.5, 4.5}};
         for (int k = 0; k < 50; ++k) {
             ukf.predict(kNoInput);
             ukf.update(Range{}, y, 1e-4);
@@ -128,7 +128,7 @@ TEST_SUITE("Unscented Kalman Filter") {
     }
 
     TEST_CASE("predict-only grows covariance; update shrinks it") {
-        UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}, ColVec<2>{}, Matrix<2, 2>::identity() * 0.1};
+        UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}, design::InitialCovariance{.P0 = Matrix<2, 2>::identity() * 0.1}};
 
         const double p0 = ukf.covariance()(0, 0);
         ukf.predict(kNoInput);
@@ -156,7 +156,7 @@ TEST_SUITE("Unscented Kalman Filter") {
     TEST_CASE("a semidefinite P (a state known exactly) draws sigma points; an indefinite one does not") {
         //! P0 = diag(0, 1): Cholesky refused it, predict returned before adding Q, and the filter
         //! stayed frozen at x0.
-        UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}, ColVec<2>{}, Matrix{{0.0, 0.0}, {0.0, 1.0}}};
+        UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}, design::InitialCovariance{.P0 = Matrix{{0.0, 0.0}, {0.0, 1.0}}}};
         for (int k = 0; k < 20; ++k) {
             ukf.predict(kNoInput);
             ukf.update(Position{}, ColVec{0.5}, 1e-2);
@@ -165,13 +165,13 @@ TEST_SUITE("Unscented Kalman Filter") {
         CHECK(ukf.covariance()(0, 0) > 0.0);
         CHECK(ukf.state()[0] == doctest::Approx(0.5).epsilon(0.05));
 
-        UnscentedKalmanFilter<ConstantVelocity, double> indefinite{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}, ColVec<2>{}, Matrix{{-1.0, 0.0}, {0.0, 1.0}}};
+        UnscentedKalmanFilter<ConstantVelocity, double> indefinite{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}, design::InitialCovariance{.P0 = Matrix{{-1.0, 0.0}, {0.0, 1.0}}}};
         CHECK_FALSE(indefinite.valid());
         indefinite.predict(kNoInput);                // changes nothing
         CHECK(indefinite.covariance()(0, 0) == 1.0); // the identity it starts from at run time
         indefinite.update(Position{}, ColVec{0.5}, 1e-2);
         CHECK(indefinite.last_status() == UpdateStatus::refused);
-        UnscentedKalmanFilter<ConstantVelocity, double> coupled{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}, ColVec<2>{}, Matrix{{0.0, 1.0}, {1.0, 1.0}}};
+        UnscentedKalmanFilter<ConstantVelocity, double> coupled{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}, design::InitialCovariance{.P0 = Matrix{{0.0, 1.0}, {1.0, 1.0}}}};
         CHECK_FALSE(coupled.valid()); // a zero variance with a nonzero covariance
         CHECK(coupled.reset(ColVec<2>{}, Matrix<2, 2>::identity()));
         CHECK(coupled.valid());
@@ -205,7 +205,7 @@ TEST_SUITE("Unscented Kalman Filter") {
         const design::KalmanNoise<2, 0, T> noise{.Q = Matrix<2, 2, T>::identity() * static_cast<T>(1e-2)};
         const ColVec<2, T>                 x0{T{1}, static_cast<T>(0.5)};
         const Matrix<2, 2, T>              P0{{T{4}, T{1}}, {T{1}, T{2}}};
-        UnscentedKalmanFilter<Drift, T>    ukf{Drift{}, Ts, noise, x0, P0};
+        UnscentedKalmanFilter<Drift, T>    ukf{Drift{}, Ts, noise, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
         const Matrix<2, 2, T>              S0 = ukf.covariance_factor();
         const auto                         run = [&](auto& f) {
             for (int k = 0; k < 10; ++k) {
@@ -236,7 +236,7 @@ TEST_SUITE("Unscented Kalman Filter") {
         CHECK(plain.covariance() == Matrix<2, 2, T>::identity());
 
         //! A P₀ that did not factor: valid after a reset with one that does, and not again after reset().
-        UnscentedKalmanFilter<Drift, T> unsure{Drift{}, Ts, noise, x0, Matrix<2, 2, T>{{T{1}, T{2}}, {T{2}, T{1}}}};
+        UnscentedKalmanFilter<Drift, T> unsure{Drift{}, Ts, noise, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = Matrix<2, 2, T>{{T{1}, T{2}}, {T{2}, T{1}}}}};
         CHECK_FALSE(unsure.valid());
         CHECK(unsure.reset(x0, P0));
         CHECK(unsure.valid());
@@ -274,8 +274,8 @@ TEST_SUITE("Unscented Kalman Filter") {
         const Matrix<2, 2>                        Qc = Matrix<2, 2>::diagonal({1e-3, 0.2});
         const Matrix                              P0{{0.5, 0.1}, {0.1, 0.2}};
         const ColVec                              x0{0.3, -0.2};
-        UnscentedKalmanFilter<Oscillator, double> ukf{osc, Ts, {.Q = Qc}, x0, P0, UnscentedSpec<double>{.alpha = 1.0}};
-        ExtendedKalmanFilter<Oscillator, double>  ekf{osc, Ts, {.Q = Qc}, x0, P0};
+        UnscentedKalmanFilter<Oscillator, double> ukf{osc, Ts, {.Q = Qc}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}, design::SigmaPoints{.alpha = 1.0}};
+        ExtendedKalmanFilter<Oscillator, double>  ekf{osc, Ts, {.Q = Qc}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
         for (int k = 0; k < 5; ++k) {
             const ColVec u{0.7 * k};
             ukf.predict(u);
@@ -295,7 +295,7 @@ TEST_SUITE("Unscented Kalman Filter") {
 
     TEST_CASE("a Ts or a density that cannot run: not valid, and the filter changes nothing") {
         for (const double Ts : {0.0, -0.1, runtime_nan()}) {
-            UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, Ts, {.Q = Matrix<2, 2>::identity() * 1e-2}, ColVec{1.0, 2.0}};
+            UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, Ts, {.Q = Matrix<2, 2>::identity() * 1e-2}, design::InitialEstimate{1.0, 2.0}};
             CHECK_FALSE(ukf.valid());
             ukf.predict(kNoInput);
             CHECK(ukf.state()[0] == 1.0);
@@ -362,7 +362,7 @@ struct CovarianceFormUkf {
     T                       w{};
     bool                    failed{false};
 
-    CovarianceFormUkf(const Model& model, T ts, const Matrix<N, N, T>& Qc, const ColVec<N, T>& x0, const Matrix<N, N, T>& P0, const UnscentedSpec<T>& p)
+    CovarianceFormUkf(const Model& model, T ts, const Matrix<N, N, T>& Qc, const ColVec<N, T>& x0, const Matrix<N, N, T>& P0, const design::SigmaPoints<T>& p)
         : f(model), Ts(ts), half_q(Qc * (ts * T{0.5})), x(x0), P(P0) {
         const T n = static_cast<T>(N);
         lambda = (p.alpha * p.alpha * (n + p.kappa)) - n;
@@ -456,16 +456,16 @@ struct Gaps {
  * filter's own rounded inputs.
  */
 template<typename T>
-Gaps run_against_covariance_form(const UnscentedSpec<T>& params) {
+Gaps run_against_covariance_form(const design::SigmaPoints<T>& params) {
     const T                                           Ts = static_cast<T>(0.01);
     const Matrix<2, 2, T>                             Qc = Matrix<2, 2, T>::diagonal({static_cast<T>(1e-4), static_cast<T>(1e-2)});
     const ColVec<2, T>                                x0{static_cast<T>(0.4), T{0}};
     const Matrix<2, 2, T>                             P0{{static_cast<T>(0.2), static_cast<T>(0.01)}, {static_cast<T>(0.01), static_cast<T>(0.3)}};
     const Matrix<2, 2, T>                             R2 = Matrix<2, 2, T>::diagonal({static_cast<T>(1e-3), static_cast<T>(1e-3)});
-    UnscentedKalmanFilter<DampedPendulum<T>, T>       ukf{DampedPendulum<T>{}, Ts, {.Q = Qc}, x0, P0, params};
+    UnscentedKalmanFilter<DampedPendulum<T>, T>       ukf{DampedPendulum<T>{}, Ts, {.Q = Qc}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}, params};
     CovarianceFormUkf<DampedPendulum<double>, double> oracle{
         DampedPendulum<double>{}, static_cast<double>(Ts), damp::as<double>(Qc), damp::as<double>(x0), damp::as<double>(P0),
-        UnscentedSpec<double>{static_cast<double>(params.alpha), static_cast<double>(params.beta), static_cast<double>(params.kappa)}
+        design::SigmaPoints{static_cast<double>(ukf.sigma_points().alpha), static_cast<double>(ukf.sigma_points().beta), static_cast<double>(ukf.sigma_points().kappa)}
     };
     Gaps   gaps{};
     double theta = 0.9;
@@ -512,12 +512,12 @@ struct Tracking {
 };
 
 template<typename T>
-Tracking track_pendulum(const UnscentedSpec<T>& params, double theta0 = 0.4) {
+Tracking track_pendulum(const design::SigmaPoints<T>& params, double theta0 = 0.4) {
     const Matrix<2, 2, T>                       Qc = Matrix<2, 2, T>::diagonal({static_cast<T>(1e-4), static_cast<T>(1e-2)});
     const Matrix<2, 2, T>                       P0{{static_cast<T>(0.2), static_cast<T>(0.01)}, {static_cast<T>(0.01), static_cast<T>(0.3)}};
     const ColVec<2, T>                          x0{static_cast<T>(theta0), T{0}};
-    UnscentedKalmanFilter<DampedPendulum<T>, T> ukf{DampedPendulum<T>{}, static_cast<T>(0.01), {.Q = Qc}, x0, P0, params};
-    CovarianceFormUkf<DampedPendulum<T>, T>     covariance_form{DampedPendulum<T>{}, static_cast<T>(0.01), Qc, x0, P0, params};
+    UnscentedKalmanFilter<DampedPendulum<T>, T> ukf{DampedPendulum<T>{}, static_cast<T>(0.01), {.Q = Qc}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}, params};
+    CovarianceFormUkf<DampedPendulum<T>, T>     covariance_form{DampedPendulum<T>{}, static_cast<T>(0.01), Qc, x0, P0, ukf.sigma_points()};
     Tracking                                    out{};
     double                                      theta = theta0 + 0.5;
     double                                      omega = 0.0;
@@ -552,8 +552,8 @@ TEST_SUITE("Unscented Kalman Filter on the factor of its covariance") {
     TEST_CASE_TEMPLATE("the factor's filter is the covariance form's, on a nonlinear pendulum read through sin θ, a range and a bearing", T, float, double) {
         //! The oracle runs in double: the gaps are the filter's rounding in T carried through a
         //! nonlinear run, at α = 0.5 (W₀ᶜ = −0.25, the float default) and at α = 1 (W₀ᶜ = 2).
-        const auto   at_half = run_against_covariance_form<T>(UnscentedSpec<T>{.alpha = static_cast<T>(0.5)});
-        const auto   at_one = run_against_covariance_form<T>(UnscentedSpec<T>{.alpha = T{1}});
+        const auto   at_half = run_against_covariance_form<T>(design::SigmaPoints<T>{.alpha = static_cast<T>(0.5)});
+        const auto   at_one = run_against_covariance_form<T>(design::SigmaPoints<T>{.alpha = T{1}});
         const double tol = 1e4 * static_cast<double>(eps<T>()); // measured: under 3·10² eps in float, 4.4·10² in double
         CHECK(at_half.x <= tol);
         CHECK(at_half.P <= tol);
@@ -561,18 +561,40 @@ TEST_SUITE("Unscented Kalman Filter on the factor of its covariance") {
         CHECK(at_one.P <= tol);
     }
 
+    TEST_CASE_TEMPLATE("SigmaPoints alone among the options: a field left out keeps the default of the filter's scalar, not the option's", T, float, double) {
+        const T                            Ts = static_cast<T>(0.01);
+        const design::KalmanNoise<2, 0, T> noise{.Q = Matrix<2, 2, T>::identity()};
+        const T                            alpha = damp::is_same_v<T, float> ? T{0.5} : static_cast<T>(1e-3);
+
+        const UnscentedKalmanFilter plain{DampedPendulum<T>{}, Ts, noise};
+        CHECK(plain.sigma_points().alpha == alpha);
+        CHECK(plain.sigma_points().beta == T{2});
+        CHECK(plain.sigma_points().kappa == T{0});
+
+        const UnscentedKalmanFilter weighted{DampedPendulum<T>{}, Ts, noise, design::SigmaPoints{.beta = 0.0}}; // a double's, on a float filter too
+        CHECK(weighted.sigma_points().alpha == alpha);
+        CHECK(weighted.sigma_points().beta == T{0});
+        CHECK(weighted.weights().gamma == plain.weights().gamma);
+
+        const UnscentedKalmanFilter wide{DampedPendulum<T>{}, Ts, noise, design::SigmaPoints{.alpha = 1.0, .kappa = 1.0}, design::InitialEstimate{0.5, 0.0}};
+        CHECK(wide.sigma_points().alpha == T{1});
+        CHECK(wide.weights().gamma == doctest::Approx(1.7320508)); // √(n + κ), n = 2
+        CHECK(wide.state()[0] == T{0.5});
+        CHECK(wide.covariance() == Matrix<2, 2, T>::identity());
+    }
+
     TEST_CASE("at the double default α = 10⁻³ the two agree to the covariance form's own cancellation") {
         //! W₀ᶜ ≈ −10⁶ there: the covariance form sums terms 10⁶ times P and cancels them. Against a
         //! long-double covariance form the factor's filter is within 3·10⁻⁹ of P on this run, with
         //! -ffast-math or without; a double covariance form was within 2·10⁻⁹ in one build and 10⁻⁴
         //! in another, so it bounds the gap here and is no tighter oracle.
-        const auto at_default = run_against_covariance_form<double>(UnscentedSpec<double>{});
+        const auto at_default = run_against_covariance_form<double>(design::SigmaPoints<double>{});
         CHECK(at_default.x <= 1e-3);
         CHECK(at_default.P <= 1e-3);
     }
 
     TEST_CASE("κ < 0 and β < α²: both centre weights negative, the centre's term taken out by a downdate, the same filter") {
-        const auto gaps = run_against_covariance_form<double>(UnscentedSpec<double>{.alpha = 1.0, .beta = 0.0, .kappa = -1.0});
+        const auto gaps = run_against_covariance_form<double>(design::SigmaPoints<double>{.alpha = 1.0, .beta = 0.0, .kappa = -1.0});
         CHECK(gaps.x <= 1e-12);
         CHECK(gaps.P <= 1e-12);
     }
@@ -587,7 +609,7 @@ TEST_SUITE("Unscented Kalman Filter on the factor of its covariance") {
         //! against 8·10⁻⁴ at the float default α = 0.5, where the covariance form is sound.
         int failures = 0;
         for (const double theta0 : {0.0, 0.4, 1.0, 2.0, -1.5}) {
-            const auto tight = track_pendulum<float>(UnscentedSpec<float>{.alpha = 1e-3F}, theta0);
+            const auto tight = track_pendulum<float>(design::SigmaPoints<float>{.alpha = 1e-3F}, theta0);
             CAPTURE(theta0);
             failures += tight.covariance_form_failed ? 1 : 0;
             CHECK(tight.valid);
@@ -597,7 +619,7 @@ TEST_SUITE("Unscented Kalman Filter on the factor of its covariance") {
             }
         }
         CHECK(failures >= 1);
-        const auto at_default = track_pendulum<float>(UnscentedSpec<float>{});
+        const auto at_default = track_pendulum<float>(design::SigmaPoints<float>{});
         CHECK_FALSE(at_default.covariance_form_failed);
         CHECK(at_default.refused == 0);
         CHECK(at_default.rms <= 2e-3);

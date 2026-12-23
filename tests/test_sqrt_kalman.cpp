@@ -209,18 +209,13 @@ struct BiasRun {
 template<typename T>
 BiasRun run_bias_filter(double ratio) {
     const auto                                                sys = bias_model<T>();
-    KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, T> kf{
-        sys,
-        {.Q = bias_process_noise<T>(), .R = static_cast<T>(kReadingVariance)},
-        {},
-        Matrix<2, 2, T>::identity() * static_cast<T>(ratio * kReadingVariance),
-    };
-    Normal       noise{20261114ULL};
-    double       x = 0.3;
-    const double bias = 0.05;
-    BiasRun      out{};
-    double       sum = 0.0;
-    const int    ticks = 20000;
+    KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, T> kf{sys, {.Q = bias_process_noise<T>(), .R = static_cast<T>(kReadingVariance)}, design::InitialCovariance{.P0 = Matrix<2, 2, T>::identity() * static_cast<T>(ratio * kReadingVariance)}};
+    Normal                                                    noise{20261114ULL};
+    double                                                    x = 0.3;
+    const double                                              bias = 0.05;
+    BiasRun                                                   out{};
+    double                                                    sum = 0.0;
+    const int                                                 ticks = 20000;
     for (int k = 0; k < ticks; ++k) {
         const double u = std::sin(1e-3 * k);
         x = (0.9999 * x) + (1e-4 * u) + (1e-4 * noise());
@@ -309,7 +304,7 @@ Agreement run_against_joseph(Reading reading) {
     const ColVec<3, T>                                        x0{static_cast<T>(0.2), static_cast<T>(-0.1), T{0}};
     const T                                                   r_own = static_cast<T>(0.04);
     const T                                                   r_row = static_cast<T>(0.09);
-    KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> kf{sys, {.Q = Q, .R = r_own}, x0, P0};
+    KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> kf{sys, {.Q = Q, .R = r_own}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
     auto                                                      ref = reference_of(sys, Q, x0, P0);
 
     const Matrix<2, 3, T>                  C2{{T{1}, static_cast<T>(0.5), T{0}}, {T{0}, T{1}, static_cast<T>(-0.3)}};
@@ -421,7 +416,7 @@ EkfRun run_ekf(double ratio) {
     using Filter = damp::conditional_t<Unscented, UnscentedKalmanFilter<DecayAndBias<T>, T>, ExtendedKalmanFilter<DecayAndBias<T>, T>>;
     const double          r = 1e-6;
     const Matrix<2, 2, T> Qc = Matrix<2, 2, T>::diagonal({static_cast<T>(1e-6), static_cast<T>(1e-10)}); // a density: 1e-8 and 1e-12 a step
-    Filter                ekf{DecayAndBias<T>{}, static_cast<T>(0.01), {.Q = Qc}, ColVec<2, T>{}, Matrix<2, 2, T>::identity() * static_cast<T>(ratio * r)};
+    Filter                ekf{DecayAndBias<T>{}, static_cast<T>(0.01), {.Q = Qc}, design::InitialCovariance{.P0 = Matrix<2, 2, T>::identity() * static_cast<T>(ratio * r)}};
     Normal                noise{555ULL};
     double                x = 0.3;
     const double          bias = 0.05;
@@ -453,7 +448,7 @@ EkfRun run_ekf(double ratio) {
 /// A chain filter five ticks in: a full factor, every state uncertain.
 template<typename T>
 KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> settled_chain_filter() {
-    KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> kf{chain_model<T>(), {.Q = chain_process_noise<T>(), .R = static_cast<T>(0.04)}, {}, Matrix<3, 3, T>::identity()};
+    KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> kf{chain_model<T>(), {.Q = chain_process_noise<T>(), .R = static_cast<T>(0.04)}, design::InitialCovariance{.P0 = Matrix<3, 3, T>::identity()}};
     for (int k = 0; k < 5; ++k) {
         kf.predict(ColVec<1, T>{static_cast<T>(0.3)});
         kf.update(ColVec<1, T>{static_cast<T>(0.1 * k)});
@@ -553,12 +548,7 @@ TEST_SUITE("KalmanFilter on the factor: the model's statistics") {
         const auto sys = chain_model<double>();
         const auto design = design::kalman(sys, design::KalmanNoise{.Q = chain_process_noise<double>(), .R = 0.04});
         REQUIRE(design.success);
-        KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> kf{
-            damp::as<T>(sys),
-            {.Q = damp::as<T>(chain_process_noise<double>()), .R = static_cast<T>(0.04)},
-            {},
-            damp::as<T>(Matrix<3, 3>(design.P * 100.0)),
-        };
+        KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> kf{damp::as<T>(sys), {.Q = damp::as<T>(chain_process_noise<double>()), .R = static_cast<T>(0.04)}, design::InitialCovariance{.P0 = damp::as<T>(Matrix<3, 3>(design.P * 100.0))}};
         CHECK(gap(kf.covariance(), design.P * 100.0) <= 64.0 * static_cast<double>(eps<T>()) * largest(design.P) * 100.0);
         // P does not depend on the readings: P∞ is the a priori covariance, the one after predict.
         for (int k = 0; k < 400; ++k) {
@@ -594,7 +584,7 @@ TEST_SUITE("KalmanFilter on the factor: the model's statistics") {
         const int  runs = 200;
         double     sum = 0.0;
         for (int run = 0; run < runs; ++run) {
-            KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> kf{sys, {.Q = Q, .R = r}, x0, P0};
+            KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> kf{sys, {.Q = Q, .R = r}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
             const ColVec<3>                                           n0 = draw();
             ColVec<3>                                                 truth = damp::as<double>(x0) + ColVec<3>{n0[0], std::numbers::sqrt2 * n0[1], (1.0 / std::numbers::sqrt2) * n0[2]};
             for (int k = 0; k < 60; ++k) {
@@ -628,7 +618,7 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
         const auto                                                sys = chain_model<T>();
         const Matrix<3, 3, T>                                     Q = chain_process_noise<T>();
         const T                                                   r = static_cast<T>(0.04);
-        KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> kf{sys, {.Q = Q, .R = r}, {}, Matrix<3, 3, T>::zeros()};
+        KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> kf{sys, {.Q = Q, .R = r}, design::InitialCovariance{.P0 = Matrix<3, 3, T>::zeros()}};
         auto                                                      ref = reference_of(sys, Q, ColVec<3, T>{}, Matrix<3, 3, T>::zeros());
         CHECK(largest(kf.covariance_factor()) == 0.0);
         // Certain of x̂ = 0: a reading moves nothing, and is not refused (R is positive definite).
@@ -658,7 +648,7 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
         const Matrix<2, 2, T>                                     P0 = Matrix<2, 2, T>::diagonal({static_cast<T>(1e-2), T{0}});
         const ColVec<2, T>                                        x0{T{0}, static_cast<T>(0.05)};
         const T                                                   r = static_cast<T>(kReadingVariance);
-        KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, T> kf{sys, {.Q = Q, .R = r}, x0, P0};
+        KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, T> kf{sys, {.Q = Q, .R = r}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
         auto                                                      ref = reference_of(sys, Q, x0, P0);
         Normal                                                    noise{9ULL};
         double                                                    worst = 0.0;
@@ -691,7 +681,7 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
         P0(0, 0) = static_cast<T>(1e-2);
         P0(1, 1) = static_cast<T>(1e-1);
         const T                                                            r = static_cast<T>(1e-4);
-        KalmanFilter<ObserverShape{.nx = 4, .nu = 1, .ny = 1, .nw = 2}, T> kf{sys, {.Q = Q, .R = r}, {}, P0};
+        KalmanFilter<ObserverShape{.nx = 4, .nu = 1, .ny = 1, .nw = 2}, T> kf{sys, {.Q = Q, .R = r}, design::InitialCovariance{.P0 = P0}};
         auto                                                               ref = reference_of(sys, Q, ColVec<4, T>{}, P0);
         Normal                                                             noise{31ULL};
         double                                                             worst = 0.0;
@@ -763,7 +753,7 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
 
     TEST_CASE_TEMPLATE("a reading that cannot be used returns false and leaves the estimate and the factor bit for bit", T, float, double) {
         const auto                                                sys = chain_model<T>();
-        KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> kf{sys, {.Q = chain_process_noise<T>(), .R = static_cast<T>(0.04)}, {}, Matrix<3, 3, T>::identity()};
+        KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> kf{sys, {.Q = chain_process_noise<T>(), .R = static_cast<T>(0.04)}, design::InitialCovariance{.P0 = Matrix<3, 3, T>::identity()}};
         for (int k = 0; k < 5; ++k) {
             kf.predict(ColVec<1, T>{static_cast<T>(0.3)});
             kf.update(ColVec<1, T>{static_cast<T>(0.1 * k)});
@@ -865,7 +855,7 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
             CHECK(untouched());
         }
         SUBCASE("the model's own reading with an R that is not a covariance") {
-            KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> blind{sys, {.Q = chain_process_noise<T>(), .R = static_cast<T>(-0.04)}, {}, Matrix<3, 3, T>::identity()};
+            KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> blind{sys, {.Q = chain_process_noise<T>(), .R = static_cast<T>(-0.04)}, design::InitialCovariance{.P0 = Matrix<3, 3, T>::identity()}};
             CHECK_FALSE(blind.valid()); // the noise does not factor
             blind.predict(ColVec<1, T>{static_cast<T>(0.3)});
             const ColVec<3, T>    x = blind.state();
@@ -891,7 +881,7 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
         not_finite(2, 1) = runtime_nan<T>();
         not_finite(1, 2) = runtime_nan<T>();
         for (const auto& bad : {indefinite, not_finite}) {
-            KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> kf{sys, {.Q = chain_process_noise<T>(), .R = static_cast<T>(0.04)}, {}, bad};
+            KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> kf{sys, {.Q = chain_process_noise<T>(), .R = static_cast<T>(0.04)}, design::InitialCovariance{.P0 = bad}};
             CHECK(gap(kf.covariance_factor(), Matrix<3, 3, T>::identity()) == 0.0);
             CHECK_FALSE(kf.valid());
             CHECK(kf.reset(ColVec<3, T>{}, Matrix<3, 3, T>::identity() * T{4}));
@@ -905,7 +895,7 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
             kf.reset(); // and reset() returns to it
             CHECK_FALSE(kf.valid());
 
-            KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> quiet{sys, {.Q = bad, .R = static_cast<T>(0.04)}, {}, Matrix<3, 3, T>::zeros()};
+            KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T> quiet{sys, {.Q = bad, .R = static_cast<T>(0.04)}, design::InitialCovariance{.P0 = Matrix<3, 3, T>::zeros()}};
             CHECK_FALSE(quiet.valid());
             quiet.predict(ColVec<1, T>{T{1}});
             CHECK(largest(quiet.covariance_factor()) == 0.0); // nothing added
@@ -917,7 +907,7 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
 
     TEST_CASE("the filter in another scalar carries the factor over, and reset takes a singular P₀") {
         const auto                                                     sys = chain_model<double>();
-        KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, double> kf{sys, {.Q = chain_process_noise<double>(), .R = 0.04}, {}, Matrix<3, 3>::diagonal({1.0, 2.0, 0.5})};
+        KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, double> kf{sys, {.Q = chain_process_noise<double>(), .R = 0.04}, design::InitialCovariance{.P0 = Matrix<3, 3>::diagonal({1.0, 2.0, 0.5})}};
         kf.predict(ColVec{0.3});
         kf.update(ColVec{0.2});
         REQUIRE(kf.last_status() == UpdateStatus::ok);
@@ -999,7 +989,7 @@ TEST_SUITE("KalmanFilter from a model and its noise, and valid()") {
         const ColVec<3, T>    x0{static_cast<T>(0.2), static_cast<T>(-0.1), T{0}};
         const Matrix<3, 3, T> P0 = Matrix<3, 3, T>::diagonal({T{1}, T{2}, static_cast<T>(0.5)});
         KalmanFilter          plain{sys, {.Q = Q, .R = r}};
-        KalmanFilter          started{sys, {.Q = Q, .R = r}, x0, P0};
+        KalmanFilter          started{sys, {.Q = Q, .R = r}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
         static_assert(std::is_same_v<decltype(plain), KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T>>);
         static_assert(std::is_same_v<decltype(started), KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 1}, T>>);
         CHECK(plain.valid());
@@ -1007,8 +997,8 @@ TEST_SUITE("KalmanFilter from a model and its noise, and valid()") {
         CHECK(same_bits(plain.state(), ColVec<3, T>{}));
         CHECK(same_bits(plain.covariance_factor(), Matrix<3, 3, T>::identity()));
         CHECK(same_bits(started.state(), x0));
-        CHECK(same_bits(plain.process_noise_covariance(), Q));
-        CHECK(plain.measurement_noise_covariance()(0, 0) == r);
+        CHECK(same_bits(plain.process_noise(), Q));
+        CHECK(plain.measurement_noise()(0, 0) == r);
         // The defaults are reset(x0, P0)'s: from there the two are one filter, to the rounding of
         // two inlined copies of the same ticks.
         CHECK(plain.reset(x0, P0));
@@ -1023,7 +1013,7 @@ TEST_SUITE("KalmanFilter from a model and its noise, and valid()") {
         }
     }
 
-    TEST_CASE_TEMPLATE("KalmanFilter{sys, noise, x0, P∞} is KalmanFilter{design::kalman(sys, noise)} after reset(x0, P∞)", T, float, double) {
+    TEST_CASE_TEMPLATE("KalmanFilter from a model that starts at x0 and P∞ is KalmanFilter{design::kalman(sys, noise)} after reset(x0, P∞)", T, float, double) {
         const auto                              sys = chain_model<double>();
         const design::KalmanNoise<3, 1, double> noise{.Q = chain_process_noise<double>(), .R = 0.04};
         const auto                              res = damp::as<T>(design::kalman(sys, noise));
@@ -1031,12 +1021,12 @@ TEST_SUITE("KalmanFilter from a model and its noise, and valid()") {
         const ColVec<3, T> x0{static_cast<T>(0.2), static_cast<T>(-0.1), static_cast<T>(0.05)};
         KalmanFilter       from_design{res};
         CHECK(from_design.reset(x0, res.P));
-        KalmanFilter from_model{damp::as<T>(sys), design::KalmanNoise<3, 1, T>{.Q = res.Q, .R = res.R}, x0, res.P};
+        KalmanFilter from_model{damp::as<T>(sys), design::KalmanNoise<3, 1, T>{.Q = res.Q, .R = res.R}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = res.P}};
         static_assert(std::is_same_v<decltype(from_model), decltype(from_design)>);
         CHECK(from_design.valid());
         CHECK(from_model.valid());
         CHECK(within_ulps(from_model.covariance_factor(), from_design.covariance_factor(), T{64}));
-        CHECK(same_bits(from_model.process_noise_covariance(), from_design.process_noise_covariance()));
+        CHECK(same_bits(from_model.process_noise(), from_design.process_noise()));
         for (int k = 0; k < 20; ++k) {
             const double       t = static_cast<double>(k);
             const ColVec<1, T> u{static_cast<T>(std::sin(0.3 * t))};
@@ -1061,7 +1051,7 @@ TEST_SUITE("KalmanFilter from a model and its noise, and valid()") {
         check_holds(from_failed);
 
         const ColVec<3, T> x0{T{1}, T{2}, T{3}};
-        KalmanFilter       from_continuous{continuous, noise, x0};
+        KalmanFilter       from_continuous{continuous, noise, design::InitialEstimate{x0}};
         CHECK_FALSE(from_continuous.valid());
         CHECK(same_bits(from_continuous.state(), x0));
         check_holds(from_continuous);
@@ -1186,7 +1176,7 @@ TEST_SUITE("KalmanFilter on the factor: perfect measurements") {
         // The bias known exactly: P₀ = diag(p, 0).
         const auto                                                sys = bias_model<T>();
         const Matrix<2, 2, T>                                     P0 = Matrix<2, 2, T>::diagonal({static_cast<T>(1e-2), T{0}});
-        KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, T> kf{sys, {.Q = bias_process_noise<T>(), .R = static_cast<T>(kReadingVariance)}, ColVec<2, T>{T{0}, static_cast<T>(0.05)}, P0};
+        KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, T> kf{sys, {.Q = bias_process_noise<T>(), .R = static_cast<T>(kReadingVariance)}, design::InitialEstimate{T{0}, static_cast<T>(0.05)}, design::InitialCovariance{.P0 = P0}};
         const ColVec<2, T>                                        x_before = kf.state();
         const Matrix<2, 2, T>                                     S_before = kf.covariance_factor();
         const auto                                                untouched = [&] { return same_bits(kf.state(), x_before) && same_bits(kf.covariance_factor(), S_before); };
@@ -1209,14 +1199,9 @@ TEST_SUITE("KalmanFilter on the factor: perfect measurements") {
         // x₀ + x₁ read with no noise. The first reading leaves eps of the prior variance in the
         // sum; a later one finds only the rounding of S's own entries there, which is not a
         // variance to divide by. The test for that is relative to the terms of C S.
-        KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, T> kf{
-            bias_model<T>(),
-            {.Q = bias_process_noise<T>(), .R = static_cast<T>(kReadingVariance)},
-            {},
-            Matrix<2, 2, T>::diagonal({static_cast<T>(1e-2), static_cast<T>(4e-2)}),
-        };
-        const Matrix<1, 2, T> C{{T{1}, T{1}}};
-        const ColVec<1, T>    y{static_cast<T>(0.35)};
+        KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, T> kf{bias_model<T>(), {.Q = bias_process_noise<T>(), .R = static_cast<T>(kReadingVariance)}, design::InitialCovariance{.P0 = Matrix<2, 2, T>::diagonal({static_cast<T>(1e-2), static_cast<T>(4e-2)})}};
+        const Matrix<1, 2, T>                                     C{{T{1}, T{1}}};
+        const ColVec<1, T>                                        y{static_cast<T>(0.35)};
         kf.update(y, C, T{0});
         REQUIRE(kf.last_status() == UpdateStatus::ok);
         const ColVec<2, T> x_first = kf.state();
@@ -1297,7 +1282,7 @@ TEST_SUITE("ExtendedKalmanFilter on the factor of its covariance") {
                 return ColVec<2>{(x[0] > 0.97) ? nan : u[0], 0.0};
             }
         };
-        ExtendedKalmanFilter<Blowup, double> ekf{Blowup{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-4}, ColVec{0.8, 0.0}};
+        ExtendedKalmanFilter<Blowup, double> ekf{Blowup{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-4}, design::InitialEstimate{0.8, 0.0}};
         ekf.predict(ColVec{1.0}); // to 0.9; the next step's last RK4 stage reads f at 1.0
         REQUIRE(ekf.valid());
         const ColVec<2>    x_before = ekf.state();
@@ -1311,7 +1296,7 @@ TEST_SUITE("ExtendedKalmanFilter on the factor of its covariance") {
     }
 
     TEST_CASE("reset takes a singular P₀, and refuses a P₀ that is not a covariance with nothing changed") {
-        ExtendedKalmanFilter<DecayAndBias<double>, double> ekf{DecayAndBias<double>{}, 0.01, {.Q = Matrix<2, 2>::zeros()}, ColVec<2>{}, Matrix<2, 2>::zeros()};
+        ExtendedKalmanFilter<DecayAndBias<double>, double> ekf{DecayAndBias<double>{}, 0.01, {.Q = Matrix<2, 2>::zeros()}, design::InitialCovariance{.P0 = Matrix<2, 2>::zeros()}};
         CHECK(largest(ekf.covariance()) == 0.0);
         ekf.predict(ColVec{1.0});
         CHECK(largest(ekf.covariance()) == 0.0);

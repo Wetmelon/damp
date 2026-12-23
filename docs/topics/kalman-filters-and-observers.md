@@ -18,6 +18,8 @@ Which to use depends on the plant and its readings:
 | Counts from an encoder, and a speed to find | [`design::encoder_tracker`](design.encoder_tracker.html), the encoder PLL, which does not differentiate the counts |
 | A noisy signal without a model, and its derivative to find | [`design::exact_differentiator`](design.exact_differentiator.html), from a bound L on the second derivative |
 
+Where a filter starts is an option on every one of them, `InitialEstimate{x0}` and `InitialCovariance{.P0 = P0}`: of the design, or of the constructor of a filter built from its model, such as an `ExtendedKalmanFilter`. `reset()` returns there.
+
 A disturbance observer estimates what pushes the plant, so that the command can cancel it:
 
 | What you have | What to use |

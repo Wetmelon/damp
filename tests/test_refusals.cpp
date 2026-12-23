@@ -48,6 +48,7 @@
 #include "damp/estimation/kalman_filter.hpp"
 #include "damp/estimation/mhe.hpp"
 #include "damp/estimation/observer.hpp"
+#include "damp/estimation/ukf.hpp"
 #include "damp/filters/differentiator.hpp"
 #include "damp/filters/fir.hpp"
 #include "damp/filters/iir_design.hpp"
@@ -586,6 +587,23 @@ TEST_SUITE("Refusals") {
         CHECK(!damp::detail::process_noise_fits<Matrix<3, 3>, 2, double>);
         CHECK(!damp::detail::process_noise_fits<Matrix<2, 2>, 2, float>);
         CHECK(!damp::detail::process_noise_fits<double, 2, double>);
+    }
+
+    TEST_CASE("a filter built from its model takes options after its noise, and a start of the model's size") {
+        using damp::detail::filter_options_named;
+        using damp::detail::filter_start_fits;
+        CHECK(filter_options_named<>);
+        CHECK(filter_options_named<InitialEstimate<2>, InitialCovariance<2>, SigmaPoints<float>>);
+        CHECK(!filter_options_named<damp::ColVec<2>>); // a start in its bare types
+        CHECK(!filter_options_named<InitialEstimate<2>, damp::Matrix<2, 2>>);
+        CHECK(!filter_options_named<double>);
+
+        CHECK(filter_start_fits<2>);
+        CHECK(filter_start_fits<2, SigmaPoints<double>>);
+        CHECK(filter_start_fits<2, InitialCovariance<2, float>, InitialEstimate<2>>);
+        CHECK(filter_start_fits<2, InitialEstimate<2, float, damp::ColVec<2, float>>>);
+        CHECK(!filter_start_fits<2, InitialEstimate<1>>);
+        CHECK(!filter_start_fits<2, InitialEstimate<2>, InitialCovariance<3>>);
     }
 
     TEST_CASE("design::trajectory names the first thing that is wrong with a set of options") {

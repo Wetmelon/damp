@@ -144,8 +144,9 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | The operating point | `design::OperatingPoint{.x, .u, .y}`, in the design call and in `set_operating_point(op)` | |
 | An unmeasured disturbance | `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | |
 | A measured disturbance | `MeasuredDisturbance`, its inputs `NM` in every family | |
-| Noise | `KalmanNoise{.Q, .R}`, on the linear and the nonlinear filters, and `.Q` on the error-state filter's spec and results | `Qc` |
-| Where an estimator starts | `InitialEstimate`, `InitialCovariance` | |
+| Noise | `KalmanNoise{.Q, .R}`, on the linear, the nonlinear, and the error-state filters, with `.Q` alone where each reading brings its R | `Qc`, `ErrorStateKalmanFilterSpec` |
+| Where an estimator starts | `InitialEstimate{x0}` and `InitialCovariance{.P0}`, among the options of a design and of a filter built from its model alike | an x0 and a P0 by position |
+| An unscented filter's points | `SigmaPoints{.alpha, .beta, .kappa}`, an option of the filter, read with `sigma_points()` | `UnscentedSpec`, `params()` |
 | A filter on the reading, in the loop | `MeasurementFilter{filter design}` | |
 | The fade after `track` | `Handover` | |
 | Margins a design must have | `Require` | |
@@ -159,6 +160,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | Whether it can run | `valid()` | |
 | Limits | `set_limits(opts...)` with the design's options, the kinds left out kept, false and nothing changed when refused; a getter per kind, `actuator_limits()` (#701; `design/detail/limit_options.hpp`). What an MPC's or an MHE's option holds beside its ends (a list, a softness, rows) is the design's, and another is refused. | a public limits struct per law |
 | Gains | `gains()`, `set_gains(g)`, and `set_gains(res)` for a redesign | |
+| A filter's noise | `process_noise()` and `set_process_noise(Q)`, `measurement_noise()` and `set_measurement_noise(R)`, in the units the filter was given them, false and nothing changed when refused | `process_noise_density()`, `process_noise_covariance()`, `measurement_noise_covariance()` |
 | The input applied | `back_calculate(u_sat, u_ff = {})`, and `track(u, …)` while another source drives the plant | |
 | The last command | `last_command()` (#590) | `applied()` |
 | The period | `sample_time()` (#590) | |
@@ -185,7 +187,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 - A limit option's ends are `.lower` and `.upper`, a box inside another option is `.limits`, and a list of indices is a C array. A planned move's limits are the exception: each is a magnitude, `.max`, the same in both directions, as a `DecelerationLimit` goes by the speed falling and not by the acceleration's sign (#706).
 - A field with one entry per input, state, or output takes a bare number for one entry, and a braced list for several: its guides are written with `design/detail/field.hpp`, on every option type whose fields' positions tell them apart.
 - A new design has two overloads, `fn(sys, …, opts...)` and `fn(plant, Ts, …, opts...)`.
-- A new design lists the kinds it takes once, `using fn_options = option_set<kind::…>;`: `tests/test_option_table.cpp` pins it, and `make option-table` rewrites the matrices.
+- A new design lists the kinds it takes once, `using fn_options = option_set<kind::…>;`: `tests/test_option_table.cpp` pins it, and `make option-table` rewrites the matrices. A runtime built from its model takes options in its constructor and lists them the same way, `<runtime>_options` in `damp::detail`, with a line in `RUNTIMES` of `tools/option_table.py`.
 - A spec after the plant (and `Ts`) names its type: the design lists the kinds its slot takes once, `using fn_spec = spec_set<kind::…>;`, pinned in the same test, and bare braces reach the slot as `detail::Unspelled`, refused with the slot's message.
 - A new refusal, a `static_assert` a caller can reach, is tested twice (#108):
   - its condition is a named predicate the `static_assert` reads (`target_holdable`, `invariant_set_horizon`, `law_admissible`), which `tests/test_refusals.cpp` checks on the combinations that decide it;

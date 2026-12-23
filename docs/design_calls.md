@@ -247,6 +247,16 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 
 - The gain spec is the argument after the plant, never an option: a noise for `observer`, `kalman`, and `mhe`, and error poles or an `ObserverGain` for `observer`.
 
+A filter built from its model takes options too, in its constructor, after the model and its noise (a `FixedGainObserver`'s gain, and an `ErrorStateKalmanFilter`'s noise alone). A start left out is 0 and the identity:
+
+<!-- option-matrix: kalman_filter extended_kalman_filter unscented_kalman_filter error_state_kalman_filter fixed_gain_observer -->
+| Option | `KalmanFilter` | `ExtendedKalmanFilter` | `UnscentedKalmanFilter` | `ErrorStateKalmanFilter` | `FixedGainObserver` |
+| --- | --- | --- | --- | --- | --- |
+| `InitialEstimate` | ✓ | ✓ | ✓ |  | ✓ |
+| `InitialCovariance` | ✓ | ✓ | ✓ | ✓ |  |
+| `SigmaPoints` |  |  | ✓ |  |  |
+<!-- /option-matrix -->
+
 ### Robotics
 
 <!-- option-matrix: serial_arm_pose -->
@@ -370,5 +380,5 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | `design::cartesian_move`, `topp` | `cartesian_move<NGrid>(path, ik, length, path_limits, joint_limits)`, `topp<NGrid>(path, ik, length, joint_limits)` | `trajectory::Trajectory` | [trajectory/cartesian_move.hpp](../inc/damp/trajectory/cartesian_move.hpp), [trajectory/topp.hpp](../inc/damp/trajectory/topp.hpp) |
 | `design::input_shaper` | `input_shaper(mode, Ts, shaper)` | `trajectory::InputShaper`, its `Law` | [trajectory/input_shaper.hpp](../inc/damp/trajectory/input_shaper.hpp) |
 
-- The EKF and the UKF have no design call, because the model is the design: `ExtendedKalmanFilter(model, kTs, noise)` and `UnscentedKalmanFilter(model, kTs, noise)` ([estimation/ekf.hpp](../inc/damp/estimation/ekf.hpp), [estimation/ukf.hpp](../inc/damp/estimation/ukf.hpp)).
+- The EKF and the UKF have no design call, because the model is the design: `ExtendedKalmanFilter{model, kTs, {.Q = Qc}, opts...}` and `UnscentedKalmanFilter{model, kTs, {.Q = Qc}, opts...}`, with [their options](#estimators) ([estimation/ekf.hpp](../inc/damp/estimation/ekf.hpp), [estimation/ukf.hpp](../inc/damp/estimation/ukf.hpp)).
 - [matlab.hpp](../inc/damp/matlab.hpp) lists the `matlab::` aliases, host only, and the design each one calls.

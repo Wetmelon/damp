@@ -17,6 +17,9 @@ one table per marker: a column per design named there (its list, `<design>_optio
 kind any of them takes, in the order of namespace design::kind in design/options.hpp, labelled
 with the option types that kind's comment starts with.
 
+A runtime that is built from its model takes options too, and lists them the same way: RUNTIMES gives its
+type, which heads its column and which the refusals name.
+
 A list may hold groups of kinds that exclude each other, `one_of<kind::A, kind::B>`: a call gives
 one option of a group at most. Each group of a table gets a superscript marker on its rows, ¹ ²
 …, and a line under the table names it. The groups of a table's designs merge where they share a
@@ -56,6 +59,13 @@ DECLARED = re.compile(r"^[ \t]*using (\w+)_options\s*=", re.M)
 GROUP = re.compile(r"one_of<([^<>]*)>")
 MATRIX = re.compile(r"(<!-- option-matrix: ([\w ]+) -->\n)(.*?)(<!-- /option-matrix -->)", re.S)
 MARKS = "¹²³⁴⁵⁶⁷⁸⁹"
+RUNTIMES = {  # the runtimes whose constructor takes options, a filter built from its model: each one's list, `<name>_options`, and its type
+    "kalman_filter": "KalmanFilter",
+    "extended_kalman_filter": "ExtendedKalmanFilter",
+    "unscented_kalman_filter": "UnscentedKalmanFilter",
+    "error_state_kalman_filter": "ErrorStateKalmanFilter",
+    "fixed_gain_observer": "FixedGainObserver",
+}
 
 
 class Listed:
@@ -182,7 +192,7 @@ def unnamed(taken: dict[str, Listed]) -> list[str]:
     for tested, message in REFUSAL.findall(OPTIONS.read_text(encoding="utf-8")):
         words = set(re.findall(r"\w+", message.replace("lead-lag designs", "lead_lag").replace("sampled simulations", "simulate_sampled")))
         for kind in re.findall(r"kind::(\w+)", tested):
-            found += [f"{kind}: {design}" for design, listed in taken.items() if kind in listed and design not in words]
+            found += [f"{kind}: {design}" for design, listed in taken.items() if kind in listed and RUNTIMES.get(design, design) not in words]
     return found
 
 
@@ -220,7 +230,7 @@ def matrix(designs: list[str], taken: dict[str, Listed], labels: dict[str, str],
     rows = [kind for kind in labels if any(kind in taken[d] for d in designs)]
     grouped = groups(designs, taken, rows)
     marker = {kind: MARKS[i] for i, group in enumerate(grouped) for kind in group}
-    lines = ["| Option | " + " | ".join(f"`{d}`" for d in designs) + " |",
+    lines = ["| Option | " + " | ".join(f"`{RUNTIMES.get(d, d)}`" for d in designs) + " |",
              "| --- |" + " --- |" * len(designs)]
     for kind in rows:
         cells = ["✓" if kind in taken[d] else "" for d in designs]

@@ -137,9 +137,9 @@ TEST_SUITE("Dynamics model") {
         const Matrix<2, 2> Qc = Matrix<2, 2>::diagonal({1e-6, 1e-4}); // a density on ẋ
         const Matrix<2, 2> P0 = Matrix<2, 2>::diagonal({0.1, 0.1});
 
-        ExtendedKalmanFilter<Pendulum, double>                  ekf{pendulum, Ts, {.Q = Qc}, ColVec<2>{}, P0};
-        ExtendedKalmanFilter<WithoutJacobian<Pendulum>, double> ekf_fd{WithoutJacobian<Pendulum>{pendulum}, Ts, {.Q = Qc}, ColVec<2>{}, P0}; // central differences
-        UnscentedKalmanFilter<Pendulum, double>                 ukf{pendulum, Ts, {.Q = Qc}, ColVec<2>{}, P0};
+        ExtendedKalmanFilter<Pendulum, double>                  ekf{pendulum, Ts, {.Q = Qc}, design::InitialCovariance{.P0 = P0}};
+        ExtendedKalmanFilter<WithoutJacobian<Pendulum>, double> ekf_fd{WithoutJacobian<Pendulum>{pendulum}, Ts, {.Q = Qc}, design::InitialCovariance{.P0 = P0}}; // central differences
+        UnscentedKalmanFilter<Pendulum, double>                 ukf{pendulum, Ts, {.Q = Qc}, design::InitialCovariance{.P0 = P0}};
         const Matrix<1, 1>                                      R{sigma * sigma};
         const WithoutJacobian<BobPosition>                      h_fd{sensor};
 

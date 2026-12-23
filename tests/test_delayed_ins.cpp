@@ -496,6 +496,28 @@ TEST_SUITE("Delayed INS (#636)") {
         }
     }
 
+    TEST_CASE("set_process_noise replaces the noise of every step held, and refuses one that is not a covariance") {
+        const ImuSample<double> level{.gyro = {}, .accel = {0.0, 0.0, -kStandardGravity<double>}};
+        const auto              run = [&](auto& nav) {
+            for (int k = 0; k < 100; ++k) {
+                nav.predict(level, 0.01);
+            }
+        };
+        auto louder = kDesign;
+        louder.Q = kDesign.Q * 9.0;
+        DelayedInsNavigator moved{InsNavigator<double>{kDesign}, Lookback<5>{}, 0.02};
+        DelayedInsNavigator built{InsNavigator<double>{louder}, Lookback<5>{}, 0.02};
+        CHECK_FALSE(moved.set_process_noise(louder.Q * -1.0));
+        CHECK_FALSE(moved.set_process_noise(louder.Q * runtime_nan<double>()));
+        CHECK(moved.navigator().filter().process_noise() == kDesign.Q);
+        CHECK(moved.set_process_noise(louder.Q));
+        CHECK(moved.navigator().filter().process_noise() == louder.Q);
+        run(moved);
+        run(built);
+        CHECK(moved.navigator().filter().covariance() == built.navigator().filter().covariance());
+        CHECK(moved.navigator().filter().covariance() != kDesign.P0);
+    }
+
     TEST_CASE("the header's example, constant-initialized, costs less RAM than a second navigator") {
         static constinit DelayedInsNavigator nav{InsNavigator{kDesign.as<float>()}, Lookback<10>{}, 0.02F};
         static_assert(sizeof(nav) < 2 * sizeof(InsNavigator<float>));

@@ -34,6 +34,7 @@
 #include "damp/estimation/detail/joseph.hpp"
 #include "damp/estimation/detail/sqrt_covariance.hpp"
 #include "damp/estimation/innovation_gate.hpp" // IWYU pragma: export
+#include "damp/estimation/kalman_filter.hpp"   // IWYU pragma: export
 #include "damp/estimation/update_status.hpp"   // IWYU pragma: export
 #include "damp/math/geometry.hpp"
 #include "damp/math/math.hpp"
@@ -403,21 +404,12 @@ concept ESKFPredictFn = requires(Fn&& fn, T dt) {
     { fn(dt) } -> damp::convertible_to<Matrix<NDX, NDX, T>>;
 };
 
-/**
- * @brief Gives an ErrorStateKalmanFilter its process-noise density and its initial covariance.
- *
- * Use it without a design: `ErrorStateKalmanFilter<15, float> eskf{{.Q = Q, .P0 = P0}}`. Q is a density
- * on the rate of the error state (through G), and each predict integrates it over its own dt. A covariance
- * per step of a fixed Ts is the density of that over Ts to first order. The filter runs on the symmetric
- * part of Q.
- *
- * @tparam NDX Error-state size
- */
-template<size_t NDX, typename T = float>
-struct ErrorStateKalmanFilterSpec {
-    Matrix<NDX, NDX, T> Q{Matrix<NDX, NDX, T>::identity()};  ///< Process-noise density on the rate of the error state (through G), as KalmanNoise's on a continuous plant, positive semidefinite (default: the identity)
-    Matrix<NDX, NDX, T> P0{Matrix<NDX, NDX, T>::identity()}; ///< Initial covariance of the error state, positive semidefinite (default: the identity)
-};
+namespace detail {
+
+/** @brief The options an ErrorStateKalmanFilter built from its noise takes after it: the covariance it starts from. Its error state starts from 0. */
+using error_state_kalman_filter_options = option_set<kind::InitialCovariance>;
+
+} // namespace detail
 
 /**
  * @brief Runs an error-state Kalman filter, which estimates the small error of a state you integrate
@@ -434,7 +426,7 @@ struct ErrorStateKalmanFilterSpec {
  * - Add the error to the nominal state, and call `reset_error_state`.
  *
  * @code
- * ErrorStateKalmanFilter<6, float> eskf{{.Q = Q, .P0 = P0}}; // or eskf{res}, from an ESKFResult
+ * ErrorStateKalmanFilter eskf{design::KalmanNoise{.Q = Q}, design::InitialCovariance{.P0 = P0}}; // or eskf{res}, from an ESKFResult
  * // each sample:
  * const Matrix<6, 6, float> F = error_transition(x_nom, imu, dt);
  * x_nom = integrate(x_nom, imu, dt);
@@ -450,9 +442,11 @@ struct ErrorStateKalmanFilterSpec {
  * For an attitude from an IMU, ESKFOrientationFilter does all of this, and for a position and a velocity
  * too, InsNavigator. Use this class for another error state.
  *
- * The process noise Q is a density on the rate of the error state, and each predict integrates it over
- * its own dt. The noise added therefore follows the time that passed, through a dt that jitters or a missed
- * sample.
+ * The noise is a KalmanNoise with Q alone, as an ExtendedKalmanFilter's: a density on the rate of the error state
+ * (through G), and each predict integrates it over its own dt. The noise added therefore follows the time that
+ * passed, through a dt that jitters or a missed sample. A covariance per step of a fixed Ts is the density of that
+ * over Ts, to first order. The filter runs on the symmetric part of Q. Each reading brings its own R.
+ * `set_process_noise(Q)` replaces Q at run time.
  *
  * A `predict` whose dt is negative or not finite is refused, and so is an update whose innovation is not
  * finite, whose innovation covariance is not positive definite, or whose gate has a threshold that is not
@@ -519,25 +513,30 @@ public:
     constexpr ErrorStateKalmanFilter() = default;
 
     /**
-     * @brief Constructs the filter from its process-noise density and its initial covariance.
+     * @brief Constructs the filter from its process noise, and the covariance its error starts from.
      *
      * A density or a covariance that is not positive semidefinite and finite does not compile when
      * constant-evaluated. At run time `valid()` is false and the filter changes nothing.
      *
-     * @param spec The density Q and the covariance P0, the fields you set named.
+     * @param noise The process noise, a KalmanNoise with Q alone: a density on the rate of the error state, NDX × NDX, positive semidefinite.
+     * @param opts  An InitialCovariance, the covariance of the error state, NDX × NDX (left out, the identity). The error state itself starts from 0.
      */
-    constexpr explicit ErrorStateKalmanFilter(const ErrorStateKalmanFilterSpec<NDX, T>& spec)
-        : P_(spec.P0),
-          Qc_(symmetric_part(spec.Q)),
+    template<typename... Opts>
+    constexpr explicit ErrorStateKalmanFilter(const design::KalmanNoise<NDX, 0, T>& noise, const Opts&... opts)
+        : Qc_(symmetric_part(noise.Q)),
           q_is_diagonal_(is_diagonal(Qc_)),
-          noise_valid_(detail::runnable_covariance(Qc_)),
-          covariance_valid_(detail::runnable_covariance(spec.P0)) {}
+          noise_valid_(detail::runnable_covariance(Qc_)) {
+        if constexpr (detail::check_filter_options<detail::error_state_kalman_filter_options, NDX, Opts...>()) {
+            P_ = detail::initial_covariance<NDX, T>(opts...);
+            covariance_valid_ = detail::runnable_covariance(P_);
+        }
+    }
 
     /** @brief Constructs the same filter in another scalar, with its state, validity, last status, and NIS. */
     template<typename U>
     constexpr ErrorStateKalmanFilter(const ErrorStateKalmanFilter<NDX, U>& other) // NOLINT(google-explicit-constructor): a scalar conversion
         : P_(damp::as<T>(other.covariance())),
-          Qc_(damp::as<T>(other.process_noise_density())),
+          Qc_(damp::as<T>(other.process_noise())),
           delta_x_(damp::as<T>(other.error_state())),
           fit_{static_cast<T>(other.fit_.nis), static_cast<T>(other.fit_.inv_spread), static_cast<T>(other.fit_.entries)},
           q_is_diagonal_(is_diagonal(Qc_)),
@@ -819,8 +818,28 @@ public:
 
     /** @brief Returns the covariance of the error state. */
     [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& covariance() const { return P_; }
-    /** @brief Returns the process-noise density on the rate of the error state: the symmetric part of the one given. */
-    [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& process_noise_density() const { return Qc_; }
+    /** @brief Returns the process noise Q, a density on the rate of the error state: the symmetric part of the one given. */
+    [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& process_noise() const { return Qc_; }
+
+    /**
+     * @brief Replaces the process noise, for an adaptive Q or tuning on the device.
+     *
+     * The filter runs on the symmetric part of Q, as its constructor does. The error state, the covariance, and
+     * `valid()` are kept.
+     *
+     * @param Q The noise as the constructor takes it, a density on the rate of the error state, NDX × NDX, positive semidefinite.
+     * @return True when it is in force. False, with nothing changed, for a Q that is not positive semidefinite and finite.
+     */
+    [[nodiscard]] constexpr bool set_process_noise(const Matrix<NDX, NDX, T>& Q) {
+        const Matrix<NDX, NDX, T> symmetric = symmetric_part(Q);
+        if (!detail::factorable_covariance(symmetric)) {
+            return false;
+        }
+        Qc_ = symmetric;
+        q_is_diagonal_ = is_diagonal(Qc_);
+        return true;
+    }
+
     /**
      * @brief Returns whether the last update took its reading (`ok`), refused it (`refused`), or its gate rejected it (`rejected`).
      *
@@ -931,5 +950,9 @@ private:
 /** @brief Deduce the filter from its design, keeping the result's scalar. */
 template<size_t NDX, size_t NY, typename T>
 ErrorStateKalmanFilter(const design::ESKFResult<NDX, NY, T>&) -> ErrorStateKalmanFilter<NDX, T>;
+
+/** @brief Deduce the filter from its noise, whose Q has a row per error state: ErrorStateKalmanFilter eskf{design::KalmanNoise{.Q = Q}}. */
+template<size_t NDX, typename T, typename... Opts>
+ErrorStateKalmanFilter(const design::KalmanNoise<NDX, 0, T>&, const Opts&...) -> ErrorStateKalmanFilter<NDX, T>;
 
 } // namespace damp

@@ -146,9 +146,9 @@ void write_plot(const Trace& tr) {
 } // namespace
 
 // The same filter as the sketch's
-static constinit ExtendedKalmanFilter ekf{JointModel<float>{}, static_cast<float>(kTs), {.Q = kQc.as<float>()}, kX0.as<float>(), kP0.as<float>()};
+static constinit ExtendedKalmanFilter ekf{JointModel<float>{}, static_cast<float>(kTs), {.Q = kQc.as<float>()}, design::InitialEstimate{kX0}, design::InitialCovariance{.P0 = kP0}};
 // The same filter, told K_t holds at its nameplate (s = 1 always)
-static constinit ExtendedKalmanFilter ekf_cold{JointModel<float>{}, static_cast<float>(kTs), {.Q = kQc.as<float>()}, kX0.as<float>(), kP0.as<float>()};
+static constinit ExtendedKalmanFilter ekf_cold{JointModel<float>{}, static_cast<float>(kTs), {.Q = kQc.as<float>()}, design::InitialEstimate{kX0}, design::InitialCovariance{.P0 = kP0}};
 
 int main() {
     constexpr int    n = static_cast<int>((kSpinEnd / kTs) + 0.5);

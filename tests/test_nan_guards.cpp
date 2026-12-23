@@ -931,7 +931,7 @@ TEST_SUITE("NaN guards") {
             filtered.sys.Ts = bad;
             CHECK_FALSE(KalmanFilter{filtered}.valid());
             // The model route: the same model and noise, the estimate held where it starts.
-            KalmanFilter recursive{filtered.sys, {.Q = filtered.Q, .R = filtered.R}, ColVec<2, T>{T{1}, T{2}}};
+            KalmanFilter recursive{filtered.sys, {.Q = filtered.Q, .R = filtered.R}, design::InitialEstimate{T{1}, T{2}}};
             CHECK_FALSE(recursive.valid());
             recursive.predict(ColVec<1, T>{T{1}});
             recursive.update(ColVec<1, T>{T{0}});
@@ -1221,8 +1221,8 @@ TEST_SUITE("NaN guards") {
             tracker.update(SplitReal<T>{T{402}}, Ts);
             CHECK(damp::isfinite(tracker.velocity()));
 
-            ErrorStateKalmanFilter<2, T> eskf{{}};
-            const auto                   doubling = [](T) { return Matrix<2, 2, T>::identity() * T{2}; };
+            ErrorStateKalmanFilter eskf{design::KalmanNoise{.Q = Matrix<2, 2, T>::identity()}};
+            const auto             doubling = [](T) { return Matrix<2, 2, T>::identity() * T{2}; };
             eskf.predict(doubling, bad);
             CHECK(eskf.last_status() == UpdateStatus::refused);
             CHECK(eskf.covariance()(0, 0) == T{1});
@@ -1315,7 +1315,7 @@ TEST_SUITE("NaN guards") {
             }
         }
         // κ = NaN makes λ = α²(n + κ) − n NaN: the weights fall back to the plain unscented transform.
-        UnscentedSpec<T> p{};
+        design::SigmaPoints<T> p{};
         p.kappa = runtime_nan<T>();
         struct Still {
             ColVec<2, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return x; }
@@ -1323,7 +1323,7 @@ TEST_SUITE("NaN guards") {
         struct First {
             ColVec<1, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return ColVec<1, T>{x[0]}; }
         };
-        UnscentedKalmanFilter<Still> ukf{Still{}, static_cast<T>(0.01), {.Q = Matrix<2, 2, T>::identity()}, ColVec<2, T>{T{1}, T{2}}, Matrix<2, 2, T>::identity(), p};
+        UnscentedKalmanFilter<Still> ukf{Still{}, static_cast<T>(0.01), {.Q = Matrix<2, 2, T>::identity()}, design::InitialEstimate{T{1}, T{2}}, design::InitialCovariance{.P0 = Matrix<2, 2, T>::identity()}, p};
         ukf.predict({});
         CHECK(ukf.valid());
         ukf.update(First{}, ColVec<1, T>{static_cast<T>(1.5)}, static_cast<T>(0.1));
@@ -1681,9 +1681,9 @@ TEST_SUITE("NaN guards") {
             ColVec<1, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return ColVec<1, T>{x[0]}; }
         };
         for (int which = 0; which < 2; ++which) {
-            UnscentedSpec<T> p{};
+            design::SigmaPoints<T> p{};
             (which == 0 ? p.alpha : p.beta) = runtime_nan<T>();
-            UnscentedKalmanFilter<Still> ukf{Still{}, static_cast<T>(0.01), {.Q = Matrix<2, 2, T>::identity()}, ColVec<2, T>{T{1}, T{2}}, Matrix<2, 2, T>::identity(), p};
+            UnscentedKalmanFilter<Still> ukf{Still{}, static_cast<T>(0.01), {.Q = Matrix<2, 2, T>::identity()}, design::InitialEstimate{T{1}, T{2}}, design::InitialCovariance{.P0 = Matrix<2, 2, T>::identity()}, p};
             ukf.predict({});
             CHECK(ukf.valid());
             ukf.update(First{}, ColVec<1, T>{static_cast<T>(1.5)}, static_cast<T>(0.1));

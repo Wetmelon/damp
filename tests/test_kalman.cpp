@@ -521,7 +521,7 @@ TEST_CASE("Kalman Joseph update keeps P symmetric; singular S fails closed") {
     CHECK(P(1, 1) > 0.0);
 
     // Zero R and zero prior on the measured channel → S singular → update rejects.
-    KalmanFilter kf_sing{sys, {.Q = Matrix<2, 2, double>::zeros(), .R = 0.0}, {}, Matrix<2, 2, double>::zeros()};
+    KalmanFilter kf_sing{sys, {.Q = Matrix<2, 2, double>::zeros(), .R = 0.0}, design::InitialCovariance{.P0 = Matrix<2, 2, double>::zeros()}};
     kf_sing.predict(ColVec{0.0});
     CHECK(kf_sing.last_status() == UpdateStatus::ok); // no update yet
     kf_sing.update(ColVec{1.0});

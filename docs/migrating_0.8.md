@@ -53,7 +53,7 @@ These names changed and nothing else did: the units and the values are the same,
 | `.corner` of `design::StateVariableFilterSpec` | `.cutoff`, in Hz as before |
 | `.hp_omega` and `.lp_omega` of `design::ESCSpec` and `ESCGains` | `.highpass_omega` and `.lowpass_omega`, in rad/s as before |
 | `.gain_margin` of `design::STSMCSpec` | `.gain_factor` |
-| `.Qc` of `ErrorStateKalmanFilterConfig` and `design::ESKFResult` | `.Q`, the same density |
+| `.Qc` of `design::ESKFResult` | `.Q`, the same density |
 | `tracker.omega()` on an `EncoderTracker` | `tracker.velocity()`, in counts/s as before |
 | `seek.operating_point()` on an `ExtremumSeekingController` | `seek.optimum()` |
 | `design::OperatingPointLimits` | `design::OptimumLimits` |
@@ -66,8 +66,8 @@ These names changed and nothing else did: the units and the values are the same,
 | `.frequencies_hz` of `design::SteppedSineSpec` and `FrequencyResponseEstimatorResult` | `.frequencies` |
 | `frequency_hz()` on a `SteppedSine`, `.frequency_hz` of `ResonantMode` | `frequency()`, `.frequency` |
 | `.gain_crossover_hz` and `.phase_crossover_hz` of `FrfMargins` | `.gain_crossover_frequency` and `.phase_crossover_frequency`, in Hz. The `.gain_crossover` and `.phase_crossover` of `design::LoopMargins` are in rad/s |
-| `EncoderGateConfig`, `ErrorStateKalmanFilterConfig` | `EncoderGateSpec`, `ErrorStateKalmanFilterSpec` |
-| `UnscentedParams`, `AdmmSettings`, `kinematics::IkSettings` | `UnscentedSpec`, `AdmmSpec`, `kinematics::IkSpec` |
+| `EncoderGateConfig` | `EncoderGateSpec` |
+| `AdmmSettings`, `kinematics::IkSettings` | `AdmmSpec`, `kinematics::IkSpec` |
 | `sim::EventSimConfig` | `sim::HybridSimulationOptions` |
 
 ## An MPC's cost
@@ -119,6 +119,29 @@ These names changed and nothing else did: the units and the values are the same,
 | `design::DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26}` | `design::StateLimits{.states = {2}, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26}` |
 | `design::DemandLimits{…}`, with a cap on the integrator alone, `{.state = 2, .outer = {4}, .upper = 0.14}` | One `StateLimits`, and a `design::IntegralLimits` of the gain on the state times 0.14 ([lq_state_limits.md](lq_state_limits.md)). Caps on other nested sets of terms are gone |
 | `LqShape{…, .nc = 2}` | Leave `.nc` out |
+
+## A filter built from its model takes its start as options
+
+A `KalmanFilter`, an `ExtendedKalmanFilter`, an `UnscentedKalmanFilter`, and a `FixedGainObserver` built from a model take the options `design::kalman` takes for its start, in any order, each left out alone. The defaults are what they were, 0 and the identity. A start that is not finite now makes the filter not `valid()`, as a P0 that is not a covariance does.
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}, x0, P0}`, and `UnscentedKalmanFilter` | `ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}}` |
+| `ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}, {}, P0}` | `ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}, design::InitialCovariance{.P0 = P0}}` |
+| `UnscentedKalmanFilter ukf{f, kTs, {.Q = Qc}, x0, P0, UnscentedParams<float>{.alpha = 1.0f}}` | `UnscentedKalmanFilter ukf{f, kTs, {.Q = Qc}, …, design::SigmaPoints{.alpha = 1.0f}}`, with or without a start |
+| `ukf.params()` | `ukf.sigma_points()` |
+| `KalmanFilter kf{sys, {.Q = Q, .R = R}, x0, P0}` | `KalmanFilter kf{sys, {.Q = Q, .R = R}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}}` |
+| `FixedGainObserver obs{sys, M, x0}` | `FixedGainObserver obs{sys, M, design::InitialEstimate{x0}}` |
+| `ErrorStateKalmanFilter<15, float> eskf{{.Qc = Qc, .P0 = P0}}`, `ErrorStateKalmanFilterConfig` | `ErrorStateKalmanFilter eskf{design::KalmanNoise{.Q = Qc}, design::InitialCovariance{.P0 = P0}}`, the size and the scalar from `Qc` |
+| `InsNavigator<float> nav{{.Qc = Qc, .P0 = P0}, R_pos, frame, g}` | `InsNavigator nav{design::KalmanNoise{.Q = Qc, .R = R_pos}, design::InitialCovariance{.P0 = P0}, frame, g}` |
+
+A filter's noise is read under the name it is set with:
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `process_noise_density()`, `process_noise_covariance()` | `process_noise()`, the Q the filter was given: a density on a continuous model, a covariance per step on a discrete one |
+| `measurement_noise_covariance()` on a `KalmanFilter` | `measurement_noise()` |
+| `obs.limit_disturbance(lim)` on a `FixedGainObserver` | A `design::DisturbanceLimits` among the design's options, or `obs.set_limits(design::DisturbanceLimits{…})` |
 
 ## Identification has a folder of its own
 

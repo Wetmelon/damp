@@ -2,7 +2,7 @@
 
 Teaching notes for [`joint_inertia_estimator.hpp`](joint_inertia_estimator.hpp) / [`joint_inertia_sketch.cpp`](joint_inertia_sketch.cpp) / [`joint_inertia_sil.cpp`](joint_inertia_sil.cpp).
 An `ExtendedKalmanFilter` reads a motor's encoder and estimates its angle, its speed, the load and friction as one disturbance, and the joint's inertia, at 1 kHz in float.
-Deploy path: the model `JointModel<float>`, the density `kQc`, and the start `kX0`, `kP0` → `static constinit ExtendedKalmanFilter ekf{JointModel<float>{}, kTs, {.Q = kQc.as<float>()}, kX0.as<float>(), kP0.as<float>()}`, its sizes and scalar deduced from the model.
+Deploy path: the model `JointModel<float>`, the density `kQc`, and the start `kX0`, `kP0` → `static constinit ExtendedKalmanFilter ekf{JointModel<float>{}, kTs, {.Q = kQc.as<float>()}, design::InitialEstimate{kX0}, design::InitialCovariance{.P0 = kP0}}`, its sizes and scalar deduced from the model.
 
 Canonical background: Simon, *Optimal State Estimation* (2006), ch. 13 (the EKF, and parameters estimated as states).
 

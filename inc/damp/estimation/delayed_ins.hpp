@@ -474,6 +474,14 @@ public:
         return true;
     }
 
+    /**
+     * @brief Replaces the process noise, for every step still held too.
+     *
+     * @param Q The noise as the navigator's constructor takes it, a density on the rate of the error state.
+     * @return False, with nothing changed, for a Q that is not positive semidefinite and finite.
+     */
+    [[nodiscard]] constexpr bool set_process_noise(const Matrix<kInsErrorDim, kInsErrorDim, T>& Q) { return nav_.filter().set_process_noise(Q); }
+
     // ---- status -------------------------------------------------------------------------
 
     /** @brief Returns true when it runs: the navigator is `valid()`, and the step's length finite and positive. */

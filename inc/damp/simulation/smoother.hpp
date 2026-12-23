@@ -67,12 +67,12 @@ struct SmoothingStep {
 template<typename F>
 concept linear_filter = requires(const F& f) {
     f.model().A;
-    f.process_noise_covariance();
+    f.measurement_noise(); // of the model's own reading, which a filter on a nonlinear model has none of
 };
 
 /** @brief A filter that draws sigma points: UnscentedKalmanFilter. */
 template<typename F>
-concept unscented_filter = requires(const F& f) { f.params(); };
+concept unscented_filter = requires(const F& f) { f.sigma_points(); };
 
 /** @brief The lower-triangular factor of W Wᵀ + E Eᵀ, W read in full. */
 template<size_t N, size_t M, typename T>
@@ -248,15 +248,15 @@ template<typename Filter, size_t NX, size_t NU, typename T>
         // P_p = A P Aᵀ + G Q Gᵀ
         const auto& sys = filter.model();
         step.Phi = sys.A;
-        step.W = factor_of(Matrix<NX, NX, T>{}, detail::process_noise_factor(sys.G, filter.process_noise_covariance()));
+        step.W = factor_of(Matrix<NX, NX, T>{}, detail::process_noise_factor(sys.G, filter.process_noise()));
         return true;
     } else {
         // Γ Γᵀ = Q_d all after the step on a discrete model, else Q_c·Ts/2 on each side of it
         const Matrix<NX, NX, T> Gamma = [&] {
             if constexpr (Filter::discrete) {
-                return Matrix<NX, NX, T>(detail::process_noise_factor(Matrix<NX, NX, T>::identity(), filter.process_noise_covariance()));
+                return Matrix<NX, NX, T>(detail::process_noise_factor(Matrix<NX, NX, T>::identity(), filter.process_noise()));
             } else {
-                return Matrix<NX, NX, T>(detail::half_step_noise_factor(filter.process_noise_density(), filter.sample_time()));
+                return Matrix<NX, NX, T>(detail::half_step_noise_factor(filter.process_noise(), filter.sample_time()));
             }
         }();
         if constexpr (!unscented_filter<Filter>) {
@@ -384,7 +384,7 @@ SmoothingResult<NX, T> smooth_backward(const std::vector<SmoothingStep<NX, T>>& 
  *
  * @code
  * // y[k] and u[k] read from a log at kTs; the angle is read on each step
- * ExtendedKalmanFilter ekf{Pendulum{}, kTs, {.Q = Qc}, x0, P0};
+ * ExtendedKalmanFilter ekf{Pendulum{}, kTs, {.Q = Qc}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
  * const auto smoothed = sim::smooth(ekf, u, [&](auto& f, size_t k) { f.update(angle, y[k], r); });
  * (void)sim::write_csv("pendulum_smoothed.csv", smoothed, {.x = {"theta", "omega"}});
  * @endcode

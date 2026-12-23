@@ -102,13 +102,13 @@ constexpr auto make_filter() {
     const Matrix<2, 2, T> P0 = diag(static_cast<T>(0.1), static_cast<T>(0.1));
     const auto            on = [&](const auto&... spread) {
         if constexpr (detail::declares_sample_time<Model>) {
-            return Filter<Model, T>{Model{}, {.Q = diag(static_cast<T>(1e-6), static_cast<T>(1e-3))}, start<T>(), P0, spread...};
+            return Filter<Model, T>{Model{}, {.Q = diag(static_cast<T>(1e-6), static_cast<T>(1e-3))}, design::InitialEstimate{start<T>()}, design::InitialCovariance{.P0 = P0}, spread...};
         } else {
-            return Filter<Model, T>{Model{}, static_cast<T>(kTs), {.Q = diag(static_cast<T>(1e-4), static_cast<T>(0.1))}, start<T>(), P0, spread...};
+            return Filter<Model, T>{Model{}, static_cast<T>(kTs), {.Q = diag(static_cast<T>(1e-4), static_cast<T>(0.1))}, design::InitialEstimate{start<T>()}, design::InitialCovariance{.P0 = P0}, spread...};
         }
     };
     if constexpr (damp::is_same_v<Filter<Model, T>, UnscentedKalmanFilter<Model, T>>) {
-        return on(UnscentedSpec<T>{.alpha = static_cast<T>(0.5)});
+        return on(design::SigmaPoints{.alpha = 0.5});
     } else {
         return on();
     }
@@ -327,7 +327,7 @@ TEST_CASE_TEMPLATE("Late readings: one too old, not finite, or past its gate cha
 
 TEST_CASE_TEMPLATE("Late readings: a reading its gate rejected is judged again after an earlier one", T, float, double) {
     // An uncertain start: the rate reading is far out for the wrong estimate, and fits once the late camera has corrected it.
-    const auto   filter = ExtendedKalmanFilter{Pendulum<T>{}, static_cast<T>(kTs), {.Q = Matrix<2, 2, T>::identity() * static_cast<T>(1e-4)}, start<T>(), Matrix<2, 2, T>::identity() * static_cast<T>(0.01)};
+    const auto   filter = ExtendedKalmanFilter{Pendulum<T>{}, static_cast<T>(kTs), {.Q = Matrix<2, 2, T>::identity() * static_cast<T>(1e-4)}, design::InitialEstimate{start<T>()}, design::InitialCovariance{.P0 = Matrix<2, 2, T>::identity() * static_cast<T>(0.01)}};
     auto         on_time = filter;
     LateReadings late{filter, Lookback<4>{}, Camera<T>{}, Position<T>{}};
     const ColVec angle{handed_over(static_cast<T>(0.2))};

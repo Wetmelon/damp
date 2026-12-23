@@ -151,6 +151,8 @@ Matrix<2, 2, T> cart_density() {
 
 template<typename F, typename Q>
 concept can_set_noise = requires(F f, Q q) { f.set_process_noise(q); };
+template<typename F, typename R>
+concept can_set_reading_noise = requires(F f, R r) { f.set_measurement_noise(r); };
 
 template<typename F, typename U, typename S>
 concept can_predict_over = requires(F f, U u, S dt) { f.predict(u, dt); };
@@ -238,7 +240,7 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         const auto            sys = three_state_plant<T>();
         const Matrix<3, 3, T> P0{{T{2}, static_cast<T>(0.3), T{0}}, {static_cast<T>(0.3), T{1}, static_cast<T>(0.1)}, {T{0}, static_cast<T>(0.1), static_cast<T>(0.5)}};
         const Matrix<2, 2, T> R{{static_cast<T>(0.04), static_cast<T>(0.01)}, {static_cast<T>(0.01), static_cast<T>(0.09)}};
-        KalmanFilter          kf{sys, {.Q = Matrix<3, 3, T>::identity() * static_cast<T>(1e-4), .R = R}, ColVec<3, T>{}, P0};
+        KalmanFilter          kf{sys, {.Q = Matrix<3, 3, T>::identity() * static_cast<T>(1e-4), .R = R}, design::InitialCovariance{.P0 = P0}};
         CHECK(kf.nis() == T{0});
         CHECK(kf.log_likelihood() == T{0});
         const double tol = std::is_same_v<T, float> ? 1e-4 : 1e-11;
@@ -339,7 +341,7 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         KalmanFilter moved{sys, {.Q = Q1, .R = R}};
         KalmanFilter built{sys, {.Q = Q2, .R = R}};
         CHECK(moved.set_process_noise(Q2));
-        CHECK(same_bits(moved.process_noise_covariance(), Q2));
+        CHECK(same_bits(moved.process_noise(), Q2));
         for (int k = 0; k < 5; ++k) {
             moved.step(ColVec<2, T>{static_cast<T>(0.1 * k), T{0}}, ColVec<1, T>{T{1}});
             built.step(ColVec<2, T>{static_cast<T>(0.1 * k), T{0}}, ColVec<1, T>{T{1}});
@@ -358,16 +360,98 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         nan_above(0, 2) = runtime_nan<T>();
         CHECK_FALSE(moved.set_process_noise(lopsided));
         CHECK_FALSE(moved.set_process_noise(nan_above));
-        CHECK(same_bits(moved.process_noise_covariance(), Q2));
+        CHECK(same_bits(moved.process_noise(), Q2));
         moved.predict(ColVec<1, T>{T{1}});
         built.predict(ColVec<1, T>{T{1}});
         CHECK(same_bits(moved.covariance_factor(), built.covariance_factor()));
     }
 
-    TEST_CASE("set_process_noise does not compile on Law<kRes, T>::Recursive, whose noise is a constant of the type") {
+    TEST_CASE_TEMPLATE("set_measurement_noise: the filter built with the new R, and an R that is not a covariance refused with nothing changed", T, float, double) {
+        const auto sys = three_state_plant<T>();
+        const auto Q = Matrix<3, 3, T>::identity() * static_cast<T>(1e-4);
+        const auto R1 = Matrix<2, 2, T>::identity() * static_cast<T>(0.01);
+        const auto R2 = Matrix<2, 2, T>{{static_cast<T>(0.3), static_cast<T>(0.1)}, {static_cast<T>(0.1), static_cast<T>(0.2)}};
+
+        KalmanFilter moved{sys, {.Q = Q, .R = R1}};
+        KalmanFilter built{sys, {.Q = Q, .R = R2}};
+        CHECK(moved.set_measurement_noise(R2));
+        CHECK(same_bits(moved.measurement_noise(), R2));
+        const auto run = [&] {
+            for (int k = 0; k < 5; ++k) {
+                moved.step(ColVec<2, T>{static_cast<T>(0.1 * k), T{0}}, ColVec<1, T>{T{1}});
+                built.step(ColVec<2, T>{static_cast<T>(0.1 * k), T{0}}, ColVec<1, T>{T{1}});
+            }
+            CHECK(same_bits(moved.state(), built.state()));
+            CHECK(same_bits(moved.covariance_factor(), built.covariance_factor()));
+        };
+        run();
+
+        Matrix<2, 2, T> indefinite = R2;
+        indefinite(1, 1) = T{-1};
+        Matrix<2, 2, T> nan_r = R2;
+        nan_r(0, 0) = runtime_nan<T>();
+        Matrix<2, 2, T> lopsided = R2;
+        lopsided(0, 1) = T{5};
+        CHECK_FALSE(moved.set_measurement_noise(indefinite));
+        CHECK_FALSE(moved.set_measurement_noise(nan_r));
+        CHECK_FALSE(moved.set_measurement_noise(lopsided));
+        CHECK(same_bits(moved.measurement_noise(), R2));
+        run();
+    }
+
+    TEST_CASE_TEMPLATE("a filter built from its model takes its start as options, in any order and each alone, and refuses one that is not a start", T, float, double) {
+        const ColVec<2, T>    x0{T{1}, T{-2}};
+        const Matrix<2, 2, T> P0{{T{4}, T{1}}, {T{1}, T{2}}};
+        const Matrix<2, 2, T> I = Matrix<2, 2, T>::identity();
+        const auto            check = [&](const auto& build) {
+            const design::InitialEstimate   from{x0};
+            const design::InitialCovariance spread{.P0 = P0};
+            const auto                      both = build(from, spread);
+            const auto                      swapped = build(spread, from);
+            CHECK(both.state() == x0);
+            CHECK(same_bits(both.covariance_factor(), swapped.covariance_factor()));
+            CHECK(swapped.state() == x0);
+            CHECK(build(from).state() == x0);
+            CHECK(build(from).covariance() == I);
+            CHECK(build(spread).state() == ColVec<2, T>{});
+            CHECK(same_bits(build(spread).covariance_factor(), both.covariance_factor()));
+            CHECK(build().state() == ColVec<2, T>{});
+            CHECK(build().covariance() == I);
+
+            // in another scalar than the model's, converted as a design converts it
+            const auto listed = build(design::InitialEstimate{1.0, -2.0}, design::InitialCovariance{.P0 = Matrix{{4.0, 1.0}, {1.0, 2.0}}});
+            CHECK(listed.state() == x0);
+            CHECK(same_bits(listed.covariance_factor(), both.covariance_factor()));
+
+            // x0 not finite: not valid, as with a P0 that is not a covariance, until a restart that gives both
+            auto unsure = build(design::InitialEstimate{T{1}, runtime_nan<T>()}, spread);
+            CHECK_FALSE(unsure.valid());
+            unsure.reset();
+            CHECK_FALSE(unsure.valid());
+            CHECK_FALSE(unsure.reset(x0));
+            CHECK(unsure.reset(x0, P0));
+            CHECK(unsure.valid());
+            CHECK_FALSE(build(design::InitialCovariance{.P0 = Matrix<2, 2, T>(P0 * T{-1})}).valid());
+        };
+        const T Ts = static_cast<T>(0.01);
+        SUBCASE("ExtendedKalmanFilter") {
+            check([&](const auto&... opts) { return ExtendedKalmanFilter{Cart<T>{}, Ts, {.Q = cart_density<T>()}, opts...}; });
+        }
+        SUBCASE("UnscentedKalmanFilter") {
+            check([&](const auto&... opts) { return UnscentedKalmanFilter{Cart<T>{}, Ts, {.Q = cart_density<T>()}, opts...}; });
+        }
+        SUBCASE("KalmanFilter") {
+            const StateSpace sys{.A = Matrix{{T{1}, Ts}, {T{0}, T{1}}}, .B = Matrix{{T{0}}, {Ts}}, .C = Matrix{{T{1}, T{0}}}, .Ts = Ts};
+            check([&](const auto&... opts) { return KalmanFilter{sys, {.Q = cart_density<T>(), .R = T{1}}, opts...}; });
+        }
+    }
+
+    TEST_CASE("set_process_noise and set_measurement_noise do not compile on Law<kRes, T>::Recursive, whose noise is a constant of the type") {
         static constexpr auto kRes = design::kalman(three_state_plant<double>(), design::KalmanNoise{.Q = Matrix<3, 3>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 0.01});
         using Constant = Law<kRes, float>::Recursive;
         static_assert(!can_set_noise<Constant, Matrix<3, 3, float>>);
+        static_assert(!can_set_reading_noise<Constant, Matrix<2, 2, float>>);
+        static_assert(can_set_reading_noise<KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 2}, float>, Matrix<2, 2, float>>);
         static_assert(can_set_noise<KalmanFilter<ObserverShape{.nx = 3, .nu = 1, .ny = 2}, float>, Matrix<3, 3, float>>);
         Constant law;
         law.update(ColVec{0.1F, 0.0F}, {.max_nis = 9.21F}); // the gate on the constant store
@@ -379,8 +463,8 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         const T               Ts = static_cast<T>(0.01);
         const Matrix<2, 2, T> P0{{T{1}, static_cast<T>(0.2)}, {static_cast<T>(0.2), static_cast<T>(0.5)}};
         const Matrix<2, 2, T> R{{static_cast<T>(0.04), static_cast<T>(0.01)}, {static_cast<T>(0.01), static_cast<T>(0.09)}};
-        ExtendedKalmanFilter  ekf{Cart<T>{}, Ts, {.Q = cart_density<T>()}, ColVec<2, T>{}, P0};
-        UnscentedKalmanFilter ukf{Cart<T>{}, Ts, {.Q = cart_density<T>()}, ColVec<2, T>{}, P0};
+        ExtendedKalmanFilter  ekf{Cart<T>{}, Ts, {.Q = cart_density<T>()}, design::InitialCovariance{.P0 = P0}};
+        UnscentedKalmanFilter ukf{Cart<T>{}, Ts, {.Q = cart_density<T>()}, design::InitialCovariance{.P0 = P0}};
         ekf.predict(ColVec<1, T>{T{1}});
         ukf.predict(ColVec<1, T>{T{1}});
         const ColVec<2, T> y{static_cast<T>(0.3), static_cast<T>(-0.2)};
@@ -423,10 +507,10 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         const T               Ts = static_cast<T>(0.01);
         const T               dt = static_cast<T>(0.0037);
         const Matrix<2, 2, T> P0{{T{1}, static_cast<T>(0.2)}, {static_cast<T>(0.2), static_cast<T>(0.5)}};
-        ExtendedKalmanFilter  ekf{Cart<T>{}, Ts, {.Q = cart_density<T>()}, ColVec<2, T>{T{1}, T{2}}, P0};
-        ExtendedKalmanFilter  ekf_dt{Cart<T>{}, dt, {.Q = cart_density<T>()}, ColVec<2, T>{T{1}, T{2}}, P0};
-        UnscentedKalmanFilter ukf{Cart<T>{}, Ts, {.Q = cart_density<T>()}, ColVec<2, T>{T{1}, T{2}}, P0};
-        UnscentedKalmanFilter ukf_dt{Cart<T>{}, dt, {.Q = cart_density<T>()}, ColVec<2, T>{T{1}, T{2}}, P0};
+        ExtendedKalmanFilter  ekf{Cart<T>{}, Ts, {.Q = cart_density<T>()}, design::InitialEstimate{T{1}, T{2}}, design::InitialCovariance{.P0 = P0}};
+        ExtendedKalmanFilter  ekf_dt{Cart<T>{}, dt, {.Q = cart_density<T>()}, design::InitialEstimate{T{1}, T{2}}, design::InitialCovariance{.P0 = P0}};
+        UnscentedKalmanFilter ukf{Cart<T>{}, Ts, {.Q = cart_density<T>()}, design::InitialEstimate{T{1}, T{2}}, design::InitialCovariance{.P0 = P0}};
+        UnscentedKalmanFilter ukf_dt{Cart<T>{}, dt, {.Q = cart_density<T>()}, design::InitialEstimate{T{1}, T{2}}, design::InitialCovariance{.P0 = P0}};
         ekf.predict(ColVec<1, T>{T{3}}, dt);
         ekf_dt.predict(ColVec<1, T>{T{3}});
         ukf.predict(ColVec<1, T>{T{3}}, dt);
@@ -493,8 +577,8 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         bad(0, 0) = runtime_nan<T>();
         CHECK_FALSE(ekf.set_process_noise(bad));
         CHECK_FALSE(ukf.set_process_noise(Matrix<2, 2, T>{{T{1}, T{2}}, {T{2}, T{1}}})); // indefinite
-        CHECK(same_bits(ekf.process_noise_density(), Q2));
-        CHECK(same_bits(ukf.process_noise_density(), Q2));
+        CHECK(same_bits(ekf.process_noise(), Q2));
+        CHECK(same_bits(ukf.process_noise(), Q2));
         ekf.predict(ColVec<1, T>{T{1}});
         ekf2.predict(ColVec<1, T>{T{1}});
         ukf.predict(ColVec<1, T>{T{1}});
@@ -536,9 +620,9 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         const ColVec<1, T>    y_unwrapped{y_true};
         const T               tol = std::is_same_v<T, float> ? static_cast<T>(1e-5) : static_cast<T>(1e-12);
 
-        ExtendedKalmanFilter hooked{Cart<T>{}, Ts, {.Q = cart_density<T>()}, x0, P0};
-        ExtendedKalmanFilter linear{Cart<T>{}, Ts, {.Q = cart_density<T>()}, x0, P0};
-        ExtendedKalmanFilter naive{Cart<T>{}, Ts, {.Q = cart_density<T>()}, x0, P0};
+        ExtendedKalmanFilter hooked{Cart<T>{}, Ts, {.Q = cart_density<T>()}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
+        ExtendedKalmanFilter linear{Cart<T>{}, Ts, {.Q = cart_density<T>()}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
+        ExtendedKalmanFilter naive{Cart<T>{}, Ts, {.Q = cart_density<T>()}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
         hooked.update(Heading<T>{}, y_wrapped, R);
         linear.update(Position<T>{}, y_unwrapped, R);
         naive.update(HeadingNoResidual<T>{}, y_wrapped, R);
@@ -546,8 +630,8 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         CHECK(hooked.state()[0] > x0[0]);       // toward π, the short way
         CHECK(naive.state()[0] < x0[0] - T{1}); // without the hook: pulled 2π the wrong way
 
-        UnscentedKalmanFilter uhooked{Cart<T>{}, Ts, {.Q = cart_density<T>()}, x0, P0};
-        UnscentedKalmanFilter ulinear{Cart<T>{}, Ts, {.Q = cart_density<T>()}, x0, P0};
+        UnscentedKalmanFilter uhooked{Cart<T>{}, Ts, {.Q = cart_density<T>()}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
+        UnscentedKalmanFilter ulinear{Cart<T>{}, Ts, {.Q = cart_density<T>()}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}};
         uhooked.update(Heading<T>{}, y_wrapped, R);
         ulinear.update(Position<T>{}, y_unwrapped, R);
         REQUIRE(uhooked.last_status() == UpdateStatus::ok);
@@ -594,7 +678,7 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         const double          tol = std::is_same_v<T, float> ? 2e-4 : 1e-11;
 
         const auto check = [&](const auto& jacobian) {
-            ErrorStateKalmanFilter<6, T> eskf{{.Q = Matrix<6, 6, T>::identity() * static_cast<T>(1e-3), .P0 = P0}};
+            ErrorStateKalmanFilter<6, T> eskf{{.Q = Matrix<6, 6, T>::identity() * static_cast<T>(1e-3)}, design::InitialCovariance{.P0 = P0}};
             CHECK(eskf.nis() == T{0});
             CHECK(eskf.log_likelihood() == T{0});
             // the second reading stacks on the first's correction, which is not injected
@@ -624,7 +708,7 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
         mat::at<1, 2>(Hp) = T{1};
         const InnovationGate<T> gate{.max_nis = static_cast<T>(9.21)};
         const auto              check = [&](const auto& H) {
-            ErrorStateKalmanFilter<6, T> gated{{.Q = Matrix<6, 6, T>::identity(), .P0 = full_covariance<T>()}};
+            ErrorStateKalmanFilter<6, T> gated{{.Q = Matrix<6, 6, T>::identity()}, design::InitialCovariance{.P0 = full_covariance<T>()}};
             ErrorStateKalmanFilter<6, T> plain = gated;
             const ColVec<2, T>           good{static_cast<T>(0.1), static_cast<T>(-0.2)};
             gated.update_innovation(good, H, R, gate);
@@ -932,9 +1016,9 @@ TEST_SUITE("Kalman filter NIS, gate, and noise") {
                 CHECK(filter.covariance_factor() == before.covariance_factor());
             }
         };
-        check(ExtendedKalmanFilter{Cart<T>{}, Ts, {.Q = cart_density<T>()}, x0, P0}, Heading<T>{});
-        check(ExtendedKalmanFilter{Cart<T>{}, Ts, {.Q = cart_density<T>()}, x0, P0}, HeadingHidesNaN<T>{});
-        check(UnscentedKalmanFilter{Cart<T>{}, Ts, {.Q = cart_density<T>()}, x0, P0}, Heading<T>{});
-        check(UnscentedKalmanFilter{Cart<T>{}, Ts, {.Q = cart_density<T>()}, x0, P0}, HeadingHidesNaN<T>{});
+        check(ExtendedKalmanFilter{Cart<T>{}, Ts, {.Q = cart_density<T>()}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}}, Heading<T>{});
+        check(ExtendedKalmanFilter{Cart<T>{}, Ts, {.Q = cart_density<T>()}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}}, HeadingHidesNaN<T>{});
+        check(UnscentedKalmanFilter{Cart<T>{}, Ts, {.Q = cart_density<T>()}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}}, Heading<T>{});
+        check(UnscentedKalmanFilter{Cart<T>{}, Ts, {.Q = cart_density<T>()}, design::InitialEstimate{x0}, design::InitialCovariance{.P0 = P0}}, HeadingHidesNaN<T>{});
     }
 }

@@ -232,6 +232,10 @@ TEST_SUITE("Option fields") {
         static_assert(one(design::InitialEstimate{1.25}, 1.25) && one(design::InitialEstimate{{1.25}}, 1.25) && one(design::InitialEstimate{.values = {1.25}}, 1.25));
         static_assert(one(design::InitialEstimate{}, 0.0));
         static_assert(is_type<design::InitialEstimate<2>>(design::InitialEstimate{1.25, -0.5}) && design::InitialEstimate{.values = {1.25, -0.5}}.values[1] == -0.5);
+        constexpr ColVec                  x0{1.25f, -0.5f};
+        constexpr design::InitialEstimate from{x0}; // a column in hand: its size, its scalar
+        static_assert(from.parameters == 2 && from.values[1] == -0.5f && is_type<design::InitialEstimate<2, float, ColVec<2, float>>>(from));
+        static_assert(design::InitialEstimate{.values = x0}.values[0] == 1.25f && design::InitialEstimate{Matrix{{1.0}, {2.0}, {3.0}}}.parameters == 3);
         static_assert(is_type<design::StateDerivative<1, float>>(design::StateDerivative{.values = 1.25f}) && one(design::StateDerivative{.values = 1.25f}, 1.25));
         static_assert(one(design::StateDerivative{1.25}, 1.25) && design::StateDerivative{{0.0, 1.5}}.values[1] == 1.5);
 

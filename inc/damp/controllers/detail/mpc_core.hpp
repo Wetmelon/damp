@@ -558,7 +558,7 @@ public:
         if constexpr (estimated) {
             estimator.update(y);
             if constexpr (kDisturbanceLimit) {
-                estimator.limit_disturbance(disturbance_lim_);
+                detail::Access::limit_disturbance(estimator, disturbance_lim_);
             }
         } else if constexpr (NID == 0) {
             x_ = y;

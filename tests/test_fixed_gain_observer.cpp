@@ -828,7 +828,7 @@ TEST_SUITE("FixedGainObserver: DisturbanceLimits, NIS, and gate") {
             boxed.update(y);
             plain.update(y);
             clamped.update(y);
-            clamped.limit_disturbance(wide);
+            damp::detail::Access::limit_disturbance(clamped, wide);
         }
         CHECK(boxed.disturbance_estimate() == plain.disturbance_estimate());
         CHECK(within_ulps(boxed.state(), plain.state())); // x̂ to rounding: two instantiations of the update may fuse differently (x86-64-v3)
@@ -969,7 +969,7 @@ TEST_SUITE("FixedGainObserver and KalmanFilter: the start, InitialEstimate and I
         }
         {
             // From a model: back to the x0 and P0 it was built with.
-            KalmanFilter kf{kStartCart.as<T>(), kStartNoise.as<T>(), x0, kStartP0.P0.as<T>()};
+            KalmanFilter kf{kStartCart.as<T>(), kStartNoise.as<T>(), design::InitialEstimate{x0}, kStartP0};
             check(kf, x0, kStartP0.P0.as<T>());
         }
     }
@@ -1016,7 +1016,7 @@ TEST_SUITE("FixedGainObserver and KalmanFilter: the start, InitialEstimate and I
         const auto         sys = kStartCart.as<T>();
         const auto         M = damp::as<T>(kStartGiven.M);
         const ColVec<2, T> x0{T{1.5}, T{-0.25}};
-        FixedGainObserver  started{sys, M, x0};
+        FixedGainObserver  started{sys, M, design::InitialEstimate{x0}};
         FixedGainObserver  bare{sys, M};
         static_assert(damp::is_same_v<decltype(started), decltype(bare)>); // one type: x̂₀ is a member either way
         CHECK(started.state_estimate() == x0);
@@ -1029,6 +1029,10 @@ TEST_SUITE("FixedGainObserver and KalmanFilter: the start, InitialEstimate and I
         bare.reset();
         CHECK(started.state_estimate() == x0);
         CHECK(bare.state_estimate() == ColVec<2, T>{});
+
+        const FixedGainObserver bad{sys, M, design::InitialEstimate{T{1}, runtime_nan<T>()}}; // refused as a design refuses it
+        CHECK_FALSE(bad.valid());
+        CHECK(started.valid());
     }
 
     TEST_CASE_TEMPLATE("set_gains(res) on a ::Tunable installs a redesign's InitialEstimate, which reset() returns to, as on ::Dense", T, float, double) {

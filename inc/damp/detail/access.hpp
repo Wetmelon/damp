@@ -20,6 +20,7 @@
  * | --- | --- |
  * | `at_command()` | a law reading the deviation a filter stores (KalmanFilter, FixedGainObserver), in place |
  * | `shift_inputs(...)` | Sum and Prefilter, moving the point a disturbance observer's or a filter's inputs are taken about (DOB, the filters) |
+ * | `limit_disturbance(...)` | an LQ law and an MPC clamping their filter's d̂ into the law's box (FixedGainObserver) |
  * | `anchor_from_point(...)` | a target anchoring a FixedGainObserver's disturbance on its move from the point |
  * | `schedule_admits(...)`, `take_schedule(...)` | Scheduled, installing a blend of a table's filters on a FixedGainObserver |
  * | `regime(...)`, `take_regime(...)` | Scheduled, putting another design of a table in force on an MPC |
@@ -53,6 +54,12 @@ struct Access {
     template<typename F, typename... A>
     static constexpr void anchor_from_point(F& filter, const A&... args) {
         filter.anchor_from_point(args...);
+    }
+
+    /** @brief Clamps a filter's disturbance estimate into the box of the law that runs it (FixedGainObserver::limit_disturbance). */
+    template<typename F, typename Box>
+    static constexpr void limit_disturbance(F& filter, const Box& lim) {
+        filter.limit_disturbance(lim);
     }
 
     /** @brief Whether a FixedGainObserver's stores have a place for a scheduled blend's model, gain, and whitener (FixedGainObserver::schedule_admits). */
