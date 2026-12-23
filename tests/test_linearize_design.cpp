@@ -155,6 +155,6 @@ TEST_SUITE("Linearize into a design") {
         static_assert(holds<detail::nonzero_pattern<Filter::kA>>(kAd));
 
         CHECK(law.valid());
-        CHECK(law.limits().actuator.upper[0] == 5.0f);
+        CHECK(law.actuator_limits().upper[0] == 5.0f);
     }
 }

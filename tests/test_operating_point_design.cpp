@@ -606,8 +606,8 @@ TEST_SUITE("Operating point designs") {
             Law<kLqr, float>::Dense     law{kLqr.as<float>()};
             Law<kLqrHand, float>::Dense hand{kLqrHand.as<float>()};
             check_measured<float>(law, hand);
-            CHECK(law.limits().actuator.lower(0) == static_cast<float>(kLow)); // absolute, as the design gave them
-            CHECK(law.limits().actuator.upper(0) == static_cast<float>(kHigh));
+            CHECK(law.actuator_limits().lower[0] == static_cast<float>(kLow)); // absolute, as the design gave them
+            CHECK(law.actuator_limits().upper[0] == static_cast<float>(kHigh));
         }
     }
 
@@ -668,14 +668,14 @@ TEST_SUITE("Operating point designs") {
         Law<kLqi, double>::Dense   moved{kLqi};
         Law<kThere, double>::Dense there{kThere};
         Law<kLqi, double>::Tunable tunable;
-        const auto                 limits = moved.limits();
+        const auto                 limits = moved.actuator_limits();
         CHECK(moved.set_operating_point(kOther));
         CHECK(tunable.set_operating_point(kOther));
         CHECK(moved.operating_point().x(0) == kOther.x(0)); // the plant's point, read back
         CHECK(tunable.operating_point().u(0) == kOther.u(0));
         CHECK(Law<kThere, double>{}.operating_point().x(0) == kOther.x(0)); // a constant of the type
-        CHECK(moved.limits().actuator.lower(0) == limits.actuator.lower(0));
-        CHECK(moved.limits().actuator.upper(0) == limits.actuator.upper(0));
+        CHECK(moved.actuator_limits().lower[0] == limits.lower[0]);
+        CHECK(moved.actuator_limits().upper[0] == limits.upper[0]);
         for (int k = 0; k < 50; ++k) {
             const ColVec<2> x{-0.25 + (0.01 * k), 0.02};
             const double    u = there.step(ColVec{0.3}, x);
@@ -1676,8 +1676,8 @@ TEST_SUITE("Operating point designs") {
             Law<kLqrSpeedHand, T> hand;
             check_demand<T>(law, hand, p, measured, measured);
             static_assert(sizeof(Law<kLqrSpeed, T>) == sizeof(Law<kLqrSpeedHand, T>)); // the box less the point: a constant of the type
-            CHECK(law.limits().demand.lim.lower(0) == static_cast<T>(0.1));            // absolute, as the design gave it
-            CHECK(law.limits().demand.lim.upper(0) == static_cast<T>(0.5));
+            CHECK(law.demand_limit().lower == static_cast<T>(0.1));                    // absolute, as the design gave it
+            CHECK(law.demand_limit().upper == static_cast<T>(0.5));
         }
         {
             Law<kLqgSpeed, T>     law;
@@ -1688,30 +1688,28 @@ TEST_SUITE("Operating point designs") {
             typename Law<kLqgSpeed, T>::Dense     law{damp::as<T>(kLqgSpeed)};
             typename Law<kLqgSpeedHand, T>::Dense hand{damp::as<T>(kLqgSpeedHand)};
             check_demand<T>(law, hand, p, filtered, filtered_hand);
-            CHECK(law.limits().demand.lim.upper(0) == static_cast<T>(0.5));
+            CHECK(law.demand_limit().upper == static_cast<T>(0.5));
         }
         const auto moved = [&](auto& law, auto& hand) {
             check_demand<T>(law, hand, p, measured, measured);
-            CHECK(law.limits().demand.lim.lower(0) == static_cast<T>(0.1));
-            CHECK(law.limits().demand.lim.upper(0) == static_cast<T>(0.5));
+            CHECK(law.demand_limit().lower == static_cast<T>(0.1));
+            CHECK(law.demand_limit().upper == static_cast<T>(0.5));
 
-            // set_limits takes the limit as limits() reports it: absolute.
-            auto wider = law.limits();
-            wider.demand = design::DemandLimit{.state = 1, .outer = {0}, .lower = T{0}, .upper = static_cast<T>(0.6)};
-            auto wider_hand = hand.limits();
-            wider_hand.demand = design::DemandLimit{.state = 1, .outer = {0}, .lower = static_cast<T>(-0.3), .upper = static_cast<T>(0.3)};
+            // set_limits takes the limit as demand_limit() reports it: absolute.
+            const design::DemandLimit wider{.state = 1, .outer = {0}, .lower = T{0}, .upper = static_cast<T>(0.6)};
+            design::DemandLimit       wider_hand{.state = 1, .outer = {0}, .lower = static_cast<T>(-0.3), .upper = static_cast<T>(0.3)};
             CHECK(law.set_limits(wider));
             CHECK(hand.set_limits(wider_hand));
             check_demand<T>(law, hand, p, measured, measured);
-            CHECK(law.limits().demand.lim.upper(0) == static_cast<T>(0.6));
+            CHECK(law.demand_limit().upper == static_cast<T>(0.6));
 
             // set_operating_point keeps it absolute: the same ends, about the new point.
             CHECK(law.set_operating_point(kSlower.as<T>()));
-            wider_hand.demand = design::DemandLimit{.state = 1, .outer = {0}, .lower = static_cast<T>(-0.1), .upper = static_cast<T>(0.5)};
+            wider_hand = design::DemandLimit{.state = 1, .outer = {0}, .lower = static_cast<T>(-0.1), .upper = static_cast<T>(0.5)};
             CHECK(hand.set_limits(wider_hand));
             check_demand<T>(law, hand, kSlower.as<T>(), measured, measured);
-            CHECK(law.limits().demand.lim.lower(0) == T{0});
-            CHECK(law.limits().demand.lim.upper(0) == static_cast<T>(0.6));
+            CHECK(law.demand_limit().lower == T{0});
+            CHECK(law.demand_limit().upper == static_cast<T>(0.6));
         };
         {
             typename Law<kLqrSpeed, T>::Dense     law{damp::as<T>(kLqrSpeed)};

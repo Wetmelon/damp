@@ -278,7 +278,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         kFilter || option_count<kind::InitialEstimate, Opts...> == 0,
         "InitialEstimate starts the law's filter, which a filter spec (KalmanNoise, ObserverPoles or ObserverGain) gives: a law on the measured state estimates nothing."
     );
-    StateFeedbackLimits<LqShape{.nx = NX, .nu = NU, .ni = NI, .ndu = NDU, .nc = NC}, T> limits{
+    detail::StateFeedbackLimits<LqShape{.nx = NX, .nu = NU, .ni = NI, .ndu = NDU, .nc = NC}, T> limits{
         .actuator = actuator_limits_of<NU, T>(opts...),
         .demand = demand_terms_of<DemandTerms<NX + NI, T, NC>>(opts...), // its outer terms may be the integrators
     };

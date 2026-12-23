@@ -15,7 +15,9 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/actuator_limits.hpp" // IWYU pragma: export (disturbance_limits() returns a DisturbanceLimits)
 #include "damp/design/detail/field.hpp"
+#include "damp/design/detail/limit_options.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
@@ -452,25 +454,13 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     }
 }
 
-} // namespace detail
-
-namespace design {
-
-/** @brief The noise's sizes and model under the designs' own detail: a Kalman design reads the plant as KalmanFilter's constructors do. */
-namespace detail {
-
-using ::damp::detail::noise_inputs;
-using ::damp::detail::noise_model;
-using ::damp::detail::plant_noise;
-
-} // namespace detail
+/** @brief The limits a filter's set_limits takes: the box its disturbance estimate is clamped into. */
+using observer_limit_kinds = option_set<kind::DisturbanceLimits>;
 
 /**
- * @brief Holds a filter's limits: the box its disturbance estimate d̂ is clamped into.
+ * @brief A filter's limits as its design's result holds them: the box its disturbance estimate d̂ is clamped into.
  *
- * `ObserverResult::limits` holds the box a design's DisturbanceLimits gave, and the runtimes,
- * FixedGainObserver and KalmanFilter, read it with `limits()` and move it with `set_limits(lim)`:
- * `auto l = obs.limits(); l.disturbance.upper(0) = 2.0F; obs.set_limits(l);`.
+ * FixedGainObserver and KalmanFilter read it as the option DisturbanceLimits.
  *
  * @tparam ND The disturbance states (0: `disturbance` is empty)
  */
@@ -487,6 +477,21 @@ struct ObserverLimits {
         return detail::convert<T, U>(*this);
     }
 };
+
+} // namespace detail
+
+namespace design {
+
+/** @brief The noise's sizes and model under the designs' own detail: a Kalman design reads the plant as KalmanFilter's constructors do. */
+namespace detail {
+
+using ::damp::detail::ObserverLimits;
+
+using ::damp::detail::noise_inputs;
+using ::damp::detail::noise_model;
+using ::damp::detail::plant_noise;
+
+} // namespace detail
 
 /**
  * @struct ObserverResult
@@ -595,7 +600,7 @@ struct [[nodiscard]] ObserverResult {
      */
     [[no_unique_address]] Point operating_point{};
 
-    ObserverLimits<ND, T> limits{}; ///< The box the runtime clamps d̂ into after each update (from DisturbanceLimits; unbounded without one)
+    detail::ObserverLimits<ND, T> limits{}; ///< The box the runtime clamps d̂ into after each update (from DisturbanceLimits; unbounded without one)
 
     /**
      * @brief The estimate the runtime starts from and reset() returns to, an InitialEstimate's, less the operating point's x on
@@ -931,7 +936,7 @@ struct ConstantKalman {
  * | set_state(x), reset(x0), reset(x0, P0) | the estimate overwritten; a restart from an estimate, with the start's P₀ or a covariance of its own. Each returns false, with nothing changed, for a value that is not finite or not a covariance |
  * | reset() | a return to the design's start, x̂₀ and P₀ (its InitialEstimate and InitialCovariance, else 0 and P∞) |
  * | operating_point(), set_operating_point(op) | the plant's point the filter runs about, and the point moved with the estimate kept |
- * | limits(), set_limits(lim) | the box the disturbance estimate is clamped into after each update (design::ObserverLimits), from the design's DisturbanceLimits, moved at run time |
+ * | disturbance_limits(), set_limits(opts...) | the box the disturbance estimate is clamped into after each update, the design's DisturbanceLimits, as that option; moves it at run time |
  * | valid() | whether the filter runs: its design succeeded, or its model and noise are usable |
  *
  * An update is refused, with the estimate and the covariance unchanged, for a reading that is not finite, an
@@ -1048,7 +1053,7 @@ private:
     template<ObserverShape, typename, typename>
     friend struct KalmanFilter;
 
-    friend struct detail::Access; // a law reads the stored deviation
+    friend struct detail::Access; // a law reads the stored deviation, and set_limits the limits as the filter stores them
 
     /** @brief Γ lower triangular (NW ≥ NX), or the dense G Q½. */
     static constexpr detail::FactorShape kNoiseShape = detail::noise_factor_is_triangular<NX, NW> ? detail::FactorShape::lower : detail::FactorShape::dense;
@@ -1645,30 +1650,29 @@ public:
 
     // ---- limits -------------------------------------------------------------------------
 
-    /** @brief Returns the box the disturbance estimate is clamped into after each update: the design's DisturbanceLimits, or the last set_limits. */
-    [[nodiscard]] constexpr design::ObserverLimits<ND, T> limits() const { return {held_box()}; }
+    /** @brief Returns the limits the disturbance estimate is clamped into after each update: the design's DisturbanceLimits, or the last ones `set_limits` took. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::DisturbanceLimits<ND, T> disturbance_limits() const
+        requires(ND > 0)
+    {
+        return detail::limit_option<design::DisturbanceLimits<ND, T>>(limits());
+    }
 
     /**
-     * @brief Moves the box the disturbance estimate is clamped into after each update.
+     * @brief Changes the limits the disturbance estimate is clamped into, from the next update taken on.
      *
-     * The estimate is clamped at the next update taken. On `Law<kRes, T>::Recursive` the box is a constant of
-     * the type, and this does not compile.
+     * It takes a `DisturbanceLimits`, one entry per disturbance state at each end given; an end left out is
+     * unbounded. To move one end, change it on what `disturbance_limits()` returns, and pass it back.
+     * A filter without a disturbance model has no such limits: this does not compile on one, nor on
+     * `Law<kRes, T>::Recursive`, whose box is a constant of the type.
      *
-     * @param lim The new limits: read `limits()`, change an end, and pass it back.
-     * @return True when they are in force. False, with nothing changed, for an end that is NaN or ±Inf or a lower
-     *         end above its upper one, or for a box on a filter without disturbance states.
+     * @return True when they are in force. False, with nothing changed, for an end that is NaN or ±Inf, or a lower
+     *         end above its upper one.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const design::ObserverLimits<ND, T>& lim)
-        requires(!Store::constant)
-    {
-        if (!lim.valid() || (!kBoxHeld && detail::bounds_anything(lim.disturbance))) {
-            return false;
-        }
-        if constexpr (kBoxHeld) {
-            box_.set(Bounds<ND, T>(lim.disturbance));
-        }
-        return true;
+    template<typename... Opts>
+        requires(!Store::constant && sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return detail::set_limit_options<detail::observer_limit_kinds>(*this, opts...);
     }
 
     // ---- operating point ----------------------------------------------------------------
@@ -1998,6 +2002,24 @@ private:
     }
 
     // ---- limit helpers ------------------------------------------------------------------
+
+    /** @brief Whether the filter holds a limit of the option kind @p Kind: the box on d̂, a member. */
+    template<typename Kind>
+    static constexpr bool holds_limit = kBoxHeld && damp::is_same_v<Kind, design::kind::DisturbanceLimits>;
+
+    /** @brief The limits in force as the filter stores them (detail::Access): unbounded where it holds none. */
+    [[nodiscard]] constexpr detail::ObserverLimits<ND, T> limits() const { return {held_box()}; }
+
+    /** @brief Puts @p lim in force, or refuses it: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const detail::ObserverLimits<ND, T>& lim)
+        requires kBoxHeld
+    {
+        if (!lim.valid()) {
+            return false;
+        }
+        box_.set(lim.disturbance);
+        return true;
+    }
 
     /** @brief The box on d̂ in force: the member, a `constexpr` design's constant, or unbounded where none is held. */
     [[nodiscard]] constexpr Bounds<ND, T> held_box() const {

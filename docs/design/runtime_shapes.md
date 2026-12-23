@@ -57,7 +57,7 @@ What stays a type parameter is what is a type: the scalar `T`, the estimator (`O
 | `design::MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU, NUC>` | `design::MPCArtifacts<S, T>` |
 | `design::MPCResult<Law, Estimator, Target, NID, NH, NYP>` | `design::MPCResult<Law, Estimator, Target>` (`nid`, `nz`, and the point from `Law::shape`) |
 | `design::MPCLimits<NU, NXC, NYC, T, ND, NDU>` | `design::MPCLimits<L, T>`, `L` the limits' sizes alone (`detail::mpc_limits_shape<S>`) |
-| `design::StateFeedbackLimits<NX, NU, T, NI, ND, NDU, NC>` | `design::StateFeedbackLimits<L, T>`, `L` the limits' sizes alone (`detail::lq_limits_shape<S>`) |
+| `design::StateFeedbackLimits<NX, NU, T, NI, ND, NDU, NC>` | `detail::StateFeedbackLimits<L, T>`, `L` the limits' sizes alone (`detail::lq_limits_shape<S>`) |
 | `MPC<2, 1, 1, 10, 4, 0, float>` | `MPC<MpcShape{.nx = 2, .nu = 1, .ny = 1, .np = 10, .nc = 4, .nz = 1}, float>` |
 | `MHE<NX, NU, NY, NH, T, NXC, NID, NOD, NM, ND, Delay, Solver, Parts, NDC>` | `MHE<S, T, Solver>` |
 | `design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM, ND, Delay, Parts, NDC>` | `design::MHEResult<S, T>` |

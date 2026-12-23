@@ -6,7 +6,7 @@
 #pragma once
 
 // What set_limits(opts...) and the getters promise on every law and estimator (#701), checked on a runtime
-// and one good option per kind it has; and the limits of a SISO law for a test that runs them all.
+// and one good option per kind it has.
 
 #include <cstddef>
 
@@ -29,6 +29,8 @@ constexpr auto limit_of(const L& law) {
         return law.integral_limits();
     } else if constexpr (damp::is_same_v<K, kind::DisturbanceLimits>) {
         return law.disturbance_limits();
+    } else if constexpr (damp::is_same_v<K, kind::DemandLimit>) {
+        return law.demand_limit();
     } else if constexpr (damp::is_same_v<K, kind::OptimumLimits>) {
         return law.optimum_limits();
     } else if constexpr (damp::is_same_v<K, kind::ParameterLimits>) {
@@ -133,8 +135,8 @@ bool unbound_command(L& law) {
     return taken;
 }
 
-// ---- the limits of any SISO law ---------------------------------------------------------
-// An ADRC is an LQ law, which reads and takes its limits as one struct until stage 2 of #701: these go then.
+// ---- the limits of any law --------------------------------------------------------------
+// An MPC reads and takes its limits as one struct until stage 3 of #701: these go then.
 
 /** @p law's limits on its command. */
 template<typename L>
@@ -144,17 +146,6 @@ auto actuator_limits(const L& law) {
     } else {
         const auto box = law.limits().actuator;
         return design::ActuatorLimits<1, damp::remove_cvref_t<decltype(box.lower(0))>>{.lower = box.lower(0), .upper = box.upper(0)};
-    }
-}
-
-/** @p law's limits on its command's rate. */
-template<typename L>
-auto actuator_rate_limits(const L& law) {
-    if constexpr (requires { law.actuator_rate_limits(); }) {
-        return law.actuator_rate_limits();
-    } else {
-        const auto box = law.limits().actuator_rate;
-        return design::ActuatorRateLimits<1, damp::remove_cvref_t<decltype(box.lower(0))>>{.lower = box.lower(0), .upper = box.upper(0)};
     }
 }
 

@@ -10,8 +10,7 @@
  * @brief The types of an LQ design: what it is given (LQRCost, Gain, IntegralAction; BrysonWeights in design/bryson_weights.hpp,
  *        ActuatorLimits and ActuatorRateLimits in design/actuator_limits.hpp, Poles in design/poles.hpp, ObserverPoles and ObserverGain in estimation/observer.hpp)
  *        and what it hands its runtime
- *        (StateFeedbackResult, NoEstimator; its LqShape in lq_shape.hpp; the limits it takes at run time, StateFeedbackLimits, in
- *        design/actuator_limits.hpp)
+ *        (StateFeedbackResult, NoEstimator; its LqShape in lq_shape.hpp)
  *
  * The design is design::state_feedback (state_feedback.hpp); the runtime is StateFeedback
  * (state_feedback_runtime.hpp), which LQR, LQI, LQG, and LQGI (lqr.hpp, lqi.hpp, lqg.hpp,
@@ -528,7 +527,7 @@ template<typename Terms, typename... Opts>
  * units of @f$ \int e\,dt @f$ (the error's units times seconds). Integrator `i` moves input `j` by
  * `−integral_gain()(j, i)·ξᵢ`. Limits that are not a box (an end that is not finite, or a lower end
  * above its upper one) are refused with `DesignStatus::invalid_parameter`. At run time
- * `set_limits()` moves them (`StateFeedbackLimits::integral`). It refuses limits that are not a box
+ * `set_limits()` moves them, given as `IntegralLimits`. It refuses limits that are not a box
  * by returning `false`, with nothing changed.
  *
  * `.tracking_time` picks what the integrators do when a clamp cuts the command, as
@@ -855,7 +854,7 @@ public:
     [[no_unique_address]] AdrcSpec     adrc_spec{};          ///< design::adrc's ωc, ωo, and b₀ as designed, b₀ the plant's where it was left at 0 (an ADRC's result alone)
 
     /** @brief Initial runtime limits (actuator, actuator_rate, integral, demand, disturbance; default unbounded, demand limit off). */
-    StateFeedbackLimits<detail::lq_limits_shape<Shape>, T> limits{};
+    detail::StateFeedbackLimits<detail::lq_limits_shape<Shape>, T> limits{};
 
     // ---- status and scalar --------------------------------------------------------------
 

@@ -238,7 +238,7 @@ struct PartSlot<Store, I, P> {
  * | `part<I>()` | the I-th part, which keeps its own family's accessors and retuning rules |
  * | `valid()` | the composite's design ran and every part runs |
  * | `reset()` | every part's; an operator with memory resets it too |
- * | `actuator_limits()`, `actuator_rate_limits()`, `integral_limits()`, `set_limits(opts...)` | the output part's, with its period and last_command() |
+ * | `actuator_limits()` and a getter per other kind it has, `set_limits(opts...)` | the output part's, with its period and last_command() |
  * | `set_gains(res)` | a redesign of every part and the operator's data, all or nothing |
  *
  * An operator with a clamp of its own (a sum, a filter on the command) has no output part, @p Output
@@ -359,6 +359,20 @@ public:
         requires(kOutput && requires(const OutputPart& law) { law.integral_limits(); })
     {
         return part<Output>().integral_limits();
+    }
+
+    /** @brief Returns the output part's limits on the disturbance estimate, on one that has it: an ADRC, or an LQG with a disturbance model. */
+    [[nodiscard]] constexpr auto disturbance_limits() const
+        requires(kOutput && requires(const OutputPart& law) { law.disturbance_limits(); })
+    {
+        return part<Output>().disturbance_limits();
+    }
+
+    /** @brief Returns the output part's limit on what its gain's outer terms ask of one state, on an LQ law. */
+    [[nodiscard]] constexpr auto demand_limit() const
+        requires(kOutput && requires(const OutputPart& law) { law.demand_limit(); })
+    {
+        return part<Output>().demand_limit();
     }
 
     /**

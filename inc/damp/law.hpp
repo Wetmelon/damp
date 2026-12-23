@@ -66,7 +66,7 @@ namespace damp {
  *
  * `::Tunable` refuses a gain that needs a term or a nonzero the design does not have: the setter
  * returns false and nothing changes. A limit the design left out reads back unbounded, and setting it
- * does not compile (on a matrix law, `set_limits` returns false). `::Dense` takes them all: a
+ * does not compile (on an MPC and an MHE, `set_limits` returns false). `::Dense` takes them all: a
  * PI can become a PID, `K` can gain a nonzero, and a limit left out can be set.
  *
  * A zero that comes from the model stays a zero in any redesign on that model. A zero that a weight
@@ -108,11 +108,11 @@ namespace damp {
  * @par What each design deploys as
  * `set_gains(g)` takes the gains or the spec, and `set_gains(res)` a redesign of the same shape.
  * `set_limits(opts...)` takes the options that limit the law, one or more, and keeps the others.
- * `set_limits(lim)` of a matrix law takes them all, in the struct that `limits()` returns.
+ * `set_limits(lim)` of an MPC and an MHE takes them all, in the struct that `limits()` returns.
  *
  * | Design | Runtime | Retuned on `::Tunable` with |
  * | --- | --- | --- |
- * | `design::state_feedback` | `StateFeedback`, with its gain, its target's maps, and its estimator on the design's nonzeros | `set_gains(K)` for the gain alone, `set_gains(res)`, `set_limits(lim)` |
+ * | `design::state_feedback` | `StateFeedback`, with its gain, its target's maps, and its estimator on the design's nonzeros | `set_gains(K)` for the gain alone, `set_gains(res)`, `set_limits(opts...)` |
  * | `design::mpc` | `MPC`. Its QP data are members on every spelling, with rows on `u` only where the design bounds `u`. Its estimator is on the design's nonzeros | `set_limits(lim)`, which the `Law` has too, and `law.estimator.set_gains(M)` |
  * | `design::explicit_mpc` | `MPC` with its `PiecewiseAffineLaw` in place of the QP solver. The `Law` holds the table as a constant of the type, sized on the design's own regions, facets, and hyperplanes, and its estimator on the design's nonzeros; `::Tunable` holds both as members, and `::Dense` the table with its room | `law.estimator.set_gains(M)`: the limits are the regions', fixed |
  * | `design::observer`, `design::kalman` | `FixedGainObserver`. With a `KalmanNoise`, `Law<kRes, T>::Recursive` is the `KalmanFilter` of the same model and noise, and does not compile for a gain placed or given | `set_gains(M)`, `set_gains(res)` |
@@ -123,7 +123,7 @@ namespace damp {
  * | `design::pr` | `PRController`, with the design's resonators, and no tracking time where it is 0 | `set_gains(g)`, `set_frequency(f)`, `set_limits(opts...)` |
  * | `design::lead_lag`, `design::lead`, `design::lag` | `LeadLagController`, with the design's sections | `set_gains(g)`, `set_limits(opts...)` |
  * | `design::smc`, `design::stsmc` | `SMCController`, `STSMCController`, without the boundary layer or the linear terms a design leaves at 0 | `set_gains(g)`, `set_limits(opts...)` |
- * | `design::adrc` | `StateFeedback` under the name `ADRC`, as `design::state_feedback`'s with a placed filter and an `InputDisturbance` | `set_gains(res)`, `set_limits(lim)` |
+ * | `design::adrc` | `StateFeedback` under the name `ADRC`, as `design::state_feedback`'s with a placed filter and an `InputDisturbance` | `set_gains(res)`, `set_limits(opts...)` |
  * | `design::smith_predictor` | `SmithPredictor`, its primary the design's PID in its narrowest mode. `::Dense` has a full PID | `primary().set_gains(g)`, `set_limits(opts...)` |
  * | `design::repetitive` | `RepetitiveController`, on a buffer of the design's period, or the larger one it names | `set_gains(g)`, `set_frequency(f)`, within the buffer |
  * | `design::esc`, `design::esc_mppt` | `ExtremumSeekingController`, without a low-pass at `lowpass_omega = 0` | `set_gains(g)`, `set_limits(opts...)` |

@@ -77,20 +77,22 @@ These names changed and nothing else did: the units and the values are the same,
 | `MPCCost{.Qy = 1.0, .Rdu = 0.1, .slack_weight = 1e6}` | `MPCCost{.Qy = 1.0, .Rdu = 0.1}`, and `SlackWeight{1e6}` among the options |
 ## A law's limits are its design's options
 
-`set_limits` takes the options that the design call takes, one or more, and keeps the limits that the call leaves out. A getter for each kind returns the option in force. The structs that carried them (`PIDLimits`, `PRLimits`, `ESCLimits`, `SMCLimits`, `STSMCLimits`, `LeadLagLimits`, `SwitchedLimits`, `DOBLimits`, `RLSLimits`, and `RelayLimits`) are gone, and so is `limits()` on these laws and estimators. `res.limits` of a design's result stays.
+`set_limits` takes the options that the design call takes, one or more, and keeps the limits that the call leaves out. A getter for each kind returns the option in force. The structs that carried them (`PIDLimits`, `PRLimits`, `ESCLimits`, `SMCLimits`, `STSMCLimits`, `LeadLagLimits`, `SwitchedLimits`, `DOBLimits`, `RLSLimits`, `RelayLimits`, `StateFeedbackLimits`, and `ObserverLimits`) are gone, and so is `limits()` on these laws and estimators. `res.limits` of a design's result stays.
 
 | 0.7 | 0.8 |
 | --- | --- |
-| `auto l = pid.limits(); l.actuator = {.lower = {-1.0f}, .upper = {1.0f}}; pid.set_limits(l);`, and on a `PRController`, a lead-lag, an SMC, an STSMC, an ESC, a relay test, a `SwitchedController`, a `Cascade`, and a `SmithPredictor` | `pid.set_limits(design::ActuatorLimits{.lower = -1.0f, .upper = 1.0f});` |
+| `auto l = pid.limits(); l.actuator = {.lower = {-1.0f}, .upper = {1.0f}}; pid.set_limits(l);`, and on a `PRController`, a lead-lag, an SMC, an STSMC, an ESC, a relay test, a `SwitchedController`, a `Cascade`, a `SmithPredictor`, an LQ law, and an `ADRC` | `pid.set_limits(design::ActuatorLimits{.lower = -1.0f, .upper = 1.0f});` |
 | `l.actuator_rate = …` | `set_limits(design::ActuatorRateLimits{…})` |
 | `l.integral = …` on a PID, `l.resonant = …` on a PR | `set_limits(design::IntegralLimits{…})` |
-| `l.optimum = …`, `l.disturbance = …` on a DOB, `l.parameters = …` on an RLS | `set_limits(design::OptimumLimits{…})`, `set_limits(design::DisturbanceLimits{…})`, `set_limits(design::ParameterLimits{…})` |
-| `law.limits().actuator.upper(0)` | `law.actuator_limits().upper[0]`, and `actuator_rate_limits()`, `integral_limits()`, `optimum_limits()`, `disturbance_limits()`, and `parameter_limits()` |
+| `l.integral = …` on an LQI or an LQGI | `set_limits(design::IntegralLimits{…})`, one entry per integrator, on `ξ` as before |
+| `l.demand = design::DemandLimit{…}`, `l.demand = {}` | `set_limits(design::DemandLimit{…})`, and `set_limits(design::DemandLimit<1>{})` turns it off |
+| `l.optimum = …`, `l.disturbance = …` on a DOB, an LQG, a `FixedGainObserver`, and a `KalmanFilter`, `l.parameters = …` on an RLS | `set_limits(design::OptimumLimits{…})`, `set_limits(design::DisturbanceLimits{…})`, `set_limits(design::ParameterLimits{…})` |
+| `law.limits().actuator.upper(0)` | `law.actuator_limits().upper[0]`, and `actuator_rate_limits()`, `integral_limits()`, `optimum_limits()`, `disturbance_limits()`, `demand_limit()`, and `parameter_limits()` |
 | `pll.limits()`, and on a `SOGIFLL` | `pll.frequency_limits()` |
 | `foc.set_limits(d, q)` with a `PIDLimits` for each axis | `foc.set_limits(design::ActuatorLimits{…}, design::ActuatorLimits{…})`, one option for each axis a call |
 | `set_limits` returns false for a limit that a `::Tunable`'s design left out | It does not compile. Give the limit in the design, or use `::Dense` |
 
-The LQ laws, `MPC`, `MHE`, `FixedGainObserver`, and `KalmanFilter` keep `limits()` and `set_limits(lim)`.
+`MPC` and `MHE` keep `limits()` and `set_limits(lim)`.
 
 ## Identification has a folder of its own
 

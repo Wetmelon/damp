@@ -451,9 +451,9 @@ inline constexpr bool has_estimator = !std::is_empty_v<decltype(L{}.estimator)>;
 template<typename L>
 concept has_tracking_time = requires(const L l) { l.tracking_time(); };
 
-// The limits it reports: an empty box for each it does not have, on the limits' sizes alone.
+// The limits it holds: an empty box for each it does not have, on the limits' sizes alone.
 template<typename L, size_t NI, size_t ND, size_t NDU>
-inline constexpr bool limits_sized = std::is_same_v<decltype(L{}.limits()), design::StateFeedbackLimits<LqShape{.nx = 2, .nu = 1, .ni = NI, .nd = ND, .ndu = NDU}, double>>;
+inline constexpr bool limits_sized = std::is_same_v<decltype(detail::Access::limits(L{})), detail::StateFeedbackLimits<LqShape{.nx = 2, .nu = 1, .ni = NI, .nd = ND, .ndu = NDU}, double>>;
 
 template<typename C, typename... A>
 concept controls_with = requires(C c, const A&... a) { c.control(a...); };

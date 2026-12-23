@@ -1691,7 +1691,7 @@ struct [[nodiscard]] LQRResult {
     bool                              discrete{false};                     ///< A discrete gain (e in the z-plane): discrete_lqr's and matlab::dlqr's
 
     /** @brief The limits of the design it came from, which matlab::lqgreg gives its law (default unbounded, the demand limit off). */
-    StateFeedbackLimits<LqShape{.nx = NX, .nu = NU}, T> limits{};
+    detail::StateFeedbackLimits<LqShape{.nx = NX, .nu = NU}, T> limits{};
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }

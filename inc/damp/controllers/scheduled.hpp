@@ -812,7 +812,7 @@ struct schedule_family<design::StateFeedbackResult<S, U, Observer>> {
         if constexpr (NI > 0) {
             const ColVec<NI, T> xi = live.integral.xi;
             const ColVec<NU, T> moved((mat::block<NU, NI>(g.K, 0, NXL) - mat::block<NU, NI>(before, 0, NXL)) * xi); // (K_ξ' − K_ξ)·ξ
-            live.integral.xi = live.limits().integral.saturate(ColVec<NI, T>(xi + (live.integral.unwind * moved)));
+            live.integral.xi = Access::limits(live).integral.saturate(ColVec<NI, T>(xi + (live.integral.unwind * moved)));
         }
         if constexpr (Design::kPoint) {
             static_cast<void>(live.set_operating_point(g.point)); // finite: checked above. The target's offset is formed again from the new maps about the new point
@@ -1292,7 +1292,7 @@ struct NoActivePoint {};
  * | `schedule()` | the scheduling variable in force, clamped to the grid: point 0's until the first `set_schedule` |
  * | `active_point()` | the index of the grid point whose design runs (a table of `design::mpc` designs) |
  * | `set_gains(table)` | installs another table of the same type, at the scheduling variable in force (`::Tunable` and `::Dense`, and not of an MPC's) |
- * | the unscheduled law's | the tick, `track`, `back_calculate`, `limits()`, `set_limits(lim)`, and the rest, except its `set_gains`: the gains are the table's |
+ * | the unscheduled law's | the tick, `track`, `back_calculate`, the limits and `set_limits`, and the rest, except its `set_gains`: the gains are the table's |
  *
  * `Law<kTable, T>` holds the table as constants of the type, in flash, and runs a `::Tunable` of the
  * union of the points' structures, the gains in force in RAM: an MPC's table holds every design's QP

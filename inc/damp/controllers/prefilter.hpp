@@ -218,7 +218,7 @@ using prefilter_set_t = prefilter_set<R, T, C>::type;
  * | step(r, …) | one tick: the filter on r, then the law |
  * | track(u, r, …) | in place of `step` while another source drives the plant; the filter rests at r |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command |
- * | actuator_limits(), actuator_rate_limits() | the law's limits |
+ * | actuator_limits(), actuator_rate_limits(), integral_limits(), disturbance_limits(), demand_limit() | the law's limits, those it has |
  * | set_limits(opts...) | changes the limits given, and keeps the others |
  * | last_command() | the law's last command |
  * | last_status() | what the law's filter did with the last reading (`UpdateStatus`), on a law that runs on one |

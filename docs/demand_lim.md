@@ -51,7 +51,7 @@ The clamp acts on $`z_{c,i}`$, a deviation. The `DemandLimit` a user writes is i
 - Without an operating point the model's own origin is the reference of a regulator, so the two are the same number: a lean of ±0.26 rad about upright.
 - About an operating point the ends are absolute, as the law's other limits are. On a drive whose point has a speed of 0.3, `.lower = 0.1, .upper = 0.5` lets the position ask for a speed from 0.1 to 0.5.
 - The law holds the interval less the point, $`[\ell_- - x_{op,s},\ \ell_+ - x_{op,s}]`$, here ±0.2. It forms it where the limit or the point is set: the design, `set_limits`, `set_operating_point`, and `set_gains(res)`. The tick subtracts nothing.
-- `limits()` reports the ends as they were given, and `set_limits` takes them the same way.
+- `demand_limit()` reports the ends as they were given, and `set_limits` takes them the same way.
 - A `constexpr` design's `Law<kRes, T>` holds the shifted interval as a constant of the type.
 - The interval is about the reference that holds $`x_s`$ at the point's value. A reference that moves the target of $`x_s`$ itself, a `TrackedOutputs` target or an `x_ref` on s, moves the interval by as much.
 
@@ -92,7 +92,7 @@ These are Teel's nested saturations (Teel, 1992), read out of the one finished g
 
 An inner cap that binds is a clamp like any other: the law records the command before it, and the integrators hold while integrating would push further into it. Against the alternative, a box on ξ in its own units, $`|\xi| \le |k_\theta| \cdot 0.14 / |k_\xi|`$, which reads the gain and has to be designed twice, the cap states the intent and moves with the weights. The two are not the same tick for tick: the box clamps ξ itself, where the cap clamps ξ's share and holds ξ, which can pass the box's value by a step before it holds.
 
-The design refuses, with `invalid_parameter`, lists that overlap in part, and caps on two states: p asking for v while v asks for θ is a chain of cascades, a larger question. `limits().demand` holds the caps innermost first, and `set_limits` replaces them whole. A single cap is the `DemandLimit` itself, the same law of the same type, and a design with none pays nothing.
+The design refuses, with `invalid_parameter`, lists that overlap in part, and caps on two states: p asking for v while v asks for θ is a chain of cascades, a larger question. `demand_limit()` returns the caps innermost first, and `set_limits` replaces them whole. A single cap is the `DemandLimit` itself, the same law of the same type, and a design with none pays nothing.
 
 ## On the tick
 

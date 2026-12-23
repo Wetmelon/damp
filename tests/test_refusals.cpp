@@ -123,6 +123,14 @@ TEST_SUITE("Refusals") {
         CHECK(!damp::detail::limits_fit<Storage, Limits, ActuatorRateLimits<2>>);
         CHECK(damp::detail::limits_fit<damp::detail::RLSLimits<2, float>, ParameterLimits<2>>);
         CHECK(!damp::detail::limits_fit<damp::detail::RLSLimits<2, float>, ParameterLimits<1>>);
+
+        // An LQ law's: two inputs, an integrator, two nested caps, and no move limit or disturbance.
+        using Nested = damp::detail::StateFeedbackLimits<damp::LqShape{.nx = 3, .nu = 2, .ni = 1, .nc = 2}, float>;
+        CHECK(damp::detail::limits_fit<Nested, ActuatorLimits<2>, IntegralLimits<1>, DemandLimits<2, 3>>);
+        CHECK(!damp::detail::limits_fit<Nested, Limits>);
+        CHECK(!damp::detail::limits_fit<Nested, DemandLimit<2>>); // one cap for two
+        CHECK(!damp::detail::limits_fit<Nested, Rate>);
+        CHECK(!damp::detail::limits_fit<Nested, DisturbanceLimits<1>>);
     }
 
     TEST_CASE("an option pack: a number, an option of no listed kind, a kind twice, two of a group") {

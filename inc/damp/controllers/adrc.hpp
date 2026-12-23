@@ -469,6 +469,11 @@ constexpr auto adrc(const P& plant, const Spec& spec = Spec{}, const Opts&... op
  * to tune are the `bandwidth` of the law and the `observer_bandwidth`: a law retunes with
  * `set_gains(design::adrc(…))`, which keeps the estimate.
  *
+ * `gains()` returns the gain K on the output and its derivatives, as on every `StateFeedback`, not the
+ * `ADRCSpec` of the design. The law does not hold the spec: it would take RAM that no tick reads, and
+ * `set_gains(K)` would leave it wrong. Read it on the design's result, `res.adrc_spec`, which on a
+ * `Law<kRes, T>` is the constant `kRes.adrc_spec`.
+ *
  * @code
  * constexpr double kTs = 1e-3;
  * static constinit ADRC adrc{design::adrc<2>({.bandwidth = 20.0, .observer_bandwidth = 100.0, .b0 = 5.0}, kTs).as<float>()};
@@ -477,9 +482,9 @@ constexpr auto adrc(const P& plant, const Spec& spec = Spec{}, const Opts&... op
  * @endcode
  *
  * It is a SISO law (`SisoLaw`), with `StateFeedback`'s members: `step(r, y)`, `track(u, r, y)`,
- * `back_calculate(u_sat, u_ff)`, `limits()` and `set_limits(lim)`, `last_command()`, `last_status()`,
- * `state_estimate()` (the output and its derivatives), `disturbance_estimate()` (f̂ / b₀, in u's
- * units), `reset()`, and `valid()`. The observer runs on the clamped command, or on the one
+ * `back_calculate(u_sat, u_ff)`, `actuator_limits()`, `disturbance_limits()`, and
+ * `set_limits(opts...)`, `last_command()`, `last_status()`, `state_estimate()` (the output and its
+ * derivatives), `disturbance_estimate()` (f̂ / b₀, in u's units), `reset()`, and `valid()`. The observer runs on the clamped command, or on the one
  * `back_calculate(u_sat)` records, so the estimate does not absorb what a limit cut off.
  *
  * @note Compare with the Active Disturbance Rejection Control block of MATLAB®'s Simulink Control

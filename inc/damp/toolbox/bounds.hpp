@@ -24,8 +24,7 @@
  * `Bounds` does not hold.
  *
  * A design's result holds its limits as `Bounds`, the box that its `ActuatorLimits`,
- * `OutputLimits`, or `StateLimits` option gave, and so do the `limits()` of an LQ law, an
- * MPC, an MHE, and a Kalman filter. A clamp of your own on a vector, a saturation channel by channel, is
+ * `OutputLimits`, or `StateLimits` option gave, and so do the `limits()` of an MPC and an MHE. A clamp of your own on a vector, a saturation channel by channel, is
  * `saturate(x)`, and `contains(x)` tests whether every channel is inside.
  *
  * @par Example
@@ -267,7 +266,7 @@ namespace design {
  * they are absolute, as the law's other limits are: for a speed whose point is 0.3,
  * `.lower = 0.1, .upper = 0.5` lets the outer terms ask for a speed from 0.1 to 0.5. The law holds
  * the limits less the point's value. It forms them where the limit or the point is set (the design,
- * `set_limits()`, `set_operating_point()`, `set_gains(res)`), never on the tick, and `limits()`
+ * `set_limits()`, `set_operating_point()`, `set_gains(res)`), never on the tick, and `demand_limit()`
  * returns the ends as you gave them. The limits are relative to a reference that holds @f$x_s@f$ at
  * the point's value (0 without a point). A reference that moves the target of @f$x_s@f$ itself
  * moves the limits by the same amount.
@@ -275,11 +274,11 @@ namespace design {
  * To cap part of the outer terms as well, the integrator's share of the lean for example, give
  * `DemandLimits` in its place: nested caps on the same state.
  *
- * A runtime that holds its matrices in members holds this limit with the others, in
- * `StateFeedbackLimits::demand`. Read it with `limits()` and change it with `set_limits()`, with
- * `l.demand = design::DemandLimit{...}`, or `l.demand = {}` to turn it off. The `Law` of a
- * `constexpr` design holds it as a constant of the type, which takes no RAM, and has no
- * `set_limits()`. Its `::Tunable` holds it as a member, and refuses to add one the design left out.
+ * At run time, `set_limits()` of an LQ law takes this option, and `set_limits(design::DemandLimit<1>{})`,
+ * without a state and without ends, turns the limit off. `demand_limit()` returns the one in force, whose
+ * `outer` has a place for every term of the gain, `size_t(-1)` in those left over. The `Law` of a
+ * `constexpr` design holds the limit as a constant of the type, which takes no RAM, and has no
+ * `set_limits()`. Its `::Tunable` holds it as a member, and one that the design left out does not compile.
  *
  * @see "Antiwindup and override control for exponentially unstable systems with actuator
  *      constraints" (Glattfelder & Schaufelberger, 2005), 16th IFAC World Congress, §4: a state
@@ -343,9 +342,9 @@ template<size_t... M>
  *
  * The design refuses, with `DesignStatus::invalid_parameter`, caps on two states (a chain of
  * cascades is a larger question), two lists that share some terms without one holding the other,
- * and anything it refuses on a single `DemandLimit`. `StateFeedbackLimits::demand` holds the caps
+ * and anything it refuses on a single `DemandLimit`. `demand_limit()` returns the caps
  * innermost first (by the length of their lists; the order of two of a length is the order given),
- * and `set_limits()` replaces them whole, `l.demand = design::DemandLimits{...}` with as many caps.
+ * and `set_limits(design::DemandLimits{...})` replaces them whole, with as many caps.
  * One cap is the `DemandLimit` itself: the same law, of the same type.
  *
  * @see "Global stabilization and restricted tracking for multiple integrators with bounded controls"
@@ -466,12 +465,12 @@ template<size_t N, typename T>
 
 /**
  * @brief A move limit as a law holds it: the rate box per second, as its ActuatorRateLimits gave it
- *        and limits() reads it back, and the box of one tick's move at the law's period
+ *        and actuator_rate_limits() reads it back, and the box of one tick's move at the law's period
  *
  * The move box is move_box(rate, T_s), formed where the rate or the period changes: at design, in
  * set_limits, and where a law is converted to another scalar. The fixed-rate tick compares with it and adds it, with no product
  * and no guard; a tick over a measured period (PIDController::step(r, y, dt)) forms its own with
- * move_bound. Both boxes are held, so limits() returns the rate exactly as it was set: the move box
+ * move_bound. Both boxes are held, so the getter returns the rate exactly as it was set: the move box
  * is two values per input more than the rate alone. The SISO laws hold one in detail::SisoCommand,
  * the LQ laws in StateFeedbackCore.
  */
@@ -494,7 +493,7 @@ struct MoveLimit {
  * constructed it is off. It holds the caps innermost first, by the length of their lists, and of
  * each cap the terms that are its own: its list less those of the caps inside it, so that every
  * term is one cap's own at most. Its boxes are the caps' as given, absolute about an operating
- * point: what limits() reports and set_limits() takes. The tick clamps into them less the point
+ * point: what demand_limit() reports and set_limits() takes. The tick clamps into them less the point
  * (demand_box_about). An index past the N terms, one listed twice, a state that is none of them,
  * caps on two states, two lists that share terms without one holding the other, or a box that is
  * not one (an end NaN or ±Inf, or the lower above the upper) leaves it unusable: valid() refuses
