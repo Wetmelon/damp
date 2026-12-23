@@ -615,13 +615,11 @@ struct DiskSchur {
     /** @brief V = D·Z: Schur coordinates to the model's, column j the model-coordinate image of ζⱼ. */
     constexpr Matrix<NX, NX, T> basis() const { return mat::detail::scaled_rows(Z, e); }
 
-    /** @brief V⁻¹ = Zᵀ·D⁻¹, exact: Z is orthogonal and D a diagonal of powers of two. */
-    constexpr Matrix<NX, NX, T> inverse_basis() const {
-        Matrix<NX, NX, T> out{};
+    /** @brief −e: D⁻¹ = diag(2^−e). */
+    constexpr damp::array<int, NX> down() const {
+        damp::array<int, NX> out{};
         for (size_t i = 0; i < NX; ++i) {
-            for (size_t j = 0; j < NX; ++j) {
-                out(j, i) = mat::detail::scale_by_pow2(Z(i, j), -e[i]);
-            }
+            out[i] = -e[i];
         }
         return out;
     }
@@ -629,40 +627,103 @@ struct DiskSchur {
     /** @brief V⁻¹·M = Zᵀ·D⁻¹·M: from the model's coordinates to Schur coordinates. */
     template<size_t NC>
     constexpr Matrix<NX, NC, T> to_schur(const Matrix<NX, NC, T>& M) const {
-        Matrix<NX, NC, T> scaled = M;
-        for (size_t i = 0; i < NX; ++i) {
-            for (size_t c = 0; c < NC; ++c) {
-                scaled(i, c) = mat::detail::scale_by_pow2(M(i, c), -e[i]);
-            }
-        }
-        return Z.transpose() * scaled;
+        return Z.transpose() * mat::detail::scaled_rows(M, down());
     }
+
+    /** @brief P = V·diag(0, I)·V⁻¹, the projection on the trailing Schur vectors: exactly 0 where every eigenvalue is stable. */
+    constexpr Matrix<NX, NX, T> unstable_projection() const { return partial_product(basis(), to_schur(Matrix<NX, NX, T>::identity()), stable, NX); }
+};
+
+/** @brief An orthonormal basis of the state space that opens with the states no output shows (hidden_first). */
+template<size_t NX, typename T>
+struct HiddenFirst {
+    Matrix<NX, NX, T> Q{};       ///< The basis, in balanced units
+    size_t            hidden{0}; ///< Its leading columns on which Cᵢ·A^s = 0 for every s < rᵢ
 };
 
 /**
- * @brief The real Schur form of @p A with the eigenvalues inside the unit circle leading
+ * @brief The states with Cᵢ·A^s·x = 0 for every s < rᵢ, then the rest of the space
  *
- * Balanced first (mat::detail::real_schur: a permutation and powers of two, exact), so the
- * split does not depend on the units of the states or their overall scale. An eigenvalue within √ε of the unit circle has neither a causal nor an anticausal
- * bounded solution and is refused as DesignStatus::singular.
+ * They are invariant under the inverse dynamics A_z, which holds the zeros on them and only
+ * eigenvalues at 0 on the rest. The rows Cᵢ·(A − I)^s, @p step = A − I, span what the rows Cᵢ·A^s
+ * do, and at a fast sample time are not nearly parallel. @p e holds the exponents of the states' units.
+ */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr HiddenFirst<NX, T> hidden_first(
+    const Matrix<NX, NX, T>&       step,
+    const Matrix<NU, NX, T>&       Cz,
+    const damp::array<size_t, NU>& r,
+    const damp::array<int, NX>&    e
+) {
+    HiddenFirst<NX, T> out{.hidden = NX};
+    Matrix<NX, NX, T>  shown{}; // the rows, as columns
+    for (size_t i = 0; i < NU; ++i) {
+        Matrix<1, NX, T> row = mat::block<1, NX>(Cz, i, 0);
+        for (size_t s = 0; s < r[i]; ++s) {
+            for (size_t j = 0; j < NX; ++j) {
+                shown(j, NX - out.hidden) = mat::detail::scale_by_pow2(row(0, j), e[j]);
+            }
+            --out.hidden;
+            row = row * step;
+        }
+    }
+    const auto qr = mat::full_qr(shown); // Q's leading columns span the rows, the others what they do not show
+    for (size_t i = 0; i < NX; ++i) {
+        for (size_t j = 0; j < NX; ++j) {
+            out.Q(i, j) = qr.Q(i, NX - 1 - j);
+        }
+    }
+    return out;
+}
+
+/**
+ * @brief The real Schur form of the inverse dynamics @p Az = A − B·K, K = D*⁻¹·C* = @p K_dec, with
+ *        the eigenvalues inside the unit circle leading
+ *
+ * A Schur form is right to the roundoff of the norm it is taken at. At a fast sample time the zeros
+ * lie at a distance of h·A's size from 1, and A_z holds eigenvalues at 0 beside them, one per sample
+ * of relative degree, so roundoff at A_z's own size hides what tells the zeros apart. The form is
+ * therefore taken of A_z − I, with A − I formed first, which is exact near I, and in a basis where
+ * the zeros' block stands apart from the eigenvalues at 0 (hidden_first), which the reduction
+ * does not mix.
+ *
+ * The states are balanced first (mat::detail::balance_exponents: powers of two, exact), so the
+ * split does not depend on their units. The balance reads |A| + |A_z|, as A_z alone leaves a state
+ * that the feedback cuts off without a scale. An eigenvalue within √ε of the unit circle has
+ * neither a causal nor an anticausal bounded solution and is refused as DesignStatus::singular.
  *
  * @see "Matrix Computations" (Golub & Van Loan, 2013), §7.6 (ordered Schur form)
  */
-template<size_t NX, typename T>
-[[nodiscard]] constexpr DiskSchur<NX, T> disk_ordered_schur(const Matrix<NX, NX, T>& A) {
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr DiskSchur<NX, T> disk_ordered_schur(
+    const Matrix<NX, NX, T>&       A,
+    const Matrix<NX, NU, T>&       B,
+    const Matrix<NU, NX, T>&       Cz,
+    const damp::array<size_t, NU>& r,
+    const Matrix<NU, NX, T>&       K_dec,
+    const Matrix<NX, NX, T>&       Az
+) {
     DiskSchur<NX, T> out{};
-    const auto       rs = mat::detail::real_schur(A, mat::detail::BalanceFor::balanced_units);
-    if (!rs.success) {
+    out.e = mat::detail::balance_exponents(Matrix<NX, NX, T>(entrywise_abs(A) + entrywise_abs(Az)), mat::detail::BalanceFor::balanced_units);
+    const Matrix<NX, NX, T>  step = A - Matrix<NX, NX, T>::identity();
+    const HiddenFirst<NX, T> basis = hidden_first(step, Cz, r, out.e);
+    const Matrix<NU, NX, T>  K_basis = K_dec * mat::detail::scaled_rows(basis.Q, out.e);
+    out.T_form = basis.Q.transpose() * ((mat::detail::balanced(step, out.e) * basis.Q) - (mat::detail::scaled_rows(B, out.down()) * K_basis));
+    for (size_t i = basis.hidden; i < NX; ++i) {
+        for (size_t j = 0; j < basis.hidden; ++j) {
+            out.T_form(i, j) = T{0};
+        }
+    }
+    Matrix<NX, NX, T> Z{};
+    if (!mat::all_of(out.T_form, [](T v) { return damp::isfinite(v); }) || !mat::detail::schur_reduce(out.T_form, Z, out.wr, out.wi)) {
         return out; // not_converged
     }
-    out.e = rs.e;
-    out.T_form = rs.T_form;
-    out.Z = rs.Z;
-    out.wr = rs.wr;
-    out.wi = rs.wi;
+    out.Z = basis.Q * Z;
     const T band = damp::sqrt(eps<T>());
     size_t  inside = 0;
     for (size_t i = 0; i < NX; ++i) {
+        out.T_form(i, i) += T{1};
+        out.wr[i] += T{1};
         const T modulus = damp::hypot(out.wr[i], out.wi[i]);
         if (damp::abs(modulus - T{1}) <= band) {
             out.status = DesignStatus::singular; // a zero on the unit circle: no bounded inverse
@@ -775,33 +836,74 @@ template<size_t NP, size_t NX, size_t NU, typename T>
 }
 
 /**
- * @brief The steady-state certificate: [X_h; U_h] solves the target system
- *        [A − I, B; C_z, D_z]·[X_h; U_h] = [0; I] with a normwise backward error below √ε
+ * @brief The steady state's system M = [A − I, B; C_z, D_z] with the states in units of
+ *        D = diag(2^@p e), so no state in small units hides behind a large one
+ */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr Matrix<NX + NU, NX + NU, T> rest_system(
+    const Matrix<NX, NX, T>&    A,
+    const Matrix<NX, NU, T>&    B,
+    const Matrix<NU, NX, T>&    Cz,
+    const Matrix<NU, NU, T>&    Dz,
+    const damp::array<int, NX>& e
+) {
+    Matrix<NX + NU, NX + NU, T> M{};
+    for (size_t i = 0; i < NX; ++i) {
+        for (size_t j = 0; j < NX; ++j) {
+            M(i, j) = mat::detail::scale_by_pow2((i == j) ? A(i, j) - T{1} : A(i, j), e[j] - e[i]);
+        }
+        for (size_t c = 0; c < NU; ++c) {
+            M(i, NX + c) = mat::detail::scale_by_pow2(B(i, c), -e[i]);
+            M(NX + c, i) = mat::detail::scale_by_pow2(Cz(c, i), e[i]);
+        }
+    }
+    mat::block<NU, NU>(M, NX, NX) = Dz;
+    return M;
+}
+
+/**
+ * @brief The steady state z = [D⁻¹·X_h; U_h] per unit reference, from @p M·z = [0; I] (rest_system),
+ *        or nullopt where M is singular
  *
- * Per unit output, the residual r of column c is checked against ‖M‖·‖z_c‖ + 1 (∞-norms, M the
- * target matrix, z_c the column). An entrywise test of the state rows would compare roundoff with
+ * Solved on the model and not on the inverse dynamics, as (I − A_z)·X_h = B·D*⁻¹: that one is as
+ * ill conditioned as the decoupling matrix D*, which the steady state does not depend on. The
+ * outputs' rows are of the size of 1 and the states' of h·A's, so the pivoting may choose badly,
+ * and two refinements on the same factors bring each row to its own roundoff.
+ */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<NX + NU, NU, T>> rest_solution(const Matrix<NX + NU, NX + NU, T>& M) {
+    const auto lu = mat::lu_decomposition(M);
+    if (!lu) {
+        return damp::nullopt;
+    }
+    damp::optional<Matrix<NX + NU, NU, T>> z{Matrix<NX + NU, NU, T>{}};
+    for (size_t pass = 0; pass < 3; ++pass) { // the solve, and two refinements
+        Matrix<NX + NU, NU, T> miss = -(M * *z);
+        for (size_t i = 0; i < NU; ++i) {
+            miss(NX + i, i) += T{1};
+        }
+        const auto step = mat::detail::lu_solved(*lu, miss);
+        if (!step) {
+            return damp::nullopt;
+        }
+        *z += *step;
+    }
+    return z;
+}
+
+/**
+ * @brief The steady-state certificate: @p z = [D⁻¹·X_h; U_h] solves M·z = [0; I], @p M the
+ *        rest_system, with a normwise backward error below √ε
+ *
+ * Per unit output, the residual r of column c is checked against ‖M‖·‖z_c‖ + 1 (∞-norms, z_c the
+ * column). An entrywise test of the state rows would compare roundoff with
  * roundoff on a plant with an integrator, whose steady state leaves whole terms exactly zero. The
  * output rows C_z·X_h + D_z·U_h = I are also checked entry by entry, against √ε·(sᵢ + 1) with sᵢ
- * the largest entry of row i of |C_z||X_h| + |D_z||U_h|: a large ‖A‖ in the normwise bound would
+ * the largest entry of its row in |M||z|: a large ‖A‖ in the normwise bound would
  * otherwise pass an output that misses its reference at rest by percents.
  */
 template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr bool holds_steady_state(
-    const Matrix<NX, NX, T>& A,
-    const Matrix<NX, NU, T>& B,
-    const Matrix<NU, NX, T>& Cz,
-    const Matrix<NU, NU, T>& Dz,
-    const Matrix<NX, NU, T>& x_hold,
-    const Matrix<NU, NU, T>& u_hold
-) {
-    Matrix<NX + NU, NX + NU, T> M{};
-    mat::block<NX, NX>(M, 0, 0) = A - Matrix<NX, NX, T>::identity();
-    mat::block<NX, NU>(M, 0, NX) = B;
-    mat::block<NU, NX>(M, NX, 0) = Cz;
-    mat::block<NU, NU>(M, NX, NX) = Dz;
-    Matrix<NX + NU, NU, T> z{};
-    mat::block<NX, NU>(z, 0, 0) = x_hold;
-    mat::block<NU, NU>(z, NX, 0) = u_hold;
+[[nodiscard]] constexpr bool holds_steady_state(const Matrix<NX + NU, NX + NU, T>& M, const Matrix<NX + NU, NU, T>& z) {
     Matrix<NX + NU, NU, T> residual = M * z;
     for (size_t i = 0; i < NU; ++i) {
         residual(NX + i, i) -= T{1};
@@ -826,11 +928,11 @@ template<size_t NX, size_t NU, typename T>
             return false;
         }
     }
-    const Matrix<NU, NU, T> out_scale = (entrywise_abs(Cz) * entrywise_abs(x_hold)) + (entrywise_abs(Dz) * entrywise_abs(u_hold));
+    const Matrix<NX + NU, NU, T> terms = entrywise_abs(M) * entrywise_abs(z);
     for (size_t i = 0; i < NU; ++i) {
         T row_scale = T{0};
         for (size_t c = 0; c < NU; ++c) {
-            row_scale = damp::max(row_scale, out_scale(i, c));
+            row_scale = damp::max(row_scale, terms(NX + i, c));
         }
         for (size_t c = 0; c < NU; ++c) {
             if (!(damp::abs(residual(NX + i, c)) <= tol * (row_scale + T{1}))) {
@@ -893,7 +995,8 @@ template<size_t NX, size_t NU, typename T>
 template<size_t NX, size_t NU, size_t NP, typename T>
 [[nodiscard]] constexpr bool maps_finite(const OutputInverseResult<NX, NU, NP, T>& res) {
     const auto finite = [](T v) { return damp::isfinite(v); };
-    return mat::all_of(res.x_hold, finite) && mat::all_of(res.u_hold, finite) && mat::all_of(res.x_preview, finite) && mat::all_of(res.u_preview, finite) && mat::all_of(res.zero_dynamics, finite) && mat::all_of(res.zero_preview, finite) && mat::all_of(res.u_zero, finite);
+    return mat::all_of(res.x_hold, finite) && mat::all_of(res.u_hold, finite) && mat::all_of(res.x_preview, finite) && mat::all_of(res.u_preview, finite)
+        && mat::all_of(res.zero_dynamics, finite) && mat::all_of(res.zero_preview, finite) && mat::all_of(res.u_zero, finite);
 }
 
 /** @brief The inverse's maps on one preview step l, per unit y*ₖ₊ₗ (assemble_inverse). */
@@ -906,21 +1009,22 @@ struct PreviewStep {
 };
 
 /**
- * @brief The inverse's maps on preview step @p l, per unit y*ₖ₊ₗ: ζ₂'s @p anti, with only unstable
- *        rows, and ζ₁'s input, with only stable ones, B₁ on the outputs whose relative degree is l
+ * @brief The inverse's maps on preview step @p l, per unit y*ₖ₊ₗ, from ζ₂'s @p anti, with only
+ *        unstable rows: x* = V·ζ₂, and s's input, A_z·x* + B_z·ŷ less its unstable part (@p P)
  */
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr PreviewStep<NX, NU, T> preview_step(
     size_t                       l,
     const Decoupling<NX, NU, T>& dec,
     const Matrix<NU, NX, T>&     K_dec,
+    const Matrix<NX, NX, T>&     Az,
+    const Matrix<NX, NU, T>&     Bz,
     const DiskSchur<NX, T>&      sch,
     const Matrix<NX, NX, T>&     V,
-    const Matrix<NX, NU, T>&     B_schur,
+    const Matrix<NX, NX, T>&     P,
     const Matrix<NX, NU, T>&     anti
 ) {
     PreviewStep<NX, NU, T> out{};
-    const size_t           s = sch.stable;
     Matrix<NU, NU, T>      lead{}; // ŷ per unit y*ₖ₊ₗ: the outputs whose relative degree is l
     bool                   leads = false;
     for (size_t i = 0; i < NU; ++i) {
@@ -929,15 +1033,13 @@ template<size_t NX, size_t NU, typename T>
             leads = true;
         }
     }
-    Matrix<NX, NU, T> causal = partial_product(sch.T_form, anti, s, NX); // T₁₂·ζ₂ (+ T₂₂·ζ₂ below s, dropped)
-    for (size_t i = 0; i < NX; ++i) {
-        for (size_t c = 0; c < NU; ++c) {
-            causal(i, c) = (i < s) ? causal(i, c) + (B_schur(i, c) * lead(c, c)) : T{0};
-        }
+    out.Gs = Bz * lead;
+    if (sch.stable < NX) {
+        out.Gx = partial_product(V, anti, sch.stable, NX);
+        out.Gs += Az * out.Gx;
+        out.Gs = out.Gs - (P * out.Gs);
+        out.Gu = -(K_dec * out.Gx);
     }
-    out.Gs = partial_product(V, causal, 0, s);
-    out.Gx = partial_product(V, anti, s, NX);
-    out.Gu = -(K_dec * out.Gx);
     if (leads) {
         const auto lead_u = mat::lu_solve(dec.D, lead);
         if (!lead_u) {
@@ -950,12 +1052,35 @@ template<size_t NX, size_t NU, typename T>
 }
 
 /**
+ * @brief S = V·blkdiag(T₁₁, 0)·V⁻¹, the inverse dynamics on the stable part alone
+ *
+ * Where every zero is stable S is A_z itself, to its last digit: the product would carry its own
+ * roundoff, relative to the 1 that the zeros of a fast sampled model lie close to. With zeros
+ * outside the unit circle, S is I − P, @p P the unstable_projection, plus V·blkdiag(T₁₁ − I, 0)·V⁻¹,
+ * whose terms are of h·A's size. A_z less its unstable part would cancel a large zero's digits.
+ */
+template<size_t NX, typename T>
+[[nodiscard]] constexpr Matrix<NX, NX, T> stable_dynamics(const Matrix<NX, NX, T>& Az, const DiskSchur<NX, T>& sch, const Matrix<NX, NX, T>& P) {
+    if (sch.stable == NX) {
+        return Az;
+    }
+    const auto        identity = Matrix<NX, NX, T>::identity();
+    Matrix<NX, NX, T> step{}; // blkdiag(T₁₁ − I, 0)
+    for (size_t i = 0; i < sch.stable; ++i) {
+        for (size_t j = 0; j < sch.stable; ++j) {
+            step(i, j) = sch.T_form(i, j) - identity(i, j);
+        }
+    }
+    return (identity - P) + (sch.basis() * (step * sch.to_schur(identity)));
+}
+
+/**
  * @brief The runtime maps of the inverse from its parts, in the model's coordinates and on the
  *        preview's steps, certified on the steady state
  *
- * The causal part runs ζ₁ ← T₁₁·ζ₁ + T₁₂·ζ₂ + B₁·ŷ; in the model's coordinates its state is
- * s = V·[ζ₁; 0] with S = V·blkdiag(T₁₁, 0)·V⁻¹. Taking s about its value at rest, Σ·y*ₖ with
- * Σ = (I − S)⁻¹·Σₗ Sₗ, leaves a state driven by the steps y*ₖ₊ₗ − y*ₖ alone.
+ * The causal part's state s, the stable part of x*, runs s ← S·s + Σₗ Sₗ·y*ₖ₊ₗ (stable_dynamics,
+ * preview_step). Taking s about its value at rest, Σ·y*ₖ with Σ = X_h less the unstable part's
+ * share, leaves a state driven by the steps y*ₖ₊ₗ − y*ₖ alone.
  */
 template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 constexpr OutputInverseResult<NX, NU, NP, T> assemble_inverse(
@@ -964,50 +1089,39 @@ constexpr OutputInverseResult<NX, NU, NP, T> assemble_inverse(
     const Matrix<NU, NU, T>&                  Dz,
     const Decoupling<NX, NU, T>&              dec,
     const Matrix<NU, NX, T>&                  K_dec,
+    const Matrix<NX, NX, T>&                  Az,
+    const Matrix<NX, NU, T>&                  Bz,
     const DiskSchur<NX, T>&                   sch,
-    const Matrix<NX, NU, T>&                  B_schur,
     const damp::array<Matrix<NX, NU, T>, NP>& anti
 ) {
     using Result = OutputInverseResult<NX, NU, NP, T>;
-    Result                  out{};
-    const size_t            s = sch.stable;
-    const Matrix<NX, NX, T> V = sch.basis();
-    Matrix<NX, NX, T>       T_lead{}; // blkdiag(T₁₁, 0)
-    for (size_t i = 0; i < s; ++i) {
-        for (size_t j = 0; j < s; ++j) {
-            T_lead(i, j) = sch.T_form(i, j);
-        }
+    Result     out{};
+    const auto M = rest_system(sys.A, sys.B, Cz, Dz, sch.e);
+    const auto rest = rest_solution<NX, NU>(M);
+    if (!rest) {
+        return refused<Result>(DesignStatus::singular);
     }
-    out.zero_dynamics = partial_product(V, partial_product(T_lead, sch.inverse_basis(), 0, s), 0, s);
-    Matrix<NX, NU, T> Gs_sum{};
-    Matrix<NX, NU, T> Gx_sum{};
-    Matrix<NU, NU, T> Gu_sum{};
+    out.x_hold = mat::detail::scaled_rows(Matrix<NX, NU, T>(mat::block<NX, NU>(*rest, 0, 0)), sch.e);
+    out.u_hold = mat::block<NU, NU>(*rest, NX, 0);
+    const Matrix<NX, NX, T> V = sch.basis();
+    const Matrix<NX, NX, T> P = sch.unstable_projection();
+    out.zero_dynamics = stable_dynamics(Az, sch, P);
+    Matrix<NX, NU, T> s_rest = out.x_hold; // Σ
     for (size_t l = 0; l < NP; ++l) {
-        const PreviewStep<NX, NU, T> step = preview_step(l, dec, K_dec, sch, V, B_schur, anti[l]);
+        const PreviewStep<NX, NU, T> step = preview_step(l, dec, K_dec, Az, Bz, sch, V, P, anti[l]);
         if (step.status != DesignStatus::ok) {
             return refused<Result>(DesignStatus::singular);
         }
-        Gs_sum += step.Gs;
-        Gx_sum += step.Gx;
-        Gu_sum += step.Gu;
+        s_rest -= step.Gx;
         if (l > 0) {
             mat::block<NX, NU>(out.x_preview, 0, NU * (l - 1)) = step.Gx;
             mat::block<NU, NU>(out.u_preview, 0, NU * (l - 1)) = step.Gu;
             mat::block<NX, NU>(out.zero_preview, 0, NU * (l - 1)) = step.Gs;
         }
     }
-    //! Σ = (I − A_zs)⁻¹·Gs = V·(I − T₁₁)⁻¹·V⁻¹·Gs: solved in Schur coordinates, as in the model's own
-    //! units a pivot is chosen by the states' units and loses the slow zeros.
-    const auto rest_schur = mat::lu_solve(Matrix<NX, NX, T>(Matrix<NX, NX, T>::identity() - T_lead), sch.to_schur(Gs_sum));
-    if (!rest_schur) {
-        return refused<Result>(DesignStatus::singular);
-    }
-    const Matrix<NX, NU, T> rest = partial_product(V, rest_schur.value(), 0, s);
-    out.x_hold = Gx_sum + rest;
-    out.u_hold = Gu_sum - (K_dec * rest);
     out.u_zero = -K_dec;
     const Matrix<NX, NU, T> first = mat::block<NX, NU>(out.zero_preview, 0, 0);
-    mat::block<NX, NU>(out.zero_preview, 0, 0) = first - rest; // s about rest: −Σ·(y*ₖ₊₁ − y*ₖ)
+    mat::block<NX, NU>(out.zero_preview, 0, 0) = first - s_rest; // s about rest: −Σ·(y*ₖ₊₁ − y*ₖ)
     size_t r_max = 0;
     for (size_t i = 0; i < NU; ++i) {
         out.relative_degree[i] = dec.r[i];
@@ -1020,13 +1134,7 @@ constexpr OutputInverseResult<NX, NU, NP, T> assemble_inverse(
     if (!maps_finite(out)) {
         return refused<Result>(DesignStatus::not_converged); // a map past the largest number
     }
-    //! Certified in balanced units, where the norms do not hide a state in small units behind a large one.
-    damp::array<int, NX> down{}; // D⁻¹
-    for (size_t i = 0; i < NX; ++i) {
-        down[i] = -sch.e[i];
-    }
-    const Matrix<NU, NX, T> Cz_b = mat::detail::scaled_rows(Matrix<NX, NU, T>(Cz.transpose()), sch.e).transpose();
-    if (!holds_steady_state(mat::detail::balanced(sys.A, sch.e), mat::detail::scaled_rows(sys.B, down), Cz_b, Dz, mat::detail::scaled_rows(out.x_hold, down), out.u_hold)) {
+    if (!holds_steady_state<NX, NU>(M, *rest)) {
         return refused<Result>(DesignStatus::not_converged);
     }
     return set_status(out, DesignStatus::ok);
@@ -1076,16 +1184,16 @@ constexpr OutputInverseResult<NX, NU, NP, T> inverse_on(const StateSpace<NX, NU,
             }
         }
     }
-    const auto sch = disk_ordered_schur(Az);
+    const auto sch = disk_ordered_schur(model.A, model.B, Cz, dec.r, K_dec.value(), Az);
     if (sch.status != DesignStatus::ok) {
         return refused<Result>(sch.status);
     }
-    const Matrix<NX, NU, T> B_schur = sch.to_schur(Matrix<NX, NU, T>(Bz_t->transpose()));
-    const auto              anti = anticausal_preview<NP>(sch, B_schur, dec.r);
+    const Matrix<NX, NU, T> Bz = Bz_t->transpose();
+    const auto              anti = anticausal_preview<NP>(sch, sch.to_schur(Bz), dec.r);
     if (!anti) {
         return refused<Result>(DesignStatus::singular);
     }
-    return assemble_inverse<NP>(model, Cz, Dz, dec, K_dec.value(), sch, B_schur, anti.value());
+    return assemble_inverse<NP>(model, Cz, Dz, dec, K_dec.value(), Az, Bz, sch, anti.value());
 }
 
 /**
@@ -1244,8 +1352,8 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  *   for a zero outside the unit circle is not refused: the design succeeds at any `output_miss`.
  *   Above 1, the trajectory misses a step by more than the step itself, so check it beside
  *   `success`.
- * - `not_converged`: the Schur form does not converge, a map overflows, or the inverse fails its steady-state
- *   certificate.
+ * - `not_converged`: the Schur form does not converge, a map overflows, or the inverse fails its
+ *   steady-state certificate.
  * - `not_at_rest`: the plant is a linearization whose point is not an equilibrium of its model
  *   (`LinearizationResult::drift`). A reference held at `y_op` would return the point, where the
  *   model moves.
@@ -1268,6 +1376,13 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  * of relative degree three or more fast. They have one bounded solution, which runs backward from
  * the future: the preview supplies `NP − rᵢ` of its terms exactly, and the reference held at its
  * last sample supplies the rest.
+ *
+ * At a fast sample time the zeros lie close to 1, and what tells them apart is far smaller than 1.
+ * The Schur form is therefore taken of @f$ A_z - I @f$ with the eigenvalues at 0 set apart, the
+ * steady state is solved on the model, and with every zero inside the unit circle the runtime's
+ * transition matrix is @f$ A_z @f$ itself. The result is then as accurate as the model's own
+ * entries allow. A zero outside the unit circle that is many times faster than the other zeros
+ * costs digits: at 20 times, up to 4 % in `float`.
  *
  * A step that enters at the end of the preview therefore moves `x*` at once, which the model does
  * not do. Output `i` of the trajectory misses the reference at the `rᵢ` samples from there, then

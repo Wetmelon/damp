@@ -184,6 +184,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - It controls exactly as many outputs as the model has inputs, and the model needs a vector relative degree for them.
   - A zero within `√ε` of the unit circle is refused, such as the −1 sampling zero of a ZOH-sampled double integrator.
   - A preview that is too short for a zero outside the circle is not refused. Check the result's `output_miss`, the largest output error for a unit step that enters at the end of the preview.
+  - A zero outside the circle that is many times faster than the model's other zeros costs digits. At 20 times, on a companion model of order 4 to 8, `x*` and `u*` were off by up to 4 % in `float`. Design in double there and deploy its `.as<float>()`.
 - **MPC, state and output limits:**
   - A `StateLimits` or a `CoupledLimits` with an `InvariantSet` does not compile, because the rows of the set do not cover them.
   - In an MPC that runs on a filter, the bound holds on the prediction from the estimate. A load that the filter has not caught yet can carry the plant past it.

@@ -200,9 +200,9 @@ constexpr StateSpace<6, 2, 2> mimo_nonminimum_phase() {
     };
 }
 
-/** y and a state ζ₊ = 1.1ζ + b·y that no output shows: the zero 1.1, with ζ in units of 1/b. */
-constexpr StateSpace<2, 1, 1> hidden_zero(double b) {
-    return StateSpace{.A = Matrix{{0.5, 0.3 / b}, {b, 1.1}}, .B = Matrix{{1.0}, {0.0}}, .C = Matrix{{1.0, 0.0}}, .Ts = 0.1};
+/** y and a state ζ₊ = 1.1ζ + b·y that no output shows: the zero 1.1, with ζ in units of 1/b, which acts back on y by @p back. */
+constexpr StateSpace<2, 1, 1> hidden_zero(double b, double back) {
+    return StateSpace{.A = Matrix{{0.5, back / b}, {b, 1.1}}, .B = Matrix{{1.0}, {0.0}}, .C = Matrix{{1.0, 0.0}}, .Ts = 0.1};
 }
 
 struct OutputError {
@@ -546,23 +546,27 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
     }
 
     TEST_CASE_TEMPLATE("output_inverse's output_miss does not vanish with the units of a state no output shows", T, float, double) {
-        // x* jumps along ζ, which C·x* does not show: in the units of b = 1e-3 C·x* misses by 1e-5
-        // of the step, while the plant, under any input, misses by at least |z|^−(NP − 1 − r).
+        // x* jumps along ζ, which C·x* does not show: where ζ hardly acts back on y, C·x* misses by
+        // less than 1e-3 of the step, while the plant, under any input, misses by at least
+        // |z|^−(NP − 1 − r). The units of ζ change neither.
         constexpr size_t NP = 10;
         const double     least = damp::pow(1.1, -8);
-        for (const double b : {1.0, 1e-3}) {
+        for (const auto& [b, back] : {damp::array<double, 2>{1.0, 0.3}, damp::array<double, 2>{1e-3, 0.3}, damp::array<double, 2>{1.0, 1e-6}, damp::array<double, 2>{1e-3, 1e-6}}) {
             CAPTURE(b);
-            const auto sys = hidden_zero(b);
+            CAPTURE(back);
+            const auto sys = hidden_zero(b, back);
             const auto res = design::output_inverse<NP>(damp::as<T>(sys));
             REQUIRE(res.success);
             const auto step = step_error(sys, res);
             CHECK(static_cast<double>(res.output_miss) >= 0.999 * least);
             CHECK(step.miss <= (1.001 * static_cast<double>(res.output_miss)) + step.rounding);
-            CHECK((b == 1.0 || step.miss < 1e-3));
+            CHECK((back > 1e-3 || step.miss < 1e-3));
+            const auto in_ones = step_error(hidden_zero(1.0, back), design::output_inverse<NP>(damp::as<T>(hidden_zero(1.0, back))));
+            CHECK(step.miss == doctest::Approx(in_ones.miss).epsilon(0.1)); // the balance rounds the units to powers of two
 
             // The plant under a law about (x*, u*) that places both poles at 0.5.
-            const double  k1 = 1.6 - 1.0;               // trace A − k₁ = 1
-            const double  k2 = ((0.6 * 0.6) + 0.3) / b; // and (1.1 − 0.5)² + 0.3 = b·k₂
+            const double  k1 = 1.6 - 1.0;                // trace A − k₁ = 1
+            const double  k2 = ((0.6 * 0.6) + back) / b; // and (1.1 − 0.5)² + back = b·k₂
             OutputInverse inv{res};
             ColVec<2>     x{};
             double        plant_miss = 0.0;
@@ -847,42 +851,57 @@ TEST_SUITE("Model inverse: the sampled forms and an input delay") {
     }
 
     TEST_CASE_TEMPLATE("output_inverse keeps its digits on a companion model with slow or fast zeros (#680)", T, float, double) {
-        // The model sampled as I + h·A, h = 2^(−6 − shift), with five zeros at the rate of its poles: the same model at every
-        // rate but for the units of its states, D = diag(2^(±shift·i))
-        const auto model = [](auto scalar, int shift, bool dual) {
-            using U = decltype(scalar);
-            constexpr double       zeros[6] = {1.0, 3.25, 5.25, 5.25, 3.25, 1.0}; // near a Butterworth filter's
-            const auto             A = damp::test::companion_at_rate<U>(shift);
-            StateSpace<6, 1, 1, U> sys{.A = Matrix<6, 6, U>::identity(), .B = {}, .C = {}, .Ts = U{1}};
+        // The model sampled as I + h·A, h = 2^(−6 − shift), so its poles and zeros lie within a few h of 1. The reference is
+        // the plant itself, driven from rest by u* alone: x* is its state, and its output the reference.
+        constexpr size_t             NP = 256;                                       // the zeros outside have |z| = 1.16, so the preview shows the reference to ε
+        const damp::array<double, 6> inside{1.0, 3.25, 5.25, 5.25, 3.25, 1.0};       // near a Butterworth filter's
+        const damp::array<double, 6> outside{104.0, 188.0, 169.0, 66.0, -18.0, 1.0}; // (s² − 20s + 104)(s + 1)(s² + s + 1)
+        const auto                   move = [](size_t k) {
+            const double t = damp::clamp((static_cast<double>(k) - 270.0) / 200.0, 0.0, 1.0);
+            return t * t * (3.0 - (2.0 * t));
+        };
+        const auto worst_error = [&move](const damp::array<double, 6>& zeros, int shift, bool dual) {
+            const auto             A = damp::test::companion_at_rate<T>(shift);
+            StateSpace<6, 1, 1, T> sys{.A = Matrix<6, 6, T>::identity(), .B = {}, .C = {}, .Ts = T{1}};
             for (size_t i = 0; i < 6; ++i) {
                 for (size_t j = 0; j < 6; ++j) {
                     (dual ? sys.A(j, i) : sys.A(i, j)) += mat::detail::scale_by_pow2(A(i, j), -6 - shift);
                 }
-                const int at = (dual ? -shift : shift) * static_cast<int>(i);
-                (dual ? sys.B(i, 0) : sys.C(0, i)) = mat::detail::scale_by_pow2(static_cast<U>(zeros[i]), dual ? at : -at);
+                (dual ? sys.B(i, 0) : sys.C(0, i)) = mat::detail::scale_by_pow2(static_cast<T>(zeros[i]), -shift * static_cast<int>(i));
             }
-            (dual ? sys.C(0, 5) : sys.B(5, 0)) = mat::detail::scale_by_pow2(U{1}, 5 * shift);
-            return sys;
-        };
-        const double tol = 16384.0 * static_cast<double>(eps<T>());
-        for (const bool dual : {false, true}) {
-            const auto ref = design::output_inverse<2>(model(double{}, 0, dual));
-            REQUIRE(ref.success);
-            for (const int shift : {-20, -10, 10, 20}) {
-                CAPTURE(shift);
-                CAPTURE(dual);
-                const auto res = design::output_inverse<2>(model(T{}, shift, dual));
-                REQUIRE(res.success);
-                const auto at_one = [&](T x, size_t i) { return mat::detail::scale_by_pow2(static_cast<double>(x), (dual ? shift : -shift) * static_cast<int>(i)); };
-                double     size = 0.0;
-                double     off = 0.0;
-                for (size_t i = 0; i < 6; ++i) {
-                    size = damp::max(size, damp::abs(ref.x_hold(i, 0)));
-                    off = damp::max(off, damp::abs(at_one(res.x_hold(i, 0), i) - ref.x_hold(i, 0)));
+            (dual ? sys.C(0, 5) : sys.B(5, 0)) = mat::detail::scale_by_pow2(T{1}, 5 * shift);
+            const auto res = design::output_inverse<NP>(sys);
+            REQUIRE(res.success);
+            CHECK(res.unstable_zeros == (zeros[0] > 1.0 ? 2 : 0));
+            const auto    plant = damp::as<double>(sys);
+            OutputInverse inv{res};
+            ColVec<6>     x{};
+            ColVec<6>     peak{};
+            ColVec<6>     off{};
+            double        miss = 0.0;
+            for (size_t k = 0; k < 700; ++k) {
+                damp::array<ColVec<1, T>, NP> ahead{};
+                for (size_t l = 0; l < NP; ++l) {
+                    ahead[l][0] = static_cast<T>(move(k + l));
                 }
-                CHECK(off <= tol * size);
-                CHECK(damp::abs(static_cast<double>(res.u_hold(0, 0)) - ref.u_hold(0, 0)) <= tol * damp::abs(ref.u_hold(0, 0)));
+                const auto p = inv.step(ahead);
+                for (size_t i = 0; i < 6; ++i) {
+                    peak[i] = damp::max(peak[i], damp::abs(x[i]));
+                    off[i] = damp::max(off[i], damp::abs(static_cast<double>(p.x[i]) - x[i]));
+                }
+                miss = damp::max(miss, damp::abs((plant.C * x)[0] - static_cast<double>(ahead[0][0])));
+                x = ColVec<6>((plant.A * x) + (plant.B * static_cast<double>(p.u[0])));
             }
+            for (size_t i = 0; i < 6; ++i) {
+                miss = damp::max(miss, off[i] / peak[i]);
+            }
+            return miss / static_cast<double>(eps<T>());
+        };
+        for (const int shift : {-20, -10, 0, 10, 20}) {
+            CAPTURE(shift);
+            CHECK(worst_error(inside, shift, false) < 256.0);
+            CHECK(worst_error(inside, shift, true) < 256.0);
+            CHECK(worst_error(outside, shift, true) < 16384.0);
         }
     }
 }
