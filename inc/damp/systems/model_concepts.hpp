@@ -122,8 +122,8 @@ concept DiscreteDynamics = Dynamics<F, NX, NU, T> && requires(const F& f) {
 };
 
 /**
- * @brief Returns C = ∂h/∂x from a Measurement's jacobian(x, u) as an NY × NX PatternMatrix: zeros
- *        and ones known at compile time, the other entries computed at (x, u).
+ * @brief Returns C = ∂h/∂x from a Measurement's jacobian(x, u) as an NY × NX PatternMatrix, its zeros
+ *        and ones known at compile time and the other entries computed at (x, u), or as a ConstMatrix.
  *
  * The EKF's update then has no term for a zero and no multiply for a one. A consumer that needs
  * D = ∂h/∂u (design::linearize) takes it by central differences.

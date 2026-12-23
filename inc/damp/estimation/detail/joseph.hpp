@@ -121,10 +121,10 @@ constexpr UpdateStatus joseph_gain(
 }
 
 /** @brief d(m) = (K R)(i, m) − row m of H times row @p i of A P, for each reading @p M. */
-template<const auto& Pattern, size_t NX, size_t NY, typename T, size_t... M>
+template<const auto& Pattern, typename V, size_t NX, size_t NY, typename T, size_t... M>
 constexpr void joseph_row_residual(
-    const PatternMatrix<Pattern, T>& H,
-    const Matrix<NX, NY, T>&         KR,
+    const PatternMatrix<Pattern, T, V>& H,
+    const Matrix<NX, NY, T>&            KR,
     const T (&ap_row)[NX],
     size_t i,
     T (&d)[NY],
@@ -154,17 +154,17 @@ constexpr void joseph_row_residual(
  *
  * @see "Optimal State Estimation" (Simon, 2006), §5.1, §7.6.2 (Joseph form)
  */
-template<const auto& Pattern, size_t NX, size_t NY, typename T, typename Gate>
+template<const auto& Pattern, typename V, size_t NX, size_t NY, typename T, typename Gate>
 constexpr UpdateStatus joseph_update(
-    Matrix<NX, NX, T>&               P,
-    const PatternMatrix<Pattern, T>& H,
-    const Matrix<NY, NY, T>&         R,
-    const ColVec<NY, T>&             nu,
-    Matrix<NX, NY, T>&               K,
-    InnovationFit<T>&                fit,
-    const Gate&                      gate
+    Matrix<NX, NX, T>&                  P,
+    const PatternMatrix<Pattern, T, V>& H,
+    const Matrix<NY, NY, T>&            R,
+    const ColVec<NY, T>&                nu,
+    Matrix<NX, NY, T>&                  K,
+    InnovationFit<T>&                   fit,
+    const Gate&                         gate
 ) {
-    static_assert(PatternMatrix<Pattern, T>::NR == NY && PatternMatrix<Pattern, T>::NC == NX, "H is NY × NX.");
+    static_assert(Pattern.rows() == NY && Pattern.cols() == NX, "H is NY × NX.");
     const Matrix<NY, NX, T> HP = H * P;
     const Matrix<NY, NY, T> S = times_transpose(HP, H) + R;
     const UpdateStatus      taken = joseph_gain(S, HP, nu, K, fit, gate);

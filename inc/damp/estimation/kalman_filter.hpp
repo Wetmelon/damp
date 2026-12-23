@@ -1008,9 +1008,9 @@ struct ConstantKalman {
  * | Member | What it is |
  * | --- | --- |
  * | predict(u) | carries the estimate and its covariance over one period, with the input applied over it |
- * | predict(u, Φ), predict(u, Φ, Q), predict(u, Φ, B, Q) | the same with this period's own transition, dense or a PatternMatrix, noise, and input matrix, for a linear model that changes at run time |
+ * | predict(u, Φ), predict(u, Φ, Q), predict(u, Φ, B, Q) | the same with this period's own transition, noise, and input matrix, for a linear model that changes at run time |
  * | update(y), update(y, gate) | corrects with the model's own reading, with its C, D, and R; with a gate, rejects one whose NIS passes it |
- * | update(y, C, R), update(y, C, D, R) | corrects with another reading, y = C·x + v or C·x + D·u + v, C dense or a PatternMatrix; an InnovationGate may follow R |
+ * | update(y, C, R), update(y, C, D, R) | corrects with another reading, y = C·x + v or C·x + D·u + v; an InnovationGate may follow R |
  * | step(y, u), step(y, u, gate) | one tick: predicts with the input applied over the last period, updates with the model's own reading, behind a gate or not, and returns the estimate |
  * | state(), state_estimate(), disturbance_estimate() | the estimate of every state, of the model's states, and of the disturbance |
  * | covariance(), covariance_factor() | the error covariance P, and its triangular factor S, P = S·Sᵀ |
@@ -1022,6 +1022,10 @@ struct ConstantKalman {
  * | operating_point(), set_operating_point(op) | the plant's point the filter runs about, and the point moved with the estimate kept |
  * | disturbance_limits(), set_limits(opts...) | the box the disturbance estimate is clamped into after each update, the design's DisturbanceLimits, as that option; moves it at run time |
  * | valid() | whether the filter runs: its design succeeded, or its model and noise are usable |
+ *
+ * The Φ, B, C, and D given to a tick are each a dense Matrix, a PatternMatrix, whose zeros and ones are known
+ * at compile time, or a ConstMatrix, whose every entry is. A zero of the last two costs nothing and a one no
+ * multiply, for the same estimate to rounding.
  *
  * An update is refused, with the estimate and the covariance unchanged, for a reading that is not finite, an
  * R that is not positive semidefinite, or an innovation covariance C·P·Cᵀ + R that is singular.
@@ -1331,16 +1335,17 @@ public:
      * update's C does, or on its deviation from the point, as the design's A does, and the two differ by (Φ − I)·x_op.
      *
      * @param u   The input the plant receives over the period, which the updates' D·u takes until the next predict.
-     * @param Phi The transition over the period, NX × NX, dense or on a PatternMatrix, whose zeros and ones cost nothing.
+     * @param Phi The transition over the period, NX × NX: a Matrix, or a PatternMatrix or a ConstMatrix, whose zeros and ones cost nothing.
      */
-    template<typename PhiMatrix>
-        requires(!Store::point && (damp::is_same_v<PhiMatrix, Matrix<NX, NX, T>> || detail::pattern_matrix_of<PhiMatrix, NX, NX, T>))
+    template<typename PhiMatrix = Matrix<NX, NX, T>>
+        requires(!Store::point && detail::tick_matrix_of<PhiMatrix, NX, NX, T>)
     constexpr void predict(const ColVec<NU, T>& u, const PhiMatrix& Phi) {
-        if (!valid() || !finite(Phi)) {
+        const TickMatrix<PhiMatrix, NX>& transition = Phi;
+        if (!valid() || !finite(transition)) {
             last_status_ = UpdateStatus::refused;
             return;
         }
-        propagate(u, Phi, sys_.B, Gamma_.value());
+        propagate(u, transition, sys_.B, Gamma_.value());
     }
 
     /**
@@ -1354,13 +1359,13 @@ public:
      * It is refused as the form without Q is, and for a Q that is not positive semidefinite and finite.
      *
      * @param u   The input the plant receives over the period.
-     * @param Phi The transition over the period, NX × NX, dense or on a PatternMatrix.
+     * @param Phi The transition over the period, NX × NX: a Matrix, a PatternMatrix, or a ConstMatrix.
      * @param Q   The covariance added over the period on the inputs of G, NW × NW, positive semidefinite.
      */
-    template<typename PhiMatrix>
-        requires(!Store::point && (damp::is_same_v<PhiMatrix, Matrix<NX, NX, T>> || detail::pattern_matrix_of<PhiMatrix, NX, NX, T>))
+    template<typename PhiMatrix = Matrix<NX, NX, T>>
+        requires(!Store::point && detail::tick_matrix_of<PhiMatrix, NX, NX, T>)
     constexpr void predict(const ColVec<NU, T>& u, const PhiMatrix& Phi, const Matrix<NW, NW, T>& Q) {
-        predict_with(u, Phi, sys_.B, Q);
+        predict_with<TickMatrix<PhiMatrix, NX>>(u, Phi, sys_.B, Q);
     }
 
     /**
@@ -1371,18 +1376,19 @@ public:
      * `process_noise()`. It is refused as the form without B is, and for a B that is not finite.
      *
      * @param u   The input the plant receives over the period.
-     * @param Phi The transition over the period, NX × NX, dense or on a PatternMatrix.
-     * @param B   The discrete input matrix over the period, NX × NU.
+     * @param Phi The transition over the period, NX × NX: a Matrix, a PatternMatrix, or a ConstMatrix.
+     * @param B   The discrete input matrix over the period, NX × NU: as Phi, any of the three.
      * @param Q   The covariance added over the period on the inputs of G, NW × NW, positive semidefinite.
      */
-    template<typename PhiMatrix>
-        requires(!Store::point && (damp::is_same_v<PhiMatrix, Matrix<NX, NX, T>> || detail::pattern_matrix_of<PhiMatrix, NX, NX, T>))
-    constexpr void predict(const ColVec<NU, T>& u, const PhiMatrix& Phi, const Matrix<NX, NU, T>& B, const Matrix<NW, NW, T>& Q) {
-        if (!finite(B)) {
+    template<typename PhiMatrix = Matrix<NX, NX, T>, typename BMatrix = Matrix<NX, NU, T>>
+        requires(!Store::point && detail::tick_matrix_of<PhiMatrix, NX, NX, T> && detail::tick_matrix_of<BMatrix, NX, NU, T>)
+    constexpr void predict(const ColVec<NU, T>& u, const PhiMatrix& Phi, const BMatrix& B, const Matrix<NW, NW, T>& Q) {
+        const TickMatrix<BMatrix, NX, NU>& input = B;
+        if (!finite(input)) {
             last_status_ = UpdateStatus::refused;
             return;
         }
-        predict_with(u, Phi, B, Q);
+        predict_with<TickMatrix<PhiMatrix, NX>>(u, Phi, input, Q);
     }
 
     /**
@@ -1413,12 +1419,13 @@ public:
      * refused reading changes nothing, and `last_status()` says so.
      *
      * @param y The reading, NY2 entries.
-     * @param C Output matrix of the reading on the filter's states (NY2 × NX).
+     * @param C Output matrix of the reading on the filter's states, NY2 × NX: a Matrix, or a PatternMatrix or a ConstMatrix, whose zeros and ones cost nothing.
      * @param R Covariance of the reading's noise, positive semidefinite. A row with no variance is a perfect measurement.
      */
-    template<size_t NY2>
-    constexpr void update(const ColVec<NY2, T>& y, const Matrix<NY2, NX, T>& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R) {
-        correct_reading(y, C, R, detail::NoGate{});
+    template<size_t NY2, typename CMatrix = Matrix<NY2, NX, T>>
+        requires detail::tick_matrix_of<CMatrix, NY2, NX, T>
+    constexpr void update(const ColVec<NY2, T>& y, const CMatrix& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R) {
+        correct_reading<TickMatrix<CMatrix, NY2>>(y, C, R, detail::NoGate{});
     }
 
     /**
@@ -1427,73 +1434,49 @@ public:
      * u is the input of the last `predict`. A refused reading changes nothing, and `last_status()` says so.
      *
      * @param y The reading, NY2 entries.
-     * @param C Output matrix of the reading on the filter's states (NY2 × NX).
-     * @param D Feedthrough of the input (NY2 × NU).
+     * @param C Output matrix of the reading on the filter's states, NY2 × NX: a Matrix, a PatternMatrix, or a ConstMatrix.
+     * @param D Feedthrough of the input, NY2 × NU: as C, any of the three.
      * @param R Covariance of the reading's noise, positive semidefinite. A row with no variance is a perfect measurement.
      */
-    template<size_t NY2>
+    template<size_t NY2, typename CMatrix = Matrix<NY2, NX, T>, typename DMatrix = Matrix<NY2, NU, T>>
+        requires(detail::tick_matrix_of<CMatrix, NY2, NX, T> && detail::tick_matrix_of<DMatrix, NY2, NU, T>)
     constexpr void update(
         const ColVec<NY2, T>&                             y,
-        const Matrix<NY2, NX, T>&                         C,
-        const Matrix<NY2, NU, T>&                         D,
+        const CMatrix&                                    C,
+        const DMatrix&                                    D,
         const damp::type_identity_t<Matrix<NY2, NY2, T>>& R
     ) {
-        correct_reading(y, C, D, R, detail::NoGate{});
-    }
-
-    /**
-     * @brief Corrects the estimate with a reading y = C·x + v whose C has zeros and ones known at compile time.
-     *
-     * It is the form with a dense C, with no term for a zero and no multiply for a one.
-     *
-     * @param y The reading, one entry per row of C.
-     * @param C Output matrix of the reading on the filter's states, on its sparsity pattern.
-     * @param R Covariance of the reading's noise, positive semidefinite. A row with no variance is a perfect measurement.
-     */
-    template<const auto& Pattern, size_t NY2>
-    constexpr void update(const ColVec<NY2, T>& y, const detail::PatternMatrix<Pattern, T>& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R) {
-        correct_reading(y, C, R, detail::NoGate{});
-    }
-
-    /** @brief Corrects the estimate with a reading y = C·x + D·u + v whose C has zeros and ones known at compile time. */
-    template<const auto& Pattern, size_t NY2>
-    constexpr void update(
-        const ColVec<NY2, T>&                             y,
-        const detail::PatternMatrix<Pattern, T>&          C,
-        const Matrix<NY2, NU, T>&                         D,
-        const damp::type_identity_t<Matrix<NY2, NY2, T>>& R
-    ) {
-        correct_reading(y, C, D, R, detail::NoGate{});
+        correct_reading<TickMatrix<CMatrix, NY2>, TickMatrix<DMatrix, NY2, NU>>(y, C, D, R, detail::NoGate{});
     }
 
     /**
      * @brief Corrects the estimate with a reading y = C·x + v unless its NIS passes the gate's threshold.
      *
      * A reading the gate rejects changes nothing, `last_status()` is `rejected`, and `nis()` gives the NIS
-     * that failed. C is dense or on a PatternMatrix, as in the update without a gate.
+     * that failed.
      *
      * @param y    The reading, NY2 entries.
-     * @param C    Output matrix of the reading on the filter's states (NY2 × NX), dense or on its pattern.
+     * @param C    Output matrix of the reading on the filter's states, NY2 × NX: a Matrix, a PatternMatrix, or a ConstMatrix.
      * @param R    Covariance of the reading's noise, positive semidefinite.
      * @param gate The largest NIS taken, a χ² quantile for NY2 degrees of freedom: `{.max_nis = 11.34F}` rejects 1 % of good readings of 3 entries.
      */
-    template<size_t NY2, typename CMatrix>
-        requires(damp::is_same_v<CMatrix, Matrix<NY2, NX, T>> || detail::pattern_matrix_of<CMatrix, NY2, NX, T>)
+    template<size_t NY2, typename CMatrix = Matrix<NY2, NX, T>>
+        requires detail::tick_matrix_of<CMatrix, NY2, NX, T>
     constexpr void update(const ColVec<NY2, T>& y, const CMatrix& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R, const InnovationGate<T>& gate) {
-        correct_reading(y, C, R, gate);
+        correct_reading<TickMatrix<CMatrix, NY2>>(y, C, R, gate);
     }
 
-    /** @brief Corrects the estimate with a reading y = C·x + D·u + v unless its NIS passes the gate's threshold, C dense or on its pattern. */
-    template<size_t NY2, typename CMatrix>
-        requires(damp::is_same_v<CMatrix, Matrix<NY2, NX, T>> || detail::pattern_matrix_of<CMatrix, NY2, NX, T>)
+    /** @brief Corrects the estimate with a reading y = C·x + D·u + v unless its NIS passes the gate's threshold. */
+    template<size_t NY2, typename CMatrix = Matrix<NY2, NX, T>, typename DMatrix = Matrix<NY2, NU, T>>
+        requires(detail::tick_matrix_of<CMatrix, NY2, NX, T> && detail::tick_matrix_of<DMatrix, NY2, NU, T>)
     constexpr void update(
         const ColVec<NY2, T>&                             y,
         const CMatrix&                                    C,
-        const Matrix<NY2, NU, T>&                         D,
+        const DMatrix&                                    D,
         const damp::type_identity_t<Matrix<NY2, NY2, T>>& R,
         const InnovationGate<T>&                          gate
     ) {
-        correct_reading(y, C, D, R, gate);
+        correct_reading<TickMatrix<CMatrix, NY2>, TickMatrix<DMatrix, NY2, NU>>(y, C, D, R, gate);
     }
 
     /**
@@ -1901,6 +1884,10 @@ private:
 
     // ---- the tick helpers ---------------------------------------------------------------
 
+    /** @brief What the products read a caller's R × C matrix @p M as (detail::tick_matrix_t). */
+    template<typename M, size_t R, size_t C = NX>
+    using TickMatrix = detail::tick_matrix_t<M, R, C, T>;
+
     /** @brief Whether every entry of a matrix of this tick is finite: a Φ's or a B's, of a PatternMatrix the values it holds. */
     template<typename M>
     [[nodiscard]] static constexpr bool finite(const M& m) {
@@ -1996,8 +1983,8 @@ private:
     }
 
     /** @brief A reading @p y of another C and D, y = C·x + D·u + v in absolute units, in the model's units: less C·x_op + D·u_op about an operating point, as reading_of(y, C). */
-    template<size_t NY2, typename CMatrix>
-    constexpr ColVec<NY2, T> reading_of(const ColVec<NY2, T>& y, const CMatrix& C, const Matrix<NY2, NU, T>& D) const {
+    template<size_t NY2, typename CMatrix, typename DMatrix>
+    constexpr ColVec<NY2, T> reading_of(const ColVec<NY2, T>& y, const CMatrix& C, const DMatrix& D) const {
         if constexpr (Store::point) {
             return detail::formed(ColVec<NY2, T>(y - ((C * absolute(ColVec<NX, T>{})) + (D * start_input()))));
         } else {
@@ -2019,14 +2006,14 @@ private:
     }
 
     /** @brief The update with a reading y = C·x + v, C dense or on its pattern, behind @p gate. */
-    template<size_t NY2, typename CMatrix, typename Gate>
+    template<typename CMatrix, size_t NY2, typename Gate>
     constexpr void correct_reading(const ColVec<NY2, T>& y, const CMatrix& C, const Matrix<NY2, NY2, T>& R, const Gate& gate) {
         correct([&C, dy = reading_of(y, C)](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(dy - (C * xhat)); }, C, R, gate);
     }
 
-    /** @brief The update with a reading y = C·x + D·u + v, C dense or on its pattern, behind @p gate. */
-    template<size_t NY2, typename CMatrix, typename Gate>
-    constexpr void correct_reading(const ColVec<NY2, T>& y, const CMatrix& C, const Matrix<NY2, NU, T>& D, const Matrix<NY2, NY2, T>& R, const Gate& gate) {
+    /** @brief The update with a reading y = C·x + D·u + v, C and D dense or on their patterns, behind @p gate. */
+    template<typename CMatrix, typename DMatrix, size_t NY2, typename Gate>
+    constexpr void correct_reading(const ColVec<NY2, T>& y, const CMatrix& C, const DMatrix& D, const Matrix<NY2, NY2, T>& R, const Gate& gate) {
         correct([this, &C, &D, dy = reading_of(y, C, D)](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(dy - ((C * xhat) + (D * deviation(u_prev_)))); }, C, R, gate);
     }
 

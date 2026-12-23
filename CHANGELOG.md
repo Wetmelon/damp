@@ -69,6 +69,7 @@ and [known limitations](docs/known_limitations.md)).
 - `KalmanFilter::set_measurement_noise(R)`, and `set_process_noise(Q)` on `ErrorStateKalmanFilter`, `ESKFOrientationFilter`, and `DelayedInsNavigator`, replace the noise at run time, false with nothing changed for one that is not a covariance.
 - `design::InitialEstimate{x0}` takes a `ColVec`, on every design and filter that takes the option.
 - `KalmanFilter::predict(u, Phi)` takes the transition of each period, dense or on a `PatternMatrix`, with an optional noise and input matrix of the period, so a linear model whose A changes at run time no longer needs an `ExtendedKalmanFilter` (#526).
+- A filter's tick takes a `ConstMatrix` wherever it takes a matrix it multiplies by: `eskf.predict(F, dt)`, its H and its reset's G, and a `KalmanFilter`'s Φ, B, C, and D. An `ErrorStateKalmanFilter` of 6 states then predicts in about a quarter of the instructions.
 - `KalmanFilter`, `ExtendedKalmanFilter`, and `UnscentedKalmanFilter` take `reset(x0)`, a restart from an estimate with the P₀ of the filter's start (#589).
 - `KalmanFilter` and `FixedGainObserver` take a gate in `step(y, u, {.max_nis = 9.21F})`, and report their `sample_time()` (#590).
 - `ErrorStateKalmanFilter`, `ESKFOrientationFilter`, and every update of `InsNavigator` report `nis()` and `log_likelihood()` and take an `InnovationGate{.max_nis}` that rejects an outlier, and the two that form the innovation themselves give it as `innovation()` (#540).

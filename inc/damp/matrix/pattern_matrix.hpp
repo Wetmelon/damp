@@ -28,9 +28,10 @@
  * const auto P1 = quadratic_form(F, P); // F P Fᵀ, exactly symmetric
  * @endcode
  *
- * Pass one where a filter takes a Jacobian: `eskf.predict(F, dt)`,
+ * Pass one where a filter takes a matrix it multiplies by: `eskf.predict(F, dt)`,
  * `eskf.update_innovation(nu, H, R)`, `kf.predict(u, Phi)`, `kf.update(y, C, R)`, or an EKF
- * measurement whose `jacobian(x, u)` returns one. The pattern must have static storage, such as an `inline constexpr`
+ * measurement whose `jacobian(x, u)` returns one. A `ConstMatrix`, whose values are known at compile
+ * time too, goes there as well. The pattern must have static storage, such as an `inline constexpr`
  * at namespace scope, since the matrix's type names it. `F(i, j)` and `dense()` read entries
  * for a check or a display, not in a tick.
  *
@@ -853,9 +854,23 @@ inline constexpr bool is_pattern_matrix = false;
 template<const auto& P, typename T, typename V>
 inline constexpr bool is_pattern_matrix<PatternMatrix<P, T, V>> = true;
 
-/** @brief An R × C PatternMatrix of scalar T: what a PatternMeasurement's jacobian(x, u), KalmanFilter::update's C, and KalmanFilter::predict's Φ may be. */
+/** @brief An R × C PatternMatrix of scalar T, its values members or constants (a ConstMatrix): what a PatternMeasurement's jacobian(x, u) returns. */
 template<typename M, size_t R, size_t C, typename T>
 concept pattern_matrix_of = is_pattern_matrix<M> && damp::is_same_v<typename M::Scalar, T> && (M::NR == R) && (M::NC == C);
+
+/**
+ * @brief An R × C matrix of scalar T that a filter's tick takes from its caller and multiplies by: a
+ *        PatternMatrix, a ConstMatrix, or whatever converts to the dense Matrix (a RowVec, a view)
+ *
+ * Every such argument is one function template on this concept, so a structured matrix goes wherever
+ * a dense one does. The tick reads it as a tick_matrix_t.
+ */
+template<typename M, size_t R, size_t C, typename T>
+concept tick_matrix_of = pattern_matrix_of<M, R, C, T> || damp::convertible_to<const M&, Matrix<R, C, T>>;
+
+/** @brief What a tick's products read a tick_matrix_of as: a PatternMatrix as it is, and anything else as the dense Matrix. */
+template<typename M, size_t R, size_t C, typename T>
+using tick_matrix_t = damp::conditional_t<is_pattern_matrix<M>, M, Matrix<R, C, T>>;
 
 } // namespace detail
 
