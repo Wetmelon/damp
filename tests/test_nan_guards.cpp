@@ -341,7 +341,7 @@ TEST_SUITE("NaN guards") {
         //! Each refusal follows a good sample, so a path that leaves the status as it was fails.
         const T                  ts{static_cast<T>(1e-4)};
         const T                  two_pi = T{2} * numbers::pi_v<T>;
-        const design::PLLSpec<T> loop{.frequency = T{50}, .omega_n = T{100}, .damping = static_cast<T>(0.707)};
+        const design::PLLSpec<T> loop{.frequency = T{50}, .omega_n = T{100}, .damping_ratio = static_cast<T>(0.707)};
         const auto               wave = [&](int k, T shift) { return damp::cos((two_pi * T{50} * static_cast<T>(k) * ts) + shift); };
         const auto               refuses = [&](auto& pll, const auto& good, const auto& bad) {
             static_cast<void>(pll.step(good));
@@ -688,7 +688,7 @@ TEST_SUITE("NaN guards") {
         const T Ts = static_cast<T>(0.01);
         CHECK(design::pid(design::Ultimate{.Ku = T{4}, .Tu = T{1}}, Ts, design::LoopShape{.phase_margin = T{0}}).status == DesignStatus::invalid_parameter);
         const auto motor = TransferFunction<1, 2, T>{.num = {T{1}}, .den = {T{1}, T{1}}};
-        CHECK(design::pid(motor, Ts, design::PolePlacement{.omega = T{5}, .zeta = T{0}}).status == DesignStatus::invalid_parameter);
+        CHECK(design::pid(motor, Ts, design::PolePlacement{.omega_n = T{5}, .damping_ratio = T{0}}).status == DesignStatus::invalid_parameter);
     }
 
     TEST_CASE_TEMPLATE("an adaptation gate never allows a set, a confidence or a threshold that is not finite (#514)", T, float, double) {
@@ -874,8 +874,8 @@ TEST_SUITE("NaN guards") {
             CHECK(opt(design::ActuatorLimits<1, T>{.lower = {T{-1}}, .upper = {bad}}) == DesignStatus::invalid_parameter);
             const StateSpace<1, 1, 1, T> lag{.A = {{T{-1}}}, .B = {{T{1}}}, .C = {{T{1}}}};
             CHECK(design::pid(lag, ts, design::LoopShape<T>{.crossover = bad}).status == DesignStatus::invalid_parameter);
-            CHECK(design::pid(lag, ts, design::PolePlacement<T>{.omega = bad}).status == DesignStatus::invalid_parameter);
-            CHECK(design::pid(lag, ts, design::PolePlacement<T>{.omega = T{2}, .zeta = bad}).status == DesignStatus::invalid_parameter);
+            CHECK(design::pid(lag, ts, design::PolePlacement<T>{.omega_n = bad}).status == DesignStatus::invalid_parameter);
+            CHECK(design::pid(lag, ts, design::PolePlacement<T>{.omega_n = T{2}, .damping_ratio = bad}).status == DesignStatus::invalid_parameter);
             CHECK(design::pid(lag, ts, design::Poles{bad, T{-5}}).status == DesignStatus::invalid_parameter);
         }
     }
@@ -1307,8 +1307,8 @@ TEST_SUITE("NaN guards") {
 
     TEST_CASE_TEMPLATE("state-variable filter, PRBS and UKF weights refuse a non-finite parameter", T, float, double) {
         for (const T bad : non_finite<T>()) {
-            CHECK_FALSE(design::state_variable_filter({.corner = bad}, static_cast<T>(0.01)).success);
-            CHECK_FALSE(design::state_variable_filter({.corner = T{10}}, bad).success);
+            CHECK_FALSE(design::state_variable_filter({.cutoff = bad}, static_cast<T>(0.01)).success);
+            CHECK_FALSE(design::state_variable_filter({.cutoff = T{10}}, bad).success);
 
             const design::PRBSSpec<T> cfg{.amplitude = T{1}, .lfsr_order = 5, .clock_period = static_cast<T>(0.1), .seed = 0x1u};
             auto                      prbs = design::prbs(cfg, static_cast<T>(0.1));
@@ -1356,7 +1356,7 @@ TEST_SUITE("NaN guards") {
         REQUIRE(design::state_feedback(plant, ts, design::LQRCost{.Q = Matrix<2, 2, T>::identity(), .R = {T{1}}}).success);
         plant.Ts = runtime_nan<T>();
         CHECK(design::pid(plant, ts, design::LoopShape<T>{.crossover = T{2}}).status == DesignStatus::invalid_sample_time);
-        CHECK(design::pid(plant, ts, design::PolePlacement<T>{.omega = T{2}}).status == DesignStatus::invalid_sample_time);
+        CHECK(design::pid(plant, ts, design::PolePlacement<T>{.omega_n = T{2}}).status == DesignStatus::invalid_sample_time);
         CHECK(design::kalman(plant, ts, design::KalmanNoise{.Q = Matrix<2, 2, T>::identity(), .R = static_cast<T>(0.01)}).status == DesignStatus::invalid_sample_time);
         CHECK(design::state_feedback(plant, ts, design::LQRCost{.Q = Matrix<2, 2, T>::identity(), .R = {T{1}}}).status == DesignStatus::invalid_sample_time);
         CHECK_FALSE(discretize(plant, ts, design::InputDelay{static_cast<T>(0.005)}).success);
@@ -1365,9 +1365,9 @@ TEST_SUITE("NaN guards") {
     TEST_CASE_TEMPLATE("ESC for MPPT refuses a NaN low-pass corner instead of taking the default", T, float, double) {
         design::ESCSpec<T> spec{.dither_amplitude = static_cast<T>(0.1), .dither_omega = T{314}, .gain = T{20}};
         REQUIRE(design::esc_mppt(spec, static_cast<T>(1e-3)).success);
-        spec.lp_omega = runtime_nan<T>();
+        spec.lowpass_omega = runtime_nan<T>();
         CHECK(design::esc_mppt(spec, static_cast<T>(1e-3)).status == DesignStatus::invalid_parameter);
-        spec.lp_omega = T{0};
+        spec.lowpass_omega = T{0};
         CHECK(design::esc(spec, runtime_nan<T>()).status == DesignStatus::invalid_sample_time);
         CHECK(design::esc(spec, static_cast<T>(1e-3), design::ActuatorLimits<1, T>{.lower = {runtime_nan<T>()}, .upper = {T{1}}}).status == DesignStatus::invalid_parameter);
     }

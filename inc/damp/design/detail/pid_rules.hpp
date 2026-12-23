@@ -801,12 +801,12 @@ template<typename T>
  *      zero-order hold's plant, and z = e^{s·Ts}
  */
 template<typename T>
-[[nodiscard]] constexpr PIDTuning<T> pole_pair_pi(const TransferFunction<1, 2, T>& plant, T omega, T zeta, T omega_i, T Ts) {
+[[nodiscard]] constexpr PIDTuning<T> pole_pair_pi(const TransferFunction<1, 2, T>& plant, T omega_n, T damping_ratio, T omega_i, T Ts) {
     if (!damp::finite_positive(Ts)) {
         return refused<PIDTuning<T>>(DesignStatus::invalid_sample_time);
     }
     const T    b0 = plant.num[0];
-    const auto pair = sampled_pole_pair(omega, zeta, Ts);
+    const auto pair = sampled_pole_pair(omega_n, damping_ratio, Ts);
     if (!valid_static_gain(b0) || !pair || !damp::isfinite(omega_i) || omega_i != T{0}) {
         return pid_invalid<T>();
     }
@@ -884,12 +884,12 @@ template<typename T>
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini, 2019), PD on 1/s²
  */
 template<typename T>
-[[nodiscard]] constexpr PIDTuning<T> pole_placement_pid(const TransferFunction<1, 3, T>& plant, T omega, T zeta, T omega_i, T Ts) {
+[[nodiscard]] constexpr PIDTuning<T> pole_placement_pid(const TransferFunction<1, 3, T>& plant, T omega_n, T damping_ratio, T omega_i, T Ts) {
     if (!damp::finite_positive(Ts)) {
         return refused<PIDTuning<T>>(DesignStatus::invalid_sample_time);
     }
     const T    gain = plant.num[0];
-    const auto pair = sampled_pole_pair(omega, zeta, Ts);
+    const auto pair = sampled_pole_pair(omega_n, damping_ratio, Ts);
     if (!valid_static_gain(gain) || !pair || !damp::finite_non_negative(omega_i)) {
         return pid_invalid<T>();
     }
@@ -932,7 +932,7 @@ template<typename T>
         return m;
     };
     //! The residual is linear in f and in the fourth pole: its two values give the root.
-    T       wf = root(T{10} * omega);
+    T       wf = root(T{10} * omega_n);
     const T at_wf = match(wf, wf).miss;
     const T at_zero = match(T{0}, wf).miss;
     T       f = wf * (at_zero / (at_zero - at_wf));

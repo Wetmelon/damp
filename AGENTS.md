@@ -166,7 +166,9 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | The disturbance estimate | `disturbance_estimate()`, in the input's units, a number for one disturbance (#587) | |
 | **Names and units** | | |
 | A frequency | `frequency`, in Hz (#663) | a `_hz` suffix, a `frequency` in rad/s |
-| A rate in rad/s | `bandwidth`, `crossover`, or `omega…` (#663); a natural frequency and a filter's corner, #708 | `wc`, `w0`, `wo`, `natural_frequency` |
+| A rate in rad/s | `bandwidth`, `crossover`, or `omega…` (#663) | `wc`, `w0`, `wo`, `natural_frequency` |
+| A pair of poles | `omega_n`, in rad/s, and `damping_ratio`; where every pole is at one place, a `bandwidth` | `omega`, `zeta`, `damping` |
+| A filter's corner | `cutoff`, in Hz; beside a rate in rad/s of the same spec, `highpass_omega` and `lowpass_omega` | `corner`, `hp_omega`, `lp_omega` |
 | A phase | `phase…`, in degrees: `phase_margin`, `phase_boost`, `demodulation_phase` | a `_deg` or `_rad` suffix, `phase_max`, `demod_phase` |
 | What a design is given | `FooSpec`, and a host simulation's settings `FooOptions` (#663) | `FooConfig` |
 | The time units of a number the user gives | A limit is the hardware's, in SI on every plant: a rate per second on a discrete plant too (`ActuatorRateLimits`, a `CoupledLimits` row on the moves, #717). A weight or a noise follows the model's time domain: per second on a continuous plant (a density for `KalmanNoise::Q`), per step on a discrete one, as x⁺ = Ax + Bu is. `KalmanNoise::R` is each reading's variance on both | a limit per step |
@@ -238,7 +240,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
 - Descriptive English primary names (`design::state_feedback`); MATLAB-style aliases
   (`matlab::dlqr`) call through.
 - Results: `FooResult`. Runtime ticks: short `PascalCase` (`LQR`, `PIDController`).
-- A `frequency` is in Hz, always, and has no `_hz`. A quantity in rad/s is a `bandwidth`, a `crossover`, or an `omega…`. One name has one meaning, and an old name gets no alias. Symbols in formulas and prose stay (ω₀, ω_c).
+- A `frequency` is in Hz, always, and has no `_hz`. A quantity in rad/s is a `bandwidth`, a `crossover`, or an `omega…`. A natural frequency beside a damping ratio is `omega_n`, in rad/s, and the ratio `damping_ratio`; where every pole is at one place, as on an ESO, an ADRC, or an encoder tracker, it is a `bandwidth`. A filter's corner is its `cutoff`, in Hz. One name has one meaning, and an old name gets no alias. Symbols in formulas and prose stay (ω₀, ω_c).
 - A phase is in degrees, always, and has no `_deg`: a margin, a boost, a Bode point, a tone's start. The conversion to radians is done once, in the design or where the runtime sets it, never on the tick. An angle is in radians: a joint's, an attitude, and the angle a running tone is at, which goes into a sine (`Goertzel::phase()`, `SOGIFLL::phase()`), or it is a `TurnPhase`, as a PLL's.
 - What a design or a runtime is given is a `FooSpec`, never a `FooConfig`; a host simulation's settings are `FooOptions`.
 

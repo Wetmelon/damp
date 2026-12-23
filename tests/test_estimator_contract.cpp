@@ -1617,7 +1617,7 @@ TEST_CASE_TEMPLATE("The estimator contract: a refused setter changes nothing on 
     }
 
     SUBCASE("StateVariableFilter") {
-        StateVariableFilter<2, T> svf{design::state_variable_filter({.corner = 50.0}, 1e-3).as<T>()};
+        StateVariableFilter<2, T> svf{design::state_variable_filter({.cutoff = 50.0}, 1e-3).as<T>()};
         const auto                tick = [](auto& f) { f.step(ColVec{handed_over(T{1}), handed_over(T{2})}); };
         tick(svf);
         check_refusals(

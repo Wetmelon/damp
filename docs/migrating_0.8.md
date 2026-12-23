@@ -37,7 +37,7 @@ A phase is in degrees, always, as a phase margin is. An angle stays in radians: 
 
 ## One name has one meaning
 
-These names changed and nothing else did: the units and the values are the same, and an old name does not compile.
+These names changed and nothing else did: the units and the values are the same, and an old name does not compile. A pair of poles is an `omega_n`, in rad/s, and a `damping_ratio`, and a filter's corner is a `cutoff`, in Hz.
 
 | 0.7 | 0.8 |
 | --- | --- |
@@ -46,7 +46,11 @@ These names changed and nothing else did: the units and the values are the same,
 | `.wo` of `design::ESOGains` and `ESOResult` | `.bandwidth` |
 | `.q_bandwidth` of `design::DOBSpec` | `.bandwidth` |
 | `.natural_frequency` of `design::EncoderTrackerSpec` | `.bandwidth` |
-| `.natural_frequency` of `design::PLLSpec` | `.omega_n` |
+| `.natural_frequency` and `.damping` of `design::PLLSpec` | `.omega_n` and `.damping_ratio` |
+| `.omega` and `.zeta` of `design::PolePlacement` | `.omega_n` and `.damping_ratio` |
+| `.zeta` of `ResonantMode`, `.require_valid_zeta` of `design::ModeExtractorSpec` | `.damping_ratio`, `.require_damping_ratio` |
+| `.corner` of `design::StateVariableFilterSpec` | `.cutoff`, in Hz as before |
+| `.hp_omega` and `.lp_omega` of `design::ESCSpec` and `ESCGains` | `.highpass_omega` and `.lowpass_omega`, in rad/s as before |
 | `tracker.omega()` on an `EncoderTracker` | `tracker.velocity()`, in counts/s as before |
 | `seek.operating_point()` on an `ExtremumSeekingController` | `seek.optimum()` |
 | `design::OperatingPointLimits` | `design::OptimumLimits` |

@@ -5,8 +5,9 @@
 // (design/pid_design.hpp, tunes_through_filter).
 #include "plants.hpp"
 
-constexpr auto kPid = design::pid(kCart, kTs, design::PolePlacement{.omega = 5.0}
+constexpr auto kPid = design::pid(kCart, kTs, design::PolePlacement{.omega_n = 5.0}
 #ifndef FIXED
-                                  , design::MeasurementFilter{design::lowpass<1>({.cutoff = 5.0}, kTs)}
+                                  ,
+                                  design::MeasurementFilter{design::lowpass<1>({.cutoff = 5.0}, kTs)}
 #endif
 );

@@ -63,8 +63,8 @@ constexpr auto kLift = design::trajectory(
 );
 constinit Law<kLift, float> lift; // each tick: ref = lift.step(dt), and ref[2] is Z
 
-// A payload that swings at 2 Hz: the shaped command leaves it at rest
-constexpr auto                kShaper = design::input_shaper({.frequency = 2.0, .damping_ratio = 0.05}, kTs, design::ZVD{});
+// A payload that swings at 12 rad/s, a period of about half a second: the shaped command leaves it at rest
+constexpr auto                kShaper = design::input_shaper({.omega_n = 12.0, .damping_ratio = 0.05}, kTs, design::ZVD{});
 constinit Law<kShaper, float> shaper;
 // [end]
 
@@ -131,9 +131,9 @@ TEST_CASE("Topic example: trajectories") {
     }
     CHECK(jog.state().velocity <= 0.5f * 1.0001f);
 
-    // A step through the shaper leaves the 2 Hz mode with under 1% of the swing it has without
+    // A step through the shaper leaves the mode with under 1% of the swing it has without
     const auto swing = [](auto&& command) {
-        const double wn = 2.0 * damp::numbers::pi_v<double> * 2.0;
+        const double wn = 12.0;
         const double h = kTs / 10.0;
         double       y = 0.0;
         double       dy = 0.0;

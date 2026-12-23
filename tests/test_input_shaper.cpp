@@ -21,12 +21,15 @@ using namespace damp;
 using namespace damp::trajectory;
 
 namespace {
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kTwoPi = 2.0 * kPi; // [rad]: the cases are in Hz
+
 // Simulate a lightly-damped 2nd-order mode driven by a command stream, and
 // return the worst residual |position - command_final| after the move settles.
 // x'' + 2 zeta wn x' + wn^2 x = wn^2 u  (unity DC gain), explicit Euler.
 template<typename Shaper>
 double residual(Shaper& shaper, double fn, double zeta, double dt, bool shape) {
-    const double wn = 2.0 * 3.14159265358979323846 * fn;
+    const double wn = kTwoPi * fn;
     double       x = 0.0, v = 0.0;
     double       worst = 0.0;
     const int    steps = 8000;
@@ -42,8 +45,6 @@ double residual(Shaper& shaper, double fn, double zeta, double dt, bool shape) {
     }
     return worst;
 }
-
-constexpr double kPi = 3.14159265358979323846;
 
 // The vibration three impulses leave of a mode, as a fraction of what one of size 1 starts, at `w` times the
 // frequency `fn` they were designed for: the published formula, in double whatever the design's scalar.
@@ -110,7 +111,7 @@ double simulated(const Array& amplitudes, const Array& times, double fn, double 
 TEST_SUITE("input_shaper") {
     TEST_CASE("ZV shaper: amplitudes [1, K]/(1+K), normalized, correct delay") {
         const double fn = 2.0, zeta = 0.1, Ts = 1.0e-3;
-        const auto   r = design::input_shaper({.frequency = fn, .damping_ratio = zeta}, Ts, design::ZV{});
+        const auto   r = design::input_shaper({.omega_n = kTwoPi * fn, .damping_ratio = zeta}, Ts, design::ZV{});
         REQUIRE(r.success);
         REQUIRE(r.count == 2);
 
@@ -129,14 +130,14 @@ TEST_SUITE("input_shaper") {
         const double fn = 5.0, zeta = 0.05, Ts = 1.0e-3;
         const double K = std::exp(-zeta * 3.14159265358979323846 / std::sqrt(1.0 - zeta * zeta));
 
-        const auto zvd = design::input_shaper({.frequency = fn, .damping_ratio = zeta}, Ts, design::ZVD{});
+        const auto zvd = design::input_shaper({.omega_n = kTwoPi * fn, .damping_ratio = zeta}, Ts, design::ZVD{});
         REQUIRE(zvd.count == 3);
         const double s3 = 1.0 + 2.0 * K + K * K;
         CHECK(zvd.amplitudes[0] == doctest::Approx(1.0 / s3));
         CHECK(zvd.amplitudes[1] == doctest::Approx(2.0 * K / s3));
         CHECK(zvd.amplitudes[2] == doctest::Approx(K * K / s3));
 
-        const auto zvdd = design::input_shaper({.frequency = fn, .damping_ratio = zeta}, Ts, design::ZVDD{});
+        const auto zvdd = design::input_shaper({.omega_n = kTwoPi * fn, .damping_ratio = zeta}, Ts, design::ZVDD{});
         REQUIRE(zvdd.count == 4);
         double sum = 0.0;
         for (size_t i = 0; i < 4; ++i) {
@@ -146,16 +147,16 @@ TEST_SUITE("input_shaper") {
     }
 
     TEST_CASE("rejects bad specs") {
-        CHECK_FALSE(design::input_shaper({.frequency = 0.0, .damping_ratio = 0.1}, 1e-3, design::ZV{}).success);                 // fn <= 0
-        CHECK_FALSE(design::input_shaper({.frequency = 2.0, .damping_ratio = 1.0}, 1e-3, design::ZV{}).success);                 // zeta >= 1
-        CHECK_FALSE(design::input_shaper({.frequency = 2.0, .damping_ratio = 0.1}, 0.0, design::ZV{}).success);                  // Ts <= 0
-        CHECK_FALSE(design::input_shaper({.frequency = 2.0, .damping_ratio = 0.1}, 1e-3, design::EI{.tolerance = 0.0}).success); // V <= 0
+        CHECK_FALSE(design::input_shaper({.omega_n = 0.0, .damping_ratio = 0.1}, 1e-3, design::ZV{}).success);                          // fn <= 0
+        CHECK_FALSE(design::input_shaper({.omega_n = kTwoPi * 2.0, .damping_ratio = 1.0}, 1e-3, design::ZV{}).success);                 // zeta >= 1
+        CHECK_FALSE(design::input_shaper({.omega_n = kTwoPi * 2.0, .damping_ratio = 0.1}, 0.0, design::ZV{}).success);                  // Ts <= 0
+        CHECK_FALSE(design::input_shaper({.omega_n = kTwoPi * 2.0, .damping_ratio = 0.1}, 1e-3, design::EI{.tolerance = 0.0}).success); // V <= 0
     }
 
     TEST_CASE("shaping strongly attenuates residual vibration") {
         const double fn = 2.0, zeta = 0.02, dt = 1.0e-3;
         // Buffer must hold the longest delay: ZVD -> Td = 1/(fn*sqrt(1-z^2)) ~ 0.5 s -> 500 samples.
-        const auto art = design::input_shaper({.frequency = fn, .damping_ratio = zeta}, dt, design::ZVD{});
+        const auto art = design::input_shaper({.omega_n = kTwoPi * fn, .damping_ratio = zeta}, dt, design::ZVD{});
         REQUIRE(art.success);
         InputShaper<800, double> shaper(art);
         REQUIRE(shaper.valid());
@@ -172,8 +173,8 @@ TEST_SUITE("input_shaper") {
         const double fn = 2.0, zeta = 0.02, dt = 1.0e-3;
         const double fn_actual = fn * 1.15; // 15% frequency error
 
-        InputShaper<800, double> zv(design::input_shaper({.frequency = fn, .damping_ratio = zeta}, dt, design::ZV{}));
-        InputShaper<800, double> zvd(design::input_shaper({.frequency = fn, .damping_ratio = zeta}, dt, design::ZVD{}));
+        InputShaper<800, double> zv(design::input_shaper({.omega_n = kTwoPi * fn, .damping_ratio = zeta}, dt, design::ZV{}));
+        InputShaper<800, double> zvd(design::input_shaper({.omega_n = kTwoPi * fn, .damping_ratio = zeta}, dt, design::ZVD{}));
 
         const double zv_res = residual(zv, fn_actual, zeta, dt, true);
         const double zvd_res = residual(zvd, fn_actual, zeta, dt, true);
@@ -181,7 +182,7 @@ TEST_SUITE("input_shaper") {
     }
 
     TEST_CASE("unity DC gain: a seeded shaper passes a constant command from the first sample") {
-        const auto               art = design::input_shaper({.frequency = 3.0, .damping_ratio = 0.1}, 1e-3, design::ZVD{});
+        const auto               art = design::input_shaper({.omega_n = kTwoPi * 3.0, .damping_ratio = 0.1}, 1e-3, design::ZVD{});
         InputShaper<800, double> shaper(art);
         REQUIRE(shaper.reset(2.5));
         CHECK_FALSE(shaper.reset(damp::test::runtime_nan<double>())); // the delay line as it was
@@ -193,15 +194,15 @@ TEST_SUITE("input_shaper") {
     }
 
     TEST_CASE("design status names the cause") {
-        CHECK(design::input_shaper({.frequency = 3.0, .damping_ratio = 0.1}, 1e-3, design::ZVD{}).status == design::DesignStatus::ok);
-        CHECK(design::input_shaper({.frequency = -1.0, .damping_ratio = 0.1}, 1e-3, design::ZVD{}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::input_shaper({.frequency = 3.0, .damping_ratio = 1.0}, 1e-3, design::ZVD{}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::input_shaper({.frequency = 3.0, .damping_ratio = 0.1}, 1e-3, design::EI{.tolerance = 1.5}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::input_shaper({.frequency = 3.0, .damping_ratio = 0.1}, 1e-3, design::ZV{}).as<float>().status == design::DesignStatus::ok);
+        CHECK(design::input_shaper({.omega_n = kTwoPi * 3.0, .damping_ratio = 0.1}, 1e-3, design::ZVD{}).status == design::DesignStatus::ok);
+        CHECK(design::input_shaper({.omega_n = -1.0, .damping_ratio = 0.1}, 1e-3, design::ZVD{}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::input_shaper({.omega_n = kTwoPi * 3.0, .damping_ratio = 1.0}, 1e-3, design::ZVD{}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::input_shaper({.omega_n = kTwoPi * 3.0, .damping_ratio = 0.1}, 1e-3, design::EI{.tolerance = 1.5}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::input_shaper({.omega_n = kTwoPi * 3.0, .damping_ratio = 0.1}, 1e-3, design::ZV{}).as<float>().status == design::DesignStatus::ok);
     }
 
     TEST_CASE("the Law of a constexpr design sizes its delay line and holds its impulses as constants") {
-        static constexpr auto        kShaper = design::input_shaper({.frequency = 5.0, .damping_ratio = 0.05}, 1e-3, design::ZVD{});
+        static constexpr auto        kShaper = design::input_shaper({.omega_n = kTwoPi * 5.0, .damping_ratio = 0.05}, 1e-3, design::ZVD{});
         Law<kShaper, float>          law;
         Law<kShaper, float>::Tunable tunable;
         InputShaper<200, float>      shaper{kShaper.as<float>()};
@@ -214,8 +215,8 @@ TEST_SUITE("input_shaper") {
             REQUIRE(law.step(u) == doctest::Approx(want));
             REQUIRE(tunable.step(u) == doctest::Approx(want));
         }
-        CHECK(tunable.set_gains(design::input_shaper({.frequency = 6.0f, .damping_ratio = 0.05f}, 1e-3f, design::ZVD{})));
-        CHECK_FALSE(tunable.set_gains(design::input_shaper({.frequency = 4.0f, .damping_ratio = 0.05f}, 1e-3f, design::ZVD{}))); // a longer delay than the design's
+        CHECK(tunable.set_gains(design::input_shaper({.omega_n = float(kTwoPi * 6.0), .damping_ratio = 0.05f}, 1e-3f, design::ZVD{})));
+        CHECK_FALSE(tunable.set_gains(design::input_shaper({.omega_n = float(kTwoPi * 4.0), .damping_ratio = 0.05f}, 1e-3f, design::ZVD{}))); // a longer delay than the design's
     }
 
     TEST_CASE_TEMPLATE("an EI leaves its tolerance of a damped mode's vibration (#482)", T, double, float) {
@@ -228,7 +229,7 @@ TEST_SUITE("input_shaper") {
                 const double V = double(T(std::min(tolerance, most))); // past the largest, the largest
                 CAPTURE(zeta);
                 CAPTURE(V);
-                const auto r = design::input_shaper({.frequency = T(fn), .damping_ratio = T(zeta)}, T(1e-3), design::EI{.tolerance = T(V)});
+                const auto r = design::input_shaper({.omega_n = T(kTwoPi * fn), .damping_ratio = T(zeta)}, T(1e-3), design::EI{.tolerance = T(V)});
                 REQUIRE(r.status == design::DesignStatus::ok);
 
                 const double left = left_at(r.amplitudes, r.times, fn, zeta, 1.0);
@@ -251,7 +252,7 @@ TEST_SUITE("input_shaper") {
     TEST_CASE_TEMPLATE("an undamped mode's EI is the closed form", T, double, float) {
         for (T V : {T(0.001), T(0.01), T(0.05), T(0.15), T(0.3), T(0.5)}) {
             CAPTURE(V);
-            const auto r = design::input_shaper({.frequency = T(2)}, T(1e-3), design::EI{.tolerance = V});
+            const auto r = design::input_shaper({.omega_n = T(kTwoPi * 2.0)}, T(1e-3), design::EI{.tolerance = V});
             REQUIRE(r.success);
             CHECK(test::within_ulps(r.amplitudes[0], (T(1) + V) / T(4), T(4), T(1)));
             CHECK(test::within_ulps(r.amplitudes[1], (T(1) - V) / T(2), T(4), T(1)));
@@ -269,7 +270,7 @@ TEST_SUITE("input_shaper") {
                 const double zeta = 0.01 * i;
                 CAPTURE(zeta);
                 CAPTURE(V);
-                const auto r = design::input_shaper({.frequency = fn, .damping_ratio = zeta}, 1e-3, design::EI{.tolerance = V});
+                const auto r = design::input_shaper({.omega_n = kTwoPi * fn, .damping_ratio = zeta}, 1e-3, design::EI{.tolerance = V});
                 REQUIRE(r.success);
                 const double                 half = 0.5 / (fn * std::sqrt(1.0 - (zeta * zeta)));
                 const damp::array<double, 4> amplitudes{(1.0 + V) / 4.0, (1.0 - V) / 2.0, (1.0 + V) / 4.0, 0.0};
@@ -282,13 +283,13 @@ TEST_SUITE("input_shaper") {
             }
         }
         // the published width at V = 0.05, 0.399 for an undamped mode
-        CHECK(band(design::input_shaper({.frequency = fn}, 1e-3, design::EI{.tolerance = 0.05}).amplitudes, damp::array<double, 4>{0.0, 0.25, 0.5, 0.0}, fn, 0.0, 0.05) == doctest::Approx(0.399).epsilon(0.005));
+        CHECK(band(design::input_shaper({.omega_n = kTwoPi * fn}, 1e-3, design::EI{.tolerance = 0.05}).amplitudes, damp::array<double, 4>{0.0, 0.25, 0.5, 0.0}, fn, 0.0, 0.05) == doctest::Approx(0.399).epsilon(0.005));
     }
 
     TEST_CASE("a constexpr EI of a damped mode deploys as its Law") {
-        static constexpr auto kShaper = design::input_shaper({.frequency = 2.0, .damping_ratio = 0.3}, 1e-3, design::EI{.tolerance = 0.05});
+        static constexpr auto kShaper = design::input_shaper({.omega_n = kTwoPi * 2.0, .damping_ratio = 0.3}, 1e-3, design::EI{.tolerance = 0.05});
         static_assert(kShaper.success);
-        static constexpr auto kHeavy = design::input_shaper({.frequency = 2.0, .damping_ratio = 0.9}, 1e-3, design::EI{.tolerance = 0.0007}); // the most steps to it
+        static constexpr auto kHeavy = design::input_shaper({.omega_n = kTwoPi * 2.0, .damping_ratio = 0.9}, 1e-3, design::EI{.tolerance = 0.0007}); // the most steps to it
         static_assert(kHeavy.success);
         static constinit Law<kShaper, float> shaper;
         float                                out = 0.0f;
@@ -302,28 +303,28 @@ TEST_SUITE("input_shaper") {
         for (double zeta : {0.0, 0.1, 0.3, 0.5, 0.7, 0.9}) {
             CAPTURE(zeta);
             const double most = largest_tolerance(zeta);
-            CHECK(design::input_shaper({.frequency = 5.0, .damping_ratio = zeta}, 1e-3, design::EI{.tolerance = 0.999 * most}).status == design::DesignStatus::ok);
-            CHECK(design::input_shaper({.frequency = 5.0, .damping_ratio = zeta}, 1e-3, design::EI{.tolerance = 1.001 * most}).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::input_shaper({.omega_n = kTwoPi * 5.0, .damping_ratio = zeta}, 1e-3, design::EI{.tolerance = 0.999 * most}).status == design::DesignStatus::ok);
+            CHECK(design::input_shaper({.omega_n = kTwoPi * 5.0, .damping_ratio = zeta}, 1e-3, design::EI{.tolerance = 1.001 * most}).status == design::DesignStatus::invalid_parameter);
         }
-        CHECK_FALSE(design::input_shaper({.frequency = 5.0, .damping_ratio = 0.99999999}, 1e-3, design::EI{.tolerance = 1e-300}).success); // an overshoot that underflows
+        CHECK_FALSE(design::input_shaper({.omega_n = kTwoPi * 5.0, .damping_ratio = 0.99999999}, 1e-3, design::EI{.tolerance = 1e-300}).success); // an overshoot that underflows
     }
 
     TEST_CASE("an EI without its tolerance is refused") {
-        CHECK(design::input_shaper({.frequency = 5.0}, 1e-3, design::EI{.tolerance = 0.05}).status == design::DesignStatus::ok);
-        CHECK(design::input_shaper({.frequency = 5.0}, 1e-3, design::EI{}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::input_shaper({.omega_n = kTwoPi * 5.0}, 1e-3, design::EI{.tolerance = 0.05}).status == design::DesignStatus::ok);
+        CHECK(design::input_shaper({.omega_n = kTwoPi * 5.0}, 1e-3, design::EI{}).status == design::DesignStatus::invalid_parameter);
     }
 
     TEST_CASE("undersized buffer -> invalid -> pass-through") {
-        const auto              art = design::input_shaper({.frequency = 0.5, .damping_ratio = 0.0}, 1e-3, design::ZVDD{}); // long delays
-        InputShaper<10, double> tiny(art);                                                                                  // 10 samples << needed
+        const auto              art = design::input_shaper({.omega_n = kTwoPi * 0.5, .damping_ratio = 0.0}, 1e-3, design::ZVDD{}); // long delays
+        InputShaper<10, double> tiny(art);                                                                                         // 10 samples << needed
         CHECK_FALSE(tiny.valid());
         CHECK(tiny.step(7.0) == doctest::Approx(7.0));
     }
 
     TEST_CASE("multi-axis: an array of shapers, each axis with its own mode") {
         damp::array<InputShaper<800, double>, 2> shapers{
-            InputShaper<800, double>(design::input_shaper({.frequency = 2.0, .damping_ratio = 0.05}, 1e-3, design::ZVD{})),
-            InputShaper<800, double>(design::input_shaper({.frequency = 4.0, .damping_ratio = 0.05}, 1e-3, design::ZV{})),
+            InputShaper<800, double>(design::input_shaper({.omega_n = kTwoPi * 2.0, .damping_ratio = 0.05}, 1e-3, design::ZVD{})),
+            InputShaper<800, double>(design::input_shaper({.omega_n = kTwoPi * 4.0, .damping_ratio = 0.05}, 1e-3, design::ZV{})),
         };
         REQUIRE(shapers[0].valid());
         REQUIRE(shapers[1].valid());
@@ -340,7 +341,7 @@ TEST_SUITE("input_shaper") {
     }
 
     TEST_CASE("float deployment via as<float>()") {
-        const auto              art = design::input_shaper({.frequency = 2.0, .damping_ratio = 0.05}, 1e-3, design::ZVD{});
+        const auto              art = design::input_shaper({.omega_n = kTwoPi * 2.0, .damping_ratio = 0.05}, 1e-3, design::ZVD{});
         InputShaper<800, float> shaper(art.as<float>());
         CHECK(shaper.valid());
         const float u = shaper.step(1.0f);
@@ -350,7 +351,7 @@ TEST_SUITE("input_shaper") {
 
     TEST_CASE("input shaper is constexpr-evaluable") {
         constexpr bool ok = []() consteval {
-            auto                     art = design::input_shaper({.frequency = 2.0, .damping_ratio = 0.05}, 1e-3, design::ZVD{});
+            auto                     art = design::input_shaper({.omega_n = kTwoPi * 2.0, .damping_ratio = 0.05}, 1e-3, design::ZVD{});
             InputShaper<800, double> shaper(art);
             double                   last = 0.0;
             for (int k = 0; k < 1000; ++k) {
@@ -366,25 +367,25 @@ TEST_SUITE("input_shaper") {
         const double nan = damp::test::runtime_nan<double>();
         const double inf = damp::test::runtime_inf<double>();
         for (const double bad : {nan, inf, -inf}) {
-            CHECK(design::input_shaper({.frequency = bad, .damping_ratio = 0.1}, 1e-3, design::ZV{}).status == design::DesignStatus::invalid_parameter);
-            CHECK(design::input_shaper({.frequency = 2.0, .damping_ratio = bad}, 1e-3, design::ZV{}).status == design::DesignStatus::invalid_parameter);
-            CHECK(design::input_shaper({.frequency = 2.0, .damping_ratio = 0.1}, bad, design::ZV{}).status == design::DesignStatus::invalid_sample_time);
-            CHECK(design::input_shaper({.frequency = 2.0, .damping_ratio = 0.1}, 1e-3, design::EI{.tolerance = bad}).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::input_shaper({.omega_n = bad, .damping_ratio = 0.1}, 1e-3, design::ZV{}).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::input_shaper({.omega_n = kTwoPi * 2.0, .damping_ratio = bad}, 1e-3, design::ZV{}).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::input_shaper({.omega_n = kTwoPi * 2.0, .damping_ratio = 0.1}, bad, design::ZV{}).status == design::DesignStatus::invalid_sample_time);
+            CHECK(design::input_shaper({.omega_n = kTwoPi * 2.0, .damping_ratio = 0.1}, 1e-3, design::EI{.tolerance = bad}).status == design::DesignStatus::invalid_parameter);
         }
-        CHECK(design::input_shaper({.frequency = 499.0, .damping_ratio = 0.0}, 1e-3, design::ZV{}).success);        // half a period is one sample
-        CHECK_FALSE(design::input_shaper({.frequency = 1001.0, .damping_ratio = 0.0}, 1e-3, design::ZV{}).success); // and here under half of one: no delay left
-        CHECK_FALSE(design::input_shaper({.frequency = 1e-12, .damping_ratio = 0.0}, 1e-3, design::ZV{}).success);  // a delay past any buffer
+        CHECK(design::input_shaper({.omega_n = kTwoPi * 499.0, .damping_ratio = 0.0}, 1e-3, design::ZV{}).success);        // half a period is one sample
+        CHECK_FALSE(design::input_shaper({.omega_n = kTwoPi * 1001.0, .damping_ratio = 0.0}, 1e-3, design::ZV{}).success); // and here under half of one: no delay left
+        CHECK_FALSE(design::input_shaper({.omega_n = kTwoPi * 1e-12, .damping_ratio = 0.0}, 1e-3, design::ZV{}).success);  // a delay past any buffer
     }
 
     TEST_CASE("a redesign keeps the delay line; one that does not fit changes nothing") {
-        constexpr auto kShaper = design::input_shaper({.frequency = 5.0, .damping_ratio = 0.05}, 1e-3, design::ZVD{});
+        constexpr auto kShaper = design::input_shaper({.omega_n = kTwoPi * 5.0, .damping_ratio = 0.05}, 1e-3, design::ZVD{});
         static_assert(kShaper.success);
         InputShaper<kShaper.max_delay()> shaper{kShaper.as<float>()}; // the design sizes the buffer
         REQUIRE(shaper.reset(2.0f));
-        CHECK(shaper.set_gains(design::input_shaper({.frequency = 6.0f, .damping_ratio = 0.05f}, 1e-3f, design::ZVD{})));
+        CHECK(shaper.set_gains(design::input_shaper({.omega_n = float(kTwoPi * 6.0), .damping_ratio = 0.05f}, 1e-3f, design::ZVD{})));
         CHECK(shaper.step(2.0f) == doctest::Approx(2.0f));
-        CHECK_FALSE(shaper.set_gains(design::input_shaper({.frequency = 4.0f, .damping_ratio = 0.05f}, 1e-3f, design::ZVD{}))); // longer than the buffer
-        CHECK_FALSE(shaper.set_gains(design::input_shaper({.frequency = 0.0f, .damping_ratio = 0.05f}, 1e-3f, design::ZVD{})));
+        CHECK_FALSE(shaper.set_gains(design::input_shaper({.omega_n = float(kTwoPi * 4.0), .damping_ratio = 0.05f}, 1e-3f, design::ZVD{}))); // longer than the buffer
+        CHECK_FALSE(shaper.set_gains(design::input_shaper({.omega_n = 0.0f, .damping_ratio = 0.05f}, 1e-3f, design::ZVD{})));
         CHECK(shaper.valid());
         CHECK(shaper.step(2.0f) == doctest::Approx(2.0f));
     }

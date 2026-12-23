@@ -38,7 +38,7 @@ namespace damp::motor {
  * phase margin, and at 0.75 44°. Give it to a design that counts it,
  * design::pid(plant, Ts, LoopShape{.crossover, .phase_margin}, InputDelay{Ts}), for a faster loop. The
  * cancelled pole stays in the response to a voltage disturbance, which decays at R/L; a law that
- * places it with the pair is design::pid(plant, Ts, PolePlacement{.omega, .zeta}).
+ * places it with the pair is design::pid(plant, Ts, PolePlacement{.omega_n, .damping_ratio}).
  *
  * @p opts are design::pid's options: a SetpointWeights{.b = 0} (I-P) keeps the gains and moves the
  * zero, so the reference sees the plant's pole too, ω_c·(R/L)/((s + R/L)(s + ω_c)); ActuatorLimits,

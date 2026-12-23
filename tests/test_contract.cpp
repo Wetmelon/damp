@@ -245,7 +245,7 @@ inline constexpr auto kStsmc = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.
 inline constexpr auto kAdrc = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 1e-3);
 inline constexpr auto kAdrc1 = design::adrc<1>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 1e-3, design::ActuatorLimits{.lower = {-1.0}, .upper = {1.0}});
 inline constexpr auto kAdrcSlewed = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 1e-3, design::ActuatorRateLimits{.lower = {-20.0}, .upper = {20.0}});
-inline constexpr auto kEsc = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = 2.0 * kPi * 8.0}, 1e-3);
+inline constexpr auto kEsc = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lowpass_omega = 2.0 * kPi * 8.0}, 1e-3);
 inline constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, design::InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
 inline constexpr auto kChain = test::chain(kPiLoop, kPidRaw, 0.5);                                                                                                                                                                  // a composite (#430) of two PIDs
 inline constexpr auto kChainNested = test::chain(kLeadLag, test::chain(detail::NoPart{}, kPiSlewed, 2.0), 0.5);                                                                                                                     // and of one within another, its outer part left out
@@ -740,7 +740,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(inert.last_status() == UpdateStatus::refused);
 
         // StateVariableFilter: a sample with a NaN in any channel is refused whole, every channel held.
-        StateVariableFilter<2, T> svf{design::state_variable_filter({.corner = 20.0}, 1e-3)};
+        StateVariableFilter<2, T> svf{design::state_variable_filter({.cutoff = 20.0}, 1e-3)};
         for (int k = 0; k < 10; ++k) {
             svf.step(ColVec<2, T>{static_cast<T>(k), static_cast<T>(2 * k)});
         }

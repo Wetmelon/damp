@@ -10,7 +10,7 @@
 // back unbounded, and a Law's set_limits refuses to add it, false and nothing changed. Law's
 // limits are constants of the type, as its gains are: it has no set_limits. ::Dense holds every
 // limit. The design of a Law and a Law is checked where they are declared, so valid() is
-// true with no flag. So is a term at an exact 0: an ESC's low-pass at lp_omega = 0, a Smith
+// true with no flag. So is a term at an exact 0: an ESC's low-pass at lowpass_omega = 0, a Smith
 // predictor's stale gain for a delay of whole samples. checks/pay_for_use.cpp holds the code side.
 
 #include <cmath>
@@ -65,7 +65,7 @@ inline constexpr auto kLeadLagBare = design::lead_lag({.phase_boost = 35.0, .cro
 inline constexpr auto kSmcBare = design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01);
 inline constexpr auto kStsmcBare = design::stsmc({.disturbance_bound = 2.0, .b0 = 1.0, .lambda = 5.0}, 1e-3);
 inline constexpr auto kAdrcBare = design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 2.0}, 1e-3);
-inline constexpr auto kEscBare = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = 2.0 * kPi * 8.0}, 1e-3);
+inline constexpr auto kEscBare = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lowpass_omega = 2.0 * kPi * 8.0}, 1e-3);
 
 constexpr StateSpace<2, 1, 1>   kCart{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
 constexpr design::LQRCost<2, 1> kWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
@@ -385,7 +385,7 @@ TEST_SUITE("Pay for what you use") {
     }
 
     TEST_CASE_TEMPLATE("an ESC's OptimumLimits and its low-pass are structure", T, float, double) {
-        //! kEscBand gives û a band and no low-pass (lp_omega = 0); kEscBare a low-pass and no band.
+        //! kEscBand gives û a band and no low-pass (lowpass_omega = 0); kEscBare a low-pass and no band.
         static_assert(sizeof(Law<kEscBand, T>) < sizeof(Law<kEscBare, T>)); // no low-pass state
         static_assert(sizeof(typename Law<kEscBare, T>::Dense) == sizeof(typename Law<kEscBand, T>::Dense));
         typename Law<kEscBand, T>::Tunable law;
@@ -393,9 +393,9 @@ TEST_SUITE("Pay for what you use") {
         typename Law<kEscBand, T>::Dense   dense{kEscBand};
         CHECK(law.limits().optimum.lower(0) == static_cast<T>(0.2));
         CHECK(constant.limits().optimum.upper(0) == static_cast<T>(0.8));
-        CHECK(law.gains().lp_omega == T{0});
+        CHECK(law.gains().lowpass_omega == T{0});
         auto g = law.gains();
-        g.lp_omega = T{10};
+        g.lowpass_omega = T{10};
         CHECK_FALSE(law.set_gains(g)); // a low-pass its design left out
         CHECK(dense.set_gains(g));
         typename Law<kEscBare, T>::Tunable bare;

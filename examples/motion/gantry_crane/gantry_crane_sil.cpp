@@ -41,8 +41,8 @@ constexpr double kClose = 0.05;     // [m], the load is there when it stays this
 constexpr auto kCurve = design::trajectory(
     design::StartBoundary{0.0}, design::EndBoundary{kDistance}, design::VelocityLimit{kSpeedMax}, design::AccelerationLimit{kAccelMax}, design::JerkLimit{2.0}
 );
-constexpr double kSwing = damp::sqrt(kGravity / kCables[1]) / (2.0 * numbers::pi_v<double>); // [Hz]
-constexpr auto   kShaper = design::input_shaper({.frequency = kSwing, .damping_ratio = kDamping}, kTs, design::EI{.tolerance = 0.05});
+constexpr double kSwing = damp::sqrt(kGravity / kCables[1]); // [rad/s]
+constexpr auto   kShaper = design::input_shaper({.omega_n = kSwing, .damping_ratio = kDamping}, kTs, design::EI{.tolerance = 0.05});
 
 /** The hoist's length and its derivatives. It does the same in every run. */
 trajectory::Jet<2, double> cable_at(double t) { return trajectory::eval_jet<2>(kMove.hoist, t); }

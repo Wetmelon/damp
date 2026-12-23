@@ -606,9 +606,9 @@ enum class FrfFeatureKind : uint8_t {
 template<typename T = float>
 struct ResonantMode {
     FrfFeatureKind kind{FrfFeatureKind::Peak}; ///< Peak or valley
-    T              omega_n{T{0}};              ///< Frequency of the extremum [rad/s], one of the table's
+    T              omega_n{T{0}};              ///< Natural frequency of the extremum [rad/s], one of the table's
     T              frequency{T{0}};            ///< The same frequency [Hz]
-    T              zeta{T{0}};                 ///< Damping ratio ζ from the bandwidth, from 0 to 1; 0 when it is not estimated
+    T              damping_ratio{T{0}};        ///< Damping ratio ζ from the bandwidth, from 0 to 1; 0 when it is not estimated
     T              gain{T{0}};                 ///< |G| there: the peak's height or the valley's depth
     bool           valid{false};               ///< True for an extremum found
 
@@ -631,11 +631,11 @@ namespace design {
  */
 template<typename T = float>
 struct ModeExtractorSpec {
-    T    min_peak_gain{T{0}};      ///< Smallest |G| of a peak that is kept (default 0)
-    T    max_valley_gain{T{0}};    ///< Largest |G| of a valley that is kept; 0 (default) is no limit
-    T    min_prominence{T{0}};     ///< Least difference in |G| between an extremum and each of its two neighbors (default 0)
-    T    min_coherence{T{0}};      ///< Least coherence γ² of an extremum and of its two neighbors, up to 1; 0 (default) does not check it
-    bool require_valid_zeta{true}; ///< Whether an extremum whose bandwidth the table does not show is dropped (default true); false keeps it, with ζ = 0
+    T    min_peak_gain{T{0}};         ///< Smallest |G| of a peak that is kept (default 0)
+    T    max_valley_gain{T{0}};       ///< Largest |G| of a valley that is kept; 0 (default) is no limit
+    T    min_prominence{T{0}};        ///< Least difference in |G| between an extremum and each of its two neighbors (default 0)
+    T    min_coherence{T{0}};         ///< Least coherence γ² of an extremum and of its two neighbors, up to 1; 0 (default) does not check it
+    bool require_damping_ratio{true}; ///< Whether an extremum whose bandwidth the table does not show is dropped (default true); false keeps it, with ζ = 0
 };
 
 /**
@@ -845,16 +845,16 @@ template<size_t NFreq, typename T>
     }
 
     if (f_lo && f_hi && *f_hi > *f_lo) {
-        mode.zeta = (*f_hi - *f_lo) / (T{2} * p.frequency);
-        if (mode.zeta < T{0}) {
-            mode.zeta = T{0};
+        mode.damping_ratio = (*f_hi - *f_lo) / (T{2} * p.frequency);
+        if (mode.damping_ratio < T{0}) {
+            mode.damping_ratio = T{0};
         }
-        if (mode.zeta > T{1}) {
-            mode.zeta = T{1};
+        if (mode.damping_ratio > T{1}) {
+            mode.damping_ratio = T{1};
         }
         mode.valid = true;
-    } else if (!spec.require_valid_zeta) {
-        mode.zeta = T{0};
+    } else if (!spec.require_damping_ratio) {
+        mode.damping_ratio = T{0};
         mode.valid = true;
     }
     return mode;
@@ -914,7 +914,7 @@ constexpr ModeExtractorResult<MaxModes, T> extract_extrema(
  * the gain of each. Use them to place a `design::notch`, for example. The table is the one a
  * `FrequencyResponseEstimator` measured, its frequencies in ascending order. Each resonance is a
  * `ResonantMode`: its frequency `.frequency` (and `.omega_n` in rad/s), its damping ratio
- * `.zeta`, its peak `.gain` (|G| there), and `.valid`.
+ * `.damping_ratio`, its peak `.gain` (|G| there), and `.valid`.
  *
  * @code
  * // frf: a FrequencyResponseEstimator whose table is measured, at kTs
@@ -923,7 +923,7 @@ constexpr ModeExtractorResult<MaxModes, T> extract_extrema(
  *     // A notch on the strongest resonance, as wide as its half-power band 2ζf: Q = 1/(2ζ)
  *     const ResonantMode<float>& mode = modes.modes[0];
  *     const auto notch = design::notch(
- *         design::ResonanceSpec<float>{.center = mode.frequency, .Q = 1.0f / (2.0f * mode.zeta)},
+ *         design::ResonanceSpec<float>{.center = mode.frequency, .Q = 1.0f / (2.0f * mode.damping_ratio)},
  *         static_cast<float>(kTs));
  * }
  * @endcode
@@ -965,7 +965,7 @@ constexpr ModeExtractorResult<MaxModes, T> extract_modes(
  * @code
  * // frf is a FrequencyResponseEstimator<41> whose table is measured
  * const auto valleys = design::extract_valleys<2>(frf.table(), {.max_valley_gain = 0.2f}); // at most 2 of 41 points
- * // if (valleys.success): valleys.modes[0].frequency, .zeta and .gain are the deepest one's
+ * // if (valleys.success): valleys.modes[0].frequency, .damping_ratio and .gain are the deepest one's
  * @endcode
  *
  * An anti-resonance is a point whose |G| is below its left neighbor's and not above its right one's. Its

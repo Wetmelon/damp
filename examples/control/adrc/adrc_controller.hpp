@@ -45,7 +45,7 @@ inline constexpr auto position_adrc = design::adrc<2>({.bandwidth = wc, .observe
 inline constexpr auto position_pid = design::pid(
     TransferFunction{.num = {1.0}, .den = {J_nom, 0.0, 0.0}},
     Ts,
-    design::PolePlacement{.omega = wc, .zeta = 1.0, .omega_i = wc / 8.0},
+    design::PolePlacement{.omega_n = wc, .damping_ratio = 1.0, .omega_i = wc / 8.0},
     design::ActuatorLimits{.lower = {-u_max}, .upper = {u_max}},
     design::AntiWindup{.limits = {.lower = -u_max, .upper = u_max}}
 );

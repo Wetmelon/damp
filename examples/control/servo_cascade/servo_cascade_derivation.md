@@ -20,7 +20,7 @@ $`R = 0.5\,\Omega`$, $`L = 0.5\,\mathrm{mH}`$ (an electrical pole at 1000 rad/s)
 ## Inner loop: current PI at 10 kHz
 
 ```cpp
-design::pid(winding, kTsCurrent, design::PolePlacement{.omega = 3000.0}, design::ActuatorLimits{.lower = {-v_max}, .upper = {v_max}})
+design::pid(winding, kTsCurrent, design::PolePlacement{.omega_n = 3000.0}, design::ActuatorLimits{.lower = {-v_max}, .upper = {v_max}})
 ```
 
 The PI is designed on the winding alone, $`L\,\dot i = -R\,i + v`$, its poles placed at 3000 rad/s. The back-EMF it leaves out is a slow disturbance to it. It is not left out of the cascade: `close_loop` closes the PI on the whole motor.

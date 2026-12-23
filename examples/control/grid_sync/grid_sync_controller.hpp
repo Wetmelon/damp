@@ -41,7 +41,7 @@ inline constexpr double kCommandDelay = 1.5 * kTs; // [s] from the sample to the
 // The PLL: ωn = 2π·10 rad/s and ζ = 0.707 settle in about 4.6/(ζ·ωn) = 0.1 s, slow enough to pass over
 // the grid's harmonics. The frequency is held in 45 to 55 Hz.
 inline constexpr double kPllWn = 2.0 * numbers::pi_v<double> * 10.0; // [rad/s]
-inline constexpr auto   kPll = design::pll({.frequency = kGridHz, .omega_n = kPllWn, .damping = 0.707}, kTs, design::FrequencyLimits{.lower = 45.0, .upper = 55.0});
+inline constexpr auto   kPll = design::pll({.frequency = kGridHz, .omega_n = kPllWn, .damping_ratio = 0.707}, kTs, design::FrequencyLimits{.lower = 45.0, .upper = 55.0});
 
 // Each axis's current PI, on the filter 1/(L s + R) held over kTs: its poles at −ωc and at the filter's own,
 // −R/L, which the PI's zero cancels, so the loop is ωc/(s + ωc). At ωc = 2π·300 rad/s the 1.5-period delay costs 16° of phase at ωc. The PI's own share of

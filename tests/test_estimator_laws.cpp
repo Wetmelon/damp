@@ -71,7 +71,7 @@ template<const auto& Res, typename Tick>
 }
 
 /// A loop at 10 kHz on a 50 Hz grid.
-inline constexpr design::PLLSpec kLoop{.frequency = 50.0, .omega_n = 2.0 * kPi * 20.0, .damping = 0.7};
+inline constexpr design::PLLSpec kLoop{.frequency = 50.0, .omega_n = 2.0 * kPi * 20.0, .damping_ratio = 0.7};
 inline constexpr auto            kThree = design::pll(kLoop, 1e-4);
 inline constexpr auto            kSingle = design::pll(kLoop, 1e-4, design::SinglePhase{});
 inline constexpr auto            kSequence = design::pll(kLoop, 1e-4, design::PositiveSequence{}, design::FrequencyLimits{.lower = 45.0, .upper = 55.0});
@@ -146,7 +146,7 @@ TEST_SUITE("Estimator Laws") {
 
     TEST_CASE("a PLL's ::Tunable retunes its phase loop and its frequency limits") {
         static constinit Law<kSequence, float>::Tunable pll;
-        REQUIRE(pll.set_gains({.frequency = 50.0f, .omega_n = 100.0f, .damping = 1.0f}));
+        REQUIRE(pll.set_gains({.frequency = 50.0f, .omega_n = 100.0f, .damping_ratio = 1.0f}));
         CHECK(pll.loop_filter().gains().Kp == doctest::Approx(200.0 / (2.0 * kPi)).epsilon(0.02)); // 2ζω_n/2π as Ts → 0
         CHECK_FALSE(pll.set_gains({.frequency = 50.0f, .omega_n = -1.0f}));
         CHECK(pll.gains().omega_n == 100.0f);

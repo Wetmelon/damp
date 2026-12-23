@@ -56,9 +56,9 @@ TEST_SUITE("Every design works on the plant held over Ts") {
             CAPTURE(w);
             CHECK(loop_poles_miss(kLag, design::pid(kLag, kTs, design::Poles{-w, -1.5 * w}), {-w, -1.5 * w}) < 1e-9);
             const std::complex<double> pair = w * std::complex<double>{-0.8, 0.6};
-            CHECK(loop_poles_miss(kLag, design::pid(kLag, kTs, design::PolePlacement{.omega = w, .zeta = 0.8}), {pair, std::conj(pair)}) < 1e-9);
-            CHECK(loop_poles_miss(kAxis, design::pid(kAxis, kTs, design::PolePlacement{.omega = w, .zeta = 0.8}), {pair, std::conj(pair)}) < 1e-8);
-            CHECK(loop_poles_miss(kAxis, design::pid(kAxis, kTs, design::PolePlacement{.omega = w, .zeta = 0.8, .omega_i = w / 8.0}), {pair, std::conj(pair), -w / 8.0}) < 1e-8);
+            CHECK(loop_poles_miss(kLag, design::pid(kLag, kTs, design::PolePlacement{.omega_n = w, .damping_ratio = 0.8}), {pair, std::conj(pair)}) < 1e-9);
+            CHECK(loop_poles_miss(kAxis, design::pid(kAxis, kTs, design::PolePlacement{.omega_n = w, .damping_ratio = 0.8}), {pair, std::conj(pair)}) < 1e-8);
+            CHECK(loop_poles_miss(kAxis, design::pid(kAxis, kTs, design::PolePlacement{.omega_n = w, .damping_ratio = 0.8, .omega_i = w / 8.0}), {pair, std::conj(pair), -w / 8.0}) < 1e-8);
 
             const auto held = *discretize(kAxis, kTs);
             const auto fed = design::state_feedback(kAxis, kTs, design::Poles{damp::complex{pair.real(), pair.imag()}, damp::complex{pair.real(), -pair.imag()}});
@@ -79,7 +79,7 @@ TEST_SUITE("Every design works on the plant held over Ts") {
             CHECK(poles_miss(tracker_tick(tracker), {-w, -w}, kTs) < 1e-5);
 
             // The PLL's phase error: z² − (2 − P − Q) z + (1 − P), P = 2π Kp Ts and Q = 2π Ki Ts²
-            const auto pll = design::pll({.frequency = 60.0, .omega_n = w, .damping = 0.8}, kTs);
+            const auto pll = design::pll({.frequency = 60.0, .omega_n = w, .damping_ratio = 0.8}, kTs);
             REQUIRE(pll.success);
             const double P = 2.0 * 3.14159265358979 * pll.loop_filter.gains.Kp * kTs;
             const double Q = 2.0 * 3.14159265358979 * pll.loop_filter.gains.Ki * kTs * kTs;
@@ -93,7 +93,7 @@ TEST_SUITE("Every design works on the plant held over Ts") {
             const auto fed = design::state_feedback(kLag, kTs, design::Poles{-w, -w}, design::IntegralAction{.Q = 1.0});
             REQUIRE(fed.success);
             const double Ki = std::abs(fed.K(0, 1));
-            for (const auto& pi : {design::pid(kLag, kTs, design::Poles{-w, -w}), design::pid(kLag, kTs, design::PolePlacement{.omega = w})}) {
+            for (const auto& pi : {design::pid(kLag, kTs, design::Poles{-w, -w}), design::pid(kLag, kTs, design::PolePlacement{.omega_n = w})}) {
                 REQUIRE(pi.success);
                 CHECK(pi.gains.Ki == doctest::Approx(Ki).epsilon(1e-6));
                 CHECK(pi.gains.Kp == doctest::Approx(fed.K(0, 0) - (Ki * kTs)).epsilon(1e-6)); // a PI's integral has this tick's error

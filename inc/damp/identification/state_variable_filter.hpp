@@ -27,13 +27,13 @@
  *
  * @code
  * // F = k δ + c δ̇: filter δ and F, regress F_f on [δ_f, δ̇_f].
- * constexpr auto svf = design::state_variable_filter({.corner = 20.0}, kTs);
+ * constexpr auto svf = design::state_variable_filter({.cutoff = 20.0}, kTs);
  * StateVariableFilter<2, float> f{svf};
  * f.step({delta_um, force});                       // δ in µm: see the note on scaling
  * rls.update(ColVec{f[0].x, f[0].dx}, f[1].x);
  * @endcode
  *
- * Choose the corner above the dynamics being identified and below where the sensor noise lives.
+ * Choose the cutoff above the dynamics being identified and below where the sensor noise lives.
  *
  * A plant's command is held over the period, and a measured signal is not. A regression with both
  * passes them apart, `f.step({y}, {u})`, and the filter samples each as it is: the command by
@@ -73,16 +73,16 @@ namespace design {
 
 /**
  * @struct StateVariableFilterSpec
- * @brief Sets a state-variable filter by the frequency of its triple pole.
+ * @brief Sets a state-variable filter by its cutoff, the frequency of its triple pole.
  *
  * Pass it to `design::state_variable_filter`, as in
- * `design::state_variable_filter({.corner = 20.0}, kTs)`.
+ * `design::state_variable_filter({.cutoff = 20.0}, kTs)`.
  *
  * @tparam T Scalar type
  */
 template<typename T = double>
 struct StateVariableFilterSpec {
-    T corner{}; ///< Frequency of the triple pole [Hz], finite and > 0. The signal is 9 dB down there, and 3 dB down at about half of it
+    T cutoff{}; ///< Frequency of the triple pole [Hz], finite and > 0. The signal is 9 dB down there, and 3 dB down at about half of it
 
     /** @brief The same spec in another scalar. */
     template<typename U>
@@ -91,7 +91,7 @@ struct StateVariableFilterSpec {
     }
 };
 
-/** @brief StateVariableFilterSpec{.corner = f}: the scalar is f's, double for an integer. */
+/** @brief StateVariableFilterSpec{.cutoff = f}: the scalar is f's, double for an integer. */
 template<typename T = double>
     requires damp::is_arithmetic_v<T>
 StateVariableFilterSpec(T) -> StateVariableFilterSpec<detail::literal_scalar_t<T>>;
@@ -103,7 +103,7 @@ StateVariableFilterSpec(T) -> StateVariableFilterSpec<detail::literal_scalar_t<T
  */
 template<typename T = double>
 struct [[nodiscard]] StateVariableFilterResult {
-    StateVariableFilterSpec<T> gains{};                                 ///< Frequency of the filter's triple pole
+    StateVariableFilterSpec<T> gains{};                                 ///< Its cutoff, the frequency of its triple pole
     Matrix<3, 3, T>            Ad{};                                    ///< State matrix over one sample, for the states: the filtered signal, its first, and its second derivative
     ColVec<3, T>               Bd{};                                    ///< Input vector over one sample, for a signal held over it at the value it starts from
     ColVec<3, T>               B_ramp{};                                ///< What a signal that moves in a line over the sample adds, per unit it moves
@@ -140,7 +140,7 @@ struct [[nodiscard]] StateVariableFilterResult {
  *
  * Pass every signal of the equation through the same filter, both sides of it. A linear filter on both
  * sides of @f$y = \phi^\top\theta@f$ leaves θ unchanged, so the regression runs on the filtered signals as
- * they are. Put the corner above the dynamics you identify and below the frequencies where the sensor's
+ * they are. Put the cutoff above the dynamics you identify and below the frequencies where the sensor's
  * noise is, and below about a tenth of the sample rate where the regression uses the second derivative.
  *
  * When one of the signals is the command a digital loop sends to the plant, pass it apart from the
@@ -151,7 +151,7 @@ struct [[nodiscard]] StateVariableFilterResult {
  * @code
  * // F = k·δ + c·δ̇: filter δ and F, then fit the filtered force on [δ, δ̇]
  * constexpr double kTs = 1e-3;
- * constexpr auto kSvf = design::state_variable_filter({.corner = 20.0}, kTs);
+ * constexpr auto kSvf = design::state_variable_filter({.cutoff = 20.0}, kTs);
  * static constinit StateVariableFilter<2, float> f{kSvf}; // a failed design does not compile
  * // each tick:
  * f.step({delta_um, force});
@@ -164,14 +164,14 @@ struct [[nodiscard]] StateVariableFilterResult {
  *
  * @par Errors
  * - `invalid_sample_time`: Ts is not finite and positive. This is checked first.
- * - `invalid_parameter`: `corner` is not finite and positive.
+ * - `invalid_parameter`: `cutoff` is not finite and positive.
  * - `non_finite_model`: the cube of the pole's frequency times `Ts`, in radians, is past the scalar's range.
  * - `not_converged`: the discrete model overflows the scalar.
  *
  * @par Algorithm
  * Each signal passes through
  * @f[
- *   F(s) = \frac{\omega^3}{(s + \omega)^3}, \qquad \omega = 2\pi f_{\text{corner}},
+ *   F(s) = \frac{\omega^3}{(s + \omega)^3}, \qquad \omega = 2\pi f_{\text{cutoff}},
  * @f]
  * in companion form, whose three states are the filtered signal and its first and second derivatives:
  * @f[
@@ -200,7 +200,7 @@ constexpr StateVariableFilterResult<T> state_variable_filter(const StateVariable
     if (!damp::finite_positive(Ts)) {
         return detail::refused<Result>(DesignStatus::invalid_sample_time);
     }
-    const T omega = T{2} * damp::numbers::pi_v<T> * spec.corner;
+    const T omega = T{2} * damp::numbers::pi_v<T> * spec.cutoff;
     if (!damp::finite_positive(omega)) {
         return detail::refused<Result>(DesignStatus::invalid_parameter);
     }
@@ -266,7 +266,7 @@ struct FilteredSignal {
  * @code
  * // F = k·δ + c·δ̇: filter δ and F, then fit the filtered force on [δ, δ̇]
  * constexpr double kTs = 1e-3;
- * constexpr auto kSvf = design::state_variable_filter({.corner = 20.0}, kTs);
+ * constexpr auto kSvf = design::state_variable_filter({.cutoff = 20.0}, kTs);
  * static constinit StateVariableFilter<2, float> f{kSvf};
  * // each tick:
  * f.step({delta_um, force}); // δ in µm, see Scaling

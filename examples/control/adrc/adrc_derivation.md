@@ -104,7 +104,7 @@ Tick in code: `law.step(r, y)` on `static constinit Law<position_adrc, float> la
 ### PID (honest datasheet tune)
 
 This is **not** a deliberately bad PID. It is
-`design::pid(TransferFunction{.num = {1.0}, .den = {J_nom, 0.0, 0.0}}, Ts, design::PolePlacement{.omega = wc, .zeta = 1.0, .omega_i = wc / 8.0}, …)`:
+`design::pid(TransferFunction{.num = {1.0}, .den = {J_nom, 0.0, 0.0}}, Ts, design::PolePlacement{.omega_n = wc, .damping_ratio = 1.0, .omega_i = wc / 8.0}, …)`:
 place a critically-damped PD pair at $`-\omega_c`$ on
 $`G(s)=1/(J s^2)`$, plus a slower integrator pole at $`-\omega_c/8`$
 so a constant load does not leave a standing error, and the derivative

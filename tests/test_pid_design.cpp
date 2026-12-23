@@ -502,9 +502,9 @@ TEST_SUITE("PID Design - LoopShape") {
         const auto           a = loop_shape(noisy, {.crossover = 1.0});
         REQUIRE(a.success);
         CHECK(a.gains.Kp == doctest::Approx(loop_shape(plain, {.crossover = 1.0}).gains.Kp).epsilon(1e-14));
-        const auto p = design::pid(noisy, kTs, design::PolePlacement{.omega = 3.0});
+        const auto p = design::pid(noisy, kTs, design::PolePlacement{.omega_n = 3.0});
         REQUIRE(p.success);
-        CHECK(p.gains.Kp == doctest::Approx(design::pid(plain, kTs, design::PolePlacement{.omega = 3.0}).gains.Kp).epsilon(1e-14));
+        CHECK(p.gains.Kp == doctest::Approx(design::pid(plain, kTs, design::PolePlacement{.omega_n = 3.0}).gains.Kp).epsilon(1e-14));
     }
 
     TEST_CASE("LoopShape on a transfer function fits its realization") {
@@ -815,7 +815,7 @@ TEST_SUITE("PID Design - Poles sampled at Ts") {
         const T                     Ts = static_cast<T>(0.01);
         const T                     one = T{1};
         const design::Poles         poles{static_cast<T>(-6.9), T{-12}};
-        const design::PolePlacement pair{.omega = T{8}};
+        const design::PolePlacement pair{.omega_n = T{8}};
         const design::LoopShape     shape{.crossover = T{2}};
         for (const T bad : {runtime_nan<T>(), damp::test::runtime_inf<T>()}) {
             const TransferFunction<1, 2, T> tf{.num = {bad}, .den = {one, one}};
@@ -915,8 +915,8 @@ TEST_SUITE("PID Design - No seeded tracking time") {
         static_assert(placed.success);
         static_assert(placed.gains.Kp < 0.0 && placed.gains.Ki > 0.0);
         CHECK(placed.gains.tracking_time == 0.0);
-        CHECK(design::pid(kPlant, kTs, design::PolePlacement{.omega = 3.0}).gains.tracking_time == 0.0);
-        CHECK(design::pid(TransferFunction<1, 3>{.num = {1.0}, .den = {0.05, 0.0, 0.0}}, kTs, design::PolePlacement{.omega = 8.0, .omega_i = 1.0}).gains.tracking_time == 0.0);
+        CHECK(design::pid(kPlant, kTs, design::PolePlacement{.omega_n = 3.0}).gains.tracking_time == 0.0);
+        CHECK(design::pid(TransferFunction<1, 3>{.num = {1.0}, .den = {0.05, 0.0, 0.0}}, kTs, design::PolePlacement{.omega_n = 8.0, .omega_i = 1.0}).gains.tracking_time == 0.0);
         for (const double wc : {1.5, 2.0, 8.0}) { // below ωc = tan 30° the plant lags too little: C would need Kp < 0
             for (const auto mode : {PIDMode::PI, PIDMode::PID}) {
                 const auto g = loop_shape(kLag1, {.crossover = wc, .mode = mode});
@@ -998,10 +998,10 @@ TEST_SUITE("PID Design - Double-integrator pole placement") {
         constexpr double J = 0.05;
         constexpr double w = 8.0;
         constexpr auto   plant = TransferFunction<1, 3>{.num = {1.0}, .den = {J, 0.0, 0.0}};
-        constexpr auto   r = design::pid(plant, kTs, design::PolePlacement{.omega = w}).gains;
+        constexpr auto   r = design::pid(plant, kTs, design::PolePlacement{.omega_n = w}).gains;
         static_assert(r.Ki == 0.0);
         // As Ts → 0 the gains are the continuous plant's: J Tf s³ + J s² + (Kp Tf + Kd) s + Kp = J Tf (s + ω)²(s + 10ω)
-        constexpr auto fast = design::pid(plant, 1e-6, design::PolePlacement{.omega = w}).gains;
+        constexpr auto fast = design::pid(plant, 1e-6, design::PolePlacement{.omega_n = w}).gains;
         CHECK(fast.Tf == doctest::Approx(1.0 / (12.0 * w)).epsilon(1e-3));
         CHECK(fast.Kp == doctest::Approx(J * fast.Tf * 10.0 * w * w * w).epsilon(1e-3));
         CHECK(r.Ki == doctest::Approx(0.0));
@@ -1016,18 +1016,18 @@ TEST_SUITE("PID Design - Double-integrator pole placement") {
         constexpr double z = 1.0;
         constexpr double wi = w / 8.0;
         constexpr auto   plant = TransferFunction<1, 3>{.num = {1.0}, .den = {J, 0.0, 0.0}};
-        constexpr auto   r = design::pid(plant, kTs, design::PolePlacement{.omega = w, .zeta = z, .omega_i = wi});
+        constexpr auto   r = design::pid(plant, kTs, design::PolePlacement{.omega_n = w, .damping_ratio = z, .omega_i = wi});
         static_assert(r.success);
         // The delivered loop, filter included: the requested poles and the filter pole at −10ω.
         check_placed(plant, r.gains, w, z, wi);
-        const auto under = design::pid(plant, kTs, design::PolePlacement{.omega = w, .zeta = 0.7, .omega_i = wi});
+        const auto under = design::pid(plant, kTs, design::PolePlacement{.omega_n = w, .damping_ratio = 0.7, .omega_i = wi});
         check_placed(plant, under.gains, w, 0.7, wi);
     }
 
     TEST_CASE("SetpointWeights given set both weights of a placement, which leave the poles") {
         constexpr auto plant = TransferFunction<1, 3>{.num = {1.0}, .den = {0.05, 0.0, 0.0}};
-        const auto     on_measurement = design::pid(plant, kTs, design::PolePlacement{.omega = 8.0, .omega_i = 1.0});
-        const auto     weighted = design::pid(plant, kTs, design::PolePlacement{.omega = 8.0, .omega_i = 1.0}, design::SetpointWeights{.b = 0.5});
+        const auto     on_measurement = design::pid(plant, kTs, design::PolePlacement{.omega_n = 8.0, .omega_i = 1.0});
+        const auto     weighted = design::pid(plant, kTs, design::PolePlacement{.omega_n = 8.0, .omega_i = 1.0}, design::SetpointWeights{.b = 0.5});
         REQUIRE(weighted.success);
         CHECK(on_measurement.gains.c == 0.0);
         CHECK(weighted.gains.b == 0.5);
@@ -1038,10 +1038,10 @@ TEST_SUITE("PID Design - Double-integrator pole placement") {
 
     TEST_CASE("bad J / bandwidth / zeta / omega_i are refused with zero gains") {
         const auto placed = [](const TransferFunction<1, 3>& plant, const design::PolePlacement<double>& rule) { return design::pid(plant, kTs, rule).gains.Kp; };
-        CHECK(placed(TransferFunction<1, 3>{.num = {1.0}, .den = {0.0, 0.0, 0.0}}, {.omega = 8.0}) == 0.0);
-        CHECK(placed(TransferFunction<1, 3>{.num = {1.0}, .den = {0.05, 0.0, 0.0}}, {.omega = -1.0}) == 0.0);
-        CHECK(placed(TransferFunction<1, 3>{.num = {1.0}, .den = {0.05, 0.0, 0.0}}, {.omega = 8.0, .zeta = 0.0}) == 0.0);
-        CHECK(placed(TransferFunction<1, 3>{.num = {1.0}, .den = {0.05, 0.0, 0.0}}, {.omega = 8.0, .zeta = 1.0, .omega_i = -0.1}) == 0.0);
+        CHECK(placed(TransferFunction<1, 3>{.num = {1.0}, .den = {0.0, 0.0, 0.0}}, {.omega_n = 8.0}) == 0.0);
+        CHECK(placed(TransferFunction<1, 3>{.num = {1.0}, .den = {0.05, 0.0, 0.0}}, {.omega_n = -1.0}) == 0.0);
+        CHECK(placed(TransferFunction<1, 3>{.num = {1.0}, .den = {0.05, 0.0, 0.0}}, {.omega_n = 8.0, .damping_ratio = 0.0}) == 0.0);
+        CHECK(placed(TransferFunction<1, 3>{.num = {1.0}, .den = {0.05, 0.0, 0.0}}, {.omega_n = 8.0, .damping_ratio = 1.0, .omega_i = -0.1}) == 0.0);
     }
 }
 
@@ -1052,15 +1052,15 @@ TEST_SUITE("PID Design - PI Pole Placement (first-order plant)") {
         constexpr double a0 = 4.0e-4; // e.g. resistance R or viscous b
         const double     omega = 2.0 * std::numbers::pi * 200.0;
 
-        const auto g = design::pid(TransferFunction<1, 2>{.num = {1.0}, .den = {a1, a0}}, 1e-4, design::PolePlacement{.omega = omega}).gains;
+        const auto g = design::pid(TransferFunction<1, 2>{.num = {1.0}, .den = {a1, a0}}, 1e-4, design::PolePlacement{.omega_n = omega}).gains;
 
         CHECK(g.tracking_time == 0.0);
         const StateSpace axis{.A = Matrix{{-a0 / a1}}, .B = Matrix{{1.0 / a1}}, .C = Matrix{{1.0}}};
-        const auto       res = design::pid(axis, 1e-4, design::PolePlacement{.omega = omega});
+        const auto       res = design::pid(axis, 1e-4, design::PolePlacement{.omega_n = omega});
         CHECK(g.Kp == doctest::Approx(res.gains.Kp).epsilon(1e-12));
         CHECK(damp::test::loop_poles_miss(axis, res, {-omega, -omega}) < 1e-7); // critically damped (default)
         // As Ts → 0, a1 s² + (a0 + Kp) s + Ki is a1 (s + ω)²
-        const auto fast = design::pid(axis, 1e-8, design::PolePlacement{.omega = omega}).gains;
+        const auto fast = design::pid(axis, 1e-8, design::PolePlacement{.omega_n = omega}).gains;
         CHECK(fast.Kp == doctest::Approx((2.0 * omega * a1) - a0).epsilon(1e-4));
         CHECK(fast.Ki == doctest::Approx(a1 * omega * omega).epsilon(1e-4));
     }
@@ -1069,7 +1069,7 @@ TEST_SUITE("PID Design - PI Pole Placement (first-order plant)") {
         constexpr double a1 = 5.0e-4, omega = 300.0;
         const StateSpace axis{.A = Matrix{{0.0}}, .B = Matrix{{1.0 / a1}}, .C = Matrix{{1.0}}};
         for (const double zeta : {0.7, 1.5}) {
-            const auto                 res = design::pid(axis, 1e-3, design::PolePlacement{.omega = omega, .zeta = zeta});
+            const auto                 res = design::pid(axis, 1e-3, design::PolePlacement{.omega_n = omega, .damping_ratio = zeta});
             const std::complex<double> root = std::sqrt(std::complex<double>{(zeta * zeta) - 1.0});
             REQUIRE(res.success);
             CHECK(damp::test::loop_poles_miss(axis, res, {-omega * (zeta - root), -omega * (zeta + root)}) < 1e-10);
@@ -1080,8 +1080,8 @@ TEST_SUITE("PID Design - PI Pole Placement (first-order plant)") {
     TEST_CASE("a numerator gain b0 ≠ 1 divides through") {
         constexpr double a1 = 1.0e-3, a0 = 0.8, omega = 1500.0;
         constexpr double b0 = 2.5;
-        const auto       from_gain = design::pid(TransferFunction<1, 2>{.num = {b0}, .den = {a1, a0}}, 1e-4, design::PolePlacement{.omega = omega}).gains;
-        const auto       expected = design::pid(TransferFunction<1, 2>{.num = {1.0}, .den = {a1 / b0, a0 / b0}}, 1e-4, design::PolePlacement{.omega = omega}).gains;
+        const auto       from_gain = design::pid(TransferFunction<1, 2>{.num = {b0}, .den = {a1, a0}}, 1e-4, design::PolePlacement{.omega_n = omega}).gains;
+        const auto       expected = design::pid(TransferFunction<1, 2>{.num = {1.0}, .den = {a1 / b0, a0 / b0}}, 1e-4, design::PolePlacement{.omega_n = omega}).gains;
         CHECK(from_gain.Kp == doctest::Approx(expected.Kp));
         CHECK(from_gain.Ki == doctest::Approx(expected.Ki));
     }
@@ -1090,7 +1090,7 @@ TEST_SUITE("PID Design - PI Pole Placement (first-order plant)") {
     // divide by zero — it is refused with zero gains.
     TEST_CASE("PolePlacement guards a zero numerator gain") {
         constexpr TransferFunction<1, 2, double> degenerate{}; // num={0}, den={0,0}
-        const auto                               g = design::pid(degenerate, kTs, design::PolePlacement{.omega = 1000.0});
+        const auto                               g = design::pid(degenerate, kTs, design::PolePlacement{.omega_n = 1000.0});
         CHECK(g.status == DesignStatus::invalid_parameter);
         CHECK(g.gains.Kp == doctest::Approx(0.0));
         CHECK(g.gains.Ki == doctest::Approx(0.0));
@@ -1099,14 +1099,14 @@ TEST_SUITE("PID Design - PI Pole Placement (first-order plant)") {
     TEST_CASE("PolePlacement refuses a pair the plant pole already outruns (Kp ≤ 0)") {
         // 1/(L s + R): Kp = 2ζωL − R ≤ 0 when the requested pair is slower than R/L.
         constexpr double L = 1.0e-3, R = 2.0;
-        const auto       slow = design::pid(TransferFunction<1, 2>{.num = {1.0}, .den = {L, R}}, 1e-5, design::PolePlacement{.omega = 500.0});
+        const auto       slow = design::pid(TransferFunction<1, 2>{.num = {1.0}, .den = {L, R}}, 1e-5, design::PolePlacement{.omega_n = 500.0});
         CHECK_FALSE(slow.success);
         CHECK(slow.status == DesignStatus::not_placeable);
         CHECK(slow.gains.Kp == 0.0);
-        CHECK(design::pid(TransferFunction<1, 2>{.num = {1.0}, .den = {L, R}}, 1e-5, design::PolePlacement{.omega = 1001.0}).success);
+        CHECK(design::pid(TransferFunction<1, 2>{.num = {1.0}, .den = {L, R}}, 1e-5, design::PolePlacement{.omega_n = 1001.0}).success);
 
         // A PI places two poles: an integrator pole on a first-order plant is refused.
-        const auto third = design::pid(TransferFunction<1, 2>{.num = {1.0}, .den = {L, R}}, 1e-5, design::PolePlacement{.omega = 5000.0, .omega_i = 100.0});
+        const auto third = design::pid(TransferFunction<1, 2>{.num = {1.0}, .den = {L, R}}, 1e-5, design::PolePlacement{.omega_n = 5000.0, .omega_i = 100.0});
         CHECK(third.status == DesignStatus::invalid_parameter);
     }
 
@@ -1114,12 +1114,12 @@ TEST_SUITE("PID Design - PI Pole Placement (first-order plant)") {
         // 1/(J s² + b s): PD closes to J s² + (b + Kd) s + Kp.
         constexpr double J = 0.05, b = 0.1, w = 8.0;
         constexpr auto   plant = TransferFunction<1, 3>{.num = {1.0}, .den = {J, b, 0.0}};
-        constexpr auto   r = design::pid(plant, kTs, design::PolePlacement{.omega = w});
+        constexpr auto   r = design::pid(plant, kTs, design::PolePlacement{.omega_n = w});
         static_assert(r.success);
         check_placed(plant, r.gains, w, 1.0, 0.0);
 
         // More plant damping than the pair asks for needs Kd < 0: refused.
-        const auto over = design::pid(TransferFunction<1, 3>{.num = {1.0}, .den = {J, 10.0, 0.0}}, kTs, design::PolePlacement{.omega = w});
+        const auto over = design::pid(TransferFunction<1, 3>{.num = {1.0}, .den = {J, 10.0, 0.0}}, kTs, design::PolePlacement{.omega_n = w});
         CHECK(over.status == DesignStatus::not_placeable);
     }
 
@@ -1130,12 +1130,12 @@ TEST_SUITE("PID Design - PI Pole Placement (first-order plant)") {
         constexpr StateSpace             first{.A = {{-a0 / a1}}, .B = {{1.0}}, .C = {{b0 / a1}}};
         constexpr TransferFunction<1, 2> first_tf{.num = {b0}, .den = {a1, a0}};
         constexpr TransferFunction<1, 2> first_monic{.num = {b0 / a1}, .den = {1.0, a0 / a1}}; // ss2tf of `first`
-        constexpr auto                   pi_ss = design::pid(first, Ts, design::PolePlacement{.omega = omega});
+        constexpr auto                   pi_ss = design::pid(first, Ts, design::PolePlacement{.omega_n = omega});
         static_assert(pi_ss.success);
-        const auto pi_monic = design::pid(first_monic, Ts, design::PolePlacement{.omega = omega});
+        const auto pi_monic = design::pid(first_monic, Ts, design::PolePlacement{.omega_n = omega});
         CHECK(pi_ss.gains.Kp == doctest::Approx(pi_monic.gains.Kp).epsilon(1e-14)); // the SS plant forwards ss2tf's TF unchanged (a constexpr and a run-time copy: a few ulps)
         CHECK(pi_ss.gains.Ki == doctest::Approx(pi_monic.gains.Ki).epsilon(1e-14));
-        const auto pi_tf = design::pid(first_tf, Ts, design::PolePlacement{.omega = omega});
+        const auto pi_tf = design::pid(first_tf, Ts, design::PolePlacement{.omega_n = omega});
         CHECK(pi_ss.gains.Kp == doctest::Approx(pi_tf.gains.Kp).epsilon(1e-12));
         CHECK(pi_ss.gains.Ki == doctest::Approx(pi_tf.gains.Ki).epsilon(1e-12));
 
@@ -1154,8 +1154,8 @@ TEST_SUITE("PID Design - PI Pole Placement (first-order plant)") {
         constexpr double                 m = 0.05, b = 0.1, k = 2.0, w = 40.0;
         constexpr StateSpace             msd{.A = {{0.0, 1.0}, {-k / m, -b / m}}, .B = {{0.0}, {1.0 / m}}, .C = {{1.0, 0.0}}};
         constexpr TransferFunction<1, 3> msd_tf{.num = {1.0}, .den = {m, b, k}};
-        const auto                       pid_ss = design::pid(msd, kTs, design::PolePlacement{.omega = w, .omega_i = w / 8.0});
-        const auto                       pid_tf = design::pid(msd_tf, kTs, design::PolePlacement{.omega = w, .omega_i = w / 8.0});
+        const auto                       pid_ss = design::pid(msd, kTs, design::PolePlacement{.omega_n = w, .omega_i = w / 8.0});
+        const auto                       pid_tf = design::pid(msd_tf, kTs, design::PolePlacement{.omega_n = w, .omega_i = w / 8.0});
         REQUIRE(pid_ss.success);
         CHECK(pid_ss.gains.Kp == doctest::Approx(pid_tf.gains.Kp).epsilon(1e-12));
         CHECK(pid_ss.gains.Ki == doctest::Approx(pid_tf.gains.Ki).epsilon(1e-12));
@@ -1165,7 +1165,7 @@ TEST_SUITE("PID Design - PI Pole Placement (first-order plant)") {
         // The same plant in mixed coordinates is still all-pole: C·B cancels to rounding residue.
         const auto mixed = similarity_transform(msd, Matrix{{1000.0, 0.2}, {0.3, 1.7}});
         REQUIRE(mixed.success);
-        const auto pid_mixed = design::pid(mixed.sys, kTs, design::PolePlacement{.omega = w, .omega_i = w / 8.0});
+        const auto pid_mixed = design::pid(mixed.sys, kTs, design::PolePlacement{.omega_n = w, .omega_i = w / 8.0});
         REQUIRE(pid_mixed.success);
         CHECK(pid_mixed.gains.Kp == doctest::Approx(pid_tf.gains.Kp).epsilon(1e-9));
         CHECK(pid_mixed.gains.Kd == doctest::Approx(pid_tf.gains.Kd).epsilon(1e-9));
@@ -1175,20 +1175,20 @@ TEST_SUITE("PID Design - PI Pole Placement (first-order plant)") {
         constexpr double m = 0.05, b = 0.1, k = 2.0;
         // C = [1, 0.01]: y = x + 0.01 v, so G(s) = (0.01 s + 1)/(m s² + b s + k) has a zero at −100.
         constexpr StateSpace zero{.A = {{0.0, 1.0}, {-k / m, -b / m}}, .B = {{0.0}, {1.0 / m}}, .C = {{1.0, 0.01}}};
-        const auto           with_zero = design::pid(zero, kTs, design::PolePlacement{.omega = 40.0});
+        const auto           with_zero = design::pid(zero, kTs, design::PolePlacement{.omega_n = 40.0});
         CHECK_FALSE(with_zero.success);
         CHECK(with_zero.status == DesignStatus::invalid_parameter);
         CHECK(with_zero.gains.Kp == 0.0);
 
         constexpr StateSpace feedthrough{.A = {{-1.0}}, .B = {{1.0}}, .C = {{1.0}}, .D = {{0.5}}};
-        CHECK(design::pid(feedthrough, kTs, design::PolePlacement{.omega = 10.0}).status == DesignStatus::invalid_parameter);
+        CHECK(design::pid(feedthrough, kTs, design::PolePlacement{.omega_n = 10.0}).status == DesignStatus::invalid_parameter);
         CHECK(design::pid(feedthrough, 0.01, design::Poles{-50.0, -90.0}).status == DesignStatus::invalid_parameter);
 
         constexpr StateSpace no_gain{.A = {{-1.0}}, .B = {{1.0}}, .C = {{0.0}}};
-        CHECK(design::pid(no_gain, kTs, design::PolePlacement{.omega = 10.0}).status == DesignStatus::invalid_parameter);
+        CHECK(design::pid(no_gain, kTs, design::PolePlacement{.omega_n = 10.0}).status == DesignStatus::invalid_parameter);
 
         constexpr StateSpace sampled{.A = {{0.9}}, .B = {{1.0}}, .C = {{1.0}}, .Ts = 0.01};
-        CHECK(design::pid(sampled, kTs, design::PolePlacement{.omega = 10.0}).status == DesignStatus::invalid_sample_time);
+        CHECK(design::pid(sampled, kTs, design::PolePlacement{.omega_n = 10.0}).status == DesignStatus::invalid_sample_time);
         CHECK(design::pid(sampled, 0.01, design::Poles{-50.0, -90.0}).status == DesignStatus::invalid_sample_time);
     }
 }

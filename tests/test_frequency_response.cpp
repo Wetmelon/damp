@@ -374,7 +374,7 @@ TEST_SUITE("Mode extractor") {
         REQUIRE(modes.count >= 1);
         CHECK(modes.modes[0].frequency == doctest::Approx(fn).epsilon(0.08));
         // Half-power on a discrete grid is approximate for light damping.
-        CHECK(modes.modes[0].zeta == doctest::Approx(zeta).epsilon(0.35));
+        CHECK(modes.modes[0].damping_ratio == doctest::Approx(zeta).epsilon(0.35));
         CHECK(modes.modes[0].valid);
         CHECK(modes.modes[0].gain > 1.0);
     }
@@ -389,7 +389,7 @@ TEST_SUITE("Mode extractor") {
             table[3] = {40.0, 1.0, 0.0, 1.0, true};
             table[4] = {50.0, 0.5, 0.0, 1.0, true};
             design::ModeExtractorSpec<double> cfg{};
-            cfg.require_valid_zeta = false; // coarse 5-point table
+            cfg.require_damping_ratio = false; // coarse 5-point table
             const auto modes = design::extract_modes<1>(table, cfg);
             return modes.success && modes.modes[0].frequency == 30.0
                 && modes.modes[0].kind == FrfFeatureKind::Peak;
@@ -407,7 +407,7 @@ TEST_SUITE("Mode extractor") {
             table[i] = {freqs[i], mags[i], 0.0, 1.0, true};
         }
         design::ModeExtractorSpec<double> cfg{};
-        cfg.require_valid_zeta = false;
+        cfg.require_damping_ratio = false;
         cfg.min_prominence = 0.05;
         const auto valleys = design::extract_valleys<2>(table, cfg);
         REQUIRE(valleys.success);

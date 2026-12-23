@@ -257,7 +257,7 @@ TEST_SUITE("close_loop") {
         const auto lp = design::lowpass<3>({.cutoff = 50.0}, 1e-3);
         const auto sos = design::highpass<4>({.cutoff = 50.0}, 1e-3);
         const auto fir = design::fir<8>({.taps = 5, .cutoff = 100.0}, 1e-3);
-        const auto svf = design::state_variable_filter({.corner = 16.0}, 1e-3);
+        const auto svf = design::state_variable_filter({.cutoff = 16.0}, 1e-3);
         REQUIRE(lp.success);
         REQUIRE(sos.success);
         REQUIRE(fir.success);

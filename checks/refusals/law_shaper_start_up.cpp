@@ -8,8 +8,8 @@
 using namespace damp;
 
 #ifdef FIXED
-constexpr auto kShaper = design::input_shaper({.frequency = 2.0, .damping_ratio = 0.05}, 0.01, design::ZVD{});
+constexpr auto kShaper = design::input_shaper({.omega_n = 12.0, .damping_ratio = 0.05}, 0.01, design::ZVD{});
 #else
-const auto kShaper = design::input_shaper({.frequency = 2.0, .damping_ratio = 0.05}, 0.01, design::ZVD{});
+const auto kShaper = design::input_shaper({.omega_n = 12.0, .damping_ratio = 0.05}, 0.01, design::ZVD{});
 #endif
 Law<kShaper, float> shaper;

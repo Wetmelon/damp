@@ -84,8 +84,8 @@ struct ESCSpec {
     T            dither_omega{};               ///< Dither frequency ω [rad/s], > 0, with at least 8 samples per period (ω·Ts ≤ π/4)
     T            gain{};                       ///< Adaptation (integrator) gain k, > 0
     ExtremumType type{ExtremumType::Maximize}; ///< Search direction: Maximize (default) or Minimize
-    T            hp_omega{T{0}};               ///< High-pass corner frequency [rad/s], ≥ 0, normally below dither_omega; 0 (default) selects dither_omega / 5
-    T            lp_omega{T{0}};               ///< Gradient low-pass corner frequency [rad/s], ≥ 0; 0 (default) is no low-pass
+    T            highpass_omega{T{0}};         ///< High-pass corner frequency [rad/s], ≥ 0, normally below dither_omega; 0 (default) selects dither_omega / 5
+    T            lowpass_omega{T{0}};          ///< Gradient low-pass corner frequency [rad/s], ≥ 0; 0 (default) is no low-pass
     T            u_init{T{0}};                 ///< Initial estimate û₀ of the optimum [units of u], finite (default 0)
     T            demodulation_phase{T{0}};     ///< Demodulation phase φ [deg]: the plant's phase lag at the dither, from u to the measured J, less the high-pass's lead; finite (default 0)
 };
@@ -169,8 +169,8 @@ struct ESCGains {
     T dither_amplitude{}; ///< a, the dither's amplitude in input units (> 0)
     T dither_omega{};     ///< [rad/s] ω, the dither's frequency (> 0, at least 8 samples per period: ω·Ts ≤ π/4)
     T gain{};             ///< k, the adaptation (integrator) gain (> 0)
-    T hp_omega{};         ///< [rad/s] The high-pass corner, normally below the dither (≥ 0; 0 = dither_omega/5)
-    T lp_omega{};         ///< [rad/s] The gradient low-pass corner (≥ 0; 0 = no low-pass)
+    T highpass_omega{};   ///< [rad/s] The high-pass corner, normally below the dither (≥ 0; 0 = dither_omega/5)
+    T lowpass_omega{};    ///< [rad/s] The gradient low-pass corner (≥ 0; 0 = no low-pass)
 
     /** @brief The same gains in another scalar. */
     template<typename U>
@@ -190,7 +190,7 @@ struct ESCGains {
  */
 template<typename T = double>
 struct [[nodiscard]] ESCResult {
-    ESCGains<T>  gains{};                             ///< Dither, adaptation gain, and filter corners (with default hp_omega resolved)
+    ESCGains<T>  gains{};                             ///< Dither, adaptation gain, and filter corners (with default highpass_omega resolved)
     T            demodulation_phase{};                ///< Demodulation phase φ [deg], for the plant's phase lag
     T            direction{T{1}};                     ///< Search sign: +1 to maximize, −1 to minimize
     T            u_init{};                            ///< Initial estimate û₀ of the optimum
@@ -264,7 +264,7 @@ consteval void check_esc_options() {
  * gradient estimate degrades, and the separation of the high-pass corner, the dither, and Nyquist is
  * lost.
  *
- * Keep the high-pass corner `hp_omega` below the dither, so that the ripple passes at full size. The
+ * Keep the high-pass corner `highpass_omega` below the dither, so that the ripple passes at full size. The
  * default is a fifth of it. The design accepts a higher corner: the law still finds the extremum, but a
  * corner far above the dither attenuates the ripple and slows the seek. On a plant whose lag delays the
  * ripple, a corner near the dither can be the faster choice, because the filter's phase lead offsets
@@ -347,8 +347,8 @@ constexpr ESCResult<T> esc(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
         return detail::refused<ESCResult<T>>(DesignStatus::invalid_sample_time);
     }
     const bool in_domain = damp::finite_positive(spec.dither_amplitude) && damp::finite_positive(spec.dither_omega)
-                        && damp::finite_positive(spec.gain) && damp::finite_non_negative(spec.hp_omega)
-                        && damp::finite_non_negative(spec.lp_omega) && damp::isfinite(spec.u_init)
+                        && damp::finite_positive(spec.gain) && damp::finite_non_negative(spec.highpass_omega)
+                        && damp::finite_non_negative(spec.lowpass_omega) && damp::isfinite(spec.u_init)
                         && damp::isfinite(spec.demodulation_phase) && limits.valid();
     if (!in_domain) {
         return detail::refused<ESCResult<T>>(DesignStatus::invalid_parameter);
@@ -359,8 +359,8 @@ constexpr ESCResult<T> esc(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
             .dither_amplitude = spec.dither_amplitude,
             .dither_omega = omega,
             .gain = spec.gain,
-            .hp_omega = (spec.hp_omega > T{0}) ? spec.hp_omega : omega / T{5},
-            .lp_omega = spec.lp_omega,
+            .highpass_omega = (spec.highpass_omega > T{0}) ? spec.highpass_omega : omega / T{5},
+            .lowpass_omega = spec.lowpass_omega,
         },
         .demodulation_phase = spec.demodulation_phase,
         .direction = (spec.type == ExtremumType::Maximize) ? T{1} : T{-1},
@@ -390,7 +390,7 @@ constexpr auto esc(const ESCSpec<T>& spec, const Opts&... opts) {
  *
  * Designs a maximum-power-point tracker (MPPT): `design::esc` with two defaults of its own. It always
  * maximizes, so `spec.type` is ignored, and the gradient low-pass is at `dither_omega / 5` unless
- * `spec.lp_omega` sets one. Set the starting point in `spec.u_init` and the band in an
+ * `spec.lowpass_omega` sets one. Set the starting point in `spec.u_init` and the band in an
  * `ActuatorLimits`. It takes the same options as `design::esc`, and is refused in the same way.
  *
  * @code
@@ -419,8 +419,8 @@ template<typename T, typename... Opts>
 constexpr ESCResult<T> esc_mppt(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
     ESCSpec<T> mppt = spec;
     mppt.type = ExtremumType::Maximize;
-    if (damp::isfinite(mppt.lp_omega) && mppt.lp_omega == T{0}) {
-        mppt.lp_omega = spec.dither_omega / T{5};
+    if (damp::isfinite(mppt.lowpass_omega) && mppt.lowpass_omega == T{0}) {
+        mppt.lowpass_omega = spec.dither_omega / T{5};
     }
     return esc(mppt, Ts, opts...);
 }
@@ -772,8 +772,8 @@ public:
             .dither_amplitude = k_->dither_amplitude,
             .dither_omega = k_->dither_omega,
             .gain = k_->gain,
-            .hp_omega = k_->hp_omega,
-            .lp_omega = low_pass_corner(),
+            .highpass_omega = k_->highpass_omega,
+            .lowpass_omega = low_pass_corner(),
         };
     }
 
@@ -948,7 +948,7 @@ namespace detail {
 
 /**
  * @brief An extremum-seeking design deploys as ExtremumSeekingController. The structure is the
- *        design's (ESCStructure): a gradient low-pass at lp_omega = 0 is no filter and no state, and
+ *        design's (ESCStructure): a gradient low-pass at lowpass_omega = 0 is no filter and no state, and
  *        a limit the design leaves out no clamp. ::Tunable's set_gains keeps û and the dither's
  *        phase, and refuses a low-pass corner other than 0 on a design without one.
  */

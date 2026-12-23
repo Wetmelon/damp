@@ -89,7 +89,7 @@ DrivenReferences(size_t (&&)[N]) -> DrivenReferences<N>;
  * };
  * constexpr StateSpace winding{.A = Matrix{{-1000.0}}, .B = Matrix{{1000.0}}, .C = Matrix{{1.0}}};
  * constexpr double kTs = 1e-4; // [s] the current loop's period
- * constexpr auto kCurrent = design::pid(winding, kTs, design::PolePlacement{.omega = 3000.0});
+ * constexpr auto kCurrent = design::pid(winding, kTs, design::PolePlacement{.omega_n = 3000.0});
  * // The current loop reads the current, the speed loop the speed, every 10th tick
  * constexpr auto kInner = design::close_loop(
  *     motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
@@ -140,7 +140,7 @@ InnerOutputs(size_t (&&)[N]) -> InnerOutputs<N>;
  * };
  * constexpr StateSpace winding{.A = Matrix{{-1000.0}}, .B = Matrix{{1000.0}}, .C = Matrix{{1.0}}};
  * constexpr double kTs = 1e-4; // [s] the current loop's period
- * constexpr auto kCurrent = design::pid(winding, kTs, design::PolePlacement{.omega = 3000.0});
+ * constexpr auto kCurrent = design::pid(winding, kTs, design::PolePlacement{.omega_n = 3000.0});
  * // The current loop reads the current, the speed loop the speed, every 10th tick
  * constexpr auto kInner = design::close_loop(
  *     motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});
@@ -656,7 +656,7 @@ constexpr DesignStatus place_closed_point(
  * constexpr StateSpace winding{.A = Matrix{{-1000.0}}, .B = Matrix{{1000.0}}, .C = Matrix{{1.0}}};
  *
  * constexpr double kTs = 1e-4; // [s] the current loop's period
- * constexpr auto kCurrent = design::pid(winding, kTs, design::PolePlacement{.omega = 3000.0});
+ * constexpr auto kCurrent = design::pid(winding, kTs, design::PolePlacement{.omega_n = 3000.0});
  * // The current loop closed on the motor: from i_ref to the speed, at the speed loop's 1 ms
  * constexpr auto kInner = design::close_loop(
  *     motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});

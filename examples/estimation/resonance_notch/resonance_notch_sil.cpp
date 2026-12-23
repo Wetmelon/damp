@@ -90,7 +90,7 @@ int main() {
     const bool installed = response.done() && notch.set_gains(notch_for(before));
     const auto mode = modes.modes[0];
     fmt::print("{} points from {:.0f} to {:.0f} Hz in {:.1f} s; {} measured, coherence {:.4f} at the peak\n", kPoints, kFirstHz, kFirstHz + (static_cast<double>(kPoints - 1) * kStepHz), first.t.back(), response.valid_count(), static_cast<double>(peak.coherence));
-    fmt::print("Resonance: {:.1f} Hz (the axis's {:.1f}), zeta {:.4f} (the axis's {:.4f}), |G| {:.3f}\n", static_cast<double>(mode.frequency), f_mode, static_cast<double>(mode.zeta), zeta_mode, static_cast<double>(mode.gain));
+    fmt::print("Resonance: {:.1f} Hz (the axis's {:.1f}), zeta {:.4f} (the axis's {:.4f}), |G| {:.3f}\n", static_cast<double>(mode.frequency), f_mode, static_cast<double>(mode.damping_ratio), zeta_mode, static_cast<double>(mode.gain));
 
     // 2. The same sweep again through the notch, as the sketch's commands go; the same estimator measures that path
     excitation.reset();
@@ -115,7 +115,7 @@ int main() {
     // The table is a hertz apart: the resonance is the point nearest the mode. Its damping comes from
     // the half-power width, read between points 1 Hz apart on a width of 2ζf = 7.2 Hz.
     check(modes.success && damp::abs(static_cast<double>(mode.frequency) - f_mode) <= kStepHz, "the resonance is found within a point of the axis's mode");
-    check(damp::abs(static_cast<double>(mode.zeta) / zeta_mode - 1.0) < 0.25, "its damping within 25 % of the axis's");
+    check(damp::abs(static_cast<double>(mode.damping_ratio) / zeta_mode - 1.0) < 0.25, "its damping within 25 % of the axis's");
     check(installed, "the notch on it is designed and installed");
     // The notch is as deep as its center is near the mode, and four times as wide: the peak is gone,
     // and what is left on its shoulders is the mode attenuated by the notch's skirt

@@ -34,7 +34,7 @@ namespace damp::design {
  * };
  * constexpr StateSpace winding{.A = Matrix{{-1000.0}}, .B = Matrix{{1000.0}}, .C = Matrix{{1.0}}};
  * constexpr double kTs = 1e-4; // [s] the current loop's period
- * constexpr auto kCurrent = design::pid(winding, kTs, design::PolePlacement{.omega = 3000.0});
+ * constexpr auto kCurrent = design::pid(winding, kTs, design::PolePlacement{.omega_n = 3000.0});
  * // The current loop reads the current, the speed loop the speed, every 10th tick
  * constexpr auto kInner = design::close_loop(
  *     motor, kCurrent, design::InnerOutputs{0}, design::OuterOutputs{1}, design::InnerTicks{10});

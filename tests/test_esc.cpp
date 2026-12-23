@@ -48,8 +48,8 @@ TEST_SUITE("esc") {
         REQUIRE(r.success);
         CHECK(r.direction == doctest::Approx(1.0));
         CHECK(r.gains.dither_omega == doctest::Approx(2.0 * std::numbers::pi * 50.0));
-        CHECK(r.gains.hp_omega == doctest::Approx(r.gains.dither_omega / 5.0)); // a spec's 0 resolved: the corner in force
-        const double hp_alpha = damp::detail::esc_lpf_alpha(r.gains.hp_omega, r.Ts);
+        CHECK(r.gains.highpass_omega == doctest::Approx(r.gains.dither_omega / 5.0)); // a spec's 0 resolved: the corner in force
+        const double hp_alpha = damp::detail::esc_lpf_alpha(r.gains.highpass_omega, r.Ts);
         CHECK(hp_alpha > 0.0);
         CHECK(hp_alpha <= 1.0);
 
@@ -66,7 +66,7 @@ TEST_SUITE("esc") {
     TEST_CASE("climbs to the maximum of an unknown quadratic map") {
         // J(u) = 5 - 0.5*(u - 2.3)^2, peak at u* = 2.3 (unknown to the ESC).
         const double u_star = 2.3;
-        const auto   art = design::esc({.dither_amplitude = 0.05, .dither_omega = w(40.0), .gain = 60.0, .type = ExtremumType::Maximize, .lp_omega = w(8.0)}, 1e-3);
+        const auto   art = design::esc({.dither_amplitude = 0.05, .dither_omega = w(40.0), .gain = 60.0, .type = ExtremumType::Maximize, .lowpass_omega = w(8.0)}, 1e-3);
         REQUIRE(art.success);
         const double u_opt = seek(art, [&](double u) { return 5.0 - 0.5 * (u - u_star) * (u - u_star); }, 12000);
         CHECK(u_opt == doctest::Approx(u_star).epsilon(0.03)); // within ~3% (plus residual dither)
@@ -74,7 +74,7 @@ TEST_SUITE("esc") {
 
     TEST_CASE("descends to the minimum when minimizing") {
         const double u_star = -1.5;
-        const auto   art = design::esc({.dither_amplitude = 0.05, .dither_omega = w(40.0), .gain = 60.0, .type = ExtremumType::Minimize, .lp_omega = w(8.0), .u_init = 1.0}, 1e-3);
+        const auto   art = design::esc({.dither_amplitude = 0.05, .dither_omega = w(40.0), .gain = 60.0, .type = ExtremumType::Minimize, .lowpass_omega = w(8.0), .u_init = 1.0}, 1e-3);
         REQUIRE(art.success);
         const double u_opt = seek(art, [&](double u) { return 2.0 + 0.5 * (u - u_star) * (u - u_star); }, 12000);
         CHECK(u_opt == doctest::Approx(u_star).epsilon(0.05));
@@ -84,7 +84,7 @@ TEST_SUITE("esc") {
         // J is read 12 ticks late, 12·360/25 = 172.8° of the 40 Hz dither. Less the high-pass's lead of 11.3°, that is 161.5°.
         const double u_star = 2.3;
         const auto   seek_late = [&](double phase) {
-            ExtremumSeekingController<double> esc(design::esc({.dither_amplitude = 0.05, .dither_omega = w(40.0), .gain = 30.0, .lp_omega = w(8.0), .u_init = 2.0, .demodulation_phase = phase}, 1e-3));
+            ExtremumSeekingController<double> esc(design::esc({.dither_amplitude = 0.05, .dither_omega = w(40.0), .gain = 30.0, .lowpass_omega = w(8.0), .u_init = 2.0, .demodulation_phase = phase}, 1e-3));
             double                            late[12];
             double                            u = esc.input();
             std::fill(std::begin(late), std::end(late), -0.5 * (u - u_star) * (u - u_star));
@@ -101,7 +101,7 @@ TEST_SUITE("esc") {
 
     TEST_CASE("tracks a slowly drifting optimum") {
         // u*(t) ramps; the ESC should follow it (online optimization, not one-shot).
-        const auto art = design::esc({.dither_amplitude = 0.05, .dither_omega = w(40.0), .gain = 80.0, .type = ExtremumType::Maximize, .lp_omega = w(8.0)}, 1e-3);
+        const auto art = design::esc({.dither_amplitude = 0.05, .dither_omega = w(40.0), .gain = 80.0, .type = ExtremumType::Maximize, .lowpass_omega = w(8.0)}, 1e-3);
         REQUIRE(art.success);
         ExtremumSeekingController<double> esc(art);
         double                            u = esc.input();
@@ -147,7 +147,7 @@ TEST_SUITE("esc") {
         CHECK_FALSE(bad.valid());
         CHECK(bad.step(1.0) == doctest::Approx(0.0));
 
-        ExtremumSeekingController<double> esc(design::esc({.dither_amplitude = 0.05, .dither_omega = w(40.0), .gain = 60.0, .type = ExtremumType::Maximize, .lp_omega = w(8.0), .u_init = 1.0}, 1e-3));
+        ExtremumSeekingController<double> esc(design::esc({.dither_amplitude = 0.05, .dither_omega = w(40.0), .gain = 60.0, .type = ExtremumType::Maximize, .lowpass_omega = w(8.0), .u_init = 1.0}, 1e-3));
         for (int k = 0; k < 1000; ++k) {
             (void)esc.step(5.0 - 0.5 * (esc.input() - 2.0) * (esc.input() - 2.0));
         }
@@ -157,7 +157,7 @@ TEST_SUITE("esc") {
     }
 
     TEST_CASE("float specialization seeks the maximum") {
-        const auto                       art = design::esc({.dither_amplitude = 0.05f, .dither_omega = w(40.0f), .gain = 60.0f, .type = ExtremumType::Maximize, .lp_omega = w(8.0f)}, 1e-3f);
+        const auto                       art = design::esc({.dither_amplitude = 0.05f, .dither_omega = w(40.0f), .gain = 60.0f, .type = ExtremumType::Maximize, .lowpass_omega = w(8.0f)}, 1e-3f);
         ExtremumSeekingController<float> esc(art.as<float>());
         float                            u = esc.input();
         for (int k = 0; k < 12000; ++k) {
@@ -168,7 +168,7 @@ TEST_SUITE("esc") {
 
     TEST_CASE("ESC is constexpr-evaluable") {
         constexpr double u_opt = []() consteval {
-            auto                              art = design::esc({.dither_amplitude = 0.05, .dither_omega = w(40.0), .gain = 60.0, .type = ExtremumType::Maximize, .lp_omega = w(8.0)}, 1e-3);
+            auto                              art = design::esc({.dither_amplitude = 0.05, .dither_omega = w(40.0), .gain = 60.0, .type = ExtremumType::Maximize, .lowpass_omega = w(8.0)}, 1e-3);
             ExtremumSeekingController<double> esc(art);
             double                            u = esc.input();
             for (int k = 0; k < 8000; ++k) {
@@ -232,8 +232,8 @@ TEST_SUITE("esc") {
         CHECK(design::esc({.dither_amplitude = nan, .dither_omega = w(50.0), .gain = 20.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::esc({.dither_amplitude = 0.1, .dither_omega = w(50.0), .gain = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
         // A negative corner used to mean "no low-pass" or "the default high-pass".
-        CHECK(design::esc({.dither_amplitude = 0.1, .dither_omega = w(50.0), .gain = 20.0, .lp_omega = -w(8.0)}, 1e-3).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::esc({.dither_amplitude = 0.1, .dither_omega = w(50.0), .gain = 20.0, .hp_omega = -w(8.0)}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::esc({.dither_amplitude = 0.1, .dither_omega = w(50.0), .gain = 20.0, .lowpass_omega = -w(8.0)}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::esc({.dither_amplitude = 0.1, .dither_omega = w(50.0), .gain = 20.0, .highpass_omega = -w(8.0)}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::esc({.dither_amplitude = 0.1, .dither_omega = w(600.0), .gain = 20.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
         //! A dither faster than Ts allows was refused with the gains filled in; a refusal ships none.
         const auto fast = design::esc({.dither_amplitude = 0.1, .dither_omega = w(600.0), .gain = 20.0, .u_init = 0.5}, 1e-3);
@@ -306,7 +306,7 @@ TEST_SUITE("esc") {
     TEST_CASE("track(u) starts the optimum from the input applied, with no stale gradient") {
         //! An operator drove the plant at 1.2 while the law was parked; without a handover it resumed
         //! at its old û and its old gradient.
-        const auto art = design::esc({.dither_amplitude = 0.05, .dither_omega = w(40.0), .gain = 60.0, .lp_omega = w(8.0)}, 1e-3);
+        const auto art = design::esc({.dither_amplitude = 0.05, .dither_omega = w(40.0), .gain = 60.0, .lowpass_omega = w(8.0)}, 1e-3);
         REQUIRE(art.success);
         ExtremumSeekingController<double> esc(art);
         double                            u = esc.input();
@@ -390,7 +390,7 @@ TEST_SUITE("esc") {
 }
 
 namespace {
-inline constexpr auto kSeek = design::esc({.dither_amplitude = 0.05, .dither_omega = w(40.0), .gain = 60.0, .type = ExtremumType::Maximize, .lp_omega = w(8.0), .u_init = 1.0}, 1e-3);
+inline constexpr auto kSeek = design::esc({.dither_amplitude = 0.05, .dither_omega = w(40.0), .gain = 60.0, .type = ExtremumType::Maximize, .lowpass_omega = w(8.0), .u_init = 1.0}, 1e-3);
 
 /** @brief A law whose gains set_gains changes at run time. */
 template<typename L>
@@ -409,8 +409,8 @@ TEST_SUITE("esc: set_gains") {
         CHECK(g.dither_amplitude == 0.05);
         CHECK(g.dither_omega == doctest::Approx(w(40.0)));
         CHECK(g.gain == 60.0);
-        CHECK(g.hp_omega == doctest::Approx(w(40.0) / 5.0)); // the spec's 0: ω/5
-        CHECK(g.lp_omega == doctest::Approx(w(8.0)));
+        CHECK(g.highpass_omega == doctest::Approx(w(40.0) / 5.0)); // the spec's 0: ω/5
+        CHECK(g.lowpass_omega == doctest::Approx(w(8.0)));
         CHECK(esc.sample_time() == 1e-3);
 
         ExtremumSeekingController<double> same{kSeek};
@@ -450,10 +450,10 @@ TEST_SUITE("esc: set_gains") {
             u = esc.step(peaked(u));
         }
         const double uhat = esc.optimum();
-        const auto   g = design::ESCGains<double>{.dither_amplitude = 0.04, .dither_omega = w(25.0), .gain = 80.0, .hp_omega = 0.0, .lp_omega = w(5.0)};
+        const auto   g = design::ESCGains<double>{.dither_amplitude = 0.04, .dither_omega = w(25.0), .gain = 80.0, .highpass_omega = 0.0, .lowpass_omega = w(5.0)};
         REQUIRE(esc.set_gains(g));
         CHECK(esc.optimum() == uhat);
-        CHECK(esc.gains().hp_omega == doctest::Approx(w(25.0) / 5.0)); // 0 is ω/5, as design::esc takes it
+        CHECK(esc.gains().highpass_omega == doctest::Approx(w(25.0) / 5.0)); // 0 is ω/5, as design::esc takes it
         CHECK(esc.gains().dither_omega == doctest::Approx(w(25.0)));
         for (int k = 0; k < 30000; ++k) {
             u = esc.step(peaked(u));
@@ -481,10 +481,10 @@ TEST_SUITE("esc: set_gains") {
         bad.gain = -1.0;
         CHECK_FALSE(esc.set_gains(bad));
         bad = held;
-        bad.hp_omega = -1.0;
+        bad.highpass_omega = -1.0;
         CHECK_FALSE(esc.set_gains(bad));
         bad = held;
-        bad.lp_omega = nan;
+        bad.lowpass_omega = nan;
         CHECK_FALSE(esc.set_gains(bad));
         bad = held;
         bad.gain = nan;
@@ -492,7 +492,7 @@ TEST_SUITE("esc: set_gains") {
         CHECK(esc.gains().dither_amplitude == held.dither_amplitude);
         CHECK(esc.gains().dither_omega == held.dither_omega);
         CHECK(esc.gains().gain == held.gain);
-        CHECK(esc.gains().lp_omega == held.lp_omega);
+        CHECK(esc.gains().lowpass_omega == held.lowpass_omega);
         CHECK(esc.optimum() == uhat);
         CHECK(esc.input() == input);
 
