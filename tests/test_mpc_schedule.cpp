@@ -107,7 +107,8 @@ constexpr double far_u(double p) { return 24.0 + p; }
 template<typename... Point>
 constexpr auto far_mpc_at(double p, double u_op, const Point&... point) {
     return design::mpc<10, 3>(
-        lag_at(p), design::MPCCost{.Qy = 1.0, .Rdu = 0.1}, design::ActuatorLimits{.lower = {20.0 - u_op}, .upper = {32.0 - u_op}}, design::KalmanNoise{.Q = 1e-3, .R = 1e-3},
+        lag_at(p), design::MPCCost<double, double>{.Qy = 1.0, .Rdu = 0.1}, // named: clang drops the weights here (#751)
+        design::ActuatorLimits{.lower = {20.0 - u_op}, .upper = {32.0 - u_op}}, design::KalmanNoise{.Q = 1e-3, .R = 1e-3},
         design::InputDisturbance{.walk = 0.1}, point...
     );
 }
