@@ -575,7 +575,7 @@ auto disturbance_of(const E& e) {
 
 template<typename E>
 auto box_of(const E& e) {
-    return e.limits().disturbance;
+    return detail::Access::limits(e).disturbance;
 }
 
 template<typename B>

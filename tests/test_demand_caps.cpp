@@ -113,7 +113,7 @@ void check_hand(Law& law, const Matrix<1, 5, T>& K) {
         bool    outer = false;
         const T expected = hand_command<T>(K, xt, xi, static_cast<T>(kLean), static_cast<T>(kShare), inner, outer);
         const T u = law.control(ColVec<1, T>{T{0}});
-        T terms = damp::abs(K(0, 4) * xi); // the command is what is left of K·[x; ξ]: held to its terms' rounding
+        T       terms = damp::abs(K(0, 4) * xi); // the command is what is left of K·[x; ξ]: held to its terms' rounding
         for (size_t i = 0; i < 4; ++i) {
             terms += damp::abs(K(0, i) * xt(i));
         }
@@ -189,6 +189,7 @@ void check_far(About& law, Hand& hand, const ColVec<4, float>& x_op, int ticks) 
     int                         capped = 0;
     const float                 u_op = static_cast<float>(kFar.u(0));
     const float                 y_op = static_cast<float>(kFar.y(0));
+    const float                 largest_term = static_cast<float>(damp::abs(kHandNested.K(0, 0) * 30.0)); // K(0)*dx(0): 492, of which the command is what is left
     for (int k = 0; k < ticks; ++k) {
         const float            wave = damp::sin(0.013f * static_cast<float>(k));
         const ColVec<4, float> dx{30.0f * wave, 3.0f * damp::cos(0.021f * static_cast<float>(k)), 0.01f * wave, 0.02f * wave};
@@ -201,7 +202,7 @@ void check_far(About& law, Hand& hand, const ColVec<4, float>& x_op, int ticks) 
         const float r = handed_over(y_op + 0.5f);
         const float u = law.step(r, x);
         const float u_hand = hand.step(handed_over(r - y_op), dx_hand) + u_op;
-        CHECK(within_ulps(u, u_hand, 64.0f, 4.0f));
+        CHECK(within_ulps(u, u_hand, 4.0f, largest_term));
         capped += (damp::abs(u_hand - u_op - free.step(handed_over(r - y_op), dx_hand)) > 1e-3f) ? 1 : 0;
     }
     CHECK(capped > ticks / 10);
@@ -294,7 +295,7 @@ TEST_SUITE("Nested demand caps") {
         static_assert(damp::is_same_v<decltype(kOne), decltype(kSingle)>);
         static_assert(sizeof(Law<kNested, float>) == sizeof(Law<kSingle, float>)); // constants of the type
         static constexpr auto kFlipped = design::state_feedback(kBalancer, kTs, kCost, kTorque, design::DemandLimits{kLeanCap, kShareCap}, kIntegral);
-        const auto            limits = Law<kFlipped, float>{}.limits().demand;
+        const auto            limits = detail::Access::limits(Law<kFlipped, float>{}).demand;
         CHECK(limits.lim.lower(0) == static_cast<float>(-kShare)); // the share's cap first, whatever the order given
         CHECK(limits.lim.upper(1) == static_cast<float>(kLean));
         CHECK(limits.outer(0, 4));
@@ -304,7 +305,16 @@ TEST_SUITE("Nested demand caps") {
         CHECK(limits.own(1, 0));
         CHECK(limits.parent(0) == 1);
         CHECK(limits.parent(1) == 2);
-        CHECK(limits.same(Law<kNested, float>{}.limits().demand));
+        CHECK(limits.same(detail::Access::limits(Law<kNested, float>{}).demand));
+        //! demand_limit() gives them back as options, innermost first, each list whole and then size_t(-1).
+        const auto caps = Law<kFlipped, float>{}.demand_limit();
+        static_assert(damp::is_same_v<damp::remove_cvref_t<decltype(caps)>, design::DemandLimits<2, 5, float>>);
+        CHECK(caps.caps[0].upper == static_cast<float>(kShare));
+        CHECK(caps.caps[1].upper == static_cast<float>(kLean));
+        CHECK(caps.caps[0].outer[0] == 4);
+        CHECK(caps.caps[0].outer[1] == static_cast<size_t>(-1));
+        CHECK(caps.caps[1].outer[2] == 4); // of {0, 1, 4}
+        CHECK(caps.caps[1].outer[3] == static_cast<size_t>(-1));
     }
 
     TEST_CASE("DemandLimits refuses caps that overlap in part, caps on two states, and a cap a DemandLimit would refuse") {
@@ -319,31 +329,32 @@ TEST_SUITE("Nested demand caps") {
     }
 
     TEST_CASE("set_limits replaces the caps whole: ::Dense and ::Tunable take another nest, refuse a bad one, and turn them off") {
-        LQI  dense{kNested.as<float>()};
-        LQI  plain{kNested.as<float>()};
-        auto limits = dense.limits();
-        limits.demand = design::DemandLimits{design::DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower = -0.3f, .upper = 0.3f}, design::DemandLimit{.state = 2, .outer = {0}, .lower = -0.1f, .upper = 0.1f}};
+        LQI                        dense{kNested.as<float>()};
+        LQI                        plain{kNested.as<float>()};
+        const design::DemandLimits limits{design::DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower = -0.3f, .upper = 0.3f}, design::DemandLimit{.state = 2, .outer = {0}, .lower = -0.1f, .upper = 0.1f}};
         REQUIRE(dense.set_limits(limits));
-        CHECK(dense.limits().demand.own(0, 0)); // the position's cap, innermost
-        auto bad = limits;
-        bad.demand = design::DemandLimits{design::DemandLimit{.state = 2, .outer = {0, 1}}, design::DemandLimit{.state = 2, .outer = {1, 4}}};
+        const auto held = detail::Access::limits(dense).demand;
+        CHECK(held.own(0, 0)); // the position's cap, innermost
+        REQUIRE(dense.set_limits(dense.demand_limit()));
+        CHECK(detail::Access::limits(dense).demand.same(held)); // the getter's option goes back in and changes nothing
+        const design::DemandLimits bad{design::DemandLimit{.state = 2, .outer = {0, 1}}, design::DemandLimit{.state = 2, .outer = {1, 4}}};
         CHECK_FALSE(dense.set_limits(bad));
-        CHECK(dense.limits().demand.same(limits.demand)); // nothing changed
-        limits.demand = {};
-        REQUIRE(dense.set_limits(limits));
-        auto off = plain.limits();
-        off.demand = {};
+        CHECK(detail::Access::limits(dense).demand.same(held)); // nothing changed
+        const design::DemandLimits off{design::DemandLimit<1>{}, design::DemandLimit<1>{}};
+        REQUIRE(dense.set_limits(off));
         REQUIRE(plain.set_limits(off));
+        CHECK(dense.demand_limit().caps[1].state == static_cast<size_t>(-1));
+        REQUIRE(dense.set_limits(dense.demand_limit())); // off, from the getter
         const ColVec<4, float> x{-3.0f, 0.0f, 0.0f, 0.0f};
         dense.update(x);
         plain.update(x);
         CHECK(within_ulps(dense.control(ColVec{0.0f}), plain.control(ColVec{0.0f}), 8.0f, 1.0f));
 
         Law<kNested, float>::Tunable tunable{};
-        auto                         t = tunable.limits();
-        t.demand.lim.lower(0) = -0.1f; // a narrower share
+        auto                         t = tunable.demand_limit();
+        t.caps[0].lower = -0.1f; // a narrower share
         REQUIRE(tunable.set_limits(t));
-        CHECK(tunable.limits().demand.lim.lower(0) == -0.1f);
+        CHECK(tunable.demand_limit().caps[0].lower == -0.1f);
     }
 
     TEST_CASE("Nested caps about a point far from 0 are absolute: the hand-offset design on the Law, ::Tunable, and ::Dense, and set_operating_point and set_limits shift them") {
@@ -360,7 +371,7 @@ TEST_SUITE("Nested demand caps") {
         }
         LQI law{kFarNested.as<float>()};
         LQI hand{kHandNested.as<float>()};
-        CHECK(law.limits().demand.lim.lower(1) == 4095.75f); // limits() as given: absolute
+        CHECK(law.demand_limit().caps[1].lower == 4095.75f); // as given: absolute
         check_far(law, hand, x_op, 3000);
 
         // The point's lean moves by 0.125: the caps stay where they are, so as deviations they move by −0.125.
@@ -368,25 +379,25 @@ TEST_SUITE("Nested demand caps") {
         LQI                                          law2{kFarNested.as<float>()};
         LQI                                          hand2{kHandNested.as<float>()};
         REQUIRE(law2.set_operating_point(moved));
-        auto shifted = hand2.limits();
-        shifted.demand.lim.lower(0) = -0.25f;
-        shifted.demand.lim.upper(0) = 0.0f;
-        shifted.demand.lim.lower(1) = -0.375f;
-        shifted.demand.lim.upper(1) = 0.125f;
+        auto shifted = hand2.demand_limit();
+        shifted.caps[0].lower = -0.25f;
+        shifted.caps[0].upper = 0.0f;
+        shifted.caps[1].lower = -0.375f;
+        shifted.caps[1].upper = 0.125f;
         REQUIRE(hand2.set_limits(shifted));
-        CHECK(law2.limits().demand.lim.upper(1) == 4096.25f); // still as given
+        CHECK(law2.demand_limit().caps[1].upper == 4096.25f); // still as given
         check_far(law2, hand2, moved.x, 3000);
 
         // New absolute caps at the far point: the law holds them less the point, as the hand law's deviations.
         LQI  law3{kFarNested.as<float>()};
         LQI  hand3{kHandNested.as<float>()};
-        auto wider = law3.limits();
-        wider.demand.lim.lower(1) = 4095.5f;
-        wider.demand.lim.upper(1) = 4096.5f;
+        auto wider = law3.demand_limit();
+        wider.caps[1].lower = 4095.5f;
+        wider.caps[1].upper = 4096.5f;
         REQUIRE(law3.set_limits(wider));
-        auto wider_hand = hand3.limits();
-        wider_hand.demand.lim.lower(1) = -0.5f;
-        wider_hand.demand.lim.upper(1) = 0.5f;
+        auto wider_hand = hand3.demand_limit();
+        wider_hand.caps[1].lower = -0.5f;
+        wider_hand.caps[1].upper = 0.5f;
         REQUIRE(hand3.set_limits(wider_hand));
         check_far(law3, hand3, x_op, 3000);
     }

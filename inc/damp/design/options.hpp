@@ -780,7 +780,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::IntegralLimits>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "IntegralLimits is an option of the set_limits of a PID, a SmithPredictor, and a PR, not of this call: a design call takes that box as AntiWindup{.limits = {...}}, "
+            "IntegralLimits is an option of the set_limits of a PID, a SmithPredictor, a PR, an LQI, and an LQGI, not of this call: a design call takes that box as AntiWindup{.limits = {...}}, "
             "and an LQ design's as IntegralAction{.limits = {...}} (option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::AntiWindup>) {

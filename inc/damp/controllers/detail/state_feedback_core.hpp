@@ -25,6 +25,9 @@
 #include "damp/controllers/detail/steady_state_target.hpp"
 #include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
+#include "damp/design/actuator_limits.hpp"
+#include "damp/design/detail/limit_options.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
 #include "damp/detail/law.hpp"
@@ -222,11 +225,11 @@ struct LawPoint {
  * | steady-state target for y_ref, under the disturbance model if there is one (SteadyStateTarget) | NZ | 0 |
  * | input delay states: the inputs applied over the last NID periods, held by the law (a measured state) | NID | 0 |
  * | a measured disturbance d: the target under it, and the filter's known input after u | NM | 0 |
- * | limits on the command and on the integrators | @ref limits and `set_limits`: actuator, integral | unbounded |
- * | a limit on the command's rate, per second (ActuatorRateLimits) | NDU, then @ref limits and `set_limits`: actuator_rate | 0: none |
+ * | limits on the command and on the integrators | `set_limits`: ActuatorLimits, IntegralLimits | unbounded |
+ * | a limit on the command's rate, per second (ActuatorRateLimits) | NDU, then `set_limits`: ActuatorRateLimits | 0: none |
  * | back-calculation for the integrators against a clamp | @ref tracking_time (the design's; a redesign's through set_gains) | 0: conditional integration |
- * | a limit on the disturbance estimate d̂ (ND > 0) | @ref limits and `set_limits`: disturbance | unbounded |
- * | a limit on what the outer terms ask of one state (DemandLimit) | @ref limits and `set_limits`: demand | off |
+ * | a limit on the disturbance estimate d̂ (ND > 0) | `set_limits`: DisturbanceLimits | unbounded |
+ * | a limit on what the outer terms ask of one state (DemandLimit) | `set_limits`: DemandLimit | off |
  * | a fade of the mismatch after a @ref track (design::Handover) | Parts: Holds::handover | Holds::none: the first step is the law's own command |
  * | an operating point: absolute x, y, y_ref and u about it | NYP | 0: none, the model's own units |
  *
@@ -328,8 +331,8 @@ struct LawPoint {
  *   u_t moving with d (under [d̂; d] with a disturbance model, which then estimates only what d
  *   does not account for); a regulator takes the steady state under d that holds every output at 0. The control and step that take d record it, and a filter's next
  *   @ref predict holds it over the period with the input, as the plant does;
- * - within limits (design::StateFeedbackLimits): @ref control returns the command clamped into
- *   input, and that is the input the next @ref predict takes as applied unless @ref back_calculate
+ * - within limits: @ref control returns the command clamped into
+ *   the ActuatorLimits, and that is the input the next @ref predict takes as applied unless @ref back_calculate
  *   recorded another. With a move limit (NDU > 0) the command is first clamped into
  *   u_prev + actuator_rate·Ts, actuator_rate in u's units per second (move_bound, formed where the
  *   limit or Ts is set, not on each tick: MoveLimit), u_prev the law's
@@ -337,11 +340,11 @@ struct LawPoint {
  *   construction and @ref reset, u_op about a point, as an MPC's held input), and where the two boxes do not meet the
  *   actuator box wins. The integrators compare the applied input with
  *   the command before either clamp, so they hold against the law's own limits as against a clamp
- *   downstream, and a filter and the delay states move on the clamped command. @ref limits
- *   reads the limits and @ref set_limits moves them at run time, for a rail that moves, and
- *   refuses one that is not a box. demand bounds what the outer terms ask of one state
- *   (DemandLimit), and the integrators hold against it the same way. With a disturbance model,
- *   @ref update clamps d̂ into disturbance, so a load past it (a wall the plant is held
+ *   downstream, and a filter and the delay states move on the clamped command. `set_limits(opts...)`
+ *   moves the limits at run time, for a rail that moves, and refuses one that is not a box; a getter per
+ *   kind reads them. A DemandLimit bounds what the outer terms ask of one state, and the integrators
+ *   hold against it the same way. With a disturbance model,
+ *   @ref update clamps d̂ into the DisturbanceLimits, so a load past them (a wall the plant is held
  *   against) does not wind d̂, and with it the target, up the way an integrator would.
  *
  * A failed or continuous design leaves the law invalid at run time: valid() is false and control
@@ -498,9 +501,9 @@ struct StateFeedbackCore {
 
     static constexpr size_t NC = Demand::NC; ///< Its caps: 1 for a DemandLimit or none, more for nested DemandLimits
 
-    static_assert(NC == S.nc, "The store holds the shape's demand caps.");
+    static constexpr bool kDemandTaken = S.family != LqFamily::adrc; ///< Its design takes a DemandLimit: design::state_feedback, not design::adrc
 
-    using Limits = design::StateFeedbackLimits<lq_limits_shape<S>, T>; ///< What limits() returns and set_limits() takes
+    static_assert(NC == S.nc, "The store holds the shape's demand caps.");
 
     // what the law holds between ticks
     /** @brief The measured state from the last update, where no filter estimates it. */
@@ -551,6 +554,8 @@ struct StateFeedbackCore {
     [[no_unique_address]] Integral integral{};  ///< The integrators (NI > 0)
 
 private:
+    friend struct Access; // set_limits(opts...) and the laws that run this one, on its limits as it stores them
+
     [[no_unique_address]] ActuatorLim    u_lim_{};           ///< Limits on the command control returns (default unbounded): none where a `constexpr` design leaves them out
     [[no_unique_address]] Period         period_{};          ///< [s] The design's Ts, where no part holds it (0 on a law built from a gain alone)
     [[no_unique_address]] RateLim        rate_lim_{};        ///< Limits on the command's rate per second, and on its move at the period (NDU > 0; default unbounded)
@@ -815,57 +820,68 @@ public:
 
     // ---- limits -------------------------------------------------------------------------
 
-    /** @brief The limits in force (the design's, or the last set_limits). */
-    [[nodiscard]] constexpr Limits limits() const {
-        return Limits{held_actuator(), held_rate(), held_integral(), demand_.terms(), held_disturbance()};
+    /** @brief The limits on the command in force, the design's or the last ones set_limits took: absolute, and ∓max() at an end without one. */
+    [[nodiscard]] constexpr design::ActuatorLimits<NU, T> actuator_limits() const { return detail::limit_option<design::ActuatorLimits<NU, T>>(limits()); }
+
+    /** @brief The limits on the command's rate in force, in u's units per second (a design with an ActuatorRateLimits): the design's, or the last ones set_limits took. */
+    [[nodiscard]] constexpr design::ActuatorRateLimits<NDU, T> actuator_rate_limits() const
+        requires(NDU > 0)
+    {
+        return detail::limit_option<design::ActuatorRateLimits<NDU, T>>(limits());
+    }
+
+    /** @brief The limits on the integrators ξ in force, an entry per integrator, in the error's units times seconds: the design's, or the last ones set_limits took. */
+    [[nodiscard]] constexpr design::IntegralLimits<NI, T> integral_limits() const
+        requires(NI > 0)
+    {
+        return detail::limit_option<design::IntegralLimits<NI, T>>(limits());
+    }
+
+    /** @brief The limits on the disturbance estimate d̂ in force, in d's units: the design's, or the last ones set_limits took. */
+    [[nodiscard]] constexpr design::DisturbanceLimits<ND, T> disturbance_limits() const
+        requires(ND > 0)
+    {
+        return detail::limit_option<design::DisturbanceLimits<ND, T>>(limits());
     }
 
     /**
-     * @brief Change the limits on u, on its move, on the integrators ξ and on the disturbance
-     *        estimate d̂, and the limit on what the outer terms ask of a state
-     *        (design::StateFeedbackLimits)
+     * @brief The limit in force on what the gain's outer terms ask of one state, as a DemandLimit, or a
+     *        DemandLimits, innermost first, on a design that nested caps
      *
-     * The gain, the filter and the target keep their design; the next control clamps into the new
-     * input, actuator_rate and demand, the next predict ξ into integral and the next update d̂ into
-     * disturbance. Refused (false, limits unchanged) when an end is NaN or ±Inf, a lower end
-     * is above its upper one, or the demand limit is not one this law can hold (a state that is not
-     * the plant's or that is among its own outer terms, an index past the terms, one listed twice),
-     * and on a `constexpr` design's ::Tunable for a limit its design left out that bounds something (an
-     * ActuatorLimits, an IntegralAction's limits, a DisturbanceLimits; a DemandLimit other than the
-     * design's where the design gives none): it holds no code for it. The dense runtime,
-     * `Law<kRes, T>::Dense`, takes any. Absent on a `constexpr` design's Law, whose limits
-     * are constants of the type, as its gains are.
+     * Its `.outer` has a place for each term of the gain, the plant's states then the integrators: the
+     * list, then `size_t(-1)` in the places left over, which set_limits skips. A limit that is off has no
+     * state (`size_t(-1)`), and its ends are ∓max(). The ends are absolute about an operating point.
+     */
+    [[nodiscard]] constexpr auto demand_limit() const
+        requires(kDemandTaken)
+    {
+        return detail::demand_option(demand_.terms());
+    }
+
+    /**
+     * @brief Changes the limits given, from the next tick on, and keeps the others.
+     *
+     * It takes the options of the design call, one or more, in any order: ActuatorLimits,
+     * ActuatorRateLimits, DisturbanceLimits, a DemandLimit (a DemandLimits, with as many caps, on a
+     * design that nested some), and IntegralLimits, the box on the integrators ξ that the design call
+     * takes as IntegralAction::limits. The next control clamps into the new limits on the command, on its
+     * rate, and on the demand, the next predict ξ, and the next update d̂. An end left out is unbounded, and
+     * a DemandLimit without a state and without ends, `design::DemandLimit<1>{}`, turns that limit off. To
+     * move one end, change it on what the getter returns: `auto lim = law.actuator_limits(); lim.upper[0] = 0.8F;`.
+     *
+     * Refused as a whole (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its
+     * upper one, or the demand limit is not one this law can hold (a state that is not the plant's or that is
+     * among its own outer terms, an index past the terms, one listed twice). A limit that the design of a
+     * `Law<kRes, T>::Tunable` left out does not compile, nor does one of a term the law does not have, or an
+     * ActuatorRateLimits on a law whose design took none. `Law<kRes, T>::Dense` takes every other. A
+     * `constexpr` design's Law, whose limits are constants of the type, has no set_limits.
+     *
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const Limits& lim)
-        requires kLimitsHeld
-    {
-        if (!lim.actuator.valid() || !lim.actuator_rate.valid() || !lim.integral.valid() || !lim.disturbance.valid() || !lim.demand.template valid<NX>()) {
-            return false;
-        }
-        const bool left_out = (!Store::actuator_limited && bounds_anything(lim.actuator))
-                           || (NI > 0 && !Store::integral_limited && bounds_anything(lim.integral))
-                           || (ND > 0 && !Store::disturbance_limited && bounds_anything(lim.disturbance));
-        if (left_out) {
-            return false; // a limit the design left out: no code for it
-        }
-        if (!demand_.set(lim.demand)) {
-            return false; // a constant of the type, and another limit
-        }
-        refresh_demand();
-        if constexpr (Store::actuator_limited) {
-            u_lim_.set(lim.actuator);
-        }
-        if constexpr (NDU > 0) {
-            rate_lim_.set(MoveLimit<NDU, T>(lim.actuator_rate, sample_time()));
-        }
-        if constexpr (NI > 0 && Store::integral_limited) {
-            integral_lim_.set(lim.integral);
-        }
-        if constexpr (ND > 0 && Store::disturbance_limited) {
-            disturbance_lim_.set(lim.disturbance);
-        }
-        return true;
+    template<typename... Opts>
+        requires(kLimitsHeld && sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return detail::set_limit_options<lq_limit_kinds>(*this, opts...);
     }
 
     // ---- state --------------------------------------------------------------------------
@@ -1651,6 +1667,44 @@ private:
     }
 
     // ---- the limits it holds ------------------------------------------------------------
+
+    using Limits = StateFeedbackLimits<lq_limits_shape<S>, T>; ///< The limits as the design's result holds them, every kind
+
+    /** @brief Whether the law holds a limit of the option kind @p Kind: the dense runtime does, where it has the term; a `constexpr` design's Law and its ::Tunable only where the design gives it. */
+    template<typename Kind>
+    static constexpr bool holds_limit = (damp::is_same_v<Kind, design::kind::ActuatorLimits> && Store::actuator_limited)
+                                     || (damp::is_same_v<Kind, design::kind::ActuatorRateLimits> && NDU > 0)
+                                     || (damp::is_same_v<Kind, design::kind::IntegralLimits> && NI > 0 && Store::integral_limited)
+                                     || (damp::is_same_v<Kind, design::kind::DisturbanceLimits> && ND > 0 && Store::disturbance_limited)
+                                     || (damp::is_same_v<Kind, design::kind::DemandLimit> && kDemandTaken && !Store::template Demand<NX + NI, T>::constant);
+
+    /** @brief The limits in force as the law stores them (Access): one it does not hold unbounded. */
+    [[nodiscard]] constexpr Limits limits() const {
+        return Limits{held_actuator(), held_rate(), held_integral(), demand_.terms(), held_disturbance()};
+    }
+
+    /** @brief Puts @p lim in force, or refuses it: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const Limits& lim)
+        requires kLimitsHeld
+    {
+        if (!lim.valid() || !demand_.set(lim.demand)) { // the demand limit it has, where that is a constant of the type
+            return false;
+        }
+        refresh_demand();
+        if constexpr (Store::actuator_limited) {
+            u_lim_.set(lim.actuator);
+        }
+        if constexpr (NDU > 0) {
+            rate_lim_.set(MoveLimit<NDU, T>(lim.actuator_rate, sample_time()));
+        }
+        if constexpr (NI > 0 && Store::integral_limited) {
+            integral_lim_.set(lim.integral);
+        }
+        if constexpr (ND > 0 && Store::disturbance_limited) {
+            disturbance_lim_.set(lim.disturbance);
+        }
+        return true;
+    }
 
     /** @brief Whether every limit the law holds is a box and its tracking time one it runs with: what a design it was built from checked. */
     [[nodiscard]] constexpr bool limits_usable() const {

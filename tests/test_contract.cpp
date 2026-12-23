@@ -129,15 +129,13 @@ using ESC = ExtremumSeekingController<float>;
 template<typename C, typename T>
 concept ErrorTracking = requires(C c, T u, T e) { c.track(u, e); };
 
-/** @brief A law with a move limit, a rate per second, read and set as the design's ActuatorRateLimits; an ADRC, an LQ law, has it in limits() until stage 2 of #701. */
+/** @brief A law with a move limit, a rate per second, read and set as the design's ActuatorRateLimits. */
 template<typename C, typename T>
 concept HoldsMoveLimit = HoldsLimits<C>
-                      && (requires(C& law, const C& c) {
+                      && requires(C& law, const C& c) {
                              { c.actuator_rate_limits() } -> damp::same_as<design::ActuatorRateLimits<1, T>>;
                              { law.set_limits(c.actuator_rate_limits()) } -> damp::same_as<bool>;
-                         } || requires(const C& c) {
-                             { c.limits().actuator_rate } -> damp::convertible_to<Bounds<1, T>>;
-                         });
+                         };
 
 /** @brief The limits of a runtime are the library's storage, which no user reads (#701). */
 template<typename C>
@@ -174,6 +172,7 @@ static_assert(HoldsMoveLimit<CascadePI, float>); // the inner law's
 static_assert(!ShowsStorage<PIDController<float>> && !ShowsStorage<PRController<float>> && !ShowsStorage<LeadLagController<float>> && !ShowsStorage<SMCController<float>> && !ShowsStorage<STSMCController<float>>);
 static_assert(!ShowsStorage<ESC> && !ShowsStorage<SmithPredictor<16, float>> && !ShowsStorage<SwitchedPI> && !ShowsStorage<CascadePI> && !ShowsStorage<RelayAutotuner<float>>);
 static_assert(!ShowsStorage<InnovationDOB<float>> && !ShowsStorage<DOB<1, 2, 1, 2, float>> && !ShowsStorage<RLS<2, float>> && !ShowsStorage<SOGIFLL<float>> && !ShowsStorage<SinglePhasePLL<float>>);
+static_assert(!ShowsStorage<StateFeedback<LqShape{.nx = 2, .nu = 1}>> && !ShowsStorage<KalmanFilter<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>> && !ShowsStorage<FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1}, float>>);
 template<typename C>
 concept HasIntegralLimits = requires(const C& c) { c.integral_limits(); };
 static_assert(HasIntegralLimits<PIDController<float>> && HasIntegralLimits<PRController<float>> && HasIntegralLimits<SmithPredictor<16, float>> && HasIntegralLimits<CascadePI>);
@@ -1743,7 +1742,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(lqr.sample_time() == T{0});
         REQUIRE(lqr.set_gains(kLqrSpring));
         CHECK(lqr.sample_time() == static_cast<T>(kLqrSpring.Ts));
-        CHECK_FALSE(detail::bounds_anything(lqr.limits().actuator));
+        CHECK_FALSE(detail::bounds_anything(detail::Access::limits(lqr).actuator));
         CHECK_FALSE(lqr.set_gains(at_twice_the_period(kLqrSpring)));
     }
 

@@ -237,7 +237,7 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
             plant.step(u, 1e-3);
         }
         CHECK(plant.y == doctest::Approx(1.0).epsilon(1e-3));
-        CHECK(law.limits().actuator.upper(0) == 0.5);
+        CHECK(law.actuator_limits().upper[0] == 0.5);
         CHECK(design::adrc<2>({.bandwidth = 10.0, .observer_bandwidth = 50.0, .b0 = 1.0}, 1e-3, design::ActuatorLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
     }
 
@@ -495,12 +495,12 @@ TEST_SUITE("ADRC Law") {
             CHECK(std::abs(ut[k] - ud[k]) <= tol * (1.0 + std::abs(ud[k])));
         }
         CHECK(sizeof(Law<kAxis, T>) < sizeof(typename Law<kAxis, T>::Dense));
-        CHECK(constant.limits().actuator.upper(0) == T{1});
+        CHECK(constant.actuator_limits().upper[0] == T{1});
     }
 
     TEST_CASE("Law<kRes, T> of a design on a plant: its limits constants of the type") {
         static constinit Law<kOnMotor, float> law;
-        CHECK(law.limits().actuator.upper(0) == 12.0f);
+        CHECK(law.actuator_limits().upper[0] == 12.0f);
         CHECK(law.valid());
     }
 }

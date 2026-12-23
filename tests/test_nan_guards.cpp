@@ -550,7 +550,7 @@ TEST_SUITE("NaN guards") {
             const auto a = smc.gains();
             const auto b = st.gains();
             const auto c = adrc.gains();
-            const auto adrc_lim = adrc.limits();
+            const auto adrc_lim = adrc.actuator_limits();
             return bits_of(a.lambda) == bits_of(smc_g.lambda) && bits_of(a.k) == bits_of(smc_g.k) && bits_of(a.b0) == bits_of(smc_g.b0)
                 && bits_of(a.phi) == bits_of(smc_g.phi) && bits_of(b.k1) == bits_of(st_g.k1) && bits_of(b.k2) == bits_of(st_g.k2)
                 && bits_of(b.b0) == bits_of(st_g.b0) && bits_of(b.lambda) == bits_of(st_g.lambda) && bits_of(b.k_lin) == bits_of(st_g.k_lin) && bits_of(b.phi) == bits_of(st_g.phi)
@@ -558,7 +558,7 @@ TEST_SUITE("NaN guards") {
                 && bits_of(st.integral_state()) == bits_of(v) && bits_of(adrc.disturbance_estimate()) == bits_of(z)
                 && bits_of(esc.optimum()) == bits_of(uhat)
                 && bits_of(smc.actuator_limits().upper[0]) == bits_of(lim.upper[0]) && bits_of(st.actuator_limits().lower[0]) == bits_of(lim.lower[0])
-                && bits_of(adrc_lim.actuator.upper(0)) == bits_of(lim.upper[0]) && bits_of(adrc_lim.actuator.lower(0)) == bits_of(lim.lower[0]) && bits_of(esc.actuator_limits().lower[0]) == bits_of(lim.lower[0]);
+                && bits_of(adrc_lim.upper[0]) == bits_of(lim.upper[0]) && bits_of(adrc_lim.lower[0]) == bits_of(lim.lower[0]) && bits_of(esc.actuator_limits().lower[0]) == bits_of(lim.lower[0]);
         };
         for (const T bad : non_finite<T>()) {
             for (int field = 0; field < 4; ++field) {
@@ -585,9 +585,7 @@ TEST_SUITE("NaN guards") {
                 (end == 0 ? l.lower[0] : l.upper[0]) = bad;
                 CHECK_FALSE(smc.set_limits(l));
                 CHECK_FALSE(st.set_limits(l));
-                auto a = adrc.limits();
-                a.actuator = {.lower = l.lower[0], .upper = l.upper[0]};
-                CHECK_FALSE(adrc.set_limits(a));
+                CHECK_FALSE(adrc.set_limits(l));
                 auto e = esc.actuator_limits();
                 (end == 0 ? e.lower[0] : e.upper[0]) = bad;
                 CHECK_FALSE(esc.set_limits(e));
@@ -1842,33 +1840,22 @@ TEST_SUITE("NaN guards") {
         LQG        of{damp::as<T>(lqg_dist)};
         MPC        law{damp::as<T>(mpc)};
         MPC        of_law{damp::as<T>(mpc_dist)};
-        const auto lq_before = lq.limits();
-        const auto of_before = of.limits();
+        const auto lq_before = detail::Access::limits(lq);
+        const auto of_before = of.disturbance_limits();
         const auto mpc_before = law.limits();
         const auto mpc_dist_before = of_law.limits();
         for (const T bad : non_finite<T>()) {
             for (const T end : {bad, -bad}) {
-                auto l = lq_before;
-                l.actuator.upper(0) = end;
-                CHECK_FALSE(lq.set_limits(l));
-                l = lq_before;
-                l.actuator.lower(0) = end;
-                CHECK_FALSE(lq.set_limits(l));
-                l = lq_before;
-                l.actuator_rate.lower(0) = end;
-                CHECK_FALSE(lq.set_limits(l));
-                l = lq_before;
-                l.integral.upper(0) = end;
-                CHECK_FALSE(lq.set_limits(l));
-                l = lq_before;
-                l.demand = design::DemandLimit{.state = 1, .outer = {0}, .lower = end, .upper = T{1}};
-                CHECK_FALSE(lq.set_limits(l));
-                l.demand = design::DemandLimit{.state = 1, .outer = {0}, .lower = T{-1}, .upper = end};
-                CHECK_FALSE(lq.set_limits(l));
+                CHECK_FALSE(lq.set_limits(design::ActuatorLimits{.upper = end}));
+                CHECK_FALSE(lq.set_limits(design::ActuatorLimits{.lower = end}));
+                CHECK_FALSE(lq.set_limits(design::ActuatorRateLimits{.lower = end}));
+                CHECK_FALSE(lq.set_limits(design::IntegralLimits{.upper = end}));
+                CHECK_FALSE(lq.set_limits(design::DemandLimit{.state = 1, .outer = {0}, .lower = end, .upper = T{1}}));
+                CHECK_FALSE(lq.set_limits(design::DemandLimit{.state = 1, .outer = {0}, .lower = T{-1}, .upper = end}));
                 //! A demand limit's box went through as<T>(), which reads an infinite end as unbounded, before it was tested: the design took one.
                 CHECK(design::state_feedback(plant, weights, design::DemandLimit{.state = 1, .outer = {0}, .lower = -1.0, .upper = static_cast<double>(end)}).status == DesignStatus::invalid_parameter);
                 auto o = of_before;
-                o.disturbance.lower(0) = end;
+                o.lower = end;
                 CHECK_FALSE(of.set_limits(o));
                 auto m = mpc_before;
                 m.actuator.upper(0) = end;
@@ -1884,11 +1871,11 @@ TEST_SUITE("NaN guards") {
                 CHECK_FALSE(of_law.set_limits(om));
             }
         }
-        CHECK(lq.limits().actuator.upper(0) == lq_before.actuator.upper(0));
-        CHECK(lq.limits().actuator_rate.lower(0) == T{-5});
-        CHECK(lq.limits().integral.upper(0) == lq_before.integral.upper(0));
-        CHECK(lq.limits().demand.state == lq_before.demand.state);
-        CHECK(of.limits().disturbance.lower(0) == of_before.disturbance.lower(0));
+        CHECK(lq.actuator_limits().upper[0] == lq_before.actuator.upper(0));
+        CHECK(lq.actuator_rate_limits().lower[0] == T{-5});
+        CHECK(lq.integral_limits().upper[0] == lq_before.integral.upper(0));
+        CHECK(lq.demand_limit().state == lq_before.demand.state);
+        CHECK(of.disturbance_limits().lower[0] == of_before.lower[0]);
         CHECK(law.limits().actuator.upper(0) == T{1});
         CHECK(law.limits().actuator_rate.lower(0) == T{-5});
         CHECK(law.limits().output.upper(0) == T{2});

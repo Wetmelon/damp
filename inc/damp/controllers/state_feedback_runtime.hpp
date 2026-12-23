@@ -164,20 +164,19 @@ namespace damp {
  * `DemandLimit` bounds what the outer terms ask of one state, and `DemandLimits` nests several caps
  * on it. The integrators are clamped into
  * `IntegralAction::limits`, and d̂ into the `DisturbanceLimits`. A limit the design leaves out is
- * unbounded. `limits()` reads them, and `set_limits()` changes them at run time (docs/guide.md,
- * "Limits and anti-windup"). They are a `design::StateFeedbackLimits`, whose fields a law that
- * lacks the feature leaves empty:
+ * unbounded. `set_limits()` changes them at run time and takes the design's own options, one or more, and
+ * a getter per kind returns the option in force (docs/guide.md, "Limits and anti-windup"):
  *
- * | Field | Bounds | From the design's option |
- * | --- | --- | --- |
- * | `actuator` | the command u, per input | `ActuatorLimits` |
- * | `actuator_rate` | the command's move, per input, in u's units per second | `ActuatorRateLimits` |
- * | `integral` | the integrators ξ, in the error's units times seconds | `IntegralAction::limits` |
- * | `demand` | what the outer terms ask of one state; `{}` turns it off | `DemandLimit` or `DemandLimits` |
- * | `disturbance` | the disturbance estimate d̂, in d's units | `DisturbanceLimits` |
+ * | Option | Getter | Bounds | On a law with |
+ * | --- | --- | --- | --- |
+ * | `ActuatorLimits` | `actuator_limits()` | the command u, per input | any design |
+ * | `ActuatorRateLimits` | `actuator_rate_limits()` | the command's rate, per input, in u's units per second | an `ActuatorRateLimits` |
+ * | `IntegralLimits` | `integral_limits()` | the integrators ξ, per integrator, in the error's units times seconds, as `IntegralAction::limits` does | integrators |
+ * | `DemandLimit`, or `DemandLimits` with as many caps as the design's | `demand_limit()` | what the outer terms ask of one state; `DemandLimit<1>{}` turns it off | any design but `design::adrc`'s |
+ * | `DisturbanceLimits` | `disturbance_limits()` | the disturbance estimate d̂, in d's units | a disturbance model |
  *
- * To change one, read them, edit them, and set them back:
- * `auto lim = law.limits(); lim.actuator.upper(0) = 12.0f; law.set_limits(lim);`.
+ * The kinds left out of the call stay as they are, and to move one end, change it on what the getter
+ * returns: `auto lim = law.actuator_limits(); lim.upper = 12.0F; law.set_limits(lim);`.
  *
  * `predict()` holds the integrators against the clamps on the command: by conditional integration,
  * or by back-calculation where the design gives a tracking time. It moves the estimator and the
@@ -228,8 +227,9 @@ namespace damp {
  * | `back_calculate(u_sat, u_ff)` | records the input the plant received, where a stage after the law clamped the command or added the feedforward u_ff | Always |
  * | `last_status()` | what the filter did with the last reading (`UpdateStatus`): `ok`, or `refused` where it was not finite | an estimator |
  * | `last_command()` | the command of the last `control()` or `step()`, or the input the last `track()` handed over from. After a `back_calculate` it is the input reported, which the next `predict()` uses, but on an `ADRC`, which keeps its command as every SISO law does | A law that keeps it: with integrators, an estimator, delay states, or an `ActuatorRateLimits` (less its feedforward where that limit is all) |
- * | `limits()`, `set_limits(lim)` | the limits in force (`design::StateFeedbackLimits`); changes them at run time. Refused (false, nothing changed) for an end that is NaN or ±Inf, a lower end above its upper one, or a demand limit this law cannot hold, and on a `::Tunable` for a limit its design left out | `limits()` always, `set_limits` except on a `Law<kRes, T>` |
- * | `gains()` | the gain K in force, dense, by value | Always |
+ * | `actuator_limits()`, `actuator_rate_limits()`, `integral_limits()`, `demand_limit()`, `disturbance_limits()` | the limits in force, each as the design's option, absolute about an operating point | As the table under Limits says |
+ * | `set_limits(opts...)` | changes the limits given from the next tick on, and keeps the others. Refused as a whole (false, nothing changed) for an end that is NaN or ±Inf, a lower end above its upper one, or a demand limit this law cannot hold. One that the design of a `::Tunable` left out does not compile | Except on a `Law<kRes, T>` |
+ * | `gains()` | the gain K in force, dense, by value: an `ADRC`'s too, whose `ADRCSpec` is its design's `adrc_spec` | Always |
  * | `set_gains(K)` | retunes K alone, and recomputes the integrators' anti-windup maps from it. Refused for an entry that is not finite, a K whose maps cannot be formed, on a `::Tunable` for a nonzero where the design has an exact 0, and on a law that is not `valid()` unless K is all it runs on | Except on a `Law<kRes, T>` |
  * | `set_gains(res)` | installs a redesign of the same shape: the gain, the estimator's model and gain, the target, and the tracking time. The limits and the memory stay, and a law that is not `valid()` starts on the design, limits included. Refused for a failed or continuous result, one for another `sample_time()` than a running law's, an entry that is not finite, a negative tracking time, and on a `::Tunable` for a nonzero where the design has an exact 0 | Except on a `Law<kRes, T>` |
  * | `operating_point()` | the plant's point the law runs about: .x and .u, and .y with an estimator | A design about a point |
@@ -304,18 +304,23 @@ struct StateFeedback
     using Forms::step;
     using Forms::track;
 
+    using Core::actuator_limits;
+    using Core::actuator_rate_limits;
+    using Core::demand_limit;
+    using Core::disturbance_limits;
+    using Core::integral_limits;
+    using Core::set_limits;
+
     using Core::back_calculate;
     using Core::disturbance_estimate;
     using Core::gains;
     using Core::last_command;
     using Core::last_status;
-    using Core::limits;
     using Core::operating_point;
     using Core::predict;
     using Core::reset;
     using Core::sample_time;
     using Core::set_gains;
-    using Core::set_limits;
     using Core::state_estimate;
     using Core::valid;
 
@@ -341,6 +346,7 @@ struct StateFeedback
 
 private:
     friend Forms;
+    friend struct detail::Access; // the laws that run this one, on its limits as the core stores them
 
     // The widest tick, which every form of detail::TickForms forwards to: Given whether the call gave a
     // trajectory, absolute on a law without y_ref (the core's LqRef::trajectory) and a difference from

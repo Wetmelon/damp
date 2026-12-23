@@ -180,7 +180,7 @@ SlewRun run_against_oracle(T rate, T bound, int n) {
 template<typename Law>
 bool same_limits(const Law& got, const Law& want) {
     const auto same = [](const auto& a, const auto& b) { return a.lower[0] == b.lower[0] && a.upper[0] == b.upper[0]; };
-    return same(test::actuator_limits(got), test::actuator_limits(want)) && same(test::actuator_rate_limits(got), test::actuator_rate_limits(want));
+    return same(got.actuator_limits(), want.actuator_limits()) && same(got.actuator_rate_limits(), want.actuator_rate_limits());
 }
 
 /** @brief The move limit's contract on @p Case's law in T: back_calculate, track, set_limits and the design's refusal. */
@@ -195,8 +195,8 @@ void check_move_contract() {
     // actuator_rate_limits() reads the rate back per second, as it was given.
     auto law = Case::make(moves(rate, Case::Ts));
     REQUIRE(law.valid());
-    CHECK(test::actuator_rate_limits(law).upper[0] == rate / Case::Ts);
-    CHECK(test::actuator_rate_limits(law).lower[0] == -(rate / Case::Ts));
+    CHECK(law.actuator_rate_limits().upper[0] == rate / Case::Ts);
+    CHECK(law.actuator_rate_limits().lower[0] == -(rate / Case::Ts));
     CHECK(within_ulps(law.step(far, T{0}), rate));
     law.back_calculate(static_cast<T>(-0.3), static_cast<T>(0.1));
     const T after = law.step(far, T{0});
@@ -220,27 +220,27 @@ void check_move_contract() {
 
     // set_limits refuses a move limit that is not a box, all or none, and moves a good one.
     const auto held = law; // its limits, which are copies
-    auto       lim = test::actuator_rate_limits(law);
+    auto       lim = law.actuator_rate_limits();
     lim.upper = runtime_nan<T>();
-    CHECK_FALSE(test::set_limits(law, lim));
+    CHECK_FALSE(law.set_limits(lim));
     CHECK(same_limits(law, held));
-    lim = test::actuator_rate_limits(held);
+    lim = held.actuator_rate_limits();
     lim.lower = -runtime_inf<T>();
-    CHECK_FALSE(test::set_limits(law, lim));
+    CHECK_FALSE(law.set_limits(lim));
     CHECK(same_limits(law, held));
     lim = {.lower = static_cast<T>(0.1), .upper = static_cast<T>(-0.1)};
-    CHECK_FALSE(test::set_limits(law, lim));
+    CHECK_FALSE(law.set_limits(lim));
     CHECK(same_limits(law, held));
     lim = {.lower = static_cast<T>(-0.2) / Case::Ts, .upper = static_cast<T>(0.3) / Case::Ts};
-    auto box = test::actuator_limits(law);
+    auto box = law.actuator_limits();
     box.upper = runtime_nan<T>(); // a bad box beside a good move limit: neither is taken
-    CHECK_FALSE(test::set_limits(law, lim, box));
+    CHECK_FALSE(law.set_limits(lim, box));
     CHECK(same_limits(law, held));
-    REQUIRE(test::set_limits(law, test::actuator_limits(held), lim));
-    CHECK(test::actuator_rate_limits(law).lower[0] == lim.lower[0]);
-    CHECK(test::actuator_rate_limits(law).upper[0] == lim.upper[0]);
-    CHECK(test::actuator_limits(law).lower[0] == test::actuator_limits(held).lower[0]);
-    CHECK(test::actuator_limits(law).upper[0] == test::actuator_limits(held).upper[0]);
+    REQUIRE(law.set_limits(held.actuator_limits(), lim));
+    CHECK(law.actuator_rate_limits().lower[0] == lim.lower[0]);
+    CHECK(law.actuator_rate_limits().upper[0] == lim.upper[0]);
+    CHECK(law.actuator_limits().lower[0] == held.actuator_limits().lower[0]);
+    CHECK(law.actuator_limits().upper[0] == held.actuator_limits().upper[0]);
     law.reset();
     CHECK(within_ulps(law.step(far, T{0}), static_cast<T>(0.3)));
 
@@ -249,8 +249,8 @@ void check_move_contract() {
     CHECK_FALSE(Case::make(design::ActuatorRateLimits<1, T>{.lower = {runtime_nan<T>()}}).valid());
     CHECK_FALSE(Case::make(design::ActuatorRateLimits<1, T>{.lower = {T{1}}, .upper = {T{-1}}}).valid());
     // Left out, or given with no end, it is unbounded: the command is the law's own.
-    CHECK(test::actuator_rate_limits(Case::make()).upper[0] == damp::numeric_limits<T>::max());
-    CHECK(test::actuator_rate_limits(Case::make(design::ActuatorRateLimits<1, T>{})).lower[0] == -damp::numeric_limits<T>::max());
+    CHECK(Case::make().actuator_rate_limits().upper[0] == damp::numeric_limits<T>::max());
+    CHECK(Case::make(design::ActuatorRateLimits<1, T>{}).actuator_rate_limits().lower[0] == -damp::numeric_limits<T>::max());
 }
 
 /**

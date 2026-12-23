@@ -64,6 +64,8 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/actuator_limits.hpp" // IWYU pragma: export (disturbance_limits() returns a DisturbanceLimits)
+#include "damp/design/detail/limit_options.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/detail/access.hpp"
@@ -253,7 +255,7 @@ inline constexpr bool observer_result_for<design::ObserverResult<SR, U, Spec, In
  * plant is from zero. An MPC, or a target composed by hand, moves the anchor to its target (`anchor`), and
  * everything the observer reports is absolute. The filter inside an LQG holds no anchor: its law reads the
  * estimate as it is, about the operating point where its design took one. A DisturbanceLimits among the design's options bounds d: each update taken clamps it into the
- * box, which `limits()` reads and `set_limits(lim)` moves (design::ObserverLimits). `limit_disturbance(lim)`
+ * box, which `disturbance_limits()` reads and `set_limits(opts...)` moves. `limit_disturbance(lim)`
  * clamps d once, into the box given.
  *
  * @par Delays and measured disturbances
@@ -326,7 +328,7 @@ private:
     template<ObserverShape, typename, typename>
     friend class FixedGainObserver;
 
-    friend struct detail::Access; // a law reads the stored deviation, and a target anchors on its move from the point
+    friend struct detail::Access; // a law reads the stored deviation, a target anchors on its move from the point, and set_limits takes the limits as the observer stores them
 
     /** @brief The input the plant holds, where D reads it. */
     using HeldInput = detail::maybe<Store::feedthrough, ColVec<NU, T>, detail::ObserverSlot::observer_input>;
@@ -531,7 +533,7 @@ public:
             anchor_.drift = damp::as<T>(other.anchor_.drift);
         }
         if constexpr (kBoxHeld) {
-            box_.set(damp::as<T>(other.limits().disturbance));
+            box_.set(damp::as<T>(other.held_box()));
         }
         shift_box();
         if constexpr (kFitted) {
@@ -648,33 +650,30 @@ public:
 
     // ---- limits -------------------------------------------------------------------------
 
-    /** @brief Returns the box the disturbance estimate is clamped into after each update: the design's DisturbanceLimits, or the last set_limits. */
-    [[nodiscard]] constexpr design::ObserverLimits<ND, T> limits() const { return {held_box()}; }
+    /** @brief Returns the limits the disturbance estimate is clamped into after each update: the design's DisturbanceLimits, or the last ones `set_limits` took. An end without a limit is ∓max(). */
+    [[nodiscard]] constexpr design::DisturbanceLimits<ND, T> disturbance_limits() const
+        requires(ND > 0)
+    {
+        return detail::limit_option<design::DisturbanceLimits<ND, T>>(limits());
+    }
 
     /**
-     * @brief Moves the box the disturbance estimate is clamped into after each update.
+     * @brief Changes the limits the disturbance estimate is clamped into, from the next update taken on.
      *
-     * The estimate is clamped at the next update taken. On a `constexpr` design's Law the box is a constant of the
-     * type, and this does not compile.
+     * It takes a `DisturbanceLimits`, one entry per disturbance state at each end given; an end left out is
+     * unbounded. To move one end, change it on what `disturbance_limits()` returns, and pass it back.
+     * An observer without disturbance states has no such limits, and a `constexpr` design's ::Tunable holds
+     * none where the design gave no DisturbanceLimits: this does not compile on either. Nor does it on the
+     * design's Law, whose box is a constant of the type, or on a law's `estimator`, whose limits are the law's.
      *
-     * @param lim The new limits: read `limits()`, change an end, and pass it back.
-     * @return True when they are in force. False, with nothing changed, for an end that is NaN or ±Inf or a lower
-     *         end above its upper one, and for a box that bounds something where the observer holds none: one
-     *         without disturbance states, and a `constexpr` design's ::Tunable whose design gave no
-     *         DisturbanceLimits.
+     * @return True when they are in force. False, with nothing changed, for an end that is NaN or ±Inf, or a lower
+     *         end above its upper one.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_limits(const design::ObserverLimits<ND, T>& lim)
-        requires(!Store::constant)
-    {
-        if (!lim.valid() || (!kBoxHeld && detail::bounds_anything(lim.disturbance))) {
-            return false;
-        }
-        if constexpr (kBoxHeld) {
-            box_.set(Bounds<ND, T>(lim.disturbance));
-        }
-        shift_box();
-        return true;
+    template<typename... Opts>
+        requires(!Store::constant && sizeof...(Opts) > 0)
+    [[nodiscard]] constexpr bool set_limits(const Opts&... opts) {
+        return detail::set_limit_options<detail::observer_limit_kinds>(*this, opts...);
     }
 
     /**
@@ -1493,6 +1492,25 @@ private:
     }
 
     // ---- the limits it holds ------------------------------------------------------------
+
+    /** @brief Whether the observer holds a limit of the option kind @p Kind: the box on d̂, a member. */
+    template<typename Kind>
+    static constexpr bool holds_limit = kBoxHeld && damp::is_same_v<Kind, design::kind::DisturbanceLimits>;
+
+    /** @brief The limits in force as the observer stores them (detail::Access): unbounded where it holds none. */
+    [[nodiscard]] constexpr detail::ObserverLimits<ND, T> limits() const { return {held_box()}; }
+
+    /** @brief Puts @p lim in force, or refuses it: false, nothing changed (set_limits). */
+    [[nodiscard]] constexpr bool take_limits(const detail::ObserverLimits<ND, T>& lim)
+        requires kBoxHeld
+    {
+        if (!lim.valid()) {
+            return false;
+        }
+        box_.set(lim.disturbance);
+        shift_box();
+        return true;
+    }
 
     /** @brief The box on d̂ in force: the member, a `constexpr` design's constant, or unbounded where none is held. */
     [[nodiscard]] constexpr Bounds<ND, T> held_box() const {

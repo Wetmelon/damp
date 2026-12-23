@@ -34,6 +34,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "limit_checks.hpp"
 #include "nonfinite.hpp"
 #include "ulps.hpp"
 
@@ -583,30 +584,37 @@ TEST_SUITE("FixedGainObserver: DisturbanceLimits, NIS, and gate") {
         CHECK(tunable.disturbance_estimate() == static_cast<T>(0.5));
         CHECK(recursive.disturbance_estimate() == static_cast<T>(0.5));
         CHECK(kf.disturbance_estimate() == static_cast<T>(0.5));
-        CHECK(law.limits().disturbance.upper(0) == static_cast<T>(0.5));
-        CHECK(recursive.limits().disturbance.upper(0) == static_cast<T>(0.5));
+        CHECK(law.disturbance_limits().upper[0] == static_cast<T>(0.5));
+        CHECK(recursive.disturbance_limits().upper[0] == static_cast<T>(0.5));
+    }
+
+    TEST_CASE_TEMPLATE("set_limits takes a DisturbanceLimits, and disturbance_limits() gives it back, on the observer and the KalmanFilter (#701)", T, float, double) {
+        const design::DisturbanceLimits d{.lower = T{-3}, .upper = T{0.25}};
+        test::check_limits(typename Law<kBoxed, T>::Dense{damp::as<T>(kBoxed)}, d);
+        test::check_limits(typename Law<kBoxed, T>::Tunable{}, d);
+        test::check_limits(KalmanFilter{damp::as<T>(kBoxed)}, d);
+        test::check_limits(KalmanFilter{damp::as<T>(kUnboxed)}, d);                             // unbounded at first
+        static_assert(!damp::detail::limits_held<Law<kBoxed, T>, design::DisturbanceLimits<>>); // a constant of the type
     }
 
     TEST_CASE("set_limits moves the box, refuses one that is not a box, and refuses a box where the observer holds none") {
         FixedGainObserver obs{kBoxed};
-        auto              lim = obs.limits();
-        lim.disturbance.upper(0) = 0.25;
+        auto              lim = obs.disturbance_limits();
+        lim.upper = 0.25;
         REQUIRE(obs.set_limits(lim));
-        CHECK(obs.limits().disturbance.upper(0) == 0.25);
+        CHECK(obs.disturbance_limits().upper[0] == 0.25);
         auto flipped = lim;
-        flipped.disturbance.lower(0) = 1.0;
+        flipped.lower = 1.0;
         CHECK_FALSE(obs.set_limits(flipped));
-        CHECK(obs.limits().disturbance.upper(0) == 0.25); // nothing changed
+        CHECK(obs.disturbance_limits().upper[0] == 0.25); // nothing changed
         auto nan = lim;
-        nan.disturbance.upper(0) = runtime_nan<double>();
+        nan.upper = runtime_nan<double>();
         CHECK_FALSE(obs.set_limits(nan));
         KalmanFilter kf{kBoxed};
         REQUIRE(kf.set_limits(lim));
-        CHECK(kf.limits().disturbance.upper(0) == 0.25);
-        // A ::Tunable of a design without a box holds none, and cannot be given one; one with no change is taken.
-        Law<kUnboxed, double>::Tunable tunable;
-        CHECK_FALSE(tunable.set_limits({.disturbance = lim.disturbance}));
-        CHECK(tunable.set_limits(tunable.limits()));
+        CHECK(kf.disturbance_limits().upper[0] == 0.25);
+        // A ::Tunable of a design without a box holds none, and one given to it does not compile.
+        static_assert(!damp::detail::limits_held<Law<kUnboxed, double>::Tunable, design::DisturbanceLimits<>> && damp::detail::limits_held<Law<kBoxed, double>::Tunable, design::DisturbanceLimits<>>);
         static_assert(sizeof(Law<kBoxed, float>::Tunable) > sizeof(Law<kUnboxed, float>::Tunable));           // the box it has none of
         static_assert(sizeof(Law<kBoxed, float>) == sizeof(Law<kUnboxed, float>) + sizeof(Bounds<1, float>)); // the box a constant of the type, held less the anchor's d, which moves
     }
@@ -846,8 +854,8 @@ TEST_SUITE("FixedGainObserver: DisturbanceLimits, NIS, and gate") {
         }
         CHECK(within_ulps(dense.disturbance_estimate(), static_cast<T>(0.5), T{2}));
         CHECK(within_ulps(law.disturbance_estimate(), static_cast<T>(0.5), T{2}));
-        CHECK(dense.limits().disturbance.upper(0) == static_cast<T>(0.5));
-        CHECK(law.limits().disturbance.upper(0) == static_cast<T>(0.5));
+        CHECK(dense.disturbance_limits().upper[0] == static_cast<T>(0.5));
+        CHECK(law.disturbance_limits().upper[0] == static_cast<T>(0.5));
     }
 }
 

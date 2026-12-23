@@ -546,7 +546,7 @@ constexpr auto smith_predictor(const FOPDT<T>& model, const InputDelay<N, S>& de
  * | step(r, y) | one tick: the primary on y + ŷ − ŷ_d, then both models on its command |
  * | track(u, r, y) | in place of `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command: the models and the primary take it |
- * | actuator_limits(), actuator_rate_limits(), integral_limits() | the primary's limits, those it has |
+ * | actuator_limits(), actuator_rate_limits(), integral_limits(), disturbance_limits(), demand_limit() | the primary's limits, those it has |
  * | set_limits(opts...) | changes the primary's limits given, and keeps the others |
  * | operating_point(), set_operating_point(op) | the point the predictor works about, its primary's, on a design about one; moves it at run time |
  * | primary() | the primary controller |
@@ -749,13 +749,7 @@ public:
     // ---- limits -------------------------------------------------------------------------
 
     /** @brief Returns the primary's limits on the command. */
-    [[nodiscard]] constexpr auto actuator_limits() const {
-        if constexpr (detail::Access::has_limits<Primary>) { // as it stores them: an ADRC has no getter yet (#701, stage 2)
-            return detail::limit_option<design::ActuatorLimits<1, T>>(limits());
-        } else {
-            return primary_.actuator_limits();
-        }
-    }
+    [[nodiscard]] constexpr auto actuator_limits() const { return primary_.actuator_limits(); }
 
     /** @brief Returns the primary's limits on the command's rate. */
     [[nodiscard]] constexpr auto actuator_rate_limits() const
@@ -771,11 +765,25 @@ public:
         return primary_.integral_limits();
     }
 
+    /** @brief Returns the primary's limits on the disturbance estimate, on one that has it: an ADRC, or an LQG with a disturbance model. */
+    [[nodiscard]] constexpr auto disturbance_limits() const
+        requires requires(const Primary& p) { p.disturbance_limits(); }
+    {
+        return primary_.disturbance_limits();
+    }
+
+    /** @brief Returns the primary's limit on what its gain's outer terms ask of one state, on an LQ law. */
+    [[nodiscard]] constexpr auto demand_limit() const
+        requires requires(const Primary& p) { p.demand_limit(); }
+    {
+        return primary_.demand_limit();
+    }
+
     /**
      * @brief Changes the primary's limits given, from the next tick on, and keeps the others.
      *
      * It takes the options that the primary's `set_limits` takes, `ActuatorLimits`, `ActuatorRateLimits`,
-     * and `IntegralLimits` on a PID, and refuses them (false, nothing changed) as it does.
+     * and `IntegralLimits` on a PID, or `DisturbanceLimits` on an ADRC, and refuses them (false, nothing changed) as it does.
      *
      * @param opts The limits to change
      *

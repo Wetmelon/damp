@@ -43,7 +43,7 @@ enum class LqFamily : uint8_t {
  * integrates one output, with no TrackedOutputs.
  *
  * `nd` repeats the disturbance states of the law's filter, which its type names too: the limits
- * read it, `design::StateFeedbackLimits` taking the limits' sizes alone (`nx`, `nu`, `ni`, `nd`,
+ * read it, `detail::StateFeedbackLimits` taking the limits' sizes alone (`nx`, `nu`, `ni`, `nd`,
  * `ndu`, and `nc`), and the law and its result refuse a shape whose `nd` is not their filter's. An
  * LQG with a disturbance model written out names it in both shapes:
  * `LQG<LqShape{.nx = 1, .nu = 1, .nz = 1, .nd = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1, .nd = 1}, double>, double>`.

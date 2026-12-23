@@ -1,4 +1,4 @@
-// expect-error: IntegralLimits is an option of the set_limits of a PID, a SmithPredictor, and a PR
+// expect-error: IntegralLimits is an option of the set_limits of a PID, a SmithPredictor, a PR, an LQI, and an LQGI
 // Copyright Paul Guénette and Damp contributors.
 // SPDX-License-Identifier: BSL-1.0
 // IntegralLimits given to a design call, which takes that range in its AntiWindup until stage 4 of #701.

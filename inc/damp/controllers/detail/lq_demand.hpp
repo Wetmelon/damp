@@ -141,7 +141,7 @@ struct LqDemand {
     static constexpr size_t NK = S.nk();         ///< K's columns: the law's model, then the integrators
     static constexpr bool   kPlaced = S.nyp > 0; ///< The box it clamps into is the limit's less the operating point's x, formed where the limit or the point moves (place)
 
-    using Terms = DemandTerms<NX + NI, T, NC>;                     ///< The limit as limits() reports it and set_limits() takes it
+    using Terms = DemandTerms<NX + NI, T, NC>;                     ///< The limit as the law's StateFeedbackLimits holds it
     using Box = maybe<kPlaced, Bounds<NC, T>, LqSlot::demand_box>; ///< The box less x_op, where the law is about a point
 
     static_assert(damp::is_same_v<Limit, Terms>, "A demand limit held as a member is a DemandTerms on the plant's states and the integrators.");
@@ -293,7 +293,7 @@ struct LqDemand<S, T, ConstDemand<D, B, G>> {
     static constexpr size_t NK = S.nk();       ///< K's columns: the law's model, then the integrators
     static constexpr bool   kPlaced = false;   ///< Its box about the operating point is the type's
 
-    using Terms = DemandTerms<NX + NI, T, NC>; ///< The limit as limits() reports it and set_limits() takes it
+    using Terms = DemandTerms<NX + NI, T, NC>; ///< The limit as the law's StateFeedbackLimits holds it
 
 private:
     /** @brief The columns of the limit's outer terms (none where it is off, or with nested caps). */

@@ -103,7 +103,7 @@ void refuses_left_out(L& law) {
     CHECK(lim.lower[0] == -max);
     if constexpr (requires { law.actuator_limits(); }) {
         static_assert(!detail::limits_held<L, design::ActuatorLimits<>> && !detail::limits_held<L, design::ActuatorRateLimits<>>);
-    } else {                               // an ADRC, until stage 2 of #701: at run time, nothing changed
+    } else {                               // an MPC, until stage 3 of #701: at run time, nothing changed
         CHECK(test::set_limits(law, lim)); // unbounded again: nothing added
         CHECK_FALSE(test::set_limits(law, design::ActuatorLimits{.lower = T{-1}, .upper = T{1}}));
         CHECK(test::actuator_limits(law).upper[0] == max);
@@ -221,31 +221,22 @@ TEST_SUITE("Pay for what you use") {
         typename Law<kLqiBare, T>::Tunable lqi;
         constexpr T                        max = damp::numeric_limits<T>::max();
         static_assert(ReadsLimits<Law<kLqrBare, T>> && !HoldsLimits<Law<kLqrBare, T>>);
-        CHECK(lqr.limits().actuator.upper(0) == max);
-        CHECK(constant.limits().actuator.upper(0) == max);
+        using Bare = typename Law<kLqrBare, T>::Tunable;
+        CHECK(constant.actuator_limits().upper[0] == max);
         CHECK(lqr.valid());
         CHECK(constant.valid());
-        auto lim = lqr.limits();
-        REQUIRE(lqr.set_limits(lim)); // unbounded again: nothing added
-        lim.actuator = {.lower = T{-1}, .upper = T{1}};
-        CHECK_FALSE(lqr.set_limits(lim));
-        CHECK(lqr.limits().actuator.upper(0) == max);
+        refuses_left_out(lqr);
+        dense_takes(typename Law<kLqrBare, T>::Dense{damp::as<T>(kLqrBare)});
+        static_assert(!detail::limits_held<typename Law<kLqiBare, T>::Tunable, design::IntegralLimits<>>);
+        CHECK(lqi.integral_limits().upper[0] == max);
+        //! A DemandLimit the design leaves out is a constant of the type: one given to its Law does not compile.
+        static_assert(!detail::limits_held<Bare, design::DemandLimit<1>> && detail::limits_held<typename Law<kLqrBare, T>::Dense, design::DemandLimit<1>>);
         typename Law<kLqrBare, T>::Dense dense{damp::as<T>(kLqrBare)};
-        CHECK(dense.set_limits(lim));
-        auto integral = lqi.limits();
-        integral.integral = {.lower = T{-1}, .upper = T{1}};
-        CHECK_FALSE(lqi.set_limits(integral));
-        //! A DemandLimit the design leaves out is a constant of the type: another is refused.
-        auto demand = lqr.limits();
-        demand.demand = design::DemandLimit{.state = 1, .outer = {0}, .lower = static_cast<T>(-0.3), .upper = static_cast<T>(0.3)};
-        CHECK_FALSE(lqr.set_limits(demand));
-        CHECK(dense.set_limits(demand));
+        CHECK(dense.set_limits(design::DemandLimit{.state = 1, .outer = {0}, .lower = static_cast<T>(-0.3), .upper = static_cast<T>(0.3)}));
         //! The Law with an ActuatorLimits moves it.
         typename Law<kLqrBox, T>::Tunable boxed;
-        auto                              moved = boxed.limits();
-        moved.actuator = {.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)};
-        REQUIRE(boxed.set_limits(moved));
-        CHECK(boxed.limits().actuator.upper(0) == static_cast<T>(0.5));
+        REQUIRE(boxed.set_limits(design::ActuatorLimits{.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)}));
+        CHECK(boxed.actuator_limits().upper[0] == static_cast<T>(0.5));
     }
 
     TEST_CASE_TEMPLATE("a DisturbanceLimits is structure: d̂'s box held and clamped only where the design gives one", T, float, double) {
@@ -258,20 +249,18 @@ TEST_SUITE("Pay for what you use") {
         constexpr T                            max = damp::numeric_limits<T>::max();
         typename Law<kLqgDistBare, T>::Tunable bare;
         typename Law<kLqgDistLoad, T>::Tunable load;
-        auto                                   lim = bare.limits();
-        CHECK(lim.disturbance.upper(0) == max);
-        lim.disturbance = {.lower = T{-1}, .upper = T{1}};
-        CHECK_FALSE(bare.set_limits(lim)); // a box the design left out: no clamp to move
-        CHECK(bare.limits().disturbance.upper(0) == max);
+        CHECK(bare.disturbance_limits().upper[0] == max);
+        static_assert(!detail::limits_held<typename Law<kLqgDistBare, T>::Tunable, design::DisturbanceLimits<>>); // a box the design left out: no clamp to move
+        const design::DisturbanceLimits      lim{.lower = T{-1}, .upper = T{1}};
         typename Law<kLqgDistBare, T>::Dense dense{damp::as<T>(kLqgDistBare)};
         CHECK(dense.set_limits(lim));
-        CHECK(load.limits().disturbance.upper(0) == static_cast<T>(0.5));
+        CHECK(load.disturbance_limits().upper[0] == static_cast<T>(0.5));
         CHECK(load.set_limits(lim));
-        CHECK(load.limits().disturbance.upper(0) == T{1});
+        CHECK(load.disturbance_limits().upper[0] == T{1});
         //! A load past the box: d̂ stops at it on the Law and on Law, and runs past it without one.
         Law<kLqgDistLoad, T>                   constant;
         typename Law<kLqgDistLoad, T>::Tunable held;
-        CHECK(constant.limits().disturbance.upper(0) == static_cast<T>(0.5));
+        CHECK(constant.disturbance_limits().upper[0] == static_cast<T>(0.5));
         ColVec<2, double> x{};
         for (int k = 0; k < 3000; ++k) {
             const ColVec<1, T> y{static_cast<T>(x(0))};

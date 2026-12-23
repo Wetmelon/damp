@@ -11,7 +11,7 @@
  *        options of design::state_feedback, design::mpc and the SISO designs (ActuatorLimits of
  *        design::esc, design::pll and design::relay_test too); DisturbanceLimits, the limits on a
  *        disturbance estimate, of design::state_feedback, design::mpc, design::innovation_dob and
- *        design::dob; and StateFeedbackLimits, the limits an LQ law takes at run time
+ *        design::dob; and IntegralLimits, the limits on a law's integral, which its set_limits takes
  *
  * Both matrix design families read them the same way, actuator_limits_of<NU, T>(opts...) and
  * actuator_rate_limits_of<NU, T>(opts...): the box among the options on the plant's inputs in its
@@ -21,7 +21,7 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/lq_shape.hpp" // IWYU pragma: export (StateFeedbackLimits<LqShape{…}, T>)
+#include "damp/controllers/lq_shape.hpp"
 #include "damp/design/detail/field.hpp"
 #include "damp/design/detail/limit_options.hpp"
 #include "damp/design/options.hpp"
@@ -63,10 +63,9 @@ namespace damp::design {
  * @endcode
  *
  * How a design applies the limits is on that design's page: an LQ law or a PID clamps its command,
- * and an MPC's QP constrains it. At run time, `set_limits()` of a law of one input takes this option
- * and `actuator_limits()` returns it; an LQ law and an MPC take them in a struct
- * (`StateFeedbackLimits::actuator`, `MPCLimits::actuator`). Use `back_calculate()` to report a stage
- * that clamps after the law.
+ * and an MPC's QP constrains it. At run time, `set_limits()` of a law takes this option and
+ * `actuator_limits()` returns it; an MPC takes it in a struct (`MPCLimits::actuator`). Use
+ * `back_calculate()` to report a stage that clamps after the law.
  * Every design refuses an end that is NaN or ±Inf, or a lower end above its upper one, with
  * `DesignStatus::invalid_parameter`. `design::relay_test` also refuses limits that clip a relay
  * level.
@@ -132,9 +131,8 @@ ActuatorLimits(L, U = {}) -> ActuatorLimits<1, detail::end_scalar_t<detail::fiel
  * A matrix design pays for this limit only when you give it. An MPC's QP then carries the
  * `NC * NU` rows on Δu, and an LQ law the clamp and the record of `u_prev`. Without it, an MPC
  * shapes its moves with `MPCCost::Rdu` alone. A limit given but left unbounded keeps the rows and
- * the clamp, so that `set_limits()` can change it at run time
- * (`StateFeedbackLimits::actuator_rate`, `MPCLimits::actuator_rate`), in the same units per second.
- * A law of one input takes this option there, and `actuator_rate_limits()` returns it.
+ * the clamp, so that `set_limits()` can change it at run time, in the same units per second: it takes
+ * this option, and `actuator_rate_limits()` returns it (an MPC's is `MPCLimits::actuator_rate`).
  *
  * A SISO law's `::Dense` runtime always holds a move limit, unbounded without one. It costs two
  * comparisons a tick, and RAM for the box and `u_prev`. The `Law` of a `constexpr` design holds one only when
@@ -174,14 +172,22 @@ ActuatorRateLimits(L, U = {}) -> ActuatorRateLimits<1, detail::end_scalar_t<deta
 
 /**
  * @struct IntegralLimits
- * @brief Bounds the integral term of a law, its I term or its resonant sum, in the command's units.
+ * @brief Bounds the integral term of a law: a PID's I term and a PR's resonant sum in the command's units,
+ *        and an LQ law's integrators ξ in their own.
  *
- * `set_limits()` of a PID, a Smith predictor, and a PR takes it, and `integral_limits()` returns it.
- * The term is clamped into the new limits at once. A tighter range than the `ActuatorLimits` leaves the
- * other terms their share of the command. The input count and the scalar come from the ends, as for
+ * `set_limits()` of a PID, a Smith predictor, a PR, an LQI, and an LQGI takes it, and
+ * `integral_limits()` returns it. A PID's and a PR's term is clamped into the new limits at once, and an
+ * LQ law's integrators at the next `predict()`. A tighter range than the `ActuatorLimits` leaves the other
+ * terms their share of the command. The count and the scalar come from the ends, as for
  * `ActuatorLimits`, and an end left out is unbounded.
  *
- * The design calls give the range that the law starts with as `AntiWindup{.limits = {...}}`.
+ * On an LQI or an LQGI it has one entry per integrator, not per input. It bounds the integrators' state
+ * @f$\xi \approx \int (y_{\mathrm{ref}} - y)\,dt@f$ itself, in the error's units times seconds, as
+ * `IntegralAction::limits` does in the design call. Their share of the command is @f$-K_\xi \xi@f$, so for
+ * a share of at most @f$s@f$ with one integrator and one input, give @f$\pm s / |K_\xi|@f$.
+ *
+ * The design calls give the range that the law starts with as `AntiWindup{.limits = {...}}`, and an LQ
+ * design's as `IntegralAction{.limits = {...}}`.
  *
  * @code
  * // A drive hot after a long pull: the integral may hold at most 60 % of the command
@@ -192,11 +198,11 @@ ActuatorRateLimits(L, U = {}) -> ActuatorRateLimits<1, detail::end_scalar_t<deta
  */
 template<size_t NU = 1, typename T = double>
 struct IntegralLimits {
-    static constexpr size_t inputs = NU;      ///< Number of inputs whose integral term is bounded
+    static constexpr size_t inputs = NU;      ///< Number of integral terms bounded: one, or an LQ law's integrators
     using option_kind = kind::IntegralLimits; ///< Design option kind
     // detail::end_left_out reads an end left out as unbounded.
-    detail::EndField<NU, T> lower = detail::no_end<NU, T>(damp::numeric_limits<T>::max());  ///< Lowest integral term per input [units of u]; left out, unbounded
-    detail::EndField<NU, T> upper = detail::no_end<NU, T>(-damp::numeric_limits<T>::max()); ///< Highest integral term per input [units of u]; left out, unbounded
+    detail::EndField<NU, T> lower = detail::no_end<NU, T>(damp::numeric_limits<T>::max());  ///< Lowest integral term [units of u; of ξ on an LQ law]; left out, unbounded
+    detail::EndField<NU, T> upper = detail::no_end<NU, T>(-damp::numeric_limits<T>::max()); ///< Highest integral term [units of u; of ξ on an LQ law]; left out, unbounded
 };
 
 // From the ends, each a braced list, a number for one entry, or `{}` for zeros (detail/field.hpp): the
@@ -222,13 +228,13 @@ IntegralLimits(L, U = {}) -> IntegralLimits<1, detail::end_scalar_t<detail::fiel
  * state, as in `ActuatorLimits`: `DisturbanceLimits{.lower = -2.0, .upper = 2.0}` for one.
  *
  * Without this option `d̂` is unbounded. The `Law` and the `::Tunable` of a `constexpr` LQ, MPC,
- * MHE, or filter design then hold no box and no clamp, and `set_limits()` refuses to add one. The
+ * MHE, or filter design then hold no box and no clamp, and `set_limits()` does not add one. The
  * dense runtime, `Law<kRes, T>::Dense`, always holds a box, unbounded at first, that `set_limits()`
- * can change (`StateFeedbackLimits::disturbance`, `MPCLimits::disturbance`, `MHELimits::disturbance`,
- * `ObserverLimits::disturbance`). On a filter (`design::kalman`, `design::observer`) both its
- * runtimes clamp: `FixedGainObserver` and the recursive `KalmanFilter`, whose covariance the clamp
- * leaves as it is.
- * `set_limits()` of a DOB and an InnovationDOB takes this option, and `disturbance_limits()` returns it.
+ * can change. On a filter (`design::kalman`, `design::observer`) both its runtimes clamp:
+ * `FixedGainObserver` and the recursive `KalmanFilter`, whose covariance the clamp leaves as it is.
+ * `set_limits()` of an LQ law, a filter, a DOB, and an InnovationDOB takes this option, and
+ * `disturbance_limits()` returns it. An MPC and an MHE take it in a struct
+ * (`MPCLimits::disturbance`, `MHELimits::disturbance`).
  *
  * An LQ, MPC, MHE, or filter design without a disturbance model does not compile with this option, and
  * neither does a design with a count other than its disturbance states (1 on a DOB or an InnovationDOB). Every design
@@ -255,37 +261,36 @@ DisturbanceLimits(const SL (&)[N], const SU (&)[N]) -> DisturbanceLimits<N, damp
 template<detail::FieldNumber L, detail::LimitEnd<1> U = detail::NotGiven>
 DisturbanceLimits(L, U = {}) -> DisturbanceLimits<1, detail::end_scalar_t<detail::field_scalar_t<L>, U>>;
 
+} // namespace damp::design
+
+namespace damp::detail {
+
+/** @brief The limits an LQ law's set_limits takes. An ADRC holds neither of an LQI's two, IntegralLimits and DemandLimit, which its design does not take (holds_limit). */
+using lq_limit_kinds = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::IntegralLimits, kind::DisturbanceLimits, kind::DemandLimit>;
+
 /**
- * @brief Runtime limits for a state-feedback controller (command, command rate, integrators,
- *        outer-state demand, and disturbance estimate) in physical units.
+ * @brief The limits of an LQ law as its design's result holds them: on its command, on the command's rate,
+ *        on its integrators, on what its gain's outer terms ask of one state, and on its disturbance estimate.
  *
- * A field left out is unbounded (the demand limit is off), and a field for something the law does
- * not have is empty. Changing a limit leaves the gain, the filter, and the target as designed. To
- * change one, read the limits, edit them, and set them back, as on an MPC (`MPCLimits`):
- * `auto l = law.limits(); l.actuator.upper(0) = ...; law.set_limits(l);`. Set the demand limit with
- * `l.demand = design::DemandLimit{...}` (`design::DemandLimits{...}` with as many caps where the
- * design nested some), and turn it off with `l.demand = {}`.
- * `StateFeedbackResult::limits` holds the limits the law starts with.
- *
- * Its shape names the sizes of the limits alone, the rest of the law's shape left out: the
- * `limits()` of an LQR on two states and one input is a
- * `StateFeedbackLimits<LqShape{.nx = 2, .nu = 1}, float>` whatever it holds beyond them (a target,
- * an operating point, a delay), as an MPC's are (`MPCLimits`).
+ * A field left out is unbounded (the demand limit is off), and a field for something the law does not have
+ * is empty. StateFeedback reads them as the options ActuatorLimits, ActuatorRateLimits, IntegralLimits,
+ * DemandLimit, and DisturbanceLimits.
  *
  * @tparam L The limits' sizes, an LqShape of which it reads `nx` (the plant's states, the demand
  *           limit's terms, then the integrators), `nu` (the inputs), `ni` (the integrators; 0:
  *           integral empty), `nd` (the filter's disturbance states; 0: disturbance empty), `ndu`
  *           (`nu` with an ActuatorRateLimits; 0: actuator_rate empty), and `nc` (the demand limit's
- *           caps: 1 for a DemandLimit or none, more for nested DemandLimits)
+ *           caps: 1 for a DemandLimit or none, more for nested DemandLimits), the rest of the law's
+ *           shape left out (lq_limits_shape)
  * @tparam T Scalar type
  */
 template<LqShape L, typename T = double>
 struct StateFeedbackLimits {
-    Bounds<L.nu, T>                           actuator{};      ///< Command bounds (from ActuatorLimits)
-    Bounds<L.ndu, T>                          actuator_rate{}; ///< Bounds on the command's rate, in u's units per second (from ActuatorRateLimits; L.ndu > 0)
-    Bounds<L.ni, T>                           integral{};      ///< Bounds on the integrators ξ (from IntegralAction::limits; L.ni > 0)
-    detail::DemandTerms<L.nx + L.ni, T, L.nc> demand{};        ///< Limit on what the outer terms ask of one state (from DemandLimit or DemandLimits; off by default)
-    Bounds<L.nd, T>                           disturbance{};   ///< Bounds on the disturbance estimate d̂, in d's units (from DisturbanceLimits; L.nd > 0)
+    Bounds<L.nu, T>                   actuator{};      ///< Command bounds (from ActuatorLimits)
+    Bounds<L.ndu, T>                  actuator_rate{}; ///< Bounds on the command's rate, in u's units per second (from ActuatorRateLimits; L.ndu > 0)
+    Bounds<L.ni, T>                   integral{};      ///< Bounds on the integrators ξ (from IntegralAction::limits; L.ni > 0)
+    DemandTerms<L.nx + L.ni, T, L.nc> demand{};        ///< Limit on what the outer terms ask of one state (from DemandLimit or DemandLimits; off by default)
+    Bounds<L.nd, T>                   disturbance{};   ///< Bounds on the disturbance estimate d̂, in d's units (from DisturbanceLimits; L.nd > 0)
 
     /** @brief Whether every limit is a box: its ends finite, the lower at most the upper, and the demand limit on a state of the plant's, not on one of its own outer terms. */
     [[nodiscard]] constexpr bool valid() const {
@@ -299,7 +304,13 @@ struct StateFeedbackLimits {
     }
 };
 
+} // namespace damp::detail
+
+namespace damp::design {
+
 namespace detail {
+
+using ::damp::detail::StateFeedbackLimits;
 
 /** @brief The box of a limit option's @p lower and @p upper vector ends (OutputLimits, StateLimits), in the scalar `T`: Bounds::as, so an unbounded end stays one. */
 template<typename T, size_t N, typename U>

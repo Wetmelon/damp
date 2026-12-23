@@ -137,15 +137,15 @@ TEST_SUITE("ActuatorRateLimits per second") {
         CHECK_FALSE(law.set_gains(slow_res));
         CHECK(law.sample_time() == static_cast<T>(Ts));
         LQR slower{slow_res};
-        CHECK(slower.limits().actuator_rate.upper(0) == static_cast<T>(per_tick / Ts));
+        CHECK(slower.actuator_rate_limits().upper[0] == static_cast<T>(per_tick / Ts));
         slower.update(ColVec<2, T>{T{-100}, T{0}});
         CHECK(within_ulps(slower.control(), static_cast<T>(per_tick / Ts) * static_cast<T>(slow)));
 
         //! A rate set at run time moves over the law's period, and reads back as it was set.
-        auto lim = slower.limits();
-        lim.actuator_rate.upper(0) = static_cast<T>(0.7);
+        auto lim = slower.actuator_rate_limits();
+        lim.upper = static_cast<T>(0.7);
         REQUIRE(slower.set_limits(lim));
-        CHECK(slower.limits().actuator_rate.upper(0) == static_cast<T>(0.7));
+        CHECK(slower.actuator_rate_limits().upper[0] == static_cast<T>(0.7));
         slower.reset();
         slower.update(ColVec<2, T>{T{-100}, T{0}});
         CHECK(within_ulps(slower.control(), static_cast<T>(0.7) * static_cast<T>(slow)));
@@ -273,7 +273,7 @@ TEST_SUITE("ActuatorRateLimits per second") {
         REQUIRE(rated.success);
         LQR a{damp::as<T>(rated)};
         LQR b{damp::as<T>(plain)};
-        CHECK(a.limits().actuator_rate.upper(0) == max / T{8});
+        CHECK(a.actuator_rate_limits().upper[0] == max / T{8});
         for (const T x0 : {T{-3}, T{50}, T{0.25}}) {
             a.update(ColVec<1, T>{x0});
             b.update(ColVec<1, T>{x0});
@@ -301,9 +301,7 @@ TEST_SUITE("ActuatorRateLimits per second") {
         REQUIRE(qp.valid());
         REQUIRE(pid.valid());
         for (const T bad : {nan, inf, -inf}) {
-            auto l = lq.limits();
-            l.actuator_rate.upper(0) = bad;
-            CHECK_FALSE(lq.set_limits(l));
+            CHECK_FALSE(lq.set_limits(design::ActuatorRateLimits{.upper = bad}));
             auto m = qp.limits();
             m.actuator_rate.lower(0) = bad;
             CHECK_FALSE(qp.set_limits(m));
@@ -311,7 +309,7 @@ TEST_SUITE("ActuatorRateLimits per second") {
             p.upper = bad;
             CHECK_FALSE(pid.set_limits(p));
         }
-        CHECK(lq.limits().actuator_rate.upper(0) == T{2}); // nothing changed
+        CHECK(lq.actuator_rate_limits().upper[0] == T{2}); // nothing changed
         CHECK(qp.limits().actuator_rate.lower(0) == T{-2});
         CHECK(pid.actuator_rate_limits().upper[0] == T{2});
     }

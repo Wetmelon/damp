@@ -33,6 +33,7 @@
 #include "damp/systems/state_space.hpp"
 #include "damp/toolbox/bounds.hpp"
 #include "doctest.h"
+#include "limit_checks.hpp"
 #include "nonfinite.hpp"
 #include "ulps.hpp"
 
@@ -288,11 +289,11 @@ TEST_SUITE("LQ limits") {
         CHECK(damp::abs(law.control() - u_near) <= T{4} * eps<T>() * damp::abs(u_near)); // inside the box: the law itself
 
         // A rail that moves is set at run time.
-        auto lim = law.limits();
-        CHECK(lim.actuator.upper(0) == static_cast<T>(kLimit));
-        lim.actuator = {.lower = T{-5}, .upper = T{5}};
+        auto lim = law.actuator_limits();
+        CHECK(lim.upper[0] == static_cast<T>(kLimit));
+        lim = {.lower = T{-5}, .upper = T{5}};
         REQUIRE(law.set_limits(lim));
-        CHECK(law.limits().actuator.upper(0) == T{5});
+        CHECK(law.actuator_limits().upper[0] == T{5});
         law.update(far);
         CHECK(damp::abs(law.control()) == T{5});
     }
@@ -385,8 +386,8 @@ TEST_SUITE("LQ limits") {
         };
         CHECK(hold(T{1}) == static_cast<T>(0.05));
         CHECK(hold(T{-1}) == static_cast<T>(-0.02));
-        auto lim = law.limits();
-        lim.integral.lower(0) = static_cast<T>(-0.5);
+        auto lim = law.integral_limits();
+        lim.lower = static_cast<T>(-0.5);
         REQUIRE(law.set_limits(lim));
         CHECK(hold(T{-1}) == static_cast<T>(-0.5));
     }
@@ -410,12 +411,12 @@ TEST_SUITE("LQ limits") {
             }
             return worst;
         };
-        auto lim = law.limits();
-        lim.disturbance = {.lower = static_cast<T>(-0.2), .upper = static_cast<T>(0.2)};
+        auto lim = law.disturbance_limits();
+        lim = {.lower = static_cast<T>(-0.2), .upper = static_cast<T>(0.2)};
         REQUIRE(law.set_limits(lim));
         CHECK(hold() <= static_cast<T>(0.2));
         CHECK(law.disturbance_estimate() == static_cast<T>(0.2));
-        lim.disturbance.upper(0) = T{1};
+        lim.upper = T{1};
         REQUIRE(law.set_limits(lim));
         static_cast<void>(hold());
         CHECK(static_cast<double>(law.disturbance_estimate()) == doctest::Approx(0.5).epsilon(1e-3));
@@ -433,10 +434,8 @@ TEST_SUITE("LQ limits") {
         LQI     bounded{damp::as<T>(res)};
         LQI     clamped{damp::as<T>(res)};
         const T lim = static_cast<T>(0.3);
-        auto    limits = bounded.limits();
-        limits.demand = design::DemandLimit{.state = 1, .outer = {0, 2}, .lower = -lim, .upper = lim}; // the position and the integrator
-        REQUIRE(bounded.set_limits(limits));
-        const auto&        K = clamped.K; // [p, v, ξ]
+        REQUIRE(bounded.set_limits(design::DemandLimit{.state = 1, .outer = {0, 2}, .lower = -lim, .upper = lim})); // the position and the integrator
+        const auto&        K = clamped.K;                                                                           // [p, v, ξ]
         const auto         d = discretize(mass, kTs).value();
         const auto         model = StateSpace{.A = damp::as<T>(d.A), .B = damp::as<T>(d.B), .C = damp::as<T>(d.C), .Ts = static_cast<T>(kTs)};
         const ColVec<1, T> r{T{5}};
@@ -473,11 +472,9 @@ TEST_SUITE("LQ limits") {
         constexpr StateSpace            noisy{.A = mass.A, .B = mass.B, .C = mass.C, .G = Matrix<2, 2>::identity(), .H = Matrix<1, 1>::identity()};
         const auto                      of = design::state_feedback(noisy, kTs, kFree, noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(of.success);
-        LQG  of_bounded{damp::as<T>(of)};
-        LQG  of_clamped{damp::as<T>(of)};
-        auto of_limits = of_bounded.limits();
-        of_limits.demand = design::DemandLimit{.state = 1, .outer = {0}, .lower = -lim, .upper = lim};
-        REQUIRE(of_bounded.set_limits(of_limits));
+        LQG of_bounded{damp::as<T>(of)};
+        LQG of_clamped{damp::as<T>(of)};
+        REQUIRE(of_bounded.set_limits(design::DemandLimit{.state = 1, .outer = {0}, .lower = -lim, .upper = lim}));
         const auto& Kf = of_clamped.K;
         xa = ColVec<2, T>{};
         xb = ColVec<2, T>{};
@@ -506,8 +503,7 @@ TEST_SUITE("LQ limits") {
         CHECK(static_cast<double>(xa(0)) == doctest::Approx(5.0).epsilon(1e-3));
 
         LQI off{damp::as<T>(res)}; // the demand limit off again: the plain law
-        limits.demand = {};
-        REQUIRE(bounded.set_limits(limits));
+        REQUIRE(bounded.set_limits(design::DemandLimit<1>{}));
         bounded.reset();
         off.update(ColVec<2, T>{T{-3}, T{0}});
         bounded.update(ColVec<2, T>{T{-3}, T{0}});
@@ -526,8 +522,8 @@ TEST_SUITE("LQ limits") {
         static_assert(sizeof(Law<kPlain, float>::Tunable) + sizeof(detail::DemandTerms<3, float>) + (2 * sizeof(float)) <= sizeof(Law<kBounded, float>::Tunable));
         Law<kBounded, float>::Tunable constant{};
         LQI                           held{kBounded.as<float>()};
-        CHECK(held.limits().demand.state == 1);
-        CHECK(constant.limits().demand.same(held.limits().demand)); // limits() reports the constant
+        CHECK(held.demand_limit().state == 1);
+        CHECK(detail::Access::limits(constant).demand.same(detail::Access::limits(held).demand)); // the constant
         for (int k = 0; k < 50; ++k) {
             const ColVec<2, float> x{-4.0f + (0.01f * static_cast<float>(k)), 0.0f};
             CHECK(within_ulps(constant.step(ColVec{1.0f}, x), held.step(ColVec{1.0f}, x), 64.0f, 1.0f)); // two laws, one formula: to rounding, which the integrator carries
@@ -541,7 +537,7 @@ TEST_SUITE("LQ limits") {
         CHECK(design::state_feedback(kMass, kTs, kFree, design::DemandLimit{.outer = {0}}).status == design::DesignStatus::invalid_parameter);                                                   // no state
         const auto lqr = design::state_feedback(kMass, kTs, kFree, design::DemandLimit{.state = 1, .outer = {0}, .lower = -0.3, .upper = 0.3});
         REQUIRE(lqr.success);
-        CHECK(LQR{lqr}.limits().demand.state == 1); // the plain regulator's result carries it too
+        CHECK(LQR{lqr}.demand_limit().state == 1); // the plain regulator's result carries it too
     }
 
     TEST_CASE("a constexpr design's Law carries the limits, in float") {
@@ -550,17 +546,17 @@ TEST_SUITE("LQ limits") {
         static_assert(kLqi.success && kLqr.success);
         Law<kLqi, float>::Tunable lqi;
         Law<kLqr, float>::Tunable lqr;
-        CHECK(lqi.limits().actuator.upper(0) == 1.05f);
-        CHECK(lqi.limits().integral.lower(0) == -0.05f);
-        CHECK(lqr.limits().actuator.lower(0) == -1.05f);
+        CHECK(lqi.actuator_limits().upper[0] == 1.05f);
+        CHECK(lqi.integral_limits().lower[0] == -0.05f);
+        CHECK(lqr.actuator_limits().lower[0] == -1.05f);
         lqr.update(ColVec{100.0f, 0.0f});
         CHECK(lqr.control() == -1.05f);
 
         // No limit given: unbounded in float too (an end at double's max is float's, not an overflow).
         static constexpr auto      kOpen = design::state_feedback(plant(), kTs, design::LQRCost{.Q = Q, .R = 1.0}, design::IntegralAction{.Q = 80.0});
         Law<kOpen, float>::Tunable open;
-        CHECK(open.limits().actuator.upper(0) == damp::numeric_limits<float>::max());
-        CHECK(open.limits().integral.lower(0) == -damp::numeric_limits<float>::max());
+        CHECK(open.actuator_limits().upper[0] == damp::numeric_limits<float>::max());
+        CHECK(open.integral_limits().lower[0] == -damp::numeric_limits<float>::max());
     }
 
     TEST_CASE("refusals: a lower limit above its upper one") {
@@ -669,8 +665,8 @@ TEST_SUITE("LQ limits") {
             prev = u;
         }
         CHECK(prev == kLimit);
-        auto lim = law.limits();
-        lim.actuator = {.lower = -0.5, .upper = 0.5}; // u_prev = 1.05 now lies outside the actuator box
+        auto lim = law.actuator_limits();
+        lim = {.lower = -0.5, .upper = 0.5}; // u_prev = 1.05 now lies outside the actuator box
         REQUIRE(law.set_limits(lim));
         CHECK(law.control() == 0.5); // [0.95, 1.15] and [−0.5, 0.5] do not meet: the actuator box's nearest end
         law.update(ColVec{100.0, 0.0});
@@ -722,22 +718,20 @@ TEST_SUITE("LQ limits") {
     TEST_CASE("an LQ law's move limit is in its limits() only with the option, and set_limits moves it or refuses a bad one") {
         LQR rated{design::state_feedback(plant(), kTs, kFree, kRate)};
         LQR plain{design::state_feedback(plant(), kTs, kFree)};
-        static_assert(std::is_same_v<decltype(rated.limits().actuator_rate), Bounds<1>> && std::is_same_v<decltype(plain.limits().actuator_rate), Bounds<0>>);
-        auto lim = rated.limits();
-        CHECK(lim.actuator_rate.lower(0) == -kStep / kTs);
-        lim.actuator_rate = {.lower = -25.0, .upper = 50.0}; // per second: −0.25 and 0.5 a tick
+        static_assert(std::is_same_v<decltype(rated.actuator_rate_limits()), design::ActuatorRateLimits<1>> && !detail::limits_held<decltype(plain), design::ActuatorRateLimits<>>);
+        auto lim = rated.actuator_rate_limits();
+        CHECK(lim.lower[0] == -kStep / kTs);
+        lim = {.lower = -25.0, .upper = 50.0}; // per second: −0.25 and 0.5 a tick
         REQUIRE(rated.set_limits(lim));
-        CHECK(rated.limits().actuator_rate.upper(0) == 50.0); // read back as set
+        CHECK(rated.actuator_rate_limits().upper[0] == 50.0); // read back as set
         rated.update(ColVec{-100.0, 0.0});
         CHECK(within_ulps(rated.control(), 0.5));
         rated.update(ColVec{100.0, 0.0});
         CHECK(within_ulps(rated.control(), 0.25));
         const double nan = runtime_nan();
-        for (const Bounds<1>& bad : {Bounds<1>{.lower = 0.1, .upper = -0.1}, Bounds<1>{.lower = nan}, Bounds<1>{.upper = nan}}) {
-            auto refused = rated.limits();
-            refused.actuator_rate = bad;
-            CHECK_FALSE(rated.set_limits(refused));
-            CHECK(rated.limits().actuator_rate.upper(0) == 50.0); // nothing changed
+        for (const design::ActuatorRateLimits<>& bad : {design::ActuatorRateLimits{.lower = 0.1, .upper = -0.1}, design::ActuatorRateLimits{.lower = nan}, design::ActuatorRateLimits{.upper = nan}}) {
+            CHECK_FALSE(rated.set_limits(bad));
+            CHECK(rated.actuator_rate_limits().upper[0] == 50.0); // nothing changed
         }
     }
 
@@ -773,17 +767,17 @@ TEST_SUITE("LQ limits") {
         static constinit Law<kRes, float>::Tunable at_start{};
         Law<kRes, float>                           constant{};
         LQI                                        held{kRes.as<float>()};
-        CHECK(at_start.limits().actuator_rate.upper(0) == static_cast<float>(kStep / kTs));
+        CHECK(at_start.actuator_rate_limits().upper[0] == static_cast<float>(kStep / kTs));
         static_assert(ReadsLimits<Law<kRes, float>> && !HoldsLimits<Law<kRes, float>>); // the type's, as its gains are
-        CHECK(constant.limits().actuator_rate.upper(0) == static_cast<float>(kStep / kTs));
+        CHECK(constant.actuator_rate_limits().upper[0] == static_cast<float>(kStep / kTs));
         for (int k = 0; k < 50; ++k) {
             const ColVec<2, float> x{-4.0f + (0.01f * static_cast<float>(k)), 0.0f};
             CHECK(within_ulps(constant.step(ColVec{1.0f}, x), held.step(ColVec{1.0f}, x), 64.0f, 1.0f)); // two laws, one formula: to rounding, which the integrator carries
         }
         Law<kRes, float>::Tunable law{};
         LQI                       fresh{kRes.as<float>()};
-        auto                      lim = law.limits();
-        lim.actuator_rate = {.lower = -1.0f, .upper = 1.0f}; // 0.01 a tick
+        auto                      lim = law.actuator_rate_limits();
+        lim = {.lower = -1.0f, .upper = 1.0f}; // 0.01 a tick
         REQUIRE(law.set_limits(lim));
         REQUIRE(fresh.set_limits(lim));
         for (int k = 0; k < 50; ++k) {
@@ -834,8 +828,8 @@ TEST_SUITE("LQ limits") {
         law.integral.xi(0) = T{0.5};
         CHECK(tick() == static_cast<T>(kLimit));
         CHECK(law.integral.xi(0) == T{0.5}); // held against the clamp
-        auto lim = law.limits();
-        lim.integral.upper(0) = T{0.25};
+        auto lim = law.integral_limits();
+        lim.upper = T{0.25};
         REQUIRE(law.set_limits(lim));
         CHECK(tick() == static_cast<T>(kLimit));
         CHECK(law.integral.xi(0) == T{0.25});
@@ -1273,7 +1267,7 @@ TEST_SUITE("LQ limits") {
         CHECK(lqgi.limits.integral.upper(0) == 0.3);
         CHECK(lqgi.tracking_time == 0.05);
         const LQGI law{lqgi.as<float>()};
-        CHECK(law.limits().integral.lower(0) == -0.3f);
+        CHECK(law.integral_limits().lower[0] == -0.3f);
         CHECK(law.tracking_time() == 0.05f);
         CHECK(law.integral.unwind(0, 0) != 0.0f);
 
@@ -1310,61 +1304,107 @@ TEST_SUITE("LQ limits") {
         CHECK(law.tracking_time() == 0.2);
     }
 
+    TEST_CASE_TEMPLATE("set_limits takes the design's options on every LQ law, about a point far from 0 too, and a getter gives each back (#701)", T, float, double) {
+        using test::check_limits;
+        const design::ActuatorLimits     u{.lower = T{-0.75}, .upper = T{0.5}};
+        const design::ActuatorRateLimits du{.lower = T{-7}, .upper = T{6}};
+        const design::IntegralLimits     xi{.lower = T{-0.25}, .upper = T{0.375}};
+        const design::DisturbanceLimits  d{.lower = T{-3}, .upper = T{2}};
+        const auto                       demand_of = [](const auto& law, T lower, T upper) { // the law's own option, on a demand of its own
+            auto o = law.demand_limit();
+            o.state = 1;
+            o.outer[0] = 0;
+            o.lower = lower;
+            o.upper = upper;
+            return o;
+        };
+        constexpr design::InputDisturbance load{.walk = 1.0};
+        LQR                                lqr{damp::as<T>(design::state_feedback(plant(), kTs, kFree))};
+        check_limits(lqr, u, demand_of(lqr, T{-0.5}, T{0.25}));
+        LQI lqi{damp::as<T>(design::state_feedback(plant(), kTs, kFree, kBound, kRate, kIntegral))};
+        check_limits(lqi, xi, demand_of(lqi, T{-0.5}, T{0.25}), du, u); // in any order
+        LQG lqg{damp::as<T>(design::state_feedback(plant(), kTs, kFree, kRate, kNoise, load))};
+        check_limits(lqg, u, du, d, demand_of(lqg, T{-0.5}, T{0.25}));
+        LQGI lqgi{damp::as<T>(design::state_feedback(plant(), kTs, kFree, kNoise, kIntegral))};
+        check_limits(lqgi, u, xi, demand_of(lqgi, T{-0.5}, T{0.25}));
+
+        // About a point the limits are absolute: one that is left out, or put back, stays to the bit.
+        constexpr design::OperatingPoint far{.x = {4096.1, 4096.3}, .u = {4096.7}, .y = {4096.1}};
+        LQGI                             at_far{damp::as<T>(design::state_feedback(plant(), kTs, kFree, kNoise, kIntegral, far, design::ActuatorLimits{.lower = 4095.3, .upper = 4097.9}))};
+        check_limits(at_far, design::ActuatorLimits{.lower = static_cast<T>(4095.9), .upper = static_cast<T>(4097.1)}, xi, demand_of(at_far, static_cast<T>(4096.2), static_cast<T>(4096.6)));
+
+        // One kind on a law with none of the others, and what each law has a place for.
+        static_assert(!detail::limits_held<decltype(lqr), design::IntegralLimits<>> && !detail::limits_held<decltype(lqr), design::DisturbanceLimits<>> && !detail::limits_held<decltype(lqr), design::ActuatorRateLimits<>>);
+        static_assert(!detail::limits_held<decltype(lqgi), design::DisturbanceLimits<>> && detail::limits_held<decltype(lqgi), design::ActuatorLimits<>, design::IntegralLimits<>, design::DemandLimit<1>>);
+    }
+
+    TEST_CASE("demand_limit() gives the limit back as it was given, its list padded, and set_limits puts it back or turns it off (#701)") {
+        LQI        law{design::state_feedback(plant(), kTs, kFree, kIntegral, design::DemandLimit{.state = 1, .outer = {2, 0}, .lower = -0.3})};
+        const auto given = law.demand_limit();
+        static_assert(std::is_same_v<decltype(given), const design::DemandLimit<3>>);
+        CHECK(given.state == 1);
+        CHECK(given.outer[0] == 0); // in order
+        CHECK(given.outer[1] == 2);
+        CHECK(given.outer[2] == static_cast<size_t>(-1)); // no term
+        CHECK(given.lower == -0.3);
+        CHECK(given.upper == damp::numeric_limits<double>::max());
+        const auto held = detail::Access::limits(law).demand;
+        REQUIRE(law.set_limits(given));
+        CHECK(detail::Access::limits(law).demand.same(held));
+
+        REQUIRE(law.set_limits(design::DemandLimit<1>{})); // off
+        const auto off = law.demand_limit();
+        CHECK(off.state == static_cast<size_t>(-1));
+        CHECK(off.outer[0] == static_cast<size_t>(-1));
+        REQUIRE(law.set_limits(off)); // off, from the getter
+        CHECK(law.demand_limit().state == static_cast<size_t>(-1));
+        REQUIRE(law.set_limits(given)); // and on again
+        CHECK(detail::Access::limits(law).demand.same(held));
+    }
+
     TEST_CASE("set_limits refuses a box whose lower end is above its upper one, or a demand limit the law cannot hold, and changes nothing") {
         //! The limits were public members, and nothing checked one set at run time: an inverted actuator limit
         //! clamped every command to its upper end.
         const auto res = design::state_feedback(plant(), kTs, kFree, kBound, kIntegral);
         REQUIRE(res.success);
-        LQI             law{res};
-        const auto      before = law.limits();
-        const Bounds<1> inverted{.lower = 1.0, .upper = -1.0};
-        const auto      refused = [&](const auto& lim) {
-            const bool taken = law.set_limits(lim);
-            const auto now = law.limits();
+        LQI                          law{res};
+        const auto                   before = detail::Access::limits(law);
+        const design::ActuatorLimits inverted{.lower = 1.0, .upper = -1.0};
+        const auto                   refused = [&](const auto&... lim) {
+            const bool taken = law.set_limits(lim...);
+            const auto now = detail::Access::limits(law);
             return !taken && now.actuator.lower(0) == before.actuator.lower(0) && now.actuator.upper(0) == before.actuator.upper(0)
                 && now.integral.lower(0) == before.integral.lower(0) && now.integral.upper(0) == before.integral.upper(0)
                 && now.demand.same(before.demand);
         };
-        auto lim = before;
-        lim.actuator = inverted;
-        lim.integral = {.lower = -0.1, .upper = 0.1}; // a good limit beside it is not taken either
-        CHECK(refused(lim));
-        lim = before;
-        lim.integral = inverted;
-        CHECK(refused(lim));
-        lim = before;
-        lim.demand = design::DemandLimit{.state = 2, .outer = {0}}; // the integrator: not a plant state
-        CHECK(refused(lim));
-        lim.demand = design::DemandLimit{.state = 1, .outer = {1}}; // asks of itself
-        CHECK(refused(lim));
-        lim.demand = design::DemandLimit{.state = 1, .outer = {3}}; // past the terms
-        CHECK(refused(lim));
-        lim.demand = design::DemandLimit{.state = 1, .outer = {0, 0}}; // listed twice
-        CHECK(refused(lim));
-        lim.demand = design::DemandLimit{.state = 1, .outer = {0}, .lower = inverted.lower(0), .upper = inverted.upper(0)};
-        CHECK(refused(lim));
+        CHECK(refused(inverted, design::IntegralLimits{.lower = -0.1, .upper = 0.1})); // a good limit beside it is not taken either
+        CHECK(refused(design::IntegralLimits{.lower = 1.0, .upper = -1.0}));
+        CHECK(refused(design::DemandLimit{.state = 2, .outer = {0}}));                             // the integrator: not a plant state
+        CHECK(refused(design::DemandLimit{.state = 1, .outer = {1}}));                             // asks of itself
+        CHECK(refused(design::DemandLimit{.state = 1, .outer = {3}}));                             // past the terms
+        CHECK(refused(design::DemandLimit{.state = 1, .outer = {0, 0}}));                          // listed twice
+        CHECK(refused(design::DemandLimit{.outer = {0}, .lower = -1.0, .upper = 1.0}));            // ends and no state: not the limit off
+        CHECK(refused(design::DemandLimit{.state = 1, .outer = {static_cast<size_t>(-1)}}));       // lists no term
+        CHECK(refused(design::DemandLimit{.state = 1, .outer = {0, static_cast<size_t>(-1), 2}})); // a gap in its list
+        CHECK(refused(design::DemandLimit{.state = 1, .outer = {0}, .lower = 1.0, .upper = -1.0}));
+        CHECK(refused(design::ActuatorLimits{.lower = -0.5, .upper = 0.5}, design::DemandLimit{.state = 2, .outer = {0}}));
         law.update(ColVec{100.0, 0.0});
         CHECK(law.control(ColVec{0.0}) == -kLimit); // the design's box, still
 
         //! Every LQ law refuses one, and an LQG with a disturbance model an inverted disturbance limit too.
         const auto inverted_refused = [&](auto runtime) {
-            auto       l = runtime.limits();
-            const auto u = l.actuator;
-            l.actuator = inverted;
-            return !runtime.set_limits(l) && runtime.limits().actuator.lower(0) == u.lower(0) && runtime.limits().actuator.upper(0) == u.upper(0);
+            const auto u = runtime.actuator_limits();
+            return !runtime.set_limits(inverted) && runtime.actuator_limits().lower[0] == u.lower[0] && runtime.actuator_limits().upper[0] == u.upper[0];
         };
         CHECK(inverted_refused(LQR{design::state_feedback(plant(), kTs, kFree, kBound)}));
         CHECK(inverted_refused(LQG{design::state_feedback(plant(), kTs, kFree, kBound, kNoise)}));
         CHECK(inverted_refused(LQGI{design::state_feedback(plant(), kTs, kFree, kBound, kNoise, kIntegral)}));
         LQG of{design::state_feedback(plant(), kTs, kFree, kBound, kNoise, design::InputDisturbance{.walk = 1.0})};
         CHECK(inverted_refused(of));
-        auto d = of.limits();
-        d.disturbance = inverted;
-        CHECK_FALSE(of.set_limits(d));
-        CHECK(of.limits().disturbance.upper(0) == damp::numeric_limits<double>::max());
-        d.disturbance = {.lower = -0.2, .upper = 0.2};
-        CHECK(of.set_limits(d));
-        CHECK(of.limits().disturbance.upper(0) == 0.2);
+        CHECK_FALSE(of.set_limits(design::DisturbanceLimits{.lower = 1.0, .upper = -1.0}));
+        CHECK(of.disturbance_limits().upper[0] == damp::numeric_limits<double>::max());
+        CHECK(of.set_limits(design::DisturbanceLimits{.lower = -0.2, .upper = 0.2}));
+        CHECK(of.disturbance_limits().upper[0] == 0.2);
     }
 
     TEST_CASE("a constexpr design's Law sets its limits as the runtime does, within its structure; its Law's are the type's, its demand limit among them") {
@@ -1376,26 +1416,25 @@ TEST_SUITE("LQ limits") {
         Law<kRes, float>::Tunable                  law{};
         Law<kRes, float>                           constant{};
         LQI                                        held{kRes.as<float>()};
-        CHECK(at_start.limits().actuator.upper(0) == static_cast<float>(kLimit));
-        CHECK(at_start.limits().integral.upper(0) == damp::numeric_limits<float>::max());
+        CHECK(at_start.actuator_limits().upper[0] == static_cast<float>(kLimit));
+        CHECK(at_start.integral_limits().upper[0] == damp::numeric_limits<float>::max());
         //! Law's limits are the type's, as its gains are: it reports the design's, demand limit and all.
         static_assert(ReadsLimits<Law<kRes, float>> && !HoldsLimits<Law<kRes, float>>);
-        CHECK(constant.limits().demand.same(held.limits().demand));
-        CHECK(constant.limits().demand.state == 1);
-        CHECK(constant.limits().actuator.upper(0) == static_cast<float>(kLimit));
-        auto lim = law.limits();
-        lim.actuator = {.lower = -0.5f, .upper = 0.5f};
-        //! The design gives no IntegralAction::limits: its Law holds none, reads them back
-        //! unbounded and refuses to add them (nothing changed); the runtime with members takes them.
-        auto integral = lim;
-        integral.integral = {.lower = -0.2f, .upper = 0.2f};
-        CHECK_FALSE(law.set_limits(integral));
-        CHECK(law.limits().actuator.upper(0) == static_cast<float>(kLimit));
+        CHECK(detail::Access::limits(constant).demand.same(detail::Access::limits(held).demand));
+        CHECK(constant.demand_limit().state == 1);
+        CHECK(constant.actuator_limits().upper[0] == static_cast<float>(kLimit));
+        const design::ActuatorLimits lim{.lower = -0.5f, .upper = 0.5f};
+        //! The design gives no IntegralAction::limits: its Law holds none and reads them back unbounded, and
+        //! one added does not compile; the runtime with members takes them.
+        const design::IntegralLimits integral{.lower = -0.2f, .upper = 0.2f};
+        static_assert(!detail::limits_held<Law<kRes, float>::Tunable, design::IntegralLimits<>> && detail::limits_held<decltype(held), design::IntegralLimits<>>);
+        CHECK(law.actuator_limits().upper[0] == static_cast<float>(kLimit));
         CHECK(held.set_limits(integral));
-        REQUIRE(held.set_limits(lim));
+        CHECK(held.actuator_limits().upper[0] == static_cast<float>(kLimit)); // the kind left out stays
+        REQUIRE(held.set_limits(lim, design::IntegralLimits<>{}));
         REQUIRE(law.set_limits(lim));
-        CHECK(law.limits().actuator.upper(0) == 0.5f);
-        CHECK(law.limits().integral.lower(0) == -damp::numeric_limits<float>::max());
+        CHECK(law.actuator_limits().upper[0] == 0.5f);
+        CHECK(law.integral_limits().lower[0] == -damp::numeric_limits<float>::max());
         for (int k = 0; k < 50; ++k) {
             const ColVec<2, float> x{-4.0f + (0.01f * static_cast<float>(k)), 0.0f};
             const float            u = law.step(1.0f, x);
@@ -1404,16 +1443,15 @@ TEST_SUITE("LQ limits") {
         }
 
         //! The design gives a demand limit, so its Law holds one: another, or none, is taken as the runtime takes it.
-        auto other = lim;
-        other.actuator = {.lower = -0.1f, .upper = 0.1f};
-        other.demand = design::DemandLimit{.state = 1, .outer = {0}, .lower = -0.3f, .upper = 0.3f};
-        CHECK(law.set_limits(other));
-        CHECK(law.limits().demand.same(other.demand));
-        other.demand = {};
-        CHECK(law.set_limits(other));
-        CHECK(law.limits().demand.state == detail::DemandTerms<3, float>::none);
-        CHECK(held.set_limits(other));
-        CHECK(held.limits().demand.state == detail::DemandTerms<3, float>::none);
+        const design::ActuatorLimits less{.lower = -0.1f, .upper = 0.1f};
+        const design::DemandLimit    other{.state = 1, .outer = {0}, .lower = -0.3f, .upper = 0.3f};
+        CHECK(law.set_limits(less, other));
+        CHECK(detail::Access::limits(law).demand.same(detail::DemandTerms<3, float>(other)));
+        CHECK(law.set_limits(design::DemandLimit<1>{}));
+        CHECK(law.demand_limit().state == static_cast<size_t>(-1));
+        CHECK(law.actuator_limits().upper[0] == 0.1f);
+        CHECK(held.set_limits(less, design::DemandLimit<1>{}));
+        CHECK(held.demand_limit().state == static_cast<size_t>(-1));
     }
 
     TEST_CASE("an ActuatorRateLimits costs an LQ law its box and the move's, and the base of the move where it keeps no record") {
@@ -1464,9 +1502,9 @@ TEST_SUITE("LQ limits") {
         REQUIRE(lqr.control() > 0.1);
         REQUIRE(law.control() > 0.1);
 
-        auto lq_lim = lqr.limits();
+        auto lq_lim = lqr.actuator_limits();
         auto mpc_lim = law.limits();
-        lq_lim.actuator = {.lower = -0.1, .upper = 0.1};
+        lq_lim = {.lower = -0.1, .upper = 0.1};
         mpc_lim.actuator = {.lower = -0.1, .upper = 0.1};
         REQUIRE(lqr.set_limits(lq_lim));
         REQUIRE(law.set_limits(mpc_lim));
@@ -1474,11 +1512,11 @@ TEST_SUITE("LQ limits") {
         CHECK(law.control() == doctest::Approx(0.1).epsilon(1e-12));
         CHECK(law.last_qp_status() == QPStatus::Success);
 
-        lq_lim.actuator = {.lower = 0.1, .upper = -0.1};
+        lq_lim = {.lower = 0.1, .upper = -0.1};
         mpc_lim.actuator = {.lower = 0.1, .upper = -0.1};
         CHECK_FALSE(lqr.set_limits(lq_lim));
         CHECK_FALSE(law.set_limits(mpc_lim));
-        CHECK(lqr.limits().actuator.upper(0) == 0.1);
+        CHECK(lqr.actuator_limits().upper[0] == 0.1);
         CHECK(law.limits().actuator.upper(0) == 0.1);
     }
 }

@@ -157,7 +157,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | What the last update did | `last_status()`, an `UpdateStatus`: `ok`, `refused`, or `rejected`, on the filters and the laws that run on one | a status enum per family |
 | A reading or an argument that is not finite | A law's tick does not check its arguments: that is the application's job, as the guide says. A filter refuses a reading that is not finite (#187), and time still propagates: the filter predicts, the delay states move on, and an LQGI's integrators hold on a reading its filter refused (#705) | a check of the tick's arguments in a law |
 | Whether it can run | `valid()` | |
-| Limits | `set_limits(opts...)` with the design's options, the kinds left out kept, false and nothing changed when refused; a getter per kind, `actuator_limits()` (#701; `design/detail/limit_options.hpp`). The LQ laws, MPC, MHE, and the Kalman filters: `limits()` and `set_limits(lim)` until its stages 2 and 3 | a public limits struct per law |
+| Limits | `set_limits(opts...)` with the design's options, the kinds left out kept, false and nothing changed when refused; a getter per kind, `actuator_limits()` (#701; `design/detail/limit_options.hpp`). MPC and MHE: `limits()` and `set_limits(lim)` until its stage 3 | a public limits struct per law |
 | Gains | `gains()`, `set_gains(g)`, and `set_gains(res)` for a redesign | |
 | The input applied | `back_calculate(u_sat, u_ff = {})`, and `track(u, …)` while another source drives the plant | |
 | The last command | `last_command()` (#590) | `applied()` |
@@ -216,7 +216,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
 - A law or an estimator about a point is absolute at every boundary:
   - in: readings, inputs, references, a planned trajectory, `reset(x0)`, and `set_state(x)`;
   - out: the command, `last_command()`, `state()`, `step()`'s return and every estimate;
-  - limits: in the design's options, `limits()`, and `set_limits(lim)` alike. One the tick reads as a deviation is shifted where the limit or the point is set (`detail::bounds_less`, `detail::demand_box_about`), never on the tick.
+  - limits: in the design's options, the getters, and `set_limits(…)` alike. One the tick reads as a deviation is shifted where the limit or the point is set (`detail::bounds_less`, `detail::demand_box_about`), never on the tick.
 - `set_operating_point(op)` takes the plant's point, the `design::OperatingPoint` the design took, on every runtime:
   - `.x` and `.u` left out are 0, and `.y` left out does not compile on a runtime that reads it (a filter's readings, y_ref in y's units, output limits);
   - a runtime whose model holds more than the plant (delay states, a measured disturbance's input) places the point on it itself (`detail::filter_point`), and `operating_point()` returns the plant's point. A filter's type names the plant its point is of (its `ObserverShape`'s `.nxp`, `.nup`, and `.nidp`, read as a `detail::PointPlant`), so a point of another size does not compile;
@@ -332,7 +332,7 @@ AI assistants read `llms.txt` (docs/site/llms.md: the rules for writing Damp cod
 - **A runtime:** a public type with member functions in `controllers/`, `estimation/`, `identification/`, `filters/`, or `design/`. The page links the designs whose result its constructors take, and each of those design pages links back.
   - `@brief`: one sentence in the voice below, with what it runs (`Runs a second-order IIR section, such as a notch or a band-pass.`). The body says how to use it: the tick, its order where it matters, and an `@code` with the design and the tick.
   - Every public constructor and member function has a one-sentence `@brief`, and a `@param` or a `@return` where the name does not say it all. A `@return` gives what comes back, not its type.
-  - A table headed `| Member | What it is |` (or with a third column) in the body leads the page's Object functions. A type takes one when its functions come from a `detail` base, which MrDocs does not see, or when its members read better in pairs (`limits(), set_limits(lim)`). `make site` warns of a public function with neither a `@brief` nor a row.
+  - A table headed `| Member | What it is |` (or with a third column) in the body leads the page's Object functions. A type takes one when its functions come from a `detail` base, which MrDocs does not see, or when its members read better in pairs (`gains(), set_gains(g)`). `make site` warns of a public function with neither a `@brief` nor a row.
   - `@tparam` for each template argument.
 - **A block:** a type or a function of `toolbox/`, `encoder/`, or `trajectory/`. Its page shows a header's types and functions (`BLOCKS`), and opens with the header's own `@brief`, under its `@file`.
 - **An option type:** a one-sentence `@brief`, its summary line on every design page and its tooltip in the call builder; a body with what it means on every design that takes it, written once; and a `///<` on each field for the user: its meaning, units, and default. A note for maintainers is a `//` comment. Its page shows the body, the type as a call spells it with its fields, and every design that takes it, each with its note.
