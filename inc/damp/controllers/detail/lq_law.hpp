@@ -38,19 +38,19 @@ namespace detail {
  * addition N's entry would. Any other entry of x_t is a product that rounds at K·x_t's
  * resolution either way.
  */
-template<size_t NX, size_t NU, size_t NW, typename T, size_t C = 1>
+template<size_t NX, size_t NU, size_t NW, typename T>
 struct TargetFold {
-    Matrix<NX, NW, T>     own{};   ///< S: x_t's entries on the plant's states that are w's own
-    Matrix<NU, NW, T>     gain{};  ///< N = T_u + K·(T_x − S)
-    Matrix<NU * C, NW, T> outer{}; ///< K_o·(T_x − S), K_o the columns of a demand limit's outer terms: what of N they ask, per cap (rows c·NU …) of its own terms
+    Matrix<NX, NW, T> own{};   ///< S: x_t's entries on the plant's states that are w's own
+    Matrix<NU, NW, T> gain{};  ///< N = T_u + K·(T_x − S)
+    Matrix<NU, NW, T> outer{}; ///< K_o·(T_x − S), K_o the columns of a StateLimits' state and its outer terms: k_s times what the target adds to the state's reference
 };
 
-/** @brief TargetFold of the gain @p K and the maps @p Td and @p Tr ([x_t; u_t] per unit d and y_ref: the law's model, then u), with each of @p demand's caps' own outer terms. */
-template<size_t NXL, size_t NU, size_t NK, size_t NT, size_t NM, size_t NZ, size_t NXI, typename T, size_t C>
-[[nodiscard]] constexpr auto target_fold(const Matrix<NU, NK, T>& K, const Matrix<NT, NM, T>& Td, const Matrix<NT, NZ, T>& Tr, const DemandTerms<NXI, T, C>& demand) {
+/** @brief TargetFold of the gain @p K and the maps @p Td and @p Tr ([x_t; u_t] per unit d and y_ref: the law's model, then u), with @p demand's state and outer terms. */
+template<size_t NXL, size_t NU, size_t NK, size_t NT, size_t NM, size_t NZ, size_t NXI, typename T>
+[[nodiscard]] constexpr auto target_fold(const Matrix<NU, NK, T>& K, const Matrix<NT, NM, T>& Td, const Matrix<NT, NZ, T>& Tr, const DemandTerms<NXI, T>& demand) {
     static_assert(NT >= NXL + NU, "The target is on the law's model, then u.");
-    constexpr size_t                  NX = NXI - (NK - NXL); // the terms are on the plant's states, then the integrators, K's last NK − NXL columns
-    TargetFold<NX, NU, NM + NZ, T, C> f{};
+    constexpr size_t               NX = NXI - (NK - NXL); // the terms are on the plant's states, then the integrators, K's last NK − NXL columns
+    TargetFold<NX, NU, NM + NZ, T> f{};
     for (size_t w = 0; w < NM + NZ; ++w) {
         const auto entry = [&](size_t i) { return (w < NM) ? Td(i, w) : Tr(i, w - NM); };
         for (size_t j = 0; j < NU; ++j) {
@@ -64,10 +64,8 @@ template<size_t NXL, size_t NU, size_t NK, size_t NT, size_t NM, size_t NZ, size
             }
             for (size_t j = 0; j < NU; ++j) {
                 f.gain(j, w) += K(j, i) * x_t;
-                for (size_t c = 0; c < C; ++c) {
-                    if (i < NX && demand.state < NXI && demand.own(c, i)) {
-                        f.outer((c * NU) + j, w) += K(j, i) * x_t;
-                    }
+                if (i < NX && demand.state < NX && (demand.outer(i) || i == demand.state)) {
+                    f.outer(j, w) += K(j, i) * x_t;
                 }
             }
         }
@@ -198,7 +196,7 @@ struct LqMatrices {
         } else {
             return Matrix<0, decltype(kTargetFold.outer)::cols(), T>{};
         }
-    }(); ///< What of that gain a demand limit's outer terms ask (empty where nothing)
+    }(); ///< What the target adds to the reference of a StateLimits' state, times k_s (empty where nothing)
     static constexpr auto kTargetOffset = [] {
         if constexpr (Design::kTarget && Design::kPoint) {
             return Matrix<decltype(kTargetD)::rows(), 1, T>(design.target.offset);
@@ -215,15 +213,15 @@ struct LqMatrices {
     }(); ///< y_ref at the operating point, where the target is under a filter's d̂ (SteadyStateTargetResult::reference; empty otherwise)
 
     // the limits
-    static constexpr auto kDemand = design.limits.demand;                        ///< The limit on what the outer terms ask of a state (off without one)
-    static constexpr auto kDemandGains = demand_gains<Design::NXL>(kK, kDemand); ///< What the demand limit takes of K, per input: k_s and 1/k_s (0 where off, or where an input does not act)
+    static constexpr auto kDemand = design.limits.demand;                        ///< The limit on the reference of a state (off without a StateLimits)
+    static constexpr auto kDemandGains = demand_gains<Design::NXL>(kK, kDemand); ///< What that limit takes of K, per input: k_s and 1/k_s (0 where off, or where an input does not act)
     static constexpr auto kDemandBox = [] {
         if constexpr (Design::kPoint) {
             return demand_box_about(kDemand, design.operating_point.x);
         } else {
             return kDemand.lim;
         }
-    }(); ///< The demand limit's box as the tick clamps into it: its ends, absolute, less the operating point's x on its state about one
+    }(); ///< That limit's box as the tick clamps into it: its ends, absolute, less the operating point's x on its state about one
     static constexpr auto kActuatorBox = design.limits.actuator;            ///< The box on u (unbounded without an ActuatorLimits)
     static constexpr auto kIntegralBox = design.limits.integral;            ///< The range of the integrators' share of u (unbounded without an IntegralLimits)
     static constexpr auto kDisturbanceBox = design.limits.disturbance;      ///< The box on d̂ (unbounded without a DisturbanceLimits)
@@ -322,7 +320,7 @@ struct LqMatrices {
  * K, the integrated outputs and their feedthrough, and the target's maps hold no entry that is
  * exactly 0 in the design, so a term the design does not have (a delay state's column, a decoupled
  * axis) is no code and no storage under any floating-point flags. A limit it leaves out (an
- * ActuatorLimits, an IntegralLimits, a DisturbanceLimits, a DemandLimit) is none either.
+ * ActuatorLimits, an IntegralLimits, a DisturbanceLimits, a StateLimits) is none either.
  *
  * As constants nothing of it takes RAM, and an entry of exactly 1 needs no multiply. As members,
  * set_gains replaces the values within the structure and set_limits moves the limits the design
@@ -367,7 +365,7 @@ struct LqStore : LqMatrices<Res, T> {
     using TargetR = OnDesign<Matrices::kTargetR, Where>;     ///< The target per unit y_ref
     using TargetOwn = ConstMatrix<Matrices::kTargetOwn>;     ///< A folded target's entries that are y_ref or d itself (TargetFold), on constants
     using TargetGain = ConstMatrix<Matrices::kTargetGain>;   ///< The rest of a folded target, a gain on [d; y_ref]
-    using TargetOuter = ConstMatrix<Matrices::kTargetOuter>; ///< What of that gain a demand limit's outer terms ask
+    using TargetOuter = ConstMatrix<Matrices::kTargetOuter>; ///< What of that gain a StateLimits' reference takes
 
     /** @brief The target's stores about the point, which SteadyStateTarget reads by name: its offset and, where it is under a filter's d̂, y_ref at the point, constants of the type, an entry at 0 no code. */
     struct TargetPointStore {
@@ -377,12 +375,12 @@ struct LqStore : LqMatrices<Res, T> {
     template<size_t N, typename U>
     using TargetOffset = damp::conditional_t<constant, TargetPointStore, ColVec<N, U>>; ///< The target's offset about the point, and on constants its y_ref there: a member set_operating_point moves
 
-    // the demand limit
-    /** @brief The limit on what the outer terms ask of a state: a member on ::Tunable where the design gives one, else a constant (off). */
+    // the limit on a state's reference
+    /** @brief The limit on the reference of a state: a member on ::Tunable where the design gives one, else a constant (off). */
     template<size_t N, typename U>
     using Demand = damp::conditional_t<
         constant || Matrices::kDemand.state == DemandTerms<N, U>::none,
-        ConstDemand<Matrices::kDemand, Matrices::kDemandBox, Matrices::kDemandGains>, DemandTerms<N, U, Matrices::kDemand.count>>;
+        ConstDemand<Matrices::kDemand, Matrices::kDemandBox, Matrices::kDemandGains>, DemandTerms<N, U>>;
 
     // the operating point
     template<size_t N, typename U>

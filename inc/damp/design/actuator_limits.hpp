@@ -27,6 +27,7 @@
 #include "damp/design/detail/field.hpp"
 #include "damp/design/detail/limit_options.hpp"
 #include "damp/design/options.hpp"
+#include "damp/design/state_limits.hpp"
 #include "damp/detail/convert.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
@@ -73,7 +74,7 @@ namespace damp::design {
  * level.
  *
  * The other limits are options of their own: `ActuatorRateLimits` for the command's rate,
- * `IntegralLimits` for the integral's share of it, `DemandLimit` for what an LQ gain's outer terms ask of
+ * `IntegralLimits` for the integral's share of it, `StateLimits` for what an LQ gain's outer terms ask of
  * one state, and `OutputLimits` and `StateLimits` for an MPC.
  *
  * @note Compare with MATLAB®'s mpc object's ManipulatedVariables Min/Max.
@@ -281,34 +282,33 @@ DisturbanceLimits(L, U = {}) -> DisturbanceLimits<1, detail::end_scalar_t<detail
 
 namespace damp::detail {
 
-/** @brief The limits an LQ law's set_limits takes. An ADRC holds neither of an LQI's two, IntegralLimits and DemandLimit, which its design does not take (holds_limit). */
-using lq_limit_kinds = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::IntegralLimits, kind::DisturbanceLimits, kind::DemandLimit>;
+/** @brief The limits an LQ law's set_limits takes. An ADRC holds neither of an LQI's two, IntegralLimits and StateLimits, which its design does not take (holds_limit). */
+using lq_limit_kinds = option_set<kind::ActuatorLimits, kind::ActuatorRateLimits, kind::IntegralLimits, kind::DisturbanceLimits, kind::StateLimits>;
 
 /**
  * @brief The limits of an LQ law as its design's result holds them: on its command, on the command's rate,
- *        on its integrators' share of it, on what its gain's outer terms ask of one state, and on its disturbance estimate.
+ *        on its integrators' share of it, on the reference of one state, and on its disturbance estimate.
  *
- * A field left out is unbounded (the demand limit is off), and a field for something the law does not have
+ * A field left out is unbounded (the limit on a state is off), and a field for something the law does not have
  * is empty. StateFeedback reads them as the options ActuatorLimits, ActuatorRateLimits, IntegralLimits,
- * DemandLimit, and DisturbanceLimits.
+ * StateLimits, and DisturbanceLimits.
  *
- * @tparam L The limits' sizes, an LqShape of which it reads `nx` (the plant's states, the demand
- *           limit's terms, then the integrators), `nu` (the inputs), `ni` (the integrators; 0:
- *           integral empty), `nd` (the filter's disturbance states; 0: disturbance empty), `ndu`
- *           (`nu` with an ActuatorRateLimits; 0: actuator_rate empty), and `nc` (the demand limit's
- *           caps: 1 for a DemandLimit or none, more for nested DemandLimits), the rest of the law's
+ * @tparam L The limits' sizes, an LqShape of which it reads `nx` (the plant's states, the terms that
+ *           may ask for a state, then the integrators), `nu` (the inputs), `ni` (the integrators; 0:
+ *           integral empty), `nd` (the filter's disturbance states; 0: disturbance empty), and `ndu`
+ *           (`nu` with an ActuatorRateLimits; 0: actuator_rate empty), the rest of the law's
  *           shape left out (lq_limits_shape)
  * @tparam T Scalar type
  */
 template<LqShape L, typename T = double>
 struct StateFeedbackLimits {
-    Bounds<L.nu, T>                   actuator{};      ///< Command bounds (from ActuatorLimits)
-    Bounds<L.ndu, T>                  actuator_rate{}; ///< Bounds on the command's rate, in u's units per second (from ActuatorRateLimits; L.ndu > 0)
-    Bounds<(L.ni > 0 ? L.nu : 0), T>  integral{};      ///< Bounds on the integrators' share of the command, −K_ξ·ξ, in u's units (from IntegralLimits; L.ni > 0)
-    DemandTerms<L.nx + L.ni, T, L.nc> demand{};        ///< Limit on what the outer terms ask of one state (from DemandLimit or DemandLimits; off by default)
-    Bounds<L.nd, T>                   disturbance{};   ///< Bounds on the disturbance estimate d̂, in d's units (from DisturbanceLimits; L.nd > 0)
+    Bounds<L.nu, T>                  actuator{};      ///< Command bounds (from ActuatorLimits)
+    Bounds<L.ndu, T>                 actuator_rate{}; ///< Bounds on the command's rate, in u's units per second (from ActuatorRateLimits; L.ndu > 0)
+    Bounds<(L.ni > 0 ? L.nu : 0), T> integral{};      ///< Bounds on the integrators' share of the command, −K_ξ·ξ, in u's units (from IntegralLimits; L.ni > 0)
+    DemandTerms<L.nx + L.ni, T>      demand{};        ///< Limit on the reference of one state, x*_s and what the outer terms ask (from StateLimits; off by default)
+    Bounds<L.nd, T>                  disturbance{};   ///< Bounds on the disturbance estimate d̂, in d's units (from DisturbanceLimits; L.nd > 0)
 
-    /** @brief Whether every limit is a box: its ends finite, the lower at most the upper, and the demand limit on a state of the plant's, not on one of its own outer terms. */
+    /** @brief Whether every limit is a box: its ends finite, the lower at most the upper, and the one on a state on one of the plant's that is none of its own outer terms. */
     [[nodiscard]] constexpr bool valid() const {
         return actuator.valid() && actuator_rate.valid() && integral.valid() && demand.template valid<L.nx>() && disturbance.valid();
     }

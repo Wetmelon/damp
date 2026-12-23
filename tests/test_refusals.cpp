@@ -124,14 +124,27 @@ TEST_SUITE("Refusals") {
         CHECK(damp::detail::limits_fit<damp::detail::RLSLimits<2, float>, ParameterLimits<2>>);
         CHECK(!damp::detail::limits_fit<damp::detail::RLSLimits<2, float>, ParameterLimits<1>>);
 
-        // An LQ law's: two inputs, an integrator, two nested caps, and no move limit or disturbance.
-        using Nested = damp::detail::StateFeedbackLimits<damp::LqShape{.nx = 3, .nu = 2, .ni = 1, .nc = 2}, float>;
-        CHECK(damp::detail::limits_fit<Nested, ActuatorLimits<2>, IntegralLimits<2>, DemandLimits<2, 3>>);
-        CHECK(!damp::detail::limits_fit<Nested, IntegralLimits<1>>); // a range per input, not per integrator
-        CHECK(!damp::detail::limits_fit<Nested, Limits>);
-        CHECK(!damp::detail::limits_fit<Nested, DemandLimit<2>>); // one cap for two
-        CHECK(!damp::detail::limits_fit<Nested, Rate>);
-        CHECK(!damp::detail::limits_fit<Nested, DisturbanceLimits<1>>);
+        // An LQ law's: two inputs, an integrator, and no move limit or disturbance.
+        using Lq = damp::detail::StateFeedbackLimits<damp::LqShape{.nx = 3, .nu = 2, .ni = 1}, float>;
+        CHECK(damp::detail::limits_fit<Lq, ActuatorLimits<2>, IntegralLimits<2>, StateLimits<1, double, 3>>);
+        CHECK(!damp::detail::limits_fit<Lq, IntegralLimits<1>>); // a range per input, not per integrator
+        CHECK(!damp::detail::limits_fit<Lq, Limits>);
+        CHECK(!damp::detail::limits_fit<Lq, StateLimits<2>>); // one state
+        CHECK(!damp::detail::limits_fit<Lq, Rate>);
+        CHECK(!damp::detail::limits_fit<Lq, DisturbanceLimits<1>>);
+    }
+
+    TEST_CASE("StateLimits: an LQ design needs one state and its outer terms, and an MPC and an MHE take none") {
+        CHECK(damp::design::detail::one_state_limited<StateLimits<1, double, 2>>);
+        CHECK(!damp::design::detail::one_state_limited<StateLimits<2, double, 1>>);
+        CHECK(damp::design::detail::outer_terms_listed<StateLimits<1, double, 1>>);
+        CHECK(!damp::design::detail::outer_terms_listed<StateLimits<1>>);
+        CHECK(damp::design::detail::outer_terms_listed<ActuatorLimits<1>>); // another option is not its business
+        CHECK(damp::detail::lists_outer<StateLimits<1, double, 2>>);
+        CHECK(!damp::detail::lists_outer<StateLimits<1>>);
+        CHECK(!damp::detail::lists_outer<StateLimits<1, double, 1>>); // an integer end, or a term: outer_given reads which
+        CHECK(damp::detail::outer_given(StateLimits{.states = {1}, .outer = {0}}));
+        CHECK(!damp::detail::outer_given(StateLimits{.states = {1}, .lower = {0}}));
     }
 
     TEST_CASE("an option pack: a number, an option of no listed kind, a kind twice, two of a group") {

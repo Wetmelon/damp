@@ -74,7 +74,7 @@ All laws share one contract ([guide](guide.md#limits-and-anti-windup)), with the
 - On a mode switch, `SwitchedController` starts a law that has no `track(u, r, y)` (a `SisoController` that is not a `SisoLaw`) from its reset state.
 - The disturbance estimate has a limit on an LQG, an MPC, or a filter (`design::kalman`, `design::observer`) with a disturbance model, on an `MHE`, and on both DOBs: a `DisturbanceLimits` among the design's options, or `set_limits()` of one at run time. An `ESO`'s estimate has none.
 - The integral state of `STSMCController` holds against its `ActuatorLimits` and `ActuatorRateLimits`, but has no limit of its own.
-- A `DemandLimit` is a heuristic on the gain. It has no stability certificate while it binds.
+- A `StateLimits` on an LQ law clamps the state's reference, not the state, which can overshoot it. It has no stability certificate while it binds.
 - Behind a filter that rings, such as a low-pass with a Q above 1, the input of a `design::series` swings off its limit for as long as the clamp lasts if the law's tracking time is short. Give the law a tracking time of `Q/(π·f_c)` or more, or none ([#720](https://github.com/Wetmelon/damp/issues/720)).
 
 **Units:**
@@ -126,7 +126,7 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   | The same PID with a `Require` | 12 M | 1.9 M |
   | The same PID with a `Require` and a first-order `MeasurementFilter` | 17 M | 2.4 M |
   | LQR, 2 states | 0.41 M | < 0.26 M |
-  | LQI, 4 states, with `InputDelay<3>` and a `DemandLimit` (8 states with the integrator) | 7.5 M | 0.82 M |
+  | LQI, 4 states, with `InputDelay<3>` and a `StateLimits` (8 states with the integrator) | 7.5 M | 0.82 M |
   | MHE, 4 states, a window of 10 | 3.2 M | 0.39 M |
   | LQG, 4 states, 2 readings | 3.5 M | 0.44 M |
   | LQG with an `InputDisturbance` and `InputDelay<3>` (8 filter states) | 15 M | 1.7 M |
@@ -152,14 +152,14 @@ On the device, at -O2 for a Cortex-M4F (arm-none-eabi-g++ 14.2), a `loop_margins
   - There, a type without a deduction guide deduces nothing from a designated field set to a literal, or to a constant declared outside the template ([llvm/llvm-project#114870](https://github.com/llvm/llvm-project/issues/114870)).
   - For example, `design::IntegralAction{.Q = 80.0}` there is `IntegralAction<>`, and the design does not compile.
   - `Bounds` fails in the same way. Name its type there.
-  - `OutputLimits` and `StateLimits` fail in the same way when an end is set to a `ColVec` declared outside the template, and `CoupledLimits` when a matrix is set to one, or to a number. It is refused with a message that says so. A `DemandLimit` whose ends are `float` literals stays `DemandLimit<M, double>`.
+  - `OutputLimits` and `StateLimits` fail in the same way when an end is set to a `ColVec` declared outside the template, and `CoupledLimits` when a matrix is set to one, or to a number. It is refused with a message that says so.
   - A field computed in the template (`diag(1.0, 2.0)`, `Matrix{{…}}`, `2.0 * q`, or a local `ColVec`) deduces, and so does an index list in braces. A field set directly to a `ColVec{…}` literal does not on clang.
   - The types with deduction guides deduce: `MPCCost`, `KalmanNoise`, `LQRCost`, `Poles`, `ObserverPoles`, `ObserverGain`, `Gain`, `TerminalCost`, `DOBSpec`, `PLLSpec`, `StateVariableFilterSpec`, `MeasuredDisturbance`, `StateSpace`, `InputDelay`, `OutputDelay`, and the disturbance models with their `.walk` (`CustomDisturbance` too). So do the lists `TrackedOutputs{0, 2}`, the `.outputs` of a disturbance model, `Harmonics`, and `InitialEstimate`, in one pair of braces or two.
   - The guides of `CustomDisturbance` read its fields in order (`Bd`, `Cd`, `outputs`, `walk`), not by name. With two or more disturbances, a square `ND × ND` matrix right after `Bd` is the walk and any other shape is `Cd`, so `{.Bd = Bd, .walk = q}` deduces. With one disturbance, a `1 × 1` matrix there is `Cd` (the `D` of a SISO plant), and the walk is a scalar. A scalar walk deduces in every form. Name the type for a square `Cd` of two or more rows with neither a walk nor outputs, which only a design without a Kalman filter takes.
   - The guides of `MPCCost` read `Qy`, `Rdu`, and `Ru` in order. Write `{}` for one left out ahead of another, `MPCCost{.Qy = {}, .Rdu = 0.1}`. It does not compile without.
   - The guides of `LQRCost` also read `Q`, `R`, and `N` in order, and tell them apart by their shapes. A lone `.Q` or `.R` is square, so it sets both sizes, `NX = NU`. On a plant with as many states as inputs, `LQRCost{.R = R}` is therefore the cost with `Q` zero. On any other plant, give both or name the type: `LQRCost<3, 2>{.R = R}`.
   - `ActuatorLimits` and `ActuatorRateLimits` deduce everywhere on both compilers. Their ends are C arrays, so the braces give the count and the scalar, even in `ActuatorLimits{.upper = {kUpper, kUpper}}`.
-  - In a template on clang, declare the others outside it and pass them in, which works with every field: `constexpr design::IntegralAction kIntegral{.Q = 80.0, .paired_inputs = {1}};`. Or name their types there: `IntegralAction<double>{.Q = 80.0}`, with a list of outputs its length too (`IntegralAction<double, 1>{.Q = 80.0, .outputs = {1}}`), `IntegralAction<design::Unset, 0, double>{.integral_max = 0.004}`, and `DemandLimit<2, float>{…}`.
+  - In a template on clang, declare the others outside it and pass them in, which works with every field: `constexpr design::IntegralAction kIntegral{.Q = 80.0, .paired_inputs = {1}};`. Or name their types there: `IntegralAction<double>{.Q = 80.0}`, with a list of outputs its length too (`IntegralAction<double, 1>{.Q = 80.0, .outputs = {1}}`), or `IntegralAction<design::Unset, 0, double>{.integral_max = 0.004}`.
   - GCC deduces all of them.
 - **Recursive filters, covariance in float:**
   - `KalmanFilter`, `ExtendedKalmanFilter`, and `UnscentedKalmanFilter` carry the triangular factor `S` of their covariance (`P = S Sᵀ`, `estimation/detail/sqrt_covariance.hpp`). In `float`, it holds a prior 10¹² times the variance of a reading.

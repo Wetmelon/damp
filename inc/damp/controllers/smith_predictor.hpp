@@ -426,7 +426,7 @@ constexpr auto smith_predictor(const FOPDT<T>& model, const InputDelay<N, S>& de
  * | step(r, y) | one tick: the primary on y + ŷ − ŷ_d, then both models on its command |
  * | track(u, r, y) | in place of `step` while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | records the input the plant received, where a stage after the law clamped the command: the models and the primary take it |
- * | actuator_limits(), actuator_rate_limits(), integral_limits(), disturbance_limits(), demand_limit() | the primary's limits, those it has |
+ * | actuator_limits(), actuator_rate_limits(), integral_limits(), disturbance_limits(), state_limits() | the primary's limits, those it has |
  * | set_limits(opts...) | changes the primary's limits given, and keeps the others |
  * | operating_point(), set_operating_point(op) | the point the predictor works about, its primary's, on a design about one; moves it at run time |
  * | primary() | the primary controller |
@@ -653,10 +653,10 @@ public:
     }
 
     /** @brief Returns the primary's limit on what its gain's outer terms ask of one state, on an LQ law. */
-    [[nodiscard]] constexpr auto demand_limit() const
-        requires requires(const Primary& p) { p.demand_limit(); }
+    [[nodiscard]] constexpr auto state_limits() const
+        requires requires(const Primary& p) { p.state_limits(); }
     {
-        return primary_.demand_limit();
+        return primary_.state_limits();
     }
 
     /**

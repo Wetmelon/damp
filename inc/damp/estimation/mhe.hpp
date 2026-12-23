@@ -1542,7 +1542,8 @@ private:
     template<typename Option>
     [[nodiscard]] constexpr bool same_rows(const Option& o) const {
         if constexpr (damp::is_same_v<typename Option::option_kind, design::kind::StateLimits>) {
-            return detail::same_listed(art.states, art.softness, o.states, o.softness);
+            detail::check_planned_states<Option>();
+            return !detail::outer_given(o) && detail::same_listed(art.states, art.softness, o.states, o.softness);
         } else {
             static_cast<void>(o);
             return true;

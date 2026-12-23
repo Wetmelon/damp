@@ -116,7 +116,7 @@ The narrative behind each line, and the vocabulary types: [docs/architecture.md]
 
 A setting, a limit, a quantity, or a member that means the same on two families is spelled the same on both: one option type, one field name, one accessor, in the design call and at run time. A user who learns it on one law expects it on the next, and two names for one thing is a defect, also when the second is "per family" (`MPCBrysonWeights` beside `BrysonWeights`, #702) or "only at run time" (`PIDLimits` beside `ActuatorLimits`, #701).
 
-- **One thing** is what the user asks for, in the user's words, not how a family carries it out. "Keep the lean within ±0.26 rad" is one thing: an LQ law clamps the state's reference, and an MPC holds it in its plan, softly or not, so both take `StateLimits` (#701, which retires `DemandLimit`). Two things that share a mechanism stay two: `ActuatorLimits` and `IntegralLimits` are both bounds in u's units, but one is on the whole command and the other on the integrators' share of it.
+- **One thing** is what the user asks for, in the user's words, not how a family carries it out. "Keep the lean within ±0.26 rad" is one thing: an LQ law clamps the state's reference, and an MPC holds it in its plan, softly or not, so both take `StateLimits` (#701). Two things that share a mechanism stay two: `ActuatorLimits` and `IntegralLimits` are both bounds in u's units, but one is on the whole command and the other on the integrators' share of it.
 - How each family carries it out goes on the option's Doxygen and on each design's page, with what the user should expect there (on an LQ law the state can overshoot its reference and pass the limit). A field only some families read (`.outer` on an LQ law, `.softness` on an MPC) stays on the one type, and the others refuse it with a message.
 - Before adding a type, a field, or a member, find its concept in the table below or on another family, and use what is there. The family-specific prefix (`MPC…`, `PID…`, `SMC…`) is the warning sign.
 - A difference of behavior that a family cannot avoid (an LQ law has no plan) is documented. One that is a choice (what a refused reading holds, how an operating point enters a filter) is decided once, in an issue, before the second PR merges (#704, #705).
@@ -133,7 +133,7 @@ A setting, a limit, a quantity, or a member that means the same on two families 
 | Anti-windup's tracking time | `AntiWindup{.tracking_time}`, on PID, PR, and LQ | `IntegralAction::tracking_time` |
 | The disturbance estimate's range | `DisturbanceLimits` | `ObserverLimits`, `DOBLimits` (#701) |
 | An output's range | `OutputLimits` | `MPCLimits` (#701) |
-| A state's range | `StateLimits`: an LQ law clamps the state's reference (`.outer`), an MPC and an MHE hold it in the plan or the window (`.softness`) (#701) | `DemandLimit`, `DemandLimits`, `MPCLimits`, `MHELimits` (#701) |
+| A state's range | `StateLimits`: an LQ law clamps the state's whole reference, x*_s and what the outer terms ask (`.outer`), an MPC and an MHE hold it in the plan or the window (`.softness`); `state_limits()` on every one | `DemandLimit`, `DemandLimits`, `MPCLimits`, `MHELimits` (#701) |
 | A parameter estimate's range | `ParameterLimits` | `RLSLimits` (#701) |
 | A tracked frequency's band | `FrequencyLimits`: already the design option and `set_limits`' argument, the model for the rows above | |
 | An ESC's optimum | `OptimumLimits` (#663) | `OperatingPointLimits` |

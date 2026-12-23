@@ -900,7 +900,8 @@ public:
         if constexpr (damp::is_same_v<Kind, design::kind::OutputLimits>) {
             return detail::same_listed(art.constraints.y_outputs, art.constraints.y_softness, o.outputs, o.softness);
         } else if constexpr (damp::is_same_v<Kind, design::kind::StateLimits>) {
-            return detail::same_listed(art.constraints.x_states, art.constraints.x_softness, o.states, o.softness);
+            detail::check_planned_states<Option>();
+            return !detail::outer_given(o) && detail::same_listed(art.constraints.x_states, art.constraints.x_softness, o.states, o.softness);
         } else if constexpr (damp::is_same_v<Kind, design::kind::CoupledLimits>) {
             constexpr bool kSized = detail::coupled_limits_sized<NU, NY, Option>;
             static_assert(kSized, "The CoupledLimits given to set_limits has the design's rows: .Eu and .Edu with a column for each input of the plant, and .Ey one for each output.");

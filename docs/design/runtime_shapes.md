@@ -28,7 +28,6 @@ struct LqShape {
     size_t nm{0};         // measured-disturbance inputs
     size_t ndu{0};        // inputs with a move limit (0 or nu)
     size_t nyp{0};        // the operating point's outputs (0: no point)
-    size_t nc{1};         // demand caps
     Holds  parts{Holds::none};
 
     constexpr size_t nxl() const { return nx + nid * nu; } // the law's model: the plant, then its delay states
@@ -84,9 +83,9 @@ A part provides what it needs of these, with these names:
 | `limits()`, `set(limits)` | The limit the part holds, where it holds one |
 | `place(point)` | Moves what the part holds about the operating point, where a point moves it |
 | `reset()` | Clears its memory |
-| its tick hooks | The stage of the tick the part is (`integrate`, `move_asked`, `preload` for the integrators; `command` for the demand limit) |
+| its tick hooks | The stage of the tick the part is (`integrate`, `move_asked`, `preload` for the integrators; `command` for the limit on a state's reference) |
 
-The tick is then the same sequence of stages in every law: the operating point in, the estimate, the reference, the law itself (K·x, the PID terms, or the QP), the demand limit, the command (clamp, move limit, fade), the record, the memory (anti-windup), and the point out. Only the law stage belongs to one family. A later step shares the command stage across the SISO laws (`SisoCommand`), the LQ core, and MPC's fallback clamp, and the anti-windup rule between PID's hold and `LqIntegrators`; this note does not do that.
+The tick is then the same sequence of stages in every law: the operating point in, the estimate, the reference, the law itself (K·x, the PID terms, or the QP), the limit on a state's reference, the command (clamp, move limit, fade), the record, the memory (anti-windup), and the point out. Only the law stage belongs to one family. A later step shares the command stage across the SISO laws (`SisoCommand`), the LQ core, and MPC's fallback clamp, and the anti-windup rule between PID's hold and `LqIntegrators`; this note does not do that.
 
 ```mermaid
 flowchart LR
@@ -144,7 +143,6 @@ flowchart LR
 
 - `LqShape` holds `nd`, the filter's disturbance states, as `MpcShape` does: the limits' d̂ box depends on it, so `StateFeedbackLimits` reads the shape alone. The design fills it from the filter it designed (`estimator_traits<…>::ND`), the core and the result `static_assert` that the two agree, and the law of a design an alias refuses has none (`refused_lq_shape`), as its filter (`refused_lq_filter`) has none.
 - `StateFeedbackLimits<L, T>` takes `detail::lq_limits_shape<S>` (`nx`, `nu`, `ni`, `nd`, `ndu`, `nc`), so laws that differ in a target, a delay, a measured disturbance, a point, or a filter without d̂ take the same limits. The design forms its limits before the filter, on a shape with `nd` 0, and `with_limits` copies them into the result's field by field; `LQRResult::limits` (`matlab::dlqr`, `matlab::lqgreg`) is `StateFeedbackLimits<LqShape{.nx = NX, .nu = NU}, T>`, an LQR's.
-- The limits read the demand caps from the shape, so the core checks that its store holds the shape's (`NC == S.nc`), which every store the library forms does.
 - A spelled LQG with a disturbance model names `.nd` in both shapes, as a filtered MPC does: 8 test spellings and one `requires` clause. A law whose shape leaves out its filter's d̂, which compiled, is refused.
 - Every codegen row and instruction stream, the size of every LQ law, result, and limits (11 designs), and the words of every misuse message's first error (g++ and clang 19) stayed as they were; the printed shape has one more field, and clang prints a limits mismatch with the shapes where it named `NX aka 2`.
 - #561 is not settled by this: `nd` was one of the two sizes the law's shape could not give its filter. The other is an `OutputDelay`'s late-reading states (the filter's `NXE − NXL`: `kLqgLate`'s filter is on 3 states where the law's model has 2), and a filter kind the law completes needs it too (an `nod` in `LqShape`, or in the kind).

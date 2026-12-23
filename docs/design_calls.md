@@ -133,7 +133,6 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `ActuatorRateLimits` | ✓ | ✓ |
 | `IntegralLimits` | ✓ |  |
 | `DisturbanceLimits` | ✓ | ✓ |
-| `DemandLimit` or `DemandLimits` | ✓ |  |
 | `IntegralAction` | ✓ |  |
 | `TrackedOutputs` | ✓ | ✓ |
 | `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, or `CustomDisturbance` | ✓ | ✓ |
@@ -145,7 +144,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `OutputDelay` | ✓ | ✓ |
 | `Handover` | ✓ |  |
 | `OutputLimits` |  | ✓ |
-| `StateLimits` |  | ✓ |
+| `StateLimits` | ✓ | ✓ |
 | `CoupledLimits` |  | ✓ |
 | `DareCost`, `InvariantSet`, or `TerminalCost` |  | ✓ |
 | `IntegerInputs` |  | ✓ |

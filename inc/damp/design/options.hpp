@@ -11,7 +11,7 @@
  *        order, each with its default when absent.
  *
  * A design call takes its model features as a trailing pack, `fn(sys, …, opts...)`. Each option
- * type is in damp::design, wherever else it is taken (InputDelay in discretize, DemandLimit in a
+ * type is in damp::design, wherever else it is taken (InputDelay in discretize, StateLimits in a
  * law's limits), and names its kind, `using option_kind = design::kind::ActuatorLimits;`, a tag of
  * design::kind, and OptionOf<O, Kind> tests it. Each design lists the kinds it takes in one place,
  * `using fn_options = option_set<Kinds...>;` in its header's design::detail, and checks its call
@@ -65,7 +65,6 @@ struct DeadZone {};              ///< DeadZone: the commands around 0 at which a
 struct IntegralLimits {};        ///< IntegralLimits: bounds on the integral's share of the command
 struct DisturbanceLimits {};     ///< DisturbanceLimits: bounds on the disturbance estimate
 struct OptimumLimits {};         ///< OptimumLimits: bounds on an extremum-seeking controller's estimate of the optimum
-struct DemandLimit {};           ///< DemandLimit or DemandLimits: bounds on what an LQ gain's outer terms ask of one state, one cap or nested caps
 struct IntegralAction {};        ///< IntegralAction: integral states on y_ref − y
 struct TrackedOutputs {};        ///< TrackedOutputs: the outputs held at y_ref
 struct Disturbance {};           ///< InputDisturbance, OutputDisturbance, PlantDisturbance, or CustomDisturbance: a model of an unmeasured disturbance
@@ -88,7 +87,7 @@ struct LeadLagSpec {};           ///< LeadLagSpec: design::lead_lag's spec, the 
 struct ADRCSpec {};              ///< ADRCSpec: design::adrc's spec, the argument after the plant and Ts, never an option
 struct ESOSpec {};               ///< ESOSpec: design::eso's spec, the argument after the plant and Ts, never an option
 struct OutputLimits {};          ///< OutputLimits: bounds on an MPC's outputs
-struct StateLimits {};           ///< StateLimits: bounds on an MPC's or an MHE's states
+struct StateLimits {};           ///< StateLimits: bounds on an MPC's or an MHE's states, or on the reference of an LQ law's state
 struct CoupledLimits {};         ///< CoupledLimits: bounds on combinations of an MPC's inputs, moves, and outputs
 struct Terminal {};              ///< DareCost, InvariantSet, or TerminalCost: an MPC's terminal cost or set (left out, the DARE cost)
 struct IntegerInputs {};         ///< IntegerInputs: the inputs of an MPC that take integer values
@@ -432,8 +431,6 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One OuterOutputs lists every plant output the outer law reads: OuterOutputs{j, ...}.");
     } else if constexpr (damp::is_same_v<Kind, kind::Require>) {
         static_assert(N <= 1, "One Require holds every margin the loop must have: Require{.phase_margin = ..., .gain_margin_db = ..., .Ms = ...}.");
-    } else if constexpr (damp::is_same_v<Kind, kind::DemandLimit>) {
-        static_assert(N <= 1, "One demand limit per design: nest several caps on one state as DemandLimits{DemandLimit{...}, DemandLimit{...}}.");
     } else {
         static_assert(N <= 1, "An option given twice: each kind of option is given at most once.");
     }
@@ -658,12 +655,6 @@ consteval bool refuse_known_option() {
             "OptimumLimits bounds an extremum-seeking law's estimate of the optimum: an option of design::esc, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
-    } else if constexpr (damp::is_same_v<K, kind::DemandLimit>) {
-        static_assert(
-            option_of_kinds<Given, Kinds...>,
-            "DemandLimit bounds what an LQ gain's outer terms ask of a state: an option of design::state_feedback, not of this design "
-            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
-        );
     } else if constexpr (damp::is_same_v<K, kind::Handover>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
@@ -766,10 +757,16 @@ consteval bool refuse_known_option() {
             "DisturbancePreview lets an MPC's tick take the measured disturbance over its horizon: an option of design::mpc, not of this design, which plans over none "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
-    } else if constexpr (damp::is_same_v<K, kind::StateLimits> || damp::is_same_v<K, kind::QPIterations>) {
+    } else if constexpr (damp::is_same_v<K, kind::StateLimits>) {
         static_assert(
             option_of_kinds<Given, Kinds...>,
-            "StateLimits and QPIterations are options of design::mpc and mhe, the designs that solve a QP, not of this design "
+            "StateLimits bounds a state of the model: an option of design::state_feedback, mpc, and mhe, not of this design "
+            "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
+        );
+    } else if constexpr (damp::is_same_v<K, kind::QPIterations>) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "QPIterations is an option of design::mpc and mhe, the designs that solve a QP, not of this design "
             "(option_of_kinds<the option given, kind::...> names the kinds it takes)."
         );
     } else if constexpr (damp::is_same_v<K, kind::DerivativeFilter>) {

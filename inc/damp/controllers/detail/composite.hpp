@@ -369,10 +369,10 @@ public:
     }
 
     /** @brief Returns the output part's limit on what its gain's outer terms ask of one state, on an LQ law. */
-    [[nodiscard]] constexpr auto demand_limit() const
-        requires(kOutput && requires(const OutputPart& law) { law.demand_limit(); })
+    [[nodiscard]] constexpr auto state_limits() const
+        requires(kOutput && requires(const OutputPart& law) { law.state_limits(); })
     {
-        return part<Output>().demand_limit();
+        return part<Output>().state_limits();
     }
 
     /**

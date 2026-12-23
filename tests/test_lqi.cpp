@@ -749,7 +749,7 @@ constexpr bool tolerance_integral_in_a_template(T x_max) {
 static_assert(tolerance_integral_in_a_template(0.125));
 } // namespace
 
-TEST_CASE("LQRCost, ActuatorLimits, DemandLimit, TrackedOutputs, the disturbance models and IntegralAction take their sizes from the fields they set") {
+TEST_CASE("LQRCost, ActuatorLimits, StateLimits, TrackedOutputs, the disturbance models and IntegralAction take their sizes from the fields they set") {
     using design::IntegralAction;
     using design::LQRCost;
     //! The sizes from Q and R; one input's R a scalar, or braced.
@@ -760,13 +760,13 @@ TEST_CASE("LQRCost, ActuatorLimits, DemandLimit, TrackedOutputs, the disturbance
     constexpr LQRCost lq_float{.Q = diag(1.0f, 0.1f), .R = {0.5f}};
     static_assert(damp::is_same_v<decltype(lq_float), const LQRCost<2, 1, float>>);
 
-    //! The limits: the braces give an ActuatorLimits its inputs, and a DemandLimit and TrackedOutputs their lengths, from their lists.
+    //! The limits: the braces give an ActuatorLimits its inputs, and a StateLimits and TrackedOutputs their lengths, from their lists.
     constexpr design::ActuatorLimits clamped{.lower = {-12.0}, .upper = {12.0}};
     static_assert(damp::is_same_v<decltype(clamped), const design::ActuatorLimits<1>>);
     constexpr design::ActuatorLimits two{.lower = {-1.0, -2.0}, .upper = {1.0, 2.0}};
     static_assert(damp::is_same_v<decltype(two), const design::ActuatorLimits<2>>);
-    constexpr design::DemandLimit limited{.state = 1, .outer = {0, 2}, .lower = -0.2, .upper = 0.2};
-    static_assert(damp::is_same_v<decltype(limited), const design::DemandLimit<2>> && limited.state == 1 && limited.outer[1] == 2);
+    constexpr design::StateLimits limited{.states = {1}, .outer = {0, 2}, .lower = -0.2, .upper = 0.2};
+    static_assert(damp::is_same_v<decltype(limited), const design::StateLimits<1, double, 2>> && limited.states[0] == 1 && limited.outer[1] == 2);
     static_assert(damp::is_same_v<decltype(design::TrackedOutputs{{0, 2}}), design::TrackedOutputs<2>> && damp::is_same_v<decltype(design::TrackedOutputs{}), design::TrackedOutputs<0>>);
     static_assert(damp::is_same_v<decltype(design::InputDisturbance{{0, 2}}), design::InputDisturbance<2>> && damp::is_same_v<decltype(design::OutputDisturbance{}), design::OutputDisturbance<0>>);
     static_assert(damp::is_same_v<decltype(design::PlantDisturbance{{1}}), design::PlantDisturbance<1>>);

@@ -210,7 +210,7 @@ template<size_t R, size_t C, typename T>
  *        .paired_inputs, and an LQ law's set_gains(K) for the K it takes, on the same pairing.
  *
  * An integrator moves its input when |(∂u/∂ξ)ⱼᵢ| > 4·eps·max|(∂u/∂ξ)ⱼₖ| over the integrators k, as
- * a DemandLimit's gain is read (demand_gains): a gain at rounding of its row's largest is no gain.
+ * a StateLimits' gain is read (demand_gains): a gain at rounding of its row's largest is no gain.
  */
 template<size_t NI, size_t NU, size_t NK, typename T>
 [[nodiscard]] constexpr damp::optional<Matrix<NI, NU, T>> paired_map(const Matrix<NU, NK, T>& K, const damp::array<size_t, NI>& inputs) {
@@ -269,14 +269,14 @@ template<typename T>
 }
 
 /**
- * @brief What a DemandLimit takes of K, per input: the gain k_s = K(i, s) on the state s it asks of,
+ * @brief What an LQ law's StateLimits takes of K, per input: the gain k_s = K(i, s) on its state s,
  *        and 1/k_s, both 0 for an input that does not act on s and for a limit that is off
  *
  * An input acts on s when |k_s| > 4·eps·max|K(i, j)| over the limit's terms (the plant's states and
  * the integrators): a gain at rounding of its row's largest is no gain. Formed where K or the limit
  * is set (the design, set_gains, set_limits) and a constant of a `constexpr` design's Law, so the
  * tick multiplies by 1/k_s, with no division and no scan of the row. The tick's correction is
- * k_s·(clamp(demand) − demand), which the zeros of an input that does not act make 0.
+ * k_s·(clamp(r) − r), r the reference of x_s, which the zeros of an input that does not act make 0.
  */
 template<size_t NU, typename T>
 struct DemandGains {
@@ -289,8 +289,8 @@ struct DemandGains {
  *        and the integrators, for @p demand, whose N = NX + NI terms are the plant's states and the
  *        integrators
  */
-template<size_t NXL, size_t NU, size_t NK, size_t N, typename T, size_t C>
-[[nodiscard]] constexpr DemandGains<NU, T> demand_gains(const Matrix<NU, NK, T>& K, const DemandTerms<N, T, C>& demand) {
+template<size_t NXL, size_t NU, size_t NK, size_t N, typename T>
+[[nodiscard]] constexpr DemandGains<NU, T> demand_gains(const Matrix<NU, NK, T>& K, const DemandTerms<N, T>& demand) {
     static_assert(NK >= NXL && N + NXL >= NK, "K is on the law's model and the integrators, the limit's terms on the plant's states and the integrators.");
     constexpr size_t   NX = N - (NK - NXL);
     DemandGains<NU, T> g{};
@@ -435,24 +435,36 @@ namespace detail {
 /** @brief The gain of a design is the LQ one, from its cost. */
 struct LQGain {};
 
-/** @brief The caps of the demand limit among @p opts: a DemandLimits' count, else 1 (a DemandLimit, or none). */
-template<typename... Opts>
-[[nodiscard]] consteval size_t demand_cap_count() {
-    using Demand = option_t<kind::DemandLimit, Unset, Opts...>;
-    if constexpr (requires { Demand::count; }) {
-        return Demand::count;
-    } else {
-        return 1;
-    }
-}
+/** @brief Whether @p O is no StateLimits, or one an LQ law can hold: on one state. */
+template<typename O>
+inline constexpr bool one_state_limited = true;
+/** @brief A StateLimits on @p N states. */
+template<size_t N, typename T, size_t NO>
+inline constexpr bool one_state_limited<StateLimits<N, T, NO>> = N == 1;
 
-/** @brief The demand limit among @p opts on the gain's terms (@p Terms, a DemandTerms), or off without one. */
-template<typename Terms, typename... Opts>
-[[nodiscard]] constexpr Terms demand_terms_of(const Opts&... opts) {
-    if constexpr (option_count<kind::DemandLimit, Opts...> == 0) {
-        return Terms{};
+/** @brief Whether @p O is no StateLimits, or one with a place for its outer terms. */
+template<typename O>
+inline constexpr bool outer_terms_listed = true;
+/** @brief A StateLimits with the place for @p NO outer terms. */
+template<size_t N, typename T, size_t NO>
+inline constexpr bool outer_terms_listed<StateLimits<N, T, NO>> = NO > 0;
+
+/** @brief The StateLimits among @p opts on the @p N terms of an LQ gain, the plant's states then the integrators, or off without one. */
+template<size_t N, typename T, typename... Opts>
+[[nodiscard]] constexpr DemandTerms<N, T> demand_terms_of(const Opts&... opts) {
+    constexpr bool kOneState = (one_state_limited<Opts> && ...);
+    constexpr bool kOuter = (outer_terms_listed<Opts> && ...);
+    static_assert(kOneState, "StateLimits on design::state_feedback bounds the reference of one state: .states = {i}. For limits on several states use design::mpc.");
+    static_assert(
+        kOuter || !kOneState,
+        "StateLimits on design::state_feedback needs .outer, the terms of the gain that ask for the state, as an outer loop does: "
+        "StateLimits{.states = {2}, .outer = {0, 1}, .lower = {-0.26}, .upper = {0.26}}, the plant's states by index, then the integrators."
+    );
+    if constexpr (option_count<kind::StateLimits, Opts...> == 1 && kOneState && kOuter) {
+        return DemandTerms<N, T>(the<kind::StateLimits>(opts...));
     } else {
-        return Terms(the<kind::DemandLimit>(opts...));
+        (static_cast<void>(opts), ...);
+        return {};
     }
 }
 
@@ -710,7 +722,7 @@ struct IntegralDesign {
  *
  * @tparam Shape    The sizes and parts (LqShape): states, inputs, integrators, outputs, held outputs,
  *                  input delay states, the filter's disturbance states (Observer's), measured
- *                  disturbances, move limits, the operating point's outputs, demand caps, and a
+ *                  disturbances, move limits, the operating point's outputs, and a
  *                  Handover's fade
  * @tparam T        Scalar
  * @tparam Observer The filter's design: an ObserverResult of any kind, or NoEstimator for a measured state
@@ -730,7 +742,6 @@ private:
     static constexpr size_t NM = Shape.nm;
     static constexpr size_t NDU = Shape.ndu;
     static constexpr size_t NYP = Shape.nyp;
-    static constexpr size_t NC = Shape.nc;
 
 public:
     // the filter
@@ -789,7 +800,7 @@ public:
     [[no_unique_address]] Integrated   integrated_entries{}; ///< Index into y_ref read by each integrator in order (present when IntegralAction covers a strict subset of tracked outputs)
     [[no_unique_address]] AdrcSpec     adrc_spec{};          ///< design::adrc's ωc, ωo, and b₀ as designed, b₀ the plant's where it was left at 0 (an ADRC's result alone)
 
-    /** @brief Initial runtime limits (actuator, actuator_rate, integral, demand, disturbance; default unbounded, demand limit off). */
+    /** @brief Initial runtime limits (actuator, actuator_rate, integral, demand, disturbance; default unbounded, the one on a state off). */
     detail::StateFeedbackLimits<detail::lq_limits_shape<Shape>, T> limits{};
 
     // ---- status and scalar --------------------------------------------------------------
@@ -887,7 +898,7 @@ public:
      * @f$ u = u_t - K (\hat x - x_t) @f$ has the reference gain @f$ F = T_{ur} + K T_{xr} @f$ and, on
      * [x̂; d̂], the gain @f$ [K,\; -(T_{ud} + K T_{xd})] @f$. The block closes on any plant its y is
      * read from, one with another delay among them. It is the law within its limits: the limits on the
-     * command, its move and the integrators, and the demand limit, are not part of it. A measured
+     * command, its move, the integrators, and a state's reference, are not part of it. A measured
      * disturbance (NM > 0) is a feedforward outside it: the block is the law at d = 0, its filter on
      * the plant's inputs alone. About an operating point it is the law in deviations from it: u − u_op
      * from y_ref and y less their values there.

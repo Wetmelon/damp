@@ -35,8 +35,6 @@ constexpr auto limit_of(const L& law) {
         return law.coupled_limits();
     } else if constexpr (damp::is_same_v<K, kind::DisturbanceLimits>) {
         return law.disturbance_limits();
-    } else if constexpr (damp::is_same_v<K, kind::DemandLimit>) {
-        return law.demand_limit();
     } else if constexpr (damp::is_same_v<K, kind::OptimumLimits>) {
         return law.optimum_limits();
     } else if constexpr (damp::is_same_v<K, kind::ParameterLimits>) {

@@ -139,7 +139,7 @@ struct HeldGains {
     using TargetOffset = ColVec<N, T>; ///< The target's offset about an operating point
 
     template<size_t N, typename T>
-    using Demand = detail::DemandTerms<N, T>; ///< The limit on what the outer terms ask of a state
+    using Demand = detail::DemandTerms<N, T>; ///< The limit on the reference of a state
 
     template<size_t N, typename T>
     using PointX = ColVec<N, T>; ///< The operating point's x
@@ -186,17 +186,6 @@ struct HeldGains {
     using RateBox = HeldValue<MoveLimit<N, T>>; ///< The move limit: its rate per second, and its move at the period
 };
 
-/** @brief HeldGains for a design whose demand limit nests @p NC caps (DemandLimits): the limit holds them all. */
-template<size_t NC>
-struct HeldDemandCaps : HeldGains {
-    template<size_t N, typename T>
-    using Demand = detail::DemandTerms<N, T, NC>; ///< The caps on what the outer terms ask of a state
-};
-
-/** @brief The dense store of a design whose demand limit has @p NC caps: HeldGains for one or none. */
-template<size_t NC>
-using held_gains_t = damp::conditional_t<(NC > 1), HeldDemandCaps<NC>, HeldGains>;
-
 /**
  * @brief The operating point as a law holds it: x_op on a measured state (a filter holds its own),
  *        u_op, y_ref at the point where the reference reads an offset there (point_reference), and the
@@ -229,7 +218,7 @@ struct LawPoint {
  * | a limit on the command's rate, per second (ActuatorRateLimits) | NDU, then `set_limits`: ActuatorRateLimits | 0: none |
  * | back-calculation for the integrators against a clamp | @ref tracking_time (the design's; a redesign's through set_gains) | 0: conditional integration |
  * | a limit on the disturbance estimate d̂ (ND > 0) | `set_limits`: DisturbanceLimits | unbounded |
- * | a limit on what the outer terms ask of one state (DemandLimit) | `set_limits`: DemandLimit | off |
+ * | a limit on the reference of one state, which the outer terms ask for (StateLimits) | `set_limits`: StateLimits | off |
  * | a fade of the mismatch after a @ref track (design::Handover) | Parts: Holds::handover | Holds::none: the first step is the law's own command |
  * | an operating point: absolute x, y, y_ref and u about it | NYP | 0: none, the model's own units |
  *
@@ -251,7 +240,7 @@ struct LawPoint {
  * target): a difference, in x's and u's units, with no point in it. In a form without y_ref they are
  * the planned trajectory itself, absolute (the trajectory forms, LqRef::trajectory), and without them the law
  * regulates to the point. The limits are absolute too: those on u and the integrators'
- * anti-windup are the absolute command's, unchanged, and a DemandLimit's ends are values of x_s,
+ * anti-windup are the absolute command's, unchanged, and a StateLimits' ends are values of x_s,
  * which the law holds less x_op on that state, formed where the limit or the point is set
  * (detail::demand_box_about); IntegralLimits are on the integrators' share, beside u_op; d̂ is a difference and has no point. A `constexpr` design's Law
  * holds the point, the target's offset and that box as constants of the type, an entry at 0 no
@@ -342,7 +331,7 @@ struct LawPoint {
  *   the command before either clamp, so they hold against the law's own limits as against a clamp
  *   downstream, and a filter and the delay states move on the clamped command. `set_limits(opts...)`
  *   moves the limits at run time, for a rail that moves, and refuses one that is not a box; a getter per
- *   kind reads them. A DemandLimit bounds what the outer terms ask of one state, and the integrators
+ *   kind reads them. A StateLimits clamps the reference of one state, x*_s and what the outer terms ask, and the integrators
  *   hold against it the same way. With a disturbance model,
  *   @ref update clamps d̂ into the DisturbanceLimits, so a load past them (a wall the plant is held
  *   against) does not wind d̂, and with it the target, up the way an integrator would.
@@ -369,7 +358,7 @@ struct LawPoint {
  * @tparam S   The sizes and parts (LqShape): states, inputs, integrators, outputs (with no estimator, the
  *             outputs the integrators read through C), held outputs, input delay states, the
  *             filter's disturbance states (Est's), measured disturbances (a filter takes them after
- *             u), move limits, the operating point's outputs, demand caps, and a Handover's fade
+ *             u), move limits, the operating point's outputs, and a Handover's fade
  * @tparam Est Estimator: FixedGainObserver (design::observer's fixed gain: Kalman, placed or given), or NoEstimator for a measured state
  * @tparam T   Scalar
  * @tparam Store Where the matrices live: HeldGains (dense members), or a `constexpr` design's: its
@@ -456,7 +445,7 @@ struct StateFeedbackCore {
 
     using TargetOwn = Store::TargetOwn;     ///< A folded target's entries that are y_ref or d itself (TargetFold)
     using TargetGain = Store::TargetGain;   ///< The rest of it, as a gain on [d; y_ref]
-    using TargetOuter = Store::TargetOuter; ///< What of that gain a demand limit's outer terms ask
+    using TargetOuter = Store::TargetOuter; ///< What of that gain a StateLimits' reference takes
 
     /** @brief The steady-state target, where the law has one. */
     using Target = detail::maybe<
@@ -496,14 +485,10 @@ struct StateFeedbackCore {
     /** @brief The base of a move limit where no record keeps the input applied. */
     using HeldCommand = detail::maybe<(NDU > 0 && !kRecord), ColVec<NU, T>, detail::LqSlot::held_command>;
 
-    /** @brief The demand limit (lq_demand.hpp): the limit as the store holds it, a member or constants of the type, and the clamp the command makes per input. */
+    /** @brief The limit on a state's reference (lq_demand.hpp): as the store holds it, a member or constants of the type, and the clamp the command makes per input. */
     using Demand = detail::LqDemand<S, T, typename Store::template Demand<NX + NI, T>>;
 
-    static constexpr size_t NC = Demand::NC; ///< Its caps: 1 for a DemandLimit or none, more for nested DemandLimits
-
-    static constexpr bool kDemandTaken = S.family != LqFamily::adrc; ///< Its design takes a DemandLimit: design::state_feedback, not design::adrc
-
-    static_assert(NC == S.nc, "The store holds the shape's demand caps.");
+    static constexpr bool kDemandTaken = S.family != LqFamily::adrc; ///< Its design takes a StateLimits: design::state_feedback, not design::adrc
 
     // what the law holds between ticks
     /** @brief The measured state from the last update, where no filter estimates it. */
@@ -547,7 +532,7 @@ struct StateFeedbackCore {
 
     // ---- members ------------------------------------------------------------------------
 
-    [[no_unique_address]] KStore K{}; ///< Gain on [x; xi]: set it with set_gains, which forms what is derived from it (the integrators' unwind, a demand limit's k_s and 1/k_s)
+    [[no_unique_address]] KStore K{}; ///< Gain on [x; xi]: set it with set_gains, which forms what is derived from it (the integrators' unwind, a StateLimits' k_s and 1/k_s)
 
     [[no_unique_address]] Est      estimator{}; ///< The filter (none for a measured state)
     [[no_unique_address]] Target   target{};    ///< The steady-state target (NZ > 0, or NM > 0: under the measured d)
@@ -562,7 +547,7 @@ private:
     [[no_unique_address]] HeldCommand    last_{};            ///< The base of the next move where no record keeps it: the last command, or back_calculate's share (NDU > 0)
     [[no_unique_address]] IntegralLim    integral_lim_{};    ///< Limits on the integrators' share of the command, ∂u/∂ξ·ξ (NI > 0; default unbounded)
     [[no_unique_address]] DisturbanceLim disturbance_lim_{}; ///< Limits on the disturbance estimate d̂, in d's units (ND > 0; default unbounded)
-    [[no_unique_address]] Demand         demand_{};          ///< A limit on what the outer terms ask of a state, what it takes of K, and its box about the point (default off)
+    [[no_unique_address]] Demand         demand_{};          ///< The limit on a state's reference, what it takes of K, and its box about the point (default off)
 
     [[no_unique_address]] Record       applied_{};  ///< The input applied: the last command, or what back_calculate recorded
     [[no_unique_address]] HeldX        x_{};        ///< The measured state from the last update (no estimator)
@@ -598,7 +583,7 @@ public:
      */
     template<LqShape RS, typename U, typename Observer>
     constexpr StateFeedbackCore(const design::StateFeedbackResult<RS, U, Observer>& result) { // NOLINT
-        constexpr bool same = RS == S && RS.nc == NC && damp::is_same_v<detail::held_estimator_t<Est>, detail::lq_estimator_t<Observer, T>>;
+        constexpr bool same = RS == S && damp::is_same_v<detail::held_estimator_t<Est>, detail::lq_estimator_t<Observer, T>>;
         constexpr bool refused = requires { Store::lq_kind_refused; }; // an alias's law of a design of another kind: its store said so (LQKindRefused)
         static_assert(same || refused,
                       "This law is not the design's, in its sizes or its kind: let it deduce, StateFeedback law{res} or its kind's name (LQG law{res}), "
@@ -845,32 +830,31 @@ public:
     }
 
     /**
-     * @brief The limit in force on what the gain's outer terms ask of one state, as a DemandLimit, or a
-     *        DemandLimits, innermost first, on a design that nested caps
+     * @brief The limit in force on the reference of one state: the design's, or the last one set_limits took, absolute about an operating point
      *
      * Its `.outer` has a place for each term of the gain, the plant's states then the integrators: the
-     * list, then `size_t(-1)` in the places left over, which set_limits skips. A limit that is off has no
-     * state (`size_t(-1)`), and its ends are ∓max(). The ends are absolute about an operating point.
+     * list, then `size_t(-1)` in the places left over, which set_limits skips. A limit that is off has
+     * `size_t(-1)` for its state, and ∓max() at its ends.
      */
-    [[nodiscard]] constexpr auto demand_limit() const
+    [[nodiscard]] constexpr auto state_limits() const
         requires(kDemandTaken)
     {
-        return detail::demand_option(demand_.terms());
+        return demand_.terms().option();
     }
 
     /**
      * @brief Changes the limits given, from the next tick on, and keeps the others.
      *
      * It takes the options of the design call, one or more, in any order: ActuatorLimits,
-     * ActuatorRateLimits, IntegralLimits, DisturbanceLimits, and a DemandLimit (a DemandLimits, with as
-     * many caps, on a design that nested some). The next control clamps into the new limits on the command,
-     * on its rate, and on the demand, the next predict the integrators' share, and the next update d̂. An end left out is unbounded, and
-     * a DemandLimit without a state and without ends, `design::DemandLimit<1>{}`, turns that limit off. To
+     * ActuatorRateLimits, IntegralLimits, DisturbanceLimits, and StateLimits, whose state and outer terms may
+     * be others than the design's. The next control clamps into the new limits on the command,
+     * on its rate, and on the state's reference, the next predict the integrators' share, and the next update d̂.
+     * An end left out is unbounded, and a StateLimits without outer terms and ends, `design::StateLimits{.states = {2}}`, turns that limit off. To
      * move one end, change it on what the getter returns: `auto lim = law.actuator_limits(); lim.upper[0] = 0.8F;`.
      *
      * Refused as a whole (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its
-     * upper one, or the demand limit is not one this law can hold (a state that is not the plant's or that is
-     * among its own outer terms, an index past the terms, one listed twice). A limit that the design of a
+     * upper one, or the StateLimits is not one this law can hold (a state that is not the plant's or that is
+     * among its own outer terms, no outer term, one past the gain's or listed twice, or a softness). A limit that the design of a
      * `Law<kRes, T>::Tunable` left out does not compile, nor does one of a term the law does not have, or an
      * ActuatorRateLimits on a law whose design took none. `Law<kRes, T>::Dense` takes every other. A
      * `constexpr` design's Law, whose limits are constants of the type, has no set_limits.
@@ -1061,7 +1045,7 @@ public:
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U, typename Observer>
-        requires(!Store::constant && S.nc == NC && damp::is_same_v<detail::held_estimator_t<Est>, detail::lq_estimator_t<Observer, T>>)
+        requires(!Store::constant && damp::is_same_v<detail::held_estimator_t<Est>, detail::lq_estimator_t<Observer, T>>)
     [[nodiscard]] constexpr bool set_gains(const design::StateFeedbackResult<S, U, Observer>& result) {
         if (!result.success || !damp::finite_positive(result.Ts) || !admits(result)) {
             return false;
@@ -1107,7 +1091,7 @@ public:
      * left out is 0 (x and u); a law that reads the point's y (one with a filter, a
      * target, or integrators on the measured state) does not compile without it. A filter's
      * estimate stays where it is, and a target's offset moves with the point, so its steady state
-     * is the one about the new point (target_offset). The limits stay absolute: a DemandLimit's
+     * is the one about the new point (target_offset). The limits stay absolute: a StateLimits'
      * box is formed again less the new point. set_gains(res) of a redesign that carries its
      * point installs it the same way, its target's offset the design's.
      *
@@ -1310,7 +1294,7 @@ private:
     /** @brief What the law forms of a tick's arguments, before record() writes any memory. */
     struct Formed {
         ColVec<NU, T> asked{}; ///< The command before any clamp
-        ColVec<NU, T> u{};     ///< The command within the demand limit, before the law's other limits
+        ColVec<NU, T> u{};     ///< The command with the state's reference clamped, before the law's other limits
     };
 
     /** @brief No folded target: the law is about (x*, u*) alone. */
@@ -1319,10 +1303,16 @@ private:
     /** @brief The delay states' references are the target's own: a disturbance model's d̂ that enters before the delay moves them apart from u_t. */
     static constexpr bool kDelayTarget = ND > 0 && NID > 0 && !kFolded;
 
-    /** @brief What a folded target adds to the command at [d̂; d; y_ref] (TargetFold). */
+    /**
+     * @brief What a folded target adds to the command at [d̂; d; y_ref] (TargetFold)
+     * @tparam NXR The entries of the tick's own x_ref, which x* holds beside the target's own (0: none given)
+     */
+    template<size_t NXR>
     struct FoldedTarget {
+        static constexpr size_t kGiven = NXR; ///< The entries of the tick's own x_ref
+
         ColVec<NU, T>                  u{};     ///< N·[d̂; d; y_ref], added to u*
-        ColVec<TargetOuter::rows(), T> outer{}; ///< What of it the demand limit's outer terms ask (no entries where they ask none)
+        ColVec<TargetOuter::rows(), T> outer{}; ///< k_s times what it adds to the limited state's reference (no entries where nothing)
     };
 
     /**
@@ -1367,11 +1357,25 @@ private:
         }
     }
 
-    /** @brief A reference @p x_ref on the law's model with @p x_t added on the plant's states; the delay states' part of a folded target is in its command. */
-    template<size_t NXR>
-        requires(NXR > NX)
-    static constexpr ColVec<NXR, T> plus_plant(const ColVec<NXR, T>& x_ref, const ColVec<NX, T>& x_t) {
-        return detail::stacked(ColVec<NX, T>(detail::leading<NX>(x_ref) + x_t), ColVec<NXR - NX, T>(mat::segment<NXR - NX>(x_ref, NX)));
+    /** @brief Whether a folded target holds an entry of x_t on the plant state @p C in x*, one of y_ref or d itself (TargetOwn). */
+    template<size_t C>
+    static constexpr bool kOwnEntry = []<size_t... J>(damp::index_sequence<J...>) { return (detail::store_holds<TargetOwn, C, J>() || ...); }(damp::make_index_sequence<TargetOwn::cols()>{});
+
+    /** @brief A folded target's own entry at @p w on the plant state @p C, where it has one, added to x*, @p x_a. */
+    template<size_t C, size_t NXR, typename X>
+    static constexpr void add_own_entry(ColVec<NXR, T>& x_a, const TargetInput<X>& w) {
+        if constexpr (kOwnEntry<C>) {
+            x_a(C) += detail::store_row_times<C, detail::every_column<ND + NM + NZT>>(TargetOwn{}, w);
+        } else {
+            static_cast<void>(x_a);
+            static_cast<void>(w);
+        }
+    }
+
+    /** @brief A folded target's own entries at @p w added to x*, @p x_a, on the plant's states @p C: the rest of the target, the delay states' too, is in its command. */
+    template<size_t NXR, typename X, size_t... C>
+    static constexpr void add_own(ColVec<NXR, T>& x_a, const TargetInput<X>& w, damp::index_sequence<C...> /*states*/) {
+        (add_own_entry<C>(x_a, w), ...);
     }
 
     /**
@@ -1394,15 +1398,15 @@ private:
         if constexpr (Ref == LqRef::trajectory && kTarget && kPoint) {
             return law_about<LqRef::offset>(x, y_ref, state_about_point(x_ref), input_about_point(u_ref), d);
         } else if constexpr (kFolded) {
-            const auto&          r_t = target_reference(y_ref);
-            const TargetInput<X> w{&x, &d, &r_t};
-            const FoldedTarget   t{target_rows(TargetGain{}, w), target_rows(TargetOuter{}, w)};
+            const auto&             r_t = target_reference(y_ref);
+            const TargetInput<X>    w{&x, &d, &r_t};
+            const FoldedTarget<NXR> t{target_rows(TargetGain{}, w), target_rows(TargetOuter{}, w)};
             if constexpr (NXR == 0) {
                 return law_at<Ref>(x, target_rows(TargetOwn{}, w), u_ref, t);
-            } else if constexpr (NXR == NX) {
-                return law_at<Ref>(x, ColVec<NX, T>(x_ref + target_rows(TargetOwn{}, w)), u_ref, t); // in place: through a call, g++ -Os leaves this function out of line
             } else {
-                return law_at<Ref>(x, plus_plant(x_ref, target_rows(TargetOwn{}, w)), u_ref, t);
+                ColVec<NXR, T> x_a = x_ref;
+                add_own(x_a, w, damp::make_index_sequence<NX>{});
+                return law_at<Ref>(x, x_a, u_ref, t);
             }
         } else if constexpr (kDelayTarget && NXR == NX) {
             return law_about<Ref>(x, y_ref, detail::on_law_model<NID>(x_ref, u_ref), u_ref, d); // u* adds to each delay state's own target, as to the input
@@ -1434,7 +1438,7 @@ private:
      *        that holds the point; x*'s own entry where it has them), ξ after. With @p Frame LqFrame::about_point x* and u* are about the operating
      *        point, and a measured state's x_op and u_op come off first.
      */
-    template<size_t NS, size_t NXR, size_t NUR, LqFrame Frame>
+    template<size_t NS, size_t NXR, size_t NUR, LqFrame Frame, typename F>
     struct Deviation {
         const ColVec<NS, T>*  x{};     ///< The law's state: the plant's, then its delay states (any after them unread)
         const ColVec<NXR, T>* x_ref{}; ///< x*: the plant's states (each delay state's reference is u*), or the delay states too (no entries: 0)
@@ -1470,13 +1474,49 @@ private:
             }
         }
 
-        /** @brief z's entry @p C: on a measured state about a point, (x − x_op) − x*, the deviation first. */
+        /** @brief Whether the tick can move x*'s entry @p C off the point: by its own x_ref, or by a target's steady state, on a folded one the entries it holds in x* (TargetOwn). */
+        template<size_t C>
+        static constexpr bool moves = [] {
+            if constexpr (requires { F::kGiven; }) {
+                return F::kGiven > 0 || kOwnEntry<C>;
+            } else {
+                return NXR > 0;
+            }
+        }();
+
+        static constexpr bool kAbsoluteReference = kPointState && Frame == LqFrame::absolute; ///< x* is absolute, the point in it
+
+        /** @brief x*'s entry @p C, a plant state's, about the operating point: what a StateLimits' reference is formed on. */
+        template<size_t C>
+        [[nodiscard]] constexpr T reference_about_point() const {
+            if constexpr (kAbsoluteReference) {
+                return less_point<C>(reference<C>(), point->x);
+            } else {
+                return reference<C>();
+            }
+        }
+
+        /** @brief reference_about_point of the plant state @p s, chosen at run time: on a law that holds its limit, and the point, as members. */
+        [[nodiscard]] constexpr T reference_about_point(size_t s) const {
+            if constexpr (kAbsoluteReference) {
+                return detail::formed(static_cast<T>((*x_ref)(s)-point->x(s)));
+            } else {
+                return (*x_ref)(s);
+            }
+        }
+
+        /**
+         * @brief z's entry @p C: on a measured state about a point, (x − x_op) − x*, the deviation first,
+         *        or x − x* of an absolute x*, formed (detail::formed) as every difference about a point is
+         */
         template<size_t C>
         [[nodiscard]] constexpr T at() const {
             if constexpr (C < NX && kLessPoint) {
                 return less_point<C>((*x)(C), point->x) - reference<C>();
             } else if constexpr (C < NXL && kLessPoint) {
                 return less_point<(C - NX) % NU>((*x)(C), point->u) - reference<C>();
+            } else if constexpr (C < NXL && kAbsoluteReference) {
+                return detail::formed(static_cast<T>((*x)(C)-reference<C>()));
             } else if constexpr (C < NXL) {
                 return (*x)(C)-reference<C>();
             } else {
@@ -1494,7 +1534,7 @@ private:
      */
     template<LqFrame Frame, size_t NS, size_t NXR, size_t NUR, typename F>
     constexpr Formed reference_law(const ColVec<NS, T>& x, const ColVec<NXR, T>& x_ref, const ColVec<NUR, T>& u_ref, const F& t) const {
-        const Deviation<NS, NXR, NUR, Frame> z{&x, &x_ref, &u_ref, integrator_state(), point_state()};
+        const Deviation<NS, NXR, NUR, Frame, F> z{&x, &x_ref, &u_ref, integrator_state(), point_state()};
         if constexpr (damp::is_same_v<F, NoFoldedTarget>) {
             static_cast<void>(t);
             return command<Frame>(u_ref, z, ColVec<0, T>{});
@@ -1517,14 +1557,13 @@ private:
     // ---- the tick: the command ----------------------------------------------------------
 
     /**
-     * @brief The command u = u_a − K·z, z read through @p z, then the outer terms' demand on the demand
-     *        limit's state clamped (LqDemand::command): the command record() takes, and what it asked
+     * @brief The command u = u_a − K·z, z read through @p z, then the reference of a StateLimits' state
+     *        clamped (LqDemand::command): the command record() takes, and what it asked
      *        before that clamp. With @p Frame LqFrame::about_point, u_a is about the operating point and
      *        u_op adds to it; otherwise it is absolute (a trajectory's on a measured state).
      *
      * About a folded target (TargetFold) @p u_a has the target's gain on [d; y_ref] in it, and
-     * @p target_outer is what of it the demand limit's outer terms ask (no entries where they ask
-     * none; a share per cap, rows c·NU + i, with nested caps).
+     * @p target_outer is k_s times what it adds to that reference (no entries where nothing).
      */
     template<LqFrame Frame, size_t NA, typename Z, size_t NO>
     constexpr Formed command(const ColVec<NA, T>& u_a, const Z& z, const ColVec<NO, T>& target_outer) const {
@@ -1545,7 +1584,7 @@ private:
         }
     }
 
-    /** @brief command()'s input @p I, at u_a's @p u_a_dev, u_op added where it is about the point (@p Frame): the demand limit forms the command and what it asked (LqDemand::command). */
+    /** @brief command()'s input @p I, at u_a's @p u_a_dev, u_op added where it is about the point (@p Frame): the limit on a state's reference forms the command and what it asked (LqDemand::command). */
     template<size_t I, LqFrame Frame, typename Z, size_t NO>
     constexpr void command_row(ColVec<NU, T>& asked, ColVec<NU, T>& u, T u_a_dev, const Z& z, const ColVec<NO, T>& target_outer) const {
         demand_.template command<I>(asked, u, absolute_input<I, Frame>(u_a_dev), K, z, target_outer);
@@ -1675,7 +1714,7 @@ private:
                                      || (damp::is_same_v<Kind, design::kind::ActuatorRateLimits> && NDU > 0)
                                      || (damp::is_same_v<Kind, design::kind::IntegralLimits> && NI > 0 && Store::integral_limited)
                                      || (damp::is_same_v<Kind, design::kind::DisturbanceLimits> && ND > 0 && Store::disturbance_limited)
-                                     || (damp::is_same_v<Kind, design::kind::DemandLimit> && kDemandTaken && !Store::template Demand<NX + NI, T>::constant);
+                                     || (damp::is_same_v<Kind, design::kind::StateLimits> && kDemandTaken && !Store::template Demand<NX + NI, T>::constant);
 
     /** @brief The limits in force as the law stores them (Access): one it does not hold unbounded. */
     [[nodiscard]] constexpr Limits limits() const {
@@ -1686,7 +1725,7 @@ private:
     [[nodiscard]] constexpr bool take_limits(const Limits& lim)
         requires kLimitsHeld
     {
-        if (!lim.valid() || !demand_.set(lim.demand)) { // the demand limit it has, where that is a constant of the type
+        if (!lim.valid() || !demand_.set(lim.demand)) { // the limit on a state it has, where that is a constant of the type
             return false;
         }
         refresh_demand();
@@ -1772,14 +1811,14 @@ private:
         }
     }
 
-    /** @brief The demand limit formed again where K or the limit moved: what it takes of K (LqDemand::refresh: nothing where it is a constant of the type), and its box about the operating point. */
+    /** @brief The limit on a state formed again where K or the limit moved: what it takes of K (LqDemand::refresh: nothing where it is a constant of the type), and its box about the operating point. */
     constexpr void refresh_demand() {
         demand_.refresh(K);
         refresh_demand_box();
     }
 
     /**
-     * @brief A demand limit held as a member, about an operating point: its ends, absolute values
+     * @brief A limit on a state held as a member, about an operating point: its ends, absolute values
      *        of x_s, less x_op on that state (LqDemand::place), formed again where the limit or the
      *        point moved. Nothing where the part forms no such box (no point, or a constant of the
      *        type), and nothing on the tick.

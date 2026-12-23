@@ -68,7 +68,7 @@ template<typename T, typename... Opts>
     MHEStateSet<NXC, T> out{};
     if constexpr (NXC > 0) {
         const auto limits = the<kind::StateLimits>(opts...);
-        copy_listed(out.states, limits.states);
+        copy_states(out.states, limits);
         out.limits.state = box_of<T>(limits.lower, limits.upper);
         out.softness = damp::as<T>(limits.softness);
     } else {
@@ -674,6 +674,7 @@ template<Domain D, size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_
         "mhe takes its noise once, as the argument after the plant (and Ts): mhe<NH>(plant, kTs, KalmanNoise{.Q = ..., .R = ...}, opts...)."
     );
     if constexpr (option_count<kind::KalmanNoise, Opts...> == 0) {
+        check_planned_states<Opts...>();
         mhe_options::check<Opts...>();
     }
     constexpr MheShape S = mhe_shape_of<NX, NU, NY, NW, NH, part_if(has_point<Point>, Holds::point), Opts...>;

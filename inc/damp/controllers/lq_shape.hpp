@@ -44,7 +44,7 @@ enum class LqFamily : uint8_t {
  *
  * `nd` repeats the disturbance states of the law's filter, which its type names too: the limits
  * read it, `detail::StateFeedbackLimits` taking the limits' sizes alone (`nx`, `nu`, `ni`, `nd`,
- * `ndu`, and `nc`), and the law and its result refuse a shape whose `nd` is not their filter's. An
+ * and `ndu`), and the law and its result refuse a shape whose `nd` is not their filter's. An
  * LQG with a disturbance model written out names it in both shapes:
  * `LQG<LqShape{.nx = 1, .nu = 1, .nz = 1, .nd = 1}, FixedGainObserver<ObserverShape{.nx = 2, .nu = 1, .ny = 1, .nd = 1}, double>, double>`.
  */
@@ -59,7 +59,6 @@ struct LqShape {
     size_t nm{0};              ///< Measured-disturbance inputs (0: none)
     size_t ndu{0};             ///< Inputs with a move limit: nu with an ActuatorRateLimits (0: none)
     size_t nyp{0};             ///< The operating point's outputs, the plant's ny, for a design about one (0: none)
-    size_t nc{1};              ///< The demand limit's caps: 1 for a DemandLimit or none, more for nested DemandLimits
     Holds  parts{Holds::none}; ///< What the law holds beyond its gains: `Holds::handover`, the fade of the mismatch after a track (a Handover)
 
     /** @brief The design it comes from: `LqFamily::adrc` for design::adrc's, which only ADRC runs, else design::state_feedback's. */
@@ -82,11 +81,11 @@ namespace detail {
 
 /**
  * @brief The sizes of the limits of an LQ law of the shape @p S: its states, inputs, integrators,
- *        disturbance states, moves, and demand caps, the rest left out, so that the laws whose
- *        limits have the same sizes take the same StateFeedbackLimits.
+ *        disturbance states, and moves, the rest left out, so that the laws whose limits have the
+ *        same sizes take the same StateFeedbackLimits.
  */
 template<LqShape S>
-inline constexpr LqShape lq_limits_shape = LqShape{.nx = S.nx, .nu = S.nu, .ni = S.ni, .nd = S.nd, .ndu = S.ndu, .nc = S.nc};
+inline constexpr LqShape lq_limits_shape = LqShape{.nx = S.nx, .nu = S.nu, .ni = S.ni, .nd = S.nd, .ndu = S.ndu};
 
 } // namespace detail
 

@@ -78,7 +78,7 @@ One table per topic, in the order of the site's sidebar. The page of each design
 | Feed forward a planned state trajectory by inverting the model (plant inversion) | `design::state_feedforward` → `StateFeedforward`, for a law's `x_ref` and `u_ref` | [`trajectory_feedforward/`](../examples/control/trajectory_feedforward/) |
 | Feed forward a previewed output reference (stable inversion of the zero dynamics) | `design::output_inverse` → `OutputInverse`, for a law's `x_ref` and `u_ref` | [`trajectory_feedforward/`](../examples/control/trajectory_feedforward/) |
 | Feed forward a measured load | `design::state_feedback` or `design::mpc` with a `MeasuredDisturbance` | [`test_measured_disturbance.cpp`](../tests/test_measured_disturbance.cpp) |
-| Cap the setpoint a gain's outer terms ask of one state (a balancer's lean), or the integral's share of it | `design::state_feedback` with a `DemandLimit`, or `DemandLimits` for nested caps: [demand_lim.md](demand_lim.md) | [`test_demand_caps.cpp`](../tests/test_demand_caps.cpp) |
+| Limit the setpoint a gain's outer terms ask of one state (a balancer's lean) | `design::state_feedback` with a `StateLimits`, and an `IntegralLimits` for the integral's share of it: [lq_state_limits.md](lq_state_limits.md) | [`test_lq_state_limits.cpp`](../tests/test_lq_state_limits.cpp) |
 | Design an outer loop on a closed inner loop (cascade design) | `design::close_loop`, the plant of the outer design | [`servo_cascade/`](../examples/control/servo_cascade/) |
 
 ### MPC

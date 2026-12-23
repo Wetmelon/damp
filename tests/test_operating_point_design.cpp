@@ -10,7 +10,7 @@
 //
 // The rule these tests hold every runtime to (AGENTS.md, "Operating point"): what a caller passes
 // in or reads out is absolute, the deviation is inside. So the estimators' state() and step() are
-// checked as estimates, set_operating_point with the plant's point, and a DemandLimit with its
+// checked as estimates, set_operating_point with the plant's point, and a StateLimits with its
 // ends as values of the state.
 
 #include <type_traits>
@@ -108,8 +108,8 @@ constexpr StateSpace kServo{
 };
 constexpr design::LQRCost        kServoCost{.Q = Matrix{{0.1, 0.0, 0.0, 0.0}, {0.0, 0.1, 0.0, 0.0}, {0.0, 0.0, 1.0, 0.0}, {0.0, 0.0, 0.0, 10.0}}, .R = 1.0};
 constexpr design::OperatingPoint kServoFar{.x = {4096.0, 4096.0, 4096.0, 4096.0}, .u = {2.0}, .y = {4096.0}};
-constexpr design::DemandLimit    kServoDemand{.state = 0, .outer = {2, 3, 4}, .lower = -0.5, .upper = 0.5};         // a deviation's
-constexpr design::DemandLimit    kServoDemandFar{.state = 0, .outer = {2, 3, 4}, .lower = 4095.5, .upper = 4096.5}; // the same, absolute
+constexpr design::StateLimits    kServoDemand{.states = {0}, .outer = {2, 3, 4}, .lower = -0.5, .upper = 0.5};         // a deviation's
+constexpr design::StateLimits    kServoDemandFar{.states = {0}, .outer = {2, 3, 4}, .lower = 4095.5, .upper = 4096.5}; // the same, absolute
 constexpr auto                   kServoLqrFar = design::state_feedback(kServo, kTs, kServoCost, design::TrackedOutputs{}, kServoFar);
 constexpr auto                   kServoLqrHand = design::state_feedback(kServo, kTs, kServoCost, design::TrackedOutputs{});
 constexpr auto                   kServoLqiFar = design::state_feedback(kServo, kTs, kServoCost, design::IntegralAction{.Q = 50.0}, kServoDemandFar, kServoFar);
@@ -181,11 +181,11 @@ static_assert(kLqgDistGeared.success && kLqgDistGearedHand.success && kLqgPushGe
 // A speed asked of the cart: the point at v_op = 0.3, and what the position asks of the speed held to 0.1 … 0.5, in the speed's own units.
 constexpr design::OperatingPoint kMoving{.x = {0.5, 0.3}, .u = {2.0}, .y = {0.7}};
 constexpr design::OperatingPoint kSlower{.x = {0.5, 0.1}, .u = {2.0}, .y = {0.7}};
-constexpr auto                   kLqrSpeed = design::state_feedback(kCart, kTs, kWeights, design::DemandLimit{.state = 1, .outer = {0}, .lower = 0.1, .upper = 0.5}, kMoving);
-constexpr auto                   kLqrSpeedHand = design::state_feedback(kCart, kTs, kWeights, design::DemandLimit{.state = 1, .outer = {0}, .lower = -0.2, .upper = 0.2}); // the same box, as a deviation from v_op
+constexpr auto                   kLqrSpeed = design::state_feedback(kCart, kTs, kWeights, design::StateLimits{.states = {1}, .outer = {0}, .lower = 0.1, .upper = 0.5}, kMoving);
+constexpr auto                   kLqrSpeedHand = design::state_feedback(kCart, kTs, kWeights, design::StateLimits{.states = {1}, .outer = {0}, .lower = -0.2, .upper = 0.2}); // the same box, as a deviation from v_op
 constexpr auto                   kLqrMoving = design::state_feedback(kCart, kTs, kWeights, kMoving);
-constexpr auto                   kLqgSpeed = design::state_feedback(kCart, kTs, kWeights, kNoise, design::DemandLimit{.state = 1, .outer = {0}, .lower = 0.1, .upper = 0.5}, kMoving);
-constexpr auto                   kLqgSpeedHand = design::state_feedback(kCart, kTs, kWeights, kNoise, design::DemandLimit{.state = 1, .outer = {0}, .lower = -0.2, .upper = 0.2});
+constexpr auto                   kLqgSpeed = design::state_feedback(kCart, kTs, kWeights, kNoise, design::StateLimits{.states = {1}, .outer = {0}, .lower = 0.1, .upper = 0.5}, kMoving);
+constexpr auto                   kLqgSpeedHand = design::state_feedback(kCart, kTs, kWeights, kNoise, design::StateLimits{.states = {1}, .outer = {0}, .lower = -0.2, .upper = 0.2});
 static_assert(kLqrSpeed.success && kLqrSpeedHand.success && kLqrMoving.success && kLqgSpeed.success && kLqgSpeedHand.success);
 
 // A filter whose model holds more than the plant: two delay states of the input, then a reading one period late.
@@ -1375,7 +1375,7 @@ TEST_SUITE("Operating point designs") {
         CHECK(within_ulps(at_point.state_estimate(), kMoved.x, 4.0, 4096.0));
     }
 
-    TEST_CASE("A target folded into a gain on r is the move from a point far from 0, under fast-math too: an LQR and an LQI with a DemandLimit, float, the Law and ::Dense (#391)") {
+    TEST_CASE("A target folded into a gain on r is the move from a point far from 0, under fast-math too: an LQR and an LQI with a StateLimits, float, the Law and ::Dense (#391)") {
         const auto check = [](auto& law, auto& hand) {
             const ColVec<4, float> x_op = kServoFar.x.as<float>();
             const float            u_op = static_cast<float>(kServoFar.u(0));
@@ -1666,7 +1666,7 @@ TEST_SUITE("Operating point designs") {
         CHECK(within_ulps(law.estimator.operating_point().u, ColVec{static_cast<T>(2.0)}, T{0}));
     }
 
-    TEST_CASE_TEMPLATE("A DemandLimit about a point is in the state's own units: the Law, ::Tunable and ::Dense, on a measured state and through a filter", T, float, double) {
+    TEST_CASE_TEMPLATE("A StateLimits about a point is in the state's own units: the Law, ::Tunable and ::Dense, on a measured state and through a filter", T, float, double) {
         const auto p = kMoving.as<T>();
         const auto measured = [](auto& l, const ColVec<2, T>& x) { return l.step(x); };
         const auto filtered = [](auto& l, const ColVec<2, T>& x) { return l.step(ColVec{x(0) + static_cast<T>(0.2)}); }; // y = C·x, and y_op is C·x_op + 0.2
@@ -1676,8 +1676,8 @@ TEST_SUITE("Operating point designs") {
             Law<kLqrSpeedHand, T> hand;
             check_demand<T>(law, hand, p, measured, measured);
             static_assert(sizeof(Law<kLqrSpeed, T>) == sizeof(Law<kLqrSpeedHand, T>)); // the box less the point: a constant of the type
-            CHECK(law.demand_limit().lower == static_cast<T>(0.1));                    // absolute, as the design gave it
-            CHECK(law.demand_limit().upper == static_cast<T>(0.5));
+            CHECK(law.state_limits().lower(0) == static_cast<T>(0.1));                 // absolute, as the design gave it
+            CHECK(law.state_limits().upper(0) == static_cast<T>(0.5));
         }
         {
             Law<kLqgSpeed, T>     law;
@@ -1688,28 +1688,28 @@ TEST_SUITE("Operating point designs") {
             typename Law<kLqgSpeed, T>::Dense     law{damp::as<T>(kLqgSpeed)};
             typename Law<kLqgSpeedHand, T>::Dense hand{damp::as<T>(kLqgSpeedHand)};
             check_demand<T>(law, hand, p, filtered, filtered_hand);
-            CHECK(law.demand_limit().upper == static_cast<T>(0.5));
+            CHECK(law.state_limits().upper(0) == static_cast<T>(0.5));
         }
         const auto moved = [&](auto& law, auto& hand) {
             check_demand<T>(law, hand, p, measured, measured);
-            CHECK(law.demand_limit().lower == static_cast<T>(0.1));
-            CHECK(law.demand_limit().upper == static_cast<T>(0.5));
+            CHECK(law.state_limits().lower(0) == static_cast<T>(0.1));
+            CHECK(law.state_limits().upper(0) == static_cast<T>(0.5));
 
-            // set_limits takes the limit as demand_limit() reports it: absolute.
-            const design::DemandLimit wider{.state = 1, .outer = {0}, .lower = T{0}, .upper = static_cast<T>(0.6)};
-            design::DemandLimit       wider_hand{.state = 1, .outer = {0}, .lower = static_cast<T>(-0.3), .upper = static_cast<T>(0.3)};
+            // set_limits takes the limit as state_limits() reports it: absolute.
+            const design::StateLimits wider{.states = {1}, .outer = {0}, .lower = T{0}, .upper = static_cast<T>(0.6)};
+            design::StateLimits       wider_hand{.states = {1}, .outer = {0}, .lower = static_cast<T>(-0.3), .upper = static_cast<T>(0.3)};
             CHECK(law.set_limits(wider));
             CHECK(hand.set_limits(wider_hand));
             check_demand<T>(law, hand, p, measured, measured);
-            CHECK(law.demand_limit().upper == static_cast<T>(0.6));
+            CHECK(law.state_limits().upper(0) == static_cast<T>(0.6));
 
             // set_operating_point keeps it absolute: the same ends, about the new point.
             CHECK(law.set_operating_point(kSlower.as<T>()));
-            wider_hand = design::DemandLimit{.state = 1, .outer = {0}, .lower = static_cast<T>(-0.1), .upper = static_cast<T>(0.5)};
+            wider_hand = design::StateLimits{.states = {1}, .outer = {0}, .lower = static_cast<T>(-0.1), .upper = static_cast<T>(0.5)};
             CHECK(hand.set_limits(wider_hand));
             check_demand<T>(law, hand, kSlower.as<T>(), measured, measured);
-            CHECK(law.demand_limit().lower == T{0});
-            CHECK(law.demand_limit().upper == static_cast<T>(0.6));
+            CHECK(law.state_limits().lower(0) == T{0});
+            CHECK(law.state_limits().upper(0) == static_cast<T>(0.6));
         };
         {
             typename Law<kLqrSpeed, T>::Dense     law{damp::as<T>(kLqrSpeed)};

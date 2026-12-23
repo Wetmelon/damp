@@ -87,9 +87,9 @@ These names changed and nothing else did: the units and the values are the same,
 | `l.actuator_rate = …` | `set_limits(design::ActuatorRateLimits{…})` |
 | `l.integral = …` on a PID, `l.resonant = …` on a PR | `set_limits(design::IntegralLimits{…})` |
 | **Unit:** `l.integral = …` on an LQI or an LQGI | `set_limits(design::IntegralLimits{…})`, in `u`'s units, one entry per input ([below](#an-integrals-options-are-the-same-on-every-law)) |
-| `l.demand = design::DemandLimit{…}`, `l.demand = {}` | `set_limits(design::DemandLimit{…})`, and `set_limits(design::DemandLimit<1>{})` turns it off |
+| `l.demand = design::DemandLimit{…}`, `l.demand = {}` | `set_limits(design::StateLimits{…})`, and `set_limits(design::StateLimits{.states = {2}})` turns it off |
 | `l.optimum = …`, `l.disturbance = …` on a DOB, an LQG, a `FixedGainObserver`, a `KalmanFilter`, an MPC, and an `MHE`, `l.parameters = …` on an RLS | `set_limits(design::OptimumLimits{…})`, `set_limits(design::DisturbanceLimits{…})`, `set_limits(design::ParameterLimits{…})` |
-| `law.limits().actuator.upper(0)` | `law.actuator_limits().upper[0]`, and `actuator_rate_limits()`, `integral_limits()`, `optimum_limits()`, `disturbance_limits()`, `demand_limit()`, and `parameter_limits()` |
+| `law.limits().actuator.upper(0)` | `law.actuator_limits().upper[0]`, and `actuator_rate_limits()`, `integral_limits()`, `optimum_limits()`, `disturbance_limits()`, `state_limits()`, and `parameter_limits()` |
 | `auto l = mpc.limits(); l.output.upper(0) = 1.2f; mpc.set_limits(l);`, and `l.state`, `l.coupled`, and on an `MHE` `l.state` | `auto y = mpc.output_limits(); y.upper(0) = 1.2f; mpc.set_limits(y);`, and `state_limits()` and `coupled_limits()`. The option holds the design's list, matrices, and softness, and one with others is refused |
 | `pll.limits()`, and on a `SOGIFLL` | `pll.frequency_limits()` |
 | `foc.set_limits(d, q)` with a `PIDLimits` for each axis | `foc.set_limits(design::ActuatorLimits{…}, design::ActuatorLimits{…})`, one option for each axis a call |
@@ -107,6 +107,18 @@ These names changed and nothing else did: the units and the values are the same,
 | `design::IntegralAction{.Q = 80.0, .tracking_time = 0.05}` | `design::IntegralAction{.Q = 80.0}, design::AntiWindup{.tracking_time = 0.05}` |
 | `design::IntegralAction{.Q = 80.0, .reference_weight = 0.0}` | `design::IntegralAction{.Q = 80.0}, design::SetpointWeights{.b = 0.0}` |
 | `IntegralAction<double, double, 1>`, `IntegralAction<design::Unset, double, 0, double>` | `IntegralAction<double, 1>`, `IntegralAction<design::Unset, 0, double>`: the scalar of the limits is gone |
+
+## A limit on a state is `StateLimits` on every design
+
+`design::DemandLimit` is `design::StateLimits`, the option that `design::mpc` and `design::mhe` take. On `design::state_feedback` it needs `.outer`, as before.
+
+**Value:** the limits now count the state's own reference. A target (`TrackedOutputs`, a disturbance model) or an `x_ref` that moved the state's reference moved the limits with it: at ±0.26 and a commanded 0.1, the law could ask for 0.36. It now asks for 0.26 at most. A law whose reference holds the state at 0, or at the operating point, commands what it did.
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `design::DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26}` | `design::StateLimits{.states = {2}, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26}` |
+| `design::DemandLimits{…}`, with a cap on the integrator alone, `{.state = 2, .outer = {4}, .upper = 0.14}` | One `StateLimits`, and a `design::IntegralLimits` of the gain on the state times 0.14 ([lq_state_limits.md](lq_state_limits.md)). Caps on other nested sets of terms are gone |
+| `LqShape{…, .nc = 2}` | Leave `.nc` out |
 
 ## Identification has a folder of its own
 

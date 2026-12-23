@@ -194,7 +194,7 @@ constexpr bool deduced_in_template() {
         && deduces_to<design::ActuatorRateLimits<1, float>>(design::ActuatorRateLimits{.lower = {kFloor}})
         && deduces_to<design::OutputLimits<2>>(design::OutputLimits{.outputs = {1, 2}, .lower = {-0.4, -0.26}, .upper = {0.4, 0.26}})
         && deduces_to<design::StateLimits<1>>(design::StateLimits{.states = {2}, .lower = {-0.26}, .upper = {0.26}})
-        && deduces_to<design::DemandLimit<3>>(design::DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26}) && N == 0;
+        && deduces_to<design::StateLimits<1, double, 3>>(design::StateLimits{.states = {2}, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26}) && N == 0;
 }
 
 } // namespace
